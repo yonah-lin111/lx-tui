@@ -377,6 +377,7 @@ impl StreamDecoder for Decoder {
                                 .get("input_tokens_details")
                                 .and_then(|details| json_i64(details, "cached_tokens")),
                             cache_write: None,
+                            reasoning: None,
                         }));
                     }
                 }

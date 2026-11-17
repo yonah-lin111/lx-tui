@@ -462,6 +462,7 @@ fn tool_calls(calls: &[(&str, &str, &str, usize)], usage: Option<(i64, i64)>) ->
             output: Some(output),
             cache_read: None,
             cache_write: None,
+            reasoning: None,
         }));
     }
     deltas.push(ChatDelta::ResponseFinished {
@@ -483,6 +484,7 @@ fn final_response(text: &str, usage: Option<(i64, i64)>) -> Vec<ChatDelta> {
             output: Some(output),
             cache_read: None,
             cache_write: None,
+            reasoning: None,
         }));
     }
     deltas.push(ChatDelta::ResponseFinished {

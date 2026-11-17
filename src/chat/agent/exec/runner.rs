@@ -839,6 +839,7 @@ pub(crate) fn db_result_of(outcome: &ToolOutcome) -> ToolCallResult {
             status: ToolTerminalStatus::Cancelled,
             result_json: None,
             error_text: None,
+            model_output: None,
         },
         ToolOutcome::Executed(execution) => ToolCallResult {
             status: if execution.is_failure() {
@@ -848,6 +849,7 @@ pub(crate) fn db_result_of(outcome: &ToolOutcome) -> ToolCallResult {
             },
             result_json: crate::chat::tools::to_result_json(execution),
             error_text: failure_text(execution),
+            model_output: None,
         },
     }
 }

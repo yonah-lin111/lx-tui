@@ -310,6 +310,7 @@ pub(crate) fn openai_usage(value: &Value) -> Option<ChatDelta> {
         output,
         cache_read,
         cache_write,
+        reasoning: None,
     }))
 }
 

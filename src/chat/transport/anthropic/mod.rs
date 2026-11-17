@@ -426,6 +426,7 @@ impl StreamDecoder for Decoder {
                             output: None,
                             cache_read,
                             cache_write,
+                            reasoning: None,
                         }));
                     }
                 }
@@ -591,6 +592,7 @@ impl StreamDecoder for Decoder {
                             output,
                             cache_read: None,
                             cache_write: None,
+                            reasoning: None,
                         }));
                     }
                 }

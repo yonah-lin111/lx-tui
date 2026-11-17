@@ -44,6 +44,7 @@ fn seed_completed_turn(
             output: Some(45),
             cache_read: None,
             cache_write: None,
+            reasoning: None,
         },
     )
     .expect("finish turn");

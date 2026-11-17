@@ -801,3 +801,75 @@ fn recovery_only_touches_listed_sessions() {
         "另一实例的流不能被本实例中断"
     );
 }
+
+/// v34：整轮吞吐与增量上下文往返；旧口径字段仍只承载最后一步上下文。
+#[test]
+fn turn_stats_and_context_roundtrip() {
+    let database = open_test_database("turn-stats");
+    let workspace = workspace_path("turn-stats");
+    database.trust_workspace(&workspace, "ws").expect("trust");
+    let committed = database
+        .begin_turn(&workspace, None, "question", &model())
+        .expect("begin");
+    database
+        .set_user_message_turn_context(
+            &workspace,
+            &committed.user_message_id,
+            Some("<turn_context><cwd>/tmp</cwd></turn_context>"),
+        )
+        .expect("context");
+    let usage = Usage {
+        input: Some(120),
+        output: Some(8),
+        cache_read: Some(64),
+        cache_write: Some(0),
+        reasoning: Some(3),
+    };
+    let stats = TurnStats {
+        output_tokens: Some(42),
+        decode_ms: Some(1500),
+        duration_ms: Some(9000),
+    };
+    database
+        .finish_with_billing_and_stats(
+            &workspace,
+            &committed.assistant_message_id,
+            Some(&[part(0, "text", "answer")]),
+            &TurnOutcome::Complete {
+                stop_reason: Some("stop".into()),
+            },
+            usage,
+            usage,
+            stats,
+        )
+        .expect("finish");
+    let messages = database
+        .load_chat_session(&workspace, &committed.session_id)
+        .expect("load")
+        .expect("session");
+    assert_eq!(messages[0].turn_context.as_deref(), Some("<turn_context><cwd>/tmp</cwd></turn_context>"));
+    let assistant = &messages[1];
+    assert_eq!(assistant.turn_stats, stats);
+    // 消息行 usage 仍是最后一步上下文口径，不被整轮累计污染。
+    assert_eq!(assistant.output_tokens, Some(8));
+    assert_eq!(assistant.input_tokens, Some(120));
+}
+
+/// 未知消息不写上下文；跨工作区写入被拒绝。
+#[test]
+fn turn_context_update_requires_owned_user_message() {
+    let database = open_test_database("turn-context-owner");
+    let workspace = workspace_path("turn-context-owner");
+    let other = workspace_path("turn-context-owner-other");
+    database.trust_workspace(&workspace, "ws").expect("trust");
+    database.trust_workspace(&other, "ws2").expect("trust");
+    let committed = database
+        .begin_turn(&workspace, None, "question", &model())
+        .expect("begin");
+    assert!(database
+        .set_user_message_turn_context(&other, &committed.user_message_id, Some("x"))
+        .is_err());
+    assert!(database
+        .set_user_message_turn_context(&workspace, "msg-missing", Some("x"))
+        .is_err());
+}

@@ -88,6 +88,8 @@ fn db_message(
         parts: Vec::new(),
         tools: Vec::new(),
         attachments: Vec::new(),
+        turn_stats: Default::default(),
+        turn_context: None,
     }
 }
 

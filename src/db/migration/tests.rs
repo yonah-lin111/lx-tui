@@ -1174,3 +1174,100 @@ fn migrate_v29_to_v30_adds_report_kind_and_preserves_checkpoints() {
     assert_eq!(checkpoints[0].kind, crate::db::chat::CompactKind::Compact);
     assert_eq!(checkpoints[0].summary_text, "legacy summary");
 }
+
+/// v34：旧库补齐整轮吞吐与回放列，历史行保持 NULL、数据零丢失、外键无违规。
+#[test]
+fn v33_database_upgrades_to_v34_with_turn_metric_columns() {
+    let path = temp_db_path("v34");
+    let workspace = workspace_path("v34");
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+    {
+        let database = Database::open(&path).expect("open");
+        database.trust_workspace(&workspace, "ws").expect("trust");
+        let committed = database
+            .begin_turn(&workspace, None, "旧问题", &model())
+            .expect("begin");
+        database
+            .finish(
+                &workspace,
+                &committed.assistant_message_id,
+                &[ChatPart {
+                    position: 0,
+                    kind: "text".into(),
+                    content: "旧回答".into(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                }],
+                &TurnOutcome::Complete {
+                    stop_reason: Some("stop".into()),
+                },
+                Usage::default(),
+            )
+            .expect("finish");
+        // 回退到 v33 结构：删除 v34 新增列并回退版本号。
+        database
+            .conn
+            .execute_batch(
+                r#"ALTER TABLE agent_message DROP COLUMN turn_context;
+                   ALTER TABLE agent_message DROP COLUMN turn_duration_ms;
+                   ALTER TABLE agent_message DROP COLUMN decode_ms;
+                   ALTER TABLE agent_message DROP COLUMN turn_output_tokens;
+                   ALTER TABLE agent_tool_call DROP COLUMN model_output;
+                   PRAGMA user_version = 33;"#,
+            )
+            .expect("downgrade shape");
+    }
+    let database = Database::open(&path).expect("v33 upgrades to v34");
+    assert_eq!(
+        database
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+            .expect("version"),
+        SCHEMA_VERSION
+    );
+    for column in [
+        "turn_output_tokens",
+        "decode_ms",
+        "turn_duration_ms",
+        "turn_context",
+    ] {
+        assert!(
+            columns(&database, "agent_message").contains(&column.to_string()),
+            "缺列 {column}"
+        );
+    }
+    assert!(columns(&database, "agent_tool_call").contains(&"model_output".to_string()));
+    let messages = database
+        .load_chat_session(&workspace, "sess-1")
+        .ok()
+        .flatten()
+        .or_else(|| {
+            database
+                .load_chat_session(&workspace, "sess-2")
+                .expect("load")
+        });
+    // 会话 external_id 由程序生成，直接取首条会话的消息验证数据保留。
+    let session_id: String = database
+        .conn
+        .query_row(
+            "SELECT external_id FROM agent_session LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .expect("session");
+    let messages = messages
+        .filter(|rows| !rows.is_empty())
+        .or_else(|| database.load_chat_session(&workspace, &session_id).expect("load"))
+        .expect("messages");
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].status, "complete");
+    assert_eq!(messages[1].parts[0].content, "旧回答");
+    assert!(messages[1].turn_stats.is_empty(), "旧行不得伪造吞吐");
+    assert_eq!(messages[0].turn_context, None);
+    database
+        .conn
+        .execute_batch("PRAGMA foreign_key_check;")
+        .expect("foreign keys healthy");
+}

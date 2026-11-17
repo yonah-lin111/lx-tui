@@ -515,6 +515,8 @@ mod tests {
                 completed_at_ms: None,
             }],
             tools: Vec::new(),
+            turn_stats: Default::default(),
+            turn_context: None,
         }
     }
 

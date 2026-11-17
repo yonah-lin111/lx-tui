@@ -799,6 +799,8 @@ fn session_loaded_rebuilds_view_and_selection() {
             }],
             tools: Vec::new(),
             attachments: Vec::new(),
+            turn_stats: Default::default(),
+            turn_context: None,
         },
         crate::db::chat::ChatMessage {
             external_id: "a1".into(),
@@ -831,6 +833,8 @@ fn session_loaded_rebuilds_view_and_selection() {
             }],
             tools: Vec::new(),
             attachments: Vec::new(),
+            turn_stats: Default::default(),
+            turn_context: None,
         },
     ];
     assert!(on_session_loaded(

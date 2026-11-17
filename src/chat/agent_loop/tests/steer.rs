@@ -385,6 +385,7 @@ async fn steer_injection_resets_step_usage_for_new_assistant_while_preserving_bi
         output: Some(40),
         cache_read: None,
         cache_write: None,
+        reasoning: None,
     };
     let read_args = r#"{"path":"."}"#.to_string();
     let step = Arc::new(Mutex::new(0usize));

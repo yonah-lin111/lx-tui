@@ -149,6 +149,7 @@ async fn result_persistence_failure_does_not_retry_the_write() {
                     status: ToolTerminalStatus::Completed,
                     result_json: Some("{\"tool\":\"write\",\"foreign\":true}".into()),
                     error_text: None,
+                    model_output: None,
                 },
             )
             .expect("foreign settle");

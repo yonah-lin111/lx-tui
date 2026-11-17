@@ -78,6 +78,24 @@ pub struct SessionSummary {
     pub total_output_tokens: i64,
 }
 
+/// 一轮消息的吞吐与墙钟快照（DB v34；旧库升级后为全 None）。
+///
+/// `output_tokens` 是整轮全部模型步的累计输出（含思考），与消息行
+/// `output_tokens`（最后一步上下文占用口径）职责不同。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TurnStats {
+    pub output_tokens: Option<i64>,
+    pub decode_ms: Option<i64>,
+    pub duration_ms: Option<i64>,
+}
+
+impl TurnStats {
+    /// 三项全空（旧库行或未采集）。
+    pub fn is_empty(&self) -> bool {
+        self.output_tokens.is_none() && self.decode_ms.is_none() && self.duration_ms.is_none()
+    }
+}
+
 /// 一条聊天消息的展示记录。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessage {
@@ -102,6 +120,10 @@ pub struct ChatMessage {
     pub cache_write_tokens: Option<i64>,
     pub created_at_ms: i64,
     pub completed_at_ms: Option<i64>,
+    /// 整轮吞吐与墙钟快照（DB v34；旧库行为空）。
+    pub turn_stats: TurnStats,
+    /// 本用户轮冻结的增量运行上下文（DB v34；None 表示该轮无需重复环境）。
+    pub turn_context: Option<String>,
     /// 本地命令的完整执行事实（仅 `kind == "user_shell"`）。
     pub user_shell: Option<UserShellRecord>,
     /// 子 agent 汇报（仅报告行非空）；原始 `subagent_report_json`。
@@ -275,7 +297,8 @@ impl Database {
             r#"SELECT external_id, sequence, turn_index, role, status, model_provider, model_id,
                       variant, stop_reason, error_code, input_tokens, output_tokens,
                       cache_read_tokens, cache_write_tokens, created_at_ms, completed_at_ms,
-                      kind, user_shell_json, subagent_report_json
+                      kind, user_shell_json, subagent_report_json,
+                      turn_output_tokens, decode_ms, turn_duration_ms, turn_context
                FROM agent_message WHERE session_id = ?1 ORDER BY sequence"#,
         )?;
         let mut messages: Vec<ChatMessage> = statement
@@ -300,6 +323,12 @@ impl Database {
                     cache_write_tokens: row.get(13)?,
                     created_at_ms: row.get(14)?,
                     completed_at_ms: row.get(15)?,
+                    turn_stats: TurnStats {
+                        output_tokens: row.get(19)?,
+                        decode_ms: row.get(20)?,
+                        duration_ms: row.get(21)?,
+                    },
+                    turn_context: row.get(22)?,
                     user_shell: json.as_deref().and_then(UserShellRecord::from_json),
                     subagent_reports,
                     parts: Vec::new(),
@@ -338,7 +367,8 @@ impl Database {
         // 工具调用同样一次批量读取，避免逐消息查询。
         let mut tools_statement = self.conn.prepare(
             r#"SELECT call_id, message_id, name, arguments_json, position, status,
-                      result_json, error_text, started_at_ms, completed_at_ms, duration_ms
+                      result_json, error_text, started_at_ms, completed_at_ms, duration_ms,
+                      model_output
                FROM agent_tool_call WHERE session_id = ?1
                ORDER BY message_id, position"#,
         )?;
@@ -533,6 +563,38 @@ impl Database {
         })
     }
 
+    /// 冻结本用户轮的环境/运行时增量上下文（`None` 或空串清空）。
+    ///
+    /// 上下文在请求装配完成后才可知，因此在 `begin_turn` 之后单独写入；只允许写
+    /// 属于该工作区、该会话的用户消息，否则返回 `SessionMissing`。
+    pub fn set_user_message_turn_context(
+        &self,
+        workspace: &Path,
+        user_message_id: &str,
+        context: Option<&str>,
+    ) -> Result<()> {
+        let workspace_external = self
+            .workspace_external_id(workspace)?
+            .ok_or(DbError::WorkspaceMissing)?;
+        let updated = self.conn.execute(
+            r#"UPDATE agent_message
+               SET turn_context = ?1
+               WHERE external_id = ?2 AND role = 'user'
+                 AND session_id IN (
+                     SELECT external_id FROM agent_session WHERE workspace_id = ?3
+                 )"#,
+            params![
+                context.filter(|text| !text.is_empty()),
+                user_message_id,
+                workspace_external
+            ],
+        )?;
+        if updated == 0 {
+            return Err(DbError::SessionMissing);
+        }
+        Ok(())
+    }
+
     /// 读取指定会话中的图片附件真实字节（从本地存储路径加载处理）。
     pub fn load_image_payloads(
         &self,
@@ -619,6 +681,28 @@ impl Database {
         )
     }
 
+    /// 终态提交（带整轮吞吐快照）；口径与 [`Self::finish_with_billing`] 一致。
+    pub fn finish_with_billing_and_stats(
+        &self,
+        workspace: &Path,
+        assistant_message_id: &str,
+        parts: Option<&[ChatPart]>,
+        outcome: &TurnOutcome,
+        usage: Usage,
+        billing: Usage,
+        stats: TurnStats,
+    ) -> Result<()> {
+        self.finish_with_optional_parts_and_stats(
+            workspace,
+            assistant_message_id,
+            parts,
+            outcome,
+            usage,
+            billing,
+            stats,
+        )
+    }
+
     /// 终态提交；`parts: None` 表示不覆盖已落库的 parts。
     ///
     /// 旁路问答在面板关闭后仍可能完成：内存里没有该消息的投影时，绝不能拿空数组
@@ -632,11 +716,34 @@ impl Database {
         usage: Usage,
         billing: Usage,
     ) -> Result<()> {
+        self.finish_with_optional_parts_and_stats(
+            workspace,
+            assistant_message_id,
+            parts,
+            outcome,
+            usage,
+            billing,
+            TurnStats::default(),
+        )
+    }
+
+    /// 终态提交（事务外 + 整轮吞吐快照）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn finish_with_optional_parts_and_stats(
+        &self,
+        workspace: &Path,
+        assistant_message_id: &str,
+        parts: Option<&[ChatPart]>,
+        outcome: &TurnOutcome,
+        usage: Usage,
+        billing: Usage,
+        stats: TurnStats,
+    ) -> Result<()> {
         let workspace_external = self
             .workspace_external_id(workspace)?
             .ok_or(DbError::WorkspaceMissing)?;
         let transaction = self.write_transaction()?;
-        self.finish_with_optional_parts_in_tx(
+        self.finish_with_optional_parts_and_stats_in_tx(
             &transaction,
             &workspace_external,
             assistant_message_id,
@@ -644,6 +751,7 @@ impl Database {
             outcome,
             usage,
             billing,
+            stats,
         )?;
         transaction.commit()?;
         Ok(())
@@ -659,6 +767,31 @@ impl Database {
         outcome: &TurnOutcome,
         usage: Usage,
         billing: Usage,
+    ) -> Result<()> {
+        self.finish_with_optional_parts_and_stats_in_tx(
+            transaction,
+            workspace_external,
+            assistant_message_id,
+            parts,
+            outcome,
+            usage,
+            billing,
+            TurnStats::default(),
+        )
+    }
+
+    /// 终态提交的事务内版本（带整轮吞吐快照）；调用方负责把回答者/批次更新放进同一事务。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finish_with_optional_parts_and_stats_in_tx(
+        &self,
+        transaction: &rusqlite::Transaction<'_>,
+        workspace_external: &str,
+        assistant_message_id: &str,
+        parts: Option<&[ChatPart]>,
+        outcome: &TurnOutcome,
+        usage: Usage,
+        billing: Usage,
+        stats: TurnStats,
     ) -> Result<()> {
         let now = now_ms();
         // 已终态：同结果幂等返回，不重复累计 usage。
@@ -694,8 +827,11 @@ impl Database {
                SET status = ?1, stop_reason = ?2, error_code = ?3,
                    input_tokens = ?4, output_tokens = ?5,
                    cache_read_tokens = ?6, cache_write_tokens = ?7,
-                   completed_at_ms = ?8
-               WHERE external_id = ?9 AND status = 'streaming'"#,
+                   completed_at_ms = ?8,
+                   turn_output_tokens = COALESCE(?9, turn_output_tokens),
+                   decode_ms = COALESCE(?10, decode_ms),
+                   turn_duration_ms = COALESCE(?11, turn_duration_ms)
+               WHERE external_id = ?12 AND status = 'streaming'"#,
             params![
                 status,
                 stop_reason,
@@ -705,6 +841,9 @@ impl Database {
                 usage.cache_read,
                 usage.cache_write,
                 now,
+                stats.output_tokens,
+                stats.decode_ms,
+                stats.duration_ms,
                 assistant_message_id,
             ],
         )?;

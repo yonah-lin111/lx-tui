@@ -49,6 +49,8 @@ fn message(
         parts: vec![part(0, "text", text)],
         tools: Vec::new(),
         attachments: Vec::new(),
+        turn_stats: Default::default(),
+        turn_context: None,
     }
 }
 
@@ -87,6 +89,7 @@ fn tool(
         started_at_ms: 0,
         completed_at_ms: None,
         duration_ms: None,
+        model_output: None,
     }
 }
 

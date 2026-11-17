@@ -58,18 +58,21 @@ fn extract_step_usage_merges_split_frames_and_overwrites_non_none_fields() {
             output: None,
             cache_read: Some(800),
             cache_write: Some(100),
+            reasoning: None,
         }),
         ChatDelta::Usage(Usage {
             input: None,
             output: Some(350),
             cache_read: None,
             cache_write: None,
+            reasoning: None,
         }),
         ChatDelta::Usage(Usage {
             input: None,
             output: Some(420),
             cache_read: Some(850),
             cache_write: None,
+            reasoning: None,
         }),
     ];
 
@@ -80,6 +83,7 @@ fn extract_step_usage_merges_split_frames_and_overwrites_non_none_fields() {
             output: Some(420),
             cache_read: Some(850),
             cache_write: Some(100),
+            reasoning: None,
         }
     );
 }
@@ -241,12 +245,14 @@ fn record_stream_to_db_resolves_workspace_and_computes_pricing_or_null_costs() {
             output: None,
             cache_read: Some(6_000),
             cache_write: Some(1_000),
+            reasoning: None,
         }),
         ChatDelta::Usage(Usage {
             input: None,
             output: Some(2_000),
             cache_read: None,
             cache_write: None,
+            reasoning: None,
         }),
     ];
     let pricing = ModelPricing {
