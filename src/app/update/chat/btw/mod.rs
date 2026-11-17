@@ -221,6 +221,7 @@ pub fn enter_btw_edit(state: &mut AppState, pane: PaneId) -> bool {
     }
     if let Some(composer) = target.lx.btw.active_composer_mut() {
         composer.slash = None;
+        composer.mark_mention_cache_dirty();
     }
     crate::app::update::clear_lx_selection_for(state, pane);
     crate::app::update::sync_lx_mention_root(state, pane);

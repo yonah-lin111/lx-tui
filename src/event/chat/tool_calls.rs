@@ -264,6 +264,8 @@ pub(crate) fn finish_tool(
     // ① 真实结果原子落库（DB 是唯一真相）。
     match persistence.finish_tool_call(&workspace, ticket, &result) {
         Ok(()) => {
+            // 工具可能写盘：所有 `@` 缓存置脏，下次打开即时重扫。
+            update::mark_mention_caches_dirty(state);
             let (status, summary, error) = view_settlement(&outcome);
             // ② 状态转终态并写摘要/错误/结果体（不伪造结果：结果体来自刚落库的记录）。
             let mut changed = update::on_tool_settled(

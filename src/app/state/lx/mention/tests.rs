@@ -989,3 +989,29 @@ fn scan_result_after_move_stays_closed() {
     lx.insert_char('m');
     assert!(lx.mention_open(), "下一次文本编辑才按缓存重开");
 }
+
+/// SWR：置脏后后台重扫但旧缓存继续可用；新结果按路径保持高亮。
+#[test]
+fn dirty_cache_rescans_and_preserves_highlight_by_path() {
+    let mut lx = ready("@", entries());
+    lx.mention_set_active(1);
+    let active_path = lx
+        .mention()
+        .panel()
+        .expect("panel")
+        .items()
+        .get(1)
+        .expect("second")
+        .path
+        .clone();
+    lx.mark_mention_cache_dirty();
+    let (generation, root) = lx.take_mention_scan_request().expect("SWR 重扫");
+    // 重扫期间旧列表仍可直接过滤，不出现 Loading 闪烁。
+    assert!(!lx.mention().entries().is_empty());
+    let mut fresh = vec![file("aaa_new.rs")];
+    fresh.extend(entries());
+    lx.apply_mention_entries(generation, &root, fresh);
+    let panel = lx.mention().panel().expect("panel");
+    assert!(panel.items().iter().any(|entry| entry.path == "aaa_new.rs"));
+    assert_eq!(panel.items()[panel.active()].path, active_path);
+}

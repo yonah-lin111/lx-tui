@@ -102,7 +102,11 @@ fn btw_context_stops_at_the_owning_qa() {
 
     let items = context.items();
     assert_eq!(items.len(), 3, "环境 + 参考上下文 + 当前问题");
-    let reference = items.iter().map(text_of).find(|text| text.contains("<main-reference>")).expect("main reference");
+    let reference = items
+        .iter()
+        .map(text_of)
+        .find(|text| text.contains("<main-reference>"))
+        .expect("main reference");
     assert!(reference.contains("<main-reference>"));
     assert!(reference.contains("first question"));
     assert!(

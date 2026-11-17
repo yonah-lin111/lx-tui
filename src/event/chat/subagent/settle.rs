@@ -169,6 +169,7 @@ pub(crate) fn finish_subagent_with_billing(
             "subagent turn finished"
         );
     }
+    update::mark_mention_caches_dirty(state);
     let _ = update::on_subagent_finished(
         state,
         &key.session,

@@ -141,6 +141,7 @@ pub(crate) fn finish_child_tool(
         .unwrap_or_else(|| "-".into());
     match persistence.finish_tool_call(&workspace, ticket, &result) {
         Ok(()) => {
+            update::mark_mention_caches_dirty(state);
             let (status, summary, error) = super::tool_calls::view_settlement(&outcome);
             tracing::info!(
                 target: "lx::agent::tool",

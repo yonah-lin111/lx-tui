@@ -120,6 +120,10 @@ pub struct MentionState {
     /// 显式绑定根（prompt 底栏 `ws:` 或工作区 cwd）；未绑定时 None。
     root: Option<PathBuf>,
     cache: Option<Vec<MentionEntry>>,
+    /// 缓存已过期（新 `@` 会话/外部写入/重新聚焦），下一次请求后台静默重扫。
+    cache_dirty: bool,
+    /// 最近一次成功写入 `cache` 的时刻。
+    cached_at: Option<Instant>,
     generation: u64,
     pending: bool,
     /// 显示中工作区的 git 仓库根（主 checkout）。
@@ -330,8 +334,9 @@ impl MentionState {
         true
     }
 
-    /// 会话结束：状态复位。
+    /// 会话结束：状态复位；保留缓存但标记过期，下次打开先复用旧列表再后台刷新。
     fn reset_session(&mut self) {
+        self.cache_dirty = true;
         self.panel = None;
         self.chooser = None;
         self.choice = None;
@@ -412,11 +417,26 @@ impl MentionState {
         }
         let masked = crate::app::paste::mask_pasted_text(text);
         let root = self.effective_root(masked.as_ref(), cursor)?;
-        if self.cache.is_some() {
+        if !self.needs_rescan() {
             return None;
         }
         self.pending = true;
+        self.cache_dirty = false;
         Some((self.generation, root))
+    }
+
+    /// 缓存是否需要后台重扫（无缓存、显式置脏或超过 TTL）。
+    fn needs_rescan(&self) -> bool {
+        self.cache.is_none()
+            || self.cache_dirty
+            || self
+                .cached_at
+                .is_none_or(|at| at.elapsed() >= markdown::MENTION_CACHE_TTL)
+    }
+
+    /// 标记缓存过期（工具写入/切换编辑器/重新聚焦）；不清空旧列表。
+    pub fn mark_cache_dirty(&mut self) {
+        self.cache_dirty = true;
     }
 
     /// 需要 worktree 列表时返回仓库根；查询在途或仓库未知时 None。
@@ -673,6 +693,7 @@ impl MentionState {
     /// 失焦或折叠时清空面板并作废在途结果。
     pub fn clear(&mut self) {
         self.reset_session();
+        self.cache_dirty = true;
         self.pending = false;
         self.generation = self.generation.wrapping_add(1);
     }
@@ -689,6 +710,8 @@ impl MentionState {
         let current = self.effective_root(text, cursor);
         if current != previous {
             self.cache = None;
+            self.cached_at = None;
+            self.cache_dirty = true;
             self.pending = false;
             self.generation = self.generation.wrapping_add(1);
         }
@@ -719,8 +742,20 @@ impl MentionState {
             return false;
         }
         self.pending = false;
+        let active_path = self
+            .panel
+            .as_ref()
+            .and_then(|panel| panel.items().get(panel.active()))
+            .map(|entry| entry.path.clone());
         self.cache = Some(entries);
+        self.cached_at = Some(Instant::now());
+        self.cache_dirty = false;
         self.refresh_if_active(text, cursor);
+        if let (Some(path), Some(panel)) = (active_path, self.panel.as_mut())
+            && let Some(index) = panel.items().iter().position(|entry| entry.path == path)
+        {
+            panel.set_active(index);
+        }
         true
     }
 
@@ -772,6 +807,8 @@ impl MentionState {
         let query_changed =
             self.trigger.as_ref().map(|t| t.query.as_str()) != Some(trigger.query.as_str());
         if from_changed {
+            // 进入新的 `@` 会话：先复用旧缓存，面板同时后台重扫。
+            self.cache_dirty = true;
             self.tab = MentionTab::Files;
             self.ref_active = 0;
             self.ref_anchor = 0;

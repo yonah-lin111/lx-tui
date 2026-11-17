@@ -669,6 +669,7 @@ pub fn enter_task_agent_edit(state: &mut AppState, pane: PaneId) -> bool {
         // 每次进入编辑态都重置 `@` 面板与 `/` 候选，避免上一次会话的候选残留。
         composer.editor_mut().mention_escape();
         composer.editor_mut().slash = None;
+        composer.editor_mut().mark_mention_cache_dirty();
     }
     target.lx.sync_agent_composer_context();
     true
