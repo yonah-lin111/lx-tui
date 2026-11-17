@@ -723,6 +723,8 @@ impl Database {
     }
 
     /// 结算单个回答者：assistant 终态/用量、回答者终态与批次聚合。
+    // 结算需要 workspace/回答者/assistant/parts/outcome/两类 usage/吞吐：拆结构体反而掩盖顺序。
+    #[allow(clippy::too_many_arguments)]
     pub fn finish_btw_recipient(
         &self,
         workspace: &Path,

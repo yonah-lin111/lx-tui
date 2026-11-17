@@ -38,6 +38,8 @@ pub(crate) fn finish_subagent(
 }
 
 /// 子 turn 终态（区分消息 usage 与会话 billing）。
+// 终态结算横跨状态、流、持久层与三类统计，保持显式参数便于核对顺序。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn finish_subagent_with_billing(
     state: &mut AppState,
     streams: &mut ChatStreams,

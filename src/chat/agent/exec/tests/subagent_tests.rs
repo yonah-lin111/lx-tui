@@ -650,15 +650,16 @@ async fn exec_subagent_trims_escalation_schema_forces_never_and_loads_root_db_ru
         .get("properties")
         .and_then(serde_json::Value::as_object)
         .expect("properties");
-    for hidden in [
+    // 工具 schema 恒定：权限收紧只影响运行期判定，不再裁剪声明。
+    for kept in [
         "sandbox_permissions",
         "justification",
         "prefix_rule",
         "additional_permissions",
     ] {
         assert!(
-            !props.contains_key(hidden),
-            "subagent must trim {hidden} from exec_command schema"
+            props.contains_key(kept),
+            "subagent must keep {kept} in the static exec_command schema"
         );
     }
 

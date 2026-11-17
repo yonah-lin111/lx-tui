@@ -685,7 +685,7 @@ fn real_factory_is_object_safe() -> Arc<dyn ExecStreamFactory> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_forces_escalation_never_trims_schema_and_loads_db_sandbox_rules() {
+async fn exec_keeps_static_tool_schema_and_loads_db_sandbox_rules() {
     use crate::config::sandbox::EscalationPolicy;
     use crate::db::sandbox::{SandboxRuleKind, SessionSandboxRule};
 
@@ -694,10 +694,24 @@ async fn exec_forces_escalation_never_trims_schema_and_loads_db_sandbox_rules() 
     let config = assemble(&db, &dir, "check sandbox config", None);
     let session_id = config.session_id.clone();
 
+    let environment = config
+        .context
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::chat::events::ModelItem::UserText(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .find(|text| text.contains("<environment_context"))
+        .unwrap_or_default();
+    assert!(
+        environment.contains(r#"escalation="never""#),
+        "exec turn context must declare escalation=never: {environment}"
+    );
     let system = config.context.system_prompt_text().unwrap_or("");
     assert!(
-        system.contains(r#"escalation="never""#),
-        "exec system prompt must declare escalation=never: {system}"
+        !system.contains("<environment_context"),
+        "系统前缀不得内联易变环境: {system}"
     );
     let exec_tool = config
         .context
@@ -710,15 +724,16 @@ async fn exec_forces_escalation_never_trims_schema_and_loads_db_sandbox_rules() 
         .get("properties")
         .and_then(serde_json::Value::as_object)
         .expect("properties");
-    for hidden in [
+    // 权限切换不得改动工具 schema，否则每轮 tools 哈希跳变、prompt cache 全失效。
+    for kept in [
         "sandbox_permissions",
         "justification",
         "prefix_rule",
         "additional_permissions",
     ] {
         assert!(
-            !props.contains_key(hidden),
-            "exec must trim {hidden} from exec_command schema"
+            props.contains_key(kept),
+            "exec must keep {kept} in the static exec_command schema"
         );
     }
 

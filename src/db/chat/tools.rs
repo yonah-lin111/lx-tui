@@ -437,7 +437,9 @@ fn settle_without_update(
     ticket: &ToolCallTicket,
     result: &ToolCallResult,
 ) -> Result<()> {
-    let existing: Option<(String, Option<String>, Option<String>, Option<String>)> = transaction
+    // 终态行四元组：状态、结果体、错误文本、模型可见文本。
+    type StoredTerminal = (String, Option<String>, Option<String>, Option<String>);
+    let existing: Option<StoredTerminal> = transaction
         .query_row(
             r#"SELECT t.status, t.result_json, t.error_text, t.model_output FROM agent_tool_call t
                JOIN agent_session s ON s.external_id = t.session_id

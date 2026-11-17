@@ -1042,7 +1042,7 @@ fn explicit_cache_breakpoints_are_capped_and_never_mark_thinking() {
             }
         }
     }
-    assert!(markers >= 2 && markers <= 4, "断点数量 {markers}");
+    assert!((2..=4).contains(&markers), "断点数量 {markers}");
 
     // 关闭开关：零断点。
     request.cache.explicit_breakpoints = false;

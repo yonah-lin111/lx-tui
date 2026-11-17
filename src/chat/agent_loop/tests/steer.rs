@@ -145,12 +145,11 @@ async fn auto_compact_runs_before_take_steer_inputs() {
     assert_eq!(script.request_count(), 3, "工具步 + 摘要 + 收尾");
     let prompts = script.system_prompts();
     assert!(
-        prompts[2]
+        !prompts[2]
             .as_deref()
             .unwrap_or_default()
-            .contains("<compact_summary>")
-            == false,
-        "摘要进入下一次采样：{prompts:?}"
+            .contains("<compact_summary>"),
+        "摘要不得改写系统前缀：{prompts:?}"
     );
     assert!(
         format!("{:?}", script.items_of(2)).contains("STEER_AFTER_COMPACT"),

@@ -514,9 +514,11 @@ impl PromptParts<'_> {
 /// 顺序：`system prompt → environment → skills → mcp → background note → compact`。
 /// 生产路径必须传入冻结值，避免同一轮两次采样看到不同的环境或 skill 目录。
 pub fn compose_system_prompt(parts: PromptParts<'_>) -> String {
+    // 系统前缀只拼显式传入的冻结段：环境走当前轮的 `<turn_context>`，
+    // 绝不在这里现场采集（否则每轮字节都会变，prompt cache 全失效）。
     let mut prompt = format!(
         "{LX_SYSTEM_PROMPT}\n\n{}\n\n{LX_BACKGROUND_NOTE}",
-        parts.render_tail()
+        parts.render_tail_with(false)
     );
     if let Some(compact) = parts.compact.filter(|text| !text.trim().is_empty()) {
         prompt.push_str("\n\n");

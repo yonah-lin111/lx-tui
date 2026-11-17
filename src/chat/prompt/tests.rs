@@ -315,7 +315,8 @@ fn sandbox_snapshot_emits_truncated_marker_when_protected_exceeds_eight() {
 /// 而 macOS 没有 `setsid`，命令静默失败但 shell 返回 0。
 #[test]
 fn system_prompt_reports_the_platform() {
-    let prompt = system_prompt();
+    let environment = environment_snapshot(&facts(), None, None, &[]);
+    let prompt = system_prompt_with(Some(&environment));
     assert!(
         prompt.contains("<environment_context"),
         "缺少环境段：{prompt}"
@@ -323,6 +324,8 @@ fn system_prompt_reports_the_platform() {
     assert!(prompt.contains(crate::platform::os_name()));
     // 稳定的身份/工具段必须原样保留。
     assert!(prompt.starts_with(LX_SYSTEM_PROMPT));
+    // 生产前缀绝不现场采集环境：裸入口不再内联环境段。
+    assert!(!system_prompt().contains("<environment_context"));
 }
 
 /// 冻结的快照必须原样进入提示，且同一份快照多次组装结果一致。
