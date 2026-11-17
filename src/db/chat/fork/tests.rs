@@ -644,7 +644,11 @@ fn fork_copies_turn_stats_context_and_tool_model_output() {
         .begin_turn(&workspace, None, "question", &model())
         .expect("begin");
     database
-        .set_user_message_turn_context(&workspace, &committed.user_message_id, Some("<turn_context/>"))
+        .set_user_message_turn_context(
+            &workspace,
+            &committed.user_message_id,
+            Some("<turn_context/>"),
+        )
         .expect("context");
     let ticket = database
         .begin_tool_call(
@@ -656,7 +660,9 @@ fn fork_copies_turn_stats_context_and_tool_model_output() {
             "{\"path\":\"a\"}",
         )
         .expect("tool");
-    database.mark_tool_running(&workspace, &ticket).expect("running");
+    database
+        .mark_tool_running(&workspace, &ticket)
+        .expect("running");
     database
         .finish_tool_call(
             &workspace,
@@ -669,7 +675,10 @@ fn fork_copies_turn_stats_context_and_tool_model_output() {
         .finish_with_billing_and_stats(
             &workspace,
             &committed.assistant_message_id,
-            Some(&[ChatPart { position: 1, ..text_part("answer") }]),
+            Some(&[ChatPart {
+                position: 1,
+                ..text_part("answer")
+            }]),
             &TurnOutcome::Complete {
                 stop_reason: Some("end_turn".into()),
             },
@@ -693,5 +702,8 @@ fn fork_copies_turn_stats_context_and_tool_model_output() {
     assert_eq!(messages[1].turn_stats.output_tokens, Some(11));
     assert_eq!(messages[1].turn_stats.decode_ms, Some(700));
     assert_eq!(messages[1].turn_stats.duration_ms, Some(2500));
-    assert_eq!(messages[1].tools[0].model_output.as_deref(), Some("read a\nline"));
+    assert_eq!(
+        messages[1].tools[0].model_output.as_deref(),
+        Some("read a\nline")
+    );
 }

@@ -33,6 +33,7 @@ pub(crate) fn finish_subagent(
         false,
         usage,
         usage,
+        Default::default(),
     )
 }
 
@@ -46,6 +47,7 @@ pub(crate) fn finish_subagent_with_billing(
     budget_exceeded: bool,
     usage: Usage,
     billing: Usage,
+    throughput: crate::chat::agent_loop::TurnThroughput,
 ) -> bool {
     let Some(mut handle) = streams.subagents.remove(&key.session) else {
         return false;
@@ -117,6 +119,11 @@ pub(crate) fn finish_subagent_with_billing(
             &outcome,
             usage,
             billing,
+            crate::db::chat::TurnStats {
+                output_tokens: (throughput.output_tokens > 0).then_some(throughput.output_tokens),
+                decode_ms: (throughput.decode_ms > 0).then_some(throughput.decode_ms),
+                duration_ms,
+            },
             report.as_ref(),
         ) {
             tracing::warn!(%error, agent_id = %handle.agent_id, "subagent finish failed");
@@ -162,7 +169,14 @@ pub(crate) fn finish_subagent_with_billing(
             "subagent turn finished"
         );
     }
-    let _ = update::on_subagent_finished(state, &key.session, handle.status, report_view, usage);
+    let _ = update::on_subagent_finished(
+        state,
+        &key.session,
+        handle.status,
+        report_view,
+        usage,
+        throughput,
+    );
     // 竞态：steer 尚未被 loop 取走、轮次就结束时，避免用户文本丢失。
     let undelivered: Vec<String> = state
         .pane_mut_anywhere(handle.parent.pane)

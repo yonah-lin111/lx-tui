@@ -302,6 +302,10 @@ pub(crate) fn openai_usage(value: &Value) -> Option<ChatDelta> {
         .or_else(|| json_i64(usage, "cache_read_input_tokens"));
     let cache_write = json_i64(usage, "cache_created_input_tokens")
         .or_else(|| json_i64(usage, "cache_creation_input_tokens"));
+    let reasoning = usage
+        .get("completion_tokens_details")
+        .and_then(|details| json_i64(details, "reasoning_tokens"))
+        .or_else(|| json_i64(usage, "reasoning_tokens"));
     if input.is_none() && output.is_none() && cache_read.is_none() && cache_write.is_none() {
         return None;
     }
@@ -310,7 +314,7 @@ pub(crate) fn openai_usage(value: &Value) -> Option<ChatDelta> {
         output,
         cache_read,
         cache_write,
-        reasoning: None,
+        reasoning,
     }))
 }
 

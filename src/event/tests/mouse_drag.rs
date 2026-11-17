@@ -724,6 +724,8 @@ fn push_lx_messages(state: &mut AppState, pane: PaneId, count: usize) {
                 duration_ms: None,
                 reports: Vec::new(),
                 attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
             });
     }
 }
@@ -1018,6 +1020,8 @@ fn lx_task_agents_and_btw_selection_autoscroll_resolve_dirty_rows() {
             duration_ms: None,
             reports: Vec::new(),
             attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
         });
     }
     run.rows_dirty = true;

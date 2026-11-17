@@ -226,6 +226,8 @@ pub fn on_user_shell_begun(
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     target.lx.chat.follow_bottom = true;
     true

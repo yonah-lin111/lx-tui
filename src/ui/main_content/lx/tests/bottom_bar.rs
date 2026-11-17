@@ -402,6 +402,8 @@ fn tiny_height_with_history_and_task_or_ask_degrades_to_centered_wordmark() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
 
     // 1. 有历史且 task 打开在内容高 4 行时：必须退化为居中 lx 字标，不得渲染出整块空白。

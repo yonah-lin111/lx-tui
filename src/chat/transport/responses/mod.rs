@@ -369,6 +369,9 @@ impl StreamDecoder for Decoder {
                 {
                     let input = json_i64(usage, "input_tokens");
                     let output = json_i64(usage, "output_tokens");
+                    let reasoning = usage
+                        .get("output_tokens_details")
+                        .and_then(|details| json_i64(details, "reasoning_tokens"));
                     if input.is_some() || output.is_some() {
                         out.push(ChatDelta::Usage(crate::db::chat::Usage {
                             input,
@@ -377,7 +380,7 @@ impl StreamDecoder for Decoder {
                                 .get("input_tokens_details")
                                 .and_then(|details| json_i64(details, "cached_tokens")),
                             cache_write: None,
-                            reasoning: None,
+                            reasoning,
                         }));
                     }
                 }

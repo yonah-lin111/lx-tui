@@ -183,6 +183,8 @@ mod tests {
             duration_ms: None,
             reports: Vec::new(),
             attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
         });
         lx.insert_char('m');
         lx.insert_char('a');

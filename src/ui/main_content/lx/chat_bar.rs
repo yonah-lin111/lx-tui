@@ -705,6 +705,8 @@ mod web_search_tests {
             duration_ms: None,
             reports: Vec::new(),
             attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
         };
         let mut lx = Lx::new();
         lx.chat.messages.push(message);

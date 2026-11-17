@@ -258,7 +258,11 @@ impl FakeTransport {
                     deltas: incremental,
                 }));
             }
-            std::future::ready(StreamOutcome { deltas, stop })
+            std::future::ready(StreamOutcome {
+                deltas,
+                stop,
+                metrics: Default::default(),
+            })
         }
     }
 }
@@ -417,6 +421,7 @@ where
         budget_exceeded: false,
         usage: summary.usage,
         billing: summary.billing,
+        throughput: summary.throughput,
     });
     pump(
         fixture,
@@ -541,6 +546,7 @@ fn pump(
             budget_exceeded,
             usage,
             billing,
+            throughput: _,
         }) => {
             *finished = Some((reason.clone(), usage));
             handle_net_event(
@@ -553,6 +559,7 @@ fn pump(
                     budget_exceeded,
                     usage,
                     billing,
+                    throughput: Default::default(),
                 },
             );
         }

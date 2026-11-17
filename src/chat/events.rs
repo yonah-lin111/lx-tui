@@ -127,6 +127,19 @@ impl StopReason {
     }
 }
 
+/// 单次成功模型流尝试的纯耗时窗口与流式特征（供整轮 tok/s 聚合）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StreamStepMetrics {
+    /// 最后一次有效尝试从发起请求到流结束的耗时（毫秒，不含重试退避）。
+    pub request_ms: i64,
+    /// 从首个输出事件（缺失时回退请求发起）到流结束的纯生成耗时（毫秒）。
+    pub decode_ms: i64,
+    /// 是否捕获到至少一个真实输出事件（正文/思考/工具参数）。
+    pub has_first_token: bool,
+    /// 本步流中是否收到过非空思考内容（识别隐藏未流式推理）。
+    pub streamed_reasoning: bool,
+}
+
 /// 一条完整聊天消息（上下文组装与请求编码共用）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatTurn {

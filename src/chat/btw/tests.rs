@@ -148,6 +148,7 @@ fn btw_context_renders_prior_side_turns_but_not_the_current_one() {
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
         )
         .expect("settle");
     let second = database

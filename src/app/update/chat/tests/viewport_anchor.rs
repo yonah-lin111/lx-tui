@@ -60,6 +60,8 @@ fn message(role: &str, parts: Vec<ChatPartView>, turn: i64) -> ChatMessageView {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     }
 }
 

@@ -346,7 +346,7 @@ pub enum ChatNetEvent {
         key: RequestKey,
         deltas: Vec<ChatDelta>,
     },
-    /// 整轮结束（含终态原因、最后一次响应 usage 与整轮累计 billing）。
+    /// 整轮结束（含终态原因、最后一次响应 usage、整轮 billing 与吞吐）。
     Finished {
         key: RequestKey,
         reason: StopReason,
@@ -356,6 +356,8 @@ pub enum ChatNetEvent {
         usage: Usage,
         /// 整轮累计：会话账单与 CLI 统计口径。
         billing: Usage,
+        /// 整轮累计吞吐：消息页脚 tok/s 口径。
+        throughput: crate::chat::agent_loop::TurnThroughput,
     },
 }
 
@@ -607,6 +609,7 @@ fn fail_turn(sender: &mpsc::UnboundedSender<AppEvent>, key: RequestKey, code: &s
         budget_exceeded: false,
         usage: Usage::default(),
         billing: Usage::default(),
+        throughput: Default::default(),
     }));
 }
 
@@ -649,6 +652,7 @@ fn report_turn(
         budget_exceeded: false,
         usage: summary.usage,
         billing: summary.billing,
+        throughput: summary.throughput,
     }));
 }
 
@@ -696,6 +700,7 @@ pub fn handle_net_event(
             budget_exceeded: _,
             usage,
             billing,
+            throughput,
         } => {
             // 登录 / 驱动错误在 lx 窗格内立即可见（AI Web 没有 DB 历史可回溯）。
             web::notify_failure(state, &key, &reason);
@@ -704,7 +709,8 @@ pub fn handle_net_event(
             // 防御 sweep：流程走完时不应还剩面板；留下就是悬挂 sender。
             let cleared =
                 ask::cancel(state, streams, &key) | approval::cancel(state, streams, &key);
-            let settled = update::on_stream_finished(state, &key, &reason, usage, billing);
+            let settled =
+                update::on_stream_finished(state, &key, &reason, usage, billing, throughput);
             settled | cleared
         }
     }

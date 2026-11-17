@@ -165,6 +165,8 @@ fn lx_task_output_and_agents_detail_selection_scroll_and_copy() {
             duration_ms: None,
             reports: Vec::new(),
             attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
         });
         target.lx.agents.runs.push(run);
     }
@@ -287,6 +289,8 @@ fn lx_task_output_and_agents_detail_selection_scroll_and_copy() {
                 duration_ms: None,
                 reports: Vec::new(),
                 attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
             });
         }
         run.follow = false;
@@ -1305,6 +1309,8 @@ fn approval_non_item_wheel_and_hover_do_not_penetrate_history_or_mention() {
                     duration_ms: None,
                     reports: Vec::new(),
                     attachments: Vec::new(),
+                    turn_output_tokens: None,
+                    decode_ms: None,
                 });
         }
         target.lx.chat.follow_bottom = false;

@@ -99,6 +99,7 @@ pub(super) fn start_recipient(
             },
             Default::default(),
             Default::default(),
+            Default::default(),
         );
         let _ = sender.send(AppEvent::Btw(BtwEvent::RecipientFailed {
             pane: pending.pane,
@@ -151,6 +152,7 @@ pub(super) fn start_recipient(
                 &TurnOutcome::Failed {
                     error_code: "context unavailable".to_string(),
                 },
+                Default::default(),
                 Default::default(),
                 Default::default(),
             );
@@ -305,6 +307,7 @@ pub(super) fn start_recipient(
                     },
                     usage: Default::default(),
                     billing: Default::default(),
+                    throughput: Default::default(),
                     budget_exceeded: false,
                 }
             }
@@ -315,6 +318,7 @@ pub(super) fn start_recipient(
             budget_exceeded: summary.budget_exceeded,
             usage: summary.usage,
             billing: summary.billing,
+            throughput: summary.throughput,
         }));
     });
     true
@@ -467,6 +471,7 @@ pub(crate) fn handle_net_event(
             reason,
             usage,
             billing,
+            throughput,
             ..
         } => finish_run(
             state,
@@ -478,6 +483,7 @@ pub(crate) fn handle_net_event(
             reason,
             usage,
             billing,
+            throughput,
         ),
     }
 }
@@ -506,6 +512,7 @@ pub(super) fn finish_run(
     reason: StopReason,
     usage: crate::db::chat::Usage,
     billing: crate::db::chat::Usage,
+    throughput: crate::chat::agent_loop::TurnThroughput,
 ) -> bool {
     let Some(run) = streams.btw.runs.remove(key) else {
         return false;
@@ -519,6 +526,7 @@ pub(super) fn finish_run(
         assistant_id,
         &reason,
         usage,
+        throughput,
         duration_ms,
     );
     let mut parts = crate::app::update::btw_parts(state, child_session, assistant_id);
@@ -548,6 +556,11 @@ pub(super) fn finish_run(
             &outcome,
             usage,
             billing,
+            crate::db::chat::TurnStats {
+                output_tokens: (throughput.output_tokens > 0).then_some(throughput.output_tokens),
+                decode_ms: (throughput.decode_ms > 0).then_some(throughput.decode_ms),
+                duration_ms: Some(duration_ms),
+            },
         ) {
             Ok(completion) => {
                 batch_terminal = completion.batch_terminal;

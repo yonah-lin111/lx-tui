@@ -4640,6 +4640,8 @@ fn lx_refer_panel_triggers_confirms_and_quick_deletes() {
                     width: None,
                     height: None,
                 }],
+                turn_output_tokens: None,
+                decode_ms: None,
             });
     }
 

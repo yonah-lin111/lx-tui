@@ -694,6 +694,7 @@ fn finished_run_records_status_and_tokens() {
             output: Some(3),
             ..Usage::default()
         },
+        Default::default(),
     ));
     let agents = &state.pane_anywhere(pane).expect("pane").lx.agents;
     let run = agents.by_session("sess-a").expect("run");
@@ -752,6 +753,8 @@ fn parent_tool_message(
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     }
 }
 
@@ -1143,6 +1146,7 @@ fn subagent_loaded_and_finished_trigger_idle_eviction() {
         "completed",
         None,
         crate::db::chat::Usage::default(),
+        Default::default(),
     ));
     let agents = &state.pane_anywhere(pane).expect("pane").lx.agents;
     assert!(

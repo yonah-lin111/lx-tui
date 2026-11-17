@@ -41,6 +41,8 @@ fn assistant_message(sequence: i64, input: i64, output: i64) -> crate::app::stat
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     }
 }
 
@@ -752,6 +754,8 @@ fn user_message_with_sequence(
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     }
 }
 
@@ -774,6 +778,8 @@ fn assistant_message_with_sequence(id: &str, sequence: i64) -> crate::app::state
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     }
 }
 

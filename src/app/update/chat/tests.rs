@@ -398,7 +398,8 @@ fn finish_moves_to_finishing_then_idle_with_usage() {
             output: Some(7),
             ..Default::default()
         },
-        Usage::default()
+        Usage::default(),
+        Default::default(),
     ));
     let target = state.pane_anywhere(pane).unwrap();
     assert!(matches!(
@@ -451,6 +452,7 @@ fn finish_ack_failure_keeps_partial_and_shows_error() {
         },
         Usage::default(),
         Usage::default(),
+        Default::default(),
     );
     assert!(on_finish_ack(&mut state, &key, false), "失败提示");
     // 仍处于 Finishing（保存失败）：不伪装成可恢复历史。
@@ -494,6 +496,7 @@ fn interrupted_partial_stays_visible_but_new_turn_can_start() {
         &StopReason::Cancelled,
         Usage::default(),
         Usage::default(),
+        Default::default(),
     );
     assert!(on_finish_ack(&mut state, &key, true));
     // partial 保留展示。
@@ -645,6 +648,7 @@ fn model_switch_only_affects_next_turn() {
         &StopReason::Complete,
         Usage::default(),
         Usage::default(),
+        Default::default(),
     );
     on_finish_ack(&mut state, &key, true);
     state.pane_mut_anywhere(pane).unwrap().lx.input = "第二问".into();
@@ -689,6 +693,7 @@ fn usage_unknown_shows_none_not_zero() {
         &StopReason::Complete,
         Usage::default(),
         Usage::default(),
+        Default::default(),
     );
     let target = state.pane_anywhere(pane).unwrap();
     assert_eq!(target.lx.chat.context_tokens, None, "未知不显示上下文");
@@ -723,6 +728,7 @@ fn slash_new_unbinds_session_and_keeps_stream_writing() {
         &StopReason::Complete,
         Usage::default(),
         Usage::default(),
+        Default::default(),
     );
     // 无论状态如何，事件不串到新会话。
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.chat.messages.len(), 0);
@@ -958,6 +964,8 @@ fn append_stream_delta_merges_adjacent_same_kind() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     chat.append_stream_delta(PartKind::Text, "a", None);
     chat.append_stream_delta(PartKind::Text, "b", None);
@@ -993,6 +1001,8 @@ fn signature_metadata_binds_to_reasoning_part() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     chat.append_stream_delta(PartKind::Reasoning, "思考", None);
     // 空文本 + 签名元数据：绑定到相邻 reasoning part。
@@ -1459,6 +1469,8 @@ fn ctrl_o_on_mcp_card_is_a_noop() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     };
     assistant.push_tool(call);
     state

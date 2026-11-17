@@ -485,6 +485,8 @@ fn agents_history_shares_the_same_text_hit() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     let mut lx = Lx::new();
     lx.task = Some(crate::app::state::TaskPage {
@@ -553,6 +555,8 @@ fn btw_history_shares_the_same_text_hit() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     };
     message.steps.push(AssistantStepView::Part {
         position: 1,

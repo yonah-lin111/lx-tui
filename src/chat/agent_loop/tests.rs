@@ -415,7 +415,11 @@ impl Script {
             deltas.push(ChatDelta::Finished {
                 reason: stop.clone(),
             });
-            std::future::ready(StreamOutcome { deltas, stop })
+            std::future::ready(StreamOutcome {
+                deltas,
+                stop,
+                metrics: Default::default(),
+            })
         }
     }
 
@@ -1191,4 +1195,75 @@ async fn executor_subagent_at_depth_limit_gets_stable_depth_error() {
         ],
         "失败结果仍走 begin/finish 落库"
     );
+}
+
+/// 整轮吞吐：多步先求和再相除；失败/隐藏未流式推理不污染或回退请求窗口。
+#[test]
+fn throughput_accumulates_steps_and_falls_back_for_hidden_reasoning() {
+    use crate::chat::events::StreamStepMetrics;
+    use crate::db::chat::Usage;
+
+    let mut throughput = super::TurnThroughput::default();
+    super::accumulate_step_throughput(
+        &mut throughput,
+        Usage {
+            output: Some(30),
+            reasoning: Some(10),
+            ..Usage::default()
+        },
+        StreamStepMetrics {
+            request_ms: 1_000,
+            decode_ms: 400,
+            has_first_token: true,
+            streamed_reasoning: true,
+        },
+    );
+    super::accumulate_step_throughput(
+        &mut throughput,
+        Usage {
+            output: Some(70),
+            ..Usage::default()
+        },
+        StreamStepMetrics {
+            request_ms: 900,
+            decode_ms: 600,
+            has_first_token: true,
+            streamed_reasoning: false,
+        },
+    );
+    assert_eq!(throughput.output_tokens, 100);
+    assert_eq!(throughput.decode_ms, 1_000);
+
+    // 隐藏未流式思考：虽然流里没收到 thinking，usage 报了 reasoning，回退请求窗口。
+    super::accumulate_step_throughput(
+        &mut throughput,
+        Usage {
+            output: Some(5),
+            reasoning: Some(20),
+            ..Usage::default()
+        },
+        StreamStepMetrics {
+            request_ms: 2_000,
+            decode_ms: 100,
+            has_first_token: true,
+            streamed_reasoning: false,
+        },
+    );
+    assert_eq!(throughput.decode_ms, 3_000);
+
+    // 无输出或零窗口的步不计入。
+    super::accumulate_step_throughput(
+        &mut throughput,
+        Usage {
+            output: Some(0),
+            ..Usage::default()
+        },
+        StreamStepMetrics {
+            request_ms: 500,
+            decode_ms: 500,
+            has_first_token: true,
+            streamed_reasoning: false,
+        },
+    );
+    assert_eq!(throughput.output_tokens, 105);
 }

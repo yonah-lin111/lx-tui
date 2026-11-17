@@ -757,29 +757,6 @@ impl Database {
         Ok(())
     }
 
-    /// 终态提交的事务内版本；调用方负责把回答者/批次更新放进同一事务。
-    pub(crate) fn finish_with_optional_parts_in_tx(
-        &self,
-        transaction: &rusqlite::Transaction<'_>,
-        workspace_external: &str,
-        assistant_message_id: &str,
-        parts: Option<&[ChatPart]>,
-        outcome: &TurnOutcome,
-        usage: Usage,
-        billing: Usage,
-    ) -> Result<()> {
-        self.finish_with_optional_parts_and_stats_in_tx(
-            transaction,
-            workspace_external,
-            assistant_message_id,
-            parts,
-            outcome,
-            usage,
-            billing,
-            TurnStats::default(),
-        )
-    }
-
     /// 终态提交的事务内版本（带整轮吞吐快照）；调用方负责把回答者/批次更新放进同一事务。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn finish_with_optional_parts_and_stats_in_tx(

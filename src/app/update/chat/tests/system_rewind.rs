@@ -37,6 +37,8 @@ fn text_message(id: &str, role: &str, sequence: i64, turn_index: i64) -> ChatMes
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     }
 }
 

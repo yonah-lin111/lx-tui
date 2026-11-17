@@ -682,7 +682,9 @@ fn finish_tool_call_persists_model_output_separately() {
             "{\"path\":\"a.rs\"}",
         )
         .expect("begin tool");
-    database.mark_tool_running(&workspace, &ticket).expect("running");
+    database
+        .mark_tool_running(&workspace, &ticket)
+        .expect("running");
     let result = ToolCallResult::completed(Some("{\"content\":\"raw\"}".into()))
         .with_model_output("file a.rs\nline 1");
     database
@@ -692,8 +694,14 @@ fn finish_tool_call_persists_model_output_separately() {
         .load_tool_calls_for_session(&workspace, &committed.session_id)
         .expect("load");
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].model_output.as_deref(), Some("file a.rs\nline 1"));
-    assert_eq!(records[0].result_json.as_deref(), Some("{\"content\":\"raw\"}"));
+    assert_eq!(
+        records[0].model_output.as_deref(),
+        Some("file a.rs\nline 1")
+    );
+    assert_eq!(
+        records[0].result_json.as_deref(),
+        Some("{\"content\":\"raw\"}")
+    );
     // 幂等重放要求模型文本也一致，不能只看 result_json。
     database
         .finish_tool_call(&workspace, &ticket, &result)

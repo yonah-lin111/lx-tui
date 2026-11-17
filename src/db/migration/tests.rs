@@ -1251,15 +1251,17 @@ fn v33_database_upgrades_to_v34_with_turn_metric_columns() {
     // 会话 external_id 由程序生成，直接取首条会话的消息验证数据保留。
     let session_id: String = database
         .conn
-        .query_row(
-            "SELECT external_id FROM agent_session LIMIT 1",
-            [],
-            |row| row.get(0),
-        )
+        .query_row("SELECT external_id FROM agent_session LIMIT 1", [], |row| {
+            row.get(0)
+        })
         .expect("session");
     let messages = messages
         .filter(|rows| !rows.is_empty())
-        .or_else(|| database.load_chat_session(&workspace, &session_id).expect("load"))
+        .or_else(|| {
+            database
+                .load_chat_session(&workspace, &session_id)
+                .expect("load")
+        })
         .expect("messages");
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[1].status, "complete");

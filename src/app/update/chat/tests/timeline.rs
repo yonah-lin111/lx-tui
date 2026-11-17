@@ -223,7 +223,8 @@ fn finished_settles_reasoning_and_open_tools() {
             code: "timeout".into()
         },
         Usage::default(),
-        Usage::default()
+        Usage::default(),
+        Default::default(),
     ));
     let target = state.pane_anywhere(pane).unwrap();
     let message = &target.lx.chat.messages[1];
@@ -284,6 +285,7 @@ fn events_after_finish_are_ignored() {
         &StopReason::Complete,
         Usage::default(),
         Usage::default(),
+        Default::default(),
     );
     assert!(!on_stream_delta(
         &mut state,
@@ -340,6 +342,7 @@ fn finish_snapshot_keeps_real_positions() {
         &StopReason::Complete,
         Usage::default(),
         Usage::default(),
+        Default::default(),
     );
     let parts = state
         .effects

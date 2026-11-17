@@ -847,7 +847,10 @@ fn turn_stats_and_context_roundtrip() {
         .load_chat_session(&workspace, &committed.session_id)
         .expect("load")
         .expect("session");
-    assert_eq!(messages[0].turn_context.as_deref(), Some("<turn_context><cwd>/tmp</cwd></turn_context>"));
+    assert_eq!(
+        messages[0].turn_context.as_deref(),
+        Some("<turn_context><cwd>/tmp</cwd></turn_context>")
+    );
     let assistant = &messages[1];
     assert_eq!(assistant.turn_stats, stats);
     // 消息行 usage 仍是最后一步上下文口径，不被整轮累计污染。
@@ -866,10 +869,14 @@ fn turn_context_update_requires_owned_user_message() {
     let committed = database
         .begin_turn(&workspace, None, "question", &model())
         .expect("begin");
-    assert!(database
-        .set_user_message_turn_context(&other, &committed.user_message_id, Some("x"))
-        .is_err());
-    assert!(database
-        .set_user_message_turn_context(&workspace, "msg-missing", Some("x"))
-        .is_err());
+    assert!(
+        database
+            .set_user_message_turn_context(&other, &committed.user_message_id, Some("x"))
+            .is_err()
+    );
+    assert!(
+        database
+            .set_user_message_turn_context(&workspace, "msg-missing", Some("x"))
+            .is_err()
+    );
 }

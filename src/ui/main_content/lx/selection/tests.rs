@@ -48,6 +48,8 @@ fn assistant_markdown_lx(markdown: &str) -> Lx {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     lx.chat = chat;
     lx
@@ -382,6 +384,8 @@ fn table_selection_works_in_thinking_reports_and_subagent_detail_views() {
             delivered_at_ms: 1,
         }],
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     chat.messages.push(ChatMessageView {
         sequence: 1,
@@ -410,6 +414,8 @@ fn table_selection_works_in_thinking_reports_and_subagent_detail_views() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     // 展开汇报块与思考块
     chat.toggle_detail("r0", "report:sub-1");

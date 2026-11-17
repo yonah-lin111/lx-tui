@@ -115,6 +115,8 @@ pub enum AppEvent {
         budget_exceeded: bool,
         usage: crate::db::chat::Usage,
         billing: crate::db::chat::Usage,
+        /// 整轮累计吞吐（tok/s 口径）。
+        throughput: crate::chat::agent_loop::TurnThroughput,
     },
     /// 子 agent 运行时自动压缩完成：把摘要作为 compact 检查点写入 DB 并挂到子 agent 面板。
     SubagentAutoCompact {
@@ -778,6 +780,7 @@ fn handle_app_event(
             budget_exceeded,
             usage,
             billing,
+            throughput,
         } => {
             chat::finish_subagent_with_billing(
                 state,
@@ -788,6 +791,7 @@ fn handle_app_event(
                 budget_exceeded,
                 usage,
                 billing,
+                throughput,
             );
         }
         AppEvent::SubagentAutoCompact { key, notice, reply } => {

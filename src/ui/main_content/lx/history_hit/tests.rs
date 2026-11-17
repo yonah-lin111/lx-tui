@@ -55,6 +55,8 @@ fn assistant_msg(id: &str, content: &str) -> ChatMessageView {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     }
 }
 
@@ -254,6 +256,8 @@ fn chat_hit_on_sticky_prompt_header_does_not_fall_through_to_history() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     chat.messages.push(assistant_msg(
         "a-1",

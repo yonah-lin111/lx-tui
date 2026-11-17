@@ -108,6 +108,7 @@ impl Fixture {
                     output: Some(5),
                     ..Usage::default()
                 },
+                Default::default(),
                 report,
             )
             .expect("finish subagent");
@@ -809,6 +810,7 @@ fn enqueue_claim_cancel_and_interrupt_priority_ordering() {
                 &TurnOutcome::Complete { stop_reason: None },
                 Usage::default(),
                 Usage::default(),
+                Default::default(),
                 Some(&report()),
             )
             .expect("finish turn");
@@ -1544,6 +1546,7 @@ fn private_turn_tail_uses_sequence_boundaries_and_survives_multibyte_truncation(
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
             None,
         )
         .expect("finish private");
@@ -1587,6 +1590,7 @@ fn private_turn_tail_uses_sequence_boundaries_and_survives_multibyte_truncation(
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
             None,
         )
         .expect("finish report");
@@ -1658,6 +1662,7 @@ fn private_turn_tail_truncates_multibyte_text_at_a_char_boundary() {
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
             None,
         )
         .expect("finish private");

@@ -1298,6 +1298,7 @@ async fn multi_step_token_budget_exceeded_marks_subagent_idle_with_partial_repor
         true,
         crate::db::chat::Usage::default(),
         crate::db::chat::Usage::default(),
+        Default::default(),
     ));
     let run = state
         .pane_anywhere(key.pane)

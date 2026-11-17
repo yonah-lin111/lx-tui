@@ -373,6 +373,8 @@ pub fn seed_chat_model(
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     chat.messages.push(ChatMessageView {
         id: assistant_id.to_string(),
@@ -391,6 +393,8 @@ pub fn seed_chat_model(
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     chat.request = RequestState::Streaming {
         key,

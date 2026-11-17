@@ -402,11 +402,13 @@ async fn steer_injection_resets_step_usage_for_new_assistant_while_preserving_bi
             StreamOutcome {
                 deltas,
                 stop: StopReason::Complete,
+                metrics: Default::default(),
             }
         } else {
             StreamOutcome {
                 deltas: Vec::new(),
                 stop: StopReason::Cancelled,
+                metrics: Default::default(),
             }
         };
         std::future::ready(outcome)

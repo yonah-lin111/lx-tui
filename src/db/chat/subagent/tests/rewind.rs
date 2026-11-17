@@ -68,6 +68,7 @@ fn private_input_ids_return_panel_follow_ups_and_reports() {
             &complete(),
             Usage::default(),
             Usage::default(),
+            Default::default(),
             None,
         )
         .expect("finish private turn");
@@ -233,6 +234,7 @@ fn spawn_input_and_parent_send_input_and_report_turns_are_not_undoable() {
             &complete(),
             Usage::default(),
             Usage::default(),
+            Default::default(),
             None,
         )
         .expect("finish tool");

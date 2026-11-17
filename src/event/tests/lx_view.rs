@@ -181,6 +181,8 @@ fn lx_view_content_click_focuses_and_starts_selection() {
                 duration_ms: None,
                 reports: Vec::new(),
                 attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
             });
     }
     crate::app::update::focus_prompt(&mut state);
@@ -467,6 +469,8 @@ fn lx_card_click_toggles_expansion_on_release() {
             input_tokens: None,
             output_tokens: None,
             cache_read_tokens: None,
+            turn_output_tokens: None,
+            decode_ms: None,
             duration_ms: None,
             reports: Vec::new(),
             attachments: Vec::new(),
@@ -579,6 +583,8 @@ fn lx_history_selection_waits_for_copy_shortcut_and_follows_wheel_scroll() {
                     duration_ms: None,
                     reports: Vec::new(),
                     attachments: Vec::new(),
+                    turn_output_tokens: None,
+                    decode_ms: None,
                 });
         }
         target.lx.chat.follow_bottom = false;
@@ -904,6 +910,8 @@ fn lx_history_wheel_scrolls_by_wheel_lines_and_clamps() {
                     duration_ms: None,
                     reports: Vec::new(),
                     attachments: Vec::new(),
+                    turn_output_tokens: None,
+                    decode_ms: None,
                 });
         }
         target.lx.chat.follow_bottom = false;
@@ -1047,6 +1055,8 @@ fn lx_expanded_thinking_table_double_click_selects_word_without_collapsing_card(
                 duration_ms: None,
                 reports: Vec::new(),
                 attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
             });
         target.lx.chat.toggle_reasoning(0, 0);
         assert!(target.lx.chat.reasoning_expanded(0, 0));
@@ -1152,6 +1162,8 @@ fn lx_code_block_copy_button_click_shows_pane_toast_keeps_selection_and_ignores_
                 duration_ms: None,
                 reports: Vec::new(),
                 attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
             });
     }
 
@@ -1284,6 +1296,8 @@ fn code_block_chrome_double_or_triple_click_does_not_leave_invisible_selection()
                 duration_ms: None,
                 reports: Vec::new(),
                 attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
             });
     }
 

@@ -12,7 +12,7 @@ use crate::chat::agent::{
     AgentStatusView, MAX_WAIT_TARGETS, SubagentReportView, synthesize_partial_report_body,
 };
 use crate::chat::agent_loop::TurnOutcome as LoopOutcome;
-use crate::db::chat::{CompactCommit, ReportPayload};
+use crate::db::chat::{CompactCommit, ReportPayload, TurnStats};
 use crate::db::{Database, new_external_id, now_ms};
 
 use super::*;
@@ -37,6 +37,7 @@ impl ExecSubagentPool {
                 &TurnOutcome::Interrupted,
                 Usage::default(),
                 Usage::default(),
+                Default::default(),
                 None,
             ) {
                 tracing::warn!(target: "lx::exec", code = error.code(), "subagent shutdown finish failed");
@@ -133,6 +134,13 @@ impl ExecSubagentPool {
             &outcome,
             summary.usage,
             summary.billing,
+            TurnStats {
+                output_tokens: (summary.throughput.output_tokens > 0)
+                    .then_some(summary.throughput.output_tokens),
+                decode_ms: (summary.throughput.decode_ms > 0)
+                    .then_some(summary.throughput.decode_ms),
+                duration_ms: Some(now_ms().saturating_sub(handle.started_at_ms).max(0)),
+            },
             report.as_ref(),
         ) {
             tracing::warn!(target: "lx::exec", code = error.code(), "subagent finish failed");

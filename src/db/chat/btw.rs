@@ -10,7 +10,7 @@ use std::path::Path;
 
 use rusqlite::{OptionalExtension, params};
 
-use super::{ChatMessage, ModelSnapshot, TurnOutcome, Usage};
+use super::{ChatMessage, ModelSnapshot, TurnOutcome, TurnStats, Usage};
 use crate::db::chat::next_session_sequence;
 use crate::db::{Database, DbError, Result, new_external_id, now_ms};
 
@@ -732,13 +732,14 @@ impl Database {
         outcome: &TurnOutcome,
         usage: Usage,
         billing: Usage,
+        stats: TurnStats,
     ) -> Result<BtwRecipientCompletion> {
         let workspace_external = self
             .workspace_external_id(workspace)?
             .ok_or(DbError::WorkspaceMissing)?;
         let now = now_ms();
         let transaction = self.write_transaction()?;
-        self.finish_with_optional_parts_in_tx(
+        self.finish_with_optional_parts_and_stats_in_tx(
             &transaction,
             &workspace_external,
             assistant_message_id,
@@ -746,6 +747,7 @@ impl Database {
             outcome,
             usage,
             billing,
+            stats,
         )?;
         let (status, error_code) = match outcome {
             TurnOutcome::Complete { .. } => ("completed", None),

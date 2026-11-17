@@ -847,6 +847,10 @@ pub struct ChatMessageView {
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
     pub cache_read_tokens: Option<i64>,
+    /// 整轮累计输出（含思考）；旧历史为 None，页脚回退 `output_tokens`。
+    pub turn_output_tokens: Option<i64>,
+    /// 整轮纯生成耗时（毫秒）；None 表示旧历史，不显示 tok/s。
+    pub decode_ms: Option<i64>,
     /// 该轮耗时（毫秒；未完成或时间戳缺失为 None）。
     pub duration_ms: Option<i64>,
     /// 子 agent 汇报（仅报告行非空；损坏 JSON 按空集合处理）。

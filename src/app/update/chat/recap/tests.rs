@@ -35,6 +35,8 @@ fn text_message(id: &str, turn: i64, role: &str, text: &str) -> ChatMessageView 
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     }
 }
 

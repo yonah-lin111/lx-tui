@@ -11,7 +11,10 @@ use tokio::sync::{mpsc, watch};
 
 use crate::logging::{PayloadCapture, PayloadMeta, PayloadRequest};
 
-use super::events::{ChatDelta, ChatRequest, MAX_FRAME_BYTES, MAX_TOTAL_TEXT_BYTES, StopReason};
+use super::events::{
+    ChatDelta, ChatRequest, MAX_FRAME_BYTES, MAX_TOTAL_TEXT_BYTES, PartKind, StopReason,
+    StreamStepMetrics,
+};
 use super::sse::{SseFrame, SseParser};
 use super::transport::tools::{TOOLS_UNSUPPORTED_CODE, is_tools_unsupported_status};
 use super::transport::{self, TransportRequest};
@@ -23,6 +26,8 @@ pub struct StreamOutcome {
     pub deltas: Vec<ChatDelta>,
     /// 最终结束原因（Cancelled / Failed / Complete）。
     pub stop: StopReason,
+    /// 最后一次尝试的纯生成耗时指标；测试桩可用默认值。
+    pub metrics: StreamStepMetrics,
 }
 
 /// 等待「取消」信号；**发送端全部被丢弃不算取消**。
@@ -188,6 +193,7 @@ pub async fn run_stream_with_log(
                     reason: stop.clone(),
                 }],
                 stop,
+                metrics: StreamStepMetrics::default(),
             };
         }
     };
@@ -216,13 +222,14 @@ pub async fn run_stream_with_log(
     );
     let mut deltas = Vec::new();
     let mut attempt = 0u32;
+    let mut metrics = StreamStepMetrics::default();
     let stop = loop {
         if *cancel.borrow() {
             break StopReason::Cancelled;
         }
         let attempt_started = Instant::now();
         let before = deltas.len();
-        let reason = stream_once(
+        let (reason, attempt_metrics) = stream_once(
             &built,
             transport_kind,
             idle_timeout,
@@ -232,8 +239,10 @@ pub async fn run_stream_with_log(
             &request_id,
             log,
             attempt,
+            attempt_started,
         )
         .await;
+        metrics = attempt_metrics;
         tracing::debug!(
             target: "lx::agent::request",
             request_id = %request_id,
@@ -310,9 +319,13 @@ pub async fn run_stream_with_log(
         &request,
         &deltas,
         &stop,
-        elapsed_ms as i64,
+        metrics.request_ms,
     );
-    StreamOutcome { deltas, stop }
+    StreamOutcome {
+        deltas,
+        stop,
+        metrics,
+    }
 }
 
 /// 本响应是否仍可安全重试：零增量、零工具输入，且错误属于临时故障。
@@ -403,7 +416,8 @@ async fn stream_once(
     request_id: &str,
     log: &StreamLog,
     attempt: u32,
-) -> StopReason {
+    attempt_started: Instant,
+) -> (StopReason, StreamStepMetrics) {
     let mut capture = PayloadCapture::start(
         crate::logging::payload_enabled(),
         crate::logging::active_log_dir(),
@@ -418,6 +432,7 @@ async fn stream_once(
             tools_requested: built.tools_requested,
         },
     );
+    let mut timing = StreamTiming::default();
     let reason = stream_once_inner(
         built,
         transport_kind,
@@ -427,11 +442,56 @@ async fn stream_once(
         on_delta,
         request_id,
         &mut capture,
+        &mut timing,
     )
     .await;
+    let stream_ended = Instant::now();
+    let metrics = StreamStepMetrics {
+        request_ms: stream_ended
+            .saturating_duration_since(attempt_started)
+            .as_millis() as i64,
+        decode_ms: stream_ended
+            .saturating_duration_since(timing.first_token_at.unwrap_or(attempt_started))
+            .as_millis() as i64,
+        has_first_token: timing.first_token_at.is_some(),
+        streamed_reasoning: timing.streamed_reasoning,
+    };
     let error = (!matches!(reason, StopReason::Complete)).then(|| reason.as_str());
     capture.finish(error);
-    reason
+    (reason, metrics)
+}
+
+/// 单次流尝试内的首个输出时刻与思考流特征。
+#[derive(Default)]
+struct StreamTiming {
+    first_token_at: Option<Instant>,
+    streamed_reasoning: bool,
+}
+
+impl StreamTiming {
+    /// 记录一批新增量中的首个输出事件与思考内容（只读扫描，不改增量）。
+    fn observe(&mut self, deltas: &[ChatDelta]) {
+        for delta in deltas {
+            if self.first_token_at.is_none() && is_first_output_delta(delta) {
+                self.first_token_at = Some(Instant::now());
+            }
+            if let ChatDelta::Part(part) = delta
+                && part.kind == PartKind::Reasoning
+                && !part.text.is_empty()
+            {
+                self.streamed_reasoning = true;
+            }
+        }
+    }
+}
+
+/// 首个真实输出：非空正文/思考，或工具参数开始流入。
+fn is_first_output_delta(delta: &ChatDelta) -> bool {
+    match delta {
+        ChatDelta::Part(part) => !part.text.is_empty(),
+        ChatDelta::ToolInputStarted { .. } | ChatDelta::ToolInputDelta { .. } => true,
+        _ => false,
+    }
 }
 
 // 同上：与 stream_once 保持一一对应，避免额外抽象层。
@@ -445,6 +505,7 @@ async fn stream_once_inner(
     on_delta: &mut impl FnMut(&[ChatDelta]),
     request_id: &str,
     capture: &mut PayloadCapture,
+    timing: &mut StreamTiming,
 ) -> StopReason {
     let client = match reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
@@ -569,6 +630,7 @@ async fn stream_once_inner(
                         deltas,
                         StopReason::Failed { code },
                         on_delta,
+                        timing,
                     );
                 }
                 Ok(None) => break,
@@ -586,6 +648,7 @@ async fn stream_once_inner(
                             code: "timeout".into(),
                         },
                         on_delta,
+                        timing,
                     );
                 }
             },
@@ -601,6 +664,7 @@ async fn stream_once_inner(
                     deltas,
                     StopReason::Cancelled,
                     on_delta,
+                    timing,
                 );
             }
         };
@@ -618,11 +682,19 @@ async fn stream_once_inner(
                     code: "frame exceeds size limit".into(),
                 },
                 on_delta,
+                timing,
             );
         }
         for frame in parser.take_frames() {
             capture.record_frame(frame.event.as_deref(), &frame.data);
-            match decode_frame(decoder.as_mut(), &frame, deltas, &mut total_text, on_delta) {
+            match decode_frame(
+                decoder.as_mut(),
+                &frame,
+                deltas,
+                &mut total_text,
+                on_delta,
+                timing,
+            ) {
                 Ok(()) => {}
                 Err(code) => {
                     tracing::warn!(
@@ -638,6 +710,7 @@ async fn stream_once_inner(
                         deltas,
                         StopReason::Failed { code },
                         on_delta,
+                        timing,
                     );
                 }
             }
@@ -646,8 +719,14 @@ async fn stream_once_inner(
     // EOF：半帧 flush（协议层判定完成性）。
     if let Some(frame) = parser.flush() {
         capture.record_frame(frame.event.as_deref(), &frame.data);
-        if let Err(code) = decode_frame(decoder.as_mut(), &frame, deltas, &mut total_text, on_delta)
-        {
+        if let Err(code) = decode_frame(
+            decoder.as_mut(),
+            &frame,
+            deltas,
+            &mut total_text,
+            on_delta,
+            timing,
+        ) {
             tracing::warn!(
                 target: "lx::agent::request",
                 request_id,
@@ -661,11 +740,13 @@ async fn stream_once_inner(
                 deltas,
                 StopReason::Failed { code },
                 on_delta,
+                timing,
             );
         }
     }
     let residual = decoder.finish();
     if !residual.is_empty() {
+        timing.observe(&residual);
         on_delta(&residual);
         deltas.extend(residual);
     }
@@ -711,6 +792,7 @@ fn decode_frame(
     deltas: &mut Vec<ChatDelta>,
     total_text: &mut usize,
     on_delta: &mut impl FnMut(&[ChatDelta]),
+    timing: &mut StreamTiming,
 ) -> Result<(), String> {
     // [DONE] 标记：OpenAI 兼容流的正常结束信号，等价于完成（EOF 后据此判定完成，
     // 不再误报 "stream ended without completion"）。跳过 JSON 解析。
@@ -735,6 +817,7 @@ fn decode_frame(
         deltas.push(delta);
     }
     if !fresh.is_empty() {
+        timing.observe(&fresh);
         on_delta(&fresh);
     }
     Ok(())
@@ -746,9 +829,11 @@ fn finalize_partial(
     deltas: &mut Vec<ChatDelta>,
     stop: StopReason,
     on_delta: &mut impl FnMut(&[ChatDelta]),
+    timing: &mut StreamTiming,
 ) -> StopReason {
     let residual = decoder.finish();
     if !residual.is_empty() {
+        timing.observe(&residual);
         on_delta(&residual);
         deltas.extend(residual);
     }

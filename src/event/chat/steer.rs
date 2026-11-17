@@ -167,6 +167,8 @@ pub(crate) fn deliver(
         duration_ms: None,
         reports: Vec::new(),
         attachments: committed.attachments.clone(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     target.lx.chat.messages.push(ChatMessageView {
         sequence: committed.assistant_sequence,
@@ -185,6 +187,8 @@ pub(crate) fn deliver(
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     target
         .lx
@@ -426,6 +430,8 @@ fn apply_steer_segment(
         duration_ms: None,
         reports: Vec::new(),
         attachments: committed.attachments.clone(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     chat.mark_steered_user_message(&committed.user_message_id);
     chat.messages.push(ChatMessageView {
@@ -445,6 +451,8 @@ fn apply_steer_segment(
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     });
     chat.set_message_time(&committed.user_message_id, committed.created_at_ms);
     chat.set_message_time(&committed.assistant_message_id, committed.created_at_ms);

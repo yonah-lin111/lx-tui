@@ -12,6 +12,9 @@ use crate::ui::text;
 /// 耗时短格式：统一在 [`text::format_duration`]（loading 行与思考块共用）。
 pub(crate) use crate::ui::text::format_duration;
 
+/// 有效生成窗口下限：短于此的爆发包不显示 tok/s（避免 `5000 tok/s` 噪声）。
+pub(crate) const MIN_TPS_DECODE_MS: i64 = 250;
+
 /// 本轮统计行（assistant 消息末尾）：`模型 · 2.9k in · 307 out · 33.4 tok/s · 2.7s`。
 ///
 /// 缓存命中率已移到输入框底边状态行（整个对话累计值），这里不再出现。
@@ -25,13 +28,22 @@ pub(crate) fn stats_line(message: &ChatMessageView, width: u16) -> Option<String
         .as_deref()
         .filter(|model| !model.is_empty());
     let input = message.input_tokens.filter(|tokens| *tokens > 0);
-    let output = message.output_tokens.filter(|tokens| *tokens > 0);
+    // `out` 展示整轮累计（含思考）；旧历史回退最后一步输出。
+    let output = message
+        .turn_output_tokens
+        .or(message.output_tokens)
+        .filter(|tokens| *tokens > 0);
     let duration = message.duration_ms.filter(|duration| *duration > 0);
-    let speed = output.zip(duration).and_then(|(output, duration)| {
-        let speed = output as f64 / (duration as f64 / 1000.0);
-        (speed.is_finite() && speed >= 0.05)
-            .then(|| format!("{speed:.1}{}", text::LX_CHAT_STATS_SPEED_SUFFIX))
-    });
+    // tok/s 只衡量纯生成窗口：失败轮、缺 v34 数据或窗口过短一律不显示。
+    let speed = (message.status != "failed")
+        .then(|| message.turn_output_tokens.zip(message.decode_ms))
+        .flatten()
+        .filter(|(_, decode_ms)| *decode_ms >= MIN_TPS_DECODE_MS)
+        .and_then(|(output, decode_ms)| {
+            let speed = output as f64 / (decode_ms as f64 / 1000.0);
+            (speed.is_finite() && speed >= 0.05)
+                .then(|| format!("{speed:.1}{}", text::LX_CHAT_STATS_SPEED_SUFFIX))
+        });
     let duration_label = duration.map(format_duration);
     let input_label = input.map(|tokens| {
         format!(

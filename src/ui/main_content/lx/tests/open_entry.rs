@@ -53,6 +53,8 @@ fn command_message(call_id: &str, session_id: u64) -> ChatMessageView {
         input_tokens: None,
         output_tokens: None,
         cache_read_tokens: None,
+        turn_output_tokens: None,
+        decode_ms: None,
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
@@ -142,6 +144,8 @@ fn file_message(call_id: &str) -> ChatMessageView {
         input_tokens: None,
         output_tokens: None,
         cache_read_tokens: None,
+        turn_output_tokens: None,
+        decode_ms: None,
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
@@ -339,6 +343,8 @@ fn folded_thinking_and_long_param_are_clickable() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     }];
     lx.chat.follow_bottom = true;
     let view = history_view(area, &lx, &mut PaneCache::default()).expect("历史区");
@@ -401,6 +407,8 @@ fn folded_thinking_and_long_param_are_clickable() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     }];
     lx.chat.follow_bottom = true;
     let view = history_view(area, &lx, &mut PaneCache::default()).expect("历史区");

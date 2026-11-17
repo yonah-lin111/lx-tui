@@ -21,6 +21,8 @@ fn message(sequence: i64, role: &str, input: Option<i64>, output: Option<i64>) -
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
     }
 }
 

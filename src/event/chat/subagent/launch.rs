@@ -329,6 +329,7 @@ pub(super) fn launch_child_turn(
                     budget_exceeded: false,
                     usage: Usage::default(),
                     billing: Usage::default(),
+                    throughput: Default::default(),
                 }));
                 return;
             }
@@ -379,6 +380,7 @@ pub(super) fn launch_child_turn(
             budget_exceeded: summary.budget_exceeded,
             usage: summary.usage,
             billing: summary.billing,
+            throughput: summary.throughput,
         }));
     });
     Ok(())
