@@ -109,7 +109,10 @@ fn btw_context_stops_at_the_owning_qa() {
         !reference.contains("later question"),
         "later main QA must not leak into the side thread"
     );
-    assert_eq!(text_of(&items[1]), "why did it fail?");
+    assert_eq!(
+        text_of(items.last().expect("current question")),
+        "why did it fail?"
+    );
     assert!(reference.contains("answerer=\"lx\""));
 }
 
