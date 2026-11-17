@@ -132,6 +132,8 @@ pub enum AgentHostRequest {
     FinishTool {
         ticket: ToolCallTicket,
         outcome: ToolOutcome,
+        /// 同轮模型可见文本（已截断）；与历史回放共用同一份字节。
+        model_output: Option<String>,
         reply: oneshot::Sender<Result<(), HostError>>,
     },
     /// 把沙箱提权申请交给 UI；回执丢失（窗格关闭）等价于取消。
@@ -197,6 +199,7 @@ pub trait AgentHost: Send {
         &mut self,
         ticket: ToolCallTicket,
         outcome: ToolOutcome,
+        model_output: Option<String>,
     ) -> impl Future<Output = Result<(), HostError>> + Send
     where
         Self: Sized,
@@ -206,6 +209,7 @@ pub trait AgentHost: Send {
             self.send(AgentHostRequest::FinishTool {
                 ticket,
                 outcome,
+                model_output,
                 reply,
             });
             match receiver.await {
@@ -664,7 +668,7 @@ where
             };
             if *cancel.borrow() {
                 // 已入库 pending 但尚未执行：结算为 cancelled，绝不执行文件 IO。
-                let _ = host.finish_tool(ticket, ToolOutcome::Cancelled).await;
+                let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                 cancel_unstarted(&mut host, remaining).await;
                 return TurnSummary::interrupted(usage)
                     .with_billing(billing)
@@ -703,7 +707,7 @@ where
                     {
                         Ok(outcome) => outcome.into_result(),
                         Err(HostError::Cancelled) => {
-                            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled).await;
+                            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                             cancel_unstarted(&mut host, remaining).await;
                             return TurnSummary::interrupted(usage)
                                 .with_billing(billing)
@@ -726,7 +730,8 @@ where
                             Err(HostError::Cancelled) => {
                                 // 本轮被取消：只结算这一行，未开始的调用按 cancelled
                                 // 处理，不再采样。
-                                let _ = host.finish_tool(ticket, ToolOutcome::Cancelled).await;
+                                let _ =
+                                    host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                                 cancel_unstarted(&mut host, remaining).await;
                                 return TurnSummary::interrupted(usage)
                                     .with_billing(billing)
@@ -739,7 +744,7 @@ where
                                 )
                                 .into_result(Vec::new());
                                 let _ = host
-                                    .finish_tool(ticket, ToolOutcome::Executed(failure))
+                                    .finish_tool(ticket, ToolOutcome::Executed(failure), None)
                                     .await;
                                 return TurnSummary::failed(code, usage)
                                     .with_billing(billing)
@@ -791,7 +796,7 @@ where
             };
             // MCP 取消不是工具结果：按用户取消结算，不再采样。
             if result.error_code() == Some(ToolErrorCode::Cancelled) {
-                let _ = host.finish_tool(ticket, ToolOutcome::Cancelled).await;
+                let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                 cancel_unstarted(&mut host, remaining).await;
                 return TurnSummary::interrupted(usage)
                     .with_billing(billing)
@@ -859,7 +864,7 @@ where
             tracing::debug!(target: "lx::agent", call_id = %call_id, "cancelled unstarted tool call");
             continue;
         };
-        let _ = host.finish_tool(ticket, ToolOutcome::Cancelled).await;
+        let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
     }
 }
 

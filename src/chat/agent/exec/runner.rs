@@ -258,8 +258,9 @@ impl ExecRunner<'_> {
             AgentHostRequest::FinishTool {
                 ticket,
                 outcome,
+                model_output,
                 reply,
-            } => self.finish_tool(ticket, outcome, reply, processor),
+            } => self.finish_tool(ticket, outcome, model_output, reply, processor),
             AgentHostRequest::ApproveSandbox { reply, .. } => {
                 // 无头/子 agent 路径没有交互审批面：拒绝并让模型如实报告。
                 let _ = reply.send(Err(HostError::Failed {
@@ -345,10 +346,11 @@ impl ExecRunner<'_> {
         &mut self,
         ticket: crate::db::chat::ToolCallTicket,
         outcome: ToolOutcome,
+        model_output: Option<String>,
         reply: oneshot::Sender<Result<(), HostError>>,
         processor: &mut dyn ExecEventProcessor,
     ) {
-        let result = db_result_of(&outcome);
+        let result = db_result_of(&outcome, model_output);
         match self.db.finish_tool_call(&self.workspace, &ticket, &result) {
             Ok(()) => {
                 let duration_ms = crate::db::now_ms()
@@ -833,13 +835,13 @@ pub(crate) fn append_deltas_to_parts(
 }
 
 /// 工具结局 → DB 结算记录（取消不带结果体，失败与成功都带规范化 JSON）。
-pub(crate) fn db_result_of(outcome: &ToolOutcome) -> ToolCallResult {
+pub(crate) fn db_result_of(outcome: &ToolOutcome, model_output: Option<String>) -> ToolCallResult {
     match outcome {
         ToolOutcome::Cancelled => ToolCallResult {
             status: ToolTerminalStatus::Cancelled,
             result_json: None,
             error_text: None,
-            model_output: None,
+            model_output,
         },
         ToolOutcome::Executed(execution) => ToolCallResult {
             status: if execution.is_failure() {
@@ -849,7 +851,7 @@ pub(crate) fn db_result_of(outcome: &ToolOutcome) -> ToolCallResult {
             },
             result_json: crate::chat::tools::to_result_json(execution),
             error_text: failure_text(execution),
-            model_output: None,
+            model_output,
         },
     }
 }

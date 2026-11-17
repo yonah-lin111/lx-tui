@@ -746,6 +746,7 @@ fn missing_tool_image_replay_adds_placeholder() {
 
 fn turn_with_image(label: &str) -> super::super::PlannedTurn {
     super::super::PlannedTurn {
+        turn_context: None,
         user_sequence: 0,
         user_text: label.into(),
         assistant_text: None,

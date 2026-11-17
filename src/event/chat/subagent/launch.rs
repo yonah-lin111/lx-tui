@@ -123,8 +123,8 @@ pub(super) fn launch_child_turn(
         &effective_subagents,
         limits,
         permission_update.as_deref(),
-        effective_sandbox.escalation == crate::config::sandbox::EscalationPolicy::Never,
-    )?;
+    )?
+    .with_prompt_cache(&record.child_session_id);
     let mcp_snapshot = inputs.mcp;
 
     let child_key = RequestKey {

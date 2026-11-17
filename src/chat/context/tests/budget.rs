@@ -190,6 +190,7 @@ fn shrink_once_refuses_without_complete_turn() {
             purpose: crate::chat::events::RequestPurpose::Chat,
             system_prompt: None,
             tools: std::sync::Arc::new(Vec::new()),
+            cache: Default::default(),
         },
         omitted_turns: 0,
         draft_exceeds: false,

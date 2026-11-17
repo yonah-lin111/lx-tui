@@ -271,15 +271,13 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
     );
     request.purpose = RequestPurpose::ExecTurn;
     request.system_prompt = Some(assembly.system_prompt);
-    let mut tool_decls = crate::chat::tools::turn_tools_with_subagents(
+    let tool_decls = crate::chat::tools::turn_tools_with_subagents(
         crate::chat::agent::ToolSurface::ExecMain,
         &mcp_snapshot,
         Some(&subagents_config),
     );
-    if sandbox_settings.escalation == crate::config::sandbox::EscalationPolicy::Never {
-        crate::chat::tools::trim_escalation_parameters(&mut tool_decls);
-    }
     request.tools = Arc::new(tool_decls);
+    request = request.with_prompt_cache(&committed.session_id);
     let mut runtime_summary: Option<String> = None;
     if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
         subagents_config.delegation_mode,

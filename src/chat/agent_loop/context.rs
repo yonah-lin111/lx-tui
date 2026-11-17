@@ -116,6 +116,12 @@ impl ModelContext {
         self
     }
 
+    /// 绑定会话级 Prompt Cache 参数（cache key 与显式断点开关）。
+    pub fn with_prompt_cache(mut self, session_id: &str) -> Self {
+        self.request = self.request.with_prompt_cache(session_id);
+        self
+    }
+
     /// 设置模型上下文上限；未设置时使用回退值。
     pub fn with_context_limit(mut self, limit: Option<u64>) -> Self {
         self.context_limit = limit.filter(|value| *value > 0);
@@ -147,28 +153,25 @@ impl ModelContext {
     ///
     /// 运行上下文摘要只在**第一次**采样时并入（后续采样已包含在 items 里）。
     pub(super) fn next_request(&self) -> ChatRequest {
-        // 自动压缩的摘要放在系统段：与手动 compact 的注入位置一致，不伪造
-        // user/assistant 消息；原始任务仍作为 items 的第一条保留。
-        let system_prompt = self.request.system_prompt.as_ref().map(|base| {
-            self.compact_summary.as_ref().map_or_else(
-                || base.clone(),
-                |summary| format!("{base}\n\n{}", compact_summary_prompt(summary)),
-            )
-        });
+        // 压缩摘要作为历史首项注入，绝不改写系统前缀：压缩前后 tools + system 保持同一段缓存。
+        let mut items = Vec::with_capacity(self.items.len() + 1);
+        if let Some(summary) = &self.compact_summary {
+            items.push(ModelItem::UserText(compact_summary_prompt(summary)));
+        }
+        items.extend(self.items.iter().cloned());
         ChatRequest {
             turns: self.request.turns.clone(),
-            items: self.items.clone(),
+            items,
             model: self.request.model.clone(),
             variant_params: self.request.variant_params.clone(),
             // 用途随轮次冻结：子 agent 的请求必须保持 `Subagent(role)`，
             // 否则第二次采样会重新声明主工具面（模型就能越权 spawn）。
             purpose: self.request.purpose,
-            // 系统提示在 turn 创建时冻结（稳定提示 + 环境快照 + compact 摘要）。
-            // 每次采样都必须原样复用：写成 None 会让 transport 现场重采集，
-            // 丢摘要且同一轮看到不同环境。
-            system_prompt,
+            // 系统提示在 turn 创建时冻结；每次采样原样复用，不因压缩改写。
+            system_prompt: self.request.system_prompt.clone(),
             // 工具快照随轮次冻结：同一 turn 的后续采样不会看到新启动的 MCP 工具。
             tools: self.request.tools.clone(),
+            cache: Default::default(),
         }
     }
 

@@ -265,7 +265,6 @@ impl EnvironmentSnapshot {
             ));
         }
         lines.push(format!("<date>{}</date>", escape_field(&facts.date)));
-        lines.push(format!("<time>{}</time>", escape_field(&facts.time)));
         if let Some(timezone) = &facts.timezone {
             lines.push(format!("<timezone>{}</timezone>", escape_field(timezone)));
         }
@@ -497,13 +496,14 @@ impl PromptParts<'_> {
         if let Some(identity) = self.model_identity.filter(|text| !text.trim().is_empty()) {
             sections.push(identity);
         }
-        if !environment.trim().is_empty() {
-            sections.push(&environment);
-        }
+        // 稳定段在前、环境快照在后：同一进程内环境不变时前缀字节逐字节一致。
         for section in [self.instructions, self.skills, self.mcp] {
             if let Some(section) = section.filter(|text| !text.trim().is_empty()) {
                 sections.push(section);
             }
+        }
+        if !environment.trim().is_empty() {
+            sections.push(&environment);
         }
         sections.join("\n\n")
     }

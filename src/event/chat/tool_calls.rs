@@ -238,6 +238,7 @@ pub(crate) fn finish_tool(
     key: RequestKey,
     ticket: &ToolCallTicket,
     outcome: ToolOutcome,
+    model_output: Option<String>,
     reply: oneshot::Sender<Result<(), HostError>>,
 ) -> bool {
     if streams.subagents.contains_key(&key.session) {
@@ -248,6 +249,7 @@ pub(crate) fn finish_tool(
             key,
             ticket,
             outcome,
+            model_output,
             reply,
         );
     }
@@ -255,7 +257,7 @@ pub(crate) fn finish_tool(
         let _ = reply.send(Err(HostError::Cancelled));
         return false;
     };
-    let result = db_result_of(&outcome);
+    let result = db_result_of(&outcome, model_output);
     // 文件详情与实时摘要都来自这份**即将落库**的 JSON（若落库前的序列化失败则为 None）。
     let settled_result_json = result.result_json.clone();
     let started = std::time::Instant::now();
@@ -450,13 +452,13 @@ pub(crate) fn detail_of(
 }
 
 /// 工具执行结局 → DB 结算记录（取消不带结果体，失败与成功都带规范化 JSON）。
-pub(crate) fn db_result_of(outcome: &ToolOutcome) -> ToolCallResult {
+pub(crate) fn db_result_of(outcome: &ToolOutcome, model_output: Option<String>) -> ToolCallResult {
     match outcome {
         ToolOutcome::Cancelled => ToolCallResult {
             status: ToolTerminalStatus::Cancelled,
             result_json: None,
             error_text: None,
-            model_output: None,
+            model_output,
         },
         ToolOutcome::Executed(execution) => ToolCallResult {
             status: if execution.is_failure() {
@@ -466,7 +468,7 @@ pub(crate) fn db_result_of(outcome: &ToolOutcome) -> ToolCallResult {
             },
             result_json: crate::chat::tools::to_result_json(execution),
             error_text: failure_text(execution),
-            model_output: None,
+            model_output,
         },
     }
 }

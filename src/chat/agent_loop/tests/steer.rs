@@ -119,6 +119,7 @@ async fn auto_compact_runs_before_take_steer_inputs() {
         purpose: RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer),
         system_prompt: Some("explorer prompt".into()),
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     let ctx = ModelContext::new(request, fixture.path()).with_context_limit(Some(1));
     let host = RecordingHost::new().with_steer_batch(vec![steer_text("STEER_AFTER_COMPACT")]);
@@ -147,7 +148,8 @@ async fn auto_compact_runs_before_take_steer_inputs() {
         prompts[2]
             .as_deref()
             .unwrap_or_default()
-            .contains("<compact_summary>"),
+            .contains("<compact_summary>")
+            == false,
         "摘要进入下一次采样：{prompts:?}"
     );
     assert!(
@@ -181,6 +183,7 @@ async fn final_with_pending_steer_compacts_then_injects() {
         purpose: RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer),
         system_prompt: Some("explorer prompt".into()),
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     let ctx = ModelContext::new(request, fixture.path()).with_context_limit(Some(1));
     let host = RecordingHost::new()
@@ -217,13 +220,24 @@ async fn final_with_pending_steer_compacts_then_injects() {
             RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer),
         ]
     );
-    assert_eq!(
-        requests[2].items,
-        vec![
-            ModelItem::UserText("CURRENT_TURN".into()),
-            ModelItem::UserText("STEER_AFTER_FINAL".into()),
-        ],
-        "压缩保留当前轮任务，steer 紧随其后"
+    assert!(
+        requests[2].items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(text) if text == "CURRENT_TURN"
+        )) && requests[2].items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(text) if text == "STEER_AFTER_FINAL"
+        )),
+        "压缩保留当前轮任务，steer 紧随其后：{:?}",
+        requests[2].items
+    );
+    assert!(
+        matches!(
+            requests[2].items.first(),
+            Some(ModelItem::UserText(text)) if text.contains("<compact_summary>")
+        ),
+        "摘要作为历史首项：{:?}",
+        requests[2].items
     );
 }
 

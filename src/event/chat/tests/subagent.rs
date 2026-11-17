@@ -800,6 +800,7 @@ async fn child_tool_handshake_works_after_the_pane_is_gone() {
             message: "test failure".into(),
             changes: Vec::new(),
         }),
+        None,
         reply,
     );
     assert!(receiver.await.expect("reply").is_ok());

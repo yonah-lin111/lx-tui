@@ -248,13 +248,12 @@ impl ExecSubagentPool {
                 compact: None,
             },
         );
-        let mut tools = crate::chat::tools::turn_tools_for_subagent(
+        let tools = crate::chat::tools::turn_tools_for_subagent(
             ToolSurface::from_role_at_depth(role, depth, max_depth),
             capabilities,
             mcp,
             Some(&self.subagents_config),
         );
-        crate::chat::tools::trim_escalation_parameters(&mut tools);
         let request = ChatRequest {
             turns,
             items,
@@ -263,6 +262,7 @@ impl ExecSubagentPool {
             purpose: RequestPurpose::Subagent(role),
             system_prompt: Some(system_prompt),
             tools: Arc::new(tools),
+            cache: Default::default(),
         };
         let context = ModelContext::new(request, self.cwd.clone())
             .with_context_limit(child_model.context_limit)

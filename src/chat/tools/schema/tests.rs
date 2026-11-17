@@ -476,28 +476,6 @@ fn btw_tool_surface_is_read_only() {
 }
 
 #[test]
-fn escalation_parameters_can_be_trimmed_for_never_policy() {
-    let mut decls = super::builtin_tools(crate::chat::agent::ToolSurface::Main);
-    super::trim_escalation_parameters(&mut decls);
-    let exec = decls
-        .iter()
-        .find(|decl| decl.name == "exec_command")
-        .expect("exec_command");
-    let properties = exec.parameters["properties"]
-        .as_object()
-        .expect("properties");
-    for key in [
-        "sandbox_permissions",
-        "justification",
-        "prefix_rule",
-        "additional_permissions",
-    ] {
-        assert!(!properties.contains_key(key), "trimmed {key}");
-    }
-    assert!(properties.contains_key("cmd"));
-}
-
-#[test]
 fn spawn_agent_spec_explains_subagent_sandbox_escalation() {
     let spawn = super::available_tools()
         .iter()

@@ -10,6 +10,7 @@ use super::*;
 
 mod attachments;
 mod budget;
+mod cache_stability;
 mod compact;
 mod legacy;
 mod model_switch;

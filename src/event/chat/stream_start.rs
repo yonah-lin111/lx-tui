@@ -64,6 +64,7 @@ pub(super) fn start_stream(
         workspace_root,
         agents_md_count,
         effective_subagents,
+        turn_context,
     ) = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
@@ -181,15 +182,14 @@ pub(super) fn start_stream(
             &permission_switches,
             &skill_blocks,
         );
-        let mut tool_decls = crate::chat::tools::turn_tools_with_subagents(
+        let turn_context = environment.clone();
+        let tool_decls = crate::chat::tools::turn_tools_with_subagents(
             crate::chat::agent::ToolSurface::Main,
             &mcp_snapshot,
             Some(&effective_subagents),
         );
-        if effective_sandbox.escalation == crate::config::sandbox::EscalationPolicy::Never {
-            crate::chat::tools::trim_escalation_parameters(&mut tool_decls);
-        }
         assembled.request.tools = std::sync::Arc::new(tool_decls);
+        assembled.request = assembled.request.with_prompt_cache(&key.session);
         // 计划快照先克隆：运行上下文摘要要在后面的可变借用窗外拼装。
         let current_plan = pane.lx.chat.plan.clone();
         (
@@ -201,6 +201,7 @@ pub(super) fn start_stream(
             workspace_root,
             agents_md_count,
             effective_subagents,
+            turn_context,
         )
     };
     state
@@ -293,6 +294,16 @@ pub(super) fn start_stream(
         fail_turn(sender, key, "user message unavailable");
         return true;
     };
+    // 冻结本轮增量上下文：后续第 N+1 轮按同一份字节回放，不重新采集环境。
+    if let Some(database) = persistence.database()
+        && let Err(error) = database.set_user_message_turn_context(
+            &session_key,
+            &user_message_id,
+            Some(turn_context.as_str()),
+        )
+    {
+        tracing::warn!(%error, "failed to persist turn context");
+    }
     let mutation_user = std::sync::Arc::new(std::sync::RwLock::new(user_message_id));
     streams
         .mutation_users

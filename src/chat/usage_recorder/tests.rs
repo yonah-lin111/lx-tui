@@ -32,6 +32,7 @@ fn sample_request(purpose: RequestPurpose) -> ChatRequest {
         purpose,
         system_prompt: None,
         tools: Arc::new(Vec::new()),
+        cache: Default::default(),
     }
 }
 

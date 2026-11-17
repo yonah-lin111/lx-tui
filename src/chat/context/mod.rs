@@ -193,6 +193,8 @@ struct PlannedTurn {
     tokens: u64,
     /// 该轮包含的图片附件元数据。
     user_images: Vec<crate::db::chat::MessageAttachmentMeta>,
+    /// 该用户轮冻结的增量运行上下文（v34；作为独立 `UserText` 项回放）。
+    turn_context: Option<String>,
 }
 
 /// 装配上下文。
@@ -236,13 +238,20 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         .iter()
         .map(|block| estimate_tokens(block) as u64)
         .sum();
-    let current_turn_tokens = draft_tokens.saturating_add(skill_block_tokens);
+    let turn_context_tokens = input
+        .environment
+        .filter(|text| !text.trim().is_empty())
+        .map_or(0, |text| estimate_tokens(text) as u64);
+    let current_turn_tokens = draft_tokens
+        .saturating_add(skill_block_tokens)
+        .saturating_add(turn_context_tokens);
     // 系统提示词动态注入段（model_identity / AGENTS.md / skills / mcp / compact）也占上下文窗口：
     // 先装配出真实系统提示词，并将动态注入段的 token 开销从历史预算扣除。
     let system_prompt =
         crate::chat::prompt::compose_system_prompt(crate::chat::prompt::PromptParts {
             model_identity: input.model_identity,
-            environment: input.environment,
+            // 环境快照不再进入系统前缀：改挂到当前用户轮，历史轮字节因此保持稳定。
+            environment: None,
             instructions: input.instructions,
             skills: input.skills,
             mcp: input.mcp,
@@ -345,6 +354,14 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
             }
             switch_cursor += 1;
         }
+        // 环境/运行时增量紧跟该轮用户消息之前，历史回放与当轮构造共用同一份字节。
+        if let Some(context) = turn
+            .turn_context
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+        {
+            items.push(ModelItem::UserText(context.to_string()));
+        }
         turns.push(ChatTurn {
             role: "user".into(),
             text: turn.user_text.clone(),
@@ -398,6 +415,9 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
     }
     // 当前用户消息（含本轮点名注入的 skill_blocks）必须保留，不因预算截断用户输入。
     let draft_exceeds = budget.is_some_and(|budget| current_turn_tokens > budget);
+    if let Some(context) = input.environment.filter(|text| !text.trim().is_empty()) {
+        items.push(ModelItem::UserText(context.to_string()));
+    }
     turns.push(ChatTurn {
         role: "user".into(),
         text: input.draft.to_string(),
@@ -442,6 +462,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
             tools: std::sync::Arc::new(crate::chat::tools::builtin_tools(
                 crate::chat::agent::ToolSurface::Main,
             )),
+            cache: Default::default(),
         },
         omitted_turns,
         draft_exceeds,
@@ -478,6 +499,7 @@ pub fn shrink_once(assembly: &Assembly) -> Option<ChatRequest> {
         // 收缩只丢旧轮次：冻结的系统提示（含环境快照与 compact 摘要）与工具必须原样保留。
         system_prompt: request.system_prompt.clone(),
         tools: request.tools.clone(),
+        cache: Default::default(),
     })
 }
 
@@ -577,6 +599,7 @@ fn plan_turn(user: &ChatMessage, assistant: &ChatMessage) -> PlannedTurn {
         items,
         tokens: 0,
         user_images,
+        turn_context: user.turn_context.clone(),
     };
     let tokens = planned_tokens(&turn);
     PlannedTurn { tokens, ..turn }
@@ -584,6 +607,12 @@ fn plan_turn(user: &ChatMessage, assistant: &ChatMessage) -> PlannedTurn {
 
 /// 一轮的 token 估算（user 图片与工具图片各 +1600）。
 fn planned_tokens(turn: &PlannedTurn) -> u64 {
+    let context_tokens = turn
+        .turn_context
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| estimate_tokens(text) as u64)
+        .unwrap_or(0);
     let unique_img_count = {
         let mut seen = std::collections::HashSet::new();
         turn.user_images
@@ -592,7 +621,9 @@ fn planned_tokens(turn: &PlannedTurn) -> u64 {
             .count() as u64
     };
     turn.items.iter().fold(
-        (estimate_tokens(&turn.user_text) as u64).saturating_add(unique_img_count * 1600),
+        (estimate_tokens(&turn.user_text) as u64)
+            .saturating_add(unique_img_count * 1600)
+            .saturating_add(context_tokens),
         |total, item| total.saturating_add(item_tokens(item)),
     )
 }
@@ -708,6 +739,7 @@ fn plan_user_shell(message: &ChatMessage) -> Option<PlannedTurn> {
         assistant_text: None,
         items: Vec::new(),
         user_images: Vec::new(),
+        turn_context: None,
     })
 }
 
@@ -878,18 +910,21 @@ fn replay_pair(tool: &ToolCallRecord) -> Option<(ModelItem, ModelItem)> {
             return None;
         }
     };
-    // 失败优先回放给模型看的精简原因；成功必须带结果体（否则无从判定，跳过）。
+    // v34 起只回放当轮真实发出去的模型文本；旧行（NULL）才走原 JSON 投影。
+    let recorded = tool.model_output.as_deref().filter(|text| !text.is_empty());
     let content = match (
+        recorded,
         is_error,
         tool.error_text.as_deref(),
         tool.result_json.as_deref(),
     ) {
+        (Some(text), _, _, _) => text.to_string(),
         // 失败：错误原因 +（结果体带已提交变更时）partial 摘要，见 [`failure_content`]。
-        (true, Some(error), result_json) if !error.is_empty() => {
+        (_, true, Some(error), result_json) if !error.is_empty() => {
             failure_content(error, result_json)
         }
         // 成功 / 无错误文本的失败：回放落库结果体，但先剥掉只服务 UI 的差异正文。
-        (_, _, Some(result)) if !result.is_empty() => strip_ui_diff_json(result),
+        (_, _, _, Some(result)) if !result.is_empty() => strip_ui_diff_json(result),
         _ => {
             tracing::debug!(
                 target: "lx::agent",

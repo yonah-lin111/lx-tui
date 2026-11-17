@@ -503,6 +503,7 @@ fn all_four_transports_preserve_interleaved_user_content_order() {
         purpose: RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer),
         system_prompt: Some("explorer".into()),
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
 
     for (transport, img_marker) in [

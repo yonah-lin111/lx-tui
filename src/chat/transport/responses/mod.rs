@@ -76,8 +76,17 @@ pub fn build(
         "stream": true,
     });
     // ChatGPT Codex 后端禁止服务端持久化响应，必须显式关闭 store。
-    if base_url.contains("chatgpt.com/backend-api") {
+    let chatgpt_backend = base_url.contains("chatgpt.com/backend-api");
+    if chatgpt_backend {
         body["store"] = json!(false);
+    }
+    // 官方 Responses 支持会话亲和缓存键；ChatGPT 后端不接受该字段。
+    if request.cache.send_openai_cache_key
+        && !chatgpt_backend
+        && let Some(cache_key) = request.cache.cache_key.as_deref()
+        && body.get("prompt_cache_key").is_none()
+    {
+        body["prompt_cache_key"] = json!(cache_key);
     }
     // 摘要请求不声明工具（无工具就无从发起调用）。
     let tool_decls = request.declared_tools();

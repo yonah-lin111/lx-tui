@@ -427,7 +427,6 @@ pub(crate) fn assemble_child_context(
         subagents,
         limits,
         None,
-        false,
     )
 }
 
@@ -452,7 +451,6 @@ pub(crate) fn assemble_child_context_with_permission(
     subagents: &crate::config::subagents::SubagentsSection,
     limits: ChildTurnLimits,
     permission_update: Option<&str>,
-    trim_escalation: bool,
 ) -> Result<ModelContext, String> {
     let checkpoint = database
         .active_checkpoint(workspace, child_session_id)
@@ -592,15 +590,12 @@ pub(crate) fn assemble_child_context_with_permission(
             compact: None,
         },
     );
-    let mut decls = child_tool_decls(
+    let decls = child_tool_decls(
         crate::chat::agent::ToolSurface::from_role_at_depth(role, limits.depth, limits.max_depth),
         capabilities,
         prompt_ctx.mcp,
         subagents,
     );
-    if trim_escalation {
-        crate::chat::tools::trim_escalation_parameters(&mut decls);
-    }
     let request = ChatRequest {
         turns,
         items,
@@ -609,6 +604,7 @@ pub(crate) fn assemble_child_context_with_permission(
         purpose: RequestPurpose::Subagent(role),
         system_prompt: Some(system_prompt),
         tools: std::sync::Arc::new(decls),
+        cache: Default::default(),
     };
     Ok(ModelContext::new(request, cwd.to_path_buf())
         .with_context_limit(context_limit)

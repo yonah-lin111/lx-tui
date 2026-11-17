@@ -100,6 +100,14 @@ pub fn build(
             }
         }
     }
+    // 官方端点支持稳定会话亲和键；第三方兼容端点默认不盲发，避免未知字段 400。
+    if request.cache.send_openai_cache_key
+        && !compatible
+        && let Some(cache_key) = request.cache.cache_key.as_deref()
+        && body.get("prompt_cache_key").is_none()
+    {
+        body["prompt_cache_key"] = json!(cache_key);
+    }
     Ok(TransportRequest {
         url,
         headers: vec![("Authorization".into(), format!("Bearer {key}"))],

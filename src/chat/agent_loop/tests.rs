@@ -302,6 +302,7 @@ impl AgentHost for RecordingHost {
                 ticket,
                 outcome,
                 reply,
+                ..
             } => {
                 // ticket 必须来自 begin（同一 call ID）。
                 let issued = self.issued.lock().expect("lock").clone();
@@ -550,6 +551,7 @@ fn context(cwd: &Path) -> ModelContext {
             purpose: crate::chat::events::RequestPurpose::Chat,
             system_prompt: None,
             tools: std::sync::Arc::new(Vec::new()),
+            cache: Default::default(),
         },
         cwd.to_path_buf(),
     )
@@ -864,6 +866,7 @@ async fn control_tool_is_rejected_inside_a_subagent_turn() {
         purpose: RequestPurpose::Subagent(AgentRole::Explorer),
         system_prompt: None,
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     request
         .items
@@ -933,6 +936,7 @@ async fn tools_outside_the_role_surface_are_never_executed() {
         purpose: RequestPurpose::Subagent(AgentRole::Explorer),
         system_prompt: None,
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     let summary = run_agent_turn(
         ModelContext::new(request, std::env::temp_dir()),

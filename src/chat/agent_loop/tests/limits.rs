@@ -530,6 +530,7 @@ async fn subagent_auto_compacts_when_context_reaches_limit() {
         purpose: RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer),
         system_prompt: Some("explorer prompt".into()),
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     request
         .items
@@ -562,11 +563,20 @@ async fn subagent_auto_compacts_when_context_reaches_limit() {
     );
     let prompts = script.system_prompts();
     assert!(
-        prompts[2]
+        !prompts[2]
             .as_deref()
             .unwrap_or_default()
             .contains("<compact_summary>"),
-        "摘要必须进入下一次采样的系统段：{prompts:?}"
+        "压缩不得改写系统前缀：{prompts:?}"
+    );
+    let requests = script.requests.lock().expect("lock");
+    assert!(
+        matches!(
+            requests[2].items.first(),
+            Some(ModelItem::UserText(text)) if text.contains("<compact_summary>")
+        ),
+        "摘要必须作为历史首项回放：{:?}",
+        requests[2].items
     );
 }
 
@@ -599,6 +609,7 @@ async fn p0_multi_turn_subagent_auto_compact_preserves_current_turn_user_prompt(
         purpose: RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer),
         system_prompt: Some("explorer".into()),
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     request.turns.push(crate::chat::events::ChatTurn {
         role: "user".into(),
@@ -617,10 +628,21 @@ async fn p0_multi_turn_subagent_auto_compact_preserves_current_turn_user_prompt(
     assert_eq!(summary.outcome, TurnOutcome::Complete);
     let requests = script.requests.lock().expect("lock");
     assert_eq!(requests.len(), 3);
-    assert_eq!(
-        requests[2].items,
-        vec![ModelItem::UserText("CURRENT_TURN_2_FOLLOW_UP".into())],
-        "压缩后必须保留当前轮 send_input 的用户任务，而非第 1 轮旧任务"
+    assert!(
+        requests[2].items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(text) if text == "CURRENT_TURN_2_FOLLOW_UP"
+        )),
+        "压缩后必须保留当前轮 send_input 的用户任务：{:?}",
+        requests[2].items
+    );
+    assert!(
+        matches!(
+            requests[2].items.first(),
+            Some(ModelItem::UserText(text)) if text.contains("<compact_summary>")
+        ),
+        "摘要必须作为历史首项：{:?}",
+        requests[2].items
     );
 }
 

@@ -46,6 +46,8 @@ pub enum AgentHostEvent {
         key: RequestKey,
         ticket: ToolCallTicket,
         outcome: ToolOutcome,
+        /// 同轮模型可见文本（已截断）；与历史回放共用同一份字节。
+        model_output: Option<String>,
         reply: oneshot::Sender<Result<(), HostError>>,
     },
     /// 沙箱审批（显式提权 / on-failure 重试）；回执丢失等价于取消。
@@ -128,11 +130,13 @@ impl AgentHost for EventHost {
             AgentHostRequest::FinishTool {
                 ticket,
                 outcome,
+                model_output,
                 reply,
             } => AgentHostEvent::FinishTool {
                 key: self.key.clone(),
                 ticket,
                 outcome,
+                model_output,
                 reply,
             },
             AgentHostRequest::ApproveSandbox {

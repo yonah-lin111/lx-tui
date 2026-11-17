@@ -140,6 +140,17 @@ pub struct StreamStepMetrics {
     pub streamed_reasoning: bool,
 }
 
+/// 请求级 Prompt Cache 控制（由调用方按会话与供应商注入）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PromptCacheOptions {
+    /// 稳定会话亲和键（OpenAI `prompt_cache_key`）；None 表示不发送。
+    pub cache_key: Option<String>,
+    /// 是否发送显式缓存断点（Anthropic `cache_control`）。
+    pub explicit_breakpoints: bool,
+    /// 是否允许在 OpenAI 端点发送 `prompt_cache_key`（兼容端点默认关闭）。
+    pub send_openai_cache_key: bool,
+}
+
 /// 一条完整聊天消息（上下文组装与请求编码共用）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatTurn {
@@ -253,9 +264,23 @@ pub struct ChatRequest {
     /// 生产路径必须填这一份；空列表时 transport 回退到内置工具面（仅测试便捷，
     /// 生产请求不会留空）。`Arc` 让同一 turn 的多次采样只 clone 指针。
     pub tools: std::sync::Arc<Vec<crate::chat::tools::ToolDecl>>,
+    /// Prompt Cache 控制；默认全关，生产装配按会话注入。
+    pub cache: PromptCacheOptions,
 }
 
 impl ChatRequest {
+    /// 绑定会话级 Prompt Cache 参数；摘要/标题请求不应调用。
+    pub fn with_prompt_cache(mut self, session_id: &str) -> Self {
+        let key = format!("lx:{session_id}");
+        self.cache = PromptCacheOptions {
+            // OpenAI 要求 ≤64 字符；lx 的 session id 远短于上限，超长时保守截断。
+            cache_key: Some(key.chars().take(64).collect()),
+            explicit_breakpoints: true,
+            send_openai_cache_key: true,
+        };
+        self
+    }
+
     /// 本次请求的工具面（摘要请求为 None）。
     pub fn tools_surface(&self) -> Option<crate::chat::agent::ToolSurface> {
         self.purpose.tools_surface()

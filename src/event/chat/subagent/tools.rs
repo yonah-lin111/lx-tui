@@ -119,13 +119,14 @@ pub(crate) fn finish_child_tool(
     key: RequestKey,
     ticket: &ToolCallTicket,
     outcome: ToolOutcome,
+    model_output: Option<String>,
     reply: oneshot::Sender<Result<(), HostError>>,
 ) -> bool {
     let Some(workspace) = streams.db_workspaces.get(&key).cloned() else {
         let _ = reply.send(Err(HostError::Cancelled));
         return false;
     };
-    let result = super::tool_calls::db_result_of(&outcome);
+    let result = super::tool_calls::db_result_of(&outcome, model_output);
     let settled_json = result.result_json.clone();
     let arguments = streams
         .subagents

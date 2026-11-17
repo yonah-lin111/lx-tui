@@ -75,6 +75,7 @@ fn model_switch_injects_system_update_in_sequence_order_before_draft() {
             ModelItem::UserText("turn 2 question".into()),
             ModelItem::AssistantText("turn 2 answer".into()),
             ModelItem::UserText("<system-update>\nSwitched before draft\n</system-update>".into()),
+            ModelItem::UserText("<environment_context/>".into()),
             ModelItem::UserText("current draft".into()),
         ]
     );
@@ -143,6 +144,7 @@ fn trimmed_history_retains_latest_prior_model_switch_and_accounts_for_system_pro
             ModelItem::UserText("<system-update>\nLatest prior switch\n</system-update>".into()),
             ModelItem::UserText(third),
             ModelItem::AssistantText("ok".into()),
+            ModelItem::UserText("<environment_context/>".into()),
             ModelItem::UserText("current draft".into()),
         ],
         "被裁掉轮次区间内的最后一条模型切换必须注入首个保留轮次之前"

@@ -26,6 +26,7 @@ fn request() -> ChatRequest {
         purpose: crate::chat::events::RequestPurpose::Chat,
         system_prompt: None,
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     }
 }
 
@@ -904,6 +905,7 @@ fn compact_request_omits_tools_and_overrides_the_system_prompt() {
         purpose: crate::chat::events::RequestPurpose::CompactSummary,
         system_prompt: Some("COMPACT INSTRUCTIONS".into()),
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     let built = super::build("https://api.example.invalid", Some("key"), &request).expect("build");
     let body: serde_json::Value = serde_json::from_str(&built.body).expect("json");
@@ -975,4 +977,75 @@ fn tool_result_images_are_encoded_as_blocks() {
     assert_eq!(blocks[0]["type"], "tool_result");
     assert_eq!(blocks[0]["content"][1]["type"], "image");
     assert_eq!(blocks[0]["content"][1]["source"]["media_type"], "image/png");
+}
+
+/// 显式缓存断点：≤4 个、只落在 tools/system/text 块，绝不标记 thinking。
+#[test]
+fn explicit_cache_breakpoints_are_capped_and_never_mark_thinking() {
+    let mut request = request();
+    request.system_prompt = Some("system prompt".into());
+    request.tools = std::sync::Arc::new(crate::chat::tools::builtin_tools(
+        crate::chat::agent::ToolSurface::Main,
+    ));
+    request.variant_params = Some(json!({"thinking": {"type": "enabled", "budget_tokens": 4096}}));
+    request.items = vec![
+        ModelItem::UserText("question".into()),
+        ModelItem::AssistantText("visible".into()),
+        ModelItem::AssistantToolCall {
+            call_id: "call-1".into(),
+            name: "read".into(),
+            input: json!({"path": "a"}),
+        },
+        ModelItem::ToolResult {
+            call_id: "call-1".into(),
+            content: "file".into(),
+            is_error: false,
+            images: Vec::new(),
+        },
+    ];
+    request.cache = crate::chat::events::PromptCacheOptions {
+        cache_key: None,
+        explicit_breakpoints: true,
+        send_openai_cache_key: false,
+    };
+    let built = build("", Some("key"), &request).expect("build");
+    let body: Value = serde_json::from_str(&built.body).expect("json");
+    let mut markers = 0usize;
+    if body["tools"].as_array().is_some_and(|tools| {
+        tools
+            .last()
+            .is_some_and(|tool| tool.get("cache_control").is_some())
+    }) {
+        markers += 1;
+    }
+    if body["system"].as_array().is_some_and(|blocks| {
+        blocks
+            .iter()
+            .any(|block| block.get("cache_control").is_some())
+    }) {
+        markers += 1;
+    }
+    for message in body["messages"].as_array().expect("messages") {
+        if let Some(blocks) = message["content"].as_array() {
+            for block in blocks {
+                if block.get("cache_control").is_some() {
+                    assert!(
+                        matches!(
+                            block["type"].as_str(),
+                            Some("text" | "tool_result" | "tool_use")
+                        ),
+                        "cache_control 不得标记 {:?}",
+                        block["type"]
+                    );
+                    markers += 1;
+                }
+            }
+        }
+    }
+    assert!(markers >= 2 && markers <= 4, "断点数量 {markers}");
+
+    // 关闭开关：零断点。
+    request.cache.explicit_breakpoints = false;
+    let built = build("", Some("key"), &request).expect("build");
+    assert!(!built.body.contains("cache_control"), "关闭后不得发送断点");
 }

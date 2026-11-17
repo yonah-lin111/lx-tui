@@ -89,7 +89,7 @@ where
     let mut iter = begun.into_iter().zip(results);
     while let Some(((call, ticket, _), result)) = iter.next() {
         if result.error_code() == Some(ToolErrorCode::Cancelled) {
-            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled).await;
+            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
             interrupted = true;
             continue;
         }
@@ -131,7 +131,7 @@ async fn settle_remaining<H: AgentHost>(
 ) {
     for ((call, ticket, _), result) in iter {
         if result.error_code() == Some(ToolErrorCode::Cancelled) {
-            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled).await;
+            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
             continue;
         }
         if let Err(error) =
@@ -179,10 +179,16 @@ pub(super) async fn commit_result<H: AgentHost>(
         images.clear();
         content.push_str("\n[image omitted: this model does not support image input]");
     }
+    // 同轮采样与后续历史回放共用同一份已截断的模型文本（DB 存 `model_output`）。
+    let model_output = crate::chat::context::truncate_result_for_replay(&content);
     // 结果必须先落库再进入上下文；落库失败即停止本轮，**不重试写入**。
-    host.finish_tool(ticket, ToolOutcome::Executed(result))
-        .await?;
-    context.push_tool_result(&call.call_id, content, is_error, images);
+    host.finish_tool(
+        ticket,
+        ToolOutcome::Executed(result),
+        Some(model_output.clone()),
+    )
+    .await?;
+    context.push_tool_result(&call.call_id, model_output, is_error, images);
     Ok(())
 }
 
@@ -201,7 +207,7 @@ async fn cancel_tickets<H: AgentHost>(
 ) {
     for ticket in tickets {
         if host
-            .finish_tool(ticket, ToolOutcome::Cancelled)
+            .finish_tool(ticket, ToolOutcome::Cancelled, None)
             .await
             .is_err()
         {

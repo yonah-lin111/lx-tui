@@ -204,6 +204,7 @@ pub(crate) fn assemble_turn_request_with_context(
             // 装配出的系统提示已包含冻结环境与 compact 摘要：请求不再现场采集。
             system_prompt: Some(assembly.system_prompt),
             tools: assembly.request.tools,
+            cache: Default::default(),
         },
         omitted_turns: assembly.omitted_turns,
         draft_exceeds: assembly.draft_exceeds,

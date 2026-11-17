@@ -39,6 +39,7 @@ fn request() -> ChatRequest {
         purpose: crate::chat::events::RequestPurpose::Chat,
         system_prompt: None,
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     }
 }
 
@@ -1116,6 +1117,7 @@ fn compact_request_omits_tools_and_overrides_the_system_prompt() {
         purpose: crate::chat::events::RequestPurpose::CompactSummary,
         system_prompt: Some("COMPACT INSTRUCTIONS".into()),
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     let built =
         super::build("https://api.example.invalid", Some("key"), &request, true).expect("build");
@@ -1225,4 +1227,22 @@ fn tool_result_images_flush_as_one_user_media_message() {
         .collect();
     assert_eq!(media.len(), 1, "连续 tool 结果只补一条用户媒体消息");
     assert_eq!(messages.last().expect("last")["role"], "user");
+}
+
+/// 官方端点发送稳定 `prompt_cache_key`；兼容端点默认跳过避免 400。
+#[test]
+fn prompt_cache_key_only_for_official_endpoints() {
+    let mut request = request();
+    request.cache = crate::chat::events::PromptCacheOptions {
+        cache_key: Some("lx:sess-1".into()),
+        explicit_breakpoints: false,
+        send_openai_cache_key: true,
+    };
+    let built = build("https://api.openai.com/v1", Some("key"), &request, false).expect("official");
+    let body: serde_json::Value = serde_json::from_str(&built.body).expect("json");
+    assert_eq!(body["prompt_cache_key"], "lx:sess-1");
+
+    let built = build("https://proxy.example/v1", Some("key"), &request, true).expect("compatible");
+    let body: serde_json::Value = serde_json::from_str(&built.body).expect("json");
+    assert!(body.get("prompt_cache_key").is_none(), "兼容端点不盲发");
 }

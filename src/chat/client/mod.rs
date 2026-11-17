@@ -197,6 +197,7 @@ pub async fn run_stream_with_log(
             };
         }
     };
+    crate::chat::cache_diag::observe_request(log, &request);
     tracing::info!(
         target: "lx::agent::request",
         request_id = %request_id,

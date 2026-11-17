@@ -145,6 +145,15 @@ pub fn build(
     {
         object.remove("thinking");
     }
+    // 显式断点：最多 4 个（末工具、系统指令、最新消息末块），只标 text/tool_*。
+    if request.cache.explicit_breakpoints
+        && !matches!(
+            request.purpose,
+            crate::chat::events::RequestPurpose::CompactSummary
+        )
+    {
+        apply_cache_control(&mut body);
+    }
     let mut headers = vec![
         ("x-api-key".into(), key.to_string()),
         ("anthropic-version".into(), API_VERSION.into()),
@@ -161,6 +170,59 @@ pub fn build(
         body: serde_json::to_string(&body).map_err(|error| format!("encode body: {error}"))?,
         tools_requested: request.tools_surface().is_some(),
     })
+}
+
+/// Anthropic 显式缓存断点：预算上限 4 个，绝不标记 `thinking` 块。
+fn apply_cache_control(body: &mut Value) {
+    const CAP: usize = 4;
+    let marker = json!({"type": "ephemeral"});
+    let mut used = 0usize;
+    if let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut)
+        && let Some(last) = tools.last_mut().and_then(Value::as_object_mut)
+    {
+        last.insert("cache_control".into(), marker.clone());
+        used += 1;
+    }
+    if used < CAP
+        && let Some(system) = body.get_mut("system")
+        && let Some(text) = system.as_str().map(str::to_string)
+    {
+        *system = json!([{
+            "type": "text",
+            "text": text,
+            "cache_control": marker,
+        }]);
+        used += 1;
+    }
+    if used < CAP
+        && let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut)
+        && let Some(last) = messages.last_mut().and_then(Value::as_object_mut)
+        && let Some(content) = last.get_mut("content")
+    {
+        match content {
+            Value::String(text) => {
+                let text = text.clone();
+                *content = json!([{
+                    "type": "text",
+                    "text": text,
+                    "cache_control": marker,
+                }]);
+            }
+            Value::Array(blocks) => {
+                for block in blocks.iter_mut().rev() {
+                    let kind = block
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if matches!(kind, "text" | "tool_result" | "tool_use") {
+                        block["cache_control"] = marker;
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Claude 4.6 / 4.7 / 5.x（含 Fable / Mythos）支持 `type: "adaptive"` +

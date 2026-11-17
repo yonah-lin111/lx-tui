@@ -474,7 +474,10 @@ fn completed_assistant_shows_turn_stats_line() {
     assert!(line.contains("2.9k in"), "{line}");
     assert!(line.contains("307 out"), "{line}");
     assert!(!line.contains("cached"), "缓存命中率已移到状态行：{line}");
-    assert!(line.contains("307.0 tok/s"), "tok/s = 整轮输出 / 纯生成耗时：{line}");
+    assert!(
+        line.contains("307.0 tok/s"),
+        "tok/s = 整轮输出 / 纯生成耗时：{line}"
+    );
     assert!(line.ends_with("2.7s"), "总耗时仍为墙钟：{line}");
 }
 

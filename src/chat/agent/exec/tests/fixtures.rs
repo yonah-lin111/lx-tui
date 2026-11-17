@@ -367,6 +367,7 @@ pub(super) fn manual_turn_with(
         tools: Arc::new(crate::chat::tools::builtin_tools(
             crate::chat::agent::ToolSurface::Main,
         )),
+        cache: Default::default(),
     };
     ExecTurnConfig {
         workspace: dir.path.clone(),
