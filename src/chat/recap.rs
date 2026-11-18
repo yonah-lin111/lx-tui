@@ -177,6 +177,7 @@ pub fn build_recap_request(prompt: &str, model: &ModelSnapshot) -> ChatRequest {
         purpose: RequestPurpose::CompactSummary,
         system_prompt: Some(RECAP_SYSTEM_PROMPT.to_string()),
         tools: Arc::new(Vec::new()),
+        cache: Default::default(),
     }
 }
 

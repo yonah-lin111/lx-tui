@@ -38,6 +38,7 @@ fn command_message(call_id: &str, session_id: u64) -> ChatMessageView {
                 ended_at_ms: None,
             },
         ))),
+        model_output: None,
     };
     ChatMessageView {
         sequence: 0,
@@ -53,9 +54,12 @@ fn command_message(call_id: &str, session_id: u64) -> ChatMessageView {
         input_tokens: None,
         output_tokens: None,
         cache_read_tokens: None,
+        turn_output_tokens: None,
+        decode_ms: None,
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_context: None,
     }
 }
 
@@ -127,6 +131,7 @@ fn file_message(call_id: &str) -> ChatMessageView {
         error: None,
         result_json: None,
         detail: Some(Box::new(crate::app::state::ToolDetailView::File(diff))),
+        model_output: None,
     };
     ChatMessageView {
         sequence: 0,
@@ -142,9 +147,12 @@ fn file_message(call_id: &str) -> ChatMessageView {
         input_tokens: None,
         output_tokens: None,
         cache_read_tokens: None,
+        turn_output_tokens: None,
+        decode_ms: None,
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_context: None,
     }
 }
 
@@ -339,6 +347,9 @@ fn folded_thinking_and_long_param_are_clickable() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     }];
     lx.chat.follow_bottom = true;
     let view = history_view(area, &lx, &mut PaneCache::default()).expect("历史区");
@@ -391,6 +402,7 @@ fn folded_thinking_and_long_param_are_clickable() {
                 error: None,
                 result_json: None,
                 detail: None,
+                model_output: None,
             },
         }],
         model_label: None,
@@ -401,6 +413,9 @@ fn folded_thinking_and_long_param_are_clickable() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     }];
     lx.chat.follow_bottom = true;
     let view = history_view(area, &lx, &mut PaneCache::default()).expect("历史区");

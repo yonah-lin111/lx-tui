@@ -37,6 +37,7 @@ fn context_with_history(cwd: &Path) -> ModelContext {
             purpose: crate::chat::events::RequestPurpose::Chat,
             system_prompt: None,
             tools: std::sync::Arc::new(Vec::new()),
+            cache: Default::default(),
         },
         cwd.to_path_buf(),
     )
@@ -123,6 +124,7 @@ async fn frozen_system_prompt_is_reused_by_every_sampling() {
         purpose: crate::chat::events::RequestPurpose::Chat,
         system_prompt: Some("FROZEN PROMPT WITH COMPACT SUMMARY".into()),
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     request.turns.push(crate::chat::events::ChatTurn {
         role: "user".into(),
@@ -243,6 +245,7 @@ fn context_helper() -> ModelContext {
             purpose: crate::chat::events::RequestPurpose::Chat,
             system_prompt: None,
             tools: std::sync::Arc::new(Vec::new()),
+            cache: Default::default(),
         },
         std::env::temp_dir(),
     )

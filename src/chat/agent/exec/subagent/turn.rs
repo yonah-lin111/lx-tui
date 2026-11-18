@@ -95,6 +95,7 @@ impl ExecSubagentPool {
                 agent_id,
                 parent_session_id,
                 child_session_id,
+                child_user_message_id,
                 role,
                 current_items,
                 depth,
@@ -347,9 +348,10 @@ impl ExecSubagentPool {
             AgentHostRequest::FinishTool {
                 ticket,
                 outcome,
+                model_output,
                 reply,
             } => {
-                let result = db_result_of(&outcome);
+                let result = db_result_of(&outcome, model_output);
                 let sent = match db.finish_tool_call(&self.workspace, &ticket, &result) {
                     Ok(()) => {
                         let duration_ms = crate::db::now_ms()

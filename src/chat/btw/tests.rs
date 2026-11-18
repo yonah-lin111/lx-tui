@@ -101,15 +101,22 @@ fn btw_context_stops_at_the_owning_qa() {
     .expect("context");
 
     let items = context.items();
-    assert_eq!(items.len(), 2);
-    let reference = text_of(&items[0]);
+    assert_eq!(items.len(), 3, "环境 + 参考上下文 + 当前问题");
+    let reference = items
+        .iter()
+        .map(text_of)
+        .find(|text| text.contains("<main-reference>"))
+        .expect("main reference");
     assert!(reference.contains("<main-reference>"));
     assert!(reference.contains("first question"));
     assert!(
         !reference.contains("later question"),
         "later main QA must not leak into the side thread"
     );
-    assert_eq!(text_of(&items[1]), "why did it fail?");
+    assert_eq!(
+        text_of(items.last().expect("current question")),
+        "why did it fail?"
+    );
     assert!(reference.contains("answerer=\"lx\""));
 }
 
@@ -148,6 +155,7 @@ fn btw_context_renders_prior_side_turns_but_not_the_current_one() {
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
         )
         .expect("settle");
     let second = database
@@ -184,7 +192,12 @@ fn btw_context_renders_prior_side_turns_but_not_the_current_one() {
         sandbox: &crate::config::sandbox::SandboxSettings::default(),
     })
     .expect("context");
-    let reference = text_of(&context.items()[0]);
+    let reference = context
+        .items()
+        .iter()
+        .map(text_of)
+        .find(|text| text.contains("<btw-history>"))
+        .expect("btw history");
     assert!(reference.contains("<btw-history>"));
     assert!(reference.contains("first side question"));
     assert!(
@@ -242,7 +255,21 @@ fn btw_context_inherits_parent_sandbox_settings() {
     .expect("context");
     let system_prompt = context.system_prompt_text().expect("system prompt");
     assert!(
-        system_prompt.contains(r#"<sandbox mode="read-only""#),
-        "btw 环境快照应继承主会话沙箱模式: {system_prompt}"
+        !system_prompt.contains("<sandbox"),
+        "系统前缀不得内联易变环境: {system_prompt}"
+    );
+    let environment = context
+        .items()
+        .iter()
+        .map(text_of)
+        .find(|text| text.contains("<sandbox"))
+        .expect("environment item");
+    assert!(
+        environment.contains(r#"<sandbox mode="read-only""#),
+        "btw 环境快照应继承主会话沙箱模式: {environment}"
+    );
+    assert_eq!(
+        context.next_request().cache.cache_key.as_deref(),
+        Some(format!("lx:{}", start.child_session_id).as_str())
     );
 }

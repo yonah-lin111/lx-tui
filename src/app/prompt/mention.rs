@@ -114,12 +114,16 @@ impl McpMentionEntry {
 }
 
 /// 文件提及面板状态：面板、扫描根、缓存、在途代号、高亮与 worktree 绑定。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MentionState {
     panel: Option<MentionPanel>,
     /// 显式绑定根（prompt 底栏 `ws:` 或工作区 cwd）；未绑定时 None。
     root: Option<PathBuf>,
     cache: Option<Vec<MentionEntry>>,
+    /// 缓存已过期（新 `@` 会话/外部写入/重新聚焦），下一次请求后台静默重扫。
+    cache_dirty: bool,
+    /// 最近一次成功写入 `cache` 的时刻。
+    cached_at: Option<Instant>,
     generation: u64,
     pending: bool,
     /// 显示中工作区的 git 仓库根（主 checkout）。
@@ -154,6 +158,36 @@ pub struct MentionState {
     ref_viewport: Option<usize>,
     /// 当前触发区间与查询词。
     trigger: Option<markdown::MentionTrigger>,
+}
+
+impl Default for MentionState {
+    fn default() -> Self {
+        Self {
+            panel: None,
+            root: None,
+            cache: None,
+            cache_dirty: true,
+            cached_at: None,
+            generation: 0,
+            pending: false,
+            worktree_repo: None,
+            worktree_candidates: None,
+            worktree_pending: false,
+            worktree_queried_at: None,
+            suppressed: false,
+            choice: None,
+            chooser: None,
+            choice_binding: None,
+            tab: MentionTab::default(),
+            referenced_folders: Vec::new(),
+            skills: Vec::new(),
+            mcp_servers: Vec::new(),
+            ref_active: 0,
+            ref_anchor: 0,
+            ref_viewport: None,
+            trigger: None,
+        }
+    }
 }
 
 impl MentionRootChoice {
@@ -330,8 +364,9 @@ impl MentionState {
         true
     }
 
-    /// 会话结束：状态复位。
+    /// 会话结束：状态复位；保留缓存但标记过期，下次打开先复用旧列表再后台刷新。
     fn reset_session(&mut self) {
+        self.cache_dirty = true;
         self.panel = None;
         self.chooser = None;
         self.choice = None;
@@ -412,11 +447,41 @@ impl MentionState {
         }
         let masked = crate::app::paste::mask_pasted_text(text);
         let root = self.effective_root(masked.as_ref(), cursor)?;
-        if self.cache.is_some() {
+        if !self.needs_rescan() {
             return None;
         }
         self.pending = true;
+        self.cache_dirty = false;
         Some((self.generation, root))
+    }
+
+    /// 缓存是否需要后台重扫（无缓存、显式置脏或超过 TTL）。
+    fn needs_rescan(&self) -> bool {
+        self.cache.is_none()
+            || self.cache_dirty
+            || self
+                .cached_at
+                .is_none_or(|at| at.elapsed() >= markdown::MENTION_CACHE_TTL)
+    }
+
+    /// 下一次 `@` 后台 SWR 过期重扫的唤醒时刻（仅在面板打开、有效根就绪且等待 5s TTL 时返回）。
+    pub fn next_rescan_deadline(&self) -> Option<Instant> {
+        if self.pending
+            || self.suppressed
+            || self.trigger.is_none()
+            || self.chooser.is_some()
+            || self.cache_dirty
+            || self.cache.is_none()
+            || (self.root.is_none() && self.choice.is_none())
+        {
+            return None;
+        }
+        self.cached_at.map(|at| at + markdown::MENTION_CACHE_TTL)
+    }
+
+    /// 标记缓存过期（工具写入/切换编辑器/重新聚焦）；不清空旧列表。
+    pub fn mark_cache_dirty(&mut self) {
+        self.cache_dirty = true;
     }
 
     /// 需要 worktree 列表时返回仓库根；查询在途或仓库未知时 None。
@@ -673,6 +738,7 @@ impl MentionState {
     /// 失焦或折叠时清空面板并作废在途结果。
     pub fn clear(&mut self) {
         self.reset_session();
+        self.cache_dirty = true;
         self.pending = false;
         self.generation = self.generation.wrapping_add(1);
     }
@@ -689,6 +755,8 @@ impl MentionState {
         let current = self.effective_root(text, cursor);
         if current != previous {
             self.cache = None;
+            self.cached_at = None;
+            self.cache_dirty = true;
             self.pending = false;
             self.generation = self.generation.wrapping_add(1);
         }
@@ -699,6 +767,7 @@ impl MentionState {
 
     /// 面板压制标记：Esc 关闭或确认插入后不再重新弹出，只有文本编辑才解除。
     pub fn suppress(&mut self) {
+        self.reset_session();
         self.suppressed = true;
     }
 
@@ -719,8 +788,37 @@ impl MentionState {
             return false;
         }
         self.pending = false;
+        let prev_state = self.panel.as_ref().map(|panel| {
+            let active = panel.active();
+            let active_path = panel.items().get(active).map(|entry| entry.path.clone());
+            (active_path, active, panel.anchor(), panel.viewport())
+        });
         self.cache = Some(entries);
+        self.cached_at = Some(Instant::now());
+        self.cache_dirty = false;
         self.refresh_if_active(text, cursor);
+        // 后台 SWR 到达时按路径恢复高亮，并保留窗口锚点与显式滚轮视口。
+        if let (Some((active_path, prev_active, prev_anchor, prev_viewport)), Some(panel)) =
+            (prev_state, self.panel.as_mut())
+        {
+            let next_active = active_path
+                .as_deref()
+                .and_then(|path| panel.items().iter().position(|entry| entry.path == path));
+            match next_active {
+                Some(index) => {
+                    let delta = index as isize - prev_active as isize;
+                    let next_anchor = if prev_anchor == prev_active {
+                        index
+                    } else {
+                        (prev_anchor as isize + delta).max(0) as usize
+                    };
+                    panel.restore_view_state(index, next_anchor, prev_viewport);
+                }
+                None => {
+                    panel.restore_view_state(panel.active(), prev_anchor, prev_viewport);
+                }
+            }
+        }
         true
     }
 
@@ -758,9 +856,7 @@ impl MentionState {
         let masked = crate::app::paste::mask_pasted_text(text);
         let text = masked.as_ref();
         if self.suppressed {
-            self.panel = None;
-            self.chooser = None;
-            self.trigger = None;
+            self.reset_session();
             return;
         }
         let Some(trigger) = markdown::mention_trigger(text, cursor) else {
@@ -772,6 +868,8 @@ impl MentionState {
         let query_changed =
             self.trigger.as_ref().map(|t| t.query.as_str()) != Some(trigger.query.as_str());
         if from_changed {
+            // 进入新的 `@` 会话：先复用旧缓存，面板同时后台重扫。
+            self.cache_dirty = true;
             self.tab = MentionTab::Files;
             self.ref_active = 0;
             self.ref_anchor = 0;
@@ -835,6 +933,13 @@ impl MentionState {
                 .min(items.len() - 1)
         };
         self.panel = Some(MentionPanel::new(trigger, items, active));
+    }
+}
+
+impl super::Prompt {
+    /// 下一次 `@` 后台 SWR 过期重扫的唤醒时刻；无需唤醒时返回 None。
+    pub fn next_mention_rescan_deadline(&self) -> Option<Instant> {
+        self.mention.next_rescan_deadline()
     }
 }
 

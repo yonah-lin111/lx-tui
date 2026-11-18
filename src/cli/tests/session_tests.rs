@@ -44,6 +44,7 @@ fn seed_completed_turn(
             output: Some(45),
             cache_read: None,
             cache_write: None,
+            reasoning: None,
         },
     )
     .expect("finish turn");
@@ -323,6 +324,7 @@ fn session_agents_and_processes_list_subagents_and_process_records() {
         &TurnOutcome::Complete { stop_reason: None },
         Usage::default(),
         Usage::default(),
+        Default::default(),
         None,
     )
     .expect("finish subagent");

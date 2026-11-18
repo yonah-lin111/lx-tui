@@ -389,6 +389,17 @@ pub struct AiSettings {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// 解析后的 Prompt Cache 策略（供 `chat` 层构造请求缓存选项，避免 `config` 反向依赖 `chat`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromptCachePolicy {
+    /// 是否发送显式缓存断点（Anthropic `cache_control`）。
+    pub explicit_breakpoints: bool,
+    /// 是否允许发送 OpenAI `prompt_cache_key`。
+    pub send_openai_cache_key: bool,
+    /// 是否由配置显式强制在兼容端点发送 `prompt_cache_key`。
+    pub force_openai_cache_key: bool,
+}
+
 impl AiSettings {
     /// 空配置。
     pub fn empty() -> Self {
@@ -451,6 +462,48 @@ impl AiSettings {
         self.stream_idle_timeout_ms
             .filter(|value| *value > 0)
             .unwrap_or(DEFAULT_STREAM_IDLE_TIMEOUT_MS)
+    }
+
+    /// 按模型与供应商 `extra`（`promptCache` / `promptCacheKey`）解析 Prompt Cache 策略。
+    pub fn prompt_cache_policy(
+        &self,
+        provider_id: &str,
+        model_id: &str,
+        transport: &str,
+        base_url: &str,
+    ) -> PromptCachePolicy {
+        let provider = self.providers.get(provider_id);
+        let model = provider.and_then(|provider| provider.models.get(model_id));
+        let extra_bool = |key: &str| -> Option<bool> {
+            model
+                .and_then(|model| model.extra.get(key))
+                .and_then(serde_json::Value::as_bool)
+                .or_else(|| {
+                    provider
+                        .and_then(|provider| provider.extra.get(key))
+                        .and_then(serde_json::Value::as_bool)
+                })
+        };
+        let prompt_cache = extra_bool("promptCache");
+        let prompt_cache_key = extra_bool("promptCacheKey");
+        let explicit_breakpoints = prompt_cache.unwrap_or(true);
+        let (send_openai_cache_key, force_openai_cache_key) =
+            if prompt_cache == Some(false) || prompt_cache_key == Some(false) {
+                (false, false)
+            } else if prompt_cache_key == Some(true) {
+                (true, true)
+            } else {
+                (
+                    matches!(transport, "openai" | "openai-responses")
+                        && !base_url.contains("chatgpt.com/backend-api"),
+                    false,
+                )
+            };
+        PromptCachePolicy {
+            explicit_breakpoints,
+            send_openai_cache_key,
+            force_openai_cache_key,
+        }
     }
 
     /// 校验整体一致性：provider id 匹配、默认选择指向存在且启用的模型、
@@ -845,3 +898,101 @@ mod connect_tests;
 mod presets_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod prompt_cache_tests {
+    use super::*;
+
+    fn settings_with(
+        provider_extra: serde_json::Map<String, serde_json::Value>,
+        model_extra: serde_json::Map<String, serde_json::Value>,
+    ) -> AiSettings {
+        let mut settings = AiSettings::empty();
+        let mut models = BTreeMap::new();
+        let model = ModelConfig {
+            id: "m".into(),
+            name: "m".into(),
+            transport: None,
+            limit: None,
+            modalities: None,
+            variants: BTreeMap::new(),
+            variant: None,
+            pricing: None,
+            extra: model_extra,
+        };
+        models.insert("m".into(), model);
+        let provider = ProviderConfig {
+            id: "p".into(),
+            kind: ProviderTransport::OpenaiCompatible,
+            name: "P".into(),
+            options: ProviderOptions {
+                api_key: Some("k".into()),
+                base_url: "https://proxy.example/v1".into(),
+            },
+            models,
+            extra: provider_extra,
+        };
+        settings.providers.insert("p".into(), provider);
+        settings
+    }
+
+    #[test]
+    fn policy_defaults_and_overrides() {
+        let empty = AiSettings::empty();
+        assert_eq!(
+            empty.prompt_cache_policy("p", "m", "openai", "https://api.openai.com/v1"),
+            PromptCachePolicy {
+                explicit_breakpoints: true,
+                send_openai_cache_key: true,
+                force_openai_cache_key: false,
+            }
+        );
+        assert_eq!(
+            empty.prompt_cache_policy(
+                "p",
+                "m",
+                "openai-responses",
+                "https://chatgpt.com/backend-api/codex"
+            ),
+            PromptCachePolicy {
+                explicit_breakpoints: true,
+                send_openai_cache_key: false,
+                force_openai_cache_key: false,
+            }
+        );
+        let mut p_extra = serde_json::Map::new();
+        p_extra.insert("promptCache".into(), serde_json::json!(false));
+        let mut m_extra = serde_json::Map::new();
+        m_extra.insert("promptCache".into(), serde_json::json!(true));
+        m_extra.insert("promptCacheKey".into(), serde_json::json!(true));
+        assert_eq!(
+            settings_with(p_extra, m_extra).prompt_cache_policy(
+                "p",
+                "m",
+                "openai-compatible",
+                "https://proxy.example/v1"
+            ),
+            PromptCachePolicy {
+                explicit_breakpoints: true,
+                send_openai_cache_key: true,
+                force_openai_cache_key: true,
+            }
+        );
+        let mut off_extra = serde_json::Map::new();
+        off_extra.insert("promptCache".into(), serde_json::json!(false));
+        off_extra.insert("promptCacheKey".into(), serde_json::json!(true));
+        assert_eq!(
+            settings_with(off_extra, serde_json::Map::new()).prompt_cache_policy(
+                "p",
+                "m",
+                "openai",
+                "https://api.openai.com/v1"
+            ),
+            PromptCachePolicy {
+                explicit_breakpoints: false,
+                send_openai_cache_key: false,
+                force_openai_cache_key: false,
+            }
+        );
+    }
+}

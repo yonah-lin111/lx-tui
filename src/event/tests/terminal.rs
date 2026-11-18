@@ -665,6 +665,9 @@ fn double_and_triple_click_select_word_and_line_across_all_views() {
                 duration_ms: None,
                 reports: Vec::new(),
                 attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
+                turn_context: None,
             });
     }
     update::resize_panes(&mut state, &geo.rects);

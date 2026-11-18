@@ -223,7 +223,8 @@ fn finished_settles_reasoning_and_open_tools() {
             code: "timeout".into()
         },
         Usage::default(),
-        Usage::default()
+        Usage::default(),
+        Default::default(),
     ));
     let target = state.pane_anywhere(pane).unwrap();
     let message = &target.lx.chat.messages[1];
@@ -284,6 +285,7 @@ fn events_after_finish_are_ignored() {
         &StopReason::Complete,
         Usage::default(),
         Usage::default(),
+        Default::default(),
     );
     assert!(!on_stream_delta(
         &mut state,
@@ -340,6 +342,7 @@ fn finish_snapshot_keeps_real_positions() {
         &StopReason::Complete,
         Usage::default(),
         Usage::default(),
+        Default::default(),
     );
     let parts = state
         .effects
@@ -394,6 +397,8 @@ fn session_loaded_merges_parts_and_tools_by_position() {
             }],
             tools: Vec::new(),
             attachments: Vec::new(),
+            turn_stats: Default::default(),
+            turn_context: None,
         },
         crate::db::chat::ChatMessage {
             external_id: "a1".into(),
@@ -447,8 +452,11 @@ fn session_loaded_merges_parts_and_tools_by_position() {
                 started_at_ms: 10,
                 completed_at_ms: Some(20),
                 duration_ms: Some(10),
+                model_output: None,
             }],
             attachments: Vec::new(),
+            turn_stats: Default::default(),
+            turn_context: None,
         },
     ];
     assert!(on_session_loaded(

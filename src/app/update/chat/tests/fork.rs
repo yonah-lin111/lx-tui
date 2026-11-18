@@ -34,6 +34,9 @@ fn user_message(id: &str, text: &str) -> ChatMessageView {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     }
 }
 

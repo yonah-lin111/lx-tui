@@ -269,6 +269,7 @@ fn answer_with_store(
         return false;
     };
     let wait_ms = pending.requested_at.elapsed().as_millis() as u64;
+    let wait_i64 = i64::try_from(wait_ms).unwrap_or(i64::MAX);
     let for_session = decision == SandboxApprovalDecision::ForSession;
     let kind = pending.request.kind;
     let command = pending.request.command.clone();
@@ -279,11 +280,14 @@ fn answer_with_store(
         .source
         .clone()
         .unwrap_or_else(|| "main".to_string());
-    let (agent_id, rule_session) = match streams.subagents.get(&key.session) {
-        Some(handle) => (
-            Some(handle.agent_id.clone()),
-            Some(handle.root_session.clone()),
-        ),
+    let (agent_id, rule_session) = match streams.subagents.get_mut(&key.session) {
+        Some(handle) => {
+            handle.started_at_ms = handle.started_at_ms.saturating_add(wait_i64);
+            (
+                Some(handle.agent_id.clone()),
+                Some(handle.root_session.clone()),
+            )
+        }
         None => (None, None),
     };
     let stream_workspace = streams.db_workspaces.get(key).cloned();
@@ -305,6 +309,15 @@ fn answer_with_store(
     let Some(pane) = state.pane_mut_anywhere(key.pane) else {
         return false;
     };
+    if agent_id.is_some() {
+        if let Some(run) = pane.lx.agents.by_session_mut(&key.session) {
+            run.started_at_ms = run.started_at_ms.saturating_add(wait_i64);
+        }
+    } else if pane.lx.chat.session_id.as_deref() == Some(key.session.as_str())
+        && let Some(started) = pane.lx.chat.turn_started_at_ms.as_mut()
+    {
+        *started = started.saturating_add(wait_i64);
+    }
     let target_session = rule_session.or_else(|| pane.lx.chat.session_id.clone());
     let same_main_session =
         target_session.as_deref() == pane.lx.chat.session_id.as_deref() && target_session.is_some();
@@ -366,8 +379,13 @@ fn answer_with_store(
 pub(crate) fn cancel(state: &mut AppState, streams: &mut ChatStreams, key: &RequestKey) -> bool {
     let pending = streams.approvals.remove(key);
     let had_pending = pending.is_some();
+    let mut cancelled_wait_i64 = 0i64;
     if let Some(pending) = pending {
         let wait_ms = pending.requested_at.elapsed().as_millis() as u64;
+        cancelled_wait_i64 = i64::try_from(wait_ms).unwrap_or(i64::MAX);
+        if let Some(handle) = streams.subagents.get_mut(&key.session) {
+            handle.started_at_ms = handle.started_at_ms.saturating_add(cancelled_wait_i64);
+        }
         tracing::info!(
             target: "lx::agent::approval",
             pane = key.pane.raw(),
@@ -383,6 +401,15 @@ pub(crate) fn cancel(state: &mut AppState, streams: &mut ChatStreams, key: &Requ
     let Some(pane) = state.pane_mut_anywhere(key.pane) else {
         return had_pending;
     };
+    if cancelled_wait_i64 > 0 {
+        if let Some(run) = pane.lx.agents.by_session_mut(&key.session) {
+            run.started_at_ms = run.started_at_ms.saturating_add(cancelled_wait_i64);
+        } else if pane.lx.chat.session_id.as_deref() == Some(key.session.as_str())
+            && let Some(started) = pane.lx.chat.turn_started_at_ms.as_mut()
+        {
+            *started = started.saturating_add(cancelled_wait_i64);
+        }
+    }
     let before = pane.lx.approvals.len();
     pane.lx.approvals.retain(|approval| &approval.key != key);
     before != pane.lx.approvals.len() || had_pending

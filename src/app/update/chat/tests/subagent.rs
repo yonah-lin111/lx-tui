@@ -177,6 +177,8 @@ fn loaded_transcript_only_fills_unloaded_runs() {
         parts: Vec::new(),
         tools: Vec::new(),
         attachments: Vec::new(),
+        turn_stats: Default::default(),
+        turn_context: None,
     }];
     assert!(update::on_subagent_loaded(
         &mut state, pane, "sub-h", &messages
@@ -214,6 +216,8 @@ fn corrupted_report_json_decodes_to_empty_reports() {
             parts: Vec::new(),
             tools: Vec::new(),
             attachments: Vec::new(),
+            turn_stats: Default::default(),
+            turn_context: None,
         },
         &ModelsSnapshot::default(),
     );
@@ -690,6 +694,8 @@ fn finished_run_records_status_and_tokens() {
             output: Some(3),
             ..Usage::default()
         },
+        Default::default(),
+        None,
     ));
     let agents = &state.pane_anywhere(pane).expect("pane").lx.agents;
     let run = agents.by_session("sess-a").expect("run");
@@ -738,6 +744,7 @@ fn parent_tool_message(
                 error: None,
                 result_json: None,
                 detail: Some(Box::new(ToolDetailView::Subagent(detail))),
+                model_output: None,
             },
         }],
         model_label: None,
@@ -748,6 +755,9 @@ fn parent_tool_message(
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     }
 }
 
@@ -800,6 +810,7 @@ fn spawn_card_backfills_agent_path_and_live_activity() {
                 error: None,
                 result_json: None,
                 detail: None,
+                model_output: None,
             },
         });
     assert!(update::on_subagent_started(&mut state, pane, started));
@@ -1139,6 +1150,8 @@ fn subagent_loaded_and_finished_trigger_idle_eviction() {
         "completed",
         None,
         crate::db::chat::Usage::default(),
+        Default::default(),
+        None,
     ));
     let agents = &state.pane_anywhere(pane).expect("pane").lx.agents;
     assert!(

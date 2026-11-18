@@ -75,6 +75,7 @@ async fn escalated_exec_command_completes_after_persistence_and_chat_pump() {
                 crate::chat::agent::ToolSurface::Main,
                 &crate::mcp::McpToolSnapshot::default(),
             )),
+            cache: Default::default(),
         },
         fixture.workspace().to_path_buf(),
     );

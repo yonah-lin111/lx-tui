@@ -40,6 +40,8 @@ fn session_loaded_restores_context_usage_and_stats() {
             }],
             tools: Vec::new(),
             attachments: Vec::new(),
+            turn_stats: Default::default(),
+            turn_context: None,
         },
         crate::db::chat::ChatMessage {
             external_id: "a1".into(),
@@ -72,6 +74,8 @@ fn session_loaded_restores_context_usage_and_stats() {
             }],
             tools: Vec::new(),
             attachments: Vec::new(),
+            turn_stats: Default::default(),
+            turn_context: None,
         },
     ];
     assert!(on_session_loaded(

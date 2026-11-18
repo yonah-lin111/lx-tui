@@ -33,6 +33,8 @@ fn message(id: &str, role: &str, text: &str) -> ChatMessage {
         }],
         tools: Vec::new(),
         attachments: Vec::new(),
+        turn_stats: Default::default(),
+        turn_context: None,
     }
 }
 

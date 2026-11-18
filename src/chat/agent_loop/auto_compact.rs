@@ -63,7 +63,7 @@ impl ModelContext {
         (body, omitted)
     }
 
-    /// 应用一次自动压缩：保留当前轮最新用户任务（最后一段连续 User 项），丢弃旧 items，摘要进系统段。
+    /// 应用一次自动压缩：保留当前轮最新用户任务（最后一段连续 User 项），丢弃旧 items，摘要作为历史首项。
     fn apply_auto_compact(&mut self, summary: String) {
         let kept_user = match last_user_run_range(&self.items) {
             Some((start, end)) => self.items[start..end].to_vec(),

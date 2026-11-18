@@ -52,6 +52,7 @@ fn tool_call(
         error: error.map(str::to_string),
         result_json: None,
         detail: None,
+        model_output: None,
     }
 }
 

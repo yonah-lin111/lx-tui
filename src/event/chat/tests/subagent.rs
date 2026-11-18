@@ -800,6 +800,7 @@ async fn child_tool_handshake_works_after_the_pane_is_gone() {
             message: "test failure".into(),
             changes: Vec::new(),
         }),
+        None,
         reply,
     );
     assert!(receiver.await.expect("reply").is_ok());
@@ -1298,6 +1299,7 @@ async fn multi_step_token_budget_exceeded_marks_subagent_idle_with_partial_repor
         true,
         crate::db::chat::Usage::default(),
         crate::db::chat::Usage::default(),
+        Default::default(),
     ));
     let run = state
         .pane_anywhere(key.pane)

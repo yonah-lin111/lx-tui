@@ -254,6 +254,7 @@ pub(crate) fn stop_subagents_by_user(
             false,
             crate::db::chat::Usage::default(),
             crate::db::chat::Usage::default(),
+            Default::default(),
         );
     }
 

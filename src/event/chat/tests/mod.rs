@@ -258,7 +258,11 @@ impl FakeTransport {
                     deltas: incremental,
                 }));
             }
-            std::future::ready(StreamOutcome { deltas, stop })
+            std::future::ready(StreamOutcome {
+                deltas,
+                stop,
+                metrics: Default::default(),
+            })
         }
     }
 }
@@ -339,6 +343,7 @@ where
             purpose: crate::chat::events::RequestPurpose::Chat,
             system_prompt: None,
             tools: std::sync::Arc::new(Vec::new()),
+            cache: Default::default(),
         },
     )
     .await
@@ -417,6 +422,7 @@ where
         budget_exceeded: false,
         usage: summary.usage,
         billing: summary.billing,
+        throughput: summary.throughput,
     });
     pump(
         fixture,
@@ -541,6 +547,7 @@ fn pump(
             budget_exceeded,
             usage,
             billing,
+            throughput: _,
         }) => {
             *finished = Some((reason.clone(), usage));
             handle_net_event(
@@ -553,6 +560,7 @@ fn pump(
                     budget_exceeded,
                     usage,
                     billing,
+                    throughput: Default::default(),
                 },
             );
         }
@@ -600,6 +608,7 @@ fn tool_calls(calls: &[(&str, &str, &str, usize)], usage: Option<(i64, i64)>) ->
             output: Some(output),
             cache_read: None,
             cache_write: None,
+            reasoning: None,
         }));
     }
     deltas.push(ChatDelta::ResponseFinished {
@@ -621,6 +630,7 @@ fn final_response(text: &str, usage: Option<(i64, i64)>) -> Vec<ChatDelta> {
             output: Some(output),
             cache_read: None,
             cache_write: None,
+            reasoning: None,
         }));
     }
     deltas.push(ChatDelta::ResponseFinished {

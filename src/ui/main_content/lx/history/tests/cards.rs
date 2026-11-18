@@ -48,6 +48,7 @@ fn finished_command(command: &str, output: &str) -> crate::app::state::ToolCallV
             started_at_ms: Some(0),
             ended_at_ms: Some(100),
         }))),
+        model_output: None,
     }
 }
 
@@ -186,6 +187,7 @@ fn file_call(call_id: &str, path: &str) -> crate::app::state::ToolCallView {
             omitted_files: 0,
             single: false,
         }))),
+        model_output: None,
     }
 }
 
@@ -630,6 +632,7 @@ fn write_call_with_lines(
             omitted_files: 0,
             single: true,
         }))),
+        model_output: None,
     }
 }
 

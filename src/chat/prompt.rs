@@ -265,7 +265,6 @@ impl EnvironmentSnapshot {
             ));
         }
         lines.push(format!("<date>{}</date>", escape_field(&facts.date)));
-        lines.push(format!("<time>{}</time>", escape_field(&facts.time)));
         if let Some(timezone) = &facts.timezone {
             lines.push(format!("<timezone>{}</timezone>", escape_field(timezone)));
         }
@@ -497,26 +496,28 @@ impl PromptParts<'_> {
         if let Some(identity) = self.model_identity.filter(|text| !text.trim().is_empty()) {
             sections.push(identity);
         }
-        if !environment.trim().is_empty() {
-            sections.push(&environment);
-        }
+        // 稳定段在前、环境快照在后：同一进程内环境不变时前缀字节逐字节一致。
         for section in [self.instructions, self.skills, self.mcp] {
             if let Some(section) = section.filter(|text| !text.trim().is_empty()) {
                 sections.push(section);
             }
         }
+        if !environment.trim().is_empty() {
+            sections.push(&environment);
+        }
         sections.join("\n\n")
     }
 }
 
-/// 组装完整系统提示：稳定身份/工具段 + 冻结段落 + 后台任务语义 + compact 摘要。
+/// 组装完整系统提示：稳定身份/工具段 + 冻结段落 + 后台任务语义。
 ///
-/// 顺序：`system prompt → environment → skills → mcp → background note → compact`。
-/// 生产路径必须传入冻结值，避免同一轮两次采样看到不同的环境或 skill 目录。
+/// 生产路径必须传入冻结值（`environment` / `compact` 均不进系统前缀），避免失效缓存。
 pub fn compose_system_prompt(parts: PromptParts<'_>) -> String {
+    // 系统前缀只拼显式传入的冻结段：环境走当前轮的 `<turn_context>`，
+    // 绝不在这里现场采集（否则每轮字节都会变，prompt cache 全失效）。
     let mut prompt = format!(
         "{LX_SYSTEM_PROMPT}\n\n{}\n\n{LX_BACKGROUND_NOTE}",
-        parts.render_tail()
+        parts.render_tail_with(false)
     );
     if let Some(compact) = parts.compact.filter(|text| !text.trim().is_empty()) {
         prompt.push_str("\n\n");

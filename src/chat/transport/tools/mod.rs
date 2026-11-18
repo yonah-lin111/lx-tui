@@ -539,6 +539,7 @@ mod wire_snapshot {
                 description: "Read a file".into(),
                 parameters: serde_json::json!({"type": "object", "properties": {}}),
             }]),
+            cache: Default::default(),
         }
     }
 

@@ -226,6 +226,9 @@ pub fn on_user_shell_begun(
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     });
     target.lx.chat.follow_bottom = true;
     true
@@ -348,6 +351,8 @@ pub fn apply_user_shell_snapshot(
 
 /// 命令进入终态（真实进程退出）：更新卡片后按 FIFO 分派下一项。
 pub fn on_user_shell_terminal(state: &mut AppState, pane: PaneId) -> bool {
+    // 本地命令可能创建/删除文件：置脏全部 `@` 缓存。
+    super::super::mark_mention_caches_dirty(state);
     // 只在模型也已结束时清除停止待命：模型仍在流式时，第一次 Esc 的待命目标是
     // 模型轮次，不能被一条无关命令的结束顺手取消。
     if let Some(target) = state.pane_mut_anywhere(pane)

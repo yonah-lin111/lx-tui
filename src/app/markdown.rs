@@ -227,6 +227,9 @@ pub struct MentionEntry {
 /// 提及面板的显示上限。
 pub const MENTION_LIMIT: usize = 100;
 
+/// `@` 文件缓存保鲜时间：超过后后台静默重扫（对齐 claude code 的 5s）。
+pub const MENTION_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// 文件提及面板状态：触发区间、过滤后的候选、高亮索引、窗口锚点与显式视口。
 ///
 /// `anchor` 是窗口底部锚定的条目：窗口以它为底向前回退填满预算。鼠标悬停只改
@@ -307,6 +310,14 @@ impl MentionPanel {
         let changed = next != base;
         self.viewport = Some(next);
         changed
+    }
+
+    /// 恢复面板的高亮、窗口锚点与显式视口，并统一钳制到当前候选范围内。
+    pub fn restore_view_state(&mut self, active: usize, anchor: usize, viewport: Option<usize>) {
+        let max = self.items.len().saturating_sub(1);
+        self.active = active.min(max);
+        self.anchor = anchor.min(max);
+        self.viewport = viewport.map(|v| v.min(max));
     }
 }
 

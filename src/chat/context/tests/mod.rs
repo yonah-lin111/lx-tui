@@ -10,6 +10,7 @@ use super::*;
 
 mod attachments;
 mod budget;
+mod cache_stability;
 mod compact;
 mod legacy;
 mod model_switch;
@@ -49,6 +50,8 @@ fn message(
         parts: vec![part(0, "text", text)],
         tools: Vec::new(),
         attachments: Vec::new(),
+        turn_stats: Default::default(),
+        turn_context: None,
     }
 }
 
@@ -87,6 +90,7 @@ fn tool(
         started_at_ms: 0,
         completed_at_ms: None,
         duration_ms: None,
+        model_output: None,
     }
 }
 
@@ -118,6 +122,7 @@ fn assemble_unbounded(messages: &[ChatMessage], draft: &str) -> Assembly {
         permission_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     })
 }
 
@@ -141,6 +146,7 @@ fn assemble_with_limit(messages: &[ChatMessage], draft: &str, limit: u64, output
         permission_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     })
 }
 

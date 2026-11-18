@@ -19,9 +19,10 @@ mod task_page;
 pub use super::chat::accept_slash_command;
 pub use popups::{
     MentionScanOwner, apply_lx_mention_entries, hover_lx_mention, hover_lx_paste, hover_lx_refer,
-    hover_lx_slash, lx_mention_root_for_pane, scroll_lx_mention, scroll_lx_refer, scroll_lx_slash,
-    select_lx_mention, select_lx_paste, select_lx_refer, select_lx_slash, switch_lx_mention_tab,
-    sync_all_lx_mention_roots, sync_lx_mention_root, take_lx_mention_scan_requests,
+    hover_lx_slash, lx_mention_root_for_pane, mark_mention_caches_dirty, scroll_lx_mention,
+    scroll_lx_refer, scroll_lx_slash, select_lx_mention, select_lx_paste, select_lx_refer,
+    select_lx_slash, switch_lx_mention_tab, sync_all_lx_mention_roots, sync_lx_mention_root,
+    take_lx_mention_scan_requests,
 };
 pub use task_page::{
     apply_task_paste, cycle_task_tab, enter_task_agent_edit, select_task_agent_filter,
@@ -849,6 +850,9 @@ pub fn toggle_pane_view(state: &mut AppState, id: PaneId) -> bool {
             state.terminal_scroll_drag = None;
         }
         // 恢复 lx 视图只是非编辑动作：只收敛已打开的提及会话，不解除压制、不新开面板。
+        if let Some(pane) = state.pane_mut_anywhere(id) {
+            popups::mark_lx_mention_caches_dirty(&mut pane.lx);
+        }
         sync_lx_mention_root(state, id);
         if let Some(pane) = state.pane_mut_anywhere(id) {
             pane.lx.refresh_panel_moved();

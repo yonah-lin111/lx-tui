@@ -37,6 +37,8 @@ use crate::db::chat::{ToolCallTicket, Usage};
 
 mod auto_compact;
 mod context;
+mod summary;
+pub use summary::{TurnSummary, TurnThroughput};
 mod executor;
 mod sandbox_decision;
 mod tool_executor;
@@ -132,6 +134,8 @@ pub enum AgentHostRequest {
     FinishTool {
         ticket: ToolCallTicket,
         outcome: ToolOutcome,
+        /// 同轮模型可见文本（已截断）；与历史回放共用同一份字节。
+        model_output: Option<String>,
         reply: oneshot::Sender<Result<(), HostError>>,
     },
     /// 把沙箱提权申请交给 UI；回执丢失（窗格关闭）等价于取消。
@@ -197,6 +201,7 @@ pub trait AgentHost: Send {
         &mut self,
         ticket: ToolCallTicket,
         outcome: ToolOutcome,
+        model_output: Option<String>,
     ) -> impl Future<Output = Result<(), HostError>> + Send
     where
         Self: Sized,
@@ -206,6 +211,7 @@ pub trait AgentHost: Send {
             self.send(AgentHostRequest::FinishTool {
                 ticket,
                 outcome,
+                model_output,
                 reply,
             });
             match receiver.await {
@@ -343,75 +349,6 @@ pub enum TurnOutcome {
     Failed { code: String },
 }
 
-/// 一轮结算：终态 + 最后一次模型响应的 usage（上下文/消息口径）与整轮累计 usage（账单口径）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TurnSummary {
-    pub outcome: TurnOutcome,
-    /// 最后一次模型响应的 usage：上下文占用与消息统计只认它，不跨步累加。
-    pub usage: Usage,
-    /// 整轮累计 usage：会话账单与 CLI 统计使用，跨步求和。
-    pub billing: Usage,
-    /// 是否因 Token 预算耗尽而熔断（终态仍为 `Interrupted`，可恢复）。
-    pub budget_exceeded: bool,
-}
-
-impl TurnSummary {
-    /// 正常完成。
-    pub fn complete(usage: Usage) -> Self {
-        Self {
-            outcome: TurnOutcome::Complete,
-            usage,
-            billing: usage,
-            budget_exceeded: false,
-        }
-    }
-
-    /// 取消/中断。
-    pub fn interrupted(usage: Usage) -> Self {
-        Self {
-            outcome: TurnOutcome::Interrupted,
-            usage,
-            billing: usage,
-            budget_exceeded: false,
-        }
-    }
-
-    /// 失败。
-    pub fn failed(code: impl Into<String>, usage: Usage) -> Self {
-        Self {
-            outcome: TurnOutcome::Failed { code: code.into() },
-            usage,
-            billing: usage,
-            budget_exceeded: false,
-        }
-    }
-
-    /// Token 预算耗尽：按中断收尾，但标记 `budget_exceeded` 供事件层生成半程汇报。
-    pub fn budget_exceeded(usage: Usage) -> Self {
-        Self {
-            outcome: TurnOutcome::Interrupted,
-            usage,
-            billing: usage,
-            budget_exceeded: true,
-        }
-    }
-
-    /// 附加整轮累计 usage（账单口径）；默认与单步 usage 相同。
-    pub fn with_billing(mut self, billing: Usage) -> Self {
-        self.billing = billing;
-        self
-    }
-
-    /// 转成事件层使用的结束原因。
-    pub fn stop_reason(&self) -> StopReason {
-        match &self.outcome {
-            TurnOutcome::Complete => StopReason::Complete,
-            TurnOutcome::Interrupted => StopReason::Cancelled,
-            TurnOutcome::Failed { code } => StopReason::Failed { code: code.clone() },
-        }
-    }
-}
-
 /// 执行一轮 agent 任务：多步采样 + 工具调度（相邻只读调用并行，其余串行）。
 ///
 /// `stream_one` 只执行**一次**模型流并返回其全部增量与结束原因（生产实现为
@@ -431,9 +368,9 @@ where
     F: Future<Output = StreamOutcome>,
 {
     let mut context = context;
-    context.absorb_runtime_summary();
     let mut usage = Usage::default();
     let mut billing = Usage::default();
+    let mut throughput = TurnThroughput::default();
     // 首次采样前不注入 steer：避免抢在起始 prompt 前面；第一次流返回后才允许。
     let mut can_drain_steer = false;
     // 最终响应后因 pending steer 而继续；下一次 take 为空说明用户已撤回，直接收轮。
@@ -442,7 +379,9 @@ where
     // `/compact`。这里只保留取消与协议错误两类终止条件。
     loop {
         if *cancel.borrow() {
-            return TurnSummary::interrupted(usage).with_billing(billing);
+            return TurnSummary::interrupted(usage)
+                .with_billing(billing)
+                .with_throughput(throughput);
         }
         // 每次采样前吸收已落库的本地命令结果；不额外触发模型请求。
         for text in host.user_shell_updates().await {
@@ -452,10 +391,12 @@ where
         if let Err(error) = maybe_auto_compact(&mut context, &mut host, &stream_one, &cancel).await
         {
             return match error {
-                HostError::Cancelled => TurnSummary::interrupted(usage).with_billing(billing),
-                HostError::Failed { code } => {
-                    TurnSummary::failed(code, usage).with_billing(billing)
-                }
+                HostError::Cancelled => TurnSummary::interrupted(usage)
+                    .with_billing(billing)
+                    .with_throughput(throughput),
+                HostError::Failed { code } => TurnSummary::failed(code, usage)
+                    .with_billing(billing)
+                    .with_throughput(throughput),
             };
         }
         // 安全边界注入：只在 loop 顶部（工具批处理全部结算、压缩完成之后）。
@@ -464,11 +405,14 @@ where
                 Ok(inputs) => {
                     if inputs.is_empty() && awaited_steer {
                         // 等待期间用户撤回了 pending：不要空跑一次模型。
-                        return TurnSummary::complete(usage).with_billing(billing);
+                        return TurnSummary::complete(usage)
+                            .with_billing(billing)
+                            .with_throughput(throughput);
                     }
                     if !inputs.is_empty() {
-                        // 已切换到新的 assistant 消息：重置单段上下文用量，保留跨段 billing。
+                        // 已切换到新的 assistant 消息：重置单段上下文用量与吞吐，保留跨段 billing。
                         usage = Usage::default();
+                        throughput = TurnThroughput::default();
                     }
                     for input in inputs {
                         context.push_steer_input(input);
@@ -476,10 +420,14 @@ where
                     awaited_steer = false;
                 }
                 Err(HostError::Cancelled) => {
-                    return TurnSummary::interrupted(usage).with_billing(billing);
+                    return TurnSummary::interrupted(usage)
+                        .with_billing(billing)
+                        .with_throughput(throughput);
                 }
                 Err(HostError::Failed { code }) => {
-                    return TurnSummary::failed(code, usage).with_billing(billing);
+                    return TurnSummary::failed(code, usage)
+                        .with_billing(billing)
+                        .with_throughput(throughput);
                 }
             }
         }
@@ -501,17 +449,33 @@ where
                     .and_then(crate::chat::agent::SubagentTokenBudget::take_pending_reminder);
             }
         }
+        // 失败步不进入吞吐累计；成功/中断步按纯生成窗口求和。
+        if !matches!(outcome.stop, StopReason::Failed { .. })
+            && let Some(latest) = step_usage(&outcome.deltas)
+        {
+            accumulate_step_throughput(&mut throughput, latest, outcome.metrics);
+        }
         match &outcome.stop {
-            StopReason::Cancelled => return TurnSummary::interrupted(usage).with_billing(billing),
+            StopReason::Cancelled => {
+                return TurnSummary::interrupted(usage)
+                    .with_billing(billing)
+                    .with_throughput(throughput);
+            }
             StopReason::Failed { code } => {
-                return TurnSummary::failed(code.clone(), usage).with_billing(billing);
+                return TurnSummary::failed(code.clone(), usage)
+                    .with_billing(billing)
+                    .with_throughput(throughput);
             }
             StopReason::Complete => {}
         }
         // 参数未闭合 / 非法 JSON / call ID 冲突：绝不执行文件 IO，本轮失败。
         let calls = match ready_calls(&outcome.deltas) {
             Ok(calls) => calls,
-            Err(code) => return TurnSummary::failed(code, usage).with_billing(billing),
+            Err(code) => {
+                return TurnSummary::failed(code, usage)
+                    .with_billing(billing)
+                    .with_throughput(throughput);
+            }
         };
         context.push_response(assistant_text(&outcome.deltas), &calls);
         let stop = model_stop(&outcome.deltas);
@@ -526,16 +490,22 @@ where
                         awaited_steer = true;
                         continue;
                     }
-                    TurnSummary::complete(usage).with_billing(billing)
+                    TurnSummary::complete(usage)
+                        .with_billing(billing)
+                        .with_throughput(throughput)
                 }
                 Some(
                     ModelStepStop::ToolCalls | ModelStepStop::Failed | ModelStepStop::Cancelled,
-                ) => TurnSummary::failed(UNEXPECTED_STOP_CODE, usage).with_billing(billing),
+                ) => TurnSummary::failed(UNEXPECTED_STOP_CODE, usage)
+                    .with_billing(billing)
+                    .with_throughput(throughput),
             };
         }
         // 新协议下“要求工具”的响应必须声明 ToolCalls；否则不猜、不执行。
         if stop != Some(ModelStepStop::ToolCalls) {
-            return TurnSummary::failed(UNEXPECTED_STOP_CODE, usage).with_billing(billing);
+            return TurnSummary::failed(UNEXPECTED_STOP_CODE, usage)
+                .with_billing(billing)
+                .with_throughput(throughput);
         }
         // 同一响应内的调用按供应商 ordinal 处理：
         // - 相邻只读内置调用（最多 4 个）并发执行，但 Begin/Finish/上下文按 ordinal；
@@ -546,7 +516,9 @@ where
                 // 未开始的调用：只在库里留下 `cancelled` 记录（pending → cancelled），
                 // **绝不执行**文件 IO，然后停止本轮。
                 cancel_unstarted(&mut host, std::iter::once(call).chain(remaining)).await;
-                return TurnSummary::interrupted(usage).with_billing(billing);
+                return TurnSummary::interrupted(usage)
+                    .with_billing(billing)
+                    .with_throughput(throughput);
             }
             if tools::is_parallel_safe(&call.name) {
                 let mut batch = vec![call];
@@ -572,16 +544,22 @@ where
                     tool_batch::BatchOutcome::Completed => {}
                     tool_batch::BatchOutcome::Interrupted => {
                         cancel_unstarted(&mut host, remaining).await;
-                        return TurnSummary::interrupted(usage).with_billing(billing);
+                        return TurnSummary::interrupted(usage)
+                            .with_billing(billing)
+                            .with_throughput(throughput);
                     }
                     tool_batch::BatchOutcome::Failed(code) => {
-                        return TurnSummary::failed(code, usage).with_billing(billing);
+                        return TurnSummary::failed(code, usage)
+                            .with_billing(billing)
+                            .with_throughput(throughput);
                     }
                 }
                 // 批次执行期间按了 Esc：已启动的已如实落库，未启动的全部退单。
                 if *cancel.borrow() {
                     cancel_unstarted(&mut host, remaining).await;
-                    return TurnSummary::interrupted(usage).with_billing(billing);
+                    return TurnSummary::interrupted(usage)
+                        .with_billing(billing)
+                        .with_throughput(throughput);
                 }
                 continue;
             }
@@ -589,17 +567,23 @@ where
             let ticket = match host.begin_tool(call.clone()).await {
                 Ok(ticket) => ticket,
                 Err(HostError::Cancelled) => {
-                    return TurnSummary::interrupted(usage).with_billing(billing);
+                    return TurnSummary::interrupted(usage)
+                        .with_billing(billing)
+                        .with_throughput(throughput);
                 }
                 Err(HostError::Failed { code }) => {
-                    return TurnSummary::failed(code, usage).with_billing(billing);
+                    return TurnSummary::failed(code, usage)
+                        .with_billing(billing)
+                        .with_throughput(throughput);
                 }
             };
             if *cancel.borrow() {
                 // 已入库 pending 但尚未执行：结算为 cancelled，绝不执行文件 IO。
-                let _ = host.finish_tool(ticket, ToolOutcome::Cancelled).await;
+                let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                 cancel_unstarted(&mut host, remaining).await;
-                return TurnSummary::interrupted(usage).with_billing(billing);
+                return TurnSummary::interrupted(usage)
+                    .with_billing(billing)
+                    .with_throughput(throughput);
             }
             // 门槛二：running 已推进（事件层在 ack 内完成），此后才允许文件 IO。
             //
@@ -634,9 +618,11 @@ where
                     {
                         Ok(outcome) => outcome.into_result(),
                         Err(HostError::Cancelled) => {
-                            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled).await;
+                            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                             cancel_unstarted(&mut host, remaining).await;
-                            return TurnSummary::interrupted(usage).with_billing(billing);
+                            return TurnSummary::interrupted(usage)
+                                .with_billing(billing)
+                                .with_throughput(throughput);
                         }
                         // 并发超限 / 目标不存在：工具级失败，轮次继续。
                         Err(HostError::Failed { code }) => {
@@ -655,9 +641,12 @@ where
                             Err(HostError::Cancelled) => {
                                 // 本轮被取消：只结算这一行，未开始的调用按 cancelled
                                 // 处理，不再采样。
-                                let _ = host.finish_tool(ticket, ToolOutcome::Cancelled).await;
+                                let _ =
+                                    host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                                 cancel_unstarted(&mut host, remaining).await;
-                                return TurnSummary::interrupted(usage).with_billing(billing);
+                                return TurnSummary::interrupted(usage)
+                                    .with_billing(billing)
+                                    .with_throughput(throughput);
                             }
                             Err(HostError::Failed { code }) => {
                                 let failure = crate::chat::tools::ToolFailure::new(
@@ -666,9 +655,11 @@ where
                                 )
                                 .into_result(Vec::new());
                                 let _ = host
-                                    .finish_tool(ticket, ToolOutcome::Executed(failure))
+                                    .finish_tool(ticket, ToolOutcome::Executed(failure), None)
                                     .await;
-                                return TurnSummary::failed(code, usage).with_billing(billing);
+                                return TurnSummary::failed(code, usage)
+                                    .with_billing(billing)
+                                    .with_throughput(throughput);
                             }
                         }
                     }
@@ -716,9 +707,11 @@ where
             };
             // MCP 取消不是工具结果：按用户取消结算，不再采样。
             if result.error_code() == Some(ToolErrorCode::Cancelled) {
-                let _ = host.finish_tool(ticket, ToolOutcome::Cancelled).await;
+                let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                 cancel_unstarted(&mut host, remaining).await;
-                return TurnSummary::interrupted(usage).with_billing(billing);
+                return TurnSummary::interrupted(usage)
+                    .with_billing(billing)
+                    .with_throughput(throughput);
             }
             if let Err(error) = tool_batch::commit_result(
                 &mut host,
@@ -731,16 +724,20 @@ where
             .await
             {
                 return match error {
-                    HostError::Cancelled => TurnSummary::interrupted(usage).with_billing(billing),
-                    HostError::Failed { code } => {
-                        TurnSummary::failed(code, usage).with_billing(billing)
-                    }
+                    HostError::Cancelled => TurnSummary::interrupted(usage)
+                        .with_billing(billing)
+                        .with_throughput(throughput),
+                    HostError::Failed { code } => TurnSummary::failed(code, usage)
+                        .with_billing(billing)
+                        .with_throughput(throughput),
                 };
             }
         }
         // 当前步的全部工具已结算：预算耗尽时在此熔断，保证 call/result 成对落库。
         if budget_exhausted {
-            return TurnSummary::budget_exceeded(usage).with_billing(billing);
+            return TurnSummary::budget_exceeded(usage)
+                .with_billing(billing)
+                .with_throughput(throughput);
         }
         // 未耗尽时把跨过 25% / 10% 阈值的提醒注入下一轮采样。
         if let Some(reminder) = budget_reminder {
@@ -778,7 +775,7 @@ where
             tracing::debug!(target: "lx::agent", call_id = %call_id, "cancelled unstarted tool call");
             continue;
         };
-        let _ = host.finish_tool(ticket, ToolOutcome::Cancelled).await;
+        let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
     }
 }
 
@@ -902,8 +899,39 @@ fn step_usage(deltas: &[ChatDelta]) -> Option<Usage> {
         if part.cache_write.is_some() {
             step.cache_write = part.cache_write;
         }
+        if part.reasoning.is_some() {
+            step.reasoning = part.reasoning;
+        }
     }
     seen.then_some(step)
+}
+
+/// 把一次成功模型步计入整轮吞吐。
+///
+/// 隐藏未流式推理（usage 报 reasoning>0 但流中从未收到思考内容）以及无首 token
+/// 的非流式响应，起点回退到请求发起时刻，避免把隐藏思考时间踢出分母后虚高。
+fn accumulate_step_throughput(
+    throughput: &mut TurnThroughput,
+    usage: Usage,
+    metrics: crate::chat::events::StreamStepMetrics,
+) {
+    let Some(output) = usage.output.filter(|value| *value > 0) else {
+        return;
+    };
+    let hidden_reasoning = usage.reasoning.is_some_and(|value| value > 0);
+    let step_ms = if metrics.has_first_token && (!hidden_reasoning || metrics.streamed_reasoning) {
+        if metrics.decode_ms > 0 {
+            metrics.decode_ms
+        } else {
+            metrics.request_ms
+        }
+    } else {
+        metrics.request_ms
+    };
+    throughput.output_tokens = throughput.output_tokens.saturating_add(output);
+    if step_ms > 0 {
+        throughput.decode_ms = throughput.decode_ms.saturating_add(step_ms);
+    }
 }
 
 /// 累加整轮账单 usage：多次采样求和；未知（None）不写 0 冒充真实值。
@@ -912,6 +940,7 @@ fn add_usage(total: &mut Usage, step: Usage) {
     total.output = add_optional(total.output, step.output);
     total.cache_read = add_optional(total.cache_read, step.cache_read);
     total.cache_write = add_optional(total.cache_write, step.cache_write);
+    total.reasoning = add_optional(total.reasoning, step.reasoning);
 }
 
 /// 可选数值累加：两侧都未知时为 None。

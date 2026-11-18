@@ -119,6 +119,7 @@ async fn auto_compact_runs_before_take_steer_inputs() {
         purpose: RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer),
         system_prompt: Some("explorer prompt".into()),
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     let ctx = ModelContext::new(request, fixture.path()).with_context_limit(Some(1));
     let host = RecordingHost::new().with_steer_batch(vec![steer_text("STEER_AFTER_COMPACT")]);
@@ -144,11 +145,11 @@ async fn auto_compact_runs_before_take_steer_inputs() {
     assert_eq!(script.request_count(), 3, "工具步 + 摘要 + 收尾");
     let prompts = script.system_prompts();
     assert!(
-        prompts[2]
+        !prompts[2]
             .as_deref()
             .unwrap_or_default()
             .contains("<compact_summary>"),
-        "摘要进入下一次采样：{prompts:?}"
+        "摘要不得改写系统前缀：{prompts:?}"
     );
     assert!(
         format!("{:?}", script.items_of(2)).contains("STEER_AFTER_COMPACT"),
@@ -181,6 +182,7 @@ async fn final_with_pending_steer_compacts_then_injects() {
         purpose: RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer),
         system_prompt: Some("explorer prompt".into()),
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     let ctx = ModelContext::new(request, fixture.path()).with_context_limit(Some(1));
     let host = RecordingHost::new()
@@ -217,13 +219,24 @@ async fn final_with_pending_steer_compacts_then_injects() {
             RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer),
         ]
     );
-    assert_eq!(
-        requests[2].items,
-        vec![
-            ModelItem::UserText("CURRENT_TURN".into()),
-            ModelItem::UserText("STEER_AFTER_FINAL".into()),
-        ],
-        "压缩保留当前轮任务，steer 紧随其后"
+    assert!(
+        requests[2].items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(text) if text == "CURRENT_TURN"
+        )) && requests[2].items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(text) if text == "STEER_AFTER_FINAL"
+        )),
+        "压缩保留当前轮任务，steer 紧随其后：{:?}",
+        requests[2].items
+    );
+    assert!(
+        matches!(
+            requests[2].items.first(),
+            Some(ModelItem::UserText(text)) if text.contains("<compact_summary>")
+        ),
+        "摘要作为历史首项：{:?}",
+        requests[2].items
     );
 }
 
@@ -385,6 +398,7 @@ async fn steer_injection_resets_step_usage_for_new_assistant_while_preserving_bi
         output: Some(40),
         cache_read: None,
         cache_write: None,
+        reasoning: None,
     };
     let read_args = r#"{"path":"."}"#.to_string();
     let step = Arc::new(Mutex::new(0usize));
@@ -401,11 +415,18 @@ async fn steer_injection_resets_step_usage_for_new_assistant_while_preserving_bi
             StreamOutcome {
                 deltas,
                 stop: StopReason::Complete,
+                metrics: crate::chat::events::StreamStepMetrics {
+                    request_ms: 1_200,
+                    decode_ms: 800,
+                    has_first_token: true,
+                    streamed_reasoning: false,
+                },
             }
         } else {
             StreamOutcome {
                 deltas: Vec::new(),
                 stop: StopReason::Cancelled,
+                metrics: Default::default(),
             }
         };
         std::future::ready(outcome)
@@ -425,6 +446,11 @@ async fn steer_injection_resets_step_usage_for_new_assistant_while_preserving_bi
         summary.usage,
         crate::db::chat::Usage::default(),
         "新 assistant 段尚未产生 usage 即取消时不得沿用旧段 usage"
+    );
+    assert_eq!(
+        summary.throughput,
+        super::TurnThroughput::default(),
+        "新 assistant 段尚未产生输出即取消时吞吐必须同步重置"
     );
     assert_eq!(
         summary.billing, first_usage,

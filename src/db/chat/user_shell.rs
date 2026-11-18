@@ -325,6 +325,8 @@ impl super::Database {
                 parts: Vec::new(),
                 tools: Vec::new(),
                 attachments: Vec::new(),
+                turn_stats: Default::default(),
+                turn_context: None,
             })
         })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()

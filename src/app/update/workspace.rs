@@ -379,6 +379,7 @@ pub fn switch_workspace(state: &mut AppState, index: usize) {
     state.agent_scroll = 0;
     state.agent_hover = None;
     if from != index {
+        super::mark_mention_caches_dirty(state);
         super::chat::refresh_active_tab_lx_status(state);
     }
 }

@@ -6,6 +6,7 @@
 pub mod attachment;
 pub mod btw;
 mod compact;
+mod finish;
 mod fork;
 mod model_switch;
 mod process;
@@ -78,6 +79,24 @@ pub struct SessionSummary {
     pub total_output_tokens: i64,
 }
 
+/// 一轮消息的吞吐与墙钟快照（DB v34；旧库升级后为全 None）。
+///
+/// `output_tokens` 是整轮全部模型步的累计输出（含思考），与消息行
+/// `output_tokens`（最后一步上下文占用口径）职责不同。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TurnStats {
+    pub output_tokens: Option<i64>,
+    pub decode_ms: Option<i64>,
+    pub duration_ms: Option<i64>,
+}
+
+impl TurnStats {
+    /// 三项全空（旧库行或未采集）。
+    pub fn is_empty(&self) -> bool {
+        self.output_tokens.is_none() && self.decode_ms.is_none() && self.duration_ms.is_none()
+    }
+}
+
 /// 一条聊天消息的展示记录。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessage {
@@ -102,6 +121,10 @@ pub struct ChatMessage {
     pub cache_write_tokens: Option<i64>,
     pub created_at_ms: i64,
     pub completed_at_ms: Option<i64>,
+    /// 整轮吞吐与墙钟快照（DB v34；旧库行为空）。
+    pub turn_stats: TurnStats,
+    /// 本用户轮冻结的增量运行上下文（DB v34；None 表示该轮无需重复环境）。
+    pub turn_context: Option<String>,
     /// 本地命令的完整执行事实（仅 `kind == "user_shell"`）。
     pub user_shell: Option<UserShellRecord>,
     /// 子 agent 汇报（仅报告行非空）；原始 `subagent_report_json`。
@@ -275,7 +298,8 @@ impl Database {
             r#"SELECT external_id, sequence, turn_index, role, status, model_provider, model_id,
                       variant, stop_reason, error_code, input_tokens, output_tokens,
                       cache_read_tokens, cache_write_tokens, created_at_ms, completed_at_ms,
-                      kind, user_shell_json, subagent_report_json
+                      kind, user_shell_json, subagent_report_json,
+                      turn_output_tokens, decode_ms, turn_duration_ms, turn_context
                FROM agent_message WHERE session_id = ?1 ORDER BY sequence"#,
         )?;
         let mut messages: Vec<ChatMessage> = statement
@@ -300,6 +324,12 @@ impl Database {
                     cache_write_tokens: row.get(13)?,
                     created_at_ms: row.get(14)?,
                     completed_at_ms: row.get(15)?,
+                    turn_stats: TurnStats {
+                        output_tokens: row.get(19)?,
+                        decode_ms: row.get(20)?,
+                        duration_ms: row.get(21)?,
+                    },
+                    turn_context: row.get(22)?,
                     user_shell: json.as_deref().and_then(UserShellRecord::from_json),
                     subagent_reports,
                     parts: Vec::new(),
@@ -338,7 +368,8 @@ impl Database {
         // 工具调用同样一次批量读取，避免逐消息查询。
         let mut tools_statement = self.conn.prepare(
             r#"SELECT call_id, message_id, name, arguments_json, position, status,
-                      result_json, error_text, started_at_ms, completed_at_ms, duration_ms
+                      result_json, error_text, started_at_ms, completed_at_ms, duration_ms,
+                      model_output
                FROM agent_tool_call WHERE session_id = ?1
                ORDER BY message_id, position"#,
         )?;
@@ -575,156 +606,6 @@ impl Database {
             params![now, session_id],
         )?;
         transaction.commit()?;
-        Ok(())
-    }
-
-    /// 终态提交：写最后 parts、状态、usage 与 session 时间；重复 finish 幂等。
-    /// `usage` 同时作为消息级与会话级口径；需要区分账单时用 [`Self::finish_with_billing`]。
-    pub fn finish(
-        &self,
-        workspace: &Path,
-        assistant_message_id: &str,
-        parts: &[ChatPart],
-        outcome: &TurnOutcome,
-        usage: Usage,
-    ) -> Result<()> {
-        self.finish_with_billing(
-            workspace,
-            assistant_message_id,
-            parts,
-            outcome,
-            usage,
-            usage,
-        )
-    }
-
-    /// 终态提交：消息行写最后一次响应的 `usage`，会话账单累计整轮 `billing`。
-    /// 只累计实际返回的 provider 值；保留 position/完成时刻，不动已落库工具行。
-    pub fn finish_with_billing(
-        &self,
-        workspace: &Path,
-        assistant_message_id: &str,
-        parts: &[ChatPart],
-        outcome: &TurnOutcome,
-        usage: Usage,
-        billing: Usage,
-    ) -> Result<()> {
-        self.finish_with_optional_parts(
-            workspace,
-            assistant_message_id,
-            Some(parts),
-            outcome,
-            usage,
-            billing,
-        )
-    }
-
-    /// 终态提交；`parts: None` 表示不覆盖已落库的 parts。
-    ///
-    /// 旁路问答在面板关闭后仍可能完成：内存里没有该消息的投影时，绝不能拿空数组
-    /// 覆盖最后一次 checkpoint 写下的正文。
-    pub fn finish_with_optional_parts(
-        &self,
-        workspace: &Path,
-        assistant_message_id: &str,
-        parts: Option<&[ChatPart]>,
-        outcome: &TurnOutcome,
-        usage: Usage,
-        billing: Usage,
-    ) -> Result<()> {
-        let workspace_external = self
-            .workspace_external_id(workspace)?
-            .ok_or(DbError::WorkspaceMissing)?;
-        let transaction = self.write_transaction()?;
-        self.finish_with_optional_parts_in_tx(
-            &transaction,
-            &workspace_external,
-            assistant_message_id,
-            parts,
-            outcome,
-            usage,
-            billing,
-        )?;
-        transaction.commit()?;
-        Ok(())
-    }
-
-    /// 终态提交的事务内版本；调用方负责把回答者/批次更新放进同一事务。
-    pub(crate) fn finish_with_optional_parts_in_tx(
-        &self,
-        transaction: &rusqlite::Transaction<'_>,
-        workspace_external: &str,
-        assistant_message_id: &str,
-        parts: Option<&[ChatPart]>,
-        outcome: &TurnOutcome,
-        usage: Usage,
-        billing: Usage,
-    ) -> Result<()> {
-        let now = now_ms();
-        // 已终态：同结果幂等返回，不重复累计 usage。
-        let existing: Option<String> = transaction
-            .query_row(
-                r#"SELECT m.status FROM agent_message m
-                   JOIN agent_session s ON s.external_id = m.session_id
-                   WHERE m.external_id = ?1 AND s.workspace_id = ?2"#,
-                params![assistant_message_id, workspace_external],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match existing.as_deref() {
-            None => return Err(DbError::SessionMissing),
-            Some("streaming") => {}
-            Some(_) => return Ok(()),
-        }
-        let session_id: String = transaction.query_row(
-            "SELECT session_id FROM agent_message WHERE external_id = ?1",
-            params![assistant_message_id],
-            |row| row.get(0),
-        )?;
-        if let Some(parts) = parts {
-            replace_parts(transaction, assistant_message_id, parts, now)?;
-        }
-        let (status, stop_reason, error_code) = match outcome {
-            TurnOutcome::Complete { stop_reason } => ("complete", stop_reason.clone(), None),
-            TurnOutcome::Interrupted => ("interrupted", None, None),
-            TurnOutcome::Failed { error_code } => ("failed", None, Some(error_code.clone())),
-        };
-        transaction.execute(
-            r#"UPDATE agent_message
-               SET status = ?1, stop_reason = ?2, error_code = ?3,
-                   input_tokens = ?4, output_tokens = ?5,
-                   cache_read_tokens = ?6, cache_write_tokens = ?7,
-                   completed_at_ms = ?8
-               WHERE external_id = ?9 AND status = 'streaming'"#,
-            params![
-                status,
-                stop_reason,
-                error_code,
-                usage.input,
-                usage.output,
-                usage.cache_read,
-                usage.cache_write,
-                now,
-                assistant_message_id,
-            ],
-        )?;
-        // session 聚合只计实际返回的 usage；None 不贡献假 0。账单口径用整轮 billing。
-        if let (Some(input), Some(output)) = (billing.input, billing.output) {
-            transaction.execute(
-                r#"UPDATE agent_session
-                   SET total_input_tokens = total_input_tokens + ?1,
-                       total_output_tokens = total_output_tokens + ?2
-                   WHERE external_id = ?3"#,
-                params![input, output, session_id],
-            )?;
-        }
-        transaction.execute(
-            "UPDATE agent_session SET updated_at_ms = ?1, last_message_at_ms = ?1 WHERE external_id = ?2",
-            params![now, session_id],
-        )?;
-        // 终态即封口本轮文件 scope：全部 mutation ACK 已在 finish_tool 前结算；
-        // 仍有 prepared 记录时保持 capturing，恢复时按“证据不足”拒绝文件动作。
-        rewind::seal_turn_scope(transaction, &session_id, assistant_message_id)?;
         Ok(())
     }
 

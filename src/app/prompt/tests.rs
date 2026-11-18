@@ -3020,3 +3020,39 @@ fn slash_panel_offers_git_worktree_inside_supple_block() {
             .collect::<Vec<_>>()
     );
 }
+
+/// 右侧 Prompt：缓存置脏后后台重扫，旧缓存持续可用。
+#[test]
+fn prompt_mention_dirty_cache_rescans_in_background() {
+    let mut prompt = mention_prompt(vec![crate::app::markdown::MentionEntry {
+        path: "old.rs".into(),
+        is_directory: false,
+    }]);
+    prompt.mark_mention_cache_dirty();
+    let (generation, _root) = prompt.take_mention_scan_request().expect("SWR 重扫");
+    assert!(prompt.mention().is_some(), "重扫期间旧缓存可用");
+    prompt.apply_mention_entries(
+        generation,
+        vec![
+            crate::app::markdown::MentionEntry {
+                path: "new.rs".into(),
+                is_directory: false,
+            },
+            crate::app::markdown::MentionEntry {
+                path: "old.rs".into(),
+                is_directory: false,
+            },
+        ],
+    );
+    let paths: Vec<&str> = prompt
+        .mention()
+        .map(|panel| {
+            panel
+                .items()
+                .iter()
+                .map(|entry| entry.path.as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(paths.contains(&"new.rs"), "新文件必须进入面板: {paths:?}");
+}

@@ -65,10 +65,11 @@ pub struct SystemPromptParts {
 }
 
 impl SystemPromptParts {
-    /// 在行边界上切出首段；单行本身超限时按字符边界硬切。
+    /// 在段落/行边界上切出首段；单行本身超限时按字符边界硬切。
     ///
-    /// 环境快照排在提示末尾，因此永远落在 `tail`：`head` 逐轮稳定，便于命中
-    /// 上游的 prompt cache（opencode 把 initial/environment 单独成段也是这个理由）。
+    /// 优先落在 `<= MAX_SYSTEM_MESSAGE_UNITS` 范围内的最后一个 `\n\n` 段落边界，
+    /// 避免把标题或段落腰斩；无可用 `\n\n` 时回退到行边界。环境快照已移入
+    /// 当前轮 `<turn_context>`，不再进入系统前缀。
     pub fn split(prompt: &str) -> Self {
         if prompt.is_empty() {
             return Self {
@@ -76,12 +77,14 @@ impl SystemPromptParts {
                 tail: String::new(),
             };
         }
-        let mut head_end = 0usize; // 已并入 head 的字节边界
-        let mut head_units = 0usize;
+        let mut line_end = 0usize; // 已并入 head 的字节边界
+        let mut line_units = 0usize;
+        let mut exceeded = false;
         for line in prompt.split_inclusive('\n') {
             let units = utf16_len(line);
-            if head_units + units > MAX_SYSTEM_MESSAGE_UNITS {
-                if head_units == 0 {
+            if line_units + units > MAX_SYSTEM_MESSAGE_UNITS {
+                exceeded = true;
+                if line_units == 0 {
                     // 首行就超限：按字符边界硬切（不产生非法 UTF-8）。
                     let mut used = 0usize;
                     for ch in line.chars() {
@@ -90,17 +93,26 @@ impl SystemPromptParts {
                             break;
                         }
                         used += cell;
-                        head_end += ch.len_utf8();
+                        line_end += ch.len_utf8();
                     }
                 }
                 break;
             }
-            head_end += line.len();
-            head_units += units;
+            line_end += line.len();
+            line_units += units;
         }
+        let split_at = if exceeded && line_units > 0 {
+            prompt[..line_end]
+                .rfind("\n\n")
+                .map(|idx| idx + 2)
+                .filter(|&idx| idx > 0)
+                .unwrap_or(line_end)
+        } else {
+            line_end
+        };
         Self {
-            head: prompt[..head_end].to_string(),
-            tail: prompt[head_end..].to_string(),
+            head: prompt[..split_at].to_string(),
+            tail: prompt[split_at..].to_string(),
         }
     }
 
@@ -302,7 +314,16 @@ pub(crate) fn openai_usage(value: &Value) -> Option<ChatDelta> {
         .or_else(|| json_i64(usage, "cache_read_input_tokens"));
     let cache_write = json_i64(usage, "cache_created_input_tokens")
         .or_else(|| json_i64(usage, "cache_creation_input_tokens"));
-    if input.is_none() && output.is_none() && cache_read.is_none() && cache_write.is_none() {
+    let reasoning = usage
+        .get("completion_tokens_details")
+        .and_then(|details| json_i64(details, "reasoning_tokens"))
+        .or_else(|| json_i64(usage, "reasoning_tokens"));
+    if input.is_none()
+        && output.is_none()
+        && cache_read.is_none()
+        && cache_write.is_none()
+        && reasoning.is_none()
+    {
         return None;
     }
     Some(ChatDelta::Usage(crate::db::chat::Usage {
@@ -310,6 +331,7 @@ pub(crate) fn openai_usage(value: &Value) -> Option<ChatDelta> {
         output,
         cache_read,
         cache_write,
+        reasoning,
     }))
 }
 

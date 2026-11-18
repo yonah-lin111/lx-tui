@@ -43,6 +43,7 @@ fn command_call(state: ProcessStateView, status: ToolStatus, output: &str) -> To
             started_at_ms: Some(1),
             ended_at_ms: None,
         }))),
+        model_output: None,
     }
 }
 
@@ -71,6 +72,7 @@ fn interaction_call(state: ProcessStateView, status: ToolStatus) -> ToolCallView
                 dropped_bytes: 0,
             },
         ))),
+        model_output: None,
     }
 }
 
@@ -92,6 +94,7 @@ fn plan_call(steps: Vec<(String, PlanStepView)>) -> ToolCallView {
                 explanation: None,
             },
         ))),
+        model_output: None,
     }
 }
 
@@ -251,6 +254,7 @@ fn running_file_tool_cards_are_amber_too() {
         error: None,
         result_json: None,
         detail: None,
+        model_output: None,
     };
     let mark = render_grid(&call, 60).cell(0, 0).style;
     assert_eq!(

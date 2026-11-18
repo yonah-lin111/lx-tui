@@ -989,3 +989,150 @@ fn scan_result_after_move_stays_closed() {
     lx.insert_char('m');
     assert!(lx.mention_open(), "下一次文本编辑才按缓存重开");
 }
+
+/// SWR：置脏后后台重扫但旧缓存继续可用；新结果按路径保持高亮。
+#[test]
+fn dirty_cache_rescans_and_preserves_highlight_by_path() {
+    let mut lx = ready("@", entries());
+    lx.mention_set_active(1);
+    let active_path = lx
+        .mention()
+        .panel()
+        .expect("panel")
+        .items()
+        .get(1)
+        .expect("second")
+        .path
+        .clone();
+    lx.mark_mention_cache_dirty();
+    let (generation, root) = lx.take_mention_scan_request().expect("SWR 重扫");
+    // 重扫期间旧列表仍可直接过滤，不出现 Loading 闪烁。
+    assert!(!lx.mention().entries().is_empty());
+    let mut fresh = vec![file("aaa_new.rs")];
+    fresh.extend(entries());
+    lx.apply_mention_entries(generation, &root, fresh);
+    let panel = lx.mention().panel().expect("panel");
+    assert!(panel.items().iter().any(|entry| entry.path == "aaa_new.rs"));
+    assert_eq!(panel.items()[panel.active()].path, active_path);
+}
+
+#[test]
+fn swr_apply_entries_preserves_anchor_and_viewport() {
+    let mut lx = ready("@", entries());
+    // 键盘移动到索引 2 (`src`)，再滚轮锁定显式视口到 1，最后鼠标悬停到索引 3 (`src/app.rs`)。
+    assert!(lx.mention_move(1));
+    assert!(lx.mention_move(1));
+    assert!(lx.mention_scroll(1, 0));
+    assert!(lx.mention_set_active(3));
+    let before = lx.mention().panel().expect("panel");
+    assert_eq!(before.active(), 3);
+    assert_eq!(before.anchor(), 2);
+    assert_eq!(before.viewport(), Some(1));
+    let hovered_path = before.items()[3].path.clone();
+
+    lx.mark_mention_cache_dirty();
+    let (generation, root) = lx.take_mention_scan_request().expect("SWR rescan");
+    let mut fresh = vec![file("aaa_new.rs")];
+    fresh.extend(entries());
+    assert!(lx.apply_mention_entries(generation, &root, fresh));
+
+    let after = lx.mention().panel().expect("panel after SWR");
+    assert_eq!(after.items()[after.active()].path, hovered_path);
+    assert_eq!(after.active(), 4);
+    assert_eq!(after.anchor(), 3, "锚点跟随相对偏移同步保持");
+    assert_eq!(after.viewport(), Some(1), "显式滚轮视口不被重置");
+
+    // 当高亮条目在新结果中消失时，anchor 与 viewport 均被安全钳制而不清空。
+    lx.mark_mention_cache_dirty();
+    let (generation, root) = lx.take_mention_scan_request().expect("SWR rescan 2");
+    assert!(lx.apply_mention_entries(
+        generation,
+        &root,
+        vec![file("only_a.rs"), file("only_b.rs")]
+    ));
+    let shrunk = lx.mention().panel().expect("panel after shrink");
+    assert!(shrunk.active() <= 1);
+    assert!(shrunk.anchor() <= 1);
+    assert_eq!(shrunk.viewport(), Some(1));
+}
+
+#[test]
+fn next_rescan_deadline_only_active_when_files_popup_waiting_for_ttl() {
+    let mut lx = Lx::new();
+    lx.set_mention_root(Some(std::path::PathBuf::from(ROOT)));
+    assert!(lx.mention().next_rescan_deadline().is_none());
+
+    lx.insert_char('@');
+    assert!(
+        lx.mention().next_rescan_deadline().is_none(),
+        "首次扫描未完成时无 TTL 唤醒"
+    );
+
+    let (generation, _) = lx.take_mention_scan_request().expect("first scan");
+    assert!(
+        lx.mention().next_rescan_deadline().is_none(),
+        "扫描在途期间不重复安排唤醒"
+    );
+
+    assert!(lx.apply_mention_entries(generation, Path::new(ROOT), entries()));
+    let deadline = lx
+        .mention()
+        .next_rescan_deadline()
+        .expect("Files 面板打开且缓存就绪时应返回 5s TTL 唤醒时刻");
+    let cached_at = lx.mention().cached_at.expect("cached_at");
+    assert_eq!(deadline, cached_at + markdown::MENTION_CACHE_TTL);
+
+    // 切到非 Files Tab 时不需要 Files TTL 唤醒。
+    assert!(lx.mention_switch_tab(1));
+    assert!(lx.mention().next_rescan_deadline().is_none());
+    assert!(lx.mention_set_tab(MentionTab::Files));
+    assert!(lx.mention().next_rescan_deadline().is_some());
+
+    // 显式标脏时下一轮事件循环即刻扫描，不再返回未来 TTL。
+    lx.mark_mention_cache_dirty();
+    assert!(lx.mention().next_rescan_deadline().is_none());
+
+    // 关闭面板后无唤醒时刻。
+    let (generation, _) = lx.take_mention_scan_request().expect("dirty rescan");
+    assert!(lx.apply_mention_entries(generation, Path::new(ROOT), entries()));
+    assert!(lx.mention().next_rescan_deadline().is_some());
+    assert!(lx.mention_escape());
+    assert!(lx.mention().next_rescan_deadline().is_none());
+}
+
+#[test]
+fn new_session_and_ttl_trigger_swr_rescan_without_clearing_stale_cache() {
+    let mut lx = ready("@main", entries());
+    assert!(lx.mention_confirm());
+    assert_eq!(lx.input, "@main.rs ");
+
+    // 新开 `@` 会话：立即使用旧缓存呈现面板（无 Loading 闪烁），同时发起后台 SWR 重扫。
+    lx.insert_char('@');
+    assert!(lx.mention_open(), "旧缓存立即呈现，零闪烁");
+    assert_eq!(
+        lx.mention().view(&lx.input, lx.cursor),
+        LxMentionView::Items
+    );
+    let (generation, root) = lx
+        .take_mention_scan_request()
+        .expect("新会话必须触发后台 SWR 重扫");
+    assert!(lx.apply_mention_entries(generation, &root, entries()));
+    assert!(lx.take_mention_scan_request().is_none(), "刚刷新完不再重扫");
+
+    // 模拟经过 5s TTL 后触发后台重扫。
+    let mut mention = LxMention::default();
+    mention.set_root(Some(std::path::PathBuf::from(ROOT)), "@", 1);
+    mention.refresh("@", 1);
+    let (generation, root) = mention.take_scan_request().expect("initial scan");
+    assert!(mention.apply_entries(generation, &root, entries(), "@", 1));
+    assert!(mention.take_scan_request().is_none());
+    if let Some(past) = std::time::Instant::now()
+        .checked_sub(markdown::MENTION_CACHE_TTL + std::time::Duration::from_secs(1))
+    {
+        mention.cached_at = Some(past);
+        assert!(
+            mention.take_scan_request().is_some(),
+            "超过 TTL 后自动发起 SWR 重扫"
+        );
+    }
+}

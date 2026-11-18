@@ -705,6 +705,9 @@ mod web_search_tests {
             duration_ms: None,
             reports: Vec::new(),
             attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
         };
         let mut lx = Lx::new();
         lx.chat.messages.push(message);
@@ -741,6 +744,7 @@ mod web_search_tests {
                 duration_ms: None,
                 truncated: false,
             }))),
+            model_output: None,
         }
     }
 

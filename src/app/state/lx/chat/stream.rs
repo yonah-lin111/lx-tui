@@ -303,6 +303,18 @@ impl LxChat {
         true
     }
 
+    /// 补充写入工具结算时同步给模型的输出文本（与 DB `agent_tool_call.model_output` 同源）。
+    pub fn set_tool_model_output(&mut self, call_id: &str, model_output: Option<String>) {
+        let Some(model_output) = model_output else {
+            return;
+        };
+        if let Some(message) = self.streaming_message_mut()
+            && let Some(call) = message.tool_mut(call_id)
+        {
+            call.model_output = Some(model_output);
+        }
+    }
+
     /// 本次**模型响应**结束（`ResponseFinished`）：只收尾思考与在途工具输入，
     /// 不结束消息、不产生工具结果。
     pub fn finish_response(&mut self, stop: ModelStepStop) -> bool {

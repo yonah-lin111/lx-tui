@@ -8,8 +8,8 @@ use rusqlite::params;
 
 use super::*;
 use crate::db::chat::{
-    ChatPart, CompactCommit, ModelSnapshot, ModelSwitchCommit, RecapCommit, TurnCommitted,
-    TurnOutcome, Usage,
+    ChatPart, CompactCommit, ModelSnapshot, ModelSwitchCommit, RecapCommit, ToolCallResult,
+    TurnCommitted, TurnOutcome, Usage,
 };
 
 fn temp_paths(label: &str) -> (PathBuf, PathBuf) {
@@ -634,4 +634,176 @@ fn fork_title_increments_existing_suffix() {
     assert_eq!(fork_title("Work (fork #9)"), "Work (fork #10)");
     assert_eq!(fork_title("Work (fork #x)"), "Work (fork #x) (fork #1)");
     assert_eq!(fork_title(""), "Session (fork #1)");
+}
+
+/// v34：fork 复制整轮吞吐、增量上下文与工具模型可见文本。
+#[test]
+fn fork_copies_turn_stats_context_and_tool_model_output() {
+    let (database, workspace) = database("v34-copy");
+    let committed = database
+        .begin_turn(&workspace, None, "question", &model())
+        .expect("begin");
+    database
+        .set_user_message_turn_context(
+            &workspace,
+            &committed.user_message_id,
+            Some("<turn_context/>"),
+        )
+        .expect("context");
+    let ticket = database
+        .begin_tool_call(
+            &workspace,
+            &committed.session_id,
+            &committed.assistant_message_id,
+            "call-v34",
+            "read",
+            "{\"path\":\"a\"}",
+        )
+        .expect("tool");
+    database
+        .mark_tool_running(&workspace, &ticket)
+        .expect("running");
+    database
+        .finish_tool_call(
+            &workspace,
+            &ticket,
+            &ToolCallResult::completed(Some("{\"content\":\"raw\"}".into()))
+                .with_model_output("read a\nline"),
+        )
+        .expect("finish tool");
+    database
+        .finish_with_billing_and_stats(
+            &workspace,
+            &committed.assistant_message_id,
+            Some(&[ChatPart {
+                position: 1,
+                ..text_part("answer")
+            }]),
+            &TurnOutcome::Complete {
+                stop_reason: Some("end_turn".into()),
+            },
+            Usage::default(),
+            Usage::default(),
+            crate::db::chat::TurnStats {
+                output_tokens: Some(11),
+                decode_ms: Some(700),
+                duration_ms: Some(2500),
+            },
+        )
+        .expect("finish");
+    let forked = database
+        .fork_chat_session(&workspace, &committed.session_id, None)
+        .expect("fork");
+    let messages = database
+        .load_chat_session(&workspace, &forked.session_id)
+        .expect("load")
+        .expect("forked session");
+    assert_eq!(messages[0].turn_context.as_deref(), Some("<turn_context/>"));
+    assert_eq!(messages[1].turn_stats.output_tokens, Some(11));
+    assert_eq!(messages[1].turn_stats.decode_ms, Some(700));
+    assert_eq!(messages[1].turn_stats.duration_ms, Some(2500));
+    assert_eq!(
+        messages[1].tools[0].model_output.as_deref(),
+        Some("read a\nline")
+    );
+}
+
+/// 子 agent 继承父历史时按清洗契约清空吞吐统计列，保留 `turn_context` 与 `model_output`。
+#[test]
+fn subagent_history_clone_clears_turn_stats_but_keeps_context() {
+    let (database, workspace) = database("subagent-clone");
+    let committed = database
+        .begin_turn(&workspace, None, "question", &model())
+        .expect("begin");
+    database
+        .set_user_message_turn_context(
+            &workspace,
+            &committed.user_message_id,
+            Some("<turn_context/>"),
+        )
+        .expect("context");
+    let ticket = database
+        .begin_tool_call(
+            &workspace,
+            &committed.session_id,
+            &committed.assistant_message_id,
+            "call-sub",
+            "read",
+            "{\"path\":\"a\"}",
+        )
+        .expect("tool");
+    database
+        .mark_tool_running(&workspace, &ticket)
+        .expect("running");
+    database
+        .finish_tool_call(
+            &workspace,
+            &ticket,
+            &ToolCallResult::completed(Some("{\"content\":\"raw\"}".into()))
+                .with_model_output("read a\nline"),
+        )
+        .expect("finish tool");
+    database
+        .finish_with_billing_and_stats(
+            &workspace,
+            &committed.assistant_message_id,
+            Some(&[ChatPart {
+                position: 1,
+                ..text_part("answer")
+            }]),
+            &TurnOutcome::Complete {
+                stop_reason: Some("end_turn".into()),
+            },
+            Usage {
+                input: Some(100),
+                output: Some(11),
+                ..Usage::default()
+            },
+            Usage::default(),
+            crate::db::chat::TurnStats {
+                output_tokens: Some(11),
+                decode_ms: Some(700),
+                duration_ms: Some(2500),
+            },
+        )
+        .expect("finish");
+    let spawned = database
+        .begin_subagent_turn_with_full_options(
+            &workspace,
+            &committed.session_id,
+            None,
+            None,
+            crate::chat::agent::AgentRole::Executor,
+            "Task",
+            "follow up",
+            &[crate::db::chat::PersistedInputItem::Text {
+                text: "follow up".into(),
+            }],
+            &model(),
+            None,
+            None,
+            None,
+            true,
+            None,
+            Some(1),
+            &None,
+        )
+        .expect("spawn");
+    let child_messages = database
+        .load_chat_session(&workspace, &spawned.child_session_id)
+        .expect("load child")
+        .expect("child exists");
+    assert_eq!(
+        child_messages[0].turn_context.as_deref(),
+        Some("<turn_context/>")
+    );
+    assert_eq!(child_messages[1].input_tokens, None);
+    assert_eq!(child_messages[1].output_tokens, None);
+    assert_eq!(child_messages[1].turn_stats.output_tokens, None);
+    assert_eq!(child_messages[1].turn_stats.decode_ms, None);
+    assert_eq!(child_messages[1].turn_stats.duration_ms, None);
+    assert_eq!(
+        child_messages[1].tools[0].model_output.as_deref(),
+        Some("read a\nline")
+    );
 }

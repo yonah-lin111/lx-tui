@@ -897,6 +897,7 @@ fn finished(sender: &mpsc::UnboundedSender<AppEvent>, key: RequestKey, reason: S
         budget_exceeded: false,
         usage: Usage::default(),
         billing: Usage::default(),
+        throughput: Default::default(),
     }));
 }
 

@@ -605,6 +605,11 @@ impl Prompt {
         self.mention.panel()
     }
 
+    /// 标记 `@` 文件缓存过期（工具写盘/重新聚焦）。
+    pub fn mark_mention_cache_dirty(&mut self) {
+        self.mention.mark_cache_dirty();
+    }
+
     /// 取根选择器高亮索引；选择器未显示时为 None。
     pub fn mention_chooser(&self) -> Option<usize> {
         self.mention.chooser()

@@ -258,8 +258,9 @@ impl ExecRunner<'_> {
             AgentHostRequest::FinishTool {
                 ticket,
                 outcome,
+                model_output,
                 reply,
-            } => self.finish_tool(ticket, outcome, reply, processor),
+            } => self.finish_tool(ticket, outcome, model_output, reply, processor),
             AgentHostRequest::ApproveSandbox { reply, .. } => {
                 // 无头/子 agent 路径没有交互审批面：拒绝并让模型如实报告。
                 let _ = reply.send(Err(HostError::Failed {
@@ -345,10 +346,11 @@ impl ExecRunner<'_> {
         &mut self,
         ticket: crate::db::chat::ToolCallTicket,
         outcome: ToolOutcome,
+        model_output: Option<String>,
         reply: oneshot::Sender<Result<(), HostError>>,
         processor: &mut dyn ExecEventProcessor,
     ) {
-        let result = db_result_of(&outcome);
+        let result = db_result_of(&outcome, model_output);
         match self.db.finish_tool_call(&self.workspace, &ticket, &result) {
             Ok(()) => {
                 let duration_ms = crate::db::now_ms()
@@ -458,6 +460,7 @@ pub async fn run_exec_turn(
         mcp_snapshot,
     } = config;
 
+    let started_at_ms = crate::db::now_ms();
     processor.on_session_started(&SessionHeader {
         version: env!("CARGO_PKG_VERSION"),
         workdir: &cwd,
@@ -598,12 +601,21 @@ pub async fn run_exec_turn(
 
     subagent_pool.shutdown_all(db).await;
     process_manager.shutdown().await;
-    if let Err(error) = db.finish(
+    let duration_ms = crate::db::now_ms().saturating_sub(started_at_ms).max(0);
+    let stats = crate::db::chat::TurnStats {
+        output_tokens: (summary.throughput.output_tokens > 0)
+            .then_some(summary.throughput.output_tokens),
+        decode_ms: (summary.throughput.decode_ms > 0).then_some(summary.throughput.decode_ms),
+        duration_ms: Some(duration_ms),
+    };
+    if let Err(error) = db.finish_with_billing_and_stats(
         &workspace,
         &assistant_id,
-        &parts,
+        Some(&parts),
         &db_turn_outcome(&summary.outcome),
         summary.usage,
+        summary.billing,
+        stats,
     ) {
         tracing::warn!(target: "lx::exec", code = error.code(), "turn completion failed");
     }
@@ -833,12 +845,13 @@ pub(crate) fn append_deltas_to_parts(
 }
 
 /// 工具结局 → DB 结算记录（取消不带结果体，失败与成功都带规范化 JSON）。
-pub(crate) fn db_result_of(outcome: &ToolOutcome) -> ToolCallResult {
+pub(crate) fn db_result_of(outcome: &ToolOutcome, model_output: Option<String>) -> ToolCallResult {
     match outcome {
         ToolOutcome::Cancelled => ToolCallResult {
             status: ToolTerminalStatus::Cancelled,
             result_json: None,
             error_text: None,
+            model_output,
         },
         ToolOutcome::Executed(execution) => ToolCallResult {
             status: if execution.is_failure() {
@@ -848,6 +861,7 @@ pub(crate) fn db_result_of(outcome: &ToolOutcome) -> ToolCallResult {
             },
             result_json: crate::chat::tools::to_result_json(execution),
             error_text: failure_text(execution),
+            model_output,
         },
     }
 }

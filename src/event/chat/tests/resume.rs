@@ -314,6 +314,9 @@ fn oversized_draft_is_flagged_by_the_production_assembler() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     }];
     let mut frozen = crate::app::state::FrozenModel::resolve(
         &state.models,
@@ -416,6 +419,7 @@ fn start_stream_fails_the_turn_when_draft_exceeds_context() {
             budget_exceeded: false,
             usage: Usage::default(),
             billing: Usage::default(),
+            throughput: Default::default(),
         }
     ));
     let message = assistant_message(&state, &key);

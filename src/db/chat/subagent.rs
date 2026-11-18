@@ -331,15 +331,17 @@ impl Database {
         outcome: &TurnOutcome,
         usage: Usage,
         billing: Usage,
+        stats: crate::db::chat::TurnStats,
         report: Option<&ReportPayload>,
     ) -> Result<()> {
-        self.finish_with_billing(
+        self.finish_with_billing_and_stats(
             workspace,
             child_assistant_id,
-            parts,
+            Some(parts),
             outcome,
             usage,
             billing,
+            stats,
         )?;
         let workspace_external = self
             .workspace_external_id(workspace)?

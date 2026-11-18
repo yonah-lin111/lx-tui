@@ -10,7 +10,7 @@ use std::path::Path;
 
 use rusqlite::{OptionalExtension, params};
 
-use super::{ChatMessage, ModelSnapshot, TurnOutcome, Usage};
+use super::{ChatMessage, ModelSnapshot, TurnOutcome, TurnStats, Usage};
 use crate::db::chat::next_session_sequence;
 use crate::db::{Database, DbError, Result, new_external_id, now_ms};
 
@@ -723,6 +723,8 @@ impl Database {
     }
 
     /// 结算单个回答者：assistant 终态/用量、回答者终态与批次聚合。
+    // 结算需要 workspace/回答者/assistant/parts/outcome/两类 usage/吞吐：拆结构体反而掩盖顺序。
+    #[allow(clippy::too_many_arguments)]
     pub fn finish_btw_recipient(
         &self,
         workspace: &Path,
@@ -732,13 +734,14 @@ impl Database {
         outcome: &TurnOutcome,
         usage: Usage,
         billing: Usage,
+        stats: TurnStats,
     ) -> Result<BtwRecipientCompletion> {
         let workspace_external = self
             .workspace_external_id(workspace)?
             .ok_or(DbError::WorkspaceMissing)?;
         let now = now_ms();
         let transaction = self.write_transaction()?;
-        self.finish_with_optional_parts_in_tx(
+        self.finish_with_optional_parts_and_stats_in_tx(
             &transaction,
             &workspace_external,
             assistant_message_id,
@@ -746,6 +749,7 @@ impl Database {
             outcome,
             usage,
             billing,
+            stats,
         )?;
         let (status, error_code) = match outcome {
             TurnOutcome::Complete { .. } => ("completed", None),

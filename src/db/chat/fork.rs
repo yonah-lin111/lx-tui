@@ -44,6 +44,10 @@ struct MessageRow {
     kind: String,
     user_shell_json: Option<String>,
     subagent_report_json: Option<String>,
+    turn_output_tokens: Option<i64>,
+    decode_ms: Option<i64>,
+    turn_duration_ms: Option<i64>,
+    turn_context: Option<String>,
 }
 
 struct PartRow {
@@ -71,6 +75,7 @@ struct ToolRow {
     started_at_ms: i64,
     completed_at_ms: Option<i64>,
     duration_ms: Option<i64>,
+    model_output: Option<String>,
 }
 
 struct AttachmentRow {
@@ -323,9 +328,10 @@ impl Database {
                        (external_id, session_id, sequence, turn_index, role, status,
                         model_provider, model_id, variant, stop_reason, error_code,
                         input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-                        created_at_ms, completed_at_ms, kind, user_shell_json, subagent_report_json)
+                        created_at_ms, completed_at_ms, kind, user_shell_json, subagent_report_json,
+                        turn_output_tokens, decode_ms, turn_duration_ms, turn_context)
                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                           ?16, ?17, ?18, ?19, ?20)"#,
+                           ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"#,
                 params![
                     new_id,
                     new_session_id,
@@ -347,6 +353,10 @@ impl Database {
                     message.kind,
                     message.user_shell_json,
                     message.subagent_report_json,
+                    message.turn_output_tokens,
+                    message.decode_ms,
+                    message.turn_duration_ms,
+                    message.turn_context,
                 ],
             )?;
             message_ids.insert(message.external_id.clone(), new_id);
@@ -541,9 +551,10 @@ pub(super) fn copy_completed_history_window_to_child(
                    (external_id, session_id, sequence, turn_index, role, status,
                     model_provider, model_id, variant, stop_reason, error_code,
                     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-                    created_at_ms, completed_at_ms, kind, user_shell_json, subagent_report_json)
+                    created_at_ms, completed_at_ms, kind, user_shell_json, subagent_report_json,
+                    turn_output_tokens, decode_ms, turn_duration_ms, turn_context)
                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                       ?16, ?17, ?18, ?19, ?20)"#,
+                       ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"#,
             params![
                 new_id,
                 child_session_id,
@@ -565,6 +576,10 @@ pub(super) fn copy_completed_history_window_to_child(
                 kind,
                 message.user_shell_json,
                 subagent_report_json,
+                None::<i64>,
+                None::<i64>,
+                None::<i64>,
+                message.turn_context,
             ],
         )?;
         max_turn = Some(max_turn.map_or(message.turn_index, |cur| cur.max(message.turn_index)));
@@ -647,7 +662,8 @@ fn load_messages(
         r#"SELECT external_id, sequence, turn_index, role, status, model_provider, model_id,
                   variant, stop_reason, error_code, input_tokens, output_tokens,
                   cache_read_tokens, cache_write_tokens, created_at_ms, completed_at_ms,
-                  kind, user_shell_json, subagent_report_json
+                  kind, user_shell_json, subagent_report_json,
+                  turn_output_tokens, decode_ms, turn_duration_ms, turn_context
            FROM agent_message
            WHERE session_id = ?1 AND sequence >= ?2 AND sequence < ?3
            ORDER BY sequence"#,
@@ -673,6 +689,10 @@ fn load_messages(
             kind: row.get(16)?,
             user_shell_json: row.get(17)?,
             subagent_report_json: row.get(18)?,
+            turn_output_tokens: row.get(19)?,
+            decode_ms: row.get(20)?,
+            turn_duration_ms: row.get(21)?,
+            turn_context: row.get(22)?,
         })
     })?;
     rows.collect::<std::result::Result<Vec<_>, _>>()
@@ -751,7 +771,7 @@ fn copy_tools(
     let mut statement = conn.prepare(
         r#"SELECT t.message_id, t.call_id, t.namespace, t.name,
                   t.arguments_json, t.position, t.status, t.result_json, t.error_text,
-                  t.started_at_ms, t.completed_at_ms, t.duration_ms
+                  t.started_at_ms, t.completed_at_ms, t.duration_ms, t.model_output
            FROM agent_tool_call t
            JOIN agent_message m ON m.external_id = t.message_id
            WHERE m.session_id = ?1 AND m.sequence < ?2
@@ -772,6 +792,7 @@ fn copy_tools(
                 started_at_ms: row.get(9)?,
                 completed_at_ms: row.get(10)?,
                 duration_ms: row.get(11)?,
+                model_output: row.get(12)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -782,8 +803,9 @@ fn copy_tools(
         conn.execute(
             r#"INSERT INTO agent_tool_call
                    (external_id, session_id, message_id, call_id, namespace, name, arguments_json,
-                    position, status, result_json, error_text, started_at_ms, completed_at_ms, duration_ms)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"#,
+                    position, status, result_json, error_text, started_at_ms, completed_at_ms,
+                    duration_ms, model_output)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"#,
             params![
                 new_external_id("tool"),
                 new_session_id,
@@ -794,11 +816,16 @@ fn copy_tools(
                 row.arguments_json,
                 row.position,
                 row.status,
-                row.result_json.as_deref().map(|value| rewrite(value, image_rewrite)),
+                row.result_json
+                    .as_deref()
+                    .map(|value| rewrite(value, image_rewrite)),
                 row.error_text,
                 row.started_at_ms,
                 row.completed_at_ms,
                 row.duration_ms,
+                row.model_output
+                    .as_deref()
+                    .map(|value| rewrite(value, image_rewrite)),
             ],
         )?;
     }

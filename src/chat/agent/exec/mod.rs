@@ -181,7 +181,7 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         None => Vec::new(),
     };
     let mut sandbox_settings = crate::config::sandbox::load_sandbox_or_default();
-    // 无头 `exec` 模式没有交互审批界面：强制禁止提权，并裁剪相应工具参数。
+    // 无头 `exec` 模式没有交互审批界面：强制禁止提权（工具 schema 保持静态，运行期拒绝）。
     sandbox_settings.escalation = crate::config::sandbox::EscalationPolicy::Never;
     if let Some(session_id) = existing_session
         && let Some(mode) = db
@@ -222,6 +222,24 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         &[],
         &sandbox_settings,
     );
+    let mut runtime_summary: Option<String> = None;
+    if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
+        subagents_config.delegation_mode,
+        model.variant.as_deref(),
+    ) {
+        runtime_summary = Some(guidance.to_string());
+    }
+    let subagent_lines = subagent::known_subagent_lines(db, workspace, &committed.session_id);
+    if !subagent_lines.is_empty() {
+        let block = subagent_lines.join("\n");
+        match &mut runtime_summary {
+            Some(existing) => {
+                existing.push_str("\n\n");
+                existing.push_str(&block);
+            }
+            None => runtime_summary = Some(block),
+        }
+    }
     let model_identity = model_identity(model).render_prompt_section();
     let mcp_prompt = mcp_snapshot.instructions_prompt();
     let web_search = web_search_keys();
@@ -243,8 +261,17 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         model_switches: &model_switches,
         permission_switches: &permission_switches,
         skill_blocks: &skill_blocks,
+        runtime_summary: runtime_summary.as_deref(),
         supports_image_input: model.supports_image_input,
     });
+    // 冻结本轮增量上下文：exec resume 续轮时按同一份字节回放。
+    if let Err(error) = db.set_user_message_turn_context(
+        workspace,
+        &committed.user_message_id,
+        assembly.turn_context.as_deref(),
+    ) {
+        tracing::warn!(target: "lx::exec", code = error.code(), "failed to persist turn context");
+    }
     if assembly.draft_exceeds {
         // 已开轮（streaming assistant 已落库）：先结算为失败，避免留下半轮记录。
         let _ = db.finish(
@@ -271,36 +298,34 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
     );
     request.purpose = RequestPurpose::ExecTurn;
     request.system_prompt = Some(assembly.system_prompt);
-    let mut tool_decls = crate::chat::tools::turn_tools_with_subagents(
+    let tool_decls = crate::chat::tools::turn_tools_with_subagents(
         crate::chat::agent::ToolSurface::ExecMain,
         &mcp_snapshot,
         Some(&subagents_config),
     );
-    if sandbox_settings.escalation == crate::config::sandbox::EscalationPolicy::Never {
-        crate::chat::tools::trim_escalation_parameters(&mut tool_decls);
-    }
     request.tools = Arc::new(tool_decls);
-    let mut runtime_summary: Option<String> = None;
-    if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
-        subagents_config.delegation_mode,
-        model.variant.as_deref(),
-    ) {
-        runtime_summary = Some(guidance.to_string());
-    }
-    let subagent_lines = subagent::known_subagent_lines(db, workspace, &committed.session_id);
-    if !subagent_lines.is_empty() {
-        let block = subagent_lines.join("\n");
-        match &mut runtime_summary {
-            Some(existing) => {
-                existing.push_str("\n\n");
-                existing.push_str(&block);
-            }
-            None => runtime_summary = Some(block),
-        }
-    }
-    let context = ModelContext::new(request, cwd.to_path_buf())
-        .with_context_limit(model.context_limit)
-        .with_runtime_summary(runtime_summary);
+    let ai_settings = crate::config::ai::ai_config_path()
+        .ok()
+        .and_then(|path| {
+            crate::config::ai::connect::load_runtime_ai(&path)
+                .ok()
+                .flatten()
+        })
+        .unwrap_or_else(crate::config::ai::AiSettings::empty);
+    let cache_policy = ai_settings.prompt_cache_policy(
+        &model.provider,
+        &model.model,
+        &model.transport,
+        &model.base_url,
+    );
+    request = request.with_prompt_cache_policy(
+        &committed.session_id,
+        cache_policy.explicit_breakpoints,
+        cache_policy.send_openai_cache_key,
+        cache_policy.force_openai_cache_key,
+    );
+    let context =
+        ModelContext::new(request, cwd.to_path_buf()).with_context_limit(model.context_limit);
 
     Ok(ExecTurnConfig {
         workspace: workspace.to_path_buf(),
