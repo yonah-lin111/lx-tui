@@ -38,19 +38,19 @@
   - `src/app/update/chat/tests/`：覆盖 Native 多档位按深度递增循环、到末尾回绕首档、无 variants 静默、AI Web（Deepseek/Gemini/Grok）切换、浮层/`TaskPage`/面板打开时不穿透触发、以及与 `finish_model_selection` 的状态栏与切换记录一致性。
 
 ### Task 2：数据库与领域模型支持 Prompt Page 绑定 Todo（需求 2 - 数据层）
-- [ ] **2.1 绑定类型与 DB v36 迁移（`src/db/mod.rs`、`src/db/migration/schema.rs`、`src/db/migration.rs`）**
+- [x] **2.1 绑定类型与 DB v36 迁移（`src/db/mod.rs`、`src/db/migration/schema.rs`、`src/db/migration.rs`）**
   - 定义 `PromptTodoBinding { Item(String), Group(String) }`，在 `PromptPageRecord` 新增 `pub todo_binding: Option<PromptTodoBinding>`。
   - `SCHEMA_VERSION` 升至 `36`，新增 `SCHEMA_V36_PROMPT_PAGE_TODO` 与 `migrate_v36_prompt_page_todo`（增量 `ALTER TABLE` 添加 `todo_binding_kind` 与 `todo_binding_id`）。
   - 更新 `list_prompts` 查询两列并解析；更新 `create_prompt` / `fork_prompt_page` 支持写入页绑定；新增 `Database::set_prompt_page_todo_binding(page_id, binding)`。
-- [ ] **2.2 `PromptPage`、`PromptPageDraft` 与异步 Effect 接入（`src/app/prompt/tree.rs`、`src/app/effects.rs`、`src/db/service/`、`src/app/update/prompt/draft.rs`）**
+- [x] **2.2 `PromptPage`、`PromptPageDraft` 与异步 Effect 接入（`src/app/prompt/tree.rs`、`src/app/effects.rs`、`src/db/service/`、`src/app/update/prompt/draft.rs`）**
   - `PromptPage` 与 `PromptPageDraft` 新增 `pub todo_binding: Option<PromptTodoBinding>`；确保 `TempPrompt` 升格保存（`SaveDraft`）时携带每一页的 `todo_binding` 一并落库。
   - 新增 `Effect::SetPromptPageTodoBinding { workspace, prompt_id, page_id, binding }` 并在 `db/service` 处理。
-- [ ] **2.3 `TodoPanel` 绑定解析、候选汇总与联动操作（`src/app/state/todo.rs` 或拆出 `src/app/state/todo/binding.rs`）**
+- [x] **2.3 `TodoPanel` 绑定解析、候选汇总与联动操作（`src/app/state/todo.rs` 或拆出 `src/app/state/todo/binding.rs`）**
   - 定义 `ResolvedTodoBinding::{Item, Group, Missing}` 与 `TodoBindCandidate::{Item, Group}`。
   - 实现 `TodoPanel::resolve_bound_todo`（跨 `selected_date` 与 `other_dates` 查找；聚合组要求 `count >= 2` 才有效，否则 `Missing`）。
   - 实现 `TodoPanel::bind_candidates`（选中日期 + 今天全部 + 其余日期未完成；聚合组折叠为整体）及关键词过滤方法。
   - 实现 `TodoPanel::cycle_bound_status`（原地切换单条或整组状态，返回变更 `TodoRecord` 集合）与 `TodoPanel::jump_to_bound`（切日期并选中高亮）。
-- [ ] **2.4 数据库与模型单元测试**
+- [x] **2.4 数据库与模型单元测试**
   - `src/db/tests.rs` & `src/db/service/tests.rs`：验证 v35 → v36 迁移幂等与旧数据保留、`set_prompt_page_todo_binding` 读写/清空、`SaveDraft` 携带 Temp 页绑定落库。
   - `src/app/state/todo/tests.rs`：验证单条/聚合组解析、拆组/删除退化为 `Missing`、`Ctrl+Z` 恢复后重新解析、跨日候选收集与状态切换。
 

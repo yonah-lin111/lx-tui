@@ -15,11 +15,12 @@ pub enum UserShellStopScope {
     ShellsOnly,
 }
 
-/// 临时提示词升格为正式条目时携带的一页（名称与正文）。
+/// 临时提示词升格为正式条目时携带的一页（名称、正文与可选 Todo 绑定）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptPageDraft {
     pub name: String,
     pub content: String,
+    pub todo_binding: Option<crate::db::PromptTodoBinding>,
 }
 
 /// 一次待执行的副作用。
@@ -104,6 +105,15 @@ pub enum Effect {
         name: String,
         /// 新页初始正文（普通新建为空串，Fork 为克隆正文）。
         content: String,
+        /// 可选继承的 Todo 绑定（Fork 时透传源页绑定，普通新建为 None）。
+        todo_binding: Option<crate::db::PromptTodoBinding>,
+    },
+    /// 更新已保存提示词页的 Todo 绑定关系（传 None 解绑）。
+    SetPromptPageTodoBinding {
+        workspace: PathBuf,
+        prompt_id: i64,
+        page_id: i64,
+        binding: Option<crate::db::PromptTodoBinding>,
     },
     /// 删除一页（最后一页不可删除由应用层阻止）。
     DeletePage {

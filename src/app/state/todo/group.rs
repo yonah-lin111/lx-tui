@@ -40,6 +40,26 @@ impl TodoGroupRole {
     }
 }
 
+/// 计算切片内下标 `index` 所在连续块（单条 `index..index+1`，聚合组 `start..end`）。
+pub(super) fn slice_group_range(items: &[TodoRecord], index: usize) -> Range<usize> {
+    if index >= items.len() {
+        let clamped = items.len();
+        return clamped..clamped;
+    }
+    let Some(gid) = items[index].group_id.as_deref() else {
+        return index..(index + 1);
+    };
+    let mut start = index;
+    while start > 0 && items[start - 1].group_id.as_deref() == Some(gid) {
+        start -= 1;
+    }
+    let mut end = index + 1;
+    while end < items.len() && items[end].group_id.as_deref() == Some(gid) {
+        end += 1;
+    }
+    start..end
+}
+
 impl TodoPanel {
     /// 查询下标 `index` 处条目在聚合组中的角色。
     pub fn group_role(&self, index: usize) -> TodoGroupRole {
@@ -69,22 +89,7 @@ impl TodoPanel {
 
     /// 返回 `index` 所在连续块（单条为 `index..index+1`，聚合组为 `start..end`）的下标区间。
     pub fn group_range(&self, index: usize) -> Range<usize> {
-        if index >= self.items.len() {
-            let clamped = self.items.len();
-            return clamped..clamped;
-        }
-        let Some(gid) = self.items[index].group_id.as_deref() else {
-            return index..(index + 1);
-        };
-        let mut start = index;
-        while start > 0 && self.items[start - 1].group_id.as_deref() == Some(gid) {
-            start -= 1;
-        }
-        let mut end = index + 1;
-        while end < self.items.len() && self.items[end].group_id.as_deref() == Some(gid) {
-            end += 1;
-        }
-        start..end
+        slice_group_range(&self.items, index)
     }
 
     /// `index` 所在条目（或聚合组）下方是否还有其他条目可供向下聚合。

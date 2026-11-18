@@ -522,3 +522,102 @@ fn merge_with_next_and_ungroup_re_enable_follow_selected() {
     assert!(panel.ungroup_at(0));
     assert_eq!(panel.scroll(), 0);
 }
+
+#[test]
+fn bound_todo_resolves_across_dates_degrades_when_ungrouped_and_restores_on_undo() {
+    use crate::app::state::todo::{ResolvedTodoBinding, TodoBindCandidate};
+    use crate::db::PromptTodoBinding;
+
+    let mut panel = TodoPanel::new();
+    panel.set_today_date("2026-11-18");
+    let _ = panel.select_date("2026-11-18");
+    let mut g1 = TodoRecord::new_on("2026-11-18", "g1", TodoStatus::Todo, TodoPriority::P2, 0)
+        .with_group_id(Some("tgrp-a".into()));
+    g1.id = "id-g1".into();
+    let mut g2 = TodoRecord::new_on("2026-11-18", "g2", TodoStatus::Todo, TodoPriority::P0, 1)
+        .with_group_id(Some("tgrp-a".into()));
+    g2.id = "id-g2".into();
+    let mut today_done = TodoRecord::new_on(
+        "2026-11-18",
+        "done today",
+        TodoStatus::Done,
+        TodoPriority::P1,
+        2,
+    );
+    today_done.id = "id-today-done".into();
+    let mut prev_open = TodoRecord::new_on(
+        "2026-11-17",
+        "prev open",
+        TodoStatus::InProgress,
+        TodoPriority::P1,
+        0,
+    );
+    prev_open.id = "id-prev-open".into();
+    let mut prev_done = TodoRecord::new_on(
+        "2026-11-17",
+        "prev done",
+        TodoStatus::Done,
+        TodoPriority::P3,
+        1,
+    );
+    prev_done.id = "id-prev-done".into();
+
+    panel.replace(vec![g1, g2, today_done, prev_open, prev_done]);
+
+    // 切换到历史日时，候选包含当前查看日(17)全部 + 今天(18)全部。
+    assert!(panel.select_date("2026-11-17"));
+    let candidates = panel.bind_candidates();
+    assert_eq!(candidates.len(), 4);
+    assert!(
+        matches!(&candidates[0], TodoBindCandidate::Item { record, .. } if record.id == "id-prev-open")
+    );
+    assert!(
+        matches!(&candidates[1], TodoBindCandidate::Item { record, .. } if record.id == "id-prev-done")
+    );
+    assert!(
+        matches!(&candidates[2], TodoBindCandidate::Group { group_id, records, .. } if group_id == "tgrp-a" && records.len() == 2)
+    );
+    assert!(
+        matches!(&candidates[3], TodoBindCandidate::Item { record, .. } if record.id == "id-today-done")
+    );
+
+    // 再切到 2026-11-19，此时 2026-11-17 仅未完成条目上榜，2026-11-18(今天) 全部上榜。
+    assert!(panel.select_date("2026-11-19"));
+    let candidates_19 = panel.bind_candidates();
+    let ids: Vec<String> = candidates_19
+        .iter()
+        .map(|c| c.binding().target_id().to_string())
+        .collect();
+    assert_eq!(ids, vec!["tgrp-a", "id-today-done", "id-prev-open"]);
+
+    // 跨日期状态切换 & 跳转定位。
+    let group_binding = PromptTodoBinding::Group("tgrp-a".into());
+    let updated = panel.cycle_bound_status(&group_binding);
+    assert_eq!(updated.len(), 2);
+    assert!(updated.iter().all(|r| r.status == TodoStatus::InProgress));
+    assert!(panel.jump_to_bound(&group_binding));
+    assert_eq!(panel.selected_date(), "2026-11-18");
+    assert_eq!(panel.selected(), Some(0));
+
+    // 解散聚合组 -> 解析退化为 Missing；删除单条再撤销 -> 重新恢复。
+    assert!(panel.ungroup_at(0));
+    assert_eq!(
+        panel.resolve_bound_todo(&group_binding),
+        ResolvedTodoBinding::Missing
+    );
+    let item_binding = PromptTodoBinding::Item("id-g1".into());
+    assert!(matches!(
+        panel.resolve_bound_todo(&item_binding),
+        ResolvedTodoBinding::Item { .. }
+    ));
+    let removed = panel.remove(0).expect("removed");
+    assert_eq!(
+        panel.resolve_bound_todo(&item_binding),
+        ResolvedTodoBinding::Missing
+    );
+    panel.restore(vec![removed]);
+    assert!(matches!(
+        panel.resolve_bound_todo(&item_binding),
+        ResolvedTodoBinding::Item { .. }
+    ));
+}

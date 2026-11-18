@@ -487,6 +487,7 @@ fn save_draft_effect_persists_content_binds_editor_and_removes_temp() {
         pages: vec![PromptPageDraft {
             name: "Page 1".into(),
             content: "draft body".into(),
+            todo_binding: None,
         }],
         active: 0,
     });
@@ -543,6 +544,7 @@ fn create_folder_from_picker_refreshes_entries_and_save_draft_uses_it() {
         pages: vec![PromptPageDraft {
             name: "Page 1".into(),
             content: "body".into(),
+            todo_binding: None,
         }],
         active: 0,
     });
@@ -575,6 +577,7 @@ fn save_draft_effect_moves_temp_into_tree() {
         pages: vec![PromptPageDraft {
             name: "Page 1".into(),
             content: "draft body".into(),
+            todo_binding: None,
         }],
         active: 0,
     });
@@ -1472,6 +1475,41 @@ fn pump_defers_subagent_steer_to_the_chat_layer() {
         "steer 必须留给事件层执行：{:?}",
         state.effects
     );
+}
+
+#[test]
+fn save_draft_and_binding_effect_persist_prompt_todo_bindings() {
+    let (mut service, mut state, cwd, db_path) = trusted_service("save-draft-todo-binding");
+    let binding = crate::db::PromptTodoBinding::Item("todo-draft-1".into());
+    state.effects.push(Effect::SaveDraft {
+        workspace: cwd.clone(),
+        folder_id: None,
+        name: "Bound draft".into(),
+        pages: vec![PromptPageDraft {
+            name: "Page 1".into(),
+            content: "body".into(),
+            todo_binding: Some(binding.clone()),
+        }],
+        active: 0,
+    });
+    assert!(service.pump(&mut state));
+    let item = &state.workspaces[0].prompt_panel.tree.items()[0];
+    assert_eq!(item.pages[0].todo_binding, Some(binding.clone()));
+
+    let page_id = item.pages[0].id.saved().expect("saved page id");
+    let new_binding = crate::db::PromptTodoBinding::Group("tgrp-2".into());
+    state.effects.push(Effect::SetPromptPageTodoBinding {
+        workspace: cwd.clone(),
+        prompt_id: item.id,
+        page_id,
+        binding: Some(new_binding.clone()),
+    });
+    service.pump(&mut state);
+    drop(service);
+
+    let reader = Database::open(&db_path).expect("reopen");
+    let records = reader.list_prompts(&cwd).expect("list");
+    assert_eq!(records[0].pages[0].todo_binding, Some(new_binding));
 }
 
 /// `Agents /report`、用户停止 subagent 与停止受管进程都只有事件层能做，持久化泵不得吞掉。

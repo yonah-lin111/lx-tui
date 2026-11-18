@@ -49,6 +49,7 @@ fn demo_state() -> AppState {
                 name: "Page 1".into(),
                 content: "loose content".into(),
                 updated_at: 0,
+                todo_binding: None,
             }],
         },
         PromptRecord {
@@ -63,6 +64,7 @@ fn demo_state() -> AppState {
                 name: "Page 1".into(),
                 content: "nested content".into(),
                 updated_at: 0,
+                todo_binding: None,
             }],
         },
     ];
@@ -126,6 +128,7 @@ fn background_parked_refresh_preserves_scroll() {
             name: "Page 1".into(),
             content: new_content.clone(),
             updated_at: 0,
+            todo_binding: None,
         }],
     }];
     apply_prompt_tree(
@@ -193,6 +196,7 @@ fn parked_page_switch_uses_new_document_view() {
                 name: "Page 1".into(),
                 content: old_content,
                 updated_at: 0,
+                todo_binding: None,
             },
             PromptPageRecord {
                 id: 11,
@@ -200,6 +204,7 @@ fn parked_page_switch_uses_new_document_view() {
                 name: "Page 2".into(),
                 content: new_content.clone(),
                 updated_at: 0,
+                todo_binding: None,
             },
         ],
     }];
@@ -1852,6 +1857,7 @@ fn apply_tree_unbinds_editing_when_item_removed_by_sharing_panel() {
                 name: "Page 1".into(),
                 content: "c".into(),
                 updated_at: 0,
+                todo_binding: None,
             }],
         }],
     );
@@ -1884,6 +1890,7 @@ fn reload_records(active: Option<i64>, first_content: &str, second: bool) -> Vec
         name: "Page 1".into(),
         content: first_content.into(),
         updated_at: 0,
+        todo_binding: None,
     }];
     if second {
         pages.push(PromptPageRecord {
@@ -1892,6 +1899,7 @@ fn reload_records(active: Option<i64>, first_content: &str, second: bool) -> Vec
             name: "Page 2".into(),
             content: "second page".into(),
             updated_at: 0,
+            todo_binding: None,
         });
     }
     vec![PromptRecord {
@@ -2658,12 +2666,14 @@ fn page_prev_and_next_switch_pages_and_clamp_at_boundaries() {
         name: "P2".to_string(),
         content: "page 2".to_string(),
         updated_at: 0,
+        todo_binding: None,
     });
     temp.pages.push(PromptPage {
         id: p3,
         name: "P3".to_string(),
         content: "page 3".to_string(),
         updated_at: 0,
+        todo_binding: None,
     });
     temp.active_page = p2;
     state.prompt.set_text("page 2");
@@ -2700,6 +2710,7 @@ fn page_switch_shortcut_closes_open_slash_panel() {
         name: "P2".to_string(),
         content: "page 2".to_string(),
         updated_at: 0,
+        todo_binding: None,
     });
     apply_editor(&mut state, EditorCommand::InsertChar('/'));
     assert!(state.prompt.slash_panel().is_some(), "前提：斜杠面板打开");

@@ -3,11 +3,13 @@
 //! 纯数据、无 IO；当前选中日期的列表恒按 `position` 升序且 `position == 下标`，
 //! 因此「行下标」可以直接当「position」用，渲染与命中无需换算。
 
+pub mod binding;
 pub mod group;
 pub mod schedule;
 
 use std::collections::BTreeMap;
 
+pub use binding::{ResolvedTodoBinding, TodoBindCandidate};
 pub use group::TodoGroupRole;
 pub use schedule::WeekDayView;
 

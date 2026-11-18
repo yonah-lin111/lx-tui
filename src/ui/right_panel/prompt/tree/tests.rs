@@ -634,6 +634,7 @@ fn item_rows_with_different_digit_counts_align_vertical_bars() {
             name: format!("todo-{index}"),
             content: "&&& a --start\n&&& a --end".into(),
             updated_at: 0,
+            todo_binding: None,
         });
     }
     for index in 0..20 {
@@ -642,6 +643,7 @@ fn item_rows_with_different_digit_counts_align_vertical_bars() {
             name: format!("done-{index}"),
             content: "&&& b --start\n&&& b --end done".into(),
             updated_at: 0,
+            todo_binding: None,
         });
     }
 
