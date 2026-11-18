@@ -236,7 +236,14 @@ fn model_facing_prompts_are_english_only() {
 fn snapshot_reports_the_sandbox_mode_and_roots() {
     let dir = std::env::temp_dir().join(format!("lx-prompt-sandbox-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let snapshot = environment_snapshot(&facts(), Some(&dir), Some(&dir), &[]);
+    // 使用显式默认沙箱配置，避免读取开发机 `sandbox.json`（可能为 danger-full-access）导致断言漂移。
+    let snapshot = environment_snapshot_with_sandbox(
+        &facts(),
+        Some(&dir),
+        Some(&dir),
+        &[],
+        &crate::config::sandbox::SandboxSettings::default(),
+    );
     assert!(snapshot.contains("<sandbox mode="), "{snapshot}");
     assert!(!snapshot.contains("shell commands are not sandboxed"));
     assert!(snapshot.contains("</sandbox>"));

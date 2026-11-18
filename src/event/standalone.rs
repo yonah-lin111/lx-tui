@@ -28,7 +28,7 @@ use crate::tiling::PaneId;
 use crate::tui::Tui;
 use crate::ui;
 
-use super::{AppEvent, chat, handle_app_event, input, inventory, mouse, session};
+use super::{AppEvent, chat, commands, git, handle_app_event, input, inventory, mouse, session};
 
 /// 空输入双击 `Ctrl+C` 的确认窗口。
 const QUIT_ARM_WINDOW: Duration = Duration::from_secs(2);
@@ -104,6 +104,8 @@ async fn run_loop(
     inventory::refresh_subagent_mentions(state, persistence);
     inventory::initialize_mcp(state, persistence, &mcp_roots);
     inventory::spawn_skills_preload(state, persistence, &sender);
+    // Git 元数据用于解析仓库根（linked worktree 与主 checkout 共用会话列表）。
+    commands::seed_git_requests(state);
 
     let mut last_size: Option<(u16, u16)> = None;
     let mut last_title: Option<String> = None;
@@ -184,6 +186,7 @@ async fn run_loop(
             dirty = true;
         }
         super::pump_lx_mention_scan(state, &sender);
+        git::pump_git_queries(state, &sender);
         if state
             .lx_quit_armed_at
             .is_some_and(|at| Instant::now().duration_since(at) > QUIT_ARM_WINDOW)

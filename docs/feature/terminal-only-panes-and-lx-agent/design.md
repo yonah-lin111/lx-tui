@@ -1,12 +1,14 @@
 # 主区纯终端化与 `lx` 独立终端 Agent 设计方案
 
-> 状态：**待用户审核确认后执行**（2026-11-18）
+> 状态：**已实施并验证**（2026-11-18）
 > 规范依据：
 > - [`AGENTS.md`](../../../AGENTS.md)
 > - [`docs/standards/project-directory-structure.md`](../../standards/project-directory-structure.md)
 > - [`docs/standards/code-writing-standards.md`](../../standards/code-writing-standards.md)
 > - [`docs/standards/tui-design-requirements.md`](../../standards/tui-design-requirements.md)
 > 配套执行清单：[task.md](task.md)
+
+> **实施偏差（2026-11-18）**：最终实现保留 `PaneView` 作为窗格内容标记（`Terminal` 默认、`Lx` 仅独立窗口），而不是删除枚举；工作区所有窗格恒为 `Terminal`，`[>_]`/`[lx]` 按钮、`Switch to lx`/`Switch to terminal` 菜单与 `SidebarAgentKind` 均已移除。这样既满足“主区纯终端”的用户可见行为，又复用既有 lx 交互门控与测试，减少回归面。
 
 ---
 
