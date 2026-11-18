@@ -99,10 +99,10 @@
 
 ### 阶段 3：规范同步与最终校验
 
-- [ ] 核查所有改动生产文件行数 `<= 1000`、测试文件 `<= 1500`
-- [ ] 更新 `docs/standards/tui-design-requirements.md` 中的侧栏工作区树与 Agents 持久化描述
-- [ ] 执行全量校验：
-  - [ ] `cargo fmt -- --check`
-  - [ ] `cargo clippy --all-targets -- -D warnings`
-  - [ ] `cargo test`
-- [ ] 向用户汇报，提示通过 `cargo run` 人工确认 TUI 视觉与交互表现
+- [x] 核查所有改动生产文件行数 `<= 1000`、测试文件 `<= 1500`
+- [x] 更新 `docs/standards/tui-design-requirements.md` 中的侧栏工作区树与 Agents 持久化描述
+- [x] 执行全量校验：
+  - [x] `cargo fmt -- --check`
+  - [x] `cargo clippy --all-targets -- -D warnings`
+  - [x] `cargo test`
+- [x] 向用户汇报，提示通过 `cargo run` 人工确认 TUI 视觉与交互表现
