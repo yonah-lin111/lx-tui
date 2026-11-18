@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/sidebar-git-worktrees-and-agent-persistence/`
 - **关联任务清单**：[`task.md`](task.md)
-- **状态**：**已实现并通过评审修复（`P0`–`P3` 全部闭环）**
+- **状态**：**已实现、完成评审修复并合入 `dev`（merge commit `df73eab8`，worktree、分支与隔离库已清理）**
 - **规范依据**：
   - `AGENTS.md`
   - `docs/standards/project-directory-structure.md`

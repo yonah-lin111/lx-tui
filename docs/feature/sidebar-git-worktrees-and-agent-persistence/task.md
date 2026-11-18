@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/sidebar-git-worktrees-and-agent-persistence/`
 - **设计文档**：[`design.md`](design.md)
-- **状态**：**已完成并通过评审修复（`P0`–`P3` 全部闭环）**
+- **状态**：**已完成、合入 `dev`（`df73eab8`）并完成 worktree/分支/隔离库清理**
 - **评审报告**：[`review.md`](review.md)
 - **硬性约束**：
   - 生产代码单文件行数严格 `<= 1000`（`src/event/mod.rs`、`src/db/workspace.rs`、`src/ui/left_panel/history.rs` 已近上限，新逻辑按设计拆出独立子模块）；
@@ -108,3 +108,5 @@
   - [x] `cargo clippy --all-targets -- -D warnings`
   - [x] `cargo test`
 - [x] 向用户汇报，提示通过 `cargo run` 人工确认 TUI 视觉与交互表现
+- [x] 同步 `dev` 解决冲突（将工作区布局迁移由 `v34` 顺延至 `v35`，保留 `dev` `v34` 吞吐统计与 `@` 面板后台重扫/事件返回值改动，移除已废弃的 `AppEvent::WorktreeListed`），并合入 `dev`（`df73eab8`）
+- [x] 停止 worktree 内运行进程，移除 `.worktrees/sidebar-git-worktrees-and-agent-persistence`、分支 `feature/sidebar-git-worktrees-and-agent-persistence` 及隔离开发库 `sidebar-git-worktrees-and-agent-persistence-bf9dac53`
