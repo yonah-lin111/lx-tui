@@ -3,7 +3,6 @@
 use ratatui::layout::Rect;
 
 use crate::app::actions::LxInput;
-use crate::app::prompt::geometry::prompt_body_split;
 use crate::app::state::{AppState, Lx, PaneKind, PaneView};
 use crate::tiling::{self, PaneId};
 
@@ -890,7 +889,13 @@ pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
                     crate::app::prompt::recent_page_count(panel),
                 )
             };
-            let split = prompt_body_split(*rect, recent_open, recent_count);
+            let bound_todo_rows = super::prompt::prompt_bound_todo_rows(state, *rect);
+            let split = crate::app::prompt::geometry::prompt_body_split_with_todo(
+                *rect,
+                recent_open,
+                recent_count,
+                bound_todo_rows,
+            );
             if recent_open && split.recent_divider.is_none() {
                 super::close_prompt_recent(state);
             }

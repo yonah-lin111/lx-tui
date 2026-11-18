@@ -173,7 +173,11 @@ pub fn open_prompt_page(state: &mut AppState, item_id: i64, page_id: PromptPageI
         item.active_page = page;
         panel.mode = PromptMode::Editor;
         panel.editing = Some(PromptEditing::Item(item_id));
+        panel.todo_scroll = 0;
     }
+    state.prompt_todo_hover = None;
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
     if let (Some(page_id), Some(cwd)) = (page.saved(), cwd) {
         state.effects.push(Effect::SetActivePage {
             workspace: cwd,

@@ -1,15 +1,34 @@
 //! Prompt 编辑页与 Todo 绑定/解绑动作桥接（消费 `/todo` 动作与底部栏操作）。
 
+use ratatui::layout::Rect;
+
 use crate::app::effects::Effect;
 use crate::app::markdown::SlashItem;
-use crate::app::prompt::{PromptEditing, PromptPageId, PromptTodoAction};
-use crate::app::state::AppState;
+use crate::app::prompt::geometry::{body_text_rect, bound_todo_layout, prompt_body_rect};
+use crate::app::prompt::{PromptEditing, PromptMode, PromptPageId, PromptTodoAction};
 use crate::app::state::todo::TodoBindCandidate;
+use crate::app::state::{AppState, PromptTodoHover, RightTab};
 use crate::db::PromptTodoBinding;
 use crate::db::todo::TodoStatus;
+use crate::tiling::pane_inner_rect;
 use crate::ui::text;
 
 use super::workspace_cwd;
+
+/// 计算显示中 Prompt 面板底部绑定 Todo 栏在给定外框下的视觉总行数（非 `Editor` 或未绑定时为 0）。
+pub(crate) fn prompt_bound_todo_rows(state: &AppState, panel_rect: Rect) -> usize {
+    let panel = &state.prompt_owner().prompt_panel;
+    if panel.mode != PromptMode::Editor {
+        return 0;
+    }
+    let Some(binding) = current_editing_page_todo_binding(state) else {
+        return 0;
+    };
+    let body = prompt_body_rect(pane_inner_rect(panel_rect));
+    let content_width = body_text_rect(body).width;
+    let resolved = state.todo.resolve_bound_todo(&binding);
+    bound_todo_layout(&resolved, content_width).rows.len()
+}
 
 /// 读取当前正在编辑（或页面列表选中）页的 Todo 绑定。
 pub fn current_editing_page_todo_binding(state: &AppState) -> Option<PromptTodoBinding> {
@@ -95,9 +114,100 @@ pub fn set_current_page_todo_binding(
         }
     };
     if changed {
+        if let Some(ws) = state.workspaces.get_mut(workspace) {
+            ws.prompt_panel.todo_scroll = 0;
+        }
+        state.prompt_todo_hover = None;
+        state.prompt_todo_scroll_drag = None;
         state.prompt_resize_pending = true;
     }
     changed
+}
+
+/// 点击 Prompt 底部 Todo 栏右上角 `[x]`：解绑当前编辑页 Todo。
+pub fn unbind_current_page_todo(state: &mut AppState) -> bool {
+    set_current_page_todo_binding(state, None)
+}
+
+/// 点击 Prompt 底部 Todo 栏状态框 `[ ]`/`[~]`/`[x]`：原地切换单条或整组状态并落库。
+pub fn toggle_current_page_bound_todo_status(state: &mut AppState) -> bool {
+    let Some(binding) = current_editing_page_todo_binding(state) else {
+        return false;
+    };
+    let updated = state.todo.cycle_bound_status(&binding);
+    if updated.is_empty() {
+        return false;
+    }
+    for record in updated {
+        state.effects.push(Effect::SaveTodo { record });
+    }
+    state.prompt_resize_pending = true;
+    true
+}
+
+/// 点击 Prompt 底部 Todo 栏正文：切换右侧面板到 `Todo` 标签页并选中对应条目。
+pub fn jump_to_current_page_bound_todo(state: &mut AppState) -> bool {
+    let Some(binding) = current_editing_page_todo_binding(state) else {
+        return false;
+    };
+    if !state.todo.jump_to_bound(&binding) {
+        return false;
+    }
+    state.prompt_collapsed = false;
+    crate::app::update::select_right_tab(state, RightTab::Todo);
+    true
+}
+
+/// 滚轮滚动 Prompt 底部 Todo 栏；边界钳制，返回是否变化。
+pub fn scroll_prompt_todo(
+    state: &mut AppState,
+    delta: isize,
+    visible: usize,
+    total: usize,
+) -> bool {
+    let visible = visible.max(1);
+    let max_scroll = total.saturating_sub(visible);
+    let workspace = state.prompt_workspace();
+    let Some(ws) = state.workspaces.get_mut(workspace) else {
+        return false;
+    };
+    let current = ws.prompt_panel.todo_scroll.min(max_scroll);
+    let next = (current as isize + delta).clamp(0, max_scroll as isize) as usize;
+    if next == ws.prompt_panel.todo_scroll {
+        return false;
+    }
+    ws.prompt_panel.todo_scroll = next;
+    true
+}
+
+/// 直接设置 Prompt 底部 Todo 栏滚动偏移（滚动条点击/拖拽）。
+pub fn set_prompt_todo_scroll(
+    state: &mut AppState,
+    offset: usize,
+    visible: usize,
+    total: usize,
+) -> bool {
+    let visible = visible.max(1);
+    let max_scroll = total.saturating_sub(visible);
+    let next = offset.min(max_scroll);
+    let workspace = state.prompt_workspace();
+    let Some(ws) = state.workspaces.get_mut(workspace) else {
+        return false;
+    };
+    if ws.prompt_panel.todo_scroll == next {
+        return false;
+    }
+    ws.prompt_panel.todo_scroll = next;
+    true
+}
+
+/// 更新 Prompt 底部 Todo 栏鼠标悬停目标；返回是否变化。
+pub fn set_prompt_todo_hover(state: &mut AppState, hover: Option<PromptTodoHover>) -> bool {
+    if state.prompt_todo_hover == hover {
+        return false;
+    }
+    state.prompt_todo_hover = hover;
+    true
 }
 
 fn build_todo_chooser_items(state: &AppState, query: &str) -> Vec<SlashItem> {

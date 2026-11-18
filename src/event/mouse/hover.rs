@@ -402,6 +402,35 @@ pub(crate) fn handle_mouse_moved(
     if update::set_prompt_recent_hover(state, recent_hover) {
         *dirty = true;
     }
+    let todo_hover = if hovering_toast || state.prompt_drag.is_some() {
+        None
+    } else if ui::right_panel::prompt::frame::prompt_todo_close_at(
+        view.right_panel,
+        state,
+        mouse.column,
+        mouse.row,
+    ) {
+        Some(crate::app::state::PromptTodoHover::Close)
+    } else if ui::right_panel::prompt::frame::prompt_todo_status_at(
+        view.right_panel,
+        state,
+        mouse.column,
+        mouse.row,
+    ) {
+        Some(crate::app::state::PromptTodoHover::Status)
+    } else if ui::right_panel::prompt::frame::prompt_todo_body_at(
+        view.right_panel,
+        state,
+        mouse.column,
+        mouse.row,
+    ) {
+        Some(crate::app::state::PromptTodoHover::Body)
+    } else {
+        None
+    };
+    if update::set_prompt_todo_hover(state, todo_hover) {
+        *dirty = true;
+    }
     // 按钮 tooltip：紧凑模式、拖拽排序/列表拖拽或指针在 toast 上时不触发；目标变化重置显示计时。
     let tooltip_target = if view.compact
         || hovering_toast

@@ -49,6 +49,12 @@ pub enum TooltipTarget {
     PromptRecent,
     /// 最近修改页面抽屉右上角 `[x]` 关闭按钮。
     PromptRecentClose,
+    /// Prompt 底部固定 Todo 栏右上角 `[x]` 解绑按钮。
+    PromptTodoClose,
+    /// Prompt 底部固定 Todo 栏状态框 `[ ]`/`[~]`/`[x]`。
+    PromptTodoStatus,
+    /// Prompt 底部固定 Todo 栏条目正文（点击跳转 Todo 标签页）。
+    PromptTodoJump,
     /// 工具栏页控件：上一页 `‹`、页码 `n/m`（开关页列表）、下一页 `›`。
     PromptPagePrev,
     PromptPageCounter,

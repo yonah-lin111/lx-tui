@@ -66,18 +66,18 @@
   - `src/app/markdown/tests.rs` & `src/app/prompt/tests.rs` & `src/app/update/prompt/tests.rs`：验证块外/块内 `/todo` 触发、围栏代码块内不触发、关键词过滤、`Unbind` 首项、替换已有绑定、命令行消费与单步撤销。
 
 ### Task 4：Prompt 底部固定 Todo 栏几何、渲染与事件交互（需求 2 - 界面与鼠标）
-- [ ] **4.1 几何分割扩展（`src/app/prompt/geometry.rs`、`src/app/prompt/tree/panel.rs`、`src/app/state.rs`）**
+- [x] **4.1 几何分割扩展（`src/app/prompt/geometry.rs`、`src/app/prompt/tree/panel.rs`、`src/app/state.rs`）**
   - 扩展 `PromptBodySplit` 增加 `todo_divider` / `todo_text` / `todo_scrollbar` / `todo_visible_rows`，实现 `prompt_body_split_with_todo`（最底固定 Todo 栏，之上为 `recent` 抽屉，顶部为 `main`）。
   - `PromptPanel` 新增 `todo_scroll: usize`（切页/换绑归零）；`AppState` 新增 `prompt_todo_hover` 与 `prompt_todo_scroll_drag`。
   - 确保 `resize_panes` 同步按包含绑定 Todo 行高的新分割重算 `state.prompt.resize(...)`。
-- [ ] **4.2 底部 Todo 栏渲染（新建 `src/ui/right_panel/prompt/todo_bar.rs`，更新 `src/ui/right_panel/prompt/frame.rs`、`mod.rs`）**
+- [x] **4.2 底部 Todo 栏渲染（新建 `src/ui/right_panel/prompt/todo_bar.rs`，更新 `src/ui/right_panel/prompt/frame.rs`、`mod.rs`）**
   - 实现 `bound_todo_layout`（纯布局函数，统一计算内容视觉总行高、`[x]` 关闭矩形、`[ ]` 状态框矩形与每行映射，供渲染与鼠标命中共用）。
   - 渲染 `├─ todo ─── [x] ─┤` 分割线，以及单条（状态框 + 优先级徽标 + 折行文本）、聚合组（`┌─ / ├─ / └─` 树形连线 + 居中唯一状态框 + 组最高优先级徽标）和失效占位行（`Bound todo no longer exists`），溢出时绘制 `▐` 滚动条。
   - 在 `frame.rs` 的 `render_body` 中（仅 `PromptMode::Editor`）接入底部 Todo 栏绘制并暴露 `prompt_todo_*` 几何命中辅助函数。
-- [ ] **4.3 鼠标点击、滚轮、悬停与拖拽接入（`src/event/mouse/`、`src/app/update/prompt/todo_bind.rs`）**
+- [x] **4.3 鼠标点击、滚轮、悬停与拖拽接入（`src/event/mouse/`、`src/app/update/prompt/todo_bind.rs`）**
   - 在 `update/prompt/todo_bind.rs` 实现 `unbind_current_page_todo`、`toggle_current_page_bound_todo_status`、`jump_to_current_page_bound_todo`、`scroll_prompt_todo`、`set_prompt_todo_scroll`。
   - 在 `src/event/mouse/press.rs`、`wheel.rs`、`hover.rs`、`drag.rs`、`hit.rs` 接入 `[x]` 解绑、`[ ]` 状态切换、条目跳转 `Todo` 标签页、独立滚动条与 Tooltip 提示。
-- [ ] **4.4 几何、渲染与事件测试**
+- [x] **4.4 几何、渲染与事件测试**
   - `src/app/prompt/geometry/tests.rs`：验证无绑定兼容、`recent` + 绑定 Todo 共存顺序、最底固定与矮屏压制边界。
   - `src/ui/right_panel/prompt/tests/`：验证单条/聚合组树形/失效占位渲染与 `[x]`/`[ ]` 命中矩形对齐。
   - `src/event/tests/`：验证点击 `[x]` 解绑、点击 `[ ]` 切换状态写库、点击正文跳转 `Todo` 页并选中目标、滚轮独立滚动。

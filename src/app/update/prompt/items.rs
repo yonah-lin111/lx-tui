@@ -66,11 +66,15 @@ pub fn edit_prompt_item(state: &mut AppState, workspace: usize, item_id: i64) ->
     };
     workspace_state.prompt_panel.mode = PromptMode::Editor;
     workspace_state.prompt_panel.editing = Some(PromptEditing::Item(item_id));
+    workspace_state.prompt_panel.todo_scroll = 0;
     let page = workspace_state
         .prompt_panel
         .tree
         .item(item_id)
         .map(|item| item.active_page);
+    state.prompt_todo_hover = None;
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
     load_editor_target(
         state,
         workspace,
@@ -102,6 +106,10 @@ pub fn edit_prompt_temp(state: &mut AppState, workspace: usize, temp_id: u64) ->
     };
     workspace_state.prompt_panel.mode = PromptMode::Editor;
     workspace_state.prompt_panel.editing = Some(PromptEditing::Temp(temp_id));
+    workspace_state.prompt_panel.todo_scroll = 0;
+    state.prompt_todo_hover = None;
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
     load_editor_target(
         state,
         workspace,
@@ -164,6 +172,10 @@ pub fn open_temp_prompt(state: &mut AppState) -> bool {
     let id = workspace_state.prompt_panel.new_temp();
     workspace_state.prompt_panel.mode = PromptMode::Editor;
     workspace_state.prompt_panel.editing = Some(PromptEditing::Temp(id));
+    workspace_state.prompt_panel.todo_scroll = 0;
+    state.prompt_todo_hover = None;
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
     state.prompt.set_text("");
     state.prompt_collapsed = false;
     super::super::focus_prompt(state);

@@ -97,6 +97,7 @@ fn clear_active_gestures(state: &mut AppState) {
     state.workspace_scroll_drag = None;
     state.prompt_scroll_drag = None;
     state.prompt_recent_scroll_drag = None;
+    state.prompt_todo_scroll_drag = None;
     state.task_scroll_drag = None;
     state.task_list_scroll_drag = None;
     state.task_agents_scroll_drag = None;

@@ -185,16 +185,47 @@ pub fn prompt_status_at(panel: Rect, state: &AppState, column: u16, row: u16) ->
     rect.contains((column, row).into()).then_some(rect)
 }
 
-/// 上方主视图实际可交互/渲染区域（已扣除表头、滚动条槽及底部 recent 抽屉）。
-pub fn prompt_main_rect(panel: Rect, state: &AppState) -> Rect {
+/// 解析显示中 Prompt 面板当前的绑定 Todo 及其视觉布局（仅 `Editor` 模式生效）。
+fn bound_todo_for_panel(
+    panel: Rect,
+    state: &AppState,
+) -> Option<(
+    crate::app::state::todo::ResolvedTodoBinding,
+    crate::ui::right_panel::prompt::geometry::BoundTodoLayout,
+)> {
+    let prompt_panel = &state.prompt_owner().prompt_panel;
+    if prompt_panel.mode != PromptMode::Editor {
+        return None;
+    }
+    let binding = crate::app::update::current_editing_page_todo_binding(state)?;
+    let inner = crate::tiling::pane_inner_rect(panel);
+    let body = crate::ui::right_panel::prompt::geometry::prompt_body_rect(inner);
+    let content_width = crate::ui::right_panel::prompt::geometry::body_text_rect(body).width;
+    let resolved = state.todo.resolve_bound_todo(&binding);
+    let layout =
+        crate::ui::right_panel::prompt::geometry::bound_todo_layout(&resolved, content_width);
+    Some((resolved, layout))
+}
+
+/// Prompt 正文区完整几何分割（同步扣减 `recent` 抽屉与底部固定 Todo 栏）。
+pub fn prompt_split(
+    panel: Rect,
+    state: &AppState,
+) -> crate::ui::right_panel::prompt::geometry::PromptBodySplit {
     let panel_state = &state.prompt_owner().prompt_panel;
     let recent_count = crate::app::prompt::recent_page_count(panel_state);
-    crate::ui::right_panel::prompt::geometry::prompt_body_split(
+    let todo_rows = bound_todo_for_panel(panel, state).map_or(0, |(_, layout)| layout.rows.len());
+    crate::ui::right_panel::prompt::geometry::prompt_body_split_with_todo(
         panel,
         panel_state.recent_open,
         recent_count,
+        todo_rows,
     )
-    .main
+}
+
+/// 上方主视图实际可交互/渲染区域（已扣除表头、滚动条槽、recent 抽屉与底部 Todo 栏）。
+pub fn prompt_main_rect(panel: Rect, state: &AppState) -> Rect {
+    prompt_split(panel, state).main
 }
 
 /// 底部最近页面抽屉当前是否实际展开可见（打开标志为真且高度未被半屏规则压制）。
@@ -206,10 +237,7 @@ pub fn prompt_recent_visible(panel: Rect, state: &AppState) -> bool {
     if !panel_state.recent_open {
         return false;
     }
-    let recent_count = crate::app::prompt::recent_page_count(panel_state);
-    crate::ui::right_panel::prompt::geometry::prompt_body_split(panel, true, recent_count)
-        .recent_divider
-        .is_some()
+    prompt_split(panel, state).recent_divider.is_some()
 }
 
 /// Prompt 面板体：编辑视图渲染 markdown 编辑器、树视图渲染提示词管理器、页视图渲染页目录。
@@ -225,10 +253,15 @@ pub(crate) fn render_body(
     let panel = &state.prompt_owner().prompt_panel;
     let mode = panel.mode;
     let recent_rows = recent_rows(state);
-    let split = crate::ui::right_panel::prompt::geometry::prompt_body_split(
+    let bound_todo = bound_todo_for_panel(area, state);
+    let todo_rows_len = bound_todo
+        .as_ref()
+        .map_or(0, |(_, layout)| layout.rows.len());
+    let split = crate::ui::right_panel::prompt::geometry::prompt_body_split_with_todo(
         area,
         panel.recent_open,
         recent_rows.len(),
+        todo_rows_len,
     );
     let title = title_source(state);
     let (title_text, draft, page, status) = match &title {
@@ -330,6 +363,36 @@ pub(crate) fn render_body(
     {
         widgets::scrollbar::render(frame, &scrollbar);
     }
+    if let (Some(divider), Some(todo_text), Some((resolved, layout))) =
+        (split.todo_divider, split.todo_text, bound_todo.as_ref())
+    {
+        super::todo_bar::render(
+            frame.buffer_mut(),
+            &super::todo_bar::TodoBarRender {
+                panel: area,
+                divider,
+                area: todo_text,
+                resolved,
+                layout,
+                scroll: state.prompt_owner().prompt_panel.todo_scroll,
+                visible_rows: split.todo_visible_rows,
+                focused,
+                hover: state.prompt_todo_hover,
+            },
+        );
+        if let Some(gutter) = split.todo_scrollbar
+            && split.todo_visible_rows > 0
+            && layout.rows.len() > split.todo_visible_rows
+            && let Some(scrollbar) = widgets::scrollbar::layout(
+                gutter,
+                layout.rows.len(),
+                split.todo_visible_rows,
+                state.prompt_owner().prompt_panel.todo_scroll,
+            )
+        {
+            widgets::scrollbar::render(frame, &scrollbar);
+        }
+    }
     // 抽屉展开时键盘归 recent：不再在上方编辑器/搜索框绘制硬件光标。
     if split.recent_divider.is_some() {
         return None;
@@ -368,7 +431,7 @@ pub(crate) fn recent_rows(state: &AppState) -> Vec<crate::app::prompt::RecentPag
     )
 }
 
-/// 指针是否落在最近页面抽屉区域（含分割线、空态与滚动条槽）。
+/// 指针是否落在最近页面抽屉区域（含分割线、空态与滚动条槽，不含下方的绑定 Todo 栏）。
 pub fn prompt_recent_contains(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
     if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
         return false;
@@ -377,14 +440,13 @@ pub fn prompt_recent_contains(panel: Rect, state: &AppState, column: u16, row: u
     if !panel_state.recent_open {
         return false;
     }
-    let rows = recent_rows(state);
-    let split =
-        crate::ui::right_panel::prompt::geometry::prompt_body_split(panel, true, rows.len());
+    let split = prompt_split(panel, state);
     let Some(divider) = split.recent_divider else {
         return false;
     };
     let inner = crate::tiling::pane_inner_rect(panel);
-    divider.x <= column && column < inner.right() && divider.y <= row && row < inner.bottom()
+    let bottom = split.todo_divider.map_or(inner.bottom(), |d| d.y);
+    divider.x <= column && column < inner.right() && divider.y <= row && row < bottom
 }
 
 /// 命中最近页面抽屉右上角关闭按钮。
@@ -401,9 +463,7 @@ pub fn prompt_recent_close_rect(panel: Rect, state: &AppState) -> Option<Rect> {
     if !panel_state.recent_open {
         return None;
     }
-    let rows = recent_rows(state);
-    let split =
-        crate::ui::right_panel::prompt::geometry::prompt_body_split(panel, true, rows.len());
+    let split = prompt_split(panel, state);
     super::recent::close_rect(split.recent_divider?)
 }
 
@@ -417,8 +477,7 @@ pub fn prompt_recent_row_at(panel: Rect, state: &AppState, column: u16, row: u16
         return None;
     }
     let rows = recent_rows(state);
-    let split =
-        crate::ui::right_panel::prompt::geometry::prompt_body_split(panel, true, rows.len());
+    let split = prompt_split(panel, state);
     let area = split.recent_text?;
     if !area.contains((column, row).into()) {
         return None;
@@ -444,8 +503,7 @@ pub fn prompt_recent_scrollbar(
         return None;
     }
     let rows = recent_rows(state);
-    let split =
-        crate::ui::right_panel::prompt::geometry::prompt_body_split(panel, true, rows.len());
+    let split = prompt_split(panel, state);
     if split.visible_entries == 0 || rows.len() <= split.visible_entries {
         return None;
     }
@@ -454,6 +512,112 @@ pub fn prompt_recent_scrollbar(
         rows.len(),
         split.visible_entries,
         panel_state.recent_scroll,
+    )
+}
+
+/// 指针是否落在底部固定 Todo 栏区域（含分割线、正文与滚动条槽）。
+pub fn prompt_todo_contains(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
+    if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
+        return false;
+    }
+    let split = prompt_split(panel, state);
+    let Some(divider) = split.todo_divider else {
+        return false;
+    };
+    let inner = crate::tiling::pane_inner_rect(panel);
+    divider.x <= column && column < inner.right() && divider.y <= row && row < inner.bottom()
+}
+
+/// 底部固定 Todo 栏右上角 `[x]` 解绑按钮矩形。
+pub fn prompt_todo_close_rect(panel: Rect, state: &AppState) -> Option<Rect> {
+    if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
+        return None;
+    }
+    let split = prompt_split(panel, state);
+    super::todo_bar::close_rect(split.todo_divider?)
+}
+
+/// 命中底部固定 Todo 栏 `[x]` 解绑按钮。
+pub fn prompt_todo_close_at(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
+    prompt_todo_close_rect(panel, state).is_some_and(|area| area.contains((column, row).into()))
+}
+
+/// 底部固定 Todo 栏状态框 `[ ]`/`[~]`/`[x]` 矩形（失效占位无状态框）。
+pub fn prompt_todo_status_rect(panel: Rect, state: &AppState) -> Option<Rect> {
+    if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
+        return None;
+    }
+    let (resolved, layout) = bound_todo_for_panel(panel, state)?;
+    if matches!(
+        resolved,
+        crate::app::state::todo::ResolvedTodoBinding::Missing
+    ) {
+        return None;
+    }
+    let split = prompt_split(panel, state);
+    let area = split.todo_text?;
+    let scroll = state.prompt_owner().prompt_panel.todo_scroll;
+    super::todo_bar::status_rect(area, &layout, scroll, split.todo_visible_rows)
+}
+
+/// 命中底部固定 Todo 栏状态框。
+pub fn prompt_todo_status_at(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
+    prompt_todo_status_rect(panel, state).is_some_and(|area| area.contains((column, row).into()))
+}
+
+/// 底部固定 Todo 栏可跳转正文区矩形（失效占位返回 None）。
+pub fn prompt_todo_body_rect(panel: Rect, state: &AppState) -> Option<Rect> {
+    if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
+        return None;
+    }
+    let (resolved, _) = bound_todo_for_panel(panel, state)?;
+    if matches!(
+        resolved,
+        crate::app::state::todo::ResolvedTodoBinding::Missing
+    ) {
+        return None;
+    }
+    let split = prompt_split(panel, state);
+    split.todo_text
+}
+
+/// 命中底部固定 Todo 栏可跳转正文区（状态框之外的 Todo 内容区）。
+pub fn prompt_todo_body_at(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
+    let Some(area) = prompt_todo_body_rect(panel, state) else {
+        return false;
+    };
+    area.contains((column, row).into()) && !prompt_todo_status_at(panel, state, column, row)
+}
+
+/// 底部固定 Todo 栏可见行数与总视觉行数 `(visible, total)`。
+pub fn prompt_todo_metrics(panel: Rect, state: &AppState) -> Option<(usize, usize)> {
+    if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
+        return None;
+    }
+    let (_, layout) = bound_todo_for_panel(panel, state)?;
+    let split = prompt_split(panel, state);
+    split.todo_divider?;
+    Some((split.todo_visible_rows, layout.rows.len()))
+}
+
+/// 底部固定 Todo 栏独立滚动条几何（溢出时可见）。
+pub fn prompt_todo_scrollbar(
+    panel: Rect,
+    state: &AppState,
+) -> Option<widgets::scrollbar::ScrollbarLayout> {
+    if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
+        return None;
+    }
+    let (_, layout) = bound_todo_for_panel(panel, state)?;
+    let split = prompt_split(panel, state);
+    if split.todo_visible_rows == 0 || layout.rows.len() <= split.todo_visible_rows {
+        return None;
+    }
+    widgets::scrollbar::layout(
+        split.todo_scrollbar?,
+        layout.rows.len(),
+        split.todo_visible_rows,
+        state.prompt_owner().prompt_panel.todo_scroll,
     )
 }
 
@@ -467,11 +631,7 @@ pub fn prompt_scrollbar(
     if state.right_tab != RightTab::Prompt {
         return None;
     }
-    let split = crate::ui::right_panel::prompt::geometry::prompt_body_split(
-        view.right_panel,
-        state.prompt_owner().prompt_panel.recent_open,
-        recent_rows(state).len(),
-    );
+    let split = prompt_split(view.right_panel, state);
     prompt_scrollbar_for(state, split.main_scrollbar)
 }
 

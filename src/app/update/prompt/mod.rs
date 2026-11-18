@@ -227,6 +227,9 @@ pub fn show_prompt_tree(state: &mut AppState) {
     state.selection = None;
     state.prompt_tree_hover = None;
     state.prompt_recent_hover = None;
+    state.prompt_todo_hover = None;
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
     select_tree_entry_row(state, index);
 }
 
@@ -255,6 +258,23 @@ pub(crate) fn clamp_prompt_list_scroll(state: &mut AppState) {
         panel.recent_scroll = panel
             .recent_scroll
             .min(recent_len.saturating_sub(panel.recent_visible.max(1)));
+    }
+    let todo_len = todo_bind::current_editing_page_todo_binding(state).map_or(0, |binding| {
+        let (width, _) = state.prompt.size();
+        let resolved = state.todo.resolve_bound_todo(&binding);
+        crate::app::prompt::geometry::bound_todo_layout(&resolved, width.max(1))
+            .rows
+            .len()
+    });
+    if let Some(workspace) = state.workspaces.get_mut(index) {
+        if todo_len == 0 {
+            workspace.prompt_panel.todo_scroll = 0;
+        } else {
+            workspace.prompt_panel.todo_scroll = workspace
+                .prompt_panel
+                .todo_scroll
+                .min(todo_len.saturating_sub(1));
+        }
     }
 }
 

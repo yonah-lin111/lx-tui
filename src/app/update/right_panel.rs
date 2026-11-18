@@ -29,6 +29,7 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
         state.prompt.clear_panel(); // 块/斜杠/提及/引用/粘贴面板
         state.prompt_tree_hover = None; // 列表悬停行
         state.prompt_recent_hover = None; // recent 抽屉悬停行
+        state.prompt_todo_hover = None; // 底部 Todo 栏悬停
     }
     true
 }

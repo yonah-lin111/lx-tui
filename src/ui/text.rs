@@ -929,6 +929,9 @@ pub fn tooltip_hint(target: TooltipTarget, state: &AppState) -> &'static str {
         TooltipTarget::PromptTempPrompt => "open temp prompt",
         TooltipTarget::PromptRecent => "recent pages (^r)",
         TooltipTarget::PromptRecentClose => "close recent (esc)",
+        TooltipTarget::PromptTodoClose => PROMPT_TODO_CLOSE_TOOLTIP,
+        TooltipTarget::PromptTodoStatus => PROMPT_TODO_STATUS_TOOLTIP,
+        TooltipTarget::PromptTodoJump => PROMPT_TODO_JUMP_TOOLTIP,
         TooltipTarget::PromptPagePrev => "previous page (^←)",
         TooltipTarget::PromptPageCounter => {
             if state.prompt_owner().prompt_panel.mode == crate::app::prompt::PromptMode::Pages {

@@ -178,6 +178,10 @@ pub struct AppState {
     pub prompt_recent_hover: Option<usize>,
     /// 拖拽最近修改页面抽屉滚动条 thumb 时相对顶部的抓取偏移。
     pub prompt_recent_scroll_drag: Option<u16>,
+    /// 鼠标悬停在 Prompt 底部固定 Todo 栏的交互区；None 表示未悬停。
+    pub prompt_todo_hover: Option<PromptTodoHover>,
+    /// 拖拽 Prompt 底部固定 Todo 栏滚动条 thumb 时相对顶部的抓取偏移。
+    pub prompt_todo_scroll_drag: Option<u16>,
     /// prompt 视图几何需要按抽屉高度重算（切换抽屉/页数量变化时置位）。
     pub prompt_resize_pending: bool,
     /// 正在拖动的提示词列表行；None 表示未拖拽。仅一次 Down→Up 内有效。
@@ -422,6 +426,8 @@ impl AppState {
             prompt_tree_hover: None,
             prompt_recent_hover: None,
             prompt_recent_scroll_drag: None,
+            prompt_todo_hover: None,
+            prompt_todo_scroll_drag: None,
             prompt_resize_pending: false,
             prompt_drag: None,
             menu_hover: false,

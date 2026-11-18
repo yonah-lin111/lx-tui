@@ -490,17 +490,31 @@ pub(crate) fn handle_mouse_wheel(
             if !update::prompt_panel_active(state) {
                 return;
             }
-            // 最近页面抽屉：指针在抽屉区域时滚轮只滚抽屉，不穿透到上方视图。
+            // 底部固定 Todo 栏与最近页面抽屉：指针落在对应区域时滚轮不穿透到上方视图。
             if let Some(direction) = vertical_wheel_direction(mouse.kind) {
-                let recent_rows = ui::right_panel::prompt::frame::recent_rows(state);
-                let split = crate::ui::right_panel::prompt::geometry::prompt_body_split(
+                if ui::right_panel::prompt::frame::prompt_todo_contains(
                     view.right_panel,
-                    state.prompt_owner().prompt_panel.recent_open,
-                    recent_rows.len(),
-                );
-                if let Some(divider) = split.recent_divider
-                    && mouse.row >= divider.y
-                {
+                    state,
+                    mouse.column,
+                    mouse.row,
+                ) {
+                    if let Some((visible, total)) =
+                        ui::right_panel::prompt::frame::prompt_todo_metrics(view.right_panel, state)
+                        && update::scroll_prompt_todo(state, direction, visible, total)
+                    {
+                        *dirty = true;
+                    }
+                    return;
+                }
+                if ui::right_panel::prompt::frame::prompt_recent_contains(
+                    view.right_panel,
+                    state,
+                    mouse.column,
+                    mouse.row,
+                ) {
+                    let recent_rows = ui::right_panel::prompt::frame::recent_rows(state);
+                    let split =
+                        ui::right_panel::prompt::frame::prompt_split(view.right_panel, state);
                     if update::scroll_prompt_recent(
                         state,
                         direction,
