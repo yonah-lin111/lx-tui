@@ -572,6 +572,9 @@ pub fn prompt_todo_metrics(panel: Rect, state: &AppState) -> Option<(usize, usiz
     let (_, layout) = bound_todo_for_panel(panel, state)?;
     let split = prompt_split(panel, state);
     split.todo_divider?;
+    if split.todo_visible_rows == 0 {
+        return None;
+    }
     Some((split.todo_visible_rows, layout.rows.len()))
 }
 

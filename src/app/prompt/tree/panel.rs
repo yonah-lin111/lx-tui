@@ -103,6 +103,9 @@ pub struct PromptPanel {
     pub recent_visible: usize,
     /// 底部固定 Todo 栏滚动偏移（以视觉行为单位）。
     pub todo_scroll: usize,
+    /// 底部固定 Todo 栏当前可见行数；由 `resize_panes` 按几何写入，未显示或折叠时为 0。
+    /// 只供更新层钳制滚动偏移，渲染层不读取。
+    pub todo_visible: usize,
     /// 底部固定 Todo 栏是否折叠（参考左侧 Agents 分区折叠：仅保留 1 行分割线贴底）。
     pub todo_collapsed: bool,
     /// 已更新内存但数据库尚未确认的页（条目 id、页 id）。
@@ -139,6 +142,7 @@ impl PromptPanel {
             recent_active: None,
             recent_visible: 0,
             todo_scroll: 0,
+            todo_visible: 0,
             todo_collapsed: false,
             pending_saves: Vec::new(),
             editor_stash: None,

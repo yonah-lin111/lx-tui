@@ -463,10 +463,36 @@ impl Persistence {
                 changed || activated
             }
             Effect::SetPromptPageTodoBinding {
-                page_id, binding, ..
+                workspace,
+                prompt_id,
+                page_id,
+                binding,
             } => {
-                self.with_db(|db| db.set_prompt_page_todo_binding(page_id, binding.as_ref()));
-                false
+                if self
+                    .with_db(|db| db.set_prompt_page_todo_binding(page_id, binding.as_ref()))
+                    .is_none()
+                {
+                    return false;
+                }
+                let key = prompt_key_for(state, &workspace);
+                let mut changed = false;
+                for ws in &mut state.workspaces {
+                    if ws.repo_key() != Some(key.as_path()) {
+                        continue;
+                    }
+                    if let Some(page) = ws.prompt_panel.tree.item_mut(prompt_id).and_then(|item| {
+                        item.page_mut(crate::app::prompt::PromptPageId::Saved(page_id))
+                    }) && page.todo_binding != binding
+                    {
+                        page.todo_binding = binding.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    update::sync_prompt_todo_bound_flag(state);
+                    state.prompt_resize_pending = true;
+                }
+                changed
             }
             Effect::DeletePage {
                 workspace,

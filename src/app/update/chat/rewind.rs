@@ -84,8 +84,8 @@ pub fn apply_input(state: &mut AppState, pane: PaneId, command: LxInput) -> Rout
                 cancel_selection(state, pane);
                 return Route::Consumed;
             }
-            // 上下键不能选择更早轮次；滚轮仍可浏览历史。
-            LxInput::Up | LxInput::Down => return Route::Consumed,
+            // 上下键不能选择更早轮次；思考档位快捷键在撤销选中态下不穿透；滚轮仍可浏览历史。
+            LxInput::Up | LxInput::Down | LxInput::CycleThinking => return Route::Consumed,
             _ => {
                 cancel_selection(state, pane);
                 return Route::Pass;

@@ -27,6 +27,7 @@ pub(crate) fn ordered_variant_keys(keys: impl IntoIterator<Item = String>) -> Ve
     list.sort_by(|left, right| {
         variant_semantic_rank(left)
             .cmp(&variant_semantic_rank(right))
+            .then_with(|| left.to_ascii_lowercase().cmp(&right.to_ascii_lowercase()))
             .then_with(|| left.cmp(right))
     });
     list.dedup();
@@ -48,6 +49,7 @@ pub fn cycle_thinking_variant(state: &mut AppState, pane: PaneId) -> bool {
         || !lx.approvals.is_empty()
         || lx.ask.is_some()
         || lx.rewind.panel.is_some()
+        || lx.rewind.selected.is_some()
         || lx.paste_panel().is_some()
         || lx.text_paste_panel().is_some()
         || lx.refer_active()

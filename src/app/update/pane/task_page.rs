@@ -326,9 +326,13 @@ fn apply_agent_mention_input(state: &mut AppState, pane: PaneId, command: LxInpu
                 return true;
             }
             LxInput::EnterFolder => {
+                let before = editor.revision();
                 if !editor.mention_enter_folder() {
                     // 非目录 / 非 Files / 加载态：按契约回落为换行，不能吞掉 Shift+Enter。
                     super::apply_editor_edit(editor, command);
+                }
+                if editor.revision() != before {
+                    editor.end_history_browse();
                 }
                 return true;
             }
@@ -346,7 +350,9 @@ fn apply_agent_mention_input(state: &mut AppState, pane: PaneId, command: LxInpu
                 return true;
             }
             LxInput::Tab | LxInput::Enter => {
-                editor.mention_confirm();
+                if editor.mention_confirm() {
+                    editor.end_history_browse();
+                }
                 return true;
             }
             _ => {}
@@ -358,7 +364,11 @@ fn apply_agent_mention_input(state: &mut AppState, pane: PaneId, command: LxInpu
         match command {
             LxInput::Enter | LxInput::Tab => return true,
             _ => {
+                let before = editor.revision();
                 if super::apply_editor_edit(editor, command) {
+                    if editor.revision() != before || super::edits_text(command) {
+                        editor.end_history_browse();
+                    }
                     return true;
                 }
                 return false;
@@ -382,9 +392,15 @@ fn edit_agent_composer(state: &mut AppState, pane: PaneId, command: LxInput) -> 
         let Some(composer) = target.lx.agents.composer_mut(&agent_id) else {
             return false;
         };
+        let editor = composer.editor_mut();
+        let before = editor.revision();
         // 光标移动同样要重算 `/` 面板：命令触发按光标所在行判定，面板不能停在
         // 移动前的高亮上，否则 Enter 会执行一条已不在命令位置的命令。
-        super::apply_editor_edit(composer.editor_mut(), command)
+        let handled = super::apply_editor_edit(editor, command);
+        if editor.revision() != before || super::edits_text(command) {
+            editor.end_history_browse();
+        }
+        handled
     };
     if changed {
         chat::refresh_slash_panel(state, pane);

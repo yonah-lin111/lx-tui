@@ -180,6 +180,7 @@ pub fn open_temp_prompt(state: &mut AppState) -> bool {
     state.prompt.set_text("");
     state.prompt_collapsed = false;
     super::super::focus_prompt(state);
+    super::sync_prompt_todo_bound_flag(state);
     true
 }
 

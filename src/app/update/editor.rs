@@ -108,6 +108,7 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
     } else if super::prompt_selection_range(state).is_some() {
         clear_selection(state);
     }
+    let is_undo_redo = matches!(command, EditorCommand::Undo | EditorCommand::Redo);
     match command {
         EditorCommand::InsertChar(ch) => state.prompt.insert_char(ch),
         EditorCommand::InsertText(text) => state.prompt.insert_str(&text),
@@ -167,7 +168,11 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
     }
     crate::app::update::flush_prompt_todo_action(state);
     if before_target.is_some() && before_target == current_editing_page_key(state) {
-        super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+        if is_undo_redo {
+            super::prompt::sync_bound_todo_for_undo(state);
+        } else {
+            super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+        }
     }
 }
 
@@ -449,6 +454,11 @@ pub(crate) fn swap_display_prompt(state: &mut AppState, from: usize, to: usize) 
 /// 恢复目标工作区的 prompt 视图：已绑定条目/临时提示词（且仍在）保持编辑；
 /// 否则绑定该工作区恒保留的空白 default temp（缺失时新建）；树视图下缓冲内容已过期，重载为空正文。
 pub(crate) fn restore_prompt_view(state: &mut AppState, index: usize) {
+    restore_prompt_view_inner(state, index);
+    super::prompt::sync_prompt_todo_bound_flag(state);
+}
+
+fn restore_prompt_view_inner(state: &mut AppState, index: usize) {
     let Some(workspace) = state.workspaces.get(index) else {
         return;
     };
@@ -524,6 +534,8 @@ pub fn release_prompt_pin(state: &mut AppState) {
     swap_display_prompt(state, pinned, state.active_workspace);
     clear_selection(state);
     state.prompt_drag = None; // 拖拽现场不跨面板/工作区存活
+    state.prompt_todo_hover = None;
+    state.prompt_todo_scroll_drag = None;
 }
 
 /// 写入文件提及扫描结果；按编辑器标识路由到显示中或挂起的草稿，工作区已关则丢弃。

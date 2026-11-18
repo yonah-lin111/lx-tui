@@ -170,3 +170,96 @@ fn wheel_over_bound_todo_bar_scrolls_independently() {
         "不穿透滚动上方编辑器"
     );
 }
+
+#[test]
+fn wheel_on_collapsed_divider_swallows_event_without_mutating_todo_scroll() {
+    let mut todos = Vec::new();
+    for idx in 0..8 {
+        let mut r = TodoRecord::new_on(
+            "2026-11-18",
+            format!("Member {idx}"),
+            TodoStatus::Todo,
+            TodoPriority::P1,
+            idx,
+        )
+        .with_group_id(Some("tgrp-collapsed".into()));
+        r.id = format!("mc-{idx}");
+        todos.push(r);
+    }
+    let (mut state, geo) = bound_prompt_state(
+        PromptTodoBinding::Group("tgrp-collapsed".into()),
+        todos,
+        Rect::new(0, 0, 120, 14),
+    );
+    state
+        .prompt
+        .set_text("line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10");
+    let before_prompt_scroll = state.prompt.scroll();
+
+    // 折叠底部 Todo 栏，仅保留 1 行分割线。
+    let collapse =
+        ui::right_panel::prompt::frame::prompt_todo_collapse_rect(geo.view.right_panel, &state)
+            .expect("collapse rect");
+    click(&mut state, &geo, collapse.x, collapse.y);
+    assert!(state.prompt_owner().prompt_panel.todo_collapsed);
+    assert_eq!(state.prompt_owner().prompt_panel.todo_scroll, 0);
+
+    let divider = ui::right_panel::prompt::frame::prompt_split(geo.view.right_panel, &state)
+        .todo_divider
+        .expect("collapsed divider");
+    wheel(
+        &mut state,
+        &geo,
+        MouseEventKind::ScrollDown,
+        divider.x + 1,
+        divider.y,
+    );
+    assert_eq!(
+        state.prompt_owner().prompt_panel.todo_scroll,
+        0,
+        "折叠态下滚轮不得暗中修改 todo_scroll"
+    );
+    assert_eq!(
+        state.prompt.scroll(),
+        before_prompt_scroll,
+        "折叠态分割线仍吞掉滚轮，不穿透滚动上方编辑器"
+    );
+}
+
+#[test]
+fn pane_content_inner_excludes_bottom_todo_bar_rect() {
+    let mut todos = Vec::new();
+    for idx in 0..6 {
+        let mut r = TodoRecord::new_on(
+            "2026-11-18",
+            format!("Step {idx}"),
+            TodoStatus::Todo,
+            TodoPriority::P1,
+            idx,
+        )
+        .with_group_id(Some("tgrp-bounds".into()));
+        r.id = format!("b-{idx}");
+        todos.push(r);
+    }
+    let (state, geo) = bound_prompt_state(
+        PromptTodoBinding::Group("tgrp-bounds".into()),
+        todos,
+        Rect::new(0, 0, 120, 20),
+    );
+
+    let split = ui::right_panel::prompt::frame::prompt_split(geo.view.right_panel, &state);
+    let divider = split.todo_divider.expect("todo divider");
+    let content = crate::event::mouse::hit::pane_content_inner(
+        &state,
+        &geo.view,
+        state.prompt.id(),
+        crate::tiling::pane_inner_rect(geo.view.right_panel),
+    );
+    assert_eq!(content, split.main);
+    assert!(
+        content.bottom() <= divider.y,
+        "交互内容区 bottom ({}) 不得越界进入底部 Todo 栏 ({})",
+        content.bottom(),
+        divider.y
+    );
+}

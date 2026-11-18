@@ -1,10 +1,12 @@
 //! `/todo`、`/removeTodo` 斜杠命令、`TodoChooser` 与 Todo/Page 双向状态同步测试。
 
+use std::path::PathBuf;
+
 use crate::app::actions::EditorCommand;
 use crate::app::effects::Effect;
 use crate::app::markdown::{SlashPanelKind, TemplateStatus};
-use crate::app::prompt::PromptEditing;
-use crate::app::state::AppState;
+use crate::app::prompt::{PromptEditing, PromptPageId};
+use crate::app::state::{AppState, Workspace, WorkspaceGit};
 use crate::app::update::{
     apply_editor, apply_prompt_tree, click_todo_status, cycle_page_template_status,
     toggle_prompt_todo_collapsed,
@@ -149,12 +151,10 @@ fn slash_todo_keeps_empty_line_syncs_status_and_remove_todo_unbinds() {
         } if gid == "tgrp-1"
     )));
 
-    // 一次撤销恢复被对齐的 &&& 结束行状态，两次撤销恢复回显命令行；两次重做回到绑定后正文。
-    state.prompt.undo();
-    assert!(state.prompt.text().contains("&&& add --end\n"));
+    // `set_first_template_status` 原地对齐不额外入栈：单步撤销即回到回显命令行，单步重做回到绑定后正文。
     state.prompt.undo();
     assert!(state.prompt.text().starts_with("/addTodo step\nhello"));
-    state.prompt.redo();
+    assert!(state.prompt.text().contains("&&& add --end\n"));
     state.prompt.redo();
     assert!(state.prompt.text().starts_with("\nhello"));
     assert!(state.prompt.text().contains("&&& add --end in_progress"));
@@ -210,6 +210,7 @@ fn bidirectional_sync_keeps_todo_and_page_template_status_aligned() {
     assert!(cycle_page_template_status(&mut state));
     assert_eq!(state.todo.items()[0].status, TodoStatus::Done);
     assert!(state.prompt.text().contains("&&& add --end done"));
+    crate::app::update::commit_editing_prompt(&mut state);
 
     // 2. 在 Todo 面板点击 `[x]` 切回 `Todo` -> 同步改写 Page 的 `&&&` 块并持久化。
     state.effects.clear();
@@ -257,4 +258,207 @@ fn inserting_template_on_plain_bound_page_adopts_todo_status_without_resetting_t
         state.prompt.first_template_status(),
         Some(TemplateStatus::Done)
     );
+}
+
+#[test]
+fn shared_repo_worktrees_dedup_save_effect_and_preserve_unsaved_editor_text() {
+    let mut state = seed_state_with_todos();
+    let repo_root = PathBuf::from("/repo");
+    let wt_dir = PathBuf::from("/repo-wt");
+    state.workspaces[0].cwd = Some(repo_root.clone());
+    state.workspaces[0].git = Some(WorkspaceGit {
+        repo_root: repo_root.clone(),
+        checkout_path: repo_root.clone(),
+        is_linked: false,
+        branch: Some("main".into()),
+        main_branch: Some("main".into()),
+    });
+    let mut wt = Workspace::single_terminal("wt".into(), Some(wt_dir.clone()));
+    wt.git = Some(WorkspaceGit {
+        repo_root: repo_root.clone(),
+        checkout_path: wt_dir,
+        is_linked: true,
+        branch: Some("feat".into()),
+        main_branch: Some("main".into()),
+    });
+    state.workspaces.push(wt);
+
+    let bound_prompts = vec![PromptRecord {
+        id: 10,
+        folder_id: None,
+        name: "Alpha".into(),
+        content: "hello\n&&& add --start\nbody\n&&& add --end\n".into(),
+        active_page_id: Some(100),
+        pages: vec![PromptPageRecord {
+            id: 100,
+            position: 0,
+            name: "Page 1".into(),
+            content: "hello\n&&& add --start\nbody\n&&& add --end\n".into(),
+            updated_at: 0,
+            todo_binding: Some(PromptTodoBinding::Item("todo-login".into())),
+        }],
+    }];
+    apply_prompt_tree(&mut state, 0, &repo_root, Vec::new(), bound_prompts.clone());
+    apply_prompt_tree(&mut state, 1, &repo_root, Vec::new(), bound_prompts);
+
+    // 切换到工作区 1 (`prompt_ws = 1`) 编辑同页，并在编辑器中留下未保存文本（工作区 0 仍持旧树正文）。
+    crate::app::update::switch_workspace(&mut state, 1);
+    assert!(crate::app::update::edit_prompt_item(&mut state, 1, 10));
+    state.prompt.set_cursor_offset(0);
+    type_str(&mut state, "unsaved ");
+    state.effects.clear();
+
+    // 1. Todo 面板切换状态：只发 1 条 SavePromptContent，携带最新未保存正文，且同步工作区 0 树正文。
+    assert!(click_todo_status(&mut state, 0));
+    let saves: Vec<&Effect> = state
+        .effects
+        .iter()
+        .filter(|e| matches!(e, Effect::SavePromptContent { .. }))
+        .collect();
+    assert_eq!(
+        saves.len(),
+        1,
+        "共享 repo_key 只能发射一条 SavePromptContent"
+    );
+    match saves[0] {
+        Effect::SavePromptContent {
+            id,
+            page_id,
+            content,
+            ..
+        } => {
+            assert_eq!((*id, *page_id), (10, 100));
+            assert!(content.starts_with("unsaved hello"));
+            assert!(content.contains("&&& add --end in_progress"));
+        }
+        other => unreachable!("{other:?}"),
+    }
+    for w in 0..2 {
+        let content = &state.workspaces[w]
+            .prompt_panel
+            .tree
+            .item(10)
+            .expect("item")
+            .page(PromptPageId::Saved(100))
+            .expect("page")
+            .content;
+        assert!(content.starts_with("unsaved hello"));
+        assert!(content.contains("&&& add --end in_progress"));
+    }
+
+    // 2. 在编辑器继续产生未保存文本后点击状态切换：sync_bound_todo_after_prompt_edit 调用
+    // sync_all_bound_pages_from_todos 时，工作区 0 不得用旧正文覆盖或发重复 SavePromptContent。
+    type_str(&mut state, "more ");
+    state.effects.clear();
+    assert!(cycle_page_template_status(&mut state));
+    assert_eq!(state.todo.items()[0].status, TodoStatus::Done);
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SavePromptContent { .. })),
+        "活跃编辑器已含目标状态且有未保存编辑时，对等工作区不得补发旧正文写库: {:?}",
+        state.effects
+    );
+}
+
+#[test]
+fn undo_after_binding_or_inserting_template_never_reverts_bound_todo_status() {
+    // 场景 A：已绑定 Done Todo 的纯文本页插入 `/add` 后单步 Ctrl+Z 撤回，Todo 保持 Done。
+    let mut state = seed_state_with_todos();
+    let _ = state.todo.set_bound_status(
+        &PromptTodoBinding::Item("todo-login".into()),
+        TodoStatus::Done,
+    );
+    assert!(super::set_current_page_todo_binding(
+        &mut state,
+        Some(PromptTodoBinding::Item("todo-login".into()))
+    ));
+    type_str(&mut state, "/add");
+    apply_editor(&mut state, EditorCommand::Newline);
+    assert_eq!(
+        state.prompt.first_template_status(),
+        Some(TemplateStatus::Done)
+    );
+    state.effects.clear();
+
+    apply_editor(&mut state, EditorCommand::Undo);
+    assert_eq!(
+        state.prompt.text(),
+        "/add",
+        "单步 Undo 完整撤回插入的 /add 块（无中间未对齐快照）"
+    );
+    assert_eq!(
+        state.todo.items()[0].status,
+        TodoStatus::Done,
+        "Undo 不得把 Done Todo 改回 Todo"
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SaveTodo { .. })),
+        "Undo 不得触发 SaveTodo"
+    );
+
+    // 场景 B：已有闭合 &&& 块绑定到 Done Todo 后编辑正文再 Undo，块与 Todo 均保持 Done。
+    let mut state_b = seed_state_with_todos();
+    let _ = state_b.todo.set_bound_status(
+        &PromptTodoBinding::Item("todo-login".into()),
+        TodoStatus::Done,
+    );
+    assert!(crate::app::update::edit_prompt_item(&mut state_b, 0, 10));
+    assert!(super::set_current_page_todo_binding(
+        &mut state_b,
+        Some(PromptTodoBinding::Item("todo-login".into()))
+    ));
+    assert_eq!(
+        state_b.prompt.first_template_status(),
+        Some(TemplateStatus::Done)
+    );
+    state_b.prompt.set_cursor_offset(0);
+    type_str(&mut state_b, "note ");
+    state_b.effects.clear();
+
+    apply_editor(&mut state_b, EditorCommand::Undo);
+    assert_eq!(state_b.todo.items()[0].status, TodoStatus::Done);
+    assert_eq!(
+        state_b.prompt.first_template_status(),
+        Some(TemplateStatus::Done),
+        "Undo 恢复后仍保持与绑定 Todo 当前状态对齐"
+    );
+    assert!(
+        !state_b
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SaveTodo { .. }))
+    );
+}
+
+#[test]
+fn cursor_move_inside_add_todo_line_preserves_chooser_selection() {
+    let mut state = seed_state_with_todos();
+    assert!(crate::app::update::edit_prompt_item(&mut state, 0, 10));
+    state.prompt.set_cursor_offset(0);
+    apply_editor(&mut state, EditorCommand::Newline);
+    state.prompt.set_cursor_offset(0);
+    type_str(&mut state, "/addTodo");
+    apply_editor(&mut state, EditorCommand::Newline);
+
+    let chooser = state.prompt.slash_panel().expect("TodoChooser open");
+    assert_eq!(chooser.items().len(), 2);
+    assert_eq!(chooser.active(), 0);
+
+    apply_editor(&mut state, EditorCommand::Down);
+    assert_eq!(state.prompt.slash_panel().expect("chooser").active(), 1);
+
+    apply_editor(&mut state, EditorCommand::Left);
+    let after_left = state.prompt.slash_panel().expect("still open after Left");
+    assert!(matches!(after_left.kind(), SlashPanelKind::TodoChooser));
+    assert_eq!(after_left.active(), 1, "左移光标不得重置 TodoChooser 高亮");
+
+    apply_editor(&mut state, EditorCommand::Right);
+    let after_right = state.prompt.slash_panel().expect("still open after Right");
+    assert!(matches!(after_right.kind(), SlashPanelKind::TodoChooser));
+    assert_eq!(after_right.active(), 1, "右移光标不得重置 TodoChooser 高亮");
 }

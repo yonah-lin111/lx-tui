@@ -147,7 +147,7 @@ impl Database {
             )
             .optional()?;
         if exists.is_none() {
-            return Err(DbError::WorkspaceMissing);
+            return Err(DbError::PromptMissing);
         }
         let position: i64 = transaction.query_row(
             "SELECT COALESCE(MAX(position) + 1, 0) FROM workspace_prompt_page WHERE prompt_id = ?1",

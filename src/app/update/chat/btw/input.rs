@@ -237,7 +237,11 @@ fn edit_composer(
         };
         let before = composer.revision();
         super::super::super::pane::apply_editor_edit(composer, command);
-        composer.revision() != before
+        let modified = composer.revision() != before;
+        if modified {
+            composer.end_history_browse();
+        }
+        modified
     };
     if changed {
         super::super::refresh_slash_panel(state, pane);
@@ -272,7 +276,9 @@ fn apply_composer_panel_input(
                     .and_then(|panel| panel.active_action());
                 match action {
                     Some(action) => {
-                        composer.text_paste_confirm(action);
+                        if composer.text_paste_confirm(action) {
+                            composer.end_history_browse();
+                        }
                     }
                     None => {
                         composer.text_paste_cancel();
@@ -300,7 +306,9 @@ fn apply_composer_panel_input(
                     .and_then(|panel| panel.active_action())
                 {
                     Some(action) => {
-                        composer.paste_confirm(action);
+                        if composer.paste_confirm(action) {
+                            composer.end_history_browse();
+                        }
                     }
                     None => {
                         composer.paste_cancel();
@@ -329,9 +337,13 @@ fn apply_composer_panel_input(
                 return true;
             }
             LxInput::EnterFolder => {
+                let before = composer.revision();
                 if !composer.mention_enter_folder() {
                     // 非目录 / 非 Files / 加载态：回落为换行，不能吞掉 Shift+Enter。
                     super::super::super::pane::apply_editor_edit(composer, command);
+                }
+                if composer.revision() != before {
+                    composer.end_history_browse();
                 }
                 return true;
             }
@@ -349,14 +361,21 @@ fn apply_composer_panel_input(
                 return true;
             }
             LxInput::Tab | LxInput::Enter => {
-                composer.mention_confirm();
+                if composer.mention_confirm() {
+                    composer.end_history_browse();
+                }
                 return true;
             }
             _ => {}
         }
     }
     if composer.mention_visible() {
-        return super::super::super::pane::apply_editor_edit(composer, command);
+        let before = composer.revision();
+        let handled = super::super::super::pane::apply_editor_edit(composer, command);
+        if composer.revision() != before {
+            composer.end_history_browse();
+        }
+        return handled;
     }
     if composer.refer_active() {
         match command {
@@ -369,7 +388,9 @@ fn apply_composer_panel_input(
                 return true;
             }
             LxInput::Tab | LxInput::Enter => {
-                composer.refer_confirm();
+                if composer.refer_confirm() {
+                    composer.end_history_browse();
+                }
                 return true;
             }
             LxInput::Escape => {
@@ -387,8 +408,8 @@ fn apply_composer_panel_input(
             LxInput::Down => {
                 composer.panel_move(1);
             }
-            LxInput::Tab | LxInput::Enter => {
-                composer.panel_accept();
+            LxInput::Tab | LxInput::Enter if composer.panel_accept() => {
+                composer.end_history_browse();
             }
             LxInput::Escape => {
                 composer.panel_close();

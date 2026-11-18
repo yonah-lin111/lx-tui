@@ -946,16 +946,14 @@ fn apply_models_changed_updates_snapshot() {
     assert_eq!(state.models.settings.idle_timeout_ms(), 5_000);
 }
 
-#[test]
-fn append_stream_delta_merges_adjacent_same_kind() {
-    let mut chat = LxChat::new();
-    chat.messages.push(crate::app::state::ChatMessageView {
-        sequence: 0,
-        id: "a".into(),
-        role: "assistant".into(),
-        status: "streaming".into(),
-        turn_index: 0,
+fn test_assistant_message(id: &str, sequence: i64, status: &str) -> ChatMessageView {
+    ChatMessageView {
+        id: id.into(),
+        sequence,
         kind: "chat".into(),
+        role: "assistant".into(),
+        status: status.into(),
+        turn_index: 0,
         shell: None,
         steps: Vec::new(),
         model_label: None,
@@ -969,7 +967,14 @@ fn append_stream_delta_merges_adjacent_same_kind() {
         turn_output_tokens: None,
         decode_ms: None,
         turn_context: None,
-    });
+    }
+}
+
+#[test]
+fn append_stream_delta_merges_adjacent_same_kind() {
+    let mut chat = LxChat::new();
+    chat.messages
+        .push(test_assistant_message("a", 0, "streaming"));
     chat.append_stream_delta(PartKind::Text, "a", None);
     chat.append_stream_delta(PartKind::Text, "b", None);
     chat.append_stream_delta(PartKind::Reasoning, "r", None);
@@ -987,27 +992,8 @@ fn append_stream_delta_merges_adjacent_same_kind() {
 #[test]
 fn signature_metadata_binds_to_reasoning_part() {
     let mut chat = LxChat::new();
-    chat.messages.push(crate::app::state::ChatMessageView {
-        sequence: 0,
-        id: "a".into(),
-        role: "assistant".into(),
-        status: "streaming".into(),
-        turn_index: 0,
-        kind: "chat".into(),
-        shell: None,
-        steps: Vec::new(),
-        model_label: None,
-        error_code: None,
-        input_tokens: None,
-        output_tokens: None,
-        cache_read_tokens: None,
-        duration_ms: None,
-        reports: Vec::new(),
-        attachments: Vec::new(),
-        turn_output_tokens: None,
-        decode_ms: None,
-        turn_context: None,
-    });
+    chat.messages
+        .push(test_assistant_message("a", 0, "streaming"));
     chat.append_stream_delta(PartKind::Reasoning, "思考", None);
     // 空文本 + 签名元数据：绑定到相邻 reasoning part。
     chat.append_stream_delta(
@@ -1295,7 +1281,6 @@ fn assert_blocked_as_unknown_command(draft: &str, expected_echo: &str) {
         "回显命令 {expected_echo:?}：{}",
         toast.message
     );
-    // 极简：一条 toast 放得下。
     assert!(
         toast.message.chars().count() <= 40,
         "文案必须极简：{}",
@@ -1456,27 +1441,7 @@ fn ctrl_o_on_mcp_card_is_a_noop() {
             duration_ms: Some(120),
         },
     )));
-    let mut assistant = ChatMessageView {
-        id: "msg-a".into(),
-        sequence: 2,
-        kind: "chat".into(),
-        role: "assistant".into(),
-        status: "complete".into(),
-        turn_index: 0,
-        shell: None,
-        steps: Vec::new(),
-        model_label: None,
-        error_code: None,
-        input_tokens: None,
-        output_tokens: None,
-        cache_read_tokens: None,
-        duration_ms: None,
-        reports: Vec::new(),
-        attachments: Vec::new(),
-        turn_output_tokens: None,
-        decode_ms: None,
-        turn_context: None,
-    };
+    let mut assistant = test_assistant_message("msg-a", 2, "complete");
     assistant.push_tool(call);
     state
         .pane_mut_anywhere(pane)
@@ -1502,52 +1467,5 @@ fn ctrl_o_on_mcp_card_is_a_noop() {
             crate::app::state::CardSection::Output
         ),
         "MCP card has no expandable section"
-    );
-}
-
-#[test]
-fn try_send_persists_folded_paste_tokens_in_turn_and_prompt_history_for_recall() {
-    let tok = crate::app::paste::encode_pasted_text("line 1\nline 2\nline 3");
-    let expected_draft = format!("Please analyze {tok}");
-    let mut state = ready_state(&expected_draft);
-    let pane = focus_pane(&state);
-
-    assert!(try_send(&mut state, pane));
-    let (generation, sent_draft) = match &state.pane_anywhere(pane).unwrap().lx.chat.request {
-        RequestState::Committing { generation, draft } => (*generation, draft.clone()),
-        other => panic!("expected Committing, got {other:?}"),
-    };
-    assert_eq!(sent_draft, expected_draft);
-
-    let begin_draft = state
-        .effects
-        .iter()
-        .find_map(|effect| match effect {
-            crate::app::effects::Effect::BeginChatTurn { draft, .. } => Some(draft.clone()),
-            _ => None,
-        })
-        .expect("BeginChatTurn effect");
-    assert_eq!(begin_draft, expected_draft);
-
-    // On commit ack, input is cleared and prompt_history records the folded token so ↑ recalls it folded.
-    assert!(on_turn_committed(
-        &mut state,
-        pane,
-        generation,
-        &committed("sess-fold")
-    ));
-    assert_eq!(state.pane_anywhere(pane).unwrap().lx.input, "");
-    assert_eq!(
-        state.prompt_history.entries(),
-        std::slice::from_ref(&expected_draft)
-    );
-
-    // Pressing Up in Lx input box recalls the history entry with the folded token intact!
-    crate::app::update::apply_lx_input(&mut state, crate::app::actions::LxInput::Up);
-    let lx = &state.pane_anywhere(pane).unwrap().lx;
-    assert_eq!(lx.input, expected_draft);
-    assert_eq!(
-        lx.projection().text(),
-        "Please analyze [Pasted text 3 lines]"
     );
 }

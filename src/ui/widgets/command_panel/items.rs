@@ -1,0 +1,306 @@
+//! 命令面板条目渲染与树形富样式宽度辅助。
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget};
+use unicode_width::UnicodeWidthStr;
+
+use crate::ui::{style, text};
+
+use super::{
+    COLUMN_GAP, CommandItem, CommandPanelView, PanelLayout, item_height, item_label_width,
+    marker_width,
+};
+
+/// `TreeRow` 条目的内容显示宽度（不含外侧 `marker`）；非 `TreeRow` 返回 `None`。
+pub(super) fn tree_row_width(item: &CommandItem<'_>) -> Option<usize> {
+    let CommandItem::TreeRow {
+        status,
+        badge,
+        branch1,
+        line1,
+        branch2,
+        line2,
+        suffix2,
+        ..
+    } = item
+    else {
+        return None;
+    };
+    let prefix = status.width() + 1 + badge.width() + 1;
+    let w1 = prefix + branch1.width() + line1.width();
+    let w2 = if line2.is_empty() && branch2.is_empty() {
+        0
+    } else {
+        prefix + branch2.width() + line2.width() + suffix2.width()
+    };
+    Some(w1.max(w2))
+}
+
+/// 绘制可见条目；窗口滚动保证高亮项可见，单行预览列按最长标签对齐。
+pub(super) fn render_items(buf: &mut Buffer, layout: &PanelLayout, view: &CommandPanelView<'_>) {
+    if layout.content.width == 0 || layout.content.height == 0 {
+        return;
+    }
+    if view.hide_active_marker
+        && let [
+            CommandItem::Inline {
+                label,
+                preview: "",
+                tag: "",
+            },
+        ] = view.items
+    {
+        let available = usize::from(layout.content.width);
+        let clipped = text::truncate_to_width(label, available);
+        let text_w = u16::try_from(clipped.width()).unwrap_or(0);
+        let x = layout
+            .content
+            .x
+            .saturating_add(layout.content.width.saturating_sub(text_w) / 2);
+        let y = layout
+            .content
+            .y
+            .saturating_add(layout.content.height.saturating_sub(1) / 2);
+        buf.set_stringn(x, y, &clipped, available, style::muted());
+        return;
+    }
+    let label_width = view.items.iter().map(item_label_width).max().unwrap_or(0);
+    let marker = marker_width(view);
+    let mut y = layout.content.y;
+    for (offset, item) in view
+        .items
+        .iter()
+        .skip(layout.start)
+        .take(layout.visible)
+        .enumerate()
+    {
+        let index = layout.start + offset;
+        let height = item_height(item);
+        let row = Rect::new(layout.content.x, y, layout.content.width, height);
+        let is_disabled = view
+            .disabled
+            .and_then(|mask| mask.get(index))
+            .copied()
+            .unwrap_or(false);
+        let show_active = !view.hide_active_marker
+            && (!is_disabled || view.window_anchor.is_some())
+            && index == view.active;
+        render_item(
+            buf,
+            row,
+            item,
+            show_active,
+            !is_disabled && view.current == Some(index),
+            view.hide_active_marker || is_disabled,
+            marker,
+            label_width,
+            view.borderless,
+        );
+        y = y.saturating_add(height);
+    }
+}
+
+/// 绘制单条目。
+///
+/// - 带边框模式（Prompt 面板）：高亮项与当前项整行铺底色，当前项另加行首蓝色 `❯` 标记。
+/// - 无边框模式（lx 命令面板）：不铺任何行背景色；正在选择的项（`active`）左侧显示默认颜色 `❯`，
+///   已生效项（`current`）主名称标为蓝色（`style::accent()`），且未处于 `active` 时左侧显示蓝色 `❯`。
+#[allow(clippy::too_many_arguments)]
+fn render_item(
+    buf: &mut Buffer,
+    area: Rect,
+    item: &CommandItem<'_>,
+    active: bool,
+    current: bool,
+    placeholder: bool,
+    marker: usize,
+    label_width: usize,
+    borderless: bool,
+) {
+    if area.width < 3 {
+        return;
+    }
+    let row_style = if !borderless && active {
+        style::overlay_selection()
+    } else {
+        Style::default()
+    };
+    let inner = if borderless {
+        area
+    } else {
+        Rect::new(
+            area.x + 1,
+            area.y,
+            area.width.saturating_sub(1),
+            area.height,
+        )
+    };
+    let lead = usize::from(!borderless);
+    let (marker_span, marker_style) = if borderless {
+        if active {
+            let s = if placeholder {
+                style::muted()
+            } else {
+                style::text()
+            };
+            (format!("{} ", text::CURRENT_ITEM_MARKER), s)
+        } else if current {
+            (format!("{} ", text::CURRENT_ITEM_MARKER), style::accent())
+        } else {
+            (" ".repeat(marker), style::text())
+        }
+    } else if current {
+        (format!("{} ", text::CURRENT_ITEM_MARKER), style::accent())
+    } else {
+        // 未标记行补满同一列宽（标记 + 其后空格），名字左缘因此对齐。
+        (" ".repeat(marker), style::accent())
+    };
+    match item {
+        CommandItem::Inline {
+            label,
+            preview,
+            tag,
+        } => {
+            let available = usize::from(inner.width);
+            let tag_label = (!tag.is_empty()).then(|| format!("[{tag}]"));
+            let tag_width = tag_label.as_ref().map_or(0, |t| t.width());
+            let max_label_width = if tag_width > 0 {
+                available.saturating_sub(lead + marker + tag_width + 1)
+            } else {
+                available.saturating_sub(lead + marker)
+            };
+            let effective_label_width = label_width.min(max_label_width);
+            let truncated_label = text::truncate_to_width(label, effective_label_width);
+            let padding = effective_label_width.saturating_sub(truncated_label.width());
+            let label = format!("{truncated_label}{}", " ".repeat(padding));
+            // 名称与标签优先；预览按剩余宽度截断，缺空间时整体省略。
+            // 行首占前导空格 + 标记列 + 名称 + 间距 + 标签。
+            let reserved = lead
+                + marker
+                + label.width()
+                + COLUMN_GAP
+                + tag_label.as_ref().map_or(0, |tag| COLUMN_GAP + tag.width());
+            let preview_width = available.saturating_sub(reserved);
+            let preview = if preview_width == 0 {
+                String::new()
+            } else {
+                text::truncate_to_width(preview, preview_width)
+            };
+            let mut spans = Vec::new();
+            if lead > 0 {
+                spans.push(Span::raw(" ".repeat(lead)));
+            }
+            if marker > 0 {
+                spans.push(Span::styled(marker_span, marker_style));
+            }
+            let item_label_style = if current {
+                style::accent()
+            } else if placeholder {
+                style::muted()
+            } else {
+                style::text()
+            };
+            spans.push(Span::styled(label, item_label_style));
+            if !preview.is_empty() {
+                spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
+                spans.push(Span::styled(preview, style::muted()));
+            }
+            if let Some(tag) = tag_label {
+                let used: usize = spans.iter().map(|span| span.content.width()).sum();
+                if used + tag.width() <= available {
+                    let pad = available - used - tag.width();
+                    if pad > 0 {
+                        spans.push(Span::raw(" ".repeat(pad)));
+                    }
+                    spans.push(Span::styled(tag, style::muted()));
+                }
+            }
+            let line = Line::from(spans);
+            Paragraph::new(line)
+                .style(row_style)
+                .render(Rect { height: 1, ..inner }, buf);
+        }
+        CommandItem::Stacked {
+            icon,
+            icon_style,
+            label,
+            label_style,
+            detail,
+        } => {
+            let mut spans = Vec::new();
+            if lead > 0 {
+                spans.push(Span::raw(" ".repeat(lead)));
+            }
+            if marker > 0 {
+                spans.push(Span::styled(marker_span, marker_style));
+            }
+            if let Some(icon) = icon {
+                spans.push(Span::styled(*icon, *icon_style));
+                spans.push(Span::raw(" "));
+            }
+            let item_label_style = if borderless && current {
+                style::accent()
+            } else {
+                *label_style
+            };
+            spans.push(Span::styled(*label, item_label_style));
+            let mut lines = vec![Line::from(spans)];
+            if !detail.is_empty() {
+                lines.push(Line::from(vec![
+                    Span::raw(" ".repeat(lead + marker)),
+                    Span::styled(*detail, style::muted()),
+                ]));
+            }
+            Paragraph::new(lines).style(row_style).render(inner, buf);
+        }
+        CommandItem::TreeRow {
+            status,
+            status_style,
+            badge,
+            badge_style,
+            branch1,
+            line1,
+            branch2,
+            line2,
+            suffix2,
+            branch_style,
+            text_style,
+            suffix_style,
+        } => {
+            let prefix_w = status.width() + 1 + badge.width() + 1;
+            let mut spans1 = Vec::new();
+            if lead > 0 {
+                spans1.push(Span::raw(" ".repeat(lead)));
+            }
+            if marker > 0 {
+                spans1.push(Span::styled(marker_span, marker_style));
+            }
+            spans1.push(Span::styled(*status, *status_style));
+            spans1.push(Span::raw(" "));
+            spans1.push(Span::styled(*badge, *badge_style));
+            spans1.push(Span::raw(" "));
+            if !branch1.is_empty() {
+                spans1.push(Span::styled(*branch1, *branch_style));
+            }
+            spans1.push(Span::styled(*line1, *text_style));
+            let mut lines = vec![Line::from(spans1)];
+            if !line2.is_empty() || !branch2.is_empty() {
+                let mut spans2 = vec![Span::raw(" ".repeat(lead + marker + prefix_w))];
+                if !branch2.is_empty() {
+                    spans2.push(Span::styled(*branch2, *branch_style));
+                }
+                if !line2.is_empty() {
+                    spans2.push(Span::styled(*line2, *text_style));
+                }
+                if !suffix2.is_empty() {
+                    spans2.push(Span::styled(*suffix2, *suffix_style));
+                }
+                lines.push(Line::from(spans2));
+            }
+            Paragraph::new(lines).style(row_style).render(inner, buf);
+        }
+    }
+}

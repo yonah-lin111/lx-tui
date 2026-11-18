@@ -166,7 +166,8 @@ impl Prompt {
         markdown::first_closed_template_status(&masked)
     }
 
-    /// 将当前正文首个闭合顶层 `&&&` 模板块的状态改写为 `status`（单步撤销）；返回是否产生变更。
+    /// 将当前正文首个闭合顶层 `&&&` 模板块的状态改写为 `status`（原地对齐，不额外压入撤销步）；
+    /// 返回是否产生变更。
     pub fn set_first_template_status(&mut self, status: markdown::TemplateStatus) -> bool {
         let masked = mask_pasted_text(&self.text);
         let scan = markdown::block_scan(&masked);
@@ -187,7 +188,7 @@ impl Prompt {
             return false;
         };
         self.break_group();
-        self.record(EditKind::Other);
+        self.mark_dirty();
         self.replace_span(from, to, &next);
         true
     }

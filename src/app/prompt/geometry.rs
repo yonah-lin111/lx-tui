@@ -246,12 +246,15 @@ pub fn prompt_body_split_with_todo(
             (above, Some(divider), None, None, 0)
         } else if bound_todo_rows > 0 && !todo_collapsed && body.height >= 4 {
             let max_todo = (body.height / 2).min(body.height.saturating_sub(2));
-            let desired = u16::try_from(bound_todo_rows.saturating_add(1)).unwrap_or(u16::MAX);
+            // 1 行顶部分割线 + bound_todo_rows 行条目 + 1 行内底呼吸空行。
+            let desired = u16::try_from(bound_todo_rows.saturating_add(2)).unwrap_or(u16::MAX);
             let todo_height = desired.min(max_todo);
             if todo_height >= 2 {
                 let div_y = body.bottom() - todo_height;
                 let divider = Rect::new(body.x, div_y, body.width, 1);
-                let content = Rect::new(body.x, div_y + 1, body.width, todo_height - 1);
+                // 高度 >= 3 时底部固定保留 1 行空行；极矮屏（todo_height == 2）优先保住 1 行内容。
+                let content_height = if todo_height >= 3 { todo_height - 2 } else { 1 };
+                let content = Rect::new(body.x, div_y + 1, body.width, content_height);
                 let scrollbar = (body.width >= 2).then_some(Rect::new(
                     body.right() - 1,
                     content.y,

@@ -1,6 +1,7 @@
 # `lx` 思考等级快捷键循环、Prompt 页绑定 Todo 与后台详情追问输入历史设计
 
-- 状态：**已实现（待审核合入）**
+- 状态：**已完成（Code Review P1–P3 缺陷已全部修复，待实机核验与合入）**
+- 关联文档：`docs/feature/lx-thinking-prompt-todo-detail-history/task.md`、`docs/feature/lx-thinking-prompt-todo-detail-history/review.md`
 - 适用范围：`src/input/`、`src/app/actions.rs`、`src/app/state/`、`src/app/prompt/`、`src/app/markdown/`、`src/app/effects.rs`、`src/app/update/`、`src/db/`、`src/event/`、`src/ui/`
 - 架构约束：
   - 保持 `app/`（纯状态与更新，无 IO）与 `ui/`（纯渲染，只读 `&AppState`，禁止 IO/改状态）边界清晰；
@@ -17,13 +18,13 @@
 1. **需求 1（`lx` 窗格 `Ctrl+T` 循环切换模型思考等级，参考 `opencode`）**
    - 释放原 `Ctrl+T` 占用的“切换最近思考块折叠态”（`ToggleThinking`），思考块折叠仅保留鼠标点击切换；
    - 将 `Ctrl+T` 绑定为循环切换当前模型的思考档位（Native 模型按思考强度语义排序循环，同时支持 AI Web 的 `web-deepseek` / `web-gemini`；无思考档位的模型静默无操作）；
-   - 复用 `finish_model_selection` 统一完成状态栏刷新、会话 DB 落库、`ai.json` 默认模型写回及时间线切换提示卡片合并，不额外弹窗 Toast。
+   - 复用 `finish_model_selection` 统一完成状态栏刷新；其中 Native 模型同时写入会话 DB、`ai.json` `defaultModel` 及可自动合并的 `ModelSwitchNoticeView`，AI Web 仅更新内存 `ai_web_config` 并刷新状态栏（DeepSeek `off` 时状态栏隐藏 variant）。
 
 2. **需求 2（`Prompt` 编辑区 Page 绑定 Todo Item 或聚合 Item）**
    - 每个 Prompt Page（含已入库页与内存临时页 Temp prompt）至多绑定**一个独立 Todo Item** 或**一个 Todo 聚合组（Group）**；
-   - 新增 `/todo` 斜杠命令（编辑器任意非代码块位置可用）：确认后弹出二级 Todo 选择器（`TodoChooser`），支持搜索过滤、绑定/覆盖换绑，并在已绑定时于首项提供 `Unbind todo` 解绑；确认后消费命令行，不污染正文 Markdown；
+   - 新增 `/addTodo` 与 `/removeTodo` 斜杠命令（非代码块任意位置可用，`/removeTodo` 仅当前页已绑定时显示）：`/addTodo` 确认后弹出二级 Todo 选择器（`TodoChooser`），仅列出**今天（`today_date`）**的 Todo 条目与聚合组，支持关键词过滤与树形同款对齐展示（无日期、无 `[todo]` 标签，已绑定项以 `❯` 标记）；`/removeTodo` 直接解除当前页绑定；确认后仅清空命令行文本并保留当前空行；
    - 已保存页的绑定关系经 SQLite v36 迁移持久化到 `workspace_prompt_page`，临时提示词保存升格时自动继承；
-   - 已绑定 Todo 的 Page 在底部**最底端固定显示**（参考 `recent` 分割线与高度保护规则，当 `recent` 展开时 `recent` 位于其上方）；支持 `[x]` 解绑、点击 `[ ]` 原地切换完成状态、点击文本跳转并定位到 `Todo` 标签页；Todo 完成保留展示，被删除或聚合组解散时保留失效占位以保护 `Ctrl+Z` 撤销恢复。
+   - 已绑定 Todo 的 Page 在底部**最底端固定显示**（`├─ todo ─── [▼] ─┤` / `[▲]` 折叠态贴底占 1 行，展开态底部内留 1 行呼吸空行；`recent` 展开时位于其上方）；支持 `[▼]`/`[▲]` 折叠展开，点击 Todo 内容区任意位置统一跳转并定位到 `Todo` 标签页（正文悬停保留轻量高亮，不弹出 Tooltip）；Todo 完成保留展示，被删除或聚合组解散后保留灰色失效占位以保护 `Ctrl+Z` 撤销恢复；同时支持 Todo 与 Page 首个闭合 `&&&` 模板块状态的双向同步。
 
 3. **需求 3（`lx` Subagent 与 BTW 后台详情追问输入框缓存输入历史，不持久化）**
    - 为 `TaskPage` 下 `Agents` 与 `Btw` 两个后台标签页的**详情追问输入框（`DetailComposer`）**接入纯内存输入历史（不写入数据库，进程退出即清空）；
@@ -38,11 +39,11 @@
 | --- | --- | --- |
 | **需求 1** | **1. `Ctrl+T` 键位冲突处理** | **直接释放 `Ctrl+T`**（选 B）：不再保留快捷键折叠/展开最近思考块，思考块折叠仅保留鼠标点击切换；`Ctrl+T` 专用于循环切换模型思考等级。 |
 | **需求 1** | **2. 循环范围、排序与不支持处理** | **仅循环具体思考档位 + 语义排序 + 含 AI Web**（选 A）：<br>- Native 模型对 `model.variants` 键按语义强度排序（`none`/`off` → `minimal` → `low` → `medium` → `high` → `xhigh` → `max` → 未知键按字母序兜底）；<br>- AI Web：`web-deepseek` 切换 `deepthink ↔ off`，`web-gemini` 循环 `low → medium → high`；<br>- 无思考档位（`variants` 为空或 `web-grok`）静默无操作（no-op）。 |
-| **需求 1** | **3. 反馈、持久化与触发边界** | **复用 `finish_model_selection`**（选 A）：<br>- 仅在 `lx` 主输入态触发（模态浮层、`TaskPage`、`Ask`/`Approval`/`Rewind`、`/`、`@`、粘贴、md 面板打开时不触发；仅对 `Native` 与 `AiWeb` 入口生效）；<br>- 即时刷新状态栏黄字 `variant`（不弹 toast），写入会话 DB 与 `ai.json` `defaultModel`，并在有历史消息时写入可自动合并的 `ModelSwitchNoticeView`。 |
-| **需求 2** | **4. `/` 命令形式与候选范围** | **新增 `/todo` 二级选择器（不写正文）**（选 A）：<br>- 在非围栏代码块任意行触发，选中 `/todo` 后弹出 `TodoChooser`，列表列出「Todo 当前选中日期 + 今天全部条目，以及其余日期未完成条目」（聚合组折叠为单一整体选项）；<br>- 已绑定时首项显示 `Unbind todo`；选新条目直接覆盖换绑；确认后删掉 `/todo` 命令行。 |
+| **需求 1** | **3. 反馈、持久化与触发边界** | **复用 `finish_model_selection`**（选 A）：<br>- 仅在 `lx` 主输入态触发（模态浮层、`TaskPage`、`Ask`/`Approval`/`Rewind`（含 `selected`）、`/`、`@`、粘贴、md 面板打开时不触发；仅对 `Native` 与 `AiWeb` 入口生效）；<br>- 即时刷新状态栏黄字 `variant`（不弹 toast）：Native 模型写入会话 DB、`ai.json` `defaultModel` 并在有历史消息时追加可自动合并的 `ModelSwitchNoticeView`；AI Web 仅更新内存 `ai_web_config` 并刷新状态栏（DeepSeek `off` 时状态栏隐藏 variant）。 |
+| **需求 2** | **4. `/` 命令形式与候选范围** | **新增 `/addTodo` + `/removeTodo`（保留空行、今日范围）**：<br>- 在非围栏代码块任意行触发：`/addTodo` 弹出 `TodoChooser`，仅收集今天（`today_date`）的全部条目与聚合组（聚合组折叠为整体，树形 `┌─`/`└─` 展示，`>= 3` 附 muted `(+N)`，单条最多 2 行折行，已绑定项标 `❯`）；<br>- `/removeTodo` 仅当前页已绑定 Todo 时在 `/` 候选中出现，直接解除绑定；两者确认后均仅清空命令行文本、保留当前空行。 |
 | **需求 2** | **5. 存储与 Temp Prompt 支持** | **DB v36 持久化 + 临时提示词内存支持**（选 A）：<br>- 已保存页通过 `workspace_prompt_page` 新列落库；<br>- 临时提示词页在内存中可绑定并在底部显示，调用 `SaveDraft` 保存升格入库时一并携带写入 DB。 |
-| **需求 2** | **6. 底部固定栏结构、画法与共存顺序** | **最底部固定 + 树形展示 + `recent` 之上**（选 A）：<br>- 上下位置：`正文主区 → [recent 抽屉（展开时）] → 绑定 Todo 固定栏（最底）`；<br>- 外观对齐 `recent`：`├─ todo ─── [x] ─┤` 分割线 + 内容区；单条直接展示 `[ ]` + 优先级 + 文本；聚合组复用 `┌─ / ├─ / └─` 树形连线与居中唯一状态框，超长可滚动、极端矮屏保护收起以保住编辑区。 |
-| **需求 2** | **7. 底部 Todo 栏交互与联动** | **完整双向交互 + 撤销安全占位**（选 A）：<br>- 点 `[x]` 解绑；点 `[ ]/[~]/[x]` 原地循环切换单条/整组状态并入库；点条目文本切至 `Todo` 标签页、切换到对应日期并选中高亮；<br>- Todo 面板完成（`done`）后保留显示 `[x]`；改名/改优先级/跨天顺延实时同步；删除或聚合组解散后显示灰色失效提示并可点 `[x]` 解绑，以便 Todo `Ctrl+Z` 撤销后自动恢复。 |
+| **需求 2** | **6. 底部固定栏结构、画法与共存顺序** | **最底部固定 + `[▼]`/`[▲]` 折叠 + 内底空行 + `recent` 之上**：<br>- 上下位置：`正文主区 → [recent 抽屉（展开时）] → 绑定 Todo 固定栏（最底）`；<br>- 分割线对齐 `recent`（左 `todo` 用 `style::border_title()`，右 `[▼]`/`[▲]` 用 `style::accent()` 贴右缘），折叠态保留 1 行分割线，展开态底部固定预留 1 行内底空行；单条直接展示 `[ ]` + 优先级 + 文本，聚合组复用 `┌─ / ├─ / └─` 树形连线与居中唯一状态框。 |
+| **需求 2** | **7. 底部 Todo 栏交互与双向状态联动** | **统一跳转 + 双向 `&&&` 模板块同步 + 撤销安全占位**：<br>- 点 `[▼]`/`[▲]` 切换折叠态（Tooltip：`collapse todo` / `expand todo`）；点 Todo 内容区任意列统一跳转 `Todo` 标签页并选中对应条目（正文悬停保留选区底色，不显示 Tooltip）；<br>- 首次绑定、无块新建 `&&&` 块、以及 `Todo` 面板改状态/合并入组时，以 Todo 状态为准自动对齐页内首个闭合 `&&&` 块；非撤销类的 Page `&&&` 状态变更（`Some(old) -> Some(new)`）同步更新 Todo 并落库；删除或聚合组解散后显示灰色失效占位以便 `Ctrl+Z` 恢复。 |
 | **需求 3** | **8. 目标输入框范围** | **仅 `DetailComposer` 详情追问框**（选 A）：列表态搜索框维持 `↑`/`↓` 选条目语义，不做提交历史。 |
 | **需求 3** | **9. 缓存作用域与交互规则** | **进程内按通道全局共享，不落库**（选 A）：<br>- `AppState` 维护 `agent_detail_history` 与 `btw_detail_history`（各上限 100 条、去重置顶、不写 DB）；<br>- 每个 `DetailComposer` 内部 `Lx` 的 `HistoryBrowse` 独立持有游标与草稿，完全复用主输入框规则。 |
 
@@ -63,18 +64,21 @@
 │ 模块 2：Prompt Page 绑定 Todo                                                            │
 │   存储：SQLite v36 `workspace_prompt_page(todo_binding_kind, todo_binding_id)`            │
 │     ◀──► PromptPageRecord.todo_binding ◀──► PromptPage.todo_binding (Saved & Temp)       │
-│   绑定：Editor `/todo` ──► SlashPanelKind::TodoChooser (绑定 / 换绑 / Unbind)             │
+│   绑定：Editor `/addTodo` ──► SlashPanelKind::TodoChooser (绑定 / 换绑)                      │
+│         Editor `/removeTodo` ──► SlashInsertion::RemoveTodo (解除当前页绑定)             │
 │     ──► flush_prompt_todo_action(state)                                                  │
-│           ├─ 消费 `/todo` 命令行                                                          │
-│           ├─ 更新 PromptPage.todo_binding + `prompt_resize_pending = true`               │
-│           └─ Saved 页发送 Effect::SetPromptPageTodoBinding 异步写库                       │
+│           ├─ 清空 `/addTodo` / `/removeTodo` 命令行并保留当前空行                        │
+│           ├─ 更新 PromptPage.todo_binding + 同步页内首个闭合 `&&&` 块状态                 │
+│           └─ Saved 页发送 Effect::SetPromptPageTodoBinding 异步写库（同 repo_key 同步）  │
 │   解析与渲染：                                                                           │
 │     state.todo.resolve_bound_todo(binding) -> ResolvedTodoBinding::{Item, Group, Missing}│
-│     prompt_body_split(panel, recent_open, recent_count, bound_todo_rows)                 │
+│     prompt_body_split_with_todo(panel, recent_open, recent_count, bound_rows, collapsed) │
 │       ├─ split.main（上）                                                                 │
 │       ├─ split.recent_*（中下，若 recent_open）                                            │
-│       └─ split.todo_*（最底，若 bound_todo_rows > 0）                                      │
-│     event::mouse：点 `[x]` 解绑 / 点 `[ ]` 切换状态 / 点文本跳 Todo 页 / 滚轮滚动           │
+│       └─ split.todo_*（最底：折叠 1 行分割线；展开含 1 行内底空行）                        │
+│     event::mouse：点 `[▼]`/`[▲]` 折叠展开 / 点正文任一列跳 Todo 页 / 滚轮滚动           │
+│     双向同步：Todo 状态变更/入组 ──► sync_all_bound_pages_from_todos（按 repo_key 去重） │
+│               Page `&&&` 状态变更（非 Undo/Redo） ──► set_bound_status + Effect::SaveTodo│
 ├──────────────────────────────────────────────────────────────────────────────────────────┤
 │ 模块 3：Subagent & BTW DetailComposer 内存输入历史                                        │
 │   AppState::{agent_detail_history, btw_detail_history}: PromptHistory (纯内存，上限 100)  │
@@ -105,8 +109,8 @@
    - 同步更新 `src/skills/assets/lx-guide/references/commands-and-mentions.md` 与 `docs/standards/tui-design-requirements.md` 中的快捷键说明。
 2. **思考强度语义排序（解决 `BTreeMap` 字典序错乱）**：
    - `ModelConfig.variants` 是 `BTreeMap<String, Value>`，直接 `.keys()` 会按字母序产出 `["high", "low", "medium"]`（或包含 `"max"`/`"minimal"`/`"none"`/`"off"`/`"xhigh"`）。
-   - 新增纯函数 `ordered_variant_keys(keys: impl IntoIterator<Item = String>) -> Vec<String>`：
-     按 `(semantic_rank(key), key)` 排序：
+   - 新增纯函数 `ordered_variant_keys(keys: impl IntoIterator<Item = String>) -> Vec<String>`（位于 `src/app/update/chat/thinking.rs`）：
+     按 `(semantic_rank(key), key.to_ascii_lowercase(), key)` 排序：
      - `0`: `"none"` / `"off"`
      - `1`: `"minimal"`
      - `2`: `"low"`
@@ -114,22 +118,18 @@
      - `4`: `"high"`
      - `5`: `"xhigh"`
      - `6`: `"max"`
-     - `10`: `"deepthink"`（保证 DeepSeek Web 顺序为 `["deepthink", "off"]` 或按现有 `DeepseekThinkingMode::ALL` 固定顺序）
-     - `u8::MAX`: 其余自定义键按字母序兜底。
-   - `/model` 第二级面板 `variant_keys_for_pane` 也复用此排序函数，保证 `Ctrl+T` 与 `/model` 的档位顺序完全一致。
+     - `u8::MAX`: 其余自定义键按大小写无关字典序兜底（同小写序再按原字节序）。
+   - `/model` 第二级面板 `variant_keys_for_pane` 也复用此排序函数；AI Web 在 `variant_keys_for_pane` 中直接按各站点定义顺序返回（如 DeepSeek 为 `["deepthink", "off"]`、Gemini 为 `["low", "medium", "high"]`），保证 `Ctrl+T` 与 `/model` 的档位顺序完全一致。
 3. **触发守卫与状态解析**：
-   - `apply_lx_input`（`src/app/update/pane.rs`）中，`task_page`、`approvals`、`ask`、`rewind`、`text_paste_panel`、`paste_panel`、`mention`、`refer`、`slash`、`panel` 均先于通用命令匹配；因此打开任何子页面、浮层或输入面板时 `Ctrl+T` 不会穿透触发。
-   - 进入 `cycle_thinking_variant(state, pane_id)` 后：
-     - 检查 `pane.view == PaneView::Lx`；
-     - 检查 `pane.lx.entry` 仅为 `LxEntry::Native` 或 `LxEntry::AiWeb`（`Hybrid`/`Automation` 不可用入口直接 `return false`）；
-     - **AiWeb 分支**：按 `pane.lx.ai_web_site` 取对应站点可选列表（`Gemini` -> `["low", "medium", "high"]`；`Deepseek` -> `["deepthink", "off"]`；`Grok` -> 空列表直接静默返回 `false`），按当前 `ai_web_config` 中的档位定位下标并取 `(idx + 1) % len`，构造当前模型 + 新 variant 的 `ModelSelection` 交给 `finish_model_selection`。
-     - **Native 分支**：取 `pane.lx.chat.effective_selection(&state.models)`（无有效选择时静默返回 `false`），调用 `variant_keys_for_pane` 获取有序档位；若 `variants.is_empty()`（不支持思考的模型）静默返回 `false`；否则定位当前 `selection.variant`（缺失时先经 `normalize_selection` 或从 `0` 开始），算得下一个 `next_variant`，若与当前相同（如仅 1 个档位）则不重复写库，直接返回 `false`；否则调用 `finish_model_selection(state, pane, next_selection)`。
-   - 注意：`finish_model_selection` 内部会更新 `target.lx.chat.selection`、在有历史消息时追加 `ModelSwitchNoticeView`（支持连续切换折叠合并）、发送 `Effect::SetChatSessionModel`、写回 `ai.json` `defaultModel`、更新工作区记忆并调用 `refresh_lx_status` 即时更新状态栏黄字。
+   - `apply_lx_input`（`src/app/update/pane.rs`）中，`task_page`、`approvals`、`ask`、`rewind`、`text_paste_panel`、`paste_panel`、`mention`、`refer`、`slash`、`panel` 均先于通用命令匹配；进入 `cycle_thinking_variant(state, pane_id)` 后同时守卫 `lx.rewind.panel.is_some() || lx.rewind.selected.is_some()` 等面板/选中态，因此打开任何子页面、浮层、输入面板或处于 Rewind 选中态时 `Ctrl+T` 不会穿透触发。
+   - 检查 `pane.view == PaneView::Lx` 且 `pane.lx.entry` 仅为 `LxEntry::Native` 或 `LxEntry::AiWeb`（`Hybrid`/`Automation` 直接 `return false`）：
+     - **AiWeb 分支**：`ai_web_current_selection` 提取当前站点模型与档位（DeepSeek 模型标识为 `text::AI_WEB_SITE_DEEPSEEK`），`Grok` 返回 `None` 静默 no-op；切换后通过 `finish_model_selection` 更新内存 `ai_web_config` 并调用 `refresh_lx_status` 刷新状态栏（DeepSeek `off` 时状态栏隐藏 variant）。
+     - **Native 分支**：取 `effective_selection(&state.models)`，算得下一 `variant` 后调用 `finish_model_selection`，更新 `selection`、写入会话 DB 与 `ai.json` `defaultModel`、追加可折叠合并的 `ModelSwitchNoticeView` 并刷新状态栏。
 
 #### 关键代码
 
 ```rust
-// src/app/update/chat/slash.rs
+// src/app/update/chat/thinking.rs
 
 /// 思考档位语义权重：从关闭/最弱递进到最强，未知键按字典序排在末尾。
 fn variant_semantic_rank(key: &str) -> u8 {
@@ -151,6 +151,7 @@ pub(crate) fn ordered_variant_keys(keys: impl IntoIterator<Item = String>) -> Ve
     list.sort_by(|left, right| {
         variant_semantic_rank(left)
             .cmp(&variant_semantic_rank(right))
+            .then_with(|| left.to_ascii_lowercase().cmp(&right.to_ascii_lowercase()))
             .then_with(|| left.cmp(right))
     });
     list.dedup();
@@ -158,18 +159,32 @@ pub(crate) fn ordered_variant_keys(keys: impl IntoIterator<Item = String>) -> Ve
 }
 
 /// 按 `Ctrl+T` 循环切换当前窗格模型的思考档位（Native 与 AI Web 通用）。
-///
-/// 不支持思考或当前无可用模型时静默无操作；切换成功复用 `finish_model_selection`。
 pub fn cycle_thinking_variant(state: &mut AppState, pane: PaneId) -> bool {
     let Some(target) = state.pane_anywhere(pane) else {
         return false;
     };
-    if target.view != crate::app::state::PaneView::Lx {
+    if target.view != PaneView::Lx {
+        return false;
+    }
+    let lx = &target.lx;
+    if lx.task.is_some()
+        || !lx.approvals.is_empty()
+        || lx.ask.is_some()
+        || lx.rewind.panel.is_some()
+        || lx.rewind.selected.is_some()
+        || lx.paste_panel().is_some()
+        || lx.text_paste_panel().is_some()
+        || lx.refer_active()
+        || lx.mention_open()
+        || lx.mention_visible()
+        || lx.slash.is_some()
+        || lx.panel.is_some()
+    {
         return false;
     }
     let selection = match target.lx.entry {
-        crate::app::state::LxEntry::AiWeb => ai_web_current_selection(&target.lx),
-        crate::app::state::LxEntry::Native => target.lx.chat.effective_selection(&state.models),
+        LxEntry::AiWeb => ai_web_current_selection(&target.lx),
+        LxEntry::Native => target.lx.chat.effective_selection(&state.models),
         _ => return false,
     };
     let Some(selection) = selection else {
@@ -201,9 +216,8 @@ pub fn cycle_thinking_variant(state: &mut AppState, pane: PaneId) -> bool {
 }
 
 /// 提取 AI Web 窗格当前生效的站内模型与思考档位选择。
-fn ai_web_current_selection(lx: &crate::app::state::Lx) -> Option<ModelSelection> {
-    use crate::app::state::AiWebSite;
-    let provider = lx.ai_web_site.label().to_string();
+fn ai_web_current_selection(lx: &Lx) -> Option<ModelSelection> {
+    let provider = text::ai_web_site_label(lx.ai_web_site).to_string();
     match lx.ai_web_site {
         AiWebSite::Gemini => Some(ModelSelection {
             provider,
@@ -212,7 +226,7 @@ fn ai_web_current_selection(lx: &crate::app::state::Lx) -> Option<ModelSelection
         }),
         AiWebSite::Deepseek => Some(ModelSelection {
             provider,
-            model: "deepseek-chat".to_string(),
+            model: text::AI_WEB_SITE_DEEPSEEK.to_string(),
             variant: Some(lx.ai_web_config.deepseek_thinking.id().to_string()),
         }),
         AiWebSite::Grok => None,
@@ -256,81 +270,40 @@ fn ai_web_current_selection(lx: &crate::app::state::Lx) -> Option<ModelSelection
    - 查找顺序：先查 `self.items`（当前日期），未命中则遍历 `self.other_dates`：
      - `PromptTodoBinding::Item(id)`：找到首条 `record.id == *id` 即返回 `ResolvedTodoBinding::Item { date, record }`；找不到返回 `ResolvedTodoBinding::Missing`。
      - `PromptTodoBinding::Group(gid)`：在某个日期切片内收集连续共享 `record.group_id.as_deref() == Some(gid)` 的记录块；只有 `records.len() >= 2` 时返回 `ResolvedTodoBinding::Group { date, group_id, records }`；若仅剩 0 或 1 条（已拆分/解散/删除）则返回 `ResolvedTodoBinding::Missing`。
-2. **`/todo` 选择器候选构建 `TodoPanel::bind_candidates(&self) -> Vec<TodoBindCandidate>`**：
-   - 收集范围：
-     1. 当前查看日期（`selected_date`）的全部条目与聚合组（按列表顺序）；
-     2. 若 `today_date != selected_date`，追加 `today_date` 的全部条目与聚合组；
-     3. 遍历 `other_dates` 中其余日期（按日期倒序），仅收集未完成条目/聚合组（`status != TodoStatus::Done`）。
-   - 组折叠规则：同一日期切片中连续共享 `Some(group_id)` 且 `len >= 2` 的块合并为一个 `TodoBindCandidate::Group`，携带全部成员文本摘要、成员数、整组状态与组内最高优先级；单条为 `TodoBindCandidate::Item`。
-3. **底部栏反向操作（切换状态 & 跳转定位）**：
-   - `TodoPanel::cycle_bound_status(&mut self, binding: &PromptTodoBinding) -> Vec<TodoRecord>`：
-     - 若绑定目标在当前 `selected_date`（`self.items`），直接调用现有 `self.cycle_status(index)`；
-     - 若在 `other_dates[date]`，复用相同的整组状态切换算法（单条切换该条、聚合组全部成员同步切换 `status` 与 `completed_date`），返回所有被修改的 `TodoRecord` 供调用方发出 `Effect::SaveTodo`。
-   - `TodoPanel::jump_to_bound(&mut self, binding: &PromptTodoBinding) -> Option<String>`：
-     - 解析目标所在 `date` 与首个成员 `id`；
-     - 若 `date != self.selected_date`，调用 `self.switch_date(&date)`；
-     - 在 `self.items` 中定位 `id` 下标并 `self.select(index)`，开启 `follow_selected = true` 以便渲染时自动滚入视口。
+2. **`/addTodo` 选择器候选构建 `TodoPanel::bind_candidates(&self) -> Vec<TodoBindCandidate>`**：
+   - 仅收集**今天（`today_date`）**的 Todo 条目与聚合组（当前查看日期恰好为今天时取 `self.items`，否则取 `other_dates[today_date]`）；
+   - 组折叠规则：同一日期切片中连续共享 `Some(group_id)` 且 `len >= 2` 的块合并为一个 `TodoBindCandidate::Group`，携带全部成员文本、整组状态与组内最高优先级；单条为 `TodoBindCandidate::Item`。
+3. **底部栏跳转与双向状态同步（`TodoPanel` & `update::prompt::todo_bind`）**：
+   - `TodoPanel::jump_to_bound(&mut self, binding: &PromptTodoBinding) -> Option<String>`：解析目标所在 `date` 与首个成员 `id`；若 `date != self.selected_date` 则先 `switch_date(&date)`，再定位 `id` 下标并 `select(index)`，开启 `follow_selected = true`；
+   - `TodoPanel::set_bound_status(&mut self, binding: &PromptTodoBinding, status: TodoStatus) -> Vec<TodoRecord>`：在 `self.items` 或 `other_dates[date]` 中将单条或整组更新为指定状态并同步 `completed_date`；
+   - **Todo ↔ Page 双向同步**：
+     - 首次绑定（`set_current_page_todo_binding`）、无块 Page 新建闭合 `&&&` 块（`None -> Some(_)`）、`Todo` 面板改状态或合并入组（`sync_all_bound_pages_from_todos`）时，均以 Todo 当前状态对齐页内首个闭合 `&&&` 块（系统自动对齐不往 `Prompt` 撤销栈压入多余中间快照，且多 worktree 按 `repo_key` 去重写入）；
+     - 编辑器中发生真实状态变更（`Some(old) -> Some(new)`，排除 `Undo`/`Redo`）或点击顶部页名状态时，同步调用 `set_bound_status` 更新 Todo 并发送 `Effect::SaveTodo`。
 
-#### 关键点 3：`/todo` 斜杠命令与 `TodoChooser` 二级选择器
+#### 关键点 3：`/addTodo` / `/removeTodo` 斜杠命令与 `TodoChooser` 树形对齐选择器
 1. **`SlashCommand` 与上下文扩展（`src/app/markdown/slash.rs`）**：
-   - 新增 `CommandSource::Todo`（标签 `"todo"`，渲染 `[todo]`）。
-   - 新增 `SlashItem::todo()`（`name: "todo"`, `preview: "Bind todo item or group"`, `insertion: SlashInsertion::TodoChooser`）。
-   - 在 `slash_filter` 中：**`BlockContext::Normal` 与 `BlockContext::Template | BlockContext::Supple` 均添加 `SlashItem::todo()`**（即非围栏代码块内任意位置可用）。
-   - 新增 `SlashInsertion::TodoBind(PromptTodoBinding)`、`SlashInsertion::TodoUnbind`，以及 `SlashPanelKind::TodoChooser { line: String }`（记录回显命令行 `/todo ` 以便实时过滤与关闭校验）。
-2. **输入过滤与确认状态机（`Prompt` + `update::editor`）**：
-   - 借鉴 `/title` 的 `PromptTitleAction` 桥接模式（因为 `Prompt` 不持有 `AppState.todo`）：
-     - 在 `Prompt` 上新增 `pending_todo_action: Option<PromptTodoAction>`（`OpenChooser(SlashTrigger)` / `Bind(PromptTodoBinding)` / `Unbind` / `RefreshFilter(String)`）。
-     - 当用户在第一级 `/` 面板确认 `/todo` 时，`Prompt::slash_confirm()` 回显 `/todo `（单步撤销），设置 `SlashPanelKind::TodoChooser { line: "/todo ".into() }` 并置 `pending_todo_action = Some(PromptTodoAction::OpenChooser)`。
-     - `update::editor::route_slash_panel` 与 `select_slash` 在 `slash_confirm` 后立即调用 `flush_prompt_todo_action(state)`，从 `state.todo.bind_candidates()` + 当前页 `todo_binding` 填充 `TodoChooser` 条目（已绑定时第一项为 `Unbind current todo`，无可用 Todo 且未绑定时展示不可选占位行 `No todos available`）。
-     - 当 `TodoChooser` 打开时：
-       - 用户继续在 `/todo ` 后输入关键词（如 `/todo login`），只允许编辑当前命令行（逻辑对齐 `WorktreeChooser` 锚定校验，行起始偏移不变且前缀仍为 `/todo` 时实时按子串过滤候选；光标离开该行或删掉 `/todo` 即关闭面板）；
-       - 按 `↑`/`↓` 跳过占位行移动高亮；`Esc` 关闭面板并保留文本；
-       - 按 `Enter`/`Tab` 或鼠标点击某一项：
-         - 消耗掉整条 `/todo ...` 命令行（从 `Prompt` 文本中移除该命令行，若该行前后有多余空行妥善收敛，作为单步撤销）；
-         - 关闭面板；
-         - 更新当前编辑页的 `todo_binding`（绑定新项或 `None` 解绑），已入库页发送 `Effect::SetPromptPageTodoBinding`；置 `state.prompt_resize_pending = true` 立即重算布局。
+   - 新增 `CommandSource::Todo`（标签引用 `text::SLASH_TAG_TODO`）、`SlashItem::todo()`（`/addTodo`）、`SlashItem::remove_todo()`（`/removeTodo`，仅 `context.page_todo_bound == true` 时在 `/` 候选中出现）；
+   - 在 `slash_filter` 中：**`BlockContext::Normal` 与 `BlockContext::Template | BlockContext::Supple` 均纳入 `/addTodo`（及条件可见的 `/removeTodo`）**；
+   - 新增 `SlashInsertion::{TodoChooser, TodoBind(TodoChooserEntry), RemoveTodo}` 与 `SlashPanelKind::TodoChooser`。
+2. **输入过滤与树形同款对齐面板（`Prompt` + `update::prompt::todo_bind` + `ui/widgets/command_panel/items.rs`）**：
+   - 当确认 `/addTodo` 时，回显 `/addTodo ` 并开启 `TodoChooser`，`flush_prompt_todo_action` 填充今天全部候选（已绑定项设置 `bound: true`，渲染 `❯ ` 前缀）；仅当查询词实际变化时刷新候选，避免左右移光标误重置高亮；
+   - `TodoChooser` 复用 `CommandItem::TreeRow`（`src/ui/widgets/command_panel/items.rs`）实现树形同款对齐：保留彩色 `[ ]`/`[~]`/`[x]` 与 `P0`~`P3` 徽标（无日期、无 `[todo]` 标签）；单条无框线、最多 2 行软折行并对齐正文首列；聚合组以 `┌─`/`└─` 展示成员，≥3 条时末行末尾附 muted `(+N)`；无数据或无匹配时居中显示 `No todos for today` / `No matching todos`；
+   - 确认选中条目或 `/removeTodo` 时，仅清空当前命令行文本并保留空行（单步撤销），更新页绑定（`Effect::SetPromptPageTodoBinding` 同步更新同 `repo_key` 工作区）并置 `prompt_resize_pending = true`。
 
 #### 关键点 4：底部固定 Todo 栏几何分割、渲染与鼠标交互
 1. **几何分割（`src/app/prompt/geometry.rs`）**：
-   - `PromptBodySplit` 扩展以下字段：
-     ```rust
-     pub todo_divider: Option<Rect>,
-     pub todo_text: Option<Rect>,
-     pub todo_scrollbar: Option<Rect>,
-     pub todo_visible_rows: usize,
-     ```
-   - 更新 `prompt_body_split(panel: Rect, recent_open: bool, recent_count: usize, bound_todo_rows: usize) -> PromptBodySplit`（保留旧 3 参签名作为兼容包装或同步更新全部调用点）：
-     1. 先计算最底部的 **绑定 Todo 栏**（仅当 `bound_todo_rows > 0`）：
-        - 所需理想总高 = `1`（分割线） + `bound_todo_rows`；
-        - 可用最大高度上限 = `body.height / 2`（且至少给上方留出 2 行编辑区 `body.height.saturating_sub(2)`）；
-        - 若剩余可用高度 `< 2`（连 1 行分割线 + 1 行内容都放不下），自动压制收起底部 Todo 栏；
-        - 否则在 `body` 最底部分配 `todo_height = (1 + bound_todo_rows).min(max_todo_height)`：
-          - `todo_divider`：`body.bottom() - todo_height`
-          - `todo_text` / `todo_scrollbar`：`todo_divider.y + 1 .. body.bottom()`；
-     2. 从 `body` 扣除 `todo_height` 得到 `remaining_body`，再按现有 `recent` 半屏规则（`remaining_body.height / 2`、最低 2 条或空态 2 行）在 `remaining_body` 底部切出 `recent_divider` / `recent_text` / `recent_scrollbar`；
-     3. 剩余顶部空间归 `split.main` 与 `split.main_scrollbar`。
-   - 这样保证：
-     - 未绑定 Todo 时，分割结果与原逻辑**100% 字节级一致**；
-     - 开关 `recent` 时，绑定 Todo 固定在最底端**位置纹丝不动**，`recent` 始终贴在 Todo 分割线上方。
-   - 在 `PromptPanel` 新增 `pub todo_scroll: usize`（切换页或切换绑定时归零）与 `AppState` 新增 `pub prompt_todo_hover: Option<PromptTodoHover>`（区分悬停 `[x]` / 状态框 / 条目行）及 `pub prompt_todo_scroll_drag: Option<u16>`。
-
-2. **渲染模块（新建 `src/ui/right_panel/prompt/todo_bar.rs`）**：
-   - **重要边界**：固定 Todo 栏只在 `PromptMode::Editor` 下渲染（`Tree` 与 `Pages` 视图不显示页级绑定 Todo，仅 `Editor` 视图绑定当前活跃 Page）。
-   - 分割线：调用 `super::render_rule(panel, divider.y, buf, focused)`，左侧写 `" todo "`（`style::muted_on_border()`），右侧写 `"[x]"`（`style::text_on_border()`，可点击解绑）。
-   - 内容区布局计算函数 `bound_todo_visual_lines(resolved: &ResolvedTodoBinding, width: u16) -> BoundTodoLayout`（纯函数，渲染与命中共用同一套行坐标计算，确保点击 `[ ]` 状态框位置零偏差）：
-     - `ResolvedTodoBinding::Item { record, .. }`：复用 `todo` 列表行排版规则（`[ ]` 状态框 + `P0..P3` 徽标 + 最多 3 行折行文本）；
-     - `ResolvedTodoBinding::Group { records, .. }`：逐成员渲染 `┌─ ` / `├─ ` / `└─ ` 树形前缀，仅在中间锚点成员 `(count - 1) / 2` 处画唯一 `[ ]` 状态框，仅在组内最高优先级首成员处画 `P0..P3` 徽标，各成员文本最多 2~3 行折行；
-     - `ResolvedTodoBinding::Missing { .. }`：居中或左对齐渲染一行 `style::muted()` 提示 `Bound todo no longer exists`。
-   - 内容溢出时在 `todo_scrollbar` 槽绘制 `▐` 拇指滚动条（风格与 `recent` / `todo` 完全一致）。
-
-3. **事件层接入（`src/event/mouse/` & `src/app/update/prompt/`）**：
-   - `press.rs`（优先级高于 `main` 文本区）：
-     - 命中 `prompt_todo_close_at`（分割线 `[x]`）→ 调用 `update::unbind_current_page_todo(state)`；
-     - 命中 `prompt_todo_status_at`（单条或聚合组锚点 `[ ]` 区域）→ 调用 `update::toggle_current_page_bound_todo_status(state)`；
-     - 命中 `prompt_todo_body_at`（有效绑定条目正文）→ 调用 `update::jump_to_current_page_bound_todo(state)`（切至 `RightTab::Todo`、聚焦 `FocusedContainer::Todo`、切换日期并选中该项）；
-     - 命中 `prompt_todo_scrollbar` → 点击跳转或开启 `prompt_todo_scroll_drag`。
-   - `wheel.rs`：鼠标悬停在 `todo_text` 区域内时滚动 `panel.todo_scroll`（不穿透上方编辑器或 `recent`）。
-   - `hover.rs`：悬停 `[x]` 触发 Tooltip `Unbind todo`，悬停状态框触发 `Toggle todo status`，悬停正文触发 `Jump to todo` 并铺轻量悬停底色。
+   - `PromptBodySplit` 扩展 `todo_divider` / `todo_text` / `todo_scrollbar` / `todo_visible_rows`；
+   - `prompt_body_split_with_todo(panel, recent_open, recent_count, bound_todo_rows, todo_collapsed)`：
+     1. 折叠态（`todo_collapsed == true` 且 `body.height >= 3`）：在最底部分配 1 行 `todo_divider`（`todo_text = None`）；
+     2. 展开态（`!todo_collapsed` 且 `body.height >= 4`）：理想总高 `desired = bound_todo_rows + 2`（1 行分割线 + 内容行 + 1 行内底呼吸空行），钳制到 `max_todo = (body.height / 2).min(body.height.saturating_sub(2))`；`todo_height >= 3` 时 `content_height = todo_height - 2` 保证内底留出 1 行空行，极矮屏 `todo_height == 2` 时退化为 `1` 行内容；
+     3. 剩余顶部空间继续按原有规则分配 `recent` 抽屉与 `main`（`pane_content_inner` 与 `move_prompt_recent` 共用同一口径）。
+2. **渲染模块（`src/ui/right_panel/prompt/todo_bar.rs`）**：
+   - 仅在 `PromptMode::Editor` 渲染；分割线左侧左对齐 `todo`（`style::border_title()`），右侧右对齐 `[▼]`/`[▲]`（先清 cell 再以 `style::accent()` 绘制，避免继承 `DIM`）；
+   - 内容区使用 `bound_todo_layout` 统一计算行高，文本通过 `buf.set_stringn` 绘制以正确处理双宽 CJK 字符；悬停时使用 `style::selection().patch(...)` 保留 `InProgress` 青色前景与树连接符颜色，不再渲染 Tooltip。
+3. **事件层接入（`src/event/mouse/` & `src/app/update/prompt/todo_bind.rs`）**：
+   - `press.rs`：命中 `prompt_todo_collapse_at`（`[▼]`/`[▲]`）切换 `todo_collapsed`；命中 `prompt_todo_body_at`（含状态框列）统一调用 `jump_to_current_page_bound_todo` 切到 `Todo` 标签页并选中对应条目；命中 `prompt_todo_scrollbar` 跳转或开启拖拽；
+   - `wheel.rs`：仅当展开态（`prompt_todo_metrics` 要求 `todo_visible_rows > 0`）滚动 `todo_scroll`；折叠态分割线上滚轮保持吞掉不穿透；
+   - `hover.rs`：仅 `[▼]`/`[▲]` 注册 `TooltipTarget::PromptTodoCollapse`（`collapse todo` / `expand todo`），正文悬停铺轻量高亮但不显示 Tooltip；离开区域、进入命令面板或弹窗/折叠时及时清零 `prompt_todo_hover`。
 
 #### 关键代码
 
@@ -522,35 +495,35 @@ fn apply_agent_edit_input(state: &mut AppState, pane: PaneId, command: LxInput) 
 
 ---
 
-## 5. `src/ui/text.rs` 新增与修改文案清单（全英文）
+## 5. `src/ui/text/workspace.rs` 新增与修改文案清单（全英文）
 
 1. **Prompt 底部 Todo 栏**：
-   - `PROMPT_TODO_SECTION_LABEL = " todo "`
+   - `PROMPT_TODO_SECTION_LABEL = "todo"`
    - `PROMPT_TODO_MISSING = "Bound todo no longer exists"`
-   - `PROMPT_TODO_CLOSE_TOOLTIP = "Unbind todo"`
-   - `PROMPT_TODO_STATUS_TOOLTIP = "Toggle todo status"`
-   - `PROMPT_TODO_JUMP_TOOLTIP = "Open in Todo tab"`
-2. **`/todo` 斜杠命令与二级选择器**：
-   - `SLASH_TODO_LABEL = "/todo"`
+   - `PROMPT_TODO_COLLAPSE_TOOLTIP = "collapse todo"`
+   - `PROMPT_TODO_EXPAND_TOOLTIP = "expand todo"`（正文点击跳转，无悬停 Tooltip）
+2. **`/addTodo`、`/removeTodo` 斜杠命令与二级选择器**：
+   - `SLASH_TAG_TODO = "todo"`
+   - `SLASH_TODO_LABEL = "/addTodo"`
    - `SLASH_TODO_PREVIEW = "Bind todo item or group"`
+   - `SLASH_REMOVE_TODO_LABEL = "/removeTodo"`
+   - `SLASH_REMOVE_TODO_PREVIEW = "Remove bound todo from this page"`
    - `TODO_PANEL_TITLE = "Todo"`
-   - `SLASH_TODO_UNBIND_LABEL = "Unbind current todo"`
-   - `SLASH_TODO_UNBIND_PREVIEW = "Remove bound todo from this page"`
-   - `SLASH_TODO_EMPTY = "No todos available"`
+   - `SLASH_TODO_EMPTY = "No todos for today"`
    - `SLASH_TODO_NO_MATCH = "No matching todos"`
 
 ---
 
 ## 6. 风险与边界处理清单
 
-1. **数据库迁移安全**：v36 只做 `ALTER TABLE workspace_prompt_page ADD COLUMN ...` 增量加列，禁止整表重建或删列；同步检查 `src/db/tests.rs` 与 `src/db/migration/tests.rs` 中的 `SCHEMA_VERSION` 断言与旧版本升级路径。
-2. **文件行数控制**：
-   - `src/app/update/pane/task_page.rs` 与 `src/app/update/chat/slash.rs` 与 `src/ui/right_panel/prompt/frame.rs` 修改前先检查当前行数（若接近或超过 1000 行则顺手按职责抽子模块，如 `src/ui/right_panel/prompt/todo_bar.rs`、`src/app/update/prompt/todo_bind.rs`、`src/app/update/chat/thinking.rs`）。
-3. **测试分离镜像**：
-   - 新增/改动子模块时测试同步放在 `<module>/tests.rs` 或 `<module>/tests/<feature>.rs`，不向父文件堆积单体测试。
-4. **`Lx::clear` 与浏览游标复位**：
-   - `Lx::clear` 当前只清空文本、不自动调用 `end_history_browse()`，因此在 `submit_agent_edit` 与 `btw::events::on_accepted` 必须显式调用 `end_history_browse()`，否则清空后用户按 `↓` 会误判仍在浏览旧索引。
-5. **`DetailComposer` 多行文本光标与历史边界**：
+1. **数据库迁移安全**：v36 只做 `ALTER TABLE workspace_prompt_page ADD COLUMN ...` 增量加列，禁止整表重建或删列；v36 迁移与 CRUD 测试位于 `src/db/prompt_todo/tests.rs` 与 `src/db/service/tests/prompt_todo.rs`。
+2. **文件行数与测试组织控制**：
+   - 生产代码单文件严格控制在 1000 行以内（按职责拆出 `src/ui/right_panel/prompt/todo_bar.rs`、`src/app/update/prompt/todo_bind.rs`、`src/app/update/chat/thinking.rs`、`src/ui/widgets/command_panel/items.rs`、`src/ui/text/tooltip.rs` 等）；
+   - Feature 3 测试统一归档于 `src/app/update/chat/tests/detail_history.rs`，单测试文件控制在 1500 行以内。
+3. **`Lx::clear` 与浏览游标复位**：
+   - `Lx::clear` 当前只清空文本、不自动调用 `end_history_browse()`，因此在提交成功、粘贴（`handle_lx_paste`）、剪切（`cut_lx_selection`）、`composer::clear` 及 `@` 面板可见态编辑时须显式调用 `end_history_browse()`；`apply_history_text` 对 `no_shell` 编辑器保留 `!` 字面量。
+4. **`DetailComposer` 多行文本光标与历史边界**：
    - 多行输入时，`↑` 在非首行继续向上移动光标，只有当 `cursor == 0` 时才上翻历史；`↓` 只有当处于浏览态且 `cursor == input.len()` 时才下翻历史，否则向下移动光标，与主输入框行为一致。
-6. **Prompt `Editor` 视图切换与滚动复位**：
-   - 切换 Prompt Page、创建新页、或通过 `recent` 跳转时，归零 `prompt_panel.todo_scroll` 并置 `prompt_resize_pending = true`，确保底部绑定 Todo 栏高度变化时同步重算上方编辑器视口高度。
+5. **Prompt `Editor` 视图切换、多 worktree 同步与 `Ctrl+Z` 边界**：
+   - 切换 Prompt Page、创建新页或通过 `recent` 跳转时，归零 `prompt_panel.todo_scroll`、同步 `page_todo_bound` 标记并置 `prompt_resize_pending = true`；
+   - `sync_all_bound_pages_from_todos` 与 `SetPromptPageTodoBinding` 按 `repo_key` 去重写入并同步同仓库工作区；系统自动对齐 `&&&` 块不单独写入 `undo` 栈，`Undo`/`Redo` 不反向篡改 Todo 状态。

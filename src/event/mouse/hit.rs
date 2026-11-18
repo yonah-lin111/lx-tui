@@ -812,14 +812,7 @@ pub(crate) fn pane_content_inner(
         if !update::prompt_panel_active(state) {
             return Rect::ZERO;
         }
-        let panel = &state.prompt_owner().prompt_panel;
-        let recent_count = crate::app::prompt::recent_page_count(panel);
-        crate::ui::right_panel::prompt::geometry::prompt_body_split(
-            view.right_panel,
-            panel.recent_open,
-            recent_count,
-        )
-        .main
+        crate::ui::right_panel::prompt::frame::prompt_main_rect(view.right_panel, state)
     } else {
         inner
     }

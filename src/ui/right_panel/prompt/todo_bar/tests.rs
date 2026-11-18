@@ -73,6 +73,7 @@ fn renders_group_tree_and_collapse_button() {
     let btn_cell = &buf[(btn.x, btn.y)];
     assert_eq!(btn_cell.fg, ratatui::style::Color::Cyan);
     assert!(btn_cell.modifier.contains(ratatui::style::Modifier::BOLD));
+    assert!(!btn_cell.modifier.contains(ratatui::style::Modifier::DIM));
 
     let row0 = line_string(&buf, area, area.y);
     let row1 = line_string(&buf, area, area.y + 1);
@@ -136,4 +137,79 @@ fn renders_missing_placeholder_when_todo_deleted() {
     );
     let row = line_string(&buf, area, area.y);
     assert!(row.contains(crate::ui::text::PROMPT_TODO_MISSING), "{row}");
+}
+
+#[test]
+fn hover_cjk_wide_char_preserves_skip_and_in_progress_cyan_and_un_dimmed_collapse_button() {
+    use ratatui::style::{Color, Modifier};
+
+    use crate::app::prompt::geometry::PROMPT_TODO_BRANCH_OFFSET;
+    use crate::app::state::PromptTodoHover;
+
+    let panel = Rect::new(0, 0, 40, 10);
+    let divider = Rect::new(1, 5, 38, 1);
+    let area = Rect::new(1, 6, 37, 2);
+    let mut r = TodoRecord::new_on(
+        "2026-11-18",
+        "修复中文渲染",
+        TodoStatus::InProgress,
+        TodoPriority::P1,
+        0,
+    );
+    r.id = "cjk-1".into();
+    let resolved = ResolvedTodoBinding::Item {
+        date: "2026-11-18".into(),
+        record: r,
+    };
+    let layout = bound_todo_layout(&resolved, area.width);
+    let mut buf = Buffer::empty(panel);
+    render(
+        &mut buf,
+        &TodoBarRender {
+            panel,
+            divider,
+            area: Some(area),
+            resolved: &resolved,
+            layout: &layout,
+            scroll: 0,
+            visible_rows: 2,
+            collapsed: false,
+            focused: true,
+            hover: Some(PromptTodoHover::Body),
+        },
+    );
+
+    // 1. `[▼]` 按钮不得继承分割线的 DIM 修饰。
+    let btn = collapse_rect(divider).expect("collapse rect");
+    for x in btn.x..btn.right() {
+        let cell = &buf[(x, btn.y)];
+        assert_eq!(cell.fg, Color::Cyan);
+        assert!(cell.modifier.contains(Modifier::BOLD));
+        assert!(
+            !cell.modifier.contains(Modifier::DIM),
+            "collapse button cell at {x} must not be DIM"
+        );
+    }
+
+    // 2. 悬停时 `[~]` 状态框与进行中正文保留 Cyan 前景色，且保留选中高亮底色 Indexed(240)。
+    let status_cell = &buf[(
+        area.x + crate::app::prompt::geometry::PROMPT_TODO_STATUS_OFFSET,
+        area.y,
+    )];
+    assert_eq!(status_cell.symbol(), "[");
+    assert_eq!(status_cell.fg, Color::Cyan);
+    assert_eq!(status_cell.bg, Color::Indexed(240));
+
+    // 3. CJK 宽字符不破坏续格 Skip 标记，且前景色保留 Cyan。
+    let text_x = area.x + PROMPT_TODO_BRANCH_OFFSET;
+    let first_cjk = &buf[(text_x, area.y)];
+    let trailing = &buf[(text_x + 1, area.y)];
+    assert_eq!(first_cjk.symbol(), "修");
+    assert_eq!(first_cjk.fg, Color::Cyan);
+    assert_eq!(first_cjk.bg, Color::Indexed(240));
+    assert_eq!(
+        trailing.diff_option,
+        ratatui::buffer::CellDiffOption::Skip,
+        "CJK wide character trailing cell must be marked Skip so ratatui diff does not overwrite it"
+    );
 }

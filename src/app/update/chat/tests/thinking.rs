@@ -292,3 +292,55 @@ fn non_main_modes_and_panels_block_ctrl_t() {
     state.pane_mut_anywhere(pane).expect("pane").view = crate::app::state::PaneView::Terminal;
     assert!(!cycle_thinking_variant(&mut state, pane));
 }
+
+#[test]
+fn rewind_selected_blocks_ctrl_t() {
+    use crate::app::state::{RewindTarget, RewindTargetKind};
+
+    let mut state = ready_state("");
+    state.models = models_with_variants(&["low", "high"], Some("low"));
+    let pane = focus_pane(&state);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.selection = None;
+        target.lx.rewind.selected = Some(RewindTarget {
+            session_id: "sess-1".into(),
+            user_message_id: "u-1".into(),
+            expected_revision: 0,
+            pane,
+            input_at_open: String::new(),
+            user_text: "hi".into(),
+            kind: RewindTargetKind::Turn,
+        });
+    }
+
+    assert!(!cycle_thinking_variant(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::CycleThinking);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .effective_selection(&state.models)
+            .and_then(|s| s.variant),
+        Some("low".to_string())
+    );
+}
+
+#[test]
+fn ordered_variant_keys_sorts_unknown_keys_case_insensitively() {
+    let ordered = crate::app::update::chat::thinking::ordered_variant_keys([
+        "gamma".to_string(),
+        "Beta".to_string(),
+        "alpha".to_string(),
+        "foo".to_string(),
+        "Foo".to_string(),
+        "high".to_string(),
+        "low".to_string(),
+    ]);
+    assert_eq!(
+        ordered,
+        vec!["low", "high", "alpha", "Beta", "Foo", "foo", "gamma"]
+    );
+}

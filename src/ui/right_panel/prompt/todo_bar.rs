@@ -69,6 +69,11 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         );
     }
     if let Some(btn) = collapse_rect(divider) {
+        for x in btn.x..btn.right() {
+            if let Some(cell) = buf.cell_mut((x, btn.y)) {
+                cell.reset();
+            }
+        }
         let btn_label = if collapsed {
             text::AGENTS_EXPAND_LABEL
         } else {
@@ -97,7 +102,7 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         let msg = text::PROMPT_TODO_MISSING;
         let msg_w = u16::try_from(msg.width()).unwrap_or(u16::MAX);
         let x = area.x.saturating_add(area.width.saturating_sub(msg_w) / 2);
-        tree::paint_text(buf, x, area.y, msg, style::muted(), area.right());
+        paint_text_in(buf, x, area.y, msg, style::muted(), area.right());
         return;
     }
 
@@ -138,8 +143,8 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         };
         if *show_status {
             let status_x = area.x.saturating_add(PROMPT_TODO_STATUS_OFFSET);
-            let s_style = status_style(*status).patch(row_bg);
-            tree::paint_text(
+            let s_style = row_bg.patch(status_style(*status));
+            paint_text_in(
                 buf,
                 status_x,
                 y,
@@ -154,8 +159,8 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         }
         if *grouped && !branch.is_empty() {
             let branch_x = area.x.saturating_add(PROMPT_TODO_BRANCH_OFFSET);
-            let conn_style = style::todo_group_connector(*status).patch(row_bg);
-            tree::paint_text(buf, branch_x, y, branch, conn_style, area.right());
+            let conn_style = row_bg.patch(style::todo_group_connector(*status));
+            paint_text_in(buf, branch_x, y, branch, conn_style, area.right());
         }
         let text_x = area.x.saturating_add(if *grouped {
             PROMPT_TODO_GROUP_TEXT_OFFSET
@@ -164,8 +169,46 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         } else {
             PROMPT_TODO_PRIORITY_OFFSET
         });
-        let content_style = text_style(*status).patch(row_bg);
-        tree::paint_text(buf, text_x, y, row_text, content_style, area.right());
+        let content_style = row_bg.patch(text_style(*status));
+        paint_text_in(buf, text_x, y, row_text, content_style, area.right());
+    }
+}
+
+/// 在 `x..right` 范围内绘制文本，对多列宽字符续格显式标记 `CellDiffOption::Skip`。
+fn paint_text_in(
+    buf: &mut Buffer,
+    mut x: u16,
+    y: u16,
+    content: &str,
+    cell_style: Style,
+    right: u16,
+) {
+    use ratatui::buffer::CellDiffOption;
+    use unicode_width::UnicodeWidthChar;
+
+    for ch in content.chars() {
+        let width = u16::try_from(ch.width().unwrap_or(0)).unwrap_or(0);
+        if width == 0 {
+            continue;
+        }
+        if x.saturating_add(width) > right {
+            break;
+        }
+        if let Some(cell) = buf.cell_mut((x, y)) {
+            cell.reset();
+            cell.set_char(ch);
+            cell.set_style(cell_style);
+            cell.set_diff_option(CellDiffOption::None);
+        }
+        for offset in 1..width {
+            if let Some(cell) = buf.cell_mut((x.saturating_add(offset), y)) {
+                cell.reset();
+                cell.set_char(' ');
+                cell.set_style(cell_style);
+                cell.set_diff_option(CellDiffOption::Skip);
+            }
+        }
+        x = x.saturating_add(width);
     }
 }
 

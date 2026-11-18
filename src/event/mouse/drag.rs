@@ -263,7 +263,9 @@ pub(crate) fn handle_mouse_drag(
         }
         return;
     }
-    if let Some(grab) = state.prompt_todo_scroll_drag {
+    if state.overlay.is_none()
+        && let Some(grab) = state.prompt_todo_scroll_drag
+    {
         let Some(bar) =
             ui::right_panel::prompt::frame::prompt_todo_scrollbar(view.right_panel, state)
         else {

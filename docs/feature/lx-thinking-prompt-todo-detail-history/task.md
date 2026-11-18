@@ -1,7 +1,8 @@
 # `lx` 思考等级快捷键循环、Prompt 页绑定 Todo 与后台详情追问输入历史实施任务
 
-- 状态：**已完成 Tasks 1–5（等待用户确认是否合并）**
+- 状态：**已完成 Tasks 1–7（所有 Code Review 缺陷已修复并通过全量测试，待用户 `cargo run` 实机核验与确认合并）**
 - 关联设计：`docs/feature/lx-thinking-prompt-todo-detail-history/design.md`
+- 审查报告：`docs/feature/lx-thinking-prompt-todo-detail-history/review.md`
 
 ---
 
@@ -10,10 +11,10 @@
 - [x] **问题 1（需求 1 - `Ctrl+T` 键位冲突）**：直接释放 `Ctrl+T`（不再保留快捷键折叠/展开最近一条思考块，保留鼠标点击折叠）。
 - [x] **问题 2（需求 1 - 循环范围与顺序）**：仅循环模型当前可用的具体思考档位；Native 按语义深度递增排序（`none`/`off` → `minimal` → `low` → `medium` → `high` → `xhigh` → `max` → 未知键字典序）；同步支持 AI Web（`web-deepseek`: `deepthink ↔ off`、`web-gemini`: `low → medium → high`）；不支持思考的模型静默无操作。
 - [x] **问题 3（需求 1 - 持久化与通知）**：仅在 `lx` 主输入态触发，复用 `finish_model_selection`（即时刷新状态栏黄字 `variant`、无 toast、写入会话 DB 与 `ai.json` `defaultModel`，有消息时写入可自动合并的 `ModelSwitchNoticeView`）。
-- [x] **问题 4（需求 2 - `/` 命令与候选范围）**：新增 `/todo` 命令（非代码块任意位置可见），打开二级选择器 `TodoChooser`；候选范围为「Todo 当前查看日期 + 今天全部条目，以及其余日期未完成条目」，聚合组折叠为整体；已绑定时首项为 `Unbind todo`；选新条目直接覆盖换绑；确认后删掉 `/todo` 命令行。
+- [x] **问题 4（需求 2 - `/` 命令与候选范围）**：新增 `/addTodo` 与 `/removeTodo` 命令（非代码块任意位置可用，`/removeTodo` 仅当前页已绑定时显示）；`/addTodo` 打开二级选择器 `TodoChooser`，仅列出今天（`today_date`）条目与聚合组（树形同款对齐、无日期/无 `[todo]` 标签，已绑定项标 `❯`）；确认后清空命令行文本并保留当前空行。
 - [x] **问题 5（需求 2 - 绑定存储与 Temp Prompt）**：SQLite `workspace_prompt_page` 新增 v36 迁移持久化绑定目标（单条 `id` 或聚合组 `group_id`）；Temp prompt 内存支持绑定并在 `SaveDraft` 保存入库时自动继承。
-- [x] **问题 6（需求 2 - 底部固定栏布局与 `recent` 共存）**：绑定 Todo 固定在最底部（`recent` 展开时位于其上方）；对齐 `recent` 分割线外观 `├─ todo ─── [x] ─┤`，单条直接显示，聚合组以 `┌─ / ├─ / └─` 树形展示，矮屏保护收起以保住编辑区。
-- [x] **问题 7（需求 2 - 底部栏交互与状态同步）**：支持点 `[x]` 解绑、点 `[ ]` 切换单条/整组完成状态、点文本跳至 `Todo` 标签页并选中对应条目；Todo 完成后保留显示 `[x]`；删除或聚合组解散后显示灰色失效占位并支持 `[x]` 解绑，以便 `Ctrl+Z` 撤销删除后自动恢复。
+- [x] **问题 6（需求 2 - 底部固定栏布局与 `recent` 共存）**：绑定 Todo 固定在最底部（`recent` 展开时位于其上方）；对齐 `recent` 分割线外观 `todo` + `[▼]`/`[▲]`（折叠态占 1 行贴底，展开态底部内留 1 行空行），单条直接显示，聚合组以 `┌─ / ├─ / └─` 树形展示，矮屏保护收起以保住编辑区。
+- [x] **问题 7（需求 2 - 底部栏交互与状态同步）**：支持点 `[▼]`/`[▲]` 折叠展开、点 Todo 内容区任意位置统一跳至 `Todo` 标签页并选中对应条目（正文悬停保持高亮但不显示 Tooltip）；Todo 与 Page 首个闭合 `&&&` 模板块支持双向状态同步；删除或聚合组解散后显示灰色失效占位以便 `Ctrl+Z` 撤销恢复。
 - [x] **问题 8（需求 3 - 目标输入框范围）**：仅指 Subagent 与 BTW 后台详情的追问输入框 `DetailComposer`（列表搜索框维持 `↑`/`↓` 选条目）。
 - [x] **问题 9（需求 3 - 缓存作用域与交互规则）**：在 `AppState` 分别维护 `agent_detail_history` 与 `btw_detail_history`（纯内存、各上限 100 条、去重置顶、不落库）；交互完全复用主 `lx` `HistoryBrowse`（文首 `↑`、文末 `↓`、草稿保留、面板优先、`Esc` 先退出浏览态）。
 
@@ -93,7 +94,7 @@
   - 在 `btw::input::apply_input` 中（`/` 与 `panel_open` 之后）接入 `history_route_for(..., state.btw_detail_history.entries(), ..., true)`。
   - 在 `btw::events::on_accepted` 中记录 `state.btw_detail_history.record(&event.text)`，并在 `thread.composer.clear()` 前调用 `thread.composer.editor_mut().end_history_browse()`。
 - [x] **5.4 单元测试**
-  - `src/app/update/chat/tests/task_page.rs` & `src/app/update/chat/btw/tests.rs`（以及 `src/app/update/chat/tests/detail_history.rs`）：验证 Subagent 与 BTW 各自 `↑`/`↓` 翻阅、草稿保留与还原、连续多行仅文首/文末触发、`/`/`@` 面板优先、`Esc` 先退浏览再退编辑、去重置顶与 100 条上限、两者历史互不干扰、切会话不丢失 BTW 缓存且无 DB Effect 产生。
+  - `src/app/update/chat/tests/detail_history.rs`：验证 Subagent 与 BTW 各自 `↑`/`↓` 翻阅、草稿保留与还原、连续多行仅文首/文末触发、`/`/`@` 面板优先、`Esc` 先退浏览再退编辑、去重置顶与 100 条上限、两者历史互不干扰、切会话不丢失 BTW 缓存且无 DB Effect 产生。
 
 ### Task 6：Prompt Todo 交互精修（Grill Me 二次确认后调整）
 - [x] **6.1 `/todo` 与 `/removeTodo` 保留当前空行 + `/removeTodo` 命令（`src/app/markdown/slash.rs`、`src/app/prompt/panel.rs`、`src/ui/right_panel/prompt/panels.rs`、`src/ui/text/workspace.rs`）**
@@ -110,6 +111,29 @@
   - `/todo` 改名为 `/addTodo`；`TodoPanel::bind_candidates` 改为固定仅收集今天（`today_date`）条目与聚合组。
   - `TodoChooser` 移除日期与 `[todo]` 标签，改为支持 1~2 行自适应的 `CommandItem::Stacked`（状态图标+优先级+文本，已绑定项以 `❯` 标记）。
   - 底部 `todo` 栏与 `recent` 抽屉分割线标题左对齐 `divider.x` 并改用 `style::border_title()`，`[▼]`/`[▲]` 与 `[x]` 按钮右对齐 `divider.right() - width`（与左侧 `Agents` 及右栏底栏同列），`[▼]`/`[▲]` 恒用 `style::accent()`。
+- [x] **6.6 底部 Todo 栏内底空行 & `/addTodo` 树形同款对齐重构（三次精修）**
+  - `prompt_body_split_with_todo` 在展开态底部 Todo 栏内部底端固定预留 1 行空行（`todo_height = (bound_todo_rows + 2).min(max_todo)`，`todo_height >= 3` 时内容区高度 `todo_height - 2`）。
+  - `command_panel` 拆分 `items.rs` 并新增 `CommandItem::TreeRow`，`TodoChooser` 改用树形同款对齐渲染：保留彩色 `[ ]`/`[~]`/`[x]` 与 `P0`~`P3` 徽标，单条无框线且 2 行折行对齐正文首列并保持正文色，聚合组使用 `┌─`/`└─` 树形连接（≥3 条末行附 muted `(+N)`）。
+- [x] **6.7 移除底部 Todo 栏正文 Tooltip（四次精修）**
+  - 移除 `TooltipTarget::PromptTodoJump` 与 `PROMPT_TODO_JUMP_TOOLTIP`，保留 `[▼]`/`[▲]` 的 `PromptTodoCollapse` Tooltip、正文悬停高亮与点击跳转行为，并补充 `ui::tooltip::tests` 回归。
+
+### Task 7：Code Review 缺陷修复与超限文件治理（对应 `review.md`）
+- [x] **7.1 P1 修复（跨 worktree 同步、`Ctrl+Z` 撤销保护、DetailHistory 粘贴/剪切、`pane_content_inner` 几何）**
+  - [P1-1] `sync_all_bound_pages_from_todos` 按 `repo_key` 与页身份去重，避免同仓库多 worktree 互相覆写未保存编辑并重复发库写效应。
+  - [P1-2] `set_first_template_status` 改为原地对齐不压入多余中间 `undo` 快照，且 `Undo`/`Redo` 不反向改写 Todo 状态并保持与绑定 Todo 对齐。
+  - [P1-3] `handle_lx_paste` 与 `cut_lx_selection`（`btw_editing() || agents_editing()` 分支）在生效后调用 `end_history_browse()`。
+  - [P1-4] `pane_content_inner` 改用 `prompt_main_rect(view.right_panel, state)` 扣除底部 Todo 栏高度。
+- [x] **7.2 P2 修复（DetailHistory 补完、`todo_bar` 渲染/滚轮/悬停、`TodoChooser` 占位与光标、多 worktree 绑定同步、超限文件拆分）**
+  - [P2-1] `DetailComposer` `@` 面板可见态编辑与确认后退出历史浏览态；[P2-2] `apply_history_text` 对 `no_shell` 保留 `!` 前缀。
+  - [P2-3] `todo_bar` 改用 `paint_text_in` 显式标记 `CellDiffOption::Skip` 与 `row_bg.patch(...)` 保留 `InProgress` 前景色。
+  - [P2-4] `panels.rs` 占位行文案移入 `label` 恢复居中渲染；[P2-5] 折叠态 `prompt_todo_metrics` 返回 `None` 避免滚轮暗改 `todo_scroll`。
+  - [P2-6] `hover.rs`、`update.rs`、`editor.rs`、`press.rs`、`drag.rs` 补全 `prompt_todo_hover` 与 `prompt_todo_scroll_drag` 清理及 `overlay` 守卫。
+  - [P2-7] `move_prompt_recent` 计入底部 Todo 栏高度，`PromptPanel` 记录 `todo_visible` 并精确钳制 `todo_scroll`。
+  - [P2-8] `TodoChooser` 仅在查询词变化时触发 `RefreshChooser`；[P2-9] `SetPromptPageTodoBinding` 同步同 `repo_key` 工作区，补齐 `open_temp_prompt`/`restore_prompt_view` 的 `sync_prompt_todo_bound_flag`。
+  - [P2-10] 拆分超限文件：`src/ui/text.rs`（995 行）拆出 `src/ui/text/tooltip.rs`、`src/app/prompt.rs`（895 行）拆出面板辅助到 `panel.rs`、`src/db/service/tests.rs`（1459 行）拆出 `src/db/service/tests/prompt_todo.rs`、`src/app/update/chat/tests.rs` 迁出折叠历史回归到 `detail_history.rs`（<= 1500 行）。
+- [x] **7.3 P3 修复（按钮 `DIM` 残留、窄屏预算、`rewind.selected`、`ordered_variant_keys`、`composer::clear`、常量与注释清理）**
+  - [P3-1~6] 完成 `todo_bar` `[▼]`/`[▲]` cell reset、`panels.rs` 真实窄宽预算、`rewind::apply_input` 拦截 `CycleThinking`（及 `cycle_thinking_variant` 守卫 `rewind.selected`）、`ordered_variant_keys` 大小写无关兜底、`composer::clear` 退浏览态、`DbError::PromptMissing`、`SLASH_TAG_TODO` 复用与旧 `Ctrl+T` 文档/注释清理。
+- [x] **7.4 回归测试补齐与全量门禁复验**
 
 ---
 
@@ -118,4 +142,4 @@
 - [x] `rtk cargo fmt --check`
 - [x] `rtk cargo clippy --all-targets -- -D warnings`
 - [x] 精确跑受影响测试集（`input`、`db`、`app::prompt`、`app::state::todo`、`app::update::chat`、`app::update::prompt`、`ui::right_panel::prompt`、`event`），随后全量 `rtk cargo test`
-- [ ] 由用户运行 `cargo run` 交互验证 `Ctrl+T` 切换观感、`/todo` 面板及底部 Todo 栏、Subagent/BTW 追问历史手感
+- [ ] 由用户运行 `cargo run` 交互验证 `Ctrl+T` 切换观感、`/addTodo` 面板及底部 Todo 栏、Subagent/BTW 追问历史手感

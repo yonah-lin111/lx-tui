@@ -269,13 +269,13 @@ pub(crate) fn clamp_prompt_list_scroll(state: &mut AppState) {
             .len()
     });
     if let Some(workspace) = state.workspaces.get_mut(index) {
+        let panel = &mut workspace.prompt_panel;
         if todo_len == 0 {
-            workspace.prompt_panel.todo_scroll = 0;
+            panel.todo_scroll = 0;
         } else {
-            workspace.prompt_panel.todo_scroll = workspace
-                .prompt_panel
+            panel.todo_scroll = panel
                 .todo_scroll
-                .min(todo_len.saturating_sub(1));
+                .min(todo_len.saturating_sub(panel.todo_visible.max(1)));
         }
     }
 }

@@ -76,28 +76,48 @@ pub(super) fn handle_lx_paste(state: &mut AppState, text: String) -> bool {
     let canceled_text = pane.lx.with_active_editor(|lx| lx.text_paste_cancel());
     let canceled_path = pane.lx.with_active_editor(|lx| lx.paste_cancel());
     if text.is_empty() {
-        return canceled_text || canceled_path;
+        if canceled_text || canceled_path {
+            pane.lx.with_active_editor(|lx| lx.end_history_browse());
+            return true;
+        }
+        return false;
     }
     // 粘贴也是编辑：让双 Esc 的待命/选中失效（设计 4.2 / D8）。
     pane.lx.clear_rewind();
     // Shell 模式：路径与长文本都是命令字面量，不弹参照/折叠面板。
     if pane.lx.active_editor().shell_mode() {
-        pane.lx.with_active_editor(|lx| lx.insert_str(&text));
+        pane.lx.with_active_editor(|lx| {
+            lx.end_history_browse();
+            lx.insert_str(&text);
+        });
         return true;
     }
     if let Some(paths) = crate::platform::parse_path_text(&text)
         && let Some(candidates) = candidates_from_paths(&paths)
     {
-        return pane.lx.with_active_editor(|lx| lx.paste_open(candidates));
+        return pane.lx.with_active_editor(|lx| {
+            let opened = lx.paste_open(candidates);
+            if opened || canceled_text || canceled_path {
+                lx.end_history_browse();
+            }
+            opened
+        });
     }
     if let Some(candidate) = crate::app::paste::text_paste_candidate(&text)
-        && pane
-            .lx
-            .with_active_editor(|lx| lx.begin_text_paste(candidate.content, candidate.full_text))
+        && pane.lx.with_active_editor(|lx| {
+            let opened = lx.begin_text_paste(candidate.content, candidate.full_text);
+            if opened || canceled_text || canceled_path {
+                lx.end_history_browse();
+            }
+            opened
+        })
     {
         return true;
     }
-    pane.lx.with_active_editor(|lx| lx.insert_str(&text));
+    pane.lx.with_active_editor(|lx| {
+        lx.end_history_browse();
+        lx.insert_str(&text);
+    });
     true
 }
 

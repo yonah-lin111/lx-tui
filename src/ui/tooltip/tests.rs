@@ -479,6 +479,70 @@ fn hits_block_buttons_via_prompt_text_area() {
 }
 
 #[test]
+fn prompt_bound_todo_body_does_not_trigger_tooltip_while_collapse_still_does() {
+    use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
+    use crate::db::{PromptPageRecord, PromptRecord, PromptTodoBinding};
+
+    let mut state = AppState::demo();
+    let prompts = vec![PromptRecord {
+        id: 10,
+        folder_id: None,
+        name: "Item".into(),
+        content: "hello".into(),
+        active_page_id: Some(100),
+        pages: vec![PromptPageRecord {
+            id: 100,
+            position: 0,
+            name: "Page 1".into(),
+            content: "hello".into(),
+            updated_at: 0,
+            todo_binding: None,
+        }],
+    }];
+    crate::app::update::apply_prompt_tree(
+        &mut state,
+        0,
+        std::path::Path::new("/ws"),
+        Vec::new(),
+        prompts,
+    );
+    assert!(crate::app::update::edit_prompt_item(&mut state, 0, 10));
+    state.todo.set_today_date("2026-11-18");
+    let _ = state.todo.select_date("2026-11-18");
+    let mut item = TodoRecord::new_on(
+        "2026-11-18",
+        "Ship feature",
+        TodoStatus::InProgress,
+        TodoPriority::P1,
+        0,
+    );
+    item.id = "todo-1".into();
+    state.todo.replace(vec![item]);
+    assert!(crate::app::update::set_current_page_todo_binding(
+        &mut state,
+        Some(PromptTodoBinding::Item("todo-1".into())),
+    ));
+
+    let view = view_for(&state);
+    let rects = pane_rects(&state, &view);
+    let body = ui::right_panel::prompt::frame::prompt_todo_body_rect(view.right_panel, &state)
+        .expect("bound todo body rect");
+    assert_eq!(
+        target_at(&view, &state, &rects, SCREEN, body.x + 1, body.y),
+        None,
+        "底部 todo 条目正文悬停不显示 tooltip"
+    );
+
+    let collapse =
+        ui::right_panel::prompt::frame::prompt_todo_collapse_rect(view.right_panel, &state)
+            .expect("collapse rect");
+    assert_eq!(
+        target_at(&view, &state, &rects, SCREEN, collapse.x, collapse.y),
+        Some(TooltipTarget::PromptTodoCollapse)
+    );
+}
+
+#[test]
 fn target_at_returns_none_in_compact_mode() {
     let mut state = AppState::demo();
     state.settings_available = true;

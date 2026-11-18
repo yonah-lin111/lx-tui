@@ -914,6 +914,7 @@ pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
             let workspace = state.prompt_workspace();
             if let Some(workspace_state) = state.workspaces.get_mut(workspace) {
                 workspace_state.prompt_panel.recent_visible = split.visible_entries;
+                workspace_state.prompt_panel.todo_visible = split.todo_visible_rows;
             }
             // 几何变化只钳制各列表偏移：避免可见行数变化后偏移越界，下一次导航跳位。
             super::clamp_prompt_list_scroll(state);

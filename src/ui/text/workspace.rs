@@ -561,7 +561,6 @@ pub const PROMPT_TODO_SECTION_LABEL: &str = " todo ";
 pub const PROMPT_TODO_MISSING: &str = "Bound todo no longer exists";
 pub const PROMPT_TODO_COLLAPSE_TOOLTIP: &str = "collapse todo";
 pub const PROMPT_TODO_EXPAND_TOOLTIP: &str = "expand todo";
-pub const PROMPT_TODO_JUMP_TOOLTIP: &str = "open in Todo tab";
 
 /// 侧栏底边框统一 Web 控制台入口按钮文案（纯 ASCII，宽度稳定、无 emoji 呈现）。
 pub const WEB_LABEL: &str = "[WEB]";

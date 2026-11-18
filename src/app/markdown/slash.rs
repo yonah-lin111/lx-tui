@@ -379,7 +379,7 @@ impl CommandSource {
             CommandSource::User => "User",
             CommandSource::Project => "Project",
             CommandSource::Git => "wt",
-            CommandSource::Todo => "todo",
+            CommandSource::Todo => crate::ui::text::SLASH_TAG_TODO,
         }
     }
 }
