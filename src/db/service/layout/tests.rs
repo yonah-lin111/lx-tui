@@ -298,3 +298,37 @@ fn restore_skips_legacy_lx_agent_slot_and_dirty_workspace_and_delete_evicts_cach
     state.workspaces[0].layout_dirty = true;
     assert!(!persistence.restore_workspace_layout_for_path(&mut state, &ws_path));
 }
+
+#[test]
+fn standalone_lx_shutdown_never_overwrites_workspace_layout() {
+    let db = Database::open_in_memory().expect("in-memory db");
+    let ws_path = PathBuf::from("/tmp/standalone-layout-ws");
+    db.trust_workspace(&ws_path, "ws").expect("trust");
+    let mut persistence = Persistence::with_database(db);
+
+    // 先为真实工作区保存 2 个 Tab。
+    let mut state = AppState::demo();
+    state.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path.clone()));
+    crate::app::update::create_tab(&mut state);
+    persistence.shutdown(&mut state);
+    let saved = persistence
+        .database()
+        .expect("db")
+        .load_workspace_layout(&ws_path)
+        .expect("load")
+        .expect("saved");
+    assert_eq!(saved.tabs.len(), 2);
+
+    // 独立 lx 窗口在同一 cwd 退出：占位单窗格快照不得覆盖真实布局。
+    let mut standalone = AppState::standalone_lx();
+    standalone.workspaces[0].cwd = Some(ws_path.clone());
+    persistence.shutdown(&mut standalone);
+    let after = persistence
+        .database()
+        .expect("db")
+        .load_workspace_layout(&ws_path)
+        .expect("load")
+        .expect("saved");
+    assert_eq!(after.tabs.len(), 2, "standalone 退出不得写回单窗格布局");
+    assert_eq!(after.agents.len(), saved.agents.len());
+}

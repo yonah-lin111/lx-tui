@@ -164,6 +164,9 @@ async fn run_loop(
             dirty = true;
         }
         dirty |= update::clear_expired_arms(state);
+        if update::discard_stale_resume_edit(state) {
+            dirty = true;
+        }
         dirty |= chat::pump_chat_streams(state, &mut chat_streams, &sender, persistence);
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
@@ -200,6 +203,7 @@ async fn run_loop(
         if mouse::autoscroll::tick(state, &geometry, &mut ui_cache, now) {
             dirty = true;
         }
+        update::retry_git_queries(state, now);
         let streaming = state.has_streaming_lx();
         if streaming {
             let at = spinner_at.get_or_insert_with(|| Instant::now() + LOADING_FRAME_INTERVAL);

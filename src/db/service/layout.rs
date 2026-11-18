@@ -224,6 +224,13 @@ impl Persistence {
     }
 
     fn sync_layouts_filtered(&mut self, state: &mut AppState, include_clean: bool) {
+        // 独立 lx 窗口只有占位窗格：绝不把单窗格快照写回真实工作区布局。
+        if state.standalone_lx {
+            for ws in &mut state.workspaces {
+                ws.layout_dirty = false;
+            }
+            return;
+        }
         let mut seen_paths: HashSet<PathBuf> = HashSet::new();
         for ws in &mut state.workspaces {
             let Some(cwd) = ws.cwd.clone() else {
