@@ -163,6 +163,11 @@ pub(crate) fn handle_mouse_moved(
     } else {
         ui::workspace_item_at(view, state, mouse.column, mouse.row)
     };
+    let workspace_unopened_hover = if state.sidebar_collapsed || state.workspace_drag.is_some() {
+        None
+    } else {
+        ui::workspace_unopened_at(view, state, mouse.column, mouse.row).map(|target| target.path)
+    };
     let history_hover = if state.sidebar_collapsed || state.workspace_history.drag.is_some() {
         None
     } else {
@@ -172,6 +177,7 @@ pub(crate) fn handle_mouse_moved(
     let tab_hover = ui::tab_bar::tab_at(&tab_layout, mouse.column, mouse.row);
     let agent_hover = ui::agent_item_index_at(view, state, mouse.column, mouse.row);
     let mut item_hover_changed = update::set_workspace_hover(state, workspace_hover);
+    item_hover_changed |= update::set_workspace_unopened_hover(state, workspace_unopened_hover);
     item_hover_changed |= update::set_workspace_history_hover(state, history_hover);
     item_hover_changed |= update::set_tab_hover(state, tab_hover);
     item_hover_changed |= update::set_agent_hover(state, agent_hover);

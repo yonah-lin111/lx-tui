@@ -1083,7 +1083,7 @@ fn hovered_parent_workspace_item_uses_selection_background() {
     let mut terminal =
         RatatuiTerminal::new(TestBackend::new(100, 24)).expect("test backend is infallible");
 
-    // 1. 未交互态：父项行首标记列为空、折叠箭头为 Cyan 强调色，无反显与背景。
+    // 1. 未交互态：父项行首标记列为空；未开启「Show git worktrees」时折叠箭头用默认字体色，无反显与背景。
     if let Err(error) = terminal.draw(|frame| render(frame, &state, &config)) {
         panic!("draw failed: {error}");
     }
@@ -1099,7 +1099,7 @@ fn hovered_parent_workspace_item_uses_selection_background() {
         buffer[(arrow_x, y)].symbol(),
         text::WORKSPACE_GROUP_EXPANDED
     );
-    assert_eq!(buffer[(arrow_x, y)].fg, ratatui::style::Color::Cyan);
+    assert_eq!(buffer[(arrow_x, y)].fg, ratatui::style::Color::Reset);
     assert_eq!(buffer[(arrow_x, y)].bg, ratatui::style::Color::Reset);
     assert!(
         !buffer[(arrow_x, y)]
@@ -1107,8 +1107,9 @@ fn hovered_parent_workspace_item_uses_selection_background() {
             .contains(ratatui::style::Modifier::REVERSED)
     );
 
-    // 2. 悬停态：父项整行统一深色高亮背景（Indexed 240）；折叠箭头是特殊文字，
-    //    保留 accent 强调色，不被 hover 的 Indexed 255 前景覆盖。
+    // 2. 开启「Show git worktrees」并悬停：父项整行统一深色高亮背景（Indexed 240）；
+    //    折叠箭头保留蓝色 accent 强调色，不被 hover 的 Indexed 255 前景覆盖。
+    state.shown_git_worktrees.push(PathBuf::from("/repo"));
     state.workspace_hover = Some(0);
     if let Err(error) = terminal.draw(|frame| render(frame, &state, &config)) {
         panic!("draw failed: {error}");
@@ -1122,7 +1123,7 @@ fn hovered_parent_workspace_item_uses_selection_background() {
     assert_eq!(
         buffer[(arrow_x, y)].fg,
         ratatui::style::Color::Cyan,
-        "悬停不覆盖分组箭头强调色"
+        "开启列表后悬停不覆盖分组箭头蓝色强调色"
     );
     assert!(
         buffer[(arrow_x, y)]
@@ -1136,7 +1137,7 @@ fn hovered_parent_workspace_item_uses_selection_background() {
             .contains(ratatui::style::Modifier::REVERSED)
     );
 
-    // 3. 激活态：父项行首 `❯` 标记，箭头保留强调色、无填充背景。
+    // 3. 激活态：父项行首 `❯` 标记，箭头保留蓝色强调色、无填充背景。
     state.workspace_hover = None;
     state.active_workspace = 0;
     if let Err(error) = terminal.draw(|frame| render(frame, &state, &config)) {
@@ -2682,7 +2683,7 @@ fn sidebar_renders_duplicate_main_checkout_top_level() {
         "重复主 checkout 不显示连接符: {lines:?}"
     );
     assert!(
-        lines.iter().any(|line| line.contains("  └─ • feature/x")),
+        lines.iter().any(|line| line.contains("  └─ feature/x")),
         "linked worktree 仍是子项: {lines:?}"
     );
 }
@@ -2713,12 +2714,12 @@ fn sidebar_renders_duplicate_child_index_before_initial_marker() {
 
     let lines = render_lines(&state);
     assert!(
-        lines.iter().any(|line| line.contains("  ├─ • feature/x")),
+        lines.iter().any(|line| line.contains("  ├─ feature/x")),
         "first duplicate keeps clean label: {lines:?}"
     );
     let row_index = lines
         .iter()
-        .position(|line| line.contains("  └─ • feature/x 2 *"))
+        .position(|line| line.contains("  └─ feature/x 2 *"))
         .unwrap_or_else(|| panic!("second duplicate gets index before marker: {lines:?}"));
 
     // `*` 与去重序号用强调色标识，hover 时前景不被覆盖（只加 hover 背景）。
@@ -2773,11 +2774,11 @@ fn sidebar_renders_tree_connectors_for_grouped_linked_worktrees() {
     let lines = render_lines(&state);
     assert!(lines.iter().any(|line| line.contains("▾ main")));
     assert!(
-        lines.iter().any(|line| line.contains("  ├─ • feature/x")),
+        lines.iter().any(|line| line.contains("  ├─ feature/x")),
         "non-last child indents and uses middle connector: {lines:?}"
     );
     assert!(
-        lines.iter().any(|line| line.contains("  └─ • notes")),
+        lines.iter().any(|line| line.contains("  └─ notes")),
         "last child uses last connector and manual name wins: {lines:?}"
     );
     let parent_line = lines
@@ -2800,8 +2801,8 @@ fn sidebar_renders_tree_connectors_for_grouped_linked_worktrees() {
     assert_eq!(parent_col, connector_col, "父项名字与子项直角符号对齐");
     assert_eq!(
         child_col,
-        parent_col.map(|column| column + left_panel::WORKSPACE_ITEM_INDENT + 3),
-        "子项名字在连接符与标记之后"
+        parent_col.map(|column| column + left_panel::WORKSPACE_ITEM_INDENT + 1),
+        "子项名字在连接符之后"
     );
     assert_eq!(
         char_col(plain_line, "tmp"),
@@ -3037,8 +3038,8 @@ fn sidebar_renders_group_chevron_and_hides_collapsed_children() {
 
     let joined = render_lines(&state).join("\n");
     assert!(joined.contains(text::WORKSPACE_GROUP_EXPANDED));
-    assert!(joined.contains("  ├─ • feature/x"), "非末位子项用中连接符");
-    assert!(joined.contains("  └─ • notes"));
+    assert!(joined.contains("  ├─ feature/x"), "非末位子项用中连接符");
+    assert!(joined.contains("  └─ notes"));
 
     state.collapsed_groups.push(PathBuf::from("/repo"));
     let joined = render_lines(&state).join("\n");
@@ -3049,10 +3050,7 @@ fn sidebar_renders_group_chevron_and_hides_collapsed_children() {
     state.active_workspace = 1;
     let joined = render_lines(&state).join("\n");
     assert!(joined.contains(text::WORKSPACE_GROUP_COLLAPSED));
-    assert!(
-        joined.contains("  └─ • feature/x"),
-        "唯一可见子项用末连接符"
-    );
+    assert!(joined.contains("  └─ feature/x"), "唯一可见子项用末连接符");
     assert!(!joined.contains("notes"));
 }
 

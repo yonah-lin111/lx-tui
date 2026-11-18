@@ -453,6 +453,7 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     }
     let removed_active = target == state.active_workspace;
     let display_removed = target == state.prompt_workspace();
+    let removed_git = state.workspaces[target].git.clone();
     // 被关闭工作区若在显示态，其编辑缓冲先提交落库再销毁。
     if display_removed {
         commit_prompt_buffer(state, target);
@@ -492,6 +493,37 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     // 拖拽现场不跨面板/工作区存活：索引整体前移，现场行号无论显示的
     // 工作区是否被关都不再可信，故无条件清理。
     state.prompt_drag = None;
+    state.workspace_hover = None;
+    state.workspace_unopened_hover = None;
+    if let Some(git) = removed_git {
+        let key = &git.repo_root;
+        let main_open_cwd = state.workspaces.iter().find_map(|ws| {
+            ws.git
+                .as_ref()
+                .filter(|other| !other.is_linked && other.repo_root == *key)
+                .map(|_| ws.cwd.clone())
+        });
+        if git.is_linked {
+            // 主工作区仍开启「Show git worktrees」时，保留刚关闭的 linked worktree 在缓存中以灰色未打开形态原地留存。
+            if state.is_git_worktrees_shown(key)
+                && let Some(main_cwd) = main_open_cwd
+            {
+                let entries = state.repo_worktrees.entry(key.clone()).or_default();
+                if !entries.iter().any(|entry| entry.path == git.checkout_path) {
+                    entries.push(crate::git::WorktreeEntry {
+                        path: git.checkout_path,
+                        branch: git.branch,
+                        is_bare: false,
+                    });
+                }
+                if let Some(main_cwd) = main_cwd {
+                    request_git_refresh(state, &main_cwd);
+                }
+            }
+        } else if main_open_cwd.is_none() {
+            state.shown_git_worktrees.retain(|root| root != key);
+        }
+    }
     clear_selection(state);
 }
 

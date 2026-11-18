@@ -130,6 +130,18 @@ pub fn set_workspace_hover(state: &mut AppState, hover: Option<usize>) -> bool {
     true
 }
 
+/// 更新侧栏未打开（灰色）worktree 行悬停路径；返回是否发生变化。
+pub fn set_workspace_unopened_hover(
+    state: &mut AppState,
+    hover: Option<std::path::PathBuf>,
+) -> bool {
+    if state.workspace_unopened_hover == hover {
+        return false;
+    }
+    state.workspace_unopened_hover = hover;
+    true
+}
+
 /// 更新标签栏悬停标签；返回是否发生变化。
 pub fn set_tab_hover(state: &mut AppState, hover: Option<usize>) -> bool {
     if state.tab_hover == hover {

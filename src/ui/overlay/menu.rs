@@ -102,6 +102,8 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
                 MenuCommand::NewWorkspace => text::MENU_NEW_WORKSPACE,
                 MenuCommand::RenameWorkspace => text::MENU_RENAME_WORKSPACE,
                 MenuCommand::OpenWorktree => text::MENU_OPEN_WORKTREE,
+                MenuCommand::ShowGitWorktrees => text::MENU_SHOW_GIT_WORKTREES,
+                MenuCommand::HideGitWorktrees => text::MENU_HIDE_GIT_WORKTREES,
                 MenuCommand::OpenPrompt => text::MENU_OPEN_PROMPT,
                 MenuCommand::CloseWorkspace => {
                     if confirming {

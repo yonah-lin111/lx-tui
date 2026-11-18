@@ -7,7 +7,8 @@ use crate::app::actions::OverlayKey;
 use crate::app::effects::Effect;
 use crate::app::overlay::{Overlay, TextInput, WorktreeOpen, WorktreeOpenEntry};
 use crate::app::state::{
-    AppState, GitRetry, Workspace, WorkspaceGit, home_dir, unique_workspace_name, workspace_label,
+    AppState, GitRetry, UnopenedWorktreeTarget, Workspace, WorkspaceGit, home_dir,
+    unique_workspace_name, workspace_label,
 };
 use crate::app::trust::TrustTrigger;
 use crate::git;
@@ -64,11 +65,19 @@ pub fn worktree_candidates(
         .collect()
 }
 
+/// 工作区 git 元数据刷新载荷：checkout 自身信息 + 同仓库磁盘 worktree 列表。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedWorkspaceGit {
+    pub checkout: Option<WorkspaceGit>,
+    pub repo_root: Option<PathBuf>,
+    pub worktrees: Vec<git::WorktreeEntry>,
+}
+
 /// 工作区 git 元数据刷新结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitRefresh {
-    /// 查询成功：`Some` 为 checkout 元数据，`None` 为确认不是 git 仓库。
-    Resolved(Option<WorkspaceGit>),
+    /// 查询成功：checkout 元数据及仓库磁盘 worktree 列表（非仓库时 checkout/repo_root 为 None）。
+    Resolved(ResolvedWorkspaceGit),
     /// 查询失败（git 缺失、IO/解析错误或无法定位 checkout）；状态未知。
     Failed,
 }
@@ -106,11 +115,12 @@ pub fn retry_git_queries(state: &mut AppState, now: Instant) -> bool {
     true
 }
 
-/// 查询结果落地：cwd 与工作区当前 cwd 精确匹配时更新元数据（可能命中多个）；
+/// 查询结果落地：cwd 与工作区当前 cwd 精确匹配时更新元数据（可能命中多个），
+/// 并缓存同仓库完整的磁盘 worktree 列表（不自动展开显示）；
 /// 工作区首次识别为 linked worktree 时自动补开主 checkout，保持树形结构。
 /// 查询失败时保留旧元数据并安排退避重试，避免把“未知”误判成“无分支”。
 pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
-    let GitRefresh::Resolved(git) = result else {
+    let GitRefresh::Resolved(resolved) = result else {
         state
             .git_retry
             .entry(cwd.to_path_buf())
@@ -121,6 +131,10 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
         return;
     };
     state.git_retry.remove(cwd);
+    if let Some(repo_root) = resolved.repo_root {
+        state.repo_worktrees.insert(repo_root, resolved.worktrees);
+    }
+    let git = resolved.checkout;
     let mut first_linked = Vec::new();
     for (index, workspace) in state.workspaces.iter_mut().enumerate() {
         if workspace.cwd.as_deref() != Some(cwd) {
@@ -353,19 +367,42 @@ pub(super) fn open_worktree_checkout(
     });
     let mut workspace = Workspace::single_terminal(name, Some(entry.path.clone()));
     workspace.git = Some(WorkspaceGit {
-        repo_root,
+        repo_root: repo_root.clone(),
         checkout_path: entry.path.clone(),
         is_linked: entry.is_linked,
         branch: entry.branch.clone(),
         main_branch,
     });
-    state.workspaces.push(workspace);
+    let insert_at = if entry.is_linked {
+        state
+            .workspaces
+            .iter()
+            .rposition(|ws| {
+                ws.git
+                    .as_ref()
+                    .is_some_and(|git| git.repo_root == repo_root)
+            })
+            .map_or(state.workspaces.len(), |pos| pos + 1)
+    } else {
+        state.workspaces.len()
+    };
+    let prev_active = state.active_workspace;
+    state.workspaces.insert(insert_at, workspace);
+    let from = if prev_active >= insert_at {
+        prev_active + 1
+    } else {
+        prev_active
+    };
+    if let Some(pinned) = state.prompt_pinned
+        && pinned >= insert_at
+    {
+        state.prompt_pinned = Some(pinned + 1);
+    }
     state.effects.push(Effect::RecordWorkspace {
         path: entry.path.clone(),
         name: base,
     });
-    let child = state.workspaces.len().saturating_sub(1);
-    let from = state.active_workspace;
+    let child = insert_at;
     state.active_workspace = child;
     if state.prompt_pinned.is_none() {
         swap_display_prompt(state, from, child);
@@ -377,7 +414,64 @@ pub(super) fn open_worktree_checkout(
     ensure_main_workspace(state, child);
 }
 
-/// 切换工作区分组折叠：按仓库根路径记录；仅组父项调用。
+/// 右键菜单切换「Show git worktrees / Hide git worktrees」：仅非 linked 主工作区可用。
+pub fn toggle_git_worktrees(state: &mut AppState, target: usize) {
+    let Some(workspace) = state.workspaces.get(target) else {
+        return;
+    };
+    let Some(git) = workspace.git.as_ref() else {
+        return;
+    };
+    if git.is_linked || !state.repo_has_linked_worktrees(&git.repo_root) {
+        return;
+    }
+    let key = git.repo_root.clone();
+    let cwd = workspace.cwd.clone();
+    if let Some(position) = state
+        .shown_git_worktrees
+        .iter()
+        .position(|root| *root == key)
+    {
+        state.shown_git_worktrees.remove(position);
+        state.workspace_unopened_hover = None;
+    } else {
+        state.shown_git_worktrees.push(key.clone());
+        // 开启即展开，保证立刻可见。
+        state.collapsed_groups.retain(|group| *group != key);
+        if let Some(cwd) = cwd {
+            request_git_refresh(state, &cwd);
+        }
+    }
+}
+
+/// 点击侧栏灰色未打开 worktree：已打开则直接切换，否则走信任校验按需打开并激活。
+pub fn open_unopened_worktree(state: &mut AppState, target: UnopenedWorktreeTarget) {
+    if let Some(index) = open_workspace_for_checkout(state, &target.path) {
+        switch_workspace(state, index);
+        super::focus::focus_panes(state);
+        ensure_main_workspace(state, index);
+        return;
+    }
+    state.workspace_unopened_hover = None;
+    let entry = WorktreeOpenEntry {
+        path: target.path.clone(),
+        branch: target.branch,
+        is_bare: false,
+        is_linked: true,
+        already_open: None,
+    };
+    state.effects.push(Effect::CheckTrust {
+        path: target.path,
+        root: Some(target.repo_root.clone()),
+        trigger: TrustTrigger::OpenWorktree {
+            entry,
+            repo_root: target.repo_root,
+            main_branch: target.main_branch,
+        },
+    });
+}
+
+/// 切换工作区分组折叠：按仓库根路径记录；仅当开启列表或存在已打开子项时生效。
 pub fn toggle_workspace_group(state: &mut AppState, index: usize) {
     let Some(workspace) = state.workspaces.get(index) else {
         return;
@@ -386,6 +480,16 @@ pub fn toggle_workspace_group(state: &mut AppState, index: usize) {
         return;
     };
     let key = git.repo_root.clone();
+    let has_opened_child = state.workspaces.iter().enumerate().any(|(i, ws)| {
+        i > index
+            && ws
+                .git
+                .as_ref()
+                .is_some_and(|other_git| other_git.repo_root == key && other_git.is_linked)
+    });
+    if !state.is_git_worktrees_shown(&key) && !has_opened_child {
+        return;
+    }
     if let Some(position) = state
         .collapsed_groups
         .iter()
@@ -407,6 +511,10 @@ fn open_workspace_for_checkout(state: &AppState, path: &Path) -> Option<usize> {
             || workspace.cwd.as_deref() == Some(path)
     })
 }
+
+#[cfg(test)]
+#[path = "worktree/tests.rs"]
+mod tests;
 
 #[cfg(test)]
 mod candidate_tests {

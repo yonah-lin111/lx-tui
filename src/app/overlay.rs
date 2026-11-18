@@ -402,6 +402,8 @@ pub enum MenuCommand {
     NewWorkspace,
     RenameWorkspace,
     OpenWorktree,
+    ShowGitWorktrees,
+    HideGitWorktrees,
     OpenPrompt,
     CloseWorkspace,
     RenameTab,

@@ -1866,8 +1866,8 @@ fn drag_workspace_keeps_duplicate_main_independent() {
         .collect();
     assert_eq!(order, vec!["repo 2", demo.as_str(), "repo", "feat"]);
     let rows = state.workspace_rows();
-    assert!(rows[2].parent, "树根身份按创建序稳定");
-    assert!(rows[3].child);
+    assert!(rows[2].is_parent(), "树根身份按创建序稳定");
+    assert!(rows[3].is_child());
 
     // 拖树（父项）越过重复项：整树移动，重复项相对位置不变。
     begin_workspace_drag(&mut state, 2);
@@ -1879,9 +1879,12 @@ fn drag_workspace_keeps_duplicate_main_independent() {
         .collect();
     assert_eq!(order, vec!["repo", "feat", "repo 2", demo.as_str()]);
     let rows = state.workspace_rows();
-    assert!(rows[0].parent);
-    assert!(rows[1].child);
-    assert!(!rows[2].parent && !rows[2].child, "重复项保持独立顶层行");
+    assert!(rows[0].is_parent());
+    assert!(rows[1].is_child());
+    assert!(
+        !rows[2].is_parent() && !rows[2].is_child(),
+        "重复项保持独立顶层行"
+    );
 }
 
 #[test]
@@ -3501,6 +3504,7 @@ fn workspace_menu_offers_open_worktree_only_with_git_metadata() {
         vec![
             MenuCommand::NewTerminal,
             MenuCommand::OpenWorktree,
+            MenuCommand::ShowGitWorktrees,
             MenuCommand::OpenPrompt,
             MenuCommand::CopyPath,
             MenuCommand::RenameWorkspace,
@@ -3519,7 +3523,7 @@ fn menus_follow_new_open_switch_rename_close_order() {
         )
     }
 
-    // 工作区：New terminal → Open worktree → Open prompt → Copy path → Rename → Close。
+    // 工作区：New terminal → Open worktree → Show git worktrees → Open prompt → Copy path → Rename → Close。
     let mut state = AppState::demo();
     state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
     push_git_workspace(
@@ -3537,6 +3541,7 @@ fn menus_follow_new_open_switch_rename_close_order() {
         vec![
             MenuCommand::NewTerminal,
             MenuCommand::OpenWorktree,
+            MenuCommand::ShowGitWorktrees,
             MenuCommand::OpenPrompt,
             MenuCommand::CopyPath,
             MenuCommand::RenameWorkspace,
@@ -3843,12 +3848,24 @@ fn apply_git_refresh_updates_workspaces_with_matching_cwd_only() {
     apply_git_refresh(
         &mut state,
         Path::new("/repo"),
-        GitRefresh::Resolved(Some(git_info("/repo", "/repo", false, Some("main")))),
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(git_info("/repo", "/repo", false, Some("main"))),
+            repo_root: Some(PathBuf::from("/repo")),
+            worktrees: Vec::new(),
+        }),
     );
     assert!(state.workspaces[0].git.is_some());
     assert!(state.workspaces[other].git.is_some());
 
-    apply_git_refresh(&mut state, Path::new("/repo"), GitRefresh::Resolved(None));
+    apply_git_refresh(
+        &mut state,
+        Path::new("/repo"),
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: None,
+            repo_root: None,
+            worktrees: Vec::new(),
+        }),
+    );
     assert!(state.workspaces[0].git.is_none());
     assert!(state.workspaces[other].git.is_some());
 }
@@ -3901,7 +3918,11 @@ fn failed_git_refresh_retries_with_backoff_and_clears_on_success() {
     apply_git_refresh(
         &mut state,
         &cwd,
-        GitRefresh::Resolved(Some(git_info("/repo", "/repo", false, Some("main")))),
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(git_info("/repo", "/repo", false, Some("main"))),
+            repo_root: Some(PathBuf::from("/repo")),
+            worktrees: Vec::new(),
+        }),
     );
     assert!(!state.git_retry.contains_key(&cwd), "成功后清除重试计划");
 }
@@ -3925,6 +3946,12 @@ fn request_git_refresh_dedups_pending_cwds_and_take_drains() {
 fn toggle_workspace_group_flips_repo_key_and_ignores_plain_workspaces() {
     let mut state = AppState::demo();
     state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
+    // 未开启列表且无已打开子项时不允许切换折叠。
+    toggle_workspace_group(&mut state, 0);
+    assert!(state.collapsed_groups.is_empty());
+
+    // 开启「Show git worktrees」或存在已打开子项后，可独立切换折叠态。
+    state.shown_git_worktrees.push(PathBuf::from("/repo"));
     toggle_workspace_group(&mut state, 0);
     assert_eq!(state.collapsed_groups, vec![PathBuf::from("/repo")]);
     toggle_workspace_group(&mut state, 0);
@@ -3972,12 +3999,16 @@ fn apply_git_refresh_auto_opens_parent_for_first_linked_workspace() {
     apply_git_refresh(
         &mut state,
         Path::new("/repo/.worktrees/feat"),
-        GitRefresh::Resolved(Some(git_info(
-            "/repo",
-            "/repo/.worktrees/feat",
-            true,
-            Some("feature/x"),
-        ))),
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(git_info(
+                "/repo",
+                "/repo/.worktrees/feat",
+                true,
+                Some("feature/x"),
+            )),
+            repo_root: Some(PathBuf::from("/repo")),
+            worktrees: Vec::new(),
+        }),
     );
 
     assert_eq!(state.workspaces.len(), 2);
@@ -3994,12 +4025,16 @@ fn apply_git_refresh_auto_opens_parent_for_first_linked_workspace() {
     apply_git_refresh(
         &mut state,
         Path::new("/repo/.worktrees/feat"),
-        GitRefresh::Resolved(Some(git_info(
-            "/repo",
-            "/repo/.worktrees/feat",
-            true,
-            Some("feature/x"),
-        ))),
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(git_info(
+                "/repo",
+                "/repo/.worktrees/feat",
+                true,
+                Some("feature/x"),
+            )),
+            repo_root: Some(PathBuf::from("/repo")),
+            worktrees: Vec::new(),
+        }),
     );
     assert_eq!(state.workspaces.len(), 2, "已有元数据刷新不重复补开");
 }
@@ -4068,8 +4103,8 @@ fn commit_worktree_open_auto_opens_parent_before_linked_source() {
     assert_eq!(state.active_workspace, 2, "激活跟随新打开的 worktree");
 
     let rows = state.workspace_rows();
-    assert!(rows[0].parent);
-    assert!(rows[1].child && rows[2].child, "树形结构始终成立");
+    assert!(rows[0].is_parent());
+    assert!(rows[1].is_child() && rows[2].is_child(), "树形结构始终成立");
 }
 
 #[test]

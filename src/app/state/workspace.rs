@@ -102,19 +102,164 @@ pub struct GitRetry {
     pub next_at: Instant,
 }
 
+/// 侧栏未打开（灰色）git worktree 行的点击打开载荷。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnopenedWorktreeTarget {
+    pub repo_root: PathBuf,
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    pub main_branch: Option<String>,
+}
+
+/// 侧栏工作区列表的可见行种类：已打开工作区或展开显示的未打开 git worktree 预览项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceRowKind {
+    Open {
+        /// 工作区索引。
+        index: usize,
+        /// 分组子项：缩进并显示分支短名。
+        child: bool,
+        /// 分组父项：显示折叠箭头。
+        parent: bool,
+        /// 父项所在组是否已折叠。
+        collapsed: bool,
+        /// 是否通过右键菜单开启了「Show git worktrees」（决定小三角蓝色 vs 默认色）。
+        git_worktrees_shown: bool,
+        /// 是否允许左键点击小三角切换折叠（已开启展示或存在已打开子项时为 true）。
+        can_toggle_collapse: bool,
+        /// 子项标签与组内更早子项重复时的去重序号（2、3…）；无重复为 None。
+        child_index: Option<u32>,
+    },
+    UnopenedWorktree {
+        repo_root: PathBuf,
+        path: PathBuf,
+        branch: Option<String>,
+        main_branch: Option<String>,
+        label: String,
+        child_index: Option<u32>,
+    },
+}
+
 /// 侧栏工作区列表的可见行；折叠的组只保留父项与当前激活子项。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceRow {
-    /// 工作区索引。
-    pub index: usize,
-    /// 分组子项：缩进并显示分支短名。
-    pub child: bool,
-    /// 分组父项：显示折叠箭头。
-    pub parent: bool,
-    /// 父项所在组是否已折叠。
-    pub collapsed: bool,
-    /// 子项标签与组内更早子项重复时的去重序号（2、3…）；无重复为 None。
-    pub child_index: Option<u32>,
+    pub kind: WorkspaceRowKind,
+}
+
+impl WorkspaceRow {
+    fn open(
+        index: usize,
+        child: bool,
+        parent: bool,
+        collapsed: bool,
+        git_worktrees_shown: bool,
+        can_toggle_collapse: bool,
+        child_index: Option<u32>,
+    ) -> Self {
+        Self {
+            kind: WorkspaceRowKind::Open {
+                index,
+                child,
+                parent,
+                collapsed,
+                git_worktrees_shown,
+                can_toggle_collapse,
+                child_index,
+            },
+        }
+    }
+
+    /// 返回已打开工作区在 `AppState.workspaces` 中的索引；未打开预览项为 None。
+    pub fn open_index(&self) -> Option<usize> {
+        match &self.kind {
+            WorkspaceRowKind::Open { index, .. } => Some(*index),
+            WorkspaceRowKind::UnopenedWorktree { .. } => None,
+        }
+    }
+
+    pub fn is_parent(&self) -> bool {
+        matches!(self.kind, WorkspaceRowKind::Open { parent: true, .. })
+    }
+
+    pub fn is_child(&self) -> bool {
+        matches!(
+            self.kind,
+            WorkspaceRowKind::Open { child: true, .. } | WorkspaceRowKind::UnopenedWorktree { .. }
+        )
+    }
+
+    pub fn is_collapsed(&self) -> bool {
+        matches!(
+            self.kind,
+            WorkspaceRowKind::Open {
+                collapsed: true,
+                ..
+            }
+        )
+    }
+
+    pub fn git_worktrees_shown(&self) -> bool {
+        matches!(
+            self.kind,
+            WorkspaceRowKind::Open {
+                git_worktrees_shown: true,
+                ..
+            }
+        )
+    }
+
+    pub fn can_toggle_collapse(&self) -> bool {
+        matches!(
+            self.kind,
+            WorkspaceRowKind::Open {
+                parent: true,
+                can_toggle_collapse: true,
+                ..
+            }
+        )
+    }
+
+    pub fn is_unopened(&self) -> bool {
+        matches!(self.kind, WorkspaceRowKind::UnopenedWorktree { .. })
+    }
+
+    pub fn child_index(&self) -> Option<u32> {
+        match &self.kind {
+            WorkspaceRowKind::Open { child_index, .. }
+            | WorkspaceRowKind::UnopenedWorktree { child_index, .. } => *child_index,
+        }
+    }
+
+    /// 返回行归属的仓库根路径（用于子项末位连接符判定）。
+    pub fn repo_root<'a>(&'a self, state: &'a AppState) -> Option<&'a Path> {
+        match &self.kind {
+            WorkspaceRowKind::Open { index, .. } => state
+                .workspaces
+                .get(*index)
+                .and_then(|workspace| workspace.git.as_ref())
+                .map(|git| git.repo_root.as_path()),
+            WorkspaceRowKind::UnopenedWorktree { repo_root, .. } => Some(repo_root.as_path()),
+        }
+    }
+
+    /// 若为未打开预览项，提取点击打开载荷。
+    pub fn unopened_target(&self) -> Option<UnopenedWorktreeTarget> {
+        match &self.kind {
+            WorkspaceRowKind::UnopenedWorktree {
+                repo_root,
+                path,
+                branch,
+                main_branch,
+                ..
+            } => Some(UnopenedWorktreeTarget {
+                repo_root: repo_root.clone(),
+                path: path.clone(),
+                branch: branch.clone(),
+                main_branch: main_branch.clone(),
+            }),
+            WorkspaceRowKind::Open { .. } => None,
+        }
+    }
 }
 
 impl Workspace {
@@ -271,20 +416,151 @@ pub fn unique_workspace_name(base: &str, taken: impl Fn(&str) -> bool) -> String
 }
 
 impl AppState {
-    /// 侧栏可见行：同仓库 ≥1 个 linked worktree 且含非 linked 主项时成组，
-    /// 根之后（索引更大）的 linked 项为子项；重复主 checkout 与非组项为独立顶层行。
-    /// 折叠的组只保留父项与当前激活子项。
+    /// 指定仓库是否存在至少 1 个 linked worktree（已打开成员或后台查询到的磁盘 worktree）。
+    pub fn repo_has_linked_worktrees(&self, repo_root: &Path) -> bool {
+        let disk_linked = self.repo_worktrees.get(repo_root).is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|entry| !entry.is_bare && entry.path.as_path() != repo_root)
+        });
+        disk_linked
+            || self.workspaces.iter().any(|workspace| {
+                workspace
+                    .git
+                    .as_ref()
+                    .is_some_and(|git| git.repo_root == repo_root && git.is_linked)
+            })
+    }
+
+    /// 指定仓库当前是否通过右键菜单开启了「Show git worktrees」。
+    pub fn is_git_worktrees_shown(&self, repo_root: &Path) -> bool {
+        self.shown_git_worktrees
+            .iter()
+            .any(|root| root.as_path() == repo_root)
+    }
+
+    /// 侧栏可见行：同仓库存在 ≥1 个 linked worktree（已打开或磁盘上有）且含非 linked 主项时成组，
+    /// 根之后（索引更大）的 linked 项为子项；开启展示时在同组末位追加未打开磁盘 worktree 预览行。
+    /// 重复主 checkout 与非组项为独立顶层行；折叠的组只保留父项与当前激活子项。
     ///
     /// linked 子项标签与组内更早子项重复时给出显示去重序号（含被折叠隐藏的子项，序号稳定）。
     /// 列表保持工作区原始顺序，不做父项前置重排；渲染、命中与滚动共用此结果。
     pub fn workspace_rows(&self) -> Vec<WorkspaceRow> {
+        use std::borrow::Cow;
+
         let parents = self.group_parents();
         let collapsed = |key: &Path| {
             self.collapsed_groups
                 .iter()
                 .any(|group| group.as_path() == key)
         };
-        let mut child_counts: HashMap<(&Path, &str), u32> = HashMap::new();
+        let home = home_dir();
+        let mut child_counts: HashMap<(&Path, Cow<'_, str>), u32> = HashMap::new();
+        let mut opened_child_indices: HashMap<usize, Option<u32>> = HashMap::new();
+        let mut group_last_opened_child: HashMap<&Path, Option<usize>> = HashMap::new();
+        let mut group_unopened_rows: HashMap<&Path, Vec<WorkspaceRow>> = HashMap::new();
+        let mut group_flags: HashMap<&Path, (bool, bool, bool)> = HashMap::new();
+
+        for (&key, &parent_idx) in &parents {
+            let opened_children: Vec<usize> = self
+                .workspaces
+                .iter()
+                .enumerate()
+                .filter(|(index, workspace)| {
+                    *index > parent_idx
+                        && workspace
+                            .git
+                            .as_ref()
+                            .is_some_and(|git| git.repo_root.as_path() == key && git.is_linked)
+                })
+                .map(|(index, _)| index)
+                .collect();
+            for &child_idx in &opened_children {
+                let workspace = &self.workspaces[child_idx];
+                let idx_val = if workspace.name_is_manual {
+                    None
+                } else if let Some(label) =
+                    workspace.git.as_ref().and_then(WorkspaceGit::short_branch)
+                {
+                    let count = child_counts.entry((key, Cow::Borrowed(label))).or_insert(0);
+                    *count += 1;
+                    (*count > 1).then_some(*count)
+                } else {
+                    None
+                };
+                opened_child_indices.insert(child_idx, idx_val);
+            }
+
+            let shown = self.is_git_worktrees_shown(key);
+            let can_toggle = shown || !opened_children.is_empty();
+            let effective_collapsed = if !can_toggle { true } else { collapsed(key) };
+            group_flags.insert(key, (shown, can_toggle, effective_collapsed));
+            group_last_opened_child.insert(key, opened_children.last().copied());
+
+            if shown && !effective_collapsed {
+                let main_branch = self.workspaces[parent_idx]
+                    .git
+                    .as_ref()
+                    .and_then(|git| git.main_branch.clone().or_else(|| git.branch.clone()));
+                let mut unopened = Vec::new();
+                if let Some(entries) = self.repo_worktrees.get(key) {
+                    for entry in entries {
+                        if entry.is_bare || entry.path.as_path() == key {
+                            continue;
+                        }
+                        let already_open = self.workspaces.iter().any(|ws| {
+                            ws.git
+                                .as_ref()
+                                .is_some_and(|git| git.checkout_path == entry.path)
+                                || ws.cwd.as_deref() == Some(entry.path.as_path())
+                        });
+                        if already_open {
+                            continue;
+                        }
+                        let saved_manual = self
+                            .workspace_history
+                            .entries
+                            .iter()
+                            .find(|h| {
+                                h.path == entry.path
+                                    && h.name_is_manual
+                                    && !h.name.trim().is_empty()
+                            })
+                            .map(|h| h.name.clone());
+                        let branch_short = entry
+                            .branch
+                            .as_deref()
+                            .map(|b| b.strip_prefix("worktree/").unwrap_or(b).to_string());
+                        let label = saved_manual.clone().unwrap_or_else(|| {
+                            branch_short
+                                .clone()
+                                .unwrap_or_else(|| workspace_label(&entry.path, home.as_deref()))
+                        });
+                        let child_index = if saved_manual.is_none()
+                            && let Some(short) = branch_short
+                        {
+                            let count = child_counts.entry((key, Cow::Owned(short))).or_insert(0);
+                            *count += 1;
+                            (*count > 1).then_some(*count)
+                        } else {
+                            None
+                        };
+                        unopened.push(WorkspaceRow {
+                            kind: WorkspaceRowKind::UnopenedWorktree {
+                                repo_root: key.to_path_buf(),
+                                path: entry.path.clone(),
+                                branch: entry.branch.clone(),
+                                main_branch: main_branch.clone(),
+                                label,
+                                child_index,
+                            },
+                        });
+                    }
+                }
+                group_unopened_rows.insert(key, unopened);
+            }
+        }
+
         let mut rows = Vec::with_capacity(self.workspaces.len());
         for (index, workspace) in self.workspaces.iter().enumerate() {
             let git = workspace.git.as_ref();
@@ -294,51 +570,66 @@ impl AppState {
             });
             match group {
                 Some((key, parent)) if parent == index => {
-                    rows.push(WorkspaceRow {
+                    let (shown, can_toggle, effective_collapsed) = group_flags
+                        .get(key)
+                        .copied()
+                        .unwrap_or((false, false, true));
+                    rows.push(WorkspaceRow::open(
                         index,
-                        child: false,
-                        parent: true,
-                        collapsed: collapsed(key),
-                        child_index: None,
-                    });
-                }
-                Some((key, parent)) if index > parent && git.is_some_and(|git| git.is_linked) => {
-                    let child_index = if workspace.name_is_manual {
-                        None
-                    } else {
-                        match git.and_then(WorkspaceGit::short_branch) {
-                            Some(label) => {
-                                let count = child_counts.entry((key, label)).or_insert(0);
-                                *count += 1;
-                                (*count > 1).then_some(*count)
-                            }
-                            None => None,
-                        }
-                    };
-                    if !collapsed(key) || self.active_workspace == index {
-                        rows.push(WorkspaceRow {
-                            index,
-                            child: true,
-                            parent: false,
-                            collapsed: false,
-                            child_index,
-                        });
+                        false,
+                        true,
+                        effective_collapsed,
+                        shown,
+                        can_toggle,
+                        None,
+                    ));
+                    if shown
+                        && !effective_collapsed
+                        && group_last_opened_child
+                            .get(key)
+                            .copied()
+                            .flatten()
+                            .is_none()
+                        && let Some(unopened) = group_unopened_rows.remove(key)
+                    {
+                        rows.extend(unopened);
                     }
                 }
-                _ => rows.push(WorkspaceRow {
-                    index,
-                    child: false,
-                    parent: false,
-                    collapsed: false,
-                    child_index: None,
-                }),
+                Some((key, parent)) if index > parent && git.is_some_and(|git| git.is_linked) => {
+                    let (shown, _, effective_collapsed) = group_flags
+                        .get(key)
+                        .copied()
+                        .unwrap_or((false, false, true));
+                    let child_index = opened_child_indices.get(&index).copied().flatten();
+                    if !effective_collapsed || self.active_workspace == index {
+                        rows.push(WorkspaceRow::open(
+                            index,
+                            true,
+                            false,
+                            false,
+                            false,
+                            false,
+                            child_index,
+                        ));
+                    }
+                    if shown
+                        && !effective_collapsed
+                        && group_last_opened_child.get(key).copied().flatten() == Some(index)
+                        && let Some(unopened) = group_unopened_rows.remove(key)
+                    {
+                        rows.extend(unopened);
+                    }
+                }
+                _ => rows.push(WorkspaceRow::open(
+                    index, false, false, false, false, false, None,
+                )),
             }
         }
         rows
     }
 
     /// 已成立分组的根索引：仓库根 → 创建最早的非 linked 主项（根窗格标识随创建递增，
-    /// 拖拽换位不改变）；无主项或无 linked worktree 成员时不成组（重复主 checkout 平铺）。
+    /// 拖拽换位不改变）；无主项或不存在 linked worktree 时不成组（重复主 checkout 平铺）。
     fn group_parents(&self) -> BTreeMap<&Path, usize> {
         let mut members: BTreeMap<&Path, Vec<usize>> = BTreeMap::new();
         for (index, workspace) in self.workspaces.iter().enumerate() {
@@ -352,10 +643,7 @@ impl AppState {
         members
             .into_iter()
             .filter_map(|(key, indices)| {
-                if !indices
-                    .iter()
-                    .any(|index| self.workspace_git(*index).is_some_and(|git| git.is_linked))
-                {
+                if !self.repo_has_linked_worktrees(key) {
                     return None;
                 }
                 let parent = indices

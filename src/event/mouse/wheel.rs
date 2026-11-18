@@ -763,6 +763,9 @@ pub(crate) fn handle_mouse_wheel(
             // 列表滚动后指针下的工作区可能已换行：按新偏移重算悬停。
             let hover = ui::workspace_item_at(view, state, mouse.column, mouse.row);
             update::set_workspace_hover(state, hover);
+            let unopened_hover = ui::workspace_unopened_at(view, state, mouse.column, mouse.row)
+                .map(|target| target.path);
+            update::set_workspace_unopened_hover(state, unopened_hover);
             *dirty = true;
         }
     } else if ui::agents_section_at(view, state, mouse.column, mouse.row)
