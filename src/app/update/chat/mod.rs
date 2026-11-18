@@ -489,6 +489,7 @@ pub fn on_turn_committed(
     {
         sync_session_selection(state, pane, &committed.session_id, &selection);
     }
+    crate::app::update::mark_pane_layout_dirty(state, pane);
     true
 }
 

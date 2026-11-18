@@ -5,6 +5,7 @@ pub(crate) mod commands;
 mod git;
 pub(crate) mod input;
 mod inventory;
+mod layout;
 pub(crate) mod mouse;
 pub(crate) mod overlay;
 mod paste;
@@ -405,6 +406,7 @@ async fn run_loop(
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
+        dirty |= layout::pump_lazy_chat_loads(state);
         dirty |= persistence.pump(state);
         // 工作区集合、cwd（含 linked worktree / 子目录）或信任状态变化时精准刷新 AGENTS.md 与项目级 MCP。
         let current_agents_scopes = inventory::agents_md_scopes(state, persistence);

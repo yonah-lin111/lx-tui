@@ -91,7 +91,9 @@ pub fn drag_pane_boundary(
 
 /// 结束主区窗格拖拽。
 pub fn end_pane_resize(state: &mut AppState) {
-    state.resizing_pane = None;
+    if state.resizing_pane.take().is_some() {
+        super::workspace::mark_workspace_layout_dirty(state, state.active_workspace);
+    }
 }
 
 /// 更新主区窗格分割线悬停状态；返回是否发生变化。

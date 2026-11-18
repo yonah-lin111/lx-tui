@@ -180,6 +180,11 @@ pub fn create_workspace_with_cwd(state: &mut AppState, target_cwd: Option<PathBu
                 path: cwd.to_path_buf(),
                 name: base,
             });
+        state
+            .effects
+            .push(crate::app::effects::Effect::RestoreWorkspaceLayout {
+                path: cwd.to_path_buf(),
+            });
     }
     super::workspace_history::exit_workspace_history(state);
     clear_selection(state);
@@ -231,6 +236,7 @@ fn create_terminal_tab(state: &mut AppState, target: usize) -> Option<PaneId> {
     workspace.active_tab = workspace.tabs.len().saturating_sub(1);
     let from = state.active_workspace;
     state.active_workspace = target;
+    mark_workspace_layout_dirty(state, target);
     if state.prompt_pinned.is_none() {
         swap_display_prompt(state, from, target);
     }
@@ -249,10 +255,12 @@ pub fn create_agent_tab(state: &mut AppState, workspace: usize, command: &str) -
     let pane = create_terminal_tab(state, workspace)?;
     let target = state.pane_mut_anywhere(pane)?;
     target.agent = None;
+    target.terminal_agent_command = Some(command.to_string());
     target.pending_launch = Some(PendingAgentLaunch {
         command: command.to_string(),
         at: Instant::now() + AGENT_LAUNCH_DELAY,
     });
+    mark_workspace_layout_dirty(state, workspace);
     Some(pane)
 }
 
@@ -370,6 +378,7 @@ pub(crate) fn sync_workspace_cwd(state: &mut AppState, workspace: usize, pane: P
             name: workspace_label(&record_path, home_dir().as_deref()),
             path: record_path,
         });
+    mark_workspace_layout_dirty(state, target_ws);
 }
 
 /// 切换当前工作区；越界忽略。
@@ -427,6 +436,7 @@ pub fn create_tab(state: &mut AppState) {
     if let Some(pane) = created {
         super::chat::refresh_lx_status(state, pane);
     }
+    mark_workspace_layout_dirty(state, state.active_workspace);
 }
 
 /// 取工作区活跃标签根窗格作为 `@` 候选快照来源。
@@ -437,11 +447,18 @@ fn mention_inventory_source(workspace: &Workspace) -> Option<&Pane> {
 
 /// 切换当前工作区的标签；越界忽略。
 pub fn switch_tab(state: &mut AppState, index: usize) {
-    let workspace = state.active_workspace_mut();
-    if index >= workspace.tabs.len() {
-        return;
+    let changed = {
+        let workspace = state.active_workspace_mut();
+        if index >= workspace.tabs.len() {
+            return;
+        }
+        let changed = workspace.active_tab != index;
+        workspace.active_tab = index;
+        changed
+    };
+    if changed {
+        mark_workspace_layout_dirty(state, state.active_workspace);
     }
-    workspace.active_tab = index;
     clear_selection(state);
     super::focus::focus_panes(state);
     super::chat::refresh_active_tab_lx_status(state);
@@ -471,6 +488,23 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     let removed_active = target == state.active_workspace;
     let display_removed = target == state.prompt_workspace();
     let removed_git = state.workspaces[target].git.clone();
+    // 关闭工作区前若不存在同目录副本，抢救其当前布局快照落库。
+    if let Some(cwd) = state.workspaces[target].cwd.clone() {
+        let has_sibling = state
+            .workspaces
+            .iter()
+            .enumerate()
+            .any(|(i, ws)| i != target && ws.cwd.as_deref() == Some(cwd.as_path()));
+        if !has_sibling {
+            let layout = state.workspaces[target].to_persisted_layout();
+            state
+                .effects
+                .push(crate::app::effects::Effect::SaveWorkspaceLayoutSnapshot {
+                    path: cwd,
+                    layout,
+                });
+        }
+    }
     // 被关闭工作区若在显示态，其编辑缓冲先提交落库再销毁。
     if display_removed {
         commit_prompt_buffer(state, target);
@@ -572,6 +606,7 @@ pub(crate) fn close_tab(state: &mut AppState, workspace: usize, tab: usize) {
         state.agent_hover = None;
         state.agent_scroll_drag = None;
     }
+    mark_workspace_layout_dirty(state, workspace);
     clear_selection(state);
 }
 
@@ -613,4 +648,5 @@ pub(crate) fn close_pane(state: &mut AppState, workspace: usize, tab: usize, pan
     {
         state.lx_selection_autoscroll = None;
     }
+    mark_workspace_layout_dirty(state, workspace);
 }

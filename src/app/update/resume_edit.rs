@@ -236,6 +236,9 @@ pub fn on_session_renamed(
         entry.title = title.to_string();
         changed = true;
     }
+    if changed {
+        super::workspace::mark_pane_layout_dirty(state, pane);
+    }
     changed
 }
 

@@ -848,6 +848,7 @@ pub(crate) fn split_pane(
         target.lx.chat.selection = Some(selection);
     }
     super::chat::refresh_lx_status(state, created);
+    super::workspace::mark_workspace_layout_dirty(state, workspace);
     true
 }
 

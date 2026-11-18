@@ -85,12 +85,12 @@
 - [x] 修改 `src/db/service/chat.rs`：调整 `load_chat_session_into_pane` 与 `on_session_loaded_full`，保证恢复阶段预置同 `session_id` 时保留 `agent_title_override`，且懒加载遇到已删会话时静默退回空白欢迎页
 
 #### 2.3 变更脏标、启动/开区恢复与懒加载编排
-- [ ] 修改 `src/app/update/workspace.rs`、`pane.rs`、`agent_title.rs`、`dialog.rs`（`RenameTarget::Tab`）、`menu.rs`（`close_agent`）、`chat/mod.rs`、`chat/session.rs`、`chat/web.rs`、`tiling` 拖拽松开：标记 `layout_dirty`；在 `close_workspace` 移除前推入 `SaveWorkspaceLayoutSnapshot`；新开工作区入口触发恢复效应（跳过重复同路径副本）
-- [ ] 新建 `src/event/layout.rs` 并接入 `src/main.rs`、`src/event/mod.rs`、`src/event/session.rs`：
+- [x] 修改 `src/app/update/workspace.rs`、`pane.rs`、`agent_title.rs`、`dialog.rs`（`RenameTarget::Tab`）、`menu.rs`（`close_agent`）、`chat/mod.rs`、`chat/session.rs`、`chat/web.rs`、`tiling` 拖拽松开：标记 `layout_dirty`；在 `close_workspace` 移除前推入 `SaveWorkspaceLayoutSnapshot`；新开工作区入口触发恢复效应（跳过重复同路径副本）
+- [x] 新建 `src/event/layout.rs` 并接入 `src/main.rs`、`src/event/mod.rs`、`src/event/session.rs`：
   - `main.rs` 在 `load_workspace_history` 后调用 `persistence.restore_workspace_layout(&mut state, 0)`；
   - `event/layout.rs` 处理可见 `PaneView::Lx` 且 `pending_lazy_load == true` 的 `lx-native` 窗格自动按需入队 `Effect::LoadChatSession`（切 Tab / 切工作区 / 切视图 / 发消息时触发）；
   - `event/session.rs` 的 `poll_active_agents` 实现 `restoring_agent` 5 秒宽限期保护，并维护 `terminal_agent_command`
-- [ ] 补充端到端与模块单元测试：
+- [x] 补充端到端与模块单元测试：
   - `src/app/state/workspace_layout.rs` 测试快照提取；
   - `src/db/service/tests/` 或 `src/db/service/layout.rs` 测试恢复、`session_id` 失效回退、重复目录不重复拉起；
   - `src/event/tests/` 测试懒加载按需触发、`restoring_agent` 宽限期保护、退出兜底落盘

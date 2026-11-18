@@ -61,6 +61,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
             .push(crate::app::effects::Effect::ResetAiWebSession { site: ai_web_site });
     }
     refresh_lx_status(state, pane);
+    crate::app::update::mark_pane_layout_dirty(state, pane);
     true
 }
 
@@ -317,6 +318,7 @@ pub fn on_session_loaded_full(
             });
     }
     crate::app::update::clear_lx_selection_for(state, pane);
+    crate::app::update::mark_pane_layout_dirty(state, pane);
     true
 }
 

@@ -97,6 +97,7 @@ pub fn remove_agent_title(
         return;
     };
     pane_state.set_agent_title_override(kind, None);
+    super::workspace::mark_workspace_layout_dirty(state, workspace);
 }
 
 /// 页是否仍存在于指定工作区的提示词树中。
@@ -209,6 +210,7 @@ pub fn commit_agent_title(state: &mut AppState) {
         .and_then(|tab_state| tab_state.pane_mut(pane))
     {
         pane_state.set_agent_title_override(kind, title);
+        super::workspace::mark_workspace_layout_dirty(state, workspace);
     }
 }
 

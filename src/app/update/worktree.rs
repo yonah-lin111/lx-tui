@@ -194,12 +194,15 @@ pub fn ensure_main_workspace(state: &mut AppState, index: usize) -> Option<usize
     workspace.name_is_manual = saved_manual.is_some();
     workspace.git = Some(WorkspaceGit {
         repo_root: repo_root.clone(),
-        checkout_path: repo_root,
+        checkout_path: repo_root.clone(),
         is_linked: false,
         branch: main_branch.clone(),
         main_branch,
     });
     state.workspaces.insert(insert_at, workspace);
+    state
+        .effects
+        .push(Effect::RestoreWorkspaceLayout { path: repo_root });
     if state.active_workspace >= insert_at {
         state.active_workspace += 1;
     }
@@ -401,6 +404,9 @@ pub(super) fn open_worktree_checkout(
     state.effects.push(Effect::RecordWorkspace {
         path: entry.path.clone(),
         name: base,
+    });
+    state.effects.push(Effect::RestoreWorkspaceLayout {
+        path: entry.path.clone(),
     });
     let child = insert_at;
     state.active_workspace = child;

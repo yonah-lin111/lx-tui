@@ -74,7 +74,7 @@ fn run_tui(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         let _ = lx_tui::chat::agent::ensure_global_agents_md(&root);
     }
     let mut state = AppState::demo();
-    let persistence = Persistence::start(database_worktree().as_deref());
+    let mut persistence = Persistence::start(database_worktree().as_deref());
     // 全局 prompt 历史：库不可用时内部降级为空历史，不阻断启动。
     persistence.load_prompt_history(&mut state);
     // 全局 todo 列表：库不可用时内部降级为空列表，不阻断启动。
@@ -85,6 +85,8 @@ fn run_tui(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     persistence.load_workspace_history(&mut state);
+    // 启动时仅恢复当前启动工作区的 Tab/Pane/Agent 结构与会话标识，不提前读消息表。
+    persistence.restore_workspace_layout(&mut state, 0);
     let mut tui = Tui::init()?;
     let result = event::run(&mut tui, &mut state, &config, persistence);
     tui.restore()?;

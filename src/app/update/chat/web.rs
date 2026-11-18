@@ -598,6 +598,7 @@ pub fn on_ai_web_session_bound(
     {
         changed |= target.lx.chat.set_session_title(Some(title));
     }
+    crate::app::update::mark_pane_layout_dirty(state, pane);
     changed
 }
 
@@ -803,6 +804,7 @@ pub fn on_ai_web_session_loaded(
     target.lx.chat.follow_bottom = true;
     crate::app::update::clear_lx_selection_for(state, pane);
     super::refresh_lx_status(state, pane);
+    crate::app::update::mark_pane_layout_dirty(state, pane);
     true
 }
 

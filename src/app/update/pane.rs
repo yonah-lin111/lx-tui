@@ -773,6 +773,7 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
         super::selection::clear_lx_selection_for(state, id);
     }
     super::chat::refresh_lx_status(state, id);
+    super::workspace::mark_pane_layout_dirty(state, id);
 }
 
 /// 切换 AI Web 目标站点；切换站点时停止在途流、清空跨站点残留会话与编辑态，并更新底部状态行。
@@ -805,6 +806,7 @@ pub fn set_ai_web_site(state: &mut AppState, id: PaneId, site: crate::app::state
     }
     super::selection::clear_lx_selection_for(state, id);
     super::chat::refresh_lx_status(state, id);
+    super::workspace::mark_pane_layout_dirty(state, id);
 }
 
 /// 切换窗格主内容视图（lx 页 ↔ 终端）；返回是否变化。
@@ -857,6 +859,7 @@ pub fn toggle_pane_view(state: &mut AppState, id: PaneId) -> bool {
         // 与 opencode 的实时选择不同，这里必须立即补一次。
         super::chat::refresh_lx_status(state, id);
     }
+    super::workspace::mark_pane_layout_dirty(state, id);
     true
 }
 
@@ -959,11 +962,15 @@ pub fn update_pane_agent(
     let kind_changed = previous_kind != next_kind;
     if kind_changed {
         pane.terminal_agent_title = None;
+        if next_kind.is_none() {
+            pane.terminal_agent_command = None;
+        }
     }
     pane.agent = snapshot;
     if kind_changed {
         // Agent 退出或换种类后，指向旧条目的菜单/标题弹窗必须失效。
         super::close_agent_overlays_for_pane(state, id);
+        super::workspace::mark_pane_layout_dirty(state, id);
     }
     true
 }
@@ -988,6 +995,7 @@ pub fn focus_agent_pane_view(state: &mut AppState, pane: PaneId, target_view: Pa
     }
     super::focus::focus_pane(state, pane);
     clear_selection(state);
+    super::workspace::mark_workspace_layout_dirty(state, state.active_workspace);
     true
 }
 

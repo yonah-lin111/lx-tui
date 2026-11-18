@@ -397,6 +397,7 @@ fn commit_rename(state: &mut AppState) {
                 return;
             };
             tab_state.name = Some(name);
+            super::workspace::mark_workspace_layout_dirty(state, workspace);
         }
         RenameTarget::PromptFolder { .. } | RenameTarget::PromptItem { .. } => {
             commit_prompt_rename(state, target, name);
