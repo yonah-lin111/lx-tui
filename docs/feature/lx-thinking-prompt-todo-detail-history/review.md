@@ -1,6 +1,7 @@
 # Feature Code Review：`lx` 思考档位循环、Prompt 页绑定 Todo 与后台详情追问历史
 
 - **审查对象**：worktree `.worktrees/lx-thinking-prompt-todo-detail-history`（分支 `feature/lx-thinking-prompt-todo-detail-history`，基准 `dev` `9ddd3671`，含未提交精修改动）
+- **合并记录**：全部 P1–P3 修复与回归测试落地为 `703e3b6d`，经 `--no-ff` 合并入 `dev`（merge `f37a8460`，无冲突）；合并后 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、全量 `cargo test`（6246 passed, 8 ignored）通过，worktree 与分支已清理。
 - **审查方式**：三路并行静态审查 + 关键调用链源码核验 + 项目规范（`AGENTS.md`、`docs/standards/`、`docs/web/`）逐条对照
 - **严重度定义**：
   - **P0**：崩溃 / Panic / 不可逆数据丢失 / 安全破坏（**本次发现 0 项**）

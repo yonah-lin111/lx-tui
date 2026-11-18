@@ -1,6 +1,6 @@
 # `lx` 思考等级快捷键循环、Prompt 页绑定 Todo 与后台详情追问输入历史实施任务
 
-- 状态：**已完成 Tasks 1–7（所有 Code Review 缺陷已修复并通过全量测试，待用户 `cargo run` 实机核验与确认合并）**
+- 状态：**已合并到 `dev`（merge `f37a8460`）；Tasks 1–7 全部完成，工作区与分支已清理**
 - 关联设计：`docs/feature/lx-thinking-prompt-todo-detail-history/design.md`
 - 审查报告：`docs/feature/lx-thinking-prompt-todo-detail-history/review.md`
 
@@ -142,4 +142,5 @@
 - [x] `rtk cargo fmt --check`
 - [x] `rtk cargo clippy --all-targets -- -D warnings`
 - [x] 精确跑受影响测试集（`input`、`db`、`app::prompt`、`app::state::todo`、`app::update::chat`、`app::update::prompt`、`ui::right_panel::prompt`、`event`），随后全量 `rtk cargo test`
-- [ ] 由用户运行 `cargo run` 交互验证 `Ctrl+T` 切换观感、`/addTodo` 面板及底部 Todo 栏、Subagent/BTW 追问历史手感
+- [x] 合并到 `dev`：`--no-ff` 合并 `feature/lx-thinking-prompt-todo-detail-history`（merge `f37a8460`），无冲突；合并后 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 与全量 `cargo test`（6246 passed）通过
+- [x] 用户已确认合入；`cargo run` 实机交互验证由用户在合并后的 `dev` 继续确认

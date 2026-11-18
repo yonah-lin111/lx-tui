@@ -1,6 +1,6 @@
 # `lx` 思考等级快捷键循环、Prompt 页绑定 Todo 与后台详情追问输入历史设计
 
-- 状态：**已完成（Code Review P1–P3 缺陷已全部修复，待实机核验与合入）**
+- 状态：**已合并到 `dev`（merge `f37a8460`）；Code Review P1–P3 缺陷全部修复，全量测试通过**
 - 关联文档：`docs/feature/lx-thinking-prompt-todo-detail-history/task.md`、`docs/feature/lx-thinking-prompt-todo-detail-history/review.md`
 - 适用范围：`src/input/`、`src/app/actions.rs`、`src/app/state/`、`src/app/prompt/`、`src/app/markdown/`、`src/app/effects.rs`、`src/app/update/`、`src/db/`、`src/event/`、`src/ui/`
 - 架构约束：
