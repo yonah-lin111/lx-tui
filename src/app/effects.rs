@@ -513,7 +513,7 @@ pub enum Effect {
     /// 保存指定工作区的完整标签、窗格与 Agent 记录快照（如关闭工作区前抢救落盘）。
     SaveWorkspaceLayoutSnapshot {
         path: PathBuf,
-        layout: crate::app::state::workspace_layout::PersistedWorkspaceLayout,
+        layout: crate::db::workspace_layout::PersistedWorkspaceLayout,
     },
     /// 新开工作区后从数据库恢复该路径上次保存的标签、窗格与 Agent 记录（不主动读消息）。
     RestoreWorkspaceLayout { path: PathBuf },

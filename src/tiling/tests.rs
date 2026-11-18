@@ -455,4 +455,46 @@ fn from_snapshot_rejects_corrupt_or_out_of_bounds_snapshots() {
         .is_none(),
         "非有限 ratio 必须拒绝"
     );
+    for bad_ratio in [0.0_f32, -0.2, 1.0, 1.5] {
+        assert!(
+            TileLayout::from_snapshot(&TileLayoutSnapshot {
+                root: TileNodeSnapshot::Split {
+                    horizontal: true,
+                    ratio: bad_ratio,
+                    first: Box::new(TileNodeSnapshot::Pane(0)),
+                    second: Box::new(TileNodeSnapshot::Pane(1)),
+                },
+                focus: 0,
+                collapsed: None,
+            })
+            .is_none(),
+            "越界 ratio {bad_ratio} 必须拒绝"
+        );
+    }
+
+    // 超宽/超高屏产生的合法极端比例（如 0.05）应原样保留，不被强行截断。
+    let (extreme, _) = TileLayout::from_snapshot(&TileLayoutSnapshot {
+        root: TileNodeSnapshot::Split {
+            horizontal: true,
+            ratio: 0.05,
+            first: Box::new(TileNodeSnapshot::Pane(0)),
+            second: Box::new(TileNodeSnapshot::Pane(1)),
+        },
+        focus: 0,
+        collapsed: None,
+    })
+    .expect("0.05 合法比例应恢复");
+    assert_eq!(
+        extreme.snapshot(),
+        TileLayoutSnapshot {
+            root: TileNodeSnapshot::Split {
+                horizontal: true,
+                ratio: 0.05,
+                first: Box::new(TileNodeSnapshot::Pane(0)),
+                second: Box::new(TileNodeSnapshot::Pane(1)),
+            },
+            focus: 0,
+            collapsed: None,
+        }
+    );
 }

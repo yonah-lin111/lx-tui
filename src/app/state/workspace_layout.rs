@@ -1,80 +1,65 @@
-//! 工作区顶部标签、BSP 窗格树与侧栏 Agent 记录的纯数据持久化快照及抽取逻辑。
+//! 工作区顶部标签、BSP 窗格树与侧栏 Agent 记录的快照抽取与枚举转换逻辑。
 
 use crate::app::prompt::PromptPageId;
 use crate::app::state::lx::{AiWebSite, LxEntry, ai_web_remote_session, is_ai_web_session};
 use crate::app::state::{AgentTitleOverride, PaneKind, PaneView, Workspace};
+pub use crate::db::workspace_layout::{
+    PersistedAgent, PersistedAgentSlot, PersistedPane, PersistedTab, PersistedTileLayout,
+    PersistedTileNode, PersistedWorkspaceLayout,
+};
 use crate::detect::{ALL_AGENT_KINDS, AgentKind, identify_agent, launch_names};
-use crate::tiling::TileLayoutSnapshot;
+use crate::tiling::{TileLayoutSnapshot, TileNodeSnapshot};
 
-/// 同一窗格内可并存的两个 Agent 槽位。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PersistedAgentSlot {
-    Lx,
-    Terminal,
-}
-
-impl PersistedAgentSlot {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Lx => "lx",
-            Self::Terminal => "terminal",
-        }
-    }
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "lx" => Some(Self::Lx),
-            "terminal" => Some(Self::Terminal),
-            _ => None,
-        }
+fn to_persisted_node(node: &TileNodeSnapshot) -> PersistedTileNode {
+    match node {
+        TileNodeSnapshot::Pane(ordinal) => PersistedTileNode::Pane(*ordinal),
+        TileNodeSnapshot::Split {
+            horizontal,
+            ratio,
+            first,
+            second,
+        } => PersistedTileNode::Split {
+            horizontal: *horizontal,
+            ratio: *ratio,
+            first: Box::new(to_persisted_node(first)),
+            second: Box::new(to_persisted_node(second)),
+        },
     }
 }
 
-/// 工作区级完整布局与在开 Agent 持久化快照（不依赖 serde）。
-#[derive(Debug, Clone, PartialEq)]
-pub struct PersistedWorkspaceLayout {
-    pub active_tab: usize,
-    pub tabs: Vec<PersistedTab>,
-    pub agents: Vec<PersistedAgent>,
+fn to_snapshot_node(node: &PersistedTileNode) -> TileNodeSnapshot {
+    match node {
+        PersistedTileNode::Pane(ordinal) => TileNodeSnapshot::Pane(*ordinal),
+        PersistedTileNode::Split {
+            horizontal,
+            ratio,
+            first,
+            second,
+        } => TileNodeSnapshot::Split {
+            horizontal: *horizontal,
+            ratio: *ratio,
+            first: Box::new(to_snapshot_node(first)),
+            second: Box::new(to_snapshot_node(second)),
+        },
+    }
 }
 
-/// 单个顶部标签的持久化快照。
-#[derive(Debug, Clone, PartialEq)]
-pub struct PersistedTab {
-    pub position: usize,
-    pub name: Option<String>,
-    pub layout: TileLayoutSnapshot,
-    pub panes: Vec<PersistedPane>,
+/// 平铺拓扑快照转为 DB 侧持久化记录。
+pub fn to_persisted_tile_layout(snapshot: &TileLayoutSnapshot) -> PersistedTileLayout {
+    PersistedTileLayout {
+        root: to_persisted_node(&snapshot.root),
+        focus: snapshot.focus,
+        collapsed: snapshot.collapsed,
+    }
 }
 
-/// 标签内单个窗格的视图与入口持久化快照。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PersistedPane {
-    pub pane_ordinal: usize,
-    pub view: String,
-    pub kind: String,
-    pub lx_entry: String,
-    pub ai_web_site: String,
-}
-
-/// 挂在某窗格上的单条 Agent 持久化记录（`lx-*` 或终端外部 CLI Agent）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PersistedAgent {
-    pub tab_position: usize,
-    pub pane_ordinal: usize,
-    pub slot: PersistedAgentSlot,
-    pub lx_entry: Option<String>,
-    pub ai_web_site: Option<String>,
-    pub lx_session_id: Option<String>,
-    pub lx_session_title: Option<String>,
-    pub model_provider: Option<String>,
-    pub model_id: Option<String>,
-    pub model_variant: Option<String>,
-    pub terminal_agent_kind: Option<String>,
-    pub terminal_command: Option<String>,
-    pub title: Option<String>,
-    pub prompt_item_id: Option<i64>,
-    pub prompt_page_id: Option<i64>,
+/// DB 侧持久化记录还原为 `tiling` 模块拓扑快照。
+pub fn to_tile_layout_snapshot(layout: &PersistedTileLayout) -> TileLayoutSnapshot {
+    TileLayoutSnapshot {
+        root: to_snapshot_node(&layout.root),
+        focus: layout.focus,
+        collapsed: layout.collapsed,
+    }
 }
 
 pub fn pane_view_to_str(view: PaneView) -> &'static str {
@@ -182,7 +167,7 @@ impl Workspace {
         let mut tabs = Vec::with_capacity(self.tabs.len());
         let mut agents = Vec::new();
         for (tab_position, tab) in self.tabs.iter().enumerate() {
-            let layout = tab.layout.snapshot();
+            let layout = to_persisted_tile_layout(&tab.layout.snapshot());
             let pane_ids = tab.layout.pane_ids();
             let mut panes = Vec::with_capacity(pane_ids.len());
             for (pane_ordinal, pane_id) in pane_ids.into_iter().enumerate() {
@@ -237,9 +222,15 @@ impl Workspace {
 
                 // 2. 终端外部 CLI Agent：包括已探测到的前景 Agent 与尚在 150ms 延迟队列内的启动命令。
                 let terminal_kind = pane.agent.as_ref().map(|snap| snap.kind).or_else(|| {
-                    pane.pending_launch
-                        .as_ref()
-                        .and_then(|launch| identify_agent(&launch.command))
+                    pane.pending_launch.as_ref().and_then(|launch| {
+                        identify_agent(&launch.command).or_else(|| {
+                            launch
+                                .command
+                                .split_whitespace()
+                                .next()
+                                .and_then(identify_agent)
+                        })
+                    })
                 });
                 if let Some(kind) = terminal_kind {
                     let command = pane

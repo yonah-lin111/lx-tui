@@ -10,17 +10,19 @@ use std::time::Instant;
 use crate::app::effects::Effect;
 use crate::app::overlay::Overlay;
 use crate::app::state::AppState;
-use crate::app::state::workspace_layout::PersistedWorkspaceLayout;
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
+use crate::db::workspace_layout::PersistedWorkspaceLayout;
 use crate::ui::text;
 
 use super::Database;
 
 mod chat;
+mod chat_load;
 mod layout;
 mod workspace;
 
+pub(crate) use layout::TERMINAL_AGENT_RESTORE_GRACE;
 use workspace::{move_reject_message, prompt_key_for, workspace_index};
 
 /// 单次泵送内效应执行的轮数上限（效应可级联产生新效应，如信任授予后的续作）。
@@ -161,6 +163,33 @@ impl Persistence {
             tracing::warn!(%error, "recording initial workspace failed");
         }
         self.reload_workspace_history(state);
+    }
+
+    /// 在 `reconcile_sessions` 之前优先执行排队中的 `RestoreWorkspaceLayout` 效应，
+    /// 避免为即将被替换的临时空白工作区多起一次无意义的 shell PTY。
+    pub fn pump_restore_layouts(&mut self, state: &mut AppState) -> bool {
+        if !state
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::RestoreWorkspaceLayout { .. }))
+        {
+            return false;
+        }
+        let effects = std::mem::take(&mut state.effects);
+        let mut remaining = Vec::with_capacity(effects.len());
+        let mut changed = false;
+        for effect in effects {
+            if let Effect::RestoreWorkspaceLayout { path } = effect {
+                changed |= self.restore_workspace_layout_for_path(state, &path);
+            } else {
+                remaining.push(effect);
+            }
+        }
+        if !state.effects.is_empty() {
+            remaining.extend(std::mem::take(&mut state.effects));
+        }
+        state.effects = remaining;
+        changed
     }
 
     /// 执行全部待办效应并惰性载入显示中工作区的提示词树；返回状态是否有变化。

@@ -197,3 +197,87 @@ fn lazy_load_of_deleted_native_session_silently_falls_back_to_blank() {
         .expect("present");
     assert!(persisted.agents.is_empty(), "失效会话记录已从库中清理");
 }
+
+#[test]
+fn restore_skips_mismatched_ai_web_session_and_dirty_workspace_and_delete_evicts_cache() {
+    let db = Database::open_in_memory().expect("db");
+    let ws_path = PathBuf::from("/tmp/layout-mismatch-ws");
+    db.trust_workspace(&ws_path, "ws").expect("trust");
+    let mut persistence = Persistence::with_database(db);
+
+    // 写入一条 lx_entry='native' 却错误携带 'ai-web-*' session_id 的脏库记录。
+    let corrupt = crate::db::workspace_layout::PersistedWorkspaceLayout {
+        active_tab: 0,
+        tabs: vec![crate::db::workspace_layout::PersistedTab {
+            position: 0,
+            name: None,
+            layout: crate::db::workspace_layout::PersistedTileLayout {
+                root: crate::db::workspace_layout::PersistedTileNode::Pane(0),
+                focus: 0,
+                collapsed: None,
+            },
+            panes: vec![crate::db::workspace_layout::PersistedPane {
+                pane_ordinal: 0,
+                view: "lx".to_string(),
+                kind: "terminal".to_string(),
+                lx_entry: "native".to_string(),
+                ai_web_site: "deepseek".to_string(),
+            }],
+        }],
+        agents: vec![crate::db::workspace_layout::PersistedAgent {
+            tab_position: 0,
+            pane_ordinal: 0,
+            slot: crate::db::workspace_layout::PersistedAgentSlot::Lx,
+            lx_entry: Some("native".to_string()),
+            ai_web_site: Some("deepseek".to_string()),
+            lx_session_id: Some("ai-web-ds-bad".to_string()),
+            lx_session_title: None,
+            model_provider: None,
+            model_id: None,
+            model_variant: None,
+            terminal_agent_kind: None,
+            terminal_command: None,
+            title: Some("Bad".to_string()),
+            prompt_item_id: None,
+            prompt_page_id: None,
+        }],
+    };
+    persistence
+        .database()
+        .expect("db")
+        .save_workspace_layout(&ws_path, &corrupt)
+        .expect("save corrupt");
+
+    let mut state = AppState::demo();
+    state.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path.clone()));
+    assert!(persistence.restore_workspace_layout(&mut state, 0));
+    let pane_id = state.active_tab().root_pane().expect("pane");
+    let pane = state.pane_anywhere(pane_id).expect("pane");
+    assert_eq!(pane.lx.chat.session_id, None, "错配的 session_id 必须跳过");
+    assert!(!pane.lx.chat.pending_lazy_load);
+
+    // 删除历史工作区后缓存被清理，后续重保存同内容快照仍可再次写入 DB。
+    state
+        .effects
+        .push(crate::app::effects::Effect::DeleteWorkspaceHistory {
+            path: ws_path.clone(),
+        });
+    persistence.pump(&mut state);
+    assert_eq!(
+        persistence
+            .database()
+            .expect("db")
+            .load_workspace_layout(&ws_path)
+            .expect("load"),
+        None
+    );
+
+    // 已被用户标脏的工作区不被 restore_workspace_layout_for_path 覆写。
+    persistence
+        .database()
+        .expect("db")
+        .save_workspace_layout(&ws_path, &corrupt)
+        .expect("resave");
+    state.workspaces[0].layout_dirty = true;
+    assert!(!persistence.restore_workspace_layout_for_path(&mut state, &ws_path));
+}

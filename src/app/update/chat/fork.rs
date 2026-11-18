@@ -14,6 +14,9 @@ use crate::ui::text;
 /// 面板首项固定 `Full session`，其余为 `role=user && kind=chat` 的消息（最新在上）。
 /// 流式生成、本地命令执行、无会话或没有用户聊天消息时只给窗格内提示，不打开面板。
 pub fn open_fork_panel(state: &mut AppState, pane: PaneId) -> bool {
+    if super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
     let Some((session_id, mut entries)) = state.pane_anywhere(pane).and_then(|target| {
         if target.view != PaneView::Lx || target.lx.shell_mode() {
             return None;

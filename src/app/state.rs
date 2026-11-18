@@ -413,6 +413,7 @@ impl AppState {
                 prompt_panel: PromptPanel::new(),
                 lx_model: None,
                 layout_dirty: false,
+                git_pending: false,
             }],
             active_workspace: 0,
             workspace_history: WorkspaceHistoryPanel::new(),

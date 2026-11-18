@@ -527,13 +527,16 @@ pub fn workspace_drop_index(
     rows.get(slot.min(rows.len().saturating_sub(1)))
         .and_then(|entry| match &entry.kind {
             WorkspaceRowKind::Open { index, .. } => Some(*index),
-            WorkspaceRowKind::UnopenedWorktree { repo_root, .. } => {
-                state.workspaces.iter().rposition(|ws| {
-                    ws.git
-                        .as_ref()
-                        .is_some_and(|git| git.repo_root == *repo_root)
-                })
-            }
+            WorkspaceRowKind::UnopenedWorktree { repo_root, .. } => state
+                .group_parent_index(repo_root)
+                .and_then(|parent| state.workspace_block(parent).last().copied())
+                .or_else(|| {
+                    state.workspaces.iter().rposition(|ws| {
+                        ws.git
+                            .as_ref()
+                            .is_some_and(|git| git.repo_root == *repo_root)
+                    })
+                }),
         })
 }
 

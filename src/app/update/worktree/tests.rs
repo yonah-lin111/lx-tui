@@ -151,27 +151,38 @@ fn toggle_git_worktrees_expands_group_and_requests_refresh_then_hides() {
 
 #[test]
 fn open_unopened_worktree_checks_trust_and_inserts_into_group_without_jumping_after_other_repos() {
+    let base = std::env::temp_dir().join("lx-tui-test-wt-group-insert");
+    let feat_dir = base.join(".worktrees/feat");
+    let _ = std::fs::create_dir_all(&feat_dir);
+    let repo = std::fs::canonicalize(&base).unwrap_or(base.clone());
+    let feat = std::fs::canonicalize(&feat_dir).unwrap_or(feat_dir);
+
     let mut state = AppState::demo();
     state.workspaces[0].name = "main".to_string();
-    state.workspaces[0].cwd = Some(PathBuf::from("/repo"));
-    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
+    state.workspaces[0].cwd = Some(repo.clone());
+    state.workspaces[0].git = Some(git_info(
+        &repo.to_string_lossy(),
+        &repo.to_string_lossy(),
+        false,
+        Some("main"),
+    ));
     state
         .workspaces
         .push(Workspace::single_terminal("other".to_string(), None));
     state.repo_worktrees.insert(
-        PathBuf::from("/repo"),
+        repo.clone(),
         vec![
-            wt("/repo", Some("main")),
-            wt("/repo/.worktrees/feat", Some("feature/x")),
+            wt(&repo.to_string_lossy(), Some("main")),
+            wt(&feat.to_string_lossy(), Some("feature/x")),
         ],
     );
-    state.shown_git_worktrees.push(PathBuf::from("/repo"));
+    state.shown_git_worktrees.push(repo.clone());
 
     open_unopened_worktree(
         &mut state,
         UnopenedWorktreeTarget {
-            repo_root: PathBuf::from("/repo"),
-            path: PathBuf::from("/repo/.worktrees/feat"),
+            repo_root: repo.clone(),
+            path: feat.clone(),
             branch: Some("feature/x".to_string()),
             main_branch: Some("main".to_string()),
         },
@@ -192,8 +203,8 @@ fn open_unopened_worktree_checks_trust_and_inserts_into_group_without_jumping_af
     else {
         panic!("CheckTrust(OpenWorktree) expected");
     };
-    assert_eq!(path, PathBuf::from("/repo/.worktrees/feat"));
-    assert_eq!(root, Some(PathBuf::from("/repo")));
+    assert_eq!(path, feat);
+    assert_eq!(root, Some(repo.clone()));
 
     open_worktree_checkout(
         &mut state,
@@ -205,12 +216,13 @@ fn open_unopened_worktree_checks_trust_and_inserts_into_group_without_jumping_af
     );
     assert_eq!(
         state.workspaces[1].cwd,
-        Some(PathBuf::from("/repo/.worktrees/feat")),
+        Some(feat),
         "应插入到同仓库组末尾，而不是落到 other 之后"
     );
     assert_eq!(state.workspaces[2].name, "other");
     assert_eq!(state.active_workspace, 1);
-    assert!(state.is_git_worktrees_shown(Path::new("/repo")));
+    assert!(state.is_git_worktrees_shown(&repo));
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -247,4 +259,64 @@ fn closing_linked_worktree_while_shown_keeps_it_gray_and_does_not_enter_it() {
         rows[1].unopened_target().map(|t| t.path),
         Some(PathBuf::from("/repo/.worktrees/feat"))
     );
+}
+
+#[test]
+fn open_worktree_checkout_inherits_manual_name_and_apply_git_refresh_cleans_removed_linked() {
+    let base = std::env::temp_dir().join("lx-tui-test-wt-manual-name");
+    let feat_dir = base.join(".worktrees/feat");
+    let _ = std::fs::create_dir_all(&feat_dir);
+    let repo = std::fs::canonicalize(&base).unwrap_or(base.clone());
+    let feat = std::fs::canonicalize(&feat_dir).unwrap_or(feat_dir);
+
+    let mut state = AppState::demo();
+    state.workspaces[0].cwd = Some(repo.clone());
+    state.workspaces[0].git = Some(git_info(
+        &repo.to_string_lossy(),
+        &repo.to_string_lossy(),
+        false,
+        Some("main"),
+    ));
+    state
+        .workspace_history
+        .entries
+        .push(crate::app::state::WorkspaceHistoryEntry {
+            name: "Custom WT".to_string(),
+            path: feat.clone(),
+            exists: true,
+            trusted: true,
+            position: 0,
+            name_is_manual: true,
+            git: None,
+        });
+
+    open_worktree_checkout(
+        &mut state,
+        feat,
+        Some("feature/x".to_string()),
+        true,
+        repo.clone(),
+        Some("main".to_string()),
+    );
+    let opened = state.active_workspace();
+    assert_eq!(opened.name, "Custom WT");
+    assert!(opened.name_is_manual);
+
+    state.shown_git_worktrees.push(repo.clone());
+    state.collapsed_groups.push(repo.clone());
+    let active = state.active_workspace;
+    super::super::close_workspace(&mut state, active);
+    let main_checkout = state.workspaces[0].git.clone();
+    apply_git_refresh(
+        &mut state,
+        &repo,
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: main_checkout,
+            repo_root: Some(repo.clone()),
+            worktrees: vec![wt(&repo.to_string_lossy(), Some("main"))],
+        }),
+    );
+    assert!(!state.is_git_worktrees_shown(&repo));
+    assert!(!state.collapsed_groups.contains(&repo));
+    let _ = std::fs::remove_dir_all(&base);
 }

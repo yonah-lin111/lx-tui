@@ -142,6 +142,9 @@ fn arm(state: &mut AppState, pane: PaneId) -> Option<()> {
     // 必须显式排除这两种情况，否则 Esc 会被这里抢走，停止待命（含空 shell 模式退出）
     // 永远收不到按键。
     if !matches!(target.lx.chat.request, RequestState::Idle)
+        || (target.lx.entry == crate::app::state::LxEntry::Native
+            && target.lx.chat.pending_lazy_load)
+        || target.lx.chat.loading_session
         || target.lx.shell_mode()
         || target.lx.chat.has_running_shell()
         || target.lx.compact.is_running()
@@ -174,6 +177,9 @@ pub fn select_latest(state: &mut AppState, pane: PaneId) -> Option<()> {
         let target = state.pane_anywhere(pane)?;
         // 本地命令在途时拒绝：截断会删掉正在运行命令的记录，而进程仍在写文件。
         if !matches!(target.lx.chat.request, RequestState::Idle)
+            || (target.lx.entry == crate::app::state::LxEntry::Native
+                && target.lx.chat.pending_lazy_load)
+            || target.lx.chat.loading_session
             || target.lx.chat.has_running_shell()
             || target.lx.compact.is_running()
         {

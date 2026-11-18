@@ -193,3 +193,40 @@ fn duplicate_branch_index_spans_opened_and_unopened_worktrees() {
     assert!(lines.iter().any(|l| l.contains("  ├─ feature/x")));
     assert!(lines.iter().any(|l| l.contains("  └─ feature/x 2")));
 }
+
+#[test]
+fn workspace_drop_index_on_unopened_worktree_targets_group_not_duplicate_main() {
+    let mut state = AppState::demo();
+    state.workspaces[0].name = "main".to_string();
+    state.workspaces[0].cwd = Some(PathBuf::from("/repo"));
+    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
+    push_git_workspace(
+        &mut state,
+        "other",
+        "/other",
+        git_info("/other", "/other", false, Some("main")),
+    );
+    // 排在后面其它工作区之后的重复主 checkout（非组内成员）。
+    push_git_workspace(
+        &mut state,
+        "main 2",
+        "/repo",
+        git_info("/repo", "/repo", false, Some("main")),
+    );
+    state.repo_worktrees.insert(
+        PathBuf::from("/repo"),
+        vec![
+            wt_entry("/repo", Some("main"), false),
+            wt_entry("/repo/.worktrees/feat", Some("feature/x"), false),
+        ],
+    );
+    state.shown_git_worktrees.push(PathBuf::from("/repo"));
+
+    let view = view_for(&state);
+    let sections = layout::sidebar_sections(view.left_panel, false).expect("sections");
+    // 第 0 行为 main（0），第 1 行为未打开灰项 feat（属于组 0，而不是索引 2 的重复 main 2）。
+    assert_eq!(
+        workspace_drop_index(&view, &state, sections.workspaces.y + 1),
+        Some(0)
+    );
+}

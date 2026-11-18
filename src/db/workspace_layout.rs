@@ -1,86 +1,111 @@
-//! 工作区标签、窗格拓扑与在开 Agent 记录的 SQLite 持久化读写。
+//! 工作区标签、窗格拓扑与在开 Agent 记录的 SQLite 持久化读写与记录类型。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::app::state::workspace_layout::{
-    PersistedAgent, PersistedAgentSlot, PersistedPane, PersistedTab, PersistedWorkspaceLayout,
-};
-use crate::tiling::{TileLayoutSnapshot, TileNodeSnapshot};
-
 use super::{Database, Result, now_ms};
 
-#[derive(Debug, Serialize, Deserialize)]
+/// 同一窗格内可并存的两个 Agent 槽位。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersistedAgentSlot {
+    Lx,
+    Terminal,
+}
+
+impl PersistedAgentSlot {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Lx => "lx",
+            Self::Terminal => "terminal",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "lx" => Some(Self::Lx),
+            "terminal" => Some(Self::Terminal),
+            _ => None,
+        }
+    }
+}
+
+/// 可序列化的平铺树节点记录（叶节点以树序 0 基下标表示）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum SerTileNode {
+pub enum PersistedTileNode {
     Pane(usize),
     Split {
         horizontal: bool,
         ratio: f32,
-        first: Box<SerTileNode>,
-        second: Box<SerTileNode>,
+        first: Box<PersistedTileNode>,
+        second: Box<PersistedTileNode>,
     },
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct SerTileLayout {
-    root: SerTileNode,
-    focus: usize,
-    collapsed: Option<usize>,
+/// 可序列化的平铺布局记录。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersistedTileLayout {
+    pub root: PersistedTileNode,
+    pub focus: usize,
+    pub collapsed: Option<usize>,
 }
 
-fn ser_node(node: &TileNodeSnapshot) -> SerTileNode {
-    match node {
-        TileNodeSnapshot::Pane(ordinal) => SerTileNode::Pane(*ordinal),
-        TileNodeSnapshot::Split {
-            horizontal,
-            ratio,
-            first,
-            second,
-        } => SerTileNode::Split {
-            horizontal: *horizontal,
-            ratio: *ratio,
-            first: Box::new(ser_node(first)),
-            second: Box::new(ser_node(second)),
-        },
-    }
+/// 工作区级完整布局与在开 Agent 持久化快照。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersistedWorkspaceLayout {
+    pub active_tab: usize,
+    pub tabs: Vec<PersistedTab>,
+    pub agents: Vec<PersistedAgent>,
 }
 
-fn deser_node(node: SerTileNode) -> TileNodeSnapshot {
-    match node {
-        SerTileNode::Pane(ordinal) => TileNodeSnapshot::Pane(ordinal),
-        SerTileNode::Split {
-            horizontal,
-            ratio,
-            first,
-            second,
-        } => TileNodeSnapshot::Split {
-            horizontal,
-            ratio,
-            first: Box::new(deser_node(*first)),
-            second: Box::new(deser_node(*second)),
-        },
-    }
+/// 单个顶部标签的持久化快照。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersistedTab {
+    pub position: usize,
+    pub name: Option<String>,
+    pub layout: PersistedTileLayout,
+    pub panes: Vec<PersistedPane>,
 }
 
-fn encode_layout(layout: &TileLayoutSnapshot) -> std::result::Result<String, serde_json::Error> {
-    serde_json::to_string(&SerTileLayout {
-        root: ser_node(&layout.root),
-        focus: layout.focus,
-        collapsed: layout.collapsed,
-    })
+/// 标签内单个窗格的视图与入口持久化快照。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersistedPane {
+    pub pane_ordinal: usize,
+    pub view: String,
+    pub kind: String,
+    pub lx_entry: String,
+    pub ai_web_site: String,
 }
 
-fn decode_layout(raw: &str) -> Option<TileLayoutSnapshot> {
-    let parsed: SerTileLayout = serde_json::from_str(raw).ok()?;
-    Some(TileLayoutSnapshot {
-        root: deser_node(parsed.root),
-        focus: parsed.focus,
-        collapsed: parsed.collapsed,
-    })
+/// 挂在某窗格上的单条 Agent 持久化记录（`lx-*` 或终端外部 CLI Agent）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersistedAgent {
+    pub tab_position: usize,
+    pub pane_ordinal: usize,
+    pub slot: PersistedAgentSlot,
+    pub lx_entry: Option<String>,
+    pub ai_web_site: Option<String>,
+    pub lx_session_id: Option<String>,
+    pub lx_session_title: Option<String>,
+    pub model_provider: Option<String>,
+    pub model_id: Option<String>,
+    pub model_variant: Option<String>,
+    pub terminal_agent_kind: Option<String>,
+    pub terminal_command: Option<String>,
+    pub title: Option<String>,
+    pub prompt_item_id: Option<i64>,
+    pub prompt_page_id: Option<i64>,
+}
+
+fn encode_layout(layout: &PersistedTileLayout) -> std::result::Result<String, serde_json::Error> {
+    serde_json::to_string(layout)
+}
+
+fn decode_layout(raw: &str) -> Option<PersistedTileLayout> {
+    serde_json::from_str(raw).ok()
 }
 
 impl Database {
@@ -105,6 +130,8 @@ impl Database {
                 }
             })
             .collect();
+        let valid_tab_positions: HashSet<usize> =
+            encoded_tabs.iter().map(|(pos, _, _)| *pos).collect();
 
         let now = now_ms();
         let active_tab = i64::try_from(layout.active_tab).unwrap_or(0);
@@ -140,6 +167,9 @@ impl Database {
         }
 
         for tab in &layout.tabs {
+            if !valid_tab_positions.contains(&tab.position) {
+                continue;
+            }
             let tab_pos = i64::try_from(tab.position).unwrap_or(0);
             for pane in &tab.panes {
                 let pane_ord = i64::try_from(pane.pane_ordinal).unwrap_or(0);
@@ -161,6 +191,9 @@ impl Database {
         }
 
         for agent in &layout.agents {
+            if !valid_tab_positions.contains(&agent.tab_position) {
+                continue;
+            }
             let tab_pos = i64::try_from(agent.tab_position).unwrap_or(0);
             let pane_ord = i64::try_from(agent.pane_ordinal).unwrap_or(0);
             transaction.execute(

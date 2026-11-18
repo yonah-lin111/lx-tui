@@ -488,14 +488,15 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     let removed_active = target == state.active_workspace;
     let display_removed = target == state.prompt_workspace();
     let removed_git = state.workspaces[target].git.clone();
-    // 关闭工作区前若不存在同目录副本，抢救其当前布局快照落库。
+    // 关闭工作区前若为该 canonical 目录首个打开实例，抢救其当前布局快照落库（副本不覆盖主记录）。
     if let Some(cwd) = state.workspaces[target].cwd.clone() {
-        let has_sibling = state
-            .workspaces
-            .iter()
-            .enumerate()
-            .any(|(i, ws)| i != target && ws.cwd.as_deref() == Some(cwd.as_path()));
-        if !has_sibling {
+        let canon = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
+        let has_earlier_same_cwd = state.workspaces[..target].iter().any(|ws| {
+            ws.cwd.as_deref().is_some_and(|other| {
+                std::fs::canonicalize(other).unwrap_or_else(|_| other.to_path_buf()) == canon
+            })
+        });
+        if !has_earlier_same_cwd {
             let layout = state.workspaces[target].to_persisted_layout();
             state
                 .effects
@@ -573,6 +574,14 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
             }
         } else if main_open_cwd.is_none() {
             state.shown_git_worktrees.retain(|root| root != key);
+            state.collapsed_groups.retain(|group| group != key);
+            if !state
+                .workspaces
+                .iter()
+                .any(|ws| ws.git.as_ref().is_some_and(|other| other.repo_root == *key))
+            {
+                state.repo_worktrees.remove(key);
+            }
         }
     }
     clear_selection(state);

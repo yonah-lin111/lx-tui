@@ -8,10 +8,20 @@ use crate::app::state::{
     AppState, GitRetry, UnopenedWorktreeTarget, Workspace, WorkspaceGit, home_dir,
     unique_workspace_name, workspace_label,
 };
+use crate::app::toast::{Toast, ToastKind};
 use crate::app::trust::TrustTrigger;
 use crate::git;
+use crate::ui::text;
 
-use super::{clear_selection, swap_display_prompt, switch_workspace};
+use super::{clear_selection, show_toast, swap_display_prompt, switch_workspace};
+
+fn canonical_or_original(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn same_checkout_path(left: &Path, right: &Path) -> bool {
+    left == right || canonical_or_original(left) == canonical_or_original(right)
+}
 
 /// 查询失败后的首次重试间隔。
 const GIT_RETRY_BASE: Duration = Duration::from_secs(2);
@@ -26,8 +36,13 @@ fn git_retry_delay(attempts: u32) -> Duration {
         .min(GIT_RETRY_MAX)
 }
 
-/// 登记一次工作区 git 元数据查询；同一路径去重。
+/// 登记一次工作区 git 元数据查询；同一路径去重，并标记待解析工作区的 `git_pending`。
 pub fn request_git_refresh(state: &mut AppState, cwd: &Path) {
+    for workspace in &mut state.workspaces {
+        if workspace.git.is_none() && workspace.cwd.as_deref() == Some(cwd) {
+            workspace.git_pending = true;
+        }
+    }
     if state.git_requests.iter().any(|pending| pending == cwd) {
         return;
     }
@@ -119,6 +134,11 @@ pub fn retry_git_queries(state: &mut AppState, now: Instant) -> bool {
 /// 查询失败时保留旧元数据并安排退避重试，避免把“未知”误判成“无分支”。
 pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
     let GitRefresh::Resolved(resolved) = result else {
+        for workspace in &mut state.workspaces {
+            if workspace.cwd.as_deref() == Some(cwd) {
+                workspace.git_pending = false;
+            }
+        }
         state
             .git_retry
             .entry(cwd.to_path_buf())
@@ -130,7 +150,13 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
     };
     state.git_retry.remove(cwd);
     if let Some(repo_root) = resolved.repo_root {
-        state.repo_worktrees.insert(repo_root, resolved.worktrees);
+        state
+            .repo_worktrees
+            .insert(repo_root.clone(), resolved.worktrees);
+        if !state.repo_has_linked_worktrees(&repo_root) {
+            state.shown_git_worktrees.retain(|root| *root != repo_root);
+            state.collapsed_groups.retain(|group| *group != repo_root);
+        }
     }
     let git = resolved.checkout;
     let mut first_linked = Vec::new();
@@ -139,6 +165,7 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
             continue;
         }
         let first_metadata = workspace.git.is_none();
+        workspace.git_pending = false;
         workspace.git = git.clone();
         if first_metadata && git.as_ref().is_some_and(|git| git.is_linked) {
             first_linked.push(index);
@@ -157,7 +184,7 @@ pub fn ensure_main_workspace(state: &mut AppState, index: usize) -> Option<usize
     if !git.is_linked {
         return None;
     }
-    let repo_root = git.repo_root.clone();
+    let repo_root = canonical_or_original(&git.repo_root);
     if open_workspace_for_checkout(state, &repo_root).is_some() {
         return None;
     }
@@ -178,7 +205,9 @@ pub fn ensure_main_workspace(state: &mut AppState, index: usize) -> Option<usize
         .entries
         .iter()
         .find(|entry| {
-            entry.path == repo_root && entry.name_is_manual && !entry.name.trim().is_empty()
+            same_checkout_path(&entry.path, &repo_root)
+                && entry.name_is_manual
+                && !entry.name.trim().is_empty()
         })
         .map(|entry| entry.name.clone());
     let effective_base = saved_manual.as_deref().unwrap_or(&base);
@@ -222,6 +251,8 @@ pub(super) fn open_worktree_checkout(
     repo_root: PathBuf,
     main_branch: Option<String>,
 ) {
+    let path = canonical_or_original(&path);
+    let repo_root = canonical_or_original(&repo_root);
     if let Some(index) = open_workspace_for_checkout(state, &path) {
         switch_workspace(state, index);
         super::focus::focus_panes(state);
@@ -229,13 +260,25 @@ pub(super) fn open_worktree_checkout(
         return;
     }
     let base = workspace_label(&path, home_dir().as_deref());
-    let name = unique_workspace_name(&base, |candidate| {
+    let saved_manual = state
+        .workspace_history
+        .entries
+        .iter()
+        .find(|entry| {
+            same_checkout_path(&entry.path, &path)
+                && entry.name_is_manual
+                && !entry.name.trim().is_empty()
+        })
+        .map(|entry| entry.name.clone());
+    let effective_base = saved_manual.as_deref().unwrap_or(&base);
+    let name = unique_workspace_name(effective_base, |candidate| {
         state
             .workspaces
             .iter()
             .any(|workspace| workspace.name == candidate)
     });
     let mut workspace = Workspace::single_terminal(name, Some(path.clone()));
+    workspace.name_is_manual = saved_manual.is_some();
     workspace.git = Some(WorkspaceGit {
         repo_root: repo_root.clone(),
         checkout_path: path.clone(),
@@ -245,14 +288,20 @@ pub(super) fn open_worktree_checkout(
     });
     let insert_at = if is_linked {
         state
-            .workspaces
-            .iter()
-            .rposition(|ws| {
-                ws.git
-                    .as_ref()
-                    .is_some_and(|git| git.repo_root == repo_root)
+            .group_parent_index(&repo_root)
+            .and_then(|parent| state.workspace_block(parent).last().map(|last| last + 1))
+            .or_else(|| {
+                state
+                    .workspaces
+                    .iter()
+                    .rposition(|ws| {
+                        ws.git
+                            .as_ref()
+                            .is_some_and(|git| git.repo_root == repo_root && git.is_linked)
+                    })
+                    .map(|pos| pos + 1)
             })
-            .map_or(state.workspaces.len(), |pos| pos + 1)
+            .unwrap_or(state.workspaces.len())
     } else {
         state.workspaces.len()
     };
@@ -315,7 +364,8 @@ pub fn toggle_git_worktrees(state: &mut AppState, target: usize) {
     }
 }
 
-/// 点击侧栏灰色未打开 worktree：已打开则直接切换，否则走信任校验按需打开并激活。
+/// 点击侧栏灰色未打开 worktree：已打开则直接切换，目录缺失时清理失效缓存并告警，
+/// 否则走信任校验按需打开并激活。
 pub fn open_unopened_worktree(state: &mut AppState, target: UnopenedWorktreeTarget) {
     if let Some(index) = open_workspace_for_checkout(state, &target.path) {
         switch_workspace(state, index);
@@ -324,14 +374,47 @@ pub fn open_unopened_worktree(state: &mut AppState, target: UnopenedWorktreeTarg
         return;
     }
     state.workspace_unopened_hover = None;
+    if !target.path.is_dir() {
+        if let Some(entries) = state.repo_worktrees.get_mut(&target.repo_root) {
+            entries.retain(|entry| !same_checkout_path(&entry.path, &target.path));
+        }
+        if !state.repo_has_linked_worktrees(&target.repo_root) {
+            state
+                .shown_git_worktrees
+                .retain(|root| *root != target.repo_root);
+            state
+                .collapsed_groups
+                .retain(|group| *group != target.repo_root);
+        }
+        if let Some(main_cwd) = state.workspaces.iter().find_map(|ws| {
+            ws.git
+                .as_ref()
+                .filter(|git| !git.is_linked && git.repo_root == target.repo_root)
+                .and_then(|_| ws.cwd.clone())
+        }) {
+            request_git_refresh(state, &main_cwd);
+        }
+        show_toast(
+            state,
+            Toast::new(
+                ToastKind::Danger,
+                text::TOAST_DIRECTORY_NOT_FOUND,
+                None,
+                Instant::now(),
+            ),
+        );
+        return;
+    }
+    let path = canonical_or_original(&target.path);
+    let repo_root = canonical_or_original(&target.repo_root);
     state.effects.push(Effect::CheckTrust {
-        path: target.path.clone(),
-        root: Some(target.repo_root.clone()),
+        path: path.clone(),
+        root: Some(repo_root.clone()),
         trigger: TrustTrigger::OpenWorktree {
-            path: target.path,
+            path,
             branch: target.branch,
             is_linked: true,
-            repo_root: target.repo_root,
+            repo_root,
             main_branch: target.main_branch,
         },
     });
@@ -373,8 +456,11 @@ fn open_workspace_for_checkout(state: &AppState, path: &Path) -> Option<usize> {
         workspace
             .git
             .as_ref()
-            .is_some_and(|git| git.checkout_path == path)
-            || workspace.cwd.as_deref() == Some(path)
+            .is_some_and(|git| same_checkout_path(&git.checkout_path, path))
+            || workspace
+                .cwd
+                .as_deref()
+                .is_some_and(|cwd| same_checkout_path(cwd, path))
     })
 }
 

@@ -683,7 +683,7 @@ fn open_new_history_workspace(state: &mut AppState, entry: WorkspaceHistoryEntry
     state
         .workspace_history
         .hidden_worktrees
-        .retain(|hidden| hidden != &entry.path);
+        .retain(|hidden| !same_workspace_path(hidden, &entry.path));
     let default_base = workspace_label(&entry.path, home_dir().as_deref());
     let is_manual = entry.name_is_manual && !entry.name.trim().is_empty();
     let base = if is_manual {

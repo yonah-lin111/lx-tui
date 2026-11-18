@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 
-use crate::app::state::workspace_layout::{
-    PersistedAgent, PersistedAgentSlot, PersistedPane, PersistedTab, PersistedWorkspaceLayout,
-};
 use crate::db::Database;
-use crate::tiling::{TileLayoutSnapshot, TileNodeSnapshot};
+use crate::db::workspace_layout::{
+    PersistedAgent, PersistedAgentSlot, PersistedPane, PersistedTab, PersistedTileLayout,
+    PersistedTileNode, PersistedWorkspaceLayout,
+};
 
 #[test]
 fn save_and_load_workspace_layout_roundtrip_and_overwrite() {
@@ -24,12 +24,12 @@ fn save_and_load_workspace_layout_roundtrip_and_overwrite() {
             PersistedTab {
                 position: 0,
                 name: Some("Editor".to_string()),
-                layout: TileLayoutSnapshot {
-                    root: TileNodeSnapshot::Split {
+                layout: PersistedTileLayout {
+                    root: PersistedTileNode::Split {
                         horizontal: true,
                         ratio: 0.4,
-                        first: Box::new(TileNodeSnapshot::Pane(0)),
-                        second: Box::new(TileNodeSnapshot::Pane(1)),
+                        first: Box::new(PersistedTileNode::Pane(0)),
+                        second: Box::new(PersistedTileNode::Pane(1)),
                     },
                     focus: 1,
                     collapsed: Some(0),
@@ -54,8 +54,8 @@ fn save_and_load_workspace_layout_roundtrip_and_overwrite() {
             PersistedTab {
                 position: 1,
                 name: None,
-                layout: TileLayoutSnapshot {
-                    root: TileNodeSnapshot::Pane(0),
+                layout: PersistedTileLayout {
+                    root: PersistedTileNode::Pane(0),
                     focus: 0,
                     collapsed: None,
                 },
@@ -136,8 +136,8 @@ fn save_and_load_workspace_layout_roundtrip_and_overwrite() {
         tabs: vec![PersistedTab {
             position: 0,
             name: None,
-            layout: TileLayoutSnapshot {
-                root: TileNodeSnapshot::Pane(0),
+            layout: PersistedTileLayout {
+                root: PersistedTileNode::Pane(0),
                 focus: 0,
                 collapsed: None,
             },

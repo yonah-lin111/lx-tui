@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/sidebar-git-worktrees-and-agent-persistence/`
 - **关联任务清单**：[`task.md`](task.md)
-- **状态**：**已审核确认，执行中**
+- **状态**：**已实现并通过评审修复（`P0`–`P3` 全部闭环）**
 - **规范依据**：
   - `AGENTS.md`
   - `docs/standards/project-directory-structure.md`
@@ -19,7 +19,7 @@
 |---|---|---|
 | **工作区行模型与渲染** | `src/app/state/workspace.rs:280-369`、`src/ui/left_panel/mod.rs:100-201`（792 行）：Active 列表的 `WorkspaceRow` 仅遍历已打开的 `AppState.workspaces`；只有当同 `repo_root` 已有 `>= 1` 个已打开的 `is_linked` worktree 时才成组显示父项箭头 `▾`/`▸`（`style::accent()`）；否则普通 Git 仓库渲染为平铺项，名称左侧（`❯ ` 右侧）显示 `• `（`WORKSPACE_ITEM_ICON`）。行最右端没有任何符号。 | 1. 后台 Git 刷新需保留该仓库完整的 `entries: Vec<git::WorktreeEntry>`，使单开主仓库也能识别“存在 linked worktree”；<br>2. 将该主项的 `• ` 替换为 `▸`/`▾`；<br>3. 未打开的 worktree 作为轻量预览行（`WorkspaceRowKind::UnopenedWorktree`）按需展开在父项下方，整行使用灰色（`style::muted_on_border()`/`style::muted()`）。 |
 | **树形子项 `•` 渲染** | `src/ui/left_panel/mod.rs:158-163`（Active）与 `src/ui/left_panel/history.rs:216-221`（History，974 行）均在 `├─ ` / `└─ ` 之后追加了 `• `；`src/ui/tests.rs`、`src/ui/left_panel/tests.rs`、`src/ui/left_panel/history.rs` 均有对应断言。 | 按需求统一移除 Active 列表与 History (`[≡]`) 列表所有 `├─` / `└─` 子项后的 `• `，同步更新对应测试与 `tui-design-requirements.md`。 |
-| **工作区右键菜单与 Trust** | `src/app/update/menu.rs:39-75`（844 行）：工作区菜单固定顺序 `NewTerminal` →（`git.is_some()`）`OpenWorktree` → `OpenPrompt` →（`cwd.is_some()`）`CopyPath` → `RenameWorkspace` →（`len > 1`）`CloseWorkspace`。打开未打开 worktree 走 `Effect::CheckTrust` + `TrustTrigger::OpenWorktree`（`src/app/trust.rs`）。 | 新增 `MenuCommand::ToggleGitWorktrees` 放在 `OpenWorktree` 后（仅非 linked 且存在 linked worktree 的主仓库显示），文案随开启态显示 `Show git worktrees` / `Hide git worktrees`。点击未打开灰项直接复用 `TrustTrigger::OpenWorktree` 打开。 |
+| **工作区右键菜单与 Trust** | `src/app/update/menu.rs`：工作区菜单固定顺序 `NewTerminal` →（`!git.is_linked && repo_has_linked_worktrees`）`ShowGitWorktrees` / `HideGitWorktrees` → `OpenPrompt` →（`cwd.is_some()`）`CopyPath` → `RenameWorkspace` →（`len > 1`）`CloseWorkspace`。打开未打开 worktree 走 `Effect::CheckTrust` + `TrustTrigger::OpenWorktree { path, branch, is_linked, repo_root, main_branch }`（`src/app/trust.rs`）。原冗余的 `OpenWorktree` 菜单项与 `WorktreeOpen` 弹窗已在收口重构中移除，打开工作区菜单时顺带异步 `request_git_refresh` 保持实时发现。 | 新增 `MenuCommand::ShowGitWorktrees` / `MenuCommand::HideGitWorktrees` 放在 `NewTerminal` 后（仅非 linked 且存在 linked worktree 的主仓库显示），固化菜单打开瞬间文案。点击未打开灰项直接走 `TrustTrigger::OpenWorktree` 打开。 |
 | **Git 后台查询** | `src/event/git.rs:23-46`（88 行）已调用 `git::query_worktrees(&cwd)` 拿到完整 `WorktreeList`，但构造 `GitRefresh` 时丢弃了 `list.entries`。 | 让 `GitRefresh::Resolved` 一并携带 `(repo_root, entries)` 写入 `AppState.repo_worktrees`，零额外进程开销即可实时感知盘上所有 worktree。 |
 | **Agents 分区与标题** | `src/app/state/compact.rs:24-58`、`src/app/state/pane.rs:54-133`、`src/app/state/lx.rs:446-454`：左侧 `Agents` 分区由当前激活工作区下各 `Tab` 的 `layout.pane_ids()` 树序派生，含 `SidebarAgentKind::Lx`（需 `has_active_session()`）与 `SidebarAgentKind::Terminal(AgentKind)`；标题覆盖 `AgentTitleOverride { text, prompt: Option<AgentPromptRef> }` 仅存内存。 | 必须完整记录每个工作区的 `Tab` 序列（名称、激活索引）、`TileLayout` 树、各窗格 `PaneView`、存活 `Lx`/`Terminal` Agent 的入口/命令/`session_id`/模型/标题与 Prompt 页绑定。 |
 | **持久化与启动流程** | `src/db/mod.rs` 当前 `SCHEMA_VERSION = 33`；`src/db/workspace.rs`（978 行，接近 1000 行上限）；`src/event/mod.rs`（997 行，已逼近 1000 行上限）；`src/main.rs:76-90` 启动时仅构建单工作区单终端 `AppState::demo()`，没有任何 Tab/Pane/Agent 表与启动恢复逻辑；`src/ui/main_content/lx.rs:620` 仅在 `has_history(lx) || loading_session` 时绘制聊天历史。 | 1. 严守单文件 1000 行上限：DB 读写放新文件 `src/db/workspace_layout.rs`，服务执行放 `src/db/service/layout.rs`，事件编排放 `src/event/layout.rs`，测试放独立子模块；<br>2. 新增 `SCHEMA_VERSION = 34` 四张持久化表（外键级联到 `workspace(external_id)`）；<br>3. `Lx` 恢复时设置 `session_id` + `pending_lazy_load = true` 而不读消息表；用户实际查看/切到该窗格时后台懒加载。 |
@@ -53,50 +53,49 @@
 src/
   tiling.rs                          新增 TileNodeSnapshot / TileLayoutSnapshot（纯标准库，不引 serde）
   app/
-    effects.rs                       新增 SaveWorkspaceLayout / SaveWorkspaceLayoutSnapshot / LoadWorkspaceLayout 等必要效应（或由 Persistence 快照同步）
-    overlay.rs                       MenuCommand 新增 ToggleGitWorktrees
-    state.rs                         AppState 新增 repo_worktrees、shown_git_worktrees、workspace_unopened_hover、
-                                     layout_sync_dirty（或按 Workspace.layout_dirty）
+    effects.rs                       新增 SaveWorkspaceLayoutSnapshot / RestoreWorkspaceLayout 效应
+    overlay.rs                       MenuCommand 新增 ShowGitWorktrees / HideGitWorktrees（并移除 OpenWorktree / WorktreeOpen）
+    state.rs                         AppState 新增 repo_worktrees、shown_git_worktrees、workspace_unopened_hover
     state/
-      pane.rs                        Pane 新增 terminal_agent_command、restoring_agent_until
-      lx/chat.rs                     LxChat 新增 pending_lazy_load: bool
-      workspace.rs                   Workspace 新增 layout_dirty；WorkspaceRow 升级为含 Open / UnopenedWorktree 的结构；
+      pane.rs                        Pane 新增 terminal_agent_command、restoring_agent
+      lx/chat.rs & chat/queries.rs   LxChat 新增 pending_lazy_load: bool（按职责拆出 queries.rs 保持 ≤ 1000 行）
+      workspace.rs                   Workspace 新增 layout_dirty、git_pending；WorkspaceRow 升级为含 Open / UnopenedWorktree；
                                      workspace_rows() 纳入 repo_worktrees 与 shown_git_worktrees
-      workspace_layout.rs     [新建] 纯数据持久化快照 DTO 与 Workspace ↔ PersistedWorkspaceLayout 互转（≤ 400 行）
+      workspace_layout.rs     [新建] Workspace ↔ PersistedWorkspaceLayout（DB DTO）转换与快照抽取
     update/
-      menu.rs                        open_workspace_menu 追加 ToggleGitWorktrees；activate_menu 分派
+      menu.rs                        open_workspace_menu 追加 ShowGitWorktrees / HideGitWorktrees 并刷新 git；activate_menu 分派
       worktree.rs                    apply_git_refresh 写入 repo_worktrees；新增 toggle_git_worktrees / open_unopened_worktree；
-                                     open_worktree_checkout 插入到同仓库组末尾后并标记 layout_dirty
-      workspace.rs                   close_workspace 关闭前保存被关工作区布局快照；tab/pane 变更标记 layout_dirty；
-                                     switch_workspace / switch_tab / create_tab 触发当前聚焦窗格懒加载检查
-      pane.rs                        set_lx_entry / set_ai_web_site / toggle_pane_view / update_pane_agent / focus_agent_pane_view 标记脏位与懒加载触发
+                                     open_worktree_checkout 插入到同仓库组末尾后、继承历史自定义名；移除 WorktreeOpen 弹窗逻辑
+      workspace.rs                   close_workspace 关闭首开主工作区前保存布局快照；tab/pane 变更标记 layout_dirty
+      pane.rs & pane/runtime.rs      set_lx_entry / set_ai_web_site / toggle_pane_view / update_pane_agent / focus_agent_pane_view 标记脏位（拆出 runtime.rs 保持 ≤ 1000 行）
       agent_title.rs                 commit_agent_title / remove_agent_title 标记工作区 layout_dirty
-      workspace_list.rs              新增 set_workspace_unopened_hover；clamp/scroll 对接完整 rows 长度
+      interaction.rs                 新增 set_workspace_unopened_hover；next_deadline 纳入 restoring_agent 截止时刻
+      workspace_list.rs              clamp/scroll 对接完整 rows 长度
   db/
     mod.rs                           SCHEMA_VERSION 升为 34，重导出 workspace_layout 公共类型
     migration.rs                     新增 migrate_v34_workspace_layout
     migration/schema.rs              新增 SCHEMA_V34_WORKSPACE_LAYOUT DDL
-    workspace_layout.rs       [新建] SQLite 读写：save_workspace_layout / load_workspace_layout / mark_dirty（≤ 450 行）
-    service.rs                       pump 调用 sync_dirty_workspace_layouts；shutdown 兜底同步；公开 restore_workspace_layout
+    workspace_layout.rs       [新建] 纯 DB 记录类型（PersistedWorkspaceLayout / PersistedTileLayout 等）与 SQLite CRUD（≤ 450 行）
+    service.rs                       pump 调用 sync_dirty_workspace_layouts；shutdown 兜底同步；公开 pump_restore_layouts / restore_workspace_layout
     service/layout.rs         [新建] Persistence 对工作区布局/Agents 的装配、恢复与变更指纹对比缓存（≤ 450 行）
-    service/chat.rs                  load_chat_session_into_pane：区分懒加载时 session 失效的静默降级、保留已恢复的 agent_title_override
+    service/chat.rs & chat_load.rs   load_chat_session_into_pane 拆出 chat_load.rs（≤ 1000 行）：懒加载失效静默降级、保留已恢复的 agent_title_override
   event/
-    git.rs                           GitRefresh::Resolved 携带 repo_root 与 Vec<git::WorktreeEntry>
-    layout.rs                 [新建] 启动/新开工作区后恢复触发、可见窗格 lx-native 懒加载派发、退出前全量同步（≤ 250 行）
-    session.rs                       poll_active_agents 增加 restoring_agent_until 宽限期保护与 terminal_agent_command 记录
+    git.rs                           GitRefresh::Resolved 携带 repo_root 与 Vec<git::WorktreeEntry>（移除 WorktreeListed）
+    layout.rs                 [新建] 启动/新开工作区后可见窗格 lx-native 懒加载派发（等待首次 git_pending 解析完成）
+    session.rs                       poll_active_agents 增加 restoring_agent 5s 宽限保护；reconcile_sessions 在 PTY spawn 时刻锚定启动延迟与宽限
     mouse/hit.rs                     handle_sidebar_press 支持点击未打开灰项触发打开；workspace_group_toggle_at 受 can_toggle_collapse 门控
     mouse/hover.rs                   更新 workspace_unopened_hover
-    overlay.rs                       open_right_click_menu 对未打开灰项不弹出 Opened 菜单
-    mod.rs                           只加极少量钩子调用 event::layout（保持 < 1000 行）
+    overlay.rs                       open_right_click_menu 对未打开灰项返回 false（关闭旧菜单且不弹新菜单）
+    mod.rs                           循环头部先执行 pump_restore_layouts 再 reconcile_sessions，并接入 event::layout（≤ 1000 行）
   main.rs                            run_tui 在 load_workspace_history 之后调用 persistence.restore_workspace_layout(&mut state, 0)
   ui/
     left_panel/mod.rs                workspace_items 适配新 WorkspaceRow（▸ 默认色/蓝色、UnopenedWorktree 灰字、子项去掉 `•`）
-    left_panel/history.rs            paint_rows 子项去掉 `•`（Line 216-221），同步 history tests 偏移
-    left_panel/tests.rs              原有 `└─ •` 断言更新；新增测试下沉至 tests/git_worktrees.rs
+    left_panel/history.rs            paint_rows 子项去掉 `•`，同步 history tests 偏移
+    left_panel/tests/mod.rs          原有 `└─ •` 断言更新；新增测试下沉至 tests/git_worktrees.rs
     left_panel/tests/git_worktrees.rs [新建] Git 工作区切换/灰字/三角颜色/关闭回灰专项测试
-    overlay/menu.rs                  ToggleGitWorktrees 按工作区 shown 状态映射 `Show git worktrees` / `Hide git worktrees`
-    text/workspace.rs                新增 MENU_SHOW_GIT_WORKTREES / MENU_HIDE_GIT_WORKTREES
-    tests.rs                         同步更新历史遗留的 `  ├─ • ` / `  └─ • ` 渲染断言
+    overlay/menu.rs                  ShowGitWorktrees / HideGitWorktrees 映射 `Show git worktrees` / `Hide git worktrees`
+    text/workspace.rs                新增 MENU_SHOW_GIT_WORKTREES / MENU_HIDE_GIT_WORKTREES（移除 WORKTREE_OPEN_*）
+    tests.rs                         同步更新历史遗留的 `  ├─ • ` / `  └─ • ` 渲染断言并清理 WorktreeOpen 弹窗测试
 ```
 
 > 说明：`src/ui/left_panel/tests.rs` 当前已有 1308 行。遵循 `code-writing-standards.md`“按场景聚类拆分，单文件建议 ≤ 1000 行、上限 1500 行”，新增的 Git 工作区专项测试放在独立子模块文件（如将 `src/ui/left_panel/tests.rs` 转为 `src/ui/left_panel/tests/mod.rs` + `git_worktrees.rs`，或直接在该 `tests.rs` 内声明 `mod git_worktrees;` 指向 `src/ui/left_panel/tests/git_worktrees.rs`）。
@@ -227,17 +226,17 @@ pub struct WorkspaceRow {
    pub const MENU_HIDE_GIT_WORKTREES: &str = "Hide git worktrees";
    ```
 2. **`src/app/overlay.rs`**：
-   - `MenuCommand` 新增 `ToggleGitWorktrees`（无需二次确认，`requires_confirm()` 返回 `false`）。
-   - `OverlayTarget::Workspace(usize)` 沿用；同时为避免菜单打开期间文案因状态突变漂移，可在打开菜单时固化或直接在 `ui/overlay/menu.rs` 读取目标工作区对应 `repo_root` 是否在 `state.shown_git_worktrees` 中决定显示 `MENU_SHOW_GIT_WORKTREES` / `MENU_HIDE_GIT_WORKTREES`（菜单打开期间只有鼠标/键盘操作菜单本身，状态不会漂移）。
+   - `MenuCommand` 新增 `ShowGitWorktrees` 与 `HideGitWorktrees`（无需二次确认，`requires_confirm()` 返回 `false`），同时移除已被侧栏直出取代的 `MenuCommand::OpenWorktree` 与 `Overlay::WorktreeOpen`。
+   - `OverlayTarget::Workspace(usize)` 沿用；打开菜单时按当时状态选定 `ShowGitWorktrees` 或 `HideGitWorktrees`，菜单打开期间文案稳定不漂移。
 3. **`src/app/update/menu.rs::open_workspace_menu`**：
    - 命令顺序：
      1. `NewTerminal`
-     2. 若 `workspace.git.is_some()`：`OpenWorktree`
-     3. 若 `workspace.git.as_ref().is_some_and(|git| !git.is_linked && state.repo_has_linked_worktrees(&git.repo_root))`：`ToggleGitWorktrees`
-     4. `OpenPrompt`
-     5. 若 `workspace.cwd.is_some()`：`CopyPath`
-     6. `RenameWorkspace`
-     7. 若 `state.workspaces.len() > 1`：`CloseWorkspace`
+     2. 若 `workspace.git.as_ref().is_some_and(|git| !git.is_linked && state.repo_has_linked_worktrees(&git.repo_root))`：`ShowGitWorktrees` / `HideGitWorktrees`
+     3. `OpenPrompt`
+     4. 若 `workspace.cwd.is_some()`：`CopyPath`
+     5. `RenameWorkspace`
+     6. 若 `state.workspaces.len() > 1`：`CloseWorkspace`
+   - 若 `workspace.git.is_some()`，打开菜单时顺带异步调用 `request_git_refresh(state, cwd)`，保持磁盘 worktree 实时可见。
 4. **`toggle_git_worktrees(state, target)`（`src/app/update/worktree.rs`）**：
    - 取 `target` 的 `git`（要求 `!git.is_linked`）；取 `repo_root = git.repo_root.clone()`。
    - 若 `repo_root` 当前不在 `state.shown_git_worktrees` 中：
@@ -276,12 +275,13 @@ pub struct WorkspaceRow {
    - 当关闭一个 `git.is_linked` 工作区时，先收集其 `cwd` 与 `git` 信息；
    - 若关闭的是当前激活工作区：切换到相邻其他工作区（注意：已被移除的该 worktree 不再在 `state.workspaces` 中，因此**绝不会进入它**；若关闭的是非激活工作区，激活工作区索引仅按位置前移调整，同样不进入它）；
    - 若主工作区仍打开且该 `repo_root` 在 `state.shown_git_worktrees` 中，同时确保 `state.repo_worktrees[repo_root]` 包含这条被关 worktree（若原先不在缓存中则补入一条 `git::WorktreeEntry` 并可触发一次后台刷新核实磁盘存在性），使该条目立即以**灰色未打开子项**形态留在父项树下，且 `active_workspace` 停留在原处（不进入）。
-4. **左键点击未打开灰项（`src/event/mouse/hit.rs` & `src/app/update/worktree.rs`）**：
-   - `ui::workspace_unopened_at(view, state, column, row) -> Option<UnopenedWorktreeTarget>` 命中未打开灰项行；
-   - `handle_sidebar_press` 命中后调用 `update::open_unopened_worktree(state, target)`：
-     - 聚焦回主区或保留流程：发出 `Effect::CheckTrust { path, root: Some(repo_root), trigger: TrustTrigger::OpenWorktree { ... } }`；
-     - 信任通过后 `open_worktree_checkout` 创建该工作区，**插入到同仓库组在 `state.workspaces` 中的末尾成员之后**（而非单纯 `push` 到所有工作区最后，防止插到后面其他仓库下面），并激活它；
-     - 因为 `repo_root` 仍在 `state.shown_git_worktrees` 中，列表继续展开显示，只是该行由灰色变为正常默认字体色并在行首显示 `❯`。
+- **左键点击未打开灰项（`src/event/mouse/hit.rs` & `src/app/update/worktree.rs`）**：
+  - `ui::workspace_unopened_at(view, state, column, row) -> Option<UnopenedWorktreeTarget>` 命中未打开灰项行；
+  - `handle_sidebar_press` 命中后调用 `update::open_unopened_worktree(state, target)`：
+    - 若磁盘目录已删除（`!target.path.is_dir()`），清理 `repo_worktrees` 缓存、刷新主工作区并弹全局 Danger Toast `TOAST_DIRECTORY_NOT_FOUND`；
+    - 否则发出 `Effect::CheckTrust { path, root: Some(repo_root), trigger: TrustTrigger::OpenWorktree { path, branch, is_linked, repo_root, main_branch } }`；
+    - 信任通过后 `open_worktree_checkout` 继承历史自定义名称、按 `group_parent_index` + `workspace_block` **插入到同仓库组末尾成员之后**（避免受独立重复主 checkout 干扰）并激活它；
+    - 因为 `repo_root` 仍在 `state.shown_git_worktrees` 中，列表继续展开显示，只是该行由灰色变为正常默认字体色并在行首显示 `❯`。
 5. **右键与拖拽隔离**：
    - 右键落在 `UnopenedWorktree` 行上：不打开 `OverlayTarget::Workspace` 菜单（可忽略或保持原处，不误命中父项或下一行）；
    - 左键点击 `UnopenedWorktree` 行不触发 `begin_workspace_drag`；拖拽其他工作区块越过该行时，落点映射到该组或目标项对应的有效 `Open` 索引。
@@ -568,19 +568,19 @@ pub struct PersistedAgent {
   3. Agent 生命周期：`on_turn_committed`、`on_session_loaded_full`、`new_session`、`set_lx_entry`、`set_ai_web_site`、`on_ai_web_session_loaded`、`update_pane_agent`（仅当 `kind_changed` 时写库，状态圆点闪烁 `Idle <-> Working` **不**触发写库！）、`set_agent_title_override`（`commit_agent_title` / `remove_agent_title`）、`close_agent`。
 - **落库执行路径**：
   - `Persistence::pump(state)` 末尾调用 `self.sync_dirty_workspace_layouts(state)`：只检查 `ws.layout_dirty == true` 的工作区，导出 `PersistedWorkspaceLayout`，若与 `self.cached_layouts.get(canon_path)` 不同则写库并更新缓存，随后复位 `ws.layout_dirty = false`；
-  - `close_workspace(state, target)` 在 `state.workspaces.remove(target)` 之前，若目标非重复副本且存在 `cwd`，将该工作区当前快照通过 `Effect::SaveWorkspaceLayoutSnapshot { path, layout }` 推入效应队列（或仅保存合法非空白状态，保证闭窗后再次打开能还原）；
+  - `close_workspace(state, target)` 在 `state.workspaces.remove(target)` 之前，若目标为该 canonical 目录的首个打开实例且存在 `cwd`，将该工作区当前快照通过 `Effect::SaveWorkspaceLayoutSnapshot { path, layout }` 推入效应队列（后开副本不覆盖主记录）；
   - `Persistence::shutdown(state)` 遍历所有在开工作区再做一次最终 diff 同步（确保即使窗口分屏拖动比例等未置脏的小变更也安全落盘）。
 
 ### 4.6 恢复接入点与 `lx-native` 按需懒加载
 
 1. **所有打开工作区入口统一接入恢复**：
-   - **启动主工作区**（`src/main.rs:87`）：`persistence.load_workspace_history(&mut state);` 之后立即执行 `persistence.restore_workspace_layout(&mut state, 0);`；
-   - **后续动态打开的工作区**（`ensure_main_workspace`、`open_new_history_workspace`、`open_worktree_checkout`、`create_workspace_with_cwd`）：发出 `Effect::RestoreWorkspaceLayout { path }`，由同一帧 `persistence.pump(state)` 执行 `restore_workspace_layout_for_path(state, &path)`（仅在目标工作区刚被新创建、尚未产生用户改动且无重复打开实例时应用）。
+   - **启动主工作区**（`src/main.rs:89`）：`persistence.load_workspace_history(&mut state);` 之后立即执行 `persistence.restore_workspace_layout(&mut state, 0);`；
+   - **后续动态打开的工作区**（`ensure_main_workspace`、`open_new_history_workspace`、`open_worktree_checkout`、`create_workspace_with_cwd`）：发出 `Effect::RestoreWorkspaceLayout { path }`，由事件循环头部 `persistence.pump_restore_layouts(state)` 在 `reconcile_sessions` 之前优先执行（并在 `persistence.pump` 触发恢复后同步对齐 PTY 与懒加载，避免为临时空白窗格多起无意义 shell PTY）。
 2. **`lx-native` 按需懒加载（`src/event/layout.rs`）**：
-   - 在事件循环每轮（`run_loop` 中 `pump` 之前，及 `switch_workspace` / `switch_tab` / `toggle_pane_view` / `focus_pane` / `focus_agent_pane_view` 切换后）：
-   - 检查当前激活工作区、当前激活标签内处于可见态且 `view == PaneView::Lx` 的窗格（以及用户正提交消息 `chat::mod::try_send` 的目标窗格）：
+   - 在事件循环每轮检查当前激活工作区、当前激活标签内处于可见态且 `view == PaneView::Lx` 的窗格（若 `ws.git.is_none() && ws.git_pending` 则暂缓，待 `GitRefreshed` 解析出真实 `repo_root` 后立即触发）：
      - 若 `pane.lx.entry == LxEntry::Native && pane.lx.chat.pending_lazy_load` 且当前未在加载/未运行流：
        - 若存在 `session_id`：清 `pending_lazy_load = false`，置 `loading_session = true`，入队 `Effect::LoadChatSession { pane, session_id }`；
+       - 在 `pending_lazy_load || loading_session` 期间，`try_send`、`/compact`、`/fork`、`/rewind` 与 `!shell` 统一拦截并触发加载等待历史完整回填后再执行；
        - **其余非当前激活标签、或当前停在 `PaneView::Terminal` 的窗格，保持 `pending_lazy_load = true`，启动及空闲期完全不读取其消息列表**！
 3. **`load_chat_session_into_pane` 兼容懒加载边界（`src/db/service/chat.rs`）**：
    - 当 `on_session_loaded_full` 到达时：因为恢复阶段已经预置了 `pane.lx.chat.session_id = Some(sid)`，`session_changed` 为 `false`，所以已恢复的 `agent_title_override` **不会被清空**，完美保留侧栏标题与绑定！

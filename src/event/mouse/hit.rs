@@ -91,6 +91,8 @@ pub(crate) fn handle_sidebar_press(
     if let Some(target) = ui::workspace_unopened_at(view, state, column, row) {
         update::open_unopened_worktree(state, target);
         update::focus_sidebar(state);
+        ensure_workspace_visible(state, view);
+        reveal_active_tab(state, view);
         *dirty = true;
         return true;
     }

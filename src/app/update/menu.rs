@@ -46,23 +46,21 @@ pub fn open_workspace_menu(state: &mut AppState, target: usize, anchor: (u16, u1
     state.workspace_dragging = false;
     state.workspace_drag_moved = false;
     let mut commands = vec![MenuCommand::NewTerminal];
-    let refresh_cwd = state
-        .workspaces
-        .get(target)
-        .and_then(|workspace| workspace.cwd.clone());
+    let mut refresh_cwd = None;
     if let Some(workspace) = state.workspaces.get(target)
         && let Some(git) = workspace.git.as_ref()
-        && !git.is_linked
-        && state.repo_has_linked_worktrees(&git.repo_root)
     {
-        commands.push(if state.is_git_worktrees_shown(&git.repo_root) {
-            MenuCommand::HideGitWorktrees
-        } else {
-            MenuCommand::ShowGitWorktrees
-        });
+        refresh_cwd = workspace.cwd.clone();
+        if !git.is_linked && state.repo_has_linked_worktrees(&git.repo_root) {
+            commands.push(if state.is_git_worktrees_shown(&git.repo_root) {
+                MenuCommand::HideGitWorktrees
+            } else {
+                MenuCommand::ShowGitWorktrees
+            });
+        }
     }
     if let Some(cwd) = refresh_cwd.as_deref() {
-        // 顺带异步刷新 git 元数据，让终端里新 `git worktree add` 出的目录能及时被发现。
+        // 仅对 git 工作区异步刷新元数据，让终端里新 `git worktree add` 出的目录能及时被发现。
         request_git_refresh(state, cwd);
     }
     commands.push(MenuCommand::OpenPrompt);
@@ -251,9 +249,19 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     };
     state.agent_scroll_drag = None;
     let workspace = state.active_workspace;
-    let bound = state.agent_title_has_binding(entry.pane_id, entry.kind);
+    let prompt_target =
+        agent_title_prompt(state, workspace, entry.tab_index, entry.pane_id, entry.kind);
+    let panel_loaded = state
+        .workspaces
+        .get(workspace)
+        .is_some_and(|ws| ws.prompt_panel.loaded);
+    let bound = if panel_loaded {
+        prompt_target.is_some()
+    } else {
+        state.agent_title_has_binding(entry.pane_id, entry.kind)
+    };
     let mut commands = vec![MenuCommand::NewAgent, MenuCommand::EditAgentTitle];
-    if agent_title_prompt(state, workspace, entry.tab_index, entry.pane_id, entry.kind).is_some() {
+    if prompt_target.is_some() {
         commands.push(MenuCommand::OpenPrompt);
     }
     if state

@@ -439,6 +439,14 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         .filter_map(|target| target.pending_launch.as_ref())
         .map(|launch| launch.at)
         .min();
+    // 启动恢复的终端 Agent 5 秒宽限截止时刻：无新输出时也必须按时唤醒收敛幽灵条目。
+    let restoring_agent = state
+        .all_pane_ids()
+        .into_iter()
+        .filter_map(|pane| state.pane_anywhere(pane))
+        .filter(|target| target.kind == crate::app::state::PaneKind::Terminal && !target.exited)
+        .filter_map(|target| target.restoring_agent.map(|(_, deadline)| deadline))
+        .min();
     [
         toast,
         lx_toast,
@@ -451,6 +459,7 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         recap,
         recap_elapsed,
         agent_launch,
+        restoring_agent,
     ]
     .into_iter()
     .flatten()

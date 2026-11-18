@@ -36,6 +36,8 @@ pub struct Workspace {
     pub lx_model: Option<crate::config::ai::ModelSelection>,
     /// 本工作区的 Tab/Pane/Agent 布局或标题是否自上次同步后发生变化。
     pub layout_dirty: bool,
+    /// 后台 Git 元数据查询是否已发出且尚未返回（用于阻止 linked worktree 首帧误判）。
+    pub git_pending: bool,
 }
 
 /// 工作区挂起的 prompt 草稿：编辑器完整状态与显式上下文根绑定。
@@ -279,6 +281,7 @@ impl Workspace {
             prompt_panel: PromptPanel::new(),
             lx_model: None,
             layout_dirty: false,
+            git_pending: false,
         }
     }
 
@@ -380,6 +383,7 @@ pub fn path_tail_two(path: &Path) -> String {
 pub fn current_workspace_identity() -> (Option<PathBuf>, String) {
     match std::env::current_dir() {
         Ok(path) => {
+            let path = std::fs::canonicalize(&path).unwrap_or(path);
             let name = workspace_label(&path, home_dir().as_deref());
             (Some(path), name)
         }
@@ -442,12 +446,30 @@ impl AppState {
             .any(|root| root.as_path() == repo_root)
     }
 
+    /// 指定仓库在当前工作区列表中的分组父项索引（创建最早的非 linked 主项）。
+    pub fn group_parent_index(&self, repo_root: &Path) -> Option<usize> {
+        if !self.repo_has_linked_worktrees(repo_root) {
+            return None;
+        }
+        self.workspaces
+            .iter()
+            .enumerate()
+            .filter(|(_, workspace)| {
+                workspace
+                    .git
+                    .as_ref()
+                    .is_some_and(|git| !git.is_linked && git.repo_root.as_path() == repo_root)
+            })
+            .map(|(index, _)| index)
+            .min_by_key(|index| self.workspace_created_key(*index))
+    }
+
     /// 侧栏可见行：同仓库存在 ≥1 个 linked worktree（已打开或磁盘上有）且含非 linked 主项时成组，
-    /// 根之后（索引更大）的 linked 项为子项；开启展示时在同组末位追加未打开磁盘 worktree 预览行。
+    /// 根之后（索引更大）的 linked 项紧跟父项作为子项；开启展示时在同组末位追加未打开磁盘 worktree 预览行。
     /// 重复主 checkout 与非组项为独立顶层行；折叠的组只保留父项与当前激活子项。
     ///
     /// linked 子项标签与组内更早子项重复时给出显示去重序号（含被折叠隐藏的子项，序号稳定）。
-    /// 列表保持工作区原始顺序，不做父项前置重排；渲染、命中与滚动共用此结果。
+    /// 渲染、命中与滚动共用此结果。
     pub fn workspace_rows(&self) -> Vec<WorkspaceRow> {
         use std::borrow::Cow;
 

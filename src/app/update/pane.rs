@@ -1,18 +1,16 @@
 //! 窗格与终端生命周期、PTY 喂入与 lx 视图交互。
 
-use std::path::Path;
-
 use ratatui::layout::Rect;
 
 use crate::app::actions::LxInput;
 use crate::app::prompt::geometry::prompt_body_split;
 use crate::app::state::{AppState, Lx, PaneKind, PaneView};
-use crate::detect::PaneAgentSnapshot;
 use crate::tiling::{self, PaneId};
 
 use super::selection::{WHEEL_LINES, clear_selection};
 
 mod popups;
+mod runtime;
 mod task_page;
 
 #[cfg(test)]
@@ -22,6 +20,12 @@ pub use popups::{
     hover_lx_slash, lx_mention_root_for_pane, scroll_lx_mention, scroll_lx_refer, scroll_lx_slash,
     select_lx_mention, select_lx_paste, select_lx_refer, select_lx_slash, switch_lx_mention_tab,
     sync_all_lx_mention_roots, sync_lx_mention_root, take_lx_mention_scan_requests,
+};
+#[cfg(test)]
+pub use runtime::focus_agent_pane;
+pub use runtime::{
+    feed_pane, focus_agent_pane_view, mark_pane_exited, set_terminal_scroll, update_pane_agent,
+    update_pane_cwd,
 };
 pub use task_page::{
     apply_task_paste, cycle_task_tab, enter_task_agent_edit, select_task_agent_filter,
@@ -915,99 +919,4 @@ pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
             }
         }
     }
-}
-
-/// 喂入窗格输出；返回需要写回 PTY 的响应。
-pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
-    state
-        .pane_mut_anywhere(id)
-        .map(|pane| pane.terminal.feed(bytes))
-        .unwrap_or_default()
-}
-
-/// 标记窗格进程已退出；保留最后一屏。
-pub fn mark_pane_exited(state: &mut AppState, id: PaneId) {
-    if let Some(pane) = state.pane_mut_anywhere(id) {
-        pane.exited = true;
-    }
-}
-
-/// 更新窗格 shell cwd（路径与标题标签）；任一变化返回 true（供置脏重绘）。
-pub fn update_pane_cwd(state: &mut AppState, id: PaneId, cwd: &Path, label: String) -> bool {
-    let Some(pane) = state.pane_mut_anywhere(id) else {
-        return false;
-    };
-    if pane.cwd.as_deref() == Some(cwd) && pane.cwd_label.as_deref() == Some(label.as_str()) {
-        return false;
-    }
-    pane.cwd = Some(cwd.to_path_buf());
-    pane.cwd_label = Some(label);
-    true
-}
-
-/// 更新窗格 Agent 快照（None 移除条目）；有变化返回 true（供置脏重绘）。
-pub fn update_pane_agent(
-    state: &mut AppState,
-    id: PaneId,
-    snapshot: Option<PaneAgentSnapshot>,
-) -> bool {
-    let Some(pane) = state.pane_mut_anywhere(id) else {
-        return false;
-    };
-    if pane.agent == snapshot {
-        return false;
-    }
-    let previous_kind = pane.agent.as_ref().map(|snapshot| snapshot.kind);
-    let next_kind = snapshot.as_ref().map(|snapshot| snapshot.kind);
-    let kind_changed = previous_kind != next_kind;
-    if kind_changed {
-        pane.terminal_agent_title = None;
-        if next_kind.is_none() {
-            pane.terminal_agent_command = None;
-        }
-    }
-    pane.agent = snapshot;
-    if kind_changed {
-        // Agent 退出或换种类后，指向旧条目的菜单/标题弹窗必须失效。
-        super::close_agent_overlays_for_pane(state, id);
-        super::workspace::mark_pane_layout_dirty(state, id);
-    }
-    true
-}
-
-/// 点击 Agents 条目：切到所属标签、聚焦窗格、将窗格主视图切至条目对应的 `target_view`（`Lx` 或 `Terminal`）、收回 prompt 焦点；返回是否成功。
-pub fn focus_agent_pane_view(state: &mut AppState, pane: PaneId, target_view: PaneView) -> bool {
-    let Some(tab_index) = state
-        .active_workspace()
-        .tabs
-        .iter()
-        .position(|tab| tab.pane(pane).is_some())
-    else {
-        return false;
-    };
-    state.active_workspace_mut().active_tab = tab_index;
-    if state
-        .active_tab()
-        .pane(pane)
-        .is_some_and(|target| target.view != target_view)
-    {
-        toggle_pane_view(state, pane);
-    }
-    super::focus::focus_pane(state, pane);
-    clear_selection(state);
-    super::workspace::mark_workspace_layout_dirty(state, state.active_workspace);
-    true
-}
-
-/// 点击 Agents 条目（仅测试兼容）：切到所属标签、聚焦窗格、lx 视图切回终端、收回 prompt 焦点；返回是否成功。
-#[cfg(test)]
-pub fn focus_agent_pane(state: &mut AppState, pane: PaneId) -> bool {
-    focus_agent_pane_view(state, pane, PaneView::Terminal)
-}
-
-/// 把终端窗格视口移动到距内容顶部 `offset` 行（0 为最旧一屏）；返回视口是否移动。
-pub fn set_terminal_scroll(state: &mut AppState, pane: PaneId, offset: usize) -> bool {
-    state.pane_mut_anywhere(pane).is_some_and(|target| {
-        target.kind == PaneKind::Terminal && target.terminal.scroll_to_content_offset(offset)
-    })
 }

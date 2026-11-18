@@ -184,7 +184,17 @@ pub(crate) fn poll_active_agents_at(
     now: Instant,
 ) -> bool {
     let mut changed = false;
-    for id in state.active_pane_ids() {
+    let mut ids = state.active_pane_ids();
+    for id in state.all_pane_ids() {
+        if !ids.contains(&id)
+            && state
+                .pane_anywhere(id)
+                .is_some_and(|pane| pane.restoring_agent.is_some())
+        {
+            ids.push(id);
+        }
+    }
+    for id in ids {
         let Some(pane) = state.pane_anywhere(id) else {
             continue;
         };
@@ -223,7 +233,7 @@ pub(crate) fn poll_active_agents_at(
 
 /// 按状态对齐 PTY 会话：新增终端窗格启动会话，被移除或非终端的窗格终止会话；幂等。
 pub(crate) fn reconcile_sessions(
-    state: &AppState,
+    state: &mut AppState,
     sessions: &mut HashMap<PaneId, PtySession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
 ) {
@@ -259,6 +269,15 @@ pub(crate) fn reconcile_sessions(
         match result {
             Ok(session) => {
                 sessions.insert(id, session);
+                let spawn_now = Instant::now();
+                if let Some(pane) = state.pane_mut_anywhere(id) {
+                    if let Some(launch) = pane.pending_launch.as_mut() {
+                        launch.at = spawn_now + update::AGENT_LAUNCH_DELAY;
+                    }
+                    if let Some((_, deadline)) = pane.restoring_agent.as_mut() {
+                        *deadline = spawn_now + crate::db::service::TERMINAL_AGENT_RESTORE_GRACE;
+                    }
+                }
             }
             Err(error) => tracing::error!(pane = id.raw(), %error, "pty spawn failed"),
         }

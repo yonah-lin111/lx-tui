@@ -24,6 +24,9 @@ pub fn try_submit_user_shell(state: &mut AppState, pane: PaneId) -> bool {
 
 /// 提交时使用指定执行目录（排队恢复的冻结 cwd）；普通提交传 None。
 fn submit(state: &mut AppState, pane: PaneId, frozen_cwd: Option<PathBuf>) -> bool {
+    if super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
     let Some(target) = state.pane_anywhere(pane) else {
         return false;
     };
@@ -176,7 +179,9 @@ pub fn on_user_shell_begun(
     {
         return false;
     }
+    let had_session = target.lx.chat.session_id.is_some();
     target.lx.chat.session_id = Some(session_id.to_string());
+    target.lx.chat.pending_lazy_load = false;
     // 乐观插入的显示序号：DB 事务分配的正式序号在下次加载时回填。
     let sequence = target
         .lx
@@ -228,6 +233,9 @@ pub fn on_user_shell_begun(
         attachments: Vec::new(),
     });
     target.lx.chat.follow_bottom = true;
+    if !had_session {
+        crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
+    }
     true
 }
 

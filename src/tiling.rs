@@ -268,7 +268,7 @@ impl TileLayout {
                     first,
                     second,
                 } => {
-                    if !ratio.is_finite() {
+                    if !ratio.is_finite() || *ratio <= 0.0 || *ratio >= 1.0 {
                         return None;
                     }
                     let direction = if *horizontal {
@@ -278,7 +278,7 @@ impl TileLayout {
                     };
                     Some(Node::Split {
                         direction,
-                        ratio: ratio.clamp(0.1, 0.9),
+                        ratio: *ratio,
                         first: Box::new(build_node(first, leaves)?),
                         second: Box::new(build_node(second, leaves)?),
                     })

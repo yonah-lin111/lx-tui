@@ -260,3 +260,205 @@ fn close_workspace_and_shutdown_persist_tabs_and_reopen_restores_layout() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn linked_worktree_lazy_load_waits_for_git_refresh_and_preserves_session() {
+    let db = Database::open_in_memory().expect("db");
+    let repo_root = PathBuf::from("/tmp/p0-git-repo");
+    let worktree_cwd = PathBuf::from("/tmp/p0-git-repo-wt");
+    db.trust_workspace(&repo_root, "repo").expect("trust");
+    let turn = db
+        .begin_turn(
+            &repo_root,
+            None,
+            "hello worktree",
+            &ModelSnapshot {
+                provider: "openai".to_string(),
+                model: "gpt-5".to_string(),
+                variant: None,
+            },
+        )
+        .expect("turn");
+
+    let mut persistence = Persistence::with_database(db);
+    let mut state = AppState::demo();
+    state.workspaces[0] = Workspace::single_terminal("wt".to_string(), Some(worktree_cwd.clone()));
+    let pane_id = state.active_tab().layout.focus();
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.view = PaneView::Lx;
+        pane.lx.entry = LxEntry::Native;
+        pane.lx.chat.session_id = Some(turn.session_id.clone());
+        pane.lx.chat.agent_title_override = Some(AgentTitleOverride::custom("WT Task"));
+    }
+    state.workspaces[0].layout_dirty = true;
+    persistence.pump(&mut state);
+
+    // 模拟在 linked worktree 中冷启动：初始 git = None 且已登记 git 查询（git_pending = true）。
+    let mut restarted = AppState::demo();
+    restarted.workspaces[0] =
+        Workspace::single_terminal("wt".to_string(), Some(worktree_cwd.clone()));
+    assert!(persistence.restore_workspace_layout(&mut restarted, 0));
+    update::request_git_refresh(&mut restarted, &worktree_cwd);
+    assert!(restarted.workspaces[0].git_pending);
+
+    // GitRefreshed 尚未到达：pump_lazy_chat_loads 必须等待，绝不误删会话。
+    assert!(!pump_lazy_chat_loads(&mut restarted));
+    persistence.pump(&mut restarted);
+    let restored_pane = restarted.workspaces[0].tabs[0].root_pane().expect("pane");
+    let p = restarted.pane_anywhere(restored_pane).expect("p");
+    assert_eq!(
+        p.lx.chat.session_id.as_deref(),
+        Some(turn.session_id.as_str())
+    );
+    assert!(p.lx.chat.pending_lazy_load);
+
+    // GitRefreshed 到达后：解析出 repo_root，再执行懒加载即可无损加载消息。
+    update::apply_git_refresh(
+        &mut restarted,
+        &worktree_cwd,
+        update::GitRefresh::Resolved(update::ResolvedWorkspaceGit {
+            checkout: Some(crate::app::state::WorkspaceGit {
+                repo_root: repo_root.clone(),
+                checkout_path: worktree_cwd.clone(),
+                is_linked: true,
+                branch: Some("feat".to_string()),
+                main_branch: Some("main".to_string()),
+            }),
+            repo_root: Some(repo_root),
+            worktrees: Vec::new(),
+        }),
+    );
+    assert!(pump_lazy_chat_loads(&mut restarted));
+    persistence.pump(&mut restarted);
+    let loaded = restarted.pane_anywhere(restored_pane).expect("loaded");
+    assert!(!loaded.lx.chat.pending_lazy_load);
+    assert!(!loaded.lx.chat.messages.is_empty());
+    assert_eq!(
+        loaded
+            .lx
+            .chat
+            .agent_title_override
+            .as_ref()
+            .map(|o| o.text.as_str()),
+        Some("WT Task")
+    );
+}
+
+#[test]
+fn pending_lazy_load_blocks_send_compact_and_fork_until_loaded() {
+    let mut state = AppState::demo();
+    let pane_id = state.active_tab().layout.focus();
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.view = PaneView::Lx;
+        pane.lx.entry = LxEntry::Native;
+        pane.lx.chat.session_id = Some("sess-pending".to_string());
+        pane.lx.chat.pending_lazy_load = true;
+        pane.lx.input = "follow-up question".into();
+    }
+
+    assert!(update::try_send(&mut state, pane_id));
+    let pane = state.pane_anywhere(pane_id).expect("pane");
+    assert!(!pane.lx.chat.pending_lazy_load);
+    assert!(pane.lx.chat.loading_session);
+    assert!(
+        !pane.lx.chat.request.is_busy(),
+        "未加载完历史前绝不可进入发送中"
+    );
+    assert!(state.effects.iter().any(|eff| matches!(
+        eff,
+        crate::app::effects::Effect::LoadChatSession { pane, session_id }
+            if *pane == pane_id && session_id == "sess-pending"
+    )));
+
+    // 仍在 loading_session 时，/compact 与 /fork 也必须被拦截。
+    assert!(update::compact_command(&mut state, pane_id));
+    assert!(
+        !state
+            .pane_anywhere(pane_id)
+            .expect("p")
+            .lx
+            .compact
+            .is_running()
+    );
+    assert!(update::open_fork_panel(&mut state, pane_id));
+    assert!(state.pane_anywhere(pane_id).expect("p").lx.slash.is_none());
+}
+
+#[test]
+fn pump_restore_layouts_restores_before_pty_spawn_and_duplicate_close_saves_primary() {
+    let db = Database::open_in_memory().expect("db");
+    let ws_path = PathBuf::from("/tmp/p1-dup-save-ws");
+    db.trust_workspace(&ws_path, "ws").expect("trust");
+    let mut persistence = Persistence::with_database(db);
+
+    let mut state = AppState::demo();
+    state.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path.clone()));
+    update::create_tab(&mut state);
+    assert_eq!(state.workspaces[0].tabs.len(), 2);
+    // 同目录打开空白副本（index 1）。
+    state.workspaces.push(Workspace::single_terminal(
+        "ws 2".to_string(),
+        Some(ws_path.clone()),
+    ));
+
+    // 关闭主工作区（index 0）：虽然存在同目录副本，仍必须抢救保存 index 0 的 2-Tab 快照。
+    update::close_workspace(&mut state, 0);
+    persistence.pump(&mut state);
+    let saved = persistence
+        .database()
+        .expect("db")
+        .load_workspace_layout(&ws_path)
+        .expect("load")
+        .expect("saved");
+    assert_eq!(saved.tabs.len(), 2);
+
+    // 验证 pump_restore_layouts 能在 reconcile_sessions 之前先恢复布局。
+    let mut fresh = AppState::demo();
+    fresh.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path.clone()));
+    fresh
+        .effects
+        .push(crate::app::effects::Effect::RestoreWorkspaceLayout { path: ws_path });
+    assert!(persistence.pump_restore_layouts(&mut fresh));
+    assert_eq!(fresh.workspaces[0].tabs.len(), 2);
+}
+
+#[test]
+fn restoring_agent_deadline_wakes_next_deadline_and_polls_background_workspace() {
+    let mut state = AppState::demo();
+    state
+        .workspaces
+        .push(Workspace::single_terminal("bg".to_string(), None));
+    let bg_pane = state.workspaces[1].tabs[0].layout.focus();
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(5);
+    {
+        let pane = state.pane_mut_anywhere(bg_pane).expect("bg");
+        pane.kind = PaneKind::Terminal;
+        pane.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Codex,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_title =
+            Some((AgentKind::Codex, AgentTitleOverride::custom("BG Codex")));
+        pane.restoring_agent = Some((AgentKind::Codex, deadline));
+    }
+    assert_eq!(state.active_workspace, 0);
+    assert!(
+        update::next_deadline(&state).is_some_and(|d| d <= deadline),
+        "next_deadline 必须包含 restoring_agent 截止时刻"
+    );
+
+    let sessions = HashMap::new();
+    assert!(poll_active_agents_at(
+        &mut state,
+        &sessions,
+        now + Duration::from_secs(6)
+    ));
+    let pane = state.pane_anywhere(bg_pane).expect("bg");
+    assert!(pane.agent.is_none());
+    assert!(pane.terminal_agent_title.is_none());
+    assert!(pane.restoring_agent.is_none());
+}

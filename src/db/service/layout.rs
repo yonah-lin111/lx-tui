@@ -5,25 +5,26 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::app::prompt::PromptPageId;
-use crate::app::state::lx::LxEntry;
+use crate::app::state::lx::{LxEntry, is_ai_web_session};
 use crate::app::state::workspace_layout::{
-    PersistedAgentSlot, PersistedWorkspaceLayout, agent_kind_from_str, ai_web_site_from_str,
-    lx_entry_from_str, pane_kind_from_str, pane_view_from_str,
+    agent_kind_from_str, ai_web_site_from_str, lx_entry_from_str, pane_kind_from_str,
+    pane_view_from_str, to_tile_layout_snapshot,
 };
 use crate::app::state::{
     AgentPromptRef, AgentTitleOverride, AppState, Pane, PaneKind, PendingAgentLaunch, Tab,
 };
 use crate::app::update;
 use crate::config::ai::ModelSelection;
+use crate::db::workspace_layout::{PersistedAgentSlot, PersistedWorkspaceLayout};
 use crate::detect::{AgentState, PaneAgentSnapshot, launch_names};
 use crate::tiling::{PaneId, TileLayout};
 
 use super::Persistence;
 
 /// 重启恢复终端 CLI Agent 时，等待 shell 拉起前台进程的宽限窗口。
-const TERMINAL_AGENT_RESTORE_GRACE: Duration = Duration::from_secs(5);
+pub(crate) const TERMINAL_AGENT_RESTORE_GRACE: Duration = Duration::from_secs(5);
 
-fn canonical_path(path: &Path) -> PathBuf {
+pub(super) fn canonical_path(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -86,7 +87,8 @@ impl Persistence {
         let mut restored_tabs = Vec::with_capacity(persisted.tabs.len());
         let now = Instant::now();
         for tab_rec in &persisted.tabs {
-            let Some((tile_layout, ids)) = TileLayout::from_snapshot(&tab_rec.layout) else {
+            let snap = to_tile_layout_snapshot(&tab_rec.layout);
+            let Some((tile_layout, ids)) = TileLayout::from_snapshot(&snap) else {
                 continue;
             };
             let mut panes_map: BTreeMap<PaneId, Pane> = BTreeMap::new();
@@ -125,6 +127,13 @@ impl Persistence {
                             }
                             if let Some(site_str) = agent.ai_web_site.as_deref() {
                                 pane.lx.ai_web_site = ai_web_site_from_str(site_str);
+                            }
+                            if is_ai_web_session(session_id) != (pane.lx.entry == LxEntry::AiWeb) {
+                                tracing::warn!(
+                                    session = %session_id,
+                                    "skipping mismatched lx_entry and session_id during restore"
+                                );
+                                continue;
                             }
                             pane.lx.chat.session_id = Some(session_id.to_string());
                             pane.lx
@@ -207,13 +216,20 @@ impl Persistence {
         true
     }
 
-    /// 按路径定位刚打开的工作区并恢复其布局；已有重复同路径工作区或未找到时跳过。
+    /// 按路径定位刚打开的未修改空白工作区并恢复其布局；已有重复同路径工作区、已产生改动或未找到时跳过。
     pub fn restore_workspace_layout_for_path(&mut self, state: &mut AppState, path: &Path) -> bool {
         let target = canonical_path(path);
-        let Some(index) = state.workspaces.iter().position(|ws| {
+        let Some(index) = state.workspaces.iter().rposition(|ws| {
             ws.cwd
                 .as_deref()
                 .is_some_and(|cwd| canonical_path(cwd) == target)
+                && !ws.layout_dirty
+                && ws.tabs.len() == 1
+                && ws.tabs[0].layout.pane_ids().len() == 1
+                && ws.tabs[0]
+                    .root_pane()
+                    .and_then(|id| ws.tabs[0].pane(id))
+                    .is_some_and(|pane| !pane.lx.has_active_session() && pane.agent.is_none())
         }) else {
             return false;
         };

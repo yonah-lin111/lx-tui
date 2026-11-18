@@ -3810,19 +3810,28 @@ fn ensure_main_workspace_skips_when_parent_is_open() {
 
 #[test]
 fn open_unopened_worktree_auto_opens_parent_before_linked_source() {
+    let base = std::env::temp_dir().join("lx-tui-test-wt-auto-parent");
+    let source_dir = base.join(".worktrees/source");
+    let feat_dir = base.join(".worktrees/feat");
+    let _ = std::fs::create_dir_all(&source_dir);
+    let _ = std::fs::create_dir_all(&feat_dir);
+    let repo = std::fs::canonicalize(&base).unwrap_or(base.clone());
+    let source_canon = std::fs::canonicalize(&source_dir).unwrap_or(source_dir);
+    let feat_canon = std::fs::canonicalize(&feat_dir).unwrap_or(feat_dir);
+
     let mut state = AppState::demo();
-    state.workspaces[0].cwd = Some(PathBuf::from("/repo/.worktrees/source"));
+    state.workspaces[0].cwd = Some(source_canon.clone());
     state.workspaces[0].git = Some(git_info(
-        "/repo",
-        "/repo/.worktrees/source",
+        &repo.to_string_lossy(),
+        &source_canon.to_string_lossy(),
         true,
         Some("source"),
     ));
     open_unopened_worktree(
         &mut state,
         UnopenedWorktreeTarget {
-            repo_root: PathBuf::from("/repo"),
-            path: PathBuf::from("/repo/.worktrees/feat"),
+            repo_root: repo.clone(),
+            path: feat_canon.clone(),
             branch: Some("feature/x".into()),
             main_branch: Some("main".into()),
         },
@@ -3835,7 +3844,7 @@ fn open_unopened_worktree_auto_opens_parent_before_linked_source() {
     assert_eq!(state.workspaces.len(), 3);
     assert_eq!(
         state.workspaces[0].cwd,
-        Some(PathBuf::from("/repo")),
+        Some(repo),
         "父项插到仓库首个成员之前"
     );
     assert!(
@@ -3844,19 +3853,14 @@ fn open_unopened_worktree_auto_opens_parent_before_linked_source() {
             .as_ref()
             .is_some_and(|git| !git.is_linked)
     );
-    assert_eq!(
-        state.workspaces[1].cwd,
-        Some(PathBuf::from("/repo/.worktrees/source"))
-    );
-    assert_eq!(
-        state.workspaces[2].cwd,
-        Some(PathBuf::from("/repo/.worktrees/feat"))
-    );
+    assert_eq!(state.workspaces[1].cwd, Some(source_canon));
+    assert_eq!(state.workspaces[2].cwd, Some(feat_canon));
     assert_eq!(state.active_workspace, 2, "激活跟随新打开的 worktree");
 
     let rows = state.workspace_rows();
     assert!(rows[0].is_parent());
     assert!(rows[1].is_child() && rows[2].is_child(), "树形结构始终成立");
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
