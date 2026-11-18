@@ -43,6 +43,46 @@ pub fn apply_input(
     if panel_open {
         return apply_composer_panel_input(state, pane, command);
     }
+    let history_route = target.lx.btw.active_composer().map_or(
+        crate::app::update::pane::LxHistoryRoute::None,
+        |editor| {
+            crate::app::update::pane::history_route_for(
+                editor,
+                state.btw_detail_history.entries(),
+                command,
+                true,
+            )
+        },
+    );
+    match history_route {
+        crate::app::update::pane::LxHistoryRoute::Move(next) => {
+            if let Some(editor) = state
+                .pane_mut_anywhere(pane)
+                .and_then(|target| target.lx.btw.active_composer_mut())
+            {
+                editor.apply_history(next);
+            }
+            return true;
+        }
+        crate::app::update::pane::LxHistoryRoute::EndBrowse => {
+            if let Some(editor) = state
+                .pane_mut_anywhere(pane)
+                .and_then(|target| target.lx.btw.active_composer_mut())
+            {
+                editor.end_history_browse();
+            }
+            return true;
+        }
+        crate::app::update::pane::LxHistoryRoute::ClearBrowse => {
+            if let Some(editor) = state
+                .pane_mut_anywhere(pane)
+                .and_then(|target| target.lx.btw.active_composer_mut())
+            {
+                editor.end_history_browse();
+            }
+        }
+        crate::app::update::pane::LxHistoryRoute::None => {}
+    }
     match command {
         LxInput::Escape => leave_btw_edit(state, pane),
         LxInput::Enter => submit_current(state, pane),

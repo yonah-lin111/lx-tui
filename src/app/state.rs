@@ -300,6 +300,10 @@ pub struct AppState {
     pub skill_inventory: BTreeMap<Option<PathBuf>, StartupCount>,
     /// 全局已发送 prompt 历史（跨窗格/工作区/会话共享；末尾为最近使用）。
     pub prompt_history: PromptHistory,
+    /// Subagent 详情追问框（`DetailComposer`）进程内输入历史（纯内存，不落库）。
+    pub agent_detail_history: PromptHistory,
+    /// BTW 详情追问框（`DetailComposer`）进程内输入历史（纯内存，不落库）。
+    pub btw_detail_history: PromptHistory,
     /// 全局 todo 列表状态（不随工作区变化；跟随所在数据库）。
     pub todo: TodoPanel,
     /// 拖拽 todo 滚动条 thumb 时相对顶部的抓取偏移。
@@ -487,6 +491,8 @@ impl AppState {
             mcp_catalog: BTreeMap::new(),
             skill_inventory: BTreeMap::new(),
             prompt_history: PromptHistory::new(),
+            agent_detail_history: PromptHistory::new(),
+            btw_detail_history: PromptHistory::new(),
             todo: TodoPanel::new(),
             todo_scroll_drag: None,
             todo_hover: None,

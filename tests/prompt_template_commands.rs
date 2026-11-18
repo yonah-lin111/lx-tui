@@ -233,8 +233,8 @@ fn slash_panel_shows_all_candidates_for_bare_slash() {
     let panel =
         ui::right_panel::prompt::slash_layout(&state.prompt, area).expect("slash panel opens");
     assert_eq!(
-        panel.rect.height, 12,
-        "空查询展示全部 6 个候选（5 个内置模板 + supplement）+ 标题行、底栏与上下边框"
+        panel.rect.height, 13,
+        "空查询展示全部 7 个候选（5 个内置模板 + supplement + todo）+ 标题行、底栏与上下边框"
     );
     let terminal = draw(&state, &config);
     let text: String = (panel.rect.y..panel.rect.bottom())
@@ -248,6 +248,7 @@ fn slash_panel_shows_all_candidates_for_bare_slash() {
         "/refactor",
         "/style",
         "/supplement",
+        "/todo",
     ] {
         assert!(text.contains(label), "缺少候选 {label}: {text}");
     }

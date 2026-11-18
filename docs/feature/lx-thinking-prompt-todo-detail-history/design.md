@@ -1,6 +1,6 @@
 # `lx` 思考等级快捷键循环、Prompt 页绑定 Todo 与后台详情追问输入历史设计
 
-- 状态：**待审核（设计阶段，未开始编码）**
+- 状态：**已实现（待审核合入）**
 - 适用范围：`src/input/`、`src/app/actions.rs`、`src/app/state/`、`src/app/prompt/`、`src/app/markdown/`、`src/app/effects.rs`、`src/app/update/`、`src/db/`、`src/event/`、`src/ui/`
 - 架构约束：
   - 保持 `app/`（纯状态与更新，无 IO）与 `ui/`（纯渲染，只读 `&AppState`，禁止 IO/改状态）边界清晰；

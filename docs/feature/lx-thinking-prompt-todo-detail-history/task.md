@@ -1,6 +1,6 @@
 # `lx` 思考等级快捷键循环、Prompt 页绑定 Todo 与后台详情追问输入历史实施任务
 
-- 状态：**待审核（等待用户确认后执行）**
+- 状态：**已完成 Tasks 1–5（等待用户确认是否合并）**
 - 关联设计：`docs/feature/lx-thinking-prompt-todo-detail-history/design.md`
 
 ---
@@ -83,23 +83,23 @@
   - `src/event/tests/`：验证点击 `[x]` 解绑、点击 `[ ]` 切换状态写库、点击正文跳转 `Todo` 页并选中目标、滚轮独立滚动。
 
 ### Task 5：Subagent 与 BTW 详情追问 `DetailComposer` 内存输入历史（需求 3）
-- [ ] **5.1 状态与通用历史路由（`src/app/state.rs`、`src/app/update/pane.rs`）**
+- [x] **5.1 状态与通用历史路由（`src/app/state.rs`、`src/app/update/pane.rs`）**
   - 在 `AppState` 新增 `pub agent_detail_history: PromptHistory` 与 `pub btw_detail_history: PromptHistory`（纯内存、无 DB 持久化）。
   - 从 `lx_history_route` 提炼通用 `history_route_for(lx, entries, command, escape_allowed)`，供主聊天、`Agents` 与 `Btw` 共用。
-- [ ] **5.2 接入 Subagent `DetailComposer`（`src/app/update/pane/task_page.rs`）**
+- [x] **5.2 接入 Subagent `DetailComposer`（`src/app/update/pane/task_page.rs`）**
   - 在 `apply_agent_edit_input` 中（面板路由之后）接入 `history_route_for(..., state.agent_detail_history.entries(), ..., true)`。
   - 在 `submit_agent_edit` 成功发出 `SteerSubagent` / `SendSubagentUserInput` 后记录 `state.agent_detail_history.record(&text)`，并在 `composer.clear()` 前调用 `composer.editor_mut().end_history_browse()`。
-- [ ] **5.3 接入 BTW `DetailComposer`（`src/app/update/chat/btw/input.rs`、`events.rs`）**
+- [x] **5.3 接入 BTW `DetailComposer`（`src/app/update/chat/btw/input.rs`、`events.rs`）**
   - 在 `btw::input::apply_input` 中（`/` 与 `panel_open` 之后）接入 `history_route_for(..., state.btw_detail_history.entries(), ..., true)`。
   - 在 `btw::events::on_accepted` 中记录 `state.btw_detail_history.record(&event.text)`，并在 `thread.composer.clear()` 前调用 `thread.composer.editor_mut().end_history_browse()`。
-- [ ] **5.4 单元测试**
-  - `src/app/update/chat/tests/task_page.rs` & `src/app/update/chat/btw/tests.rs`：验证 Subagent 与 BTW 各自 `↑`/`↓` 翻阅、草稿保留与还原、连续多行仅文首/文末触发、`/`/`@` 面板优先、`Esc` 先退浏览再退编辑、去重置顶与 100 条上限、两者历史互不干扰、切会话不丢失 BTW 缓存且无 DB Effect 产生。
+- [x] **5.4 单元测试**
+  - `src/app/update/chat/tests/task_page.rs` & `src/app/update/chat/btw/tests.rs`（以及 `src/app/update/chat/tests/detail_history.rs`）：验证 Subagent 与 BTW 各自 `↑`/`↓` 翻阅、草稿保留与还原、连续多行仅文首/文末触发、`/`/`@` 面板优先、`Esc` 先退浏览再退编辑、去重置顶与 100 条上限、两者历史互不干扰、切会话不丢失 BTW 缓存且无 DB Effect 产生。
 
 ---
 
 ## 3. 质量验证门禁（实施完成后执行）
 
-- [ ] `rtk cargo fmt --check`
-- [ ] `rtk cargo clippy --all-targets -- -D warnings`
-- [ ] 精确跑受影响测试集（`input`、`db`、`app::prompt`、`app::state::todo`、`app::update::chat`、`app::update::prompt`、`ui::right_panel::prompt`、`event`），随后全量 `rtk cargo test`
+- [x] `rtk cargo fmt --check`
+- [x] `rtk cargo clippy --all-targets -- -D warnings`
+- [x] 精确跑受影响测试集（`input`、`db`、`app::prompt`、`app::state::todo`、`app::update::chat`、`app::update::prompt`、`ui::right_panel::prompt`、`event`），随后全量 `rtk cargo test`
 - [ ] 由用户运行 `cargo run` 交互验证 `Ctrl+T` 切换观感、`/todo` 面板及底部 Todo 栏、Subagent/BTW 追问历史手感

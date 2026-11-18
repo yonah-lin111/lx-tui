@@ -215,57 +215,66 @@ pub struct AcceptedBtw {
 
 /// 事件层回投：提交已被接受。
 pub fn on_accepted(state: &mut AppState, pane: PaneId, event: AcceptedBtw) -> bool {
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
+    let accepted = {
+        let Some(target) = state.pane_mut_anywhere(pane) else {
+            return false;
+        };
+        let Some(thread) = target.lx.btw.thread_mut(&event.qa_id) else {
+            return false;
+        };
+        if thread.pending_submit.as_ref().map(|(id, _)| id.as_str())
+            != Some(event.submit_id.as_str())
+        {
+            return false;
+        }
+        let revision = thread.pending_submit.as_ref().map(|(_, rev)| *rev);
+        thread.pending_submit = None;
+        thread.thread_id = Some(event.thread_id.clone());
+        thread.child_session_id = Some(event.child_session_id.clone());
+        if revision == Some(thread.composer.revision()) {
+            thread.composer.editor_mut().end_history_browse();
+            thread.composer.clear();
+        }
+        let sequence = next_display_sequence(thread);
+        thread.chat.messages.push(ChatMessageView {
+            id: event.user_message_id.clone(),
+            sequence,
+            kind: "chat".to_string(),
+            role: "user".to_string(),
+            status: "complete".to_string(),
+            turn_index: 0,
+            shell: None,
+            steps: vec![crate::app::state::AssistantStepView::Part {
+                position: 0,
+                part: crate::app::state::ChatPartView {
+                    kind: PartKind::Text,
+                    content: event.text.clone(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                },
+            }],
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        });
+        thread.rows_dirty = true;
+        thread.follow = true;
+        true
     };
-    let Some(thread) = target.lx.btw.thread_mut(&event.qa_id) else {
-        return false;
-    };
-    if thread.pending_submit.as_ref().map(|(id, _)| id.as_str()) != Some(event.submit_id.as_str()) {
-        return false;
+    if accepted {
+        state.btw_detail_history.record(&event.text);
     }
-    let revision = thread.pending_submit.as_ref().map(|(_, rev)| *rev);
-    thread.pending_submit = None;
-    thread.thread_id = Some(event.thread_id.clone());
-    thread.child_session_id = Some(event.child_session_id.clone());
-    if revision == Some(thread.composer.revision()) {
-        thread.composer.clear();
-    }
-    let sequence = next_display_sequence(thread);
-    thread.chat.messages.push(ChatMessageView {
-        id: event.user_message_id.clone(),
-        sequence,
-        kind: "chat".to_string(),
-        role: "user".to_string(),
-        status: "complete".to_string(),
-        turn_index: 0,
-        shell: None,
-        steps: vec![crate::app::state::AssistantStepView::Part {
-            position: 0,
-            part: crate::app::state::ChatPartView {
-                kind: PartKind::Text,
-                content: event.text.clone(),
-                provider_metadata_json: None,
-                started_at_ms: None,
-                ended_at_ms: None,
-                completed_at_ms: None,
-            },
-        }],
-        model_label: None,
-        error_code: None,
-        input_tokens: None,
-        output_tokens: None,
-        cache_read_tokens: None,
-        duration_ms: None,
-        reports: Vec::new(),
-        attachments: Vec::new(),
-        turn_output_tokens: None,
-        decode_ms: None,
-        turn_context: None,
-    });
-    thread.rows_dirty = true;
-    thread.follow = true;
-    true
+    accepted
 }
 
 /// 新建一个 streaming assistant 投影；BTW 的事件层缓冲与 UI 共用同一形状。

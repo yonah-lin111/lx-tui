@@ -310,6 +310,7 @@ impl Database {
     /// v36：为 `workspace_prompt_page` 增量增加 Todo 绑定二元列（只增列，幂等安全）。
     fn migrate_v36_prompt_page_todo(&mut self) -> Result<()> {
         let transaction = self.write_transaction()?;
+        transaction.execute_batch(SCHEMA_V4)?;
         if !column_exists(&transaction, "workspace_prompt_page", "todo_binding_kind")? {
             transaction.execute_batch(
                 "ALTER TABLE workspace_prompt_page
