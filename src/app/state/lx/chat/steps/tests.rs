@@ -41,6 +41,7 @@ fn assistant() -> ChatMessageView {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 
@@ -276,6 +277,7 @@ fn relativize_project_path_strips_current_project_prefix_and_keeps_external_path
         error: None,
         result_json: None,
         detail: None,
+        model_output: None,
     };
     let wt =
         std::path::Path::new("/Users/yonah/projects/agent/lx-tui/.worktrees/tool-message-tree");

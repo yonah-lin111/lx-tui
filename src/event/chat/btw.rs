@@ -698,7 +698,6 @@ pub(crate) fn finish_tool(
     let result = super::tool_calls::db_result_of(&outcome, model_output);
     match persistence.finish_tool_call(&workspace, ticket, &result) {
         Ok(()) => {
-            crate::app::update::mark_mention_caches_dirty(state);
             let (status, summary, error) = super::tool_calls::view_settlement(&outcome);
             let provider_call_id = ticket
                 .call_id

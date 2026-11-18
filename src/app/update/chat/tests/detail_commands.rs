@@ -57,6 +57,7 @@ fn push_text_message(chat: &mut crate::app::state::LxChat, role: &str, text: &st
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
 }
 
@@ -1114,6 +1115,7 @@ fn btw_streaming_thread_drives_loading_frame() {
                 attachments: Vec::new(),
                 turn_output_tokens: None,
                 decode_ms: None,
+                turn_context: None,
             });
         thread.chat.loading_frame = 0;
     }

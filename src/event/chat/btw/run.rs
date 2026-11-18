@@ -164,6 +164,18 @@ pub(super) fn start_recipient(
             return false;
         }
     };
+    let policy = state.models.settings.prompt_cache_policy(
+        &frozen.provider,
+        &frozen.model,
+        &frozen.transport,
+        &frozen.base_url,
+    );
+    let context = context.with_prompt_cache_policy(
+        &start.child_session_id,
+        policy.explicit_breakpoints,
+        policy.send_openai_cache_key,
+        policy.force_openai_cache_key,
+    );
     let sender = sender.clone();
     let (manager, turn) = match streams.runtime_for(cwd.clone(), &start.child_session_id) {
         Some(runtime) => (runtime.manager.clone(), runtime.turn(&pending.recipient_id)),

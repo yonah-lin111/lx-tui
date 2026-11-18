@@ -41,7 +41,7 @@ pub use user_shell::pump_user_shells;
 pub use timeline::DRAFT_EXCEEDS_CONTEXT_CODE;
 #[cfg(test)]
 pub(crate) use timeline::{assemble_turn_request, latest_user_draft_for_test};
-pub(crate) use timeline::{assemble_turn_request_with_context, prepare_turn, schedule_checkpoint};
+pub(crate) use timeline::{prepare_turn, schedule_checkpoint};
 #[cfg(test)]
 pub(crate) use tool_calls::view_summary;
 pub(crate) use tool_calls::{begin_tool, finish_tool, flush_pending_tool_begins};

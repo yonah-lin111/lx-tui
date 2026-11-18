@@ -107,6 +107,7 @@ fn tool_call_id(
         error: None,
         result_json: None,
         detail: Some(Box::new(crate::app::state::ToolDetailView::File(view))),
+        model_output: None,
     }
 }
 

@@ -268,4 +268,8 @@ fn btw_context_inherits_parent_sandbox_settings() {
         environment.contains(r#"<sandbox mode="read-only""#),
         "btw 环境快照应继承主会话沙箱模式: {environment}"
     );
+    assert_eq!(
+        context.next_request().cache.cache_key.as_deref(),
+        Some(format!("lx:{}", start.child_session_id).as_str())
+    );
 }

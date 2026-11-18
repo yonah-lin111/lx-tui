@@ -54,6 +54,7 @@ fn model_switch_injects_system_update_in_sequence_order_before_draft() {
         permission_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     });
 
     assert!(
@@ -75,7 +76,7 @@ fn model_switch_injects_system_update_in_sequence_order_before_draft() {
             ModelItem::UserText("turn 2 question".into()),
             ModelItem::AssistantText("turn 2 answer".into()),
             ModelItem::UserText("<system-update>\nSwitched before draft\n</system-update>".into()),
-            ModelItem::UserText("<environment_context/>".into()),
+            ModelItem::UserText("<turn_context>\n<environment_context/>\n</turn_context>".into()),
             ModelItem::UserText("current draft".into()),
         ]
     );
@@ -131,6 +132,7 @@ fn trimmed_history_retains_latest_prior_model_switch_and_accounts_for_system_pro
         permission_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     });
 
     // 系统提示词（≈13k token）计入预算后只剩一轮；不计入时三轮都会保留。
@@ -144,7 +146,7 @@ fn trimmed_history_retains_latest_prior_model_switch_and_accounts_for_system_pro
             ModelItem::UserText("<system-update>\nLatest prior switch\n</system-update>".into()),
             ModelItem::UserText(third),
             ModelItem::AssistantText("ok".into()),
-            ModelItem::UserText("<environment_context/>".into()),
+            ModelItem::UserText("<turn_context>\n<environment_context/>\n</turn_context>".into()),
             ModelItem::UserText("current draft".into()),
         ],
         "被裁掉轮次区间内的最后一条模型切换必须注入首个保留轮次之前"
@@ -190,6 +192,7 @@ fn compact_checkpoint_filters_earlier_model_switches() {
         permission_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     });
 
     let serialized = format!("{:?}", assembly.request.items);
@@ -230,6 +233,7 @@ fn permission_switches_interleave_with_model_switches_in_sequence_order() {
         permission_switches: &perm_switches,
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     });
     assert_eq!(
         assembly.request.items,
@@ -297,6 +301,7 @@ fn narrow_budget_with_empty_kept_retains_only_latest_switches() {
         permission_switches: &perm_switches,
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     });
 
     assert_eq!(assembly.omitted_turns, 2);
@@ -340,6 +345,7 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
         permission_switches: &[],
         skill_blocks: &skill_blocks,
         supports_image_input: true,
+        runtime_summary: None,
     });
     assert_eq!(
         assembly_skill.omitted_turns, 1,
@@ -365,6 +371,7 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
         permission_switches: &[],
         skill_blocks: &skill_blocks,
         supports_image_input: true,
+        runtime_summary: None,
     });
     assert!(
         assembly_skill_exceeds.draft_exceeds,
@@ -405,6 +412,7 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
         permission_switches: &perm_switches,
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     });
     assert_eq!(
         assembly_sw.omitted_turns, 1,

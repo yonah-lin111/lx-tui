@@ -132,6 +132,11 @@ pub(crate) fn finish_child_tool(
         .subagents
         .get(&key.session)
         .and_then(|handle| tool_arguments(&handle.chat, &ticket.call_id));
+    let call_name = streams
+        .subagents
+        .get(&key.session)
+        .and_then(|handle| tool_name(&handle.chat, &ticket.call_id))
+        .map(str::to_string);
     let detail =
         super::tool_calls::detail_of(&outcome, settled_json.as_deref(), arguments.as_deref());
     let agent_id = streams
@@ -141,7 +146,9 @@ pub(crate) fn finish_child_tool(
         .unwrap_or_else(|| "-".into());
     match persistence.finish_tool_call(&workspace, ticket, &result) {
         Ok(()) => {
-            update::mark_mention_caches_dirty(state);
+            if is_mutating_tool(call_name.as_deref(), &outcome) {
+                update::mark_mention_caches_dirty(state);
+            }
             let (status, summary, error) = super::tool_calls::view_settlement(&outcome);
             tracing::info!(
                 target: "lx::agent::tool",
@@ -217,4 +224,23 @@ fn tool_arguments(chat: &crate::app::state::LxChat, call_id: &str) -> Option<Str
             .tool(call_id)
             .map(|call| call.arguments_json.clone())
     })
+}
+
+/// 子消息里某次调用的工具名。
+fn tool_name<'a>(chat: &'a crate::app::state::LxChat, call_id: &str) -> Option<&'a str> {
+    chat.messages
+        .iter()
+        .rev()
+        .find_map(|message| message.tool(call_id).map(|call| call.name.as_str()))
+}
+
+/// 仅可能写入工作区文件的工具且非取消终态才置脏 `@` 文件缓存。
+fn is_mutating_tool(name: Option<&str>, outcome: &ToolOutcome) -> bool {
+    matches!(outcome, ToolOutcome::Executed(_))
+        && name.is_some_and(|name| {
+            matches!(
+                name,
+                "write" | "edit" | "exec_command" | "write_stdin" | "spawn_agent" | "wait_agent"
+            )
+        })
 }

@@ -532,6 +532,7 @@ mod tests {
                 started_at_ms: None,
                 ended_at_ms: None,
             }))),
+            model_output: None,
         }
     }
 
@@ -588,6 +589,7 @@ mod tests {
                     dropped_bytes: 0,
                 },
             ))),
+            model_output: None,
         };
         let text = flat(&call, 60, Folds::default());
         assert!(text.contains(text::agent::VERB_READ_OUTPUT), "{text}");
@@ -689,6 +691,7 @@ mod tests {
                     dropped_bytes: 0,
                 },
             ))),
+            model_output: None,
         };
         let text = flat(&call, 60, Folds::default());
         let rows: Vec<&str> = text.lines().collect();
@@ -739,6 +742,7 @@ mod tests {
                     dropped_bytes: 0,
                 },
             ))),
+            model_output: None,
         };
         let text = flat(&call, 60, Folds::default());
         let title = text.lines().next().unwrap_or("");
@@ -781,6 +785,7 @@ mod tests {
                     dropped_bytes: 0,
                 },
             ))),
+            model_output: None,
         };
         let text = flat(&call, 60, Folds::default());
         assert_eq!(text.matches("hello").count(), 1, "回显不重复：{text}");
@@ -863,6 +868,7 @@ mod tests {
                     dropped_bytes: 0,
                 },
             ))),
+            model_output: None,
         };
         assert!(
             super::super::has_expandable_content(&call, 60),

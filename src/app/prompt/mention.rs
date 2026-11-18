@@ -114,7 +114,7 @@ impl McpMentionEntry {
 }
 
 /// 文件提及面板状态：面板、扫描根、缓存、在途代号、高亮与 worktree 绑定。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MentionState {
     panel: Option<MentionPanel>,
     /// 显式绑定根（prompt 底栏 `ws:` 或工作区 cwd）；未绑定时 None。
@@ -158,6 +158,36 @@ pub struct MentionState {
     ref_viewport: Option<usize>,
     /// 当前触发区间与查询词。
     trigger: Option<markdown::MentionTrigger>,
+}
+
+impl Default for MentionState {
+    fn default() -> Self {
+        Self {
+            panel: None,
+            root: None,
+            cache: None,
+            cache_dirty: true,
+            cached_at: None,
+            generation: 0,
+            pending: false,
+            worktree_repo: None,
+            worktree_candidates: None,
+            worktree_pending: false,
+            worktree_queried_at: None,
+            suppressed: false,
+            choice: None,
+            chooser: None,
+            choice_binding: None,
+            tab: MentionTab::default(),
+            referenced_folders: Vec::new(),
+            skills: Vec::new(),
+            mcp_servers: Vec::new(),
+            ref_active: 0,
+            ref_anchor: 0,
+            ref_viewport: None,
+            trigger: None,
+        }
+    }
 }
 
 impl MentionRootChoice {
@@ -432,6 +462,21 @@ impl MentionState {
             || self
                 .cached_at
                 .is_none_or(|at| at.elapsed() >= markdown::MENTION_CACHE_TTL)
+    }
+
+    /// 下一次 `@` 后台 SWR 过期重扫的唤醒时刻（仅在面板打开、有效根就绪且等待 5s TTL 时返回）。
+    pub fn next_rescan_deadline(&self) -> Option<Instant> {
+        if self.pending
+            || self.suppressed
+            || self.trigger.is_none()
+            || self.chooser.is_some()
+            || self.cache_dirty
+            || self.cache.is_none()
+            || (self.root.is_none() && self.choice.is_none())
+        {
+            return None;
+        }
+        self.cached_at.map(|at| at + markdown::MENTION_CACHE_TTL)
     }
 
     /// 标记缓存过期（工具写入/切换编辑器/重新聚焦）；不清空旧列表。
@@ -722,6 +767,7 @@ impl MentionState {
 
     /// 面板压制标记：Esc 关闭或确认插入后不再重新弹出，只有文本编辑才解除。
     pub fn suppress(&mut self) {
+        self.reset_session();
         self.suppressed = true;
     }
 
@@ -742,19 +788,36 @@ impl MentionState {
             return false;
         }
         self.pending = false;
-        let active_path = self
-            .panel
-            .as_ref()
-            .and_then(|panel| panel.items().get(panel.active()))
-            .map(|entry| entry.path.clone());
+        let prev_state = self.panel.as_ref().map(|panel| {
+            let active = panel.active();
+            let active_path = panel.items().get(active).map(|entry| entry.path.clone());
+            (active_path, active, panel.anchor(), panel.viewport())
+        });
         self.cache = Some(entries);
         self.cached_at = Some(Instant::now());
         self.cache_dirty = false;
         self.refresh_if_active(text, cursor);
-        if let (Some(path), Some(panel)) = (active_path, self.panel.as_mut())
-            && let Some(index) = panel.items().iter().position(|entry| entry.path == path)
+        // 后台 SWR 到达时按路径恢复高亮，并保留窗口锚点与显式滚轮视口。
+        if let (Some((active_path, prev_active, prev_anchor, prev_viewport)), Some(panel)) =
+            (prev_state, self.panel.as_mut())
         {
-            panel.set_active(index);
+            let next_active = active_path
+                .as_deref()
+                .and_then(|path| panel.items().iter().position(|entry| entry.path == path));
+            match next_active {
+                Some(index) => {
+                    let delta = index as isize - prev_active as isize;
+                    let next_anchor = if prev_anchor == prev_active {
+                        index
+                    } else {
+                        (prev_anchor as isize + delta).max(0) as usize
+                    };
+                    panel.restore_view_state(index, next_anchor, prev_viewport);
+                }
+                None => {
+                    panel.restore_view_state(panel.active(), prev_anchor, prev_viewport);
+                }
+            }
         }
         true
     }
@@ -793,9 +856,7 @@ impl MentionState {
         let masked = crate::app::paste::mask_pasted_text(text);
         let text = masked.as_ref();
         if self.suppressed {
-            self.panel = None;
-            self.chooser = None;
-            self.trigger = None;
+            self.reset_session();
             return;
         }
         let Some(trigger) = markdown::mention_trigger(text, cursor) else {
@@ -872,6 +933,13 @@ impl MentionState {
                 .min(items.len() - 1)
         };
         self.panel = Some(MentionPanel::new(trigger, items, active));
+    }
+}
+
+impl super::Prompt {
+    /// 下一次 `@` 后台 SWR 过期重扫的唤醒时刻；无需唤醒时返回 None。
+    pub fn next_mention_rescan_deadline(&self) -> Option<Instant> {
+        self.mention.next_rescan_deadline()
     }
 }
 

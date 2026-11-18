@@ -3,7 +3,7 @@
 - **分支**：`tps-prompt-cache-mention`（worktree：`.worktrees/tps-prompt-cache-mention`）
 - **验证环境**：工作区隔离库 `~/.lx-t-dev/db/worktrees/tps-prompt-cache-mention-0085828f/lx.db`（`user_version = 34`）
 - **默认模型**：`provider-alq374/cbcn/deepseek-v4.1-flash#medium`
-- **CLI 会话 ID**：`sess-18e8fe814a8950a0-0`（两轮实测：`exec` + `exec resume` + `session show/fork/delete`）
+- **CLI 会话 ID**：`sess-18e8fe814a8950a0-0`（全链路两轮 `exec` / `exec resume` / `session show/fork/delete`）与 `sess-18e900fe877f7e10-0`（评审修复后 `<turn_context>` 增量去重实测）
 
 ---
 
@@ -29,11 +29,11 @@
 - **验证步骤**：对比第 2 轮 DB 记录与 `stats_line` 渲染输出。
 - **期望结果**：第 2 轮 `turn_output_tokens=4`、`decode_ms=135`（`< 250ms`）；页脚隐藏 `tok/s`（`failed` 轮与无 `decode_ms` 旧历史同理），`out` 显示整轮输出。
 
-### V4. 静态系统前缀、`<turn_context>` 持久化与无 `<time>`
+### V4. 静态系统前缀、`<turn_context>` 增量持久化与无 `<time>`
 
-- **输入内容**：同 V2 / V3 两轮 CLI 会话（`sess-18e8fe814a8950a0-0`）。
+- **输入内容**：两轮 CLI 会话 `sess-18e900fe877f7e10-0`（`exec` 读 `Cargo.toml` → `exec resume` 续轮）及 `sess-18e8fe814a8950a0-0`。
 - **验证步骤**：查询两轮 `user` 消息的 `turn_context`，并检查 `~/.lx-t-dev/logs/lx-tui.log.2026-11-18` 的 `lx::cache` 日志。
-- **期望结果**：两轮 `turn_context` 均落库（各 1053 bytes）、均不含 `<time>`（`instr(..., '<time>') = 0`）；3 次模型采样全程无 `lx::cache` `prompt cache prefix changed` 告警；第 2 轮 `cached_input_tokens=3712`。
+- **期望结果**：第 0 轮写入 `<turn_context><environment_context>...</turn_context>`（1084 bytes，不含 `<time>`），第 1 轮环境未变化时 `turn_context` 为 `NULL`（0 冗余 token，输入仅 +14 tok）；全程无 `lx::cache` 前缀断裂告警。
 
 ### V5. 工具 `model_output` 落库与 `exec resume` 续轮回放
 
@@ -65,19 +65,19 @@
 
 ### V9. 历史前缀字节稳定、`auto_compact` 与 Provider Cache 提示
 
-- **输入内容**：`historical_turn_bytes_do_not_depend_on_current_environment`、`tool_replay_prefers_persisted_model_output`、`explicit_cache_breakpoints_are_capped_and_never_mark_thinking`、`prompt_cache_key_only_for_official_endpoints`。
-- **验证步骤**：`cargo test --lib chat::context`、`cargo test --lib chat::transport`、`cargo test --lib chat::btw`。
-- **期望结果**：历史轮前缀不随当前轮环境变化；自动压缩摘要进历史首项不改系统前缀；Anthropic 断点 ≤ 4 且不标 `thinking`；OpenAI 官方端点发 `prompt_cache_key`、兼容端点跳过（全部通过）。
+- **输入内容**：`cache_stability` 3 轮 4 类 Transport 字节前缀对比、`tool_replay_prefers_persisted_model_output`、`explicit_cache_breakpoints_are_capped_and_never_mark_thinking`、`cache_control_marks_system_instructions_and_skips_empty_blocks`、`prompt_cache_key_only_for_official_endpoints`、`prompt_cache_policy_supports_model_and_provider_overrides`。
+- **验证步骤**：`cargo test --lib chat::context`、`cargo test --lib chat::transport`、`cargo test --lib chat::btw`、`cargo test --lib config::ai`。
+- **期望结果**：`ModelContext::next_request` / `shrink_once` 透传缓存选项；3 轮（含权限/运行时变更与工具调用）前缀字节跨 4 类 Transport 100% 稳定；手动与自动压缩摘要均置入 `items` 首项且子 agent 不内联环境；Anthropic 优先标记 `messages[0]` 静态尾段且断点 ≤ 4、不标 `thinking` 或空文本；OpenAI 官方端点发 `prompt_cache_key` 并支持 `promptCache`/`promptCacheKey` 配置覆盖；`lx::cache` 4 段哈希与消息前缀诊断生效（全部通过）。
 
 ### V10. 四处 `@` 文件列表 SWR 刷新与主动置脏
 
-- **输入内容**：`dirty_cache_rescans_and_preserves_highlight_by_path`、`prompt_mention_dirty_cache_rescans_in_background` 及 `mark_mention_caches_dirty` 调用点（工具完成 / 子 agent 终态 / `!cmd` 退出 / 进入编辑 / 切回 lx）。
-- **验证步骤**：`cargo test --lib app::state::lx::mention`、`cargo test --lib app::prompt`。
-- **期望结果**：置脏或超 5s TTL 后后台重扫，重扫期间保留旧缓存无 `Loading` 闪烁，新结果到达按 `path` 保持高亮（全部通过）。
+- **输入内容**：`dirty_cache_rescans_and_preserves_highlight_by_path`、`next_rescan_deadline_and_ttl_swr`、`swr_apply_entries_preserves_anchor_and_viewport`、`default_and_suppress_mark_cache_dirty_and_reset_session` 及 `mark_mention_caches_dirty` 调用点（工具完成 / 子 agent 终态 / `!cmd` 退出 / 进入编辑 / 视图与工作区切换 / 聚焦恢复）。
+- **验证步骤**：`cargo test --lib app::state::lx::mention`、`cargo test --lib app::prompt`、`cargo test --lib app::update`。
+- **期望结果**：置脏或超 5s TTL 到期唤醒后台重扫，重扫期间保留旧缓存无 `Loading` 闪烁，新结果到达按 `path` 保持高亮、`anchor` 与显式滚轮 `viewport`（全部通过）。
 
 ---
 
 ## 三、门禁与已知限制
 
-- **编译与测试门禁**：`cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（lib 6104 passed + 全部集成测试，0 failed）全绿。
-- **已知偏差**：子 agent 系统提示仍内联环境；`turn_context` 未做增量 diff；运行时摘要仍并入最后一条用户项；`lx::cache` 仅诊断 `tools + system` 指纹；TUI 渲染与四处 `@` 实时交互仍建议 `cargo run` 目视确认。
+- **编译与测试门禁**：`cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（lib 6124 passed + 全部集成测试，0 failed）全绿。
+- **已知限制**：TUI 交互渲染、审批阻塞扣除实时计时与四处 `@` 实时按键效果仍建议在工作区运行 `cargo run` 目视确认；6 个历史遗留 >1000 行生产文件与 4 个 >1500 行测试文件保持最小必要改动，待后续专项重构拆分。

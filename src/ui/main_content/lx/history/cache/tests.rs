@@ -66,6 +66,7 @@ fn message(id: &str, role: &str, status: &str, parts: Vec<ChatPartView>) -> Chat
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 
@@ -682,6 +683,7 @@ fn tool_card_geometry_is_cached_with_the_block() {
                 ended_at_ms: None,
             },
         ))),
+        model_output: None,
     };
     let mut card = message(
         "assistant-1",
@@ -1036,6 +1038,7 @@ fn tool_group_header_slot_and_append_invalidation_keep_blocks_consistent() {
                 error: None,
                 result_json: None,
                 detail: None,
+                model_output: None,
             },
         }
     }

@@ -1007,6 +1007,7 @@ fn explicit_cache_breakpoints_are_capped_and_never_mark_thinking() {
         cache_key: None,
         explicit_breakpoints: true,
         send_openai_cache_key: false,
+        force_openai_cache_key: false,
     };
     let built = build("", Some("key"), &request).expect("build");
     let body: Value = serde_json::from_str(&built.body).expect("json");
@@ -1048,4 +1049,61 @@ fn explicit_cache_breakpoints_are_capped_and_never_mark_thinking() {
     request.cache.explicit_breakpoints = false;
     let built = build("", Some("key"), &request).expect("build");
     assert!(!built.body.contains("cache_control"), "关闭后不得发送断点");
+}
+
+#[test]
+fn cache_control_marks_system_instructions_and_skips_empty_blocks() {
+    let mut req = request();
+    // 长系统提示触发 `<system-instructions>` 拆分：断点落在 messages[0] 而非短 system。
+    req.system_prompt = Some(crate::chat::prompt::system_prompt());
+    req.tools = std::sync::Arc::new(crate::chat::tools::builtin_tools(
+        crate::chat::agent::ToolSurface::Main,
+    ));
+    req.turns = Vec::new();
+    req.items = vec![ModelItem::UserText("hello".into())];
+    req.cache = crate::chat::events::PromptCacheOptions {
+        cache_key: None,
+        explicit_breakpoints: true,
+        send_openai_cache_key: false,
+        force_openai_cache_key: false,
+    };
+    let built = build("", Some("key"), &req).expect("build");
+    let body: Value = serde_json::from_str(&built.body).expect("json");
+    assert!(
+        body["system"].is_string(),
+        "长系统提示时断点应落在 messages[0] 静态尾段，而非短 system"
+    );
+    assert!(
+        body["messages"][0]["content"][0]
+            .get("cache_control")
+            .is_some(),
+        "messages[0] (<system-instructions>) 必须带 cache_control"
+    );
+    assert!(
+        body["messages"][1]["content"][0]
+            .get("cache_control")
+            .is_some(),
+        "末条用户消息必须带 cache_control"
+    );
+
+    // 空 system 与空消息文本不得被强行加上 cache_control。
+    let mut empty_req = request();
+    empty_req.purpose = crate::chat::events::RequestPurpose::Report;
+    empty_req.system_prompt = Some(String::new());
+    empty_req.turns = vec![ChatTurn {
+        role: "user".into(),
+        text: String::new(),
+        reasoning_metadata: None,
+    }];
+    empty_req.cache = crate::chat::events::PromptCacheOptions {
+        cache_key: None,
+        explicit_breakpoints: true,
+        send_openai_cache_key: false,
+        force_openai_cache_key: false,
+    };
+    let built = build("", Some("key"), &empty_req).expect("build");
+    assert!(
+        !built.body.contains("cache_control"),
+        "空 system 与空文本消息不得加 cache_control"
+    );
 }

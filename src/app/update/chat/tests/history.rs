@@ -37,6 +37,7 @@ fn lx_with_messages(state: &mut AppState, count: usize) {
             attachments: Vec::new(),
             turn_output_tokens: None,
             decode_ms: None,
+            turn_context: None,
         });
     }
 }
@@ -206,6 +207,7 @@ fn toggle_lx_card_flips_the_pressed_block() {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }];
     assert!(
         !state
@@ -267,6 +269,7 @@ fn report_more_click_adds_a_batch_and_whole_click_collapses() {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     };
     message.reports.push(crate::app::state::SubagentReportView {
         agent_id: "sub-1".into(),
@@ -400,6 +403,7 @@ fn lx_view_message(role: &str, text: &str, index: usize) -> ChatMessageView {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 

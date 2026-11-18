@@ -68,6 +68,7 @@ pub fn view_message_of(message: &ChatMessage, models: &ModelsSnapshot) -> ChatMe
             .map(crate::chat::agent::reports_from_json)
             .unwrap_or_default(),
         attachments: message.attachments.clone(),
+        turn_context: message.turn_context.clone(),
     }
 }
 
@@ -176,6 +177,7 @@ fn tool_view_of(tool: &ToolCallRecord) -> ToolCallView {
         result_json: tool.result_json.clone(),
         // 进程/计划工具的展示数据从同一条结果 JSON 生成；文件工具为 None。
         detail: detail.map(Box::new),
+        model_output: tool.model_output.clone(),
     }
 }
 

@@ -58,6 +58,7 @@ pub fn build(
     // 超过 2000 码元整条替换（实测），因此其余规则合并成一条前置 user 消息
     //（见 [`super::SystemPromptParts`]）。
     let parts = super::SystemPromptParts::split(&request.resolve_system_prompt());
+    let has_tail_instructions = parts.tail_message().is_some();
     let mut messages = messages;
     if let Some(tail) = parts.tail_message() {
         messages.insert(0, json!({"role": "user", "content": tail}));
@@ -145,14 +146,14 @@ pub fn build(
     {
         object.remove("thinking");
     }
-    // 显式断点：最多 4 个（末工具、系统指令、最新消息末块），只标 text/tool_*。
+    // 显式断点：最多 4 个（末工具、静态系统指令、最新消息末块），只标非空 text/tool_*。
     if request.cache.explicit_breakpoints
         && !matches!(
             request.purpose,
             crate::chat::events::RequestPurpose::CompactSummary
         )
     {
-        apply_cache_control(&mut body);
+        apply_cache_control(&mut body, has_tail_instructions);
     }
     let mut headers = vec![
         ("x-api-key".into(), key.to_string()),
@@ -172,56 +173,146 @@ pub fn build(
     })
 }
 
-/// Anthropic 显式缓存断点：预算上限 4 个，绝不标记 `thinking` 块。
-fn apply_cache_control(body: &mut Value) {
+/// Anthropic 显式缓存断点：预算上限 4 个，跳过空文本，绝不标记 `thinking` 块。
+fn apply_cache_control(body: &mut Value, has_tail_instructions: bool) {
     const CAP: usize = 4;
     let marker = json!({"type": "ephemeral"});
-    let mut used = 0usize;
-    if let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut)
+    let mut used = count_cache_control(body);
+    if used < CAP
+        && let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut)
         && let Some(last) = tools.last_mut().and_then(Value::as_object_mut)
+        && !last.contains_key("cache_control")
     {
         last.insert("cache_control".into(), marker.clone());
         used += 1;
     }
-    if used < CAP
-        && let Some(system) = body.get_mut("system")
-        && let Some(text) = system.as_str().map(str::to_string)
-    {
-        *system = json!([{
-            "type": "text",
-            "text": text,
-            "cache_control": marker,
-        }]);
-        used += 1;
+    if used < CAP {
+        let marked_system = if has_tail_instructions {
+            body.get_mut("messages")
+                .and_then(Value::as_array_mut)
+                .and_then(|messages| messages.first_mut())
+                .is_some_and(|first| mark_message_last_block(first, &marker))
+        } else {
+            mark_system_prompt(body.get_mut("system"), &marker)
+        };
+        if marked_system {
+            used += 1;
+        }
     }
     if used < CAP
         && let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut)
-        && let Some(last) = messages.last_mut().and_then(Value::as_object_mut)
-        && let Some(content) = last.get_mut("content")
+        && (!has_tail_instructions || messages.len() >= 2)
+        && let Some(last) = messages.last_mut()
     {
-        match content {
-            Value::String(text) => {
-                let text = text.clone();
-                *content = json!([{
-                    "type": "text",
-                    "text": text,
-                    "cache_control": marker,
-                }]);
+        let _ = mark_message_last_block(last, &marker);
+    }
+}
+
+fn count_cache_control(body: &Value) -> usize {
+    let mut count = 0usize;
+    if let Some(tools) = body.get("tools").and_then(Value::as_array) {
+        count += tools
+            .iter()
+            .filter(|tool| tool.get("cache_control").is_some())
+            .count();
+    }
+    if let Some(system) = body.get("system").and_then(Value::as_array) {
+        count += system
+            .iter()
+            .filter(|block| block.get("cache_control").is_some())
+            .count();
+    }
+    if let Some(messages) = body.get("messages").and_then(Value::as_array) {
+        for message in messages {
+            if let Some(blocks) = message.get("content").and_then(Value::as_array) {
+                count += blocks
+                    .iter()
+                    .filter(|block| block.get("cache_control").is_some())
+                    .count();
             }
-            Value::Array(blocks) => {
-                for block in blocks.iter_mut().rev() {
-                    let kind = block
-                        .get("type")
+        }
+    }
+    count
+}
+
+fn mark_system_prompt(system: Option<&mut Value>, marker: &Value) -> bool {
+    let Some(system) = system else {
+        return false;
+    };
+    match system {
+        Value::String(text) if !text.is_empty() => {
+            let text = text.clone();
+            *system = json!([{
+                "type": "text",
+                "text": text,
+                "cache_control": marker,
+            }]);
+            true
+        }
+        Value::Array(blocks) => {
+            for block in blocks.iter_mut().rev() {
+                if block.get("type").and_then(Value::as_str) == Some("text")
+                    && block
+                        .get("text")
                         .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    if matches!(kind, "text" | "tool_result" | "tool_use") {
-                        block["cache_control"] = marker;
-                        break;
+                        .is_some_and(|text| !text.is_empty())
+                {
+                    if block.get("cache_control").is_some() {
+                        return false;
                     }
+                    block["cache_control"] = marker.clone();
+                    return true;
                 }
             }
-            _ => {}
+            false
         }
+        _ => false,
+    }
+}
+
+fn mark_message_last_block(message: &mut Value, marker: &Value) -> bool {
+    let Some(content) = message
+        .as_object_mut()
+        .and_then(|object| object.get_mut("content"))
+    else {
+        return false;
+    };
+    match content {
+        Value::String(text) if !text.is_empty() => {
+            let text = text.clone();
+            *content = json!([{
+                "type": "text",
+                "text": text,
+                "cache_control": marker,
+            }]);
+            true
+        }
+        Value::Array(blocks) => {
+            for block in blocks.iter_mut().rev() {
+                let kind = block
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if !matches!(kind, "text" | "tool_result" | "tool_use") {
+                    continue;
+                }
+                if kind == "text"
+                    && block
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty)
+                {
+                    continue;
+                }
+                if block.get("cache_control").is_some() {
+                    return false;
+                }
+                block["cache_control"] = marker.clone();
+                return true;
+            }
+            false
+        }
+        _ => false,
     }
 }
 
@@ -479,15 +570,27 @@ impl StreamDecoder for Decoder {
                     let reasoning = usage
                         .get("output_tokens_details")
                         .and_then(|details| json_i64(details, "thinking_tokens"));
-                    if raw_input.is_some() || cache_read.is_some() || cache_write.is_some() {
+                    if raw_input.is_some()
+                        || cache_read.is_some()
+                        || cache_write.is_some()
+                        || reasoning.is_some()
+                    {
                         // Anthropic 的 input_tokens 只是未命中/未写入缓存的尾部输入；
                         // 完整 Prompt 输入 = 三者之和（对齐 OpenAI/Gemini 的 input 口径）。
-                        let input = raw_input
-                            .unwrap_or(0)
-                            .saturating_add(cache_read.unwrap_or(0))
-                            .saturating_add(cache_write.unwrap_or(0));
+                        let input =
+                            if raw_input.is_some() || cache_read.is_some() || cache_write.is_some()
+                            {
+                                Some(
+                                    raw_input
+                                        .unwrap_or(0)
+                                        .saturating_add(cache_read.unwrap_or(0))
+                                        .saturating_add(cache_write.unwrap_or(0)),
+                                )
+                            } else {
+                                None
+                            };
                         out.push(ChatDelta::Usage(crate::db::chat::Usage {
-                            input: Some(input),
+                            input,
                             output: None,
                             cache_read,
                             cache_write,

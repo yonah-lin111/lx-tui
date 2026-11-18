@@ -507,6 +507,21 @@ impl LxMention {
                 .is_none_or(|at| at.elapsed() >= markdown::MENTION_CACHE_TTL)
     }
 
+    /// 下一次 `@` 后台 SWR 过期重扫的唤醒时刻（仅在 Files 面板打开且等待 5s TTL 时返回）。
+    pub fn next_rescan_deadline(&self) -> Option<std::time::Instant> {
+        if self.tab != MentionTab::Files
+            || self.pending
+            || self.suppressed
+            || self.trigger.is_none()
+            || self.root.is_none()
+            || self.cache_dirty
+            || self.cache.is_none()
+        {
+            return None;
+        }
+        self.cached_at.map(|at| at + markdown::MENTION_CACHE_TTL)
+    }
+
     /// 标记缓存过期（工具写入/切换编辑器/重新聚焦）；不清空旧列表。
     pub fn mark_cache_dirty(&mut self) {
         self.cache_dirty = true;
@@ -532,20 +547,36 @@ impl LxMention {
             return false;
         }
         self.pending = false;
-        let active_path = self
-            .panel
-            .as_ref()
-            .and_then(|panel| panel.items().get(panel.active()))
-            .map(|entry| entry.path.clone());
+        let prev_state = self.panel.as_ref().map(|panel| {
+            let active = panel.active();
+            let active_path = panel.items().get(active).map(|entry| entry.path.clone());
+            (active_path, active, panel.anchor(), panel.viewport())
+        });
         self.cache = Some(entries);
         self.cached_at = Some(std::time::Instant::now());
         self.cache_dirty = false;
         self.refresh_if_active(text, cursor);
-        // 后台 SWR 到达时按路径恢复高亮，避免用户选中项被新条目挤走。
-        if let (Some(path), Some(panel)) = (active_path, self.panel.as_mut())
-            && let Some(index) = panel.items().iter().position(|entry| entry.path == path)
+        // 后台 SWR 到达时按路径恢复高亮，并保留窗口锚点与显式滚轮视口。
+        if let (Some((active_path, prev_active, prev_anchor, prev_viewport)), Some(panel)) =
+            (prev_state, self.panel.as_mut())
         {
-            panel.set_active(index);
+            let next_active = active_path
+                .as_deref()
+                .and_then(|path| panel.items().iter().position(|entry| entry.path == path));
+            match next_active {
+                Some(index) => {
+                    let delta = index as isize - prev_active as isize;
+                    let next_anchor = if prev_anchor == prev_active {
+                        index
+                    } else {
+                        (prev_anchor as isize + delta).max(0) as usize
+                    };
+                    panel.restore_view_state(index, next_anchor, prev_viewport);
+                }
+                None => {
+                    panel.restore_view_state(panel.active(), prev_anchor, prev_viewport);
+                }
+            }
         }
         true
     }

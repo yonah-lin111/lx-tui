@@ -296,6 +296,7 @@ mod tests {
             error: None,
             result_json: None,
             detail: None,
+            model_output: None,
         }
     }
 

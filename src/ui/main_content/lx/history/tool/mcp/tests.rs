@@ -33,6 +33,7 @@ fn call(status: ToolStatus, error: Option<&str>) -> ToolCallView {
         error: error.map(str::to_string),
         result_json: None,
         detail: None,
+        model_output: None,
     }
 }
 

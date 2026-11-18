@@ -1049,6 +1049,7 @@ fn ctrl_click_opens_markdown_link_on_both_left_and_macos_ctrl_right_mouse_down()
             attachments: Vec::new(),
             turn_output_tokens: None,
             decode_ms: None,
+            turn_context: None,
         });
     }
 

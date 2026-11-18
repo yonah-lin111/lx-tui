@@ -928,3 +928,28 @@ async fn metrics_without_streamed_output_fall_back_to_request_window() {
     assert!(outcome.metrics.has_first_token);
     assert!(outcome.metrics.decode_ms <= outcome.metrics.request_ms);
 }
+
+/// 重试退避期间取消：清空此前失败尝试的耗时指标，不汇报陈旧 `request_ms`。
+#[tokio::test]
+async fn cancelled_retry_backoff_resets_request_ms_to_zero() {
+    let (base, _served) = spawn_flaky_mock(5, "data: [DONE]\n\n").await;
+    let (cancel_tx, cancel) = no_cancel();
+    let cancel_task = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let _ = cancel_tx.send(true);
+    });
+    let outcome = run_stream(
+        "openai-compatible",
+        &base,
+        Some("k"),
+        Duration::from_secs(5),
+        request(),
+        cancel,
+        |_| {},
+    )
+    .await;
+    cancel_task.await.expect("cancel task");
+    assert_eq!(outcome.stop, StopReason::Cancelled);
+    assert_eq!(outcome.metrics.request_ms, 0);
+    assert_eq!(outcome.metrics.decode_ms, 0);
+}

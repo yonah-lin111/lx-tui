@@ -56,6 +56,7 @@ fn permission_switch_coalesces_chain_and_toggles_prompt_preview() {
         duration_ms: None,
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }];
     lx.permission_switch.replace(vec![
         perm_switch(
@@ -137,6 +138,7 @@ fn merged_permission_switch_collapses_when_non_first_item_was_pre_expanded() {
         duration_ms: None,
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }];
     lx.permission_switch.replace(vec![
         perm_switch(

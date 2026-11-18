@@ -18,11 +18,6 @@ pub struct ModelContext {
     pub(super) items: Vec<ModelItem>,
     /// 发送时冻结的工作区根；文件工具的相对路径基准。
     pub(super) cwd: PathBuf,
-    /// 本轮开始时的**本地运行上下文**摘要（存活进程 + 当前计划）。
-    ///
-    /// 它不是工具结果，也不伪装成新的调用：只在第一次采样时并入用户消息末尾，
-    /// 避免历史裁剪后模型忘记 `session_id` 或把已完成的计划当成当前计划。
-    pub(super) runtime_summary: Option<String>,
     /// 模型上下文上限（token）；None 时用 [`super::FALLBACK_CONTEXT_LIMIT_TOKENS`]。
     pub(super) context_limit: Option<u64>,
     /// 运行时自动压缩或持久化检查点恢复的摘要；非空时注入系统提示，替代被丢掉的旧 items。
@@ -45,7 +40,6 @@ impl ModelContext {
             request,
             items,
             cwd: cwd.into(),
-            runtime_summary: None,
             context_limit: None,
             compact_summary: None,
             last_failed_compact_items: None,
@@ -110,15 +104,26 @@ impl ModelContext {
         }
     }
 
-    /// 附加本地运行上下文摘要（存活进程与当前计划的有界快照）。
-    pub fn with_runtime_summary(mut self, summary: Option<String>) -> Self {
-        self.runtime_summary = summary;
-        self
-    }
-
     /// 绑定会话级 Prompt Cache 参数（cache key 与显式断点开关）。
     pub fn with_prompt_cache(mut self, session_id: &str) -> Self {
         self.request = self.request.with_prompt_cache(session_id);
+        self
+    }
+
+    /// 按解析后的策略绑定会话级 Prompt Cache 参数。
+    pub fn with_prompt_cache_policy(
+        mut self,
+        session_id: &str,
+        explicit_breakpoints: bool,
+        send_openai_cache_key: bool,
+        force_openai_cache_key: bool,
+    ) -> Self {
+        self.request = self.request.with_prompt_cache_policy(
+            session_id,
+            explicit_breakpoints,
+            send_openai_cache_key,
+            force_openai_cache_key,
+        );
         self
     }
 
@@ -150,9 +155,7 @@ impl ModelContext {
     }
 
     /// 下一次采样请求：turns/model 不变，items 为本轮累计结果。
-    ///
-    /// 运行上下文摘要只在**第一次**采样时并入（后续采样已包含在 items 里）。
-    pub(super) fn next_request(&self) -> ChatRequest {
+    pub(crate) fn next_request(&self) -> ChatRequest {
         // 压缩摘要作为历史首项注入，绝不改写系统前缀：压缩前后 tools + system 保持同一段缓存。
         let mut items = Vec::with_capacity(self.items.len() + 1);
         if let Some(summary) = &self.compact_summary {
@@ -171,7 +174,7 @@ impl ModelContext {
             system_prompt: self.request.system_prompt.clone(),
             // 工具快照随轮次冻结：同一 turn 的后续采样不会看到新启动的 MCP 工具。
             tools: self.request.tools.clone(),
-            cache: Default::default(),
+            cache: self.request.cache.clone(),
         }
     }
 
@@ -182,41 +185,6 @@ impl ModelContext {
             crate::chat::events::RequestPurpose::Subagent(_)
                 | crate::chat::events::RequestPurpose::Btw
         )
-    }
-
-    /// 运行上下文摘要（诊断与测试用）。
-    pub fn runtime_summary(&self) -> Option<&str> {
-        self.runtime_summary.as_deref()
-    }
-
-    /// 把运行上下文摘要并入最后一次用户消息（只并入一次）。
-    pub(super) fn absorb_runtime_summary(&mut self) {
-        let Some(summary) = self.runtime_summary.take() else {
-            return;
-        };
-        match self.items.last_mut() {
-            Some(ModelItem::UserText(text)) => {
-                if !text.is_empty() {
-                    text.push_str("\n\n");
-                }
-                text.push_str(&summary);
-            }
-            Some(ModelItem::UserContent { text, images }) if images.is_empty() => {
-                if !text.is_empty() {
-                    text.push_str("\n\n");
-                }
-                text.push_str(&summary);
-            }
-            Some(ModelItem::UserContent { .. }) => {
-                self.items.push(ModelItem::UserContent {
-                    text: summary,
-                    images: Vec::new(),
-                });
-            }
-            _ => {
-                // 末尾不是用户消息（理论上不会发生）：不伪造位置，直接放弃摘要。
-            }
-        }
     }
 
     /// 追加一次模型响应：可见正文（若有）按出现顺序合并为一条 assistant 文本，

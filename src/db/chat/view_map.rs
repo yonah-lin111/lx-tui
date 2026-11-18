@@ -56,7 +56,7 @@ pub fn chat_message_tool_views(
                 started_at_ms: 0,
                 completed_at_ms: None,
                 duration_ms: None,
-                model_output: None,
+                model_output: call.model_output.clone(),
             }),
             crate::app::state::AssistantStepView::Part { .. } => None,
         })
@@ -125,7 +125,7 @@ pub fn chat_message_views_to_db(
             tools: chat_message_tool_views(message),
             attachments: message.attachments.clone(),
             turn_stats: Default::default(),
-            turn_context: None,
+            turn_context: message.turn_context.clone(),
         })
         .collect()
 }

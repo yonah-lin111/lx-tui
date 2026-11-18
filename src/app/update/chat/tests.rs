@@ -966,6 +966,7 @@ fn append_stream_delta_merges_adjacent_same_kind() {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     chat.append_stream_delta(PartKind::Text, "a", None);
     chat.append_stream_delta(PartKind::Text, "b", None);
@@ -1003,6 +1004,7 @@ fn signature_metadata_binds_to_reasoning_part() {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     chat.append_stream_delta(PartKind::Reasoning, "思考", None);
     // 空文本 + 签名元数据：绑定到相邻 reasoning part。
@@ -1471,6 +1473,7 @@ fn ctrl_o_on_mcp_card_is_a_noop() {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     };
     assistant.push_tool(call);
     state

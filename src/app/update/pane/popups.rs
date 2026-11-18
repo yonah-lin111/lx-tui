@@ -57,30 +57,31 @@ pub fn sync_all_lx_mention_roots(state: &mut AppState) -> bool {
     changed
 }
 
-/// 把全部 `@` 文件缓存标记为过期（工具写盘、子 agent 结束、本地命令退出或切换视图）。
+/// 把单个 `Lx`（主编辑器、BTW 全部线程与 Agents 全部追问）的 `@` 文件缓存标脏。
+pub(super) fn mark_lx_mention_caches_dirty(lx: &mut crate::app::state::Lx) {
+    lx.mark_mention_cache_dirty();
+    let thread_ids: Vec<String> = lx.btw.threads().map(|t| t.qa_id.clone()).collect();
+    for qa_id in thread_ids {
+        if let Some(thread) = lx.btw.thread_mut(&qa_id) {
+            thread.composer.editor_mut().mark_mention_cache_dirty();
+        }
+    }
+    let agent_ids: Vec<String> = lx.agents.composers.keys().cloned().collect();
+    for agent_id in agent_ids {
+        if let Some(composer) = lx.agents.composer_mut(&agent_id) {
+            composer.editor_mut().mark_mention_cache_dirty();
+        }
+    }
+}
+
+/// 把全部 `@` 文件缓存标记为过期（工具写盘、子 agent 结束、本地命令退出、切换工作区或重聚焦）。
 ///
 /// 只改内存布尔位，不触发 IO；真正扫描仍由事件循环在面板打开时调度。
 pub fn mark_mention_caches_dirty(state: &mut AppState) {
     state.prompt.mark_mention_cache_dirty();
     for id in state.all_pane_ids() {
-        let Some(pane) = state.pane_mut_anywhere(id) else {
-            continue;
-        };
-        if pane.view != PaneView::Lx {
-            continue;
-        }
-        pane.lx.mark_mention_cache_dirty();
-        let thread_ids: Vec<String> = pane.lx.btw.threads().map(|t| t.qa_id.clone()).collect();
-        for qa_id in thread_ids {
-            if let Some(thread) = pane.lx.btw.thread_mut(&qa_id) {
-                thread.composer.editor_mut().mark_mention_cache_dirty();
-            }
-        }
-        let agent_ids: Vec<String> = pane.lx.agents.composers.keys().cloned().collect();
-        for agent_id in agent_ids {
-            if let Some(composer) = pane.lx.agents.composer_mut(&agent_id) {
-                composer.editor_mut().mark_mention_cache_dirty();
-            }
+        if let Some(pane) = state.pane_mut_anywhere(id) {
+            mark_lx_mention_caches_dirty(&mut pane.lx);
         }
     }
 }

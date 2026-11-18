@@ -1,6 +1,6 @@
 # Token 速度重算、Agent 缓存优化与 `@` 列表刷新 — 执行任务清单 (`task.md`)
 
-- **状态**：**已实施完成**（分支 `tps-prompt-cache-mention`；验收与已知限制见 [`verification.md`](verification.md)）
+- **状态**：**已完成评审与修复**（分支 `tps-prompt-cache-mention`；评审清单见 [`review.md`](review.md)，验收见 [`verification.md`](verification.md)）
 - **设计依据**：[`design.md`](design.md)
 
 ---
@@ -23,9 +23,9 @@
 
 > **目标**：通过纯增量 `ALTER TABLE` 完成 v34 迁移，同时服务“Token 速度持久化”与“Prompt Cache 稳定回放（`turn_context` + `model_output`）”，零破坏旧库兼容性。
 
-- [x] **1.1 推进 Schema 版本与迁移实现 (`src/db/mod.rs`、`src/db/migration.rs` / `src/db/migration/schema.rs`)**
-  - `src/db/mod.rs:33` 将 `SCHEMA_VERSION` 从 `33` 升至 `34`。
-  - 在 `src/db/migration/schema.rs` 建表定义中同步加入新列；并在 `src/db/migration.rs`（若文件逼近 1000 行则拆出 `src/db/migration/v34.rs`）实现幂等 `migrate_v34_tps_and_cache`：
+- [x] **1.1 推进 Schema 版本与迁移实现 (`src/db/mod.rs`、`src/db/migration.rs`)**
+  - `src/db/mod.rs` 将 `SCHEMA_VERSION` 从 `33` 升至 `34`（保留 `src/db/migration/schema.rs` 历史建表常量基线，沿用项目增量迁移约定）。
+  - 在 `src/db/migration.rs` 实现幂等 `migrate_v34_turn_metrics`：
     - `agent_message` 新增 4 个可空列（不重建表）：
       - `turn_output_tokens INTEGER CHECK (turn_output_tokens >= 0)`
       - `decode_ms INTEGER CHECK (decode_ms >= 0)`
@@ -137,27 +137,28 @@
   - 对称加入 `cache_dirty: bool`、`cached_at: Option<Instant>`、`pub fn mark_cache_dirty(&mut self)`。
   - 更新 `take_scan_request` 为 SWR + `cache_dirty` + 5s TTL；在 `refresh` 新入 `@`、`reset_session`、`escape`、`clear` 中置 `self.cache_dirty = true`（不清空 `self.cache`）。
   - `apply_entries` 记录 `cached_at` 并在已有面板时按路径稳定保持高亮。
-- [x] **4.3 打通事件层主动置脏通道 (`src/app/update/pane/popups.rs`, `task_page.rs`, `btw/`, `src/event/chat/`)**
-  - 在 `src/app/update/pane/popups.rs` 新增 `mark_mention_caches_dirty_for_workspace(state, changed_root)`，统一置脏主输入框、全部 `btw.threads`、`agents.composers` 及右侧 `state.prompt` 的文件提及缓存。
+- [x] **4.3 打通事件层主动置脏通道 (`src/app/update/pane/popups.rs`, `task_page.rs`, `btw/`, `src/event/mod.rs`, `src/event/chat/`)**
+  - 在 `src/app/update/pane/popups.rs` 新增 `mark_mention_caches_dirty(state)`，统一置脏所有工作区窗格的主输入框、全部 `btw.threads`、`agents.composers` 及右侧 `state.prompt`。
   - 接入调用点：
     - `src/app/update/pane/task_page.rs`（`enter_task_agent_edit` 进入 Subagent 追问框时）；
-    - `src/app/update/chat/btw/{mod,input}.rs`（开启或切入 BTW 线程编辑时）；
-    - `src/app/update/pane.rs`（`Switch to lx` 切换视图时）；
-    - `src/event/chat/tool_calls.rs`（`write`/`edit`/`exec_command`/`write_stdin`/`spawn_agent`/`wait_agent` 等工具结算完成时）；
+    - `src/app/update/chat/btw/mod.rs`（`open_btw_tab`、`switch_qa`、`enter_btw_edit` 开启或切入 BTW 线程编辑时）；
+    - `src/app/update/pane.rs`（`toggle_pane_view` 切回 `Lx` 视图时同步标脏主编辑器与 BTW/Agents composer）；
+    - `src/app/update/workspace.rs`（`switch_workspace` 跨工作区切换时）与 `src/app/update/chat/recap.rs`（`on_terminal_focus_gained` 终端重新聚焦时）；
+    - `src/event/chat/tool_calls.rs` 与 `src/event/chat/subagent/tools.rs`（`write`/`edit`/`exec_command`/`write_stdin`/`spawn_agent`/`wait_agent` 等工具执行结算完成时）；
     - `src/event/chat/subagent/settle.rs`（子 Agent 完成且 `files_changed > 0` 时）；
-    - `src/event/chat/user_shell.rs`（本地 `!cmd` 进程退出或停止时）。
+    - `src/event/chat/user_shell.rs`（本地 `!cmd` 进程退出或停止时）；
+    - `src/event/mod.rs` + `src/app/update/interaction.rs`（主事件循环同步泵入 `pump_mention_scan` 并将 5s TTL 纳入 `next_deadline`）。
 - [x] **4.4 Phase 4 单元测试与契约更新**
-  - 更新 `src/app/state/lx/mention/tests.rs`（修正原 `typing_filters_candidates_without_rescan`：校验同一次 `@` 会话内极短时间连续打字不重复发起扫描、而新开 `@` 会话 / 标脏 / 超 5s TTL 触发 SWR 后台重扫，且重扫期间面板无 `Loading` 闪烁、已有列表可继续过滤、到达新文件后按路径保持高亮）。
-  - 同步更新 `src/app/prompt/tests.rs`、`src/app/prompt/mention/tests.rs` 与 `src/app/prompt/tests/mention_timing.rs`。
-  - 新增 4 处入口的回归测试：主 `lx`、Subagent 常驻追问框、BTW 常驻框与右侧 `Prompt` 在不换 `root` 情况下均可刷新出新建文件（包括 `write` 工具回调与 `!cmd` 触发后的置脏验证）。
+  - 更新 `src/app/state/lx/mention/tests.rs` 与 `src/app/prompt/mention/tests.rs`（校验新开 `@` 会话 / 标脏 / 超 5s TTL 触发 SWR 后台重扫、`next_rescan_deadline`、重扫期间无 `Loading` 闪烁、已有列表可继续过滤、到达新文件后按路径保持高亮、`anchor`/`viewport` 保留及 `suppress` 置脏）。
+  - 同步更新 `src/app/prompt/tests.rs` 的 SWR 契约用例，并在 `src/app/update/chat/tests/`、`src/app/state/lx/mention/tests.rs` 与 `src/app/prompt/mention/tests.rs` 覆盖 4 处编辑器置脏与扫描路径。
 
 ---
 
 ## Phase 5：全量联调检查与精确验收
 
 - [x] **5.1 静态规范检查**
-  - 检查所有改动及新增生产文件行数均 `<= 1000` 行，测试文件遵循子模块拆分且无大单体堆积。
-  - 检查无 `unwrap()` / `expect()` 泄漏到生产代码中，无中文文案泄漏到模型提示或 TUI 用户可见文本。
+  - 新增生产文件与 `src/chat/` / `src/event/mod.rs`（998 行）等均满足 `<= 1000` 行；6 个历史遗留 >1000 行生产文件（`app/update/chat/mod.rs`、`db/chat/subagent.rs`、`app/update/chat/subagent.rs`、`app/prompt.rs`、`app/update/pane.rs`、`db/service/chat.rs`）与 4 个历史 >1500 行测试文件仅做最小必要增量并在 [`review.md`](review.md) 中登记。
+  - 静态扫描确认修改/新增生产代码零 `unwrap()` / `expect()`，模型提示与 TUI 文案全英文。
 - [x] **5.2 精准编译与测试门禁**
   - `cargo fmt --check`
   - `cargo clippy --all-targets -- -D warnings`

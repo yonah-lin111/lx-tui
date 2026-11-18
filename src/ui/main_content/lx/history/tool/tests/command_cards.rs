@@ -40,6 +40,7 @@ fn running_command(output: &str) -> ToolCallView {
             started_at_ms: Some(crate::db::now_ms()),
             ended_at_ms: None,
         }))),
+        model_output: None,
     }
 }
 
@@ -72,6 +73,7 @@ fn interaction(output: &str, input: Option<&str>) -> ToolCallView {
                 dropped_bytes: 0,
             },
         ))),
+        model_output: None,
     }
 }
 
@@ -94,6 +96,7 @@ fn plan(steps: Vec<(&str, PlanStepView)>) -> ToolCallView {
                 .map(|(text, status)| (text.to_string(), status))
                 .collect(),
         }))),
+        model_output: None,
     }
 }
 
@@ -717,6 +720,7 @@ fn empty_plan_with_an_explanation_keeps_rows_and_draw_in_step() {
             steps: Vec::new(),
             explanation: Some("wrapped up".into()),
         }))),
+        model_output: None,
     };
     for width in [0u16, 1, 2, 10, 40, 120] {
         let (_, advanced) = render(&call, width, false);

@@ -45,6 +45,7 @@ fn tool_step(
             error: error.map(str::to_string),
             result_json: result_json.map(str::to_string),
             detail: None,
+            model_output: None,
         },
     }
 }
@@ -76,6 +77,7 @@ fn view(
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 

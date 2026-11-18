@@ -21,6 +21,7 @@ fn user_message(text_content: &str, attachment: Option<(&str, bool)>) -> ChatMes
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     };
     if let Some((path, is_dir)) = attachment {
         msg.attachments

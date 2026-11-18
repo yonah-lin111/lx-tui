@@ -66,6 +66,7 @@ fn finished_command(command: &str, output: &str) -> ToolCallView {
             started_at_ms: Some(0),
             ended_at_ms: Some(100),
         }))),
+        model_output: None,
     }
 }
 
@@ -487,6 +488,7 @@ fn agents_history_shares_the_same_text_hit() {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     let mut lx = Lx::new();
     lx.task = Some(crate::app::state::TaskPage {
@@ -557,6 +559,7 @@ fn btw_history_shares_the_same_text_hit() {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     };
     message.steps.push(AssistantStepView::Part {
         position: 1,

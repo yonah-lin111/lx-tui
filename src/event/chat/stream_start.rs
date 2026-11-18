@@ -55,17 +55,7 @@ pub(super) fn start_stream(
     );
     // 冻结模型快照：从窗格当前消息流状态读取该轮的选择（发送时冻结语义：Committing 已把
     // 模型写入 DB；流启动时按 `effective_selection` 重解析，补上默认 variant 后再冻结）。
-    let (
-        frozen,
-        assembled,
-        current_plan,
-        mcp_snapshot,
-        skill_omitted,
-        workspace_root,
-        agents_md_count,
-        effective_subagents,
-        turn_context,
-    ) = {
+    let (frozen, assembled, mcp_snapshot, skill_omitted, workspace_root, agents_md_count) = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
         };
@@ -106,7 +96,8 @@ pub(super) fn start_stream(
             .or_else(|| workspace_root.clone());
         let (skills, skill_omitted) =
             skills::catalog_prompt(persistence, config_root.as_deref(), false);
-        let (draft_text, _) = timeline::latest_user_draft_and_attachments(&pane.lx.chat.messages);
+        let (draft_text, draft_attachments) =
+            timeline::latest_user_draft_and_attachments(&pane.lx.chat.messages);
         // 合成汇报轮的草稿是注入的报告文本，不是用户输入：跳过 `@` 引用块提取。
         let synthetic_report = subagent::snapshot::is_synthetic_report_turn(&pane.lx.chat.messages);
         let mut skill_blocks = if synthetic_report {
@@ -169,39 +160,79 @@ pub(super) fn start_stream(
             .iter()
             .map(crate::app::state::PermissionSwitchNoticeView::to_record)
             .collect();
-        let mut assembled = assemble_turn_request_with_context(
-            &pane.lx.chat.messages,
-            &frozen,
-            compact.as_ref(),
-            Some(&model_identity),
-            Some(&environment),
-            instructions.as_deref(),
-            skills.as_deref(),
-            mcp_prompt.as_deref(),
-            &model_switches,
-            &permission_switches,
-            &skill_blocks,
+        // 先构建运行摘要（存活进程 + 当前计划 + 委派模式 + 在册子 agent），
+        // 再交由 `context::assemble` 与环境快照合并成增量 `<turn_context>`。
+        let mut summary = streams
+            .runtimes
+            .get(&key.session)
+            .and_then(|rt| runtime_context_summary(rt.manager.as_ref(), &pane.lx.chat.plan))
+            .or_else(|| plan_summary_fallback(&pane.lx.chat.plan));
+        if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
+            effective_subagents.delegation_mode,
+            frozen.variant.as_deref(),
+        ) {
+            append_summary(&mut summary, guidance);
+        }
+        let subagent_lines = subagent::known_subagent_lines(
+            streams,
+            persistence.database(),
+            config_root.as_deref(),
+            &key.session,
         );
-        let turn_context = environment.clone();
+        if !subagent_lines.is_empty() {
+            append_summary(&mut summary, &subagent_lines.join("\n"));
+        }
+        let db_messages = timeline::chat_part_views_to_db(&pane.lx.chat.messages);
+        let model_snapshot = crate::db::chat::ModelSnapshot {
+            provider: frozen.provider.clone(),
+            model: frozen.model.clone(),
+            variant: frozen.variant.clone(),
+        };
+        let mut assembled = context::assemble(&AssemblyInput {
+            messages: &db_messages,
+            draft: &draft_text,
+            draft_attachments: &draft_attachments,
+            model: &model_snapshot,
+            context_limit: frozen.context_limit,
+            output_limit: frozen.output_limit,
+            variant_params: frozen.variant_params.clone(),
+            compact: compact.as_ref(),
+            model_identity: Some(&model_identity),
+            environment: Some(&environment),
+            instructions: instructions.as_deref(),
+            skills: skills.as_deref(),
+            mcp: mcp_prompt.as_deref(),
+            model_switches: &model_switches,
+            permission_switches: &permission_switches,
+            skill_blocks: &skill_blocks,
+            runtime_summary: summary.as_deref(),
+            supports_image_input: frozen.supports_image_input,
+        });
         let tool_decls = crate::chat::tools::turn_tools_with_subagents(
             crate::chat::agent::ToolSurface::Main,
             &mcp_snapshot,
             Some(&effective_subagents),
         );
         assembled.request.tools = std::sync::Arc::new(tool_decls);
-        assembled.request = assembled.request.with_prompt_cache(&key.session);
-        // 计划快照先克隆：运行上下文摘要要在后面的可变借用窗外拼装。
-        let current_plan = pane.lx.chat.plan.clone();
+        let policy = state.models.settings.prompt_cache_policy(
+            &frozen.provider,
+            &frozen.model,
+            &frozen.transport,
+            &frozen.base_url,
+        );
+        assembled.request = assembled.request.with_prompt_cache_policy(
+            &key.session,
+            policy.explicit_breakpoints,
+            policy.send_openai_cache_key,
+            policy.force_openai_cache_key,
+        );
         (
             frozen,
             assembled,
-            current_plan,
             mcp_snapshot,
             skill_omitted,
             workspace_root,
             agents_md_count,
-            effective_subagents,
-            turn_context,
         )
     };
     state
@@ -230,6 +261,7 @@ pub(super) fn start_stream(
         fail_turn(sender, key, DRAFT_EXCEEDS_CONTEXT_CODE);
         return true;
     }
+    let turn_context = assembled.turn_context;
     let mut request = assembled.request;
     if let Err(code) = timeline::hydrate_item_images(
         state,
@@ -247,7 +279,7 @@ pub(super) fn start_stream(
         fail_turn(sender, key, "workspace path unavailable");
         return true;
     };
-    let mut prepared = prepare_turn(request, workspace);
+    let prepared = prepare_turn(request, workspace);
     // 跨进程 session guard：续轮在 `BeginChatTurn` 之前已由事件循环取得并暂存，
     // 这里取走；新会话没有并发者，才在拿到 session id 后补取。
     let guard = match streams.pending_guards.remove(&(key.pane, key.generation)) {
@@ -294,12 +326,23 @@ pub(super) fn start_stream(
         fail_turn(sender, key, "user message unavailable");
         return true;
     };
-    // 冻结本轮增量上下文：后续第 N+1 轮按同一份字节回放，不重新采集环境。
+    // 冻结本轮增量上下文：同步写入 DB 与内存视图，后续第 N+1 轮按同一份字节回放。
+    if let Some(pane) = state.pane_mut_anywhere(key.pane)
+        && let Some(user_msg) = pane
+            .lx
+            .chat
+            .messages
+            .iter_mut()
+            .rev()
+            .find(|message| message.id == user_message_id)
+    {
+        user_msg.turn_context = turn_context.clone();
+    }
     if let Some(database) = persistence.database()
         && let Err(error) = database.set_user_message_turn_context(
             &session_key,
             &user_message_id,
-            Some(turn_context.as_str()),
+            turn_context.as_deref(),
         )
     {
         tracing::warn!(%error, "failed to persist turn context");
@@ -365,24 +408,6 @@ pub(super) fn start_stream(
             mcp_snapshot,
             key.session.clone(),
         );
-    // 本地运行上下文：存活进程 + 当前计划 + 在册子 agent + 委派模式。
-    let mut summary = runtime_context_summary(runtime.manager.as_ref(), &current_plan);
-    if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
-        effective_subagents.delegation_mode,
-        frozen.variant.as_deref(),
-    ) {
-        append_summary(&mut summary, guidance);
-    }
-    let subagent_lines = subagent::known_subagent_lines(
-        streams,
-        persistence.database(),
-        Some(&session_key),
-        &key.session,
-    );
-    if !subagent_lines.is_empty() {
-        append_summary(&mut summary, &subagent_lines.join("\n"));
-    }
-    prepared.context = prepared.context.with_runtime_summary(summary);
     let provider = frozen.provider.clone();
     let transport = frozen.transport.clone();
     let base_url = frozen.base_url.clone();
@@ -450,4 +475,14 @@ fn append_summary(summary: &mut Option<String>, block: &str) {
         text.push('\n');
     }
     text.push_str(block);
+}
+
+fn plan_summary_fallback(plan: &Option<crate::app::state::PlanSnapshotView>) -> Option<String> {
+    let plan = plan.as_ref().filter(|plan| !plan.is_empty())?;
+    let mut lines = vec!["[local runtime] current plan:".to_string()];
+    for (step, status) in plan.steps.iter().take(16) {
+        let marker = text::agent::plan_marker(*status);
+        lines.push(format!("- {marker} {step}"));
+    }
+    Some(lines.join("\n"))
 }

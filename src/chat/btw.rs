@@ -136,6 +136,7 @@ pub fn assemble_btw_context(input: BtwContextInput<'_>) -> Result<ModelContext, 
         cache: Default::default(),
     };
     Ok(ModelContext::new(request, input.cwd)
+        .with_prompt_cache(input.child_session_id)
         .with_subagent_depth(1, 1)
         .with_context_limit(input.context_limit))
 }

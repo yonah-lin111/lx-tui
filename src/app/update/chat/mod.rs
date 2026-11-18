@@ -433,6 +433,7 @@ pub fn on_turn_committed(
         attachments: committed.attachments.clone(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     target.lx.chat.messages.push(ChatMessageView {
         sequence: committed.assistant_sequence,
@@ -453,6 +454,7 @@ pub fn on_turn_committed(
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     target
         .lx

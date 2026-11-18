@@ -226,6 +226,9 @@ pub async fn run_stream_with_log(
     let mut metrics = StreamStepMetrics::default();
     let stop = loop {
         if *cancel.borrow() {
+            if attempt > 0 {
+                metrics = StreamStepMetrics::default();
+            }
             break StopReason::Cancelled;
         }
         let attempt_started = Instant::now();
@@ -285,6 +288,7 @@ pub async fn run_stream_with_log(
                     stage = "backoff",
                     "agent request cancelled"
                 );
+                metrics = StreamStepMetrics::default();
                 break StopReason::Cancelled;
             }
         }

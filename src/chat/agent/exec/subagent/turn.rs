@@ -95,6 +95,7 @@ impl ExecSubagentPool {
                 agent_id,
                 parent_session_id,
                 child_session_id,
+                child_user_message_id,
                 role,
                 current_items,
                 depth,

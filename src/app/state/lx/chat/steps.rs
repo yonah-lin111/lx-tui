@@ -537,6 +537,8 @@ pub struct ToolCallView {
     /// 由事件层在结算与重载两条路径上从同一条结果 JSON 生成，渲染层只读、不解析。
     /// 装箱是为了不让单个工具步骤把整个步骤时间线撑大（卡片数据远大于文件摘要）。
     pub detail: Option<Box<super::tool_view::ToolDetailView>>,
+    /// 模型可见的工具输出文本（`format_for_model` + 64 KiB 裁剪）；跨轮回放单一事实来源。
+    pub model_output: Option<String>,
 }
 
 impl ToolCallView {
@@ -561,6 +563,7 @@ impl ToolCallView {
             error: None,
             result_json: None,
             detail,
+            model_output: None,
         }
     }
 
@@ -857,6 +860,8 @@ pub struct ChatMessageView {
     pub reports: Vec<crate::chat::agent::SubagentReportView>,
     /// 用户消息的附件元数据列表（仅用户消息有效）。
     pub attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
+    /// 本轮冻结的环境/运行时增量上下文（仅用户消息有效；`view_map` 跨轮回放透传）。
+    pub turn_context: Option<String>,
 }
 
 impl ChatMessageView {

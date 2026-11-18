@@ -576,9 +576,9 @@ pub(super) fn copy_completed_history_window_to_child(
                 kind,
                 message.user_shell_json,
                 subagent_report_json,
-                message.turn_output_tokens,
-                message.decode_ms,
-                message.turn_duration_ms,
+                None::<i64>,
+                None::<i64>,
+                None::<i64>,
                 message.turn_context,
             ],
         )?;

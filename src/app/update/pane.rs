@@ -851,7 +851,7 @@ pub fn toggle_pane_view(state: &mut AppState, id: PaneId) -> bool {
         }
         // 恢复 lx 视图只是非编辑动作：只收敛已打开的提及会话，不解除压制、不新开面板。
         if let Some(pane) = state.pane_mut_anywhere(id) {
-            pane.lx.mark_mention_cache_dirty();
+            popups::mark_lx_mention_caches_dirty(&mut pane.lx);
         }
         sync_lx_mention_root(state, id);
         if let Some(pane) = state.pane_mut_anywhere(id) {

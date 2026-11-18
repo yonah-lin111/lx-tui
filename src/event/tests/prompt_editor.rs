@@ -711,6 +711,7 @@ fn lx_slash_wheel_prioritizes_over_history_and_clamped_history_never_leaks_to_in
                     attachments: Vec::new(),
                     turn_output_tokens: None,
                     decode_ms: None,
+                    turn_context: None,
                 });
         }
         target.lx.chat.follow_bottom = false;

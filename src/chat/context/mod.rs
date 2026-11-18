@@ -26,11 +26,12 @@
 use crate::chat::events::{ChatRequest, ChatTurn, ModelItem};
 use crate::db::chat::{ChatMessage, ModelSnapshot, ToolCallRecord};
 
+mod limits;
 mod switches;
+pub mod turn_env;
 mod user_shell;
 pub use user_shell::format_user_shell;
 
-mod limits;
 #[cfg(test)]
 mod tests;
 
@@ -77,6 +78,8 @@ pub struct AssemblyInput<'a> {
     pub permission_switches: &'a [crate::db::chat::PermissionSwitchRecord],
     /// 用户点名的 skill 全文块（只注入当前轮，不落库）。
     pub skill_blocks: &'a [String],
+    /// 本轮运行上下文摘要（存活进程 + 当前计划 + 在册子 agent）；None 表示无。
+    pub runtime_summary: Option<&'a str>,
     /// 当前模型是否支持图片输入；false 时工具图片降级为文本占位。
     pub supports_image_input: bool,
 }
@@ -142,11 +145,10 @@ pub struct Assembly {
     /// `shrink_once` 按它整组删除，不能再用「每轮固定两条 turn / 遇到第二个 UserText」
     /// 推断边界——命令组只有一条 user、没有 assistant。
     groups: Vec<ContextGroup>,
-    /// 本 turn 的系统提示（稳定提示 + 冻结环境快照 +（可选）compact 摘要）。
-    ///
-    /// 摘要放在系统段而非伪造 user/assistant 消息：design §3.3 的上下文顺序就是
-    /// system → environment → compact summary → 检查点之后的消息。
+    /// 本 turn 静态系统提示（不含环境快照与 compact 摘要）。
     pub system_prompt: String,
+    /// 本轮增量运行上下文（`<turn_context>`）；未变化时为 `None`。
+    pub turn_context: Option<String>,
     /// 选中的每个 UserContent 步骤对应的图片附件列表。
     pub item_image_attachments: Vec<(usize, Vec<ItemImageAttachment>)>,
 }
@@ -234,24 +236,24 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         .iter()
         .map(|block| estimate_tokens(block) as u64)
         .sum();
-    let turn_context_tokens = input
-        .environment
-        .filter(|text| !text.trim().is_empty())
+    let compact_prompt = input.compact.map(CompactContext::as_prompt);
+    let compact_tokens = compact_prompt
+        .as_deref()
         .map_or(0, |text| estimate_tokens(text) as u64);
+    let turn_context_reserve_tokens =
+        turn_env::estimate_turn_context_reserve(input.environment, input.runtime_summary);
     let current_turn_tokens = draft_tokens
         .saturating_add(skill_block_tokens)
-        .saturating_add(turn_context_tokens);
-    // 系统提示词动态注入段（model_identity / AGENTS.md / skills / mcp / compact）也占上下文窗口：
-    // 先装配出真实系统提示词，并将动态注入段的 token 开销从历史预算扣除。
+        .saturating_add(turn_context_reserve_tokens);
+    // 系统前缀保持静态：环境/运行时走当前轮 `<turn_context>`，compact 摘要进 `items` 首项。
     let system_prompt =
         crate::chat::prompt::compose_system_prompt(crate::chat::prompt::PromptParts {
             model_identity: input.model_identity,
-            // 环境快照不再进入系统前缀：改挂到当前用户轮，历史轮字节因此保持稳定。
             environment: None,
             instructions: input.instructions,
             skills: input.skills,
             mcp: input.mcp,
-            compact: input.compact.map(CompactContext::as_prompt).as_deref(),
+            compact: None,
         });
     let extra_system_reserve: u64 = [
         input.model_identity,
@@ -263,12 +265,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
     .flatten()
     .map(|section| estimate_tokens(section) as u64)
     .sum::<u64>()
-    .saturating_add(
-        input
-            .compact
-            .map(|c| estimate_tokens(&c.as_prompt()) as u64)
-            .unwrap_or(0),
-    );
+    .saturating_add(compact_tokens);
     let output_reserve = input.output_limit.unwrap_or(0).min(8192);
     let budget = input.context_limit.map(|context| {
         context
@@ -329,9 +326,21 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         }
     }
     let kept = &kept[kept_start..];
+    let (prev_env, prev_runtime) = turn_env::latest_turn_context_baseline(
+        kept.iter().filter_map(|turn| turn.turn_context.as_deref()),
+    );
+    let turn_context = turn_env::build_turn_context_delta(
+        prev_env.as_deref(),
+        input.environment,
+        prev_runtime.as_deref(),
+        input.runtime_summary,
+    );
     // 两条视图同步装配：turns 保持旧纯文本形态，items 承载结构化步骤。
     let mut turns: Vec<ChatTurn> = Vec::with_capacity(kept.len() * 2 + 1);
     let mut items: Vec<ModelItem> = Vec::new();
+    if let Some(compact_text) = compact_prompt {
+        items.push(ModelItem::UserText(compact_text));
+    }
     let mut groups = Vec::with_capacity(kept.len());
     let mut item_image_attachments: Vec<(usize, Vec<ItemImageAttachment>)> = Vec::new();
     let mut switch_cursor = 0usize;
@@ -410,8 +419,16 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         switch_cursor += 1;
     }
     // 当前用户消息（含本轮点名注入的 skill_blocks）必须保留，不因预算截断用户输入。
-    let draft_exceeds = budget.is_some_and(|budget| current_turn_tokens > budget);
-    if let Some(context) = input.environment.filter(|text| !text.trim().is_empty()) {
+    let actual_turn_context_tokens = turn_context
+        .as_deref()
+        .map_or(0, |text| estimate_tokens(text) as u64);
+    let draft_exceeds = budget.is_some_and(|budget| {
+        draft_tokens
+            .saturating_add(skill_block_tokens)
+            .saturating_add(actual_turn_context_tokens)
+            > budget
+    });
+    if let Some(context) = turn_context.as_deref() {
         items.push(ModelItem::UserText(context.to_string()));
     }
     turns.push(ChatTurn {
@@ -464,6 +481,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         draft_exceeds,
         groups,
         system_prompt,
+        turn_context,
         item_image_attachments,
     }
 }
@@ -492,10 +510,10 @@ pub fn shrink_once(assembly: &Assembly) -> Option<ChatRequest> {
         model: request.model.clone(),
         variant_params: request.variant_params.clone(),
         purpose: request.purpose,
-        // 收缩只丢旧轮次：冻结的系统提示（含环境快照与 compact 摘要）与工具必须原样保留。
+        // 收缩只丢旧轮次：冻结的系统提示、工具与缓存策略必须原样保留。
         system_prompt: request.system_prompt.clone(),
         tools: request.tools.clone(),
-        cache: Default::default(),
+        cache: request.cache.clone(),
     })
 }
 
@@ -642,7 +660,9 @@ pub(crate) fn trim_tool_images_in_turn_items<'a>(
                 && !images.is_empty()
             {
                 images.clear();
-                content.push_str(note);
+                if !content.contains(note.trim()) {
+                    content.push_str(note);
+                }
             }
         }
     }
@@ -781,16 +801,7 @@ pub(crate) fn assistant_items(message: &ChatMessage) -> Vec<ModelItem> {
     items
 }
 
-/// 失败调用的回放内容：错误原因 + **已提交变更摘要**（跨轮与同轮口径对齐）。
-///
-/// 同轮给模型的 [`crate::chat::tools::format_for_model`] 会写
-/// `partially applied: N file(s) were already changed on disk (this is not a rollback)`，
-/// 并逐文件列出 `kind path (+a -r)`；落库的 `error_text` 只有精简原因（512 字符上限，
-/// 给 UI 失败行用）。若回放只看 `error_text`，下一轮模型就不知道哪些文件已被改，
-/// 与同轮信息矛盾（review P1-3）。
-///
-/// 因此这里把结果体里的结构化 `changes` 重新拼成同一事实：`result_json` 缺失、
-/// 非法或 `changes` 为空时只回错误原因（保持原行为，不编造变更）。
+/// 失败调用的回放内容：错误原因 + 已提交变更摘要（`changes` 非空时）。
 fn failure_content(error: &str, result_json: Option<&str>) -> String {
     let Some(changes) = result_json
         .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
@@ -811,14 +822,7 @@ fn failure_content(error: &str, result_json: Option<&str>) -> String {
     content
 }
 
-/// 回放前剥离**只服务 UI** 的文件差异正文（`edit` / `write` 的 `diff` 字段）。
-///
-/// 差异正文是执行后快照算出来的展示数据，不是模型看到的工具结果；把它带进历史会
-/// 让下一轮上下文凭空膨胀（单次调用最多 512 KiB），且与同轮 `format_for_model` 的
-/// 摘要口径不一致。路径、计数、`counts_known` / `simplified` / `file_totals` /
-/// `omitted_files`、错误与 call/result 配对全部保留。
-///
-/// 非文件结果、坏 JSON 或形状不符时原样返回（不改变既有回放行为）。
+/// 回放前剥离只服务 UI 的文件差异正文（`edit` / `write` 的 `diff` 字段）。
 fn strip_ui_diff_json(result: &str) -> String {
     let Ok(mut value) = serde_json::from_str::<serde_json::Value>(result) else {
         return result.to_string();
@@ -915,7 +919,12 @@ fn replay_pair(tool: &ToolCallRecord) -> Option<(ModelItem, ModelItem)> {
         }
     };
     let call_id = tool.call_id.clone();
-    let (images, missing) = replay_tool_images(tool.result_json.as_deref());
+    let skip_images = recorded.is_some_and(|text| text.contains("[image omitted:"));
+    let (images, missing) = if skip_images {
+        (Vec::new(), 0)
+    } else {
+        replay_tool_images(tool.result_json.as_deref())
+    };
     let mut content = truncate_result_for_replay(&content);
     for _ in 0..missing {
         content.push_str("\n[image no longer available]");

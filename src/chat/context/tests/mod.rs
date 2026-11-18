@@ -122,6 +122,7 @@ fn assemble_unbounded(messages: &[ChatMessage], draft: &str) -> Assembly {
         permission_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     })
 }
 
@@ -145,6 +146,7 @@ fn assemble_with_limit(messages: &[ChatMessage], draft: &str, limit: u64, output
         permission_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     })
 }
 

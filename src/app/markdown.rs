@@ -311,6 +311,14 @@ impl MentionPanel {
         self.viewport = Some(next);
         changed
     }
+
+    /// 恢复面板的高亮、窗口锚点与显式视口，并统一钳制到当前候选范围内。
+    pub fn restore_view_state(&mut self, active: usize, anchor: usize, viewport: Option<usize>) {
+        let max = self.items.len().saturating_sub(1);
+        self.active = active.min(max);
+        self.anchor = anchor.min(max);
+        self.viewport = viewport.map(|v| v.min(max));
+    }
 }
 
 /// 解析光标前的文件提及触发。

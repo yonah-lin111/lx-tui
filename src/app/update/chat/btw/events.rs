@@ -261,6 +261,7 @@ pub fn on_accepted(state: &mut AppState, pane: PaneId, event: AcceptedBtw) -> bo
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     thread.rows_dirty = true;
     thread.follow = true;
@@ -288,6 +289,7 @@ pub fn new_assistant_message(id: &str, label: &str) -> ChatMessageView {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 

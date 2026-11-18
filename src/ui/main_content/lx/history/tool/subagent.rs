@@ -635,6 +635,7 @@ mod tests {
             error: None,
             result_json: None,
             detail: Some(Box::new(ToolDetailView::Subagent(detail))),
+            model_output: None,
         }
     }
 

@@ -415,7 +415,12 @@ async fn steer_injection_resets_step_usage_for_new_assistant_while_preserving_bi
             StreamOutcome {
                 deltas,
                 stop: StopReason::Complete,
-                metrics: Default::default(),
+                metrics: crate::chat::events::StreamStepMetrics {
+                    request_ms: 1_200,
+                    decode_ms: 800,
+                    has_first_token: true,
+                    streamed_reasoning: false,
+                },
             }
         } else {
             StreamOutcome {
@@ -441,6 +446,11 @@ async fn steer_injection_resets_step_usage_for_new_assistant_while_preserving_bi
         summary.usage,
         crate::db::chat::Usage::default(),
         "新 assistant 段尚未产生 usage 即取消时不得沿用旧段 usage"
+    );
+    assert_eq!(
+        summary.throughput,
+        super::TurnThroughput::default(),
+        "新 assistant 段尚未产生输出即取消时吞吐必须同步重置"
     );
     assert_eq!(
         summary.billing, first_usage,

@@ -458,6 +458,7 @@ async fn run_loop(
         if state.sync_lx_inventory() {
             dirty = true;
         }
+        pump_mention_scan(state, &sender);
         pump_lx_mention_scan(state, &sender);
         git::pump_git_queries(state, &sender, &mut git_inflight);
         let geometry = session::current_geometry(tui, state, &config)?;
@@ -747,22 +748,18 @@ fn handle_app_event(
             git_inflight.remove(&repo_root);
             update::apply_worktree_list(state, &repo_root, entries, failed);
         }
-        AppEvent::ReferencedScanned { id, outcome } => match outcome {
-            Ok(outcome) => {
-                update::apply_referenced_scan(state, id, outcome);
-            }
-            Err(()) => {
-                update::apply_referenced_scan_failure(state, id);
-            }
-        },
-        AppEvent::ReferencedValidated { id, outcome } => match outcome {
-            Ok(canonical) => {
-                update::apply_referenced_validation(state, id, canonical);
-            }
-            Err(error) => {
-                update::apply_referenced_validation_error(state, id, error);
-            }
-        },
+        AppEvent::ReferencedScanned { id, outcome } => {
+            let _ = match outcome {
+                Ok(outcome) => update::apply_referenced_scan(state, id, outcome),
+                Err(()) => update::apply_referenced_scan_failure(state, id),
+            };
+        }
+        AppEvent::ReferencedValidated { id, outcome } => {
+            let _ = match outcome {
+                Ok(canonical) => update::apply_referenced_validation(state, id, canonical),
+                Err(error) => update::apply_referenced_validation_error(state, id, error),
+            };
+        }
         AppEvent::ChatNet(event) => {
             // 网络事件按 key 过滤后转 update；调用方随后统一置脏。
             chat::handle_net_event(state, chat_streams, persistence, event);

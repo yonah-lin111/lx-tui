@@ -23,6 +23,7 @@ fn message(sequence: i64, role: &str, input: Option<i64>, output: Option<i64>) -
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 

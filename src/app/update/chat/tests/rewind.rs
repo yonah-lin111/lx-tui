@@ -36,6 +36,7 @@ fn user_message(id: &str, text: &str, sequence: i64) -> crate::app::state::ChatM
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 
@@ -59,6 +60,7 @@ fn assistant_message(id: &str, sequence: i64) -> crate::app::state::ChatMessageV
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 

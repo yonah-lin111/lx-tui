@@ -509,10 +509,9 @@ impl PromptParts<'_> {
     }
 }
 
-/// 组装完整系统提示：稳定身份/工具段 + 冻结段落 + 后台任务语义 + compact 摘要。
+/// 组装完整系统提示：稳定身份/工具段 + 冻结段落 + 后台任务语义。
 ///
-/// 顺序：`system prompt → environment → skills → mcp → background note → compact`。
-/// 生产路径必须传入冻结值，避免同一轮两次采样看到不同的环境或 skill 目录。
+/// 生产路径必须传入冻结值（`environment` / `compact` 均不进系统前缀），避免失效缓存。
 pub fn compose_system_prompt(parts: PromptParts<'_>) -> String {
     // 系统前缀只拼显式传入的冻结段：环境走当前轮的 `<turn_context>`，
     // 绝不在这里现场采集（否则每轮字节都会变，prompt cache 全失效）。

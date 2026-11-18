@@ -154,6 +154,7 @@ pub(crate) fn assemble_turn_request(
 }
 
 /// 由窗格消息视图装配本轮完整请求（含模型身份声明、AGENTS.md 指令段与模型/权限切换记录）。
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_turn_request_with_context(
     messages: &[crate::app::state::ChatMessageView],
@@ -192,6 +193,7 @@ pub(crate) fn assemble_turn_request_with_context(
         model_switches,
         permission_switches,
         skill_blocks,
+        runtime_summary: None,
         supports_image_input: frozen.supports_image_input,
     });
     AssembledTurn {
@@ -201,7 +203,6 @@ pub(crate) fn assemble_turn_request_with_context(
             model,
             variant_params: frozen.variant_params.clone(),
             purpose: crate::chat::events::RequestPurpose::Chat,
-            // 装配出的系统提示已包含冻结环境与 compact 摘要：请求不再现场采集。
             system_prompt: Some(assembly.system_prompt),
             tools: assembly.request.tools,
             cache: Default::default(),
@@ -213,6 +214,9 @@ pub(crate) fn assemble_turn_request_with_context(
 }
 
 /// 装配结果：请求 + 需要调用方处理的两种信号。
+#[cfg(test)]
+// 测试夹具辅助：仅部分测试读取 `omitted_turns` 与 `item_image_attachments`。
+#[allow(dead_code)]
 pub(crate) struct AssembledTurn {
     pub request: ChatRequest,
     /// 省略的完整轮次数（一次性提示）。

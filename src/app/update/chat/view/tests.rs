@@ -776,3 +776,28 @@ fn reload_keeps_web_search_detail_and_interrupted_fallback() {
     assert_eq!(detail.provider, None);
     assert!(detail.result.is_empty());
 }
+
+#[test]
+fn view_map_roundtrip_preserves_turn_context_and_model_output() {
+    let models = ModelsSnapshot::default();
+    let mut user = message(Vec::new(), Vec::new());
+    user.role = "user".into();
+    user.turn_context = Some("<turn_context>\n<environment_context/>\n</turn_context>".into());
+    let mut record = tool(0, "call-1", "read", "completed");
+    record.model_output = Some("1: hello".into());
+    let assistant = message(Vec::new(), vec![record]);
+
+    let views = vec![
+        view_message_of(&user, &models),
+        view_message_of(&assistant, &models),
+    ];
+    let roundtripped = crate::db::chat::chat_message_views_to_db(&views);
+    assert_eq!(
+        roundtripped[0].turn_context.as_deref(),
+        Some("<turn_context>\n<environment_context/>\n</turn_context>")
+    );
+    assert_eq!(
+        roundtripped[1].tools[0].model_output.as_deref(),
+        Some("1: hello")
+    );
+}

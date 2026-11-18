@@ -134,6 +134,7 @@ fn shrink_once_removes_oldest_turn_in_both_views() {
             item_end: 4,
         }],
         item_image_attachments: Vec::new(),
+        turn_context: None,
     };
     let once = shrink_once(&single).expect("还剩一轮完整轮次可收缩");
     assert_eq!(
@@ -148,6 +149,7 @@ fn shrink_once_removes_oldest_turn_in_both_views() {
         system_prompt: String::new(),
         groups: Vec::new(),
         item_image_attachments: Vec::new(),
+        turn_context: None,
     };
     assert!(shrink_once(&last).is_none(), "只剩当前消息时不可收缩");
 }
@@ -197,6 +199,7 @@ fn shrink_once_refuses_without_complete_turn() {
         system_prompt: String::new(),
         groups: Vec::new(),
         item_image_attachments: Vec::new(),
+        turn_context: None,
     };
     assert!(shrink_once(&assembly).is_none());
 }

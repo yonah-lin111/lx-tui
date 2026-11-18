@@ -368,7 +368,6 @@ where
     F: Future<Output = StreamOutcome>,
 {
     let mut context = context;
-    context.absorb_runtime_summary();
     let mut usage = Usage::default();
     let mut billing = Usage::default();
     let mut throughput = TurnThroughput::default();
@@ -900,6 +899,9 @@ fn step_usage(deltas: &[ChatDelta]) -> Option<Usage> {
         if part.cache_write.is_some() {
             step.cache_write = part.cache_write;
         }
+        if part.reasoning.is_some() {
+            step.reasoning = part.reasoning;
+        }
     }
     seen.then_some(step)
 }
@@ -918,15 +920,18 @@ fn accumulate_step_throughput(
     };
     let hidden_reasoning = usage.reasoning.is_some_and(|value| value > 0);
     let step_ms = if metrics.has_first_token && (!hidden_reasoning || metrics.streamed_reasoning) {
-        metrics.decode_ms
+        if metrics.decode_ms > 0 {
+            metrics.decode_ms
+        } else {
+            metrics.request_ms
+        }
     } else {
         metrics.request_ms
     };
-    if step_ms <= 0 {
-        return;
-    }
     throughput.output_tokens = throughput.output_tokens.saturating_add(output);
-    throughput.decode_ms = throughput.decode_ms.saturating_add(step_ms);
+    if step_ms > 0 {
+        throughput.decode_ms = throughput.decode_ms.saturating_add(step_ms);
+    }
 }
 
 /// 累加整轮账单 usage：多次采样求和；未知（None）不写 0 冒充真实值。
@@ -935,6 +940,7 @@ fn add_usage(total: &mut Usage, step: Usage) {
     total.output = add_optional(total.output, step.output);
     total.cache_read = add_optional(total.cache_read, step.cache_read);
     total.cache_write = add_optional(total.cache_write, step.cache_write);
+    total.reasoning = add_optional(total.reasoning, step.reasoning);
 }
 
 /// 可选数值累加：两侧都未知时为 None。

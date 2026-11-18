@@ -518,8 +518,12 @@ pub(crate) fn assemble_child_context_with_permission(
             .saturating_sub(crate::chat::context::USER_SHELL_INJECTION_RESERVE_TOKENS)
     });
 
+    let env_reserve = crate::chat::context::turn_env::estimate_turn_context_reserve(
+        Some(prompt_ctx.environment),
+        None,
+    );
     let mut kept = Vec::new();
-    let mut used = current_tokens;
+    let mut used = current_tokens.saturating_add(env_reserve);
     for turn in planned.iter().rev() {
         if let Some(budget) = budget
             && used.saturating_add(turn.tokens) > budget
@@ -530,6 +534,25 @@ pub(crate) fn assemble_child_context_with_permission(
         kept.push(turn);
     }
     kept.reverse();
+
+    let (prev_env, prev_runtime) = crate::chat::context::turn_env::latest_turn_context_baseline(
+        kept.iter().filter_map(|turn| turn.turn_context),
+    );
+    let current_turn_context = crate::chat::context::turn_env::build_turn_context_delta(
+        prev_env.as_deref(),
+        Some(prompt_ctx.environment),
+        prev_runtime.as_deref(),
+        None,
+    );
+    if !current_user_message_id.is_empty()
+        && let Err(error) = database.set_user_message_turn_context(
+            workspace,
+            current_user_message_id,
+            current_turn_context.as_deref(),
+        )
+    {
+        tracing::warn!(%error, session = %child_session_id, "failed to persist child turn context");
+    }
 
     let mut turns = Vec::with_capacity(kept.len() * 2 + 1);
     let mut items = Vec::new();
@@ -557,6 +580,9 @@ pub(crate) fn assemble_child_context_with_permission(
             text: turn.assistant_text.clone(),
             reasoning_metadata: None,
         });
+        if let Some(context) = turn.turn_context.filter(|text| !text.trim().is_empty()) {
+            items.push(ModelItem::UserText(context.to_string()));
+        }
         items.extend(user_items);
         items.extend(turn.assistant_items.iter().cloned());
     }
@@ -564,6 +590,9 @@ pub(crate) fn assemble_child_context_with_permission(
         items.push(ModelItem::UserText(crate::chat::agent::wrap_system_update(
             update,
         )));
+    }
+    if let Some(context) = current_turn_context {
+        items.push(ModelItem::UserText(context));
     }
     turns.push(ChatTurn {
         role: "user".into(),
@@ -583,7 +612,7 @@ pub(crate) fn assemble_child_context_with_permission(
         capabilities,
         crate::chat::prompt::PromptParts {
             model_identity: prompt_ctx.model_identity,
-            environment: Some(prompt_ctx.environment),
+            environment: None,
             instructions: prompt_ctx.instructions,
             skills: prompt_ctx.skills,
             mcp: mcp_prompt.as_deref(),
@@ -770,6 +799,7 @@ fn wrap_envelope_items(
 struct PlannedChildTurn<'a> {
     user_text: String,
     assistant_text: String,
+    turn_context: Option<&'a str>,
     stored_user_items: Option<&'a [PersistedInputItem]>,
     /// 无 `agent_subagent_input` 记录（fork 克隆历史）时，从消息附件恢复的有序图片。
     user_image_attachments: Vec<&'a crate::db::chat::MessageAttachmentMeta>,
@@ -837,6 +867,7 @@ fn plan_child_historical_turns<'a>(
         planned.push(PlannedChildTurn {
             user_text,
             assistant_text,
+            turn_context: user.turn_context.as_deref(),
             stored_user_items,
             user_image_attachments,
             assistant_items,
@@ -853,7 +884,13 @@ fn plan_child_historical_turns<'a>(
             None => (crate::chat::context::estimate_tokens(&turn.user_text) as u64)
                 .saturating_add((turn.user_image_attachments.len() as u64) * 1600),
         };
-        turn.tokens = user_tokens.saturating_add(estimate_items_tokens(&turn.assistant_items));
+        let context_tokens = turn
+            .turn_context
+            .filter(|text| !text.trim().is_empty())
+            .map_or(0, |text| crate::chat::context::estimate_tokens(text) as u64);
+        turn.tokens = user_tokens
+            .saturating_add(context_tokens)
+            .saturating_add(estimate_items_tokens(&turn.assistant_items));
     }
     planned
 }

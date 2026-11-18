@@ -742,6 +742,7 @@ pub fn on_subagent_finished(
     report: Option<SubagentReportView>,
     usage: Usage,
     throughput: crate::chat::agent_loop::TurnThroughput,
+    settled_duration_ms: Option<i64>,
 ) -> bool {
     let Some(pane) = pane_of_session(state, child_session) else {
         return false;
@@ -784,9 +785,10 @@ pub fn on_subagent_finished(
         "cancelled" => "cancelled",
         _ => "failed",
     };
-    let duration_ms = run
-        .completed_at_ms
-        .map(|completed| completed.saturating_sub(run.started_at_ms).max(0));
+    let duration_ms = settled_duration_ms.or_else(|| {
+        run.completed_at_ms
+            .map(|completed| completed.saturating_sub(run.started_at_ms).max(0))
+    });
     if let Some(message) = run
         .chat
         .messages
@@ -876,6 +878,7 @@ pub fn on_report_batch_committed(
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     let model_label = target
         .lx
@@ -901,6 +904,7 @@ pub fn on_report_batch_committed(
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     target.lx.chat.follow_bottom = true;
     // 报告轮也需要独立代次：迟到增量/取消按 key 精确匹配。

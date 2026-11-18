@@ -227,3 +227,121 @@ fn ref_dir_viewport_clamps_on_query_narrowing() {
     assert_eq!(state.filtered_ref_folders().len(), 1);
     assert_eq!(state.ref_viewport(), None, "条目缩减时视口安全复位");
 }
+
+fn file(path: &str) -> MentionEntry {
+    MentionEntry {
+        path: path.into(),
+        is_directory: false,
+    }
+}
+
+#[test]
+fn default_and_suppress_mark_cache_dirty_and_reset_session() {
+    let mut state = MentionState::default();
+    assert!(state.cache_dirty, "默认构造应标记缓存过期");
+
+    state.set_root(Some(PathBuf::from("/ws")), "@", 1);
+    state.refresh("@", 1);
+    let (generation, root) = state.take_scan_request("@", 1).expect("first scan");
+    assert_eq!(root, PathBuf::from("/ws"));
+    assert!(state.apply_entries(generation, vec![file("a.rs")], "@", 1));
+    assert!(!state.cache_dirty);
+
+    state.suppress();
+    assert!(state.cache_dirty, "suppress 必须重置会话并标脏缓存");
+    assert!(!state.view_open());
+    assert!(state.trigger().is_none());
+
+    // 压制态下调用 refresh 也保持会话清空与脏标记。
+    state.refresh("@", 1);
+    assert!(state.cache_dirty);
+    assert!(state.panel().is_none());
+    assert!(state.trigger().is_none());
+}
+
+#[test]
+fn next_rescan_deadline_and_ttl_swr() {
+    let mut state = MentionState::default();
+    state.set_root(Some(PathBuf::from("/ws")), "@", 1);
+    state.refresh("@", 1);
+    assert!(
+        state.next_rescan_deadline().is_none(),
+        "无缓存时无 TTL 唤醒"
+    );
+
+    let (generation, _) = state.take_scan_request("@", 1).expect("scan");
+    assert!(state.next_rescan_deadline().is_none(), "在途期间不唤醒");
+
+    assert!(state.apply_entries(generation, vec![file("a.rs"), file("b.rs")], "@", 1));
+    let deadline = state
+        .next_rescan_deadline()
+        .expect("缓存就绪且面板打开时应返回 TTL 唤醒时刻");
+    let cached_at = state.cached_at.expect("cached_at");
+    assert_eq!(deadline, cached_at + markdown::MENTION_CACHE_TTL);
+
+    // 显式标脏后，立即可发起后台重扫，期间旧缓存继续可用。
+    state.mark_cache_dirty();
+    assert!(state.next_rescan_deadline().is_none());
+    let (gen2, _) = state.take_scan_request("@", 1).expect("dirty rescan");
+    assert!(!state.is_loading(), "SWR 重扫期间保留旧缓存，不闪 Loading");
+    assert!(state.apply_entries(gen2, vec![file("a.rs"), file("b.rs")], "@", 1));
+
+    // 模拟超过 5s TTL 后自动重扫。
+    if let Some(past) =
+        Instant::now().checked_sub(markdown::MENTION_CACHE_TTL + Duration::from_secs(1))
+    {
+        state.cached_at = Some(past);
+        assert!(
+            state.take_scan_request("@", 1).is_some(),
+            "TTL 过期触发重扫"
+        );
+        assert!(state.apply_entries(gen2, vec![file("a.rs")], "@", 1));
+    }
+
+    assert!(state.escape());
+    assert!(state.next_rescan_deadline().is_none());
+}
+
+#[test]
+fn swr_apply_entries_preserves_anchor_and_viewport() {
+    let mut state = MentionState::default();
+    state.set_root(Some(PathBuf::from("/ws")), "@", 1);
+    state.refresh("@", 1);
+    let (generation, _) = state.take_scan_request("@", 1).expect("scan");
+    let initial = vec![file("a.rs"), file("b.rs"), file("c.rs"), file("d.rs")];
+    assert!(state.apply_entries(generation, initial, "@", 1));
+
+    assert!(state.move_active(1));
+    assert!(state.scroll_viewport(2, 0));
+    assert!(state.set_active(2));
+    let before = state.panel().expect("panel");
+    assert_eq!(before.active(), 2);
+    assert_eq!(before.anchor(), 1);
+    assert_eq!(before.viewport(), Some(2));
+    assert_eq!(before.items()[2].path, "c.rs");
+
+    state.mark_cache_dirty();
+    let (gen2, _) = state.take_scan_request("@", 1).expect("rescan");
+    let updated = vec![
+        file("00_new.rs"),
+        file("a.rs"),
+        file("b.rs"),
+        file("c.rs"),
+        file("d.rs"),
+    ];
+    assert!(state.apply_entries(gen2, updated, "@", 1));
+    let after = state.panel().expect("panel after SWR");
+    assert_eq!(after.items()[after.active()].path, "c.rs");
+    assert_eq!(after.active(), 3);
+    assert_eq!(after.anchor(), 2, "锚点按偏移保持");
+    assert_eq!(after.viewport(), Some(2), "显式滚轮视口保持");
+
+    // 选中项消失后安全钳制。
+    state.mark_cache_dirty();
+    let (gen3, _) = state.take_scan_request("@", 1).expect("rescan 3");
+    assert!(state.apply_entries(gen3, vec![file("00_new.rs"), file("a.rs")], "@", 1));
+    let shrunk = state.panel().expect("panel shrunk");
+    assert!(shrunk.active() <= 1);
+    assert!(shrunk.anchor() <= 1);
+    assert_eq!(shrunk.viewport(), Some(1));
+}

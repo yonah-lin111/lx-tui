@@ -425,6 +425,46 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         .filter_map(|target| target.pending_launch.as_ref())
         .map(|launch| launch.at)
         .min();
+    // `@` 面板 5s TTL 后台重扫：仅对当前聚焦/可见且处于等待 TTL 状态的编辑器安排唤醒。
+    let prompt_rescan = state
+        .prompt_focused()
+        .then(|| state.prompt.next_mention_rescan_deadline())
+        .flatten();
+    let lx_rescan = state
+        .active_tab()
+        .layout
+        .pane_ids()
+        .into_iter()
+        .filter_map(|pane| state.pane_anywhere(pane))
+        .filter(|target| target.view == crate::app::state::PaneView::Lx)
+        .flat_map(|target| {
+            let main = target.lx.mention().next_rescan_deadline();
+            let btw = target
+                .lx
+                .btw_editing()
+                .then(|| {
+                    target
+                        .lx
+                        .btw
+                        .active_composer()
+                        .and_then(|composer| composer.mention().next_rescan_deadline())
+                })
+                .flatten();
+            let agent = target
+                .lx
+                .agents_editing()
+                .then(|| {
+                    target
+                        .lx
+                        .agent_edit_id()
+                        .and_then(|id| target.lx.agents.composer(id))
+                        .and_then(|composer| composer.editor().mention().next_rescan_deadline())
+                })
+                .flatten();
+            [main, btw, agent]
+        })
+        .flatten()
+        .min();
     [
         toast,
         lx_toast,
@@ -437,6 +477,8 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         recap,
         recap_elapsed,
         agent_launch,
+        prompt_rescan,
+        lx_rescan,
     ]
     .into_iter()
     .flatten()

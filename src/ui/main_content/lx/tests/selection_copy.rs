@@ -46,6 +46,7 @@ fn copy_text_keeps_wide_chars_once() {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     lx.chat = chat;
     let text = copy_text(
@@ -92,6 +93,7 @@ fn copy_text_excludes_scrollbar_and_extracts_offscreen_rows() {
             attachments: Vec::new(),
             turn_output_tokens: None,
             decode_ms: None,
+            turn_context: None,
         });
     }
     chat.follow_bottom = true;
@@ -144,6 +146,7 @@ fn selection_highlight_tracks_content_scroll_and_skips_scrollbar() {
             attachments: Vec::new(),
             turn_output_tokens: None,
             decode_ms: None,
+            turn_context: None,
         });
     }
     chat.follow_bottom = false;
@@ -274,6 +277,7 @@ fn task_output_and_agents_copy_text_across_scroll_without_scrollbar() {
             attachments: Vec::new(),
             turn_output_tokens: None,
             decode_ms: None,
+            turn_context: None,
         });
     }
     lx.agents.runs.push(run);

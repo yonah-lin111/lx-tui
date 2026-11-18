@@ -171,7 +171,12 @@ pub(crate) fn finish_subagent_with_billing(
             "subagent turn finished"
         );
     }
-    update::mark_mention_caches_dirty(state);
+    if report_view
+        .as_ref()
+        .is_some_and(|report| report.files_changed > 0)
+    {
+        update::mark_mention_caches_dirty(state);
+    }
     let _ = update::on_subagent_finished(
         state,
         &key.session,
@@ -179,6 +184,7 @@ pub(crate) fn finish_subagent_with_billing(
         report_view,
         usage,
         throughput,
+        duration_ms,
     );
     // 竞态：steer 尚未被 loop 取走、轮次就结束时，避免用户文本丢失。
     let undelivered: Vec<String> = state

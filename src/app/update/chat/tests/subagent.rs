@@ -695,6 +695,7 @@ fn finished_run_records_status_and_tokens() {
             ..Usage::default()
         },
         Default::default(),
+        None,
     ));
     let agents = &state.pane_anywhere(pane).expect("pane").lx.agents;
     let run = agents.by_session("sess-a").expect("run");
@@ -743,6 +744,7 @@ fn parent_tool_message(
                 error: None,
                 result_json: None,
                 detail: Some(Box::new(ToolDetailView::Subagent(detail))),
+                model_output: None,
             },
         }],
         model_label: None,
@@ -755,6 +757,7 @@ fn parent_tool_message(
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 
@@ -807,6 +810,7 @@ fn spawn_card_backfills_agent_path_and_live_activity() {
                 error: None,
                 result_json: None,
                 detail: None,
+                model_output: None,
             },
         });
     assert!(update::on_subagent_started(&mut state, pane, started));
@@ -1147,6 +1151,7 @@ fn subagent_loaded_and_finished_trigger_idle_eviction() {
         None,
         crate::db::chat::Usage::default(),
         Default::default(),
+        None,
     ));
     let agents = &state.pane_anywhere(pane).expect("pane").lx.agents;
     assert!(

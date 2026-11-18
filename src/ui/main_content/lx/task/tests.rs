@@ -51,6 +51,7 @@ fn text_message(id: &str, role: &str, content: &str) -> ChatMessageView {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 

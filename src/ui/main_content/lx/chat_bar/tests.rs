@@ -61,6 +61,7 @@ fn tool_step(position: i64, status: ToolStatus) -> AssistantStepView {
             error: None,
             result_json: None,
             detail: None,
+            model_output: None,
         },
     }
 }
@@ -86,6 +87,7 @@ fn assistant(id: &str, status: &str, steps: Vec<AssistantStepView>) -> ChatMessa
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 

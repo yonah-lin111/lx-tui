@@ -169,6 +169,7 @@ pub(crate) fn deliver(
         attachments: committed.attachments.clone(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     target.lx.chat.messages.push(ChatMessageView {
         sequence: committed.assistant_sequence,
@@ -189,6 +190,7 @@ pub(crate) fn deliver(
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     target
         .lx
@@ -340,6 +342,7 @@ fn deliver_child(
     if let Some(handle) = streams.subagents.get_mut(&key.session) {
         handle.child_assistant_id = committed.assistant_message_id.clone();
         handle.child_user_message_id = committed.user_message_id.clone();
+        handle.started_at_ms = committed.created_at_ms;
         handle
             .turn_user_message_ids
             .push(committed.user_message_id.clone());
@@ -360,6 +363,7 @@ fn deliver_child(
         && let Some(run) = pane.lx.agents.by_session_mut(&key.session)
     {
         let take = batch.consumed.min(run.chat.pending_steers.len());
+        run.started_at_ms = committed.created_at_ms;
         apply_steer_segment(
             &mut run.chat,
             &assistant_id,
@@ -432,6 +436,7 @@ fn apply_steer_segment(
         attachments: committed.attachments.clone(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     chat.mark_steered_user_message(&committed.user_message_id);
     chat.messages.push(ChatMessageView {
@@ -453,6 +458,7 @@ fn apply_steer_segment(
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     chat.set_message_time(&committed.user_message_id, committed.created_at_ms);
     chat.set_message_time(&committed.assistant_message_id, committed.created_at_ms);

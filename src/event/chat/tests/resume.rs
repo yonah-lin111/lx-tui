@@ -316,6 +316,7 @@ fn oversized_draft_is_flagged_by_the_production_assembler() {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }];
     let mut frozen = crate::app::state::FrozenModel::resolve(
         &state.models,

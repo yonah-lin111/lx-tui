@@ -149,6 +149,8 @@ pub struct PromptCacheOptions {
     pub explicit_breakpoints: bool,
     /// 是否允许在 OpenAI 端点发送 `prompt_cache_key`（兼容端点默认关闭）。
     pub send_openai_cache_key: bool,
+    /// 配置显式开启 `promptCacheKey: true` 时强制发送（含兼容端点）。
+    pub force_openai_cache_key: bool,
 }
 
 /// 一条完整聊天消息（上下文组装与请求编码共用）。
@@ -270,13 +272,25 @@ pub struct ChatRequest {
 
 impl ChatRequest {
     /// 绑定会话级 Prompt Cache 参数；摘要/标题请求不应调用。
-    pub fn with_prompt_cache(mut self, session_id: &str) -> Self {
+    pub fn with_prompt_cache(self, session_id: &str) -> Self {
+        self.with_prompt_cache_policy(session_id, true, true, false)
+    }
+
+    /// 按解析后的策略绑定会话级 Prompt Cache 参数；摘要/标题请求不应调用。
+    pub fn with_prompt_cache_policy(
+        mut self,
+        session_id: &str,
+        explicit_breakpoints: bool,
+        send_openai_cache_key: bool,
+        force_openai_cache_key: bool,
+    ) -> Self {
         let key = format!("lx:{session_id}");
         self.cache = PromptCacheOptions {
             // OpenAI 要求 ≤64 字符；lx 的 session id 远短于上限，超长时保守截断。
             cache_key: Some(key.chars().take(64).collect()),
-            explicit_breakpoints: true,
-            send_openai_cache_key: true,
+            explicit_breakpoints,
+            send_openai_cache_key,
+            force_openai_cache_key,
         };
         self
     }

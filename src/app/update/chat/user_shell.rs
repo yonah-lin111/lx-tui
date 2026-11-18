@@ -228,6 +228,7 @@ pub fn on_user_shell_begun(
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     });
     target.lx.chat.follow_bottom = true;
     true

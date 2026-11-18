@@ -464,6 +464,7 @@ fn cross_provider_history_replays_normalized_fields_only() {
         permission_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     });
     assert_eq!(
         item_views(&assembly.request.items),

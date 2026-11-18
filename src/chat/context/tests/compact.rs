@@ -38,6 +38,7 @@ fn assemble_with(
         permission_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     })
 }
 
@@ -61,25 +62,34 @@ fn compact_replaces_earlier_messages_with_summary() {
         model_label: "gpt-5".into(),
     };
     let assembly = assemble_with(&messages, "third question", Some(&compact));
-    // 检查点之后的消息 + 当前草稿。
-    assert_eq!(assembly.request.items.len(), 3, "user/assistant + 当前草稿");
+    // 压缩摘要（items 首项）+ 检查点之后的消息（2 条）+ 当前草稿。
+    assert_eq!(
+        assembly.request.items.len(),
+        4,
+        "摘要 + user/assistant + 当前草稿"
+    );
     let debug = format!("{:?}", assembly.request.items);
     assert!(debug.contains("second question"));
     assert!(
         !debug.contains("first question"),
         "检查点之前的原文不得再次回放"
     );
-    // 摘要进入系统段（不是 user/assistant 消息）。
-    assert!(assembly.system_prompt.contains("<compact_summary"));
-    assert!(assembly.system_prompt.contains("widgets"));
+    // 摘要置于历史窗口最前方，不改写静态系统前缀。
+    assert!(
+        !assembly.system_prompt.contains("<compact_summary"),
+        "手动 compact 摘要不得污染静态 system_prompt"
+    );
     assert_eq!(
         assembly.request.system_prompt.as_deref(),
         Some(assembly.system_prompt.as_str())
     );
-    // 摘要不得伪装成用户消息。
     assert!(
-        !debug.contains("widgets"),
-        "摘要绝不能作为 user/assistant 历史注入"
+        matches!(
+            assembly.request.items.first(),
+            Some(ModelItem::UserText(text)) if text.contains("<compact_summary") && text.contains("widgets")
+        ),
+        "compact 摘要应置入 items 首项: {:?}",
+        assembly.request.items
     );
 }
 

@@ -1255,7 +1255,7 @@ fn throughput_accumulates_steps_and_falls_back_for_hidden_reasoning() {
     );
     assert_eq!(throughput.decode_ms, 3_000);
 
-    // 无输出或零窗口的步不计入。
+    // 无输出时零贡献；零耗时窗口仍计入 output_tokens，避免脚本化测试或极快响应丢计数。
     super::accumulate_step_throughput(
         &mut throughput,
         Usage {
@@ -1270,4 +1270,75 @@ fn throughput_accumulates_steps_and_falls_back_for_hidden_reasoning() {
         },
     );
     assert_eq!(throughput.output_tokens, 105);
+
+    super::accumulate_step_throughput(
+        &mut throughput,
+        Usage {
+            output: Some(15),
+            ..Usage::default()
+        },
+        StreamStepMetrics {
+            request_ms: 400,
+            decode_ms: 0,
+            has_first_token: true,
+            streamed_reasoning: false,
+        },
+    );
+    assert_eq!(throughput.output_tokens, 120);
+    assert_eq!(throughput.decode_ms, 3_400);
+}
+
+/// 端到端 `run_agent_turn`：隐藏未流式推理（usage 报 reasoning > 0 且流中未发思考）
+/// 必须保留 `usage.reasoning` 并把吞吐分母回退到 `request_ms`。
+#[tokio::test]
+async fn run_agent_turn_hidden_unstreamed_reasoning_falls_back_to_request_ms() {
+    use crate::chat::events::StreamStepMetrics;
+
+    let fixture = Fixture::new("hidden-reasoning-tps");
+    let host = RecordingHost::new();
+    let stream_one = |_request: ChatRequest, _cancel: watch::Receiver<bool>| {
+        let deltas = vec![
+            ChatDelta::Part(PartDelta {
+                kind: PartKind::Text,
+                text: "42".into(),
+                metadata: None,
+            }),
+            ChatDelta::Usage(Usage {
+                input: Some(100),
+                output: Some(30),
+                cache_read: None,
+                cache_write: None,
+                reasoning: Some(25),
+            }),
+            ChatDelta::ResponseFinished {
+                stop: ModelStepStop::Final,
+            },
+            ChatDelta::Finished {
+                reason: StopReason::Complete,
+            },
+        ];
+        std::future::ready(StreamOutcome {
+            deltas,
+            stop: StopReason::Complete,
+            metrics: StreamStepMetrics {
+                request_ms: 2_500,
+                decode_ms: 100,
+                has_first_token: true,
+                streamed_reasoning: false,
+            },
+        })
+    };
+    let summary = run_agent_turn(
+        context(fixture.path()),
+        host,
+        RecordingExecutor::new(),
+        stream_one,
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(summary.usage.reasoning, Some(25));
+    assert_eq!(summary.billing.reasoning, Some(25));
+    assert_eq!(summary.throughput.output_tokens, 30);
+    assert_eq!(summary.throughput.decode_ms, 2_500);
 }

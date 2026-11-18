@@ -60,6 +60,7 @@ fn assistant_view(committed: &crate::db::chat::TurnCommitted) -> ChatMessageView
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 

@@ -1229,7 +1229,7 @@ fn tool_result_images_flush_as_one_user_media_message() {
     assert_eq!(messages.last().expect("last")["role"], "user");
 }
 
-/// 官方端点发送稳定 `prompt_cache_key`；兼容端点默认跳过避免 400。
+/// 官方端点发送稳定 `prompt_cache_key`；兼容端点默认跳过避免 400，显式配置时强制发送。
 #[test]
 fn prompt_cache_key_only_for_official_endpoints() {
     let mut request = request();
@@ -1237,6 +1237,7 @@ fn prompt_cache_key_only_for_official_endpoints() {
         cache_key: Some("lx:sess-1".into()),
         explicit_breakpoints: false,
         send_openai_cache_key: true,
+        force_openai_cache_key: false,
     };
     let built = build("https://api.openai.com/v1", Some("key"), &request, false).expect("official");
     let body: serde_json::Value = serde_json::from_str(&built.body).expect("json");
@@ -1245,4 +1246,21 @@ fn prompt_cache_key_only_for_official_endpoints() {
     let built = build("https://proxy.example/v1", Some("key"), &request, true).expect("compatible");
     let body: serde_json::Value = serde_json::from_str(&built.body).expect("json");
     assert!(body.get("prompt_cache_key").is_none(), "兼容端点不盲发");
+
+    // 显式开启 promptCacheKey: true 时兼容端点也发送。
+    request.cache.force_openai_cache_key = true;
+    let built = build("https://proxy.example/v1", Some("key"), &request, true).expect("forced");
+    let body: serde_json::Value = serde_json::from_str(&built.body).expect("json");
+    assert_eq!(body["prompt_cache_key"], "lx:sess-1");
+
+    // promptCache: false 关闭后官方端点也不发送。
+    request.cache = crate::chat::events::PromptCacheOptions {
+        cache_key: Some("lx:sess-1".into()),
+        explicit_breakpoints: false,
+        send_openai_cache_key: false,
+        force_openai_cache_key: false,
+    };
+    let built = build("https://api.openai.com/v1", Some("key"), &request, false).expect("disabled");
+    let body: serde_json::Value = serde_json::from_str(&built.body).expect("json");
+    assert!(body.get("prompt_cache_key").is_none(), "关闭后不发送");
 }

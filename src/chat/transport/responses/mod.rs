@@ -80,9 +80,9 @@ pub fn build(
     if chatgpt_backend {
         body["store"] = json!(false);
     }
-    // 官方 Responses 支持会话亲和缓存键；ChatGPT 后端不接受该字段。
-    if request.cache.send_openai_cache_key
-        && !chatgpt_backend
+    // 官方 Responses 支持会话亲和缓存键；ChatGPT 后端默认不发，显式开启时除外。
+    if (request.cache.force_openai_cache_key
+        || (request.cache.send_openai_cache_key && !chatgpt_backend))
         && let Some(cache_key) = request.cache.cache_key.as_deref()
         && body.get("prompt_cache_key").is_none()
     {
@@ -378,16 +378,21 @@ impl StreamDecoder for Decoder {
                 {
                     let input = json_i64(usage, "input_tokens");
                     let output = json_i64(usage, "output_tokens");
+                    let cache_read = usage
+                        .get("input_tokens_details")
+                        .and_then(|details| json_i64(details, "cached_tokens"));
                     let reasoning = usage
                         .get("output_tokens_details")
                         .and_then(|details| json_i64(details, "reasoning_tokens"));
-                    if input.is_some() || output.is_some() {
+                    if input.is_some()
+                        || output.is_some()
+                        || cache_read.is_some()
+                        || reasoning.is_some()
+                    {
                         out.push(ChatDelta::Usage(crate::db::chat::Usage {
                             input,
                             output,
-                            cache_read: usage
-                                .get("input_tokens_details")
-                                .and_then(|details| json_i64(details, "cached_tokens")),
+                            cache_read,
                             cache_write: None,
                             reasoning,
                         }));

@@ -142,6 +142,7 @@ fn chat_message(id: &str) -> ChatMessageView {
         attachments: Vec::new(),
         turn_output_tokens: None,
         decode_ms: None,
+        turn_context: None,
     }
 }
 

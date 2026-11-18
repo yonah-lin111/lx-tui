@@ -549,7 +549,7 @@ async fn nested_executor_wait_all_and_grandchild_queued_input_succeed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_subagent_trims_escalation_schema_forces_never_and_loads_root_db_rules() {
+async fn exec_subagent_keeps_static_schema_forces_never_and_loads_root_db_rules() {
     use crate::db::sandbox::{SandboxRuleKind, SessionSandboxRule};
 
     let dir = TestDir::new("subagent-sandbox");
@@ -637,8 +637,16 @@ async fn exec_subagent_trims_escalation_schema_forces_never_and_loads_root_db_ru
 
     let child_sys = child_requests[0].system_prompt.as_deref().unwrap_or("");
     assert!(
-        child_sys.contains(r#"escalation="never""#),
-        "subagent system prompt must declare escalation=never: {child_sys}"
+        !child_sys.contains("<environment_context>\n") && !child_sys.contains("<workspace_root>"),
+        "subagent system prompt must stay static without environment_context: {child_sys}"
+    );
+    assert!(
+        child_requests[0].items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(text) if text.contains(r#"escalation="never""#)
+        )),
+        "subagent turn_context must declare escalation=never: {:?}",
+        child_requests[0].items
     );
     let exec_tool = child_requests[0]
         .tools
