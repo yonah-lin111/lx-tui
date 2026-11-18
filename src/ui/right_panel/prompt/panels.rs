@@ -329,7 +329,7 @@ struct SlashPanelData {
     anchor: usize,
     viewport: Option<usize>,
     anchor_row: u16,
-    chooser: bool,
+    title: &'static str,
     placeholder: bool,
 }
 
@@ -337,10 +337,11 @@ struct SlashPanelData {
 fn slash_panel_data(prompt: &Prompt) -> Option<SlashPanelData> {
     let panel = prompt.slash_panel()?;
     let (anchor_row, _) = prompt.cursor_cell()?;
-    let chooser = matches!(
-        panel.kind(),
-        crate::app::markdown::SlashPanelKind::WorktreeChooser { .. }
-    );
+    let title = match panel.kind() {
+        crate::app::markdown::SlashPanelKind::Commands => text::SLASH_PANEL_TITLE,
+        crate::app::markdown::SlashPanelKind::WorktreeChooser { .. } => text::WORKTREE_PANEL_TITLE,
+        crate::app::markdown::SlashPanelKind::TodoChooser => text::TODO_PANEL_TITLE,
+    };
     let placeholder = panel.items().iter().all(|item| {
         matches!(
             item.insertion,
@@ -353,12 +354,12 @@ fn slash_panel_data(prompt: &Prompt) -> Option<SlashPanelData> {
         anchor: panel.anchor(),
         viewport: panel.viewport(),
         anchor_row,
-        chooser,
+        title,
         placeholder,
     })
 }
 
-/// 单条候选的渲染行：选择器显示分支与路径，`/gitWorkTree` 用固定文案。
+/// 单条候选的渲染行：选择器显示分支/Todo 与预览，`/gitWorkTree` 与 `/todo` 用固定文案。
 fn slash_row(item: &crate::app::markdown::SlashItem) -> SlashRow {
     use crate::app::markdown::{CommandSource, SlashInsertion};
     // tag 存纯文案，方括号由命令面板渲染层统一包裹。
@@ -369,6 +370,21 @@ fn slash_row(item: &crate::app::markdown::SlashItem) -> SlashRow {
                 SlashInsertion::WorktreeChooser => (
                     text::SLASH_WORKTREE_LABEL.to_string(),
                     text::SLASH_WORKTREE_PREVIEW.to_string(),
+                ),
+                SlashInsertion::Placeholder => (String::new(), item.preview.clone()),
+                _ => (item.name.clone(), item.preview.clone()),
+            };
+            SlashRow {
+                label,
+                preview,
+                tag,
+            }
+        }
+        CommandSource::Todo => {
+            let (label, preview) = match &item.insertion {
+                SlashInsertion::TodoChooser => (
+                    text::SLASH_TODO_LABEL.to_string(),
+                    text::SLASH_TODO_PREVIEW.to_string(),
                 ),
                 SlashInsertion::Placeholder => (String::new(), item.preview.clone()),
                 _ => (item.name.clone(), item.preview.clone()),
@@ -413,11 +429,7 @@ fn slash_view<'a>(items: &'a [CommandItem<'a>], data: &'a SlashPanelData) -> Com
         window_start: data.viewport,
         anchor_row: data.anchor_row,
         max_height: None,
-        title: Some(if data.chooser {
-            text::WORKTREE_PANEL_TITLE
-        } else {
-            text::SLASH_PANEL_TITLE
-        }),
+        title: Some(data.title),
         right_title: None,
         footer: Some(text::COMMAND_PANEL_FOOTER),
         hide_active_marker: data.placeholder,

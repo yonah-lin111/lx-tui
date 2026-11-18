@@ -533,6 +533,7 @@ pub const MENTION_SUBAGENT_BUILTIN_LABEL: &str = "Built-in";
 pub const MENTION_SUBAGENT_CUSTOM_LABEL: &str = "Custom";
 pub const SLASH_PANEL_TITLE: &str = "/Command";
 pub const WORKTREE_PANEL_TITLE: &str = "Worktrees";
+pub const TODO_PANEL_TITLE: &str = "Todo";
 
 /// 斜杠命令面板右侧来源标签（不含方括号）。
 pub const SLASH_TAG_BUILTIN: &str = "Built-in";
@@ -541,10 +542,27 @@ pub const SLASH_TAG_DEFAULT: &str = "Default";
 pub const SLASH_TAG_USER: &str = "User";
 pub const SLASH_TAG_PROJECT: &str = "Project";
 pub const SLASH_TAG_GIT: &str = "Git";
+pub const SLASH_TAG_TODO: &str = "todo";
 
 /// `/gitWorkTree` 候选标签与预览。
 pub const SLASH_WORKTREE_LABEL: &str = "/gitWorkTree";
 pub const SLASH_WORKTREE_PREVIEW: &str = "bind a worktree to this block";
+
+/// `/todo` 候选与二级选择器文案。
+pub const SLASH_TODO_LABEL: &str = "/todo";
+pub const SLASH_TODO_PREVIEW: &str = "bind todo item or group";
+pub const SLASH_TODO_UNBIND_LABEL: &str = "Unbind current todo";
+pub const SLASH_TODO_UNBIND_PREVIEW: &str = "remove bound todo from this page";
+pub const SLASH_TODO_EMPTY: &str = "No todos available";
+pub const SLASH_TODO_NO_MATCH: &str = "No matching todos";
+
+/// Prompt 底部固定 Todo 栏文案与 Tooltip。
+pub const PROMPT_TODO_SECTION_LABEL: &str = " todo ";
+pub const PROMPT_TODO_CLOSE_LABEL: &str = "[x]";
+pub const PROMPT_TODO_MISSING: &str = "Bound todo no longer exists";
+pub const PROMPT_TODO_CLOSE_TOOLTIP: &str = "unbind todo";
+pub const PROMPT_TODO_STATUS_TOOLTIP: &str = "toggle todo status";
+pub const PROMPT_TODO_JUMP_TOOLTIP: &str = "open in Todo tab";
 
 /// 侧栏底边框统一 Web 控制台入口按钮文案（纯 ASCII，宽度稳定、无 emoji 呈现）。
 pub const WEB_LABEL: &str = "[WEB]";

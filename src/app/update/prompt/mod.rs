@@ -11,6 +11,7 @@ mod pages;
 mod pages_view;
 mod recent;
 mod save;
+mod todo_bind;
 mod tree_view;
 
 pub use draft::*;
@@ -21,6 +22,7 @@ pub use pages::*;
 pub use pages_view::*;
 pub use recent::*;
 pub use save::*;
+pub use todo_bind::*;
 pub use tree_view::*;
 
 use std::path::Path;

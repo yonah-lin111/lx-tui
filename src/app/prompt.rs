@@ -66,6 +66,15 @@ pub enum PromptTitleAction {
     },
 }
 
+/// `/todo` 命令与二级选择器触发后的待办动作（由 `app::update` 消费）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptTodoAction {
+    /// 打开 TodoChooser 或按最新过滤词重算候选。
+    RefreshChooser(String),
+    /// 绑定或解绑当前编辑页 Todo（`None` 表示解绑）。
+    SetBinding(Option<crate::db::PromptTodoBinding>),
+}
+
 /// prompt 右栏：全局面板标识与可编辑 markdown 文本状态。
 #[derive(Debug)]
 pub struct Prompt {
@@ -108,6 +117,8 @@ pub struct Prompt {
     refer: Option<crate::app::markdown::ReferPanel>,
     /// `/title` 确认后暂存的待办动作。
     pending_title_action: Option<PromptTitleAction>,
+    /// `/todo` 确认或过滤后暂存的待办动作。
+    pending_todo_action: Option<PromptTodoAction>,
     /// 面板压制标记：Esc 关闭或确认插入后，等待下一次文本编辑再重算（移动不解除）。
     panel_suppressed: bool,
     /// 当前是否处于已保存状态；任何文本写操作置 false。
@@ -204,6 +215,7 @@ impl Prompt {
             preview_drag: None,
             refer: None,
             pending_title_action: None,
+            pending_todo_action: None,
             panel_suppressed: false,
             is_saved: true,
             revision: 0,
@@ -219,6 +231,11 @@ impl Prompt {
     /// 取走待处理的 `/title` 动作。
     pub fn take_title_action(&mut self) -> Option<PromptTitleAction> {
         self.pending_title_action.take()
+    }
+
+    /// 取走待处理的 `/todo` 动作。
+    pub fn take_todo_action(&mut self) -> Option<PromptTodoAction> {
+        self.pending_todo_action.take()
     }
 
     /// 当前文本。
@@ -337,6 +354,7 @@ impl Prompt {
         self.slash = None;
         self.mention.clear();
         self.refer = None;
+        self.pending_todo_action = None;
         self.paste.close();
         self.text_paste.cancel();
         self.expanded_pastes.clear();
@@ -385,6 +403,7 @@ impl Prompt {
         self.slash = None;
         self.mention.clear();
         self.refer = None;
+        self.pending_todo_action = None;
         self.paste.close();
         self.text_paste.cancel();
         self.expanded_pastes.clear();
@@ -589,6 +608,7 @@ impl Prompt {
         self.mention.clear();
         self.mention.unsuppress();
         self.refer = None;
+        self.pending_todo_action = None;
         self.panel_suppressed = false;
     }
 
@@ -839,6 +859,21 @@ impl Prompt {
             self.slash.as_ref().map(super::markdown::SlashPanel::kind),
             Some(super::markdown::SlashPanelKind::WorktreeChooser { .. })
         )
+    }
+
+    /// 斜杠面板是否处于 `/todo` 二级选择器模式。
+    pub fn todo_chooser_open(&self) -> bool {
+        matches!(
+            self.slash.as_ref().map(super::markdown::SlashPanel::kind),
+            Some(super::markdown::SlashPanelKind::TodoChooser)
+        )
+    }
+
+    /// 填充 `/todo` 二级选择器候选列表（由 `update` 层根据 `TodoPanel` 计算后写入）。
+    pub fn set_todo_chooser_entries(&mut self, items: Vec<SlashItem>) {
+        if let Some(panel) = self.slash.as_mut() {
+            panel.update_todo_chooser_items(items);
+        }
     }
 
     /// worktree 候选（已加载时）；选择器渲染用。

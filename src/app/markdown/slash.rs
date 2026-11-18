@@ -102,6 +102,8 @@ pub fn slash_trigger(text: &str, cursor: usize) -> Option<SlashTrigger> {
 /// （对齐 lx-agent 选择型命令：回显命令文本后打开二级面板）。末尾保留一个空格：该行不再是
 /// 命令触发（`slash_trigger` 只认纯命令字符），选择器关闭后命令行保持惰性、不会重新弹面板。
 pub const WORKTREE_COMMAND_LINE: &str = "/gitWorkTree ";
+/// `/todo` 选中后的命令行回显文本；后续输入的关键词直接用于过滤 Todo 候选。
+pub const TODO_COMMAND_LINE: &str = "/todo ";
 
 /// 按查询过滤候选：内置命令 + 自定义命令 + `/gitWorkTree`。
 ///
@@ -121,6 +123,7 @@ pub fn slash_filter(custom: &[SlashItem], context: SlashContext, query: &str) ->
             if !context.unclosed_block {
                 candidates.push(SlashItem::builtin_supplement());
             }
+            candidates.push(SlashItem::todo());
         }
         BlockContext::Template | BlockContext::Supple => {
             candidates.push(SlashItem::builtin_title());
@@ -130,6 +133,7 @@ pub fn slash_filter(custom: &[SlashItem], context: SlashContext, query: &str) ->
             if context.worktree_available {
                 candidates.push(SlashItem::worktree());
             }
+            candidates.push(SlashItem::todo());
         }
     }
     candidates.extend(
@@ -270,6 +274,9 @@ pub fn slash_insertion(item: &SlashItem) -> Option<(String, usize)> {
         } => Some(supple_block_content(command, title.as_deref(), body)),
         SlashInsertion::WorktreeChooser
         | SlashInsertion::WorktreeBinding { .. }
+        | SlashInsertion::TodoChooser
+        | SlashInsertion::TodoBind(_)
+        | SlashInsertion::TodoUnbind
         | SlashInsertion::Placeholder
         | SlashInsertion::GenerateBlockTitle => None,
     }
@@ -347,7 +354,7 @@ fn title_cursor(content: &str) -> usize {
         .unwrap_or(content.len())
 }
 
-/// 命令来源：决定面板右侧 `[Built-in]` / `[User]` / `[Project]` / `[wt]` 标签；
+/// 命令来源：决定面板右侧 `[Built-in]` / `[User]` / `[Project]` / `[wt]` / `[todo]` 标签；
 /// Git 来源即 worktree 相关行（`/gitWorkTree` 与其选择器条目），用 `wt` 更达意。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandSource {
@@ -355,6 +362,7 @@ pub enum CommandSource {
     User,
     Project,
     Git,
+    Todo,
 }
 
 impl CommandSource {
@@ -365,6 +373,7 @@ impl CommandSource {
             CommandSource::User => "User",
             CommandSource::Project => "Project",
             CommandSource::Git => "wt",
+            CommandSource::Todo => "todo",
         }
     }
 }
@@ -394,6 +403,12 @@ pub enum SlashInsertion {
     /// 二级选择器条目：把对应分支写回块结束行上方的 `{wt:}` 行。
     /// 选择器条目确认写入的绑定：分支名与是否为主 checkout（主 checkout 表示解除绑定）。
     WorktreeBinding { branch: String, is_main: bool },
+    /// `/todo`：打开二级 Todo 选择器（不写入正文）。
+    TodoChooser,
+    /// 二级 Todo 选择器条目：把当前编辑页绑定到指定单条或聚合组。
+    TodoBind(crate::db::PromptTodoBinding),
+    /// 二级 Todo 选择器首项：解除当前页的 Todo 绑定。
+    TodoUnbind,
     /// 选择器占位行：不可确认。
     Placeholder,
     /// `/title`：为光标所在的 `&&&` 模板块或 `+++` 补充块生成标题（保留命令所在空行）。
@@ -554,6 +569,58 @@ impl SlashItem {
         }
     }
 
+    /// `/todo` 候选：打开二级 Todo 选择器。
+    pub fn todo() -> Self {
+        Self {
+            name: "todo".to_string(),
+            source: CommandSource::Todo,
+            insertion: SlashInsertion::TodoChooser,
+            preview: crate::ui::text::SLASH_TODO_PREVIEW.to_string(),
+            scope: SlashScope::Global,
+            selectable: true,
+        }
+    }
+
+    /// Todo 选择器条目：解绑当前页 Todo。
+    pub fn todo_unbind() -> Self {
+        Self {
+            name: crate::ui::text::SLASH_TODO_UNBIND_LABEL.to_string(),
+            source: CommandSource::Todo,
+            insertion: SlashInsertion::TodoUnbind,
+            preview: crate::ui::text::SLASH_TODO_UNBIND_PREVIEW.to_string(),
+            scope: SlashScope::Global,
+            selectable: true,
+        }
+    }
+
+    /// Todo 选择器条目：绑定指定单条或聚合组。
+    pub fn todo_entry(
+        label: impl Into<String>,
+        preview: impl Into<String>,
+        binding: crate::db::PromptTodoBinding,
+    ) -> Self {
+        Self {
+            name: label.into(),
+            source: CommandSource::Todo,
+            insertion: SlashInsertion::TodoBind(binding),
+            preview: preview.into(),
+            scope: SlashScope::Global,
+            selectable: true,
+        }
+    }
+
+    /// Todo 选择器不可选占位行。
+    pub fn todo_placeholder(label: &str) -> Self {
+        Self {
+            name: String::new(),
+            source: CommandSource::Todo,
+            insertion: SlashInsertion::Placeholder,
+            preview: label.to_string(),
+            scope: SlashScope::Global,
+            selectable: false,
+        }
+    }
+
     /// 选择器占位行：不可确认，仅提示加载/空状态。
     pub fn placeholder(label: &str) -> Self {
         Self {
@@ -570,6 +637,12 @@ impl SlashItem {
     pub fn label(&self) -> String {
         match self.source {
             CommandSource::Git if !self.name.is_empty() => self.name.clone(),
+            CommandSource::Todo
+                if !matches!(self.insertion, SlashInsertion::TodoChooser)
+                    && !self.name.is_empty() =>
+            {
+                self.name.clone()
+            }
             _ if self.name.is_empty() => self.preview.clone(),
             _ => format!("/{}", self.name),
         }
@@ -589,7 +662,7 @@ pub struct SlashContext {
     pub unclosed_block: bool,
 }
 
-/// 斜杠面板的显示模式：候选命令或二级 worktree 选择器。
+/// 斜杠面板的显示模式：候选命令、worktree 选择器或 Todo 选择器。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlashPanelKind {
     Commands,
@@ -600,6 +673,8 @@ pub enum SlashPanelKind {
         block_end_line: usize,
         line: String,
     },
+    /// `/todo` 二级选择器：锚定命令行起始位置，支持 `/todo <query>` 实时过滤。
+    TodoChooser,
 }
 
 /// 斜杠命令面板状态：触发、候选、高亮索引、窗口锚点与显式视口，模型同 `BlockPanel`。
@@ -658,6 +733,53 @@ impl SlashPanel {
         let start = line_start(text, cursor);
         let end = line_end(text, cursor);
         start == self.trigger.line_start && text[start..end].trim_start() == line.as_str()
+    }
+
+    /// `/todo` 二级选择器是否仍锚定在同一命令行；返回更新后的触发区间与过滤词。
+    pub fn todo_anchored_query(&self, text: &str, cursor: usize) -> Option<(SlashTrigger, String)> {
+        if !matches!(self.kind, SlashPanelKind::TodoChooser) {
+            return None;
+        }
+        if cursor > text.len() || !text.is_char_boundary(cursor) {
+            return None;
+        }
+        let start = line_start(text, cursor);
+        let end = line_end(text, cursor);
+        if start != self.trigger.line_start {
+            return None;
+        }
+        let trimmed = text[start..end].trim_start();
+        let rest = if trimmed == "/todo" {
+            ""
+        } else {
+            trimmed.strip_prefix("/todo ")?
+        };
+        let query = rest.trim().to_string();
+        Some((
+            SlashTrigger {
+                line_start: start,
+                line_end: end,
+                cursor,
+                query: query.clone(),
+            },
+            query,
+        ))
+    }
+
+    /// 刷新 `TodoChooser` 的触发区间（保持当前条目，等待 `update` 填充新候选）。
+    pub fn set_trigger(&mut self, trigger: SlashTrigger) {
+        self.trigger = trigger;
+    }
+
+    /// 用最新匹配项替换 `TodoChooser` 候选列表，并把高亮落到首个可选项。
+    pub fn update_todo_chooser_items(&mut self, items: Vec<SlashItem>) {
+        if !matches!(self.kind, SlashPanelKind::TodoChooser) {
+            return;
+        }
+        self.active = items.iter().position(|item| item.selectable).unwrap_or(0);
+        self.anchor = self.active;
+        self.viewport = None;
+        self.items = items;
     }
 
     /// 候选命令。

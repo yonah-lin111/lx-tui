@@ -55,14 +55,14 @@
   - `src/app/state/todo/tests.rs`：验证单条/聚合组解析、拆组/删除退化为 `Missing`、`Ctrl+Z` 恢复后重新解析、跨日候选收集与状态切换。
 
 ### Task 3：Prompt `/todo` 斜杠命令与 `TodoChooser` 二级选择器（需求 2 - 交互绑定）
-- [ ] **3.1 `/todo` 命令与 `TodoChooser` 类型定义（`src/app/markdown/slash.rs`、`src/ui/text.rs`）**
+- [x] **3.1 `/todo` 命令与 `TodoChooser` 类型定义（`src/app/markdown/slash.rs`、`src/ui/text.rs`）**
   - 在 `src/ui/text.rs` 集中添加 `/todo`、选择器标题 `Todo`、`Unbind current todo`、空态/无匹配提示及底部 Todo 栏英文文案与 Tooltip。
   - 在 `src/app/markdown/slash.rs` 新增 `CommandSource::Todo`、`SlashItem::todo()`、`SlashInsertion::{TodoChooser, TodoBind, TodoUnbind}` 与 `SlashPanelKind::TodoChooser { line }`；在 `BlockContext::Normal` 与 `Template/Supple` 均纳入 `/todo`。
-- [ ] **3.2 `Prompt` 与 `update::editor` 动作桥接（`src/app/prompt/panel.rs`、`src/app/prompt.rs`、`src/app/update/editor.rs`、`src/app/update/prompt/todo_bind.rs`）**
+- [x] **3.2 `Prompt` 与 `update::editor` 动作桥接（`src/app/prompt/panel.rs`、`src/app/prompt.rs`、`src/app/update/editor.rs`、`src/app/update/prompt/todo_bind.rs`）**
   - `Prompt` 新增 `pending_todo_action: Option<PromptTodoAction>`，确认 `/todo` 时回显 `/todo ` 并置 `OpenChooser`，确认选择器条目时触发 `Bind` / `Unbind`。
   - 实现 `flush_prompt_todo_action(state)`：打开 `TodoChooser` 填充 `state.todo.bind_candidates()`（已绑定时首项置入 `Unbind`）；输入过滤关键词时同步刷新 `TodoChooser` 匹配列表；确认绑定/解绑时消费 `/todo ...` 命令行、更新页绑定并发送持久化 Effect、置 `prompt_resize_pending = true`。
   - 在 `src/ui/right_panel/prompt/panels.rs` 适配 `TodoChooser` 的标题 `Todo` 与条目 `[todo]` 标签/状态图标展示。
-- [ ] **3.3 单元测试**
+- [x] **3.3 单元测试**
   - `src/app/markdown/tests.rs` & `src/app/prompt/tests.rs` & `src/app/update/prompt/tests.rs`：验证块外/块内 `/todo` 触发、围栏代码块内不触发、关键词过滤、`Unbind` 首项、替换已有绑定、命令行消费与单步撤销。
 
 ### Task 4：Prompt 底部固定 Todo 栏几何、渲染与事件交互（需求 2 - 界面与鼠标）

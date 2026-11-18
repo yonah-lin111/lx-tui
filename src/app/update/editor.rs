@@ -92,6 +92,7 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
             if state.prompt.replace_range(start, end, &insert) {
                 clear_selection(state);
             }
+            crate::app::update::flush_prompt_todo_action(state);
             return;
         }
         clear_selection(state);
@@ -152,6 +153,7 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
         | EditorCommand::TogglePageList
         | EditorCommand::ToggleRecentPages => {}
     }
+    crate::app::update::flush_prompt_todo_action(state);
 }
 
 /// 块命令面板打开时的按键优先：上下选择、回车确认、Esc 关闭；返回是否消费。
@@ -263,6 +265,7 @@ fn route_slash_panel(state: &mut AppState, command: &EditorCommand) -> bool {
             let confirmed = state.prompt.slash_confirm();
             if confirmed {
                 crate::app::update::flush_prompt_title_action(state);
+                crate::app::update::flush_prompt_todo_action(state);
             }
             confirmed
         }
@@ -599,6 +602,7 @@ pub fn hover_slash(state: &mut AppState, index: usize) -> bool {
 pub fn select_slash(state: &mut AppState, index: usize) {
     state.prompt.slash_confirm_at(index);
     crate::app::update::flush_prompt_title_action(state);
+    crate::app::update::flush_prompt_todo_action(state);
 }
 
 /// 滚轮在斜杠命令面板上滚动可见窗口：`base` 为当前窗口起点；高亮不动。

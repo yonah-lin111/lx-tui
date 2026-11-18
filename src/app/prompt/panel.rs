@@ -217,6 +217,17 @@ impl Prompt {
             markdown::SlashInsertion::WorktreeBinding { branch, is_main } => {
                 self.confirm_worktree_binding(&branch, is_main)
             }
+            markdown::SlashInsertion::TodoChooser => {
+                if self.open_todo_chooser(trigger) {
+                    self.panel_suppressed = true;
+                    return true;
+                }
+                false
+            }
+            markdown::SlashInsertion::TodoBind(binding) => {
+                self.confirm_todo_binding(trigger, Some(binding))
+            }
+            markdown::SlashInsertion::TodoUnbind => self.confirm_todo_binding(trigger, None),
             markdown::SlashInsertion::GenerateBlockTitle => {
                 self.slash = None;
                 self.confirm_generate_block_title(&trigger)
@@ -405,6 +416,63 @@ impl Prompt {
         true
     }
 
+    /// 打开 `/todo` 二级选择器：把当前命令行规范回显为 `/todo `，方便继续输入关键词过滤。
+    fn open_todo_chooser(&mut self, trigger: markdown::SlashTrigger) -> bool {
+        self.break_group();
+        self.record(EditKind::Other);
+        let line = markdown::TODO_COMMAND_LINE;
+        self.splice_text(trigger.line_start, trigger.line_end, line);
+        self.cursor = trigger.line_start + line.len();
+        self.scroll_cursor_into_view();
+        let echo = markdown::SlashTrigger {
+            line_start: trigger.line_start,
+            line_end: self.cursor,
+            cursor: self.cursor,
+            query: String::new(),
+        };
+        self.slash = Some(SlashPanel::with_kind(
+            echo,
+            markdown::SlashPanelKind::TodoChooser,
+            Vec::new(),
+            0,
+        ));
+        self.pending_todo_action = Some(super::PromptTodoAction::RefreshChooser(String::new()));
+        true
+    }
+
+    /// 确认 Todo 绑定或解绑：消耗 `/todo ...` 命令行并登记更新页绑定动作。
+    fn confirm_todo_binding(
+        &mut self,
+        trigger: markdown::SlashTrigger,
+        binding: Option<crate::db::PromptTodoBinding>,
+    ) -> bool {
+        if !self.todo_chooser_open() {
+            return false;
+        }
+        self.slash = None;
+        self.panel_suppressed = true;
+        self.break_group();
+        self.record(EditKind::Other);
+        if trigger.line_start <= trigger.line_end && trigger.line_end <= self.text.len() {
+            let (remove_start, remove_end) = if trigger.line_end < self.text.len()
+                && self.text.as_bytes()[trigger.line_end] == b'\n'
+            {
+                (trigger.line_start, trigger.line_end + 1)
+            } else if trigger.line_start > 0
+                && self.text.as_bytes()[trigger.line_start - 1] == b'\n'
+            {
+                (trigger.line_start - 1, trigger.line_end)
+            } else {
+                (trigger.line_start, trigger.line_end)
+            };
+            self.splice_text(remove_start, remove_end, "");
+            self.cursor = remove_start.min(self.text.len());
+        }
+        self.pending_todo_action = Some(super::PromptTodoAction::SetBinding(binding));
+        self.scroll_cursor_into_view();
+        true
+    }
+
     /// 斜杠命令面板打开时关闭且不改文本；二级选择器同样只关闭、命令行保留
     /// （对齐 lx-agent 的 `Esc` 只收起面板）；返回是否消费该按键。
     pub fn slash_escape(&mut self) -> bool {
@@ -412,6 +480,7 @@ impl Prompt {
             return false;
         }
         self.slash = None;
+        self.pending_todo_action = None;
         self.panel_suppressed = true;
         true
     }
@@ -445,6 +514,20 @@ impl Prompt {
                 .as_ref()
                 .is_some_and(|panel| panel.worktree_anchored(&masked, self.cursor));
             if anchored {
+                return;
+            }
+            self.slash = None;
+        }
+        if self.todo_chooser_open() {
+            if let Some((trigger, query)) = self
+                .slash
+                .as_ref()
+                .and_then(|panel| panel.todo_anchored_query(&masked, self.cursor))
+            {
+                if let Some(panel) = self.slash.as_mut() {
+                    panel.set_trigger(trigger);
+                }
+                self.pending_todo_action = Some(super::PromptTodoAction::RefreshChooser(query));
                 return;
             }
             self.slash = None;

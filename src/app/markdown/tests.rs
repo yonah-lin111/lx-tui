@@ -637,7 +637,11 @@ fn filter_names(query: &str) -> Vec<String> {
 
 #[test]
 fn slash_filter_ranks_short_and_long_aliases() {
-    assert_eq!(filter_names("").len(), 6, "5 个内置模板 + supplement");
+    assert_eq!(
+        filter_names("").len(),
+        7,
+        "5 个内置模板 + supplement + todo"
+    );
     assert_eq!(filter_names("add"), vec!["add"]);
     assert_eq!(filter_names("addt"), vec!["add"]);
     assert_eq!(filter_names("ADD"), vec!["add"]);
@@ -1029,10 +1033,17 @@ fn slash_filter_scopes_builtin_by_context() {
     assert!(normal.contains(&"supplement".to_string()));
 
     let template = filter_names_in(BlockContext::Template, "");
-    assert_eq!(template, vec!["title", "supplement"]);
+    assert_eq!(template, vec!["title", "supplement", "todo"]);
 
     let supple = filter_names_in(BlockContext::Supple, "");
-    assert_eq!(supple, vec!["title", "supplement"]);
+    assert_eq!(supple, vec!["title", "supplement", "todo"]);
+}
+
+#[test]
+fn slash_todo_triggers_everywhere_except_fenced_code_block() {
+    assert!(slash_trigger("/todo", 5).is_some());
+    assert!(slash_trigger("&&& add --start\n/todo\n&&& add --end", 21).is_some());
+    assert!(slash_trigger("```\n/todo", 9).is_none());
 }
 
 #[test]
@@ -1106,6 +1117,6 @@ fn slash_filter_offers_worktree_and_supplement_in_supple_context() {
             .iter()
             .map(|item| item.name.clone())
             .collect::<Vec<_>>(),
-        vec!["title", "supplement", "gitWorkTree"]
+        vec!["title", "supplement", "gitWorkTree", "todo"]
     );
 }
