@@ -32,11 +32,20 @@ pub fn resume_trust(state: &mut AppState, trigger: TrustTrigger) {
             super::sync_workspace_cwd(state, workspace, pane);
         }
         TrustTrigger::OpenWorktree {
-            entry,
+            path,
+            branch,
+            is_linked,
             repo_root,
             main_branch,
         } => {
-            super::worktree::open_worktree_checkout(state, entry, repo_root, main_branch);
+            super::worktree::open_worktree_checkout(
+                state,
+                path,
+                branch,
+                is_linked,
+                repo_root,
+                main_branch,
+            );
         }
         TrustTrigger::OpenWorkspaceHistory { path, name } => {
             super::workspace_history::open_workspace_history_trusted(state, path, name);

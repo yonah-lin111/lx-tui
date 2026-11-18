@@ -275,7 +275,6 @@ pub const MENU_NEW_TAB: &str = "New tab";
 pub const MENU_NEW_TERMINAL: &str = "New terminal";
 pub const MENU_NEW_WORKSPACE: &str = "New workspace";
 pub const MENU_RENAME_WORKSPACE: &str = "Rename";
-pub const MENU_OPEN_WORKTREE: &str = "Open worktree";
 pub const MENU_SHOW_GIT_WORKTREES: &str = "Show git worktrees";
 pub const MENU_HIDE_GIT_WORKTREES: &str = "Hide git worktrees";
 pub const MENU_OPEN_PROMPT: &str = "Open prompt";
@@ -427,17 +426,6 @@ pub const TRUST_CONSOLE_FOOTER: &str = "↑↓ select · ↵ confirm · esc canc
 /// 启动拒绝信任后的终端提示（不进入应用，直接退出）。
 pub const TRUST_REFUSED_MESSAGE: &str = "workspace not trusted; exiting";
 
-/// worktree 对话框：标题、搜索占位、状态行与条目标记。
-pub const WORKTREE_OPEN_TITLE: &str = "Open worktree";
-pub const WORKTREE_OPEN_FILTER: &str = "filter worktrees";
-pub const WORKTREE_OPEN_LOADING: &str = "loading…";
-pub const WORKTREE_OPEN_FAILED: &str = "failed to list worktrees";
-pub const WORKTREE_OPEN_EMPTY: &str = "no worktrees found";
-pub const WORKTREE_OPEN_MARKER: &str = "›";
-pub const WORKTREE_STATUS_OPEN: &str = "open";
-pub const WORKTREE_STATUS_DETACHED: &str = "detached";
-pub const WORKTREE_STATUS_ROOT: &str = "root";
-
 /// 模态底部胶囊按钮：快捷键符号在前、功能名在后，左右各留 1 列内边距（对齐 herdr 实心胶囊按钮）。
 pub const BUTTON_SAVE: &str = " ↵ save ";
 pub const BUTTON_CREATE: &str = " ↵ create ";
@@ -452,7 +440,6 @@ pub const BUTTON_DELETE: &str = " ^d delete ";
 pub const BUTTON_CONFIRM_DELETE: &str = " ↵ confirm del ";
 /// 模态关闭图标常量（与模板块删除按钮 `TEMPLATE_BUTTON_DEL` 保持同字符）。
 pub const MODAL_CLOSE: &str = "[✕]";
-pub const BUTTON_OPEN: &str = " ↵ open ";
 
 /// 删除提示词页确认问题文案。
 pub fn confirm_delete_page_question(name: &str) -> String {

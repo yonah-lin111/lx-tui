@@ -1,11 +1,9 @@
-//! worktree 相关行为：git 元数据查询登记、打开已有 worktree 对话框与工作区创建/切换。
+//! worktree 相关行为：git 元数据查询登记、主 checkout 补开与工作区创建/切换。
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::app::actions::OverlayKey;
 use crate::app::effects::Effect;
-use crate::app::overlay::{Overlay, TextInput, WorktreeOpen, WorktreeOpenEntry};
 use crate::app::state::{
     AppState, GitRetry, UnopenedWorktreeTarget, Workspace, WorkspaceGit, home_dir,
     unique_workspace_name, workspace_label,
@@ -214,169 +212,38 @@ pub fn ensure_main_workspace(state: &mut AppState, index: usize) -> Option<usize
     Some(insert_at)
 }
 
-/// 打开已有 worktree 对话框（loading 态）；源工作区必须已有 git 元数据。
-pub fn open_worktree_dialog(state: &mut AppState, source: usize) {
-    let Some(workspace) = state.workspaces.get(source) else {
-        return;
-    };
-    let Some(git) = workspace.git.as_ref() else {
-        return;
-    };
-    // 打开模态时结束可能残留的滚动条拖拽。
-    state.workspace_scroll_drag = None;
-    state.overlay = Some(Overlay::WorktreeOpen(WorktreeOpen {
-        source,
-        repo_root: git.repo_root.clone(),
-        entries: Vec::new(),
-        selected: 0,
-        query: TextInput::new(""),
-        loading: true,
-        failed: false,
-    }));
-}
-
-/// 列表结果落地：填充对话框条目并标记已打开项；对话框已关闭或换了仓库时忽略。
-pub fn apply_worktree_list(
-    state: &mut AppState,
-    repo_root: &Path,
-    entries: Vec<git::WorktreeEntry>,
-    failed: bool,
-) {
-    let targeted = matches!(
-        &state.overlay,
-        Some(Overlay::WorktreeOpen(dialog)) if dialog.repo_root == repo_root
-    );
-    if !targeted {
-        return;
-    }
-    let converted: Vec<WorktreeOpenEntry> = entries
-        .into_iter()
-        .enumerate()
-        .map(|(index, entry)| WorktreeOpenEntry {
-            already_open: open_workspace_for_checkout(state, &entry.path),
-            path: entry.path,
-            branch: entry.branch,
-            is_bare: entry.is_bare,
-            is_linked: index > 0,
-        })
-        .collect();
-    if let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_mut() {
-        dialog.entries = converted;
-        dialog.selected = 0;
-        dialog.loading = false;
-        dialog.failed = failed;
-        dialog.normalize_selection();
-    }
-}
-
-/// 对话框按键：编辑搜索、移动选择、打开或关闭。
-pub fn apply_worktree_open_key(state: &mut AppState, key: OverlayKey) {
-    if key == OverlayKey::Esc && super::escape_clear_selection(state) {
-        return;
-    }
-    match key {
-        OverlayKey::Esc => state.overlay = None,
-        OverlayKey::Enter => commit_worktree_open(state),
-        _ => {
-            let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_mut() else {
-                return;
-            };
-            match key {
-                OverlayKey::Up => dialog.select_previous(),
-                OverlayKey::Down => dialog.select_next(),
-                OverlayKey::Esc | OverlayKey::Enter => {}
-                _ => {
-                    if dialog.query.apply_edit_key(key) {
-                        dialog.normalize_selection();
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// 悬停/点击条目：设置对话框高亮；越界忽略；返回是否变化。
-pub fn set_worktree_open_selection(state: &mut AppState, index: usize) -> bool {
-    let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_mut() else {
-        return false;
-    };
-    if index >= dialog.entries.len() || dialog.selected == index {
-        return false;
-    }
-    dialog.selected = index;
-    true
-}
-
-/// 打开选中项：已在工作区中打开则直接切换（无信任检查）；否则先对仓库主 checkout
-/// 做信任检查，通过后创建新工作区并激活；打开的若是 linked worktree 且主 checkout
-/// 未打开，自动补开主工作区。
-pub fn commit_worktree_open(state: &mut AppState) {
-    let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_ref() else {
-        return;
-    };
-    let Some(entry_index) = dialog.selected_entry_index() else {
-        return;
-    };
-    let Some(entry) = dialog.entries.get(entry_index).cloned() else {
-        return;
-    };
-    let repo_root = dialog.repo_root.clone();
-    let source = dialog.source;
-    state.overlay = None;
-
-    if let Some(index) = open_workspace_for_checkout(state, &entry.path) {
-        switch_workspace(state, index);
-        super::focus::focus_panes(state);
-        ensure_main_workspace(state, index);
-        return;
-    }
-    // 源工作区的元数据带有仓库主 checkout 分支，供 linked worktree 的状态栏展示。
-    let main_branch = state
-        .workspaces
-        .get(source)
-        .and_then(|workspace| workspace.git.as_ref())
-        .and_then(|git| git.main_branch.clone());
-    state.effects.push(Effect::CheckTrust {
-        path: entry.path.clone(),
-        root: Some(repo_root.clone()),
-        trigger: TrustTrigger::OpenWorktree {
-            entry,
-            repo_root,
-            main_branch,
-        },
-    });
-}
-
 /// 信任通过后打开 worktree checkout：按 checkout 创建新工作区并激活；
 /// 打开的若是 linked worktree 且主 checkout 未打开，自动补开主工作区。
 pub(super) fn open_worktree_checkout(
     state: &mut AppState,
-    entry: WorktreeOpenEntry,
+    path: PathBuf,
+    branch: Option<String>,
+    is_linked: bool,
     repo_root: PathBuf,
     main_branch: Option<String>,
 ) {
-    if let Some(index) = open_workspace_for_checkout(state, &entry.path) {
+    if let Some(index) = open_workspace_for_checkout(state, &path) {
         switch_workspace(state, index);
         super::focus::focus_panes(state);
         ensure_main_workspace(state, index);
         return;
     }
-    let base = workspace_label(&entry.path, home_dir().as_deref());
+    let base = workspace_label(&path, home_dir().as_deref());
     let name = unique_workspace_name(&base, |candidate| {
         state
             .workspaces
             .iter()
             .any(|workspace| workspace.name == candidate)
     });
-    let mut workspace = Workspace::single_terminal(name, Some(entry.path.clone()));
+    let mut workspace = Workspace::single_terminal(name, Some(path.clone()));
     workspace.git = Some(WorkspaceGit {
         repo_root: repo_root.clone(),
-        checkout_path: entry.path.clone(),
-        is_linked: entry.is_linked,
-        branch: entry.branch.clone(),
+        checkout_path: path.clone(),
+        is_linked,
+        branch,
         main_branch,
     });
-    let insert_at = if entry.is_linked {
+    let insert_at = if is_linked {
         state
             .workspaces
             .iter()
@@ -402,12 +269,10 @@ pub(super) fn open_worktree_checkout(
         state.prompt_pinned = Some(pinned + 1);
     }
     state.effects.push(Effect::RecordWorkspace {
-        path: entry.path.clone(),
+        path: path.clone(),
         name: base,
     });
-    state.effects.push(Effect::RestoreWorkspaceLayout {
-        path: entry.path.clone(),
-    });
+    state.effects.push(Effect::RestoreWorkspaceLayout { path });
     let child = insert_at;
     state.active_workspace = child;
     if state.prompt_pinned.is_none() {
@@ -459,18 +324,13 @@ pub fn open_unopened_worktree(state: &mut AppState, target: UnopenedWorktreeTarg
         return;
     }
     state.workspace_unopened_hover = None;
-    let entry = WorktreeOpenEntry {
-        path: target.path.clone(),
-        branch: target.branch,
-        is_bare: false,
-        is_linked: true,
-        already_open: None,
-    };
     state.effects.push(Effect::CheckTrust {
-        path: target.path,
+        path: target.path.clone(),
         root: Some(target.repo_root.clone()),
         trigger: TrustTrigger::OpenWorktree {
-            entry,
+            path: target.path,
+            branch: target.branch,
+            is_linked: true,
             repo_root: target.repo_root,
             main_branch: target.main_branch,
         },

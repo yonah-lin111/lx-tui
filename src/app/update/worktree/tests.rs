@@ -69,6 +69,10 @@ fn workspace_menu_shows_toggle_git_worktrees_only_on_eligible_main_repo() {
     );
 
     open_workspace_menu(&mut state, 0, (0, 0));
+    assert!(
+        state.git_requests.contains(&PathBuf::from("/repo")),
+        "打开 git 工作区右键菜单时应异步登记一次 git 刷新"
+    );
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("menu expected");
     };
@@ -178,7 +182,9 @@ fn open_unopened_worktree_checks_trust_and_inserts_into_group_without_jumping_af
         root,
         trigger:
             TrustTrigger::OpenWorktree {
-                entry,
+                path: trigger_path,
+                branch,
+                is_linked,
                 repo_root,
                 main_branch,
             },
@@ -189,7 +195,14 @@ fn open_unopened_worktree_checks_trust_and_inserts_into_group_without_jumping_af
     assert_eq!(path, PathBuf::from("/repo/.worktrees/feat"));
     assert_eq!(root, Some(PathBuf::from("/repo")));
 
-    open_worktree_checkout(&mut state, entry, repo_root, main_branch);
+    open_worktree_checkout(
+        &mut state,
+        trigger_path,
+        branch,
+        is_linked,
+        repo_root,
+        main_branch,
+    );
     assert_eq!(
         state.workspaces[1].cwd,
         Some(PathBuf::from("/repo/.worktrees/feat")),

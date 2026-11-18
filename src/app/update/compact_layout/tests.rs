@@ -219,18 +219,15 @@ fn open_existing_worktree_from_compact_left_panel_returns_to_chat() {
     });
     compact_state(&mut state);
     state.set_focus(FocusedContainer::Sidebar);
-    crate::app::update::open_worktree_dialog(&mut state, 0);
-    crate::app::update::apply_worktree_list(
+    crate::app::update::open_unopened_worktree(
         &mut state,
-        &dir,
-        vec![crate::git::WorktreeEntry {
-            path: dir.clone(),
+        crate::app::state::UnopenedWorktreeTarget {
+            repo_root: dir.clone(),
+            path: dir,
             branch: Some("main".into()),
-            is_bare: false,
-        }],
-        false,
+            main_branch: Some("main".into()),
+        },
     );
-    crate::app::update::commit_worktree_open(&mut state);
     assert!(state.overlay.is_none());
     assert_eq!(state.focus(), FocusedContainer::Panes);
 }

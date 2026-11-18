@@ -109,16 +109,12 @@ fn take_trust_resolutions_drains_queue() {
     assert!(state.trust_resolutions.is_empty(), "取走后清空");
 }
 
-/// worktree 条目：构造对话框条目与触发场景。
+/// worktree 条目：构造触发场景。
 fn worktree_trigger(entry_path: &str, repo_root: &str) -> TrustTrigger {
     TrustTrigger::OpenWorktree {
-        entry: crate::app::overlay::WorktreeOpenEntry {
-            path: PathBuf::from(entry_path),
-            branch: Some("feature/x".into()),
-            is_bare: false,
-            is_linked: true,
-            already_open: None,
-        },
+        path: PathBuf::from(entry_path),
+        branch: Some("feature/x".into()),
+        is_linked: true,
         repo_root: PathBuf::from(repo_root),
         main_branch: Some("main".into()),
     }

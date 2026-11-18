@@ -17,7 +17,6 @@ use super::new_agent::apply_new_agent_key;
 use super::prompt::{apply_new_node_key, apply_save_draft_key, commit_prompt_rename};
 use super::trust::apply_trust_decision;
 use super::workspace::{create_workspace_with_cwd, parse_workspace_path};
-use super::worktree::apply_worktree_open_key;
 
 /// 浮层按键分派；输入层已按浮层种类过滤。
 ///
@@ -32,10 +31,6 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
     // `/connect` 居中模态：导航、提交、刷新与输入编辑都在连接状态机内部处理。
     if matches!(state.overlay, Some(Overlay::Connect(_))) {
         super::chat::apply_connect_overlay_key(state, key);
-        return None;
-    }
-    if matches!(state.overlay, Some(Overlay::WorktreeOpen(_))) {
-        apply_worktree_open_key(state, key);
         return None;
     }
     // Agents 标题：上下浏览 Recent 并回填，直接编辑转自定义，Enter 提交。
@@ -200,8 +195,7 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
                 None
             }
             Some(
-                OverlayKind::WorktreeOpen
-                | OverlayKind::TrustWorkspace
+                OverlayKind::TrustWorkspace
                 | OverlayKind::NewNode
                 | OverlayKind::SaveDraft
                 | OverlayKind::ReferencedFolderMenu
@@ -562,7 +556,6 @@ pub fn apply_overlay_paste(state: &mut AppState, text: &str) -> bool {
         match overlay {
             Overlay::ReferencedFolderInput(input) => input.error = None,
             Overlay::ResumeSessionEdit(edit) => edit.hint = None,
-            Overlay::WorktreeOpen(dialog) => dialog.normalize_selection(),
             Overlay::Connect(panel) => panel.clear_error(),
             Overlay::AgentTitle(dialog) if inserted && dialog.input.text() != before => {
                 dialog.mark_custom();
@@ -615,7 +608,6 @@ pub fn cut_overlay_selected_text(state: &mut AppState) -> Option<String> {
                 edit.hint = None;
                 edit.confirming_delete = false;
             }
-            Overlay::WorktreeOpen(dialog) => dialog.normalize_selection(),
             Overlay::Connect(panel) => panel.clear_error(),
             Overlay::AgentTitle(dialog) => dialog.mark_custom(),
             Overlay::NewAgent(dialog) => dialog.normalize_selection(),

@@ -164,7 +164,6 @@ pub(crate) fn handle_mouse_down_left(
         } else {
             false
         };
-        let was_worktree = matches!(state.overlay, Some(Overlay::WorktreeOpen(_)));
         let was_new_ws = matches!(
             state.overlay,
             Some(Overlay::NewWorkspace(_) | Overlay::TrustWorkspace(_))
@@ -174,7 +173,7 @@ pub(crate) fn handle_mouse_down_left(
             update::reset_pane_scroll(state, pane);
         }
         let menu_stays_open = matches!(state.overlay, Some(Overlay::Menu(_)));
-        if (menu_item_clicked && !menu_stays_open) || was_worktree || was_new_ws {
+        if (menu_item_clicked && !menu_stays_open) || was_new_ws {
             ensure_workspace_visible(state, view);
             reveal_active_tab(state, view);
         } else if !was_menu {

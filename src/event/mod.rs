@@ -79,12 +79,6 @@ pub enum AppEvent {
         root: PathBuf,
         trigger: crate::app::trust::TrustTrigger,
     },
-    /// worktree 对话框列表查询结果。
-    WorktreeListed {
-        repo_root: PathBuf,
-        entries: Vec<crate::git::WorktreeEntry>,
-        failed: bool,
-    },
     /// prompt 模板块绑定用的 worktree 候选查询结果。
     PromptWorktreeListed {
         repo_root: PathBuf,
@@ -459,7 +453,7 @@ async fn run_loop(
             dirty = true;
         }
         pump_lx_mention_scan(state, &sender);
-        git::pump_git_queries(state, &sender, &mut git_inflight);
+        git::pump_git_queries(state, &sender);
         let geometry = session::current_geometry(tui, state, &config)?;
         // 工具调用 loading 门槛按「窗格本帧是否可见」决定是否等一帧；每帧都刷新以避免首帧误判。
         chat_streams.set_visible_panes(&geometry.rects);
@@ -580,7 +574,7 @@ async fn run_loop(
                     pump_mention_scan(state, &sender);
                     pump_lx_mention_scan(state, &sender);
                     commands::pump_prompt_worktree(state, &sender, &mut git_inflight);
-                    git::pump_git_queries(state, &sender, &mut git_inflight);
+                    git::pump_git_queries(state, &sender);
                     commands::pump_referenced_requests(state, &sender);
                 }
                 Some(Err(error)) => return Err(error),
@@ -739,14 +733,6 @@ fn handle_app_event(
             root: Some(root),
             trigger,
         }),
-        AppEvent::WorktreeListed {
-            repo_root,
-            entries,
-            failed,
-        } => {
-            git_inflight.remove(&repo_root);
-            update::apply_worktree_list(state, &repo_root, entries, failed);
-        }
         AppEvent::ReferencedScanned { id, outcome } => match outcome {
             Ok(outcome) => {
                 update::apply_referenced_scan(state, id, outcome);

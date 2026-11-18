@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use crate::app::overlay::WorktreeOpenEntry;
 use crate::tiling::PaneId;
 
 /// 信任检查触发场景；决定“信任”后的续作与“拒绝”后的回退。
@@ -17,7 +16,9 @@ pub enum TrustTrigger {
     SyncWorkspaceCwd { workspace: usize, pane: PaneId },
     /// 打开 worktree 条目：信任后创建其工作区（必要时自动补开主 checkout），拒绝则取消并提示。
     OpenWorktree {
-        entry: WorktreeOpenEntry,
+        path: PathBuf,
+        branch: Option<String>,
+        is_linked: bool,
         /// 条目所属仓库的主 checkout 路径。
         repo_root: PathBuf,
         /// 主 checkout 分支；linked worktree 状态栏展示用。

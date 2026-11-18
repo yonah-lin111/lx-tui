@@ -573,7 +573,6 @@ fn action_words_stay_spelled_out_while_keys_use_symbols() {
         BUTTON_CREATE,
         BUTTON_CONFIRM,
         BUTTON_CONFIRM_DELETE,
-        BUTTON_OPEN,
         BUTTON_TRUST,
     ] {
         assert!(hint.contains(key::ENTER), "按键用 ↵: {hint}");

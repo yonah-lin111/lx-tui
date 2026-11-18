@@ -141,35 +141,6 @@ pub(crate) fn handle_overlay_click(
                 None => None,
             }
         }
-        Some(Overlay::WorktreeOpen(dialog)) => {
-            let entry_count = dialog.entries.len();
-            let Some(shell) = ui::overlay::worktree_dialog_shell(screen, entry_count) else {
-                update::close_overlay(state);
-                return None;
-            };
-            if modal_dismissed(state, &shell, column, row) {
-                return None;
-            }
-            let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_ref() else {
-                return None;
-            };
-            if let Some(index) = ui::overlay::worktree_dialog_entry_at(&shell, dialog, column, row)
-            {
-                update::set_worktree_open_selection(state, index);
-                return None;
-            }
-            match ui::overlay::worktree_dialog_button_at(&shell, column, row) {
-                Some(ui::overlay::WorktreeDialogButton::Open) => {
-                    update::apply_overlay_key(state, OverlayKey::Enter)
-                }
-                Some(ui::overlay::WorktreeDialogButton::Cancel) => {
-                    update::close_overlay(state);
-                    None
-                }
-                // 内部空白：保持打开。
-                None => None,
-            }
-        }
         Some(Overlay::AgentTitle(dialog)) => {
             let Some(shell) = ui::overlay::agent_title_shell(screen, dialog.rows.len()) else {
                 update::close_overlay(state);
@@ -540,15 +511,6 @@ pub(crate) fn overlay_input_rect(state: &AppState, screen: Rect) -> Option<Rect>
         }
         Overlay::SaveDraft(d) => {
             let shell = ui::overlay::save_draft_shell(screen, d.entries.len())?;
-            Some(Rect::new(
-                shell.inner.x,
-                shell.inner.y,
-                shell.inner.width,
-                1,
-            ))
-        }
-        Overlay::WorktreeOpen(w) => {
-            let shell = ui::overlay::worktree_dialog_shell(screen, w.entries.len())?;
             Some(Rect::new(
                 shell.inner.x,
                 shell.inner.y,

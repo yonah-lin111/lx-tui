@@ -33,7 +33,7 @@ use super::workspace::{
     open_new_workspace_dialog, open_prompt_for_pane, open_prompt_for_workspace,
     switch_to_workspace_cwd,
 };
-use super::worktree::{open_worktree_dialog, toggle_git_worktrees};
+use super::worktree::{request_git_refresh, toggle_git_worktrees};
 
 /// 打开工作区右键菜单；按「新建/打开 → 切换/导航 → 重命名 → 关闭」排序，仅剩一个工作区时不提供关闭项。
 pub fn open_workspace_menu(state: &mut AppState, target: usize, anchor: (u16, u16)) {
@@ -46,17 +46,24 @@ pub fn open_workspace_menu(state: &mut AppState, target: usize, anchor: (u16, u1
     state.workspace_dragging = false;
     state.workspace_drag_moved = false;
     let mut commands = vec![MenuCommand::NewTerminal];
+    let refresh_cwd = state
+        .workspaces
+        .get(target)
+        .and_then(|workspace| workspace.cwd.clone());
     if let Some(workspace) = state.workspaces.get(target)
         && let Some(git) = workspace.git.as_ref()
+        && !git.is_linked
+        && state.repo_has_linked_worktrees(&git.repo_root)
     {
-        commands.push(MenuCommand::OpenWorktree);
-        if !git.is_linked && state.repo_has_linked_worktrees(&git.repo_root) {
-            commands.push(if state.is_git_worktrees_shown(&git.repo_root) {
-                MenuCommand::HideGitWorktrees
-            } else {
-                MenuCommand::ShowGitWorktrees
-            });
-        }
+        commands.push(if state.is_git_worktrees_shown(&git.repo_root) {
+            MenuCommand::HideGitWorktrees
+        } else {
+            MenuCommand::ShowGitWorktrees
+        });
+    }
+    if let Some(cwd) = refresh_cwd.as_deref() {
+        // 顺带异步刷新 git 元数据，让终端里新 `git worktree add` 出的目录能及时被发现。
+        request_git_refresh(state, cwd);
     }
     commands.push(MenuCommand::OpenPrompt);
     if state
@@ -485,9 +492,6 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
                     crate::app::overlay::ConfirmClose::new(OverlayTarget::MissingWorkspaces),
                 ));
             }
-        }
-        (Some(MenuCommand::OpenWorktree), OverlayTarget::Workspace(target)) => {
-            open_worktree_dialog(state, target);
         }
         (
             Some(MenuCommand::ShowGitWorktrees | MenuCommand::HideGitWorktrees),
