@@ -222,6 +222,14 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         &[],
         &sandbox_settings,
     );
+    // 冻结本轮环境上下文：exec resume 续轮时按同一份字节回放。
+    if let Err(error) = db.set_user_message_turn_context(
+        workspace,
+        &committed.user_message_id,
+        Some(environment.as_str()),
+    ) {
+        tracing::warn!(target: "lx::exec", code = error.code(), "failed to persist turn context");
+    }
     let model_identity = model_identity(model).render_prompt_section();
     let mcp_prompt = mcp_snapshot.instructions_prompt();
     let web_search = web_search_keys();

@@ -1,84 +1,83 @@
-# 验收记录（verification.md）
+# 验证报告（verification.md）
 
 - **分支**：`tps-prompt-cache-mention`（worktree：`.worktrees/tps-prompt-cache-mention`）
-- **基线**：`dev @ 726af1d3`，`SCHEMA_VERSION` 33 → **34**
-- **执行门禁**：`cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 全绿
+- **验证环境**：工作区隔离库 `~/.lx-t-dev/db/worktrees/tps-prompt-cache-mention-0085828f/lx.db`（`user_version = 34`）
+- **默认模型**：`provider-alq374/cbcn/deepseek-v4.1-flash#medium`
+- **CLI 会话 ID**：`sess-18e8fe814a8950a0-0`（两轮实测：`exec` + `exec resume` + `session show/fork/delete`）
 
-## 1. 交付内容
+---
 
-### Phase 1 — DB v34
+## 一、CLI 实测验证项（默认模型，当前 worktree）
 
-- `agent_message` 新增 `turn_output_tokens` / `decode_ms` / `turn_duration_ms` / `turn_context`；
-  `agent_tool_call` 新增 `model_output`（纯 `ALTER TABLE`，可空列，旧库原地升级）。
-- `ChatMessage` 增加 `turn_stats` 与 `turn_context`；`ToolCallRecord` / `ToolCallResult` 增加 `model_output`。
-- fork / 子 agent 复制同步保留新列；`Usage` 增加 `reasoning`（不改变 `context_tokens` 口径）。
-- 迁移测试：v33 结构（DROP COLUMN 模拟）升级到 v34，数据零丢失、外键无违规。
+### V1. DB v34 Schema 与就地升级
 
-### Phase 2 — Token 速度（opencode v2 口径）
+- **输入内容**：打开当前工作区隔离库，运行 `v33_database_upgrades_to_v34_with_turn_metric_columns`。
+- **验证步骤**：检查 `PRAGMA user_version`、`agent_message` / `agent_tool_call` 列结构及外键完整性。
+- **期望结果**：`user_version = 34`；新增 5 列全可空，旧行保持 `NULL`，外键零违规（已通过：`PRAGMA user_version = 34`、单测通过）。
 
-- 单次成功尝试记录 `request_ms`、`decode_ms`、`has_first_token`、`streamed_reasoning`；
-  重试退避从 `usage_log.duration_ms` 与 `decode_ms` 中剔除。
-- 四种 transport 解析推理 token（OpenAI / Responses / Anthropic / Google）。
-- `TurnThroughput` 按步累加 `Σ(output+reasoning)` 与 `Σ(decode_ms)`；隐藏未流式思考回退
-  `request_ms`；`steer` 分段重置吞吐。
-- 主会话 / Subagent / BTW 三条结算链路均落库 v34 三列，重启后页脚与结算时一致。
-- 页脚：`out` 取整轮输出；`tok/s` 仅在非 `failed`、`decode_ms ≥ 250ms`、`speed ≥ 0.05` 时显示；
-  旧历史（无 `decode_ms`）不拿墙钟伪算。
+### V2. 多步工具轮 `tok/s` 与跨步账单持久化
 
-### Phase 3 — Prompt Cache
+- **输入内容**：`./target/debug/lx-tui exec --json "Use the read tool to read Cargo.toml lines 1 to 5, then run exec_command with 'sleep 1 && echo VERIFY_OK', then reply in one short sentence with the package name."`
+- **验证步骤**：执行命令后查询 `agent_message`、`agent_session` 与 `usage_log`。
+- **期望结果**：
+  - `decode_ms` 剔除 1028ms 工具耗时与 TTFT，`turn_output_tokens` 跨步求和，`turn_duration_ms` 保留整轮墙钟；
+  - 实测值：`input_tokens=24057`、`output_tokens=26`、`turn_output_tokens=136`、`decode_ms=602`（≈ `225.9 tok/s`）、`turn_duration_ms=4870`、`agent_session.total_output_tokens=136`；`usage_log.duration_ms=1901`（不含退避）。
 
-- 环境快照移除分钟级 `<time>`；`compose_system_prompt` 不再现场采集环境；
-  `PromptParts` 稳定段（identity → instructions → skills → mcp）在前、环境在后。
-- 主会话 / exec / BTW 的环境快照改挂到当前用户轮（`<turn_context>` 独立 `UserText` 项），
-  并写入 `agent_message.turn_context`；历史回放读取同一字段，前缀字节稳定。
-- 自动压缩摘要从系统提示移到历史首项，压缩不再改写 `tools + system` 前缀。
-- 工具结果：同轮 `format_for_model` 文本经 `truncate_result_for_replay` 后随 `FinishTool`
-  落库 `model_output`；回放优先使用它，旧行回退 `strip_ui_diff_json(result_json)`。
-- `/permission` 切换不再裁剪 `exec_command` schema（删除 `trim_escalation_parameters`）。
-- Anthropic：最多 4 个 `cache_control: {"type":"ephemeral"}`（末工具 / system / 最新消息可缓存块，
-  不标记 thinking）；OpenAI 官方 Chat / Responses 发送 `prompt_cache_key`，兼容端点与
-  ChatGPT 后端跳过。
-- 新增 `lx::cache` 前缀指纹诊断（tools + system 变化时告警，不记录提示正文）。
+### V3. 短窗口 / 失败轮 / 旧历史 `tok/s` 护栏
 
-### Phase 4 — `@` 文件列表 SWR
+- **输入内容**：`./target/debug/lx-tui exec resume sess-18e8fe814a8950a0-0 --json "Reply with only the package name from Cargo.toml you just read."` 及单测 `stats_line_hides_tps_without_decode_window_or_on_failure`。
+- **验证步骤**：对比第 2 轮 DB 记录与 `stats_line` 渲染输出。
+- **期望结果**：第 2 轮 `turn_output_tokens=4`、`decode_ms=135`（`< 250ms`）；页脚隐藏 `tok/s`（`failed` 轮与无 `decode_ms` 旧历史同理），`out` 显示整轮输出。
 
-- `LxMention`（主输入框 / Subagent 追问 / BTW）与 `MentionState`（右侧 Prompt）统一：
-  `cache_dirty` + `cached_at` + 5s TTL；重扫期间保留旧缓存，零 `scanning…` 闪烁。
-- 新 `@` 会话、Esc/压制/会话结束、根变化均置脏；后台结果按 `path` 保持当前高亮。
-- 事件层新增 `mark_mention_caches_dirty`：主/子 agent 工具结算、子 agent 终态、
-  本地 `!cmd` 终态、进入 Agent/BTW 编辑、切回 lx 视图均置脏。
-- 测试覆盖：置脏后 SWR 重扫、新文件进入面板、高亮按路径保持、旧缓存重扫期间可用。
+### V4. 静态系统前缀、`<turn_context>` 持久化与无 `<time>`
 
-## 2. 验证结果
+- **输入内容**：同 V2 / V3 两轮 CLI 会话（`sess-18e8fe814a8950a0-0`）。
+- **验证步骤**：查询两轮 `user` 消息的 `turn_context`，并检查 `~/.lx-t-dev/logs/lx-tui.log.2026-11-18` 的 `lx::cache` 日志。
+- **期望结果**：两轮 `turn_context` 均落库（各 1053 bytes）、均不含 `<time>`（`instr(..., '<time>') = 0`）；3 次模型采样全程无 `lx::cache` `prompt cache prefix changed` 告警；第 2 轮 `cached_input_tokens=3712`。
 
-| 检查 | 结果 |
-| :--- | :--- |
-| `cargo fmt` | 通过 |
-| `cargo clippy --all-targets -- -D warnings` | 通过 |
-| `cargo test` | 6103 lib 测试 + 全部集成测试通过，0 failed |
-| 生产文件行数 | 本轮触及的大文件均 ≤ 1000：`db/chat/mod.rs` 958、`agent_loop/mod.rs` 946、`context/mod.rs` 978 |
+### V5. 工具 `model_output` 落库与 `exec resume` 续轮回放
 
-拆分记录：
+- **输入内容**：V2 触发的 `read` 与 `exec_command` 工具调用 + V3 `exec resume` + `lx-tui session show sess-18e8fe814a8950a0-0 --tools --json`。
+- **验证步骤**：比对 `agent_tool_call.result_json` 与 `model_output`，并验证第 2 轮能准确答出 `lx-tui`。
+- **期望结果**：`read`（`result_len=446` / `model_out_len=445`）与 `exec_command`（`result_len=431` / `model_out_len=180`）均独立落库 `model_output`；`exec resume` 正确回答 `lx-tui`。
 
-- `src/db/chat/finish.rs`：终态写入与 v34 统计/上下文（248 行）
-- `src/chat/agent_loop/summary.rs`：`TurnSummary` / `TurnThroughput`（94 行）
-- `src/chat/context/limits.rs`：工具回放上限与截断（独立模块）
+### V6. Session Fork 保留 v34 字段
 
-## 3. 与 design.md 的偏差（已知限制）
+- **输入内容**：`./target/debug/lx-tui session fork sess-18e8fe814a8950a0-0 --json`
+- **验证步骤**：查询新会话 `sess-18e8fe8785945ea0-0` 的 `agent_message` 与 `agent_tool_call`，随后 `session delete` 清理。
+- **期望结果**：新会话完整保留 `turn_output_tokens`（136 / 4）、`decode_ms`（602 / 135）、`turn_duration_ms`（4870 / 1781）、`turn_context`（1053 / 1053）及 `model_output`（445 / 180）。
 
-1. **子 agent 系统提示仍内联环境快照**：子会话走独立装配器（`event/chat/subagent/context.rs`），
-   本轮只把主会话 / exec / BTW 的环境迁到用户轮；子会话多轮缓存收益低于主会话，未在本次改动。
-2. **未实现 `turn_context` 增量 diff**：当前每轮写入完整环境快照（已移除时间字段），
-   前缀稳定性不受影响，仅多约 200 token/轮。
-3. **运行时摘要（进程/计划/子 agent 列表）仍按旧路径并入最后一条用户项**：不影响系统前缀，
-   但会在上一轮用户消息处造成一次局部 cache 断点。
-4. **cache 诊断仅覆盖 tools + system 指纹**：未实现逐消息前缀哈希比对。
-5. **旧库历史工具结果**：`model_output IS NULL` 时仍回退 JSON 投影，无法与当年实时文本逐字节一致。
+---
 
-## 4. 手工验证建议（TUI）
+## 二、自动化单测覆盖项（非 CLI 直接触达部分）
 
-- 多步工具轮次（中间跑 20s 命令）：页脚 `tok/s` 只反映模型生成速度，总耗时仍是整轮墙钟。
-- 重启后打开同一会话：`out` / `tok/s` / 耗时与结算时一致。
-- 连续 3 轮对话 + 工具调用：日志 `lx::cache` 不应出现 `prompt cache prefix changed`（除权限/模型切换）。
-- 主输入框、Subagent 追问、BTW、右侧 Prompt 四处：Agent `write` 新文件后立即输入 `@` 可看到；
-  已缓存面板再次输入 `@` 无闪烁、后台更新不打乱高亮。
+### V7. TTFT 分离、推理 token 解析与隐藏推理保护
+
+- **输入内容**：`metrics_separate_ttft_from_decode_window`、`throughput_accumulates_steps_and_falls_back_for_hidden_reasoning`。
+- **验证步骤**：`cargo test --lib chat::client`、`cargo test --lib chat::agent_loop`、`cargo test --lib chat::transport`。
+- **期望结果**：TTFT 不计入 `decode_ms`；四类 transport 填充 `Usage.reasoning`；隐藏未流式思考回退 `request_ms`；`steer` 分段重置吞吐（全部通过）。
+
+### V8. `exec` 与 Subagent / BTW 结算落库链路
+
+- **输入内容**：`exec_persists_turn_context_stats_and_billing`、`exec_keeps_static_tool_schema_and_loads_db_sandbox_rules` 及 `app::update::chat` / `event::chat` 测试集。
+- **验证步骤**：`cargo test --lib chat::agent::exec`、`cargo test --lib event::chat`、`cargo test --lib app::update::chat`。
+- **期望结果**：主会话 / `exec` / Subagent / BTW 均透传 `TurnThroughput` 与 `TurnStats`；`exec_command` 保持静态 schema 不裁剪（全部通过）。
+
+### V9. 历史前缀字节稳定、`auto_compact` 与 Provider Cache 提示
+
+- **输入内容**：`historical_turn_bytes_do_not_depend_on_current_environment`、`tool_replay_prefers_persisted_model_output`、`explicit_cache_breakpoints_are_capped_and_never_mark_thinking`、`prompt_cache_key_only_for_official_endpoints`。
+- **验证步骤**：`cargo test --lib chat::context`、`cargo test --lib chat::transport`、`cargo test --lib chat::btw`。
+- **期望结果**：历史轮前缀不随当前轮环境变化；自动压缩摘要进历史首项不改系统前缀；Anthropic 断点 ≤ 4 且不标 `thinking`；OpenAI 官方端点发 `prompt_cache_key`、兼容端点跳过（全部通过）。
+
+### V10. 四处 `@` 文件列表 SWR 刷新与主动置脏
+
+- **输入内容**：`dirty_cache_rescans_and_preserves_highlight_by_path`、`prompt_mention_dirty_cache_rescans_in_background` 及 `mark_mention_caches_dirty` 调用点（工具完成 / 子 agent 终态 / `!cmd` 退出 / 进入编辑 / 切回 lx）。
+- **验证步骤**：`cargo test --lib app::state::lx::mention`、`cargo test --lib app::prompt`。
+- **期望结果**：置脏或超 5s TTL 后后台重扫，重扫期间保留旧缓存无 `Loading` 闪烁，新结果到达按 `path` 保持高亮（全部通过）。
+
+---
+
+## 三、门禁与已知限制
+
+- **编译与测试门禁**：`cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（lib 6104 passed + 全部集成测试，0 failed）全绿。
+- **已知偏差**：子 agent 系统提示仍内联环境；`turn_context` 未做增量 diff；运行时摘要仍并入最后一条用户项；`lx::cache` 仅诊断 `tools + system` 指纹；TUI 渲染与四处 `@` 实时交互仍建议 `cargo run` 目视确认。

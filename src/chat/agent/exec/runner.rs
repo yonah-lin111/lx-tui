@@ -460,6 +460,7 @@ pub async fn run_exec_turn(
         mcp_snapshot,
     } = config;
 
+    let started_at_ms = crate::db::now_ms();
     processor.on_session_started(&SessionHeader {
         version: env!("CARGO_PKG_VERSION"),
         workdir: &cwd,
@@ -600,12 +601,21 @@ pub async fn run_exec_turn(
 
     subagent_pool.shutdown_all(db).await;
     process_manager.shutdown().await;
-    if let Err(error) = db.finish(
+    let duration_ms = crate::db::now_ms().saturating_sub(started_at_ms).max(0);
+    let stats = crate::db::chat::TurnStats {
+        output_tokens: (summary.throughput.output_tokens > 0)
+            .then_some(summary.throughput.output_tokens),
+        decode_ms: (summary.throughput.decode_ms > 0).then_some(summary.throughput.decode_ms),
+        duration_ms: Some(duration_ms),
+    };
+    if let Err(error) = db.finish_with_billing_and_stats(
         &workspace,
         &assistant_id,
-        &parts,
+        Some(&parts),
         &db_turn_outcome(&summary.outcome),
         summary.usage,
+        summary.billing,
+        stats,
     ) {
         tracing::warn!(target: "lx::exec", code = error.code(), "turn completion failed");
     }
