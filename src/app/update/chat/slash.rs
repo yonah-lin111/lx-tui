@@ -496,7 +496,7 @@ pub(crate) fn next_pane_sequence(lx: &crate::app::state::Lx) -> i64 {
 }
 
 /// 模型的 variants 键列表。
-fn variant_keys_for_pane(
+pub(super) fn variant_keys_for_pane(
     state: &AppState,
     pane: PaneId,
     selection: &ModelSelection,
@@ -526,7 +526,7 @@ fn variant_keys_for_pane(
         .providers
         .get(&selection.provider)
         .and_then(|provider| provider.models.get(&selection.model))
-        .map(|model| model.variants.keys().cloned().collect())
+        .map(|model| super::thinking::ordered_variant_keys(model.variants.keys().cloned()))
         .unwrap_or_default()
 }
 

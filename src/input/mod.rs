@@ -278,7 +278,7 @@ fn lx_input_key(key: KeyEvent) -> Option<LxInput> {
             'd' | 'D' => Some(LxInput::StopProcess),
             'c' | 'C' => Some(LxInput::Clear),
             'x' | 'X' => Some(LxInput::Cut),
-            't' | 'T' => Some(LxInput::ToggleThinking),
+            't' | 'T' => Some(LxInput::CycleThinking),
             'z' | 'Z' if shift => Some(LxInput::Redo),
             'z' | '-' => Some(LxInput::Undo),
             'Z' | 'y' | 'Y' | '.' => Some(LxInput::Redo),

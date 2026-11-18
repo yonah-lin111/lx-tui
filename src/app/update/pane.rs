@@ -453,9 +453,15 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
                 super::chat::escape_stop(state, pane_id);
             }
         }
-        // Ctrl+T：切换最近 thinking 块。
-        LxInput::ToggleThinking => {
-            super::chat::toggle_latest_thinking(state, pane_id);
+        // Ctrl+T：仅在主输入态（无任何输入面板/浮层）下循环切换当前模型的思考档位。
+        LxInput::CycleThinking
+            if !lx.mention_open()
+                && !lx.mention_visible()
+                && !lx.refer_active()
+                && lx.slash.is_none()
+                && !panel_open =>
+        {
+            super::chat::cycle_thinking_variant(state, pane_id);
         }
         // Ctrl+O：打开后台任务面板并定位到当前（或最近一张）进程卡片；
         // Alt+↑/↓ 切换键盘选择。三者都只改窗格内的展示状态，不转发给后台 shell。

@@ -140,8 +140,8 @@ pub enum LxInput {
     Enter,
     /// Esc：关闭 md 面板；无面板且在流中时停止生成。
     Escape,
-    /// Ctrl+T：切换最近 thinking 块展开/折叠。
-    ToggleThinking,
+    /// Ctrl+T：循环切换当前模型的思考档位（Native 与 AI Web）。
+    CycleThinking,
     /// Ctrl+O：切换当前（或最近）工具卡片详情展开。
     ToggleToolDetail,
     /// Ctrl+D：停止后台任务面板里高亮的进程。

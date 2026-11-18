@@ -110,7 +110,7 @@ Composer (`lx` pane):
 - `↑` / `↓` browse prompt history when no panel is open; `↓` on an empty draft opens the background task page.
 - `Ctrl+O` opens the background task panel focused on the current tool/process card; `Alt+↑` / `Alt+↓` select adjacent tool cards.
 - `Tab` queues the current draft as input for the running turn.
-- `Ctrl+T` toggles the latest thinking block.
+- `Ctrl+T` cycles the current model's thinking level (when supported). Thinking blocks are toggled by clicking their header.
 - `Esc` closes the active panel or overlay without sending; with no panel open it stops the current turn (and exits an idle shell).
 
 Panels and overlays:

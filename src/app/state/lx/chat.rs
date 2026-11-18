@@ -951,8 +951,8 @@ impl LxChat {
             .retain(|(message, key, _)| message != message_id || key != slot);
     }
 
-    /// thinking 块是否展开：**默认折叠**（生成中也不自动展开），只有用户显式点击头部或
-    /// `Ctrl+T` 才展开；生成结束不会强制展开或收起。`step_index` 是时间线步骤下标。
+    /// thinking 块是否展开：**默认折叠**（生成中也不自动展开），只有用户显式点击头部
+    /// 才展开；生成结束不会强制展开或收起。`step_index` 是时间线步骤下标。
     pub fn reasoning_expanded(&self, message_index: usize, step_index: usize) -> bool {
         self.thinking_toggled
             .iter()

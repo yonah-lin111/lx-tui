@@ -835,32 +835,3 @@ pub fn toggle_thinking_at(
     crate::app::update::clear_lx_selection_for(state, pane);
     true
 }
-
-/// 切换最近一条 assistant 消息里的最后一个 thinking 块（Ctrl+T）。
-pub fn toggle_latest_thinking(state: &mut AppState, pane: PaneId) -> bool {
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
-    };
-    let mut found = None;
-    'outer: for (message_index, message) in target.lx.chat.messages.iter().enumerate().rev() {
-        for (step_index, step) in message.steps.iter().enumerate().rev() {
-            if step
-                .part()
-                .is_some_and(|part| part.kind == crate::chat::events::PartKind::Reasoning)
-            {
-                found = Some((message_index, step_index));
-                break 'outer;
-            }
-        }
-    }
-    let Some((message_index, step_index)) = found else {
-        return false;
-    };
-    super::pin_lx_viewport(state, pane);
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
-    };
-    target.lx.chat.toggle_reasoning(message_index, step_index);
-    crate::app::update::clear_lx_selection_for(state, pane);
-    true
-}

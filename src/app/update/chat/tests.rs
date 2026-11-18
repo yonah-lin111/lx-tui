@@ -21,6 +21,7 @@ mod stop;
 mod subagent;
 mod system_rewind;
 mod task_page;
+mod thinking;
 mod timeline;
 mod user_shell;
 mod viewport_anchor;
