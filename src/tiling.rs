@@ -55,6 +55,26 @@ enum Node {
     },
 }
 
+/// 平铺树节点的纯数据快照（叶节点以树序 0 基下标表示，不依赖 serde）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum TileNodeSnapshot {
+    Pane(usize),
+    Split {
+        horizontal: bool,
+        ratio: f32,
+        first: Box<TileNodeSnapshot>,
+        second: Box<TileNodeSnapshot>,
+    },
+}
+
+/// 平铺布局的纯数据快照：树结构、焦点叶序与可选折叠叶序。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TileLayoutSnapshot {
+    pub root: TileNodeSnapshot,
+    pub focus: usize,
+    pub collapsed: Option<usize>,
+}
+
 /// 平铺布局：记录 BSP 树、焦点窗格与折叠窗格。
 #[derive(Debug, Clone)]
 pub struct TileLayout {
@@ -202,6 +222,97 @@ impl TileLayout {
             self.focus = next;
         }
         true
+    }
+
+    /// 导出可持久化的拓扑快照；按 `pane_ids()` 顺序为每个叶节点分配 0 基序号。
+    pub fn snapshot(&self) -> TileLayoutSnapshot {
+        let ids = self.pane_ids();
+        let ordinal_of = |target: PaneId| ids.iter().position(|id| *id == target).unwrap_or(0);
+        fn snap_node(node: &Node, ordinal_of: &dyn Fn(PaneId) -> usize) -> TileNodeSnapshot {
+            match node {
+                Node::Pane(id) => TileNodeSnapshot::Pane(ordinal_of(*id)),
+                Node::Split {
+                    direction,
+                    ratio,
+                    first,
+                    second,
+                } => TileNodeSnapshot::Split {
+                    horizontal: *direction == Direction::Horizontal,
+                    ratio: *ratio,
+                    first: Box::new(snap_node(first, ordinal_of)),
+                    second: Box::new(snap_node(second, ordinal_of)),
+                },
+            }
+        }
+        TileLayoutSnapshot {
+            root: snap_node(&self.root, &ordinal_of),
+            focus: ordinal_of(self.focus),
+            collapsed: self.collapsed.map(ordinal_of),
+        }
+    }
+
+    /// 从快照重建 `TileLayout` 并分配全新的 `PaneId` 列表（下标与 `pane_ordinal` 一一对应）。
+    ///
+    /// 快照叶序不合法（空树、非有限比例、越界或重复序号）时返回 None，由调用方安全降级。
+    pub fn from_snapshot(snap: &TileLayoutSnapshot) -> Option<(Self, Vec<PaneId>)> {
+        fn build_node(node: &TileNodeSnapshot, leaves: &mut Vec<(usize, PaneId)>) -> Option<Node> {
+            match node {
+                TileNodeSnapshot::Pane(ord) => {
+                    let id = PaneId::alloc();
+                    leaves.push((*ord, id));
+                    Some(Node::Pane(id))
+                }
+                TileNodeSnapshot::Split {
+                    horizontal,
+                    ratio,
+                    first,
+                    second,
+                } => {
+                    if !ratio.is_finite() || *ratio <= 0.0 || *ratio >= 1.0 {
+                        return None;
+                    }
+                    let direction = if *horizontal {
+                        Direction::Horizontal
+                    } else {
+                        Direction::Vertical
+                    };
+                    Some(Node::Split {
+                        direction,
+                        ratio: *ratio,
+                        first: Box::new(build_node(first, leaves)?),
+                        second: Box::new(build_node(second, leaves)?),
+                    })
+                }
+            }
+        }
+        let mut leaves = Vec::new();
+        let root = build_node(&snap.root, &mut leaves)?;
+        if leaves.is_empty() || snap.focus >= leaves.len() {
+            return None;
+        }
+        if snap.collapsed.is_some_and(|ord| ord >= leaves.len()) {
+            return None;
+        }
+        leaves.sort_by_key(|(ord, _)| *ord);
+        for (expected, (ord, _)) in leaves.iter().enumerate() {
+            if *ord != expected {
+                return None;
+            }
+        }
+        let ids: Vec<PaneId> = leaves.into_iter().map(|(_, id)| id).collect();
+        let focus = ids[snap.focus];
+        let collapsed = snap
+            .collapsed
+            .and_then(|ord| ids.get(ord).copied())
+            .filter(|id| *id != focus);
+        Some((
+            Self {
+                root,
+                focus,
+                collapsed,
+            },
+            ids,
+        ))
     }
 }
 

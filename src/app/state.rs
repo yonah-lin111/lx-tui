@@ -23,6 +23,7 @@ pub mod prompt_history;
 pub mod todo;
 pub mod workspace;
 pub mod workspace_history;
+pub mod workspace_layout;
 
 pub use compact::{CompactPanel, CompactRestore};
 pub use interaction::*;
@@ -59,9 +60,9 @@ pub use pane::{
 pub use prompt_history::{PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptHistory};
 pub use todo::{TodoEdit, TodoEditTarget, TodoGroupRole, TodoPanel, WeekDayView};
 pub use workspace::{
-    GitRetry, PromptDraft, Workspace, WorkspaceGit, WorkspaceIdentity, WorkspaceRow,
-    current_workspace_identity, home_dir, path_tail_two, tab_label, unique_workspace_name,
-    workspace_label, workspace_name,
+    GitRetry, PromptDraft, UnopenedWorktreeTarget, Workspace, WorkspaceGit, WorkspaceIdentity,
+    WorkspaceRow, WorkspaceRowKind, current_workspace_identity, home_dir, path_tail_two, tab_label,
+    unique_workspace_name, workspace_label, workspace_name,
 };
 pub use workspace_history::{
     WorkspaceHistoryEntry, WorkspaceHistoryPanel, WorkspaceHistoryRow, WorkspaceMode,
@@ -257,6 +258,12 @@ pub struct AppState {
     pub referenced_generation: u64,
     /// 已折叠的工作区分组（仓库根路径）；仅存内存，重启恢复展开。
     pub collapsed_groups: Vec<PathBuf>,
+    /// 按仓库主根 `repo_root` 缓存的磁盘 worktree 列表（后台 git 查询更新）。
+    pub repo_worktrees: HashMap<PathBuf, Vec<crate::git::WorktreeEntry>>,
+    /// 通过右键菜单「Show git worktrees」开启了全量 worktree 展示的仓库根集合；默认空（关闭）。
+    pub shown_git_worktrees: Vec<PathBuf>,
+    /// 鼠标悬停的未打开（灰色）worktree 路径；仅用于高亮展示，不触发拖拽排序。
+    pub workspace_unopened_hover: Option<PathBuf>,
     /// 本地 Web 控制台服务是否可用；决定底边框 `[WEB]` 按钮的可用态。
     pub settings_available: bool,
     /// `[WEB]` 点击请求：事件层取走后打开统一 Web 控制台。
@@ -405,6 +412,8 @@ impl AppState {
                 prompt: None,
                 prompt_panel: PromptPanel::new(),
                 lx_model: None,
+                layout_dirty: false,
+                git_pending: false,
             }],
             active_workspace: 0,
             workspace_history: WorkspaceHistoryPanel::new(),
@@ -453,6 +462,9 @@ impl AppState {
             referenced_requests: Vec::new(),
             referenced_generation: 0,
             collapsed_groups: Vec::new(),
+            repo_worktrees: HashMap::new(),
+            shown_git_worktrees: Vec::new(),
+            workspace_unopened_hover: None,
             settings_available: false,
             web_open_requested: false,
             models: ModelsSnapshot::default(),

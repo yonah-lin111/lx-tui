@@ -683,7 +683,7 @@ fn open_new_history_workspace(state: &mut AppState, entry: WorkspaceHistoryEntry
     state
         .workspace_history
         .hidden_worktrees
-        .retain(|hidden| hidden != &entry.path);
+        .retain(|hidden| !same_workspace_path(hidden, &entry.path));
     let default_base = workspace_label(&entry.path, home_dir().as_deref());
     let is_manual = entry.name_is_manual && !entry.name.trim().is_empty();
     let base = if is_manual {
@@ -712,9 +712,12 @@ fn open_new_history_workspace(state: &mut AppState, entry: WorkspaceHistoryEntry
     // 立即按历史顺序重排已打开工作区（不必等待数据库回执）。
     sync_active_order_to_history(state);
     state.effects.push(Effect::RecordWorkspace {
-        path: entry.path,
+        path: entry.path.clone(),
         name: entry.name,
     });
+    state
+        .effects
+        .push(Effect::RestoreWorkspaceLayout { path: entry.path });
     clear_selection(state);
     exit_workspace_history(state);
     super::focus::focus_panes(state);

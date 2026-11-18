@@ -363,3 +363,138 @@ fn remove_pane_clears_collapse_when_collapsed_pane_removed() {
     assert_eq!(layout.collapsed(), None);
     assert_eq!(layout.pane_ids(), vec![left]);
 }
+
+#[test]
+fn snapshot_and_from_snapshot_roundtrip_preserves_tree_ratios_focus_and_collapse() {
+    let mut single = TileLayout::new();
+    let single_snap = single.snapshot();
+    let (restored_single, single_ids) =
+        TileLayout::from_snapshot(&single_snap).expect("single snapshot restores");
+    assert_eq!(single_ids.len(), 1);
+    assert_eq!(restored_single.focus(), single_ids[0]);
+    assert_eq!(restored_single.collapsed(), None);
+
+    // 构造 3 窗格嵌套布局并调节比例、焦点与折叠状态。
+    let p0 = single.focus();
+    let p1 = single.split_focused(Direction::Horizontal, 0.4);
+    let _p2 = single.split_focused(Direction::Vertical, 0.7);
+    assert!(single.focus_pane(p1));
+    assert!(single.set_collapsed(p0, true));
+
+    let snap = single.snapshot();
+    let (restored, ids) = TileLayout::from_snapshot(&snap).expect("nested snapshot restores");
+    assert_eq!(ids.len(), 3);
+    assert_eq!(restored.pane_ids(), ids);
+    assert_eq!(restored.focus(), ids[1]);
+    assert_eq!(restored.collapsed(), Some(ids[0]));
+    assert_eq!(restored.snapshot(), snap);
+
+    let area = area(100, 40);
+    let orig_rects: Vec<Rect> = pane_rects(&single, area, 10, 4)
+        .into_iter()
+        .map(|(_, r)| r)
+        .collect();
+    let rest_rects: Vec<Rect> = pane_rects(&restored, area, 10, 4)
+        .into_iter()
+        .map(|(_, r)| r)
+        .collect();
+    assert_eq!(orig_rects, rest_rects);
+}
+
+#[test]
+fn from_snapshot_rejects_corrupt_or_out_of_bounds_snapshots() {
+    let valid_two = TileNodeSnapshot::Split {
+        horizontal: true,
+        ratio: 0.5,
+        first: Box::new(TileNodeSnapshot::Pane(0)),
+        second: Box::new(TileNodeSnapshot::Pane(1)),
+    };
+    assert!(
+        TileLayout::from_snapshot(&TileLayoutSnapshot {
+            root: valid_two.clone(),
+            focus: 2,
+            collapsed: None,
+        })
+        .is_none(),
+        "越界 focus 必须拒绝"
+    );
+    assert!(
+        TileLayout::from_snapshot(&TileLayoutSnapshot {
+            root: valid_two,
+            focus: 0,
+            collapsed: Some(2),
+        })
+        .is_none(),
+        "越界 collapsed 必须拒绝"
+    );
+    assert!(
+        TileLayout::from_snapshot(&TileLayoutSnapshot {
+            root: TileNodeSnapshot::Split {
+                horizontal: true,
+                ratio: 0.5,
+                first: Box::new(TileNodeSnapshot::Pane(0)),
+                second: Box::new(TileNodeSnapshot::Pane(0)),
+            },
+            focus: 0,
+            collapsed: None,
+        })
+        .is_none(),
+        "重复叶序号必须拒绝"
+    );
+    assert!(
+        TileLayout::from_snapshot(&TileLayoutSnapshot {
+            root: TileNodeSnapshot::Split {
+                horizontal: false,
+                ratio: f32::NAN,
+                first: Box::new(TileNodeSnapshot::Pane(0)),
+                second: Box::new(TileNodeSnapshot::Pane(1)),
+            },
+            focus: 0,
+            collapsed: None,
+        })
+        .is_none(),
+        "非有限 ratio 必须拒绝"
+    );
+    for bad_ratio in [0.0_f32, -0.2, 1.0, 1.5] {
+        assert!(
+            TileLayout::from_snapshot(&TileLayoutSnapshot {
+                root: TileNodeSnapshot::Split {
+                    horizontal: true,
+                    ratio: bad_ratio,
+                    first: Box::new(TileNodeSnapshot::Pane(0)),
+                    second: Box::new(TileNodeSnapshot::Pane(1)),
+                },
+                focus: 0,
+                collapsed: None,
+            })
+            .is_none(),
+            "越界 ratio {bad_ratio} 必须拒绝"
+        );
+    }
+
+    // 超宽/超高屏产生的合法极端比例（如 0.05）应原样保留，不被强行截断。
+    let (extreme, _) = TileLayout::from_snapshot(&TileLayoutSnapshot {
+        root: TileNodeSnapshot::Split {
+            horizontal: true,
+            ratio: 0.05,
+            first: Box::new(TileNodeSnapshot::Pane(0)),
+            second: Box::new(TileNodeSnapshot::Pane(1)),
+        },
+        focus: 0,
+        collapsed: None,
+    })
+    .expect("0.05 合法比例应恢复");
+    assert_eq!(
+        extreme.snapshot(),
+        TileLayoutSnapshot {
+            root: TileNodeSnapshot::Split {
+                horizontal: true,
+                ratio: 0.05,
+                first: Box::new(TileNodeSnapshot::Pane(0)),
+                second: Box::new(TileNodeSnapshot::Pane(1)),
+            },
+            focus: 0,
+            collapsed: None,
+        }
+    );
+}

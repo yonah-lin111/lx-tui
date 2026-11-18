@@ -184,7 +184,7 @@ pub fn ensure_workspace_visible(state: &mut AppState, visible: usize) -> bool {
     let rows = state.workspace_rows();
     let active = rows
         .iter()
-        .position(|row| row.index == state.active_workspace)
+        .position(|row| row.open_index() == Some(state.active_workspace))
         .unwrap_or(0);
     let mut offset = state.workspace_scroll.min(max);
     if active < offset {

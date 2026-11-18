@@ -88,6 +88,14 @@ pub(crate) fn handle_sidebar_press(
         *dirty = true;
         return true;
     }
+    if let Some(target) = ui::workspace_unopened_at(view, state, column, row) {
+        update::open_unopened_worktree(state, target);
+        update::focus_sidebar(state);
+        ensure_workspace_visible(state, view);
+        reveal_active_tab(state, view);
+        *dirty = true;
+        return true;
+    }
     if ui::workspace_mode_button(view).is_some_and(|area| area.contains((column, row).into())) {
         update::toggle_workspace_mode(state);
         *dirty = true;

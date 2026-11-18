@@ -460,15 +460,13 @@ fn overlay_key(key: KeyEvent, kind: OverlayKind) -> Option<OverlayKey> {
             KeyCode::Down if kind == OverlayKind::ConfirmClose => Some(OverlayKey::Down),
             _ => overlay_text_edit_key(key),
         },
-        OverlayKind::WorktreeOpen | OverlayKind::SaveDraft | OverlayKind::AgentTitle => {
-            match key.code {
-                KeyCode::Esc => Some(OverlayKey::Esc),
-                KeyCode::Enter => Some(OverlayKey::Enter),
-                KeyCode::Up => Some(OverlayKey::Up),
-                KeyCode::Down => Some(OverlayKey::Down),
-                _ => overlay_text_edit_key(key),
-            }
-        }
+        OverlayKind::SaveDraft | OverlayKind::AgentTitle => match key.code {
+            KeyCode::Esc => Some(OverlayKey::Esc),
+            KeyCode::Enter => Some(OverlayKey::Enter),
+            KeyCode::Up => Some(OverlayKey::Up),
+            KeyCode::Down => Some(OverlayKey::Down),
+            _ => overlay_text_edit_key(key),
+        },
     }
 }
 
@@ -477,7 +475,7 @@ pub fn sidebar_history_key(key: KeyEvent) -> Option<OverlayKey> {
     if key.kind == KeyEventKind::Release {
         return None;
     }
-    overlay_key(key, OverlayKind::WorktreeOpen)
+    overlay_key(key, OverlayKind::SaveDraft)
 }
 
 /// 编辑键映射；Shift 用于字符输入、@ 面板目录导航与 `Ctrl/Cmd+Enter` 变体。

@@ -1273,3 +1273,96 @@ fn v33_database_upgrades_to_v34_with_turn_metric_columns() {
         .execute_batch("PRAGMA foreign_key_check;")
         .expect("foreign keys healthy");
 }
+
+#[test]
+fn v34_database_upgrades_to_v35_workspace_layout_and_cascades_delete() {
+    let path = temp_db_path("v34-to-v35");
+    let ws = PathBuf::from("/tmp/v35-ws");
+    {
+        let database = Database::open(&path).expect("seed db");
+        database.trust_workspace(&ws, "v35-ws").expect("trust");
+        // 模拟停在 v34（含 dev 吞吐统计列）且尚未建出 v35 四表的旧库。
+        database
+            .connection()
+            .execute_batch(
+                r#"DROP TABLE IF EXISTS workspace_agent;
+                   DROP TABLE IF EXISTS workspace_pane;
+                   DROP TABLE IF EXISTS workspace_tab;
+                   DROP TABLE IF EXISTS workspace_layout_state;
+                   PRAGMA user_version = 34;"#,
+            )
+            .expect("downgrade to v34");
+    }
+
+    // 升级后表结构存在且版本推进到 35（再次打开幂等）。
+    let database = Database::open(&path).expect("upgrade v34 -> v35");
+    let version: i64 = database
+        .connection()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version");
+    assert_eq!(version, SCHEMA_VERSION);
+    for table in [
+        "workspace_layout_state",
+        "workspace_tab",
+        "workspace_pane",
+        "workspace_agent",
+    ] {
+        let exists: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                rusqlite::params![table],
+                |row| row.get(0),
+            )
+            .expect("table check");
+        assert_eq!(exists, 1, "{table} must exist after v35 migration");
+    }
+
+    // 外键级联删除校验：删掉 workspace 行应自动清空四张布局表。
+    let ws_ext: String = database
+        .connection()
+        .query_row(
+            "SELECT external_id FROM workspace WHERE path = ?1",
+            rusqlite::params![ws.to_string_lossy().as_ref()],
+            |row| row.get(0),
+        )
+        .expect("workspace external_id");
+    database
+        .connection()
+        .execute(
+            "INSERT INTO workspace_layout_state (workspace_id, active_tab, updated_at_ms) VALUES (?1, 0, 100)",
+            rusqlite::params![ws_ext],
+        )
+        .expect("insert layout state");
+    database
+        .connection()
+        .execute(
+            "INSERT INTO workspace_tab (workspace_id, position, name, layout_json) VALUES (?1, 0, 't1', '{}')",
+            rusqlite::params![ws_ext],
+        )
+        .expect("insert tab");
+    database
+        .connection()
+        .execute(
+            "DELETE FROM workspace WHERE external_id = ?1",
+            rusqlite::params![ws_ext],
+        )
+        .expect("delete workspace");
+    let remaining: i64 = database
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM workspace_tab WHERE workspace_id = ?1",
+            rusqlite::params![ws_ext],
+            |row| row.get(0),
+        )
+        .expect("count remaining tabs");
+    assert_eq!(remaining, 0, "删除工作区必须级联清理 workspace_tab");
+
+    drop(database);
+    let reopened = Database::open(&path).expect("idempotent reopen");
+    let version_reopened: i64 = reopened
+        .connection()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version");
+    assert_eq!(version_reopened, SCHEMA_VERSION);
+}

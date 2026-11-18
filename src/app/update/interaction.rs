@@ -91,7 +91,9 @@ pub fn drag_pane_boundary(
 
 /// 结束主区窗格拖拽。
 pub fn end_pane_resize(state: &mut AppState) {
-    state.resizing_pane = None;
+    if state.resizing_pane.take().is_some() {
+        super::workspace::mark_workspace_layout_dirty(state, state.active_workspace);
+    }
 }
 
 /// 更新主区窗格分割线悬停状态；返回是否发生变化。
@@ -127,6 +129,18 @@ pub fn set_workspace_hover(state: &mut AppState, hover: Option<usize>) -> bool {
         return false;
     }
     state.workspace_hover = hover;
+    true
+}
+
+/// 更新侧栏未打开（灰色）worktree 行悬停路径；返回是否发生变化。
+pub fn set_workspace_unopened_hover(
+    state: &mut AppState,
+    hover: Option<std::path::PathBuf>,
+) -> bool {
+    if state.workspace_unopened_hover == hover {
+        return false;
+    }
+    state.workspace_unopened_hover = hover;
     true
 }
 
@@ -425,6 +439,14 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         .filter_map(|target| target.pending_launch.as_ref())
         .map(|launch| launch.at)
         .min();
+    // 启动恢复的终端 Agent 5 秒宽限截止时刻：无新输出时也必须按时唤醒收敛幽灵条目。
+    let restoring_agent = state
+        .all_pane_ids()
+        .into_iter()
+        .filter_map(|pane| state.pane_anywhere(pane))
+        .filter(|target| target.kind == crate::app::state::PaneKind::Terminal && !target.exited)
+        .filter_map(|target| target.restoring_agent.map(|(_, deadline)| deadline))
+        .min();
     // `@` 面板 5s TTL 后台重扫：仅对当前聚焦/可见且处于等待 TTL 状态的编辑器安排唤醒。
     let prompt_rescan = state
         .prompt_focused()
@@ -477,6 +499,7 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         recap,
         recap_elapsed,
         agent_launch,
+        restoring_agent,
         prompt_rescan,
         lx_rescan,
     ]

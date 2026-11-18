@@ -403,7 +403,7 @@ fn workspace_menu_renders_all_labels_without_ellipsis() {
     let state = menu_state(
         vec![
             MenuCommand::NewTerminal,
-            MenuCommand::OpenWorktree,
+            MenuCommand::ShowGitWorktrees,
             MenuCommand::OpenPrompt,
             MenuCommand::RenameWorkspace,
             MenuCommand::CloseWorkspace,
@@ -414,7 +414,7 @@ fn workspace_menu_renders_all_labels_without_ellipsis() {
     let joined = lines.join("\n");
     for label in [
         text::MENU_NEW_TERMINAL,
-        text::MENU_OPEN_WORKTREE,
+        text::MENU_SHOW_GIT_WORKTREES,
         text::MENU_OPEN_PROMPT,
         text::MENU_RENAME_WORKSPACE,
         text::MENU_CLOSE_WORKSPACE,

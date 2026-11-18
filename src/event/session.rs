@@ -168,13 +168,33 @@ pub(crate) fn poll_process_cwds(
 }
 
 /// 扫描当前激活工作区各终端窗格：前台进程定 Agent 身份、终端尾部行定状态；
-/// 未识别或非终端窗格清空快照；返回是否有变化。
+/// 未识别或非终端窗格清空快照；处于启动恢复宽限窗内且尚未探测到前景进程时暂保快照。
+/// 返回是否有变化。
 pub(crate) fn poll_active_agents(
     state: &mut AppState,
     sessions: &HashMap<PaneId, PtySession>,
 ) -> bool {
+    poll_active_agents_at(state, sessions, Instant::now())
+}
+
+/// 可指定时刻的终端 Agent 轮询（便于单元测试验证恢复保护窗口）。
+pub(crate) fn poll_active_agents_at(
+    state: &mut AppState,
+    sessions: &HashMap<PaneId, PtySession>,
+    now: Instant,
+) -> bool {
     let mut changed = false;
-    for id in state.active_pane_ids() {
+    let mut ids = state.active_pane_ids();
+    for id in state.all_pane_ids() {
+        if !ids.contains(&id)
+            && state
+                .pane_anywhere(id)
+                .is_some_and(|pane| pane.restoring_agent.is_some())
+        {
+            ids.push(id);
+        }
+    }
+    for id in ids {
         let Some(pane) = state.pane_anywhere(id) else {
             continue;
         };
@@ -190,6 +210,20 @@ pub(crate) fn poll_active_agents(
                 let title = pane.terminal.title().map(str::to_string);
                 pane_agent_snapshot(&name, &lines, title.as_deref())
             });
+        if let Some((expected_kind, deadline)) = pane.restoring_agent {
+            if snapshot
+                .as_ref()
+                .is_some_and(|snap| snap.kind == expected_kind)
+            {
+                if let Some(target) = state.pane_mut_anywhere(id) {
+                    target.restoring_agent = None;
+                }
+            } else if snapshot.is_none() && now < deadline {
+                continue;
+            } else if let Some(target) = state.pane_mut_anywhere(id) {
+                target.restoring_agent = None;
+            }
+        }
         if update::update_pane_agent(state, id, snapshot) {
             changed = true;
         }
@@ -199,7 +233,7 @@ pub(crate) fn poll_active_agents(
 
 /// 按状态对齐 PTY 会话：新增终端窗格启动会话，被移除或非终端的窗格终止会话；幂等。
 pub(crate) fn reconcile_sessions(
-    state: &AppState,
+    state: &mut AppState,
     sessions: &mut HashMap<PaneId, PtySession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
 ) {
@@ -235,6 +269,15 @@ pub(crate) fn reconcile_sessions(
         match result {
             Ok(session) => {
                 sessions.insert(id, session);
+                let spawn_now = Instant::now();
+                if let Some(pane) = state.pane_mut_anywhere(id) {
+                    if let Some(launch) = pane.pending_launch.as_mut() {
+                        launch.at = spawn_now + update::AGENT_LAUNCH_DELAY;
+                    }
+                    if let Some((_, deadline)) = pane.restoring_agent.as_mut() {
+                        *deadline = spawn_now + crate::db::service::TERMINAL_AGENT_RESTORE_GRACE;
+                    }
+                }
             }
             Err(error) => tracing::error!(pane = id.raw(), %error, "pty spawn failed"),
         }

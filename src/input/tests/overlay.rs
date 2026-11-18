@@ -366,13 +366,13 @@ fn overlay_does_not_swallow_ctrl_q() {
 }
 
 #[test]
-fn worktree_open_overlay_routes_search_and_navigation_keys() {
+fn save_draft_overlay_routes_navigation_and_search_keys() {
     let route_overlay = |code| {
         crate::input::route(
             key(code),
             TermMode::empty(),
             crate::app::state::FocusedContainer::Panes,
-            Some(OverlayKind::WorktreeOpen),
+            Some(OverlayKind::SaveDraft),
             false,
         )
     };
@@ -412,7 +412,7 @@ fn worktree_open_overlay_routes_search_and_navigation_keys() {
             ctrl,
             TermMode::empty(),
             crate::app::state::FocusedContainer::Panes,
-            Some(OverlayKind::WorktreeOpen),
+            Some(OverlayKind::SaveDraft),
             false
         ),
         Some(Routed::Overlay(OverlayKey::LineStart))
@@ -423,7 +423,7 @@ fn worktree_open_overlay_routes_search_and_navigation_keys() {
             ctrl_b,
             TermMode::empty(),
             crate::app::state::FocusedContainer::Panes,
-            Some(OverlayKind::WorktreeOpen),
+            Some(OverlayKind::SaveDraft),
             false
         ),
         None
@@ -480,7 +480,6 @@ fn all_text_overlays_route_word_ops_and_cut() {
         OverlayKind::NewNode,
         OverlayKind::ConfirmClose,
         OverlayKind::SaveDraft,
-        OverlayKind::WorktreeOpen,
         OverlayKind::ReferencedFolderInput,
         OverlayKind::ReferencedFolderSearch,
         OverlayKind::ResumeSessionEdit,

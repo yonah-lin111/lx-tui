@@ -5,6 +5,7 @@ pub(crate) mod commands;
 mod git;
 pub(crate) mod input;
 mod inventory;
+mod layout;
 pub(crate) mod mouse;
 pub(crate) mod overlay;
 mod paste;
@@ -77,12 +78,6 @@ pub enum AppEvent {
         path: PathBuf,
         root: PathBuf,
         trigger: crate::app::trust::TrustTrigger,
-    },
-    /// worktree 对话框列表查询结果。
-    WorktreeListed {
-        repo_root: PathBuf,
-        entries: Vec<crate::git::WorktreeEntry>,
-        failed: bool,
     },
     /// prompt 模板块绑定用的 worktree 候选查询结果。
     PromptWorktreeListed {
@@ -288,7 +283,7 @@ async fn run_loop(
     let mut cwd_check: Option<Instant> = None;
     // PTY 输出后的 Agent 去抖扫描时刻；与 cwd 检查同窗口合并。
     let mut agent_check: Option<Instant> = None;
-    // 对话框列表查询在途的仓库根；结果返回前不重复发起。
+    // prompt 模板块 worktree 候选查询在途的仓库根；结果返回前不重复发起。
     let mut git_inflight: HashSet<PathBuf> = HashSet::new();
     // 后台任务面板的列表轮询节拍：不能每个事件循环都拉一次 SQLite。
     let mut task_page_refresh_at: Option<Instant> = None;
@@ -310,6 +305,8 @@ async fn run_loop(
     inventory::spawn_skills_preload(state, persistence, &sender);
 
     while !state.should_quit {
+        // 先执行待恢复工作区布局，避免为临时空白工作区多起一次 shell PTY。
+        dirty |= persistence.pump_restore_layouts(state);
         // 会话按状态对齐：新建工作区的窗格在此启动，被移除工作区的会话在此终止。
         session::reconcile_sessions(state, &mut sessions, &sender);
         // 新建 Agent 标签等到 PTY 就绪且延时到点后再写入启动命令。
@@ -407,7 +404,7 @@ async fn run_loop(
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
-        dirty |= persistence.pump(state);
+        dirty |= layout::pump_with_layout_sync(state, persistence, &mut sessions, &sender);
         // 工作区集合、cwd（含 linked worktree / 子目录）或信任状态变化时精准刷新 AGENTS.md 与项目级 MCP。
         let current_agents_scopes = inventory::agents_md_scopes(state, persistence);
         if current_agents_scopes != agents_scopes {
@@ -444,7 +441,9 @@ async fn run_loop(
                 dirty = true;
             }
         }
-        if agent_check.is_some_and(|at| Instant::now() >= at) {
+        if agent_check.is_some_and(|at| Instant::now() >= at)
+            || layout::restoring_agent_due(state, Instant::now())
+        {
             agent_check = None;
             if session::poll_active_agents(state, &sessions) {
                 dirty = true;
@@ -460,10 +459,15 @@ async fn run_loop(
         }
         pump_mention_scan(state, &sender);
         pump_lx_mention_scan(state, &sender);
-        git::pump_git_queries(state, &sender, &mut git_inflight);
+        git::pump_git_queries(state, &sender);
         let geometry = session::current_geometry(tui, state, &config)?;
         // 工具调用 loading 门槛按「窗格本帧是否可见」决定是否等一帧；每帧都刷新以避免首帧误判。
         chat_streams.set_visible_panes(&geometry.rects);
+        if let Some(rows) = ui::workspace_list_rows(&geometry.view, state)
+            && update::clamp_workspace_scroll(state, rows)
+        {
+            dirty = true;
+        }
         if let Some(rows) = ui::agent_list_rows(&geometry.view, state)
             && update::clamp_agent_scroll(state, rows)
         {
@@ -581,7 +585,7 @@ async fn run_loop(
                     pump_mention_scan(state, &sender);
                     pump_lx_mention_scan(state, &sender);
                     commands::pump_prompt_worktree(state, &sender, &mut git_inflight);
-                    git::pump_git_queries(state, &sender, &mut git_inflight);
+                    git::pump_git_queries(state, &sender);
                     commands::pump_referenced_requests(state, &sender);
                 }
                 Some(Err(error)) => return Err(error),
@@ -740,14 +744,6 @@ fn handle_app_event(
             root: Some(root),
             trigger,
         }),
-        AppEvent::WorktreeListed {
-            repo_root,
-            entries,
-            failed,
-        } => {
-            git_inflight.remove(&repo_root);
-            update::apply_worktree_list(state, &repo_root, entries, failed);
-        }
         AppEvent::ReferencedScanned { id, outcome } => {
             let _ = match outcome {
                 Ok(outcome) => update::apply_referenced_scan(state, id, outcome),

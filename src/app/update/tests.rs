@@ -1866,8 +1866,8 @@ fn drag_workspace_keeps_duplicate_main_independent() {
         .collect();
     assert_eq!(order, vec!["repo 2", demo.as_str(), "repo", "feat"]);
     let rows = state.workspace_rows();
-    assert!(rows[2].parent, "树根身份按创建序稳定");
-    assert!(rows[3].child);
+    assert!(rows[2].is_parent(), "树根身份按创建序稳定");
+    assert!(rows[3].is_child());
 
     // 拖树（父项）越过重复项：整树移动，重复项相对位置不变。
     begin_workspace_drag(&mut state, 2);
@@ -1879,9 +1879,12 @@ fn drag_workspace_keeps_duplicate_main_independent() {
         .collect();
     assert_eq!(order, vec!["repo", "feat", "repo 2", demo.as_str()]);
     let rows = state.workspace_rows();
-    assert!(rows[0].parent);
-    assert!(rows[1].child);
-    assert!(!rows[2].parent && !rows[2].child, "重复项保持独立顶层行");
+    assert!(rows[0].is_parent());
+    assert!(rows[1].is_child());
+    assert!(
+        !rows[2].is_parent() && !rows[2].is_child(),
+        "重复项保持独立顶层行"
+    );
 }
 
 #[test]
@@ -3452,23 +3455,22 @@ fn push_git_workspace(state: &mut AppState, name: &str, cwd: &str, git: Workspac
     state.workspaces.len() - 1
 }
 
-/// 构造一条 git worktree 记录。
-fn worktree_entry(path: &str, branch: Option<&str>, bare: bool) -> crate::git::WorktreeEntry {
-    crate::git::WorktreeEntry {
-        path: PathBuf::from(path),
-        branch: branch.map(str::to_string),
-        is_bare: bare,
-    }
-}
-
 #[test]
-fn workspace_menu_offers_open_worktree_only_with_git_metadata() {
+fn workspace_menu_offers_show_git_worktrees_only_for_main_repo_with_linked_worktrees() {
     let mut state = AppState::demo();
     open_workspace_menu(&mut state, 0, (0, 0));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("workspace menu opens");
     };
-    assert!(!menu.commands.contains(&MenuCommand::OpenWorktree));
+    assert_eq!(
+        menu.commands,
+        vec![
+            MenuCommand::NewTerminal,
+            MenuCommand::OpenPrompt,
+            MenuCommand::CopyPath,
+            MenuCommand::RenameWorkspace
+        ]
+    );
 
     state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
     open_workspace_menu(&mut state, 0, (0, 0));
@@ -3479,7 +3481,6 @@ fn workspace_menu_offers_open_worktree_only_with_git_metadata() {
         menu.commands,
         vec![
             MenuCommand::NewTerminal,
-            MenuCommand::OpenWorktree,
             MenuCommand::OpenPrompt,
             MenuCommand::CopyPath,
             MenuCommand::RenameWorkspace
@@ -3500,7 +3501,7 @@ fn workspace_menu_offers_open_worktree_only_with_git_metadata() {
         menu.commands,
         vec![
             MenuCommand::NewTerminal,
-            MenuCommand::OpenWorktree,
+            MenuCommand::ShowGitWorktrees,
             MenuCommand::OpenPrompt,
             MenuCommand::CopyPath,
             MenuCommand::RenameWorkspace,
@@ -3519,7 +3520,7 @@ fn menus_follow_new_open_switch_rename_close_order() {
         )
     }
 
-    // 工作区：New terminal → Open worktree → Open prompt → Copy path → Rename → Close。
+    // 工作区：New terminal → Show git worktrees → Open prompt → Copy path → Rename → Close。
     let mut state = AppState::demo();
     state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
     push_git_workspace(
@@ -3536,7 +3537,7 @@ fn menus_follow_new_open_switch_rename_close_order() {
         menu.commands,
         vec![
             MenuCommand::NewTerminal,
-            MenuCommand::OpenWorktree,
+            MenuCommand::ShowGitWorktrees,
             MenuCommand::OpenPrompt,
             MenuCommand::CopyPath,
             MenuCommand::RenameWorkspace,
@@ -3589,247 +3590,6 @@ fn menus_follow_new_open_switch_rename_close_order() {
 }
 
 #[test]
-fn open_worktree_dialog_requires_git_metadata_and_starts_loading() {
-    let mut state = AppState::demo();
-    open_worktree_dialog(&mut state, 0);
-    assert!(state.overlay.is_none());
-
-    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
-    open_worktree_dialog(&mut state, 0);
-    let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_ref() else {
-        panic!("worktree dialog opens");
-    };
-    assert_eq!(dialog.source, 0);
-    assert_eq!(dialog.repo_root, PathBuf::from("/repo"));
-    assert!(dialog.loading);
-    assert!(dialog.entries.is_empty());
-}
-
-#[test]
-fn apply_worktree_list_fills_entries_and_marks_open_checkouts() {
-    let mut state = AppState::demo();
-    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
-    let linked = push_git_workspace(
-        &mut state,
-        "feat",
-        "/repo/.worktrees/feat",
-        git_info("/repo", "/repo/.worktrees/feat", true, Some("feature/x")),
-    );
-    open_worktree_dialog(&mut state, 0);
-    apply_worktree_list(
-        &mut state,
-        Path::new("/repo"),
-        vec![
-            worktree_entry("/repo", Some("main"), false),
-            worktree_entry("/repo/.worktrees/feat", Some("feature/x"), false),
-            worktree_entry("/repo/.worktrees/notes", None, false),
-        ],
-        false,
-    );
-    let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_ref() else {
-        panic!("worktree dialog stays open");
-    };
-    assert!(!dialog.loading);
-    assert!(!dialog.failed);
-    assert_eq!(dialog.entries.len(), 3);
-    assert_eq!(dialog.entries[0].already_open, Some(0));
-    assert_eq!(dialog.entries[1].already_open, Some(linked));
-    assert_eq!(dialog.entries[2].already_open, None);
-    assert!(dialog.entries[2].is_linked);
-    assert_eq!(dialog.entries[0].status(), WorktreeStatus::Open);
-}
-
-#[test]
-fn apply_worktree_list_ignores_results_for_other_repo_or_closed_dialog() {
-    let mut state = AppState::demo();
-    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
-    open_worktree_dialog(&mut state, 0);
-    apply_worktree_list(
-        &mut state,
-        Path::new("/other"),
-        vec![worktree_entry("/other", Some("main"), false)],
-        false,
-    );
-    let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_ref() else {
-        panic!("dialog stays open");
-    };
-    assert!(dialog.entries.is_empty());
-    assert!(dialog.loading);
-
-    close_overlay(&mut state);
-    apply_worktree_list(
-        &mut state,
-        Path::new("/repo"),
-        vec![worktree_entry("/repo", Some("main"), false)],
-        false,
-    );
-    assert!(state.overlay.is_none());
-}
-
-#[test]
-fn apply_worktree_list_marks_failure_without_entries() {
-    let mut state = AppState::demo();
-    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
-    open_worktree_dialog(&mut state, 0);
-    apply_worktree_list(&mut state, Path::new("/repo"), Vec::new(), true);
-    let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_ref() else {
-        panic!("dialog stays open");
-    };
-    assert!(dialog.failed);
-    assert!(!dialog.loading);
-    assert!(dialog.entries.is_empty());
-}
-
-#[test]
-fn commit_worktree_open_creates_workspace_with_checkout_cwd_and_git() {
-    let mut state = AppState::demo();
-    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
-    open_worktree_dialog(&mut state, 0);
-    apply_worktree_list(
-        &mut state,
-        Path::new("/repo"),
-        vec![
-            worktree_entry("/repo", Some("main"), false),
-            worktree_entry("/repo/.worktrees/feat", Some("feature/x"), false),
-        ],
-        false,
-    );
-    apply_worktree_open_key(&mut state, OverlayKey::Down);
-    apply_worktree_open_key(&mut state, OverlayKey::Enter);
-
-    assert!(state.overlay.is_none());
-    assert_eq!(state.workspaces.len(), 1, "信任检查前不创建");
-    let Some(Effect::CheckTrust {
-        path,
-        root,
-        trigger,
-    }) = state.effects.first().cloned()
-    else {
-        panic!("trust check queued");
-    };
-    assert_eq!(path, PathBuf::from("/repo/.worktrees/feat"));
-    assert_eq!(
-        root,
-        Some(PathBuf::from("/repo")),
-        "信任目标为仓库主 checkout"
-    );
-    resume_trust(&mut state, trigger);
-
-    assert_eq!(state.workspaces.len(), 2);
-    assert_eq!(state.active_workspace, 1);
-    let opened = state.active_workspace();
-    assert_eq!(opened.name, "feat");
-    assert_eq!(opened.cwd, Some(PathBuf::from("/repo/.worktrees/feat")));
-    let git = opened.git.as_ref().expect("git metadata is carried over");
-    assert_eq!(git.repo_root, PathBuf::from("/repo"));
-    assert_eq!(git.checkout_path, PathBuf::from("/repo/.worktrees/feat"));
-    assert!(git.is_linked);
-    assert_eq!(git.branch.as_deref(), Some("feature/x"));
-}
-
-#[test]
-fn commit_worktree_open_switches_to_existing_workspace_without_duplicate() {
-    let mut state = AppState::demo();
-    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
-    let existing = push_git_workspace(
-        &mut state,
-        "feat",
-        "/repo/.worktrees/feat",
-        git_info("/repo", "/repo/.worktrees/feat", true, Some("feature/x")),
-    );
-    open_worktree_dialog(&mut state, 0);
-    apply_worktree_list(
-        &mut state,
-        Path::new("/repo"),
-        vec![
-            worktree_entry("/repo", Some("main"), false),
-            worktree_entry("/repo/.worktrees/feat", Some("feature/x"), false),
-        ],
-        false,
-    );
-    apply_worktree_open_key(&mut state, OverlayKey::Down);
-    apply_worktree_open_key(&mut state, OverlayKey::Enter);
-
-    assert!(state.overlay.is_none());
-    assert_eq!(state.workspaces.len(), 2);
-    assert_eq!(state.active_workspace, existing);
-}
-
-#[test]
-fn commit_worktree_open_ignores_empty_dialog() {
-    let mut state = AppState::demo();
-    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
-    open_worktree_dialog(&mut state, 0);
-    commit_worktree_open(&mut state);
-    let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_ref() else {
-        panic!("empty dialog stays open");
-    };
-    assert!(dialog.loading);
-    assert_eq!(state.workspaces.len(), 1);
-}
-
-#[test]
-fn apply_worktree_open_key_edits_query_and_closes_on_escape() {
-    let mut state = AppState::demo();
-    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
-    open_worktree_dialog(&mut state, 0);
-    apply_worktree_list(
-        &mut state,
-        Path::new("/repo"),
-        vec![
-            worktree_entry("/repo", Some("main"), false),
-            worktree_entry("/repo/.worktrees/feat", Some("feature/x"), false),
-        ],
-        false,
-    );
-    apply_worktree_open_key(&mut state, OverlayKey::Char('f'));
-    let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_ref() else {
-        panic!("dialog stays open");
-    };
-    assert_eq!(dialog.query.text(), "f");
-    assert_eq!(dialog.selected_entry_index(), Some(1));
-
-    apply_worktree_open_key(&mut state, OverlayKey::Backspace);
-    let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_ref() else {
-        panic!("dialog stays open");
-    };
-    assert_eq!(dialog.query.text(), "");
-
-    apply_worktree_open_key(&mut state, OverlayKey::Char('f'));
-    apply_worktree_open_key(&mut state, OverlayKey::Clear);
-    let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_ref() else {
-        panic!("dialog stays open");
-    };
-    assert_eq!(dialog.query.text(), "");
-
-    apply_worktree_open_key(&mut state, OverlayKey::Esc);
-    assert!(state.overlay.is_none());
-}
-
-#[test]
-fn set_worktree_open_selection_ignores_out_of_range() {
-    let mut state = AppState::demo();
-    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
-    open_worktree_dialog(&mut state, 0);
-    apply_worktree_list(
-        &mut state,
-        Path::new("/repo"),
-        vec![
-            worktree_entry("/repo", Some("main"), false),
-            worktree_entry("/repo/.worktrees/feat", Some("feature/x"), false),
-        ],
-        false,
-    );
-    assert!(set_worktree_open_selection(&mut state, 1));
-    assert!(!set_worktree_open_selection(&mut state, 1));
-    assert!(!set_worktree_open_selection(&mut state, 5));
-    let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_ref() else {
-        panic!("dialog stays open");
-    };
-    assert_eq!(dialog.selected, 1);
-}
-
-#[test]
 fn apply_git_refresh_updates_workspaces_with_matching_cwd_only() {
     let mut state = AppState::demo();
     state.workspaces[0].cwd = Some(PathBuf::from("/repo"));
@@ -3843,12 +3603,24 @@ fn apply_git_refresh_updates_workspaces_with_matching_cwd_only() {
     apply_git_refresh(
         &mut state,
         Path::new("/repo"),
-        GitRefresh::Resolved(Some(git_info("/repo", "/repo", false, Some("main")))),
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(git_info("/repo", "/repo", false, Some("main"))),
+            repo_root: Some(PathBuf::from("/repo")),
+            worktrees: Vec::new(),
+        }),
     );
     assert!(state.workspaces[0].git.is_some());
     assert!(state.workspaces[other].git.is_some());
 
-    apply_git_refresh(&mut state, Path::new("/repo"), GitRefresh::Resolved(None));
+    apply_git_refresh(
+        &mut state,
+        Path::new("/repo"),
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: None,
+            repo_root: None,
+            worktrees: Vec::new(),
+        }),
+    );
     assert!(state.workspaces[0].git.is_none());
     assert!(state.workspaces[other].git.is_some());
 }
@@ -3901,7 +3673,11 @@ fn failed_git_refresh_retries_with_backoff_and_clears_on_success() {
     apply_git_refresh(
         &mut state,
         &cwd,
-        GitRefresh::Resolved(Some(git_info("/repo", "/repo", false, Some("main")))),
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(git_info("/repo", "/repo", false, Some("main"))),
+            repo_root: Some(PathBuf::from("/repo")),
+            worktrees: Vec::new(),
+        }),
     );
     assert!(!state.git_retry.contains_key(&cwd), "成功后清除重试计划");
 }
@@ -3925,6 +3701,12 @@ fn request_git_refresh_dedups_pending_cwds_and_take_drains() {
 fn toggle_workspace_group_flips_repo_key_and_ignores_plain_workspaces() {
     let mut state = AppState::demo();
     state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
+    // 未开启列表且无已打开子项时不允许切换折叠。
+    toggle_workspace_group(&mut state, 0);
+    assert!(state.collapsed_groups.is_empty());
+
+    // 开启「Show git worktrees」或存在已打开子项后，可独立切换折叠态。
+    state.shown_git_worktrees.push(PathBuf::from("/repo"));
     toggle_workspace_group(&mut state, 0);
     assert_eq!(state.collapsed_groups, vec![PathBuf::from("/repo")]);
     toggle_workspace_group(&mut state, 0);
@@ -3972,12 +3754,16 @@ fn apply_git_refresh_auto_opens_parent_for_first_linked_workspace() {
     apply_git_refresh(
         &mut state,
         Path::new("/repo/.worktrees/feat"),
-        GitRefresh::Resolved(Some(git_info(
-            "/repo",
-            "/repo/.worktrees/feat",
-            true,
-            Some("feature/x"),
-        ))),
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(git_info(
+                "/repo",
+                "/repo/.worktrees/feat",
+                true,
+                Some("feature/x"),
+            )),
+            repo_root: Some(PathBuf::from("/repo")),
+            worktrees: Vec::new(),
+        }),
     );
 
     assert_eq!(state.workspaces.len(), 2);
@@ -3994,12 +3780,16 @@ fn apply_git_refresh_auto_opens_parent_for_first_linked_workspace() {
     apply_git_refresh(
         &mut state,
         Path::new("/repo/.worktrees/feat"),
-        GitRefresh::Resolved(Some(git_info(
-            "/repo",
-            "/repo/.worktrees/feat",
-            true,
-            Some("feature/x"),
-        ))),
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(git_info(
+                "/repo",
+                "/repo/.worktrees/feat",
+                true,
+                Some("feature/x"),
+            )),
+            repo_root: Some(PathBuf::from("/repo")),
+            worktrees: Vec::new(),
+        }),
     );
     assert_eq!(state.workspaces.len(), 2, "已有元数据刷新不重复补开");
 }
@@ -4019,27 +3809,33 @@ fn ensure_main_workspace_skips_when_parent_is_open() {
 }
 
 #[test]
-fn commit_worktree_open_auto_opens_parent_before_linked_source() {
+fn open_unopened_worktree_auto_opens_parent_before_linked_source() {
+    let base = std::env::temp_dir().join("lx-tui-test-wt-auto-parent");
+    let source_dir = base.join(".worktrees/source");
+    let feat_dir = base.join(".worktrees/feat");
+    let _ = std::fs::create_dir_all(&source_dir);
+    let _ = std::fs::create_dir_all(&feat_dir);
+    let repo = std::fs::canonicalize(&base).unwrap_or(base.clone());
+    let source_canon = std::fs::canonicalize(&source_dir).unwrap_or(source_dir);
+    let feat_canon = std::fs::canonicalize(&feat_dir).unwrap_or(feat_dir);
+
     let mut state = AppState::demo();
-    state.workspaces[0].cwd = Some(PathBuf::from("/repo/.worktrees/source"));
+    state.workspaces[0].cwd = Some(source_canon.clone());
     state.workspaces[0].git = Some(git_info(
-        "/repo",
-        "/repo/.worktrees/source",
+        &repo.to_string_lossy(),
+        &source_canon.to_string_lossy(),
         true,
         Some("source"),
     ));
-    open_worktree_dialog(&mut state, 0);
-    apply_worktree_list(
+    open_unopened_worktree(
         &mut state,
-        Path::new("/repo"),
-        vec![
-            worktree_entry("/repo", Some("main"), false),
-            worktree_entry("/repo/.worktrees/feat", Some("feature/x"), false),
-        ],
-        false,
+        UnopenedWorktreeTarget {
+            repo_root: repo.clone(),
+            path: feat_canon.clone(),
+            branch: Some("feature/x".into()),
+            main_branch: Some("main".into()),
+        },
     );
-    apply_worktree_open_key(&mut state, OverlayKey::Down);
-    apply_worktree_open_key(&mut state, OverlayKey::Enter);
     let Some(Effect::CheckTrust { trigger, .. }) = state.effects.first().cloned() else {
         panic!("trust check queued");
     };
@@ -4048,7 +3844,7 @@ fn commit_worktree_open_auto_opens_parent_before_linked_source() {
     assert_eq!(state.workspaces.len(), 3);
     assert_eq!(
         state.workspaces[0].cwd,
-        Some(PathBuf::from("/repo")),
+        Some(repo),
         "父项插到仓库首个成员之前"
     );
     assert!(
@@ -4057,19 +3853,14 @@ fn commit_worktree_open_auto_opens_parent_before_linked_source() {
             .as_ref()
             .is_some_and(|git| !git.is_linked)
     );
-    assert_eq!(
-        state.workspaces[1].cwd,
-        Some(PathBuf::from("/repo/.worktrees/source"))
-    );
-    assert_eq!(
-        state.workspaces[2].cwd,
-        Some(PathBuf::from("/repo/.worktrees/feat"))
-    );
+    assert_eq!(state.workspaces[1].cwd, Some(source_canon));
+    assert_eq!(state.workspaces[2].cwd, Some(feat_canon));
     assert_eq!(state.active_workspace, 2, "激活跟随新打开的 worktree");
 
     let rows = state.workspace_rows();
-    assert!(rows[0].parent);
-    assert!(rows[1].child && rows[2].child, "树形结构始终成立");
+    assert!(rows[0].is_parent());
+    assert!(rows[1].is_child() && rows[2].is_child(), "树形结构始终成立");
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]

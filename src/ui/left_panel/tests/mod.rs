@@ -1198,8 +1198,8 @@ fn sidebar_marks_flat_items_at_group_arrow_column() {
         "分组父项不得显示普通顶层标记: {parent:?}"
     );
     assert!(
-        child.contains(&format!("└─ {icon} feature/x")),
-        "分组子项在树连接符后显示标记: {child:?}"
+        child.contains("└─ feature/x") && !child.contains(icon),
+        "分组子项在树连接符后不显示圆点: {child:?}"
     );
 
     let char_col =
@@ -1220,9 +1220,9 @@ fn sidebar_marks_flat_items_at_group_arrow_column() {
     );
 }
 
-/// 父项折叠箭头不叠加 `•`；子项保留树连接符并在其后显示 `•`。
+/// 父项折叠箭头与子项树连接符均不叠加 `•`。
 #[test]
-fn sidebar_parent_never_shows_item_icon() {
+fn sidebar_parent_and_child_never_show_item_icon() {
     let mut state = AppState::demo();
     state.workspaces[0].name = "main".to_string();
     state.workspaces[0].git = Some(git_info("/repo", "/repo", false, None));
@@ -1249,8 +1249,8 @@ fn sidebar_parent_never_shows_item_icon() {
     let parent = row("▾ main");
     let child = row("detached");
     assert!(
-        child.contains(&format!("└─ {} detached", text::WORKSPACE_ITEM_ICON)),
-        "子项应保留树连接符并在其后显示标记: {child:?}"
+        child.contains("└─ detached") && !child.contains(text::WORKSPACE_ITEM_ICON),
+        "子项应保留树连接符且不显示圆点: {child:?}"
     );
     assert!(
         !parent.contains(text::WORKSPACE_ITEM_ICON),
@@ -1306,3 +1306,5 @@ fn flat_item_icon_is_muted_until_workspace_is_active() {
     assert!(cell.modifier.contains(ratatui::style::Modifier::DIM));
     assert_eq!(cell.bg, ratatui::style::Color::Indexed(240));
 }
+
+mod git_worktrees;

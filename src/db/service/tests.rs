@@ -460,6 +460,7 @@ fn referenced_snapshot_tracks_prompt_key_and_marks_unavailable_without_db() {
     let mut service = Persistence {
         db: None,
         path: None,
+        cached_layouts: HashMap::new(),
     };
     assert!(service.pump(&mut state));
     assert!(state.referenced.loaded);
@@ -1276,6 +1277,7 @@ fn load_prompt_history_without_database_keeps_empty() {
     let service = Persistence {
         db: None,
         path: None,
+        cached_layouts: HashMap::new(),
     };
     let mut state = AppState::demo();
     service.load_prompt_history(&mut state);

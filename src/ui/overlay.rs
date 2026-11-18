@@ -7,7 +7,6 @@ pub mod menu;
 mod new_agent;
 mod referenced;
 pub mod save_draft;
-mod worktree;
 
 pub use agent_title::{
     AgentTitleButton, agent_title_button_at, agent_title_row_at, agent_title_shell,
@@ -28,10 +27,6 @@ pub use referenced::{
     referenced_search_layout,
 };
 pub use save_draft::*;
-pub use worktree::{
-    WorktreeDialogButton, worktree_dialog_button_at, worktree_dialog_entry_at,
-    worktree_dialog_max_rows, worktree_dialog_shell, worktree_dialog_visible_start,
-};
 
 #[cfg(test)]
 pub(crate) use dialog::BUTTON_GAP;
@@ -44,7 +39,6 @@ use referenced::{
     render_referenced_input, render_referenced_menu, render_referenced_menu_footer,
     render_referenced_search, render_referenced_search_footer,
 };
-use worktree::render_worktree_open;
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -76,7 +70,6 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
             state.workspace_history.new_workspace_confirming,
         ),
         Overlay::ConfirmClose(confirm) => dialog::render_confirm(frame, screen, state, confirm),
-        Overlay::WorktreeOpen(dialog) => render_worktree_open(frame, screen, dialog),
         Overlay::TrustWorkspace(trust) => {
             dialog::render_trust(frame, screen, trust);
             None

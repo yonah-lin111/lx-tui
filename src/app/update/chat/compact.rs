@@ -17,6 +17,9 @@ use super::{refresh_lx_status, show_lx_hint};
 ///
 /// 返回是否产生状态变化（拒绝也算已处理，避免命令文本落进草稿）。
 pub fn compact_command(state: &mut AppState, pane: PaneId) -> bool {
+    if super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
     let Some(target) = state.pane_anywhere(pane) else {
         return false;
     };

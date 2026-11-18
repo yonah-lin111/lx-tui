@@ -33,7 +33,7 @@ use super::workspace::{
     open_new_workspace_dialog, open_prompt_for_pane, open_prompt_for_workspace,
     switch_to_workspace_cwd,
 };
-use super::worktree::open_worktree_dialog;
+use super::worktree::{request_git_refresh, toggle_git_worktrees};
 
 /// 打开工作区右键菜单；按「新建/打开 → 切换/导航 → 重命名 → 关闭」排序，仅剩一个工作区时不提供关闭项。
 pub fn open_workspace_menu(state: &mut AppState, target: usize, anchor: (u16, u16)) {
@@ -46,12 +46,22 @@ pub fn open_workspace_menu(state: &mut AppState, target: usize, anchor: (u16, u1
     state.workspace_dragging = false;
     state.workspace_drag_moved = false;
     let mut commands = vec![MenuCommand::NewTerminal];
-    if state
-        .workspaces
-        .get(target)
-        .is_some_and(|workspace| workspace.git.is_some())
+    let mut refresh_cwd = None;
+    if let Some(workspace) = state.workspaces.get(target)
+        && let Some(git) = workspace.git.as_ref()
     {
-        commands.push(MenuCommand::OpenWorktree);
+        refresh_cwd = workspace.cwd.clone();
+        if !git.is_linked && state.repo_has_linked_worktrees(&git.repo_root) {
+            commands.push(if state.is_git_worktrees_shown(&git.repo_root) {
+                MenuCommand::HideGitWorktrees
+            } else {
+                MenuCommand::ShowGitWorktrees
+            });
+        }
+    }
+    if let Some(cwd) = refresh_cwd.as_deref() {
+        // 仅对 git 工作区异步刷新元数据，让终端里新 `git worktree add` 出的目录能及时被发现。
+        request_git_refresh(state, cwd);
     }
     commands.push(MenuCommand::OpenPrompt);
     if state
@@ -239,9 +249,19 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     };
     state.agent_scroll_drag = None;
     let workspace = state.active_workspace;
-    let bound = state.agent_title_has_binding(entry.pane_id, entry.kind);
+    let prompt_target =
+        agent_title_prompt(state, workspace, entry.tab_index, entry.pane_id, entry.kind);
+    let panel_loaded = state
+        .workspaces
+        .get(workspace)
+        .is_some_and(|ws| ws.prompt_panel.loaded);
+    let bound = if panel_loaded {
+        prompt_target.is_some()
+    } else {
+        state.agent_title_has_binding(entry.pane_id, entry.kind)
+    };
     let mut commands = vec![MenuCommand::NewAgent, MenuCommand::EditAgentTitle];
-    if agent_title_prompt(state, workspace, entry.tab_index, entry.pane_id, entry.kind).is_some() {
+    if prompt_target.is_some() {
         commands.push(MenuCommand::OpenPrompt);
     }
     if state
@@ -481,8 +501,11 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
                 ));
             }
         }
-        (Some(MenuCommand::OpenWorktree), OverlayTarget::Workspace(target)) => {
-            open_worktree_dialog(state, target);
+        (
+            Some(MenuCommand::ShowGitWorktrees | MenuCommand::HideGitWorktrees),
+            OverlayTarget::Workspace(target),
+        ) => {
+            toggle_git_worktrees(state, target);
         }
         (Some(MenuCommand::CloseWorkspace), OverlayTarget::Workspace(target)) => {
             close_workspace(state, target);
@@ -837,6 +860,7 @@ pub(crate) fn split_pane(
         target.lx.chat.selection = Some(selection);
     }
     super::chat::refresh_lx_status(state, created);
+    super::workspace::mark_workspace_layout_dirty(state, workspace);
     true
 }
 

@@ -28,15 +28,6 @@ fn text_overlays(state: &AppState) -> Vec<Overlay> {
             entries: vec![SaveDraftEntry::Root],
             selected: 0,
         }),
-        Overlay::WorktreeOpen(WorktreeOpen {
-            source: 0,
-            repo_root: root.clone(),
-            entries: Vec::new(),
-            selected: 0,
-            query: TextInput::new(""),
-            loading: false,
-            failed: false,
-        }),
         Overlay::ReferencedFolderInput(ReferencedFolderInput {
             anchor: (0, 0),
             input: TextInput::new(""),

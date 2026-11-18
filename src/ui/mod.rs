@@ -29,7 +29,7 @@ pub use left_panel::{
     workspace_history_group_toggle_at, workspace_history_list_rect, workspace_history_row_at,
     workspace_history_scrollbar, workspace_history_search_char_at, workspace_history_visible_rows,
     workspace_item_at, workspace_list_blank_at, workspace_list_rect, workspace_list_rows,
-    workspace_mode_button, workspace_scrollbar, workspace_section_at,
+    workspace_mode_button, workspace_scrollbar, workspace_section_at, workspace_unopened_at,
 };
 
 #[cfg(test)]

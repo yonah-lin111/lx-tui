@@ -141,35 +141,6 @@ pub(crate) fn handle_overlay_click(
                 None => None,
             }
         }
-        Some(Overlay::WorktreeOpen(dialog)) => {
-            let entry_count = dialog.entries.len();
-            let Some(shell) = ui::overlay::worktree_dialog_shell(screen, entry_count) else {
-                update::close_overlay(state);
-                return None;
-            };
-            if modal_dismissed(state, &shell, column, row) {
-                return None;
-            }
-            let Some(Overlay::WorktreeOpen(dialog)) = state.overlay.as_ref() else {
-                return None;
-            };
-            if let Some(index) = ui::overlay::worktree_dialog_entry_at(&shell, dialog, column, row)
-            {
-                update::set_worktree_open_selection(state, index);
-                return None;
-            }
-            match ui::overlay::worktree_dialog_button_at(&shell, column, row) {
-                Some(ui::overlay::WorktreeDialogButton::Open) => {
-                    update::apply_overlay_key(state, OverlayKey::Enter)
-                }
-                Some(ui::overlay::WorktreeDialogButton::Cancel) => {
-                    update::close_overlay(state);
-                    None
-                }
-                // 内部空白：保持打开。
-                None => None,
-            }
-        }
         Some(Overlay::AgentTitle(dialog)) => {
             let Some(shell) = ui::overlay::agent_title_shell(screen, dialog.rows.len()) else {
                 update::close_overlay(state);
@@ -547,15 +518,6 @@ pub(crate) fn overlay_input_rect(state: &AppState, screen: Rect) -> Option<Rect>
                 1,
             ))
         }
-        Overlay::WorktreeOpen(w) => {
-            let shell = ui::overlay::worktree_dialog_shell(screen, w.entries.len())?;
-            Some(Rect::new(
-                shell.inner.x,
-                shell.inner.y,
-                shell.inner.width,
-                1,
-            ))
-        }
         Overlay::AgentTitle(d) => {
             let shell = ui::overlay::agent_title_shell(screen, d.rows.len())?;
             Some(Rect::new(
@@ -648,6 +610,9 @@ pub(crate) fn open_right_click_menu(
     if let Some(index) = ui::workspace_item_at(view, state, column, row) {
         update::open_workspace_menu(state, index, (column, row));
         return true;
+    }
+    if ui::workspace_unopened_at(view, state, column, row).is_some() {
+        return false;
     }
     // 工作区列表空白区域：打开公共新建菜单。
     if ui::workspace_list_blank_at(view, state, column, row) {

@@ -109,6 +109,8 @@ fn pane_with(view: PaneView, terminal: Terminal) -> Pane {
         agent: None,
         terminal_agent_title: None,
         pending_launch: None,
+        terminal_agent_command: None,
+        restoring_agent: None,
     }
 }
 

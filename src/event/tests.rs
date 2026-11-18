@@ -18,6 +18,8 @@ pub(crate) mod test_support;
 mod agent_menu;
 mod compact;
 mod focus_and_paste;
+mod git_worktrees;
+mod layout_persistence;
 mod lx_ask_task;
 mod lx_toast;
 mod lx_view;

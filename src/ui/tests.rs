@@ -2,9 +2,7 @@
 
 use super::*;
 use crate::app::actions::Action;
-use crate::app::overlay::{
-    ConfirmClose, Overlay, OverlayTarget, TextInput, WorktreeOpen, WorktreeOpenEntry,
-};
+use crate::app::overlay::{ConfirmClose, Overlay, OverlayTarget};
 use crate::app::prompt::PromptMode;
 use crate::app::state::{LxEntry, PaneKind, PaneView, Workspace, WorkspaceGit};
 use crate::app::toast::{TOAST_DURATION, Toast, ToastKind};
@@ -1083,7 +1081,7 @@ fn hovered_parent_workspace_item_uses_selection_background() {
     let mut terminal =
         RatatuiTerminal::new(TestBackend::new(100, 24)).expect("test backend is infallible");
 
-    // 1. 未交互态：父项行首标记列为空、折叠箭头为 Cyan 强调色，无反显与背景。
+    // 1. 未交互态：父项行首标记列为空；未开启「Show git worktrees」时折叠箭头用默认字体色，无反显与背景。
     if let Err(error) = terminal.draw(|frame| render(frame, &state, &config)) {
         panic!("draw failed: {error}");
     }
@@ -1099,7 +1097,7 @@ fn hovered_parent_workspace_item_uses_selection_background() {
         buffer[(arrow_x, y)].symbol(),
         text::WORKSPACE_GROUP_EXPANDED
     );
-    assert_eq!(buffer[(arrow_x, y)].fg, ratatui::style::Color::Cyan);
+    assert_eq!(buffer[(arrow_x, y)].fg, ratatui::style::Color::Reset);
     assert_eq!(buffer[(arrow_x, y)].bg, ratatui::style::Color::Reset);
     assert!(
         !buffer[(arrow_x, y)]
@@ -1107,8 +1105,9 @@ fn hovered_parent_workspace_item_uses_selection_background() {
             .contains(ratatui::style::Modifier::REVERSED)
     );
 
-    // 2. 悬停态：父项整行统一深色高亮背景（Indexed 240）；折叠箭头是特殊文字，
-    //    保留 accent 强调色，不被 hover 的 Indexed 255 前景覆盖。
+    // 2. 开启「Show git worktrees」并悬停：父项整行统一深色高亮背景（Indexed 240）；
+    //    折叠箭头保留蓝色 accent 强调色，不被 hover 的 Indexed 255 前景覆盖。
+    state.shown_git_worktrees.push(PathBuf::from("/repo"));
     state.workspace_hover = Some(0);
     if let Err(error) = terminal.draw(|frame| render(frame, &state, &config)) {
         panic!("draw failed: {error}");
@@ -1122,7 +1121,7 @@ fn hovered_parent_workspace_item_uses_selection_background() {
     assert_eq!(
         buffer[(arrow_x, y)].fg,
         ratatui::style::Color::Cyan,
-        "悬停不覆盖分组箭头强调色"
+        "开启列表后悬停不覆盖分组箭头蓝色强调色"
     );
     assert!(
         buffer[(arrow_x, y)]
@@ -1136,7 +1135,7 @@ fn hovered_parent_workspace_item_uses_selection_background() {
             .contains(ratatui::style::Modifier::REVERSED)
     );
 
-    // 3. 激活态：父项行首 `❯` 标记，箭头保留强调色、无填充背景。
+    // 3. 激活态：父项行首 `❯` 标记，箭头保留蓝色强调色、无填充背景。
     state.workspace_hover = None;
     state.active_workspace = 0;
     if let Err(error) = terminal.draw(|frame| render(frame, &state, &config)) {
@@ -2682,7 +2681,7 @@ fn sidebar_renders_duplicate_main_checkout_top_level() {
         "重复主 checkout 不显示连接符: {lines:?}"
     );
     assert!(
-        lines.iter().any(|line| line.contains("  └─ • feature/x")),
+        lines.iter().any(|line| line.contains("  └─ feature/x")),
         "linked worktree 仍是子项: {lines:?}"
     );
 }
@@ -2713,12 +2712,12 @@ fn sidebar_renders_duplicate_child_index_before_initial_marker() {
 
     let lines = render_lines(&state);
     assert!(
-        lines.iter().any(|line| line.contains("  ├─ • feature/x")),
+        lines.iter().any(|line| line.contains("  ├─ feature/x")),
         "first duplicate keeps clean label: {lines:?}"
     );
     let row_index = lines
         .iter()
-        .position(|line| line.contains("  └─ • feature/x 2 *"))
+        .position(|line| line.contains("  └─ feature/x 2 *"))
         .unwrap_or_else(|| panic!("second duplicate gets index before marker: {lines:?}"));
 
     // `*` 与去重序号用强调色标识，hover 时前景不被覆盖（只加 hover 背景）。
@@ -2773,11 +2772,11 @@ fn sidebar_renders_tree_connectors_for_grouped_linked_worktrees() {
     let lines = render_lines(&state);
     assert!(lines.iter().any(|line| line.contains("▾ main")));
     assert!(
-        lines.iter().any(|line| line.contains("  ├─ • feature/x")),
+        lines.iter().any(|line| line.contains("  ├─ feature/x")),
         "non-last child indents and uses middle connector: {lines:?}"
     );
     assert!(
-        lines.iter().any(|line| line.contains("  └─ • notes")),
+        lines.iter().any(|line| line.contains("  └─ notes")),
         "last child uses last connector and manual name wins: {lines:?}"
     );
     let parent_line = lines
@@ -2800,8 +2799,8 @@ fn sidebar_renders_tree_connectors_for_grouped_linked_worktrees() {
     assert_eq!(parent_col, connector_col, "父项名字与子项直角符号对齐");
     assert_eq!(
         child_col,
-        parent_col.map(|column| column + left_panel::WORKSPACE_ITEM_INDENT + 3),
-        "子项名字在连接符与标记之后"
+        parent_col.map(|column| column + left_panel::WORKSPACE_ITEM_INDENT + 1),
+        "子项名字在连接符之后"
     );
     assert_eq!(
         char_col(plain_line, "tmp"),
@@ -2869,154 +2868,6 @@ fn sidebar_keeps_single_git_workspace_flat() {
     assert!(!sidebar.contains("main"));
 }
 
-/// worktree 对话框条目。
-fn dialog_entry(
-    path: &str,
-    branch: Option<&str>,
-    linked: bool,
-    open: Option<usize>,
-) -> WorktreeOpenEntry {
-    WorktreeOpenEntry {
-        path: PathBuf::from(path),
-        branch: branch.map(str::to_string),
-        is_bare: false,
-        is_linked: linked,
-        already_open: open,
-    }
-}
-
-/// 构造对话框浮层（loading 已结束）。
-fn worktree_open_dialog(entries: Vec<WorktreeOpenEntry>, selected: usize) -> WorktreeOpen {
-    WorktreeOpen {
-        source: 0,
-        repo_root: PathBuf::from("/repo"),
-        entries,
-        selected,
-        query: TextInput::new(""),
-        loading: false,
-        failed: false,
-    }
-}
-
-#[test]
-fn worktree_dialog_renders_search_entries_status_and_buttons() {
-    let mut state = AppState::demo();
-    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
-    state.overlay = Some(Overlay::WorktreeOpen(worktree_open_dialog(
-        vec![
-            dialog_entry("/repo", Some("main"), false, Some(0)),
-            dialog_entry("/repo/.worktrees/feat", Some("feature/x"), true, None),
-        ],
-        0,
-    )));
-
-    let lines = render_lines(&state);
-    let joined = lines.join("\n");
-    assert!(joined.contains(text::WORKTREE_OPEN_TITLE));
-    assert!(joined.contains(text::WORKTREE_OPEN_FILTER));
-    assert!(joined.contains("feature/x"));
-    assert!(joined.contains(text::WORKTREE_STATUS_OPEN));
-    assert!(joined.contains("/repo/.worktrees/feat"));
-    assert!(joined.contains(text::BUTTON_OPEN));
-    assert!(joined.contains(text::BUTTON_CANCEL));
-}
-
-#[test]
-fn worktree_dialog_renders_loading_and_empty_states() {
-    let mut state = AppState::demo();
-    let mut dialog = worktree_open_dialog(Vec::new(), 0);
-    dialog.loading = true;
-    state.overlay = Some(Overlay::WorktreeOpen(dialog));
-    let lines = render_lines(&state);
-    assert!(lines.join("\n").contains(text::WORKTREE_OPEN_LOADING));
-
-    let mut dialog = worktree_open_dialog(Vec::new(), 0);
-    dialog.failed = true;
-    state.overlay = Some(Overlay::WorktreeOpen(dialog));
-    let lines = render_lines(&state);
-    assert!(lines.join("\n").contains(text::WORKTREE_OPEN_FAILED));
-
-    state.overlay = Some(Overlay::WorktreeOpen(worktree_open_dialog(Vec::new(), 0)));
-    let lines = render_lines(&state);
-    assert!(lines.join("\n").contains(text::WORKTREE_OPEN_EMPTY));
-}
-
-#[test]
-fn worktree_dialog_hit_testing_maps_rows_and_buttons() {
-    let screen = Rect::new(0, 0, 100, 24);
-    let dialog = worktree_open_dialog(
-        vec![
-            dialog_entry("/repo", Some("main"), false, Some(0)),
-            dialog_entry("/repo/.worktrees/feat", Some("feature/x"), true, None),
-            dialog_entry("/repo/.worktrees/notes", None, true, None),
-        ],
-        0,
-    );
-    let shell = overlay::worktree_dialog_shell(screen, dialog.entries.len()).expect("shell fits");
-    let first_row = shell.inner.y + 2;
-    assert_eq!(
-        overlay::worktree_dialog_entry_at(&shell, &dialog, shell.inner.x + 1, first_row),
-        Some(0)
-    );
-    assert_eq!(
-        overlay::worktree_dialog_entry_at(&shell, &dialog, shell.inner.x + 1, first_row + 2),
-        Some(1)
-    );
-    assert_eq!(
-        overlay::worktree_dialog_entry_at(&shell, &dialog, shell.inner.x + 1, first_row + 2 * 3),
-        None,
-        "rows below the list do not hit entries"
-    );
-    assert_eq!(
-        overlay::worktree_dialog_entry_at(
-            &shell,
-            &dialog,
-            shell.inner.x.saturating_sub(1),
-            first_row
-        ),
-        None
-    );
-
-    let open_button = widgets::modal::button_row(
-        shell.inner,
-        &[text::BUTTON_OPEN, text::BUTTON_CANCEL],
-        2,
-        shell.inner.height.saturating_sub(1),
-    );
-    assert_eq!(
-        overlay::worktree_dialog_button_at(&shell, open_button[0].x, open_button[0].y),
-        Some(overlay::WorktreeDialogButton::Open)
-    );
-    assert_eq!(
-        overlay::worktree_dialog_button_at(&shell, open_button[1].x, open_button[1].y),
-        Some(overlay::WorktreeDialogButton::Cancel)
-    );
-    assert_eq!(
-        overlay::worktree_dialog_button_at(&shell, open_button[1].right(), open_button[1].y),
-        None
-    );
-}
-
-#[test]
-fn worktree_dialog_window_follows_selection() {
-    let entries: Vec<WorktreeOpenEntry> = (0..6)
-        .map(|index| {
-            dialog_entry(
-                &format!("/repo/.worktrees/w{index}"),
-                Some(&format!("worktree/w{index}")),
-                true,
-                None,
-            )
-        })
-        .collect();
-    let mut dialog = worktree_open_dialog(entries, 0);
-    assert_eq!(overlay::worktree_dialog_visible_start(&dialog, 2), 0);
-    dialog.selected = 4;
-    assert_eq!(overlay::worktree_dialog_visible_start(&dialog, 2), 3);
-    dialog.selected = 5;
-    assert_eq!(overlay::worktree_dialog_visible_start(&dialog, 2), 4);
-}
-
 #[test]
 fn sidebar_renders_group_chevron_and_hides_collapsed_children() {
     let mut state = AppState::demo();
@@ -3037,8 +2888,8 @@ fn sidebar_renders_group_chevron_and_hides_collapsed_children() {
 
     let joined = render_lines(&state).join("\n");
     assert!(joined.contains(text::WORKSPACE_GROUP_EXPANDED));
-    assert!(joined.contains("  ├─ • feature/x"), "非末位子项用中连接符");
-    assert!(joined.contains("  └─ • notes"));
+    assert!(joined.contains("  ├─ feature/x"), "非末位子项用中连接符");
+    assert!(joined.contains("  └─ notes"));
 
     state.collapsed_groups.push(PathBuf::from("/repo"));
     let joined = render_lines(&state).join("\n");
@@ -3049,10 +2900,7 @@ fn sidebar_renders_group_chevron_and_hides_collapsed_children() {
     state.active_workspace = 1;
     let joined = render_lines(&state).join("\n");
     assert!(joined.contains(text::WORKSPACE_GROUP_COLLAPSED));
-    assert!(
-        joined.contains("  └─ • feature/x"),
-        "唯一可见子项用末连接符"
-    );
+    assert!(joined.contains("  └─ feature/x"), "唯一可见子项用末连接符");
     assert!(!joined.contains("notes"));
 }
 

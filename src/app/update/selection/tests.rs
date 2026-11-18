@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use crate::app::actions::{EditorCommand, LxInput, OverlayKey};
 use crate::app::overlay::{
     NewNode, NewNodeKind, NewWorkspace, Overlay, ReferencedFolderInput, ReferencedFolderSearch,
-    Rename, RenameTarget, ResumeSessionEdit, SaveDraft, SaveDraftEntry, TextInput, WorktreeOpen,
+    Rename, RenameTarget, ResumeSessionEdit, SaveDraft, SaveDraftEntry, TextInput,
 };
 use crate::app::paste::encode_pasted_text;
 use crate::app::selection::{Selection, SelectionUnit};
@@ -360,15 +360,6 @@ fn overlays_clear_own_selection_first_and_ignore_occluded_background_selections(
             name: TextInput::new("draft"),
             entries: vec![SaveDraftEntry::Root],
             selected: 0,
-        }),
-        Overlay::WorktreeOpen(WorktreeOpen {
-            source: 0,
-            repo_root: root.clone(),
-            entries: Vec::new(),
-            selected: 0,
-            query: TextInput::new("feat"),
-            loading: false,
-            failed: false,
         }),
         Overlay::ReferencedFolderInput(ReferencedFolderInput {
             anchor: (0, 0),

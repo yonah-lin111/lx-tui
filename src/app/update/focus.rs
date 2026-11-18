@@ -35,5 +35,7 @@ pub fn focus_panes(state: &mut AppState) -> bool {
 pub fn focus_pane(state: &mut AppState, id: PaneId) {
     focus_panes(state);
     state.prompt.clear_panel();
-    state.active_tab_mut().layout.focus_pane(id);
+    if state.active_tab_mut().layout.focus_pane(id) {
+        super::workspace::mark_pane_layout_dirty(state, id);
+    }
 }

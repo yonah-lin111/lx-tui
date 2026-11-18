@@ -213,12 +213,7 @@ fn paint_rows(buf: &mut Buffer, rows_area: Rect, state: &AppState) {
             } else {
                 text::WORKSPACE_TREE_MIDDLE
             };
-            format!(
-                "{:width$}{tree} {} ",
-                "",
-                text::WORKSPACE_ITEM_ICON,
-                width = WORKSPACE_ITEM_INDENT
-            )
+            format!("{:width$}{tree} ", "", width = WORKSPACE_ITEM_INDENT)
         } else {
             format!("{} ", text::WORKSPACE_ITEM_ICON)
         };
@@ -569,7 +564,7 @@ mod tests {
             .expect("sections");
         let row0_y = sections.workspaces.y + LIST_HEADER_HEIGHT;
         let row1_y = row0_y + 1;
-        let name_x = sections.workspaces.x + 9;
+        let name_x = sections.workspaces.x + 7;
 
         let buf = terminal.backend().buffer();
         let row0_text: String = (sections.workspaces.x..sections.workspaces.right())
@@ -583,8 +578,8 @@ mod tests {
             "父行应显示主工作区名: {row0_text}"
         );
         assert!(
-            row1_text.contains(&format!("└─ {} feature/work", text::WORKSPACE_ITEM_ICON)),
-            "子行应缩进显示树连接符与分支名: {row1_text}"
+            row1_text.contains("└─ feature/work") && !row1_text.contains(text::WORKSPACE_ITEM_ICON),
+            "子行应缩进显示树连接符与分支名，且不带圆点: {row1_text}"
         );
         assert_ne!(buf[(name_x, row0_y)].fg, Color::Red);
         assert_eq!(buf[(name_x, row1_y)].fg, Color::Red);
@@ -803,8 +798,8 @@ mod tests {
             "父项不得显示普通顶层标记: {parent:?}"
         );
         assert!(
-            detached.contains(&format!("└─ {icon} detached")),
-            "子项应保留树连接符并在其后显示标记: {detached:?}"
+            detached.contains("└─ detached") && !detached.contains(icon),
+            "子项应保留树连接符且不显示圆点: {detached:?}"
         );
         assert!(
             git_flat.contains(&format!("{icon} git-flat")),

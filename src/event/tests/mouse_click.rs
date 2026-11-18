@@ -296,7 +296,7 @@ fn workspace_item_click_keeps_prompt_scroll() {
     let target_slot = state
         .workspace_rows()
         .iter()
-        .position(|row| row.index == 1)
+        .position(|row| row.open_index() == Some(1))
         .expect("工作区 1 在列表中");
     let sections =
         ui::layout::sidebar_sections(geo.view.left_panel, false).expect("sections visible");
@@ -322,7 +322,7 @@ fn workspace_item_click_keeps_prompt_scroll() {
     let back_slot = state
         .workspace_rows()
         .iter()
-        .position(|row| row.index == 0)
+        .position(|row| row.open_index() == Some(0))
         .expect("工作区 0 在列表中");
     let sections =
         ui::layout::sidebar_sections(geo1.view.left_panel, false).expect("sections visible");

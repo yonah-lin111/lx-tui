@@ -462,6 +462,7 @@ pub(crate) fn finish_model_selection(
     persist_default_model(state, &normalized);
     super::remember_workspace_model(state, pane, &normalized);
     super::refresh_lx_status(state, pane);
+    crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
 }
 
 pub(crate) fn next_pane_sequence(lx: &crate::app::state::Lx) -> i64 {

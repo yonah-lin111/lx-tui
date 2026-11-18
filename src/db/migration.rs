@@ -298,6 +298,19 @@ impl Database {
         if version < 34 {
             self.migrate_v34_turn_metrics()?;
         }
+        if version < 35 {
+            self.migrate_v35_workspace_layout()?;
+        }
+        Ok(())
+    }
+
+    /// v35：工作区标签、窗格平铺与侧栏 Agent 持久化四表（只增表，幂等安全）。
+    fn migrate_v35_workspace_layout(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(SCHEMA_V35_WORKSPACE_LAYOUT)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 35)?;
+        transaction.commit()?;
         Ok(())
     }
 

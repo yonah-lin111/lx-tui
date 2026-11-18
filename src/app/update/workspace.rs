@@ -20,6 +20,23 @@ use super::prompt::commit_prompt_buffer;
 use super::selection::clear_selection;
 use super::worktree::request_git_refresh;
 
+/// 标记指定工作区的标签/窗格/Agent 布局需要持久化同步。
+pub fn mark_workspace_layout_dirty(state: &mut AppState, workspace: usize) {
+    if let Some(ws) = state.workspaces.get_mut(workspace) {
+        ws.layout_dirty = true;
+    }
+}
+
+/// 标记包含指定窗格的工作区布局需要持久化同步。
+pub fn mark_pane_layout_dirty(state: &mut AppState, pane: PaneId) {
+    for ws in &mut state.workspaces {
+        if ws.tabs.iter().any(|tab| tab.pane(pane).is_some()) {
+            ws.layout_dirty = true;
+            break;
+        }
+    }
+}
+
 /// 打开新建工作区弹窗：清空滚动与拖拽状态，输入框初始为空。
 pub fn open_new_workspace_dialog(state: &mut AppState) {
     state.workspace_scroll_drag = None;
@@ -163,6 +180,11 @@ pub fn create_workspace_with_cwd(state: &mut AppState, target_cwd: Option<PathBu
                 path: cwd.to_path_buf(),
                 name: base,
             });
+        state
+            .effects
+            .push(crate::app::effects::Effect::RestoreWorkspaceLayout {
+                path: cwd.to_path_buf(),
+            });
     }
     super::workspace_history::exit_workspace_history(state);
     clear_selection(state);
@@ -214,6 +236,7 @@ fn create_terminal_tab(state: &mut AppState, target: usize) -> Option<PaneId> {
     workspace.active_tab = workspace.tabs.len().saturating_sub(1);
     let from = state.active_workspace;
     state.active_workspace = target;
+    mark_workspace_layout_dirty(state, target);
     if state.prompt_pinned.is_none() {
         swap_display_prompt(state, from, target);
     }
@@ -232,10 +255,12 @@ pub fn create_agent_tab(state: &mut AppState, workspace: usize, command: &str) -
     let pane = create_terminal_tab(state, workspace)?;
     let target = state.pane_mut_anywhere(pane)?;
     target.agent = None;
+    target.terminal_agent_command = Some(command.to_string());
     target.pending_launch = Some(PendingAgentLaunch {
         command: command.to_string(),
         at: Instant::now() + AGENT_LAUNCH_DELAY,
     });
+    mark_workspace_layout_dirty(state, workspace);
     Some(pane)
 }
 
@@ -353,6 +378,7 @@ pub(crate) fn sync_workspace_cwd(state: &mut AppState, workspace: usize, pane: P
             name: workspace_label(&record_path, home_dir().as_deref()),
             path: record_path,
         });
+    mark_workspace_layout_dirty(state, target_ws);
 }
 
 /// 切换当前工作区；越界忽略。
@@ -411,6 +437,7 @@ pub fn create_tab(state: &mut AppState) {
     if let Some(pane) = created {
         super::chat::refresh_lx_status(state, pane);
     }
+    mark_workspace_layout_dirty(state, state.active_workspace);
 }
 
 /// 取工作区活跃标签根窗格作为 `@` 候选快照来源。
@@ -421,11 +448,18 @@ fn mention_inventory_source(workspace: &Workspace) -> Option<&Pane> {
 
 /// 切换当前工作区的标签；越界忽略。
 pub fn switch_tab(state: &mut AppState, index: usize) {
-    let workspace = state.active_workspace_mut();
-    if index >= workspace.tabs.len() {
-        return;
+    let changed = {
+        let workspace = state.active_workspace_mut();
+        if index >= workspace.tabs.len() {
+            return;
+        }
+        let changed = workspace.active_tab != index;
+        workspace.active_tab = index;
+        changed
+    };
+    if changed {
+        mark_workspace_layout_dirty(state, state.active_workspace);
     }
-    workspace.active_tab = index;
     clear_selection(state);
     super::focus::focus_panes(state);
     super::chat::refresh_active_tab_lx_status(state);
@@ -454,6 +488,25 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     }
     let removed_active = target == state.active_workspace;
     let display_removed = target == state.prompt_workspace();
+    let removed_git = state.workspaces[target].git.clone();
+    // 关闭工作区前若为该 canonical 目录首个打开实例，抢救其当前布局快照落库（副本不覆盖主记录）。
+    if let Some(cwd) = state.workspaces[target].cwd.clone() {
+        let canon = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
+        let has_earlier_same_cwd = state.workspaces[..target].iter().any(|ws| {
+            ws.cwd.as_deref().is_some_and(|other| {
+                std::fs::canonicalize(other).unwrap_or_else(|_| other.to_path_buf()) == canon
+            })
+        });
+        if !has_earlier_same_cwd {
+            let layout = state.workspaces[target].to_persisted_layout();
+            state
+                .effects
+                .push(crate::app::effects::Effect::SaveWorkspaceLayoutSnapshot {
+                    path: cwd,
+                    layout,
+                });
+        }
+    }
     // 被关闭工作区若在显示态，其编辑缓冲先提交落库再销毁。
     if display_removed {
         commit_prompt_buffer(state, target);
@@ -493,6 +546,45 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     // 拖拽现场不跨面板/工作区存活：索引整体前移，现场行号无论显示的
     // 工作区是否被关都不再可信，故无条件清理。
     state.prompt_drag = None;
+    state.workspace_hover = None;
+    state.workspace_unopened_hover = None;
+    if let Some(git) = removed_git {
+        let key = &git.repo_root;
+        let main_open_cwd = state.workspaces.iter().find_map(|ws| {
+            ws.git
+                .as_ref()
+                .filter(|other| !other.is_linked && other.repo_root == *key)
+                .map(|_| ws.cwd.clone())
+        });
+        if git.is_linked {
+            // 主工作区仍开启「Show git worktrees」时，保留刚关闭的 linked worktree 在缓存中以灰色未打开形态原地留存。
+            if state.is_git_worktrees_shown(key)
+                && let Some(main_cwd) = main_open_cwd
+            {
+                let entries = state.repo_worktrees.entry(key.clone()).or_default();
+                if !entries.iter().any(|entry| entry.path == git.checkout_path) {
+                    entries.push(crate::git::WorktreeEntry {
+                        path: git.checkout_path,
+                        branch: git.branch,
+                        is_bare: false,
+                    });
+                }
+                if let Some(main_cwd) = main_cwd {
+                    request_git_refresh(state, &main_cwd);
+                }
+            }
+        } else if main_open_cwd.is_none() {
+            state.shown_git_worktrees.retain(|root| root != key);
+            state.collapsed_groups.retain(|group| group != key);
+            if !state
+                .workspaces
+                .iter()
+                .any(|ws| ws.git.as_ref().is_some_and(|other| other.repo_root == *key))
+            {
+                state.repo_worktrees.remove(key);
+            }
+        }
+    }
     clear_selection(state);
 }
 
@@ -524,6 +616,7 @@ pub(crate) fn close_tab(state: &mut AppState, workspace: usize, tab: usize) {
         state.agent_hover = None;
         state.agent_scroll_drag = None;
     }
+    mark_workspace_layout_dirty(state, workspace);
     clear_selection(state);
 }
 
@@ -565,4 +658,5 @@ pub(crate) fn close_pane(state: &mut AppState, workspace: usize, tab: usize, pan
     {
         state.lx_selection_autoscroll = None;
     }
+    mark_workspace_layout_dirty(state, workspace);
 }

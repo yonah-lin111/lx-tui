@@ -18,6 +18,51 @@ use super::{refresh_lx_status, stop_stream, view_message_of};
 #[cfg(test)]
 pub(crate) use super::slash::finish_model_selection;
 
+/// 若窗格处于待懒加载或正在加载持久化会话态，立即触发按需加载（如有未发 `pending_lazy_load`）
+/// 并返回 `true`，阻止在历史加载完成前以空消息列表发送请求或执行会话命令。
+pub(crate) fn block_if_session_loading(state: &mut AppState, pane: PaneId, warn: bool) -> bool {
+    let Some((pending, loading, session_id)) = state.pane_anywhere(pane).map(|target| {
+        (
+            target.lx.entry == crate::app::state::LxEntry::Native
+                && target.lx.chat.pending_lazy_load,
+            target.lx.chat.loading_session,
+            target.lx.chat.session_id.clone(),
+        )
+    }) else {
+        return false;
+    };
+    if !pending && !loading {
+        return false;
+    }
+    if pending && !loading {
+        if let Some(session_id) = session_id {
+            let wait_git = state
+                .workspace_for_pane(pane)
+                .is_some_and(|ws| ws.git.is_none() && ws.git_pending);
+            if !wait_git {
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    target.lx.chat.pending_lazy_load = false;
+                    target.lx.chat.loading_session = true;
+                }
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::LoadChatSession { pane, session_id });
+            }
+        } else if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.chat.pending_lazy_load = false;
+        }
+    }
+    if warn {
+        show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Warning,
+            text::LX_CHAT_SESSION_BUSY,
+        );
+    }
+    true
+}
+
 /// `/new`：解绑当前窗格会话；在途请求继续按原 session 完成写入。
 pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     // 未生效 steer 不搬进新会话：先提示并清空。
@@ -61,6 +106,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
             .push(crate::app::effects::Effect::ResetAiWebSession { site: ai_web_site });
     }
     refresh_lx_status(state, pane);
+    crate::app::update::mark_pane_layout_dirty(state, pane);
     true
 }
 
@@ -209,10 +255,17 @@ pub fn on_session_loaded_full(
         // 未生效 steer 不搬进新会话：先提示并清空。
         super::steer::discard_for_session_change(state, pane);
     }
+    if state
+        .pane_anywhere(pane)
+        .is_some_and(|target| target.lx.chat.request.is_busy())
+    {
+        return false;
+    }
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
     target.lx.chat.loading_session = false;
+    target.lx.chat.pending_lazy_load = false;
     if session_changed {
         // Agents 面板属于会话：不清理会把上一会话的 run、计数和 ^d 目标带过来。
         target.lx.reset_session_sandbox_state();
@@ -317,6 +370,7 @@ pub fn on_session_loaded_full(
             });
     }
     crate::app::update::clear_lx_selection_for(state, pane);
+    crate::app::update::mark_pane_layout_dirty(state, pane);
     true
 }
 
@@ -407,6 +461,7 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         target.lx.ai_web_edit_user_index = None;
         target.lx.ai_web_edit_cloud_files.clear();
         crate::app::update::clear_lx_selection_for(state, pane);
+        crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
         return true;
     }
     false

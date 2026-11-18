@@ -25,7 +25,7 @@ impl Database {
     /// 先精确匹配（常见路径零额外开销）；未命中时按文件系统 canonical 等价匹配，
     /// 兼容旧库/终端 cwd 留下的尾斜杠、`..` 与符号链接文本。目标不存在时无法 canonical 化，
     /// 只接受精确匹配（已删除的历史 worktree 仍能命中）。
-    fn workspace_row_path(&self, path: &Path) -> Result<Option<PathBuf>> {
+    pub(super) fn workspace_row_path(&self, path: &Path) -> Result<Option<PathBuf>> {
         let exact = path_string(path);
         let found: Option<String> = self
             .conn

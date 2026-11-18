@@ -204,6 +204,9 @@ impl Persistence {
                 let deleted = self.with_db(|db| db.delete_workspace(&path));
                 if deleted.is_none() {
                     self.workspace_write_failed(state);
+                } else {
+                    self.cached_layouts
+                        .remove(&super::layout::canonical_path(&path));
                 }
                 if let Some(name) = open_name {
                     self.with_db(|db| db.trust_workspace(&path, &name));
