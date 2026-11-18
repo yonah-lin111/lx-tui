@@ -912,3 +912,63 @@ CREATE TABLE IF NOT EXISTS agent_permission_switch (
 CREATE INDEX IF NOT EXISTS idx_agent_permission_switch_session_seq
     ON agent_permission_switch(session_id, sequence);
 "#;
+
+/// v34：工作区顶部标签、BSP 窗格布局与在开 Agent 记录持久化表（级联跟随工作区生命周期）。
+pub(super) const SCHEMA_V34_WORKSPACE_LAYOUT: &str = r#"
+CREATE TABLE IF NOT EXISTS workspace_layout_state (
+    workspace_id TEXT PRIMARY KEY
+        REFERENCES workspace(external_id) ON DELETE CASCADE,
+    active_tab INTEGER NOT NULL DEFAULT 0 CHECK (active_tab >= 0),
+    updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workspace_tab (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id TEXT NOT NULL
+        REFERENCES workspace(external_id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    name TEXT,
+    layout_json TEXT NOT NULL,
+    UNIQUE(workspace_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_tab_ws
+    ON workspace_tab(workspace_id, position);
+
+CREATE TABLE IF NOT EXISTS workspace_pane (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id TEXT NOT NULL
+        REFERENCES workspace(external_id) ON DELETE CASCADE,
+    tab_position INTEGER NOT NULL CHECK (tab_position >= 0),
+    pane_ordinal INTEGER NOT NULL CHECK (pane_ordinal >= 0),
+    view TEXT NOT NULL CHECK (view IN ('lx', 'terminal')),
+    kind TEXT NOT NULL CHECK (kind IN ('terminal', 'placeholder')),
+    lx_entry TEXT NOT NULL CHECK (lx_entry IN ('native', 'hybrid', 'automation', 'ai_web')),
+    ai_web_site TEXT NOT NULL CHECK (ai_web_site IN ('deepseek', 'gemini', 'grok')),
+    UNIQUE(workspace_id, tab_position, pane_ordinal)
+);
+
+CREATE TABLE IF NOT EXISTS workspace_agent (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id TEXT NOT NULL
+        REFERENCES workspace(external_id) ON DELETE CASCADE,
+    tab_position INTEGER NOT NULL CHECK (tab_position >= 0),
+    pane_ordinal INTEGER NOT NULL CHECK (pane_ordinal >= 0),
+    slot TEXT NOT NULL CHECK (slot IN ('lx', 'terminal')),
+    lx_entry TEXT CHECK (lx_entry IS NULL OR lx_entry IN ('native', 'hybrid', 'automation', 'ai_web')),
+    ai_web_site TEXT CHECK (ai_web_site IS NULL OR ai_web_site IN ('deepseek', 'gemini', 'grok')),
+    lx_session_id TEXT,
+    lx_session_title TEXT,
+    model_provider TEXT,
+    model_id TEXT,
+    model_variant TEXT,
+    terminal_agent_kind TEXT,
+    terminal_command TEXT,
+    title TEXT,
+    prompt_item_id INTEGER,
+    prompt_page_id INTEGER,
+    updated_at_ms INTEGER NOT NULL,
+    UNIQUE(workspace_id, tab_position, pane_ordinal, slot)
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_agent_ws
+    ON workspace_agent(workspace_id, tab_position, pane_ordinal);
+"#;
