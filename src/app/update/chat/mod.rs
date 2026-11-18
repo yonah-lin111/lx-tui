@@ -183,9 +183,9 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
     if slash::try_submit_rename_command(state, pane) {
         return true;
     }
-    let has_non_empty_lx_draft = state.pane_anywhere(pane).is_some_and(|target| {
-        target.view == crate::app::state::PaneView::Lx && !target.lx.input.trim().is_empty()
-    });
+    let has_non_empty_lx_draft = state
+        .pane_anywhere(pane)
+        .is_some_and(|target| state.is_lx_pane(pane) && !target.lx.input.trim().is_empty());
     if has_non_empty_lx_draft && session::block_if_session_loading(state, pane, true) {
         return true;
     }
@@ -206,7 +206,7 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
         let Some(target) = state.pane_anywhere(pane) else {
             return false;
         };
-        if target.view != crate::app::state::PaneView::Lx {
+        if !state.is_lx_pane(pane) {
             return false;
         }
         let entry = target.lx.entry;

@@ -5,7 +5,8 @@ use std::path::Path;
 
 use crate::app::markdown::TemplateStatus;
 use crate::app::prompt::{PromptItem, PromptPage, PromptPageId, PromptTree};
-use crate::app::state::{AgentPromptRef, AgentTitleOverride, AiWebSite, LxEntry, SidebarAgentKind};
+use crate::app::state::{AgentPromptRef, AgentTitleOverride, LxEntry};
+use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
 
 #[test]
 fn demo_state_has_expected_shape() {
@@ -52,22 +53,18 @@ fn agent_title_status_resolves_the_entry_workspace() {
 
     let mut state = AppState::demo();
     let first_pane = state.active_tab().layout.focus();
-    state
-        .pane_mut_anywhere(first_pane)
-        .expect("pane")
-        .lx
-        .chat
-        .session_id = Some("first".to_string());
+    state.pane_mut_anywhere(first_pane).expect("pane").agent = Some(PaneAgentSnapshot {
+        kind: AgentKind::Lx,
+        state: AgentState::Idle,
+        title: None,
+    });
     seed_page(
         state.active_workspace_mut(),
         7,
         9,
         "&&& addTemplate --start\n{title: First}\n&&& addTemplate --end done",
     );
-    let kind = SidebarAgentKind::Lx {
-        entry: LxEntry::Native,
-        ai_web_site: AiWebSite::Deepseek,
-    };
+    let kind = AgentKind::Lx;
     state
         .pane_mut_anywhere(first_pane)
         .expect("pane")
@@ -87,12 +84,11 @@ fn agent_title_status_resolves_the_entry_workspace() {
         Some(PathBuf::from("/second")),
     ));
     let second_pane = state.workspaces[1].tabs[0].layout.focus();
-    state
-        .pane_mut_anywhere(second_pane)
-        .expect("pane")
-        .lx
-        .chat
-        .session_id = Some("second".to_string());
+    state.pane_mut_anywhere(second_pane).expect("pane").agent = Some(PaneAgentSnapshot {
+        kind: AgentKind::Lx,
+        state: AgentState::Idle,
+        title: None,
+    });
     seed_page(
         &mut state.workspaces[1],
         8,
@@ -216,12 +212,12 @@ fn single_terminal_workspace_is_auto_named_with_root_pane() {
 }
 
 #[test]
-fn panes_default_to_lx_view() {
+fn panes_default_to_terminal_view() {
     let state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     assert_eq!(
         state.pane_anywhere(pane).expect("pane exists").view,
-        PaneView::Lx
+        PaneView::Terminal
     );
 }
 

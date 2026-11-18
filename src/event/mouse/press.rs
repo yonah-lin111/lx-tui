@@ -7,7 +7,7 @@ use crossterm::event::MouseEvent;
 
 use crate::app::actions::Action;
 use crate::app::overlay::Overlay;
-use crate::app::state::{AppState, PaneKind, PaneView};
+use crate::app::state::{AppState, PaneKind};
 use crate::app::update;
 use crate::config::Config;
 use crate::pty::PtySession;
@@ -26,8 +26,8 @@ use super::hit::{
     handle_prompt_scrollbar_press, handle_prompt_todo_scrollbar_press, handle_sidebar_press,
     handle_terminal_scrollbar_press, handle_todo_scrollbar_press, handle_workspace_scrollbar_press,
     lx_toast_at, mention_item_at, mention_tab_at, pane_at, pane_boundary_draggable,
-    pane_content_inner, pane_toggle_button_at, panel_item_at, prompt_boundary_hit,
-    prompt_header_at, slash_item_at, template_button_at,
+    pane_content_inner, panel_item_at, prompt_boundary_hit, prompt_header_at, slash_item_at,
+    template_button_at,
 };
 use super::hover::reset_pointer_shape;
 use super::wheel::forward_pane_mouse_event;
@@ -575,16 +575,12 @@ pub(crate) fn handle_mouse_down_left(
     } else if !state.prompt_collapsed && prompt_header_at(view.right_panel, mouse.column, mouse.row)
     {
         // 工具栏与分割线的空白区域吞掉点击：不聚焦文本视口、不移动文本光标。
-    } else if let Some(pane) = pane_toggle_button_at(state, rects, mouse.column, mouse.row) {
-        // 按钮是控件：只切换视图，不改变焦点。
-        update::toggle_pane_view(state, pane);
-        *dirty = true;
     } else if let Some(hit) = tiling::resize_boundary_at(rects, mouse.column, mouse.row)
         .filter(|hit| pane_boundary_draggable(state, *hit))
     {
         update::begin_pane_resize(state, hit);
         *dirty = true;
-    } else if let Some((pane, inner)) = pane_at(rects, mouse.column, mouse.row) {
+    } else if let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row) {
         let inner = pane_content_inner(state, view, pane, inner);
         // 内容区可能为零（prompt 面板不可交互时 `pane_content_inner` 返回零矩形）：
         // 先判空再换算坐标，避免拿屏幕坐标当内容坐标去定位光标/建选区。
@@ -707,16 +703,13 @@ pub(crate) fn handle_mouse_down_left(
                 }
             }
             *dirty = true;
+        } else if state.is_lx_pane(pane) {
+            lx::handle_lx_pane_mouse_down_left(mouse, state, pane, inner, cache, dirty);
         } else if matches!(
             state.pane_anywhere(pane).map(|pane| pane.kind),
             Some(PaneKind::Terminal)
         ) {
-            if state
-                .pane_anywhere(pane)
-                .is_some_and(|target| target.view == PaneView::Lx)
-            {
-                lx::handle_lx_pane_mouse_down_left(mouse, state, pane, inner, cache, dirty);
-            } else if handle_terminal_scrollbar_press(state, pane, inner, mouse.column, mouse.row) {
+            if handle_terminal_scrollbar_press(state, pane, inner, mouse.column, mouse.row) {
                 // 滚动条按下先于焦点与选区：thumb 拖拽，轨道点击跳转。
                 *dirty = true;
             } else {

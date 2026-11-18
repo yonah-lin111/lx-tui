@@ -1,7 +1,7 @@
 //! 按钮 tooltip 文案与块命令面板文本映射。
 
 use crate::app::markdown::BlockCommandId;
-use crate::app::state::{AppState, PaneView};
+use crate::app::state::AppState;
 use crate::app::tooltip::{BlockButtonKind, TemplateButtonKind, TooltipTarget};
 
 use super::{
@@ -26,11 +26,6 @@ pub fn tooltip_hint(target: TooltipTarget, state: &AppState) -> &'static str {
         TooltipTarget::CollapsePanes => "collapse panes",
         TooltipTarget::CollapseAgents if state.agents_collapsed => "expand agents",
         TooltipTarget::CollapseAgents => "collapse agents",
-        TooltipTarget::PaneToggle(pane) => match state.pane_anywhere(pane).map(|pane| pane.view) {
-            Some(PaneView::Lx) => "switch to terminal",
-            Some(PaneView::Terminal) => "switch to lx",
-            None => "switch view",
-        },
         TooltipTarget::WorkspaceMode => match state.workspace_history.mode {
             crate::app::state::WorkspaceMode::Active => "open workspace history",
             crate::app::state::WorkspaceMode::History => "open active workspaces",

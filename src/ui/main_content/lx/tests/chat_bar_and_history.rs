@@ -369,7 +369,7 @@ fn scrolled_up_shows_jump_bottom_button() {
 fn jump_bottom_hit_matches_button_rect() {
     use crate::app::state::AppState;
     let area = Rect::new(0, 0, 60, 16);
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx = streaming_lx(false, false);

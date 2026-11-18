@@ -5,7 +5,8 @@
 
 use crate::app::actions::OverlayKey;
 use crate::app::overlay::{AgentTitleDialog, Overlay, OverlayTarget, TextInput};
-use crate::app::state::{AgentPromptRef, AgentTitleOverride, AppState, SidebarAgentKind};
+use crate::app::state::{AgentPromptRef, AgentTitleOverride, AppState};
+use crate::detect::AgentKind;
 use crate::tiling::PaneId;
 
 use super::menu::close_overlay;
@@ -32,7 +33,7 @@ pub fn open_agent_title_dialog(
     workspace: usize,
     tab: usize,
     pane: PaneId,
-    kind: SidebarAgentKind,
+    kind: AgentKind,
 ) {
     let target_accepts = state
         .workspaces
@@ -66,7 +67,7 @@ pub fn agent_title_prompt(
     workspace: usize,
     tab: usize,
     pane: PaneId,
-    kind: SidebarAgentKind,
+    kind: AgentKind,
 ) -> Option<AgentPromptRef> {
     let prompt = state
         .workspaces
@@ -86,7 +87,7 @@ pub fn remove_agent_title(
     workspace: usize,
     tab: usize,
     pane: PaneId,
-    kind: SidebarAgentKind,
+    kind: AgentKind,
 ) {
     let Some(pane_state) = state
         .workspaces
@@ -222,7 +223,7 @@ pub fn open_agent_prompt(
     workspace: usize,
     tab: usize,
     pane: PaneId,
-    kind: SidebarAgentKind,
+    kind: AgentKind,
 ) -> bool {
     if state.active_workspace != workspace {
         return false;

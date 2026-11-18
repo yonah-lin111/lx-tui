@@ -670,7 +670,7 @@ pub fn jump_bottom_hit(
         let target = state
             .pane_anywhere(*id)
             .filter(|pane| pane.view == crate::app::state::PaneView::Lx)?;
-        let inner = crate::tiling::pane_inner_rect(*rect);
+        let inner = state.pane_inner(*rect);
         jump_bottom_rect(inner, &target.lx)
             .filter(|area| area.contains((column, row).into()))
             .map(|_| *id)

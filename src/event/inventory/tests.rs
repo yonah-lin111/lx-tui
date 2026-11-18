@@ -234,7 +234,7 @@ fn drain_mcp_events_updates_open_mcp_panel_and_suppresses_toast_on_disabled_pane
         Direction, McpCatalogEntry, McpRuntimeState, McpServerState, SlashCommand, SlashPanel,
     };
 
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let root = PathBuf::from("/repo");
     state.workspaces[0].cwd = Some(root.clone());
     state.workspaces[0].git = None;

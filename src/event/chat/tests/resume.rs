@@ -126,7 +126,7 @@ async fn resume_then_continue_replays_completed_pairs_and_skips_interrupted() {
         .load_chat_session(fixture.workspace(), &session_id)
         .expect("load session")
         .expect("session exists");
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.active_workspace_mut().cwd = Some(fixture.workspace().to_path_buf());
     state.models = models_with();
     let pane = state.active_tab().layout.focus();
@@ -284,7 +284,7 @@ async fn resume_then_continue_replays_completed_pairs_and_skips_interrupted() {
 /// 当前用户消息单独超出上下文预算：装配标记 `draft_exceeds`（调用方报错，不截断输入）。
 #[test]
 fn oversized_draft_is_flagged_by_the_production_assembler() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.models = models_with();
     let pane = state.active_tab().layout.focus();
     let messages = vec![crate::app::state::ChatMessageView {

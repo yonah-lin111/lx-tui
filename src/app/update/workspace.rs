@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use crate::app::overlay::{NewWorkspace, Overlay, TextInput};
 use crate::app::state::{
-    AppState, Pane, PaneKind, PaneView, PendingAgentLaunch, Tab, Workspace,
-    current_workspace_identity, home_dir, unique_workspace_name, workspace_label,
+    AppState, Pane, PaneKind, PendingAgentLaunch, Tab, Workspace, current_workspace_identity,
+    home_dir, unique_workspace_name, workspace_label,
 };
 use crate::tiling::PaneId;
 
@@ -214,11 +214,6 @@ fn create_terminal_tab(state: &mut AppState, target: usize) -> Option<PaneId> {
         .and_then(|workspace| workspace.lx_model.clone());
     let workspace = state.workspaces.get_mut(target)?;
     let mut tab = Tab::single_terminal();
-    if let Some(id) = tab.root_pane()
-        && let Some(pane) = tab.pane_mut(id)
-    {
-        pane.view = PaneView::Terminal;
-    }
     if let Some(selection) = inherited
         && let Some(id) = tab.root_pane()
         && let Some(pane) = tab.pane_mut(id)

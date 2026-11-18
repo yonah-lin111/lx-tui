@@ -370,3 +370,39 @@ fn installed_agents_dedupe_per_kind_and_keep_hit_name() {
 fn installed_agents_empty_when_nothing_found() {
     assert!(installed_agents_with(|_| None).is_empty());
 }
+
+/// PATH 未命中 lx 时追加当前可执行文件兜底，并放在列表首位。
+#[test]
+fn builtin_lx_fallback_leads_when_path_has_no_lx() {
+    let found = with_builtin_lx(
+        vec![InstalledAgent {
+            kind: AgentKind::Claude,
+            command: "claude".to_string(),
+        }],
+        Some(std::path::PathBuf::from("/opt/lx-tui")),
+    );
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].kind, AgentKind::Lx);
+    assert_eq!(found[0].command, "/opt/lx-tui chat");
+    assert_eq!(found[1].kind, AgentKind::Claude);
+}
+
+/// PATH 已命中 lx（含 lx-tui）时不重复追加。
+#[test]
+fn builtin_lx_fallback_keeps_path_hit() {
+    let found = with_builtin_lx(
+        vec![InstalledAgent {
+            kind: AgentKind::Lx,
+            command: "lx-tui".to_string(),
+        }],
+        Some(std::path::PathBuf::from("/opt/lx-tui")),
+    );
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].command, "lx-tui");
+}
+
+/// 读不到当前可执行文件时保持原列表，不伪造启动命令。
+#[test]
+fn builtin_lx_fallback_skips_without_exe() {
+    assert!(with_builtin_lx(Vec::new(), None).is_empty());
+}

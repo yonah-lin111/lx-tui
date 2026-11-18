@@ -17,6 +17,8 @@ pub mod tooltip;
 pub mod trust;
 pub mod widgets;
 
+pub(crate) mod standalone;
+
 pub use controls::*;
 
 #[cfg(test)]
@@ -56,6 +58,10 @@ pub(crate) fn render_cached(
     config: &Config,
     cache: &mut RenderCache,
 ) {
+    if state.standalone_lx {
+        standalone::render(frame, state, config, cache);
+        return;
+    }
     let area = frame.area();
     if area.width < config.min_width || area.height < config.min_height {
         render_min_size_notice(frame, area, config);
@@ -108,7 +114,7 @@ pub(crate) fn render_cached(
         controls::render_collapsed_strip(frame, view.main_content, false);
         None
     } else {
-        main_content::panes::render_panes(frame, &pane_rects, state, cache)
+        main_content::panes::render_panes(frame, &pane_rects, state)
     };
     let prompt_cursor = right_panel::render(frame, &view, state)
         .or(pane_cursor)
@@ -127,12 +133,12 @@ pub(crate) fn render_cached(
         )
     );
     let tooltip_area = (!view.compact && !border_tooltip_open)
-        .then(|| tooltip::render(frame, area, state, &view, &pane_rects))
+        .then(|| tooltip::render(frame, area, state, &view))
         .flatten();
     let overlay_cursor = overlay::render(frame, area, state);
     let toast_area = toast::render(frame, area, state, &view, &pane_rects, config);
     let menu_tooltip_area = (!view.compact && border_tooltip_open)
-        .then(|| tooltip::render(frame, area, state, &view, &pane_rects))
+        .then(|| tooltip::render(frame, area, state, &view))
         .flatten();
 
     // 浮层是模态：重命名等单行输入浮层接管硬件光标，其余浮层不显示光标。
@@ -154,7 +160,7 @@ pub(crate) fn render_cached(
 }
 
 /// 终端尺寸不足时的提示。
-fn render_min_size_notice(frame: &mut Frame<'_>, area: Rect, config: &Config) {
+pub(crate) fn render_min_size_notice(frame: &mut Frame<'_>, area: Rect, config: &Config) {
     let message = format!(
         "{} ({}x{})",
         text::MIN_SIZE_HINT,

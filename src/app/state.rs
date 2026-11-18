@@ -55,7 +55,7 @@ pub use lx::{
 };
 pub use pane::{
     AgentPromptRef, AgentTitleOverride, Direction, Pane, PaneKind, PaneView, PendingAgentLaunch,
-    SidebarAgentEntry, SidebarAgentKind, Tab,
+    SidebarAgentEntry, Tab,
 };
 pub use prompt_history::{PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptHistory};
 pub use todo::{TodoEdit, TodoEditTarget, TodoGroupRole, TodoPanel, WeekDayView};
@@ -317,6 +317,10 @@ pub struct AppState {
     pub todo_row_click: Option<(usize, Instant)>,
     /// todo 列表行拖拽合并现场。
     pub todo_drag: Option<TodoDrag>,
+    /// 是否为独立单窗口 `lx` Agent 模式：全屏承载 `Lx` 对话，不渲染工作区外框。
+    pub standalone_lx: bool,
+    /// 独立 `lx` 模式下空输入框连续按两次 `Ctrl+C` 退出的待命截止时刻。
+    pub lx_quit_armed_at: Option<Instant>,
 }
 
 impl AppState {
@@ -498,6 +502,63 @@ impl AppState {
             todo_hover: None,
             todo_row_click: None,
             todo_drag: None,
+            standalone_lx: false,
+            lx_quit_armed_at: None,
+        }
+    }
+
+    /// 构造独立单窗口 `lx` 状态：单工作区、单标签、单空占位窗格（不启动 PTY）。
+    ///
+    /// 工作区外框（侧栏 / 标签栏 / Prompt 右栏）全部收起，仅由 `ui::standalone`
+    /// 全屏渲染该窗格的 `Lx` 对话；事件循环也不为其创建 `PtySession`。
+    pub fn standalone_lx() -> Self {
+        let mut state = Self::demo();
+        state.standalone_lx = true;
+        state.sidebar_collapsed = true;
+        state.prompt_collapsed = true;
+        state.focused = FocusedContainer::Panes;
+        let pane_id = state.active_tab().layout.focus();
+        if let Some(pane) = state.pane_mut_anywhere(pane_id) {
+            pane.kind = PaneKind::Placeholder;
+            pane.view = PaneView::Lx;
+            pane.cwd = std::env::current_dir().ok();
+        }
+        state
+    }
+
+    /// 独立 `lx` 模式下唯一的 `Lx` 根窗格标识。
+    pub fn standalone_pane_id(&self) -> Option<PaneId> {
+        self.standalone_lx.then(|| self.active_tab().layout.focus())
+    }
+
+    /// 测试用：单窗格处于 `Lx` 视图、工作区外框保持展开的状态。
+    #[cfg(test)]
+    pub fn demo_lx() -> Self {
+        let mut state = Self::demo();
+        let pane = state.active_tab().layout.focus();
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.view = PaneView::Lx;
+        }
+        state
+    }
+
+    /// 指定窗格当前是否处于激活的 `Lx` 对话交互界面。
+    ///
+    /// 工作区模式恒为 false：终端窗格即使内部运行着 `lx`，按键/粘贴/滚轮
+    /// 也一律转发给 PTY，由窗格内的独立 `lx` 进程自己处理。
+    pub fn is_lx_pane(&self, id: PaneId) -> bool {
+        self.pane_anywhere(id)
+            .is_some_and(|pane| pane.view == PaneView::Lx)
+    }
+
+    /// 窗格内容区：工作区扣掉四边边框；独立 `lx` 窗口全屏无边框，原样返回。
+    ///
+    /// 渲染与鼠标命中共用同一口径，避免独立窗口最外圈 1 列/行点击漂移。
+    pub fn pane_inner(&self, rect: ratatui::layout::Rect) -> ratatui::layout::Rect {
+        if self.standalone_lx {
+            rect
+        } else {
+            crate::tiling::pane_inner_rect(rect)
         }
     }
 
@@ -744,26 +805,29 @@ impl AppState {
 
     /// 是否存在需要 loading 心跳的 lx 窗格：生成中、本地命令在跑，或 `/compact`
     /// 正在执行（摘要请求没有流式输出，但输入框上方那一行要显示压缩进度）。
+    ///
+    /// 工作区窗格是纯终端（`Terminal` 视图），只有独立窗口的 `Lx` 窗格参与心跳。
     pub fn has_streaming_lx(&self) -> bool {
         self.all_pane_ids().into_iter().any(|pane| {
             self.pane_anywhere(pane).is_some_and(|target| {
-                target.lx.chat.status.streaming
-                    || target.lx.chat.has_running_shell()
-                    || target.lx.compact.is_running()
-                    || target.lx.recap.pending.is_some()
-                    // 详情会话（子 agent / BTW 线程）的手动压缩同样是静默等待，
-                    // 必须驱动计时与呼吸帧，否则界面整段冻结。
-                    || target.lx.any_detail_compacting()
-                    // 子 agent 在后台跑时主 loading 也要扫描，即使 Agents 面板没开。
-                    || target.lx.agents.runs.iter().any(|run| run.is_running())
-                    // BTW 只有当前显示线程的帧会被推进；后台线程的完成由事件
-                    // 回投，不需要 10Hz 空唤醒。
-                    || (target.lx.is_btw_tab()
-                        && target
-                            .lx
-                            .btw
-                            .active_thread()
-                            .is_some_and(|thread| thread.is_loading() || !thread.loaded))
+                target.view == PaneView::Lx
+                    && (target.lx.chat.status.streaming
+                        || target.lx.chat.has_running_shell()
+                        || target.lx.compact.is_running()
+                        || target.lx.recap.pending.is_some()
+                        // 详情会话（子 agent / BTW 线程）的手动压缩同样是静默等待，
+                        // 必须驱动计时与呼吸帧，否则界面整段冻结。
+                        || target.lx.any_detail_compacting()
+                        // 子 agent 在后台跑时主 loading 也要扫描，即使 Agents 面板没开。
+                        || target.lx.agents.runs.iter().any(|run| run.is_running())
+                        // BTW 只有当前显示线程的帧会被推进；后台线程的完成由事件
+                        // 回投，不需要 10Hz 空唤醒。
+                        || (target.lx.is_btw_tab()
+                            && target
+                                .lx
+                                .btw
+                                .active_thread()
+                                .is_some_and(|thread| thread.is_loading() || !thread.loaded)))
             })
         })
     }
@@ -788,13 +852,13 @@ impl AppState {
     pub fn agent_title_override(
         &self,
         pane: PaneId,
-        kind: SidebarAgentKind,
+        kind: crate::detect::AgentKind,
     ) -> Option<&AgentTitleOverride> {
         self.pane_anywhere(pane)?.agent_title_override(kind)
     }
 
     /// 指定 Agent 的侧栏标题是否带 Recent 绑定（不要求绑定页仍存在）。
-    pub fn agent_title_has_binding(&self, pane: PaneId, kind: SidebarAgentKind) -> bool {
+    pub fn agent_title_has_binding(&self, pane: PaneId, kind: crate::detect::AgentKind) -> bool {
         self.agent_title_override(pane, kind)
             .is_some_and(|title| title.prompt.is_some())
     }
@@ -807,7 +871,7 @@ impl AppState {
         &self,
         workspace: usize,
         pane: PaneId,
-        kind: SidebarAgentKind,
+        kind: crate::detect::AgentKind,
     ) -> Option<crate::app::markdown::TemplateStatus> {
         let prompt = self
             .pane_anywhere(pane)?
@@ -837,9 +901,6 @@ impl AppState {
                 let Some(pane) = tab.pane(pane_id) else {
                     continue;
                 };
-                if pane.lx.has_active_session() {
-                    count += 1;
-                }
                 if pane.agent.is_some() {
                     count += 1;
                 }

@@ -5,16 +5,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::app::prompt::PromptPageId;
-use crate::app::state::lx::{LxEntry, is_ai_web_session};
 use crate::app::state::workspace_layout::{
-    agent_kind_from_str, ai_web_site_from_str, lx_entry_from_str, pane_kind_from_str,
-    pane_view_from_str, to_tile_layout_snapshot,
+    agent_kind_from_str, pane_kind_from_str, to_tile_layout_snapshot,
 };
 use crate::app::state::{
     AgentPromptRef, AgentTitleOverride, AppState, Pane, PaneKind, PendingAgentLaunch, Tab,
 };
 use crate::app::update;
-use crate::config::ai::ModelSelection;
 use crate::db::workspace_layout::{PersistedAgentSlot, PersistedWorkspaceLayout};
 use crate::detect::{AgentState, PaneAgentSnapshot, launch_names};
 use crate::tiling::{PaneId, TileLayout};
@@ -100,10 +97,7 @@ impl Persistence {
                     .iter()
                     .find(|item| item.pane_ordinal == ordinal)
                 {
-                    pane.view = pane_view_from_str(&pane_rec.view);
                     pane.kind = pane_kind_from_str(&pane_rec.kind);
-                    pane.lx.entry = lx_entry_from_str(&pane_rec.lx_entry);
-                    pane.lx.ai_web_site = ai_web_site_from_str(&pane_rec.ai_web_site);
                 }
                 for agent in persisted.agents.iter().filter(|item| {
                     item.tab_position == tab_rec.position && item.pane_ordinal == ordinal
@@ -114,44 +108,9 @@ impl Persistence {
                         agent.prompt_page_id,
                     );
                     match agent.slot {
-                        PersistedAgentSlot::Lx => {
-                            let Some(session_id) = agent
-                                .lx_session_id
-                                .as_deref()
-                                .filter(|sid| !sid.trim().is_empty())
-                            else {
-                                continue;
-                            };
-                            if let Some(entry_str) = agent.lx_entry.as_deref() {
-                                pane.lx.entry = lx_entry_from_str(entry_str);
-                            }
-                            if let Some(site_str) = agent.ai_web_site.as_deref() {
-                                pane.lx.ai_web_site = ai_web_site_from_str(site_str);
-                            }
-                            if is_ai_web_session(session_id) != (pane.lx.entry == LxEntry::AiWeb) {
-                                tracing::warn!(
-                                    session = %session_id,
-                                    "skipping mismatched lx_entry and session_id during restore"
-                                );
-                                continue;
-                            }
-                            pane.lx.chat.session_id = Some(session_id.to_string());
-                            pane.lx
-                                .chat
-                                .set_session_title(agent.lx_session_title.clone());
-                            if let (Some(provider), Some(model)) =
-                                (agent.model_provider.as_ref(), agent.model_id.as_ref())
-                            {
-                                pane.lx.chat.selection = Some(ModelSelection {
-                                    provider: provider.clone(),
-                                    model: model.clone(),
-                                    variant: agent.model_variant.clone(),
-                                });
-                            }
-                            pane.lx.chat.agent_title_override = title_override;
-                            // 仅 lx-native 具备本地 SQLite 消息表需要按需懒加载。
-                            pane.lx.chat.pending_lazy_load = pane.lx.entry == LxEntry::Native;
-                        }
+                        // 旧版本把内置 lx 会话单独存成 `Lx` 槽；窗格已纯终端化，
+                        // 该记录不再对应任何可恢复状态，静默跳过。
+                        PersistedAgentSlot::Lx => continue,
                         PersistedAgentSlot::Terminal => {
                             let Some(kind) = agent
                                 .terminal_agent_kind
@@ -229,7 +188,7 @@ impl Persistence {
                 && ws.tabs[0]
                     .root_pane()
                     .and_then(|id| ws.tabs[0].pane(id))
-                    .is_some_and(|pane| !pane.lx.has_active_session() && pane.agent.is_none())
+                    .is_some_and(|pane| pane.agent.is_none())
         }) else {
             return false;
         };

@@ -540,7 +540,7 @@ fn overlay_cut_event_deletes_selection_and_emits_toast() {
 #[test]
 fn long_text_paste_opens_panel_in_prompt_and_lx_and_up_key_does_not_trigger_history() {
     let config = desktop_config();
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
     let area = crate::ui::right_panel::prompt::geometry::prompt_text_rect(geo.view.right_panel);
     state.prompt.resize(area.width, area.height);

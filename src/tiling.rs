@@ -744,6 +744,11 @@ pub const LX_INPUT_MIN_BOX: u16 = 3;
 /// 保证状态层折行与渲染宽度一致。
 pub fn lx_input_size(rect: Rect) -> (u16, u16) {
     let (cols, rows) = pane_inner_size(rect);
+    lx_input_size_inner(cols, rows)
+}
+
+/// 无边框内容区尺寸下的 lx 输入框内容尺寸（独立 `lx` 窗口全屏使用）。
+pub fn lx_input_size_inner(cols: u16, rows: u16) -> (u16, u16) {
     let margin = if cols >= 24 { LX_INPUT_MARGIN } else { 0 };
     let width = cols
         .saturating_sub(margin.saturating_mul(2))
@@ -767,13 +772,17 @@ pub const LX_ASK_EDITOR_ROWS: u16 = 3;
 /// `ask` 面板内编辑框尺寸：软换行宽度（列，与渲染同源）与最多内容行数。
 pub fn lx_ask_editor_size(rect: Rect) -> (u16, u16) {
     let (cols, _) = pane_inner_size(rect);
+    lx_ask_editor_size_inner(cols)
+}
+
+/// 无边框内容区宽度下的 `ask` 编辑框尺寸（独立 `lx` 窗口全屏使用）。
+pub fn lx_ask_editor_size_inner(cols: u16) -> (u16, u16) {
     let margin = if cols >= 24 { LX_INPUT_MARGIN } else { 0 };
     let width = cols
         .saturating_sub(margin.saturating_mul(2))
         .saturating_sub(LX_ASK_EDITOR_INSET)
         .max(1);
-    let visible = LX_ASK_EDITOR_ROWS;
-    (width, visible)
+    (width, LX_ASK_EDITOR_ROWS)
 }
 
 /// 返回 `from` 指定方向上最近的窗格。

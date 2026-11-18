@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use lx_tui::app::state::AppState;
-use lx_tui::cli::{CliAction, EXIT_ERR, EXIT_OK, parse_cli, run_cli};
+use lx_tui::cli::{CliAction, EXIT_ERR, EXIT_OK, parse_cli_with_nested, run_cli};
 use lx_tui::config::Config;
 use lx_tui::db::is_dev_environment;
 use lx_tui::db::service::Persistence;
@@ -35,7 +35,8 @@ fn run() -> (
     Result<i32, Box<dyn std::error::Error>>,
     Option<lx_tui::logging::LogGuard>,
 ) {
-    let action = match parse_cli(std::env::args_os()) {
+    let nested_pane = std::env::var_os(lx_tui::pty::LX_TUI_PANE_ENV).is_some();
+    let action = match parse_cli_with_nested(std::env::args_os(), nested_pane) {
         Ok(action) => action,
         Err(usage_error) => {
             eprintln!("lx-tui: {usage_error}");
@@ -54,17 +55,18 @@ fn run() -> (
 
     let result = match action {
         CliAction::Tui => run_tui(config).map(|()| EXIT_OK),
+        CliAction::Chat(cli) => run_standalone_lx(config, cli.cwd.as_deref()).map(|()| EXIT_OK),
         other => run_cli(other, database_worktree().as_deref()),
     };
     (result, Some(log_guard))
 }
 
-/// 日志角色：TUI 与 CLI 子命令共用一份日志，用字段区分。
+/// 日志角色：TUI、独立 lx 窗口与 CLI 子命令共用一份日志，用字段区分。
 fn role_of(action: &CliAction) -> &'static str {
-    if matches!(action, CliAction::Tui) {
-        "tui"
-    } else {
-        "cli"
+    match action {
+        CliAction::Tui => "tui",
+        CliAction::Chat(_) => "lx-chat",
+        _ => "cli",
     }
 }
 
@@ -93,6 +95,33 @@ fn run_tui(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     result?;
 
     tracing::info!("lx-tui stopped");
+    Ok(())
+}
+
+/// 独立 `lx` 窗口启动编排：cwd -> 信任页（行内）-> 终端 -> 全屏对话事件循环。
+fn run_standalone_lx(
+    config: Config,
+    cwd_override: Option<&Path>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(dir) = cwd_override {
+        std::env::set_current_dir(dir)?;
+    }
+    if let Ok(root) = lx_tui::config::user_data_root() {
+        let _ = lx_tui::chat::agent::ensure_global_agents_md(&root);
+    }
+    let mut state = AppState::standalone_lx();
+    let persistence = Persistence::start(database_worktree().as_deref());
+    persistence.load_prompt_history(&mut state);
+    if !event::startup_trust(&persistence, &mut state)? {
+        eprintln!("lx: {}", lx_tui::ui::text::TRUST_REFUSED_MESSAGE);
+        return Ok(());
+    }
+    let mut tui = Tui::init()?;
+    let result = event::run_standalone(&mut tui, &mut state, &config, persistence);
+    tui.restore()?;
+    result?;
+
+    tracing::info!("lx standalone stopped");
     Ok(())
 }
 

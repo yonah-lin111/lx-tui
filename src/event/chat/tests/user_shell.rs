@@ -17,7 +17,7 @@ use super::Fixture;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 fn shell_ready(fixture: &Fixture, text: &str) -> (AppState, Persistence, crate::tiling::PaneId) {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.active_workspace_mut().cwd = Some(fixture.workspace().to_path_buf());
     let pane = state.active_tab().layout.focus();
     let target = state.pane_mut_anywhere(pane).expect("pane");
@@ -179,7 +179,7 @@ async fn nonzero_exit_is_recorded_as_completed_command() {
 #[tokio::test]
 async fn db_pre_register_failure_never_spawns() {
     let fixture = Fixture::new("shell-db-fail");
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state
         .pane_mut_anywhere(pane)
@@ -309,7 +309,7 @@ async fn injection_skips_initial_terminal_and_absorbs_later_completion_once() {
             &crate::db::chat::UserShellRecord::starting("echo hi", "/tmp", "/bin/zsh"),
         )
         .expect("second shell");
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state.active_workspace_mut().cwd = Some(fixture.workspace().to_path_buf());
     state

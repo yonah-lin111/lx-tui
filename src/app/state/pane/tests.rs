@@ -3,20 +3,9 @@
 use super::*;
 
 use crate::app::prompt::PromptPageId;
-use crate::app::state::{AiWebSite, AppState, LxEntry};
+use crate::app::state::{AppState, LxEntry};
 use crate::app::update::update_pane_agent;
 use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
-
-fn lx_kind() -> SidebarAgentKind {
-    SidebarAgentKind::Lx {
-        entry: LxEntry::Native,
-        ai_web_site: AiWebSite::Deepseek,
-    }
-}
-
-fn terminal_kind(kind: AgentKind) -> SidebarAgentKind {
-    SidebarAgentKind::Terminal(kind)
-}
 
 fn snapshot(kind: AgentKind, state: AgentState, title: Option<&str>) -> PaneAgentSnapshot {
     PaneAgentSnapshot {
@@ -43,6 +32,7 @@ fn bound(text: &str, item_id: i64, page_id: i64) -> AgentTitleOverride {
 fn active_lx_pane() -> Pane {
     let mut pane = Pane::new();
     pane.lx.chat.session_id = Some("session-1".to_string());
+    pane.agent = Some(snapshot(AgentKind::Lx, AgentState::Idle, None));
     pane
 }
 
@@ -50,17 +40,17 @@ fn active_lx_pane() -> Pane {
 fn pane_new_has_no_agent_title_overrides() {
     let pane = Pane::new();
     assert_eq!(pane.terminal_agent_title, None);
-    assert_eq!(pane.lx.chat.agent_title_override, None);
+    assert_eq!(pane.agent_display_title(AgentKind::Lx), None);
 }
 
 #[test]
 fn lx_session_title_is_not_used_without_override() {
     let mut pane = active_lx_pane();
-    assert_eq!(pane.agent_display_title(lx_kind()), None);
+    assert_eq!(pane.agent_display_title(AgentKind::Lx), None);
 
     pane.lx.chat.session_title = Some("Fix login bug".to_string());
     assert_eq!(
-        pane.agent_display_title(lx_kind()),
+        pane.agent_display_title(AgentKind::Lx),
         None,
         "lx 会话标题不再作为侧栏标题来源"
     );
@@ -71,9 +61,9 @@ fn lx_override_shows_custom_title_and_clear_removes_title() {
     let mut pane = active_lx_pane();
     pane.lx.chat.session_title = Some("Auto title".to_string());
 
-    pane.set_agent_title_override(lx_kind(), Some(custom("  Manual title  ")));
+    pane.set_agent_title_override(AgentKind::Lx, Some(custom("  Manual title  ")));
     assert_eq!(
-        pane.agent_display_title(lx_kind()),
+        pane.agent_display_title(AgentKind::Lx),
         Some("Manual title"),
         "覆盖首尾空白被裁掉"
     );
@@ -83,40 +73,40 @@ fn lx_override_shows_custom_title_and_clear_removes_title() {
         "设置覆盖不得修改会话真实标题"
     );
 
-    pane.set_agent_title_override(lx_kind(), None);
+    pane.set_agent_title_override(AgentKind::Lx, None);
     assert_eq!(
-        pane.agent_display_title(lx_kind()),
+        pane.agent_display_title(AgentKind::Lx),
         None,
         "清除覆盖后不再回退会话标题"
     );
 
-    pane.set_agent_title_override(lx_kind(), Some(custom("Manual title")));
-    pane.set_agent_title_override(lx_kind(), Some(custom("   ")));
+    pane.set_agent_title_override(AgentKind::Lx, Some(custom("Manual title")));
+    pane.set_agent_title_override(AgentKind::Lx, Some(custom("   ")));
     assert_eq!(
-        pane.agent_display_title(lx_kind()),
+        pane.agent_display_title(AgentKind::Lx),
         None,
         "空白覆盖按清除处理"
     );
 }
 
 #[test]
-fn lx_override_write_requires_live_session_but_clear_is_unconditional() {
+fn lx_override_write_requires_agent_snapshot_but_clear_is_unconditional() {
     let mut pane = Pane::new();
-    pane.set_agent_title_override(lx_kind(), Some(custom("No session")));
-    assert_eq!(pane.lx.chat.agent_title_override, None, "无会话不得写入");
+    pane.set_agent_title_override(AgentKind::Lx, Some(custom("No snapshot")));
+    assert_eq!(pane.terminal_agent_title, None, "无 Agent 快照不得写入");
 
-    pane.lx.chat.loading_session = true;
-    pane.set_agent_title_override(lx_kind(), Some(custom("Loading")));
+    pane.agent = Some(snapshot(AgentKind::Lx, AgentState::Idle, None));
+    pane.set_agent_title_override(AgentKind::Lx, Some(custom("With snapshot")));
     assert_eq!(
-        pane.agent_display_title(lx_kind()),
-        Some("Loading"),
-        "加载中的临时态仍可编辑标题"
+        pane.agent_display_title(AgentKind::Lx),
+        Some("With snapshot"),
+        "有 Agent 快照时可写入标题"
     );
 
-    pane.lx.chat.loading_session = false;
-    pane.set_agent_title_override(lx_kind(), None);
+    pane.agent = None;
+    pane.set_agent_title_override(AgentKind::Lx, None);
     assert_eq!(
-        pane.lx.chat.agent_title_override, None,
+        pane.terminal_agent_title, None,
         "条目消失后清除必须仍然生效"
     );
 }
@@ -127,17 +117,17 @@ fn terminal_override_clear_is_unconditional_on_kind_change() {
     pane.terminal_agent_title = Some((AgentKind::Claude, custom("Stale")));
     pane.agent = Some(snapshot(AgentKind::Codex, AgentState::Idle, None));
 
-    pane.set_agent_title_override(terminal_kind(AgentKind::Claude), None);
+    pane.set_agent_title_override(AgentKind::Claude, None);
     assert_eq!(pane.terminal_agent_title, None);
 }
 
 #[test]
 fn lx_override_keeps_prompt_binding() {
     let mut pane = active_lx_pane();
-    pane.set_agent_title_override(lx_kind(), Some(bound("Auth Flow", 7, 9)));
+    pane.set_agent_title_override(AgentKind::Lx, Some(bound("Auth Flow", 7, 9)));
 
     let title = pane
-        .agent_title_override(lx_kind())
+        .agent_title_override(AgentKind::Lx)
         .expect("title override");
     assert_eq!(title.text, "Auth Flow");
     assert_eq!(
@@ -147,33 +137,32 @@ fn lx_override_keeps_prompt_binding() {
             page_id: PromptPageId::Saved(9)
         })
     );
-    assert_eq!(pane.agent_display_title(lx_kind()), Some("Auth Flow"));
+    assert_eq!(pane.agent_display_title(AgentKind::Lx), Some("Auth Flow"));
 }
 
 #[test]
-fn lx_override_requires_active_session() {
+fn lx_override_requires_agent_snapshot() {
     let mut pane = Pane::new();
     pane.lx.chat.session_title = Some("Auto title".to_string());
 
-    pane.set_agent_title_override(lx_kind(), Some(custom("Manual title")));
+    pane.set_agent_title_override(AgentKind::Lx, Some(custom("Manual title")));
 
-    assert_eq!(pane.lx.chat.agent_title_override, None);
-    assert_eq!(pane.agent_display_title(lx_kind()), None);
+    assert_eq!(pane.terminal_agent_title, None);
+    assert_eq!(pane.agent_display_title(AgentKind::Lx), None);
 }
 
 #[test]
 fn terminal_snapshot_title_is_not_used_without_override() {
     let mut pane = Pane::new();
-    let kind = terminal_kind(AgentKind::Claude);
 
-    assert_eq!(pane.agent_display_title(kind), None);
+    assert_eq!(pane.agent_display_title(AgentKind::Claude), None);
     pane.agent = Some(snapshot(
         AgentKind::Claude,
         AgentState::Idle,
         Some("Refactor parser"),
     ));
     assert_eq!(
-        pane.agent_display_title(kind),
+        pane.agent_display_title(AgentKind::Claude),
         None,
         "终端 OSC 标题不再作为侧栏标题来源"
     );
@@ -188,13 +177,10 @@ fn terminal_override_only_applies_to_matching_kind() {
         Some("Claude OSC"),
     ));
 
-    pane.set_agent_title_override(terminal_kind(AgentKind::Claude), Some(custom("Manual")));
+    pane.set_agent_title_override(AgentKind::Claude, Some(custom("Manual")));
+    assert_eq!(pane.agent_display_title(AgentKind::Claude), Some("Manual"));
     assert_eq!(
-        pane.agent_display_title(terminal_kind(AgentKind::Claude)),
-        Some("Manual")
-    );
-    assert_eq!(
-        pane.agent_display_title(terminal_kind(AgentKind::Codex)),
+        pane.agent_display_title(AgentKind::Codex),
         None,
         "没有对应快照时不得借用别的 Agent 覆盖"
     );
@@ -204,17 +190,14 @@ fn terminal_override_only_applies_to_matching_kind() {
     );
 
     // 当前窗格是 Claude 时，写入 Codex 的覆盖无效。
-    pane.set_agent_title_override(terminal_kind(AgentKind::Codex), Some(custom("Wrong")));
+    pane.set_agent_title_override(AgentKind::Codex, Some(custom("Wrong")));
     assert_eq!(
         pane.terminal_agent_title,
         Some((AgentKind::Claude, custom("Manual")))
     );
 
     // 覆盖按 AgentKind 存储：查询另一种 Agent 不借用 Claude 的覆盖。
-    assert_eq!(
-        pane.agent_display_title(terminal_kind(AgentKind::Codex)),
-        None
-    );
+    assert_eq!(pane.agent_display_title(AgentKind::Codex), None);
 }
 
 #[test]
@@ -233,7 +216,7 @@ fn update_pane_agent_clears_override_on_kind_change() {
     state
         .pane_mut_anywhere(pane_id)
         .expect("pane")
-        .set_agent_title_override(terminal_kind(AgentKind::Claude), Some(custom("Manual")));
+        .set_agent_title_override(AgentKind::Claude, Some(custom("Manual")));
 
     assert!(update_pane_agent(
         &mut state,
@@ -270,7 +253,7 @@ fn update_pane_agent_clears_override_on_agent_exit() {
     state
         .pane_mut_anywhere(pane_id)
         .expect("pane")
-        .set_agent_title_override(terminal_kind(AgentKind::Claude), Some(custom("Manual")));
+        .set_agent_title_override(AgentKind::Claude, Some(custom("Manual")));
 
     assert!(update_pane_agent(&mut state, pane_id, None));
 
@@ -299,7 +282,7 @@ fn update_pane_agent_keeps_override_for_same_kind() {
     state
         .pane_mut_anywhere(pane_id)
         .expect("pane")
-        .set_agent_title_override(terminal_kind(AgentKind::Claude), Some(custom("Manual")));
+        .set_agent_title_override(AgentKind::Claude, Some(custom("Manual")));
 
     assert!(update_pane_agent(
         &mut state,
@@ -316,28 +299,20 @@ fn update_pane_agent_keeps_override_for_same_kind() {
         pane.terminal_agent_title,
         Some((AgentKind::Claude, custom("Manual")))
     );
-    assert_eq!(
-        pane.agent_display_title(terminal_kind(AgentKind::Claude)),
-        Some("Manual")
-    );
+    assert_eq!(pane.agent_display_title(AgentKind::Claude), Some("Manual"));
 }
 
 #[test]
-fn reset_session_view_clears_lx_override() {
+fn reset_session_view_keeps_pane_agent_title() {
     let mut pane = active_lx_pane();
-    pane.lx.chat.session_title = Some("Auto title".to_string());
-    pane.set_agent_title_override(lx_kind(), Some(custom("Manual title")));
-    assert_eq!(
-        pane.lx
-            .chat
-            .agent_title_override
-            .as_ref()
-            .map(|t| t.text.as_str()),
-        Some("Manual title")
-    );
+    pane.set_agent_title_override(AgentKind::Lx, Some(custom("Manual title")));
 
     pane.lx.chat.reset_session_view();
 
-    assert_eq!(pane.lx.chat.agent_title_override, None);
-    assert_eq!(pane.agent_display_title(lx_kind()), None);
+    assert_eq!(
+        pane.agent_display_title(AgentKind::Lx),
+        Some("Manual title"),
+        "重置会话视图不得清除窗格级侧栏标题"
+    );
+    assert_eq!(pane.lx.entry, LxEntry::Native);
 }

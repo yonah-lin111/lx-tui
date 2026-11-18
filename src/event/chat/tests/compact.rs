@@ -79,7 +79,7 @@ fn execute(
     sender: &mpsc::UnboundedSender<AppEvent>,
     persistence: &Persistence,
 ) -> bool {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state
         .effects
         .push(crate::app::effects::Effect::ExecuteCompact(request.clone()));
@@ -378,7 +378,7 @@ fn repeated_commit_with_same_operation_is_idempotent() {
 fn late_compact_failure_for_another_operation_is_ignored() {
     let fixture = Fixture::new("compact-late-failure");
     let persistence = Persistence::with_database(fixture.database());
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = *state.all_pane_ids().first().expect("pane");
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");

@@ -11,10 +11,10 @@ use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
 use super::*;
 
 #[test]
-fn extracts_tabs_splits_dual_slots_and_titles_from_workspace() {
+fn extracts_tabs_splits_agents_and_titles_from_workspace() {
     let mut ws = Workspace::single_terminal("proj".to_string(), Some(PathBuf::from("/proj")));
 
-    // Tab 0：左右分屏；左窗格运行 lx-native（带会话与绑定标题），右窗格同时挂 lx-web 与 claude。
+    // Tab 0：左右分屏；左窗格运行 lx（普通终端 Agent，带绑定标题），右窗格运行 claude。
     ws.tabs[0].name = Some("Main".to_string());
     let left_id = ws.tabs[0].layout.focus();
     let right_id = ws.tabs[0]
@@ -27,18 +27,26 @@ fn extracts_tabs_splits_dual_slots_and_titles_from_workspace() {
         left.lx.entry = LxEntry::Native;
         left.lx.chat.session_id = Some("sess-1".to_string());
         left.lx.chat.set_session_title(Some("Fix Auth".to_string()));
+        left.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: None,
+        });
         left.lx.chat.selection = Some(ModelSelection {
             provider: "openai".to_string(),
             model: "gpt-5".to_string(),
             variant: Some("high".to_string()),
         });
-        left.lx.chat.agent_title_override = Some(AgentTitleOverride {
-            text: "Auth Task".to_string(),
-            prompt: Some(AgentPromptRef {
-                item_id: 11,
-                page_id: PromptPageId::Saved(22),
-            }),
-        });
+        left.terminal_agent_title = Some((
+            AgentKind::Lx,
+            AgentTitleOverride {
+                text: "Auth Task".to_string(),
+                prompt: Some(AgentPromptRef {
+                    item_id: 11,
+                    page_id: PromptPageId::Saved(22),
+                }),
+            },
+        ));
     }
     {
         let right = ws.tabs[0].pane_mut(right_id).expect("right");
@@ -72,35 +80,30 @@ fn extracts_tabs_splits_dual_slots_and_titles_from_workspace() {
     assert_eq!(snap.tabs[1].name, None);
     assert_eq!(snap.tabs[1].panes.len(), 1);
 
-    assert_eq!(snap.agents.len(), 3);
-    assert_eq!(snap.agents[0].slot, PersistedAgentSlot::Lx);
+    assert_eq!(snap.agents.len(), 2);
+    assert_eq!(snap.agents[0].slot, PersistedAgentSlot::Terminal);
     assert_eq!(snap.agents[0].tab_position, 0);
     assert_eq!(snap.agents[0].pane_ordinal, 0);
-    assert_eq!(snap.agents[0].lx_session_id.as_deref(), Some("sess-1"));
+    assert_eq!(
+        snap.agents[0].terminal_agent_kind.as_deref(),
+        Some("lx"),
+        "lx 作为普通终端 Agent 持久化"
+    );
     assert_eq!(snap.agents[0].title.as_deref(), Some("Auth Task"));
     assert_eq!(snap.agents[0].prompt_item_id, Some(11));
     assert_eq!(snap.agents[0].prompt_page_id, Some(22));
 
-    assert_eq!(snap.agents[1].slot, PersistedAgentSlot::Lx);
+    assert_eq!(snap.agents[1].slot, PersistedAgentSlot::Terminal);
     assert_eq!(snap.agents[1].pane_ordinal, 1);
-    assert_eq!(snap.agents[1].lx_entry.as_deref(), Some("ai_web"));
-    assert_eq!(snap.agents[1].ai_web_site.as_deref(), Some("deepseek"));
     assert_eq!(
-        snap.agents[1].lx_session_id.as_deref(),
-        Some("ai-web-ds-abc")
-    );
-
-    assert_eq!(snap.agents[2].slot, PersistedAgentSlot::Terminal);
-    assert_eq!(snap.agents[2].pane_ordinal, 1);
-    assert_eq!(
-        snap.agents[2].terminal_agent_kind.as_deref(),
+        snap.agents[1].terminal_agent_kind.as_deref(),
         Some("claude")
     );
     assert_eq!(
-        snap.agents[2].terminal_command.as_deref(),
+        snap.agents[1].terminal_command.as_deref(),
         Some("claude --dangerously-skip-permissions")
     );
-    assert_eq!(snap.agents[2].title.as_deref(), Some("Claude Review"));
+    assert_eq!(snap.agents[1].title.as_deref(), Some("Claude Review"));
 }
 
 #[test]

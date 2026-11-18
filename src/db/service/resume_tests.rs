@@ -439,7 +439,7 @@ fn resume_restores_persisted_model_switches() {
 }
 
 #[test]
-fn resume_missing_session_clears_loading_flag_and_removes_sidebar_entry() {
+fn resume_missing_session_clears_loading_flag_without_sidebar_entry() {
     let (mut service, mut state, _, _) = trusted_service("resume-missing-clears-loading");
     let pane = focused_pane(&state);
 
@@ -450,8 +450,8 @@ fn resume_missing_session_clears_loading_flag_and_removes_sidebar_entry() {
     ));
     assert_eq!(
         state.agent_entry_count(),
-        1,
-        "while loading_session is true, sidebar shows the lx entry"
+        0,
+        "lx 侧栏条目只来自终端 Agent 探测，加载会话不再凭空产生条目"
     );
 
     service.pump(&mut state);

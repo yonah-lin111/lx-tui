@@ -81,6 +81,33 @@ pub fn installed_agents() -> Vec<InstalledAgent> {
     installed_agents_with(crate::platform::find_executable)
 }
 
+/// New agent 弹窗使用的安装列表：PATH 未命中 `lx` 时用当前可执行文件兜底，
+/// 保证从 `cargo run` 启动的开发版也能一键新建 `lx` 窗口。
+pub fn installed_agents_with_builtin_lx() -> Vec<InstalledAgent> {
+    with_builtin_lx(installed_agents(), std::env::current_exe().ok())
+}
+
+/// 兜底逻辑的纯函数骨架：`exe` 为 None（无法读取当前可执行文件）时不追加。
+fn with_builtin_lx(
+    mut agents: Vec<InstalledAgent>,
+    exe: Option<std::path::PathBuf>,
+) -> Vec<InstalledAgent> {
+    if agents.iter().any(|agent| agent.kind == AgentKind::Lx) {
+        return agents;
+    }
+    let Some(exe) = exe else {
+        return agents;
+    };
+    agents.insert(
+        0,
+        InstalledAgent {
+            kind: AgentKind::Lx,
+            command: format!("{} chat", crate::platform::shell_quote_path(&exe)),
+        },
+    );
+    agents
+}
+
 /// 安装探测的纯函数骨架：`find` 注入查找策略，测试不依赖开发机 PATH。
 fn installed_agents_with(
     mut find: impl FnMut(&[&str]) -> Option<(String, std::path::PathBuf)>,

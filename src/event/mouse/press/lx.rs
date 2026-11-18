@@ -5,7 +5,7 @@ use std::time::Instant;
 use crossterm::event::{KeyModifiers, MouseEvent};
 use ratatui::layout::Rect;
 
-use crate::app::state::{AppState, CardTarget, PaneKind, PaneView, TaskTab};
+use crate::app::state::{AppState, CardTarget, TaskTab};
 use crate::app::update;
 use crate::config::Config;
 use crate::tiling::PaneId;
@@ -18,7 +18,7 @@ use super::super::hit::{
 };
 use crate::event::session::Geometry;
 
-/// 处理 `PaneView::Lx` 窗格内部的鼠标左键按下事件。
+/// 处理独立 `lx` 窗口（`PaneView::Lx`）内部的鼠标左键按下事件。
 pub(super) fn handle_lx_pane_mouse_down_left(
     mouse: &MouseEvent,
     state: &mut AppState,
@@ -347,7 +347,7 @@ pub(super) fn handle_lx_ctrl_right_click(
     {
         return false;
     }
-    let Some((pane, inner)) = pane_at(rects, mouse.column, mouse.row) else {
+    let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row) else {
         return false;
     };
     let inner = pane_content_inner(state, view, pane, inner);
@@ -357,7 +357,7 @@ pub(super) fn handle_lx_ctrl_right_click(
     // 排除已打开的命令面板与 Ask 面板区域，防止浮层穿透。
     let Some(card) = state
         .pane_anywhere(pane)
-        .filter(|target| target.kind == PaneKind::Terminal && target.view == PaneView::Lx)
+        .filter(|_| state.is_lx_pane(pane))
         .filter(|target| {
             let in_cmd = ui::main_content::lx::command_panel_contains(
                 inner,

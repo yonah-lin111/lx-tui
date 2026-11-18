@@ -11,14 +11,13 @@ use crate::db::service::Persistence;
 use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
 
 #[test]
-fn restore_workspace_layout_restores_tabs_panes_agents_and_sets_lazy_load_without_reading_messages()
-{
+fn restore_workspace_layout_restores_tabs_panes_and_terminal_agents() {
     let db = Database::open_in_memory().expect("in-memory db");
     let ws_path = PathBuf::from("/tmp/restore-service-ws");
     db.trust_workspace(&ws_path, "ws").expect("trust");
     let mut persistence = Persistence::with_database(db);
 
-    // 构造 3 个 Tab：Tab0(lx-native 分屏 + claude), Tab1(lx-web-deepseek), Tab2(空白)。
+    // 构造 3 个 Tab：Tab0(lx 终端 Agent 分屏 + claude), Tab1(旧 AI Web 会话), Tab2(空白)。
     let mut state = AppState::demo();
     state.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path.clone()));
     {
@@ -29,8 +28,15 @@ fn restore_workspace_layout_restores_tabs_panes_agents_and_sets_lazy_load_withou
             .split_pane(p0, Direction::Horizontal)
             .expect("split");
 
+        // lx 现在作为普通终端 Agent 持久化；聊天会话与视图不再进布局快照。
         let pane0 = ws.tabs[0].pane_mut(p0).expect("p0");
         pane0.view = PaneView::Lx;
+        pane0.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Working,
+            title: None,
+        });
+        pane0.terminal_agent_command = Some("lx".to_string());
         pane0.lx.entry = LxEntry::Native;
         pane0.lx.chat.session_id = Some("native-sess-1".to_string());
         pane0
@@ -42,13 +48,16 @@ fn restore_workspace_layout_restores_tabs_panes_agents_and_sets_lazy_load_withou
             model: "gpt-5".to_string(),
             variant: None,
         });
-        pane0.lx.chat.agent_title_override = Some(AgentTitleOverride {
-            text: "My Native Task".to_string(),
-            prompt: Some(AgentPromptRef {
-                item_id: 5,
-                page_id: PromptPageId::Saved(8),
-            }),
-        });
+        pane0.terminal_agent_title = Some((
+            AgentKind::Lx,
+            AgentTitleOverride {
+                text: "My Lx Task".to_string(),
+                prompt: Some(AgentPromptRef {
+                    item_id: 5,
+                    page_id: PromptPageId::Saved(8),
+                }),
+            },
+        ));
 
         let pane1 = ws.tabs[0].pane_mut(p1).expect("p1");
         pane1.view = PaneView::Terminal;
@@ -68,8 +77,8 @@ fn restore_workspace_layout_restores_tabs_panes_agents_and_sets_lazy_load_withou
         let t1_p0 = tab1.layout.focus();
         let t1_pane = tab1.pane_mut(t1_p0).expect("t1_p0");
         t1_pane.lx.entry = LxEntry::AiWeb;
-        t1_pane.lx.ai_web_site = AiWebSite::Deepseek;
-        t1_pane.lx.chat.session_id = Some("ai-web-ds-99".to_string());
+        t1_pane.lx.ai_web_site = AiWebSite::Grok;
+        t1_pane.lx.chat.session_id = Some("ai-web-grok-99".to_string());
         ws.tabs.push(tab1);
 
         ws.tabs.push(Tab::single_terminal());
@@ -93,25 +102,32 @@ fn restore_workspace_layout_restores_tabs_panes_agents_and_sets_lazy_load_withou
     let t0_ids = ws.tabs[0].layout.pane_ids();
     assert_eq!(t0_ids.len(), 2);
     let r_p0 = ws.tabs[0].pane(t0_ids[0]).expect("r_p0");
-    assert_eq!(r_p0.view, PaneView::Lx);
-    assert_eq!(r_p0.lx.entry, LxEntry::Native);
-    assert_eq!(r_p0.lx.chat.session_id.as_deref(), Some("native-sess-1"));
-    assert!(
-        r_p0.lx.chat.messages.is_empty(),
-        "启动恢复时不得主动加载聊天消息列表"
+    assert_eq!(r_p0.view, PaneView::Terminal, "旧 view 字段不再恢复");
+    assert_eq!(r_p0.agent.as_ref().map(|a| a.kind), Some(AgentKind::Lx));
+    assert_eq!(r_p0.terminal_agent_command.as_deref(), Some("lx"));
+    assert_eq!(
+        r_p0.pending_launch.as_ref().map(|l| l.command.as_str()),
+        Some("lx")
     );
     assert!(
-        r_p0.lx.chat.pending_lazy_load,
-        "lx-native 必须挂起懒加载标记"
+        r_p0.restoring_agent.is_some(),
+        "lx 终端 Agent 同样设置恢复保护期"
     );
     assert_eq!(
-        r_p0.lx
-            .chat
-            .agent_title_override
+        r_p0.terminal_agent_title
             .as_ref()
-            .map(|o| o.text.as_str()),
-        Some("My Native Task")
+            .map(|(kind, o)| (*kind, o.text.as_str())),
+        Some((AgentKind::Lx, "My Lx Task"))
     );
+    assert_eq!(
+        r_p0.terminal_agent_title
+            .as_ref()
+            .and_then(|(_, o)| o.prompt.map(|p| p.page_id)),
+        Some(PromptPageId::Saved(8))
+    );
+    assert_eq!(r_p0.lx.chat.session_id, None, "lx 聊天会话不再随布局恢复");
+    assert!(r_p0.lx.chat.selection.is_none());
+    assert!(!r_p0.lx.chat.pending_lazy_load);
 
     let r_p1 = ws.tabs[0].pane(t0_ids[1]).expect("r_p1");
     assert_eq!(r_p1.view, PaneView::Terminal);
@@ -133,13 +149,12 @@ fn restore_workspace_layout_restores_tabs_panes_agents_and_sets_lazy_load_withou
 
     let t1_ids = ws.tabs[1].layout.pane_ids();
     let r_t1_p0 = ws.tabs[1].pane(t1_ids[0]).expect("t1_p0");
-    assert_eq!(r_t1_p0.lx.entry, LxEntry::AiWeb);
+    assert_eq!(r_t1_p0.view, PaneView::Terminal);
+    assert!(r_t1_p0.agent.is_none());
+    assert_eq!(r_t1_p0.lx.entry, LxEntry::Native, "旧 lx 入口不再恢复");
     assert_eq!(r_t1_p0.lx.ai_web_site, AiWebSite::Deepseek);
-    assert_eq!(r_t1_p0.lx.chat.session_id.as_deref(), Some("ai-web-ds-99"));
-    assert!(
-        !r_t1_p0.lx.chat.pending_lazy_load,
-        "AI Web 不走本地 SQLite 懒加载"
-    );
+    assert_eq!(r_t1_p0.lx.chat.session_id, None);
+    assert!(!r_t1_p0.lx.chat.pending_lazy_load);
 
     // 验证重复同目录工作区副本不会重复恢复/拉起 Agent。
     restarted.workspaces.push(Workspace::single_terminal(
@@ -164,7 +179,6 @@ fn lazy_load_of_deleted_native_session_silently_falls_back_to_blank() {
         let pane = state.pane_mut_anywhere(pane_id).expect("pane");
         pane.lx.chat.session_id = Some("deleted-session-id".to_string());
         pane.lx.chat.loading_session = true;
-        pane.lx.chat.agent_title_override = Some(AgentTitleOverride::custom("Stale Title"));
     }
     state.workspaces[0].layout_dirty = true;
     persistence.pump(&mut state);
@@ -180,7 +194,6 @@ fn lazy_load_of_deleted_native_session_silently_falls_back_to_blank() {
     let pane = state.pane_anywhere(pane_id).expect("pane");
     assert!(!pane.lx.chat.loading_session);
     assert_eq!(pane.lx.chat.session_id, None);
-    assert_eq!(pane.lx.chat.agent_title_override, None);
     assert!(
         pane.lx.toast.is_none(),
         "懒加载遇到已删会话时静默退回空白，不弹错"
@@ -199,13 +212,13 @@ fn lazy_load_of_deleted_native_session_silently_falls_back_to_blank() {
 }
 
 #[test]
-fn restore_skips_mismatched_ai_web_session_and_dirty_workspace_and_delete_evicts_cache() {
+fn restore_skips_legacy_lx_agent_slot_and_dirty_workspace_and_delete_evicts_cache() {
     let db = Database::open_in_memory().expect("db");
     let ws_path = PathBuf::from("/tmp/layout-mismatch-ws");
     db.trust_workspace(&ws_path, "ws").expect("trust");
     let mut persistence = Persistence::with_database(db);
 
-    // 写入一条 lx_entry='native' 却错误携带 'ai-web-*' session_id 的脏库记录。
+    // 旧版本写入的 `Lx` 槽记录（携带过期 view 与 session_id）必须被静默跳过。
     let corrupt = crate::db::workspace_layout::PersistedWorkspaceLayout {
         active_tab: 0,
         tabs: vec![crate::db::workspace_layout::PersistedTab {
@@ -253,7 +266,11 @@ fn restore_skips_mismatched_ai_web_session_and_dirty_workspace_and_delete_evicts
     assert!(persistence.restore_workspace_layout(&mut state, 0));
     let pane_id = state.active_tab().root_pane().expect("pane");
     let pane = state.pane_anywhere(pane_id).expect("pane");
-    assert_eq!(pane.lx.chat.session_id, None, "错配的 session_id 必须跳过");
+    assert_eq!(pane.view, PaneView::Terminal, "旧 view 字段必须被忽略");
+    assert_eq!(
+        pane.lx.chat.session_id, None,
+        "旧 Lx 槽的 session_id 必须跳过"
+    );
     assert!(!pane.lx.chat.pending_lazy_load);
 
     // 删除历史工作区后缓存被清理，后续重保存同内容快照仍可再次写入 DB。

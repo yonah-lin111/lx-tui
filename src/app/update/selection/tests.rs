@@ -57,7 +57,7 @@ fn terminal_selection_esc_clears_first_and_empty_selection_does_not_consume() {
 
 #[test]
 fn lx_selections_take_priority_over_shell_exit_panels_and_expanded_pastes() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
 
     // 1. 空 Shell 模式 + 主内容区选区：第一下 Esc 仅清主内容选区，第二下 Esc 才退出 Shell 模式。
@@ -142,7 +142,7 @@ fn lx_selections_take_priority_over_shell_exit_panels_and_expanded_pastes() {
 
 #[test]
 fn ask_editor_clears_selection_before_exiting_edit_mode() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
 
     // 1. Ask 手写输入框：选中文字后第一下 Esc 仅清选区，第二下 Esc 才退出编辑态。
@@ -448,7 +448,7 @@ fn overlays_clear_own_selection_first_and_ignore_occluded_background_selections(
 
 #[test]
 fn single_selection_invariant_clears_previous_container_on_keyboard_select() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state.prompt.resize(40, 6);
     state.prompt.insert_str("prompt text");
@@ -746,7 +746,7 @@ fn btw_composer_selection_and_scroll_stay_in_the_active_editor() {
 
 #[test]
 fn has_visible_selection_isolates_hidden_containers_in_compact_mode() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let prompt_id = state.prompt.id();
     state.prompt.set_text("hello prompt");

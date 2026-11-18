@@ -239,7 +239,7 @@ fn handle_rewind_finished_syncs_and_resets_sandbox_state() {
     let fixture = Fixture::new("rewind-sandbox-sync");
     let database = fixture.database();
     let persistence = Persistence::with_database(database);
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.active_workspace_mut().cwd = Some(fixture.workspace().to_path_buf());
     let pane = state.active_tab().layout.focus();
     let model = ModelSnapshot {

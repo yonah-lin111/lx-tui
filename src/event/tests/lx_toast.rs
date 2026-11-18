@@ -17,7 +17,7 @@ use crate::ui::text;
 
 /// 把主区窗格切到 lx 视图（demo 状态默认是终端视图）。
 fn lx_state() -> AppState {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     for workspace in &mut state.workspaces {
         for tab in &mut workspace.tabs {
             for id in tab.layout.pane_ids() {
@@ -121,42 +121,20 @@ fn compact_failure_stays_inside_the_pane() {
     );
 }
 
-/// 渲染一帧：窗格内的确出现了红框与提示文字，全局 toast 位置保持干净。
+/// 渲染一帧：独立窗口内的确出现了红框与提示文字，全局 toast 位置保持干净。
 #[test]
 fn lx_toast_is_painted_inside_the_pane() {
-    let mut state = lx_state();
+    let mut state = AppState::standalone_lx();
     let message = "Compact failed; conversation was left unchanged.";
     let pane = hint(
         &mut state,
         crate::app::state::InputHintLevel::Error,
         message,
     );
-    let config = desktop_config();
     let screen = Rect::new(0, 0, 120, 30);
-    let view = crate::ui::layout::compute(
-        screen,
-        &config,
-        state.sidebar_collapsed,
-        state.sidebar_width,
-        state.prompt_collapsed,
-        state.prompt_width,
-        state.prompt_left,
-        state.panes_collapsed,
-    );
-    let rects = crate::tiling::pane_rects(
-        &state.active_tab().layout,
-        view.main_content,
-        config.min_pane_width,
-        config.min_pane_height,
-    );
     let buffer = draw(&state, screen.width, screen.height);
-    let inner = rects
-        .iter()
-        .find(|(id, _)| *id == pane)
-        .map(|(_, rect)| crate::tiling::pane_inner_rect(*rect))
-        .expect("pane rect");
     let target = state.pane_anywhere(pane).expect("pane");
-    let toast = crate::ui::main_content::lx::toast_rect(inner, &target.lx).expect("toast 可见");
+    let toast = crate::ui::main_content::lx::toast_rect(screen, &target.lx).expect("toast 可见");
     // 盒的左上角必须是直角边框（不是历史正文）。
     let corner = buffer[(toast.x, toast.y)].symbol();
     assert_eq!(corner, "┌", "toast 盒左上角应为直角边框");

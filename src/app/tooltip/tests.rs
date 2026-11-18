@@ -40,7 +40,10 @@ fn next_deadline_clears_after_reveal() {
 #[test]
 fn target_is_retained_for_anchor_resolution() {
     let now = Instant::now();
-    let pane = PaneId::alloc();
-    let tooltip = Tooltip::new(TooltipTarget::PaneToggle(pane), now);
-    assert_eq!(tooltip.target, TooltipTarget::PaneToggle(pane));
+    let target = TooltipTarget::TemplateButton {
+        line: 3,
+        button: TemplateButtonKind::Copy,
+    };
+    let tooltip = Tooltip::new(target, now);
+    assert_eq!(tooltip.target, target);
 }

@@ -151,7 +151,7 @@ pub(crate) fn handle_mouse_moved(
         // 引用文件夹内容弹窗的边框按钮可提示；其余浮层与紧凑模式一律抑制 tooltip。
         let tooltip_target =
             if !view.compact && matches!(state.overlay, Some(Overlay::ReferencedFolderSearch(_))) {
-                ui::tooltip::target_at(view, state, rects, *screen, mouse.column, mouse.row)
+                ui::tooltip::target_at(view, state, *screen, mouse.column, mouse.row)
             } else {
                 None
             };
@@ -325,7 +325,7 @@ pub(crate) fn handle_mouse_moved(
     }
     // lx 聊天卡片悬停：折叠内容提亮 / 思考块恢复品红。悬停状态归窗格所有——
     // 指针下的那个 lx 窗格拿到目标，其余窗格一律清空，否则上一张卡片会一直亮着。
-    let pointer = pane_at(rects, mouse.column, mouse.row).filter(|(pane, _)| {
+    let pointer = pane_at(state, rects, mouse.column, mouse.row).filter(|(pane, _)| {
         state
             .pane_anywhere(*pane)
             .is_some_and(|target| target.view == PaneView::Lx && target.lx.task.is_none())
@@ -444,7 +444,7 @@ pub(crate) fn handle_mouse_moved(
     {
         None
     } else {
-        ui::tooltip::target_at(view, state, rects, *screen, mouse.column, mouse.row)
+        ui::tooltip::target_at(view, state, *screen, mouse.column, mouse.row)
     };
     if update::set_tooltip_target(state, tooltip_target, Instant::now()) {
         *dirty = true;
@@ -483,7 +483,7 @@ pub(crate) fn handle_mouse_moved(
         set_pointer_shape(shape);
         *dirty = true;
     }
-    if let Some((pane, inner)) = pane_at(rects, mouse.column, mouse.row) {
+    if let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row) {
         forward_pane_mouse_event(state, sessions, pane, inner, mouse);
     }
 }

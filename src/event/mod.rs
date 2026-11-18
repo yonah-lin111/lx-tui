@@ -10,8 +10,10 @@ pub(crate) mod mouse;
 pub(crate) mod overlay;
 mod paste;
 pub(crate) mod session;
+mod standalone;
 mod trust;
 
+pub use standalone::run_standalone;
 pub use trust::startup_trust;
 
 #[cfg(test)]
@@ -700,7 +702,7 @@ fn handle_terminal_event(
     }
 }
 
-fn handle_app_event(
+pub(crate) fn handle_app_event(
     message: AppEvent,
     state: &mut AppState,
     sessions: &mut HashMap<PaneId, PtySession>,
@@ -973,7 +975,7 @@ fn pump_mention_scan(state: &mut AppState, sender: &mpsc::UnboundedSender<AppEve
 }
 
 /// lx `@` 面板需要扫描的窗格：取走请求并在后台按根扫描（同一根在 pane 内缓存）。
-fn pump_lx_mention_scan(state: &mut AppState, sender: &mpsc::UnboundedSender<AppEvent>) {
+pub(crate) fn pump_lx_mention_scan(state: &mut AppState, sender: &mpsc::UnboundedSender<AppEvent>) {
     for (pane, owner, generation, root) in update::take_lx_mention_scan_requests(state) {
         let sender = sender.clone();
         let scan_root = root.clone();

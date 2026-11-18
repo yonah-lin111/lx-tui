@@ -6,7 +6,7 @@ fn lx_task_output_and_agents_detail_selection_scroll_and_copy() {
     use crate::app::state::{ProcessEntry, TaskPage, TaskTab};
 
     let config = desktop_config();
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 22));
     let pane = state.active_tab().layout.focus();
     let inner = pane_inner(&geo, pane);
@@ -519,7 +519,7 @@ fn ask_paste_only_enters_the_custom_buffer() {
 #[test]
 fn task_page_hides_input_popups_and_routes_chat_bar_wheel_to_output() {
     let config = desktop_config();
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     seed_lx_mention(
         &mut state,
         "@ma",
@@ -588,7 +588,7 @@ fn task_page_hides_input_popups_and_routes_chat_bar_wheel_to_output() {
 #[test]
 fn processes_first_row_wheel_scrolls_the_list() {
     let config = desktop_config();
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
     let pane = state.active_tab().layout.focus();
     let inner = pane_inner(&geo, pane);
@@ -642,7 +642,7 @@ fn processes_first_row_wheel_scrolls_the_list() {
 /// 粘贴也是编辑：必须让双 Esc 的待命失效，避免带草稿选中后回填覆盖。
 #[test]
 fn lx_paste_cancels_rewind_arming() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
@@ -675,7 +675,7 @@ fn lx_paste_image_path_opens_panel_and_confirms_refer_image() {
         .expect("png");
     std::fs::write(&img_path, &png).expect("write");
 
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state.pane_mut_anywhere(pane).expect("pane").view = PaneView::Lx;
 
@@ -701,7 +701,7 @@ fn task_page_does_not_cut_or_copy_hidden_composer_selection() {
     use crate::app::state::{PaneView, TaskPage};
 
     let config = desktop_config();
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 22));
     let pane = state.active_tab().layout.focus();
     {
@@ -738,7 +738,7 @@ fn agents_composer_supports_copy_cut_and_esc() {
     use crate::app::state::{PaneView, TaskPage, TaskTab};
 
     let config = desktop_config();
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 22));
     let pane = state.active_tab().layout.focus();
     {
@@ -820,7 +820,7 @@ fn agents_composer_supports_copy_cut_and_esc() {
 #[test]
 fn task_list_scrollbar_mouse_press_and_drag_events() {
     let config = desktop_config();
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
     let pane = state.active_tab().layout.focus();
     let inner = pane_inner(&geo, pane);
@@ -942,7 +942,7 @@ fn task_list_scrollbar_mouse_press_and_drag_events() {
 #[test]
 fn task_agents_list_scrollbar_preserves_viewport_across_refresh_and_selection() {
     let config = desktop_config();
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
     let pane = state.active_tab().layout.focus();
     let inner = pane_inner(&geo, pane);
@@ -1041,7 +1041,7 @@ fn wheel_on_task_footer_bottom_bar_does_not_scroll_hidden_main_input() {
     use crate::app::state::{PaneView, TaskPage};
 
     for config in [desktop_config(), Config::default()] {
-        let mut state = AppState::demo();
+        let mut state = AppState::demo_lx();
         let geo = geometry(&state, &config, Rect::new(0, 0, 80, 20));
         let pane = state.active_tab().layout.focus();
         let inner = pane_inner(&geo, pane);
@@ -1260,7 +1260,7 @@ fn approval_non_item_wheel_and_hover_do_not_penetrate_history_or_mention() {
     use crate::chat::sandbox::{SandboxApprovalKind, SandboxApprovalRequest};
 
     let config = Config::default();
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     seed_lx_mention(
         &mut state,
         "@ma",
@@ -1399,7 +1399,7 @@ fn settings_sandbox_changed_updates_state_and_refreshes_open_permission_panel() 
     use crate::settings::service::SettingsEvent;
     use std::collections::BTreeMap;
 
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state.pane_mut_anywhere(pane).expect("pane").lx.slash = Some(SlashPanel::Permission(Box::new(
         PermissionPicker::new(SandboxMode::WorkspaceWrite, None),

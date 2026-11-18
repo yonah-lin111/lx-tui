@@ -85,7 +85,7 @@ fn long_history() -> Vec<ChatMessageView> {
 
 /// 把一个 lx 窗格装成"跟随底部 + 已绘制过一帧"的状态。
 fn state_with_history(messages: Vec<ChatMessageView>) -> (AppState, PaneId) {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let target = state.pane_mut_anywhere(pane).expect("pane");
     target.view = PaneView::Lx;
@@ -407,7 +407,7 @@ fn toggling_thinking_while_following_keeps_the_viewport() {
 
 #[test]
 fn toggling_tool_detail_while_following_keeps_the_viewport() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let area = Rect::new(0, 0, 40, 8);
     {
@@ -547,7 +547,7 @@ fn toggling_file_diff_card_while_following_keeps_the_viewport() {
         omitted_files: 0,
         single: false,
     };
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let area = Rect::new(0, 0, 60, 10);
     {
@@ -609,7 +609,7 @@ fn toggling_file_diff_card_while_following_keeps_the_viewport() {
 
 #[test]
 fn cramped_task_composer_still_resizes_when_output_container_is_hidden() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");

@@ -11,7 +11,7 @@ use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
 use crate::terminal::Terminal;
 use crate::tiling::{PaneId, TileLayout};
 
-use super::lx::{AiWebSite, Lx, LxEntry};
+use super::lx::Lx;
 
 /// 新建窗格的初始网格尺寸；首帧后由真实几何覆盖。
 pub const DEFAULT_COLS: u16 = 80;
@@ -41,35 +41,13 @@ pub struct PendingAgentLaunch {
     pub at: Instant,
 }
 
-/// 窗格主内容视图：lx 欢迎页与终端网格互斥。
+/// 窗格主内容视图：工作区窗格恒为终端；`Lx` 仅用于独立单窗口模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneView {
-    /// lx 欢迎页（默认视图）。
+    /// lx 对话页（独立窗口）。
     Lx,
     /// 终端网格。
     Terminal,
-}
-
-/// 侧栏 `Agents` 分区条目的身份类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SidebarAgentKind {
-    /// 窗格内置 lx 会话（携带当前入口模式与 AI Web 站点）。
-    Lx {
-        entry: LxEntry,
-        ai_web_site: AiWebSite,
-    },
-    /// 窗格终端前台进程探测到的外部 CLI Agent。
-    Terminal(AgentKind),
-}
-
-impl SidebarAgentKind {
-    /// 该条目对应的窗格主内容视图（供行首 `❯` 标记比对与左键点击跳转使用）。
-    pub const fn target_view(self) -> PaneView {
-        match self {
-            Self::Lx { .. } => PaneView::Lx,
-            Self::Terminal(_) => PaneView::Terminal,
-        }
-    }
 }
 
 /// 侧栏 Agents 标题绑定的提示词页。
@@ -106,11 +84,11 @@ pub struct SidebarAgentEntry {
     /// 窗格在该标签页 `layout.pane_ids()` 树序中的位置（0 基；显示时 +1，`[T1 P1]` 的 P）。
     pub pane_index: usize,
     pub pane_id: PaneId,
-    pub kind: SidebarAgentKind,
+    pub kind: AgentKind,
     pub state: AgentState,
 }
 
-/// 窗格载荷：种类、主内容视图、终端仿真状态与退出标记。
+/// 窗格载荷：种类、终端仿真状态与退出标记。
 #[derive(Debug)]
 pub struct Pane {
     pub kind: PaneKind,
@@ -180,7 +158,7 @@ impl Tab {
         self.layout.pane_ids().into_iter().next()
     }
 
-    /// 在指定窗格处按方向分割：新窗格继承源窗格视图与 `@` 候选快照并获得焦点；
+    /// 在指定窗格处按方向分割：新窗格继承源窗格的 `@` 候选快照并获得焦点；
     /// 源窗格不存在返回 None。
     pub fn split_pane(&mut self, source: PaneId, direction: Direction) -> Option<PaneId> {
         let (view, startup) = {
@@ -225,7 +203,7 @@ impl Pane {
     pub(crate) fn new() -> Self {
         Self {
             kind: PaneKind::Terminal,
-            view: PaneView::Lx,
+            view: PaneView::Terminal,
             terminal: Terminal::new(DEFAULT_COLS, DEFAULT_ROWS),
             lx: Lx::new(),
             exited: false,
@@ -240,46 +218,32 @@ impl Pane {
     }
 
     /// 指定 Agent 的侧栏标题覆盖；种类不匹配或未设置返回 None。
-    pub fn agent_title_override(&self, kind: SidebarAgentKind) -> Option<&AgentTitleOverride> {
-        match kind {
-            SidebarAgentKind::Lx { .. } => self.lx.chat.agent_title_override.as_ref(),
-            SidebarAgentKind::Terminal(agent) => self
-                .terminal_agent_title
-                .as_ref()
-                .filter(|(kind, _)| *kind == agent)
-                .map(|(_, title)| title),
-        }
+    pub fn agent_title_override(&self, kind: AgentKind) -> Option<&AgentTitleOverride> {
+        self.terminal_agent_title
+            .as_ref()
+            .filter(|(current, _)| *current == kind)
+            .map(|(_, title)| title)
     }
 
     /// 侧栏 Agents 条目的第二行标题；不再回退会话标题或终端 OSC 标题。
-    pub fn agent_display_title(&self, kind: SidebarAgentKind) -> Option<&str> {
+    pub fn agent_display_title(&self, kind: AgentKind) -> Option<&str> {
         self.agent_title_override(kind)
             .map(|title| title.text.as_str())
             .filter(|title| !title.is_empty())
     }
 
-    /// 该窗格当前是否仍接受指定 Agent 的标题写入。
-    ///
-    /// lx 以会话视图存活为准；终端 Agent 必须与当前快照种类一致。
-    pub fn accepts_agent_title(&self, kind: SidebarAgentKind) -> bool {
-        match kind {
-            SidebarAgentKind::Lx { .. } => self.lx.has_active_session(),
-            SidebarAgentKind::Terminal(agent) => self
-                .agent
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.kind == agent),
-        }
+    /// 该窗格当前是否仍接受指定 Agent 的标题写入：必须与当前快照种类一致。
+    pub fn accepts_agent_title(&self, kind: AgentKind) -> bool {
+        self.agent
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.kind == kind)
     }
 
     /// 写入/清除侧栏标题覆盖。
     ///
     /// 写入要求目标 Agent 仍可接受标题；清除无条件生效，避免条目消失后
-    /// 旧覆盖残留在 `LxChat` / `Pane` 上并漂移到下一个会话。
-    pub fn set_agent_title_override(
-        &mut self,
-        kind: SidebarAgentKind,
-        title: Option<AgentTitleOverride>,
-    ) {
+    /// 旧覆盖残留在 `Pane` 上并漂移到下一个会话。
+    pub fn set_agent_title_override(&mut self, kind: AgentKind, title: Option<AgentTitleOverride>) {
         let title = title.and_then(|override_title| {
             let text = override_title.text.trim();
             (!text.is_empty()).then(|| AgentTitleOverride {
@@ -290,14 +254,7 @@ impl Pane {
         if title.is_some() && !self.accepts_agent_title(kind) {
             return;
         }
-        match kind {
-            SidebarAgentKind::Lx { .. } => {
-                self.lx.chat.agent_title_override = title;
-            }
-            SidebarAgentKind::Terminal(agent) => {
-                self.terminal_agent_title = title.map(|title| (agent, title));
-            }
-        }
+        self.terminal_agent_title = title.map(|title| (kind, title));
     }
 
     /// 复制源窗格已加载的 `@` 候选快照（引用文件夹 / skills / MCP server / subagent 角色），

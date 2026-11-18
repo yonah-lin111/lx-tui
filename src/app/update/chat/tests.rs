@@ -93,7 +93,7 @@ fn models_with(variant: Option<&str>) -> ModelsSnapshot {
 
 /// 焦点窗格处于 lx Native 视图且输入草稿就绪。
 fn ready_state(draft: &str) -> AppState {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.models = models_with(Some("high"));
     let pane = state.active_tab().layout.focus();
     state.pane_mut_anywhere(pane).expect("pane").lx.input = draft.into();
@@ -938,7 +938,7 @@ fn model_without_variants_selects_directly() {
 
 #[test]
 fn apply_models_changed_updates_snapshot() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let mut settings = AiSettings::empty();
     assert!(!apply_models_changed(&mut state, &settings));
     settings.stream_idle_timeout_ms = Some(5_000);
@@ -1136,7 +1136,7 @@ fn slash_window(state: &AppState, pane: PaneId) -> crate::app::state::lx::slash:
 
 #[test]
 fn finish_model_selection_persists_default_model() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.models = models_with(None);
     state.models.settings.default_model = None;
     let pane = state.active_tab().layout.focus();
@@ -1181,7 +1181,7 @@ fn finish_model_selection_persists_default_model() {
 /// 发送时窗格没有选择：钉住回退解析结果（工作区记忆）并记入最近使用。
 #[test]
 fn try_send_pins_fallback_selection_and_records_recent_model() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.models = models_with(None);
     let pane = focus_pane(&state);
     let expected = ModelSelection {
@@ -1422,7 +1422,7 @@ fn unknown_command_detection_matches_panel_rules() {
 
 #[test]
 fn ctrl_o_on_mcp_card_is_a_noop() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = focus_pane(&state);
     let mut call = crate::app::state::ToolCallView::new("call-mcp", "mcp__codegraph__explore", 0);
     assert!(call.accept_arguments(r#"{"query":"McpManager"}"#.to_string()));

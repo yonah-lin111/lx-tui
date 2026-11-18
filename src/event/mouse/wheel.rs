@@ -10,7 +10,7 @@ use crate::app::update::{self, WHEEL_LINES};
 use crate::input;
 use crate::pty::PtySession;
 use crate::terminal::WheelRouting;
-use crate::tiling::{self, PaneId};
+use crate::tiling::PaneId;
 use crate::ui;
 use alacritty_terminal::term::TermMode;
 
@@ -49,7 +49,7 @@ pub(crate) fn scroll_selection_wheel(
     let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane) else {
         return true;
     };
-    let inner = tiling::pane_inner_rect(*rect);
+    let inner = state.pane_inner(*rect);
     if inner.width == 0 || inner.height == 0 {
         return true;
     }
@@ -72,7 +72,7 @@ fn wheel_lx_selection(
     let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane) else {
         return false;
     };
-    let inner = tiling::pane_inner_rect(*rect);
+    let inner = state.pane_inner(*rect);
     if inner.width == 0 || inner.height == 0 {
         return false;
     }
@@ -440,12 +440,7 @@ pub(crate) fn handle_mouse_wheel(
         if let Some(direction) = vertical_wheel_direction(mouse.kind)
             && let Some((_, rect)) = rects.iter().find(|(id, _)| *id == selection.pane())
         {
-            let inner = pane_content_inner(
-                state,
-                view,
-                selection.pane(),
-                tiling::pane_inner_rect(*rect),
-            );
+            let inner = pane_content_inner(state, view, selection.pane(), state.pane_inner(*rect));
             if inner.width > 0 && inner.height > 0 {
                 let row = mouse.row.clamp(inner.y, inner.bottom() - 1) - inner.y;
                 let col = mouse.column.clamp(inner.x, inner.right() - 1) - inner.x;
@@ -475,7 +470,7 @@ pub(crate) fn handle_mouse_wheel(
         *dirty = true;
         return;
     }
-    if let Some((pane, inner)) = pane_at(rects, mouse.column, mouse.row) {
+    if let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row) {
         if pane == state.prompt.id() {
             // Todo 面板：滚轮只滚列表视口（不动高亮、不聚焦）。
             if state.right_tab == crate::app::state::RightTab::Todo && !state.prompt_collapsed {

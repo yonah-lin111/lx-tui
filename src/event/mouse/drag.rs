@@ -11,7 +11,7 @@ use crate::app::state::{AppState, DragScrollSurface, WorkspaceMode};
 use crate::app::update;
 use crate::config::Config;
 use crate::pty::PtySession;
-use crate::tiling::{self, PaneId};
+use crate::tiling::PaneId;
 use crate::ui;
 use crate::ui::right_panel::prompt::geometry::prompt_content_rect;
 
@@ -170,7 +170,7 @@ pub(crate) fn handle_mouse_drag(
     if let Some(grab) = state.task_scroll_drag {
         // 后台任务输出容器：按拖拽行换算目标偏移（与轨道点击同一套几何）。
         for (pane, rect) in rects {
-            let inner = tiling::pane_inner_rect(*rect);
+            let inner = state.pane_inner(*rect);
             let Some(target) = state.pane_anywhere(*pane) else {
                 continue;
             };
@@ -197,7 +197,7 @@ pub(crate) fn handle_mouse_drag(
             .iter()
             .find(|(id, _)| *id == pane)
             .and_then(|(_, rect)| {
-                let inner = tiling::pane_inner_rect(*rect);
+                let inner = state.pane_inner(*rect);
                 state.pane_anywhere(pane).and_then(|target| {
                     ui::main_content::lx::task_agents_scrollbar(inner, &target.lx, cache.pane(pane))
                 })
@@ -217,7 +217,7 @@ pub(crate) fn handle_mouse_drag(
             .iter()
             .find(|(id, _)| *id == pane)
             .and_then(|(_, rect)| {
-                let inner = tiling::pane_inner_rect(*rect);
+                let inner = state.pane_inner(*rect);
                 state.pane_anywhere(pane).and_then(|target| {
                     ui::main_content::lx::task_btw_scrollbar(inner, &target.lx, cache.pane(pane))
                 })
@@ -237,7 +237,7 @@ pub(crate) fn handle_mouse_drag(
             .iter()
             .find(|(id, _)| *id == pane)
             .and_then(|(_, rect)| {
-                let inner = tiling::pane_inner_rect(*rect);
+                let inner = state.pane_inner(*rect);
                 state
                     .pane_anywhere(pane)
                     .and_then(|target| ui::main_content::lx::task_list_scrollbar(inner, &target.lx))
@@ -323,7 +323,7 @@ pub(crate) fn handle_mouse_drag(
             .iter()
             .find(|(id, _)| *id == pane)
             .and_then(|(_, rect)| {
-                let inner = tiling::pane_inner_rect(*rect);
+                let inner = state.pane_inner(*rect);
                 state
                     .pane_anywhere(pane)
                     .and_then(|target| ui::main_content::scrollbar(inner, target))
@@ -342,7 +342,7 @@ pub(crate) fn handle_mouse_drag(
             .iter()
             .find(|(id, _)| *id == pane)
             .and_then(|(_, rect)| {
-                let inner = tiling::pane_inner_rect(*rect);
+                let inner = state.pane_inner(*rect);
                 state
                     .pane_anywhere(pane)
                     .and_then(|target| ui::main_content::lx::input_scrollbar(inner, &target.lx))
@@ -361,7 +361,7 @@ pub(crate) fn handle_mouse_drag(
             .iter()
             .find(|(id, _)| *id == pane)
             .and_then(|(_, rect)| {
-                let inner = tiling::pane_inner_rect(*rect);
+                let inner = state.pane_inner(*rect);
                 state.pane_anywhere(pane).and_then(|target| {
                     ui::main_content::lx::history_scrollbar(inner, &target.lx, cache.pane(pane))
                 })
@@ -508,7 +508,7 @@ pub(crate) fn handle_mouse_drag(
         && state.lx_input_drag.is_none()
         && !state.todo_input_drag
         && state.ask_input_drag.is_none()
-        && let Some((pane, inner)) = pane_at(rects, mouse.column, mouse.row)
+        && let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row)
         && forward_pane_mouse_event(state, sessions, pane, inner, mouse)
     {
         *dirty = true;
@@ -531,7 +531,7 @@ pub(crate) fn handle_mouse_drag(
         let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane) else {
             return;
         };
-        let inner = tiling::pane_inner_rect(*rect);
+        let inner = state.pane_inner(*rect);
         if let Some(target) = state.pane_anywhere(pane)
             && let Some((visual_row, col)) = ui::main_content::lx::ask_editor_drag_cell_at(
                 inner,
@@ -553,7 +553,7 @@ pub(crate) fn handle_mouse_drag(
         let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane) else {
             return;
         };
-        let inner = tiling::pane_inner_rect(*rect);
+        let inner = state.pane_inner(*rect);
         if let Some(geom) = state
             .pane_anywhere(pane)
             .and_then(|target| ui::main_content::lx::input_geom(inner, &target.lx))
@@ -574,7 +574,7 @@ pub(crate) fn handle_mouse_drag(
         let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane) else {
             return;
         };
-        let inner = tiling::pane_inner_rect(*rect);
+        let inner = state.pane_inner(*rect);
         let Some(target) = state.pane_anywhere(pane) else {
             return;
         };
@@ -600,7 +600,7 @@ pub(crate) fn handle_mouse_drag(
     if state.prompt.is_preview_dragging() {
         let pane = state.prompt.id();
         if let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane) {
-            let inner = pane_content_inner(state, view, pane, tiling::pane_inner_rect(*rect));
+            let inner = pane_content_inner(state, view, pane, state.pane_inner(*rect));
             if inner.width > 0 && inner.height > 0 {
                 let row = mouse.row.clamp(inner.y, inner.bottom() - 1) - inner.y;
                 let col = mouse.column.clamp(inner.x, inner.right() - 1) - inner.x;
@@ -621,7 +621,7 @@ pub(crate) fn handle_mouse_drag(
     let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane) else {
         return;
     };
-    let inner = pane_content_inner(state, view, pane, tiling::pane_inner_rect(*rect));
+    let inner = pane_content_inner(state, view, pane, state.pane_inner(*rect));
     if inner.width == 0 || inner.height == 0 {
         return;
     }
@@ -845,7 +845,7 @@ pub(crate) fn handle_mouse_up_left(
         && state
             .lx_selection
             .is_none_or(|selection| !selection.is_dragging())
-        && let Some((pane, inner)) = pane_at(rects, mouse.column, mouse.row)
+        && let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row)
         && forward_pane_mouse_event(state, sessions, pane, inner, mouse)
     {
         *dirty = true;

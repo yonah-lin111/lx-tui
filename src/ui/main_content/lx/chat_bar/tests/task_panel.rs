@@ -64,7 +64,7 @@ fn processes_page_shows_the_button_only_when_scrolled_up() {
 
 #[test]
 fn clicking_the_button_pins_the_process_output_tail() {
-    let mut state = crate::app::state::AppState::demo();
+    let mut state = crate::app::state::AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state.pane_mut_anywhere(pane).expect("pane").lx.task = Some(processes_page(3));
 
@@ -100,7 +100,7 @@ fn agents_page_shows_the_button_only_when_not_following() {
 
 #[test]
 fn clicking_the_button_restores_agent_follow() {
-    let mut state = crate::app::state::AppState::demo();
+    let mut state = crate::app::state::AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let target = state.pane_mut_anywhere(pane).expect("pane");
     target.lx.agents.runs.push(agent_run(false));
@@ -160,7 +160,7 @@ fn ask_waiting_hides_the_loading_row_but_keeps_the_button() {
 
 #[test]
 fn agents_detail_recovers_follow_on_boundary_scroll_and_keyboard_switch() {
-    let mut state = crate::app::state::AppState::demo();
+    let mut state = crate::app::state::AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
@@ -201,7 +201,7 @@ fn agents_detail_recovers_follow_on_boundary_scroll_and_keyboard_switch() {
 
 #[test]
 fn reloaded_message_subtracts_ask_tool_waiting_duration() {
-    let mut state = crate::app::state::AppState::demo();
+    let mut state = crate::app::state::AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state
         .pane_mut_anywhere(pane)

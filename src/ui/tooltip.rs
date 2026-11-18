@@ -6,21 +6,19 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use crate::app::overlay::Overlay;
-use crate::app::state::{AppState, PaneKind, RightTab};
+use crate::app::state::{AppState, RightTab};
 use crate::app::tooltip::{BlockButtonKind, TemplateButtonKind, TooltipTarget};
-use crate::tiling::PaneId;
 use crate::ui::layout::ViewLayout;
 use crate::ui::right_panel::prompt::geometry::{
     PromptToolbarButton, prompt_toolbar_button_rect, prompt_toolbar_rect, toolbar_page_controls,
 };
 use crate::ui::widgets::clear;
-use crate::ui::{self, left_panel, main_content, style, tab_bar, text};
+use crate::ui::{self, left_panel, style, tab_bar, text};
 
 /// 命中全局按钮 tooltip 目标；目标互不重叠，按固定顺序取首个命中。
 pub fn target_at(
     view: &ViewLayout,
     state: &AppState,
-    pane_rects: &[(PaneId, Rect)],
     screen: Rect,
     column: u16,
     row: u16,
@@ -28,7 +26,7 @@ pub fn target_at(
     if view.compact {
         return None;
     }
-    targets(view, state, pane_rects, screen)
+    targets(view, state, screen)
         .into_iter()
         .find_map(|(target, area)| area.contains((column, row).into()).then_some(target))
 }
@@ -40,7 +38,6 @@ pub fn render(
     screen: Rect,
     state: &AppState,
     view: &ViewLayout,
-    pane_rects: &[(PaneId, Rect)],
 ) -> Option<Rect> {
     if view.compact {
         return None;
@@ -57,7 +54,7 @@ pub fn render(
         .tooltip
         .as_ref()
         .filter(|tooltip| tooltip.is_visible())?;
-    let anchor = targets(view, state, pane_rects, screen)
+    let anchor = targets(view, state, screen)
         .into_iter()
         .find_map(|(target, area)| (target == tooltip.target).then_some(area))?;
     let title = text::TOOLTIP_TITLE;
@@ -82,12 +79,7 @@ pub fn render(
 }
 
 /// 全部可提示按钮及其矩形；渲染与鼠标命中共用同一几何。
-fn targets(
-    view: &ViewLayout,
-    state: &AppState,
-    pane_rects: &[(PaneId, Rect)],
-    screen: Rect,
-) -> Vec<(TooltipTarget, Rect)> {
+fn targets(view: &ViewLayout, state: &AppState, screen: Rect) -> Vec<(TooltipTarget, Rect)> {
     if view.compact {
         return Vec::new();
     }
@@ -111,18 +103,6 @@ fn targets(
         && let Some(area) = ui::prompt_pin_button(view.right_panel, state.prompt_pinned.is_some())
     {
         targets.push((TooltipTarget::PromptPin, area));
-    }
-    for (pane, rect) in pane_rects {
-        // 仅 Terminal 窗格有按钮（对齐 `pane_toggle_button_at`；prompt 栏与占位窗格无）。
-        if !state
-            .pane_anywhere(*pane)
-            .is_some_and(|target| target.kind == PaneKind::Terminal)
-        {
-            continue;
-        }
-        if let Some(area) = main_content::toggle_button(*rect) {
-            targets.push((TooltipTarget::PaneToggle(*pane), area));
-        }
     }
 
     if let Some(area) = left_panel::workspace_mode_button(view) {

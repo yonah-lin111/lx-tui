@@ -266,8 +266,6 @@ fn menu_command_requires_confirm_for_destructive_and_cwd_actions() {
         MenuCommand::RenameTab,
         MenuCommand::SplitRight,
         MenuCommand::SplitDown,
-        MenuCommand::SwitchToTerminal,
-        MenuCommand::SwitchToLx,
         MenuCommand::NewPrompt,
         MenuCommand::NewFolder,
         MenuCommand::NewSubFolder,

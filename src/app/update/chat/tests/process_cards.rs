@@ -64,7 +64,7 @@ fn command_detail(session_id: u64) -> ToolDetailView {
 
 /// 带一张命令卡片的窗格状态。
 fn state_with_command(session_id: u64) -> (AppState, PaneId) {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut call = ToolCallView::new("call-1", "exec_command", 0);
     call.status = ToolStatus::Running;
@@ -211,7 +211,7 @@ fn mcp_identity_card_is_not_expandable_for_keyboard_navigation() {
 
 #[test]
 fn adjacent_selection_moves_within_expandable_cards() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut first = ToolCallView::new("call-1", "exec_command", 0);
     first.detail = Some(Box::new(command_detail(1)));
@@ -448,7 +448,7 @@ fn timeout_exit_still_leaves_a_visible_reason() {
 
 #[test]
 fn plan_commit_updates_current_plan_and_ignores_duplicates() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let snapshot = PlanSnapshot {
         explanation: Some("doing".into()),
@@ -470,7 +470,7 @@ fn plan_commit_updates_current_plan_and_ignores_duplicates() {
 
 #[test]
 fn plan_restore_picks_the_latest_successful_update_only() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let successful = |revision: u64, step: &str| PlanSnapshot {
         explanation: None,
@@ -540,7 +540,7 @@ fn settle_tool_detail_writes_the_typed_view() {
 fn settle_tool_detail_keeps_argument_derived_web_search_view() {
     // 失败/取消结算时 `detail` 为 None：入参阶段立起来的 WebSearch 卡片必须保留，
     // 否则查询词会从失败卡片上消失（只剩标题与错误行）。
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut call = ToolCallView::new("call-ws", "web_search", 0);
     assert!(
@@ -876,7 +876,7 @@ fn state_with_file_card() -> (AppState, PaneId) {
         omitted_files: 0,
         single: false,
     };
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut call = ToolCallView::new("call-1", "edit", 0);
     call.status = ToolStatus::Completed;

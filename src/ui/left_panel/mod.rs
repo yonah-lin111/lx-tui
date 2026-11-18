@@ -11,10 +11,9 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::markdown::TemplateStatus;
 use crate::app::state::{
-    AppState, PaneView, SidebarAgentKind, UnopenedWorktreeTarget, Workspace, WorkspaceMode,
-    WorkspaceRow, WorkspaceRowKind,
+    AppState, UnopenedWorktreeTarget, Workspace, WorkspaceMode, WorkspaceRow, WorkspaceRowKind,
 };
-use crate::detect::AgentState;
+use crate::detect::{AgentKind, AgentState};
 use crate::tiling::{COLLAPSED_STRIP, PaneId};
 
 use super::{PANEL_BUTTON_MARGIN, PANEL_BUTTON_WIDTH, layout, style, text, widgets};
@@ -591,7 +590,7 @@ pub struct AgentListItem<'a> {
     pub tab_index: usize,
     pub pane_index: usize,
     pub pane_id: PaneId,
-    pub kind: SidebarAgentKind,
+    pub kind: AgentKind,
     pub state: AgentState,
     /// 第二行标题：只来自内存覆盖（Recent 页快照或自定义输入），无覆盖为 None。
     pub title: Option<&'a str>,
@@ -729,18 +728,15 @@ pub fn agent_item_index_at(
     (slot < total).then_some(slot)
 }
 
-/// Agents 条目命中：返回被点窗格标识及目标视图 `(PaneId, PaneView)`；未命中返回 None。
+/// Agents 条目命中：返回被点窗格标识；未命中返回 None。
 pub fn agent_target_at(
     view: &layout::ViewLayout,
     state: &AppState,
     column: u16,
     row: u16,
-) -> Option<(PaneId, PaneView)> {
+) -> Option<PaneId> {
     let index = agent_item_index_at(view, state, column, row)?;
-    state
-        .agent_entries()
-        .get(index)
-        .map(|entry| (entry.pane_id, entry.kind.target_view()))
+    state.agent_entries().get(index).map(|entry| entry.pane_id)
 }
 
 /// Agents 条目命中（仅测试兼容）：返回被点窗格标识；未命中返回 None。
@@ -751,7 +747,7 @@ pub fn agent_item_at(
     column: u16,
     row: u16,
 ) -> Option<PaneId> {
-    agent_target_at(view, state, column, row).map(|(pane, _)| pane)
+    agent_target_at(view, state, column, row)
 }
 
 /// Agents 分区：条目列表（状态圆点 + Agent 名称 + 弱化归属）、空状态与滚动条。
@@ -800,7 +796,6 @@ fn agent_list_items<'a>(
 ) -> Vec<ListItem<'a>> {
     let active_tab = state.active_workspace().active_tab;
     let focused = state.active_tab().layout.focus();
-    let focused_view = state.active_tab().pane(focused).map(|pane| pane.view);
     let mut rows = Vec::with_capacity(items.len());
     for (slot, item) in items.iter().enumerate() {
         let highlight = if state.agent_hover == Some(slot) {
@@ -808,9 +803,7 @@ fn agent_list_items<'a>(
         } else {
             Style::default()
         };
-        let is_active_item = item.tab_index == active_tab
-            && item.pane_id == focused
-            && focused_view == Some(item.kind.target_view());
+        let is_active_item = item.tab_index == active_tab && item.pane_id == focused;
         let marker = if is_active_item {
             format!("{} ", text::AGENT_SELECTED_MARKER)
         } else {
@@ -821,7 +814,7 @@ fn agent_list_items<'a>(
         let location = text::agent_location(item.tab_index, item.pane_index);
         let fixed = marker.chars().count() + dot.chars().count() + location.chars().count();
         let name = text::ellipsize(
-            text::sidebar_agent_label(item.kind),
+            text::agent_label(item.kind),
             width.saturating_sub(fixed + 1),
         );
         let padding = width.saturating_sub(fixed + name.chars().count());

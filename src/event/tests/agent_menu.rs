@@ -5,19 +5,20 @@ use crate::app::overlay::{MenuCommand, OverlayTarget};
 use crate::app::prompt::{PromptEditing, PromptItem, PromptPage, PromptPageId, PromptTree};
 use crate::app::state::{
     AgentPromptRef, AgentTitleOverride, FocusedContainer, RightTab, SidebarAgentEntry,
-    SidebarAgentKind,
 };
 use crate::detect::{AgentKind, AgentState};
 use crate::event::session::Geometry;
 use crate::tiling::PaneId;
 
-/// 同一窗格同时有 lx 会话与终端 Agent 的场景；条目顺序固定为 `[lx, terminal]`。
+/// 两个窗格分别运行 lx 与 Claude 终端 Agent；条目顺序固定为 `[lx, claude]`。
 fn dual_agent_state() -> (AppState, Config, Geometry, PaneId) {
     let mut state = demo_terminal();
-    let pane = mount_agent(&mut state, AgentKind::Claude, AgentState::Working);
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.session_id = Some("ses-agent-menu".to_string());
-    }
+    let pane = mount_agent(&mut state, AgentKind::Lx, AgentState::Working);
+    state
+        .active_tab_mut()
+        .split_pane(pane, ratatui::layout::Direction::Horizontal)
+        .expect("split succeeds");
+    mount_agent(&mut state, AgentKind::Claude, AgentState::Working);
     let config = desktop_config();
     let geo = geometry(&state, &config, Rect::new(0, 0, 100, 24));
     (state, config, geo, pane)
@@ -85,7 +86,7 @@ fn right_click_agent_first_row_opens_agent_menu() {
     let agents = agents_section(&geo, &state);
     let expected = state.agent_entries()[0];
     assert_eq!(expected.pane_id, pane);
-    assert!(matches!(expected.kind, SidebarAgentKind::Lx { .. }));
+    assert_eq!(expected.kind, AgentKind::Lx);
     let anchor = (agents.x + 1, agents.y);
 
     let dirty = send_mouse(
@@ -141,20 +142,10 @@ fn right_click_agent_second_row_opens_same_agent_menu() {
 
 #[test]
 fn right_click_terminal_agent_opens_agent_menu_not_pane_menu() {
-    let (mut state, config, _geo, pane) = dual_agent_state();
-    // 拆出第二个窗格，使终端 Agent 条目可以关闭，同时验证目标仍精确落在 Agent 上。
-    state
-        .active_tab_mut()
-        .split_pane(pane, ratatui::layout::Direction::Horizontal)
-        .expect("split succeeds");
-    let geo = geometry(&state, &config, Rect::new(0, 0, 100, 24));
+    let (mut state, config, geo, _pane) = dual_agent_state();
     let agents = agents_section(&geo, &state);
     let expected = state.agent_entries()[1];
-    assert_eq!(expected.pane_id, pane);
-    assert!(matches!(
-        expected.kind,
-        SidebarAgentKind::Terminal(AgentKind::Claude)
-    ));
+    assert_eq!(expected.kind, AgentKind::Claude);
     let anchor = (agents.x + 1, agents.y + 2);
 
     let dirty = send_mouse(
@@ -215,19 +206,13 @@ fn terminal_agent_in_sole_pane_offers_edit_title_and_close() {
 }
 
 #[test]
-fn clicking_each_agent_row_focuses_pane_and_switches_view() {
+fn clicking_each_agent_row_focuses_its_pane() {
     let (mut state, config, geo, pane) = dual_agent_state();
     let agents = agents_section(&geo, &state);
+    let other = state.agent_entries()[1].pane_id;
     let (column, top) = (agents.x + 1, agents.y);
 
-    fn set_view(state: &mut AppState, pane: PaneId, view: PaneView) {
-        if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-            target.view = view;
-        }
-    }
-
-    // 条目 0 第一行：切到 lx 视图。
-    assert_eq!(view_of(&state, pane), PaneView::Terminal);
+    // 条目 0 第一行：聚焦 lx 窗格。
     send_mouse(
         &mut state,
         &geo,
@@ -236,11 +221,10 @@ fn clicking_each_agent_row_focuses_pane_and_switches_view() {
         column,
         top,
     );
-    assert_eq!(view_of(&state, pane), PaneView::Lx);
     assert_eq!(state.active_tab().layout.focus(), pane);
+    assert_eq!(view_of(&state, pane), PaneView::Terminal);
 
-    // 条目 0 第二行（标题行）：同一条目同样切到 lx 视图。
-    set_view(&mut state, pane, PaneView::Terminal);
+    // 条目 0 第二行（标题行）：同一条目。
     send_mouse(
         &mut state,
         &geo,
@@ -249,11 +233,10 @@ fn clicking_each_agent_row_focuses_pane_and_switches_view() {
         column,
         top + 1,
     );
-    assert_eq!(view_of(&state, pane), PaneView::Lx);
+    assert_eq!(state.active_tab().layout.focus(), pane);
 
-    // 条目 1 第一行与第二行：都切到终端视图。
+    // 条目 1 第一行与第二行：都聚焦 Claude 窗格。
     for offset in [2, 3] {
-        set_view(&mut state, pane, PaneView::Lx);
         send_mouse(
             &mut state,
             &geo,
@@ -262,8 +245,8 @@ fn clicking_each_agent_row_focuses_pane_and_switches_view() {
             column,
             top + offset,
         );
-        assert_eq!(view_of(&state, pane), PaneView::Terminal);
-        assert_eq!(state.active_tab().layout.focus(), pane);
+        assert_eq!(state.active_tab().layout.focus(), other);
+        assert_eq!(view_of(&state, other), PaneView::Terminal);
     }
     assert!(!state.prompt_focused());
 }
@@ -329,14 +312,14 @@ fn wheel_scroll_then_hover_and_right_click_use_new_row_offset() {
 /// 已入库页种子：`(page_id, page_title, content, updated_at)`；Recent 按时间倒序。
 type SeededPage = (i64, &'static str, &'static str, i64);
 
-/// 带 lx 会话、Recent 页与几何的标题弹窗测试场景。
+/// 带 lx 终端 Agent、Recent 页与几何的标题弹窗测试场景。
 struct TitleFixture {
     state: AppState,
     config: Config,
     geo: Geometry,
     pane: PaneId,
     index: usize,
-    kind: SidebarAgentKind,
+    kind: AgentKind,
 }
 
 fn seed_recent_pages(state: &mut AppState, pages: &[SeededPage]) {
@@ -360,22 +343,14 @@ fn seed_recent_pages(state: &mut AppState, pages: &[SeededPage]) {
 
 fn title_fixture(pages: &[SeededPage]) -> TitleFixture {
     let mut state = demo_terminal();
-    let pane = state.active_tab().layout.focus();
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .lx
-        .chat
-        .session_id = Some("ses-agent-title".to_string());
+    let pane = mount_agent(&mut state, AgentKind::Lx, AgentState::Idle);
     seed_recent_pages(&mut state, pages);
     let config = desktop_config();
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
     let index = state
         .agent_entries()
         .iter()
-        .position(|entry| {
-            entry.pane_id == pane && matches!(entry.kind, SidebarAgentKind::Lx { .. })
-        })
+        .position(|entry| entry.pane_id == pane && entry.kind == AgentKind::Lx)
         .expect("lx agent entry");
     let kind = state.agent_entries()[index].kind;
     TitleFixture {

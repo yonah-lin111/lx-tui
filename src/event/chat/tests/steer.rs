@@ -74,7 +74,7 @@ fn deliver_closes_previous_segment_and_switches_assistant() {
         .expect("db")
         .begin_turn(fixture.workspace(), None, "initial", &snapshot())
         .expect("begin turn");
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.models = models_with();
     let pane = state.active_tab().layout.focus();
     let key = RequestKey {
@@ -181,7 +181,7 @@ fn has_pending_is_read_only_and_requires_active_key() {
     let committed = database
         .begin_turn(fixture.workspace(), None, "initial", &snapshot())
         .expect("begin turn");
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let key = RequestKey {
         pane,
@@ -217,7 +217,7 @@ fn deliver_rejects_images_when_model_lacks_image_support_and_keeps_pending() {
         .expect("db")
         .begin_turn(fixture.workspace(), None, "initial", &snapshot())
         .expect("begin turn");
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.models = models_with();
     let pane = state.active_tab().layout.focus();
     let key = RequestKey {
@@ -281,7 +281,7 @@ fn deliver_preserves_pending_when_db_begin_steer_turn_fails() {
         .expect("db")
         .begin_turn(fixture.workspace(), None, "initial", &snapshot())
         .expect("begin turn");
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.models = models_with();
     let pane = state.active_tab().layout.focus();
     let key = RequestKey {
@@ -345,7 +345,7 @@ fn mutation_after_steer_belongs_to_steered_user_and_rewind_reverts_only_steered_
         .expect("db")
         .begin_turn(fixture.workspace(), None, "initial", &snapshot())
         .expect("begin turn");
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.models = models_with();
     let pane = state.active_tab().layout.focus();
     let key = RequestKey {
@@ -489,7 +489,7 @@ fn subagent_steer_inputs_returns_empty_without_cancelling_child_turn() {
         .expect("db")
         .begin_turn(fixture.workspace(), None, "parent", &snapshot())
         .expect("begin turn");
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let parent_key = RequestKey {
         pane,
@@ -606,7 +606,7 @@ fn session_reload_rebuilds_steered_user_messages_and_hides_steered_assistant_dur
         .load_chat_session(fixture.workspace(), &first.session_id)
         .expect("load")
         .expect("session");
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.models = models_with();
     let pane = state.active_tab().layout.focus();
     crate::app::update::on_session_loaded(&mut state, pane, &first.session_id, &messages, None);
@@ -640,7 +640,7 @@ fn deliver_injects_subagent_reference_blocks_and_checks_session_binding() {
         .expect("db")
         .begin_turn(fixture.workspace(), None, "initial", &snapshot())
         .expect("begin turn");
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.models = models_with();
     let pane = state.active_tab().layout.focus();
     let key = RequestKey {

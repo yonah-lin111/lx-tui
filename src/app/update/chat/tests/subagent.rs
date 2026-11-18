@@ -50,7 +50,7 @@ fn text_delta(text: &str) -> ChatDelta {
 
 #[test]
 fn interleaved_deltas_do_not_cross_runs() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut first = run("sess-a", "sub-a", AgentRole::Explorer);
     seed_chat(&mut first, key(pane, "sess-a"), "msg-a");
@@ -79,7 +79,7 @@ fn interleaved_deltas_do_not_cross_runs() {
 
 #[test]
 fn set_subagent_list_is_idempotent_and_keeps_local_runs() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut started = run("sess-a", "sub-a", AgentRole::Explorer);
     seed_chat(&mut started, key(pane, "sess-a"), "msg-a");
@@ -149,7 +149,7 @@ fn set_subagent_list_is_idempotent_and_keeps_local_runs() {
 
 #[test]
 fn loaded_transcript_only_fills_unloaded_runs() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut history = run("sess-h", "sub-h", AgentRole::Executor);
     history.loaded = false;
@@ -226,7 +226,7 @@ fn corrupted_report_json_decodes_to_empty_reports() {
 
 #[test]
 fn stop_selected_subagent_requests_only_that_agent() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
@@ -264,7 +264,7 @@ fn stop_selected_subagent_requests_only_that_agent() {
 
 #[test]
 fn loading_another_session_clears_agents_and_resets_gates() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
@@ -297,7 +297,7 @@ fn loading_another_session_clears_agents_and_resets_gates() {
 fn stale_subagent_replies_are_ignored_by_session() {
     use crate::db::chat::SubagentRecord;
 
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state
         .pane_mut_anywhere(pane)
@@ -349,7 +349,7 @@ fn stale_subagent_replies_are_ignored_by_session() {
 
 #[test]
 fn new_session_clears_agents() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     update::on_subagent_started(
         &mut state,
@@ -379,7 +379,7 @@ fn new_session_clears_agents() {
 fn opening_an_agent_link_exits_the_previous_composer_and_clears_search() {
     use crate::app::state::{TaskPage, TaskTab};
 
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
@@ -423,7 +423,7 @@ fn opening_an_agent_link_exits_the_previous_composer_and_clears_search() {
 
 #[test]
 fn opening_an_agent_link_opens_the_agents_page_and_selects_it() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
@@ -453,7 +453,7 @@ fn opening_an_agent_link_opens_the_agents_page_and_selects_it() {
 #[test]
 fn task_page_switches_between_process_and_agent_lists() {
     use crate::app::state::{TaskPage, TaskTab};
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     update::on_subagent_started(
         &mut state,
@@ -493,7 +493,7 @@ fn task_page_switches_between_process_and_agent_lists() {
 
 #[test]
 fn scrolling_the_agents_detail_stops_following() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut started = run("sess-a", "sub-a", AgentRole::Explorer);
     seed_chat(&mut started, key(pane, "sess-a"), "msg-a");
@@ -524,7 +524,7 @@ fn scrolling_the_agents_detail_stops_following() {
 #[test]
 fn auto_compact_notice_becomes_a_checkpoint_and_toggles() {
     use crate::app::state::{CardTarget, TaskPage, TaskTab};
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut started = run("sess-a", "sub-a", AgentRole::Explorer);
     seed_chat(&mut started, key(pane, "sess-a"), "msg-a");
@@ -576,7 +576,7 @@ fn auto_compact_notice_becomes_a_checkpoint_and_toggles() {
 #[test]
 fn selecting_an_agents_row_follows_the_detail_tail() {
     use crate::app::state::{TaskPage, TaskTab};
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut first = run("sess-a", "sub-a", AgentRole::Explorer);
     first.follow = false;
@@ -606,7 +606,7 @@ fn selecting_an_agents_row_follows_the_detail_tail() {
 #[test]
 fn agents_page_advances_subagent_loading_frames() {
     use crate::app::state::{TaskPage, TaskTab};
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     update::on_subagent_started(
         &mut state,
@@ -632,7 +632,7 @@ fn agents_page_advances_subagent_loading_frames() {
 #[test]
 fn agents_scrollbar_offset_updates_follow_at_bottom() {
     use crate::app::state::{TaskPage, TaskTab};
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     update::on_subagent_started(
         &mut state,
@@ -679,7 +679,7 @@ fn agents_scrollbar_offset_updates_follow_at_bottom() {
 
 #[test]
 fn finished_run_records_status_and_tokens() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut started = run("sess-a", "sub-a", AgentRole::Explorer);
     seed_chat(&mut started, key(pane, "sess-a"), "msg-a");
@@ -783,7 +783,7 @@ fn first_subagent_view(state: &AppState, pane: PaneId) -> SubagentDetailView {
 
 #[test]
 fn spawn_card_backfills_agent_path_and_live_activity() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
@@ -840,7 +840,7 @@ fn spawn_card_backfills_agent_path_and_live_activity() {
 
 #[test]
 fn wait_all_card_tracks_every_running_subagent() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
@@ -879,7 +879,7 @@ fn wait_all_card_tracks_every_running_subagent() {
 
 #[test]
 fn wait_targets_match_agent_path() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
@@ -915,7 +915,7 @@ fn wait_targets_match_agent_path() {
 fn depth_two_spawn_matches_inner_parent_session_and_sorts_tree() {
     use crate::app::state::{TaskPage, TaskTab};
 
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state
         .pane_mut_anywhere(pane)
@@ -984,7 +984,7 @@ fn idle_chat_lru_evicts_oldest_and_protects_running_and_selected() {
     use crate::app::state::lx::agent::MAX_RESIDENT_SUBAGENT_CHATS;
 
     assert_eq!(MAX_RESIDENT_SUBAGENT_CHATS, 6);
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state
         .pane_mut_anywhere(pane)
@@ -1050,7 +1050,7 @@ fn idle_chat_lru_evicts_oldest_and_protects_running_and_selected() {
 fn reselecting_an_evicted_run_requests_a_lazy_load() {
     use crate::app::state::{TaskPage, TaskTab};
 
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state
         .pane_mut_anywhere(pane)
@@ -1092,7 +1092,7 @@ fn reselecting_an_evicted_run_requests_a_lazy_load() {
 
 #[test]
 fn subagent_loaded_and_finished_trigger_idle_eviction() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state
         .pane_mut_anywhere(pane)
@@ -1171,7 +1171,7 @@ fn subagent_loaded_and_finished_trigger_idle_eviction() {
 
 #[test]
 fn parallel_deltas_are_coalesced_into_one_card_refresh() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state
         .pane_mut_anywhere(pane)
@@ -1248,7 +1248,7 @@ fn parallel_deltas_are_coalesced_into_one_card_refresh() {
 
 #[test]
 fn request_subagent_cards_refresh_only_sets_the_flag() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     update::request_subagent_cards_refresh(&mut state, pane);
     assert!(
@@ -1272,7 +1272,7 @@ fn request_subagent_cards_refresh_only_sets_the_flag() {
 
 #[test]
 fn refresh_subagent_cards_updates_nested_spawn_cards() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state
         .pane_mut_anywhere(pane)
@@ -1343,7 +1343,7 @@ fn refresh_subagent_cards_updates_nested_spawn_cards() {
 /// 同一终态 call 的迟到 detail 只改 detail，也必须重新量行数。
 #[test]
 fn detail_only_settle_marks_rows_dirty() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut started = run("sess-a", "sub-a", AgentRole::Explorer);
     seed_chat(&mut started, key(pane, "sess-a"), "msg-a");
@@ -1411,7 +1411,7 @@ fn detail_only_settle_marks_rows_dirty() {
 /// 钳回底部，用户要再拖一次才动。
 #[test]
 fn set_task_agents_scroll_uses_scrollbar_geometry() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     update::on_subagent_started(
         &mut state,

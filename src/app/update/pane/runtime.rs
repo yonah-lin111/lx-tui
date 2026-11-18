@@ -2,13 +2,12 @@
 
 use std::path::Path;
 
-use crate::app::state::{AppState, PaneKind, PaneView};
+use crate::app::state::{AppState, PaneKind};
 use crate::detect::PaneAgentSnapshot;
 use crate::tiling::PaneId;
 
 use super::super::selection::clear_selection;
 use super::super::workspace;
-use super::toggle_pane_view;
 
 /// 喂入窗格输出；返回需要写回 PTY 的响应。
 pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
@@ -70,8 +69,8 @@ pub fn update_pane_agent(
     true
 }
 
-/// 点击 Agents 条目：切到所属标签、聚焦窗格、将窗格主视图切至条目对应的 `target_view`（`Lx` 或 `Terminal`）、收回 prompt 焦点；返回是否成功。
-pub fn focus_agent_pane_view(state: &mut AppState, pane: PaneId, target_view: PaneView) -> bool {
+/// 点击 Agents 条目：切到所属标签、聚焦窗格、收回 prompt 焦点；返回是否成功。
+pub fn focus_agent_pane(state: &mut AppState, pane: PaneId) -> bool {
     let Some(tab_index) = state
         .active_workspace()
         .tabs
@@ -81,23 +80,10 @@ pub fn focus_agent_pane_view(state: &mut AppState, pane: PaneId, target_view: Pa
         return false;
     };
     state.active_workspace_mut().active_tab = tab_index;
-    if state
-        .active_tab()
-        .pane(pane)
-        .is_some_and(|target| target.view != target_view)
-    {
-        toggle_pane_view(state, pane);
-    }
     super::super::focus::focus_pane(state, pane);
     clear_selection(state);
     workspace::mark_workspace_layout_dirty(state, state.active_workspace);
     true
-}
-
-/// 点击 Agents 条目（仅测试兼容）：切到所属标签、聚焦窗格、lx 视图切回终端、收回 prompt 焦点；返回是否成功。
-#[cfg(test)]
-pub fn focus_agent_pane(state: &mut AppState, pane: PaneId) -> bool {
-    focus_agent_pane_view(state, pane, PaneView::Terminal)
 }
 
 /// 把终端窗格视口移动到距内容顶部 `offset` 行（0 为最旧一屏）；返回视口是否移动。

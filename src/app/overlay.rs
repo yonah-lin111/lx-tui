@@ -9,8 +9,9 @@ use crate::tiling::PaneId;
 pub use text_input::TextInput;
 
 use super::prompt::{PromptEditing, PromptPageId, RecentPageRow};
-use super::state::{AgentPromptRef, SidebarAgentKind};
+use super::state::AgentPromptRef;
 use super::trust::TrustWorkspace;
+use crate::detect::AgentKind;
 
 /// 删除确认浮层要求输入的固定英文确认口令（忽略首尾空白与 ASCII 大小写）。
 pub const CONFIRM_DELETE_PHRASE: &str = "confirm delete";
@@ -373,12 +374,12 @@ pub enum OverlayTarget {
     },
     /// Todo 列表空白区域。
     TodoBlank,
-    /// 侧栏 Agents 条目；同一窗格可能同时有 lx 与终端两条，必须带 kind 区分。
+    /// 侧栏 Agents 条目；同一窗格至多一个终端 Agent，`kind` 用于确认目标未漂移。
     Agent {
         workspace: usize,
         tab: usize,
         pane: PaneId,
-        kind: SidebarAgentKind,
+        kind: AgentKind,
         /// 打开菜单时是否带 Recent 绑定；固化移除项文案，避免菜单存续期间翻转。
         bound: bool,
     },
@@ -403,8 +404,6 @@ pub enum MenuCommand {
     CloseTab,
     SplitRight,
     SplitDown,
-    SwitchToTerminal,
-    SwitchToLx,
     SwitchToWorkspaceCwd,
     SyncWorkspaceToTerminalCwd,
     ClosePane,
@@ -454,7 +453,7 @@ pub enum MenuCommand {
     RemoveAgentTitle,
     /// 侧栏 Agents：选择已安装的 CLI Agent 并新建标签启动。
     NewAgent,
-    /// 侧栏 Agents：关闭条目（lx 关会话视图，终端 Agent 关窗格）。
+    /// 侧栏 Agents：关闭条目（关闭所属窗格/标签）。
     CloseAgent,
 }
 
@@ -506,7 +505,7 @@ pub struct AgentTitleDialog {
     pub workspace: usize,
     pub tab: usize,
     pub pane: PaneId,
-    pub kind: SidebarAgentKind,
+    pub kind: AgentKind,
     pub input: TextInput,
     /// 当前绑定的 Recent 页；自定义标题为 None。
     pub binding: Option<AgentPromptRef>,
@@ -522,7 +521,7 @@ impl AgentTitleDialog {
         workspace: usize,
         tab: usize,
         pane: PaneId,
-        kind: SidebarAgentKind,
+        kind: AgentKind,
         input: TextInput,
         binding: Option<AgentPromptRef>,
         rows: Vec<RecentPageRow>,

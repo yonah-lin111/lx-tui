@@ -57,16 +57,16 @@ fn menu_state(commands: Vec<MenuCommand>, selected: usize) -> AppState {
 
 /// 构造 Agents 菜单状态：标题覆盖决定移除项文案。
 fn agent_menu_state(title: crate::app::state::AgentTitleOverride) -> AppState {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let bound = title.prompt.is_some();
     let pane = state.active_tab().layout.focus();
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .lx
-        .chat
-        .session_id = Some("ses-title-menu".to_string());
-    let kind = state.agent_entries()[0].kind;
+    let target = state.pane_mut_anywhere(pane).expect("pane");
+    target.agent = Some(crate::detect::PaneAgentSnapshot {
+        kind: crate::detect::AgentKind::Lx,
+        state: crate::detect::AgentState::Idle,
+        title: None,
+    });
+    let kind = crate::detect::AgentKind::Lx;
     state
         .pane_mut_anywhere(pane)
         .expect("pane")
@@ -275,13 +275,12 @@ fn tab_menu_renders_new_rename_close_labels() {
 }
 
 #[test]
-fn pane_menu_renders_split_switch_and_close_labels() {
+fn pane_menu_renders_split_open_and_close_labels() {
     let state = menu_state(
         vec![
             MenuCommand::SplitRight,
             MenuCommand::SplitDown,
             MenuCommand::OpenPrompt,
-            MenuCommand::SwitchToTerminal,
             MenuCommand::ClosePane,
         ],
         0,
@@ -291,8 +290,7 @@ fn pane_menu_renders_split_switch_and_close_labels() {
     assert!(lines[6].contains(text::MENU_SPLIT_RIGHT));
     assert!(lines[7].contains(text::MENU_SPLIT_DOWN));
     assert!(lines[8].contains(text::MENU_OPEN_PROMPT));
-    assert!(lines[9].contains(text::MENU_SWITCH_TO_TERMINAL));
-    assert!(lines[10].contains(text::MENU_CLOSE_PANE));
+    assert!(lines[9].contains(text::MENU_CLOSE_PANE));
 }
 
 #[test]
