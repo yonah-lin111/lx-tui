@@ -89,12 +89,20 @@ fn slash_command_inserts_template_with_highlight_and_buttons() {
     let panel =
         ui::right_panel::prompt::slash_layout(&state.prompt, area).expect("slash panel opens");
     assert_eq!(
-        panel.rect.height, 7,
-        "查询 add 命中 add（顶栏 3 + 内容 1 + 底栏 3）"
+        panel.rect.height, 8,
+        "查询 add 命中 add 与 addTodo（顶栏 3 + 内容 2 + 底栏 3）"
     );
     assert_eq!(
         state.prompt.slash_panel().map(|panel| panel.items().len()),
-        Some(1)
+        Some(2)
+    );
+    assert_eq!(
+        state
+            .prompt
+            .slash_panel()
+            .and_then(|panel| panel.items().first())
+            .map(|item| item.name.as_str()),
+        Some("add")
     );
     let terminal = draw(&state, &config);
     assert!(
@@ -233,8 +241,8 @@ fn slash_panel_shows_all_candidates_for_bare_slash() {
     let panel =
         ui::right_panel::prompt::slash_layout(&state.prompt, area).expect("slash panel opens");
     assert_eq!(
-        panel.rect.height, 12,
-        "空查询展示全部 6 个候选（5 个内置模板 + supplement）+ 标题行、底栏与上下边框"
+        panel.rect.height, 13,
+        "空查询展示全部 7 个候选（5 个内置模板 + supplement + addTodo）+ 标题行、底栏与上下边框"
     );
     let terminal = draw(&state, &config);
     let text: String = (panel.rect.y..panel.rect.bottom())
@@ -248,6 +256,7 @@ fn slash_panel_shows_all_candidates_for_bare_slash() {
         "/refactor",
         "/style",
         "/supplement",
+        "/addTodo",
     ] {
         assert!(text.contains(label), "缺少候选 {label}: {text}");
     }
@@ -345,15 +354,15 @@ fn slash_trigger_suppressed_inside_existing_template() {
     update::apply_editor(&mut state, EditorCommand::Newline);
     assert!(state.prompt.text().starts_with("&&& bugTemplate --start"));
 
-    // 在起始行末尾换行后继续输入：位于模板块内部，不再弹面板。
+    // 在起始行末尾换行后继续输入 `/bug`：位于模板块内部，模板插入类斜杠命令不再弹出。
     update::apply_editor(&mut state, EditorCommand::LineEnd);
     update::apply_editor(&mut state, EditorCommand::InsertChar('\n'));
-    for ch in "/add".chars() {
+    for ch in "/bug".chars() {
         update::apply_editor(&mut state, EditorCommand::InsertChar(ch));
     }
     assert!(
         state.prompt.slash_panel().is_none(),
-        "模板块内不弹出斜杠命令面板: {:?}",
+        "模板块内不弹出模板类斜杠命令面板: {:?}",
         state.prompt.text()
     );
 }

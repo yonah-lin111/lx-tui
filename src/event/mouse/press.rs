@@ -23,10 +23,11 @@ use super::super::session::{Geometry, ensure_workspace_visible, reveal_active_ta
 use super::hit::{
     apply_block_button, apply_template_button, block_button_at, dismiss_lx_toast_outside,
     handle_agent_scrollbar_press, handle_prompt_recent_scrollbar_press,
-    handle_prompt_scrollbar_press, handle_sidebar_press, handle_terminal_scrollbar_press,
-    handle_todo_scrollbar_press, handle_workspace_scrollbar_press, lx_toast_at, mention_item_at,
-    mention_tab_at, pane_at, pane_boundary_draggable, pane_content_inner, pane_toggle_button_at,
-    panel_item_at, prompt_boundary_hit, prompt_header_at, slash_item_at, template_button_at,
+    handle_prompt_scrollbar_press, handle_prompt_todo_scrollbar_press, handle_sidebar_press,
+    handle_terminal_scrollbar_press, handle_todo_scrollbar_press, handle_workspace_scrollbar_press,
+    lx_toast_at, mention_item_at, mention_tab_at, pane_at, pane_boundary_draggable,
+    pane_content_inner, pane_toggle_button_at, panel_item_at, prompt_boundary_hit,
+    prompt_header_at, slash_item_at, template_button_at,
 };
 use super::hover::reset_pointer_shape;
 use super::wheel::forward_pane_mouse_event;
@@ -59,6 +60,7 @@ pub(crate) fn handle_mouse_down_left(
     state.task_list_scroll_drag = None;
     state.task_agents_scroll_drag = None;
     state.task_btw_scroll_drag = None;
+    state.prompt_todo_scroll_drag = None;
     state.overlay_input_drag = false;
     if let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_mut() {
         confirm.scroll_drag = None;
@@ -287,6 +289,7 @@ pub(crate) fn handle_mouse_down_left(
     } else if handle_workspace_scrollbar_press(state, view, mouse.column, mouse.row)
         || handle_prompt_scrollbar_press(state, view, mouse.column, mouse.row)
         || handle_prompt_recent_scrollbar_press(state, view, mouse.column, mouse.row)
+        || handle_prompt_todo_scrollbar_press(state, view, mouse.column, mouse.row)
         || handle_todo_scrollbar_press(state, view, mouse.column, mouse.row)
         || handle_agent_scrollbar_press(state, view, mouse.column, mouse.row)
     {
@@ -399,6 +402,31 @@ pub(crate) fn handle_mouse_down_left(
         && view.right_panel.contains((mouse.column, mouse.row).into())
     {
         // 折叠态容器：一律吞掉，不聚焦、不穿透到窗格。
+    } else if ui::right_panel::prompt::frame::prompt_todo_collapse_at(
+        view.right_panel,
+        state,
+        mouse.column,
+        mouse.row,
+    ) {
+        // 底部固定 Todo 栏 `[▼]`/`[▲]` 折叠按钮：折叠或展开底部 Todo 栏。
+        update::toggle_prompt_todo_collapsed(state);
+        *dirty = true;
+    } else if ui::right_panel::prompt::frame::prompt_todo_body_at(
+        view.right_panel,
+        state,
+        mouse.column,
+        mouse.row,
+    ) {
+        // 底部固定 Todo 栏内容区（含状态框列）：统一跳至 Todo 标签页并选中对应条目。
+        update::jump_to_current_page_bound_todo(state);
+        *dirty = true;
+    } else if ui::right_panel::prompt::frame::prompt_todo_contains(
+        view.right_panel,
+        state,
+        mouse.column,
+        mouse.row,
+    ) {
+        // 底部固定 Todo 栏分割线/失效占位/滚动条槽：吞掉点击，不穿透上方区域。
     } else if ui::right_panel::prompt::frame::prompt_recent_close_at(
         view.right_panel,
         state,

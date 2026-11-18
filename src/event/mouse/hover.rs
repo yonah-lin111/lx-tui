@@ -145,6 +145,9 @@ pub(crate) fn handle_mouse_moved(
         if update::set_workspace_history_hover(state, None) {
             *dirty = true;
         }
+        if update::set_prompt_todo_hover(state, None) {
+            *dirty = true;
+        }
         // 引用文件夹内容弹窗的边框按钮可提示；其余浮层与紧凑模式一律抑制 tooltip。
         let tooltip_target =
             if !view.compact && matches!(state.overlay, Some(Overlay::ReferencedFolderSearch(_))) {
@@ -188,6 +191,9 @@ pub(crate) fn handle_mouse_moved(
         if update::hover_paste(state, index) {
             *dirty = true;
         }
+        if update::set_prompt_todo_hover(state, None) {
+            *dirty = true;
+        }
         if update::clear_tooltip(state) {
             *dirty = true;
         }
@@ -197,6 +203,9 @@ pub(crate) fn handle_mouse_moved(
         if update::hover_refer(state, index) {
             *dirty = true;
         }
+        if update::set_prompt_todo_hover(state, None) {
+            *dirty = true;
+        }
         if update::clear_tooltip(state) {
             *dirty = true;
         }
@@ -204,6 +213,9 @@ pub(crate) fn handle_mouse_moved(
     }
     if let Some(index) = mention_item_at(state, view, mouse.column, mouse.row) {
         if update::hover_mention(state, index) {
+            *dirty = true;
+        }
+        if update::set_prompt_todo_hover(state, None) {
             *dirty = true;
         }
         if update::clear_tooltip(state) {
@@ -278,6 +290,9 @@ pub(crate) fn handle_mouse_moved(
         if update::hover_slash(state, index) {
             *dirty = true;
         }
+        if update::set_prompt_todo_hover(state, None) {
+            *dirty = true;
+        }
         if update::clear_tooltip(state) {
             *dirty = true;
         }
@@ -285,6 +300,9 @@ pub(crate) fn handle_mouse_moved(
     }
     if let Some(index) = panel_item_at(state, view, mouse.column, mouse.row) {
         if update::hover_panel(state, index) {
+            *dirty = true;
+        }
+        if update::set_prompt_todo_hover(state, None) {
             *dirty = true;
         }
         if update::clear_tooltip(state) {
@@ -356,15 +374,7 @@ pub(crate) fn handle_mouse_moved(
         *dirty = true;
     }
     // 提示词树/页列表悬停：仅树视图或页视图且在文本区内；指针离开即清空。
-    let prompt_main = {
-        let panel = &state.prompt_owner().prompt_panel;
-        crate::ui::right_panel::prompt::geometry::prompt_body_split(
-            view.right_panel,
-            panel.recent_open,
-            crate::app::prompt::recent_page_count(panel),
-        )
-        .main
-    };
+    let prompt_main = ui::right_panel::prompt::frame::prompt_main_rect(view.right_panel, state);
     let tree_hover =
         if hovering_toast || state.prompt_drag.is_some() || !update::prompt_panel_active(state) {
             None
@@ -400,6 +410,28 @@ pub(crate) fn handle_mouse_moved(
         )
     };
     if update::set_prompt_recent_hover(state, recent_hover) {
+        *dirty = true;
+    }
+    let todo_hover = if hovering_toast || state.prompt_drag.is_some() {
+        None
+    } else if ui::right_panel::prompt::frame::prompt_todo_collapse_at(
+        view.right_panel,
+        state,
+        mouse.column,
+        mouse.row,
+    ) {
+        Some(crate::app::state::PromptTodoHover::Collapse)
+    } else if ui::right_panel::prompt::frame::prompt_todo_body_at(
+        view.right_panel,
+        state,
+        mouse.column,
+        mouse.row,
+    ) {
+        Some(crate::app::state::PromptTodoHover::Body)
+    } else {
+        None
+    };
+    if update::set_prompt_todo_hover(state, todo_hover) {
         *dirty = true;
     }
     // 按钮 tooltip：紧凑模式、拖拽排序/列表拖拽或指针在 toast 上时不触发；目标变化重置显示计时。

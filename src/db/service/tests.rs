@@ -1,5 +1,7 @@
 //! 持久化服务单元测试：启动信任、效应执行与提示词树载入。
 
+mod prompt_todo;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -468,43 +470,6 @@ fn referenced_snapshot_tracks_prompt_key_and_marks_unavailable_without_db() {
 }
 
 #[test]
-fn save_draft_effect_persists_content_binds_editor_and_removes_temp() {
-    let (mut service, mut state, cwd, db_path) = trusted_service("save-draft");
-    let Some(PromptEditing::Temp(temp_id)) = state.workspaces[0].prompt_panel.editing else {
-        panic!("temp bound by default");
-    };
-    state.workspaces[0]
-        .prompt_panel
-        .temp_mut(temp_id)
-        .expect("temp exists")
-        .active_page_mut()
-        .expect("temp has page")
-        .content = "draft body".into();
-    state.effects.push(Effect::SaveDraft {
-        workspace: cwd.clone(),
-        folder_id: None,
-        name: "New prompt".into(),
-        pages: vec![PromptPageDraft {
-            name: "Page 1".into(),
-            content: "draft body".into(),
-        }],
-        active: 0,
-    });
-    assert!(service.pump(&mut state));
-    let panel = &state.workspaces[0].prompt_panel;
-    assert!(panel.temp(temp_id).is_none(), "保存成功后移除已升格的 temp");
-    let item = &panel.tree.items()[0];
-    assert_eq!(item.active_content(), "draft body");
-    assert_eq!(item.folder_id, None);
-    assert_eq!(panel.editing, Some(PromptEditing::Item(item.id)));
-    drop(service);
-    let reader = Database::open(&db_path).expect("reader opens");
-    let records = reader.list_prompts(&cwd).expect("list");
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].content, "draft body");
-}
-
-#[test]
 fn create_folder_from_picker_refreshes_entries_and_save_draft_uses_it() {
     let (mut service, mut state, cwd, _) = trusted_service("save-draft-folder");
     service.pump(&mut state);
@@ -543,6 +508,7 @@ fn create_folder_from_picker_refreshes_entries_and_save_draft_uses_it() {
         pages: vec![PromptPageDraft {
             name: "Page 1".into(),
             content: "body".into(),
+            todo_binding: None,
         }],
         active: 0,
     });
@@ -575,6 +541,7 @@ fn save_draft_effect_moves_temp_into_tree() {
         pages: vec![PromptPageDraft {
             name: "Page 1".into(),
             content: "draft body".into(),
+            todo_binding: None,
         }],
         active: 0,
     });
@@ -723,7 +690,7 @@ fn copy_to_clipboard_effect_routes_toast_by_anchor_container() {
 }
 
 /// 仓库主 checkout 工作区的 git 元数据。
-fn main_git(repo_root: &std::path::Path) -> crate::app::state::WorkspaceGit {
+pub(super) fn main_git(repo_root: &std::path::Path) -> crate::app::state::WorkspaceGit {
     crate::app::state::WorkspaceGit {
         repo_root: repo_root.to_path_buf(),
         checkout_path: repo_root.to_path_buf(),
@@ -748,7 +715,7 @@ fn linked_git(
 }
 
 /// 追加一个 linked worktree 工作区条目并返回索引。
-fn push_linked(
+pub(super) fn push_linked(
     state: &mut AppState,
     repo_root: &std::path::Path,
     worktree: &std::path::Path,
@@ -1144,33 +1111,6 @@ fn page_save_ack_only_confirms_matching_page_and_revision() {
         "alpha!",
         "旧页正文仍按回报落内存"
     );
-}
-
-#[test]
-fn save_draft_carries_all_temp_pages_to_formal_item() {
-    let (mut service, mut state, repo_root, _) = trusted_service("draft-pages");
-    state.prompt.insert_str("first");
-    assert!(crate::app::update::open_new_page(&mut state));
-    state.prompt.insert_str("second");
-    crate::app::update::save_prompt_now(&mut state);
-    crate::app::update::apply_overlay_key(&mut state, crate::app::actions::OverlayKey::Enter);
-    service.pump(&mut state);
-    let record = service
-        .db
-        .as_ref()
-        .expect("db")
-        .list_prompts(&repo_root)
-        .expect("list")
-        .remove(0);
-    assert_eq!(record.pages.len(), 2, "临时两页一并入库");
-    assert_eq!(record.pages[0].content, "first");
-    assert_eq!(record.pages[1].content, "second");
-    assert_eq!(
-        record.active_page_id,
-        Some(record.pages[1].id),
-        "当前页随保存带入正式条目"
-    );
-    assert_eq!(state.prompt.text(), "second", "绑定视图显示保存时页");
 }
 
 #[test]

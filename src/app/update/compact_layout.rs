@@ -96,6 +96,7 @@ fn clear_compact_transition_drags(state: &mut AppState) {
     state.agent_scroll_drag = None;
     state.prompt_scroll_drag = None;
     state.prompt_recent_scroll_drag = None;
+    state.prompt_todo_scroll_drag = None;
     state.todo_scroll_drag = None;
     state.terminal_scroll_drag = None;
     state.referenced_search_scroll_drag = None;

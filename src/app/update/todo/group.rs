@@ -22,6 +22,7 @@ pub fn cycle_todo_status(state: &mut AppState) -> bool {
     for record in records {
         state.effects.push(Effect::SaveTodo { record });
     }
+    crate::app::update::sync_all_bound_pages_from_todos(state);
     true
 }
 
@@ -58,6 +59,7 @@ pub(super) fn cycle_editing_status(state: &mut AppState) -> bool {
     for record in records {
         state.effects.push(Effect::SaveTodo { record });
     }
+    crate::app::update::sync_all_bound_pages_from_todos(state);
     true
 }
 
@@ -93,6 +95,7 @@ pub fn click_todo_status(state: &mut AppState, display: usize) -> bool {
                 for record in records {
                     state.effects.push(Effect::SaveTodo { record });
                 }
+                crate::app::update::sync_all_bound_pages_from_todos(state);
                 changed = true;
             }
         }
@@ -114,6 +117,7 @@ pub fn click_todo_status(state: &mut AppState, display: usize) -> bool {
         for record in records {
             state.effects.push(Effect::SaveTodo { record });
         }
+        crate::app::update::sync_all_bound_pages_from_todos(state);
         changed = true;
     }
     changed
@@ -130,6 +134,7 @@ pub fn group_todo_with_next(state: &mut AppState) -> bool {
     };
     if state.todo.merge_with_next(index) {
         sync_current_date_todos(state);
+        crate::app::update::sync_all_bound_pages_from_todos(state);
         changed = true;
     }
     changed
@@ -177,6 +182,7 @@ pub fn group_todo_by_id_with_next(state: &mut AppState, id: &str) -> bool {
     changed |= state.todo.select(index);
     if state.todo.merge_with_next(index) {
         sync_current_date_todos(state);
+        crate::app::update::sync_all_bound_pages_from_todos(state);
         changed = true;
     }
     changed

@@ -6,6 +6,7 @@ mod header;
 pub mod pages;
 mod panels;
 pub mod recent;
+pub mod todo_bar;
 pub mod tree;
 
 pub use header::*;

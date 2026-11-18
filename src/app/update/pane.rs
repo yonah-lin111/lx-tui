@@ -3,7 +3,6 @@
 use ratatui::layout::Rect;
 
 use crate::app::actions::LxInput;
-use crate::app::prompt::geometry::prompt_body_split;
 use crate::app::state::{AppState, Lx, PaneKind, PaneView};
 use crate::tiling::{self, PaneId};
 
@@ -453,9 +452,15 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
                 super::chat::escape_stop(state, pane_id);
             }
         }
-        // Ctrl+T：切换最近 thinking 块。
-        LxInput::ToggleThinking => {
-            super::chat::toggle_latest_thinking(state, pane_id);
+        // Ctrl+T：仅在主输入态（无任何输入面板/浮层）下循环切换当前模型的思考档位。
+        LxInput::CycleThinking
+            if !lx.mention_open()
+                && !lx.mention_visible()
+                && !lx.refer_active()
+                && lx.slash.is_none()
+                && !panel_open =>
+        {
+            super::chat::cycle_thinking_variant(state, pane_id);
         }
         // Ctrl+O：打开后台任务面板并定位到当前（或最近一张）进程卡片；
         // Alt+↑/↓ 切换键盘选择。三者都只改窗格内的展示状态，不转发给后台 shell。
@@ -633,7 +638,7 @@ pub(crate) fn is_select_command(command: LxInput) -> bool {
 }
 
 /// 历史 prompt 与当前按键的路由结果。
-enum LxHistoryRoute {
+pub(crate) enum LxHistoryRoute {
     /// 由历史接管：应用这次切换。
     Move(crate::app::state::lx::HistoryMove),
     /// 浏览态 `Esc`：退出浏览并吞掉该键。
@@ -644,19 +649,16 @@ enum LxHistoryRoute {
     None,
 }
 
-/// 只读判定历史路由：面板优先级高于历史，且 `↑`/`↓` 只在光标位于文首/文末时接管。
+/// 通用只读历史路由：供主 `Lx` 与后台详情 `DetailComposer` 共用。
 ///
-/// 面板（粘贴参照 / `@` 提及 / `/` 命令 / md 块）任一打开时方向键归面板，历史一律不接管，
-/// 因此这里先把"面板占用"和"历史接管"分开判断，避免面板抢键失败后又被历史接走。
-fn lx_history_route(state: &AppState, pane: PaneId, command: LxInput) -> LxHistoryRoute {
-    let Some(pane) = state.pane_anywhere(pane) else {
-        return LxHistoryRoute::None;
-    };
-    if pane.view != PaneView::Lx {
-        return LxHistoryRoute::None;
-    }
-    let lx = &pane.lx;
-    // 与 `apply_lx_input` 完全一致的面板占用判定：任何面板可见都不让历史接管方向键。
+/// 面板（粘贴参照 / `@` 提及 / `/` 命令 / md 块）任一打开时历史一律不接管；
+/// `Up` 仅文首触发、`Down` 仅文末且浏览态触发；`Esc` 仅在浏览态且允许时先退浏览态。
+pub(crate) fn history_route_for(
+    lx: &Lx,
+    entries: &[String],
+    command: LxInput,
+    escape_allowed: bool,
+) -> LxHistoryRoute {
     let panel_busy = lx.paste_panel().is_some()
         || lx.text_paste_panel().is_some()
         || lx.refer_active()
@@ -668,29 +670,37 @@ fn lx_history_route(state: &AppState, pane: PaneId, command: LxInput) -> LxHisto
         return LxHistoryRoute::None;
     }
     match command {
-        LxInput::Up => match lx.pending_history_move(state.prompt_history.entries(), -1) {
+        LxInput::Up => match lx.pending_history_move(entries, -1) {
             Some(next) => LxHistoryRoute::Move(next),
             None => LxHistoryRoute::None,
         },
-        LxInput::Down => match lx.pending_history_move(state.prompt_history.entries(), 1) {
+        LxInput::Down => match lx.pending_history_move(entries, 1) {
             Some(next) => LxHistoryRoute::Move(next),
             None => LxHistoryRoute::None,
         },
-        LxInput::Escape
-            if lx.history_browsing()
-                && (lx.chat.pending_steers.is_empty()
-                    || !matches!(
-                        lx.chat.request,
-                        crate::app::state::RequestState::Streaming { .. }
-                    )) =>
-        {
-            LxHistoryRoute::EndBrowse
-        }
+        LxInput::Escape if escape_allowed && lx.history_browsing() => LxHistoryRoute::EndBrowse,
         // 其余编辑类命令离开浏览态；导航类（Left/Right/Home/End/词移动）只移动光标，
         // 不改变文本，因此保留浏览态（继续 `↑`/`↓` 仍沿同一条历史前后翻）。
         command if edits_text(command) => LxHistoryRoute::ClearBrowse,
         _ => LxHistoryRoute::None,
     }
+}
+
+/// 只读判定主 `Lx` 历史路由：面板优先级高于历史，且 `↑`/`↓` 只在光标位于文首/文末时接管。
+fn lx_history_route(state: &AppState, pane: PaneId, command: LxInput) -> LxHistoryRoute {
+    let Some(pane) = state.pane_anywhere(pane) else {
+        return LxHistoryRoute::None;
+    };
+    if pane.view != PaneView::Lx {
+        return LxHistoryRoute::None;
+    }
+    let lx = &pane.lx;
+    let escape_allowed = lx.chat.pending_steers.is_empty()
+        || !matches!(
+            lx.chat.request,
+            crate::app::state::RequestState::Streaming { .. }
+        );
+    history_route_for(lx, state.prompt_history.entries(), command, escape_allowed)
 }
 
 /// 该命令是否会改写输入框文本；改写即视为"离开浏览态"。
@@ -877,14 +887,22 @@ pub fn toggle_pane_view(state: &mut AppState, id: PaneId) -> bool {
 pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
     for (id, rect) in pane_rects {
         if *id == state.prompt.id() {
-            let (recent_open, recent_count) = {
+            let (recent_open, recent_count, todo_collapsed) = {
                 let panel = &state.prompt_owner().prompt_panel;
                 (
                     panel.recent_open,
                     crate::app::prompt::recent_page_count(panel),
+                    panel.todo_collapsed,
                 )
             };
-            let split = prompt_body_split(*rect, recent_open, recent_count);
+            let bound_todo_rows = super::prompt::prompt_bound_todo_rows(state, *rect);
+            let split = crate::app::prompt::geometry::prompt_body_split_with_todo(
+                *rect,
+                recent_open,
+                recent_count,
+                bound_todo_rows,
+                todo_collapsed,
+            );
             if recent_open && split.recent_divider.is_none() {
                 super::close_prompt_recent(state);
             }
@@ -896,6 +914,7 @@ pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
             let workspace = state.prompt_workspace();
             if let Some(workspace_state) = state.workspaces.get_mut(workspace) {
                 workspace_state.prompt_panel.recent_visible = split.visible_entries;
+                workspace_state.prompt_panel.todo_visible = split.todo_visible_rows;
             }
             // 几何变化只钳制各列表偏移：避免可见行数变化后偏移越界，下一次导航跳位。
             super::clamp_prompt_list_scroll(state);

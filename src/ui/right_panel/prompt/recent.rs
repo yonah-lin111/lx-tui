@@ -25,18 +25,17 @@ pub struct RecentRender<'a> {
     pub active: Option<usize>,
 }
 
-/// 抽屉右上角关闭按钮矩形；宽度不足或与 ` recent ` 标签重叠时为 None。
+/// 抽屉右上角关闭按钮矩形（与左侧 Agents 折叠钮及右栏底栏同列）；宽度不足或与 ` recent ` 标签重叠时为 None。
 pub fn close_rect(divider: Rect) -> Option<Rect> {
     let width = u16::try_from(text::PROMPT_RECENT_CLOSE.width()).ok()?;
-    let x = divider.right().checked_sub(width + 1)?;
+    let x = divider.right().checked_sub(width)?;
     let label_right = divider
         .x
-        .saturating_add(2)
         .saturating_add(text::PROMPT_RECENT_SECTION_LABEL.width() as u16);
     (x > label_right).then_some(Rect::new(x, divider.y, width, 1))
 }
 
-/// 绘制 `├─ recent ───┤` 分割线、空态或双行条目列表。
+/// 绘制 `├─ recent ───[x]─┤` 分割线、空态或双行条目列表。
 pub fn render(buf: &mut Buffer, data: &RecentRender<'_>) {
     let RecentRender {
         panel,
@@ -51,14 +50,14 @@ pub fn render(buf: &mut Buffer, data: &RecentRender<'_>) {
     } = *data;
     super::render_rule(panel, divider.y, buf, focused);
     let label = text::PROMPT_RECENT_SECTION_LABEL;
-    let label_x = divider.x.saturating_add(2);
+    let label_x = divider.x;
     if label_x.saturating_add(label.width() as u16) < divider.right() {
         buf.set_stringn(
             label_x,
             divider.y,
             label,
             label.width(),
-            style::muted_on_border(),
+            style::border_title(),
         );
     }
     if let Some(close) = close_rect(divider) {

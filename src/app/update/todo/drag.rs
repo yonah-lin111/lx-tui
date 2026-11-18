@@ -96,6 +96,7 @@ pub fn finish_todo_drag(state: &mut AppState) -> bool {
         && state.todo.merge_item_into(source_idx, target_idx)
     {
         sync_current_date_todos(state);
+        crate::app::update::sync_all_bound_pages_from_todos(state);
     }
     true
 }

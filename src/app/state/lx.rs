@@ -600,7 +600,7 @@ impl Lx {
     pub fn import_full_text(&mut self, text: &str) {
         self.text_paste = None;
         self.clear_expanded_pastes();
-        let (mode, body) = shell::split_mode(text);
+        let (mode, body) = self.resolve_input_mode(text);
         if self.input == body && self.input_mode == mode {
             self.cursor = self.input.len();
             self.text_selection = None;
@@ -869,6 +869,7 @@ impl Lx {
                 self.apply_history_text(&text);
                 if cursor_at_start {
                     self.cursor = 0;
+                    self.refresh_panel_moved();
                 }
                 self.scroll_cursor_into_view();
             }
@@ -883,7 +884,7 @@ impl Lx {
     /// 并关闭块面板、提及与粘贴面板。
     pub fn replace_input(&mut self, text: &str) {
         self.snapshot();
-        let (mode, body) = shell::split_mode(text);
+        let (mode, body) = self.resolve_input_mode(text);
         self.input = body;
         self.input_mode = mode;
         self.cursor = self.input.len();
@@ -898,11 +899,20 @@ impl Lx {
         self.refresh_panel();
     }
 
-    /// 把历史文本写回输入框：吸收首部 `!`/`！` 恢复模式，压一次撤销快照、光标置末尾。
+    /// 仅支持本地命令的主聊天输入框按首部 `!`/`！` 解析模式；`plain`/`no_shell`/`AiWeb` 保留原文。
+    fn resolve_input_mode(&self, text: &str) -> (LxInputMode, String) {
+        if !self.plain && !self.no_shell && self.entry != LxEntry::AiWeb {
+            shell::split_mode(text)
+        } else {
+            (LxInputMode::Chat, text.to_string())
+        }
+    }
+
+    /// 把历史文本写回输入框：仅支持本地命令时吸收首部 `!`/`！` 恢复模式，压一次撤销快照、光标置末尾。
     fn apply_history_text(&mut self, text: &str) {
         self.text_paste = None;
         self.clear_expanded_pastes();
-        let (mode, body) = shell::split_mode(text);
+        let (mode, body) = self.resolve_input_mode(text);
         if self.input == body && self.input_mode == mode {
             self.cursor = self.input.len();
             self.text_selection = None;

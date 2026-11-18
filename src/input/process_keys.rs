@@ -27,6 +27,31 @@ fn ctrl_o_toggles_tool_detail() {
 }
 
 #[test]
+fn ctrl_t_cycles_thinking_variant() {
+    let mode = alacritty_terminal::term::TermMode::empty();
+    assert_eq!(
+        route(
+            key(KeyCode::Char('t'), KeyModifiers::CONTROL),
+            mode,
+            FocusedContainer::Panes,
+            None,
+            true,
+        ),
+        Some(Routed::Lx(LxInput::CycleThinking))
+    );
+    assert_eq!(
+        route(
+            key(KeyCode::Char('T'), KeyModifiers::CONTROL),
+            mode,
+            FocusedContainer::Panes,
+            None,
+            true,
+        ),
+        Some(Routed::Lx(LxInput::CycleThinking))
+    );
+}
+
+#[test]
 fn alt_arrows_move_the_tool_selection() {
     let mode = alacritty_terminal::term::TermMode::empty();
     assert_eq!(
@@ -81,5 +106,16 @@ fn existing_panels_keep_priority_over_the_new_chords() {
     assert!(
         matches!(routed, Some(Routed::Overlay(_)) | None),
         "浮层优先：{routed:?}"
+    );
+    let routed_t = route(
+        key(KeyCode::Char('t'), KeyModifiers::CONTROL),
+        mode,
+        FocusedContainer::Panes,
+        Some(crate::app::overlay::OverlayKind::Menu),
+        true,
+    );
+    assert!(
+        matches!(routed_t, Some(Routed::Overlay(_)) | None),
+        "浮层优先：{routed_t:?}"
     );
 }

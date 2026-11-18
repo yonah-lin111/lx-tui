@@ -324,13 +324,17 @@ impl Persistence {
                 active,
             } => {
                 let key = prompt_key_for(state, &workspace);
-                let page_values: Vec<(String, String)> = pages
+                let page_values: Vec<crate::db::PromptPageInput> = pages
                     .iter()
-                    .map(|page| (page.name.clone(), page.content.clone()))
+                    .map(|page| crate::db::PromptPageInput {
+                        name: page.name.clone(),
+                        content: page.content.clone(),
+                        todo_binding: page.todo_binding.clone(),
+                    })
                     .collect();
-                let Some(id) =
-                    self.with_db(|db| db.create_prompt(&key, folder_id, &name, &page_values))
-                else {
+                let Some(id) = self.with_db(|db| {
+                    db.create_prompt_with_bindings(&key, folder_id, &name, &page_values)
+                }) else {
                     // 失败：TempPrompt 仍在，保存选择器可重试。
                     return false;
                 };
@@ -444,10 +448,12 @@ impl Persistence {
                 id,
                 name,
                 content,
+                todo_binding,
             } => {
                 let key = prompt_key_for(state, &workspace);
-                let Some(page_id) = self.with_db(|db| db.create_prompt_page(id, &name, &content))
-                else {
+                let Some(page_id) = self.with_db(|db| {
+                    db.create_prompt_page_with_binding(id, &name, &content, todo_binding.as_ref())
+                }) else {
                     return false;
                 };
                 let changed = self.reload_tree(state, &key);
@@ -455,6 +461,38 @@ impl Persistence {
                     update::open_created_page(state, index, id, page_id, &name)
                 });
                 changed || activated
+            }
+            Effect::SetPromptPageTodoBinding {
+                workspace,
+                prompt_id,
+                page_id,
+                binding,
+            } => {
+                if self
+                    .with_db(|db| db.set_prompt_page_todo_binding(page_id, binding.as_ref()))
+                    .is_none()
+                {
+                    return false;
+                }
+                let key = prompt_key_for(state, &workspace);
+                let mut changed = false;
+                for ws in &mut state.workspaces {
+                    if ws.repo_key() != Some(key.as_path()) {
+                        continue;
+                    }
+                    if let Some(page) = ws.prompt_panel.tree.item_mut(prompt_id).and_then(|item| {
+                        item.page_mut(crate::app::prompt::PromptPageId::Saved(page_id))
+                    }) && page.todo_binding != binding
+                    {
+                        page.todo_binding = binding.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    update::sync_prompt_todo_bound_flag(state);
+                    state.prompt_resize_pending = true;
+                }
+                changed
             }
             Effect::DeletePage {
                 workspace,

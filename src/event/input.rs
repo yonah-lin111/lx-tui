@@ -554,10 +554,14 @@ fn cut_lx_selection(state: &mut AppState) -> bool {
             return false;
         };
         if target.lx.btw_editing() || target.lx.agents_editing() {
-            (
-                target.lx.with_active_editor(|editor| editor.cut_selected()),
-                true,
-            )
+            let text = target.lx.with_active_editor(|editor| {
+                let text = editor.cut_selected();
+                if text.is_some() {
+                    editor.end_history_browse();
+                }
+                text
+            });
+            (text, true)
         } else if let Some(task) = target.lx.task.as_mut() {
             let text = match task.tab {
                 crate::app::state::TaskTab::Btw => target.lx.btw.search.cut_selected(),

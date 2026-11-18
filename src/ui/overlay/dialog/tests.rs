@@ -327,6 +327,7 @@ fn confirm_question_wraps_and_dialog_grows() {
                 name: name.to_string(),
                 content: "body".into(),
                 updated_at: 0,
+                todo_binding: None,
             }],
             active_page: page_id,
         }],

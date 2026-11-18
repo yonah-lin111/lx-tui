@@ -350,6 +350,7 @@ fn unknown_command(draft: &str) -> Option<String> {
 pub(crate) fn clear(state: &mut AppState, pane: PaneId) {
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.with_active_editor(|editor| {
+            editor.end_history_browse();
             editor.clear();
             editor.slash = None;
         });

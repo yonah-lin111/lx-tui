@@ -22,6 +22,7 @@ fn demo_state() -> AppState {
                 name: "Page 1".into(),
                 content: "alpha".into(),
                 updated_at: 100,
+                todo_binding: None,
             }],
         },
         PromptRecord {
@@ -36,6 +37,7 @@ fn demo_state() -> AppState {
                 name: "Page 1".into(),
                 content: "beta".into(),
                 updated_at: 200,
+                todo_binding: None,
             }],
         },
     ];
@@ -124,6 +126,7 @@ fn recent_rows_for_workspace_ignore_pinned_prompt_panel() {
                 name: "Pinned page".into(),
                 content: "pinned".into(),
                 updated_at: 300,
+                todo_binding: None,
             }],
         }],
     );

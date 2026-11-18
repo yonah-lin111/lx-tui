@@ -178,6 +178,10 @@ pub struct AppState {
     pub prompt_recent_hover: Option<usize>,
     /// 拖拽最近修改页面抽屉滚动条 thumb 时相对顶部的抓取偏移。
     pub prompt_recent_scroll_drag: Option<u16>,
+    /// 鼠标悬停在 Prompt 底部固定 Todo 栏的交互区；None 表示未悬停。
+    pub prompt_todo_hover: Option<PromptTodoHover>,
+    /// 拖拽 Prompt 底部固定 Todo 栏滚动条 thumb 时相对顶部的抓取偏移。
+    pub prompt_todo_scroll_drag: Option<u16>,
     /// prompt 视图几何需要按抽屉高度重算（切换抽屉/页数量变化时置位）。
     pub prompt_resize_pending: bool,
     /// 正在拖动的提示词列表行；None 表示未拖拽。仅一次 Down→Up 内有效。
@@ -296,6 +300,10 @@ pub struct AppState {
     pub skill_inventory: BTreeMap<Option<PathBuf>, StartupCount>,
     /// 全局已发送 prompt 历史（跨窗格/工作区/会话共享；末尾为最近使用）。
     pub prompt_history: PromptHistory,
+    /// Subagent 详情追问框（`DetailComposer`）进程内输入历史（纯内存，不落库）。
+    pub agent_detail_history: PromptHistory,
+    /// BTW 详情追问框（`DetailComposer`）进程内输入历史（纯内存，不落库）。
+    pub btw_detail_history: PromptHistory,
     /// 全局 todo 列表状态（不随工作区变化；跟随所在数据库）。
     pub todo: TodoPanel,
     /// 拖拽 todo 滚动条 thumb 时相对顶部的抓取偏移。
@@ -422,6 +430,8 @@ impl AppState {
             prompt_tree_hover: None,
             prompt_recent_hover: None,
             prompt_recent_scroll_drag: None,
+            prompt_todo_hover: None,
+            prompt_todo_scroll_drag: None,
             prompt_resize_pending: false,
             prompt_drag: None,
             menu_hover: false,
@@ -481,6 +491,8 @@ impl AppState {
             mcp_catalog: BTreeMap::new(),
             skill_inventory: BTreeMap::new(),
             prompt_history: PromptHistory::new(),
+            agent_detail_history: PromptHistory::new(),
+            btw_detail_history: PromptHistory::new(),
             todo: TodoPanel::new(),
             todo_scroll_drag: None,
             todo_hover: None,

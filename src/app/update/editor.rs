@@ -74,7 +74,13 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
         return;
     }
     sync_mention_root(state);
+    super::prompt::sync_prompt_todo_bound_flag(state);
+    let before_target = current_editing_page_key(state);
+    let prev_status = state.prompt.first_template_status();
     if route_panel(state, &command) {
+        if before_target.is_some() && before_target == current_editing_page_key(state) {
+            super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+        }
         return;
     }
     if let Some((start, end)) = prompt_selection_bounds(state) {
@@ -92,12 +98,17 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
             if state.prompt.replace_range(start, end, &insert) {
                 clear_selection(state);
             }
+            crate::app::update::flush_prompt_todo_action(state);
+            if before_target.is_some() && before_target == current_editing_page_key(state) {
+                super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+            }
             return;
         }
         clear_selection(state);
     } else if super::prompt_selection_range(state).is_some() {
         clear_selection(state);
     }
+    let is_undo_redo = matches!(command, EditorCommand::Undo | EditorCommand::Redo);
     match command {
         EditorCommand::InsertChar(ch) => state.prompt.insert_char(ch),
         EditorCommand::InsertText(text) => state.prompt.insert_str(&text),
@@ -133,13 +144,16 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
         EditorCommand::PagePrev => {
             state.prompt.clear_panel();
             super::switch_prompt_page(state, -1);
+            return;
         }
         EditorCommand::PageNext => {
             state.prompt.clear_panel();
             super::switch_prompt_page(state, 1);
+            return;
         }
         EditorCommand::NewPage => {
             super::advance_or_create_prompt_page(state);
+            return;
         }
         EditorCommand::Undo => state.prompt.undo(),
         EditorCommand::Redo => state.prompt.redo(),
@@ -152,6 +166,31 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
         | EditorCommand::TogglePageList
         | EditorCommand::ToggleRecentPages => {}
     }
+    crate::app::update::flush_prompt_todo_action(state);
+    if before_target.is_some() && before_target == current_editing_page_key(state) {
+        if is_undo_redo {
+            super::prompt::sync_bound_todo_for_undo(state);
+        } else {
+            super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+        }
+    }
+}
+
+/// 当前正在编辑的 `(工作区, 编辑目标, 当前页 id)` 身份键；仅用于区分原地编辑与切页。
+fn current_editing_page_key(
+    state: &AppState,
+) -> Option<(usize, PromptEditing, crate::app::prompt::PromptPageId)> {
+    let ws = state.prompt_workspace();
+    let panel = &state.workspaces.get(ws)?.prompt_panel;
+    if panel.mode == PromptMode::Tree {
+        return None;
+    }
+    let editing = panel.editing?;
+    let active_page = match editing {
+        PromptEditing::Item(id) => panel.tree.item(id).map(|item| item.active_page),
+        PromptEditing::Temp(id) => panel.temp(id).map(|temp| temp.active_page),
+    }?;
+    Some((ws, editing, active_page))
 }
 
 /// 块命令面板打开时的按键优先：上下选择、回车确认、Esc 关闭；返回是否消费。
@@ -263,6 +302,7 @@ fn route_slash_panel(state: &mut AppState, command: &EditorCommand) -> bool {
             let confirmed = state.prompt.slash_confirm();
             if confirmed {
                 crate::app::update::flush_prompt_title_action(state);
+                crate::app::update::flush_prompt_todo_action(state);
             }
             confirmed
         }
@@ -414,6 +454,11 @@ pub(crate) fn swap_display_prompt(state: &mut AppState, from: usize, to: usize) 
 /// 恢复目标工作区的 prompt 视图：已绑定条目/临时提示词（且仍在）保持编辑；
 /// 否则绑定该工作区恒保留的空白 default temp（缺失时新建）；树视图下缓冲内容已过期，重载为空正文。
 pub(crate) fn restore_prompt_view(state: &mut AppState, index: usize) {
+    restore_prompt_view_inner(state, index);
+    super::prompt::sync_prompt_todo_bound_flag(state);
+}
+
+fn restore_prompt_view_inner(state: &mut AppState, index: usize) {
     let Some(workspace) = state.workspaces.get(index) else {
         return;
     };
@@ -489,6 +534,8 @@ pub fn release_prompt_pin(state: &mut AppState) {
     swap_display_prompt(state, pinned, state.active_workspace);
     clear_selection(state);
     state.prompt_drag = None; // 拖拽现场不跨面板/工作区存活
+    state.prompt_todo_hover = None;
+    state.prompt_todo_scroll_drag = None;
 }
 
 /// 写入文件提及扫描结果；按编辑器标识路由到显示中或挂起的草稿，工作区已关则丢弃。
@@ -597,8 +644,15 @@ pub fn hover_slash(state: &mut AppState, index: usize) -> bool {
 
 /// 鼠标点选斜杠命令条目：确认插入模板。
 pub fn select_slash(state: &mut AppState, index: usize) {
+    super::prompt::sync_prompt_todo_bound_flag(state);
+    let before_target = current_editing_page_key(state);
+    let prev_status = state.prompt.first_template_status();
     state.prompt.slash_confirm_at(index);
     crate::app::update::flush_prompt_title_action(state);
+    crate::app::update::flush_prompt_todo_action(state);
+    if before_target.is_some() && before_target == current_editing_page_key(state) {
+        super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+    }
 }
 
 /// 滚轮在斜杠命令面板上滚动可见窗口：`base` 为当前窗口起点；高亮不动。
@@ -640,12 +694,22 @@ pub fn delete_template_block(state: &mut AppState, start_line: usize) -> bool {
 
 /// 切换模板块状态 todo → in_progress → done（单步撤销）；返回是否产生变更。
 pub fn toggle_template_status(state: &mut AppState, start_line: usize) -> bool {
-    state.prompt.toggle_template_status(start_line)
+    let prev_status = state.prompt.first_template_status();
+    let changed = state.prompt.toggle_template_status(start_line);
+    if changed {
+        super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+    }
+    changed
 }
 
 /// 循环本页 `&&&` 模板块状态（标题行状态标签点击）；无块时返回 false。
 pub fn cycle_page_template_status(state: &mut AppState) -> bool {
-    state.prompt.cycle_template_status()
+    let prev_status = state.prompt.first_template_status();
+    let changed = state.prompt.cycle_template_status();
+    if changed {
+        super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+    }
+    changed
 }
 
 /// 清理补充块内未填写的空项（单步撤销）；返回是否产生变更。

@@ -205,6 +205,11 @@ fn targets(
         {
             targets.push((TooltipTarget::PromptRecentClose, rect));
         }
+        if let Some(rect) =
+            ui::right_panel::prompt::frame::prompt_todo_collapse_rect(view.right_panel, state)
+        {
+            targets.push((TooltipTarget::PromptTodoCollapse, rect));
+        }
         if mode == crate::app::prompt::PromptMode::Editor {
             if let Some(rect) =
                 ui::right_panel::prompt::frame::prompt_status_rect(view.right_panel, state)

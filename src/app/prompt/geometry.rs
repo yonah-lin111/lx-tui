@@ -4,7 +4,10 @@
 //! 文本区与滚动条等渲染专属几何仍留在 `ui::right_panel::prompt::geometry`。
 
 use ratatui::layout::Rect;
+use unicode_width::UnicodeWidthChar;
 
+use crate::app::state::todo::ResolvedTodoBinding;
+use crate::db::todo::{TodoPriority, TodoStatus};
 use crate::tiling::pane_inner_rect;
 
 use super::{MAX_RECENT_PAGES, RECENT_MIN_VISIBLE_ENTRIES};
@@ -20,7 +23,20 @@ pub const PROMPT_TREE_HEADER_HEIGHT: u16 = 2;
 /// 块左侧色条占位（`▎` + 0 列间隔）；右侧不再占位。
 pub const PROMPT_BLOCK_GUTTER_LEFT: u16 = 1;
 
-/// 主视图与底部 recent 抽屉的上下分割几何。
+/// 底部固定 Todo 栏单条目最多占用的视觉行数（与右侧 Todo 面板一致）。
+pub const PROMPT_TODO_MAX_ITEM_ROWS: usize = 3;
+/// 底部固定 Todo 栏状态框起始列偏移（相对内容区左缘 `area.x`）。
+pub const PROMPT_TODO_STATUS_OFFSET: u16 = 1;
+/// 底部固定 Todo 栏状态框宽度（`[ ]` / `[~]` / `[x]`）。
+pub const PROMPT_TODO_STATUS_WIDTH: u16 = 3;
+/// 底部固定 Todo 栏优先级徽标起始列偏移（`status + 1`）。
+pub const PROMPT_TODO_PRIORITY_OFFSET: u16 = 5;
+/// 底部固定 Todo 栏树形连线起始列偏移（`prio + 1`）。
+pub const PROMPT_TODO_BRANCH_OFFSET: u16 = 8;
+/// 底部固定 Todo 栏聚合组正文起始列偏移（`branch + 3`）。
+pub const PROMPT_TODO_GROUP_TEXT_OFFSET: u16 = 11;
+
+/// 主视图、可选 `recent` 抽屉与可选底部固定 Todo 栏的上下分割几何。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PromptBodySplit {
     /// 上方主视图（文本/列表，不含右侧滚动条槽）。
@@ -35,13 +51,244 @@ pub struct PromptBodySplit {
     pub recent_scrollbar: Option<Rect>,
     /// 抽屉实际可见条目数（0 表示空态行）。
     pub visible_entries: usize,
+    /// 底部固定 Todo 栏分割线行（整行 `├─ todo ─── [x] ─┤`）；未绑定或压制时 None。
+    pub todo_divider: Option<Rect>,
+    /// 底部固定 Todo 栏内容区（不含右侧滚动条槽）。
+    pub todo_text: Option<Rect>,
+    /// 底部固定 Todo 栏右侧独立滚动条槽。
+    pub todo_scrollbar: Option<Rect>,
+    /// 底部固定 Todo 栏实际可见行数。
+    pub todo_visible_rows: usize,
 }
 
-/// 分割主视图与底部抽屉：抽屉高度按内容区一半内的容量动态增长（1 行分割线 + 每条 2 行），
-/// 非空记录至少 2 条、至多 `MAX_RECENT_PAGES` 条；空态固定占 2 行；半屏放不下最低 2 条时收起。
+/// 底部固定 Todo 栏的单行视觉布局（app 算高度、ui 渲染与命中唯一真源）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoundTodoRow {
+    Missing,
+    Item {
+        text: String,
+        status: TodoStatus,
+        priority: TodoPriority,
+        show_status: bool,
+        show_priority: bool,
+        grouped: bool,
+        branch: &'static str,
+    },
+}
+
+/// 底部固定 Todo 栏视觉行集合。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BoundTodoLayout {
+    pub rows: Vec<BoundTodoRow>,
+}
+
+/// 计算绑定 Todo 在给定内容区宽度下的视觉行布局（与 Todo 面板同口径）。
+pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> BoundTodoLayout {
+    let width = usize::from(content_width);
+    let mut rows = Vec::new();
+    match resolved {
+        ResolvedTodoBinding::Missing => {
+            rows.push(BoundTodoRow::Missing);
+        }
+        ResolvedTodoBinding::Item { record, .. } => {
+            let first_w = width
+                .saturating_sub(usize::from(PROMPT_TODO_BRANCH_OFFSET))
+                .max(1);
+            let cont_w = width
+                .saturating_sub(usize::from(PROMPT_TODO_PRIORITY_OFFSET))
+                .max(1);
+            let lines =
+                wrap_clamped_indented(&record.text, first_w, cont_w, PROMPT_TODO_MAX_ITEM_ROWS);
+            for (line_idx, text) in lines.into_iter().enumerate() {
+                rows.push(BoundTodoRow::Item {
+                    text,
+                    status: record.status,
+                    priority: record.priority,
+                    show_status: line_idx == 0,
+                    show_priority: line_idx == 0,
+                    grouped: false,
+                    branch: "",
+                });
+            }
+        }
+        ResolvedTodoBinding::Group { records, .. } => {
+            let count = records.len();
+            let anchor_member = count.saturating_sub(1) / 2;
+            let best_priority = records.iter().map(|r| r.priority).min().unwrap_or_default();
+            let text_w = width
+                .saturating_sub(usize::from(PROMPT_TODO_GROUP_TEXT_OFFSET))
+                .max(1);
+            for (member_idx, record) in records.iter().enumerate() {
+                let lines =
+                    wrap_clamped_indented(&record.text, text_w, text_w, PROMPT_TODO_MAX_ITEM_ROWS);
+                for (line_idx, text) in lines.into_iter().enumerate() {
+                    let branch = group_branch_glyph(member_idx, count, line_idx);
+                    rows.push(BoundTodoRow::Item {
+                        text,
+                        status: record.status,
+                        priority: best_priority,
+                        show_status: member_idx == anchor_member && line_idx == 0,
+                        show_priority: member_idx == anchor_member && line_idx == 0,
+                        grouped: true,
+                        branch,
+                    });
+                }
+            }
+        }
+    }
+    BoundTodoLayout { rows }
+}
+
+fn group_branch_glyph(offset: usize, count: usize, line_offset: usize) -> &'static str {
+    if line_offset > 0 {
+        return if offset + 1 < count { "│  " } else { "   " };
+    }
+    if offset == 0 {
+        "┌─ "
+    } else if offset + 1 < count {
+        "├─ "
+    } else {
+        "└─ "
+    }
+}
+
+fn wrap_clamped_indented(
+    text: &str,
+    first_width: usize,
+    cont_width: usize,
+    max_rows: usize,
+) -> Vec<String> {
+    let first_width = first_width.max(1);
+    let cont_width = cont_width.max(1);
+    let max_rows = max_rows.max(1);
+    let line_limit = |idx: usize| if idx == 0 { first_width } else { cont_width };
+    let mut lines = Vec::new();
+    for raw_line in text.split('\n') {
+        let mut current = String::new();
+        let mut col = 0usize;
+        for ch in raw_line.chars() {
+            let cells = ch.width().unwrap_or(0);
+            let limit = line_limit(lines.len());
+            if col + cells > limit && col > 0 {
+                lines.push(std::mem::take(&mut current));
+                col = 0;
+            }
+            current.push(ch);
+            col += cells;
+        }
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    if lines.len() > max_rows {
+        lines.truncate(max_rows);
+        let last_width = if max_rows <= 1 {
+            first_width
+        } else {
+            cont_width
+        };
+        if let Some(last) = lines.last_mut() {
+            *last = truncate_ellipsis(last, last_width);
+        }
+    }
+    lines
+}
+
+fn truncate_ellipsis(line: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in line.chars() {
+        let cells = ch.width().unwrap_or(0);
+        if used + cells > width - 1 {
+            break;
+        }
+        out.push(ch);
+        used += cells;
+    }
+    out.push('…');
+    out
+}
+
+/// 分割主视图与底部抽屉（无绑定 Todo 时使用）。
 pub fn prompt_body_split(panel: Rect, recent_open: bool, recent_count: usize) -> PromptBodySplit {
+    prompt_body_split_with_todo(panel, recent_open, recent_count, 0, false)
+}
+
+/// 分割主视图、可选 `recent` 抽屉（中下）与可选绑定 Todo 固定栏（最底）。
+///
+/// 布局顺序自上而下：`main` → `[recent]` → `[bound todo]`；折叠时保留 1 行分割线贴底，
+/// 极端矮屏先保证上方至少 2 行，放不下时自动收起底部 Todo 栏。
+pub fn prompt_body_split_with_todo(
+    panel: Rect,
+    recent_open: bool,
+    recent_count: usize,
+    bound_todo_rows: usize,
+    todo_collapsed: bool,
+) -> PromptBodySplit {
     let inner = pane_inner_rect(panel);
     let body = prompt_body_rect(inner);
+    if body.height == 0 {
+        return suppressed_split(body);
+    }
+
+    let (body_above_todo, todo_divider, todo_text, todo_scrollbar, todo_visible_rows) =
+        if bound_todo_rows > 0 && todo_collapsed && body.height >= 3 {
+            let div_y = body.bottom() - 1;
+            let divider = Rect::new(body.x, div_y, body.width, 1);
+            let above = Rect {
+                height: body.height - 1,
+                ..body
+            };
+            (above, Some(divider), None, None, 0)
+        } else if bound_todo_rows > 0 && !todo_collapsed && body.height >= 4 {
+            let max_todo = (body.height / 2).min(body.height.saturating_sub(2));
+            // 1 行顶部分割线 + bound_todo_rows 行条目 + 1 行内底呼吸空行。
+            let desired = u16::try_from(bound_todo_rows.saturating_add(2)).unwrap_or(u16::MAX);
+            let todo_height = desired.min(max_todo);
+            if todo_height >= 2 {
+                let div_y = body.bottom() - todo_height;
+                let divider = Rect::new(body.x, div_y, body.width, 1);
+                // 高度 >= 3 时底部固定保留 1 行空行；极矮屏（todo_height == 2）优先保住 1 行内容。
+                let content_height = if todo_height >= 3 { todo_height - 2 } else { 1 };
+                let content = Rect::new(body.x, div_y + 1, body.width, content_height);
+                let scrollbar = (body.width >= 2).then_some(Rect::new(
+                    body.right() - 1,
+                    content.y,
+                    1,
+                    content.height,
+                ));
+                let text = body_text_rect(content);
+                let above = Rect {
+                    height: body.height - todo_height,
+                    ..body
+                };
+                (
+                    above,
+                    Some(divider),
+                    Some(text),
+                    scrollbar,
+                    usize::from(content.height),
+                )
+            } else {
+                (body, None, None, None, 0)
+            }
+        } else {
+            (body, None, None, None, 0)
+        };
+
+    let mut split = split_main_and_recent(body_above_todo, recent_open, recent_count);
+    split.todo_divider = todo_divider;
+    split.todo_text = todo_text;
+    split.todo_scrollbar = todo_scrollbar;
+    split.todo_visible_rows = todo_visible_rows;
+    split
+}
+
+fn split_main_and_recent(body: Rect, recent_open: bool, recent_count: usize) -> PromptBodySplit {
     if !recent_open || body.height == 0 {
         return suppressed_split(body);
     }
@@ -95,6 +342,10 @@ pub fn prompt_body_split(panel: Rect, recent_open: bool, recent_count: usize) ->
         recent_text: Some(recent_text),
         recent_scrollbar: scrollbar,
         visible_entries: visible,
+        todo_divider: None,
+        todo_text: None,
+        todo_scrollbar: None,
+        todo_visible_rows: 0,
     }
 }
 
@@ -113,6 +364,10 @@ fn suppressed_split(body: Rect) -> PromptBodySplit {
         recent_text: None,
         recent_scrollbar: None,
         visible_entries: 0,
+        todo_divider: None,
+        todo_text: None,
+        todo_scrollbar: None,
+        todo_visible_rows: 0,
     }
 }
 

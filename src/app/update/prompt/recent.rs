@@ -173,7 +173,11 @@ pub fn open_prompt_page(state: &mut AppState, item_id: i64, page_id: PromptPageI
         item.active_page = page;
         panel.mode = PromptMode::Editor;
         panel.editing = Some(PromptEditing::Item(item_id));
+        panel.todo_scroll = 0;
     }
+    state.prompt_todo_hover = None;
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
     if let (Some(page_id), Some(cwd)) = (page.saved(), cwd) {
         state.effects.push(Effect::SetActivePage {
             workspace: cwd,
@@ -214,9 +218,17 @@ fn move_prompt_recent(state: &mut AppState, direction: isize, panel: Rect) -> bo
     if rows.is_empty() {
         return false;
     }
-    let visible = crate::app::prompt::geometry::prompt_body_split(panel, true, rows.len())
-        .visible_entries
-        .max(1);
+    let bound_todo_rows = super::todo_bind::prompt_bound_todo_rows(state, panel);
+    let todo_collapsed = state.prompt_owner().prompt_panel.todo_collapsed;
+    let visible = crate::app::prompt::geometry::prompt_body_split_with_todo(
+        panel,
+        true,
+        rows.len(),
+        bound_todo_rows,
+        todo_collapsed,
+    )
+    .visible_entries
+    .max(1);
     let hovered = state.prompt_recent_hover;
     let workspace = state.prompt_workspace();
     let Some(workspace_state) = state.workspaces.get_mut(workspace) else {

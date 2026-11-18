@@ -86,3 +86,120 @@ fn prompt_body_split_keeps_empty_state_row() {
     assert_eq!(split.recent_text.expect("empty row").height, 1);
     assert!(split.recent_scrollbar.expect("gutter").height == 1);
 }
+
+#[test]
+fn prompt_body_split_with_todo_places_todo_at_bottom_below_recent() {
+    let panel = Rect::new(0, 0, 40, 30);
+    let body = prompt_body_rect(pane_inner_rect(panel));
+    let split = prompt_body_split_with_todo(panel, true, 10, 3, false);
+    let todo_div = split.todo_divider.expect("todo divider");
+    let todo_text = split.todo_text.expect("todo text");
+    let recent_div = split.recent_divider.expect("recent divider");
+    let recent_text = split.recent_text.expect("recent text");
+
+    // 顺序：main < recent_divider < recent_text < todo_divider < todo_text < 1 行底空行 == body.bottom().
+    assert!(split.main.bottom() <= recent_div.y);
+    assert_eq!(recent_div.y + 1, recent_text.y);
+    assert_eq!(recent_text.bottom(), todo_div.y);
+    assert_eq!(todo_div.y + 1, todo_text.y);
+    assert_eq!(todo_text.height, 3);
+    assert_eq!(
+        todo_text.bottom() + 1,
+        body.bottom(),
+        "底部保留 1 行呼吸空行"
+    );
+    assert_eq!(split.todo_visible_rows, 3);
+}
+
+#[test]
+fn prompt_body_split_with_todo_collapsed_docks_one_row_divider_at_bottom() {
+    let panel = Rect::new(0, 0, 40, 20);
+    let body = prompt_body_rect(pane_inner_rect(panel));
+    let split = prompt_body_split_with_todo(panel, false, 0, 3, true);
+    let todo_div = split.todo_divider.expect("collapsed divider");
+    assert_eq!(todo_div.y, body.bottom() - 1);
+    assert_eq!(todo_div.height, 1);
+    assert!(split.todo_text.is_none());
+    assert!(split.todo_scrollbar.is_none());
+    assert_eq!(split.todo_visible_rows, 0);
+    assert_eq!(split.main.bottom(), todo_div.y);
+}
+
+#[test]
+fn prompt_body_split_with_todo_suppresses_when_too_short() {
+    let tiny = Rect::new(0, 0, 40, 7);
+    let split = prompt_body_split_with_todo(tiny, false, 0, 2, false);
+    assert!(split.todo_divider.is_none());
+    assert!(split.todo_text.is_none());
+    assert_eq!(split.todo_visible_rows, 0);
+}
+
+#[test]
+fn bound_todo_layout_formats_group_tree_and_missing() {
+    use crate::app::state::todo::ResolvedTodoBinding;
+    use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
+
+    let missing = bound_todo_layout(&ResolvedTodoBinding::Missing, 30);
+    assert_eq!(missing.rows, vec![BoundTodoRow::Missing]);
+
+    let mut g1 = TodoRecord::new_on(
+        "2026-11-18",
+        "alpha",
+        TodoStatus::InProgress,
+        TodoPriority::P2,
+        0,
+    );
+    g1.id = "g1".into();
+    let mut g2 = TodoRecord::new_on(
+        "2026-11-18",
+        "beta",
+        TodoStatus::InProgress,
+        TodoPriority::P0,
+        1,
+    );
+    g2.id = "g2".into();
+    let mut g3 = TodoRecord::new_on(
+        "2026-11-18",
+        "gamma",
+        TodoStatus::InProgress,
+        TodoPriority::P1,
+        2,
+    );
+    g3.id = "g3".into();
+
+    let group_layout = bound_todo_layout(
+        &ResolvedTodoBinding::Group {
+            date: "2026-11-18".into(),
+            group_id: "tgrp".into(),
+            records: vec![g1, g2, g3],
+        },
+        40,
+    );
+    assert_eq!(group_layout.rows.len(), 3);
+    assert!(matches!(
+        &group_layout.rows[0],
+        BoundTodoRow::Item {
+            show_status: false,
+            branch: "┌─ ",
+            ..
+        }
+    ));
+    assert!(matches!(
+        &group_layout.rows[1],
+        BoundTodoRow::Item {
+            show_status: true,
+            show_priority: true,
+            priority: TodoPriority::P0,
+            branch: "├─ ",
+            ..
+        }
+    ));
+    assert!(matches!(
+        &group_layout.rows[2],
+        BoundTodoRow::Item {
+            show_status: false,
+            branch: "└─ ",
+            ..
+        }
+    ));
+}

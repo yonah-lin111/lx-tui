@@ -39,8 +39,7 @@ use self::text::*;
 
 use self::mention::MentionState;
 use super::markdown::{
-    self, BlockPanel, MentionEntry, MentionPanel, SlashItem, SlashPanel, WorktreeBinding,
-    WorktreeCandidate,
+    self, BlockPanel, MentionEntry, SlashItem, SlashPanel, WorktreeBinding, WorktreeCandidate,
 };
 use crate::tiling::PaneId;
 
@@ -64,6 +63,15 @@ pub enum PromptTitleAction {
         original_title: Option<String>,
         content: String,
     },
+}
+
+/// `/todo` 命令与二级选择器触发后的待办动作（由 `app::update` 消费）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptTodoAction {
+    /// 打开 TodoChooser 或按最新过滤词重算候选。
+    RefreshChooser(String),
+    /// 绑定或解绑当前编辑页 Todo（`None` 表示解绑）。
+    SetBinding(Option<crate::db::PromptTodoBinding>),
 }
 
 /// prompt 右栏：全局面板标识与可编辑 markdown 文本状态。
@@ -92,6 +100,8 @@ pub struct Prompt {
     custom: Vec<SlashItem>,
     /// 显示中工作区是否有 git 仓库（决定 `/gitWorkTree` 候选）。
     worktree_available: bool,
+    /// 当前编辑页是否已绑定 Todo（决定 `/removeTodo` 候选）。
+    page_todo_bound: bool,
     /// 文件提及面板状态；含扫描缓存与在途代号。
     mention: MentionState,
     /// 粘贴提案状态机：在途读取、二级面板与待清理标记。
@@ -108,6 +118,8 @@ pub struct Prompt {
     refer: Option<crate::app::markdown::ReferPanel>,
     /// `/title` 确认后暂存的待办动作。
     pending_title_action: Option<PromptTitleAction>,
+    /// `/todo` 确认或过滤后暂存的待办动作。
+    pending_todo_action: Option<PromptTodoAction>,
     /// 面板压制标记：Esc 关闭或确认插入后，等待下一次文本编辑再重算（移动不解除）。
     panel_suppressed: bool,
     /// 当前是否处于已保存状态；任何文本写操作置 false。
@@ -196,6 +208,7 @@ impl Prompt {
             slash: None,
             custom: Vec::new(),
             worktree_available: false,
+            page_todo_bound: false,
             mention: MentionState::default(),
             paste: PasteState::default(),
             text_paste: TextPasteState::default(),
@@ -204,6 +217,7 @@ impl Prompt {
             preview_drag: None,
             refer: None,
             pending_title_action: None,
+            pending_todo_action: None,
             panel_suppressed: false,
             is_saved: true,
             revision: 0,
@@ -219,6 +233,11 @@ impl Prompt {
     /// 取走待处理的 `/title` 动作。
     pub fn take_title_action(&mut self) -> Option<PromptTitleAction> {
         self.pending_title_action.take()
+    }
+
+    /// 取走待处理的 `/todo` 动作。
+    pub fn take_todo_action(&mut self) -> Option<PromptTodoAction> {
+        self.pending_todo_action.take()
     }
 
     /// 当前文本。
@@ -337,6 +356,7 @@ impl Prompt {
         self.slash = None;
         self.mention.clear();
         self.refer = None;
+        self.pending_todo_action = None;
         self.paste.close();
         self.text_paste.cancel();
         self.expanded_pastes.clear();
@@ -385,6 +405,7 @@ impl Prompt {
         self.slash = None;
         self.mention.clear();
         self.refer = None;
+        self.pending_todo_action = None;
         self.paste.close();
         self.text_paste.cancel();
         self.expanded_pastes.clear();
@@ -562,142 +583,6 @@ impl Prompt {
         push_bounded(&mut self.undo, current);
         self.clear_expanded_pastes();
         self.restore(snapshot);
-    }
-
-    /// 压制补全面板直到下一次文本编辑（粘贴不是“正在输入”，移动也不解除）。
-    ///
-    /// 粘贴普通文本后调用：清掉当次插入触发的候选面板并作废在途扫描，
-    /// 否则紧跟的 Enter 会把粘贴文本尾部当触发词替换成候选原文。
-    pub fn suppress_completion_panels(&mut self) {
-        self.panel = None;
-        self.slash = None;
-        self.refer = None;
-        self.mention.clear();
-        self.panel_suppressed = true;
-    }
-
-    ///
-    /// 同时作废在途的提及扫描结果，避免失焦后异步结果把面板重新弹出。
-    pub fn clear_panel(&mut self) {
-        // 失焦/收起编辑器等同“外部点击”：未确认的粘贴提案先回滚，
-        // 占位文本不得留在缓冲里被自动保存落库。
-        self.paste_cancel();
-        self.text_paste_cancel();
-        self.clear_preview_selection();
-        self.panel = None;
-        self.slash = None;
-        self.mention.clear();
-        self.mention.unsuppress();
-        self.refer = None;
-        self.panel_suppressed = false;
-    }
-
-    /// 关闭 `#`、`/`、`@` 与快捷引用补全面板，但不回滚待确认的粘贴提案（供编辑区右键菜单使用）。
-    pub fn dismiss_completion_panels(&mut self) {
-        self.panel = None;
-        self.slash = None;
-        self.mention.clear();
-        self.refer = None;
-    }
-
-    /// 当前文件提及面板；未打开时为 None。
-    pub fn mention(&self) -> Option<&MentionPanel> {
-        self.mention.panel()
-    }
-
-    /// 标记 `@` 文件缓存过期（工具写盘/重新聚焦）。
-    pub fn mark_mention_cache_dirty(&mut self) {
-        self.mention.mark_cache_dirty();
-    }
-
-    /// 取根选择器高亮索引；选择器未显示时为 None。
-    pub fn mention_chooser(&self) -> Option<usize> {
-        self.mention.chooser()
-    }
-
-    /// 提及面板（选择器或文件候选）是否可见。
-    pub fn mention_active(&self) -> bool {
-        self.mention.view_open()
-    }
-
-    /// 提及文件扫描是否在途中。
-    pub fn mention_loading(&self) -> bool {
-        self.mention.is_loading()
-    }
-
-    /// 提及面板当前活跃 Tab。
-    pub fn mention_tab(&self) -> MentionTab {
-        self.mention.tab()
-    }
-
-    /// 提及面板切换 Tab：左右切换；未打开返回 false。
-    pub fn mention_switch_tab(&mut self, delta: isize) -> bool {
-        self.mention.switch_tab(delta)
-    }
-
-    /// 提及面板直接设置 Tab。
-    pub fn mention_set_tab(&mut self, tab: MentionTab) -> bool {
-        self.mention.set_tab(tab)
-    }
-
-    /// 同步引用文件夹快照。
-    pub fn sync_referenced_folders(
-        &mut self,
-        folders: &[crate::app::referenced::ReferencedFolder],
-    ) {
-        self.mention.sync_referenced_folders(folders);
-    }
-
-    /// 同步 `@` 面板的 skill 列表快照。
-    pub fn set_mention_skills(&mut self, skills: Vec<crate::skills::SkillEntry>) {
-        self.mention.set_skills(skills);
-        self.mention.refresh_if_active(&self.text, self.cursor);
-    }
-
-    /// 同步 `@` 面板的 MCP server 列表快照。
-    pub fn set_mention_mcp_servers(&mut self, servers: Vec<McpMentionEntry>) {
-        self.mention.set_mcp_servers(servers);
-        self.mention.refresh_if_active(&self.text, self.cursor);
-    }
-
-    /// 获取过滤后的已启用 skill 列表。
-    pub fn mention_filtered_skills(&self) -> Vec<&crate::skills::SkillEntry> {
-        self.mention.filtered_skills()
-    }
-
-    /// 获取过滤后的 MCP server 列表。
-    pub fn mention_filtered_mcp_servers(&self) -> Vec<&McpMentionEntry> {
-        self.mention.filtered_mcp_servers()
-    }
-
-    /// refDir 高亮索引。
-    pub fn mention_ref_active(&self) -> usize {
-        self.mention.ref_active()
-    }
-
-    /// refDir 窗口锚点。
-    pub fn mention_ref_anchor(&self) -> usize {
-        self.mention.ref_anchor()
-    }
-
-    /// refDir 显式视口。
-    pub fn mention_ref_viewport(&self) -> Option<usize> {
-        self.mention.ref_viewport()
-    }
-
-    /// 过滤后的引用文件夹列表。
-    pub fn mention_filtered_ref_folders(&self) -> Vec<&crate::app::referenced::ReferencedFolder> {
-        self.mention.filtered_ref_folders()
-    }
-
-    /// 当前提及触发信息。
-    pub fn mention_trigger(&self) -> Option<&markdown::MentionTrigger> {
-        self.mention.trigger()
-    }
-
-    /// 提及面板标题后缀：绑定 linked worktree 且已选定取根时为 `main` / `wt`。
-    pub fn mention_root_label(&self) -> Option<&'static str> {
-        self.mention.root_label(&self.text, self.cursor)
     }
 
     /// 提及面板打开时按偏移循环移动高亮；返回是否消费该按键。

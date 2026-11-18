@@ -324,6 +324,7 @@ pub fn apply_todo_list(state: &mut AppState, items: Vec<TodoRecord>) {
     state.todo_scroll_drag = None;
     state.todo_hover = None;
     state.todo_drag = None;
+    crate::app::update::sync_all_bound_pages_from_todos(state);
 }
 
 /// 提交编辑：`Esc` 之外的打断源统一调用。
@@ -541,6 +542,7 @@ pub fn undo_todo_delete(state: &mut AppState) -> bool {
     state.todo.clamp_selection();
     state.effects.push(Effect::RestoreTodos { records });
     sync_current_date_todos(state);
+    crate::app::update::sync_all_bound_pages_from_todos(state);
     true
 }
 

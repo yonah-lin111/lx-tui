@@ -263,6 +263,7 @@ fn save_draft(state: &mut AppState, workspace: usize, folder_id: Option<i64>, na
                     .map(|page| PromptPageDraft {
                         name: page.name.clone(),
                         content: page.content.clone(),
+                        todo_binding: page.todo_binding.clone(),
                     })
                     .collect::<Vec<_>>(),
                 temp.active_index(),

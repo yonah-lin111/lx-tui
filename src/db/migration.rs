@@ -301,6 +301,31 @@ impl Database {
         if version < 35 {
             self.migrate_v35_workspace_layout()?;
         }
+        if version < 36 {
+            self.migrate_v36_prompt_page_todo()?;
+        }
+        Ok(())
+    }
+
+    /// v36：为 `workspace_prompt_page` 增量增加 Todo 绑定二元列（只增列，幂等安全）。
+    fn migrate_v36_prompt_page_todo(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(SCHEMA_V4)?;
+        if !column_exists(&transaction, "workspace_prompt_page", "todo_binding_kind")? {
+            transaction.execute_batch(
+                "ALTER TABLE workspace_prompt_page
+                 ADD COLUMN todo_binding_kind TEXT
+                 CHECK (todo_binding_kind IS NULL OR todo_binding_kind IN ('item', 'group'));",
+            )?;
+        }
+        if !column_exists(&transaction, "workspace_prompt_page", "todo_binding_id")? {
+            transaction.execute_batch(
+                "ALTER TABLE workspace_prompt_page ADD COLUMN todo_binding_id TEXT;",
+            )?;
+        }
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 36)?;
+        transaction.commit()?;
         Ok(())
     }
 

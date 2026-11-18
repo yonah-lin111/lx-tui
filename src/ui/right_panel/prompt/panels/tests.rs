@@ -189,11 +189,165 @@ fn slash_panel_filter_adjusts_selected_item_to_first() {
 
     editor.insert_char('/');
     assert!(editor.slash_move(1));
-    let data = slash_panel_data(&editor).expect("data");
+    let data = slash_panel_data(&editor, 60).expect("data");
     assert_eq!(data.active, 1);
 
     // 输入过滤字符 'r'，过滤词变动，选中的 item 调整为首项 (0)
     editor.insert_char('r');
-    let data = slash_panel_data(&editor).expect("data");
+    let data = slash_panel_data(&editor, 60).expect("data");
     assert_eq!(data.active, 0, "模糊匹配后选中的 item 必须为首项");
+}
+
+#[test]
+fn todo_chooser_renders_tree_aligned_rows_for_single_and_group_items() {
+    use crate::app::markdown::{SlashItem, TodoChooserEntry};
+    use crate::db::PromptTodoBinding;
+    use crate::db::todo::{TodoPriority, TodoStatus};
+
+    let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
+    editor.resize(40, 16);
+    editor.insert_str("/addTodo");
+    assert!(editor.slash_confirm());
+    let items = vec![
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Item("t1".into()),
+            status: TodoStatus::InProgress,
+            priority: TodoPriority::P1,
+            lines: vec!["short task".into()],
+            bound: true,
+        }),
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Item("t2".into()),
+            status: TodoStatus::Todo,
+            priority: TodoPriority::P0,
+            lines: vec!["fix authentication token refresh bug on session expiry".into()],
+            bound: false,
+        }),
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Group("g1".into()),
+            status: TodoStatus::Todo,
+            priority: TodoPriority::P2,
+            lines: vec![
+                "first member".into(),
+                "second member".into(),
+                "third member".into(),
+            ],
+            bound: false,
+        }),
+    ];
+    editor.set_todo_chooser_entries(items);
+    let area = Rect::new(0, 0, 40, 16);
+    let data = slash_panel_data(&editor, area.width).expect("todo chooser data");
+    assert_eq!(data.current, Some(0));
+    let command_items = slash_items(&data);
+    assert!(matches!(
+        &command_items[0],
+        CommandItem::TreeRow {
+            status: "[~]",
+            badge: "P1",
+            branch1: "",
+            line1: "short task",
+            branch2: "",
+            line2: "",
+            suffix2: "",
+            ..
+        }
+    ));
+    assert!(matches!(
+        &command_items[1],
+        CommandItem::TreeRow {
+            status: "[ ]",
+            badge: "P0",
+            branch1: "",
+            line1,
+            branch2: "",
+            line2,
+            suffix2: "",
+            text_style,
+            ..
+        } if !line1.is_empty() && !line2.is_empty() && *text_style == crate::ui::style::text()
+    ));
+    assert!(matches!(
+        &command_items[2],
+        CommandItem::TreeRow {
+            status: "[ ]",
+            badge: "P2",
+            branch1: "┌─ ",
+            line1: "first member",
+            branch2: "└─ ",
+            line2: "second member",
+            suffix2: " (+1)",
+            ..
+        }
+    ));
+
+    let mut buf = Buffer::empty(area);
+    render_panels(&mut buf, area, &editor);
+    let rendered: Vec<String> = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' '))
+                .collect::<String>()
+        })
+        .collect();
+    assert!(
+        rendered.iter().any(|l| l.contains("❯ [~] P1 short task")),
+        "{rendered:?}"
+    );
+    assert!(
+        rendered
+            .iter()
+            .any(|l| l.contains("[ ] P2 ┌─ first member")),
+        "{rendered:?}"
+    );
+    assert!(
+        rendered
+            .iter()
+            .any(|l| l.contains("         └─ second member (+1)")),
+        "{rendered:?}"
+    );
+}
+
+#[test]
+fn todo_chooser_placeholder_renders_centered_instead_of_left_aligned() {
+    use crate::app::markdown::SlashItem;
+
+    let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
+    editor.resize(40, 16);
+    editor.insert_str("/addTodo");
+    assert!(editor.slash_confirm());
+    editor.set_todo_chooser_entries(vec![SlashItem::todo_placeholder(text::TODO_EMPTY)]);
+
+    let area = Rect::new(0, 0, 40, 16);
+    let data = slash_panel_data(&editor, area.width).expect("placeholder data");
+    assert!(data.placeholder);
+    let items = slash_items(&data);
+    assert!(matches!(
+        items.as_slice(),
+        [CommandItem::Inline {
+            label,
+            preview: "",
+            tag: "",
+        }] if *label == text::TODO_EMPTY
+    ));
+
+    let layout = slash_layout(&editor, area).expect("slash layout");
+    let mut buf = Buffer::empty(area);
+    render_panels(&mut buf, area, &editor);
+    let row_y = layout.content.y + layout.content.height.saturating_sub(1) / 2;
+    let line: String = (layout.content.x..layout.content.right())
+        .map(|x| buf[(x, row_y)].symbol().chars().next().unwrap_or(' '))
+        .collect();
+    let offset = line
+        .find(text::TODO_EMPTY)
+        .expect("placeholder text rendered in content row");
+    let expected = usize::from(
+        layout
+            .content
+            .width
+            .saturating_sub(u16::try_from(text::TODO_EMPTY.len()).unwrap_or(0))
+            / 2,
+    );
+    assert!(offset > 0, "placeholder must not be left-aligned: {line:?}");
+    assert_eq!(offset, expected, "placeholder must be centered: {line:?}");
 }

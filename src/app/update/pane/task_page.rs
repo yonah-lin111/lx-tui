@@ -234,13 +234,52 @@ fn apply_agents_list_input(state: &mut AppState, pane: PaneId, command: LxInput)
     }
 }
 
-/// 编辑态：`/` 面板优先，其次 `@` 面板、Enter 发送、Esc 返回列表、PgUp/PgDn 翻详情。
+fn active_agent_editor_mut(state: &mut AppState, pane: PaneId) -> Option<&mut Lx> {
+    let target = state.pane_mut_anywhere(pane)?;
+    let id = target.lx.agent_edit_id()?.to_string();
+    target
+        .lx
+        .agents
+        .composer_mut(&id)
+        .map(crate::app::state::lx::DetailComposer::editor_mut)
+}
+
+/// 编辑态：`/` 面板优先，其次 `@` 面板、内存输入历史、Enter 发送、Esc 返回列表、PgUp/PgDn 翻详情。
 fn apply_agent_edit_input(state: &mut AppState, pane: PaneId, command: LxInput) -> bool {
     if super::super::chat::composer::apply_slash_input(state, pane, command) {
         return true;
     }
     if apply_agent_mention_input(state, pane, command) {
         return true;
+    }
+    let history_route = state
+        .pane_anywhere(pane)
+        .and_then(|target| {
+            let id = target.lx.agent_edit_id()?;
+            target.lx.agents.composer(id).map(|c| c.editor())
+        })
+        .map_or(LxHistoryRoute::None, |editor| {
+            history_route_for(editor, state.agent_detail_history.entries(), command, true)
+        });
+    match history_route {
+        LxHistoryRoute::Move(next) => {
+            if let Some(editor) = active_agent_editor_mut(state, pane) {
+                editor.apply_history(next);
+            }
+            return true;
+        }
+        LxHistoryRoute::EndBrowse => {
+            if let Some(editor) = active_agent_editor_mut(state, pane) {
+                editor.end_history_browse();
+            }
+            return true;
+        }
+        LxHistoryRoute::ClearBrowse => {
+            if let Some(editor) = active_agent_editor_mut(state, pane) {
+                editor.end_history_browse();
+            }
+        }
+        LxHistoryRoute::None => {}
     }
     match command {
         LxInput::Escape => leave_agent_edit(state, pane),
@@ -287,9 +326,13 @@ fn apply_agent_mention_input(state: &mut AppState, pane: PaneId, command: LxInpu
                 return true;
             }
             LxInput::EnterFolder => {
+                let before = editor.revision();
                 if !editor.mention_enter_folder() {
                     // 非目录 / 非 Files / 加载态：按契约回落为换行，不能吞掉 Shift+Enter。
                     super::apply_editor_edit(editor, command);
+                }
+                if editor.revision() != before {
+                    editor.end_history_browse();
                 }
                 return true;
             }
@@ -307,7 +350,9 @@ fn apply_agent_mention_input(state: &mut AppState, pane: PaneId, command: LxInpu
                 return true;
             }
             LxInput::Tab | LxInput::Enter => {
-                editor.mention_confirm();
+                if editor.mention_confirm() {
+                    editor.end_history_browse();
+                }
                 return true;
             }
             _ => {}
@@ -319,7 +364,11 @@ fn apply_agent_mention_input(state: &mut AppState, pane: PaneId, command: LxInpu
         match command {
             LxInput::Enter | LxInput::Tab => return true,
             _ => {
+                let before = editor.revision();
                 if super::apply_editor_edit(editor, command) {
+                    if editor.revision() != before || super::edits_text(command) {
+                        editor.end_history_browse();
+                    }
                     return true;
                 }
                 return false;
@@ -343,9 +392,15 @@ fn edit_agent_composer(state: &mut AppState, pane: PaneId, command: LxInput) -> 
         let Some(composer) = target.lx.agents.composer_mut(&agent_id) else {
             return false;
         };
+        let editor = composer.editor_mut();
+        let before = editor.revision();
         // 光标移动同样要重算 `/` 面板：命令触发按光标所在行判定，面板不能停在
         // 移动前的高亮上，否则 Enter 会执行一条已不在命令位置的命令。
-        super::apply_editor_edit(composer.editor_mut(), command)
+        let handled = super::apply_editor_edit(editor, command);
+        if editor.revision() != before || super::edits_text(command) {
+            editor.end_history_browse();
+        }
+        handled
     };
     if changed {
         chat::refresh_slash_panel(state, pane);
@@ -375,6 +430,7 @@ pub fn apply_task_paste(state: &mut AppState, pane: PaneId, text: &str) -> bool 
                     let Some(composer) = target.lx.agents.composer_mut(&agent_id) else {
                         return false;
                     };
+                    composer.editor_mut().end_history_browse();
                     composer.editor_mut().insert_str(text);
                 }
                 chat::refresh_slash_panel(state, pane);
@@ -753,6 +809,7 @@ fn submit_agent_edit(state: &mut AppState, pane: PaneId) -> bool {
         );
         return true;
     }
+    let recorded_text = text.clone();
     if running {
         // 子轮仍在输出：作为轮内 steer 注入；不新起私聊/汇报轮。
         // 先在提交侧拦截，避免 effect 被拒后草稿已经清空。
@@ -806,10 +863,12 @@ fn submit_agent_edit(state: &mut AppState, pane: PaneId) -> bool {
                 notify_parent: false,
             });
     }
+    state.agent_detail_history.record(&recorded_text);
     if let Some(composer) = state
         .pane_mut_anywhere(pane)
         .and_then(|target| target.lx.agents.composer_mut(&agent_id))
     {
+        composer.editor_mut().end_history_browse();
         composer.clear();
     }
     true

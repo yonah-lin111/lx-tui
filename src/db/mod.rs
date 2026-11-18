@@ -13,6 +13,7 @@ pub mod chat;
 pub mod history;
 mod image_migration;
 mod migration;
+pub mod prompt_todo;
 pub mod sandbox;
 pub mod service;
 pub mod todo;
@@ -20,6 +21,7 @@ pub mod usage;
 pub mod workspace;
 pub mod workspace_layout;
 
+pub use prompt_todo::{PromptPageInput, PromptTodoBinding};
 pub use usage::*;
 pub use workspace::WorkspaceRecord;
 
@@ -31,7 +33,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// 当前 Schema 版本；版本号保留自管理截图资产的开发期结构，避免旧库被判为过新。
-pub const SCHEMA_VERSION: i64 = 35;
+pub const SCHEMA_VERSION: i64 = 36;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]
@@ -240,6 +242,8 @@ pub struct PromptPageRecord {
     pub content: String,
     /// 最后修改时间（UTC Unix 秒数）。
     pub updated_at: i64,
+    /// 该页绑定的 Todo 单条或聚合组；未绑定为 None。
+    pub todo_binding: Option<PromptTodoBinding>,
 }
 
 /// 引用文件夹记录：项目级共享的磁盘目录引用；删除只移除记录、不动磁盘内容。
@@ -403,7 +407,8 @@ impl Database {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let mut pages_statement = self.conn.prepare(
             r#"SELECT pg.prompt_id, pg.id, pg.position, pg.name, pg.content,
-                      COALESCE(CAST(strftime('%s', pg.updated_at) AS INTEGER), 0)
+                      COALESCE(CAST(strftime('%s', pg.updated_at) AS INTEGER), 0),
+                      pg.todo_binding_kind, pg.todo_binding_id
                FROM workspace_prompt_page pg
                JOIN workspace_prompt p ON p.id = pg.prompt_id
                WHERE p.workspace_id = ?1
@@ -412,6 +417,8 @@ impl Database {
         let mut pages: std::collections::HashMap<i64, Vec<PromptPageRecord>> =
             std::collections::HashMap::new();
         let rows = pages_statement.query_map(params![external], |row| {
+            let binding_kind: Option<String> = row.get(6)?;
+            let binding_id: Option<String> = row.get(7)?;
             Ok((
                 row.get::<_, i64>(0)?,
                 PromptPageRecord {
@@ -420,6 +427,7 @@ impl Database {
                     name: row.get(3)?,
                     content: row.get(4)?,
                     updated_at: row.get(5)?,
+                    todo_binding: prompt_todo::decode_prompt_todo_binding(binding_kind, binding_id),
                 },
             ))
         })?;

@@ -8,7 +8,7 @@ pub mod panel;
 pub use panel::*;
 
 use crate::app::markdown::TemplateCounts;
-use crate::db::{FolderRecord, PromptPageRecord, PromptRecord};
+use crate::db::{FolderRecord, PromptPageRecord, PromptRecord, PromptTodoBinding};
 use crate::ui::text;
 
 /// 页 id：正式页来自数据库、临时页由面板内存分配；两者互不混用。
@@ -28,7 +28,7 @@ impl PromptPageId {
     }
 }
 
-/// 提示词页：稳定 id、名称、正文与最后修改时间（Unix 秒）。
+/// 提示词页：稳定 id、名称、正文、最后修改时间（Unix 秒）与可选 Todo 绑定。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptPage {
     pub id: PromptPageId,
@@ -36,6 +36,8 @@ pub struct PromptPage {
     pub content: String,
     /// 最后修改时间（UTC Unix 秒）；未从数据库读取或临时页为 0。
     pub updated_at: i64,
+    /// 该页绑定的 Todo 单条或聚合组；未绑定为 None。
+    pub todo_binding: Option<PromptTodoBinding>,
 }
 
 impl PromptPage {
@@ -56,6 +58,7 @@ impl PromptPage {
             name: name.into(),
             content: content.into(),
             updated_at,
+            todo_binding: None,
         }
     }
 
@@ -66,7 +69,14 @@ impl PromptPage {
             name: name.into(),
             content: content.into(),
             updated_at: 0,
+            todo_binding: None,
         }
+    }
+
+    /// 附带 Todo 绑定（链式构造）。
+    pub fn with_todo_binding(mut self, binding: Option<PromptTodoBinding>) -> Self {
+        self.todo_binding = binding;
+        self
     }
 
     /// 标记正文已修改（写入当前 Unix 秒数）。
@@ -502,11 +512,7 @@ impl From<FolderRecord> for PromptFolder {
 
 impl From<PromptRecord> for PromptItem {
     fn from(record: PromptRecord) -> Self {
-        let mut pages: Vec<PromptPage> = record
-            .pages
-            .into_iter()
-            .map(|page| PromptPage::saved_at(page.id, page.name, page.content, page.updated_at))
-            .collect();
+        let mut pages: Vec<PromptPage> = record.pages.into_iter().map(PromptPage::from).collect();
         // 迁移后恒有页；直插旧数据兜底为第一页镜像（id 0 不会命中保存）。
         if pages.is_empty() {
             pages.push(PromptPage::saved_at(
@@ -534,6 +540,7 @@ impl From<PromptRecord> for PromptItem {
 impl From<PromptPageRecord> for PromptPage {
     fn from(record: PromptPageRecord) -> Self {
         Self::saved_at(record.id, record.name, record.content, record.updated_at)
+            .with_todo_binding(record.todo_binding)
     }
 }
 

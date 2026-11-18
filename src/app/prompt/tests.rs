@@ -1539,7 +1539,7 @@ fn slash_panel_opens_filters_and_closes_off_line_end() {
     let mut prompt = prompt(40, 8);
     type_text(&mut prompt, "/");
     let panel = prompt.slash_panel().expect("panel on bare slash");
-    assert_eq!(panel.items().len(), 6, "5 个内置模板 + supplement");
+    assert_eq!(panel.items().len(), 7, "5 个内置模板 + supplement + todo");
     assert_eq!(panel.trigger().query, "");
 
     type_text(&mut prompt, "ref");

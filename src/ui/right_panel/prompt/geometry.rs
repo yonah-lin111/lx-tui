@@ -9,9 +9,10 @@ use crate::app::prompt::PromptMode;
 use crate::tiling::pane_inner_rect;
 
 pub use crate::app::prompt::geometry::{
-    PROMPT_BLOCK_GUTTER_LEFT, PROMPT_DIVIDER_HEIGHT, PROMPT_HEADER_HEIGHT, PROMPT_TOOLBAR_HEIGHT,
-    PROMPT_TREE_HEADER_HEIGHT, PromptBodySplit, body_text_rect, prompt_body_rect,
-    prompt_body_split,
+    BoundTodoLayout, BoundTodoRow, PROMPT_BLOCK_GUTTER_LEFT, PROMPT_DIVIDER_HEIGHT,
+    PROMPT_HEADER_HEIGHT, PROMPT_TOOLBAR_HEIGHT, PROMPT_TREE_HEADER_HEIGHT, PromptBodySplit,
+    body_text_rect, bound_todo_layout, prompt_body_rect, prompt_body_split,
+    prompt_body_split_with_todo,
 };
 pub use crate::ui::right_panel::geometry::{
     border_rect as prompt_border_rect, divider_rect as prompt_divider_rect,

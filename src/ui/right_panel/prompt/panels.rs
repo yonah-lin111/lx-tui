@@ -153,7 +153,7 @@ fn refer_panel_data(prompt: &Prompt) -> Option<ReferPanelData> {
         rows: panel
             .items()
             .iter()
-            .map(|candidate| SlashRow {
+            .map(|candidate| SlashRow::Inline {
                 label: candidate.name.clone(),
                 preview: candidate.text.clone(),
                 tag: candidate.tag.label().to_string(),
@@ -226,7 +226,7 @@ pub(super) fn render_panels(buf: &mut Buffer, area: Rect, prompt: &Prompt) {
         command_panel::render(area, buf, &refer_view(&items, &data));
         return;
     }
-    if let Some(data) = slash_panel_data(prompt) {
+    if let Some(data) = slash_panel_data(prompt, area.width) {
         let items = slash_items(&data);
         command_panel::render(area, buf, &slash_view(&items, &data));
         return;
@@ -315,71 +315,219 @@ pub fn panel_rect(prompt: &Prompt, area: Rect) -> Option<Rect> {
     panel_layout(prompt, area).map(|layout| layout.rect)
 }
 
-/// 斜杠面板单条渲染数据：标签、预览与右对齐来源标签。
-struct SlashRow {
-    label: String,
-    preview: String,
-    tag: String,
+/// 斜杠命令面板条目：普通命令单行，`TodoChooser` 使用树形同款 `TodoTree` 布局。
+enum SlashRow {
+    Inline {
+        label: String,
+        preview: String,
+        tag: String,
+    },
+    TodoTree {
+        status: &'static str,
+        status_style: ratatui::style::Style,
+        badge: &'static str,
+        badge_style: ratatui::style::Style,
+        branch1: &'static str,
+        line1: String,
+        branch2: &'static str,
+        line2: String,
+        suffix2: String,
+        branch_style: ratatui::style::Style,
+        text_style: ratatui::style::Style,
+        suffix_style: ratatui::style::Style,
+    },
 }
 
-/// 斜杠命令面板渲染数据：条目、高亮索引、窗口锚点/显式视口、锚点行与面板模式。
+/// 斜杠命令面板渲染数据：条目、高亮索引、当前已绑定项、窗口锚点/显式视口、锚点行与面板模式。
 struct SlashPanelData {
     rows: Vec<SlashRow>,
     active: usize,
+    current: Option<usize>,
     anchor: usize,
     viewport: Option<usize>,
     anchor_row: u16,
-    chooser: bool,
+    title: &'static str,
     placeholder: bool,
 }
 
 /// 斜杠命令面板渲染数据；面板未打开或光标滚出视口返回 None。
-fn slash_panel_data(prompt: &Prompt) -> Option<SlashPanelData> {
+fn slash_panel_data(prompt: &Prompt, panel_width: u16) -> Option<SlashPanelData> {
+    use unicode_width::UnicodeWidthStr;
     let panel = prompt.slash_panel()?;
     let (anchor_row, _) = prompt.cursor_cell()?;
-    let chooser = matches!(
-        panel.kind(),
-        crate::app::markdown::SlashPanelKind::WorktreeChooser { .. }
-    );
+    let title = match panel.kind() {
+        crate::app::markdown::SlashPanelKind::Commands => text::SLASH_PANEL_TITLE,
+        crate::app::markdown::SlashPanelKind::WorktreeChooser { .. } => text::WORKTREE_PANEL_TITLE,
+        crate::app::markdown::SlashPanelKind::TodoChooser => text::TODO_PANEL_TITLE,
+    };
     let placeholder = panel.items().iter().all(|item| {
         matches!(
             item.insertion,
             crate::app::markdown::SlashInsertion::Placeholder
         )
     });
+    let current = panel.items().iter().position(|item| {
+        matches!(
+            &item.insertion,
+            crate::app::markdown::SlashInsertion::TodoBind(entry) if entry.bound
+        )
+    });
+    // 面板内容区可用列数：扣除左右边框(2)、左内边距(1)、lead(1)、滚动条(1)及可选 `❯ ` 标记列。
+    let marker_cols = if current.is_some() {
+        text::CURRENT_ITEM_MARKER.width() + 1
+    } else {
+        0
+    };
+    let content_avail = usize::from(panel_width)
+        .saturating_sub(marker_cols + 5)
+        .max(1);
     Some(SlashPanelData {
-        rows: panel.items().iter().map(slash_row).collect(),
+        rows: panel
+            .items()
+            .iter()
+            .map(|item| slash_row(item, content_avail))
+            .collect(),
         active: panel.active(),
+        current,
         anchor: panel.anchor(),
         viewport: panel.viewport(),
         anchor_row,
-        chooser,
+        title,
         placeholder,
     })
 }
 
-/// 单条候选的渲染行：选择器显示分支与路径，`/gitWorkTree` 用固定文案。
-fn slash_row(item: &crate::app::markdown::SlashItem) -> SlashRow {
+/// 单条候选的渲染行：`/addTodo` 选择器采用树形同款对齐（无日期、无 `[todo]` 标签）。
+fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> SlashRow {
     use crate::app::markdown::{CommandSource, SlashInsertion};
+    use crate::db::PromptTodoBinding;
+    use crate::db::todo::TodoStatus;
+    use crate::ui::style;
+    use unicode_width::UnicodeWidthStr;
     // tag 存纯文案，方括号由命令面板渲染层统一包裹。
     let tag = item.source.label().to_string();
     match item.source {
         CommandSource::Git => {
-            let (label, preview) = match &item.insertion {
+            let (label, preview, tag) = match &item.insertion {
                 SlashInsertion::WorktreeChooser => (
                     text::SLASH_WORKTREE_LABEL.to_string(),
                     text::SLASH_WORKTREE_PREVIEW.to_string(),
+                    tag,
                 ),
-                SlashInsertion::Placeholder => (String::new(), item.preview.clone()),
-                _ => (item.name.clone(), item.preview.clone()),
+                SlashInsertion::Placeholder => (item.preview.clone(), String::new(), String::new()),
+                _ => (item.name.clone(), item.preview.clone(), tag),
             };
-            SlashRow {
+            SlashRow::Inline {
                 label,
                 preview,
                 tag,
             }
         }
-        _ => SlashRow {
+        CommandSource::Todo => match &item.insertion {
+            SlashInsertion::TodoChooser => SlashRow::Inline {
+                label: text::SLASH_TODO_LABEL.to_string(),
+                preview: text::SLASH_TODO_PREVIEW.to_string(),
+                tag,
+            },
+            SlashInsertion::RemoveTodo => SlashRow::Inline {
+                label: text::SLASH_REMOVE_TODO_LABEL.to_string(),
+                preview: text::SLASH_REMOVE_TODO_PREVIEW.to_string(),
+                tag,
+            },
+            SlashInsertion::TodoBind(entry) => {
+                let status = match entry.status {
+                    TodoStatus::Todo => text::TODO_STATUS_TODO,
+                    TodoStatus::InProgress => text::TODO_STATUS_IN_PROGRESS,
+                    TodoStatus::Done => text::TODO_STATUS_DONE,
+                };
+                let status_style = match entry.status {
+                    TodoStatus::Todo => style::todo_status_open(),
+                    TodoStatus::InProgress => style::todo_status_active(),
+                    TodoStatus::Done => style::todo_status_done(),
+                };
+                let badge = entry.priority.as_str();
+                let badge_style = style::todo_priority_badge(entry.priority, entry.status);
+                let branch_style = style::todo_group_connector(entry.status);
+                let text_style = match entry.status {
+                    TodoStatus::Todo => style::text(),
+                    TodoStatus::InProgress => style::todo_status_active(),
+                    TodoStatus::Done => style::todo_status_done(),
+                };
+                let prefix_w = status.width() + 1 + badge.width() + 1;
+                if matches!(entry.binding, PromptTodoBinding::Group(_)) {
+                    let branch1 = "┌─ ";
+                    let member_w = content_avail
+                        .saturating_sub(prefix_w + branch1.width())
+                        .max(1);
+                    let line1 = entry
+                        .lines
+                        .first()
+                        .map_or_else(String::new, |s| text::truncate_to_width(s, member_w));
+                    let (branch2, line2, suffix2) = if entry.lines.len() >= 3 {
+                        let extra = entry.lines.len() - 2;
+                        let suffix = format!(" (+{extra})");
+                        let second_w = member_w.saturating_sub(suffix.width()).max(1);
+                        let second = text::truncate_to_width(&entry.lines[1], second_w);
+                        ("└─ ", second, suffix)
+                    } else if entry.lines.len() == 2 {
+                        (
+                            "└─ ",
+                            text::truncate_to_width(&entry.lines[1], member_w),
+                            String::new(),
+                        )
+                    } else {
+                        ("", String::new(), String::new())
+                    };
+                    SlashRow::TodoTree {
+                        status,
+                        status_style,
+                        badge,
+                        badge_style,
+                        branch1,
+                        line1,
+                        branch2,
+                        line2,
+                        suffix2,
+                        branch_style,
+                        text_style,
+                        suffix_style: style::muted(),
+                    }
+                } else {
+                    let text_w = content_avail.saturating_sub(prefix_w).max(1);
+                    let raw = entry.lines.first().map_or("", String::as_str);
+                    let wrapped = crate::ui::widgets::input::wrap_clamped_lines_indented(
+                        raw, text_w, text_w, 2,
+                    );
+                    let line1 = wrapped.first().cloned().unwrap_or_default();
+                    let line2 = wrapped.get(1).cloned().unwrap_or_default();
+                    SlashRow::TodoTree {
+                        status,
+                        status_style,
+                        badge,
+                        badge_style,
+                        branch1: "",
+                        line1,
+                        branch2: "",
+                        line2,
+                        suffix2: String::new(),
+                        branch_style,
+                        text_style,
+                        suffix_style: style::muted(),
+                    }
+                }
+            }
+            SlashInsertion::Placeholder => SlashRow::Inline {
+                label: item.preview.clone(),
+                preview: String::new(),
+                tag: String::new(),
+            },
+            _ => SlashRow::Inline {
+                label: item.name.clone(),
+                preview: item.preview.clone(),
+                tag,
+            },
+        },
+        _ => SlashRow::Inline {
             label: item.label(),
             preview: item.preview.clone(),
             tag,
@@ -387,7 +535,7 @@ fn slash_row(item: &crate::app::markdown::SlashItem) -> SlashRow {
     }
 }
 
-/// 斜杠命令面板条目：单行（标签 + 预览 + 右对齐来源标签）。
+/// 斜杠命令面板条目：支持单行指令与树形 Todo 选择条目。
 fn slash_items<'a>(data: &'a SlashPanelData) -> Vec<CommandItem<'a>> {
     slash_row_items(&data.rows)
 }
@@ -395,10 +543,43 @@ fn slash_items<'a>(data: &'a SlashPanelData) -> Vec<CommandItem<'a>> {
 /// 候选行 → 面板条目（斜杠与字母快捷共用）。
 fn slash_row_items(rows: &[SlashRow]) -> Vec<CommandItem<'_>> {
     rows.iter()
-        .map(|row| CommandItem::Inline {
-            label: row.label.as_str(),
-            preview: row.preview.as_str(),
-            tag: row.tag.as_str(),
+        .map(|row| match row {
+            SlashRow::Inline {
+                label,
+                preview,
+                tag,
+            } => CommandItem::Inline {
+                label: label.as_str(),
+                preview: preview.as_str(),
+                tag: tag.as_str(),
+            },
+            SlashRow::TodoTree {
+                status,
+                status_style,
+                badge,
+                badge_style,
+                branch1,
+                line1,
+                branch2,
+                line2,
+                suffix2,
+                branch_style,
+                text_style,
+                suffix_style,
+            } => CommandItem::TreeRow {
+                status,
+                status_style: *status_style,
+                badge,
+                badge_style: *badge_style,
+                branch1,
+                line1: line1.as_str(),
+                branch2,
+                line2: line2.as_str(),
+                suffix2: suffix2.as_str(),
+                branch_style: *branch_style,
+                text_style: *text_style,
+                suffix_style: *suffix_style,
+            },
         })
         .collect()
 }
@@ -406,18 +587,14 @@ fn slash_row_items(rows: &[SlashRow]) -> Vec<CommandItem<'_>> {
 /// 斜杠命令面板视图：窗口锚定面板状态，显式视口优先；选择器换标题。
 fn slash_view<'a>(items: &'a [CommandItem<'a>], data: &'a SlashPanelData) -> CommandPanelView<'a> {
     CommandPanelView {
-        current: None,
+        current: data.current,
         items,
         active: data.active,
         window_anchor: Some(data.anchor),
         window_start: data.viewport,
         anchor_row: data.anchor_row,
         max_height: None,
-        title: Some(if data.chooser {
-            text::WORKTREE_PANEL_TITLE
-        } else {
-            text::SLASH_PANEL_TITLE
-        }),
+        title: Some(data.title),
         right_title: None,
         footer: Some(text::COMMAND_PANEL_FOOTER),
         hide_active_marker: data.placeholder,
@@ -428,7 +605,7 @@ fn slash_view<'a>(items: &'a [CommandItem<'a>], data: &'a SlashPanelData) -> Com
 /// 斜杠命令面板布局；面板未打开或空间不足返回 None。
 pub fn slash_layout(prompt: &Prompt, area: Rect) -> Option<PanelLayout> {
     let area = panel_content_area(area);
-    let data = slash_panel_data(prompt)?;
+    let data = slash_panel_data(prompt, area.width)?;
     let items = slash_items(&data);
     command_panel::layout(area, &slash_view(&items, &data))
 }
@@ -436,7 +613,7 @@ pub fn slash_layout(prompt: &Prompt, area: Rect) -> Option<PanelLayout> {
 /// 斜杠命令面板命中：返回被点中的条目索引；面板未打开或未命中返回 None。
 pub fn slash_item_at(prompt: &Prompt, area: Rect, column: u16, row: u16) -> Option<usize> {
     let area = panel_content_area(area);
-    let data = slash_panel_data(prompt)?;
+    let data = slash_panel_data(prompt, area.width)?;
     if data.placeholder {
         return None;
     }

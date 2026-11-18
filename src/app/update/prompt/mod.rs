@@ -11,6 +11,7 @@ mod pages;
 mod pages_view;
 mod recent;
 mod save;
+mod todo_bind;
 mod tree_view;
 
 pub use draft::*;
@@ -21,6 +22,7 @@ pub use pages::*;
 pub use pages_view::*;
 pub use recent::*;
 pub use save::*;
+pub use todo_bind::*;
 pub use tree_view::*;
 
 use std::path::Path;
@@ -198,7 +200,9 @@ pub fn apply_prompt_tree(
         let target = recent::current_recent_target(state);
         recent::sync_prompt_recent_selection(state, target);
         state.prompt_resize_pending = true;
+        todo_bind::sync_prompt_todo_bound_flag(state);
     }
+    todo_bind::sync_all_bound_pages_from_todos(state);
     true
 }
 
@@ -225,6 +229,9 @@ pub fn show_prompt_tree(state: &mut AppState) {
     state.selection = None;
     state.prompt_tree_hover = None;
     state.prompt_recent_hover = None;
+    state.prompt_todo_hover = None;
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
     select_tree_entry_row(state, index);
 }
 
@@ -253,6 +260,23 @@ pub(crate) fn clamp_prompt_list_scroll(state: &mut AppState) {
         panel.recent_scroll = panel
             .recent_scroll
             .min(recent_len.saturating_sub(panel.recent_visible.max(1)));
+    }
+    let todo_len = todo_bind::current_editing_page_todo_binding(state).map_or(0, |binding| {
+        let (width, _) = state.prompt.size();
+        let resolved = state.todo.resolve_bound_todo(&binding);
+        crate::app::prompt::geometry::bound_todo_layout(&resolved, width.max(1))
+            .rows
+            .len()
+    });
+    if let Some(workspace) = state.workspaces.get_mut(index) {
+        let panel = &mut workspace.prompt_panel;
+        if todo_len == 0 {
+            panel.todo_scroll = 0;
+        } else {
+            panel.todo_scroll = panel
+                .todo_scroll
+                .min(todo_len.saturating_sub(panel.todo_visible.max(1)));
+        }
     }
 }
 

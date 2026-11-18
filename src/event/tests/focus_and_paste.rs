@@ -625,3 +625,194 @@ fn long_text_paste_opens_panel_in_prompt_and_lx_and_up_key_does_not_trigger_hist
     assert!(state.prompt.text().ends_with("Z"));
     assert!(state.prompt.text().starts_with("<pasted-text lines=\"3\">"));
 }
+
+#[test]
+fn btw_paste_and_cut_exit_history_browsing() {
+    use crate::app::state::{TaskPage, TaskTab};
+
+    let config = desktop_config();
+    let mut state = AppState::demo();
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.task = Some(TaskPage {
+            tab: TaskTab::Btw,
+            ..Default::default()
+        });
+        target.lx.btw.ensure_thread("qa-1");
+        target.lx.btw.editing = true;
+    }
+    state.btw_detail_history.record("recalled btw prompt");
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    // 1. Recall history in BTW, then paste -> history_browsing() must end immediately.
+    update::apply_lx_input(&mut state, crate::app::actions::LxInput::Up);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .btw
+            .active_composer()
+            .expect("composer")
+            .history_browsing()
+    );
+    assert!(paste::handle_lx_paste(&mut state, "extra".to_string()));
+    assert!(
+        !state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .btw
+            .active_composer()
+            .expect("composer")
+            .history_browsing(),
+        "paste must exit history browsing in BTW composer"
+    );
+    // Confirm raw paste, then Esc once exits BTW edit directly instead of being swallowed by stale browse.
+    update::apply_lx_input(&mut state, crate::app::actions::LxInput::Enter);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .btw
+            .active_composer()
+            .expect("composer")
+            .input,
+        "extrarecalled btw prompt"
+    );
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        !state.pane_anywhere(pane).expect("pane").lx.btw.editing,
+        "Esc after paste exits BTW edit directly"
+    );
+
+    // 2. Re-enter BTW edit, clear input so cursor == 0, recall history, select all and Ctrl+X cut -> history_browsing() must end.
+    state.pane_mut_anywhere(pane).expect("pane").lx.btw.editing = true;
+    update::apply_lx_input(&mut state, crate::app::actions::LxInput::Clear);
+    update::apply_lx_input(&mut state, crate::app::actions::LxInput::Up);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .btw
+        .active_composer_mut()
+        .expect("composer")
+        .select_all();
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .btw
+            .active_composer()
+            .expect("composer")
+            .history_browsing()
+    );
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        !state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .btw
+            .active_composer()
+            .expect("composer")
+            .history_browsing(),
+        "cut in BTW composer must exit history browsing"
+    );
+}
+
+#[test]
+fn agents_composer_cut_exits_history_browsing() {
+    use crate::app::state::{TaskPage, TaskTab};
+
+    let config = desktop_config();
+    let mut state = AppState::demo();
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.task = Some(TaskPage {
+            tab: TaskTab::Agents,
+            agent_edit: Some("ag-1".into()),
+            ..TaskPage::default()
+        });
+        target.lx.agents.ensure_composer("ag-1");
+    }
+    state.agent_detail_history.record("recalled agent text");
+    update::apply_lx_input(&mut state, crate::app::actions::LxInput::Up);
+    {
+        let editor = state
+            .pane_mut_anywhere(pane)
+            .expect("pane")
+            .lx
+            .agents
+            .composer_mut("ag-1")
+            .expect("composer")
+            .editor_mut();
+        assert!(editor.history_browsing());
+        editor.select_all();
+    }
+
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        !state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .agents
+            .composer("ag-1")
+            .expect("composer")
+            .editor()
+            .history_browsing(),
+        "cut in Agents composer must exit history browsing"
+    );
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.agent_edit_id(),
+        None,
+        "Esc after cut exits Agents edit directly"
+    );
+}

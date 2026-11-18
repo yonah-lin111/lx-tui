@@ -141,6 +141,15 @@ pub fn open_new_page(state: &mut AppState) -> bool {
 /// 新建页并载入初始正文（Fork 复用）：处于页列表视图时保留在列表并选中新页；
 /// 处于编辑视图时切到新页。
 pub fn open_new_page_with_content(state: &mut AppState, content: String) -> bool {
+    open_new_page_with_content_and_binding(state, content, None)
+}
+
+/// 新建页并载入初始正文与可选 Todo 绑定。
+fn open_new_page_with_content_and_binding(
+    state: &mut AppState,
+    content: String,
+    todo_binding: Option<crate::db::PromptTodoBinding>,
+) -> bool {
     let workspace = state.prompt_workspace();
     let visible = prompt_tree_visible_rows(state);
     let Some(target) = state
@@ -180,6 +189,7 @@ pub fn open_new_page_with_content(state: &mut AppState, content: String) -> bool
                 id,
                 name,
                 content,
+                todo_binding,
             });
             true
         }
@@ -204,7 +214,9 @@ pub fn open_new_page_with_content(state: &mut AppState, content: String) -> bool
                     let Some(temp) = panel.temp_mut(id) else {
                         return false;
                     };
-                    temp.pages.push(PromptPage::temp(page_id, &name, content));
+                    temp.pages.push(
+                        PromptPage::temp(page_id, &name, content).with_todo_binding(todo_binding),
+                    );
                     if mode != PromptMode::Pages {
                         temp.active_page = page;
                         None
@@ -332,7 +344,7 @@ pub fn fork_prompt_page(
     }
     let in_pages = prompt_pages_mode(state);
     commit_editing_prompt(state);
-    let Some(content) = state.workspaces.get(workspace).and_then(|ws| {
+    let Some((content, binding)) = state.workspaces.get(workspace).and_then(|ws| {
         let pages = match owner {
             PromptEditing::Item(id) => &ws.prompt_panel.tree.item(id)?.pages,
             PromptEditing::Temp(id) => &ws.prompt_panel.temp(id)?.pages,
@@ -340,7 +352,7 @@ pub fn fork_prompt_page(
         pages
             .iter()
             .find(|candidate| candidate.id == page)
-            .map(|candidate| candidate.content.clone())
+            .map(|candidate| (candidate.content.clone(), candidate.todo_binding.clone()))
     }) else {
         return false;
     };
@@ -351,8 +363,11 @@ pub fn fork_prompt_page(
         hide_prompt_pages(state);
     }
     let anchor = Some(state.prompt.id());
-    let created =
-        open_new_page_with_content(state, crate::app::markdown::fork_page_content(&content));
+    let created = open_new_page_with_content_and_binding(
+        state,
+        crate::app::markdown::fork_page_content(&content),
+        binding,
+    );
     if created {
         super::super::show_toast_at(
             state,
@@ -705,7 +720,14 @@ pub fn reload_editor_from_active_page(state: &mut AppState, workspace: usize) ->
     let Some(content) = content else {
         return false;
     };
+    if let Some(ws) = state.workspaces.get_mut(workspace) {
+        ws.prompt_panel.todo_scroll = 0;
+    }
+    state.prompt_todo_hover = None;
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
     state.prompt.set_text(&content);
+    super::todo_bind::sync_prompt_todo_bound_flag(state);
     true
 }
 

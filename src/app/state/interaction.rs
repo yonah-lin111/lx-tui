@@ -14,6 +14,13 @@ pub enum AutoscrollDirection {
     Down,
 }
 
+/// Prompt 底部固定 Todo 栏的鼠标悬停目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptTodoHover {
+    Collapse,
+    Body,
+}
+
 /// 选区拖拽边缘自动滚动计划（prompt 与终端窗格）。
 ///
 /// 鼠标停在（或越出）窗格上下边缘时登记；`inner` 与 `mouse` 为登记时的几何快照，

@@ -40,6 +40,7 @@ mod stop;
 pub(crate) mod subagent;
 mod subagent_cards;
 mod task_page;
+mod thinking;
 pub mod title;
 pub mod user_shell;
 mod view;
@@ -142,6 +143,7 @@ pub use task_page::{
     scroll_task_list, scroll_task_output, select_task_tab, set_task_list_scroll,
     set_task_output_scroll, stop_selected_process,
 };
+pub use thinking::cycle_thinking_variant;
 pub use title::{
     apply_generated_session_title, cancel_session_title, flush_prompt_title_action,
     maybe_schedule_session_title, on_prompt_block_title_generated, take_pending_session_title,
@@ -155,7 +157,7 @@ pub(crate) use view::view_message_of;
 pub use viewport::{
     hover_lx_chat, hover_lx_jump_bottom, jump_lx_history_bottom, jump_lx_history_to_prompt,
     resolve_ask_list_window, resolve_task_output_visible, scroll_lx_history, set_lx_history_scroll,
-    toggle_latest_thinking, toggle_lx_card, toggle_thinking_at,
+    toggle_lx_card, toggle_thinking_at,
 };
 pub(crate) use viewport::{
     invalidate_task_agent_rows, resolve_lx_history, resolve_lx_rewind_center,
