@@ -20,11 +20,18 @@ pub mod workspace;
 mod tests;
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::chat::agent::exec::{self, ExecCli};
 pub use crate::chat::agent::exec::{EXIT_ERR, EXIT_INTERRUPTED, EXIT_OK};
 pub use help::{HelpTopic, help_text};
+
+/// `lx chat` 参数：独立单窗口 `lx` Agent TUI 的启动上下文。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChatCli {
+    /// `-C, --cd <DIR>`：切换工作目录后再启动。
+    pub cwd: Option<PathBuf>,
+}
 
 /// 顶层 CLI 动作枚举：进程启动时一次性解析。
 ///
@@ -35,6 +42,8 @@ pub use help::{HelpTopic, help_text};
 pub enum CliAction {
     /// 无参数：进入全屏 TUI。
     Tui,
+    /// `lx chat` / `lx agent`，或窗格终端内的无参数 `lx`：独立单窗口 `lx` Agent TUI。
+    Chat(ChatCli),
     /// `-h` / `--help` 或 `lx-tui help [topic...]`。
     Help(HelpTopic),
     /// `-V` / `--version` / `version`。
@@ -66,14 +75,30 @@ pub enum CliAction {
 }
 
 /// 解析进程命令行参数（首项为二进制名 `argv[0]`）。
+///
+/// 纯函数：不读取进程环境，测试与默认场景不受当前终端状态影响。
 pub fn parse_cli<I, T>(args: I) -> Result<CliAction, String>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString>,
+{
+    parse_cli_with_nested(args, false)
+}
+
+/// 解析进程命令行参数；`nested_pane` 为真（运行在 lx-tui 窗格终端内）且无子命令时
+/// 路由至独立 `lx` 单窗口模式，避免嵌套启动第二层工作区 TUI。
+pub fn parse_cli_with_nested<I, T>(args: I, nested_pane: bool) -> Result<CliAction, String>
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString>,
 {
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
     let Some(first) = args.get(1) else {
-        return Ok(CliAction::Tui);
+        return Ok(if nested_pane {
+            CliAction::Chat(ChatCli::default())
+        } else {
+            CliAction::Tui
+        });
     };
     let sub = args::utf8(first)?;
     let tail = &args[2..];
@@ -81,6 +106,7 @@ where
         "-h" | "--help" => Ok(CliAction::Help(HelpTopic::Root)),
         "-V" | "--version" | "version" => Ok(CliAction::Version),
         "help" => help::parse_help(tail),
+        "chat" | "agent" => parse_chat(tail),
         "exec" => match exec::parse_cli(args) {
             Ok(exec::CliAction::Exec(cli)) => Ok(CliAction::Exec(cli)),
             Ok(exec::CliAction::Help(topic)) => Ok(CliAction::Help(HelpTopic::from_exec(topic))),
@@ -105,6 +131,21 @@ where
     }
 }
 
+/// 解析 `lx chat [--cd <DIR>]`：仅接受目标工作目录与帮助。
+fn parse_chat(tail: &[OsString]) -> Result<CliAction, String> {
+    let (global, rest, help) = args::extract_global_opts(tail)?;
+    if help {
+        return Ok(CliAction::Help(HelpTopic::Chat));
+    }
+    if let Some(arg) = rest.first() {
+        args::reject_unknown_flag(arg, "lx chat")?;
+        return Err(format!(
+            "unexpected argument '{arg}'; run 'lx chat --help' for usage"
+        ));
+    }
+    Ok(CliAction::Chat(ChatCli { cwd: global.cwd }))
+}
+
 /// 执行除 `CliAction::Tui` 外的全部 CLI 动作。
 pub fn run_cli(
     action: CliAction,
@@ -112,6 +153,8 @@ pub fn run_cli(
 ) -> Result<i32, Box<dyn std::error::Error>> {
     match action {
         CliAction::Tui => Ok(EXIT_OK),
+        // 独立窗口由交互入口 `main::run_standalone_lx` 启动，不经过无头执行器。
+        CliAction::Chat(_) => Err("'chat' is handled by the interactive entry point".into()),
         CliAction::Help(topic) => {
             print!("{}", help_text(topic));
             Ok(EXIT_OK)

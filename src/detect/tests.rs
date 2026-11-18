@@ -6,6 +6,9 @@ fn lines(rows: &[&str]) -> Vec<String> {
 
 #[test]
 fn identify_known_agents_with_aliases() {
+    assert_eq!(identify_agent("lx"), Some(AgentKind::Lx));
+    assert_eq!(identify_agent("lx-tui"), Some(AgentKind::Lx));
+    assert_eq!(identify_agent("/usr/local/bin/lx"), Some(AgentKind::Lx));
     assert_eq!(identify_agent("claude"), Some(AgentKind::Claude));
     assert_eq!(identify_agent("claude-code"), Some(AgentKind::Claude));
     assert_eq!(identify_agent("codex"), Some(AgentKind::Codex));
@@ -241,6 +244,65 @@ fn kimi_states() {
 }
 
 #[test]
+fn lx_states() {
+    assert_eq!(
+        arbitrate_state(AgentKind::Lx, &lines(&["lx", "> "])),
+        AgentState::Idle,
+        "欢迎页/输入等待是空闲"
+    );
+    for working in [
+        "Working...",
+        "Thinking...",
+        "Running tools...",
+        "Waiting for agents...",
+        "Compacting context...",
+        "Generating report...",
+        "Searching the web: \"ratatui\"",
+        "Generating recap...",
+        "Press esc again to stop",
+        "(3s · ↓320 tok)",
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Lx, &lines(&[working])),
+            AgentState::Working,
+            "{working:?} 应判定为运行中"
+        );
+    }
+    for blocked in [
+        "↑↓ select · ↵ confirm · y/a/n · esc deny",
+        "Sandbox escalation",
+        "⇆ tab · ↑↓ select · ↵ confirm",
+        "↑↓ select · ↵ submit",
+        "esc again to cancel",
+        "1 subagent · 1 blocked",
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Lx, &lines(&[blocked])),
+            AgentState::Blocked,
+            "{blocked:?} 应判定为阻塞"
+        );
+    }
+    assert_eq!(
+        arbitrate_state(AgentKind::Lx, &lines(&["esc cancel", "(•) yes", "( ) no"])),
+        AgentState::Blocked,
+        "ask 面板的选项标记 + esc cancel"
+    );
+    assert_eq!(
+        arbitrate_state(AgentKind::Lx, &lines(&["/model", "↑↓ select · esc close"])),
+        AgentState::Idle,
+        "普通斜杠面板的 esc close 不得误判为阻塞"
+    );
+    assert_eq!(
+        arbitrate_state(
+            AgentKind::Lx,
+            &lines(&["Thinking...", "1 subagent · 1 blocked"])
+        ),
+        AgentState::Blocked,
+        "阻塞优先于运行"
+    );
+}
+
+#[test]
 fn blocked_wins_over_working_when_both_visible() {
     assert_eq!(
         arbitrate_state(
@@ -257,7 +319,7 @@ fn blocked_wins_over_working_when_both_visible() {
 /// `launch_names` 是进程识别与安装探测的唯一别名来源：每种 Agent 至少一个名字且内部不重复。
 #[test]
 fn launch_names_cover_every_kind_without_duplicates() {
-    assert_eq!(ALL_AGENT_KINDS.len(), 8);
+    assert_eq!(ALL_AGENT_KINDS.len(), 9);
     for kind in ALL_AGENT_KINDS {
         let names = launch_names(kind);
         assert!(!names.is_empty(), "{kind:?} 必须有启动候选名");

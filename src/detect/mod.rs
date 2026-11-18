@@ -3,6 +3,8 @@
 /// 支持识别的 Agent 类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AgentKind {
+    /// lx 自身：工作区窗格终端里启动的独立 `lx` 对话窗口。
+    Lx,
     Claude,
     Codex,
     Gemini,
@@ -39,7 +41,8 @@ pub struct PaneAgentSnapshot {
 pub const STATE_TAIL_LINES: usize = 24;
 
 /// 支持识别的 Agent 全量顺序：进程识别、安装探测与新建弹窗共用，避免各处枚举漂移。
-pub const ALL_AGENT_KINDS: [AgentKind; 8] = [
+pub const ALL_AGENT_KINDS: [AgentKind; 9] = [
+    AgentKind::Lx,
     AgentKind::Claude,
     AgentKind::Codex,
     AgentKind::Gemini,
@@ -53,6 +56,7 @@ pub const ALL_AGENT_KINDS: [AgentKind; 8] = [
 /// 启动命令候选名（按优先级）：进程识别、安装探测与新建弹窗共用同一张表。
 pub const fn launch_names(kind: AgentKind) -> &'static [&'static str] {
     match kind {
+        AgentKind::Lx => &["lx", "lx-tui"],
         AgentKind::Claude => &["claude", "claude-code"],
         AgentKind::Codex => &["codex"],
         AgentKind::Gemini => &["gemini", "gemini-cli"],
@@ -172,6 +176,7 @@ impl<'a> Tail<'a> {
     /// 阻塞卡点提示。
     fn blocked(&self, kind: AgentKind) -> bool {
         match kind {
+            AgentKind::Lx => self.lx_blocked(),
             AgentKind::Claude => self.any_has(&[
                 "esc to cancel",
                 "waiting for permission",
@@ -212,6 +217,7 @@ impl<'a> Tail<'a> {
     /// 运行中提示。
     fn working(&self, kind: AgentKind) -> bool {
         match kind {
+            AgentKind::Lx => self.lx_working(),
             AgentKind::Claude => {
                 self.any_has(&[
                     "esc to interrupt",
@@ -235,6 +241,62 @@ impl<'a> Tail<'a> {
                     || self.spinner_with_gerund()
             }
         }
+    }
+
+    /// lx 独立窗口的阻塞卡点：审批面板、`ask` 提问面板与底部阻塞子 agent 指标。
+    ///
+    /// 审批/ask 面板的底栏是窗口尾部最稳定的英文提示；`/model` 等普通面板
+    /// 底栏是 `esc close`，不会误判。
+    fn lx_blocked(&self) -> bool {
+        self.has("esc deny")
+            || self.any_has(&[
+                "sandbox escalation",
+                "sandbox blocked command",
+                "sandbox rule requires approval",
+            ])
+            || self.any_has(&[
+                "⇆ tab · ↑↓ select · ↵ confirm",
+                "⇆ tab · ↑↓ select · ↵ toggle",
+                "↑↓ select · ↵ submit",
+                "⇆ tab · ↑↓ scroll · ↵ submit",
+                "esc again to cancel",
+            ])
+            || self.has("esc cancel") && self.any_has(&["(•)", "( )", "[x]", "[ ]", "other..."])
+            || self.lx_blocked_subagent()
+    }
+
+    /// 底部状态行的阻塞子 agent 指标：`1 subagent · 1 blocked`。
+    fn lx_blocked_subagent(&self) -> bool {
+        self.lines.iter().any(|line| {
+            let line = line.to_lowercase();
+            line.contains("blocked") && line.contains("subagent")
+        })
+    }
+
+    /// lx 独立窗口的运行中提示：加载阶段文案、Esc 停止待命与实时输出统计。
+    fn lx_working(&self) -> bool {
+        self.any_has(&[
+            "working...",
+            "thinking...",
+            "running tools...",
+            "waiting for agents...",
+            "compacting context...",
+            "generating report...",
+            "searching the web",
+            "generating recap...",
+            "press esc again to stop",
+            "esc again to stop",
+            "esc again: stop",
+            "esc stop",
+        ]) || self.lx_stream_stats()
+    }
+
+    /// chat_bar 专属实时统计 `(3s · ↓320 tok)`；已结束消息的统计是 `in · out`，
+    /// 不含 `↓`，不会误判。
+    fn lx_stream_stats(&self) -> bool {
+        self.lines
+            .iter()
+            .any(|line| line.contains('↓') && line.contains(" tok)"))
     }
 
     /// 任意行的首个非空白字符为转轮符。

@@ -39,6 +39,7 @@ pub const LX_AGENT_WEB_GROK: &str = "lx-web-grok";
 /// Agent 名称标签：稳定英文小写值（与进程匹配别名一致）。
 pub const fn agent_label(kind: AgentKind) -> &'static str {
     match kind {
+        AgentKind::Lx => "lx",
         AgentKind::Claude => "claude",
         AgentKind::Codex => "codex",
         AgentKind::Gemini => "gemini",
