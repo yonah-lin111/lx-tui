@@ -23,7 +23,7 @@ pub struct PromptPageDraft {
 }
 
 /// 一次待执行的副作用。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// 信任检查：路径或所属仓库根已信任则执行续作，否则弹出信任浮层。
     ///
@@ -510,6 +510,13 @@ pub enum Effect {
     SaveWorkspaceOrder { entries: Vec<(PathBuf, String)> },
     /// 从数据库重新加载工作区历史列表。
     LoadWorkspaceHistory,
+    /// 保存指定工作区的完整标签、窗格与 Agent 记录快照（如关闭工作区前抢救落盘）。
+    SaveWorkspaceLayoutSnapshot {
+        path: PathBuf,
+        layout: crate::app::state::workspace_layout::PersistedWorkspaceLayout,
+    },
+    /// 新开工作区后从数据库恢复该路径上次保存的标签、窗格与 Agent 记录（不主动读消息）。
+    RestoreWorkspaceLayout { path: PathBuf },
     /// 旁路问答（`/btw`）：加载 QA 列表/线程、提交问题与停止在途回答。
     Btw(BtwEffect),
 }

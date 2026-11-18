@@ -18,6 +18,7 @@ pub mod service;
 pub mod todo;
 pub mod usage;
 pub mod workspace;
+pub mod workspace_layout;
 
 pub use usage::*;
 pub use workspace::WorkspaceRecord;

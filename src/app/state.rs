@@ -23,6 +23,7 @@ pub mod prompt_history;
 pub mod todo;
 pub mod workspace;
 pub mod workspace_history;
+pub mod workspace_layout;
 
 pub use compact::{CompactPanel, CompactRestore};
 pub use interaction::*;
@@ -411,6 +412,7 @@ impl AppState {
                 prompt: None,
                 prompt_panel: PromptPanel::new(),
                 lx_model: None,
+                layout_dirty: false,
             }],
             active_workspace: 0,
             workspace_history: WorkspaceHistoryPanel::new(),

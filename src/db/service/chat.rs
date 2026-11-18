@@ -458,12 +458,23 @@ impl Persistence {
         session_id: &str,
     ) -> bool {
         let _ = self.with_db(|db| db.ensure_workspace(workspace));
+        let is_lazy_restore = state.pane_anywhere(pane).is_some_and(|target| {
+            target.lx.chat.session_id.as_deref() == Some(session_id)
+                && target.lx.chat.messages.is_empty()
+        });
         // 旁路会话（`source='btw'`）与子会话只能由各自的面板打开，不能当主会话恢复。
         if !self
             .with_db(|db| db.is_native_session(workspace, session_id))
             .unwrap_or(false)
         {
             tracing::warn!(session = %session_id, "refusing to resume a non-native session");
+            if is_lazy_restore {
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    target.lx.chat.reset_session_view();
+                }
+                update::mark_pane_layout_dirty(state, pane);
+                return true;
+            }
             return false;
         }
         let loaded: Option<LoadedSession> = self.with_db(|db| {
@@ -505,6 +516,13 @@ impl Persistence {
             revision,
         )) = loaded
         else {
+            if is_lazy_restore {
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    target.lx.chat.reset_session_view();
+                }
+                update::mark_pane_layout_dirty(state, pane);
+                return true;
+            }
             if let Some(target) = state.pane_mut_anywhere(pane) {
                 target.lx.chat.loading_session = false;
             }

@@ -73,16 +73,16 @@
   - 在 `src/db/migration/tests.rs` 补充 v33 → v34 迁移与 CASCADE 级联删除测试
 
 #### 2.2 状态扩充、快照 DTO 与 DB 读写服务
-- [ ] 修改 `src/app/state/pane.rs`：为 `Pane` 新增 `terminal_agent_command: Option<String>`、`restoring_agent: Option<(AgentKind, Instant)>`
-- [ ] 修改 `src/app/state/lx/chat.rs`：为 `LxChat` 新增 `pending_lazy_load: bool`（并在 `reset_session_view()` 清理）
-- [ ] 修改 `src/app/state/workspace.rs`：为 `Workspace` 新增 `layout_dirty: bool`
-- [ ] 新建 `src/db/workspace_layout.rs`：定义 `PersistedWorkspaceLayout`、`PersistedTab`、`PersistedPane`、`PersistedAgent` 及 `save_workspace_layout` / `load_workspace_layout`（附单元测试）
-- [ ] 新建 `src/app/state/workspace_layout.rs`：实现 `Workspace::to_persisted_layout()`（含 `Lx` 与 `Terminal` 双槽及 `AgentTitleOverride` 提取）
-- [ ] 新建 `src/db/service/layout.rs`：
+- [x] 修改 `src/app/state/pane.rs`：为 `Pane` 新增 `terminal_agent_command: Option<String>`、`restoring_agent: Option<(AgentKind, Instant)>`
+- [x] 修改 `src/app/state/lx/chat.rs`：为 `LxChat` 新增 `pending_lazy_load: bool`（并在 `reset_session_view()` 清理）
+- [x] 修改 `src/app/state/workspace.rs`：为 `Workspace` 新增 `layout_dirty: bool`
+- [x] 新建 `src/db/workspace_layout.rs`：定义 `PersistedWorkspaceLayout`、`PersistedTab`、`PersistedPane`、`PersistedAgent` 及 `save_workspace_layout` / `load_workspace_layout`（附单元测试）
+- [x] 新建 `src/app/state/workspace_layout.rs`：实现 `Workspace::to_persisted_layout()`（含 `Lx` 与 `Terminal` 双槽及 `AgentTitleOverride` 提取）
+- [x] 新建 `src/db/service/layout.rs`：
   - 维护 `cached_layouts` 避免重复写库；
   - 实现 `sync_dirty_workspace_layouts`、`sync_all_open_layouts`、`restore_workspace_layout`、`restore_workspace_layout_for_path`；
   - 接入 `src/db/service.rs` 的 `pump`、`shutdown` 及 `Effect::SaveWorkspaceLayoutSnapshot` / `Effect::RestoreWorkspaceLayout`
-- [ ] 修改 `src/db/service/chat.rs`：调整 `load_chat_session_into_pane` 与 `on_session_loaded_full`，保证恢复阶段预置同 `session_id` 时保留 `agent_title_override`，且懒加载遇到已删会话时静默退回空白欢迎页
+- [x] 修改 `src/db/service/chat.rs`：调整 `load_chat_session_into_pane` 与 `on_session_loaded_full`，保证恢复阶段预置同 `session_id` 时保留 `agent_title_override`，且懒加载遇到已删会话时静默退回空白欢迎页
 
 #### 2.3 变更脏标、启动/开区恢复与懒加载编排
 - [ ] 修改 `src/app/update/workspace.rs`、`pane.rs`、`agent_title.rs`、`dialog.rs`（`RenameTarget::Tab`）、`menu.rs`（`close_agent`）、`chat/mod.rs`、`chat/session.rs`、`chat/web.rs`、`tiling` 拖拽松开：标记 `layout_dirty`；在 `close_workspace` 移除前推入 `SaveWorkspaceLayoutSnapshot`；新开工作区入口触发恢复效应（跳过重复同路径副本）

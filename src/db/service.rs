@@ -3,12 +3,14 @@
 //! 事件循环持有唯一实例；app 层保持纯内存，所有 DB 读写经此收口。启动信任门由入口
 //! 在进入应用前调用；应用内部触发的信任检查仍走模态浮层。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::app::effects::Effect;
 use crate::app::overlay::Overlay;
 use crate::app::state::AppState;
+use crate::app::state::workspace_layout::PersistedWorkspaceLayout;
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
 use crate::ui::text;
@@ -16,6 +18,7 @@ use crate::ui::text;
 use super::Database;
 
 mod chat;
+mod layout;
 mod workspace;
 
 use workspace::{move_reject_message, prompt_key_for, workspace_index};
@@ -39,6 +42,8 @@ pub struct Persistence {
     db: Option<Database>,
     /// 数据库文件路径：撤销在后台线程用独立连接执行，需要重新打开。
     path: Option<PathBuf>,
+    /// 最近一次落库/恢复的工作区布局快照缓存（避免无变化的重复写库）。
+    cached_layouts: HashMap<PathBuf, PersistedWorkspaceLayout>,
 }
 
 impl Persistence {
@@ -55,13 +60,18 @@ impl Persistence {
                     crate::platform::prune_default_session_images(&referenced);
                 }
                 // 遗留流的恢复由启动装配层按 session guard 执行（见 event::recover_startup）。
-                Self { db: Some(db), path }
+                Self {
+                    db: Some(db),
+                    path,
+                    cached_layouts: HashMap::new(),
+                }
             }
             Err(error) => {
                 tracing::warn!(%error, "database unavailable; persistence disabled");
                 Self {
                     db: None,
                     path: None,
+                    cached_layouts: HashMap::new(),
                 }
             }
         }
@@ -72,6 +82,7 @@ impl Persistence {
         Self {
             db: Some(db),
             path: None,
+            cached_layouts: HashMap::new(),
         }
     }
 
@@ -80,6 +91,7 @@ impl Persistence {
         Self {
             db: Some(db),
             path: Some(path),
+            cached_layouts: HashMap::new(),
         }
     }
 
@@ -99,6 +111,7 @@ impl Persistence {
         Self {
             db: None,
             path: None,
+            cached_layouts: HashMap::new(),
         }
     }
 
@@ -182,6 +195,7 @@ impl Persistence {
         }
         changed |= self.ensure_tree_loaded(state);
         changed |= self.ensure_referenced_loaded(state);
+        self.sync_dirty_workspace_layouts(state);
         changed
     }
 
@@ -190,13 +204,14 @@ impl Persistence {
         !state.prompt_committed_for_quit
     }
 
-    /// 退出前收尾：提交编辑中的提示词并落库。
+    /// 退出前收尾：提交编辑中的提示词、执行待办效应并兜底同步所有在开工作区布局。
     pub fn shutdown(&mut self, state: &mut AppState) {
         if Self::shutdown_commits_prompt(state) {
             update::commit_editing_prompt(state);
         }
         update::commit_todo_edit(state);
         self.pump(state);
+        self.sync_all_open_layouts(state);
     }
 
     /// 信任查询；库不可用或查询失败按放行处理（不因持久化故障阻断应用）。
@@ -222,6 +237,13 @@ impl Persistence {
             return self.execute_workspace_effect(state, effect);
         }
         match effect {
+            Effect::SaveWorkspaceLayoutSnapshot { path, layout } => {
+                self.save_workspace_layout_snapshot(&path, &layout);
+                false
+            }
+            Effect::RestoreWorkspaceLayout { path } => {
+                self.restore_workspace_layout_for_path(state, &path)
+            }
             // 子 agent 效应由事件层直接执行（需要 `ChatStreams` 里的句柄），
             // 与进程面板同一处置：持久化泵只记录并忽略。
             Effect::ListSubagents { .. }

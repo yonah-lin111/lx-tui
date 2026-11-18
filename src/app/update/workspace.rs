@@ -20,6 +20,23 @@ use super::prompt::commit_prompt_buffer;
 use super::selection::clear_selection;
 use super::worktree::request_git_refresh;
 
+/// 标记指定工作区的标签/窗格/Agent 布局需要持久化同步。
+pub fn mark_workspace_layout_dirty(state: &mut AppState, workspace: usize) {
+    if let Some(ws) = state.workspaces.get_mut(workspace) {
+        ws.layout_dirty = true;
+    }
+}
+
+/// 标记包含指定窗格的工作区布局需要持久化同步。
+pub fn mark_pane_layout_dirty(state: &mut AppState, pane: PaneId) {
+    for ws in &mut state.workspaces {
+        if ws.tabs.iter().any(|tab| tab.pane(pane).is_some()) {
+            ws.layout_dirty = true;
+            break;
+        }
+    }
+}
+
 /// 打开新建工作区弹窗：清空滚动与拖拽状态，输入框初始为空。
 pub fn open_new_workspace_dialog(state: &mut AppState) {
     state.workspace_scroll_drag = None;

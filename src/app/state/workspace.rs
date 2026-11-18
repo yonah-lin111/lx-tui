@@ -34,6 +34,8 @@ pub struct Workspace {
     pub prompt_panel: PromptPanel,
     /// 本工作区最近一次实际使用/选择的模型（进程内）；新建 lx 窗格继承。
     pub lx_model: Option<crate::config::ai::ModelSelection>,
+    /// 本工作区的 Tab/Pane/Agent 布局或标题是否自上次同步后发生变化。
+    pub layout_dirty: bool,
 }
 
 /// 工作区挂起的 prompt 草稿：编辑器完整状态与显式上下文根绑定。
@@ -276,6 +278,7 @@ impl Workspace {
             prompt: Some(PromptDraft::new()),
             prompt_panel: PromptPanel::new(),
             lx_model: None,
+            layout_dirty: false,
         }
     }
 

@@ -130,6 +130,12 @@ pub struct Pane {
     pub terminal_agent_title: Option<(AgentKind, AgentTitleOverride)>,
     /// 新建 Agent 标签待写入的启动命令；PTY 就绪后由事件循环清空。
     pub pending_launch: Option<PendingAgentLaunch>,
+    /// 终端 CLI Agent 的实际启动命令（`New agent` 写入或从 `launch_names(kind)[0]` 推导），
+    /// 供持久化并在重启后于对应 Tab/Pane 重新执行拉起。
+    pub terminal_agent_command: Option<String>,
+    /// 启动恢复期间的终端 Agent 保护期截止时刻与预期种类：
+    /// shell 刚启动尚未切换前台进程前，轮询不清除已恢复的 `agent` 快照与标题。
+    pub restoring_agent: Option<(AgentKind, Instant)>,
 }
 
 impl Tab {
@@ -144,6 +150,19 @@ impl Tab {
             .into_iter()
             .map(|id| (id, Pane::new()))
             .collect();
+        Self {
+            name,
+            layout,
+            panes,
+        }
+    }
+
+    /// 从持久化恢复的布局树与窗格映射构造标签页。
+    pub(crate) fn from_restored_parts(
+        name: Option<String>,
+        layout: TileLayout,
+        panes: BTreeMap<PaneId, Pane>,
+    ) -> Self {
         Self {
             name,
             layout,
@@ -215,6 +234,8 @@ impl Pane {
             agent: None,
             terminal_agent_title: None,
             pending_launch: None,
+            terminal_agent_command: None,
+            restoring_agent: None,
         }
     }
 
