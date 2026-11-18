@@ -153,7 +153,7 @@ fn refer_panel_data(prompt: &Prompt) -> Option<ReferPanelData> {
         rows: panel
             .items()
             .iter()
-            .map(|candidate| SlashRow {
+            .map(|candidate| SlashRow::Inline {
                 label: candidate.name.clone(),
                 preview: candidate.text.clone(),
                 tag: candidate.tag.label().to_string(),
@@ -226,7 +226,7 @@ pub(super) fn render_panels(buf: &mut Buffer, area: Rect, prompt: &Prompt) {
         command_panel::render(area, buf, &refer_view(&items, &data));
         return;
     }
-    if let Some(data) = slash_panel_data(prompt) {
+    if let Some(data) = slash_panel_data(prompt, area.width) {
         let items = slash_items(&data);
         command_panel::render(area, buf, &slash_view(&items, &data));
         return;
@@ -315,17 +315,26 @@ pub fn panel_rect(prompt: &Prompt, area: Rect) -> Option<Rect> {
     panel_layout(prompt, area).map(|layout| layout.rect)
 }
 
-/// 斜杠面板单条渲染数据：标签、预览与右对齐来源标签。
-struct SlashRow {
-    label: String,
-    preview: String,
-    tag: String,
+/// 斜杠命令面板条目：普通命令单行，`TodoChooser` 使用支持双行的 `Stacked` 布局。
+enum SlashRow {
+    Inline {
+        label: String,
+        preview: String,
+        tag: String,
+    },
+    Stacked {
+        icon: String,
+        icon_style: ratatui::style::Style,
+        label: String,
+        detail: String,
+    },
 }
 
-/// 斜杠命令面板渲染数据：条目、高亮索引、窗口锚点/显式视口、锚点行与面板模式。
+/// 斜杠命令面板渲染数据：条目、高亮索引、当前已绑定项、窗口锚点/显式视口、锚点行与面板模式。
 struct SlashPanelData {
     rows: Vec<SlashRow>,
     active: usize,
+    current: Option<usize>,
     anchor: usize,
     viewport: Option<usize>,
     anchor_row: u16,
@@ -334,7 +343,7 @@ struct SlashPanelData {
 }
 
 /// 斜杠命令面板渲染数据；面板未打开或光标滚出视口返回 None。
-fn slash_panel_data(prompt: &Prompt) -> Option<SlashPanelData> {
+fn slash_panel_data(prompt: &Prompt, panel_width: u16) -> Option<SlashPanelData> {
     let panel = prompt.slash_panel()?;
     let (anchor_row, _) = prompt.cursor_cell()?;
     let title = match panel.kind() {
@@ -348,9 +357,22 @@ fn slash_panel_data(prompt: &Prompt) -> Option<SlashPanelData> {
             crate::app::markdown::SlashInsertion::Placeholder
         )
     });
+    let current = panel.items().iter().position(|item| {
+        matches!(
+            &item.insertion,
+            crate::app::markdown::SlashInsertion::TodoBind(entry) if entry.bound
+        )
+    });
+    // 面板内容区可用列数：扣除左右边框(2)、左内边距(1)及可能存在的 `❯ ` 标记列(2)。
+    let content_avail = usize::from(panel_width).saturating_sub(5).max(12);
     Some(SlashPanelData {
-        rows: panel.items().iter().map(slash_row).collect(),
+        rows: panel
+            .items()
+            .iter()
+            .map(|item| slash_row(item, content_avail))
+            .collect(),
         active: panel.active(),
+        current,
         anchor: panel.anchor(),
         viewport: panel.viewport(),
         anchor_row,
@@ -359,9 +381,10 @@ fn slash_panel_data(prompt: &Prompt) -> Option<SlashPanelData> {
     })
 }
 
-/// 单条候选的渲染行：选择器显示分支/Todo 与预览，`/gitWorkTree` 与 `/todo` 用固定文案。
-fn slash_row(item: &crate::app::markdown::SlashItem) -> SlashRow {
+/// 单条候选的渲染行：`/addTodo` 选择器支持双行折叠展示（无日期、无 `[todo]` 标签）。
+fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> SlashRow {
     use crate::app::markdown::{CommandSource, SlashInsertion};
+    use unicode_width::UnicodeWidthStr;
     // tag 存纯文案，方括号由命令面板渲染层统一包裹。
     let tag = item.source.label().to_string();
     match item.source {
@@ -374,32 +397,72 @@ fn slash_row(item: &crate::app::markdown::SlashItem) -> SlashRow {
                 SlashInsertion::Placeholder => (String::new(), item.preview.clone()),
                 _ => (item.name.clone(), item.preview.clone()),
             };
-            SlashRow {
+            SlashRow::Inline {
                 label,
                 preview,
                 tag,
             }
         }
-        CommandSource::Todo => {
-            let (label, preview) = match &item.insertion {
-                SlashInsertion::TodoChooser => (
-                    text::SLASH_TODO_LABEL.to_string(),
-                    text::SLASH_TODO_PREVIEW.to_string(),
-                ),
-                SlashInsertion::RemoveTodo => (
-                    text::SLASH_REMOVE_TODO_LABEL.to_string(),
-                    text::SLASH_REMOVE_TODO_PREVIEW.to_string(),
-                ),
-                SlashInsertion::Placeholder => (String::new(), item.preview.clone()),
-                _ => (item.name.clone(), item.preview.clone()),
-            };
-            SlashRow {
-                label,
-                preview,
+        CommandSource::Todo => match &item.insertion {
+            SlashInsertion::TodoChooser => SlashRow::Inline {
+                label: text::SLASH_TODO_LABEL.to_string(),
+                preview: text::SLASH_TODO_PREVIEW.to_string(),
                 tag,
+            },
+            SlashInsertion::RemoveTodo => SlashRow::Inline {
+                label: text::SLASH_REMOVE_TODO_LABEL.to_string(),
+                preview: text::SLASH_REMOVE_TODO_PREVIEW.to_string(),
+                tag,
+            },
+            SlashInsertion::TodoBind(entry) => {
+                let status_glyph = match entry.status {
+                    crate::db::todo::TodoStatus::Todo => text::TODO_STATUS_TODO,
+                    crate::db::todo::TodoStatus::InProgress => text::TODO_STATUS_IN_PROGRESS,
+                    crate::db::todo::TodoStatus::Done => text::TODO_STATUS_DONE,
+                };
+                let icon = format!("{status_glyph} {}", entry.priority.as_str());
+                let icon_style = match entry.status {
+                    crate::db::todo::TodoStatus::Todo => crate::ui::style::todo_status_open(),
+                    crate::db::todo::TodoStatus::InProgress => {
+                        crate::ui::style::todo_status_active()
+                    }
+                    crate::db::todo::TodoStatus::Done => crate::ui::style::todo_status_done(),
+                };
+                let first_w = content_avail.saturating_sub(icon.width() + 1).max(4);
+                let second_w = content_avail.max(4);
+                let (label, detail) = if entry.lines.len() >= 2 {
+                    let first = text::truncate_to_width(&entry.lines[0], first_w);
+                    let rest = entry.lines[1..].join(" / ");
+                    let second = text::truncate_to_width(&rest, second_w);
+                    (first, second)
+                } else {
+                    let raw = entry.lines.first().map_or("", String::as_str);
+                    let wrapped = crate::ui::widgets::input::wrap_clamped_lines_indented(
+                        raw, first_w, second_w, 2,
+                    );
+                    let first = wrapped.first().cloned().unwrap_or_default();
+                    let second = wrapped.get(1).cloned().unwrap_or_default();
+                    (first, second)
+                };
+                SlashRow::Stacked {
+                    icon,
+                    icon_style,
+                    label,
+                    detail,
+                }
             }
-        }
-        _ => SlashRow {
+            SlashInsertion::Placeholder => SlashRow::Inline {
+                label: String::new(),
+                preview: item.preview.clone(),
+                tag: String::new(),
+            },
+            _ => SlashRow::Inline {
+                label: item.name.clone(),
+                preview: item.preview.clone(),
+                tag,
+            },
+        },
+        _ => SlashRow::Inline {
             label: item.label(),
             preview: item.preview.clone(),
             tag,
@@ -407,7 +470,7 @@ fn slash_row(item: &crate::app::markdown::SlashItem) -> SlashRow {
     }
 }
 
-/// 斜杠命令面板条目：单行（标签 + 预览 + 右对齐来源标签）。
+/// 斜杠命令面板条目：支持单行指令与双行 Todo 选择条目。
 fn slash_items<'a>(data: &'a SlashPanelData) -> Vec<CommandItem<'a>> {
     slash_row_items(&data.rows)
 }
@@ -415,10 +478,28 @@ fn slash_items<'a>(data: &'a SlashPanelData) -> Vec<CommandItem<'a>> {
 /// 候选行 → 面板条目（斜杠与字母快捷共用）。
 fn slash_row_items(rows: &[SlashRow]) -> Vec<CommandItem<'_>> {
     rows.iter()
-        .map(|row| CommandItem::Inline {
-            label: row.label.as_str(),
-            preview: row.preview.as_str(),
-            tag: row.tag.as_str(),
+        .map(|row| match row {
+            SlashRow::Inline {
+                label,
+                preview,
+                tag,
+            } => CommandItem::Inline {
+                label: label.as_str(),
+                preview: preview.as_str(),
+                tag: tag.as_str(),
+            },
+            SlashRow::Stacked {
+                icon,
+                icon_style,
+                label,
+                detail,
+            } => CommandItem::Stacked {
+                icon: Some(icon.as_str()),
+                icon_style: *icon_style,
+                label: label.as_str(),
+                label_style: crate::ui::style::text(),
+                detail: detail.as_str(),
+            },
         })
         .collect()
 }
@@ -426,7 +507,7 @@ fn slash_row_items(rows: &[SlashRow]) -> Vec<CommandItem<'_>> {
 /// 斜杠命令面板视图：窗口锚定面板状态，显式视口优先；选择器换标题。
 fn slash_view<'a>(items: &'a [CommandItem<'a>], data: &'a SlashPanelData) -> CommandPanelView<'a> {
     CommandPanelView {
-        current: None,
+        current: data.current,
         items,
         active: data.active,
         window_anchor: Some(data.anchor),
@@ -444,7 +525,7 @@ fn slash_view<'a>(items: &'a [CommandItem<'a>], data: &'a SlashPanelData) -> Com
 /// 斜杠命令面板布局；面板未打开或空间不足返回 None。
 pub fn slash_layout(prompt: &Prompt, area: Rect) -> Option<PanelLayout> {
     let area = panel_content_area(area);
-    let data = slash_panel_data(prompt)?;
+    let data = slash_panel_data(prompt, area.width)?;
     let items = slash_items(&data);
     command_panel::layout(area, &slash_view(&items, &data))
 }
@@ -452,7 +533,7 @@ pub fn slash_layout(prompt: &Prompt, area: Rect) -> Option<PanelLayout> {
 /// 斜杠命令面板命中：返回被点中的条目索引；面板未打开或未命中返回 None。
 pub fn slash_item_at(prompt: &Prompt, area: Rect, column: u16, row: u16) -> Option<usize> {
     let area = panel_content_area(area);
-    let data = slash_panel_data(prompt)?;
+    let data = slash_panel_data(prompt, area.width)?;
     if data.placeholder {
         return None;
     }

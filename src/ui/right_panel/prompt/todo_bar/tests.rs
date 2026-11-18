@@ -63,7 +63,16 @@ fn renders_group_tree_and_collapse_button() {
     assert!(div_line.contains(" todo "), "{div_line}");
     assert!(div_line.contains("[▼]"), "{div_line}");
     let btn = collapse_rect(divider).expect("collapse rect");
+    assert_eq!(btn.x, divider.right() - 3, "紧贴右边框内侧对齐 Agents");
     assert_eq!(line_string(&buf, btn, btn.y), "[▼]");
+    let title_cell = &buf[(divider.x, divider.y)];
+    assert_eq!(title_cell.fg, ratatui::style::Color::Cyan);
+    assert!(title_cell.modifier.contains(ratatui::style::Modifier::DIM));
+    assert!(!title_cell.modifier.contains(ratatui::style::Modifier::BOLD));
+
+    let btn_cell = &buf[(btn.x, btn.y)];
+    assert_eq!(btn_cell.fg, ratatui::style::Color::Cyan);
+    assert!(btn_cell.modifier.contains(ratatui::style::Modifier::BOLD));
 
     let row0 = line_string(&buf, area, area.y);
     let row1 = line_string(&buf, area, area.y + 1);

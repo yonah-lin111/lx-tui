@@ -3,10 +3,9 @@
 use ratatui::layout::Rect;
 
 use crate::app::effects::Effect;
-use crate::app::markdown::{self, SlashItem, TemplateStatus};
+use crate::app::markdown::{self, SlashItem, TemplateStatus, TodoChooserEntry};
 use crate::app::prompt::geometry::{body_text_rect, bound_todo_layout, prompt_body_rect};
 use crate::app::prompt::{PromptEditing, PromptMode, PromptPageId, PromptTodoAction};
-use crate::app::state::todo::TodoBindCandidate;
 use crate::app::state::{AppState, PromptTodoHover, RightTab};
 use crate::db::PromptTodoBinding;
 use crate::db::todo::TodoStatus;
@@ -488,11 +487,13 @@ fn build_todo_chooser_items(state: &AppState, query: &str) -> Vec<SlashItem> {
         }
         let target_binding = candidate.binding();
         let is_bound = bound.as_ref() == Some(&target_binding);
-        items.push(SlashItem::todo_entry(
-            candidate.summary_text(),
-            todo_candidate_preview(candidate, is_bound),
-            target_binding,
-        ));
+        items.push(SlashItem::todo_entry(TodoChooserEntry {
+            binding: target_binding,
+            status: candidate.status(),
+            priority: candidate.priority(),
+            lines: candidate.member_lines(),
+            bound: is_bound,
+        }));
     }
     if items.is_empty() {
         let placeholder = if candidates.is_empty() {
@@ -503,27 +504,6 @@ fn build_todo_chooser_items(state: &AppState, query: &str) -> Vec<SlashItem> {
         items.push(SlashItem::todo_placeholder(placeholder));
     }
     items
-}
-
-fn todo_candidate_preview(candidate: &TodoBindCandidate, is_bound: bool) -> String {
-    let status = match candidate.status() {
-        TodoStatus::Todo => text::TODO_STATUS_TODO,
-        TodoStatus::InProgress => text::TODO_STATUS_IN_PROGRESS,
-        TodoStatus::Done => text::TODO_STATUS_DONE,
-    };
-    let prio = candidate.priority().as_str();
-    let date = candidate.date();
-    let base = match candidate {
-        TodoBindCandidate::Item { .. } => format!("{status} {prio} · {date}"),
-        TodoBindCandidate::Group { records, .. } => {
-            format!("{status} {prio} · {} items · {date}", records.len())
-        }
-    };
-    if is_bound {
-        format!("{base} · bound")
-    } else {
-        base
-    }
 }
 
 #[cfg(test)]

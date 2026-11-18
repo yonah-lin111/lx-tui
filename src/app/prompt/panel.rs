@@ -253,8 +253,8 @@ impl Prompt {
                 }
                 false
             }
-            markdown::SlashInsertion::TodoBind(binding) => {
-                self.confirm_todo_binding(trigger, Some(binding))
+            markdown::SlashInsertion::TodoBind(entry) => {
+                self.confirm_todo_binding(trigger, Some(entry.binding))
             }
             markdown::SlashInsertion::RemoveTodo => self.confirm_remove_todo(trigger),
             markdown::SlashInsertion::GenerateBlockTitle => {

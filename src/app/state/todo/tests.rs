@@ -564,31 +564,25 @@ fn bound_todo_resolves_across_dates_degrades_when_ungrouped_and_restores_on_undo
 
     panel.replace(vec![g1, g2, today_done, prev_open, prev_done]);
 
-    // 切换到历史日时，候选包含当前查看日(17)全部 + 今天(18)全部。
+    // 切换到历史日时，`/addTodo` 候选仍仅包含今天(18)的条目，不展示其他日期。
     assert!(panel.select_date("2026-11-17"));
     let candidates = panel.bind_candidates();
-    assert_eq!(candidates.len(), 4);
+    assert_eq!(candidates.len(), 2);
     assert!(
-        matches!(&candidates[0], TodoBindCandidate::Item { record, .. } if record.id == "id-prev-open")
+        matches!(&candidates[0], TodoBindCandidate::Group { group_id, records, .. } if group_id == "tgrp-a" && records.len() == 2)
     );
     assert!(
-        matches!(&candidates[1], TodoBindCandidate::Item { record, .. } if record.id == "id-prev-done")
-    );
-    assert!(
-        matches!(&candidates[2], TodoBindCandidate::Group { group_id, records, .. } if group_id == "tgrp-a" && records.len() == 2)
-    );
-    assert!(
-        matches!(&candidates[3], TodoBindCandidate::Item { record, .. } if record.id == "id-today-done")
+        matches!(&candidates[1], TodoBindCandidate::Item { record, .. } if record.id == "id-today-done")
     );
 
-    // 再切到 2026-11-19，此时 2026-11-17 仅未完成条目上榜，2026-11-18(今天) 全部上榜。
+    // 切到未来日时，同样只展示今天(18)全部条目。
     assert!(panel.select_date("2026-11-19"));
     let candidates_19 = panel.bind_candidates();
     let ids: Vec<String> = candidates_19
         .iter()
         .map(|c| c.binding().target_id().to_string())
         .collect();
-    assert_eq!(ids, vec!["tgrp-a", "id-today-done", "id-prev-open"]);
+    assert_eq!(ids, vec!["tgrp-a", "id-today-done"]);
 
     // 跨日期状态设定 & 跳转定位。
     let group_binding = PromptTodoBinding::Group("tgrp-a".into());

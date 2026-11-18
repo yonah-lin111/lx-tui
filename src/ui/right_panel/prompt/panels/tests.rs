@@ -189,11 +189,52 @@ fn slash_panel_filter_adjusts_selected_item_to_first() {
 
     editor.insert_char('/');
     assert!(editor.slash_move(1));
-    let data = slash_panel_data(&editor).expect("data");
+    let data = slash_panel_data(&editor, 60).expect("data");
     assert_eq!(data.active, 1);
 
     // 输入过滤字符 'r'，过滤词变动，选中的 item 调整为首项 (0)
     editor.insert_char('r');
-    let data = slash_panel_data(&editor).expect("data");
+    let data = slash_panel_data(&editor, 60).expect("data");
     assert_eq!(data.active, 0, "模糊匹配后选中的 item 必须为首项");
+}
+
+#[test]
+fn todo_chooser_renders_stacked_rows_without_dates_or_todo_tags() {
+    use crate::app::markdown::{SlashItem, TodoChooserEntry};
+    use crate::db::PromptTodoBinding;
+    use crate::db::todo::{TodoPriority, TodoStatus};
+
+    let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
+    editor.resize(36, 16);
+    editor.insert_str("/addTodo");
+    assert!(editor.slash_confirm());
+    let items = vec![
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Item("t1".into()),
+            status: TodoStatus::InProgress,
+            priority: TodoPriority::P1,
+            lines: vec!["short task".into()],
+            bound: true,
+        }),
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Group("g1".into()),
+            status: TodoStatus::Todo,
+            priority: TodoPriority::P2,
+            lines: vec!["first member".into(), "second member".into()],
+            bound: false,
+        }),
+    ];
+    editor.set_todo_chooser_entries(items);
+    let data = slash_panel_data(&editor, 36).expect("todo chooser data");
+    assert_eq!(data.current, Some(0));
+    let command_items = slash_items(&data);
+    assert!(matches!(
+        &command_items[0],
+        CommandItem::Stacked { icon: Some("[~] P1"), label, detail: "", .. } if *label == "short task"
+    ));
+    assert!(matches!(
+        &command_items[1],
+        CommandItem::Stacked { icon: Some("[ ] P2"), label, detail, .. }
+            if *label == "first member" && *detail == "second member"
+    ));
 }

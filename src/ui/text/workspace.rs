@@ -548,12 +548,12 @@ pub const SLASH_TAG_TODO: &str = "todo";
 pub const SLASH_WORKTREE_LABEL: &str = "/gitWorkTree";
 pub const SLASH_WORKTREE_PREVIEW: &str = "bind a worktree to this block";
 
-/// `/todo` 候选与二级选择器文案。
-pub const SLASH_TODO_LABEL: &str = "/todo";
-pub const SLASH_TODO_PREVIEW: &str = "bind todo item or group";
+/// `/addTodo` 候选与二级选择器文案。
+pub const SLASH_TODO_LABEL: &str = "/addTodo";
+pub const SLASH_TODO_PREVIEW: &str = "bind today's todo item or group";
 pub const SLASH_REMOVE_TODO_LABEL: &str = "/removeTodo";
 pub const SLASH_REMOVE_TODO_PREVIEW: &str = "remove bound todo from this page";
-pub const SLASH_TODO_EMPTY: &str = "No todos available";
+pub const SLASH_TODO_EMPTY: &str = "No todos for today";
 pub const SLASH_TODO_NO_MATCH: &str = "No matching todos";
 
 /// Prompt 底部固定 Todo 栏文案与 Tooltip。

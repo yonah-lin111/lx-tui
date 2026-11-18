@@ -30,18 +30,18 @@ pub struct TodoBarRender<'a> {
     pub hover: Option<PromptTodoHover>,
 }
 
-/// 分割线右上角 `[▼]`/`[▲]` 折叠按钮矩形；宽度不足或与 ` todo ` 标签重叠时为 None。
+/// 分割线右上角 `[▼]`/`[▲]` 折叠按钮矩形（与左侧 Agents 折叠钮及右栏底栏同列）；
+/// 宽度不足或与 ` todo ` 标签重叠时为 None。
 pub fn collapse_rect(divider: Rect) -> Option<Rect> {
     let width = u16::try_from(text::AGENTS_COLLAPSE_LABEL.width()).ok()?;
-    let x = divider.right().checked_sub(width + 1)?;
+    let x = divider.right().checked_sub(width)?;
     let label_right = divider
         .x
-        .saturating_add(2)
         .saturating_add(text::PROMPT_TODO_SECTION_LABEL.width() as u16);
     (x > label_right).then_some(Rect::new(x, divider.y, width, 1))
 }
 
-/// 绘制 `├─ todo ─── [▼] ─┤`（或折叠态 `[▲]`）分割线与绑定 Todo 内容（单条、聚合组树形或失效占位）。
+/// 绘制 `├─ todo ───[▼]─┤`（或折叠态 `[▲]`）分割线与绑定 Todo 内容（单条、聚合组树形或失效占位）。
 pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     let TodoBarRender {
         panel,
@@ -58,14 +58,14 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
 
     super::render_rule(panel, divider.y, buf, focused);
     let label = text::PROMPT_TODO_SECTION_LABEL;
-    let label_x = divider.x.saturating_add(2);
+    let label_x = divider.x;
     if label_x.saturating_add(label.width() as u16) < divider.right() {
         buf.set_stringn(
             label_x,
             divider.y,
             label,
             label.width(),
-            style::muted_on_border(),
+            style::border_title(),
         );
     }
     if let Some(btn) = collapse_rect(divider) {
@@ -74,12 +74,13 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         } else {
             text::AGENTS_COLLAPSE_LABEL
         };
-        let btn_style = if hover == Some(PromptTodoHover::Collapse) {
-            style::accent().patch(style::strong())
-        } else {
-            style::accent()
-        };
-        buf.set_stringn(btn.x, btn.y, btn_label, usize::from(btn.width), btn_style);
+        buf.set_stringn(
+            btn.x,
+            btn.y,
+            btn_label,
+            usize::from(btn.width),
+            style::accent(),
+        );
     }
 
     if collapsed {

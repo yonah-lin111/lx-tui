@@ -90,13 +90,14 @@ impl TodoBindCandidate {
 
     /// 单行展示摘要：单条为原文，聚合组以 ` / ` 串联各成员文本。
     pub fn summary_text(&self) -> String {
+        self.member_lines().join(" / ")
+    }
+
+    /// 供双行选择器展示的各成员单行文本（单条 1 项，聚合组为各成员列表）。
+    pub fn member_lines(&self) -> Vec<String> {
         match self {
-            Self::Item { record, .. } => single_line(&record.text),
-            Self::Group { records, .. } => records
-                .iter()
-                .map(|r| single_line(&r.text))
-                .collect::<Vec<_>>()
-                .join(" / "),
+            Self::Item { record, .. } => vec![single_line(&record.text)],
+            Self::Group { records, .. } => records.iter().map(|r| single_line(&r.text)).collect(),
         }
     }
 
@@ -201,25 +202,14 @@ impl TodoPanel {
         ResolvedTodoBinding::Missing
     }
 
-    /// 收集 `/todo` 选择器候选：
-    /// 1. 当前查看日期的全部条目；
-    /// 2. 今天（若与当前查看日期不同）的全部条目；
-    /// 3. 其余日期（按日期倒序）的未完成条目。
-    ///
+    /// 收集 `/addTodo` 选择器候选：默认仅包含今天（`today_date`）的全部条目；
     /// 同一聚合组始终折叠为一条候选。
     pub fn bind_candidates(&self) -> Vec<TodoBindCandidate> {
         let mut out = Vec::new();
-        collect_slice_candidates(&self.selected_date, &self.items, false, &mut out);
-        if self.today_date != self.selected_date
-            && let Some(today_items) = self.other_dates.get(&self.today_date)
-        {
+        if self.selected_date == self.today_date {
+            collect_slice_candidates(&self.today_date, &self.items, false, &mut out);
+        } else if let Some(today_items) = self.other_dates.get(&self.today_date) {
             collect_slice_candidates(&self.today_date, today_items, false, &mut out);
-        }
-        for (date, list) in self.other_dates.iter().rev() {
-            if date == &self.selected_date || date == &self.today_date {
-                continue;
-            }
-            collect_slice_candidates(date, list, true, &mut out);
         }
         out
     }

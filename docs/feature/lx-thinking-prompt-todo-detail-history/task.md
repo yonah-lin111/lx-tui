@@ -106,6 +106,10 @@
   - 首次绑定以 Todo 当前状态对齐 Page 闭合 `&&&` 块；`Todo` 面板切换状态或合并入组同步所有已绑定 Page；Page 已有 `&&&` 块状态变更（`Some(old) -> Some(new)`）同步更新绑定 Todo 并写库；无块 Page 新建 `&&&` 块（`None -> Some`）时自动采用已绑定 Todo 的当前状态。
 - [x] **6.4 单元测试与事件测试补齐**
   - 更新并补充 `app::markdown::tests`、`app::state::todo::tests`、`app::prompt::geometry::tests`、`ui::right_panel::prompt::todo_bar::tests`、`app::update::prompt::todo_bind::tests` 与 `event::tests::prompt_todo`。
+- [x] **6.5 `/addTodo` 改名、今日默认范围、双行优化与表头对齐（二次精修）**
+  - `/todo` 改名为 `/addTodo`；`TodoPanel::bind_candidates` 改为固定仅收集今天（`today_date`）条目与聚合组。
+  - `TodoChooser` 移除日期与 `[todo]` 标签，改为支持 1~2 行自适应的 `CommandItem::Stacked`（状态图标+优先级+文本，已绑定项以 `❯` 标记）。
+  - 底部 `todo` 栏与 `recent` 抽屉分割线标题左对齐 `divider.x` 并改用 `style::border_title()`，`[▼]`/`[▲]` 与 `[x]` 按钮右对齐 `divider.right() - width`（与左侧 `Agents` 及右栏底栏同列），`[▼]`/`[▲]` 恒用 `style::accent()`。
 
 ---
 

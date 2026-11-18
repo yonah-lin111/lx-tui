@@ -102,8 +102,8 @@ pub fn slash_trigger(text: &str, cursor: usize) -> Option<SlashTrigger> {
 /// （对齐 lx-agent 选择型命令：回显命令文本后打开二级面板）。末尾保留一个空格：该行不再是
 /// 命令触发（`slash_trigger` 只认纯命令字符），选择器关闭后命令行保持惰性、不会重新弹面板。
 pub const WORKTREE_COMMAND_LINE: &str = "/gitWorkTree ";
-/// `/todo` 选中后的命令行回显文本；后续输入的关键词直接用于过滤 Todo 候选。
-pub const TODO_COMMAND_LINE: &str = "/todo ";
+/// `/addTodo` 选中后的命令行回显文本；后续输入的关键词直接用于过滤今日 Todo 候选。
+pub const TODO_COMMAND_LINE: &str = "/addTodo ";
 
 /// 按查询过滤候选：内置命令 + 自定义命令 + `/gitWorkTree`。
 ///
@@ -384,6 +384,17 @@ impl CommandSource {
     }
 }
 
+/// `/addTodo` 二级选择器条目载荷（含展示所需状态、优先级与行文本，纯内存快照）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TodoChooserEntry {
+    pub binding: crate::db::PromptTodoBinding,
+    pub status: crate::db::todo::TodoStatus,
+    pub priority: crate::db::todo::TodoPriority,
+    /// 单条时为 1 项，聚合组为各成员单行文本列表。
+    pub lines: Vec<String>,
+    pub bound: bool,
+}
+
 /// 候选命令的插入动作。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlashInsertion {
@@ -409,10 +420,10 @@ pub enum SlashInsertion {
     /// 二级选择器条目：把对应分支写回块结束行上方的 `{wt:}` 行。
     /// 选择器条目确认写入的绑定：分支名与是否为主 checkout（主 checkout 表示解除绑定）。
     WorktreeBinding { branch: String, is_main: bool },
-    /// `/todo`：打开二级 Todo 选择器（不写入正文）。
+    /// `/addTodo`：打开二级 Todo 选择器（不写入正文）。
     TodoChooser,
     /// 二级 Todo 选择器条目：把当前编辑页绑定到指定单条或聚合组。
-    TodoBind(crate::db::PromptTodoBinding),
+    TodoBind(TodoChooserEntry),
     /// `/removeTodo`：解除当前编辑页的 Todo 绑定（仅已绑定时出现）。
     RemoveTodo,
     /// 选择器占位行：不可确认。
@@ -575,10 +586,10 @@ impl SlashItem {
         }
     }
 
-    /// `/todo` 候选：打开二级 Todo 选择器。
+    /// `/addTodo` 候选：打开二级 Todo 选择器。
     pub fn todo() -> Self {
         Self {
-            name: "todo".to_string(),
+            name: "addTodo".to_string(),
             source: CommandSource::Todo,
             insertion: SlashInsertion::TodoChooser,
             preview: crate::ui::text::SLASH_TODO_PREVIEW.to_string(),
@@ -600,16 +611,13 @@ impl SlashItem {
     }
 
     /// Todo 选择器条目：绑定指定单条或聚合组。
-    pub fn todo_entry(
-        label: impl Into<String>,
-        preview: impl Into<String>,
-        binding: crate::db::PromptTodoBinding,
-    ) -> Self {
+    pub fn todo_entry(entry: TodoChooserEntry) -> Self {
+        let label = entry.lines.join(" / ");
         Self {
-            name: label.into(),
+            name: label,
             source: CommandSource::Todo,
-            insertion: SlashInsertion::TodoBind(binding),
-            preview: preview.into(),
+            insertion: SlashInsertion::TodoBind(entry),
+            preview: String::new(),
             scope: SlashScope::Global,
             selectable: true,
         }
@@ -745,7 +753,7 @@ impl SlashPanel {
         start == self.trigger.line_start && text[start..end].trim_start() == line.as_str()
     }
 
-    /// `/todo` 二级选择器是否仍锚定在同一命令行；返回更新后的触发区间与过滤词。
+    /// `/addTodo` 二级选择器是否仍锚定在同一命令行；返回更新后的触发区间与过滤词。
     pub fn todo_anchored_query(&self, text: &str, cursor: usize) -> Option<(SlashTrigger, String)> {
         if !matches!(self.kind, SlashPanelKind::TodoChooser) {
             return None;
@@ -759,10 +767,10 @@ impl SlashPanel {
             return None;
         }
         let trimmed = text[start..end].trim_start();
-        let rest = if trimmed == "/todo" {
+        let rest = if trimmed == "/addTodo" {
             ""
         } else {
-            trimmed.strip_prefix("/todo ")?
+            trimmed.strip_prefix("/addTodo ")?
         };
         let query = rest.trim().to_string();
         Some((

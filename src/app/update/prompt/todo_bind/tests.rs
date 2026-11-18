@@ -98,9 +98,9 @@ fn slash_todo_keeps_empty_line_syncs_status_and_remove_todo_unbinds() {
     state.prompt.set_cursor_offset(0);
     apply_editor(&mut state, EditorCommand::Newline);
     state.prompt.set_cursor_offset(0);
-    type_str(&mut state, "/todo");
+    type_str(&mut state, "/addTodo");
     let panel = state.prompt.slash_panel().expect("slash panel open");
-    assert_eq!(panel.items()[0].name, "todo");
+    assert_eq!(panel.items()[0].name, "addTodo");
     apply_editor(&mut state, EditorCommand::Newline);
 
     let chooser = state.prompt.slash_panel().expect("TodoChooser open");
@@ -110,7 +110,7 @@ fn slash_todo_keeps_empty_line_syncs_status_and_remove_todo_unbinds() {
         2,
         "不再包含 Unbind 首项，仅 1 单条 + 1 组"
     );
-    assert!(state.prompt.text().starts_with("/todo \nhello"));
+    assert!(state.prompt.text().starts_with("/addTodo \nhello"));
 
     // 过滤关键词 `step` -> 仅剩 InProgress 的聚合组，确认绑定并同步对齐 Page 状态。
     type_str(&mut state, "step");
@@ -153,7 +153,7 @@ fn slash_todo_keeps_empty_line_syncs_status_and_remove_todo_unbinds() {
     state.prompt.undo();
     assert!(state.prompt.text().contains("&&& add --end\n"));
     state.prompt.undo();
-    assert!(state.prompt.text().starts_with("/todo step\nhello"));
+    assert!(state.prompt.text().starts_with("/addTodo step\nhello"));
     state.prompt.redo();
     state.prompt.redo();
     assert!(state.prompt.text().starts_with("\nhello"));
