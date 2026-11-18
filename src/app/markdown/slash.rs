@@ -124,6 +124,9 @@ pub fn slash_filter(custom: &[SlashItem], context: SlashContext, query: &str) ->
                 candidates.push(SlashItem::builtin_supplement());
             }
             candidates.push(SlashItem::todo());
+            if context.page_todo_bound {
+                candidates.push(SlashItem::remove_todo());
+            }
         }
         BlockContext::Template | BlockContext::Supple => {
             candidates.push(SlashItem::builtin_title());
@@ -134,6 +137,9 @@ pub fn slash_filter(custom: &[SlashItem], context: SlashContext, query: &str) ->
                 candidates.push(SlashItem::worktree());
             }
             candidates.push(SlashItem::todo());
+            if context.page_todo_bound {
+                candidates.push(SlashItem::remove_todo());
+            }
         }
     }
     candidates.extend(
@@ -276,7 +282,7 @@ pub fn slash_insertion(item: &SlashItem) -> Option<(String, usize)> {
         | SlashInsertion::WorktreeBinding { .. }
         | SlashInsertion::TodoChooser
         | SlashInsertion::TodoBind(_)
-        | SlashInsertion::TodoUnbind
+        | SlashInsertion::RemoveTodo
         | SlashInsertion::Placeholder
         | SlashInsertion::GenerateBlockTitle => None,
     }
@@ -407,8 +413,8 @@ pub enum SlashInsertion {
     TodoChooser,
     /// 二级 Todo 选择器条目：把当前编辑页绑定到指定单条或聚合组。
     TodoBind(crate::db::PromptTodoBinding),
-    /// 二级 Todo 选择器首项：解除当前页的 Todo 绑定。
-    TodoUnbind,
+    /// `/removeTodo`：解除当前编辑页的 Todo 绑定（仅已绑定时出现）。
+    RemoveTodo,
     /// 选择器占位行：不可确认。
     Placeholder,
     /// `/title`：为光标所在的 `&&&` 模板块或 `+++` 补充块生成标题（保留命令所在空行）。
@@ -581,13 +587,13 @@ impl SlashItem {
         }
     }
 
-    /// Todo 选择器条目：解绑当前页 Todo。
-    pub fn todo_unbind() -> Self {
+    /// `/removeTodo` 候选：解除当前页 Todo 绑定。
+    pub fn remove_todo() -> Self {
         Self {
-            name: crate::ui::text::SLASH_TODO_UNBIND_LABEL.to_string(),
+            name: "removeTodo".to_string(),
             source: CommandSource::Todo,
-            insertion: SlashInsertion::TodoUnbind,
-            preview: crate::ui::text::SLASH_TODO_UNBIND_PREVIEW.to_string(),
+            insertion: SlashInsertion::RemoveTodo,
+            preview: crate::ui::text::SLASH_REMOVE_TODO_PREVIEW.to_string(),
             scope: SlashScope::Global,
             selectable: true,
         }
@@ -638,8 +644,10 @@ impl SlashItem {
         match self.source {
             CommandSource::Git if !self.name.is_empty() => self.name.clone(),
             CommandSource::Todo
-                if !matches!(self.insertion, SlashInsertion::TodoChooser)
-                    && !self.name.is_empty() =>
+                if !matches!(
+                    self.insertion,
+                    SlashInsertion::TodoChooser | SlashInsertion::RemoveTodo
+                ) && !self.name.is_empty() =>
             {
                 self.name.clone()
             }
@@ -660,6 +668,8 @@ pub struct SlashContext {
     pub template_present: bool,
     /// 本页存在未闭合块：隐藏 `+++` 补充块命令，避免新块被吞进未闭合块。
     pub unclosed_block: bool,
+    /// 当前编辑页是否已绑定 Todo（决定 `/removeTodo` 候选）。
+    pub page_todo_bound: bool,
 }
 
 /// 斜杠面板的显示模式：候选命令、worktree 选择器或 Todo 选择器。

@@ -206,14 +206,9 @@ fn targets(
             targets.push((TooltipTarget::PromptRecentClose, rect));
         }
         if let Some(rect) =
-            ui::right_panel::prompt::frame::prompt_todo_close_rect(view.right_panel, state)
+            ui::right_panel::prompt::frame::prompt_todo_collapse_rect(view.right_panel, state)
         {
-            targets.push((TooltipTarget::PromptTodoClose, rect));
-        }
-        if let Some(rect) =
-            ui::right_panel::prompt::frame::prompt_todo_status_rect(view.right_panel, state)
-        {
-            targets.push((TooltipTarget::PromptTodoStatus, rect));
+            targets.push((TooltipTarget::PromptTodoCollapse, rect));
         }
         if let Some(rect) =
             ui::right_panel::prompt::frame::prompt_todo_body_rect(view.right_panel, state)

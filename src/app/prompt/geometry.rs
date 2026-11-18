@@ -215,18 +215,19 @@ fn truncate_ellipsis(line: &str, width: usize) -> String {
 
 /// 分割主视图与底部抽屉（无绑定 Todo 时使用）。
 pub fn prompt_body_split(panel: Rect, recent_open: bool, recent_count: usize) -> PromptBodySplit {
-    prompt_body_split_with_todo(panel, recent_open, recent_count, 0)
+    prompt_body_split_with_todo(panel, recent_open, recent_count, 0, false)
 }
 
 /// 分割主视图、可选 `recent` 抽屉（中下）与可选绑定 Todo 固定栏（最底）。
 ///
-/// 布局顺序自上而下：`main` → `[recent]` → `[bound todo]`；极端矮屏先保证上方至少 2 行，
-/// 放不下 1 行分割线 + 1 行 Todo 内容时自动收起底部 Todo 栏。
+/// 布局顺序自上而下：`main` → `[recent]` → `[bound todo]`；折叠时保留 1 行分割线贴底，
+/// 极端矮屏先保证上方至少 2 行，放不下时自动收起底部 Todo 栏。
 pub fn prompt_body_split_with_todo(
     panel: Rect,
     recent_open: bool,
     recent_count: usize,
     bound_todo_rows: usize,
+    todo_collapsed: bool,
 ) -> PromptBodySplit {
     let inner = pane_inner_rect(panel);
     let body = prompt_body_rect(inner);
@@ -235,7 +236,15 @@ pub fn prompt_body_split_with_todo(
     }
 
     let (body_above_todo, todo_divider, todo_text, todo_scrollbar, todo_visible_rows) =
-        if bound_todo_rows > 0 && body.height >= 4 {
+        if bound_todo_rows > 0 && todo_collapsed && body.height >= 3 {
+            let div_y = body.bottom() - 1;
+            let divider = Rect::new(body.x, div_y, body.width, 1);
+            let above = Rect {
+                height: body.height - 1,
+                ..body
+            };
+            (above, Some(divider), None, None, 0)
+        } else if bound_todo_rows > 0 && !todo_collapsed && body.height >= 4 {
             let max_todo = (body.height / 2).min(body.height.saturating_sub(2));
             let desired = u16::try_from(bound_todo_rows.saturating_add(1)).unwrap_or(u16::MAX);
             let todo_height = desired.min(max_todo);

@@ -224,26 +224,29 @@ impl TodoPanel {
         out
     }
 
-    /// 从 Prompt 底部栏点击 `[ ]` 切换绑定 Todo（单条或整组）状态并返回所有变更后的记录。
-    pub fn cycle_bound_status(&mut self, binding: &PromptTodoBinding) -> Vec<TodoRecord> {
-        match binding {
-            PromptTodoBinding::Item(id) => {
-                if let Some(index) = self.items.iter().position(|item| item.id == *id) {
-                    return self.cycle_status(index);
-                }
-            }
-            PromptTodoBinding::Group(gid) => {
-                if let Some(index) = self
-                    .items
-                    .iter()
-                    .position(|item| item.group_id.as_deref() == Some(gid.as_str()))
-                    && self.group_range(index).len() >= 2
-                {
-                    return self.cycle_status(index);
-                }
-            }
-        }
+    /// 同步设定绑定 Todo（单条或其所在聚合组）的目标状态并返回所有发生变更的记录。
+    pub fn set_bound_status(
+        &mut self,
+        binding: &PromptTodoBinding,
+        next_status: TodoStatus,
+    ) -> Vec<TodoRecord> {
         let today = self.today_date.clone();
+        let current_range = match binding {
+            PromptTodoBinding::Item(id) => self
+                .items
+                .iter()
+                .position(|item| item.id == *id)
+                .map(|idx| slice_group_range(&self.items, idx)),
+            PromptTodoBinding::Group(gid) => self
+                .items
+                .iter()
+                .position(|item| item.group_id.as_deref() == Some(gid.as_str()))
+                .map(|idx| slice_group_range(&self.items, idx))
+                .filter(|range| range.len() >= 2),
+        };
+        if let Some(range) = current_range {
+            return apply_status_to_range(&mut self.items[range], next_status, &today);
+        }
         for list in self.other_dates.values_mut() {
             let range = match binding {
                 PromptTodoBinding::Item(id) => list
@@ -257,15 +260,7 @@ impl TodoPanel {
                     .filter(|range| range.len() >= 2),
             };
             if let Some(range) = range {
-                let next_status = list[range.start].status.cycle();
-                let completed_date = (next_status == TodoStatus::Done).then_some(today);
-                let mut updated = Vec::with_capacity(range.len());
-                for item in &mut list[range] {
-                    item.status = next_status;
-                    item.completed_date = completed_date.clone();
-                    updated.push(item.clone());
-                }
-                return updated;
+                return apply_status_to_range(&mut list[range], next_status, &today);
             }
         }
         Vec::new()
@@ -294,4 +289,22 @@ impl TodoPanel {
         self.scroll_into_view(self.rows);
         true
     }
+}
+
+fn apply_status_to_range(
+    slice: &mut [TodoRecord],
+    next_status: TodoStatus,
+    today: &str,
+) -> Vec<TodoRecord> {
+    if slice.iter().all(|item| item.status == next_status) {
+        return Vec::new();
+    }
+    let completed_date = (next_status == TodoStatus::Done).then(|| today.to_string());
+    let mut updated = Vec::with_capacity(slice.len());
+    for item in slice {
+        item.status = next_status;
+        item.completed_date = completed_date.clone();
+        updated.push(item.clone());
+    }
+    updated
 }

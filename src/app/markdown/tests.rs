@@ -624,6 +624,7 @@ fn outside_context() -> SlashContext {
         worktree_available: false,
         template_present: false,
         unclosed_block: false,
+        page_todo_bound: false,
     }
 }
 
@@ -718,6 +719,7 @@ fn slash_filter_scopes_custom_commands_by_block_context() {
             worktree_available: false,
             template_present: true,
             unclosed_block: false,
+            page_todo_bound: false,
         },
         "",
     );
@@ -744,6 +746,7 @@ fn slash_filter_scopes_custom_commands_by_block_context() {
             worktree_available: false,
             template_present: true,
             unclosed_block: false,
+            page_todo_bound: false,
         },
         "",
     );
@@ -766,6 +769,7 @@ fn slash_filter_hides_supple_commands_when_unclosed_block_present() {
             worktree_available: false,
             template_present: true,
             unclosed_block: true,
+            page_todo_bound: false,
         },
         "",
     )
@@ -792,6 +796,7 @@ fn slash_filter_adds_worktree_candidate_only_with_git_inside_blocks() {
             worktree_available: true,
             template_present: true,
             unclosed_block: false,
+            page_todo_bound: false,
         },
         "work",
     );
@@ -804,6 +809,7 @@ fn slash_filter_adds_worktree_candidate_only_with_git_inside_blocks() {
             worktree_available: false,
             template_present: true,
             unclosed_block: false,
+            page_todo_bound: false,
         },
         "work",
     );
@@ -815,6 +821,7 @@ fn slash_filter_adds_worktree_candidate_only_with_git_inside_blocks() {
             worktree_available: true,
             template_present: false,
             unclosed_block: false,
+            page_todo_bound: false,
         },
         "work",
     );
@@ -1018,6 +1025,7 @@ fn filter_names_in(ctx: BlockContext, query: &str) -> Vec<String> {
             worktree_available: false,
             template_present: false,
             unclosed_block: false,
+            page_todo_bound: false,
         },
         query,
     )
@@ -1044,6 +1052,62 @@ fn slash_todo_triggers_everywhere_except_fenced_code_block() {
     assert!(slash_trigger("/todo", 5).is_some());
     assert!(slash_trigger("&&& add --start\n/todo\n&&& add --end", 21).is_some());
     assert!(slash_trigger("```\n/todo", 9).is_none());
+}
+
+#[test]
+fn slash_filter_exposes_remove_todo_only_when_bound() {
+    let unbound = slash_filter(
+        &[],
+        SlashContext {
+            context: BlockContext::Normal,
+            worktree_available: false,
+            template_present: false,
+            unclosed_block: false,
+            page_todo_bound: false,
+        },
+        "",
+    );
+    assert!(!unbound.iter().any(|item| item.name == "removeTodo"));
+
+    let bound = slash_filter(
+        &[],
+        SlashContext {
+            context: BlockContext::Normal,
+            worktree_available: false,
+            template_present: false,
+            unclosed_block: false,
+            page_todo_bound: true,
+        },
+        "remove",
+    );
+    assert_eq!(bound.len(), 1);
+    assert_eq!(bound[0].name, "removeTodo");
+    assert_eq!(bound[0].label(), "/removeTodo");
+}
+
+#[test]
+fn first_closed_template_status_reads_and_updates_end_line() {
+    let text = "intro\n&&& addTemplate --start\nbody\n&&& addTemplate --end {id:1} {wt:dev}\n";
+    assert_eq!(
+        first_closed_template_status(text),
+        Some(TemplateStatus::Todo)
+    );
+
+    let in_prog =
+        set_first_closed_template_status(text, TemplateStatus::InProgress).expect("should update");
+    assert!(in_prog.contains("&&& addTemplate --end in_progress {id:1} {wt:dev}"));
+    assert_eq!(
+        first_closed_template_status(&in_prog),
+        Some(TemplateStatus::InProgress)
+    );
+    assert!(set_first_closed_template_status(&in_prog, TemplateStatus::InProgress).is_none());
+
+    let done = set_first_closed_template_status(&in_prog, TemplateStatus::Done).expect("done");
+    assert!(done.contains("&&& addTemplate --end done {id:1} {wt:dev}"));
+    assert_eq!(
+        first_closed_template_status(&done),
+        Some(TemplateStatus::Done)
+    );
 }
 
 #[test]
@@ -1109,6 +1173,7 @@ fn slash_filter_offers_worktree_and_supplement_in_supple_context() {
             worktree_available: true,
             template_present: false,
             unclosed_block: false,
+            page_todo_bound: false,
         },
         "",
     );

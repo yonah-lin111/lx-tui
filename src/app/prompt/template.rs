@@ -160,6 +160,38 @@ impl Prompt {
         self.toggle_template_status(template.start)
     }
 
+    /// 读取当前正文首个闭合顶层 `&&&` 模板块的状态。
+    pub fn first_template_status(&self) -> Option<markdown::TemplateStatus> {
+        let masked = mask_pasted_text(&self.text);
+        markdown::first_closed_template_status(&masked)
+    }
+
+    /// 将当前正文首个闭合顶层 `&&&` 模板块的状态改写为 `status`（单步撤销）；返回是否产生变更。
+    pub fn set_first_template_status(&mut self, status: markdown::TemplateStatus) -> bool {
+        let masked = mask_pasted_text(&self.text);
+        let scan = markdown::block_scan(&masked);
+        let Some(template) = scan
+            .spans
+            .iter()
+            .find(|span| span.kind == markdown::BlockKind::Template && span.closed)
+        else {
+            return false;
+        };
+        if template.status == status {
+            return false;
+        }
+        let Some((from, to)) = self.line_bounds(template.end) else {
+            return false;
+        };
+        let Some(next) = markdown::set_template_end_status(&self.text[from..to], status) else {
+            return false;
+        };
+        self.break_group();
+        self.record(EditKind::Other);
+        self.replace_span(from, to, &next);
+        true
+    }
+
     /// 清理模板块内未填写的空项（单步撤销）；返回是否产生变更。
     pub fn clean_template_block(&mut self, start_line: usize) -> bool {
         let masked = mask_pasted_text(&self.text);

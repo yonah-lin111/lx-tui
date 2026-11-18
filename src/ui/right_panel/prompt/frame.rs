@@ -220,6 +220,7 @@ pub fn prompt_split(
         panel_state.recent_open,
         recent_count,
         todo_rows,
+        panel_state.todo_collapsed,
     )
 }
 
@@ -262,6 +263,7 @@ pub(crate) fn render_body(
         panel.recent_open,
         recent_rows.len(),
         todo_rows_len,
+        panel.todo_collapsed,
     );
     let title = title_source(state);
     let (title_text, draft, page, status) = match &title {
@@ -363,19 +365,18 @@ pub(crate) fn render_body(
     {
         widgets::scrollbar::render(frame, &scrollbar);
     }
-    if let (Some(divider), Some(todo_text), Some((resolved, layout))) =
-        (split.todo_divider, split.todo_text, bound_todo.as_ref())
-    {
+    if let (Some(divider), Some((resolved, layout))) = (split.todo_divider, bound_todo.as_ref()) {
         super::todo_bar::render(
             frame.buffer_mut(),
             &super::todo_bar::TodoBarRender {
                 panel: area,
                 divider,
-                area: todo_text,
+                area: split.todo_text,
                 resolved,
                 layout,
                 scroll: state.prompt_owner().prompt_panel.todo_scroll,
                 visible_rows: split.todo_visible_rows,
+                collapsed: panel.todo_collapsed,
                 focused,
                 hover: state.prompt_todo_hover,
             },
@@ -528,44 +529,21 @@ pub fn prompt_todo_contains(panel: Rect, state: &AppState, column: u16, row: u16
     divider.x <= column && column < inner.right() && divider.y <= row && row < inner.bottom()
 }
 
-/// 底部固定 Todo 栏右上角 `[x]` 解绑按钮矩形。
-pub fn prompt_todo_close_rect(panel: Rect, state: &AppState) -> Option<Rect> {
+/// 底部固定 Todo 栏右上角 `[▼]`/`[▲]` 折叠按钮矩形。
+pub fn prompt_todo_collapse_rect(panel: Rect, state: &AppState) -> Option<Rect> {
     if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
         return None;
     }
     let split = prompt_split(panel, state);
-    super::todo_bar::close_rect(split.todo_divider?)
+    super::todo_bar::collapse_rect(split.todo_divider?)
 }
 
-/// 命中底部固定 Todo 栏 `[x]` 解绑按钮。
-pub fn prompt_todo_close_at(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
-    prompt_todo_close_rect(panel, state).is_some_and(|area| area.contains((column, row).into()))
+/// 命中底部固定 Todo 栏 `[▼]`/`[▲]` 折叠按钮。
+pub fn prompt_todo_collapse_at(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
+    prompt_todo_collapse_rect(panel, state).is_some_and(|area| area.contains((column, row).into()))
 }
 
-/// 底部固定 Todo 栏状态框 `[ ]`/`[~]`/`[x]` 矩形（失效占位无状态框）。
-pub fn prompt_todo_status_rect(panel: Rect, state: &AppState) -> Option<Rect> {
-    if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
-        return None;
-    }
-    let (resolved, layout) = bound_todo_for_panel(panel, state)?;
-    if matches!(
-        resolved,
-        crate::app::state::todo::ResolvedTodoBinding::Missing
-    ) {
-        return None;
-    }
-    let split = prompt_split(panel, state);
-    let area = split.todo_text?;
-    let scroll = state.prompt_owner().prompt_panel.todo_scroll;
-    super::todo_bar::status_rect(area, &layout, scroll, split.todo_visible_rows)
-}
-
-/// 命中底部固定 Todo 栏状态框。
-pub fn prompt_todo_status_at(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
-    prompt_todo_status_rect(panel, state).is_some_and(|area| area.contains((column, row).into()))
-}
-
-/// 底部固定 Todo 栏可跳转正文区矩形（失效占位返回 None）。
+/// 底部固定 Todo 栏可跳转正文区矩形（折叠态或失效占位返回 None）。
 pub fn prompt_todo_body_rect(panel: Rect, state: &AppState) -> Option<Rect> {
     if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
         return None;
@@ -581,12 +559,9 @@ pub fn prompt_todo_body_rect(panel: Rect, state: &AppState) -> Option<Rect> {
     split.todo_text
 }
 
-/// 命中底部固定 Todo 栏可跳转正文区（状态框之外的 Todo 内容区）。
+/// 命中底部固定 Todo 栏可跳转正文区（整块内容区含状态框列，统一跳转 Todo 标签页）。
 pub fn prompt_todo_body_at(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
-    let Some(area) = prompt_todo_body_rect(panel, state) else {
-        return false;
-    };
-    area.contains((column, row).into()) && !prompt_todo_status_at(panel, state, column, row)
+    prompt_todo_body_rect(panel, state).is_some_and(|area| area.contains((column, row).into()))
 }
 
 /// 底部固定 Todo 栏可见行数与总视觉行数 `(visible, total)`。

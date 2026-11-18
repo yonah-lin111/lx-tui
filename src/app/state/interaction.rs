@@ -17,8 +17,7 @@ pub enum AutoscrollDirection {
 /// Prompt 底部固定 Todo 栏的鼠标悬停目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptTodoHover {
-    Close,
-    Status,
+    Collapse,
     Body,
 }
 

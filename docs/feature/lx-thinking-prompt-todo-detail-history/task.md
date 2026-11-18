@@ -95,6 +95,18 @@
 - [x] **5.4 单元测试**
   - `src/app/update/chat/tests/task_page.rs` & `src/app/update/chat/btw/tests.rs`（以及 `src/app/update/chat/tests/detail_history.rs`）：验证 Subagent 与 BTW 各自 `↑`/`↓` 翻阅、草稿保留与还原、连续多行仅文首/文末触发、`/`/`@` 面板优先、`Esc` 先退浏览再退编辑、去重置顶与 100 条上限、两者历史互不干扰、切会话不丢失 BTW 缓存且无 DB Effect 产生。
 
+### Task 6：Prompt Todo 交互精修（Grill Me 二次确认后调整）
+- [x] **6.1 `/todo` 与 `/removeTodo` 保留当前空行 + `/removeTodo` 命令（`src/app/markdown/slash.rs`、`src/app/prompt/panel.rs`、`src/ui/right_panel/prompt/panels.rs`、`src/ui/text/workspace.rs`）**
+  - `/todo` 与 `/removeTodo` 确认后仅清空命令行文本并把光标置于行首，保留当前空行（对齐 `/title`、`/gitWorkTree`）。
+  - 新增 `/removeTodo` 命令（仅当前 Page 已绑定 Todo 时在 `/` 候选中出现），解除当前 Page 的 Todo 绑定而不删原 Todo 数据；从 `TodoChooser` 移除 `Unbind current todo` 首项。
+- [x] **6.2 底部 Todo 栏由 `[x]` 关闭改为 `[▼]`/`[▲]` 折叠，内容区统一跳转（`src/app/prompt/geometry.rs`、`src/app/prompt/tree/panel.rs`、`src/ui/right_panel/prompt/todo_bar.rs`、`frame.rs`、`src/event/mouse/`）**
+  - `PromptPanel` 新增 `todo_collapsed: bool`（绑定/换绑时自动展开）；折叠态在底部保留 1 行 `├─ todo ─── [▲] ─┤`。
+  - 移除底部 Todo 栏状态点击切换与状态框独立悬停/Tooltip；点击 Todo 内容区任意位置（含状态图标列）统一跳转 `Todo` 标签页并选中对应条目。
+- [x] **6.3 Todo 与 Page 闭合 `&&&` 模板块状态双向同步（`src/app/markdown/template.rs`、`blocks.rs`、`src/app/prompt/template.rs`、`src/app/state/todo/binding.rs`、`src/app/update/prompt/todo_bind.rs`、`src/app/update/editor.rs`、`src/app/update/todo/`）**
+  - 首次绑定以 Todo 当前状态对齐 Page 闭合 `&&&` 块；`Todo` 面板切换状态或合并入组同步所有已绑定 Page；Page 已有 `&&&` 块状态变更（`Some(old) -> Some(new)`）同步更新绑定 Todo 并写库；无块 Page 新建 `&&&` 块（`None -> Some`）时自动采用已绑定 Todo 的当前状态。
+- [x] **6.4 单元测试与事件测试补齐**
+  - 更新并补充 `app::markdown::tests`、`app::state::todo::tests`、`app::prompt::geometry::tests`、`ui::right_panel::prompt::todo_bar::tests`、`app::update::prompt::todo_bind::tests` 与 `event::tests::prompt_todo`。
+
 ---
 
 ## 3. 质量验证门禁（实施完成后执行）

@@ -200,7 +200,9 @@ pub fn apply_prompt_tree(
         let target = recent::current_recent_target(state);
         recent::sync_prompt_recent_selection(state, target);
         state.prompt_resize_pending = true;
+        todo_bind::sync_prompt_todo_bound_flag(state);
     }
+    todo_bind::sync_all_bound_pages_from_todos(state);
     true
 }
 

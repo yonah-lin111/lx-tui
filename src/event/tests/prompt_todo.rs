@@ -1,4 +1,4 @@
-//! Prompt 底部固定 Todo 栏鼠标点击与滚轮事件测试：解绑、切换状态、跳转 Todo 页与滚动。
+//! Prompt 底部固定 Todo 栏鼠标点击与滚轮事件测试：折叠按钮、整体跳转与独立滚动。
 
 use super::test_support::*;
 use super::*;
@@ -64,7 +64,7 @@ fn bound_prompt_state(
 }
 
 #[test]
-fn clicking_close_status_and_body_triggers_unbind_toggle_and_jump() {
+fn clicking_collapse_toggles_bar_and_clicking_anywhere_in_body_jumps_without_toggling_status() {
     let mut t1 = TodoRecord::new_on(
         "2026-11-18",
         "Ship feature",
@@ -89,34 +89,44 @@ fn clicking_close_status_and_body_triggers_unbind_toggle_and_jump() {
     );
     assert_eq!(state.todo.selected_date(), "2026-11-18");
 
-    // 1. 点击 `[ ]` 状态框 -> 原地切换为 InProgress 并产出 SaveTodo。
-    let status =
-        ui::right_panel::prompt::frame::prompt_todo_status_rect(geo.view.right_panel, &state)
-            .expect("status rect");
-    click(&mut state, &geo, status.x, status.y);
-    assert!(state.effects.iter().any(|e| matches!(
-        e,
-        Effect::SaveTodo { record } if record.id == "todo-yest" && record.status == TodoStatus::InProgress
-    )));
+    // 1. 点击 `[▼]` 折叠按钮 -> 收起内容，仅保留 1 行分割线贴底；再点击 `[▲]` -> 恢复展开。
+    let collapse =
+        ui::right_panel::prompt::frame::prompt_todo_collapse_rect(geo.view.right_panel, &state)
+            .expect("collapse rect");
+    click(&mut state, &geo, collapse.x, collapse.y);
+    assert!(state.prompt_owner().prompt_panel.todo_collapsed);
+    assert!(
+        ui::right_panel::prompt::frame::prompt_todo_body_rect(geo.view.right_panel, &state)
+            .is_none(),
+        "折叠态内容区不可见"
+    );
+    let expand =
+        ui::right_panel::prompt::frame::prompt_todo_collapse_rect(geo.view.right_panel, &state)
+            .expect("expand rect");
+    click(&mut state, &geo, expand.x, expand.y);
+    assert!(!state.prompt_owner().prompt_panel.todo_collapsed);
 
-    // 2. 点击正文区域 -> 切至 Todo 标签页、切换日期到 2026-11-17 并选中该条。
+    // 2. 点击左侧 `[ ]` 状态图标列：禁止切换状态，统一跳转到 Todo 标签页并选中目标。
     let body = ui::right_panel::prompt::frame::prompt_todo_body_rect(geo.view.right_panel, &state)
         .expect("body rect");
-    click(&mut state, &geo, body.x + 8, body.y);
+    click(&mut state, &geo, body.x + 1, body.y);
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SaveTodo { .. })),
+        "底部栏禁止点击切换 Todo 状态"
+    );
     assert_eq!(state.right_tab, RightTab::Todo);
     assert_eq!(state.todo.selected_date(), "2026-11-17");
     assert_eq!(
         state.todo.selected_item().map(|r| r.id.as_str()),
         Some("todo-yest")
     );
-
-    // 切回 Prompt 后点击 `[x]` -> 解绑。
-    assert!(update::select_right_tab(&mut state, RightTab::Prompt));
-    let close =
-        ui::right_panel::prompt::frame::prompt_todo_close_rect(geo.view.right_panel, &state)
-            .expect("close rect");
-    click(&mut state, &geo, close.x, close.y);
-    assert_eq!(update::current_editing_page_todo_binding(&state), None);
+    assert_eq!(
+        state.todo.selected_item().map(|r| r.status),
+        Some(TodoStatus::Todo)
+    );
 }
 
 #[test]

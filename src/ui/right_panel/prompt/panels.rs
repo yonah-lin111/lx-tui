@@ -386,6 +386,10 @@ fn slash_row(item: &crate::app::markdown::SlashItem) -> SlashRow {
                     text::SLASH_TODO_LABEL.to_string(),
                     text::SLASH_TODO_PREVIEW.to_string(),
                 ),
+                SlashInsertion::RemoveTodo => (
+                    text::SLASH_REMOVE_TODO_LABEL.to_string(),
+                    text::SLASH_REMOVE_TODO_PREVIEW.to_string(),
+                ),
                 SlashInsertion::Placeholder => (String::new(), item.preview.clone()),
                 _ => (item.name.clone(), item.preview.clone()),
             };

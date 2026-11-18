@@ -590,11 +590,17 @@ fn bound_todo_resolves_across_dates_degrades_when_ungrouped_and_restores_on_undo
         .collect();
     assert_eq!(ids, vec!["tgrp-a", "id-today-done", "id-prev-open"]);
 
-    // 跨日期状态切换 & 跳转定位。
+    // 跨日期状态设定 & 跳转定位。
     let group_binding = PromptTodoBinding::Group("tgrp-a".into());
-    let updated = panel.cycle_bound_status(&group_binding);
+    let updated = panel.set_bound_status(&group_binding, TodoStatus::InProgress);
     assert_eq!(updated.len(), 2);
     assert!(updated.iter().all(|r| r.status == TodoStatus::InProgress));
+    assert!(
+        panel
+            .set_bound_status(&group_binding, TodoStatus::InProgress)
+            .is_empty(),
+        "状态未变时不重复返回更新记录"
+    );
     assert!(panel.jump_to_bound(&group_binding));
     assert_eq!(panel.selected_date(), "2026-11-18");
     assert_eq!(panel.selected(), Some(0));

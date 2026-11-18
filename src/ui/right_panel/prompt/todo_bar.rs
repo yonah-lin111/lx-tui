@@ -1,4 +1,4 @@
-//! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线、`[x]` 解绑、单条/聚合组树形条目与滚动条。
+//! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线、`[▼]`/`[▲]` 折叠按钮、单条/聚合组树形条目与滚动条。
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -7,7 +7,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::prompt::geometry::{
     BoundTodoLayout, BoundTodoRow, PROMPT_TODO_BRANCH_OFFSET, PROMPT_TODO_GROUP_TEXT_OFFSET,
-    PROMPT_TODO_PRIORITY_OFFSET, PROMPT_TODO_STATUS_OFFSET, PROMPT_TODO_STATUS_WIDTH,
+    PROMPT_TODO_PRIORITY_OFFSET, PROMPT_TODO_STATUS_OFFSET,
 };
 use crate::app::state::PromptTodoHover;
 use crate::app::state::todo::ResolvedTodoBinding;
@@ -20,18 +20,19 @@ use super::tree;
 pub struct TodoBarRender<'a> {
     pub panel: Rect,
     pub divider: Rect,
-    pub area: Rect,
+    pub area: Option<Rect>,
     pub resolved: &'a ResolvedTodoBinding,
     pub layout: &'a BoundTodoLayout,
     pub scroll: usize,
     pub visible_rows: usize,
+    pub collapsed: bool,
     pub focused: bool,
     pub hover: Option<PromptTodoHover>,
 }
 
-/// 分割线右上角 `[x]` 解绑按钮矩形；宽度不足或与 ` todo ` 标签重叠时为 None。
-pub fn close_rect(divider: Rect) -> Option<Rect> {
-    let width = u16::try_from(text::PROMPT_TODO_CLOSE_LABEL.width()).ok()?;
+/// 分割线右上角 `[▼]`/`[▲]` 折叠按钮矩形；宽度不足或与 ` todo ` 标签重叠时为 None。
+pub fn collapse_rect(divider: Rect) -> Option<Rect> {
+    let width = u16::try_from(text::AGENTS_COLLAPSE_LABEL.width()).ok()?;
     let x = divider.right().checked_sub(width + 1)?;
     let label_right = divider
         .x
@@ -40,46 +41,7 @@ pub fn close_rect(divider: Rect) -> Option<Rect> {
     (x > label_right).then_some(Rect::new(x, divider.y, width, 1))
 }
 
-/// 当前可见窗口内的 `[ ]`/`[~]`/`[x]` 状态框矩形（若锚点行可见且宽度足够）。
-pub fn status_rect(
-    area: Rect,
-    layout: &BoundTodoLayout,
-    scroll: usize,
-    visible_rows: usize,
-) -> Option<Rect> {
-    if area.width == 0 || area.height == 0 || visible_rows == 0 {
-        return None;
-    }
-    let start = scroll.min(layout.rows.len().saturating_sub(visible_rows));
-    for (offset, row) in layout
-        .rows
-        .iter()
-        .skip(start)
-        .take(visible_rows)
-        .enumerate()
-    {
-        if let BoundTodoRow::Item {
-            show_status: true, ..
-        } = row
-        {
-            let x = area.x.saturating_add(PROMPT_TODO_STATUS_OFFSET);
-            let avail = area.right().saturating_sub(x);
-            if avail == 0 {
-                return None;
-            }
-            let w = PROMPT_TODO_STATUS_WIDTH.min(avail);
-            let y = area
-                .y
-                .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
-            if y < area.bottom() {
-                return Some(Rect::new(x, y, w, 1));
-            }
-        }
-    }
-    None
-}
-
-/// 绘制 `├─ todo ─── [x] ─┤` 分割线与绑定 Todo 内容（单条、聚合组树形或失效占位）。
+/// 绘制 `├─ todo ─── [▼] ─┤`（或折叠态 `[▲]`）分割线与绑定 Todo 内容（单条、聚合组树形或失效占位）。
 pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     let TodoBarRender {
         panel,
@@ -89,6 +51,7 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         layout,
         scroll,
         visible_rows,
+        collapsed,
         focused,
         hover,
     } = *data;
@@ -105,21 +68,26 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
             style::muted_on_border(),
         );
     }
-    if let Some(close) = close_rect(divider) {
-        let close_style = if hover == Some(PromptTodoHover::Close) {
-            style::accent()
+    if let Some(btn) = collapse_rect(divider) {
+        let btn_label = if collapsed {
+            text::AGENTS_EXPAND_LABEL
         } else {
-            style::text_on_border()
+            text::AGENTS_COLLAPSE_LABEL
         };
-        buf.set_stringn(
-            close.x,
-            close.y,
-            text::PROMPT_TODO_CLOSE_LABEL,
-            usize::from(close.width),
-            close_style,
-        );
+        let btn_style = if hover == Some(PromptTodoHover::Collapse) {
+            style::accent().patch(style::strong())
+        } else {
+            style::accent()
+        };
+        buf.set_stringn(btn.x, btn.y, btn_label, usize::from(btn.width), btn_style);
     }
 
+    if collapsed {
+        return;
+    }
+    let Some(area) = area else {
+        return;
+    };
     if area.width == 0 || area.height == 0 || visible_rows == 0 {
         return;
     }
@@ -133,7 +101,6 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     }
 
     let body_hovered = hover == Some(PromptTodoHover::Body);
-    let status_hovered = hover == Some(PromptTodoHover::Status);
     let start = scroll.min(layout.rows.len().saturating_sub(visible_rows));
     for (offset, visual) in layout
         .rows
@@ -170,11 +137,7 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         };
         if *show_status {
             let status_x = area.x.saturating_add(PROMPT_TODO_STATUS_OFFSET);
-            let s_style = if status_hovered {
-                status_style(*status).patch(style::selection())
-            } else {
-                status_style(*status).patch(row_bg)
-            };
+            let s_style = status_style(*status).patch(row_bg);
             tree::paint_text(
                 buf,
                 status_x,

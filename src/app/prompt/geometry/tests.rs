@@ -91,7 +91,7 @@ fn prompt_body_split_keeps_empty_state_row() {
 fn prompt_body_split_with_todo_places_todo_at_bottom_below_recent() {
     let panel = Rect::new(0, 0, 40, 30);
     let body = prompt_body_rect(pane_inner_rect(panel));
-    let split = prompt_body_split_with_todo(panel, true, 10, 3);
+    let split = prompt_body_split_with_todo(panel, true, 10, 3, false);
     let todo_div = split.todo_divider.expect("todo divider");
     let todo_text = split.todo_text.expect("todo text");
     let recent_div = split.recent_divider.expect("recent divider");
@@ -108,9 +108,23 @@ fn prompt_body_split_with_todo_places_todo_at_bottom_below_recent() {
 }
 
 #[test]
+fn prompt_body_split_with_todo_collapsed_docks_one_row_divider_at_bottom() {
+    let panel = Rect::new(0, 0, 40, 20);
+    let body = prompt_body_rect(pane_inner_rect(panel));
+    let split = prompt_body_split_with_todo(panel, false, 0, 3, true);
+    let todo_div = split.todo_divider.expect("collapsed divider");
+    assert_eq!(todo_div.y, body.bottom() - 1);
+    assert_eq!(todo_div.height, 1);
+    assert!(split.todo_text.is_none());
+    assert!(split.todo_scrollbar.is_none());
+    assert_eq!(split.todo_visible_rows, 0);
+    assert_eq!(split.main.bottom(), todo_div.y);
+}
+
+#[test]
 fn prompt_body_split_with_todo_suppresses_when_too_short() {
     let tiny = Rect::new(0, 0, 40, 7);
-    let split = prompt_body_split_with_todo(tiny, false, 0, 2);
+    let split = prompt_body_split_with_todo(tiny, false, 0, 2, false);
     assert!(split.todo_divider.is_none());
     assert!(split.todo_text.is_none());
     assert_eq!(split.todo_visible_rows, 0);

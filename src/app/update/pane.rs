@@ -887,11 +887,12 @@ pub fn toggle_pane_view(state: &mut AppState, id: PaneId) -> bool {
 pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
     for (id, rect) in pane_rects {
         if *id == state.prompt.id() {
-            let (recent_open, recent_count) = {
+            let (recent_open, recent_count, todo_collapsed) = {
                 let panel = &state.prompt_owner().prompt_panel;
                 (
                     panel.recent_open,
                     crate::app::prompt::recent_page_count(panel),
+                    panel.todo_collapsed,
                 )
             };
             let bound_todo_rows = super::prompt::prompt_bound_todo_rows(state, *rect);
@@ -900,6 +901,7 @@ pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
                 recent_open,
                 recent_count,
                 bound_todo_rows,
+                todo_collapsed,
             );
             if recent_open && split.recent_divider.is_none() {
                 super::close_prompt_recent(state);

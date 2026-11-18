@@ -727,6 +727,7 @@ pub fn reload_editor_from_active_page(state: &mut AppState, workspace: usize) ->
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
     state.prompt.set_text(&content);
+    super::todo_bind::sync_prompt_todo_bound_flag(state);
     true
 }
 

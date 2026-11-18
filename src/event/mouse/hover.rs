@@ -404,20 +404,13 @@ pub(crate) fn handle_mouse_moved(
     }
     let todo_hover = if hovering_toast || state.prompt_drag.is_some() {
         None
-    } else if ui::right_panel::prompt::frame::prompt_todo_close_at(
+    } else if ui::right_panel::prompt::frame::prompt_todo_collapse_at(
         view.right_panel,
         state,
         mouse.column,
         mouse.row,
     ) {
-        Some(crate::app::state::PromptTodoHover::Close)
-    } else if ui::right_panel::prompt::frame::prompt_todo_status_at(
-        view.right_panel,
-        state,
-        mouse.column,
-        mouse.row,
-    ) {
-        Some(crate::app::state::PromptTodoHover::Status)
+        Some(crate::app::state::PromptTodoHover::Collapse)
     } else if ui::right_panel::prompt::frame::prompt_todo_body_at(
         view.right_panel,
         state,

@@ -143,6 +143,7 @@ pub(super) fn load_editor_target(
     }
     state.prompt_collapsed = false;
     super::super::focus_prompt(state);
+    super::todo_bind::sync_prompt_todo_bound_flag(state);
 }
 
 /// 打开选中临时提示词行的编辑视图。

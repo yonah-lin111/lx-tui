@@ -237,6 +237,12 @@ pub fn is_template_block_line(text: &str, line: usize) -> bool {
 
 /// 循环切换模板块结束行状态并保留 command、id 与 wt；非结束行返回 None。
 pub fn cycle_template_status(line: &str) -> Option<String> {
+    let parsed = parse_template_end_line(line)?;
+    set_template_end_status(line, parsed.status.next())
+}
+
+/// 将模板块结束行改写为指定状态并保留 command、id 与 wt；非结束行返回 None。
+pub fn set_template_end_status(line: &str, status: TemplateStatus) -> Option<String> {
     use std::fmt::Write;
 
     let parsed = parse_template_end_line(line)?;
@@ -249,7 +255,7 @@ pub fn cycle_template_status(line: &str) -> Option<String> {
     } else if parsed.end_flag {
         out.push_str(" --end");
     }
-    out.push_str(parsed.status.next().suffix());
+    out.push_str(status.suffix());
     if let Some(id) = parsed.id {
         let _ = write!(out, " {{id:{id}}}");
     }

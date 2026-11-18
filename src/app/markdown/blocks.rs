@@ -97,6 +97,39 @@ pub fn template_counts(text: &str) -> TemplateCounts {
     counts
 }
 
+/// 读取文本中首个闭合顶层 `&&&` 模板块的状态；无闭合模板块时返回 None。
+pub fn first_closed_template_status(text: &str) -> Option<TemplateStatus> {
+    block_spans(text)
+        .into_iter()
+        .find(|span| span.kind == BlockKind::Template && span.closed)
+        .map(|span| span.status)
+}
+
+/// 将文本中首个闭合顶层 `&&&` 模板块改写为指定状态；无闭合块或状态未变化返回 None。
+pub fn set_first_closed_template_status(text: &str, status: TemplateStatus) -> Option<String> {
+    let span = block_spans(text)
+        .into_iter()
+        .find(|span| span.kind == BlockKind::Template && span.closed)?;
+    if span.status == status {
+        return None;
+    }
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    let line = *lines.get(span.end)?;
+    let updated_line = super::template::set_template_end_status(line, status)?;
+    let owned: Vec<String> = lines
+        .drain(..)
+        .enumerate()
+        .map(|(idx, item)| {
+            if idx == span.end {
+                updated_line.clone()
+            } else {
+                item.to_string()
+            }
+        })
+        .collect();
+    Some(owned.join("\n"))
+}
+
 /// 光标所处的块上下文；决定斜杠命令的可见性。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockContext {

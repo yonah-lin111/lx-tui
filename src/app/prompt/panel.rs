@@ -86,6 +86,35 @@ impl Prompt {
         self.slash.as_ref()
     }
 
+    /// 斜杠面板是否处于 `/todo` 二级选择器模式。
+    pub fn todo_chooser_open(&self) -> bool {
+        matches!(
+            self.slash.as_ref().map(super::markdown::SlashPanel::kind),
+            Some(super::markdown::SlashPanelKind::TodoChooser)
+        )
+    }
+
+    /// 同步当前编辑页是否已绑定 Todo；变化且正在展示普通 `/` 候选时重算列表。
+    pub fn set_page_todo_bound(&mut self, bound: bool) {
+        if self.page_todo_bound == bound {
+            return;
+        }
+        self.page_todo_bound = bound;
+        if matches!(
+            self.slash.as_ref().map(super::markdown::SlashPanel::kind),
+            Some(super::markdown::SlashPanelKind::Commands)
+        ) {
+            self.refresh_slash_panel();
+        }
+    }
+
+    /// 填充 `/todo` 二级选择器候选列表（由 `update` 层根据 `TodoPanel` 计算后写入）。
+    pub fn set_todo_chooser_entries(&mut self, items: Vec<markdown::SlashItem>) {
+        if let Some(panel) = self.slash.as_mut() {
+            panel.update_todo_chooser_items(items);
+        }
+    }
+
     /// 斜杠命令面板打开时按偏移移动高亮；选择器跳过占位行；返回是否消费该按键。
     pub fn slash_move(&mut self, delta: isize) -> bool {
         let Some(panel) = self.slash.as_mut() else {
@@ -227,7 +256,7 @@ impl Prompt {
             markdown::SlashInsertion::TodoBind(binding) => {
                 self.confirm_todo_binding(trigger, Some(binding))
             }
-            markdown::SlashInsertion::TodoUnbind => self.confirm_todo_binding(trigger, None),
+            markdown::SlashInsertion::RemoveTodo => self.confirm_remove_todo(trigger),
             markdown::SlashInsertion::GenerateBlockTitle => {
                 self.slash = None;
                 self.confirm_generate_block_title(&trigger)
@@ -440,7 +469,7 @@ impl Prompt {
         true
     }
 
-    /// 确认 Todo 绑定或解绑：消耗 `/todo ...` 命令行并登记更新页绑定动作。
+    /// 确认 Todo 绑定或换绑：清空 `/todo ...` 命令行文本但保留当前空行（与 `/title`、`/gitWorkTree` 一致）。
     fn confirm_todo_binding(
         &mut self,
         trigger: markdown::SlashTrigger,
@@ -454,21 +483,25 @@ impl Prompt {
         self.break_group();
         self.record(EditKind::Other);
         if trigger.line_start <= trigger.line_end && trigger.line_end <= self.text.len() {
-            let (remove_start, remove_end) = if trigger.line_end < self.text.len()
-                && self.text.as_bytes()[trigger.line_end] == b'\n'
-            {
-                (trigger.line_start, trigger.line_end + 1)
-            } else if trigger.line_start > 0
-                && self.text.as_bytes()[trigger.line_start - 1] == b'\n'
-            {
-                (trigger.line_start - 1, trigger.line_end)
-            } else {
-                (trigger.line_start, trigger.line_end)
-            };
-            self.splice_text(remove_start, remove_end, "");
-            self.cursor = remove_start.min(self.text.len());
+            self.splice_text(trigger.line_start, trigger.line_end, "");
+            self.cursor = trigger.line_start;
         }
         self.pending_todo_action = Some(super::PromptTodoAction::SetBinding(binding));
+        self.scroll_cursor_into_view();
+        true
+    }
+
+    /// 确认 `/removeTodo`：清空命令行文本并保留当前空行，登记解绑动作。
+    fn confirm_remove_todo(&mut self, trigger: markdown::SlashTrigger) -> bool {
+        self.slash = None;
+        self.panel_suppressed = true;
+        self.break_group();
+        self.record(EditKind::Other);
+        if trigger.line_start <= trigger.line_end && trigger.line_end <= self.text.len() {
+            self.splice_text(trigger.line_start, trigger.line_end, "");
+            self.cursor = trigger.line_start;
+        }
+        self.pending_todo_action = Some(super::PromptTodoAction::SetBinding(None));
         self.scroll_cursor_into_view();
         true
     }
@@ -548,6 +581,7 @@ impl Prompt {
                 .any(|span| span.kind == markdown::BlockKind::Template),
             // 未闭合块下隐藏 `/supplement`：新块会被吞进未闭合块内部。
             unclosed_block: scan.spans.iter().any(|span| !span.closed),
+            page_todo_bound: self.page_todo_bound,
         };
         let line_changed =
             self.slash.as_ref().map(|panel| panel.trigger().line_start) != Some(trigger.line_start);

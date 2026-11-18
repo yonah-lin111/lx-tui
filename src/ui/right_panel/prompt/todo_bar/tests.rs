@@ -7,7 +7,7 @@ use crate::app::prompt::geometry::bound_todo_layout;
 use crate::app::state::todo::ResolvedTodoBinding;
 use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 
-use super::{TodoBarRender, close_rect, render, status_rect};
+use super::{TodoBarRender, collapse_rect, render};
 
 fn line_string(buf: &Buffer, area: Rect, y: u16) -> String {
     (area.x..area.right())
@@ -16,7 +16,7 @@ fn line_string(buf: &Buffer, area: Rect, y: u16) -> String {
 }
 
 #[test]
-fn renders_group_tree_close_button_and_aligns_status_rect() {
+fn renders_group_tree_and_collapse_button() {
     let panel = Rect::new(0, 0, 40, 12);
     let divider = Rect::new(1, 6, 38, 1);
     let area = Rect::new(1, 7, 37, 3);
@@ -48,11 +48,12 @@ fn renders_group_tree_close_button_and_aligns_status_rect() {
         &TodoBarRender {
             panel,
             divider,
-            area,
+            area: Some(area),
             resolved: &resolved,
             layout: &layout,
             scroll: 0,
             visible_rows: 3,
+            collapsed: false,
             focused: true,
             hover: None,
         },
@@ -60,18 +61,45 @@ fn renders_group_tree_close_button_and_aligns_status_rect() {
 
     let div_line = line_string(&buf, panel, divider.y);
     assert!(div_line.contains(" todo "), "{div_line}");
-    assert!(div_line.contains("[x]"), "{div_line}");
-    let close = close_rect(divider).expect("close rect");
-    assert_eq!(line_string(&buf, close, close.y), "[x]");
-
-    let status = status_rect(area, &layout, 0, 3).expect("status rect");
-    assert_eq!(status.y, area.y);
-    assert_eq!(line_string(&buf, status, status.y), "[~]");
+    assert!(div_line.contains("[▼]"), "{div_line}");
+    let btn = collapse_rect(divider).expect("collapse rect");
+    assert_eq!(line_string(&buf, btn, btn.y), "[▼]");
 
     let row0 = line_string(&buf, area, area.y);
     let row1 = line_string(&buf, area, area.y + 1);
     assert!(row0.contains("[~] P0 ┌─ First step"), "{row0}");
     assert!(row1.contains("└─ Second step"), "{row1}");
+}
+
+#[test]
+fn renders_collapsed_divider_with_expand_glyph_and_no_body() {
+    let panel = Rect::new(0, 0, 40, 8);
+    let divider = Rect::new(1, 6, 38, 1);
+    let mut r = TodoRecord::new_on("2026-11-18", "Task", TodoStatus::Todo, TodoPriority::P1, 0);
+    r.id = "1".into();
+    let resolved = ResolvedTodoBinding::Item {
+        date: "2026-11-18".into(),
+        record: r,
+    };
+    let layout = bound_todo_layout(&resolved, 37);
+    let mut buf = Buffer::empty(panel);
+    render(
+        &mut buf,
+        &TodoBarRender {
+            panel,
+            divider,
+            area: None,
+            resolved: &resolved,
+            layout: &layout,
+            scroll: 0,
+            visible_rows: 0,
+            collapsed: true,
+            focused: true,
+            hover: None,
+        },
+    );
+    let btn = collapse_rect(divider).expect("collapse rect");
+    assert_eq!(line_string(&buf, btn, btn.y), "[▲]");
 }
 
 #[test]
@@ -87,16 +115,16 @@ fn renders_missing_placeholder_when_todo_deleted() {
         &TodoBarRender {
             panel,
             divider,
-            area,
+            area: Some(area),
             resolved: &resolved,
             layout: &layout,
             scroll: 0,
             visible_rows: 1,
+            collapsed: false,
             focused: false,
             hover: None,
         },
     );
     let row = line_string(&buf, area, area.y);
     assert!(row.contains(crate::ui::text::PROMPT_TODO_MISSING), "{row}");
-    assert!(status_rect(area, &layout, 0, 1).is_none());
 }

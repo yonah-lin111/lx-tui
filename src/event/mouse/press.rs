@@ -401,23 +401,14 @@ pub(crate) fn handle_mouse_down_left(
         && view.right_panel.contains((mouse.column, mouse.row).into())
     {
         // 折叠态容器：一律吞掉，不聚焦、不穿透到窗格。
-    } else if ui::right_panel::prompt::frame::prompt_todo_close_at(
+    } else if ui::right_panel::prompt::frame::prompt_todo_collapse_at(
         view.right_panel,
         state,
         mouse.column,
         mouse.row,
     ) {
-        // 底部固定 Todo 栏 `[x]` 解绑按钮：解绑当前页 Todo。
-        update::unbind_current_page_todo(state);
-        *dirty = true;
-    } else if ui::right_panel::prompt::frame::prompt_todo_status_at(
-        view.right_panel,
-        state,
-        mouse.column,
-        mouse.row,
-    ) {
-        // 底部固定 Todo 栏状态框 `[ ]`/`[~]`/`[x]`：原地切换单条/整组状态。
-        update::toggle_current_page_bound_todo_status(state);
+        // 底部固定 Todo 栏 `[▼]`/`[▲]` 折叠按钮：折叠或展开底部 Todo 栏。
+        update::toggle_prompt_todo_collapsed(state);
         *dirty = true;
     } else if ui::right_panel::prompt::frame::prompt_todo_body_at(
         view.right_panel,
@@ -425,7 +416,7 @@ pub(crate) fn handle_mouse_down_left(
         mouse.column,
         mouse.row,
     ) {
-        // 底部固定 Todo 栏条目正文：跳至 Todo 标签页并选中对应条目。
+        // 底部固定 Todo 栏内容区（含状态框列）：统一跳至 Todo 标签页并选中对应条目。
         update::jump_to_current_page_bound_todo(state);
         *dirty = true;
     } else if ui::right_panel::prompt::frame::prompt_todo_contains(

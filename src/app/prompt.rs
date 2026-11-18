@@ -101,6 +101,8 @@ pub struct Prompt {
     custom: Vec<SlashItem>,
     /// 显示中工作区是否有 git 仓库（决定 `/gitWorkTree` 候选）。
     worktree_available: bool,
+    /// 当前编辑页是否已绑定 Todo（决定 `/removeTodo` 候选）。
+    page_todo_bound: bool,
     /// 文件提及面板状态；含扫描缓存与在途代号。
     mention: MentionState,
     /// 粘贴提案状态机：在途读取、二级面板与待清理标记。
@@ -207,6 +209,7 @@ impl Prompt {
             slash: None,
             custom: Vec::new(),
             worktree_available: false,
+            page_todo_bound: false,
             mention: MentionState::default(),
             paste: PasteState::default(),
             text_paste: TextPasteState::default(),
@@ -859,21 +862,6 @@ impl Prompt {
             self.slash.as_ref().map(super::markdown::SlashPanel::kind),
             Some(super::markdown::SlashPanelKind::WorktreeChooser { .. })
         )
-    }
-
-    /// 斜杠面板是否处于 `/todo` 二级选择器模式。
-    pub fn todo_chooser_open(&self) -> bool {
-        matches!(
-            self.slash.as_ref().map(super::markdown::SlashPanel::kind),
-            Some(super::markdown::SlashPanelKind::TodoChooser)
-        )
-    }
-
-    /// 填充 `/todo` 二级选择器候选列表（由 `update` 层根据 `TodoPanel` 计算后写入）。
-    pub fn set_todo_chooser_entries(&mut self, items: Vec<SlashItem>) {
-        if let Some(panel) = self.slash.as_mut() {
-            panel.update_todo_chooser_items(items);
-        }
     }
 
     /// worktree 候选（已加载时）；选择器渲染用。
