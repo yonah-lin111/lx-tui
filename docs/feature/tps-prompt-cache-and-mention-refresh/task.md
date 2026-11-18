@@ -1,6 +1,6 @@
 # Token 速度重算、Agent 缓存优化与 `@` 列表刷新 — 执行任务清单 (`task.md`)
 
-- **状态**：**已完成评审与修复**（分支 `tps-prompt-cache-mention`；评审清单见 [`review.md`](review.md)，验收见 [`verification.md`](verification.md)）
+- **状态**：**已合入 `dev`（merge commit `cbdc4815`，合入后全量测试 `6124` lib + `64` 集成 = `6188 passed; 0 failed; 8 ignored`），原 worktree、分支与隔离库已清理；评审清单见 [`review.md`](review.md)，验收见 [`verification.md`](verification.md)**
 - **设计依据**：[`design.md`](design.md)
 
 ---
@@ -168,3 +168,7 @@
     - `cargo test app::state::lx::mention` & `cargo test app::prompt` & `cargo test app::update::chat`
     - `cargo test ui::main_content::lx` & `cargo test event::chat`
 - [x] **5.3 撰写验收记录 `verification.md` 并交付用户交互确认（TUI 界面效果由用户运行 `cargo run` 实测确认）**
+- [x] **5.4 合入 `dev` 与清理收尾**
+  - 在分支提交修复与文档（`e574eadb`），同步 `dev`（`b305c807`）解决 `design.md`/`task.md` 冲突，以 `--no-ff` 合入 `dev`（`cbdc4815`）；
+  - 在主工作区 `dev` 通过全量 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 与 `cargo test`（`6124` lib + `64` 集成 = `6188 passed; 0 failed; 8 ignored`）；
+  - 停止原 worktree 进程并移除 `.worktrees/tps-prompt-cache-mention`、分支 `tps-prompt-cache-mention` 与隔离库 `~/.lx-t-dev/db/worktrees/tps-prompt-cache-mention-0085828f/`。

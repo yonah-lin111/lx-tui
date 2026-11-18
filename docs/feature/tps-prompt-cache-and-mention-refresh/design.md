@@ -7,7 +7,7 @@
   - `/Users/yonah/projects/agent/opencode-dev`（v2.2.5，`packages/util/src/session-turn.ts`、`packages/ai/README.md`、`packages/ai/src/protocols/{anthropic-messages,open-responses}.ts`、`packages/core/src/filesystem/search.ts`）与上游 `anomalyco/opencode` PR `#63321`（2026-11-11，`fix(session): measure tps from the first streamed token`）/ `#63759`（2026-11-13）
   - `/Users/yonah/projects/agent/codex-main`（`codex-rs/core/src/{client.rs,context/world_state/mod.rs}`、`codex-rs/tui/src/file_search.rs`）
   - `/Users/yonah/projects/agent/openclaude-main`（`src/services/api/{claude.ts,promptCacheBreakDetection.ts}`、`src/hooks/fileSuggestions.ts`）
-- **状态**：**已评审并完成修复（详见 [`review.md`](review.md) 与 [`verification.md`](verification.md)）**
+- **状态**：**已评审修复并合入 `dev`（merge commit `cbdc4815`，原 worktree、分支与隔离库已清理；详见 [`review.md`](review.md) 与 [`verification.md`](verification.md)）**
 
 ---
 

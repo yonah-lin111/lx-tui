@@ -1,7 +1,7 @@
 # 验证报告（verification.md）
 
-- **分支**：`tps-prompt-cache-mention`（worktree：`.worktrees/tps-prompt-cache-mention`）
-- **验证环境**：工作区隔离库 `~/.lx-t-dev/db/worktrees/tps-prompt-cache-mention-0085828f/lx.db`（`user_version = 34`）
+- **分支**：`dev`（merge commit `cbdc4815`；原分支 `tps-prompt-cache-mention` 与 worktree `.worktrees/tps-prompt-cache-mention` 已清理）
+- **验证环境**：工作区隔离库 `~/.lx-t-dev/db/worktrees/tps-prompt-cache-mention-0085828f/lx.db`（`user_version = 34`，CLI 实测后已随 worktree 清理）
 - **默认模型**：`provider-alq374/cbcn/deepseek-v4.1-flash#medium`
 - **CLI 会话 ID**：`sess-18e8fe814a8950a0-0`（全链路两轮 `exec` / `exec resume` / `session show/fork/delete`）与 `sess-18e900fe877f7e10-0`（评审修复后 `<turn_context>` 增量去重实测）
 
@@ -79,5 +79,5 @@
 
 ## 三、门禁与已知限制
 
-- **编译与测试门禁**：`cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（lib 6124 passed + 全部集成测试，0 failed）全绿。
+- **编译与测试门禁**：`dev` 合入后 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（`6124` lib + `64` integration = `6188 passed; 0 failed; 8 ignored`）全绿。
 - **已知限制**：TUI 交互渲染、审批阻塞扣除实时计时与四处 `@` 实时按键效果仍建议在工作区运行 `cargo run` 目视确认；6 个历史遗留 >1000 行生产文件与 4 个 >1500 行测试文件保持最小必要改动，待后续专项重构拆分。

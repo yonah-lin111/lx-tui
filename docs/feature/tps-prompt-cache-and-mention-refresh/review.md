@@ -2,7 +2,7 @@
 
 - **评审范围**：分支 `tps-prompt-cache-mention`（对比基线 `dev @ 726af1d3`），涵盖代码实现、`design.md`、`task.md`、`verification.md` 与项目开发规范。
 - **排序说明**：按严重度由高到低排列（`P0` → `P1` → `P2` → `P3`），每项列出关键点、错误原因与修复方案。
-- **修复结论**：**P0–P3 全部阻塞与功能项已完成修复**（`P3-6` 历史遗留超大文件保持最小改动，其中 `src/event/mod.rs` 已压降至 `998` 行），`cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（lib 6124 passed + 全部集成测试）全绿，并经默认模型 CLI 实测（`sess-18e900fe877f7e10-0`）验证 `<turn_context>` 增量去重与零缓存断裂告警。
+- **修复结论**：**P0–P3 全部阻塞与功能项已完成修复并合入 `dev`（merge commit `cbdc4815`；原 worktree、分支 `tps-prompt-cache-mention` 与隔离库 `tps-prompt-cache-mention-0085828f` 已清理）**（`P3-6` 历史遗留超大文件保持最小改动，其中 `src/event/mod.rs` 已压降至 `998` 行），合入后 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（`6124` lib + `64` 集成 = `6188 passed; 0 failed; 8 ignored`）全绿，并经默认模型 CLI 实测（`sess-18e900fe877f7e10-0`）验证 `<turn_context>` 增量去重与零缓存断裂告警。
 
 ---
 
