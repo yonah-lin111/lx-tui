@@ -152,6 +152,7 @@ fn request() -> ChatRequest {
         purpose: crate::chat::events::RequestPurpose::Chat,
         system_prompt: None,
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     }
 }
 
@@ -853,3 +854,102 @@ async fn incremental_deltas_are_streamed_via_callback() {
 
 mod retry;
 mod tools;
+
+/// TTFT 与纯生成窗口分离：首 token 前的等待不算 decode，失败重试退避也不算请求耗时。
+#[tokio::test]
+async fn metrics_separate_ttft_from_decode_window() {
+    let mut req = request();
+    req.system_prompt = Some("test".into());
+    let frame = "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n".to_string();
+    let done = "data: [DONE]\n\n".to_string();
+    let steps = vec![
+        (Duration::from_millis(400), frame.clone()),
+        (Duration::from_millis(200), frame),
+        (Duration::from_millis(50), done),
+    ];
+    let (base, server) = spawn_slow_stream(steps).await;
+    let (_cancel_sender, cancel) = no_cancel();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        run_stream(
+            "openai-compatible",
+            &format!("{base}/v1"),
+            Some("test-key"),
+            Duration::from_secs(5),
+            req,
+            cancel,
+            |_| {},
+        ),
+    )
+    .await
+    .expect("stream must finish within the test budget");
+    server.await.expect("server");
+    assert_eq!(outcome.stop, StopReason::Complete);
+    assert!(outcome.metrics.has_first_token, "必须捕获首 token");
+    assert!(
+        outcome.metrics.request_ms >= 550,
+        "请求耗时应含 TTFT：{}",
+        outcome.metrics.request_ms
+    );
+    assert!(
+        outcome.metrics.decode_ms < outcome.metrics.request_ms - 250,
+        "decode 不含首 token 前的等待：decode={} request={}",
+        outcome.metrics.decode_ms,
+        outcome.metrics.request_ms
+    );
+}
+
+/// 非流式一次性返回：没有首 token 时 request/decode 相同，交由上层按 250ms 护栏隐藏。
+#[tokio::test]
+async fn metrics_without_streamed_output_fall_back_to_request_window() {
+    let mut req = request();
+    req.system_prompt = Some("test".into());
+    let body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"all at once\"}}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (base, server) = spawn_mock("200 OK", body).await;
+    let (_cancel_sender, cancel) = no_cancel();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        run_stream(
+            "openai-compatible",
+            &format!("{base}/v1"),
+            Some("test-key"),
+            Duration::from_secs(5),
+            req,
+            cancel,
+            |_| {},
+        ),
+    )
+    .await
+    .expect("stream must finish within the test budget");
+    server.await.expect("server");
+    assert!(outcome.metrics.has_first_token);
+    assert!(outcome.metrics.decode_ms <= outcome.metrics.request_ms);
+}
+
+/// 重试退避期间取消：清空此前失败尝试的耗时指标，不汇报陈旧 `request_ms`。
+#[tokio::test]
+async fn cancelled_retry_backoff_resets_request_ms_to_zero() {
+    let (base, _served) = spawn_flaky_mock(5, "data: [DONE]\n\n").await;
+    let (cancel_tx, cancel) = no_cancel();
+    let cancel_task = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let _ = cancel_tx.send(true);
+    });
+    let outcome = run_stream(
+        "openai-compatible",
+        &base,
+        Some("k"),
+        Duration::from_secs(5),
+        request(),
+        cancel,
+        |_| {},
+    )
+    .await;
+    cancel_task.await.expect("cancel task");
+    assert_eq!(outcome.stop, StopReason::Cancelled);
+    assert_eq!(outcome.metrics.request_ms, 0);
+    assert_eq!(outcome.metrics.decode_ms, 0);
+}

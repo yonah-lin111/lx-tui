@@ -218,6 +218,7 @@ pub(crate) fn cancel_pending(
         status: ToolTerminalStatus::Cancelled,
         result_json: None,
         error_text: None,
+        model_output: None,
     };
     if let Err(error) = persistence.finish_tool_call(workspace, ticket, &cancelled) {
         tracing::warn!(
@@ -237,6 +238,7 @@ pub(crate) fn finish_tool(
     key: RequestKey,
     ticket: &ToolCallTicket,
     outcome: ToolOutcome,
+    model_output: Option<String>,
     reply: oneshot::Sender<Result<(), HostError>>,
 ) -> bool {
     if streams.subagents.contains_key(&key.session) {
@@ -247,6 +249,7 @@ pub(crate) fn finish_tool(
             key,
             ticket,
             outcome,
+            model_output,
             reply,
         );
     }
@@ -254,13 +257,19 @@ pub(crate) fn finish_tool(
         let _ = reply.send(Err(HostError::Cancelled));
         return false;
     };
-    let result = db_result_of(&outcome);
+    let result = db_result_of(&outcome, model_output);
     // 文件详情与实时摘要都来自这份**即将落库**的 JSON（若落库前的序列化失败则为 None）。
     let settled_result_json = result.result_json.clone();
+    let settled_model_output = result.model_output.clone();
+    let tool_call_name = tool_name(state, &key, &ticket.call_id);
     let started = std::time::Instant::now();
     // ① 真实结果原子落库（DB 是唯一真相）。
     match persistence.finish_tool_call(&workspace, ticket, &result) {
         Ok(()) => {
+            if is_mutating_tool(tool_call_name.as_deref(), &outcome) {
+                // 仅可能写盘的工具终态才将 `@` 缓存置脏，下次打开即时重扫。
+                update::mark_mention_caches_dirty(state);
+            }
             let (status, summary, error) = view_settlement(&outcome);
             // ② 状态转终态并写摘要/错误/结果体（不伪造结果：结果体来自刚落库的记录）。
             let mut changed = update::on_tool_settled(
@@ -272,6 +281,11 @@ pub(crate) fn finish_tool(
                 result.result_json.clone(),
                 error,
             );
+            if let Some(pane) = state.pane_mut_anywhere(key.pane) {
+                pane.lx
+                    .chat
+                    .set_tool_model_output(&ticket.call_id, settled_model_output);
+            }
             // ②b 类型化详情（进程/计划/文件/子 agent）：与落库结果体同源。
             let arguments = tool_arguments(state, &key, &ticket.call_id);
             changed |= update::settle_tool_detail(
@@ -449,12 +463,13 @@ pub(crate) fn detail_of(
 }
 
 /// 工具执行结局 → DB 结算记录（取消不带结果体，失败与成功都带规范化 JSON）。
-pub(crate) fn db_result_of(outcome: &ToolOutcome) -> ToolCallResult {
+pub(crate) fn db_result_of(outcome: &ToolOutcome, model_output: Option<String>) -> ToolCallResult {
     match outcome {
         ToolOutcome::Cancelled => ToolCallResult {
             status: ToolTerminalStatus::Cancelled,
             result_json: None,
             error_text: None,
+            model_output,
         },
         ToolOutcome::Executed(execution) => ToolCallResult {
             status: if execution.is_failure() {
@@ -464,6 +479,7 @@ pub(crate) fn db_result_of(outcome: &ToolOutcome) -> ToolCallResult {
             },
             result_json: crate::chat::tools::to_result_json(execution),
             error_text: failure_text(execution),
+            model_output,
         },
     }
 }
@@ -528,6 +544,27 @@ pub(crate) fn tool_arguments(state: &AppState, key: &RequestKey, call_id: &str) 
             message
                 .tool(call_id)
                 .map(|call| call.arguments_json.clone())
+        })
+}
+
+fn tool_name(state: &AppState, key: &RequestKey, call_id: &str) -> Option<String> {
+    state
+        .pane_anywhere(key.pane)?
+        .lx
+        .chat
+        .messages
+        .iter()
+        .rev()
+        .find_map(|message| message.tool(call_id).map(|call| call.name.clone()))
+}
+
+fn is_mutating_tool(name: Option<&str>, outcome: &ToolOutcome) -> bool {
+    matches!(outcome, ToolOutcome::Executed(_))
+        && name.is_some_and(|name| {
+            matches!(
+                name,
+                "write" | "edit" | "exec_command" | "write_stdin" | "spawn_agent" | "wait_agent"
+            )
         })
 }
 

@@ -60,6 +60,7 @@ fn read_step(position: i64) -> AssistantStepView {
             error: None,
             result_json: None,
             detail: None,
+            model_output: None,
         },
     }
 }
@@ -95,6 +96,7 @@ fn command_step(position: i64) -> AssistantStepView {
                 started_at_ms: None,
                 ended_at_ms: None,
             }))),
+            model_output: None,
         },
     }
 }

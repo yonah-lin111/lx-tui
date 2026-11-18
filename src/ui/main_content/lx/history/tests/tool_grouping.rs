@@ -34,6 +34,7 @@ fn read_step(position: i64, status: ToolStatus) -> AssistantStepView {
             error: None,
             result_json: None,
             detail: None,
+            model_output: None,
         },
     }
 }
@@ -568,6 +569,7 @@ fn web_search_group_nests_results_under_each_query() {
                     duration_ms: Some(250),
                     truncated: false,
                 }))),
+                model_output: None,
             },
         }
     }
@@ -696,6 +698,7 @@ fn adjacent_mcp_calls_merge_into_one_identity_group() {
                     images_omitted: 0,
                     duration_ms: Some(duration_ms),
                 }))),
+                model_output: None,
             },
         }
     }
@@ -806,6 +809,7 @@ fn consecutive_wait_agent_calls_stay_as_separate_cards() {
                     report: None,
                     closed_status: None,
                 }))),
+                model_output: None,
             },
         }
     }
@@ -910,6 +914,7 @@ fn write_stdin_step(position: i64, action: InteractionAction, command: &str) -> 
                     dropped_bytes: 0,
                 },
             ))),
+            model_output: None,
         },
     }
 }
@@ -933,6 +938,7 @@ fn ask_step(position: i64, question: &str) -> AssistantStepView {
                     answers: vec!["yes".into()],
                 }],
             }))),
+            model_output: None,
         },
     }
 }
@@ -954,6 +960,7 @@ fn plan_step(position: i64, step: &str) -> AssistantStepView {
                 explanation: None,
                 steps: vec![(step.to_string(), PlanStepView::Completed)],
             }))),
+            model_output: None,
         },
     }
 }
@@ -988,6 +995,7 @@ fn command_step(position: i64, id: i32, exit: i32) -> AssistantStepView {
                 started_at_ms: None,
                 ended_at_ms: None,
             }))),
+            model_output: None,
         },
     }
 }
@@ -1014,6 +1022,7 @@ fn search_step(position: i64, matches: usize) -> AssistantStepView {
                 truncated: false,
                 files_scanned: 1,
             }))),
+            model_output: None,
         },
     }
 }
@@ -1078,6 +1087,7 @@ fn file_step(position: i64, call_id: &str, name: &str, status: ToolStatus) -> As
                     single: false,
                 },
             ))),
+            model_output: None,
         },
     }
 }

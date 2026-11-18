@@ -381,6 +381,7 @@ pub fn summary_request_from_transcript(
         purpose: crate::chat::events::RequestPurpose::CompactSummary,
         system_prompt: Some(COMPACT_SYSTEM_PROMPT.to_string()),
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     }
 }
 
@@ -449,6 +450,7 @@ pub fn report_request_from_transcript(
         purpose: crate::chat::events::RequestPurpose::Report,
         system_prompt: Some(REPORT_SYSTEM_PROMPT.to_string()),
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     }
 }
 
@@ -515,6 +517,8 @@ mod tests {
                 completed_at_ms: None,
             }],
             tools: Vec::new(),
+            turn_stats: Default::default(),
+            turn_context: None,
         }
     }
 

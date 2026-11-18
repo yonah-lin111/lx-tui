@@ -117,6 +117,10 @@ pub struct LxMention {
     root: Option<PathBuf>,
     /// 最近一次扫描结果；None 表示尚未取得。
     cache: Option<Vec<MentionEntry>>,
+    /// 缓存已过期（新 `@` 会话/外部写入/重新聚焦），下一次请求后台静默重扫。
+    cache_dirty: bool,
+    /// 最近一次成功写入 `cache` 的时刻（零时钟无副作用）。
+    cached_at: Option<std::time::Instant>,
     /// 当前可用 skill；由事件层在 skill 目录扫描完成后写入。
     skills: Vec<crate::skills::SkillEntry>,
     /// 当前可用 MCP server；由事件层在 MCP 配置初始化/刷新后写入。
@@ -154,6 +158,8 @@ impl Default for LxMention {
         Self {
             root: None,
             cache: None,
+            cache_dirty: true,
+            cached_at: None,
             skills: Vec::new(),
             mcp_servers: Vec::new(),
             disabled_mcp_servers: std::collections::BTreeSet::new(),
@@ -381,8 +387,9 @@ impl LxMention {
                 .is_some_and(|entry| entry.is_directory)
     }
 
-    /// 会话结束：状态复位。
+    /// 会话结束：状态复位；保留缓存但标记过期，下次打开先复用旧列表再后台刷新。
     fn reset_session(&mut self) {
+        self.cache_dirty = true;
         self.panel = None;
         self.trigger = None;
         self.tab = MentionTab::Files;
@@ -460,6 +467,8 @@ impl LxMention {
         let had_session = self.trigger.is_some() || self.suppressed;
         self.root = root;
         self.cache = None;
+        self.cached_at = None;
+        self.cache_dirty = true;
         self.pending = false;
         self.generation = self.generation.wrapping_add(1);
         if had_session {
@@ -468,20 +477,54 @@ impl LxMention {
         true
     }
 
-    /// 需要新扫描时返回（代号，扫描根）并标记在途；仅 `Files` Tab 生效，
-    /// 已有缓存、在途、压制态或没有活跃 `@` 会话时返回 None。
+    /// 需要新扫描时返回（代号，扫描根）并标记在途；仅 `Files` Tab 生效。
+    ///
+    /// 缓存过期（新会话/外部写入/5s TTL）时发起后台重扫，但**不清空**旧缓存：
+    /// 面板继续用旧列表即时过滤，新结果到达后平滑替换。
     pub fn take_scan_request(&mut self) -> Option<(u64, PathBuf)> {
         if self.tab != MentionTab::Files
             || self.pending
             || self.suppressed
             || self.trigger.is_none()
-            || self.cache.is_some()
         {
+            return None;
+        }
+        if !self.needs_rescan() {
             return None;
         }
         let root = self.root.clone()?;
         self.pending = true;
+        self.cache_dirty = false;
         Some((self.generation, root))
+    }
+
+    /// 缓存是否需要后台重扫（无缓存、显式置脏或超过 TTL）。
+    fn needs_rescan(&self) -> bool {
+        self.cache.is_none()
+            || self.cache_dirty
+            || self
+                .cached_at
+                .is_none_or(|at| at.elapsed() >= markdown::MENTION_CACHE_TTL)
+    }
+
+    /// 下一次 `@` 后台 SWR 过期重扫的唤醒时刻（仅在 Files 面板打开且等待 5s TTL 时返回）。
+    pub fn next_rescan_deadline(&self) -> Option<std::time::Instant> {
+        if self.tab != MentionTab::Files
+            || self.pending
+            || self.suppressed
+            || self.trigger.is_none()
+            || self.root.is_none()
+            || self.cache_dirty
+            || self.cache.is_none()
+        {
+            return None;
+        }
+        self.cached_at.map(|at| at + markdown::MENTION_CACHE_TTL)
+    }
+
+    /// 标记缓存过期（工具写入/切换编辑器/重新聚焦）；不清空旧列表。
+    pub fn mark_cache_dirty(&mut self) {
+        self.cache_dirty = true;
     }
 
     /// 结果因归属切换被丢弃时清掉在途标记；不写缓存，原编辑器下次可重新扫描。
@@ -504,8 +547,37 @@ impl LxMention {
             return false;
         }
         self.pending = false;
+        let prev_state = self.panel.as_ref().map(|panel| {
+            let active = panel.active();
+            let active_path = panel.items().get(active).map(|entry| entry.path.clone());
+            (active_path, active, panel.anchor(), panel.viewport())
+        });
         self.cache = Some(entries);
+        self.cached_at = Some(std::time::Instant::now());
+        self.cache_dirty = false;
         self.refresh_if_active(text, cursor);
+        // 后台 SWR 到达时按路径恢复高亮，并保留窗口锚点与显式滚轮视口。
+        if let (Some((active_path, prev_active, prev_anchor, prev_viewport)), Some(panel)) =
+            (prev_state, self.panel.as_mut())
+        {
+            let next_active = active_path
+                .as_deref()
+                .and_then(|path| panel.items().iter().position(|entry| entry.path == path));
+            match next_active {
+                Some(index) => {
+                    let delta = index as isize - prev_active as isize;
+                    let next_anchor = if prev_anchor == prev_active {
+                        index
+                    } else {
+                        (prev_anchor as isize + delta).max(0) as usize
+                    };
+                    panel.restore_view_state(index, next_anchor, prev_viewport);
+                }
+                None => {
+                    panel.restore_view_state(panel.active(), prev_anchor, prev_viewport);
+                }
+            }
+        }
         true
     }
 
@@ -533,6 +605,8 @@ impl LxMention {
         let query_changed =
             self.trigger.as_ref().map(|t| t.query.as_str()) != Some(trigger.query.as_str());
         if from_changed {
+            // 进入新的 `@` 会话：先复用旧缓存渲染，同时后台重扫最新磁盘。
+            self.cache_dirty = true;
             self.tab = MentionTab::Files;
             self.ref_active = 0;
             self.ref_anchor = 0;

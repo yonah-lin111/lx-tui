@@ -315,7 +315,8 @@ fn sandbox_snapshot_emits_truncated_marker_when_protected_exceeds_eight() {
 /// 而 macOS 没有 `setsid`，命令静默失败但 shell 返回 0。
 #[test]
 fn system_prompt_reports_the_platform() {
-    let prompt = system_prompt();
+    let environment = environment_snapshot(&facts(), None, None, &[]);
+    let prompt = system_prompt_with(Some(&environment));
     assert!(
         prompt.contains("<environment_context"),
         "缺少环境段：{prompt}"
@@ -323,6 +324,8 @@ fn system_prompt_reports_the_platform() {
     assert!(prompt.contains(crate::platform::os_name()));
     // 稳定的身份/工具段必须原样保留。
     assert!(prompt.starts_with(LX_SYSTEM_PROMPT));
+    // 生产前缀绝不现场采集环境：裸入口不再内联环境段。
+    assert!(!system_prompt().contains("<environment_context"));
 }
 
 /// 冻结的快照必须原样进入提示，且同一份快照多次组装结果一致。
@@ -376,7 +379,6 @@ fn snapshot_covers_environment_fields() {
         "<shell>/bin/zsh</shell>",
         "<terminal>xterm-256color</terminal>",
         "<date>2026-10-24</date>",
-        "<time>10:42</time>",
         "<timezone>UTC+08:00</timezone>",
         "<network>available</network>",
         "<workspace_root>/work/repo</workspace_root>",
@@ -387,6 +389,8 @@ fn snapshot_covers_environment_fields() {
     ] {
         assert!(snapshot.contains(needle), "快照缺少 `{needle}`：{snapshot}");
     }
+    // 分钟级时间会让前缀每 60s 失效：环境快照不再携带 `<time>`。
+    assert!(!snapshot.contains("<time>"), "环境快照不得携带分钟级时间");
 }
 
 /// 不可用字段必须显式写 unknown；未知终端不渲染终端字段。
@@ -460,12 +464,13 @@ fn prompt_parts_follow_the_frozen_order() {
     let mcp = prompt.find("## MCP servers").expect("mcp");
     let background = prompt.find(LX_BACKGROUND_NOTE).expect("background");
     let compact = prompt.find("<compact_summary/>").expect("compact");
+    // 稳定段在前、环境快照在后：同一环境下的稳定前缀逐字节一致。
     assert!(
-        identity < env
-            && env < instructions
+        identity < instructions
             && instructions < skills
             && skills < mcp
-            && mcp < background
+            && mcp < env
+            && env < background
             && background < compact
     );
 }

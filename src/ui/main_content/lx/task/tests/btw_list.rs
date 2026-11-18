@@ -373,6 +373,7 @@ fn btw_streaming_tool_step_breathes_like_main_history() {
                 error: None,
                 result_json: None,
                 detail: None,
+                model_output: None,
             },
         }],
         model_label: None,
@@ -383,6 +384,9 @@ fn btw_streaming_tool_step_breathes_like_main_history() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     });
     thread.rows_dirty = true;
 

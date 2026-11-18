@@ -36,6 +36,7 @@ fn finish(state: &mut AppState, pane: PaneId) {
         &StopReason::Complete,
         Usage::default(),
         Usage::default(),
+        Default::default(),
     ));
 }
 
@@ -422,6 +423,7 @@ fn multi_turn_send_advances_generation_and_keeps_qa_order() {
         &StopReason::Complete,
         Usage::default(),
         Usage::default(),
+        Default::default(),
     ));
 
     let target = state.pane_anywhere(pane).expect("pane");

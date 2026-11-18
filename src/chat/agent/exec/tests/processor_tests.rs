@@ -126,6 +126,7 @@ fn usage() -> Usage {
         output: Some(160),
         cache_read: Some(1_024),
         cache_write: Some(32),
+        reasoning: None,
     }
 }
 

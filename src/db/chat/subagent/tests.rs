@@ -108,6 +108,7 @@ impl Fixture {
                     output: Some(5),
                     ..Usage::default()
                 },
+                Default::default(),
                 report,
             )
             .expect("finish subagent");
@@ -386,6 +387,7 @@ fn report_message_and_turn_replay_in_one_turn() {
         permission_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     });
     let text = format!("{:?}", assembly.request.items);
     assert!(text.contains("subagent_report"), "{text}");
@@ -809,6 +811,7 @@ fn enqueue_claim_cancel_and_interrupt_priority_ordering() {
                 &TurnOutcome::Complete { stop_reason: None },
                 Usage::default(),
                 Usage::default(),
+                Default::default(),
                 Some(&report()),
             )
             .expect("finish turn");
@@ -1046,6 +1049,7 @@ fn fork_turns_copies_only_recent_completed_turns_and_sanitizes_history() {
                 output: Some(7),
                 cache_read: Some(3),
                 cache_write: Some(2),
+                reasoning: None,
             },
         )
         .expect("finish turn 1");
@@ -1543,6 +1547,7 @@ fn private_turn_tail_uses_sequence_boundaries_and_survives_multibyte_truncation(
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
             None,
         )
         .expect("finish private");
@@ -1586,6 +1591,7 @@ fn private_turn_tail_uses_sequence_boundaries_and_survives_multibyte_truncation(
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
             None,
         )
         .expect("finish report");
@@ -1657,6 +1663,7 @@ fn private_turn_tail_truncates_multibyte_text_at_a_char_boundary() {
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
             None,
         )
         .expect("finish private");

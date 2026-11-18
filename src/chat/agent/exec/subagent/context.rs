@@ -25,6 +25,7 @@ impl ExecSubagentPool {
         agent_id: &str,
         parent_session_id: &str,
         child_session_id: &str,
+        child_user_message_id: &str,
         role: AgentRole,
         current_items: &[PersistedInputItem],
         depth: usize,
@@ -62,6 +63,7 @@ impl ExecSubagentPool {
         // 非克隆子轮来自 `agent_subagent_input`（当前轮已 claim 并计入）；> 1 即第 2 轮及
         // 之后的 `send_input` 跟进（fork 克隆的父历史没有输入记录，不会误判）。
         let is_follow_up = turn_items.len() > 1;
+        let mut historical_turn_contexts: Vec<&str> = Vec::new();
         let mut index = 0;
         while index < messages.len() {
             let turn_index = messages[index].turn_index;
@@ -78,9 +80,20 @@ impl ExecSubagentPool {
             let (Some(user), Some(assistant)) = (user, assistant) else {
                 continue;
             };
+            if user.external_id == child_user_message_id {
+                continue;
+            }
             let aborted = matches!(assistant.status.as_str(), "interrupted" | "cancelled");
             if user.status != "complete" || !(assistant.status == "complete" || aborted) {
                 continue;
+            }
+            if let Some(ctx) = user
+                .turn_context
+                .as_deref()
+                .filter(|text| !text.trim().is_empty())
+            {
+                historical_turn_contexts.push(ctx);
+                items.push(ModelItem::UserText(ctx.to_string()));
             }
             let user_text = message_text(user);
             turns.push(ChatTurn {
@@ -185,15 +198,6 @@ impl ExecSubagentPool {
                 &sender_path,
             );
         }
-        items.extend(current_model_items);
-        let identity = crate::chat::agent::ModelIdentity {
-            display_name: child_model.display_name.clone(),
-            provider_id: child_model.provider.clone(),
-            model_id: child_model.model.clone(),
-            variant: child_model.variant.clone(),
-            supports_image_input: child_model.supports_image_input,
-        }
-        .render_prompt_section();
         let root_session = db
             .resolve_session_tree_root(&self.workspace, parent_session_id)
             .map(|(root, _, _)| root)
@@ -215,6 +219,39 @@ impl ExecSubagentPool {
             &[],
             &sandbox_settings,
         );
+        let (prev_env, prev_runtime) =
+            crate::chat::context::turn_env::latest_turn_context_baseline(historical_turn_contexts);
+        let current_turn_context = crate::chat::context::turn_env::build_turn_context_delta(
+            prev_env.as_deref(),
+            Some(&environment),
+            prev_runtime.as_deref(),
+            None,
+        );
+        if !child_user_message_id.is_empty()
+            && let Err(error) = db.set_user_message_turn_context(
+                &self.workspace,
+                child_user_message_id,
+                current_turn_context.as_deref(),
+            )
+        {
+            tracing::warn!(
+                target: "lx::exec",
+                code = error.code(),
+                "failed to persist exec subagent turn context"
+            );
+        }
+        if let Some(context) = current_turn_context {
+            items.push(ModelItem::UserText(context));
+        }
+        items.extend(current_model_items);
+        let identity = crate::chat::agent::ModelIdentity {
+            display_name: child_model.display_name.clone(),
+            provider_id: child_model.provider.clone(),
+            model_id: child_model.model.clone(),
+            variant: child_model.variant.clone(),
+            supports_image_input: child_model.supports_image_input,
+        }
+        .render_prompt_section();
         let instructions = crate::chat::agent::load_instructions(
             crate::config::user_data_root().ok().as_deref(),
             Some(&self.workspace),
@@ -241,20 +278,19 @@ impl ExecSubagentPool {
             capabilities,
             PromptParts {
                 model_identity: Some(&identity),
-                environment: Some(&environment),
+                environment: None,
                 instructions: instructions.as_deref(),
                 skills: skills.as_deref(),
                 mcp: mcp_prompt.as_deref(),
                 compact: None,
             },
         );
-        let mut tools = crate::chat::tools::turn_tools_for_subagent(
+        let tools = crate::chat::tools::turn_tools_for_subagent(
             ToolSurface::from_role_at_depth(role, depth, max_depth),
             capabilities,
             mcp,
             Some(&self.subagents_config),
         );
-        crate::chat::tools::trim_escalation_parameters(&mut tools);
         let request = ChatRequest {
             turns,
             items,
@@ -263,8 +299,29 @@ impl ExecSubagentPool {
             purpose: RequestPurpose::Subagent(role),
             system_prompt: Some(system_prompt),
             tools: Arc::new(tools),
+            cache: Default::default(),
         };
+        let ai_settings = crate::config::ai::ai_config_path()
+            .ok()
+            .and_then(|path| {
+                crate::config::ai::connect::load_runtime_ai(&path)
+                    .ok()
+                    .flatten()
+            })
+            .unwrap_or_else(crate::config::ai::AiSettings::empty);
+        let cache_policy = ai_settings.prompt_cache_policy(
+            &child_model.provider,
+            &child_model.model,
+            &child_model.transport,
+            &child_model.base_url,
+        );
         let context = ModelContext::new(request, self.cwd.clone())
+            .with_prompt_cache_policy(
+                child_session_id,
+                cache_policy.explicit_breakpoints,
+                cache_policy.send_openai_cache_key,
+                cache_policy.force_openai_cache_key,
+            )
             .with_context_limit(child_model.context_limit)
             .with_subagent_depth(depth, max_depth)
             .with_token_budget(max_tokens);

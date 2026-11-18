@@ -246,6 +246,9 @@ pub fn try_send_ai_web(
         duration_ms: None,
         reports: Vec::new(),
         attachments: prepared.attachments,
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     });
     target.lx.chat.messages.push(ChatMessageView {
         sequence: base_seq + 2,
@@ -264,6 +267,9 @@ pub fn try_send_ai_web(
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     });
     target.lx.chat.set_message_time(&user_id, now_ms);
     target.lx.chat.set_message_time(&assistant_id, now_ms);
@@ -705,6 +711,9 @@ pub fn on_ai_web_session_loaded(
                 duration_ms: None,
                 reports: Vec::new(),
                 attachments,
+                turn_output_tokens: None,
+                decode_ms: None,
+                turn_context: None,
             });
         } else {
             let mut steps = Vec::new();
@@ -794,6 +803,9 @@ pub fn on_ai_web_session_loaded(
                 duration_ms: None,
                 reports: Vec::new(),
                 attachments,
+                turn_output_tokens: None,
+                decode_ms: None,
+                turn_context: None,
             });
         }
         if item.created_at_ms > 0 {

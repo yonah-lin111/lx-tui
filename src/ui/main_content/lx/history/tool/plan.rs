@@ -176,6 +176,7 @@ mod tests {
                     .map(|(step, status)| (step.to_string(), status))
                     .collect(),
             }))),
+            model_output: None,
         }
     }
 

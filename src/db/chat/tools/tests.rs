@@ -154,6 +154,7 @@ fn state_machine_reaches_each_terminal_status() {
                 status: ToolTerminalStatus::Cancelled,
                 result_json: None,
                 error_text: Some("cancelled by user".into()),
+                model_output: None,
             },
         )
         .expect("cancelled");
@@ -660,4 +661,55 @@ fn finish_keeps_tool_rows_and_is_idempotent() {
         .expect("load");
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].status, "completed");
+}
+
+/// v34：模型可见文本与原始 JSON 分别落库，回放读取精确文本。
+#[test]
+fn finish_tool_call_persists_model_output_separately() {
+    let database = open_test_database("model-output");
+    let workspace = workspace_path("model-output");
+    database.trust_workspace(&workspace, "ws").expect("trust");
+    let committed = database
+        .begin_turn(&workspace, None, "question", &model())
+        .expect("begin");
+    let ticket = database
+        .begin_tool_call(
+            &workspace,
+            &committed.session_id,
+            &committed.assistant_message_id,
+            "call-1",
+            "read",
+            "{\"path\":\"a.rs\"}",
+        )
+        .expect("begin tool");
+    database
+        .mark_tool_running(&workspace, &ticket)
+        .expect("running");
+    let result = ToolCallResult::completed(Some("{\"content\":\"raw\"}".into()))
+        .with_model_output("file a.rs\nline 1");
+    database
+        .finish_tool_call(&workspace, &ticket, &result)
+        .expect("finish");
+    let records = database
+        .load_tool_calls_for_session(&workspace, &committed.session_id)
+        .expect("load");
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0].model_output.as_deref(),
+        Some("file a.rs\nline 1")
+    );
+    assert_eq!(
+        records[0].result_json.as_deref(),
+        Some("{\"content\":\"raw\"}")
+    );
+    // 幂等重放要求模型文本也一致，不能只看 result_json。
+    database
+        .finish_tool_call(&workspace, &ticket, &result)
+        .expect("idempotent");
+    let conflicting = ToolCallResult::completed(Some("{\"content\":\"raw\"}".into()))
+        .with_model_output("different");
+    assert!(matches!(
+        database.finish_tool_call(&workspace, &ticket, &conflicting),
+        Err(DbError::ToolTerminalConflict)
+    ));
 }

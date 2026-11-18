@@ -207,7 +207,7 @@ impl Lx {
         self.mention.set_root(root, &self.input, self.cursor)
     }
 
-    /// 把主编辑器的扫描根、项目根与**全部** subagent 实例（含已结束）同步给 BTW composer。
+    /// 把主编辑器的扫描根、项目根、`@` 候选上下文与**全部** subagent 实例（含已结束）同步给 BTW composer。
     ///
     /// 旁路问卷允许 `@` 已结束实例，因此这里不做 `Active` 过滤；没有活动线程时返回 false。
     pub fn sync_btw_composer_context(
@@ -215,13 +215,38 @@ impl Lx {
         root: Option<std::path::PathBuf>,
         project: Option<std::path::PathBuf>,
     ) -> bool {
+        let folders = self.mention.referenced_folders().to_vec();
+        let skills = self.mention_skills();
+        let mcp = self.mention_mcp_servers();
+        let disabled_mcp = self.disabled_mcp_servers().clone();
+        let roles = self.mention_subagent_roles();
         let Some(composer) = self.btw.active_composer_mut() else {
             return false;
         };
         let root_changed = composer.set_mention_root(root);
         let project_changed = composer.set_project_root(project);
+        let folders_changed = composer.sync_referenced_folders(&folders);
+        let skills_changed = composer.mention.skills() != skills.as_slice();
+        let mcp_changed = composer.mention.mcp_servers() != mcp.as_slice();
+        let disabled_changed = composer.mention.disabled_mcp_servers() != &disabled_mcp;
+        let roles_changed = composer.mention.subagent_roles() != roles.as_slice();
+        composer.set_mention_skills(skills);
+        composer.set_mention_mcp_servers(mcp);
+        composer
+            .mention
+            .set_disabled_mcp_servers(disabled_mcp, &composer.input, composer.cursor);
+        if roles_changed {
+            composer.set_mention_subagent_roles(roles);
+        }
         let runs_changed = self.sync_btw_composer_agents();
-        root_changed || project_changed || runs_changed
+        root_changed
+            || project_changed
+            || folders_changed
+            || skills_changed
+            || mcp_changed
+            || disabled_changed
+            || roles_changed
+            || runs_changed
     }
 
     /// 只把主编辑器的 subagent 实例集合抄给 BTW composer（`ListSubagents` 回投后调用）。

@@ -66,12 +66,12 @@
 
 ### 阶段 2：特性二 —— Agents 记录、Tab/Pane 布局持久化与启动懒加载
 
-#### 2.1 平铺拓扑快照与 DB Schema v34
+#### 2.1 平铺拓扑快照与 DB Schema v35
 - [x] 修改 `src/tiling.rs`：新增 `TileNodeSnapshot`、`TileLayoutSnapshot`、`TileLayout::snapshot()`、`TileLayout::from_snapshot()` 及拓扑往返/越界单测
 - [x] 修改 `src/db/mod.rs`、`src/db/migration.rs`、`src/db/migration/schema.rs`：
-  - `SCHEMA_VERSION` 升至 `34`；
-  - 新增 `SCHEMA_V34_WORKSPACE_LAYOUT`（`workspace_layout_state`、`workspace_tab`、`workspace_pane`、`workspace_agent`）与幂等迁移 `migrate_v34_workspace_layout`；
-  - 在 `src/db/migration/tests.rs` 补充 v33 → v34 迁移与 CASCADE 级联删除测试
+  - `SCHEMA_VERSION` 升至 `35`（避让 `dev` v34 吞吐统计）；
+  - 新增 `SCHEMA_V35_WORKSPACE_LAYOUT`（`workspace_layout_state`、`workspace_tab`、`workspace_pane`、`workspace_agent`）与幂等迁移 `migrate_v35_workspace_layout`；
+  - 在 `src/db/migration/tests.rs` 补充 v34 → v35 迁移与 CASCADE 级联删除测试
 
 #### 2.2 状态扩充、快照 DTO 与 DB 读写服务
 - [x] 修改 `src/app/state/pane.rs`：为 `Pane` 新增 `terminal_agent_command: Option<String>`、`restoring_agent: Option<(AgentKind, Instant)>`

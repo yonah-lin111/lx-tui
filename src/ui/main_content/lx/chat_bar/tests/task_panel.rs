@@ -262,8 +262,11 @@ fn reloaded_message_subtracts_ask_tool_waiting_duration() {
             started_at_ms: 2_000,
             completed_at_ms: Some(12_000),
             duration_ms: Some(10_000),
+            model_output: None,
         }],
         attachments: Vec::new(),
+        turn_stats: Default::default(),
+        turn_context: None,
     };
     assert!(crate::app::update::on_subagent_loaded(
         &mut state,

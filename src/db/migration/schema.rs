@@ -913,8 +913,8 @@ CREATE INDEX IF NOT EXISTS idx_agent_permission_switch_session_seq
     ON agent_permission_switch(session_id, sequence);
 "#;
 
-/// v34：工作区顶部标签、BSP 窗格布局与在开 Agent 记录持久化表（级联跟随工作区生命周期）。
-pub(super) const SCHEMA_V34_WORKSPACE_LAYOUT: &str = r#"
+/// v35：工作区顶部标签、BSP 窗格布局与在开 Agent 记录持久化表（级联跟随工作区生命周期）。
+pub(super) const SCHEMA_V35_WORKSPACE_LAYOUT: &str = r#"
 CREATE TABLE IF NOT EXISTS workspace_layout_state (
     workspace_id TEXT PRIMARY KEY
         REFERENCES workspace(external_id) ON DELETE CASCADE,

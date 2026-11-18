@@ -667,6 +667,7 @@ pub(crate) fn handle_subagent_net_event(
             budget_exceeded,
             usage,
             billing,
+            throughput,
         } => {
             if let Some(sender) = streams.event_sender.clone() {
                 let _ = sender.send(AppEvent::SubagentFinished {
@@ -675,6 +676,7 @@ pub(crate) fn handle_subagent_net_event(
                     budget_exceeded,
                     usage,
                     billing,
+                    throughput,
                 });
             }
             false

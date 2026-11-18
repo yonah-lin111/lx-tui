@@ -269,7 +269,11 @@ impl ExecStreamFactory for ScriptedFactory {
             match step {
                 Step::Response { deltas, stop } => {
                     on_delta(&deltas);
-                    StreamOutcome { deltas, stop }
+                    StreamOutcome {
+                        deltas,
+                        stop,
+                        metrics: Default::default(),
+                    }
                 }
                 Step::Hang => hang_until_cancelled(cancel).await,
                 // `take` 已把动态步骤解析成具体响应；走到这里说明脚本状态异常。
@@ -278,6 +282,7 @@ impl ExecStreamFactory for ScriptedFactory {
                     stop: StopReason::Failed {
                         code: "unresolved dynamic step".to_string(),
                     },
+                    metrics: Default::default(),
                 },
             }
         })
@@ -293,12 +298,14 @@ async fn hang_until_cancelled(mut cancel: watch::Receiver<bool>) -> StreamOutcom
                 stop: StopReason::Failed {
                     code: "script hang released".to_string(),
                 },
+                metrics: Default::default(),
             };
         }
     }
     StreamOutcome {
         deltas: Vec::new(),
         stop: StopReason::Cancelled,
+        metrics: Default::default(),
     }
 }
 
@@ -360,6 +367,7 @@ pub(super) fn manual_turn_with(
         tools: Arc::new(crate::chat::tools::builtin_tools(
             crate::chat::agent::ToolSurface::Main,
         )),
+        cache: Default::default(),
     };
     ExecTurnConfig {
         workspace: dir.path.clone(),

@@ -190,6 +190,7 @@ mod tests {
                     },
                 ],
             }))),
+            model_output: None,
         }
     }
 

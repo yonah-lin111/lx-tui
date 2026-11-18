@@ -41,7 +41,7 @@ pub use user_shell::pump_user_shells;
 pub use timeline::DRAFT_EXCEEDS_CONTEXT_CODE;
 #[cfg(test)]
 pub(crate) use timeline::{assemble_turn_request, latest_user_draft_for_test};
-pub(crate) use timeline::{assemble_turn_request_with_context, prepare_turn, schedule_checkpoint};
+pub(crate) use timeline::{prepare_turn, schedule_checkpoint};
 #[cfg(test)]
 pub(crate) use tool_calls::view_summary;
 pub(crate) use tool_calls::{begin_tool, finish_tool, flush_pending_tool_begins};
@@ -346,7 +346,7 @@ pub enum ChatNetEvent {
         key: RequestKey,
         deltas: Vec<ChatDelta>,
     },
-    /// 整轮结束（含终态原因、最后一次响应 usage 与整轮累计 billing）。
+    /// 整轮结束（含终态原因、最后一次响应 usage、整轮 billing 与吞吐）。
     Finished {
         key: RequestKey,
         reason: StopReason,
@@ -356,6 +356,8 @@ pub enum ChatNetEvent {
         usage: Usage,
         /// 整轮累计：会话账单与 CLI 统计口径。
         billing: Usage,
+        /// 整轮累计吞吐：消息页脚 tok/s 口径。
+        throughput: crate::chat::agent_loop::TurnThroughput,
     },
 }
 
@@ -607,6 +609,7 @@ fn fail_turn(sender: &mpsc::UnboundedSender<AppEvent>, key: RequestKey, code: &s
         budget_exceeded: false,
         usage: Usage::default(),
         billing: Usage::default(),
+        throughput: Default::default(),
     }));
 }
 
@@ -649,6 +652,7 @@ fn report_turn(
         budget_exceeded: false,
         usage: summary.usage,
         billing: summary.billing,
+        throughput: summary.throughput,
     }));
 }
 
@@ -696,6 +700,7 @@ pub fn handle_net_event(
             budget_exceeded: _,
             usage,
             billing,
+            throughput,
         } => {
             // 登录 / 驱动错误在 lx 窗格内立即可见（AI Web 没有 DB 历史可回溯）。
             web::notify_failure(state, &key, &reason);
@@ -704,7 +709,8 @@ pub fn handle_net_event(
             // 防御 sweep：流程走完时不应还剩面板；留下就是悬挂 sender。
             let cleared =
                 ask::cancel(state, streams, &key) | approval::cancel(state, streams, &key);
-            let settled = update::on_stream_finished(state, &key, &reason, usage, billing);
+            let settled =
+                update::on_stream_finished(state, &key, &reason, usage, billing, throughput);
             settled | cleared
         }
     }
@@ -744,8 +750,18 @@ pub fn handle_agent_host_event(
                 key,
                 ticket,
                 outcome,
+                model_output,
                 reply,
-            } => btw::finish_tool(state, streams, persistence, key, &ticket, outcome, reply),
+            } => btw::finish_tool(
+                state,
+                streams,
+                persistence,
+                key,
+                &ticket,
+                outcome,
+                model_output,
+                reply,
+            ),
             other => btw::reject_host_request(other),
         };
     }
@@ -757,8 +773,18 @@ pub fn handle_agent_host_event(
             key,
             ticket,
             outcome,
+            model_output,
             reply,
-        } => finish_tool(state, streams, persistence, key, &ticket, outcome, reply),
+        } => finish_tool(
+            state,
+            streams,
+            persistence,
+            key,
+            &ticket,
+            outcome,
+            model_output,
+            reply,
+        ),
         AgentHostEvent::Mutation(event) => file_snapshots::handle_mutation(persistence, event),
         AgentHostEvent::AskUser {
             key,

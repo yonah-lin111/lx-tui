@@ -12,6 +12,7 @@ fn call() -> ToolCallView {
         error: None,
         result_json: None,
         detail: None,
+        model_output: None,
     }
 }
 

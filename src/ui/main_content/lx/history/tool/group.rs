@@ -499,6 +499,7 @@ mod tests {
             error: None,
             result_json: None,
             detail: None,
+            model_output: None,
         }
     }
 
@@ -544,6 +545,7 @@ mod tests {
                 error: None,
                 result_json: None,
                 detail: None,
+                model_output: None,
             })
             .collect();
         let refs: Vec<&ToolCallView> = calls.iter().collect();

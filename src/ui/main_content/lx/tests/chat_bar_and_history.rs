@@ -92,6 +92,9 @@ fn chat_history_scrollbar_geometry_appears_when_overflowing() {
             duration_ms: None,
             reports: Vec::new(),
             attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
         });
     }
     lx.chat = chat;
@@ -135,6 +138,9 @@ fn overflowing_history_draws_scrollbar_glyphs() {
             duration_ms: None,
             reports: Vec::new(),
             attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
         });
     }
     lx.chat = chat;
@@ -179,6 +185,9 @@ fn streaming_lx(streaming: bool, follow_bottom: bool) -> Lx {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     });
     chat.follow_bottom = follow_bottom;
     chat.status.streaming = streaming;
@@ -647,6 +656,9 @@ fn code_block_renders_left_bar_with_lang_and_copy_button() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     });
     lx.chat = chat;
 

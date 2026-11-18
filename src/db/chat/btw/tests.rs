@@ -193,6 +193,7 @@ fn finish_recipient_aggregates_batch_and_is_idempotent() {
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
         )
         .expect("finish");
     assert!(completion.batch_terminal);
@@ -209,6 +210,7 @@ fn finish_recipient_aggregates_batch_and_is_idempotent() {
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
         )
         .expect("finish again");
     assert_eq!(again.batch_id, completion.batch_id);
@@ -409,6 +411,7 @@ fn finishing_without_in_memory_parts_keeps_checkpoint_text() {
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
         )
         .expect("finish");
     let messages = database
@@ -472,6 +475,7 @@ fn startup_recovery_cancels_queued_recipients_instead_of_interrupting_them() {
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
         )
         .expect("finish");
 
@@ -523,6 +527,7 @@ fn interrupted_recipient_marks_batch_interrupted_not_failed() {
             &TurnOutcome::Interrupted,
             Usage::default(),
             Usage::default(),
+            Default::default(),
         )
         .expect("finish");
     let view = database
@@ -581,6 +586,7 @@ fn startup_recovery_keeps_mixed_completed_and_interrupted_batch_partial() {
             },
             Usage::default(),
             Usage::default(),
+            Default::default(),
         )
         .expect("finish first");
     database

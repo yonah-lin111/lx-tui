@@ -7,7 +7,7 @@
   - `/Users/yonah/projects/agent/opencode-dev`（v2.2.5，`packages/util/src/session-turn.ts`、`packages/ai/README.md`、`packages/ai/src/protocols/{anthropic-messages,open-responses}.ts`、`packages/core/src/filesystem/search.ts`）与上游 `anomalyco/opencode` PR `#63321`（2026-11-11，`fix(session): measure tps from the first streamed token`）/ `#63759`（2026-11-13）
   - `/Users/yonah/projects/agent/codex-main`（`codex-rs/core/src/{client.rs,context/world_state/mod.rs}`、`codex-rs/tui/src/file_search.rs`）
   - `/Users/yonah/projects/agent/openclaude-main`（`src/services/api/{claude.ts,promptCacheBreakDetection.ts}`、`src/hooks/fileSuggestions.ts`）
-- **状态**：**待用户审核确认（已通过 Grill Me Q1–Q6 全部边界决策）**
+- **状态**：**已评审修复并合入 `dev`（merge commit `cbdc4815`，原 worktree、分支与隔离库已清理；详见 [`review.md`](review.md) 与 [`verification.md`](verification.md)）**
 
 ---
 
@@ -393,10 +393,10 @@ fn needs_rescan(&self) -> bool {
 4. **Agent 工具 & 本地 Shell 写后主动置脏（事件驱动）**：
    - 在 `src/app/update/pane/popups.rs` 新增纯状态函数：
      ```rust
-     /// 将工作区内所有可能命中路径变更的 `@` 缓存（主输入框、BTW、Agents 追问与右侧 Prompt）标脏。
-     pub fn mark_mention_caches_dirty_for_workspace(state: &mut AppState, changed_root: Option<&Path>)
+     /// 将工作区内全部 `@` 缓存（主输入框、BTW、Agents 追问与右侧 Prompt）标脏。
+     pub fn mark_mention_caches_dirty(state: &mut AppState)
      ```
-     遍历所有工作区的 `PaneView::Lx` 窗格（主编辑器、`btw.threads` 全部线程、`agents.composers` 全部追问框）以及 `state.prompt`，只要其当前有效扫描根未设或与 `changed_root` 同仓库/互为前缀（或保守地全部标记——置脏本身是 O(1) 内存布尔赋值且只在 `@` 打开时才实际扫描！），全部置 `cache_dirty = true`。
+     遍历所有工作区的窗格（主编辑器、`btw.threads` 全部线程、`agents.composers` 全部追问框）以及 `state.prompt`，统一置 `cache_dirty = true`（O(1) 内存布尔赋值且只在 `@` 打开时才实际扫描！）。
    - 调用点：
      - `src/event/chat/tool_calls.rs`（`finish_tool` 结算时，只要工具为 `write`、`edit`、`exec_command`、`write_stdin` 或 `spawn_agent` / `wait_agent` 等可能产生文件变更的工具，且状态为 `completed` / 部分失败写入）；
      - `src/event/chat/subagent/settle.rs`（子 Agent 结束且 `files_changed > 0` 时）；

@@ -70,6 +70,9 @@ fn message(role: &str, status: &str, parts: Vec<ChatPartView>) -> ChatMessageVie
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     }
 }
 
@@ -464,14 +467,19 @@ fn completed_assistant_shows_turn_stats_line() {
     completed.input_tokens = Some(2_916);
     completed.output_tokens = Some(307);
     completed.cache_read_tokens = Some(2_048);
+    completed.turn_output_tokens = Some(307);
+    completed.decode_ms = Some(1_000);
     completed.duration_ms = Some(2_655);
     let line = stats_line(&completed, 120).expect("统计行");
     assert!(line.starts_with("deepseek-v4.1-flash"), "{line}");
     assert!(line.contains("2.9k in"), "{line}");
     assert!(line.contains("307 out"), "{line}");
     assert!(!line.contains("cached"), "缓存命中率已移到状态行：{line}");
-    assert!(line.contains("115.6 tok/s"), "tok/s = 输出 / 耗时：{line}");
-    assert!(line.ends_with("2.7s"), "总耗时：{line}");
+    assert!(
+        line.contains("307.0 tok/s"),
+        "tok/s = 整轮输出 / 纯生成耗时：{line}"
+    );
+    assert!(line.ends_with("2.7s"), "总耗时仍为墙钟：{line}");
 }
 
 #[test]
@@ -480,6 +488,8 @@ fn stats_line_degrades_to_one_line() {
     completed.model_label = Some("deepseek-v4.1-flash".into());
     completed.input_tokens = Some(2_916);
     completed.output_tokens = Some(307);
+    completed.turn_output_tokens = Some(307);
+    completed.decode_ms = Some(1_000);
     completed.duration_ms = Some(2_655);
     let full = stats_line(&completed, 120).expect("full");
     assert!(full.contains("2.9k in"), "{full}");
@@ -950,4 +960,26 @@ fn only_the_active_last_step_breathes() {
     let last = row_text(&buf, area, 2);
     assert!(first.starts_with("● 甲"), "已结束的块停为实心：{first}");
     assert!(last.starts_with("○ 乙"), "仍在流式的最后一块呼吸：{last}");
+}
+
+/// v34 页脚护栏：旧历史缺 decode_ms、failed 轮、<250ms 爆发包都不显示 tok/s。
+#[test]
+fn stats_line_hides_tps_without_decode_window_or_on_failure() {
+    let mut legacy = message("assistant", "complete", vec![text_part("旧")]);
+    legacy.output_tokens = Some(300);
+    legacy.duration_ms = Some(2_000);
+    let line = stats_line(&legacy, 120).expect("旧历史仍有统计");
+    assert!(!line.contains("tok/s"), "旧历史不拿墙钟伪算速度：{line}");
+
+    let mut burst = message("assistant", "complete", vec![text_part("爆发")]);
+    burst.turn_output_tokens = Some(500);
+    burst.decode_ms = Some(100);
+    let line = stats_line(&burst, 120).expect("爆发包仍显示 token");
+    assert!(!line.contains("tok/s"), "短窗口隐藏速度：{line}");
+
+    let mut failed = message("assistant", "failed", vec![text_part("失败")]);
+    failed.turn_output_tokens = Some(100);
+    failed.decode_ms = Some(2_000);
+    let line = stats_line(&failed, 120).expect("失败轮保留统计");
+    assert!(!line.contains("tok/s"), "失败轮不显示速度：{line}");
 }

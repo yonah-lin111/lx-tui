@@ -302,6 +302,7 @@ impl AgentHost for RecordingHost {
                 ticket,
                 outcome,
                 reply,
+                ..
             } => {
                 // ticket 必须来自 begin（同一 call ID）。
                 let issued = self.issued.lock().expect("lock").clone();
@@ -415,7 +416,11 @@ impl Script {
             deltas.push(ChatDelta::Finished {
                 reason: stop.clone(),
             });
-            std::future::ready(StreamOutcome { deltas, stop })
+            std::future::ready(StreamOutcome {
+                deltas,
+                stop,
+                metrics: Default::default(),
+            })
         }
     }
 
@@ -462,6 +467,7 @@ fn tool_calls(calls: &[(&str, &str, &str, usize)], usage: Option<(i64, i64)>) ->
             output: Some(output),
             cache_read: None,
             cache_write: None,
+            reasoning: None,
         }));
     }
     deltas.push(ChatDelta::ResponseFinished {
@@ -483,6 +489,7 @@ fn final_response(text: &str, usage: Option<(i64, i64)>) -> Vec<ChatDelta> {
             output: Some(output),
             cache_read: None,
             cache_write: None,
+            reasoning: None,
         }));
     }
     deltas.push(ChatDelta::ResponseFinished {
@@ -544,6 +551,7 @@ fn context(cwd: &Path) -> ModelContext {
             purpose: crate::chat::events::RequestPurpose::Chat,
             system_prompt: None,
             tools: std::sync::Arc::new(Vec::new()),
+            cache: Default::default(),
         },
         cwd.to_path_buf(),
     )
@@ -858,6 +866,7 @@ async fn control_tool_is_rejected_inside_a_subagent_turn() {
         purpose: RequestPurpose::Subagent(AgentRole::Explorer),
         system_prompt: None,
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     request
         .items
@@ -927,6 +936,7 @@ async fn tools_outside_the_role_surface_are_never_executed() {
         purpose: RequestPurpose::Subagent(AgentRole::Explorer),
         system_prompt: None,
         tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
     };
     let summary = run_agent_turn(
         ModelContext::new(request, std::env::temp_dir()),
@@ -1189,4 +1199,146 @@ async fn executor_subagent_at_depth_limit_gets_stable_depth_error() {
         ],
         "失败结果仍走 begin/finish 落库"
     );
+}
+
+/// 整轮吞吐：多步先求和再相除；失败/隐藏未流式推理不污染或回退请求窗口。
+#[test]
+fn throughput_accumulates_steps_and_falls_back_for_hidden_reasoning() {
+    use crate::chat::events::StreamStepMetrics;
+    use crate::db::chat::Usage;
+
+    let mut throughput = super::TurnThroughput::default();
+    super::accumulate_step_throughput(
+        &mut throughput,
+        Usage {
+            output: Some(30),
+            reasoning: Some(10),
+            ..Usage::default()
+        },
+        StreamStepMetrics {
+            request_ms: 1_000,
+            decode_ms: 400,
+            has_first_token: true,
+            streamed_reasoning: true,
+        },
+    );
+    super::accumulate_step_throughput(
+        &mut throughput,
+        Usage {
+            output: Some(70),
+            ..Usage::default()
+        },
+        StreamStepMetrics {
+            request_ms: 900,
+            decode_ms: 600,
+            has_first_token: true,
+            streamed_reasoning: false,
+        },
+    );
+    assert_eq!(throughput.output_tokens, 100);
+    assert_eq!(throughput.decode_ms, 1_000);
+
+    // 隐藏未流式思考：虽然流里没收到 thinking，usage 报了 reasoning，回退请求窗口。
+    super::accumulate_step_throughput(
+        &mut throughput,
+        Usage {
+            output: Some(5),
+            reasoning: Some(20),
+            ..Usage::default()
+        },
+        StreamStepMetrics {
+            request_ms: 2_000,
+            decode_ms: 100,
+            has_first_token: true,
+            streamed_reasoning: false,
+        },
+    );
+    assert_eq!(throughput.decode_ms, 3_000);
+
+    // 无输出时零贡献；零耗时窗口仍计入 output_tokens，避免脚本化测试或极快响应丢计数。
+    super::accumulate_step_throughput(
+        &mut throughput,
+        Usage {
+            output: Some(0),
+            ..Usage::default()
+        },
+        StreamStepMetrics {
+            request_ms: 500,
+            decode_ms: 500,
+            has_first_token: true,
+            streamed_reasoning: false,
+        },
+    );
+    assert_eq!(throughput.output_tokens, 105);
+
+    super::accumulate_step_throughput(
+        &mut throughput,
+        Usage {
+            output: Some(15),
+            ..Usage::default()
+        },
+        StreamStepMetrics {
+            request_ms: 400,
+            decode_ms: 0,
+            has_first_token: true,
+            streamed_reasoning: false,
+        },
+    );
+    assert_eq!(throughput.output_tokens, 120);
+    assert_eq!(throughput.decode_ms, 3_400);
+}
+
+/// 端到端 `run_agent_turn`：隐藏未流式推理（usage 报 reasoning > 0 且流中未发思考）
+/// 必须保留 `usage.reasoning` 并把吞吐分母回退到 `request_ms`。
+#[tokio::test]
+async fn run_agent_turn_hidden_unstreamed_reasoning_falls_back_to_request_ms() {
+    use crate::chat::events::StreamStepMetrics;
+
+    let fixture = Fixture::new("hidden-reasoning-tps");
+    let host = RecordingHost::new();
+    let stream_one = |_request: ChatRequest, _cancel: watch::Receiver<bool>| {
+        let deltas = vec![
+            ChatDelta::Part(PartDelta {
+                kind: PartKind::Text,
+                text: "42".into(),
+                metadata: None,
+            }),
+            ChatDelta::Usage(Usage {
+                input: Some(100),
+                output: Some(30),
+                cache_read: None,
+                cache_write: None,
+                reasoning: Some(25),
+            }),
+            ChatDelta::ResponseFinished {
+                stop: ModelStepStop::Final,
+            },
+            ChatDelta::Finished {
+                reason: StopReason::Complete,
+            },
+        ];
+        std::future::ready(StreamOutcome {
+            deltas,
+            stop: StopReason::Complete,
+            metrics: StreamStepMetrics {
+                request_ms: 2_500,
+                decode_ms: 100,
+                has_first_token: true,
+                streamed_reasoning: false,
+            },
+        })
+    };
+    let summary = run_agent_turn(
+        context(fixture.path()),
+        host,
+        RecordingExecutor::new(),
+        stream_one,
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(summary.usage.reasoning, Some(25));
+    assert_eq!(summary.billing.reasoning, Some(25));
+    assert_eq!(summary.throughput.output_tokens, 30);
+    assert_eq!(summary.throughput.decode_ms, 2_500);
 }

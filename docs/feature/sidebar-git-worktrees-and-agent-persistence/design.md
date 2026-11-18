@@ -22,7 +22,7 @@
 | **工作区右键菜单与 Trust** | `src/app/update/menu.rs`：工作区菜单固定顺序 `NewTerminal` →（`!git.is_linked && repo_has_linked_worktrees`）`ShowGitWorktrees` / `HideGitWorktrees` → `OpenPrompt` →（`cwd.is_some()`）`CopyPath` → `RenameWorkspace` →（`len > 1`）`CloseWorkspace`。打开未打开 worktree 走 `Effect::CheckTrust` + `TrustTrigger::OpenWorktree { path, branch, is_linked, repo_root, main_branch }`（`src/app/trust.rs`）。原冗余的 `OpenWorktree` 菜单项与 `WorktreeOpen` 弹窗已在收口重构中移除，打开工作区菜单时顺带异步 `request_git_refresh` 保持实时发现。 | 新增 `MenuCommand::ShowGitWorktrees` / `MenuCommand::HideGitWorktrees` 放在 `NewTerminal` 后（仅非 linked 且存在 linked worktree 的主仓库显示），固化菜单打开瞬间文案。点击未打开灰项直接走 `TrustTrigger::OpenWorktree` 打开。 |
 | **Git 后台查询** | `src/event/git.rs:23-46`（88 行）已调用 `git::query_worktrees(&cwd)` 拿到完整 `WorktreeList`，但构造 `GitRefresh` 时丢弃了 `list.entries`。 | 让 `GitRefresh::Resolved` 一并携带 `(repo_root, entries)` 写入 `AppState.repo_worktrees`，零额外进程开销即可实时感知盘上所有 worktree。 |
 | **Agents 分区与标题** | `src/app/state/compact.rs:24-58`、`src/app/state/pane.rs:54-133`、`src/app/state/lx.rs:446-454`：左侧 `Agents` 分区由当前激活工作区下各 `Tab` 的 `layout.pane_ids()` 树序派生，含 `SidebarAgentKind::Lx`（需 `has_active_session()`）与 `SidebarAgentKind::Terminal(AgentKind)`；标题覆盖 `AgentTitleOverride { text, prompt: Option<AgentPromptRef> }` 仅存内存。 | 必须完整记录每个工作区的 `Tab` 序列（名称、激活索引）、`TileLayout` 树、各窗格 `PaneView`、存活 `Lx`/`Terminal` Agent 的入口/命令/`session_id`/模型/标题与 Prompt 页绑定。 |
-| **持久化与启动流程** | `src/db/mod.rs` 当前 `SCHEMA_VERSION = 33`；`src/db/workspace.rs`（978 行，接近 1000 行上限）；`src/event/mod.rs`（997 行，已逼近 1000 行上限）；`src/main.rs:76-90` 启动时仅构建单工作区单终端 `AppState::demo()`，没有任何 Tab/Pane/Agent 表与启动恢复逻辑；`src/ui/main_content/lx.rs:620` 仅在 `has_history(lx) || loading_session` 时绘制聊天历史。 | 1. 严守单文件 1000 行上限：DB 读写放新文件 `src/db/workspace_layout.rs`，服务执行放 `src/db/service/layout.rs`，事件编排放 `src/event/layout.rs`，测试放独立子模块；<br>2. 新增 `SCHEMA_VERSION = 34` 四张持久化表（外键级联到 `workspace(external_id)`）；<br>3. `Lx` 恢复时设置 `session_id` + `pending_lazy_load = true` 而不读消息表；用户实际查看/切到该窗格时后台懒加载。 |
+| **持久化与启动流程** | `src/db/mod.rs` 基线已由 `dev` 推进至 `SCHEMA_VERSION = 34`（整轮吞吐统计）；`src/db/workspace.rs`（978 行，接近 1000 行上限）；`src/event/mod.rs`（997 行，已逼近 1000 行上限）；`src/main.rs:76-90` 启动时仅构建单工作区单终端 `AppState::demo()`，没有任何 Tab/Pane/Agent 表与启动恢复逻辑；`src/ui/main_content/lx.rs:620` 仅在 `has_history(lx) || loading_session` 时绘制聊天历史。 | 1. 严守单文件 1000 行上限：DB 读写放新文件 `src/db/workspace_layout.rs`，服务执行放 `src/db/service/layout.rs`，事件编排放 `src/event/layout.rs`，测试放独立子模块；<br>2. 新增 `SCHEMA_VERSION = 35` 四张持久化表（避让 `dev` v34，外键级联到 `workspace(external_id)`）；<br>3. `Lx` 恢复时设置 `session_id` + `pending_lazy_load = true` 而不读消息表；用户实际查看/切到该窗格时后台懒加载。 |
 
 ---
 
@@ -72,9 +72,9 @@ src/
       interaction.rs                 新增 set_workspace_unopened_hover；next_deadline 纳入 restoring_agent 截止时刻
       workspace_list.rs              clamp/scroll 对接完整 rows 长度
   db/
-    mod.rs                           SCHEMA_VERSION 升为 34，重导出 workspace_layout 公共类型
-    migration.rs                     新增 migrate_v34_workspace_layout
-    migration/schema.rs              新增 SCHEMA_V34_WORKSPACE_LAYOUT DDL
+    mod.rs                           SCHEMA_VERSION 升为 35，重导出 workspace_layout 公共类型
+    migration.rs                     新增 migrate_v35_workspace_layout（保留 dev v34）
+    migration/schema.rs              新增 SCHEMA_V35_WORKSPACE_LAYOUT DDL
     workspace_layout.rs       [新建] 纯 DB 记录类型（PersistedWorkspaceLayout / PersistedTileLayout 等）与 SQLite CRUD（≤ 450 行）
     service.rs                       pump 调用 sync_dirty_workspace_layouts；shutdown 兜底同步；公开 pump_restore_layouts / restore_workspace_layout
     service/layout.rs         [新建] Persistence 对工作区布局/Agents 的装配、恢复与变更指纹对比缓存（≤ 450 行）
@@ -292,12 +292,12 @@ pub struct WorkspaceRow {
 
 ## 4. 特性二详细设计：Agents 记录、Tab/Pane 布局持久化与启动懒加载恢复
 
-### 4.1 数据库 Schema 迁移（v34：`src/db/migration.rs` & `src/db/migration/schema.rs`）
+### 4.1 数据库 Schema 迁移（v35：`src/db/migration.rs` & `src/db/migration/schema.rs`）
 
-将 `src/db/mod.rs` 的 `SCHEMA_VERSION` 递增为 `34`。所有新表外键均指向 `workspace(external_id) ON DELETE CASCADE`（与 `workspace_folder`、`workspace_prompt`、`agent_session` 一致，在历史列表删除工作区时自动级联清理）。
+将 `src/db/mod.rs` 的 `SCHEMA_VERSION` 递增为 `35`（`v34` 已由 `dev` 整轮吞吐统计使用）。所有新表外键均指向 `workspace(external_id) ON DELETE CASCADE`（与 `workspace_folder`、`workspace_prompt`、`agent_session` 一致，在历史列表删除工作区时自动级联清理）。
 
 ```sql
--- src/db/migration/schema.rs: SCHEMA_V34_WORKSPACE_LAYOUT
+-- src/db/migration/schema.rs: SCHEMA_V35_WORKSPACE_LAYOUT
 CREATE TABLE IF NOT EXISTS workspace_layout_state (
     workspace_id TEXT PRIMARY KEY
         REFERENCES workspace(external_id) ON DELETE CASCADE,
@@ -359,10 +359,10 @@ CREATE INDEX IF NOT EXISTS idx_workspace_agent_ws
     ON workspace_agent(workspace_id, tab_position, pane_ordinal);
 ```
 
-迁移实现 `migrate_v34_workspace_layout(&mut self) -> Result<()>`（`src/db/migration.rs`）：
-- 单事务执行 `SCHEMA_V34_WORKSPACE_LAYOUT`（均为 `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`，幂等安全）；
+迁移实现 `migrate_v35_workspace_layout(&mut self) -> Result<()>`（`src/db/migration.rs`）：
+- 单事务执行 `SCHEMA_V35_WORKSPACE_LAYOUT`（均为 `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`，幂等安全）；
 - `ensure_no_foreign_key_violation(&transaction)?;`
-- `transaction.pragma_update(None, "user_version", 34)?;`
+- `transaction.pragma_update(None, "user_version", 35)?;`
 - 提交事务。
 
 ### 4.2 BSP 布局快照（`src/tiling.rs`）
@@ -624,7 +624,7 @@ pub struct PersistedAgent {
    - Active 与 History 列表树子项均无 `•`。
 2. **布局快照与 DB 迁移/CRUD（`src/tiling.rs`、`src/db/migration/tests.rs`、`src/db/workspace_layout.rs`）**：
    - `TileLayout::snapshot` / `from_snapshot` 多层横纵分屏、比例、焦点、折叠与非法快照安全降级；
-   - Migration v33 → v34 幂等升级、外键约束、删除工作区时 CASCADE 清理；
+   - Migration v34 → v35 幂等升级、外键约束、删除工作区时 CASCADE 清理；
    - `save_workspace_layout` / `load_workspace_layout` 完整往返（含空 Tab 保留、自定义 Tab 名、双槽 Agent、Custom 与 Prompt 绑定标题）。
 3. **恢复、懒加载与终端保护窗（`src/db/service/layout.rs`、`src/event/session.rs`、`src/event/tests/`）**：
    - 重启恢复 3 个 Tab（含无 Agent Tab、分屏窗格、1 个 `lx-native`、1 个 `lx-web-deepseek`、1 个 `claude`）后的 `[Tn Pm]`、标题与状态；

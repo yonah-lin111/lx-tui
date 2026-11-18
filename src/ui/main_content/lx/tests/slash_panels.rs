@@ -1229,6 +1229,9 @@ fn approval_suppresses_mention_refer_paste_and_markdown_panels() {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     });
     refer_lx.insert_char('m');
     refer_lx.insert_char('a');

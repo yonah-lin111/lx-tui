@@ -327,6 +327,7 @@ fn stream_finish_sweeps_the_pending_ask() {
             budget_exceeded: false,
             usage: Usage::default(),
             billing: Usage::default(),
+            throughput: Default::default(),
         },
     );
     assert!(changed);

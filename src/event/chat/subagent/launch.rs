@@ -97,6 +97,12 @@ pub(super) fn launch_child_turn(
         record.role,
         &effective_sandbox,
     );
+    let cache_policy = state.models.settings.prompt_cache_policy(
+        &frozen.provider,
+        &frozen.model,
+        &frozen.transport,
+        &frozen.base_url,
+    );
     let context = assemble_child_context_with_permission(
         database,
         workspace,
@@ -123,8 +129,13 @@ pub(super) fn launch_child_turn(
         &effective_subagents,
         limits,
         permission_update.as_deref(),
-        effective_sandbox.escalation == crate::config::sandbox::EscalationPolicy::Never,
-    )?;
+    )?
+    .with_prompt_cache_policy(
+        &record.child_session_id,
+        cache_policy.explicit_breakpoints,
+        cache_policy.send_openai_cache_key,
+        cache_policy.force_openai_cache_key,
+    );
     let mcp_snapshot = inputs.mcp;
 
     let child_key = RequestKey {
@@ -329,6 +340,7 @@ pub(super) fn launch_child_turn(
                     budget_exceeded: false,
                     usage: Usage::default(),
                     billing: Usage::default(),
+                    throughput: Default::default(),
                 }));
                 return;
             }
@@ -379,6 +391,7 @@ pub(super) fn launch_child_turn(
             budget_exceeded: summary.budget_exceeded,
             usage: summary.usage,
             billing: summary.billing,
+            throughput: summary.throughput,
         }));
     });
     Ok(())

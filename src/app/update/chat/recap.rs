@@ -78,6 +78,7 @@ pub fn on_terminal_focus_gained(state: &mut AppState) -> bool {
             changed |= target.lx.recap.cancel_pending();
         }
     }
+    crate::app::update::mark_mention_caches_dirty(state);
     had_deadline || changed
 }
 

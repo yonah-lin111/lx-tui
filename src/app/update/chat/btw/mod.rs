@@ -80,7 +80,11 @@ pub fn open_btw_tab(state: &mut AppState, pane: PaneId) -> bool {
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.clear_text_selection();
         target.lx.clear_preview_selection();
+        if let Some(composer) = target.lx.btw.active_composer_mut() {
+            composer.mark_mention_cache_dirty();
+        }
     }
+    crate::app::update::sync_lx_mention_root(state, pane);
     true
 }
 
@@ -199,6 +203,7 @@ pub(crate) fn switch_qa(state: &mut AppState, pane: PaneId, qa_id: &str) -> bool
         thread.follow = true;
         thread.scroll = usize::MAX;
         thread.rows_dirty = true;
+        thread.composer.editor_mut().mark_mention_cache_dirty();
     }
     state.effects.push(Effect::Btw(BtwEffect::LoadThread {
         pane,
@@ -221,6 +226,7 @@ pub fn enter_btw_edit(state: &mut AppState, pane: PaneId) -> bool {
     }
     if let Some(composer) = target.lx.btw.active_composer_mut() {
         composer.slash = None;
+        composer.mark_mention_cache_dirty();
     }
     crate::app::update::clear_lx_selection_for(state, pane);
     crate::app::update::sync_lx_mention_root(state, pane);

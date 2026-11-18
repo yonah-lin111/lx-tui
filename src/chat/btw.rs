@@ -118,8 +118,10 @@ pub fn assemble_btw_context(input: BtwContextInput<'_>) -> Result<ModelContext, 
         &[],
         input.sandbox,
     );
-    let system_prompt = crate::chat::prompt::btw_system_prompt(Some(&environment));
+    // 系统提示保持纯静态；环境快照挂到首条上下文项，避免每轮改写系统前缀。
+    let system_prompt = crate::chat::prompt::btw_system_prompt(None);
     let items = vec![
+        ModelItem::UserText(environment),
         ModelItem::UserText(reference),
         ModelItem::UserText(input.question.to_string()),
     ];
@@ -131,8 +133,10 @@ pub fn assemble_btw_context(input: BtwContextInput<'_>) -> Result<ModelContext, 
         purpose: RequestPurpose::Btw,
         system_prompt: Some(system_prompt),
         tools: Arc::new(crate::chat::tools::turn_tools_for_btw(input.mcp)),
+        cache: Default::default(),
     };
     Ok(ModelContext::new(request, input.cwd)
+        .with_prompt_cache(input.child_session_id)
         .with_subagent_depth(1, 1)
         .with_context_limit(input.context_limit))
 }

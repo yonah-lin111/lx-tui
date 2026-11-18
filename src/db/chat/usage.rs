@@ -7,6 +7,8 @@ pub struct Usage {
     pub output: Option<i64>,
     pub cache_read: Option<i64>,
     pub cache_write: Option<i64>,
+    /// 本步思考/推理 token；仅用于隐藏未流式推理保护，不计入上下文占用。
+    pub reasoning: Option<i64>,
 }
 
 impl Usage {

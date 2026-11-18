@@ -296,17 +296,20 @@ impl Database {
             self.migrate_v33_merge_gate()?;
         }
         if version < 34 {
-            self.migrate_v34_workspace_layout()?;
+            self.migrate_v34_turn_metrics()?;
+        }
+        if version < 35 {
+            self.migrate_v35_workspace_layout()?;
         }
         Ok(())
     }
 
-    /// v34：工作区标签、窗格平铺与侧栏 Agent 持久化四表（只增表，幂等安全）。
-    fn migrate_v34_workspace_layout(&mut self) -> Result<()> {
+    /// v35：工作区标签、窗格平铺与侧栏 Agent 持久化四表（只增表，幂等安全）。
+    fn migrate_v35_workspace_layout(&mut self) -> Result<()> {
         let transaction = self.write_transaction()?;
-        transaction.execute_batch(SCHEMA_V34_WORKSPACE_LAYOUT)?;
+        transaction.execute_batch(SCHEMA_V35_WORKSPACE_LAYOUT)?;
         ensure_no_foreign_key_violation(&transaction)?;
-        transaction.pragma_update(None, "user_version", 34)?;
+        transaction.pragma_update(None, "user_version", 35)?;
         transaction.commit()?;
         Ok(())
     }
@@ -377,6 +380,45 @@ impl Database {
         transaction.execute_batch(SCHEMA_V32_PERMISSION_SWITCH)?;
         ensure_no_foreign_key_violation(&transaction)?;
         transaction.pragma_update(None, "user_version", 32)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// v34：整轮吞吐统计与稳定上下文回放。
+    ///
+    /// - `agent_message` 增加整轮输出 token、纯生成耗时、墙钟耗时与用户轮上下文快照；
+    /// - `agent_tool_call` 增加模型可见结果文本，保证同轮采样与历史回放逐字节一致。
+    ///
+    /// 全部为可空列（旧行保持 NULL），纯 `ALTER TABLE` 不重建表，旧库升级无数据搬迁。
+    fn migrate_v34_turn_metrics(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        for (table, column, definition) in [
+            (
+                "agent_message",
+                "turn_output_tokens",
+                "INTEGER CHECK (turn_output_tokens >= 0)",
+            ),
+            (
+                "agent_message",
+                "decode_ms",
+                "INTEGER CHECK (decode_ms >= 0)",
+            ),
+            (
+                "agent_message",
+                "turn_duration_ms",
+                "INTEGER CHECK (turn_duration_ms >= 0)",
+            ),
+            ("agent_message", "turn_context", "TEXT"),
+            ("agent_tool_call", "model_output", "TEXT"),
+        ] {
+            if !column_exists(&transaction, table, column)? {
+                transaction.execute_batch(&format!(
+                    "ALTER TABLE {table} ADD COLUMN {column} {definition};"
+                ))?;
+            }
+        }
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 34)?;
         transaction.commit()?;
         Ok(())
     }

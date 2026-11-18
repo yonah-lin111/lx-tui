@@ -945,14 +945,22 @@ async fn auto_compact_persists_checkpoint_and_replays_in_subsequent_turn() {
     .expect("assemble child context");
     assert_eq!(ctx.compact_summary(), Some("compacted child summary"));
     let items = ctx.items();
-    assert_eq!(items.len(), 3);
+    assert_eq!(items.len(), 5);
+    assert!(
+        matches!(&items[0], ModelItem::UserText(text) if text.contains("<turn_context>")),
+        "turn 2 persisted turn_context must replay before turn 2 user message: {items:?}"
+    );
     assert_eq!(
-        items[0],
+        items[1],
         ModelItem::UserText("post-checkpoint turn 2".into())
     );
-    assert_eq!(items[1], ModelItem::AssistantText(String::new()));
+    assert_eq!(items[2], ModelItem::AssistantText(String::new()));
     assert!(
-        matches!(&items[2], ModelItem::UserText(text)
+        matches!(&items[3], ModelItem::UserText(text) if text.contains("<turn_context>")),
+        "subagent environment must be injected via turn_context before current input: {items:?}"
+    );
+    assert!(
+        matches!(&items[4], ModelItem::UserText(text)
             if text.starts_with("Message Type: NEW_TASK") && text.ends_with("turn 3 question")),
         "follow-up turn must be wrapped in an inter-agent envelope: {items:?}"
     );

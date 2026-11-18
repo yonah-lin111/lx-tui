@@ -259,6 +259,9 @@ pub fn on_accepted(state: &mut AppState, pane: PaneId, event: AcceptedBtw) -> bo
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     });
     thread.rows_dirty = true;
     thread.follow = true;
@@ -284,6 +287,9 @@ pub fn new_assistant_message(id: &str, label: &str) -> ChatMessageView {
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     }
 }
 
@@ -418,6 +424,7 @@ pub fn on_finished(
     assistant_message_id: &str,
     reason: &StopReason,
     usage: crate::db::chat::Usage,
+    throughput: crate::chat::agent_loop::TurnThroughput,
     duration_ms: i64,
 ) -> bool {
     for pane in state.all_pane_ids() {
@@ -447,6 +454,9 @@ pub fn on_finished(
             message.input_tokens = usage.input;
             message.output_tokens = usage.output;
             message.cache_read_tokens = usage.cache_read;
+            message.turn_output_tokens =
+                (throughput.output_tokens > 0).then_some(throughput.output_tokens);
+            message.decode_ms = (throughput.decode_ms > 0).then_some(throughput.decode_ms);
             message.duration_ms = Some(duration_ms);
         }
         thread.chat.stream_assistant = None;

@@ -79,6 +79,9 @@ fn filtering_and_mid_session_switch_records_notice() {
             output_tokens: None,
             cache_read_tokens: None,
             duration_ms: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
         });
     }
     super::super::slash::open_permission_picker(&mut state, pane);

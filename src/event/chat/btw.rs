@@ -682,6 +682,7 @@ pub(crate) fn finish_tool(
     key: RequestKey,
     ticket: &crate::db::chat::ToolCallTicket,
     outcome: ToolOutcome,
+    model_output: Option<String>,
     reply: oneshot::Sender<Result<(), HostError>>,
 ) -> bool {
     let Some(run) = streams.btw.runs.get(&key) else {
@@ -694,7 +695,7 @@ pub(crate) fn finish_tool(
         let _ = reply.send(Err(HostError::Cancelled));
         return false;
     };
-    let result = super::tool_calls::db_result_of(&outcome);
+    let result = super::tool_calls::db_result_of(&outcome, model_output);
     match persistence.finish_tool_call(&workspace, ticket, &result) {
         Ok(()) => {
             let (status, summary, error) = super::tool_calls::view_settlement(&outcome);

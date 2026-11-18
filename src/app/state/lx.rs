@@ -499,6 +499,11 @@ impl Lx {
         self.revision
     }
 
+    /// 标记主输入框的 `@` 文件缓存过期（工具写盘/重新聚焦）。
+    pub fn mark_mention_cache_dirty(&mut self) {
+        self.mention.mark_cache_dirty();
+    }
+
     /// 当前生效的编辑器：BTW 标签页显示时是其独立 composer，否则是主输入框。
     ///
     /// 渲染/命中/提及面板都通过它读取文本与面板状态；几何仍由外层 `layout` 决定，

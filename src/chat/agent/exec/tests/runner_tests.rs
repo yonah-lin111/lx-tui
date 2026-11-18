@@ -685,7 +685,7 @@ fn real_factory_is_object_safe() -> Arc<dyn ExecStreamFactory> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_forces_escalation_never_trims_schema_and_loads_db_sandbox_rules() {
+async fn exec_keeps_static_tool_schema_and_loads_db_sandbox_rules() {
     use crate::config::sandbox::EscalationPolicy;
     use crate::db::sandbox::{SandboxRuleKind, SessionSandboxRule};
 
@@ -694,10 +694,24 @@ async fn exec_forces_escalation_never_trims_schema_and_loads_db_sandbox_rules() 
     let config = assemble(&db, &dir, "check sandbox config", None);
     let session_id = config.session_id.clone();
 
+    let environment = config
+        .context
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::chat::events::ModelItem::UserText(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .find(|text| text.contains("<environment_context"))
+        .unwrap_or_default();
+    assert!(
+        environment.contains(r#"escalation="never""#),
+        "exec turn context must declare escalation=never: {environment}"
+    );
     let system = config.context.system_prompt_text().unwrap_or("");
     assert!(
-        system.contains(r#"escalation="never""#),
-        "exec system prompt must declare escalation=never: {system}"
+        !system.contains("<environment_context"),
+        "系统前缀不得内联易变环境: {system}"
     );
     let exec_tool = config
         .context
@@ -710,15 +724,16 @@ async fn exec_forces_escalation_never_trims_schema_and_loads_db_sandbox_rules() 
         .get("properties")
         .and_then(serde_json::Value::as_object)
         .expect("properties");
-    for hidden in [
+    // 权限切换不得改动工具 schema，否则每轮 tools 哈希跳变、prompt cache 全失效。
+    for kept in [
         "sandbox_permissions",
         "justification",
         "prefix_rule",
         "additional_permissions",
     ] {
         assert!(
-            !props.contains_key(hidden),
-            "exec must trim {hidden} from exec_command schema"
+            props.contains_key(kept),
+            "exec must keep {kept} in the static exec_command schema"
         );
     }
 
@@ -807,4 +822,94 @@ async fn exec_forces_escalation_never_trims_schema_and_loads_db_sandbox_rules() 
             "escalated call must fail when escalation=never: {results:?}"
         );
     }
+}
+
+/// 无头 exec 路径必须同步持久化用户轮 `turn_context`、工具 `model_output`、
+/// 整轮墙钟 `turn_duration_ms` 与跨步累计 `billing`。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exec_persists_turn_context_stats_and_billing() {
+    use crate::chat::events::{ChatDelta, ModelStepStop, PartDelta, PartKind};
+    use crate::db::chat::Usage;
+
+    let dir = TestDir::new("exec-v34-persist");
+    std::fs::write(dir.join("note.txt"), "hello\n").expect("write note");
+    let db = Database::open_in_memory().expect("in-memory db");
+    let config = assemble(&db, &dir, "read note.txt", None);
+    let session_id = config.session_id.clone();
+
+    let step1 = Step::Response {
+        deltas: vec![
+            ChatDelta::ToolInputStarted {
+                call_id: "call-1".into(),
+                name: "read".into(),
+                ordinal: 0,
+            },
+            ChatDelta::ToolInputEnded {
+                call_id: "call-1".into(),
+                arguments_json: r#"{"path":"note.txt"}"#.into(),
+            },
+            ChatDelta::Usage(Usage {
+                input: Some(100),
+                output: Some(15),
+                cache_read: Some(40),
+                cache_write: None,
+                reasoning: None,
+            }),
+            ChatDelta::ResponseFinished {
+                stop: ModelStepStop::ToolCalls,
+            },
+        ],
+        stop: StopReason::Complete,
+    };
+    let step2 = Step::Response {
+        deltas: vec![
+            ChatDelta::Part(PartDelta {
+                kind: PartKind::Text,
+                text: "done".into(),
+                metadata: None,
+            }),
+            ChatDelta::Usage(Usage {
+                input: Some(150),
+                output: Some(10),
+                cache_read: Some(90),
+                cache_write: None,
+                reasoning: None,
+            }),
+            ChatDelta::ResponseFinished {
+                stop: ModelStepStop::Final,
+            },
+        ],
+        stop: StopReason::Complete,
+    };
+
+    let factory = ScriptedFactory::new(vec![step1, step2], Vec::new());
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut processor = HumanOutputProcessor::new(&mut stdout, &mut stderr, false, false, None);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let summary = run_exec_turn(&db, config, &mut processor, factory, cancel_rx).await;
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+
+    let messages = session_messages(&db, &dir.path, &session_id);
+    assert_eq!(messages.len(), 2);
+    let user_ctx = messages[0].turn_context.as_deref().expect("turn_context");
+    assert!(user_ctx.contains("<environment_context"));
+    assert!(!user_ctx.contains("<time>"));
+    assert!(messages[1].turn_stats.duration_ms.is_some());
+    assert_eq!(messages[1].output_tokens, Some(10));
+    assert!(
+        messages[1].tools[0]
+            .model_output
+            .as_deref()
+            .is_some_and(|out| out.contains("hello"))
+    );
+
+    let sessions = db.list_chat_sessions(&dir.path, 0, 10).expect("list");
+    let saved = sessions
+        .into_iter()
+        .find(|s| s.external_id == session_id)
+        .expect("saved session");
+    // 会话总账单必须跨步求和（15 + 10 = 25），而非只记最后一步 10。
+    assert_eq!(saved.total_input_tokens, 250);
+    assert_eq!(saved.total_output_tokens, 25);
 }

@@ -464,6 +464,7 @@ fn cross_provider_history_replays_normalized_fields_only() {
         permission_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        runtime_summary: None,
     });
     assert_eq!(
         item_views(&assembly.request.items),
@@ -746,6 +747,7 @@ fn missing_tool_image_replay_adds_placeholder() {
 
 fn turn_with_image(label: &str) -> super::super::PlannedTurn {
     super::super::PlannedTurn {
+        turn_context: None,
         user_sequence: 0,
         user_text: label.into(),
         assistant_text: None,

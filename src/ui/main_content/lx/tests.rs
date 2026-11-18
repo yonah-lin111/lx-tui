@@ -725,6 +725,9 @@ fn sticky_history_lx() -> Lx {
             duration_ms: None,
             reports: Vec::new(),
             attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
         });
     };
     push("user", "第一轮的问题");

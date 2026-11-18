@@ -439,6 +439,9 @@ pub fn on_turn_committed(
         duration_ms: None,
         reports: Vec::new(),
         attachments: committed.attachments.clone(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     });
     target.lx.chat.messages.push(ChatMessageView {
         sequence: committed.assistant_sequence,
@@ -457,6 +460,9 @@ pub fn on_turn_committed(
         duration_ms: None,
         reports: Vec::new(),
         attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
     });
     target
         .lx
@@ -608,6 +614,7 @@ pub fn on_stream_finished(
     reason: &StopReason,
     usage: Usage,
     billing: Usage,
+    throughput: crate::chat::agent_loop::TurnThroughput,
 ) -> bool {
     // 失焦期间完成的轮次把自动 recap 计时起点推到本轮结束（对齐 codex 30min）。
     let recap_unfocused = state.recap_due_at.is_some();
@@ -668,6 +675,9 @@ pub fn on_stream_finished(
         message.input_tokens = usage.input;
         message.output_tokens = usage.output;
         message.cache_read_tokens = usage.cache_read;
+        message.turn_output_tokens =
+            (throughput.output_tokens > 0).then_some(throughput.output_tokens);
+        message.decode_ms = (throughput.decode_ms > 0).then_some(throughput.decode_ms);
         message.duration_ms = duration_ms;
     }
     // 终态 usage 是最后一次响应的权威单步值：同步上下文占用（未知时保留流中已知值）。
@@ -714,6 +724,11 @@ pub fn on_stream_finished(
             outcome,
             usage,
             billing,
+            stats: crate::db::chat::TurnStats {
+                output_tokens: (throughput.output_tokens > 0).then_some(throughput.output_tokens),
+                decode_ms: (throughput.decode_ms > 0).then_some(throughput.decode_ms),
+                duration_ms,
+            },
         });
     true
 }

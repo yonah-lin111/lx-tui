@@ -253,6 +253,7 @@ pub fn build_title_request(prompt: &str, model: &ModelSnapshot) -> ChatRequest {
         purpose: RequestPurpose::CompactSummary,
         system_prompt: Some(TITLE_SYSTEM_PROMPT.to_string()),
         tools: Arc::new(Vec::new()),
+        cache: Default::default(),
     }
 }
 

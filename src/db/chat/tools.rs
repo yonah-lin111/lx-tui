@@ -35,6 +35,8 @@ pub struct ToolCallRecord {
     pub started_at_ms: i64,
     pub completed_at_ms: Option<i64>,
     pub duration_ms: Option<i64>,
+    /// 模型可见结果文本（同轮采样与历史回放共用）；v34 之前的旧行为 NULL。
+    pub model_output: Option<String>,
 }
 
 /// pending 落库成功后的执行票据；只有持有 ticket 才能推进该次调用。
@@ -73,6 +75,8 @@ pub struct ToolCallResult {
     /// 规范化结果 JSON（成功/失败均可有，用于回放与 UI 摘要）；None 表示无结果体。
     pub result_json: Option<String>,
     pub error_text: Option<String>,
+    /// 模型可见的纯文本结果（已截断，不供 UI 使用）；None 表示按旧口径回放。
+    pub model_output: Option<String>,
 }
 
 impl ToolCallResult {
@@ -82,6 +86,7 @@ impl ToolCallResult {
             status: ToolTerminalStatus::Completed,
             result_json,
             error_text: None,
+            model_output: None,
         }
     }
 
@@ -91,7 +96,14 @@ impl ToolCallResult {
             status: ToolTerminalStatus::Failed,
             result_json: None,
             error_text: Some(error_text.into()),
+            model_output: None,
         }
+    }
+
+    /// 附带模型可见文本结果（同轮采样与后续回放共用同一份字节）。
+    pub fn with_model_output(mut self, model_output: impl Into<String>) -> Self {
+        self.model_output = Some(model_output.into());
+        self
     }
 }
 
@@ -235,12 +247,13 @@ impl Database {
         let mut updated = transaction.execute(
             r#"UPDATE agent_tool_call
                SET status = ?1, result_json = ?2, error_text = ?3,
-                   completed_at_ms = ?4, duration_ms = ?5
-               WHERE session_id = ?6 AND message_id = ?7 AND call_id = ?8 AND status = 'running'"#,
+                   model_output = ?4, completed_at_ms = ?5, duration_ms = ?6
+               WHERE session_id = ?7 AND message_id = ?8 AND call_id = ?9 AND status = 'running'"#,
             params![
                 result.status.as_str(),
                 result.result_json,
                 result.error_text,
+                result.model_output,
                 now,
                 duration_ms,
                 ticket.session_id,
@@ -253,12 +266,13 @@ impl Database {
             updated = transaction.execute(
                 r#"UPDATE agent_tool_call
                    SET status = 'cancelled', result_json = ?1, error_text = ?2,
-                       completed_at_ms = ?3, duration_ms = ?4
-                   WHERE session_id = ?5 AND message_id = ?6 AND call_id = ?7
+                       model_output = ?3, completed_at_ms = ?4, duration_ms = ?5
+                   WHERE session_id = ?6 AND message_id = ?7 AND call_id = ?8
                      AND status = 'pending'"#,
                 params![
                     result.result_json,
                     result.error_text,
+                    result.model_output,
                     now,
                     duration_ms,
                     ticket.session_id,
@@ -298,7 +312,8 @@ impl Database {
         }
         let mut statement = self.conn.prepare(
             r#"SELECT t.call_id, t.message_id, t.name, t.arguments_json, t.position, t.status,
-                      t.result_json, t.error_text, t.started_at_ms, t.completed_at_ms, t.duration_ms
+                      t.result_json, t.error_text, t.started_at_ms, t.completed_at_ms, t.duration_ms,
+                      t.model_output
                FROM agent_tool_call t
                JOIN agent_message m ON m.external_id = t.message_id
                WHERE t.session_id = ?1
@@ -344,6 +359,7 @@ pub(super) fn read_tool_call_record(row: &rusqlite::Row<'_>) -> rusqlite::Result
         started_at_ms: row.get(8)?,
         completed_at_ms: row.get(9)?,
         duration_ms: row.get(10)?,
+        model_output: row.get(11)?,
     })
 }
 
@@ -421,9 +437,11 @@ fn settle_without_update(
     ticket: &ToolCallTicket,
     result: &ToolCallResult,
 ) -> Result<()> {
-    let existing: Option<(String, Option<String>, Option<String>)> = transaction
+    // 终态行四元组：状态、结果体、错误文本、模型可见文本。
+    type StoredTerminal = (String, Option<String>, Option<String>, Option<String>);
+    let existing: Option<StoredTerminal> = transaction
         .query_row(
-            r#"SELECT t.status, t.result_json, t.error_text FROM agent_tool_call t
+            r#"SELECT t.status, t.result_json, t.error_text, t.model_output FROM agent_tool_call t
                JOIN agent_session s ON s.external_id = t.session_id
                WHERE t.session_id = ?1 AND t.message_id = ?2 AND t.call_id = ?3
                  AND s.workspace_id = ?4"#,
@@ -433,17 +451,18 @@ fn settle_without_update(
                 ticket.call_id,
                 workspace_external
             ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((status, stored_result, stored_error)) = existing else {
+    let Some((status, stored_result, stored_error, stored_output)) = existing else {
         return Err(DbError::ToolCallMissing);
     };
     match status.as_str() {
         "completed" | "failed" | "cancelled" | "interrupted" => {
             let same = status == result.status.as_str()
                 && stored_result == result.result_json
-                && stored_error == result.error_text;
+                && stored_error == result.error_text
+                && stored_output == result.model_output;
             if same {
                 Ok(())
             } else {
