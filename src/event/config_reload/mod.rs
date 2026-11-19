@@ -1,12 +1,14 @@
 //! 跨进程磁盘配置重读：复刻 Codex `/new` 全量重读 + 轮次/聚焦边界轻量 mtime 增量刷新。
 //!
 //! 独立 `lx` 进程运行在工作区窗格 PTY 中，收不到宿主浏览器 Settings 的进程内 `SettingsEvent`。
-//! 本模块统一提供两条低耦合同步路径：
+//! 本模块统一提供两条低耦合、纯本地微秒级同步路径（绝不在 UI 事件循环上发起网络 I/O；
+//! OAuth 网络续期由 `stream_start.rs` 后台任务按需完成）：
 //! - **全量重读（`/new`）**：对齐 Codex `prepare_fresh_session`，无条件重读全部磁盘配置文件并刷新
-//!   Skills / MCP / Subagents / Logging 与常驻子 agent 模型快照；任意文件 JSON 损坏时告警并保留旧值；
-//! - **增量同步（聚焦恢复 / 发送轮次起点）**：通过 6 次微秒级 `fs::metadata`（`modified + len`）
-//!   检测外部改盘，仅重载变化的域，遵守 Codex `session_defaults_only` 语义——不覆盖当前会话已显式
-//!   选择的模型或 `/permission` 模式，绝不打断在途轮次。
+//!   `AGENTS.md` / Skills / MCP / Subagents / Logging 与常驻子 agent 模型快照；任意文件 JSON 损坏时
+//!   告警并保留旧值；
+//! - **增量同步（聚焦恢复 / 面板入口 / 轮次边界）**：通过 7 个用户级配置文件与已打开项目级 MCP 的
+//!   `fs::metadata`（`modified + len`）检测外部改盘，仅重载变化的域，遵守 Codex
+//!   `session_defaults_only` 语义——不覆盖当前会话已显式选择的模型或 `/permission` 模式，绝不打断在途轮次。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,7 +18,8 @@ use crossterm::event::{Event as TerminalEvent, KeyCode, KeyEventKind};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::effects::Effect;
-use crate::app::state::{AppState, FrozenModel, ModelsSnapshot};
+use crate::app::state::lx::{SlashCommand, SlashEntry, SlashPanel};
+use crate::app::state::{AppState, FrozenModel, ModelsSnapshot, PaneView};
 use crate::app::update;
 use crate::config::Config;
 use crate::config::ai::ModelSelection;
@@ -25,6 +28,7 @@ use crate::settings::service::McpStatusView;
 
 use super::AppEvent;
 use super::chat::ChatStreams;
+use super::chat::connect::ConnectEvent;
 use super::inventory;
 
 /// 文件状态指纹：同时记录修改时间与字节数，避免同秒内快速覆盖写入漏检。
@@ -130,40 +134,10 @@ impl DiskConfigWatcher {
         watcher
     }
 
-    /// 异步全量重读（`/new` 触发）：先检查 OAuth 令牌续期，再无条件重读全部配置域。
-    pub(crate) async fn reload_all_async(
-        &mut self,
-        state: &mut AppState,
-        config: &mut Config,
-        streams: &mut ChatStreams,
-        persistence: &Persistence,
-        mcp_statuses: &mut BTreeMap<(PathBuf, String), McpStatusView>,
-        sender: &UnboundedSender<AppEvent>,
-    ) -> ReloadReport {
-        if let Some(ai_path) = self.paths.ai.as_deref() {
-            crate::config::ai::oauth::ensure_connect_oauth_fresh(ai_path).await;
-        }
-        self.reload_all(state, config, streams, persistence, mcp_statuses, sender)
-    }
-
-    /// 异步轻量增量同步（聚焦恢复 / 轮次起点触发）：仅在 `ai`/`connect` 指纹变动时续期 OAuth 并重载。
-    pub(crate) async fn sync_if_changed_async(
-        &mut self,
-        state: &mut AppState,
-        config: &mut Config,
-        streams: &mut ChatStreams,
-        persistence: &Persistence,
-        mcp_statuses: &mut BTreeMap<(PathBuf, String), McpStatusView>,
-        sender: &UnboundedSender<AppEvent>,
-    ) -> ReloadReport {
-        let ai_dirty = self.stamp_changed(self.paths.ai.as_deref(), self.ai);
-        let connect_dirty = self.stamp_changed(self.paths.connect.as_deref(), self.connect);
-        if (ai_dirty || connect_dirty)
-            && let Some(ai_path) = self.paths.ai.as_deref()
-        {
-            crate::config::ai::oauth::ensure_connect_oauth_fresh(ai_path).await;
-        }
-        self.sync_if_changed(state, config, streams, persistence, mcp_statuses, sender)
+    /// 进程内完成写盘或应用 `SettingsEvent` / `initialize_mcp` 后刷新指纹，避免自写盘引发重复重载。
+    pub(crate) fn mark_synced(&mut self, state: &AppState) {
+        let roots = super::chat::mcp::project_roots(state);
+        self.snapshot_stamps(&roots);
     }
 
     /// 同步全量重读（对齐 Codex `/new`）：无条件重读全部配置并刷新指纹；文件损坏时保留旧值。
@@ -181,16 +155,17 @@ impl DiskConfigWatcher {
         let models = self.reload_models(state, streams);
         let subagents = self.reload_subagents(state, persistence);
         let sandbox = self.reload_sandbox(state);
-        self.reload_skills(state, persistence, sender);
-        self.reload_mcp(state, persistence, &roots, mcp_statuses);
+        let skills = self.reload_skills(state, persistence, sender);
+        let mcp = self.reload_mcp(state, persistence, &roots, mcp_statuses);
+        inventory::refresh_agents_md(state, persistence);
         self.snapshot_stamps(&roots);
         ReloadReport {
             settings,
             models,
             subagents,
             sandbox,
-            skills: true,
-            mcp: true,
+            skills,
+            mcp,
         }
     }
 
@@ -239,8 +214,7 @@ impl DiskConfigWatcher {
         let next_skills = stamp_opt(self.paths.skills.as_deref());
         if next_skills != self.skills {
             self.skills = next_skills;
-            self.reload_skills(state, persistence, sender);
-            report.skills = true;
+            report.skills = self.reload_skills(state, persistence, sender);
         }
 
         let next_user_mcp = stamp_opt(self.paths.user_mcp.as_deref());
@@ -248,15 +222,10 @@ impl DiskConfigWatcher {
         if next_user_mcp != self.user_mcp || next_project_mcps != self.project_mcps {
             self.user_mcp = next_user_mcp;
             self.project_mcps = next_project_mcps;
-            self.reload_mcp(state, persistence, &roots, mcp_statuses);
-            report.mcp = true;
+            report.mcp = self.reload_mcp(state, persistence, &roots, mcp_statuses);
         }
 
         report
-    }
-
-    fn stamp_changed(&self, path: Option<&Path>, previous: Option<FileStamp>) -> bool {
-        stamp_opt(path) != previous
     }
 
     fn snapshot_stamps(&mut self, project_roots: &[PathBuf]) {
@@ -323,12 +292,6 @@ impl DiskConfigWatcher {
         if let Some(crate::app::overlay::Overlay::Connect(panel)) = &mut state.overlay {
             panel.refresh_entries(&state.connect, &state.connect_env);
         }
-        if changed {
-            state.effects.push(Effect::RefreshModelsCatalog {
-                pane: None,
-                provider_id: None,
-            });
-        }
         changed
     }
 
@@ -374,9 +337,17 @@ impl DiskConfigWatcher {
         state: &mut AppState,
         persistence: &Persistence,
         sender: &UnboundedSender<AppEvent>,
-    ) {
+    ) -> bool {
+        // 先校验磁盘 skills.json 是否可读合法；损坏时保留既有技能缓存与启停覆盖，不清空缓存。
+        if let Some(path) = self.paths.skills.as_deref()
+            && let Err(error) = crate::config::skills::load_skills(path)
+        {
+            tracing::warn!(path = %path.display(), %error, "skills.json reload failed; keeping previous skills");
+            return false;
+        }
         super::chat::skills::invalidate_skill_cache();
         inventory::spawn_skills_preload(state, persistence, sender);
+        true
     }
 
     fn reload_mcp(
@@ -385,15 +356,31 @@ impl DiskConfigWatcher {
         persistence: &Persistence,
         roots: &[PathBuf],
         mcp_statuses: &mut BTreeMap<(PathBuf, String), McpStatusView>,
-    ) {
+    ) -> bool {
+        // 先校验用户级与各项目级 mcp.json 合法性；任意文件损坏则保留运行中 MCP server 不停机。
+        if let Some(path) = self.paths.user_mcp.as_deref()
+            && let Err(error) = crate::config::mcp::load_mcp(path)
+        {
+            tracing::warn!(path = %path.display(), %error, "mcp.json reload failed; keeping previous MCP state");
+            return false;
+        }
+        for root in roots {
+            if let Ok(path) = crate::config::mcp::project_mcp_path(root)
+                && let Err(error) = crate::config::mcp::load_mcp(&path)
+            {
+                tracing::warn!(path = %path.display(), %error, "project mcp.json reload failed; keeping previous MCP state");
+                return false;
+            }
+        }
         inventory::prune_mcp_statuses(persistence, roots, mcp_statuses);
         inventory::refresh_mcp(state, persistence, roots, mcp_statuses);
+        true
     }
 }
 
 /// 事件循环每帧调用：若 `/new` 入队了 `ReloadDiskConfig` 则无条件全量重读，
-/// 否则若出箱包含即将启动的新轮次效应则执行轻量 mtime 增量检测。
-pub(crate) async fn pump_disk_config(
+/// 否则若出箱包含即将发起/续推新轮次的效应则执行轻量 mtime 增量检测。
+pub(crate) fn pump_disk_config(
     watcher: &mut DiskConfigWatcher,
     state: &mut AppState,
     config: &mut Config,
@@ -403,15 +390,12 @@ pub(crate) async fn pump_disk_config(
     sender: &UnboundedSender<AppEvent>,
 ) -> bool {
     if take_reload_effects(state) {
-        watcher
-            .reload_all_async(state, config, streams, persistence, mcp_statuses, sender)
-            .await;
+        watcher.reload_all(state, config, streams, persistence, mcp_statuses, sender);
         return true;
     }
     if has_turn_start_effect(state) {
         return watcher
-            .sync_if_changed_async(state, config, streams, persistence, mcp_statuses, sender)
-            .await
+            .sync_if_changed(state, config, streams, persistence, mcp_statuses, sender)
             .any();
     }
     false
@@ -426,29 +410,78 @@ pub(crate) fn take_reload_effects(state: &mut AppState) -> bool {
     state.effects.len() != before
 }
 
-/// 当前出箱是否包含即将发起新轮次的效应（排队发送 / 自动续轮 / 刚提交的轮次）。
+/// 当前出箱是否包含即将发起或推进新轮次的效应：
+/// - `BeginChatTurn` / `StartChatStream`：显式发送或流启动；
+/// - `FinishChatTurn`：终态回执可能立刻触发 `promote_after_finish`（steer 升格）或 `drain_queue`；
+/// - `DrainSubagentReports`：子 agent 汇报自动续轮。
 pub(crate) fn has_turn_start_effect(state: &AppState) -> bool {
     state.effects.iter().any(|effect| {
         matches!(
             effect,
-            Effect::BeginChatTurn { .. } | Effect::StartChatStream { .. }
+            Effect::BeginChatTurn { .. }
+                | Effect::StartChatStream { .. }
+                | Effect::FinishChatTurn { .. }
+                | Effect::DrainSubagentReports { .. }
         )
     })
 }
 
+/// 当前出箱是否包含本进程写回 `ai.json` 的 `SaveModelChoice` 效应。
+pub(crate) fn has_save_model_choice(state: &AppState) -> bool {
+    state
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::SaveModelChoice { .. }))
+}
+
+/// `AppEvent` 是否对应会改写 `ai.json` / `connect.json` 的预设连接事件。
+pub(crate) fn is_connect_disk_write(event: &AppEvent) -> bool {
+    matches!(
+        event,
+        AppEvent::Connect(
+            ConnectEvent::Connected { .. }
+                | ConnectEvent::Disconnected { .. }
+                | ConnectEvent::ModelsRefreshed { .. }
+        )
+    )
+}
+
 /// 收到终端事件前是否应先做一次轻量 mtime 增量检测：
-/// - `FocusGained`：用户从浏览器设置页切回终端时立即刷新状态行与模型/沙箱/角色；
-/// - 裸 `Enter` 按下：在 `try_send` 解析模型快照与沙箱前捕获最新配置，不拖慢普通打字。
-pub(crate) fn should_sync_before_terminal_event(event: &TerminalEvent) -> bool {
+/// - `FocusGained`：从浏览器设置页切回终端时立即刷新；
+/// - 裸 `Enter`（非 `/new` / `/clear`）：在 `try_send` 冻结模型前捕获最新配置，同时避免 `/new` 双重重载；
+/// - 裸 `Tab` / `@` / `/`：兼容不上报 `FocusGained` 的终端（如 `Terminal.app`、`tmux`），打开面板前同步最新配置。
+pub(crate) fn should_sync_before_terminal_event(state: &AppState, event: &TerminalEvent) -> bool {
     match event {
         TerminalEvent::FocusGained => true,
-        TerminalEvent::Key(key) => {
-            key.kind != KeyEventKind::Release
-                && key.code == KeyCode::Enter
-                && key.modifiers.is_empty()
+        TerminalEvent::Key(key)
+            if key.kind != KeyEventKind::Release && key.modifiers.is_empty() =>
+        {
+            match key.code {
+                KeyCode::Enter => !is_focused_lx_new_command(state),
+                KeyCode::Tab | KeyCode::Char('@' | '/') => true,
+                _ => false,
+            }
         }
         _ => false,
     }
+}
+
+/// 判断焦点 `lx` 窗格按裸 `Enter` 时是否即将执行 `/new`（或别名 `/clear`）。
+fn is_focused_lx_new_command(state: &AppState) -> bool {
+    let pane = state.active_tab().layout.focus();
+    let Some(target) = state
+        .pane_anywhere(pane)
+        .filter(|target| target.view == PaneView::Lx)
+    else {
+        return false;
+    };
+    if let Some(SlashPanel::Commands { items, window, .. }) = target.lx.slash.as_ref() {
+        return matches!(
+            items.get(window.active),
+            Some(SlashEntry::Command(SlashCommand::New))
+        );
+    }
+    target.lx.slash.is_none() && matches!(target.lx.input.trim(), "/new" | "/clear")
 }
 
 /// 按最新模型快照原地重解析已固定的常驻子 agent 模型（同步新 API Key / baseUrl / 限额），

@@ -102,13 +102,14 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.text_paste_cancel();
     target.lx.clear_expanded_pastes();
     crate::app::update::clear_lx_selection_for(state, pane);
-    state
-        .effects
-        .push(crate::app::effects::Effect::ReloadDiskConfig { pane });
     if reset_ai_web {
         state
             .effects
             .push(crate::app::effects::Effect::ResetAiWebSession { site: ai_web_site });
+    } else {
+        state
+            .effects
+            .push(crate::app::effects::Effect::ReloadDiskConfig { pane });
     }
     refresh_lx_status(state, pane);
     crate::app::update::mark_pane_layout_dirty(state, pane);

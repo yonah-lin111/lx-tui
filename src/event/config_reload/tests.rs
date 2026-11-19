@@ -499,31 +499,78 @@ fn new_session_clears_selection_and_emits_reload_disk_config_effect() {
 }
 
 #[test]
-fn sync_triggers_only_on_focus_gained_bare_enter_and_turn_start_effects() {
+fn sync_triggers_on_focus_panel_keys_and_turn_effects_while_skipping_new_enter() {
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("pane");
     assert!(should_sync_before_terminal_event(
+        &state,
         &TerminalEvent::FocusGained
     ));
     assert!(!should_sync_before_terminal_event(
+        &state,
         &TerminalEvent::FocusLost
     ));
-    assert!(should_sync_before_terminal_event(&TerminalEvent::Key(
-        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
-    )));
-    assert!(!should_sync_before_terminal_event(&TerminalEvent::Key(
-        KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)
-    )));
-    assert!(!should_sync_before_terminal_event(&TerminalEvent::Key(
-        KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)
-    )));
+    assert!(should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+    ));
+    assert!(should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+    ));
+    assert!(should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Key(KeyEvent::new(KeyCode::Char('@'), KeyModifiers::NONE))
+    ));
+    assert!(should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE))
+    ));
+    assert!(!should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT))
+    ));
+    assert!(!should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE))
+    ));
     let mut release_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
     release_enter.kind = KeyEventKind::Release;
-    assert!(!should_sync_before_terminal_event(&TerminalEvent::Key(
-        release_enter
-    )));
+    assert!(!should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Key(release_enter)
+    ));
 
-    let mut state = AppState::standalone_lx();
-    let pane = state.standalone_pane_id().expect("pane");
+    // 输入 `/new` 或 `/clear` 或命令面板高亮 `/new` 时，裸 Enter 跳过事件前增量同步（避免双重重载）。
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/new".into();
+    assert!(!should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+    ));
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/clear".into();
+    assert!(!should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+    ));
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.input = "/n".into();
+        target.lx.slash = Some(SlashPanel::Commands {
+            items: vec![SlashEntry::Command(SlashCommand::New)],
+            window: crate::app::state::lx::PanelWindow::new(0),
+            query: "n".into(),
+        });
+    }
+    assert!(!should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+    ));
+
+    // 出箱效应检测：覆盖 StartChatStream、FinishChatTurn 与 DrainSubagentReports。
     assert!(!has_turn_start_effect(&state));
+    state.effects.push(Effect::DrainSubagentReports { pane });
+    assert!(has_turn_start_effect(&state));
+    state.effects.clear();
     state.effects.push(Effect::StartChatStream {
         key: crate::app::state::RequestKey {
             pane,
@@ -535,9 +582,9 @@ fn sync_triggers_only_on_focus_gained_bare_enter_and_turn_start_effects() {
     assert!(has_turn_start_effect(&state));
 }
 
-#[tokio::test]
-async fn pump_disk_config_handles_reload_effect_and_turn_start_sync() {
-    let dir = TempConfigDir::new("pump-async");
+#[test]
+fn pump_disk_config_handles_reload_effect_and_turn_start_sync() {
+    let dir = TempConfigDir::new("pump-sync");
     dir.write_ai("m1", "sk-initial", false);
     dir.write_sandbox("workspace-write", false);
 
@@ -560,19 +607,23 @@ async fn pump_disk_config_handles_reload_effect_and_turn_start_sync() {
         &sender,
     );
 
-    // 1. 无待处理效应时 pump_disk_config 直接返回 false。
+    // 1. 无待处理效应时 pump_disk_config 直接返回 false，且 reload_models 不再自动推 RefreshModelsCatalog。
     assert!(
-        !pump_disk_config(
-            &mut watcher,
-            &mut state,
-            &mut config,
-            &mut streams,
-            &persistence,
-            &mut mcp_statuses,
-            &sender,
-        )
-        .await
+        !state
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::RefreshModelsCatalog { .. })),
+        "reload_models must not spam Effect::RefreshModelsCatalog"
     );
+    assert!(!pump_disk_config(
+        &mut watcher,
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    ));
 
     // 2. 外部改盘 + 存在 StartChatStream 效应：触发轻量 mtime 增量同步。
     dir.write_sandbox("read-only", true);
@@ -584,39 +635,40 @@ async fn pump_disk_config_handles_reload_effect_and_turn_start_sync() {
         },
         assistant_id: "a1".into(),
     });
-    assert!(
-        pump_disk_config(
-            &mut watcher,
-            &mut state,
-            &mut config,
-            &mut streams,
-            &persistence,
-            &mut mcp_statuses,
-            &sender,
-        )
-        .await
-    );
+    assert!(pump_disk_config(
+        &mut watcher,
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    ));
     assert_eq!(state.sandbox.mode, SandboxMode::ReadOnly);
     assert!(state.sandbox.network_access);
 
     // 3. /new 入队 ReloadDiskConfig：无条件全量重读并消费该效应。
     dir.write_ai("m2", "sk-fresh", false);
     assert!(update::new_session(&mut state, pane));
-    assert!(
-        pump_disk_config(
-            &mut watcher,
-            &mut state,
-            &mut config,
-            &mut streams,
-            &persistence,
-            &mut mcp_statuses,
-            &sender,
-        )
-        .await
-    );
+    assert!(pump_disk_config(
+        &mut watcher,
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    ));
     assert!(
         !take_reload_effects(&mut state),
         "pump_disk_config must consume ReloadDiskConfig"
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::RefreshModelsCatalog { .. })),
+        "reload_all must not enqueue RefreshModelsCatalog"
     );
     assert_eq!(
         state
@@ -627,5 +679,283 @@ async fn pump_disk_config_handles_reload_effect_and_turn_start_sync() {
             .effective_selection(&state.models)
             .map(|sel| sel.model),
         Some("m2".to_string())
+    );
+}
+
+#[test]
+fn malformed_skills_and_mcp_json_do_not_clobber_existing_state() {
+    let dir = TempConfigDir::new("malformed-skills-mcp");
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
+    let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
+
+    // 写入合法初始配置后预填一条 MCP 状态用于检验不被损坏配置清空。
+    fs::write(dir.paths.skills.as_ref().expect("skills"), "{}").expect("write skills");
+    fs::write(
+        dir.paths.user_mcp.as_ref().expect("mcp"),
+        r#"{"mcpServers":{}}"#,
+    )
+    .expect("write mcp");
+    watcher.mark_synced(&state);
+    mcp_statuses.insert(
+        (PathBuf::from("/fake/project"), "srv".into()),
+        McpStatusView {
+            project: PathBuf::from("/fake/project"),
+            server: "srv".into(),
+            status: "ready".into(),
+            error: None,
+        },
+    );
+
+    // 写入损坏 JSON：sync_if_changed 必须拒绝刷新并保留已有 MCP 状态。
+    fs::write(dir.paths.skills.as_ref().expect("skills"), "{ broken").expect("corrupt skills");
+    fs::write(dir.paths.user_mcp.as_ref().expect("mcp"), "{ broken").expect("corrupt mcp");
+
+    let report = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(!report.skills, "malformed skills.json must not reload");
+    assert!(!report.mcp, "malformed mcp.json must not reload");
+    assert_eq!(
+        mcp_statuses.len(),
+        1,
+        "malformed mcp.json must preserve running MCP status"
+    );
+}
+
+#[test]
+fn mark_synced_suppresses_self_write_and_deleted_files_reset_to_defaults() {
+    let dir = TempConfigDir::new("mark-synced-and-delete");
+    dir.write_ai("m1", "sk-1", false);
+    dir.write_sandbox("read-only", true);
+    dir.write_subagents(7);
+    dir.write_settings("debug");
+
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
+    let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
+    watcher.reload_all(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+
+    // 模拟进程内写盘后调用 mark_synced：后续 sync_if_changed 不应误触发重复重载。
+    dir.write_sandbox("workspace-write", false);
+    watcher.mark_synced(&state);
+    assert!(
+        !watcher
+            .sync_if_changed(
+                &mut state,
+                &mut config,
+                &mut streams,
+                &persistence,
+                &mut mcp_statuses,
+                &sender,
+            )
+            .any(),
+        "mark_synced must suppress self-write reload"
+    );
+
+    // 删除外部配置文件后，sync_if_changed 必须检测缺失并回退默认配置。
+    fs::remove_file(dir.paths.sandbox.as_ref().expect("sandbox")).expect("remove sandbox");
+    fs::remove_file(dir.paths.subagents.as_ref().expect("subagents")).expect("remove subagents");
+    fs::remove_file(dir.paths.settings.as_ref().expect("settings")).expect("remove settings");
+    let report = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(report.sandbox);
+    assert!(report.subagents);
+    assert!(report.settings);
+    assert_eq!(
+        state.sandbox,
+        crate::config::sandbox::SandboxSettings::default()
+    );
+    assert_eq!(
+        state.subagents_config,
+        crate::config::subagents::SubagentsSection::default()
+    );
+    assert_eq!(config, Config::default());
+}
+
+#[test]
+fn open_model_picker_refreshes_on_disk_reload_and_ai_web_new_skips_disk_reload() {
+    let dir = TempConfigDir::new("picker-and-ai-web");
+    dir.write_ai("m1", "sk-1", false);
+
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
+    let pane = state.standalone_pane_id().expect("pane");
+    let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
+    watcher.reload_all(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+
+    // 打开 Native `/model` 面板（初始只有 m1, m2 两个候选）。
+    assert!(update::open_model_picker(&mut state, pane));
+    let initial_count = match state.pane_anywhere(pane).expect("pane").lx.slash.as_ref() {
+        Some(SlashPanel::Model(picker)) => picker.candidates.len(),
+        other => panic!("expected SlashPanel::Model, got {other:?}"),
+    };
+    assert_eq!(initial_count, 2);
+
+    // 外部改盘新增 `alt` 模型后增量同步：已打开的 `/model` 面板候选列表自动更新为 3 项。
+    dir.write_ai("m1", "sk-1", true);
+    let report = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(report.models);
+    let refreshed_count = match state.pane_anywhere(pane).expect("pane").lx.slash.as_ref() {
+        Some(SlashPanel::Model(picker)) => picker.candidates.len(),
+        other => panic!("expected SlashPanel::Model, got {other:?}"),
+    };
+    assert_eq!(refreshed_count, 3);
+
+    // AI Web 模式下 `/new` 只推 ResetAiWebSession，不推本地 ReloadDiskConfig。
+    state.effects.clear();
+    state.pane_mut_anywhere(pane).expect("pane").lx.entry = crate::app::state::LxEntry::AiWeb;
+    assert!(update::new_session(&mut state, pane));
+    assert!(
+        !take_reload_effects(&mut state),
+        "AI Web /new must not enqueue local ReloadDiskConfig"
+    );
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::ResetAiWebSession { .. }))
+    );
+}
+
+#[test]
+fn connect_json_reload_updates_state_and_malformed_json_preserves_previous() {
+    use crate::config::ai::connect::{ConnectSettings, ConnectedPresetRecord, save_connect};
+
+    let dir = TempConfigDir::new("connect-json");
+    let connect_path = dir.paths.connect.as_ref().expect("connect path");
+    let mut initial = ConnectSettings::default();
+    initial.providers.insert(
+        "openai".into(),
+        ConnectedPresetRecord {
+            id: "openai".into(),
+            enabled: true,
+            api_key: Some("sk-connect-v1".into()),
+            oauth: None,
+            base_url: None,
+            form_answers: BTreeMap::new(),
+            models: None,
+        },
+    );
+    save_connect(connect_path, &initial).expect("write connect.json v1");
+
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
+    let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
+    let first = watcher.reload_all(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(first.models);
+    assert_eq!(
+        state
+            .connect
+            .providers
+            .get("openai")
+            .and_then(|rec| rec.api_key.as_deref()),
+        Some("sk-connect-v1")
+    );
+
+    // 外部轮换 connect.json 中的 API Key：sync_if_changed 必须增量同步。
+    let mut updated = initial.clone();
+    updated.providers.get_mut("openai").expect("openai").api_key =
+        Some("sk-connect-v2-rotated".into());
+    save_connect(connect_path, &updated).expect("write connect.json v2");
+    let second = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(second.models);
+    assert_eq!(
+        state
+            .connect
+            .providers
+            .get("openai")
+            .and_then(|rec| rec.api_key.as_deref()),
+        Some("sk-connect-v2-rotated")
+    );
+
+    // 写入损坏的 connect.json：保留先前有效的 state.connect，不崩溃也不清空。
+    fs::write(connect_path, "{ malformed connect").expect("corrupt connect.json");
+    let _ = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert_eq!(
+        state
+            .connect
+            .providers
+            .get("openai")
+            .and_then(|rec| rec.api_key.as_deref()),
+        Some("sk-connect-v2-rotated"),
+        "malformed connect.json must keep previous in-memory credentials"
     );
 }

@@ -130,6 +130,7 @@ async fn run_loop(
         if roots != mcp_roots {
             mcp_roots = roots.clone();
             inventory::initialize_mcp(state, persistence, &mcp_roots);
+            disk_config.mark_synced(state);
         }
         let current_skill_roots = inventory::skill_roots(state);
         if current_skill_roots != skill_roots {
@@ -158,12 +159,15 @@ async fn run_loop(
             persistence,
             &mut mcp_statuses,
             &sender,
-        )
-        .await;
+        );
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
+        let saved_model_choice = super::config_reload::has_save_model_choice(state);
         dirty |= persistence.pump(state);
+        if saved_model_choice {
+            disk_config.mark_synced(state);
+        }
         let current_agents_scopes = inventory::agents_md_scopes(state, persistence);
         if current_agents_scopes != agents_scopes {
             agents_scopes = current_agents_scopes;
@@ -267,9 +271,9 @@ async fn run_loop(
         tokio::select! {
             event = events.next() => match event {
                 Some(Ok(event)) => {
-                    if super::config_reload::should_sync_before_terminal_event(&event) {
+                    if super::config_reload::should_sync_before_terminal_event(state, &event) {
                         dirty |= disk_config
-                            .sync_if_changed_async(
+                            .sync_if_changed(
                                 state,
                                 &mut config,
                                 &mut chat_streams,
@@ -277,7 +281,6 @@ async fn run_loop(
                                 &mut mcp_statuses,
                                 &sender,
                             )
-                            .await
                             .any();
                     }
                     handle_terminal_event(
@@ -295,6 +298,15 @@ async fn run_loop(
             },
             process_event = process_receiver.recv() => {
                 if let Some(event) = process_event {
+                    // 本地 shell 终态可能立刻触发 drain_queue 发起下一轮，先做微秒级增量同步。
+                    let _ = disk_config.sync_if_changed(
+                        state,
+                        &mut config,
+                        &mut chat_streams,
+                        persistence,
+                        &mut mcp_statuses,
+                        &sender,
+                    );
                     chat::handle_process_event(state, &mut chat_streams, persistence, event);
                     dirty = true;
                     while let Ok(event) = process_receiver.try_recv() {
@@ -305,6 +317,7 @@ async fn run_loop(
             message = receiver.recv() => {
                 if let Some(message) = message {
                     let mut sessions: HashMap<PaneId, PtySession> = HashMap::new();
+                    let mut wrote_connect = super::config_reload::is_connect_disk_write(&message);
                     handle_app_event(
                         message,
                         state,
@@ -314,6 +327,7 @@ async fn run_loop(
                         persistence,
                     );
                     while let Ok(message) = receiver.try_recv() {
+                        wrote_connect |= super::config_reload::is_connect_disk_write(&message);
                         handle_app_event(
                             message,
                             state,
@@ -322,6 +336,9 @@ async fn run_loop(
                             &mut chat_streams,
                             persistence,
                         );
+                    }
+                    if wrote_connect {
+                        disk_config.mark_synced(state);
                     }
                     dirty = true;
                 }

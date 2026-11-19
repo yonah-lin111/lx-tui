@@ -661,6 +661,32 @@ impl ModelPicker {
             .and_then(|index| self.candidates.get(index))
     }
 
+    /// 配置热更新后原地同步 `/model` 第一级候选与当前标记（保留过滤词；AI Web 与第二级不改动）。
+    pub fn sync_models(
+        &mut self,
+        settings: &crate::config::ai::AiSettings,
+        current_selection: Option<&ModelSelection>,
+    ) -> bool {
+        if !matches!(self.stage, ModelPickerStage::Models) {
+            return false;
+        }
+        let next_candidates = Self::candidates(settings);
+        let next_current = current_selection.and_then(|selection| {
+            next_candidates.iter().position(|candidate| {
+                candidate.selection.provider == selection.provider
+                    && candidate.selection.model == selection.model
+            })
+        });
+        if self.candidates == next_candidates && self.current == next_current {
+            return false;
+        }
+        self.candidates = next_candidates;
+        self.current = next_current;
+        let query = self.filter.clone();
+        self.refilter(&query);
+        true
+    }
+
     /// 可见项数变化后把窗口三索引钳进新范围。
     pub fn clamp_window(&mut self) {
         self.window.clamp(self.filtered.len());
