@@ -1,9 +1,9 @@
-# Settings Sandbox 脏点误报修复、`lx` 消息列表 `Cmd+C` 复制修复与 `lx` 设置生效机制分析 — 执行任务清单
+# Settings Sandbox 脏点误报修复、`lx` 消息列表 `Cmd+C` 复制修复与跨进程磁盘配置重读 — 执行任务清单
 
-> 状态：**已完成（含 Bug 1、Bug 2 与 P5–P6 跨进程磁盘配置重读），等待用户确认是否合并到 `dev`**（工作区：`.worktrees/sandbox-dirty-lx-copy-and-settings-reload`，分支：`feature/sandbox-dirty-lx-copy-and-settings-reload`）
+> 状态：**已完成（含 Bug 1、Bug 2、P5–P6 跨进程磁盘配置重读与 P7 审查修复），等待用户确认是否合并到 `dev`**（工作区：`.worktrees/sandbox-dirty-lx-copy-and-settings-reload`，分支：`feature/sandbox-dirty-lx-copy-and-settings-reload`）
 > 日期：2026-11-19
-> 设计依据：[design.md](design.md)
-> 阶段划分：P0（审核与开工门槛）→ P1（Bug 1：Sandbox 脏状态基线修复与 Node 回归测试）→ P2（Bug 2：外层 `lx-tui` `Cmd+C` 白名单转发 + 内层 `lx` `LxInput::Copy` 纯复制拆分）→ P3–P4（影响面复核与校验）→ P5–P6（需求三落地：复刻 Codex `/new` 全量重读 + 聚焦/轮次起点轻量 mtime 增量刷新）。
+> 设计依据：[design.md](design.md)；审查闭环见 [review.md](review.md)
+> 阶段划分：P0（审核与开工门槛）→ P1（Bug 1：Sandbox 脏状态基线修复与 Node 回归测试）→ P2（Bug 2：外层 `lx-tui` `Cmd+C` 白名单转发 + 内层 `lx` `LxInput::Copy` 纯复制拆分）→ P3–P4（影响面复核与校验）→ P5–P6（需求三落地：复刻 Codex `/new` 全量重读 + 聚焦/轮次边界轻量 mtime 增量刷新）→ P7（全面 Code Review、编写 `review.md` 并完成全部 P0–P3 修复与文档同步）。
 
 ---
 
@@ -59,7 +59,7 @@
     - 新增 `route_for_pane` 测试：焦点在 `Panes`、`pane_lx == false`、Kitty 模式下，`forward_super_c == true` 返回 `Some(Routed::Pane(b"\x1b[99;9u".to_vec()))`，`forward_super_c == false` 返回 `None`。
   - `src/event/tests/focus_and_paste.rs`：
     - 新增端到端回归测试覆盖 6 个核心场景：
-      1. 外层终端窗格（`AgentKind::Lx` + Kitty 模式 + 无外层选区）按 `Cmd+C` → 路由并写入 `\x1b[99;9u`（或验证路由输出字节）；
+      1. 外层终端窗格（`AgentKind::Lx` + Kitty 模式 + 无外层选区）按 `Cmd+C` → 路由放行且不弹外层 toast（`\x1b[99;9u` 字节编码由 `src/input/encode/tests.rs` 与 `src/input/tests/mod.rs` 精确断言）；
       2. 外层终端窗格（`AgentKind::Claude` + Kitty 模式 + 无外层选区）按 `Cmd+C` → 被拦截不发往 PTY；
       3. 外层终端窗格（`AgentKind::Lx` + 有外层 `terminal_selection`）按 `Cmd+C` → 优先复制外层选区并弹终端窗格 toast，不发往 PTY；
       4. 独立 `lx` 窗格（`PaneView::Lx`）消息列表有 `state.lx_selection` 时按 `Cmd+C` → 复制消息文本、在 `pane.lx.toast` 弹出 `Copied` 提示并保留选区高亮；
@@ -116,18 +116,34 @@
   - `rtk cargo clippy --all-targets -- -D warnings`（0 errors）
 - [ ] 提示用户使用 `cargo run` 进行交互式确认：
   1. Settings → Sandbox Tab：无改动时无黄点，改动后亮黄点，Reset/Save 后黄点消失，且其他 Tab 保存不再误触发 `sandbox.json` 重写；
-  2. 工作区终端窗格中启动 `lx`：拖选消息列表文本后 `Cmd+C` 可正常复制并显示窗格内 `Copied` 提示；输入框有草稿且无选区时 `Cmd+C` 不清空草稿；`claude` 窗格按 `Cmd+C` 不误插入 `c`。
+  2. 工作区终端窗格中启动 `lx`：拖选消息列表文本（含 Ask 列表态上方消息流）后 `Cmd+C` 可正常复制并显示窗格内 `Copied` 提示；输入框有草稿且无选区时 `Cmd+C` 不清空草稿；`claude` 窗格按 `Cmd+C` 不误插入 `c`；
+  3. 跨进程设置重载：在工作区窗格内运行 `lx`，在浏览器 Settings 修改 Provider Key / 新增 Subagent 角色并保存，切回 `lx` 后确认下一轮请求与 `@` 角色立即生效且保留当前会话手动模型；修改 `defaultModel` / 默认 `Sandbox mode` 后执行 `/new`，确认新会话切换为最新全局默认值。
 
 ---
 
-## P5–P6. 需求三落地：Codex 风格 `/new` 全量重读 + 聚焦/轮次起点轻量 mtime 增量刷新
+## P5–P6. 需求三落地：Codex 风格 `/new` 全量重读 + 聚焦/轮次边界轻量 mtime 增量刷新
 
 - [x] **P5. 新增 `Effect::ReloadDiskConfig` 与 `DiskConfigWatcher` 核心模块（`src/app/effects.rs`、`src/app/update/chat/session.rs`、`src/db/service.rs`、`src/event/config_reload/`）**：
   - `src/app/effects.rs` & `src/db/service.rs`：新增事件层效应 `Effect::ReloadDiskConfig { pane }`。
-  - `src/app/update/chat/session.rs`：`new_session` 清空 `target.lx.chat.selection = None`（对齐 Codex `/new` 采用最新 `defaultModel`）并入队 `Effect::ReloadDiskConfig { pane }`。
-  - `src/event/config_reload/mod.rs`：实现 `DiskConfigWatcher`（基于 `modified + len` 文件指纹）、`reload_all` / `reload_all_async`（`/new` 无条件全量重读，JSON 损坏保留旧值并告警）、`sync_if_changed` / `sync_if_changed_async`（遵循 Codex `session_defaults_only`，保留已有会话模型与 `/permission` 覆盖，不打断在途轮次）、`refresh_pinned_subagent_models`（原地重解析常驻子 agent 端点/Key，失效则清理）与 `pump_disk_config`。
-  - `src/event/config_reload/tests.rs`：新增 6 组单元与异步测试覆盖全量重读、增量 mtime 检测、会话覆盖保留、损坏 JSON 优雅回退、`/new` 重置与 `pump_disk_config`。
-- [x] **P6. 接入事件循环并完成全套门禁验证（`src/event/standalone.rs`、`src/event/mod.rs`）**：
-  - `src/event/standalone.rs`：`run_loop` 初始化 `DiskConfigWatcher`，在 `FocusGained` 与裸 `Enter` 分发前执行轻量增量同步，并在每帧调用 `pump_disk_config` 处理 `/new` 全量重读与 `BeginChatTurn`/`StartChatStream` 轮次起点同步。
-  - `src/event/mod.rs`：工作区循环同步接入 `pump_disk_config` 消费 `Effect::ReloadDiskConfig`。
-  - 校验通过：`rtk cargo fmt --check`、`rtk cargo clippy --all-targets -- -D warnings`（0 errors）、`event::config_reload::`（6 passed）、`event::standalone::tests::`（11 passed）、`event::tests::focus_and_paste`（24 passed）、`app::update::`（1178 passed）、`db::service::resume_tests::`（11 passed）、`tests/web_assets.rs`（4 passed）。
+  - `src/app/update/chat/session.rs`：Native `new_session` 清空 `target.lx.chat.selection = None`（对齐 Codex `/new` 采用最新 `defaultModel`）并入队 `Effect::ReloadDiskConfig { pane }`（AI Web 仅推 `ResetAiWebSession`）。
+  - `src/event/config_reload/mod.rs`：实现纯本地微秒级 `DiskConfigWatcher`（基于 `modified + len` 文件指纹）、`reload_all`（`/new` 无条件全量重读与 `AGENTS.md` 刷新，任意文件 JSON 损坏保留旧值并告警）、`sync_if_changed`（遵循 Codex `session_defaults_only`，保留已有会话模型与 `/permission` 覆盖，不打断在途轮次）、`refresh_pinned_subagent_models`、`mark_synced` 与 `pump_disk_config`。
+  - `src/event/config_reload/tests.rs`：新增 10 组单元测试覆盖全量重读、增量 mtime 检测、`connect.json`、损坏配置（含 `skills.json`/`mcp.json`）保留旧态、删除回退默认、`/new` 重置与跳重同步、已打开 `/model` 面板刷新及 AI Web 跳过。
+- [x] **P6. 接入事件循环并完成门禁验证（`src/event/standalone.rs`、`src/event/mod.rs`）**：
+  - `src/event/standalone.rs`：`run_loop` 初始化 `DiskConfigWatcher`，在 `FocusGained`、非 `/new` 裸 `Enter`、`Tab`/`@`/`/` 分发前及 `process_receiver.recv()` 入口执行轻量增量同步，每帧调用 `pump_disk_config` 处理 `/new` 全量重读与 `BeginChatTurn`/`StartChatStream`/`FinishChatTurn`/`DrainSubagentReports` 轮次边界同步，并在进程内写盘后调用 `mark_synced`。
+  - `src/event/mod.rs`：工作区循环同步接入 `pump_disk_config` 与 `mark_synced`（`drain_settings_events`、`initialize_mcp`、`SaveModelChoice`、`ConnectEvent`）。
+
+---
+
+## P7. 全面审查（`review.md`）、P0–P3 修复闭环与文档同步
+
+- [x] **P7.1 多维对抗式审查并输出 [review.md](review.md)**：按 `P0 → P3` 排序记录 15 项可修复问题（P0×1、P1×3、P2×6、P3×5）与 4 项架构边界备案。
+- [x] **P7.2 修复 Bug 1 & Bug 2 审查项（`157a8fc`）**：
+  - P2-1 / P3-1 / P3-2：`src/event/input.rs` 修复 Ask 列表态上方消息流选区复制、对齐 `/resume` 遮挡守卫、为 `btw`/`agents` 编辑态补充 `preview_selection()`；`src/input/mod.rs` 排除 `Ctrl|Alt` 组合；补充回归单测。
+  - P3-4：`assets/settings_sandbox.js` 补 `Array.isArray(writable_roots)` 兜底；`tests/web_assets.rs` 补充空行、失败态与 `PUT` 归一化往返回归断言。
+- [x] **P7.3 修复需求三审查项（`ca3fa61`）**：
+  - P0-1：移除 UI 事件循环上阻塞网络的 `ensure_connect_oauth_fresh().await`，收口为纯本地微秒级同步路径（OAuth 续期保持在 `stream_start.rs` 后台任务）。
+  - P1-1 / P1-2 / P1-3：损坏 `skills.json`/`mcp.json` 预校验保留旧运行态；移除 `reload_models` 自动入队 `RefreshModelsCatalog`；覆盖 `FinishChatTurn`、`DrainSubagentReports` 与 `process_receiver` 队列/steer 升格前同步。
+  - P2-2 / P2-3 / P2-4 / P2-5 / P3-3 / P3-5：跳过 `/new`/`/clear` 裸 `Enter` 双重重载；`mark_synced` 抑制进程内写盘重复重载；`reload_all` 补充 `refresh_agents_md`；新增 `ModelPicker::sync_models` 原地刷新已打开 `/model` 面板；`should_sync_before_terminal_event` 纳入 `Tab`/`@`/`/`；AI Web `/new` 跳过 `ReloadDiskConfig`；`apply_models_changed` 无变化不刷全量状态行；补全 10 组单测。
+- [x] **P7.4 同步更新文档与最终门禁校验**：
+  - 同步更新 `design.md`、`task.md`、`review.md` 与 `docs/standards/project-directory-structure.md`；
+  - 最终门禁全绿：`rtk cargo fmt --check`、`rtk cargo clippy --all-targets -- -D warnings`（0 errors）、`rtk cargo test --test web_assets`（4 passed）、`input::encode::`（14 passed）、`input::tests::`（75 passed）、`event::tests::focus_and_paste`（25 passed）、`event::config_reload::`（10 passed）、`event::standalone::tests::`（11 passed）、`app::update::`（1178 passed）、`db::service::resume_tests::`（11 passed）。

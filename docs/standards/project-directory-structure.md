@@ -103,6 +103,7 @@ lx-tui/
       encode.rs                 按键到终端字节序列
     event/                      唯一事件循环：tokio select、PTY 消息与渲染调度
       standalone.rs             独立 lx 单窗口事件循环：聊天泵复用、OSC 0 标题、/exit 与空闲退出
+      config_reload/            跨进程磁盘配置重读（mod.rs + tests.rs）：`/new` 全量重读与聚焦/面板键/轮次边界纯本地 `mtime+len` 增量同步
       chat/mod.rs               聊天轮次编排：取走网络效应、装配上下文、启动 agent turn、
                                 工具调用 BeginTool/FinishTool 的 DB→状态→回执握手与按 key 过滤
       chat/connect.rs           `/connect` 预设连接、OAuth 启动/轮询、模型目录同步与回投事件
