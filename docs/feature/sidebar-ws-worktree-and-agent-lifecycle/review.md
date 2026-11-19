@@ -1,7 +1,8 @@
 # Feature Code Review：侧栏 WS 工作区增强与 Agents 生命周期管理
 
-- **审查对象**：worktree `.worktrees/sidebar-ws-worktree-and-agent-lifecycle`（分支 `feature/sidebar-ws-worktree-and-agent-lifecycle`，基线 `57465bcc..a3cfcb98`）
-- **修复状态**：**P0–P3 全部 15 项问题均已修复并补充回归测试**（见提交 `373050b8`、`98fc8732`、`2a218830` 及 `event/mod.rs` 行数拆分提交），当前 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 与受影响模块测试全部通过，所有生产文件行数均 `<= 1000`、测试文件均 `<= 1500`。
+- **审查对象**：worktree `.worktrees/sidebar-ws-worktree-and-agent-lifecycle`（分支 `feature/sidebar-ws-worktree-and-agent-lifecycle`，基线 `57465bcc..99027998`）
+- **合并记录**：全部 P0–P3 修复与回归测试完成后，经 `--no-ff` 合入 `dev`（merge `4b6b4fb9`，无冲突）；原 worktree `.worktrees/sidebar-ws-worktree-and-agent-lifecycle`、分支 `feature/sidebar-ws-worktree-and-agent-lifecycle` 及隔离开发库 `~/.lx-t-dev/db/worktrees/sidebar-ws-worktree-and-agent-lifecycle-7adc5fbf` 已清理。合入后 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 全绿；全量 `cargo test` 通过 6195 项（4 项环境/预存失败均与本特性无关：`chat::prompt::tests::snapshot_reports_the_sandbox_mode_and_roots` 读取本机配置，及 3 项 `event::tests::workspace_history` 因磁盘尚存在并行特性 worktree `.worktrees/terminal-only-panes` 导致）；受影响模块测试全部通过。
+- **修复状态**：**P0–P3 全部 15 项问题均已修复并补充回归测试**（见提交 `373050b8`、`98fc8732`、`2a218830`、`99027998`），所有生产文件行数均 `<= 1000`、测试文件均 `<= 1500`。
 - **审查方式**：三路并行对抗式静态审查（Area 1：Worktree 颜色与未打开右键菜单；Area 2：WS Active 列表持久化与后台 PTY 懒启动；Area 3：Agents 右键重启、退出保留与兜底标签）+ `codebase-memory-mcp` 调用链溯源 + 项目规范（`AGENTS.md`、`docs/standards/`）对照
 - **严重度定义**：
   - **P0**：崩溃 / Panic / 不可逆数据丢失 / 核心交互路径完全失效（**1 项**）

@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/sidebar-ws-worktree-and-agent-lifecycle/`
 - **关联任务清单**：[`task.md`](task.md)
-- **状态**：**已完成实现与验证（待确认合并）**
+- **状态**：**已合入 `dev`（merge `4b6b4fb9`）**
 - **规范依据**：
   - `AGENTS.md`
   - `docs/standards/project-directory-structure.md`

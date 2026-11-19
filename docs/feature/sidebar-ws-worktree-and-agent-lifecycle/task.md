@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/sidebar-ws-worktree-and-agent-lifecycle/`
 - **设计文档**：[`design.md`](design.md)
-- **状态**：**已完成实现与验证（待用户确认合并）**
+- **状态**：**已合入 `dev`（merge `4b6b4fb9`）**
 - **硬性约束**：
   - 生产代码单文件行数严格 `<= 1000`（`src/db/workspace.rs` 978 行、`src/ui/left_panel/history.rs` 969 行，新增逻辑必须拆入独立模块）；
   - 测试按场景下沉，单测试文件建议 `<= 1000`、上限 `1500`；
