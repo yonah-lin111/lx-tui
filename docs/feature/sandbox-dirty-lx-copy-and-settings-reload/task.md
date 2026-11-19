@@ -1,6 +1,6 @@
 # Settings Sandbox 脏点误报修复、`lx` 消息列表 `Cmd+C` 复制修复与跨进程磁盘配置重读 — 执行任务清单
 
-> 状态：**已完成（含 Bug 1、Bug 2、P5–P6 跨进程磁盘配置重读与 P7 审查修复），等待用户确认是否合并到 `dev`**（工作区：`.worktrees/sandbox-dirty-lx-copy-and-settings-reload`，分支：`feature/sandbox-dirty-lx-copy-and-settings-reload`）
+> 状态：**已完成并合并到 `dev`**（合并提交 `bcf5124c`，基于 `4533c892` 的 `feature/sandbox-dirty-lx-copy-and-settings-reload` 分支；原 worktree 已移除）
 > 日期：2026-11-19
 > 设计依据：[design.md](design.md)；审查闭环见 [review.md](review.md)
 > 阶段划分：P0（审核与开工门槛）→ P1（Bug 1：Sandbox 脏状态基线修复与 Node 回归测试）→ P2（Bug 2：外层 `lx-tui` `Cmd+C` 白名单转发 + 内层 `lx` `LxInput::Copy` 纯复制拆分）→ P3–P4（影响面复核与校验）→ P5–P6（需求三落地：复刻 Codex `/new` 全量重读 + 聚焦/轮次边界轻量 mtime 增量刷新）→ P7（全面 Code Review、编写 `review.md` 并完成全部 P0–P3 修复与文档同步）。
@@ -147,3 +147,11 @@
 - [x] **P7.4 同步更新文档与最终门禁校验**：
   - 同步更新 `design.md`、`task.md`、`review.md` 与 `docs/standards/project-directory-structure.md`；
   - 最终门禁全绿：`rtk cargo fmt --check`、`rtk cargo clippy --all-targets -- -D warnings`（0 errors）、`rtk cargo test --test web_assets`（4 passed）、`input::encode::`（14 passed）、`input::tests::`（75 passed）、`event::tests::focus_and_paste`（25 passed）、`event::config_reload::`（10 passed）、`event::standalone::tests::`（11 passed）、`app::update::`（1178 passed）、`db::service::resume_tests::`（11 passed）。
+
+---
+
+## P8. 合并到 `dev` 与工作区清理
+
+- [x] 以 `--no-ff` 将 `feature/sandbox-dirty-lx-copy-and-settings-reload` 合并到 `dev`（`bcf5124c`）：`src/app/update/chat/session.rs` 与 `docs/standards/project-directory-structure.md` 自动合并成功，`dev` 侧 `sandbox_allow_all` 继承与 `todo_bar.rs`/`widgets` 文档、本分支 `/new` 清空 `selection`、`Effect::ReloadDiskConfig` 与 `config_reload/` 登记均完整保留。
+- [x] 合并后定向回归全绿：`web_assets`（4）、`event::config_reload::`（10）、`event::standalone::tests::`（11）、`event::tests::focus_and_paste`（25）、`input::encode::`（14）、`input::tests::`（76）。
+- [x] 移除 `.worktrees/sandbox-dirty-lx-copy-and-settings-reload` 与已合并分支，并删除其隔离开发库。

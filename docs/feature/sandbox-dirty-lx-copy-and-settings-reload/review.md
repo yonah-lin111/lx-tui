@@ -195,3 +195,13 @@
 - `rtk cargo test --lib event::standalone::tests::`：11 passed
 - `rtk cargo test --lib app::update::`：1178 passed
 - `rtk cargo test --lib db::service::resume_tests::`：11 passed
+
+---
+
+## 合并与清理
+
+- **合并提交**：`bcf5124c`（`--no-ff`，`dev` ← `feature/sandbox-dirty-lx-copy-and-settings-reload`）。
+- **冲突处理**：`src/app/update/chat/session.rs` 与 `docs/standards/project-directory-structure.md` 自动合并成功；`dev` 侧 `on_session_loaded_full` 的 `sandbox_allow_all` 跨窗格继承与 `todo_bar.rs`/`widgets` 目录登记，与本分支 `new_session` 清空 `selection` + `ReloadDiskConfig`、`config_reload/` 登记并存，无功能丢失。
+- **合并后定向回归**：`web_assets` 4 passed、`event::config_reload::` 10 passed、`event::standalone::tests::` 11 passed、`event::tests::focus_and_paste` 25 passed、`input::encode::` 14 passed、`input::tests::` 76 passed；`cargo fmt --check` 通过，`cargo clippy --all-targets -- -D warnings` 0 errors。
+- **全量 `cargo test`**：6240 passed / 3 failed，失败项 `event::tests::workspace_history::{double_click_history_row_opens_workspace_and_right_click_missing_cascades_delete,right_click_blank_delete_missing_removes_only_missing_entries,confirm_close_list_scrolls_with_wheel_and_deletes_all_missing}` 依赖宿主仓库现存 linked worktree 扫描，在合并前的功能分支上同样复现，与本功能无关。
+- **清理**：合并后移除原 worktree 与分支，并删除其隔离开发库。

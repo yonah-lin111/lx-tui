@@ -1,6 +1,6 @@
 # Settings Sandbox 脏点误报修复、`lx` 消息列表 `Cmd+C` 复制修复与跨进程磁盘配置重读 — 设计文档
 
-> 状态：**已完成（含 Bug 1、Bug 2、需求三 Codex 风格跨进程磁盘配置重读及 P0–P3 审查修复），等待用户确认是否合并到 `dev`**（工作区：`.worktrees/sandbox-dirty-lx-copy-and-settings-reload`，分支：`feature/sandbox-dirty-lx-copy-and-settings-reload`；执行记录见 [task.md](task.md)，代码审查与修复闭环见 [review.md](review.md)）
+> 状态：**已完成并合并到 `dev`**（合并提交 `bcf5124c`，基于 `4533c892` 的 `feature/sandbox-dirty-lx-copy-and-settings-reload` 分支；原 worktree 已移除；执行记录见 [task.md](task.md)，代码审查与修复闭环见 [review.md](review.md)）
 > 日期：2026-11-19
 > 参考源码仓库（均已通过 `codebase-memory-mcp` / `codegraph` 与源码实查核验）：
 > - `/Users/yonah/projects/agent/codex-main`（`codex-rs/tui/src/app/session_lifecycle.rs`、`codex-rs/tui/src/app/new_session.rs`、`codex-rs/tui/src/app/config_persistence.rs`、`codex-rs/core/src/config/runtime_refresh.rs`、`codex-rs/core/src/session/config_refresh.rs`、`codex-rs/core/src/session/turn_context.rs`、`codex-rs/app-server/src/skills_watcher.rs`）
