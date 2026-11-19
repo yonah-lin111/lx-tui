@@ -1,6 +1,6 @@
 # Prompt Todo 布局重构、`lx` 会话级内存全放行审批与全 App 边框文字间距统一 — 执行任务
 
-> 状态：**执行中（阶段 1 已完成）**
+> 状态：**执行中（阶段 1–2 已完成）**
 > 设计依据：[design.md](design.md)
 
 ---
@@ -39,7 +39,7 @@
 
 ## 阶段 2：Prompt 底部 Todo 栏重构 & `/addTodo` 选择面板重构与高度上限
 
-- [ ] **2.1 底部固定 Todo 栏几何与渲染**
+- [x] **2.1 底部固定 Todo 栏几何与渲染**
   - `src/app/prompt/geometry.rs`：
     - 精简 `BoundTodoRow::Item`（移除 `priority`、`show_status`、`show_priority`）；
     - 替换旧列偏移常量为 `PROMPT_TODO_TEXT_OFFSET = 1`、`PROMPT_TODO_GROUP_BRANCH_WIDTH = 3`、`PROMPT_TODO_GROUP_TEXT_OFFSET = 4`；
@@ -48,27 +48,27 @@
     - 更新 `collapse_rect(divider)`：`min_label_right` 计入左侧 1 格 `─`（`divider.x + 1 + " todo ".width()`）；
     - 新增 `binding_meta(resolved)` 与 `render_divider_title`，在分割线绘制 `├─ todo · [ ] · P1 ───[▼]┤`（展开与折叠态均显示，`Missing` 仅 ` todo `，窄宽按 `todo · [ ] · P1` → `todo · [ ]` → `todo` 顺序降级，绝不覆盖 `[▼]/[▲]`）；
     - 正文渲染去掉状态框与优先级徽标绘制，单条从 `area.x + 1` 绘制，聚合组树形连接符从 `area.x + 1`、成员正文从 `area.x + 4` 绘制。
-- [ ] **2.2 `command_panel` 支持纵向 Todo 卡片与半高紧凑降级保护**
+- [x] **2.2 `command_panel` 支持纵向 Todo 卡片与半高紧凑降级保护**
   - `src/ui/widgets/command_panel.rs`：
     - 更新 `CommandItem::TreeRow` 字段为 `status / status_style / badge / badge_style / prefix1 / line1 / prefix2 / line2 / suffix2 / prefix_style / text_style / suffix_style`；
     - 更新 `item_height`：元信息 1 行 + 非空行 1 + 非空行 2（2 或 3 行）；
-    - 修复 `layout` 的 `roomy` 判定：使用 `effective_rows = available_rows.min(max_height)` 与 `6 + min_item_rows`，避免 `area.height / 2` 为 7–8 行时 3 行 Todo 卡片导致 `visible == 0` 面板消失。
+    - 修复 `layout` 的 `roomy` 判定：使用 `effective_rows = available_rows.min(max_height)` 与 `roomy_frame + max_item_rows`，避免 `area.height / 2` 为 7–8 行时 3 行 Todo 卡片导致 `visible == 0` 面板消失。
   - `src/ui/widgets/command_panel/items.rs`：
     - 重构 `tree_row_width` 与 `render_item` 的 `TreeRow` 分支：
       - 第 1 行：`[lead][marker][status]` + `" · "`（muted）+ `[badge]`；
       - 第 2 行：`[lead + marker][prefix1][line1]`；
       - 第 3 行（如有）：`[lead + marker][prefix2][line2][suffix2]`；
       - 整块统一由 `Paragraph::new(lines).style(row_style)` 渲染选中/悬停底色。
-- [ ] **2.3 `/addTodo` 选择面板数据构造与最大高度对齐 `@Command`**
+- [x] **2.3 `/addTodo` 选择面板数据构造与最大高度对齐 `@Command`**
   - `src/ui/right_panel/prompt/panels.rs`：
     - `SlashPanelData` 增加 `is_todo_chooser: bool`；
     - `slash_row` 的 `SlashInsertion::TodoBind(entry)` 分支重构为纵向卡片构造：
       - 正文可用宽 `body_w = content_avail.saturating_sub("• ".width()).max(1)`；
       - 单条：`prefix1 = "• "`，最多 2 行折行（第 2 行 `prefix2 = "  "`）；
       - 聚合组：`prefix1 = "• "` + 成员 1，第 2 成员 `prefix2 = "• "` + 成员 2 + 可选 ` (+N)`；
-    - `slash_view` 接收 `max_height: Option<u16>`，在 `render`、`slash_layout`、`slash_item_at` 统一为 `TodoChooser` 传入 `Some(area.height / 2)`（与 `mention_view` 完全一致）。
-    - 检查 `panels.rs` 行数不超 1000 行上限（若超限按职责将 Todo 选择器映射拆至子文件）。
-- [ ] **2.4 阶段 2 测试更新与新增回归测试**
+    - `slash_view` 接收 `max_height: Option<u16>`，在 `render_panels`、`slash_layout`、`slash_item_at` 统一为 `TodoChooser` 传入 `Some(area.height / 2)`（与 `mention_view` 完全一致）。
+    - 检查 `panels.rs` 行数不超 1000 行上限（当前 988 行）。
+- [x] **2.4 阶段 2 测试更新与新增回归测试**
   - 更新既有测试：`src/app/prompt/geometry/tests.rs`、`src/ui/right_panel/prompt/todo_bar/tests.rs`、`src/ui/right_panel/prompt/panels/tests.rs`、`src/ui/widgets/command_panel/tests.rs`、`src/event/tests/prompt_todo.rs`。
   - 新增单测覆盖：
     - 底部 Todo 栏展开态 & 折叠态分割线显示 `todo · [ ] · P1`、`Missing` 态仅显示 `todo`、窄宽逐级降级不撞 `[▼]/[▲]`；

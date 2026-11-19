@@ -14,14 +14,14 @@ use super::{
     marker_width,
 };
 
-/// `TreeRow` 条目的内容显示宽度（不含外侧 `marker`）；非 `TreeRow` 返回 `None`。
+/// `TreeRow` 纵向卡片条目的内容显示宽度（不含外侧 `marker`）；非 `TreeRow` 返回 `None`。
 pub(super) fn tree_row_width(item: &CommandItem<'_>) -> Option<usize> {
     let CommandItem::TreeRow {
         status,
         badge,
-        branch1,
+        prefix1,
         line1,
-        branch2,
+        prefix2,
         line2,
         suffix2,
         ..
@@ -29,14 +29,18 @@ pub(super) fn tree_row_width(item: &CommandItem<'_>) -> Option<usize> {
     else {
         return None;
     };
-    let prefix = status.width() + 1 + badge.width() + 1;
-    let w1 = prefix + branch1.width() + line1.width();
-    let w2 = if line2.is_empty() && branch2.is_empty() {
+    let w_meta = status.width() + text::IDENTITY_SEPARATOR.width() + badge.width();
+    let w1 = if prefix1.is_empty() && line1.is_empty() {
         0
     } else {
-        prefix + branch2.width() + line2.width() + suffix2.width()
+        prefix1.width() + line1.width()
     };
-    Some(w1.max(w2))
+    let w2 = if prefix2.is_empty() && line2.is_empty() {
+        0
+    } else {
+        prefix2.width() + line2.width() + suffix2.width()
+    };
+    Some(w_meta.max(w1).max(w2))
 }
 
 /// 绘制可见条目；窗口滚动保证高亮项可见，单行预览列按最长标签对齐。
@@ -261,36 +265,41 @@ fn render_item(
             status_style,
             badge,
             badge_style,
-            branch1,
+            prefix1,
             line1,
-            branch2,
+            prefix2,
             line2,
             suffix2,
-            branch_style,
+            prefix_style,
             text_style,
             suffix_style,
         } => {
-            let prefix_w = status.width() + 1 + badge.width() + 1;
-            let mut spans1 = Vec::new();
+            let mut meta_spans = Vec::new();
             if lead > 0 {
-                spans1.push(Span::raw(" ".repeat(lead)));
+                meta_spans.push(Span::raw(" ".repeat(lead)));
             }
             if marker > 0 {
-                spans1.push(Span::styled(marker_span, marker_style));
+                meta_spans.push(Span::styled(marker_span, marker_style));
             }
-            spans1.push(Span::styled(*status, *status_style));
-            spans1.push(Span::raw(" "));
-            spans1.push(Span::styled(*badge, *badge_style));
-            spans1.push(Span::raw(" "));
-            if !branch1.is_empty() {
-                spans1.push(Span::styled(*branch1, *branch_style));
+            meta_spans.push(Span::styled(*status, *status_style));
+            meta_spans.push(Span::styled(text::IDENTITY_SEPARATOR, style::muted()));
+            meta_spans.push(Span::styled(*badge, *badge_style));
+            let mut lines = vec![Line::from(meta_spans)];
+            let indent = " ".repeat(lead + marker);
+            if !prefix1.is_empty() || !line1.is_empty() {
+                let mut spans1 = vec![Span::raw(indent.clone())];
+                if !prefix1.is_empty() {
+                    spans1.push(Span::styled(*prefix1, *prefix_style));
+                }
+                if !line1.is_empty() {
+                    spans1.push(Span::styled(*line1, *text_style));
+                }
+                lines.push(Line::from(spans1));
             }
-            spans1.push(Span::styled(*line1, *text_style));
-            let mut lines = vec![Line::from(spans1)];
-            if !line2.is_empty() || !branch2.is_empty() {
-                let mut spans2 = vec![Span::raw(" ".repeat(lead + marker + prefix_w))];
-                if !branch2.is_empty() {
-                    spans2.push(Span::styled(*branch2, *branch_style));
+            if !prefix2.is_empty() || !line2.is_empty() {
+                let mut spans2 = vec![Span::raw(indent)];
+                if !prefix2.is_empty() {
+                    spans2.push(Span::styled(*prefix2, *prefix_style));
                 }
                 if !line2.is_empty() {
                     spans2.push(Span::styled(*line2, *text_style));

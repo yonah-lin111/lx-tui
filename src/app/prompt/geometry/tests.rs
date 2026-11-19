@@ -179,27 +179,55 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
     assert!(matches!(
         &group_layout.rows[0],
         BoundTodoRow::Item {
-            show_status: false,
+            text,
+            status: TodoStatus::InProgress,
+            grouped: true,
             branch: "┌─ ",
-            ..
-        }
+        } if text == "alpha"
     ));
     assert!(matches!(
         &group_layout.rows[1],
         BoundTodoRow::Item {
-            show_status: true,
-            show_priority: true,
-            priority: TodoPriority::P0,
+            text,
+            status: TodoStatus::InProgress,
+            grouped: true,
             branch: "├─ ",
-            ..
-        }
+        } if text == "beta"
     ));
     assert!(matches!(
         &group_layout.rows[2],
         BoundTodoRow::Item {
-            show_status: false,
+            text,
+            status: TodoStatus::InProgress,
+            grouped: true,
             branch: "└─ ",
+        } if text == "gamma"
+    ));
+
+    // 单条正文从 PROMPT_TODO_TEXT_OFFSET(1) 开始全宽排布：宽度 16 时可用 15 列，不因旧状态/优先级占位提前折行。
+    let mut single = TodoRecord::new_on(
+        "2026-11-18",
+        "123456789012345",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    );
+    single.id = "s1".into();
+    let single_layout = bound_todo_layout(
+        &ResolvedTodoBinding::Item {
+            date: "2026-11-18".into(),
+            record: single,
+        },
+        16,
+    );
+    assert_eq!(single_layout.rows.len(), 1);
+    assert!(matches!(
+        &single_layout.rows[0],
+        BoundTodoRow::Item {
+            text,
+            grouped: false,
+            branch: "",
             ..
-        }
+        } if text == "123456789012345"
     ));
 }

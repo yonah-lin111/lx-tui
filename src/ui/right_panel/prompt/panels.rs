@@ -228,7 +228,8 @@ pub(super) fn render_panels(buf: &mut Buffer, area: Rect, prompt: &Prompt) {
     }
     if let Some(data) = slash_panel_data(prompt, area.width) {
         let items = slash_items(&data);
-        command_panel::render(area, buf, &slash_view(&items, &data));
+        let max_height = data.is_todo_chooser.then_some(area.height / 2);
+        command_panel::render(area, buf, &slash_view(&items, &data, max_height));
         return;
     }
     let Some(data) = block_panel_data(prompt) else {
@@ -315,7 +316,12 @@ pub fn panel_rect(prompt: &Prompt, area: Rect) -> Option<Rect> {
     panel_layout(prompt, area).map(|layout| layout.rect)
 }
 
-/// 斜杠命令面板条目：普通命令单行，`TodoChooser` 使用树形同款 `TodoTree` 布局。
+/// `/addTodo` 选择面板每条正文前的圆点前缀。
+const TODO_CHOOSER_BULLET: &str = "• ";
+/// `/addTodo` 选择面板单条正文第 2 行折行对齐缩进（与 `• ` 等宽）。
+const TODO_CHOOSER_CONT_INDENT: &str = "  ";
+
+/// 斜杠命令面板条目：普通命令单行，`TodoChooser` 使用纵向卡片 `TodoTree` 布局。
 enum SlashRow {
     Inline {
         label: String,
@@ -327,12 +333,12 @@ enum SlashRow {
         status_style: ratatui::style::Style,
         badge: &'static str,
         badge_style: ratatui::style::Style,
-        branch1: &'static str,
+        prefix1: &'static str,
         line1: String,
-        branch2: &'static str,
+        prefix2: &'static str,
         line2: String,
         suffix2: String,
-        branch_style: ratatui::style::Style,
+        prefix_style: ratatui::style::Style,
         text_style: ratatui::style::Style,
         suffix_style: ratatui::style::Style,
     },
@@ -348,6 +354,7 @@ struct SlashPanelData {
     anchor_row: u16,
     title: &'static str,
     placeholder: bool,
+    is_todo_chooser: bool,
 }
 
 /// 斜杠命令面板渲染数据；面板未打开或光标滚出视口返回 None。
@@ -355,6 +362,10 @@ fn slash_panel_data(prompt: &Prompt, panel_width: u16) -> Option<SlashPanelData>
     use unicode_width::UnicodeWidthStr;
     let panel = prompt.slash_panel()?;
     let (anchor_row, _) = prompt.cursor_cell()?;
+    let is_todo_chooser = matches!(
+        panel.kind(),
+        crate::app::markdown::SlashPanelKind::TodoChooser
+    );
     let title = match panel.kind() {
         crate::app::markdown::SlashPanelKind::Commands => text::SLASH_PANEL_TITLE,
         crate::app::markdown::SlashPanelKind::WorktreeChooser { .. } => text::WORKTREE_PANEL_TITLE,
@@ -394,6 +405,7 @@ fn slash_panel_data(prompt: &Prompt, panel_width: u16) -> Option<SlashPanelData>
         anchor_row,
         title,
         placeholder,
+        is_todo_chooser,
     })
 }
 
@@ -447,32 +459,30 @@ fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> Sl
                 };
                 let badge = entry.priority.as_str();
                 let badge_style = style::todo_priority_badge(entry.priority, entry.status);
-                let branch_style = style::todo_group_connector(entry.status);
+                let prefix_style = style::todo_group_connector(entry.status);
                 let text_style = match entry.status {
                     TodoStatus::Todo => style::text(),
                     TodoStatus::InProgress => style::todo_status_active(),
                     TodoStatus::Done => style::todo_status_done(),
                 };
-                let prefix_w = status.width() + 1 + badge.width() + 1;
+                let body_w = content_avail
+                    .saturating_sub(TODO_CHOOSER_BULLET.width())
+                    .max(1);
                 if matches!(entry.binding, PromptTodoBinding::Group(_)) {
-                    let branch1 = "┌─ ";
-                    let member_w = content_avail
-                        .saturating_sub(prefix_w + branch1.width())
-                        .max(1);
                     let line1 = entry
                         .lines
                         .first()
-                        .map_or_else(String::new, |s| text::truncate_to_width(s, member_w));
-                    let (branch2, line2, suffix2) = if entry.lines.len() >= 3 {
+                        .map_or_else(String::new, |s| text::truncate_to_width(s, body_w));
+                    let (prefix2, line2, suffix2) = if entry.lines.len() >= 3 {
                         let extra = entry.lines.len() - 2;
                         let suffix = format!(" (+{extra})");
-                        let second_w = member_w.saturating_sub(suffix.width()).max(1);
+                        let second_w = body_w.saturating_sub(suffix.width()).max(1);
                         let second = text::truncate_to_width(&entry.lines[1], second_w);
-                        ("└─ ", second, suffix)
+                        (TODO_CHOOSER_BULLET, second, suffix)
                     } else if entry.lines.len() == 2 {
                         (
-                            "└─ ",
-                            text::truncate_to_width(&entry.lines[1], member_w),
+                            TODO_CHOOSER_BULLET,
+                            text::truncate_to_width(&entry.lines[1], body_w),
                             String::new(),
                         )
                     } else {
@@ -483,34 +493,38 @@ fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> Sl
                         status_style,
                         badge,
                         badge_style,
-                        branch1,
+                        prefix1: TODO_CHOOSER_BULLET,
                         line1,
-                        branch2,
+                        prefix2,
                         line2,
                         suffix2,
-                        branch_style,
+                        prefix_style,
                         text_style,
                         suffix_style: style::muted(),
                     }
                 } else {
-                    let text_w = content_avail.saturating_sub(prefix_w).max(1);
                     let raw = entry.lines.first().map_or("", String::as_str);
                     let wrapped = crate::ui::widgets::input::wrap_clamped_lines_indented(
-                        raw, text_w, text_w, 2,
+                        raw, body_w, body_w, 2,
                     );
                     let line1 = wrapped.first().cloned().unwrap_or_default();
                     let line2 = wrapped.get(1).cloned().unwrap_or_default();
+                    let prefix2 = if line2.is_empty() {
+                        ""
+                    } else {
+                        TODO_CHOOSER_CONT_INDENT
+                    };
                     SlashRow::TodoTree {
                         status,
                         status_style,
                         badge,
                         badge_style,
-                        branch1: "",
+                        prefix1: TODO_CHOOSER_BULLET,
                         line1,
-                        branch2: "",
+                        prefix2,
                         line2,
                         suffix2: String::new(),
-                        branch_style,
+                        prefix_style,
                         text_style,
                         suffix_style: style::muted(),
                     }
@@ -558,12 +572,12 @@ fn slash_row_items(rows: &[SlashRow]) -> Vec<CommandItem<'_>> {
                 status_style,
                 badge,
                 badge_style,
-                branch1,
+                prefix1,
                 line1,
-                branch2,
+                prefix2,
                 line2,
                 suffix2,
-                branch_style,
+                prefix_style,
                 text_style,
                 suffix_style,
             } => CommandItem::TreeRow {
@@ -571,12 +585,12 @@ fn slash_row_items(rows: &[SlashRow]) -> Vec<CommandItem<'_>> {
                 status_style: *status_style,
                 badge,
                 badge_style: *badge_style,
-                branch1,
+                prefix1,
                 line1: line1.as_str(),
-                branch2,
+                prefix2,
                 line2: line2.as_str(),
                 suffix2: suffix2.as_str(),
-                branch_style: *branch_style,
+                prefix_style: *prefix_style,
                 text_style: *text_style,
                 suffix_style: *suffix_style,
             },
@@ -584,8 +598,12 @@ fn slash_row_items(rows: &[SlashRow]) -> Vec<CommandItem<'_>> {
         .collect()
 }
 
-/// 斜杠命令面板视图：窗口锚定面板状态，显式视口优先；选择器换标题。
-fn slash_view<'a>(items: &'a [CommandItem<'a>], data: &'a SlashPanelData) -> CommandPanelView<'a> {
+/// 斜杠命令面板视图：窗口锚定面板状态，显式视口优先；选择器换标题，`/addTodo` 与 `@Command` 共享半高上限。
+fn slash_view<'a>(
+    items: &'a [CommandItem<'a>],
+    data: &'a SlashPanelData,
+    max_height: Option<u16>,
+) -> CommandPanelView<'a> {
     CommandPanelView {
         current: data.current,
         items,
@@ -593,7 +611,7 @@ fn slash_view<'a>(items: &'a [CommandItem<'a>], data: &'a SlashPanelData) -> Com
         window_anchor: Some(data.anchor),
         window_start: data.viewport,
         anchor_row: data.anchor_row,
-        max_height: None,
+        max_height,
         title: Some(data.title),
         right_title: None,
         footer: Some(text::COMMAND_PANEL_FOOTER),
@@ -607,7 +625,8 @@ pub fn slash_layout(prompt: &Prompt, area: Rect) -> Option<PanelLayout> {
     let area = panel_content_area(area);
     let data = slash_panel_data(prompt, area.width)?;
     let items = slash_items(&data);
-    command_panel::layout(area, &slash_view(&items, &data))
+    let max_height = data.is_todo_chooser.then_some(area.height / 2);
+    command_panel::layout(area, &slash_view(&items, &data, max_height))
 }
 
 /// 斜杠命令面板命中：返回被点中的条目索引；面板未打开或未命中返回 None。
@@ -618,7 +637,8 @@ pub fn slash_item_at(prompt: &Prompt, area: Rect, column: u16, row: u16) -> Opti
         return None;
     }
     let items = slash_items(&data);
-    let layout = command_panel::layout(area, &slash_view(&items, &data))?;
+    let max_height = data.is_todo_chooser.then_some(area.height / 2);
+    let layout = command_panel::layout(area, &slash_view(&items, &data, max_height))?;
     command_panel::item_at(&layout, &items, column, row)
 }
 
