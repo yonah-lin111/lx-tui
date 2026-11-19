@@ -142,3 +142,16 @@
   2. `SlashPanel::scroll_viewport`（`src/app/markdown/slash.rs:867-873`）在视口到底后继续向下滚轮仍返回 `true` 触发重绘，属 `@`/`/`/`block` 面板既有共用行为，无功能异常，不扩大修改面。
   3. `slash_panel_data`（`src/ui/right_panel/prompt/panels.rs:392-394`）扣除 `marker_cols + 5` 较实际边框/滚动条占用多留 1–2 列安全余量，属于保守防溢出，无越界风险。
   4. `PromptTodoHover::Collapse`（`src/app/state/interaction.rs:19-22`）已有 tooltip 反馈，折叠按钮悬停视觉暂保持与左侧 `Agents` `[▼]` 一致。
+
+---
+
+## 合并与主仓库验证记录
+
+- **合并提交**：`23881a87`（`--no-ff` 无冲突合入 `dev`）。
+- **合并后补充修复**：更新 `tests/prompt_border_title.rs` 中旧式 `" paged "` 断言以匹配紧凑标题行 `├paged · Page 1───`。
+- **主仓库验证**：
+  - `cargo fmt --check`：通过；
+  - `cargo clippy --all-targets -- -D warnings`：0 错误；
+  - `cargo test --lib`：6220 passed（3 条 `event::tests::workspace_history::*` 因仓库中尚有另一并行 worktree `.worktrees/sandbox-dirty-lx-copy-and-settings-reload` 而列出额外 worktree 路径，与本次改动无关）；
+  - `env -u LX_TUI_PANE cargo test --test '*'`：全部 15 套集成测试 65 passed, 0 failed（2 ignored）。
+- **环境清理**：已移除 `.worktrees/prompt-todo-approval-and-border-spacing`、删除分支 `feature/prompt-todo-approval-and-border-spacing` 并删除隔离库 `~/.lx-t-dev/db/worktrees/prompt-todo-approval-and-border-spacing-d7da84df`。

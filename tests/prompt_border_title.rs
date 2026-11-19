@@ -121,7 +121,10 @@ fn editor_title_row_shows_item_title_page_name_and_pager() {
     let title = title_row(&terminal, &view);
     assert!(title.starts_with(text::DIVIDER_LEFT_JOIN), "{title}");
     assert!(title.ends_with(text::DIVIDER_RIGHT_JOIN), "{title}");
-    assert!(title.contains(" paged "), "条目名进标题行: {title}");
+    assert!(
+        title.starts_with(&format!("{}paged", text::DIVIDER_LEFT_JOIN)),
+        "条目名进标题行: {title}"
+    );
     assert!(title.contains("· Page 1"), "当前页名进标题行: {title}");
     assert!(!title.contains("1/2"), "页控件已移到工具栏: {title}");
     assert!(!title.contains('‹') && !title.contains('›'), "{title}");
@@ -149,7 +152,7 @@ fn toolbar_row_carries_buttons_not_title() {
     let toolbar = panel_row(&terminal, &view, inner.y);
 
     assert!(toolbar.contains(text::PROMPT_MODE_LIST_LABEL), "{toolbar}");
-    assert!(!toolbar.contains(" paged "), "工具栏不承载标题: {toolbar}");
+    assert!(!toolbar.contains("paged"), "工具栏不承载标题: {toolbar}");
     assert!(toolbar.contains("1/2"), "工具栏承载页控件: {toolbar}");
     assert!(toolbar.contains('‹') && toolbar.contains('›'), "{toolbar}");
     assert!(

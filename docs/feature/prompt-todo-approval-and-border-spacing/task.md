@@ -1,6 +1,6 @@
 # Prompt Todo 布局重构、`lx` 会话级内存全放行审批与全 App 边框文字间距统一 — 执行任务
 
-> 状态：**阶段 1–4、实机精调（S1–S5）与代码审查修复（R1–R3）全部完成并通过自动化验证，待用户确认是否合并**
+> 状态：**已合并至 `dev`（merge commit `23881a87`），阶段 1–4、实机精调（S1–S5）、审查修复（R1–R3）、合并后验证与工作区清理全部完成**
 > 设计依据：[design.md](design.md) · 审查记录：[review.md](review.md)
 
 ---
@@ -95,9 +95,8 @@
   - `cargo fmt --check` 通过；
   - `cargo clippy --all-targets -- -D warnings` 0 错误；
   - 全部受影响模块单测通过；生产文件 ≤ 1000 行、测试文件 ≤ 1500 行、无 `unwrap()`/`expect()`、无中文 UI 文案泄漏。
-- [ ] **4.3 实机人工验收与合并（待用户确认）**
-  - 用户运行 `cargo run` 检查：
-    1. Prompt 底部 Todo 栏 `├todo · [ ] · P1───[▼]┤`（展开/折叠/无底空行/单条/聚合组）及 `/addTodo` 纵向卡片与半高上限；
-    2. `lx` 审批面板 `Allow all for this session`（`Shift+A` / 点击）、排队全放行、后续免弹窗、`───Workspace Write · Auto-approve─` 标记、同模式重选关闭及重启/切会话失效；
-    3. 全 App 带拐角边框/分割线紧凑间距（`┌Workspaces───`、`├Agents───[▼]┤`、`┌ Prompt │ Todo ───┐`、`┌pane 1───agent:claude┐`、`└lx-tui · b:dev───`、`├recent───[x]┤`）与 `lx` 输入框外端单 `─` 规则行（`─BTW───`、`─Subagent───`、`───Workspace Write─`）。
-  - 合并到 `dev` 后于主仓库补跑全量 `cargo test --all-targets` 并按规范清理 worktree 与隔离库。
+- [x] **4.3 合并、主仓库全量验证与 worktree 清理**
+  - 已无冲突合并 `feature/prompt-todo-approval-and-border-spacing` 至 `dev`（`23881a87`）；
+  - 合并后同步修复 `tests/prompt_border_title.rs` 紧凑标题行断言（`├paged`）；
+  - 主仓库验证：`cargo fmt --check` 通过、`cargo clippy --all-targets -- -D warnings` 0 错误、`cargo test --lib` 6220 passed（仅剩 3 条因仓库内另存并行 worktree `.worktrees/sandbox-dirty-lx-copy-and-settings-reload` 产生的既有环境差异）、`env -u LX_TUI_PANE cargo test --test '*'` 全部 15 套集成测试 65 passed, 0 failed；
+  - 已移除 worktree `.worktrees/prompt-todo-approval-and-border-spacing`、删除分支 `feature/prompt-todo-approval-and-border-spacing` 并清理对应隔离库 `~/.lx-t-dev/db/worktrees/prompt-todo-approval-and-border-spacing-d7da84df`。
