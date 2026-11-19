@@ -25,6 +25,7 @@ const SCRIPTS: &[&str] = &[
     "usage.js",
     "todo_charts.js",
     "todo.js",
+    "home_charts.js",
     "home.js",
 ];
 

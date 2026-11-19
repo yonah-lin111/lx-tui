@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>lx-tui</title>
 <link rel="stylesheet" href="/web.css">
+<link rel="stylesheet" href="/home.css" media="not all" id="css-home">
 <link rel="stylesheet" href="/settings.css" media="not all" id="css-settings">
 <link rel="stylesheet" href="/usage.css" media="not all" id="css-usage">
 <link rel="stylesheet" href="/todo.css" media="not all" id="css-todo">
@@ -50,50 +51,147 @@
   </div>
   <section id="view-home" class="web-view active" aria-label="Home">
     <div class="home-shell">
-      <div class="home-hero">
-        <svg class="home-logo" viewBox="0 0 20 14" role="img" aria-label="lx-tui logo"><use href="#lx-logo-art"/></svg>
-        <h1>lx-tui</h1>
-        <p>Local agent workspace · configuration, usage, and todos in one place</p>
-      </div>
-      <div class="home-dashboard">
-        <section class="home-card home-todo" aria-labelledby="home-todo-title">
-          <div class="home-todo-head">
-            <div class="home-todo-heading">
-              <h2 id="home-todo-title" class="home-card-title">Todo</h2>
-              <span id="home-todo-date" class="home-todo-date"></span>
-            </div>
-            <a class="home-todo-open" href="#/todo">Open todo →</a>
-          </div>
-          <div class="home-todo-stats" aria-live="polite">
-            <div class="home-stat">
-              <span class="home-stat-label">Today</span>
-              <span id="home-stat-today" class="home-stat-value">–</span>
-            </div>
-            <div class="home-stat">
-              <span class="home-stat-label">In progress</span>
-              <span id="home-stat-progress" class="home-stat-value">–</span>
-            </div>
-            <div id="home-stat-overdue-block" class="home-stat">
-              <span class="home-stat-label">Overdue</span>
-              <span id="home-stat-overdue" class="home-stat-value">–</span>
-            </div>
-          </div>
-          <ul id="home-todo-list" class="home-todo-list"></ul>
-          <p id="home-todo-note" class="home-todo-note">Loading…</p>
-        </section>
-        <div class="home-links">
-          <a class="home-card" href="#/settings">
-            <span class="home-card-title">Settings</span>
-            <span class="home-card-desc">Models, providers, MCP servers, skills, and subagents.</span>
-            <span class="home-card-action">Open settings →</span>
-          </a>
-          <a class="home-card" href="#/usage">
-            <span class="home-card-title">Usage</span>
-            <span class="home-card-desc">Token usage, cost, and request history across model calls.</span>
-            <span class="home-card-action">Open usage →</span>
-          </a>
+      <header class="home-topbar" aria-label="Overview controls">
+        <div class="home-topbar-left">
+          <h1 class="home-title">Overview</h1>
+          <span id="home-today-date" class="home-date-pill"></span>
         </div>
-      </div>
+        <div class="home-topbar-actions">
+          <span id="home-status" class="action-status">
+            <span id="home-status-dot" class="status-dot clean"></span>
+            <span id="home-last-updated">Loading…</span>
+            <span id="home-status-spinner" class="status-spinner" aria-hidden="true"></span>
+          </span>
+          <button id="home-refresh" type="button" class="ghost">Refresh</button>
+        </div>
+      </header>
+
+      <main class="home-main">
+        <div class="home-content">
+          <div id="home-error" class="home-error hidden" role="alert"></div>
+
+          <section class="home-panel home-heatmap-panel" aria-labelledby="home-heatmap-title">
+            <div class="home-panel-head">
+              <div>
+                <h2 id="home-heatmap-title" class="home-panel-title">Activity Heatmap</h2>
+                <p id="home-heatmap-subtitle" class="home-panel-subtitle">Last 365 days · click any active day to inspect in Usage</p>
+              </div>
+              <div class="home-panel-tools">
+                <div id="home-heatmap-meta" class="home-heatmap-meta" aria-live="polite"></div>
+                <div class="range-group" role="group" aria-label="Heatmap metric">
+                  <button type="button" class="range-btn active" data-home-metric="tokens" aria-pressed="true">Tokens</button>
+                  <button type="button" class="range-btn" data-home-metric="requests" aria-pressed="false">Requests</button>
+                </div>
+              </div>
+            </div>
+            <div id="home-heatmap-wrap" class="home-heatmap-wrap"></div>
+            <div class="home-heatmap-foot">
+              <span id="home-heatmap-note" class="home-panel-note"></span>
+              <div class="home-heatmap-legend" aria-label="Activity intensity legend">
+                <span>Less</span>
+                <span class="home-heat-swatch lv-0" aria-hidden="true"></span>
+                <span class="home-heat-swatch lv-1" aria-hidden="true"></span>
+                <span class="home-heat-swatch lv-2" aria-hidden="true"></span>
+                <span class="home-heat-swatch lv-3" aria-hidden="true"></span>
+                <span class="home-heat-swatch lv-4" aria-hidden="true"></span>
+                <span>More</span>
+              </div>
+            </div>
+          </section>
+
+          <div class="home-mid-grid">
+            <section class="home-panel home-usage-panel" aria-labelledby="home-usage-title">
+              <div class="home-panel-head">
+                <div>
+                  <h2 id="home-usage-title" class="home-panel-title">Usage</h2>
+                  <p id="home-usage-subtitle" class="home-panel-subtitle">Last 7 days · tokens, spend, and top models</p>
+                </div>
+                <div class="range-group" role="group" aria-label="Usage window">
+                  <button type="button" class="range-btn active" data-home-usage-range="7d" aria-pressed="true">7d</button>
+                  <button type="button" class="range-btn" data-home-usage-range="30d" aria-pressed="false">30d</button>
+                </div>
+              </div>
+              <div id="home-usage-kpis" class="home-kpi-grid home-kpi-4" aria-live="polite"></div>
+              <div class="home-subblock">
+                <div class="home-subhead">
+                  <span class="home-subtitle">Token &amp; Cost Trend</span>
+                  <div class="home-mini-legend">
+                    <span class="legend-item"><span class="legend-swatch swatch-fresh-input"></span>Input</span>
+                    <span class="legend-item"><span class="legend-swatch swatch-cache-read"></span>Cache</span>
+                    <span class="legend-item"><span class="legend-swatch swatch-output"></span>Output</span>
+                    <span class="legend-item"><span class="legend-line swatch-cost"></span>Cost</span>
+                  </div>
+                </div>
+                <div id="home-usage-trend" class="home-chart-box home-chart-trend"></div>
+              </div>
+              <div class="home-subblock">
+                <div class="home-subhead">
+                  <span class="home-subtitle">Top 5 Models</span>
+                  <span id="home-usage-models-note" class="home-submeta">Ranked by cost</span>
+                </div>
+                <div id="home-usage-models" class="home-models-bars"></div>
+              </div>
+            </section>
+
+            <section class="home-panel home-todo-panel" aria-labelledby="home-todo-title">
+              <div class="home-panel-head">
+                <div>
+                  <h2 id="home-todo-title" class="home-panel-title">Todo</h2>
+                  <p class="home-panel-subtitle">Last 7 days overview &amp; focus queue</p>
+                </div>
+              </div>
+              <div id="home-todo-kpis" class="home-kpi-grid home-kpi-4" aria-live="polite"></div>
+              <div class="home-todo-visuals">
+                <div class="home-subblock">
+                  <span class="home-subtitle">Status</span>
+                  <div class="home-donut-wrap">
+                    <div id="home-todo-donut" class="home-donut-box"></div>
+                    <div id="home-todo-donut-legend" class="home-donut-legend"></div>
+                  </div>
+                </div>
+                <div class="home-subblock">
+                  <span class="home-subtitle">Priority</span>
+                  <div id="home-todo-priority" class="home-priority-bars"></div>
+                </div>
+              </div>
+              <div class="home-subblock home-todo-queue">
+                <div class="home-subhead">
+                  <span class="home-subtitle">Focus Queue</span>
+                  <span class="home-submeta">Click an item to open in Todo</span>
+                </div>
+                <ul id="home-todo-list" class="home-todo-list"></ul>
+                <p id="home-todo-note" class="home-todo-note"></p>
+              </div>
+            </section>
+          </div>
+
+          <section class="home-panel home-settings-panel" aria-labelledby="home-settings-title">
+            <div class="home-panel-head">
+              <div>
+                <h2 id="home-settings-title" class="home-panel-title">Settings &amp; Environment</h2>
+                <p class="home-panel-subtitle">Active model, providers, sandbox policy, and runtime health</p>
+              </div>
+            </div>
+            <div id="home-settings-kpis" class="home-kpi-grid home-kpi-4" aria-live="polite"></div>
+            <div class="home-settings-visuals">
+              <div class="home-subblock">
+                <div class="home-subhead">
+                  <span class="home-subtitle">MCP Server Health</span>
+                  <span id="home-mcp-summary-meta" class="home-submeta"></span>
+                </div>
+                <div id="home-settings-mcp" class="home-mcp-health"></div>
+              </div>
+              <div class="home-subblock">
+                <div class="home-subhead">
+                  <span class="home-subtitle">Active Coverage</span>
+                  <span class="home-submeta">Enabled vs configured</span>
+                </div>
+                <div id="home-settings-ratios" class="home-ratio-bars"></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
     </div>
   </section>
 
@@ -1013,6 +1111,7 @@
 <script src="/usage.js"></script>
 <script src="/todo_charts.js"></script>
 <script src="/todo.js"></script>
+<script src="/home_charts.js"></script>
 <script src="/home.js"></script>
 </body>
 </html>

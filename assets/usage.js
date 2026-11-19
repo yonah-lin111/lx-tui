@@ -677,10 +677,53 @@ function updateAutoRefresh(intervalMs) {
   }
 }
 
+function syncUsageRangeControls() {
+  const startInput = document.getElementById('custom-start');
+  const endInput = document.getElementById('custom-end');
+  if (startInput && usageState.customStart) { startInput.value = usageState.customStart; }
+  if (endInput && usageState.customEnd) { endInput.value = usageState.customEnd; }
+  for (const btn of document.querySelectorAll('#view-usage .range-btn')) {
+    const isCurrent = (btn.dataset.range || '7d') === usageState.rangePreset;
+    btn.classList.toggle('active', isCurrent);
+    btn.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
+  }
+  const customWrap = document.getElementById('custom-range-wrap');
+  if (customWrap) {
+    customWrap.classList.toggle('hidden', usageState.rangePreset !== 'custom');
+  }
+}
+
+// Home 热力图下钻：定位到目标单日（custom 范围，resolveTimeRange 自动切为小时粒度）。
+function usageFocusDateFromHome(dateKey) {
+  const day = String(dateKey || '').trim();
+  if (!day) { return; }
+  usageState.rangePreset = 'custom';
+  usageState.customStart = day;
+  usageState.customEnd = day;
+  usageState.provider = '';
+  usageState.model = '';
+  usageState.workspaceId = '';
+  usageState.sessionId = '';
+  usageState.activeTab = 'logs';
+  usageState.page = 1;
+  syncUsageRangeControls();
+  if (selects.provider) { selects.provider.setValue(''); }
+  if (selects.model) { selects.model.setValue(''); }
+  if (selects.workspace) { selects.workspace.setValue(''); }
+  if (selects.session) { selects.session.setValue(''); }
+  if (window.__webInit && (window.__webInit.usage === 'done' || window.__webInit.usage === 'running')) {
+    loadUsageDashboard();
+  }
+}
+
 function initUsageDashboard() {
   const now = Date.now();
-  usageState.customStart = toLocalDateKey(now - 6 * 86400000);
-  usageState.customEnd = toLocalDateKey(now);
+  if (!usageState.customStart) {
+    usageState.customStart = toLocalDateKey(now - 6 * 86400000);
+  }
+  if (!usageState.customEnd) {
+    usageState.customEnd = toLocalDateKey(now);
+  }
 
   const startInput = document.getElementById('custom-start');
   const endInput = document.getElementById('custom-end');
@@ -706,18 +749,11 @@ function initUsageDashboard() {
       const preset = btn.dataset.range || '7d';
       usageState.rangePreset = preset;
       usageState.page = 1;
-      for (const other of document.querySelectorAll('#view-usage .range-btn')) {
-        const isCurrent = other === btn;
-        other.classList.toggle('active', isCurrent);
-        other.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
-      }
-      const customWrap = document.getElementById('custom-range-wrap');
-      if (customWrap) {
-        customWrap.classList.toggle('hidden', preset !== 'custom');
-      }
+      syncUsageRangeControls();
       loadUsageDashboard();
     });
   }
+  syncUsageRangeControls();
 
   selects.provider = createSelect(document.getElementById('filter-provider'), {
     ariaLabel: 'Filter by provider',
