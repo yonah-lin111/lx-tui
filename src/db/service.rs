@@ -286,11 +286,21 @@ impl Persistence {
             }
             Effect::CreateTerminalInWorkspace { path } => {
                 let target = layout::canonical_path(&path);
-                let Some(index) = state.workspaces.iter().rposition(|ws| {
-                    ws.cwd
-                        .as_deref()
-                        .is_some_and(|cwd| layout::canonical_path(cwd) == target)
-                }) else {
+                let active_matches = state
+                    .workspaces
+                    .get(state.active_workspace)
+                    .and_then(|ws| ws.cwd.as_deref())
+                    .is_some_and(|cwd| layout::canonical_path(cwd) == target);
+                let index = if active_matches {
+                    Some(state.active_workspace)
+                } else {
+                    state.workspaces.iter().position(|ws| {
+                        ws.cwd
+                            .as_deref()
+                            .is_some_and(|cwd| layout::canonical_path(cwd) == target)
+                    })
+                };
+                let Some(index) = index else {
                     return false;
                 };
                 update::create_terminal_in_workspace(state, index);

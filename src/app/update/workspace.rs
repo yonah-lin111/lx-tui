@@ -242,6 +242,9 @@ fn create_terminal_tab(state: &mut AppState, target: usize) -> Option<PaneId> {
         swap_display_prompt(state, from, target);
     }
     clear_selection(state);
+    if from != target {
+        reset_workspace_switch_transient_state(state, true);
+    }
     super::focus::focus_panes(state);
     created
 }
@@ -382,6 +385,24 @@ pub(crate) fn sync_workspace_cwd(state: &mut AppState, workspace: usize, pane: P
     mark_workspace_layout_dirty(state, target_ws);
 }
 
+/// 切换或切入工作区时统一清理跨工作区残留的拖拽、悬停、Agents 滚动状态并刷新缓存。
+pub(super) fn reset_workspace_switch_transient_state(state: &mut AppState, switched: bool) {
+    state.prompt_drag = None; // 拖拽现场不跨工作区存活
+    state.prompt_recent_hover = None;
+    state.prompt_todo_hover = None;
+    state.prompt_todo_scroll_drag = None;
+    // 编辑中切工作区走提交；todo 的列表/选中/滚动/焦点**不随工作区变化**（全局列表）。
+    commit_todo_edit(state);
+    // Agents 列表随工作区切换：滚动、拖拽与悬停复位，避免旧槽位错位。
+    state.agent_scroll = 0;
+    state.agent_hover = None;
+    state.agent_scroll_drag = None;
+    if switched {
+        super::mark_mention_caches_dirty(state);
+        super::chat::refresh_active_tab_lx_status(state);
+    }
+}
+
 /// 切换当前工作区；越界忽略。
 pub fn switch_workspace(state: &mut AppState, index: usize) {
     if index >= state.workspaces.len() {
@@ -394,23 +415,11 @@ pub fn switch_workspace(state: &mut AppState, index: usize) {
         swap_display_prompt(state, from, index);
     }
     clear_selection(state);
-    state.prompt_drag = None; // 拖拽现场不跨工作区存活
-    state.prompt_recent_hover = None;
-    state.prompt_todo_hover = None;
-    state.prompt_todo_scroll_drag = None;
-    // 编辑中切工作区走提交；todo 的列表/选中/滚动/焦点**不随工作区变化**（全局列表）。
-    commit_todo_edit(state);
+    reset_workspace_switch_transient_state(state, from != index);
     // 只有 Prompt 持焦点时才交回主区：Todo 焦点按设计不随工作区变化，
     // 侧栏自己刚点的也不该被切换动作抢走。
     if state.prompt_focused() {
         super::focus::focus_panes(state);
-    }
-    // Agents 列表随工作区切换：滚动与悬停复位，避免旧槽位错位。
-    state.agent_scroll = 0;
-    state.agent_hover = None;
-    if from != index {
-        super::mark_mention_caches_dirty(state);
-        super::chat::refresh_active_tab_lx_status(state);
     }
 }
 
@@ -534,9 +543,7 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     if removed_active {
         state.active_workspace = state.active_workspace.min(state.workspaces.len() - 1);
         state.workspaces[state.active_workspace].pty_active = true;
-        state.agent_scroll = 0;
-        state.agent_hover = None;
-        state.agent_scroll_drag = None;
+        reset_workspace_switch_transient_state(state, true);
     } else if target < state.active_workspace {
         state.active_workspace -= 1;
     }

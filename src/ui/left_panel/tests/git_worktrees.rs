@@ -286,4 +286,34 @@ fn opened_git_worktree_connectors_and_names_use_non_bold_cyan() {
         .count() as u16;
     assert_eq!(hovered[(feat_name_x, feat_y)].fg, Color::Cyan);
     assert_eq!(hovered[(feat_name_x, feat_y)].bg, Color::Indexed(240));
+
+    // Active child keeps ❯ non-cyan, initial * and duplicate suffix N keep accent().
+    state.workspace_hover = None;
+    push_git_workspace(
+        &mut state,
+        "notes 2",
+        "/repo/.worktrees/notes-dup",
+        git_info("/repo", "/repo/.worktrees/notes-dup", true, Some("notes")),
+    );
+    state.workspaces[3].is_initial = true;
+    state.active_workspace = 3;
+    let lines = render_lines(&state);
+    let buf = render_buffer(&state);
+    let dup_y = parent_row + 3;
+    let dup_line = &lines[dup_y as usize];
+    let marker_x = dup_line[..dup_line.find("❯").expect("active marker")]
+        .chars()
+        .count() as u16;
+    let suffix_x = dup_line[..dup_line.find(" 2").expect("dup suffix")]
+        .chars()
+        .count() as u16
+        + 1;
+    let star_x = dup_line[..dup_line.find('*').expect("initial star")]
+        .chars()
+        .count() as u16;
+    assert_eq!(buf[(marker_x, dup_y)].fg, Color::Reset);
+    assert_eq!(buf[(suffix_x, dup_y)].fg, Color::Cyan);
+    assert!(buf[(suffix_x, dup_y)].modifier.contains(Modifier::BOLD));
+    assert_eq!(buf[(star_x, dup_y)].fg, Color::Cyan);
+    assert!(buf[(star_x, dup_y)].modifier.contains(Modifier::BOLD));
 }

@@ -123,16 +123,27 @@ fn worktree_trigger(entry_path: &str, repo_root: &str) -> TrustTrigger {
 
 #[test]
 fn grant_on_worktree_open_creates_child_and_main_checkout() {
+    let base = workspace_dir("worktree-open");
+    let _ = std::fs::remove_dir_all(&base);
+    let repo_raw = base.join("repo");
+    let wt_raw = repo_raw.join(".wt/feat");
+    std::fs::create_dir_all(&wt_raw).expect("temp wt dir");
+    let repo = std::fs::canonicalize(&repo_raw).unwrap_or(repo_raw);
+    let wt = std::fs::canonicalize(&wt_raw).unwrap_or(wt_raw);
+
     let mut state = AppState::demo();
     open_trust_dialog(
         &mut state,
-        PathBuf::from("/repo"),
-        worktree_trigger("/repo/.wt/feat", "/repo"),
+        repo.clone(),
+        worktree_trigger(
+            wt.to_str().expect("utf8 path"),
+            repo.to_str().expect("utf8 path"),
+        ),
     );
     apply_overlay_key(&mut state, OverlayKey::Enter);
     assert!(matches!(
         state.effects.as_slice(),
-        [Effect::GrantTrust { path, .. }, ..] if path == std::path::Path::new("/repo")
+        [Effect::GrantTrust { path, .. }, ..] if *path == repo
     ));
     assert_eq!(
         state.workspaces.len(),
@@ -142,15 +153,16 @@ fn grant_on_worktree_open_creates_child_and_main_checkout() {
     let child = state
         .workspaces
         .iter()
-        .find(|workspace| workspace.cwd.as_deref() == Some(std::path::Path::new("/repo/.wt/feat")))
+        .find(|workspace| workspace.cwd.as_deref() == Some(wt.as_path()))
         .expect("worktree workspace created");
     assert!(child.git.as_ref().is_some_and(|git| git.is_linked));
     let main = state
         .workspaces
         .iter()
-        .find(|workspace| workspace.cwd.as_deref() == Some(std::path::Path::new("/repo")))
+        .find(|workspace| workspace.cwd.as_deref() == Some(repo.as_path()))
         .expect("main checkout auto-opened");
     assert!(!main.git.as_ref().expect("git metadata").is_linked);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]

@@ -461,3 +461,26 @@ pub(crate) fn reveal_active_tab(state: &mut AppState, view: &ui::layout::ViewLay
     let max = tab_bar.max_scroll;
     update::set_tab_scroll(state, offset, max);
 }
+
+/// 当异步效应（如工作区恢复/新建终端标签）改变了当前工作区或激活标签时，补齐滚入可视区。
+pub(crate) fn reveal_ws_tab_if_changed(
+    state: &mut AppState,
+    view: &ui::layout::ViewLayout,
+    last: &mut (usize, usize, usize),
+    dirty: &mut bool,
+) {
+    let current = (
+        state.active_workspace,
+        state.active_workspace().active_tab,
+        state.active_workspace().tabs.len(),
+    );
+    if current == *last {
+        return;
+    }
+    if current.0 != last.0 {
+        ensure_workspace_visible(state, view);
+    }
+    reveal_active_tab(state, view);
+    *last = current;
+    *dirty = true;
+}

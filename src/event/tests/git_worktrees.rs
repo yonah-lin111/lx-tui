@@ -268,5 +268,90 @@ fn unopened_worktree_menu_copy_path_and_open_actions() {
     assert_eq!(state.prompt_root.as_deref(), Some(feat.as_path()));
     assert!(state.prompt_focused());
 
+    // 4. Untrusted worktree: NewTerminal asks trust -> accepted opens & appends terminal;
+    //    if directory vanished while waiting in trust modal, confirming prunes and warns.
+    let untrusted_base = std::env::temp_dir().join(format!(
+        "lx-tui-event-unopened-untrusted-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&untrusted_base);
+    let untrusted_repo_raw = untrusted_base.join("repo");
+    let untrusted_wt_raw = untrusted_repo_raw.join(".worktrees/wt-new");
+    let untrusted_gone_raw = untrusted_repo_raw.join(".worktrees/wt-gone");
+    std::fs::create_dir_all(&untrusted_wt_raw).unwrap();
+    std::fs::create_dir_all(&untrusted_gone_raw).unwrap();
+    let untrusted_repo = std::fs::canonicalize(&untrusted_repo_raw).unwrap_or(untrusted_repo_raw);
+    let untrusted_wt = std::fs::canonicalize(&untrusted_wt_raw).unwrap_or(untrusted_wt_raw);
+    let untrusted_gone = std::fs::canonicalize(&untrusted_gone_raw).unwrap_or(untrusted_gone_raw);
+
+    let mut state2 = demo_terminal();
+    state2.workspaces[0].name = "untrusted-main".to_string();
+    state2.workspaces[0].cwd = Some(untrusted_repo.clone());
+    state2.workspaces[0].git = Some(WorkspaceGit {
+        repo_root: untrusted_repo.clone(),
+        checkout_path: untrusted_repo.clone(),
+        is_linked: false,
+        branch: Some("main".to_string()),
+        main_branch: Some("main".to_string()),
+    });
+    state2.agent_scroll = 3;
+    state2.agent_hover = Some(1);
+    let mut persistence2 = crate::db::service::Persistence::with_database(
+        crate::db::Database::open(&untrusted_base.join("lx.db")).expect("db2"),
+    );
+
+    let target_new = crate::app::state::UnopenedWorktreeTarget {
+        repo_root: untrusted_repo.clone(),
+        path: untrusted_wt.clone(),
+        branch: Some("feat-new".to_string()),
+        main_branch: Some("main".to_string()),
+    };
+    update::open_unopened_worktree_menu(&mut state2, target_new, (2, 2));
+    if let Some(crate::app::overlay::Overlay::Menu(menu)) = state2.overlay.as_mut() {
+        menu.selected = 1; // NewTerminal
+    }
+    update::activate_menu(&mut state2);
+    persistence2.pump(&mut state2);
+    assert!(matches!(
+        state2.overlay,
+        Some(crate::app::overlay::Overlay::TrustWorkspace(_))
+    ));
+    update::apply_overlay_key(&mut state2, crate::app::actions::OverlayKey::Enter);
+    persistence2.pump(&mut state2);
+    assert_eq!(state2.workspaces.len(), 2);
+    assert_eq!(state2.active_workspace, 1);
+    assert_eq!(state2.workspaces[1].tabs.len(), 2);
+    assert_eq!(state2.agent_scroll, 0);
+    assert!(state2.agent_hover.is_none());
+
+    // Vanished directory while waiting on TrustWorkspace modal must be pruned without opening.
+    let target_gone = crate::app::state::UnopenedWorktreeTarget {
+        repo_root: untrusted_repo.clone(),
+        path: untrusted_gone.clone(),
+        branch: Some("feat-gone".to_string()),
+        main_branch: Some("main".to_string()),
+    };
+    state2.repo_worktrees.insert(
+        untrusted_repo,
+        vec![crate::git::WorktreeEntry {
+            path: untrusted_gone.clone(),
+            branch: Some("feat-gone".to_string()),
+            is_bare: false,
+        }],
+    );
+    update::open_unopened_worktree_menu(&mut state2, target_gone, (2, 2));
+    if let Some(crate::app::overlay::Overlay::Menu(menu)) = state2.overlay.as_mut() {
+        menu.selected = 2; // OpenPrompt
+    }
+    update::activate_menu(&mut state2);
+    if let Some(Effect::CheckTrust { path, trigger, .. }) = state2.effects.pop() {
+        std::fs::remove_dir_all(&untrusted_gone).unwrap();
+        update::open_trust_dialog(&mut state2, path, trigger);
+    }
+    update::apply_overlay_key(&mut state2, crate::app::actions::OverlayKey::Enter);
+    assert_eq!(state2.workspaces.len(), 2, "missing dir must not open");
+    assert!(state2.toast.is_some());
+
+    let _ = std::fs::remove_dir_all(&untrusted_base);
     let _ = std::fs::remove_dir_all(&base);
 }

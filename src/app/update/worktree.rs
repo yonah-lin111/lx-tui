@@ -253,6 +253,10 @@ pub(super) fn open_worktree_checkout_with_action(
     main_branch: Option<String>,
     after: WorktreeOpenAction,
 ) {
+    if !path.is_dir() {
+        prune_missing_unopened_worktree(state, &repo_root, &path);
+        return;
+    }
     let canonical = canonical_or_original(&path);
     open_worktree_checkout(state, path, branch, is_linked, repo_root, main_branch);
     match after {
@@ -355,9 +359,8 @@ pub(super) fn open_worktree_checkout(
         swap_display_prompt(state, from, child);
     }
     clear_selection(state);
+    super::workspace::reset_workspace_switch_transient_state(state, true);
     super::focus::focus_panes(state);
-    // 新工作区直接激活（不经 switch_workspace），新 lx 窗格同样需要立即解析模型。
-    super::chat::refresh_active_tab_lx_status(state);
     ensure_main_workspace(state, child);
 }
 
@@ -403,6 +406,7 @@ pub fn open_unopened_worktree_with_action(
     target: UnopenedWorktreeTarget,
     action: WorktreeOpenAction,
 ) {
+    state.workspace_unopened_hover = None;
     if let Some(index) = open_workspace_for_checkout(state, &target.path) {
         match action {
             WorktreeOpenAction::Focus => {
@@ -419,36 +423,8 @@ pub fn open_unopened_worktree_with_action(
         ensure_main_workspace(state, index);
         return;
     }
-    state.workspace_unopened_hover = None;
     if !target.path.is_dir() {
-        if let Some(entries) = state.repo_worktrees.get_mut(&target.repo_root) {
-            entries.retain(|entry| !same_checkout_path(&entry.path, &target.path));
-        }
-        if !state.repo_has_linked_worktrees(&target.repo_root) {
-            state
-                .shown_git_worktrees
-                .retain(|root| *root != target.repo_root);
-            state
-                .collapsed_groups
-                .retain(|group| *group != target.repo_root);
-        }
-        if let Some(main_cwd) = state.workspaces.iter().find_map(|ws| {
-            ws.git
-                .as_ref()
-                .filter(|git| !git.is_linked && git.repo_root == target.repo_root)
-                .and_then(|_| ws.cwd.clone())
-        }) {
-            request_git_refresh(state, &main_cwd);
-        }
-        show_toast(
-            state,
-            Toast::new(
-                ToastKind::Danger,
-                text::TOAST_DIRECTORY_NOT_FOUND,
-                None,
-                Instant::now(),
-            ),
-        );
+        prune_missing_unopened_worktree(state, &target.repo_root, &target.path);
         return;
     }
     let path = canonical_or_original(&target.path);
@@ -465,6 +441,43 @@ pub fn open_unopened_worktree_with_action(
             after: action,
         },
     });
+}
+
+fn prune_missing_unopened_worktree(state: &mut AppState, repo_root: &Path, path: &Path) {
+    let canon_root = canonical_or_original(repo_root);
+    if let Some(entries) = state.repo_worktrees.get_mut(repo_root) {
+        entries.retain(|entry| !same_checkout_path(&entry.path, path));
+    }
+    if canon_root != repo_root
+        && let Some(entries) = state.repo_worktrees.get_mut(&canon_root)
+    {
+        entries.retain(|entry| !same_checkout_path(&entry.path, path));
+    }
+    if !state.repo_has_linked_worktrees(repo_root) {
+        state
+            .shown_git_worktrees
+            .retain(|root| !same_checkout_path(root, repo_root));
+        state
+            .collapsed_groups
+            .retain(|group| !same_checkout_path(group, repo_root));
+    }
+    if let Some(main_cwd) = state.workspaces.iter().find_map(|ws| {
+        ws.git
+            .as_ref()
+            .filter(|git| !git.is_linked && same_checkout_path(&git.repo_root, repo_root))
+            .and_then(|_| ws.cwd.clone())
+    }) {
+        request_git_refresh(state, &main_cwd);
+    }
+    show_toast(
+        state,
+        Toast::new(
+            ToastKind::Danger,
+            text::TOAST_DIRECTORY_NOT_FOUND,
+            None,
+            Instant::now(),
+        ),
+    );
 }
 
 /// 切换工作区分组折叠：按仓库根路径记录；仅当开启列表或存在已打开子项时生效。

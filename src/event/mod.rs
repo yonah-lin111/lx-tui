@@ -277,6 +277,11 @@ async fn run_loop(
     let mut last_rects: Vec<(PaneId, Rect)> = Vec::new();
     let mut last_screen = Rect::ZERO;
     let mut last_compact = state.compact_restore.is_some();
+    let mut last_active_ws_tab = (
+        state.active_workspace,
+        state.active_workspace().active_tab,
+        state.active_workspace().tabs.len(),
+    );
     // UI 渲染缓存：跨帧复用历史几何快照；按窗格隔离，窗格集合变化时清理。
     let mut ui_cache = ui::RenderCache::default();
     // PTY 输出后的 cwd 去抖检查时刻；空闲时不设置、不轮询。
@@ -469,6 +474,12 @@ async fn run_loop(
         {
             dirty = true;
         }
+        session::reveal_ws_tab_if_changed(
+            state,
+            &geometry.view,
+            &mut last_active_ws_tab,
+            &mut dirty,
+        );
         if let Some(rows) = ui::agent_list_rows(&geometry.view, state)
             && update::clamp_agent_scroll(state, rows)
         {

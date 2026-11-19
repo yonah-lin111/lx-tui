@@ -35,8 +35,7 @@ pub(crate) fn menu_title(state: &AppState, menu: &Menu) -> String {
                 target
                     .path
                     .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(str::to_string)
+                    .map(|name| name.to_string_lossy().into_owned())
             })
             .unwrap_or_else(|| text::MENU_TITLE_WORKSPACE.to_string()),
         OverlayTarget::WorkspaceHistory(index) => state
