@@ -1,6 +1,6 @@
 # Settings Sandbox 脏点误报修复、`lx` 消息列表 `Cmd+C` 复制修复与 `lx` 设置生效机制分析 — 设计文档
 
-> 状态：**执行中**（在 `.worktrees/sandbox-dirty-lx-copy-and-settings-reload` 工作区按 [task.md](task.md) 落地 Bug 1 与 Bug 2；需求三本次仅输出完整分析与未来改造蓝图，不改跨进程重载代码）
+> 状态：**已完成，等待用户确认是否合并到 `dev`**（工作区：`.worktrees/sandbox-dirty-lx-copy-and-settings-reload`，分支：`feature/sandbox-dirty-lx-copy-and-settings-reload`；Bug 1 与 Bug 2 已按 [task.md](task.md) 完成实现、单测与门禁校验；需求三本次仅输出完整分析与未来改造蓝图，不改跨进程重载代码）
 > 日期：2026-11-19
 > 参考源码仓库（均已通过 `codebase-memory-mcp` / `codegraph` 与源码实查核验）：
 > - `/Users/yonah/projects/agent/codex-main`（`codex-rs/tui/src/app/session_lifecycle.rs`、`codex-rs/tui/src/app/new_session.rs`、`codex-rs/tui/src/app/config_persistence.rs`、`codex-rs/core/src/config/runtime_refresh.rs`、`codex-rs/core/src/session/config_refresh.rs`、`codex-rs/core/src/session/turn_context.rs`、`codex-rs/app-server/src/skills_watcher.rs`）

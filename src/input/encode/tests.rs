@@ -491,7 +491,10 @@ fn super_c_forwarding_requires_both_kitty_and_allow_flag() {
     // Super+Shift+C 在 Kitty 下不受纯 Super+C 拦截影响。
     assert_eq!(
         encode_key_with_super_c(
-            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER | KeyModifiers::SHIFT),
+            KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyModifiers::SUPER | KeyModifiers::SHIFT
+            ),
             kitty,
             false
         ),

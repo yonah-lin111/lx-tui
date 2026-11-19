@@ -1134,7 +1134,10 @@ fn lx_view_cmd_c_copies_message_list_selection_with_pane_toast() {
 
     assert!(dirty);
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
-    assert_eq!(lx.input, "keep my draft", "Cmd+C with selection keeps draft");
+    assert_eq!(
+        lx.input, "keep my draft",
+        "Cmd+C with selection keeps draft"
+    );
     assert!(
         state.toast.is_none(),
         "lx copy toast must stay inside pane.lx.toast"

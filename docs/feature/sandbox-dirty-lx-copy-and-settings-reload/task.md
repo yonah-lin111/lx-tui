@@ -1,6 +1,6 @@
 # Settings Sandbox 脏点误报修复、`lx` 消息列表 `Cmd+C` 复制修复与 `lx` 设置生效机制分析 — 执行任务清单
 
-> 状态：**执行中**（工作区：`.worktrees/sandbox-dirty-lx-copy-and-settings-reload`，分支：`feature/sandbox-dirty-lx-copy-and-settings-reload`）
+> 状态：**已完成，等待用户确认是否合并到 `dev`**（工作区：`.worktrees/sandbox-dirty-lx-copy-and-settings-reload`，分支：`feature/sandbox-dirty-lx-copy-and-settings-reload`）
 > 日期：2026-11-19
 > 设计依据：[design.md](design.md)
 > 阶段划分：P0（审核与开工门槛）→ P1（Bug 1：Sandbox 脏状态基线修复与 Node 回归测试）→ P2（Bug 2：外层 `lx-tui` `Cmd+C` 白名单转发 + 内层 `lx` `LxInput::Copy` 纯复制拆分）→ P3（端到端与单元测试补齐）→ P4（定向校验、全量门禁与人工验收清单）。
@@ -95,22 +95,26 @@
 
 ## P3. 影响面复核与测试完整性检查
 
-- [ ] 使用 `grep` 核对全仓是否存在残留旧断言（例如其他测试文件中断言 `Super+C` 产生 `LxInput::Clear` 或断言 `updateSandboxDirtyDots`）。
-- [ ] 检查所有新增/修改文件的行数，确认生产文件 `< 1000` 行、测试文件 `< 1500` 行，无 `unwrap()` / `expect()` 泄漏到生产代码，无中文可见文案泄漏到 TUI / Web UI。
+- [x] 使用 `grep` 核对全仓是否存在残留旧断言（例如其他测试文件中断言 `Super+C` 产生 `LxInput::Clear` 或断言 `updateSandboxDirtyDots`）。
+- [x] 检查所有新增/修改文件的行数，确认生产文件 `< 1000` 行、测试文件 `< 1500` 行，无 `unwrap()` / `expect()` 泄漏到生产代码，无中文可见文案泄漏到 TUI / Web UI。
 
 ---
 
 ## P4. 精确校验与全量门禁（优先使用 `rtk`）
 
-- [ ] 定向测试（受影响模块）：
-  - `rtk cargo test --test web_assets`
-  - `rtk cargo test input::encode::`
-  - `rtk cargo test input::tests::`
-  - `rtk cargo test event::tests::focus_and_paste`
-  - `rtk cargo test app::update::`
-- [ ] 静态检查与格式化门禁：
-  - `rtk cargo fmt --check`
-  - `rtk cargo clippy --all-targets -- -D warnings`
+- [x] 定向测试（受影响模块）：
+  - `rtk cargo test --test web_assets`（4 passed）
+  - `rtk cargo test --lib input::encode::`（14 passed）
+  - `rtk cargo test --lib input::tests::`（74 passed）
+  - `rtk cargo test --lib event::tests::focus_and_paste`（24 passed）
+  - `rtk cargo test --lib event::tests::lx_view`（16 passed）
+  - `rtk cargo test --lib event::tests::terminal`（12 passed）
+  - `rtk cargo test --lib event::tests::agent_menu`（22 passed）
+  - `rtk cargo test --lib event::standalone::tests::`（11 passed）
+  - `rtk cargo test --lib app::update::`（1178 passed）
+- [x] 静态检查与格式化门禁：
+  - `rtk cargo fmt --check`（通过）
+  - `rtk cargo clippy --all-targets -- -D warnings`（0 errors）
 - [ ] 提示用户使用 `cargo run` 进行交互式确认：
   1. Settings → Sandbox Tab：无改动时无黄点，改动后亮黄点，Reset/Save 后黄点消失，且其他 Tab 保存不再误触发 `sandbox.json` 重写；
   2. 工作区终端窗格中启动 `lx`：拖选消息列表文本后 `Cmd+C` 可正常复制并显示窗格内 `Copied` 提示；输入框有草稿且无选区时 `Cmd+C` 不清空草稿；`claude` 窗格按 `Cmd+C` 不误插入 `c`。
