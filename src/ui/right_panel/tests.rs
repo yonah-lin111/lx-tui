@@ -62,8 +62,9 @@ fn tabs_render_on_top_border_with_accent_active() {
     assert_eq!(prompt_tab, RightTab::Prompt, "默认激活 Prompt");
     assert_eq!(todo_tab, RightTab::Todo);
 
-    // 顶边框整行含两个 tab 文案。
+    // 顶边框整行含两个 tab 文案与 `│` 分隔符。
     let border = panel_row(&buffer, &view, view.right_panel.y);
+    assert!(border.contains("┌ Prompt │ Todo ─"), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_PROMPT_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_TODO_LABEL), "{border:?}");
 
@@ -206,6 +207,10 @@ fn tabs_drop_trailing_when_narrow() {
         !border.contains(text::RIGHT_TAB_TODO_LABEL),
         "尾部 tab 必须丢弃: {border:?}"
     );
+    assert!(
+        !border.contains('│'),
+        "只剩单个 tab 时不得残留多余竖线分隔符: {border:?}"
+    );
 
     // 连 Prompt 都放不下：整排 tab 不画，顶边框两端圆角仍在。
     state.prompt_width = 10;
@@ -274,13 +279,9 @@ fn tab_hit_areas() {
         );
     }
 
-    // tab 之间的那一列 `─` 不是命中区。
+    // tab 之间的那一列 `│` 不是命中区。
     let gap = rects[0].1.right();
-    assert_eq!(
-        rows[(gap, row)].symbol(),
-        text::DIVIDER_MID,
-        "tab 之间是 `─`"
-    );
+    assert_eq!(rows[(gap, row)].symbol(), "│", "tab 之间使用 `│` 分隔");
     assert_eq!(tab_at(panel, gap, row), None, "分隔符不命中");
 
     // 顶边框右侧空白属于容器控件区，但不算 tab。
