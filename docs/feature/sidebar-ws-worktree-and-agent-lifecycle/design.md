@@ -375,7 +375,7 @@ RestartPanePty { pane: crate::tiling::PaneId },
    - `pane.terminal_agent_command = (!command.is_empty()).then_some(command.clone());`
    - `pane.agent = Some(PaneAgentSnapshot { kind: agent_kind, state: AgentState::Idle, title: None });`
    - 若 `!command.is_empty()`：设置 `pane.pending_launch = Some(PendingAgentLaunch { command, at: now + AGENT_LAUNCH_DELAY })` 与 `pane.restoring_agent = Some((agent_kind, now + TERMINAL_AGENT_RESTORE_GRACE))`；
-   - 标记布局脏位 `workspace::mark_pane_layout_dirty(state, pane_id)` 并切换聚焦该窗格视图（或保持当前视图？建议保持或聚焦到该窗格以便观察重启输出——调用 `focus_agent_pane_view(state, pane_id, PaneView::Terminal)` 可直接切到终端窗格看重启过程，若不希望跳转也可只重启不切视图，不过点击 Restart 后在对应窗格看到重拉起更直观，这里保留原窗口焦点或在测试中明确约定：建议**不强行打断当前窗格焦点，仅原地重启；或与 `NewAgent` 不同，保留当前视图焦点**，待验证细节时保持简洁只改窗格状态即可）；
+   - 标记布局脏位 `workspace::mark_pane_layout_dirty(state, pane_id)`，**不强行打断当前窗格焦点**，并同步清理指向 `pane_id` 的残留终端选区与拖拽/自动滚动状态；
    - 推入 `Effect::RestartPanePty { pane: pane_id }`。
 4. 在事件循环（`src/event/mod.rs` / `src/event/session.rs`）处理 `Effect::RestartPanePty { pane }`：
    - 若 `sessions.remove(&pane)` 返回 `Some(mut old)`，调用 `old.kill()` 杀掉旧 PTY 子进程；
@@ -398,8 +398,8 @@ pub terminal_agent_exited: bool,
    - 若 `self.agent` 为 `Some(snap)` → 返回 `Some((snap.kind, snap.state))`；
    - 否则若 `self.terminal_agent_exited` 且 `let Some((kind, _)) = self.terminal_agent_title.as_ref()` → 返回 `Some((kind, AgentState::Idle))`（`AgentState::Idle` 在 `text::agent_status_dot` 对应空心圆 `○`，`style::agent_status` 对应 `style::muted()` 灰色）；
    - 否则 `None`。
-2. **`AppState::agent_entries_for_workspace`（`src/app/state/compact.rs:46`）**：
-   - 将 `if let Some(snapshot) = pane.agent.as_ref()` 改为 `if let Some((kind, agent_state)) = pane.retained_terminal_agent()`，使已退出但有标题/Prompt 绑定的终端 Agent 照常出现在侧栏列表中。
+2. **`AppState::agent_entries_for_workspace`（`src/app/state/compact.rs:46`）与 `AppState::agent_entry_count`（`src/app/state.rs:854`）**：
+   - 将 `if let Some(snapshot) = pane.agent.as_ref()` / `if pane.agent.is_some()` 统一改为 `pane.retained_terminal_agent()`，使已退出但有标题/Prompt 绑定的终端 Agent 既出现在侧栏列表，又纳入命中/滚动计数。
 3. **`Pane::accepts_agent_title` & `Pane::agent_title_override`**：
    - `accepts_agent_title(SidebarAgentKind::Terminal(agent))`：当 `self.agent.as_ref().is_some_and(|s| s.kind == agent)` **或** `(self.terminal_agent_exited && self.terminal_agent_title.as_ref().is_some_and(|(k, _)| *k == agent))` 时返回 `true`（允许在已退出保留态继续 `Edit title` / 改绑 Prompt）。
 

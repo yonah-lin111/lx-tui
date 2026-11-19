@@ -103,7 +103,7 @@
   - `Pane` 新增 `pub terminal_agent_exited: bool`；
   - 新增 `retained_terminal_agent()`；
   - 更新 `accepts_agent_title` 与 `agent_title_override` 支持已退出保留态
-- [x] 修改 `src/app/state/compact.rs`：`agent_entries_for_workspace` 使用 `pane.retained_terminal_agent()`
+- [x] 修改 `src/app/state/compact.rs` & `src/app/state.rs`：`agent_entries_for_workspace` 与 `agent_entry_count()` 统一使用 `pane.retained_terminal_agent()`
 - [x] 修改 `src/app/update/pane/runtime.rs`：
   - `update_pane_agent` 在 `next == None` 时，若有 `terminal_agent_title` 则保留标题与 `terminal_agent_command`（缺省回退 `launch_names(prev)[0]`），置 `terminal_agent_exited = true`；
   - `update_pane_agent` 在 `next == Some(snap)` 时清除 `terminal_agent_exited = false`，并将现有 `terminal_agent_title` 同步关联到新 `snap.kind`（同时更新不匹配的默认命令）
@@ -132,3 +132,4 @@
   - `cargo clippy --all-targets -- -D warnings`
   - `cargo test`
 - [x] 整理最终变更总结并汇报
+- [x] 执行三路对抗式代码审查并完成 `review.md` 中全部 P0–P3 项修复与回归测试（`373050b8`、`98fc8732`、`2a218830`）

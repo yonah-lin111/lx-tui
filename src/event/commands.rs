@@ -262,3 +262,42 @@ fn validate_referenced_path(
     }
     Ok(canonical)
 }
+
+/// `@` 提及面板需要缓存且无在途扫描时，发起后台扫描并投递回主循环（未聚焦不扫）。
+pub(crate) fn pump_mention_scan(state: &mut AppState, sender: &mpsc::UnboundedSender<AppEvent>) {
+    if !state.prompt_focused() {
+        return;
+    }
+    let prompt = state.prompt.id();
+    let Some((generation, root)) = state.prompt.take_mention_scan_request() else {
+        return;
+    };
+    let sender = sender.clone();
+    tokio::task::spawn_blocking(move || {
+        let entries = crate::files::scan(&root);
+        let _ = sender.send(AppEvent::MentionScanned {
+            prompt,
+            generation,
+            entries,
+        });
+    });
+}
+
+/// lx `@` 面板需要扫描的窗格：取走请求并在后台按根扫描（同一根在 pane 内缓存）。
+pub(crate) fn pump_lx_mention_scan(state: &mut AppState, sender: &mpsc::UnboundedSender<AppEvent>) {
+    for (pane, owner, generation, root) in crate::app::update::take_lx_mention_scan_requests(state)
+    {
+        let sender = sender.clone();
+        let scan_root = root.clone();
+        tokio::task::spawn_blocking(move || {
+            let entries = crate::files::scan(&scan_root);
+            let _ = sender.send(AppEvent::LxMentionScanned {
+                pane,
+                owner,
+                generation,
+                root,
+                entries,
+            });
+        });
+    }
+}
