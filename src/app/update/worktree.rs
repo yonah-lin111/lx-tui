@@ -180,6 +180,7 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
 /// 保证父项始终位于全部子项之前；激活索引随插入平移。返回插入的主工作区索引。
 pub fn ensure_main_workspace(state: &mut AppState, index: usize) -> Option<usize> {
     let child = state.workspaces.get(index)?;
+    let child_pty_active = child.pty_active;
     let git = child.git.as_ref()?;
     if !git.is_linked {
         return None;
@@ -219,6 +220,7 @@ pub fn ensure_main_workspace(state: &mut AppState, index: usize) -> Option<usize
     });
     let mut workspace = Workspace::single_terminal(name, Some(repo_root.clone()));
     workspace.name_is_manual = saved_manual.is_some();
+    workspace.pty_active = child_pty_active;
     workspace.git = Some(WorkspaceGit {
         repo_root: repo_root.clone(),
         checkout_path: repo_root.clone(),

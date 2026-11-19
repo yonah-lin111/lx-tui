@@ -972,3 +972,22 @@ CREATE TABLE IF NOT EXISTS workspace_agent (
 CREATE INDEX IF NOT EXISTS idx_workspace_agent_ws
     ON workspace_agent(workspace_id, tab_position, pane_ordinal);
 "#;
+
+/// v37：活跃工作区列表（顺序与当前激活项）、Git 分组展开/折叠状态（含 `Show git worktrees`）。
+/// `workspace_agent.terminal_agent_exited` 列在迁移事务内按 `column_exists` 幂等补齐。
+pub(super) const SCHEMA_V37_ACTIVE_WS_AND_AGENT_EXIT: &str = r#"
+CREATE TABLE IF NOT EXISTS workspace_open (
+    position INTEGER PRIMARY KEY CHECK (position >= 0),
+    workspace_id TEXT NOT NULL
+        REFERENCES workspace(external_id) ON DELETE CASCADE,
+    is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1))
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_open_ws
+    ON workspace_open(workspace_id);
+
+CREATE TABLE IF NOT EXISTS workspace_git_group_state (
+    repo_root TEXT PRIMARY KEY,
+    shown_git_worktrees INTEGER NOT NULL DEFAULT 0 CHECK (shown_git_worktrees IN (0, 1)),
+    collapsed INTEGER NOT NULL DEFAULT 0 CHECK (collapsed IN (0, 1))
+);
+"#;

@@ -1,0 +1,223 @@
+use std::path::PathBuf;
+
+use super::*;
+use crate::app::state::{AgentTitleOverride, AppState, PaneKind, Tab, Workspace};
+use crate::app::update;
+use crate::db::Database;
+use crate::db::workspace_active::{
+    PersistedActiveWorkspaces, PersistedGitGroupState, PersistedOpenWorkspace,
+};
+use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lx-tui-active-ws-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::canonicalize(&dir).unwrap_or(dir)
+}
+
+#[test]
+fn restore_active_workspaces_keeps_previous_active_when_startup_cwd_is_present_and_lazy_ptys() {
+    let root = temp_dir("restore-existing-cwd");
+    let ws1 = root.join("ws1");
+    let ws2 = root.join("ws2");
+    let gone = root.join("gone");
+    let untrusted = root.join("untrusted");
+    std::fs::create_dir_all(&ws1).unwrap();
+    std::fs::create_dir_all(&ws2).unwrap();
+    std::fs::create_dir_all(&untrusted).unwrap();
+
+    let db = Database::open(&root.join("lx.db")).expect("db");
+    db.trust_workspace(&ws1, "ws1").unwrap();
+    db.trust_workspace(&ws2, "ws2").unwrap();
+
+    // Save 2-tab layout on background workspace ws2 so we verify layout restores without eager PTY.
+    let mut bg_ws = Workspace::single_terminal("ws2".into(), Some(ws2.clone()));
+    bg_ws.tabs.push(Tab::single_terminal());
+    let bg_pane = bg_ws.tabs[0].root_pane().unwrap();
+    {
+        let pane = bg_ws.tabs[0].pane_mut(bg_pane).unwrap();
+        pane.kind = PaneKind::Terminal;
+        pane.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Codex,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_title =
+            Some((AgentKind::Codex, AgentTitleOverride::custom("BG Codex")));
+        pane.terminal_agent_command = Some("codex".into());
+    }
+    db.save_workspace_layout(&ws2, &bg_ws.to_persisted_layout())
+        .unwrap();
+
+    db.save_active_workspaces(&PersistedActiveWorkspaces {
+        open: vec![
+            PersistedOpenWorkspace {
+                path: ws1.clone(),
+                name: "ws1".into(),
+                is_active: false,
+            },
+            PersistedOpenWorkspace {
+                path: gone,
+                name: "gone".into(),
+                is_active: false,
+            },
+            PersistedOpenWorkspace {
+                path: untrusted,
+                name: "untrusted".into(),
+                is_active: false,
+            },
+            PersistedOpenWorkspace {
+                path: ws2.clone(),
+                name: "ws2".into(),
+                is_active: true,
+            },
+        ],
+        groups: vec![PersistedGitGroupState {
+            repo_root: ws1.clone(),
+            shown_git_worktrees: true,
+            collapsed: true,
+        }],
+    })
+    .unwrap();
+
+    let mut persistence = Persistence::with_database(db);
+    let mut state = AppState::demo();
+    state.workspaces[0] = Workspace::single_terminal("ws1".into(), Some(ws1.clone()));
+    state.workspaces[0].prompt = None;
+
+    persistence.load_workspace_history(&mut state);
+    assert!(persistence.restore_active_workspaces(&mut state));
+
+    assert_eq!(state.workspaces.len(), 2);
+    assert_eq!(state.workspaces[0].cwd.as_deref(), Some(ws1.as_path()));
+    assert_eq!(state.workspaces[1].cwd.as_deref(), Some(ws2.as_path()));
+    assert!(state.workspaces[0].is_initial);
+    assert!(!state.workspaces[1].is_initial);
+    // Previous active was ws2 (index 1), even though startup cwd is ws1.
+    assert_eq!(state.active_workspace, 1);
+    assert!(state.workspaces[1].prompt.is_none());
+    assert!(state.workspaces[0].prompt.is_some());
+    // Active workspace has pty_active = true, background workspace stays lazy (pty_active = false).
+    assert!(!state.workspaces[0].pty_active);
+    assert!(state.workspaces[1].pty_active);
+    assert_eq!(state.workspaces[1].tabs.len(), 2);
+    assert_eq!(state.shown_git_worktrees, vec![ws1.clone()]);
+    assert_eq!(state.collapsed_groups, vec![ws1.clone()]);
+
+    // Now test the inverse: startup_cwd = ws1, previous active = ws1, so ws2 is background (pty_active = false).
+    // Verify background restoring_agent does NOT expire or get polled until switched to!
+    persistence
+        .database()
+        .expect("db")
+        .save_active_workspaces(&PersistedActiveWorkspaces {
+            open: vec![
+                PersistedOpenWorkspace {
+                    path: ws1.clone(),
+                    name: "ws1".into(),
+                    is_active: true,
+                },
+                PersistedOpenWorkspace {
+                    path: ws2.clone(),
+                    name: "ws2".into(),
+                    is_active: false,
+                },
+            ],
+            groups: vec![],
+        })
+        .unwrap();
+
+    let mut state2 = AppState::demo();
+    state2.workspaces[0] = Workspace::single_terminal("ws1".into(), Some(ws1));
+    state2.workspaces[0].prompt = None;
+    persistence.load_workspace_history(&mut state2);
+    persistence.restore_active_workspaces(&mut state2);
+
+    assert_eq!(state2.active_workspace, 0);
+    assert!(state2.workspaces[0].pty_active);
+    assert!(!state2.workspaces[1].pty_active);
+    let restored_bg_pane = state2.workspaces[1].tabs[0].root_pane().unwrap();
+    assert!(
+        state2
+            .pane_anywhere(restored_bg_pane)
+            .unwrap()
+            .restoring_agent
+            .is_some()
+    );
+    assert!(!state2.all_active_pty_pane_ids().contains(&restored_bg_pane));
+    assert!(update::next_deadline(&state2).is_none());
+
+    // Switching to ws2 activates pty_active = true!
+    update::switch_workspace(&mut state2, 1);
+    assert!(state2.workspaces[1].pty_active);
+    assert!(state2.all_active_pty_pane_ids().contains(&restored_bg_pane));
+    assert!(update::next_deadline(&state2).is_some());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn restore_active_workspaces_appends_and_activates_new_startup_cwd() {
+    let root = temp_dir("restore-new-cwd");
+    let ws1 = root.join("ws1");
+    let ws2 = root.join("ws2");
+    let startup_new = root.join("startup-new");
+    std::fs::create_dir_all(&ws1).unwrap();
+    std::fs::create_dir_all(&ws2).unwrap();
+    std::fs::create_dir_all(&startup_new).unwrap();
+
+    let db = Database::open(&root.join("lx.db")).expect("db");
+    db.trust_workspace(&ws1, "ws1").unwrap();
+    db.trust_workspace(&ws2, "ws2").unwrap();
+    db.trust_workspace(&startup_new, "startup-new").unwrap();
+    db.save_active_workspaces(&PersistedActiveWorkspaces {
+        open: vec![
+            PersistedOpenWorkspace {
+                path: ws1.clone(),
+                name: "ws1".into(),
+                is_active: true,
+            },
+            PersistedOpenWorkspace {
+                path: ws2.clone(),
+                name: "ws2".into(),
+                is_active: false,
+            },
+        ],
+        groups: vec![],
+    })
+    .unwrap();
+
+    let mut persistence = Persistence::with_database(db);
+    let mut state = AppState::demo();
+    state.workspaces[0] =
+        Workspace::single_terminal("startup-new".into(), Some(startup_new.clone()));
+    state.workspaces[0].prompt = None;
+
+    persistence.load_workspace_history(&mut state);
+    persistence.restore_active_workspaces(&mut state);
+
+    assert_eq!(state.workspaces.len(), 3);
+    assert_eq!(
+        state.workspaces[2].cwd.as_deref(),
+        Some(startup_new.as_path())
+    );
+    assert!(state.workspaces[2].is_initial);
+    assert_eq!(state.active_workspace, 2);
+    assert!(state.workspaces[2].pty_active);
+    assert!(!state.workspaces[0].pty_active);
+    assert!(!state.workspaces[1].pty_active);
+
+    // Next pump syncs the merged active workspace list to DB.
+    persistence.pump(&mut state);
+    let reloaded = persistence
+        .database()
+        .unwrap()
+        .load_active_workspaces()
+        .unwrap();
+    assert_eq!(reloaded.open.len(), 3);
+    assert_eq!(reloaded.open[2].path, startup_new);
+    assert!(reloaded.open[2].is_active);
+    assert!(!reloaded.open[0].is_active);
+
+    let _ = std::fs::remove_dir_all(&root);
+}

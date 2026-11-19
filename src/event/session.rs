@@ -185,7 +185,7 @@ pub(crate) fn poll_active_agents_at(
 ) -> bool {
     let mut changed = false;
     let mut ids = state.active_pane_ids();
-    for id in state.all_pane_ids() {
+    for id in state.all_active_pty_pane_ids() {
         if !ids.contains(&id)
             && state
                 .pane_anywhere(id)
@@ -246,7 +246,7 @@ pub(crate) fn reconcile_sessions(
         }
         alive
     });
-    for id in state.all_pane_ids() {
+    for id in state.all_active_pty_pane_ids() {
         if sessions.contains_key(&id) {
             continue;
         }
@@ -326,7 +326,7 @@ pub(crate) fn flush_pending_agent_launches_at(
     now: Instant,
 ) -> bool {
     let mut launches = Vec::new();
-    for id in state.all_pane_ids() {
+    for id in state.all_active_pty_pane_ids() {
         let Some(pane) = state.pane_mut_anywhere(id) else {
             continue;
         };

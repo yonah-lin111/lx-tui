@@ -422,6 +422,7 @@ impl AppState {
                 lx_model: None,
                 layout_dirty: false,
                 git_pending: false,
+                pty_active: true,
             }],
             active_workspace: 0,
             workspace_history: WorkspaceHistoryPanel::new(),
@@ -737,6 +738,16 @@ impl AppState {
     pub fn all_pane_ids(&self) -> Vec<PaneId> {
         self.workspaces
             .iter()
+            .flat_map(|workspace| workspace.tabs.iter())
+            .flat_map(|tab| tab.layout.pane_ids())
+            .collect()
+    }
+
+    /// 全部已激活 PTY 懒启动的工作区内的窗格标识（`pty_active == true`）。
+    pub fn all_active_pty_pane_ids(&self) -> Vec<PaneId> {
+        self.workspaces
+            .iter()
+            .filter(|workspace| workspace.pty_active)
             .flat_map(|workspace| workspace.tabs.iter())
             .flat_map(|tab| tab.layout.pane_ids())
             .collect()

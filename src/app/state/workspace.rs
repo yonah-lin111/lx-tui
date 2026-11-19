@@ -38,6 +38,8 @@ pub struct Workspace {
     pub layout_dirty: bool,
     /// 后台 Git 元数据查询是否已发出且尚未返回（用于阻止 linked worktree 首帧误判）。
     pub git_pending: bool,
+    /// 本工作区终端窗格是否允许启动 PTY（默认 true；启动恢复的后台工作区初始为 false，切入时激活）。
+    pub pty_active: bool,
 }
 
 /// 工作区挂起的 prompt 草稿：编辑器完整状态与显式上下文根绑定。
@@ -282,6 +284,7 @@ impl Workspace {
             lx_model: None,
             layout_dirty: false,
             git_pending: false,
+            pty_active: true,
         }
     }
 
@@ -727,5 +730,50 @@ impl AppState {
         } else {
             vec![index]
         }
+    }
+
+    /// 抽取侧栏 WS 活跃工作区列表（含激活标记）与 Git 分组展示/折叠开关的持久化快照。
+    pub fn to_persisted_active_workspaces(
+        &self,
+    ) -> crate::db::workspace_active::PersistedActiveWorkspaces {
+        use std::collections::BTreeMap;
+
+        use crate::db::workspace_active::{
+            PersistedActiveWorkspaces, PersistedGitGroupState, PersistedOpenWorkspace,
+        };
+
+        let open = self
+            .workspaces
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, ws)| {
+                let path = ws.cwd.as_ref()?.clone();
+                Some(PersistedOpenWorkspace {
+                    path,
+                    name: ws.name.clone(),
+                    is_active: idx == self.active_workspace,
+                })
+            })
+            .collect();
+
+        let mut group_map: BTreeMap<PathBuf, (bool, bool)> = BTreeMap::new();
+        for root in &self.shown_git_worktrees {
+            group_map.entry(root.clone()).or_insert((false, false)).0 = true;
+        }
+        for root in &self.collapsed_groups {
+            group_map.entry(root.clone()).or_insert((false, false)).1 = true;
+        }
+        let groups = group_map
+            .into_iter()
+            .map(
+                |(repo_root, (shown_git_worktrees, collapsed))| PersistedGitGroupState {
+                    repo_root,
+                    shown_git_worktrees,
+                    collapsed,
+                },
+            )
+            .collect();
+
+        PersistedActiveWorkspaces { open, groups }
     }
 }

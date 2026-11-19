@@ -463,6 +463,7 @@ fn referenced_snapshot_tracks_prompt_key_and_marks_unavailable_without_db() {
         db: None,
         path: None,
         cached_layouts: HashMap::new(),
+        cached_active_workspaces: None,
     };
     assert!(service.pump(&mut state));
     assert!(state.referenced.loaded);
@@ -1218,6 +1219,7 @@ fn load_prompt_history_without_database_keeps_empty() {
         db: None,
         path: None,
         cached_layouts: HashMap::new(),
+        cached_active_workspaces: None,
     };
     let mut state = AppState::demo();
     service.load_prompt_history(&mut state);

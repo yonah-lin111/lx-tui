@@ -213,6 +213,7 @@ fn create_terminal_tab(state: &mut AppState, target: usize) -> Option<PaneId> {
         .get(target)
         .and_then(|workspace| workspace.lx_model.clone());
     let workspace = state.workspaces.get_mut(target)?;
+    workspace.pty_active = true;
     let mut tab = Tab::single_terminal();
     if let Some(id) = tab.root_pane()
         && let Some(pane) = tab.pane_mut(id)
@@ -388,6 +389,7 @@ pub fn switch_workspace(state: &mut AppState, index: usize) {
     }
     let from = state.active_workspace;
     state.active_workspace = index;
+    state.workspaces[index].pty_active = true;
     if state.prompt_pinned.is_none() {
         swap_display_prompt(state, from, index);
     }
@@ -531,6 +533,7 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     }
     if removed_active {
         state.active_workspace = state.active_workspace.min(state.workspaces.len() - 1);
+        state.workspaces[state.active_workspace].pty_active = true;
         state.agent_scroll = 0;
         state.agent_hover = None;
         state.agent_scroll_drag = None;

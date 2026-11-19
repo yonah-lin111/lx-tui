@@ -85,8 +85,8 @@ fn run_tui(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     persistence.load_workspace_history(&mut state);
-    // 启动时仅恢复当前启动工作区的 Tab/Pane/Agent 结构与会话标识，不提前读消息表。
-    persistence.restore_workspace_layout(&mut state, 0);
+    // 恢复上次在开工作区列表、分组状态与各工作区布局；仅激活工作区立即起 PTY，后台工作区切入时懒启动。
+    persistence.restore_active_workspaces(&mut state);
     let mut tui = Tui::init()?;
     let result = event::run(&mut tui, &mut state, &config, persistence);
     tui.restore()?;

@@ -462,3 +462,48 @@ fn restoring_agent_deadline_wakes_next_deadline_and_polls_background_workspace()
     assert!(pane.terminal_agent_title.is_none());
     assert!(pane.restoring_agent.is_none());
 }
+
+#[test]
+fn lazy_background_workspace_skips_restoring_agent_due_and_poll_until_pty_active() {
+    let mut state = AppState::demo();
+    let mut bg = Workspace::single_terminal("bg-lazy".to_string(), None);
+    bg.pty_active = false;
+    state.workspaces.push(bg);
+    let bg_pane = state.workspaces[1].tabs[0].layout.focus();
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(5);
+    {
+        let pane = state.pane_mut_anywhere(bg_pane).expect("bg");
+        pane.kind = PaneKind::Terminal;
+        pane.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Codex,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_title =
+            Some((AgentKind::Codex, AgentTitleOverride::custom("Lazy Codex")));
+        pane.restoring_agent = Some((AgentKind::Codex, deadline));
+    }
+
+    assert!(!crate::event::layout::restoring_agent_due(
+        &state,
+        now + Duration::from_secs(60),
+    ));
+    let sessions = HashMap::new();
+    assert!(!poll_active_agents_at(
+        &mut state,
+        &sessions,
+        now + Duration::from_secs(60),
+    ));
+    let pane = state.pane_anywhere(bg_pane).expect("bg");
+    assert!(pane.agent.is_some());
+    assert!(pane.restoring_agent.is_some());
+
+    // Activating the background workspace enables polling and deadline tracking.
+    update::switch_workspace(&mut state, 1);
+    assert!(state.workspaces[1].pty_active);
+    assert!(crate::event::layout::restoring_agent_due(
+        &state,
+        now + Duration::from_secs(60),
+    ));
+}

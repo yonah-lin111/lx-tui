@@ -304,6 +304,26 @@ impl Database {
         if version < 36 {
             self.migrate_v36_prompt_page_todo()?;
         }
+        if version < 37 {
+            self.migrate_v37_active_ws_and_agent_exit()?;
+        }
+        Ok(())
+    }
+
+    /// v37：活跃工作区打开列表/Git 分组状态表，以及 `workspace_agent.terminal_agent_exited` 退出保留列。
+    fn migrate_v37_active_ws_and_agent_exit(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(SCHEMA_V37_ACTIVE_WS_AND_AGENT_EXIT)?;
+        if !column_exists(&transaction, "workspace_agent", "terminal_agent_exited")? {
+            transaction.execute_batch(
+                "ALTER TABLE workspace_agent
+                 ADD COLUMN terminal_agent_exited INTEGER NOT NULL DEFAULT 0
+                 CHECK (terminal_agent_exited IN (0, 1));",
+            )?;
+        }
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 37)?;
+        transaction.commit()?;
         Ok(())
     }
 

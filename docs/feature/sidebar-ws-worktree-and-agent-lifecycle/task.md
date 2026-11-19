@@ -56,29 +56,29 @@
 ### 阶段 2：WS Active 列表持久化与后台 PTY 懒启动（DB v37）
 
 #### 2.1 DB Schema v37 与持久化读写层
-- [ ] 修改 `src/db/mod.rs`：导出 `pub mod workspace_active;`；`SCHEMA_VERSION` 从 `36` 升至 `37`
-- [ ] 修改 `src/db/migration/schema.rs` & `src/db/migration.rs`：新增 `SCHEMA_V37_ACTIVE_WS_AND_AGENT_EXIT`（`workspace_open`、`workspace_git_group_state` 表及 `workspace_agent.terminal_agent_exited` 列）与幂等迁移 `migrate_v37_active_ws_and_agent_exit`
-- [ ] 新建 `src/db/workspace_active.rs`：定义 `PersistedOpenWorkspace`、`PersistedGitGroupState`、`PersistedActiveWorkspaces` 及 `Database::save_active_workspaces` / `Database::load_active_workspaces`
+- [x] 修改 `src/db/mod.rs`：导出 `pub mod workspace_active;`；`SCHEMA_VERSION` 从 `36` 升至 `37`
+- [x] 修改 `src/db/migration/schema.rs` & `src/db/migration.rs`：新增 `SCHEMA_V37_ACTIVE_WS_AND_AGENT_EXIT`（`workspace_open`、`workspace_git_group_state` 表及 `workspace_agent.terminal_agent_exited` 列）与幂等迁移 `migrate_v37_active_ws_and_agent_exit`
+- [x] 新建 `src/db/workspace_active.rs`：定义 `PersistedOpenWorkspace`、`PersistedGitGroupState`、`PersistedActiveWorkspaces` 及 `Database::save_active_workspaces` / `Database::load_active_workspaces`
 
 #### 2.2 状态门控与启动恢复/同步服务
-- [ ] 修改 `src/app/state/workspace.rs` & `src/app/state.rs`：
+- [x] 修改 `src/app/state/workspace.rs` & `src/app/state.rs`：
   - `Workspace` 新增 `pub pty_active: bool`（默认 `true`）；
   - `AppState` 新增 `all_active_pty_pane_ids()`（仅返回 `pty_active == true` 的窗格 ID）；
   - `AppState` 新增 `to_persisted_active_workspaces()`
-- [ ] 新建 `src/db/service/active_workspaces.rs` & 修改 `src/db/service.rs`：
+- [x] 新建 `src/db/service/active_workspaces.rs` & 修改 `src/db/service.rs`：
   - `Persistence` 新增 `cached_active_workspaces: Option<PersistedActiveWorkspaces>`；
   - 实现 `restore_active_workspaces(state)`（过滤不存在与未信任目录、合并启动 `cwd` 与自动补开主仓库、回填自定义名、按规则决定 `active_workspace`、恢复 `shown_git_worktrees` / `collapsed_groups`、逐区调用 `restore_workspace_layout`、仅激活项置 `pty_active = true`）；
   - 实现 `sync_active_workspaces(state)` 并在 `Persistence::pump()` 与 `Persistence::shutdown()` 调用
-- [ ] 修改 `src/main.rs`：在 `load_workspace_history` 后调用 `persistence.restore_active_workspaces(&mut state)`
-- [ ] 修改 `src/app/update/workspace.rs`、`src/app/update/worktree.rs`、`src/app/update/workspace_history/mod.rs`：所有切入/激活工作区入口同步设置 `ws.pty_active = true`
-- [ ] 修改 `src/event/session.rs` & `src/event/layout.rs`：
-  - `reconcile_sessions` 改用 `state.all_active_pty_pane_ids()`；
-  - `poll_active_agents_at` 与 `restoring_agent_due` 对非激活工作区的 `restoring_agent` 跳过（仅当所属工作区 `pty_active == true` 时开始计时与轮询）
+- [x] 修改 `src/main.rs`：在 `load_workspace_history` 后调用 `persistence.restore_active_workspaces(&mut state)`
+- [x] 修改 `src/app/update/workspace.rs`、`src/app/update/worktree.rs`：所有切入/激活工作区入口同步设置 `ws.pty_active = true`
+- [x] 修改 `src/event/session.rs`、`src/event/layout.rs`、`src/app/update/interaction.rs`：
+  - `reconcile_sessions` 与 `flush_pending_agent_launches_at` 改用 `state.all_active_pty_pane_ids()`；
+  - `poll_active_agents_at`、`restoring_agent_due` 与 `next_deadline` 对非激活工作区的 `restoring_agent` 跳过（仅当所属工作区 `pty_active == true` 时开始计时与轮询）
 
 #### 2.3 阶段 2 测试补充
-- [ ] 在 `src/db/migration/tests.rs` 新增 v36 → v37 迁移与 `workspace_open` 级联删除测试
-- [ ] 在 `src/db/workspace_active/tests.rs`（或子模块）测试 `save_active_workspaces` / `load_active_workspaces` 顺序、激活项与分组开关往返
-- [ ] 在 `src/db/service/layout/tests.rs`（或新建 `active_workspaces/tests.rs`）测试：启动恢复全集 + 已有 `cwd` 保持原激活 + 新 `cwd` 追加并激活 + 失效目录跳过 + 后台 `pty_active = false` 切入才激活 + 后台 `restoring_agent` 不被 5s 误清
+- [x] 在 `src/db/migration/tests.rs` 新增 v36 → v37 迁移测试
+- [x] 在 `src/db/workspace_active.rs` 测试 `save_active_workspaces` / `load_active_workspaces` 顺序、激活项、分组开关往返及外键级联删除
+- [x] 在 `src/db/service/active_workspaces/tests.rs` 与 `src/event/tests/layout_persistence.rs` 测试：启动恢复全集 + 已有 `cwd` 保持原激活 + 新 `cwd` 追加并激活 + 失效/未信任目录跳过 + 后台 `pty_active = false` 切入才激活 + 后台 `restoring_agent` 不被 5s 误清
 
 ---
 
