@@ -83,11 +83,37 @@ fn ctrl_q_quits_directly() {
 }
 
 #[test]
-fn title_uses_session_name_and_strips_control_characters() {
+fn title_uses_selected_lx_mode_and_strips_control_characters() {
+    use crate::app::state::{AiWebSite, LxEntry};
+
     assert_eq!(
         sanitize_title("Fix \u{1b}]0;evil\u{7} auth"),
         "Fix ]0;evil auth"
     );
+
+    let mut state = AppState::standalone_lx();
+    assert_eq!(desired_title(&state), "lx-native");
+
+    let pane = state.standalone_pane_id().expect("pane");
+    state.pane_mut_anywhere(pane).expect("pane").lx.entry = LxEntry::Hybrid;
+    assert_eq!(desired_title(&state), "lx-hybrid");
+
+    state.pane_mut_anywhere(pane).expect("pane").lx.entry = LxEntry::Automation;
+    assert_eq!(desired_title(&state), "lx-automation");
+
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.entry = LxEntry::AiWeb;
+        target.lx.ai_web_site = AiWebSite::Deepseek;
+        target.lx.chat.set_session_title(Some("Auth flow".into()));
+    }
+    assert_eq!(desired_title(&state), "lx-web-deepseek · Auth flow");
+
+    state.pane_mut_anywhere(pane).expect("pane").lx.ai_web_site = AiWebSite::Gemini;
+    assert_eq!(desired_title(&state), "lx-web-gemini · Auth flow");
+
+    state.pane_mut_anywhere(pane).expect("pane").lx.ai_web_site = AiWebSite::Grok;
+    assert_eq!(desired_title(&state), "lx-web-grok · Auth flow");
 }
 
 #[test]

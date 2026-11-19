@@ -3,8 +3,8 @@
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::markdown::{TemplateCounts, TemplateStatus};
-use crate::app::state::WorkspaceIdentity;
-use crate::detect::{AgentKind, AgentState};
+use crate::app::state::{AiWebSite, LxEntry, WorkspaceIdentity};
+use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot, parse_lx_mode_title};
 use crate::tiling::PaneId;
 
 use super::ellipsize_middle;
@@ -28,6 +28,28 @@ pub const CURRENT_ITEM_MARKER: &str = AGENT_SELECTED_MARKER;
 pub const AGENT_STATUS_DOT: &str = "●";
 pub const AGENT_STATUS_RING: &str = "○";
 
+/// 侧栏与窗格角标中 lx 各模式的稳定小写名称。
+pub const LX_AGENT_NATIVE: &str = "lx-native";
+pub const LX_AGENT_HYBRID: &str = "lx-hybrid";
+pub const LX_AGENT_AUTOMATION: &str = "lx-automation";
+pub const LX_AGENT_WEB_DEEPSEEK: &str = "lx-web-deepseek";
+pub const LX_AGENT_WEB_GEMINI: &str = "lx-web-gemini";
+pub const LX_AGENT_WEB_GROK: &str = "lx-web-grok";
+
+/// lx 入口模式与 AI Web 站点对应的稳定小写标签。
+pub const fn lx_agent_label(entry: LxEntry, site: AiWebSite) -> &'static str {
+    match entry {
+        LxEntry::Native => LX_AGENT_NATIVE,
+        LxEntry::Hybrid => LX_AGENT_HYBRID,
+        LxEntry::Automation => LX_AGENT_AUTOMATION,
+        LxEntry::AiWeb => match site {
+            AiWebSite::Deepseek => LX_AGENT_WEB_DEEPSEEK,
+            AiWebSite::Gemini => LX_AGENT_WEB_GEMINI,
+            AiWebSite::Grok => LX_AGENT_WEB_GROK,
+        },
+    }
+}
+
 /// Agent 名称标签：稳定英文小写值（与进程匹配别名一致）。
 pub const fn agent_label(kind: AgentKind) -> &'static str {
     match kind {
@@ -41,6 +63,16 @@ pub const fn agent_label(kind: AgentKind) -> &'static str {
         AgentKind::Pi => "pi",
         AgentKind::Kimi => "kimi",
     }
+}
+
+/// Agent 快照展示名称：`lx` 附带 OSC 模式时返回 `lx-native` 等模式名，否则回退 [`agent_label`]。
+pub fn agent_snapshot_label(snapshot: &PaneAgentSnapshot) -> &'static str {
+    if snapshot.kind == AgentKind::Lx
+        && let Some(mode) = parse_lx_mode_title(snapshot.title.as_deref())
+    {
+        return mode;
+    }
+    agent_label(snapshot.kind)
 }
 
 /// Agent 状态圆点符号：Idle/Unknown 空心，Working/Blocked 实心。

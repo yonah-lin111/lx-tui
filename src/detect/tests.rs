@@ -406,3 +406,16 @@ fn builtin_lx_fallback_keeps_path_hit() {
 fn builtin_lx_fallback_skips_without_exe() {
     assert!(with_builtin_lx(Vec::new(), None).is_empty());
 }
+
+/// 独立 lx 窗口通过 OSC 0 标题通告的模式标签必须可稳定解析。
+#[test]
+fn parse_lx_mode_title_extracts_known_modes() {
+    for mode in LX_MODE_LABELS {
+        assert_eq!(parse_lx_mode_title(Some(mode)), Some(mode));
+        let with_title = format!("{mode} · Fix auth");
+        assert_eq!(parse_lx_mode_title(Some(&with_title)), Some(mode));
+    }
+    assert_eq!(parse_lx_mode_title(None), None);
+    assert_eq!(parse_lx_mode_title(Some("lx")), None);
+    assert_eq!(parse_lx_mode_title(Some("zsh")), None);
+}

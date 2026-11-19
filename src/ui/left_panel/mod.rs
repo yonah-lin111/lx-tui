@@ -591,6 +591,8 @@ pub struct AgentListItem<'a> {
     pub pane_index: usize,
     pub pane_id: PaneId,
     pub kind: AgentKind,
+    /// 展示名：`lx` 带 OSC 模式时为 `lx-native` 等，其余同 `agent_label(kind)`。
+    pub label: &'static str,
     pub state: AgentState,
     /// 第二行标题：只来自内存覆盖（Recent 页快照或自定义输入），无覆盖为 None。
     pub title: Option<&'a str>,
@@ -604,9 +606,11 @@ pub fn agent_items<'a>(state: &'a AppState) -> Vec<AgentListItem<'a>> {
         .agent_entries()
         .into_iter()
         .map(|entry| {
-            let title = state
-                .pane_anywhere(entry.pane_id)
-                .and_then(|pane| pane.agent_display_title(entry.kind));
+            let pane = state.pane_anywhere(entry.pane_id);
+            let label = pane
+                .and_then(|target| target.agent.as_ref())
+                .map_or_else(|| text::agent_label(entry.kind), text::agent_snapshot_label);
+            let title = pane.and_then(|target| target.agent_display_title(entry.kind));
             let status =
                 state.agent_title_status(state.active_workspace, entry.pane_id, entry.kind);
             AgentListItem {
@@ -614,6 +618,7 @@ pub fn agent_items<'a>(state: &'a AppState) -> Vec<AgentListItem<'a>> {
                 pane_index: entry.pane_index,
                 pane_id: entry.pane_id,
                 kind: entry.kind,
+                label,
                 state: entry.state,
                 title,
                 status,
@@ -813,10 +818,7 @@ fn agent_list_items<'a>(
         // 条目模型与 `agent_location` 的窗格序号均为 0 基，显示时统一 +1。
         let location = text::agent_location(item.tab_index, item.pane_index);
         let fixed = marker.chars().count() + dot.chars().count() + location.chars().count();
-        let name = text::ellipsize(
-            text::agent_label(item.kind),
-            width.saturating_sub(fixed + 1),
-        );
+        let name = text::ellipsize(item.label, width.saturating_sub(fixed + 1));
         let padding = width.saturating_sub(fixed + name.chars().count());
         let marker_style = style::strong().patch(highlight);
         // 状态圆点特殊色叠在行底之上：hover 只提供背景，不覆盖运行/阻塞状态色。

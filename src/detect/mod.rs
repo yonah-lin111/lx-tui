@@ -364,5 +364,22 @@ fn is_moon(ch: char) -> bool {
     matches!(ch, '🌕' | '🌖' | '🌗' | '🌘' | '🌑' | '🌒' | '🌓' | '🌔')
 }
 
+/// 独立 `lx` 窗口通过 OSC 0 标题通告的运行模式标签（与窗格角标 / 侧栏一致）。
+pub const LX_MODE_LABELS: [&str; 6] = [
+    "lx-native",
+    "lx-hybrid",
+    "lx-automation",
+    "lx-web-deepseek",
+    "lx-web-gemini",
+    "lx-web-grok",
+];
+
+/// 从终端 OSC 标题中提取独立 `lx` 的当前模式标签（如 `lx-native` 或 `lx-native · Fix auth`）。
+pub fn parse_lx_mode_title(title: Option<&str>) -> Option<&'static str> {
+    let raw = title?.trim();
+    let head = raw.split(" · ").next()?.trim();
+    LX_MODE_LABELS.into_iter().find(|&label| label == head)
+}
+
 #[cfg(test)]
 mod tests;

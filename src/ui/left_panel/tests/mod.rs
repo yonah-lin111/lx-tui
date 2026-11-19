@@ -658,12 +658,20 @@ fn lx_agent_snapshot_is_the_only_lx_sidebar_source() {
     update::update_pane_agent(
         &mut state,
         pane,
-        Some(agent_snapshot(AgentKind::Lx, AgentState::Idle)),
+        Some(PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: Some("lx-native · Auth".into()),
+        }),
     );
     let items = agent_items(&state);
     assert_eq!(items.len(), 1);
-    assert_eq!(text::agent_label(items[0].kind), "lx");
+    assert_eq!(items[0].label, "lx-native");
     let row = agents_row_text(&state);
+    assert!(
+        row.contains("lx-native"),
+        "sidebar lx item must show active mode from OSC title: {row:?}"
+    );
     assert!(
         row.starts_with(&format!(
             "{} {} ",

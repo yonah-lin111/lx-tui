@@ -41,12 +41,12 @@ impl SandboxMode {
         }
     }
 
-    /// 界面简短展示名（用于窗格左上角标题与 `/permission` 候选列表）。
+    /// 界面简短展示名（用于主输入框右上角、`/permission` 候选列表与切换提示）。
     pub const fn short_label(self) -> &'static str {
         match self {
-            Self::ReadOnly => "Read-only",
-            Self::WorkspaceWrite => "Workspace",
-            Self::DangerFullAccess => "Full",
+            Self::ReadOnly => "Read Only",
+            Self::WorkspaceWrite => "Workspace Write",
+            Self::DangerFullAccess => "Full Access",
         }
     }
 

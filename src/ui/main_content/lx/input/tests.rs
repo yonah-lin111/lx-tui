@@ -58,107 +58,193 @@ fn session_title_palette_uses_soft_dark_bg_and_clear_pastel_fg() {
 }
 
 #[test]
-fn session_title_badge_with_zero_width_variation_selector_preserves_right_border() {
-    let area = Rect::new(0, 0, 50, 14);
-    let mut lx = Lx::new();
-    lx.chat.session_id = Some("sess-zw".into());
-    lx.chat.set_session_title(Some("Fix ❤️ bug".into()));
+fn main_input_hides_session_title_and_renders_colored_permission_without_bg() {
+    use crate::config::sandbox::SandboxMode;
 
-    let input = layout(area, &lx).input.expect("input rect");
-    let mut buf = Buffer::empty(area);
-    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
-
-    assert_eq!(
-        buf[(input.right() - 1, input.y)].symbol(),
-        "─",
-        "含 VS16 (U+FE0F) 零宽字符时右上角最右 1 列仍须保留 `─`"
-    );
-}
-
-#[test]
-fn session_title_badge_renders_inside_top_right_border_with_bg_and_fg() {
     let area = Rect::new(0, 0, 60, 16);
     let mut lx = Lx::new();
     lx.chat.session_id = Some("sess-1".into());
-    lx.chat.set_session_title(Some("修复标题生成问题".into()));
-    lx.chat.session_title_palette = 0;
+    lx.chat.set_session_title(Some("Fix auth bug".into()));
 
-    let input = layout(area, &lx).input.expect("input rect");
-    let mut buf = Buffer::empty(area);
-    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    for (mode, expected_label, expected_fg) in [
+        (SandboxMode::ReadOnly, "Read Only", Color::Green),
+        (
+            SandboxMode::WorkspaceWrite,
+            "Workspace Write",
+            Color::Yellow,
+        ),
+        (SandboxMode::DangerFullAccess, "Full Access", Color::Red),
+    ] {
+        lx.sandbox_mode = Some(mode);
+        let input = layout(area, &lx).input.expect("input rect");
+        let mut buf = Buffer::empty(area);
+        let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
 
-    let top_y = input.y;
-    let mut top_line = String::new();
-    let mut x = input.x;
-    while x < input.right() {
-        let sym = buf[(x, top_y)].symbol();
-        top_line.push_str(sym);
-        let w = sym
-            .chars()
-            .next()
-            .and_then(|ch| ch.width())
-            .unwrap_or(1)
-            .max(1) as u16;
-        x = x.saturating_add(w);
-    }
-    assert!(
-        top_line.contains(" 修复标题生成问题 "),
-        "顶边框内应包含带左右空格内边距的标题胶囊：{top_line}"
-    );
-    // 右上角最末端 1 列仍保留 `─` 边框线（确保胶囊在边框内部）
-    assert_eq!(
-        buf[(input.right() - 1, top_y)].symbol(),
-        "─",
-        "右上角最右 1 列应保留边框线 `─`"
-    );
-    assert_eq!(
-        buf[(input.x, top_y)].symbol(),
-        "─",
-        "左上角应保留边框线 `─`"
-    );
-
-    // 验证胶囊区域的单元格均携带预期的柔和暗底与柔亮前景，且不含 DIM
-    let (expected_bg, expected_fg) = SESSION_TITLE_PALETTE[0];
-    let badge_w = display_width(" 修复标题生成问题 ") as u16;
-    let badge_start_x = input.right() - 1 - badge_w;
-    for x in badge_start_x..(input.right() - 1) {
-        let cell = &buf[(x, top_y)];
-        assert_eq!(
-            cell.bg, expected_bg,
-            "列 {x} 应带胶囊背景色 {expected_bg:?}"
-        );
-        assert_eq!(
-            cell.fg, expected_fg,
-            "列 {x} 应带胶囊字体色 {expected_fg:?}"
-        );
+        let top_y = input.y;
+        let top_line: String = (input.x..input.right())
+            .map(|x| buf[(x, top_y)].symbol())
+            .collect();
         assert!(
-            !cell.modifier.contains(Modifier::DIM),
-            "列 {x} 严禁继承分割线的 DIM 修饰符"
+            !top_line.contains("Fix auth bug"),
+            "主 agent 输入框右上角不得再显示会话标题：{top_line:?}"
         );
+        let expected_badge = format!(" {expected_label} ");
+        assert!(
+            top_line.contains(&expected_badge),
+            "主输入框右上角应显示权限名称 {expected_badge:?}：{top_line:?}"
+        );
+        assert_eq!(buf[(input.right() - 1, top_y)].symbol(), "─");
+        assert_eq!(buf[(input.x, top_y)].symbol(), "─");
+
+        let label_w = display_width(&expected_badge) as u16;
+        let start_x = input.right() - 1 - label_w;
+        for x in start_x..(input.right() - 1) {
+            let cell = &buf[(x, top_y)];
+            assert_eq!(
+                cell.bg,
+                Color::Reset,
+                "权限标签不得带背景色 at col {x}: {cell:?}"
+            );
+            assert_eq!(
+                cell.fg, expected_fg,
+                "权限 {expected_label} 应使用指定前景色 at col {x}: {cell:?}"
+            );
+            assert!(!cell.modifier.contains(Modifier::DIM));
+            assert!(!cell.modifier.contains(Modifier::BOLD));
+        }
     }
 }
 
 #[test]
-fn session_title_badge_is_hidden_when_none_and_truncates_when_narrow() {
-    let area = Rect::new(0, 0, 30, 12);
+fn main_input_hides_permission_for_ai_web_and_narrow_width() {
+    use crate::app::state::LxEntry;
+    use crate::config::sandbox::SandboxMode;
+
+    // 1. AiWeb 不走本地沙箱，主输入框右上角保持纯净分割线。
+    let area = Rect::new(0, 0, 60, 16);
     let mut lx = Lx::new();
+    lx.entry = LxEntry::AiWeb;
+    lx.sandbox_mode = Some(SandboxMode::DangerFullAccess);
     let input = layout(area, &lx).input.expect("input rect");
     let mut buf = Buffer::empty(area);
-    let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
-
-    // 未设置标题时整条顶边框全是 `─`
+    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
     for x in input.x..input.right() {
         assert_eq!(buf[(x, input.y)].symbol(), "─");
     }
 
-    // 超长标题在窄输入框下自动截断并保留两侧 `─`
-    lx.chat.set_session_title(Some(
-        "This is an extremely long session title that exceeds narrow input width".into(),
-    ));
-    let mut buf2 = Buffer::empty(area);
-    let _ = render(area, &mut buf2, &lx, false, None, &mut PaneCache::default());
-    assert_eq!(buf2[(input.x, input.y)].symbol(), "─");
-    assert_eq!(buf2[(input.right() - 1, input.y)].symbol(), "─");
+    // 2. 极窄宽度放不下权限名时安全省略，不越界不破坏边框。
+    let narrow = Rect::new(0, 0, 14, 12);
+    let mut narrow_lx = Lx::new();
+    narrow_lx.sandbox_mode = Some(SandboxMode::WorkspaceWrite);
+    let narrow_input = layout(narrow, &narrow_lx).input.expect("narrow input");
+    let mut narrow_buf = Buffer::empty(narrow);
+    let _ = render(
+        narrow,
+        &mut narrow_buf,
+        &narrow_lx,
+        false,
+        None,
+        &mut PaneCache::default(),
+    );
+    assert_eq!(narrow_buf[(narrow_input.x, narrow_input.y)].symbol(), "─");
+    assert_eq!(
+        narrow_buf[(narrow_input.right() - 1, narrow_input.y)].symbol(),
+        "─"
+    );
+}
+
+#[test]
+fn btw_and_subagent_composer_keep_top_right_title_badges() {
+    use crate::app::state::lx::btw::BtwQaSummary;
+    use crate::app::state::lx::{SubagentRun, TaskPage, TaskTab};
+    use crate::chat::agent::AgentRole;
+    use crate::db::chat::SubagentRecord;
+    use crate::ui::main_content::lx::grid::Grid;
+
+    let rect = Rect::new(0, 0, 60, 5);
+
+    // 1. BTW composer 顶边框右上角继续保留 `QA N · <title>` 胶囊。
+    let mut lx_btw = Lx::new();
+    lx_btw.btw.qa.push(BtwQaSummary {
+        qa_id: "qa-1".into(),
+        title: "Investigate OAuth".into(),
+        has_thread: true,
+        status: "done".into(),
+    });
+    lx_btw.btw.ensure_thread("qa-1");
+    lx_btw.btw.editing = true;
+    lx_btw.task = Some(TaskPage {
+        tab: TaskTab::Btw,
+        ..Default::default()
+    });
+    let mut btw_grid = Grid::new(rect);
+    let _ = crate::ui::main_content::lx::task::draw_list(
+        &mut btw_grid,
+        rect,
+        lx_btw.task.as_ref().expect("task"),
+        &lx_btw,
+        true,
+    );
+    let btw_top: String = (rect.x..rect.right())
+        .map(|x| btw_grid.cell(x, rect.y).ch)
+        .collect();
+    assert!(
+        btw_top.contains("QA 1 · Investigate OAuth"),
+        "BTW 输入框右上角标题不得受影响: {btw_top:?}"
+    );
+    assert!(
+        !btw_top.contains("Workspace Write"),
+        "BTW 输入框不得混入主权限标签: {btw_top:?}"
+    );
+
+    // 2. Subagent composer 顶边框右上角继续保留 `<nickname> [role] · <mode>` 胶囊。
+    let mut lx_sub = Lx::new();
+    lx_sub
+        .agents
+        .runs
+        .push(SubagentRun::from_record(&SubagentRecord {
+            agent_id: "agent-1".into(),
+            nickname: Some("Curie".into()),
+            agent_path: "/root/curie".into(),
+            parent_session_id: "root".into(),
+            child_session_id: "child-sub".into(),
+            spawn_message_id: None,
+            role: AgentRole::Explorer,
+            model_provider: String::new(),
+            model_id: String::new(),
+            model_variant: None,
+            title: "Scan repo".into(),
+            status: "done".into(),
+            created_at_ms: 1,
+            completed_at_ms: Some(2),
+            report_json: None,
+            report_delivered: false,
+        }));
+    lx_sub.agents.ensure_composer("agent-1");
+    lx_sub.task = Some(TaskPage {
+        tab: TaskTab::Agents,
+        agent_edit: Some("agent-1".into()),
+        ..Default::default()
+    });
+    let mut sub_grid = Grid::new(rect);
+    let _ = crate::ui::main_content::lx::task::draw_list(
+        &mut sub_grid,
+        rect,
+        lx_sub.task.as_ref().expect("task"),
+        &lx_sub,
+        true,
+    );
+    let sub_top: String = (rect.x..rect.right())
+        .map(|x| sub_grid.cell(x, rect.y).ch)
+        .collect();
+    assert!(
+        sub_top.contains("Curie [explorer] · private"),
+        "Subagent 输入框右上角标题不得受影响: {sub_top:?}"
+    );
+    assert!(
+        !sub_top.contains("Workspace Write"),
+        "Subagent 输入框不得混入主权限标签: {sub_top:?}"
+    );
 }
 
 #[test]
@@ -240,8 +326,8 @@ fn lx_input_top_and_bottom_rules_use_explicit_gray_while_preserving_rule_badges(
     let top_y = input.y;
     let bottom_y = input.bottom() - 1;
 
-    // 顶/底分割线除右侧胶囊/`1 queued` 之外的每一列均为显式灰、透明底且无 DIM。
-    let badge_w = display_width(" Title ") as u16;
+    // 顶/底分割线除右侧权限名称/`1 queued` 之外的每一列均为显式灰、透明底且无 DIM。
+    let badge_w = display_width(" Workspace Write ") as u16;
     let badge_x = input.right() - 1 - badge_w;
     for x in input.x..input.right() {
         if x >= badge_x && x < badge_x + badge_w {

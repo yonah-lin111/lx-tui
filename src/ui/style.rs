@@ -70,8 +70,8 @@ pub fn border_title() -> Style {
         .remove_modifier(Modifier::BOLD)
 }
 
-/// lx 窗格顶边框沙箱权限模式色（显式去掉继承的 DIM/BOLD）：
-/// `Read-only` 绿、`Workspace` 黄、`Full` 红，与粉→蓝标题拉开层级。
+/// lx 主输入框顶边框沙箱权限模式色（显式去掉继承的 DIM/BOLD、无背景色）：
+/// `Read Only` 绿、`Workspace Write` 黄、`Full Access` 红。
 pub fn sandbox_mode_on_border(mode: crate::config::sandbox::SandboxMode) -> Style {
     use crate::config::sandbox::SandboxMode;
     let fg = match mode {

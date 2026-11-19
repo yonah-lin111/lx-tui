@@ -12,9 +12,9 @@ function initSandboxSelects() {
     ariaLabel: 'Default sandbox mode',
     value: 'workspace-write',
     options: [
-      {value: 'read-only', label: 'Read only'},
-      {value: 'workspace-write', label: 'Workspace write'},
-      {value: 'danger-full-access', label: 'Danger full access'}
+      {value: 'read-only', label: 'Read Only'},
+      {value: 'workspace-write', label: 'Workspace Write'},
+      {value: 'danger-full-access', label: 'Full Access'}
     ]
   });
   sandboxEscalationSelect = createSelect(document.getElementById('sandbox-escalation-host'), {

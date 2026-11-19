@@ -47,13 +47,14 @@ pub(crate) fn render(
         .lx_selection
         .as_ref()
         .filter(|selection| selection.pane() == pane_id);
-    let lx_cursor = main_content::lx::render(
+    let lx_cursor = main_content::lx::render_with_sandbox(
         area,
         frame.buffer_mut(),
         &pane.lx,
         true,
         selection,
         cache.pane(pane_id),
+        state.effective_sandbox_for_pane(pane_id).mode,
     )
     .map(|(row, col)| (area.x.saturating_add(col), area.y.saturating_add(row)));
 

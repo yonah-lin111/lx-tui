@@ -84,7 +84,12 @@ pub(crate) fn menu_title(state: &AppState, menu: &Menu) -> String {
             .unwrap_or_else(|| text::MENU_TITLE_TODO_ITEM.to_string()),
         OverlayTarget::TodoBlank => text::MENU_TITLE_TODO_BLANK.to_string(),
         // 标题可能被用户改成很长或与第二行重复；边框标题保持稳定身份名，便于识别目标。
-        OverlayTarget::Agent { kind, .. } => text::agent_label(*kind).to_string(),
+        OverlayTarget::Agent { pane, kind, .. } => state
+            .pane_anywhere(*pane)
+            .and_then(|target| target.agent.as_ref())
+            .filter(|snapshot| snapshot.kind == *kind)
+            .map_or_else(|| text::agent_label(*kind), text::agent_snapshot_label)
+            .to_string(),
         OverlayTarget::AgentsBlank { .. } => text::MENU_TITLE_AGENTS.to_string(),
     }
 }

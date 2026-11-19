@@ -52,7 +52,7 @@ fn selecting_danger_writes_the_session_override_and_clears_input() {
     assert!(target.lx.slash.is_none());
     assert!(target.lx.input.is_empty(), "选中后清空输入搜索词");
     let toast = target.lx.toast.as_ref().expect("toast");
-    assert!(toast.message.contains("Full"));
+    assert!(toast.message.contains("Full Access"));
     assert!(toast.message.contains("next turn"));
 }
 
@@ -97,7 +97,7 @@ fn filtering_and_mid_session_switch_records_notice() {
     assert!(
         target.lx.permission_switch.switches[0]
             .injected_prompt
-            .contains("Read-only")
+            .contains("Read Only")
     );
 }
 

@@ -394,6 +394,17 @@ fn agent_remove_title_label_stays_frozen_after_binding_cleared() {
         vec![text::MENU_AGENT_UNBIND_RECENT],
         "菜单打开后文案不得随实时绑定状态翻转"
     );
+
+    if let Some(snap) = state
+        .pane_mut_anywhere(pane)
+        .and_then(|target| target.agent.as_mut())
+    {
+        snap.title = Some("lx-hybrid · Auth".into());
+    }
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("menu overlay expected");
+    };
+    assert_eq!(menu::menu_title(&state, menu), "lx-hybrid");
 }
 
 #[test]

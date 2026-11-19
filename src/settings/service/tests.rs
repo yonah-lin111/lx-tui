@@ -1910,5 +1910,11 @@ async fn sandbox_view_assets_support_scroll_capabilities_reason_and_warnings() {
         !sandbox_js.contains("https://") && !sandbox_js.contains("http://"),
         "sandbox_js has no external resources"
     );
+    assert!(
+        sandbox_js.contains("'Read Only'")
+            && sandbox_js.contains("'Workspace Write'")
+            && sandbox_js.contains("'Full Access'"),
+        "web sandbox mode labels must match mainstream permission names"
+    );
     service.shutdown();
 }

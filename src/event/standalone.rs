@@ -437,22 +437,37 @@ fn can_idle_quit(state: &AppState) -> bool {
         && !state.has_streaming_lx()
 }
 
-/// 同步 OSC 0 终端标题：`lx` 或 `lx · <会话标题>`；控制字符一律剔除。
+/// 同步 OSC 0 终端标题：`<模式>` 或 `<模式> · <会话标题>`；控制字符一律剔除。
 fn sync_title(last: &mut Option<String>, state: &AppState) {
-    let desired = state
-        .standalone_pane_id()
-        .and_then(|id| state.pane_anywhere(id))
-        .and_then(|pane| pane.lx.chat.session_title.as_deref())
-        .map(str::trim)
-        .filter(|title| !title.is_empty())
-        .map(|title| format!("lx · {}", sanitize_title(title)))
-        .unwrap_or_else(|| "lx".to_string());
+    let desired = desired_title(state);
     if last.as_deref() == Some(desired.as_str()) {
         return;
     }
     let mut stdout = std::io::stdout();
     let _ = crossterm::execute!(stdout, SetTitle(desired.clone()));
     *last = Some(desired);
+}
+
+/// 独立窗口应同步给外层终端的 OSC 0 标题（供外层识别当前 lx 模式与会话标题）。
+fn desired_title(state: &AppState) -> String {
+    state
+        .standalone_pane_id()
+        .and_then(|id| state.pane_anywhere(id))
+        .map(|pane| {
+            let mode = ui::text::lx_agent_label(pane.lx.entry, pane.lx.ai_web_site);
+            match pane
+                .lx
+                .chat
+                .session_title
+                .as_deref()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+            {
+                Some(title) => format!("{mode} · {}", sanitize_title(title)),
+                None => mode.to_string(),
+            }
+        })
+        .unwrap_or_else(|| ui::text::LX_AGENT_NATIVE.to_string())
 }
 
 /// 恢复终端默认标题（空标题）。

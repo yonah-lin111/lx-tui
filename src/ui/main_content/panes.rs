@@ -99,7 +99,7 @@ fn render_pane_agent_label(
             style::border_label_prefix(),
         ),
         (
-            text::agent_label(agent.kind).to_string(),
+            text::agent_snapshot_label(agent).to_string(),
             style::border_label_value(),
         ),
     ];
@@ -232,6 +232,32 @@ mod tests {
             '─',
             "标签与右角留 1 列边框: {top:?}"
         );
+    }
+
+    #[test]
+    fn lx_agent_label_shows_selected_mode_from_osc_title() {
+        let mut state = AppState::demo();
+        let id = state.active_tab().layout.focus();
+        for (osc_title, expected) in [
+            (Some("lx-native"), "agent:lx-native"),
+            (Some("lx-hybrid · Refactor"), "agent:lx-hybrid"),
+            (Some("lx-automation"), "agent:lx-automation"),
+            (Some("lx-web-deepseek"), "agent:lx-web-deepseek"),
+            (None, "agent:lx"),
+        ] {
+            if let Some(pane) = state.pane_mut_anywhere(id) {
+                pane.agent = Some(PaneAgentSnapshot {
+                    kind: AgentKind::Lx,
+                    state: AgentState::Idle,
+                    title: osc_title.map(str::to_string),
+                });
+            }
+            let top = render_top_row(&state, 60);
+            assert!(
+                top.contains(expected),
+                "osc={osc_title:?} 应渲染 {expected:?}: {top:?}"
+            );
+        }
     }
 
     #[test]
