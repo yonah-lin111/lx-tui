@@ -1307,4 +1307,5 @@ fn flat_item_icon_is_muted_until_workspace_is_active() {
     assert_eq!(cell.bg, ratatui::style::Color::Indexed(240));
 }
 
+mod agents_lifecycle;
 mod git_worktrees;

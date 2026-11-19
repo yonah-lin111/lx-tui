@@ -41,6 +41,7 @@ impl AppState {
                             ai_web_site: pane.lx.ai_web_site,
                         },
                         state: pane.lx.agent_state(),
+                        exited: false,
                     });
                 }
                 if let Some((kind, agent_state)) = pane.retained_terminal_agent() {
@@ -50,6 +51,7 @@ impl AppState {
                         pane_id,
                         kind: super::SidebarAgentKind::Terminal(kind),
                         state: agent_state,
+                        exited: pane.agent.is_none() && pane.terminal_agent_exited,
                     });
                 }
             }

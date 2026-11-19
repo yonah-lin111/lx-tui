@@ -108,6 +108,8 @@ pub struct SidebarAgentEntry {
     pub pane_id: PaneId,
     pub kind: SidebarAgentKind,
     pub state: AgentState,
+    /// 终端 CLI Agent 是否处于“已退出但带标题/Prompt 绑定保留”的状态。
+    pub exited: bool,
 }
 
 /// 窗格载荷：种类、主内容视图、终端仿真状态与退出标记。
