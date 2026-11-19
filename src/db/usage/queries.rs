@@ -11,6 +11,16 @@ use super::{
 use crate::db::{Database, DbError, Result};
 
 impl Database {
+    /// 将本地日期 `YYYY-MM-DD` 的 00:00:00 换算为 UTC epoch 毫秒，保证与 SQLite `localtime` 分桶同源。
+    pub fn local_day_start_ms(&self, date: &str) -> Result<Option<i64>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT CAST(strftime('%s', ?1 || ' 00:00:00', 'utc') AS INTEGER) * 1000")?;
+        statement
+            .query_row([date], |row| row.get::<_, Option<i64>>(0))
+            .map_err(DbError::from)
+    }
+
     /// 聚合顶部汇总卡片指标。
     pub fn usage_summary(&self, query: &UsageQuery) -> Result<UsageSummary> {
         let (where_clause, params) = build_where(query, None, FilterExclude::None, None);

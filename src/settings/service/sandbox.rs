@@ -47,11 +47,15 @@ fn sandbox_error_response(error: SandboxConfigError) -> Response {
     }
 }
 
-fn get_sandbox(state: &ServiceState) -> Response {
-    let path = match sandbox_path(state) {
-        Ok(path) => path,
-        Err(error) => return Response::error(500, &error),
-    };
+/// Sandbox 配置与规则目录只读快照（供 `get_sandbox` 与 `/api/home` 共用）。
+pub(super) struct SandboxSnapshot {
+    pub settings: SandboxSettings,
+    pub warning: Option<String>,
+    pub rules: crate::chat::exec_policy::RulesStatus,
+}
+
+pub(super) fn snapshot(state: &ServiceState) -> Result<SandboxSnapshot, String> {
+    let path = sandbox_path(state)?;
     let (settings, warning) = match load_sandbox(&path) {
         Ok(Some(settings)) => (settings, None),
         Ok(None) => (SandboxSettings::default(), None),
@@ -65,10 +69,29 @@ fn get_sandbox(state: &ServiceState) -> Response {
             (SandboxSettings::default(), Some(detail))
         }
         Err(error @ (SandboxConfigError::Io(_) | SandboxConfigError::HomeMissing)) => {
-            return Response::error(500, &error.to_string());
+            return Err(error.to_string());
         }
     };
-    Response::json(200, body(state, &settings, warning.as_deref()))
+    let rules = match rules_dir_for(state) {
+        Ok(dir) => crate::chat::exec_policy::rules_status_for_dir(&dir),
+        Err(error) => crate::chat::exec_policy::RulesStatus {
+            errors: vec![error],
+            ..crate::chat::exec_policy::RulesStatus::default()
+        },
+    };
+    Ok(SandboxSnapshot {
+        settings,
+        warning,
+        rules,
+    })
+}
+
+fn get_sandbox(state: &ServiceState) -> Response {
+    let snap = match snapshot(state) {
+        Ok(snap) => snap,
+        Err(error) => return Response::error(500, &error),
+    };
+    Response::json(200, body(state, &snap.settings, snap.warning.as_deref()))
 }
 
 fn put_sandbox(request: &Request, state: &ServiceState) -> Response {

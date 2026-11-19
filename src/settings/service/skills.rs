@@ -66,12 +66,16 @@ fn empty_root() -> &'static Path {
     Path::new("/nonexistent/lx-skills")
 }
 
-/// GET：全部作用域的条目 + 解析错误 + 项目列表。
-fn list_skills(state: &ServiceState) -> Response {
-    let root = match data_root(state) {
-        Ok(root) => root,
-        Err(error) => return Response::error(500, &error),
-    };
+/// Skills 目录扫描快照（供 `list_skills` 与 `/api/home` 共用，复用完全一致的信任与去重口径）。
+pub(super) struct SkillCatalogSnapshot {
+    pub projects: Vec<ProjectView>,
+    pub entries: Vec<SkillEntry>,
+    pub errors: Vec<(PathBuf, String)>,
+    pub project_scopes: Vec<(PathBuf, String)>,
+}
+
+pub(super) fn catalog(state: &ServiceState) -> Result<SkillCatalogSnapshot, String> {
+    let root = data_root(state)?;
     let disabled = disabled_set(&root);
     let enabled = enabled_set(&root);
     let user_root = user_skills_root(&root);
@@ -108,20 +112,41 @@ fn list_skills(state: &ServiceState) -> Response {
             lx: Some(lx),
             agents: Some(agents),
         };
-        let catalog = discover(
+        let discovered = discover(
             empty_root(),
             empty_root(),
             Some(&roots),
             &disabled,
             &enabled,
         );
-        for entry in catalog.entries {
+        for entry in discovered.entries {
             if seen.insert(entry.path.clone()) {
                 entries.push(entry);
             }
         }
-        errors.extend(catalog.errors);
+        errors.extend(discovered.errors);
     }
+
+    Ok(SkillCatalogSnapshot {
+        projects,
+        entries,
+        errors,
+        project_scopes,
+    })
+}
+
+/// GET：全部作用域的条目 + 解析错误 + 项目列表。
+fn list_skills(state: &ServiceState) -> Response {
+    let snapshot = match catalog(state) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Response::error(500, &error),
+    };
+    let SkillCatalogSnapshot {
+        projects,
+        entries,
+        errors,
+        project_scopes,
+    } = snapshot;
 
     let value = json!({
         "projects": projects.iter().map(|project| json!({

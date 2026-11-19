@@ -19,14 +19,14 @@
 
 ## P1. 后端只读聚合接口 `GET /api/home`（`src/db/`、`src/settings/service/`）
 
-- [ ] **新增本地日零点毫秒查询辅助（`src/db/usage/queries.rs`）**：
+- [x] **新增本地日零点毫秒查询辅助（`src/db/usage/queries.rs`）**：
   - 在 `impl Database` 新增 `pub fn local_day_start_ms(&self, date: &str) -> Result<Option<i64>>`，使用 SQLite `SELECT CAST(strftime('%s', ?1 || ' 00:00:00', 'utc') AS INTEGER) * 1000` 计算与 `localtime` 分桶完全一致的本地零点 epoch 毫秒。
-- [ ] **在 4 个子服务中抽出最小 `pub(super)` 只读快照函数（避免复制逻辑与密钥泄漏）**：
+- [x] **在 4 个子服务中抽出最小 `pub(super)` 只读快照函数（避免复制逻辑与密钥泄漏）**：
   - `src/settings/service/mcp.rs`：新增 `McpServerBrief`、`McpOverview` 及 `pub(super) fn overview(state: &ServiceState) -> Result<McpOverview, String>`，复用用户/已信任项目配置读取与 `aggregate_status`，仅输出脱敏状态与计数（绝不读取/返回 `bearer_token` / `client_secret`）。
   - `src/settings/service/skills.rs`：抽出 `pub(super) fn catalog(state: &ServiceState) -> Result<(Vec<SkillEntry>, Vec<(PathBuf, String)>), String>`，让 `list_skills` 复用之。
   - `src/settings/service/subagents.rs`：抽出 `pub(super) fn load_section(state: &ServiceState) -> Result<SubagentsSection, String>`，让 `load_current` 复用之。
   - `src/settings/service/sandbox.rs`：抽出 `pub(super) struct SandboxSnapshot` 与 `pub(super) fn snapshot(state: &ServiceState) -> Result<SandboxSnapshot, String>`，让 `get_sandbox` 复用之。
-- [ ] **实现 `src/settings/service/home.rs`（目标 ~280 行）**：
+- [x] **实现 `src/settings/service/home.rs`（目标 ~280 行）**：
   - 实现 `pub(super) fn route(request: &Request, state: &ServiceState) -> Response`：仅允许 `GET /api/home`（非 GET 回 405，其余路径回 404）；校验 `usageRange` 参数（`7d` 默认 / `30d`，非法回 422）。
   - 单次打开 SQLite（`Database::open(&state.db_path())`），按 `usage.rs` 同口径执行 `sync_usage_provider_names` 与 `backfill_usage_costs`。
   - 实现 `build_heatmap`：查询近 365 天（含前推 1 天安全边界并用 `start_date..=today` 精确裁剪）的每日 `UsageDailyPoint`，计算 `activeDays`、`currentStreak`（允许今天尚无调用时从昨天延续）、`longestStreak`、`totalTokens`、`totalRequests`、`totalCostUsd`。
