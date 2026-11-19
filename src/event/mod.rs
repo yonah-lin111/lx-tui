@@ -2,6 +2,7 @@
 
 pub(crate) mod chat;
 pub(crate) mod commands;
+pub(crate) mod config_reload;
 mod git;
 pub(crate) mod input;
 mod inventory;
