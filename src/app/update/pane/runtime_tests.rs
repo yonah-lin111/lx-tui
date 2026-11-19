@@ -228,3 +228,37 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
     assert!(state.agent_entries().is_empty());
     let _ = Tab::single_terminal();
 }
+
+#[test]
+fn restart_terminal_agent_clears_pane_terminal_selection_and_drag_state() {
+    use crate::app::state::{AutoscrollDirection, SelectionAutoscroll};
+    use ratatui::layout::Rect;
+
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Claude, AgentState::Idle)),
+    );
+    state.terminal_selection = Some(pane);
+    state.terminal_scroll_drag = Some((pane, 2));
+    state.selection_autoscroll = Some(SelectionAutoscroll {
+        pane,
+        direction: AutoscrollDirection::Down,
+        mouse: (1, 1),
+        inner: Rect::new(0, 0, 20, 10),
+        next_at: std::time::Instant::now(),
+    });
+
+    assert!(restart_terminal_agent(
+        &mut state,
+        0,
+        0,
+        pane,
+        SidebarAgentKind::Terminal(AgentKind::Claude)
+    ));
+    assert!(state.terminal_selection.is_none());
+    assert!(state.terminal_scroll_drag.is_none());
+    assert!(state.selection_autoscroll.is_none());
+}

@@ -168,6 +168,21 @@ pub fn restart_terminal_agent(
         pane.pending_launch = None;
         pane.restoring_agent = None;
     }
+    if state.terminal_selection == Some(pane_id) {
+        state.terminal_selection = None;
+    }
+    if state
+        .terminal_scroll_drag
+        .is_some_and(|(id, _)| id == pane_id)
+    {
+        state.terminal_scroll_drag = None;
+    }
+    if state
+        .selection_autoscroll
+        .is_some_and(|plan| plan.pane == pane_id)
+    {
+        state.selection_autoscroll = None;
+    }
     workspace::mark_pane_layout_dirty(state, pane_id);
     state.effects.push(Effect::RestartPanePty { pane: pane_id });
     true

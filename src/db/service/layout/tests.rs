@@ -336,4 +336,49 @@ fn retained_exited_terminal_agent_persists_without_auto_relaunch() {
 
     // A workspace containing only an exited retained agent is not treated as an empty blank pane.
     assert!(!persistence.restore_workspace_layout_for_path(&mut restarted, &ws_path));
+
+    // Corrupted DB row: terminal_agent_exited = 1 without title must not auto-launch on restore.
+    let broken_path = PathBuf::from("/tmp/lx-tui-layout-broken-exited-agent");
+    let mut state_broken = AppState::demo();
+    state_broken.workspaces[0] =
+        Workspace::single_terminal("broken".to_string(), Some(broken_path.clone()));
+    let mut corrupted = state_broken.workspaces[0].to_persisted_layout();
+    corrupted
+        .agents
+        .push(crate::db::workspace_layout::PersistedAgent {
+            tab_position: 0,
+            pane_ordinal: 0,
+            slot: crate::db::workspace_layout::PersistedAgentSlot::Terminal,
+            lx_entry: None,
+            ai_web_site: None,
+            lx_session_id: None,
+            lx_session_title: None,
+            model_provider: None,
+            model_id: None,
+            model_variant: None,
+            terminal_agent_kind: Some("claude".to_string()),
+            terminal_command: Some("claude".to_string()),
+            terminal_agent_exited: true,
+            title: None,
+            prompt_item_id: None,
+            prompt_page_id: None,
+        });
+    persistence
+        .with_db(|db| {
+            db.trust_workspace(&broken_path, "broken")?;
+            db.save_workspace_layout(&broken_path, &corrupted)
+        })
+        .expect("save corrupted");
+    let mut restored_broken = AppState::demo();
+    restored_broken.workspaces[0] =
+        Workspace::single_terminal("broken".to_string(), Some(broken_path));
+    assert!(persistence.restore_workspace_layout(&mut restored_broken, 0));
+    let rp2_id = restored_broken.workspaces[0].tabs[0]
+        .root_pane()
+        .expect("pane");
+    let rp2 = restored_broken.pane_anywhere(rp2_id).expect("pane");
+    assert!(rp2.agent.is_none());
+    assert!(rp2.pending_launch.is_none());
+    assert!(!rp2.terminal_agent_exited);
+    assert!(rp2.terminal_agent_command.is_none());
 }

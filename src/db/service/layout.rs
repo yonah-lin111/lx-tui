@@ -170,8 +170,13 @@ impl Persistence {
                             pane.kind = PaneKind::Terminal;
                             pane.terminal_agent_command = Some(command.clone());
                             pane.terminal_agent_title = title_override.map(|ov| (kind, ov));
-                            if agent.terminal_agent_exited && pane.terminal_agent_title.is_some() {
-                                pane.terminal_agent_exited = true;
+                            if agent.terminal_agent_exited {
+                                if pane.terminal_agent_title.is_some() {
+                                    pane.terminal_agent_exited = true;
+                                } else {
+                                    pane.terminal_agent_exited = false;
+                                    pane.terminal_agent_command = None;
+                                }
                                 pane.agent = None;
                                 pane.pending_launch = None;
                                 pane.restoring_agent = None;

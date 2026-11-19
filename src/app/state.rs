@@ -851,7 +851,7 @@ impl AppState {
                 if pane.lx.has_active_session() {
                     count += 1;
                 }
-                if pane.agent.is_some() {
+                if pane.retained_terminal_agent().is_some() {
                     count += 1;
                 }
             }

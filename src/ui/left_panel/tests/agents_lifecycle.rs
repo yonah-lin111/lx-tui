@@ -33,6 +33,20 @@ fn exited_retained_agent_renders_fallback_label_instead_of_agent_name_on_first_l
     let items = agent_items(&state);
     assert_eq!(items.len(), 1);
     assert!(items[0].exited);
+    assert_eq!(state.agent_entry_count(), 1);
+
+    let view = view_for(&state);
+    let sections =
+        layout::sidebar_sections(view.left_panel, state.agents_collapsed).expect("agents section");
+    assert_eq!(
+        agent_item_index_at(&view, &state, sections.agents.x + 2, sections.agents.y),
+        Some(0),
+        "retained exited agent must remain hit-testable via agent_entry_count()"
+    );
+    assert_eq!(
+        crate::ui::agent_target_at(&view, &state, sections.agents.x + 2, sections.agents.y),
+        Some((pane, crate::app::state::PaneView::Terminal))
+    );
 
     let line1_exited = agent_item_line(&state, 0, 0);
     let line2_exited = agent_item_line(&state, 0, 1);
@@ -51,9 +65,6 @@ fn exited_retained_agent_renders_fallback_label_instead_of_agent_name_on_first_l
     assert!(line1_exited.contains("[T1 P1]"), "{line1_exited:?}");
     assert!(line2_exited.contains("└─ Auth Flow"), "{line2_exited:?}");
 
-    let view = view_for(&state);
-    let sections =
-        layout::sidebar_sections(view.left_panel, state.agents_collapsed).expect("agents section");
     let buf = render_buffer(&state);
     let label_x = line1_exited[..line1_exited
         .find(text::AGENT_EXITED_LABEL)
