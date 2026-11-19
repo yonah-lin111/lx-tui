@@ -816,3 +816,685 @@ fn agents_composer_cut_exits_history_browsing() {
         "Esc after cut exits Agents edit directly"
     );
 }
+
+#[test]
+fn outer_terminal_forwards_super_c_for_lx_agent_in_kitty_mode() {
+    use crate::detect::{AgentKind, AgentState};
+
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    let pane = mount_agent(&mut state, AgentKind::Lx, AgentState::Idle);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("terminal pane");
+        for idx in 0..35 {
+            target
+                .terminal
+                .feed(format!("lx-output-{idx:02}\r\n").as_bytes());
+        }
+        // 子进程 lx 进入 Kitty 键盘协议（DISAMBIGUATE_ESC_CODES）。
+        target.terminal.feed(b"\x1b[>1u");
+        assert!(
+            target
+                .terminal
+                .mode()
+                .contains(alacritty_terminal::term::TermMode::DISAMBIGUATE_ESC_CODES),
+            "terminal must enable Kitty keyboard mode"
+        );
+        target.terminal.scroll_display(3);
+        assert!(target.terminal.display_offset() > 0);
+    }
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+
+    assert!(
+        dirty,
+        "AgentKind::Lx in Kitty mode must forward Cmd+C to PTY instead of dropping it"
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("terminal pane")
+            .terminal
+            .display_offset(),
+        0,
+        "forwarding Cmd+C via Routed::Pane resets pane scroll"
+    );
+    assert!(
+        state.toast.is_none(),
+        "without outer terminal selection, outer lx-tui must not show copy toast"
+    );
+}
+
+#[test]
+fn outer_terminal_blocks_super_c_for_claude_agent_in_kitty_mode() {
+    use crate::detect::{AgentKind, AgentState};
+
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    let pane = mount_agent(&mut state, AgentKind::Claude, AgentState::Working);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("terminal pane");
+        for idx in 0..35 {
+            target
+                .terminal
+                .feed(format!("claude-output-{idx:02}\r\n").as_bytes());
+        }
+        target.terminal.feed(b"\x1b[>1u");
+        target.terminal.scroll_display(3);
+    }
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+
+    assert!(
+        !dirty,
+        "AgentKind::Claude must still drop pure Super+C so it never inserts literal `c`"
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("terminal pane")
+            .terminal
+            .display_offset()
+            > 0,
+        "dropped Super+C must not touch pane scroll"
+    );
+}
+
+#[test]
+fn outer_terminal_selection_takes_priority_over_lx_super_c_forwarding() {
+    use crate::detect::{AgentKind, AgentState};
+
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    let pane = mount_agent(&mut state, AgentKind::Lx, AgentState::Idle);
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 20));
+    let inner = pane_inner(&geo, pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("terminal pane");
+        for idx in 0..35 {
+            target
+                .terminal
+                .feed(format!("outer-select-{idx:02}\r\n").as_bytes());
+        }
+        target.terminal.feed(b"\x1b[>1u");
+    }
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    // 外层 Shift+拖拽创建终端选区。
+    let shift_mouse = |kind, column, row| {
+        TerminalEvent::Mouse(crossterm::event::MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::SHIFT,
+        })
+    };
+    handle_terminal_event(
+        shift_mouse(MouseEventKind::Down(MouseButton::Left), inner.x, inner.y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    handle_terminal_event(
+        shift_mouse(
+            MouseEventKind::Drag(MouseButton::Left),
+            inner.x + 11,
+            inner.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    handle_terminal_event(
+        shift_mouse(MouseEventKind::Up(MouseButton::Left), inner.x + 11, inner.y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        update::terminal_selection_text(&state, pane).is_some(),
+        "outer terminal selection must exist"
+    );
+
+    dirty = false;
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+
+    assert!(dirty);
+    let toast = state
+        .toast
+        .as_ref()
+        .expect("outer selection copy must show terminal toast");
+    assert_eq!(toast.anchor, Some(pane));
+    assert_eq!(
+        toast.title.as_deref(),
+        Some(crate::ui::text::TOAST_CLIPBOARD_TITLE)
+    );
+    assert!(
+        update::terminal_selection_text(&state, pane).is_some(),
+        "copying outer selection must keep selection instead of clearing it via Routed::Pane"
+    );
+}
+
+#[test]
+fn lx_view_cmd_c_copies_message_list_selection_with_pane_toast() {
+    let config = desktop_config();
+    let mut state = AppState::demo_lx();
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 18));
+    let pane = state.active_tab().layout.focus();
+    let inner = pane_inner(&geo, pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.insert_str("keep my draft");
+        for index in 0..10 {
+            target
+                .lx
+                .chat
+                .messages
+                .push(crate::app::state::ChatMessageView {
+                    sequence: index,
+                    id: format!("m-{index}"),
+                    role: "assistant".into(),
+                    status: "complete".into(),
+                    turn_index: index,
+                    kind: "chat".into(),
+                    shell: None,
+                    steps: vec![crate::app::state::AssistantStepView::Part {
+                        position: 0,
+                        part: crate::app::state::ChatPartView {
+                            kind: crate::chat::events::PartKind::Text,
+                            content: format!("assistant-reply-line-{index:02}"),
+                            provider_metadata_json: None,
+                            started_at_ms: None,
+                            ended_at_ms: None,
+                            completed_at_ms: None,
+                        },
+                    }],
+                    model_label: None,
+                    error_code: None,
+                    input_tokens: None,
+                    output_tokens: None,
+                    cache_read_tokens: None,
+                    duration_ms: None,
+                    reports: Vec::new(),
+                    attachments: Vec::new(),
+                    turn_output_tokens: None,
+                    decode_ms: None,
+                    turn_context: None,
+                });
+        }
+        target.lx.chat.follow_bottom = false;
+        target.lx.chat.history_scroll = 0;
+    }
+    let mut cache = ui::RenderCache::default();
+    let geom = {
+        let target = state.pane_anywhere(pane).expect("pane");
+        ui::main_content::lx::content_geom(inner, &target.lx, cache.pane(pane)).expect("geom")
+    };
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            geom.rect.x,
+            geom.rect.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Drag(MouseButton::Left),
+            geom.rect.x + 16,
+            geom.rect.y + 1,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Up(MouseButton::Left),
+            geom.rect.x + 16,
+            geom.rect.y + 1,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        state.lx_selection.is_some(),
+        "message list drag must create lx_selection"
+    );
+
+    dirty = false;
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+
+    assert!(dirty);
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(
+        lx.input, "keep my draft",
+        "Cmd+C with selection keeps draft"
+    );
+    assert!(
+        state.toast.is_none(),
+        "lx copy toast must stay inside pane.lx.toast"
+    );
+    let toast = lx.toast.as_ref().expect("pane.lx.toast set on Cmd+C copy");
+    assert_eq!(toast.anchor, Some(pane));
+    assert_eq!(
+        toast.title.as_deref(),
+        Some(crate::ui::text::TOAST_CLIPBOARD_TITLE)
+    );
+    assert!(
+        toast.message.starts_with("Copied ") && toast.message.ends_with(" chars"),
+        "unexpected copy toast: {}",
+        toast.message
+    );
+    assert!(
+        state.lx_selection.is_some(),
+        "selection highlight stays visible after Cmd+C"
+    );
+}
+
+#[test]
+fn lx_view_cmd_c_without_selection_is_strict_noop_for_draft_approval_and_rewind() {
+    use crate::app::state::{
+        ApprovalState, RequestKey, RequestState, RewindTarget, RewindTargetKind,
+    };
+    use crate::chat::sandbox::{SandboxApprovalKind, SandboxApprovalRequest};
+
+    let config = desktop_config();
+    let mut state = AppState::demo_lx();
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 20));
+    let pane = state.active_tab().layout.focus();
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+
+    // 1. 普通草稿无选区：Cmd+C 不清空输入框。
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.insert_str("do not clear me");
+    }
+    let mut dirty = false;
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(!dirty, "Cmd+C without selection must be a no-op");
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.input,
+        "do not clear me",
+        "Cmd+C without selection must not clear input draft"
+    );
+
+    // 2. 审批面板打开且流式中：Cmd+C 不拒绝审批、不取消流。
+    let req_key = RequestKey {
+        pane,
+        session: "sess-approval".into(),
+        generation: 1,
+    };
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.request = RequestState::Streaming {
+            key: req_key.clone(),
+            assistant_id: "a1".into(),
+        };
+        target.lx.approvals.push_back(ApprovalState::new(
+            req_key,
+            "call-1".into(),
+            SandboxApprovalRequest {
+                kind: SandboxApprovalKind::Escalation,
+                command: "touch ~/x".into(),
+                cwd: "/ws".into(),
+                justification: "needs home write".into(),
+                prefix_rule: None,
+                additional: None,
+                denial_excerpt: None,
+                source: None,
+            },
+        ));
+    }
+    state.effects.clear();
+    dirty = false;
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(!dirty, "Cmd+C must not act on approval panel");
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.approvals.len(),
+        1,
+        "Cmd+C must not deny pending sandbox approval"
+    );
+    assert!(
+        state.effects.is_empty(),
+        "Cmd+C must not emit cancel/resolve effects"
+    );
+
+    // 3. Rewind 选中态打开：Cmd+C 不取消选中态；直接调用 apply_lx_input(LxInput::Copy) 同样零副作用。
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.approvals.clear();
+        target.lx.chat.request = RequestState::Idle;
+        target.lx.rewind.selected = Some(RewindTarget {
+            session_id: "sess-1".into(),
+            user_message_id: "u-1".into(),
+            expected_revision: 0,
+            pane,
+            input_at_open: String::new(),
+            user_text: "hi".into(),
+            kind: RewindTargetKind::Turn,
+        });
+    }
+    dirty = false;
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(!dirty, "Cmd+C must not act on rewind selection");
+    update::apply_lx_input(&mut state, crate::app::actions::LxInput::Copy);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .rewind
+            .selected
+            .is_some(),
+        "Cmd+C must not cancel rewind target selection"
+    );
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.input,
+        "do not clear me",
+        "direct LxInput::Copy must never clear input draft"
+    );
+}
+
+#[test]
+fn lx_view_cmd_c_copies_highlighted_resume_session_id_without_clearing_filter() {
+    use crate::app::effects::Effect;
+    use crate::app::state::SlashPanel;
+    use crate::app::state::lx::slash::{HistoryEntry, HistoryPanel, PanelWindow};
+
+    let config = desktop_config();
+    let mut state = AppState::demo_lx();
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 20));
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.slash = Some(SlashPanel::History(Box::new(HistoryPanel {
+            entries: vec![
+                HistoryEntry {
+                    session_id: "sess-a".into(),
+                    title: "Alpha".into(),
+                    status: "active".into(),
+                    updated_at_ms: 1_000,
+                },
+                HistoryEntry {
+                    session_id: "sess-b".into(),
+                    title: "Beta".into(),
+                    status: "active".into(),
+                    updated_at_ms: 2_000,
+                },
+            ],
+            loading: false,
+            current: Some(0),
+            now_ms: 3_000,
+            filter: String::new(),
+            filtered: vec![0, 1],
+            window: PanelWindow::new(1),
+        })));
+        target.lx.input = "keep filter".into();
+    }
+    state.effects.clear();
+
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+
+    assert!(dirty);
+    let copied: Vec<(String, Option<PaneId>)> = state
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::CopyToClipboard { text, anchor } => Some((text.clone(), *anchor)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(copied, vec![("sess-b".to_string(), Some(pane))]);
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.input, "keep filter");
+    assert!(matches!(lx.slash, Some(SlashPanel::History(_))));
+}
+
+#[test]
+fn lx_view_cmd_c_copies_message_selection_during_ask_list_mode_without_leaking_hidden_draft() {
+    use crate::app::state::lx::{AskState, RequestKey};
+    use crate::chat::tools::ask::{AskOption, AskQuestion};
+
+    let config = desktop_config();
+    let mut state = AppState::demo_lx();
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
+    let pane = state.active_tab().layout.focus();
+    let inner = pane_inner(&geo, pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.insert_str("hidden draft text");
+        // 给底层隐藏草稿挂上选区，验证 Ask 列表态下不会泄露该隐藏草稿。
+        target.lx.select_all();
+        for index in 0..8 {
+            target
+                .lx
+                .chat
+                .messages
+                .push(crate::app::state::ChatMessageView {
+                    sequence: index,
+                    id: format!("m-ask-{index}"),
+                    role: "assistant".into(),
+                    status: "complete".into(),
+                    turn_index: index,
+                    kind: "chat".into(),
+                    shell: None,
+                    steps: vec![crate::app::state::AssistantStepView::Part {
+                        position: 0,
+                        part: crate::app::state::ChatPartView {
+                            kind: crate::chat::events::PartKind::Text,
+                            content: format!("visible-answer-line-{index:02}"),
+                            provider_metadata_json: None,
+                            started_at_ms: None,
+                            ended_at_ms: None,
+                            completed_at_ms: None,
+                        },
+                    }],
+                    model_label: None,
+                    error_code: None,
+                    input_tokens: None,
+                    output_tokens: None,
+                    cache_read_tokens: None,
+                    duration_ms: None,
+                    reports: Vec::new(),
+                    attachments: Vec::new(),
+                    turn_output_tokens: None,
+                    decode_ms: None,
+                    turn_context: None,
+                });
+        }
+        target.lx.chat.follow_bottom = false;
+        target.lx.chat.history_scroll = 0;
+        target.lx.ask = Some(AskState::new(
+            RequestKey {
+                pane,
+                session: "sess-1".into(),
+                generation: 1,
+            },
+            "call-ask-1".into(),
+            vec![AskQuestion {
+                id: "q1".into(),
+                header: "Mode".into(),
+                question: "Pick one?".into(),
+                multi_select: false,
+                options: vec![AskOption {
+                    label: "Fast".into(),
+                    description: "Quick".into(),
+                    preview: None,
+                }],
+            }],
+        ));
+    }
+
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    // 1. 无消息流选区时，Ask 列表态按 Cmd+C 绝不复制隐藏底层草稿。
+    state.pane_mut_anywhere(pane).expect("pane").lx.toast = None;
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.toast.is_none(),
+        "Ask list mode without message selection must not leak hidden draft"
+    );
+
+    // 2. 在 Ask 上方消息历史区拖选文本后，按 Cmd+C 必须正常复制该选区。
+    let geom = {
+        let target = state.pane_anywhere(pane).expect("pane");
+        ui::main_content::lx::content_geom(inner, &target.lx, cache.pane(pane)).expect("geom")
+    };
+    for (kind, col) in [
+        (MouseEventKind::Down(MouseButton::Left), geom.rect.x),
+        (MouseEventKind::Drag(MouseButton::Left), geom.rect.x + 16),
+        (MouseEventKind::Up(MouseButton::Left), geom.rect.x + 16),
+    ] {
+        handle_terminal_event(
+            mouse(kind, col, geom.rect.y),
+            &mut state,
+            &mut sessions,
+            &geo,
+            &config,
+            &mut cache,
+            &mut dirty,
+        );
+    }
+    assert!(state.lx_selection.is_some());
+
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    let toast = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .toast
+        .as_ref()
+        .expect("Ask list mode with message selection must copy and set pane toast");
+    assert_eq!(toast.anchor, Some(pane));
+    assert!(
+        toast.message.starts_with("Copied ") && toast.message.ends_with(" chars"),
+        "unexpected copy toast: {}",
+        toast.message
+    );
+    assert!(state.toast.is_none());
+}

@@ -612,7 +612,7 @@ fn lx_view_routes_editing_keys_and_swallows_others() {
     assert_eq!(ctrl('k'), Some(Routed::Lx(LxInput::DeleteToLineEnd)));
     assert_eq!(ctrl('w'), Some(Routed::Lx(LxInput::DeleteWordBackward)));
     assert_eq!(ctrl('c'), Some(Routed::Lx(LxInput::Clear)));
-    // Cmd+C（macOS）与 Ctrl+C 落到同一命令：是否复制还是清空由 update 层按面板决定。
+    // Cmd+C（macOS）映射为纯复制命令：有选区复制选区，`/resume` 复制会话 id，无选区零副作用。
     let cmd = |ch| {
         super::route(
             KeyEvent::new(KeyCode::Char(ch), KeyModifiers::SUPER),
@@ -622,8 +622,8 @@ fn lx_view_routes_editing_keys_and_swallows_others() {
             true,
         )
     };
-    assert_eq!(cmd('c'), Some(Routed::Lx(LxInput::Clear)));
-    assert_eq!(cmd('C'), Some(Routed::Lx(LxInput::Clear)));
+    assert_eq!(cmd('c'), Some(Routed::Lx(LxInput::Copy)));
+    assert_eq!(cmd('C'), Some(Routed::Lx(LxInput::Copy)));
     // SUPER 分支既有的撤销/重做不受影响。
     assert_eq!(cmd('z'), Some(Routed::Lx(LxInput::Undo)));
     assert_eq!(cmd('y'), Some(Routed::Lx(LxInput::Redo)));
@@ -752,6 +752,45 @@ fn todo_key_routes_word_ops_and_cut() {
             "{code:?} {modifiers:?}"
         );
     }
+}
+
+#[test]
+fn route_for_pane_forwards_super_c_only_when_enabled_and_kitty() {
+    let cmd_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER);
+    let kitty = TermMode::DISAMBIGUATE_ESC_CODES;
+    assert_eq!(
+        super::route_for_pane(
+            cmd_c,
+            kitty,
+            crate::app::state::FocusedContainer::Panes,
+            None,
+            false,
+            true,
+        ),
+        Some(Routed::Pane(b"\x1b[99;9u".to_vec()))
+    );
+    assert_eq!(
+        super::route_for_pane(
+            cmd_c,
+            kitty,
+            crate::app::state::FocusedContainer::Panes,
+            None,
+            false,
+            false,
+        ),
+        None
+    );
+    assert_eq!(
+        super::route_for_pane(
+            cmd_c,
+            TermMode::empty(),
+            crate::app::state::FocusedContainer::Panes,
+            None,
+            false,
+            true,
+        ),
+        None
+    );
 }
 
 #[test]
@@ -924,6 +963,26 @@ fn lx_view_routes_document_and_macos_edit_chords() {
         cmd(KeyCode::Delete, KeyModifiers::NONE),
         Some(Routed::Lx(LxInput::DeleteToLineEnd))
     );
+}
+
+#[test]
+fn lx_super_c_with_ctrl_or_alt_does_not_route_to_copy() {
+    for modifiers in [
+        KeyModifiers::SUPER | KeyModifiers::ALT,
+        KeyModifiers::SUPER | KeyModifiers::CONTROL,
+    ] {
+        assert_eq!(
+            super::route_for_pane(
+                KeyEvent::new(KeyCode::Char('c'), modifiers),
+                TermMode::empty(),
+                crate::app::state::FocusedContainer::Panes,
+                None,
+                true,
+                false,
+            ),
+            None
+        );
+    }
 }
 
 #[test]

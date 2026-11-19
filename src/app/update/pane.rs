@@ -95,6 +95,23 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
         return;
     }
     let pane_id = state.active_tab().layout.focus();
+    // Cmd+C 为纯复制命令：选区复制由事件层完成；状态层仅在未被遮挡的 `/resume`
+    // 历史面板打开时复制高亮会话 id，其余场景严格无副作用（不清空输入框、不拒绝审批、
+    // 不取消 rewind 选中态）。
+    if command == LxInput::Copy {
+        if state.pane_anywhere(pane_id).is_some_and(|pane| {
+            pane.lx.task.is_none()
+                && pane.lx.approvals.is_empty()
+                && pane.lx.ask.is_none()
+                && matches!(
+                    pane.lx.slash,
+                    Some(super::super::state::SlashPanel::History(_))
+                )
+        }) {
+            super::resume_edit::copy_resume_session_id(state, pane_id);
+        }
+        return;
+    }
     // 主内容区或底部输入框存在非空选区（且非 /resume 历史面板）时，
     // Ctrl/Cmd+C 只负责复制选区（由事件层处理），不清空输入框草稿。
     if command == LxInput::Clear
@@ -408,8 +425,8 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
             super::chat::open_task_page(state, pane_id);
         }
         LxInput::Down => lx.move_down(),
-        // 剪切由事件层完成（需要系统剪贴板）；此处保留为无副作用占位。
-        LxInput::Cut => {}
+        // 复制/剪切由事件层与顶部守卫完成（需要系统剪贴板）；此处保留为无副作用占位。
+        LxInput::Copy | LxInput::Cut => {}
         // 翻页只在后台任务面板里有对象；聊天页不消费。
         LxInput::PageUp | LxInput::PageDown => {}
         // 停止进程只在后台任务面板里有对象；聊天页不消费（Ctrl+D 原本也无动作）。

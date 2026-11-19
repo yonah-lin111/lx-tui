@@ -89,6 +89,8 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.ai_web_edit_user_index = None;
     target.lx.ai_web_edit_cloud_files.clear();
     target.lx.chat.reset_session_view();
+    // 对齐 Codex `/new`：清空旧会话钉住的模型选择，让新会话立即采用磁盘最新的 defaultModel。
+    target.lx.chat.selection = None;
     target.lx.reset_session_sandbox_state();
     target.lx.btw.clear();
     target.lx.clear_agents();
@@ -104,6 +106,10 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
         state
             .effects
             .push(crate::app::effects::Effect::ResetAiWebSession { site: ai_web_site });
+    } else {
+        state
+            .effects
+            .push(crate::app::effects::Effect::ReloadDiskConfig { pane });
     }
     refresh_lx_status(state, pane);
     crate::app::update::mark_pane_layout_dirty(state, pane);

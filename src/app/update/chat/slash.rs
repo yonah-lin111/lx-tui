@@ -554,8 +554,25 @@ pub fn apply_models_changed(
             }
         }
     }
-    // 立即更新所有窗格的上限/标签（旧模型分子清理由 refresh 内部处理）。
-    refresh_all_lx_status(state);
+    // 同步刷新所有处于第一级的 Native `/model` 面板候选，避免配置变更后列表陈旧。
+    if changed {
+        for pane in state.all_pane_ids() {
+            let current = state
+                .pane_anywhere(pane)
+                .filter(|target| target.lx.entry == crate::app::state::LxEntry::Native)
+                .and_then(|target| target.lx.chat.effective_selection(&state.models));
+            if let Some(target) = state.pane_mut_anywhere(pane)
+                && target.lx.entry == crate::app::state::LxEntry::Native
+                && let Some(SlashPanel::Model(picker)) = target.lx.slash.as_mut()
+            {
+                cleaned |= picker.sync_models(settings, current.as_ref());
+            }
+        }
+    }
+    // 仅在实际变化时刷新所有窗格状态行（避免无变更时误消费后台标签页的 omitted_turns_notice）。
+    if changed || cleaned {
+        refresh_all_lx_status(state);
+    }
     changed || cleaned
 }
 

@@ -463,3 +463,41 @@ fn encodes_kitty_csi_u_keys_for_opencode_codex_and_claude() {
         Some(b"\x1b[105;5u".to_vec())
     );
 }
+
+#[test]
+fn super_c_forwarding_requires_both_kitty_and_allow_flag() {
+    let kitty = TermMode::DISAMBIGUATE_ESC_CODES;
+    let report_all = TermMode::REPORT_ALL_KEYS_AS_ESC;
+    for ch in ['c', 'C'] {
+        let cmd_c = KeyEvent::new(KeyCode::Char(ch), KeyModifiers::SUPER);
+        // 默认（allow_super_c = false）在 Kitty 下仍拦截纯 Super+C，保护 claude。
+        assert_eq!(encode_key_with_super_c(cmd_c, kitty, false), None);
+        assert_eq!(encode_key(cmd_c, kitty), None);
+        // 显式放行（如前台进程为 AgentKind::Lx）且处于 Kitty 协议时输出 CSI 99;9u。
+        assert_eq!(
+            encode_key_with_super_c(cmd_c, kitty, true),
+            Some(b"\x1b[99;9u".to_vec())
+        );
+        assert_eq!(
+            encode_key_with_super_c(cmd_c, report_all, true),
+            Some(b"\x1b[99;9u".to_vec())
+        );
+        // 非 Kitty（Legacy）模式即使 allow_super_c = true 也绝不透传，避免向普通 shell 插入 `c`。
+        assert_eq!(
+            encode_key_with_super_c(cmd_c, TermMode::empty(), true),
+            None
+        );
+    }
+    // Super+Shift+C 在 Kitty 下不受纯 Super+C 拦截影响。
+    assert_eq!(
+        encode_key_with_super_c(
+            KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyModifiers::SUPER | KeyModifiers::SHIFT
+            ),
+            kitty,
+            false
+        ),
+        Some(b"\x1b[99;10u".to_vec())
+    );
+}

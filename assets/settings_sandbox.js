@@ -46,10 +46,12 @@ function sandboxDirty() {
 
 function renderSandbox() {
   if (!sandboxState) { return; }
-  if (sandboxModeSelect) { sandboxModeSelect.setValue(sandboxState.mode); }
+  if (sandboxModeSelect) { sandboxModeSelect.setValue(sandboxState.mode || 'workspace-write'); }
   document.getElementById('sandbox-network').checked = !!sandboxState.network_access;
-  if (sandboxEscalationSelect) { sandboxEscalationSelect.setValue(sandboxState.escalation); }
-  document.getElementById('sandbox-roots').value = (sandboxState.writable_roots || []).join('\n');
+  if (sandboxEscalationSelect) { sandboxEscalationSelect.setValue(sandboxState.escalation || 'ask'); }
+  document.getElementById('sandbox-roots').value = (
+    Array.isArray(sandboxState.writable_roots) ? sandboxState.writable_roots : []
+  ).join('\n');
   const status = document.getElementById('sandbox-status');
   if (status) {
     let text = sandboxCapabilities
@@ -101,11 +103,13 @@ async function loadSandbox(force) {
   try {
     const payload = await api('/api/sandbox');
     sandboxState = payload.config || {};
-    sandboxBaseline = JSON.parse(JSON.stringify(sandboxState));
     sandboxCapabilities = payload.capabilities || null;
     sandboxRules = payload.rules || null;
     sandboxWarning = payload.warning || null;
     renderSandbox();
+    // 必须先渲染控件再经 sandboxValues() 采集基线，确保键序、布尔值与
+    // writable_roots 规范化口径与 sandboxDirty() 严格同源。
+    sandboxBaseline = sandboxValues();
     if (typeof refreshActionBars === 'function') { refreshActionBars(); }
     if (sandboxWarning) {
       showToast(sandboxWarning, 'error');
@@ -123,11 +127,11 @@ async function saveSandbox() {
       body: JSON.stringify(sandboxValues())
     });
     sandboxState = payload.config || sandboxValues();
-    sandboxBaseline = JSON.parse(JSON.stringify(sandboxState));
     sandboxCapabilities = payload.capabilities || sandboxCapabilities;
     sandboxRules = payload.rules || sandboxRules;
     sandboxWarning = payload.warning || null;
     renderSandbox();
+    sandboxBaseline = sandboxValues();
     if (typeof refreshActionBars === 'function') { refreshActionBars(); }
     showToast('Sandbox settings saved', 'ok');
   } catch (error) {
@@ -135,8 +139,6 @@ async function saveSandbox() {
     throw error;
   }
 }
-
-function updateSandboxDirtyDots() {}
 
 initSandboxSelects();
 

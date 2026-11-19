@@ -146,6 +146,18 @@ pub fn route(
     overlay: Option<OverlayKind>,
     pane_lx: bool,
 ) -> Option<Routed> {
+    route_for_pane(key, mode, focus, overlay, pane_lx, false)
+}
+
+/// 与 [`route`] 相同，额外控制焦点终端窗格在 Kitty 模式下是否放行纯 `Super+C`。
+pub fn route_for_pane(
+    key: KeyEvent,
+    mode: TermMode,
+    focus: FocusedContainer,
+    overlay: Option<OverlayKind>,
+    pane_lx: bool,
+    forward_super_c: bool,
+) -> Option<Routed> {
     if key.kind == KeyEventKind::Release {
         return None;
     }
@@ -206,7 +218,7 @@ pub fn route(
         }
         return lx_input_key(key).map(Routed::Lx);
     }
-    encode::encode_key(key, mode).map(Routed::Pane)
+    encode::encode_key_with_super_c(key, mode, forward_super_c).map(Routed::Pane)
 }
 
 /// lx 页输入键映射：Shift+Enter 换行、单行编辑键、md 面板键；其余（含 Enter）吞掉。
@@ -220,9 +232,8 @@ fn lx_input_key(key: KeyEvent) -> Option<LxInput> {
             KeyCode::Char('z' | 'Z') if shift => Some(LxInput::Redo),
             KeyCode::Char('z' | 'Z') => Some(LxInput::Undo),
             KeyCode::Char('y' | 'Y') => Some(LxInput::Redo),
-            // Cmd+C 与 Ctrl+C 落到同一命令：是否「清空」还是「复制」由 update 层按
-            // 当前面板决定，输入层不感知状态。
-            KeyCode::Char('c' | 'C') => Some(LxInput::Clear),
+            // Cmd+C 走纯复制语义（排除 Ctrl/Alt 组合）：无选区且非 /resume 时绝不清空输入框或误触审批拒绝。
+            KeyCode::Char('c' | 'C') if !ctrl && !alt => Some(LxInput::Copy),
             // Cmd+X：剪切输入框选区。
             KeyCode::Char('x' | 'X') => Some(LxInput::Cut),
             // macOS 原生编辑：Cmd+A 回行首，Cmd+Shift+A 全选；Cmd+←/→ 行首尾、Cmd+↑/↓ 文首尾。

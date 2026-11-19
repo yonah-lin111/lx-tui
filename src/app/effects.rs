@@ -183,6 +183,10 @@ pub enum Effect {
     ResetAiWebSession {
         site: crate::app::state::lx::AiWebSite,
     },
+    /// `/new` 时从磁盘全量重读最新配置（对齐 Codex `prepare_fresh_session`：
+    /// `ai.json` / `connect.json` / `subagents.json` / `sandbox.json` / `settings.json` /
+    /// `skills.json` / `mcp.json`），让跨进程修改的设置在新建会话立即生效。
+    ReloadDiskConfig { pane: crate::tiling::PaneId },
     /// 在系统文件管理器中定位并选中指定文件（macOS Finder `open -R` / Windows Explorer `/select,` / Linux 打开父目录）。
     RevealInFileManager { path: PathBuf },
     /// 下载 AI Web（Gemini / Grok）生成图片的原图到配置目录（默认 `~/Desktop`）。

@@ -2,6 +2,7 @@
 
 pub(crate) mod chat;
 pub(crate) mod commands;
+pub(crate) mod config_reload;
 mod git;
 pub(crate) mod input;
 mod inventory;
@@ -304,6 +305,7 @@ async fn run_loop(
     commands::seed_git_requests(state);
     // 进入应用即装载资源：AGENTS.md 计数、MCP 后台预热、skill 目录后台扫描。
     let mut mcp_roots = chat::mcp::project_roots(state);
+    let mut disk_config = config_reload::DiskConfigWatcher::new(&mcp_roots);
     let mut skill_roots = inventory::skill_roots(state);
     let mut agents_scopes = inventory::agents_md_scopes(state, persistence);
     inventory::refresh_agents_md(state, persistence);
@@ -325,6 +327,7 @@ async fn run_loop(
         if roots != mcp_roots {
             mcp_roots = roots.clone();
             inventory::initialize_mcp(state, persistence, &mcp_roots);
+            disk_config.mark_synced(state);
         }
         let current_skill_roots = inventory::skill_roots(state);
         if current_skill_roots != skill_roots {
@@ -344,6 +347,7 @@ async fn run_loop(
             &mut skills_reload,
             &mut mcp_statuses,
         ) {
+            disk_config.mark_synced(state);
             dirty = true;
         }
         if inventory::drain_mcp_events(
@@ -408,11 +412,24 @@ async fn run_loop(
         // 撤销、压缩、续轮 session guard、`/connect`、`/mcp` 与持久化泵效应按序执行。
         dirty |= chat::apply_rewind_effects(state, &sender, persistence);
         dirty |= chat::apply_compact_effects(state, &sender, persistence);
+        dirty |= config_reload::pump_disk_config(
+            &mut disk_config,
+            state,
+            &mut config,
+            &mut chat_streams,
+            persistence,
+            &mut mcp_statuses,
+            &sender,
+        );
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
         dirty |= session::apply_pty_effects(state, &mut sessions, &sender);
+        let saved_model_choice = config_reload::has_save_model_choice(state);
         dirty |= layout::pump_with_layout_sync(state, persistence, &mut sessions, &sender);
+        if saved_model_choice {
+            disk_config.mark_synced(state);
+        }
         // 工作区集合、cwd（含 linked worktree / 子目录）或信任状态变化时精准刷新 AGENTS.md 与项目级 MCP。
         let current_agents_scopes = inventory::agents_md_scopes(state, persistence);
         if current_agents_scopes != agents_scopes {
@@ -617,6 +634,7 @@ async fn run_loop(
             }
             message = receiver.recv() => {
                 if let Some(message) = message {
+                    let mut wrote_connect = config_reload::is_connect_disk_write(&message);
                     handle_app_event(
                         message,
                         state,
@@ -626,6 +644,7 @@ async fn run_loop(
                         persistence,
                     );
                     while let Ok(message) = receiver.try_recv() {
+                        wrote_connect |= config_reload::is_connect_disk_write(&message);
                         handle_app_event(
                             message,
                             state,
@@ -634,6 +653,9 @@ async fn run_loop(
                             &mut chat_streams,
                             persistence,
                         );
+                    }
+                    if wrote_connect {
+                        disk_config.mark_synced(state);
                     }
                     // 输出后安排一次去抖检查；窗口内合并，空闲不轮询。
                     cwd_check.get_or_insert_with(|| Instant::now() + session::CWD_CHECK_DELAY);

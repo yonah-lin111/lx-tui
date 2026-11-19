@@ -605,6 +605,7 @@ impl Persistence {
             Effect::StartChatStream { .. }
             | Effect::StartAiWebStream { .. }
             | Effect::ResetAiWebSession { .. }
+            | Effect::ReloadDiskConfig { .. }
             | Effect::RevealInFileManager { .. }
             | Effect::DownloadAiWebOriginalImage { .. }
             | Effect::CancelChatStream { .. }
@@ -696,6 +697,7 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
         Effect::StartChatStream { .. }
             | Effect::StartAiWebStream { .. }
             | Effect::ResetAiWebSession { .. }
+            | Effect::ReloadDiskConfig { .. }
             | Effect::RevealInFileManager { .. }
             | Effect::DownloadAiWebOriginalImage { .. }
             | Effect::CancelChatStream { .. }

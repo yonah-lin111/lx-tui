@@ -141,7 +141,6 @@ function refreshActionBars() {
   if (typeof updateMcpDirtyDots === 'function') { updateMcpDirtyDots(); }
   if (typeof updateSkillDirtyDots === 'function') { updateSkillDirtyDots(); }
   if (typeof updateSubagentDirtyDots === 'function') { updateSubagentDirtyDots(); }
-  if (typeof updateSandboxDirtyDots === 'function') { updateSandboxDirtyDots(); }
   const dirtyMap = {};
   let anyDirty = false;
   for (const [key, bar] of Object.entries(actionBars)) {
