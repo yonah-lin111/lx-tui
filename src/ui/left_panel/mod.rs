@@ -37,10 +37,15 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Option<(u1
     let block = Block::bordered().border_style(style::border(state.sidebar_focused()));
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    let mode_btn = mode_button_area(area);
+    let add_btn = add_button_area(area);
     let title_start = widgets::border_text::left_padded_start(area.x);
-    let title_limit = area
+    let default_title_limit = area
         .right()
         .saturating_sub(1 + widgets::border_text::EDGE_DASHES);
+    let title_limit = add_btn.or(mode_btn).map_or(default_title_limit, |btn| {
+        btn.x.saturating_sub(1).min(default_title_limit)
+    });
     let max_title = usize::from(
         title_limit
             .saturating_sub(title_start)
@@ -55,6 +60,12 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Option<(u1
             title_limit,
             &[(clipped.as_str(), style::border_title())],
         );
+    }
+    if let Some(button) = mode_btn {
+        render_workspace_mode_button(frame, button, state.workspace_history.mode);
+    }
+    if let Some(button) = add_btn {
+        render_add_workspace_button(frame, button);
     }
     if inner.width == 0 || inner.height == 0 {
         return None;
@@ -87,12 +98,6 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Option<(u1
         }
         None
     };
-    if let Some(button) = mode_button_area(area) {
-        render_workspace_mode_button(frame, button, state.workspace_history.mode);
-    }
-    if let Some(button) = add_button_area(area) {
-        render_add_workspace_button(frame, button);
-    }
     render_agents_header(
         frame,
         area,
@@ -586,11 +591,11 @@ fn render_agents_header(frame: &mut Frame<'_>, sidebar: Rect, row: Rect, button:
         .right()
         .saturating_sub(widgets::border_text::EDGE_DASHES);
     let limit_x = if button.width > 0 {
-        button.x.min(right_limit)
+        button.x.saturating_sub(1).min(right_limit)
     } else {
         right_limit
     };
-    // 与顶部 Workspaces 标题同列左对齐（各自距左边界保留 1 格 `─` + 1 格空格）。
+    // 与顶部 Workspaces 标题同列左对齐（紧凑格式：紧贴左边框、无外侧空格）。
     widgets::border_text::paint_left_spans(
         buf,
         start_x,

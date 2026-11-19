@@ -154,6 +154,13 @@ fn divider_shows_close_button() {
         divider_row.contains(text::PROMPT_RECENT_CLOSE),
         "抽屉右上角显示关闭按钮"
     );
+    let close = close_rect(Rect::new(1, 2, 38, 1)).expect("close rect");
+    for x in close.x..close.right() {
+        assert!(
+            !buf[(x, close.y)].modifier.contains(Modifier::DIM),
+            "关闭按钮 `[x]` 不应继承分割线的 DIM 修饰符"
+        );
+    }
 }
 
 #[test]

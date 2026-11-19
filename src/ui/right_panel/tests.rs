@@ -454,8 +454,8 @@ fn compact_fullscreen_right_panel_uses_full_bottom_border_for_identity() {
     });
     state.set_focus(crate::app::state::FocusedContainer::Prompt);
     let config = crate::config::Config::default();
-    // "project-repo · b:feat · wt:compact-wt" 占 37 列；方案 A 需左右角+两侧 `─`+两侧空格共 6 列，
-    // 总宽 44 时可用内文 38 列恰好完整显示，若仍为隐藏的 [pin]/[▶] 预留 10–12 列则必截断 wt:。
+    // "project-repo · b:dev · wt:compact-wt" 占 36 列；紧凑格式仅扣左右角 2 列，
+    // 总宽 44 时可用内文 42 列完整显示，若仍为隐藏的 [pin]/[▶] 预留 10–12 列则会截断 wt:。
     let view = crate::ui::layout::compute_with_panel(
         Rect::new(0, 0, 44, 20),
         &config,
@@ -481,4 +481,28 @@ fn compact_fullscreen_right_panel_uses_full_bottom_border_for_identity() {
         row.contains("└project-repo · b:dev · wt:compact-wt─"),
         "紧凑模式底边框应遵循紧凑格式并利用全部可用宽度完整显示 wt: {row}"
     );
+}
+
+#[test]
+fn desktop_bottom_identity_keeps_one_dash_gap_before_collapse_when_pin_is_hidden() {
+    let mut state = AppState::demo();
+    state.workspaces[0].name = "lx-tui".into();
+    state.workspaces[0].git = None;
+    // 面板宽 10，[pin] 隐藏（需 >= 11），[▶] 在列 6..9；"lx-tui" 占 6 列，若漏留 1 格 `─` 会紧贴 `[▶]`。
+    state.prompt_width = 10;
+    let view = view_for(&state);
+    assert!(!view.compact);
+    assert_eq!(view.right_panel.width, 10);
+    assert!(
+        crate::ui::controls::prompt_pin_button(view.right_panel, false).is_none(),
+        "宽 10 时 [pin] 应隐藏"
+    );
+    let buffer = render_buffer(&state);
+    let bottom = view.right_panel.bottom() - 1;
+    let row = panel_row(&buffer, &view, bottom);
+    assert!(
+        row.ends_with("─[▶]┘"),
+        "身份标签与 `[▶]` 之间必须至少留 1 格 `─`: {row:?}"
+    );
+    assert!(!row.contains("lx-tui["), "短项目名不得紧贴 `[▶]`: {row:?}");
 }

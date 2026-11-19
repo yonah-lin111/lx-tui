@@ -38,7 +38,7 @@ pub fn close_rect(divider: Rect) -> Option<Rect> {
     (x > label_right).then_some(Rect::new(x, divider.y, width, 1))
 }
 
-/// 绘制 `├─ recent ───[x]─┤` 分割线、空态或双行条目列表。
+/// 绘制 `├recent───[x]┤` 分割线、空态或双行条目列表。
 pub fn render(buf: &mut Buffer, data: &RecentRender<'_>) {
     let RecentRender {
         panel,
@@ -69,6 +69,11 @@ pub fn render(buf: &mut Buffer, data: &RecentRender<'_>) {
         )],
     );
     if let Some(close) = close {
+        for x in close.x..close.right() {
+            if let Some(cell) = buf.cell_mut((x, close.y)) {
+                cell.reset();
+            }
+        }
         buf.set_stringn(
             close.x,
             close.y,

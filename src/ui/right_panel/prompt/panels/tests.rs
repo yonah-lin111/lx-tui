@@ -412,3 +412,44 @@ fn todo_chooser_placeholder_renders_centered_instead_of_left_aligned() {
     assert!(offset > 0, "placeholder must not be left-aligned: {line:?}");
     assert_eq!(offset, expected, "placeholder must be centered: {line:?}");
 }
+
+#[test]
+fn todo_chooser_single_item_exact_two_lines_is_not_falsely_truncated() {
+    use crate::app::markdown::{SlashItem, TodoChooserEntry};
+    use crate::app::prompt::Prompt;
+    use crate::db::PromptTodoBinding;
+    use crate::db::todo::{TodoPriority, TodoStatus};
+    use crate::tiling::PaneId;
+
+    let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
+    editor.resize(40, 20);
+    editor.insert_str("/addTodo");
+    assert!(editor.slash_confirm());
+
+    // area.width = 40 → content_avail = 35 → body_w = 35 - 2("• ") = 33，恰好 2 行满宽 = 66 列。
+    let exact_two_lines = format!("{}{}", "a".repeat(33), "b".repeat(33));
+    editor.set_todo_chooser_entries(vec![SlashItem::todo_entry(TodoChooserEntry {
+        binding: PromptTodoBinding::Item("t10".into()),
+        status: TodoStatus::Todo,
+        priority: TodoPriority::P1,
+        lines: vec![exact_two_lines],
+        bound: false,
+    })]);
+
+    let data = slash_panel_data(&editor, 40).expect("todo chooser data");
+    let items = slash_items(&data);
+    let [
+        CommandItem::TreeRow {
+            line1,
+            line2,
+            prefix2,
+            ..
+        },
+    ] = items.as_slice()
+    else {
+        panic!("expected single TodoTree row, got {items:?}");
+    };
+    assert_eq!(*line1, "a".repeat(33));
+    assert_eq!(*line2, "b".repeat(33), "满两行文本不得被误截断追加省略号");
+    assert_eq!(*prefix2, "  ");
+}

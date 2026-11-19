@@ -57,7 +57,7 @@ fn binding_meta(resolved: &ResolvedTodoBinding) -> Option<(TodoStatus, TodoPrior
     }
 }
 
-/// 绘制 `├─ todo · [ ] · P(n) ───[▼]┤`（或折叠态 `[▲]`）分割线与绑定 Todo 内容（单条、聚合组树形或失效占位）。
+/// 绘制 `├todo · [ ] · P(n)───[▼]┤`（或折叠态 `[▲]`）分割线与绑定 Todo 内容（单条、聚合组树形或失效占位）。
 pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     let TodoBarRender {
         panel,

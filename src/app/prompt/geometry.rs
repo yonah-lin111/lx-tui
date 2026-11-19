@@ -40,7 +40,7 @@ pub struct PromptBodySplit {
     pub main: Rect,
     /// 上方主视图右侧滚动条槽。
     pub main_scrollbar: Option<Rect>,
-    /// 抽屉顶部分割线行（整行 `├─ recent ─┤`）；抽屉收起时 None。
+    /// 抽屉顶部分割线行（整行 `├recent───[x]┤`）；抽屉收起时 None。
     pub recent_divider: Option<Rect>,
     /// 抽屉内容区（不含右侧滚动条槽）。
     pub recent_text: Option<Rect>,
@@ -48,7 +48,7 @@ pub struct PromptBodySplit {
     pub recent_scrollbar: Option<Rect>,
     /// 抽屉实际可见条目数（0 表示空态行）。
     pub visible_entries: usize,
-    /// 底部固定 Todo 栏分割线行（整行 `├─ todo ─── [x] ─┤`）；未绑定或压制时 None。
+    /// 底部固定 Todo 栏分割线行（整行 `├todo · [ ] · P(n)───[▼]┤`）；未绑定或压制时 None。
     pub todo_divider: Option<Rect>,
     /// 底部固定 Todo 栏内容区（不含右侧滚动条槽）。
     pub todo_text: Option<Rect>,
@@ -60,7 +60,7 @@ pub struct PromptBodySplit {
 
 /// 底部固定 Todo 栏的单行视觉布局（app 算高度、ui 渲染与命中唯一真源）。
 ///
-/// 状态与优先级已移至分割线 `├─ todo · [ ] · P(n) ───[▼]┤`，正文行只承载全宽文本与组连接符。
+/// 状态与优先级已移至分割线 `├todo · [ ] · P(n)───[▼]┤`，正文行只承载全宽文本与组连接符。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoundTodoRow {
     Missing,
@@ -137,7 +137,8 @@ fn group_branch_glyph(offset: usize, count: usize, line_offset: usize) -> &'stat
     }
 }
 
-fn wrap_clamped_indented(
+/// 纯只读多行软折行（不追加编辑器尾部空行），超出 `max_rows` 时末行以 `…` 截断。
+pub(crate) fn wrap_clamped_indented(
     text: &str,
     first_width: usize,
     cont_width: usize,

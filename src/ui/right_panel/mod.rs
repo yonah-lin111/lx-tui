@@ -176,7 +176,7 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
     } else {
         super::controls::prompt_pin_button(area, state.prompt_pinned.is_some()).map_or(
             area.right()
-                .saturating_sub(PANEL_BUTTON_WIDTH + PANEL_BUTTON_MARGIN),
+                .saturating_sub(PANEL_BUTTON_WIDTH + PANEL_BUTTON_MARGIN + 1),
             |pin| pin.x.saturating_sub(1),
         )
     };

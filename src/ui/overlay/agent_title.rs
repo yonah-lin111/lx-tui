@@ -143,7 +143,7 @@ pub(super) fn render_agent_title(
     cursor
 }
 
-/// `recent` 分割线：与右侧 Prompt 面板的抽屉标签保持一致（左侧 1 格 `─` + 左右各 1 格空格）。
+/// `recent` 分割线：与右侧 Prompt 面板的抽屉标签保持一致（紧凑格式：紧贴左缘、无外侧空格）。
 fn render_recent_rule(frame: &mut Frame<'_>, inner: Rect) {
     let y = inner.y.saturating_add(1);
     frame.render_widget(

@@ -77,12 +77,12 @@ pub(crate) fn render_panes(
     cursor
 }
 
-/// 窗格顶边框标题内文的最大显示列数（扣除左右角、两侧 `─` 与两侧包裹空格）。
+/// 窗格顶边框标题内文的最大显示列数（紧凑格式：仅扣除左右角）。
 fn max_title_width(rect: Rect) -> usize {
     widgets::border_text::max_left_content_width(rect.width)
 }
 
-/// 窗格顶边框右侧 Agent 标记 `─ agent:xxx ─┐`：前缀强调色、值恒为默认灰
+/// 窗格顶边框右侧 Agent 标记 `─agent:xxx┐`：前缀强调色、值恒为默认灰
 /// （不随窗格焦点变色）；空间不足或会覆盖左侧标题时不绘制。
 fn render_pane_agent_label(
     frame: &mut Frame<'_>,
@@ -103,7 +103,7 @@ fn render_pane_agent_label(
     render_border_right_label(frame, rect, displayed_title_total, &spans);
 }
 
-/// 在窗格顶边框右侧绘制一段带样式文本（`─ <spans> ─┐`）；空间不足或会覆盖左侧标题时省略。
+/// 在窗格顶边框右侧绘制一段带样式文本（`─<spans>┐`）；空间不足或会覆盖左侧标题时省略。
 fn render_border_right_label(
     frame: &mut Frame<'_>,
     rect: Rect,
@@ -116,7 +116,7 @@ fn render_border_right_label(
     else {
         return;
     };
-    // 左侧标题 `─ {title} ` 与右侧标记之间至少留 1 列 `─`，避免紧贴或覆盖左侧标题。
+    // 左侧标题 `┌{title}` 与右侧标记之间至少留 1 列 `─`，避免紧贴或覆盖左侧标题。
     let left_start = widgets::border_text::left_padded_start(rect.x);
     let min_x = if displayed_title_total == 0 {
         left_start

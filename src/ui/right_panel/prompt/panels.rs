@@ -504,9 +504,8 @@ fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> Sl
                     }
                 } else {
                     let raw = entry.lines.first().map_or("", String::as_str);
-                    let wrapped = crate::ui::widgets::input::wrap_clamped_lines_indented(
-                        raw, body_w, body_w, 2,
-                    );
+                    let wrapped =
+                        crate::app::prompt::geometry::wrap_clamped_indented(raw, body_w, body_w, 2);
                     let line1 = wrapped.first().cloned().unwrap_or_default();
                     let line2 = wrapped.get(1).cloned().unwrap_or_default();
                     let prefix2 = if line2.is_empty() {
