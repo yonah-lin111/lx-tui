@@ -177,17 +177,21 @@ impl DiskConfigWatcher {
         sender: &UnboundedSender<AppEvent>,
     ) -> ReloadReport {
         let roots = super::chat::mcp::project_roots(state);
-        let mut report = ReloadReport::default();
-        report.settings = self.reload_settings(config);
-        report.models = self.reload_models(state, streams);
-        report.subagents = self.reload_subagents(state, persistence);
-        report.sandbox = self.reload_sandbox(state);
+        let settings = self.reload_settings(config);
+        let models = self.reload_models(state, streams);
+        let subagents = self.reload_subagents(state, persistence);
+        let sandbox = self.reload_sandbox(state);
         self.reload_skills(state, persistence, sender);
-        report.skills = true;
         self.reload_mcp(state, persistence, &roots, mcp_statuses);
-        report.mcp = true;
         self.snapshot_stamps(&roots);
-        report
+        ReloadReport {
+            settings,
+            models,
+            subagents,
+            sandbox,
+            skills: true,
+            mcp: true,
+        }
     }
 
     /// 同步轻量增量检测：仅对 `modified + len` 发生变化的配置文件执行对应域重载。
@@ -385,6 +389,32 @@ impl DiskConfigWatcher {
         inventory::prune_mcp_statuses(persistence, roots, mcp_statuses);
         inventory::refresh_mcp(state, persistence, roots, mcp_statuses);
     }
+}
+
+/// 事件循环每帧调用：若 `/new` 入队了 `ReloadDiskConfig` 则无条件全量重读，
+/// 否则若出箱包含即将启动的新轮次效应则执行轻量 mtime 增量检测。
+pub(crate) async fn pump_disk_config(
+    watcher: &mut DiskConfigWatcher,
+    state: &mut AppState,
+    config: &mut Config,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    mcp_statuses: &mut BTreeMap<(PathBuf, String), McpStatusView>,
+    sender: &UnboundedSender<AppEvent>,
+) -> bool {
+    if take_reload_effects(state) {
+        watcher
+            .reload_all_async(state, config, streams, persistence, mcp_statuses, sender)
+            .await;
+        return true;
+    }
+    if has_turn_start_effect(state) {
+        return watcher
+            .sync_if_changed_async(state, config, streams, persistence, mcp_statuses, sender)
+            .await
+            .any();
+    }
+    false
 }
 
 /// 从 `state.effects` 中取走所有 `Effect::ReloadDiskConfig`；返回是否至少存在一条。

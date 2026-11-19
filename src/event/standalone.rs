@@ -65,7 +65,7 @@ async fn run_loop(
         chat::rewind::recover_startup(database);
         chat::btw::recover_startup(database);
     }
-    let config = config.clone();
+    let mut config = config.clone();
     // MCP 状态事件：与工作区共用全局管理器；独立窗口不启动设置页服务。
     let (mcp_sender, mut mcp_receiver) = mpsc::unbounded_channel::<McpEvent>();
     crate::mcp::global_manager().set_events(mcp_sender);
@@ -98,6 +98,7 @@ async fn run_loop(
     let mut git_inflight: HashSet<PathBuf> = HashSet::new();
 
     let mut mcp_roots = chat::mcp::project_roots(state);
+    let mut disk_config = super::config_reload::DiskConfigWatcher::new(&mcp_roots);
     let mut skill_roots = inventory::skill_roots(state);
     let mut agents_scopes = inventory::agents_md_scopes(state, persistence);
     inventory::refresh_agents_md(state, persistence);
@@ -149,6 +150,16 @@ async fn run_loop(
         }
         dirty |= chat::apply_rewind_effects(state, &sender, persistence);
         dirty |= chat::apply_compact_effects(state, &sender, persistence);
+        dirty |= super::config_reload::pump_disk_config(
+            &mut disk_config,
+            state,
+            &mut config,
+            &mut chat_streams,
+            persistence,
+            &mut mcp_statuses,
+            &sender,
+        )
+        .await;
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
@@ -256,6 +267,19 @@ async fn run_loop(
         tokio::select! {
             event = events.next() => match event {
                 Some(Ok(event)) => {
+                    if super::config_reload::should_sync_before_terminal_event(&event) {
+                        dirty |= disk_config
+                            .sync_if_changed_async(
+                                state,
+                                &mut config,
+                                &mut chat_streams,
+                                persistence,
+                                &mut mcp_statuses,
+                                &sender,
+                            )
+                            .await
+                            .any();
+                    }
                     handle_terminal_event(
                         event,
                         state,

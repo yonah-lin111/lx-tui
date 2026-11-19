@@ -1,10 +1,9 @@
 # Settings Sandbox 脏点误报修复、`lx` 消息列表 `Cmd+C` 复制修复与 `lx` 设置生效机制分析 — 执行任务清单
 
-> 状态：**已完成，等待用户确认是否合并到 `dev`**（工作区：`.worktrees/sandbox-dirty-lx-copy-and-settings-reload`，分支：`feature/sandbox-dirty-lx-copy-and-settings-reload`）
+> 状态：**已完成（含 Bug 1、Bug 2 与 P5–P6 跨进程磁盘配置重读），等待用户确认是否合并到 `dev`**（工作区：`.worktrees/sandbox-dirty-lx-copy-and-settings-reload`，分支：`feature/sandbox-dirty-lx-copy-and-settings-reload`）
 > 日期：2026-11-19
 > 设计依据：[design.md](design.md)
-> 阶段划分：P0（审核与开工门槛）→ P1（Bug 1：Sandbox 脏状态基线修复与 Node 回归测试）→ P2（Bug 2：外层 `lx-tui` `Cmd+C` 白名单转发 + 内层 `lx` `LxInput::Copy` 纯复制拆分）→ P3（端到端与单元测试补齐）→ P4（定向校验、全量门禁与人工验收清单）。
-> 注：需求三（`lx` 设置生效机制分析 + Codex 配置加载与 `/new` 重读机制拆解 + 未来改造蓝图）已完整交付于 [design.md](design.md) 第 5 节，本次不改动跨进程配置重载生产代码。
+> 阶段划分：P0（审核与开工门槛）→ P1（Bug 1：Sandbox 脏状态基线修复与 Node 回归测试）→ P2（Bug 2：外层 `lx-tui` `Cmd+C` 白名单转发 + 内层 `lx` `LxInput::Copy` 纯复制拆分）→ P3–P4（影响面复核与校验）→ P5–P6（需求三落地：复刻 Codex `/new` 全量重读 + 聚焦/轮次起点轻量 mtime 增量刷新）。
 
 ---
 
@@ -118,3 +117,17 @@
 - [ ] 提示用户使用 `cargo run` 进行交互式确认：
   1. Settings → Sandbox Tab：无改动时无黄点，改动后亮黄点，Reset/Save 后黄点消失，且其他 Tab 保存不再误触发 `sandbox.json` 重写；
   2. 工作区终端窗格中启动 `lx`：拖选消息列表文本后 `Cmd+C` 可正常复制并显示窗格内 `Copied` 提示；输入框有草稿且无选区时 `Cmd+C` 不清空草稿；`claude` 窗格按 `Cmd+C` 不误插入 `c`。
+
+---
+
+## P5–P6. 需求三落地：Codex 风格 `/new` 全量重读 + 聚焦/轮次起点轻量 mtime 增量刷新
+
+- [x] **P5. 新增 `Effect::ReloadDiskConfig` 与 `DiskConfigWatcher` 核心模块（`src/app/effects.rs`、`src/app/update/chat/session.rs`、`src/db/service.rs`、`src/event/config_reload/`）**：
+  - `src/app/effects.rs` & `src/db/service.rs`：新增事件层效应 `Effect::ReloadDiskConfig { pane }`。
+  - `src/app/update/chat/session.rs`：`new_session` 清空 `target.lx.chat.selection = None`（对齐 Codex `/new` 采用最新 `defaultModel`）并入队 `Effect::ReloadDiskConfig { pane }`。
+  - `src/event/config_reload/mod.rs`：实现 `DiskConfigWatcher`（基于 `modified + len` 文件指纹）、`reload_all` / `reload_all_async`（`/new` 无条件全量重读，JSON 损坏保留旧值并告警）、`sync_if_changed` / `sync_if_changed_async`（遵循 Codex `session_defaults_only`，保留已有会话模型与 `/permission` 覆盖，不打断在途轮次）、`refresh_pinned_subagent_models`（原地重解析常驻子 agent 端点/Key，失效则清理）与 `pump_disk_config`。
+  - `src/event/config_reload/tests.rs`：新增 6 组单元与异步测试覆盖全量重读、增量 mtime 检测、会话覆盖保留、损坏 JSON 优雅回退、`/new` 重置与 `pump_disk_config`。
+- [x] **P6. 接入事件循环并完成全套门禁验证（`src/event/standalone.rs`、`src/event/mod.rs`）**：
+  - `src/event/standalone.rs`：`run_loop` 初始化 `DiskConfigWatcher`，在 `FocusGained` 与裸 `Enter` 分发前执行轻量增量同步，并在每帧调用 `pump_disk_config` 处理 `/new` 全量重读与 `BeginChatTurn`/`StartChatStream` 轮次起点同步。
+  - `src/event/mod.rs`：工作区循环同步接入 `pump_disk_config` 消费 `Effect::ReloadDiskConfig`。
+  - 校验通过：`rtk cargo fmt --check`、`rtk cargo clippy --all-targets -- -D warnings`（0 errors）、`event::config_reload::`（6 passed）、`event::standalone::tests::`（11 passed）、`event::tests::focus_and_paste`（24 passed）、`app::update::`（1178 passed）、`db::service::resume_tests::`（11 passed）、`tests/web_assets.rs`（4 passed）。

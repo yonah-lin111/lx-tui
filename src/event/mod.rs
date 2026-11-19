@@ -305,6 +305,7 @@ async fn run_loop(
     commands::seed_git_requests(state);
     // 进入应用即装载资源：AGENTS.md 计数、MCP 后台预热、skill 目录后台扫描。
     let mut mcp_roots = chat::mcp::project_roots(state);
+    let mut disk_config = config_reload::DiskConfigWatcher::new(&mcp_roots);
     let mut skill_roots = inventory::skill_roots(state);
     let mut agents_scopes = inventory::agents_md_scopes(state, persistence);
     inventory::refresh_agents_md(state, persistence);
@@ -409,6 +410,16 @@ async fn run_loop(
         // 撤销、压缩、续轮 session guard、`/connect`、`/mcp` 与持久化泵效应按序执行。
         dirty |= chat::apply_rewind_effects(state, &sender, persistence);
         dirty |= chat::apply_compact_effects(state, &sender, persistence);
+        dirty |= config_reload::pump_disk_config(
+            &mut disk_config,
+            state,
+            &mut config,
+            &mut chat_streams,
+            persistence,
+            &mut mcp_statuses,
+            &sender,
+        )
+        .await;
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);

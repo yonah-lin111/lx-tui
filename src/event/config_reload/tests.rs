@@ -100,8 +100,10 @@ impl TempConfigDir {
     }
 
     fn write_settings(&self, log_level: &str) {
-        let mut cfg = Config::default();
-        cfg.log_level = log_level.to_string();
+        let cfg = Config {
+            log_level: log_level.to_string(),
+            ..Config::default()
+        };
         crate::config::save(self.paths.settings.as_ref().expect("settings path"), &cfg)
             .expect("write settings.json");
     }
@@ -113,25 +115,30 @@ impl Drop for TempConfigDir {
     }
 }
 
-fn empty_state() -> (
-    AppState,
-    Config,
-    ChatStreams,
-    Persistence,
-    BTreeMap<(PathBuf, String), McpStatusView>,
-    mpsc::UnboundedSender<AppEvent>,
-) {
+struct TestHarness {
+    state: AppState,
+    config: Config,
+    streams: ChatStreams,
+    persistence: Persistence,
+    mcp_statuses: BTreeMap<(PathBuf, String), McpStatusView>,
+    sender: mpsc::UnboundedSender<AppEvent>,
+}
+
+fn empty_state() -> TestHarness {
     let mut state = AppState::standalone_lx();
     // 禁用 cwd 以避免测试触发真实项目 MCP/Skills 扫描。
     for ws in &mut state.workspaces {
         ws.cwd = None;
     }
-    let config = Config::default();
-    let streams = ChatStreams::default();
-    let persistence = Persistence::without_database();
-    let mcp_statuses = BTreeMap::new();
     let (sender, _receiver) = mpsc::unbounded_channel();
-    (state, config, streams, persistence, mcp_statuses, sender)
+    TestHarness {
+        state,
+        config: Config::default(),
+        streams: ChatStreams::default(),
+        persistence: Persistence::without_database(),
+        mcp_statuses: BTreeMap::new(),
+        sender,
+    }
 }
 
 #[test]
@@ -142,7 +149,14 @@ fn reload_all_reloads_all_disk_configs_and_refreshes_pinned_subagent_models() {
     dir.write_subagents(4);
     dir.write_settings("info");
 
-    let (mut state, mut config, mut streams, persistence, mut mcp_statuses, sender) = empty_state();
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
     let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
 
     // 首次全量加载基线。
@@ -243,7 +257,14 @@ fn sync_if_changed_detects_edits_and_preserves_session_overrides() {
     dir.write_subagents(3);
     dir.write_settings("info");
 
-    let (mut state, mut config, mut streams, persistence, mut mcp_statuses, sender) = empty_state();
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
     let pane = state.standalone_pane_id().expect("standalone pane");
     let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
     watcher.reload_all(
@@ -339,7 +360,14 @@ fn reload_gracefully_keeps_previous_config_on_malformed_json() {
     dir.write_subagents(5);
     dir.write_settings("warn");
 
-    let (mut state, mut config, mut streams, persistence, mut mcp_statuses, sender) = empty_state();
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
     let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
     watcher.reload_all(
         &mut state,
@@ -390,7 +418,14 @@ fn new_session_clears_selection_and_emits_reload_disk_config_effect() {
     dir.write_ai("m1", "sk-1", false);
     dir.write_sandbox("workspace-write", false);
 
-    let (mut state, mut config, mut streams, persistence, mut mcp_statuses, sender) = empty_state();
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
     let pane = state.standalone_pane_id().expect("standalone pane");
     let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
     watcher.reload_all(
@@ -498,4 +533,99 @@ fn sync_triggers_only_on_focus_gained_bare_enter_and_turn_start_effects() {
         assistant_id: "a1".into(),
     });
     assert!(has_turn_start_effect(&state));
+}
+
+#[tokio::test]
+async fn pump_disk_config_handles_reload_effect_and_turn_start_sync() {
+    let dir = TempConfigDir::new("pump-async");
+    dir.write_ai("m1", "sk-initial", false);
+    dir.write_sandbox("workspace-write", false);
+
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
+    let pane = state.standalone_pane_id().expect("pane");
+    let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
+    watcher.reload_all(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+
+    // 1. 无待处理效应时 pump_disk_config 直接返回 false。
+    assert!(
+        !pump_disk_config(
+            &mut watcher,
+            &mut state,
+            &mut config,
+            &mut streams,
+            &persistence,
+            &mut mcp_statuses,
+            &sender,
+        )
+        .await
+    );
+
+    // 2. 外部改盘 + 存在 StartChatStream 效应：触发轻量 mtime 增量同步。
+    dir.write_sandbox("read-only", true);
+    state.effects.push(Effect::StartChatStream {
+        key: crate::app::state::RequestKey {
+            pane,
+            session: "sess-1".into(),
+            generation: 1,
+        },
+        assistant_id: "a1".into(),
+    });
+    assert!(
+        pump_disk_config(
+            &mut watcher,
+            &mut state,
+            &mut config,
+            &mut streams,
+            &persistence,
+            &mut mcp_statuses,
+            &sender,
+        )
+        .await
+    );
+    assert_eq!(state.sandbox.mode, SandboxMode::ReadOnly);
+    assert!(state.sandbox.network_access);
+
+    // 3. /new 入队 ReloadDiskConfig：无条件全量重读并消费该效应。
+    dir.write_ai("m2", "sk-fresh", false);
+    assert!(update::new_session(&mut state, pane));
+    assert!(
+        pump_disk_config(
+            &mut watcher,
+            &mut state,
+            &mut config,
+            &mut streams,
+            &persistence,
+            &mut mcp_statuses,
+            &sender,
+        )
+        .await
+    );
+    assert!(
+        !take_reload_effects(&mut state),
+        "pump_disk_config must consume ReloadDiskConfig"
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .effective_selection(&state.models)
+            .map(|sel| sel.model),
+        Some("m2".to_string())
+    );
 }
