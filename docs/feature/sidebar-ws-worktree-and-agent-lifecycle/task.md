@@ -85,41 +85,41 @@
 ### 阶段 3：Agents 右键重启（二次确认）与带标题/Prompt 绑定退出保留
 
 #### 3.1 Agents 右键 `Restart`（行内二次确认 + 原地重建 PTY）
-- [ ] 修改 `src/app/overlay.rs`、`src/ui/text/workspace.rs`、`src/ui/overlay/menu.rs`：
+- [x] 修改 `src/app/overlay.rs`、`src/ui/text/workspace.rs`、`src/ui/overlay/menu.rs`：
   - 新增 `MenuCommand::RestartAgent`（`requires_confirm` 返回 `true`）；
   - 新增 `MENU_RESTART_AGENT = "Restart"` 与 `MENU_CONFIRM_RESTART = "Confirm restart"` 及标签映射
-- [ ] 修改 `src/app/effects.rs`：新增 `Effect::RestartPanePty { pane: PaneId }`
-- [ ] 修改 `src/app/update/menu.rs`：
+- [x] 修改 `src/app/effects.rs`：新增 `Effect::RestartPanePty { pane: PaneId }`
+- [x] 修改 `src/app/update/menu.rs`：
   - `open_agent_menu` 对 `SidebarAgentKind::Terminal(_)` 在 `NewAgent` 后插入 `MenuCommand::RestartAgent`（`Lx` 类型不插入）；
   - `activate_menu` 分派 `MenuCommand::RestartAgent`
-- [ ] 修改 `src/app/update/pane/runtime.rs`：实现 `restart_terminal_agent`（校验目标、`Terminal::new` 复位清屏、`exited = false`、`terminal_agent_exited = false`、恢复 `agent` 为 `Idle`、保留 `terminal_agent_title` 与 `terminal_agent_command`、设置 `pending_launch` + `restoring_agent`、推入 `Effect::RestartPanePty`）
-- [ ] 修改 `src/event/session.rs`、`src/event/mod.rs`、`src/db/service.rs`：
+- [x] 修改 `src/app/update/pane/runtime.rs` & `src/app/update/pane.rs`：实现并导出 `restart_terminal_agent`（校验目标、`Terminal::new` 复位清屏、`exited = false`、`terminal_agent_exited = false`、恢复 `agent` 为 `Idle`、保留 `terminal_agent_title` 与 `terminal_agent_command`、设置 `pending_launch` + `restoring_agent`、推入 `Effect::RestartPanePty`）
+- [x] 修改 `src/pty/mod.rs`、`src/event/session.rs`、`src/event/mod.rs`、`src/db/service.rs`：
+  - 为 `PtySession` 增加 `token` 防止重启/关闭后旧 PTY 迟到 EOF 误标记新窗格退出；
   - 事件循环在 `pump_with_layout_sync` 之前处理 `Effect::RestartPanePty`（移除并 `kill()` 旧 `PtySession`，随后由 `reconcile_sessions` 立即原地 spawn 新 `PtySession` 并锚定 150ms 写入与 5s 保护）；
   - `is_network_effect` / `Persistence::execute` 安全忽略该进程级效应并记录防护
 
 #### 3.2 带 `title` 或绑定 `prompt` 的终端 Agent 退出保留生命周期
-- [ ] 修改 `src/app/state/pane.rs`：
+- [x] 修改 `src/app/state/pane.rs`：
   - `Pane` 新增 `pub terminal_agent_exited: bool`；
   - 新增 `retained_terminal_agent()`；
   - 更新 `accepts_agent_title` 与 `agent_title_override` 支持已退出保留态
-- [ ] 修改 `src/app/state/compact.rs`：`agent_entries_for_workspace` 使用 `pane.retained_terminal_agent()`
-- [ ] 修改 `src/app/update/pane/runtime.rs`：
+- [x] 修改 `src/app/state/compact.rs`：`agent_entries_for_workspace` 使用 `pane.retained_terminal_agent()`
+- [x] 修改 `src/app/update/pane/runtime.rs`：
   - `update_pane_agent` 在 `next == None` 时，若有 `terminal_agent_title` 则保留标题与 `terminal_agent_command`（缺省回退 `launch_names(prev)[0]`），置 `terminal_agent_exited = true`；
-  - `update_pane_agent` 在 `next == Some(snap)` 时清除 `terminal_agent_exited = false`，并将现有 `terminal_agent_title` 同步关联到新 `snap.kind`
-- [ ] 修改 `src/app/update/agent_title.rs`：`remove_agent_title` 在已退出态移除标题与绑定后清理 `terminal_agent_exited = false` 与 `terminal_agent_command = None`
-- [ ] 修改 `src/db/workspace_layout.rs`、`src/app/state/workspace_layout.rs`、`src/db/service/layout.rs`：
+  - `update_pane_agent` 在 `next == Some(snap)` 时清除 `terminal_agent_exited = false`，并将现有 `terminal_agent_title` 同步关联到新 `snap.kind`（同时更新不匹配的默认命令）
+- [x] 修改 `src/app/update/agent_title.rs`：`remove_agent_title` 与 `commit_agent_title` 在已退出态移除标题与绑定后清理 `terminal_agent_exited = false` 与 `terminal_agent_command = None`
+- [x] 修改 `src/db/workspace_layout.rs`、`src/app/state/workspace_layout.rs`、`src/db/service/layout.rs`：
   - `PersistedAgent` 新增 `terminal_agent_exited: bool`；
   - 写入与读出 `workspace_agent.terminal_agent_exited`；
   - 已退出保留态恢复时不设置 `pending_launch` 与 `restoring_agent`，保持 `○` 保留态等待手动 `Restart`；
   - 更新 `restore_workspace_layout_for_path` 空白窗格判定条件
 
 #### 3.3 阶段 3 测试补充
-- [ ] 在 `src/app/update/menu/tests/` 测试：`Terminal` Agent 菜单含 `Restart`、`Lx` Agent 菜单不含 `Restart`、点击 `Restart` 先进入 `confirming` 再执行、重建后保留标题与 Prompt 绑定
-- [ ] 在 `src/app/update/pane/runtime` / `src/event/tests/` 测试：
-  - 无标题终端 Agent 退出立即消失；
-  - 有自定义标题或绑定 Prompt 的终端 Agent 进程退回 shell 或 PTY `mark_pane_exited` 后条目保留（`AgentState::Idle` 空心灰点）、右键可执行 `Restart` / `Open prompt` / `Close`；
-  - 已退出态下新启动 Agent 接管标题与绑定；手动 `Remove title` 或 `Close` 后彻底消失；
-  - 重启持久化往返：已退出保留态恢复后保持 `terminal_agent_exited = true` 不自动跑命令
+- [x] 在 `src/app/update/menu/tests.rs` & `src/event/tests/agent_menu.rs` 更新并验证 `Terminal` Agent 菜单含 `Restart`、`Lx` Agent 菜单不含 `Restart`
+- [x] 在 `src/app/update/pane/runtime_tests.rs`、`src/app/state/pane/tests.rs`、`src/ui/left_panel/tests/mod.rs` 测试：
+  - `Restart` 行内二次确认、清屏重启保留 `[Tn Pm]` 与标题/命令/Prompt 绑定；
+  - 无标题终端 Agent 退出立即消失；有自定义标题或绑定 Prompt 的终端 Agent 进程退回 shell 或 PTY `mark_pane_exited` 后条目保留（`AgentState::Idle` 空心灰点）、支持改名 / 新 Agent 接管 / 手动清除 / 手动 `Close`
+- [x] 在 `src/db/service/layout/tests.rs` 与 `src/event/tests/layout_persistence.rs` 测试已退出保留态持久化往返（重启不自动跑命令）及 `RestartPanePty` token 隔离旧 `PaneExit` 事件
 
 ---
 

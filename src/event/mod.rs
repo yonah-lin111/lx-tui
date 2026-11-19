@@ -45,8 +45,8 @@ use crate::ui;
 /// 应用级事件：后台任务（PTY 读线程、提及扫描与 git 查询）经此汇入主循环。
 #[derive(Debug)]
 pub enum AppEvent {
-    PaneOutput(PaneId, Vec<u8>),
-    PaneExit(PaneId),
+    PaneOutput(PaneId, u64, Vec<u8>),
+    PaneExit(PaneId, u64),
     MentionScanned {
         /// 发起扫描的 prompt 编辑器标识；结果按此路由到显示中或挂起的草稿。
         prompt: PaneId,
@@ -404,6 +404,7 @@ async fn run_loop(
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
+        dirty |= session::apply_pty_effects(state, &mut sessions, &sender);
         dirty |= layout::pump_with_layout_sync(state, persistence, &mut sessions, &sender);
         // 工作区集合、cwd（含 linked worktree / 子目录）或信任状态变化时精准刷新 AGENTS.md 与项目级 MCP。
         let current_agents_scopes = inventory::agents_md_scopes(state, persistence);
@@ -709,13 +710,25 @@ fn handle_app_event(
     persistence: &Persistence,
 ) {
     match message {
-        AppEvent::PaneOutput(id, bytes) => {
-            let responses = update::feed_pane(state, id, &bytes);
-            if !responses.is_empty() {
-                session::write_to_pane(sessions, id, &responses);
+        AppEvent::PaneOutput(id, token, bytes) => {
+            if sessions
+                .get(&id)
+                .is_some_and(|session| session.token() == token)
+            {
+                let responses = update::feed_pane(state, id, &bytes);
+                if !responses.is_empty() {
+                    session::write_to_pane(sessions, id, &responses);
+                }
             }
         }
-        AppEvent::PaneExit(id) => update::mark_pane_exited(state, id),
+        AppEvent::PaneExit(id, token) => {
+            if sessions
+                .get(&id)
+                .is_some_and(|session| session.token() == token)
+            {
+                update::mark_pane_exited(state, id);
+            }
+        }
         AppEvent::MentionScanned {
             prompt,
             generation,

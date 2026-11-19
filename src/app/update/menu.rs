@@ -288,7 +288,11 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     } else {
         state.agent_title_has_binding(entry.pane_id, entry.kind)
     };
-    let mut commands = vec![MenuCommand::NewAgent, MenuCommand::EditAgentTitle];
+    let mut commands = vec![MenuCommand::NewAgent];
+    if matches!(entry.kind, SidebarAgentKind::Terminal(_)) {
+        commands.push(MenuCommand::RestartAgent);
+    }
+    commands.push(MenuCommand::EditAgentTitle);
     if prompt_target.is_some() {
         commands.push(MenuCommand::OpenPrompt);
     }
@@ -808,6 +812,18 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             OverlayTarget::Agent { workspace, .. } | OverlayTarget::AgentsBlank { workspace },
         ) => {
             open_new_agent_dialog(state, workspace);
+        }
+        (
+            Some(MenuCommand::RestartAgent),
+            OverlayTarget::Agent {
+                workspace,
+                tab,
+                pane,
+                kind,
+                ..
+            },
+        ) => {
+            super::pane::restart_terminal_agent(state, workspace, tab, pane, kind);
         }
         (
             Some(MenuCommand::OpenPrompt),

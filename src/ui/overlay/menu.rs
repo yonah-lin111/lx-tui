@@ -204,6 +204,13 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
                 MenuCommand::DeleteMissingWorkspaces => text::MENU_DELETE_MISSING_WORKSPACES,
                 MenuCommand::EditAgentTitle => text::MENU_AGENT_EDIT_TITLE,
                 MenuCommand::NewAgent => text::MENU_AGENT_NEW,
+                MenuCommand::RestartAgent => {
+                    if confirming {
+                        text::MENU_CONFIRM_RESTART
+                    } else {
+                        text::MENU_RESTART_AGENT
+                    }
+                }
                 MenuCommand::RemoveAgentTitle => {
                     let bound = matches!(menu.target, OverlayTarget::Agent { bound: true, .. });
                     if bound {

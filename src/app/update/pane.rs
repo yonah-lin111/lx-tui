@@ -24,8 +24,8 @@ pub use popups::{
 #[cfg(test)]
 pub use runtime::focus_agent_pane;
 pub use runtime::{
-    feed_pane, focus_agent_pane_view, mark_pane_exited, set_terminal_scroll, update_pane_agent,
-    update_pane_cwd,
+    feed_pane, focus_agent_pane_view, mark_pane_exited, restart_terminal_agent,
+    set_terminal_scroll, update_pane_agent, update_pane_cwd,
 };
 pub use task_page::{
     apply_task_paste, cycle_task_tab, enter_task_agent_edit, select_task_agent_filter,

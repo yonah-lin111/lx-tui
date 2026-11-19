@@ -2,11 +2,13 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 
+use crate::app::effects::Effect;
 use crate::app::state::{AppState, PaneKind, home_dir, workspace_label};
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
@@ -231,6 +233,41 @@ pub(crate) fn poll_active_agents_at(
     changed
 }
 
+static NEXT_PTY_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+/// 执行终端 PTY 生命周期效应（`RestartPanePty`）：先杀掉并移除旧 PTY，再立即原地重建。
+pub(crate) fn apply_pty_effects(
+    state: &mut AppState,
+    sessions: &mut HashMap<PaneId, PtySession>,
+    sender: &mpsc::UnboundedSender<AppEvent>,
+) -> bool {
+    if !state
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::RestartPanePty { .. }))
+    {
+        return false;
+    }
+    let effects = std::mem::take(&mut state.effects);
+    let mut remaining = Vec::with_capacity(effects.len());
+    let mut restarted = false;
+    for effect in effects {
+        if let Effect::RestartPanePty { pane } = effect {
+            if let Some(mut old) = sessions.remove(&pane) {
+                old.kill();
+            }
+            restarted = true;
+        } else {
+            remaining.push(effect);
+        }
+    }
+    state.effects = remaining;
+    if restarted {
+        reconcile_sessions(state, sessions, sender);
+    }
+    restarted
+}
+
 /// 按状态对齐 PTY 会话：新增终端窗格启动会话，被移除或非终端的窗格终止会话；幂等。
 pub(crate) fn reconcile_sessions(
     state: &mut AppState,
@@ -259,15 +296,17 @@ pub(crate) fn reconcile_sessions(
         let size = pane.terminal.size();
         let sink = sender.clone();
         let cwd = state.workspace_cwd_for_pane(id);
+        let token = NEXT_PTY_TOKEN.fetch_add(1, Ordering::Relaxed);
         let result = PtySession::spawn(id, size.cols, size.rows, cwd, move |event| {
             let message = match event {
-                PtyEvent::Output(bytes) => AppEvent::PaneOutput(id, bytes),
-                PtyEvent::Exited => AppEvent::PaneExit(id),
+                PtyEvent::Output(bytes) => AppEvent::PaneOutput(id, token, bytes),
+                PtyEvent::Exited => AppEvent::PaneExit(id, token),
             };
             let _ = sink.send(message);
         });
         match result {
-            Ok(session) => {
+            Ok(mut session) => {
+                session.set_token(token);
                 sessions.insert(id, session);
                 let spawn_now = Instant::now();
                 if let Some(pane) = state.pane_mut_anywhere(id) {

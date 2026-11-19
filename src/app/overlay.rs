@@ -458,6 +458,8 @@ pub enum MenuCommand {
     RemoveAgentTitle,
     /// 侧栏 Agents：选择已安装的 CLI Agent 并新建标签启动。
     NewAgent,
+    /// 侧栏 Agents：原地杀掉并重启终端外部 CLI Agent 的 PTY 进程（行内二次确认）。
+    RestartAgent,
     /// 侧栏 Agents：关闭条目（lx 关会话视图，终端 Agent 关窗格）。
     CloseAgent,
 }
@@ -478,6 +480,7 @@ impl MenuCommand {
                 | Self::DeleteMissingWorkspaces
                 | Self::SwitchToWorkspaceCwd
                 | Self::SyncWorkspaceToTerminalCwd
+                | Self::RestartAgent
                 | Self::CloseAgent
                 | Self::RemoveAgentTitle
         )

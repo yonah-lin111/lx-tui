@@ -43,13 +43,13 @@ impl AppState {
                         state: pane.lx.agent_state(),
                     });
                 }
-                if let Some(snapshot) = pane.agent.as_ref() {
+                if let Some((kind, agent_state)) = pane.retained_terminal_agent() {
                     entries.push(SidebarAgentEntry {
                         tab_index,
                         pane_index,
                         pane_id,
-                        kind: super::SidebarAgentKind::Terminal(snapshot.kind),
-                        state: snapshot.state,
+                        kind: super::SidebarAgentKind::Terminal(kind),
+                        state: agent_state,
                     });
                 }
             }

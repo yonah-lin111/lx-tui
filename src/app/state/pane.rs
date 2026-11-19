@@ -136,6 +136,9 @@ pub struct Pane {
     /// 启动恢复期间的终端 Agent 保护期截止时刻与预期种类：
     /// shell 刚启动尚未切换前台进程前，轮询不清除已恢复的 `agent` 快照与标题。
     pub restoring_agent: Option<(AgentKind, Instant)>,
+    /// 终端 CLI Agent 已退出，但因设置了自定义标题或绑定了 Prompt 页而在侧栏保留条目；
+    /// 仅当用户手动关闭条目/窗格/标签，或清除标题与绑定时才移除。
+    pub terminal_agent_exited: bool,
 }
 
 impl Tab {
@@ -236,7 +239,21 @@ impl Pane {
             pending_launch: None,
             terminal_agent_command: None,
             restoring_agent: None,
+            terminal_agent_exited: false,
         }
+    }
+
+    /// 侧栏 Agents 应展示的终端 CLI Agent（运行态取实时快照，退出保留态返回 `Idle` 以显示空心灰点 `○`）。
+    pub fn retained_terminal_agent(&self) -> Option<(AgentKind, crate::detect::AgentState)> {
+        if let Some(snapshot) = self.agent.as_ref() {
+            return Some((snapshot.kind, snapshot.state));
+        }
+        if self.terminal_agent_exited
+            && let Some((kind, _)) = self.terminal_agent_title.as_ref()
+        {
+            return Some((*kind, crate::detect::AgentState::Idle));
+        }
+        None
     }
 
     /// 指定 Agent 的侧栏标题覆盖；种类不匹配或未设置返回 None。
@@ -264,10 +281,16 @@ impl Pane {
     pub fn accepts_agent_title(&self, kind: SidebarAgentKind) -> bool {
         match kind {
             SidebarAgentKind::Lx { .. } => self.lx.has_active_session(),
-            SidebarAgentKind::Terminal(agent) => self
-                .agent
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.kind == agent),
+            SidebarAgentKind::Terminal(agent) => {
+                self.agent
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.kind == agent)
+                    || (self.terminal_agent_exited
+                        && self
+                            .terminal_agent_title
+                            .as_ref()
+                            .is_some_and(|(kind, _)| *kind == agent))
+            }
         }
     }
 

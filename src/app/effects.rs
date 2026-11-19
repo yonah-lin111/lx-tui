@@ -531,6 +531,8 @@ pub enum Effect {
     RestoreWorkspaceLayout { path: PathBuf },
     /// 在指定路径对应工作区追加一个终端标签（排在 `RestoreWorkspaceLayout` 之后执行，避免打断恢复）。
     CreateTerminalInWorkspace { path: PathBuf },
+    /// 杀掉并重建指定终端窗格的底层 PTY 进程（用于侧栏 Agent 右键重启）。
+    RestartPanePty { pane: crate::tiling::PaneId },
     /// 旁路问答（`/btw`）：加载 QA 列表/线程、提交问题与停止在途回答。
     Btw(BtwEffect),
 }

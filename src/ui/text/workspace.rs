@@ -302,6 +302,9 @@ pub const MENU_AGENT_REMOVE_TITLE: &str = "Remove title";
 /// 侧栏 Agents：移除自定义标题的行内二次确认文案。
 pub const MENU_CONFIRM_REMOVE_TITLE: &str = "Confirm remove title";
 pub const MENU_AGENT_CLOSE: &str = "Close";
+/// 侧栏 Agents：重启终端 CLI Agent 及其行内二次确认文案。
+pub const MENU_RESTART_AGENT: &str = "Restart";
+pub const MENU_CONFIRM_RESTART: &str = "Confirm restart";
 /// 侧栏 Agents：选择已安装的 CLI Agent 新建标签。
 pub const MENU_AGENT_NEW: &str = "New agent";
 /// Agents 列表空白区域右键菜单标题。

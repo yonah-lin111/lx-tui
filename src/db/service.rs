@@ -623,8 +623,9 @@ impl Persistence {
             Effect::BeginUserShell { .. }
             | Effect::CancelUserShells { .. }
             | Effect::RefreshMcpCatalog { .. }
-            | Effect::RestartMcpServer { .. } => {
-                tracing::warn!("user shell/mcp effect reached persistence pump");
+            | Effect::RestartMcpServer { .. }
+            | Effect::RestartPanePty { .. } => {
+                tracing::warn!("user shell/mcp/pty effect reached persistence pump");
                 false
             }
             // 聊天类效应已在入口由 `chat::handles` 分流到 `execute_chat_effect`。
@@ -721,6 +722,7 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::CancelUserShells { .. }
             | Effect::RefreshMcpCatalog { .. }
             | Effect::RestartMcpServer { .. }
+            | Effect::RestartPanePty { .. }
     )
 }
 

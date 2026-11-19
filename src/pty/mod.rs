@@ -22,6 +22,7 @@ pub struct PtySession {
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
     size: PtySize,
+    token: u64,
 }
 
 impl PtySession {
@@ -75,7 +76,18 @@ impl PtySession {
             writer,
             child,
             size: to_pty_size(cols, rows),
+            token: 0,
         })
+    }
+
+    /// 绑定当前会话代号（用于在重启 PTY 时丢弃旧会话的迟到 EOF 事件）。
+    pub fn set_token(&mut self, token: u64) {
+        self.token = token;
+    }
+
+    /// 当前会话代号。
+    pub fn token(&self) -> u64 {
+        self.token
     }
 
     /// 写入按键/粘贴字节。

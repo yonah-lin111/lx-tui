@@ -173,6 +173,7 @@ fn right_click_terminal_agent_opens_agent_menu_not_pane_menu() {
         anchor,
         &[
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -208,6 +209,7 @@ fn terminal_agent_in_sole_pane_offers_edit_title_and_close() {
         anchor,
         &[
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -318,6 +320,7 @@ fn wheel_scroll_then_hover_and_right_click_use_new_row_offset() {
         anchor,
         &[
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent,
         ],

@@ -95,6 +95,7 @@ pub struct PersistedAgent {
     pub model_variant: Option<String>,
     pub terminal_agent_kind: Option<String>,
     pub terminal_command: Option<String>,
+    pub terminal_agent_exited: bool,
     pub title: Option<String>,
     pub prompt_item_id: Option<i64>,
     pub prompt_page_id: Option<i64>,
@@ -201,9 +202,9 @@ impl Database {
                        (workspace_id, tab_position, pane_ordinal, slot,
                         lx_entry, ai_web_site, lx_session_id, lx_session_title,
                         model_provider, model_id, model_variant,
-                        terminal_agent_kind, terminal_command,
+                        terminal_agent_kind, terminal_command, terminal_agent_exited,
                         title, prompt_item_id, prompt_page_id, updated_at_ms)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"#,
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"#,
                 params![
                     workspace_id,
                     tab_pos,
@@ -218,6 +219,7 @@ impl Database {
                     agent.model_variant,
                     agent.terminal_agent_kind,
                     agent.terminal_command,
+                    i64::from(agent.terminal_agent_exited),
                     agent.title,
                     agent.prompt_item_id,
                     agent.prompt_page_id,
@@ -330,7 +332,7 @@ impl Database {
             "SELECT tab_position, pane_ordinal, slot,
                     lx_entry, ai_web_site, lx_session_id, lx_session_title,
                     model_provider, model_id, model_variant,
-                    terminal_agent_kind, terminal_command,
+                    terminal_agent_kind, terminal_command, terminal_agent_exited,
                     title, prompt_item_id, prompt_page_id
              FROM workspace_agent
              WHERE workspace_id = ?1
@@ -351,9 +353,10 @@ impl Database {
                     row.get::<_, Option<String>>(9)?,
                     row.get::<_, Option<String>>(10)?,
                     row.get::<_, Option<String>>(11)?,
-                    row.get::<_, Option<String>>(12)?,
-                    row.get::<_, Option<i64>>(13)?,
+                    row.get::<_, i64>(12)?,
+                    row.get::<_, Option<String>>(13)?,
                     row.get::<_, Option<i64>>(14)?,
+                    row.get::<_, Option<i64>>(15)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?
@@ -372,6 +375,7 @@ impl Database {
                     model_variant,
                     terminal_agent_kind,
                     terminal_command,
+                    terminal_agent_exited,
                     title,
                     prompt_item_id,
                     prompt_page_id,
@@ -389,6 +393,7 @@ impl Database {
                         model_variant,
                         terminal_agent_kind,
                         terminal_command,
+                        terminal_agent_exited: terminal_agent_exited != 0,
                         title,
                         prompt_item_id,
                         prompt_page_id,

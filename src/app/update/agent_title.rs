@@ -97,6 +97,13 @@ pub fn remove_agent_title(
         return;
     };
     pane_state.set_agent_title_override(kind, None);
+    if matches!(kind, SidebarAgentKind::Terminal(_))
+        && pane_state.agent.is_none()
+        && pane_state.terminal_agent_exited
+    {
+        pane_state.terminal_agent_exited = false;
+        pane_state.terminal_agent_command = None;
+    }
     super::workspace::mark_workspace_layout_dirty(state, workspace);
 }
 
@@ -209,7 +216,16 @@ pub fn commit_agent_title(state: &mut AppState) {
         .and_then(|workspace_state| workspace_state.tabs.get_mut(tab))
         .and_then(|tab_state| tab_state.pane_mut(pane))
     {
+        let clearing = title.is_none();
         pane_state.set_agent_title_override(kind, title);
+        if clearing
+            && matches!(kind, SidebarAgentKind::Terminal(_))
+            && pane_state.agent.is_none()
+            && pane_state.terminal_agent_exited
+        {
+            pane_state.terminal_agent_exited = false;
+            pane_state.terminal_agent_command = None;
+        }
         super::workspace::mark_workspace_layout_dirty(state, workspace);
     }
 }

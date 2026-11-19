@@ -169,17 +169,26 @@ impl Persistence {
                                 .unwrap_or_else(|| launch_names(kind)[0].to_string());
                             pane.kind = PaneKind::Terminal;
                             pane.terminal_agent_command = Some(command.clone());
-                            pane.agent = Some(PaneAgentSnapshot {
-                                kind,
-                                state: AgentState::Idle,
-                                title: None,
-                            });
                             pane.terminal_agent_title = title_override.map(|ov| (kind, ov));
-                            pane.pending_launch = Some(PendingAgentLaunch {
-                                command,
-                                at: now + update::AGENT_LAUNCH_DELAY,
-                            });
-                            pane.restoring_agent = Some((kind, now + TERMINAL_AGENT_RESTORE_GRACE));
+                            if agent.terminal_agent_exited && pane.terminal_agent_title.is_some() {
+                                pane.terminal_agent_exited = true;
+                                pane.agent = None;
+                                pane.pending_launch = None;
+                                pane.restoring_agent = None;
+                            } else {
+                                pane.terminal_agent_exited = false;
+                                pane.agent = Some(PaneAgentSnapshot {
+                                    kind,
+                                    state: AgentState::Idle,
+                                    title: None,
+                                });
+                                pane.pending_launch = Some(PendingAgentLaunch {
+                                    command,
+                                    at: now + update::AGENT_LAUNCH_DELAY,
+                                });
+                                pane.restoring_agent =
+                                    Some((kind, now + TERMINAL_AGENT_RESTORE_GRACE));
+                            }
                         }
                     }
                 }
@@ -229,7 +238,12 @@ impl Persistence {
                 && ws.tabs[0]
                     .root_pane()
                     .and_then(|id| ws.tabs[0].pane(id))
-                    .is_some_and(|pane| !pane.lx.has_active_session() && pane.agent.is_none())
+                    .is_some_and(|pane| {
+                        !pane.lx.has_active_session()
+                            && pane.agent.is_none()
+                            && !pane.terminal_agent_exited
+                            && pane.terminal_agent_title.is_none()
+                    })
         }) else {
             return false;
         };

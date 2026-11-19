@@ -237,6 +237,7 @@ fn restore_skips_mismatched_ai_web_session_and_dirty_workspace_and_delete_evicts
             model_variant: None,
             terminal_agent_kind: None,
             terminal_command: None,
+            terminal_agent_exited: false,
             title: Some("Bad".to_string()),
             prompt_item_id: None,
             prompt_page_id: None,
@@ -280,4 +281,59 @@ fn restore_skips_mismatched_ai_web_session_and_dirty_workspace_and_delete_evicts
         .expect("resave");
     state.workspaces[0].layout_dirty = true;
     assert!(!persistence.restore_workspace_layout_for_path(&mut state, &ws_path));
+}
+
+#[test]
+fn retained_exited_terminal_agent_persists_without_auto_relaunch() {
+    let db = Database::open_in_memory().expect("db");
+    let ws_path = PathBuf::from("/tmp/lx-tui-layout-exited-agent");
+    db.trust_workspace(&ws_path, "ws").expect("trust");
+    let mut persistence = Persistence::with_database(db);
+
+    let mut state = AppState::demo();
+    state.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path.clone()));
+    let p_id = state.workspaces[0].tabs[0].root_pane().expect("pane");
+    {
+        let pane = state.pane_mut_anywhere(p_id).expect("pane");
+        pane.kind = PaneKind::Terminal;
+        pane.view = PaneView::Terminal;
+        pane.terminal_agent_command = Some("claude --model opus".to_string());
+        pane.terminal_agent_title = Some((
+            AgentKind::Claude,
+            AgentTitleOverride::custom("Exited Claude"),
+        ));
+        pane.terminal_agent_exited = true;
+        pane.agent = None;
+    }
+    state.workspaces[0].layout_dirty = true;
+    persistence.pump(&mut state);
+
+    let mut restarted = AppState::demo();
+    restarted.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path.clone()));
+    assert!(persistence.restore_workspace_layout(&mut restarted, 0));
+    let rp_id = restarted.workspaces[0].tabs[0].root_pane().expect("pane");
+    let rp = restarted.pane_anywhere(rp_id).expect("pane");
+    assert!(rp.terminal_agent_exited);
+    assert!(rp.agent.is_none());
+    assert!(
+        rp.pending_launch.is_none(),
+        "已退出保留态重启后不得自动拉起"
+    );
+    assert!(rp.restoring_agent.is_none());
+    assert_eq!(
+        rp.terminal_agent_command.as_deref(),
+        Some("claude --model opus")
+    );
+    assert_eq!(
+        rp.terminal_agent_title,
+        Some((
+            AgentKind::Claude,
+            AgentTitleOverride::custom("Exited Claude")
+        ))
+    );
+    assert_eq!(restarted.agent_entries().len(), 1);
+    assert_eq!(restarted.agent_entries()[0].state, AgentState::Idle);
+
+    // A workspace containing only an exited retained agent is not treated as an empty blank pane.
+    assert!(!persistence.restore_workspace_layout_for_path(&mut restarted, &ws_path));
 }

@@ -218,7 +218,7 @@ fn terminal_override_only_applies_to_matching_kind() {
 }
 
 #[test]
-fn update_pane_agent_clears_override_on_kind_change() {
+fn update_pane_agent_preserves_override_across_kind_change() {
     let mut state = AppState::demo();
     let pane_id = state.active_tab().layout.focus();
     update_pane_agent(
@@ -245,17 +245,16 @@ fn update_pane_agent_clears_override_on_kind_change() {
         )),
     ));
 
+    let pane = state.pane_anywhere(pane_id).expect("pane");
     assert_eq!(
-        state
-            .pane_anywhere(pane_id)
-            .expect("pane")
-            .terminal_agent_title,
-        None
+        pane.terminal_agent_title,
+        Some((AgentKind::Codex, custom("Manual")))
     );
+    assert!(!pane.terminal_agent_exited);
 }
 
 #[test]
-fn update_pane_agent_clears_override_on_agent_exit() {
+fn update_pane_agent_retains_override_on_exit_and_clears_without_override() {
     let mut state = AppState::demo();
     let pane_id = state.active_tab().layout.focus();
     update_pane_agent(
@@ -274,13 +273,31 @@ fn update_pane_agent_clears_override_on_agent_exit() {
 
     assert!(update_pane_agent(&mut state, pane_id, None));
 
+    let pane = state.pane_anywhere(pane_id).expect("pane");
     assert_eq!(
-        state
-            .pane_anywhere(pane_id)
-            .expect("pane")
-            .terminal_agent_title,
-        None
+        pane.terminal_agent_title,
+        Some((AgentKind::Claude, custom("Manual")))
     );
+    assert!(pane.terminal_agent_exited);
+    assert_eq!(
+        pane.retained_terminal_agent(),
+        Some((AgentKind::Claude, AgentState::Idle))
+    );
+
+    // Without a title/binding, exit clears command and does not retain entry.
+    let mut state2 = AppState::demo();
+    let p2 = state2.active_tab().layout.focus();
+    update_pane_agent(
+        &mut state2,
+        p2,
+        Some(snapshot(AgentKind::Codex, AgentState::Working, None)),
+    );
+    assert!(update_pane_agent(&mut state2, p2, None));
+    let pane2 = state2.pane_anywhere(p2).expect("pane2");
+    assert!(pane2.terminal_agent_title.is_none());
+    assert!(pane2.terminal_agent_command.is_none());
+    assert!(!pane2.terminal_agent_exited);
+    assert!(pane2.retained_terminal_agent().is_none());
 }
 
 #[test]
