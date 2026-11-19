@@ -453,3 +453,62 @@ fn input_draw_rejects_degenerate_rects_without_panicking_or_overflowing() {
     assert_eq!(grid.cell(box_rect.x + 2, box_rect.bottom() - 1).ch, '─');
     assert_eq!(grid.cell(box_rect.x + 2, box_rect.bottom()).ch, ' ');
 }
+
+#[test]
+fn permission_label_shows_auto_approve_suffix_and_degrades_when_narrow() {
+    let mut lx = Lx::new();
+    lx.sandbox_allow_all = true;
+
+    // 宽屏：显示 ` Workspace Write · Auto-approve `，右侧仍留 1 格 `─`。
+    let wide = Rect::new(0, 0, 60, 14);
+    let input = layout(wide, &lx).input.expect("input rect");
+    let mut buf = Buffer::empty(wide);
+    let _ = render(wide, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let top_row: String = (input.x..input.right())
+        .map(|x| buf[(x, input.y)].symbol())
+        .collect();
+    assert!(
+        top_row.contains(" Workspace Write · Auto-approve ─"),
+        "wide top rule must show Auto-approve suffix: {top_row}"
+    );
+
+    // 窄宽（26 列，放不下完整后缀但放得下 ` Workspace Write `）：降级隐藏后缀保留模式名。
+    let narrow = Rect::new(0, 0, 26, 14);
+    let narrow_input = layout(narrow, &lx).input.expect("narrow input rect");
+    let mut narrow_buf = Buffer::empty(narrow);
+    let _ = render(
+        narrow,
+        &mut narrow_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let narrow_top: String = (narrow_input.x..narrow_input.right())
+        .map(|x| narrow_buf[(x, narrow_input.y)].symbol())
+        .collect();
+    assert!(
+        narrow_top.contains(" Workspace Write ─"),
+        "narrow top rule should fall back to mode label: {narrow_top}"
+    );
+    assert!(
+        !narrow_top.contains("Auto-approve"),
+        "narrow top rule must drop Auto-approve suffix: {narrow_top}"
+    );
+
+    // 复位后恢复纯模式标签。
+    lx.sandbox_allow_all = false;
+    let mut reset_buf = Buffer::empty(wide);
+    let _ = render(
+        wide,
+        &mut reset_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let reset_top: String = (input.x..input.right())
+        .map(|x| reset_buf[(x, input.y)].symbol())
+        .collect();
+    assert!(!reset_top.contains("Auto-approve"), "{reset_top}");
+}

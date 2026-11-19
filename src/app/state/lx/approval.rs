@@ -9,12 +9,19 @@ use crate::ui::text;
 use super::RequestKey;
 use super::slash::PanelWindow;
 
+/// 审批面板中单条选项触发的动作：标准单条裁决，或会话级内存态全放行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalAction {
+    Decision(SandboxApprovalDecision),
+    AllowAllForSession,
+}
+
 /// 审批面板中的单条可执行选项。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalOption {
     pub label: &'static str,
     pub preview: String,
-    pub decision: SandboxApprovalDecision,
+    pub action: ApprovalAction,
 }
 
 /// 一条待处理的沙箱审批。
@@ -41,15 +48,15 @@ impl ApprovalState {
         }
     }
 
-    /// 当前审批的可选裁决项列表（顺序固定）。
+    /// 当前审批的可选裁决项列表（顺序固定，内存态全放行恒位于 Deny / Keep blocked 之前）。
     pub fn options(&self) -> Vec<ApprovalOption> {
-        let mut out = Vec::with_capacity(3);
+        let mut out = Vec::with_capacity(4);
         match self.request.kind {
             SandboxApprovalKind::Escalation => {
                 out.push(ApprovalOption {
                     label: text::LX_APPROVAL_OPT_ONCE,
                     preview: String::new(),
-                    decision: SandboxApprovalDecision::Once,
+                    action: ApprovalAction::Decision(SandboxApprovalDecision::Once),
                 });
                 if self.request.can_approve_for_session() {
                     let prefix = self
@@ -61,37 +68,39 @@ impl ApprovalState {
                     out.push(ApprovalOption {
                         label: text::LX_APPROVAL_OPT_SESSION,
                         preview: prefix,
-                        decision: SandboxApprovalDecision::ForSession,
+                        action: ApprovalAction::Decision(SandboxApprovalDecision::ForSession),
                     });
                 }
+                out.push(allow_all_option());
                 out.push(ApprovalOption {
                     label: text::LX_APPROVAL_OPT_DENY,
                     preview: String::new(),
-                    decision: SandboxApprovalDecision::Denied,
+                    action: ApprovalAction::Decision(SandboxApprovalDecision::Denied),
                 });
             }
             SandboxApprovalKind::Retry => {
                 out.push(ApprovalOption {
                     label: text::LX_APPROVAL_OPT_RETRY_ONCE,
                     preview: String::new(),
-                    decision: SandboxApprovalDecision::Once,
+                    action: ApprovalAction::Decision(SandboxApprovalDecision::Once),
                 });
                 out.push(ApprovalOption {
                     label: text::LX_APPROVAL_OPT_RETRY_SESSION,
                     preview: text::LX_APPROVAL_OPT_SESSION_PREVIEW.to_string(),
-                    decision: SandboxApprovalDecision::ForSession,
+                    action: ApprovalAction::Decision(SandboxApprovalDecision::ForSession),
                 });
+                out.push(allow_all_option());
                 out.push(ApprovalOption {
                     label: text::LX_APPROVAL_OPT_KEEP_BLOCKED,
                     preview: String::new(),
-                    decision: SandboxApprovalDecision::Denied,
+                    action: ApprovalAction::Decision(SandboxApprovalDecision::Denied),
                 });
             }
             SandboxApprovalKind::Rule => {
                 out.push(ApprovalOption {
                     label: text::LX_APPROVAL_OPT_ONCE,
                     preview: String::new(),
-                    decision: SandboxApprovalDecision::Once,
+                    action: ApprovalAction::Decision(SandboxApprovalDecision::Once),
                 });
                 if self.request.can_approve_for_session() {
                     let prefix = self
@@ -103,13 +112,14 @@ impl ApprovalState {
                     out.push(ApprovalOption {
                         label: text::LX_APPROVAL_OPT_ALWAYS_ALLOW,
                         preview: prefix,
-                        decision: SandboxApprovalDecision::ForSession,
+                        action: ApprovalAction::Decision(SandboxApprovalDecision::ForSession),
                     });
                 }
+                out.push(allow_all_option());
                 out.push(ApprovalOption {
                     label: text::LX_APPROVAL_OPT_DENY,
                     preview: String::new(),
-                    decision: SandboxApprovalDecision::Denied,
+                    action: ApprovalAction::Decision(SandboxApprovalDecision::Denied),
                 });
             }
         }
@@ -136,15 +146,24 @@ impl ApprovalState {
         true
     }
 
-    /// 当前高亮选项对应的裁决。
-    pub fn active_decision(&self) -> SandboxApprovalDecision {
-        self.options()
-            .get(self.window.active)
-            .map_or(SandboxApprovalDecision::Denied, |opt| opt.decision)
+    /// 当前高亮选项对应的动作。
+    pub fn active_action(&self) -> ApprovalAction {
+        self.options().get(self.window.active).map_or(
+            ApprovalAction::Decision(SandboxApprovalDecision::Denied),
+            |opt| opt.action,
+        )
     }
 
-    /// 指定索引对应的裁决。
-    pub fn decision_at(&self, index: usize) -> Option<SandboxApprovalDecision> {
-        self.options().get(index).map(|opt| opt.decision)
+    /// 指定索引对应的动作。
+    pub fn action_at(&self, index: usize) -> Option<ApprovalAction> {
+        self.options().get(index).map(|opt| opt.action)
+    }
+}
+
+fn allow_all_option() -> ApprovalOption {
+    ApprovalOption {
+        label: text::LX_APPROVAL_OPT_ALLOW_ALL,
+        preview: text::LX_APPROVAL_OPT_MEMORY_ONLY_PREVIEW.to_string(),
+        action: ApprovalAction::AllowAllForSession,
     }
 }

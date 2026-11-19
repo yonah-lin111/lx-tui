@@ -1,6 +1,6 @@
 # Prompt Todo 布局重构、`lx` 会话级内存全放行审批与全 App 边框文字间距统一 — 执行任务
 
-> 状态：**执行中（阶段 1–2 已完成）**
+> 状态：**执行中（阶段 1–3 已完成）**
 > 设计依据：[design.md](design.md)
 
 ---
@@ -81,7 +81,7 @@
 
 ## 阶段 3：`lx` 申请权限面板内存态「放行当前所有申请」
 
-- [ ] **3.1 文案与状态模型**
+- [x] **3.1 文案与状态模型**
   - `src/ui/text/sandbox.rs`：
     - 新增 `LX_APPROVAL_OPT_ALLOW_ALL`（`"Allow all for this session"`）、`LX_APPROVAL_OPT_MEMORY_ONLY_PREVIEW`（`"memory only"`）、`LX_APPROVAL_ALLOW_ALL_TOAST`（`"Auto-approving all requests for this session (in-memory)"`）、`LX_APPROVAL_ALLOW_ALL_BADGE`（`"Auto-approve"`）；
     - 更新 `LX_APPROVAL_FOOTER_ESCALATION`（`y/a/A/n`）、`LX_APPROVAL_FOOTER_ONCE`（`y/A/n`）、`LX_APPROVAL_FOOTER_RETRY`（`r/a/A/n`）。
@@ -93,24 +93,24 @@
     - `ApprovalOption.decision` 改为 `action: ApprovalAction`；
     - `options()` 在三种 kind（`Escalation` / `Retry` / `Rule`）的 `Deny` / `Keep blocked` 之前追加 `AllowAllForSession` 项；
     - 新增 `active_action()` / `action_at(index)`。
-- [ ] **3.2 更新逻辑与会话复位联动**
+- [x] **3.2 更新逻辑与会话复位联动**
   - `src/app/update/chat/approval.rs`：
-    - `apply_input` 增加 `LxInput::Char('A') => commit_action(state, pane, ApprovalAction::AllowAllForSession)`，并将 `Enter`/`Tab` 改为 `front.active_action()`；
+    - `apply_input` 增加 `LxInput::Char('A') => commit_allow_all(state, pane)`，并将 `Enter`/`Tab` 改为 `front.active_action()`；
     - `select_approval` 使用 `front.action_at(index)`；
     - 实现 `commit_allow_all(state, pane)`：置当前窗格及同 `session_id` 其他 `lx` 窗格 `sandbox_allow_all = true`，清空 `target.lx.approvals` 并对每条排队项发射 `Effect::AnswerApproval { key, call_id, decision: Once }`，经 `show_lx_toast` 弹出窗格内提示。
   - `src/app/update/chat/permission_switch.rs`：
     - `sync_session_sandbox_mode` 在 `clear_rules` 时同步清零 `target.lx.sandbox_allow_all`；
-    - `apply_permission_selection` 在 `mode_changed` 时清零 `target.lx.sandbox_allow_all`（并同步同会话窗格）。
-- [ ] **3.3 事件层内存态静默放行拦截**
+    - `apply_permission_selection` 在 `mode_changed` 时清零 `target.lx.sandbox_allow_all`。
+- [x] **3.3 事件层内存态静默放行拦截**
   - `src/event/chat/approval.rs`（`request`）：
     - 在 `main_live` / `subagent_meta` 活性与归属校验通过之后、`streams.approvals` 入队之前，若 `pane.lx.sandbox_allow_all == true`，直接 `reply.send(Ok(SandboxApprovalDecision::Once))`、记录 `tracing::info!` 审计日志并返回 `false`（不入队、不落库、不写 `default.rules`）。
-- [ ] **3.4 审批面板矮窗格预算与输入框状态提示**
+- [x] **3.4 审批面板矮窗格预算与输入框状态提示**
   - `src/ui/main_content/lx/approval.rs`：
     - `PreparedApproval::new` 中矮窗格裁剪阈值从固定 `+ 6` 升级为基于 `options.len()` 的动态预算，确保 4 选项完整可见。
   - `src/ui/main_content/lx/input.rs` + `src/ui/main_content/lx.rs`：
     - `draw_permission_label` 新增 `allow_all: bool` 参数（调用点传 `lx.sandbox_allow_all`）；
     - `allow_all == true` 时优先绘制 `format!(" {} · {} ", mode.short_label(), text::LX_APPROVAL_ALLOW_ALL_BADGE)`，窄宽自动降级回仅 `mode.short_label()`。
-- [ ] **3.5 阶段 3 测试更新与新增回归测试**
+- [x] **3.5 阶段 3 测试更新与新增回归测试**
   - 更新既有测试：`src/app/update/chat/tests/approval.rs`、`src/app/update/chat/tests/permission.rs`、`src/event/chat/tests/approval.rs`、`src/ui/main_content/lx/input/tests.rs`、`src/ui/main_content/lx/tests/slash_panels.rs`、`src/event/chat/subagent/tests_sandbox.rs`。
   - 新增单测覆盖：
     - 三种审批 kind 均包含 `Allow all for this session` 且位于 `Deny`/`Keep blocked` 之前；
@@ -119,7 +119,7 @@
     - 过期/非本会话子 Agent 请求仍被 `Cancelled` 拒绝（不串台）；
     - `/new`、切会话、`/permission` 切档后 `sandbox_allow_all` 自动清零，后续请求恢复弹窗；
     - 输入框顶边框在 `sandbox_allow_all = true` 时显示 `· Auto-approve`，窄宽自动降级，复位后消失。
-  - 精确测试：`cargo test app::state::lx::approval app::update::chat::tests::approval app::update::chat::tests::permission event::chat::tests::approval event::chat::subagent::tests_sandbox ui::main_content::lx`。
+  - 精确测试：`cargo test app::update::chat::tests::approval app::update::chat::tests::permission event::chat::tests::approval event::chat::subagent::tests_sandbox ui::main_content::lx event::tests::lx_ask_task`。
 
 ---
 

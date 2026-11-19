@@ -93,6 +93,21 @@ pub(crate) fn request(
         let _ = reply.send(Err(HostError::Cancelled));
         return false;
     };
+    if pane.lx.sandbox_allow_all {
+        tracing::info!(
+            target: "lx::agent::approval",
+            pane = key.pane.raw(),
+            session = %key.session,
+            call_id = %call_id,
+            kind = request.kind.as_str(),
+            source = request.source.as_deref().unwrap_or("main"),
+            subagent = subagent_meta.is_some(),
+            command = %command_preview(&request.command),
+            "sandbox approval auto-approved (session memory allow-all)"
+        );
+        let _ = reply.send(Ok(SandboxApprovalDecision::Once));
+        return false;
+    }
     if streams.approvals.contains_key(&key) {
         tracing::warn!(
             target: "lx::agent::approval",

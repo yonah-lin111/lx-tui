@@ -134,13 +134,14 @@ fn arrows_navigate_and_enter_confirms_selected_option() {
 fn escape_denies_and_mouse_click_commits_selected_option() {
     let (mut state, mut pane, _) = pending(SandboxApprovalKind::Escalation, None);
     let draft = state.pane_anywhere(pane).expect("pane").lx.input.clone();
-    assert!(crate::app::update::hover_lx_approval(&mut state, pane, 1));
+    // 无 prefix_rule 时选项顺序为 [Once(0), AllowAllForSession(1), Deny(2)]。
+    assert!(crate::app::update::hover_lx_approval(&mut state, pane, 2));
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").lx.input,
         draft,
         "草稿不变"
     );
-    assert!(crate::app::update::select_lx_approval(&mut state, pane, 1));
+    assert!(crate::app::update::select_lx_approval(&mut state, pane, 2));
     assert_eq!(decision(&state), Some(SandboxApprovalDecision::Denied));
     assert!(
         state
@@ -286,5 +287,122 @@ fn pending_approval_marks_lx_agent_state_as_blocked() {
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").lx.agent_state(),
         crate::detect::AgentState::Idle
+    );
+}
+
+#[test]
+fn all_approval_kinds_include_allow_all_before_deny() {
+    use crate::app::state::{ApprovalAction, ApprovalState};
+    use crate::ui::text;
+
+    for (kind, prefix) in [
+        (SandboxApprovalKind::Escalation, None),
+        (SandboxApprovalKind::Escalation, Some(vec!["cargo".into()])),
+        (SandboxApprovalKind::Retry, None),
+        (SandboxApprovalKind::Rule, None),
+        (SandboxApprovalKind::Rule, Some(vec!["make".into()])),
+    ] {
+        let (_, pane, key) = pending(kind, prefix.clone());
+        let item = ApprovalState::new(key, "c1".into(), approval(kind, prefix));
+        let opts = item.options();
+        assert!(opts.len() >= 3, "pane {pane:?} kind {kind:?}: {opts:?}");
+        let allow_all = &opts[opts.len() - 2];
+        let deny = &opts[opts.len() - 1];
+        assert_eq!(allow_all.label, text::LX_APPROVAL_OPT_ALLOW_ALL);
+        assert_eq!(allow_all.preview, text::LX_APPROVAL_OPT_MEMORY_ONLY_PREVIEW);
+        assert_eq!(allow_all.action, ApprovalAction::AllowAllForSession);
+        assert_eq!(
+            deny.action,
+            ApprovalAction::Decision(SandboxApprovalDecision::Denied)
+        );
+    }
+}
+
+#[test]
+fn allow_all_drains_entire_queue_with_once_sets_memory_flag_and_shows_lx_toast() {
+    let (mut state, pane, key_main) = pending(
+        SandboxApprovalKind::Escalation,
+        Some(vec!["cargo".into(), "test".into()]),
+    );
+    let key_sub = RequestKey {
+        pane,
+        session: "sub-1".into(),
+        generation: 1,
+    };
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .approvals
+        .push_back(ApprovalState::new(
+            key_sub.clone(),
+            "call-sub".into(),
+            approval(SandboxApprovalKind::Rule, Some(vec!["make".into()])),
+        ));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.approvals.len(),
+        2
+    );
+
+    // 按 Shift+A 触发内存态全放行：清空队列并对主/子两条均以 Once 回执（不走 ForSession 持久化）。
+    assert!(pressed(&mut state, LxInput::Char('A')));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.approvals.is_empty());
+    assert!(target.lx.sandbox_allow_all);
+    let toast = target.lx.toast.as_ref().expect("in-pane lx toast");
+    assert_eq!(toast.message, crate::ui::text::LX_APPROVAL_ALLOW_ALL_TOAST);
+
+    let answers: Vec<_> = state
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::AnswerApproval {
+                key,
+                call_id,
+                decision,
+            } => Some((key.clone(), call_id.clone(), *decision)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        answers,
+        vec![
+            (key_main, "call-1".into(), SandboxApprovalDecision::Once),
+            (key_sub, "call-sub".into(), SandboxApprovalDecision::Once),
+        ]
+    );
+
+    // 切权限档位或重置会话状态必须自动清零 sandbox_allow_all。
+    assert!(
+        crate::app::update::chat::permission_switch::apply_permission_selection(
+            &mut state,
+            pane,
+            crate::config::sandbox::SandboxMode::ReadOnly,
+        )
+    );
+    assert!(
+        !state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .sandbox_allow_all
+    );
+
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .sandbox_allow_all = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .reset_session_sandbox_state();
+    assert!(
+        !state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .sandbox_allow_all
     );
 }

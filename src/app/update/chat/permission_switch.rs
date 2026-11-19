@@ -50,10 +50,12 @@ pub fn sync_session_sandbox_mode(
         }
         if clear_rules
             && (!target.lx.sandbox_exact_rules.is_empty()
-                || !target.lx.sandbox_prefix_rules.is_empty())
+                || !target.lx.sandbox_prefix_rules.is_empty()
+                || target.lx.sandbox_allow_all)
         {
             target.lx.sandbox_exact_rules.clear();
             target.lx.sandbox_prefix_rules.clear();
+            target.lx.sandbox_allow_all = false;
             changed = true;
         }
         if let Some(SlashPanel::Permission(picker)) = target.lx.slash.as_mut() {
@@ -188,6 +190,7 @@ pub(crate) fn apply_permission_selection(
     if mode_changed {
         target.lx.sandbox_exact_rules.clear();
         target.lx.sandbox_prefix_rules.clear();
+        target.lx.sandbox_allow_all = false;
         if session_id.is_some() && !target.lx.chat.messages.is_empty() {
             let injected_prompt = crate::chat::agent::render_permission_switch_update(
                 prev_effective,

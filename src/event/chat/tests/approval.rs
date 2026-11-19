@@ -372,6 +372,160 @@ fn handle_rewind_finished_syncs_and_resets_sandbox_state() {
     assert_eq!(lx.sandbox_mode, None);
     assert!(lx.sandbox_exact_rules.is_empty());
     assert!(lx.sandbox_prefix_rules.is_empty());
+    assert!(!lx.sandbox_allow_all);
     assert!(lx.approvals.is_empty());
     assert!(lx.permission_switch.switches.is_empty());
+}
+
+#[tokio::test]
+async fn memory_allow_all_auto_approves_live_requests_without_persisting_and_resets() {
+    use crate::app::state::RequestKey;
+    use crate::chat::agent_loop::HostError;
+    use crate::chat::sandbox::{
+        SandboxApprovalDecision, SandboxApprovalKind, SandboxApprovalRequest,
+    };
+    use crate::event::chat::{ChatStreams, approval};
+    use tokio::sync::oneshot;
+
+    let fixture = Fixture::new("allow-all-mem");
+    let (mut state, key_main, persistence, session_id) = streaming_state(&fixture);
+    let pane = key_main.pane;
+    let mut streams = ChatStreams::default();
+    let policy_dir = fixture.workspace().join("rules");
+    let store = crate::chat::exec_policy::PolicyStore::new(policy_dir.clone());
+
+    let make_req = |kind| SandboxApprovalRequest {
+        kind,
+        command: "cargo test".into(),
+        cwd: "/ws".into(),
+        justification: "run tests".into(),
+        prefix_rule: Some(vec!["cargo".into(), "test".into()]),
+        additional: None,
+        denial_excerpt: None,
+        source: None,
+    };
+
+    // 1. 先排队一条请求，按 Shift+A 触发内存全放行（以 Once 回执、不写 DB/default.rules）。
+    let (tx0, rx0) = oneshot::channel();
+    assert!(approval::request(
+        &mut state,
+        &mut streams,
+        key_main.clone(),
+        "call-0".into(),
+        make_req(SandboxApprovalKind::Rule),
+        tx0,
+    ));
+    assert!(crate::app::update::apply_approval_input(
+        &mut state,
+        pane,
+        LxInput::Char('A'),
+    ));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .sandbox_allow_all
+    );
+    for effect in std::mem::take(&mut state.effects) {
+        if let crate::app::effects::Effect::AnswerApproval {
+            key,
+            call_id,
+            decision,
+        } = effect
+        {
+            approval::answer_in_store(
+                &mut state,
+                &mut streams,
+                &persistence,
+                (&key, &call_id, decision),
+                &store,
+            );
+        }
+    }
+    assert_eq!(
+        rx0.await.expect("reply 0"),
+        Ok(SandboxApprovalDecision::Once)
+    );
+
+    // 2. 后续活跃主会话请求：直接静默放行 Once，不入 UI 队列。
+    let (tx_main, rx_main) = oneshot::channel();
+    let dirty = approval::request(
+        &mut state,
+        &mut streams,
+        key_main.clone(),
+        "call-main".into(),
+        make_req(SandboxApprovalKind::Rule),
+        tx_main,
+    );
+    assert!(!dirty);
+    assert_eq!(
+        rx_main.await.expect("reply"),
+        Ok(SandboxApprovalDecision::Once)
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .approvals
+            .is_empty()
+    );
+    assert!(streams.approvals.is_empty());
+
+    // 3. 绝不写入 SQLite 规则表或 default.rules。
+    let db_rules = persistence
+        .database()
+        .expect("db")
+        .sandbox_rules(fixture.workspace(), &session_id)
+        .expect("db rules");
+    assert!(
+        db_rules.is_empty(),
+        "memory allow-all must never write DB rules"
+    );
+    assert!(
+        !policy_dir.join("default.rules").exists(),
+        "memory allow-all must never create/write default.rules"
+    );
+
+    // 4. 跨会话/过期请求仍被 Cancelled 拦截，绝不误放行。
+    let (tx_stale, rx_stale) = oneshot::channel();
+    let stale_key = RequestKey {
+        pane,
+        session: "other-stale-session".into(),
+        generation: 1,
+    };
+    assert!(!approval::request(
+        &mut state,
+        &mut streams,
+        stale_key,
+        "call-stale".into(),
+        make_req(SandboxApprovalKind::Escalation),
+        tx_stale,
+    ));
+    assert!(matches!(
+        rx_stale.await.expect("reply"),
+        Err(HostError::Cancelled)
+    ));
+
+    // 5. 重置会话沙箱状态后自动失效，后续请求恢复入队弹窗。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .reset_session_sandbox_state();
+    let (tx_after, _rx_after) = oneshot::channel();
+    let dirty_after = approval::request(
+        &mut state,
+        &mut streams,
+        key_main,
+        "call-after".into(),
+        make_req(SandboxApprovalKind::Escalation),
+        tx_after,
+    );
+    assert!(dirty_after);
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.approvals.len(),
+        1
+    );
 }

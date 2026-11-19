@@ -42,7 +42,7 @@ pub(crate) use history::HistoryMove;
 pub use shell::LxInputMode;
 
 pub use agent::{AgentsState, MAX_RESIDENT_SUBAGENT_CHATS, SubagentReportView, SubagentRun};
-pub use approval::{ApprovalOption, ApprovalState};
+pub use approval::{ApprovalAction, ApprovalOption, ApprovalState};
 pub use ask::{AskEditor, AskHit, AskState, AskWheelZone};
 pub use btw::{BtwTargetView, BtwThreadState, LxBtw};
 pub use chat::SHELL_SLOT;
@@ -206,6 +206,8 @@ pub struct Lx {
     pub sandbox_exact_rules: Vec<Vec<String>>,
     /// 本会话已批准的前缀规则（模型 `prefix_rule`）。
     pub sandbox_prefix_rules: Vec<Vec<String>>,
+    /// 本会话内存态自动放行全部权限审批（不落库、不写 `default.rules`，切会话/切档/重启失效）。
+    pub sandbox_allow_all: bool,
     /// 旁路问答（`/btw`）视图缓存：按主 QA 隔离的线程与独立草稿。
     pub btw: LxBtw,
     /// 纯文本缓冲：不识别 shell 前缀、不弹 markdown/提及/斜杠面板。
@@ -353,6 +355,7 @@ impl Lx {
             sandbox_mode: None,
             sandbox_exact_rules: Vec::new(),
             sandbox_prefix_rules: Vec::new(),
+            sandbox_allow_all: false,
             btw: LxBtw::default(),
             plain,
             no_shell: false,
@@ -412,11 +415,12 @@ impl Lx {
         }
     }
 
-    /// 重置会话级沙箱状态（模式覆盖、精确/前缀规则、待决审批与权限切换记录）。
+    /// 重置会话级沙箱状态（模式覆盖、精确/前缀规则、内存全放行开关、待决审批与权限切换记录）。
     pub fn reset_session_sandbox_state(&mut self) {
         self.sandbox_mode = None;
         self.sandbox_exact_rules.clear();
         self.sandbox_prefix_rules.clear();
+        self.sandbox_allow_all = false;
         self.approvals.clear();
         self.permission_switch.reset();
     }

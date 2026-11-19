@@ -984,6 +984,8 @@ fn approval_command_panel_renders_context_options_and_hit_tests() {
         "Requested:",
         text::LX_APPROVAL_OPT_ONCE,
         text::LX_APPROVAL_OPT_SESSION,
+        text::LX_APPROVAL_OPT_ALLOW_ALL,
+        text::LX_APPROVAL_OPT_MEMORY_ONLY_PREVIEW,
         text::LX_APPROVAL_OPT_DENY,
         text::LX_APPROVAL_FOOTER_ESCALATION,
     ] {
