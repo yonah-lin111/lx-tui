@@ -96,6 +96,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Option<(u1
     }
     render_agents_header(
         frame,
+        area,
         sections.divider,
         agents_button_area(area, sections.divider),
     );
@@ -556,8 +557,9 @@ pub fn workspace_drop_index(
         })
 }
 
-/// agents 表头：贯穿的横线与左对齐的 ` Agents ` 标题；与折叠按钮重叠时省略标题。
-fn render_agents_header(frame: &mut Frame<'_>, row: Rect, button: Rect) {
+/// agents 表头：两端以 `├`/`┤` 衔接侧栏外框（对齐右侧 `recent`/`todo` 分割线），
+/// 中间贯穿横线与左对齐的 `Agents` 标题；与折叠按钮重叠时省略标题。
+fn render_agents_header(frame: &mut Frame<'_>, sidebar: Rect, row: Rect, button: Rect) {
     if row.width == 0 {
         return;
     }
@@ -566,6 +568,16 @@ fn render_agents_header(frame: &mut Frame<'_>, row: Rect, button: Rect) {
         if let Some(cell) = buf.cell_mut((x, row.y)) {
             cell.reset();
             cell.set_symbol(text::DIVIDER_MID);
+            cell.set_style(style::border(false));
+        }
+    }
+    for (x, symbol) in [
+        (sidebar.x, text::DIVIDER_LEFT_JOIN),
+        (sidebar.right().saturating_sub(1), text::DIVIDER_RIGHT_JOIN),
+    ] {
+        if let Some(cell) = buf.cell_mut((x, row.y)) {
+            cell.reset();
+            cell.set_symbol(symbol);
             cell.set_style(style::border(false));
         }
     }

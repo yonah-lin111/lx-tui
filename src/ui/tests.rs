@@ -260,17 +260,15 @@ fn exit_button_aligns_with_collapsed_prompt_button() {
 }
 
 #[test]
-fn agents_header_is_left_aligned_without_junctions() {
+fn agents_header_is_left_aligned_with_side_junctions() {
     let state = AppState::demo();
     let view = view_for(&state);
     let lines = render_lines(&state);
     let sections = layout::sidebar_sections(view.left_panel, false).expect("sections are visible");
     let row: Vec<char> = lines[sections.divider.y as usize].chars().collect();
-    let divider: String = (sections.divider.x..sections.divider.right())
-        .map(|x| row[x as usize])
-        .collect();
     assert_eq!(text::SIDEBAR_AGENTS_TITLE, "Agents");
-    assert!(!divider.contains('├') && !divider.contains('┤'));
+    assert_eq!(row[view.left_panel.x as usize], '├');
+    assert_eq!(row[(view.left_panel.right() - 1) as usize], '┤');
 
     let label = format!(" {} ", text::SIDEBAR_AGENTS_TITLE);
     let start = sections.divider.x as usize + 1;
