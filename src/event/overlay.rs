@@ -723,7 +723,8 @@ pub(crate) fn open_right_click_menu(
             return update::open_prompt_editor_menu(state, (column, row));
         }
     }
-    if let Some((pane, _)) = pane_at(state, rects, column, row)
+    if !state.standalone_lx
+        && let Some((pane, _)) = pane_at(state, rects, column, row)
         && state.active_tab().pane(pane).is_some()
     {
         update::open_pane_menu(state, pane, (column, row));

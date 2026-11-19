@@ -274,3 +274,88 @@ fn non_quit_key_disarms_pending_ctrl_c_quit_and_panels_block_idle_quit() {
     ));
     assert!(!can_idle_quit(&state));
 }
+
+#[test]
+fn right_click_in_standalone_lx_does_not_open_pane_menu() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::layout::Rect;
+
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("pane");
+    let screen = Rect::new(0, 0, 80, 24);
+    let geometry = session::Geometry {
+        screen,
+        rects: vec![(pane, screen)],
+        view: ui::standalone::view(screen),
+    };
+    let config = Config::default();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    handle_terminal_event(
+        TerminalEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: 20,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        }),
+        &mut state,
+        &geometry,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        state.overlay.is_none(),
+        "独立 lx 窗口右键不得弹出工作区窗格菜单"
+    );
+    assert!(state.prompt_collapsed);
+}
+
+#[test]
+fn ctrl_c_repeat_does_not_confirm_quit_and_whitespace_or_rewind_blocks_idle_quit() {
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("pane");
+
+    // 1. 按住 Ctrl+C 产生的 Repeat 事件不得误触发第二次确认退出。
+    assert!(handle_quit_key(key(KeyCode::Char('c')), &mut state));
+    assert!(!state.should_quit);
+    assert!(state.lx_quit_armed_at.is_some());
+
+    let repeat = KeyEvent {
+        code: KeyCode::Char('c'),
+        modifiers: KeyModifiers::CONTROL,
+        kind: KeyEventKind::Repeat,
+        state: crossterm::event::KeyEventState::NONE,
+    };
+    assert!(!handle_quit_key(repeat, &mut state));
+    assert!(!state.should_quit, "Repeat 不得直接确认退出");
+
+    // 2. 纯空白草稿不得视为“空输入”，应交给编辑快捷键清空而非退出。
+    state.lx_quit_armed_at = None;
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "   \n".into();
+    assert!(!can_idle_quit(&state));
+
+    // 3. rewind 选中态同样阻止空闲退出。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .input
+        .clear();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .rewind
+        .selected = Some(crate::app::state::lx::rewind::RewindTarget {
+        session_id: "sess-1".into(),
+        user_message_id: "msg-1".into(),
+        expected_revision: 1,
+        pane,
+        input_at_open: String::new(),
+        user_text: "hello".into(),
+        kind: crate::app::state::lx::rewind::RewindTargetKind::Turn,
+    });
+    assert!(!can_idle_quit(&state));
+}

@@ -222,10 +222,10 @@ fn panes_default_to_terminal_view() {
 }
 
 #[test]
-fn split_pane_inherits_view_and_focuses_new_pane() {
+fn split_pane_keeps_terminal_view_and_focuses_new_pane() {
     let mut state = AppState::demo();
     let source = state.active_tab().layout.focus();
-    state.pane_mut_anywhere(source).expect("pane exists").view = PaneView::Terminal;
+    state.pane_mut_anywhere(source).expect("pane exists").view = PaneView::Lx;
 
     let tab = state.active_tab_mut();
     let new_id = tab
@@ -234,7 +234,6 @@ fn split_pane_inherits_view_and_focuses_new_pane() {
     assert_eq!(tab.layout.pane_ids().len(), 2);
     assert_eq!(tab.layout.focus(), new_id);
     assert_eq!(tab.pane(new_id).expect("new pane").view, PaneView::Terminal);
-    assert_eq!(tab.pane(source).expect("source").view, PaneView::Terminal);
 }
 
 #[test]

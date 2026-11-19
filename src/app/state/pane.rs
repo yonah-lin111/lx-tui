@@ -161,16 +161,12 @@ impl Tab {
     /// 在指定窗格处按方向分割：新窗格继承源窗格的 `@` 候选快照并获得焦点；
     /// 源窗格不存在返回 None。
     pub fn split_pane(&mut self, source: PaneId, direction: Direction) -> Option<PaneId> {
-        let (view, startup) = {
-            let pane = self.pane(source)?;
-            (pane.view, pane.lx.startup)
-        };
+        let startup = self.pane(source)?.lx.startup;
         if !self.layout.focus_pane(source) {
             return None;
         }
         let id = self.layout.split_focused(direction, 0.5);
         let mut pane = Pane::new();
-        pane.view = view;
         pane.lx.startup = startup;
         if let Some(source_pane) = self.pane(source) {
             pane.copy_mention_inventory_from(source_pane);

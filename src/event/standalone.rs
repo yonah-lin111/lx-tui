@@ -217,6 +217,7 @@ async fn run_loop(
             spinner_at = None;
         }
         sync_title(&mut last_title, state);
+        chat_streams.set_visible_panes(&geometry.rects);
 
         if dirty && last_draw.elapsed() >= FRAME_INTERVAL {
             ui_cache.prepare_frame();
@@ -383,7 +384,9 @@ fn handle_terminal_event(
 ///
 /// 返回 true 表示按键已被退出逻辑消费，不再进入编辑器/面板路由。
 fn handle_quit_key(key: KeyEvent, state: &mut AppState) -> bool {
-    if key.kind == KeyEventKind::Release || !key.modifiers.contains(KeyModifiers::CONTROL) {
+    if matches!(key.kind, KeyEventKind::Release | KeyEventKind::Repeat)
+        || !key.modifiers.contains(KeyModifiers::CONTROL)
+    {
         return false;
     }
     if key
@@ -393,15 +396,15 @@ fn handle_quit_key(key: KeyEvent, state: &mut AppState) -> bool {
         return false;
     }
     match key.code {
-        KeyCode::Char('q') => {
+        KeyCode::Char('q' | 'Q') => {
             state.should_quit = true;
             true
         }
-        KeyCode::Char('d') if can_idle_quit(state) => {
+        KeyCode::Char('d' | 'D') if can_idle_quit(state) => {
             state.should_quit = true;
             true
         }
-        KeyCode::Char('c') if can_idle_quit(state) => {
+        KeyCode::Char('c' | 'C') if can_idle_quit(state) => {
             let now = Instant::now();
             if state
                 .lx_quit_armed_at
@@ -440,7 +443,7 @@ fn can_idle_quit(state: &AppState) -> bool {
     else {
         return false;
     };
-    pane.lx.input.trim().is_empty()
+    pane.lx.input.is_empty()
         && pane.lx.slash.is_none()
         && pane.lx.panel.is_none()
         && pane.lx.paste_panel().is_none()
@@ -448,6 +451,7 @@ fn can_idle_quit(state: &AppState) -> bool {
         && pane.lx.refer.is_none()
         && pane.lx.ask.is_none()
         && pane.lx.task.is_none()
+        && pane.lx.rewind.selected.is_none()
         && pane.lx.approvals.is_empty()
         && !state.has_streaming_lx()
 }

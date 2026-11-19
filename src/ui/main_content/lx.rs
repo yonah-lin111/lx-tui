@@ -972,46 +972,8 @@ pub fn ask_list_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize)> {
     ask::list_window(area, lx)
 }
 
-/// 测试辅助：仅构建聊天历史网格并 blit（不含输入框与面板）。
 #[cfg(test)]
-pub(crate) fn render_history_for_test(area: Rect, buf: &mut Buffer, lx: &Lx, scroll: usize) {
-    let mut cache = PaneCache::default();
-    let mut grid = Grid::new(area);
-    history::render(&mut grid, area, lx, scroll, &mut cache);
-    for dy in 0..area.height {
-        for dx in 0..area.width {
-            let glyph = grid.cell(area.x + dx, area.y + dy);
-            if let Some(cell) = buf.cell_mut((area.x + dx, area.y + dy)) {
-                if glyph.ch == CONTINUATION {
-                    cell.set_diff_option(CellDiffOption::Skip);
-                    continue;
-                }
-                cell.set_char(drawable_char(glyph.ch));
-                cell.set_style(glyph.style);
-                cell.set_diff_option(CellDiffOption::None);
-            }
-        }
-    }
-}
-
-/// 测试辅助：把网格 blit 到缓冲区。
-#[cfg(test)]
-pub(super) fn blit_grid(area: Rect, buf: &mut Buffer, grid: &Grid) {
-    for dy in 0..area.height {
-        for dx in 0..area.width {
-            let glyph = grid.cell(area.x + dx, area.y + dy);
-            if let Some(cell) = buf.cell_mut((area.x + dx, area.y + dy)) {
-                if glyph.ch == CONTINUATION {
-                    cell.set_diff_option(CellDiffOption::Skip);
-                    continue;
-                }
-                cell.set_char(drawable_char(glyph.ch));
-                cell.set_style(glyph.style);
-                cell.set_diff_option(CellDiffOption::None);
-            }
-        }
-    }
-}
+pub(crate) use tests::render_history_for_test;
 
 #[cfg(test)]
 mod tests;

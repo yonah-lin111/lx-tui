@@ -80,7 +80,7 @@
 - [x] **3.5 左侧 `Agents` 渲染与命中统一**
   - 文件：`src/ui/left_panel/mod.rs`、`src/ui/mod.rs`、`src/ui/text/workspace.rs`
   - 改动：
-    - 删除 `LX_AGENT_*` 6 常量、`lx_agent_label`、`sidebar_agent_label`；
+    - 收敛侧栏数据类型至单一 `AgentKind`（`AgentKind::Lx` 走通用终端 Agent 轨道）；保留 `LX_AGENT_*` / `lx_agent_label` 与 `agent_snapshot_label` 用于读取 OSC 0 透传的当前模式名（`lx-native` / `lx-hybrid` / `lx-automation` / `lx-web-*`）；
     - `AgentListItem.kind: AgentKind`；`is_active_item` 仅判断 `item.tab_index == active_tab && item.pane_id == focused`；
     - `agent_target_at(...) -> Option<PaneId>`，事件层点击直接调用 `update::focus_agent_pane(state, pane)`。
 - [x] **3.6 工作区布局持久化与历史库兼容**
@@ -104,55 +104,65 @@
     - 新增 `SlashCommand::Exit`（名 `"exit"`，别名 `&["quit"]`，AiWeb 模式同步开放），触发时清空输入/面板并置 `state.should_quit = true`；
     - `open_model_picker` 及 `src/app/update/chat/{mod,mcp,fork,viewport,rewind,thinking,loading,user_shell,recap}.rs`、`src/app/update/interaction.rs`、`src/app/update/pane/popups.rs` 全部 `PaneView::Lx` 门控统一替换为 `state.is_lx_pane(pane)`；
     - `src/event/mouse/press/lx.rs:360` 取消 `PaneKind::Terminal` 限制，统一校验 `state.is_lx_pane(pane)`（兼容独立 `Placeholder` 单窗格）；
-    - `src/app/update/pane.rs` 与 `src/app/update/quit.rs` 支持独立窗口下的空输入 `Ctrl+D` 退出与 2 秒窗口双击 `Ctrl+C` 退出（带提示常量 `LX_EXIT_CTRL_C_HINT`）。
+    - `src/app/update/pane.rs` 与 `src/event/standalone.rs` 支持独立窗口下的空输入 `Ctrl+D` 退出与 2 秒窗口双击 `Ctrl+C` 退出（通过页内 Toast 展示 `LX_EXIT_CTRL_C_HINT`）。
 - [x] **4.2 独立 `lx` 全屏 UI 渲染模块**
-  - 文件：`src/ui/standalone.rs` [NEW]、`src/ui/layout.rs`、`src/ui/mod.rs`
+  - 文件：`src/ui/standalone.rs` [NEW]、`src/ui/layout.rs`、`src/ui/mod.rs`、`src/ui/toast.rs`
   - 改动：
-    - 新增 `src/ui/standalone.rs`（控制 < 200 行）：基于全屏 `area` 调用 `main_content::lx::render`，叠绘 `overlay::render` 与 `toast::render`，并仲裁隐藏被 toast 覆盖的硬件光标；
+    - 新增 `src/ui/standalone.rs`：基于全屏 `area` 与独立窗口 `8×5` 最小尺寸约束调用 `main_content::lx::render_with_sandbox`，叠绘 `overlay::render` 与 `toast::render`，并仲裁隐藏被 toast 覆盖的硬件光标；
     - `ui::render_cached` 在 `state.standalone_lx` 为真时直接分派 `standalone::render`；
-    - `ui/main_content/lx/chat_bar.rs::jump_bottom_hit` 与 `ui/main_content/lx/selection.rs` 等兼容无边框 `pane_inner_for(state, rect)` 口径。
+    - `ui/main_content/lx/chat_bar.rs::jump_bottom_hit` 与 `ui/main_content/lx/selection.rs` 等兼容无边框 `state.pane_inner(rect)` 口径。
 - [x] **4.3 输入路由与鼠标链路独立/工作区解耦**
   - 文件：`src/input/mod.rs`、`src/event/input.rs`、`src/event/paste.rs`、`src/event/mouse/hit.rs`、`src/event/mouse/press.rs`、`src/event/mouse/press/lx.rs`、`src/event/mouse/wheel.rs`、`src/event/mouse/hover.rs`、`src/event/mouse/autoscroll.rs`
   - 改动：
-    - `src/input/mod.rs`：独立模式下支持 `Ctrl+Q`（未被外层拦截时直出退出动作）、空输入 `Ctrl+D` 与 `Ctrl+C`（由 `event/standalone/input.rs` 或 `update` 层结合选区/面板/忙闲状态仲裁）；工作区模式下 `pane_lx` 恒为 `false`；
-    - `src/event/mouse/hit.rs` 新增 `pane_inner_for(state, rect)`，修正无边框独立模式下的 `lx_toast_at`、`dismiss_lx_toast_outside`、`lx_pane_at`、`apply_lx_chat_hit`、`wheel_lx_selection`、`autoscroll` 等坐标；
+    - `src/input/mod.rs` 与 `src/event/standalone.rs`：独立模式下支持 `Ctrl+Q`（未被外层拦截时直出退出动作）、空输入且无面板/选区/流式任务时 `Ctrl+D` / 双击 `Ctrl+C` 退出；工作区模式下 `pane_lx` 恒为 `false`；
+    - `src/event/mouse/hit.rs` 与 `AppState::pane_inner` 修正无边框独立模式下的 `lx_toast_at`、`dismiss_lx_toast_outside`、`lx_pane_at`、`apply_lx_chat_hit`、`wheel_lx_selection`、`autoscroll` 等坐标；
     - 工作区鼠标路径（`press.rs` / `wheel.rs` / `hover.rs`）对纯终端窗格一律直通终端选区或 `forward_pane_mouse_event`。
 - [x] **4.4 独立 `lx` 事件循环与 OSC 标题同步**
-  - 文件：`src/event/standalone.rs` [NEW]、`src/event/standalone/input.rs` [NEW]、`src/event/mod.rs`
+  - 文件：`src/event/standalone.rs` [NEW]、`src/event/mod.rs`
   - 改动：
     - 新增 `pub fn run_standalone(tui: &mut Tui, state: &mut AppState, config: &Config, mut persistence: Persistence) -> io::Result<()>`：
-      - 初始化 tokio runtime、`recover_startup`、模型快照、`connect_env`、`subagents_config`、`sandbox`、`chat_streams`、`connect_tasks`、`McpManager`、`skills_preload`、`AGENTS.md` 与当前 `cwd` 同步；
-      - **不启动** `SettingsService`、工作区布局泵、`PtySession`、`poll_process_cwds` 与 `poll_active_agents`；
-      - 主循环处理终端按键/粘贴/鼠标事件、100ms loading 转轮、500ms 后台任务页刷新、`pump_chat_streams`、标题/recap/rewind/compact/user_shell/process/subagent/btw/ai_web 事件；
-      - 同步维护终端 OSC 0 标题（`lx` / `lx · <session_title>`，过滤控制字符），退出时重置 OSC 标题并等待在途进程组 reap（最长 3 秒）；
-    - `src/event/mod.rs` 确保清理工作区中不再需要的 `lx` 窗格初始化逻辑，使文件行数保持在 1000 行规范以内。
+      - 初始化 tokio runtime、`recover_startup`、模型快照、`connect_env`、`subagents_config`、`sandbox`、`chat_streams`、`connect_tasks`、`McpManager`、`skills_preload`、`AGENTS.md`、当前 `cwd` 与 Git 元数据泵（确保 linked worktree 共享仓库会话键）；
+      - **不启动** `SettingsService`、工作区布局落盘、`PtySession`、`poll_process_cwds` 与 `poll_active_agents`；
+      - 主循环处理终端按键/粘贴/鼠标事件、100ms loading 转轮、500ms 后台任务页刷新、`pump_chat_streams`、`set_visible_panes`、标题/recap/rewind/compact/user_shell/process/subagent/btw/ai_web 事件；
+      - 同步维护终端 OSC 0 标题（`<mode>` 或 `<mode> · <session_title>`，过滤控制字符），退出时重置 OSC 标题并等待在途进程组 reap（最长 3 秒）；
+    - `src/event/mod.rs` 清理工作区中不再需要的 `lx` 窗格初始化逻辑。
 - [x] **4.5 独立窗口与既有 `lx` 交互测试迁移与补充**
-  - 文件：`src/ui/standalone/tests.rs` [NEW]、`src/event/standalone/tests.rs` [NEW]、`src/event/tests/lx_view.rs`、`src/event/tests/lx_ask_task.rs`、`src/event/tests/lx_toast.rs`、`src/event/tests/prompt_editor.rs`、`src/event/tests/focus_and_paste.rs`、`src/event/tests/mouse_drag.rs`、`src/event/tests/terminal.rs`、`src/event/tests/compact.rs`
+  - 文件：`src/ui/standalone/tests.rs` [NEW]、`src/event/standalone/tests.rs` [NEW]、`src/event/tests/lx_view.rs`、`src/event/tests/lx_ask_task.rs`、`src/event/tests/lx_toast.rs`、`src/event/tests/prompt_editor.rs`、`src/event/tests/focus_and_paste.rs`、`src/event/tests/mouse_drag.rs`、`src/event/tests/terminal.rs`、`src/event/tests/compact.rs`、`tests/lx_paste.rs`
   - 要求：
     - 原在 `PaneView::Lx` 下验证 `lx` 对话行为的用例迁移为 `AppState::standalone_lx()` 与全屏矩形验证（保证无外框下点击/选区/滚动条/ask/task/toast 全绿）；
-    - 在 `src/event/standalone/tests.rs` 与 `src/ui/standalone/tests.rs` 补充：无外框全屏渲染、`/exit` 与 `/quit` 命令退出、空输入 `Ctrl+D` 与双击 `Ctrl+C` 退出（含忙碌/非空防误退）、OSC 标题生成与控制字符清洗、启动信任跳过 `SettingsService` 验证。
+    - 在 `src/event/standalone/tests.rs`、`src/ui/standalone/tests.rs` 与 `tests/lx_paste.rs` 补充：无外框全屏渲染、窄屏 `8×5` 门限、`/exit` 与 `/quit` 命令退出、空输入 `Ctrl+D` 与双击 `Ctrl+C` 退出（含忙碌/非空/面板/repeat 防误退）、右键防窗格菜单、OSC 标题生成与控制字符清洗。
 
 ---
 
-## 阶段 5：规范文档更新与全量验证
+## 阶段 5：规范文档更新、后续增强与评审修复
 
 - [x] **5.1 同步规范文档**
   - 文件：`docs/standards/tui-design-requirements.md`、`docs/standards/project-directory-structure.md`
-  - 改动：按本设计更新主区纯终端描述、切换按钮移除、侧栏 `Agents` 单一 `lx` 条目、`New agent` 兜底、独立 `lx` 窗口交互及模块目录结构。
-- [x] **5.2 最终检查与全量回归**
+  - 改动：按本设计更新主区纯终端描述、切换按钮移除、侧栏 `Agents` 同步模式标签、`New agent` 兜底、独立 `lx` 窗口交互及模块目录结构。
+- [x] **5.2 模式透传、主输入框权限展示与沙箱文案统一（`11b5700f`、`bb7912e4`）**
+  - 文件：`src/event/standalone.rs`、`src/detect/mod.rs`、`src/ui/text/workspace.rs`、`src/ui/main_content/{panes.rs,lx.rs,lx/input.rs}`、`src/ui/left_panel/mod.rs`、`src/ui/overlay/menu.rs`、`src/config/sandbox.rs`、`src/chat/prompt.rs`、`assets/{settings_sandbox.js,web.html}`
+  - 改动：
+    - 独立 `lx` 窗口按当前所选入口/站点发射 OSC 0 模式前缀（`lx-native` / `lx-hybrid` / `lx-automation` / `lx-web-deepseek|gemini|grok`），外层窗格顶边框 `agent:<mode>`、侧栏 `Agents` 与 `AgentMenu` 同步展示当前模式；
+    - 三档沙箱模式展示名统一为 `Read Only` / `Workspace Write` / `Full Access`（保持底层 `read-only` / `workspace-write` / `danger-full-access` 协议键），同步更新 TUI、Web 设置页、`LX_SYSTEM_PROMPT` 与 `<sandbox mode="..." label="...">`；
+    - 移除主 `lx` 输入框右上角会话标题胶囊（保留 BTW 与 Subagent 面板胶囊），改为在非 `AiWeb` 模式下以纯前景色显示当前沙箱权限名；
+    - `/session` 等面板或审批/提及/块面板打开时屏蔽空闲 `Ctrl+C`/`Ctrl+D` 退出，确保 `/session` 内 `Ctrl+C` 复制会话 ID，并使非退出键撤回待命状态。
+- [x] **5.3 代码评审、P0–P3 缺陷修复与 CLI 验证（见 [review.md](review.md)）**
+  - 改动：禁止独立 `lx` 窗口右键弹出工作区窗格菜单（P0-1）；补齐 `chat_streams.set_visible_panes`（P1-1）；独立窗口采用 `8×5` 最小尺寸门限（P1-2）；修复 `detect` `lx_blocked` Markdown 复选框误报与首 token 前纯计时漏报（P1-3）；修复 `Ctrl+C` `Repeat` 连按退出/空白草稿/`rewind` 守卫（P2-1）、`run_standalone_lx` `database_worktree()` 时序与 `LX_TUI_PANE` 判定（P2-2）、`shlex` 带引号命令持久化/`split_pane`/`canonicalize`（P2-3）、`src/ui/main_content/lx.rs` 拆回 `<= 1000` 行与文档同步（P2-4），以及 CLI `chat` 参数校验与渲染宽度/注释细节（P3-1/P3-2）。
+- [x] **5.4 最终检查与全量回归**
   - 命令：
     1. `cargo fmt --check`
     2. `cargo clippy --all-targets -- -D warnings`
-    3. `cargo test`
+    3. `cargo test --lib` 与集成测试全量
+    4. CLI 实机验证（`lx --help`、`lx chat --help`、`lx chat --json` 报错、`lx exec --ephemeral --json`、`LX_TUI_PANE=1 lx exec --ephemeral --json`、`./scripts/lx` 保留调用方 `cwd`）
   - 手动验证建议（由用户在真实终端运行验证）：
     - 在系统终端执行 `./scripts/lx` 或 `cargo run` 启动工作区 TUI，确认主区全部为终端、右上角无切换按钮；
-    - 在工作区其他项目目录的终端里执行 `lx`，确认保留该项目 `cwd` 打开独立无外框 `lx` 窗口、左侧 `Agents` 显示 `○ lx`（运行变绿、审批/ask 变黄）、输入 `/exit` 返回原 shell；
+    - 在工作区其他项目目录的终端里执行 `lx`，确认保留该项目 `cwd` 打开独立无外框 `lx` 窗口、左侧 `Agents` 与窗格角标显示当前模式（如 `lx-native` / `lx-hybrid`，运行变绿、审批/ask 变黄）、输入 `/exit` 返回原 shell；
     - 测试在外部终端直接执行 `lx chat` 与左侧 `Agents -> New agent -> lx`。
 
 ---
 
-## 实施结果（2026-11-18）
+## 实施结果（2026-11-19）
 
-- 阶段 1–5 全部落地；`cargo fmt`、`cargo clippy --all-targets -- -D warnings` 通过。
-- `cargo test` 仅剩 1 个与本改造无关的既有失败：`chat::prompt::tests::snapshot_reports_the_sandbox_mode_and_roots`（在 `dev` 基线同样失败，属于沙箱快照自闭合标签断言）。
-- 实施偏差：保留 `PaneView` 枚举作为窗格内容标记（`Terminal` 为默认，`Lx` 仅独立窗口使用），以复用既有 lx 交互门控与测试；工作区窗格全部为 `Terminal`，切换按钮/菜单项/`SidebarAgentKind` 均已删除。
+- 阶段 1–5 全部落地并完成代码评审与 P0–P3 修复；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过。
+- `cargo test --lib` 全量通过（`6191 passed; 0 failed; 6 ignored`）；全量 14 个集成测试套（`lx_paste`、`cursor_steady`、`prompt_copy`、`terminal_wheel`、`trust_prompt` 等）全部通过；CLI `lx exec` 与 `./scripts/lx` 验证通过。
+- 实施偏差：保留 `PaneView` 枚举作为内部内容标记（`Terminal` 默认且 `split_pane` 固定新建 `Terminal`，`Lx` 仅独立窗口使用），以复用既有 lx 交互门控与测试；工作区窗格全部为 `Terminal`，切换按钮/菜单项/`SidebarAgentKind` 均已删除；OSC 0 模式前缀按当前入口/站点细分为 `lx-native` / `lx-hybrid` / `lx-automation` / `lx-web-*`。

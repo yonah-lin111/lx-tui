@@ -336,7 +336,7 @@ fn close_terminal_agent(state: &mut AppState, workspace: usize, tab: usize, pane
     } else if tab_count > 1 {
         close_tab(state, workspace, tab);
     } else {
-        // 唯一标签：先建空白标签（默认 lx 欢迎页）并激活，再删旧标签；
+        // 唯一标签：先建空白终端标签并激活，再删旧标签；
         // 旧标签索引在唯一标签场景下必为 0，新标签删后回落到索引 0。
         create_tab(state);
         close_tab(state, workspace, tab);

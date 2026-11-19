@@ -172,13 +172,19 @@ impl Workspace {
                 // 终端 CLI Agent：包括已探测到的前景 Agent（含 lx）与尚在延迟队列内的启动命令。
                 let terminal_kind = pane.agent.as_ref().map(|snap| snap.kind).or_else(|| {
                     pane.pending_launch.as_ref().and_then(|launch| {
-                        identify_agent(&launch.command).or_else(|| {
-                            launch
-                                .command
-                                .split_whitespace()
-                                .next()
-                                .and_then(identify_agent)
-                        })
+                        identify_agent(&launch.command)
+                            .or_else(|| {
+                                shlex::split(&launch.command)
+                                    .and_then(|tokens| tokens.into_iter().next())
+                                    .and_then(|token| identify_agent(&token))
+                            })
+                            .or_else(|| {
+                                launch
+                                    .command
+                                    .split_whitespace()
+                                    .next()
+                                    .and_then(identify_agent)
+                            })
                     })
                 });
                 if let Some(kind) = terminal_kind {

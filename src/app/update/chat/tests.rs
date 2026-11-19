@@ -548,7 +548,9 @@ fn two_panes_can_send_independently() {
         .active_tab_mut()
         .split_pane(pane_a, ratatui::layout::Direction::Vertical)
         .expect("split");
-    state.pane_mut_anywhere(pane_b).unwrap().lx.input = "B".into();
+    let target_b = state.pane_mut_anywhere(pane_b).unwrap();
+    target_b.view = crate::app::state::PaneView::Lx;
+    target_b.lx.input = "B".into();
     assert!(try_send(&mut state, pane_a));
     assert!(try_send(&mut state, pane_b), "其他窗格可独立发送");
     // 各自一条 begin 效应，session 独立。

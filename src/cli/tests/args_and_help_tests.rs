@@ -90,6 +90,14 @@ fn chat_routes_to_standalone_window_only_when_requested_or_nested() {
     );
     let err = parse_cli(["lx-tui", "chat", "--bogus"]).expect_err("unknown chat flag");
     assert!(err.contains("unknown option '--bogus'"), "{err}");
+    let json_err = parse_cli(["lx-tui", "chat", "--json"]).expect_err("chat rejects --json");
+    assert!(json_err.contains("unknown option '--json'"), "{json_err}");
+    let color_err =
+        parse_cli(["lx-tui", "chat", "--color", "never"]).expect_err("chat rejects --color");
+    assert!(
+        color_err.contains("unknown option '--color'"),
+        "{color_err}"
+    );
 }
 
 #[test]

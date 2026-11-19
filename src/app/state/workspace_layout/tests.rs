@@ -136,3 +136,24 @@ fn skips_temporary_unsynced_ai_web_session_and_temp_prompt_ref() {
     assert_eq!(snap.agents[0].prompt_item_id, None);
     assert_eq!(snap.agents[0].prompt_page_id, None);
 }
+
+#[test]
+fn persists_quoted_pending_builtin_lx_launch_command() {
+    use crate::app::state::PendingAgentLaunch;
+
+    let mut ws = Workspace::single_terminal("proj".to_string(), Some(PathBuf::from("/proj")));
+    let pane_id = ws.tabs[0].layout.focus();
+    let pane = ws.tabs[0].pane_mut(pane_id).expect("pane");
+    pane.pending_launch = Some(PendingAgentLaunch {
+        command: "'/Applications/LX Terminal/lx-tui' chat".to_string(),
+        at: std::time::Instant::now(),
+    });
+
+    let snap = ws.to_persisted_layout();
+    assert_eq!(snap.agents.len(), 1);
+    assert_eq!(snap.agents[0].terminal_agent_kind.as_deref(), Some("lx"));
+    assert_eq!(
+        snap.agents[0].terminal_command.as_deref(),
+        Some("'/Applications/LX Terminal/lx-tui' chat")
+    );
+}

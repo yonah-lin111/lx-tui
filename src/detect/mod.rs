@@ -288,7 +288,7 @@ impl<'a> Tail<'a> {
                 "⇆ tab · ↑↓ scroll · ↵ submit",
                 "esc again to cancel",
             ])
-            || self.has("esc cancel") && self.any_has(&["(•)", "( )", "[x]", "[ ]", "other..."])
+            || self.has("esc cancel") && self.any_has(&["(•)", "( )", "other..."])
             || self.lx_blocked_subagent()
     }
 
@@ -318,12 +318,11 @@ impl<'a> Tail<'a> {
         ]) || self.lx_stream_stats()
     }
 
-    /// chat_bar 专属实时统计 `(3s · ↓320 tok)`；已结束消息的统计是 `in · out`，
-    /// 不含 `↓`，不会误判。
+    /// chat_bar 专属实时统计 `(3s · ↓320 tok)` 或首 token 前的纯计时 `(3s)` / `(1m 05s)`。
     fn lx_stream_stats(&self) -> bool {
-        self.lines
-            .iter()
-            .any(|line| line.contains('↓') && line.contains(" tok)"))
+        self.lines.iter().any(|line| {
+            (line.contains('↓') && line.contains(" tok)")) || has_elapsed_stats_tail(line)
+        })
     }
 
     /// 任意行的首个非空白字符为转轮符。
@@ -351,6 +350,48 @@ impl<'a> Tail<'a> {
             let mut chars = line.trim().chars();
             matches!(chars.next(), Some(ch) if is_moon(ch)) && chars.next().is_none()
         })
+    }
+}
+
+/// 判断行尾是否带有 `stream_stats_label` 输出的纯计时括号（如 `(3s)` / `(1m 05s)` / `(1h 02m)`）。
+fn has_elapsed_stats_tail(line: &str) -> bool {
+    let trimmed = line.trim_end();
+    let Some(without_close) = trimmed.strip_suffix(')') else {
+        return false;
+    };
+    let Some(open) = without_close.rfind('(') else {
+        return false;
+    };
+    let preceded_by_space = open == 0
+        || without_close[..open]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace);
+    preceded_by_space && is_elapsed_duration_token(&without_close[open + 1..])
+}
+
+/// 匹配 `format_duration_seconds` 产出的耗时文本：`<n>s`、`<n>m <dd>s` 或 `<n>h <dd>m`。
+fn is_elapsed_duration_token(text: &str) -> bool {
+    let parts: Vec<&str> = text.split(' ').collect();
+    match parts.as_slice() {
+        [secs] => secs
+            .strip_suffix('s')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())),
+        [first, second] => {
+            (first
+                .strip_suffix('m')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                && second
+                    .strip_suffix('s')
+                    .is_some_and(|n| n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit())))
+                || (first
+                    .strip_suffix('h')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                    && second
+                        .strip_suffix('m')
+                        .is_some_and(|n| n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit())))
+        }
+        _ => false,
     }
 }
 

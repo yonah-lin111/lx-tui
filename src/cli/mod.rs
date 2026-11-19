@@ -131,19 +131,30 @@ where
     }
 }
 
-/// 解析 `lx chat [--cd <DIR>]`：仅接受目标工作目录与帮助。
+/// 解析 `lx chat [--cd <DIR>]`：仅接受目标工作目录与帮助，拒绝仅用于无头子命令的 `--json`/`--color`。
 fn parse_chat(tail: &[OsString]) -> Result<CliAction, String> {
-    let (global, rest, help) = args::extract_global_opts(tail)?;
-    if help {
-        return Ok(CliAction::Help(HelpTopic::Chat));
+    let mut strings = Vec::with_capacity(tail.len());
+    for raw in tail {
+        strings.push(args::utf8(raw)?.to_string());
     }
-    if let Some(arg) = rest.first() {
+    let mut cwd: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < strings.len() {
+        let arg = &strings[i];
+        if arg == "-h" || arg == "--help" {
+            return Ok(CliAction::Help(HelpTopic::Chat));
+        }
+        if let Some(val) = args::take_opt(&strings, &mut i, "-C", "--cd")? {
+            cwd = Some(PathBuf::from(args::required_non_empty(&val, "--cd")?));
+            i += 1;
+            continue;
+        }
         args::reject_unknown_flag(arg, "lx chat")?;
         return Err(format!(
             "unexpected argument '{arg}'; run 'lx chat --help' for usage"
         ));
     }
-    Ok(CliAction::Chat(ChatCli { cwd: global.cwd }))
+    Ok(CliAction::Chat(ChatCli { cwd }))
 }
 
 /// 执行除 `CliAction::Tui` 外的全部 CLI 动作。

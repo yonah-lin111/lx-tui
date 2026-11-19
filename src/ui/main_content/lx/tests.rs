@@ -19,6 +19,32 @@ mod open_entry;
 mod selection_copy;
 mod slash_panels;
 
+/// 测试辅助：仅构建聊天历史网格并 blit（不含输入框与面板）。
+pub(crate) fn render_history_for_test(area: Rect, buf: &mut Buffer, lx: &Lx, scroll: usize) {
+    let mut cache = PaneCache::default();
+    let mut grid = Grid::new(area);
+    history::render(&mut grid, area, lx, scroll, &mut cache);
+    blit_grid(area, buf, &grid);
+}
+
+/// 测试辅助：把网格 blit 到缓冲区。
+pub(super) fn blit_grid(area: Rect, buf: &mut Buffer, grid: &Grid) {
+    for dy in 0..area.height {
+        for dx in 0..area.width {
+            let glyph = grid.cell(area.x + dx, area.y + dy);
+            if let Some(cell) = buf.cell_mut((area.x + dx, area.y + dy)) {
+                if glyph.ch == CONTINUATION {
+                    cell.set_diff_option(CellDiffOption::Skip);
+                    continue;
+                }
+                cell.set_char(drawable_char(glyph.ch));
+                cell.set_style(glyph.style);
+                cell.set_diff_option(CellDiffOption::None);
+            }
+        }
+    }
+}
+
 /// 像素字标：行数符合预期、每行宽度一致、只含调色板字符。
 fn assert_icon(art: &[&str], width: u16, rows: usize) {
     assert_eq!(art.len(), rows, "像素行数");

@@ -300,6 +300,28 @@ fn lx_states() {
         AgentState::Blocked,
         "阻塞优先于运行"
     );
+    assert_eq!(
+        arbitrate_state(
+            AgentKind::Lx,
+            &lines(&["- [ ] todo item", "- [x] done item", "@src  esc cancel"])
+        ),
+        AgentState::Idle,
+        "聊天历史中的 Markdown 复选框搭配普通面板 esc cancel 不得误判为阻塞"
+    );
+    for elapsed in ["Investigating detect rules (3s)", "Building index (1m 05s)"] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Lx, &lines(&[elapsed])),
+            AgentState::Working,
+            "带计划步骤且首 token 尚未抵达时的纯计时行 {elapsed:?} 应判定为运行中"
+        );
+    }
+    for non_stats in ["Summary (see docs)", "Release notes (v2)"] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Lx, &lines(&[non_stats])),
+            AgentState::Idle,
+            "普通括号说明 {non_stats:?} 不得误判为运行中"
+        );
+    }
 }
 
 #[test]

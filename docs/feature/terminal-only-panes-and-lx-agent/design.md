@@ -1,14 +1,17 @@
 # 主区纯终端化与 `lx` 独立终端 Agent 设计方案
 
-> 状态：**已实施并验证**（2026-11-18）
+> 状态：**已实施、评审并验证**（2026-11-19）
 > 规范依据：
 > - [`AGENTS.md`](../../../AGENTS.md)
 > - [`docs/standards/project-directory-structure.md`](../../standards/project-directory-structure.md)
 > - [`docs/standards/code-writing-standards.md`](../../standards/code-writing-standards.md)
 > - [`docs/standards/tui-design-requirements.md`](../../standards/tui-design-requirements.md)
-> 配套执行清单：[task.md](task.md)
+> 配套执行清单：[task.md](task.md) · 代码评审：[review.md](review.md)
 
-> **实施偏差（2026-11-18）**：最终实现保留 `PaneView` 作为窗格内容标记（`Terminal` 默认、`Lx` 仅独立窗口），而不是删除枚举；工作区所有窗格恒为 `Terminal`，`[>_]`/`[lx]` 按钮、`Switch to lx`/`Switch to terminal` 菜单与 `SidebarAgentKind` 均已移除。这样既满足“主区纯终端”的用户可见行为，又复用既有 lx 交互门控与测试，减少回归面。
+> **实施偏差与后续演进（2026-11-19）**：
+> 1. 最终实现保留 `PaneView` 作为窗格内容标记（`Terminal` 默认且 `Tab::split_pane` 固定新建 `Terminal`，`Lx` 仅独立窗口使用），而不是删除枚举；工作区所有窗格恒为 `Terminal`，`[>_]`/`[lx]` 按钮、`Switch to lx`/`Switch to terminal` 菜单与 `SidebarAgentKind` 均已移除。这样既满足“主区纯终端”的用户可见行为，又复用既有 lx 交互门控与测试，减少回归面。
+> 2. 独立 `lx` 窗口通过 OSC 0 发射当前模式标签（`lx-native` / `lx-hybrid` / `lx-automation` / `lx-web-deepseek|gemini|grok`，有会话标题时为 `<mode> · <session_title>`），外层 `detect::parse_lx_mode_title` 与 `text::agent_snapshot_label` 据此在窗格右上角 `agent:<mode>`、侧栏 `Agents` 列表和 `AgentMenu` 标题同步显示当前模式（仍使用单一 `AgentKind::Lx` 轨道，不拆分多套持久化槽位）。
+> 3. 三档沙箱模式在 TUI、Web 设置页、主系统提示与 `<sandbox mode="..." label="...">` 统一为 `Read Only` / `Workspace Write` / `Full Access`；主 `lx` 输入框右上角去掉会话标题胶囊（BTW 与 Subagent 面板右上角胶囊保留），改为以纯前景色显示当前权限名（`AiWeb` 模式隐藏）。
 
 ---
 
@@ -33,8 +36,8 @@
 | 编号 | 决策主题 | 已确认边界与规范 |
 |---|---|---|
 | **D1** | **启动与内外层区分** | 采用 **“环境感知 + 显式子命令”** 单二进制双模式：<br>1. 外部终端直接启动 `lx` / `lx-tui`（无 `LX_TUI_PANE`）➔ 启动完整工作区 TUI（所有主区窗格为纯终端）；<br>2. 在 `lx-tui` 窗格终端内启动 `lx`（`PtySession::spawn` 自动注入 `LX_TUI_PANE=1`）➔ 自动进入独立单窗口 `lx` Agent TUI；<br>3. 新增显式子命令 `lx chat`（别名 `lx agent`）➔ 即使在外部终端（Ghostty / iTerm2）也能直接打开独立单窗口 `lx` Agent TUI。 |
-| **D2** | **独立窗口画面边界与退出** | 1. **全铺终端、无外框**：独立 `lx` 窗口直接铺满终端可用区域 `frame.area()`（外层窗格已有边框，不套双层边框）；同步发射 OSC 0 终端标题（`lx` 或 `lx · <会话标题>`）；<br>2. **退出回到 shell**：新增 `/exit`（别名 `/quit`）斜杠命令；主输入框为空且无浮层/面板/运行中流/待停后台进程时，支持连续按两次 `Ctrl+C` 或按 `Ctrl+D` 退出回到终端 shell；外部终端未被外层 `lx-tui` 拦截时 `Ctrl+Q` 也可退出；<br>3. **鼠标与复制**：独立 `lx` 启用完整 SGR 鼠标捕获，点击展开/折叠、滚轮、拖选复制走原有 `ui::main_content::lx` + OSC 52/原生剪贴板链路。 |
-| **D3** | **左侧 `Agents` 单一化** | 彻底移除 `SidebarAgentKind::Lx` 的多模式/Web 站点拆分与单窗格双槽位机制，将 `Lx` 作为标准终端 Agent 并入 `detect::AgentKind::Lx`：<br>1. 侧栏列表与窗格右上角统一只显示 **`lx`**（`agent:lx`）；<br>2. 只要终端启动了 `lx` 进程（含停留在欢迎页），立即显示 `○ lx`，退出后消失；<br>3. `src/detect/mod.rs` 基于尾部 24 行终端文本仲裁 `AgentKind::Lx` 的 `Blocked`（`ask` / 沙箱审批）/ `Working`（流式 / 工具 / 压缩 / 汇报 / 等待子 agent / Esc 待命）/ `Idle` 三态；<br>4. `New agent`、`Edit title`、`Open prompt`、`Close`（关闭所在窗格/唯一窗格关闭标签）全链路与其他 coding agent 完全一致。 |
+| **D2** | **独立窗口画面边界与退出** | 1. **全铺终端、无外框**：独立 `lx` 窗口直接铺满终端可用区域 `frame.area()`（无外框，最小可用尺寸 `8×5`），调用 `main_content::lx::render_with_sandbox` 绘制（非 `AiWeb` 主输入框顶分割线右上角以纯前景色展示 `Read Only` / `Workspace Write` / `Full Access`，移除会话标题胶囊，BTW/Subagent 胶囊保留）；同步发射 OSC 0 终端标题（`<mode>` 或 `<mode> · <会话标题>`）；<br>2. **退出回到 shell**：新增 `/exit`（别名 `/quit`）斜杠命令；主输入框严格为空且无浮层/斜杠/块/粘贴/引用/ask/task/审批面板/rewind 选中态/选区/运行中流时，支持连续按两次 `Ctrl+C`（2 秒窗口）或按 `Ctrl+D` 退出回到终端 shell（`/session` 等面板打开时 `Ctrl+C` 仍优先执行面板复制会话 ID 等操作）；外部终端未被外层 `lx-tui` 拦截时 `Ctrl+Q` 也可退出；<br>3. **鼠标与复制**：独立 `lx` 启用完整 SGR 鼠标捕获，点击展开/折叠、滚轮、拖选复制走原有 `ui::main_content::lx` + OSC 52/原生剪贴板链路；禁用工作区窗格右键菜单。 |
+| **D3** | **左侧 `Agents` 单一化** | 彻底移除 `SidebarAgentKind` 枚举与单窗格双槽位机制，将 `Lx` 作为标准终端 Agent 并入 `detect::AgentKind::Lx`：<br>1. 持久化、标题覆盖、`New agent`、`Edit title`、`Open prompt`、`Close` 全链路统一按 `AgentKind::Lx` 处理；展示层面经 `detect::parse_lx_mode_title` + `text::agent_snapshot_label` 从 OSC 0 解析当前模式名（`lx-native` / `lx-hybrid` / `lx-automation` / `lx-web-*`），未发射模式前缀时回退 `"lx"`；<br>2. 只要终端启动了 `lx` 进程（含停留在欢迎页），立即显示 `○ <mode>`，退出后消失；<br>3. `src/detect/mod.rs` 基于尾部 24 行终端文本仲裁 `AgentKind::Lx` 的 `Blocked`（`ask` / 沙箱审批）/ `Working`（流式 / 工具 / 压缩 / 汇报 / 等待子 agent / Esc 待命 / 实时计时）/ `Idle` 三态。 |
 | **D4** | **主区纯终端与顶边框收敛** | 1. 彻底移除 `main_content` 右上角 `[>_]` / `[lx]` 切换按钮及鼠标命中/Tooltip；<br>2. 移除窗格右键菜单中的 `Switch to terminal` / `Switch to lx`；<br>3. 新建工作区、新建标签、分屏、重启恢复一律只创建终端窗格；<br>4. 窗格顶边框左上角统一走 `OSC 标题 → cwd → pane N`（加可选 `(exited)`）；右上角仅在有探测到 Agent 时显示 `agent:<name>`，普通 shell 留空（移除原本只在 `PaneView::Lx` 下显示的 `render_pane_identity_label`）；<br>5. 历史 DB 中 `view = 'lx'` 窗格行按纯终端窗格兼容恢复。 |
 | **D5** | **`Cargo.toml`、`scripts/lx` 与 `New agent`** | 1. `Cargo.toml` 新增 `[[bin]] name = "lx"`（与 `lx-tui` 共用 `src/main.rs`，并保留 `default-run = "lx-tui"`）；<br>2. 修复 `scripts/lx`：在子 shell 中于仓库根目录构建 `--bin lx` 后，保持调用方原本 `pwd` 直接 `exec` 产出的 `lx` 二进制（不 `cd` 覆盖工作区路径，且前台进程名真实为 `lx`）；<br>3. `launch_names(AgentKind::Lx)` 为 `&["lx", "lx-tui"]`；`ALL_AGENT_KINDS` 将 `AgentKind::Lx` 排在首位；`New agent` 弹窗在 `PATH` 未命中 `lx` 时，自动兜底使用当前运行中的 `<current_exe> chat` 作为可启动项置于列表首位。 |
 | **D6** | **重启恢复与旧持久化兼容** | 1. `lx` 完全并入 `PersistedAgentSlot::Terminal` 持久化（只存 `terminal_agent_kind = "lx"`、`terminal_command`、标题覆盖与 Prompt 绑定），重启按 5 秒宽限自动拉起全新 `lx` 窗口（需续接旧对话则在窗口内使用 `/resume`）；<br>2. 读取老版本数据库里遗留的 `slot = 'lx'` 记录时静默跳过，不报错也不绑定旧会话字段。 |
@@ -93,8 +96,11 @@ src/
     mod.rs                                  新增 ChatCli / CliAction::Chat / parse_cli_with_env
     help.rs                                 新增 HelpTopic::Chat 与 CHAT_HELP，更新 ROOT_HELP
   detect/
-    mod.rs                                  AgentKind 新增 Lx，ALL_AGENT_KINDS[9]，launch_names/arbitrate_state
-  app/
+    mod.rs                                  AgentKind 新增 Lx，ALL_AGENT_KINDS[9]，launch_names/arbitrate_state/parse_lx_mode_title
+  config/
+    sandbox.rs                              SandboxMode::short_label 统一为 Read Only / Workspace Write / Full Access
+  chat/
+    prompt.rs                               LX_SYSTEM_PROMPT # Sandbox 与 <sandbox mode=... label=...> 对齐展示名
     state.rs                                AppState 新增 standalone_lx / lx_quit_armed_at；standalone_lx() 构造；
                                             agent_entry_count / agent_entries 仅查 pane.agent；has_streaming_lx 简化
     state/pane.rs                           移除 PaneView & SidebarAgentKind；SidebarAgentEntry.kind: AgentKind；
@@ -133,12 +139,12 @@ src/
     tooltip.rs                              移除 PaneToggle target 收集
     text.rs                                 移除 LX_TOGGLE_TERMINAL / LX_TOGGLE_LX；新增 EXIT_COMMAND_DESC / 提示文案
     text/tooltip.rs                         移除 PaneToggle 分支
-    text/workspace.rs                       移除 LX_AGENT_* 6 常量、lx_agent_label、sidebar_agent_label；
-                                            agent_label(AgentKind::Lx) => "lx"
+    text/workspace.rs                       移除 sidebar_agent_label；保留 LX_AGENT_* / lx_agent_label 与 agent_snapshot_label
+                                            同步 OSC 0 模式前缀，agent_label(AgentKind::Lx) => "lx"
   event/
     mod.rs                                  workspace 事件循环移除工作区窗格内 lx 懒加载等耦合（保持 <900 行）
-    standalone.rs [NEW]                     独立 lx 全屏事件循环（chat/connect/mcp/skills/btw/subagent/OSC title/exit）
-    standalone/input.rs [NEW]               独立 lx 按键/粘贴/鼠标分派（无外边框坐标换算，复用 press::lx & wheel & hover）
+    standalone.rs [NEW]                     独立 lx 全屏事件循环（chat/connect/mcp/skills/git/btw/subagent/OSC title/exit）
+    overlay.rs                              禁用独立 lx 窗口下的工作区窗格右键菜单
     layout.rs                               移除基于 PaneView::Lx 的工作区窗格懒加载逻辑（独立模式按需使用）
     input.rs                                工作区模式下按键恒进终端 PTY（pane_lx 仅在 standalone_lx 为真时启用）
     paste.rs                                工作区模式粘贴恒进终端 PTY
@@ -583,9 +589,9 @@ pub(crate) fn render(
     cache: &mut RenderCache,
 ) {
     let area = frame.area();
-    if area.width < 8 || area.height < 5 {
-        // 复用最小尺寸提示
-        super::render_min_size_notice_text(frame, area);
+    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+        // 独立无边框窗口最小阈值 8×5
+        ui::render_min_size_notice_dims(frame, area, MIN_WIDTH, MIN_HEIGHT);
         return;
     }
     let Some(pane_id) = state.standalone_pane_id() else {
@@ -595,14 +601,15 @@ pub(crate) fn render(
         return;
     };
 
-    // 1. 全铺渲染 lx 对话页面（包含品牌区/消息历史/chat_bar/输入框/status/mention/slash/approval/ask/task/本页 toast）
-    let lx_cursor = main_content::lx::render(
+    // 1. 全铺渲染 lx 对话页面（传入当前有效 SandboxMode 绘制主输入框右上角纯前景权限名）
+    let lx_cursor = main_content::lx::render_with_sandbox(
         area,
         frame.buffer_mut(),
         &pane.lx,
         true,
         state.lx_selection.as_ref().filter(|sel| sel.pane() == pane_id),
         cache.pane(pane_id),
+        state.effective_sandbox_for_pane(pane_id).mode,
     )
     .map(|(row, col)| (area.x.saturating_add(col), area.y.saturating_add(row)));
 
@@ -649,22 +656,22 @@ pub(crate) fn render(
      - 如果当前处于后台任务页（`lx.task.is_some()`），`Ctrl+D` 保持原有语义（停止选中进程 / 子 agent）；
      - 如果处于主对话视图、无浮层打开、且输入框为空（`lx.input.is_empty()`），直接置 `state.should_quit = true` 退出；输入框非空时 `Ctrl+D` 不误退出。
    - **双击 `Ctrl+C`**：
-     - 保持原有第一优先级：若当前存在选区（主历史选区 / 输入框选区 / 展开芯片选区 / `ask` 文本选区）➔ 复制选区；若当前处于 `/resume` 列表 ➔ 复制 session ID；若输入框非空 ➔ 清空输入框（`LxInput::Clear`）；
-     - 若上述皆无（空输入、无选区、无模态浮层、无 `/resume`），检查当前是否有在途请求/本地 shell（若有流或任务，弹出提醒不强退；或按 `Esc` 停止）；若完全空闲：
-       - 第一次按 `Ctrl+C`：记录 `state.lx_quit_armed_at = Some(Instant::now())`，在 `chat_bar` / 输入框上方显示提示 `"Press Ctrl+C again or /exit to quit"`（2 秒超时自动复位）；
+     - 保持原有第一优先级：若当前存在选区（主历史选区 / 输入框选区 / 展开芯片选区 / `ask` 文本选区）➔ 复制选区；若当前处于 `/session`（`SlashPanel::History`）列表 ➔ 复制选中会话 ID；若输入框非空或存在任意面板/审批/待撤回选择 ➔ 交给原路由（非空时清空输入框）；
+     - 若上述皆无（严格空输入、无选区、无模态浮层、无斜杠/块/粘贴/引用/`ask`/`task`/审批面板/rewind 选中态），检查当前是否有在途请求：若完全空闲：
+       - 第一次按 `Ctrl+C`（非 `Repeat`）：记录 `state.lx_quit_armed_at = Some(Instant::now())`，在 `lx` 页内 Toast 显示 `"Press Ctrl+C again to quit"`（2 秒超时或按其他非退出键自动复位）；
        - 2 秒窗口内再次按 `Ctrl+C`：置 `state.should_quit = true` 退出！
 
 #### 3.4.3 OSC 0 终端标题同步与独立事件循环（`src/event/standalone.rs`）
 - **OSC 标题写入**：
-  - 定义辅助函数 `sync_osc_title(last_title: &mut Option<String>, state: &AppState)`：
-    - 派生当前期望标题：若当前绑定了非空 `session_title`，组装为 `format!("lx · {title}")`；否则为 `"lx"`；
+  - 定义辅助函数 `sync_title(last_title: &mut Option<String>, state: &AppState)`：
+    - 派生当前期望标题：根据 `pane.lx.entry` 与 `ai_web_site` 得出模式前缀（`lx-native` / `lx-hybrid` / `lx-automation` / `lx-web-deepseek|gemini|grok`）；若当前绑定了非空 `session_title`，组装为 `format!("{mode} · {sanitized}")`，否则为 `{mode}`；
     - 过滤全部 ASCII 控制字符（防止会话标题注入终端控制序列！）；
-    - 仅在变化时写 `\x1b]0;{sanitized}\x07` 到 stdout 并 `flush`；
-    - 退出清理时写 `\x1b]0;\x07` 恢复默认终端标题。
+    - 仅在变化时经 `crossterm::execute!(stdout, SetTitle(...))` 更新；
+    - 退出清理时写空标题恢复默认终端标题。
 - **独立事件循环（`run_standalone`）**：
-  - 复用 `event/mod.rs` 的全部聊天编排与后台泵（`chat_streams`、`connect_tasks`、`mcp_manager`、`skills_preload`、`agents_md`、`subagent_mentions`、`referenced`、`pump_chat_streams`、`apply_title_effects`、`apply_recap_effects`、`pump_user_shells`、`apply_process_effects`、`apply_subagent_effects`、`apply_rewind_effects`、`apply_compact_effects`、`sync_all_lx_mention_roots`、`sync_lx_inventory`、`LOADING_FRAME_INTERVAL` 100ms 呼吸帧、`TASK_PAGE_REFRESH_INTERVAL` 500ms 刷新）；
-  - 同步 `lx` 根窗格 `cwd` 为进程当前目录（无需 `poll_process_cwds`，启动时直接赋值一次 `pane.cwd = Some(cwd)`）；
-  - **跳过** `SettingsService`、`reconcile_sessions`、`poll_process_cwds`、`poll_active_agents`、`restore_workspace_layout` 与 Todo 视口解析；
+  - 复用 `event/mod.rs` 的全部聊天编排与后台泵（`chat_streams`、`set_visible_panes`、`connect_tasks`、`mcp_manager`、`skills_preload`、`agents_md`、`subagent_mentions`、`referenced`、`pump_chat_streams`、`apply_title_effects`、`apply_recap_effects`、`pump_user_shells`、`apply_process_effects`、`apply_subagent_effects`、`apply_rewind_effects`、`apply_compact_effects`、`sync_all_lx_mention_roots`、`sync_lx_inventory`、`seed_git_requests`、`git::pump_git_queries`、`retry_git_queries`、`LOADING_FRAME_INTERVAL` 100ms 呼吸帧、`TASK_PAGE_REFRESH_INTERVAL` 500ms 刷新）；
+  - 同步 `lx` 根窗格 `cwd` 为进程当前规范化目录（启动时赋值一次 `pane.cwd`，并通过 git 泵保证 linked worktree 共享仓库会话键）；
+  - **跳过** `SettingsService`、`reconcile_sessions`、`poll_process_cwds`、`poll_active_agents`、`restore_workspace_layout`、`sync_layouts_filtered`（绝不覆写工作区布局快照）与 Todo 视口解析；
   - 退出收尾（同 `event/mod.rs` 第 638-680 行）：关闭在途取消句柄、reap 会话进程组（最长 3 秒等待）、落盘终态进程快照、关闭 MCP 与子 agent 运行时，并由外层 `tui.restore()` 恢复原终端状态（回到原 shell）。
 
 ---
@@ -678,13 +685,13 @@ pub(crate) fn render(
 | **在 `lx-tui` 内跑 `cargo test` 导致环境变量泄漏** | `LX_TUI_PANE=1` 留在测试子进程环境里，破坏 `parse_cli` 默认行为 | `cli::parse_cli` 不读环境变量，仅 `main.rs` 显式调用 `parse_cli_with_nested(..., env)`；测试完全隔离。 |
 | **`scripts/lx` 篡改 cwd 或破坏 `detect` 进程名** | 进错工作区或侧栏识别不到 `lx` | 子 shell `(cd "$root" && cargo build --bin lx --quiet)` 后在原 `pwd` `exec "$bin"`；`launch_names` 同时兼容 `"lx"` 与 `"lx-tui"`。 |
 | **独立模式下鼠标坐标 off-by-1（无外边框 vs 有外边框）** | 独立窗口最左侧/最顶部 1 列点击错位或裁剪 | 抽取统一的 `pane_inner_for(state, rect)` 与 `lx_input_size_inner`，将工作区“扣 1 列边框”与独立模式“零边框”的几何计算彻底对齐。 |
-| **单文件超 1000 行（生产）/ 1500 行（测试）** | 违反项目规范，编译期/评审阻断 | 独立模式严格拆进 `src/ui/standalone.rs`、`src/event/standalone.rs`、`src/event/standalone/input.rs`；新增测试各自建在对应子模块的 `tests.rs` 或特征测试文件下，绝不向 `app/update/tests.rs` 与 `ui/tests.rs` 追加。 |
+| **单文件超 1000 行（生产）/ 1500 行（测试）** | 违反项目规范，编译期/评审阻断 | 独立模式严格拆进 `src/ui/standalone.rs`、`src/event/standalone.rs`；`src/ui/main_content/lx.rs` 控制在 979 行（`<= 1000`）；新增测试各自建在对应子模块的 `tests.rs` 或特征测试文件下，绝不向 `app/update/tests.rs` 与 `ui/tests.rs` 追加。 |
 | **老数据库里存在 `view='lx'` 或 `slot='lx'` 记录** | 启动恢复崩溃或创建幽灵状态 | `restore_workspace_layout` 忽略 `PersistedPane.view` 且跳过 `PersistedAgentSlot::Lx`；老数据无痛兼容，无需触发高风险 SQLite 迁移。 |
-| **既有双视图测试大面积编译失败** | `PaneView` 移除后，原测试调用 `pane.view = PaneView::Lx` / `toggle_pane_view` 会报错 | 按迁移矩阵分批更新：<br>1) 切换按钮与 `SwitchToLx`/`SwitchToTerminal` 测试改为断言已移除；<br>2) `lx_view` / `lx_ask_task` / `lx_toast` 测试将夹具切换为 `AppState::standalone_lx()` 验证完整独立模式交互；<br>3) `sidebar` / `agent_menu` / `layout_persistence` 测试改用统一 `AgentKind::Lx` 验证单轨行为。 |
+| **既有双视图测试大面积编译失败** | `PaneView` 移除后，原测试调用 `pane.view = PaneView::Lx` / `toggle_pane_view` 会报错 | 按迁移矩阵分批更新：<br>1) 切换按钮与 `SwitchToLx`/`SwitchToTerminal` 测试改为断言已移除；<br>2) `lx_view` / `lx_ask_task` / `lx_toast` 测试将夹具切换为 `AppState::standalone_lx()` 或显式测试夹具验证独立模式交互；<br>3) `sidebar` / `agent_menu` / `layout_persistence` 测试改用统一 `AgentKind::Lx` 验证单轨行为。 |
 
 ### 4.2 验收标准
 
 1. 启动 `lx`（工作区 TUI）后，所有工作区、Tab、Split 窗格均为纯终端，右上角无 `[>_]`/`[lx]` 按钮，右键菜单无切换视图项。
-2. 在任意工作区终端窗格里输入 `lx` 回车，保留当前工作区目录直接打开独立的 `lx` 对话窗口（全铺无双层框）；输入 `/exit`（或 `/quit`、空输入 `Ctrl+D`、空输入双击 `Ctrl+C`）能干净退回原 shell。
-3. 左侧 `Agents` 分区将运行中的 `lx` 识别为单一的 `lx`（不出现 `lx-native` / `lx-web-*` 拆分），与 `claude` / `codex` 同等展示状态圆点（`○` / 绿 `●` / 黄 `●`）、窗格右上角 `agent:lx`、`Edit title`、`Open prompt`、`Close`（关窗格/关标签）、`New agent` 启动列表与重启 5 秒自动恢复。
-4. `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 全量通过。
+2. 在任意工作区终端窗格里输入 `lx` 回车，保留当前工作区目录直接打开独立的 `lx` 对话窗口（全铺无双层框、最小 `8×5`）；非 `AiWeb` 主输入框顶边右上角显示纯前景权限名（`Read Only` / `Workspace Write` / `Full Access`，与 Web 设置及 `<sandbox>` 提示一致）；输入 `/exit`（或 `/quit`、空输入 `Ctrl+D`、空输入双击 `Ctrl+C`）能干净退回原 shell。
+3. 左侧 `Agents` 分区与窗格顶边框右上角将运行中的 `lx` 识别为单一 `AgentKind::Lx` 轨道并按 OSC 0 同步展示当前模式（`lx-native` / `lx-hybrid` / `lx-automation` / `lx-web-*`，如 `agent:lx-native`），与 `claude` / `codex` 同等展示状态圆点（`○` / 绿 `●` / 黄 `●`）、`Edit title`、`Open prompt`、`Close`（关窗格/关标签）、`New agent` 启动列表与重启 5 秒自动恢复。
+4. `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、全量单元测试与集成测试及 `lx exec` / `scripts/lx` CLI 调用验证全部通过。

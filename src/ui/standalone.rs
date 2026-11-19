@@ -10,6 +10,10 @@ use crate::config::Config;
 use crate::ui::layout::ViewLayout;
 use crate::ui::{self, main_content, overlay, toast};
 
+/// 独立 `lx` 窗口无工作区三栏外框时的最小可用尺寸。
+pub(crate) const MIN_WIDTH: u16 = 8;
+pub(crate) const MIN_HEIGHT: u16 = 5;
+
 /// 独立窗口使用的空壳布局：主内容占满屏幕，其余容器为零矩形。
 pub(crate) fn view(area: Rect) -> ViewLayout {
     ViewLayout {
@@ -33,8 +37,8 @@ pub(crate) fn render(
     cache: &mut ui::RenderCache,
 ) {
     let area = frame.area();
-    if area.width < config.min_width || area.height < config.min_height {
-        ui::render_min_size_notice(frame, area, config);
+    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+        ui::render_min_size_notice_dims(frame, area, MIN_WIDTH, MIN_HEIGHT);
         return;
     }
     let Some(pane_id) = state.standalone_pane_id() else {

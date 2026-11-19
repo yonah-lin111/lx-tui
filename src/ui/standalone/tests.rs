@@ -42,4 +42,40 @@ fn undersized_terminal_shows_notice_instead_of_panicking() {
     let state = AppState::standalone_lx();
     let buffer = render(&state, 4, 2);
     assert_eq!(buffer.area.width, 4);
+
+    let short = render(&state, 30, 4);
+    let text: String = short.content().iter().map(|cell| cell.symbol()).collect();
+    assert!(
+        text.contains("8x5"),
+        "独立窗口最小尺寸提示应为 8x5: {text:?}"
+    );
+}
+
+#[test]
+fn narrow_split_pane_renders_standalone_lx_and_toast_above_8x5() {
+    use crate::app::toast::{Toast, ToastKind};
+    use std::time::Instant;
+
+    let mut state = AppState::standalone_lx();
+    // 30x12 低于工作区 config.min_width(40)，但高于独立窗口 8x5。
+    let buffer = render(&state, 30, 12);
+    let text: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+    assert!(
+        !text.contains("terminal too small"),
+        "30x12 窄窗格不得误报工作区过小提示: {text:?}"
+    );
+    assert!(text.contains('>'), "窄窗格应正常渲染输入框: {text:?}");
+
+    state.toast = Some(Toast::new(
+        ToastKind::Default,
+        "Saved",
+        None,
+        Instant::now(),
+    ));
+    let config = desktop_config();
+    let area = Rect::new(0, 0, 30, 12);
+    assert!(
+        crate::ui::toast::rect(&state, &view(area), &[], area, &config).is_some(),
+        "独立窗口 30x12 下全局 toast 应正常显示"
+    );
 }

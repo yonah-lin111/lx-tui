@@ -397,6 +397,7 @@ pub fn lx_input_rule() -> Style {
 }
 
 /// 按会话配色槽位生成标题胶囊样式：使用柔和暗底 + 柔和亮字。
+#[cfg(test)]
 pub fn session_title_badge(palette_index: u8) -> Style {
     let (bg, fg) = SESSION_TITLE_PALETTE[usize::from(palette_index) % SESSION_TITLE_PALETTE.len()];
     Style::default()

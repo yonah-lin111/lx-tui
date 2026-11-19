@@ -521,7 +521,9 @@ impl AppState {
         if let Some(pane) = state.pane_mut_anywhere(pane_id) {
             pane.kind = PaneKind::Placeholder;
             pane.view = PaneView::Lx;
-            pane.cwd = std::env::current_dir().ok();
+            pane.cwd = std::env::current_dir()
+                .ok()
+                .map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir));
         }
         state
     }

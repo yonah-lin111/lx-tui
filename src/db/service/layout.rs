@@ -164,14 +164,6 @@ impl Persistence {
             ws.to_persisted_layout()
         };
         self.cached_layouts.insert(canon, snapshot);
-        let pane_ids: Vec<PaneId> = state.workspaces[workspace_index]
-            .tabs
-            .iter()
-            .flat_map(|tab| tab.layout.pane_ids())
-            .collect();
-        for pane_id in pane_ids {
-            update::refresh_lx_status(state, pane_id);
-        }
         true
     }
 

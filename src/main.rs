@@ -35,7 +35,8 @@ fn run() -> (
     Result<i32, Box<dyn std::error::Error>>,
     Option<lx_tui::logging::LogGuard>,
 ) {
-    let nested_pane = std::env::var_os(lx_tui::pty::LX_TUI_PANE_ENV).is_some();
+    let nested_pane = std::env::var_os(lx_tui::pty::LX_TUI_PANE_ENV)
+        .is_some_and(|val| !val.is_empty() && val != "0");
     let action = match parse_cli_with_nested(std::env::args_os(), nested_pane) {
         Ok(action) => action,
         Err(usage_error) => {
@@ -53,10 +54,14 @@ fn run() -> (
     }
     tracing::info!(target: "lx::logging", "lx-tui starting");
 
+    // 必须在任何 `-C/--cd` 切目录之前探测开发 worktree，确保 `lx chat -C <dir>` 仍落入当前分支隔离库。
+    let db_worktree = database_worktree();
     let result = match action {
-        CliAction::Tui => run_tui(config).map(|()| EXIT_OK),
-        CliAction::Chat(cli) => run_standalone_lx(config, cli.cwd.as_deref()).map(|()| EXIT_OK),
-        other => run_cli(other, database_worktree().as_deref()),
+        CliAction::Tui => run_tui(config, db_worktree.as_deref()).map(|()| EXIT_OK),
+        CliAction::Chat(cli) => {
+            run_standalone_lx(config, cli.cwd.as_deref(), db_worktree.as_deref()).map(|()| EXIT_OK)
+        }
+        other => run_cli(other, db_worktree.as_deref()),
     };
     (result, Some(log_guard))
 }
@@ -71,12 +76,12 @@ fn role_of(action: &CliAction) -> &'static str {
 }
 
 /// TUI 启动编排：配置 -> 信任页（行内）-> 终端 -> 事件循环。
-fn run_tui(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+fn run_tui(config: Config, db_worktree: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(root) = lx_tui::config::user_data_root() {
         let _ = lx_tui::chat::agent::ensure_global_agents_md(&root);
     }
     let mut state = AppState::demo();
-    let mut persistence = Persistence::start(database_worktree().as_deref());
+    let mut persistence = Persistence::start(db_worktree);
     // 全局 prompt 历史：库不可用时内部降级为空历史，不阻断启动。
     persistence.load_prompt_history(&mut state);
     // 全局 todo 列表：库不可用时内部降级为空列表，不阻断启动。
@@ -102,6 +107,7 @@ fn run_tui(config: Config) -> Result<(), Box<dyn std::error::Error>> {
 fn run_standalone_lx(
     config: Config,
     cwd_override: Option<&Path>,
+    db_worktree: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(dir) = cwd_override {
         std::env::set_current_dir(dir)?;
@@ -110,7 +116,7 @@ fn run_standalone_lx(
         let _ = lx_tui::chat::agent::ensure_global_agents_md(&root);
     }
     let mut state = AppState::standalone_lx();
-    let persistence = Persistence::start(database_worktree().as_deref());
+    let persistence = Persistence::start(db_worktree);
     persistence.load_prompt_history(&mut state);
     if !event::startup_trust(&persistence, &mut state)? {
         eprintln!("lx: {}", lx_tui::ui::text::TRUST_REFUSED_MESSAGE);

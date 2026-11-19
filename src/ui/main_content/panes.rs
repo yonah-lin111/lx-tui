@@ -113,9 +113,11 @@ fn render_border_right_label(
     displayed_title_width: usize,
     spans: &[(String, Style)],
 ) {
+    use unicode_width::UnicodeWidthChar;
+
     let label_width: u16 = spans
         .iter()
-        .map(|(content, _)| content.chars().count() as u16)
+        .map(|(content, _)| u16::try_from(content.width()).unwrap_or(u16::MAX))
         .sum();
     // 右角留 1 列边框 + 1 列间隔：标签右端落在 right()-3。
     let Some(anchor) = rect.right().checked_sub(3) else {
@@ -142,12 +144,26 @@ fn render_border_right_label(
     let mut x = start;
     for (content, span_style) in spans {
         for symbol in content.chars() {
+            let cell_width = symbol.width().unwrap_or(0);
+            if cell_width == 0 {
+                continue;
+            }
+            let width_u16 = u16::try_from(cell_width).unwrap_or(u16::MAX);
+            if x.saturating_add(width_u16) > anchor.saturating_add(1) {
+                return;
+            }
             if let Some(cell) = buf.cell_mut((x, rect.y)) {
                 cell.reset();
                 cell.set_char(symbol);
                 cell.set_style(*span_style);
             }
-            x = x.saturating_add(1);
+            for offset in 1..width_u16 {
+                if let Some(cell) = buf.cell_mut((x.saturating_add(offset), rect.y)) {
+                    cell.reset();
+                    cell.set_style(*span_style);
+                }
+            }
+            x = x.saturating_add(width_u16);
         }
     }
 }

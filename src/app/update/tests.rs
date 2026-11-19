@@ -2036,6 +2036,7 @@ fn recent_change_refreshes_blank_fallback_panes() {
         .active_tab_mut()
         .split_pane(first, Direction::Horizontal)
         .expect("split");
+    state.pane_mut_anywhere(second_pane).expect("second").view = PaneView::Lx;
     crate::app::update::refresh_lx_status(&mut state, second_pane);
     assert_eq!(
         state
@@ -5414,11 +5415,12 @@ fn lx_history_cursor_is_per_pane_while_entries_are_shared() {
         .active_tab_mut()
         .split_pane(first, Direction::Horizontal)
         .expect("split");
-    // 两窗格都在 lx 视图（split 继承源窗格视图）。
+    // split_pane 始终生成终端窗格；该用例显式设置 Lx 以验证多 Lx 窗格游标隔离。
     assert_eq!(
         state.pane_anywhere(second).expect("pane").view,
-        PaneView::Lx
+        PaneView::Terminal
     );
+    state.pane_mut_anywhere(second).expect("pane").view = PaneView::Lx;
 
     // 窗格 A 翻到第 2 条。
     state.active_tab_mut().layout.focus_pane(first);

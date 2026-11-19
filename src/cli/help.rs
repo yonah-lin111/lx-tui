@@ -123,6 +123,7 @@ Launch the standalone lx agent window
 
 Usage:
   lx chat [-C, --cd <DIR>]
+  lx agent [-C, --cd <DIR>]
 
 Options:
   -C, --cd <DIR>                Start in <DIR>

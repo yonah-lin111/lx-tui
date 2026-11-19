@@ -161,12 +161,17 @@ pub(crate) fn render_cached(
 
 /// 终端尺寸不足时的提示。
 pub(crate) fn render_min_size_notice(frame: &mut Frame<'_>, area: Rect, config: &Config) {
-    let message = format!(
-        "{} ({}x{})",
-        text::MIN_SIZE_HINT,
-        config.min_width,
-        config.min_height
-    );
+    render_min_size_notice_dims(frame, area, config.min_width, config.min_height);
+}
+
+/// 指定最小宽高阈值的终端尺寸不足提示（独立 `lx` 窗口使用自身 `8×5` 下限）。
+pub(crate) fn render_min_size_notice_dims(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    min_width: u16,
+    min_height: u16,
+) {
+    let message = format!("{} ({}x{})", text::MIN_SIZE_HINT, min_width, min_height);
     let line = Rect {
         y: area.y + area.height / 2,
         height: 1.min(area.height),
