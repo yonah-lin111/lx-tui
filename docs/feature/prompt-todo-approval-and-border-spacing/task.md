@@ -1,6 +1,6 @@
 # Prompt Todo 布局重构、`lx` 会话级内存全放行审批与全 App 边框文字间距统一 — 执行任务
 
-> 状态：**执行中（阶段 1–3 已完成）**
+> 状态：**阶段 1–4 自动化验证全部通过，待用户确认是否合并及实机验收**
 > 设计依据：[design.md](design.md)
 
 ---
@@ -125,10 +125,10 @@
 
 ## 阶段 4：规范文档同步与全量验证
 
-- [ ] **4.1 更新规范文档**
+- [x] **4.1 更新规范文档**
   - 更新 `docs/standards/tui-design-requirements.md`（Prompt Todo 栏、`/addTodo` 选择面板、`lx` 审批全放行、全 App 边框文字间距规则）。
-  - 更新 `docs/standards/project-directory-structure.md`（新增 `src/ui/widgets/border_text.rs`）。
-- [ ] **4.2 格式化、静态检查与全量测试**
+  - 更新 `docs/standards/project-directory-structure.md`（新增 `src/ui/widgets/border_text.rs` 与 `todo_bar.rs`）。
+- [x] **4.2 格式化、静态检查与全量测试**
   - 执行 `cargo fmt --check`
   - 执行 `cargo clippy --all-targets -- -D warnings`
   - 执行 `cargo test --all-targets`
