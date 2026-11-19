@@ -50,7 +50,7 @@
 
 ## P2. Bug 2：独立 `lx` 消息列表 `Cmd+C` 复制修复（`src/input/`、`src/app/`、`src/event/`）
 
-- [ ] **P2.1 先补复现单测（`src/input/encode/tests.rs`、`src/input/tests/mod.rs`、`src/event/tests/focus_and_paste.rs`）**：
+- [x] **P2.1 先补复现单测（`src/input/encode/tests.rs`、`src/input/tests/mod.rs`、`src/event/tests/focus_and_paste.rs`）**：
   - `src/input/encode/tests.rs`：
     - 新增测试验证 `encode_key_with_super_c(KeyCode::Char('c' | 'C') + SUPER, kitty, true)` 返回 `Some(b"\x1b[99;9u".to_vec())`；
     - 验证 `encode_key_with_super_c(..., kitty, false)` 与 `encode_key(..., kitty)` 仍返回 `None`（保留 `claude` 防护）；
@@ -80,7 +80,7 @@
     - `handle_key_event` 调用 `input::route_for_pane(key, mode, state.focus(), overlay, pane_lx, forward_super_c)`；
     - 确认 `copy_terminal_selection(state)` 保持在路由之前，确保外层 `Shift+拖拽` 终端选区始终最高优先。
 
-- [ ] **P2.3 内层 `lx` 拆分纯复制命令 `LxInput::Copy`（`src/app/actions.rs`、`src/input/mod.rs`、`src/event/input.rs`、`src/app/update/pane.rs`）**：
+- [x] **P2.3 内层 `lx` 拆分纯复制命令 `LxInput::Copy`（`src/app/actions.rs`、`src/input/mod.rs`、`src/event/input.rs`、`src/app/update/pane.rs`）**：
   - `src/app/actions.rs`：
     - 在 `enum LxInput` 新增 `Copy` 变体，并更新 `Clear` 注释区分 `Ctrl+C` 与 `Cmd+C`。
   - `src/input/mod.rs`：

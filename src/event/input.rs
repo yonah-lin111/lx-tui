@@ -295,7 +295,22 @@ pub(crate) fn handle_key_event(
             *dirty = true;
         }
         Routed::Lx(command) => {
-            if command == crate::app::actions::LxInput::Clear
+            if command == crate::app::actions::LxInput::Copy {
+                if copy_lx_selection(state, &geometry.rects, cache) {
+                    *dirty = true;
+                } else if state.active_pane().is_some_and(|pane| {
+                    pane.lx.task.is_none()
+                        && pane.lx.approvals.is_empty()
+                        && pane.lx.ask.is_none()
+                        && matches!(
+                            pane.lx.slash,
+                            Some(crate::app::state::SlashPanel::History(_))
+                        )
+                }) {
+                    update::apply_lx_input(state, command);
+                    *dirty = true;
+                }
+            } else if command == crate::app::actions::LxInput::Clear
                 && copy_lx_selection(state, &geometry.rects, cache)
             {
                 *dirty = true;

@@ -128,8 +128,10 @@ pub enum LxInput {
     Undo,
     /// Ctrl+Y / Ctrl+Shift+Z：重做。
     Redo,
-    /// Ctrl/Cmd+C：清空输入框；`/resume` 历史面板打开时改为复制高亮会话 id。
+    /// Ctrl+C：有选区时复制，`/resume` 打开时复制会话 id，审批面板打开时拒绝并停流，否则清空输入框。
     Clear,
+    /// Cmd+C：纯复制（有可见选区时复制选区，`/resume` 历史面板打开时复制高亮会话 id，其余场景无副作用）。
+    Copy,
     /// Ctrl/Cmd+X：剪切输入框选区（复制到剪贴板并删除，记一步撤销）。
     Cut,
     /// Tab：md 面板打开时采纳高亮候选。

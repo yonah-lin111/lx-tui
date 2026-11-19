@@ -232,9 +232,8 @@ fn lx_input_key(key: KeyEvent) -> Option<LxInput> {
             KeyCode::Char('z' | 'Z') if shift => Some(LxInput::Redo),
             KeyCode::Char('z' | 'Z') => Some(LxInput::Undo),
             KeyCode::Char('y' | 'Y') => Some(LxInput::Redo),
-            // Cmd+C 与 Ctrl+C 落到同一命令：是否「清空」还是「复制」由 update 层按
-            // 当前面板决定，输入层不感知状态。
-            KeyCode::Char('c' | 'C') => Some(LxInput::Clear),
+            // Cmd+C 走纯复制语义：无选区且非 /resume 时绝不清空输入框或误触审批拒绝。
+            KeyCode::Char('c' | 'C') => Some(LxInput::Copy),
             // Cmd+X：剪切输入框选区。
             KeyCode::Char('x' | 'X') => Some(LxInput::Cut),
             // macOS 原生编辑：Cmd+A 回行首，Cmd+Shift+A 全选；Cmd+←/→ 行首尾、Cmd+↑/↓ 文首尾。
