@@ -711,24 +711,9 @@ fn handle_app_event(
 ) {
     match message {
         AppEvent::PaneOutput(id, token, bytes) => {
-            if sessions
-                .get(&id)
-                .is_some_and(|session| session.token() == token)
-            {
-                let responses = update::feed_pane(state, id, &bytes);
-                if !responses.is_empty() {
-                    session::write_to_pane(sessions, id, &responses);
-                }
-            }
+            session::handle_pane_output(state, sessions, id, token, &bytes);
         }
-        AppEvent::PaneExit(id, token) => {
-            if sessions
-                .get(&id)
-                .is_some_and(|session| session.token() == token)
-            {
-                update::mark_pane_exited(state, id);
-            }
-        }
+        AppEvent::PaneExit(id, token) => session::handle_pane_exit(state, sessions, id, token),
         AppEvent::MentionScanned {
             prompt,
             generation,

@@ -338,6 +338,40 @@ pub(crate) fn resize_sessions(
     }
 }
 
+/// 处理 PTY 读线程回传的输出字节；仅当会话代号仍匹配当前活跃 PTY 时喂入终端。
+pub(crate) fn handle_pane_output(
+    state: &mut AppState,
+    sessions: &mut HashMap<PaneId, PtySession>,
+    id: PaneId,
+    token: u64,
+    bytes: &[u8],
+) {
+    if sessions
+        .get(&id)
+        .is_some_and(|session| session.token() == token)
+    {
+        let responses = update::feed_pane(state, id, bytes);
+        if !responses.is_empty() {
+            write_to_pane(sessions, id, &responses);
+        }
+    }
+}
+
+/// 处理 PTY 读线程回传的退出事件；丢弃已被重启/替换的旧 PTY 迟到 EOF。
+pub(crate) fn handle_pane_exit(
+    state: &mut AppState,
+    sessions: &HashMap<PaneId, PtySession>,
+    id: PaneId,
+    token: u64,
+) {
+    if sessions
+        .get(&id)
+        .is_some_and(|session| session.token() == token)
+    {
+        update::mark_pane_exited(state, id);
+    }
+}
+
 /// 向指定窗格对应的 PTY 会话写入字节。
 pub(crate) fn write_to_pane(sessions: &mut HashMap<PaneId, PtySession>, id: PaneId, bytes: &[u8]) {
     if let Some(session) = sessions.get_mut(&id)
