@@ -6,6 +6,9 @@ fn lines(rows: &[&str]) -> Vec<String> {
 
 #[test]
 fn identify_known_agents_with_aliases() {
+    assert_eq!(identify_agent("lx"), Some(AgentKind::Lx));
+    assert_eq!(identify_agent("lx-tui"), Some(AgentKind::Lx));
+    assert_eq!(identify_agent("/usr/local/bin/lx"), Some(AgentKind::Lx));
     assert_eq!(identify_agent("claude"), Some(AgentKind::Claude));
     assert_eq!(identify_agent("claude-code"), Some(AgentKind::Claude));
     assert_eq!(identify_agent("codex"), Some(AgentKind::Codex));
@@ -241,6 +244,87 @@ fn kimi_states() {
 }
 
 #[test]
+fn lx_states() {
+    assert_eq!(
+        arbitrate_state(AgentKind::Lx, &lines(&["lx", "> "])),
+        AgentState::Idle,
+        "欢迎页/输入等待是空闲"
+    );
+    for working in [
+        "Working...",
+        "Thinking...",
+        "Running tools...",
+        "Waiting for agents...",
+        "Compacting context...",
+        "Generating report...",
+        "Searching the web: \"ratatui\"",
+        "Generating recap...",
+        "Press esc again to stop",
+        "(3s · ↓320 tok)",
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Lx, &lines(&[working])),
+            AgentState::Working,
+            "{working:?} 应判定为运行中"
+        );
+    }
+    for blocked in [
+        "↑↓ select · ↵ confirm · y/a/n · esc deny",
+        "Sandbox escalation",
+        "⇆ tab · ↑↓ select · ↵ confirm",
+        "↑↓ select · ↵ submit",
+        "esc again to cancel",
+        "1 subagent · 1 blocked",
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Lx, &lines(&[blocked])),
+            AgentState::Blocked,
+            "{blocked:?} 应判定为阻塞"
+        );
+    }
+    assert_eq!(
+        arbitrate_state(AgentKind::Lx, &lines(&["esc cancel", "(•) yes", "( ) no"])),
+        AgentState::Blocked,
+        "ask 面板的选项标记 + esc cancel"
+    );
+    assert_eq!(
+        arbitrate_state(AgentKind::Lx, &lines(&["/model", "↑↓ select · esc close"])),
+        AgentState::Idle,
+        "普通斜杠面板的 esc close 不得误判为阻塞"
+    );
+    assert_eq!(
+        arbitrate_state(
+            AgentKind::Lx,
+            &lines(&["Thinking...", "1 subagent · 1 blocked"])
+        ),
+        AgentState::Blocked,
+        "阻塞优先于运行"
+    );
+    assert_eq!(
+        arbitrate_state(
+            AgentKind::Lx,
+            &lines(&["- [ ] todo item", "- [x] done item", "@src  esc cancel"])
+        ),
+        AgentState::Idle,
+        "聊天历史中的 Markdown 复选框搭配普通面板 esc cancel 不得误判为阻塞"
+    );
+    for elapsed in ["Investigating detect rules (3s)", "Building index (1m 05s)"] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Lx, &lines(&[elapsed])),
+            AgentState::Working,
+            "带计划步骤且首 token 尚未抵达时的纯计时行 {elapsed:?} 应判定为运行中"
+        );
+    }
+    for non_stats in ["Summary (see docs)", "Release notes (v2)"] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Lx, &lines(&[non_stats])),
+            AgentState::Idle,
+            "普通括号说明 {non_stats:?} 不得误判为运行中"
+        );
+    }
+}
+
+#[test]
 fn blocked_wins_over_working_when_both_visible() {
     assert_eq!(
         arbitrate_state(
@@ -257,7 +341,7 @@ fn blocked_wins_over_working_when_both_visible() {
 /// `launch_names` 是进程识别与安装探测的唯一别名来源：每种 Agent 至少一个名字且内部不重复。
 #[test]
 fn launch_names_cover_every_kind_without_duplicates() {
-    assert_eq!(ALL_AGENT_KINDS.len(), 8);
+    assert_eq!(ALL_AGENT_KINDS.len(), 9);
     for kind in ALL_AGENT_KINDS {
         let names = launch_names(kind);
         assert!(!names.is_empty(), "{kind:?} 必须有启动候选名");
@@ -307,4 +391,53 @@ fn installed_agents_dedupe_per_kind_and_keep_hit_name() {
 #[test]
 fn installed_agents_empty_when_nothing_found() {
     assert!(installed_agents_with(|_| None).is_empty());
+}
+
+/// PATH 未命中 lx 时追加当前可执行文件兜底，并放在列表首位。
+#[test]
+fn builtin_lx_fallback_leads_when_path_has_no_lx() {
+    let found = with_builtin_lx(
+        vec![InstalledAgent {
+            kind: AgentKind::Claude,
+            command: "claude".to_string(),
+        }],
+        Some(std::path::PathBuf::from("/opt/lx-tui")),
+    );
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].kind, AgentKind::Lx);
+    assert_eq!(found[0].command, "/opt/lx-tui chat");
+    assert_eq!(found[1].kind, AgentKind::Claude);
+}
+
+/// PATH 已命中 lx（含 lx-tui）时不重复追加。
+#[test]
+fn builtin_lx_fallback_keeps_path_hit() {
+    let found = with_builtin_lx(
+        vec![InstalledAgent {
+            kind: AgentKind::Lx,
+            command: "lx-tui".to_string(),
+        }],
+        Some(std::path::PathBuf::from("/opt/lx-tui")),
+    );
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].command, "lx-tui");
+}
+
+/// 读不到当前可执行文件时保持原列表，不伪造启动命令。
+#[test]
+fn builtin_lx_fallback_skips_without_exe() {
+    assert!(with_builtin_lx(Vec::new(), None).is_empty());
+}
+
+/// 独立 lx 窗口通过 OSC 0 标题通告的模式标签必须可稳定解析。
+#[test]
+fn parse_lx_mode_title_extracts_known_modes() {
+    for mode in LX_MODE_LABELS {
+        assert_eq!(parse_lx_mode_title(Some(mode)), Some(mode));
+        let with_title = format!("{mode} · Fix auth");
+        assert_eq!(parse_lx_mode_title(Some(&with_title)), Some(mode));
+    }
+    assert_eq!(parse_lx_mode_title(None), None);
+    assert_eq!(parse_lx_mode_title(Some("lx")), None);
+    assert_eq!(parse_lx_mode_title(Some("zsh")), None);
 }

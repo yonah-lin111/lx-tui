@@ -3,8 +3,8 @@
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::markdown::{TemplateCounts, TemplateStatus};
-use crate::app::state::{AiWebSite, LxEntry, SidebarAgentKind, WorkspaceIdentity};
-use crate::detect::{AgentKind, AgentState};
+use crate::app::state::{AiWebSite, LxEntry, WorkspaceIdentity};
+use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot, parse_lx_mode_title};
 use crate::tiling::PaneId;
 
 use super::ellipsize_middle;
@@ -28,7 +28,7 @@ pub const CURRENT_ITEM_MARKER: &str = AGENT_SELECTED_MARKER;
 pub const AGENT_STATUS_DOT: &str = "●";
 pub const AGENT_STATUS_RING: &str = "○";
 
-/// 侧栏 Agents 分区中 lx 各模式的稳定小写名称。
+/// 侧栏与窗格角标中 lx 各模式的稳定小写名称。
 pub const LX_AGENT_NATIVE: &str = "lx-native";
 pub const LX_AGENT_HYBRID: &str = "lx-hybrid";
 pub const LX_AGENT_AUTOMATION: &str = "lx-automation";
@@ -36,21 +36,7 @@ pub const LX_AGENT_WEB_DEEPSEEK: &str = "lx-web-deepseek";
 pub const LX_AGENT_WEB_GEMINI: &str = "lx-web-gemini";
 pub const LX_AGENT_WEB_GROK: &str = "lx-web-grok";
 
-/// Agent 名称标签：稳定英文小写值（与进程匹配别名一致）。
-pub const fn agent_label(kind: AgentKind) -> &'static str {
-    match kind {
-        AgentKind::Claude => "claude",
-        AgentKind::Codex => "codex",
-        AgentKind::Gemini => "gemini",
-        AgentKind::Antigravity => "agy",
-        AgentKind::OpenCode => "opencode",
-        AgentKind::Cursor => "cursor",
-        AgentKind::Pi => "pi",
-        AgentKind::Kimi => "kimi",
-    }
-}
-
-/// lx 入口模式与 AI Web 站点对应的侧栏 Agent 名称标签。
+/// lx 入口模式与 AI Web 站点对应的稳定小写标签。
 pub const fn lx_agent_label(entry: LxEntry, site: AiWebSite) -> &'static str {
     match entry {
         LxEntry::Native => LX_AGENT_NATIVE,
@@ -64,12 +50,29 @@ pub const fn lx_agent_label(entry: LxEntry, site: AiWebSite) -> &'static str {
     }
 }
 
-/// 侧栏 Agents 条目的显示名称（统一全小写英文）。
-pub const fn sidebar_agent_label(kind: SidebarAgentKind) -> &'static str {
+/// Agent 名称标签：稳定英文小写值（与进程匹配别名一致）。
+pub const fn agent_label(kind: AgentKind) -> &'static str {
     match kind {
-        SidebarAgentKind::Lx { entry, ai_web_site } => lx_agent_label(entry, ai_web_site),
-        SidebarAgentKind::Terminal(agent) => agent_label(agent),
+        AgentKind::Lx => "lx",
+        AgentKind::Claude => "claude",
+        AgentKind::Codex => "codex",
+        AgentKind::Gemini => "gemini",
+        AgentKind::Antigravity => "agy",
+        AgentKind::OpenCode => "opencode",
+        AgentKind::Cursor => "cursor",
+        AgentKind::Pi => "pi",
+        AgentKind::Kimi => "kimi",
     }
+}
+
+/// Agent 快照展示名称：`lx` 附带 OSC 模式时返回 `lx-native` 等模式名，否则回退 [`agent_label`]。
+pub fn agent_snapshot_label(snapshot: &PaneAgentSnapshot) -> &'static str {
+    if snapshot.kind == AgentKind::Lx
+        && let Some(mode) = parse_lx_mode_title(snapshot.title.as_deref())
+    {
+        return mode;
+    }
+    agent_label(snapshot.kind)
 }
 
 /// Agent 状态圆点符号：Idle/Unknown 空心，Working/Blocked 实心。
@@ -284,8 +287,6 @@ pub const MENU_RENAME_TAB: &str = "Rename";
 pub const MENU_CLOSE_TAB: &str = "Close";
 pub const MENU_SPLIT_RIGHT: &str = "Split right";
 pub const MENU_SPLIT_DOWN: &str = "Split down";
-pub const MENU_SWITCH_TO_TERMINAL: &str = "Switch to terminal";
-pub const MENU_SWITCH_TO_LX: &str = "Switch to lx";
 pub const MENU_SWITCH_TO_WORKSPACE_CWD: &str = "Switch to ws path";
 pub const MENU_SYNC_WS_TO_TERMINAL_CWD: &str = "Sync ws to terminal path";
 pub const MENU_COPY_PATH: &str = "Copy path";

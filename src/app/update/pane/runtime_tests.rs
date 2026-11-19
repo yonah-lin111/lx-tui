@@ -38,10 +38,7 @@ fn restart_agent_menu_requires_confirm_and_resets_terminal_preserving_title_and_
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
         target.terminal.feed(b"old-screen-output");
-        target.set_agent_title_override(
-            SidebarAgentKind::Terminal(AgentKind::Claude),
-            Some(bound_title("Fix auth", 10, 20)),
-        );
+        target.set_agent_title_override(AgentKind::Claude, Some(bound_title("Fix auth", 10, 20)));
     }
 
     let entry_idx = state
@@ -121,7 +118,7 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
         .pane_mut_anywhere(pane)
         .expect("pane")
         .set_agent_title_override(
-            SidebarAgentKind::Terminal(AgentKind::Claude),
+            AgentKind::Claude,
             Some(AgentTitleOverride::custom("Auth Agent")),
         );
 
@@ -129,10 +126,7 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
     mark_pane_exited(&mut state, pane);
     let entries = state.agent_entries();
     assert_eq!(entries.len(), 1);
-    assert_eq!(
-        entries[0].kind,
-        SidebarAgentKind::Terminal(AgentKind::Claude)
-    );
+    assert_eq!(entries[0].kind, AgentKind::Claude);
     assert_eq!(entries[0].state, AgentState::Idle);
     assert_eq!(
         state
@@ -144,13 +138,7 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
     );
 
     // Editing title while in exited retained state succeeds.
-    open_agent_title_dialog(
-        &mut state,
-        0,
-        1,
-        pane,
-        SidebarAgentKind::Terminal(AgentKind::Claude),
-    );
+    open_agent_title_dialog(&mut state, 0, 1, pane, AgentKind::Claude);
     assert!(matches!(state.overlay, Some(Overlay::AgentTitle(_))));
     if let Some(Overlay::AgentTitle(dialog)) = state.overlay.as_mut() {
         dialog.input = crate::app::overlay::TextInput::new("Renamed Auth");
@@ -160,7 +148,7 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
         state
             .pane_anywhere(pane)
             .unwrap()
-            .agent_display_title(SidebarAgentKind::Terminal(AgentKind::Claude)),
+            .agent_display_title(AgentKind::Claude),
         Some("Renamed Auth")
     );
 
@@ -181,13 +169,7 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
     // Exit again, then manually remove title -> entry disappears from sidebar completely.
     assert!(update_pane_agent(&mut state, pane, None));
     assert_eq!(state.agent_entries().len(), 1);
-    remove_agent_title(
-        &mut state,
-        0,
-        1,
-        pane,
-        SidebarAgentKind::Terminal(AgentKind::Codex),
-    );
+    remove_agent_title(&mut state, 0, 1, pane, AgentKind::Codex);
     assert!(state.agent_entries().is_empty());
     let pane_ref = state.pane_anywhere(pane).unwrap();
     assert!(!pane_ref.terminal_agent_exited);
@@ -204,7 +186,7 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
         .pane_mut_anywhere(p2)
         .unwrap()
         .set_agent_title_override(
-            SidebarAgentKind::Terminal(AgentKind::Codex),
+            AgentKind::Codex,
             Some(AgentTitleOverride::custom("Keep Until Close")),
         );
     update_pane_agent(&mut state, p2, None);
@@ -256,9 +238,47 @@ fn restart_terminal_agent_clears_pane_terminal_selection_and_drag_state() {
         0,
         0,
         pane,
-        SidebarAgentKind::Terminal(AgentKind::Claude)
+        AgentKind::Claude
     ));
     assert!(state.terminal_selection.is_none());
     assert!(state.terminal_scroll_drag.is_none());
     assert!(state.selection_autoscroll.is_none());
+}
+
+#[test]
+fn quoted_builtin_lx_command_survives_agent_snapshot_and_restart() {
+    let mut state = AppState::demo();
+    let cmd = "'/Applications/LX Terminal/lx-tui' chat";
+    let pane = create_agent_tab(&mut state, 0, cmd).expect("lx agent tab");
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Lx, AgentState::Idle))
+    ));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal_agent_command
+            .as_deref(),
+        Some(cmd),
+        "带引号的内置 lx 回退命令不得被覆写为裸 lx"
+    );
+
+    assert!(restart_terminal_agent(
+        &mut state,
+        0,
+        1,
+        pane,
+        AgentKind::Lx
+    ));
+    let restarted = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(restarted.terminal_agent_command.as_deref(), Some(cmd));
+    assert_eq!(
+        restarted
+            .pending_launch
+            .as_ref()
+            .map(|l| l.command.as_str()),
+        Some(cmd)
+    );
 }

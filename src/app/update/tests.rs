@@ -14,6 +14,16 @@ use ratatui::layout::{Direction, Rect};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// demo 状态并把活动窗格置为 lx 视图（终端测试用 `demo_terminal`）。
+fn demo_lx() -> AppState {
+    let mut state = AppState::demo();
+    let focus = state.active_tab().layout.focus();
+    if let Some(pane) = state.active_tab_mut().pane_mut(focus) {
+        pane.view = PaneView::Lx;
+    }
+    state
+}
+
 /// demo 状态并把活动窗格置为终端视图。
 fn demo_terminal() -> AppState {
     let mut state = AppState::demo();
@@ -26,7 +36,7 @@ fn demo_terminal() -> AppState {
 
 /// demo 状态 + 单个有效默认模型（状态行应显示 `Model M`）。
 fn demo_with_default_model() -> AppState {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let mut settings = crate::config::ai::AiSettings::empty();
     settings.enabled_providers = vec!["p".into()];
     settings.providers.insert(
@@ -68,7 +78,7 @@ fn demo_with_default_model() -> AppState {
 
 #[test]
 fn toggle_sidebar_flips_flag() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     apply(Action::ToggleSidebar, &mut state);
     assert!(state.sidebar_collapsed);
     apply(Action::ToggleSidebar, &mut state);
@@ -77,7 +87,7 @@ fn toggle_sidebar_flips_flag() {
 
 #[test]
 fn toggle_prompt_flips_flag() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     apply(Action::TogglePrompt, &mut state);
     assert!(state.prompt_collapsed);
     apply(Action::TogglePrompt, &mut state);
@@ -86,7 +96,7 @@ fn toggle_prompt_flips_flag() {
 
 #[test]
 fn collapsing_prompt_clears_focus() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     focus_prompt(&mut state);
     assert!(state.prompt_focused());
     apply(Action::TogglePrompt, &mut state);
@@ -97,7 +107,7 @@ fn collapsing_prompt_clears_focus() {
 
 #[test]
 fn focus_switches_between_prompt_and_pane() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     focus_prompt(&mut state);
     assert!(state.prompt_focused());
@@ -108,7 +118,7 @@ fn focus_switches_between_prompt_and_pane() {
 
 #[test]
 fn editor_commands_edit_prompt_text() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(20, 5);
     apply_editor(&mut state, EditorCommand::InsertText("ab".into()));
     apply_editor(&mut state, EditorCommand::InsertChar('你'));
@@ -124,7 +134,7 @@ fn editor_commands_edit_prompt_text() {
 
 #[test]
 fn readline_commands_apply_to_prompt() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(20, 5);
     apply_editor(&mut state, EditorCommand::InsertText("foo bar baz".into()));
     apply_editor(&mut state, EditorCommand::DeleteWordBackward);
@@ -142,7 +152,7 @@ fn readline_commands_apply_to_prompt() {
 
 #[test]
 fn editor_commands_apply_undo_redo_indent_and_list_newline() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(20, 5);
     apply_editor(&mut state, EditorCommand::InsertText("- a".into()));
     apply_editor(&mut state, EditorCommand::NewlineBelow);
@@ -162,7 +172,7 @@ fn editor_commands_apply_undo_redo_indent_and_list_newline() {
 
 #[test]
 fn shift_tab_cycles_template_status_inside_block_else_outdents() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(40, 8);
     apply_editor(
         &mut state,
@@ -194,7 +204,7 @@ fn shift_tab_cycles_template_status_inside_block_else_outdents() {
 
 #[test]
 fn scroll_prompt_moves_viewport_only() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(10, 4);
     apply_editor(
         &mut state,
@@ -219,7 +229,7 @@ fn scroll_prompt_moves_viewport_only() {
 
 #[test]
 fn place_prompt_cursor_maps_viewport_cell() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(10, 3);
     apply_editor(&mut state, EditorCommand::InsertText("ab\ncd".into()));
     place_prompt_cursor(&mut state, 0, 1);
@@ -230,7 +240,7 @@ fn place_prompt_cursor_maps_viewport_cell() {
 
 #[test]
 fn prompt_click_dismisses_worktree_chooser_without_text_change() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     // 工作区带 git 元数据：上下文根同步不会把仓库根清成 None 而顺带关掉面板，
     // 关闭必须来自点击本身的处理。
     let workspace = state.active_workspace;
@@ -272,7 +282,7 @@ fn prompt_click_dismisses_worktree_chooser_without_text_change() {
 
 #[test]
 fn toggle_agents_flips_flag() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     apply(Action::ToggleAgents, &mut state);
     assert!(state.agents_collapsed);
     apply(Action::ToggleAgents, &mut state);
@@ -281,7 +291,7 @@ fn toggle_agents_flips_flag() {
 
 #[test]
 fn resize_syncs_terminal_size() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let id = state.active_tab().layout.focus();
     resize_panes(&mut state, &[(id, Rect::new(0, 1, 12, 6))]);
     let pane = state.active_tab().pane(id);
@@ -293,7 +303,7 @@ fn resize_syncs_terminal_size() {
 
 #[test]
 fn resize_syncs_prompt_editor_size() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let id = state.prompt.id();
     // 30 列面板：28 列内容区，顶部 2 行表头（按钮行 + 分割线），最右 1 列预留滚动条槽。
     resize_panes(&mut state, &[(id, Rect::new(70, 0, 30, 20))]);
@@ -302,7 +312,7 @@ fn resize_syncs_prompt_editor_size() {
 
 #[test]
 fn feed_and_exit_mark_pane() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let id = state.active_tab().layout.focus();
     let responses = feed_pane(&mut state, id, b"\x1b[6n");
     assert_eq!(String::from_utf8_lossy(&responses), "\x1b[1;1R");
@@ -315,7 +325,7 @@ fn feed_and_exit_mark_pane() {
 
 #[test]
 fn terminal_selection_finish_extracts_text() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_tab(&mut state);
     let logs = state.workspaces[0].tabs[1].layout.pane_ids()[0];
     feed_pane(&mut state, logs, b"hello");
@@ -330,7 +340,7 @@ fn terminal_selection_finish_extracts_text() {
 
 #[test]
 fn terminal_selection_finish_ignores_whitespace_only() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_tab(&mut state);
     let logs = state.workspaces[0].tabs[1].layout.pane_ids()[0];
     // 空终端只有空格：拖一块空白选区不应产生可复制文本。
@@ -350,7 +360,7 @@ fn fill_scrollback(state: &mut AppState, pane: PaneId, lines: usize) {
 
 #[test]
 fn arm_selection_autoscroll_beyond_edge_scrolls_immediately() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     fill_scrollback(&mut state, pane, 80);
     let inner = Rect::new(0, 5, 40, 10);
@@ -372,7 +382,7 @@ fn arm_selection_autoscroll_beyond_edge_scrolls_immediately() {
 
 #[test]
 fn edge_autoscroll_stops_at_scrollback_top() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     fill_scrollback(&mut state, pane, 20);
     let inner = Rect::new(0, 0, 40, 10);
@@ -395,7 +405,7 @@ fn edge_autoscroll_stops_at_scrollback_top() {
 
 #[test]
 fn prompt_selection_wheel_keeps_anchor_and_moves_cursor() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(10, 2);
     apply_editor(
         &mut state,
@@ -424,7 +434,7 @@ fn prompt_selection_wheel_keeps_anchor_and_moves_cursor() {
 
 #[test]
 fn terminal_selection_ignores_non_terminal_pane() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let focus = state.active_tab().layout.focus();
     if let Some(pane) = state.active_tab_mut().pane_mut(focus) {
         pane.kind = PaneKind::Placeholder;
@@ -437,7 +447,7 @@ fn terminal_selection_ignores_non_terminal_pane() {
 
 #[test]
 fn selection_extracts_prompt_text() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(20, 5);
     let prompt = state.prompt.id();
     apply_editor(&mut state, EditorCommand::InsertText("Drag".into()));
@@ -448,7 +458,7 @@ fn selection_extracts_prompt_text() {
 
 #[test]
 fn empty_prompt_selection_yields_nothing() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let prompt = state.prompt.id();
     begin_selection(&mut state, prompt, 0, 0);
     drag_selection(&mut state, prompt, 0, 3);
@@ -457,7 +467,7 @@ fn empty_prompt_selection_yields_nothing() {
 
 #[test]
 fn typing_replaces_prompt_selection() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(20, 5);
     apply_editor(&mut state, EditorCommand::InsertText("hello world".into()));
     let prompt = state.prompt.id();
@@ -472,7 +482,7 @@ fn typing_replaces_prompt_selection() {
 #[test]
 fn delete_keys_remove_prompt_selection() {
     for command in [EditorCommand::Backspace, EditorCommand::Delete] {
-        let mut state = AppState::demo();
+        let mut state = demo_lx();
         state.prompt.resize(20, 5);
         apply_editor(&mut state, EditorCommand::InsertText("hello world".into()));
         let prompt = state.prompt.id();
@@ -486,7 +496,7 @@ fn delete_keys_remove_prompt_selection() {
 
 #[test]
 fn scrolling_keeps_prompt_selection_anchor_in_content() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(20, 3);
     let prompt = state.prompt.id();
     apply_editor(
@@ -504,7 +514,7 @@ fn scrolling_keeps_prompt_selection_anchor_in_content() {
 
 #[test]
 fn dragging_to_prompt_edge_autoscrolls_and_extends_selection() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(20, 4);
     let prompt = state.prompt.id();
     apply_editor(
@@ -542,7 +552,7 @@ fn dragging_to_prompt_edge_autoscrolls_and_extends_selection() {
 
 #[test]
 fn autoscroll_arms_only_near_prompt_edges() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(20, 10);
     let prompt = state.prompt.id();
     apply_editor(
@@ -578,7 +588,7 @@ fn autoscroll_arms_only_near_prompt_edges() {
 
 #[test]
 fn navigation_clears_prompt_selection_without_editing() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(20, 5);
     apply_editor(&mut state, EditorCommand::InsertText("hello".into()));
     let prompt = state.prompt.id();
@@ -591,7 +601,7 @@ fn navigation_clears_prompt_selection_without_editing() {
 
 #[test]
 fn end_selection_drag_keeps_only_nonempty_selection() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let prompt = state.prompt.id();
     begin_selection(&mut state, prompt, 0, 0);
     end_selection_drag(&mut state);
@@ -607,7 +617,7 @@ fn end_selection_drag_keeps_only_nonempty_selection() {
 
 #[test]
 fn collapsing_prompt_clears_selection() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let prompt = state.prompt.id();
     begin_selection(&mut state, prompt, 0, 0);
     drag_selection(&mut state, prompt, 0, 4);
@@ -617,7 +627,7 @@ fn collapsing_prompt_clears_selection() {
 
 #[test]
 fn prompt_resize_clears_selection() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let prompt = state.prompt.id();
     state.prompt.resize(20, 5);
     begin_selection(&mut state, prompt, 0, 0);
@@ -628,7 +638,7 @@ fn prompt_resize_clears_selection() {
 
 #[test]
 fn selection_drag_ignores_other_pane() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_tab(&mut state);
     let focus = state.workspaces[0].tabs[0].layout.focus();
     let prompt = state.prompt.id();
@@ -639,7 +649,7 @@ fn selection_drag_ignores_other_pane() {
 
 #[test]
 fn begin_prompt_resize_clears_selection() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let focus = state.active_tab().layout.focus();
     begin_selection(&mut state, focus, 0, 0);
     begin_prompt_resize(&mut state);
@@ -649,7 +659,7 @@ fn begin_prompt_resize_clears_selection() {
 
 #[test]
 fn begin_selection_clears_prompt_resize() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let focus = state.active_tab().layout.focus();
     begin_prompt_resize(&mut state);
     begin_selection(&mut state, focus, 0, 0);
@@ -659,7 +669,7 @@ fn begin_selection_clears_prompt_resize() {
 
 #[test]
 fn drag_prompt_only_applies_while_resizing() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let before = state.prompt_width;
     drag_prompt(&mut state, 40);
     assert_eq!(state.prompt_width, before);
@@ -672,7 +682,7 @@ fn drag_prompt_only_applies_while_resizing() {
 
 #[test]
 fn swap_prompt_side_resets_sides_and_restores_expanded() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt_collapsed = true;
     swap_prompt_side(&mut state, 76, 30);
     assert!(state.prompt_left);
@@ -689,7 +699,7 @@ fn swap_prompt_side_resets_sides_and_restores_expanded() {
 
 #[test]
 fn toggle_panes_flips_flag() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     apply(Action::TogglePanes, &mut state);
     assert!(state.panes_collapsed);
     apply(Action::TogglePanes, &mut state);
@@ -698,7 +708,7 @@ fn toggle_panes_flips_flag() {
 
 #[test]
 fn set_prompt_hover_reports_changes() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     assert!(set_prompt_hover(&mut state, true));
     assert!(!set_prompt_hover(&mut state, true));
     assert!(set_prompt_hover(&mut state, false));
@@ -707,7 +717,7 @@ fn set_prompt_hover_reports_changes() {
 
 #[test]
 fn show_toast_replaces_previous_and_resets_deadline() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let now = Instant::now();
     show_toast(
         &mut state,
@@ -836,7 +846,7 @@ fn tick_reveals_tooltip_at_deadline() {
 
 #[test]
 fn losing_prompt_focus_clears_block_panel() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(20, 5);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('#'));
@@ -848,7 +858,7 @@ fn losing_prompt_focus_clears_block_panel() {
 
 #[test]
 fn collapsing_prompt_clears_block_panel() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(20, 5);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('-'));
@@ -859,7 +869,7 @@ fn collapsing_prompt_clears_block_panel() {
 
 #[test]
 fn panel_keys_are_consumed_before_editing() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(20, 5);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('-'));
@@ -874,7 +884,7 @@ fn panel_keys_are_consumed_before_editing() {
 
 #[test]
 fn create_workspace_activates_deduped_cwd_workspace() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     assert_eq!(state.workspaces.len(), 2);
     assert_eq!(state.active_workspace, 1);
@@ -890,7 +900,7 @@ fn create_workspace_activates_deduped_cwd_workspace() {
 
 #[test]
 fn create_workspace_uses_focused_terminal_cwd() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let id = state.active_tab().layout.focus();
     let cwd = std::path::Path::new("/tmp/focused");
     assert!(update_pane_cwd(&mut state, id, cwd, "focused".to_string()));
@@ -902,7 +912,7 @@ fn create_workspace_uses_focused_terminal_cwd() {
 
 #[test]
 fn workspace_scroll_clamps_and_follows_active() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for _ in 0..15 {
         create_workspace(&mut state);
     }
@@ -925,7 +935,7 @@ fn workspace_scroll_clamps_and_follows_active() {
 
 #[test]
 fn switch_workspace_clears_selection_and_prompt_focus() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     let pane = state.active_tab().layout.focus();
     focus_prompt(&mut state);
@@ -1012,7 +1022,7 @@ fn select_menu_command(state: &mut AppState, command: MenuCommand) {
 
 #[test]
 fn open_workspace_menu_offers_terminal_prompt_rename_and_close() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     open_workspace_menu(&mut state, 0, (10, 5));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
@@ -1034,7 +1044,7 @@ fn open_workspace_menu_offers_terminal_prompt_rename_and_close() {
 
 #[test]
 fn open_workspace_menu_hides_close_for_last_workspace() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     open_workspace_menu(&mut state, 0, (0, 0));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("menu overlay expected");
@@ -1057,7 +1067,7 @@ fn open_workspace_menu_hides_close_for_last_workspace() {
 
 #[test]
 fn open_workspace_list_menu_offers_new_workspace_only() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     open_workspace_list_menu(&mut state, (10, 5));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("menu overlay expected");
@@ -1090,7 +1100,7 @@ fn history_menu_commands(state: &AppState) -> Vec<MenuCommand> {
 
 #[test]
 fn open_workspace_list_menu_offers_delete_missing_only_in_history_with_missing_entries() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let missing =
         std::env::temp_dir().join(format!("lx-nonexistent-list-menu-{}", std::process::id()));
     apply_workspace_history(&mut state, vec![history_menu_entry("Missing", missing)]);
@@ -1127,7 +1137,7 @@ fn open_workspace_list_menu_offers_delete_missing_only_in_history_with_missing_e
 
 #[test]
 fn activate_menu_delete_missing_from_list_requires_two_clicks_and_opens_confirm() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let missing = std::env::temp_dir().join(format!(
         "lx-nonexistent-list-activate-{}",
         std::process::id()
@@ -1156,7 +1166,7 @@ fn activate_menu_delete_missing_from_list_requires_two_clicks_and_opens_confirm(
 
 #[test]
 fn activate_menu_new_workspace_from_list_opens_dialog() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     open_workspace_list_menu(&mut state, (0, 0));
     activate_menu(&mut state);
 
@@ -1166,7 +1176,7 @@ fn activate_menu_new_workspace_from_list_opens_dialog() {
 
 #[test]
 fn menu_selection_wraps_and_reports_changes() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     open_workspace_menu(&mut state, 0, (0, 0));
     move_menu_selection(&mut state, -1);
@@ -1186,7 +1196,7 @@ fn menu_selection_wraps_and_reports_changes() {
 
 #[test]
 fn activate_menu_rename_opens_prefilled_input() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     let expected = state.workspaces[1].name.clone();
     open_workspace_menu(&mut state, 1, (0, 0));
@@ -1202,7 +1212,7 @@ fn activate_menu_rename_opens_prefilled_input() {
 
 #[test]
 fn activate_menu_close_arms_inline_confirm_and_second_activate_closes() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     open_workspace_menu(&mut state, 1, (0, 0));
     select_menu_command(&mut state, MenuCommand::CloseWorkspace);
@@ -1230,7 +1240,7 @@ fn activate_menu_close_arms_inline_confirm_and_second_activate_closes() {
 
 #[test]
 fn overlay_esc_closes_and_enter_dispatches() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     open_workspace_menu(&mut state, 0, (0, 0));
     apply_overlay_key(&mut state, OverlayKey::Esc);
@@ -1260,7 +1270,7 @@ fn overlay_esc_closes_and_enter_dispatches() {
 
 #[test]
 fn rename_overlay_edits_and_commits_trimmed_name() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     open_workspace_menu(&mut state, 1, (0, 0));
     select_menu_command(&mut state, MenuCommand::RenameWorkspace);
@@ -1285,7 +1295,7 @@ fn rename_overlay_edits_and_commits_trimmed_name() {
 
 #[test]
 fn rename_overlay_rejects_empty_name() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let original = state.workspaces[0].name.clone();
     open_workspace_menu(&mut state, 0, (0, 0));
     select_menu_command(&mut state, MenuCommand::RenameWorkspace);
@@ -1304,7 +1314,7 @@ fn rename_overlay_rejects_empty_name() {
 
 #[test]
 fn inline_confirm_close_removes_workspace_and_keeps_active_identity() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     create_workspace(&mut state);
     let active_name = state.active_workspace().name.clone();
@@ -1326,7 +1336,7 @@ fn inline_confirm_close_removes_workspace_and_keeps_active_identity() {
 
 #[test]
 fn close_workspace_refuses_last_workspace() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.overlay = Some(Overlay::Menu(Menu {
         anchor: (0, 0),
         target: OverlayTarget::Workspace(0),
@@ -1341,7 +1351,7 @@ fn close_workspace_refuses_last_workspace() {
 
 #[test]
 fn switch_workspace_swaps_prompt_drafts() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     assert_prompt_slots(&state);
     state.prompt.insert_str("alpha");
     create_workspace(&mut state);
@@ -1360,7 +1370,7 @@ fn switch_workspace_swaps_prompt_drafts() {
 #[test]
 fn switch_workspace_defaults_to_temp_and_preserves_open_item() {
     use crate::app::prompt::{PromptEditing, PromptItem};
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     // 初始工作区默认绑定空临时提示词。
     assert!(
         matches!(
@@ -1411,7 +1421,7 @@ fn switch_workspace_defaults_to_temp_and_preserves_open_item() {
 #[test]
 fn switch_workspace_parks_temp_and_keeps_blank_default() {
     use crate::app::prompt::PromptEditing;
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     // 空白 temp 切换走：default temp 保留在列表（清除绑定）；切回绑定同一条。
     let Some(PromptEditing::Temp(first)) = state.workspaces[0].prompt_panel.editing else {
         panic!("temp bound");
@@ -1456,7 +1466,7 @@ fn switch_workspace_parks_temp_and_keeps_blank_default() {
 #[test]
 fn switch_workspace_recreates_missing_default_temp() {
     use crate::app::prompt::PromptEditing;
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     // 列表里删除 ws0 的 default temp 后切走再切回：自动补建并绑定。
     show_prompt_tree(&mut state);
     let blank = state.workspaces[0]
@@ -1486,7 +1496,7 @@ fn assert_prompt_slots(state: &AppState) {
 
 #[test]
 fn pinned_switch_keeps_shown_draft_and_edits_land_in_owner() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.insert_str("alpha");
     create_workspace(&mut state);
     state.prompt.insert_str("beta");
@@ -1513,7 +1523,7 @@ fn pinned_switch_keeps_shown_draft_and_edits_land_in_owner() {
 
 #[test]
 fn toggle_prompt_pin_releases_on_explicit_open_prompt() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     switch_workspace(&mut state, 0);
     toggle_prompt_pin(&mut state);
@@ -1534,7 +1544,7 @@ fn toggle_prompt_pin_releases_on_explicit_open_prompt() {
 
 #[test]
 fn toggle_prompt_pin_releases_on_pane_open_prompt() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     let pane = state.active_tab().layout.focus();
     switch_workspace(&mut state, 0);
@@ -1550,7 +1560,7 @@ fn toggle_prompt_pin_releases_on_pane_open_prompt() {
 
 #[test]
 fn close_pinned_workspace_releases_pin() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     toggle_prompt_pin(&mut state);
     assert_eq!(state.prompt_pinned, Some(1));
@@ -1567,7 +1577,7 @@ fn close_pinned_workspace_releases_pin() {
 
 #[test]
 fn close_workspace_before_pin_remaps_pin_index() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     create_workspace(&mut state);
     state.prompt.insert_str("last");
@@ -1587,7 +1597,7 @@ fn close_workspace_before_pin_remaps_pin_index() {
 
 #[test]
 fn create_workspace_while_pinned_keeps_shown_draft() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.insert_str("alpha");
     toggle_prompt_pin(&mut state);
     create_workspace(&mut state);
@@ -1602,7 +1612,7 @@ fn create_workspace_while_pinned_keeps_shown_draft() {
 
 #[test]
 fn drag_workspace_remaps_pinned_index() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     create_workspace(&mut state);
     state.prompt.insert_str("mark");
@@ -1620,7 +1630,7 @@ fn drag_workspace_remaps_pinned_index() {
 
 #[test]
 fn ensure_main_workspace_shifts_pinned_index() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     create_workspace(&mut state);
     state.workspaces[2].git = Some(WorkspaceGit {
@@ -1644,7 +1654,7 @@ fn ensure_main_workspace_shifts_pinned_index() {
 
 #[test]
 fn pane_prompt_root_binding_is_per_workspace() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt_root = Some(PathBuf::from("/bound/a"));
     create_workspace(&mut state);
     assert_eq!(state.prompt_root, None, "新工作区草稿无显式绑定");
@@ -1656,7 +1666,7 @@ fn pane_prompt_root_binding_is_per_workspace() {
 
 #[test]
 fn mention_scan_result_routes_to_parked_prompt_draft() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
@@ -1683,7 +1693,7 @@ fn mention_scan_result_routes_to_parked_prompt_draft() {
 
 #[test]
 fn sidebar_resize_only_applies_while_resizing() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let before = state.sidebar_width;
     drag_sidebar(&mut state, 32);
     assert_eq!(state.sidebar_width, before);
@@ -1697,7 +1707,7 @@ fn sidebar_resize_only_applies_while_resizing() {
 
 #[test]
 fn begin_sidebar_resize_clears_selection() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let focus = state.active_tab().layout.focus();
     begin_selection(&mut state, focus, 0, 0);
     begin_sidebar_resize(&mut state);
@@ -1706,7 +1716,7 @@ fn begin_sidebar_resize_clears_selection() {
 
 #[test]
 fn set_sidebar_hover_reports_changes() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     assert!(set_sidebar_hover(&mut state, true));
     assert!(!set_sidebar_hover(&mut state, true));
     assert!(set_sidebar_hover(&mut state, false));
@@ -1715,7 +1725,7 @@ fn set_sidebar_hover_reports_changes() {
 
 #[test]
 fn drag_workspace_reorders_and_follows_active() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     create_workspace(&mut state);
     let names: Vec<String> = state
@@ -1746,7 +1756,7 @@ fn drag_workspace_reorders_and_follows_active() {
 
 #[test]
 fn drag_workspace_clamps_and_ignores_noops() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     switch_workspace(&mut state, 0);
     begin_workspace_drag(&mut state, 0);
@@ -1761,7 +1771,7 @@ fn drag_workspace_clamps_and_ignores_noops() {
 
 #[test]
 fn drag_workspace_shifts_other_active_workspace() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     create_workspace(&mut state);
     switch_workspace(&mut state, 1);
@@ -1772,7 +1782,7 @@ fn drag_workspace_shifts_other_active_workspace() {
 
 #[test]
 fn drag_workspace_moves_collapsed_group_as_block() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let demo = state.workspaces[0].name.clone();
     push_git_workspace(
         &mut state,
@@ -1804,7 +1814,7 @@ fn drag_workspace_moves_collapsed_group_as_block() {
 
 #[test]
 fn drag_workspace_child_moves_whole_group() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let demo = state.workspaces[0].name.clone();
     push_git_workspace(
         &mut state,
@@ -1835,7 +1845,7 @@ fn drag_workspace_child_moves_whole_group() {
 
 #[test]
 fn drag_workspace_keeps_duplicate_main_independent() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let demo = state.workspaces[0].name.clone();
     push_git_workspace(
         &mut state,
@@ -1889,7 +1899,7 @@ fn drag_workspace_keeps_duplicate_main_independent() {
 
 #[test]
 fn workspace_drag_highlight_waits_for_pointer_move() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     begin_workspace_drag(&mut state, 0);
     assert!(!state.workspace_dragging, "按下未移动不整块反显");
@@ -1901,7 +1911,7 @@ fn workspace_drag_highlight_waits_for_pointer_move() {
 
 #[test]
 fn drag_workspace_snaps_to_other_group_boundary() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let demo = state.workspaces[0].name.clone();
     push_git_workspace(
         &mut state,
@@ -1940,7 +1950,7 @@ fn drag_workspace_snaps_to_other_group_boundary() {
 
 #[test]
 fn create_tab_appends_and_activates_auto_named_tab() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_tab(&mut state);
     assert_eq!(state.active_workspace().tabs.len(), 2);
     assert_eq!(state.active_workspace().active_tab, 1);
@@ -2026,6 +2036,7 @@ fn recent_change_refreshes_blank_fallback_panes() {
         .active_tab_mut()
         .split_pane(first, Direction::Horizontal)
         .expect("split");
+    state.pane_mut_anywhere(second_pane).expect("second").view = PaneView::Lx;
     crate::app::update::refresh_lx_status(&mut state, second_pane);
     assert_eq!(
         state
@@ -2090,7 +2101,7 @@ fn create_tab_initializes_lx_status_model() {
 
 #[test]
 fn create_tab_inherits_mention_inventory_from_source_pane() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let source_id = state.active_tab().root_pane().expect("root pane");
     let role = crate::config::subagents::CustomRoleConfig {
         name: "auditor".into(),
@@ -2116,7 +2127,7 @@ fn create_tab_inherits_mention_inventory_from_source_pane() {
 
 #[test]
 fn switch_tab_switches_and_ignores_out_of_range() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_tab(&mut state);
     focus_prompt(&mut state);
     switch_tab(&mut state, 0);
@@ -2128,7 +2139,7 @@ fn switch_tab_switches_and_ignores_out_of_range() {
 
 #[test]
 fn open_tab_menu_offers_new_rename_and_close() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_tab(&mut state);
     open_tab_menu(&mut state, 0, (10, 5));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
@@ -2165,7 +2176,7 @@ fn open_tab_menu_offers_new_rename_and_close() {
 
 #[test]
 fn open_tab_menu_hides_close_for_last_tab() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     open_tab_menu(&mut state, 0, (0, 0));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("menu overlay expected");
@@ -2178,7 +2189,7 @@ fn open_tab_menu_hides_close_for_last_tab() {
 
 #[test]
 fn activate_menu_new_tab_creates_immediately() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     open_tab_menu(&mut state, 0, (0, 0));
     activate_menu(&mut state);
     assert!(state.overlay.is_none());
@@ -2188,7 +2199,7 @@ fn activate_menu_new_tab_creates_immediately() {
 
 #[test]
 fn activate_menu_rename_tab_prefills_auto_title() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_tab(&mut state);
     open_tab_menu(&mut state, 1, (0, 0));
     set_menu_selection(&mut state, 1);
@@ -2208,7 +2219,7 @@ fn activate_menu_rename_tab_prefills_auto_title() {
 
 #[test]
 fn rename_tab_overlay_commits_custom_name() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_tab(&mut state);
     open_tab_menu(&mut state, 1, (0, 0));
     set_menu_selection(&mut state, 1);
@@ -2228,7 +2239,7 @@ fn rename_tab_overlay_commits_custom_name() {
 
 #[test]
 fn inline_confirm_close_tab_removes_and_keeps_active_identity() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_tab(&mut state);
     create_tab(&mut state);
     assert_eq!(state.active_workspace().active_tab, 2);
@@ -2249,7 +2260,7 @@ fn inline_confirm_close_tab_removes_and_keeps_active_identity() {
 
 #[test]
 fn close_tab_refuses_last_tab() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.overlay = Some(Overlay::Menu(Menu {
         anchor: (0, 0),
         target: OverlayTarget::Tab {
@@ -2267,7 +2278,7 @@ fn close_tab_refuses_last_tab() {
 
 /// demo 状态并把活动标签拆成左右两个窗格；焦点在新窗格。
 fn demo_two_panes() -> (AppState, PaneId, PaneId) {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let first = state.active_tab().layout.focus();
     let second = state
         .active_tab_mut()
@@ -2332,7 +2343,6 @@ fn open_pane_menu_offers_split_switch_prompt_path_and_close() {
             MenuCommand::SplitRight,
             MenuCommand::SplitDown,
             MenuCommand::OpenPrompt,
-            MenuCommand::SwitchToTerminal,
             MenuCommand::SwitchToWorkspaceCwd,
             MenuCommand::CopyPath,
             MenuCommand::ClosePane
@@ -2346,7 +2356,7 @@ fn open_pane_menu_offers_split_switch_prompt_path_and_close() {
 
 #[test]
 fn open_pane_menu_hides_close_and_path_for_last_pane_without_cwd() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.workspaces[0].cwd = None;
     let only = state.active_tab().layout.focus();
     open_pane_menu(&mut state, only, (0, 0));
@@ -2358,21 +2368,9 @@ fn open_pane_menu_hides_close_and_path_for_last_pane_without_cwd() {
         vec![
             MenuCommand::SplitRight,
             MenuCommand::SplitDown,
-            MenuCommand::OpenPrompt,
-            MenuCommand::SwitchToTerminal
+            MenuCommand::OpenPrompt
         ]
     );
-}
-
-#[test]
-fn open_pane_menu_switch_command_follows_target_view() {
-    let (mut state, _, pane) = demo_two_panes();
-    state.pane_mut_anywhere(pane).expect("pane exists").view = PaneView::Terminal;
-    open_pane_menu(&mut state, pane, (0, 0));
-    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
-        panic!("pane menu overlay expected");
-    };
-    assert!(menu.commands.contains(&MenuCommand::SwitchToLx));
 }
 
 #[test]
@@ -2392,7 +2390,7 @@ fn activate_menu_split_right_creates_pane_inheriting_view() {
 
 #[test]
 fn activate_menu_split_down_places_pane_below() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let source = state.active_tab().layout.focus();
     open_pane_menu(&mut state, source, (0, 0));
     set_menu_selection(&mut state, 1);
@@ -2405,25 +2403,6 @@ fn activate_menu_split_down_places_pane_below() {
     let rect_of = |id: PaneId| rects.iter().find(|(pane, _)| *pane == id).map(|(_, r)| *r);
     assert_eq!(rect_of(source).map(|rect| rect.y), Some(0));
     assert_eq!(rect_of(new_id).map(|rect| rect.y), Some(10));
-}
-
-#[test]
-fn activate_menu_switch_toggles_only_target_pane() {
-    let (mut state, first, second) = demo_two_panes();
-    focus_pane(&mut state, first);
-    open_pane_menu(&mut state, second, (0, 0));
-    set_menu_selection(&mut state, 3);
-    activate_menu(&mut state);
-
-    assert_eq!(
-        state.active_tab().pane(second).expect("pane exists").view,
-        PaneView::Terminal
-    );
-    assert_eq!(
-        state.active_tab().pane(first).expect("pane exists").view,
-        PaneView::Lx
-    );
-    assert_eq!(state.active_tab().layout.focus(), first);
 }
 
 #[test]
@@ -2446,7 +2425,7 @@ fn activate_menu_close_pane_arms_inline_confirm_then_closes_pane() {
 
 #[test]
 fn activate_menu_copy_path_from_workspace_emits_effect() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.workspaces[0].cwd = Some(PathBuf::from("/Users/test/workspace"));
     open_workspace_menu(&mut state, 0, (0, 0));
     select_menu_command(&mut state, MenuCommand::CopyPath);
@@ -2463,7 +2442,7 @@ fn activate_menu_copy_path_from_workspace_emits_effect() {
 
 #[test]
 fn open_workspace_menu_hides_copy_path_when_cwd_is_none() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.workspaces[0].cwd = None;
     open_workspace_menu(&mut state, 0, (0, 0));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
@@ -2474,7 +2453,7 @@ fn open_workspace_menu_hides_copy_path_when_cwd_is_none() {
 
 #[test]
 fn open_workspace_list_menu_never_offers_copy_path() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     open_workspace_list_menu(&mut state, (0, 0));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("menu overlay expected");
@@ -2556,54 +2535,12 @@ fn inline_confirm_close_pane_removes_and_focuses_sibling() {
 }
 
 #[test]
-fn toggling_pane_view_or_closing_pane_clears_anchored_toast() {
+fn closing_pane_clears_anchored_toast() {
     let (mut state, _first, second) = demo_two_panes();
     let now = Instant::now();
 
-    // 1. 终端窗格锚定 state.toast 后切换到 Lx 视图：必须清除该窗格锚定的 state.toast。
+    // 终端窗格锚定 state.toast 后被关闭：必须清除 state.toast，避免窜位到全屏顶部居中。
     state.pane_mut_anywhere(second).expect("pane").view = PaneView::Terminal;
-    show_toast_at(
-        &mut state,
-        Some(second),
-        Toast::new(ToastKind::Default, "Copied 5 chars", Some(second), now),
-    );
-    assert_eq!(
-        state.toast.as_ref().and_then(|t| t.anchor),
-        Some(second),
-        "终端窗格复制写入 state.toast"
-    );
-    assert!(toggle_pane_view(&mut state, second));
-    assert!(
-        state.toast.is_none(),
-        "切换到 Lx 视图时必须清除锚定在该窗格的 state.toast，避免双框叠画"
-    );
-
-    // 2. Lx 窗格有 pane.lx.toast 时切回 Terminal 视图：必须清除 pane.lx.toast。
-    show_toast_at(
-        &mut state,
-        Some(second),
-        Toast::new(ToastKind::Default, "Copied 8 chars", Some(second), now),
-    );
-    assert!(
-        state
-            .pane_anywhere(second)
-            .expect("pane")
-            .lx
-            .toast
-            .is_some()
-    );
-    assert!(toggle_pane_view(&mut state, second));
-    assert!(
-        state
-            .pane_anywhere(second)
-            .expect("pane")
-            .lx
-            .toast
-            .is_none(),
-        "切回 Terminal 视图时必须清除残留的 pane.lx.toast"
-    );
-
-    // 3. 终端窗格锚定 state.toast 后被关闭：必须清除 state.toast，避免窜位到全屏顶部居中。
     show_toast_at(
         &mut state,
         Some(second),
@@ -2648,7 +2585,7 @@ fn show_toast_at_clears_anchor_when_anchored_pane_was_closed() {
 
 #[test]
 fn close_pane_refuses_last_pane() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let only = state.active_tab().layout.focus();
     state.overlay = Some(Overlay::Menu(Menu {
         anchor: (0, 0),
@@ -2691,7 +2628,7 @@ fn inline_confirm_close_pane_clears_transient_state_for_removed_pane() {
 
 #[test]
 fn create_terminal_in_workspace_appends_terminal_tab_and_activates() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     let target_cwd = state.workspaces[1].cwd.clone();
     state.active_workspace = 0;
@@ -2717,7 +2654,7 @@ fn create_terminal_in_workspace_appends_terminal_tab_and_activates() {
 
 #[test]
 fn activate_menu_new_terminal_targets_clicked_workspace() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     create_workspace(&mut state);
     state.active_workspace = 0;
@@ -2731,7 +2668,7 @@ fn activate_menu_new_terminal_targets_clicked_workspace() {
 
 #[test]
 fn open_prompt_for_workspace_switches_binds_and_focuses() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     state.workspaces[1].cwd = Some(PathBuf::from("/tmp/target"));
     state.active_workspace = 0;
@@ -2750,7 +2687,7 @@ fn open_prompt_for_workspace_switches_binds_and_focuses() {
 
 #[test]
 fn activate_menu_open_prompt_from_workspace_menu_binds_workspace_cwd() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     create_workspace(&mut state);
     state.workspaces[1].cwd = Some(PathBuf::from("/tmp/ws-target"));
     state.active_workspace = 0;
@@ -2869,7 +2806,7 @@ fn switch_cwd_command_escapes_shell_specials() {
 
 #[test]
 fn switch_cwd_confirm_with_missing_pane_returns_none() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.workspaces[0].cwd = Some(PathBuf::from("/tmp/ws"));
     let pane = state.active_tab().layout.focus();
     state.overlay = Some(Overlay::Menu(Menu {
@@ -2907,7 +2844,7 @@ fn open_pane_menu_offers_sync_ws_when_terminal_has_different_cwd() {
 }
 
 #[test]
-fn open_pane_menu_hides_sync_ws_when_cwd_matches_or_missing_or_lx() {
+fn open_pane_menu_hides_sync_ws_when_cwd_matches_or_missing() {
     let (mut state, _, pane) = demo_two_panes();
     state.workspaces[0].cwd = Some(PathBuf::from("/tmp/same-cwd"));
 
@@ -2929,21 +2866,6 @@ fn open_pane_menu_hides_sync_ws_when_cwd_matches_or_missing_or_lx() {
     state.overlay = None;
     let pane_state = state.pane_mut_anywhere(pane).expect("pane exists");
     pane_state.cwd = None;
-    open_pane_menu(&mut state, pane, (0, 0));
-    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
-        panic!("pane menu expected");
-    };
-    assert!(
-        !menu
-            .commands
-            .contains(&MenuCommand::SyncWorkspaceToTerminalCwd)
-    );
-
-    // Case 3: Lx view with different cwd set
-    state.overlay = None;
-    let pane_state = state.pane_mut_anywhere(pane).expect("pane exists");
-    pane_state.view = PaneView::Lx;
-    pane_state.cwd = Some(PathBuf::from("/tmp/other-cwd"));
     open_pane_menu(&mut state, pane, (0, 0));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("pane menu expected");
@@ -3046,7 +2968,7 @@ fn sync_ws_path_cancel_escapes_without_changes() {
 
 #[test]
 fn tab_scroll_clamps_and_reports_changes() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     assert!(!set_tab_scroll(&mut state, 0, 5));
     assert!(set_tab_scroll(&mut state, 3, 5));
     assert!(scroll_tab_bar(&mut state, 1, 5));
@@ -3062,7 +2984,7 @@ fn tab_scroll_clamps_and_reports_changes() {
 
 #[test]
 fn update_pane_cwd_reports_changes() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let id = state.active_tab().layout.focus();
     let cwd = std::path::Path::new("/tmp/lx-tui");
     assert!(update_pane_cwd(&mut state, id, cwd, "lx-tui".to_string()));
@@ -3081,7 +3003,7 @@ fn update_pane_cwd_reports_changes() {
 
 #[test]
 fn mention_panel_keys_are_consumed_before_editing() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
@@ -3109,7 +3031,7 @@ fn mention_panel_keys_are_consumed_before_editing() {
 
 /// 构造 `@` 已触发且候选已写入的提及场景。
 fn mention_state(entries: Vec<MentionEntry>) -> AppState {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
@@ -3196,7 +3118,7 @@ fn undo_key_steps_back_folder_levels() {
 
 #[test]
 fn switching_workspace_root_invalidates_mention_cache() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
@@ -3229,7 +3151,7 @@ fn switching_workspace_root_invalidates_mention_cache() {
 
 #[test]
 fn clear_panel_hides_mention_panel_on_focus_loss() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
@@ -3255,7 +3177,7 @@ fn clear_panel_hides_mention_panel_on_focus_loss() {
 
 #[test]
 fn mouse_mention_hover_select_and_wheel_flow() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
@@ -3307,7 +3229,7 @@ fn mouse_mention_hover_select_and_wheel_flow() {
 
 #[test]
 fn mouse_block_panel_hover_select_and_wheel_flow() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('#'));
@@ -3351,91 +3273,6 @@ fn mouse_block_panel_hover_select_and_wheel_flow() {
     assert!(state.prompt.panel().is_none(), "点选后关闭面板");
 }
 
-#[test]
-fn toggle_pane_view_flips_target_and_hides_terminal_state() {
-    let mut state = AppState::demo();
-    let pane = state.active_tab().layout.focus();
-    assert_eq!(view(&state, pane), PaneView::Lx);
-
-    assert!(toggle_pane_view(&mut state, pane));
-    assert_eq!(view(&state, pane), PaneView::Terminal);
-    begin_terminal_selection(&mut state, pane, 0, 0);
-    assert_eq!(state.terminal_selection, Some(pane));
-    state.terminal_scroll_drag = Some((pane, 0));
-
-    assert!(toggle_pane_view(&mut state, pane));
-    assert_eq!(view(&state, pane), PaneView::Lx);
-    assert!(state.terminal_selection.is_none(), "切回 lx 清理终端选区");
-    assert!(
-        state.terminal_scroll_drag.is_none(),
-        "切回 lx 清理滚动条拖拽"
-    );
-    assert!(!toggle_pane_view(&mut state, PaneId::alloc()));
-}
-
-#[test]
-fn toggling_back_to_lx_does_not_reopen_escaped_mention_panel() {
-    let mut state = AppState::demo();
-    let pane = state.active_tab().layout.focus();
-    set_pane_cwd(&mut state, pane, "/root");
-    sync_lx_mention_root(&mut state, pane);
-    apply_lx_input(&mut state, LxInput::Char('@'));
-    assert!(
-        state
-            .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .mention_visible()
-    );
-
-    apply_lx_input(&mut state, LxInput::Escape);
-    assert!(
-        !state.pane_anywhere(pane).expect("pane").lx.mention_open(),
-        "Esc 关闭并压制"
-    );
-
-    assert!(toggle_pane_view(&mut state, pane));
-    assert!(toggle_pane_view(&mut state, pane));
-    assert!(
-        !state
-            .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .mention_visible(),
-        "非编辑的视图切换不得解除 Esc 压制"
-    );
-}
-
-#[test]
-fn toggling_terminal_pane_to_lx_initializes_status_model() {
-    let mut state = demo_with_default_model();
-    let pane = state.active_tab().layout.focus();
-    {
-        let target = state.pane_mut_anywhere(pane).expect("pane");
-        target.view = PaneView::Terminal;
-        target.lx.chat.status = Default::default();
-    }
-    assert!(toggle_pane_view(&mut state, pane));
-    assert_eq!(view(&state, pane), PaneView::Lx);
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .chat
-            .status
-            .model_name
-            .as_deref(),
-        Some("Model M"),
-        "首次进入 lx 视图时必须立即解析模型"
-    );
-}
-
-/// 窗格视图（测试断言用）。
-fn view(state: &AppState, pane: PaneId) -> PaneView {
-    state.pane_anywhere(pane).expect("pane exists").view
-}
-
 /// 构造工作区 git 元数据。
 fn git_info(repo_root: &str, checkout: &str, linked: bool, branch: Option<&str>) -> WorkspaceGit {
     WorkspaceGit {
@@ -3457,7 +3294,7 @@ fn push_git_workspace(state: &mut AppState, name: &str, cwd: &str, git: Workspac
 
 #[test]
 fn workspace_menu_offers_show_git_worktrees_only_for_main_repo_with_linked_worktrees() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     open_workspace_menu(&mut state, 0, (0, 0));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("workspace menu opens");
@@ -3521,7 +3358,7 @@ fn menus_follow_new_open_switch_rename_close_order() {
     }
 
     // 工作区：New terminal → Show git worktrees → Open prompt → Copy path → Rename → Close。
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
     push_git_workspace(
         &mut state,
@@ -3562,7 +3399,7 @@ fn menus_follow_new_open_switch_rename_close_order() {
     );
     assert!(close_is_last(&menu.commands));
 
-    // 窗格：Split → Open prompt → Switch → Switch to ws path → Sync → Copy path → Close。
+    // 窗格：Split → Open prompt → Switch to ws path → Sync → Copy path → Close。
     state.overlay = None;
     let (mut state, _, pane) = demo_two_panes();
     state.workspaces[0].cwd = Some(PathBuf::from("/tmp/ws-cwd"));
@@ -3579,7 +3416,6 @@ fn menus_follow_new_open_switch_rename_close_order() {
             MenuCommand::SplitRight,
             MenuCommand::SplitDown,
             MenuCommand::OpenPrompt,
-            MenuCommand::SwitchToLx,
             MenuCommand::SwitchToWorkspaceCwd,
             MenuCommand::SyncWorkspaceToTerminalCwd,
             MenuCommand::CopyPath,
@@ -3591,7 +3427,7 @@ fn menus_follow_new_open_switch_rename_close_order() {
 
 #[test]
 fn apply_git_refresh_updates_workspaces_with_matching_cwd_only() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.workspaces[0].cwd = Some(PathBuf::from("/repo"));
     let other = push_git_workspace(
         &mut state,
@@ -3627,7 +3463,7 @@ fn apply_git_refresh_updates_workspaces_with_matching_cwd_only() {
 
 #[test]
 fn apply_git_refresh_failure_keeps_old_metadata_and_schedules_retry() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let cwd = PathBuf::from("/repo");
     state.workspaces[0].cwd = Some(cwd.clone());
     let old = git_info("/repo", "/repo", false, Some("main"));
@@ -3647,7 +3483,7 @@ fn apply_git_refresh_failure_keeps_old_metadata_and_schedules_retry() {
 
 #[test]
 fn failed_git_refresh_retries_with_backoff_and_clears_on_success() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let cwd = PathBuf::from("/repo");
     state.workspaces[0].cwd = Some(cwd.clone());
     apply_git_refresh(&mut state, &cwd, GitRefresh::Failed);
@@ -3684,7 +3520,7 @@ fn failed_git_refresh_retries_with_backoff_and_clears_on_success() {
 
 #[test]
 fn request_git_refresh_dedups_pending_cwds_and_take_drains() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     request_git_refresh(&mut state, Path::new("/a"));
     request_git_refresh(&mut state, Path::new("/a"));
     request_git_refresh(&mut state, Path::new("/b"));
@@ -3699,7 +3535,7 @@ fn request_git_refresh_dedups_pending_cwds_and_take_drains() {
 
 #[test]
 fn toggle_workspace_group_flips_repo_key_and_ignores_plain_workspaces() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
     // 未开启列表且无已打开子项时不允许切换折叠。
     toggle_workspace_group(&mut state, 0);
@@ -3721,7 +3557,7 @@ fn toggle_workspace_group_flips_repo_key_and_ignores_plain_workspaces() {
 
 #[test]
 fn collapsed_group_scroll_and_visibility_follow_visible_rows() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
     push_git_workspace(
         &mut state,
@@ -3749,7 +3585,7 @@ fn collapsed_group_scroll_and_visibility_follow_visible_rows() {
 
 #[test]
 fn apply_git_refresh_auto_opens_parent_for_first_linked_workspace() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.workspaces[0].cwd = Some(PathBuf::from("/repo/.worktrees/feat"));
     apply_git_refresh(
         &mut state,
@@ -3796,7 +3632,7 @@ fn apply_git_refresh_auto_opens_parent_for_first_linked_workspace() {
 
 #[test]
 fn ensure_main_workspace_skips_when_parent_is_open() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
     push_git_workspace(
         &mut state,
@@ -3819,7 +3655,7 @@ fn open_unopened_worktree_auto_opens_parent_before_linked_source() {
     let source_canon = std::fs::canonicalize(&source_dir).unwrap_or(source_dir);
     let feat_canon = std::fs::canonicalize(&feat_dir).unwrap_or(feat_dir);
 
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.workspaces[0].cwd = Some(source_canon.clone());
     state.workspaces[0].git = Some(git_info(
         &repo.to_string_lossy(),
@@ -3865,7 +3701,7 @@ fn open_unopened_worktree_auto_opens_parent_before_linked_source() {
 
 #[test]
 fn create_workspace_requests_git_metadata_for_cwd() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     assert!(state.git_requests.is_empty());
     create_workspace(&mut state);
     assert_eq!(state.git_requests.len(), 1);
@@ -3873,7 +3709,7 @@ fn create_workspace_requests_git_metadata_for_cwd() {
 
 #[test]
 fn slash_panel_keys_are_consumed_before_editing() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('/'));
@@ -3911,7 +3747,7 @@ fn slash_panel_keys_are_consumed_before_editing() {
 
 #[test]
 fn prompt_copy_text_prefers_selection_then_full_text() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     assert_eq!(prompt_copy_text(&state), None, "空 prompt 无复制内容");
@@ -3997,7 +3833,7 @@ fn parse_workspace_path_errors_on_nonexistent_or_file() {
 
 #[test]
 fn open_new_workspace_dialog_opens_empty_overlay() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     open_new_workspace_dialog(&mut state);
     match &state.overlay {
         Some(Overlay::NewWorkspace(dialog)) => {
@@ -4009,7 +3845,7 @@ fn open_new_workspace_dialog_opens_empty_overlay() {
 
 #[test]
 fn commit_new_workspace_empty_input_uses_active_cwd() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let initial_count = state.workspaces.len();
     let active_cwd = state.active_workspace().cwd.clone();
 
@@ -4023,7 +3859,7 @@ fn commit_new_workspace_empty_input_uses_active_cwd() {
 
 #[test]
 fn commit_new_workspace_valid_path_confirms_in_place_then_grants_trust_and_creates() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let initial_count = state.workspaces.len();
     let tmp = std::env::temp_dir();
     let canonical_tmp = tmp.canonicalize().unwrap_or(tmp);
@@ -4054,7 +3890,7 @@ fn commit_new_workspace_valid_path_confirms_in_place_then_grants_trust_and_creat
 
 #[test]
 fn commit_new_workspace_invalid_path_shows_toast_and_keeps_overlay() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let initial_count = state.workspaces.len();
 
     open_new_workspace_dialog(&mut state);
@@ -4076,7 +3912,7 @@ fn commit_new_workspace_invalid_path_shows_toast_and_keeps_overlay() {
 
 #[test]
 fn overlay_key_new_workspace_editing_and_lifecycle() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     open_new_workspace_dialog(&mut state);
 
     // Type characters
@@ -4103,7 +3939,7 @@ fn overlay_key_new_workspace_editing_and_lifecycle() {
 
 #[test]
 fn overlay_shortcuts_and_selection_lifecycle() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.overlay = Some(Overlay::Rename(Rename {
         target: RenameTarget::Workspace(0),
         input: TextInput::new("initial title"),
@@ -4165,7 +4001,7 @@ fn overlay_shortcuts_and_selection_lifecycle() {
 
 #[test]
 fn update_pane_agent_mounts_updates_and_clears() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     let snapshot = PaneAgentSnapshot {
         kind: crate::detect::AgentKind::Claude,
@@ -4192,10 +4028,10 @@ fn update_pane_agent_mounts_updates_and_clears() {
 }
 
 #[test]
-fn focus_agent_pane_switches_tab_focus_and_view() {
+fn focus_agent_pane_switches_tab_and_focus() {
     use crate::detect::{AgentKind, AgentState};
 
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let first = state.active_tab().layout.focus();
     let snapshot = PaneAgentSnapshot {
         kind: AgentKind::Pi,
@@ -4213,47 +4049,20 @@ fn focus_agent_pane_switches_tab_focus_and_view() {
     assert!(focus_agent_pane(&mut state, first));
     assert_eq!(state.active_workspace().active_tab, 0);
     assert_eq!(state.active_tab().layout.focus(), first);
-    assert_eq!(
-        state.active_tab().pane(first).map(|target| target.view),
-        Some(PaneView::Terminal),
-        "lx view must switch back to terminal"
-    );
     assert!(!state.prompt_focused(), "prompt focus must be released");
 }
 
 #[test]
 fn focus_agent_pane_rejects_foreign_pane() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     assert!(!focus_agent_pane(&mut state, PaneId::alloc()));
-}
-
-#[test]
-fn focus_agent_pane_view_switches_between_lx_and_terminal_on_same_pane() {
-    let mut state = AppState::demo();
-    let pane = state.active_tab().layout.focus();
-    assert_eq!(
-        state.active_tab().pane(pane).map(|target| target.view),
-        Some(PaneView::Lx)
-    );
-
-    assert!(focus_agent_pane_view(&mut state, pane, PaneView::Terminal));
-    assert_eq!(
-        state.active_tab().pane(pane).map(|target| target.view),
-        Some(PaneView::Terminal)
-    );
-
-    assert!(focus_agent_pane_view(&mut state, pane, PaneView::Lx));
-    assert_eq!(
-        state.active_tab().pane(pane).map(|target| target.view),
-        Some(PaneView::Lx)
-    );
 }
 
 #[test]
 fn agent_panes_follow_active_workspace() {
     use crate::detect::{AgentKind, AgentState};
 
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let first = state.active_tab().layout.focus();
     let snapshot = PaneAgentSnapshot {
         kind: AgentKind::Codex,
@@ -4263,14 +4072,11 @@ fn agent_panes_follow_active_workspace() {
     update_pane_agent(&mut state, first, Some(snapshot));
     assert_eq!(state.agent_panes(), vec![(0, first)]);
 
+    // 每个窗格至多一个 Agent 条目：即使挂着 lx 会话也不再额外占一行。
     if let Some(target) = state.active_tab_mut().pane_mut(first) {
         target.lx.chat.session_id = Some("ses-1".to_string());
     }
-    assert_eq!(
-        state.agent_panes(),
-        vec![(0, first), (0, first)],
-        "pane with active lx session and terminal agent contributes 2 rows"
-    );
+    assert_eq!(state.agent_panes(), vec![(0, first)]);
 
     create_workspace(&mut state);
     assert!(
@@ -4281,16 +4087,22 @@ fn agent_panes_follow_active_workspace() {
 
 #[test]
 fn clamp_agent_scroll_and_close_containers_clear_stale_agent_hover_and_drag() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.session_id = Some("ses-hover".to_string());
-    }
+    update_pane_agent(
+        &mut state,
+        pane,
+        Some(PaneAgentSnapshot {
+            kind: crate::detect::AgentKind::Lx,
+            state: crate::detect::AgentState::Idle,
+            title: None,
+        }),
+    );
     state.agent_hover = Some(0);
     state.agent_scroll_drag = Some(0);
 
-    // `/new` 关闭会话后列表变空，`clamp_agent_scroll` 清理越界 hover 与失效拖拽。
-    assert!(new_session(&mut state, pane));
+    // Agent 退出后列表变空，`clamp_agent_scroll` 清理越界 hover 与失效拖拽。
+    assert!(update_pane_agent(&mut state, pane, None));
     assert!(clamp_agent_scroll(&mut state, 5));
     assert_eq!(state.agent_hover, None);
     assert_eq!(state.agent_scroll_drag, None);
@@ -4322,7 +4134,7 @@ fn open_paste_panel(state: &mut AppState) {
 
 #[test]
 fn paste_panel_swallows_editing_keys_and_confirms_reference() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.insert_str("see ");
     open_paste_panel(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('x'));
@@ -4341,7 +4153,7 @@ fn paste_panel_swallows_editing_keys_and_confirms_reference() {
 
 #[test]
 fn paste_panel_escape_reverts_placeholder() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.set_text("keep ");
     open_paste_panel(&mut state);
     assert_eq!(
@@ -4357,7 +4169,7 @@ fn paste_panel_escape_reverts_placeholder() {
 
 #[test]
 fn paste_panel_takes_priority_over_mention_and_slash() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     apply_editor(&mut state, EditorCommand::InsertText("see @ab".into()));
     let (generation, _root) = state
         .prompt
@@ -4383,7 +4195,7 @@ fn paste_panel_takes_priority_over_mention_and_slash() {
 
 #[test]
 fn refer_panel_routes_keys_before_slash_and_edits() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.insert_str("@abc 记录\nac");
     assert!(state.prompt.refer_panel().is_some());
     apply_editor(&mut state, EditorCommand::Newline);
@@ -4398,7 +4210,7 @@ fn refer_panel_routes_keys_before_slash_and_edits() {
 
 #[test]
 fn lx_refer_panel_triggers_confirms_and_quick_deletes() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     if let Some(pane) = state.active_pane_mut() {
         pane.lx
             .chat
@@ -4460,7 +4272,7 @@ fn lx_refer_panel_triggers_confirms_and_quick_deletes() {
 
 #[test]
 fn lx_input_edits_focused_pane_buffer() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     // demo 状态默认即为 lx 视图。
     for ch in "hi".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
@@ -4480,7 +4292,7 @@ fn lx_input_edits_focused_pane_buffer() {
 
 #[test]
 fn lx_keyboard_selection_deletes_and_replaces_selection() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "hello world".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -4516,7 +4328,7 @@ fn lx_keyboard_selection_deletes_and_replaces_selection() {
 
 #[test]
 fn lx_shift_arrows_extend_selection_by_character_and_word() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "one two".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -4595,8 +4407,8 @@ fn apply_editor_edit_matches_lx_input_for_every_editor_command() {
         LxInput::Clear,
     ];
     for command in commands {
-        let mut routed = AppState::demo();
-        let mut direct = AppState::demo();
+        let mut routed = demo_lx();
+        let mut direct = demo_lx();
         for ch in "ab cd\n中文".chars() {
             apply_lx_input(&mut routed, LxInput::Char(ch));
         }
@@ -4639,7 +4451,7 @@ fn lx_input_ignored_on_terminal_view() {
 #[test]
 fn lx_entry_and_selection_roundtrip() {
     use crate::app::state::LxEntry;
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     set_lx_entry(&mut state, pane, LxEntry::Automation);
     assert_eq!(
@@ -4666,7 +4478,7 @@ fn lx_entry_and_selection_roundtrip() {
 
 #[test]
 fn clear_selection_clears_lx_selection() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     begin_lx_selection(&mut state, pane, 0, 0);
     assert!(state.lx_selection.is_some());
@@ -4676,7 +4488,7 @@ fn clear_selection_clears_lx_selection() {
 
 #[test]
 fn lx_newline_only_on_shift_enter_command() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "ab".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -4689,7 +4501,7 @@ fn lx_newline_only_on_shift_enter_command() {
 
 #[test]
 fn lx_vertical_movement_keeps_column() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "abcd".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -4709,7 +4521,7 @@ fn lx_vertical_movement_keeps_column() {
 
 #[test]
 fn lx_wheel_scrolls_input_viewport() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
@@ -4731,7 +4543,7 @@ fn lx_wheel_scrolls_input_viewport() {
 
 #[test]
 fn lx_input_selection_roundtrip() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
@@ -4767,7 +4579,7 @@ fn lx_input_selection_roundtrip() {
 
 #[test]
 fn lx_markdown_panel_navigates_and_accepts() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     apply_lx_input(&mut state, LxInput::Char('#'));
     assert!(state.active_pane().expect("pane").lx.panel.is_some());
     // 下移高亮到 Heading 2，Tab 采纳。
@@ -4780,7 +4592,7 @@ fn lx_markdown_panel_navigates_and_accepts() {
 
 #[test]
 fn lx_markdown_panel_escape_closes() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     apply_lx_input(&mut state, LxInput::Char('-'));
     assert!(state.active_pane().expect("pane").lx.panel.is_some());
     apply_lx_input(&mut state, LxInput::Escape);
@@ -4789,7 +4601,7 @@ fn lx_markdown_panel_escape_closes() {
 
 #[test]
 fn lx_panel_up_down_do_not_move_cursor() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     apply_lx_input(&mut state, LxInput::Char('#'));
     let before = state.active_pane().expect("pane").lx.cursor;
     apply_lx_input(&mut state, LxInput::Up);
@@ -4799,7 +4611,7 @@ fn lx_panel_up_down_do_not_move_cursor() {
 
 #[test]
 fn lx_enter_accepts_markdown_panel() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     apply_lx_input(&mut state, LxInput::Char('#'));
     assert!(state.active_pane().expect("pane").lx.panel.is_some());
     apply_lx_input(&mut state, LxInput::Enter);
@@ -4810,7 +4622,7 @@ fn lx_enter_accepts_markdown_panel() {
 
 #[test]
 fn lx_enter_without_panel_is_reserved() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "hi".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -4824,7 +4636,7 @@ fn lx_enter_without_panel_is_reserved() {
 
 #[test]
 fn lx_word_and_line_shortcuts() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "hello world".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -4838,7 +4650,7 @@ fn lx_word_and_line_shortcuts() {
 
 #[test]
 fn lx_undo_redo_roundtrip() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     apply_lx_input(&mut state, LxInput::Char('a'));
     apply_lx_input(&mut state, LxInput::Char('b'));
     apply_lx_input(&mut state, LxInput::Undo);
@@ -4849,7 +4661,7 @@ fn lx_undo_redo_roundtrip() {
 
 #[test]
 fn lx_shift_enter_continues_bullet_list() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "- item".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -4859,7 +4671,7 @@ fn lx_shift_enter_continues_bullet_list() {
 
 #[test]
 fn lx_shift_enter_increments_ordered_list() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "1. a".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -4869,7 +4681,7 @@ fn lx_shift_enter_increments_ordered_list() {
 
 #[test]
 fn lx_shift_enter_on_empty_list_item_exits_level() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "- ".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -4879,7 +4691,7 @@ fn lx_shift_enter_on_empty_list_item_exits_level() {
 
 #[test]
 fn lx_shift_enter_plain_line_is_plain_newline() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "hello".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -4889,7 +4701,7 @@ fn lx_shift_enter_plain_line_is_plain_newline() {
 
 #[test]
 fn lx_ctrl_u_deletes_newline_at_line_start() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "ab".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -4904,7 +4716,7 @@ fn lx_ctrl_u_deletes_newline_at_line_start() {
 
 #[test]
 fn lx_ctrl_c_clears_input() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "hello".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -4947,7 +4759,7 @@ fn seed_lx_mention(state: &mut AppState, id: PaneId, query: &str, entries: Vec<M
 
 #[test]
 fn lx_mention_root_prefers_pane_cwd_then_workspace() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     state.workspaces[0].cwd = Some(PathBuf::from("/ws"));
     assert_eq!(
@@ -4965,8 +4777,9 @@ fn lx_mention_root_prefers_pane_cwd_then_workspace() {
 
 #[test]
 fn lx_mention_scan_request_only_when_visible_and_triggered() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
+    state.pane_mut_anywhere(pane).expect("pane").view = PaneView::Lx;
     set_pane_cwd(&mut state, pane, "/root");
     sync_lx_mention_root(&mut state, pane);
     // 无 @ 触发：不发起。
@@ -4980,14 +4793,15 @@ fn lx_mention_scan_request_only_when_visible_and_triggered() {
     // 在途（未回执）时不再重复发起。
     assert!(take_lx_mention_scan_requests(&mut state).is_empty());
     // 切到终端视图不发起。
-    toggle_pane_view(&mut state, pane);
+    state.pane_mut_anywhere(pane).expect("pane").view = PaneView::Terminal;
     assert!(take_lx_mention_scan_requests(&mut state).is_empty());
 }
 
 #[test]
 fn lx_mention_root_change_invalidates_inflight_result() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
+    state.pane_mut_anywhere(pane).expect("pane").view = PaneView::Lx;
     set_pane_cwd(&mut state, pane, "/a");
     sync_lx_mention_root(&mut state, pane);
     apply_lx_input(&mut state, LxInput::Char('@'));
@@ -5030,7 +4844,7 @@ fn lx_mention_root_change_invalidates_inflight_result() {
 
 #[test]
 fn dropped_btw_scan_result_clears_composer_pending() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     let root = PathBuf::from("/btw-root");
     let (generation, request_root) = {
@@ -5084,6 +4898,7 @@ fn dropped_btw_scan_result_clears_composer_pending() {
 #[test]
 fn lx_mention_results_are_isolated_per_pane() {
     let (mut state, first, second) = demo_two_panes();
+    state.pane_mut_anywhere(second).expect("pane").view = PaneView::Lx;
     set_pane_cwd(&mut state, first, "/one");
     set_pane_cwd(&mut state, second, "/two");
     sync_lx_mention_root(&mut state, first);
@@ -5113,6 +4928,7 @@ fn lx_mention_results_are_isolated_per_pane() {
 #[test]
 fn lx_mention_scan_ignored_after_pane_removed() {
     let (mut state, _, second) = demo_two_panes();
+    state.pane_mut_anywhere(second).expect("pane").view = PaneView::Lx;
     set_pane_cwd(&mut state, second, "/two");
     sync_lx_mention_root(&mut state, second);
     apply_lx_input(&mut state, LxInput::Char('@'));
@@ -5134,8 +4950,9 @@ fn lx_mention_scan_ignored_after_pane_removed() {
 
 #[test]
 fn lx_mention_no_root_yields_no_candidates() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
+    state.pane_mut_anywhere(pane).expect("pane").view = PaneView::Lx;
     state.workspaces[0].cwd = None;
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.cwd = None;
@@ -5150,7 +4967,7 @@ fn lx_mention_no_root_yields_no_candidates() {
 
 #[test]
 fn lx_shift_enter_enters_folder_when_panel_open_else_newline() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     set_pane_cwd(&mut state, pane, "/root");
     // 面板未打开：Shift+Enter 换行。
@@ -5184,7 +5001,7 @@ fn lx_shift_enter_enters_folder_when_panel_open_else_newline() {
 
 #[test]
 fn lx_enter_accepts_mention_and_leaves_trailing_space() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     set_pane_cwd(&mut state, pane, "/root");
     seed_lx_mention(
@@ -5205,7 +5022,7 @@ fn lx_enter_accepts_mention_and_leaves_trailing_space() {
 
 #[test]
 fn lx_mention_escape_keeps_query_and_does_not_insert_newline() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     set_pane_cwd(&mut state, pane, "/root");
     seed_lx_mention(
@@ -5225,7 +5042,7 @@ fn lx_mention_escape_keeps_query_and_does_not_insert_newline() {
 
 #[test]
 fn lx_mention_wheel_scrolls_viewport_not_input() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     set_pane_cwd(&mut state, pane, "/root");
     let entries: Vec<MentionEntry> = (0..10)
@@ -5254,7 +5071,7 @@ fn lx_mention_wheel_scrolls_viewport_not_input() {
 
 #[test]
 fn lx_mention_mouse_select_accepts_candidate() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     set_pane_cwd(&mut state, pane, "/root");
     seed_lx_mention(
@@ -5278,7 +5095,7 @@ fn lx_mention_mouse_select_accepts_candidate() {
 
 #[test]
 fn lx_mention_rejects_stale_select_without_panel() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     set_pane_cwd(&mut state, pane, "/root");
     // 无面板时点选不应改写输入。
@@ -5289,7 +5106,7 @@ fn lx_mention_rejects_stale_select_without_panel() {
 #[test]
 fn lx_paste_panel_keeps_priority_over_mention() {
     use crate::app::paste::{PasteCandidate, PasteCandidateKind};
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     set_pane_cwd(&mut state, pane, "/root");
     seed_lx_mention(
@@ -5326,7 +5143,7 @@ fn lx_paste_panel_keeps_priority_over_mention() {
 #[test]
 fn lx_shift_enter_does_not_newline_when_mention_panel_visible() {
     // 扫描中（缓存未到）：状态行可见即吞键。
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let pane = state.active_tab().layout.focus();
     set_pane_cwd(&mut state, pane, "/root");
     sync_lx_mention_root(&mut state, pane);
@@ -5383,7 +5200,7 @@ fn lx_shift_enter_does_not_newline_when_mention_panel_visible() {
 
 #[test]
 fn lx_slash_panel_opens_filters_and_closes_on_slash_delete() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "/".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -5454,7 +5271,7 @@ fn lx_slash_fuzzy_matches_subsequence_and_aliases() {
 #[test]
 fn lx_slash_alias_opens_target_command() {
     // 输入 `/session`（/resume 的别名）后回车：执行 resume（打开历史面板）。
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "/session".chars() {
         apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -5485,7 +5302,7 @@ fn lx_slash_alias_opens_target_command() {
 
 /// 准备带三条全局历史的 demo 状态（末尾为最近使用）。
 fn history_state() -> AppState {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for text in ["one", "two", "three"] {
         state.prompt_history.record(text);
     }
@@ -5593,15 +5410,17 @@ fn lx_history_is_global_across_panes() {
 fn lx_history_cursor_is_per_pane_while_entries_are_shared() {
     let mut state = history_state();
     let first = state.active_tab().layout.focus();
+    state.pane_mut_anywhere(first).expect("pane").view = PaneView::Lx;
     let second = state
         .active_tab_mut()
         .split_pane(first, Direction::Horizontal)
         .expect("split");
-    // 两窗格都在 lx 视图（split 继承源窗格视图）。
+    // split_pane 始终生成终端窗格；该用例显式设置 Lx 以验证多 Lx 窗格游标隔离。
     assert_eq!(
         state.pane_anywhere(second).expect("pane").view,
-        PaneView::Lx
+        PaneView::Terminal
     );
+    state.pane_mut_anywhere(second).expect("pane").view = PaneView::Lx;
 
     // 窗格 A 翻到第 2 条。
     state.active_tab_mut().layout.focus_pane(first);
@@ -5628,7 +5447,7 @@ fn lx_history_cursor_is_per_pane_while_entries_are_shared() {
 fn select_right_tab_preserves_prompt_content() {
     use crate::app::prompt::{PromptItem, PromptPage};
 
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     // 视口压到 6 行、正文灌到溢出：滚动位置必须是**非零**才有说服力。
     state.prompt.resize(40, 6);
     let mut item = PromptItem::single(7, None, "paged", "alpha");
@@ -5702,7 +5521,7 @@ fn select_right_tab_preserves_prompt_content() {
 
 #[test]
 fn focus_prompt_switches_back_to_prompt_tab() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     assert!(select_right_tab(&mut state, RightTab::Todo));
     assert_eq!(state.right_tab, RightTab::Todo);
     focus_prompt(&mut state);
@@ -5714,7 +5533,7 @@ fn focus_prompt_switches_back_to_prompt_tab() {
 fn select_right_tab_commits_rename_and_clears_transient_state() {
     use crate::app::prompt::{PromptItem, PromptPage};
 
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.prompt.resize(40, 10);
     let mut item = PromptItem::single(7, None, "paged", "alpha");
     item.pages.push(PromptPage::saved(70, "Page 2", "beta"));
@@ -5795,7 +5614,7 @@ fn select_right_tab_clears_each_transient_panel() {
         ("粘贴", open_paste_panel),
     ];
     for (label, open) in openers {
-        let mut state = AppState::demo();
+        let mut state = demo_lx();
         state.prompt.resize(40, 8);
         focus_prompt(&mut state);
         open(&mut state);
@@ -5820,7 +5639,7 @@ fn select_right_tab_clears_each_transient_panel() {
 
 #[test]
 fn select_right_tab_same_tab_is_noop() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     state.effects.clear();
     focus_prompt(&mut state);
 
@@ -5840,7 +5659,7 @@ fn select_right_tab_same_tab_is_noop() {
 
 #[test]
 fn lx_document_navigation_and_document_selection() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     for ch in "first\nsecond".chars() {
         apply_lx_input(
             &mut state,
@@ -5874,7 +5693,7 @@ fn lx_document_navigation_and_document_selection() {
 
 #[test]
 fn cut_in_new_workspace_resets_inline_confirmation() {
-    let mut state = AppState::demo();
+    let mut state = demo_lx();
     let dir = std::env::temp_dir();
     open_new_workspace_dialog(&mut state);
     if let Some(Overlay::NewWorkspace(ref mut dialog)) = state.overlay {

@@ -27,15 +27,6 @@ fn view_for(state: &AppState) -> ViewLayout {
     )
 }
 
-fn pane_rects(state: &AppState, view: &ViewLayout) -> Vec<(PaneId, Rect)> {
-    crate::tiling::pane_rects(
-        &state.active_tab().layout,
-        view.main_content,
-        crate::ui::test_support::desktop_config().min_pane_width,
-        crate::ui::test_support::desktop_config().min_pane_height,
-    )
-}
-
 /// 渲染一帧并返回缓冲。
 fn render_buffer(state: &AppState) -> ratatui::buffer::Buffer {
     let config = crate::ui::test_support::desktop_config();
@@ -59,15 +50,14 @@ fn collapse_area(view: &ViewLayout, target: ui::CollapseTarget) -> Rect {
 fn hits_collapse_buttons_and_misses_content() {
     let state = AppState::demo();
     let view = view_for(&state);
-    let rects = pane_rects(&state, &view);
     let area = collapse_area(&view, ui::CollapseTarget::Sidebar);
     assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, area.x + 1, area.y),
+        target_at(&view, &state, SCREEN, area.x + 1, area.y),
         Some(TooltipTarget::CollapseSidebar)
     );
     let pane_point = (view.main_content.x + 2, view.main_content.y + 2);
     assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, pane_point.0, pane_point.1),
+        target_at(&view, &state, SCREEN, pane_point.0, pane_point.1),
         None
     );
 }
@@ -76,55 +66,32 @@ fn hits_collapse_buttons_and_misses_content() {
 fn hits_swap_prompt_button() {
     let state = AppState::demo();
     let view = view_for(&state);
-    let rects = pane_rects(&state, &view);
     let button = ui::swap_button(&view).expect("swap button visible");
     assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, button.x, button.y),
+        target_at(&view, &state, SCREEN, button.x, button.y),
         Some(TooltipTarget::SwapPromptSide)
     );
 }
 
 #[test]
-fn hits_pane_toggle_add_workspace_tab_bar_and_exit() {
+fn hits_add_workspace_tab_bar_and_exit() {
     let state = AppState::demo();
     let view = view_for(&state);
-    let rects = pane_rects(&state, &view);
-    let pane = state.active_tab().layout.focus();
-    let toggle = main_content::toggle_button(
-        rects
-            .iter()
-            .find(|(id, _)| *id == pane)
-            .expect("focused pane has rect")
-            .1,
-    )
-    .expect("toggle button visible");
-    assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, toggle.x, toggle.y),
-        Some(TooltipTarget::PaneToggle(pane))
-    );
-
     let add_workspace = left_panel::add_workspace_button(&view).expect("add workspace visible");
     assert_eq!(
-        target_at(
-            &view,
-            &state,
-            &rects,
-            SCREEN,
-            add_workspace.x + 1,
-            add_workspace.y
-        ),
+        target_at(&view, &state, SCREEN, add_workspace.x + 1, add_workspace.y),
         Some(TooltipTarget::AddWorkspace)
     );
 
     let bar = tab_bar::layout(&view, state.active_workspace(), state.tab_scroll);
     let add = bar.add.expect("add tab visible");
     assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, add.x, add.y),
+        target_at(&view, &state, SCREEN, add.x, add.y),
         Some(TooltipTarget::AddTab)
     );
     let exit = ui::exit_button(&view).expect("exit visible");
     assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, exit.x + 1, exit.y),
+        target_at(&view, &state, SCREEN, exit.x + 1, exit.y),
         Some(TooltipTarget::Exit)
     );
 }
@@ -133,7 +100,6 @@ fn hits_pane_toggle_add_workspace_tab_bar_and_exit() {
 fn hits_prompt_toolbar_and_pin_but_not_when_collapsed() {
     let mut state = AppState::demo();
     let view = view_for(&state);
-    let rects = pane_rects(&state, &view);
     let undo = geometry::prompt_toolbar_button_rect(
         view.right_panel,
         geometry::PromptToolbarButton::Undo,
@@ -142,21 +108,20 @@ fn hits_prompt_toolbar_and_pin_but_not_when_collapsed() {
     )
     .expect("undo button visible");
     assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, undo.x, undo.y),
+        target_at(&view, &state, SCREEN, undo.x, undo.y),
         Some(TooltipTarget::PromptUndo)
     );
     let pin = ui::prompt_pin_button(view.right_panel, state.prompt_pinned.is_some())
         .expect("pin button visible");
     assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, pin.x, pin.y),
+        target_at(&view, &state, SCREEN, pin.x, pin.y),
         Some(TooltipTarget::PromptPin)
     );
 
     state.prompt_collapsed = true;
     let view = view_for(&state);
-    let rects = pane_rects(&state, &view);
     assert!(
-        targets(&view, &state, &rects, SCREEN)
+        targets(&view, &state, SCREEN)
             .iter()
             .all(|(target, _)| !matches!(
                 target,
@@ -254,7 +219,7 @@ fn referenced_menu_has_no_tooltip_targets_and_search_copy_path_arms() {
     let layout = ui::overlay::referenced_menu_layout(SCREEN, menu);
     let row = layout.rows[0];
     assert_eq!(
-        target_at(&view_for(&state), &state, &[], SCREEN, row.x, row.y),
+        target_at(&view_for(&state), &state, SCREEN, row.x, row.y),
         None
     );
 
@@ -286,7 +251,6 @@ fn referenced_menu_has_no_tooltip_targets_and_search_copy_path_arms() {
         target_at(
             &view_for(&state),
             &state,
-            &[],
             SCREEN,
             layout.copy_path.x,
             layout.copy_path.y
@@ -337,11 +301,6 @@ fn hint_flips_with_state() {
         text::tooltip_hint(TooltipTarget::CollapseSidebar, &state),
         "expand sidebar"
     );
-    let pane = state.active_tab().layout.focus();
-    assert_eq!(
-        text::tooltip_hint(TooltipTarget::PaneToggle(pane), &state),
-        "switch to terminal"
-    );
     assert_eq!(
         text::tooltip_hint(TooltipTarget::PromptTemplateStatus, &state),
         "cycle block status"
@@ -366,7 +325,6 @@ fn hits_template_block_buttons_via_prompt_text_area() {
         .prompt
         .insert_str("&&& addTemplate --start\n# add\n&&& addTemplate --end");
     let view = view_for(&state);
-    let rects = pane_rects(&state, &view);
     let area = geometry::prompt_text_rect(view.right_panel);
     let hits = ui::right_panel::prompt::template_buttons(&state.prompt, area);
     assert_eq!(hits.len(), 3, "复制、清理、删除按钮可见");
@@ -375,17 +333,13 @@ fn hits_template_block_buttons_via_prompt_text_area() {
         .find(|hit| hit.button == ui::right_panel::prompt::TemplateBlockButton::Copy)
         .expect("copy button visible");
     assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, copy.rect.x, copy.rect.y),
+        target_at(&view, &state, SCREEN, copy.rect.x, copy.rect.y),
         Some(TooltipTarget::TemplateButton {
             line: copy.line,
             button: TemplateButtonKind::Copy,
         })
     );
-    assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, 0, 0),
-        None,
-        "边框角不命中"
-    );
+    assert_eq!(target_at(&view, &state, SCREEN, 0, 0), None, "边框角不命中");
 }
 
 #[test]
@@ -396,11 +350,10 @@ fn hits_title_row_page_title_and_page_controls_for_tooltips() {
         .prompt
         .set_text("&&& addTemplate --start\n{title: MyPage}\n&&& addTemplate --end");
     let view = view_for(&state);
-    let rects = pane_rects(&state, &view);
     let rect = ui::right_panel::prompt::frame::prompt_status_rect(view.right_panel, &state)
         .expect("page title rect");
     assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, rect.x, rect.y),
+        target_at(&view, &state, SCREEN, rect.x, rect.y),
         Some(TooltipTarget::PromptTemplateStatus)
     );
 
@@ -424,14 +377,7 @@ fn hits_title_row_page_title_and_page_controls_for_tooltips() {
         ),
     ] {
         assert_eq!(
-            target_at(
-                &view,
-                &state,
-                &rects,
-                SCREEN,
-                control_rect.x,
-                control_rect.y
-            ),
+            target_at(&view, &state, SCREEN, control_rect.x, control_rect.y),
             Some(expected)
         );
         assert_eq!(text::tooltip_hint(expected, &state), hint);
@@ -461,7 +407,6 @@ fn hits_block_buttons_via_prompt_text_area() {
         .prompt
         .insert_str("+++ supplement --start\nbody\n+++ supplement --end");
     let view = view_for(&state);
-    let rects = pane_rects(&state, &view);
     let area = geometry::prompt_text_rect(view.right_panel);
     let hits = ui::right_panel::prompt::block_buttons(&state.prompt, area);
     assert_eq!(hits.len(), 3, "复制、清理、删除按钮可见");
@@ -470,7 +415,7 @@ fn hits_block_buttons_via_prompt_text_area() {
         .find(|hit| hit.button == ui::right_panel::prompt::BlockButton::Clean)
         .expect("clean button visible");
     assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, clean.rect.x, clean.rect.y),
+        target_at(&view, &state, SCREEN, clean.rect.x, clean.rect.y),
         Some(TooltipTarget::BlockButton {
             line: clean.line,
             button: BlockButtonKind::Clean,
@@ -524,11 +469,10 @@ fn prompt_bound_todo_body_does_not_trigger_tooltip_while_collapse_still_does() {
     ));
 
     let view = view_for(&state);
-    let rects = pane_rects(&state, &view);
     let body = ui::right_panel::prompt::frame::prompt_todo_body_rect(view.right_panel, &state)
         .expect("bound todo body rect");
     assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, body.x + 1, body.y),
+        target_at(&view, &state, SCREEN, body.x + 1, body.y),
         None,
         "底部 todo 条目正文悬停不显示 tooltip"
     );
@@ -537,7 +481,7 @@ fn prompt_bound_todo_body_does_not_trigger_tooltip_while_collapse_still_does() {
         ui::right_panel::prompt::frame::prompt_todo_collapse_rect(view.right_panel, &state)
             .expect("collapse rect");
     assert_eq!(
-        target_at(&view, &state, &rects, SCREEN, collapse.x, collapse.y),
+        target_at(&view, &state, SCREEN, collapse.x, collapse.y),
         Some(TooltipTarget::PromptTodoCollapse)
     );
 }
@@ -561,7 +505,7 @@ fn target_at_returns_none_in_compact_mode() {
     );
     let web = ui::web_button(&view, &state).expect("web button visible");
     assert_eq!(
-        target_at(&view, &state, &[], Rect::new(0, 0, 100, 24), web.x, web.y),
+        target_at(&view, &state, Rect::new(0, 0, 100, 24), web.x, web.y),
         None
     );
 }

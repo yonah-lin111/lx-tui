@@ -3,7 +3,7 @@
 //! 系统事件步骤卡片（与 [`super::compact`] / [`super::model_switch`] / [`super::rewind`] 共用
 //! [`super::system_event::SystemCard`]）：
 //! - 标题行：菱形标记 `◆`（`StepKind::System`）+ `Permission switched`（accent）；
-//! - 元信息默认可见：目标权限/时间、完整跃迁链（`Read-only -> Workspace -> Full`）；
+//! - 元信息默认可见：目标权限/时间、完整跃迁链（`Read Only -> Workspace Write -> Full Access`）；
 //! - 正文为注入的 `<system-update>` 文本（折叠 / 展开同工具输出与模型切换卡片）。
 
 use crate::app::state::PermissionSwitchNoticeView;

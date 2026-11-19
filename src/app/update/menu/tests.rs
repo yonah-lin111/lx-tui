@@ -4,18 +4,15 @@ use super::*;
 
 use crate::app::actions::OverlayKey;
 use crate::app::prompt::{PromptItem, PromptPage, PromptPageId, PromptTree};
-use crate::app::state::{AgentPromptRef, AgentTitleOverride, AiWebSite, ChatMessageView, LxEntry};
+use crate::app::state::{AgentPromptRef, AgentTitleOverride, ChatMessageView, PaneView};
 use crate::app::update::{
-    apply_overlay_key, apply_overlay_paste, clear_agent_title_input, new_session,
-    on_session_loaded_full, update_pane_agent,
+    apply_overlay_key, apply_overlay_paste, clear_agent_title_input, on_session_loaded_full,
+    update_pane_agent,
 };
 use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
 
-fn lx_kind() -> SidebarAgentKind {
-    SidebarAgentKind::Lx {
-        entry: LxEntry::Native,
-        ai_web_site: AiWebSite::Deepseek,
-    }
+fn lx_kind() -> AgentKind {
+    AgentKind::Lx
 }
 
 fn snapshot(kind: AgentKind, state: AgentState, title: Option<&str>) -> PaneAgentSnapshot {
@@ -40,21 +37,13 @@ fn bound(text: &str, item_id: i64, page_id: i64) -> AgentTitleOverride {
     }
 }
 
-fn set_lx_session(state: &mut AppState, pane: PaneId, session: &str) {
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .lx
-        .chat
-        .session_id = Some(session.to_string());
+fn set_lx_agent(state: &mut AppState, pane: PaneId, session: &str) {
+    let target = state.pane_mut_anywhere(pane).expect("pane");
+    target.lx.chat.session_id = Some(session.to_string());
+    target.agent = Some(snapshot(AgentKind::Lx, AgentState::Idle, None));
 }
 
-fn set_override(
-    state: &mut AppState,
-    pane: PaneId,
-    kind: SidebarAgentKind,
-    title: AgentTitleOverride,
-) {
+fn set_override(state: &mut AppState, pane: PaneId, kind: AgentKind, title: AgentTitleOverride) {
     state
         .pane_mut_anywhere(pane)
         .expect("pane")
@@ -89,7 +78,7 @@ fn split_pane(state: &mut AppState, source: PaneId) -> PaneId {
         .expect("split pane")
 }
 
-fn agent_entry_index(state: &AppState, pane: PaneId, kind: SidebarAgentKind) -> usize {
+fn agent_entry_index(state: &AppState, pane: PaneId, kind: AgentKind) -> usize {
     state
         .agent_entries()
         .iter()
@@ -150,7 +139,7 @@ fn chat_message(id: &str) -> ChatMessageView {
 fn lx_agent_menu_offers_edit_and_close_without_binding() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     state.agent_scroll_drag = Some(3);
 
     open_agent_menu(&mut state, 0, (3, 4));
@@ -159,6 +148,7 @@ fn lx_agent_menu_offers_edit_and_close_without_binding() {
         menu_commands(&state),
         vec![
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent
         ]
@@ -193,11 +183,7 @@ fn terminal_agent_menu_offers_close_with_multiple_panes() {
             Some("claude"),
         )),
     );
-    let index = agent_entry_index(
-        &state,
-        second,
-        SidebarAgentKind::Terminal(AgentKind::Claude),
-    );
+    let index = agent_entry_index(&state, second, AgentKind::Claude);
 
     open_agent_menu(&mut state, index, (1, 1));
 
@@ -221,7 +207,7 @@ fn terminal_agent_menu_offers_close_for_last_pane() {
         pane,
         Some(snapshot(AgentKind::Codex, AgentState::Idle, Some("codex"))),
     );
-    let index = agent_entry_index(&state, pane, SidebarAgentKind::Terminal(AgentKind::Codex));
+    let index = agent_entry_index(&state, pane, AgentKind::Codex);
 
     open_agent_menu(&mut state, index, (0, 0));
 
@@ -240,7 +226,7 @@ fn terminal_agent_menu_offers_close_for_last_pane() {
 fn bound_title_adds_open_prompt_after_edit_title() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     seed_recent_page(
         &mut state,
         7,
@@ -257,6 +243,7 @@ fn bound_title_adds_open_prompt_after_edit_title() {
         menu_commands(&state),
         vec![
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
@@ -289,10 +276,10 @@ fn terminal_bound_title_adds_open_prompt_and_opens_page() {
     set_override(
         &mut state,
         pane,
-        SidebarAgentKind::Terminal(AgentKind::Claude),
+        AgentKind::Claude,
         bound("Auth Flow", 7, 9),
     );
-    let index = agent_entry_index(&state, pane, SidebarAgentKind::Terminal(AgentKind::Claude));
+    let index = agent_entry_index(&state, pane, AgentKind::Claude);
 
     open_agent_menu(&mut state, index, (0, 0));
     assert_eq!(
@@ -326,7 +313,7 @@ fn terminal_bound_title_adds_open_prompt_and_opens_page() {
 fn custom_title_offers_remove_title_without_open_prompt() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     seed_recent_page(
         &mut state,
         7,
@@ -343,6 +330,7 @@ fn custom_title_offers_remove_title_without_open_prompt() {
         menu_commands(&state),
         vec![
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent
@@ -373,7 +361,7 @@ fn custom_title_offers_remove_title_without_open_prompt() {
 fn stale_binding_does_not_add_open_prompt() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     seed_recent_page(
         &mut state,
         7,
@@ -391,6 +379,7 @@ fn stale_binding_does_not_add_open_prompt() {
         menu_commands(&state),
         vec![
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent
@@ -403,7 +392,7 @@ fn stale_binding_does_not_add_open_prompt() {
 fn edit_agent_title_opens_dialog_with_custom_title_and_recent_rows() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     seed_recent_page(
         &mut state,
         7,
@@ -437,7 +426,7 @@ fn edit_agent_title_opens_dialog_with_custom_title_and_recent_rows() {
 fn edit_agent_title_prefills_bound_title_and_selects_recent_row() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     seed_recent_page(
         &mut state,
         7,
@@ -470,7 +459,7 @@ fn edit_agent_title_prefills_bound_title_and_selects_recent_row() {
 fn down_selects_recent_row_and_fills_title() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     seed_recent_page(
         &mut state,
         7,
@@ -504,7 +493,7 @@ fn down_selects_recent_row_and_fills_title() {
 fn typing_after_recent_selection_clears_binding() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     seed_recent_page(
         &mut state,
         7,
@@ -534,7 +523,7 @@ fn typing_after_recent_selection_clears_binding() {
 fn enter_commits_custom_title_and_closes_dialog() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     state
         .pane_mut_anywhere(pane)
         .expect("pane")
@@ -567,7 +556,7 @@ fn enter_commits_custom_title_and_closes_dialog() {
 fn enter_commits_recent_binding_and_enables_open_prompt() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     seed_recent_page(
         &mut state,
         7,
@@ -600,6 +589,7 @@ fn enter_commits_recent_binding_and_enables_open_prompt() {
         menu_commands(&state),
         vec![
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
@@ -612,7 +602,7 @@ fn enter_commits_recent_binding_and_enables_open_prompt() {
 fn unbind_recent_clears_title_and_binding() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     seed_recent_page(
         &mut state,
         7,
@@ -660,6 +650,7 @@ fn unbind_recent_clears_title_and_binding() {
         menu_commands(&state),
         vec![
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent
         ],
@@ -671,7 +662,7 @@ fn unbind_recent_clears_title_and_binding() {
 fn empty_title_clears_override_without_falling_back_to_session_title() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
         target.lx.chat.session_title = Some("Auto title".to_string());
@@ -684,7 +675,7 @@ fn empty_title_clears_override_without_falling_back_to_session_title() {
 
     assert!(state.overlay.is_none());
     let target = state.pane_anywhere(pane).expect("pane");
-    assert_eq!(target.lx.chat.agent_title_override, None);
+    assert_eq!(target.terminal_agent_title, None);
     assert_eq!(target.agent_display_title(lx_kind()), None);
 }
 
@@ -692,7 +683,7 @@ fn empty_title_clears_override_without_falling_back_to_session_title() {
 fn open_prompt_opens_bound_page_in_prompt_panel() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     seed_recent_page(
         &mut state,
         7,
@@ -726,7 +717,7 @@ fn open_prompt_opens_bound_page_in_prompt_panel() {
 fn open_prompt_is_noop_when_page_disappeared_after_menu_opened() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     seed_recent_page(
         &mut state,
         7,
@@ -756,7 +747,7 @@ fn open_prompt_is_noop_when_page_disappeared_after_menu_opened() {
 fn close_agent_requires_inline_confirmation() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     open_agent_menu(&mut state, 0, (0, 0));
     select_command(&mut state, MenuCommand::CloseAgent);
 
@@ -785,9 +776,9 @@ fn close_agent_requires_inline_confirmation() {
 
     assert_eq!(activate_menu(&mut state), None);
     assert!(state.overlay.is_none());
-    assert_eq!(
-        state.pane_anywhere(pane).expect("pane").lx.chat.session_id,
-        None
+    assert!(
+        state.pane_anywhere(pane).is_none(),
+        "第二次触发关闭窗格（lx 是普通终端 Agent）"
     );
 }
 
@@ -795,7 +786,7 @@ fn close_agent_requires_inline_confirmation() {
 fn changing_menu_selection_resets_confirmation() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     open_agent_menu(&mut state, 0, (0, 0));
     select_command(&mut state, MenuCommand::CloseAgent);
     assert_eq!(activate_menu(&mut state), None);
@@ -823,10 +814,10 @@ fn changing_menu_selection_resets_confirmation() {
 }
 
 #[test]
-fn lx_close_agent_resets_session_view_without_deleting_db_session() {
+fn lx_close_agent_closes_pane_without_deleting_db_session() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     state
         .pane_mut_anywhere(pane)
         .expect("pane")
@@ -840,9 +831,10 @@ fn lx_close_agent_resets_session_view_without_deleting_db_session() {
     activate_menu(&mut state);
     activate_menu(&mut state);
 
-    let target = state.pane_anywhere(pane).expect("pane must be kept");
-    assert_eq!(target.lx.chat.session_id, None);
-    assert!(target.lx.chat.messages.is_empty());
+    assert!(
+        state.pane_anywhere(pane).is_none(),
+        "lx 作为普通终端 Agent，关闭条目即关闭窗格"
+    );
     assert!(
         !state
             .effects
@@ -850,7 +842,15 @@ fn lx_close_agent_resets_session_view_without_deleting_db_session() {
             .any(|effect| matches!(effect, Effect::DeleteChatSession { .. })),
         "关闭条目不得删除 DB 会话"
     );
-    assert!(state.active_tab().pane(pane).is_some());
+    let workspace = &state.workspaces[0];
+    assert_eq!(workspace.tabs.len(), 1, "工作区保留一个空白标签");
+    let root = workspace.tabs[0]
+        .root_pane()
+        .expect("replacement root pane");
+    assert_eq!(
+        state.pane_anywhere(root).expect("root pane").view,
+        PaneView::Terminal
+    );
 }
 
 #[test]
@@ -867,11 +867,7 @@ fn terminal_close_agent_removes_only_target_pane() {
             Some("claude"),
         )),
     );
-    let index = agent_entry_index(
-        &state,
-        second,
-        SidebarAgentKind::Terminal(AgentKind::Claude),
-    );
+    let index = agent_entry_index(&state, second, AgentKind::Claude);
     open_agent_menu(&mut state, index, (0, 0));
     select_command(&mut state, MenuCommand::CloseAgent);
 
@@ -899,7 +895,7 @@ fn terminal_close_agent_in_sole_pane_closes_tab() {
     );
     create_tab(&mut state);
     state.active_workspace_mut().active_tab = 0;
-    let index = agent_entry_index(&state, pane, SidebarAgentKind::Terminal(AgentKind::Claude));
+    let index = agent_entry_index(&state, pane, AgentKind::Claude);
     open_agent_menu(&mut state, index, (0, 0));
     select_command(&mut state, MenuCommand::CloseAgent);
 
@@ -913,12 +909,12 @@ fn terminal_close_agent_in_sole_pane_closes_tab() {
     let root = workspace.tabs[0].root_pane().expect("remaining root pane");
     assert_eq!(
         state.pane_anywhere(root).expect("root pane").view,
-        PaneView::Lx,
-        "保留的是新建的空白 lx 标签"
+        PaneView::Terminal,
+        "保留的是新建的空白终端标签"
     );
 }
 
-/// 终端 Agent 是工作区唯一标签的唯一窗格：替换为空白 lx 标签，工作区仍有一个标签。
+/// 终端 Agent 是工作区唯一标签的唯一窗格：替换为空白终端标签，工作区仍有一个标签。
 #[test]
 fn terminal_close_agent_in_last_tab_replaces_with_blank_tab() {
     let mut state = AppState::demo();
@@ -928,7 +924,7 @@ fn terminal_close_agent_in_last_tab_replaces_with_blank_tab() {
         pane,
         Some(snapshot(AgentKind::Codex, AgentState::Idle, Some("codex"))),
     );
-    let index = agent_entry_index(&state, pane, SidebarAgentKind::Terminal(AgentKind::Codex));
+    let index = agent_entry_index(&state, pane, AgentKind::Codex);
     open_agent_menu(&mut state, index, (0, 0));
     select_command(&mut state, MenuCommand::CloseAgent);
 
@@ -944,7 +940,7 @@ fn terminal_close_agent_in_last_tab_replaces_with_blank_tab() {
         .expect("replacement root pane");
     assert_eq!(
         state.pane_anywhere(root).expect("root pane").view,
-        PaneView::Lx
+        PaneView::Terminal
     );
 }
 
@@ -953,12 +949,12 @@ fn close_agent_skips_target_that_disappeared_after_menu_opened() {
     let mut state = AppState::demo();
     let first = state.active_tab().layout.focus();
     let second = split_pane(&mut state, first);
-    set_lx_session(&mut state, first, "session-1");
-    set_lx_session(&mut state, second, "session-2");
+    set_lx_agent(&mut state, first, "session-1");
+    set_lx_agent(&mut state, second, "session-2");
     let index = agent_entry_index(&state, second, lx_kind());
     open_agent_menu(&mut state, index, (0, 0));
 
-    assert!(new_session(&mut state, second));
+    state.pane_mut_anywhere(second).expect("pane").agent = None;
     assert!(
         !state
             .agent_entries()
@@ -1014,7 +1010,7 @@ fn close_agent_requires_confirmation_but_edit_title_does_not() {
 fn session_switch_closes_agent_menu_and_title_dialog() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-a");
+    set_lx_agent(&mut state, pane, "session-a");
     open_agent_menu(&mut state, 0, (0, 0));
     assert!(matches!(state.overlay, Some(Overlay::Menu(_))));
 
@@ -1039,7 +1035,7 @@ fn terminal_kind_change_closes_agent_menu() {
         pane,
         Some(snapshot(AgentKind::Claude, AgentState::Idle, None)),
     );
-    let index = agent_entry_index(&state, pane, SidebarAgentKind::Terminal(AgentKind::Claude));
+    let index = agent_entry_index(&state, pane, AgentKind::Claude);
     open_agent_menu(&mut state, index, (0, 0));
     assert!(matches!(state.overlay, Some(Overlay::Menu(_))));
 
@@ -1056,14 +1052,9 @@ fn terminal_kind_change_closes_agent_menu() {
 fn commit_after_target_lost_keeps_dialog_and_does_not_write_title() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-a");
+    set_lx_agent(&mut state, pane, "session-a");
     open_agent_title_dialog(&mut state, 0, 0, pane, lx_kind());
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .lx
-        .chat
-        .session_id = None;
+    state.pane_mut_anywhere(pane).expect("pane").agent = None;
 
     apply_overlay_key(&mut state, OverlayKey::Enter);
 
@@ -1075,9 +1066,7 @@ fn commit_after_target_lost_keeps_dialog_and_does_not_write_title() {
         state
             .pane_anywhere(pane)
             .expect("pane")
-            .lx
-            .chat
-            .agent_title_override,
+            .terminal_agent_title,
         None
     );
 }
@@ -1086,7 +1075,7 @@ fn commit_after_target_lost_keeps_dialog_and_does_not_write_title() {
 fn pasting_same_bound_title_keeps_recent_binding() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     seed_recent_page(
         &mut state,
         7,
@@ -1123,7 +1112,7 @@ fn pasting_same_bound_title_keeps_recent_binding() {
 fn escape_cancels_title_dialog_without_committing() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     open_agent_title_dialog(&mut state, 0, 0, pane, lx_kind());
     if let Some(Overlay::AgentTitle(dialog)) = state.overlay.as_mut() {
         dialog.input = TextInput::new("Draft title");
@@ -1136,9 +1125,7 @@ fn escape_cancels_title_dialog_without_committing() {
         state
             .pane_anywhere(pane)
             .expect("pane")
-            .lx
-            .chat
-            .agent_title_override,
+            .terminal_agent_title,
         None,
         "Esc 不得提交标题"
     );
@@ -1148,7 +1135,7 @@ fn escape_cancels_title_dialog_without_committing() {
 fn up_from_no_recent_selection_binds_last_row() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     let page_a = PromptPage::saved_at(9, "Auth Flow", "body", 100);
     let page_b = PromptPage::saved_at(10, "Deploy Plan", "body", 200);
     let panel = &mut state.active_workspace_mut().prompt_panel;
@@ -1204,7 +1191,7 @@ fn terminal_agent_edit_title_commits_without_effects_or_snapshot_changes() {
             Some("Claude OSC"),
         )),
     );
-    let index = agent_entry_index(&state, pane, SidebarAgentKind::Terminal(AgentKind::Claude));
+    let index = agent_entry_index(&state, pane, AgentKind::Claude);
     open_agent_menu(&mut state, index, (0, 0));
     select_command(&mut state, MenuCommand::EditAgentTitle);
     activate_menu(&mut state);
@@ -1260,7 +1247,7 @@ fn agents_blank_menu_offers_only_new_agent() {
 fn new_agent_menu_command_opens_dialog_with_installed_snapshot() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    set_lx_session(&mut state, pane, "session-1");
+    set_lx_agent(&mut state, pane, "session-1");
     state.installed_agents = vec![
         crate::detect::InstalledAgent {
             kind: AgentKind::Claude,

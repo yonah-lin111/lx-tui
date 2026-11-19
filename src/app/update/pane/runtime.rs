@@ -4,14 +4,13 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::app::effects::Effect;
-use crate::app::state::{AppState, PaneKind, PaneView, PendingAgentLaunch, SidebarAgentKind};
-use crate::detect::{AgentState, PaneAgentSnapshot, identify_agent, launch_names};
+use crate::app::state::{AppState, PaneKind, PendingAgentLaunch};
+use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot, identify_agent, launch_names};
 use crate::terminal::Terminal;
 use crate::tiling::PaneId;
 
 use super::super::selection::clear_selection;
 use super::super::workspace::{self, AGENT_LAUNCH_DELAY};
-use super::toggle_pane_view;
 
 const RESTART_AGENT_RESTORE_GRACE: Duration = Duration::from_secs(5);
 
@@ -89,6 +88,11 @@ pub fn update_pane_agent(
             }
             let cmd_matches_next = pane.terminal_agent_command.as_deref().and_then(|cmd| {
                 identify_agent(cmd)
+                    .or_else(|| {
+                        shlex::split(cmd)
+                            .and_then(|tokens| tokens.into_iter().next())
+                            .and_then(|token| identify_agent(&token))
+                    })
                     .or_else(|| cmd.split_whitespace().next().and_then(identify_agent))
             }) == Some(next.kind);
             if !cmd_matches_next && (previous_kind != Some(next.kind) || was_exited) {
@@ -115,16 +119,12 @@ pub fn restart_terminal_agent(
     workspace_index: usize,
     tab: usize,
     pane_id: PaneId,
-    kind: SidebarAgentKind,
+    agent_kind: AgentKind,
 ) -> bool {
-    let SidebarAgentKind::Terminal(agent_kind) = kind else {
-        return false;
-    };
     if state.active_workspace != workspace_index
-        || !state
-            .agent_entries()
-            .iter()
-            .any(|entry| entry.tab_index == tab && entry.pane_id == pane_id && entry.kind == kind)
+        || !state.agent_entries().iter().any(|entry| {
+            entry.tab_index == tab && entry.pane_id == pane_id && entry.kind == agent_kind
+        })
     {
         return false;
     }
@@ -188,8 +188,8 @@ pub fn restart_terminal_agent(
     true
 }
 
-/// 点击 Agents 条目：切到所属标签、聚焦窗格、将窗格主视图切至条目对应的 `target_view`（`Lx` 或 `Terminal`）、收回 prompt 焦点；返回是否成功。
-pub fn focus_agent_pane_view(state: &mut AppState, pane: PaneId, target_view: PaneView) -> bool {
+/// 点击 Agents 条目：切到所属标签、聚焦窗格、收回 prompt 焦点；返回是否成功。
+pub fn focus_agent_pane(state: &mut AppState, pane: PaneId) -> bool {
     let Some(tab_index) = state
         .active_workspace()
         .tabs
@@ -199,23 +199,10 @@ pub fn focus_agent_pane_view(state: &mut AppState, pane: PaneId, target_view: Pa
         return false;
     };
     state.active_workspace_mut().active_tab = tab_index;
-    if state
-        .active_tab()
-        .pane(pane)
-        .is_some_and(|target| target.view != target_view)
-    {
-        toggle_pane_view(state, pane);
-    }
     super::super::focus::focus_pane(state, pane);
     clear_selection(state);
     workspace::mark_workspace_layout_dirty(state, state.active_workspace);
     true
-}
-
-/// 点击 Agents 条目（仅测试兼容）：切到所属标签、聚焦窗格、lx 视图切回终端、收回 prompt 焦点；返回是否成功。
-#[cfg(test)]
-pub fn focus_agent_pane(state: &mut AppState, pane: PaneId) -> bool {
-    focus_agent_pane_view(state, pane, PaneView::Terminal)
 }
 
 /// 把终端窗格视口移动到距内容顶部 `offset` 行（0 为最旧一屏）；返回视口是否移动。

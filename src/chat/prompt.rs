@@ -110,7 +110,7 @@ You are lx, a terminal coding agent in the user's workspace. Be concise, precise
 # Sandbox
 
 - Model `exec_command` calls run in the session sandbox; `write` and `edit` obey the same mode.
-- `workspace-write` (default) allows writing the workspace, temp dir, and configured extra roots; `read-only` blocks writes; `danger-full-access` disables sandboxing.
+- `Workspace Write` (`workspace-write`, default) allows writing the workspace, temp dir, and configured extra roots; `Read Only` (`read-only`) blocks writes; `Full Access` (`danger-full-access`) disables sandboxing.
 - On sandbox denial, prefer writable paths or offline approaches first; if needed, call `exec_command` with `sandbox_permissions: \"require_escalated\"` and a concise user-facing `justification`, adding `prefix_rule` only to skip repeat prompts this session.
 - `with_additional_permissions` grants extra network or file access for one command only: `read` and `write` accept literal absolute paths, while `deny` accepts absolute paths or globs, shrinks access without approval, and overrides read/write.
 - If a sandboxed command fails and lx offers an unsandboxed retry that the user declines, report the original failure honestly without retrying.
@@ -381,8 +381,9 @@ fn push_sandbox_xml(
         Some(plan) => {
             let empty_children = plan.writable_roots.is_empty() && plan.protected.is_empty();
             lines.push(format!(
-                "<sandbox mode=\"{}\" platform=\"{}\" network=\"{}\" escalation=\"{}\"{}>",
+                "<sandbox mode=\"{}\" label=\"{}\" platform=\"{}\" network=\"{}\" escalation=\"{}\"{}>",
                 plan.mode.as_str(),
+                plan.mode.short_label(),
                 plan.support.as_str(),
                 if plan.network_access {
                     "allowed"
@@ -425,8 +426,9 @@ fn push_sandbox_xml(
             let network = settings.network_access
                 || settings.mode == crate::config::sandbox::SandboxMode::DangerFullAccess;
             lines.push(format!(
-                "<sandbox mode=\"{}\" platform=\"{}\" network=\"{}\" escalation=\"{}\" />",
+                "<sandbox mode=\"{}\" label=\"{}\" platform=\"{}\" network=\"{}\" escalation=\"{}\" />",
                 settings.mode.as_str(),
+                settings.mode.short_label(),
                 crate::platform::sandbox::support().as_str(),
                 if network { "allowed" } else { "blocked" },
                 settings.escalation.as_str(),

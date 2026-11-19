@@ -90,12 +90,8 @@ fn item_location(item: &AgentListItem<'_>) -> String {
 fn state_with_bound_title(status: Option<TemplateStatus>) -> AppState {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane exists")
-        .lx
-        .chat
-        .session_id = Some("ses-title-color".to_string());
+    state.pane_mut_anywhere(pane).expect("pane exists").agent =
+        Some(agent_snapshot(AgentKind::Lx, AgentState::Idle));
     let content = match status {
         Some(TemplateStatus::Todo) => {
             "&&& addTemplate --start\n{title: Auth Flow}\n- body\n&&& addTemplate --end"
@@ -160,16 +156,9 @@ fn agent_snapshot(kind: AgentKind, state: AgentState) -> PaneAgentSnapshot {
     }
 }
 
-/// 给当前标签的焦点窗格挂一个终端 Agent 快照并切到终端视图；返回窗格标识。
+/// 给当前标签的焦点窗格挂一个 Agent 快照；返回窗格标识。
 fn add_agent(state: &mut AppState, kind: AgentKind, agent_state: AgentState) -> PaneId {
     let pane = state.active_tab().layout.focus();
-    if state
-        .active_tab()
-        .pane(pane)
-        .is_some_and(|target| target.view == PaneView::Lx)
-    {
-        update::toggle_pane_view(state, pane);
-    }
     update::update_pane_agent(state, pane, Some(agent_snapshot(kind, agent_state)));
     pane
 }
@@ -658,134 +647,84 @@ fn hover_row_gets_selection_background() {
 }
 
 #[test]
-fn lx_entry_only_appears_in_agents_when_session_is_open_and_renders_mode_labels() {
-    use crate::app::state::{AiWebSite, LxEntry};
-
+fn lx_agent_snapshot_is_the_only_lx_sidebar_source() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     assert!(
         agent_items(&state).is_empty(),
-        "welcome page without session must not appear in agents list"
+        "pane without an agent snapshot must not appear in agents list"
     );
 
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.session_id = Some("ses-1".to_string());
-    }
-    let cases = [
-        (LxEntry::Native, AiWebSite::Deepseek, "lx-native"),
-        (LxEntry::Hybrid, AiWebSite::Deepseek, "lx-hybrid"),
-        (LxEntry::Automation, AiWebSite::Deepseek, "lx-automation"),
-        (LxEntry::AiWeb, AiWebSite::Deepseek, "lx-web-deepseek"),
-        (LxEntry::AiWeb, AiWebSite::Gemini, "lx-web-gemini"),
-        (LxEntry::AiWeb, AiWebSite::Grok, "lx-web-grok"),
-    ];
-    for (entry, site, expected_label) in cases {
-        if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-            target.lx.entry = entry;
-            target.lx.ai_web_site = site;
-        }
-        let items = agent_items(&state);
-        assert_eq!(items.len(), 1);
-        assert_eq!(text::sidebar_agent_label(items[0].kind), expected_label);
-        let row = agents_row_text(&state);
-        assert!(
-            row.starts_with(&format!(
-                "{} {} ",
-                text::AGENT_SELECTED_MARKER,
-                text::AGENT_STATUS_RING
-            )),
-            "focused lx session row must show marker and idle ring: {row:?}"
-        );
-    }
+    update::update_pane_agent(
+        &mut state,
+        pane,
+        Some(PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: Some("lx-native · Auth".into()),
+        }),
+    );
+    let items = agent_items(&state);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].label, "lx-native");
+    let row = agents_row_text(&state);
+    assert!(
+        row.contains("lx-native"),
+        "sidebar lx item must show active mode from OSC title: {row:?}"
+    );
+    assert!(
+        row.starts_with(&format!(
+            "{} {} ",
+            text::AGENT_SELECTED_MARKER,
+            text::AGENT_STATUS_RING
+        )),
+        "focused lx snapshot row must show marker and idle ring: {row:?}"
+    );
 
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.session_id = None;
-    }
+    update::update_pane_agent(&mut state, pane, None);
     assert!(
         agent_items(&state).is_empty(),
-        "closing/resetting session removes lx item from agents list"
+        "clearing the agent snapshot removes lx item from agents list"
     );
 }
 
 #[test]
-fn single_pane_renders_both_lx_and_terminal_agent_rows_and_marker_follows_view() {
+fn lx_agent_row_targets_its_pane() {
     let mut state = AppState::demo();
-    let pane = add_agent(&mut state, AgentKind::Claude, AgentState::Working);
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.session_id = Some("ses-dual".to_string());
-    }
+    let pane = state.active_tab().layout.focus();
+    update::update_pane_agent(
+        &mut state,
+        pane,
+        Some(agent_snapshot(AgentKind::Lx, AgentState::Idle)),
+    );
 
     let items = agent_items(&state);
-    assert_eq!(
-        items.len(),
-        2,
-        "same pane with lx session and claude yields 2 rows"
-    );
-    assert_eq!(text::sidebar_agent_label(items[0].kind), "lx-native");
-    assert_eq!(text::sidebar_agent_label(items[1].kind), "claude");
+    assert_eq!(items.len(), 1, "a pane yields a single agent row");
+    assert_eq!(text::agent_label(items[0].kind), "lx");
     let location = item_location(&items[0]);
     assert_eq!(location, "[T1 P1]");
-    assert_eq!(
-        item_location(&items[1]),
-        location,
-        "同一窗格的 lx 与终端条目必须共享同一个归属标签"
-    );
 
-    // 当前在 Terminal 视图：条目 0（lx）不带 ❯，条目 1（claude）带 ❯；
-    // 每个条目在本行之后紧跟一行标题。
-    let row0_terminal = agent_item_line(&state, 0, 0);
-    let row1_terminal = agent_item_line(&state, 1, 0);
+    let row = agent_item_line(&state, 0, 0);
     assert!(
-        row0_terminal.starts_with("  ○ lx-native"),
-        "background lx row has no marker when viewing terminal: {row0_terminal:?}"
-    );
-    assert!(
-        row1_terminal.starts_with(&format!(
-            "{} {} clau",
-            text::AGENT_SELECTED_MARKER,
-            text::AGENT_STATUS_DOT
-        )),
-        "visible terminal agent row has marker: {row1_terminal:?}"
-    );
-    assert!(row0_terminal.ends_with(&location), "{row0_terminal:?}");
-    assert!(row1_terminal.ends_with(&location), "{row1_terminal:?}");
-
-    // 切回 Lx 视图：条目 0 带 ❯，条目 1 不带 ❯。
-    update::toggle_pane_view(&mut state, pane);
-    let row0_lx = agent_item_line(&state, 0, 0);
-    let row1_lx = agent_item_line(&state, 1, 0);
-    assert!(
-        row0_lx.starts_with(&format!(
-            "{} {} lx-native",
+        row.starts_with(&format!(
+            "{} {} lx",
             text::AGENT_SELECTED_MARKER,
             text::AGENT_STATUS_RING
         )),
-        "visible lx row has marker when viewing lx: {row0_lx:?}"
+        "visible lx agent row has marker: {row:?}"
     );
-    assert!(
-        row1_lx.starts_with("  ● clau"),
-        "background terminal agent row has no marker when viewing lx: {row1_lx:?}"
-    );
+    assert!(row.ends_with(&location), "{row:?}");
 
     let view = view_for(&state);
     let sections = layout::sidebar_sections(view.left_panel, false).expect("sections are visible");
     assert_eq!(
         agent_target_at(&view, &state, sections.agents.x, sections.agents.y),
-        Some((pane, PaneView::Lx))
+        Some(pane)
     );
     assert_eq!(
         agent_target_at(&view, &state, sections.agents.x, sections.agents.y + 1),
-        Some((pane, PaneView::Lx)),
+        Some(pane),
         "标题行与名称行命中同一条目"
-    );
-    assert_eq!(
-        agent_target_at(&view, &state, sections.agents.x, sections.agents.y + 2),
-        Some((pane, PaneView::Terminal))
-    );
-    assert_eq!(
-        agent_target_at(&view, &state, sections.agents.x, sections.agents.y + 3),
-        Some((pane, PaneView::Terminal)),
-        "终端条目标题行同样命中该条目"
     );
 }
 
@@ -814,12 +753,14 @@ fn agent_title_line_starts_with_tree_leaf_and_shows_placeholder() {
 fn lx_agent_title_ignores_session_title_and_uses_custom_override() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
+    state.pane_mut_anywhere(pane).expect("pane exists").agent =
+        Some(agent_snapshot(AgentKind::Lx, AgentState::Idle));
     if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.session_id = Some("ses-title".to_string());
         target.lx.chat.session_title = Some("Fix login bug".to_string());
     }
 
     let kind = agent_items(&state)[0].kind;
+    assert_eq!(kind, AgentKind::Lx);
     assert_eq!(
         agent_items(&state)[0].title,
         None,
@@ -987,9 +928,8 @@ fn cjk_agent_title_is_ellipsized_within_content_width() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     let title = "修复登录问题并审查权限路径中的潜在越权风险";
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.session_id = Some("ses-cjk".to_string());
-    }
+    state.pane_mut_anywhere(pane).expect("pane exists").agent =
+        Some(agent_snapshot(AgentKind::Lx, AgentState::Idle));
     let kind = agent_items(&state)[0].kind;
     state
         .pane_mut_anywhere(pane)
@@ -1018,119 +958,57 @@ fn cjk_agent_title_is_ellipsized_within_content_width() {
 }
 
 #[test]
-fn lx_agent_dot_tracks_idle_working_and_blocked_states() {
-    use crate::app::state::{AskState, RequestKey, RequestState};
-
+fn lx_agent_dot_tracks_snapshot_states() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
-    // 首次提交阶段（Committing，尚未落库生成 session_id）：收录并显示 Working。
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.request = RequestState::Committing {
-            generation: 1,
-            draft: "hello".to_string(),
-        };
-    }
-    assert_eq!(agent_items(&state).len(), 1);
-    assert_eq!(agent_items(&state)[0].state, AgentState::Working);
 
-    // `/resume` 加载中（loading_session）：收录并显示 Working。
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.request = RequestState::Idle;
-        target.lx.chat.loading_session = true;
+    for (agent_state, glyph) in [
+        (AgentState::Idle, text::AGENT_STATUS_RING),
+        (AgentState::Working, text::AGENT_STATUS_DOT),
+        (AgentState::Blocked, text::AGENT_STATUS_DOT),
+    ] {
+        update::update_pane_agent(
+            &mut state,
+            pane,
+            Some(agent_snapshot(AgentKind::Lx, agent_state)),
+        );
+        let items = agent_items(&state);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].state, agent_state);
+        let row = agents_row_text(&state);
+        assert!(
+            row.contains(glyph),
+            "{agent_state:?} lx agent row uses {glyph}: {row:?}"
+        );
     }
-    assert_eq!(agent_items(&state).len(), 1);
-    assert_eq!(agent_items(&state)[0].state, AgentState::Working);
-
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.loading_session = false;
-        target.lx.chat.session_id = Some("ses-status".to_string());
-    }
-    assert_eq!(agent_items(&state)[0].state, AgentState::Idle);
-
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.status.streaming = true;
-    }
-    assert_eq!(agent_items(&state)[0].state, AgentState::Working);
-
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.ask = Some(AskState::new(
-            RequestKey {
-                pane,
-                session: "ses-status".to_string(),
-                generation: 1,
-            },
-            "call-1".to_string(),
-            Vec::new(),
-        ));
-    }
-    assert_eq!(
-        agent_items(&state)[0].state,
-        AgentState::Blocked,
-        "pending ask takes priority as Blocked"
-    );
 }
 
 #[test]
-fn slash_new_and_site_switch_while_streaming_immediately_remove_lx_agent_row() {
-    use crate::app::state::{AiWebSite, LxEntry, RequestKey, RequestState};
-
+fn chat_session_reset_keeps_pane_agent_row() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
+    update::update_pane_agent(
+        &mut state,
+        pane,
+        Some(agent_snapshot(AgentKind::Lx, AgentState::Working)),
+    );
     if let Some(target) = state.active_tab_mut().pane_mut(pane) {
         target.lx.chat.session_id = Some("sess-1".to_string());
-        target.lx.chat.request = RequestState::Streaming {
-            key: RequestKey {
-                pane,
-                session: "sess-1".to_string(),
-                generation: 1,
-            },
-            assistant_id: "a1".to_string(),
-        };
         target.lx.chat.status.streaming = true;
     }
     assert_eq!(agent_items(&state).len(), 1);
-    assert_eq!(agent_items(&state)[0].state, AgentState::Working);
+    assert_eq!(agent_items(&state)[0].kind, AgentKind::Lx);
 
-    // 流式中执行 `/new`：旧请求仍在后台取消收尾，但侧栏条目必须立即移除。
+    // 侧栏条目只来自 `pane.agent` 快照；`/new` 重置会话不改变窗格 Agent。
     assert!(update::new_session(&mut state, pane));
-    assert!(
-        agent_items(&state).is_empty(),
-        "slash /new while streaming must immediately remove lx agent item"
-    );
-    assert_eq!(state.agent_entry_count(), 0);
-
-    // 若此时加载另一个空闲会话 `sess-2`，旧会话 `sess-1` 的后台 Streaming 不得把 `sess-2` 污染为 Working。
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.session_id = Some("sess-2".to_string());
-    }
-    assert_eq!(agent_items(&state).len(), 1);
-    assert_eq!(
-        agent_items(&state)[0].state,
-        AgentState::Idle,
-        "unbound old streaming request must not mark newly loaded session as Working"
-    );
-
-    // 加载 AI Web 云端会话时自动同步 `entry = LxEntry::AiWeb` 与站点名称，切站点后立即移除。
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.entry = LxEntry::Native;
-        target.lx.chat.loading_session = true;
-    }
-    assert!(update::on_ai_web_session_loaded(
-        &mut state,
-        pane,
-        "ai-web-grok-42".to_string(),
-        Some("Grok Chat".to_string()),
-        Vec::new(),
-    ));
     let items = agent_items(&state);
-    assert_eq!(items.len(), 1);
-    assert_eq!(text::sidebar_agent_label(items[0].kind), "lx-web-grok");
-
-    update::set_ai_web_site(&mut state, pane, AiWebSite::Gemini);
-    assert!(
-        agent_items(&state).is_empty(),
-        "switching ai web site resets session and removes lx agent item"
+    assert_eq!(
+        items.len(),
+        1,
+        "slash /new must not remove the pane agent row"
     );
+    assert_eq!(items[0].kind, AgentKind::Lx);
+    assert_eq!(state.agent_entry_count(), 1);
 }
 
 /// 非分组父项/子项的普通顶层项一律在分组箭头列显示 `•`，与 git 分支无关；名字列不位移。

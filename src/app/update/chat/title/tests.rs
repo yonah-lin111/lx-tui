@@ -79,7 +79,7 @@ fn sample_models(with_title_model: bool) -> ModelsSnapshot {
 
 #[test]
 fn first_turn_schedules_session_title_and_manual_rename_cancels_it() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.models = sample_models(true);
     let pane = state.active_tab().layout.focus();
     state.pane_mut_anywhere(pane).expect("pane").lx.input = "Implement session title".into();
@@ -191,7 +191,7 @@ fn first_turn_schedules_session_title_and_manual_rename_cancels_it() {
 
 #[test]
 fn prompt_block_title_effect_uses_outer_template_and_own_supple_content() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.models = sample_models(false);
     let text = "&&& addTemplate --start\n{title: Main}\n\n- Description: Outer task\n\n+++ supplement --start\n{title: }\n\n- Notes: Inner detail\n/title\n+++ supplement --end\n\n+++ sibling --start\n- Notes: Sibling detail\n+++ sibling --end\n&&& addTemplate --end";
     state.prompt.set_text(text);
@@ -216,7 +216,7 @@ fn prompt_block_title_effect_uses_outer_template_and_own_supple_content() {
 
 #[test]
 fn prompt_block_title_handles_rollback_supersede_pages_mode_and_inline_title() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let initial = "&&& addTemplate --start {title: Old}\n\n- Description: Build feature\n/title\n&&& addTemplate --end";
     state.prompt.set_text(initial);
     let cursor = initial.find("/title").expect("slash") + "/title".len();

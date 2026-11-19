@@ -7,6 +7,10 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 
 use crate::tiling::PaneId;
 
+/// 标记当前 shell 运行在 lx-tui 窗格终端内：无参数执行 `lx` 时进入独立单窗口模式，
+/// 避免在工作区窗格里再套一层工作区 TUI。
+pub const LX_TUI_PANE_ENV: &str = "LX_TUI_PANE";
+
 /// PTY 侧事件：读线程经回调交给事件循环。
 #[derive(Debug)]
 pub enum PtyEvent {
@@ -43,6 +47,7 @@ impl PtySession {
         let shell = crate::platform::default_shell();
         let mut command = CommandBuilder::new(shell);
         command.env("TERM", "xterm-256color");
+        command.env(LX_TUI_PANE_ENV, "1");
         if let Some(cwd) = cwd.or_else(|| std::env::current_dir().ok()) {
             command.cwd(cwd);
         }

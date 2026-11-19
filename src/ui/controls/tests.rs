@@ -153,12 +153,6 @@ fn tooltip_target_points_at_web_button() {
     state.sidebar_collapsed = false;
     state.settings_available = true;
     let view = view_for(&state);
-    let rects = crate::tiling::pane_rects(
-        &state.active_tab().layout,
-        view.main_content,
-        crate::ui::test_support::desktop_config().min_pane_width,
-        crate::ui::test_support::desktop_config().min_pane_height,
-    );
     let screen = Rect::new(0, 0, 100, 24);
     let web = web_button(&view, &state).expect("web button fits");
     let collapse = collapse_buttons(&view, state.agents_collapsed)
@@ -172,14 +166,14 @@ fn tooltip_target_points_at_web_button() {
     );
     for column in web.x..web.right() {
         assert_eq!(
-            crate::ui::tooltip::target_at(&view, &state, &rects, screen, column, web.y),
+            crate::ui::tooltip::target_at(&view, &state, screen, column, web.y),
             Some(TooltipTarget::SidebarWeb)
         );
     }
     let mut column = web.right();
     while column < collapse.area.x {
         assert_eq!(
-            crate::ui::tooltip::target_at(&view, &state, &rects, screen, column, web.y),
+            crate::ui::tooltip::target_at(&view, &state, screen, column, web.y),
             None,
             "侧栏底边框第 {column} 列不应有 tooltip 目标（[WEB] 右侧无按钮）"
         );

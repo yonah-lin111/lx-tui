@@ -999,7 +999,7 @@ fn approval_command_panel_renders_context_options_and_hit_tests() {
         ratatui::style::Color::Cyan,
         "Subagent 来源值应以强调色突出"
     );
-    assert!(!joined.contains("Read-only"), "slash 面板应被审批抑制");
+    assert!(!joined.contains("Read Only"), "slash 面板应被审批抑制");
     assert!(slash_layout(area, &lx).is_none());
 
     let (opt_y, opt_x) = lines
@@ -1024,15 +1024,15 @@ fn permission_panel_highlights_effective_marks_default_and_filters() {
         SandboxMode::WorkspaceWrite,
         Some(SandboxMode::ReadOnly),
     );
-    assert_eq!(picker.window.active, 0, "打开时高亮当前生效项 Read-only");
+    assert_eq!(picker.window.active, 0, "打开时高亮当前生效项 Read Only");
     lx.slash = Some(SlashPanel::Permission(Box::new(picker.clone())));
     let mut buf = Buffer::empty(area);
     let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
     let joined = buffer_lines(&buf, area).join("\n");
     assert!(joined.contains(text::LX_PERMISSION_PANEL_TITLE), "{joined}");
-    assert!(joined.contains("Read-only"), "{joined}");
-    assert!(joined.contains("Workspace"), "{joined}");
-    assert!(joined.contains("Full"), "{joined}");
+    assert!(joined.contains("Read Only"), "{joined}");
+    assert!(joined.contains("Workspace Write"), "{joined}");
+    assert!(joined.contains("Full Access"), "{joined}");
     assert!(joined.contains(text::SLASH_TAG_DEFAULT), "{joined}");
     assert!(!joined.contains(text::SLASH_TAG_BUILTIN), "{joined}");
 

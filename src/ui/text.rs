@@ -47,11 +47,8 @@ pub mod key {
     pub const ESC: &str = "esc";
 }
 
-/// 主内容 lx 页标题（窗格顶边框）。
+/// 主内容 lx 页标题（独立窗口）。
 pub const LX_TITLE: &str = "lx";
-/// 视图切换按钮：显示点击后的目的地视图。
-pub const LX_TOGGLE_TERMINAL: &str = "[>_]";
-pub const LX_TOGGLE_LX: &str = "[lx]";
 /// lx 页底部输入框：`>` 前缀与占位。
 pub const LX_INPUT_PROMPT: &str = ">";
 pub const LX_INPUT_PLACEHOLDER: &str = "Ask anything…";
@@ -686,6 +683,9 @@ pub const LX_RENAME_ARG_HINT: &str = "[name]";
 pub const LX_RENAME_EMPTY_NAME: &str = "Session name cannot be empty";
 pub const LX_RENAME_NO_SESSION: &str = "No active session to rename";
 pub const LX_RENAME_STANDALONE_FAILED: &str = "Run /rename on its own line";
+/// `/exit`（别名 `/quit`）命令描述与空输入双击 `Ctrl+C` 的退出提示。
+pub const LX_EXIT_COMMAND_DESC: &str = "Exit lx and return to the shell";
+pub const LX_EXIT_CTRL_C_HINT: &str = "Press Ctrl+C again to quit";
 /// `/resume` 历史面板标题、加载态与空态。
 pub const LX_HISTORY_PANEL_TITLE: &str = "Resume";
 pub const LX_HISTORY_LOADING: &str = "loading sessions…";

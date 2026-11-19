@@ -34,7 +34,15 @@ pub fn rect(
     config: &Config,
 ) -> Option<Rect> {
     let toast = state.toast.as_ref()?;
-    if screen.width < config.min_width || screen.height < config.min_height {
+    let (min_width, min_height) = if state.standalone_lx {
+        (
+            crate::ui::standalone::MIN_WIDTH,
+            crate::ui::standalone::MIN_HEIGHT,
+        )
+    } else {
+        (config.min_width, config.min_height)
+    };
+    if screen.width < min_width || screen.height < min_height {
         return None;
     }
     let (width, height) = box_size(toast);

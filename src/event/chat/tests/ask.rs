@@ -44,7 +44,7 @@ fn request(
 
 /// 单个流中窗格（无 DB 参与：ask 不写库）。
 fn streaming_state() -> (AppState, RequestKey) {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state.models = models_with();
     let target = state.pane_mut_anywhere(pane).expect("pane");

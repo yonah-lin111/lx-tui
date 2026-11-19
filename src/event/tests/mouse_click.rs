@@ -155,42 +155,6 @@ fn mouse_click_scroll_buttons_scrolls_tab_bar() {
 }
 
 #[test]
-fn toggle_button_click_flips_view_without_stealing_focus() {
-    let config = desktop_config();
-    let mut state = AppState::demo();
-    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
-    let pane = state.active_tab().layout.focus();
-    let button = toggle_button_of(&geo, pane);
-    crate::app::update::focus_prompt(&mut state);
-    let mut sessions = HashMap::new();
-    let mut dirty = false;
-
-    handle_terminal_event(
-        mouse(MouseEventKind::Down(MouseButton::Left), button.x, button.y),
-        &mut state,
-        &mut sessions,
-        &geo,
-        &config,
-        &mut ui::RenderCache::default(),
-        &mut dirty,
-    );
-    assert!(dirty);
-    assert!(state.prompt_focused(), "按钮是控件，不抢焦点");
-    assert_eq!(view_of(&state, pane), PaneView::Terminal);
-
-    handle_terminal_event(
-        mouse(MouseEventKind::Down(MouseButton::Left), button.x, button.y),
-        &mut state,
-        &mut sessions,
-        &geo,
-        &config,
-        &mut ui::RenderCache::default(),
-        &mut dirty,
-    );
-    assert_eq!(view_of(&state, pane), PaneView::Lx);
-}
-
-#[test]
 fn mouse_motion_tracks_workspace_and_tab_hover() {
     let config = desktop_config();
     let mut state = demo_terminal();
@@ -425,82 +389,6 @@ fn mouse_click_agent_item_switches_tab_and_terminal_view() {
         Some(PaneView::Terminal)
     );
     assert!(!state.prompt_focused());
-}
-
-#[test]
-fn clicking_dual_agent_rows_on_same_pane_switches_between_lx_and_terminal_views() {
-    use crate::detect::{AgentKind, AgentState};
-
-    let mut state = demo_terminal();
-    let mut sessions = HashMap::new();
-    let config = desktop_config();
-    let screen = Rect::new(0, 0, 100, 24);
-
-    let pane = mount_agent(&mut state, AgentKind::Claude, AgentState::Working);
-    if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-        target.lx.chat.session_id = Some("ses-dual".to_string());
-    }
-    assert_eq!(
-        state.active_tab().pane(pane).map(|target| target.view),
-        Some(PaneView::Terminal)
-    );
-
-    let geo = geometry(&state, &config, screen);
-    let sections =
-        ui::layout::sidebar_sections(geo.view.left_panel, false).expect("sections are visible");
-    let mut dirty = false;
-
-    fn set_view(state: &mut AppState, pane: crate::tiling::PaneId, view: PaneView) {
-        if let Some(target) = state.active_tab_mut().pane_mut(pane) {
-            target.view = view;
-        }
-    }
-    let mut click = |state: &mut AppState, row: u16| {
-        handle_terminal_event(
-            mouse(
-                MouseEventKind::Down(MouseButton::Left),
-                sections.agents.x + 1,
-                row,
-            ),
-            state,
-            &mut sessions,
-            &geo,
-            &config,
-            &mut ui::RenderCache::default(),
-            &mut dirty,
-        );
-    };
-
-    // 条目 0 第一行（lx-native）：切回 PaneView::Lx。
-    click(&mut state, sections.agents.y);
-    assert_eq!(
-        state.active_tab().pane(pane).map(|target| target.view),
-        Some(PaneView::Lx)
-    );
-
-    // 条目 0 第二行（标题行）：命中同一条目，仍切回 PaneView::Lx。
-    set_view(&mut state, pane, PaneView::Terminal);
-    click(&mut state, sections.agents.y + 1);
-    assert_eq!(
-        state.active_tab().pane(pane).map(|target| target.view),
-        Some(PaneView::Lx)
-    );
-
-    // 条目 1 第一行（claude）：切到 PaneView::Terminal。
-    set_view(&mut state, pane, PaneView::Lx);
-    click(&mut state, sections.agents.y + 2);
-    assert_eq!(
-        state.active_tab().pane(pane).map(|target| target.view),
-        Some(PaneView::Terminal)
-    );
-
-    // 条目 1 第二行（标题行）：命中同一条目，仍切到 PaneView::Terminal。
-    set_view(&mut state, pane, PaneView::Lx);
-    click(&mut state, sections.agents.y + 3);
-    assert_eq!(
-        state.active_tab().pane(pane).map(|target| target.view),
-        Some(PaneView::Terminal)
-    );
 }
 
 #[test]
@@ -1012,7 +900,7 @@ fn ctrl_click_opens_markdown_link_on_both_left_and_macos_ctrl_right_mouse_down()
     use crate::app::state::{AssistantStepView, ChatMessageView, ChatPartView};
     use crate::chat::events::PartKind;
 
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let config = desktop_config();
     let mut sessions = HashMap::new();
     let mut cache = ui::RenderCache::default();

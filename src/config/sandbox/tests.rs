@@ -19,9 +19,9 @@ fn temp_dir(label: &str) -> PathBuf {
 
 #[test]
 fn short_labels_are_compact_english_names() {
-    assert_eq!(SandboxMode::ReadOnly.short_label(), "Read-only");
-    assert_eq!(SandboxMode::WorkspaceWrite.short_label(), "Workspace");
-    assert_eq!(SandboxMode::DangerFullAccess.short_label(), "Full");
+    assert_eq!(SandboxMode::ReadOnly.short_label(), "Read Only");
+    assert_eq!(SandboxMode::WorkspaceWrite.short_label(), "Workspace Write");
+    assert_eq!(SandboxMode::DangerFullAccess.short_label(), "Full Access");
 }
 
 #[test]

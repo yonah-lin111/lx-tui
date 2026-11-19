@@ -3,7 +3,7 @@
 use ratatui::layout::Rect;
 
 use crate::app::actions::LxInput;
-use crate::app::state::{AppState, Lx, PaneKind, PaneView};
+use crate::app::state::{AppState, Lx, PaneKind};
 use crate::tiling::{self, PaneId};
 
 use super::selection::{WHEEL_LINES, clear_selection};
@@ -21,11 +21,9 @@ pub use popups::{
     select_lx_slash, switch_lx_mention_tab, sync_all_lx_mention_roots, sync_lx_mention_root,
     take_lx_mention_scan_requests,
 };
-#[cfg(test)]
-pub use runtime::focus_agent_pane;
 pub use runtime::{
-    feed_pane, focus_agent_pane_view, mark_pane_exited, restart_terminal_agent,
-    set_terminal_scroll, update_pane_agent, update_pane_cwd,
+    feed_pane, focus_agent_pane, mark_pane_exited, restart_terminal_agent, set_terminal_scroll,
+    update_pane_agent, update_pane_cwd,
 };
 pub use task_page::{
     apply_task_paste, cycle_task_tab, enter_task_agent_edit, select_task_agent_filter,
@@ -64,12 +62,12 @@ pub fn reset_pane_scroll(state: &mut AppState, id: PaneId) -> bool {
 
 /// 滚轮滚动 lx 输入框视口（一格放大为 `WHEEL_LINES` 行）；返回视口是否移动。
 pub fn scroll_lx_input(state: &mut AppState, id: PaneId, direction: isize) -> bool {
+    if !state.is_lx_pane(id) {
+        return false;
+    }
     let Some(pane) = state.pane_mut_anywhere(id) else {
         return false;
     };
-    if pane.view != PaneView::Lx {
-        return false;
-    }
     pane.lx
         .with_active_editor(|editor| editor.scroll_by(direction.saturating_mul(WHEEL_LINES)))
 }
@@ -170,12 +168,12 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
         LxHistoryRoute::None => {}
     }
     let referenced_folders = state.referenced.folders.clone();
+    if !state.is_lx_pane(pane_id) {
+        return;
+    }
     let Some(pane) = state.active_pane_mut() else {
         return;
     };
-    if pane.view != PaneView::Lx {
-        return;
-    }
     let lx = &mut pane.lx;
     lx.sync_referenced_folders(&referenced_folders);
     // 长文本粘贴面板优先：面板打开时仅响应上下移动、回车确认与 Esc 取消，其余按键吞掉。
@@ -688,13 +686,13 @@ pub(crate) fn history_route_for(
 
 /// 只读判定主 `Lx` 历史路由：面板优先级高于历史，且 `↑`/`↓` 只在光标位于文首/文末时接管。
 fn lx_history_route(state: &AppState, pane: PaneId, command: LxInput) -> LxHistoryRoute {
-    let Some(pane) = state.pane_anywhere(pane) else {
+    let Some(pane_state) = state.pane_anywhere(pane) else {
         return LxHistoryRoute::None;
     };
-    if pane.view != PaneView::Lx {
+    if !state.is_lx_pane(pane) {
         return LxHistoryRoute::None;
     }
-    let lx = &pane.lx;
+    let lx = &pane_state.lx;
     let escape_allowed = lx.chat.pending_steers.is_empty()
         || !matches!(
             lx.chat.request,
@@ -748,8 +746,7 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
         }
         if crossing_ai_web {
             // 跨 AI Web / 本地入口必然改变会话归属；即使当前只有 loading/shell
-            // 临时态（没有 session_id）也要清掉侧栏标题，避免旧标题漂到新会话。
-            pane.lx.chat.agent_title_override = None;
+            // 临时态（没有 session_id）也要清掉旧会话状态。
             let incompatible = pane
                 .lx
                 .chat
@@ -824,61 +821,35 @@ pub fn set_ai_web_site(state: &mut AppState, id: PaneId, site: crate::app::state
     super::workspace::mark_pane_layout_dirty(state, id);
 }
 
-/// 切换窗格主内容视图（lx 页 ↔ 终端）；返回是否变化。
-///
-/// 切到 lx 时清掉该窗格上的终端选区与滚动条拖拽：隐藏终端不接受交互。
-pub fn toggle_pane_view(state: &mut AppState, id: PaneId) -> bool {
-    let Some(view) = state.active_tab_mut().pane_mut(id).map(|pane| {
-        pane.view = match pane.view {
-            PaneView::Lx => PaneView::Terminal,
-            PaneView::Terminal => PaneView::Lx,
-        };
-        // 切换视图时取消在途粘贴面板：隐藏的 lx 页不再持有悬空面板。
-        pane.lx.text_paste_cancel();
-        pane.lx.paste_cancel();
-        // 隐藏的 lx 页不得保留可点击的提及面板或 `/mcp` 面板。
-        pane.lx.mention_escape();
-        if matches!(pane.lx.slash, Some(super::super::state::SlashPanel::Mcp(_))) {
-            pane.lx.slash = None;
-            pane.lx.clear();
-        }
-        // 视图切换时清理旧视图残留的窗格内 toast，避免冻结态残留。
-        pane.lx.toast = None;
-        pane.view
-    }) else {
-        return false;
+/// 独立 `lx` 窗口：按全屏尺寸刷新输入框与 ask 编辑器（无边框，不扣窗格边框）。
+pub fn resize_standalone_lx(state: &mut AppState, area: Rect) {
+    let Some(pane_id) = state.standalone_pane_id() else {
+        return;
     };
-    if state.toast.as_ref().and_then(|toast| toast.anchor) == Some(id) {
-        state.toast = None;
+    let (cols, rows) = (area.width.max(1), area.height.max(1));
+    let changed = {
+        let Some(pane) = state.pane_mut_anywhere(pane_id) else {
+            return;
+        };
+        let old_size = pane.terminal.size();
+        pane.terminal.resize(cols, rows);
+        let (lx_cols, lx_rows) = crate::tiling::lx_input_size_inner(cols, rows);
+        pane.lx.resize(lx_cols, lx_rows);
+        if let Some(ask) = pane.lx.ask.as_mut() {
+            let (width, rows) = crate::tiling::lx_ask_editor_size_inner(cols);
+            ask.resize_editor(width, rows);
+        }
+        (old_size.cols, old_size.rows) != (cols, rows)
+    };
+    if changed {
+        if let Some(pane) = state.pane_mut_anywhere(pane_id) {
+            for run in &mut pane.lx.agents.runs {
+                run.rows_dirty = true;
+            }
+            pane.lx.btw.mark_rows_dirty();
+        }
+        super::selection::clear_lx_selection_for(state, pane_id);
     }
-    super::selection::clear_lx_selection_for(state, id);
-    if view == PaneView::Lx {
-        if state.terminal_selection == Some(id) {
-            state.terminal_selection = None;
-        }
-        if let Some(pane) = state.pane_mut_anywhere(id) {
-            pane.terminal.clear_selection();
-        }
-        if state
-            .terminal_scroll_drag
-            .is_some_and(|(pane, _)| pane == id)
-        {
-            state.terminal_scroll_drag = None;
-        }
-        // 恢复 lx 视图只是非编辑动作：只收敛已打开的提及会话，不解除压制、不新开面板。
-        if let Some(pane) = state.pane_mut_anywhere(id) {
-            popups::mark_lx_mention_caches_dirty(&mut pane.lx);
-        }
-        sync_lx_mention_root(state, id);
-        if let Some(pane) = state.pane_mut_anywhere(id) {
-            pane.lx.refresh_panel_moved();
-        }
-        // 首次进入 lx 视图（新建窗格默认 Terminal 再切回）时状态行尚未解析模型，
-        // 与 opencode 的实时选择不同，这里必须立即补一次。
-        super::chat::refresh_lx_status(state, id);
-    }
-    super::workspace::mark_pane_layout_dirty(state, id);
-    true
 }
 
 /// 按几何同步各窗格终端与 prompt 编辑器的尺寸。

@@ -79,9 +79,9 @@ fn permission_switch_coalesces_chain_and_toggles_prompt_preview() {
     render(&mut grid, area, &lx, 0, &mut pane_cache);
     let text = rows_text(&grid, area).join("\n");
     assert!(text.contains("Permission switched x2"), "{text}");
-    assert!(text.contains("mode: Full"), "{text}");
+    assert!(text.contains("mode: Full Access"), "{text}");
     assert!(
-        text.contains("switched Read-only -> Workspace -> Full"),
+        text.contains("switched Read Only -> Workspace Write -> Full Access"),
         "{text}"
     );
     assert!(text.contains("more line"), "默认折叠保留预览: {text}");

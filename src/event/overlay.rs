@@ -623,13 +623,13 @@ pub(crate) fn open_right_click_menu(
     // 侧栏 Agents 条目：两行命中同一条目，打开编辑标题/关闭菜单。
     if let Some(index) = ui::agent_item_index_at(view, state, column, row) {
         // 仅在真正打开 Agents 菜单时刷新安装快照，避免右键滚动条列触发无效 PATH 扫描。
-        state.installed_agents = crate::detect::installed_agents();
+        state.installed_agents = crate::detect::installed_agents_with_builtin_lx();
         update::open_agent_menu(state, index, (column, row));
         return true;
     }
     // Agents 列表空白区域：只提供 `New agent`；滚动条列与折叠按钮不算空白。
     if ui::agents_blank_at(view, state, column, row) {
-        state.installed_agents = crate::detect::installed_agents();
+        state.installed_agents = crate::detect::installed_agents_with_builtin_lx();
         update::open_agents_blank_menu(state, state.active_workspace, (column, row));
         return true;
     }
@@ -724,7 +724,8 @@ pub(crate) fn open_right_click_menu(
             return update::open_prompt_editor_menu(state, (column, row));
         }
     }
-    if let Some((pane, _)) = pane_at(rects, column, row)
+    if !state.standalone_lx
+        && let Some((pane, _)) = pane_at(state, rects, column, row)
         && state.active_tab().pane(pane).is_some()
     {
         update::open_pane_menu(state, pane, (column, row));

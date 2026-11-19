@@ -21,5 +21,14 @@ if current_root=$(git -C "$current" rev-parse --show-toplevel 2>/dev/null); then
     fi
 fi
 
-cd "$root"
-exec cargo run "$@"
+# 在仓库根目录的子 shell 内构建，保留调用方 pwd 与前台进程名 `lx`：
+# 进程表里的 `comm` 必须是 `lx`，侧栏 Agent 探测才能识别。
+(cd "$root" && cargo build --bin lx --quiet)
+
+target_dir=${CARGO_TARGET_DIR:-"$root/target"}
+case $target_dir in
+/*) ;;
+*) target_dir="$root/$target_dir" ;;
+esac
+
+exec "$target_dir/debug/lx" "$@"

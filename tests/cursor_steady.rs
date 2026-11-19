@@ -5,7 +5,7 @@
 //! - 启动即关闭光标闪烁（DEC 模式 12：`\x1b[?12l`），不改变终端光标形状；
 //! - lx 页空闲期（prompt 已聚焦）不再重复下发 `Show`/`Hide`。
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -24,7 +24,6 @@ const IDLE: Duration = Duration::from_millis(1200);
 /// 已启动的测试应用：子进程、PTY 写入端与原始输出。
 struct App {
     child: Box<dyn Child + Send + Sync>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     raw: Arc<Mutex<Vec<u8>>>,
 }
 
@@ -39,7 +38,8 @@ impl App {
                 pixel_height: 0,
             })
             .expect("open pty");
-        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_lx-tui"));
+        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_lx"));
+        command.arg("chat");
         command.env("TERM", "xterm-256color");
         command.cwd(env!("CARGO_MANIFEST_DIR"));
         common::isolate_database(&mut command);
@@ -47,8 +47,6 @@ impl App {
         drop(pair.slave);
 
         let mut reader = pair.master.try_clone_reader().expect("pty reader");
-        let writer: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(pair.master.take_writer().expect("pty writer")));
         let emulator = Arc::new(Mutex::new(Terminal::new(COLS, ROWS)));
         let raw = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&emulator);
@@ -70,13 +68,7 @@ impl App {
             wait_for(&emulator, "Ask anything", WAIT),
             "app must render the lx page"
         );
-        Self { child, writer, raw }
-    }
-
-    fn send(&self, bytes: &[u8]) {
-        let mut writer = self.writer.lock().unwrap();
-        writer.write_all(bytes).expect("write to pty");
-        writer.flush().expect("flush pty");
+        Self { child, raw }
     }
 
     fn clear_raw(&self) {
@@ -163,8 +155,7 @@ fn init_disables_blink_and_idle_lx_is_quiet() {
         "启动即应关闭光标闪烁（DEC 模式 12）"
     );
 
-    // 聚焦 prompt 编辑器（右侧栏内容区），使硬件光标处于可见状态。
-    app.send(b"\x1b[<0;81;11M\x1b[<0;81;11m");
+    // 独立 lx 窗口默认聚焦输入框，硬件光标已可见。
     std::thread::sleep(Duration::from_millis(300));
 
     app.clear_raw();

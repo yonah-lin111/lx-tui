@@ -11,10 +11,9 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::markdown::TemplateStatus;
 use crate::app::state::{
-    AppState, PaneView, SidebarAgentKind, UnopenedWorktreeTarget, Workspace, WorkspaceMode,
-    WorkspaceRow, WorkspaceRowKind,
+    AppState, UnopenedWorktreeTarget, Workspace, WorkspaceMode, WorkspaceRow, WorkspaceRowKind,
 };
-use crate::detect::AgentState;
+use crate::detect::{AgentKind, AgentState};
 use crate::tiling::{COLLAPSED_STRIP, PaneId};
 
 use super::{PANEL_BUTTON_MARGIN, PANEL_BUTTON_WIDTH, layout, style, text, widgets};
@@ -595,7 +594,9 @@ pub struct AgentListItem<'a> {
     pub tab_index: usize,
     pub pane_index: usize,
     pub pane_id: PaneId,
-    pub kind: SidebarAgentKind,
+    pub kind: AgentKind,
+    /// 展示名：`lx` 带 OSC 模式时为 `lx-native` 等，其余同 `agent_label(kind)`。
+    pub label: &'static str,
     pub state: AgentState,
     /// 终端 CLI Agent 是否已退出（第一行改为展示兜底名称，不再显示原 Agent 名）。
     pub exited: bool,
@@ -611,9 +612,11 @@ pub fn agent_items<'a>(state: &'a AppState) -> Vec<AgentListItem<'a>> {
         .agent_entries()
         .into_iter()
         .map(|entry| {
-            let title = state
-                .pane_anywhere(entry.pane_id)
-                .and_then(|pane| pane.agent_display_title(entry.kind));
+            let pane = state.pane_anywhere(entry.pane_id);
+            let label = pane
+                .and_then(|target| target.agent.as_ref())
+                .map_or_else(|| text::agent_label(entry.kind), text::agent_snapshot_label);
+            let title = pane.and_then(|target| target.agent_display_title(entry.kind));
             let status =
                 state.agent_title_status(state.active_workspace, entry.pane_id, entry.kind);
             AgentListItem {
@@ -621,6 +624,7 @@ pub fn agent_items<'a>(state: &'a AppState) -> Vec<AgentListItem<'a>> {
                 pane_index: entry.pane_index,
                 pane_id: entry.pane_id,
                 kind: entry.kind,
+                label,
                 state: entry.state,
                 exited: entry.exited,
                 title,
@@ -736,18 +740,15 @@ pub fn agent_item_index_at(
     (slot < total).then_some(slot)
 }
 
-/// Agents 条目命中：返回被点窗格标识及目标视图 `(PaneId, PaneView)`；未命中返回 None。
+/// Agents 条目命中：返回被点窗格标识；未命中返回 None。
 pub fn agent_target_at(
     view: &layout::ViewLayout,
     state: &AppState,
     column: u16,
     row: u16,
-) -> Option<(PaneId, PaneView)> {
+) -> Option<PaneId> {
     let index = agent_item_index_at(view, state, column, row)?;
-    state
-        .agent_entries()
-        .get(index)
-        .map(|entry| (entry.pane_id, entry.kind.target_view()))
+    state.agent_entries().get(index).map(|entry| entry.pane_id)
 }
 
 /// Agents 条目命中（仅测试兼容）：返回被点窗格标识；未命中返回 None。
@@ -758,7 +759,7 @@ pub fn agent_item_at(
     column: u16,
     row: u16,
 ) -> Option<PaneId> {
-    agent_target_at(view, state, column, row).map(|(pane, _)| pane)
+    agent_target_at(view, state, column, row)
 }
 
 /// Agents 分区：条目列表（状态圆点 + Agent 名称 + 弱化归属）、空状态与滚动条。
@@ -807,7 +808,6 @@ fn agent_list_items<'a>(
 ) -> Vec<ListItem<'a>> {
     let active_tab = state.active_workspace().active_tab;
     let focused = state.active_tab().layout.focus();
-    let focused_view = state.active_tab().pane(focused).map(|pane| pane.view);
     let mut rows = Vec::with_capacity(items.len());
     for (slot, item) in items.iter().enumerate() {
         let highlight = if state.agent_hover == Some(slot) {
@@ -815,9 +815,7 @@ fn agent_list_items<'a>(
         } else {
             Style::default()
         };
-        let is_active_item = item.tab_index == active_tab
-            && item.pane_id == focused
-            && focused_view == Some(item.kind.target_view());
+        let is_active_item = item.tab_index == active_tab && item.pane_id == focused;
         let marker = if is_active_item {
             format!("{} ", text::AGENT_SELECTED_MARKER)
         } else {
@@ -830,7 +828,7 @@ fn agent_list_items<'a>(
         let label = if item.exited {
             text::AGENT_EXITED_LABEL
         } else {
-            text::sidebar_agent_label(item.kind)
+            item.label
         };
         let name = text::ellipsize(label, width.saturating_sub(fixed + 1));
         let padding = width.saturating_sub(fixed + name.chars().count());

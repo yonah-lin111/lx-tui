@@ -128,23 +128,18 @@ fn buffer_text(buf: &Buffer) -> String {
 }
 
 #[test]
-fn lx_view_renders_page_with_input_cursor() {
-    let pane = pane_with(PaneView::Lx, Terminal::new(100, 20));
+fn pane_view_is_terminal_only_for_main_content() {
+    // 工作区窗格恒渲染终端网格；`PaneView::Lx` 只用于独立单窗口模式。
+    let mut terminal = Terminal::new(100, 20);
+    terminal.feed(b"terminal only");
+    let pane = pane_with(PaneView::Lx, terminal);
     let area = Rect::new(0, 0, 100, 20);
     let mut buf = Buffer::empty(area);
-    let cursor = render(
-        area,
-        &mut buf,
-        &pane,
-        true,
-        None,
-        &mut crate::ui::main_content::lx::PaneCache::default(),
-    );
-    assert!(cursor.is_some(), "聚焦时输入框产生硬件光标");
+    let cursor = render(area, &mut buf, &pane, true);
+    assert!(cursor.is_some(), "聚焦时返回终端光标");
     let text = buffer_text(&buf);
-    assert!(text.contains("Native"), "入口标签可见");
-    assert!(text.contains("Ask anything"), "输入框占位可见");
-    assert!(!text.contains("click [>_]"), "旧的切换提示已移除");
+    assert!(text.contains("terminal only"), "终端内容可见");
+    assert!(!text.contains("Ask anything"), "不渲染 lx 对话页");
 }
 
 #[test]
@@ -153,71 +148,24 @@ fn terminal_view_dispatches_to_grid() {
     terminal.feed(b"ab");
     let pane = pane_with(PaneView::Terminal, terminal);
     let mut buf = Buffer::empty(Rect::new(0, 0, 10, 2));
-    let cursor = render(
-        Rect::new(0, 0, 10, 2),
-        &mut buf,
-        &pane,
-        true,
-        None,
-        &mut crate::ui::main_content::lx::PaneCache::default(),
-    );
+    let cursor = render(Rect::new(0, 0, 10, 2), &mut buf, &pane, true);
     assert_eq!(cursor, Some((0, 2)));
     assert_eq!(buf[(0, 0)].symbol(), "a");
     assert_eq!(buf[(1, 0)].symbol(), "b");
 }
 
 #[test]
-fn lx_view_hides_terminal_scrollbar() {
+fn scrollbar_ignores_pane_view() {
     let mut terminal = Terminal::new(10, 2);
     for i in 0..8 {
         terminal.feed(format!("line {i}\r\n").as_bytes());
     }
     assert!(terminal_scrollbar(Rect::new(0, 0, 10, 2), &terminal).is_some());
     let pane = pane_with(PaneView::Lx, terminal);
-    assert_eq!(scrollbar(Rect::new(0, 0, 10, 2), &pane), None);
-}
-
-#[test]
-fn toggle_button_sits_at_top_right_and_hides_when_narrow() {
-    assert_eq!(
-        toggle_button(Rect::new(0, 0, 20, 5)),
-        Some(Rect::new(20 - 1 - 4, 0, 4, 1))
+    assert!(
+        scrollbar(Rect::new(0, 0, 10, 2), &pane).is_some(),
+        "窗格内容恒为终端，滚动条不随 view 隐藏"
     );
-    assert_eq!(toggle_button(Rect::new(0, 0, 6, 5)), None);
-    assert_eq!(toggle_button(Rect::new(0, 0, 20, 0)), None);
-}
-
-#[test]
-fn toggle_button_hit_test_and_label() {
-    let id = PaneId::alloc();
-    let rect = Rect::new(0, 0, 20, 5);
-    let button = toggle_button(rect).expect("button fits");
-    assert_eq!(
-        toggle_button_at(&[(id, rect)], button.x, button.y),
-        Some(id)
-    );
-    assert_eq!(toggle_button_at(&[(id, rect)], 0, 0), None);
-    assert_eq!(toggle_label(PaneView::Lx), text::LX_TOGGLE_TERMINAL);
-    assert_eq!(toggle_label(PaneView::Terminal), text::LX_TOGGLE_LX);
-}
-
-#[test]
-fn draw_toggle_button_paints_border_label() {
-    let rect = Rect::new(0, 0, 20, 5);
-    let mut buf = Buffer::empty(rect);
-    draw_toggle_button(&mut buf, rect, PaneView::Lx);
-    let area = toggle_button(rect).expect("button fits");
-    let painted: String = (area.x..area.right())
-        .map(|x| buf[(x, 0)].symbol())
-        .collect();
-    assert_eq!(painted, text::LX_TOGGLE_TERMINAL);
-}
-
-#[test]
-fn toggle_button_hit_ignores_narrow_panes() {
-    let id = PaneId::alloc();
-    let rect = Rect::new(0, 0, 6, 5);
-    assert_eq!(toggle_button_at(&[(id, rect)], 2, 0), None);
 }
 
 #[test]

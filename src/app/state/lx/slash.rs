@@ -112,11 +112,13 @@ pub enum SlashCommand {
     Btw,
     /// `/permission`（别名 `/permissions`、`/sandbox`）：切换本会话沙箱模式。
     Permission,
+    /// `/exit`（别名 `/quit`）：退出独立 `lx` 窗口回到 shell。
+    Exit,
 }
 
 impl SlashCommand {
     /// 全部命令（固定顺序）。
-    pub const ALL: [SlashCommand; 13] = [
+    pub const ALL: [SlashCommand; 14] = [
         SlashCommand::Model,
         SlashCommand::Resume,
         SlashCommand::Fork,
@@ -130,6 +132,7 @@ impl SlashCommand {
         SlashCommand::Mcp,
         SlashCommand::Btw,
         SlashCommand::Permission,
+        SlashCommand::Exit,
     ];
 
     /// 命令名（不含 `/`）。
@@ -148,6 +151,7 @@ impl SlashCommand {
             Self::Mcp => "mcp",
             Self::Btw => "btw",
             Self::Permission => "permission",
+            Self::Exit => "exit",
         }
     }
 
@@ -167,6 +171,7 @@ impl SlashCommand {
             Self::Mcp => &["mcps"],
             Self::Btw => &[],
             Self::Permission => &["permissions", "sandbox"],
+            Self::Exit => &["quit"],
         }
     }
 
@@ -186,6 +191,7 @@ impl SlashCommand {
             Self::Mcp => "/mcp",
             Self::Btw => "/btw",
             Self::Permission => "/permission",
+            Self::Exit => "/exit",
         }
     }
 
@@ -205,6 +211,7 @@ impl SlashCommand {
             Self::Mcp => crate::ui::text::LX_MCP_COMMAND_DESC,
             Self::Btw => crate::ui::text::LX_BTW_COMMAND_DESC,
             Self::Permission => crate::ui::text::LX_PERMISSION_COMMAND_DESC,
+            Self::Exit => crate::ui::text::LX_EXIT_COMMAND_DESC,
         }
     }
 
@@ -727,6 +734,7 @@ impl SlashPanel {
                             | SlashCommand::Resume
                             | SlashCommand::Rewind
                             | SlashCommand::Rename
+                            | SlashCommand::Exit
                     )
                 })
                 .map(SlashEntry::Command)

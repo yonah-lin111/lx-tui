@@ -12,7 +12,7 @@ pub fn permission_switch_notice_title(count: usize) -> String {
     }
 }
 
-/// 权限切换提示条目的目标行：`mode: Workspace · 16:59`。
+/// 权限切换提示条目的目标行：`mode: Workspace Write · 16:59`。
 pub fn permission_switch_notice_head(mode_label: &str, time: &str) -> String {
     format!("mode: {mode_label} · {time}")
 }

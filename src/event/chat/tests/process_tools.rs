@@ -609,7 +609,7 @@ async fn task_page_lists_and_stops_a_real_background_process() {
 async fn stopping_a_missing_runtime_reports_via_toast() {
     // 运行实例已不在（刚切会话/刚退出）：页面还挂着这一行，必须给出反馈。
     // 反馈走 toast —— 不是输入框上方的 hint。
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let mut streams = ChatStreams::default();
     state.toast = None;
@@ -641,7 +641,7 @@ async fn stopping_a_missing_runtime_reports_via_toast() {
 #[test]
 fn task_page_clock_advances_even_when_the_list_is_unchanged() {
     // `now_ms` 原来只在列表回投时更新：进程不变就冻住，时长永远停在第一次的值。
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
@@ -675,7 +675,7 @@ fn task_page_clock_advances_even_when_the_list_is_unchanged() {
 
 #[test]
 fn task_page_clock_is_ignored_without_a_page() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     assert!(
         !crate::event::chat::tick_task_pages(&mut state),
         "没有面板时不动作"
@@ -771,7 +771,7 @@ async fn a_process_started_after_opening_the_panel_shows_up() {
 
 #[test]
 fn refresh_is_a_noop_without_an_open_panel() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     assert!(
         !crate::event::chat::refresh_open_task_pages(&mut state),
         "没有打开的面板时不发请求"

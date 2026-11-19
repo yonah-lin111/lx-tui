@@ -1,8 +1,8 @@
 //! 工作区顶部标签、BSP 窗格树与侧栏 Agent 记录的快照抽取与枚举转换逻辑。
 
 use crate::app::prompt::PromptPageId;
-use crate::app::state::lx::{AiWebSite, LxEntry, ai_web_remote_session, is_ai_web_session};
-use crate::app::state::{AgentTitleOverride, PaneKind, PaneView, Workspace};
+use crate::app::state::lx::{AiWebSite, LxEntry};
+use crate::app::state::{AgentTitleOverride, PaneKind, Workspace};
 pub use crate::db::workspace_layout::{
     PersistedAgent, PersistedAgentSlot, PersistedPane, PersistedTab, PersistedTileLayout,
     PersistedTileNode, PersistedWorkspaceLayout,
@@ -62,20 +62,6 @@ pub fn to_tile_layout_snapshot(layout: &PersistedTileLayout) -> TileLayoutSnapsh
     }
 }
 
-pub fn pane_view_to_str(view: PaneView) -> &'static str {
-    match view {
-        PaneView::Lx => "lx",
-        PaneView::Terminal => "terminal",
-    }
-}
-
-pub fn pane_view_from_str(raw: &str) -> PaneView {
-    match raw {
-        "terminal" => PaneView::Terminal,
-        _ => PaneView::Lx,
-    }
-}
-
 pub fn pane_kind_to_str(kind: PaneKind) -> &'static str {
     match kind {
         PaneKind::Terminal => "terminal",
@@ -126,6 +112,7 @@ pub fn ai_web_site_from_str(raw: &str) -> AiWebSite {
 
 pub fn agent_kind_to_str(kind: AgentKind) -> &'static str {
     match kind {
+        AgentKind::Lx => "lx",
         AgentKind::Claude => "claude",
         AgentKind::Codex => "codex",
         AgentKind::Gemini => "gemini",
@@ -176,52 +163,13 @@ impl Workspace {
                 };
                 panes.push(PersistedPane {
                     pane_ordinal,
-                    view: pane_view_to_str(pane.view).to_string(),
+                    view: "terminal".to_string(),
                     kind: pane_kind_to_str(pane.kind).to_string(),
                     lx_entry: lx_entry_to_str(pane.lx.entry).to_string(),
                     ai_web_site: ai_web_site_to_str(pane.lx.ai_web_site).to_string(),
                 });
 
-                // 1. 内置 lx-* Agent：仅在存在有效持久 session_id 时记录（跳过临时未绑定占位 ID）。
-                if pane.lx.has_active_session()
-                    && let Some(session_id) = pane.lx.chat.session_id.as_deref()
-                {
-                    let is_unsynced_web_temp = is_ai_web_session(session_id)
-                        && ai_web_remote_session(session_id).is_none();
-                    if !is_unsynced_web_temp {
-                        let (title, prompt_item_id, prompt_page_id) =
-                            title_parts(pane.lx.chat.agent_title_override.as_ref());
-                        let (model_provider, model_id, model_variant) =
-                            match pane.lx.chat.selection.as_ref() {
-                                Some(sel) => (
-                                    Some(sel.provider.clone()),
-                                    Some(sel.model.clone()),
-                                    sel.variant.clone(),
-                                ),
-                                None => (None, None, None),
-                            };
-                        agents.push(PersistedAgent {
-                            tab_position,
-                            pane_ordinal,
-                            slot: PersistedAgentSlot::Lx,
-                            lx_entry: Some(lx_entry_to_str(pane.lx.entry).to_string()),
-                            ai_web_site: Some(ai_web_site_to_str(pane.lx.ai_web_site).to_string()),
-                            lx_session_id: Some(session_id.to_string()),
-                            lx_session_title: pane.lx.chat.session_title.clone(),
-                            model_provider,
-                            model_id,
-                            model_variant,
-                            terminal_agent_kind: None,
-                            terminal_command: None,
-                            terminal_agent_exited: false,
-                            title,
-                            prompt_item_id,
-                            prompt_page_id,
-                        });
-                    }
-                }
-
-                // 2. 终端外部 CLI Agent：包括已探测到的前景 Agent、尚在 150ms 延迟队列内的启动命令，
+                // 终端 CLI Agent：包括已探测到的前景 Agent（含 lx）、尚在 150ms 延迟队列内的启动命令，
                 // 以及已退出但因带标题/Prompt 绑定而保留的条目。
                 let terminal_kind = pane
                     .agent
@@ -229,13 +177,19 @@ impl Workspace {
                     .map(|snap| snap.kind)
                     .or_else(|| {
                         pane.pending_launch.as_ref().and_then(|launch| {
-                            identify_agent(&launch.command).or_else(|| {
-                                launch
-                                    .command
-                                    .split_whitespace()
-                                    .next()
-                                    .and_then(identify_agent)
-                            })
+                            identify_agent(&launch.command)
+                                .or_else(|| {
+                                    shlex::split(&launch.command)
+                                        .and_then(|tokens| tokens.into_iter().next())
+                                        .and_then(|token| identify_agent(&token))
+                                })
+                                .or_else(|| {
+                                    launch
+                                        .command
+                                        .split_whitespace()
+                                        .next()
+                                        .and_then(identify_agent)
+                                })
                         })
                     })
                     .or_else(|| {

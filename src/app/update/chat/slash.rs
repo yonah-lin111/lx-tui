@@ -614,6 +614,7 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
             | SlashCommand::Resume
             | SlashCommand::Rewind
             | SlashCommand::Rename
+            | SlashCommand::Exit
     ) && state
         .pane_anywhere(pane)
         .is_some_and(|target| target.lx.entry == crate::app::state::LxEntry::AiWeb)
@@ -641,6 +642,17 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
         SlashCommand::Connect => super::connect::open_connect_panel(state, pane),
         SlashCommand::Mcp => super::mcp::open_mcp_panel(state, pane),
         SlashCommand::Permission => open_permission_picker(state, pane),
+        SlashCommand::Exit => {
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                target.lx.slash = None;
+                target.lx.input.clear();
+                target.lx.cursor = 0;
+            }
+            if state.standalone_lx {
+                state.should_quit = true;
+            }
+            true
+        }
         SlashCommand::Rename => {
             if let Some(target) = state.pane_mut_anywhere(pane)
                 && let Some(prefix) = command.echo_prefix()

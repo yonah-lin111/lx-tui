@@ -6,9 +6,7 @@ use crate::app::effects::Effect;
 use crate::app::overlay::{
     Menu, MenuCommand, Overlay, OverlayTarget, Rename, RenameTarget, TextInput,
 };
-use crate::app::state::{
-    AppState, PaneView, SidebarAgentKind, TodoEditTarget, UnopenedWorktreeTarget, tab_label,
-};
+use crate::app::state::{AppState, TodoEditTarget, UnopenedWorktreeTarget, tab_label};
 use crate::app::trust::{TrustTrigger, WorktreeOpenAction};
 use crate::tiling::PaneId;
 
@@ -17,7 +15,6 @@ use super::agent_title::{
 };
 use super::focus_prompt;
 use super::new_agent::open_new_agent_dialog;
-use super::pane::toggle_pane_view;
 use super::prompt::{
     commit_editing_prompt, copy_page_content, copy_prompt_content, copy_prompt_temp_content,
     create_or_toast_new_page, delete_prompt_folder, delete_prompt_item, delete_prompt_temp,
@@ -199,10 +196,9 @@ pub fn open_tab_menu(state: &mut AppState, tab: usize, anchor: (u16, u16)) {
 pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
     let workspace = state.active_workspace;
     let tab = state.active_workspace().active_tab;
-    let view = state.active_tab().pane(pane).map(|target| target.view);
-    let Some(view) = view else {
+    if state.active_tab().pane(pane).is_none() {
         return;
-    };
+    }
     state.workspace_scroll_drag = None;
     state.terminal_scroll_drag = None;
     state.selection_autoscroll = None;
@@ -212,10 +208,6 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
         MenuCommand::SplitDown,
         MenuCommand::OpenPrompt,
     ];
-    commands.push(match view {
-        PaneView::Lx => MenuCommand::SwitchToTerminal,
-        PaneView::Terminal => MenuCommand::SwitchToLx,
-    });
     // 仅工作区有固定路径时提供切回工作区路径。
     if state
         .workspaces
@@ -224,9 +216,8 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
     {
         commands.push(MenuCommand::SwitchToWorkspaceCwd);
     }
-    // 仅目标窗格处于终端视图、已探测到有效终端路径，且与当前工作区路径不一致时提供同步工作区路径。
-    if view == PaneView::Terminal
-        && let Some(pane_target) = state.active_tab().pane(pane)
+    // 仅目标窗格已探测到有效终端路径，且与当前工作区路径不一致时提供同步工作区路径。
+    if let Some(pane_target) = state.active_tab().pane(pane)
         && let Some(terminal_cwd) = pane_target.cwd.as_deref()
         && state
             .workspaces
@@ -269,8 +260,7 @@ pub fn close_overlay(state: &mut AppState) {
 
 /// 打开 Agents 条目右键菜单：绑定有效 Recent 页时提供 `Open prompt`；有标题
 /// 覆盖时提供移除项（绑定标题 `Unbind recent`、自定义标题 `Remove title`）；
-/// `Edit title` 恒可用；`Close` 对所有条目可用——lx 重置会话视图，终端 Agent
-/// 关闭所属窗格/标签。
+/// `Edit title` 恒可用；`Close` 关闭所属窗格/标签。
 pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     let Some(entry) = state.agent_entries().get(index).copied() else {
         return;
@@ -288,11 +278,11 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     } else {
         state.agent_title_has_binding(entry.pane_id, entry.kind)
     };
-    let mut commands = vec![MenuCommand::NewAgent];
-    if matches!(entry.kind, SidebarAgentKind::Terminal(_)) {
-        commands.push(MenuCommand::RestartAgent);
-    }
-    commands.push(MenuCommand::EditAgentTitle);
+    let mut commands = vec![
+        MenuCommand::NewAgent,
+        MenuCommand::RestartAgent,
+        MenuCommand::EditAgentTitle,
+    ];
     if prompt_target.is_some() {
         commands.push(MenuCommand::OpenPrompt);
     }
@@ -340,7 +330,7 @@ fn close_agent(
     workspace: usize,
     tab: usize,
     pane: PaneId,
-    kind: SidebarAgentKind,
+    kind: crate::detect::AgentKind,
 ) {
     if state.active_workspace != workspace
         || !state
@@ -350,13 +340,7 @@ fn close_agent(
     {
         return;
     }
-    match kind {
-        SidebarAgentKind::Lx { .. } => {
-            // 等价 `/new`：停流、解绑当前会话、回空白欢迎页；DB 历史保留。
-            super::chat::new_session(state, pane);
-        }
-        SidebarAgentKind::Terminal(_) => close_terminal_agent(state, workspace, tab, pane),
-    }
+    close_terminal_agent(state, workspace, tab, pane);
 }
 
 /// 关闭终端 Agent：多窗格只删窗格；唯一窗格删标签；唯一标签先建空白标签再删旧标签。
@@ -382,7 +366,7 @@ fn close_terminal_agent(state: &mut AppState, workspace: usize, tab: usize, pane
     } else if tab_count > 1 {
         close_tab(state, workspace, tab);
     } else {
-        // 唯一标签：先建空白标签（默认 lx 欢迎页）并激活，再删旧标签；
+        // 唯一标签：先建空白终端标签并激活，再删旧标签；
         // 旧标签索引在唯一标签场景下必为 0，新标签删后回落到索引 0。
         create_tab(state);
         close_tab(state, workspace, tab);
@@ -590,12 +574,6 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             },
         ) => {
             split_pane(state, workspace, tab, pane, Direction::Vertical);
-        }
-        (
-            Some(MenuCommand::SwitchToTerminal | MenuCommand::SwitchToLx),
-            OverlayTarget::Pane { pane, .. },
-        ) => {
-            toggle_pane_view(state, pane);
         }
         (
             Some(MenuCommand::ClosePane),

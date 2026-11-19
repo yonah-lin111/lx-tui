@@ -1,0 +1,504 @@
+//! 独立单窗口 `lx` 事件循环：全屏对话，无工作区/标签/PTY 管理。
+//!
+//! 复用工作区的聊天编排与后台泵，只替换几何、渲染与退出语义。
+
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use crossterm::event::{
+    Event as TerminalEvent, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+};
+use crossterm::terminal::SetTitle;
+use ratatui::layout::Rect;
+use tokio::sync::mpsc;
+use tokio_stream::StreamExt;
+
+use crate::app::state::AppState;
+use crate::app::toast::{Toast, ToastKind};
+use crate::app::update;
+use crate::chat::process::ProcessUiEvent;
+use crate::config::Config;
+use crate::db::service::Persistence;
+use crate::mcp::McpEvent;
+use crate::pty::PtySession;
+use crate::settings::service::McpStatusView;
+use crate::tiling::PaneId;
+use crate::tui::Tui;
+use crate::ui;
+
+use super::{AppEvent, chat, commands, git, handle_app_event, input, inventory, mouse, session};
+
+/// 空输入双击 `Ctrl+C` 的确认窗口。
+const QUIT_ARM_WINDOW: Duration = Duration::from_secs(2);
+/// 最小帧间隔；与工作区一致。
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+/// 空闲等待：只由输入或后台事件唤醒。
+const IDLE_WAIT: Duration = Duration::from_secs(3600);
+/// lx loading 转轮帧间隔。
+const LOADING_FRAME_INTERVAL: Duration = Duration::from_millis(100);
+/// 后台任务面板列表轮询间隔。
+const TASK_PAGE_REFRESH_INTERVAL: Duration = Duration::from_millis(500);
+
+/// 同步入口：构造 tokio 运行时并阻塞到独立窗口结束。
+pub fn run_standalone(
+    tui: &mut Tui,
+    state: &mut AppState,
+    config: &Config,
+    persistence: Persistence,
+) -> io::Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let mut persistence = persistence;
+    runtime.block_on(run_loop(tui, state, config, &mut persistence))
+}
+
+async fn run_loop(
+    tui: &mut Tui,
+    state: &mut AppState,
+    config: &Config,
+    persistence: &mut Persistence,
+) -> io::Result<()> {
+    if let Some(database) = persistence.database() {
+        chat::rewind::recover_startup(database);
+        chat::btw::recover_startup(database);
+    }
+    let config = config.clone();
+    // MCP 状态事件：与工作区共用全局管理器；独立窗口不启动设置页服务。
+    let (mcp_sender, mut mcp_receiver) = mpsc::unbounded_channel::<McpEvent>();
+    crate::mcp::global_manager().set_events(mcp_sender);
+    let mut mcp_statuses: std::collections::BTreeMap<(PathBuf, String), McpStatusView> =
+        std::collections::BTreeMap::new();
+    let mut mcp_toasted: HashSet<(PathBuf, String, String)> = HashSet::new();
+    chat::connect::load_models_snapshot(state).await;
+    state.connect_env = crate::config::ai::collect_preset_env_snapshot();
+    state
+        .effects
+        .push(crate::app::effects::Effect::RefreshModelsCatalog {
+            pane: None,
+            provider_id: None,
+        });
+    state.subagents_config = crate::config::subagents::load_subagents_or_default();
+    state.sandbox = crate::config::sandbox::load_sandbox_or_default();
+
+    let (sender, mut receiver) = mpsc::unbounded_channel::<AppEvent>();
+    let mut events = EventStream::new();
+    let mut dirty = true;
+    let mut last_draw = Instant::now();
+    let mut spinner_at: Option<Instant> = None;
+    let mut ui_cache = ui::RenderCache::default();
+    let mut task_page_refresh_at: Option<Instant> = None;
+    let mut chat_streams = chat::ChatStreams::default();
+    let connect_tasks = chat::connect::ConnectTasks::default();
+    let (process_sender, mut process_receiver) = mpsc::unbounded_channel::<ProcessUiEvent>();
+    chat_streams.set_process_sender(process_sender);
+    chat_streams.set_event_sender(sender.clone());
+    let mut git_inflight: HashSet<PathBuf> = HashSet::new();
+
+    let mut mcp_roots = chat::mcp::project_roots(state);
+    let mut skill_roots = inventory::skill_roots(state);
+    let mut agents_scopes = inventory::agents_md_scopes(state, persistence);
+    inventory::refresh_agents_md(state, persistence);
+    inventory::refresh_subagent_mentions(state, persistence);
+    inventory::initialize_mcp(state, persistence, &mcp_roots);
+    inventory::spawn_skills_preload(state, persistence, &sender);
+    // Git 元数据用于解析仓库根（linked worktree 与主 checkout 共用会话列表）。
+    commands::seed_git_requests(state);
+
+    let mut last_size: Option<(u16, u16)> = None;
+    let mut last_title: Option<String> = None;
+
+    while !state.should_quit {
+        let size = tui.terminal().size()?;
+        let screen = Rect::new(0, 0, size.width, size.height);
+        if last_size != Some((size.width, size.height)) {
+            last_size = Some((size.width, size.height));
+            update::resize_standalone_lx(state, screen);
+            dirty = true;
+        }
+        let pane = state.standalone_pane_id();
+        let geometry = session::Geometry {
+            screen,
+            rects: pane.map(|pane| vec![(pane, screen)]).unwrap_or_default(),
+            view: ui::standalone::view(screen),
+        };
+        // 资源根变化（切 cwd、技能/AGENTS.md 变更）时重新预热。
+        let roots = chat::mcp::project_roots(state);
+        if roots != mcp_roots {
+            mcp_roots = roots.clone();
+            inventory::initialize_mcp(state, persistence, &mcp_roots);
+        }
+        let current_skill_roots = inventory::skill_roots(state);
+        if current_skill_roots != skill_roots {
+            skill_roots = current_skill_roots;
+            agents_scopes = inventory::agents_md_scopes(state, persistence);
+            inventory::refresh_agents_md(state, persistence);
+            inventory::refresh_subagent_mentions(state, persistence);
+            inventory::spawn_skills_preload(state, persistence, &sender);
+        }
+        if inventory::drain_mcp_events(
+            &mut mcp_receiver,
+            state,
+            None,
+            &mut mcp_statuses,
+            &mut mcp_toasted,
+        ) {
+            dirty = true;
+        }
+        dirty |= chat::apply_rewind_effects(state, &sender, persistence);
+        dirty |= chat::apply_compact_effects(state, &sender, persistence);
+        dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
+        dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
+        dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
+        dirty |= persistence.pump(state);
+        let current_agents_scopes = inventory::agents_md_scopes(state, persistence);
+        if current_agents_scopes != agents_scopes {
+            agents_scopes = current_agents_scopes;
+            inventory::refresh_agents_md(state, persistence);
+            inventory::refresh_subagent_mentions(state, persistence);
+            let roots = chat::mcp::project_roots(state);
+            inventory::prune_mcp_statuses(persistence, &roots, &mut mcp_statuses);
+            inventory::refresh_mcp(state, persistence, &roots, &mcp_statuses);
+            dirty = true;
+        }
+        dirty |= update::clear_expired_arms(state);
+        if update::discard_stale_resume_edit(state) {
+            dirty = true;
+        }
+        dirty |= chat::pump_chat_streams(state, &mut chat_streams, &sender, persistence);
+        dirty |= chat::apply_title_effects(state, &sender);
+        dirty |= chat::apply_recap_effects(state, &sender);
+        dirty |= chat::prune_pending_guards(state, &mut chat_streams);
+        dirty |= chat::pump_user_shells(state, &mut chat_streams, &sender, persistence);
+        dirty |= chat::apply_process_effects(state, &mut chat_streams);
+        dirty |= chat::apply_subagent_effects(state, &mut chat_streams, persistence);
+        dirty |= chat::sync_background_task_counts(state, &chat_streams);
+        if task_page_refresh_at.is_none_or(|at| Instant::now() >= at) {
+            chat::refresh_open_task_pages(state);
+            task_page_refresh_at = Some(Instant::now() + TASK_PAGE_REFRESH_INTERVAL);
+        }
+        if chat::tick_task_pages(state) {
+            dirty = true;
+        }
+        if update::sync_all_lx_mention_roots(state) {
+            dirty = true;
+        }
+        if state.sync_lx_inventory() {
+            dirty = true;
+        }
+        super::commands::pump_lx_mention_scan(state, &sender);
+        git::pump_git_queries(state, &sender);
+        if state
+            .lx_quit_armed_at
+            .is_some_and(|at| Instant::now().duration_since(at) > QUIT_ARM_WINDOW)
+        {
+            state.lx_quit_armed_at = None;
+        }
+        let now = Instant::now();
+        if update::tick(state, now) {
+            dirty = true;
+        }
+        if mouse::autoscroll::tick(state, &geometry, &mut ui_cache, now) {
+            dirty = true;
+        }
+        update::retry_git_queries(state, now);
+        let streaming = state.has_streaming_lx();
+        if streaming {
+            let at = spinner_at.get_or_insert_with(|| Instant::now() + LOADING_FRAME_INTERVAL);
+            if Instant::now() >= *at {
+                spinner_at = Some(*at + LOADING_FRAME_INTERVAL);
+                if update::advance_lx_loading(state) {
+                    dirty = true;
+                }
+            }
+        } else {
+            spinner_at = None;
+        }
+        sync_title(&mut last_title, state);
+        chat_streams.set_visible_panes(&geometry.rects);
+
+        if dirty && last_draw.elapsed() >= FRAME_INTERVAL {
+            ui_cache.prepare_frame();
+            update::flush_subagent_cards(state);
+            update::resolve_lx_rewind_center(state, &geometry.rects, &mut ui_cache);
+            update::resolve_lx_history(state, &geometry.rects, &mut ui_cache);
+            update::resolve_task_output_visible(state, &geometry.rects);
+            update::resolve_task_agents_visible(state, &geometry.rects, &mut ui_cache);
+            update::resolve_task_btw_visible(state, &geometry.rects, &mut ui_cache);
+            update::resolve_ask_list_window(state, &geometry.rects);
+            ui_cache.begin_frame();
+            let drawn = tui.draw(|frame| {
+                ui::render_cached(frame, state, &config, &mut ui_cache);
+            });
+            ui_cache.finish_frame();
+            drawn?;
+            dirty = false;
+            last_draw = Instant::now();
+            if chat::flush_pending_tool_begins(state, &mut chat_streams, persistence) {
+                dirty = true;
+            }
+        }
+
+        let mut wait = if dirty || !state.effects.is_empty() {
+            FRAME_INTERVAL.saturating_sub(last_draw.elapsed())
+        } else {
+            IDLE_WAIT
+        };
+        if let Some(deadline) = update::next_deadline(state) {
+            wait = wait.min(deadline.saturating_duration_since(Instant::now()));
+        }
+        if let Some(at) = spinner_at {
+            wait = wait.min(at.saturating_duration_since(Instant::now()));
+        }
+
+        tokio::select! {
+            event = events.next() => match event {
+                Some(Ok(event)) => {
+                    handle_terminal_event(
+                        event,
+                        state,
+                        &geometry,
+                        &config,
+                        &mut ui_cache,
+                        &mut dirty,
+                    );
+                    super::commands::pump_lx_mention_scan(state, &sender);
+                }
+                Some(Err(error)) => return Err(error),
+                None => break,
+            },
+            process_event = process_receiver.recv() => {
+                if let Some(event) = process_event {
+                    chat::handle_process_event(state, &mut chat_streams, persistence, event);
+                    dirty = true;
+                    while let Ok(event) = process_receiver.try_recv() {
+                        chat::handle_process_event(state, &mut chat_streams, persistence, event);
+                    }
+                }
+            }
+            message = receiver.recv() => {
+                if let Some(message) = message {
+                    let mut sessions: HashMap<PaneId, PtySession> = HashMap::new();
+                    handle_app_event(
+                        message,
+                        state,
+                        &mut sessions,
+                        &mut git_inflight,
+                        &mut chat_streams,
+                        persistence,
+                    );
+                    while let Ok(message) = receiver.try_recv() {
+                        handle_app_event(
+                            message,
+                            state,
+                            &mut sessions,
+                            &mut git_inflight,
+                            &mut chat_streams,
+                            persistence,
+                        );
+                    }
+                    dirty = true;
+                }
+            }
+            () = tokio::time::sleep(wait) => {}
+        }
+    }
+
+    reset_title();
+    // 停止并 reap 全部会话进程；与工作区同一有界等待与终态落库口径。
+    let runtimes: Vec<String> = chat_streams.runtimes.sessions();
+    for session in runtimes {
+        if let Some(runtime) = chat_streams.runtimes.take(&session) {
+            let manager = runtime.manager().clone();
+            let workspace = manager.owner().workspace.clone();
+            let epoch = runtime.epoch.clone();
+            let shutdown = tokio::spawn(async move {
+                manager.shutdown().await;
+                manager.snapshots()
+            });
+            if let Ok(Ok(snapshots)) = tokio::time::timeout(Duration::from_secs(3), shutdown).await
+            {
+                chat::persist_terminal_snapshots(persistence, &workspace, &epoch, &snapshots);
+                chat::user_shell::persist_reaped(
+                    persistence,
+                    &mut chat_streams.user_shell,
+                    &snapshots,
+                );
+            }
+        }
+    }
+    let _ = tokio::time::timeout(
+        Duration::from_secs(3),
+        crate::mcp::global_manager().shutdown(),
+    )
+    .await;
+    persistence.shutdown(state);
+    Ok(())
+}
+
+fn handle_terminal_event(
+    event: TerminalEvent,
+    state: &mut AppState,
+    geometry: &session::Geometry,
+    config: &Config,
+    cache: &mut ui::RenderCache,
+    dirty: &mut bool,
+) {
+    match event {
+        TerminalEvent::Key(key) => {
+            if handle_quit_key(key, state) {
+                *dirty = true;
+                return;
+            }
+            if key.kind != KeyEventKind::Release {
+                state.lx_quit_armed_at = None;
+            }
+            let mut sessions = HashMap::new();
+            input::handle_key_event(key, state, &mut sessions, geometry, cache, dirty);
+        }
+        TerminalEvent::Paste(text) => {
+            let mut sessions = HashMap::new();
+            input::handle_paste_event(text, state, &mut sessions, dirty);
+        }
+        TerminalEvent::Mouse(mouse_event) => {
+            let mut sessions = HashMap::new();
+            mouse::handle_mouse_event(
+                mouse_event,
+                state,
+                &mut sessions,
+                geometry,
+                config,
+                cache,
+                dirty,
+            );
+        }
+        TerminalEvent::FocusLost => update::on_terminal_focus_lost(state, Instant::now()),
+        TerminalEvent::FocusGained => *dirty |= update::on_terminal_focus_gained(state),
+        TerminalEvent::Resize(..) => *dirty = true,
+    }
+}
+
+/// 独立窗口的退出键：`Ctrl+Q` 直接退出；空输入空闲时 `Ctrl+D` / 双击 `Ctrl+C` 退出。
+///
+/// 返回 true 表示按键已被退出逻辑消费，不再进入编辑器/面板路由。
+fn handle_quit_key(key: KeyEvent, state: &mut AppState) -> bool {
+    if matches!(key.kind, KeyEventKind::Release | KeyEventKind::Repeat)
+        || !key.modifiers.contains(KeyModifiers::CONTROL)
+    {
+        return false;
+    }
+    if key
+        .modifiers
+        .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT | KeyModifiers::SUPER)
+    {
+        return false;
+    }
+    match key.code {
+        KeyCode::Char('q' | 'Q') => {
+            state.should_quit = true;
+            true
+        }
+        KeyCode::Char('d' | 'D') if can_idle_quit(state) => {
+            state.should_quit = true;
+            true
+        }
+        KeyCode::Char('c' | 'C') if can_idle_quit(state) => {
+            let now = Instant::now();
+            if state
+                .lx_quit_armed_at
+                .is_some_and(|at| now.duration_since(at) <= QUIT_ARM_WINDOW)
+            {
+                state.should_quit = true;
+                return true;
+            }
+            state.lx_quit_armed_at = Some(now);
+            if let Some(pane) = state.standalone_pane_id() {
+                update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Default,
+                        crate::ui::text::LX_EXIT_CTRL_C_HINT,
+                        None,
+                        now,
+                    ),
+                );
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// 空闲可退出：无浮层、无面板、无选区、输入为空且没有在途任务。
+fn can_idle_quit(state: &AppState) -> bool {
+    if state.overlay.is_some() || update::has_visible_selection(state) {
+        return false;
+    }
+    let Some(pane) = state
+        .standalone_pane_id()
+        .and_then(|id| state.pane_anywhere(id))
+    else {
+        return false;
+    };
+    pane.lx.input.is_empty()
+        && pane.lx.slash.is_none()
+        && pane.lx.panel.is_none()
+        && pane.lx.paste_panel().is_none()
+        && pane.lx.text_paste_panel().is_none()
+        && pane.lx.refer.is_none()
+        && pane.lx.ask.is_none()
+        && pane.lx.task.is_none()
+        && pane.lx.rewind.selected.is_none()
+        && pane.lx.approvals.is_empty()
+        && !state.has_streaming_lx()
+}
+
+/// 同步 OSC 0 终端标题：`<模式>` 或 `<模式> · <会话标题>`；控制字符一律剔除。
+fn sync_title(last: &mut Option<String>, state: &AppState) {
+    let desired = desired_title(state);
+    if last.as_deref() == Some(desired.as_str()) {
+        return;
+    }
+    let mut stdout = std::io::stdout();
+    let _ = crossterm::execute!(stdout, SetTitle(desired.clone()));
+    *last = Some(desired);
+}
+
+/// 独立窗口应同步给外层终端的 OSC 0 标题（供外层识别当前 lx 模式与会话标题）。
+fn desired_title(state: &AppState) -> String {
+    state
+        .standalone_pane_id()
+        .and_then(|id| state.pane_anywhere(id))
+        .map(|pane| {
+            let mode = ui::text::lx_agent_label(pane.lx.entry, pane.lx.ai_web_site);
+            match pane
+                .lx
+                .chat
+                .session_title
+                .as_deref()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+            {
+                Some(title) => format!("{mode} · {}", sanitize_title(title)),
+                None => mode.to_string(),
+            }
+        })
+        .unwrap_or_else(|| ui::text::LX_AGENT_NATIVE.to_string())
+}
+
+/// 恢复终端默认标题（空标题）。
+fn reset_title() {
+    let mut stdout = std::io::stdout();
+    let _ = crossterm::execute!(stdout, SetTitle(String::new()));
+}
+
+/// 剔除 ASCII 控制字符，防止会话标题注入终端控制序列。
+fn sanitize_title(title: &str) -> String {
+    title.chars().filter(|ch| !ch.is_control()).collect()
+}
+
+#[cfg(test)]
+mod tests;

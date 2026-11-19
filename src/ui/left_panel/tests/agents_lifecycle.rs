@@ -20,7 +20,7 @@ fn exited_retained_agent_renders_fallback_label_instead_of_agent_name_on_first_l
         .pane_mut_anywhere(pane)
         .expect("pane")
         .set_agent_title_override(
-            SidebarAgentKind::Terminal(AgentKind::Claude),
+            AgentKind::Claude,
             Some(AgentTitleOverride::custom("Auth Flow")),
         );
 
@@ -45,7 +45,7 @@ fn exited_retained_agent_renders_fallback_label_instead_of_agent_name_on_first_l
     );
     assert_eq!(
         crate::ui::agent_target_at(&view, &state, sections.agents.x + 2, sections.agents.y),
-        Some((pane, crate::app::state::PaneView::Terminal))
+        Some(pane)
     );
 
     let line1_exited = agent_item_line(&state, 0, 0);

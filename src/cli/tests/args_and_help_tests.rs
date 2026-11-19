@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::chat::agent::exec::ColorMode;
 use crate::cli::args::{ContentInput, ListScopeArg, ScopeArg, extract_global_opts};
 use crate::cli::output::mask_secret;
-use crate::cli::{CliAction, HelpTopic, help_text, parse_cli};
+use crate::cli::{ChatCli, CliAction, HelpTopic, help_text, parse_cli, parse_cli_with_nested};
 
 use super::CliTestEnv;
 
@@ -31,6 +31,7 @@ fn top_level_routes_tui_version_and_all_help_topics() {
     );
 
     let topics = [
+        ("chat", HelpTopic::Chat),
         ("exec", HelpTopic::Exec),
         ("web", HelpTopic::Web),
         ("session", HelpTopic::Session),
@@ -62,6 +63,40 @@ fn top_level_routes_tui_version_and_all_help_topics() {
     assert_eq!(
         parse_cli(["lx-tui", "help", "exec", "resume"]).expect("exec resume help"),
         CliAction::Help(HelpTopic::ExecResume)
+    );
+}
+
+#[test]
+fn chat_routes_to_standalone_window_only_when_requested_or_nested() {
+    assert_eq!(
+        parse_cli(["lx-tui", "chat"]).expect("chat"),
+        CliAction::Chat(ChatCli::default())
+    );
+    assert_eq!(
+        parse_cli(["lx-tui", "agent", "--cd", "/tmp/demo"]).expect("agent alias"),
+        CliAction::Chat(ChatCli {
+            cwd: Some(PathBuf::from("/tmp/demo")),
+        })
+    );
+    // 纯解析默认进工作区；只有显式嵌套标记才切到独立窗口。
+    assert_eq!(parse_cli(["lx-tui"]).expect("outer"), CliAction::Tui);
+    assert_eq!(
+        parse_cli_with_nested(["lx-tui"], true).expect("nested"),
+        CliAction::Chat(ChatCli::default())
+    );
+    assert_eq!(
+        parse_cli_with_nested(["lx-tui", "version"], true).expect("subcommand wins"),
+        CliAction::Version
+    );
+    let err = parse_cli(["lx-tui", "chat", "--bogus"]).expect_err("unknown chat flag");
+    assert!(err.contains("unknown option '--bogus'"), "{err}");
+    let json_err = parse_cli(["lx-tui", "chat", "--json"]).expect_err("chat rejects --json");
+    assert!(json_err.contains("unknown option '--json'"), "{json_err}");
+    let color_err =
+        parse_cli(["lx-tui", "chat", "--color", "never"]).expect_err("chat rejects --color");
+    assert!(
+        color_err.contains("unknown option '--color'"),
+        "{color_err}"
     );
 }
 

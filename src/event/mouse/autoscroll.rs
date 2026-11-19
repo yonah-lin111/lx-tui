@@ -12,7 +12,7 @@ use crate::app::state::{
     LxSelectionAutoscroll, PaneView, RightTab, TaskTab, WorkspaceMode,
 };
 use crate::app::update;
-use crate::tiling::{self, PaneId};
+use crate::tiling::PaneId;
 use crate::ui;
 use crate::ui::layout::ViewLayout;
 
@@ -383,7 +383,7 @@ fn lx_surface_geom(
     cache: &mut ui::RenderCache,
 ) -> Option<(Rect, LxScrollSurface)> {
     let (_, rect) = rects.iter().find(|(id, _)| *id == pane)?;
-    let inner = tiling::pane_inner_rect(*rect);
+    let inner = state.pane_inner(*rect);
     let target = state.pane_anywhere(pane)?;
     if target.view != PaneView::Lx {
         return None;
@@ -415,7 +415,7 @@ fn lx_step(
     let Some((_, rect)) = geometry.rects.iter().find(|(id, _)| *id == pane) else {
         return false;
     };
-    let inner = tiling::pane_inner_rect(*rect);
+    let inner = state.pane_inner(*rect);
     if inner.width == 0 || inner.height == 0 {
         return false;
     }

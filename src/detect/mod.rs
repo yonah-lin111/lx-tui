@@ -3,6 +3,8 @@
 /// 支持识别的 Agent 类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AgentKind {
+    /// lx 自身：工作区窗格终端里启动的独立 `lx` 对话窗口。
+    Lx,
     Claude,
     Codex,
     Gemini,
@@ -39,7 +41,8 @@ pub struct PaneAgentSnapshot {
 pub const STATE_TAIL_LINES: usize = 24;
 
 /// 支持识别的 Agent 全量顺序：进程识别、安装探测与新建弹窗共用，避免各处枚举漂移。
-pub const ALL_AGENT_KINDS: [AgentKind; 8] = [
+pub const ALL_AGENT_KINDS: [AgentKind; 9] = [
+    AgentKind::Lx,
     AgentKind::Claude,
     AgentKind::Codex,
     AgentKind::Gemini,
@@ -53,6 +56,7 @@ pub const ALL_AGENT_KINDS: [AgentKind; 8] = [
 /// 启动命令候选名（按优先级）：进程识别、安装探测与新建弹窗共用同一张表。
 pub const fn launch_names(kind: AgentKind) -> &'static [&'static str] {
     match kind {
+        AgentKind::Lx => &["lx", "lx-tui"],
         AgentKind::Claude => &["claude", "claude-code"],
         AgentKind::Codex => &["codex"],
         AgentKind::Gemini => &["gemini", "gemini-cli"],
@@ -75,6 +79,33 @@ pub struct InstalledAgent {
 /// 扫描 PATH 中已安装的 CLI Agent：按 [`ALL_AGENT_KINDS`] 固定顺序，每种至多一条。
 pub fn installed_agents() -> Vec<InstalledAgent> {
     installed_agents_with(crate::platform::find_executable)
+}
+
+/// New agent 弹窗使用的安装列表：PATH 未命中 `lx` 时用当前可执行文件兜底，
+/// 保证从 `cargo run` 启动的开发版也能一键新建 `lx` 窗口。
+pub fn installed_agents_with_builtin_lx() -> Vec<InstalledAgent> {
+    with_builtin_lx(installed_agents(), std::env::current_exe().ok())
+}
+
+/// 兜底逻辑的纯函数骨架：`exe` 为 None（无法读取当前可执行文件）时不追加。
+fn with_builtin_lx(
+    mut agents: Vec<InstalledAgent>,
+    exe: Option<std::path::PathBuf>,
+) -> Vec<InstalledAgent> {
+    if agents.iter().any(|agent| agent.kind == AgentKind::Lx) {
+        return agents;
+    }
+    let Some(exe) = exe else {
+        return agents;
+    };
+    agents.insert(
+        0,
+        InstalledAgent {
+            kind: AgentKind::Lx,
+            command: format!("{} chat", crate::platform::shell_quote_path(&exe)),
+        },
+    );
+    agents
 }
 
 /// 安装探测的纯函数骨架：`find` 注入查找策略，测试不依赖开发机 PATH。
@@ -172,6 +203,7 @@ impl<'a> Tail<'a> {
     /// 阻塞卡点提示。
     fn blocked(&self, kind: AgentKind) -> bool {
         match kind {
+            AgentKind::Lx => self.lx_blocked(),
             AgentKind::Claude => self.any_has(&[
                 "esc to cancel",
                 "waiting for permission",
@@ -212,6 +244,7 @@ impl<'a> Tail<'a> {
     /// 运行中提示。
     fn working(&self, kind: AgentKind) -> bool {
         match kind {
+            AgentKind::Lx => self.lx_working(),
             AgentKind::Claude => {
                 self.any_has(&[
                     "esc to interrupt",
@@ -235,6 +268,61 @@ impl<'a> Tail<'a> {
                     || self.spinner_with_gerund()
             }
         }
+    }
+
+    /// lx 独立窗口的阻塞卡点：审批面板、`ask` 提问面板与底部阻塞子 agent 指标。
+    ///
+    /// 审批/ask 面板的底栏是窗口尾部最稳定的英文提示；`/model` 等普通面板
+    /// 底栏是 `esc close`，不会误判。
+    fn lx_blocked(&self) -> bool {
+        self.has("esc deny")
+            || self.any_has(&[
+                "sandbox escalation",
+                "sandbox blocked command",
+                "sandbox rule requires approval",
+            ])
+            || self.any_has(&[
+                "⇆ tab · ↑↓ select · ↵ confirm",
+                "⇆ tab · ↑↓ select · ↵ toggle",
+                "↑↓ select · ↵ submit",
+                "⇆ tab · ↑↓ scroll · ↵ submit",
+                "esc again to cancel",
+            ])
+            || self.has("esc cancel") && self.any_has(&["(•)", "( )", "other..."])
+            || self.lx_blocked_subagent()
+    }
+
+    /// 底部状态行的阻塞子 agent 指标：`1 subagent · 1 blocked`。
+    fn lx_blocked_subagent(&self) -> bool {
+        self.lines.iter().any(|line| {
+            let line = line.to_lowercase();
+            line.contains("blocked") && line.contains("subagent")
+        })
+    }
+
+    /// lx 独立窗口的运行中提示：加载阶段文案、Esc 停止待命与实时输出统计。
+    fn lx_working(&self) -> bool {
+        self.any_has(&[
+            "working...",
+            "thinking...",
+            "running tools...",
+            "waiting for agents...",
+            "compacting context...",
+            "generating report...",
+            "searching the web",
+            "generating recap...",
+            "press esc again to stop",
+            "esc again to stop",
+            "esc again: stop",
+            "esc stop",
+        ]) || self.lx_stream_stats()
+    }
+
+    /// chat_bar 专属实时统计 `(3s · ↓320 tok)` 或首 token 前的纯计时 `(3s)` / `(1m 05s)`。
+    fn lx_stream_stats(&self) -> bool {
+        self.lines.iter().any(|line| {
+            (line.contains('↓') && line.contains(" tok)")) || has_elapsed_stats_tail(line)
+        })
     }
 
     /// 任意行的首个非空白字符为转轮符。
@@ -265,6 +353,48 @@ impl<'a> Tail<'a> {
     }
 }
 
+/// 判断行尾是否带有 `stream_stats_label` 输出的纯计时括号（如 `(3s)` / `(1m 05s)` / `(1h 02m)`）。
+fn has_elapsed_stats_tail(line: &str) -> bool {
+    let trimmed = line.trim_end();
+    let Some(without_close) = trimmed.strip_suffix(')') else {
+        return false;
+    };
+    let Some(open) = without_close.rfind('(') else {
+        return false;
+    };
+    let preceded_by_space = open == 0
+        || without_close[..open]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace);
+    preceded_by_space && is_elapsed_duration_token(&without_close[open + 1..])
+}
+
+/// 匹配 `format_duration_seconds` 产出的耗时文本：`<n>s`、`<n>m <dd>s` 或 `<n>h <dd>m`。
+fn is_elapsed_duration_token(text: &str) -> bool {
+    let parts: Vec<&str> = text.split(' ').collect();
+    match parts.as_slice() {
+        [secs] => secs
+            .strip_suffix('s')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())),
+        [first, second] => {
+            (first
+                .strip_suffix('m')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                && second
+                    .strip_suffix('s')
+                    .is_some_and(|n| n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit())))
+                || (first
+                    .strip_suffix('h')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                    && second
+                        .strip_suffix('m')
+                        .is_some_and(|n| n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit())))
+        }
+        _ => false,
+    }
+}
+
 /// 转轮符：盲文点阵、Claude 半圆与 Cursor 六边形。
 fn is_spinner(ch: char) -> bool {
     matches!(ch, '\u{2800}'..='\u{28FF}' | '\u{25D0}'..='\u{25D3}' | '⬡' | '⬢')
@@ -273,6 +403,23 @@ fn is_spinner(ch: char) -> bool {
 /// Kimi 月亮转轮符。
 fn is_moon(ch: char) -> bool {
     matches!(ch, '🌕' | '🌖' | '🌗' | '🌘' | '🌑' | '🌒' | '🌓' | '🌔')
+}
+
+/// 独立 `lx` 窗口通过 OSC 0 标题通告的运行模式标签（与窗格角标 / 侧栏一致）。
+pub const LX_MODE_LABELS: [&str; 6] = [
+    "lx-native",
+    "lx-hybrid",
+    "lx-automation",
+    "lx-web-deepseek",
+    "lx-web-gemini",
+    "lx-web-grok",
+];
+
+/// 从终端 OSC 标题中提取独立 `lx` 的当前模式标签（如 `lx-native` 或 `lx-native · Fix auth`）。
+pub fn parse_lx_mode_title(title: Option<&str>) -> Option<&'static str> {
+    let raw = title?.trim();
+    let head = raw.split(" · ").next()?.trim();
+    LX_MODE_LABELS.into_iter().find(|&label| label == head)
 }
 
 #[cfg(test)]

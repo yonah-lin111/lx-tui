@@ -144,7 +144,7 @@ fn models_with() -> crate::app::state::ModelsSnapshot {
 /// 返回（状态，request key，持久化服务，DB 生成的会话 id）。
 pub(super) fn streaming_state(fixture: &Fixture) -> (AppState, RequestKey, Persistence, String) {
     let database = fixture.database();
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.active_workspace_mut().cwd = Some(fixture.workspace().to_path_buf());
     state.models = models_with();
     let pane = state.active_tab().layout.focus();

@@ -4,8 +4,6 @@
 
 use std::time::{Duration, Instant};
 
-use crate::tiling::PaneId;
-
 /// 悬停停留多久后显示。
 pub const TOOLTIP_DELAY: Duration = Duration::from_millis(400);
 
@@ -33,8 +31,6 @@ pub enum TooltipTarget {
     /// 主区折叠按钮（prompt 在左时的右列面板）。
     CollapsePanes,
     CollapseAgents,
-    /// 窗格顶边框的视图切换按钮。
-    PaneToggle(PaneId),
     WorkspaceMode,
     AddWorkspace,
     AddTab,

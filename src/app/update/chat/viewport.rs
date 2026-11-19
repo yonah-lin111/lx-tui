@@ -79,7 +79,7 @@ pub(crate) fn resolve_lx_rewind_center(
 ) -> bool {
     let mut changed = false;
     for (pane, rect) in rects {
-        let inner = crate::tiling::pane_inner_rect(*rect);
+        let inner = state.pane_inner(*rect);
         let Some(message_id) = state
             .pane_anywhere(*pane)
             .filter(|target| target.view == crate::app::state::PaneView::Lx)
@@ -121,7 +121,7 @@ pub(crate) fn resolve_lx_history(
 ) -> bool {
     let mut changed = false;
     for (pane, rect) in rects {
-        let inner = crate::tiling::pane_inner_rect(*rect);
+        let inner = state.pane_inner(*rect);
         let Some(history_rect) = state
             .pane_anywhere(*pane)
             .filter(|target| {
@@ -233,7 +233,7 @@ pub fn resolve_task_output_visible(
 ) -> bool {
     let mut changed = false;
     for (pane, rect) in rects {
-        let inner = crate::tiling::pane_inner_rect(*rect);
+        let inner = state.pane_inner(*rect);
         let Some(output_visible) = state
             .pane_anywhere(*pane)
             .filter(|target| target.view == crate::app::state::PaneView::Lx)
@@ -265,7 +265,7 @@ pub(crate) fn resolve_task_btw_visible(
 ) -> bool {
     let mut changed = false;
     for (pane, rect) in rects {
-        let inner = crate::tiling::pane_inner_rect(*rect);
+        let inner = state.pane_inner(*rect);
         // 即使高度极矮导致 `task_output_inner` 为 None（5..=6 行），只要编辑态 composer 仍可见，
         // 也要同步软换行宽度与可视行数，避免缩窄/缩矮后光标与视口脱节。
         let composer = state
@@ -401,7 +401,7 @@ pub(crate) fn resolve_task_agents_visible(
 ) -> bool {
     let mut changed = false;
     for (pane, rect) in rects {
-        let inner = crate::tiling::pane_inner_rect(*rect);
+        let inner = state.pane_inner(*rect);
         // Agents composer 与 BTW 同源：即使极矮时 `task_output_inner` 为 None，只要 composer 可见
         // 也要同步软换行宽度与行数，否则 `Lx` 会一直停在旧宽度/旧行数。
         let composer = state
@@ -546,7 +546,7 @@ pub fn resolve_ask_list_window(
 ) -> bool {
     let mut changed = false;
     for (pane, rect) in rects {
-        let inner = crate::tiling::pane_inner_rect(*rect);
+        let inner = state.pane_inner(*rect);
         let Some((scroll, total, visible)) = state
             .pane_anywhere(*pane)
             .filter(|target| target.view == crate::app::state::PaneView::Lx)

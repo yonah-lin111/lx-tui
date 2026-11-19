@@ -44,7 +44,7 @@ fn lx_with_messages(state: &mut AppState, count: usize) {
 
 #[test]
 fn history_scroll_clamps_and_tracks_follow_bottom() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     lx_with_messages(&mut state, 3);
     let pane = state.active_tab().layout.focus();
     // 初始已处于 follow_bottom == true：在底部继续向下滚应返回 false（防止自动滚动在底部死循环）。
@@ -82,7 +82,7 @@ fn history_scroll_clamps_and_tracks_follow_bottom() {
 
 #[test]
 fn history_scroll_supports_non_message_history_such_as_notices() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     state
         .pane_mut_anywhere(pane)
@@ -105,7 +105,7 @@ fn history_scroll_supports_non_message_history_such_as_notices() {
 
 #[test]
 fn history_scrollbar_set_offset_marks_follow_at_bottom() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     lx_with_messages(&mut state, 5);
     let pane = state.active_tab().layout.focus();
     // 顶部行 2，视口 3 → 不跟随。
@@ -126,7 +126,7 @@ fn history_scrollbar_set_offset_marks_follow_at_bottom() {
 
 #[test]
 fn jump_lx_history_bottom_rearms_follow() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     lx_with_messages(&mut state, 6);
     let pane = state.active_tab().layout.focus();
     set_lx_history_scroll(&mut state, pane, 0, 12, 3);
@@ -142,7 +142,7 @@ fn jump_lx_history_bottom_rearms_follow() {
 
 #[test]
 fn hover_lx_jump_bottom_tracks_state() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     lx_with_messages(&mut state, 1);
     let pane = state.active_tab().layout.focus();
     assert!(hover_lx_jump_bottom(&mut state, pane, true));
@@ -174,7 +174,7 @@ fn hover_lx_jump_bottom_tracks_state() {
 #[test]
 fn toggle_lx_card_flips_the_pressed_block() {
     // 卡片内容就是点击面：点折叠内容展开、点展开内容收起，一次点击只切一次状态。
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let target = state.pane_mut_anywhere(pane).expect("pane");
     target.view = crate::app::state::PaneView::Lx;
@@ -246,7 +246,7 @@ fn toggle_lx_card_flips_the_pressed_block() {
 
 #[test]
 fn report_more_click_adds_a_batch_and_whole_click_collapses() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let target = state.pane_mut_anywhere(pane).expect("pane");
     target.view = crate::app::state::PaneView::Lx;
@@ -311,7 +311,7 @@ fn report_more_click_adds_a_batch_and_whole_click_collapses() {
 
 #[test]
 fn advance_lx_loading_only_when_streaming() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     lx_with_messages(&mut state, 1);
     let pane = state.active_tab().layout.focus();
     // 空闲：不推进。
@@ -340,7 +340,7 @@ fn advance_lx_loading_only_when_streaming() {
 /// 压缩中也要有心跳：推进扫描帧并刷新本次压缩耗时（否则输入框上方那一行是静止的）。
 #[test]
 fn advance_lx_loading_drives_the_compact_timer() {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     lx_with_messages(&mut state, 1);
     let pane = state.active_tab().layout.focus();
     // 压缩开始于 5 秒前。

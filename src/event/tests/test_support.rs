@@ -120,16 +120,6 @@ pub(crate) fn rect_of(rects: &[(PaneId, Rect)], pane: PaneId) -> Rect {
         .expect("pane rect")
 }
 
-/// 目标窗格顶边框右端的视图切换按钮矩形。
-pub(crate) fn toggle_button_of(geo: &Geometry, pane: PaneId) -> Rect {
-    let (_, rect) = geo
-        .rects
-        .iter()
-        .find(|(id, _)| *id == pane)
-        .expect("pane rect");
-    ui::main_content::toggle_button(*rect).expect("toggle button visible")
-}
-
 /// 给当前焦点窗格挂 Agent 快照；返回窗格标识。
 pub(crate) fn mount_agent(
     state: &mut AppState,
@@ -224,7 +214,7 @@ pub(crate) fn busy_ask_state() -> (AppState, PaneId) {
     use crate::app::state::{AskState, RequestKey, RequestState};
     use crate::chat::tools::ask::{AskOption, AskQuestion};
 
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
     let key = RequestKey {
         pane,

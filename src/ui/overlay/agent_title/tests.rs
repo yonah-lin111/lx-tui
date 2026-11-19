@@ -5,7 +5,7 @@ use super::*;
 use crate::app::markdown::TemplateStatus;
 use crate::app::overlay::TextInput;
 use crate::app::prompt::{PromptPageId, RecentPageRow};
-use crate::app::state::{AiWebSite, LxEntry, SidebarAgentKind};
+use crate::detect::AgentKind;
 use crate::tiling::PaneId;
 use crate::ui::text;
 use crate::ui::widgets;
@@ -65,10 +65,7 @@ fn dialog(rows: Vec<RecentPageRow>, selected: Option<usize>, input: &str) -> Age
         workspace: 0,
         tab: 0,
         pane: PaneId::alloc(),
-        kind: SidebarAgentKind::Lx {
-            entry: LxEntry::Native,
-            ai_web_site: AiWebSite::Deepseek,
-        },
+        kind: AgentKind::Lx,
         input: TextInput::new(input),
         binding: None,
         selected,

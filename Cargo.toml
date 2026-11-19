@@ -3,6 +3,16 @@ name = "lx-tui"
 version = "0.1.0"
 edition = "2024"
 description = "LX 终端工作区 TUI"
+default-run = "lx-tui"
+
+[[bin]]
+name = "lx-tui"
+path = "src/main.rs"
+
+# 独立 `lx` Agent 窗口与工作区 TUI 共用入口，按子命令 / `LX_TUI_PANE` 分流。
+[[bin]]
+name = "lx"
+path = "src/main.rs"
 
 [dependencies]
 alacritty_terminal = "0.26.0"

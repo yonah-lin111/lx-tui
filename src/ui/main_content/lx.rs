@@ -91,9 +91,9 @@ fn drawable_char(ch: char) -> char {
     if ch.is_control() { ' ' } else { ch }
 }
 
-/// 渲染 lx 页；返回聚焦时输入光标的相对坐标（行、列，相对内容区左上角）。
-///
-/// `selection` 为当前 lx 选区（内容行、列，相对内容区左上角），用于反显高亮。
+/// 测试便捷入口：按 `lx.sandbox_mode.unwrap_or_default()` 渲染 lx 页；
+/// 生产调用方一律经 [`render_with_sandbox`] 传入有效全局配置。
+#[cfg(test)]
 pub fn render(
     area: Rect,
     buf: &mut Buffer,
@@ -101,6 +101,27 @@ pub fn render(
     focused: bool,
     selection: Option<&Selection>,
     cache: &mut PaneCache,
+) -> Option<(u16, u16)> {
+    render_with_sandbox(
+        area,
+        buf,
+        lx,
+        focused,
+        selection,
+        cache,
+        lx.sandbox_mode.unwrap_or_default(),
+    )
+}
+
+/// 按显式有效沙箱权限模式渲染 lx 页（主输入框右上角展示真实权限名称）。
+pub fn render_with_sandbox(
+    area: Rect,
+    buf: &mut Buffer,
+    lx: &Lx,
+    focused: bool,
+    selection: Option<&Selection>,
+    cache: &mut PaneCache,
+    sandbox_mode: crate::config::sandbox::SandboxMode,
 ) -> Option<(u16, u16)> {
     if area.width == 0 || area.height == 0 {
         return None;
@@ -110,7 +131,7 @@ pub fn render(
         cursor,
         sticky,
         bottom_bar,
-    } = build(area, lx, focused, cache);
+    } = build(area, lx, focused, cache, sandbox_mode);
     for dy in 0..area.height {
         for dx in 0..area.width {
             let glyph = grid.cell(area.x + dx, area.y + dy);
@@ -603,7 +624,13 @@ struct BuiltPage {
 }
 
 /// 构建整页网格；返回网格、聚焦时的输入光标相对坐标、置顶行与底部状态/提示栏矩形。
-fn build(area: Rect, lx: &Lx, focused: bool, cache: &mut PaneCache) -> BuiltPage {
+fn build(
+    area: Rect,
+    lx: &Lx,
+    focused: bool,
+    cache: &mut PaneCache,
+    sandbox_mode: crate::config::sandbox::SandboxMode,
+) -> BuiltPage {
     let lay = layout(area, lx);
     if lay.fallback {
         let mut grid = Grid::new(area);
@@ -618,7 +645,7 @@ fn build(area: Rect, lx: &Lx, focused: bool, cache: &mut PaneCache) -> BuiltPage
     }
     let bottom_bar = lay.bottom_bar;
     if history::has_history(lx) || lx.chat.loading_session {
-        let (grid, cursor, sticky) = build_chat(area, lx, focused, &lay, cache);
+        let (grid, cursor, sticky) = build_chat(area, lx, focused, &lay, cache, sandbox_mode);
         return BuiltPage {
             grid,
             cursor,
@@ -680,6 +707,9 @@ fn build(area: Rect, lx: &Lx, focused: bool, cache: &mut PaneCache) -> BuiltPage
             lay.input_visible,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
+        if lx.entry != LxEntry::AiWeb {
+            input::draw_permission_label(&mut grid, input, sandbox_mode);
+        }
     }
     if let (Some(rect), Some(panel)) = (lay.panel, lx.panel.as_ref()) {
         draw_panel(&mut grid, rect, panel);
@@ -699,6 +729,7 @@ fn build_chat(
     focused: bool,
     lay: &Layout,
     cache: &mut PaneCache,
+    sandbox_mode: crate::config::sandbox::SandboxMode,
 ) -> (Grid, Option<(u16, u16)>, Option<history::StickyRow>) {
     let mut grid = Grid::new(area);
     // 输入框、ask 面板与后台任务列表占据同一矩形：历史区上沿与宽度都跟它走。
@@ -783,6 +814,9 @@ fn build_chat(
             lay.input_visible,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
+        if lx.entry != LxEntry::AiWeb {
+            input::draw_permission_label(&mut grid, input, sandbox_mode);
+        }
     }
     // 面板：块命令 / 粘贴 / 提及 / `/` 命令。
     if let (Some(rect), Some(panel)) = (lay.panel, lx.panel.as_ref()) {
@@ -938,46 +972,8 @@ pub fn ask_list_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize)> {
     ask::list_window(area, lx)
 }
 
-/// 测试辅助：仅构建聊天历史网格并 blit（不含输入框与面板）。
 #[cfg(test)]
-pub(crate) fn render_history_for_test(area: Rect, buf: &mut Buffer, lx: &Lx, scroll: usize) {
-    let mut cache = PaneCache::default();
-    let mut grid = Grid::new(area);
-    history::render(&mut grid, area, lx, scroll, &mut cache);
-    for dy in 0..area.height {
-        for dx in 0..area.width {
-            let glyph = grid.cell(area.x + dx, area.y + dy);
-            if let Some(cell) = buf.cell_mut((area.x + dx, area.y + dy)) {
-                if glyph.ch == CONTINUATION {
-                    cell.set_diff_option(CellDiffOption::Skip);
-                    continue;
-                }
-                cell.set_char(drawable_char(glyph.ch));
-                cell.set_style(glyph.style);
-                cell.set_diff_option(CellDiffOption::None);
-            }
-        }
-    }
-}
-
-/// 测试辅助：把网格 blit 到缓冲区。
-#[cfg(test)]
-pub(super) fn blit_grid(area: Rect, buf: &mut Buffer, grid: &Grid) {
-    for dy in 0..area.height {
-        for dx in 0..area.width {
-            let glyph = grid.cell(area.x + dx, area.y + dy);
-            if let Some(cell) = buf.cell_mut((area.x + dx, area.y + dy)) {
-                if glyph.ch == CONTINUATION {
-                    cell.set_diff_option(CellDiffOption::Skip);
-                    continue;
-                }
-                cell.set_char(drawable_char(glyph.ch));
-                cell.set_style(glyph.style);
-                cell.set_diff_option(CellDiffOption::None);
-            }
-        }
-    }
-}
+pub(crate) use tests::render_history_for_test;
 
 #[cfg(test)]
 mod tests;

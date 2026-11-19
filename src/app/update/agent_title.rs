@@ -5,7 +5,8 @@
 
 use crate::app::actions::OverlayKey;
 use crate::app::overlay::{AgentTitleDialog, Overlay, OverlayTarget, TextInput};
-use crate::app::state::{AgentPromptRef, AgentTitleOverride, AppState, SidebarAgentKind};
+use crate::app::state::{AgentPromptRef, AgentTitleOverride, AppState};
+use crate::detect::AgentKind;
 use crate::tiling::PaneId;
 
 use super::menu::close_overlay;
@@ -32,7 +33,7 @@ pub fn open_agent_title_dialog(
     workspace: usize,
     tab: usize,
     pane: PaneId,
-    kind: SidebarAgentKind,
+    kind: AgentKind,
 ) {
     let target_accepts = state
         .workspaces
@@ -66,7 +67,7 @@ pub fn agent_title_prompt(
     workspace: usize,
     tab: usize,
     pane: PaneId,
-    kind: SidebarAgentKind,
+    kind: AgentKind,
 ) -> Option<AgentPromptRef> {
     let prompt = state
         .workspaces
@@ -86,7 +87,7 @@ pub fn remove_agent_title(
     workspace: usize,
     tab: usize,
     pane: PaneId,
-    kind: SidebarAgentKind,
+    kind: AgentKind,
 ) {
     let Some(pane_state) = state
         .workspaces
@@ -97,10 +98,7 @@ pub fn remove_agent_title(
         return;
     };
     pane_state.set_agent_title_override(kind, None);
-    if matches!(kind, SidebarAgentKind::Terminal(_))
-        && pane_state.agent.is_none()
-        && pane_state.terminal_agent_exited
-    {
+    if pane_state.agent.is_none() && pane_state.terminal_agent_exited {
         pane_state.terminal_agent_exited = false;
         pane_state.terminal_agent_command = None;
     }
@@ -218,11 +216,7 @@ pub fn commit_agent_title(state: &mut AppState) {
     {
         let clearing = title.is_none();
         pane_state.set_agent_title_override(kind, title);
-        if clearing
-            && matches!(kind, SidebarAgentKind::Terminal(_))
-            && pane_state.agent.is_none()
-            && pane_state.terminal_agent_exited
-        {
+        if clearing && pane_state.agent.is_none() && pane_state.terminal_agent_exited {
             pane_state.terminal_agent_exited = false;
             pane_state.terminal_agent_command = None;
         }
@@ -238,7 +232,7 @@ pub fn open_agent_prompt(
     workspace: usize,
     tab: usize,
     pane: PaneId,
-    kind: SidebarAgentKind,
+    kind: AgentKind,
 ) -> bool {
     if state.active_workspace != workspace {
         return false;

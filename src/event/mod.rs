@@ -10,8 +10,10 @@ pub(crate) mod mouse;
 pub(crate) mod overlay;
 mod paste;
 pub(crate) mod session;
+mod standalone;
 mod trust;
 
+pub use standalone::run_standalone;
 pub use trust::startup_trust;
 
 #[cfg(test)]
@@ -712,7 +714,7 @@ fn handle_terminal_event(
     }
 }
 
-fn handle_app_event(
+pub(crate) fn handle_app_event(
     message: AppEvent,
     state: &mut AppState,
     sessions: &mut HashMap<PaneId, PtySession>,

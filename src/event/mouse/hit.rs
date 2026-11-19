@@ -4,10 +4,10 @@ use std::time::Instant;
 
 use ratatui::layout::Rect;
 
-use crate::app::state::{AppState, PaneKind, PaneView};
+use crate::app::state::{AppState, PaneView};
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
-use crate::tiling::{self, BoundaryHit, PaneId};
+use crate::tiling::{BoundaryHit, PaneId};
 use crate::ui;
 use crate::ui::right_panel::prompt::geometry::prompt_header_rect;
 
@@ -62,8 +62,8 @@ pub(crate) fn handle_sidebar_press(
     row: u16,
     dirty: &mut bool,
 ) -> bool {
-    if let Some((pane, target_view)) = ui::agent_target_at(view, state, column, row) {
-        if update::focus_agent_pane_view(state, pane, target_view) {
+    if let Some(pane) = ui::agent_target_at(view, state, column, row) {
+        if update::focus_agent_pane(state, pane) {
             ensure_workspace_visible(state, view);
             reveal_active_tab(state, view);
             *dirty = true;
@@ -479,7 +479,7 @@ pub(crate) fn lx_pane_at(
     column: u16,
     row: u16,
 ) -> Option<(PaneId, Rect)> {
-    let (pane, inner) = pane_at(rects, column, row)?;
+    let (pane, inner) = pane_at(state, rects, column, row)?;
     state
         .pane_anywhere(pane)
         .filter(|target| target.view == crate::app::state::PaneView::Lx)
@@ -711,7 +711,7 @@ pub(crate) fn lx_toast_at(
         if target.view != PaneView::Lx || target.lx.toast.is_none() {
             return None;
         }
-        let area = tiling::pane_inner_rect(*rect);
+        let area = state.pane_inner(*rect);
         let toast = ui::main_content::lx::toast_rect(area, &target.lx)?;
         toast
             .contains((column, row).into())
@@ -730,7 +730,7 @@ pub(crate) fn dismiss_lx_toast_outside(
     column: u16,
     row: u16,
 ) -> bool {
-    let Some((pane, rect)) = pane_at(rects, column, row) else {
+    let Some((pane, rect)) = pane_at(state, rects, column, row) else {
         return false;
     };
     let Some(target) = state.pane_anywhere(pane) else {
@@ -819,9 +819,14 @@ pub(crate) fn pane_content_inner(
 }
 
 /// 命中窗格内容区：返回窗格标识与其内容区矩形。
-pub(crate) fn pane_at(rects: &[(PaneId, Rect)], column: u16, row: u16) -> Option<(PaneId, Rect)> {
+pub(crate) fn pane_at(
+    state: &AppState,
+    rects: &[(PaneId, Rect)],
+    column: u16,
+    row: u16,
+) -> Option<(PaneId, Rect)> {
     rects.iter().find_map(|(id, rect)| {
-        let inner = tiling::pane_inner_rect(*rect);
+        let inner = state.pane_inner(*rect);
         if inner.width > 0 && inner.height > 0 && inner.contains((column, row).into()) {
             Some((*id, inner))
         } else {
@@ -842,20 +847,6 @@ pub(crate) fn pane_boundary_draggable(state: &AppState, hit: BoundaryHit) -> boo
         && tab.pane(hit.second).is_some()
         && Some(hit.first) != tab.layout.collapsed()
         && Some(hit.second) != tab.layout.collapsed()
-}
-
-/// 命中窗格顶边框右端的视图切换按钮：仅 Terminal 窗格有按钮（prompt 栏与占位窗格无）。
-pub(crate) fn pane_toggle_button_at(
-    state: &AppState,
-    rects: &[(PaneId, Rect)],
-    column: u16,
-    row: u16,
-) -> Option<PaneId> {
-    ui::main_content::toggle_button_at(rects, column, row).filter(|pane| {
-        state
-            .pane_anywhere(*pane)
-            .is_some_and(|target| target.kind == PaneKind::Terminal)
-    })
 }
 
 /// Todo 滚动条按下：thumb 开始拖拽，轨道点击跳转；不改变焦点与高亮；返回是否命中。

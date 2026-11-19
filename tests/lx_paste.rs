@@ -34,11 +34,12 @@ impl App {
             })
             .expect("open pty");
 
-        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_lx-tui"));
+        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_lx"));
+        command.arg("chat");
         command.env("TERM", "xterm-256color");
         command.cwd(env!("CARGO_MANIFEST_DIR"));
         common::isolate_database(&mut command);
-        let child = pair.slave.spawn_command(command).expect("spawn lx-tui");
+        let child = pair.slave.spawn_command(command).expect("spawn lx");
         drop(pair.slave);
 
         let mut reader = pair.master.try_clone_reader().expect("pty reader");
@@ -75,6 +76,18 @@ impl App {
 
     fn wait_for(&self, needle: &str) -> bool {
         wait_for(&self.emulator, needle, WAIT)
+    }
+
+    /// 等待子进程退出（`/exit` 回到 shell）。
+    fn wait_exit(&mut self) -> bool {
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            if self.child.try_wait().ok().flatten().is_some() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
     }
 }
 
@@ -171,6 +184,19 @@ fn long_paste_wraps_and_shows_input_scrollbar() {
     assert!(
         app.wait_for("▐"),
         "输入框内容溢出时必须显示滚动条:\n{}",
+        screen_text(&app.emulator.lock().unwrap())
+    );
+}
+
+#[test]
+fn slash_exit_quits_the_standalone_window() {
+    let mut app = App::spawn();
+    app.send(b"/exit");
+    std::thread::sleep(Duration::from_millis(100));
+    app.send(b"\r");
+    assert!(
+        app.wait_exit(),
+        "/exit 必须退出独立窗口回到 shell:\n{}",
         screen_text(&app.emulator.lock().unwrap())
     );
 }

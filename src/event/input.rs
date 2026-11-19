@@ -11,7 +11,7 @@ use crate::app::state::{AppState, PaneView};
 use crate::app::update;
 use crate::input::{self, Routed, TodoKey};
 use crate::pty::PtySession;
-use crate::tiling::{self, PaneId};
+use crate::tiling::PaneId;
 use crate::ui;
 
 use super::mouse::hit::copy_with_toast;
@@ -508,7 +508,7 @@ fn copy_lx_selection(
     let area = rects
         .iter()
         .find(|(id, _)| *id == pane)
-        .map(|(_, rect)| tiling::pane_inner_rect(*rect));
+        .map(|(_, rect)| state.pane_inner(*rect));
     let Some((area, target)) = area.zip(state.pane_anywhere(pane)) else {
         return false;
     };

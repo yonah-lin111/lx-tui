@@ -6,6 +6,7 @@ use crate::db::chat::Usage;
 fn ai_web_state() -> (AppState, PaneId) {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
+    state.pane_mut_anywhere(pane).expect("pane").view = crate::app::state::PaneView::Lx;
     crate::app::update::set_lx_entry(&mut state, pane, LxEntry::AiWeb);
     (state, pane)
 }
@@ -748,12 +749,19 @@ fn switching_between_ai_web_and_native_isolates_sessions_and_blocks_shell_mode()
 }
 
 #[test]
-fn switching_to_ai_web_clears_stale_agent_title_without_session() {
+fn switching_to_ai_web_keeps_pane_agent_title() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.lx.chat.loading_session = true;
-        target.lx.chat.agent_title_override = Some(AgentTitleOverride::custom("stale"));
+        target.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: crate::detect::AgentKind::Lx,
+            state: crate::detect::AgentState::Idle,
+            title: None,
+        });
+        target.set_agent_title_override(
+            crate::detect::AgentKind::Lx,
+            Some(AgentTitleOverride::custom("alias")),
+        );
     }
 
     crate::app::update::set_lx_entry(&mut state, pane, LxEntry::AiWeb);
@@ -761,12 +769,9 @@ fn switching_to_ai_web_clears_stale_agent_title_without_session() {
     assert_eq!(
         state
             .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .chat
-            .agent_title_override,
-        None,
-        "跨入口切换必须清掉无 session_id 的临时标题"
+            .and_then(|target| target.agent_display_title(crate::detect::AgentKind::Lx)),
+        Some("alias"),
+        "入口切换不清除窗格级 Agent 标题"
     );
 }
 

@@ -209,11 +209,7 @@ pub fn show_toast_at(state: &mut AppState, anchor: Option<PaneId>, toast: Toast)
         return;
     }
     match anchor {
-        Some(pane)
-            if state
-                .pane_anywhere(pane)
-                .is_some_and(|target| target.view == crate::app::state::PaneView::Lx) =>
-        {
+        Some(pane) if state.is_lx_pane(pane) => {
             show_lx_toast(state, pane, toast);
         }
         Some(pane) => {
@@ -234,10 +230,10 @@ pub fn show_lx_toast_for_session(state: &mut AppState, session_id: &str, toast: 
         .all_pane_ids()
         .into_iter()
         .filter(|pane| {
-            state.pane_anywhere(*pane).is_some_and(|target| {
-                target.view == crate::app::state::PaneView::Lx
-                    && target.lx.chat.session_id.as_deref() == Some(session_id)
-            })
+            state.is_lx_pane(*pane)
+                && state
+                    .pane_anywhere(*pane)
+                    .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(session_id))
         })
         .collect();
     if panes.is_empty() {
@@ -457,8 +453,8 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         .layout
         .pane_ids()
         .into_iter()
+        .filter(|pane| state.is_lx_pane(*pane))
         .filter_map(|pane| state.pane_anywhere(pane))
-        .filter(|target| target.view == crate::app::state::PaneView::Lx)
         .flat_map(|target| {
             let main = target.lx.mention().next_rescan_deadline();
             let btw = target

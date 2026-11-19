@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::app::state::{AppState, PaneView};
+use crate::app::state::AppState;
 use crate::tiling::PaneId;
 
 /// 单一窗格的有效 `@` 扫描根：`pane.cwd` 优先，回退所属工作区 cwd；两者皆无时 None。
@@ -47,10 +47,7 @@ pub fn sync_lx_mention_root(state: &mut AppState, id: PaneId) -> bool {
 pub fn sync_all_lx_mention_roots(state: &mut AppState) -> bool {
     let mut changed = false;
     for id in state.all_pane_ids() {
-        if state
-            .pane_anywhere(id)
-            .is_some_and(|pane| pane.view == PaneView::Lx)
-        {
+        if state.is_lx_pane(id) {
             changed |= sync_lx_mention_root(state, id);
         }
     }
@@ -96,12 +93,12 @@ pub fn take_lx_mention_scan_requests(
     let visible = state.active_tab().layout.pane_ids();
     let mut requests = Vec::new();
     for id in visible {
+        if !state.is_lx_pane(id) {
+            continue;
+        }
         let Some(pane) = state.pane_mut_anywhere(id) else {
             continue;
         };
-        if pane.view != PaneView::Lx {
-            continue;
-        }
         let active_qa = pane.lx.btw.active.clone();
         if let Some((generation, root)) = pane.lx.take_mention_scan_request() {
             requests.push((id, MentionScanOwner::Main, generation, root));

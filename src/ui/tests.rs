@@ -4,7 +4,7 @@ use super::*;
 use crate::app::actions::Action;
 use crate::app::overlay::{ConfirmClose, Overlay, OverlayTarget};
 use crate::app::prompt::PromptMode;
-use crate::app::state::{LxEntry, PaneKind, PaneView, Workspace, WorkspaceGit};
+use crate::app::state::{PaneKind, PaneView, Workspace, WorkspaceGit};
 use crate::app::toast::{TOAST_DURATION, Toast, ToastKind};
 use crate::app::trust::TrustWorkspace;
 
@@ -2027,151 +2027,6 @@ fn rendered_area(lines: &[String], area: Rect) -> String {
     (area.x..area.right()).map(|x| row[x as usize]).collect()
 }
 
-#[test]
-fn lx_pane_top_border_shows_workspace_identity() {
-    let mut state = AppState::demo();
-    state.sidebar_collapsed = true;
-    state.workspaces[0].name = "w".to_string();
-    state.workspaces[0].cwd = Some(PathBuf::from("/work/lx"));
-    state.workspaces[0].git = Some(WorkspaceGit {
-        repo_root: PathBuf::from("/work/lx"),
-        checkout_path: PathBuf::from("/work/lx/.worktrees/feat"),
-        is_linked: true,
-        branch: Some("feat/x".to_string()),
-        main_branch: Some("dev".to_string()),
-    });
-    let config = crate::ui::test_support::desktop_config();
-    let view = view_for(&state);
-    let rects = crate::tiling::pane_rects(
-        &state.active_tab().layout,
-        view.main_content,
-        config.min_pane_width,
-        config.min_pane_height,
-    );
-    let (_, rect) = rects[0];
-    let lines = render_lines(&state);
-    let top = &lines[usize::from(rect.y)];
-    assert!(
-        top.contains("lx-Native [Workspace]"),
-        "左上角显示入口与权限短名: {top}"
-    );
-    assert!(
-        top.contains("lx · b:dev · wt:w"),
-        "顶边框显示身份标签: {top}"
-    );
-    assert!(!top.contains("ws:"), "旧 ws 标签已移除: {top}");
-
-    // 项目名与 `b:`/`wt:` 前缀淡青，值恒为默认灰（不随焦点变色）。
-    let buffer = render_buffer(&state);
-    let chars: Vec<char> = top.chars().collect();
-    let label: Vec<char> = "lx · b:dev · wt:w".chars().collect();
-    let start = chars
-        .windows(label.len())
-        .position(|window| window == label.as_slice())
-        .expect("身份标签");
-    let project = &buffer[(start as u16, rect.y)];
-    assert_eq!(
-        (project.fg, project.modifier),
-        (ratatui::style::Color::Cyan, ratatui::style::Modifier::DIM),
-        "项目名淡青、不带 BOLD"
-    );
-    let value = &buffer[(start as u16 + "lx · b:".len() as u16, rect.y)];
-    assert_eq!(
-        (value.fg, value.modifier),
-        (ratatui::style::Color::Reset, ratatui::style::Modifier::DIM),
-        "分支值默认灰 + dim"
-    );
-
-    // 失焦（prompt 持有键盘焦点）：取值不变。
-    state.set_focus(crate::app::state::FocusedContainer::Prompt);
-    let buffer = render_buffer(&state);
-    let value = &buffer[(start as u16 + "lx · b:".len() as u16, rect.y)];
-    assert_eq!(
-        (value.fg, value.modifier),
-        (ratatui::style::Color::Reset, ratatui::style::Modifier::DIM),
-        "失焦窗格取值一致"
-    );
-    state.set_focus(crate::app::state::FocusedContainer::Panes);
-
-    // 切到终端视图：身份标签消失（终端页只留 agent 标记）。
-    let focused = state.active_tab().layout.focus();
-    update::toggle_pane_view(&mut state, focused);
-    let lines = render_lines(&state);
-    let top = &lines[usize::from(rect.y)];
-    assert!(!top.contains("b:dev"), "终端视图不显示身份标签: {top}");
-}
-
-#[test]
-fn lx_pane_top_border_shows_short_permission_and_omits_ai_web() {
-    let mut state = AppState::demo();
-    let pane = state.active_tab().layout.focus();
-    let view = view_for(&state);
-    let config = Config::default();
-    let rects = crate::tiling::pane_rects(
-        &state.active_tab().layout,
-        view.main_content,
-        config.min_pane_width,
-        config.min_pane_height,
-    );
-    let rect = rects[0].1;
-
-    // 默认 Workspace（黄）、brackets（默认灰 + dim）。
-    let lines = render_lines(&state);
-    let buffer = render_buffer(&state);
-    let top = &lines[usize::from(rect.y)];
-    assert!(top.contains("lx-Native [Workspace]"), "{top}");
-    assert_eq!(
-        border_label_cell(&buffer, &lines, rect.y, "[Workspace]", 0),
-        (ratatui::style::Color::Reset, ratatui::style::Modifier::DIM),
-        "左方括号使用边框暗灰"
-    );
-    assert_eq!(
-        border_label_cell(&buffer, &lines, rect.y, "[Workspace]", 1),
-        (
-            ratatui::style::Color::Yellow,
-            ratatui::style::Modifier::empty()
-        ),
-        "Workspace 使用黄色且不带 DIM/BOLD"
-    );
-
-    // 切到 Read-only（绿）/ Full（红）。
-    state.pane_mut_anywhere(pane).expect("pane").lx.sandbox_mode =
-        Some(crate::config::sandbox::SandboxMode::ReadOnly);
-    let lines_ro = render_lines(&state);
-    let buffer_ro = render_buffer(&state);
-    let top_ro = &lines_ro[usize::from(rect.y)];
-    assert!(top_ro.contains("lx-Native [Read-only]"), "{top_ro}");
-    assert_eq!(
-        border_label_cell(&buffer_ro, &lines_ro, rect.y, "[Read-only]", 1),
-        (
-            ratatui::style::Color::Green,
-            ratatui::style::Modifier::empty()
-        ),
-        "Read-only 使用绿色且不带 DIM/BOLD"
-    );
-
-    state.pane_mut_anywhere(pane).expect("pane").lx.sandbox_mode =
-        Some(crate::config::sandbox::SandboxMode::DangerFullAccess);
-    let lines_full = render_lines(&state);
-    let buffer_full = render_buffer(&state);
-    let top_full = &lines_full[usize::from(rect.y)];
-    assert!(top_full.contains("lx-Native [Full]"), "{top_full}");
-    assert_eq!(
-        border_label_cell(&buffer_full, &lines_full, rect.y, "[Full]", 1),
-        (
-            ratatui::style::Color::Red,
-            ratatui::style::Modifier::empty()
-        ),
-        "Full 使用红色且不带 DIM/BOLD"
-    );
-
-    // AiWeb 无本地沙箱，省略权限后缀。
-    state.pane_mut_anywhere(pane).expect("pane").lx.entry = LxEntry::AiWeb;
-    let top_web = render_lines(&state)[usize::from(rect.y)].clone();
-    assert!(top_web.contains("lx-Web"), "{top_web}");
-    assert!(!top_web.contains("Full"), "{top_web}");
-}
-
 /// 边框上某个标签内部单元格的 `(fg, modifier)`：`label` 是完整标签文本，
 /// `offset` 是相对标签起点的列偏移（0 = 前缀首字符，前缀宽度 = 值首字符）。
 fn border_label_cell(
@@ -2189,89 +2044,6 @@ fn border_label_cell(
         .unwrap_or_else(|| panic!("{label} 未渲染: {:?}", lines[usize::from(row)]));
     let cell = &buffer[(u16::try_from(start + value_offset).expect("col fits"), row)];
     (cell.fg, cell.modifier)
-}
-
-#[test]
-fn lx_pane_identity_value_ignores_focus() {
-    let mut state = AppState::demo();
-    state.workspaces[0].name = "demo".to_string();
-    state.workspaces[0].cwd = Some(PathBuf::from("/work/demo"));
-    state.workspaces[0].git = Some(git_info("/work/demo", "/work/demo", false, Some("main")));
-    let config = crate::ui::test_support::desktop_config();
-    let view = view_for(&state);
-    let rects = crate::tiling::pane_rects(
-        &state.active_tab().layout,
-        view.main_content,
-        config.min_pane_width,
-        config.min_pane_height,
-    );
-    let (_, rect) = rects[0];
-
-    let lines = render_lines(&state);
-    let buffer = render_buffer(&state);
-    assert!(
-        lines[usize::from(rect.y)].contains("demo · b:main"),
-        "顶边框显示身份标签: {}",
-        lines[usize::from(rect.y)]
-    );
-    let focused_prefix = border_label_cell(&buffer, &lines, rect.y, "b:main", 0);
-    assert_eq!(
-        focused_prefix,
-        (ratatui::style::Color::Cyan, ratatui::style::Modifier::DIM),
-        "b: 前缀恒为淡青、不带 BOLD（与 prompt 底边框同款）"
-    );
-    let focused_value = border_label_cell(&buffer, &lines, rect.y, "b:main", 2);
-    assert_eq!(
-        focused_value,
-        (ratatui::style::Color::Reset, ratatui::style::Modifier::DIM),
-        "聚焦窗格分支值保持默认灰、不带 BOLD"
-    );
-
-    // 失焦：前缀与值都与聚焦时逐字段相同（焦点不再影响取色）。
-    state.set_focus(crate::app::state::FocusedContainer::Prompt);
-    let lines = render_lines(&state);
-    let buffer = render_buffer(&state);
-    assert_eq!(
-        border_label_cell(&buffer, &lines, rect.y, "b:main", 0),
-        focused_prefix,
-        "聚焦/失焦前缀样式一致"
-    );
-    let unfocused_value = border_label_cell(&buffer, &lines, rect.y, "b:main", 2);
-    assert_eq!(focused_value, unfocused_value, "聚焦/失焦取值一致");
-}
-
-#[test]
-fn lx_pane_identity_hidden_for_agent_pane() {
-    // lx 视图中的窗格即使检测到 agent，也只显示身份标签，不并存 `agent:`。
-    let mut state = AppState::demo();
-    state.workspaces[0].name = "demo".to_string();
-    state.workspaces[0].git = Some(git_info("/work/demo", "/work/demo", false, Some("main")));
-    let pane = state.active_tab().layout.focus();
-    update::update_pane_agent(
-        &mut state,
-        pane,
-        Some(crate::detect::PaneAgentSnapshot {
-            kind: crate::detect::AgentKind::Claude,
-            state: crate::detect::AgentState::Working,
-            title: None,
-        }),
-    );
-    let config = crate::ui::test_support::desktop_config();
-    let view = view_for(&state);
-    let rects = crate::tiling::pane_rects(
-        &state.active_tab().layout,
-        view.main_content,
-        config.min_pane_width,
-        config.min_pane_height,
-    );
-    let (_, rect) = rects[0];
-    let lines = render_lines(&state);
-    let top = &lines[usize::from(rect.y)];
-    assert!(top.contains("demo · b:main"), "{top}");
-    assert!(
-        !top.contains(text::PANE_AGENT_PREFIX),
-        "不并存 agent: {top}"
-    );
 }
 
 #[test]
@@ -2466,8 +2238,8 @@ fn lx_pane_top_border_keeps_corners_with_long_path() {
 }
 
 #[test]
-fn pane_title_and_toggle_label_follow_view() {
-    let mut state = AppState::demo();
+fn pane_title_follows_terminal_and_has_no_view_toggle() {
+    let state = AppState::demo();
     let config = crate::ui::test_support::desktop_config();
     let view = view_for(&state);
     let rects = crate::tiling::pane_rects(
@@ -2479,37 +2251,27 @@ fn pane_title_and_toggle_label_follow_view() {
     let (id, rect) = rects[0];
     assert_eq!(id, state.active_tab().layout.focus());
 
-    let button = main_content::toggle_button(rect).expect("toggle button visible");
     let lines = render_lines(&state);
-    let title = format!(" lx-{} ", text::lx_entry_label(LxEntry::Native));
+    let title = format!(" pane {} ", id.raw());
     let title_area = Rect::new(rect.x + 1, rect.y, title.chars().count() as u16, 1);
     assert_eq!(rendered_area(&lines, title_area), title);
-    assert_eq!(rendered_area(&lines, button), text::LX_TOGGLE_TERMINAL);
-    // 入口名保留渐变着色，`lx-` 用标题淡蓝。
-    let buffer = render_buffer(&state);
-    let label = text::lx_entry_label(LxEntry::Native);
-    let label_x = rect.x + 1 + " lx-".chars().count() as u16;
-    let expected =
-        crate::ui::style::lx_entry_label_style(LxEntry::Native, 0, label.chars().count(), false)
-            .fg
-            .expect("gradient color");
-    assert_eq!(buffer[(label_x, rect.y)].fg, expected, "入口名渐变着色");
-    assert_ne!(
-        buffer[(label_x, rect.y)].fg,
-        ratatui::style::Color::Cyan,
-        "入口名不改成标题色"
-    );
 
-    update::toggle_pane_view(&mut state, id);
-    let lines = render_lines(&state);
-    let terminal_title = format!(" pane {} ", id.raw());
-    let title_area = Rect::new(rect.x + 1, rect.y, terminal_title.chars().count() as u16, 1);
-    assert_eq!(rendered_area(&lines, title_area), terminal_title);
-    assert_eq!(rendered_area(&lines, button), text::LX_TOGGLE_LX);
+    // 顶边框标题之后直到右上角都是边框线：视图切换按钮已移除。
+    let top: Vec<char> = lines[usize::from(rect.y)].chars().collect();
+    let title_end = rect.x + 1 + u16::try_from(title.chars().count()).expect("title fits");
+    for x in title_end..rect.right() - 1 {
+        assert_eq!(
+            top[usize::from(x)],
+            '─',
+            "顶边框不应出现视图切换按钮: {:?}",
+            lines[usize::from(rect.y)]
+        );
+    }
+    assert_eq!(top[usize::from(rect.right() - 1)], '┐');
 }
 
 #[test]
-fn pane_border_shows_agent_label_separated_from_toggle_button() {
+fn pane_border_shows_agent_label_at_right_corner() {
     let mut state = AppState::demo();
     terminal_view(&mut state);
     let pane = state.active_tab().layout.focus();
@@ -2531,17 +2293,19 @@ fn pane_border_shows_agent_label_separated_from_toggle_button() {
         config.min_pane_height,
     );
     let (_, rect) = rects[0];
-    let button = main_content::toggle_button(rect).expect("toggle button visible");
     let label = format!(" {}claude", text::PANE_AGENT_PREFIX);
     let label_width = label.chars().count() as u16;
-    // 右端落在按钮左侧第 2 列，与按钮之间保留 1 列边框。
-    let label_area = Rect::new(button.x - 2 - label_width + 1, rect.y, label_width, 1);
+    // 标签右端贴右角前两列（右角 1 列 + 间隔 1 列）。
+    let label_area = Rect::new(rect.right() - 2 - label_width, rect.y, label_width, 1);
     let lines = render_lines(&state);
     assert_eq!(rendered_area(&lines, label_area), label);
-    let gap = Rect::new(button.x - 1, rect.y, 1, 1);
-    assert!(
-        matches!(rendered_area(&lines, gap).as_str(), "─" | " "),
-        "agent label must not touch the toggle button"
+    assert_eq!(
+        rendered_area(&lines, Rect::new(rect.right() - 2, rect.y, 1, 1)),
+        "─"
+    );
+    assert_eq!(
+        rendered_area(&lines, Rect::new(rect.right() - 1, rect.y, 1, 1)),
+        "┐"
     );
 
     let name_col = label_area.x + 1 + text::PANE_AGENT_PREFIX.len() as u16;

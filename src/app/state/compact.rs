@@ -20,7 +20,7 @@ pub enum CompactPanel {
 }
 
 impl AppState {
-    /// 指定工作区的 Agent 条目（按标签与窗格树序；同一窗格先 lx、再终端外部 Agent）。
+    /// 指定工作区的 Agent 条目（按标签与窗格树序；每个窗格至多一个终端 Agent）。
     pub fn agent_entries_for_workspace(&self, workspace_index: usize) -> Vec<SidebarAgentEntry> {
         let Some(workspace) = self.workspaces.get(workspace_index) else {
             return Vec::new();
@@ -31,25 +31,12 @@ impl AppState {
                 let Some(pane) = tab.pane(pane_id) else {
                     continue;
                 };
-                if pane.lx.has_active_session() {
-                    entries.push(SidebarAgentEntry {
-                        tab_index,
-                        pane_index,
-                        pane_id,
-                        kind: super::SidebarAgentKind::Lx {
-                            entry: pane.lx.entry,
-                            ai_web_site: pane.lx.ai_web_site,
-                        },
-                        state: pane.lx.agent_state(),
-                        exited: false,
-                    });
-                }
                 if let Some((kind, agent_state)) = pane.retained_terminal_agent() {
                     entries.push(SidebarAgentEntry {
                         tab_index,
                         pane_index,
                         pane_id,
-                        kind: super::SidebarAgentKind::Terminal(kind),
+                        kind,
                         state: agent_state,
                         exited: pane.agent.is_none() && pane.terminal_agent_exited,
                     });

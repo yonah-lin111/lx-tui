@@ -260,16 +260,23 @@ fn session_loaded_skips_invalid_model_in_recent() {
     );
 }
 
-/// 侧栏 Agents 的内存标题覆盖跟随会话身份：同会话重载保留，切换到另一会话清空。
+/// 侧栏 Agents 标题已统一存到窗格级覆盖，切换会话不得清除。
 #[test]
-fn session_switch_clears_agent_title_override() {
+fn session_switch_keeps_pane_agent_title_override() {
     let mut state = ready_state("x");
     let pane = focus_pane(&state);
     if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.lx.chat.session_id = Some("ses-a".to_string());
-        target.lx.chat.agent_title_override = Some(crate::app::state::AgentTitleOverride::custom(
-            "Sidebar alias",
-        ));
+        target.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: crate::detect::AgentKind::Lx,
+            state: crate::detect::AgentState::Idle,
+            title: None,
+        });
+        target.set_agent_title_override(
+            crate::detect::AgentKind::Lx,
+            Some(crate::app::state::AgentTitleOverride::custom(
+                "Sidebar alias",
+            )),
+        );
     }
 
     assert!(on_session_loaded_full(
@@ -284,10 +291,9 @@ fn session_switch_clears_agent_title_override() {
     assert_eq!(
         state
             .pane_anywhere(pane)
-            .and_then(|target| target.lx.chat.agent_title_override.as_ref())
-            .map(|title| title.text.as_str()),
+            .and_then(|target| target.agent_display_title(crate::detect::AgentKind::Lx)),
         Some("Sidebar alias"),
-        "同会话重载不得丢失侧栏标题覆盖"
+        "同会话重载不得丢失窗格级侧栏标题"
     );
 
     assert!(on_session_loaded_full(
@@ -302,9 +308,8 @@ fn session_switch_clears_agent_title_override() {
     assert_eq!(
         state
             .pane_anywhere(pane)
-            .and_then(|target| target.lx.chat.agent_title_override.as_ref())
-            .map(|title| title.text.as_str()),
-        None,
-        "切换到另一会话必须清空上一会话的侧栏标题覆盖"
+            .and_then(|target| target.agent_display_title(crate::detect::AgentKind::Lx)),
+        Some("Sidebar alias"),
+        "窗格级侧栏标题不随会话切换变化"
     );
 }

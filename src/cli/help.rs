@@ -11,6 +11,7 @@ use super::args::utf8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HelpTopic {
     Root,
+    Chat,
     Exec,
     ExecResume,
     Web,
@@ -45,6 +46,7 @@ pub fn parse_help(topics: &[OsString]) -> Result<CliAction, String> {
     }
     let topic = match (first, second) {
         (None, _) => HelpTopic::Root,
+        (Some("chat" | "agent"), None) => HelpTopic::Chat,
         (Some("exec"), None) => HelpTopic::Exec,
         (Some("exec"), Some("resume")) | (Some("resume"), None) => HelpTopic::ExecResume,
         (Some("web"), None) => HelpTopic::Web,
@@ -67,6 +69,7 @@ pub fn parse_help(topics: &[OsString]) -> Result<CliAction, String> {
 pub fn help_text(topic: HelpTopic) -> &'static str {
     match topic {
         HelpTopic::Root => ROOT_HELP,
+        HelpTopic::Chat => CHAT_HELP,
         HelpTopic::Exec => exec::help_text(exec::HelpTopic::Exec),
         HelpTopic::ExecResume => exec::help_text(exec::HelpTopic::ExecResume),
         HelpTopic::Web => WEB_HELP,
@@ -91,6 +94,7 @@ Usage:
   lx-tui <COMMAND> [OPTIONS]
 
 Commands:
+  chat        Launch the standalone lx agent window (alias: agent)
   exec        Run lx agent non-interactively in the terminal
   web         Drive Web AI sites (DeepSeek / Gemini / Grok) via ego-browser
   session     List, inspect, rename, delete, fork, rewind, or compact chat sessions
@@ -112,6 +116,22 @@ Global Options (supported across domain subcommands):
       --color <auto|always|never>  Control ANSI color in human output [default: auto]
   -h, --help                    Print help
   -V, --version                 Print version
+";
+
+const CHAT_HELP: &str = "\
+Launch the standalone lx agent window
+
+Usage:
+  lx chat [-C, --cd <DIR>]
+  lx agent [-C, --cd <DIR>]
+
+Options:
+  -C, --cd <DIR>                Start in <DIR>
+  -h, --help                    Print help
+
+Notes:
+  Running `lx` inside a lx-tui pane opens this window automatically.
+  Exit with /exit, Ctrl+D on an empty input, or Ctrl+C twice.
 ";
 
 const SESSION_HELP: &str = "\

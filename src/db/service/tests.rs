@@ -30,7 +30,7 @@ pub(super) fn workspace_path(label: &str) -> PathBuf {
 
 /// demo 状态并把活动工作区 cwd 指向给定路径。
 pub(super) fn state_with_cwd(cwd: &std::path::Path) -> AppState {
-    let mut state = AppState::demo();
+    let mut state = AppState::demo_lx();
     state.active_workspace_mut().cwd = Some(cwd.to_path_buf());
     state
 }
