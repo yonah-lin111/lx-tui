@@ -273,13 +273,14 @@ fn agents_header_is_left_aligned_without_junctions() {
     assert!(!divider.contains('├') && !divider.contains('┤'));
 
     let label = format!(" {} ", text::SIDEBAR_AGENTS_TITLE);
-    let start = sections.divider.x as usize;
+    let start = sections.divider.x as usize + 1;
+    assert_eq!(row[sections.divider.x as usize], '─');
     let rendered: String = row[start..start + label.chars().count()].iter().collect();
     assert_eq!(rendered, label);
 
     // 标题与其他边框标题同色（淡蓝色）。
     let buffer = render_buffer(&state);
-    let cell = &buffer[(sections.divider.x + 1, sections.divider.y)];
+    let cell = &buffer[(sections.divider.x + 2, sections.divider.y)];
     assert_eq!(cell.fg, ratatui::style::Color::Cyan);
     assert!(cell.modifier.contains(ratatui::style::Modifier::DIM));
 
@@ -1645,7 +1646,10 @@ fn prompt_bottom_shows_identity_label_at_left() {
     state.prompt_width = 60;
     let view = view_for(&state);
     let bottom = prompt_line(&render_lines(&state), &view, view.right_panel.bottom() - 1);
-    assert!(bottom.contains("─lx-tui · b:main"), "左对齐: {bottom}");
+    assert!(
+        bottom.contains("└─ lx-tui · b:main ─"),
+        "左对齐（方案 A）: {bottom}"
+    );
     assert!(!bottom.contains("wt:"), "主 checkout 无 wt 段: {bottom}");
     assert!(!bottom.contains("ws:"), "旧 ws 标签已移除: {bottom}");
     assert!(!bottom.contains("/repo"), "不显示项目路径: {bottom}");
@@ -1690,12 +1694,12 @@ fn prompt_bottom_identity_sits_left_of_collapse_button() {
     assert!(top.contains(text::RIGHT_TAB_PROMPT_LABEL), "{top}");
     assert!(!top.contains("ws:"), "顶边框不显示 ws 路径名: {top}");
 
-    // 标签在底边框左端（面板左边框后 2 列），右侧留给折叠按钮。
+    // 标签在底边框左端（面板左角 + 1 格 `─` + 1 格空格 = 偏移 3），右侧留给折叠按钮。
     let bottom = prompt_line(&lines, &view, view.right_panel.bottom() - 1);
     let label = "lx-tui · b:main";
     let start = bottom.find(label).expect("identity 标签已渲染");
     let start_col = bottom[..start].chars().count();
-    assert_eq!(start_col, 2, "标签左对齐到面板内容起点: {bottom}");
+    assert_eq!(start_col, 3, "标签遵循方案 A 左对齐（└─ 文字 ─）: {bottom}");
     let start_col_u16 = u16::try_from(start_col).expect("col fits");
     let collapse = button_for(&view, CollapseTarget::Prompt);
     assert!(
@@ -2253,12 +2257,16 @@ fn pane_title_follows_terminal_and_has_no_view_toggle() {
 
     let lines = render_lines(&state);
     let title = format!(" pane {} ", id.raw());
-    let title_area = Rect::new(rect.x + 1, rect.y, title.chars().count() as u16, 1);
+    let title_area = Rect::new(rect.x + 2, rect.y, title.chars().count() as u16, 1);
+    assert_eq!(
+        rendered_area(&lines, Rect::new(rect.x + 1, rect.y, 1, 1)),
+        "─"
+    );
     assert_eq!(rendered_area(&lines, title_area), title);
 
     // 顶边框标题之后直到右上角都是边框线：视图切换按钮已移除。
     let top: Vec<char> = lines[usize::from(rect.y)].chars().collect();
-    let title_end = rect.x + 1 + u16::try_from(title.chars().count()).expect("title fits");
+    let title_end = rect.x + 2 + u16::try_from(title.chars().count()).expect("title fits");
     for x in title_end..rect.right() - 1 {
         assert_eq!(
             top[usize::from(x)],
@@ -2293,9 +2301,9 @@ fn pane_border_shows_agent_label_at_right_corner() {
         config.min_pane_height,
     );
     let (_, rect) = rects[0];
-    let label = format!(" {}claude", text::PANE_AGENT_PREFIX);
+    let label = format!(" {}claude ", text::PANE_AGENT_PREFIX);
     let label_width = label.chars().count() as u16;
-    // 标签右端贴右角前两列（右角 1 列 + 间隔 1 列）。
+    // 标签右端贴右角前两列（右角 1 列 + 1 格 `─`），文字前后各 1 空格。
     let label_area = Rect::new(rect.right() - 2 - label_width, rect.y, label_width, 1);
     let lines = render_lines(&state);
     assert_eq!(rendered_area(&lines, label_area), label);
@@ -2371,7 +2379,8 @@ fn focused_pane_title_uses_soft_blue_style() {
     let (id, rect) = rects[0];
     assert_eq!(id, state.active_tab().layout.focus(), "唯一窗格持有焦点");
     let buffer = render_buffer(&state);
-    for x in rect.x + 1..rect.x + 5 {
+    assert_eq!(buffer[(rect.x + 1, rect.y)].symbol(), "─");
+    for x in rect.x + 2..rect.x + 6 {
         let cell = &buffer[(x, rect.y)];
         assert!(
             cell.modifier.contains(ratatui::style::Modifier::DIM),

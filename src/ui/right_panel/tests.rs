@@ -453,10 +453,10 @@ fn compact_fullscreen_right_panel_uses_full_bottom_border_for_identity() {
     });
     state.set_focus(crate::app::state::FocusedContainer::Prompt);
     let config = crate::config::Config::default();
-    // "project-repo · b:feat · wt:compact-wt" 占 37 列；总宽 42 时去左右边距余 38 列，
-    // 若仍为隐藏的 [pin]/[▶] 预留 10–12 列则必截断 wt:。
+    // "project-repo · b:feat · wt:compact-wt" 占 37 列；方案 A 需左右角+两侧 `─`+两侧空格共 6 列，
+    // 总宽 44 时可用内文 38 列恰好完整显示，若仍为隐藏的 [pin]/[▶] 预留 10–12 列则必截断 wt:。
     let view = crate::ui::layout::compute_with_panel(
-        Rect::new(0, 0, 42, 20),
+        Rect::new(0, 0, 44, 20),
         &config,
         false,
         24,
@@ -467,7 +467,7 @@ fn compact_fullscreen_right_panel_uses_full_bottom_border_for_identity() {
         state.compact_panel(),
     );
     assert!(view.compact);
-    let mut terminal = Terminal::new(TestBackend::new(42, 20)).expect("backend");
+    let mut terminal = Terminal::new(TestBackend::new(44, 20)).expect("backend");
     terminal
         .draw(|frame| {
             render(frame, &view, &state);
@@ -475,9 +475,9 @@ fn compact_fullscreen_right_panel_uses_full_bottom_border_for_identity() {
         .expect("draw right panel");
     let buffer = terminal.backend().buffer();
     let bottom = view.right_panel.bottom() - 1;
-    let row: String = (0..42).map(|x| buffer[(x, bottom)].symbol()).collect();
+    let row: String = (0..44).map(|x| buffer[(x, bottom)].symbol()).collect();
     assert!(
-        row.contains("wt:compact-wt"),
-        "紧凑模式底边框应利用全部可用宽度完整显示 wt: {row}"
+        row.contains("└─ project-repo · b:dev · wt:compact-wt ─"),
+        "紧凑模式底边框应遵循方案 A 并利用全部可用宽度完整显示 wt: {row}"
     );
 }

@@ -80,20 +80,21 @@ pub(super) fn draw(
         raw_line_starts.push(offset);
         offset += line.len() + 1;
     }
-    // 规则行右端的模式/排队提示：窄宽度先丢弃队列后缀保留 `Shell mode`，再窄才整体隐藏，绝不改变输入框高度。
+    // 规则行右端的模式/排队提示：左右各留 1 空格、最右保留 1 格 `─`（与顶边权限标签统一）；
+    // 窄宽度先丢弃队列后缀保留 `Shell mode`，再窄才整体隐藏，绝不改变输入框高度。
     let queued = lx.chat.queue.len();
     let candidates: Vec<String> = match (shell, queued) {
-        (true, 0) => vec![text::LX_INPUT_SHELL_MODE.to_string()],
+        (true, 0) => vec![format!(" {} ", text::LX_INPUT_SHELL_MODE)],
         (true, n) => vec![
-            format!("{} · {n} queued", text::LX_INPUT_SHELL_MODE),
-            text::LX_INPUT_SHELL_MODE.to_string(),
+            format!(" {} · {n} queued ", text::LX_INPUT_SHELL_MODE),
+            format!(" {} ", text::LX_INPUT_SHELL_MODE),
         ],
         (false, 0) => Vec::new(),
-        (false, n) => vec![format!("{n} queued")],
+        (false, n) => vec![format!(" {n} queued ")],
     };
     for label in candidates {
         let width = u16::try_from(display_width(&label)).unwrap_or(u16::MAX);
-        if rect.width > width.saturating_add(INPUT_PREFIX).saturating_add(2) {
+        if rect.width > width.saturating_add(INPUT_PREFIX) {
             let x = rect.right().saturating_sub(width).saturating_sub(1);
             let label_style = if shell {
                 style::shell_prompt()

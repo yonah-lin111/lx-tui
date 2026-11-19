@@ -343,7 +343,7 @@ fn lx_input_top_and_bottom_rules_use_explicit_gray_while_preserving_rule_badges(
         );
     }
 
-    let queued_w = display_width("1 queued") as u16;
+    let queued_w = display_width(" 1 queued ") as u16;
     let queued_x = input.right() - 1 - queued_w;
     for x in input.x..input.right() {
         if x >= queued_x && x < queued_x + queued_w {
@@ -359,10 +359,16 @@ fn lx_input_top_and_bottom_rules_use_explicit_gray_while_preserving_rule_badges(
         );
     }
 
-    // 顶分割线胶囊与底分割线 `1 queued` 保持各自原有样式。
+    // 顶分割线胶囊与底分割线 ` 1 queued ` 保持各自原有样式与左右空格。
     assert_ne!(buf[(badge_x, top_y)].fg, expected_fg);
-    assert_eq!(buf[(queued_x, bottom_y)].symbol(), "1");
-    assert!(buf[(queued_x, bottom_y)].modifier.contains(Modifier::DIM));
+    assert_eq!(buf[(queued_x, bottom_y)].symbol(), " ");
+    assert_eq!(buf[(queued_x + 1, bottom_y)].symbol(), "1");
+    assert_eq!(buf[(queued_x + queued_w - 1, bottom_y)].symbol(), " ");
+    assert!(
+        buf[(queued_x + 1, bottom_y)]
+            .modifier
+            .contains(Modifier::DIM)
+    );
 
     // Shell mode 与排队同时存在：宽屏显示完整 `Shell mode · 1 queued`，窄屏降级保 `Shell mode`。
     lx.replace_input("!ls");

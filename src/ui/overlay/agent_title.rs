@@ -143,7 +143,7 @@ pub(super) fn render_agent_title(
     cursor
 }
 
-/// `recent` 分割线：与右侧 Prompt 面板的抽屉标签保持一致。
+/// `recent` 分割线：与右侧 Prompt 面板的抽屉标签保持一致（左侧 1 格 `─` + 左右各 1 格空格）。
 fn render_recent_rule(frame: &mut Frame<'_>, inner: Rect) {
     let y = inner.y.saturating_add(1);
     frame.render_widget(
@@ -151,13 +151,21 @@ fn render_recent_rule(frame: &mut Frame<'_>, inner: Rect) {
             .style(style::border(false)),
         Rect::new(inner.x, y, inner.width, 1),
     );
-    let label = text::PROMPT_RECENT_SECTION_LABEL;
-    let label_x = inner.x.saturating_add(2);
-    if label_x.saturating_add(label.width() as u16) < inner.right() {
-        frame
-            .buffer_mut()
-            .set_stringn(label_x, y, label, label.width(), style::muted_on_border());
-    }
+    let start_x = inner.x.saturating_add(widgets::border_text::EDGE_DASHES);
+    let limit_x = inner
+        .right()
+        .saturating_sub(widgets::border_text::EDGE_DASHES);
+    widgets::border_text::paint_left_spans(
+        frame.buffer_mut(),
+        start_x,
+        y,
+        limit_x,
+        &[(
+            text::PROMPT_RECENT_SECTION_LABEL.trim(),
+            style::muted_on_border(),
+        )],
+        style::muted_on_border(),
+    );
 }
 
 /// 双行 Recent 列表；无记录时居中显示空态。

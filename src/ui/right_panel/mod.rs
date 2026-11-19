@@ -4,15 +4,14 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Widget};
+use ratatui::widgets::Block;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::{AppState, RightTab, Workspace, WorkspaceIdentity};
 
 use self::prompt::frame;
 use super::controls::{PANEL_BUTTON_MARGIN, PANEL_BUTTON_WIDTH, render_collapsed_strip};
-use super::{layout, style, text};
+use super::{layout, style, text, widgets};
 
 pub mod geometry;
 pub mod prompt;
@@ -157,9 +156,10 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
         return;
     };
     let row = area.bottom().saturating_sub(1);
-    let start = area.x.saturating_add(2);
+    let start = widgets::border_text::left_padded_start(area.x);
     let end = if compact {
-        area.right().saturating_sub(2)
+        area.right()
+            .saturating_sub(1 + widgets::border_text::EDGE_DASHES)
     } else {
         super::controls::prompt_pin_button(area, state.prompt_pinned.is_some()).map_or(
             area.right()
@@ -167,13 +167,17 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
             |pin| pin.x.saturating_sub(1),
         )
     };
-    if end <= start {
+    let avail = usize::from(
+        end.saturating_sub(start)
+            .saturating_sub(widgets::border_text::TEXT_PAD * 2),
+    );
+    if avail == 0 {
         return;
     }
-    let Some(spans) = text::workspace_identity_spans(&identity, usize::from(end - start)) else {
+    let Some(spans) = text::workspace_identity_spans(&identity, avail) else {
         return;
     };
-    let line: Vec<Span<'_>> = spans
+    let styled: Vec<(&str, Style)> = spans
         .iter()
         .map(|span| {
             let span_style = if span.emphasis {
@@ -181,11 +185,17 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
             } else {
                 style::border_label_value()
             };
-            Span::styled(span.text.as_str(), span_style)
+            (span.text.as_str(), span_style)
         })
         .collect();
-    Paragraph::new(Line::from(line))
-        .render(Rect::new(start, row, end - start, 1), frame.buffer_mut());
+    widgets::border_text::paint_left_spans(
+        frame.buffer_mut(),
+        start,
+        row,
+        end,
+        &styled,
+        style::border_label_value(),
+    );
 }
 
 #[cfg(test)]

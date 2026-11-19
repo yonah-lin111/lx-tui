@@ -34,14 +34,29 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Option<(u1
         return None;
     }
     // 侧栏边框随焦点描边：它自己持焦点时用强调色，其余容器持焦点时保持 muted。
-    let block = Block::bordered()
-        .border_style(style::border(state.sidebar_focused()))
-        .title(Span::styled(
-            format!(" {} ", text::SIDEBAR_TITLE),
-            style::border_title(),
-        ));
+    let block = Block::bordered().border_style(style::border(state.sidebar_focused()));
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    let title_start = widgets::border_text::left_padded_start(area.x);
+    let title_limit = area
+        .right()
+        .saturating_sub(1 + widgets::border_text::EDGE_DASHES);
+    let max_title = usize::from(
+        title_limit
+            .saturating_sub(title_start)
+            .saturating_sub(widgets::border_text::TEXT_PAD * 2),
+    );
+    if max_title > 0 {
+        let clipped = text::truncate_to_width(text::SIDEBAR_TITLE, max_title);
+        widgets::border_text::paint_left_spans(
+            frame.buffer_mut(),
+            title_start,
+            area.y,
+            title_limit,
+            &[(clipped.as_str(), style::border_title())],
+            style::border_title(),
+        );
+    }
     if inner.width == 0 || inner.height == 0 {
         return None;
     }
@@ -364,11 +379,9 @@ fn add_button_area(sidebar: Rect) -> Option<Rect> {
     let mode = mode_button_area(sidebar)?;
     let width = text::ADD_WORKSPACE_LABEL.chars().count() as u16;
     let x = mode.x.checked_sub(width.saturating_add(1))?;
-    let min_x = sidebar
-        .x
-        .saturating_add(1)
+    let min_x = widgets::border_text::left_padded_start(sidebar.x)
         .saturating_add(text::SIDEBAR_TITLE.chars().count() as u16)
-        .saturating_add(2);
+        .saturating_add(widgets::border_text::TEXT_PAD * 2);
     (x >= min_x).then_some(Rect::new(x, sidebar.y, width, 1))
 }
 
@@ -556,23 +569,24 @@ fn render_agents_header(frame: &mut Frame<'_>, row: Rect, button: Rect) {
             cell.set_style(style::border(false));
         }
     }
-    let label = format!(" {} ", text::SIDEBAR_AGENTS_TITLE);
-    let label_width = label.chars().count() as u16;
-    if label_width >= row.width {
-        return;
-    }
-    // 与顶部 Workspaces 标题同列左对齐。
-    let label_area = Rect::new(row.x, row.y, label_width, 1);
-    if label_area.intersects(button) {
-        return;
-    }
-    for (offset, symbol) in label.chars().enumerate() {
-        if let Some(cell) = buf.cell_mut((label_area.x + offset as u16, row.y)) {
-            cell.reset();
-            cell.set_char(symbol);
-            cell.set_style(style::border_title());
-        }
-    }
+    let start_x = row.x.saturating_add(widgets::border_text::EDGE_DASHES);
+    let right_limit = row
+        .right()
+        .saturating_sub(widgets::border_text::EDGE_DASHES);
+    let limit_x = if button.width > 0 {
+        button.x.min(right_limit)
+    } else {
+        right_limit
+    };
+    // 与顶部 Workspaces 标题同列左对齐（各自距左边界保留 1 格 `─` + 1 格空格）。
+    widgets::border_text::paint_left_spans(
+        buf,
+        start_x,
+        row.y,
+        limit_x,
+        &[(text::SIDEBAR_AGENTS_TITLE, style::border_title())],
+        style::border_title(),
+    );
 }
 
 /// agents 折叠按钮矩形：右端与面板顶部折叠按钮对齐，纵向落在表头行。

@@ -30,7 +30,7 @@ fn draw(
     let screen = Rect::new(0, 0, 40, 8);
     let mut buf = ratatui::buffer::Buffer::empty(screen);
     let panel = Rect::new(0, 0, 40, 8);
-    let divider = Rect::new(0, 2, 40, 1);
+    let divider = Rect::new(1, 2, 38, 1);
     let area = Rect::new(1, 3, 38, 4);
     render(
         &mut buf,
@@ -145,8 +145,13 @@ fn active_entry_fills_both_rows_without_mouse() {
 #[test]
 fn divider_shows_close_button() {
     let (buf, _) = draw(&[row(false)], None, None);
+    let divider_row = line(&buf, 2, 40);
     assert!(
-        line(&buf, 2, 40).contains(text::PROMPT_RECENT_CLOSE),
+        divider_row.contains("├─ recent ─"),
+        "recent 分割线遵循方案 A（├─ recent ─）: {divider_row}"
+    );
+    assert!(
+        divider_row.contains(text::PROMPT_RECENT_CLOSE),
         "抽屉右上角显示关闭按钮"
     );
 }
@@ -176,7 +181,7 @@ fn scroll_window_skips_entries() {
         &mut buf2,
         &RecentRender {
             panel: Rect::new(0, 0, 40, 8),
-            divider: Rect::new(0, 2, 40, 1),
+            divider: Rect::new(1, 2, 38, 1),
             area,
             rows: &[row(false), row(true)],
             scroll: 1,

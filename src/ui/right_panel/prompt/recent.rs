@@ -6,6 +6,7 @@ use ratatui::style::Style;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::prompt::RecentPageRow;
+use crate::ui::widgets::border_text;
 use crate::ui::{style, text};
 
 use super::tree;
@@ -31,6 +32,7 @@ pub fn close_rect(divider: Rect) -> Option<Rect> {
     let x = divider.right().checked_sub(width)?;
     let label_right = divider
         .x
+        .saturating_add(border_text::EDGE_DASHES)
         .saturating_add(text::PROMPT_RECENT_SECTION_LABEL.width() as u16);
     (x > label_right).then_some(Rect::new(x, divider.y, width, 1))
 }
@@ -49,18 +51,24 @@ pub fn render(buf: &mut Buffer, data: &RecentRender<'_>) {
         active,
     } = *data;
     super::render_rule(panel, divider.y, buf, focused);
-    let label = text::PROMPT_RECENT_SECTION_LABEL;
-    let label_x = divider.x;
-    if label_x.saturating_add(label.width() as u16) < divider.right() {
-        buf.set_stringn(
-            label_x,
-            divider.y,
-            label,
-            label.width(),
+    let close = close_rect(divider);
+    let start_x = divider.x.saturating_add(border_text::EDGE_DASHES);
+    let limit_x = close.map_or(
+        divider.right().saturating_sub(border_text::EDGE_DASHES),
+        |btn| btn.x.saturating_sub(1),
+    );
+    border_text::paint_left_spans(
+        buf,
+        start_x,
+        divider.y,
+        limit_x,
+        &[(
+            text::PROMPT_RECENT_SECTION_LABEL.trim(),
             style::border_title(),
-        );
-    }
-    if let Some(close) = close_rect(divider) {
+        )],
+        style::border_title(),
+    );
+    if let Some(close) = close {
         buf.set_stringn(
             close.x,
             close.y,
