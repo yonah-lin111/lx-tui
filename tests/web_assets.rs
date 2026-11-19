@@ -169,3 +169,134 @@ fn assets_do_not_call_removed_element_helper() {
         );
     }
 }
+
+#[test]
+fn sandbox_dirty_baseline_handles_alphabetical_api_payload() {
+    if !node_available() {
+        eprintln!("skipping sandbox dirty baseline check: node not found");
+        return;
+    }
+
+    let script_path = assets_dir().join("settings_sandbox.js");
+    let harness = r#"
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const scriptPath = process.argv[1];
+const source = fs.readFileSync(scriptPath, 'utf8');
+
+const elements = {
+  'sandbox-mode-host': {},
+  'sandbox-escalation-host': {},
+  'sandbox-network': { checked: false },
+  'sandbox-roots': { value: '' },
+  'sandbox-status': { textContent: '' },
+  'sandbox-rules': { textContent: '' },
+  'actions-sandbox': {}
+};
+
+const apiResponses = [
+  // 模拟 Rust serde_json::to_value（BTreeMap 字母序）且包含首尾空白路径。
+  {
+    config: {
+      escalation: 'ask',
+      mode: 'workspace-write',
+      network_access: false,
+      writable_roots: ['  /tmp/work  ']
+    },
+    capabilities: { process_sandbox: 'seatbelt', reason: null },
+    rules: { directory: '/tmp/rules', loaded_files: 0, total_files: 0, errors: [] },
+    warning: null
+  },
+  // PUT /api/sandbox 同样返回字母序 payload.config。
+  {
+    config: {
+      escalation: 'ask',
+      mode: 'read-only',
+      network_access: false,
+      writable_roots: []
+    },
+    capabilities: { process_sandbox: 'seatbelt', reason: null },
+    rules: { directory: '/tmp/rules', loaded_files: 0, total_files: 0, errors: [] },
+    warning: null
+  },
+  // 缺失字段兜底，不应在加载后误报脏。
+  {
+    config: {},
+    capabilities: null,
+    rules: null,
+    warning: null
+  }
+];
+
+const context = vm.createContext({
+  document: {
+    getElementById(id) {
+      return elements[id] || null;
+    }
+  },
+  createSelect(_host, opts) {
+    let current = opts.value;
+    return {
+      value() { return current; },
+      setValue(next) { current = next; }
+    };
+  },
+  actionBars: {},
+  createActionBar(_hostId, controller) {
+    return controller;
+  },
+  refreshActionBars() {},
+  showToast() {},
+  async api() {
+    assert.ok(apiResponses.length > 0, 'unexpected api() call');
+    return apiResponses.shift();
+  },
+  assert,
+  elements
+});
+
+vm.runInContext(source, context, { filename: scriptPath });
+
+vm.runInContext(`(async () => {
+  await loadSandbox();
+  assert.equal(sandboxDirty(), false, 'alphabetical GET payload must not mark Sandbox dirty');
+
+  elements['sandbox-network'].checked = true;
+  assert.equal(sandboxDirty(), true, 'editing checkbox must mark Sandbox dirty');
+
+  resetSandbox();
+  assert.equal(sandboxDirty(), false, 'resetSandbox must clear dirty state');
+  assert.equal(elements['sandbox-network'].checked, false, 'resetSandbox must restore checkbox');
+
+  sandboxModeSelect.setValue('read-only');
+  elements['sandbox-roots'].value = '';
+  assert.equal(sandboxDirty(), true, 'changing mode must mark Sandbox dirty');
+
+  await saveSandbox();
+  assert.equal(sandboxDirty(), false, 'alphabetical PUT payload must clear dirty state after save');
+
+  await loadSandbox(true);
+  assert.equal(sandboxDirty(), false, 'empty payload.config fallback must stay clean');
+  assert.equal(sandboxModeSelect.value(), 'workspace-write');
+  assert.equal(sandboxEscalationSelect.value(), 'ask');
+})()`, context).catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"#;
+
+    let output = Command::new("node")
+        .arg("-e")
+        .arg(harness)
+        .arg(&script_path)
+        .output()
+        .expect("node sandbox dirty regression test starts");
+    assert!(
+        output.status.success(),
+        "sandbox dirty regression test failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

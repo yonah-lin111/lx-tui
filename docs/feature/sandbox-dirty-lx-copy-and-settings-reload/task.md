@@ -22,7 +22,7 @@
 
 ## P1. Bug 1：Settings → Sandbox 打开即误报黄色脏点修复（`assets/`、`tests/web_assets.rs`）
 
-- [ ] **P1.1 先补复现回归测试（`tests/web_assets.rs`）**：
+- [x] **P1.1 先补复现回归测试（`tests/web_assets.rs`）**：
   - 新增 `sandbox_dirty_baseline_handles_alphabetical_api_payload` 测试（复用 `node_available()` 门控）。
   - 在 Node.js 沙箱中构造与 `web.html` 一致的最小 Sandbox DOM 桩（`sandbox-mode-host`、`sandbox-escalation-host`、`sandbox-network`、`sandbox-roots`、`sandbox-status`、`sandbox-rules`、`actions-sandbox`）与 `createSelect` / `createActionBar` / `refreshActionBars` / `showToast` 桩，加载 `assets/settings_sandbox.js`。
   - 模拟 `GET /api/sandbox` 与 `PUT /api/sandbox` 返回与 Rust `serde_json::to_value` 相同的字母序 `payload.config`（`{ escalation, mode, network_access, writable_roots }`），其中包含带首尾空格的 `writable_roots` 条目（如 `"  /tmp/work  "`）。
@@ -34,7 +34,7 @@
     5. `payload.config` 缺省字段（如 `{}`）时加载后 `sandboxDirty() === false`（兜底不误脏）。
   - 运行 `rtk cargo test --test web_assets sandbox_dirty_baseline` 确认修改前测试复现失败。
 
-- [ ] **P1.2 修复前端基线归一化并清理死代码（`assets/settings_sandbox.js`、`assets/settings.js`）**：
+- [x] **P1.2 修复前端基线归一化并清理死代码（`assets/settings_sandbox.js`、`assets/settings.js`）**：
   - `assets/settings_sandbox.js`：
     - `renderSandbox()` 中对缺失字段补默认值兜底：`sandboxState.mode || 'workspace-write'`、`sandboxState.escalation || 'ask'`；
     - `loadSandbox()` 中先执行 `renderSandbox()`，再执行 `sandboxBaseline = sandboxValues();`（移除原先 `JSON.parse(JSON.stringify(sandboxState))` 直接拷原始响应的做法）；
@@ -43,7 +43,7 @@
   - `assets/settings.js`：
     - 删除 `refreshActionBars()` 中无用的 `if (typeof updateSandboxDirtyDots === 'function') { updateSandboxDirtyDots(); }` 调用。
 
-- [ ] **P1.3 验证 P1**：
+- [x] **P1.3 验证 P1**：
   - 运行 `rtk cargo test --test web_assets`，确认语法拼接检查、静态 DOM ID 检查与新增 Sandbox 脏状态回归测试全部通过。
 
 ---
