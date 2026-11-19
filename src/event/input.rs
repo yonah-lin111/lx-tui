@@ -118,7 +118,15 @@ pub(crate) fn handle_key_event(
         *dirty = true;
         return;
     }
-    let Some(routed) = input::route(key, mode, state.focus(), overlay, pane_lx) else {
+    let forward_super_c = !pane_lx
+        && state.active_pane().is_some_and(|pane| {
+            pane.agent
+                .as_ref()
+                .is_some_and(|agent| agent.kind == crate::detect::AgentKind::Lx)
+        });
+    let Some(routed) =
+        input::route_for_pane(key, mode, state.focus(), overlay, pane_lx, forward_super_c)
+    else {
         return;
     };
     if update::prompt_recent_open(state)

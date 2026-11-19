@@ -67,7 +67,7 @@
       5. 独立 `lx` 窗格（`PaneView::Lx`）无选区且输入框有草稿（及审批面板/rewind 选中态打开时）按 `Cmd+C` → **严格无副作用**（输入框草稿保留、审批不被拒绝、rewind 选中态不取消）；
       6. 独立 `lx` 窗格打开 `/resume` 历史面板时按 `Cmd+C` → 正常复制高亮会话 ID（且不清空搜索框）。
 
-- [ ] **P2.2 外层 `lx-tui` 白名单放行 `AgentKind::Lx` 的 Kitty `Super+C`（`src/input/encode.rs`、`src/input/mod.rs`、`src/event/input.rs`）**：
+- [x] **P2.2 外层 `lx-tui` 白名单放行 `AgentKind::Lx` 的 Kitty `Super+C`（`src/input/encode.rs`、`src/input/mod.rs`、`src/event/input.rs`）**：
   - `src/input/encode.rs`：
     - 新增 `pub fn encode_key_with_super_c(key: KeyEvent, mode: TermMode, allow_super_c: bool) -> Option<Vec<u8>>`；
     - `encode_key(key, mode)` 委托调用 `encode_key_with_super_c(key, mode, false)`；

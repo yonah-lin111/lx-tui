@@ -755,6 +755,45 @@ fn todo_key_routes_word_ops_and_cut() {
 }
 
 #[test]
+fn route_for_pane_forwards_super_c_only_when_enabled_and_kitty() {
+    let cmd_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER);
+    let kitty = TermMode::DISAMBIGUATE_ESC_CODES;
+    assert_eq!(
+        super::route_for_pane(
+            cmd_c,
+            kitty,
+            crate::app::state::FocusedContainer::Panes,
+            None,
+            false,
+            true,
+        ),
+        Some(Routed::Pane(b"\x1b[99;9u".to_vec()))
+    );
+    assert_eq!(
+        super::route_for_pane(
+            cmd_c,
+            kitty,
+            crate::app::state::FocusedContainer::Panes,
+            None,
+            false,
+            false,
+        ),
+        None
+    );
+    assert_eq!(
+        super::route_for_pane(
+            cmd_c,
+            TermMode::empty(),
+            crate::app::state::FocusedContainer::Panes,
+            None,
+            false,
+            true,
+        ),
+        None
+    );
+}
+
+#[test]
 fn lx_view_routes_cut_chord() {
     for modifiers in [KeyModifiers::CONTROL, KeyModifiers::SUPER] {
         assert_eq!(

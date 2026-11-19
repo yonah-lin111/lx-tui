@@ -146,6 +146,18 @@ pub fn route(
     overlay: Option<OverlayKind>,
     pane_lx: bool,
 ) -> Option<Routed> {
+    route_for_pane(key, mode, focus, overlay, pane_lx, false)
+}
+
+/// 与 [`route`] 相同，额外控制焦点终端窗格在 Kitty 模式下是否放行纯 `Super+C`。
+pub fn route_for_pane(
+    key: KeyEvent,
+    mode: TermMode,
+    focus: FocusedContainer,
+    overlay: Option<OverlayKind>,
+    pane_lx: bool,
+    forward_super_c: bool,
+) -> Option<Routed> {
     if key.kind == KeyEventKind::Release {
         return None;
     }
@@ -206,7 +218,7 @@ pub fn route(
         }
         return lx_input_key(key).map(Routed::Lx);
     }
-    encode::encode_key(key, mode).map(Routed::Pane)
+    encode::encode_key_with_super_c(key, mode, forward_super_c).map(Routed::Pane)
 }
 
 /// lx 页输入键映射：Shift+Enter 换行、单行编辑键、md 面板键；其余（含 Enter）吞掉。

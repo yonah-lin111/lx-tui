@@ -7,21 +7,31 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventK
 ///
 /// Legacy 终端下拦截全部 Super（Cmd）组合，防止把 Cmd+C/Cmd+Z 当成普通字符打进 shell；
 /// Kitty 键盘协议（`DISAMBIGUATE_ESC_CODES` / `REPORT_ALL_KEYS_AS_ESC`）激活时，除纯 Super+C
-/// 保留给宿主复制选区外，其余 Super 组合（如 Super+Z 撤销、Super+Shift+Z 重做、Super+A 全选）
-/// 按 `CSI u` 编码转发给子 TUI。
+/// 保留给宿主复制选区（避免在 `claude` 等不识别 `CSI 99;9u` 的子 TUI 中误插入字符 `c`）外，
+/// 其余 Super 组合（如 Super+Z 撤销、Super+Shift+Z 重做、Super+A 全选）按 `CSI u` 编码转发给子 TUI。
+/// 若目标窗格已确认为支持 Kitty `Super+C` 的 `lx` 进程，请使用 [`encode_key_with_super_c`] 放行。
 pub fn encode_key(key: KeyEvent, mode: TermMode) -> Option<Vec<u8>> {
+    encode_key_with_super_c(key, mode, false)
+}
+
+/// 与 [`encode_key`] 相同，但允许在 Kitty 键盘协议激活时按 `CSI u` 转发纯 `Super+C`。
+pub fn encode_key_with_super_c(
+    key: KeyEvent,
+    mode: TermMode,
+    allow_super_c: bool,
+) -> Option<Vec<u8>> {
     let kitty =
         mode.intersects(TermMode::DISAMBIGUATE_ESC_CODES | TermMode::REPORT_ALL_KEYS_AS_ESC);
     let report_all = mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC);
 
     if key.modifiers.contains(KeyModifiers::SUPER) {
         // Legacy 终端无法表达 Super（Cmd），直接丢弃以免把 Cmd+C/Cmd+Z 当成普通字符打进 shell；
-        // Kitty 协议下除纯 Super+C（保留给宿主复制选区兜底、避免在 claude 中误插入 `c`）外，
-        // 其余 Super 组合（如 Super+Z 撤销、Super+Shift+Z 重做、Super+A 全选）按 CSI u 编码转发。
-        if !kitty
-            || (key.modifiers == KeyModifiers::SUPER
-                && matches!(key.code, KeyCode::Char('c' | 'C')))
-        {
+        // Kitty 协议下默认拦截纯 Super+C（避免在 claude 中误插入 `c`），仅在调用方显式放行
+        // （如前台进程为独立 `lx`）时编码为 `\x1b[99;9u` 转发给子进程。
+        let block_super_c = !allow_super_c
+            && key.modifiers == KeyModifiers::SUPER
+            && matches!(key.code, KeyCode::Char('c' | 'C'));
+        if !kitty || block_super_c {
             return None;
         }
     }

@@ -816,3 +816,204 @@ fn agents_composer_cut_exits_history_browsing() {
         "Esc after cut exits Agents edit directly"
     );
 }
+
+#[test]
+fn outer_terminal_forwards_super_c_for_lx_agent_in_kitty_mode() {
+    use crate::detect::{AgentKind, AgentState};
+
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    let pane = mount_agent(&mut state, AgentKind::Lx, AgentState::Idle);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("terminal pane");
+        for idx in 0..35 {
+            target
+                .terminal
+                .feed(format!("lx-output-{idx:02}\r\n").as_bytes());
+        }
+        // 子进程 lx 进入 Kitty 键盘协议（DISAMBIGUATE_ESC_CODES）。
+        target.terminal.feed(b"\x1b[>1u");
+        assert!(
+            target
+                .terminal
+                .mode()
+                .contains(alacritty_terminal::term::TermMode::DISAMBIGUATE_ESC_CODES),
+            "terminal must enable Kitty keyboard mode"
+        );
+        target.terminal.scroll_display(3);
+        assert!(target.terminal.display_offset() > 0);
+    }
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+
+    assert!(
+        dirty,
+        "AgentKind::Lx in Kitty mode must forward Cmd+C to PTY instead of dropping it"
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("terminal pane")
+            .terminal
+            .display_offset(),
+        0,
+        "forwarding Cmd+C via Routed::Pane resets pane scroll"
+    );
+    assert!(
+        state.toast.is_none(),
+        "without outer terminal selection, outer lx-tui must not show copy toast"
+    );
+}
+
+#[test]
+fn outer_terminal_blocks_super_c_for_claude_agent_in_kitty_mode() {
+    use crate::detect::{AgentKind, AgentState};
+
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    let pane = mount_agent(&mut state, AgentKind::Claude, AgentState::Working);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("terminal pane");
+        for idx in 0..35 {
+            target
+                .terminal
+                .feed(format!("claude-output-{idx:02}\r\n").as_bytes());
+        }
+        target.terminal.feed(b"\x1b[>1u");
+        target.terminal.scroll_display(3);
+    }
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+
+    assert!(
+        !dirty,
+        "AgentKind::Claude must still drop pure Super+C so it never inserts literal `c`"
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("terminal pane")
+            .terminal
+            .display_offset()
+            > 0,
+        "dropped Super+C must not touch pane scroll"
+    );
+}
+
+#[test]
+fn outer_terminal_selection_takes_priority_over_lx_super_c_forwarding() {
+    use crate::detect::{AgentKind, AgentState};
+
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    let pane = mount_agent(&mut state, AgentKind::Lx, AgentState::Idle);
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 20));
+    let inner = pane_inner(&geo, pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("terminal pane");
+        for idx in 0..35 {
+            target
+                .terminal
+                .feed(format!("outer-select-{idx:02}\r\n").as_bytes());
+        }
+        target.terminal.feed(b"\x1b[>1u");
+    }
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    // 外层 Shift+拖拽创建终端选区。
+    let shift_mouse = |kind, column, row| {
+        TerminalEvent::Mouse(crossterm::event::MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::SHIFT,
+        })
+    };
+    handle_terminal_event(
+        shift_mouse(MouseEventKind::Down(MouseButton::Left), inner.x, inner.y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    handle_terminal_event(
+        shift_mouse(
+            MouseEventKind::Drag(MouseButton::Left),
+            inner.x + 11,
+            inner.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    handle_terminal_event(
+        shift_mouse(MouseEventKind::Up(MouseButton::Left), inner.x + 11, inner.y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        update::terminal_selection_text(&state, pane).is_some(),
+        "outer terminal selection must exist"
+    );
+
+    dirty = false;
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+
+    assert!(dirty);
+    let toast = state
+        .toast
+        .as_ref()
+        .expect("outer selection copy must show terminal toast");
+    assert_eq!(toast.anchor, Some(pane));
+    assert_eq!(
+        toast.title.as_deref(),
+        Some(crate::ui::text::TOAST_CLIPBOARD_TITLE)
+    );
+    assert!(
+        update::terminal_selection_text(&state, pane).is_some(),
+        "copying outer selection must keep selection instead of clearing it via Routed::Pane"
+    );
+}
