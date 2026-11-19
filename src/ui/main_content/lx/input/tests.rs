@@ -88,15 +88,17 @@ fn main_input_hides_session_title_and_renders_colored_permission_without_bg() {
             !top_line.contains("Fix auth bug"),
             "主 agent 输入框右上角不得再显示会话标题：{top_line:?}"
         );
+        let expected_segment = format!("─{expected_label}─");
         assert!(
-            top_line.ends_with(expected_label),
-            "主输入框右上角应贴右显示权限名称 {expected_label:?}：{top_line:?}"
+            top_line.ends_with(&expected_segment),
+            "主输入框右上角应显示权限名称 {expected_segment:?}：{top_line:?}"
         );
+        assert_eq!(buf[(input.right() - 1, top_y)].symbol(), "─");
         assert_eq!(buf[(input.x, top_y)].symbol(), "─");
 
         let label_w = display_width(expected_label) as u16;
-        let start_x = input.right() - label_w;
-        for x in start_x..input.right() {
+        let start_x = input.right() - 1 - label_w;
+        for x in start_x..(input.right() - 1) {
             let cell = &buf[(x, top_y)];
             assert_eq!(
                 cell.bg,
@@ -326,7 +328,7 @@ fn lx_input_top_and_bottom_rules_use_explicit_gray_while_preserving_rule_badges(
 
     // 顶/底分割线除右侧权限名称/`1 queued` 之外的每一列均为显式灰、透明底且无 DIM。
     let badge_w = display_width("Workspace Write") as u16;
-    let badge_x = input.right() - badge_w;
+    let badge_x = input.right() - 1 - badge_w;
     for x in input.x..input.right() {
         if x >= badge_x && x < badge_x + badge_w {
             continue;
@@ -342,7 +344,7 @@ fn lx_input_top_and_bottom_rules_use_explicit_gray_while_preserving_rule_badges(
     }
 
     let queued_w = display_width("1 queued") as u16;
-    let queued_x = input.right() - queued_w;
+    let queued_x = input.right() - 1 - queued_w;
     for x in input.x..input.right() {
         if x >= queued_x && x < queued_x + queued_w {
             continue;
@@ -451,7 +453,7 @@ fn permission_label_shows_auto_approve_suffix_and_degrades_when_narrow() {
     let mut lx = Lx::new();
     lx.sandbox_allow_all = true;
 
-    // 宽屏：贴右显示 `─Workspace Write · Auto-approve`。
+    // 宽屏：显示 `─Workspace Write · Auto-approve─`（最右保留 1 格 `─`）。
     let wide = Rect::new(0, 0, 60, 14);
     let input = layout(wide, &lx).input.expect("input rect");
     let mut buf = Buffer::empty(wide);
@@ -460,7 +462,7 @@ fn permission_label_shows_auto_approve_suffix_and_degrades_when_narrow() {
         .map(|x| buf[(x, input.y)].symbol())
         .collect();
     assert!(
-        top_row.ends_with("─Workspace Write · Auto-approve"),
+        top_row.ends_with("─Workspace Write · Auto-approve─"),
         "wide top rule must show Auto-approve suffix: {top_row}"
     );
 
@@ -480,7 +482,7 @@ fn permission_label_shows_auto_approve_suffix_and_degrades_when_narrow() {
         .map(|x| narrow_buf[(x, narrow_input.y)].symbol())
         .collect();
     assert!(
-        narrow_top.ends_with("─Workspace Write"),
+        narrow_top.ends_with("─Workspace Write─"),
         "narrow top rule should fall back to mode label: {narrow_top}"
     );
     assert!(

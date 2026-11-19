@@ -164,9 +164,15 @@ pub(crate) fn draw_edit(grid: &mut Grid, rect: Rect, lx: &Lx, focused: bool) -> 
     let marker = text::LX_BTW_INPUT_MARK;
     let marker_w = display_width(marker);
     if rect.width >= marker_w.saturating_add(2) {
-        grid.put_clipped(rect.x, rect.y, marker, style::accent(), marker_w);
+        grid.put_clipped(
+            rect.x.saturating_add(1),
+            rect.y,
+            marker,
+            style::accent(),
+            marker_w,
+        );
     }
-    draw_qa_badge(grid, rect, lx, marker_w);
+    draw_qa_badge(grid, rect, lx, marker_w.saturating_add(1));
     dims
 }
 

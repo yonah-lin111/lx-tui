@@ -246,9 +246,15 @@ pub(super) fn draw_edit(
     let dims = super::super::input::draw(grid, rect, editor, focused, scroll, visible);
     let marker = text::LX_TASK_AGENT_INPUT_MARK;
     let marker_w = text_width(marker);
-    // 标记要么完整显示，要么整块不画；绝不把 "Subagent" 截成半截。
+    // 标记要么完整显示（左侧保留 1 格 `─`），要么整块不画；绝不把 "Subagent" 截成半截。
     if rect.width >= marker_w.saturating_add(2) {
-        grid.put_clipped(rect.x, rect.y, marker, style::accent(), marker_w);
+        grid.put_clipped(
+            rect.x.saturating_add(1),
+            rect.y,
+            marker,
+            style::accent(),
+            marker_w,
+        );
     }
     let mode = if run.is_running() {
         match run.chat.pending_steers.len() {
@@ -260,7 +266,7 @@ pub(super) fn draw_edit(
     } else {
         "private".to_string()
     };
-    draw_agent_badge(grid, rect, run, marker_w, &mode);
+    draw_agent_badge(grid, rect, run, marker_w.saturating_add(1), &mode);
     dims
 }
 

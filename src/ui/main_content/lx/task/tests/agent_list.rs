@@ -439,7 +439,7 @@ fn agent_composer_marker_and_badge_stay_inside_narrow_rect() {
             "width={width}: marker/badge overflowed composer: {overflow:?}"
         );
         if width >= 10 {
-            assert!(top.starts_with("Subagent─"), "width={width}: {top:?}");
+            assert!(top.starts_with("─Subagent─"), "width={width}: {top:?}");
         } else {
             assert!(
                 !top.contains("Subagent"),
