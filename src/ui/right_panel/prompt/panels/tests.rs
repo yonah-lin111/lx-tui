@@ -199,13 +199,13 @@ fn slash_panel_filter_adjusts_selected_item_to_first() {
 }
 
 #[test]
-fn todo_chooser_renders_tree_aligned_rows_for_single_and_group_items() {
+fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
     use crate::app::markdown::{SlashItem, TodoChooserEntry};
     use crate::db::PromptTodoBinding;
     use crate::db::todo::{TodoPriority, TodoStatus};
 
     let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
-    editor.resize(40, 16);
+    editor.resize(40, 32);
     editor.insert_str("/addTodo");
     assert!(editor.slash_confirm());
     let items = vec![
@@ -236,18 +236,19 @@ fn todo_chooser_renders_tree_aligned_rows_for_single_and_group_items() {
         }),
     ];
     editor.set_todo_chooser_entries(items);
-    let area = Rect::new(0, 0, 40, 16);
+    let area = Rect::new(0, 0, 40, 32);
     let data = slash_panel_data(&editor, area.width).expect("todo chooser data");
     assert_eq!(data.current, Some(0));
+    assert!(data.is_todo_chooser);
     let command_items = slash_items(&data);
     assert!(matches!(
         &command_items[0],
         CommandItem::TreeRow {
             status: "[~]",
             badge: "P1",
-            branch1: "",
+            prefix1: "• ",
             line1: "short task",
-            branch2: "",
+            prefix2: "",
             line2: "",
             suffix2: "",
             ..
@@ -258,9 +259,9 @@ fn todo_chooser_renders_tree_aligned_rows_for_single_and_group_items() {
         CommandItem::TreeRow {
             status: "[ ]",
             badge: "P0",
-            branch1: "",
+            prefix1: "• ",
             line1,
-            branch2: "",
+            prefix2: "  ",
             line2,
             suffix2: "",
             text_style,
@@ -272,9 +273,9 @@ fn todo_chooser_renders_tree_aligned_rows_for_single_and_group_items() {
         CommandItem::TreeRow {
             status: "[ ]",
             badge: "P2",
-            branch1: "┌─ ",
+            prefix1: "• ",
             line1: "first member",
-            branch2: "└─ ",
+            prefix2: "• ",
             line2: "second member",
             suffix2: " (+1)",
             ..
@@ -291,21 +292,81 @@ fn todo_chooser_renders_tree_aligned_rows_for_single_and_group_items() {
         })
         .collect();
     assert!(
-        rendered.iter().any(|l| l.contains("❯ [~] P1 short task")),
+        rendered.iter().any(|l| l.contains("❯ [~] · P1")),
         "{rendered:?}"
     );
     assert!(
-        rendered
-            .iter()
-            .any(|l| l.contains("[ ] P2 ┌─ first member")),
+        rendered.iter().any(|l| l.contains("• short task")),
         "{rendered:?}"
     );
     assert!(
-        rendered
-            .iter()
-            .any(|l| l.contains("         └─ second member (+1)")),
+        rendered.iter().any(|l| l.contains("[ ] · P2")),
         "{rendered:?}"
     );
+    assert!(
+        rendered.iter().any(|l| l.contains("• first member")),
+        "{rendered:?}"
+    );
+    assert!(
+        rendered.iter().any(|l| l.contains("• second member (+1)")),
+        "{rendered:?}"
+    );
+}
+
+#[test]
+fn todo_chooser_caps_height_to_half_area_and_survives_small_viewport() {
+    use crate::app::markdown::{SlashItem, TodoChooserEntry};
+    use crate::db::PromptTodoBinding;
+    use crate::db::todo::{TodoPriority, TodoStatus};
+
+    let make_entries = || {
+        (0..6)
+            .map(|i| {
+                SlashItem::todo_entry(TodoChooserEntry {
+                    binding: PromptTodoBinding::Group(format!("g{i}")),
+                    status: TodoStatus::Todo,
+                    priority: TodoPriority::P1,
+                    lines: vec![
+                        format!("group {i} first member"),
+                        format!("group {i} second member"),
+                        format!("group {i} third member"),
+                    ],
+                    bound: i == 0,
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // 1. 常规高度（24 行）：面板高度严格受限于 area.height / 2 = 12，并显示滚动条。
+    let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
+    editor.resize(40, 24);
+    editor.insert_str("/addTodo");
+    assert!(editor.slash_confirm());
+    editor.set_todo_chooser_entries(make_entries());
+    let area = Rect::new(0, 0, 40, 24);
+    let lay = slash_layout(&editor, area).expect("todo chooser layout");
+    assert!(
+        lay.rect.height <= area.height / 2,
+        "max height must match @Command (area.height / 2 = {}): {:?}",
+        area.height / 2,
+        lay.rect
+    );
+    assert!(
+        lay.scrollbar.is_some(),
+        "overflowing cards should show scrollbar"
+    );
+
+    // 2. 矮屏（16 行，半高 8 行）下 3 行 Todo 卡片自动降级为紧凑边框而非整板消失。
+    let mut small = Prompt::new(PaneId::from_raw_for_test(2));
+    small.resize(40, 16);
+    small.insert_str("/addTodo");
+    assert!(small.slash_confirm());
+    small.set_todo_chooser_entries(make_entries());
+    let small_area = Rect::new(0, 0, 40, 16);
+    let small_lay = slash_layout(&small, small_area)
+        .expect("3-row todo cards must not vanish when half-height is 8");
+    assert!(small_lay.rect.height <= small_area.height / 2);
+    assert!(small_lay.visible >= 1);
 }
 
 #[test]
@@ -350,4 +411,45 @@ fn todo_chooser_placeholder_renders_centered_instead_of_left_aligned() {
     );
     assert!(offset > 0, "placeholder must not be left-aligned: {line:?}");
     assert_eq!(offset, expected, "placeholder must be centered: {line:?}");
+}
+
+#[test]
+fn todo_chooser_single_item_exact_two_lines_is_not_falsely_truncated() {
+    use crate::app::markdown::{SlashItem, TodoChooserEntry};
+    use crate::app::prompt::Prompt;
+    use crate::db::PromptTodoBinding;
+    use crate::db::todo::{TodoPriority, TodoStatus};
+    use crate::tiling::PaneId;
+
+    let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
+    editor.resize(40, 20);
+    editor.insert_str("/addTodo");
+    assert!(editor.slash_confirm());
+
+    // area.width = 40 → content_avail = 35 → body_w = 35 - 2("• ") = 33，恰好 2 行满宽 = 66 列。
+    let exact_two_lines = format!("{}{}", "a".repeat(33), "b".repeat(33));
+    editor.set_todo_chooser_entries(vec![SlashItem::todo_entry(TodoChooserEntry {
+        binding: PromptTodoBinding::Item("t10".into()),
+        status: TodoStatus::Todo,
+        priority: TodoPriority::P1,
+        lines: vec![exact_two_lines],
+        bound: false,
+    })]);
+
+    let data = slash_panel_data(&editor, 40).expect("todo chooser data");
+    let items = slash_items(&data);
+    let [
+        CommandItem::TreeRow {
+            line1,
+            line2,
+            prefix2,
+            ..
+        },
+    ] = items.as_slice()
+    else {
+        panic!("expected single TodoTree row, got {items:?}");
+    };
+    assert_eq!(*line1, "a".repeat(33));
+    assert_eq!(*line2, "b".repeat(33), "满两行文本不得被误截断追加省略号");
+    assert_eq!(*prefix2, "  ");
 }

@@ -261,6 +261,18 @@ pub fn on_session_loaded_full(
     {
         return false;
     }
+    // 同会话内存全放行（`sandbox_allow_all`）按 `session_id` 在进程内跨窗格共享：
+    // 若其他存活窗格已对该会话开启全放行，新加载窗格在复位后立即继承，避免多窗格状态撕裂。
+    let inherited_allow_all = session_changed
+        && state
+            .all_pane_ids()
+            .into_iter()
+            .filter(|other| *other != pane)
+            .any(|other| {
+                state.pane_anywhere(other).is_some_and(|p| {
+                    p.lx.chat.session_id.as_deref() == Some(session_id) && p.lx.sandbox_allow_all
+                })
+            });
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -269,6 +281,7 @@ pub fn on_session_loaded_full(
     if session_changed {
         // Agents 面板属于会话：不清理会把上一会话的 run、计数和 ^d 目标带过来。
         target.lx.reset_session_sandbox_state();
+        target.lx.sandbox_allow_all = inherited_allow_all;
         target.lx.btw.clear();
         target.lx.clear_agents();
         target.lx.chat.main_stopped = false;

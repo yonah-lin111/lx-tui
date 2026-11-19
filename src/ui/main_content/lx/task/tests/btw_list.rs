@@ -39,7 +39,10 @@ fn btw_edit_mode_uses_only_the_composer() {
     let top: String = (panel.x..panel.right())
         .map(|x| grid.cell(x, panel.y).ch)
         .collect();
-    assert!(top.contains("BTW"), "composer 左侧标记：{top:?}");
+    assert!(
+        top.starts_with("─BTW─"),
+        "composer 左侧标记应保留 1 格前导横线且无外侧空格：{top:?}"
+    );
 }
 
 #[test]

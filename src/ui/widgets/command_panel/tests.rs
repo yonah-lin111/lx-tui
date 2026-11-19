@@ -855,3 +855,64 @@ fn disabled_row_renders_muted_without_selection_marker_or_highlight() {
         style::muted().fg.unwrap_or(Color::Reset)
     );
 }
+
+#[test]
+fn tree_row_three_line_card_degrades_frame_under_max_height_cap_and_hit_tests() {
+    let area = Rect::new(0, 0, 40, 16);
+    let items = [
+        CommandItem::TreeRow {
+            status: "[~]",
+            status_style: style::todo_status_active(),
+            badge: "P1",
+            badge_style: style::accent(),
+            prefix1: "• ",
+            line1: "first line",
+            prefix2: "• ",
+            line2: "second line",
+            suffix2: " (+1)",
+            prefix_style: style::muted(),
+            text_style: style::text(),
+            suffix_style: style::muted(),
+        },
+        CommandItem::TreeRow {
+            status: "[ ]",
+            status_style: style::todo_status_open(),
+            badge: "P2",
+            badge_style: style::muted(),
+            prefix1: "• ",
+            line1: "another task",
+            prefix2: "",
+            line2: "",
+            suffix2: "",
+            prefix_style: style::muted(),
+            text_style: style::text(),
+            suffix_style: style::muted(),
+        },
+    ];
+    let v = CommandPanelView {
+        items: &items,
+        active: 0,
+        current: Some(0),
+        anchor_row: 1,
+        max_height: Some(8),
+        title: Some("Todos"),
+        footer: Some("↵ select"),
+        ..Default::default()
+    };
+    let l = layout(area, &v).expect("3-line TreeRow must degrade frame rather than vanish");
+    assert_eq!(l.rect.height, 7);
+    assert_eq!(l.visible, 2);
+    // 卡片 0 占 3 行，卡片 1 占 2 行；任意一行命中都映射到对应条目。
+    for offset in 0..3 {
+        assert_eq!(
+            item_at(&l, &items, l.content.x, l.content.y + offset),
+            Some(0)
+        );
+    }
+    for offset in 3..5 {
+        assert_eq!(
+            item_at(&l, &items, l.content.x, l.content.y + offset),
+            Some(1)
+        );
+    }
+}

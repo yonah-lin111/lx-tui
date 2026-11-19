@@ -222,6 +222,14 @@ fn renders_input_recent_rows_selection_and_buttons() {
     assert!(cursor.is_some(), "输入行需要硬件光标");
 
     let shell = agent_title_shell(SCREEN, 2).expect("shell fits");
+    let rule_y = shell.inner.y + 1;
+    let rule_row: String = (shell.inner.x..shell.inner.right())
+        .map(|x| buffer[(x, rule_y)].symbol())
+        .collect();
+    assert!(
+        rule_row.starts_with("recent─"),
+        "弹窗 recent 分割线遵循紧凑格式（紧贴左缘、无外侧空格）: {rule_row}"
+    );
     let list_y = shell.inner.y + 2;
     // 选中项是第二条（可见槽位 1），两行都铺 selection 底色。
     for y in [list_y + 2, list_y + 3] {

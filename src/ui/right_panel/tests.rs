@@ -62,8 +62,9 @@ fn tabs_render_on_top_border_with_accent_active() {
     assert_eq!(prompt_tab, RightTab::Prompt, "默认激活 Prompt");
     assert_eq!(todo_tab, RightTab::Todo);
 
-    // 顶边框整行含两个 tab 文案。
+    // 顶边框整行含两个 tab 文案与 `│` 分隔符。
     let border = panel_row(&buffer, &view, view.right_panel.y);
+    assert!(border.contains("┌ Prompt │ Todo ─"), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_PROMPT_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_TODO_LABEL), "{border:?}");
 
@@ -206,6 +207,10 @@ fn tabs_drop_trailing_when_narrow() {
         !border.contains(text::RIGHT_TAB_TODO_LABEL),
         "尾部 tab 必须丢弃: {border:?}"
     );
+    assert!(
+        !border.contains('│'),
+        "只剩单个 tab 时不得残留多余竖线分隔符: {border:?}"
+    );
 
     // 连 Prompt 都放不下：整排 tab 不画，顶边框两端圆角仍在。
     state.prompt_width = 10;
@@ -274,13 +279,9 @@ fn tab_hit_areas() {
         );
     }
 
-    // tab 之间的那一列 `─` 不是命中区。
+    // tab 之间的那一列 `│` 不是命中区。
     let gap = rects[0].1.right();
-    assert_eq!(
-        rows[(gap, row)].symbol(),
-        text::DIVIDER_MID,
-        "tab 之间是 `─`"
-    );
+    assert_eq!(rows[(gap, row)].symbol(), "│", "tab 之间使用 `│` 分隔");
     assert_eq!(tab_at(panel, gap, row), None, "分隔符不命中");
 
     // 顶边框右侧空白属于容器控件区，但不算 tab。
@@ -453,10 +454,10 @@ fn compact_fullscreen_right_panel_uses_full_bottom_border_for_identity() {
     });
     state.set_focus(crate::app::state::FocusedContainer::Prompt);
     let config = crate::config::Config::default();
-    // "project-repo · b:feat · wt:compact-wt" 占 37 列；总宽 42 时去左右边距余 38 列，
-    // 若仍为隐藏的 [pin]/[▶] 预留 10–12 列则必截断 wt:。
+    // "project-repo · b:dev · wt:compact-wt" 占 36 列；紧凑格式仅扣左右角 2 列，
+    // 总宽 44 时可用内文 42 列完整显示，若仍为隐藏的 [pin]/[▶] 预留 10–12 列则会截断 wt:。
     let view = crate::ui::layout::compute_with_panel(
-        Rect::new(0, 0, 42, 20),
+        Rect::new(0, 0, 44, 20),
         &config,
         false,
         24,
@@ -467,7 +468,7 @@ fn compact_fullscreen_right_panel_uses_full_bottom_border_for_identity() {
         state.compact_panel(),
     );
     assert!(view.compact);
-    let mut terminal = Terminal::new(TestBackend::new(42, 20)).expect("backend");
+    let mut terminal = Terminal::new(TestBackend::new(44, 20)).expect("backend");
     terminal
         .draw(|frame| {
             render(frame, &view, &state);
@@ -475,9 +476,33 @@ fn compact_fullscreen_right_panel_uses_full_bottom_border_for_identity() {
         .expect("draw right panel");
     let buffer = terminal.backend().buffer();
     let bottom = view.right_panel.bottom() - 1;
-    let row: String = (0..42).map(|x| buffer[(x, bottom)].symbol()).collect();
+    let row: String = (0..44).map(|x| buffer[(x, bottom)].symbol()).collect();
     assert!(
-        row.contains("wt:compact-wt"),
-        "紧凑模式底边框应利用全部可用宽度完整显示 wt: {row}"
+        row.contains("└project-repo · b:dev · wt:compact-wt─"),
+        "紧凑模式底边框应遵循紧凑格式并利用全部可用宽度完整显示 wt: {row}"
     );
+}
+
+#[test]
+fn desktop_bottom_identity_keeps_one_dash_gap_before_collapse_when_pin_is_hidden() {
+    let mut state = AppState::demo();
+    state.workspaces[0].name = "lx-tui".into();
+    state.workspaces[0].git = None;
+    // 面板宽 10，[pin] 隐藏（需 >= 11），[▶] 在列 6..9；"lx-tui" 占 6 列，若漏留 1 格 `─` 会紧贴 `[▶]`。
+    state.prompt_width = 10;
+    let view = view_for(&state);
+    assert!(!view.compact);
+    assert_eq!(view.right_panel.width, 10);
+    assert!(
+        crate::ui::controls::prompt_pin_button(view.right_panel, false).is_none(),
+        "宽 10 时 [pin] 应隐藏"
+    );
+    let buffer = render_buffer(&state);
+    let bottom = view.right_panel.bottom() - 1;
+    let row = panel_row(&buffer, &view, bottom);
+    assert!(
+        row.ends_with("─[▶]┘"),
+        "身份标签与 `[▶]` 之间必须至少留 1 格 `─`: {row:?}"
+    );
+    assert!(!row.contains("lx-tui["), "短项目名不得紧贴 `[▶]`: {row:?}");
 }

@@ -1,13 +1,13 @@
 //! 沙箱审批命令面板的按键与鼠标路由：只做状态迁移并登记效应，不碰 IO。
 //!
 //! 交互对齐 `/model` / `/rewind`：
-//! - `↑`/`↓` 循环高亮选项，`Enter`/`Tab`/鼠标点击确认当前选中裁决；
+//! - `↑`/`↓` 循环高亮选项，`Enter`/`Tab`/鼠标点击确认当前选中动作；
 //! - `Esc` 一律等价拒绝；
-//! - 同步保留 `y`/`r`/`a`/`n` 单键快捷裁决；审批打开期间拦截普通字符输入。
+//! - 同步保留 `y`/`r`/`a`/`A`/`n` 单键快捷动作（`A` 为纯内存态放行本会话所有审批）；审批打开期间拦截普通字符输入。
 
 use crate::app::actions::LxInput;
 use crate::app::effects::Effect;
-use crate::app::state::{AppState, RequestKey};
+use crate::app::state::{AppState, ApprovalAction, RequestKey};
 use crate::chat::sandbox::{SandboxApprovalDecision, SandboxApprovalKind};
 use crate::tiling::PaneId;
 
@@ -29,7 +29,7 @@ pub fn apply_input(state: &mut AppState, pane: PaneId, command: LxInput) -> bool
             .pane_mut_anywhere(pane)
             .and_then(|target| target.lx.approvals.front_mut())
             .is_some_and(|item| item.move_active(1)),
-        LxInput::Enter | LxInput::Tab => commit_decision(state, pane, front.active_decision()),
+        LxInput::Enter | LxInput::Tab => commit_action(state, pane, front.active_action()),
         LxInput::Escape | LxInput::Char('n') => {
             commit_decision(state, pane, SandboxApprovalDecision::Denied)
         }
@@ -62,6 +62,7 @@ pub fn apply_input(state: &mut AppState, pane: PaneId, command: LxInput) -> bool
         LxInput::Char('a') if front.request.can_approve_for_session() => {
             commit_decision(state, pane, SandboxApprovalDecision::ForSession)
         }
+        LxInput::Char('A') => commit_allow_all(state, pane),
         _ => false,
     }
 }
@@ -74,16 +75,23 @@ pub fn hover_approval(state: &mut AppState, pane: PaneId, index: usize) -> bool 
         .is_some_and(|item| item.set_active(index))
 }
 
-/// 鼠标点击审批命令面板条目：直接采纳该条目对应裁决。
+/// 鼠标点击审批命令面板条目：直接采纳该条目对应动作。
 pub fn select_approval(state: &mut AppState, pane: PaneId, index: usize) -> bool {
-    let Some(decision) = state
+    let Some(action) = state
         .pane_anywhere(pane)
         .and_then(|target| target.lx.approvals.front())
-        .and_then(|front| front.decision_at(index))
+        .and_then(|front| front.action_at(index))
     else {
         return false;
     };
-    commit_decision(state, pane, decision)
+    commit_action(state, pane, action)
+}
+
+fn commit_action(state: &mut AppState, pane: PaneId, action: ApprovalAction) -> bool {
+    match action {
+        ApprovalAction::Decision(decision) => commit_decision(state, pane, decision),
+        ApprovalAction::AllowAllForSession => commit_allow_all(state, pane),
+    }
 }
 
 fn commit_decision(state: &mut AppState, pane: PaneId, decision: SandboxApprovalDecision) -> bool {
@@ -99,5 +107,52 @@ fn commit_decision(state: &mut AppState, pane: PaneId, decision: SandboxApproval
         call_id,
         decision,
     });
+    true
+}
+
+/// 启用本会话纯内存态自动放行：清空当前队列并全部以 `Once` 回执（绝不落库/写规则文件），
+/// 同步同会话其他 `lx` 窗格开关并在当前窗格内弹出轻提示。
+fn commit_allow_all(state: &mut AppState, pane: PaneId) -> bool {
+    let (drained, session_id) = {
+        let Some(target) = state.pane_mut_anywhere(pane) else {
+            return false;
+        };
+        if target.lx.approvals.is_empty() {
+            return false;
+        }
+        target.lx.sandbox_allow_all = true;
+        let drained: Vec<_> = target.lx.approvals.drain(..).collect();
+        let sid = target.lx.chat.session_id.clone();
+        (drained, sid)
+    };
+    for item in drained {
+        state.effects.push(Effect::AnswerApproval {
+            key: item.key,
+            call_id: item.call_id,
+            decision: SandboxApprovalDecision::Once,
+        });
+    }
+    if let Some(sid) = session_id.as_deref() {
+        for other_id in state.all_pane_ids() {
+            if other_id == pane {
+                continue;
+            }
+            if let Some(other) = state.pane_mut_anywhere(other_id)
+                && other.lx.chat.session_id.as_deref() == Some(sid)
+            {
+                other.lx.sandbox_allow_all = true;
+            }
+        }
+    }
+    super::super::show_lx_toast(
+        state,
+        pane,
+        crate::app::toast::Toast::new(
+            crate::app::toast::ToastKind::Default,
+            crate::ui::text::LX_APPROVAL_ALLOW_ALL_TOAST,
+            Some(pane),
+            std::time::Instant::now(),
+        ),
+    );
     true
 }

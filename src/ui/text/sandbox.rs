@@ -66,13 +66,20 @@ pub fn approval_right_title(is_subagent: bool, pending_after_front: usize) -> Op
 pub const LX_APPROVAL_OPT_ONCE: &str = "Approve once";
 pub const LX_APPROVAL_OPT_SESSION: &str = "Approve for session";
 pub const LX_APPROVAL_OPT_ALWAYS_ALLOW: &str = "Always allow prefix";
+pub const LX_APPROVAL_OPT_ALLOW_ALL: &str = "Allow all for this session";
+pub const LX_APPROVAL_OPT_MEMORY_ONLY_PREVIEW: &str = "memory only";
 pub const LX_APPROVAL_OPT_DENY: &str = "Deny";
 pub const LX_APPROVAL_OPT_RETRY_ONCE: &str = "Retry once";
 pub const LX_APPROVAL_OPT_RETRY_SESSION: &str = "Always retry this command";
 pub const LX_APPROVAL_OPT_SESSION_PREVIEW: &str = "this session";
 pub const LX_APPROVAL_OPT_KEEP_BLOCKED: &str = "Keep blocked";
+/// 启用或关闭会话级内存全放行时的窗格内 Toast 提示与输入框顶边框状态后缀。
+pub const LX_APPROVAL_ALLOW_ALL_TOAST: &str =
+    "Auto-approving all requests for this session (in-memory)";
+pub const LX_APPROVAL_ALLOW_ALL_DISABLED_TOAST: &str = "Auto-approve disabled for this session";
+pub const LX_APPROVAL_ALLOW_ALL_BADGE: &str = "Auto-approve";
 
 /// 审批命令面板底栏提示（按是否支持会话级与是否重试区分快捷键）。
-pub const LX_APPROVAL_FOOTER_ESCALATION: &str = "↑↓ select · ↵ confirm · y/a/n · esc deny";
-pub const LX_APPROVAL_FOOTER_ONCE: &str = "↑↓ select · ↵ confirm · y/n · esc deny";
-pub const LX_APPROVAL_FOOTER_RETRY: &str = "↑↓ select · ↵ confirm · r/a/n · esc deny";
+pub const LX_APPROVAL_FOOTER_ESCALATION: &str = "↑↓ select · ↵ confirm · y/a/A/n · esc deny";
+pub const LX_APPROVAL_FOOTER_ONCE: &str = "↑↓ select · ↵ confirm · y/A/n · esc deny";
+pub const LX_APPROVAL_FOOTER_RETRY: &str = "↑↓ select · ↵ confirm · r/a/A/n · esc deny";

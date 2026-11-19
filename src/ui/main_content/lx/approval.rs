@@ -185,13 +185,16 @@ impl<'a> PreparedApproval<'a> {
         }
 
         let above = input.y.saturating_sub(area.y);
-        // 极矮窗格空间不足时主动省略上下文行，保证选项仍可显示与选择；
+        // 极矮窗格空间不足时主动省略上下文行，保证全部选项（最多 4 项）仍可显示与选择；
         // 若空间仅够留出 1 行上下文，优先保留子 agent 来源行，其余让位给选项。
+        let base_rows = u16::try_from(options.len())
+            .unwrap_or(u16::MAX)
+            .saturating_add(5);
         let min_with_context = u16::try_from(context_lines.len())
             .unwrap_or(u16::MAX)
-            .saturating_add(6);
+            .saturating_add(base_rows);
         if above < min_with_context {
-            if above >= 7 && subagent_source.is_some() {
+            if above >= base_rows.saturating_add(1) && subagent_source.is_some() {
                 context_lines.truncate(1);
             } else {
                 context_lines.clear();

@@ -443,3 +443,82 @@ async fn sweep_orphans_reclaims_cancelled_subagent_residual_in_streams_only() {
         Err(HostError::Cancelled)
     ));
 }
+
+#[tokio::test]
+async fn running_subagent_auto_approved_under_session_memory_allow_all_and_isolated_on_switch() {
+    let (_fixture, mut state, key, persistence, mut streams, _parent_session) = setup_parent();
+    let SubagentOutcome::Spawned { agent_id, .. } = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        Some("c-spawn-allow-all"),
+        spawn_op(AgentRole::Executor, "Allow all test", "run cmd"),
+    )
+    .await
+    .expect("spawn") else {
+        panic!("expected spawned");
+    };
+    let child_session = child_of(&streams, &agent_id);
+    let child_key = RequestKey {
+        pane: key.pane,
+        session: child_session,
+        generation: key.generation,
+    };
+    state
+        .pane_mut_anywhere(key.pane)
+        .expect("pane")
+        .lx
+        .sandbox_allow_all = true;
+
+    let req = || SandboxApprovalRequest {
+        kind: SandboxApprovalKind::Escalation,
+        command: "git push".into(),
+        cwd: "/ws".into(),
+        justification: "push branch".into(),
+        prefix_rule: Some(vec!["git".into(), "push".into()]),
+        additional: None,
+        denial_excerpt: None,
+        source: None,
+    };
+
+    // 1. 同一根会话运行中的子 agent 请求自动静默放行 Once，不入队。
+    let (tx1, rx1) = tokio::sync::oneshot::channel();
+    assert!(!crate::event::chat::approval::request(
+        &mut state,
+        &mut streams,
+        child_key.clone(),
+        "call-sub-allow-1".into(),
+        req(),
+        tx1,
+    ));
+    assert_eq!(rx1.await.expect("reply"), Ok(SandboxApprovalDecision::Once));
+    assert!(
+        state
+            .pane_anywhere(key.pane)
+            .expect("pane")
+            .lx
+            .approvals
+            .is_empty()
+    );
+
+    // 2. 切到另一个会话（即使新会话也开启 sandbox_allow_all），旧会话子 agent 必须仍被 Cancelled 拦截。
+    {
+        let lx = &mut state.pane_mut_anywhere(key.pane).expect("pane").lx;
+        lx.chat.session_id = Some("other-session".into());
+        lx.sandbox_allow_all = true;
+    }
+    let (tx2, rx2) = tokio::sync::oneshot::channel();
+    assert!(!crate::event::chat::approval::request(
+        &mut state,
+        &mut streams,
+        child_key,
+        "call-sub-stale".into(),
+        req(),
+        tx2,
+    ));
+    assert!(matches!(
+        rx2.await.expect("reply"),
+        Err(HostError::Cancelled)
+    ));
+}

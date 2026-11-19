@@ -20,23 +20,37 @@ use super::grid::{CONTINUATION, Grid};
 use super::{INPUT_PREFIX, INPUT_SCROLLBAR, RULE};
 
 /// 在主 agent 输入框顶边框（`rect.y`）右上角边框内部绘制当前沙箱权限名称
-/// （纯前景色区分、无背景色，最右侧保留 1 列 `─`）。
+/// （纯前景色区分、无背景色、无外侧空格，最右侧保留 1 列 `─`；启用会话内存全放行时追加 `· Auto-approve`，窄宽自动降级）。
 pub(super) fn draw_permission_label(
     grid: &mut Grid,
     rect: ratatui::layout::Rect,
     mode: crate::config::sandbox::SandboxMode,
+    allow_all: bool,
 ) {
     if rect.width == 0 || rect.height < 3 {
         return;
     }
-    let label = format!(" {} ", mode.short_label());
-    let label_w = u16::try_from(display_width(&label)).unwrap_or(u16::MAX);
-    // 至少保留左侧 `INPUT_PREFIX` 列横线与最右 1 列 `─`。
-    if rect.width <= label_w.saturating_add(INPUT_PREFIX) {
-        return;
+    let candidates: Vec<String> = if allow_all {
+        vec![
+            format!(
+                "{} · {}",
+                mode.short_label(),
+                text::LX_APPROVAL_ALLOW_ALL_BADGE
+            ),
+            mode.short_label().to_string(),
+        ]
+    } else {
+        vec![mode.short_label().to_string()]
+    };
+    for label in candidates {
+        let label_w = u16::try_from(display_width(&label)).unwrap_or(u16::MAX);
+        // 至少保留左侧 `INPUT_PREFIX` 列横线与最右 1 列 `─`。
+        if rect.width > label_w.saturating_add(INPUT_PREFIX) {
+            let x = rect.right().saturating_sub(label_w).saturating_sub(1);
+            grid.put(x, rect.y, &label, style::sandbox_mode_on_border(mode));
+            return;
+        }
     }
-    let x = rect.right().saturating_sub(label_w).saturating_sub(1);
-    grid.put(x, rect.y, &label, style::sandbox_mode_on_border(mode));
 }
 
 /// 绘制输入框并返回光标绝对坐标（`(row, column)`）；未聚焦或空间不足（宽 0 / 高 < 3）时为 None。
@@ -80,7 +94,8 @@ pub(super) fn draw(
         raw_line_starts.push(offset);
         offset += line.len() + 1;
     }
-    // 规则行右端的模式/排队提示：窄宽度先丢弃队列后缀保留 `Shell mode`，再窄才整体隐藏，绝不改变输入框高度。
+    // 规则行右端的模式/排队提示：紧凑格式无外侧空格、最右保留 1 格 `─`（与顶边权限标签统一）；
+    // 窄宽度先丢弃队列后缀保留 `Shell mode`，再窄才整体隐藏，绝不改变输入框高度。
     let queued = lx.chat.queue.len();
     let candidates: Vec<String> = match (shell, queued) {
         (true, 0) => vec![text::LX_INPUT_SHELL_MODE.to_string()],
@@ -93,7 +108,7 @@ pub(super) fn draw(
     };
     for label in candidates {
         let width = u16::try_from(display_width(&label)).unwrap_or(u16::MAX);
-        if rect.width > width.saturating_add(INPUT_PREFIX).saturating_add(2) {
+        if rect.width > width.saturating_add(INPUT_PREFIX) {
             let x = rect.right().saturating_sub(width).saturating_sub(1);
             let label_style = if shell {
                 style::shell_prompt()

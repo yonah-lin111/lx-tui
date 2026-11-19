@@ -35,10 +35,10 @@ pub struct TitleRowData<'a> {
     pub page: Option<PageHeaderData<'a>>,
 }
 
-/// 标题行文字区（距左端边框 2 列，到右端边框前 1 列）。
+/// 标题行文字区（紧贴左端 `├` 边框起排，到右端 `┤` 边框前止）。
 fn title_text_rect(area: Rect) -> Rect {
     let end = area.right().saturating_sub(1);
-    let x = area.x.saturating_add(2);
+    let x = area.x.saturating_add(1);
     Rect {
         x,
         y: area.y,
@@ -70,18 +70,18 @@ struct BorderText {
     name: Option<(String, u16, u16)>,
 }
 
-/// 按可用宽度排布标题行。优先级：条目名 → 页名。
+/// 按可用宽度排布标题行（紧凑格式：无外侧包裹空格）。优先级：条目名 → 页名。
 fn border_text(area: Rect, title: &str, page: Option<&PageHeaderData<'_>>) -> BorderText {
     let available = usize::from(area.width);
-    let title_part = if title.is_empty() {
-        String::new()
+    let title_part = title.to_string();
+    let sep = if title_part.is_empty() {
+        format!("{} ", text::PROMPT_PAGE_NAME_PREFIX)
     } else {
-        format!(" {title} ")
+        format!(" {} ", text::PROMPT_PAGE_NAME_PREFIX)
     };
-    let sep = format!("{} ", text::PROMPT_PAGE_NAME_PREFIX);
     if let Some(raw_name) = page.map(|page| page.name).filter(|name| !name.is_empty()) {
-        let name_padded = format!("{raw_name} ");
-        let full_name_width = sep.width().saturating_add(name_padded.width());
+        let name_text = raw_name.to_string();
+        let full_name_width = sep.width().saturating_add(name_text.width());
         if title_part.width().saturating_add(full_name_width) <= available {
             let sep_x = area.x.saturating_add(title_part.width() as u16);
             let name_x = sep_x.saturating_add(sep.width() as u16);
@@ -89,7 +89,7 @@ fn border_text(area: Rect, title: &str, page: Option<&PageHeaderData<'_>>) -> Bo
             return BorderText {
                 title: title_part,
                 sep: (hit_width > 0).then_some((sep, sep_x)),
-                name: (hit_width > 0).then_some((name_padded, name_x, hit_width)),
+                name: (hit_width > 0).then_some((name_text, name_x, hit_width)),
             };
         }
         let name_budget = available.saturating_sub(title_part.width());
@@ -97,8 +97,8 @@ fn border_text(area: Rect, title: &str, page: Option<&PageHeaderData<'_>>) -> Bo
             let sep_x = area.x.saturating_add(title_part.width() as u16);
             let name_x = sep_x.saturating_add(sep.width() as u16);
             let page_budget = name_budget.saturating_sub(sep.width());
-            let truncated = text::truncate_to_width(&name_padded, page_budget);
-            let hit_width = u16::try_from(truncated.trim_end_matches(' ').width()).unwrap_or(0);
+            let truncated = text::truncate_to_width(&name_text, page_budget);
+            let hit_width = u16::try_from(truncated.width()).unwrap_or(0);
             return BorderText {
                 title: title_part,
                 sep: (hit_width > 0).then_some((sep, sep_x)),

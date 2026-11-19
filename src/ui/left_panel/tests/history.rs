@@ -565,3 +565,68 @@ fn group_toggle_is_disabled_while_searching() {
         "搜索态匹配项强制展开，折叠箭头不响应"
     );
 }
+
+#[test]
+fn narrow_sidebar_truncates_title_before_buttons_and_renders_buttons_at_short_height() {
+    let state = AppState::demo();
+
+    // P1-2: 窄宽 11/12/14/15/16 时 Workspaces 标题必须让位于 [≡] 并至少保留 1 格 `─`，绝不覆写重叠。
+    for width in [11u16, 12, 14, 15, 16] {
+        let area = Rect::new(0, 0, width, 10);
+        let mut terminal = Terminal::new(TestBackend::new(width, 10)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                super::super::render(frame, area, &state);
+            })
+            .expect("draw narrow sidebar");
+        let buf = terminal.backend().buffer();
+        let top: String = (0..width).map(|x| buf[(x, 0)].symbol()).collect();
+        assert!(
+            top.ends_with("─[≡]┐"),
+            "width={width}: 标题与 [≡] 之间必须至少留 1 格 `─`: {top:?}"
+        );
+
+        // P2-4: width == 11 时放不下 `Agents` + `─` + `[▼]` 必须省略标题；width >= 12 时 `Agents` 后紧跟 `─`。
+        if let Some(sections) = ui::layout::sidebar_sections(area, false) {
+            let div: String = (0..width)
+                .map(|x| buf[(x, sections.divider.y)].symbol())
+                .collect();
+            assert!(
+                div.starts_with('├') && div.ends_with('┤'),
+                "width={width}: Agents 分割线外框衔接符: {div:?}"
+            );
+            let btn = super::super::agents_button_area(area, sections.divider);
+            assert_eq!(
+                buf[(btn.x - 1, sections.divider.y)].symbol(),
+                "─",
+                "width={width}: Agents 标题与 [▼] 之间必须保留 1 格 `─`: {div:?}"
+            );
+            if width == 11 {
+                assert!(
+                    !div.contains("Agents"),
+                    "width=11 放不下 `Agents` + `─` + `[▼]` 时应省略标题避免紧贴: {div:?}"
+                );
+            } else {
+                assert!(
+                    div.starts_with("├Agents─"),
+                    "width={width}: Agents 标题完整显示且后接横线: {div:?}"
+                );
+            }
+        }
+    }
+
+    // P1-2: height == 3 时 sidebar_sections 为 None，但顶边框按钮仍须渲染与命中一致（无幽灵按钮）。
+    let short_area = Rect::new(0, 0, 24, 3);
+    let mut short_term = Terminal::new(TestBackend::new(24, 3)).expect("terminal");
+    short_term
+        .draw(|frame| {
+            super::super::render(frame, short_area, &state);
+        })
+        .expect("draw short sidebar");
+    let short_buf = short_term.backend().buffer();
+    let short_top: String = (0..24).map(|x| short_buf[(x, 0)].symbol()).collect();
+    assert!(
+        short_top.contains("[+]") && short_top.contains("[≡]"),
+        "height=3 时顶边框命中按钮必须真实渲染: {short_top:?}"
+    );
+}

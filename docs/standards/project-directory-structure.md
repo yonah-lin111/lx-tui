@@ -94,10 +94,10 @@ lx-tui/
       right_panel/todo/         右侧 Todo 面板渲染：面板布局与几何命中（todo.rs）、单条与聚合组树形连接符渲染（item.rs）、
                                 7 日周感知带与顺延横幅（schedule.rs）
       right_panel/prompt/       Prompt 编辑器渲染：mod.rs、frame.rs（几何/命中 helper）、geometry.rs（prompt 专属几何，
-                                并重导出 app::prompt::geometry）、header.rs / pages.rs / panels.rs / recent.rs / tree.rs
+                                并重导出 app::prompt::geometry）、header.rs / pages.rs / panels.rs / recent.rs / todo_bar.rs / tree.rs
       controls/                 界面控制按钮与装饰：mod.rs（声明与重导出）、panels.rs（折叠/Pin/窄条与
                                 PANEL_BUTTON_* 常量）、exit.rs、swap.rs、resize.rs、footer.rs（设置/用量）
-      widgets/                  无业务语义的可复用组件（菜单、模态容器等），按需创建
+      widgets/                  无业务语义的可复用组件（border_text.rs 边框/分割线内嵌文字统一绘制、菜单、模态容器、命令面板、滚动条等），按需创建
     input/                      键盘路由与编码
       mod.rs                    键盘路由（Ctrl+Q 请求退出二次确认，其余进焦点窗格）
       encode.rs                 按键到终端字节序列

@@ -7,7 +7,7 @@ use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthChar;
 
 use crate::app::state::todo::ResolvedTodoBinding;
-use crate::db::todo::{TodoPriority, TodoStatus};
+use crate::db::todo::TodoStatus;
 use crate::tiling::pane_inner_rect;
 
 use super::{MAX_RECENT_PAGES, RECENT_MIN_VISIBLE_ENTRIES};
@@ -25,16 +25,13 @@ pub const PROMPT_BLOCK_GUTTER_LEFT: u16 = 1;
 
 /// 底部固定 Todo 栏单条目最多占用的视觉行数（与右侧 Todo 面板一致）。
 pub const PROMPT_TODO_MAX_ITEM_ROWS: usize = 3;
-/// 底部固定 Todo 栏状态框起始列偏移（相对内容区左缘 `area.x`）。
-pub const PROMPT_TODO_STATUS_OFFSET: u16 = 1;
-/// 底部固定 Todo 栏状态框宽度（`[ ]` / `[~]` / `[x]`）。
-pub const PROMPT_TODO_STATUS_WIDTH: u16 = 3;
-/// 底部固定 Todo 栏优先级徽标起始列偏移（`status + 1`）。
-pub const PROMPT_TODO_PRIORITY_OFFSET: u16 = 5;
-/// 底部固定 Todo 栏树形连线起始列偏移（`prio + 1`）。
-pub const PROMPT_TODO_BRANCH_OFFSET: u16 = 8;
-/// 底部固定 Todo 栏聚合组正文起始列偏移（`branch + 3`）。
-pub const PROMPT_TODO_GROUP_TEXT_OFFSET: u16 = 11;
+/// 底部固定 Todo 栏正文（单条）与树形连接符（聚合组）起始列偏移（相对内容区左缘 `area.x`）。
+pub const PROMPT_TODO_TEXT_OFFSET: u16 = 1;
+/// 底部固定 Todo 栏树形连线槽宽（`"┌─ "` / `"├─ "` / `"└─ "` / `"│  "` / `"   "`）。
+pub const PROMPT_TODO_GROUP_BRANCH_WIDTH: u16 = 3;
+/// 底部固定 Todo 栏聚合组正文起始列偏移（`text_offset + branch_width`）。
+pub const PROMPT_TODO_GROUP_TEXT_OFFSET: u16 =
+    PROMPT_TODO_TEXT_OFFSET + PROMPT_TODO_GROUP_BRANCH_WIDTH;
 
 /// 主视图、可选 `recent` 抽屉与可选底部固定 Todo 栏的上下分割几何。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +40,7 @@ pub struct PromptBodySplit {
     pub main: Rect,
     /// 上方主视图右侧滚动条槽。
     pub main_scrollbar: Option<Rect>,
-    /// 抽屉顶部分割线行（整行 `├─ recent ─┤`）；抽屉收起时 None。
+    /// 抽屉顶部分割线行（整行 `├recent───[x]┤`）；抽屉收起时 None。
     pub recent_divider: Option<Rect>,
     /// 抽屉内容区（不含右侧滚动条槽）。
     pub recent_text: Option<Rect>,
@@ -51,7 +48,7 @@ pub struct PromptBodySplit {
     pub recent_scrollbar: Option<Rect>,
     /// 抽屉实际可见条目数（0 表示空态行）。
     pub visible_entries: usize,
-    /// 底部固定 Todo 栏分割线行（整行 `├─ todo ─── [x] ─┤`）；未绑定或压制时 None。
+    /// 底部固定 Todo 栏分割线行（整行 `├todo · [ ] · P(n)───[▼]┤`）；未绑定或压制时 None。
     pub todo_divider: Option<Rect>,
     /// 底部固定 Todo 栏内容区（不含右侧滚动条槽）。
     pub todo_text: Option<Rect>,
@@ -62,15 +59,14 @@ pub struct PromptBodySplit {
 }
 
 /// 底部固定 Todo 栏的单行视觉布局（app 算高度、ui 渲染与命中唯一真源）。
+///
+/// 状态与优先级已移至分割线 `├todo · [ ] · P(n)───[▼]┤`，正文行只承载全宽文本与组连接符。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoundTodoRow {
     Missing,
     Item {
         text: String,
         status: TodoStatus,
-        priority: TodoPriority,
-        show_status: bool,
-        show_priority: bool,
         grouped: bool,
         branch: &'static str,
     },
@@ -82,7 +78,7 @@ pub struct BoundTodoLayout {
     pub rows: Vec<BoundTodoRow>,
 }
 
-/// 计算绑定 Todo 在给定内容区宽度下的视觉行布局（与 Todo 面板同口径）。
+/// 计算绑定 Todo 在给定内容区宽度下的视觉行布局（单条与聚合组正文均从左缘全宽排布）。
 pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> BoundTodoLayout {
     let width = usize::from(content_width);
     let mut rows = Vec::new();
@@ -91,21 +87,15 @@ pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> 
             rows.push(BoundTodoRow::Missing);
         }
         ResolvedTodoBinding::Item { record, .. } => {
-            let first_w = width
-                .saturating_sub(usize::from(PROMPT_TODO_BRANCH_OFFSET))
-                .max(1);
-            let cont_w = width
-                .saturating_sub(usize::from(PROMPT_TODO_PRIORITY_OFFSET))
+            let text_w = width
+                .saturating_sub(usize::from(PROMPT_TODO_TEXT_OFFSET))
                 .max(1);
             let lines =
-                wrap_clamped_indented(&record.text, first_w, cont_w, PROMPT_TODO_MAX_ITEM_ROWS);
-            for (line_idx, text) in lines.into_iter().enumerate() {
+                wrap_clamped_indented(&record.text, text_w, text_w, PROMPT_TODO_MAX_ITEM_ROWS);
+            for text in lines {
                 rows.push(BoundTodoRow::Item {
                     text,
                     status: record.status,
-                    priority: record.priority,
-                    show_status: line_idx == 0,
-                    show_priority: line_idx == 0,
                     grouped: false,
                     branch: "",
                 });
@@ -113,8 +103,6 @@ pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> 
         }
         ResolvedTodoBinding::Group { records, .. } => {
             let count = records.len();
-            let anchor_member = count.saturating_sub(1) / 2;
-            let best_priority = records.iter().map(|r| r.priority).min().unwrap_or_default();
             let text_w = width
                 .saturating_sub(usize::from(PROMPT_TODO_GROUP_TEXT_OFFSET))
                 .max(1);
@@ -126,9 +114,6 @@ pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> 
                     rows.push(BoundTodoRow::Item {
                         text,
                         status: record.status,
-                        priority: best_priority,
-                        show_status: member_idx == anchor_member && line_idx == 0,
-                        show_priority: member_idx == anchor_member && line_idx == 0,
                         grouped: true,
                         branch,
                     });
@@ -152,7 +137,8 @@ fn group_branch_glyph(offset: usize, count: usize, line_offset: usize) -> &'stat
     }
 }
 
-fn wrap_clamped_indented(
+/// 纯只读多行软折行（不追加编辑器尾部空行），超出 `max_rows` 时末行以 `…` 截断。
+pub(crate) fn wrap_clamped_indented(
     text: &str,
     first_width: usize,
     cont_width: usize,
@@ -246,14 +232,13 @@ pub fn prompt_body_split_with_todo(
             (above, Some(divider), None, None, 0)
         } else if bound_todo_rows > 0 && !todo_collapsed && body.height >= 4 {
             let max_todo = (body.height / 2).min(body.height.saturating_sub(2));
-            // 1 行顶部分割线 + bound_todo_rows 行条目 + 1 行内底呼吸空行。
-            let desired = u16::try_from(bound_todo_rows.saturating_add(2)).unwrap_or(u16::MAX);
+            // 1 行顶部分割线 + bound_todo_rows 行条目（底部不额外留空行）。
+            let desired = u16::try_from(bound_todo_rows.saturating_add(1)).unwrap_or(u16::MAX);
             let todo_height = desired.min(max_todo);
             if todo_height >= 2 {
                 let div_y = body.bottom() - todo_height;
                 let divider = Rect::new(body.x, div_y, body.width, 1);
-                // 高度 >= 3 时底部固定保留 1 行空行；极矮屏（todo_height == 2）优先保住 1 行内容。
-                let content_height = if todo_height >= 3 { todo_height - 2 } else { 1 };
+                let content_height = todo_height - 1;
                 let content = Rect::new(body.x, div_y + 1, body.width, content_height);
                 let scrollbar = (body.width >= 2).then_some(Rect::new(
                     body.right() - 1,

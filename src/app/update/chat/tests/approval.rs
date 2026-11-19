@@ -134,13 +134,14 @@ fn arrows_navigate_and_enter_confirms_selected_option() {
 fn escape_denies_and_mouse_click_commits_selected_option() {
     let (mut state, mut pane, _) = pending(SandboxApprovalKind::Escalation, None);
     let draft = state.pane_anywhere(pane).expect("pane").lx.input.clone();
-    assert!(crate::app::update::hover_lx_approval(&mut state, pane, 1));
+    // 无 prefix_rule 时选项顺序为 [Once(0), AllowAllForSession(1), Deny(2)]。
+    assert!(crate::app::update::hover_lx_approval(&mut state, pane, 2));
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").lx.input,
         draft,
         "草稿不变"
     );
-    assert!(crate::app::update::select_lx_approval(&mut state, pane, 1));
+    assert!(crate::app::update::select_lx_approval(&mut state, pane, 2));
     assert_eq!(decision(&state), Some(SandboxApprovalDecision::Denied));
     assert!(
         state
@@ -286,5 +287,291 @@ fn pending_approval_marks_lx_agent_state_as_blocked() {
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").lx.agent_state(),
         crate::detect::AgentState::Idle
+    );
+}
+
+#[test]
+fn all_approval_kinds_include_allow_all_before_deny() {
+    use crate::app::state::{ApprovalAction, ApprovalState};
+    use crate::ui::text;
+
+    for (kind, prefix) in [
+        (SandboxApprovalKind::Escalation, None),
+        (SandboxApprovalKind::Escalation, Some(vec!["cargo".into()])),
+        (SandboxApprovalKind::Retry, None),
+        (SandboxApprovalKind::Rule, None),
+        (SandboxApprovalKind::Rule, Some(vec!["make".into()])),
+    ] {
+        let (_, pane, key) = pending(kind, prefix.clone());
+        let item = ApprovalState::new(key, "c1".into(), approval(kind, prefix));
+        let opts = item.options();
+        assert!(opts.len() >= 3, "pane {pane:?} kind {kind:?}: {opts:?}");
+        let allow_all = &opts[opts.len() - 2];
+        let deny = &opts[opts.len() - 1];
+        assert_eq!(allow_all.label, text::LX_APPROVAL_OPT_ALLOW_ALL);
+        assert_eq!(allow_all.preview, text::LX_APPROVAL_OPT_MEMORY_ONLY_PREVIEW);
+        assert_eq!(allow_all.action, ApprovalAction::AllowAllForSession);
+        assert_eq!(
+            deny.action,
+            ApprovalAction::Decision(SandboxApprovalDecision::Denied)
+        );
+    }
+}
+
+#[test]
+fn allow_all_drains_entire_queue_with_once_sets_memory_flag_and_shows_lx_toast() {
+    let (mut state, pane, key_main) = pending(
+        SandboxApprovalKind::Escalation,
+        Some(vec!["cargo".into(), "test".into()]),
+    );
+    let key_sub = RequestKey {
+        pane,
+        session: "sub-1".into(),
+        generation: 1,
+    };
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .approvals
+        .push_back(ApprovalState::new(
+            key_sub.clone(),
+            "call-sub".into(),
+            approval(SandboxApprovalKind::Rule, Some(vec!["make".into()])),
+        ));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.approvals.len(),
+        2
+    );
+
+    // 按 Shift+A 触发内存态全放行：清空队列并对主/子两条均以 Once 回执（不走 ForSession 持久化）。
+    assert!(pressed(&mut state, LxInput::Char('A')));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.approvals.is_empty());
+    assert!(target.lx.sandbox_allow_all);
+    let toast = target.lx.toast.as_ref().expect("in-pane lx toast");
+    assert_eq!(toast.message, crate::ui::text::LX_APPROVAL_ALLOW_ALL_TOAST);
+
+    let answers: Vec<_> = state
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::AnswerApproval {
+                key,
+                call_id,
+                decision,
+            } => Some((key.clone(), call_id.clone(), *decision)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        answers,
+        vec![
+            (key_main, "call-1".into(), SandboxApprovalDecision::Once),
+            (key_sub, "call-sub".into(), SandboxApprovalDecision::Once),
+        ]
+    );
+
+    // 切权限档位或重置会话状态必须自动清零 sandbox_allow_all。
+    assert!(
+        crate::app::update::chat::permission_switch::apply_permission_selection(
+            &mut state,
+            pane,
+            crate::config::sandbox::SandboxMode::ReadOnly,
+        )
+    );
+    assert!(
+        !state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .sandbox_allow_all
+    );
+
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .sandbox_allow_all = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .reset_session_sandbox_state();
+    assert!(
+        !state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .sandbox_allow_all
+    );
+}
+
+#[test]
+fn allow_all_inherits_on_multi_pane_resume_and_clears_on_same_mode_reselect_or_sandbox_change() {
+    use crate::app::update::chat::{permission_switch, session};
+    use crate::config::sandbox::{EscalationPolicy, SandboxMode, SandboxSettings};
+
+    let mut state = AppState::demo();
+    let pane_a = state.active_tab().layout.focus();
+    assert!(crate::app::update::split_pane(
+        &mut state,
+        0,
+        0,
+        pane_a,
+        ratatui::layout::Direction::Horizontal,
+    ));
+    let pane_b = state.active_tab().layout.focus();
+    assert_ne!(pane_a, pane_b);
+
+    // P1-1: 窗格 A 已对会话 S1 开启内存全放行，窗格 B 加载同一会话 S1 时必须继承 sandbox_allow_all。
+    {
+        let a = state.pane_mut_anywhere(pane_a).expect("pane_a");
+        a.lx.chat.session_id = Some("sess-shared".into());
+        a.lx.sandbox_mode = Some(SandboxMode::WorkspaceWrite);
+        a.lx.sandbox_allow_all = true;
+        a.lx.sandbox_exact_rules
+            .push(vec!["git".into(), "status".into()]);
+    }
+    assert!(session::on_session_loaded(
+        &mut state,
+        pane_b,
+        "sess-shared",
+        &[],
+        None
+    ));
+    assert!(
+        state
+            .pane_anywhere(pane_b)
+            .expect("pane_b")
+            .lx
+            .sandbox_allow_all,
+        "同会话新加载窗格必须继承内存态 sandbox_allow_all"
+    );
+
+    // 加载不同会话 S2 时必须复位为 false。
+    assert!(session::on_session_loaded(
+        &mut state,
+        pane_b,
+        "sess-other",
+        &[],
+        None
+    ));
+    assert!(
+        !state
+            .pane_anywhere(pane_b)
+            .expect("pane_b")
+            .lx
+            .sandbox_allow_all,
+        "切换到其他会话不得继承原会话 sandbox_allow_all"
+    );
+
+    // 重新让 pane_b 绑定回 sess-shared（再次继承）后，测试 P2-1 + P3-3：
+    // 在 pane_a 重新选择当前相同模式 WorkspaceWrite，应同步关闭两窗格的 sandbox_allow_all，
+    // 保留已有规则、不产生权限切换历史条目，并弹出窗格内关闭提示。
+    assert!(session::on_session_loaded(
+        &mut state,
+        pane_b,
+        "sess-shared",
+        &[],
+        None
+    ));
+    assert!(
+        state
+            .pane_anywhere(pane_b)
+            .expect("pane_b")
+            .lx
+            .sandbox_allow_all
+    );
+    assert!(permission_switch::apply_permission_selection(
+        &mut state,
+        pane_a,
+        SandboxMode::WorkspaceWrite,
+    ));
+    let a = state.pane_anywhere(pane_a).expect("pane_a");
+    let b = state.pane_anywhere(pane_b).expect("pane_b");
+    assert!(!a.lx.sandbox_allow_all);
+    assert!(!b.lx.sandbox_allow_all, "同会话其他窗格应同步关闭");
+    assert_eq!(
+        a.lx.sandbox_exact_rules.len(),
+        1,
+        "同模式关闭 Auto-approve 不得清空已有规则"
+    );
+    assert!(
+        a.lx.permission_switch.switches.is_empty(),
+        "同模式关闭 Auto-approve 不得写入权限切换记录"
+    );
+    assert_eq!(
+        a.lx.toast.as_ref().map(|t| t.message.as_str()),
+        Some(crate::ui::text::LX_APPROVAL_ALLOW_ALL_DISABLED_TOAST)
+    );
+
+    // P2-2: Web 设置热更新：
+    // pane_a 显式覆盖 WorkspaceWrite，pane_b 跟随全局默认（None），两者均开启 sandbox_allow_all。
+    state.sandbox = SandboxSettings {
+        mode: SandboxMode::WorkspaceWrite,
+        escalation: EscalationPolicy::Ask,
+        ..SandboxSettings::default()
+    };
+    state
+        .pane_mut_anywhere(pane_a)
+        .expect("pane_a")
+        .lx
+        .sandbox_mode = Some(SandboxMode::WorkspaceWrite);
+    state
+        .pane_mut_anywhere(pane_a)
+        .expect("pane_a")
+        .lx
+        .sandbox_allow_all = true;
+    state
+        .pane_mut_anywhere(pane_b)
+        .expect("pane_b")
+        .lx
+        .sandbox_mode = None;
+    state
+        .pane_mut_anywhere(pane_b)
+        .expect("pane_b")
+        .lx
+        .sandbox_allow_all = true;
+
+    // 场景 A：全局默认模式改为 ReadOnly → 跟随全局的 pane_b 清零，显式覆盖的 pane_a 保持。
+    assert!(permission_switch::apply_sandbox_changed(
+        &mut state,
+        SandboxSettings {
+            mode: SandboxMode::ReadOnly,
+            escalation: EscalationPolicy::Ask,
+            ..SandboxSettings::default()
+        },
+    ));
+    assert!(
+        state
+            .pane_anywhere(pane_a)
+            .expect("pane_a")
+            .lx
+            .sandbox_allow_all
+    );
+    assert!(
+        !state
+            .pane_anywhere(pane_b)
+            .expect("pane_b")
+            .lx
+            .sandbox_allow_all
+    );
+
+    // 场景 B：全局升级策略切换为 Never → 即使显式覆盖的 pane_a 也必须清零。
+    assert!(permission_switch::apply_sandbox_changed(
+        &mut state,
+        SandboxSettings {
+            mode: SandboxMode::ReadOnly,
+            escalation: EscalationPolicy::Never,
+            ..SandboxSettings::default()
+        },
+    ));
+    assert!(
+        !state
+            .pane_anywhere(pane_a)
+            .expect("pane_a")
+            .lx
+            .sandbox_allow_all
     );
 }

@@ -1,4 +1,4 @@
-//! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线、`[▼]`/`[▲]` 折叠按钮、单条/聚合组树形条目与滚动条。
+//! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线（`todo · [ ] · P(n)`）、`[▼]`/`[▲]` 折叠按钮、全宽单条/聚合组树形条目与滚动条。
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -6,12 +6,12 @@ use ratatui::style::Style;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::prompt::geometry::{
-    BoundTodoLayout, BoundTodoRow, PROMPT_TODO_BRANCH_OFFSET, PROMPT_TODO_GROUP_TEXT_OFFSET,
-    PROMPT_TODO_PRIORITY_OFFSET, PROMPT_TODO_STATUS_OFFSET,
+    BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GROUP_TEXT_OFFSET, PROMPT_TODO_TEXT_OFFSET,
 };
 use crate::app::state::PromptTodoHover;
 use crate::app::state::todo::ResolvedTodoBinding;
 use crate::db::todo::{TodoPriority, TodoStatus};
+use crate::ui::widgets::border_text;
 use crate::ui::{style, text};
 
 use super::tree;
@@ -31,17 +31,33 @@ pub struct TodoBarRender<'a> {
 }
 
 /// 分割线右上角 `[▼]`/`[▲]` 折叠按钮矩形（与左侧 Agents 折叠钮及右栏底栏同列）；
-/// 宽度不足或与 ` todo ` 标签重叠时为 None。
+/// 宽度不足或与最小必需标签 `todo` 重叠时为 None。
 pub fn collapse_rect(divider: Rect) -> Option<Rect> {
     let width = u16::try_from(text::AGENTS_COLLAPSE_LABEL.width()).ok()?;
     let x = divider.right().checked_sub(width)?;
-    let label_right = divider
+    let min_label_right = divider
         .x
-        .saturating_add(text::PROMPT_TODO_SECTION_LABEL.width() as u16);
-    (x > label_right).then_some(Rect::new(x, divider.y, width, 1))
+        .saturating_add(border_text::EDGE_DASHES)
+        .saturating_add(text::PROMPT_TODO_SECTION_LABEL.trim().width() as u16)
+        .saturating_add(border_text::TEXT_PAD * 2);
+    (x > min_label_right).then_some(Rect::new(x, divider.y, width, 1))
 }
 
-/// 绘制 `├─ todo ───[▼]─┤`（或折叠态 `[▲]`）分割线与绑定 Todo 内容（单条、聚合组树形或失效占位）。
+/// 从已解析的 Todo 绑定中提取分割线元信息（状态 + 最高优先级）。
+fn binding_meta(resolved: &ResolvedTodoBinding) -> Option<(TodoStatus, TodoPriority)> {
+    match resolved {
+        ResolvedTodoBinding::Missing => None,
+        ResolvedTodoBinding::Item { record, .. } => Some((record.status, record.priority)),
+        ResolvedTodoBinding::Group { records, .. } => {
+            let anchor = records.len().saturating_sub(1) / 2;
+            let status = records.get(anchor)?.status;
+            let priority = records.iter().map(|r| r.priority).min().unwrap_or_default();
+            Some((status, priority))
+        }
+    }
+}
+
+/// 绘制 `├todo · [ ] · P(n)───[▼]┤`（或折叠态 `[▲]`）分割线与绑定 Todo 内容（单条、聚合组树形或失效占位）。
 pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     let TodoBarRender {
         panel,
@@ -57,18 +73,10 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     } = *data;
 
     super::render_rule(panel, divider.y, buf, focused);
-    let label = text::PROMPT_TODO_SECTION_LABEL;
-    let label_x = divider.x;
-    if label_x.saturating_add(label.width() as u16) < divider.right() {
-        buf.set_stringn(
-            label_x,
-            divider.y,
-            label,
-            label.width(),
-            style::border_title(),
-        );
-    }
-    if let Some(btn) = collapse_rect(divider) {
+    let collapse = collapse_rect(divider);
+    let limit_x = collapse.map_or(divider.right(), |btn| btn.x);
+    render_divider_title(buf, divider, limit_x, binding_meta(resolved));
+    if let Some(btn) = collapse {
         for x in btn.x..btn.right() {
             if let Some(cell) = buf.cell_mut((x, btn.y)) {
                 cell.reset();
@@ -127,9 +135,6 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         let BoundTodoRow::Item {
             text: row_text,
             status,
-            priority,
-            show_status,
-            show_priority,
             grouped,
             branch,
         } = visual
@@ -141,40 +146,89 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         } else {
             Style::default()
         };
-        if *show_status {
-            let status_x = area.x.saturating_add(PROMPT_TODO_STATUS_OFFSET);
-            let s_style = row_bg.patch(status_style(*status));
-            paint_text_in(
-                buf,
-                status_x,
-                y,
-                status_label(*status),
-                s_style,
-                area.right(),
-            );
-        }
-        if *show_priority {
-            let prio_x = area.x.saturating_add(PROMPT_TODO_PRIORITY_OFFSET);
-            paint_priority_badge(buf, area, prio_x, y, *priority, *status);
-        }
         if *grouped && !branch.is_empty() {
-            let branch_x = area.x.saturating_add(PROMPT_TODO_BRANCH_OFFSET);
+            let branch_x = area.x.saturating_add(PROMPT_TODO_TEXT_OFFSET);
             let conn_style = row_bg.patch(style::todo_group_connector(*status));
             paint_text_in(buf, branch_x, y, branch, conn_style, area.right());
         }
         let text_x = area.x.saturating_add(if *grouped {
             PROMPT_TODO_GROUP_TEXT_OFFSET
-        } else if *show_status {
-            PROMPT_TODO_BRANCH_OFFSET
         } else {
-            PROMPT_TODO_PRIORITY_OFFSET
+            PROMPT_TODO_TEXT_OFFSET
         });
         let content_style = row_bg.patch(text_style(*status));
         paint_text_in(buf, text_x, y, row_text, content_style, area.right());
     }
 }
 
-/// 在 `x..right` 范围内绘制文本，对多列宽字符续格显式标记 `CellDiffOption::Skip`。
+/// 在 `├…┤` 分割线上按紧凑格式绘制 `todo · [ ] · P(n)`；
+/// 窄宽按 `todo · [ ] · P(n)` → `todo · [ ]` → `todo` 降级，确保尾部与 `limit_x` 之间至少留 1 格 `─`。
+fn render_divider_title(
+    buf: &mut Buffer,
+    divider: Rect,
+    limit_x: u16,
+    meta: Option<(TodoStatus, TodoPriority)>,
+) {
+    let start_x = divider.x.saturating_add(border_text::EDGE_DASHES);
+    let avail = usize::from(limit_x.saturating_sub(start_x));
+    let title_core = text::PROMPT_TODO_SECTION_LABEL.trim();
+    let base_w = title_core.width();
+    if avail <= base_w {
+        return;
+    }
+    let sep = text::IDENTITY_SEPARATOR;
+    let (show_status, show_priority) = match meta {
+        Some((status, priority)) => {
+            let s_lbl = status_label(status);
+            let p_lbl = priority.as_str();
+            let full_w =
+                title_core.width() + sep.width() + s_lbl.width() + sep.width() + p_lbl.width();
+            let mid_w = title_core.width() + sep.width() + s_lbl.width();
+            if full_w < avail {
+                (true, true)
+            } else if mid_w < avail {
+                (true, false)
+            } else {
+                (false, false)
+            }
+        }
+        None => (false, false),
+    };
+    let mut x = paint_text_in(
+        buf,
+        start_x,
+        divider.y,
+        title_core,
+        style::border_title(),
+        limit_x,
+    );
+    if let Some((status, priority)) = meta {
+        if show_status {
+            x = paint_text_in(buf, x, divider.y, sep, style::muted_on_border(), limit_x);
+            x = paint_text_in(
+                buf,
+                x,
+                divider.y,
+                status_label(status),
+                status_style(status),
+                limit_x,
+            );
+        }
+        if show_priority {
+            x = paint_text_in(buf, x, divider.y, sep, style::muted_on_border(), limit_x);
+            paint_text_in(
+                buf,
+                x,
+                divider.y,
+                priority.as_str(),
+                style::todo_priority_badge(priority, status),
+                limit_x,
+            );
+        }
+    }
+}
+
+/// 在 `x..right` 范围内绘制文本，对多列宽字符续格显式标记 `CellDiffOption::Skip`，返回末列之后坐标。
 fn paint_text_in(
     buf: &mut Buffer,
     mut x: u16,
@@ -182,7 +236,7 @@ fn paint_text_in(
     content: &str,
     cell_style: Style,
     right: u16,
-) {
+) -> u16 {
     use ratatui::buffer::CellDiffOption;
     use unicode_width::UnicodeWidthChar;
 
@@ -210,6 +264,7 @@ fn paint_text_in(
         }
         x = x.saturating_add(width);
     }
+    x
 }
 
 fn status_label(status: TodoStatus) -> &'static str {
@@ -233,30 +288,6 @@ fn text_style(status: TodoStatus) -> Style {
         TodoStatus::Todo => style::text(),
         TodoStatus::InProgress => style::todo_status_active(),
         TodoStatus::Done => style::todo_status_done(),
-    }
-}
-
-fn paint_priority_badge(
-    buf: &mut Buffer,
-    area: Rect,
-    x: u16,
-    y: u16,
-    priority: TodoPriority,
-    status: TodoStatus,
-) {
-    let badge_style = style::todo_priority_badge(priority, status);
-    for (offset, ch) in priority.as_str().chars().enumerate() {
-        let cell_x = x.saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
-        if cell_x >= area.right() {
-            break;
-        }
-        if let Some(cell) = buf.cell_mut((cell_x, y)) {
-            if status != TodoStatus::Done {
-                cell.reset();
-            }
-            cell.set_char(ch);
-            cell.set_style(badge_style);
-        }
     }
 }
 

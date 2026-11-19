@@ -4,15 +4,14 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Widget};
+use ratatui::widgets::Block;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::{AppState, RightTab, Workspace, WorkspaceIdentity};
 
 use self::prompt::frame;
 use super::controls::{PANEL_BUTTON_MARGIN, PANEL_BUTTON_WIDTH, render_collapsed_strip};
-use super::{layout, style, text};
+use super::{layout, style, text, widgets};
 
 pub mod geometry;
 pub mod prompt;
@@ -29,7 +28,7 @@ fn tab_label(tab: RightTab) -> &'static str {
     }
 }
 
-/// 容器顶边框上的 tab 矩形：从 `╭─` 之后 1 列起排，放不下的尾部 tab 丢弃。
+/// 容器顶边框上的 tab 矩形：紧贴左角 `┌` 起排（`row.x + 1`），tab 间留 1 列 `│` 分隔，放不下的尾部 tab 丢弃。
 ///
 /// 宽度按**显示列**（`UnicodeWidthStr::width`）算，不按字符数：换成中文文案
 /// （`待办`）时两者不等，按字符数算会让矩形比文字窄、`set_stringn` 把宽字符整个丢掉。
@@ -44,17 +43,17 @@ pub fn tab_rects(panel: Rect) -> Vec<(RightTab, Rect)> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    let mut x = row.x.saturating_add(2);
+    let mut x = row.x.saturating_add(1);
     for tab in [RightTab::Prompt, RightTab::Todo] {
         let width = u16::try_from(UnicodeWidthStr::width(tab_label(tab)))
             .unwrap_or(u16::MAX)
             .saturating_add(TAB_PAD.saturating_mul(2));
-        // 右角前必须留 1 列 `─`：只判"不压住 `╮`"会让 tab 紧贴圆角（宽 11/18 实测）。
+        // 右角前必须留 1 列 `─`：只判"不压住 `╮`"会让 tab 紧贴圆角。
         if x.saturating_add(width) >= row.right().saturating_sub(1) {
             break; // 尾部丢弃：宁可少一个 tab，也不画半个宽字符/贴住圆角
         }
         out.push((tab, Rect::new(x, row.y, width, 1)));
-        x = x.saturating_add(width).saturating_add(1); // 1 列为 tab 间的 `─`
+        x = x.saturating_add(width).saturating_add(1); // 1 列为 tab 间的 `│`
     }
     out
 }
@@ -112,29 +111,42 @@ pub(crate) fn render(
     }
 }
 
+/// 相邻 tab 之间的竖线分隔符。
+const TAB_SEPARATOR: &str = "│";
+
 /// 绘制顶边框 tab：激活 [`style::right_tab_active`]（深青蓝实心块）、
 /// 悬停未激活 [`style::right_tab_hover`]、其余 `muted`。
 ///
 /// 不复用顶部标签栏的 `selected_item`（青底黑字）：同一屏两处同款高亮会分不清
 /// 哪个是当前工作区标签、哪个是当前右侧面板。
 ///
-/// tab 之间那 1 列 `─` 由 Block 已经画好，这里不碰，避免把 tab 连成一片。
+/// 相邻可见 tab 之间绘制 1 列 `│`（边框暗灰色），不再保留横线 `─`；仅剩单个 tab 时不画尾部 `│`。
 ///
 /// 每格先 `Style::reset()` 再套 token：`muted()` 不带前景，直接叠加会继承聚焦边框的
 /// `accent()`（Cyan 加粗），非激活 tab 看起来也在发亮。
 pub fn paint_tabs(buf: &mut Buffer, panel: Rect, active: RightTab, hover: Option<RightTab>) {
-    for (tab, rect) in tab_rects(panel) {
-        let tab_style = if tab == active {
+    let rects = tab_rects(panel);
+    for (tab, rect) in &rects {
+        let tab_style = if *tab == active {
             style::right_tab_active()
-        } else if hover == Some(tab) {
+        } else if hover == Some(*tab) {
             style::right_tab_hover()
         } else {
             style::muted()
         };
-        let label = tab_label(tab);
+        let label = tab_label(*tab);
         let text = format!(" {label} ");
-        buf.set_style(rect, Style::reset());
+        buf.set_style(*rect, Style::reset());
         buf.set_stringn(rect.x, rect.y, &text, usize::from(rect.width), tab_style);
+    }
+    for pair in rects.windows(2) {
+        let sep_x = pair[0].1.right();
+        let y = pair[0].1.y;
+        if let Some(cell) = buf.cell_mut((sep_x, y)) {
+            cell.reset();
+            cell.set_symbol(TAB_SEPARATOR);
+            cell.set_style(style::border(false));
+        }
     }
 }
 
@@ -157,23 +169,28 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
         return;
     };
     let row = area.bottom().saturating_sub(1);
-    let start = area.x.saturating_add(2);
+    let start = widgets::border_text::left_padded_start(area.x);
     let end = if compact {
-        area.right().saturating_sub(2)
+        area.right()
+            .saturating_sub(1 + widgets::border_text::EDGE_DASHES)
     } else {
         super::controls::prompt_pin_button(area, state.prompt_pinned.is_some()).map_or(
             area.right()
-                .saturating_sub(PANEL_BUTTON_WIDTH + PANEL_BUTTON_MARGIN),
+                .saturating_sub(PANEL_BUTTON_WIDTH + PANEL_BUTTON_MARGIN + 1),
             |pin| pin.x.saturating_sub(1),
         )
     };
-    if end <= start {
+    let avail = usize::from(
+        end.saturating_sub(start)
+            .saturating_sub(widgets::border_text::TEXT_PAD * 2),
+    );
+    if avail == 0 {
         return;
     }
-    let Some(spans) = text::workspace_identity_spans(&identity, usize::from(end - start)) else {
+    let Some(spans) = text::workspace_identity_spans(&identity, avail) else {
         return;
     };
-    let line: Vec<Span<'_>> = spans
+    let styled: Vec<(&str, Style)> = spans
         .iter()
         .map(|span| {
             let span_style = if span.emphasis {
@@ -181,11 +198,10 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
             } else {
                 style::border_label_value()
             };
-            Span::styled(span.text.as_str(), span_style)
+            (span.text.as_str(), span_style)
         })
         .collect();
-    Paragraph::new(Line::from(line))
-        .render(Rect::new(start, row, end - start, 1), frame.buffer_mut());
+    widgets::border_text::paint_left_spans(frame.buffer_mut(), start, row, end, &styled);
 }
 
 #[cfg(test)]

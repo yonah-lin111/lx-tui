@@ -708,7 +708,7 @@ fn build(
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         if lx.entry != LxEntry::AiWeb {
-            input::draw_permission_label(&mut grid, input, sandbox_mode);
+            input::draw_permission_label(&mut grid, input, sandbox_mode, lx.sandbox_allow_all);
         }
     }
     if let (Some(rect), Some(panel)) = (lay.panel, lx.panel.as_ref()) {
@@ -815,7 +815,7 @@ fn build_chat(
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         if lx.entry != LxEntry::AiWeb {
-            input::draw_permission_label(&mut grid, input, sandbox_mode);
+            input::draw_permission_label(&mut grid, input, sandbox_mode, lx.sandbox_allow_all);
         }
     }
     // 面板：块命令 / 粘贴 / 提及 / `/` 命令。

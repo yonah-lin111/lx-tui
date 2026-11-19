@@ -88,15 +88,15 @@ fn main_input_hides_session_title_and_renders_colored_permission_without_bg() {
             !top_line.contains("Fix auth bug"),
             "主 agent 输入框右上角不得再显示会话标题：{top_line:?}"
         );
-        let expected_badge = format!(" {expected_label} ");
+        let expected_segment = format!("─{expected_label}─");
         assert!(
-            top_line.contains(&expected_badge),
-            "主输入框右上角应显示权限名称 {expected_badge:?}：{top_line:?}"
+            top_line.ends_with(&expected_segment),
+            "主输入框右上角应显示权限名称 {expected_segment:?}：{top_line:?}"
         );
         assert_eq!(buf[(input.right() - 1, top_y)].symbol(), "─");
         assert_eq!(buf[(input.x, top_y)].symbol(), "─");
 
-        let label_w = display_width(&expected_badge) as u16;
+        let label_w = display_width(expected_label) as u16;
         let start_x = input.right() - 1 - label_w;
         for x in start_x..(input.right() - 1) {
             let cell = &buf[(x, top_y)];
@@ -327,7 +327,7 @@ fn lx_input_top_and_bottom_rules_use_explicit_gray_while_preserving_rule_badges(
     let bottom_y = input.bottom() - 1;
 
     // 顶/底分割线除右侧权限名称/`1 queued` 之外的每一列均为显式灰、透明底且无 DIM。
-    let badge_w = display_width(" Workspace Write ") as u16;
+    let badge_w = display_width("Workspace Write") as u16;
     let badge_x = input.right() - 1 - badge_w;
     for x in input.x..input.right() {
         if x >= badge_x && x < badge_x + badge_w {
@@ -359,7 +359,7 @@ fn lx_input_top_and_bottom_rules_use_explicit_gray_while_preserving_rule_badges(
         );
     }
 
-    // 顶分割线胶囊与底分割线 `1 queued` 保持各自原有样式。
+    // 顶分割线权限与底分割线 `1 queued` 贴右对齐并保持各自原有样式。
     assert_ne!(buf[(badge_x, top_y)].fg, expected_fg);
     assert_eq!(buf[(queued_x, bottom_y)].symbol(), "1");
     assert!(buf[(queued_x, bottom_y)].modifier.contains(Modifier::DIM));
@@ -446,4 +446,63 @@ fn input_draw_rejects_degenerate_rects_without_panicking_or_overflowing() {
     let _ = draw(&mut grid, box_rect, &multi, true, 0, 10);
     assert_eq!(grid.cell(box_rect.x + 2, box_rect.bottom() - 1).ch, '─');
     assert_eq!(grid.cell(box_rect.x + 2, box_rect.bottom()).ch, ' ');
+}
+
+#[test]
+fn permission_label_shows_auto_approve_suffix_and_degrades_when_narrow() {
+    let mut lx = Lx::new();
+    lx.sandbox_allow_all = true;
+
+    // 宽屏：显示 `─Workspace Write · Auto-approve─`（最右保留 1 格 `─`）。
+    let wide = Rect::new(0, 0, 60, 14);
+    let input = layout(wide, &lx).input.expect("input rect");
+    let mut buf = Buffer::empty(wide);
+    let _ = render(wide, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let top_row: String = (input.x..input.right())
+        .map(|x| buf[(x, input.y)].symbol())
+        .collect();
+    assert!(
+        top_row.ends_with("─Workspace Write · Auto-approve─"),
+        "wide top rule must show Auto-approve suffix: {top_row}"
+    );
+
+    // 窄宽（26 列，放不下完整后缀但放得下 `Workspace Write`）：降级隐藏后缀保留模式名。
+    let narrow = Rect::new(0, 0, 26, 14);
+    let narrow_input = layout(narrow, &lx).input.expect("narrow input rect");
+    let mut narrow_buf = Buffer::empty(narrow);
+    let _ = render(
+        narrow,
+        &mut narrow_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let narrow_top: String = (narrow_input.x..narrow_input.right())
+        .map(|x| narrow_buf[(x, narrow_input.y)].symbol())
+        .collect();
+    assert!(
+        narrow_top.ends_with("─Workspace Write─"),
+        "narrow top rule should fall back to mode label: {narrow_top}"
+    );
+    assert!(
+        !narrow_top.contains("Auto-approve"),
+        "narrow top rule must drop Auto-approve suffix: {narrow_top}"
+    );
+
+    // 复位后恢复纯模式标签。
+    lx.sandbox_allow_all = false;
+    let mut reset_buf = Buffer::empty(wide);
+    let _ = render(
+        wide,
+        &mut reset_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let reset_top: String = (input.x..input.right())
+        .map(|x| reset_buf[(x, input.y)].symbol())
+        .collect();
+    assert!(!reset_top.contains("Auto-approve"), "{reset_top}");
 }

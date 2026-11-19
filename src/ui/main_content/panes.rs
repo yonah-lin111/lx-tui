@@ -5,9 +5,7 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use ratatui::text::{Line, Span};
 use ratatui::widgets::Block;
-use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::{AppState, Pane, PaneKind};
 use crate::tiling::PaneId;
@@ -37,24 +35,27 @@ pub(crate) fn render_panes(
         if pane.exited {
             title.push_str(" (exited)");
         }
-        let max_title = max_title_width(*rect);
-        let (title_line, displayed_title_width) = if max_title == 0 {
-            (Line::default(), 0)
-        } else {
-            let clipped = text::truncate_to_width(&title, max_title);
-            let width = clipped.width();
-            (
-                Line::from(Span::styled(format!(" {clipped} "), style::border_title())),
-                width,
-            )
-        };
-        let block = Block::bordered()
-            .border_style(style::border(focused))
-            .title(title_line);
+        let block = Block::bordered().border_style(style::border(focused));
         let inner = block.inner(*rect);
         frame.render_widget(block, *rect);
+        let max_title = max_title_width(*rect);
+        let displayed_title_total = if max_title == 0 {
+            0
+        } else {
+            let clipped = text::truncate_to_width(&title, max_title);
+            let limit_x = rect
+                .right()
+                .saturating_sub(1 + widgets::border_text::EDGE_DASHES);
+            widgets::border_text::paint_left_spans(
+                frame.buffer_mut(),
+                widgets::border_text::left_padded_start(rect.x),
+                rect.y,
+                limit_x,
+                &[(clipped.as_str(), style::border_title())],
+            )
+        };
         if pane.kind == PaneKind::Terminal && pane.agent.is_some() {
-            render_pane_agent_label(frame, *rect, displayed_title_width, pane);
+            render_pane_agent_label(frame, *rect, displayed_title_total, pane);
         }
         if inner.width == 0 || inner.height == 0 {
             continue;
@@ -76,96 +77,55 @@ pub(crate) fn render_panes(
     cursor
 }
 
-/// 窗格顶边框标题内文的最大显示列数（不含两侧包裹空格与左右边框）。
+/// 窗格顶边框标题内文的最大显示列数（紧凑格式：仅扣除左右角）。
 fn max_title_width(rect: Rect) -> usize {
-    usize::from(rect.width.saturating_sub(2)).saturating_sub(2)
+    widgets::border_text::max_left_content_width(rect.width)
 }
 
-/// 窗格顶边框右侧 Agent 标记 ` agent:xxx`：前缀强调色、值恒为默认灰
-/// （不随窗格焦点变色）；右端贴右角前 1 列边框，空间不足或会覆盖左侧标题时不绘制。
+/// 窗格顶边框右侧 Agent 标记 `─agent:xxx┐`：前缀强调色、值恒为默认灰
+/// （不随窗格焦点变色）；空间不足或会覆盖左侧标题时不绘制。
 fn render_pane_agent_label(
     frame: &mut Frame<'_>,
     rect: Rect,
-    displayed_title_width: usize,
+    displayed_title_total: u16,
     pane: &Pane,
 ) {
     let Some(agent) = pane.agent.as_ref() else {
         return;
     };
     let spans = [
-        (" ".to_string(), style::muted()),
+        (text::PANE_AGENT_PREFIX, style::border_label_prefix()),
         (
-            text::PANE_AGENT_PREFIX.to_string(),
-            style::border_label_prefix(),
-        ),
-        (
-            text::agent_snapshot_label(agent).to_string(),
+            text::agent_snapshot_label(agent),
             style::border_label_value(),
         ),
     ];
-    render_border_right_label(frame, rect, displayed_title_width, &spans);
+    render_border_right_label(frame, rect, displayed_title_total, &spans);
 }
 
-/// 在窗格顶边框右侧绘制一段带样式文本；空间不足或会覆盖左侧标题时省略。
+/// 在窗格顶边框右侧绘制一段带样式文本（`─<spans>┐`）；空间不足或会覆盖左侧标题时省略。
 fn render_border_right_label(
     frame: &mut Frame<'_>,
     rect: Rect,
-    displayed_title_width: usize,
-    spans: &[(String, Style)],
+    displayed_title_total: u16,
+    spans: &[(&str, Style)],
 ) {
-    use unicode_width::UnicodeWidthChar;
-
-    let label_width: u16 = spans
-        .iter()
-        .map(|(content, _)| u16::try_from(content.width()).unwrap_or(u16::MAX))
-        .sum();
-    // 右角留 1 列边框 + 1 列间隔：标签右端落在 right()-3。
-    let Some(anchor) = rect.right().checked_sub(3) else {
-        return;
-    };
-    let Some(start) = anchor
-        .checked_add(1)
-        .and_then(|end| end.checked_sub(label_width))
+    let Some(end_x) = rect
+        .right()
+        .checked_sub(1 + widgets::border_text::EDGE_DASHES)
     else {
         return;
     };
-    // " {title} " 与标记之间至少留 1 列，避免覆盖左侧标题。
-    let title_width = if displayed_title_width == 0 {
-        0
+    // 左侧标题 `┌{title}` 与右侧标记之间至少留 1 列 `─`，避免紧贴或覆盖左侧标题。
+    let left_start = widgets::border_text::left_padded_start(rect.x);
+    let min_x = if displayed_title_total == 0 {
+        left_start
     } else {
-        u16::try_from(displayed_title_width)
-            .unwrap_or(u16::MAX)
-            .saturating_add(2)
+        left_start
+            .saturating_add(displayed_title_total)
+            .saturating_add(1)
     };
-    if start < rect.x.saturating_add(title_width).saturating_add(1) {
-        return;
-    }
-    let buf = frame.buffer_mut();
-    let mut x = start;
-    for (content, span_style) in spans {
-        for symbol in content.chars() {
-            let cell_width = symbol.width().unwrap_or(0);
-            if cell_width == 0 {
-                continue;
-            }
-            let width_u16 = u16::try_from(cell_width).unwrap_or(u16::MAX);
-            if x.saturating_add(width_u16) > anchor.saturating_add(1) {
-                return;
-            }
-            if let Some(cell) = buf.cell_mut((x, rect.y)) {
-                cell.reset();
-                cell.set_char(symbol);
-                cell.set_style(*span_style);
-            }
-            for offset in 1..width_u16 {
-                if let Some(cell) = buf.cell_mut((x.saturating_add(offset), rect.y)) {
-                    cell.reset();
-                    cell.set_style(*span_style);
-                }
-            }
-            x = x.saturating_add(width_u16);
-        }
-    }
+    widgets::border_text::paint_right_spans(frame.buffer_mut(), min_x, end_x, rect.y, spans);
 }
 
 /// 窗格标题：OSC 标题 → cwd → `pane N`。
@@ -243,10 +203,9 @@ mod tests {
         assert!(top.contains("agent:claude"), "{top:?}");
         let chars: Vec<char> = top.chars().collect();
         assert_eq!(chars[usize::from(width - 1)], '┐', "{top:?}");
-        assert_eq!(
-            chars[usize::from(width - 2)],
-            '─',
-            "标签与右角留 1 列边框: {top:?}"
+        assert!(
+            top.ends_with("─agent:claude┐"),
+            "标签紧贴右角且无外侧空格: {top:?}"
         );
     }
 

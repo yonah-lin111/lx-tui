@@ -47,18 +47,18 @@ pub enum CommandItem<'a> {
         label_style: Style,
         detail: &'a str,
     },
-    /// 树形同款双行/单行条目（如 `/addTodo` 候选）：状态框 + 优先级徽标 + 可选树形连接符 + 对齐正文。
+    /// 纵向 Todo 卡片条目（如 `/addTodo` 候选）：首行 `[ ] · P(n)` 元信息，下方 1–2 行 `• ` 正文。
     TreeRow {
         status: &'a str,
         status_style: Style,
         badge: &'a str,
         badge_style: Style,
-        branch1: &'a str,
+        prefix1: &'a str,
         line1: &'a str,
-        branch2: &'a str,
+        prefix2: &'a str,
         line2: &'a str,
         suffix2: &'a str,
-        branch_style: Style,
+        prefix_style: Style,
         text_style: Style,
         suffix_style: Style,
     },
@@ -177,9 +177,16 @@ pub fn layout(area: Rect, view: &CommandPanelView<'_>) -> Option<PanelLayout> {
         PanelPlacement::Above => view.anchor_row.min(area.height),
     };
     // 无边框面板：顶部「1 行空行间隔 + 1 行分割线」+ 底部「1 行空行间隔 + 1 行快捷键提示」；
-    // 有边框面板（对齐 herdr）：空间充裕（≥ 7 行）时，有标题占顶部 3 行（`┌──┐` + 粗体标题行 + 1 行呼吸空白），
-    // 有底栏占底部 3 行（1 行呼吸空白 + `│ footer │` + `└──┘`）；极窄矮空间（< 7 行）时退化为仅保留上下边框以优先展示候选。
-    let roomy = available_rows >= 7;
+    // 有边框面板（对齐 herdr）：受 `max_height` 约束后的有效高度足以容纳完整框体 + 最高条目时，
+    // 有标题占顶部 3 行（`┌──┐` + 粗体标题行 + 1 行呼吸空白），有底栏占底部 3 行（1 行呼吸空白 + `│ footer │` + `└──┘`）；
+    // 否则退化为仅保留上下边框，避免半高限制下多行条目（如 3 行 Todo 卡片）因 `visible == 0` 而整板消失。
+    let effective_rows = match view.max_height {
+        Some(cap) => available_rows.min(cap),
+        None => available_rows,
+    };
+    let max_item_rows = view.items.iter().map(item_height).max().unwrap_or(1);
+    let roomy_frame = if has_header { 3u16 } else { 1 } + if has_footer { 3u16 } else { 1 };
+    let roomy = effective_rows >= roomy_frame.saturating_add(max_item_rows).max(7);
     let context_rows: u16 = if view.borderless && !view.context_lines.is_empty() {
         u16::try_from(view.context_lines.len())
             .unwrap_or(u16::MAX)
@@ -609,12 +616,15 @@ fn item_height(item: &CommandItem<'_>) -> u16 {
                 2
             }
         }
-        CommandItem::TreeRow { line2, branch2, .. } => {
-            if line2.is_empty() && branch2.is_empty() {
-                1
-            } else {
-                2
-            }
+        CommandItem::TreeRow {
+            prefix1,
+            line1,
+            prefix2,
+            line2,
+            ..
+        } => {
+            1 + u16::from(!prefix1.is_empty() || !line1.is_empty())
+                + u16::from(!prefix2.is_empty() || !line2.is_empty())
         }
     }
 }

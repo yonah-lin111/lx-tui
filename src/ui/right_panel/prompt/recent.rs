@@ -6,6 +6,7 @@ use ratatui::style::Style;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::prompt::RecentPageRow;
+use crate::ui::widgets::border_text;
 use crate::ui::{style, text};
 
 use super::tree;
@@ -25,17 +26,19 @@ pub struct RecentRender<'a> {
     pub active: Option<usize>,
 }
 
-/// 抽屉右上角关闭按钮矩形（与左侧 Agents 折叠钮及右栏底栏同列）；宽度不足或与 ` recent ` 标签重叠时为 None。
+/// 抽屉右上角关闭按钮矩形（与左侧 Agents 折叠钮及右栏底栏同列）；宽度不足或与 `recent` 标签重叠时为 None。
 pub fn close_rect(divider: Rect) -> Option<Rect> {
     let width = u16::try_from(text::PROMPT_RECENT_CLOSE.width()).ok()?;
     let x = divider.right().checked_sub(width)?;
     let label_right = divider
         .x
-        .saturating_add(text::PROMPT_RECENT_SECTION_LABEL.width() as u16);
+        .saturating_add(border_text::EDGE_DASHES)
+        .saturating_add(text::PROMPT_RECENT_SECTION_LABEL.trim().width() as u16)
+        .saturating_add(border_text::TEXT_PAD * 2);
     (x > label_right).then_some(Rect::new(x, divider.y, width, 1))
 }
 
-/// 绘制 `├─ recent ───[x]─┤` 分割线、空态或双行条目列表。
+/// 绘制 `├recent───[x]┤` 分割线、空态或双行条目列表。
 pub fn render(buf: &mut Buffer, data: &RecentRender<'_>) {
     let RecentRender {
         panel,
@@ -49,18 +52,28 @@ pub fn render(buf: &mut Buffer, data: &RecentRender<'_>) {
         active,
     } = *data;
     super::render_rule(panel, divider.y, buf, focused);
-    let label = text::PROMPT_RECENT_SECTION_LABEL;
-    let label_x = divider.x;
-    if label_x.saturating_add(label.width() as u16) < divider.right() {
-        buf.set_stringn(
-            label_x,
-            divider.y,
-            label,
-            label.width(),
+    let close = close_rect(divider);
+    let start_x = divider.x.saturating_add(border_text::EDGE_DASHES);
+    let limit_x = close.map_or(
+        divider.right().saturating_sub(border_text::EDGE_DASHES),
+        |btn| btn.x.saturating_sub(1),
+    );
+    border_text::paint_left_spans(
+        buf,
+        start_x,
+        divider.y,
+        limit_x,
+        &[(
+            text::PROMPT_RECENT_SECTION_LABEL.trim(),
             style::border_title(),
-        );
-    }
-    if let Some(close) = close_rect(divider) {
+        )],
+    );
+    if let Some(close) = close {
+        for x in close.x..close.right() {
+            if let Some(cell) = buf.cell_mut((x, close.y)) {
+                cell.reset();
+            }
+        }
         buf.set_stringn(
             close.x,
             close.y,
