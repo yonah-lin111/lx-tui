@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/sidebar-ws-worktree-and-agent-lifecycle/`
 - **设计文档**：[`design.md`](design.md)
-- **状态**：**待用户审核确认后开始执行**
+- **状态**：**已完成实现与验证（待用户确认合并）**
 - **硬性约束**：
   - 生产代码单文件行数严格 `<= 1000`（`src/db/workspace.rs` 978 行、`src/ui/left_panel/history.rs` 969 行，新增逻辑必须拆入独立模块）；
   - 测试按场景下沉，单测试文件建议 `<= 1000`、上限 `1500`；
@@ -19,7 +19,7 @@
 - [x] 完成 `grill-me` 全部 6 项边界决策盘问（详见 `design.md §1`）
 - [x] 核查相关源文件行号、现有测试与单文件行数基线（详见 `design.md §0`）
 - [x] 编写详细 `design.md` 与 `task.md`
-- [ ] **用户审核并确认本设计文档与任务清单**
+- [x] **用户审核并确认本设计文档与任务清单**
 
 ---
 
@@ -119,6 +119,7 @@
 - [x] 在 `src/app/update/pane/runtime_tests.rs`、`src/app/state/pane/tests.rs`、`src/ui/left_panel/tests/mod.rs` 测试：
   - `Restart` 行内二次确认、清屏重启保留 `[Tn Pm]` 与标题/命令/Prompt 绑定；
   - 无标题终端 Agent 退出立即消失；有自定义标题或绑定 Prompt 的终端 Agent 进程退回 shell 或 PTY `mark_pane_exited` 后条目保留（`AgentState::Idle` 空心灰点）、支持改名 / 新 Agent 接管 / 手动清除 / 手动 `Close`
+- [x] 补充任务（已退出保留态首行兜底名称）：`SidebarAgentEntry.exited` / `AgentListItem.exited` + `AGENT_EXITED_LABEL = "exited"`（`style::muted()`）渲染与 `src/ui/left_panel/tests/agents_lifecycle.rs` 单测
 - [x] 在 `src/db/service/layout/tests.rs` 与 `src/event/tests/layout_persistence.rs` 测试已退出保留态持久化往返（重启不自动跑命令）及 `RestartPanePty` token 隔离旧 `PaneExit` 事件
 
 ---

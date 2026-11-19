@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/sidebar-ws-worktree-and-agent-lifecycle/`
 - **关联任务清单**：[`task.md`](task.md)
-- **状态**：**待审核确认（设计阶段，尚未编码）**
+- **状态**：**已完成实现与验证（待确认合并）**
 - **规范依据**：
   - `AGENTS.md`
   - `docs/standards/project-directory-structure.md`
@@ -439,6 +439,10 @@ pub terminal_agent_exited: bool,
     - `pane.terminal_agent_exited = true;`
     - **`pane.agent = None;`、`pane.pending_launch = None;`、`pane.restoring_agent = None;`**（不自动重跑命令，保留在侧栏为灰色空心点 `○`，等用户按需右键 `Restart`）。
   - 注意：`restore_workspace_layout_for_path`（`layout.rs:232`）判断“空白单窗格未被占用”时增加 `&& !pane.terminal_agent_exited && pane.terminal_agent_title.is_none()`。
+- **补充渲染约束（已退出保留态首行兜底名称）**：
+  - `SidebarAgentEntry`（`src/app/state/pane.rs`）与 `AgentListItem`（`src/ui/left_panel/mod.rs`）新增 `pub exited: bool`（由 `agent_entries_for_workspace` 置 `pane.agent.is_none() && pane.terminal_agent_exited`）；
+  - `src/ui/text/workspace.rs` 新增常量 `pub const AGENT_EXITED_LABEL: &str = "exited";`；
+  - `agent_list_items` 在 `item.exited == true` 时，第一行以 `style::muted().patch(highlight)` 渲染 `"exited"`，不再显示原退出 Agent 名（`claude`/`codex` 等）；第二行标题与 `[Tn Pm]` 归属、右键菜单目标标识仍保留原样以便 `Restart`；当同窗格拉起新 CLI Agent 后自动切回实时 Agent 名。
 
 ---
 
