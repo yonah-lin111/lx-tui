@@ -1,6 +1,6 @@
 # Web 控制台首页仪表盘与使用热力图重构 — 执行任务清单
 
-> 状态：**进行中（在 `.worktrees/web-home-dashboard` 分支 `feature/web-home-dashboard` 执行）**
+> 状态：**已完成（工作区 `.worktrees/web-home-dashboard`，分支 `feature/web-home-dashboard`，待用户确认合并）**
 > 设计依据：[design.md](design.md)
 > 阶段划分：P0（开工核对）→ P1（后端只读聚合接口 `/api/home` 与快照抽取）→ P2（前端 `web.html`、`home.css`、`home_charts.js`、`home.js` 与跨视图接线）→ P3（双主题适配、规范文档与测试回归）→ P4（精确校验与交付）。
 
@@ -93,11 +93,11 @@
 
 ## P4. 精确校验与交付确认
 
-- [ ] 执行受影响范围的精确校验（优先使用 `rtk`）：
+- [x] 执行受影响范围的精确校验（优先使用 `rtk`）：
   - `rtk cargo test --test web_assets`
   - `rtk cargo test settings::service::`
   - `rtk cargo test db::usage::`
   - `rtk cargo clippy --all-targets -- -D warnings`
   - `rtk cargo fmt --check`
-- [ ] 检查变更文件行数（确保所有涉及生产文件 `< 1000` 行）与英文 UI 文案完整性（无中文泄漏到界面）。
-- [ ] 向用户汇报改动摘要与验证结果，提示用户运行 `cargo run` 在浏览器中确认 Default / Glass 双主题的视觉与交互效果。
+- [x] 检查变更文件行数（确保所有涉及生产文件 `< 1000` 行）与英文 UI 文案完整性（无中文泄漏到界面）。
+- [x] 向用户汇报改动摘要与验证结果，提示用户运行 `cargo run` 在浏览器中确认 Default / Glass 双主题的视觉与交互效果。

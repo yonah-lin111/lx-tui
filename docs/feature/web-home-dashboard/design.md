@@ -1,6 +1,6 @@
 # Web 控制台首页仪表盘与使用热力图重构 — 设计文档
 
-> 状态：**进行中（已获用户确认，在 `.worktrees/web-home-dashboard` 分支 `feature/web-home-dashboard` 执行）**
+> 状态：**已在工作区 `.worktrees/web-home-dashboard`（分支 `feature/web-home-dashboard`）完成实现与校验，等待用户确认合并**
 > 关联目标：`assets/web.html`、`assets/home.css`、`assets/home.js`、`assets/home_charts.js`、`assets/web.css`、`assets/web.js`、`assets/theme.css`、`assets/usage.js`、`src/settings/service/home.rs` 等
 > 执行任务清单见 [task.md](task.md)。
 

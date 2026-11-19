@@ -104,9 +104,7 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         "home mounts 3-tab dashboard & heatmap without jump cards"
     );
     assert!(
-        html.contains("/home.css")
-            && html.contains("/home_charts.js")
-            && html.contains("/home.js"),
+        html.contains("/home.css") && html.contains("/home_charts.js") && html.contains("/home.js"),
         "home assets linked"
     );
     assert!(

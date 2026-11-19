@@ -308,8 +308,8 @@ pub(super) fn route(request: &Request, state: &ServiceState) -> Response {
         .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
         .unwrap_or(0);
 
-    let runtime_ai = load_runtime_ai_or_empty(&super::ai_path(state))
-        .unwrap_or_else(|_| AiSettings::empty());
+    let runtime_ai =
+        load_runtime_ai_or_empty(&super::ai_path(state)).unwrap_or_else(|_| AiSettings::empty());
 
     let (heatmap, usage, todo) = match Database::open(&state.db_path()) {
         Ok(db) => {
@@ -446,12 +446,7 @@ fn compute_streaks(start_date: &str, end_date: &str, active: &HashSet<&str>) -> 
     (current, longest)
 }
 
-fn build_usage(
-    db: &Database,
-    today: &str,
-    now_ms: i64,
-    range: HomeUsageRange,
-) -> HomeUsageSection {
+fn build_usage(db: &Database, today: &str, now_ms: i64, range: HomeUsageRange) -> HomeUsageSection {
     let days = range.days();
     let start_date = shift_date(today, -(days - 1));
     let start_ms = db
@@ -472,7 +467,9 @@ fn build_usage(
     let daily = match db.usage_series(&query, UsageGranularity::Day) {
         Ok(series) => series
             .into_iter()
-            .filter(|point| point.date.as_str() >= start_date.as_str() && point.date.as_str() <= today)
+            .filter(|point| {
+                point.date.as_str() >= start_date.as_str() && point.date.as_str() <= today
+            })
             .collect(),
         Err(error) => return HomeUsageSection::failed(today, range, error.to_string()),
     };
@@ -606,7 +603,11 @@ fn build_settings(state: &ServiceState, runtime_ai: &AiSettings) -> HomeSettings
     let skills = match super::skills::catalog(state) {
         Ok(snapshot) => {
             let total = snapshot.entries.len();
-            let enabled = snapshot.entries.iter().filter(|entry| entry.enabled).count();
+            let enabled = snapshot
+                .entries
+                .iter()
+                .filter(|entry| entry.enabled)
+                .count();
             HomeSkillsSummary {
                 total,
                 enabled,

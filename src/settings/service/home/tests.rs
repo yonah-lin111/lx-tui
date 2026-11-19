@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::compute_streaks;
 use super::super::tests_helpers::{body, get, request, status, write};
+use super::compute_streaks;
 use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus, shift_date, today_date};
 use crate::db::{Database, UsageLogInsert, UsagePurpose, UsageRates, UsageStatus, UsageTokens};
 use crate::settings::service::{McpStatusView, ProjectView, SettingsEvent, SettingsService};
@@ -101,7 +101,7 @@ async fn home_api_enforces_token_method_and_param_validation() {
 
     let blank = request(port, &get(&format!("/api/home?token={token}"))).await;
     assert_eq!(status(&blank), 200);
-    let payload: Value = serde_json::from_str(&body(&blank)).expect("valid json");
+    let payload: Value = serde_json::from_str(body(&blank)).expect("valid json");
     assert_eq!(payload["usageRange"], "7d");
     assert_eq!(payload["heatmap"]["activeDays"], 0);
     assert_eq!(payload["heatmap"]["currentStreak"], 0);
@@ -230,7 +230,11 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
     let today = today_date();
     let yesterday = shift_date(&today, -1);
     let old_day = shift_date(&today, -15);
-    let today_ms = db.local_day_start_ms(&today).expect("ms").expect("today ms") + 3_600_000;
+    let today_ms = db
+        .local_day_start_ms(&today)
+        .expect("ms")
+        .expect("today ms")
+        + 3_600_000;
     let yest_ms = db
         .local_day_start_ms(&yesterday)
         .expect("ms")
@@ -320,7 +324,13 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
     .expect("insert old usage");
 
     // 写入 6 条待办（含 1 条逾期 P0 + 5 条今日）验证 5 条上限与状态统计。
-    let overdue = TodoRecord::new_on(&yesterday, "overdue-p0", TodoStatus::Todo, TodoPriority::P0, 0);
+    let overdue = TodoRecord::new_on(
+        &yesterday,
+        "overdue-p0",
+        TodoStatus::Todo,
+        TodoPriority::P0,
+        0,
+    );
     db.save_todo(&overdue).expect("save overdue");
     for idx in 0..5 {
         let status = if idx == 0 {
@@ -340,7 +350,11 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
         db.save_todo(&record).expect("save today todo");
     }
 
-    let resp_7d = request(port, &get(&format!("/api/home?token={token}&usageRange=7d"))).await;
+    let resp_7d = request(
+        port,
+        &get(&format!("/api/home?token={token}&usageRange=7d")),
+    )
+    .await;
     assert_eq!(status(&resp_7d), 200);
     let raw_body = body(&resp_7d);
     for secret in [
@@ -356,7 +370,7 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
         );
     }
 
-    let payload_7d: Value = serde_json::from_str(&raw_body).expect("json 7d");
+    let payload_7d: Value = serde_json::from_str(raw_body).expect("json 7d");
     assert_eq!(payload_7d["heatmap"]["activeDays"], 3);
     assert_eq!(payload_7d["heatmap"]["currentStreak"], 2);
     assert_eq!(payload_7d["heatmap"]["totalRequests"], 8);
@@ -394,15 +408,18 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
     assert_eq!(payload_7d["settings"]["mcp"]["failed"], 1);
     assert_eq!(payload_7d["settings"]["mcp"]["disabled"], 1);
     assert_eq!(
-        payload_7d["settings"]["mcp"]["servers"][0]["name"],
-        "broken-srv",
+        payload_7d["settings"]["mcp"]["servers"][0]["name"], "broken-srv",
         "failed server sorted first for visibility"
     );
 
     // 切换 30d 应把 15 天前的记录纳入 Usage 统计。
-    let resp_30d = request(port, &get(&format!("/api/home?token={token}&usageRange=30d"))).await;
+    let resp_30d = request(
+        port,
+        &get(&format!("/api/home?token={token}&usageRange=30d")),
+    )
+    .await;
     assert_eq!(status(&resp_30d), 200);
-    let payload_30d: Value = serde_json::from_str(&body(&resp_30d)).expect("json 30d");
+    let payload_30d: Value = serde_json::from_str(body(&resp_30d)).expect("json 30d");
     assert_eq!(payload_30d["usage"]["range"], "30d");
     assert_eq!(payload_30d["usage"]["summary"]["requestCount"], 8);
 
@@ -420,7 +437,7 @@ async fn home_api_degrades_gracefully_when_sandbox_config_is_corrupted() {
 
     let resp = request(port, &get(&format!("/api/home?token={token}"))).await;
     assert_eq!(status(&resp), 200);
-    let payload: Value = serde_json::from_str(&body(&resp)).expect("valid json");
+    let payload: Value = serde_json::from_str(body(&resp)).expect("valid json");
     assert!(
         payload["settings"]["sandbox"]["warning"]
             .as_str()
