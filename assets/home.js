@@ -1,24 +1,28 @@
 // ===== Home Dashboard Controller =====
-// 只读聚合首页：拉取 /api/home，驱动 52 周热力图、Usage、Todo 与 Settings 四个核心板块。
+// 只读聚合首页：拉取 /api/home，驱动 5 块 Bento（Brand / Activity / Usage / Todo / Settings）。
 // 依赖 web.js（domEl、showToast）、usage.js（apiGet、usageFocusDateFromHome）、
-// usage_charts.js（格式化与趋势图）、todo.js（todoFocusFromHome）与 home_charts.js。
+// usage_charts.js（formatCompact、formatNumber、formatUsd、formatPercent、calcCacheHitRate）、
+// todo.js（todoFocusFromHome）与 home_charts.js。
 
 const homeState = {
   usageRange: '7d',
   heatmapMetric: 'tokens',
-  loading: false,
-  loaded: false,
   initialRendered: false,
   requestSeq: 0,
   data: null
 };
 
+const HOME_TODO_LIMIT = 4;
+
+function homeIsActive() {
+  const section = document.getElementById('view-home');
+  return !!section && section.classList.contains('active');
+}
+
 function homeFormatDate(value) {
-  if (!value || value.length !== 10) { return value || ''; }
-  const parts = value.split('-').map((part) => Number.parseInt(part, 10));
-  const date = new Date(parts[0], parts[1] - 1, parts[2]);
-  if (Number.isNaN(date.getTime())) { return value; }
-  return date.toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'});
+  const date = homeParseDateKey(value);
+  if (!date) { return value || ''; }
+  return date.toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric'});
 }
 
 function homeFormatSandboxMode(mode) {
@@ -28,18 +32,13 @@ function homeFormatSandboxMode(mode) {
   return mode || 'Unknown';
 }
 
-function homeIsActive() {
-  const section = document.getElementById('view-home');
-  return !!section && section.classList.contains('active');
-}
-
 function homeSetStatus(stateName, text) {
   const dot = document.getElementById('home-status-dot');
   const label = document.getElementById('home-last-updated');
   const spinner = document.getElementById('home-status-spinner');
   const loading = stateName === 'loading';
   const hasData = !!homeState.data;
-  if (dot && !(loading && hasData)) { dot.className = 'status-dot ' + stateName; }
+  if (dot && !(loading && hasData)) { dot.className = 'home-status-dot ' + stateName; }
   if (spinner) { spinner.classList.toggle('on', loading); }
   if (loading && hasData) { return; }
   if (label) { label.textContent = loading ? 'Loading…' : text; }
@@ -52,62 +51,27 @@ function homeSetError(message) {
   el.classList.toggle('hidden', !message);
 }
 
-function homeMakeKpi(label, value, sub, tone, meterPct) {
-  const card = domEl('div', 'home-kpi' + (tone ? ' ' + tone : ''));
-  card.appendChild(domEl('span', 'home-kpi-label', label));
-  const valEl = domEl('span', 'home-kpi-value', value);
-  valEl.title = value;
-  card.appendChild(valEl);
-  if (typeof meterPct === 'number' && Number.isFinite(meterPct)) {
-    const track = domEl('div', 'home-meter-track');
-    const fill = domEl('div', 'home-meter-fill');
-    fill.style.width = Math.max(0, Math.min(100, meterPct)).toFixed(1) + '%';
-    track.appendChild(fill);
-    card.appendChild(track);
-  }
-  if (sub) {
-    const subEl = domEl('span', 'home-kpi-sub', sub);
-    subEl.title = sub;
-    card.appendChild(subEl);
-  }
-  return card;
-}
-
 function homeRenderSkeleton() {
   const heatmapWrap = document.getElementById('home-heatmap-wrap');
   if (heatmapWrap) {
     heatmapWrap.replaceChildren(domEl('div', 'skeleton home-skeleton-heatmap'));
   }
-  for (const id of ['home-usage-kpis', 'home-todo-kpis', 'home-settings-kpis']) {
-    const host = document.getElementById(id);
-    if (!host) { continue; }
-    host.replaceChildren();
-    for (let i = 0; i < 4; i += 1) {
-      const card = domEl('div', 'home-kpi home-skeleton-kpi');
-      card.appendChild(domEl('span', 'skeleton skeleton-line title'));
-      card.appendChild(domEl('span', 'skeleton skeleton-line value'));
-      card.appendChild(domEl('span', 'skeleton skeleton-line sub'));
-      host.appendChild(card);
-    }
-  }
-  const trend = document.getElementById('home-usage-trend');
-  if (trend) { trend.replaceChildren(domEl('div', 'skeleton home-skeleton-chart')); }
-  const models = document.getElementById('home-usage-models');
-  if (models) {
-    const wrap = domEl('div', 'home-skeleton-bars');
-    for (let i = 0; i < 4; i += 1) { wrap.appendChild(domEl('span', 'skeleton')); }
-    models.replaceChildren(wrap);
+  const list = document.getElementById('home-todo-list');
+  if (list) {
+    const wrap = domEl('div', 'home-skeleton-todo');
+    for (let i = 0; i < 3; i += 1) { wrap.appendChild(domEl('span', 'skeleton')); }
+    const item = document.createElement('li');
+    item.appendChild(wrap);
+    list.replaceChildren(item);
   }
 }
 
 function homeFadeInInitial() {
-  for (const id of ['home-heatmap-wrap', 'home-usage-kpis', 'home-todo-kpis', 'home-settings-kpis']) {
-    const el = document.getElementById(id);
-    if (!el) { continue; }
-    el.classList.remove('data-enter');
-    void el.offsetWidth;
-    el.classList.add('data-enter');
-  }
+  document.querySelectorAll('#view-home .home-tile').forEach((tile) => {
+    tile.classList.remove('data-enter');
+    void tile.offsetWidth;
+    tile.classList.add('data-enter');
+  });
 }
 
 function homeOpenTodo(item) {
@@ -117,40 +81,33 @@ function homeOpenTodo(item) {
 
 function homeOpenUsageDate(dateKey) {
   if (!dateKey) { return; }
-  if (typeof usageFocusDateFromHome === 'function') {
-    usageFocusDateFromHome(dateKey);
-  }
+  if (typeof usageFocusDateFromHome === 'function') { usageFocusDateFromHome(dateKey); }
   if (location.hash !== '#/usage') { location.hash = '#/usage'; }
 }
 
-function homeRenderHeatmapSection(heatmap) {
-  const metaHost = document.getElementById('home-heatmap-meta');
-  const noteEl = document.getElementById('home-heatmap-note');
-  if (metaHost) {
-    metaHost.replaceChildren();
-    if (heatmap && !heatmap.error) {
-      const items = [
-        [String(heatmap.activeDays || 0), 'active days'],
-        [String(heatmap.currentStreak || 0) + 'd', 'streak'],
-        [String(heatmap.longestStreak || 0) + 'd', 'best']
-      ];
-      for (const [val, label] of items) {
-        const span = domEl('span');
-        span.appendChild(domEl('strong', '', val));
-        span.appendChild(document.createTextNode(' ' + label));
-        metaHost.appendChild(span);
-      }
-    }
+function homeSetText(id, text) {
+  const el = document.getElementById(id);
+  if (el) { el.textContent = text; }
+}
+
+function homeRenderActivity(heatmap) {
+  const meta = document.getElementById('home-heatmap-meta');
+  const note = document.getElementById('home-heatmap-note');
+  const ok = heatmap && !heatmap.error;
+  if (meta) {
+    meta.textContent = ok
+      ? Number(heatmap.activeDays || 0) + ' active · ' + Number(heatmap.currentStreak || 0) + 'd streak'
+      : '';
   }
-  if (noteEl) {
-    if (heatmap && !heatmap.error) {
-      const metricLabel = homeState.heatmapMetric === 'requests'
+  if (note) {
+    if (!ok) {
+      note.textContent = '';
+    } else {
+      const cost = heatmap.totalCostUsd != null ? ' · ' + formatUsd(heatmap.totalCostUsd, 2) : '';
+      const metricText = homeState.heatmapMetric === 'requests'
         ? formatNumber(heatmap.totalRequests || 0) + ' requests'
         : formatCompact(heatmap.totalTokens || 0) + ' tokens';
-      const costPart = heatmap.totalCostUsd != null ? ' · ' + formatUsd(heatmap.totalCostUsd, 2) : '';
-      noteEl.textContent = '365d total: ' + metricLabel + costPart;
-    } else {
-      noteEl.textContent = '';
+      note.textContent = metricText + cost + ' in 365d';
     }
   }
   homeRenderHeatmap(
@@ -161,61 +118,30 @@ function homeRenderHeatmapSection(heatmap) {
   );
 }
 
-function homeRenderUsageSection(usage) {
-  const kpiHost = document.getElementById('home-usage-kpis');
-  const trendHost = document.getElementById('home-usage-trend');
-  const modelsHost = document.getElementById('home-usage-models');
-  const modelsNote = document.getElementById('home-usage-models-note');
-  const subtitle = document.getElementById('home-usage-subtitle');
-  if (subtitle) {
-    subtitle.textContent = 'Last ' + ((usage && usage.days) || (homeState.usageRange === '30d' ? 30 : 7)) + ' days · tokens, spend, and top models';
-  }
+function homeRenderUsage(usage) {
   if (usage && usage.error) {
-    if (kpiHost) { kpiHost.replaceChildren(); }
-    if (trendHost) { trendHost.replaceChildren(domEl('div', 'home-section-err', usage.error)); }
-    if (modelsHost) { modelsHost.replaceChildren(); }
+    homeSetText('home-usage-cost', '--');
+    homeSetText('home-usage-tokens', '--');
+    homeSetText('home-usage-requests', usage.error);
+    homeSetText('home-usage-model', '--');
     return;
   }
+  const summary = (usage && usage.summary) || {};
+  const models = (usage && usage.topModels) || [];
+  const hitRate = calcCacheHitRate(Number(summary.inputTokens || 0), Number(summary.cacheReadTokens || 0));
+  const requests = formatNumber(summary.requestCount || 0)
+    + (hitRate != null ? ' · ' + formatPercent(hitRate, 0) + ' cache' : '');
 
-  const s = (usage && usage.summary) || {};
-  const hitRate = calcCacheHitRate(Number(s.inputTokens || 0), Number(s.cacheReadTokens || 0));
-  const successPart = s.successRate != null ? formatPercent(s.successRate, 0) + ' ok' : 'No requests';
-  const durationPart = s.avgDurationMs != null ? ' · ' + formatDuration(s.avgDurationMs) : '';
+  homeSetText('home-usage-cost', summary.totalCostUsd != null ? formatUsd(summary.totalCostUsd, 2) : '--');
+  homeSetText('home-usage-tokens', formatCompact(summary.totalTokens || 0));
+  homeSetText('home-usage-requests', requests);
 
-  if (kpiHost) {
-    kpiHost.replaceChildren(
-      homeMakeKpi(
-        'Total Tokens',
-        formatCompact(s.totalTokens || 0),
-        'In ' + formatCompact(s.inputTokens || 0) + ' · Out ' + formatCompact(s.outputTokens || 0)
-      ),
-      homeMakeKpi(
-        'Total Cost',
-        s.totalCostUsd != null ? formatUsd(s.totalCostUsd, 2) : '--',
-        formatNumber(s.pricedRequestCount || 0) + '/' + formatNumber(s.requestCount || 0) + ' priced'
-      ),
-      homeMakeKpi(
-        'Requests',
-        formatNumber(s.requestCount || 0),
-        successPart + durationPart
-      ),
-      homeMakeKpi(
-        'Cache Hit',
-        hitRate != null ? formatPercent(hitRate, 1) : '--',
-        formatCompact(s.cacheReadTokens || 0) + ' read',
-        '',
-        hitRate != null ? hitRate : 0
-      )
-    );
+  const modelEl = document.getElementById('home-usage-model');
+  if (modelEl) {
+    const modelName = models.length ? (models[0].model || '--') : '--';
+    modelEl.textContent = modelName;
+    modelEl.title = modelName === '--' ? '' : modelName;
   }
-
-  homeRenderUsageTrend(
-    trendHost,
-    usage && usage.daily,
-    usage && usage.startDate,
-    usage && usage.endDate
-  );
-  homeRenderTopModels(modelsHost, usage && usage.topModels, modelsNote);
 }
 
 function homeRenderTodoItem(item, today) {
@@ -226,142 +152,142 @@ function homeRenderTodoItem(item, today) {
   row.appendChild(domEl('span', 'home-todo-priority ' + priority.toLowerCase(), priority));
   row.appendChild(domEl('span', 'home-todo-text', item.text || ''));
   const overdue = !!item.date && item.date < today;
-  const meta = [];
-  if (overdue) {
-    const sameYear = item.date.slice(0, 4) === today.slice(0, 4);
-    meta.push(sameYear ? item.date.slice(5) : item.date, 'overdue');
-  } else if (item.status === 'in_progress') {
-    meta.push('today', 'in progress');
-  } else {
-    meta.push('today');
-  }
-  row.appendChild(domEl('span', 'home-todo-meta' + (overdue ? ' overdue' : ''), meta.join(' · ')));
+  const when = overdue ? 'overdue' : 'today';
+  row.appendChild(domEl('span', 'home-todo-when' + (overdue ? ' overdue' : ''), when));
   row.addEventListener('click', () => homeOpenTodo(item));
   return row;
 }
 
-function homeRenderTodoSection(todo, fallbackDate) {
-  const kpiHost = document.getElementById('home-todo-kpis');
+function homeRenderTodo(todo, fallbackDate) {
+  const meta = document.getElementById('home-todo-meta');
   const list = document.getElementById('home-todo-list');
-  const note = document.getElementById('home-todo-note');
+  const foot = document.getElementById('home-todo-foot');
   const today = (todo && todo.date) || fallbackDate || '';
 
   if (todo && todo.error) {
-    if (kpiHost) { kpiHost.replaceChildren(); }
+    if (meta) { meta.textContent = ''; }
     if (list) { list.replaceChildren(); }
-    if (note) {
-      note.textContent = todo.error;
-      note.classList.add('error');
-      note.classList.remove('hidden');
+    if (foot) {
+      foot.textContent = todo.error;
+      foot.classList.add('error');
     }
     return;
   }
 
-  const s = (todo && todo.summary) || {};
-  const overdue = Number(s.overdue || 0);
-  const total7d = Number(s.total || 0);
-  const done7d = Number(s.done || 0);
-  const rate = total7d > 0 ? Math.round((done7d / total7d) * 100) : 0;
-
-  if (kpiHost) {
-    kpiHost.replaceChildren(
-      homeMakeKpi('Today Open', String(Number(s.todayOpen || 0)), 'Due today'),
-      homeMakeKpi('In Progress', String(Number(s.inProgress || 0)), 'Active now'),
-      homeMakeKpi('Overdue', String(overdue), overdue > 0 ? 'Needs attention' : 'All clear', overdue > 0 ? 'alert' : ''),
-      homeMakeKpi('Completion', rate + '%', done7d + '/' + total7d + ' (7d)')
-    );
+  const summary = (todo && todo.summary) || {};
+  const overdue = Number(summary.overdue || 0);
+  if (meta) {
+    meta.textContent = Number(summary.todayOpen || 0) + ' today · ' + overdue + ' overdue';
   }
-
-  homeRenderTodoDonut(
-    document.getElementById('home-todo-donut'),
-    document.getElementById('home-todo-donut-legend'),
-    s
-  );
-  homeRenderTodoPriority(document.getElementById('home-todo-priority'), todo && todo.priority);
 
   if (list) {
     list.replaceChildren();
-    const items = todo && Array.isArray(todo.items) ? todo.items : [];
-    for (const item of items) {
-      const li = document.createElement('li');
-      li.appendChild(homeRenderTodoItem(item, today));
-      list.appendChild(li);
+    const items = (todo && Array.isArray(todo.items) ? todo.items : []).slice(0, HOME_TODO_LIMIT);
+    if (!items.length) {
+      const empty = document.createElement('li');
+      empty.appendChild(domEl('span', 'home-tile-note', 'No open todos.'));
+      list.appendChild(empty);
+    } else {
+      for (const item of items) {
+        const li = document.createElement('li');
+        li.appendChild(homeRenderTodoItem(item, today));
+        list.appendChild(li);
+      }
     }
-    if (note) {
-      note.classList.remove('error');
-      note.textContent = items.length ? '' : 'No open todos.';
-      note.classList.toggle('hidden', items.length > 0);
-    }
+  }
+
+  if (foot) {
+    foot.classList.remove('error');
+    const total = Number(summary.total || 0);
+    const done = Number(summary.done || 0);
+    const rate = total > 0 ? Math.round((done / total) * 100) : 0;
+    foot.textContent = '7d completion · ' + done + ' / ' + total + ' (' + rate + '%)';
   }
 }
 
-function homeRenderSettingsSection(settings) {
-  const kpiHost = document.getElementById('home-settings-kpis');
+function homeHealthTone(settings) {
+  const mcp = (settings && settings.mcp) || {};
+  const errors = (settings && Array.isArray(settings.errors)) ? settings.errors.length : 0;
+  const sandbox = (settings && settings.sandbox) || {};
+  if (Number(mcp.failed || 0) > 0 || errors > 0 || sandbox.warning) { return 'error'; }
+  if (Number(mcp.needsLogin || 0) > 0 || Number(mcp.starting || 0) > 0) { return 'warn'; }
+  return 'ok';
+}
+
+function homeRenderSettings(settings) {
   const s = settings || {};
-  const dm = s.defaultModel || null;
-  const prov = s.providers || {};
+  const mcp = s.mcp || {};
+  const providers = s.providers || {};
   const sandbox = s.sandbox || {};
   const skills = s.skills || {};
-  const subagents = s.subagents || {};
-  const commands = s.commands || {};
 
-  if (kpiHost) {
-    const modelVal = dm ? dm.model : 'Not configured';
-    const modelSub = dm
-      ? (dm.providerName || dm.provider) + (dm.variant ? ' · ' + dm.variant : '')
-      : 'Configure in Settings → Model';
-    const sandboxWarn = !!sandbox.warning || Number(sandbox.rulesErrors || 0) > 0;
-    const sandboxSub = (sandbox.networkAccess ? 'Network On' : 'Network Off')
-      + ' · ' + Number(sandbox.rulesLoaded || 0) + '/' + Number(sandbox.rulesTotal || 0) + ' rules';
-
-    kpiHost.replaceChildren(
-      homeMakeKpi('Default Model', modelVal, modelSub, dm ? '' : 'warn'),
-      homeMakeKpi(
-        'Providers',
-        Number(prov.enabled || 0) + ' / ' + Number(prov.total || 0),
-        Number(prov.totalModels || 0) + ' models · ' + Number(prov.connectedPresets || 0) + ' presets'
-      ),
-      homeMakeKpi(
-        'Sandbox',
-        homeFormatSandboxMode(sandbox.mode),
-        sandboxSub,
-        sandboxWarn ? 'warn' : ''
-      ),
-      homeMakeKpi(
-        'Capabilities',
-        Number(skills.enabled || 0) + ' skills · ' + Number(subagents.totalRoles || 0) + ' roles',
-        'Delegation: ' + (subagents.delegationMode || 'auto') + ' · ' + Number(commands.total || 0) + ' cmds'
-      )
-    );
+  const badge = document.getElementById('home-settings-health');
+  if (badge) {
+    const tone = homeHealthTone(s);
+    badge.className = 'home-health-badge' + (tone === 'ok' ? '' : ' ' + tone);
+    badge.textContent = tone === 'ok' ? 'Healthy' : (tone === 'warn' ? 'Warning' : 'Attention');
   }
 
-  homeRenderSettingsVisuals(
-    document.getElementById('home-settings-mcp'),
-    document.getElementById('home-mcp-summary-meta'),
-    document.getElementById('home-settings-ratios'),
-    s
+  const model = s.defaultModel || null;
+  const modelEl = document.getElementById('home-settings-model');
+  if (modelEl) {
+    modelEl.textContent = model ? model.model : 'Not configured';
+    modelEl.title = model ? model.model : '';
+  }
+
+  homeSetText(
+    'home-settings-providers',
+    Number(providers.enabled || 0) + ' / ' + Number(providers.total || 0)
+      + ' · ' + Number(providers.totalModels || 0) + ' models'
   );
+
+  const dot = document.getElementById('home-settings-mcp-dot');
+  const mcpText = document.getElementById('home-settings-mcp-text');
+  if (dot) {
+    const hasFailed = Number(mcp.failed || 0) > 0;
+    const needsLogin = Number(mcp.needsLogin || 0) > 0;
+    const hasStarting = Number(mcp.starting || 0) > 0;
+    let tone = 'ready';
+    if (hasFailed) { tone = 'failed'; }
+    else if (needsLogin) { tone = 'needs-login'; }
+    else if (hasStarting) { tone = 'starting'; }
+    else if (Number(mcp.total || 0) === 0) { tone = ''; }
+    dot.className = 'home-kv-dot' + (tone ? ' ' + tone : '');
+  }
+  if (mcpText) {
+    const total = Number(mcp.total || 0);
+    if (total === 0) {
+      mcpText.textContent = 'Not configured';
+    } else {
+      const parts = [Number(mcp.ready || 0) + ' ready'];
+      if (Number(mcp.failed || 0) > 0) { parts.push(Number(mcp.failed) + ' failed'); }
+      else if (Number(mcp.needsLogin || 0) > 0) { parts.push(Number(mcp.needsLogin) + ' login'); }
+      mcpText.textContent = parts.join(' · ');
+    }
+  }
+
+  let sandboxText = homeFormatSandboxMode(sandbox.mode);
+  if (Number(skills.enabled || 0) > 0) { sandboxText += ' · ' + Number(skills.enabled) + ' skills'; }
+  if (sandbox.warning) { sandboxText += ' · config warning'; }
+  homeSetText('home-settings-sandbox', sandboxText);
 }
 
 function homeRenderDashboard(data) {
   const payload = data || {};
-  const dateEl = document.getElementById('home-today-date');
-  if (dateEl) { dateEl.textContent = homeFormatDate(payload.date || ''); }
-  homeRenderHeatmapSection(payload.heatmap || null);
-  homeRenderUsageSection(payload.usage || null);
-  homeRenderTodoSection(payload.todo || null, payload.date || '');
-  homeRenderSettingsSection(payload.settings || null);
+  homeSetText('home-today-date', homeFormatDate(payload.date));
+  homeRenderActivity(payload.heatmap || null);
+  homeRenderUsage(payload.usage || null);
+  homeRenderTodo(payload.todo || null, payload.date || '');
+  homeRenderSettings(payload.settings || null);
 }
 
 async function loadHomeDashboard() {
   const reqId = ++homeState.requestSeq;
-  homeState.loading = true;
   homeSetStatus('loading');
   try {
     const data = await apiGet('/api/home', {usageRange: homeState.usageRange});
     if (reqId !== homeState.requestSeq) { return; }
     homeState.data = data || {};
-    homeState.loaded = true;
     homeRenderDashboard(homeState.data);
     if (!homeState.initialRendered) {
       homeState.initialRendered = true;
@@ -375,10 +301,14 @@ async function loadHomeDashboard() {
     homeSetStatus('error', 'Load failed');
     homeSetError('Failed to load overview: ' + error.message);
     if (homeIsActive()) { showToast(error.message, 'error'); }
-  } finally {
-    if (reqId === homeState.requestSeq) {
-      homeState.loading = false;
-    }
+  }
+}
+
+function homeToggleSegment(selector, activeBtn) {
+  for (const other of document.querySelectorAll(selector)) {
+    const active = other === activeBtn;
+    other.classList.toggle('active', active);
+    other.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
 }
 
@@ -393,14 +323,8 @@ function initHomeView() {
       const next = btn.dataset.homeMetric === 'requests' ? 'requests' : 'tokens';
       if (homeState.heatmapMetric === next) { return; }
       homeState.heatmapMetric = next;
-      for (const other of document.querySelectorAll('#view-home [data-home-metric]')) {
-        const active = other === btn;
-        other.classList.toggle('active', active);
-        other.setAttribute('aria-pressed', active ? 'true' : 'false');
-      }
-      if (homeState.data) {
-        homeRenderHeatmapSection(homeState.data.heatmap || null);
-      }
+      homeToggleSegment('#view-home [data-home-metric]', btn);
+      if (homeState.data) { homeRenderActivity(homeState.data.heatmap || null); }
     });
   }
 
@@ -409,11 +333,7 @@ function initHomeView() {
       const next = btn.dataset.homeUsageRange === '30d' ? '30d' : '7d';
       if (homeState.usageRange === next) { return; }
       homeState.usageRange = next;
-      for (const other of document.querySelectorAll('#view-home [data-home-usage-range]')) {
-        const active = other === btn;
-        other.classList.toggle('active', active);
-        other.setAttribute('aria-pressed', active ? 'true' : 'false');
-      }
+      homeToggleSegment('#view-home [data-home-usage-range]', btn);
       loadHomeDashboard();
     });
   }

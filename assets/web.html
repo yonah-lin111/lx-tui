@@ -51,147 +51,116 @@
   </div>
   <section id="view-home" class="web-view active" aria-label="Home">
     <div class="home-shell">
-      <header class="home-topbar" aria-label="Overview controls">
-        <div class="home-topbar-left">
-          <h1 class="home-title">Overview</h1>
-          <span id="home-today-date" class="home-date-pill"></span>
-        </div>
-        <div class="home-topbar-actions">
-          <span id="home-status" class="action-status">
-            <span id="home-status-dot" class="status-dot clean"></span>
-            <span id="home-last-updated">Loading…</span>
-            <span id="home-status-spinner" class="status-spinner" aria-hidden="true"></span>
-          </span>
-          <button id="home-refresh" type="button" class="ghost">Refresh</button>
-        </div>
-      </header>
-
-      <main class="home-main">
-        <div class="home-content">
-          <div id="home-error" class="home-error hidden" role="alert"></div>
-
-          <section class="home-panel home-heatmap-panel" aria-labelledby="home-heatmap-title">
-            <div class="home-panel-head">
-              <div>
-                <h2 id="home-heatmap-title" class="home-panel-title">Activity Heatmap</h2>
-                <p id="home-heatmap-subtitle" class="home-panel-subtitle">Last 365 days · click any active day to inspect in Usage</p>
-              </div>
-              <div class="home-panel-tools">
-                <div id="home-heatmap-meta" class="home-heatmap-meta" aria-live="polite"></div>
-                <div class="range-group" role="group" aria-label="Heatmap metric">
-                  <button type="button" class="range-btn active" data-home-metric="tokens" aria-pressed="true">Tokens</button>
-                  <button type="button" class="range-btn" data-home-metric="requests" aria-pressed="false">Requests</button>
-                </div>
-              </div>
-            </div>
-            <div id="home-heatmap-wrap" class="home-heatmap-wrap"></div>
-            <div class="home-heatmap-foot">
-              <span id="home-heatmap-note" class="home-panel-note"></span>
-              <div class="home-heatmap-legend" aria-label="Activity intensity legend">
-                <span>Less</span>
-                <span class="home-heat-swatch lv-0" aria-hidden="true"></span>
-                <span class="home-heat-swatch lv-1" aria-hidden="true"></span>
-                <span class="home-heat-swatch lv-2" aria-hidden="true"></span>
-                <span class="home-heat-swatch lv-3" aria-hidden="true"></span>
-                <span class="home-heat-swatch lv-4" aria-hidden="true"></span>
-                <span>More</span>
-              </div>
-            </div>
-          </section>
-
-          <div class="home-mid-grid">
-            <section class="home-panel home-usage-panel" aria-labelledby="home-usage-title">
-              <div class="home-panel-head">
-                <div>
-                  <h2 id="home-usage-title" class="home-panel-title">Usage</h2>
-                  <p id="home-usage-subtitle" class="home-panel-subtitle">Last 7 days · tokens, spend, and top models</p>
-                </div>
-                <div class="range-group" role="group" aria-label="Usage window">
-                  <button type="button" class="range-btn active" data-home-usage-range="7d" aria-pressed="true">7d</button>
-                  <button type="button" class="range-btn" data-home-usage-range="30d" aria-pressed="false">30d</button>
-                </div>
-              </div>
-              <div id="home-usage-kpis" class="home-kpi-grid home-kpi-4" aria-live="polite"></div>
-              <div class="home-subblock">
-                <div class="home-subhead">
-                  <span class="home-subtitle">Token &amp; Cost Trend</span>
-                  <div class="home-mini-legend">
-                    <span class="legend-item"><span class="legend-swatch swatch-fresh-input"></span>Input</span>
-                    <span class="legend-item"><span class="legend-swatch swatch-cache-read"></span>Cache</span>
-                    <span class="legend-item"><span class="legend-swatch swatch-output"></span>Output</span>
-                    <span class="legend-item"><span class="legend-line swatch-cost"></span>Cost</span>
-                  </div>
-                </div>
-                <div id="home-usage-trend" class="home-chart-box home-chart-trend"></div>
-              </div>
-              <div class="home-subblock">
-                <div class="home-subhead">
-                  <span class="home-subtitle">Top 5 Models</span>
-                  <span id="home-usage-models-note" class="home-submeta">Ranked by cost</span>
-                </div>
-                <div id="home-usage-models" class="home-models-bars"></div>
-              </div>
-            </section>
-
-            <section class="home-panel home-todo-panel" aria-labelledby="home-todo-title">
-              <div class="home-panel-head">
-                <div>
-                  <h2 id="home-todo-title" class="home-panel-title">Todo</h2>
-                  <p class="home-panel-subtitle">Last 7 days overview &amp; focus queue</p>
-                </div>
-              </div>
-              <div id="home-todo-kpis" class="home-kpi-grid home-kpi-4" aria-live="polite"></div>
-              <div class="home-todo-visuals">
-                <div class="home-subblock">
-                  <span class="home-subtitle">Status</span>
-                  <div class="home-donut-wrap">
-                    <div id="home-todo-donut" class="home-donut-box"></div>
-                    <div id="home-todo-donut-legend" class="home-donut-legend"></div>
-                  </div>
-                </div>
-                <div class="home-subblock">
-                  <span class="home-subtitle">Priority</span>
-                  <div id="home-todo-priority" class="home-priority-bars"></div>
-                </div>
-              </div>
-              <div class="home-subblock home-todo-queue">
-                <div class="home-subhead">
-                  <span class="home-subtitle">Focus Queue</span>
-                  <span class="home-submeta">Click an item to open in Todo</span>
-                </div>
-                <ul id="home-todo-list" class="home-todo-list"></ul>
-                <p id="home-todo-note" class="home-todo-note"></p>
-              </div>
-            </section>
+      <div id="home-error" class="home-error hidden" role="alert"></div>
+      <div class="home-bento">
+        <section class="home-tile home-tile-brand" aria-labelledby="home-brand-title">
+          <div class="home-brand-main">
+            <svg class="home-logo" viewBox="0 0 20 14" role="img" aria-label="lx-tui logo"><use href="#lx-logo-art"/></svg>
+            <h1 id="home-brand-title" class="home-brand-name">lx-tui</h1>
           </div>
+          <div class="home-brand-foot">
+            <span id="home-today-date" class="home-brand-date"></span>
+            <span class="home-brand-status">
+              <span id="home-status-dot" class="home-status-dot clean"></span>
+              <span id="home-last-updated">Loading…</span>
+              <span id="home-status-spinner" class="status-spinner" aria-hidden="true"></span>
+            </span>
+            <button id="home-refresh" type="button" class="home-refresh">Refresh</button>
+          </div>
+        </section>
 
-          <section class="home-panel home-settings-panel" aria-labelledby="home-settings-title">
-            <div class="home-panel-head">
-              <div>
-                <h2 id="home-settings-title" class="home-panel-title">Settings &amp; Environment</h2>
-                <p class="home-panel-subtitle">Active model, providers, sandbox policy, and runtime health</p>
-              </div>
+        <section class="home-tile home-tile-activity" aria-labelledby="home-heatmap-title">
+          <header class="home-tile-head">
+            <div class="home-tile-heading">
+              <h2 id="home-heatmap-title" class="home-tile-title">Activity</h2>
+              <span id="home-heatmap-meta" class="home-tile-meta" aria-live="polite"></span>
             </div>
-            <div id="home-settings-kpis" class="home-kpi-grid home-kpi-4" aria-live="polite"></div>
-            <div class="home-settings-visuals">
-              <div class="home-subblock">
-                <div class="home-subhead">
-                  <span class="home-subtitle">MCP Server Health</span>
-                  <span id="home-mcp-summary-meta" class="home-submeta"></span>
-                </div>
-                <div id="home-settings-mcp" class="home-mcp-health"></div>
-              </div>
-              <div class="home-subblock">
-                <div class="home-subhead">
-                  <span class="home-subtitle">Active Coverage</span>
-                  <span class="home-submeta">Enabled vs configured</span>
-                </div>
-                <div id="home-settings-ratios" class="home-ratio-bars"></div>
-              </div>
+            <div class="range-group" role="group" aria-label="Heatmap metric">
+              <button type="button" class="range-btn active" data-home-metric="tokens" aria-pressed="true">Tokens</button>
+              <button type="button" class="range-btn" data-home-metric="requests" aria-pressed="false">Requests</button>
             </div>
-          </section>
-        </div>
-      </main>
+          </header>
+          <div id="home-heatmap-wrap" class="home-heatmap-wrap"></div>
+          <footer class="home-tile-foot">
+            <span id="home-heatmap-note" class="home-tile-note"></span>
+            <div class="home-heatmap-legend" aria-label="Activity intensity legend">
+              <span>Less</span>
+              <span class="home-heat-swatch lv-0" aria-hidden="true"></span>
+              <span class="home-heat-swatch lv-1" aria-hidden="true"></span>
+              <span class="home-heat-swatch lv-2" aria-hidden="true"></span>
+              <span class="home-heat-swatch lv-3" aria-hidden="true"></span>
+              <span class="home-heat-swatch lv-4" aria-hidden="true"></span>
+              <span>More</span>
+            </div>
+          </footer>
+        </section>
+
+        <section class="home-tile home-tile-usage" aria-labelledby="home-usage-title">
+          <header class="home-tile-head">
+            <h2 id="home-usage-title" class="home-tile-title">Usage</h2>
+            <div class="range-group" role="group" aria-label="Usage window">
+              <button type="button" class="range-btn active" data-home-usage-range="7d" aria-pressed="true">7d</button>
+              <button type="button" class="range-btn" data-home-usage-range="30d" aria-pressed="false">30d</button>
+            </div>
+          </header>
+          <div class="home-usage-figures">
+            <div class="home-figure">
+              <span id="home-usage-cost" class="home-figure-value">--</span>
+              <span class="home-figure-label">Spend</span>
+            </div>
+            <div class="home-figure">
+              <span id="home-usage-tokens" class="home-figure-value">--</span>
+              <span class="home-figure-label">Tokens</span>
+            </div>
+          </div>
+          <dl class="home-kv home-kv-divided">
+            <div class="home-kv-row">
+              <dt>Requests</dt>
+              <dd id="home-usage-requests">--</dd>
+            </div>
+            <div class="home-kv-row">
+              <dt>Top model</dt>
+              <dd id="home-usage-model" title="">--</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="home-tile home-tile-todo" aria-labelledby="home-todo-title">
+          <header class="home-tile-head">
+            <h2 id="home-todo-title" class="home-tile-title">Todo</h2>
+            <span id="home-todo-meta" class="home-tile-meta" aria-live="polite"></span>
+          </header>
+          <ul id="home-todo-list" class="home-todo-list"></ul>
+          <footer class="home-tile-foot">
+            <span id="home-todo-foot" class="home-tile-note"></span>
+          </footer>
+        </section>
+
+        <section class="home-tile home-tile-settings" aria-labelledby="home-settings-title">
+          <header class="home-tile-head">
+            <h2 id="home-settings-title" class="home-tile-title">Settings</h2>
+            <span id="home-settings-health" class="home-health-badge">--</span>
+          </header>
+          <dl class="home-kv home-kv-settings">
+            <div class="home-kv-row">
+              <dt>Model</dt>
+              <dd id="home-settings-model" title="">--</dd>
+            </div>
+            <div class="home-kv-row">
+              <dt>Providers</dt>
+              <dd id="home-settings-providers">--</dd>
+            </div>
+            <div class="home-kv-row">
+              <dt>MCP</dt>
+              <dd id="home-settings-mcp"><span id="home-settings-mcp-dot" class="home-kv-dot"></span><span id="home-settings-mcp-text">--</span></dd>
+            </div>
+            <div class="home-kv-row">
+              <dt>Sandbox</dt>
+              <dd id="home-settings-sandbox">--</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
     </div>
   </section>
 

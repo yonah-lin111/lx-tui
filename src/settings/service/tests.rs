@@ -93,15 +93,25 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(!html.contains("cmd-preview"), "no preview pane");
     assert!(html.contains("id=\"view-home\""), "home view present");
     assert!(
-        html.contains("home-heatmap-wrap")
-            && html.contains("home-usage-trend")
-            && html.contains("home-todo-list")
-            && html.contains("home-settings-mcp")
+        html.contains("home-bento")
+            && html.contains("home-logo")
+            && html.contains("home-heatmap-wrap")
+            && html.contains("home-tile-brand")
+            && html.contains("home-tile-usage")
+            && html.contains("home-tile-todo")
+            && html.contains("home-tile-settings")
             && !html.contains("home-links")
             && !html.contains("Open settings →")
             && !html.contains("Open usage →")
             && !html.contains("Open todo →"),
-        "home mounts 3-tab dashboard & heatmap without jump cards"
+        "home mounts the asymmetric bento dashboard without jump cards"
+    );
+    assert!(
+        !html.contains("home-topbar")
+            && !html.contains("home-usage-trend")
+            && !html.contains("home-todo-donut")
+            && !html.contains("home-settings-ratios"),
+        "home no longer mounts the bloated toolbar and secondary charts"
     );
     assert!(
         html.contains("/home.css") && html.contains("/home_charts.js") && html.contains("/home.js"),
@@ -539,11 +549,16 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(home_css.contains("text/css"), "home css content type");
     let home_css_body = body(&home_css);
     assert!(
-        home_css_body.contains(".home-shell")
+        home_css_body.contains(".home-bento")
+            && home_css_body.contains("grid-template-columns: repeat(20")
             && home_css_body.contains("--home-heat-4")
-            && home_css_body.contains(".home-mid-grid")
+            && home_css_body.contains(".home-heatmap-svg")
             && home_css_body.contains(".chart-tooltip"),
-        "home css defines isolated dashboard, heatmap palette, and tooltip styles"
+        "home css defines the 20-column bento grid, heatmap palette, and tooltip styles"
+    );
+    assert!(
+        !home_css_body.contains(".home-mid-grid") && !home_css_body.contains(".home-kpi"),
+        "home css drops the previous heavyweight dashboard rules"
     );
 
     let home_charts_js = request(port, &get("/home_charts.js")).await;
@@ -555,10 +570,11 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     let home_charts_body = body(&home_charts_js);
     assert!(
         home_charts_body.contains("function homeRenderHeatmap")
-            && home_charts_body.contains("function homeRenderTodoDonut")
-            && home_charts_body.contains("function homeRenderSettingsVisuals")
+            && home_charts_body.contains("cell = 10")
+            && !home_charts_body.contains("function homeRenderTodoDonut")
+            && !home_charts_body.contains("function homeRenderSettingsVisuals")
             && !home_charts_body.contains(".innerHTML"),
-        "home charts js provides native renderers without innerHTML"
+        "home charts js keeps only the compact heatmap renderer without innerHTML"
     );
 
     let home_js = request(port, &get("/home.js")).await;
@@ -569,7 +585,9 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         home_js_body.contains("/api/home")
             && home_js_body.contains("todoFocusFromHome")
             && home_js_body.contains("usageFocusDateFromHome")
-            && home_js_body.contains("home-todo-list"),
+            && home_js_body.contains("home-todo-list")
+            && home_js_body.contains("home-usage-cost")
+            && home_js_body.contains("home-settings-health"),
         "home dashboard reads /api/home and supports drill-down to Todo and Usage"
     );
     assert!(

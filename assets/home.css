@@ -1,178 +1,196 @@
-/* ===== Home 仪表盘视图样式（与 settings / usage / todo 隔离加载） ===== */
+/* ===== Home 仪表盘视图样式（Swiss 非对称 Bento，独立加载） ===== */
 
 :root {
   --z-tooltip: 1200;
-  --chart-fresh-input: #38bdf8;
-  --chart-output: #34d399;
-  --chart-cache-read: #a78bfa;
-  --chart-cache-write: #f59e0b;
-  --chart-cost: #fb7185;
-  --chart-grid: #27272a;
-  --home-heat-0: #19191b;
+  --home-heat-0: #1c1c20;
   --home-heat-1: #0e4429;
   --home-heat-2: #006d32;
   --home-heat-3: #26a641;
   --home-heat-4: #39d353;
-  --home-heat-border: rgba(255, 255, 255, .05);
-  --home-mcp-starting: #38bdf8;
+  --home-heat-border: rgba(255, 255, 255, .045);
+  --home-hairline: rgba(255, 255, 255, .06);
 }
 
 .home-shell {
+  position: relative;
   display: flex;
   flex-direction: column;
+  align-items: center;
   height: 100%;
-  overflow: hidden;
-}
-
-/* 顶部紧凑页头：与 Usage / Todo 控制栏同高度、同边距。 */
-.home-topbar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 24px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
-}
-
-.home-topbar-left {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-}
-
-.home-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: .02em;
-  color: var(--text);
-}
-
-.home-date-pill {
-  font-size: 11px;
-  color: var(--muted);
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  font-variant-numeric: tabular-nums;
-}
-
-.home-topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-left: auto;
-}
-
-.home-topbar .action-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.home-topbar .status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--faint);
-}
-.home-topbar .status-dot.clean { background: var(--ok); }
-.home-topbar .status-dot.loading { background: var(--warn); animation: dot-pulse 1s ease-in-out infinite; }
-.home-topbar .status-dot.error { background: var(--err); }
-
-.home-topbar button.ghost {
-  padding: 5px 12px;
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.home-topbar button.ghost:hover { border-color: var(--accent); background: var(--hover); }
-.home-topbar button.ghost:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
-
-/* 主内容滚动区 */
-.home-main {
-  flex: 1 1 auto;
-  min-height: 0;
+  padding: 28px 24px;
   overflow-y: auto;
 }
 
-.home-content {
-  max-width: 1480px;
-  margin: 0 auto;
-  padding: 18px 24px 36px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+/* 20 栏整数网格：span 6 + 14 与 span 6 + 8 + 6 精确表达 30/70 与 30/40/30。 */
+.home-bento {
+  margin: auto 0;
+  width: min(1120px, 100%);
+  display: grid;
+  grid-template-columns: repeat(20, minmax(0, 1fr));
+  gap: 14px;
 }
 
-.home-error {
-  padding: 10px 14px;
-  border: 1px solid var(--err);
-  background: rgba(248, 113, 113, .1);
-  color: var(--err);
-  font-size: 12px;
-}
-
-/* 通用板块容器 */
-.home-panel {
+.home-tile {
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
-  padding: 16px 18px;
-  border: 1px solid var(--border-strong);
+  padding: 18px 20px;
+  border: 1px solid var(--border);
   background: var(--panel);
+  transition: border-color .18s ease;
 }
 
-.home-panel-head {
+.home-tile:hover { border-color: var(--border-strong); }
+
+.home-tile-brand { grid-column: span 6; position: relative; overflow: hidden; }
+.home-tile-activity { grid-column: span 14; }
+.home-tile-usage { grid-column: span 6; }
+.home-tile-todo { grid-column: span 8; }
+.home-tile-settings { grid-column: span 6; }
+
+/* Brand：仅顶部一层极淡径向微光，不做多余装饰。 */
+.home-tile-brand::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(120% 80% at 50% 0%, rgba(255, 255, 255, .045), transparent 68%);
+}
+
+.home-brand-main {
+  position: relative;
+  margin: auto 0;
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 14px;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0;
 }
 
-.home-panel-title {
+.home-logo {
+  width: 112px;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+.home-brand-name {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: .06em;
   color: var(--text);
 }
 
-.home-panel-subtitle {
-  margin: 3px 0 0;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.home-panel-tools {
+.home-brand-foot {
+  position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
+  gap: 6px;
 }
 
-.home-panel-note {
+.home-brand-date {
+  font-size: 11px;
+  color: var(--faint);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.home-brand-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
-/* 分段按钮组（与 Usage / Todo 保持一致的几何与 Glass 胶囊兼容） */
+.home-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.home-status-dot.clean { background: var(--ok); }
+.home-status-dot.loading { background: var(--warn); animation: home-dot-pulse 1s ease-in-out infinite; }
+.home-status-dot.error { background: var(--err); }
+
+@keyframes home-dot-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+
+.home-refresh {
+  padding: 2px 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.home-refresh:hover { color: var(--text); }
+.home-refresh:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+
+/* ===== 通用卡片头部与脚注 ===== */
+.home-tile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 22px;
+}
+
+.home-tile-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.home-tile-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .01em;
+  color: var(--text);
+}
+
+.home-tile-meta {
+  font-size: 11px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-tile-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.home-tile-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.home-tile-note.error { color: var(--err); }
+
+/* ===== 分段控件（与 Usage / Todo 几何一致，视图内自包含） ===== */
 .range-group {
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
   border: 1px solid var(--border-strong);
   background: var(--field);
 }
@@ -180,12 +198,12 @@
 .range-btn {
   position: relative;
   z-index: 1;
-  padding: 4px 10px;
+  padding: 3px 9px;
   border: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: 10px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -193,29 +211,18 @@
 .range-btn.active { background: var(--active); color: var(--text); font-weight: 600; }
 .range-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 
-/* ===== Row 1: 52 周热力图 ===== */
-.home-heatmap-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 14px;
-  font-size: 12px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.home-heatmap-meta strong { color: var(--text); font-weight: 600; }
-
+/* ===== Activity 热力图 ===== */
 .home-heatmap-wrap {
   position: relative;
   width: 100%;
+  margin: auto 0;
   overflow-x: auto;
-  padding-bottom: 2px;
 }
 
 .home-heatmap-svg {
   display: block;
   width: 100%;
-  min-width: 760px;
+  min-width: 620px;
   height: auto;
 }
 
@@ -237,26 +244,19 @@
   outline: none;
 }
 
-.home-heatmap-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
 .home-heatmap-legend {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
-  color: var(--muted);
+  font-size: 10px;
+  color: var(--faint);
+  white-space: nowrap;
 }
 
 .home-heat-swatch {
   display: inline-block;
-  width: 11px;
-  height: 11px;
+  width: 10px;
+  height: 10px;
   border-radius: 2px;
   border: 1px solid var(--home-heat-border);
 }
@@ -266,285 +266,112 @@
 .home-heat-swatch.lv-3 { background: var(--home-heat-3); }
 .home-heat-swatch.lv-4 { background: var(--home-heat-4); }
 
-/* ===== Row 2: 中部双列 Bento（Usage | Todo） ===== */
-.home-mid-grid {
+/* ===== Usage 卡 ===== */
+.home-usage-figures {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: stretch;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
-/* KPI 网格与卡片 */
-.home-kpi-grid {
-  display: grid;
-  gap: 10px;
-}
-.home-kpi-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-
-.home-kpi {
+.home-figure {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  background: var(--panel-raised);
 }
-.home-kpi-label {
-  font-size: 10px;
-  color: var(--muted);
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.home-kpi-value {
-  font-size: 18px;
+
+.home-figure-value {
+  font-size: 26px;
   font-weight: 600;
+  letter-spacing: -.02em;
+  line-height: 1.1;
   color: var(--text);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.home-kpi-sub {
-  font-size: 11px;
+
+.home-figure-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
   color: var(--faint);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.home-kpi.alert .home-kpi-value { color: var(--err); }
-.home-kpi.warn .home-kpi-value { color: var(--warn); }
-.home-kpi.ok .home-kpi-value { color: var(--ok); }
-
-.home-meter-track {
-  height: 4px;
-  margin-top: 2px;
-  background: var(--border);
-  overflow: hidden;
-}
-.home-meter-fill {
-  height: 100%;
-  background: var(--chart-cache-read);
 }
 
-/* 板块内部子区块 */
-.home-subblock {
+/* ===== 键值行 ===== */
+.home-kv {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  margin: 0;
   min-width: 0;
 }
 
-.home-subhead {
+.home-kv-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.home-subtitle {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.home-submeta {
-  font-size: 11px;
-  color: var(--faint);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Usage 图表与 Top 5 Models */
-.home-mini-legend {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.legend-swatch {
-  width: 9px;
-  height: 9px;
-  display: inline-block;
-  flex: 0 0 auto;
-}
-.legend-line {
-  width: 12px;
-  height: 2px;
-  display: inline-block;
-  flex: 0 0 auto;
-}
-.swatch-fresh-input { background: var(--chart-fresh-input); }
-.swatch-cache-read { background: var(--chart-cache-read); }
-.swatch-cache-write { background: var(--chart-cache-write); }
-.swatch-output { background: var(--chart-output); }
-.swatch-cost { background: var(--chart-cost); }
-
-.home-chart-box {
-  position: relative;
-  width: 100%;
-  min-height: 190px;
-}
-.home-chart-trend { min-height: 200px; }
-
-.chart-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-  overflow: visible;
-}
-
-.chart-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 140px;
-  padding: 16px;
-  border: 1px dashed var(--border-strong);
-  color: var(--muted);
-  font-size: 12px;
-  text-align: center;
-}
-
-.home-models-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.home-bar-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(80px, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-}
-
-.home-bar-label {
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.home-bar-track {
-  height: 7px;
-  background: var(--border);
-  overflow: hidden;
-}
-
-.home-bar-fill {
-  height: 100%;
-  background: var(--chart-fresh-input);
-}
-
-.home-bar-val {
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* ===== Todo 视觉与焦点清单 ===== */
-.home-todo-visuals {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: 14px;
-  align-items: start;
-}
-
-.home-donut-wrap {
-  display: flex;
-  align-items: center;
   gap: 12px;
   min-width: 0;
+  padding: 8px 0;
+  font-size: 12px;
 }
 
-.home-donut-box {
-  flex: 0 0 112px;
-  width: 112px;
-  height: 112px;
-  position: relative;
-}
+.home-kv-row + .home-kv-row { border-top: 1px solid var(--home-hairline); }
 
-.home-donut-legend {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.home-kv-divided {
+  margin-top: auto;
+  border-top: 1px solid var(--home-hairline);
 }
+.home-kv-divided .home-kv-row { padding: 9px 0; }
 
-.home-donut-legend-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11px;
-}
-
-.home-donut-legend-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.home-kv dt {
+  flex: 0 0 auto;
   color: var(--muted);
-  min-width: 0;
+  white-space: nowrap;
 }
 
-.home-donut-legend-val {
+.home-kv dd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
   color: var(--text);
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.home-priority-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 4px;
+.home-kv-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
 }
+.home-kv-dot.ready { background: var(--ok); }
+.home-kv-dot.starting { background: #38bdf8; }
+.home-kv-dot.needs-login { background: var(--warn); }
+.home-kv-dot.failed { background: var(--err); }
 
-.home-prio-row {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-}
-.home-prio-tag { font-weight: 600; font-variant-numeric: tabular-nums; }
-.home-prio-track { height: 7px; background: var(--border); overflow: hidden; }
-.home-prio-fill { height: 100%; }
-.home-prio-val { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
+.home-kv-settings { flex: 1 1 auto; justify-content: space-between; }
 
-.home-todo-queue {
-  margin-top: auto;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
+/* ===== Todo 卡 ===== */
 .home-todo-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   margin: 0;
   padding: 0;
   list-style: none;
+  min-width: 0;
 }
-.home-todo-list > li { min-width: 0; }
+
+.home-todo-list > li + li { border-top: 1px solid var(--home-hairline); }
 
 .home-todo-row {
   display: grid;
@@ -552,7 +379,8 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 7px 8px;
+  margin: 0 -8px;
+  padding: 9px 8px;
   border: 0;
   background: none;
   color: var(--text);
@@ -580,132 +408,59 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.home-todo-meta {
+
+.home-todo-when {
   color: var(--faint);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.home-todo-meta.overdue { color: var(--err); }
+.home-todo-when.overdue { color: var(--err); }
 
-.home-todo-note {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-.home-todo-note.error { color: var(--err); }
-
-/* ===== Row 3: Settings & Environment ===== */
-.home-settings-visuals {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  gap: 16px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border);
-}
-
-.home-mcp-health {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.home-health-bar {
-  display: flex;
-  height: 8px;
-  width: 100%;
-  gap: 2px;
-  background: var(--border);
-  overflow: hidden;
-}
-
-.home-health-seg { height: 100%; min-width: 4px; }
-.home-health-seg.ready { background: var(--ok); }
-.home-health-seg.starting { background: var(--home-mcp-starting); }
-.home-health-seg.needs-login { background: var(--warn); }
-.home-health-seg.failed { background: var(--err); }
-.home-health-seg.disabled,
-.home-health-seg.unknown { background: var(--faint); }
-
-.home-mcp-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.home-mcp-pill {
+/* ===== Settings 健康微标 ===== */
+.home-health-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 9px;
-  border: 1px solid var(--border);
-  background: var(--panel-raised);
-  font-size: 11px;
-  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
 }
-.home-mcp-pill.failed { border-color: var(--err); }
-.home-mcp-pill.needs-login { border-color: var(--warn); }
-
-.home-mcp-dot {
+.home-health-badge::before {
+  content: '';
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--faint);
+  background: var(--ok);
 }
-.home-mcp-dot.ready { background: var(--ok); }
-.home-mcp-dot.starting { background: var(--home-mcp-starting); }
-.home-mcp-dot.needs-login { background: var(--warn); }
-.home-mcp-dot.failed { background: var(--err); }
+.home-health-badge.warn::before { background: var(--warn); }
+.home-health-badge.error::before { background: var(--err); }
 
-.home-mcp-scope { color: var(--faint); font-size: 10px; }
-
-.home-ratio-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.home-ratio-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.home-ratio-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11px;
-}
-.home-ratio-name { color: var(--muted); }
-.home-ratio-val { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }
-
-.home-ratio-track {
-  height: 6px;
-  background: var(--border);
-  overflow: hidden;
-}
-.home-ratio-fill { height: 100%; background: var(--ok); }
-.home-ratio-fill.providers { background: var(--chart-fresh-input); }
-.home-ratio-fill.skills { background: var(--chart-cache-read); }
-.home-ratio-fill.mcp { background: var(--ok); }
-
-/* 板块行内降级错误 */
-.home-section-err {
-  padding: 8px 10px;
+/* ===== 错误条（绝对定位，不挤动 Bento） ===== */
+.home-error {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  max-width: min(560px, calc(100% - 32px));
+  padding: 8px 14px;
   border: 1px solid var(--err);
+  background: var(--overlay);
   color: var(--err);
   font-size: 11px;
 }
 
-/* Home 骨架占位 */
-.home-skeleton-heatmap { height: 136px; width: 100%; }
-.home-skeleton-kpi { display: flex; flex-direction: column; gap: 7px; }
-.home-skeleton-chart { height: 185px; width: 100%; }
-.home-skeleton-bars { display: flex; flex-direction: column; gap: 8px; }
-.home-skeleton-bars .skeleton { height: 12px; width: 100%; }
+/* ===== 首屏局部骨架 ===== */
+.home-skeleton-heatmap { height: 110px; width: 100%; }
+.home-skeleton-todo { display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
+.home-skeleton-todo .skeleton { height: 12px; }
+.home-skeleton-todo .skeleton:nth-child(2n) { width: 76%; }
 
-/* 视图自包含图表 Tooltip（与 Usage 样式隔离，复用全局 #chart-tooltip 节点） */
+/* ===== 自包含图表 Tooltip（Home 只保留这一份，切页由 web.js 收起） ===== */
 .chart-tooltip {
   position: fixed;
   z-index: var(--z-tooltip);
@@ -721,11 +476,11 @@
 }
 .chart-tooltip[hidden] { display: none; }
 .tooltip-title {
-  font-weight: 600;
-  color: var(--text);
   padding-bottom: 5px;
   margin-bottom: 5px;
   border-bottom: 1px solid var(--border-strong);
+  font-weight: 600;
+  color: var(--text);
 }
 .tooltip-row {
   display: flex;
@@ -740,24 +495,38 @@
   gap: 6px;
   color: var(--muted);
 }
-.tooltip-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; }
+.tooltip-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; }
 .tooltip-value { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }
 
-/* ===== 响应式断点 ===== */
-@media (max-width: 1120px) {
-  .home-mid-grid { grid-template-columns: 1fr; }
-  .home-settings-panel .home-kpi-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* ===== 响应式 ===== */
+
+/* 平板 / 窄桌面：Brand + Usage 并排，热力图通栏，Todo + Settings 收尾。 */
+@media (max-width: 1040px) {
+  .home-bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-tile-brand { grid-column: span 1; order: 1; }
+  .home-tile-usage { grid-column: span 1; order: 2; }
+  .home-tile-activity { grid-column: span 2; order: 3; }
+  .home-tile-todo { grid-column: span 1; order: 4; }
+  .home-tile-settings { grid-column: span 1; order: 5; }
 }
 
+/* 移动端：单列堆叠，Logo 略收。 */
 @media (max-width: 720px) {
-  .home-content { padding: 14px 14px 28px; }
-  .home-topbar { padding: 10px 14px; }
-  .home-kpi-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .home-todo-visuals { grid-template-columns: 1fr; }
-  .home-settings-visuals { grid-template-columns: 1fr; }
+  .home-shell { padding: 16px 14px 28px; }
+  .home-bento { grid-template-columns: minmax(0, 1fr); }
+  .home-tile-brand,
+  .home-tile-activity,
+  .home-tile-usage,
+  .home-tile-todo,
+  .home-tile-settings {
+    grid-column: span 1;
+    order: initial;
+  }
+  .home-logo { width: 96px; }
+  .home-brand-main { padding: 8px 0; }
 }
 
-@media (max-width: 520px) {
-  .home-bar-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .home-bar-track { display: none; }
+@media (max-width: 420px) {
+  .home-usage-figures { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .home-tile-head { flex-wrap: wrap; }
 }
