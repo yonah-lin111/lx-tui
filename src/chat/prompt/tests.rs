@@ -254,8 +254,27 @@ fn snapshot_reports_the_sandbox_mode_and_roots() {
     };
     let ro_snapshot = environment_snapshot_with_sandbox(&facts(), Some(&dir), Some(&dir), &[], &ro);
     assert!(
-        ro_snapshot.contains(r#"<sandbox mode="read-only""#),
+        ro_snapshot.contains(r#"<sandbox mode="read-only" label="Read Only""#),
         "{ro_snapshot}"
+    );
+    assert!(
+        snapshot.contains(r#"<sandbox mode="workspace-write" label="Workspace Write""#),
+        "{snapshot}"
+    );
+    let full = crate::config::sandbox::SandboxSettings {
+        mode: crate::config::sandbox::SandboxMode::DangerFullAccess,
+        ..Default::default()
+    };
+    let full_snapshot = environment_snapshot_with_sandbox(&facts(), None, None, &[], &full);
+    assert!(
+        full_snapshot.contains(r#"<sandbox mode="danger-full-access" label="Full Access""#),
+        "{full_snapshot}"
+    );
+    assert!(
+        LX_SYSTEM_PROMPT.contains("`Workspace Write` (`workspace-write`, default)")
+            && LX_SYSTEM_PROMPT.contains("`Read Only` (`read-only`)")
+            && LX_SYSTEM_PROMPT.contains("`Full Access` (`danger-full-access`)"),
+        "系统提示中的沙箱模式名称必须与界面文案对齐"
     );
     assert!(
         ro_snapshot.contains("/>") && !ro_snapshot.contains("</sandbox>"),

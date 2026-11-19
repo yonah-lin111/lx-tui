@@ -147,3 +147,130 @@ fn streaming_or_overlay_blocks_idle_quit() {
     ));
     assert!(!can_idle_quit(&state), "浮层打开时不得退出");
 }
+
+#[test]
+fn ctrl_c_in_session_panel_copies_session_id_instead_of_arming_quit() {
+    use crate::app::state::SlashPanel;
+    use crate::app::state::lx::slash::{HistoryEntry, HistoryPanel, PanelWindow};
+    use ratatui::layout::Rect;
+
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("pane");
+    state.pane_mut_anywhere(pane).expect("pane").lx.slash =
+        Some(SlashPanel::History(Box::new(HistoryPanel {
+            entries: vec![HistoryEntry {
+                session_id: "sess-copy-123".into(),
+                title: "Latest session".into(),
+                status: "active".into(),
+                updated_at_ms: 1_000,
+            }],
+            loading: false,
+            current: Some(0),
+            now_ms: 2_000,
+            filter: String::new(),
+            filtered: vec![0],
+            window: PanelWindow::new(0),
+        })));
+    assert!(
+        !can_idle_quit(&state),
+        "/session 面板打开时不得触发空闲 Ctrl+C 退出"
+    );
+
+    let screen = Rect::new(0, 0, 80, 24);
+    let geometry = session::Geometry {
+        screen,
+        rects: vec![(pane, screen)],
+        view: ui::standalone::view(screen),
+    };
+    let config = Config::default();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+    handle_terminal_event(
+        TerminalEvent::Key(key(KeyCode::Char('c'))),
+        &mut state,
+        &geometry,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+
+    assert!(dirty);
+    assert!(!state.should_quit);
+    assert!(
+        state.lx_quit_armed_at.is_none(),
+        "/session 中按 Ctrl+C 不得进入退出待命"
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .is_some_and(|target| target.lx.toast.is_none()),
+        "/session 中按 Ctrl+C 不得弹出退出提示"
+    );
+    assert!(
+        state.effects.iter().any(|effect| matches!(
+            effect,
+            crate::app::effects::Effect::CopyToClipboard { text, anchor }
+                if text == "sess-copy-123" && *anchor == Some(pane)
+        )),
+        "应发出复制 session id 的 Effect: {:?}",
+        state.effects
+    );
+}
+
+#[test]
+fn non_quit_key_disarms_pending_ctrl_c_quit_and_panels_block_idle_quit() {
+    use crate::app::markdown::{BlockPanel, BlockTrigger, BlockTriggerKind, block_commands};
+
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("pane");
+
+    // 1. 第一次 Ctrl+C 待命后，输入其他按键会撤回待命状态。
+    let screen = Rect::new(0, 0, 80, 24);
+    let geometry = session::Geometry {
+        screen,
+        rects: vec![(pane, screen)],
+        view: ui::standalone::view(screen),
+    };
+    let config = Config::default();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+    handle_terminal_event(
+        TerminalEvent::Key(key(KeyCode::Char('c'))),
+        &mut state,
+        &geometry,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(state.lx_quit_armed_at.is_some());
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)),
+        &mut state,
+        &geometry,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        state.lx_quit_armed_at.is_none(),
+        "非退出键应撤回 Ctrl+C 待命"
+    );
+
+    // 2. `@` / 块面板打开时同样阻止空闲 Ctrl+C 退出。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .input
+        .clear();
+    state.pane_mut_anywhere(pane).expect("pane").lx.panel = Some(BlockPanel::new(
+        BlockTrigger {
+            from: 0,
+            to: 1,
+            kind: BlockTriggerKind::Heading,
+        },
+        block_commands(BlockTriggerKind::Heading),
+        0,
+    ));
+    assert!(!can_idle_quit(&state));
+}

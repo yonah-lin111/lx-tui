@@ -351,6 +351,9 @@ fn handle_terminal_event(
                 *dirty = true;
                 return;
             }
+            if key.kind != KeyEventKind::Release {
+                state.lx_quit_armed_at = None;
+            }
             let mut sessions = HashMap::new();
             input::handle_key_event(key, state, &mut sessions, geometry, cache, dirty);
         }
@@ -381,6 +384,12 @@ fn handle_terminal_event(
 /// 返回 true 表示按键已被退出逻辑消费，不再进入编辑器/面板路由。
 fn handle_quit_key(key: KeyEvent, state: &mut AppState) -> bool {
     if key.kind == KeyEventKind::Release || !key.modifiers.contains(KeyModifiers::CONTROL) {
+        return false;
+    }
+    if key
+        .modifiers
+        .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT | KeyModifiers::SUPER)
+    {
         return false;
     }
     match key.code {
@@ -432,8 +441,14 @@ fn can_idle_quit(state: &AppState) -> bool {
         return false;
     };
     pane.lx.input.trim().is_empty()
+        && pane.lx.slash.is_none()
+        && pane.lx.panel.is_none()
+        && pane.lx.paste_panel().is_none()
+        && pane.lx.text_paste_panel().is_none()
+        && pane.lx.refer.is_none()
         && pane.lx.ask.is_none()
         && pane.lx.task.is_none()
+        && pane.lx.approvals.is_empty()
         && !state.has_streaming_lx()
 }
 
