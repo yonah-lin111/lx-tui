@@ -452,3 +452,47 @@ fn usage_aggregations_filters_and_pagination_work_end_to_end() {
     assert_eq!(page2.rows.len(), 1);
     assert_eq!(page2.rows[0].external_id, "u1");
 }
+
+#[test]
+fn local_day_start_ms_matches_sqlite_localtime_bucket() {
+    let db = Database::open_in_memory().expect("open db");
+    let date = "2026-11-19";
+    let start_ms = db
+        .local_day_start_ms(date)
+        .expect("query succeeds")
+        .expect("valid date returns ms");
+
+    db.record_usage_log(&UsageLogInsert {
+        external_id: "ulog-local-day".into(),
+        session_id: Some("ses-local".into()),
+        workspace_id: None,
+        purpose: UsagePurpose::Chat,
+        provider: "openai".into(),
+        model: "gpt-5".into(),
+        tokens: UsageTokens {
+            input: 100,
+            output: 50,
+            cache_read: 0,
+            cache_write: 0,
+        },
+        rates: UsageRates::default(),
+        duration_ms: Some(120),
+        status: UsageStatus::Success,
+        error_message: None,
+        created_at_ms: start_ms + 1_000,
+    })
+    .expect("insert");
+
+    let daily = db
+        .usage_series(
+            &UsageQuery {
+                start_time_ms: Some(start_ms),
+                end_time_ms: Some(start_ms + 86_399_999),
+                ..UsageQuery::default()
+            },
+            UsageGranularity::Day,
+        )
+        .expect("series");
+    assert_eq!(daily.len(), 1);
+    assert_eq!(daily[0].date, date);
+}

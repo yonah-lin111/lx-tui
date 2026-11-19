@@ -73,12 +73,12 @@
 
 ## P3. 双主题适配、文档同步与自动化测试
 
-- [ ] **更新 `assets/theme.css` 的 Glass 主题覆盖**：
+- [x] **更新 `assets/theme.css` 的 Glass 主题覆盖**：
   - 仅在 `html[data-theme="glass"]` 前缀下新增新版 Home 面板（`.home-panel`）、KPI 卡（`.home-kpi`）、翠绿热力图令牌（`--home-heat-0..4`）、MCP 状态胶囊与健康条的液态玻璃样式与 `prefers-reduced-motion` 兜底。
   - 移除已废弃的 `.home-links` 玻璃样式规则，确保 Default 主题完全不受 `theme.css` 影响。
-- [ ] **同步规范文档（`docs/standards/html-assets.md`）**：
+- [x] **同步规范文档（`docs/standards/html-assets.md`）**：
   - 在资产清单与独立路由列表中登记 `home.css` 与 `home_charts.js`，更新 `home.js` 职责描述。
-- [ ] **补充后端与前端回归测试**：
+- [x] **补充后端与前端回归测试**：
   - 新建 `src/settings/service/home/tests.rs`：
     - 校验 token 鉴权（无 token 403）、方法限制（POST 405）、非法 `usageRange`（422）；
     - 校验 365 天热力图计数、activeDays、currentStreak（含今日未用从昨日延续与昨日断档归零）、longestStreak；

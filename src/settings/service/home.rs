@@ -683,3 +683,6 @@ fn build_settings(state: &ServiceState, runtime_ai: &AiSettings) -> HomeSettings
         errors,
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -175,18 +175,27 @@ html[data-theme="glass"] .card fieldset {
   -webkit-backdrop-filter: none;
   box-shadow: none;
 }
-html[data-theme="glass"] .summary-card:hover,
-html[data-theme="glass"] .home-links .home-card:hover {
+html[data-theme="glass"] {
+  --home-heat-0: rgba(255, 255, 255, .06);
+  --home-heat-1: rgba(52, 211, 153, .24);
+  --home-heat-2: rgba(52, 211, 153, .46);
+  --home-heat-3: rgba(52, 211, 153, .72);
+  --home-heat-4: #34d399;
+  --home-heat-border: rgba(255, 255, 255, .08);
+}
+
+html[data-theme="glass"] .summary-card:hover {
   border-color: rgba(255, 255, 255, .24);
   background: var(--panel-raised);
 }
 html[data-theme="glass"] .summary-card,
 html[data-theme="glass"] .chart-card,
-html[data-theme="glass"] .home-card {
+html[data-theme="glass"] .home-panel {
   transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .3s var(--spring-ease);
 }
 html[data-theme="glass"] .summary-card:hover,
-html[data-theme="glass"] .chart-card:hover {
+html[data-theme="glass"] .chart-card:hover,
+html[data-theme="glass"] .home-panel:hover {
   background: var(--panel-raised);
   border-color: rgba(255, 255, 255, .22);
   box-shadow: var(--glass-rim), 0 18px 40px -12px rgba(0, 0, 0, .5);
@@ -194,19 +203,46 @@ html[data-theme="glass"] .chart-card:hover {
 html[data-theme="glass"] legend { color: var(--muted); padding: 0 8px; }
 
 /* ===== Home ===== */
-html[data-theme="glass"] .home-hero h1 { font-size: 34px; font-weight: 700; letter-spacing: .01em; }
-html[data-theme="glass"] .home-card {
-  border-radius: 20px;
+html[data-theme="glass"] .home-topbar {
+  background: rgba(22, 24, 34, .62);
+  backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+  border-bottom-color: rgba(255, 255, 255, .10);
+}
+html[data-theme="glass"] .home-topbar button.ghost {
+  border-radius: 999px;
+  border-color: var(--border);
+  background: rgba(118, 118, 128, .18);
+}
+html[data-theme="glass"] .home-panel {
+  border-radius: 18px;
   border-color: var(--border);
   background: var(--panel);
   backdrop-filter: blur(var(--glass-blur)) saturate(160%);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
   box-shadow: var(--glass-rim);
 }
-html[data-theme="glass"] .home-links .home-card:hover { transform: translateY(-2px); }
-html[data-theme="glass"] .home-card-action { color: var(--text); opacity: .82; }
-html[data-theme="glass"] .home-stat {
-  border-radius: 12px;
+html[data-theme="glass"] .home-kpi {
+  border-radius: 14px;
+  border-color: rgba(255, 255, 255, .10);
+  background: rgba(118, 118, 128, .16);
+}
+html[data-theme="glass"] .home-meter-track,
+html[data-theme="glass"] .home-bar-track,
+html[data-theme="glass"] .home-prio-track,
+html[data-theme="glass"] .home-ratio-track,
+html[data-theme="glass"] .home-health-bar {
+  border-radius: 999px;
+  background: rgba(118, 118, 128, .24);
+}
+html[data-theme="glass"] .home-meter-fill,
+html[data-theme="glass"] .home-bar-fill,
+html[data-theme="glass"] .home-prio-fill,
+html[data-theme="glass"] .home-ratio-fill {
+  border-radius: 999px;
+}
+html[data-theme="glass"] .home-mcp-pill {
+  border-radius: 999px;
   border-color: rgba(255, 255, 255, .10);
   background: rgba(118, 118, 128, .16);
 }
@@ -216,6 +252,7 @@ html[data-theme="glass"] .home-todo-row {
 }
 html[data-theme="glass"] .home-todo-row:hover { background: var(--hover); }
 html[data-theme="glass"] .home-todo-priority { border-radius: 6px; }
+html[data-theme="glass"] .home-error { border-radius: 12px; }
 
 /* ===== 表单、按钮与自绘 select ===== */
 html[data-theme="glass"] input,
@@ -531,8 +568,7 @@ html[data-theme="glass"] .chart-title,
 html[data-theme="glass"] .card-title { letter-spacing: -.01em; }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-theme="glass"] .home-links .home-card { transition: none; }
-  html[data-theme="glass"] .home-links .home-card:hover { transform: none; }
+  html[data-theme="glass"] .home-panel { transition: none; }
   html[data-theme="glass"] .home-todo-row { transition: none; }
   html[data-theme="glass"] .web-tab-pill,
   html[data-theme="glass"] .seg-pill { transition: none; }

@@ -93,14 +93,22 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(!html.contains("cmd-preview"), "no preview pane");
     assert!(html.contains("id=\"view-home\""), "home view present");
     assert!(
-        html.contains("home-dashboard")
+        html.contains("home-heatmap-wrap")
+            && html.contains("home-usage-trend")
             && html.contains("home-todo-list")
-            && html.contains("home-stat-today")
-            && html.contains("home-stat-progress")
-            && html.contains("home-stat-overdue"),
-        "home mounts the todo summary card"
+            && html.contains("home-settings-mcp")
+            && !html.contains("home-links")
+            && !html.contains("Open settings →")
+            && !html.contains("Open usage →")
+            && !html.contains("Open todo →"),
+        "home mounts 3-tab dashboard & heatmap without jump cards"
     );
-    assert!(html.contains("/home.js"), "home script linked");
+    assert!(
+        html.contains("/home.css")
+            && html.contains("/home_charts.js")
+            && html.contains("/home.js"),
+        "home assets linked"
+    );
     assert!(
         html.contains("id=\"view-settings\""),
         "settings view present"
@@ -128,20 +136,21 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         "global view-loading overlay present"
     );
     assert!(
-        html.contains("id=\"css-settings\"")
+        html.contains("id=\"css-home\"")
+            && html.contains("id=\"css-settings\"")
             && html.contains("id=\"css-usage\"")
             && html.contains("id=\"css-todo\""),
         "per-view stylesheets toggleable"
     );
     assert_eq!(
         html.matches("media=\"not all\"").count(),
-        3,
+        4,
         "all view stylesheets start suspended"
     );
     assert_eq!(
-        html.matches("<h1>").count(),
+        html.matches("<h1").count(),
         1,
-        "only the Home hero has an h1"
+        "only the Home header has an h1"
     );
     assert!(
         html.contains("data-view=\"home\"")
@@ -389,8 +398,8 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(web_css.contains("text/css"), "web css content type");
     let web_css_body = body(&web_css);
     assert!(
-        web_css_body.contains(".web-topbar") && web_css_body.contains(".home-shell"),
-        "web shell and home styles present"
+        web_css_body.contains(".web-topbar") && !web_css_body.contains(".home-links"),
+        "web shell styles present and obsolete home jump-card rules removed"
     );
     assert!(
         web_css_body.contains("color-scheme: dark"),
@@ -527,15 +536,43 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         "no innerHTML in web js"
     );
 
+    let home_css = request(port, &get("/home.css")).await;
+    assert_eq!(status(&home_css), 200);
+    assert!(home_css.contains("text/css"), "home css content type");
+    let home_css_body = body(&home_css);
+    assert!(
+        home_css_body.contains(".home-shell")
+            && home_css_body.contains("--home-heat-4")
+            && home_css_body.contains(".home-mid-grid")
+            && home_css_body.contains(".chart-tooltip"),
+        "home css defines isolated dashboard, heatmap palette, and tooltip styles"
+    );
+
+    let home_charts_js = request(port, &get("/home_charts.js")).await;
+    assert_eq!(status(&home_charts_js), 200);
+    assert!(
+        home_charts_js.contains("javascript"),
+        "home charts js content type"
+    );
+    let home_charts_body = body(&home_charts_js);
+    assert!(
+        home_charts_body.contains("function homeRenderHeatmap")
+            && home_charts_body.contains("function homeRenderTodoDonut")
+            && home_charts_body.contains("function homeRenderSettingsVisuals")
+            && !home_charts_body.contains(".innerHTML"),
+        "home charts js provides native renderers without innerHTML"
+    );
+
     let home_js = request(port, &get("/home.js")).await;
     assert_eq!(status(&home_js), 200);
     assert!(home_js.contains("javascript"), "home js content type");
     let home_js_body = body(&home_js);
     assert!(
-        home_js_body.contains("/api/todo/home")
+        home_js_body.contains("/api/home")
             && home_js_body.contains("todoFocusFromHome")
+            && home_js_body.contains("usageFocusDateFromHome")
             && home_js_body.contains("home-todo-list"),
-        "home card reads its own todo endpoint and hands off to the todo view"
+        "home dashboard reads /api/home and supports drill-down to Todo and Usage"
     );
     assert!(
         !home_js_body.contains(".innerHTML"),
