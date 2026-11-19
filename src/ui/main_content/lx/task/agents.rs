@@ -244,17 +244,11 @@ pub(super) fn draw_edit(
     let total = editor.visual_rows().len().max(1);
     let scroll = editor.scroll().min(total.saturating_sub(visible));
     let dims = super::super::input::draw(grid, rect, editor, focused, scroll, visible);
-    let marker = format!(" {} ", text::LX_TASK_AGENT_INPUT_MARK);
-    let marker_w = text_width(&marker);
+    let marker = text::LX_TASK_AGENT_INPUT_MARK;
+    let marker_w = text_width(marker);
     // 标记要么完整显示，要么整块不画；绝不把 "Subagent" 截成半截。
     if rect.width >= marker_w.saturating_add(2) {
-        grid.put_clipped(
-            rect.x.saturating_add(1),
-            rect.y,
-            &marker,
-            style::accent(),
-            rect.width.saturating_sub(2),
-        );
+        grid.put_clipped(rect.x, rect.y, marker, style::accent(), marker_w);
     }
     let mode = if run.is_running() {
         match run.chat.pending_steers.len() {

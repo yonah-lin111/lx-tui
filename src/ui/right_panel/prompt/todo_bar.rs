@@ -31,14 +31,15 @@ pub struct TodoBarRender<'a> {
 }
 
 /// 分割线右上角 `[▼]`/`[▲]` 折叠按钮矩形（与左侧 Agents 折叠钮及右栏底栏同列）；
-/// 宽度不足或与最小必需标签 ` todo `（含左侧 1 格 `─`）重叠时为 None。
+/// 宽度不足或与最小必需标签 `todo` 重叠时为 None。
 pub fn collapse_rect(divider: Rect) -> Option<Rect> {
     let width = u16::try_from(text::AGENTS_COLLAPSE_LABEL.width()).ok()?;
     let x = divider.right().checked_sub(width)?;
     let min_label_right = divider
         .x
         .saturating_add(border_text::EDGE_DASHES)
-        .saturating_add(text::PROMPT_TODO_SECTION_LABEL.width() as u16);
+        .saturating_add(text::PROMPT_TODO_SECTION_LABEL.trim().width() as u16)
+        .saturating_add(border_text::TEXT_PAD * 2);
     (x > min_label_right).then_some(Rect::new(x, divider.y, width, 1))
 }
 
@@ -160,7 +161,7 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     }
 }
 
-/// 在 `├─ … ─┤` 分割线上按方案 A 绘制 ` todo · [ ] · P(n) `；
+/// 在 `├…┤` 分割线上按紧凑格式绘制 `todo · [ ] · P(n)`；
 /// 窄宽按 `todo · [ ] · P(n)` → `todo · [ ]` → `todo` 降级，确保尾部与 `limit_x` 之间至少留 1 格 `─`。
 fn render_divider_title(
     buf: &mut Buffer,
@@ -170,24 +171,19 @@ fn render_divider_title(
 ) {
     let start_x = divider.x.saturating_add(border_text::EDGE_DASHES);
     let avail = usize::from(limit_x.saturating_sub(start_x));
-    let base_w = text::PROMPT_TODO_SECTION_LABEL.width();
+    let title_core = text::PROMPT_TODO_SECTION_LABEL.trim();
+    let base_w = title_core.width();
     if avail <= base_w {
         return;
     }
     let sep = text::IDENTITY_SEPARATOR;
-    let title_core = text::PROMPT_TODO_SECTION_LABEL.trim();
     let (show_status, show_priority) = match meta {
         Some((status, priority)) => {
             let s_lbl = status_label(status);
             let p_lbl = priority.as_str();
-            let full_w = 1
-                + title_core.width()
-                + sep.width()
-                + s_lbl.width()
-                + sep.width()
-                + p_lbl.width()
-                + 1;
-            let mid_w = 1 + title_core.width() + sep.width() + s_lbl.width() + 1;
+            let full_w =
+                title_core.width() + sep.width() + s_lbl.width() + sep.width() + p_lbl.width();
+            let mid_w = title_core.width() + sep.width() + s_lbl.width();
             if full_w < avail {
                 (true, true)
             } else if mid_w < avail {
@@ -198,11 +194,9 @@ fn render_divider_title(
         }
         None => (false, false),
     };
-    let mut x = start_x;
-    x = paint_text_in(buf, x, divider.y, " ", style::border_title(), limit_x);
-    x = paint_text_in(
+    let mut x = paint_text_in(
         buf,
-        x,
+        start_x,
         divider.y,
         title_core,
         style::border_title(),
@@ -222,7 +216,7 @@ fn render_divider_title(
         }
         if show_priority {
             x = paint_text_in(buf, x, divider.y, sep, style::muted_on_border(), limit_x);
-            x = paint_text_in(
+            paint_text_in(
                 buf,
                 x,
                 divider.y,
@@ -232,7 +226,6 @@ fn render_divider_title(
             );
         }
     }
-    paint_text_in(buf, x, divider.y, " ", style::border_title(), limit_x);
 }
 
 /// 在 `x..right` 范围内绘制文本，对多列宽字符续格显式标记 `CellDiffOption::Skip`，返回末列之后坐标。

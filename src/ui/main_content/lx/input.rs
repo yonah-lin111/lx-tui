@@ -19,8 +19,8 @@ use crate::ui::{style, text};
 use super::grid::{CONTINUATION, Grid};
 use super::{INPUT_PREFIX, INPUT_SCROLLBAR, RULE};
 
-/// 在主 agent 输入框顶边框（`rect.y`）右上角边框内部绘制当前沙箱权限名称
-/// （纯前景色区分、无背景色，最右侧保留 1 列 `─`；启用会话内存全放行时追加 `· Auto-approve`，窄宽自动降级）。
+/// 在主 agent 输入框顶边框（`rect.y`）右上角贴右绘制当前沙箱权限名称
+/// （纯前景色区分、无背景色、无外侧空格；启用会话内存全放行时追加 `· Auto-approve`，窄宽自动降级）。
 pub(super) fn draw_permission_label(
     grid: &mut Grid,
     rect: ratatui::layout::Rect,
@@ -33,20 +33,20 @@ pub(super) fn draw_permission_label(
     let candidates: Vec<String> = if allow_all {
         vec![
             format!(
-                " {} · {} ",
+                "{} · {}",
                 mode.short_label(),
                 text::LX_APPROVAL_ALLOW_ALL_BADGE
             ),
-            format!(" {} ", mode.short_label()),
+            mode.short_label().to_string(),
         ]
     } else {
-        vec![format!(" {} ", mode.short_label())]
+        vec![mode.short_label().to_string()]
     };
     for label in candidates {
         let label_w = u16::try_from(display_width(&label)).unwrap_or(u16::MAX);
-        // 至少保留左侧 `INPUT_PREFIX` 列横线与最右 1 列 `─`。
-        if rect.width > label_w.saturating_add(INPUT_PREFIX) {
-            let x = rect.right().saturating_sub(label_w).saturating_sub(1);
+        // 至少保留左侧 `INPUT_PREFIX` 列横线。
+        if rect.width >= label_w.saturating_add(INPUT_PREFIX) {
+            let x = rect.right().saturating_sub(label_w);
             grid.put(x, rect.y, &label, style::sandbox_mode_on_border(mode));
             return;
         }
@@ -94,22 +94,22 @@ pub(super) fn draw(
         raw_line_starts.push(offset);
         offset += line.len() + 1;
     }
-    // 规则行右端的模式/排队提示：左右各留 1 空格、最右保留 1 格 `─`（与顶边权限标签统一）；
+    // 规则行右端的模式/排队提示：紧凑格式无外侧空格、贴右缘绘制（与顶边权限标签统一）；
     // 窄宽度先丢弃队列后缀保留 `Shell mode`，再窄才整体隐藏，绝不改变输入框高度。
     let queued = lx.chat.queue.len();
     let candidates: Vec<String> = match (shell, queued) {
-        (true, 0) => vec![format!(" {} ", text::LX_INPUT_SHELL_MODE)],
+        (true, 0) => vec![text::LX_INPUT_SHELL_MODE.to_string()],
         (true, n) => vec![
-            format!(" {} · {n} queued ", text::LX_INPUT_SHELL_MODE),
-            format!(" {} ", text::LX_INPUT_SHELL_MODE),
+            format!("{} · {n} queued", text::LX_INPUT_SHELL_MODE),
+            text::LX_INPUT_SHELL_MODE.to_string(),
         ],
         (false, 0) => Vec::new(),
-        (false, n) => vec![format!(" {n} queued ")],
+        (false, n) => vec![format!("{n} queued")],
     };
     for label in candidates {
         let width = u16::try_from(display_width(&label)).unwrap_or(u16::MAX);
-        if rect.width > width.saturating_add(INPUT_PREFIX) {
-            let x = rect.right().saturating_sub(width).saturating_sub(1);
+        if rect.width >= width.saturating_add(INPUT_PREFIX) {
+            let x = rect.right().saturating_sub(width);
             let label_style = if shell {
                 style::shell_prompt()
             } else {

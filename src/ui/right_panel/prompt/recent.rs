@@ -26,14 +26,15 @@ pub struct RecentRender<'a> {
     pub active: Option<usize>,
 }
 
-/// 抽屉右上角关闭按钮矩形（与左侧 Agents 折叠钮及右栏底栏同列）；宽度不足或与 ` recent ` 标签重叠时为 None。
+/// 抽屉右上角关闭按钮矩形（与左侧 Agents 折叠钮及右栏底栏同列）；宽度不足或与 `recent` 标签重叠时为 None。
 pub fn close_rect(divider: Rect) -> Option<Rect> {
     let width = u16::try_from(text::PROMPT_RECENT_CLOSE.width()).ok()?;
     let x = divider.right().checked_sub(width)?;
     let label_right = divider
         .x
         .saturating_add(border_text::EDGE_DASHES)
-        .saturating_add(text::PROMPT_RECENT_SECTION_LABEL.width() as u16);
+        .saturating_add(text::PROMPT_RECENT_SECTION_LABEL.trim().width() as u16)
+        .saturating_add(border_text::TEXT_PAD * 2);
     (x > label_right).then_some(Rect::new(x, divider.y, width, 1))
 }
 

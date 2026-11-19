@@ -211,10 +211,9 @@ mod tests {
         assert!(top.contains("agent:claude"), "{top:?}");
         let chars: Vec<char> = top.chars().collect();
         assert_eq!(chars[usize::from(width - 1)], '┐', "{top:?}");
-        assert_eq!(
-            chars[usize::from(width - 2)],
-            '─',
-            "标签与右角留 1 列边框: {top:?}"
+        assert!(
+            top.ends_with("─agent:claude┐"),
+            "标签紧贴右角且无外侧空格: {top:?}"
         );
     }
 

@@ -1,30 +1,31 @@
-//! 边框/分割线内嵌文字统一绘制与宽度几何辅助（方案 A：`─ 文字 ─`）。
+//! 边框/分割线内嵌文字统一绘制与宽度几何辅助（紧凑格式：`├文字───` / `───文字┤`）。
 //!
-//! 规则：左右拐角/边缘内侧恒保留 `EDGE_DASHES = 1` 列横线 `─`，文字段左右各留 `TEXT_PAD = 1` 列空格。
+//! 规则：左右拐角/边缘内侧留线 `EDGE_DASHES = 0`，文字段左右留白 `TEXT_PAD = 0`，
+//! 裸文字紧贴拐角与横线；仅带实心背景块的 tab/胶囊自行保留色块内边距。
 
 use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::style::Style;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-/// 边框文字与左右拐角/边缘之间保留的横线列数（1 列 `─`）。
-pub const EDGE_DASHES: u16 = 1;
-/// 边框文字左右两侧各自的包裹空格数（1 列 `' '`）。
-pub const TEXT_PAD: u16 = 1;
+/// 边框文字与左右拐角/边缘之间保留的横线列数（0 列）。
+pub const EDGE_DASHES: u16 = 0;
+/// 边框文字左右两侧各自的包裹空格数（0 列）。
+pub const TEXT_PAD: u16 = 0;
 
-/// 左侧内嵌文字包裹区起点：`outer_x + 1(角) + 1(─) = outer_x + 2`。
+/// 左侧内嵌文字起点：`outer_x + 1(角) + EDGE_DASHES`（紧凑格式下为 `outer_x + 1`）。
 pub const fn left_padded_start(outer_x: u16) -> u16 {
     outer_x.saturating_add(1 + EDGE_DASHES)
 }
 
 /// 左侧内嵌文字在含双角外框宽度下的最大纯文显示列数：
-/// 扣除左角(1) + 左 `─`(1) + 左空格(1) + 右空格(1) + 右 `─`(1) + 右角(1) = 6。
+/// 扣除左角(1) + 右角(1) + 两侧 `EDGE_DASHES` 与 `TEXT_PAD`。
 pub const fn max_left_content_width(outer_width: u16) -> usize {
     outer_width.saturating_sub(2 + 2 * EDGE_DASHES + 2 * TEXT_PAD) as usize
 }
 
-/// 在水平线 `y` 上，自 `start_x` 起左对齐绘制 ` <spans> `（左右各 1 空格），
-/// 严格限制不超过 `limit_x`（右开区间，调用方传入右角前 1 列或右侧按钮左缘）；
-/// 返回实际占用的总显示宽度（含两侧空格），空间不足或内容为空时返回 0。
+/// 在水平线 `y` 上，自 `start_x` 起左对齐绘制 `<spans>`（外侧边距由 `TEXT_PAD` 控制），
+/// 严格限制不超过 `limit_x`（右开区间，调用方传入右角列或右侧按钮左缘）；
+/// 返回实际占用的总显示宽度，空间不足或内容为空时返回 0。
 pub fn paint_left_spans(
     buf: &mut Buffer,
     start_x: u16,
@@ -41,15 +42,20 @@ pub fn paint_left_spans(
     if content_w == 0 || start_x.saturating_add(total_w) > limit_x {
         return 0;
     }
-    let mut x = paint_str(buf, start_x, y, " ", pad_style, limit_x);
+    let mut x = start_x;
+    for _ in 0..TEXT_PAD {
+        x = paint_str(buf, x, y, " ", pad_style, limit_x);
+    }
     for (text, st) in spans {
         x = paint_str(buf, x, y, text, *st, limit_x);
     }
-    paint_str(buf, x, y, " ", pad_style, limit_x);
+    for _ in 0..TEXT_PAD {
+        x = paint_str(buf, x, y, " ", pad_style, limit_x);
+    }
     total_w
 }
 
-/// 在水平线 `y` 上右对齐绘制 ` <spans> `，尾空格紧贴 `end_x` 左侧（落在 `end_x - 1`）；
+/// 在水平线 `y` 上右对齐绘制 `<spans>`，末格紧贴 `end_x` 左侧（落在 `end_x - 1`）；
 /// 若左端会越过 `min_x`（防撞左侧标题）或内容为空则跳过并返回 0。
 pub fn paint_right_spans(
     buf: &mut Buffer,
@@ -70,11 +76,16 @@ pub fn paint_right_spans(
     if content_w == 0 || start_x < min_x {
         return 0;
     }
-    let mut x = paint_str(buf, start_x, y, " ", pad_style, end_x);
+    let mut x = start_x;
+    for _ in 0..TEXT_PAD {
+        x = paint_str(buf, x, y, " ", pad_style, end_x);
+    }
     for (text, st) in spans {
         x = paint_str(buf, x, y, text, *st, end_x);
     }
-    paint_str(buf, x, y, " ", pad_style, end_x);
+    for _ in 0..TEXT_PAD {
+        x = paint_str(buf, x, y, " ", pad_style, end_x);
+    }
     total_w
 }
 
@@ -145,81 +156,78 @@ mod tests {
     }
 
     #[test]
-    fn left_and_right_spans_preserve_edge_dash_and_symmetric_space_padding() {
-        let mut buf = bordered_row_buffer(28);
+    fn left_and_right_spans_align_flush_with_corners_without_outer_padding() {
+        let mut buf = bordered_row_buffer(24);
         let style = Style::default().fg(Color::Cyan);
         let used = paint_left_spans(
             &mut buf,
             left_padded_start(0),
             0,
-            28 - 1 - EDGE_DASHES,
+            24 - 1 - EDGE_DASHES,
             &[("Title", style)],
             style,
         );
-        assert_eq!(used, 7);
+        assert_eq!(used, 5);
         let min_x = left_padded_start(0) + used + 1;
         let right_used = paint_right_spans(
             &mut buf,
             min_x,
-            28 - 1 - EDGE_DASHES,
+            24 - 1 - EDGE_DASHES,
             0,
             &[("agent:", style), ("claude", Style::default())],
             Style::default(),
         );
-        assert_eq!(right_used, 14);
-        assert_eq!(row_string(&buf, 28), "┌─ Title ─── agent:claude ─┐");
-        assert_eq!(buf[(1, 0)].symbol(), "─");
-        assert_eq!(buf[(2, 0)].symbol(), " ");
-        assert_eq!(buf[(3, 0)].symbol(), "T");
-        assert_eq!(buf[(25, 0)].symbol(), " ");
-        assert_eq!(buf[(26, 0)].symbol(), "─");
-        assert_eq!(buf[(27, 0)].symbol(), "┐");
+        assert_eq!(right_used, 12);
+        assert_eq!(row_string(&buf, 24), "┌Title─────agent:claude┐");
+        assert_eq!(buf[(1, 0)].symbol(), "T");
+        assert_eq!(buf[(22, 0)].symbol(), "e");
+        assert_eq!(buf[(23, 0)].symbol(), "┐");
     }
 
     #[test]
     fn narrow_budget_omits_text_without_corrupting_corners_or_left_title() {
-        let mut buf = bordered_row_buffer(10);
+        let mut buf = bordered_row_buffer(8);
         let used = paint_left_spans(
             &mut buf,
             left_padded_start(0),
             0,
-            10 - 1 - EDGE_DASHES,
+            8 - 1 - EDGE_DASHES,
             &[("LongTitle", Style::default())],
             Style::default(),
         );
         assert_eq!(used, 0);
-        assert_eq!(row_string(&buf, 10), "┌────────┐");
+        assert_eq!(row_string(&buf, 8), "┌──────┐");
 
         let right_used = paint_right_spans(
             &mut buf,
             6,
-            8,
+            7,
             0,
             &[("ok", Style::default())],
             Style::default(),
         );
         assert_eq!(right_used, 0);
-        assert_eq!(row_string(&buf, 10), "┌────────┐");
+        assert_eq!(row_string(&buf, 8), "┌──────┐");
     }
 
     #[test]
     fn cjk_wide_chars_set_skip_diff_option_on_continuation_cells() {
-        let mut buf = bordered_row_buffer(16);
+        let mut buf = bordered_row_buffer(12);
         let used = paint_left_spans(
             &mut buf,
             left_padded_start(0),
             0,
-            16 - 1 - EDGE_DASHES,
+            12 - 1 - EDGE_DASHES,
             &[("中文", Style::default())],
             Style::default(),
         );
-        assert_eq!(used, 6);
-        assert_eq!(buf[(3, 0)].symbol(), "中");
+        assert_eq!(used, 4);
+        assert_eq!(buf[(1, 0)].symbol(), "中");
+        assert_eq!(buf[(1, 0)].diff_option, CellDiffOption::None);
+        assert_eq!(buf[(2, 0)].diff_option, CellDiffOption::Skip);
+        assert_eq!(buf[(3, 0)].symbol(), "文");
         assert_eq!(buf[(3, 0)].diff_option, CellDiffOption::None);
         assert_eq!(buf[(4, 0)].diff_option, CellDiffOption::Skip);
-        assert_eq!(buf[(5, 0)].symbol(), "文");
-        assert_eq!(buf[(5, 0)].diff_option, CellDiffOption::None);
-        assert_eq!(buf[(6, 0)].diff_option, CellDiffOption::Skip);
-        assert_eq!(row_string(&buf, 16), "┌─ 中文 ───────┐");
+        assert_eq!(row_string(&buf, 12), "┌中文──────┐");
     }
 }

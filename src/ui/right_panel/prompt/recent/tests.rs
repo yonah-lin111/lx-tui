@@ -147,8 +147,8 @@ fn divider_shows_close_button() {
     let (buf, _) = draw(&[row(false)], None, None);
     let divider_row = line(&buf, 2, 40);
     assert!(
-        divider_row.contains("├─ recent ─"),
-        "recent 分割线遵循方案 A（├─ recent ─）: {divider_row}"
+        divider_row.contains("├recent─"),
+        "recent 分割线遵循紧凑格式（├recent─）: {divider_row}"
     );
     assert!(
         divider_row.contains(text::PROMPT_RECENT_CLOSE),

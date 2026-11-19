@@ -55,7 +55,7 @@ fn title_row_shows_item_name_and_page_title_only() {
             page: Some(page_data(2, 4, "Intro")),
         },
     );
-    assert!(row.contains(" named prompt "), "{row}");
+    assert!(row.starts_with("├named prompt · Intro─"), "{row}");
     assert!(row.contains("· Intro"), "页名跟随条目名: {row}");
     assert!(!row.contains("2/4"), "页码已移到工具栏: {row}");
     assert!(
@@ -164,7 +164,7 @@ fn title_row_degrades_page_name_before_item_name() {
             page: Some(page_data(1, 3, &long_name)),
         },
     );
-    assert!(row.contains(" item "), "条目名优先完整: {row}");
+    assert!(row.starts_with("├item · "), "条目名优先完整: {row}");
     assert!(!row.contains(&long_name), "页名被截断: {row}");
     assert!(row.contains('…'), "页名以省略号收尾: {row}");
 
@@ -254,8 +254,8 @@ fn title_row_colors_page_title_by_status_and_omits_status_button() {
     assert_eq!(buf[(hit.x, border.y)].fg, Color::Reset);
     assert!(buf[(hit.x, border.y)].modifier.contains(Modifier::DIM));
 
-    // 极窄挤掉页名时：status_rect 为 None。
-    let narrow = Rect::new(0, 0, 10, 8);
+    // 极窄挤掉页名时：status_rect 为 None（紧凑格式下 "item · " 占 7 列，面板宽 8 时仅剩 6 列内宽）。
+    let narrow = Rect::new(0, 0, 8, 8);
     let narrow_border =
         crate::ui::right_panel::prompt::frame::title_row(narrow).expect("title row");
     assert!(

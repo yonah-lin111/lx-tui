@@ -478,7 +478,7 @@ fn compact_fullscreen_right_panel_uses_full_bottom_border_for_identity() {
     let bottom = view.right_panel.bottom() - 1;
     let row: String = (0..44).map(|x| buffer[(x, bottom)].symbol()).collect();
     assert!(
-        row.contains("└─ project-repo · b:dev · wt:compact-wt ─"),
-        "紧凑模式底边框应遵循方案 A 并利用全部可用宽度完整显示 wt: {row}"
+        row.contains("└project-repo · b:dev · wt:compact-wt─"),
+        "紧凑模式底边框应遵循紧凑格式并利用全部可用宽度完整显示 wt: {row}"
     );
 }

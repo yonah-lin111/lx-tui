@@ -60,13 +60,12 @@ fn renders_group_tree_and_collapse_button() {
     );
 
     let div_line = line_string(&buf, panel, divider.y);
-    assert!(div_line.contains("├─ todo · [~] · P0 ─"), "{div_line}");
+    assert!(div_line.contains("├todo · [~] · P0─"), "{div_line}");
     assert!(div_line.contains("[▼]"), "{div_line}");
     let btn = collapse_rect(divider).expect("collapse rect");
     assert_eq!(btn.x, divider.right() - 3, "紧贴右边框内侧对齐 Agents");
     assert_eq!(line_string(&buf, btn, btn.y), "[▼]");
-    assert_eq!(buf[(divider.x, divider.y)].symbol(), "─");
-    let title_cell = &buf[(divider.x + 2, divider.y)];
+    let title_cell = &buf[(divider.x, divider.y)];
     assert_eq!(title_cell.symbol(), "t");
     assert_eq!(title_cell.fg, ratatui::style::Color::Cyan);
     assert!(title_cell.modifier.contains(ratatui::style::Modifier::DIM));
@@ -113,7 +112,7 @@ fn renders_collapsed_divider_with_expand_glyph_and_meta_without_body() {
         },
     );
     let div_line = line_string(&buf, panel, divider.y);
-    assert!(div_line.contains("├─ todo · [ ] · P1 ─"), "{div_line}");
+    assert!(div_line.contains("├todo · [ ] · P1─"), "{div_line}");
     let btn = collapse_rect(divider).expect("collapse rect");
     assert_eq!(line_string(&buf, btn, btn.y), "[▲]");
 }
@@ -142,7 +141,7 @@ fn renders_missing_placeholder_with_title_only_on_divider() {
         },
     );
     let div_line = line_string(&buf, panel, divider.y);
-    assert!(div_line.contains("├─ todo ─"), "{div_line}");
+    assert!(div_line.contains("├todo─"), "{div_line}");
     assert!(
         !div_line.contains("·"),
         "Missing 态分割线不含元信息: {div_line}"
@@ -166,17 +165,17 @@ fn narrow_divider_degrades_meta_before_hiding_collapse_button() {
         record: r,
     };
 
-    // 1. 中等宽度（panel 宽 20，divider 宽 18，btn 占 3 列，avail = 14）：降级为 `todo · [~]`，保住 `[▼]`。
-    let mid_panel = Rect::new(0, 0, 20, 6);
-    let mid_divider = Rect::new(1, 3, 18, 1);
-    let mid_layout = bound_todo_layout(&resolved, 17);
+    // 1. 中等宽度（panel 宽 18，divider 宽 16，btn 占 3 列，avail = 13）：降级为 `todo · [~]`，保住 `[▼]`。
+    let mid_panel = Rect::new(0, 0, 18, 6);
+    let mid_divider = Rect::new(1, 3, 16, 1);
+    let mid_layout = bound_todo_layout(&resolved, 15);
     let mut buf = Buffer::empty(mid_panel);
     render(
         &mut buf,
         &TodoBarRender {
             panel: mid_panel,
             divider: mid_divider,
-            area: Some(Rect::new(1, 4, 17, 1)),
+            area: Some(Rect::new(1, 4, 15, 1)),
             resolved: &resolved,
             layout: &mid_layout,
             scroll: 0,
@@ -187,21 +186,21 @@ fn narrow_divider_degrades_meta_before_hiding_collapse_button() {
         },
     );
     let mid_line = line_string(&buf, mid_panel, mid_divider.y);
-    assert!(mid_line.contains("├─ todo · [~] ─"), "{mid_line}");
+    assert!(mid_line.contains("├todo · [~]─"), "{mid_line}");
     assert!(!mid_line.contains("P1"), "{mid_line}");
     assert!(mid_line.contains("[▼]"), "{mid_line}");
 
-    // 2. 更窄宽度（panel 宽 14，divider 宽 12，btn 占 3 列，avail = 8）：降级为仅 `todo`，仍保住 `[▼]`。
-    let narrow_panel = Rect::new(0, 0, 14, 6);
-    let narrow_divider = Rect::new(1, 3, 12, 1);
-    let narrow_layout = bound_todo_layout(&resolved, 11);
+    // 2. 更窄宽度（panel 宽 12，divider 宽 10，btn 占 3 列，avail = 7）：降级为仅 `todo`，仍保住 `[▼]`。
+    let narrow_panel = Rect::new(0, 0, 12, 6);
+    let narrow_divider = Rect::new(1, 3, 10, 1);
+    let narrow_layout = bound_todo_layout(&resolved, 9);
     let mut narrow_buf = Buffer::empty(narrow_panel);
     render(
         &mut narrow_buf,
         &TodoBarRender {
             panel: narrow_panel,
             divider: narrow_divider,
-            area: Some(Rect::new(1, 4, 11, 1)),
+            area: Some(Rect::new(1, 4, 9, 1)),
             resolved: &resolved,
             layout: &narrow_layout,
             scroll: 0,
@@ -212,7 +211,7 @@ fn narrow_divider_degrades_meta_before_hiding_collapse_button() {
         },
     );
     let narrow_line = line_string(&narrow_buf, narrow_panel, narrow_divider.y);
-    assert!(narrow_line.contains("├─ todo ─"), "{narrow_line}");
+    assert!(narrow_line.contains("├todo─"), "{narrow_line}");
     assert!(!narrow_line.contains("[~]"), "{narrow_line}");
     assert!(narrow_line.contains("[▼]"), "{narrow_line}");
 }

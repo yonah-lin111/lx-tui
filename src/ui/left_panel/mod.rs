@@ -382,7 +382,8 @@ fn add_button_area(sidebar: Rect) -> Option<Rect> {
     let x = mode.x.checked_sub(width.saturating_add(1))?;
     let min_x = widgets::border_text::left_padded_start(sidebar.x)
         .saturating_add(text::SIDEBAR_TITLE.chars().count() as u16)
-        .saturating_add(widgets::border_text::TEXT_PAD * 2);
+        .saturating_add(widgets::border_text::TEXT_PAD * 2)
+        .saturating_add(1);
     (x >= min_x).then_some(Rect::new(x, sidebar.y, width, 1))
 }
 

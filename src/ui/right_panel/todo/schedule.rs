@@ -169,21 +169,20 @@ pub(super) fn render_divider_labels(panel: Rect, buf: &mut Buffer, state: &AppSt
     }
 
     let date_str = state.todo.selected_date().replace('-', "/");
-    let left_text = format!(" {date_str} ");
-    let left_w = u16::try_from(UnicodeWidthStr::width(left_text.as_str())).unwrap_or(u16::MAX);
-    let left_x = inner.x.saturating_add(1);
+    let left_w = u16::try_from(UnicodeWidthStr::width(date_str.as_str())).unwrap_or(u16::MAX);
+    let left_x = inner.x;
     if left_x.saturating_add(left_w) <= inner.right() {
         let left_rect = Rect::new(left_x, divider_y, left_w, 1);
         buf.set_style(left_rect, Style::reset());
-        write_inline(buf, left_rect, left_x, &left_text, style::border_title());
+        write_inline(buf, left_rect, left_x, &date_str, style::border_title());
     }
 
     let week = crate::db::todo::week_dates(state.todo.selected_date());
     let mon_day = crate::db::todo::day_of_month(&week[0]);
     let sun_day = crate::db::todo::day_of_month(&week[6]);
-    let right_text = format!(" {:02}-{:02} ", mon_day, sun_day);
+    let right_text = format!("{:02}-{:02}", mon_day, sun_day);
     let right_w = u16::try_from(UnicodeWidthStr::width(right_text.as_str())).unwrap_or(u16::MAX);
-    let right_x = inner.right().saturating_sub(1).saturating_sub(right_w);
+    let right_x = inner.right().saturating_sub(right_w);
 
     if right_x > left_x.saturating_add(left_w) {
         let right_rect = Rect::new(right_x, divider_y, right_w, 1);

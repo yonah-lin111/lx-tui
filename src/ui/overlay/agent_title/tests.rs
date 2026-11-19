@@ -227,8 +227,8 @@ fn renders_input_recent_rows_selection_and_buttons() {
         .map(|x| buffer[(x, rule_y)].symbol())
         .collect();
     assert!(
-        rule_row.starts_with("─ recent ─"),
-        "弹窗 recent 分割线左侧留 1 格 `─` + 左右各 1 空格: {rule_row}"
+        rule_row.starts_with("recent─"),
+        "弹窗 recent 分割线遵循紧凑格式（紧贴左缘、无外侧空格）: {rule_row}"
     );
     let list_y = shell.inner.y + 2;
     // 选中项是第二条（可见槽位 1），两行都铺 selection 底色。
