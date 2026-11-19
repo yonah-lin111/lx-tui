@@ -1,6 +1,6 @@
 # 主区纯终端化与 `lx` 独立终端 Agent 设计方案
 
-> 状态：**已实施、评审并验证**（2026-11-19）
+> 状态：**已合入 `dev`（merge `a304bddf`，已评审并清理 worktree）**（2026-11-19）
 > 规范依据：
 > - [`AGENTS.md`](../../../AGENTS.md)
 > - [`docs/standards/project-directory-structure.md`](../../standards/project-directory-structure.md)

@@ -163,6 +163,6 @@
 
 ## 实施结果（2026-11-19）
 
-- 阶段 1–5 全部落地并完成代码评审与 P0–P3 修复；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过。
-- `cargo test --lib` 全量通过（`6191 passed; 0 failed; 6 ignored`）；全量 14 个集成测试套（`lx_paste`、`cursor_steady`、`prompt_copy`、`terminal_wheel`、`trust_prompt` 等）全部通过；CLI `lx exec` 与 `./scripts/lx` 验证通过。
-- 实施偏差：保留 `PaneView` 枚举作为内部内容标记（`Terminal` 默认且 `split_pane` 固定新建 `Terminal`，`Lx` 仅独立窗口使用），以复用既有 lx 交互门控与测试；工作区窗格全部为 `Terminal`，切换按钮/菜单项/`SidebarAgentKind` 均已删除；OSC 0 模式前缀按当前入口/站点细分为 `lx-native` / `lx-hybrid` / `lx-automation` / `lx-web-*`。
+- 阶段 1–5 全部落地并经 `--no-ff` 合入 `dev`（merge `a304bddf`），已与 `4b6b4fb9`（侧栏 WS 工作区持久化、后台 PTY 懒启动、Agent 重启与退出保留生命周期）完成冲突解决与兼容性对齐；原 worktree `.worktrees/terminal-only-panes`、分支 `feature/terminal-only-panes` 及隔离开发库 `~/.lx-t-dev/db/worktrees/terminal-only-panes-31cff8e8/` 已清理。
+- 合入后 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过；`cargo test --lib` 通过 `6205` 项（6 ignored，仅 3 项 `dev` 基线既有的 `event::tests::workspace_history` 在主仓库运行时的路径断言失败，受影响全部模块全绿）；全量 15 个集成测试文件（65 passed, 2 ignored）与 `lx exec` / `./scripts/lx` CLI 实测全部通过。
+- 实施偏差：保留 `PaneView` 枚举作为内部内容标记（`Terminal` 默认且 `split_pane` 固定新建 `Terminal`，`Lx` 仅独立窗口使用），以复用既有 lx 交互门控与测试；工作区窗格全部为 `Terminal`，切换按钮/菜单项/`SidebarAgentKind` 均已删除；OSC 0 模式前缀按当前入口/站点细分为 `lx-native` / `lx-hybrid` / `lx-automation` / `lx-web-*`；`AgentKind::Lx` 与其他终端 Agent 同等支持侧栏右键 `Restart` 与带标题/绑定退出保留。

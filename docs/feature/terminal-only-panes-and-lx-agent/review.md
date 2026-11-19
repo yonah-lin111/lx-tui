@@ -1,8 +1,8 @@
 # 主区纯终端化与 `lx` 独立终端 Agent — 代码评审报告 (`review.md`)
 
-- **评审范围**：`feature/terminal-only-panes` 分支（worktree：`.worktrees/terminal-only-panes`，对比基准 `dev`），覆盖 CLI 双入口、PTY 嵌套环境变量、主区纯终端化、独立 `lx` 窗口运行时、`detect::AgentKind::Lx` 探测与 OSC 模式透传、主输入框权限展示与沙箱文案对齐（含提交 `e675fcdd` ~ `bb7912e4`）
+- **评审范围**：`feature/terminal-only-panes` 分支（worktree：`.worktrees/terminal-only-panes`，对比基准 `dev`），覆盖 CLI 双入口、PTY 嵌套环境变量、主区纯终端化、独立 `lx` 窗口运行时、`detect::AgentKind::Lx` 探测与 OSC 模式透传、主输入框权限展示与沙箱文案对齐（含提交 `e675fcdd` ~ `c4b581c6`）
 - **特性目录**：`docs/feature/terminal-only-panes-and-lx-agent/`
-- **合并状态**：待合并至 `dev`（修复与验证已在 `feature/terminal-only-panes` 完成）
+- **合并状态**：已通过 `--no-ff` 合入 `dev`（merge `a304bddf`，已解决与 `4b6b4fb9`「侧栏 WS 工作区增强与 Agents 生命周期管理」的合并冲突并完成兼容性对齐）；原 worktree `.worktrees/terminal-only-panes`、分支 `feature/terminal-only-panes` 及隔离开发库 `~/.lx-t-dev/db/worktrees/terminal-only-panes-31cff8e8/` 已清理
 - **关联文档**：[design.md](design.md) · [task.md](task.md)
 - **评审方式**：基于 `codegraph` 与 `codebase-memory-mcp` 检索调用链与爆炸半径，委派 3 个并行子 Agent 分别审计：
   1. CLI 路由、`lx` 二进制与 `scripts/lx`、独立 `lx` 事件循环、键鼠/粘贴与布局持久化；
@@ -194,3 +194,17 @@
 | `LX_TUI_PANE=1 target/debug/lx exec --ephemeral --json "Reply with exactly: PANE_CLI_OK"` | 即使处于窗格嵌套环境变量下，显式 CLI 子命令不被独立窗口劫持，正常返回 `"text":"PANE_CLI_OK"` |
 | `LX_TUI_PANE=1 target/debug/lx session list --limit 2 --json` | 正常输出当前工作区 JSON 会话列表 |
 | `(cd /private/.../T/opencode && ./scripts/lx session list --limit 1 --json)` | 保留调用方当前工作目录 `pwd` 并直接以 `target/debug/lx` 执行 CLI 查询（`"workspace": "/private/.../T/opencode"`） |
+
+### 3. 合入 `dev`（`a304bddf`）与 `4b6b4fb9` 兼容性对齐及回归结果
+
+- **跨分支兼容性对齐**：
+  - 统一 `AgentKind`（移除 `SidebarAgentKind`），使 `AgentKind::Lx` 无缝接入 `4b6b4fb9` 引入的 `MenuCommand::RestartAgent`（在独立 PTY 中运行 `lx` 支持原地重启）、`Pane::retained_terminal_agent()`（`agent_entry_count()` 与 `accepts_agent_title()` 同步纳入已退出保留态）与退出兜底标签 `"exited"`（未退出时继续显示 `agent_snapshot_label` 透传的 `lx-native` / `lx-web-*`）；
+  - `update_pane_agent` 与 `to_persisted_layout` 统一采用 `shlex::split` 解析带引号的内置回退命令（如 `'/.../lx-tui' chat`），避免快照匹配失败或重启丢失原命令；
+  - 移除 `src/event/mod.rs` 中的重复 `pump_mention_scan` / `pump_lx_mention_scan`，将 `src/event/standalone.rs` 统一切至 `super::commands::pump_lx_mention_scan`；保持所有改动生产文件行数均 `<= 995`（上限 `<= 1000`）；
+  - `src/db/service/layout.rs` 与 `tests.rs` 同时保留 `PersistedAgentSlot::Lx` 跳过、`terminal_agent_exited` 恢复保护及 `standalone_lx` 不覆写工作区布局。
+- **合入后全量验证（`dev` @ `a304bddf`）**：
+  - `cargo fmt --check`：通过
+  - `cargo clippy --all-targets -- -D warnings`：通过（0 warnings）
+  - `cargo test --lib`：**6205 passed**，6 ignored；3 项失败均为 `dev` 基线既有的 `event::tests::workspace_history`（主仓库存在时 `AppState::demo()` 记录了当前仓库目录），与本特性无关；受影响模块（`app::update::menu` 36/36、`app::update::pane` 4/4、`event::tests::agent_menu` 22/22、`ui::left_panel` 47/47、`db::service::layout` 5/5、`event::standalone`、`ui::standalone`、`detect`、`cli`）全部通过
+  - 全量 15 个集成测试文件（`tests/*.rs`）：全部通过（`65 passed; 0 failed; 2 ignored`）
+  - `dev` 构建产物 `target/debug/lx` 与 `./scripts/lx` CLI 实测（`lx chat --help`、`lx exec --ephemeral --json`、`LX_TUI_PANE=1 lx exec --ephemeral --json`、异地 `pwd` `./scripts/lx session list`）全部通过
