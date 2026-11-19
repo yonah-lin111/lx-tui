@@ -52,7 +52,6 @@ pub(crate) fn render_panes(
                 rect.y,
                 limit_x,
                 &[(clipped.as_str(), style::border_title())],
-                style::border_title(),
             )
         };
         if pane.kind == PaneKind::Terminal && pane.agent.is_some() {
@@ -126,14 +125,7 @@ fn render_border_right_label(
             .saturating_add(displayed_title_total)
             .saturating_add(1)
     };
-    widgets::border_text::paint_right_spans(
-        frame.buffer_mut(),
-        min_x,
-        end_x,
-        rect.y,
-        spans,
-        style::muted(),
-    );
+    widgets::border_text::paint_right_spans(frame.buffer_mut(), min_x, end_x, rect.y, spans);
 }
 
 /// 窗格标题：OSC 标题 → cwd → `pane N`。

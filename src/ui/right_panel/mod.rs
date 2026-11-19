@@ -201,14 +201,7 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
             (span.text.as_str(), span_style)
         })
         .collect();
-    widgets::border_text::paint_left_spans(
-        frame.buffer_mut(),
-        start,
-        row,
-        end,
-        &styled,
-        style::border_label_value(),
-    );
+    widgets::border_text::paint_left_spans(frame.buffer_mut(), start, row, end, &styled);
 }
 
 #[cfg(test)]

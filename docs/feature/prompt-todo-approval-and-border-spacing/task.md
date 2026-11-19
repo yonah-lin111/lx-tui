@@ -123,6 +123,21 @@
 
 ---
 
+## 补充修订（实机验收后 4 项精调）
+
+在实机验收并完成 4 轮 `grill-me` 边界确认后，对视觉与排版做如下收口：
+
+- [x] **S1 移除 Prompt 底部 Todo 栏内底间隔行**（`82721fb`）
+  - `src/app/prompt/geometry.rs::prompt_body_split_with_todo`：`desired = bound_todo_rows + 1`、`content_height = todo_height - 1`，正文最末行紧贴底边框，主区保底 2 行与 `body.height / 2` 上限不变；更新 `geometry/tests.rs`。
+- [x] **S2 右侧栏顶边框 Tab 改用 `│` 分隔并紧贴左角**（`8e7aaa3`）
+  - `src/ui/right_panel/mod.rs`：`tab_rects` 起排改为 `row.x + 1`，保留 `TAB_PAD = 1` 实心底色内边距；`paint_tabs` 在相邻可见 tab 间绘制边框色 `│`（`┌ Prompt │ Todo ───┐`），窄宽仅剩单 tab 时不画多余 `│`；更新 `right_panel/tests.rs`。
+- [x] **S3 左侧栏 `Agents` 分割线外框衔接符对齐右侧 `recent`/`todo`**（`0d45339`）
+  - `src/ui/left_panel/mod.rs::render_agents_header`：在侧栏左右边框列绘制 `├`/`┤`（展开与折叠态统一）；更新 `src/ui/tests.rs`。
+- [x] **S4 全 App 边框与规则行裸文字统一为紧凑格式（`EDGE_DASHES = 0, TEXT_PAD = 0`）**（`15adbfb`）
+  - `src/ui/widgets/border_text.rs` 及全部 10 处站点（`left_panel`、`panes`、`right_panel`、`recent`、`todo_bar`、`prompt/header`、`todo/schedule`、`agent_title`、`lx/input`、`lx/task/{btw,agents}`）统一为 `├todo───[▼]┤` / `┌Workspaces───` / `───agent:claude┐` / `───Workspace Write` 零空格零前导横线风格（带实心底色的 tab 与胶囊保留色块内边距）；同步更新全部 UI 单测（1607 passed）。
+
+---
+
 ## 阶段 4：规范文档同步与全量验证
 
 - [x] **4.1 更新规范文档**

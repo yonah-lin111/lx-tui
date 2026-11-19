@@ -67,7 +67,6 @@ pub fn render(buf: &mut Buffer, data: &RecentRender<'_>) {
             text::PROMPT_RECENT_SECTION_LABEL.trim(),
             style::border_title(),
         )],
-        style::border_title(),
     );
     if let Some(close) = close {
         buf.set_stringn(

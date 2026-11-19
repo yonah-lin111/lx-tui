@@ -23,7 +23,7 @@ pub const fn max_left_content_width(outer_width: u16) -> usize {
     outer_width.saturating_sub(2 + 2 * EDGE_DASHES + 2 * TEXT_PAD) as usize
 }
 
-/// 在水平线 `y` 上，自 `start_x` 起左对齐绘制 `<spans>`（外侧边距由 `TEXT_PAD` 控制），
+/// 在水平线 `y` 上，自 `start_x` 起左对齐绘制 `<spans>`（紧凑格式：无外侧空格），
 /// 严格限制不超过 `limit_x`（右开区间，调用方传入右角列或右侧按钮左缘）；
 /// 返回实际占用的总显示宽度，空间不足或内容为空时返回 0。
 pub fn paint_left_spans(
@@ -32,7 +32,6 @@ pub fn paint_left_spans(
     y: u16,
     limit_x: u16,
     spans: &[(&str, Style)],
-    pad_style: Style,
 ) -> u16 {
     let content_w: u16 = spans
         .iter()
@@ -43,14 +42,8 @@ pub fn paint_left_spans(
         return 0;
     }
     let mut x = start_x;
-    for _ in 0..TEXT_PAD {
-        x = paint_str(buf, x, y, " ", pad_style, limit_x);
-    }
     for (text, st) in spans {
         x = paint_str(buf, x, y, text, *st, limit_x);
-    }
-    for _ in 0..TEXT_PAD {
-        x = paint_str(buf, x, y, " ", pad_style, limit_x);
     }
     total_w
 }
@@ -63,7 +56,6 @@ pub fn paint_right_spans(
     end_x: u16,
     y: u16,
     spans: &[(&str, Style)],
-    pad_style: Style,
 ) -> u16 {
     let content_w: u16 = spans
         .iter()
@@ -77,14 +69,8 @@ pub fn paint_right_spans(
         return 0;
     }
     let mut x = start_x;
-    for _ in 0..TEXT_PAD {
-        x = paint_str(buf, x, y, " ", pad_style, end_x);
-    }
     for (text, st) in spans {
         x = paint_str(buf, x, y, text, *st, end_x);
-    }
-    for _ in 0..TEXT_PAD {
-        x = paint_str(buf, x, y, " ", pad_style, end_x);
     }
     total_w
 }
@@ -165,7 +151,6 @@ mod tests {
             0,
             24 - 1 - EDGE_DASHES,
             &[("Title", style)],
-            style,
         );
         assert_eq!(used, 5);
         let min_x = left_padded_start(0) + used + 1;
@@ -175,7 +160,6 @@ mod tests {
             24 - 1 - EDGE_DASHES,
             0,
             &[("agent:", style), ("claude", Style::default())],
-            Style::default(),
         );
         assert_eq!(right_used, 12);
         assert_eq!(row_string(&buf, 24), "┌Title─────agent:claude┐");
@@ -193,19 +177,11 @@ mod tests {
             0,
             8 - 1 - EDGE_DASHES,
             &[("LongTitle", Style::default())],
-            Style::default(),
         );
         assert_eq!(used, 0);
         assert_eq!(row_string(&buf, 8), "┌──────┐");
 
-        let right_used = paint_right_spans(
-            &mut buf,
-            6,
-            7,
-            0,
-            &[("ok", Style::default())],
-            Style::default(),
-        );
+        let right_used = paint_right_spans(&mut buf, 6, 7, 0, &[("ok", Style::default())]);
         assert_eq!(right_used, 0);
         assert_eq!(row_string(&buf, 8), "┌──────┐");
     }
@@ -219,7 +195,6 @@ mod tests {
             0,
             12 - 1 - EDGE_DASHES,
             &[("中文", Style::default())],
-            Style::default(),
         );
         assert_eq!(used, 4);
         assert_eq!(buf[(1, 0)].symbol(), "中");

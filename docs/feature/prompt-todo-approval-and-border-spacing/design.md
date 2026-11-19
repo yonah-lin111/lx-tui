@@ -1,6 +1,6 @@
 # Prompt Todo 布局重构、`lx` 会话级内存全放行审批与全 App 边框文字间距统一 — 设计
 
-> 状态：**已完成全部 4 阶段编码、测试与规范同步（位于 worktree `.worktrees/prompt-todo-approval-and-border-spacing` 分支 `feature/prompt-todo-approval-and-border-spacing`，待用户确认是否合并与实机验收）**
+> 状态：**已完成全部 4 阶段及实机验收 4 项精调编码、测试与规范同步（位于 worktree `.worktrees/prompt-todo-approval-and-border-spacing` 分支 `feature/prompt-todo-approval-and-border-spacing`，待用户确认是否合并）**
 > 关联文档：[task.md](task.md)
 > 分支基线：`dev`
 

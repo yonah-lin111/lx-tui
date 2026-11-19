@@ -54,7 +54,6 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Option<(u1
             area.y,
             title_limit,
             &[(clipped.as_str(), style::border_title())],
-            style::border_title(),
         );
     }
     if inner.width == 0 || inner.height == 0 {
@@ -598,7 +597,6 @@ fn render_agents_header(frame: &mut Frame<'_>, sidebar: Rect, row: Rect, button:
         row.y,
         limit_x,
         &[(text::SIDEBAR_AGENTS_TITLE, style::border_title())],
-        style::border_title(),
     );
 }
 

@@ -164,7 +164,6 @@ fn render_recent_rule(frame: &mut Frame<'_>, inner: Rect) {
             text::PROMPT_RECENT_SECTION_LABEL.trim(),
             style::muted_on_border(),
         )],
-        style::muted_on_border(),
     );
 }
 
