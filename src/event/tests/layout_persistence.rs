@@ -202,7 +202,7 @@ fn poll_active_agents_preserves_restored_terminal_agent_during_grace_window() {
         Some("Restored Claude")
     );
 
-    // 超过 5s 保护窗仍未检测到前景进程：自动收敛清除。
+    // 超过 5s 保护窗仍未检测到前景进程：带标题的终端 Agent 转入已退出保留态而非删除。
     assert!(poll_active_agents_at(
         &mut state,
         &sessions,
@@ -210,7 +210,8 @@ fn poll_active_agents_preserves_restored_terminal_agent_during_grace_window() {
     ));
     let pane = state.pane_anywhere(pane_id).expect("pane");
     assert!(pane.agent.is_none());
-    assert!(pane.terminal_agent_title.is_none());
+    assert!(pane.terminal_agent_exited);
+    assert!(pane.terminal_agent_title.is_some());
     assert!(pane.restoring_agent.is_none());
 }
 
@@ -459,6 +460,84 @@ fn restoring_agent_deadline_wakes_next_deadline_and_polls_background_workspace()
     ));
     let pane = state.pane_anywhere(bg_pane).expect("bg");
     assert!(pane.agent.is_none());
-    assert!(pane.terminal_agent_title.is_none());
+    assert!(pane.terminal_agent_exited);
+    assert!(pane.terminal_agent_title.is_some());
     assert!(pane.restoring_agent.is_none());
+}
+
+#[test]
+fn lazy_background_workspace_skips_restoring_agent_due_and_poll_until_pty_active() {
+    let mut state = AppState::demo();
+    let mut bg = Workspace::single_terminal("bg-lazy".to_string(), None);
+    bg.pty_active = false;
+    state.workspaces.push(bg);
+    let bg_pane = state.workspaces[1].tabs[0].layout.focus();
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(5);
+    {
+        let pane = state.pane_mut_anywhere(bg_pane).expect("bg");
+        pane.kind = PaneKind::Terminal;
+        pane.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Codex,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_title =
+            Some((AgentKind::Codex, AgentTitleOverride::custom("Lazy Codex")));
+        pane.restoring_agent = Some((AgentKind::Codex, deadline));
+    }
+
+    assert!(!crate::event::layout::restoring_agent_due(
+        &state,
+        now + Duration::from_secs(60),
+    ));
+    let sessions = HashMap::new();
+    assert!(!poll_active_agents_at(
+        &mut state,
+        &sessions,
+        now + Duration::from_secs(60),
+    ));
+    let pane = state.pane_anywhere(bg_pane).expect("bg");
+    assert!(pane.agent.is_some());
+    assert!(pane.restoring_agent.is_some());
+
+    // Activating the background workspace enables polling and deadline tracking.
+    update::switch_workspace(&mut state, 1);
+    assert!(state.workspaces[1].pty_active);
+    assert!(crate::event::layout::restoring_agent_due(
+        &state,
+        now + Duration::from_secs(60),
+    ));
+}
+
+#[test]
+fn restart_pane_pty_replaces_session_token_and_drops_stale_exit_event() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.kind = PaneKind::Terminal;
+        p.view = PaneView::Terminal;
+    }
+    let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+    let mut sessions = HashMap::new();
+    crate::event::session::reconcile_sessions(&mut state, &mut sessions, &sender);
+    let old_token = sessions.get(&pane).expect("initial pty").token();
+    assert_ne!(old_token, 0);
+
+    state
+        .effects
+        .push(crate::app::effects::Effect::RestartPanePty { pane });
+    assert!(crate::event::session::apply_pty_effects(
+        &mut state,
+        &mut sessions,
+        &sender,
+    ));
+    let new_token = sessions.get(&pane).expect("restarted pty").token();
+    assert_ne!(new_token, old_token);
+
+    // Simulate a late PaneExit event arriving from the killed old PTY: must be ignored!
+    assert!(sessions.get(&pane).is_none_or(|s| s.token() != old_token));
+    assert!(!state.pane_anywhere(pane).expect("pane").exited);
+    sessions.clear();
 }

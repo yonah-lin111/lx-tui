@@ -45,8 +45,8 @@ use crate::ui;
 /// 应用级事件：后台任务（PTY 读线程、提及扫描与 git 查询）经此汇入主循环。
 #[derive(Debug)]
 pub enum AppEvent {
-    PaneOutput(PaneId, Vec<u8>),
-    PaneExit(PaneId),
+    PaneOutput(PaneId, u64, Vec<u8>),
+    PaneExit(PaneId, u64),
     MentionScanned {
         /// 发起扫描的 prompt 编辑器标识；结果按此路由到显示中或挂起的草稿。
         prompt: PaneId,
@@ -277,6 +277,11 @@ async fn run_loop(
     let mut last_rects: Vec<(PaneId, Rect)> = Vec::new();
     let mut last_screen = Rect::ZERO;
     let mut last_compact = state.compact_restore.is_some();
+    let mut last_active_ws_tab = (
+        state.active_workspace,
+        state.active_workspace().active_tab,
+        state.active_workspace().tabs.len(),
+    );
     // UI 渲染缓存：跨帧复用历史几何快照；按窗格隔离，窗格集合变化时清理。
     let mut ui_cache = ui::RenderCache::default();
     // PTY 输出后的 cwd 去抖检查时刻；空闲时不设置、不轮询。
@@ -404,6 +409,7 @@ async fn run_loop(
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
+        dirty |= session::apply_pty_effects(state, &mut sessions, &sender);
         dirty |= layout::pump_with_layout_sync(state, persistence, &mut sessions, &sender);
         // 工作区集合、cwd（含 linked worktree / 子目录）或信任状态变化时精准刷新 AGENTS.md 与项目级 MCP。
         let current_agents_scopes = inventory::agents_md_scopes(state, persistence);
@@ -457,8 +463,8 @@ async fn run_loop(
         if state.sync_lx_inventory() {
             dirty = true;
         }
-        pump_mention_scan(state, &sender);
-        pump_lx_mention_scan(state, &sender);
+        commands::pump_mention_scan(state, &sender);
+        commands::pump_lx_mention_scan(state, &sender);
         git::pump_git_queries(state, &sender);
         let geometry = session::current_geometry(tui, state, &config)?;
         // 工具调用 loading 门槛按「窗格本帧是否可见」决定是否等一帧；每帧都刷新以避免首帧误判。
@@ -468,6 +474,12 @@ async fn run_loop(
         {
             dirty = true;
         }
+        session::reveal_ws_tab_if_changed(
+            state,
+            &geometry.view,
+            &mut last_active_ws_tab,
+            &mut dirty,
+        );
         if let Some(rows) = ui::agent_list_rows(&geometry.view, state)
             && update::clamp_agent_scroll(state, rows)
         {
@@ -582,8 +594,8 @@ async fn run_loop(
                         &mut ui_cache,
                         &mut dirty,
                     );
-                    pump_mention_scan(state, &sender);
-                    pump_lx_mention_scan(state, &sender);
+                    commands::pump_mention_scan(state, &sender);
+                    commands::pump_lx_mention_scan(state, &sender);
                     commands::pump_prompt_worktree(state, &sender, &mut git_inflight);
                     git::pump_git_queries(state, &sender);
                     commands::pump_referenced_requests(state, &sender);
@@ -709,13 +721,10 @@ fn handle_app_event(
     persistence: &Persistence,
 ) {
     match message {
-        AppEvent::PaneOutput(id, bytes) => {
-            let responses = update::feed_pane(state, id, &bytes);
-            if !responses.is_empty() {
-                session::write_to_pane(sessions, id, &responses);
-            }
+        AppEvent::PaneOutput(id, token, bytes) => {
+            session::handle_pane_output(state, sessions, id, token, &bytes);
         }
-        AppEvent::PaneExit(id) => update::mark_pane_exited(state, id),
+        AppEvent::PaneExit(id, token) => session::handle_pane_exit(state, sessions, id, token),
         AppEvent::MentionScanned {
             prompt,
             generation,
@@ -949,44 +958,6 @@ fn handle_app_event(
                 }
             }
         }
-    }
-}
-
-/// `@` 提及面板需要缓存且无在途扫描时，发起后台扫描并投递回主循环（未聚焦不扫）。
-fn pump_mention_scan(state: &mut AppState, sender: &mpsc::UnboundedSender<AppEvent>) {
-    if !state.prompt_focused() {
-        return;
-    }
-    let prompt = state.prompt.id();
-    let Some((generation, root)) = state.prompt.take_mention_scan_request() else {
-        return;
-    };
-    let sender = sender.clone();
-    tokio::task::spawn_blocking(move || {
-        let entries = crate::files::scan(&root);
-        let _ = sender.send(AppEvent::MentionScanned {
-            prompt,
-            generation,
-            entries,
-        });
-    });
-}
-
-/// lx `@` 面板需要扫描的窗格：取走请求并在后台按根扫描（同一根在 pane 内缓存）。
-fn pump_lx_mention_scan(state: &mut AppState, sender: &mpsc::UnboundedSender<AppEvent>) {
-    for (pane, owner, generation, root) in update::take_lx_mention_scan_requests(state) {
-        let sender = sender.clone();
-        let scan_root = root.clone();
-        tokio::task::spawn_blocking(move || {
-            let entries = crate::files::scan(&scan_root);
-            let _ = sender.send(AppEvent::LxMentionScanned {
-                pane,
-                owner,
-                generation,
-                root,
-                entries,
-            });
-        });
     }
 }
 

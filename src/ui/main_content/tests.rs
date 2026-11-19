@@ -111,6 +111,7 @@ fn pane_with(view: PaneView, terminal: Terminal) -> Pane {
         pending_launch: None,
         terminal_agent_command: None,
         restoring_agent: None,
+        terminal_agent_exited: false,
     }
 }
 

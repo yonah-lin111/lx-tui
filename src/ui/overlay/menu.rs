@@ -25,6 +25,19 @@ pub(crate) fn menu_title(state: &AppState, menu: &Menu) -> String {
             .get(*index)
             .map(|workspace| workspace.name.clone())
             .unwrap_or_else(|| text::MENU_TITLE_WORKSPACE.to_string()),
+        OverlayTarget::UnopenedWorktree(target) => target
+            .branch
+            .as_deref()
+            .map(|branch| branch.strip_prefix("worktree/").unwrap_or(branch))
+            .filter(|branch| !branch.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                target
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| text::MENU_TITLE_WORKSPACE.to_string()),
         OverlayTarget::WorkspaceHistory(index) => state
             .workspace_history
             .entries
@@ -181,6 +194,7 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
                 MenuCommand::NewPage => text::MENU_PAGE_NEW,
                 MenuCommand::ForkPage => text::MENU_PAGE_FORK,
                 MenuCommand::OpenWorkspaceHistory => text::MENU_OPEN_WORKSPACE_HISTORY,
+                MenuCommand::OpenWorktree => text::MENU_OPEN_WORKTREE,
                 MenuCommand::DeleteWorkspaceHistory if confirming => text::MENU_CONFIRM_DELETE,
                 MenuCommand::DeleteWorkspaceHistory => text::MENU_DELETE_WORKSPACE_HISTORY,
                 MenuCommand::DeleteMissingWorkspaces if confirming => {
@@ -189,6 +203,13 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
                 MenuCommand::DeleteMissingWorkspaces => text::MENU_DELETE_MISSING_WORKSPACES,
                 MenuCommand::EditAgentTitle => text::MENU_AGENT_EDIT_TITLE,
                 MenuCommand::NewAgent => text::MENU_AGENT_NEW,
+                MenuCommand::RestartAgent => {
+                    if confirming {
+                        text::MENU_CONFIRM_RESTART
+                    } else {
+                        text::MENU_RESTART_AGENT
+                    }
+                }
                 MenuCommand::RemoveAgentTitle => {
                     let bound = matches!(menu.target, OverlayTarget::Agent { bound: true, .. });
                     if bound {

@@ -213,6 +213,7 @@ impl Workspace {
                             model_variant,
                             terminal_agent_kind: None,
                             terminal_command: None,
+                            terminal_agent_exited: false,
                             title,
                             prompt_item_id,
                             prompt_page_id,
@@ -220,19 +221,32 @@ impl Workspace {
                     }
                 }
 
-                // 2. 终端外部 CLI Agent：包括已探测到的前景 Agent 与尚在 150ms 延迟队列内的启动命令。
-                let terminal_kind = pane.agent.as_ref().map(|snap| snap.kind).or_else(|| {
-                    pane.pending_launch.as_ref().and_then(|launch| {
-                        identify_agent(&launch.command).or_else(|| {
-                            launch
-                                .command
-                                .split_whitespace()
-                                .next()
-                                .and_then(identify_agent)
+                // 2. 终端外部 CLI Agent：包括已探测到的前景 Agent、尚在 150ms 延迟队列内的启动命令，
+                // 以及已退出但因带标题/Prompt 绑定而保留的条目。
+                let terminal_kind = pane
+                    .agent
+                    .as_ref()
+                    .map(|snap| snap.kind)
+                    .or_else(|| {
+                        pane.pending_launch.as_ref().and_then(|launch| {
+                            identify_agent(&launch.command).or_else(|| {
+                                launch
+                                    .command
+                                    .split_whitespace()
+                                    .next()
+                                    .and_then(identify_agent)
+                            })
                         })
                     })
-                });
+                    .or_else(|| {
+                        pane.terminal_agent_exited
+                            .then(|| pane.terminal_agent_title.as_ref().map(|(kind, _)| *kind))
+                            .flatten()
+                    });
                 if let Some(kind) = terminal_kind {
+                    let exited_retained = pane.agent.is_none()
+                        && pane.pending_launch.is_none()
+                        && pane.terminal_agent_exited;
                     let command = pane
                         .terminal_agent_command
                         .clone()
@@ -258,6 +272,7 @@ impl Workspace {
                         model_variant: None,
                         terminal_agent_kind: Some(agent_kind_to_str(kind).to_string()),
                         terminal_command: Some(command),
+                        terminal_agent_exited: exited_retained,
                         title,
                         prompt_item_id,
                         prompt_page_id,

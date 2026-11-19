@@ -173,6 +173,7 @@ fn right_click_terminal_agent_opens_agent_menu_not_pane_menu() {
         anchor,
         &[
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -208,6 +209,7 @@ fn terminal_agent_in_sole_pane_offers_edit_title_and_close() {
         anchor,
         &[
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -318,6 +320,7 @@ fn wheel_scroll_then_hover_and_right_click_use_new_row_offset() {
         anchor,
         &[
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -1164,4 +1167,76 @@ fn right_click_agents_scrollbar_does_not_open_menu_or_rescan_path() {
     ));
     assert!(state.overlay.is_none());
     assert_eq!(state.installed_agents, sentinel);
+}
+
+#[test]
+fn right_and_left_click_retained_exited_agent_in_sidebar_works_end_to_end() {
+    use crate::app::state::{AgentTitleOverride, PaneView, SidebarAgentKind};
+    use crate::app::update;
+    use crate::detect::PaneAgentSnapshot;
+
+    let (mut state, config, geo) = new_agent_state();
+    let pane = state.active_tab().layout.focus();
+    update::update_pane_agent(
+        &mut state,
+        pane,
+        Some(PaneAgentSnapshot {
+            kind: AgentKind::Claude,
+            state: AgentState::Working,
+            title: None,
+        }),
+    );
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .set_agent_title_override(
+            SidebarAgentKind::Terminal(AgentKind::Claude),
+            Some(AgentTitleOverride::custom("Exited Clickable")),
+        );
+    // Agent exits while keeping title -> retained exited item is the ONLY entry in workspace.
+    assert!(update::update_pane_agent(&mut state, pane, None));
+    assert_eq!(state.agent_entry_count(), 1);
+
+    let sections = ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
+        .expect("agents section");
+    let col = sections.agents.x + 2;
+    let row = sections.agents.y;
+
+    // Right click hits the retained exited agent item (NOT blank agents area) and shows Restart.
+    assert!(send_mouse(
+        &mut state,
+        &geo,
+        &config,
+        MouseEventKind::Down(MouseButton::Right),
+        col,
+        row,
+    ));
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("agent context menu expected");
+    };
+    assert!(
+        matches!(menu.target, OverlayTarget::Agent { pane: target, .. } if target == pane),
+        "must target the exited agent, got {:?}",
+        menu.target
+    );
+    assert!(menu.commands.contains(&MenuCommand::RestartAgent));
+
+    // Close menu, switch to another tab, then left click the retained exited item -> jumps back.
+    state.overlay = None;
+    update::create_tab(&mut state);
+    assert_eq!(state.active_workspace().active_tab, 1);
+    assert!(send_mouse(
+        &mut state,
+        &geo,
+        &config,
+        MouseEventKind::Down(MouseButton::Left),
+        col,
+        row,
+    ));
+    assert_eq!(state.active_workspace().active_tab, 0);
+    assert_eq!(state.active_tab().layout.focus(), pane);
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").view,
+        PaneView::Terminal
+    );
 }

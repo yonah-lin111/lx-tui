@@ -4,6 +4,18 @@ use std::path::PathBuf;
 
 use crate::tiling::PaneId;
 
+/// 打开 worktree 通过信任校验后的续作动作。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WorktreeOpenAction {
+    /// 仅打开并切换到该工作区。
+    #[default]
+    Focus,
+    /// 打开工作区并追加一个新终端标签。
+    NewTerminal,
+    /// 打开工作区并展开/聚焦 Prompt 面板。
+    OpenPrompt,
+}
+
 /// 信任检查触发场景；决定“信任”后的续作与“拒绝”后的回退。
 ///
 /// 启动进入的信任门在系统控制台完成（进入 TUI 前，见 `db::service`），不使用此浮层；
@@ -23,6 +35,8 @@ pub enum TrustTrigger {
         repo_root: PathBuf,
         /// 主 checkout 分支；linked worktree 状态栏展示用。
         main_branch: Option<String>,
+        /// 打开工作区后执行的菜单后续动作。
+        after: WorktreeOpenAction,
     },
     /// 从历史列表打开工作区：信任后创建/切换，拒绝则留在历史列表并提示。
     OpenWorkspaceHistory { path: PathBuf, name: String },

@@ -14,9 +14,9 @@ use crate::tiling::PaneId;
 
 use super::{AppEvent, session};
 
-/// 是否有启动恢复的终端 Agent 5 秒宽限截止时刻已到期。
+/// 是否有已激活 PTY 工作区中启动恢复的终端 Agent 5 秒宽限截止时刻已到期。
 pub(crate) fn restoring_agent_due(state: &AppState, now: Instant) -> bool {
-    state.all_pane_ids().into_iter().any(|id| {
+    state.all_active_pty_pane_ids().into_iter().any(|id| {
         state.pane_anywhere(id).is_some_and(|pane| {
             pane.kind == PaneKind::Terminal
                 && !pane.exited

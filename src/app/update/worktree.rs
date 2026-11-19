@@ -9,7 +9,7 @@ use crate::app::state::{
     unique_workspace_name, workspace_label,
 };
 use crate::app::toast::{Toast, ToastKind};
-use crate::app::trust::TrustTrigger;
+use crate::app::trust::{TrustTrigger, WorktreeOpenAction};
 use crate::git;
 use crate::ui::text;
 
@@ -180,6 +180,7 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
 /// 保证父项始终位于全部子项之前；激活索引随插入平移。返回插入的主工作区索引。
 pub fn ensure_main_workspace(state: &mut AppState, index: usize) -> Option<usize> {
     let child = state.workspaces.get(index)?;
+    let child_pty_active = child.pty_active;
     let git = child.git.as_ref()?;
     if !git.is_linked {
         return None;
@@ -219,6 +220,7 @@ pub fn ensure_main_workspace(state: &mut AppState, index: usize) -> Option<usize
     });
     let mut workspace = Workspace::single_terminal(name, Some(repo_root.clone()));
     workspace.name_is_manual = saved_manual.is_some();
+    workspace.pty_active = child_pty_active;
     workspace.git = Some(WorkspaceGit {
         repo_root: repo_root.clone(),
         checkout_path: repo_root.clone(),
@@ -239,6 +241,35 @@ pub fn ensure_main_workspace(state: &mut AppState, index: usize) -> Option<usize
         state.prompt_pinned = Some(pinned + 1);
     }
     Some(insert_at)
+}
+
+/// 信任通过后打开 worktree checkout，并按菜单动作决定是否额外新建终端或打开 Prompt。
+pub(super) fn open_worktree_checkout_with_action(
+    state: &mut AppState,
+    path: PathBuf,
+    branch: Option<String>,
+    is_linked: bool,
+    repo_root: PathBuf,
+    main_branch: Option<String>,
+    after: WorktreeOpenAction,
+) {
+    if !path.is_dir() {
+        prune_missing_unopened_worktree(state, &repo_root, &path);
+        return;
+    }
+    let canonical = canonical_or_original(&path);
+    open_worktree_checkout(state, path, branch, is_linked, repo_root, main_branch);
+    match after {
+        WorktreeOpenAction::Focus => {}
+        WorktreeOpenAction::NewTerminal => {
+            state
+                .effects
+                .push(Effect::CreateTerminalInWorkspace { path: canonical });
+        }
+        WorktreeOpenAction::OpenPrompt => {
+            super::open_prompt_for_workspace(state, state.active_workspace);
+        }
+    }
 }
 
 /// 信任通过后打开 worktree checkout：按 checkout 创建新工作区并激活；
@@ -328,9 +359,8 @@ pub(super) fn open_worktree_checkout(
         swap_display_prompt(state, from, child);
     }
     clear_selection(state);
+    super::workspace::reset_workspace_switch_transient_state(state, true);
     super::focus::focus_panes(state);
-    // 新工作区直接激活（不经 switch_workspace），新 lx 窗格同样需要立即解析模型。
-    super::chat::refresh_active_tab_lx_status(state);
     ensure_main_workspace(state, child);
 }
 
@@ -367,42 +397,34 @@ pub fn toggle_git_worktrees(state: &mut AppState, target: usize) {
 /// 点击侧栏灰色未打开 worktree：已打开则直接切换，目录缺失时清理失效缓存并告警，
 /// 否则走信任校验按需打开并激活。
 pub fn open_unopened_worktree(state: &mut AppState, target: UnopenedWorktreeTarget) {
+    open_unopened_worktree_with_action(state, target, WorktreeOpenAction::Focus);
+}
+
+/// 从未打开 worktree 右键菜单按指定动作打开 worktree：支持仅打开、追加终端标签或展开 Prompt。
+pub fn open_unopened_worktree_with_action(
+    state: &mut AppState,
+    target: UnopenedWorktreeTarget,
+    action: WorktreeOpenAction,
+) {
+    state.workspace_unopened_hover = None;
     if let Some(index) = open_workspace_for_checkout(state, &target.path) {
-        switch_workspace(state, index);
-        super::focus::focus_panes(state);
+        match action {
+            WorktreeOpenAction::Focus => {
+                switch_workspace(state, index);
+                super::focus::focus_panes(state);
+            }
+            WorktreeOpenAction::NewTerminal => {
+                super::create_terminal_in_workspace(state, index);
+            }
+            WorktreeOpenAction::OpenPrompt => {
+                super::open_prompt_for_workspace(state, index);
+            }
+        }
         ensure_main_workspace(state, index);
         return;
     }
-    state.workspace_unopened_hover = None;
     if !target.path.is_dir() {
-        if let Some(entries) = state.repo_worktrees.get_mut(&target.repo_root) {
-            entries.retain(|entry| !same_checkout_path(&entry.path, &target.path));
-        }
-        if !state.repo_has_linked_worktrees(&target.repo_root) {
-            state
-                .shown_git_worktrees
-                .retain(|root| *root != target.repo_root);
-            state
-                .collapsed_groups
-                .retain(|group| *group != target.repo_root);
-        }
-        if let Some(main_cwd) = state.workspaces.iter().find_map(|ws| {
-            ws.git
-                .as_ref()
-                .filter(|git| !git.is_linked && git.repo_root == target.repo_root)
-                .and_then(|_| ws.cwd.clone())
-        }) {
-            request_git_refresh(state, &main_cwd);
-        }
-        show_toast(
-            state,
-            Toast::new(
-                ToastKind::Danger,
-                text::TOAST_DIRECTORY_NOT_FOUND,
-                None,
-                Instant::now(),
-            ),
-        );
+        prune_missing_unopened_worktree(state, &target.repo_root, &target.path);
         return;
     }
     let path = canonical_or_original(&target.path);
@@ -416,8 +438,46 @@ pub fn open_unopened_worktree(state: &mut AppState, target: UnopenedWorktreeTarg
             is_linked: true,
             repo_root,
             main_branch: target.main_branch,
+            after: action,
         },
     });
+}
+
+fn prune_missing_unopened_worktree(state: &mut AppState, repo_root: &Path, path: &Path) {
+    let canon_root = canonical_or_original(repo_root);
+    if let Some(entries) = state.repo_worktrees.get_mut(repo_root) {
+        entries.retain(|entry| !same_checkout_path(&entry.path, path));
+    }
+    if canon_root != repo_root
+        && let Some(entries) = state.repo_worktrees.get_mut(&canon_root)
+    {
+        entries.retain(|entry| !same_checkout_path(&entry.path, path));
+    }
+    if !state.repo_has_linked_worktrees(repo_root) {
+        state
+            .shown_git_worktrees
+            .retain(|root| !same_checkout_path(root, repo_root));
+        state
+            .collapsed_groups
+            .retain(|group| !same_checkout_path(group, repo_root));
+    }
+    if let Some(main_cwd) = state.workspaces.iter().find_map(|ws| {
+        ws.git
+            .as_ref()
+            .filter(|git| !git.is_linked && same_checkout_path(&git.repo_root, repo_root))
+            .and_then(|_| ws.cwd.clone())
+    }) {
+        request_git_refresh(state, &main_cwd);
+    }
+    show_toast(
+        state,
+        Toast::new(
+            ToastKind::Danger,
+            text::TOAST_DIRECTORY_NOT_FOUND,
+            None,
+            Instant::now(),
+        ),
+    );
 }
 
 /// 切换工作区分组折叠：按仓库根路径记录；仅当开启列表或存在已打开子项时生效。

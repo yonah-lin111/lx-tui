@@ -433,7 +433,7 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         .then(|| Instant::now() + std::time::Duration::from_secs(1));
     // 新建 Agent 标签的启动命令：空闲等待必须由这个到期点唤醒，否则会睡到下一个事件。
     let agent_launch = state
-        .all_pane_ids()
+        .all_active_pty_pane_ids()
         .into_iter()
         .filter_map(|pane| state.pane_anywhere(pane))
         .filter_map(|target| target.pending_launch.as_ref())
@@ -441,7 +441,7 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         .min();
     // 启动恢复的终端 Agent 5 秒宽限截止时刻：无新输出时也必须按时唤醒收敛幽灵条目。
     let restoring_agent = state
-        .all_pane_ids()
+        .all_active_pty_pane_ids()
         .into_iter()
         .filter_map(|pane| state.pane_anywhere(pane))
         .filter(|target| target.kind == crate::app::state::PaneKind::Terminal && !target.exited)

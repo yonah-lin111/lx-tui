@@ -1366,3 +1366,55 @@ fn v34_database_upgrades_to_v35_workspace_layout_and_cascades_delete() {
         .expect("version");
     assert_eq!(version_reopened, SCHEMA_VERSION);
 }
+
+#[test]
+fn v36_database_upgrades_to_v37_with_active_ws_tables_and_agent_exited_column() {
+    let path = temp_db_path("v36-to-v37");
+    let dir = path.parent().expect("parent").to_path_buf();
+
+    {
+        let base_db = Database::open(&path).expect("seed base");
+        drop(base_db);
+        let conn = Connection::open(&path).expect("open raw");
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             DROP TABLE IF EXISTS workspace_open;
+             DROP TABLE IF EXISTS workspace_git_group_state;
+             ALTER TABLE workspace_agent DROP COLUMN terminal_agent_exited;
+             PRAGMA user_version = 36;
+             PRAGMA foreign_keys = ON;",
+        )
+        .expect("downgrade to v36");
+    }
+
+    let database = Database::open(&path).expect("upgrade v36 -> v37");
+    let version: i64 = database
+        .connection()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version");
+    assert_eq!(version, SCHEMA_VERSION);
+
+    for table in ["workspace_open", "workspace_git_group_state"] {
+        let exists: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                rusqlite::params![table],
+                |row| row.get(0),
+            )
+            .expect("table check");
+        assert_eq!(exists, 1, "{table} must exist after v37 migration");
+    }
+
+    let col_exists: i64 = database
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('workspace_agent') WHERE name = 'terminal_agent_exited'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("col check");
+    assert_eq!(col_exists, 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

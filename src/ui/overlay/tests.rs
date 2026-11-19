@@ -368,6 +368,38 @@ fn agent_remove_title_label_follows_binding_and_confirmation() {
 }
 
 #[test]
+fn unopened_worktree_menu_title_strips_prefix_and_falls_back_to_dir_name() {
+    let state = AppState::demo();
+    let branch_menu = Menu {
+        anchor: (0, 0),
+        target: OverlayTarget::UnopenedWorktree(crate::app::state::UnopenedWorktreeTarget {
+            repo_root: PathBuf::from("/repo"),
+            path: PathBuf::from("/repo/.worktrees/wt-a"),
+            branch: Some("worktree/feat-x".to_string()),
+            main_branch: Some("main".to_string()),
+        }),
+        commands: vec![MenuCommand::OpenWorktree],
+        selected: 0,
+        confirming: false,
+    };
+    assert_eq!(menu_title(&state, &branch_menu), "feat-x");
+
+    let detached_menu = Menu {
+        anchor: (0, 0),
+        target: OverlayTarget::UnopenedWorktree(crate::app::state::UnopenedWorktreeTarget {
+            repo_root: PathBuf::from("/repo"),
+            path: PathBuf::from("/repo/.worktrees/wt-detached"),
+            branch: None,
+            main_branch: Some("main".to_string()),
+        }),
+        commands: vec![MenuCommand::OpenWorktree],
+        selected: 0,
+        confirming: false,
+    };
+    assert_eq!(menu_title(&state, &detached_menu), "wt-detached");
+}
+
+#[test]
 fn agent_remove_title_label_stays_frozen_after_binding_cleared() {
     let mut state = agent_menu_state(AgentTitleOverride {
         text: "Auth Flow".to_string(),

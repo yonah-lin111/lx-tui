@@ -139,8 +139,10 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                     "  ".to_string()
                 };
                 let item_style = style::text().patch(highlight);
+                let worktree_style = highlight.patch(style::workspace_worktree());
+                let content_style = if *child { worktree_style } else { item_style };
                 // 组父项之外的普通顶层项用 `•`；分组父项小三角未开启列表时默认色、开启后蓝色；
-                // 树形子项去掉 `•`。
+                // 已打开树形子项（含连接符与分支名）使用非加粗青色，去掉 `•`。
                 let flat_item = !*parent && !*child;
                 let prefix_style = if *parent {
                     if *git_worktrees_shown {
@@ -148,6 +150,8 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                     } else {
                         item_style
                     }
+                } else if *child {
+                    worktree_style
                 } else if flat_item && !active {
                     highlight.patch(style::muted_on_border())
                 } else {
@@ -196,7 +200,7 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                 }
                 spans.push(Span::styled(
                     text::ellipsize(&label, name_width),
-                    item_style,
+                    content_style,
                 ));
                 if !index_text.is_empty() {
                     spans.push(Span::styled(index_text, mark_style));
@@ -593,6 +597,8 @@ pub struct AgentListItem<'a> {
     pub pane_id: PaneId,
     pub kind: SidebarAgentKind,
     pub state: AgentState,
+    /// 终端 CLI Agent 是否已退出（第一行改为展示兜底名称，不再显示原 Agent 名）。
+    pub exited: bool,
     /// 第二行标题：只来自内存覆盖（Recent 页快照或自定义输入），无覆盖为 None。
     pub title: Option<&'a str>,
     /// 标题绑定页的模板状态（与 Prompt Recent 状态色一致）；自定义标题为 None。
@@ -616,6 +622,7 @@ pub fn agent_items<'a>(state: &'a AppState) -> Vec<AgentListItem<'a>> {
                 pane_id: entry.pane_id,
                 kind: entry.kind,
                 state: entry.state,
+                exited: entry.exited,
                 title,
                 status,
             }
@@ -820,18 +827,25 @@ fn agent_list_items<'a>(
         // 条目模型与 `agent_location` 的窗格序号均为 0 基，显示时统一 +1。
         let location = text::agent_location(item.tab_index, item.pane_index);
         let fixed = marker.chars().count() + dot.chars().count() + location.chars().count();
-        let name = text::ellipsize(
-            text::sidebar_agent_label(item.kind),
-            width.saturating_sub(fixed + 1),
-        );
+        let label = if item.exited {
+            text::AGENT_EXITED_LABEL
+        } else {
+            text::sidebar_agent_label(item.kind)
+        };
+        let name = text::ellipsize(label, width.saturating_sub(fixed + 1));
         let padding = width.saturating_sub(fixed + name.chars().count());
         let marker_style = style::strong().patch(highlight);
         // 状态圆点特殊色叠在行底之上：hover 只提供背景，不覆盖运行/阻塞状态色。
         let dot_style = highlight.patch(style::agent_status(item.state));
+        let name_style = if item.exited {
+            style::muted().patch(highlight)
+        } else {
+            style::strong().patch(highlight)
+        };
         let mut lines = vec![Line::from(vec![
             Span::styled(marker, marker_style),
             Span::styled(dot, dot_style),
-            Span::styled(name, style::strong().patch(highlight)),
+            Span::styled(name, name_style),
             Span::styled(" ".repeat(padding), Style::default().patch(highlight)),
             Span::styled(location, style::muted().patch(highlight)),
         ])];

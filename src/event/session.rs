@@ -2,11 +2,13 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 
+use crate::app::effects::Effect;
 use crate::app::state::{AppState, PaneKind, home_dir, workspace_label};
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
@@ -185,7 +187,7 @@ pub(crate) fn poll_active_agents_at(
 ) -> bool {
     let mut changed = false;
     let mut ids = state.active_pane_ids();
-    for id in state.all_pane_ids() {
+    for id in state.all_active_pty_pane_ids() {
         if !ids.contains(&id)
             && state
                 .pane_anywhere(id)
@@ -231,6 +233,41 @@ pub(crate) fn poll_active_agents_at(
     changed
 }
 
+static NEXT_PTY_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+/// 执行终端 PTY 生命周期效应（`RestartPanePty`）：先杀掉并移除旧 PTY，再立即原地重建。
+pub(crate) fn apply_pty_effects(
+    state: &mut AppState,
+    sessions: &mut HashMap<PaneId, PtySession>,
+    sender: &mpsc::UnboundedSender<AppEvent>,
+) -> bool {
+    if !state
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::RestartPanePty { .. }))
+    {
+        return false;
+    }
+    let effects = std::mem::take(&mut state.effects);
+    let mut remaining = Vec::with_capacity(effects.len());
+    let mut restarted = false;
+    for effect in effects {
+        if let Effect::RestartPanePty { pane } = effect {
+            if let Some(mut old) = sessions.remove(&pane) {
+                old.kill();
+            }
+            restarted = true;
+        } else {
+            remaining.push(effect);
+        }
+    }
+    state.effects = remaining;
+    if restarted {
+        reconcile_sessions(state, sessions, sender);
+    }
+    restarted
+}
+
 /// 按状态对齐 PTY 会话：新增终端窗格启动会话，被移除或非终端的窗格终止会话；幂等。
 pub(crate) fn reconcile_sessions(
     state: &mut AppState,
@@ -246,7 +283,7 @@ pub(crate) fn reconcile_sessions(
         }
         alive
     });
-    for id in state.all_pane_ids() {
+    for id in state.all_active_pty_pane_ids() {
         if sessions.contains_key(&id) {
             continue;
         }
@@ -259,15 +296,17 @@ pub(crate) fn reconcile_sessions(
         let size = pane.terminal.size();
         let sink = sender.clone();
         let cwd = state.workspace_cwd_for_pane(id);
+        let token = NEXT_PTY_TOKEN.fetch_add(1, Ordering::Relaxed);
         let result = PtySession::spawn(id, size.cols, size.rows, cwd, move |event| {
             let message = match event {
-                PtyEvent::Output(bytes) => AppEvent::PaneOutput(id, bytes),
-                PtyEvent::Exited => AppEvent::PaneExit(id),
+                PtyEvent::Output(bytes) => AppEvent::PaneOutput(id, token, bytes),
+                PtyEvent::Exited => AppEvent::PaneExit(id, token),
             };
             let _ = sink.send(message);
         });
         match result {
-            Ok(session) => {
+            Ok(mut session) => {
+                session.set_token(token);
                 sessions.insert(id, session);
                 let spawn_now = Instant::now();
                 if let Some(pane) = state.pane_mut_anywhere(id) {
@@ -299,6 +338,40 @@ pub(crate) fn resize_sessions(
     }
 }
 
+/// 处理 PTY 读线程回传的输出字节；仅当会话代号仍匹配当前活跃 PTY 时喂入终端。
+pub(crate) fn handle_pane_output(
+    state: &mut AppState,
+    sessions: &mut HashMap<PaneId, PtySession>,
+    id: PaneId,
+    token: u64,
+    bytes: &[u8],
+) {
+    if sessions
+        .get(&id)
+        .is_some_and(|session| session.token() == token)
+    {
+        let responses = update::feed_pane(state, id, bytes);
+        if !responses.is_empty() {
+            write_to_pane(sessions, id, &responses);
+        }
+    }
+}
+
+/// 处理 PTY 读线程回传的退出事件；丢弃已被重启/替换的旧 PTY 迟到 EOF。
+pub(crate) fn handle_pane_exit(
+    state: &mut AppState,
+    sessions: &HashMap<PaneId, PtySession>,
+    id: PaneId,
+    token: u64,
+) {
+    if sessions
+        .get(&id)
+        .is_some_and(|session| session.token() == token)
+    {
+        update::mark_pane_exited(state, id);
+    }
+}
+
 /// 向指定窗格对应的 PTY 会话写入字节。
 pub(crate) fn write_to_pane(sessions: &mut HashMap<PaneId, PtySession>, id: PaneId, bytes: &[u8]) {
     if let Some(session) = sessions.get_mut(&id)
@@ -326,7 +399,7 @@ pub(crate) fn flush_pending_agent_launches_at(
     now: Instant,
 ) -> bool {
     let mut launches = Vec::new();
-    for id in state.all_pane_ids() {
+    for id in state.all_active_pty_pane_ids() {
         let Some(pane) = state.pane_mut_anywhere(id) else {
             continue;
         };
@@ -387,4 +460,27 @@ pub(crate) fn reveal_active_tab(state: &mut AppState, view: &ui::layout::ViewLay
     let offset = ui::tab_bar::reveal_scroll(&tab_bar, workspace);
     let max = tab_bar.max_scroll;
     update::set_tab_scroll(state, offset, max);
+}
+
+/// 当异步效应（如工作区恢复/新建终端标签）改变了当前工作区或激活标签时，补齐滚入可视区。
+pub(crate) fn reveal_ws_tab_if_changed(
+    state: &mut AppState,
+    view: &ui::layout::ViewLayout,
+    last: &mut (usize, usize, usize),
+    dirty: &mut bool,
+) {
+    let current = (
+        state.active_workspace,
+        state.active_workspace().active_tab,
+        state.active_workspace().tabs.len(),
+    );
+    if current == *last {
+        return;
+    }
+    if current.0 != last.0 {
+        ensure_workspace_visible(state, view);
+    }
+    reveal_active_tab(state, view);
+    *last = current;
+    *dirty = true;
 }

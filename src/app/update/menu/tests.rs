@@ -205,6 +205,7 @@ fn terminal_agent_menu_offers_close_with_multiple_panes() {
         menu_commands(&state),
         vec![
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent
         ]
@@ -228,6 +229,7 @@ fn terminal_agent_menu_offers_close_for_last_pane() {
         menu_commands(&state),
         vec![
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent
         ]
@@ -297,6 +299,7 @@ fn terminal_bound_title_adds_open_prompt_and_opens_page() {
         menu_commands(&state),
         vec![
             MenuCommand::NewAgent,
+            MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
             MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,

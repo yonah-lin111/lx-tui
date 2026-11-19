@@ -239,6 +239,7 @@ pub const WORKSPACE_HISTORY_SEARCH_PLACEHOLDER: &str = "search workspaces…";
 pub const WORKSPACE_HISTORY_EMPTY: &str = "no workspaces yet";
 pub const WORKSPACE_HISTORY_NO_MATCHES: &str = "no matching workspaces";
 pub const MENU_OPEN_WORKSPACE_HISTORY: &str = "Open";
+pub const MENU_OPEN_WORKTREE: &str = "Open";
 pub const MENU_DELETE_WORKSPACE_HISTORY: &str = "Delete";
 pub const MENU_DELETE_MISSING_WORKSPACES: &str = "Delete missing";
 pub const MENU_CONFIRM_DELETE_MISSING_WORKSPACES: &str = "Confirm delete missing";
@@ -289,6 +290,8 @@ pub const MENU_SWITCH_TO_WORKSPACE_CWD: &str = "Switch to ws path";
 pub const MENU_SYNC_WS_TO_TERMINAL_CWD: &str = "Sync ws to terminal path";
 pub const MENU_COPY_PATH: &str = "Copy path";
 pub const MENU_CLOSE_PANE: &str = "Close";
+/// 侧栏 Agents 条目在终端 CLI Agent 退出保留态下第一行的兜底名称。
+pub const AGENT_EXITED_LABEL: &str = "exited";
 /// Agents 分区第二行无标题占位与条目右键菜单。
 pub const AGENT_NO_TITLE: &str = "(no title)";
 pub const MENU_AGENT_EDIT_TITLE: &str = "Edit title";
@@ -301,6 +304,9 @@ pub const MENU_AGENT_REMOVE_TITLE: &str = "Remove title";
 /// 侧栏 Agents：移除自定义标题的行内二次确认文案。
 pub const MENU_CONFIRM_REMOVE_TITLE: &str = "Confirm remove title";
 pub const MENU_AGENT_CLOSE: &str = "Close";
+/// 侧栏 Agents：重启终端 CLI Agent 及其行内二次确认文案。
+pub const MENU_RESTART_AGENT: &str = "Restart";
+pub const MENU_CONFIRM_RESTART: &str = "Confirm restart";
 /// 侧栏 Agents：选择已安装的 CLI Agent 新建标签。
 pub const MENU_AGENT_NEW: &str = "New agent";
 /// Agents 列表空白区域右键菜单标题。

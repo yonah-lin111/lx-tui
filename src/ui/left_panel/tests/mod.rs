@@ -905,7 +905,7 @@ fn terminal_agent_title_ignores_osc_and_clears_override_on_kind_change() {
     );
     assert_eq!(agent_items(&state)[0].title, Some("My claude"));
 
-    // AgentKind 变化：覆盖清空，不回退新种类的 OSC 标题。
+    // 同窗格切换为其他 CLI Agent：无缝继承标题与绑定并同步 AgentKind，仍不回退新种类的 OSC 标题。
     update::update_pane_agent(
         &mut state,
         pane,
@@ -915,12 +915,12 @@ fn terminal_agent_title_ignores_osc_and_clears_override_on_kind_change() {
             title: Some("Codex CLI".to_string()),
         }),
     );
-    assert_eq!(agent_items(&state)[0].title, None);
+    assert_eq!(agent_items(&state)[0].title, Some("My claude"));
     let line = agent_item_line(&state, 0, 1);
-    assert!(line.contains(text::AGENT_NO_TITLE), "{line:?}");
+    assert!(line.contains("My claude"), "{line:?}");
     assert!(
-        !line.contains("My claude") && !line.contains("Codex CLI"),
-        "AgentKind 变化必须清空终端标题覆盖且不回退 OSC: {line:?}"
+        !line.contains("Codex CLI"),
+        "切换 AgentKind 继承原覆盖且不回退新 OSC: {line:?}"
     );
 }
 
@@ -1307,4 +1307,5 @@ fn flat_item_icon_is_muted_until_workspace_is_active() {
     assert_eq!(cell.bg, ratatui::style::Color::Indexed(240));
 }
 
+mod agents_lifecycle;
 mod git_worktrees;

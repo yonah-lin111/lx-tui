@@ -207,6 +207,7 @@ impl Persistence {
                 } else {
                     self.cached_layouts
                         .remove(&super::layout::canonical_path(&path));
+                    self.cached_active_workspaces = None;
                 }
                 if let Some(name) = open_name {
                     self.with_db(|db| db.trust_workspace(&path, &name));

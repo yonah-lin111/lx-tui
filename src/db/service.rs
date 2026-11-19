@@ -12,11 +12,13 @@ use crate::app::overlay::Overlay;
 use crate::app::state::AppState;
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
+use crate::db::workspace_active::PersistedActiveWorkspaces;
 use crate::db::workspace_layout::PersistedWorkspaceLayout;
 use crate::ui::text;
 
 use super::Database;
 
+mod active_workspaces;
 mod chat;
 mod chat_load;
 mod layout;
@@ -46,6 +48,8 @@ pub struct Persistence {
     path: Option<PathBuf>,
     /// 最近一次落库/恢复的工作区布局快照缓存（避免无变化的重复写库）。
     cached_layouts: HashMap<PathBuf, PersistedWorkspaceLayout>,
+    /// 最近一次同步的侧栏 WS 活跃工作区列表与分组开关缓存（避免无变化每帧写盘）。
+    cached_active_workspaces: Option<PersistedActiveWorkspaces>,
 }
 
 impl Persistence {
@@ -66,6 +70,7 @@ impl Persistence {
                     db: Some(db),
                     path,
                     cached_layouts: HashMap::new(),
+                    cached_active_workspaces: None,
                 }
             }
             Err(error) => {
@@ -74,6 +79,7 @@ impl Persistence {
                     db: None,
                     path: None,
                     cached_layouts: HashMap::new(),
+                    cached_active_workspaces: None,
                 }
             }
         }
@@ -85,6 +91,7 @@ impl Persistence {
             db: Some(db),
             path: None,
             cached_layouts: HashMap::new(),
+            cached_active_workspaces: None,
         }
     }
 
@@ -94,6 +101,7 @@ impl Persistence {
             db: Some(db),
             path: Some(path),
             cached_layouts: HashMap::new(),
+            cached_active_workspaces: None,
         }
     }
 
@@ -114,6 +122,7 @@ impl Persistence {
             db: None,
             path: None,
             cached_layouts: HashMap::new(),
+            cached_active_workspaces: None,
         }
     }
 
@@ -225,6 +234,7 @@ impl Persistence {
         changed |= self.ensure_tree_loaded(state);
         changed |= self.ensure_referenced_loaded(state);
         self.sync_dirty_workspace_layouts(state);
+        self.sync_active_workspaces(state);
         changed
     }
 
@@ -241,6 +251,7 @@ impl Persistence {
         update::commit_todo_edit(state);
         self.pump(state);
         self.sync_all_open_layouts(state);
+        self.sync_active_workspaces(state);
     }
 
     /// 信任查询；库不可用或查询失败按放行处理（不因持久化故障阻断应用）。
@@ -272,6 +283,28 @@ impl Persistence {
             }
             Effect::RestoreWorkspaceLayout { path } => {
                 self.restore_workspace_layout_for_path(state, &path)
+            }
+            Effect::CreateTerminalInWorkspace { path } => {
+                let target = layout::canonical_path(&path);
+                let active_matches = state
+                    .workspaces
+                    .get(state.active_workspace)
+                    .and_then(|ws| ws.cwd.as_deref())
+                    .is_some_and(|cwd| layout::canonical_path(cwd) == target);
+                let index = if active_matches {
+                    Some(state.active_workspace)
+                } else {
+                    state.workspaces.iter().position(|ws| {
+                        ws.cwd
+                            .as_deref()
+                            .is_some_and(|cwd| layout::canonical_path(cwd) == target)
+                    })
+                };
+                let Some(index) = index else {
+                    return false;
+                };
+                update::create_terminal_in_workspace(state, index);
+                true
             }
             // 子 agent 效应由事件层直接执行（需要 `ChatStreams` 里的句柄），
             // 与进程面板同一处置：持久化泵只记录并忽略。
@@ -600,8 +633,9 @@ impl Persistence {
             Effect::BeginUserShell { .. }
             | Effect::CancelUserShells { .. }
             | Effect::RefreshMcpCatalog { .. }
-            | Effect::RestartMcpServer { .. } => {
-                tracing::warn!("user shell/mcp effect reached persistence pump");
+            | Effect::RestartMcpServer { .. }
+            | Effect::RestartPanePty { .. } => {
+                tracing::warn!("user shell/mcp/pty effect reached persistence pump");
                 false
             }
             // 聊天类效应已在入口由 `chat::handles` 分流到 `execute_chat_effect`。
@@ -698,6 +732,7 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::CancelUserShells { .. }
             | Effect::RefreshMcpCatalog { .. }
             | Effect::RestartMcpServer { .. }
+            | Effect::RestartPanePty { .. }
     )
 }
 

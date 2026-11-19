@@ -611,8 +611,9 @@ pub(crate) fn open_right_click_menu(
         update::open_workspace_menu(state, index, (column, row));
         return true;
     }
-    if ui::workspace_unopened_at(view, state, column, row).is_some() {
-        return false;
+    if let Some(target) = ui::workspace_unopened_at(view, state, column, row) {
+        update::open_unopened_worktree_menu(state, target, (column, row));
+        return true;
     }
     // 工作区列表空白区域：打开公共新建菜单。
     if ui::workspace_list_blank_at(view, state, column, row) {

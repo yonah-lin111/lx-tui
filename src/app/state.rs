@@ -422,6 +422,7 @@ impl AppState {
                 lx_model: None,
                 layout_dirty: false,
                 git_pending: false,
+                pty_active: true,
             }],
             active_workspace: 0,
             workspace_history: WorkspaceHistoryPanel::new(),
@@ -742,6 +743,16 @@ impl AppState {
             .collect()
     }
 
+    /// 全部已激活 PTY 懒启动的工作区内的窗格标识（`pty_active == true`）。
+    pub fn all_active_pty_pane_ids(&self) -> Vec<PaneId> {
+        self.workspaces
+            .iter()
+            .filter(|workspace| workspace.pty_active)
+            .flat_map(|workspace| workspace.tabs.iter())
+            .flat_map(|tab| tab.layout.pane_ids())
+            .collect()
+    }
+
     /// 是否存在需要 loading 心跳的 lx 窗格：生成中、本地命令在跑，或 `/compact`
     /// 正在执行（摘要请求没有流式输出，但输入框上方那一行要显示压缩进度）。
     pub fn has_streaming_lx(&self) -> bool {
@@ -840,7 +851,7 @@ impl AppState {
                 if pane.lx.has_active_session() {
                     count += 1;
                 }
-                if pane.agent.is_some() {
+                if pane.retained_terminal_agent().is_some() {
                     count += 1;
                 }
             }
