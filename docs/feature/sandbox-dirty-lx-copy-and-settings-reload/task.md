@@ -1,0 +1,116 @@
+# Settings Sandbox 脏点误报修复、`lx` 消息列表 `Cmd+C` 复制修复与 `lx` 设置生效机制分析 — 执行任务清单
+
+> 状态：**执行中**（工作区：`.worktrees/sandbox-dirty-lx-copy-and-settings-reload`，分支：`feature/sandbox-dirty-lx-copy-and-settings-reload`）
+> 日期：2026-11-19
+> 设计依据：[design.md](design.md)
+> 阶段划分：P0（审核与开工门槛）→ P1（Bug 1：Sandbox 脏状态基线修复与 Node 回归测试）→ P2（Bug 2：外层 `lx-tui` `Cmd+C` 白名单转发 + 内层 `lx` `LxInput::Copy` 纯复制拆分）→ P3（端到端与单元测试补齐）→ P4（定向校验、全量门禁与人工验收清单）。
+> 注：需求三（`lx` 设置生效机制分析 + Codex 配置加载与 `/new` 重读机制拆解 + 未来改造蓝图）已完整交付于 [design.md](design.md) 第 5 节，本次不改动跨进程配置重载生产代码。
+
+---
+
+## P0. 审核与开工门槛
+
+- [x] 等待用户审核并确认 [design.md](design.md) 与本 `task.md` 后再开始修改任何代码。
+- [x] 严格遵守 `AGENTS.md`、`docs/standards/code-writing-standards.md` 与 `docs/standards/html-assets.md`：
+  - 修复 bug 先补复现测试（确认失败），再改生产代码（确认转绿）；
+  - 生产代码禁止 `unwrap()` / `expect()`；
+  - 所有 TUI 与浏览器用户可见文案保持英文；
+  - 保持生产单文件 `< 1000` 行，测试单文件 `< 1500` 行；
+  - 绝不修改 Git 状态（不 commit / reset / checkout）。
+
+---
+
+## P1. Bug 1：Settings → Sandbox 打开即误报黄色脏点修复（`assets/`、`tests/web_assets.rs`）
+
+- [ ] **P1.1 先补复现回归测试（`tests/web_assets.rs`）**：
+  - 新增 `sandbox_dirty_baseline_handles_alphabetical_api_payload` 测试（复用 `node_available()` 门控）。
+  - 在 Node.js 沙箱中构造与 `web.html` 一致的最小 Sandbox DOM 桩（`sandbox-mode-host`、`sandbox-escalation-host`、`sandbox-network`、`sandbox-roots`、`sandbox-status`、`sandbox-rules`、`actions-sandbox`）与 `createSelect` / `createActionBar` / `refreshActionBars` / `showToast` 桩，加载 `assets/settings_sandbox.js`。
+  - 模拟 `GET /api/sandbox` 与 `PUT /api/sandbox` 返回与 Rust `serde_json::to_value` 相同的字母序 `payload.config`（`{ escalation, mode, network_access, writable_roots }`），其中包含带首尾空格的 `writable_roots` 条目（如 `"  /tmp/work  "`）。
+  - 断言：
+    1. `await loadSandbox()` 完成后 `sandboxDirty() === false`（打开即干净）；
+    2. 修改控件值后 `sandboxDirty() === true`；
+    3. 调用 `resetSandbox()` 后 `sandboxDirty() === false` 且控件恢复基线值；
+    4. 修改后调用 `await saveSandbox()`（返回字母序 payload）完成后 `sandboxDirty() === false`；
+    5. `payload.config` 缺省字段（如 `{}`）时加载后 `sandboxDirty() === false`（兜底不误脏）。
+  - 运行 `rtk cargo test --test web_assets sandbox_dirty_baseline` 确认修改前测试复现失败。
+
+- [ ] **P1.2 修复前端基线归一化并清理死代码（`assets/settings_sandbox.js`、`assets/settings.js`）**：
+  - `assets/settings_sandbox.js`：
+    - `renderSandbox()` 中对缺失字段补默认值兜底：`sandboxState.mode || 'workspace-write'`、`sandboxState.escalation || 'ask'`；
+    - `loadSandbox()` 中先执行 `renderSandbox()`，再执行 `sandboxBaseline = sandboxValues();`（移除原先 `JSON.parse(JSON.stringify(sandboxState))` 直接拷原始响应的做法）；
+    - `saveSandbox()` 中同样先执行 `renderSandbox()`，再执行 `sandboxBaseline = sandboxValues();`；
+    - 删除空函数 `function updateSandboxDirtyDots() {}`。
+  - `assets/settings.js`：
+    - 删除 `refreshActionBars()` 中无用的 `if (typeof updateSandboxDirtyDots === 'function') { updateSandboxDirtyDots(); }` 调用。
+
+- [ ] **P1.3 验证 P1**：
+  - 运行 `rtk cargo test --test web_assets`，确认语法拼接检查、静态 DOM ID 检查与新增 Sandbox 脏状态回归测试全部通过。
+
+---
+
+## P2. Bug 2：独立 `lx` 消息列表 `Cmd+C` 复制修复（`src/input/`、`src/app/`、`src/event/`）
+
+- [ ] **P2.1 先补复现单测（`src/input/encode/tests.rs`、`src/input/tests/mod.rs`、`src/event/tests/focus_and_paste.rs`）**：
+  - `src/input/encode/tests.rs`：
+    - 新增测试验证 `encode_key_with_super_c(KeyCode::Char('c' | 'C') + SUPER, kitty, true)` 返回 `Some(b"\x1b[99;9u".to_vec())`；
+    - 验证 `encode_key_with_super_c(..., kitty, false)` 与 `encode_key(..., kitty)` 仍返回 `None`（保留 `claude` 防护）；
+    - 验证 `encode_key_with_super_c(..., TermMode::empty(), true)` 在非 Kitty Legacy 模式下仍返回 `None`（绝不向普通 shell 插入 `c`）。
+  - `src/input/tests/mod.rs`：
+    - 更新 `cmd('c')` / `cmd('C')` 断言为 `Some(Routed::Lx(LxInput::Copy))`（保持 `ctrl('c')` 为 `Some(Routed::Lx(LxInput::Clear))`）；
+    - 新增 `route_for_pane` 测试：焦点在 `Panes`、`pane_lx == false`、Kitty 模式下，`forward_super_c == true` 返回 `Some(Routed::Pane(b"\x1b[99;9u".to_vec()))`，`forward_super_c == false` 返回 `None`。
+  - `src/event/tests/focus_and_paste.rs`：
+    - 新增端到端回归测试覆盖 6 个核心场景：
+      1. 外层终端窗格（`AgentKind::Lx` + Kitty 模式 + 无外层选区）按 `Cmd+C` → 路由并写入 `\x1b[99;9u`（或验证路由输出字节）；
+      2. 外层终端窗格（`AgentKind::Claude` + Kitty 模式 + 无外层选区）按 `Cmd+C` → 被拦截不发往 PTY；
+      3. 外层终端窗格（`AgentKind::Lx` + 有外层 `terminal_selection`）按 `Cmd+C` → 优先复制外层选区并弹终端窗格 toast，不发往 PTY；
+      4. 独立 `lx` 窗格（`PaneView::Lx`）消息列表有 `state.lx_selection` 时按 `Cmd+C` → 复制消息文本、在 `pane.lx.toast` 弹出 `Copied` 提示并保留选区高亮；
+      5. 独立 `lx` 窗格（`PaneView::Lx`）无选区且输入框有草稿（及审批面板/rewind 选中态打开时）按 `Cmd+C` → **严格无副作用**（输入框草稿保留、审批不被拒绝、rewind 选中态不取消）；
+      6. 独立 `lx` 窗格打开 `/resume` 历史面板时按 `Cmd+C` → 正常复制高亮会话 ID（且不清空搜索框）。
+
+- [ ] **P2.2 外层 `lx-tui` 白名单放行 `AgentKind::Lx` 的 Kitty `Super+C`（`src/input/encode.rs`、`src/input/mod.rs`、`src/event/input.rs`）**：
+  - `src/input/encode.rs`：
+    - 新增 `pub fn encode_key_with_super_c(key: KeyEvent, mode: TermMode, allow_super_c: bool) -> Option<Vec<u8>>`；
+    - `encode_key(key, mode)` 委托调用 `encode_key_with_super_c(key, mode, false)`；
+    - 仅当 `kitty && allow_super_c` 时放行纯 `KeyModifiers::SUPER` + `KeyCode::Char('c' | 'C')`，产出 `\x1b[99;9u`；Legacy 模式下或 `allow_super_c == false` 时继续返回 `None`。
+  - `src/input/mod.rs`：
+    - 新增 `pub fn route_for_pane(key, mode, focus, overlay, pane_lx, forward_super_c) -> Option<Routed>`，终端分支调用 `encode::encode_key_with_super_c(key, mode, forward_super_c).map(Routed::Pane)`；
+    - 原 `pub fn route(...)` 委托调用 `route_for_pane(..., false)`。
+  - `src/event/input.rs`：
+    - 计算 `forward_super_c`：`!pane_lx && state.active_pane().is_some_and(|pane| pane.agent.as_ref().is_some_and(|agent| agent.kind == crate::detect::AgentKind::Lx))`；
+    - `handle_key_event` 调用 `input::route_for_pane(key, mode, state.focus(), overlay, pane_lx, forward_super_c)`；
+    - 确认 `copy_terminal_selection(state)` 保持在路由之前，确保外层 `Shift+拖拽` 终端选区始终最高优先。
+
+- [ ] **P2.3 内层 `lx` 拆分纯复制命令 `LxInput::Copy`（`src/app/actions.rs`、`src/input/mod.rs`、`src/event/input.rs`、`src/app/update/pane.rs`）**：
+  - `src/app/actions.rs`：
+    - 在 `enum LxInput` 新增 `Copy` 变体，并更新 `Clear` 注释区分 `Ctrl+C` 与 `Cmd+C`。
+  - `src/input/mod.rs`：
+    - `lx_input_key` 中 `KeyModifiers::SUPER` 分支将 `KeyCode::Char('c' | 'C')` 改为 `Some(LxInput::Copy)`；`Ctrl+C` 保持 `Some(LxInput::Clear)`。
+  - `src/event/input.rs`：
+    - `Routed::Lx(command)` 分支新增 `LxInput::Copy` 处理：先尝试 `copy_lx_selection(state, &geometry.rects, cache)`，成功则 `*dirty = true`；否则仅当当前窗格处于未被 `task`/`approvals`/`ask` 遮挡的 `/resume` 历史面板时调用 `update::apply_lx_input(state, command)` 并置 `*dirty = true`；其余情况不做任何动作。
+  - `src/app/update/pane.rs`：
+    - 在 `apply_lx_input` 顶部（`task` / `approvals` / `ask` / `rewind` 之前）专设 `if command == LxInput::Copy` 守卫：仅当未被遮挡的 `SlashPanel::History(_)` 打开时执行 `super::resume_edit::copy_resume_session_id(state, pane_id)`，其余一律直接 `return`；
+    - 在主 `match command` 中将 `LxInput::Cut => {}` 扩为 `LxInput::Copy | LxInput::Cut => {}`，确认 `edits_text(LxInput::Copy) == false`。
+
+---
+
+## P3. 影响面复核与测试完整性检查
+
+- [ ] 使用 `grep` 核对全仓是否存在残留旧断言（例如其他测试文件中断言 `Super+C` 产生 `LxInput::Clear` 或断言 `updateSandboxDirtyDots`）。
+- [ ] 检查所有新增/修改文件的行数，确认生产文件 `< 1000` 行、测试文件 `< 1500` 行，无 `unwrap()` / `expect()` 泄漏到生产代码，无中文可见文案泄漏到 TUI / Web UI。
+
+---
+
+## P4. 精确校验与全量门禁（优先使用 `rtk`）
+
+- [ ] 定向测试（受影响模块）：
+  - `rtk cargo test --test web_assets`
+  - `rtk cargo test input::encode::`
+  - `rtk cargo test input::tests::`
+  - `rtk cargo test event::tests::focus_and_paste`
+  - `rtk cargo test app::update::`
+- [ ] 静态检查与格式化门禁：
+  - `rtk cargo fmt --check`
+  - `rtk cargo clippy --all-targets -- -D warnings`
+- [ ] 提示用户使用 `cargo run` 进行交互式确认：
+  1. Settings → Sandbox Tab：无改动时无黄点，改动后亮黄点，Reset/Save 后黄点消失，且其他 Tab 保存不再误触发 `sandbox.json` 重写；
+  2. 工作区终端窗格中启动 `lx`：拖选消息列表文本后 `Cmd+C` 可正常复制并显示窗格内 `Copied` 提示；输入框有草稿且无选区时 `Cmd+C` 不清空草稿；`claude` 窗格按 `Cmd+C` 不误插入 `c`。
