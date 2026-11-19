@@ -73,9 +73,10 @@ pub const LX_APPROVAL_OPT_RETRY_ONCE: &str = "Retry once";
 pub const LX_APPROVAL_OPT_RETRY_SESSION: &str = "Always retry this command";
 pub const LX_APPROVAL_OPT_SESSION_PREVIEW: &str = "this session";
 pub const LX_APPROVAL_OPT_KEEP_BLOCKED: &str = "Keep blocked";
-/// 启用会话级内存全放行时的窗格内 Toast 提示与输入框顶边框状态后缀。
+/// 启用或关闭会话级内存全放行时的窗格内 Toast 提示与输入框顶边框状态后缀。
 pub const LX_APPROVAL_ALLOW_ALL_TOAST: &str =
     "Auto-approving all requests for this session (in-memory)";
+pub const LX_APPROVAL_ALLOW_ALL_DISABLED_TOAST: &str = "Auto-approve disabled for this session";
 pub const LX_APPROVAL_ALLOW_ALL_BADGE: &str = "Auto-approve";
 
 /// 审批命令面板底栏提示（按是否支持会话级与是否重试区分快捷键）。

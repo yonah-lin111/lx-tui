@@ -1,7 +1,7 @@
 //! 沙箱权限切换时间线条目的状态更新：切档提交、列表回填、跨窗格同步与展开/折叠切换。
 
 use crate::app::state::{AppState, Lx, PermissionSwitchNoticeView, SlashPanel};
-use crate::config::sandbox::{SandboxMode, SandboxSettings};
+use crate::config::sandbox::{EscalationPolicy, SandboxMode, SandboxSettings};
 use crate::db::chat::{PermissionSwitchCommit, PermissionSwitchRecord};
 use crate::db::sandbox::{SandboxRuleKind, SessionSandboxRule};
 use crate::tiling::PaneId;
@@ -86,16 +86,25 @@ pub fn set_sandbox_rules(state: &mut AppState, pane: PaneId, rules: &[SessionSan
     true
 }
 
-/// 设置页沙箱配置变更后热更新 `AppState.sandbox`，并刷新所有已打开的 `/permission` 面板。
+/// 设置页沙箱配置变更后热更新 `AppState.sandbox`，并刷新所有已打开的 `/permission` 面板；
+/// 若全局模式变更影响到跟随默认的窗格，或全局升级策略切换为 `Never`，同步清零内存态 `sandbox_allow_all`。
 pub fn apply_sandbox_changed(state: &mut AppState, settings: SandboxSettings) -> bool {
+    let prev_global = state.sandbox.mode;
     let mut changed = state.sandbox != settings;
     let global = settings.mode;
+    let never_escalate = settings.escalation == EscalationPolicy::Never;
     state.sandbox = settings;
     for pane in state.all_pane_ids() {
         let Some(target) = state.pane_mut_anywhere(pane) else {
             continue;
         };
         let session = target.lx.sandbox_mode;
+        if target.lx.sandbox_allow_all
+            && (never_escalate || (session.is_none() && prev_global != global))
+        {
+            target.lx.sandbox_allow_all = false;
+            changed = true;
+        }
         if let Some(SlashPanel::Permission(picker)) = target.lx.slash.as_mut() {
             changed |= picker.sync_modes(global, session);
         }
@@ -184,9 +193,11 @@ pub(crate) fn apply_permission_selection(
     };
     let prev_effective = target.lx.sandbox_mode.unwrap_or(sandbox_settings.mode);
     let mode_changed = mode != prev_effective;
+    let prev_allow_all = target.lx.sandbox_allow_all;
     target.lx.slash = None;
     target.lx.sandbox_mode = Some(mode);
     let mut switch_commit = None;
+    let mut disabled_allow_all = false;
     if mode_changed {
         target.lx.sandbox_exact_rules.clear();
         target.lx.sandbox_prefix_rules.clear();
@@ -222,6 +233,24 @@ pub(crate) fn apply_permission_selection(
                 });
             }
         }
+    } else if prev_allow_all {
+        // 保持当前沙箱模式重选时，允许显式关闭纯内存全放行（不写切换历史、不清空已有规则）。
+        target.lx.sandbox_allow_all = false;
+        disabled_allow_all = true;
+    }
+    if (mode_changed || disabled_allow_all)
+        && let Some(sid) = session_id.as_deref()
+    {
+        for other_id in state.all_pane_ids() {
+            if other_id == pane {
+                continue;
+            }
+            if let Some(other) = state.pane_mut_anywhere(other_id)
+                && other.lx.chat.session_id.as_deref() == Some(sid)
+            {
+                other.lx.sandbox_allow_all = false;
+            }
+        }
     }
     if let (Some(workspace), Some(session_id)) = (workspace, session_id) {
         state
@@ -233,12 +262,17 @@ pub(crate) fn apply_permission_selection(
                 switch_commit,
             });
     }
+    let toast_message = if !mode_changed && disabled_allow_all {
+        crate::ui::text::LX_APPROVAL_ALLOW_ALL_DISABLED_TOAST.to_string()
+    } else {
+        crate::ui::text::permission_switched_toast(mode.short_label())
+    };
     super::super::show_lx_toast(
         state,
         pane,
         crate::app::toast::Toast::new(
             crate::app::toast::ToastKind::Default,
-            crate::ui::text::permission_switched_toast(mode.short_label()),
+            toast_message,
             Some(pane),
             std::time::Instant::now(),
         ),
