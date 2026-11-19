@@ -221,13 +221,27 @@ const apiResponses = [
     rules: { directory: '/tmp/rules', loaded_files: 0, total_files: 0, errors: [] },
     warning: null
   },
-  // 缺失字段兜底，不应在加载后误报脏。
+  // 缺失字段及非数组 writable_roots 兜底，不应在加载后误报脏或抛异常。
   {
-    config: {},
+    config: { writable_roots: 'not-an-array' },
     capabilities: null,
     rules: null,
     warning: null
-  }
+  },
+  // PUT /api/sandbox 归一化（去重、展开）往返后仍应清零脏点。
+  {
+    config: {
+      escalation: 'ask',
+      mode: 'workspace-write',
+      network_access: false,
+      writable_roots: ['/tmp/norm']
+    },
+    capabilities: { process_sandbox: 'seatbelt', reason: null },
+    rules: { directory: '/tmp/rules', loaded_files: 0, total_files: 0, errors: [] },
+    warning: null
+  },
+  // 模拟加载失败（500 / 网络异常）：sandboxBaseline 保持 null，sandboxDirty() 必须为 false。
+  { __reject: new Error('500 internal error') }
 ];
 
 const context = vm.createContext({
@@ -251,7 +265,9 @@ const context = vm.createContext({
   showToast() {},
   async api() {
     assert.ok(apiResponses.length > 0, 'unexpected api() call');
-    return apiResponses.shift();
+    const next = apiResponses.shift();
+    if (next && next.__reject) { throw next.__reject; }
+    return next;
   },
   assert,
   elements
@@ -262,6 +278,10 @@ vm.runInContext(source, context, { filename: scriptPath });
 vm.runInContext(`(async () => {
   await loadSandbox();
   assert.equal(sandboxDirty(), false, 'alphabetical GET payload must not mark Sandbox dirty');
+
+  // 首尾与连续空行不影响规范化后的 writable_roots，不应误标脏点。
+  elements['sandbox-roots'].value = '\\n  /tmp/work  \\n\\n';
+  assert.equal(sandboxDirty(), false, 'blank/whitespace lines must not mark Sandbox dirty');
 
   elements['sandbox-network'].checked = true;
   assert.equal(sandboxDirty(), true, 'editing checkbox must mark Sandbox dirty');
@@ -278,9 +298,22 @@ vm.runInContext(`(async () => {
   assert.equal(sandboxDirty(), false, 'alphabetical PUT payload must clear dirty state after save');
 
   await loadSandbox(true);
-  assert.equal(sandboxDirty(), false, 'empty payload.config fallback must stay clean');
+  assert.equal(sandboxDirty(), false, 'empty/malformed payload.config fallback must stay clean');
   assert.equal(sandboxModeSelect.value(), 'workspace-write');
   assert.equal(sandboxEscalationSelect.value(), 'ask');
+  assert.equal(elements['sandbox-roots'].value, '');
+
+  // 用户写入重复路径并保存，后端归一化去重返回后脏点必须清零。
+  elements['sandbox-roots'].value = '/tmp/norm\\n/tmp/norm\\n';
+  assert.equal(sandboxDirty(), true);
+  await saveSandbox();
+  assert.equal(sandboxDirty(), false, 'normalized PUT round-trip must clear dirty state');
+  assert.equal(elements['sandbox-roots'].value, '/tmp/norm');
+
+  // 加载失败后重入：清空 baseline，绝不误报脏点。
+  sandboxBaseline = null;
+  await loadSandbox(true);
+  assert.equal(sandboxDirty(), false, 'failed loadSandbox must not mark Sandbox dirty');
 })()`, context).catch((err) => {
   console.error(err);
   process.exit(1);

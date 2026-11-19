@@ -49,7 +49,9 @@ function renderSandbox() {
   if (sandboxModeSelect) { sandboxModeSelect.setValue(sandboxState.mode || 'workspace-write'); }
   document.getElementById('sandbox-network').checked = !!sandboxState.network_access;
   if (sandboxEscalationSelect) { sandboxEscalationSelect.setValue(sandboxState.escalation || 'ask'); }
-  document.getElementById('sandbox-roots').value = (sandboxState.writable_roots || []).join('\n');
+  document.getElementById('sandbox-roots').value = (
+    Array.isArray(sandboxState.writable_roots) ? sandboxState.writable_roots : []
+  ).join('\n');
   const status = document.getElementById('sandbox-status');
   if (status) {
     let text = sandboxCapabilities

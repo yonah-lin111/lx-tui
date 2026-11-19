@@ -966,6 +966,26 @@ fn lx_view_routes_document_and_macos_edit_chords() {
 }
 
 #[test]
+fn lx_super_c_with_ctrl_or_alt_does_not_route_to_copy() {
+    for modifiers in [
+        KeyModifiers::SUPER | KeyModifiers::ALT,
+        KeyModifiers::SUPER | KeyModifiers::CONTROL,
+    ] {
+        assert_eq!(
+            super::route_for_pane(
+                KeyEvent::new(KeyCode::Char('c'), modifiers),
+                TermMode::empty(),
+                crate::app::state::FocusedContainer::Panes,
+                None,
+                true,
+                false,
+            ),
+            None
+        );
+    }
+}
+
+#[test]
 fn prompt_ctrl_or_cmd_shift_a_selects_all_while_ctrl_a_keeps_line_start() {
     for modifiers in [KeyModifiers::CONTROL, KeyModifiers::SUPER] {
         assert_eq!(

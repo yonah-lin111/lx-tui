@@ -232,8 +232,8 @@ fn lx_input_key(key: KeyEvent) -> Option<LxInput> {
             KeyCode::Char('z' | 'Z') if shift => Some(LxInput::Redo),
             KeyCode::Char('z' | 'Z') => Some(LxInput::Undo),
             KeyCode::Char('y' | 'Y') => Some(LxInput::Redo),
-            // Cmd+C 走纯复制语义：无选区且非 /resume 时绝不清空输入框或误触审批拒绝。
-            KeyCode::Char('c' | 'C') => Some(LxInput::Copy),
+            // Cmd+C 走纯复制语义（排除 Ctrl/Alt 组合）：无选区且非 /resume 时绝不清空输入框或误触审批拒绝。
+            KeyCode::Char('c' | 'C') if !ctrl && !alt => Some(LxInput::Copy),
             // Cmd+X：剪切输入框选区。
             KeyCode::Char('x' | 'X') => Some(LxInput::Cut),
             // macOS 原生编辑：Cmd+A 回行首，Cmd+Shift+A 全选；Cmd+←/→ 行首尾、Cmd+↑/↓ 文首尾。

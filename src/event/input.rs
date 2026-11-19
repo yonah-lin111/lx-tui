@@ -479,38 +479,42 @@ fn copy_lx_selection(
     cache: &mut ui::RenderCache,
 ) -> bool {
     let pane = state.active_tab().layout.focus();
-    // `/resume` 历史面板打开时 Ctrl/Cmd+C 归会话 ID 复制，不走选区复制。
+    // `/resume` 历史面板打开且未被任务页 / 审批 / ask 遮挡时，Ctrl/Cmd+C 归会话 ID 复制，不走选区复制。
     if state.pane_anywhere(pane).is_some_and(|target| {
         matches!(
             target.lx.slash,
             Some(crate::app::state::SlashPanel::History(_))
-        )
+        ) && target.lx.task.is_none()
+            && target.lx.approvals.is_empty()
+            && target.lx.ask.is_none()
     }) {
         return false;
     }
     let request = state
         .pane_anywhere(pane)
         .filter(|target| target.view == PaneView::Lx);
-    let ask_blocked =
-        request.is_some_and(|target| target.lx.ask.as_ref().is_some_and(|ask| !ask.editing));
-    if ask_blocked {
-        // Ask 列表态没有可见输入框：绝不复制隐藏的底层草稿。
-        return false;
-    }
     // 任务页打开时优先复制内联追问框选区；未打开时按 Ask 手写框 / 展开芯片预览 / 底部输入框顺序复制。
+    // Ask 列表态没有可见输入框：仅跳过底层草稿，仍允许复制上方消息流 `state.lx_selection`。
     if let Some(text) = request.and_then(|target| {
         if target.lx.btw_editing() || target.lx.agents_editing() {
-            target.lx.active_editor().selected_text()
+            let editor = target.lx.active_editor();
+            if let Some((start, end)) = editor.preview_selection() {
+                Some(editor.projection().copy_display_range(start..end))
+            } else {
+                editor.selected_text()
+            }
         } else if let Some(task) = target.lx.task.as_ref() {
             match task.tab {
                 crate::app::state::TaskTab::Btw => target.lx.btw.search.selected_text(),
                 crate::app::state::TaskTab::Agents => task.agents_search.selected_text(),
                 crate::app::state::TaskTab::Processes => None,
             }
-        } else if let Some(ask) = target.lx.ask.as_ref()
-            && ask.editing
-        {
-            ask.editor().and_then(|ed| ed.selected_text())
+        } else if let Some(ask) = target.lx.ask.as_ref() {
+            if ask.editing {
+                ask.editor().and_then(|ed| ed.selected_text())
+            } else {
+                None
+            }
         } else if let Some((start, end)) = target.lx.preview_selection() {
             Some(target.lx.projection().copy_display_range(start..end))
         } else {

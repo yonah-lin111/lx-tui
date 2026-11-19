@@ -1355,3 +1355,146 @@ fn lx_view_cmd_c_copies_highlighted_resume_session_id_without_clearing_filter() 
     assert_eq!(lx.input, "keep filter");
     assert!(matches!(lx.slash, Some(SlashPanel::History(_))));
 }
+
+#[test]
+fn lx_view_cmd_c_copies_message_selection_during_ask_list_mode_without_leaking_hidden_draft() {
+    use crate::app::state::lx::{AskState, RequestKey};
+    use crate::chat::tools::ask::{AskOption, AskQuestion};
+
+    let config = desktop_config();
+    let mut state = AppState::demo_lx();
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
+    let pane = state.active_tab().layout.focus();
+    let inner = pane_inner(&geo, pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.insert_str("hidden draft text");
+        // 给底层隐藏草稿挂上选区，验证 Ask 列表态下不会泄露该隐藏草稿。
+        target.lx.select_all();
+        for index in 0..8 {
+            target
+                .lx
+                .chat
+                .messages
+                .push(crate::app::state::ChatMessageView {
+                    sequence: index,
+                    id: format!("m-ask-{index}"),
+                    role: "assistant".into(),
+                    status: "complete".into(),
+                    turn_index: index,
+                    kind: "chat".into(),
+                    shell: None,
+                    steps: vec![crate::app::state::AssistantStepView::Part {
+                        position: 0,
+                        part: crate::app::state::ChatPartView {
+                            kind: crate::chat::events::PartKind::Text,
+                            content: format!("visible-answer-line-{index:02}"),
+                            provider_metadata_json: None,
+                            started_at_ms: None,
+                            ended_at_ms: None,
+                            completed_at_ms: None,
+                        },
+                    }],
+                    model_label: None,
+                    error_code: None,
+                    input_tokens: None,
+                    output_tokens: None,
+                    cache_read_tokens: None,
+                    duration_ms: None,
+                    reports: Vec::new(),
+                    attachments: Vec::new(),
+                    turn_output_tokens: None,
+                    decode_ms: None,
+                    turn_context: None,
+                });
+        }
+        target.lx.chat.follow_bottom = false;
+        target.lx.chat.history_scroll = 0;
+        target.lx.ask = Some(AskState::new(
+            RequestKey {
+                pane,
+                session: "sess-1".into(),
+                generation: 1,
+            },
+            "call-ask-1".into(),
+            vec![AskQuestion {
+                id: "q1".into(),
+                header: "Mode".into(),
+                question: "Pick one?".into(),
+                multi_select: false,
+                options: vec![AskOption {
+                    label: "Fast".into(),
+                    description: "Quick".into(),
+                    preview: None,
+                }],
+            }],
+        ));
+    }
+
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    // 1. 无消息流选区时，Ask 列表态按 Cmd+C 绝不复制隐藏底层草稿。
+    state.pane_mut_anywhere(pane).expect("pane").lx.toast = None;
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.toast.is_none(),
+        "Ask list mode without message selection must not leak hidden draft"
+    );
+
+    // 2. 在 Ask 上方消息历史区拖选文本后，按 Cmd+C 必须正常复制该选区。
+    let geom = {
+        let target = state.pane_anywhere(pane).expect("pane");
+        ui::main_content::lx::content_geom(inner, &target.lx, cache.pane(pane)).expect("geom")
+    };
+    for (kind, col) in [
+        (MouseEventKind::Down(MouseButton::Left), geom.rect.x),
+        (MouseEventKind::Drag(MouseButton::Left), geom.rect.x + 16),
+        (MouseEventKind::Up(MouseButton::Left), geom.rect.x + 16),
+    ] {
+        handle_terminal_event(
+            mouse(kind, col, geom.rect.y),
+            &mut state,
+            &mut sessions,
+            &geo,
+            &config,
+            &mut cache,
+            &mut dirty,
+        );
+    }
+    assert!(state.lx_selection.is_some());
+
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    let toast = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .toast
+        .as_ref()
+        .expect("Ask list mode with message selection must copy and set pane toast");
+    assert_eq!(toast.anchor, Some(pane));
+    assert!(
+        toast.message.starts_with("Copied ") && toast.message.ends_with(" chars"),
+        "unexpected copy toast: {}",
+        toast.message
+    );
+    assert!(state.toast.is_none());
+}
