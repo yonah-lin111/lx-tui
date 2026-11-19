@@ -1,10 +1,10 @@
 //! 侧栏活跃工作区列表（顺序、激活项）与 Git 分组展示/折叠状态的 SQLite 持久化。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
-use super::{Database, DbError, Result, path_string};
+use super::{Database, DbError, Result, new_external_id, path_string};
 
 /// 一条已打开工作区的持久化快照。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,15 +32,13 @@ pub struct PersistedActiveWorkspaces {
 impl Database {
     /// 单事务全量覆盖已打开工作区列表与 Git 分组开关状态。
     pub fn save_active_workspaces(&self, snapshot: &PersistedActiveWorkspaces) -> Result<()> {
+        let transaction = self.write_transaction()?;
         let mut resolved_open: Vec<(String, bool)> = Vec::with_capacity(snapshot.open.len());
         for entry in &snapshot.open {
-            self.ensure_workspace(&entry.path)?;
-            if let Some(workspace_id) = self.workspace_external_id(&entry.path)? {
-                resolved_open.push((workspace_id, entry.is_active));
-            }
+            let workspace_id = ensure_workspace_id_in_tx(&transaction, &entry.path, &entry.name)?;
+            resolved_open.push((workspace_id, entry.is_active));
         }
 
-        let transaction = self.write_transaction()?;
         transaction.execute("DELETE FROM workspace_open", [])?;
         for (position, (workspace_id, is_active)) in resolved_open.iter().enumerate() {
             let pos = i64::try_from(position).unwrap_or(0);
@@ -116,52 +114,58 @@ impl Database {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::db::SCHEMA_VERSION_FOR_TESTS;
-
-    #[test]
-    fn save_and_load_active_workspaces_roundtrip_and_cascade_deletes() {
-        let db = Database::open_in_memory().expect("in memory db");
-        let version: i64 = db
-            .conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .expect("user_version");
-        assert_eq!(version, SCHEMA_VERSION_FOR_TESTS);
-
-        let p1 = PathBuf::from("/tmp/ws-alpha");
-        let p2 = PathBuf::from("/tmp/ws-beta");
-        db.trust_workspace(&p1, "alpha").expect("trust p1");
-        db.trust_workspace(&p2, "beta").expect("trust p2");
-
-        let snapshot = PersistedActiveWorkspaces {
-            open: vec![
-                PersistedOpenWorkspace {
-                    path: p1.clone(),
-                    name: "alpha".to_string(),
-                    is_active: false,
-                },
-                PersistedOpenWorkspace {
-                    path: p2.clone(),
-                    name: "beta".to_string(),
-                    is_active: true,
-                },
-            ],
-            groups: vec![PersistedGitGroupState {
-                repo_root: p1.clone(),
-                shown_git_worktrees: true,
-                collapsed: false,
-            }],
-        };
-        db.save_active_workspaces(&snapshot).expect("save active");
-        let loaded = db.load_active_workspaces().expect("load active");
-        assert_eq!(loaded, snapshot);
-
-        // Cascade delete from workspace table removes workspace_open row automatically.
-        db.delete_workspace(&p1).expect("cascade delete p1");
-        let after_delete = db.load_active_workspaces().expect("reload after delete");
-        assert_eq!(after_delete.open.len(), 1);
-        assert_eq!(after_delete.open[0].path, p2);
+/// 在写事务内解析或创建 `workspace` 记录，返回其 `external_id`；已存在时不改原名称与信任位。
+fn ensure_workspace_id_in_tx(
+    transaction: &rusqlite::Transaction<'_>,
+    path: &Path,
+    preferred_name: &str,
+) -> Result<String> {
+    let exact = path_string(path);
+    if let Some(existing) = transaction
+        .query_row(
+            "SELECT external_id FROM workspace WHERE path = ?1",
+            params![&exact],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(existing);
     }
+    if let Ok(target) = std::fs::canonicalize(path) {
+        let mut statement = transaction.prepare(
+            "SELECT external_id, path FROM workspace WHERE path IS NOT NULL AND path != ''",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (external_id, saved_path) = row?;
+            if std::fs::canonicalize(&saved_path).is_ok_and(|candidate| candidate == target) {
+                return Ok(external_id);
+            }
+        }
+    }
+    let fallback_name = {
+        let trimmed = preferred_name.trim();
+        if !trimmed.is_empty() {
+            trimmed.to_string()
+        } else {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| exact.clone())
+        }
+    };
+    let external_id = new_external_id("ws");
+    transaction.execute(
+        r#"INSERT INTO workspace (external_id, name, "type", path, is_trusted, position, created_at, updated_at)
+           VALUES (?1, ?2, 'filesystem', ?3, 0,
+                   COALESCE((SELECT MAX(position) + 1 FROM workspace), 0),
+                   datetime('now'), datetime('now'))"#,
+        params![&external_id, &fallback_name, &exact],
+    )?;
+    Ok(external_id)
 }
+
+#[cfg(test)]
+#[path = "workspace_active/tests.rs"]
+mod tests;

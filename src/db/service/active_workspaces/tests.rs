@@ -221,3 +221,105 @@ fn restore_active_workspaces_appends_and_activates_new_startup_cwd() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn restore_active_workspaces_preserves_first_duplicate_layout_and_hidden_open_custom_name_and_mention_root()
+ {
+    let root = temp_dir("dup-and-hidden-open");
+    let ws1 = root.join("ws1");
+    let ws2 = root.join("ws2");
+    std::fs::create_dir_all(&ws1).unwrap();
+    std::fs::create_dir_all(&ws2).unwrap();
+
+    let db = Database::open(&root.join("lx.db")).expect("db");
+    db.trust_workspace(&ws1, "Custom Alpha").unwrap();
+    db.rename_workspace(&ws1, "Custom Alpha").unwrap();
+    db.hide_workspace(&ws1).unwrap();
+    db.trust_workspace(&ws2, "ws2").unwrap();
+
+    // Save 2-tab layout on ws1.
+    let mut primary = Workspace::single_terminal("Custom Alpha".into(), Some(ws1.clone()));
+    primary.tabs.push(Tab::single_terminal());
+    db.save_workspace_layout(&ws1, &primary.to_persisted_layout())
+        .unwrap();
+
+    // Persist ws1 opened twice in workspace_open.
+    db.save_active_workspaces(&PersistedActiveWorkspaces {
+        open: vec![
+            PersistedOpenWorkspace {
+                path: ws1.clone(),
+                name: "Custom Alpha".into(),
+                is_active: true,
+            },
+            PersistedOpenWorkspace {
+                path: ws1.clone(),
+                name: "Custom Alpha".into(),
+                is_active: false,
+            },
+            PersistedOpenWorkspace {
+                path: ws2.clone(),
+                name: "ws2".into(),
+                is_active: false,
+            },
+        ],
+        groups: vec![],
+    })
+    .unwrap();
+
+    let mut persistence = Persistence::with_database(db);
+    let mut state = AppState::demo();
+    state.workspaces[0] = Workspace::single_terminal("ws1".into(), Some(ws1.clone()));
+    state.workspaces[0].prompt = None;
+
+    persistence.load_workspace_history(&mut state);
+    persistence.restore_active_workspaces(&mut state);
+
+    // First duplicate restores its 2-tab layout; second stays single-tab without overwriting DB.
+    assert_eq!(state.workspaces.len(), 3);
+    assert_eq!(state.workspaces[0].tabs.len(), 2);
+    assert_eq!(state.workspaces[1].tabs.len(), 1);
+    assert_eq!(state.workspaces[0].name, "Custom Alpha");
+    assert!(state.workspaces[0].name_is_manual);
+    state.prompt.insert_str("@");
+    assert_eq!(
+        state
+            .prompt
+            .take_mention_scan_request()
+            .map(|(_, root)| root),
+        Some(ws1.clone())
+    );
+
+    // Deleting ws2 from history while still open in Active cascades workspace_open,
+    // so next pump must rebuild ws2 in workspace_open and preserve its layout.
+    state.workspaces[2].tabs.push(Tab::single_terminal());
+    state.workspaces[2].layout_dirty = true;
+    persistence.pump(&mut state);
+    assert_eq!(
+        persistence
+            .database()
+            .unwrap()
+            .load_active_workspaces()
+            .unwrap()
+            .open
+            .len(),
+        3
+    );
+
+    state
+        .effects
+        .push(crate::app::effects::Effect::DeleteWorkspaceHistory { path: ws2.clone() });
+    persistence.pump(&mut state);
+    let after = persistence
+        .database()
+        .unwrap()
+        .load_active_workspaces()
+        .unwrap();
+    assert_eq!(
+        after.open.len(),
+        3,
+        "ws2 must be re-persisted in workspace_open"
+    );
+    assert_eq!(after.open[2].path, ws2);
+
+    let _ = std::fs::remove_dir_all(&root);
+}

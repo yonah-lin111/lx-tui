@@ -61,7 +61,7 @@ impl Persistence {
         };
         let canon = canonical_path(&cwd);
         let has_duplicate_open = state.workspaces.iter().enumerate().any(|(i, other)| {
-            i != workspace_index
+            i < workspace_index
                 && other
                     .cwd
                     .as_deref()

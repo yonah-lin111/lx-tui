@@ -54,14 +54,26 @@ impl Persistence {
             let default_base = workspace_label(&path, home.as_deref());
             let saved_manual = history_match
                 .filter(|hist| hist.name_is_manual && !hist.name.trim().is_empty())
-                .map(|hist| hist.name.clone());
+                .map(|hist| hist.name.clone())
+                .or_else(|| {
+                    history_match.is_none().then(|| {
+                        let trimmed = entry.name.trim();
+                        if !trimmed.is_empty() && trimmed != default_base {
+                            Some(trimmed.to_string())
+                        } else {
+                            None
+                        }
+                    })?
+                });
             let effective_base = saved_manual.as_deref().unwrap_or(&default_base);
             let name = unique_workspace_name(effective_base, |candidate| {
                 restored.iter().any(|ws| ws.name == candidate)
             });
-            let mut ws = Workspace::single_terminal(name, Some(path));
+            let mut ws = Workspace::single_terminal(name, Some(path.clone()));
             ws.name_is_manual = saved_manual.is_some();
-            ws.git = history_match.and_then(|hist| hist.git.clone());
+            ws.git = history_match
+                .and_then(|hist| hist.git.clone())
+                .or_else(|| resolve_checkout_git(&path));
             ws.pty_active = false;
             restored.push(ws);
             if entry.is_active && saved_active_idx.is_none() {
@@ -143,6 +155,10 @@ impl Persistence {
                         ws.git
                             .as_ref()
                             .is_some_and(|other| canonical_path(&other.repo_root) == repo_root)
+                            || ws
+                                .cwd
+                                .as_deref()
+                                .is_some_and(|c| canonical_path(c) == repo_root)
                     }) {
                         last_member + 1
                     } else {
@@ -206,6 +222,7 @@ impl Persistence {
             layout_changed |= self.restore_workspace_layout(state, idx);
         }
         update::refresh_active_tab_lx_status(state);
+        update::sync_mention_root(state);
         self.cached_active_workspaces = None;
         layout_changed || state.workspaces.len() > 1
     }
