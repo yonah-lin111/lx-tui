@@ -97,16 +97,16 @@ fn prompt_body_split_with_todo_places_todo_at_bottom_below_recent() {
     let recent_div = split.recent_divider.expect("recent divider");
     let recent_text = split.recent_text.expect("recent text");
 
-    // 顺序：main < recent_divider < recent_text < todo_divider < todo_text < 1 行底空行 == body.bottom().
+    // 顺序：main < recent_divider < recent_text < todo_divider < todo_text == body.bottom()（无底空行）。
     assert!(split.main.bottom() <= recent_div.y);
     assert_eq!(recent_div.y + 1, recent_text.y);
     assert_eq!(recent_text.bottom(), todo_div.y);
     assert_eq!(todo_div.y + 1, todo_text.y);
     assert_eq!(todo_text.height, 3);
     assert_eq!(
-        todo_text.bottom() + 1,
+        todo_text.bottom(),
         body.bottom(),
-        "底部保留 1 行呼吸空行"
+        "Todo 条目紧贴底边框，不额外预留底部间隔行"
     );
     assert_eq!(split.todo_visible_rows, 3);
 }
