@@ -37,14 +37,16 @@ pub fn resume_trust(state: &mut AppState, trigger: TrustTrigger) {
             is_linked,
             repo_root,
             main_branch,
+            after,
         } => {
-            super::worktree::open_worktree_checkout(
+            super::worktree::open_worktree_checkout_with_action(
                 state,
                 path,
                 branch,
                 is_linked,
                 repo_root,
                 main_branch,
+                after,
             );
         }
         TrustTrigger::OpenWorkspaceHistory { path, name } => {

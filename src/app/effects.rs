@@ -529,6 +529,8 @@ pub enum Effect {
     },
     /// 新开工作区后从数据库恢复该路径上次保存的标签、窗格与 Agent 记录（不主动读消息）。
     RestoreWorkspaceLayout { path: PathBuf },
+    /// 在指定路径对应工作区追加一个终端标签（排在 `RestoreWorkspaceLayout` 之后执行，避免打断恢复）。
+    CreateTerminalInWorkspace { path: PathBuf },
     /// 旁路问答（`/btw`）：加载 QA 列表/线程、提交问题与停止在途回答。
     Btw(BtwEffect),
 }

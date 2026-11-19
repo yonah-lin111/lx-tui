@@ -273,6 +273,18 @@ impl Persistence {
             Effect::RestoreWorkspaceLayout { path } => {
                 self.restore_workspace_layout_for_path(state, &path)
             }
+            Effect::CreateTerminalInWorkspace { path } => {
+                let target = layout::canonical_path(&path);
+                let Some(index) = state.workspaces.iter().rposition(|ws| {
+                    ws.cwd
+                        .as_deref()
+                        .is_some_and(|cwd| layout::canonical_path(cwd) == target)
+                }) else {
+                    return false;
+                };
+                update::create_terminal_in_workspace(state, index);
+                true
+            }
             // 子 agent 效应由事件层直接执行（需要 `ChatStreams` 里的句柄），
             // 与进程面板同一处置：持久化泵只记录并忽略。
             Effect::ListSubagents { .. }

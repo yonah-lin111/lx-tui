@@ -174,11 +174,17 @@ fn paint_rows(buf: &mut Buffer, rows_area: Rect, state: &AppState) {
         } else {
             Style::default()
         };
-        // 磁盘路径已不存在的条目使用红色（style::error()），hover 时只借用选中底色、保留红色前景。
-        let item_style = if entry.exists {
+        // 磁盘路径已不存在的条目使用红色（style::error()），hover 时只借用选中底色、保留红色前景；
+        // 存在的 git worktree 子项（含连接符与分支名）与 Active 列表一致使用非加粗青色。
+        let base_style = if entry.exists {
             style::text().patch(highlight)
         } else {
             highlight.patch(style::error())
+        };
+        let item_style = if entry.exists && row.child {
+            highlight.patch(style::workspace_worktree())
+        } else {
+            base_style
         };
         // 组父项之外的工作区条目一律用 `•`：普通顶层项占分组箭头列，linked 子项跟在连接符后。
         // 历史列表没有激活工作区概念，标记恒压暗；路径失效时跟随整行使用错误色。
@@ -223,7 +229,7 @@ fn paint_rows(buf: &mut Buffer, rows_area: Rect, state: &AppState) {
             .map(|index| format!(" {index}"))
             .unwrap_or_default();
 
-        let mut x = paint_text(buf, rows_area.x, y, &marker, item_style, rows_area.right());
+        let mut x = paint_text(buf, rows_area.x, y, &marker, base_style, rows_area.right());
         x = paint_text(buf, x, y, &group_prefix, prefix_style, rows_area.right());
         let max_width = usize::from(rows_area.right().saturating_sub(x))
             .saturating_sub(index_text.chars().count());
@@ -801,6 +807,23 @@ mod tests {
             detached.contains("└─ detached") && !detached.contains(icon),
             "子项应保留树连接符且不显示圆点: {detached:?}"
         );
+        let detached_index = rows
+            .iter()
+            .position(|row| row.contains("detached"))
+            .expect("detached row index");
+        let detached_y = sections.workspaces.y + LIST_HEADER_HEIGHT + detached_index as u16;
+        let tree_x = sections.workspaces.x
+            + char_col(detached, "└").expect("detached tree connector") as u16;
+        let detached_name_x =
+            sections.workspaces.x + char_col(detached, "detached").expect("detached name") as u16;
+        for x in [tree_x, detached_name_x] {
+            let cell = &buf[(x, detached_y)];
+            assert_eq!(cell.fg, Color::Cyan, "已存在 git worktree 子项使用青色");
+            assert!(
+                !cell.modifier.contains(ratatui::style::Modifier::BOLD),
+                "git worktree 子项青色不得加粗"
+            );
+        }
         assert!(
             git_flat.contains(&format!("{icon} git-flat")),
             "有分支的普通项也必须显示标记: {git_flat:?}"

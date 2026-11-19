@@ -198,6 +198,7 @@ fn open_unopened_worktree_checks_trust_and_inserts_into_group_without_jumping_af
                 is_linked,
                 repo_root,
                 main_branch,
+                after: _,
             },
     }) = state.effects.pop()
     else {

@@ -230,3 +230,60 @@ fn workspace_drop_index_on_unopened_worktree_targets_group_not_duplicate_main() 
         Some(0)
     );
 }
+
+#[test]
+fn opened_git_worktree_connectors_and_names_use_non_bold_cyan() {
+    let mut state = AppState::demo();
+    state.workspaces[0].name = "main".to_string();
+    state.workspaces[0].cwd = Some(PathBuf::from("/repo"));
+    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
+    push_git_workspace(
+        &mut state,
+        "feat",
+        "/repo/.worktrees/feat",
+        git_info("/repo", "/repo/.worktrees/feat", true, Some("feature/x")),
+    );
+    push_git_workspace(
+        &mut state,
+        "notes",
+        "/repo/.worktrees/notes",
+        git_info("/repo", "/repo/.worktrees/notes", true, Some("notes")),
+    );
+
+    let view = view_for(&state);
+    let sections = layout::sidebar_sections(view.left_panel, false).expect("sections");
+    let lines = render_lines(&state);
+    let buf = render_buffer(&state);
+
+    let parent_row = sections.workspaces.y;
+    let parent_name_x = sections.workspaces.x + 4;
+    assert_eq!(buf[(parent_name_x, parent_row)].fg, Color::Reset);
+
+    for (offset, conn_ch, name) in [(1u16, "├", "feature/x"), (2u16, "└", "notes")] {
+        let y = parent_row + offset;
+        let line = &lines[y as usize];
+        let conn_x = line[..line.find(conn_ch).expect("connector col")]
+            .chars()
+            .count() as u16;
+        let name_x = line[..line.find(name).expect("name col")].chars().count() as u16;
+        for x in [conn_x, name_x] {
+            let cell = &buf[(x, y)];
+            assert_eq!(cell.fg, Color::Cyan, "row {offset} col {x} should be cyan");
+            assert!(
+                !cell.modifier.contains(Modifier::BOLD),
+                "row {offset} col {x} must not be bold"
+            );
+        }
+    }
+
+    // Hover keeps Cyan foreground and adds selection background.
+    state.workspace_hover = Some(1);
+    let hovered = render_buffer(&state);
+    let feat_y = parent_row + 1;
+    let feat_name_x = lines[feat_y as usize]
+        [..lines[feat_y as usize].find("feature/x").expect("feat col")]
+        .chars()
+        .count() as u16;
+    assert_eq!(hovered[(feat_name_x, feat_y)].fg, Color::Cyan);
+    assert_eq!(hovered[(feat_name_x, feat_y)].bg, Color::Indexed(240));
+}

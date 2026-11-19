@@ -6,8 +6,10 @@ use crate::app::effects::Effect;
 use crate::app::overlay::{
     Menu, MenuCommand, Overlay, OverlayTarget, Rename, RenameTarget, TextInput,
 };
-use crate::app::state::{AppState, PaneView, SidebarAgentKind, TodoEditTarget, tab_label};
-use crate::app::trust::TrustTrigger;
+use crate::app::state::{
+    AppState, PaneView, SidebarAgentKind, TodoEditTarget, UnopenedWorktreeTarget, tab_label,
+};
+use crate::app::trust::{TrustTrigger, WorktreeOpenAction};
 use crate::tiling::PaneId;
 
 use super::agent_title::{
@@ -33,7 +35,33 @@ use super::workspace::{
     open_new_workspace_dialog, open_prompt_for_pane, open_prompt_for_workspace,
     switch_to_workspace_cwd,
 };
-use super::worktree::{request_git_refresh, toggle_git_worktrees};
+use super::worktree::{
+    open_unopened_worktree_with_action, request_git_refresh, toggle_git_worktrees,
+};
+
+/// 打开侧栏未打开（灰色）git worktree 右键菜单：`Open`、`New terminal`、`Open prompt`、`Copy path`。
+pub fn open_unopened_worktree_menu(
+    state: &mut AppState,
+    target: UnopenedWorktreeTarget,
+    anchor: (u16, u16),
+) {
+    state.workspace_scroll_drag = None;
+    state.workspace_drag = None;
+    state.workspace_dragging = false;
+    state.workspace_drag_moved = false;
+    state.overlay = Some(Overlay::Menu(Menu {
+        anchor,
+        target: OverlayTarget::UnopenedWorktree(target),
+        commands: vec![
+            MenuCommand::OpenWorktree,
+            MenuCommand::NewTerminal,
+            MenuCommand::OpenPrompt,
+            MenuCommand::CopyPath,
+        ],
+        selected: 0,
+        confirming: false,
+    }));
+}
 
 /// 打开工作区右键菜单；按「新建/打开 → 切换/导航 → 重命名 → 关闭」排序，仅剩一个工作区时不提供关闭项。
 pub fn open_workspace_menu(state: &mut AppState, target: usize, anchor: (u16, u16)) {
@@ -429,6 +457,21 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
         }
         (Some(MenuCommand::OpenPrompt), OverlayTarget::Workspace(target)) => {
             open_prompt_for_workspace(state, target);
+        }
+        (Some(MenuCommand::OpenWorktree), OverlayTarget::UnopenedWorktree(target)) => {
+            open_unopened_worktree_with_action(state, target, WorktreeOpenAction::Focus);
+        }
+        (Some(MenuCommand::NewTerminal), OverlayTarget::UnopenedWorktree(target)) => {
+            open_unopened_worktree_with_action(state, target, WorktreeOpenAction::NewTerminal);
+        }
+        (Some(MenuCommand::OpenPrompt), OverlayTarget::UnopenedWorktree(target)) => {
+            open_unopened_worktree_with_action(state, target, WorktreeOpenAction::OpenPrompt);
+        }
+        (Some(MenuCommand::CopyPath), OverlayTarget::UnopenedWorktree(target)) => {
+            state.effects.push(Effect::CopyToClipboard {
+                text: target.path.display().to_string(),
+                anchor: None,
+            });
         }
         (Some(MenuCommand::OpenPrompt), OverlayTarget::Pane { pane, .. }) => {
             open_prompt_for_pane(state, pane);

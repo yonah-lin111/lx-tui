@@ -322,6 +322,8 @@ pub struct Menu {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OverlayTarget {
     Workspace(usize),
+    /// 侧栏未打开（灰色）git worktree 行。
+    UnopenedWorktree(crate::app::state::UnopenedWorktreeTarget),
     /// 工作区历史列表条目（`entries` 中的原始下标）。
     WorkspaceHistory(usize),
     /// 工作区历史列表中全部路径不存在的失效条目。
@@ -444,6 +446,8 @@ pub enum MenuCommand {
     DeletePage,
     /// 工作区历史列表：打开该工作区。
     OpenWorkspaceHistory,
+    /// 侧栏未打开 git worktree：打开并切换到该工作区。
+    OpenWorktree,
     /// 工作区历史列表：删除工作区（菜单内 2 击确认 + 模态弹窗输入确认后级联删除）。
     DeleteWorkspaceHistory,
     /// 工作区历史列表：一键删除全部路径不存在的工作区（菜单内 2 击确认 + 模态弹窗输入确认）。

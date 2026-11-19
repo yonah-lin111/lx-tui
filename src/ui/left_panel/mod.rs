@@ -139,8 +139,10 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                     "  ".to_string()
                 };
                 let item_style = style::text().patch(highlight);
+                let worktree_style = highlight.patch(style::workspace_worktree());
+                let content_style = if *child { worktree_style } else { item_style };
                 // 组父项之外的普通顶层项用 `•`；分组父项小三角未开启列表时默认色、开启后蓝色；
-                // 树形子项去掉 `•`。
+                // 已打开树形子项（含连接符与分支名）使用非加粗青色，去掉 `•`。
                 let flat_item = !*parent && !*child;
                 let prefix_style = if *parent {
                     if *git_worktrees_shown {
@@ -148,6 +150,8 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                     } else {
                         item_style
                     }
+                } else if *child {
+                    worktree_style
                 } else if flat_item && !active {
                     highlight.patch(style::muted_on_border())
                 } else {
@@ -196,7 +200,7 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                 }
                 spans.push(Span::styled(
                     text::ellipsize(&label, name_width),
-                    item_style,
+                    content_style,
                 ));
                 if !index_text.is_empty() {
                     spans.push(Span::styled(index_text, mark_style));

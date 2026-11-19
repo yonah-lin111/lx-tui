@@ -239,6 +239,7 @@ pub const WORKSPACE_HISTORY_SEARCH_PLACEHOLDER: &str = "search workspaces…";
 pub const WORKSPACE_HISTORY_EMPTY: &str = "no workspaces yet";
 pub const WORKSPACE_HISTORY_NO_MATCHES: &str = "no matching workspaces";
 pub const MENU_OPEN_WORKSPACE_HISTORY: &str = "Open";
+pub const MENU_OPEN_WORKTREE: &str = "Open";
 pub const MENU_DELETE_WORKSPACE_HISTORY: &str = "Delete";
 pub const MENU_DELETE_MISSING_WORKSPACES: &str = "Delete missing";
 pub const MENU_CONFIRM_DELETE_MISSING_WORKSPACES: &str = "Confirm delete missing";

@@ -9,7 +9,7 @@ use crate::app::state::{
     unique_workspace_name, workspace_label,
 };
 use crate::app::toast::{Toast, ToastKind};
-use crate::app::trust::TrustTrigger;
+use crate::app::trust::{TrustTrigger, WorktreeOpenAction};
 use crate::git;
 use crate::ui::text;
 
@@ -241,6 +241,31 @@ pub fn ensure_main_workspace(state: &mut AppState, index: usize) -> Option<usize
     Some(insert_at)
 }
 
+/// 信任通过后打开 worktree checkout，并按菜单动作决定是否额外新建终端或打开 Prompt。
+pub(super) fn open_worktree_checkout_with_action(
+    state: &mut AppState,
+    path: PathBuf,
+    branch: Option<String>,
+    is_linked: bool,
+    repo_root: PathBuf,
+    main_branch: Option<String>,
+    after: WorktreeOpenAction,
+) {
+    let canonical = canonical_or_original(&path);
+    open_worktree_checkout(state, path, branch, is_linked, repo_root, main_branch);
+    match after {
+        WorktreeOpenAction::Focus => {}
+        WorktreeOpenAction::NewTerminal => {
+            state
+                .effects
+                .push(Effect::CreateTerminalInWorkspace { path: canonical });
+        }
+        WorktreeOpenAction::OpenPrompt => {
+            super::open_prompt_for_workspace(state, state.active_workspace);
+        }
+    }
+}
+
 /// 信任通过后打开 worktree checkout：按 checkout 创建新工作区并激活；
 /// 打开的若是 linked worktree 且主 checkout 未打开，自动补开主工作区。
 pub(super) fn open_worktree_checkout(
@@ -367,9 +392,28 @@ pub fn toggle_git_worktrees(state: &mut AppState, target: usize) {
 /// 点击侧栏灰色未打开 worktree：已打开则直接切换，目录缺失时清理失效缓存并告警，
 /// 否则走信任校验按需打开并激活。
 pub fn open_unopened_worktree(state: &mut AppState, target: UnopenedWorktreeTarget) {
+    open_unopened_worktree_with_action(state, target, WorktreeOpenAction::Focus);
+}
+
+/// 从未打开 worktree 右键菜单按指定动作打开 worktree：支持仅打开、追加终端标签或展开 Prompt。
+pub fn open_unopened_worktree_with_action(
+    state: &mut AppState,
+    target: UnopenedWorktreeTarget,
+    action: WorktreeOpenAction,
+) {
     if let Some(index) = open_workspace_for_checkout(state, &target.path) {
-        switch_workspace(state, index);
-        super::focus::focus_panes(state);
+        match action {
+            WorktreeOpenAction::Focus => {
+                switch_workspace(state, index);
+                super::focus::focus_panes(state);
+            }
+            WorktreeOpenAction::NewTerminal => {
+                super::create_terminal_in_workspace(state, index);
+            }
+            WorktreeOpenAction::OpenPrompt => {
+                super::open_prompt_for_workspace(state, index);
+            }
+        }
         ensure_main_workspace(state, index);
         return;
     }
@@ -416,6 +460,7 @@ pub fn open_unopened_worktree(state: &mut AppState, target: UnopenedWorktreeTarg
             is_linked: true,
             repo_root,
             main_branch: target.main_branch,
+            after: action,
         },
     });
 }

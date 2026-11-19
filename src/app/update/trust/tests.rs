@@ -117,6 +117,7 @@ fn worktree_trigger(entry_path: &str, repo_root: &str) -> TrustTrigger {
         is_linked: true,
         repo_root: PathBuf::from(repo_root),
         main_branch: Some("main".into()),
+        after: crate::app::trust::WorktreeOpenAction::Focus,
     }
 }
 

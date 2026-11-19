@@ -34,6 +34,12 @@ pub fn accent() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
+/// 侧栏已打开的 Git worktree 子项（含 `├─`/`└─` 连接符与分支名）：
+/// 非加粗青色，区别于普通白字工作区/主仓库、暗灰未打开 worktree 与加粗 `accent()` 标记。
+pub fn workspace_worktree() -> Style {
+    Style::default().fg(Color::Cyan)
+}
+
 /// shell 模式前缀：浅红色，明确区别于聊天的 accent。
 pub fn shell_prompt() -> Style {
     Style::default().fg(Color::LightRed)

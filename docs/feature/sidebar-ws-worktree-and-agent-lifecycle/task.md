@@ -26,30 +26,30 @@
 ### 阶段 1：WS Git Worktree 颜色区分与未打开项右键菜单
 
 #### 1.1 Git Worktree 字体颜色（Active + History）
-- [ ] 修改 `src/ui/style.rs`：新增 `pub fn workspace_worktree() -> Style`（`Style::default().fg(Color::Cyan)`，非加粗）
-- [ ] 修改 `src/ui/left_panel/mod.rs`：在 `workspace_items` 中对 `WorkspaceRowKind::Open { child: true, .. }` 的前缀（`  ├─ ` / `  └─ `）与名字统一使用 `highlight.patch(style::workspace_worktree())`；`UnopenedWorktree` 维持 `style::muted_on_border()`；普通工作区与主仓库名保持默认白字
-- [ ] 修改 `src/ui/left_panel/history.rs`：在 `paint_rows` 中对 `row.child && entry.exists` 的连接符与名字统一使用 `highlight.patch(style::workspace_worktree())`，`!entry.exists` 维持 `style::error()` 优先
+- [x] 修改 `src/ui/style.rs`：新增 `pub fn workspace_worktree() -> Style`（`Style::default().fg(Color::Cyan)`，非加粗）
+- [x] 修改 `src/ui/left_panel/mod.rs`：在 `workspace_items` 中对 `WorkspaceRowKind::Open { child: true, .. }` 的前缀（`  ├─ ` / `  └─ `）与名字统一使用 `highlight.patch(style::workspace_worktree())`；`UnopenedWorktree` 维持 `style::muted_on_border()`；普通工作区与主仓库名保持默认白字
+- [x] 修改 `src/ui/left_panel/history.rs`：在 `paint_rows` 中对 `row.child && entry.exists` 的连接符与名字统一使用 `highlight.patch(style::workspace_worktree())`，`!entry.exists` 维持 `style::error()` 优先
 
 #### 1.2 未打开（灰色）Git Worktree 右键菜单与信任联动
-- [ ] 修改 `src/app/trust.rs`：新增 `WorktreeOpenAction { Focus, NewTerminal, OpenPrompt }` 并挂载到 `TrustTrigger::OpenWorktree { ..., after }`
-- [ ] 修改 `src/app/effects.rs`：新增 `Effect::CreateTerminalInWorkspace { path: PathBuf }`
-- [ ] 修改 `src/app/overlay.rs`：
+- [x] 修改 `src/app/trust.rs`：新增 `WorktreeOpenAction { Focus, NewTerminal, OpenPrompt }` 并挂载到 `TrustTrigger::OpenWorktree { ..., after }`
+- [x] 修改 `src/app/effects.rs`：新增 `Effect::CreateTerminalInWorkspace { path: PathBuf }`
+- [x] 修改 `src/app/overlay.rs`：
   - `OverlayTarget` 新增 `UnopenedWorktree(UnopenedWorktreeTarget)`；
   - `MenuCommand` 新增 `OpenWorktree`
-- [ ] 修改 `src/ui/text/workspace.rs` & `src/ui/overlay/menu.rs`：
+- [x] 修改 `src/ui/text/workspace.rs` & `src/ui/overlay/menu.rs`：
   - 新增 `MENU_OPEN_WORKTREE = "Open"`；
   - `menu_title` 解析 `OverlayTarget::UnopenedWorktree` 标题（去 `worktree/` 前缀的分支名回退目录名）；
   - `menu_labels` 映射 `MenuCommand::OpenWorktree`
-- [ ] 修改 `src/app/update/worktree.rs`、`src/app/update/trust.rs`、`src/app/update/menu.rs`：
+- [x] 修改 `src/app/update/worktree.rs`、`src/app/update/trust.rs`、`src/app/update/menu.rs`：
   - 新增 `open_unopened_worktree_menu(state, target, anchor)`，命令列表 `[OpenWorktree, NewTerminal, OpenPrompt, CopyPath]`；
   - 新增 `open_unopened_worktree_with_action` 与 `open_worktree_checkout_with_action`：支持已打开直达、`!is_dir()` 清缓存告警、未信任走 `TrustTrigger::OpenWorktree`，其中 `NewTerminal` 在 `RestoreWorkspaceLayout` 之后经 `Effect::CreateTerminalInWorkspace` 追加终端标签；
   - `activate_menu` 处理 `UnopenedWorktree` 的 `OpenWorktree` / `NewTerminal` / `OpenPrompt` / `CopyPath`
-- [ ] 修改 `src/db/service.rs`：在 `pump_restore_layouts` 与 `execute` 中处理 `Effect::CreateTerminalInWorkspace`（确保先恢复目标工作区布局再新建终端标签）
-- [ ] 修改 `src/event/overlay.rs`：将 `workspace_unopened_at` 命中分支从 `return false` 改为打开 `open_unopened_worktree_menu` 并返回 `true`
+- [x] 修改 `src/db/service.rs`：在 `execute` 中处理 `Effect::CreateTerminalInWorkspace`（配合 `pump_restore_layouts` 确保先恢复目标工作区布局再新建终端标签）
+- [x] 修改 `src/event/overlay.rs`：将 `workspace_unopened_at` 命中分支从 `return false` 改为打开 `open_unopened_worktree_menu` 并返回 `true`
 
 #### 1.3 阶段 1 测试更新与补充
-- [ ] 更新 `src/ui/left_panel/tests/git_worktrees.rs`、`src/ui/tests.rs`、`src/ui/left_panel/history.rs`：验证已打开 git worktree 的 `├─` / `└─` 与分支名为 `Color::Cyan`（非 BOLD）、hover 保持青色前景 + `Indexed(240)` 背景、未打开仍为暗灰
-- [ ] 更新 `src/event/tests/git_worktrees.rs`：反转右键灰项断言为弹出菜单并测试点击 `Open` / `New terminal` / `Open prompt` / `Copy path`（含未信任弹窗与先恢复布局再建终端）
+- [x] 更新 `src/ui/left_panel/tests/git_worktrees.rs`、`src/ui/left_panel/history.rs`：验证已打开 git worktree 的 `├─` / `└─` 与分支名为 `Color::Cyan`（非 BOLD）、hover 保持青色前景 + `Indexed(240)` 背景、未打开仍为暗灰
+- [x] 更新 `src/event/tests/git_worktrees.rs`：反转右键灰项断言为弹出菜单并测试点击 `Open` / `New terminal` / `Open prompt` / `Copy path`（含未信任弹窗与先恢复布局再建终端）
 
 ---
 

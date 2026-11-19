@@ -25,6 +25,20 @@ pub(crate) fn menu_title(state: &AppState, menu: &Menu) -> String {
             .get(*index)
             .map(|workspace| workspace.name.clone())
             .unwrap_or_else(|| text::MENU_TITLE_WORKSPACE.to_string()),
+        OverlayTarget::UnopenedWorktree(target) => target
+            .branch
+            .as_deref()
+            .map(|branch| branch.strip_prefix("worktree/").unwrap_or(branch))
+            .filter(|branch| !branch.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                target
+                    .path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| text::MENU_TITLE_WORKSPACE.to_string()),
         OverlayTarget::WorkspaceHistory(index) => state
             .workspace_history
             .entries
@@ -181,6 +195,7 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
                 MenuCommand::NewPage => text::MENU_PAGE_NEW,
                 MenuCommand::ForkPage => text::MENU_PAGE_FORK,
                 MenuCommand::OpenWorkspaceHistory => text::MENU_OPEN_WORKSPACE_HISTORY,
+                MenuCommand::OpenWorktree => text::MENU_OPEN_WORKTREE,
                 MenuCommand::DeleteWorkspaceHistory if confirming => text::MENU_CONFIRM_DELETE,
                 MenuCommand::DeleteWorkspaceHistory => text::MENU_DELETE_WORKSPACE_HISTORY,
                 MenuCommand::DeleteMissingWorkspaces if confirming => {
