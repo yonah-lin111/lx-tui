@@ -13,21 +13,19 @@
 
 .home-shell {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   height: 100%;
-  padding: 28px 24px;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
-/* 20 栏整数网格：span 6 + 14 与 span 6 + 8 + 6 精确表达 30/70 与 30/40/30。 */
+/* 12 栏整数网格，与 Usage / Todo 共享 1480px 顶对齐版心：Row 1 = 3+9 (25/75)，Row 2 = 4+4+4（三等分）。 */
 .home-bento {
-  margin: auto 0;
-  width: min(1120px, 100%);
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 14px 24px 36px;
   display: grid;
-  grid-template-columns: repeat(20, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .home-tile {
@@ -43,11 +41,11 @@
 
 .home-tile:hover { border-color: var(--border-strong); }
 
-.home-tile-brand { grid-column: span 6; position: relative; overflow: hidden; }
-.home-tile-activity { grid-column: span 14; }
-.home-tile-usage { grid-column: span 6; }
-.home-tile-todo { grid-column: span 8; }
-.home-tile-settings { grid-column: span 6; }
+.home-tile-brand { grid-column: span 3; position: relative; overflow: hidden; }
+.home-tile-activity { grid-column: span 9; }
+.home-tile-usage { grid-column: span 4; }
+.home-tile-todo { grid-column: span 4; }
+.home-tile-settings { grid-column: span 4; }
 
 /* Brand：仅顶部一层极淡径向微光，不做多余装饰。 */
 .home-tile-brand::before {
@@ -439,14 +437,10 @@
 .home-health-badge.warn::before { background: var(--warn); }
 .home-health-badge.error::before { background: var(--err); }
 
-/* ===== 错误条（绝对定位，不挤动 Bento） ===== */
+/* ===== 错误条（随版心顶对齐，不遮挡卡片） ===== */
 .home-error {
-  position: absolute;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 5;
-  max-width: min(560px, calc(100% - 32px));
+  width: calc(min(1480px, 100%) - 48px);
+  margin: 14px auto 0;
   padding: 8px 14px;
   border: 1px solid var(--err);
   background: var(--overlay);
@@ -512,8 +506,8 @@
 
 /* 移动端：单列堆叠，Logo 略收。 */
 @media (max-width: 720px) {
-  .home-shell { padding: 16px 14px 28px; }
-  .home-bento { grid-template-columns: minmax(0, 1fr); }
+  .home-error { width: calc(100% - 28px); }
+  .home-bento { padding: 14px 14px 28px; grid-template-columns: minmax(0, 1fr); }
   .home-tile-brand,
   .home-tile-activity,
   .home-tile-usage,

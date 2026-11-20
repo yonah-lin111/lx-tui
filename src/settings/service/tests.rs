@@ -550,11 +550,12 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     let home_css_body = body(&home_css);
     assert!(
         home_css_body.contains(".home-bento")
-            && home_css_body.contains("grid-template-columns: repeat(20")
+            && home_css_body.contains("grid-template-columns: repeat(12")
+            && home_css_body.contains("max-width: 1480px")
             && home_css_body.contains("--home-heat-4")
             && home_css_body.contains(".home-heatmap-svg")
             && home_css_body.contains(".chart-tooltip"),
-        "home css defines the 20-column bento grid, heatmap palette, and tooltip styles"
+        "home css defines the top-aligned 1480px 12-column bento grid, heatmap palette, and tooltip styles"
     );
     assert!(
         !home_css_body.contains(".home-mid-grid") && !home_css_body.contains(".home-kpi"),

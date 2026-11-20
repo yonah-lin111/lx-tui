@@ -11,7 +11,7 @@
 | 编号 | 决策维度 | 确认结论 |
 |---|---|---|
 | **D1** | 视觉定位与图表克制 | 走 **Swiss / Apple Bento 极简工业画板**风格：**全页仅保留 1 张紧凑 52 周热力图**，删除首页的趋势大图、Top 5 模型条、Todo 环图、优先级条、MCP 分段条与覆盖率条；所有二级分析图表留在对应 Tab。 |
-| **D2** | 非对称咬合 Bento 骨架 | 采用 **12 栏非对称咬合网格**（`max-width: 1120px`，栏间距 `14px`，高屏自动垂直居中）：<br>• **Row 1（`3.6fr : 8.4fr`）**：左 `Brand` 品牌大 Logo 雕塑卡（保留像素大 Logo）｜右 `Activity` 52 周紧凑热力图卡<br>• **Row 2（`3.6fr : 4.8fr : 3.6fr`）**：左 `Usage`（与上方 Brand 卡共用贯穿上下的隐形竖向中缝）｜中 `Todo` 黄金宽卡（承载焦点任务清单）｜右 `Settings` 精炼状态卡 |
+| **D2** | 顶对齐 12 栏 Bento 骨架 | 采用 **12 栏整数网格**（`max-width: 1480px`、`padding: 14px 24px 36px`、`gap: 12px`，与 `Usage` / `Todo` 共用顶对齐版心，去掉悬空垂直居中）：<br>• **Row 1（`span 3 : span 9`，即 25% / 75%）**：左 `Brand` 品牌大 Logo 卡（保留像素大 Logo）｜右 `Activity` 52 周热力图卡<br>• **Row 2（`span 4 : span 4 : span 4`，即三等分）**：`Usage`｜`Todo`｜`Settings` 三张信息卡均衡并列 |
 | **D3** | 去掉冗余顶部工具栏 | 彻底取消横跨全屏的 `Overview / Refresh` 独立灰条；今日日期、状态圆点、更新时间与轻量 `Refresh` 按钮优雅收入左上角 `Brand` 卡底部，保持整个画布纯粹完整。 |
 | **D4** | 移除跳转卡，保留高频直达 | 彻底移除原 3 个跳转卡片与 `Open xxx →`；保留两项高价值下钻交互：<br>1. 点击热力图活跃格子 → 直达 `#/usage` 当天单日视图；<br>2. 点击 Todo 焦点列表条目 → 直达 `#/todo` 搜索定位。 |
 | **D5** | 后端零返工 | 复用分支中已通过全部测试的只读脱敏聚合接口 `GET /api/home?usageRange=7d\|30d`（`src/settings/service/home.rs`），后端与数据库无需修改。 |
