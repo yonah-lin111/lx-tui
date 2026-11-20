@@ -190,3 +190,7 @@
   - `app::update::tests::lx_slash`：3/3 通过
 - 前端资产契约测试：`tests/web_assets.rs`：6/6 通过
 - 本机真实 Gateway 端到端测试：`cargo test --test openclaw_live -- --ignored`：1/1 通过（直连本机 OpenClaw `2026.9.3` + Gemini `google/gemini-3.8-flash`，测试结束后 0 残留会话）
+- 主分支合并验证（`dev` `f934486e`，已清理 `.worktrees/lx-automation-openclaw`、分支 `feat/lx-automation-openclaw` 及隔离库 `~/.lx-t-dev/db/worktrees/lx-automation-openclaw-76bc7d7d`）：
+  - 解决 `src/settings/service/handlers.rs` 路由冲突（保留 `/api/openclaw` 与 `/api/home`），并消除 `openclaw::tests::reconnects_automatically_after_server_drops_connection` 与 `send_mention_catalog_rpcs` 并发写帧导致的断连竞态；
+  - `cargo fmt --check` 通过，`cargo clippy --all-targets -- -D warnings` 0 warnings；
+  - `settings::service::`（88/88）、`openclaw::`（62/62）、`config::openclaw`（10/10）、`platform::notify`（7/7）、`app::update::chat::openclaw`（25/25）、`ui::main_content::lx::openclaw_tasks`（9/9）、`event::chat::openclaw`（4/4）、`event::mouse`（8/8）、`app::state::lx::mention`（46/46）、`app::update::tests::lx_slash`（3/3）、`tui::tests`（1/1）、`tests/web_assets.rs`（6/6）与 `tests/openclaw_live.rs --ignored`（1/1）全部通过（全量 `--lib` 6346 通过，仅 3 项既有无关 `event::tests::workspace_history::*` 受 `98fc8732` CWD 持久化影响）。

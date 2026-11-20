@@ -2,7 +2,7 @@
 
 - **设计文档**：[`design.md`](design.md)
 - **评审报告**：[`review.md`](review.md)
-- **当前状态**：已完成全部阶段 0–9 实现、全量 Code Review（P0–P2 清零）、自动化测试与本机真实 Gateway 端到端验证（待用户 `cargo run` 视觉确认及确认是否合并至 `dev`）
+- **当前状态**：已合并至 `dev`（`f934486e`），完成阶段 0–9 全部实现、全量 Code Review（P0–P2 清零）、合并冲突解决、`dev` 侧测试与本机真实 Gateway 端到端验证，并已清理 worktree、分支与隔离开发库
 - **执行原则**：
   - 严格遵守 `docs/standards/project-directory-structure.md`、`code-writing-standards.md`、`tui-design-requirements.md`、`html-assets.md`；
   - 生产单文件 `< 1000` 行，测试按子模块拆分镜像生产结构，不新增 SQLite schema 迁移；
@@ -227,3 +227,4 @@
 - [x] **9.1 全量代码评审**：围绕 `src/openclaw/**`、`src/config/openclaw.rs`、`src/platform/notify.rs`、`src/app/**`、`src/ui/**`、`src/event/**`、`src/settings/service/openclaw.rs`、`assets/settings_openclaw.js` 输出分级评审报告 [`review.md`](review.md)，识别 `P0-1`、`P1-1`–`P1-8`、`P2-1`–`P2-9` 及延后项 `P3-1`–`P3-4`。
 - [x] **9.2 P0–P2 全量修复与回归单测**：清零全部 18 项 `P0` + `P1` + `P2` 问题（含流式离开/重置 `Streaming` 复位、Settings Token API 脱敏、OS 通知子进程回收、附件 `is_file`/`meta.len` 预检、断连在途 RPC 排空、全链路 `pane` 与 `run_id` 校验、实时 `entry_id` 静默回填与 `history_has_more` 保护、`/resume` 流保护与原子提交、`entry_hit_with_openclaw` 坐标对齐、`0600` 原子写无竞态、移除 `commands.list` 死代码、支持 `auth.mode == "none"`、半开连接超时与退避清零、`classify_connect_error` 非协议/非认证错误可重连及 `"mismatch"` 修正、`/tasks` 滚轮/钳制/窗口重置、`/resume` 过滤同步与前缀剥离、全量瞬态清理与跨会话审批隔离、`background_connect` 开关生效及工作区 `FocusGained` 配置同步），并补齐对应回归单测。
 - [x] **9.3 文档同步刷新**：同步更新 [`design.md`](design.md)、[`task.md`](task.md) 与 [`review.md`](review.md)，保持代码、测试与特性文档完全一致。
+- [x] **9.4 合并至 `dev` 并清理工作区**：经 `--no-ff` 合并 `feat/lx-automation-openclaw` 至 `dev`（`f934486e`），解决 `src/settings/service/handlers.rs` 与 `/api/home` 的路由冲突并修复 `reconnects_automatically_after_server_drops_connection` 测试断连竞态；在主工作区完成 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、受影响测试套件与 `openclaw_live` 实测；停掉 worktree 下运行的 `lx` 与 `codegraph` 进程后移除 `.worktrees/lx-automation-openclaw`、删除分支 `feat/lx-automation-openclaw` 并清理隔离开发库 `~/.lx-t-dev/db/worktrees/lx-automation-openclaw-76bc7d7d`。

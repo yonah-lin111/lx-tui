@@ -8,7 +8,7 @@
   - [`docs/standards/code-writing-standards.md`](../../standards/code-writing-standards.md)
   - [`docs/standards/tui-design-requirements.md`](../../standards/tui-design-requirements.md)
   - [`docs/standards/html-assets.md`](../../standards/html-assets.md)
-- **当前状态**：已完成全部阶段 0–7 实现、单元测试、前端契约测试、代码评审修复（`P0`–`P2` 全量闭环）与本机真实 OpenClaw `2026.9.3` 端到端联调（位于独立工作区 `.worktrees/lx-automation-openclaw` 分支 `feat/lx-automation-openclaw`，待用户 `cargo run` 交互验收并确认是否合并）
+- **当前状态**：已通过 `--no-ff` 合并至 `dev`（`f934486e`），完成阶段 0–9 全部实现、体验打磨、代码评审修复（`P0`–`P2` 全量闭环）、本机真实 OpenClaw `2026.9.3` 端到端联调与 `dev` 侧验证，并已移除 `.worktrees/lx-automation-openclaw`、分支 `feat/lx-automation-openclaw` 及隔离库 `~/.lx-t-dev/db/worktrees/lx-automation-openclaw-76bc7d7d`
 - **目标**：在 `LxEntry::Automation` 下完整接入本机 OpenClaw Gateway（WebSocket RPC v4），实现多 Agent 对话与跨 Agent 统一 `/resume`、会话与消息全生命周期 CRUD、精简 12 项核心 `/` 命令与未知 `/` 透传、独立隔离 4 标签 `@` 提及（`Files` / `RefDir` / `Skills` / `Mcp`）、多模态附件发送（图片/视频/音频/文件）、全过程可见与运行中控制（思考/工具/Plan/审批/提问/Steer-Queue-Interrupt 与排队撤回重编）、按需/常驻后台连接与焦点感知后台定时/任务通知、三标签 `/tasks` 实时管控面板、浏览器设置页 `OpenClaw` 脱敏配置与友好新手引导。
 
 ---
