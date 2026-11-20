@@ -567,6 +567,10 @@ function renderTodoTableSection() {
 
 // Home 摘要卡：按条目文本搜索，并放宽到 All 范围，避免历史逾期条目被默认 7d 过滤。
 function todoFocusFromHome(text) {
+  if (todoSearchTimer) {
+    clearTimeout(todoSearchTimer);
+    todoSearchTimer = null;
+  }
   todoState.search = String(text || '');
   todoState.rangePreset = 'all';
   todoState.status = '';
@@ -587,6 +591,7 @@ function todoFocusFromHome(text) {
   if (customWrap) { customWrap.classList.add('hidden'); }
   // 慢请求/失败时界面也要立刻切回 Todos，不能停留在旧的 Daily/Groups。
   todoSyncTableTabState();
+  if (todoState.overview) { renderTodoTableSection(); }
   // 首次进入由 initOnce 带着当前状态加载；已初始化或首次加载仍在途时主动刷新，
   // 后者由 requestSeq 丢弃旧响应。
   if (window.__webInit && (window.__webInit.todo === 'done' || window.__webInit.todo === 'running')) {

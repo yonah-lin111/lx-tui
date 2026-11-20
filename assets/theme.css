@@ -175,14 +175,12 @@ html[data-theme="glass"] .card fieldset {
   -webkit-backdrop-filter: none;
   box-shadow: none;
 }
-html[data-theme="glass"] .summary-card:hover,
-html[data-theme="glass"] .home-links .home-card:hover {
+html[data-theme="glass"] .summary-card:hover {
   border-color: rgba(255, 255, 255, .24);
   background: var(--panel-raised);
 }
 html[data-theme="glass"] .summary-card,
-html[data-theme="glass"] .chart-card,
-html[data-theme="glass"] .home-card {
+html[data-theme="glass"] .chart-card {
   transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .3s var(--spring-ease);
 }
 html[data-theme="glass"] .summary-card:hover,
@@ -194,28 +192,102 @@ html[data-theme="glass"] .chart-card:hover {
 html[data-theme="glass"] legend { color: var(--muted); padding: 0 8px; }
 
 /* ===== Home ===== */
-html[data-theme="glass"] .home-hero h1 { font-size: 34px; font-weight: 700; letter-spacing: .01em; }
+html[data-theme="glass"] {
+  --home-heat-0: rgba(255, 255, 255, .07);
+  --home-heat-1: rgba(52, 211, 153, .26);
+  --home-heat-2: rgba(52, 211, 153, .48);
+  --home-heat-3: rgba(52, 211, 153, .74);
+  --home-heat-4: #34d399;
+  --home-heat-border: rgba(255, 255, 255, .10);
+}
+/* 玻璃主题让 body 深色壁纸自然透出，并恢复无衬线 + 等宽数字混排与圆角玻璃材质。 */
+html[data-theme="glass"] .home-shell { background: transparent; }
+html[data-theme="glass"] .home-mono {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+html[data-theme="glass"] .home-logo-box {
+  border-radius: 16px;
+  border-color: var(--border-strong);
+  background: radial-gradient(120% 120% at 50% 0%, rgba(135, 215, 255, .18), rgba(255, 175, 215, .08) 55%, rgba(32, 32, 39, .55));
+  backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+  box-shadow: var(--glass-rim);
+}
+html[data-theme="glass"] .home-brand-name { font-size: 24px; font-weight: 650; letter-spacing: -.02em; }
+html[data-theme="glass"] .home-pill-status {
+  border-radius: 999px;
+  border-color: rgba(48, 209, 88, .28);
+  background: rgba(48, 209, 88, .12);
+}
+html[data-theme="glass"] .home-pill-status.warn {
+  border-color: rgba(255, 214, 10, .30);
+  background: rgba(255, 214, 10, .12);
+}
+html[data-theme="glass"] .home-pill-status.error {
+  border-color: rgba(255, 105, 97, .34);
+  background: rgba(255, 105, 97, .14);
+}
 html[data-theme="glass"] .home-card {
   border-radius: 20px;
   border-color: var(--border);
   background: var(--panel);
-  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
   box-shadow: var(--glass-rim);
+  transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease;
 }
-html[data-theme="glass"] .home-links .home-card:hover { transform: translateY(-2px); }
-html[data-theme="glass"] .home-card-action { color: var(--text); opacity: .82; }
-html[data-theme="glass"] .home-stat {
+html[data-theme="glass"] .home-card:hover {
+  border-color: rgba(255, 255, 255, .20);
+  box-shadow: var(--glass-rim), 0 18px 40px -14px rgba(0, 0, 0, .5);
+}
+html[data-theme="glass"] .home-kpi { padding: 18px 20px; }
+html[data-theme="glass"] .home-kpi-top { min-height: 28px; }
+html[data-theme="glass"] .home-kpi-val { font-size: 28px; letter-spacing: -.03em; }
+html[data-theme="glass"] .home-heat-card,
+html[data-theme="glass"] .home-panel { padding: 20px 22px; }
+/* 卡片内部 2×2 子格退为一级子材质，避免玻璃叠玻璃。 */
+html[data-theme="glass"] .home-sys-cell {
   border-radius: 12px;
-  border-color: rgba(255, 255, 255, .10);
-  background: rgba(118, 118, 128, .16);
+  border-color: rgba(255, 255, 255, .09);
+  background: rgba(118, 118, 128, .15);
 }
+html[data-theme="glass"] .home-refresh {
+  border-radius: 999px;
+  border-color: var(--border);
+  background: rgba(118, 118, 128, .20);
+  padding: 5px 13px;
+  color: var(--text);
+  transition: background-color .18s ease, border-color .18s ease, transform .16s var(--spring-ease);
+}
+html[data-theme="glass"] .home-refresh:hover {
+  background: rgba(118, 118, 128, .30);
+  border-color: var(--border-strong);
+}
+html[data-theme="glass"] .home-refresh:active { transform: scale(.97); }
+html[data-theme="glass"] .home-todo-list > li + li { border-top-color: rgba(255, 255, 255, .08); }
+html[data-theme="glass"] .home-todo-empty { border-radius: 12px; border-color: rgba(255, 255, 255, .14); }
 html[data-theme="glass"] .home-todo-row {
   border-radius: 10px;
   transition: background-color .18s ease;
 }
 html[data-theme="glass"] .home-todo-row:hover { background: var(--hover); }
 html[data-theme="glass"] .home-todo-priority { border-radius: 6px; }
+html[data-theme="glass"] .home-progress-track {
+  border-radius: 999px;
+  border-color: transparent;
+  background: rgba(118, 118, 128, .24);
+}
+html[data-theme="glass"] .home-progress-fill { border-radius: 999px; }
+html[data-theme="glass"] .home-heat-cell { rx: 4; ry: 4; }
+html[data-theme="glass"] .home-heat-swatch { border-radius: 3px; }
+html[data-theme="glass"] .home-kv-dot,
+html[data-theme="glass"] .home-status-dot { box-shadow: 0 0 0 2px rgba(255, 255, 255, .06); }
+html[data-theme="glass"] .home-error {
+  border-radius: 12px;
+  background: rgba(255, 105, 97, .14);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+}
 
 /* ===== 表单、按钮与自绘 select ===== */
 html[data-theme="glass"] input,
@@ -531,8 +603,7 @@ html[data-theme="glass"] .chart-title,
 html[data-theme="glass"] .card-title { letter-spacing: -.01em; }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-theme="glass"] .home-links .home-card { transition: none; }
-  html[data-theme="glass"] .home-links .home-card:hover { transform: none; }
+  html[data-theme="glass"] .home-card { transition: none; }
   html[data-theme="glass"] .home-todo-row { transition: none; }
   html[data-theme="glass"] .web-tab-pill,
   html[data-theme="glass"] .seg-pill { transition: none; }

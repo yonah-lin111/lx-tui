@@ -7,6 +7,7 @@ use json::{JsonValue, json_object_field, json_object_pairs};
 use super::models;
 use super::{MAX_BODY_BYTES, MAX_HEADER_BYTES, ServiceState, SettingsEvent, ai_path, page};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::config::Config;
 use crate::config::ai::{AiConfigError, AiSettings, WebSearchConfig};
@@ -216,7 +217,7 @@ fn find_header_end(buffer: &[u8]) -> Option<usize> {
 }
 
 /// 路由分派；所有写操作要求 token + 同源。
-pub async fn route(request: &Request, state: &ServiceState) -> Response {
+pub async fn route(request: &Request, state: &Arc<ServiceState>) -> Response {
     if request.method.is_empty() {
         return Response::error(400, "malformed request");
     }
@@ -268,6 +269,9 @@ pub async fn route(request: &Request, state: &ServiceState) -> Response {
         }
         (_, path) if path.starts_with("/api/sandbox") => {
             super::sandbox::route(request, state).await
+        }
+        (_, path) if path.starts_with("/api/home") => {
+            super::home::route(request, Arc::clone(state)).await
         }
         (_, path) if path.starts_with("/api/usage") => super::usage::route(request, state),
         (_, path) if path.starts_with("/api/todo") => super::todo::route(request, state),

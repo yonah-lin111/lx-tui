@@ -987,3 +987,4 @@ fn delete_resets_double_click_sequence_and_clamps_hover() {
 }
 
 mod grouping;
+mod schedule;

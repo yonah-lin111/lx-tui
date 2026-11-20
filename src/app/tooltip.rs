@@ -63,6 +63,11 @@ pub enum TooltipTarget {
     ReferencedSearchCopyPath,
     /// 右侧容器 Todo 面板的工具栏按钮。
     TodoButton(TodoButton),
+    /// 右侧容器 Todo 面板的切日与翻周按钮（`‹` / `›` / `<` / `>`）。
+    TodoDayPrev,
+    TodoDayNext,
+    TodoWeekPrev,
+    TodoWeekNext,
     /// prompt 标题行的页名（本页有已闭合 `&&&` 时点击循环状态）。
     PromptTemplateStatus,
     /// prompt 文本区内的模板块按钮；`line` 为块起始逻辑行。

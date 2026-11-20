@@ -12,8 +12,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 
 pub use schedule::{
-    RolloverHit, WeekStripHit, rollover_banner_rect, rollover_hit_at, week_strip_hit_at,
-    week_strip_rect,
+    RolloverHit, WeekStripHit, divider_week_button_rects, next_day_rect, prev_day_rect,
+    rollover_banner_rect, rollover_hit_at, week_strip_hit_at, week_strip_rect,
 };
 
 use crate::app::state::AppState;
@@ -607,6 +607,7 @@ fn write_inline(buf: &mut Buffer, row: Rect, x: u16, value: &str, cell_style: St
 /// 写入单个单元格（越界忽略）。
 fn write_cell(buf: &mut Buffer, x: u16, y: u16, symbol: &str, cell_style: Style) {
     if let Some(cell) = buf.cell_mut((x, y)) {
+        cell.reset();
         cell.set_symbol(symbol);
         cell.set_style(cell_style);
     }

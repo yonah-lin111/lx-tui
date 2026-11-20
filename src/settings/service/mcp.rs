@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::handlers::{Request, Response};
@@ -106,6 +107,138 @@ fn load_file(path: &Path) -> Result<McpConfigFile, Response> {
     load_mcp(path)
         .map_err(|error| Response::error(500, &error.to_string()))?
         .ok_or_else(|| Response::error(404, "mcp config not found"))
+}
+
+/// Home 仪表盘使用的单条脱敏 MCP 服务器状态摘要（不含任何配置或密钥字段）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct McpServerBrief {
+    pub name: String,
+    pub scope: String,
+    pub status: String,
+    pub enabled: bool,
+}
+
+/// Home 仪表盘使用的 MCP 运行态汇总。
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct McpOverview {
+    pub total: usize,
+    pub enabled: usize,
+    pub ready: usize,
+    pub starting: usize,
+    pub failed: usize,
+    pub needs_login: usize,
+    pub disabled: usize,
+    pub unknown: usize,
+    pub servers: Vec<McpServerBrief>,
+}
+
+/// 只读汇总当前生效的 MCP 服务器状态分布（供 `/api/home` 复用，不读取或暴露任何密钥）。
+pub(super) fn overview(state: &ServiceState) -> Result<(McpOverview, Vec<String>), String> {
+    let root = data_root(state)?;
+    let mut errors = Vec::new();
+    let user = match load_mcp(&user_config_path(&root)) {
+        Ok(file) => file,
+        Err(error) => {
+            errors.push(format!("mcp (user): {error}"));
+            None
+        }
+    };
+    let projects = state.projects();
+    let statuses = state.mcp_status();
+
+    let mut project_names = std::collections::BTreeSet::new();
+    let mut servers = Vec::new();
+    for project in &projects {
+        if !project.trusted {
+            continue;
+        }
+        let Some(path) = project_config_path(&root, &project.root) else {
+            continue;
+        };
+        let file = match load_mcp(&path) {
+            Ok(Some(file)) => file,
+            Ok(None) => continue,
+            Err(error) => {
+                errors.push(format!("mcp ({}): {error}", project.scope));
+                continue;
+            }
+        };
+        for (name, config) in &file.mcp.servers {
+            project_names.insert(name.clone());
+            let status = if config.enabled {
+                aggregate_status(&statuses, &projects, Some(&project.root), name)
+            } else {
+                "disabled".to_string()
+            };
+            servers.push(McpServerBrief {
+                name: name.clone(),
+                scope: project.scope.clone(),
+                status,
+                enabled: config.enabled,
+            });
+        }
+    }
+    if let Some(file) = &user {
+        for (name, config) in &file.mcp.servers {
+            // 同名条目已被已信任项目覆盖时不重复计入生效列表。
+            if project_names.contains(name) {
+                continue;
+            }
+            let status = if config.enabled {
+                aggregate_status(&statuses, &projects, None, name)
+            } else {
+                "disabled".to_string()
+            };
+            servers.push(McpServerBrief {
+                name: name.clone(),
+                scope: "user".to_string(),
+                status,
+                enabled: config.enabled,
+            });
+        }
+    }
+
+    // 异常状态排在最前，方便首页一眼定位问题服务器。
+    servers.sort_by(|a, b| {
+        status_sort_rank(&a.status)
+            .cmp(&status_sort_rank(&b.status))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.scope.cmp(&b.scope))
+    });
+
+    let mut summary = McpOverview {
+        total: servers.len(),
+        ..McpOverview::default()
+    };
+    for server in &servers {
+        if server.enabled {
+            summary.enabled += 1;
+        }
+        match server.status.as_str() {
+            "ready" => summary.ready += 1,
+            "starting" => summary.starting += 1,
+            "failed" => summary.failed += 1,
+            "needs_login" => summary.needs_login += 1,
+            "disabled" => summary.disabled += 1,
+            _ => summary.unknown += 1,
+        }
+    }
+    summary.servers = servers;
+    Ok((summary, errors))
+}
+
+fn status_sort_rank(status: &str) -> u8 {
+    match status {
+        "failed" => 0,
+        "needs_login" => 1,
+        "starting" => 2,
+        "ready" => 3,
+        "unknown" => 4,
+        "disabled" => 5,
+        _ => 6,
+    }
 }
 
 /// GET `/api/mcp`：配置（脱敏）+ 运行状态 + 项目列表。

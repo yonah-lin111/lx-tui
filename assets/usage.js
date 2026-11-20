@@ -452,6 +452,23 @@ function renderCharts(overview, range) {
 
 // ===== 底部 3 个 Tab 表格与分页 =====
 
+// 只同步 tab 选中态与分页可见性；Home 跳转在数据返回前也要立即纠正界面。
+function syncUsageTableTabState() {
+  for (const [tabKey, id] of [
+    ['logs', 'tab-btn-logs'],
+    ['models', 'tab-btn-models'],
+    ['providers', 'tab-btn-providers']
+  ]) {
+    const btn = document.getElementById(id);
+    if (!btn) { continue; }
+    const active = usageState.activeTab === tabKey;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  }
+  const pagination = document.getElementById('logs-pagination');
+  if (pagination) { pagination.classList.toggle('hidden', usageState.activeTab !== 'logs'); }
+}
+
 function renderTableSection() {
   const overview = usageState.overview || {};
   const logPage = usageState.logPage || {rows: [], total: 0, page: 1, pageSize: usageState.pageSize};
@@ -465,26 +482,17 @@ function renderTableSection() {
   if (modelsBtn) { modelsBtn.textContent = 'Model Stats (' + formatNumber(models.length) + ')'; }
   if (providersBtn) { providersBtn.textContent = 'Provider Stats (' + formatNumber(providers.length) + ')'; }
 
-  for (const [tabKey, btn] of [['logs', logsBtn], ['models', modelsBtn], ['providers', providersBtn]]) {
-    if (!btn) { continue; }
-    const active = usageState.activeTab === tabKey;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-selected', active ? 'true' : 'false');
-  }
+  syncUsageTableTabState();
 
   const container = document.getElementById('table-container');
-  const pagination = document.getElementById('logs-pagination');
   if (!container) { return; }
 
   if (usageState.activeTab === 'logs') {
-    if (pagination) { pagination.classList.remove('hidden'); }
     renderLogsTable(container, logPage);
     renderPaginationBar(logPage);
   } else if (usageState.activeTab === 'models') {
-    if (pagination) { pagination.classList.add('hidden'); }
     renderModelsTable(container, models);
   } else {
-    if (pagination) { pagination.classList.add('hidden'); }
     renderProvidersTable(container, providers);
   }
 }
@@ -677,10 +685,55 @@ function updateAutoRefresh(intervalMs) {
   }
 }
 
+function syncUsageRangeControls() {
+  const startInput = document.getElementById('custom-start');
+  const endInput = document.getElementById('custom-end');
+  if (startInput && usageState.customStart) { startInput.value = usageState.customStart; }
+  if (endInput && usageState.customEnd) { endInput.value = usageState.customEnd; }
+  for (const btn of document.querySelectorAll('#view-usage .range-btn')) {
+    const isCurrent = (btn.dataset.range || '7d') === usageState.rangePreset;
+    btn.classList.toggle('active', isCurrent);
+    btn.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
+  }
+  const customWrap = document.getElementById('custom-range-wrap');
+  if (customWrap) {
+    customWrap.classList.toggle('hidden', usageState.rangePreset !== 'custom');
+  }
+}
+
+// Home 热力图下钻：定位到目标单日（custom 范围，resolveTimeRange 自动切为小时粒度）。
+function usageFocusDateFromHome(dateKey) {
+  const day = String(dateKey || '').trim();
+  if (!day) { return; }
+  usageState.rangePreset = 'custom';
+  usageState.customStart = day;
+  usageState.customEnd = day;
+  usageState.provider = '';
+  usageState.model = '';
+  usageState.workspaceId = '';
+  usageState.sessionId = '';
+  usageState.activeTab = 'logs';
+  usageState.page = 1;
+  syncUsageRangeControls();
+  syncUsageTableTabState();
+  if (usageState.overview) { renderTableSection(); }
+  if (selects.provider) { selects.provider.setValue(''); }
+  if (selects.model) { selects.model.setValue(''); }
+  if (selects.workspace) { selects.workspace.setValue(''); }
+  if (selects.session) { selects.session.setValue(''); }
+  if (window.__webInit && (window.__webInit.usage === 'done' || window.__webInit.usage === 'running')) {
+    loadUsageDashboard();
+  }
+}
+
 function initUsageDashboard() {
   const now = Date.now();
-  usageState.customStart = toLocalDateKey(now - 6 * 86400000);
-  usageState.customEnd = toLocalDateKey(now);
+  if (!usageState.customStart) {
+    usageState.customStart = toLocalDateKey(now - 6 * 86400000);
+  }
+  if (!usageState.customEnd) {
+    usageState.customEnd = toLocalDateKey(now);
+  }
 
   const startInput = document.getElementById('custom-start');
   const endInput = document.getElementById('custom-end');
@@ -706,18 +759,11 @@ function initUsageDashboard() {
       const preset = btn.dataset.range || '7d';
       usageState.rangePreset = preset;
       usageState.page = 1;
-      for (const other of document.querySelectorAll('#view-usage .range-btn')) {
-        const isCurrent = other === btn;
-        other.classList.toggle('active', isCurrent);
-        other.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
-      }
-      const customWrap = document.getElementById('custom-range-wrap');
-      if (customWrap) {
-        customWrap.classList.toggle('hidden', preset !== 'custom');
-      }
+      syncUsageRangeControls();
       loadUsageDashboard();
     });
   }
+  syncUsageRangeControls();
 
   selects.provider = createSelect(document.getElementById('filter-provider'), {
     ariaLabel: 'Filter by provider',

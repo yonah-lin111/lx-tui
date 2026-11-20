@@ -46,14 +46,14 @@
 - [x] 2.3 实现待办重排与一键排序纯函数（对齐 `lx-agent` 规则：未完成在前 > P0..P3 > 原 position > id）
 - [x] 2.4 实现行为更新逻辑（`src/app/update/todo.rs`）：
   - `select_todo_date(state, date)`：切换选中日期并重载条目
-  - `shift_todo_week(state, delta_weeks)`：按周快速前后翻页
+  - `shift_todo_day(state, delta_days)` / `shift_todo_week(state, delta_weeks)`：支持按天（`‹`/`›`、`[`/`]`）与按周（`< DD-DD >`）前后切换
   - `sort_todos(state)`：触发当前查看日的一键重排并登记 Effect
   - `cycle_todo_priority(state)` / `click_todo_priority(state, display)`：循环切换条目优先级并登记 Effect
   - `execute_todo_rollover(state)`：将历史未完成条目转移至今天
   - `dismiss_todo_rollover(state)`：关闭顺延横幅
   - `next_todo_chart(state)` / `prev_todo_chart(state)`：切换当前显示的图表
 - [x] 2.5 键盘事件映射（`src/app/update/todo.rs`）：
-  - 聚焦 Todo 面板时支持 `p` 键换档优先级、`s` 键排序、`c` 键切图表、`[` / `]` 切周
+  - 聚焦 Todo 面板时支持 `p` 键换档优先级、`s` 键排序、`c` 键切图表、`[` / `]` 切日（±1 天，跨周自动翻周）
 - [x] 2.6 编写状态与行为层单元测试（`src/app/update/todo/tests.rs`, `src/app/state/todo/tests.rs`）
 
 ---

@@ -228,6 +228,12 @@ window.addEventListener('scroll', () => {
   openSelects.forEach((inst) => inst.reposition());
   if (typeof hideChartTooltip === 'function') { hideChartTooltip(); }
 }, true);
+document.addEventListener('keydown', (evt) => {
+  if (evt.key === 'Escape') {
+    if (typeof hideChartTooltip === 'function') { hideChartTooltip(); }
+    if (typeof todoChartHideTooltip === 'function') { todoChartHideTooltip(); }
+  }
+});
 
 // ===== 主题切换：顶部 select 修改外观并持久化到 settings.json =====
 // 服务端已在首屏按持久化值注入 <html data-theme>，这里只负责后续切换与跨浏览器同步。
@@ -251,6 +257,9 @@ function applyWebTheme(theme) {
   settleViewTransitions();
   initSegmentPills();
   syncSegmentPills(true);
+  if (typeof homeState !== 'undefined' && homeState && homeState.data && typeof homeRenderActivity === 'function') {
+    homeRenderActivity(homeState.data.heatmap || null);
+  }
 }
 
 async function loadWebTheme() {
@@ -329,7 +338,7 @@ const VIEW_TITLES = {
   usage: 'lx-tui · Usage',
   todo: 'lx-tui · Todo'
 };
-const VIEW_CSS = { settings: 'css-settings', usage: 'css-usage', todo: 'css-todo' };
+const VIEW_CSS = { home: 'css-home', settings: 'css-settings', usage: 'css-usage', todo: 'css-todo' };
 
 // ===== 分段指示块：顶栏 tab 与视图内小 tab 共用 hover / 选中逻辑 =====
 // 顶栏的 pill 已在 HTML 中；range/provider 分组在启动时注入 .seg-pill。
@@ -559,9 +568,11 @@ function viewFromLocation() {
 
 function showView(view) {
   if (!VIEWS.includes(view)) { view = 'home'; }
-  // 切页先收起上一页尚未结束的加载遮罩与浮层，避免遮罩归属错乱。
+  // 切页先收起上一页尚未结束的加载遮罩、下拉与图表 tooltip，避免样式表切换后残留。
   resetPageLoading();
   openSelects.forEach((inst) => inst.close());
+  if (typeof hideChartTooltip === 'function') { hideChartTooltip(); }
+  if (typeof todoChartHideTooltip === 'function') { todoChartHideTooltip(); }
   const current = VIEWS.find((name) => {
     const section = document.getElementById('view-' + name);
     return section && section.classList.contains('active');
@@ -611,12 +622,13 @@ function showView(view) {
   if (view === 'settings') { initOnce('settings', 'Loading settings…', window.initSettingsView); }
   if (view === 'usage') { initOnce('usage', 'Loading usage…', window.initUsageView); }
   if (view === 'todo') { initOnce('todo', 'Loading todos…', window.initTodoView); }
-  if (view === 'home' && typeof window.loadHomeSummary === 'function') {
-    window.loadHomeSummary();
+  if (view === 'home') {
+    if (window.__webInit && window.__webInit.home === 'done') {
+      if (typeof window.loadHomeDashboard === 'function') { window.loadHomeDashboard(); }
+    } else {
+      initOnce('home', 'Loading overview…', window.initHomeView);
+    }
   }
-  // 离开 Usage / Todo 时收起图表 tooltip，避免它脱离视图样式表后裸露在别的视图上。
-  if (view !== 'usage' && typeof hideChartTooltip === 'function') { hideChartTooltip(); }
-  if (view !== 'todo' && typeof todoChartHideTooltip === 'function') { todoChartHideTooltip(); }
   document.title = VIEW_TITLES[view];
 }
 

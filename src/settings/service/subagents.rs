@@ -51,6 +51,16 @@ fn subagents_path(state: &ServiceState) -> Result<PathBuf, String> {
     Ok(root.join("config").join("subagents.json"))
 }
 
+/// 只读加载当前 Subagents 配置段（供 `/api/home` 复用）。
+pub(super) fn load_section(state: &ServiceState) -> Result<SubagentsSection, String> {
+    let path = subagents_path(state)?;
+    match load_subagents(&path) {
+        Ok(Some(file)) => Ok(file.subagents.normalized()),
+        Ok(None) => Ok(SubagentsSection::default()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 fn load_current(state: &ServiceState) -> Result<(PathBuf, SubagentsConfigFile), Response> {
     let path = subagents_path(state).map_err(|err| Response::error(500, &err))?;
     let file = match load_subagents(&path) {

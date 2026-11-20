@@ -32,6 +32,14 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
             "text/javascript; charset=utf-8",
             include_str!("../../../assets/web.js"),
         )),
+        "/home.css" => Some((
+            "text/css; charset=utf-8",
+            include_str!("../../../assets/home.css"),
+        )),
+        "/home_charts.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_str!("../../../assets/home_charts.js"),
+        )),
         "/home.js" => Some((
             "text/javascript; charset=utf-8",
             include_str!("../../../assets/home.js"),

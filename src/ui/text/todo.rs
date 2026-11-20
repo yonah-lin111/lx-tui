@@ -14,9 +14,11 @@ pub const TODO_EMPTY: &str = "no todos yet";
 /// 新建编辑行的占位文案（输入框为空时显示，与页重命名同口径）。
 pub const TODO_EDIT_PLACEHOLDER: &str = "new todo";
 
-/// 一周快速切日带（Week Strip）控件。
-pub const TODO_WEEK_PREV_LABEL: &str = "‹";
-pub const TODO_WEEK_NEXT_LABEL: &str = "›";
+/// 一周快速切日带（Week Strip）与右上角翻周控件。
+pub const TODO_DAY_PREV_LABEL: &str = "‹";
+pub const TODO_DAY_NEXT_LABEL: &str = "›";
+pub const TODO_WEEK_PREV_LABEL: &str = "<";
+pub const TODO_WEEK_NEXT_LABEL: &str = ">";
 pub const TODO_TODAY_DOT: &str = "•";
 
 /// 历史未完成顺延横幅（Rollover Banner）。
@@ -38,9 +40,13 @@ pub const TOAST_TODO_SAVE_FAILED: &str = "todo save failed";
 /// 文本超出上限提示（提交前拦下，条目不会进列表）。
 pub const TOAST_TODO_TOO_LONG: &str = "todo too long (max 500 chars)";
 
-/// 工具栏按钮 hover 提示。
+/// 工具栏按钮与日程切日/翻周控件 hover 提示。
 pub const TODO_TOOLTIP_NEW: &str = "new todo";
 pub const TODO_TOOLTIP_SORT: &str = "sort by priority";
+pub const TODO_TOOLTIP_DAY_PREV: &str = "previous day ([)";
+pub const TODO_TOOLTIP_DAY_NEXT: &str = "next day (])";
+pub const TODO_TOOLTIP_WEEK_PREV: &str = "previous week";
+pub const TODO_TOOLTIP_WEEK_NEXT: &str = "next week";
 
 /// Todo 右键菜单项与回退标题。
 pub const MENU_TODO_NEW: &str = "New todo";

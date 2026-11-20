@@ -222,24 +222,31 @@ pub fn select_todo_date(state: &mut AppState, date: impl Into<String>) -> bool {
         state.todo_hover = None;
         state.todo_scroll_drag = None;
         state.todo_drag = None;
+        state.todo_input_drag = false;
         changed = true;
     }
     changed |= focus_todo(state);
     changed
 }
 
-/// 按周快速切换选中日期（`‹` / `›` 翻周）。
-pub fn shift_todo_week(state: &mut AppState, delta_weeks: i32) -> bool {
+/// 按天快速切换选中日期（周感知带 `‹` / `›` 与 `[` / `]` 切相邻天）。
+pub fn shift_todo_day(state: &mut AppState, delta_days: i32) -> bool {
     let mut changed = commit_todo_edit(state);
-    if state.todo.shift_week(delta_weeks) {
+    if state.todo.shift_day(delta_days) {
         state.todo_row_click = None;
         state.todo_hover = None;
         state.todo_scroll_drag = None;
         state.todo_drag = None;
+        state.todo_input_drag = false;
         changed = true;
     }
     changed |= focus_todo(state);
     changed
+}
+
+/// 按周快速切换选中日期（右上角 `< DD-DD >` 翻周）。
+pub fn shift_todo_week(state: &mut AppState, delta_weeks: i32) -> bool {
+    shift_todo_day(state, delta_weeks.saturating_mul(7))
 }
 
 /// 执行「将历史未完成待办顺延移动到今天」。

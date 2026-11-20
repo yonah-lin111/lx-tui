@@ -79,7 +79,11 @@ pub fn render(
 }
 
 /// 全部可提示按钮及其矩形；渲染与鼠标命中共用同一几何。
-fn targets(view: &ViewLayout, state: &AppState, screen: Rect) -> Vec<(TooltipTarget, Rect)> {
+pub(crate) fn targets(
+    view: &ViewLayout,
+    state: &AppState,
+    screen: Rect,
+) -> Vec<(TooltipTarget, Rect)> {
     if view.compact {
         return Vec::new();
     }
@@ -138,6 +142,18 @@ fn targets(view: &ViewLayout, state: &AppState, screen: Rect) -> Vec<(TooltipTar
             if let Some(area) = ui::right_panel::todo::button_rect(view.right_panel, button) {
                 targets.push((TooltipTarget::TodoButton(button), area));
             }
+        }
+        if let Some(area) = ui::right_panel::todo::prev_day_rect(view.right_panel) {
+            targets.push((TooltipTarget::TodoDayPrev, area));
+        }
+        if let Some(area) = ui::right_panel::todo::next_day_rect(view.right_panel) {
+            targets.push((TooltipTarget::TodoDayNext, area));
+        }
+        if let Some((prev, next)) =
+            ui::right_panel::todo::divider_week_button_rects(view.right_panel, state)
+        {
+            targets.push((TooltipTarget::TodoWeekPrev, prev));
+            targets.push((TooltipTarget::TodoWeekNext, next));
         }
     }
     if !state.prompt_collapsed && state.right_tab == RightTab::Prompt {

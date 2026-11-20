@@ -76,13 +76,18 @@ impl TodoPanel {
         true
     }
 
-    /// 按周偏移当前选中日期（`delta_weeks` 为正向前、为负向后）。
-    pub fn shift_week(&mut self, delta_weeks: i32) -> bool {
-        if delta_weeks == 0 {
+    /// 按天偏移当前选中日期（`delta_days` 为正向前、为负向后）。
+    pub fn shift_day(&mut self, delta_days: i32) -> bool {
+        if delta_days == 0 {
             return false;
         }
-        let next = shift_date(&self.selected_date, delta_weeks.saturating_mul(7));
+        let next = shift_date(&self.selected_date, delta_days);
         self.select_date(next)
+    }
+
+    /// 按周偏移当前选中日期（`delta_weeks` 为正向前、为负向后）。
+    pub fn shift_week(&mut self, delta_weeks: i32) -> bool {
+        self.shift_day(delta_weeks.saturating_mul(7))
     }
 
     /// 历史日期（`< today_date`）中未完成条目的总数。
