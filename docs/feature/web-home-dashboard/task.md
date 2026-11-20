@@ -1,70 +1,56 @@
-# Web 控制台首页极简重构与使用热力图 — 执行任务清单（v3 瑞士非对称 Bento 版）
+# Web Home 仪表盘与 TUI Todo 日/周切换器 — 任务清单
 
-> 状态：**已完成（工作区 `.worktrees/web-home-dashboard`，分支 `feature/web-home-dashboard`，待用户浏览器确认后合并）**
-> 设计依据：[design.md](design.md)
-> 阶段划分：P0（已保留后端基线）→ P1（`web.html` 与 `home.css` 20 栏瑞士非对称 Bento 布局）→ P2（`home_charts.js` 与 `home.js` 瘦身重构）→ P3（`theme.css` Glass 玻璃砖精修与测试更新）→ P4（精确校验并询问是否合并）。
-
----
-
-## P0. 已保留基线（无需修改）
-
-- [x] `GET /api/home?usageRange=7d|30d` 只读脱敏聚合接口（`src/settings/service/home.rs`）及 4 个子服务只读快照已完成并提交（`09d84fa8`）。
-- [x] `src/settings/service/home/tests.rs` 与 `src/db/usage/tests.rs` 单元测试已通过并提交（`7acc232b`）。
-- [x] `assets/usage.js` 的 `usageFocusDateFromHome(dateKey)` 与 `assets/web.js` 的视图样式隔离及切页 tooltip 清理逻辑已完成并保留。
-- [x] 用户已确认 v3 草图、占比、对齐方式与配色方案，授权在 `.worktrees/web-home-dashboard` 执行 P1–P4。
+- **分支**：`feature/web-home-dashboard`（`.worktrees/web-home-dashboard`）
+- **设计参考**：`docs/feature/web-home-dashboard/design.md`
+- **审查记录**：`docs/feature/web-home-dashboard/review.md`
 
 ---
 
-## P1. 重构 `assets/web.html` 与 `assets/home.css`（20 栏非对称 Bento 网格）
+## P1：后端 `/api/home` 只读聚合与 DB 查询
 
-- [x] **重写 `assets/web.html` 的 `#view-home`**：
-  - 移除 v1 的全宽 `.home-topbar` 与冗余图表容器；
-  - 采用 `.home-bento` 5 块咬合卡片结构：
-    1. `.home-tile-brand`（`span 6`）：保留居中像素大 Logo（`#lx-logo-art`）+ `<h1>lx-tui</h1>` + 底部紧凑元信息（日期、状态点/更新时间/spinner、轻量 `Refresh` 按钮）；
-    2. `.home-tile-activity`（`span 14`）：52 周热力图（标题 `Activity` + 活跃天数/连续天数 + `Tokens | Requests` 切换 + 底部 365d 总计 + 5 级图例）；
-    3. `.home-tile-usage`（`span 6`）：标题 + `7d | 30d` 切换 + Spend / Tokens 双大数字 + 细线分隔 `Requests`（含缓存命中率）与 `Top model`；
-    4. `.home-tile-todo`（`span 8`）：标题 + 紧凑计数（Today / Overdue）+ 最多 4 条高优待办列表 + 底部 7d 完成率；
-    5. `.home-tile-settings`（`span 6`）：标题 + 健康状态微标 + `Model` / `Providers` / `MCP`（带 6px 状态圆点）/ `Sandbox` 4 行键值。
-- [x] **瘦身重写 `assets/home.css`（532 行）**：
-  - 实现 `repeat(20, minmax(0, 1fr))` 咬合网格（`max-width: 1120px`、`gap: 14px`、高屏 `margin: auto 0` 垂直居中）；
-  - Brand 卡顶部微妙径向微光与像素 Logo 锐利渲染；
-  - 翠绿 5 级热力图令牌 `--home-heat-0..4` 与紧凑格子样式；
-  - 大号 `26px` 等宽主数字、细分隔线键值行、Todo 4 行焦点列表、自包含 `.chart-tooltip` / `.range-group` 与 5 块同尺寸局部骨架；
-  - 响应式断点：`<= 1040px` 退化为 2 列（Brand+Usage → 通栏 Activity → Todo+Settings），`<= 720px` 退化为单列。
-- [x] 完成 P1 后随本次前端重构一并提交。
+- [x] `src/db/usage/queries.rs` + `tests.rs`：新增 `Database::local_day_start_ms` 并补齐本地日期分桶测试
+- [x] `src/settings/service/{mcp,skills,sandbox,subagents,page,handlers}.rs`：抽取只读概览快照并注册 `/api/home` 与静态资源路由
+- [x] `src/settings/service/home.rs` + `home/tests.rs`：实现 52 周热力图、7d/30d 用量、Todo 摘要/焦点队列与 Settings 脱敏概览
 
----
+## P2：Editorial 首页与 Default / Glass 主题严格分离
 
-## P2. 瘦身 `assets/home_charts.js` 与 `assets/home.js`
+- [x] `assets/web.html`：落地 Editorial `#view-home`（无框 Hero + 4 格 KPI + 全宽 52 周热力图 + 7:5 焦点区），保留大像素 Logo，移除旧 3 张跳转卡
+- [x] `assets/home.css`：对齐 `Settings`/`Usage`/`Todo` 默认黑白灰直角风格，严格不含 Glass / `backdrop-filter` 规则
+- [x] `assets/theme.css`：收口全部 `html[data-theme="glass"]` Home 覆盖（透明壁纸、20px 磨砂卡、微光徽标、胶囊按钮、圆角热力图）
+- [x] `assets/home.js` + `assets/home_charts.js` + `assets/usage.js` + `assets/todo.js`：驱动首页渲染、`Tokens/Requests`、`7d/30d` 与下钻 `#/usage` / `#/todo`
+- [x] `docs/standards/html-assets.md` + `src/settings/service/tests.rs`：同步资源清单与防主题混用断言
 
-- [x] **精简 `assets/home_charts.js`（204 行）**：
-  - 彻底移除 v1 冗余图表函数（趋势包装、Top 5 模型条、Todo 环图、优先级条、MCP 分段条与覆盖率条）；
-  - 打磨 `homeRenderHeatmap(host, heatmap, metric, onSelectDay)`：`cell=10, gap=3, rx=2.5, leftPad=26, topPad=16`（`viewBox="0 0 718 110"`），在 774px 右上卡中零滚动完整展示 53 周；保留分位数 5 级分档、悬停 `#chart-tooltip`、点击与键盘 `Enter`/`Space` 跳 `#/usage` 单日视图。
-- [x] **精简 `assets/home.js`（343 行）**：
-  - 保留 `homeState`、`initHomeView`、`loadHomeDashboard`、`requestSeq` 竞态保护、热力图 + Todo 局部骨架与静默刷新 spinner；
-  - 重写 `homeRenderUsage`、`homeRenderTodo`（最多 4 条高优任务，点击直达 `#/todo` 定位）、`homeRenderSettings`（健康徽章 + 4 行极简键值）；保留热力图 `Tokens/Requests` 纯前端切换与 `7d/30d` 切换。
-- [x] 完成 P2 后随本次前端重构一并提交。
+## P3：TUI 右侧面板 Todo 日/周切换器
 
----
+- [x] `src/ui/text/todo.rs` + `src/ui/right_panel/todo/schedule.rs`：周感知带 `‹`/`›` 切日（±1 天），分割线右上角 `< DD-DD >` 翻周（±1 周，窄屏退化为 `DD-DD`）
+- [x] `src/app/state/todo/schedule.rs` + `src/app/update/todo.rs` + `src/app/update/todo/key.rs` + `src/event/mouse/press.rs`：接通 `shift_todo_day` / `shift_todo_week`、鼠标命中与 `[` / `]` 快捷键
+- [x] `src/ui/right_panel/todo/tests/schedule.rs` + `src/app/update/todo/tests/schedule.rs`：补齐渲染、命中、窄屏退化与跨周步进测试
 
-## P3. 适配 Glass 玻璃砖主题与更新自动化测试
+## P4：Code Review 与 P1–P3 修复（对应 `review.md`）
 
-- [x] **精修 `assets/theme.css` 的 `html[data-theme="glass"]` Home 区块**：
-  - 为 5 块 Bento 卡片提供 `20px` 圆角磨砂玻璃质感、Brand 卡冰蓝/粉呼应微光、半透翠绿热力图令牌与无边框胶囊刷新按钮；
-  - 清理 v1 已删除类名的残留规则，保留 `prefers-reduced-motion` 兜底。
-- [x] **同步更新 `src/settings/service/tests.rs` 与 `docs/standards/html-assets.md`**：
-  - 更新 Home 视图断言：确认存在 `home-bento`、`home-logo`、`home-heatmap-wrap`、`home-tile-usage`、`home-tile-todo`、`home-tile-settings`，确认不存在跳转卡片与已删除的冗余图表容器；
-  - 更新 `docs/standards/html-assets.md` 中 `home.css` / `home_charts.js` / `home.js` 的描述。
-- [x] 完成 P3 后随本次前端重构一并提交。
+- [x] 全量 Review 后端、前端、TUI 与特性文档，输出 `docs/feature/web-home-dashboard/review.md`，并同步更新 `design.md` 与 `task.md`
+- [x] **后端修复（P1-1 ~ P1-4、P2-5 ~ P2-6、P3-1）**：
+  - [x] `home.rs` 单次加载 `ai.json`/`connect.json` 并在 `ai.json` 损坏时保留 `connect.json` 与 env 预设；去重 `enabled_providers`；统一 `HOME_TODO_ITEM_LIMIT = 6`；修正 `build_usage` 降级天数与 `compute_streaks` 跨度；用 `BaseRole::ALL.len()`；日志记录 DB 详细错误并脱敏响应；裁剪未消费的 `usage.daily` 与 `todo.priority` 冗余查询
+  - [x] `handlers.rs` 将 `home::route` 移入 `tokio::task::spawn_blocking`
+  - [x] `skills.rs` 新增只读 `catalog_readonly`（不写系统 skill、单次读 `skills.json` 并透错、测试隔离 `user_agents`）且 `home.rs` 过滤被遮蔽条目
+  - [x] `mcp.rs` 上报损坏的已信任项目级 `mcp.json` 错误至 `home.rs` `settings.errors`
+  - [x] `sandbox.rs` 消除 `get_sandbox` 二次扫 `rules/`，`home.rs` 将 `sandbox.warning` 归口入 `settings.errors`
+  - [x] 按场景拆分 `src/settings/service/tests.rs`（每文件 < 1000 行），并在 `home/tests.rs` 与 `db/usage/tests.rs` 补全缺失边界与脱敏测试
+- [x] **前端修复（P1-5 ~ P1-7、P2-1 ~ P2-3、P3-2）**：
+  - [x] 首屏失败清除骨架、回退错误占位与 `Unavailable` 状态；`#home-todo-pct` 初始 `--`；标题标明 `Todo Completion (7d)`
+  - [x] 移除 `homeToggleSegment` 的 `syncSegmentPills(true)` 恢复 Glass 弹簧滑块动画；`homeRenderHeatmap` 重绘前隐藏 tooltip；`web.js` 补全局 `Escape` 关闭 tooltip
+  - [x] `home_charts.js` 按主题动态输出 `<rect>` `rx`/`ry` 并在 `applyWebTheme` 重绘；严格校验日期键、更新注释、消除硬编码色值
+  - [x] `home.css` 修正 `--z-tooltip: 200`、令牌化 `--home-starting`、修复 `.home-sys-val` 省略号；`theme.css` 对齐 `.home-kpi-top` 高度
+  - [x] `home.js` 补 `MCP` `starting` 文案与错误态清 `title`；`usage.js` / `todo.js` 清理防抖定时器并同步下钻 Tab 状态
+- [x] **TUI Todo 修复（P2-4）**：
+  - [x] `todo.rs` `write_cell` 先 `cell.reset()` 消除 `<` / `>` 残留 `DIM`；`schedule.rs` 移除 `inner.width < 14` 提前返回
+  - [x] `app/tooltip.rs` + `ui/tooltip.rs` + `ui/text/{todo,tooltip}.rs` 为 `<`/`>` 与 `‹`/`›` 接入 hover tooltip
+  - [x] `press.rs` + `update/todo.rs` 补全 `todo_input_drag = false` 清理，并补充单元测试
 
----
+## P5：精确验证与收尾
 
-## P4. 精确校验与合并确认
-
-- [x] 运行受影响范围精确校验（使用 `rtk`）：
-  - `rtk cargo test --test web_assets`
-  - `rtk cargo test --lib settings::service::`
-  - `rtk cargo test --lib db::usage::`
-  - `rtk cargo clippy --all-targets -- -D warnings`
-  - `rtk cargo fmt --check`
-- [x] 核对所有修改文件行数（`home.css` 532 / `home_charts.js` 204 / `home.js` 343，均远低于 1000 行）与全英文 UI 文案，提交最终收口后询问用户是否合并 `feature/web-home-dashboard` 到 `dev`。
+- [x] `node --check assets/web.js assets/usage.js assets/todo.js assets/home_charts.js assets/home.js`
+- [x] `rtk cargo fmt --check`
+- [x] `rtk cargo clippy --all-targets -- -D warnings`
+- [x] `rtk cargo test --test web_assets`、`rtk cargo test --lib settings::service::`、`rtk cargo test --lib db::usage::`、`rtk cargo test --lib ui::right_panel::todo::`、`rtk cargo test --lib app::update::todo::`、`rtk cargo test --lib app::state::todo::`、`rtk cargo test --lib ui::tooltip`、`rtk cargo test --lib ui::text::`
+- [x] 更新 `task.md` 与 `review.md` 修复状态，等待用户运行 `cargo run` 验收并确认是否同步/合并 `dev`

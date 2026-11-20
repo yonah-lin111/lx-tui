@@ -1,244 +1,112 @@
-# Web 控制台首页极简重构与使用热力图 — 设计文档（v3 瑞士非对称 Bento 版）
+# Web Home 仪表盘与 TUI Todo 日/周切换器 — 设计文档
 
-> 状态：**已完成（v3 瑞士非对称 Bento 已在 `.worktrees/web-home-dashboard` 实现并通过定向校验，待用户浏览器确认与合并）**
-> 关联目标：`assets/web.html`、`assets/home.css`、`assets/home_charts.js`、`assets/home.js`、`assets/theme.css`、`src/settings/service/tests.rs`
-> 执行任务清单见 [task.md](task.md)。
+- **分支**：`feature/web-home-dashboard`（`.worktrees/web-home-dashboard`）
+- **状态**：已实现 Editorial 开发者控制台 + Default/Glass 双主题拆分 + TUI Todo 日/周切换器，已完成 Review 并同步 P1–P3 修复
+- **依赖规范**：`docs/standards/html-assets.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`
 
 ---
 
-## 0. 已确认设计决策汇总
+## 核心决策
 
-| 编号 | 决策维度 | 确认结论 |
+| 决策 | 结论 | 说明 |
 |---|---|---|
-| **D1** | 视觉定位与图表克制 | 走 **Swiss / Apple Bento 极简工业画板**风格：**全页仅保留 1 张紧凑 52 周热力图**，删除首页的趋势大图、Top 5 模型条、Todo 环图、优先级条、MCP 分段条与覆盖率条；所有二级分析图表留在对应 Tab。 |
-| **D2** | Editorial 叙事布局 | 采用 **Editorial 开发者控制台结构**（`max-width: 1480px`，与 `Usage` / `Todo` 对齐）：Default 主题严格沿用全站黑白灰直角工业风（`--bg`/`--panel`/`--border`、直角卡片、等宽字体、灰底黑字 `.range-btn.active`），Glass 主题覆盖集中在 `theme.css`（透出深色壁纸、SF Pro 混排、20px 圆角磨砂玻璃与胶囊控件）：<br>• **无框 Hero 顶栏**：大像素徽标框 + `lx-tui` + `Operational` 状态标识 + 更新时间与 `Refresh`<br>• **4 格 KPI 遥测条**：`Spend (7d/30d)`｜`Tokens`｜`365d Activity`（活跃天数与连续天数）｜`Todo Completion`（含 7d 进度条）<br>• **全宽 52 周热力图卡**：`cell=20, gap=5, rx=4` 大方块，含 `Tokens/Requests` 切换与悬停明细<br>• **下半 7:5 焦点区**：左 `Focus Todos` 清单（最多 6 条，空态居中虚线框）｜右 `Runtime & Settings` 2×2 状态小格 |
-| **D3** | 去掉冗余顶部工具栏 | 彻底取消横跨全屏的 `Overview / Refresh` 独立灰条；今日日期、状态圆点、更新时间与轻量 `Refresh` 按钮优雅收入左上角 `Brand` 卡底部，保持整个画布纯粹完整。 |
-| **D4** | 移除跳转卡，保留高频直达 | 彻底移除原 3 个跳转卡片与 `Open xxx →`；保留两项高价值下钻交互：<br>1. 点击热力图活跃格子 → 直达 `#/usage` 当天单日视图；<br>2. 点击 Todo 焦点列表条目 → 直达 `#/todo` 搜索定位。 |
-| **D5** | 后端零返工 | 复用分支中已通过全部测试的只读脱敏聚合接口 `GET /api/home?usageRange=7d\|30d`（`src/settings/service/home.rs`），后端与数据库无需修改。 |
+| **D1** | 只读脱敏聚合接口 | 新增 `GET /api/home?usageRange=7d\|30d`，单次请求返回 52 周热力图、7d/30d 用量摘要、Todo 状态与焦点清单（最多 6 条）、以及 Settings 脱敏环境概览。所有板块独立容错，严禁输出任何 API Key、Bearer Token、OAuth 凭证或环境变量值。 |
+| **D2** | Editorial 开发者控制台布局 | 版心 `max-width: 1480px`（与 `Usage` / `Todo` 对齐），全页仅保留 **1 张图表**（52 周使用热力图）并移除 3 张旧导航跳转卡：<br>• **无框 Hero 顶栏**：大像素徽标框（`#lx-logo-art`）+ `lx-tui` + 运行态标识 + 当日日期 + 更新时间与 `Refresh`<br>• **4 格 KPI 遥测条**：`Spend (7d/30d)`｜`Tokens (7d/30d)`｜`365d Activity`（活跃天数 / 连续天数 / 最长连续）｜`Todo Completion (7d)`（含进度条）<br>• **全宽 52 周热力图卡**：`cell=20, gap=5` 大方块，含 `Tokens / Requests` 切换、悬停明细与点击下钻 `#/usage` 单日<br>• **下半 7:5 焦点区**：左 `Focus Todos`（最多 6 条，点击下钻 `#/todo` 搜索）｜右 `Runtime & Settings`（2×2 状态小格 + 健康徽标） |
+| **D3** | Default / Glass 主题严格分离 | `assets/home.css` 只包含 Default 主题（黑白灰直角工业风，完全复用 `web.css` 令牌与等宽字体，零 `data-theme="glass"` 与零 `backdrop-filter`，热力图 `rx=0`）；全部 Glass 覆盖集中在 `assets/theme.css`（透出深色壁纸、SF Pro + 等宽数字混排、20px 圆角磨砂玻璃、胶囊按钮与 `.seg-pill` 滑块、`rx=4`）。 |
+| **D4** | TUI 右侧面板 Todo 日/周切换器 | 在 `src/ui/right_panel/todo/` 明确区分“按天”与“按周”两级导航：周感知带两端 `‹` / `›` 与键盘 `[` / `]` 改为逐日步进（±1 天，跨周一/周日自动翻周）；分割线右上角周跨度升级为 `< DD-DD >` 翻周按钮（±1 周，窄屏自动退化为纯 `DD-DD` 且不暴露命中区），并为 4 个控件提供统一 hover tooltip。 |
 
 ---
 
-## 1. 首页布局草图（ASCII Wireframes）
+## 一、Web Home 页面布局（Editorial）
 
-### 1.1 桌面端全景草图（基准视口 `1440 × 900`，扣除 40px 顶栏后 `860px` 可用高度）
-
-> 关键视觉特征：**左侧第 1 条竖向中缝（`332px` 处）将 Brand 卡与 Usage 卡垂直贯穿对齐**；右侧 `774px` 上半为完整 52 周热力图，下半按 `4.8 : 3.6` 切给 Todo 与 Settings，形成高度凝练的精密 Bento 矩形（总高仅 **~474px**，悬浮居中于屏幕中央）。
+### 1.1 桌面端线框（`> 1100px`，版心 `max-width: 1480px`）
 
 ```text
-┌────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ [LX]   Home    Settings    Usage    Todo                                           [Default ▾] │ ← 固定顶栏 40px
-├────────────────────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                                │
-│                                      (顶部自适应呼吸留白 ~22%)                                  │
-│                                                                                                │
-│     ┌─────────────────────────┐  ┌──────────────────────────────────────────────────────────┐  │
-│     │                         │  │ Activity    142 active · 8d streak    [Tokens | Requests]│  │
-│     │        ▄▄██████▄▄       │  │                                                          │  │
-│     │       █  PIXEL   █      │  │     Dec  Jan  Feb  Mar  Apr  May  Jun  Jul  Aug  Sep  Nov│  │
-│     │        ▀▀██████▀▀       │  │ Mon ░░▒▓▒░▒█▓▒░▒▓█▓▒░▒▓▒░▒█▓▒░▒▓█▓▒▓░░▒▓▒░▒█▓▒░▒▓█▓▒░▒▓█▓│  │
-│     │          lx-tui         │  │     ░▒▓▒░▒▓▒░▒▓█▓▒░▒▓▒░▒▓▒░▒▓█▓▒░▒▓█░▒▓▒░▒▓▒░▒▓█▓▒░▒▓▒░▒█│  │
-│     │                         │  │ Wed ▒▓█▓▒░▒▓▒░▒▓▒░▒▓█▓▒░▒▓▒░▒▓▒░▒▓█▓▒▓█▓▒░▒▓▒░▒▓▒░▒▓█▓▒░▓│  │
-│     │  Thu, Nov 19 · ● 14:32  │  │     ░▒▓▒░▒▓▒░▒▓▒░▒▓▒░▒▓▒░▒▓▒░▒▓▒░▒▓▒░▒▓▒░▒▓▒░▒▓▒░▒▓▒░▒▓▒░│  │
-│     │         [Refresh]       │  │ Fri ▒▓▒░▒▓█▓▒░▒▓▒░▒▓▒░▒▓█▓▒░▒▓▒░▒▓▒▓▒▓▒░▒▓█▓▒░▒▓▒░▒▓▒░▒▓█│  │
-│     │                         │  │     ░░▒░░▒▓▒░░▒░░▒▓▒░░▒░░▒▓▒░░▒░░▒▓▒░░▒░░▒▓▒░░▒░░▒▓▒░░▒░░│  │
-│     │   ← Brand Tile (332px)  │  │     ░░░░░░▒░░░░░░▒░░░░░░▒░░░░░░▒░░░░░░▒░░░░░░▒░░░░░░▒░░░░│  │
-│     │   微妙顶部微光 + 大 Logo │  │                                                          │  │
-│     │                         │  │ 48.2M tokens · $64.28 (365d)         Less ░ ▒ ▓ ▓ █ More │  │
-│     └─────────────────────────┘  └──────────────────────────────────────────────────────────┘  │
-│      ◄──────── 332px ────────► 14 ◄─────────────────────── 774px ──────────────────────────►   │
-│                 (↕ 14px 咬合槽，左竖缝 332px 上下严格对齐)                                       │
-│     ┌─────────────────────────┐  ┌────────────────────────────────┐  ┌──────────────────────┐  │
-│     │ Usage           [7d|30d]│  │ Todo          4 today · 1 over │  │ Settings   ● Healthy │  │
-│     │                         │  │                                │  │                      │  │
-│     │ $9.42         3.4M      │  │ [P0] Fix tooltip clipping  ovd │  │ Model  claude-sonnet │  │
-│     │ SPEND         TOKENS    │  │ ────────────────────────────── │  │ ──────────────────── │  │
-│     │                         │  │ [P1] Sync cache hit rate   tdy │  │ Prov     3/5 · 19 md │  │
-│     │ ─────────────────────── │  │ ────────────────────────────── │  │ ──────────────────── │  │
-│     │ Requests     128 · 72%  │  │ [P1] Review home bento PR  tdy │  │ MCP   ● 3 rdy · 1!   │  │
-│     │ Top model   claude-s…   │  │ ────────────────────────────── │  │ ──────────────────── │  │
-│     │                         │  │ [P2] Clean unused css      tdy │  │ Sandbox  Write · 10s │  │
-│     │                         │  │ 7d completion · 11 / 18 (61%)  │  │                      │  │
-│     └─────────────────────────┘  └────────────────────────────────┘  └──────────────────────┘  │
-│      ◄──────── 332px ────────► 14 ◄─────────── 442px ────────────► 14 ◄────── 318px ───────►   │
-│                                                                                                │
-│                                      (底部自适应呼吸留白 ~23%)                                  │
-└────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│ [pixel logo]  lx-tui  [● Operational]            Updated 14:20:05 [Ref] │  ← .home-hero（无外框）
+│               Local Agent Console · Fri, Nov 20                         │
+├──────────────────┬──────────────────┬──────────────────┬────────────────┤
+│ SPEND   [7d|30d] │ TOKENS (7D)      │ 365D ACTIVITY    │ TODO COMPL(7D) │  ← .home-kpis（4 等分）
+│ $9.42            │ 3.4M             │ 244 days         │ 11 / 18    61% │
+│ 128 req·72%cache │ cbcn/deepseek... │ 9d · best 24d    │ ████████░░░░░░ │
+├──────────────────┴──────────────────┴──────────────────┴────────────────┤
+│ Activity  48.2M tokens · $64.28 in 365d              [Tokens|Requests]  │  ← .home-heat-card（全宽）
+│   Dec  Jan  Feb  Mar  Apr  May  Jun  Jul  Aug  Sep  Oct  Nov            │
+│ M ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓                 │
+│ W ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓                 │
+│ F ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓                 │
+│ Click any active day to inspect in Usage           Less □ ▓ ▓ ▓ ▓ More  │
+├───────────────────────────────────────────┬─────────────────────────────┤
+│ Focus Todos  5 today · 1 overdue          │ Runtime & Settings ●Healthy │  ← .home-bottom（7fr : 5fr）
+│ [P0] Fix tooltip clipping...      overdue │ ┌────────────┬────────────┐ │
+│ [P1] Sync cache hit rate...         today │ │ DEFAULT    │ PROVIDERS  │ │
+│ [P1] Verify todo switcher...        today │ │ cbcn/...   │ 3/3 · 92 m │ │
+│ ... (最多 6 条，点击下钻 #/todo)           │ ├────────────┼────────────┤ │
+│                                           │ │ MCP SERVER │ SANDBOX    │ │
+│                                           │ │ ● 4 ready  │ Full Acc.. │ │
+│                                           │ └────────────┴────────────┘ │
+└───────────────────────────────────────────┴─────────────────────────────┘
 ```
 
-### 1.2 响应式退化草图
+### 1.2 响应式断点
 
-#### 平板 / 窄桌面（`721px ~ 1040px`）
-- Bento 改为清晰的 **2 列对称网格**（`1fr 1fr`）：
-  - Row 1 左 `Brand` + 右 `Usage`（高度齐平）；
-  - Row 2 通栏 `Activity Heatmap`（跨 2 列，宽裕铺开 52 周）；
-  - Row 3 左 `Todo` + 右 `Settings`（等高收尾）。
+- `<= 1100px`：`.home-kpis` 变为 2×2；`.home-bottom` 转为单列堆叠。
+- `<= 720px`：Hero 上下折叠；KPI 与 `Runtime & Settings` 子格均转为单列；热力图保留 `min-width: 780px` 横向滚动，不压扁方块。
 
-```text
-┌─────────────────────┐  ┌─────────────────────┐
-│    [Pixel Logo]     │  │ Usage       [7d|30d]│
-│       lx-tui        │  │ $9.42        3.4M   │
-│  Thu, Nov 19 · ●    │  │ 128 req · 72% cache │
-└─────────────────────┘  └─────────────────────┘
-┌──────────────────────────────────────────────┐
-│ Activity (52w 跨全宽铺开)   [Tokens|Requests] │
-│ ░░░░▒▒▓▓██▓▓▒▒░░░░▒▒▓▓██▓▓▒▒░░░░▒▒▓▓██▓▓▒▒░░ │
-└──────────────────────────────────────────────┘
-┌─────────────────────┐  ┌─────────────────────┐
-│ Todo    4·2·1 over  │  │ Settings  ● Healthy │
-│ [P0] Fix tooltip…   │  │ Model  claude-son…  │
-│ [P1] Sync cache…    │  │ Prov   3/5 · 19 md  │
-│ [P1] Review PR…     │  │ MCP   ● 3 rdy · 1!  │
-└─────────────────────┘  └─────────────────────┘
-```
+### 1.3 图表与交互契约
 
-#### 移动端 / 超窄窗口（`<= 720px`）
-- 退化为单列 `1fr`，顺序为：`Brand`（横向紧凑版：左 Logo 右标题/日期）→ `Activity Heatmap`（卡片内横向平滑滚动）→ `Usage` → `Todo` → `Settings`。
+- **52 周热力图（`assets/home_charts.js`）**：
+  - 7 行（Mon–Sun）× 53 列，`cell = 20, gap = 5, leftPad = 36, topPad = 22`；按当前主题设置 `<rect>` 的 `rx`/`ry`（Default `0`，Glass `4`），主题切换时即时重绘避免 WebKit/Safari 偏差。
+  - 5 级分位数色阶（`lv-0` 到 `lv-4`）；支持鼠标悬停与键盘聚焦（`Tab` / `Enter` / `Space`）；重绘前及按下 `Escape` / 滚动 / 切页时自动收起 `#chart-tooltip`。
+  - 点击有数据的日期调用 `usageFocusDateFromHome(dateKey)` 并切到 `#/usage`（自动切 `custom` 单日范围、`logs` 标签并同步 UI）。
+- **Focus Todos 下钻**：点击任意条目切到 `#/todo` 并调用 `todoFocusFromHome(text)`（放宽至 `all` 范围、清除状态/优先级筛选与防抖定时器、填入搜索词并切到 `todos` 标签）。
+- **首屏与错误处理**：首次加载展示局部骨架；若首次请求失败则清除骨架、回退错误占位并将 Hero 状态置为 `Unavailable`；已有数据后点击 `Refresh` 仅旋转 `.status-spinner` 而不覆写 `Updated HH:MM:SS`。
 
 ---
 
-## 2. 页面占比、尺寸与排版规范
+## 二、后端接口契约（`GET /api/home`）
 
-### 2.1 空间占比预算（以 `1440 × 900` 视口、`860px` 可用高度为基准）
-
-| 区域 | 宽度 / 栏位占比 | 目标高度 | 占可视区高度比 | 设计目的 |
-|---|---|---|---|---|
-| **左右画布留白** | 左右各 `(1440 - 1120) / 2 = 160px`（横宽留白 ~22%） | — | — | Bento 矩形居中悬浮，边界利落 |
-| **上下自适应留白** | — | 顶部与底部各 ~163px（`margin: auto 0` 均分剩余空间） | ~38% | 极致克制的留白美学；矮屏（如 720px）自动收缩至 `24px` 边距，依然一屏完整 |
-| **Row 1（共 `264px`）** | `Brand` `6/20`（326px · 30%）+ 槽 14px + `Heatmap` `14/20`（780px · 70%） | **264px** | ~31% | 左品牌雕塑锚点 + 右全年使用热力图，横向咬合消灭纵向浪费 |
-| **行间咬合槽** | — | **14px** | ~1.6% | 与列间距严格相等（`14px × 14px` 正交网格） |
-| **Row 2（共 `256px`）** | `Usage` `6/20`（326px · 30%）+ `Todo` `8/20`（440px · 40%）+ `Settings` `6/20`（326px · 30%） | **256px** | ~30% | `Usage` 左缝精准对齐 `Brand`；`Todo` 享有 440px 黄金宽度展示任务全文；`Settings` 紧凑收尾 |
-| **Bento 总尺寸** | **`max-width: 1120px`** | **~534px** | **~62%** | **一屏居中、零滚动条、视觉密度恰到好处** |
-
-### 2.2 热力图在 `780px` 右上 Bento 卡中的精确几何计算
-
-- 卡片外宽 `780px`，左右内边距各 `20px` → 内部净宽 **`740px`**。
-- SVG 参数：`leftPad = 26px`（放右对齐 `Mon / Wed / Fri`），`topPad = 16px`（放月份 `Jan..Dec`），单格 `cell = 10px`，间距 `gap = 3px`（步长 `step = 13px`），圆角 `rx = 2.5`。
-- 53 列总宽：`26 + 53 × 13 + 3 = 718px <= 740px` —— **桌面端 53 周完整铺满无截断、零横向滚动条**。
-- 7 行总高：`16 + 7 × 13 + 3 = 110px`；卡片实际总高 `264px` 由左侧 Brand 卡的 Logo + 标题 + 三行元信息决定，两侧等高齐平。
-
-### 2.3 元素对齐方式明细
-
-| 卡片 | 元素 | 水平对齐 | 垂直对齐 | 排版细节 |
-|---|---|---|---|---|
-| **Brand Tile** (`326px`) | Pixel Logo（`112×78px`）+ `lx-tui` | 卡片内严格水平居中 | 上半区居中浮悬（`margin: auto 0`） | 顶部叠加一层极微妙的径向环境光（仅 5% 透明度白/翠绿微光），赋予品牌主卡雕塑质感 |
-| **Brand Tile** 底部 | 日期 + 状态点/时间 + 刷新 | 居中水平排列，点号 `·` 分隔 | 自然贴紧卡底，与右侧热力图底部图例对齐 | `Refresh` 为无边框文字按钮，平时 `var(--muted)`，hover 提亮至 `var(--text)` |
-| **Activity Tile** (`780px`) | 头部 / SVG / 底部 | 头底两端对齐（`space-between`），SVG 宽度 `100%` | 头部居中基线，SVG 垂直居中，底部贴底 | 头部左：`Activity` + `142 active · 8d streak`；右：`Tokens \| Requests` 胶囊切换；底部左：365d 总计；右：`Less ░░░░░ More` |
-| **Usage Tile** (`326px`) | 主指标区 + 2 行明细 | 主指标 2 列等分左对齐（Spend / Tokens）；明细行两端对齐 | 顶部标题行与 Todo/Settings 标题同一水平线；明细行用 `margin-top: auto` 沉底对齐 | `Spend` 与 `Tokens` 使用 `26px / 600 / tabular-nums` 强视觉对比；下方 1px 细线隔开 `Requests`（含缓存命中率）与 `Top model`（截断 + `title` 悬停全名） |
-| **Todo Tile** (`440px`) | 头部 + 4 条清单 + 底部完成率 | 头部左标题右计数；每行 `grid: auto minmax(0, 1fr) auto`；完成率左对齐 | 行间 1px 极淡分隔线，底部完成率 `margin-top: auto` 贴底 | 最多展示 **4 条** 高优今日/逾期任务（得益于 440px 宽栏，单行可展示约 38 字符不局促），整行可点击直达 `#/todo` 搜索定位 |
-| **Settings Tile** (`326px`) | 头部 + 4 行键值 | 头部左 `Settings` 右健康状态微标；4 行全部左键右值（`space-between`） | 4 行均匀垂直撑开（`flex: 1`）并由 1px 细线分隔 | `Model`、`Providers`、`MCP`（前缀 6px 语义状态点）、`Sandbox`（模式 + Skills 数）四行齐整，零多余进度条 |
-
-### 2.4 字号与字重层级（Typography Scale）
-
-| 角色 | 字号 | 字重 | 特性 | 使用元素 |
-|---|---|---|---|---|
-| **Primary Figure** | `26px` | `600` | `tabular-nums`, `letter-spacing: -.02em` | Usage 的 Spend（`$9.42`）、Tokens（`3.4M`） |
-| **Brand Title** | `20px`（Glass `22px`） | `650` | `.06em`（Glass `-.01em`） | Brand 卡内的 `lx-tui` |
-| **Card Title** | `13px` | `600` | `.01em` | `Activity` / `Usage` / `Todo` / `Settings` |
-| **Body / KV Value** | `12px` | `500` / `400` | `tabular-nums` | Todo 文本、Settings 值、Usage 明细值 |
-| **Meta / Axis** | `11px` | `400` | `tabular-nums` | 日期、热力图统计与图例、7d 完成率、分段按钮 |
-| **Micro Tag** | `10px` | `600` | `.06em`, `uppercase` | `SPEND` / `TOKENS` 标签、`P0`/`P1` 徽章 |
+- **路由**：`GET /api/home?token=<token>&usageRange=7d|30d`（走 `tokio::task::spawn_blocking`，不阻塞 Tokio worker）。
+- **只读与脱敏约束**：
+  - 不执行 `install_system_skills` 等磁盘写操作；单次读取 `ai.json` 与 `connect.json` 后调用 `merge_runtime_ai_settings`，即使 `ai.json` 损坏也保留健康的 `connect.json` / 环境变量预设。
+  - 禁止输出任何 `apiKey`、`oauth` token、`bearerToken`、`clientSecret`、`systemPrompt` 或本地敏感路径（数据库打开错误只写 `tracing::warn!`，响应返回简洁错误码）。
+- **核心返回结构（camelCase）**：
+  - `date` / `usageRange`
+  - `heatmap`：`startDate`, `endDate`, `activeDays`, `currentStreak`, `longestStreak`, `totalTokens`, `totalRequests`, `totalCostUsd`, `days[]`, `error?`
+  - `usage`：`range`, `days`, `startDate`, `endDate`, `summary`, `topModels[]`（最多 5 条）, `error?`（不重复查 `usage.daily`）
+  - `todo`：`date`, `rangeDays`（`7`）, `summary`（`todayOpen`, `inProgress`, `overdue`, `total`, `open`, `done`）, `items[]`（上限 `HOME_TODO_ITEM_LIMIT = 6`）, `error?`
+  - `settings`：`defaultModel`, `providers`（去重后的 `enabled` / `total` / `connectedPresets` / `totalPresets` / `totalModels`）, `mcp`（含 `ready`/`starting`/`failed`/`needsLogin`/`disabled`/`unknown`/`servers` 及项目级错误汇总）, `skills`（仅统计未遮蔽生效条目）, `subagents`（`BaseRole::ALL.len()`）, `sandbox`（含 `warning` 归口入 `errors`）, `commands`, `errors[]`
 
 ---
 
-## 3. 颜色搭配方案（黑曜石单色体系 + 单一翠绿视觉焦点）
+## 三、双主题设计规范
 
-全页严控色彩数量：**92% 黑白灰明度阶梯 + 唯一高识别度翠绿热力图 + 极小面积 6px 语义圆点**，杜绝“监控大屏式”五颜六色。
+- **Default 主题（`assets/home.css`）**：
+  - 严格复用 `assets/web.css` 令牌（`--bg`、`--panel`、`--field`、`--border`、`--border-strong`、`--accent`/`--accent-ink`、`--ok`/`--warn`/`--err`），所有扩展色值统一定义在 `:root`（`--home-heat-0..4`、`--home-heat-border`、`--home-starting`），组件规则禁止写死色值。
+  - 直角边框、`rx=0` 热力图方块、继承全站等宽字体、`--z-tooltip: 200`（低于 `--z-toast: 1000`）。
+- **Glass 主题（`assets/theme.css`）**：
+  - 全部以 `html[data-theme="glass"]` 限定：透明 `.home-shell` 透出深色壁纸、SF Pro 混排等宽数字、20px 圆角磨砂 `.home-card`、徽标框冰蓝/粉微光、2×2 子格一级材质（避免玻璃叠玻璃）、胶囊 `Refresh` 与状态标识、`.home-kpi-top` 统一 `min-height: 28px`、`.range-group` 交由 `web.js` `MutationObserver` 驱动 `.seg-pill` 弹簧过渡、`rx=4` 透明翡翠热力图。
 
-### 3.1 Default 主题（黑曜石暗黑极简 · `assets/home.css`）
+---
 
-| 视觉角色 | 色值 / 变量 | 应用位置 |
+## 四、TUI 右侧面板 Todo 日/周切换器
+
+- **交互分工**：
+  - **按天切换（±1 天）**：周感知带左侧 `‹`（`TODO_DAY_PREV_LABEL`）、右侧 `›`（`TODO_DAY_NEXT_LABEL`）及快捷键 `[` / `]`，调用 `app::update::todo::shift_todo_day(state, ±1)`（跨周一/周日自动翻周并加载当日数据，同时重置行选择与 `todo_input_drag`）。
+  - **按周切换（±1 周）**：顶部工具栏分割线右侧 `< DD-DD >`（`TODO_WEEK_PREV_LABEL` / `TODO_WEEK_NEXT_LABEL`），命中 `WeekStripHit::PrevWeek` / `NextWeek`，调用 `shift_todo_week(state, ±1)`。
+- **渲染与窄屏降级**：
+  - `render_divider_labels` 渲染左侧 `yyyy/mm/dd` 与右侧 `< DD-DD >`；宽度不足容纳 `< DD-DD >` 时退化为纯 `DD-DD` 且 `divider_week_button_rects` 返回 `None`；宽度 `10..=13` 时仍保留左侧 `yyyy/mm/dd`。
+  - `write_cell` 覆写单元格前先执行 `cell.reset()`，保证 `<` / `>` 显示纯 `style::accent()`（无 `border_title()` 残留 `DIM`）。
+  - 为 `TodoDayPrev` / `TodoDayNext` / `TodoWeekPrev` / `TodoWeekNext` 接入全局悬停 Tooltip。
+
+---
+
+## 五、文件清单
+
+| 层级 | 文件 | 职责 |
 |---|---|---|
-| **舞台背景** | `var(--bg)` `#111112` | `.home-shell` 底色 |
-| **Bento 卡片表面** | `var(--panel)` `#161618` | 5 张 Bento 卡片统一表面 |
-| **Brand 卡微光** | `radial-gradient(120% 80% at 50% 0%, rgba(255, 255, 255, .045), transparent 68%)` | 仅叠在 Brand 卡顶缘，突出主视觉雕塑感 |
-| **卡片边框** | 默认 `var(--border)` `#232327` → hover `var(--border-strong)` `#323238` | 1px 锐利细边，清晰切割 Bento 网格 |
-| **内部分隔线** | `rgba(255, 255, 255, .06)` | Usage / Todo / Settings 内部细分隔线 |
-| **文字三级阶梯** | 主 `var(--text)` `#e8e8ea` · 次 `var(--muted)` `#94949c` · 弱 `var(--faint)` `#66666e` | 强层次数字与低调标签对比 |
-| **热力图 5 级翠绿** | `lv-0: #1c1c20` → `lv-1: #0e4429` → `lv-2: #006d32` → `lv-3: #26a641` → `lv-4: #39d353` | 唯一大面积色彩焦点；格子描边 `rgba(255,255,255,.045)` |
-| **克制语义微标** | 绿 `var(--ok)` `#4ade80` · 黄 `var(--warn)` `#facc15` · 红 `var(--err)` `#f87171` | 仅限 6px 状态点（Brand 更新点、Settings/MCP 健康点）、`P0/P1` 细框、`Overdue > 0` 文字 |
-
-### 3.2 Glass 主题（液态玻璃 · `assets/theme.css`）
-
-| 视觉角色 | `html[data-theme="glass"]` 覆盖策略 | 效果说明 |
-|---|---|---|
-| **5 张 Bento 卡片** | `border-radius: 20px` + `background: var(--panel)` + `backdrop-filter: blur(var(--glass-blur)) saturate(165%)` + `box-shadow: var(--glass-rim)` | 5 块同圆角通透磨砂玻璃砖拼合，极具 Apple 质感 |
-| **Brand 卡微光** | `radial-gradient(120% 90% at 50% 0%, rgba(135, 215, 255, .10), rgba(255, 175, 215, .04) 45%, transparent 72%)` | 与像素 Logo 的冰蓝 `#87d7ff` / 粉 `#ffafd7` 呼应，高级但不浮夸 |
-| **卡片悬停** | 边框柔亮至 `rgba(255, 255, 255, .20)` + 柔光阴影（无位移抖动） | 沉稳精密的玻璃砖交互反馈 |
-| **热力图 5 级半透翠绿** | `lv-0: rgba(255,255,255,.06)` → `lv-1: rgba(52,211,153,.24)` → `lv-2: .46` → `lv-3: .72` → `lv-4: #34d399` | 透出玻璃底色，高档通透 |
-| **分段胶囊** | 自动沿用 `web.js` 的 `.range-group` + `.seg-pill` 弹簧滑动高亮 | `Tokens/Requests` 与 `7d/30d` 丝滑过渡 |
-
----
-
-## 4. 关键实现结构与代码瘦身清单
-
-### 4.1 关键 CSS 网格骨架（`assets/home.css`）
-
-```css
-.home-shell {
-  height: 100%;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 28px 24px;
-}
-
-/* 高屏垂直居中，矮屏自动贴顶滚动；严格 12 栏非对称咬合 Bento。 */
-.home-bento {
-  margin: auto 0;
-  width: min(1120px, 100%);
-  display: grid;
-  grid-template-columns: repeat(20, minmax(0, 1fr));
-  gap: 14px;
-}
-
-/* Row 1: Brand 6/20 (30%, ~332px) | Activity 14/20 (70%, ~774px) */
-.home-tile-brand    { grid-column: span 6; }
-.home-tile-activity { grid-column: span 14; }
-
-/* Row 2: Usage 6/20 (左缝严格对齐 Brand!) | Todo 8/20 (40%, 黄金宽栏) | Settings 6/20 (30%) */
-.home-tile-usage    { grid-column: span 6; }
-.home-tile-todo     { grid-column: span 8; }
-.home-tile-settings { grid-column: span 6; }
-
-@media (max-width: 1040px) {
-  .home-bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .home-tile-brand    { grid-column: span 1; order: 1; }
-  .home-tile-usage    { grid-column: span 1; order: 2; }
-  .home-tile-activity { grid-column: span 2; order: 3; }
-  .home-tile-todo     { grid-column: span 1; order: 4; }
-  .home-tile-settings { grid-column: span 1; order: 5; }
-}
-
-@media (max-width: 720px) {
-  .home-shell { padding: 16px 14px 28px; }
-  .home-bento { grid-template-columns: 1fr; }
-  .home-tile-brand,
-  .home-tile-activity,
-  .home-tile-usage,
-  .home-tile-todo,
-  .home-tile-settings { grid-column: span 1; order: initial; }
-}
-```
-
-> **20 栏整数网格的巧思**：使用 `repeat(20, minmax(0, 1fr))` 可以用纯整数 `span 6 + span 14 = 20` 和 `span 6 + span 8 + span 6 = 20` 精确表达 `30% / 70%` 与 `30% / 40% / 30%`，让 Brand 卡右边缘与 Usage 卡右边缘达到**亚像素级严格垂直对齐**，零 `subgrid` 兼容隐患！
-
-### 4.2 变更文件与代码瘦身预算
-
-| 文件 | 变更说明 | 目标行数 |
-|---|---|---|
-| `assets/web.html` | 重构 `#view-home` 为 `.home-bento` 5 块 Bento 卡片（Brand / Activity / Usage / Todo / Settings），保留大像素 Logo、移除 v1 顶部栏与冗余图表容器 | 精简 ~50 行 |
-| `assets/home.css` | 瘦身重写（763 行 → 532 行）：20 栏非对称 Bento 网格、Brand 微光卡、紧凑热力图令牌、大字指标与细线键值行、自包含 tooltip 与局部骨架 | 532 行 |
-| `assets/home_charts.js` | 瘦身重写（501 行 → 204 行）：仅保留紧凑 52 周热力图 SVG（`cell=10, gap=3, viewBox="0 0 718 110"`）与分位数 5 级色阶、悬停 tooltip、点击跳 Usage | 204 行 |
-| `assets/home.js` | 瘦身重写（423 行 → 343 行）：保留 `/api/home` 聚合拉取、`Tokens/Requests` & `7d/30d` 切换、首屏骨架与刷新态、点击热力图跳 Usage、点击 Todo（最多 4 条）跳 Todo | 343 行 |
-| `assets/theme.css` | 更新 `html[data-theme="glass"]` Home 区块：5 块 20px 磨砂玻璃砖 + Brand 冰蓝粉微光 + 半透翠绿热力图 + `prefers-reduced-motion` | 精简 ~30 行 |
-| `src/settings/service/tests.rs` | 同步更新 `#view-home`、`/home.css`、`/home_charts.js` 静态契约断言（验证 `home-bento`、`home-logo`、无跳转卡、无多余图表） | 局部更新 |
-
----
-
-## 5. 验收标准
-
-1. **视觉新颖且一屏完整**：桌面端呈现 `20` 栏瑞士非对称 Bento 矩形（上排 `6:14` Brand 大 Logo 卡 + 52 周热力图；下排 `6:8:6` Usage + Todo 宽卡 + Settings），左竖缝上下严格对齐，总高 ~474px 居中悬浮于视口中央，无顶部多余工具条、无跳转卡片。
-2. **极简克制**：全页仅热力图 1 张图表；53 周在右上 774px 卡片内零滚动完整铺开；其余 3 卡用大号数字、细分隔线与 6px 语义点呈现核心信息。
-3. **交互完整**：支持热力图 `Tokens / Requests` 切换、悬停明细、点击活跃日直达 `#/usage` 单日视图；支持 Usage `7d / 30d` 切换；支持 Todo 点击最多 4 条高优任务直达 `#/todo` 定位；Brand 卡底部支持一键 `Refresh`。
-4. **双主题与全量检查通过**：Default 与 Glass 主题视觉高级克制，全英文文案，无 `.innerHTML`，`cargo test --test web_assets`、`cargo test --lib settings::service::`、`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check` 全部通过。
+| **Web 前端** | `assets/web.html`、`assets/home.css`、`assets/theme.css`、`assets/home.js`、`assets/home_charts.js`、`assets/web.js`、`assets/usage.js`、`assets/todo.js`、`assets/web.css` | Editorial 首页结构、Default/Glass 分离样式、热力图与交互、跨 Tab 下钻与全局 Escape 收起 tooltip |
+| **后端 API & DB** | `src/settings/service/home.rs`、`src/settings/service/home/tests.rs`、`src/settings/service/{handlers,page,mcp,skills,sandbox,subagents}.rs`、`src/settings/service.rs`、`src/db/usage/{queries,tests}.rs` | `/api/home` 只读脱敏聚合、`spawn_blocking` 调度、本地零点时间戳查询与测试 |
+| **服务测试拆分** | `src/settings/service/tests.rs`、`src/settings/service/tests/{page,api,subagents}.rs`、`tests/web_assets.rs` | 按场景拆分服务测试（单文件 < 1000 行）与前端静态契约校验 |
+| **TUI Todo 切换器** | `src/ui/right_panel/todo.rs`、`src/ui/right_panel/todo/schedule.rs`、`src/ui/right_panel/todo/tests/schedule.rs`、`src/ui/text/{todo,tooltip}.rs`、`src/app/tooltip.rs`、`src/ui/tooltip.rs`、`src/app/state/todo/schedule.rs`、`src/app/update/todo.rs`、`src/app/update/todo/key.rs`、`src/app/update/todo/tests/schedule.rs`、`src/event/mouse/press.rs` | 切日/翻周几何、渲染、Tooltip、键鼠事件分发与回归测试 |
+| **文档** | `docs/feature/web-home-dashboard/{design,task,review}.md`、`docs/standards/html-assets.md` | 设计说明、任务跟踪、审查与修复记录、静态资源规范同步 |
