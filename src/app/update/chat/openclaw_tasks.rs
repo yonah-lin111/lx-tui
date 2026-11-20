@@ -38,6 +38,67 @@ pub fn open_tasks_panel(
     true
 }
 
+/// 鼠标点击切换 `/tasks` 面板标签页。
+pub fn select_openclaw_task_tab(state: &mut AppState, pane: PaneId, tab: OpenClawTaskTab) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut() else {
+        return false;
+    };
+    if panel.active_tab != tab {
+        panel.active_tab = tab;
+        panel.selected = 0;
+        panel.window = Default::default();
+        panel.expanded_cron_job_id = None;
+    }
+    panel.confirm_delete_cron_id = None;
+    true
+}
+
+/// 鼠标点击切换 `/tasks` 面板过滤作用域（当前 Agent / 全部）。
+pub fn toggle_openclaw_task_scope(state: &mut AppState, pane: PaneId) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut() else {
+        return false;
+    };
+    panel.scope = panel.scope.toggle();
+    panel.selected = 0;
+    panel.window = Default::default();
+    panel.confirm_delete_cron_id = None;
+    panel.expanded_cron_job_id = None;
+    true
+}
+
+/// 鼠标点击 `/tasks` 面板条目行：未选中则选中该行；若已选中则按 Enter 激活该条目。
+pub fn click_openclaw_task_row(state: &mut AppState, pane: PaneId, index: usize) -> bool {
+    let Some(panel_snapshot) = state.pane_anywhere(pane).and_then(|p| {
+        let SlashPanel::OpenClawTask(panel) = p.lx.slash.as_ref()? else {
+            return None;
+        };
+        Some((**panel).clone())
+    }) else {
+        return false;
+    };
+    let len = tab_item_count(state, pane, &panel_snapshot);
+    if index >= len {
+        return false;
+    }
+    if panel_snapshot.selected == index {
+        return activate_selected_item(state, pane, &panel_snapshot);
+    }
+    if let Some(target) = state.pane_mut_anywhere(pane)
+        && let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut()
+    {
+        panel.selected = index;
+        panel.window.set_active(index);
+        panel.confirm_delete_cron_id = None;
+    }
+    true
+}
+
 /// 当前面板状态下 `Tasks` 标签可见的任务切片。
 pub fn visible_tasks<'a>(
     state: &'a AppState,

@@ -28,7 +28,6 @@ pub(crate) fn current_epoch_ms() -> i64 {
 }
 
 /// 命中测试：Automation 欢迎页已连接态，坐标落在某个 Agent 标签内则返回其 `agent_id`。
-#[allow(dead_code)]
 pub(crate) fn openclaw_agent_hit(
     area: Rect,
     lx: &Lx,
@@ -53,7 +52,6 @@ pub(crate) fn openclaw_agent_hit(
 }
 
 /// 命中测试：Automation 欢迎页未连接态，坐标落在引导卡快捷按钮内则返回动作。
-#[allow(dead_code)]
 pub(crate) fn openclaw_guide_hit(
     area: Rect,
     lx: &Lx,
@@ -78,7 +76,6 @@ pub(crate) fn openclaw_guide_hit(
 }
 
 /// 命中测试：Automation 底栏右侧心跳/活动指示器。
-#[allow(dead_code)]
 pub(crate) fn openclaw_status_indicator_hit(
     area: Rect,
     lx: &Lx,
@@ -114,7 +111,6 @@ pub(crate) fn openclaw_status_indicator_hit_with_ctx(
 }
 
 /// 命中测试：Automation 流中底边框发送策略徽标（`Steer` / `Queue` / `Interrupt`）。
-#[allow(dead_code)]
 pub(crate) fn openclaw_send_mode_hit(area: Rect, lx: &Lx, column: u16, row: u16) -> bool {
     if lx.entry != LxEntry::Automation || lx.task.is_some() || lx.ask.is_some() {
         return false;
@@ -127,7 +123,6 @@ pub(crate) fn openclaw_send_mode_hit(area: Rect, lx: &Lx, column: u16, row: u16)
 }
 
 /// 命中测试：Automation 待发排队预览条（点击展开 `SlashPanel::OpenClawQueue`）。
-#[allow(dead_code)]
 pub(crate) fn openclaw_queue_strip_hit(area: Rect, lx: &Lx, column: u16, row: u16) -> bool {
     if lx.entry != LxEntry::Automation
         || lx.task.is_some()
@@ -142,7 +137,6 @@ pub(crate) fn openclaw_queue_strip_hit(area: Rect, lx: &Lx, column: u16, row: u1
 }
 
 /// 命中测试：3 标签 `/tasks` 面板标签页、作用域切换胶囊与条目行。
-#[allow(dead_code)]
 pub(crate) fn openclaw_task_panel_hit(
     area: Rect,
     lx: &Lx,

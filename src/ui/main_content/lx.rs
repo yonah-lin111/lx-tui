@@ -53,17 +53,18 @@ pub(crate) mod steer_strip;
 pub(crate) mod task;
 pub(crate) mod toast;
 
-#[allow(unused_imports)] // Stage 4B 鼠标事件接线消费这些命中结果与导出类型。
-pub use brand::{OpenClawAgentHit, OpenClawGuideAction, OpenClawGuideHit};
-#[allow(unused_imports)] // Stage 4B 鼠标事件接线消费。
+pub use brand::OpenClawGuideAction;
+#[allow(unused_imports)]
+pub use brand::{OpenClawAgentHit, OpenClawGuideHit};
 pub(crate) use openclaw_hit::{
     OpenClawUiContext, current_epoch_ms, openclaw_agent_hit, openclaw_guide_hit,
     openclaw_queue_strip_hit, openclaw_send_mode_hit, openclaw_status_indicator_hit,
     openclaw_task_panel_hit,
 };
-#[allow(unused_imports)] // Stage 4B 鼠标事件接线消费。
+#[allow(unused_imports)]
+pub use openclaw_tasks::OpenClawTaskHits;
 pub use openclaw_tasks::{
-    OpenClawAlertAction, OpenClawTaskHit, OpenClawTaskHits, draw_alert_banner, openclaw_alert_hit,
+    OpenClawAlertAction, OpenClawTaskHit, draw_alert_banner, openclaw_alert_hit,
     openclaw_alert_rect,
 };
 #[cfg(test)]

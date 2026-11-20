@@ -674,7 +674,6 @@ pub(crate) fn draw_panel(
 }
 
 /// `/tasks` 面板鼠标点击命中测试。
-#[allow(dead_code)]
 pub(crate) fn panel_hit(
     area: Rect,
     lx: &Lx,
@@ -779,14 +778,12 @@ fn alert_layout(frame_area: Rect, alert: &OpenClawAlert) -> Option<AlertLayout> 
 }
 
 /// 返回顶部应用内提醒横幅的外框矩形（供 hover 检测与点击防穿透）。
-#[allow(dead_code)]
 pub fn openclaw_alert_rect(frame_area: Rect, state: &AppState) -> Option<Rect> {
     let alert = state.openclaw_alert.as_ref()?;
     alert_layout(frame_area, alert).map(|lay| lay.box_rect)
 }
 
 /// 顶部应用内提醒横幅鼠标按钮命中测试。
-#[allow(dead_code)]
 pub fn openclaw_alert_hit(
     frame_area: Rect,
     state: &AppState,

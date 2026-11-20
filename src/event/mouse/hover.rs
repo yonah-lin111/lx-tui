@@ -75,6 +75,15 @@ pub(crate) fn handle_mouse_moved(
     if update::set_toast_hover(state, hovering_toast) {
         *dirty = true;
     }
+    let hovering_alert = !hovering_toast
+        && ui::openclaw_alert_rect(*screen, state)
+            .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()));
+    if let Some(alert) = state.openclaw_alert.as_mut()
+        && alert.hovered != hovering_alert
+    {
+        alert.hovered = hovering_alert;
+        *dirty = true;
+    }
     // lx 窗格自己的 toast：在所有提前 return（模态浮层与二级面板）之前更新悬停状态，
     // 确保打开模态或移入 `/resume` 等面板时能及时解除冻结，且浮在二级面板之上的
     // lx toast 优先生效、不穿透触发底层二级面板悬停。
@@ -223,7 +232,7 @@ pub(crate) fn handle_mouse_moved(
         }
         return;
     }
-    if hovering_lx_toast.is_none() {
+    if hovering_lx_toast.is_none() && !hovering_alert {
         if let Some((pane, index)) =
             super::hit::lx_approval_item_at(state, rects, mouse.column, mouse.row)
         {
@@ -310,8 +319,8 @@ pub(crate) fn handle_mouse_moved(
         }
         return;
     }
-    // 指针停在任意一条 lx 提示上时，都不触发它下面那些控件的悬停反馈。
-    let hovering_toast = hovering_toast || hovering_lx_toast.is_some();
+    // 指针停在任意一条 lx 提示或应用内提醒横幅上时，都不触发它下面那些控件的悬停反馈。
+    let hovering_toast = hovering_toast || hovering_lx_toast.is_some() || hovering_alert;
     // lx 输入框上方「回到底部」按钮悬停高亮：不在按钮上即清空（含离开窗格）。
     let jump_hover = if hovering_toast {
         None

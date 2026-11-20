@@ -84,6 +84,23 @@ pub(crate) fn handle_mouse_down_left(
             return;
         }
     }
+    // 顶部应用内提醒横幅（OpenClawAlert）绘制在模态浮层之上、全局 toast 之下（工作区与独立窗口共用）。
+    if let Some(alert_rect) = ui::openclaw_alert_rect(*screen, state)
+        && alert_rect.contains((mouse.column, mouse.row).into())
+    {
+        match ui::openclaw_alert_hit(*screen, state, mouse.column, mouse.row) {
+            Some(ui::OpenClawAlertAction::Open) => {
+                update::jump_to_openclaw_alert(state);
+                *dirty = true;
+            }
+            Some(ui::OpenClawAlertAction::Dismiss) => {
+                update::dismiss_openclaw_alert(state);
+                *dirty = true;
+            }
+            None => {}
+        }
+        return;
+    }
     if state.overlay.is_some() {
         // `/connect` 模态的滚动条独立于模态点击：命中轨道/thumb 时滚动视口后再走浮层点击。
         if let Some(Overlay::Connect(panel)) = state.overlay.as_ref()

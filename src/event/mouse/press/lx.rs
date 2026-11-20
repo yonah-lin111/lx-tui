@@ -206,6 +206,31 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         *dirty = true;
         return;
     }
+    let openclaw_task_hit = state.pane_anywhere(pane).and_then(|target| {
+        ui::main_content::lx::openclaw_task_panel_hit(
+            inner,
+            &target.lx,
+            &state.openclaw,
+            &state.openclaw_config,
+            mouse.column,
+            mouse.row,
+        )
+    });
+    if let Some(hit) = openclaw_task_hit {
+        match hit {
+            ui::main_content::lx::OpenClawTaskHit::Tab(tab) => {
+                update::select_openclaw_task_tab(state, pane, tab);
+            }
+            ui::main_content::lx::OpenClawTaskHit::ToggleScope => {
+                update::toggle_openclaw_task_scope(state, pane);
+            }
+            ui::main_content::lx::OpenClawTaskHit::Row(index) => {
+                update::click_openclaw_task_row(state, pane, index);
+            }
+        }
+        *dirty = true;
+        return;
+    }
     // 浮层边界拦截：点击落在任一已打开命令面板矩形内（如顶栏蓝色横线、
     // 空态占位行或滚动条列）时直接吞掉，绝不穿透到底层入口、历史或文本选区。
     if state.pane_anywhere(pane).is_some_and(|target| {
@@ -247,12 +272,109 @@ pub(super) fn handle_lx_pane_mouse_down_left(
     let entry = state.pane_anywhere(pane).and_then(|target| {
         ui::main_content::lx::entry_hit(inner, &target.lx, mouse.column, mouse.row)
     });
+    let openclaw_agent = state.pane_anywhere(pane).and_then(|target| {
+        ui::main_content::lx::openclaw_agent_hit(
+            inner,
+            &target.lx,
+            &state.openclaw,
+            mouse.column,
+            mouse.row,
+        )
+    });
+    let openclaw_guide = state.pane_anywhere(pane).and_then(|target| {
+        ui::main_content::lx::openclaw_guide_hit(
+            inner,
+            &target.lx,
+            &state.openclaw,
+            &state.openclaw_config,
+            mouse.column,
+            mouse.row,
+        )
+    });
+    let openclaw_status = state.pane_anywhere(pane).is_some_and(|target| {
+        ui::main_content::lx::openclaw_status_indicator_hit(
+            inner,
+            &target.lx,
+            &state.openclaw,
+            &state.openclaw_config,
+            mouse.column,
+            mouse.row,
+        )
+    });
+    let openclaw_send_mode = state.pane_anywhere(pane).is_some_and(|target| {
+        ui::main_content::lx::openclaw_send_mode_hit(inner, &target.lx, mouse.column, mouse.row)
+    });
+    let openclaw_queue_strip = state.pane_anywhere(pane).is_some_and(|target| {
+        ui::main_content::lx::openclaw_queue_strip_hit(inner, &target.lx, mouse.column, mouse.row)
+    });
     update::clear_selection(state);
     if let Some(site) = site {
         update::set_ai_web_site(state, pane, site);
         update::clear_lx_selection(state);
     } else if let Some(entry) = entry {
         update::set_lx_entry(state, pane, entry);
+        update::clear_lx_selection(state);
+    } else if let Some(agent_id) = openclaw_agent {
+        update::set_openclaw_agent(state, pane, agent_id);
+        update::clear_lx_selection(state);
+    } else if let Some(action) = openclaw_guide {
+        match action {
+            ui::main_content::lx::OpenClawGuideAction::AutoDetect => {
+                update::auto_detect_openclaw(state, pane);
+            }
+            ui::main_content::lx::OpenClawGuideAction::Retry => {
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::OpenClawReconnect);
+            }
+            ui::main_content::lx::OpenClawGuideAction::OpenSettings => {
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::OpenOpenClawSettings);
+            }
+        }
+        update::clear_lx_selection(state);
+    } else if openclaw_status {
+        if state.openclaw.is_connected() {
+            let already_open = state.pane_anywhere(pane).is_some_and(|target| {
+                matches!(
+                    target.lx.slash,
+                    Some(crate::app::state::SlashPanel::OpenClawTask(_))
+                )
+            });
+            if already_open {
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    target.lx.slash = None;
+                }
+            } else {
+                update::open_tasks_panel(state, pane, None);
+            }
+        } else {
+            state
+                .effects
+                .push(crate::app::effects::Effect::OpenOpenClawSettings);
+        }
+        update::clear_lx_selection(state);
+    } else if openclaw_send_mode {
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.openclaw.send_mode = target.lx.openclaw.send_mode.next();
+        }
+        update::refresh_lx_status(state, pane);
+        update::clear_lx_selection(state);
+    } else if openclaw_queue_strip {
+        let already_open = state.pane_anywhere(pane).is_some_and(|target| {
+            matches!(
+                target.lx.slash,
+                Some(crate::app::state::SlashPanel::OpenClawQueue(_))
+            )
+        });
+        if already_open {
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                target.lx.slash = None;
+            }
+        } else {
+            update::open_queue_panel(state, pane);
+        }
         update::clear_lx_selection(state);
     } else if let Some((visual_row, col)) = state
         .pane_anywhere(pane)
@@ -340,9 +462,11 @@ pub(super) fn handle_lx_ctrl_right_click(
     if state.overlay.is_some() || !mouse.modifiers.contains(KeyModifiers::CONTROL) {
         return false;
     }
-    // 排除全局 Toast 与窗格内 lx Toast 覆盖区域，防止浮层穿透。
+    // 排除全局 Toast、顶部提醒横幅与窗格内 lx Toast 覆盖区域，防止浮层穿透。
     if ui::toast::rect(state, view, rects, *screen, config)
         .is_some_and(|toast| toast.contains((mouse.column, mouse.row).into()))
+        || ui::openclaw_alert_rect(*screen, state)
+            .is_some_and(|alert| alert.contains((mouse.column, mouse.row).into()))
         || lx_toast_at(rects, state, mouse.column, mouse.row).is_some()
     {
         return false;
