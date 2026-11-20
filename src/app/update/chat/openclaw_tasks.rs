@@ -679,5 +679,6 @@ fn open_session_in_automation_pane(
         session_key: session_key.to_string(),
         agent_id: resolved_agent,
     });
+    super::openclaw::sync_openclaw_mention_for_pane(state, pane);
     crate::app::update::chat::refresh_lx_status(state, pane);
 }

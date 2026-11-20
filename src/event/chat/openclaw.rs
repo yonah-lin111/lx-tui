@@ -215,6 +215,11 @@ impl OpenClawBridge {
                     session_key: session_key.clone(),
                 });
             }
+            Effect::OpenClawRefreshMentionCatalog { agent_id } => {
+                self.client.send(OpenClawCommand::RefreshMentionCatalog {
+                    agent_id: agent_id.clone(),
+                });
+            }
             Effect::OpenClawRefreshTasksAndCron => {
                 self.client.send(OpenClawCommand::RefreshTasksAndCron);
             }

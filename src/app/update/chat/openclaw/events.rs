@@ -20,7 +20,7 @@ use super::rpc_results::{
 };
 use super::{
     clamp_openclaw_title, format_openclaw_model_label, resolved_agent_id, send_to_bound_session,
-    show_openclaw_toast,
+    show_openclaw_toast, sync_openclaw_mention_for_pane,
 };
 
 /// 将事件层投递的 `OpenClawEvent` 投影到 `AppState` 与各 `Automation` 窗格。
@@ -76,6 +76,7 @@ pub fn handle_openclaw_event(state: &mut AppState, event: OpenClawEvent) -> bool
                     target.lx.openclaw.selected_agent = default_agent.clone();
                 }
             }
+            sync_all_automation_mentions(state);
             refresh_all_automation_statuses(state);
             true
         }
@@ -90,6 +91,43 @@ pub fn handle_openclaw_event(state: &mut AppState, event: OpenClawEvent) -> bool
                     crate::app::update::chat::refresh_slash_panel(state, pane);
                 }
             }
+            true
+        }
+        OpenClawEvent::SkillsLoaded { agent_id, skills } => {
+            if agent_id.is_empty() {
+                state.openclaw.skills_by_agent.insert(agent_id, skills);
+            } else {
+                if !skills.is_empty() {
+                    state
+                        .openclaw
+                        .skills_by_agent
+                        .entry(String::new())
+                        .or_insert_with(|| skills.clone());
+                }
+                state.openclaw.skills_by_agent.insert(agent_id, skills);
+            }
+            sync_all_automation_mentions(state);
+            true
+        }
+        OpenClawEvent::McpServersLoaded {
+            agent_id,
+            from_config,
+            servers,
+        } => {
+            if from_config {
+                state.openclaw.config_mcp_servers = servers;
+            } else {
+                let key = agent_id.unwrap_or_default();
+                if !key.is_empty() && !servers.is_empty() {
+                    state
+                        .openclaw
+                        .catalog_mcp_by_agent
+                        .entry(String::new())
+                        .or_insert_with(|| servers.clone());
+                }
+                state.openclaw.catalog_mcp_by_agent.insert(key, servers);
+            }
+            sync_all_automation_mentions(state);
             true
         }
         OpenClawEvent::ChatDelta {
@@ -152,7 +190,8 @@ pub fn handle_openclaw_event(state: &mut AppState, event: OpenClawEvent) -> bool
             run_id,
             outcome,
             usage,
-        } => on_chat_terminal(state, &session_key, &run_id, outcome, usage),
+            final_text,
+        } => on_chat_terminal(state, &session_key, &run_id, outcome, usage, final_text),
         OpenClawEvent::SessionChanged {
             session_key,
             reason: _,
@@ -626,9 +665,10 @@ fn on_usage_updated(state: &mut AppState, session_key: &str, usage: OpenClawUsag
 fn on_chat_terminal(
     state: &mut AppState,
     session_key: &str,
-    _run_id: &str,
+    run_id: &str,
     outcome: ChatTerminalOutcome,
     usage: Option<OpenClawUsage>,
+    final_text: Option<String>,
 ) -> bool {
     let panes = panes_for_session(state, session_key);
     if panes.is_empty() {
@@ -642,13 +682,60 @@ fn on_chat_terminal(
         },
     };
     let db_usage = usage.map(to_db_usage);
+    let final_payload_text = matches!(outcome, ChatTerminalOutcome::Final)
+        .then_some(final_text.as_deref())
+        .flatten()
+        .filter(|text| !text.is_empty());
     let mut changed = false;
 
     for pane in panes {
+        if final_payload_text.is_some()
+            && state
+                .pane_anywhere(pane)
+                .is_some_and(|target| target.lx.chat.streaming_message().is_none())
+        {
+            ensure_streaming_assistant(state, pane, session_key, run_id);
+        }
         let next_queued = {
             let Some(target) = state.pane_mut_anywhere(pane) else {
                 continue;
             };
+            if let Some(text) = final_payload_text
+                && let Some(msg) = target.lx.chat.streaming_message_mut()
+            {
+                let has_text = msg.steps.iter().any(|step| {
+                    matches!(
+                        step,
+                        AssistantStepView::Part { part, .. }
+                            if part.kind == PartKind::Text && !part.content.is_empty()
+                    )
+                });
+                if !has_text {
+                    let now_ms = crate::db::now_ms();
+                    if let Some(AssistantStepView::Part { part, .. }) =
+                        msg.steps.iter_mut().rev().find(|step| {
+                            matches!(
+                                step,
+                                AssistantStepView::Part { part, .. } if part.kind == PartKind::Text
+                            )
+                        })
+                    {
+                        part.content = text.to_string();
+                        part.started_at_ms.get_or_insert(now_ms);
+                        part.ended_at_ms = Some(now_ms);
+                        part.completed_at_ms = Some(now_ms);
+                    } else {
+                        msg.push_part(ChatPartView {
+                            kind: PartKind::Text,
+                            content: text.to_string(),
+                            provider_metadata_json: None,
+                            started_at_ms: Some(now_ms),
+                            ended_at_ms: Some(now_ms),
+                            completed_at_ms: Some(now_ms),
+                        });
+                    }
+                }
+            }
             let assistant_id = target.lx.chat.streaming_message().map(|m| m.id.clone());
             let effective_usage = db_usage.or_else(|| {
                 let s = target.lx.chat.step_usage;
@@ -857,6 +944,17 @@ pub(super) fn refresh_all_automation_statuses(state: &mut AppState) {
             .is_some_and(|p| p.lx.entry == LxEntry::Automation)
         {
             crate::app::update::chat::refresh_lx_status(state, pane);
+        }
+    }
+}
+
+fn sync_all_automation_mentions(state: &mut AppState) {
+    for pane in state.all_pane_ids() {
+        if state
+            .pane_anywhere(pane)
+            .is_some_and(|p| p.lx.entry == LxEntry::Automation)
+        {
+            sync_openclaw_mention_for_pane(state, pane);
         }
     }
 }

@@ -591,6 +591,9 @@ pub fn accept_slash_command(state: &mut AppState, pane: PaneId) -> bool {
                 target.lx.cursor = line_start;
                 target.lx.slash = None;
             }
+            if dynamic.name.eq_ignore_ascii_case("models") && !dynamic.accepts_args {
+                return super::openclaw::open_openclaw_model_picker(state, pane);
+            }
             if dynamic.accepts_args {
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     target

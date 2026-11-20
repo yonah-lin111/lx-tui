@@ -7,10 +7,13 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+mod subagent;
+
 use crate::app::markdown::{
     self, MentionEntry, MentionPanel, filter_mentions, mention_insertion, mention_trigger,
 };
 pub use crate::app::prompt::{McpMentionEntry, MentionTab};
+pub use subagent::{SubagentMentionItem, SubagentRunMentionEntry};
 
 /// 提及面板可用视图：无触发/无根、扫描中、无匹配或候选列表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,91 +26,6 @@ pub enum LxMentionView {
     Empty,
     /// 有候选：绘制候选列表。
     Items,
-}
-
-/// `@` 面板 `Subagents` Tab 中的存活实例快照（由当前窗格 `agents.runs` 同步）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubagentRunMentionEntry {
-    /// 稳定 agent_id。
-    pub agent_id: String,
-    /// 可选昵称（如 `"Turing"`）。
-    pub nickname: Option<String>,
-    /// 角色名（如 `"explorer"`）。
-    pub role: String,
-    /// 活动状态（`"running"` / `"idle"` / `"blocked"`）。
-    pub status: String,
-    /// 任务短标题。
-    pub title: String,
-}
-
-impl SubagentRunMentionEntry {
-    /// 引用标记中使用的目标标识：优先昵称，无昵称回退 `agent_id`。
-    pub fn target_key(&self) -> &str {
-        self.nickname
-            .as_deref()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .unwrap_or(self.agent_id.as_str())
-    }
-
-    /// 首行展示标签：`<nickname_or_id> [<role>]`。
-    pub fn display_label(&self) -> String {
-        format!("{} [{}]", self.target_key(), self.role)
-    }
-
-    /// 确认后写入 `@[refer-subagent](...)` 括号内的目标串：`<nickname_or_id>:<role>`。
-    pub fn reference_target(&self) -> String {
-        format!("{}:{}", self.target_key(), self.role)
-    }
-}
-
-/// `@` 面板 `Subagents` Tab 归一化后的可展示候选（存活实例 / 内置角色 / 自定义角色）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SubagentMentionItem<'a> {
-    /// 当前会话存活的 subagent 实例（`running` / `idle` / `blocked`）。
-    Active(&'a SubagentRunMentionEntry),
-    /// 内置或自定义角色规格。
-    Role(&'a crate::config::subagents::ResolvedRoleSpec),
-}
-
-impl SubagentMentionItem<'_> {
-    /// 确认选择时写入 `@[refer-subagent](<target>)` 的 `<target>`。
-    pub fn reference_target(&self) -> String {
-        match self {
-            Self::Active(run) => run.reference_target(),
-            Self::Role(role) => role.name.clone(),
-        }
-    }
-
-    /// 查询词匹配（大小写不敏感）。
-    pub fn matches_query(&self, query_lower: &str) -> bool {
-        if query_lower.is_empty() {
-            return true;
-        }
-        match self {
-            Self::Active(run) => {
-                run.target_key().to_lowercase().contains(query_lower)
-                    || run.agent_id.to_lowercase().contains(query_lower)
-                    || run.role.to_lowercase().contains(query_lower)
-                    || run.status.to_lowercase().contains(query_lower)
-                    || run.title.to_lowercase().contains(query_lower)
-                    || "active".contains(query_lower)
-            }
-            Self::Role(role) => {
-                let scope_tag = if role.is_builtin {
-                    "built-in builtin"
-                } else if role.is_project_scoped {
-                    "custom project"
-                } else {
-                    "custom user"
-                };
-                role.name.to_lowercase().contains(query_lower)
-                    || role.base_role.as_str().contains(query_lower)
-                    || role.description.to_lowercase().contains(query_lower)
-                    || scope_tag.contains(query_lower)
-            }
-        }
-    }
 }
 
 /// lx 提及面板状态：扫描根、缓存、在途代号、过滤面板、Tab 与压制标记。
@@ -131,6 +49,14 @@ pub struct LxMention {
     subagent_roles: Vec<crate::config::subagents::ResolvedRoleSpec>,
     /// 当前会话存活的 subagent 运行实例列表（仅 `running` / `idle` / `blocked`）。
     subagent_runs: Vec<SubagentRunMentionEntry>,
+    /// 是否处于 OpenClaw（`Automation`）隔离模式；开启时以下三个槽位完全替代原生槽位。
+    openclaw_active: bool,
+    /// OpenClaw 当前 Agent 可用 skill 列表。
+    openclaw_skills: Vec<crate::skills::SkillEntry>,
+    /// OpenClaw 当前 Agent 可用 MCP server 列表。
+    openclaw_mcp_servers: Vec<McpMentionEntry>,
+    /// OpenClaw 可用 Agent 列表（映射为 `ResolvedRoleSpec` 供 Subagents Tab 展示）。
+    openclaw_agents: Vec<crate::config::subagents::ResolvedRoleSpec>,
     /// 扫描代号：根变化或新一轮扫描递增，用于丢弃过期回执。
     generation: u64,
     /// 扫描是否在途。
@@ -165,6 +91,10 @@ impl Default for LxMention {
             disabled_mcp_servers: std::collections::BTreeSet::new(),
             subagent_roles: crate::config::subagents::SubagentsSection::default().all_roles(),
             subagent_runs: Vec::new(),
+            openclaw_active: false,
+            openclaw_skills: Vec::new(),
+            openclaw_mcp_servers: Vec::new(),
+            openclaw_agents: Vec::new(),
             generation: 0,
             pending: false,
             panel: None,
@@ -252,7 +182,12 @@ impl LxMention {
             .map(|t| t.query.as_str())
             .unwrap_or("");
         let query_lower = query.to_lowercase();
-        self.skills
+        let skills = if self.openclaw_active {
+            &self.openclaw_skills
+        } else {
+            &self.skills
+        };
+        skills
             .iter()
             .filter(|skill| skill.enabled && skill.shadowed_by.is_none())
             .filter(|skill| {
@@ -271,6 +206,17 @@ impl LxMention {
             .map(|t| t.query.as_str())
             .unwrap_or("");
         let query_lower = query.to_lowercase();
+        if self.openclaw_active {
+            return self
+                .openclaw_mcp_servers
+                .iter()
+                .filter(|server| {
+                    query_lower.is_empty()
+                        || server.name.to_lowercase().contains(&query_lower)
+                        || server.detail.to_lowercase().contains(&query_lower)
+                })
+                .collect();
+        }
         self.mcp_servers
             .iter()
             .filter(|server| !self.disabled_mcp_servers.contains(&server.name))
@@ -282,14 +228,22 @@ impl LxMention {
             .collect()
     }
 
-    /// 获取基于当前触发词过滤后的 subagent 候选：存活实例 → 内置角色 →
-    /// 项目级自定义角色 → 用户级自定义角色。
+    /// 获取基于当前触发词过滤后的 subagent 候选：Automation 下仅列 OpenClaw Agents，
+    /// 原生模式下为存活实例 → 内置角色 → 项目级自定义角色 → 用户级自定义角色。
     pub fn filtered_subagents(&self) -> Vec<SubagentMentionItem<'_>> {
         let query_lower = self
             .trigger
             .as_ref()
             .map(|t| t.query.to_lowercase())
             .unwrap_or_default();
+        if self.openclaw_active {
+            return self
+                .openclaw_agents
+                .iter()
+                .map(SubagentMentionItem::Role)
+                .filter(|item| item.matches_query(&query_lower))
+                .collect();
+        }
         let active_iter = self.subagent_runs.iter().map(SubagentMentionItem::Active);
         let builtin_iter = self
             .subagent_roles
@@ -426,12 +380,19 @@ impl LxMention {
         if self.suppressed || self.trigger.is_none() || mention_trigger(&masked, cursor).is_none() {
             return LxMentionView::Hidden;
         }
+        let has_catalog = if self.openclaw_active {
+            !self.openclaw_skills.is_empty()
+                || !self.openclaw_mcp_servers.is_empty()
+                || !self.openclaw_agents.is_empty()
+        } else {
+            !self.skills.is_empty()
+                || !self.mcp_servers.is_empty()
+                || !self.subagent_roles.is_empty()
+                || !self.subagent_runs.is_empty()
+        };
         if self.root.is_none()
             && self.referenced_folders.is_empty()
-            && self.skills.is_empty()
-            && self.mcp_servers.is_empty()
-            && self.subagent_roles.is_empty()
-            && self.subagent_runs.is_empty()
+            && !has_catalog
             && self.tab == MentionTab::Files
         {
             return LxMentionView::Hidden;
@@ -825,13 +786,19 @@ impl LxMention {
 
     /// 关闭面板且不改文本、进入压制；面板未打开返回 false。
     pub fn escape(&mut self) -> bool {
+        let has_catalog = if self.openclaw_active {
+            !self.openclaw_skills.is_empty()
+                || !self.openclaw_mcp_servers.is_empty()
+                || !self.openclaw_agents.is_empty()
+        } else {
+            !self.skills.is_empty() || !self.mcp_servers.is_empty()
+        };
         let open = self.panel.is_some()
             || (self.trigger.is_some()
                 && !self.suppressed
                 && (self.root.is_some()
                     || !self.referenced_folders.is_empty()
-                    || !self.skills.is_empty()
-                    || !self.mcp_servers.is_empty()
+                    || has_catalog
                     || self.tab != MentionTab::Files));
         self.suppress();
         open
@@ -941,6 +908,36 @@ impl LxMention {
         self.subagent_runs = runs;
         self.refresh_if_active(text, cursor);
         true
+    }
+
+    /// 切换是否使用 OpenClaw 隔离提及目录（仅供 `Automation` 入口使用）。
+    pub fn set_openclaw_active(&mut self, active: bool, text: &str, cursor: usize) {
+        if self.openclaw_active == active {
+            return;
+        }
+        self.openclaw_active = active;
+        self.refresh_if_active(text, cursor);
+    }
+
+    /// 写入 OpenClaw 隔离提及目录快照（Skills / MCP / Agents），不触碰原生槽位。
+    pub fn set_openclaw_catalog(
+        &mut self,
+        skills: Vec<crate::skills::SkillEntry>,
+        mcp_servers: Vec<McpMentionEntry>,
+        agents: Vec<crate::config::subagents::ResolvedRoleSpec>,
+        text: &str,
+        cursor: usize,
+    ) {
+        if self.openclaw_skills == skills
+            && self.openclaw_mcp_servers == mcp_servers
+            && self.openclaw_agents == agents
+        {
+            return;
+        }
+        self.openclaw_skills = skills;
+        self.openclaw_mcp_servers = mcp_servers;
+        self.openclaw_agents = agents;
+        self.refresh_if_active(text, cursor);
     }
 }
 

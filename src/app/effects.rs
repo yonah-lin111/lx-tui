@@ -616,6 +616,8 @@ pub enum Effect {
         agent_id: Option<String>,
         session_key: Option<String>,
     },
+    /// 刷新指定 Agent 的 OpenClaw `@` 引用目录（Skills 与 MCP 服务）。
+    OpenClawRefreshMentionCatalog { agent_id: Option<String> },
     /// 刷新全局后台任务与 Cron 定时列表。
     OpenClawRefreshTasksAndCron,
     /// 加载指定 Cron 任务的近期执行历史（`cron.runs`）。
@@ -666,6 +668,7 @@ impl Effect {
                 | Self::OpenClawRewindSession { .. }
                 | Self::OpenClawForkSession { .. }
                 | Self::OpenClawRefreshCommands { .. }
+                | Self::OpenClawRefreshMentionCatalog { .. }
                 | Self::OpenClawRefreshTasksAndCron
                 | Self::OpenClawLoadCronRuns { .. }
                 | Self::OpenClawCancelTask { .. }

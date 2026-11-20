@@ -64,10 +64,16 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
         state
             .effects
             .push(crate::app::effects::Effect::OpenClawRefreshCommands {
-                agent_id: Some(agent_id),
+                agent_id: Some(agent_id.clone()),
                 session_key: None,
             });
+        state
+            .effects
+            .push(crate::app::effects::Effect::OpenClawRefreshMentionCatalog {
+                agent_id: Some(agent_id),
+            });
     }
+    super::super::chat::openclaw::sync_openclaw_mention_for_pane(state, id);
     if crossing {
         super::super::selection::clear_lx_selection_for(state, id);
     }
@@ -110,10 +116,16 @@ pub fn set_openclaw_agent(state: &mut AppState, pane: PaneId, agent_id: String) 
         state
             .effects
             .push(crate::app::effects::Effect::OpenClawRefreshCommands {
-                agent_id: Some(trimmed),
+                agent_id: Some(trimmed.clone()),
                 session_key: None,
             });
+        state
+            .effects
+            .push(crate::app::effects::Effect::OpenClawRefreshMentionCatalog {
+                agent_id: Some(trimmed),
+            });
     }
+    super::super::chat::openclaw::sync_openclaw_mention_for_pane(state, pane);
     super::super::selection::clear_lx_selection_for(state, pane);
     super::super::chat::refresh_lx_status(state, pane);
     super::super::workspace::mark_pane_layout_dirty(state, pane);

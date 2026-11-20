@@ -84,11 +84,17 @@ pub fn openclaw_command_entries(
     let mut scored: Vec<(u32, usize, SlashEntry)> = Vec::new();
     for (index, command) in AUTOMATION_COMMANDS.into_iter().enumerate() {
         let name_score = command_score(command.name(), &query);
+        // Automation 专属 `/models` 别名仅匹配 `/model`（保持全局 `SlashCommand::Model.aliases()` 为空），
+        // 让输入 `/models` 并回车优先打开交互模型选择器，而 `/models <provider>` 仍透传 Gateway。
+        let automation_models_score = (command == SlashCommand::Model)
+            .then(|| alias_prefix_score("models", &query))
+            .flatten();
         let alias_score = command
             .aliases()
             .iter()
             .filter_map(|alias| alias_prefix_score(alias, &query))
             .map(|score| score.saturating_sub(1))
+            .chain(automation_models_score)
             .max();
         if let Some(score) = name_score.into_iter().chain(alias_score).max() {
             scored.push((score, index, SlashEntry::Command(command)));

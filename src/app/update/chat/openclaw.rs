@@ -21,6 +21,8 @@ mod rpc_results;
 pub mod session;
 
 #[cfg(test)]
+mod history_tests;
+#[cfg(test)]
 mod tasks_tests;
 #[cfg(test)]
 mod tests;
@@ -182,7 +184,7 @@ fn try_dispatch_automation_tui_command(state: &mut AppState, pane: PaneId, draft
             super::slash::clear_lx_input(state, pane);
             open_agent_picker(state, pane)
         }
-        "model" => {
+        "model" | "models" => {
             super::slash::clear_lx_input(state, pane);
             open_openclaw_model_picker(state, pane)
         }
@@ -389,6 +391,8 @@ pub(crate) fn send_to_bound_session(
         })
     });
     let model_label = format_openclaw_model_label(state, &agent_id, None, active_model.as_deref());
+    let outgoing_message =
+        rewrite_openclaw_outgoing_mentions(&draft, state.openclaw.skills_for_agent(&agent_id));
 
     let has_session_label = state
         .openclaw
@@ -534,7 +538,7 @@ pub(crate) fn send_to_bound_session(
         pane,
         session_key,
         agent_id,
-        message: draft,
+        message: outgoing_message,
         attachment_paths,
         queue_mode,
         idempotency_key,
@@ -771,5 +775,136 @@ fn resolve_attachment_path(root: &Path, raw: &str) -> PathBuf {
         path.to_path_buf()
     } else {
         root.join(path)
+    }
+}
+
+/// 将 OpenClaw 运行态目录（Skills / MCP / Agents）同步到指定 `Automation` 窗格的隔离 `@` 槽位；
+/// 非 `Automation` 入口时立即关闭隔离模式，保证原生槽位零污染。
+pub fn sync_openclaw_mention_for_pane(state: &mut AppState, pane: PaneId) {
+    let Some(target) = state.pane_anywhere(pane) else {
+        return;
+    };
+    if target.lx.entry != LxEntry::Automation {
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.set_openclaw_mention_active(false);
+        }
+        return;
+    }
+
+    let agent_id = resolved_agent_id(state, &target.lx);
+    let skills: Vec<crate::skills::SkillEntry> = state
+        .openclaw
+        .skills_for_agent(&agent_id)
+        .iter()
+        .map(|skill| crate::skills::SkillEntry {
+            name: skill.name.clone(),
+            description: skill.description.clone(),
+            path: PathBuf::from(
+                skill
+                    .file_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or(skill.name.as_str()),
+            ),
+            scope: crate::skills::SkillScope::User,
+            source: crate::skills::SkillSource::Lx,
+            enabled: skill.eligible && !skill.disabled,
+            shadowed_by: None,
+        })
+        .collect();
+    let mcp_servers: Vec<crate::app::prompt::McpMentionEntry> = state
+        .openclaw
+        .mcp_servers_for_agent(&agent_id)
+        .into_iter()
+        .map(|server| crate::app::prompt::McpMentionEntry::new(server.name, server.detail))
+        .collect();
+    let agents: Vec<crate::config::subagents::ResolvedRoleSpec> = state
+        .openclaw
+        .agents
+        .iter()
+        .map(|agent| crate::config::subagents::ResolvedRoleSpec {
+            name: agent.id.clone(),
+            base_role: crate::config::subagents::BaseRole::Explorer,
+            is_builtin: false,
+            is_project_scoped: false,
+            description: format!(
+                "{} · {}",
+                agent.name,
+                agent.model.as_deref().unwrap_or("OpenClaw agent")
+            ),
+            system_prompt_override: None,
+            default_model: None,
+            lock_model: false,
+            capabilities: crate::config::subagents::RoleCapabilities::default(),
+            nickname_candidates: Vec::new(),
+        })
+        .collect();
+
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.set_openclaw_mention_active(true);
+        target
+            .lx
+            .set_openclaw_mention_catalog(skills, mcp_servers, agents);
+    }
+}
+
+/// 将发送给 OpenClaw Gateway 的 `@[refer-skill|mcp|subagent](...)` 标记翻译为模型可读文本；
+/// `@[refer-file|image|folder](...)` 保持原样，交由附件打包管线处理。
+pub(crate) fn rewrite_openclaw_outgoing_mentions(
+    raw: &str,
+    skills: &[crate::openclaw::OpenClawSkillInfo],
+) -> String {
+    let refs = parse_references(raw);
+    if refs.is_empty() {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut cursor = 0usize;
+    for reference in refs {
+        let replacement = match reference.kind {
+            ReferKind::Skill => Some(format_openclaw_skill_mention(&reference.path, skills)),
+            ReferKind::Mcp => Some(format!("MCP server \"{}\"", reference.path)),
+            ReferKind::Subagent => Some(format!("agent \"{}\"", reference.path)),
+            ReferKind::File | ReferKind::Image | ReferKind::Folder => None,
+        };
+        if let Some(repl) = replacement {
+            out.push_str(&raw[cursor..reference.range.start]);
+            out.push_str(&repl);
+            cursor = reference.range.end;
+        }
+    }
+    out.push_str(&raw[cursor..]);
+    out
+}
+
+fn format_openclaw_skill_mention(
+    target: &str,
+    skills: &[crate::openclaw::OpenClawSkillInfo],
+) -> String {
+    let matched_name = skills
+        .iter()
+        .find(|skill| skill.file_path.as_deref() == Some(target))
+        .map(|skill| skill.name.as_str());
+    let derived_name;
+    let name = if let Some(found) = matched_name {
+        found
+    } else {
+        let path = Path::new(target);
+        let from_dir = path
+            .file_name()
+            .is_some_and(|file| file.to_string_lossy().eq_ignore_ascii_case("SKILL.md"))
+            .then(|| path.parent().and_then(Path::file_name))
+            .flatten()
+            .and_then(|s| s.to_str());
+        let from_stem = path.file_stem().and_then(|s| s.to_str());
+        derived_name = from_dir.or(from_stem).unwrap_or(target).to_string();
+        derived_name.as_str()
+    };
+    let has_path_sep = target.contains('/') || target.contains('\\');
+    if !has_path_sep && target == name {
+        format!("skill \"{name}\"")
+    } else {
+        format!("skill \"{name}\" ({target})")
     }
 }
