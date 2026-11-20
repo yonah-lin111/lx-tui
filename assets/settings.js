@@ -18,7 +18,9 @@ function api(path, options) {
 }
 
 function showTab(name) {
+  if (!TAB_KEYS.includes(name)) { return; }
   resetWebSearchReveals();
+  if (typeof resetOpenClawTokenReveal === 'function') { resetOpenClawTokenReveal(); }
   for (const key of TAB_KEYS) {
     const active = key === name;
     document.getElementById('tab-' + key).classList.toggle('active', active);
@@ -34,6 +36,7 @@ function showTab(name) {
   if (name === 'mcp' && (typeof mcpState === 'undefined' || mcpState === null)) { loadMcp(); }
   if (name === 'skills' && (typeof skillsState === 'undefined' || skillsState === null)) { loadSkills(); }
   if (name === 'sandbox' && (typeof sandboxState === 'undefined' || sandboxState === null)) { loadSandbox(); }
+  if (name === 'openclaw' && (typeof openclawState === 'undefined' || openclawState === null)) { loadOpenClaw(); }
   if (name === 'subagents') {
     if (typeof subagentsState === 'undefined' || subagentsState === null) {
       loadSubagents();
@@ -49,7 +52,7 @@ function showTab(name) {
 // 每个视图注册一个控制器（isDirty/save/reset），标题行右侧只有这一套按钮；
 // 页面内不再有其它保存入口。状态圆点：绿=已保存，白=未保存，红=保存失败，灰脉冲=保存中。
 const actionBars = {};
-const TAB_KEYS = ['general', 'sandbox', 'commands', 'model', 'provider', 'mcp', 'skills', 'subagents'];
+const TAB_KEYS = ['general', 'sandbox', 'openclaw', 'commands', 'model', 'provider', 'mcp', 'skills', 'subagents'];
 let settingsSaving = false;
 let settingsFailed = false;
 function anySettingsDirty() {

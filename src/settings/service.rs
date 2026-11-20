@@ -8,6 +8,7 @@ mod handlers;
 mod logs;
 mod mcp;
 mod models;
+mod openclaw;
 mod page;
 mod sandbox;
 mod skills;
@@ -57,6 +58,19 @@ pub struct McpStatusView {
     pub error: Option<String>,
 }
 
+/// TUI 推送的 OpenClaw Gateway 运行态摘要。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OpenClawRuntimeSummary {
+    pub connected: bool,
+    pub status_label: String,
+    pub detail: Option<String>,
+    pub version: Option<String>,
+    pub agents: Vec<String>,
+    pub default_model: Option<String>,
+    pub max_image_bytes: usize,
+    pub max_attachment_bytes: usize,
+}
+
 /// Web 设置页产生的事件：由事件循环消费。
 #[derive(Debug)]
 pub enum SettingsEvent {
@@ -78,6 +92,8 @@ pub enum SettingsEvent {
     SubagentsChanged(Box<crate::config::subagents::SubagentsSection>),
     /// 沙箱配置已保存（下一个 turn 生效）。
     SandboxChanged(Box<crate::config::sandbox::SandboxSettings>),
+    /// OpenClaw 配置已保存（事件循环热重载后台 Gateway 连接）。
+    OpenClawChanged(Box<crate::config::openclaw::OpenClawSettings>),
 }
 
 /// 服务共享状态：token、事件发送端、命令快照与关闭标记。
@@ -96,6 +112,8 @@ pub struct ServiceState {
     projects: std::sync::Mutex<Vec<ProjectView>>,
     /// MCP 运行状态快照（由 TUI 推送）。
     mcp_status: std::sync::Mutex<Vec<McpStatusView>>,
+    /// OpenClaw Gateway 运行态摘要（由 TUI 推送）。
+    openclaw_status: std::sync::Mutex<Option<OpenClawRuntimeSummary>>,
     /// 进行中的 OAuth 授权（state 一次性，10 分钟过期）。
     oauth: tokio::sync::Mutex<
         std::collections::HashMap<String, crate::mcp::oauth::PendingAuthorization>,
@@ -214,6 +232,35 @@ impl ServiceState {
         true
     }
 
+    /// OpenClaw 配置文件（`config/openclaw.json`）路径：测试注入的用户根优先。
+    pub fn openclaw_path(&self) -> PathBuf {
+        match &self.user_root {
+            Some(root) => root.join("config").join("openclaw.json"),
+            None => crate::config::openclaw::openclaw_config_path()
+                .unwrap_or_else(|_| PathBuf::from("config/openclaw.json")),
+        }
+    }
+
+    /// OpenClaw 运行态摘要副本。
+    pub fn openclaw_status(&self) -> Option<OpenClawRuntimeSummary> {
+        self.openclaw_status
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+    }
+
+    /// 替换 OpenClaw 运行态摘要；返回是否变化。
+    pub fn set_openclaw_status(&self, status: Option<OpenClawRuntimeSummary>) -> bool {
+        let Ok(mut slot) = self.openclaw_status.lock() else {
+            return false;
+        };
+        if *slot == status {
+            return false;
+        }
+        *slot = status;
+        true
+    }
+
     /// OAuth 授权表（设置服务内部使用）。
     pub(crate) fn oauth(
         &self,
@@ -310,6 +357,7 @@ impl SettingsService {
             commands: std::sync::Mutex::new(Vec::new()),
             projects: std::sync::Mutex::new(Vec::new()),
             mcp_status: std::sync::Mutex::new(Vec::new()),
+            openclaw_status: std::sync::Mutex::new(None),
             oauth: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             connect_oauth: models::connect::PendingConnectOAuthMap::default(),
             config_write: tokio::sync::Mutex::new(()),
@@ -366,6 +414,11 @@ impl SettingsService {
     /// 推送 MCP 运行状态快照；返回是否变化。
     pub fn set_mcp_status(&self, statuses: Vec<McpStatusView>) -> bool {
         self.state.set_mcp_status(statuses)
+    }
+
+    /// 推送 OpenClaw 运行态摘要；返回是否变化。
+    pub fn set_openclaw_status(&self, status: Option<OpenClawRuntimeSummary>) -> bool {
+        self.state.set_openclaw_status(status)
     }
 
     /// 用最新 User 命令替换快照中的 User 部分（Project 部分保留）。

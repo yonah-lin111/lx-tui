@@ -102,6 +102,7 @@
       <nav class="side">
         <button id="tab-general" class="active" onclick="showTab('general')">General</button>
         <button id="tab-sandbox" onclick="showTab('sandbox')">Sandbox</button>
+        <button id="tab-openclaw" onclick="showTab('openclaw')">OpenClaw</button>
         <button id="tab-commands" onclick="showTab('commands')">Commands</button>
         <button id="tab-model" onclick="showTab('model')">Model</button>
         <button id="tab-provider" onclick="showTab('provider')">Provider</button>
@@ -222,6 +223,85 @@
             <button type="button" class="ghost" onclick="openSandboxRules()">Open folder</button>
           </fieldset>
           <p class="status">Built-in write tools follow the same mode. User `!` commands, MCP servers, and terminal panes are not sandboxed.</p>
+        </section>
+
+        <section id="view-openclaw" class="view hidden">
+          <div class="view-head">
+            <h2>OpenClaw</h2>
+            <div id="actions-openclaw" class="view-actions"></div>
+          </div>
+          <p id="openclaw-guide" class="preset-banner">Loading OpenClaw settings…</p>
+          <fieldset>
+            <legend>Connection</legend>
+            <div class="field-grid">
+              <div class="field-wide">
+                <label class="check-item"><input id="openclaw-enabled" type="checkbox"> Enable OpenClaw integration (Automation mode)</label>
+              </div>
+              <div class="field-wide">
+                <label for="openclaw-url">Gateway WebSocket URL</label>
+                <input id="openclaw-url" type="text" autocomplete="off" placeholder="ws://127.0.0.1:18789">
+              </div>
+              <div class="field-wide">
+                <label for="openclaw-token">Gateway Auth Token</label>
+                <div class="input-with-action">
+                  <input id="openclaw-token" type="password" autocomplete="off" placeholder="Leave empty to auto-detect from ~/.openclaw/openclaw.json">
+                  <button id="openclaw-token-toggle" type="button" class="input-action" aria-label="Show token" aria-pressed="false">
+                    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2C4.7 3.2 2.2 5.7 1.3 8c.9 2.3 3.4 4.8 6.7 4.8s5.8-2.5 6.7-4.8C13.8 5.7 11.3 3.2 8 3.2Z"/><circle cx="8" cy="8" r="2.1"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="field-wide">
+                <div class="actions">
+                  <button id="openclaw-detect-btn" type="button" class="ghost" onclick="detectLocalOpenClaw()">Auto-detect from ~/.openclaw</button>
+                  <button id="openclaw-test-btn" type="button" class="ghost" onclick="testOpenClawConnection()">Test Connection</button>
+                </div>
+                <p id="openclaw-test-result" class="status" aria-live="polite"></p>
+              </div>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Defaults &amp; Notifications</legend>
+            <div class="field-grid">
+              <div class="field-wide">
+                <label>Default Agent</label>
+                <div id="openclaw-agent-host" class="select-host"></div>
+              </div>
+              <div class="field-wide">
+                <label class="check-item"><input id="openclaw-in-app-alerts" type="checkbox"> Show in-app alert banner for background reminders &amp; messages</label>
+              </div>
+              <div class="field-wide">
+                <label class="check-item"><input id="openclaw-desktop-notify" type="checkbox"> Send desktop notification when terminal is unfocused</label>
+              </div>
+              <div class="field-wide">
+                <label class="check-item"><input id="openclaw-bg-connect" type="checkbox"> Keep background gateway connection active on startup</label>
+              </div>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Live Gateway Overview</legend>
+            <div class="field-grid">
+              <div>
+                <label>Status</label>
+                <code id="openclaw-overview-status">Not connected</code>
+              </div>
+              <div>
+                <label>Version</label>
+                <code id="openclaw-overview-version">—</code>
+              </div>
+              <div class="field-wide">
+                <label>Agents</label>
+                <code id="openclaw-overview-agents">—</code>
+              </div>
+              <div>
+                <label>Default Model</label>
+                <code id="openclaw-overview-model">—</code>
+              </div>
+              <div>
+                <label>Attachment Limits</label>
+                <code id="openclaw-overview-limits">—</code>
+              </div>
+            </div>
+          </fieldset>
         </section>
 
         <section id="view-commands" class="view hidden">
@@ -1009,6 +1089,7 @@
 <script src="/settings_skills.js"></script>
 <script src="/settings_subagents.js"></script>
 <script src="/settings_sandbox.js"></script>
+<script src="/settings_openclaw.js"></script>
 <script src="/usage_charts.js"></script>
 <script src="/usage.js"></script>
 <script src="/todo_charts.js"></script>

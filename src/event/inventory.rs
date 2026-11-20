@@ -109,6 +109,7 @@ pub(crate) fn drain_settings_events(
             SettingsEvent::SandboxChanged(sandbox) => {
                 update::apply_sandbox_changed(state, *sandbox);
             }
+            SettingsEvent::OpenClawChanged(_) => {}
         }
         changed = true;
     }

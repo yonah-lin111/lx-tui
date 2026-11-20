@@ -21,6 +21,7 @@ const SCRIPTS: &[&str] = &[
     "settings_skills.js",
     "settings_subagents.js",
     "settings_sandbox.js",
+    "settings_openclaw.js",
     "usage_charts.js",
     "usage.js",
     "todo_charts.js",
@@ -329,6 +330,204 @@ vm.runInContext(`(async () => {
     assert!(
         output.status.success(),
         "sandbox dirty regression test failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn openclaw_view_dom_ids_and_no_external_urls() {
+    let html = read("web.html");
+    let js = read("settings_openclaw.js");
+    for id in [
+        "tab-openclaw",
+        "view-openclaw",
+        "actions-openclaw",
+        "openclaw-guide",
+        "openclaw-enabled",
+        "openclaw-url",
+        "openclaw-token",
+        "openclaw-token-toggle",
+        "openclaw-detect-btn",
+        "openclaw-test-btn",
+        "openclaw-test-result",
+        "openclaw-agent-host",
+        "openclaw-in-app-alerts",
+        "openclaw-desktop-notify",
+        "openclaw-bg-connect",
+        "openclaw-overview-status",
+        "openclaw-overview-version",
+        "openclaw-overview-agents",
+        "openclaw-overview-model",
+        "openclaw-overview-limits",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "web.html missing OpenClaw DOM id `{id}`"
+        );
+    }
+    assert!(
+        !js.contains(".innerHTML") && !js.contains("http://") && !js.contains("https://"),
+        "settings_openclaw.js must avoid innerHTML and external URLs"
+    );
+    assert!(
+        read("settings.js").contains("'openclaw'"),
+        "settings.js TAB_KEYS must include openclaw"
+    );
+}
+
+#[test]
+fn openclaw_dirty_baseline_and_actions_round_trip() {
+    if !node_available() {
+        eprintln!("skipping openclaw dirty baseline check: node not found");
+        return;
+    }
+
+    let script_path = assets_dir().join("settings_openclaw.js");
+    let harness = r#"
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const scriptPath = process.argv[1];
+const source = fs.readFileSync(scriptPath, 'utf8');
+
+const elements = {
+  'openclaw-enabled': { checked: true },
+  'openclaw-url': { value: '' },
+  'openclaw-token': { value: '', type: 'password' },
+  'openclaw-token-toggle': { classList: { toggle() {}, remove() {} }, setAttribute() {} },
+  'openclaw-agent-host': {},
+  'openclaw-in-app-alerts': { checked: true },
+  'openclaw-desktop-notify': { checked: true },
+  'openclaw-bg-connect': { checked: true },
+  'openclaw-guide': { textContent: '' },
+  'openclaw-test-btn': { disabled: false },
+  'openclaw-test-result': { className: '', textContent: '' },
+  'openclaw-overview-status': { textContent: '' },
+  'openclaw-overview-version': { textContent: '' },
+  'openclaw-overview-agents': { textContent: '' },
+  'openclaw-overview-model': { textContent: '' },
+  'openclaw-overview-limits': { textContent: '' },
+  'actions-openclaw': {}
+};
+
+const apiResponses = [
+  {
+    config: {
+      auth_token: '',
+      background_connect: true,
+      default_agent: '',
+      desktop_notifications: true,
+      enabled: true,
+      gateway_url: 'ws://127.0.0.1:18789',
+      in_app_alerts: true
+    },
+    detected: { installed: true, configured_agents: ['main', 'lily'], has_token: true },
+    runtime_status: null,
+    warning: null
+  },
+  {
+    installed: true,
+    gateway_url: 'ws://127.0.0.1:18789',
+    auth_token: 'tok-local',
+    default_agent: 'lily',
+    configured_agents: ['main', 'lily']
+  },
+  {
+    ok: true,
+    version: '2026.9.3',
+    agents: ['main', 'lily', 'amy'],
+    default_model: 'google/gemini-3.8-flash',
+    max_image_bytes: 6291456,
+    max_attachment_bytes: 19464192
+  },
+  {
+    ok: true,
+    config: {
+      auth_token: 'tok-local',
+      background_connect: true,
+      default_agent: 'lily',
+      desktop_notifications: true,
+      enabled: true,
+      gateway_url: 'ws://127.0.0.1:18789',
+      in_app_alerts: true
+    },
+    detected: { installed: true, configured_agents: ['main', 'lily'], has_token: true },
+    runtime_status: null
+  }
+];
+
+const context = vm.createContext({
+  document: {
+    getElementById(id) {
+      return elements[id] || null;
+    }
+  },
+  createSelect(_host, opts) {
+    let current = opts.value;
+    let options = opts.options || [];
+    return {
+      value() { return current; },
+      setValue(next) { current = next; },
+      setOptions(next, val) {
+        options = next || [];
+        if (val !== undefined) { current = val; }
+        if (!options.some((opt) => opt.value === current)) { current = ''; }
+      }
+    };
+  },
+  actionBars: {},
+  createActionBar(_hostId, controller) {
+    return controller;
+  },
+  refreshActionBars() {},
+  showToast() {},
+  async api() {
+    assert.ok(apiResponses.length > 0, 'unexpected api() call');
+    return apiResponses.shift();
+  },
+  assert,
+  elements
+});
+
+vm.runInContext(source, context, { filename: scriptPath });
+
+vm.runInContext(`(async () => {
+  await loadOpenClaw();
+  assert.equal(openclawDirty(), false, 'GET /api/openclaw payload must stay clean');
+
+  await detectLocalOpenClaw();
+  assert.equal(openclawDirty(), true, 'detectLocalOpenClaw must mark OpenClaw dirty');
+  assert.equal(elements['openclaw-token'].value, 'tok-local');
+  assert.equal(openclawAgentSelect.value(), 'lily');
+
+  toggleOpenClawTokenVisibility();
+  assert.equal(elements['openclaw-token'].type, 'text');
+  resetOpenClawTokenReveal();
+  assert.equal(elements['openclaw-token'].type, 'password');
+
+  await testOpenClawConnection();
+  assert.equal(elements['openclaw-overview-version'].textContent, '2026.9.3');
+  assert.equal(elements['openclaw-overview-model'].textContent, 'google/gemini-3.8-flash');
+
+  await saveOpenClaw();
+  assert.equal(openclawDirty(), false, 'saveOpenClaw must clear dirty state');
+})()`, context).catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"#;
+
+    let output = Command::new("node")
+        .arg("-e")
+        .arg(harness)
+        .arg(&script_path)
+        .output()
+        .expect("node openclaw dirty regression test starts");
+    assert!(
+        output.status.success(),
+        "openclaw dirty regression test failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
