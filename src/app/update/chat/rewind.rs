@@ -94,6 +94,17 @@ pub fn apply_input(state: &mut AppState, pane: PaneId, command: LxInput) -> Rout
     }
     if target.lx.rewind.armed_at.is_some() {
         if command == LxInput::Escape {
+            if target.lx.entry == crate::app::state::LxEntry::Automation
+                || target
+                    .lx
+                    .chat
+                    .session_id
+                    .as_deref()
+                    .is_some_and(crate::app::state::is_openclaw_session)
+            {
+                super::openclaw::open_openclaw_rewind(state, pane);
+                return Route::Consumed;
+            }
             if target.lx.entry == crate::app::state::LxEntry::AiWeb
                 || target
                     .lx
@@ -378,6 +389,17 @@ pub fn open_from_command(state: &mut AppState, pane: PaneId) -> bool {
     // 撤销会改变时间线：取消在途 recap，避免回执挂到即将被删除的消息上。
     let _ = super::recap::cancel_pending_recap(state, pane);
     if state.pane_anywhere(pane).is_some_and(|target| {
+        target.lx.entry == crate::app::state::LxEntry::Automation
+            || target
+                .lx
+                .chat
+                .session_id
+                .as_deref()
+                .is_some_and(crate::app::state::is_openclaw_session)
+    }) {
+        return super::openclaw::open_openclaw_rewind(state, pane);
+    }
+    if state.pane_anywhere(pane).is_some_and(|target| {
         target.lx.entry == crate::app::state::LxEntry::AiWeb
             || target
                 .lx
@@ -499,6 +521,9 @@ pub fn apply_enter(state: &mut AppState, pane: PaneId) -> bool {
         };
         (action, selected)
     };
+    if crate::app::state::is_openclaw_session(&selected.session_id) {
+        return super::openclaw::confirm_openclaw_rewind(state, pane, &selected, action);
+    }
     // 执行前最后一道本地预检：忙、后台任务、其他窗格在途都拒绝。
     if let Some(reason) = execute_blocker(state, pane, &selected) {
         show_lx_hint(state, pane, InputHintLevel::Warning, reason);

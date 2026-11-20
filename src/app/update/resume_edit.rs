@@ -27,7 +27,9 @@ pub fn open_resume_session_edit(state: &mut AppState, pane: PaneId) -> bool {
     };
     let session_id = entry.session_id.clone();
     let title = entry.title.clone();
-    let workspace = if crate::app::update::is_ai_web_session(&session_id) {
+    let workspace = if crate::app::update::is_ai_web_session(&session_id)
+        || crate::app::state::is_openclaw_session(&session_id)
+    {
         state.chat_session_key_for_pane(pane).unwrap_or_default()
     } else {
         let Some(workspace) = state.chat_session_key_for_pane(pane) else {
@@ -155,11 +157,15 @@ fn commit_resume_session_rename(state: &mut AppState) -> bool {
     let pane = edit.pane;
     crate::app::update::cancel_session_title(state, &session_id);
     close_overlay(state);
-    state.effects.push(Effect::RenameChatSession {
-        workspace,
-        session_id,
-        title,
-    });
+    if crate::app::state::is_openclaw_session(&session_id) {
+        super::chat::openclaw::rename_openclaw_session(state, pane, &session_id, &title);
+    } else {
+        state.effects.push(Effect::RenameChatSession {
+            workspace,
+            session_id,
+            title,
+        });
+    }
     crate::app::update::refresh_lx_status(state, pane);
     true
 }
@@ -177,6 +183,9 @@ fn delete_target(state: &mut AppState) -> bool {
         return false;
     }
     close_overlay(state);
+    if crate::app::state::is_openclaw_session(&session_id) {
+        return super::chat::openclaw::delete_openclaw_session(state, pane, &session_id);
+    }
     if state
         .pane_anywhere(pane)
         .is_some_and(|t| t.lx.chat.session_id.as_deref() == Some(session_id.as_str()))
@@ -277,7 +286,9 @@ pub fn discard_stale_resume_edit(state: &mut AppState) -> bool {
         return false;
     };
     let focused = state.active_tab().layout.focus();
-    let stale = if crate::app::update::is_ai_web_session(&edit.session_id) {
+    let stale = if crate::app::update::is_ai_web_session(&edit.session_id)
+        || crate::app::state::is_openclaw_session(&edit.session_id)
+    {
         let workspace = state
             .chat_session_key_for_pane(edit.pane)
             .unwrap_or_default();

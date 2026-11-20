@@ -18,6 +18,7 @@ use super::trust::TrustResolution;
 pub mod compact;
 mod interaction;
 pub mod lx;
+pub mod openclaw;
 pub mod pane;
 pub mod prompt_history;
 pub mod todo;
@@ -40,19 +41,24 @@ pub use lx::{
     FileDiffDetailView, FileDiffView, ForkEntry, ForkPanel, FrozenModel, GeminiThinkingLevel,
     GeminiWebModel, GeneratedImageOriginal, GrokWebModel, HistoryEntry, HistoryPanel,
     InputHintLevel, InteractionAction, Lx, LxChat, LxCompact, LxEntry, LxModelSwitch,
-    LxPermissionSwitch, MAX_RESIDENT_SUBAGENT_CHATS, McpCatalogEntry, McpDetailView, McpImageView,
-    McpPanel, McpPanelEntry, McpRuntimeState, McpServerState, ModelCandidate, ModelPicker,
-    ModelPickerStage, ModelSwitchNoticeView, ModelsSnapshot, OriginalImageDownloadState,
-    PanelWindow, PendingShell, PermissionPicker, PermissionSwitchNoticeView, PlanSnapshotView,
-    PlanStepView, ProcessEntry, ProcessInteractionView, ProcessStateView, QueuedSubmission,
+    LxOpenClawState, LxPermissionSwitch, MAX_RESIDENT_SUBAGENT_CHATS, McpCatalogEntry,
+    McpDetailView, McpImageView, McpPanel, McpPanelEntry, McpRuntimeState, McpServerState,
+    ModelCandidate, ModelPicker, ModelPickerStage, ModelSwitchNoticeView, ModelsSnapshot,
+    OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawCommandSource, OpenClawDynamicCommand,
+    OpenClawMsgRef, OpenClawQueuePanel, OpenClawSendMode, OpenClawTaskPanel, OpenClawTaskScope,
+    OpenClawTaskTab, OriginalImageDownloadState, PanelWindow, PendingShell, PermissionPicker,
+    PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView, ProcessEntry,
+    ProcessInteractionView, ProcessStateView, QueuedOpenClawMessage, QueuedSubmission,
     ReportAction, ReportPanel, RequestKey, RequestState, RewindAction, RewindExecution,
     RewindNoticeView, RewindPanel, RewindScope, RewindTarget, RewindTargetKind, SHELL_SLOT,
     SearchDetailView, SearchMatchView, SlashCommand, SlashEntry, SlashPanel, SnapshotState,
     StartupCount, StartupCounts, StopAction, StopAvailability, StopPanel, SubagentDetailView,
     SubagentMentionItem, SubagentReportView, SubagentRun, SubagentRunMentionEntry, TaskPage,
     TaskTab, ToolCallView, ToolDetailView, ToolStatus, ToolSummary, UserShellView,
-    WebSearchDetailView, ai_web_remote_session, is_ai_web_session, permission_candidates,
+    WebSearchDetailView, ai_web_remote_session, format_openclaw_session_id, is_ai_web_session,
+    is_openclaw_session, is_protected_main_session, openclaw_session_key, permission_candidates,
 };
+pub use openclaw::{OpenClawAlert, OpenClawRuntimeState};
 pub use pane::{
     AgentPromptRef, AgentTitleOverride, Direction, Pane, PaneKind, PaneView, PendingAgentLaunch,
     SidebarAgentEntry, Tab,
@@ -284,6 +290,14 @@ pub struct AppState {
     pub subagents_config: crate::config::subagents::SubagentsSection,
     /// 全局沙箱配置快照（`config/sandbox.json`）：启动加载、设置页保存后热更新；`ui/` 只读它。
     pub sandbox: crate::config::sandbox::SandboxSettings,
+    /// OpenClaw 连接与通知配置快照（`config/openclaw.json`）。
+    pub openclaw_config: crate::config::openclaw::OpenClawSettings,
+    /// OpenClaw 全局运行态快照（连接状态、Agents/Models/Commands/Tasks/Cron）。
+    pub openclaw: OpenClawRuntimeState,
+    /// 应用在焦时展示在顶部的应用内提醒横幅；None 表示无提醒。
+    pub openclaw_alert: Option<OpenClawAlert>,
+    /// 终端窗口当前是否持有系统焦点（用于焦点感知通知路由，启动默认 true）。
+    pub app_focused: bool,
     /// 在途的新会话自动标题生成（session_id 集合；手动 `/rename`、`/resume` 改名或删除立即移除）。
     pub pending_session_titles: std::collections::HashSet<String>,
     /// 在途的 Prompt 模板块 `/title` 生成请求映射（按 `request_id` 索引）。
@@ -488,6 +502,10 @@ impl AppState {
             last_connect_provider: None,
             subagents_config: crate::config::subagents::SubagentsSection::default(),
             sandbox: crate::config::sandbox::SandboxSettings::default(),
+            openclaw_config: crate::config::openclaw::OpenClawSettings::default(),
+            openclaw: OpenClawRuntimeState::default(),
+            openclaw_alert: None,
+            app_focused: true,
             pending_session_titles: std::collections::HashSet::new(),
             pending_prompt_titles: std::collections::HashMap::new(),
             prompt_title_request_counter: 0,

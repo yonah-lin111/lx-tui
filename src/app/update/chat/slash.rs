@@ -1,22 +1,24 @@
 //! `/` 斜杠命令与二级面板（`/model`、`/resume`、`/fork`、`/rename`）的分派与状态更新。
 
 use crate::app::state::lx::slash::{SlashCommand, SlashPanel};
-use crate::app::state::{AppState, InputHintLevel, ModelPicker, ModelPickerStage};
-use crate::config::ai::ModelSelection;
-use crate::db::chat::ModelSnapshot;
+use crate::app::state::{AppState, InputHintLevel, LxEntry, ModelPicker, ModelPickerStage};
 use crate::tiling::PaneId;
 use crate::ui::text;
 
-use super::refresh_all_lx_status;
 use super::session::{new_session, rename_session, resume_session, show_lx_hint};
+
+pub(super) use super::slash_model::variant_keys_for_pane;
+pub use super::slash_model::{apply_models_changed, persist_default_model, remember_model_used};
+use super::slash_model::{current_variant_index_for_pane, default_variant_index_for_pane};
+pub(crate) use super::slash_model::{finish_model_selection, next_pane_sequence};
 
 /// `/model` 打开模型面板（第一级）。
 pub fn open_model_picker(state: &mut AppState, pane: PaneId) -> bool {
-    let Some((is_lx, is_ai_web, ai_web_site, ai_web_config)) =
+    let Some((is_lx, entry, ai_web_site, ai_web_config)) =
         state.pane_anywhere(pane).map(|target| {
             (
                 target.view == crate::app::state::PaneView::Lx,
-                target.lx.entry == crate::app::state::LxEntry::AiWeb,
+                target.lx.entry,
                 target.lx.ai_web_site,
                 target.lx.ai_web_config,
             )
@@ -27,7 +29,10 @@ pub fn open_model_picker(state: &mut AppState, pane: PaneId) -> bool {
     if !is_lx {
         return false;
     }
-    if is_ai_web {
+    if entry == LxEntry::Automation {
+        return super::openclaw::open_openclaw_model_picker(state, pane);
+    }
+    if entry == LxEntry::AiWeb {
         let Some(target) = state.pane_mut_anywhere(pane) else {
             return false;
         };
@@ -92,6 +97,12 @@ pub fn open_permission_picker(state: &mut AppState, pane: PaneId) -> bool {
 
 /// `/resume` 打开历史面板（事件层提供当前工作区分页列表）。
 pub fn open_history(state: &mut AppState, pane: PaneId) -> bool {
+    if state
+        .pane_anywhere(pane)
+        .is_some_and(|target| target.lx.entry == LxEntry::Automation)
+    {
+        return super::openclaw::open_openclaw_history(state, pane);
+    }
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -201,6 +212,18 @@ pub fn apply_slash_enter(state: &mut AppState, pane: PaneId) -> bool {
                 return true;
             };
             let before = entry.message_id.clone();
+            let is_automation = state.pane_anywhere(pane).is_some_and(|target| {
+                target.lx.entry == LxEntry::Automation
+                    || target
+                        .lx
+                        .chat
+                        .session_id
+                        .as_deref()
+                        .is_some_and(crate::app::state::is_openclaw_session)
+            });
+            if is_automation {
+                return super::openclaw::fork_openclaw_session(state, pane, before);
+            }
             let Some(session_id) = state
                 .pane_anywhere(pane)
                 .and_then(|target| target.lx.chat.session_id.clone())
@@ -240,6 +263,22 @@ pub fn apply_slash_enter(state: &mut AppState, pane: PaneId) -> bool {
         SlashPanel::Report(_) => false,
         // `/mcp` 面板：Enter 原地切换当前高亮项启用/禁用或触发失败重连（保持面板打开）。
         SlashPanel::Mcp(_) => super::mcp::toggle_mcp_entry(state, pane),
+        SlashPanel::OpenClawAgent(panel) => {
+            let Some(agent) = panel.active_agent().cloned() else {
+                return true;
+            };
+            clear_lx_input(state, pane);
+            crate::app::update::set_openclaw_agent(state, pane, agent.id);
+            true
+        }
+        SlashPanel::OpenClawTask(_) => super::openclaw_tasks::apply_task_panel_input(
+            state,
+            pane,
+            crate::app::actions::LxInput::Enter,
+        ),
+        SlashPanel::OpenClawQueue(panel) => {
+            super::openclaw::recall_queued_at(state, pane, panel.selected)
+        }
     }
 }
 
@@ -254,371 +293,6 @@ pub(crate) fn clear_lx_input(state: &mut AppState, pane: PaneId) {
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.clear();
     }
-}
-
-/// 模型默认 variant 在候选中的索引（缺失或不在列表则 0）。
-fn default_variant_index_for_pane(
-    state: &AppState,
-    pane: PaneId,
-    selection: &ModelSelection,
-    variants: &[String],
-) -> usize {
-    if let Some(idx) = current_variant_index_for_pane(state, pane, selection, variants) {
-        return idx;
-    }
-    0
-}
-
-fn current_variant_index_for_pane(
-    state: &AppState,
-    pane: PaneId,
-    selection: &ModelSelection,
-    variants: &[String],
-) -> Option<usize> {
-    if let Some(target) = state
-        .pane_anywhere(pane)
-        .filter(|target| target.lx.entry == crate::app::state::LxEntry::AiWeb)
-    {
-        let site = crate::app::state::AiWebSite::from_label(&selection.provider)
-            .unwrap_or(target.lx.ai_web_site);
-        let current = match site {
-            crate::app::state::AiWebSite::Gemini => target.lx.ai_web_config.gemini_thinking.id(),
-            crate::app::state::AiWebSite::Deepseek => {
-                target.lx.ai_web_config.deepseek_thinking.id()
-            }
-            // Grok 没有第二级思考档位，选中模型即完成。
-            crate::app::state::AiWebSite::Grok => return None,
-        };
-        return variants.iter().position(|item| item == current);
-    }
-    state
-        .models
-        .settings
-        .providers
-        .get(&selection.provider)
-        .and_then(|provider| provider.models.get(&selection.model))
-        .and_then(|model| model.variant.clone())
-        .and_then(|variant| variants.iter().position(|item| *item == variant))
-}
-
-/// 选择完成后写入窗格选择；已保存 session 同步 DB 三列与切换时间线；并写回配置默认（下次启动沿用）。
-pub(crate) fn finish_model_selection(
-    state: &mut AppState,
-    pane: PaneId,
-    selection: ModelSelection,
-) {
-    if state
-        .pane_anywhere(pane)
-        .is_some_and(|target| target.lx.entry == crate::app::state::LxEntry::AiWeb)
-    {
-        if let Some(target) = state.pane_mut_anywhere(pane) {
-            target.lx.slash = None;
-            let site = crate::app::state::AiWebSite::from_label(&selection.provider)
-                .unwrap_or(target.lx.ai_web_site);
-            match site {
-                crate::app::state::AiWebSite::Gemini => {
-                    if let Some(model) =
-                        crate::app::state::GeminiWebModel::from_id(&selection.model)
-                    {
-                        target.lx.ai_web_config.gemini_model = model;
-                    }
-                    if let Some(level) = selection
-                        .variant
-                        .as_deref()
-                        .and_then(crate::app::state::GeminiThinkingLevel::from_id)
-                    {
-                        target.lx.ai_web_config.gemini_thinking = level;
-                    }
-                }
-                crate::app::state::AiWebSite::Deepseek => {
-                    if let Some(mode) = selection
-                        .variant
-                        .as_deref()
-                        .and_then(crate::app::state::DeepseekThinkingMode::from_id)
-                    {
-                        target.lx.ai_web_config.deepseek_thinking = mode;
-                    }
-                }
-                crate::app::state::AiWebSite::Grok => {
-                    if let Some(model) = crate::app::state::GrokWebModel::from_id(&selection.model)
-                    {
-                        target.lx.ai_web_config.grok_model = model;
-                    }
-                }
-            }
-        }
-        super::refresh_lx_status(state, pane);
-        return;
-    }
-    let models = state.models.clone();
-    let workspace = state.chat_session_key_for_pane(pane);
-    // 窗格真实 cwd 必须在可变借用窗格之前取：持久化层用它探测该目录（worktree/子目录）
-    // 独有的 `AGENTS.md`，不能用主仓库根替代。
-    let pane_cwd = state.workspace_cwd_for_pane(pane);
-    let normalized = models.normalize_selection(selection.clone());
-    if let Some(target) = state.pane_mut_anywhere(pane) {
-        let previous = target.lx.chat.effective_selection(&models).or_else(|| {
-            target
-                .lx
-                .chat
-                .selection
-                .as_ref()
-                .map(|sel| models.normalize_selection(sel.clone()))
-        });
-        target.lx.slash = None;
-        target.lx.chat.selection = Some(normalized.clone());
-        // 切模型时旧分子清空。
-        target.lx.chat.input_tokens_reset();
-
-        if let Some(session_id) = target.lx.chat.session_id.clone() {
-            let model_snapshot = ModelSnapshot {
-                provider: normalized.provider.clone(),
-                model: normalized.model.clone(),
-                variant: normalized.variant.clone(),
-            };
-            let has_messages = !target.lx.chat.messages.is_empty();
-            let changed = previous.as_ref() != Some(&normalized);
-            let commit = if has_messages && changed {
-                let from_snapshot = previous.as_ref().map(|prev| ModelSnapshot {
-                    provider: prev.provider.clone(),
-                    model: prev.model.clone(),
-                    variant: prev.variant.clone(),
-                });
-                let from_label = previous.as_ref().map(|prev| {
-                    let name = models.model_display_name(&prev.provider, &prev.model);
-                    match prev.variant.as_deref().filter(|v| !v.is_empty()) {
-                        Some(variant) => format!("{name} ({variant})"),
-                        None => name,
-                    }
-                });
-                let to_label = models.model_display_name(&normalized.provider, &normalized.model);
-                let supports_image_input =
-                    crate::app::state::FrozenModel::resolve(&models, &normalized)
-                        .is_some_and(|frozen| frozen.supports_image_input);
-                let to_identity = crate::chat::agent::ModelIdentity {
-                    display_name: to_label.clone(),
-                    provider_id: normalized.provider.clone(),
-                    model_id: normalized.model.clone(),
-                    variant: normalized.variant.clone(),
-                    supports_image_input,
-                };
-                let updated_sources = crate::chat::agent::compute_updated_sources(
-                    from_snapshot.as_ref(),
-                    &model_snapshot,
-                    false,
-                );
-                let injected_prompt = crate::chat::agent::render_model_switch_update(
-                    from_label.as_deref(),
-                    &to_identity,
-                    &updated_sources,
-                    &[],
-                );
-                let next_seq = next_pane_sequence(&target.lx);
-                target
-                    .lx
-                    .model_switch
-                    .switches
-                    .push(crate::app::state::ModelSwitchNoticeView {
-                        id: crate::db::new_external_id("msw"),
-                        sequence: next_seq,
-                        from_provider: from_snapshot.as_ref().map(|s| s.provider.clone()),
-                        from_model: from_snapshot.as_ref().map(|s| s.model.clone()),
-                        from_variant: from_snapshot.as_ref().and_then(|s| s.variant.clone()),
-                        to_provider: model_snapshot.provider.clone(),
-                        to_model: model_snapshot.model.clone(),
-                        to_variant: model_snapshot.variant.clone(),
-                        from_label: from_label.clone(),
-                        to_label: to_label.clone(),
-                        updated_sources: updated_sources.clone(),
-                        injected_prompt: injected_prompt.clone(),
-                        created_at_ms: crate::db::now_ms(),
-                    });
-                Some(crate::db::chat::ModelSwitchCommit {
-                    session_id: session_id.clone(),
-                    model: model_snapshot.clone(),
-                    from_label,
-                    to_label,
-                    updated_sources,
-                    injected_prompt,
-                    cwd: pane_cwd,
-                    to_identity,
-                })
-            } else {
-                None
-            };
-            if let Some(workspace) = workspace {
-                state
-                    .effects
-                    .push(crate::app::effects::Effect::SetChatSessionModel {
-                        workspace,
-                        session_id,
-                        model: model_snapshot,
-                        commit,
-                    });
-            }
-        }
-    }
-    // 持久化：写回 `ai.json` defaultModel（关闭重开仍是这个模型）。
-    persist_default_model(state, &normalized);
-    super::remember_workspace_model(state, pane, &normalized);
-    super::refresh_lx_status(state, pane);
-    crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
-}
-
-pub(crate) fn next_pane_sequence(lx: &crate::app::state::Lx) -> i64 {
-    let max_msg = lx
-        .chat
-        .messages
-        .iter()
-        .enumerate()
-        .map(|(idx, m)| m.sequence.max(idx as i64))
-        .max();
-    let max_notice = lx.chat.notices.iter().map(|n| n.sequence).max();
-    let max_compact = lx.compact.checkpoints.iter().map(|c| c.sequence).max();
-    let max_switch = lx.model_switch.switches.iter().map(|s| s.sequence).max();
-    let max_perm_switch = lx
-        .permission_switch
-        .switches
-        .iter()
-        .map(|s| s.sequence)
-        .max();
-    [
-        max_msg,
-        max_notice,
-        max_compact,
-        max_switch,
-        max_perm_switch,
-    ]
-    .into_iter()
-    .flatten()
-    .max()
-    .map_or(0, |max| max.saturating_add(1))
-}
-
-/// 模型的 variants 键列表。
-pub(super) fn variant_keys_for_pane(
-    state: &AppState,
-    pane: PaneId,
-    selection: &ModelSelection,
-) -> Vec<String> {
-    if let Some(target) = state
-        .pane_anywhere(pane)
-        .filter(|target| target.lx.entry == crate::app::state::LxEntry::AiWeb)
-    {
-        let site = crate::app::state::AiWebSite::from_label(&selection.provider)
-            .unwrap_or(target.lx.ai_web_site);
-        return match site {
-            crate::app::state::AiWebSite::Gemini => crate::app::state::GeminiThinkingLevel::ALL
-                .into_iter()
-                .map(|level| level.id().to_string())
-                .collect(),
-            crate::app::state::AiWebSite::Deepseek => crate::app::state::DeepseekThinkingMode::ALL
-                .into_iter()
-                .map(|mode| mode.id().to_string())
-                .collect(),
-            // Grok 没有第二级思考档位；空列表让 Enter 直接完成选择。
-            crate::app::state::AiWebSite::Grok => Vec::new(),
-        };
-    }
-    state
-        .models
-        .settings
-        .providers
-        .get(&selection.provider)
-        .and_then(|provider| provider.models.get(&selection.model))
-        .map(|model| super::thinking::ordered_variant_keys(model.variants.keys().cloned()))
-        .unwrap_or_default()
-}
-
-/// 设置页模型配置保存后更新快照（在途请求继续持有旧快照到结束）。
-pub fn apply_models_changed(
-    state: &mut AppState,
-    settings: &crate::config::ai::AiSettings,
-) -> bool {
-    let changed = state.models.settings != *settings;
-    state.models.settings = settings.clone();
-    let mut cleaned = false;
-    // 关闭自动 recap：清计时器与在途自动请求；手动请求保留，用户仍在等结果。
-    if !state.models.settings.recap_enabled {
-        cleaned |= state.recap_due_at.take().is_some();
-        for pane in state.all_pane_ids() {
-            if let Some(target) = state.pane_mut_anywhere(pane)
-                && target
-                    .lx
-                    .recap
-                    .pending
-                    .as_ref()
-                    .is_some_and(|pending| !pending.manual)
-            {
-                cleaned |= target.lx.recap.cancel_pending();
-            }
-        }
-    }
-    // 同步刷新所有处于第一级的 Native `/model` 面板候选，避免配置变更后列表陈旧。
-    if changed {
-        for pane in state.all_pane_ids() {
-            let current = state
-                .pane_anywhere(pane)
-                .filter(|target| target.lx.entry == crate::app::state::LxEntry::Native)
-                .and_then(|target| target.lx.chat.effective_selection(&state.models));
-            if let Some(target) = state.pane_mut_anywhere(pane)
-                && target.lx.entry == crate::app::state::LxEntry::Native
-                && let Some(SlashPanel::Model(picker)) = target.lx.slash.as_mut()
-            {
-                cleaned |= picker.sync_models(settings, current.as_ref());
-            }
-        }
-    }
-    // 仅在实际变化时刷新所有窗格状态行（避免无变更时误消费后台标签页的 omitted_turns_notice）。
-    if changed || cleaned {
-        refresh_all_lx_status(state);
-    }
-    changed || cleaned
-}
-
-/// 把窗格当前选择的模型写回 `ai.json`：`defaultModel` + `recentModels` 一次落盘。
-///
-/// 只在默认模型或最近使用列表变化时入队，避免重复落盘。
-pub fn persist_default_model(state: &mut AppState, selection: &ModelSelection) -> bool {
-    // 只写可发送的选择：供应商启用、模型存在、有 Key；variant 失效回落默认等级。
-    let Some(selection) = state.models.validated_selection(Some(selection)) else {
-        return false;
-    };
-    let mut changed = false;
-    if state.models.settings.default_model.as_ref() != Some(&selection) {
-        state.models.settings.default_model = Some(selection.clone());
-        changed = true;
-    }
-    changed |= state.models.remember_model(&selection);
-    if !changed {
-        return false;
-    }
-    state
-        .effects
-        .push(crate::app::effects::Effect::SaveModelChoice {
-            default_model: Some(selection),
-            recent: Some(state.models.settings.recent_models.clone()),
-        });
-    // 其它依赖全局兜底的空白窗格必须同步状态行，否则会显示旧模型、发送却走新 recent。
-    super::refresh_fallback_lx_status(state);
-    true
-}
-
-/// 记录一次实际使用的模型（发送/恢复会话）；不改 `defaultModel`。
-pub fn remember_model_used(state: &mut AppState, selection: &ModelSelection) {
-    let Some(selection) = state.models.validated_selection(Some(selection)) else {
-        return;
-    };
-    if !state.models.remember_model(&selection) {
-        return;
-    }
-    state
-        .effects
-        .push(crate::app::effects::Effect::SaveModelChoice {
-            default_model: None,
-            recent: Some(state.models.settings.recent_models.clone()),
-        });
-    super::refresh_fallback_lx_status(state);
 }
 
 /// 命令采纳：`/model`、`/resume`、`/new` 的命令文本不被发送。
@@ -647,18 +321,31 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
         );
         return true;
     }
+    let is_automation = state
+        .pane_anywhere(pane)
+        .is_some_and(|target| target.lx.entry == LxEntry::Automation);
     match command {
         SlashCommand::Model => open_model_picker(state, pane),
         SlashCommand::Resume => open_history(state, pane),
         SlashCommand::Fork => super::fork::open_fork_panel(state, pane),
         SlashCommand::New => new_session(state, pane),
         SlashCommand::Rewind => super::rewind::open_from_command(state, pane),
-        SlashCommand::Compact => super::compact::compact_command(state, pane),
+        SlashCommand::Compact => {
+            if is_automation {
+                super::openclaw::compact_openclaw_session(state, pane)
+            } else {
+                super::compact::compact_command(state, pane)
+            }
+        }
         SlashCommand::Recap => super::recap::recap_command(state, pane),
         SlashCommand::Subagents => super::session::open_subagents_page(state, pane),
         SlashCommand::Connect => super::connect::open_connect_panel(state, pane),
         SlashCommand::Mcp => super::mcp::open_mcp_panel(state, pane),
         SlashCommand::Permission => open_permission_picker(state, pane),
+        SlashCommand::Agent => super::openclaw::open_agent_picker(state, pane),
+        SlashCommand::Reset => super::openclaw::reset_openclaw_session(state, pane),
+        SlashCommand::Tasks => super::openclaw_tasks::open_tasks_panel(state, pane, None),
+        SlashCommand::Stop => super::openclaw::stop_openclaw_run(state, pane),
         SlashCommand::Exit => {
             if let Some(target) = state.pane_mut_anywhere(pane) {
                 target.lx.slash = None;
@@ -809,8 +496,18 @@ pub(crate) fn refresh_slash_panel(state: &mut AppState, pane: PaneId) {
         return;
     };
     // `/` 前缀或更具体前缀：命令候选实时过滤；skill 归 `@` 面板管理。
-    // AI Web 只暴露 `/model`、`/new`、`/resume`、`/rewind`、`/rename`，其余命令不进入候选。
-    let matching = crate::app::state::lx::slash::SlashPanel::command_entries_for(entry, &query);
+    // AI Web 只暴露 `/model`、`/new`、`/resume`、`/rewind`、`/rename`；
+    // Automation 合并 TUI 交互命令与 Gateway `commands.list` 动态命令。
+    let matching = if entry == LxEntry::Automation {
+        let agent = state
+            .pane_anywhere(pane)
+            .map(|target| super::openclaw::resolved_agent_id(state, &target.lx))
+            .unwrap_or_else(|| "main".to_string());
+        let dynamic = state.openclaw.commands_for_agent(&agent);
+        crate::app::state::lx::slash::SlashPanel::openclaw_command_entries(&query, dynamic)
+    } else {
+        crate::app::state::lx::slash::SlashPanel::command_entries_for(entry, &query)
+    };
     if let Some(target) = state.pane_mut_anywhere(pane) {
         if matching.is_empty() {
             if matches!(
@@ -886,6 +583,23 @@ pub fn accept_slash_command(state: &mut AppState, pane: PaneId) -> bool {
                 target.lx.slash = None;
             }
             return false;
+        }
+        crate::app::state::SlashEntry::OpenClawDynamic(dynamic) => {
+            let line_start = input[..cursor].rfind('\n').map_or(0, |offset| offset + 1);
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                target.lx.input.replace_range(line_start..cursor, "");
+                target.lx.cursor = line_start;
+                target.lx.slash = None;
+            }
+            if dynamic.accepts_args {
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    target
+                        .lx
+                        .replace_input(&format!("{} ", dynamic.command_text));
+                }
+                return true;
+            }
+            return super::openclaw::send_openclaw_text(state, pane, dynamic.command_text);
         }
     };
     // 带参回显命令（如 `/rename`）：必须独立占满单行，采纳后将输入替换为 `<cmd> ` 并留待输入参数。

@@ -7,6 +7,17 @@ use super::{STOP_ARM_WINDOW, web};
 
 /// 刷新单窗格状态行展示数据（设置页保存、选择变更、usage 到达后调用）。
 pub fn refresh_lx_status(state: &mut AppState, pane: PaneId) {
+    let is_automation = state
+        .pane_anywhere(pane)
+        .is_some_and(|target| target.lx.entry == crate::app::state::LxEntry::Automation);
+    if is_automation {
+        let openclaw = state.openclaw.clone();
+        let config = state.openclaw_config.clone();
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            super::openclaw::apply_openclaw_status(&openclaw, &config, &mut target.lx);
+        }
+        return;
+    }
     let models = state.models.clone();
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.chat.refresh_status(&models);

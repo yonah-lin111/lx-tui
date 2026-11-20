@@ -408,11 +408,13 @@ impl Lx {
         self.mention.tab()
     }
 
-    /// `@` 面板可用 Tab 集合：AI Web 仅 Files；Agents 追问不含会话态 Subagents；其余 5 项。
+    /// `@` 面板可用 Tab 集合：AI Web 仅 Files；Automation 仅 Files / RefDir；Agents 追问不含会话态 Subagents；其余 5 项。
     pub fn mention_tabs(&self) -> &'static [crate::app::prompt::MentionTab] {
         use crate::app::prompt::MentionTab;
         if self.entry == super::LxEntry::AiWeb {
             &[MentionTab::Files]
+        } else if self.entry == super::LxEntry::Automation {
+            &[MentionTab::Files, MentionTab::RefDir]
         } else if self.mention_minimal {
             &MentionTab::PROMPT_ALL
         } else {

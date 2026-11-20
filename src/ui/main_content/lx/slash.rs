@@ -39,6 +39,11 @@ pub(super) fn items<'a>(
                     preview: command.description(),
                     tag: text::SLASH_TAG_BUILTIN,
                 },
+                crate::app::state::SlashEntry::OpenClawDynamic(command) => CommandItem::Inline {
+                    label: command.command_text.as_str(),
+                    preview: command.description.as_str(),
+                    tag: command.source_tag(),
+                },
             })
             .collect(),
         SlashPanel::Model(picker) => {
@@ -233,6 +238,51 @@ pub(super) fn items<'a>(
                 })
                 .collect()
         }
+        SlashPanel::OpenClawAgent(panel) => {
+            if panel.entries.is_empty() {
+                return vec![CommandItem::Inline {
+                    label: text::OPENCLAW_AGENT_EMPTY,
+                    preview: "",
+                    tag: "",
+                }];
+            }
+            panel
+                .entries
+                .iter()
+                .map(|agent| CommandItem::Inline {
+                    label: agent.name.as_str(),
+                    preview: agent.model.as_deref().unwrap_or(""),
+                    tag: if agent.is_default {
+                        text::SLASH_TAG_DEFAULT
+                    } else {
+                        ""
+                    },
+                })
+                .collect()
+        }
+        SlashPanel::OpenClawTask(panel) => vec![CommandItem::Inline {
+            label: panel.active_tab.label(),
+            preview: panel.scope.label(),
+            tag: "",
+        }],
+        SlashPanel::OpenClawQueue(panel) => {
+            if panel.items.is_empty() {
+                return vec![CommandItem::Inline {
+                    label: text::OPENCLAW_QUEUE_EMPTY,
+                    preview: "",
+                    tag: "",
+                }];
+            }
+            panel
+                .items
+                .iter()
+                .map(|item| CommandItem::Inline {
+                    label: item.text.as_str(),
+                    preview: "",
+                    tag: text::OPENCLAW_SEND_MODE_QUEUE,
+                })
+                .collect()
+        }
     }
 }
 
@@ -343,6 +393,9 @@ fn is_placeholder(panel: &crate::app::state::SlashPanel) -> bool {
         crate::app::state::SlashPanel::Report(_) => false,
         crate::app::state::SlashPanel::Mcp(p) => p.entries.is_empty() || p.is_filter_empty(),
         crate::app::state::SlashPanel::Permission(p) => p.is_filter_empty(),
+        crate::app::state::SlashPanel::OpenClawAgent(p) => p.entries.is_empty(),
+        crate::app::state::SlashPanel::OpenClawTask(_) => false,
+        crate::app::state::SlashPanel::OpenClawQueue(p) => p.items.is_empty(),
     }
 }
 
@@ -440,6 +493,21 @@ fn view<'a>(
             text::LX_MCP_PANEL_TITLE,
             panel.window,
             text::LX_MCP_PANEL_FOOTER,
+        ),
+        SlashPanel::OpenClawAgent(panel) => (
+            text::OPENCLAW_AGENT_PANEL_TITLE,
+            panel.window,
+            text::OPENCLAW_AGENT_PANEL_FOOTER,
+        ),
+        SlashPanel::OpenClawTask(panel) => (
+            text::OPENCLAW_TASKS_PANEL_TITLE,
+            crate::app::state::PanelWindow::new(panel.selected),
+            text::OPENCLAW_TASKS_PANEL_FOOTER,
+        ),
+        SlashPanel::OpenClawQueue(panel) => (
+            text::OPENCLAW_QUEUE_PANEL_TITLE,
+            panel.window,
+            text::OPENCLAW_QUEUE_PANEL_FOOTER,
         ),
     };
     // 撤销面板顶边右侧固定说明恢复范围。
