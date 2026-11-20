@@ -3,6 +3,7 @@
 pub(crate) mod chat;
 pub(crate) mod commands;
 pub(crate) mod config_reload;
+mod dispatch;
 mod git;
 pub(crate) mod input;
 mod inventory;
@@ -14,6 +15,7 @@ pub(crate) mod session;
 mod standalone;
 mod trust;
 
+pub(crate) use dispatch::handle_app_event;
 pub use standalone::run_standalone;
 pub use trust::startup_trust;
 
@@ -193,6 +195,19 @@ pub enum AppEvent {
     Connect(chat::connect::ConnectEvent),
     /// AI Web 后台会话事件（会话绑定、历史列表、历史加载与错误提示）。
     AiWeb(chat::web::AiWebEvent),
+    /// OpenClaw Gateway 后台客户端事件（连接状态、目录快照、流式消息、审批与提问）。
+    OpenClaw(crate::openclaw::OpenClawEvent),
+    /// OpenClaw 本机配置探测结果回投。
+    OpenClawAutoDetected {
+        pane: PaneId,
+        detection: Option<crate::config::openclaw::LocalOpenClawDetection>,
+    },
+    /// OpenClaw 后台异步操作产生的窗格内反馈 Toast（如超限附件路径降级）。
+    OpenClawToast {
+        pane: PaneId,
+        kind: crate::app::toast::ToastKind,
+        message: String,
+    },
 }
 
 /// 最小帧间隔；PTY 洪峰经此合并。
@@ -264,6 +279,16 @@ async fn run_loop(
         });
     state.subagents_config = crate::config::subagents::load_subagents_or_default();
     state.sandbox = crate::config::sandbox::load_sandbox_or_default();
+    state.openclaw_config = match crate::config::openclaw::load_openclaw() {
+        Ok(cfg) => cfg,
+        Err(error) => {
+            tracing::warn!(%error, "loading openclaw.json failed; using defaults");
+            crate::config::openclaw::OpenClawSettings::default()
+        }
+    };
+    let (_, _, used_auto_detect) =
+        crate::config::openclaw::effective_connection_params(&state.openclaw_config);
+    state.openclaw.used_auto_detect = used_auto_detect;
     // 自定义命令重载触发：启动、切换显示工作区与设置页写入后。
     let mut commands_reload = true;
     // skill 目录缓存刷新触发：切换显示工作区与设置页写入后；启动时单独预扫描。
@@ -302,6 +327,16 @@ async fn run_loop(
     let (process_sender, mut process_receiver) = mpsc::unbounded_channel::<ProcessUiEvent>();
     chat_streams.set_process_sender(process_sender);
     chat_streams.set_event_sender(sender.clone());
+    if let Some(service) = settings_service.as_ref() {
+        service.set_openclaw_status(Some(chat::openclaw::build_runtime_summary(state)));
+        chat_streams.set_settings_url(service.settings_url());
+    }
+    let mut openclaw_bridge = chat::openclaw::OpenClawBridge::spawn_with_activation(
+        state.openclaw_config.clone(),
+        state.has_any_automation_pane(),
+        sender.clone(),
+    );
+    chat_streams.set_openclaw_bridge(openclaw_bridge.clone());
     commands::seed_git_requests(state);
     // 进入应用即装载资源：AGENTS.md 计数、MCP 后台预热、skill 目录后台扫描。
     let mut mcp_roots = chat::mcp::project_roots(state);
@@ -346,6 +381,7 @@ async fn run_loop(
             &mut commands_reload,
             &mut skills_reload,
             &mut mcp_statuses,
+            Some(&openclaw_bridge),
         ) {
             disk_config.mark_synced(state);
             dirty = true;
@@ -443,6 +479,7 @@ async fn run_loop(
         }
         // 双 Esc 待命超时、聊天网络流、标题/recap、pending guard、本地命令、后台任务与子 agent 效应。
         dirty |= update::clear_expired_arms(state);
+        openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
         dirty |= chat::pump_chat_streams(state, &mut chat_streams, &sender, persistence);
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
@@ -530,6 +567,9 @@ async fn run_loop(
         if update::tick(state, now) {
             dirty = true;
         }
+        if update::tick_openclaw_alert(state, now) {
+            dirty = true;
+        }
         if mouse::autoscroll::tick(state, &geometry, &mut ui_cache, now) {
             dirty = true;
         }
@@ -591,6 +631,11 @@ async fn run_loop(
         if let Some(deadline) = update::next_deadline(state) {
             wait = wait.min(deadline.saturating_duration_since(Instant::now()));
         }
+        if let Some(alert) = state.openclaw_alert.as_ref()
+            && !alert.hovered
+        {
+            wait = wait.min(alert.expires_at.saturating_duration_since(Instant::now()));
+        }
         if let Some(at) = spinner_at {
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
@@ -604,6 +649,18 @@ async fn run_loop(
         tokio::select! {
             event = events.next() => match event {
                 Some(Ok(event)) => {
+                    if matches!(event, TerminalEvent::FocusGained) {
+                        dirty |= disk_config
+                            .sync_if_changed(
+                                state,
+                                &mut config,
+                                &mut chat_streams,
+                                persistence,
+                                &mut mcp_statuses,
+                                &sender,
+                            )
+                            .any();
+                    }
                     handle_terminal_event(
                         event,
                         state,
@@ -613,6 +670,7 @@ async fn run_loop(
                         &mut ui_cache,
                         &mut dirty,
                     );
+                    openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
                     commands::pump_mention_scan(state, &sender);
                     commands::pump_lx_mention_scan(state, &sender);
                     commands::pump_prompt_worktree(state, &sender, &mut git_inflight);
@@ -635,6 +693,20 @@ async fn run_loop(
             message = receiver.recv() => {
                 if let Some(message) = message {
                     let mut wrote_connect = config_reload::is_connect_disk_write(&message);
+                    let mut sync_openclaw_status = matches!(
+                        &message,
+                        AppEvent::OpenClaw(
+                            crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
+                                | crate::openclaw::OpenClawEvent::CatalogLoaded { .. }
+                        )
+                    );
+                    let mut wrote_openclaw = matches!(
+                        &message,
+                        AppEvent::OpenClawAutoDetected {
+                            detection: Some(_),
+                            ..
+                        }
+                    );
                     handle_app_event(
                         message,
                         state,
@@ -645,6 +717,20 @@ async fn run_loop(
                     );
                     while let Ok(message) = receiver.try_recv() {
                         wrote_connect |= config_reload::is_connect_disk_write(&message);
+                        sync_openclaw_status |= matches!(
+                            &message,
+                            AppEvent::OpenClaw(
+                                crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
+                                    | crate::openclaw::OpenClawEvent::CatalogLoaded { .. }
+                            )
+                        );
+                        wrote_openclaw |= matches!(
+                            &message,
+                            AppEvent::OpenClawAutoDetected {
+                                detection: Some(_),
+                                ..
+                            }
+                        );
                         handle_app_event(
                             message,
                             state,
@@ -654,8 +740,16 @@ async fn run_loop(
                             persistence,
                         );
                     }
-                    if wrote_connect {
+                    if wrote_connect || wrote_openclaw {
                         disk_config.mark_synced(state);
+                    }
+                    openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
+                    if sync_openclaw_status
+                        && let Some(service) = settings_service.as_ref()
+                    {
+                        service.set_openclaw_status(Some(chat::openclaw::build_runtime_summary(
+                            state,
+                        )));
                     }
                     // 输出后安排一次去抖检查；窗口内合并，空闲不轮询。
                     cwd_check.get_or_insert_with(|| Instant::now() + session::CWD_CHECK_DELAY);
@@ -707,6 +801,7 @@ async fn run_loop(
     if let Some(service) = settings_service.as_ref() {
         service.shutdown();
     }
+    openclaw_bridge.shutdown();
     // 退出前收尾：提交编辑中的提示词内容并落库。
     persistence.shutdown(state);
     Ok(())
@@ -729,259 +824,16 @@ fn handle_terminal_event(
         TerminalEvent::Mouse(mouse) => {
             mouse::handle_mouse_event(mouse, state, sessions, geometry, config, cache, dirty);
         }
-        TerminalEvent::FocusLost => update::on_terminal_focus_lost(state, Instant::now()),
-        TerminalEvent::FocusGained => *dirty |= update::on_terminal_focus_gained(state),
+        TerminalEvent::FocusLost => {
+            state.app_focused = false;
+            update::on_terminal_focus_lost(state, Instant::now());
+        }
+        TerminalEvent::FocusGained => {
+            state.app_focused = true;
+            *dirty |= update::on_terminal_focus_gained(state);
+        }
         // 尺寸变化会改变紧凑布局与 PTY 几何：下一轮必须重绘并重新对齐。
         TerminalEvent::Resize(..) => *dirty = true,
-    }
-}
-
-pub(crate) fn handle_app_event(
-    message: AppEvent,
-    state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
-    git_inflight: &mut HashSet<PathBuf>,
-    chat_streams: &mut chat::ChatStreams,
-    persistence: &Persistence,
-) {
-    match message {
-        AppEvent::PaneOutput(id, token, bytes) => {
-            session::handle_pane_output(state, sessions, id, token, &bytes);
-        }
-        AppEvent::PaneExit(id, token) => session::handle_pane_exit(state, sessions, id, token),
-        AppEvent::MentionScanned {
-            prompt,
-            generation,
-            entries,
-        } => update::apply_mention_entries(state, prompt, generation, entries),
-        AppEvent::LxMentionScanned {
-            pane,
-            owner,
-            generation,
-            root,
-            entries,
-        } => update::apply_lx_mention_entries(state, pane, owner, generation, &root, entries),
-        AppEvent::SkillsLoaded {
-            root,
-            total,
-            errors,
-            entries,
-        } => inventory::apply_skills_loaded(state, root, total, errors, &entries),
-        AppEvent::GitRefreshed { cwd, result } => update::apply_git_refresh(state, &cwd, result),
-        AppEvent::TrustRootResolved {
-            path,
-            root,
-            trigger,
-        } => state.effects.push(crate::app::effects::Effect::CheckTrust {
-            path,
-            root: Some(root),
-            trigger,
-        }),
-        AppEvent::ReferencedScanned { id, outcome } => {
-            let _ = match outcome {
-                Ok(outcome) => update::apply_referenced_scan(state, id, outcome),
-                Err(()) => update::apply_referenced_scan_failure(state, id),
-            };
-        }
-        AppEvent::ReferencedValidated { id, outcome } => {
-            let _ = match outcome {
-                Ok(canonical) => update::apply_referenced_validation(state, id, canonical),
-                Err(error) => update::apply_referenced_validation_error(state, id, error),
-            };
-        }
-        AppEvent::ChatNet(event) => {
-            // 网络事件按 key 过滤后转 update；调用方随后统一置脏。
-            chat::handle_net_event(state, chat_streams, persistence, event);
-        }
-        AppEvent::Btw(event) => {
-            chat::btw::apply_event_to_state(state, event);
-        }
-        AppEvent::AgentHost(event) => {
-            // 工具调用握手：DB 落库门槛 → 状态 → 回执 ticket（顺序不可交换）。
-            chat::handle_agent_host_event(state, chat_streams, persistence, event);
-        }
-        AppEvent::SubagentFinished {
-            key,
-            reason,
-            budget_exceeded,
-            usage,
-            billing,
-            throughput,
-        } => {
-            chat::finish_subagent_with_billing(
-                state,
-                chat_streams,
-                persistence,
-                key,
-                reason,
-                budget_exceeded,
-                usage,
-                billing,
-                throughput,
-            );
-        }
-        AppEvent::SubagentAutoCompact { key, notice, reply } => {
-            chat::handle_subagent_auto_compact(
-                state,
-                chat_streams,
-                persistence,
-                &key,
-                &notice,
-                reply,
-            );
-        }
-        AppEvent::SubagentWaitReady {
-            key,
-            targets,
-            timed_out,
-            all,
-            mode,
-            timeout_ms,
-            auto_continue,
-            reply,
-        } => {
-            chat::handle_subagent_wait_ready(
-                chat_streams,
-                persistence,
-                key,
-                targets,
-                timed_out,
-                all,
-                mode,
-                timeout_ms,
-                auto_continue,
-                reply,
-            );
-        }
-        AppEvent::CompactFinished {
-            pane,
-            session_id,
-            workspace,
-            operation_id,
-            outcome,
-        } => {
-            chat::handle_compact_finished(
-                state,
-                persistence,
-                pane,
-                &session_id,
-                &workspace,
-                &operation_id,
-                outcome,
-            );
-        }
-        AppEvent::CompactReverted {
-            pane,
-            session_id,
-            workspace,
-            operation_id,
-            outcome,
-        } => {
-            chat::handle_compact_reverted(
-                state,
-                persistence,
-                pane,
-                &session_id,
-                &workspace,
-                &operation_id,
-                outcome,
-            );
-        }
-        AppEvent::TitleGenerated(event) => {
-            chat::handle_title_generated(state, persistence, event);
-        }
-        AppEvent::RecapGenerated(event) => {
-            chat::recap::handle_recap_generated(state, persistence, event);
-        }
-        AppEvent::RewindFinished {
-            pane,
-            session_id,
-            workspace,
-            operation_id,
-            outcome,
-        } => {
-            chat::handle_rewind_finished(
-                state,
-                persistence,
-                pane,
-                &session_id,
-                &workspace,
-                &operation_id,
-                outcome,
-            );
-        }
-        AppEvent::Connect(event) => {
-            chat::connect::handle_event(state, event);
-        }
-        AppEvent::AiWeb(event) => {
-            chat::web::handle_event(state, event);
-        }
-        AppEvent::ProcessesReaped {
-            workspace,
-            epoch,
-            snapshots,
-        } => {
-            // 会话运行实例回收后的终态落库：只写终态，活进程快照一律跳过。
-            chat::persist_terminal_snapshots(persistence, &workspace, &epoch, &snapshots);
-            chat::user_shell::persist_reaped(persistence, &mut chat_streams.user_shell, &snapshots);
-        }
-        AppEvent::UserShellSpawned {
-            pane,
-            generation,
-            message_id,
-            process_id,
-        } => {
-            chat::user_shell::handle_spawned(
-                state,
-                chat_streams,
-                persistence,
-                pane,
-                generation,
-                &message_id,
-                process_id,
-            );
-        }
-        AppEvent::UserShellSpawnFailed {
-            pane,
-            generation,
-            message_id,
-            code,
-        } => {
-            chat::user_shell::handle_spawn_failed(
-                state,
-                chat_streams,
-                persistence,
-                pane,
-                generation,
-                &message_id,
-                &code,
-            );
-        }
-        AppEvent::PromptWorktreeListed {
-            repo_root,
-            candidates,
-            failed,
-        } => {
-            git_inflight.remove(&repo_root);
-            // 面板不可交互时丢弃结果：clear() 只 bump generation、不清 cache，
-            // 否则 Todo 期间到达的回调会把刚收起的提及面板重新置 Some（看不见却仍吞滚轮）。
-            if !update::prompt_panel_active(state) {
-                return;
-            }
-            let targeted = state
-                .prompt_owner()
-                .git
-                .as_ref()
-                .is_some_and(|git| git.repo_root == repo_root);
-            if targeted {
-                if failed {
-                    state.prompt.worktree_failed();
-                } else if state.prompt.apply_worktree_entries(candidates) {
-                    // 列表变化时重建选择器并把高亮对齐当前绑定；未变化保留用户浏览位置。
-                    state.prompt.rebuild_worktree_entries();
-                }
-            }
-        }
     }
 }
 

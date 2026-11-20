@@ -8,12 +8,14 @@ use crate::tiling::{self, PaneId};
 
 use super::selection::{WHEEL_LINES, clear_selection};
 
+mod entry;
 mod popups;
 mod runtime;
 mod task_page;
 
 #[cfg(test)]
 pub use super::chat::accept_slash_command;
+pub use entry::{set_ai_web_site, set_lx_entry, set_openclaw_agent};
 pub use popups::{
     MentionScanOwner, apply_lx_mention_entries, hover_lx_mention, hover_lx_paste, hover_lx_refer,
     hover_lx_slash, lx_mention_root_for_pane, mark_mention_caches_dirty, scroll_lx_mention,
@@ -158,6 +160,35 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
         super::chat::rewind::apply_input(state, pane_id, command),
         super::chat::rewind::Route::Consumed
     ) {
+        return;
+    }
+    // OpenClaw 3 标签 `/tasks` 面板：整块接管键盘导航、作用域切换与任务操作。
+    if state.pane_anywhere(pane_id).is_some_and(|pane| {
+        matches!(
+            pane.lx.slash,
+            Some(super::super::state::SlashPanel::OpenClawTask(_))
+        )
+    }) {
+        super::chat::openclaw_tasks::apply_task_panel_input(state, pane_id, command);
+        return;
+    }
+    // Automation 排队消息拉回重编：无浮层/面板时，`Alt+↑`（任意时刻）或 `↑`（空输入）弹出队尾消息回填输入框。
+    let automation_recall = state.pane_anywhere(pane_id).is_some_and(|pane| {
+        let lx = &pane.lx;
+        let no_panel = lx.paste_panel().is_none()
+            && lx.text_paste_panel().is_none()
+            && !lx.refer_active()
+            && !lx.mention_visible()
+            && lx.slash.is_none()
+            && lx.panel.is_none();
+        lx.entry == super::super::state::LxEntry::Automation
+            && !lx.openclaw.queued.is_empty()
+            && no_panel
+            && (command == LxInput::SelectPrevTool
+                || (command == LxInput::Up && lx.input.is_empty()))
+    });
+    if automation_recall {
+        super::chat::openclaw::recall_last_queued_message(state, pane_id);
         return;
     }
     // 历史 prompt 切换：只读定出路由（要读全局历史 + 窗格编辑器，两个不可变借用），
@@ -358,9 +389,10 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
                         lx.slash = None;
                         lx.rewind.panel = None;
                     }
-                    // 停止 / 报告面板 Esc：只关面板，不清输入框。
+                    // 停止 / 报告 / 排队面板 Esc：只关面板，不清输入框。
                     super::super::state::SlashPanel::Stop(_)
-                    | super::super::state::SlashPanel::Report(_) => {
+                    | super::super::state::SlashPanel::Report(_)
+                    | super::super::state::SlashPanel::OpenClawQueue(_) => {
                         lx.slash = None;
                     }
                     // 真正关闭二级面板（`/model` 第一级、`/resume`、命令候选）：整框清空。
@@ -394,6 +426,26 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
             // `/mcp` 面板：`Space` 原地切换当前高亮 MCP 启用/禁用（保持面板打开，不写入输入框）。
             LxInput::Char(' ') if matches!(slash, super::super::state::SlashPanel::Mcp(_)) => {
                 super::chat::apply_slash_enter(state, pane_id);
+                return;
+            }
+            // Automation 排队浮层：`Delete`/`Backspace` 删除高亮排队项。
+            LxInput::Delete | LxInput::Backspace
+                if matches!(slash, super::super::state::SlashPanel::OpenClawQueue(_)) =>
+            {
+                let idx = match slash {
+                    super::super::state::SlashPanel::OpenClawQueue(p) => p.selected,
+                    _ => 0,
+                };
+                super::chat::openclaw::remove_queued_at(state, pane_id, idx);
+                return;
+            }
+            // `/agent` 与排队浮层仅接受导航/Enter/Esc，不向输入框写过滤字符。
+            _ if matches!(
+                slash,
+                super::super::state::SlashPanel::OpenClawAgent(_)
+                    | super::super::state::SlashPanel::OpenClawQueue(_)
+            ) =>
+            {
                 return;
             }
             // `/model`、`/resume`、`/mcp` 二级面板：其余编辑键与选区键放行，编辑后重算过滤
@@ -488,9 +540,16 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
         LxInput::SelectNextTool => {
             super::chat::select_adjacent_tool(state, pane_id, true);
         }
-        // 忙时 Tab 把 shell 草稿排队；空闲时保留输入（不执行）。
+        // Automation 运行中 Tab 循环切换 `Steer → Queue → Interrupt`；否则忙时 Tab 把 shell 草稿排队。
         LxInput::Tab => {
-            super::chat::queue_shell(state, pane_id);
+            if lx.entry == super::super::state::LxEntry::Automation
+                && (lx.chat.request.is_busy() || lx.chat.status.streaming)
+            {
+                lx.openclaw.send_mode = lx.openclaw.send_mode.next();
+                super::chat::refresh_lx_status(state, pane_id);
+            } else {
+                super::chat::queue_shell(state, pane_id);
+            }
         }
         // 上面带守卫的编辑分支已覆盖全部编辑命令；这里只兜住剩余无动作的键。
         _ => {}
@@ -739,103 +798,6 @@ fn edits_text(command: LxInput) -> bool {
             | LxInput::Clear
             | LxInput::Cut
     )
-}
-
-/// 切换 lx 页选中入口（仅鼠标点击触发）；切换入口会取消在途粘贴面板并隔离跨模式会话。
-pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::LxEntry) {
-    let crossing_ai_web = state.pane_anywhere(id).is_some_and(|pane| {
-        pane.lx.entry != entry
-            && (pane.lx.entry == crate::app::state::LxEntry::AiWeb
-                || entry == crate::app::state::LxEntry::AiWeb)
-    });
-    if crossing_ai_web
-        && state
-            .pane_anywhere(id)
-            .is_some_and(|pane| pane.lx.chat.request.is_busy())
-    {
-        let _ = super::chat::stop_stream(state, id);
-    }
-    if let Some(pane) = state.pane_mut_anywhere(id) {
-        pane.lx.text_paste_cancel();
-        pane.lx.paste_cancel();
-        if pane.lx.entry != entry {
-            pane.lx.slash = None;
-        }
-        if crossing_ai_web {
-            // 跨 AI Web / 本地入口必然改变会话归属；即使当前只有 loading/shell
-            // 临时态（没有 session_id）也要清掉旧会话状态。
-            let incompatible = pane
-                .lx
-                .chat
-                .session_id
-                .as_deref()
-                .is_some_and(|session_id| {
-                    let is_ai = super::chat::is_ai_web_session(session_id);
-                    if entry == crate::app::state::LxEntry::AiWeb {
-                        !is_ai
-                    } else {
-                        is_ai
-                    }
-                });
-            if incompatible {
-                pane.lx.chat.reset_session_view();
-                pane.lx.clear_agents();
-                pane.lx.compact.reset();
-                pane.lx.model_switch.reset();
-                pane.lx.reset_session_sandbox_state();
-            }
-            pane.lx.recap.reset();
-            pane.lx.clear_rewind();
-            pane.lx.ai_web_edit_user_index = None;
-            pane.lx.ai_web_edit_cloud_files.clear();
-            pane.lx.chat.loading_session = false;
-        }
-        pane.lx.entry = entry;
-        if entry == crate::app::state::LxEntry::AiWeb {
-            pane.lx
-                .mention_force_tab(crate::app::prompt::MentionTab::Files);
-            pane.lx.exit_shell_mode();
-            pane.lx.refresh_refer_panel();
-        }
-    }
-    if crossing_ai_web {
-        super::selection::clear_lx_selection_for(state, id);
-    }
-    super::chat::refresh_lx_status(state, id);
-    super::workspace::mark_pane_layout_dirty(state, id);
-}
-
-/// 切换 AI Web 目标站点；切换站点时停止在途流、清空跨站点残留会话与编辑态，并更新底部状态行。
-pub fn set_ai_web_site(state: &mut AppState, id: PaneId, site: crate::app::state::AiWebSite) {
-    let changed = state
-        .pane_anywhere(id)
-        .is_some_and(|pane| pane.lx.ai_web_site != site);
-    if !changed {
-        return;
-    }
-    if state
-        .pane_anywhere(id)
-        .is_some_and(|pane| pane.lx.chat.request.is_busy())
-    {
-        let _ = super::chat::stop_stream(state, id);
-    }
-    if let Some(pane) = state.pane_mut_anywhere(id) {
-        pane.lx.ai_web_site = site;
-        pane.lx.chat.reset_session_view();
-        pane.lx.clear_agents();
-        pane.lx.compact.reset();
-        pane.lx.model_switch.reset();
-        pane.lx.reset_session_sandbox_state();
-        pane.lx.recap.reset();
-        pane.lx.clear_rewind();
-        pane.lx.ai_web_edit_user_index = None;
-        pane.lx.ai_web_edit_cloud_files.clear();
-        pane.lx.chat.loading_session = false;
-        pane.lx.slash = None;
-    }
-    super::selection::clear_lx_selection_for(state, id);
-    super::chat::refresh_lx_status(state, id);
-    super::workspace::mark_pane_layout_dirty(state, id);
 }
 
 /// 独立 `lx` 窗口：按全屏尺寸刷新输入框与 ask 编辑器（无边框，不扣窗格边框）。

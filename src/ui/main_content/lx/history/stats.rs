@@ -60,11 +60,15 @@ pub(crate) fn stats_line(message: &ChatMessageView, width: u16) -> Option<String
         )
     });
 
-    // 仅「模型名」不算统计：没有任何用量/耗时数据时不出行。
+    // 仅「模型名」不算统计：没有任何用量/耗时数据时不出行；
+    // 但 OpenClaw 自动化消息的 `model_label` 携带 `<Agent> · <provider/model>`，
+    // 即使没有用量/耗时也要渲染页脚。
+    let has_compound_model = model.is_some_and(|m| m.contains(text::LX_CHAT_STATS_SEP));
     if input_label.is_none()
         && output_label.is_none()
         && speed.is_none()
         && duration_label.is_none()
+        && !has_compound_model
     {
         return None;
     }
@@ -132,6 +136,7 @@ pub(crate) fn stats_line(message: &ChatMessageView, width: u16) -> Option<String
         .as_deref()
         .or(speed.as_deref())
         .or(input_label.as_deref())
-        .or(output_label.as_deref())?;
+        .or(output_label.as_deref())
+        .or(model)?;
     Some(text::truncate_to_width(fallback, limit))
 }

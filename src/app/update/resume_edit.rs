@@ -26,8 +26,14 @@ pub fn open_resume_session_edit(state: &mut AppState, pane: PaneId) -> bool {
         return false;
     };
     let session_id = entry.session_id.clone();
-    let title = entry.title.clone();
-    let workspace = if crate::app::update::is_ai_web_session(&session_id) {
+    let title = if crate::app::state::is_openclaw_session(&session_id) {
+        strip_openclaw_agent_prefix(state, &session_id, &entry.title)
+    } else {
+        entry.title.clone()
+    };
+    let workspace = if crate::app::update::is_ai_web_session(&session_id)
+        || crate::app::state::is_openclaw_session(&session_id)
+    {
         state.chat_session_key_for_pane(pane).unwrap_or_default()
     } else {
         let Some(workspace) = state.chat_session_key_for_pane(pane) else {
@@ -155,11 +161,15 @@ fn commit_resume_session_rename(state: &mut AppState) -> bool {
     let pane = edit.pane;
     crate::app::update::cancel_session_title(state, &session_id);
     close_overlay(state);
-    state.effects.push(Effect::RenameChatSession {
-        workspace,
-        session_id,
-        title,
-    });
+    if crate::app::state::is_openclaw_session(&session_id) {
+        super::chat::openclaw::rename_openclaw_session(state, pane, &session_id, &title);
+    } else {
+        state.effects.push(Effect::RenameChatSession {
+            workspace,
+            session_id,
+            title,
+        });
+    }
     crate::app::update::refresh_lx_status(state, pane);
     true
 }
@@ -177,6 +187,9 @@ fn delete_target(state: &mut AppState) -> bool {
         return false;
     }
     close_overlay(state);
+    if crate::app::state::is_openclaw_session(&session_id) {
+        return super::chat::openclaw::delete_openclaw_session(state, pane, &session_id);
+    }
     if state
         .pane_anywhere(pane)
         .is_some_and(|t| t.lx.chat.session_id.as_deref() == Some(session_id.as_str()))
@@ -219,6 +232,11 @@ pub fn on_session_renamed(
     session_id: &str,
     title: &str,
 ) -> bool {
+    let entry_title = if crate::app::state::is_openclaw_session(session_id) {
+        openclaw_history_display_title(state, session_id, title)
+    } else {
+        title.to_string()
+    };
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -231,9 +249,11 @@ pub fn on_session_renamed(
             .entries
             .iter_mut()
             .find(|entry| entry.session_id == session_id)
-        && entry.title != title
+        && entry.title != entry_title
     {
-        entry.title = title.to_string();
+        entry.title = entry_title;
+        let query = panel.filter.clone();
+        panel.refilter(&query);
         changed = true;
     }
     if changed {
@@ -265,8 +285,53 @@ pub fn on_session_removed(state: &mut AppState, pane: PaneId, session_id: &str) 
     {
         panel.current = Some(current - 1);
     }
-    panel.window.clamp(panel.entries.len());
+    let query = panel.filter.clone();
+    panel.refilter(&query);
     true
+}
+
+fn resolve_openclaw_session_agent(state: &AppState, session_id: &str) -> String {
+    let key = crate::app::state::openclaw_session_key(session_id).unwrap_or(session_id);
+    state
+        .openclaw
+        .sessions
+        .iter()
+        .find(|row| row.key == key)
+        .and_then(|row| {
+            row.agent_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+        .or_else(|| super::chat::openclaw::session::extract_agent_id_from_session_key(key))
+        .unwrap_or_else(|| state.openclaw.default_agent_id(&state.openclaw_config))
+}
+
+fn strip_openclaw_agent_prefix(state: &AppState, session_id: &str, title: &str) -> String {
+    let agent_id = resolve_openclaw_session_agent(state, session_id);
+    let prefix = format!("{agent_id}:");
+    if title
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
+    {
+        title[prefix.len()..].trim_start().to_string()
+    } else {
+        title.to_string()
+    }
+}
+
+fn openclaw_history_display_title(state: &AppState, session_id: &str, title: &str) -> String {
+    let agent_id = resolve_openclaw_session_agent(state, session_id);
+    let prefix = format!("{agent_id}:");
+    if title
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
+    {
+        title.to_string()
+    } else {
+        format!("{agent_id}: {title}")
+    }
 }
 
 /// 模态归属校验：工作区或焦点窗格变化即作废（丢弃未保存标题）。
@@ -277,7 +342,9 @@ pub fn discard_stale_resume_edit(state: &mut AppState) -> bool {
         return false;
     };
     let focused = state.active_tab().layout.focus();
-    let stale = if crate::app::update::is_ai_web_session(&edit.session_id) {
+    let stale = if crate::app::update::is_ai_web_session(&edit.session_id)
+        || crate::app::state::is_openclaw_session(&edit.session_id)
+    {
         let workspace = state
             .chat_session_key_for_pane(edit.pane)
             .unwrap_or_default();

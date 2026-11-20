@@ -19,11 +19,22 @@ use super::{
 };
 
 /// 绘制 `/` 命令面板（几何/条目见 `slash` 子模块）。
+#[allow(dead_code)]
 pub(super) fn render_slash_panel(area: Rect, buf: &mut Buffer, lx: &Lx) {
+    render_slash_panel_with_openclaw(area, buf, lx, None);
+}
+
+/// 携带 OpenClaw 运行态绘制 `/` 命令面板。
+pub(super) fn render_slash_panel_with_openclaw(
+    area: Rect,
+    buf: &mut Buffer,
+    lx: &Lx,
+    openclaw: Option<super::OpenClawUiContext<'_>>,
+) {
     if lx.active_editor().slash.is_none() {
         return;
     }
-    slash::render(area, buf, lx);
+    slash::render_with_openclaw(area, buf, lx, openclaw);
 }
 
 /// 绘制输入框滚动条：软换行后的视觉行溢出可视高度时，覆盖在最右预留列。
@@ -359,6 +370,7 @@ pub(crate) fn command_panel_contains(area: Rect, lx: &Lx, column: u16, row: u16)
         || mention_layout(area, lx).is_some_and(|l| l.rect.contains(pos))
         || refer_layout(area, lx).is_some_and(|l| l.rect.contains(pos))
         || slash_layout(area, lx).is_some_and(|l| l.rect.contains(pos))
+        || super::openclaw_tasks::panel_rect(area, lx).is_some_and(|r| r.contains(pos))
         || super::approval::layout(area, lx).is_some_and(|l| l.rect.contains(pos))
         || layout(area, lx).panel.is_some_and(|r| r.contains(pos))
 }

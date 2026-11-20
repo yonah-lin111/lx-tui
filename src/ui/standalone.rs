@@ -51,7 +51,12 @@ pub(crate) fn render(
         .lx_selection
         .as_ref()
         .filter(|selection| selection.pane() == pane_id);
-    let lx_cursor = main_content::lx::render_with_sandbox(
+    let oc_ctx = main_content::lx::OpenClawUiContext {
+        runtime: &state.openclaw,
+        config: &state.openclaw_config,
+        now_ms: main_content::lx::current_epoch_ms(),
+    };
+    let lx_cursor = main_content::lx::render_with_openclaw(
         area,
         frame.buffer_mut(),
         &pane.lx,
@@ -59,6 +64,7 @@ pub(crate) fn render(
         selection,
         cache.pane(pane_id),
         state.effective_sandbox_for_pane(pane_id).mode,
+        Some(oc_ctx),
     )
     .map(|(row, col)| (area.x.saturating_add(col), area.y.saturating_add(row)));
 
@@ -66,15 +72,19 @@ pub(crate) fn render(
     let overlay_cursor = overlay::render(frame, area, state);
     let view = view(area);
     let rects = [(pane_id, area)];
+    let alert_area = main_content::lx::draw_alert_banner(area, frame.buffer_mut(), state);
     let toast_area = toast::render(frame, area, state, &view, &rects, config);
 
     let cursor = match state.overlay {
         Some(_) => overlay_cursor,
         None => lx_cursor,
     };
-    if let Some(position) =
-        cursor.filter(|position| !toast_area.is_some_and(|area| area.contains((*position).into())))
-    {
+    if let Some(position) = cursor.filter(|position| {
+        !alert_area
+            .into_iter()
+            .chain(toast_area)
+            .any(|box_area| box_area.contains((*position).into()))
+    }) {
         frame.set_cursor_position(position);
     }
 }

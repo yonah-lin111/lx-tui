@@ -437,6 +437,14 @@ fn parse_lx_mode_title_extracts_known_modes() {
         let with_title = format!("{mode} · Fix auth");
         assert_eq!(parse_lx_mode_title(Some(&with_title)), Some(mode));
     }
+    assert_eq!(
+        parse_lx_mode_title(Some("lx-automation:lily")),
+        Some("lx-automation")
+    );
+    assert_eq!(
+        parse_lx_mode_title(Some("lx-automation:main · Daily brief")),
+        Some("lx-automation")
+    );
     assert_eq!(parse_lx_mode_title(None), None);
     assert_eq!(parse_lx_mode_title(Some("lx")), None);
     assert_eq!(parse_lx_mode_title(Some("zsh")), None);

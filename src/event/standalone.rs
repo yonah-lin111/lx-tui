@@ -23,7 +23,7 @@ use crate::config::Config;
 use crate::db::service::Persistence;
 use crate::mcp::McpEvent;
 use crate::pty::PtySession;
-use crate::settings::service::McpStatusView;
+use crate::settings::service::{McpStatusView, SettingsEvent, SettingsService};
 use crate::tiling::PaneId;
 use crate::tui::Tui;
 use crate::ui;
@@ -82,8 +82,22 @@ async fn run_loop(
         });
     state.subagents_config = crate::config::subagents::load_subagents_or_default();
     state.sandbox = crate::config::sandbox::load_sandbox_or_default();
+    state.openclaw_config = match crate::config::openclaw::load_openclaw() {
+        Ok(cfg) => cfg,
+        Err(error) => {
+            tracing::warn!(%error, "loading openclaw.json failed; using defaults");
+            crate::config::openclaw::OpenClawSettings::default()
+        }
+    };
+    let (_, _, used_auto_detect) =
+        crate::config::openclaw::effective_connection_params(&state.openclaw_config);
+    state.openclaw.used_auto_detect = used_auto_detect;
 
     let (sender, mut receiver) = mpsc::unbounded_channel::<AppEvent>();
+    let (settings_sender, mut settings_receiver) = mpsc::unbounded_channel::<SettingsEvent>();
+    let mut settings_service: Option<SettingsService> = None;
+    let mut commands_reload = false;
+    let mut skills_reload = false;
     let mut events = EventStream::new();
     let mut dirty = true;
     let mut last_draw = Instant::now();
@@ -95,6 +109,12 @@ async fn run_loop(
     let (process_sender, mut process_receiver) = mpsc::unbounded_channel::<ProcessUiEvent>();
     chat_streams.set_process_sender(process_sender);
     chat_streams.set_event_sender(sender.clone());
+    let mut openclaw_bridge = chat::openclaw::OpenClawBridge::spawn_with_activation(
+        state.openclaw_config.clone(),
+        state.has_any_automation_pane(),
+        sender.clone(),
+    );
+    chat_streams.set_openclaw_bridge(openclaw_bridge.clone());
     let mut git_inflight: HashSet<PathBuf> = HashSet::new();
 
     let mut mcp_roots = chat::mcp::project_roots(state);
@@ -140,10 +160,43 @@ async fn run_loop(
             inventory::refresh_subagent_mentions(state, persistence);
             inventory::spawn_skills_preload(state, persistence, &sender);
         }
+        if settings_service.is_none()
+            && state
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, crate::app::effects::Effect::OpenOpenClawSettings))
+        {
+            match SettingsService::start(settings_sender.clone()).await {
+                Ok(service) => {
+                    service.set_projects(chat::mcp::project_views(state, persistence));
+                    service.set_openclaw_status(Some(chat::openclaw::build_runtime_summary(state)));
+                    chat_streams.set_settings_url(service.settings_url());
+                    settings_service = Some(service);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "settings web service failed to start in standalone mode");
+                }
+            }
+        }
+        if settings_service.is_some()
+            && inventory::drain_settings_events(
+                &mut settings_receiver,
+                state,
+                persistence,
+                &mut config,
+                &mut commands_reload,
+                &mut skills_reload,
+                &mut mcp_statuses,
+                Some(&openclaw_bridge),
+            )
+        {
+            disk_config.mark_synced(state);
+            dirty = true;
+        }
         if inventory::drain_mcp_events(
             &mut mcp_receiver,
             state,
-            None,
+            settings_service.as_ref(),
             &mut mcp_statuses,
             &mut mcp_toasted,
         ) {
@@ -182,6 +235,7 @@ async fn run_loop(
         if update::discard_stale_resume_edit(state) {
             dirty = true;
         }
+        openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
         dirty |= chat::pump_chat_streams(state, &mut chat_streams, &sender, persistence);
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
@@ -213,6 +267,9 @@ async fn run_loop(
         }
         let now = Instant::now();
         if update::tick(state, now) {
+            dirty = true;
+        }
+        if update::tick_openclaw_alert(state, now) {
             dirty = true;
         }
         if mouse::autoscroll::tick(state, &geometry, &mut ui_cache, now) {
@@ -264,6 +321,11 @@ async fn run_loop(
         if let Some(deadline) = update::next_deadline(state) {
             wait = wait.min(deadline.saturating_duration_since(Instant::now()));
         }
+        if let Some(alert) = state.openclaw_alert.as_ref()
+            && !alert.hovered
+        {
+            wait = wait.min(alert.expires_at.saturating_duration_since(Instant::now()));
+        }
         if let Some(at) = spinner_at {
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
@@ -291,6 +353,7 @@ async fn run_loop(
                         &mut ui_cache,
                         &mut dirty,
                     );
+                    openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
                     super::commands::pump_lx_mention_scan(state, &sender);
                 }
                 Some(Err(error)) => return Err(error),
@@ -318,6 +381,20 @@ async fn run_loop(
                 if let Some(message) = message {
                     let mut sessions: HashMap<PaneId, PtySession> = HashMap::new();
                     let mut wrote_connect = super::config_reload::is_connect_disk_write(&message);
+                    let mut sync_openclaw_status = matches!(
+                        &message,
+                        AppEvent::OpenClaw(
+                            crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
+                                | crate::openclaw::OpenClawEvent::CatalogLoaded { .. }
+                        )
+                    );
+                    let mut wrote_openclaw = matches!(
+                        &message,
+                        AppEvent::OpenClawAutoDetected {
+                            detection: Some(_),
+                            ..
+                        }
+                    );
                     handle_app_event(
                         message,
                         state,
@@ -328,6 +405,20 @@ async fn run_loop(
                     );
                     while let Ok(message) = receiver.try_recv() {
                         wrote_connect |= super::config_reload::is_connect_disk_write(&message);
+                        sync_openclaw_status |= matches!(
+                            &message,
+                            AppEvent::OpenClaw(
+                                crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
+                                    | crate::openclaw::OpenClawEvent::CatalogLoaded { .. }
+                            )
+                        );
+                        wrote_openclaw |= matches!(
+                            &message,
+                            AppEvent::OpenClawAutoDetected {
+                                detection: Some(_),
+                                ..
+                            }
+                        );
                         handle_app_event(
                             message,
                             state,
@@ -337,8 +428,16 @@ async fn run_loop(
                             persistence,
                         );
                     }
-                    if wrote_connect {
+                    if wrote_connect || wrote_openclaw {
                         disk_config.mark_synced(state);
+                    }
+                    openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
+                    if sync_openclaw_status
+                        && let Some(service) = settings_service.as_ref()
+                    {
+                        service.set_openclaw_status(Some(chat::openclaw::build_runtime_summary(
+                            state,
+                        )));
                     }
                     dirty = true;
                 }
@@ -375,6 +474,10 @@ async fn run_loop(
         crate::mcp::global_manager().shutdown(),
     )
     .await;
+    if let Some(service) = settings_service.as_ref() {
+        service.shutdown();
+    }
+    openclaw_bridge.shutdown();
     persistence.shutdown(state);
     Ok(())
 }
@@ -415,8 +518,14 @@ fn handle_terminal_event(
                 dirty,
             );
         }
-        TerminalEvent::FocusLost => update::on_terminal_focus_lost(state, Instant::now()),
-        TerminalEvent::FocusGained => *dirty |= update::on_terminal_focus_gained(state),
+        TerminalEvent::FocusLost => {
+            state.app_focused = false;
+            update::on_terminal_focus_lost(state, Instant::now());
+        }
+        TerminalEvent::FocusGained => {
+            state.app_focused = true;
+            *dirty |= update::on_terminal_focus_gained(state);
+        }
         TerminalEvent::Resize(..) => *dirty = true,
     }
 }
@@ -514,7 +623,21 @@ fn desired_title(state: &AppState) -> String {
         .standalone_pane_id()
         .and_then(|id| state.pane_anywhere(id))
         .map(|pane| {
-            let mode = ui::text::lx_agent_label(pane.lx.entry, pane.lx.ai_web_site);
+            let mode = if pane.lx.entry == crate::app::state::LxEntry::Automation {
+                let selected = pane.lx.openclaw.selected_agent.trim();
+                let agent = if !selected.is_empty() {
+                    selected.to_string()
+                } else {
+                    state.openclaw.default_agent_id(&state.openclaw_config)
+                };
+                format!(
+                    "{}:{}",
+                    ui::text::LX_AGENT_AUTOMATION,
+                    sanitize_title(&agent)
+                )
+            } else {
+                ui::text::lx_agent_label(pane.lx.entry, pane.lx.ai_web_site).to_string()
+            };
             match pane
                 .lx
                 .chat
@@ -524,7 +647,7 @@ fn desired_title(state: &AppState) -> String {
                 .filter(|title| !title.is_empty())
             {
                 Some(title) => format!("{mode} · {}", sanitize_title(title)),
-                None => mode.to_string(),
+                None => mode,
             }
         })
         .unwrap_or_else(|| ui::text::LX_AGENT_NATIVE.to_string())

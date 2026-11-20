@@ -537,14 +537,24 @@ pub fn submit_all(state: &mut AppState, pane: PaneId) -> bool {
     }
     let key = ask.key.clone();
     let call_id = ask.call_id.clone();
+    let openclaw_id = if target.lx.openclaw.pending_question_id.as_deref() == Some(call_id.as_str())
+    {
+        target.lx.openclaw.pending_question_id.take()
+    } else {
+        None
+    };
     let Some(ask) = target.lx.ask.take() else {
         return false;
     };
     ask.compensate_turn_clock(&mut target.lx.chat);
-    state.effects.push(Effect::AnswerAsk {
-        key,
-        call_id,
-        answers,
-    });
+    if let Some(oc_id) = openclaw_id {
+        super::openclaw::resolve_openclaw_question(state, oc_id, &answers);
+    } else {
+        state.effects.push(Effect::AnswerAsk {
+            key,
+            call_id,
+            answers,
+        });
+    }
     true
 }

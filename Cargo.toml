@@ -45,6 +45,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 
 # 流式聊天 HTTPS 请求：rustls TLS，禁默认 native-tls，启用流式响应与 gzip。
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "gzip", "json", "form"] }
+# OpenClaw Gateway WebSocket RPC v4 客户端：复用 rustls，不引入 native-tls/OpenSSL。
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 similar = "2.7"
 # OAuth PKCE（S256）：只用于对 verifier 做 SHA-256，已在依赖树中复用。
 sha2 = "0.10"

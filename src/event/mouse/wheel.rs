@@ -606,6 +606,39 @@ pub(crate) fn handle_mouse_wheel(
                 }
                 return;
             }
+            // lx 页：`/tasks` 三标签面板打开且指针在其矩形内时，滚轮步进选中项并消费事件。
+            if let Some(direction) = vertical_wheel_direction(mouse.kind)
+                && let Some((prev_selected, had_confirm, rect)) =
+                    state.pane_anywhere(pane).and_then(|target| {
+                        let crate::app::state::SlashPanel::OpenClawTask(panel) =
+                            target.lx.slash.as_ref()?
+                        else {
+                            return None;
+                        };
+                        let rect =
+                            ui::main_content::lx::openclaw_tasks::panel_rect(inner, &target.lx)?;
+                        Some((panel.selected, panel.confirm_delete_cron_id.is_some(), rect))
+                    })
+                && rect.contains((mouse.column, mouse.row).into())
+            {
+                let cmd = if direction < 0 {
+                    crate::app::actions::LxInput::Up
+                } else {
+                    crate::app::actions::LxInput::Down
+                };
+                update::apply_task_panel_input(state, pane, cmd);
+                if state.pane_anywhere(pane).is_some_and(|target| {
+                    matches!(
+                        target.lx.slash.as_ref(),
+                        Some(crate::app::state::SlashPanel::OpenClawTask(panel))
+                            if panel.selected != prev_selected
+                                || (had_confirm && panel.confirm_delete_cron_id.is_none())
+                    )
+                }) {
+                    *dirty = true;
+                }
+                return;
+            }
             // lx 页：其余可见命令面板非条目区（如 md 块面板、边框或空态行）吞掉纵向滚轮。
             if vertical_wheel_direction(mouse.kind).is_some()
                 && state.pane_anywhere(pane).is_some_and(|target| {

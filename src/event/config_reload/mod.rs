@@ -58,6 +58,7 @@ pub(crate) struct ConfigPaths {
     pub sandbox: Option<PathBuf>,
     pub skills: Option<PathBuf>,
     pub user_mcp: Option<PathBuf>,
+    pub openclaw: Option<PathBuf>,
 }
 
 impl ConfigPaths {
@@ -75,6 +76,7 @@ impl ConfigPaths {
             sandbox: crate::config::sandbox::sandbox_config_path().ok(),
             skills: crate::config::skills::skills_config_path().ok(),
             user_mcp: crate::config::mcp::user_mcp_path().ok(),
+            openclaw: crate::config::openclaw::openclaw_config_path().ok(),
         }
     }
 }
@@ -88,12 +90,19 @@ pub(crate) struct ReloadReport {
     pub sandbox: bool,
     pub skills: bool,
     pub mcp: bool,
+    pub openclaw: bool,
 }
 
 impl ReloadReport {
     /// 是否有任意配置域发生刷新。
     pub(crate) fn any(self) -> bool {
-        self.settings || self.models || self.subagents || self.sandbox || self.skills || self.mcp
+        self.settings
+            || self.models
+            || self.subagents
+            || self.sandbox
+            || self.skills
+            || self.mcp
+            || self.openclaw
     }
 }
 
@@ -108,6 +117,7 @@ pub(crate) struct DiskConfigWatcher {
     sandbox: Option<FileStamp>,
     skills: Option<FileStamp>,
     user_mcp: Option<FileStamp>,
+    openclaw: Option<FileStamp>,
     project_mcps: BTreeMap<PathBuf, Option<FileStamp>>,
 }
 
@@ -128,6 +138,7 @@ impl DiskConfigWatcher {
             sandbox: None,
             skills: None,
             user_mcp: None,
+            openclaw: None,
             project_mcps: BTreeMap::new(),
         };
         watcher.snapshot_stamps(project_roots);
@@ -157,6 +168,7 @@ impl DiskConfigWatcher {
         let sandbox = self.reload_sandbox(state);
         let skills = self.reload_skills(state, persistence, sender);
         let mcp = self.reload_mcp(state, persistence, &roots, mcp_statuses);
+        let openclaw = self.reload_openclaw(state, streams);
         inventory::refresh_agents_md(state, persistence);
         self.snapshot_stamps(&roots);
         ReloadReport {
@@ -166,6 +178,7 @@ impl DiskConfigWatcher {
             sandbox,
             skills,
             mcp,
+            openclaw,
         }
     }
 
@@ -225,6 +238,12 @@ impl DiskConfigWatcher {
             report.mcp = self.reload_mcp(state, persistence, &roots, mcp_statuses);
         }
 
+        let next_openclaw = stamp_opt(self.paths.openclaw.as_deref());
+        if next_openclaw != self.openclaw {
+            self.openclaw = next_openclaw;
+            report.openclaw = self.reload_openclaw(state, streams);
+        }
+
         report
     }
 
@@ -236,6 +255,7 @@ impl DiskConfigWatcher {
         self.sandbox = stamp_opt(self.paths.sandbox.as_deref());
         self.skills = stamp_opt(self.paths.skills.as_deref());
         self.user_mcp = stamp_opt(self.paths.user_mcp.as_deref());
+        self.openclaw = stamp_opt(self.paths.openclaw.as_deref());
         self.project_mcps = collect_project_mcp_stamps(project_roots);
     }
 
@@ -376,6 +396,31 @@ impl DiskConfigWatcher {
         inventory::refresh_mcp(state, persistence, roots, mcp_statuses);
         true
     }
+
+    fn reload_openclaw(&self, state: &mut AppState, streams: &ChatStreams) -> bool {
+        let Some(path) = self.paths.openclaw.as_deref() else {
+            return false;
+        };
+        match crate::config::openclaw::load_openclaw_from(path) {
+            Ok(next) => {
+                let changed = state.openclaw_config != next;
+                if changed {
+                    state.openclaw_config = next;
+                    let (_, _, used_auto_detect) =
+                        crate::config::openclaw::effective_connection_params(
+                            &state.openclaw_config,
+                        );
+                    state.openclaw.used_auto_detect = used_auto_detect;
+                    streams.reconfigure_openclaw(state.openclaw_config.clone());
+                }
+                changed
+            }
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "openclaw.json reload failed; keeping previous config");
+                false
+            }
+        }
+    }
 }
 
 /// 事件循环每帧调用：若 `/new` 入队了 `ReloadDiskConfig` 则无条件全量重读，
@@ -422,6 +467,8 @@ pub(crate) fn has_turn_start_effect(state: &AppState) -> bool {
                 | Effect::StartChatStream { .. }
                 | Effect::FinishChatTurn { .. }
                 | Effect::DrainSubagentReports { .. }
+                | Effect::OpenClawSend { .. }
+                | Effect::OpenClawCreateSession { .. }
         )
     })
 }

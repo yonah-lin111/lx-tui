@@ -554,9 +554,17 @@ function hidePageLoading(seq) {
   }, wait);
 }
 
+function settingsTabFromHash() {
+  const rawHash = location.hash.replace(/^#\/?/, '');
+  const queryIndex = rawHash.indexOf('?');
+  if (queryIndex < 0) { return ''; }
+  const params = new URLSearchParams(rawHash.slice(queryIndex + 1));
+  return params.get('tab') || '';
+}
+
 function viewFromLocation() {
   if (location.hash === '#' || location.hash === '#/') { return 'home'; }
-  const hash = location.hash.replace(/^#\/?/, '');
+  const hash = location.hash.replace(/^#\/?/, '').split('?')[0];
   if (VIEWS.includes(hash)) { return hash; }
   // 旧地址 /settings、/usage、/todo 直达对应视图。
   const path = location.pathname.replace(/\/+$/, '') || '/';
@@ -619,7 +627,13 @@ function showView(view) {
   }
   // 等目标视图的样式表恢复后再量指示块，避免按无样式布局量出错误宽度。
   syncSegmentPills(false);
-  if (view === 'settings') { initOnce('settings', 'Loading settings…', window.initSettingsView); }
+  if (view === 'settings') {
+    initOnce('settings', 'Loading settings…', window.initSettingsView);
+    const requestedTab = settingsTabFromHash();
+    if (requestedTab && typeof window.showTab === 'function') {
+      window.showTab(requestedTab);
+    }
+  }
   if (view === 'usage') { initOnce('usage', 'Loading usage…', window.initUsageView); }
   if (view === 'todo') { initOnce('todo', 'Loading todos…', window.initTodoView); }
   if (view === 'home') {

@@ -1426,6 +1426,7 @@ fn settings_sandbox_changed_updates_state_and_refreshes_open_permission_panel() 
         &mut commands_reload,
         &mut skills_reload,
         &mut mcp_statuses,
+        None,
     ));
     assert_eq!(state.sandbox, updated);
     match state.pane_anywhere(pane).expect("pane").lx.slash.as_ref() {

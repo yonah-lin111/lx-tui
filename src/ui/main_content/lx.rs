@@ -5,7 +5,6 @@
 
 use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::Rect;
-use unicode_width::UnicodeWidthStr;
 
 use crate::app::selection::Selection;
 use crate::app::state::{Lx, LxEntry};
@@ -16,6 +15,8 @@ mod approval;
 mod ask;
 mod input;
 mod mention;
+mod openclaw_hit;
+mod page_layout;
 mod panels;
 mod refer;
 mod selection;
@@ -31,7 +32,7 @@ pub(crate) use panels::{
     command_panel_contains, input_geom, input_rect, input_scrollbar, paste_item_at, paste_layout,
 };
 use panels::{
-    draw_panel, panel_width, render_input_scrollbar, render_paste_panel, render_slash_panel,
+    draw_panel, render_input_scrollbar, render_paste_panel, render_slash_panel_with_openclaw,
 };
 pub(crate) use refer::{item_at as refer_item_at, layout as refer_layout};
 pub use selection::copy_text;
@@ -45,11 +46,29 @@ pub(crate) mod grid;
 pub(crate) mod history;
 mod history_hit;
 pub(crate) mod notice;
+pub(crate) mod openclaw_tasks;
 pub(crate) mod slash;
 pub(crate) mod status;
 pub(crate) mod steer_strip;
 pub(crate) mod task;
 pub(crate) mod toast;
+
+pub use brand::OpenClawGuideAction;
+#[allow(unused_imports)]
+pub use brand::OpenClawGuideHit;
+pub(crate) use openclaw_hit::{
+    OpenClawUiContext, current_epoch_ms, openclaw_guide_hit, openclaw_queue_strip_hit,
+    openclaw_send_mode_hit, openclaw_status_indicator_hit, openclaw_task_panel_hit,
+};
+#[allow(unused_imports)]
+pub use openclaw_tasks::OpenClawTaskHits;
+pub use openclaw_tasks::{
+    OpenClawAlertAction, OpenClawTaskHit, draw_alert_banner, openclaw_alert_hit,
+    openclaw_alert_rect,
+};
+use page_layout::{Layout, history_bottom, layout, layout_with_openclaw};
+#[allow(unused_imports)] // 供上层任务区布局查询复用。
+pub use page_layout::{TaskRects, task_rects};
 
 pub(crate) use history::{PaneCache, RenderCache};
 use history_hit::chat_geometry_is_live;
@@ -113,7 +132,8 @@ pub fn render(
     )
 }
 
-/// 按显式有效沙箱权限模式渲染 lx 页（主输入框右上角展示真实权限名称）。
+/// 按显式有效沙箱权限模式渲染 lx 页（测试便捷入口；生产调用方经 [`render_with_openclaw`]）。
+#[cfg(test)]
 pub fn render_with_sandbox(
     area: Rect,
     buf: &mut Buffer,
@@ -123,6 +143,21 @@ pub fn render_with_sandbox(
     cache: &mut PaneCache,
     sandbox_mode: crate::config::sandbox::SandboxMode,
 ) -> Option<(u16, u16)> {
+    render_with_openclaw(area, buf, lx, focused, selection, cache, sandbox_mode, None)
+}
+
+/// 携带 OpenClaw 运行态上下文渲染 lx 页（`Automation` 模式欢迎页、底栏心跳指示器与 `/tasks` 面板）。
+#[allow(clippy::too_many_arguments)]
+pub fn render_with_openclaw(
+    area: Rect,
+    buf: &mut Buffer,
+    lx: &Lx,
+    focused: bool,
+    selection: Option<&Selection>,
+    cache: &mut PaneCache,
+    sandbox_mode: crate::config::sandbox::SandboxMode,
+    openclaw: Option<OpenClawUiContext<'_>>,
+) -> Option<(u16, u16)> {
     if area.width == 0 || area.height == 0 {
         return None;
     }
@@ -131,7 +166,7 @@ pub fn render_with_sandbox(
         cursor,
         sticky,
         bottom_bar,
-    } = build(area, lx, focused, cache, sandbox_mode);
+    } = build_with_openclaw(area, lx, focused, cache, sandbox_mode, openclaw);
     for dy in 0..area.height {
         for dx in 0..area.width {
             let glyph = grid.cell(area.x + dx, area.y + dy);
@@ -167,14 +202,14 @@ pub fn render_with_sandbox(
     if let Some(bar) = bottom_bar {
         match lx.task.as_ref() {
             Some(page) => task::draw_footer(buf, bar, page, lx),
-            None => status::render(buf, bar, lx),
+            None => status::render_with_openclaw(buf, bar, lx, openclaw),
         }
     }
     // 提及面板浮于基础内容之上、贴输入框上沿；与粘贴面板互斥。
     mention::render(area, buf, lx);
     render_paste_panel(area, buf, lx);
     refer::render(area, buf, lx);
-    render_slash_panel(area, buf, lx);
+    render_slash_panel_with_openclaw(area, buf, lx, openclaw);
     approval::render(area, buf, lx);
     // 本页 toast 最后画：盖住历史、输入框与上述所有浮层，但**只在窗格内容区内**。
     // 全局 toast 覆盖层不再承载 lx 反馈（见 `app::state::Lx::toast`）。
@@ -227,10 +262,22 @@ pub(crate) fn ask_wheel_zone(
 
 /// 命中测试：坐标落在某个入口标签内则返回该入口。
 ///
-/// 入口区在后台任务面板打开时由 [`layout`] 置空（面板接管了那块区域），
+/// 入口区在后台任务面板打开时由 [`layout_with_openclaw`] 置空（面板接管了那块区域），
 /// 因此这里自然拿不到命中——点击不会再穿透到 agent 切换。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn entry_hit(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<LxEntry> {
-    layout(area, lx)
+    entry_hit_with_openclaw(area, lx, None, column, row)
+}
+
+/// 携带 OpenClaw 运行态上下文的入口标签命中测试（避免未连接引导卡高度差导致小屏坐标漂移）。
+pub fn entry_hit_with_openclaw(
+    area: Rect,
+    lx: &Lx,
+    openclaw: Option<OpenClawUiContext<'_>>,
+    column: u16,
+    row: u16,
+) -> Option<LxEntry> {
+    layout_with_openclaw(area, lx, openclaw)
         .entries
         .into_iter()
         .find(|(_, rect)| rect.contains((column, row).into()))
@@ -254,367 +301,6 @@ pub(crate) fn ai_web_site_hit(
         .map(|(site, _)| site)
 }
 
-/// 一段文案的落位；水平居中于 `width`。
-#[derive(Clone, Copy)]
-struct TextRect {
-    x: u16,
-    y: u16,
-    width: u16,
-}
-
-/// lx 页布局：所有组件矩形（绝对屏幕坐标）。
-struct Layout {
-    input: Option<Rect>,
-    /// `ask` 面板外框（激活时替换输入框；`input` 同时为 None）。
-    ask: Option<Rect>,
-    /// 输入框可见内容行的滚动起点（逻辑行索引）。
-    input_scroll: usize,
-    /// 输入框可见内容行数。
-    input_visible: usize,
-    /// 输入框上方聊天栏（loading 转轮 + 右端回到底部按钮）；无则为 None。
-    chat_bar: Option<Rect>,
-    /// 聊天栏上方的 pending steer 提示区（每条一行，最多 `MAX_VISIBLE` 行）；无则为 None。
-    pending: Option<Rect>,
-    /// 后台任务**输出容器**矩形：占用原历史区（消息列表的位置）；未打开时为 None。
-    task_output: Option<Rect>,
-    /// 后台任务 **item 列表**矩形：仍在输入框原来的位置（替换输入框）；未打开时为 None。
-    task_list: Option<Rect>,
-    panel: Option<Rect>,
-    entries: Vec<(LxEntry, Rect)>,
-    horizontal: bool,
-    /// 三个 agent 入口下方的资源计数行（上方留 2 行空白）。
-    inventory: Option<Rect>,
-    icon: Option<(u16, u16)>,
-    description: Option<TextRect>,
-    /// 底部状态/提示栏矩形（位于输入框/任务列表下方、窗格底边框上方）；`ask` 或退化态为 None。
-    bottom_bar: Option<Rect>,
-    /// 空间不足时退化为居中字标。
-    fallback: bool,
-}
-
-impl Layout {
-    fn empty(fallback: bool) -> Self {
-        Self {
-            input: None,
-            ask: None,
-            input_scroll: 0,
-            input_visible: 0,
-            chat_bar: None,
-            pending: None,
-            task_output: None,
-            task_list: None,
-            panel: None,
-            entries: Vec::new(),
-            horizontal: true,
-            inventory: None,
-            icon: None,
-            description: None,
-            bottom_bar: None,
-            fallback,
-        }
-    }
-}
-
-/// 后台任务面板两段式矩形的公开快照（`(item 列表, 输出容器)`）。
-///
-/// 命中测试在 `event/` 里做，而 `Layout` 是 `ui/` 私有类型；这里只把命中真正需要的
-/// 两个矩形交出去，渲染与命中共用 `layout` 的同一份几何。
-pub struct TaskRects {
-    /// item 列表：原输入框位置。
-    pub list: Rect,
-    /// 输出容器：原消息列表位置。
-    pub output: Rect,
-}
-
-/// 面板打开时的两段矩形；未打开返回 None。
-pub fn task_rects(area: Rect, lx: &Lx) -> Option<TaskRects> {
-    let lay = layout(area, lx);
-    let list = lay.task_list?;
-    let output = lay
-        .task_output
-        .unwrap_or_else(|| Rect::new(list.x, list.y, list.width, 0));
-    Some(TaskRects { list, output })
-}
-
-/// 计算整页布局。
-fn layout(area: Rect, lx: &Lx) -> Layout {
-    if area.width == 0 || area.height == 0 {
-        return Layout::empty(true);
-    }
-    let margin: u16 = if area.width >= 24 { MARGIN } else { 0 };
-    let content_x = area.x + margin;
-    let content_w = area.width.saturating_sub(margin.saturating_mul(2));
-
-    let ask_active = lx.ask.is_some();
-    let hides_bottom_bar = ask_active && lx.task.is_none();
-    let min_height = if hides_bottom_bar {
-        INPUT_MIN_BOX + 1
-    } else {
-        INPUT_MIN_BOX + BOTTOM_BAR_HEIGHT + 1
-    };
-    if area.height < min_height || content_w < MIN_INPUT_WIDTH {
-        return Layout::empty(true);
-    }
-
-    // 输入框：高度随软换行后的视觉行数增长，最多占内容区高度的一定比例（避免挤掉上方内容）。
-    // 输入框下沿紧贴底部状态行（状态绘制在输入框下方、窗格底边框上方，`ask` 激活时隐藏）。
-    //
-    // 后台任务面板打开时输入框**仍在原位**（不参与面板布局）：面板接管的是上方
-    // 历史区，这样退出面板后消息列表与草稿都还是离开时的样子。
-    // 面板打开时这一块改由 item 列表占用：高度固定（顶边框 + tab 行 + LIST_MAX），
-    // 不随草稿行数变化——否则开关面板会让上方输出容器跳动。
-    // `ask` 面板占用输入框与底栏位置并自带提示底栏（design §8.1）；后台任务页优先级更高。
-    let (bottom_anchor, bottom_bar) = if hides_bottom_bar {
-        (area.bottom(), None)
-    } else {
-        let y = area.bottom().saturating_sub(BOTTOM_BAR_HEIGHT);
-        (
-            y,
-            Some(Rect::new(content_x, y, content_w, BOTTOM_BAR_HEIGHT)),
-        )
-    };
-    let (box_h, visible, scroll) = if lx.task.is_some() {
-        let max_task = bottom_anchor.saturating_sub(area.y);
-        (task::task_panel_height(lx).min(max_task), 0, 0)
-    } else if ask_active {
-        (ask::height(area.height, content_w, lx), 0, 0)
-    } else {
-        let rows = lx.visual_rows();
-        let total = rows.len().max(1);
-        let max_box = (area.height.saturating_mul(INPUT_MAX_PERCENT) / 100).max(INPUT_MIN_BOX);
-        let cap = usize::from(max_box.saturating_sub(2)).max(1);
-        let visible = total.min(cap);
-        let box_h = u16::try_from(visible).unwrap_or(u16::MAX).saturating_add(2);
-        let max_scroll = total.saturating_sub(visible);
-        (box_h, visible, lx.scroll().min(max_scroll))
-    };
-    let input = Rect::new(
-        content_x,
-        bottom_anchor.saturating_sub(box_h),
-        content_w,
-        box_h,
-    );
-
-    let mut out = Layout::empty(false);
-    out.bottom_bar = bottom_bar;
-    // 后台任务页打开时输入框被 `task_list` 替换，`out.input` 与 `out.ask` 一律置 None，
-    // 保证锚定在 `input_rect` 上的 `@` 提及 / `/` 斜杠 / `refer` / `paste` 浮层同时隐藏，
-    // 不会叠画在后台任务页上或拦截 `↓ jump to bottom` 点击。
-    if lx.task.is_none() {
-        if ask_active {
-            out.ask = Some(input);
-        } else {
-            out.input = Some(input);
-            out.input_scroll = scroll;
-            out.input_visible = visible;
-        }
-    }
-
-    // 输入框上方一行的聊天栏：流中显示 loading 转轮，或上滚未跟随底部时显示回到底部按钮。
-    if chat_bar::visible(lx) {
-        out.chat_bar = chat_bar::rect(area, input);
-    }
-
-    // pending steer 提示区：贴在聊天栏（无聊天栏时贴输入框）上沿，最多 `MAX_VISIBLE` 行。
-    // task/ask 打开时 `height` 为 0；上方放不下的极小窗格整块隐藏，避免压到顶边。
-    let bar_top = out.chat_bar.map_or(input.y, |bar| bar.y);
-    let pending_h = steer_strip::height(lx);
-    if pending_h > 0
-        && let Some(y) = bar_top.checked_sub(pending_h)
-        && y >= area.y
-    {
-        out.pending = Some(Rect::new(input.x, y, input.width, pending_h));
-    }
-
-    // 后台任务面板：**两段式**布局（用户明确要求）
-    //
-    //   ┌──────────────────────────────┐
-    //   │ 输出容器（原消息列表位置）        │ ← out.task_output
-    //   ├──────────────────────────────┤
-    //   │ … 消息列表在它下方不可见 …       │
-    //   └──────────────────────────────┘
-    //   ┌──────────────────────────────┐
-    //   │ task item 列表（原输入框位置）    │ ← out.task_list
-    //   └──────────────────────────────┘
-    //
-    // 输出容器吃掉**历史区**（`history_rect` 同一份几何），item 列表继续占输入框
-    // 矩形并沿用原本的固定高度；两者之间是面板自己的分隔行。
-    if lx.task.is_some() {
-        let bottom = stack_top(&out, input);
-        let height = bottom.saturating_sub(area.y);
-        if height > 0 {
-            out.task_output = Some(Rect::new(input.x, area.y, input.width, height));
-        }
-        out.task_list = Some(input);
-    }
-
-    // md 格式面板：贴输入框上方（聊天栏与 pending 提示区之上）；后台任务页、审批打开或放不下则省略。
-    let panel_base = stack_top(&out, input);
-    if lx.task.is_none()
-        && !approval::visible(lx)
-        && let Some(panel) = lx.panel.as_ref()
-    {
-        let rows = panel.items().len();
-        let panel_h = u16::try_from(rows).unwrap_or(u16::MAX).saturating_add(6);
-        let panel_w = panel_width(panel, content_w);
-        if panel_base >= area.y + panel_h + SECTION_GAP {
-            out.panel = Some(Rect::new(content_x, panel_base - panel_h, panel_w, panel_h));
-        }
-    }
-
-    let region_top = area.y;
-
-    // 入口区：标签页式单行，横排放不下则竖排。
-    let labels: Vec<(LxEntry, &str)> = LxEntry::ALL
-        .iter()
-        .map(|entry| (*entry, text::lx_entry_label(*entry)))
-        .collect();
-    let label_widths: Vec<u16> = labels
-        .iter()
-        .map(|(_, label)| u16::try_from(label.width()).unwrap_or(u16::MAX))
-        .collect();
-    let max_label = label_widths.iter().copied().max().unwrap_or(0);
-    let entry_count = u16::try_from(labels.len()).unwrap_or(0);
-    let entry_gaps = entry_count.saturating_sub(1);
-    let horizontal_total = label_widths
-        .iter()
-        .fold(0u16, |sum, width| sum.saturating_add(*width))
-        .saturating_add(ENTRY_GAP.saturating_mul(entry_gaps));
-    let horizontal = horizontal_total <= content_w;
-    let entries_h = if horizontal {
-        ENTRY_HEIGHT
-    } else {
-        ENTRY_HEIGHT
-            .saturating_mul(entry_count)
-            .saturating_add(ENTRY_VGAP.saturating_mul(entry_gaps))
-    };
-    let entries_fit = horizontal || max_label <= content_w;
-
-    let tip_h = ENTRY_HEIGHT;
-    // 入口区与 Tip 的上限：pending 提示区 / 聊天栏（有其一）上沿。
-    let top_limit = stack_top(&out, input);
-
-    // 入口按钮行对齐窗格垂直中心（与主区/prompt 交换按钮同一行），且不与输入框重叠。
-    let center = area.y + area.height / 2;
-    let entries_top = center
-        .min(top_limit.saturating_sub(entries_h + brand::UNDERLINE_ROWS))
-        .max(region_top);
-    // 非首页（已有消息或撤销提示）与后台任务面板打开时都**不登记入口区**：
-    // 那三个入口标签根本没画出来，留下命中矩形会让点击历史内容穿透去切换 agent
-    // （用户报的真实 bug）。
-    let entries_ok = lx.task.is_none()
-        && !history::has_history(lx)
-        && !lx.chat.loading_session
-        && entries_fit
-        && entries_top
-            .saturating_add(entries_h)
-            .saturating_add(brand::UNDERLINE_ROWS)
-            <= top_limit;
-
-    // Tip 行贴按钮上方。
-    let tip_top = if entries_ok {
-        entries_top
-            .checked_sub(SECTION_GAP + tip_h)
-            .filter(|y| *y >= region_top)
-    } else {
-        None
-    };
-
-    // 品牌区：像素图标水平居中、底边距 Tip 2 行；放不下则整数倍缩小，仍放不下则隐藏。
-    out.icon = tip_top.and_then(|tip_y| brand::place_icon(tip_y, region_top, content_x, content_w));
-
-    if let Some(y) = tip_top {
-        out.description = Some(TextRect {
-            x: content_x,
-            y,
-            width: content_w,
-        });
-    }
-    if entries_ok {
-        out.horizontal = horizontal;
-        out.entries = place_entries(
-            &labels,
-            &label_widths,
-            horizontal,
-            content_x,
-            content_w,
-            entries_top,
-        );
-        // 计数行在入口标签下方，与入口块（含选中下划线）之间空一行。
-        // AI Web 站点行选中项同样在下方绘制 `─` 下划线，因此空间充足时分配 1 + UNDERLINE_ROWS 行。
-        let inventory_top = entries_top
-            .saturating_add(entries_h)
-            .saturating_add(brand::UNDERLINE_ROWS)
-            .saturating_add(1);
-        if inventory_top < top_limit {
-            let max_h = top_limit.saturating_sub(inventory_top);
-            let desired_h = if lx.entry == LxEntry::AiWeb {
-                (1 + brand::UNDERLINE_ROWS).min(max_h)
-            } else {
-                1
-            };
-            out.inventory = Some(Rect::new(content_x, inventory_top, content_w, desired_h));
-        }
-    }
-    out
-}
-
-/// 输入框上方堆叠区（pending 提示区 → 聊天栏 → 输入框）的最上沿。
-fn stack_top(lay: &Layout, input: Rect) -> u16 {
-    if let Some(pending) = lay.pending {
-        return pending.y;
-    }
-    lay.chat_bar.map_or(input.y, |bar| bar.y)
-}
-
-/// 历史区底边：pending 提示区上沿 > 聊天栏上沿 > 输入框/ask/task 列表上沿。
-fn history_bottom(area: Rect, lay: &Layout) -> u16 {
-    if let Some(pending) = lay.pending {
-        return pending.y;
-    }
-    let bottom_box = lay.input.or(lay.ask).or(lay.task_list);
-    if bottom_box.is_some() {
-        lay.chat_bar.map_or_else(
-            || bottom_box.map(|rect| rect.y).unwrap_or(area.bottom()),
-            |bar| bar.y,
-        )
-    } else {
-        area.bottom()
-    }
-}
-
-/// 放置入口标签：横排整体居中、竖排逐行居中。
-fn place_entries(
-    labels: &[(LxEntry, &str)],
-    label_widths: &[u16],
-    horizontal: bool,
-    x0: u16,
-    width: u16,
-    top: u16,
-) -> Vec<(LxEntry, Rect)> {
-    let mut out = Vec::with_capacity(labels.len());
-    if horizontal {
-        let gaps = u16::try_from(labels.len().saturating_sub(1)).unwrap_or(0);
-        let total = label_widths
-            .iter()
-            .fold(0u16, |sum, entry| sum.saturating_add(*entry))
-            .saturating_add(ENTRY_GAP.saturating_mul(gaps));
-        let mut x = x0 + width.saturating_sub(total) / 2;
-        for ((entry, _), label_w) in labels.iter().zip(label_widths) {
-            out.push((*entry, Rect::new(x, top, *label_w, ENTRY_HEIGHT)));
-            x = x.saturating_add(*label_w).saturating_add(ENTRY_GAP);
-        }
-    } else {
-        let mut y = top;
-        for ((entry, _), label_w) in labels.iter().zip(label_widths) {
-            let x = x0 + width.saturating_sub(*label_w) / 2;
-            out.push((*entry, Rect::new(x, y, *label_w, ENTRY_HEIGHT)));
-            y = y.saturating_add(ENTRY_HEIGHT).saturating_add(ENTRY_VGAP);
-        }
-    }
-    out
-}
-
 /// `build` 的输出结果：网格、光标相对坐标、置顶行与底部状态/提示栏矩形。
 struct BuiltPage {
     grid: Grid,
@@ -624,14 +310,15 @@ struct BuiltPage {
 }
 
 /// 构建整页网格；返回网格、聚焦时的输入光标相对坐标、置顶行与底部状态/提示栏矩形。
-fn build(
+fn build_with_openclaw(
     area: Rect,
     lx: &Lx,
     focused: bool,
     cache: &mut PaneCache,
     sandbox_mode: crate::config::sandbox::SandboxMode,
+    openclaw: Option<OpenClawUiContext<'_>>,
 ) -> BuiltPage {
-    let lay = layout(area, lx);
+    let lay = page_layout::layout_with_openclaw(area, lx, openclaw);
     if lay.fallback {
         let mut grid = Grid::new(area);
         let y = area.y + area.height.saturating_sub(1) / 2;
@@ -668,13 +355,27 @@ fn build(
 
     brand::draw_entries(&mut grid, lx.entry, &lay.entries, lay.horizontal);
     if let Some(rect) = lay.inventory {
-        if lx.entry == LxEntry::AiWeb {
-            brand::draw_ai_web_sites(&mut grid, rect, lx.ai_web_site);
-        } else {
-            brand::draw_inventory(&mut grid, rect, lx.startup);
+        match lx.entry {
+            LxEntry::AiWeb => brand::draw_ai_web_sites(&mut grid, rect, lx.ai_web_site),
+            LxEntry::Automation => {
+                let default_runtime = crate::app::state::OpenClawRuntimeState::default();
+                let runtime = openclaw.map_or(&default_runtime, |ctx| ctx.runtime);
+                if !runtime.is_connected() {
+                    brand::draw_openclaw_guide(
+                        &mut grid,
+                        rect,
+                        &runtime.status,
+                        lx.chat.loading_frame,
+                    );
+                }
+            }
+            _ => brand::draw_inventory(&mut grid, rect, lx.startup),
         }
     }
 
+    if let Some(rect) = lay.pending {
+        steer_strip::draw(&mut grid, rect, lx);
+    }
     chat_bar::draw(&mut grid, lay.chat_bar, lx);
     let mut cursor = None;
     // 后台任务面板打开时输入框已被替换：与 `build_chat` 同一条路径，
@@ -707,7 +408,7 @@ fn build(
             lay.input_visible,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
-        if lx.entry != LxEntry::AiWeb {
+        if lx.entry == LxEntry::Native {
             input::draw_permission_label(&mut grid, input, sandbox_mode, lx.sandbox_allow_all);
         }
     }
@@ -814,7 +515,7 @@ fn build_chat(
             lay.input_visible,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
-        if lx.entry != LxEntry::AiWeb {
+        if lx.entry == LxEntry::Native {
             input::draw_permission_label(&mut grid, input, sandbox_mode, lx.sandbox_allow_all);
         }
     }

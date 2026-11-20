@@ -639,6 +639,10 @@ impl Persistence {
                 tracing::warn!("user shell/mcp/pty effect reached persistence pump");
                 false
             }
+            effect if effect.is_openclaw() => {
+                tracing::warn!("openclaw effect reached persistence pump");
+                false
+            }
             // 聊天类效应已在入口由 `chat::handles` 分流到 `execute_chat_effect`。
             _ => {
                 tracing::warn!("chat effect reached the non-chat persistence path");
@@ -675,6 +679,9 @@ impl Persistence {
 
 /// 是否为聊天网络/撤销效应（由事件层执行，非同步 DB 写）。
 fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
+    if effect.is_openclaw() {
+        return true;
+    }
     match effect {
         Effect::ListChatSessions { pane }
             if state

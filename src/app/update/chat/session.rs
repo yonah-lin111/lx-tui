@@ -65,6 +65,12 @@ pub(crate) fn block_if_session_loading(state: &mut AppState, pane: PaneId, warn:
 
 /// `/new`：解绑当前窗格会话；在途请求继续按原 session 完成写入。
 pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
+    if state
+        .pane_anywhere(pane)
+        .is_some_and(|target| target.lx.entry == crate::app::state::LxEntry::Automation)
+    {
+        return super::openclaw::new_openclaw_session(state, pane);
+    }
     // 未生效 steer 不搬进新会话：先提示并清空。
     super::steer::discard_for_session_change(state, pane);
     let Some(target) = state.pane_mut_anywhere(pane) else {
@@ -182,9 +188,9 @@ pub fn on_history_listed(
             .position(|entry| entry.session_id == session_id)
     });
     panel.now_ms = crate::db::now_ms();
-    // 打开面板时不过滤：恢复全量视图，再按当前过滤词重算（打开时为空的恒等视图）。
-    panel.filtered = (0..panel.entries.len()).collect();
-    panel.clamp_window();
+    // 列表回投保留当前过滤词重算视图索引（打开时过滤词为空即恒等全量视图）。
+    let query = panel.filter.clone();
+    panel.refilter(&query);
     let active = panel
         .current
         .and_then(|index| panel.filtered.iter().position(|item| *item == index))
@@ -212,6 +218,59 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
             InputHintLevel::Error,
             text::LX_CHAT_SESSION_BUSY,
         );
+        return true;
+    }
+    if crate::app::state::is_openclaw_session(session_id)
+        || state
+            .pane_anywhere(pane)
+            .is_some_and(|p| p.lx.entry == crate::app::state::LxEntry::Automation)
+    {
+        if state
+            .pane_anywhere(pane)
+            .is_some_and(|p| p.lx.chat.request.is_busy())
+        {
+            super::openclaw::stop_openclaw_run(state, pane);
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                target.lx.chat.request = crate::app::state::RequestState::Idle;
+                target.lx.chat.status.streaming = false;
+                target.lx.openclaw.active_run_id = None;
+            }
+        }
+        let session_key = crate::app::state::openclaw_session_key(session_id)
+            .unwrap_or(session_id)
+            .to_string();
+        let current_agent_id = state
+            .pane_anywhere(pane)
+            .map(|p| super::openclaw::resolved_agent_id(state, &p.lx));
+        let target_agent_id = state
+            .openclaw
+            .sessions
+            .iter()
+            .find(|row| row.key == session_key)
+            .and_then(|row| {
+                row.agent_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+            .or_else(|| super::openclaw::session::extract_agent_id_from_session_key(&session_key))
+            .or(current_agent_id)
+            .unwrap_or_else(|| state.openclaw.default_agent_id(&state.openclaw_config));
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.slash = None;
+            target.lx.chat.loading_session = true;
+            target.lx.openclaw.pending_load_session_key = Some(session_key.clone());
+            target.lx.openclaw.pending_load_agent_id = Some(target_agent_id.clone());
+        }
+        state
+            .effects
+            .push(crate::app::effects::Effect::OpenClawLoadHistory {
+                pane,
+                session_key,
+                agent_id: Some(target_agent_id),
+                silent: false,
+            });
         return true;
     }
     state
@@ -394,6 +453,9 @@ pub fn on_session_loaded_full(
 
 /// 重命名会话。
 pub fn rename_session(state: &mut AppState, pane: PaneId, session_id: &str, title: &str) -> bool {
+    if crate::app::state::is_openclaw_session(session_id) {
+        return super::openclaw::rename_openclaw_session(state, pane, session_id, title);
+    }
     super::title::cancel_session_title(state, session_id);
     if super::web::is_ai_web_session(session_id) {
         let workspace = state.chat_session_key_for_pane(pane).unwrap_or_default();
@@ -425,6 +487,9 @@ pub fn rename_session(state: &mut AppState, pane: PaneId, session_id: &str, titl
 
 /// 删除会话（有确认；先取消在途请求，等最终写入后事务级删除）。
 pub fn delete_session(state: &mut AppState, pane: PaneId, session_id: &str) -> bool {
+    if crate::app::state::is_openclaw_session(session_id) {
+        return super::openclaw::delete_openclaw_session(state, pane, session_id);
+    }
     super::title::cancel_session_title(state, session_id);
     // 在途请求先取消（事件层等 finish 后再删除）。
     if let Some(target) = state.pane_mut_anywhere(pane)

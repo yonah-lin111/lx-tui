@@ -170,11 +170,29 @@ impl Lx {
         self.mention.set_subagent_roles(roles, &masked, self.cursor);
     }
 
+    /// 切换 `@` 面板是否使用 OpenClaw 隔离目录（`Automation` 入口专用）。
+    pub fn set_openclaw_mention_active(&mut self, active: bool) {
+        let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
+        self.mention
+            .set_openclaw_active(active, &masked, self.cursor);
+    }
+
+    /// 写入 OpenClaw 隔离的 `@` 提及目录（Skills / MCP），不触碰原生槽位。
+    pub fn set_openclaw_mention_catalog(
+        &mut self,
+        skills: Vec<crate::skills::SkillEntry>,
+        mcp_servers: Vec<crate::app::prompt::McpMentionEntry>,
+    ) {
+        let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
+        self.mention
+            .set_openclaw_catalog(skills, mcp_servers, &masked, self.cursor);
+    }
+
     /// 从 `self.agents.runs` 提取当前会话存活（`running` / `idle` / `blocked`）的 subagent，
     /// 同步至 `@` 提及面板；内容变化时自动重算面板。
     pub fn sync_mention_subagent_runs(&mut self) -> bool {
-        // Agents 追问没有 `Subagents` Tab，不维护也不会显示实例集合。
-        if self.mention_minimal {
+        // Agents 追问与 Automation 不读取原生 subagent 运行实例集合。
+        if self.mention_minimal || self.entry == super::LxEntry::Automation {
             return false;
         }
         // 旁路 composer 没有自己的 `agents`，实例列表由主编辑器经
@@ -408,12 +426,12 @@ impl Lx {
         self.mention.tab()
     }
 
-    /// `@` 面板可用 Tab 集合：AI Web 仅 Files；Agents 追问不含会话态 Subagents；其余 5 项。
+    /// `@` 面板可用 Tab 集合：AI Web 仅 Files；Agents 追问与 Automation 不含 Subagents（4 项）；Native/Hybrid 5 项。
     pub fn mention_tabs(&self) -> &'static [crate::app::prompt::MentionTab] {
         use crate::app::prompt::MentionTab;
         if self.entry == super::LxEntry::AiWeb {
             &[MentionTab::Files]
-        } else if self.mention_minimal {
+        } else if self.mention_minimal || self.entry == super::LxEntry::Automation {
             &MentionTab::PROMPT_ALL
         } else {
             &MentionTab::ALL

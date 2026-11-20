@@ -5,10 +5,16 @@
 use crate::config::ai::{AiSettings, ModelSelection};
 
 pub mod composer;
+mod history;
+pub mod openclaw;
 mod parse;
 mod permission;
 
 pub use composer::{DetailCommand, DetailContext};
+#[cfg(test)]
+use history::format_date;
+pub use history::{ForkEntry, ForkPanel, HistoryEntry, HistoryPanel};
+pub use openclaw::{AUTOMATION_COMMANDS, openclaw_command_entries};
 pub use parse::{active_argument_hint, parse_btw_command, parse_rename_command, slash_trigger};
 pub(crate) use parse::{alias_prefix_score, command_score};
 pub use permission::{PermissionPicker, permission_candidates};
@@ -76,7 +82,7 @@ impl Default for PanelWindow {
 }
 
 /// `/` 面板的一条候选：保留命令或详情输入框的上下文命令。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlashEntry {
     Command(SlashCommand),
     /// 详情输入框（Agents / BTW composer）的上下文命令。
@@ -112,6 +118,14 @@ pub enum SlashCommand {
     Btw,
     /// `/permission`（别名 `/permissions`、`/sandbox`）：切换本会话沙箱模式。
     Permission,
+    /// `/agent`（别名 `/agents`）：打开 OpenClaw Agent 选择面板。
+    Agent,
+    /// `/reset`：原地重置当前 OpenClaw 会话。
+    Reset,
+    /// `/tasks`（别名 `/cron`）：打开 OpenClaw 三标签任务/定时/Agent 管控面板。
+    Tasks,
+    /// `/stop`：中止当前 OpenClaw 运行。
+    Stop,
     /// `/exit`（别名 `/quit`）：退出独立 `lx` 窗口回到 shell。
     Exit,
 }
@@ -151,6 +165,10 @@ impl SlashCommand {
             Self::Mcp => "mcp",
             Self::Btw => "btw",
             Self::Permission => "permission",
+            Self::Agent => "agent",
+            Self::Reset => "reset",
+            Self::Tasks => "tasks",
+            Self::Stop => "stop",
             Self::Exit => "exit",
         }
     }
@@ -171,6 +189,10 @@ impl SlashCommand {
             Self::Mcp => &["mcps"],
             Self::Btw => &[],
             Self::Permission => &["permissions", "sandbox"],
+            Self::Agent => &["agents"],
+            Self::Reset => &[],
+            Self::Tasks => &["cron"],
+            Self::Stop => &[],
             Self::Exit => &["quit"],
         }
     }
@@ -191,6 +213,10 @@ impl SlashCommand {
             Self::Mcp => "/mcp",
             Self::Btw => "/btw",
             Self::Permission => "/permission",
+            Self::Agent => "/agent",
+            Self::Reset => "/reset",
+            Self::Tasks => "/tasks",
+            Self::Stop => "/stop",
             Self::Exit => "/exit",
         }
     }
@@ -211,6 +237,10 @@ impl SlashCommand {
             Self::Mcp => crate::ui::text::LX_MCP_COMMAND_DESC,
             Self::Btw => crate::ui::text::LX_BTW_COMMAND_DESC,
             Self::Permission => crate::ui::text::LX_PERMISSION_COMMAND_DESC,
+            Self::Agent => crate::ui::text::LX_AGENT_COMMAND_DESC,
+            Self::Reset => crate::ui::text::LX_RESET_COMMAND_DESC,
+            Self::Tasks => crate::ui::text::LX_TASKS_COMMAND_DESC,
+            Self::Stop => crate::ui::text::LX_STOP_COMMAND_DESC,
             Self::Exit => crate::ui::text::LX_EXIT_COMMAND_DESC,
         }
     }
@@ -351,259 +381,6 @@ impl ModelPicker {
     }
 }
 
-/// `/resume` 历史列表条目。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HistoryEntry {
-    pub session_id: String,
-    pub title: String,
-    /// `active` / `closed`。
-    pub status: String,
-    pub updated_at_ms: i64,
-}
-
-/// 超过该时长改用绝对日期（对齐 opencode 的"近期相对、久远绝对"）。
-const RELATIVE_TIME_LIMIT_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-
-impl HistoryEntry {
-    /// 右侧时间列：7 天内相对时间（`just now` / `5m ago` / `3h ago` / `2d ago`），
-    /// 更早显示 `YYYY-MM-DD`。`now_ms` 由渲染层传入（`ui/` 不自己取系统时间）。
-    ///
-    /// 未来时间戳（时钟回拨）按 `just now` 处理，不显示负数。
-    pub fn time_label(&self, now_ms: i64) -> String {
-        relative_time_label(self.updated_at_ms, now_ms)
-    }
-}
-
-/// 相对时间列文案：7 天内相对、更早绝对日期；未来时间按 `just now`。
-fn relative_time_label(ms: i64, now_ms: i64) -> String {
-    let elapsed = now_ms.saturating_sub(ms);
-    if elapsed < 0 {
-        return "just now".to_string();
-    }
-    if elapsed < 60_000 {
-        return "just now".to_string();
-    }
-    if elapsed < 60 * 60 * 1000 {
-        return format!("{}m ago", elapsed / 60_000);
-    }
-    if elapsed < 24 * 60 * 60 * 1000 {
-        return format!("{}h ago", elapsed / (60 * 60 * 1000));
-    }
-    if elapsed < RELATIVE_TIME_LIMIT_MS {
-        return format!("{}d ago", elapsed / (24 * 60 * 60 * 1000));
-    }
-    format_date(ms)
-}
-
-/// 由 UTC 毫秒时间戳格式化为 `YYYY-MM-DD`（不引入时区依赖）。
-fn format_date(ms: i64) -> String {
-    let days = ms.div_euclid(86_400_000);
-    let (year, month, day) = civil_from_days(days);
-    format!("{year:04}-{month:02}-{day:02}")
-}
-
-/// 自 1970-01-01 起的天数 → 公历年月日（Howard Hinnant 的 civil_from_days）。
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let year = year_of_era + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let mp = (5 * day_of_year + 2) / 153;
-    let day = u32::try_from(day_of_year - (153 * mp + 2) / 5 + 1).unwrap_or(1);
-    let month = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).unwrap_or(1);
-    (if month <= 2 { year + 1 } else { year }, month, day)
-}
-
-/// `/resume` 历史面板。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct HistoryPanel {
-    pub entries: Vec<HistoryEntry>,
-    /// 列表是否仍在后台拉取中。
-    pub loading: bool,
-    /// 当前窗格已绑定的会话在 `entries` 中的索引（行首 `❯` 与底色标记）。
-    pub current: Option<usize>,
-    /// 计算相对时间的"现在"（UTC 毫秒），由事件循环每轮 `tick` 刷新。
-    ///
-    /// 渲染层只读它做算术，不自己取系统时间：面板停留期间 `just now` 会自然走成
-    /// `1m ago`，而 `ui/` 保持纯函数可测。
-    pub now_ms: i64,
-    /// 窗口状态（高亮/锚点/显式视口）。
-    pub window: PanelWindow,
-    /// 过滤词（输入框全文快照）；空表示不过滤。
-    pub filter: String,
-    /// 过滤后的条目索引视图（按分数排序）；空过滤时为恒等序列。
-    ///
-    /// `entries` 全量保留，因此退格删字符能恢复原列表。
-    pub filtered: Vec<usize>,
-}
-
-impl HistoryPanel {
-    /// 按 `query` 重算 `filtered`：匹配**标题或会话 id**，按分数降序、同分保持原序。
-    ///
-    /// 空查询（或全空白）恢复恒等视图（全部条目、原顺序）。时间列不参与匹配——
-    /// 它在变，参与只会让人困惑。
-    pub fn refilter(&mut self, query: &str) {
-        if self.filter != query {
-            self.filter = query.to_string();
-            self.window = PanelWindow::default();
-        }
-        if query.trim().is_empty() {
-            self.filtered = (0..self.entries.len()).collect();
-            self.clamp_window();
-            return;
-        }
-        let query = query.trim().to_lowercase();
-        let mut scored: Vec<(u32, usize)> = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| {
-                best_score(&[&entry.title, &entry.session_id], &query).map(|score| (score, index))
-            })
-            .collect();
-        scored.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
-        self.filtered = scored.into_iter().map(|(_, index)| index).collect();
-        self.clamp_window();
-    }
-
-    /// 过滤后可见的条目（按视图顺序）；供渲染与命中共用。
-    pub fn visible(&self) -> Vec<&HistoryEntry> {
-        self.filtered
-            .iter()
-            .filter_map(|index| self.entries.get(*index))
-            .collect()
-    }
-
-    /// 高亮项在 `entries` 中的真实索引（供采纳/复制/编辑读取数据）。
-    pub fn active_entry(&self) -> Option<&HistoryEntry> {
-        self.filtered
-            .get(self.window.active)
-            .and_then(|index| self.entries.get(*index))
-    }
-
-    /// 高亮项对应的 `entries` 索引（供 `current` 标记换算）。
-    pub fn active_entry_index(&self) -> Option<usize> {
-        self.filtered.get(self.window.active).copied()
-    }
-
-    /// 可见项数变化后把窗口三索引钳进新范围。
-    pub fn clamp_window(&mut self) {
-        self.window.clamp(self.filtered.len());
-    }
-
-    /// 过滤为空（有过滤词但无命中）——与「真的没有会话」不同，渲染要区分提示。
-    pub fn is_filter_empty(&self) -> bool {
-        !self.filter.trim().is_empty() && self.filtered.is_empty()
-    }
-}
-
-/// `/fork` 节点面板的一条候选项。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ForkEntry {
-    /// 选中的用户消息 id；`None` 表示首项 `Full session`。
-    pub message_id: Option<String>,
-    /// 单行截断后的展示文本；`Full session` 为空串。
-    pub label: String,
-    /// 消息创建时间；`Full session` 或未知时间为 None。
-    pub created_at_ms: Option<i64>,
-}
-
-impl ForkEntry {
-    /// 是否 `Full session`（复制全部消息、不回填输入框）。
-    pub fn is_full_session(&self) -> bool {
-        self.message_id.is_none()
-    }
-
-    /// 右侧时间列；`Full session` 或未知时间返回空串。
-    pub fn time_label(&self, now_ms: i64) -> String {
-        self.created_at_ms
-            .map(|created_at_ms| relative_time_label(created_at_ms, now_ms))
-            .unwrap_or_default()
-    }
-}
-
-/// `/fork` 节点面板。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ForkPanel {
-    /// 首项固定 `Full session`，其余为用户聊天消息（最新在上）。
-    pub entries: Vec<ForkEntry>,
-    /// 窗口状态（高亮/锚点/显式视口）。
-    pub window: PanelWindow,
-    /// 过滤词（输入框全文快照）；空表示不过滤。
-    pub filter: String,
-    /// 过滤后的条目索引视图；`Full session` 恒在首位。
-    pub filtered: Vec<usize>,
-    /// 计算相对时间的"现在"（UTC 毫秒），由事件循环每轮 `tick` 刷新。
-    pub now_ms: i64,
-}
-
-impl ForkPanel {
-    /// 按 `query` 重算 `filtered`：`Full session` 恒定保留在首位，其余按消息文本匹配。
-    ///
-    /// 空查询恢复全量顺序且高亮首项；有搜索词且命中消息时默认高亮第一条匹配项（避免回车误克隆全量）。
-    pub fn refilter(&mut self, query: &str) {
-        let filter_changed = self.filter != query;
-        if filter_changed {
-            self.filter = query.to_string();
-        }
-        let mut filtered = if self.entries.is_empty() {
-            Vec::new()
-        } else {
-            vec![0]
-        };
-        let query_trimmed = query.trim();
-        if query_trimmed.is_empty() {
-            filtered.extend(1..self.entries.len());
-        } else {
-            let query = query_trimmed.to_lowercase();
-            let mut scored: Vec<(u32, usize)> = self
-                .entries
-                .iter()
-                .enumerate()
-                .skip(1)
-                .filter_map(|(index, entry)| {
-                    command_score(&entry.label.to_lowercase(), &query).map(|score| (score, index))
-                })
-                .collect();
-            scored.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
-            filtered.extend(scored.into_iter().map(|(_, index)| index));
-        }
-        self.filtered = filtered;
-        if filter_changed {
-            let default_active = if !query_trimmed.is_empty() && self.filtered.len() > 1 {
-                1
-            } else {
-                0
-            };
-            self.window = PanelWindow::new(default_active);
-        }
-        self.clamp_window();
-    }
-
-    /// 过滤后可见的条目（按视图顺序）；供渲染与命中共用。
-    pub fn visible(&self) -> Vec<&ForkEntry> {
-        self.filtered
-            .iter()
-            .filter_map(|index| self.entries.get(*index))
-            .collect()
-    }
-
-    /// 当前高亮项。
-    pub fn active_entry(&self) -> Option<&ForkEntry> {
-        self.filtered
-            .get(self.window.active)
-            .and_then(|index| self.entries.get(*index))
-    }
-
-    /// 可见项数变化后把窗口三索引钳进新范围。
-    pub fn clamp_window(&mut self) {
-        self.window.clamp(self.filtered.len());
-    }
-}
-
 impl ModelPicker {
     /// 按 `query` 重算 `filtered`：只在**第一级**（模型列表）生效，匹配
     /// **模型名或 provider 名**。
@@ -731,6 +508,12 @@ pub enum SlashPanel {
     Mcp(Box<crate::app::state::lx::mcp::McpPanel>),
     /// `/permission` 沙箱模式选择。
     Permission(Box<PermissionPicker>),
+    /// `/agent` OpenClaw Agent 选择面板。
+    OpenClawAgent(Box<super::openclaw::OpenClawAgentPanel>),
+    /// `/tasks` OpenClaw 三标签任务/定时/Agent 管控面板。
+    OpenClawTask(Box<super::openclaw::OpenClawTaskPanel>),
+    /// Automation 排队消息展开面板。
+    OpenClawQueue(Box<super::openclaw::OpenClawQueuePanel>),
 }
 
 impl SlashPanel {
@@ -747,7 +530,8 @@ impl SlashPanel {
             .collect()
     }
 
-    /// 按 lx 入口裁剪命令候选：AI Web 开放 `/model`、`/new`、`/resume`、`/rewind`、`/rename`。
+    /// 按 lx 入口裁剪命令候选：AI Web 开放 `/model`、`/new`、`/resume`、`/rewind`、`/rename`；
+    /// Automation 开放 OpenClaw TUI 交互命令集合。
     pub fn command_entries_for(entry: super::LxEntry, query: &str) -> Vec<SlashEntry> {
         if entry == super::LxEntry::AiWeb {
             Self::commands_matching(query)
@@ -765,6 +549,8 @@ impl SlashPanel {
                 })
                 .map(SlashEntry::Command)
                 .collect()
+        } else if entry == super::LxEntry::Automation {
+            openclaw::openclaw_command_entries(query)
         } else {
             Self::command_entries(query)
         }
@@ -816,6 +602,9 @@ impl SlashPanel {
             Self::Report(panel) => panel.len(),
             Self::Mcp(panel) => panel.filtered.len(),
             Self::Permission(picker) => picker.candidate_count(),
+            Self::OpenClawAgent(panel) => panel.entries.len(),
+            Self::OpenClawTask(_) => 0,
+            Self::OpenClawQueue(panel) => panel.items.len(),
         }
     }
 
@@ -831,6 +620,9 @@ impl SlashPanel {
             Self::Report(panel) => panel.window,
             Self::Mcp(panel) => panel.window,
             Self::Permission(picker) => picker.window,
+            Self::OpenClawAgent(panel) => panel.window,
+            Self::OpenClawTask(panel) => PanelWindow::new(panel.selected),
+            Self::OpenClawQueue(panel) => panel.window,
         }
     }
 
@@ -858,6 +650,9 @@ impl SlashPanel {
             Self::Report(_) => None,
             Self::Mcp(_) => None,
             Self::Permission(picker) => picker.current_index(),
+            Self::OpenClawAgent(panel) => panel.current,
+            Self::OpenClawTask(_) => None,
+            Self::OpenClawQueue(_) => None,
         }
     }
 
@@ -875,6 +670,12 @@ impl SlashPanel {
             Self::Report(panel) => panel.window = window,
             Self::Mcp(panel) => panel.window = window,
             Self::Permission(picker) => picker.window = window,
+            Self::OpenClawAgent(panel) => panel.sync_window(window),
+            Self::OpenClawTask(panel) => {
+                panel.selected = window.active;
+                panel.window = window;
+            }
+            Self::OpenClawQueue(panel) => panel.sync_window(window),
         }
     }
 

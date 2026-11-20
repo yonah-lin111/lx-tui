@@ -14,6 +14,7 @@ pub mod git;
 pub mod input;
 pub mod logging;
 pub mod mcp;
+pub mod openclaw;
 pub mod platform;
 pub mod pty;
 pub mod settings;

@@ -24,6 +24,7 @@ mod history;
 pub mod mcp;
 pub mod mention;
 pub mod model_switch;
+pub mod openclaw;
 mod panels;
 pub mod permission_switch;
 pub mod recap;
@@ -66,6 +67,12 @@ pub use detail::{
 pub use mcp::{McpCatalogEntry, McpPanel, McpPanelEntry, McpRuntimeState, McpServerState};
 pub use mention::{LxMention, LxMentionView, SubagentMentionItem, SubagentRunMentionEntry};
 pub use model_switch::{LxModelSwitch, ModelSwitchNoticeView};
+pub use openclaw::{
+    LxOpenClawState, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawMsgRef,
+    OpenClawQueuePanel, OpenClawSendMode, OpenClawTaskPanel, OpenClawTaskScope, OpenClawTaskTab,
+    QueuedOpenClawMessage, format_openclaw_session_id, is_openclaw_session,
+    is_protected_main_session, openclaw_session_key,
+};
 pub use permission_switch::{LxPermissionSwitch, PermissionSwitchNoticeView};
 pub use recap::{LxRecap, MessageRecapView, RecapPending};
 pub use report::{ReportAction, ReportPanel};
@@ -210,6 +217,8 @@ pub struct Lx {
     pub sandbox_allow_all: bool,
     /// 旁路问答（`/btw`）视图缓存：按主 QA 隔离的线程与独立草稿。
     pub btw: LxBtw,
+    /// `Automation`（OpenClaw）窗格级状态、发送策略与待发队列。
+    pub openclaw: LxOpenClawState,
     /// 纯文本缓冲：不识别 shell 前缀、不弹 markdown/提及/斜杠面板。
     plain: bool,
     /// 旁路输入缓冲：不识别 shell 前缀（其余编辑/提及/markdown 面板保持）。
@@ -357,6 +366,7 @@ impl Lx {
             sandbox_prefix_rules: Vec::new(),
             sandbox_allow_all: false,
             btw: LxBtw::default(),
+            openclaw: LxOpenClawState::default(),
             plain,
             no_shell: false,
             mention_runs_external: false,
@@ -612,11 +622,11 @@ impl Lx {
 
     /// 新插入的文本若以首个非空白 `!`/`！` 开头，吸收该标记并进入 shell 模式。
     ///
-    /// `AI Web` 模式下不支持本地 shell，保持普通对话输入。
+    /// `AI Web` 与 `Automation` 模式下不支持本地 shell，保持普通对话输入。
     pub(super) fn adopt_shell_prefix(&mut self) {
         if self.plain
             || self.no_shell
-            || self.entry == LxEntry::AiWeb
+            || matches!(self.entry, LxEntry::AiWeb | LxEntry::Automation)
             || self.input_mode == LxInputMode::Shell
         {
             return;
@@ -888,9 +898,12 @@ impl Lx {
         self.refresh_panel();
     }
 
-    /// 仅支持本地命令的主聊天输入框按首部 `!`/`！` 解析模式；`plain`/`no_shell`/`AiWeb` 保留原文。
+    /// 仅支持本地命令的主聊天输入框按首部 `!`/`！` 解析模式；`plain`/`no_shell`/`AiWeb`/`Automation` 保留原文。
     fn resolve_input_mode(&self, text: &str) -> (LxInputMode, String) {
-        if !self.plain && !self.no_shell && self.entry != LxEntry::AiWeb {
+        if !self.plain
+            && !self.no_shell
+            && !matches!(self.entry, LxEntry::AiWeb | LxEntry::Automation)
+        {
             shell::split_mode(text)
         } else {
             (LxInputMode::Chat, text.to_string())

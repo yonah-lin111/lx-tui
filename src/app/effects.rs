@@ -539,6 +539,149 @@ pub enum Effect {
     RestartPanePty { pane: crate::tiling::PaneId },
     /// 旁路问答（`/btw`）：加载 QA 列表/线程、提交问题与停止在途回答。
     Btw(BtwEffect),
+    // ===== OpenClaw / Automation =====
+    /// 向 OpenClaw Gateway 发送对话消息（含多模态附件与 Steer/Interrupt queueMode）。
+    OpenClawSend {
+        pane: crate::tiling::PaneId,
+        session_key: String,
+        agent_id: String,
+        message: String,
+        attachment_paths: Vec<PathBuf>,
+        queue_mode: Option<String>,
+        idempotency_key: String,
+    },
+    /// 在 OpenClaw Gateway 创建新会话（`/new` 或空白页首轮发送前）。
+    OpenClawCreateSession {
+        pane: crate::tiling::PaneId,
+        agent_id: String,
+    },
+    /// 中止 OpenClaw 会话当前运行（`/stop` 或切换入口/Agent）。
+    OpenClawAbort {
+        pane: crate::tiling::PaneId,
+        session_key: String,
+        run_id: Option<String>,
+    },
+    /// 拉取 OpenClaw 会话列表（`/resume`）。
+    OpenClawListSessions {
+        pane: crate::tiling::PaneId,
+        agent_id: Option<String>,
+    },
+    /// 拉取 OpenClaw 会话历史（含 `inFlightRun` 恢复）。
+    ///
+    /// `silent = true` 时仅后台回填 Gateway `entry_id` 与用量元数据，不闪烁 loading 态也不重置消息视图。
+    OpenClawLoadHistory {
+        pane: crate::tiling::PaneId,
+        session_key: String,
+        agent_id: Option<String>,
+        silent: bool,
+    },
+    /// 修补 OpenClaw 会话元数据（重命名 `label` 或切换 `model`）。
+    OpenClawPatchSession {
+        pane: crate::tiling::PaneId,
+        session_key: String,
+        label: Option<String>,
+        model: Option<String>,
+    },
+    /// 删除 OpenClaw 非主会话。
+    OpenClawDeleteSession {
+        pane: crate::tiling::PaneId,
+        session_key: String,
+    },
+    /// 原地重置 OpenClaw 会话（`/reset`）。
+    OpenClawResetSession {
+        pane: crate::tiling::PaneId,
+        session_key: String,
+        agent_id: Option<String>,
+    },
+    /// 压缩 OpenClaw 会话上下文（`/compact`）。
+    OpenClawCompactSession {
+        pane: crate::tiling::PaneId,
+        session_key: String,
+    },
+    /// 回退 OpenClaw 会话到指定节点（`/rewind`）并将消息原文回填输入框。
+    OpenClawRewindSession {
+        pane: crate::tiling::PaneId,
+        session_key: String,
+        agent_id: Option<String>,
+        entry_id: String,
+        refill_text: String,
+    },
+    /// 从 OpenClaw 会话分叉出新会话（`/fork`）。
+    OpenClawForkSession {
+        pane: crate::tiling::PaneId,
+        session_key: String,
+        agent_id: Option<String>,
+        entry_id: Option<String>,
+        refill_text: Option<String>,
+    },
+    /// 刷新指定 Agent 的 OpenClaw `@` 引用目录（Skills 与 MCP 服务）。
+    OpenClawRefreshMentionCatalog { agent_id: Option<String> },
+    /// 刷新全局后台任务与 Cron 定时列表。
+    OpenClawRefreshTasksAndCron,
+    /// 加载指定 Cron 任务的近期执行历史（`cron.runs`）。
+    OpenClawLoadCronRuns { job_id: String },
+    /// 取消运行中的 OpenClaw 后台任务。
+    OpenClawCancelTask { task_id: String },
+    /// 重试失败的 OpenClaw 后台任务。
+    OpenClawRetryTask { task_id: String },
+    /// 清除已完成/失败的 OpenClaw 后台任务记录。
+    OpenClawDismissTask { task_id: String },
+    /// 立即触发一次 Cron 任务。
+    OpenClawRunCronNow { job_id: String },
+    /// 启用或暂停 Cron 任务。
+    OpenClawToggleCron { job_id: String, enabled: bool },
+    /// 删除 Cron 任务。
+    OpenClawRemoveCron { job_id: String },
+    /// 回投 OpenClaw 工具执行审批裁决（`exec.approval.resolve`）。
+    OpenClawResolveApproval { id: String, decision: String },
+    /// 回投 OpenClaw 交互提问答案（`question.resolve`）。
+    OpenClawResolveQuestion {
+        id: String,
+        answers: serde_json::Value,
+    },
+    /// 从本机 `~/.openclaw/openclaw.json` 自动探测并热重载连接。
+    OpenClawAutoDetect { pane: crate::tiling::PaneId },
+    /// 触发 OpenClaw WS 立即重连。
+    OpenClawReconnect,
+    /// 在浏览器打开设置页 `OpenClaw` 标签（`#/settings?tab=openclaw`）。
+    OpenOpenClawSettings,
+    /// 应用失焦时发送 OS 原生桌面通知。
+    SendDesktopNotification { title: String, body: String },
+}
+
+impl Effect {
+    /// 是否属于 OpenClaw / Automation 网络与通知效应（由事件层分流执行，绝不入 SQLite 泵）。
+    pub fn is_openclaw(&self) -> bool {
+        matches!(
+            self,
+            Self::OpenClawSend { .. }
+                | Self::OpenClawCreateSession { .. }
+                | Self::OpenClawAbort { .. }
+                | Self::OpenClawListSessions { .. }
+                | Self::OpenClawLoadHistory { .. }
+                | Self::OpenClawPatchSession { .. }
+                | Self::OpenClawDeleteSession { .. }
+                | Self::OpenClawResetSession { .. }
+                | Self::OpenClawCompactSession { .. }
+                | Self::OpenClawRewindSession { .. }
+                | Self::OpenClawForkSession { .. }
+                | Self::OpenClawRefreshMentionCatalog { .. }
+                | Self::OpenClawRefreshTasksAndCron
+                | Self::OpenClawLoadCronRuns { .. }
+                | Self::OpenClawCancelTask { .. }
+                | Self::OpenClawRetryTask { .. }
+                | Self::OpenClawDismissTask { .. }
+                | Self::OpenClawRunCronNow { .. }
+                | Self::OpenClawToggleCron { .. }
+                | Self::OpenClawRemoveCron { .. }
+                | Self::OpenClawResolveApproval { .. }
+                | Self::OpenClawResolveQuestion { .. }
+                | Self::OpenClawAutoDetect { .. }
+                | Self::OpenClawReconnect
+                | Self::OpenOpenClawSettings
+                | Self::SendDesktopNotification { .. }
+        )
+    }
 }
 
 /// 旁路问答的一次受控操作（IO 只由事件层执行）。

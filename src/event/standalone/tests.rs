@@ -99,7 +99,20 @@ fn title_uses_selected_lx_mode_and_strips_control_characters() {
     assert_eq!(desired_title(&state), "lx-hybrid");
 
     state.pane_mut_anywhere(pane).expect("pane").lx.entry = LxEntry::Automation;
-    assert_eq!(desired_title(&state), "lx-automation");
+    assert_eq!(desired_title(&state), "lx-automation:main");
+
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.openclaw.selected_agent = "lily".into();
+        target.lx.chat.set_session_title(Some("Daily brief".into()));
+    }
+    assert_eq!(desired_title(&state), "lx-automation:lily · Daily brief");
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .set_session_title(None);
 
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");

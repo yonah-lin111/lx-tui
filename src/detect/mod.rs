@@ -415,10 +415,13 @@ pub const LX_MODE_LABELS: [&str; 6] = [
     "lx-web-grok",
 ];
 
-/// 从终端 OSC 标题中提取独立 `lx` 的当前模式标签（如 `lx-native` 或 `lx-native · Fix auth`）。
+/// 从终端 OSC 标题中提取独立 `lx` 的当前模式标签（如 `lx-native`、`lx-automation:lily` 或 `lx-native · Fix auth`）。
 pub fn parse_lx_mode_title(title: Option<&str>) -> Option<&'static str> {
     let raw = title?.trim();
     let head = raw.split(" · ").next()?.trim();
+    if head.starts_with("lx-automation:") {
+        return Some("lx-automation");
+    }
     LX_MODE_LABELS.into_iter().find(|&label| label == head)
 }
 

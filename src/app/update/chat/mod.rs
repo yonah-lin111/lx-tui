@@ -28,6 +28,8 @@ mod fork;
 mod loading;
 pub mod mcp;
 pub mod model_switch;
+pub mod openclaw;
+pub mod openclaw_tasks;
 pub mod permission_switch;
 mod process;
 pub mod recap;
@@ -35,6 +37,7 @@ pub mod report_fill;
 pub mod rewind;
 mod session;
 mod slash;
+mod slash_model;
 mod steer;
 mod stop;
 pub(crate) mod subagent;
@@ -91,6 +94,16 @@ pub use mcp::{
     refresh_all_open_mcp_panels, refresh_pane_mcp_panel, toggle_mcp_entry,
 };
 pub use model_switch::{set_switches as set_model_switches, toggle_model_switch};
+pub use openclaw::{
+    auto_detect_openclaw, extract_openclaw_attachment_paths, handle_openclaw_event,
+    open_queue_panel, recall_last_queued_message, try_send_openclaw,
+};
+pub use openclaw_tasks::{
+    apply_task_panel_input, click_openclaw_task_row, dismiss_openclaw_alert,
+    jump_to_openclaw_alert, on_openclaw_cron_event, on_openclaw_session_message,
+    on_openclaw_task_event, open_tasks_panel, select_openclaw_task_tab, tick_openclaw_alert,
+    toggle_openclaw_task_scope,
+};
 pub use permission_switch::{
     apply_sandbox_changed, set_sandbox_rules, set_switches as set_permission_switches,
     sync_session_sandbox_mode, toggle_permission_switch,
@@ -188,6 +201,11 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
         .is_some_and(|target| state.is_lx_pane(pane) && !target.lx.input.trim().is_empty());
     if has_non_empty_lx_draft && session::block_if_session_loading(state, pane, true) {
         return true;
+    }
+    if state.pane_anywhere(pane).is_some_and(|target| {
+        state.is_lx_pane(pane) && target.lx.entry == crate::app::state::LxEntry::Automation
+    }) {
+        return openclaw::try_send_openclaw(state, pane);
     }
     // `/btw` 在排队/steer 之前拦截：生成期间也必须进入旁路，不注入主任务。
     if btw::try_submit_btw_command(state, pane) {
@@ -813,6 +831,12 @@ pub fn escape_stop(state: &mut AppState, pane: PaneId) -> bool {
 
 /// 停止生成：Esc 双击确认后触发；流取消后走正常 Finishing 收尾。
 pub fn stop_stream(state: &mut AppState, pane: PaneId) -> bool {
+    if state
+        .pane_anywhere(pane)
+        .is_some_and(|target| target.lx.entry == crate::app::state::LxEntry::Automation)
+    {
+        return openclaw::stop_openclaw_run(state, pane);
+    }
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };

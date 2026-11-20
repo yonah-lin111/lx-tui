@@ -405,3 +405,139 @@ pub fn session_title_badge(palette_index: u8) -> Style {
         .bg(bg)
         .remove_modifier(Modifier::BOLD | Modifier::DIM | Modifier::REVERSED | Modifier::HIDDEN)
 }
+
+// ===== OpenClaw / Automation 模式语义样式 Token =====
+
+/// 欢迎页 OpenClaw Agent 标签样式：当前选中高亮强调色加粗，其余次要色。
+pub fn openclaw_agent_pill(active: bool) -> Style {
+    if active {
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        muted()
+    }
+}
+
+/// OpenClaw 连接指示点：已连接（绿）。
+pub fn openclaw_dot_connected() -> Style {
+    Style::default().fg(Color::Green)
+}
+
+/// OpenClaw 连接指示点：连接中 / 重连中（黄）。
+pub fn openclaw_dot_reconnecting() -> Style {
+    Style::default().fg(Color::Yellow)
+}
+
+/// OpenClaw 连接指示点：错误离线（红）。
+pub fn openclaw_dot_offline() -> Style {
+    Style::default().fg(Color::Red)
+}
+
+/// OpenClaw 连接指示点：未配置 / 已禁用（次要灰）。
+pub fn openclaw_dot_muted() -> Style {
+    muted()
+}
+
+/// 按 OpenClaw 连接状态取语义指示点样式。
+pub fn openclaw_conn_dot(status: &crate::openclaw::OpenClawConnStatus) -> Style {
+    use crate::openclaw::{OpenClawConnStatus, OpenClawDisconnectReason};
+    match status {
+        OpenClawConnStatus::Connected => openclaw_dot_connected(),
+        OpenClawConnStatus::Connecting | OpenClawConnStatus::Reconnecting { .. } => {
+            openclaw_dot_reconnecting()
+        }
+        OpenClawConnStatus::Disconnected(
+            OpenClawDisconnectReason::Disabled | OpenClawDisconnectReason::NotConfigured,
+        ) => openclaw_dot_muted(),
+        OpenClawConnStatus::Disconnected(_) => openclaw_dot_offline(),
+    }
+}
+
+/// 运行中输入框底边框发送策略徽标样式（去 DIM 保证边框上清晰可辨）。
+pub fn openclaw_send_mode(mode: crate::app::state::OpenClawSendMode) -> Style {
+    use crate::app::state::OpenClawSendMode;
+    let fg = match mode {
+        OpenClawSendMode::Steer => Color::Cyan,
+        OpenClawSendMode::Queue => Color::Yellow,
+        OpenClawSendMode::Interrupt => Color::Red,
+    };
+    Style::default()
+        .fg(fg)
+        .remove_modifier(Modifier::DIM)
+        .remove_modifier(Modifier::BOLD)
+}
+
+/// 顶部应用内提醒横幅边框样式。
+pub fn openclaw_alert_border() -> Style {
+    Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// 顶部应用内提醒横幅标题样式。
+pub fn openclaw_alert_title() -> Style {
+    Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// 顶部应用内提醒横幅正文样式。
+pub fn openclaw_alert_body() -> Style {
+    Style::default()
+}
+
+/// 顶部应用内提醒横幅主按钮样式（`[ ↵ Open ]`）。
+pub fn openclaw_alert_button_primary() -> Style {
+    super::button_primary()
+}
+
+/// 顶部应用内提醒横幅关闭按钮样式（`[ × ]`）。
+pub fn openclaw_alert_button_secondary() -> Style {
+    super::button_secondary()
+}
+
+/// `/tasks` 三标签面板顶栏标签样式。
+pub fn openclaw_tasks_tab(active: bool) -> Style {
+    if active {
+        super::right_tab_active()
+    } else {
+        muted()
+    }
+}
+
+/// `/tasks` 三标签面板作用域切换胶囊样式。
+pub fn openclaw_tasks_scope_pill() -> Style {
+    Style::default()
+        .fg(Color::Cyan)
+        .remove_modifier(Modifier::DIM)
+}
+
+/// `/tasks` 面板行内状态标记样式。
+pub fn openclaw_tasks_row_status(active: bool, failed: bool) -> Style {
+    if failed {
+        openclaw_dot_offline()
+    } else if active {
+        openclaw_dot_connected()
+    } else {
+        muted()
+    }
+}
+
+/// 欢迎页离线/引导卡边框样式。
+pub fn openclaw_guide_border(is_error: bool) -> Style {
+    if is_error {
+        Style::default().fg(Color::Yellow)
+    } else {
+        Style::default().fg(Color::Cyan)
+    }
+}
+
+/// 欢迎页离线/引导卡操作按钮样式。
+pub fn openclaw_guide_button(primary: bool) -> Style {
+    if primary {
+        super::button_primary()
+    } else {
+        super::button_secondary()
+    }
+}

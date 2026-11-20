@@ -5,9 +5,16 @@
 
 pub mod ai;
 pub mod mcp;
+pub mod openclaw;
 pub mod sandbox;
 pub mod skills;
 pub mod subagents;
+
+pub use openclaw::{
+    DEFAULT_GATEWAY_URL, LocalOpenClawDetection, OpenClawSettings, detect_local_openclaw,
+    detect_local_openclaw_from, effective_connection_params, load_openclaw, load_openclaw_from,
+    openclaw_config_path, save_openclaw, save_openclaw_to, validate as validate_openclaw,
+};
 
 use std::fmt;
 use std::path::{Path, PathBuf};

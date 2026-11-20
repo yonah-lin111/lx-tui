@@ -11,6 +11,7 @@ nav.side button.active { background: var(--active); color: var(--text); font-wei
 .view { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
 .view.hidden { display: none; }
 #view-general, #view-model, #view-sandbox { overflow-y: auto; }
+#view-openclaw { overflow-y: auto; }
 h2 { font-size: 16px; margin: 0 0 16px; }
 .view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
 .view-head h2 { margin: 0; }
@@ -186,3 +187,5 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 #preset-form-fields .field-wide { grid-column: 1 / -1; }
 #prov-name[readonly] { opacity: 0.7; }
 #log_path { overflow-wrap: anywhere; word-break: break-all; }
+#openclaw-guide { margin: 0 0 12px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+#openclaw-test-result { margin: 4px 0 0; }

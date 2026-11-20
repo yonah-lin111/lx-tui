@@ -53,3 +53,6 @@ pub(crate) fn handle_mouse_event(
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests;
