@@ -16,7 +16,10 @@ use crate::openclaw::OpenClawHistoryPage;
 use crate::tiling::PaneId;
 use crate::ui::text;
 
-use super::{resolved_agent_id, show_openclaw_toast, stop_openclaw_run};
+use super::{
+    clamp_openclaw_title, format_openclaw_model_label, resolved_agent_id, show_openclaw_toast,
+    stop_openclaw_run,
+};
 
 /// `/agent`：打开 OpenClaw Agent 选择面板。
 pub fn open_agent_picker(state: &mut AppState, pane: PaneId) -> bool {
@@ -391,29 +394,69 @@ pub fn confirm_openclaw_rewind(
     let Some(session_key) = openclaw_session_key(&selected.session_id).map(str::to_string) else {
         return false;
     };
-    let (entry_id, agent_id) = {
+    let (entry_id, agent_id, is_earliest) = {
         let Some(target) = state.pane_anywhere(pane) else {
             return false;
         };
-        let Some(meta) = target
+        let first_user_id = target
             .lx
-            .openclaw
-            .message_meta
-            .get(&selected.user_message_id)
-        else {
-            show_openclaw_toast(
-                state,
-                pane,
-                ToastKind::Warning,
-                text::OPENCLAW_REWIND_UNAVAILABLE,
-            );
-            return true;
+            .chat
+            .messages
+            .iter()
+            .find(|m| m.role == "user" && !m.is_user_shell())
+            .map(|m| m.id.as_str());
+        let is_earliest = first_user_id == Some(selected.user_message_id.as_str());
+        let entry_id = if is_earliest {
+            String::new()
+        } else {
+            let Some(meta) = target
+                .lx
+                .openclaw
+                .message_meta
+                .get(&selected.user_message_id)
+            else {
+                show_openclaw_toast(
+                    state,
+                    pane,
+                    ToastKind::Warning,
+                    text::OPENCLAW_REWIND_UNAVAILABLE,
+                );
+                return true;
+            };
+            meta.entry_id.clone()
         };
         (
-            meta.entry_id.clone(),
+            entry_id,
             Some(resolved_agent_id(state, &target.lx)),
+            is_earliest,
         )
     };
+
+    if is_earliest {
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.rewind.panel = None;
+            target.lx.slash = None;
+            if !is_protected_main_session(&session_key) {
+                target.lx.openclaw.pending_delete_refill =
+                    Some((session_key.clone(), selected.user_text.clone()));
+            } else {
+                target.lx.openclaw.pending_rewind_refill =
+                    Some((session_key.clone(), selected.user_text.clone()));
+            }
+        }
+        if !is_protected_main_session(&session_key) {
+            state
+                .effects
+                .push(Effect::OpenClawDeleteSession { pane, session_key });
+        } else {
+            state.effects.push(Effect::OpenClawResetSession {
+                pane,
+                session_key,
+                agent_id,
+            });
+        }
+        return true;
+    }
 
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.openclaw.pending_rewind_refill =
@@ -498,13 +541,30 @@ pub fn on_openclaw_history_loaded(
     page: &OpenClawHistoryPage,
 ) -> bool {
     let session_id = format_openclaw_session_id(&page.session_key);
-    let session_title = state
+    let session_row = state
         .openclaw
         .sessions
         .iter()
-        .find(|s| s.key == page.session_key)
-        .and_then(|s| s.label.clone().or_else(|| s.derived_title.clone()));
-    let agent_id = state
+        .find(|s| s.key == page.session_key);
+    let session_title = session_row
+        .and_then(|s| {
+            s.label
+                .as_deref()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            page.messages
+                .iter()
+                .find(|m| m.role == "user")
+                .and_then(|m| clamp_openclaw_title(&m.text))
+        })
+        .or_else(|| {
+            session_row.and_then(|s| s.derived_title.as_deref().and_then(clamp_openclaw_title))
+        });
+
+    let pane_agent_id = state
         .pane_anywhere(pane)
         .map(|p| resolved_agent_id(state, &p.lx))
         .unwrap_or_else(|| "main".to_string());
@@ -512,8 +572,34 @@ pub fn on_openclaw_history_loaded(
         .openclaw
         .agents
         .iter()
-        .find(|a| a.id == agent_id)
+        .find(|a| a.id == pane_agent_id)
         .and_then(|a| a.model.clone());
+    let pane_model_override = page.model.clone().or_else(|| {
+        state
+            .pane_anywhere(pane)
+            .and_then(|p| p.lx.openclaw.model_override.clone())
+    });
+    let fallback_model = pane_model_override.or(agent_model);
+    let inferred_agent = crate::openclaw::infer_agent_from_session_key(&page.session_key);
+    let msg_model_labels: Vec<Option<String>> = page
+        .messages
+        .iter()
+        .map(|item| {
+            if item.role == "user" {
+                return None;
+            }
+            let msg_agent = item
+                .agent_id
+                .as_deref()
+                .or(inferred_agent.as_deref())
+                .unwrap_or(&pane_agent_id);
+            let msg_model = item.model.as_deref().or(fallback_model.as_deref());
+            format_openclaw_model_label(state, msg_agent, item.provider.as_deref(), msg_model)
+        })
+        .collect();
+    let in_flight_agent = inferred_agent.as_deref().unwrap_or(&pane_agent_id);
+    let in_flight_model_label =
+        format_openclaw_model_label(state, in_flight_agent, None, fallback_model.as_deref());
 
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
@@ -536,7 +622,6 @@ pub fn on_openclaw_history_loaded(
     target.lx.chat.context_tokens = page.context_tokens;
 
     let mut turn_index: i64 = 0;
-    let model_label = target.lx.openclaw.model_override.clone().or(agent_model);
 
     for (idx, item) in page.messages.iter().enumerate() {
         let sequence = i64::try_from(idx + 1).unwrap_or(1);
@@ -572,8 +657,9 @@ pub fn on_openclaw_history_loaded(
                     kind: PartKind::Reasoning,
                     content: thinking.to_string(),
                     provider_metadata_json: None,
-                    started_at_ms: item.timestamp_ms,
-                    ended_at_ms: item.timestamp_ms,
+                    // 重载历史不含起止耗时，置空以避免拼出假 `0ms`
+                    started_at_ms: None,
+                    ended_at_ms: None,
                     completed_at_ms: Some(item.timestamp_ms.unwrap_or(1)),
                 },
             });
@@ -643,6 +729,21 @@ pub fn on_openclaw_history_loaded(
             })
             .collect();
 
+        let (input_tokens, output_tokens, cache_read_tokens, turn_output_tokens) = if item.role
+            != "user"
+            && let Some(u) = item.usage
+        {
+            let inp = i64::try_from(u.input_tokens).ok().filter(|&n| n > 0);
+            let out = i64::try_from(u.output_tokens).ok().filter(|&n| n > 0);
+            let cache = i64::try_from(u.cache_read_tokens).ok().filter(|&n| n > 0);
+            (inp, out, cache, out)
+        } else {
+            (None, None, None, None)
+        };
+        let duration_ms = (item.role != "user")
+            .then_some(item.duration_ms.filter(|&ms| ms > 0))
+            .flatten();
+
         target.lx.chat.messages.push(ChatMessageView {
             sequence,
             id: msg_id,
@@ -652,14 +753,14 @@ pub fn on_openclaw_history_loaded(
             turn_index,
             shell: None,
             steps,
-            model_label: (item.role != "user").then(|| model_label.clone()).flatten(),
+            model_label: msg_model_labels.get(idx).cloned().flatten(),
             error_code: None,
-            input_tokens: None,
-            output_tokens: None,
-            cache_read_tokens: None,
-            turn_output_tokens: None,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            turn_output_tokens,
             decode_ms: None,
-            duration_ms: None,
+            duration_ms,
             reports: Vec::new(),
             attachments,
             turn_context: None,
@@ -711,7 +812,7 @@ pub fn on_openclaw_history_loaded(
             turn_index: turn_index.saturating_add(1),
             shell: None,
             steps,
-            model_label,
+            model_label: in_flight_model_label,
             error_code: None,
             input_tokens: None,
             output_tokens: None,

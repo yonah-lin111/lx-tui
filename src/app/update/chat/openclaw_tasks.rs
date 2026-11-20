@@ -467,34 +467,54 @@ pub fn on_openclaw_cron_event(
     )
 }
 
-/// 焦点感知：`session.message` 事件到达（仅助手非本端消息触发后台提醒）。
-pub fn on_openclaw_session_message(
+/// 焦点感知：`task` 事件到达（仅终态任务触发后台提醒）。
+pub fn on_openclaw_task_event(
     state: &mut AppState,
-    session_key: &str,
-    agent_id: Option<&str>,
-    role: &str,
-    preview_text: &str,
-    sender_is_owner: bool,
+    action: &str,
+    task: Option<&OpenClawTaskRow>,
 ) -> bool {
-    if role != "assistant" || sender_is_owner {
+    if action == "deleted" {
         return false;
     }
-    let body = preview_text.trim();
-    if body.is_empty() {
+    let Some(task) = task else {
+        return false;
+    };
+    let status = task.status.trim().to_ascii_lowercase();
+    if !matches!(status.as_str(), "completed" | "done" | "failed" | "error") {
         return false;
     }
-    let title = agent_id
-        .filter(|s| !s.trim().is_empty())
-        .map(|a| format!("{} · {a}", text::OPENCLAW_ALERT_PREFIX))
-        .unwrap_or_else(|| text::OPENCLAW_ALERT_PREFIX.to_string());
+    let title = if task.title.trim().is_empty() {
+        text::OPENCLAW_ALERT_PREFIX.to_string()
+    } else {
+        format!("{} · {}", text::OPENCLAW_ALERT_PREFIX, task.title.trim())
+    };
+    let body = task
+        .summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| task.status.trim())
+        .to_string();
 
     route_notification(
         state,
         title,
-        body.to_string(),
-        Some(session_key.to_string()),
-        agent_id.map(str::to_string),
+        body,
+        task.session_key.clone(),
+        task.agent_id.clone(),
     )
+}
+
+/// 焦点感知：`session.message` 事件到达（普通聊天回复不触发应用内横幅或桌面通知）。
+pub fn on_openclaw_session_message(
+    _state: &mut AppState,
+    _session_key: &str,
+    _agent_id: Option<&str>,
+    _role: &str,
+    _preview_text: &str,
+    _sender_is_owner: bool,
+) -> bool {
+    false
 }
 
 fn route_notification(
@@ -533,7 +553,8 @@ fn route_notification(
     }
 
     if state.app_focused {
-        if state.openclaw_config.in_app_alerts {
+        // 仅在独立单窗口 lx 模式下允许显示顶部横幅；外层多窗格工作区宿主禁止跨窗格弹出。
+        if state.standalone_lx && state.openclaw_config.in_app_alerts {
             let now = Instant::now();
             let id = state.openclaw.alloc_alert_id();
             state.openclaw_alert = Some(OpenClawAlert {

@@ -259,6 +259,7 @@ pub struct LxOpenClawState {
     pub pending_create_prompt: Option<(String, Vec<PathBuf>)>,
     pub pending_create_session: bool,
     pub pending_rewind_refill: Option<(String, String)>,
+    pub pending_delete_refill: Option<(String, String)>,
     pub pending_fork_refill: Option<(String, Option<String>)>,
     pub pending_approval_map: HashMap<String, String>,
     pub pending_question_id: Option<String>,
@@ -281,6 +282,7 @@ impl Default for LxOpenClawState {
             pending_create_prompt: None,
             pending_create_session: false,
             pending_rewind_refill: None,
+            pending_delete_refill: None,
             pending_fork_refill: None,
             pending_approval_map: HashMap::new(),
             pending_question_id: None,
@@ -302,6 +304,7 @@ impl LxOpenClawState {
         self.pending_create_prompt = None;
         self.pending_create_session = false;
         self.pending_rewind_refill = None;
+        self.pending_delete_refill = None;
         self.pending_fork_refill = None;
         self.pending_approval_map.clear();
         self.pending_question_id = None;

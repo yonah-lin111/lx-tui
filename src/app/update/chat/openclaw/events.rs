@@ -18,7 +18,10 @@ use super::rpc_results::{
     on_approval_requested, on_approval_resolved, on_question_requested, on_question_resolved,
     on_rpc_result,
 };
-use super::{resolved_agent_id, send_to_bound_session, show_openclaw_toast};
+use super::{
+    clamp_openclaw_title, format_openclaw_model_label, resolved_agent_id, send_to_bound_session,
+    show_openclaw_toast,
+};
 
 /// 将事件层投递的 `OpenClawEvent` 投影到 `AppState` 与各 `Automation` 窗格。
 pub fn handle_openclaw_event(state: &mut AppState, event: OpenClawEvent) -> bool {
@@ -216,10 +219,28 @@ pub fn handle_openclaw_event(state: &mut AppState, event: OpenClawEvent) -> bool
                     state.openclaw.tasks.retain(|t| t.id != id);
                 }
             } else if let Some(row) = task {
+                let prev_status = state
+                    .openclaw
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == row.id)
+                    .map(|t| t.status.trim().to_ascii_lowercase());
+                let next_status = row.status.trim().to_ascii_lowercase();
+                let entered_terminal = matches!(
+                    next_status.as_str(),
+                    "completed" | "done" | "failed" | "error"
+                ) && prev_status.as_deref() != Some(next_status.as_str());
                 if let Some(existing) = state.openclaw.tasks.iter_mut().find(|t| t.id == row.id) {
-                    *existing = row;
+                    *existing = row.clone();
                 } else {
-                    state.openclaw.tasks.insert(0, row);
+                    state.openclaw.tasks.insert(0, row.clone());
+                }
+                if entered_terminal {
+                    crate::app::update::chat::openclaw_tasks::on_openclaw_task_event(
+                        state,
+                        &action,
+                        Some(&row),
+                    );
                 }
             }
             refresh_all_automation_statuses(state);
@@ -258,7 +279,7 @@ fn ensure_streaming_assistant(
         .pane_anywhere(pane)
         .map(|p| resolved_agent_id(state, &p.lx))
         .unwrap_or_else(|| "main".to_string());
-    let model_label = state.pane_anywhere(pane).and_then(|target| {
+    let active_model = state.pane_anywhere(pane).and_then(|target| {
         target.lx.openclaw.model_override.clone().or_else(|| {
             state
                 .openclaw
@@ -268,6 +289,7 @@ fn ensure_streaming_assistant(
                 .and_then(|a| a.model.clone())
         })
     });
+    let model_label = format_openclaw_model_label(state, &agent_id, None, active_model.as_deref());
     let generation = super::super::loading::next_generation(state, pane);
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
@@ -628,12 +650,18 @@ fn on_chat_terminal(
                 continue;
             };
             let assistant_id = target.lx.chat.streaming_message().map(|m| m.id.clone());
+            let effective_usage = db_usage.or_else(|| {
+                let s = target.lx.chat.step_usage;
+                (s.input.is_some() || s.output.is_some() || s.cache_read.is_some()).then_some(s)
+            });
             target.lx.chat.close_stream(&stop_reason);
             let duration_ms = target
                 .lx
                 .chat
                 .turn_started_at_ms
+                .take()
                 .map(|started| crate::db::now_ms().saturating_sub(started).max(0));
+            target.lx.chat.turn_elapsed_ms = None;
             if let Some(aid) = assistant_id
                 && let Some(msg) = target.lx.chat.messages.iter_mut().find(|m| m.id == aid)
             {
@@ -649,13 +677,14 @@ fn on_chat_terminal(
                     _ => None,
                 };
                 msg.duration_ms = duration_ms;
-                if let Some(u) = db_usage.as_ref() {
+                if let Some(u) = effective_usage.as_ref() {
                     msg.input_tokens = u.input;
                     msg.output_tokens = u.output;
                     msg.cache_read_tokens = u.cache_read;
+                    msg.turn_output_tokens = u.output;
                 }
             }
-            if let Some(u) = db_usage.as_ref()
+            if let Some(u) = effective_usage.as_ref()
                 && let Some(ctx) = u.context_tokens()
             {
                 target.lx.openclaw.context_tokens = Some(ctx);
@@ -738,10 +767,16 @@ fn on_session_changed(
         return true;
     }
     if let Some(new_row) = row {
-        let title = new_row
+        let explicit_label = new_row
             .label
-            .clone()
-            .or_else(|| new_row.derived_title.clone());
+            .as_deref()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string);
+        let fallback_title = new_row
+            .derived_title
+            .as_deref()
+            .and_then(clamp_openclaw_title);
         if let Some(existing) = state
             .openclaw
             .sessions
@@ -752,10 +787,14 @@ fn on_session_changed(
         } else {
             state.openclaw.sessions.insert(0, new_row);
         }
-        if let Some(t) = title {
-            for pane in panes_for_session(state, session_key) {
-                if let Some(target) = state.pane_mut_anywhere(pane) {
-                    target.lx.chat.set_session_title(Some(t.clone()));
+        for pane in panes_for_session(state, session_key) {
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                if let Some(ref label) = explicit_label {
+                    target.lx.chat.set_session_title(Some(label.clone()));
+                } else if target.lx.chat.session_title.is_none()
+                    && let Some(ref title) = fallback_title
+                {
+                    target.lx.chat.set_session_title(Some(title.clone()));
                 }
             }
         }

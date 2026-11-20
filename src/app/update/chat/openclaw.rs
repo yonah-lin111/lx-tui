@@ -71,6 +71,62 @@ pub(crate) fn resolved_agent_id(state: &AppState, lx: &Lx) -> String {
     state.openclaw.default_agent_id(&state.openclaw_config)
 }
 
+/// 将 OpenClaw 会话标题归一化为单行并截断至最多 24 个显示列。
+pub(crate) fn clamp_openclaw_title(raw: &str) -> Option<String> {
+    let mut collapsed = String::new();
+    let mut prev_space = false;
+    for ch in raw.chars() {
+        if ch.is_whitespace() || ch.is_control() {
+            if !collapsed.is_empty() && !prev_space {
+                collapsed.push(' ');
+                prev_space = true;
+            }
+        } else {
+            collapsed.push(ch);
+            prev_space = false;
+        }
+    }
+    let trimmed = collapsed.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(text::truncate_to_width(trimmed, 24))
+}
+
+/// 组合 OpenClaw assistant 消息底部模型标签（`<AgentName> · <provider/model>`）。
+pub(super) fn format_openclaw_model_label(
+    state: &AppState,
+    agent_id: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> Option<String> {
+    let agent_name = state
+        .openclaw
+        .agents
+        .iter()
+        .find(|a| a.id == agent_id)
+        .map(|a| a.name.trim())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| agent_id.trim());
+
+    let model_part = model.map(str::trim).filter(|m| !m.is_empty()).map(|m| {
+        if m.contains('/') {
+            m.to_string()
+        } else if let Some(p) = provider.map(str::trim).filter(|p| !p.is_empty()) {
+            format!("{p}/{m}")
+        } else {
+            m.to_string()
+        }
+    });
+
+    match (agent_name.is_empty(), model_part) {
+        (false, Some(m)) => Some(format!("{agent_name}{}{m}", text::LX_CHAT_STATS_SEP)),
+        (false, None) => Some(agent_name.to_string()),
+        (true, Some(m)) => Some(m),
+        (true, None) => None,
+    }
+}
+
 /// Automation 入口发送主入口（回车提交）。
 pub fn try_send_openclaw(state: &mut AppState, pane: PaneId) -> bool {
     let Some(draft) = state
@@ -322,7 +378,7 @@ pub(crate) fn send_to_bound_session(
     clear_input: bool,
 ) -> bool {
     let session_id = format_openclaw_session_id(&session_key);
-    let model_label = state.pane_anywhere(pane).and_then(|target| {
+    let active_model = state.pane_anywhere(pane).and_then(|target| {
         target.lx.openclaw.model_override.clone().or_else(|| {
             state
                 .openclaw
@@ -332,9 +388,41 @@ pub(crate) fn send_to_bound_session(
                 .and_then(|a| a.model.clone())
         })
     });
+    let model_label = format_openclaw_model_label(state, &agent_id, None, active_model.as_deref());
+
+    let has_session_label = state
+        .openclaw
+        .sessions
+        .iter()
+        .find(|s| s.key == session_key)
+        .and_then(|s| s.label.as_deref())
+        .is_some_and(|l| !l.trim().is_empty());
+    let needs_auto_label = !has_session_label
+        && state.pane_anywhere(pane).is_some_and(|target| {
+            target.lx.chat.session_title.is_none()
+                || !target.lx.chat.messages.iter().any(|m| m.role == "user")
+        });
+    let auto_label = if needs_auto_label {
+        clamp_openclaw_title(&draft)
+    } else {
+        None
+    };
+    if let Some(ref short) = auto_label
+        && let Some(row) = state
+            .openclaw
+            .sessions
+            .iter_mut()
+            .find(|s| s.key == session_key)
+    {
+        row.label = Some(short.clone());
+    }
+
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
+    if let Some(ref short) = auto_label {
+        target.lx.chat.set_session_title(Some(short.clone()));
+    }
     if clear_input {
         target.lx.clear();
     }
@@ -434,6 +522,14 @@ pub(crate) fn send_to_bound_session(
     target.lx.chat.status.streaming = true;
 
     let idempotency_key = format!("lx-oc-{}-{generation}", pane.raw());
+    if let Some(short) = auto_label {
+        state.effects.push(Effect::OpenClawPatchSession {
+            pane,
+            session_key: session_key.clone(),
+            label: Some(short),
+            model: None,
+        });
+    }
     state.effects.push(Effect::OpenClawSend {
         pane,
         session_key,

@@ -22,4 +22,5 @@ pub use protocol::{
     OpenClawHistoryPage, OpenClawHistoryTool, OpenClawInFlightRun, OpenClawModelInfo,
     OpenClawQuestionItem, OpenClawQuestionOption, OpenClawQuestionRequest, OpenClawSessionRow,
     OpenClawTaskRow, OpenClawUsage, PROTOCOL_VERSION, RpcError, WireFrame, build_connect_request,
+    infer_agent_from_session_key,
 };

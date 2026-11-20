@@ -100,8 +100,9 @@ pub use openclaw::{
 };
 pub use openclaw_tasks::{
     apply_task_panel_input, click_openclaw_task_row, dismiss_openclaw_alert,
-    jump_to_openclaw_alert, on_openclaw_cron_event, on_openclaw_session_message, open_tasks_panel,
-    select_openclaw_task_tab, tick_openclaw_alert, toggle_openclaw_task_scope,
+    jump_to_openclaw_alert, on_openclaw_cron_event, on_openclaw_session_message,
+    on_openclaw_task_event, open_tasks_panel, select_openclaw_task_tab, tick_openclaw_alert,
+    toggle_openclaw_task_scope,
 };
 pub use permission_switch::{
     apply_sandbox_changed, set_sandbox_rules, set_switches as set_permission_switches,

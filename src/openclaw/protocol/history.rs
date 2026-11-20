@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use super::parsers::parse_usage;
 use super::{
     OpenClawHistoryAttachment, OpenClawHistoryMessage, OpenClawHistoryPage, OpenClawHistoryTool,
     OpenClawInFlightRun,
@@ -162,6 +163,17 @@ fn parse_history_message(idx: usize, val: &Value) -> OpenClawHistoryMessage {
         }
     }
 
+    let provider = first_str(val, &["provider", "modelProvider", "model_provider"]);
+    let model =
+        extract_model_id(val.get("model")).or_else(|| first_str(val, &["modelId", "model_id"]));
+    let usage = val.get("usage").and_then(parse_usage);
+    let duration_ms = first_i64(
+        val,
+        &["durationMs", "duration_ms", "elapsedMs", "elapsed_ms"],
+    );
+    let agent_id = first_str(val, &["agentId", "agent_id"])
+        .or_else(|| meta.and_then(|m| first_str(m, &["agentId", "agent_id"])));
+
     OpenClawHistoryMessage {
         id,
         entry_id,
@@ -175,6 +187,11 @@ fn parse_history_message(idx: usize, val: &Value) -> OpenClawHistoryMessage {
         attachments,
         is_compaction,
         is_reset,
+        model,
+        provider,
+        usage,
+        duration_ms,
+        agent_id,
     }
 }
 

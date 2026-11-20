@@ -9,9 +9,9 @@ pub(crate) use history::{
     parse_plan_steps,
 };
 pub use parsers::{
-    parse_agents_list, parse_approval_request, parse_commands_list, parse_cron_list,
-    parse_cron_runs, parse_hello_ok, parse_models_list, parse_question_request, parse_session_row,
-    parse_sessions_list, parse_task_row, parse_tasks_list, parse_usage,
+    infer_agent_from_session_key, parse_agents_list, parse_approval_request, parse_commands_list,
+    parse_cron_list, parse_cron_runs, parse_hello_ok, parse_models_list, parse_question_request,
+    parse_session_row, parse_sessions_list, parse_task_row, parse_tasks_list, parse_usage,
 };
 
 use serde::{Deserialize, Serialize};
@@ -204,6 +204,11 @@ pub struct OpenClawHistoryMessage {
     pub attachments: Vec<OpenClawHistoryAttachment>,
     pub is_compaction: bool,
     pub is_reset: bool,
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub usage: Option<OpenClawUsage>,
+    pub duration_ms: Option<i64>,
+    pub agent_id: Option<String>,
 }
 
 /// 运行中轮次恢复快照（`chat.history.inFlightRun`）。

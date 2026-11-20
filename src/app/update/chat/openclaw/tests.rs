@@ -287,6 +287,11 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
                 attachments: Vec::new(),
                 is_compaction: false,
                 is_reset: false,
+                model: None,
+                provider: None,
+                usage: None,
+                duration_ms: None,
+                agent_id: None,
             },
             OpenClawHistoryMessage {
                 id: "a1".into(),
@@ -307,6 +312,54 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
                 attachments: Vec::new(),
                 is_compaction: false,
                 is_reset: false,
+                model: Some("gemini-3.8-flash".into()),
+                provider: Some("google".into()),
+                usage: Some(OpenClawUsage {
+                    input_tokens: 100,
+                    output_tokens: 40,
+                    cache_read_tokens: 20,
+                    total_tokens: 140,
+                }),
+                duration_ms: Some(950),
+                agent_id: Some("lily".into()),
+            },
+            OpenClawHistoryMessage {
+                id: "u2".into(),
+                entry_id: Some("ent-u2".into()),
+                seq: Some(3),
+                role: "user".into(),
+                timestamp_ms: Some(300),
+                kind: "user".into(),
+                text: "Second question".into(),
+                thinking: None,
+                tools: Vec::new(),
+                attachments: Vec::new(),
+                is_compaction: false,
+                is_reset: false,
+                model: None,
+                provider: None,
+                usage: None,
+                duration_ms: None,
+                agent_id: None,
+            },
+            OpenClawHistoryMessage {
+                id: "a2".into(),
+                entry_id: Some("ent-a2".into()),
+                seq: Some(4),
+                role: "assistant".into(),
+                timestamp_ms: Some(400),
+                kind: "assistant".into(),
+                text: "Second answer".into(),
+                thinking: None,
+                tools: Vec::new(),
+                attachments: Vec::new(),
+                is_compaction: false,
+                is_reset: false,
+                model: None,
+                provider: None,
+                usage: None,
+                duration_ms: None,
+                agent_id: None,
             },
         ],
         in_flight_run: Some(OpenClawInFlightRun {
@@ -341,7 +394,7 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
         target.lx.openclaw.active_run_id.as_deref(),
         Some("run-live-1")
     );
-    assert_eq!(target.lx.chat.messages.len(), 3);
+    assert_eq!(target.lx.chat.messages.len(), 5);
     assert!(target.lx.chat.plan.is_some());
     assert_eq!(
         target
@@ -383,19 +436,19 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
     assert!(state.effects.iter().any(|e| matches!(
         e,
         Effect::OpenClawRewindSession { entry_id, refill_text, .. }
-            if entry_id == "ent-u1" && refill_text == "First question"
+            if entry_id == "ent-u2" && refill_text == "Second question"
     )));
     state.effects.clear();
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionRewound {
             key: "agent:lily:chat-9".into(),
-            entry_id: "ent-u1".into(),
+            entry_id: "ent-u2".into(),
         })
     ));
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").lx.input,
-        "First question"
+        "Second question"
     );
 
     // /fork 并切换至新会话
@@ -895,4 +948,425 @@ fn approval_and_ask_roundtrip_effects() {
             if id == "oc-q-99" && *answers == serde_json::json!({ "env": ["dev"] })
     )));
     assert!(BTreeMap::<String, Vec<String>>::new().is_empty());
+}
+
+#[test]
+fn first_send_clamps_title_and_ignores_bloated_derived_title() {
+    use unicode_width::UnicodeWidthStr;
+
+    let (mut state, pane) = automation_state();
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+            key: "agent:main:title-1".into(),
+            session: Some(OpenClawSessionRow {
+                key: "agent:main:title-1".into(),
+                session_id: None,
+                agent_id: Some("main".into()),
+                label: None,
+                derived_title: None,
+                last_message: None,
+                updated_at_ms: Some(100),
+                has_active_run: false,
+                active_run_ids: Vec::new(),
+                spawned_by: None,
+                model: None,
+            }),
+        })
+    ));
+    state.effects.clear();
+
+    // 首次发送超长多行提示词：标题截断至 <= 24 显示列，并仅发射一次 OpenClawPatchSession
+    type_str(
+        &mut state,
+        "Please summarize this very long engineering prompt",
+    );
+    apply_lx_input(&mut state, LxInput::Enter);
+
+    let title = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_title
+        .clone()
+        .expect("session title");
+    assert!(title.width() <= 24, "title `{title}` exceeds 24 cols");
+    assert!(title.ends_with('…'));
+    let patch_count = state
+        .effects
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                Effect::OpenClawPatchSession {
+                    session_key,
+                    label: Some(_),
+                    model: None,
+                    ..
+                } if session_key == "agent:main:title-1"
+            )
+        })
+        .count();
+    assert_eq!(patch_count, 1);
+
+    // 服务端推送长 derived_title（无显式 label）不得覆盖已有简洁标题
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::SessionChanged {
+            session_key: "agent:main:title-1".into(),
+            reason: None,
+            deleted: false,
+            row: Some(OpenClawSessionRow {
+                key: "agent:main:title-1".into(),
+                session_id: None,
+                agent_id: Some("main".into()),
+                label: None,
+                derived_title: Some(
+                    "An excessively verbose derived title returned by gateway".into()
+                ),
+                last_message: None,
+                updated_at_ms: Some(200),
+                has_active_run: false,
+                active_run_ids: Vec::new(),
+                spawned_by: None,
+                model: None,
+            }),
+        }
+    ));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .session_title
+            .as_deref(),
+        Some(title.as_str())
+    );
+
+    // 结束首轮后再发第二条消息，不得再次发送 OpenClawPatchSession
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::ChatTerminal {
+            session_key: "agent:main:title-1".into(),
+            run_id: String::new(),
+            outcome: ChatTerminalOutcome::Final,
+            usage: None,
+        }
+    ));
+    state.effects.clear();
+    type_str(&mut state, "Follow-up prompt");
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::OpenClawPatchSession { .. })),
+        "第二轮发送不得重复发 OpenClawPatchSession"
+    );
+}
+
+#[test]
+fn reloaded_history_preserves_agent_model_footer_usage_and_no_fake_thinking_ms() {
+    let (mut state, pane) = automation_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .loading_session = true;
+    let page = OpenClawHistoryPage {
+        session_key: "agent:lily:hist-1".into(),
+        messages: vec![
+            OpenClawHistoryMessage {
+                id: "u1".into(),
+                entry_id: Some("ent-u1".into()),
+                seq: Some(1),
+                role: "user".into(),
+                timestamp_ms: Some(100),
+                kind: "user".into(),
+                text: "Explain this".into(),
+                thinking: None,
+                tools: Vec::new(),
+                attachments: Vec::new(),
+                is_compaction: false,
+                is_reset: false,
+                model: None,
+                provider: None,
+                usage: None,
+                duration_ms: None,
+                agent_id: None,
+            },
+            OpenClawHistoryMessage {
+                id: "a1".into(),
+                entry_id: Some("ent-a1".into()),
+                seq: Some(2),
+                role: "assistant".into(),
+                timestamp_ms: Some(200),
+                kind: "assistant".into(),
+                text: "Here is the explanation.".into(),
+                thinking: Some("Deep thought".into()),
+                tools: Vec::new(),
+                attachments: Vec::new(),
+                is_compaction: false,
+                is_reset: false,
+                model: Some("claude-4.5".into()),
+                provider: Some("anthropic".into()),
+                usage: Some(OpenClawUsage {
+                    input_tokens: 512,
+                    output_tokens: 128,
+                    cache_read_tokens: 64,
+                    total_tokens: 640,
+                }),
+                duration_ms: Some(2300),
+                agent_id: Some("lily".into()),
+            },
+        ],
+        in_flight_run: None,
+        model: Some("google/gemini-3.8-flash".into()),
+        context_tokens: Some(640),
+        context_window: Some(200_000),
+        has_more: false,
+    };
+
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { page })
+    ));
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    let assistant = &target.lx.chat.messages[1];
+    assert_eq!(
+        assistant.model_label.as_deref(),
+        Some("Lily · anthropic/claude-4.5")
+    );
+    assert_eq!(assistant.input_tokens, Some(512));
+    assert_eq!(assistant.output_tokens, Some(128));
+    assert_eq!(assistant.cache_read_tokens, Some(64));
+    assert_eq!(assistant.turn_output_tokens, Some(128));
+    assert_eq!(assistant.duration_ms, Some(2300));
+
+    let reasoning = assistant.reasoning_parts().next().expect("reasoning part");
+    assert_eq!(reasoning.started_at_ms, None);
+    assert_eq!(reasoning.ended_at_ms, None);
+    assert_eq!(reasoning.completed_at_ms, Some(200));
+}
+
+#[test]
+fn rewind_on_earliest_turn_deletes_normal_session_and_resets_main_session() {
+    // 1. 普通会话首轮 /rewind -> 发射 OpenClawDeleteSession，回执后清空会话并回填草稿
+    let (mut state, pane) = automation_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .loading_session = true;
+    let normal_page = OpenClawHistoryPage {
+        session_key: "agent:lily:temp-1".into(),
+        messages: vec![
+            OpenClawHistoryMessage {
+                id: "u1".into(),
+                entry_id: Some("ent-u1".into()),
+                seq: Some(1),
+                role: "user".into(),
+                timestamp_ms: Some(100),
+                kind: "user".into(),
+                text: "Start fresh".into(),
+                thinking: None,
+                tools: Vec::new(),
+                attachments: Vec::new(),
+                is_compaction: false,
+                is_reset: false,
+                model: None,
+                provider: None,
+                usage: None,
+                duration_ms: None,
+                agent_id: None,
+            },
+            OpenClawHistoryMessage {
+                id: "a1".into(),
+                entry_id: Some("ent-a1".into()),
+                seq: Some(2),
+                role: "assistant".into(),
+                timestamp_ms: Some(200),
+                kind: "assistant".into(),
+                text: "Ready".into(),
+                thinking: None,
+                tools: Vec::new(),
+                attachments: Vec::new(),
+                is_compaction: false,
+                is_reset: false,
+                model: None,
+                provider: None,
+                usage: None,
+                duration_ms: None,
+                agent_id: None,
+            },
+        ],
+        in_flight_run: None,
+        model: None,
+        context_tokens: None,
+        context_window: None,
+        has_more: false,
+    };
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { page: normal_page })
+    ));
+    state.effects.clear();
+
+    assert!(apply_slash_command(&mut state, pane, SlashCommand::Rewind));
+    let selected = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .rewind
+        .selected
+        .clone()
+        .expect("rewind target");
+    assert!(super::session::confirm_openclaw_rewind(
+        &mut state,
+        pane,
+        &selected,
+        RewindAction::DeleteOnly,
+    ));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawDeleteSession { session_key, .. } if session_key == "agent:lily:temp-1"
+    )));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::OpenClawRewindSession { .. }))
+    );
+
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionDeleted {
+            key: "agent:lily:temp-1".into(),
+        })
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.chat.session_id.is_none());
+    assert!(target.lx.chat.messages.is_empty());
+    assert_eq!(target.lx.input, "Start fresh");
+    assert!(
+        target
+            .lx
+            .toast
+            .as_ref()
+            .is_some_and(|t| t.message == text::OPENCLAW_SESSION_REWOUND)
+    );
+
+    // 2. 受保护主会话 agent:lucy:main 首轮 /rewind -> 发射 OpenClawResetSession，回执后清空消息并回填草稿
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .loading_session = true;
+    let main_page = OpenClawHistoryPage {
+        session_key: "agent:lucy:main".into(),
+        messages: vec![
+            OpenClawHistoryMessage {
+                id: "u1".into(),
+                entry_id: Some("ent-u1".into()),
+                seq: Some(1),
+                role: "user".into(),
+                timestamp_ms: Some(100),
+                kind: "user".into(),
+                text: "Main prompt".into(),
+                thinking: None,
+                tools: Vec::new(),
+                attachments: Vec::new(),
+                is_compaction: false,
+                is_reset: false,
+                model: None,
+                provider: None,
+                usage: None,
+                duration_ms: None,
+                agent_id: None,
+            },
+            OpenClawHistoryMessage {
+                id: "a1".into(),
+                entry_id: Some("ent-a1".into()),
+                seq: Some(2),
+                role: "assistant".into(),
+                timestamp_ms: Some(200),
+                kind: "assistant".into(),
+                text: "Main reply".into(),
+                thinking: None,
+                tools: Vec::new(),
+                attachments: Vec::new(),
+                is_compaction: false,
+                is_reset: false,
+                model: None,
+                provider: None,
+                usage: None,
+                duration_ms: None,
+                agent_id: None,
+            },
+        ],
+        in_flight_run: None,
+        model: None,
+        context_tokens: None,
+        context_window: None,
+        has_more: false,
+    };
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { page: main_page })
+    ));
+    state.pane_mut_anywhere(pane).expect("pane").lx.clear();
+    state.effects.clear();
+
+    assert!(apply_slash_command(&mut state, pane, SlashCommand::Rewind));
+    let selected = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .rewind
+        .selected
+        .clone()
+        .expect("rewind target");
+    assert!(super::session::confirm_openclaw_rewind(
+        &mut state,
+        pane,
+        &selected,
+        RewindAction::DeleteOnly,
+    ));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawResetSession { session_key, .. } if session_key == "agent:lucy:main"
+    )));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::OpenClawDeleteSession { .. }))
+    );
+
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionReset {
+            key: "agent:lucy:main".into(),
+        })
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.chat.session_id.as_deref(),
+        Some("openclaw:agent:lucy:main")
+    );
+    assert!(target.lx.chat.messages.is_empty());
+    assert_eq!(target.lx.input, "Main prompt");
+    assert!(
+        target
+            .lx
+            .toast
+            .as_ref()
+            .is_some_and(|t| t.message == text::OPENCLAW_SESSION_REWOUND)
+    );
 }

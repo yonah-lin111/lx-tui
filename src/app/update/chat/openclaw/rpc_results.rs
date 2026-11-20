@@ -13,7 +13,7 @@ use crate::ui::text;
 
 use super::events::{panes_for_session, refresh_all_automation_statuses};
 use super::session::on_openclaw_history_loaded;
-use super::{resolved_agent_id, send_to_bound_session, show_openclaw_toast};
+use super::{clamp_openclaw_title, resolved_agent_id, send_to_bound_session, show_openclaw_toast};
 
 pub(super) fn on_approval_requested(state: &mut AppState, req: OpenClawApprovalRequest) -> bool {
     let target_pane = req
@@ -205,9 +205,14 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
             let Some(pane) = target_pane else {
                 return false;
             };
-            let title = session
-                .as_ref()
-                .and_then(|s| s.label.clone().or_else(|| s.derived_title.clone()));
+            let title = session.as_ref().and_then(|s| {
+                s.label
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| s.derived_title.as_deref().and_then(clamp_openclaw_title))
+            });
             let agent_id = state
                 .pane_anywhere(pane)
                 .map(|p| resolved_agent_id(state, &p.lx))
@@ -257,9 +262,12 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                     session_id: format_openclaw_session_id(&row.key),
                     title: row
                         .label
-                        .clone()
-                        .or_else(|| row.derived_title.clone())
-                        .or_else(|| row.last_message.clone())
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .or_else(|| row.derived_title.as_deref().and_then(clamp_openclaw_title))
+                        .or_else(|| row.last_message.as_deref().and_then(clamp_openclaw_title))
                         .unwrap_or_else(|| row.key.clone()),
                     status: if row.has_active_run {
                         "active".to_string()
@@ -324,11 +332,35 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
             let session_id = format_openclaw_session_id(&key);
             for pane in state.all_pane_ids() {
                 crate::app::update::on_session_removed(state, pane, &session_id);
-                if let Some(target) = state.pane_mut_anywhere(pane)
+                let rewound = if let Some(target) = state.pane_mut_anywhere(pane)
                     && target.lx.chat.session_id.as_deref() == Some(session_id.as_str())
                 {
+                    let refill = target
+                        .lx
+                        .openclaw
+                        .pending_delete_refill
+                        .take()
+                        .filter(|(k, _)| k == &key)
+                        .map(|(_, text)| text);
                     target.lx.chat.reset_session_view();
                     target.lx.openclaw.reset_session();
+                    if let Some(refill_text) = refill {
+                        target.lx.rewind.clear();
+                        target.lx.replace_input(&refill_text);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if rewound {
+                    show_openclaw_toast(
+                        state,
+                        pane,
+                        ToastKind::Default,
+                        text::OPENCLAW_SESSION_REWOUND,
+                    );
                 }
                 crate::app::update::chat::refresh_lx_status(state, pane);
             }
@@ -339,17 +371,34 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                 let agent_id = state
                     .pane_anywhere(pane)
                     .map(|p| resolved_agent_id(state, &p.lx));
+                let mut rewound = false;
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     target.lx.chat.messages.clear();
                     target.lx.chat.plan = None;
                     target.lx.openclaw.message_meta.clear();
                     target.lx.openclaw.active_run_id = None;
+                    if target
+                        .lx
+                        .openclaw
+                        .pending_rewind_refill
+                        .as_ref()
+                        .is_some_and(|(k, _)| k == &key)
+                        && let Some((_, refill)) = target.lx.openclaw.pending_rewind_refill.take()
+                    {
+                        target.lx.rewind.clear();
+                        target.lx.replace_input(&refill);
+                        rewound = true;
+                    }
                 }
                 show_openclaw_toast(
                     state,
                     pane,
                     ToastKind::Default,
-                    text::OPENCLAW_SESSION_RESET,
+                    if rewound {
+                        text::OPENCLAW_SESSION_REWOUND
+                    } else {
+                        text::OPENCLAW_SESSION_RESET
+                    },
                 );
                 state.effects.push(Effect::OpenClawLoadHistory {
                     pane,
@@ -551,6 +600,13 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                         target.lx.compact.finish();
                     } else if op == "sessions.rewind" {
                         target.lx.rewind.clear();
+                        target.lx.openclaw.pending_rewind_refill = None;
+                    } else if op == "sessions.delete" {
+                        target.lx.rewind.clear();
+                        target.lx.openclaw.pending_delete_refill = None;
+                    } else if op == "sessions.reset" {
+                        target.lx.rewind.clear();
+                        target.lx.openclaw.pending_rewind_refill = None;
                     } else if op == "chat.history" {
                         target.lx.chat.loading_session = false;
                     } else if op == "sessions.list"

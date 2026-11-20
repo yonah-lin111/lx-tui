@@ -45,8 +45,32 @@ fn focus_aware_notification_routing_and_jump() {
             .any(|e| matches!(e, Effect::SendDesktopNotification { .. }))
     );
 
-    // 2. 应用在焦 + 切到 Native 模式 -> 弹顶部应用内提醒横幅 + 记未读
+    // 2. 外层多窗格工作区宿主（standalone_lx = false）在焦 + 切到 Native 模式 -> 记未读，但不弹跨窗格横幅
     set_lx_entry(&mut state, pane, LxEntry::Native);
+    state.effects.clear();
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::CronEvent {
+            job_id: "job-host".into(),
+            action: "finished".into(),
+            status: Some("ok".into()),
+            summary: Some("Quiet in host".into()),
+            job_name: Some("HostCron".into()),
+            session_key: Some("agent:lily:host-1".into()),
+            next_run_at_ms: None,
+        }
+    ));
+    assert!(
+        state.openclaw_alert.is_none(),
+        "外层 lx-tui 宿主禁止弹出跨窗格 OpenClawAlert"
+    );
+    assert_eq!(
+        state.openclaw.unread_sessions.get("agent:lily:host-1"),
+        Some(&1)
+    );
+
+    // 3. 独立单窗口 lx（standalone_lx = true）在焦 -> 弹顶部应用内提醒横幅 + 记未读
+    state.standalone_lx = true;
     state.effects.clear();
     assert!(handle_openclaw_event(
         &mut state,
@@ -95,10 +119,10 @@ fn focus_aware_notification_routing_and_jump() {
         Effect::OpenClawLoadHistory { session_key, .. } if session_key == "agent:lily:remind-2"
     )));
 
-    // 3. 应用失焦 -> 发送 OS 桌面通知 + 记未读，不弹应用内横幅
+    // 4. 普通聊天回复（session.message）无论是否失焦都不得弹横幅或 OS 通知
     state.app_focused = false;
     state.effects.clear();
-    assert!(handle_openclaw_event(
+    assert!(!handle_openclaw_event(
         &mut state,
         OpenClawEvent::SessionMessage {
             session_key: "agent:amy:bg-3".into(),
@@ -110,14 +134,119 @@ fn focus_aware_notification_routing_and_jump() {
         }
     ));
     assert!(state.openclaw_alert.is_none());
+    assert_eq!(state.openclaw.unread_sessions.get("agent:amy:bg-3"), None);
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SendDesktopNotification { .. })),
+        "普通聊天回复不得触发桌面通知"
+    );
+
+    // 5. TaskEvent 仅在首次进入终态时触发提醒（失焦走 OS 通知，standalone 在焦弹横幅，重复终态去重）
+    state.effects.clear();
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::TaskEvent {
+            action: "upserted".into(),
+            task_id: None,
+            task: Some(OpenClawTaskRow {
+                id: "t-bg-1".into(),
+                title: "Nightly build".into(),
+                status: "running".into(),
+                agent_id: Some("amy".into()),
+                session_key: Some("agent:amy:bg-3".into()),
+                summary: None,
+                progress: Some("10%".into()),
+                started_at_ms: Some(100),
+                updated_at_ms: Some(150),
+                can_cancel: true,
+                can_retry: false,
+            }),
+        }
+    ));
+    assert!(state.effects.is_empty(), "非终态任务不得触发提醒");
+
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::TaskEvent {
+            action: "upserted".into(),
+            task_id: None,
+            task: Some(OpenClawTaskRow {
+                id: "t-bg-1".into(),
+                title: "Nightly build".into(),
+                status: "completed".into(),
+                agent_id: Some("amy".into()),
+                session_key: Some("agent:amy:bg-3".into()),
+                summary: Some("All checks passed".into()),
+                progress: None,
+                started_at_ms: Some(100),
+                updated_at_ms: Some(300),
+                can_cancel: false,
+                can_retry: false,
+            }),
+        }
+    ));
     assert_eq!(
         state.openclaw.unread_sessions.get("agent:amy:bg-3"),
         Some(&1)
     );
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::SendDesktopNotification { body, .. } if body == "Build finished"
+        Effect::SendDesktopNotification { body, .. } if body == "All checks passed"
     )));
+
+    // 重复相同终态不得再次弹出
+    state.app_focused = true;
+    state.effects.clear();
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::TaskEvent {
+            action: "upserted".into(),
+            task_id: None,
+            task: Some(OpenClawTaskRow {
+                id: "t-bg-1".into(),
+                title: "Nightly build".into(),
+                status: "completed".into(),
+                agent_id: Some("amy".into()),
+                session_key: Some("agent:amy:bg-3".into()),
+                summary: Some("All checks passed".into()),
+                progress: None,
+                started_at_ms: Some(100),
+                updated_at_ms: Some(301),
+                can_cancel: false,
+                can_retry: false,
+            }),
+        }
+    ));
+    assert!(state.openclaw_alert.is_none(), "重复终态不得重复提醒");
+
+    // standalone_lx 下新失败任务进入终态弹出横幅
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::TaskEvent {
+            action: "upserted".into(),
+            task_id: None,
+            task: Some(OpenClawTaskRow {
+                id: "t-bg-2".into(),
+                title: "Sync".into(),
+                status: "failed".into(),
+                agent_id: Some("amy".into()),
+                session_key: Some("agent:amy:bg-4".into()),
+                summary: Some("Network error".into()),
+                progress: None,
+                started_at_ms: Some(100),
+                updated_at_ms: Some(400),
+                can_cancel: false,
+                can_retry: true,
+            }),
+        }
+    ));
+    let task_alert = state
+        .openclaw_alert
+        .as_ref()
+        .expect("standalone task alert");
+    assert_eq!(task_alert.body, "Network error");
 }
 
 #[test]

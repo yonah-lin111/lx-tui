@@ -387,8 +387,12 @@ fn protocol_parsers_handle_schema_variations_defensively() {
             "messages": [
                 { "__openclaw": { "id": "e1", "seq": 1 }, "role": "user", "content": "hi" },
                 {
-                    "__openclaw": { "id": "e2", "seq": 2 },
+                    "__openclaw": { "id": "e2", "seq": 2, "agentId": "amy" },
                     "role": "assistant",
+                    "provider": "anthropic",
+                    "model": "claude-4.5",
+                    "durationMs": 1450,
+                    "usage": { "inputTokens": 320, "outputTokens": 85, "cacheReadTokens": 120 },
                     "content": [
                         { "type": "thinking", "thinking": "hmm" },
                         { "type": "toolCall", "id": "c1", "name": "read", "arguments": { "path": "a.rs" } },
@@ -410,6 +414,14 @@ fn protocol_parsers_handle_schema_variations_defensively() {
         Some("ok")
     );
     assert_eq!(history.messages[1].attachments.len(), 1);
+    assert_eq!(history.messages[1].provider.as_deref(), Some("anthropic"));
+    assert_eq!(history.messages[1].model.as_deref(), Some("claude-4.5"));
+    assert_eq!(history.messages[1].duration_ms, Some(1450));
+    assert_eq!(history.messages[1].agent_id.as_deref(), Some("amy"));
+    let msg_usage = history.messages[1].usage.expect("history usage");
+    assert_eq!(msg_usage.input_tokens, 320);
+    assert_eq!(msg_usage.output_tokens, 85);
+    assert_eq!(msg_usage.cache_read_tokens, 120);
     assert!(history.has_more);
 
     let tasks = parse_tasks_list(Some(&json!({

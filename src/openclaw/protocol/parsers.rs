@@ -573,7 +573,7 @@ fn parse_progress_text(val: Option<&Value>) -> Option<String> {
     None
 }
 
-fn infer_agent_from_session_key(key: &str) -> Option<String> {
+pub fn infer_agent_from_session_key(key: &str) -> Option<String> {
     let rest = key.strip_prefix("agent:")?;
     let agent = rest.split(':').next()?.trim();
     (!agent.is_empty()).then(|| agent.to_string())
