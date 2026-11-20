@@ -93,20 +93,18 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(!html.contains("cmd-preview"), "no preview pane");
     assert!(html.contains("id=\"view-home\""), "home view present");
     assert!(
-        html.contains("home-canvas")
-            && html.contains("home-lower")
-            && html.contains("home-right-stack")
+        html.contains("home-hero")
+            && html.contains("home-kpis")
+            && html.contains("home-heat-card")
+            && html.contains("home-bottom")
+            && html.contains("home-sys-grid")
             && html.contains("home-logo")
             && html.contains("home-heatmap-wrap")
-            && html.contains("home-tile-brand")
-            && html.contains("home-tile-usage")
-            && html.contains("home-tile-todo")
-            && html.contains("home-tile-settings")
             && !html.contains("home-links")
             && !html.contains("Open settings →")
             && !html.contains("Open usage →")
             && !html.contains("Open todo →"),
-        "home mounts the full-bleed cockpit dashboard without jump cards"
+        "home mounts the editorial dashboard without jump cards"
     );
     assert!(
         !html.contains("home-topbar")
@@ -551,17 +549,19 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(home_css.contains("text/css"), "home css content type");
     let home_css_body = body(&home_css);
     assert!(
-        home_css_body.contains(".home-canvas")
-            && home_css_body.contains(".home-lower")
-            && home_css_body.contains(".home-right-stack")
+        home_css_body.contains(".home-hero")
+            && home_css_body.contains(".home-kpis")
+            && home_css_body.contains(".home-bottom")
+            && home_css_body.contains(".home-sys-grid")
             && home_css_body.contains("--home-heat-4")
             && home_css_body.contains(".home-heatmap-svg")
-            && home_css_body.contains(".chart-tooltip"),
-        "home css defines the full-bleed canvas, asymmetric lower mosaic, heatmap palette, and tooltip styles"
+            && home_css_body.contains(".chart-tooltip")
+            && !home_css_body.contains("data-theme=\"glass\""),
+        "home css defines the default editorial layout without mixing glass theme rules"
     );
     assert!(
-        !home_css_body.contains(".home-mid-grid") && !home_css_body.contains(".home-kpi"),
-        "home css drops the previous heavyweight dashboard rules"
+        !home_css_body.contains(".home-mid-grid") && !home_css_body.contains("backdrop-filter"),
+        "home css keeps glass blur exclusively in theme.css"
     );
 
     let home_charts_js = request(port, &get("/home_charts.js")).await;

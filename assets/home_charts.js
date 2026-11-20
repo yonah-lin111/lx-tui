@@ -75,7 +75,7 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
   if (!host) { return; }
   host.replaceChildren();
   if (!heatmap || heatmap.error) {
-    host.appendChild(domEl('div', 'home-tile-note error', (heatmap && heatmap.error) || 'Heatmap unavailable.'));
+    host.appendChild(domEl('div', 'home-card-note error', (heatmap && heatmap.error) || 'Heatmap unavailable.'));
     return;
   }
 

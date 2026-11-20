@@ -17,9 +17,9 @@ assets/
   web.css                 全局外壳样式（顶部 bar、共享 toast、视图容器、统一滚动条、全局 hidden、加载遮罩与骨架原语）
   web.js                  共享核心（token、DOM 帮助函数、toast、自绘 select）、hash 路由、主题切换、懒初始化与全局加载编排
   theme.css               可选主题样式（`html[data-theme="glass"]` 下的 iOS 液态玻璃覆盖；Default 主题不受影响）
-  home.css                Home 仪表盘样式（非当前视图时以 media="not all" 挂起；满屏建筑细线画布：顶部 100% 通栏大热力图 + 底部三段错落拼图、热力图令牌与自包含 tooltip）
+  home.css                Home 仪表盘样式（非当前视图时以 media="not all" 挂起；Default 主题 Editorial 叙事布局：无框 Hero、4 格 KPI 遥测条、全宽 52 周热力图、7:5 焦点区与自包含 tooltip，不含 Glass 规则）
   home_charts.js          Home 52 周使用热力图渲染（分位数 5 级色阶、悬停明细与点击下钻 Usage 单日）
-  home.js                 Home 聚合仪表盘控制器（读取 `/api/home`，驱动 Brand / Activity / Usage / Todo / Settings 五块 Bento，处理 `Tokens/Requests` 与 `7d/30d` 切换、下钻 Usage 单日与 Todo 搜索）
+  home.js                 Home 聚合仪表盘控制器（读取 `/api/home`，驱动 Editorial Hero / 4 格 KPI / 52 周热力图 / Focus Todos / Runtime & Settings，处理 `Tokens/Requests` 与 `7d/30d` 切换、下钻 Usage 单日与 Todo 搜索）
   settings.css            Settings 视图样式（非当前视图时以 media="not all" 挂起）
   settings.js             设置页骨架与 General / Commands 业务（首次进入 Settings 视图才初始化）
   settings_models_card.js 模型卡片渲染、单价（Pricing）、模态与思考等级编辑组件

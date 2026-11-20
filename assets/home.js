@@ -1,6 +1,7 @@
 // ===== Home Dashboard Controller =====
-// 只读聚合首页：拉取 /api/home，驱动 5 块 Bento（Brand / Activity / Usage / Todo / Settings）。
-// 依赖 web.js（domEl、showToast）、usage.js（apiGet、usageFocusDateFromHome）、
+// 只读聚合首页（Editorial 布局）：拉取 /api/home，驱动 Hero、4 格 KPI 遥测条、
+// 52 周热力图、Focus Todos 与 Runtime & Settings 2×2 面板。
+// 依赖 web.js（domEl、showToast、syncSegmentPills）、usage.js（apiGet、usageFocusDateFromHome）、
 // usage_charts.js（formatCompact、formatNumber、formatUsd、formatPercent、calcCacheHitRate）、
 // todo.js（todoFocusFromHome）与 home_charts.js。
 
@@ -12,7 +13,7 @@ const homeState = {
   data: null
 };
 
-const HOME_TODO_LIMIT = 8;
+const HOME_TODO_LIMIT = 6;
 
 function homeIsActive() {
   const section = document.getElementById('view-home');
@@ -67,10 +68,10 @@ function homeRenderSkeleton() {
 }
 
 function homeFadeInInitial() {
-  document.querySelectorAll('#view-home .home-tile').forEach((tile) => {
-    tile.classList.remove('data-enter');
-    void tile.offsetWidth;
-    tile.classList.add('data-enter');
+  document.querySelectorAll('#view-home .home-card').forEach((card) => {
+    card.classList.remove('data-enter');
+    void card.offsetWidth;
+    card.classList.add('data-enter');
   });
 }
 
@@ -94,22 +95,34 @@ function homeRenderActivity(heatmap) {
   const meta = document.getElementById('home-heatmap-meta');
   const note = document.getElementById('home-heatmap-note');
   const ok = heatmap && !heatmap.error;
-  if (meta) {
-    meta.textContent = ok
-      ? Number(heatmap.activeDays || 0) + ' active · ' + Number(heatmap.currentStreak || 0) + 'd streak'
-      : '';
-  }
-  if (note) {
-    if (!ok) {
-      note.textContent = '';
-    } else {
+
+  if (!ok) {
+    homeSetText('home-activity-days', '--');
+    homeSetText('home-activity-streak', 'Activity unavailable');
+    if (meta) { meta.textContent = ''; }
+    if (note) {
+      note.textContent = (heatmap && heatmap.error) || 'Activity unavailable.';
+      note.classList.add('error');
+    }
+  } else {
+    homeSetText('home-activity-days', formatNumber(heatmap.activeDays || 0));
+    homeSetText(
+      'home-activity-streak',
+      Number(heatmap.currentStreak || 0) + 'd streak · best ' + Number(heatmap.longestStreak || 0) + 'd'
+    );
+    if (meta) {
       const cost = heatmap.totalCostUsd != null ? ' · ' + formatUsd(heatmap.totalCostUsd, 2) : '';
       const metricText = homeState.heatmapMetric === 'requests'
         ? formatNumber(heatmap.totalRequests || 0) + ' requests'
         : formatCompact(heatmap.totalTokens || 0) + ' tokens';
-      note.textContent = metricText + cost + ' in 365d';
+      meta.textContent = metricText + cost + ' in 365d';
+    }
+    if (note) {
+      note.textContent = 'Click any active day to inspect in Usage';
+      note.classList.remove('error');
     }
   }
+
   homeRenderHeatmap(
     document.getElementById('home-heatmap-wrap'),
     heatmap,
@@ -119,6 +132,7 @@ function homeRenderActivity(heatmap) {
 }
 
 function homeRenderUsage(usage) {
+  homeSetText('home-usage-tokens-label', 'Tokens (' + homeState.usageRange + ')');
   if (usage && usage.error) {
     homeSetText('home-usage-cost', '--');
     homeSetText('home-usage-tokens', '--');
@@ -129,7 +143,7 @@ function homeRenderUsage(usage) {
   const summary = (usage && usage.summary) || {};
   const models = (usage && usage.topModels) || [];
   const hitRate = calcCacheHitRate(Number(summary.inputTokens || 0), Number(summary.cacheReadTokens || 0));
-  const requests = formatNumber(summary.requestCount || 0)
+  const requests = formatNumber(summary.requestCount || 0) + ' req'
     + (hitRate != null ? ' · ' + formatPercent(hitRate, 0) + ' cache' : '');
 
   homeSetText('home-usage-cost', summary.totalCostUsd != null ? formatUsd(summary.totalCostUsd, 2) : '--');
@@ -161,21 +175,33 @@ function homeRenderTodoItem(item, today) {
 function homeRenderTodo(todo, fallbackDate) {
   const meta = document.getElementById('home-todo-meta');
   const list = document.getElementById('home-todo-list');
-  const foot = document.getElementById('home-todo-foot');
+  const progress = document.getElementById('home-todo-progress');
   const today = (todo && todo.date) || fallbackDate || '';
 
   if (todo && todo.error) {
+    homeSetText('home-todo-done', '--');
+    homeSetText('home-todo-total', ' / --');
+    homeSetText('home-todo-pct', '--');
+    if (progress) { progress.style.width = '0%'; }
     if (meta) { meta.textContent = ''; }
-    if (list) { list.replaceChildren(); }
-    if (foot) {
-      foot.textContent = todo.error;
-      foot.classList.add('error');
+    if (list) {
+      const empty = domEl('li', 'home-todo-empty');
+      empty.appendChild(domEl('span', 'home-card-note error', todo.error));
+      list.replaceChildren(empty);
     }
     return;
   }
 
   const summary = (todo && todo.summary) || {};
+  const total = Number(summary.total || 0);
+  const done = Number(summary.done || 0);
+  const rate = total > 0 ? Math.round((done / total) * 100) : 0;
   const overdue = Number(summary.overdue || 0);
+
+  homeSetText('home-todo-done', formatNumber(done));
+  homeSetText('home-todo-total', ' / ' + formatNumber(total));
+  homeSetText('home-todo-pct', rate + '%');
+  if (progress) { progress.style.width = rate + '%'; }
   if (meta) {
     meta.textContent = Number(summary.todayOpen || 0) + ' today · ' + overdue + ' overdue';
   }
@@ -185,7 +211,8 @@ function homeRenderTodo(todo, fallbackDate) {
     const items = (todo && Array.isArray(todo.items) ? todo.items : []).slice(0, HOME_TODO_LIMIT);
     if (!items.length) {
       const empty = domEl('li', 'home-todo-empty');
-      empty.appendChild(domEl('span', 'home-tile-note', 'No open todos.'));
+      empty.appendChild(domEl('span', 'home-card-note', 'All clear — no open todos'));
+      empty.appendChild(domEl('span', 'home-todo-empty-hint home-mono', 'Add tasks in the TUI Todo panel'));
       list.appendChild(empty);
     } else {
       for (const item of items) {
@@ -194,14 +221,6 @@ function homeRenderTodo(todo, fallbackDate) {
         list.appendChild(li);
       }
     }
-  }
-
-  if (foot) {
-    foot.classList.remove('error');
-    const total = Number(summary.total || 0);
-    const done = Number(summary.done || 0);
-    const rate = total > 0 ? Math.round((done / total) * 100) : 0;
-    foot.textContent = '7d completion · ' + done + ' / ' + total + ' (' + rate + '%)';
   }
 }
 
@@ -220,10 +239,19 @@ function homeRenderSettings(settings) {
   const providers = s.providers || {};
   const sandbox = s.sandbox || {};
   const skills = s.skills || {};
+  const tone = homeHealthTone(s);
+
+  const heroPill = document.getElementById('home-hero-health');
+  if (heroPill) {
+    heroPill.className = 'home-pill-status' + (tone === 'ok' ? '' : ' ' + tone);
+  }
+  homeSetText(
+    'home-hero-health-text',
+    tone === 'ok' ? 'Operational' : (tone === 'warn' ? 'Degraded' : 'Attention')
+  );
 
   const badge = document.getElementById('home-settings-health');
   if (badge) {
-    const tone = homeHealthTone(s);
     badge.className = 'home-health-badge' + (tone === 'ok' ? '' : ' ' + tone);
     badge.textContent = tone === 'ok' ? 'Healthy' : (tone === 'warn' ? 'Warning' : 'Attention');
   }
@@ -247,12 +275,12 @@ function homeRenderSettings(settings) {
     const hasFailed = Number(mcp.failed || 0) > 0;
     const needsLogin = Number(mcp.needsLogin || 0) > 0;
     const hasStarting = Number(mcp.starting || 0) > 0;
-    let tone = 'ready';
-    if (hasFailed) { tone = 'failed'; }
-    else if (needsLogin) { tone = 'needs-login'; }
-    else if (hasStarting) { tone = 'starting'; }
-    else if (Number(mcp.total || 0) === 0) { tone = ''; }
-    dot.className = 'home-kv-dot' + (tone ? ' ' + tone : '');
+    let mcpTone = 'ready';
+    if (hasFailed) { mcpTone = 'failed'; }
+    else if (needsLogin) { mcpTone = 'needs-login'; }
+    else if (hasStarting) { mcpTone = 'starting'; }
+    else if (Number(mcp.total || 0) === 0) { mcpTone = ''; }
+    dot.className = 'home-kv-dot' + (mcpTone ? ' ' + mcpTone : '');
   }
   if (mcpText) {
     const total = Number(mcp.total || 0);
@@ -310,6 +338,7 @@ function homeToggleSegment(selector, activeBtn) {
     other.classList.toggle('active', active);
     other.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
+  if (typeof syncSegmentPills === 'function') { syncSegmentPills(true); }
 }
 
 function initHomeView() {

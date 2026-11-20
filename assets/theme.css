@@ -201,49 +201,60 @@ html[data-theme="glass"] {
   --home-heat-border: rgba(255, 255, 255, .10);
   --home-hairline: rgba(255, 255, 255, .09);
 }
-html[data-theme="glass"] .home-canvas {
-  padding: 14px 18px 18px;
-  gap: 12px;
-  background: transparent;
+/* 玻璃主题让 body 深色壁纸自然透出，关闭 Default 主题的点阵背景。 */
+html[data-theme="glass"] .home-shell {
+  background-color: transparent;
+  background-image: none;
 }
-html[data-theme="glass"] .home-lower { gap: 12px; }
-html[data-theme="glass"] .home-right-stack { gap: 12px; background: transparent; }
-html[data-theme="glass"] .home-tile {
-  border: 1px solid var(--border);
+html[data-theme="glass"] .home-logo-box {
+  border-radius: 16px;
+  border-color: var(--border-strong);
+  background: radial-gradient(120% 120% at 50% 0%, rgba(135, 215, 255, .18), rgba(255, 175, 215, .08) 55%, rgba(32, 32, 39, .55));
+  backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+  box-shadow: var(--glass-rim);
+}
+html[data-theme="glass"] .home-card {
   border-radius: 20px;
+  border-color: var(--border);
   background: var(--panel);
   backdrop-filter: blur(var(--glass-blur)) saturate(165%);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
   box-shadow: var(--glass-rim);
   transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease;
 }
-html[data-theme="glass"] .home-tile:hover {
+html[data-theme="glass"] .home-card:hover {
   border-color: rgba(255, 255, 255, .20);
   box-shadow: var(--glass-rim), 0 18px 40px -14px rgba(0, 0, 0, .5);
 }
-/* Brand 卡的冰蓝/粉微光与像素 Logo 色调呼应。 */
-html[data-theme="glass"] .home-tile-brand::before {
-  background: radial-gradient(120% 90% at 50% 0%, rgba(135, 215, 255, .10), rgba(255, 175, 215, .04) 45%, transparent 72%);
+/* 卡片内部 2×2 子格退为一级子材质，避免玻璃叠玻璃。 */
+html[data-theme="glass"] .home-sys-cell {
+  border-radius: 12px;
+  border-color: rgba(255, 255, 255, .09);
+  background: rgba(118, 118, 128, .15);
 }
-html[data-theme="glass"] .home-brand-name { font-size: 24px; letter-spacing: -.01em; }
 html[data-theme="glass"] .home-refresh {
   border-radius: 999px;
-  border-color: transparent;
-  transition: background-color .18s ease, color .18s ease;
+  border-color: var(--border);
+  background: rgba(118, 118, 128, .20);
+  color: var(--text);
+  box-shadow: none;
 }
-html[data-theme="glass"] .home-refresh:hover { background: rgba(255, 255, 255, .08); }
-html[data-theme="glass"] .home-todo-row {
-  border-radius: 10px;
-  transition: background-color .18s ease;
+html[data-theme="glass"] .home-refresh:hover {
+  background: rgba(118, 118, 128, .30);
+  border-color: var(--border-strong);
 }
+html[data-theme="glass"] .home-todo-row { border-radius: 10px; }
 html[data-theme="glass"] .home-todo-row:hover { background: var(--hover); }
 html[data-theme="glass"] .home-todo-priority { border-radius: 6px; }
+html[data-theme="glass"] .home-progress-track { background: rgba(118, 118, 128, .24); }
 html[data-theme="glass"] .home-kv-dot,
 html[data-theme="glass"] .home-status-dot { box-shadow: 0 0 0 2px rgba(255, 255, 255, .06); }
 html[data-theme="glass"] .home-error {
-  margin: 12px 18px 0;
-  border: 1px solid var(--err);
   border-radius: 12px;
+  background: rgba(255, 105, 97, .14);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
 }
 
 /* ===== 表单、按钮与自绘 select ===== */
@@ -560,7 +571,7 @@ html[data-theme="glass"] .chart-title,
 html[data-theme="glass"] .card-title { letter-spacing: -.01em; }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-theme="glass"] .home-tile { transition: none; }
+  html[data-theme="glass"] .home-card { transition: none; }
   html[data-theme="glass"] .home-todo-row { transition: none; }
   html[data-theme="glass"] .web-tab-pill,
   html[data-theme="glass"] .seg-pill { transition: none; }
