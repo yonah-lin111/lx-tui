@@ -48,7 +48,8 @@ pub(crate) fn skill_roots(state: &AppState) -> Vec<Option<PathBuf>> {
     roots
 }
 
-/// 处理设置页事件：保存的配置、命令、模型、MCP 与 Skills 变更在事件循环内应用。
+/// 处理设置页事件：保存的配置、命令、模型、MCP、Skills 与 OpenClaw 变更在事件循环内应用。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn drain_settings_events(
     receiver: &mut UnboundedReceiver<SettingsEvent>,
     state: &mut AppState,
@@ -57,6 +58,7 @@ pub(crate) fn drain_settings_events(
     commands_reload: &mut bool,
     skills_reload: &mut bool,
     mcp_statuses: &mut BTreeMap<(PathBuf, String), McpStatusView>,
+    openclaw_bridge: Option<&super::chat::openclaw::OpenClawBridge>,
 ) -> bool {
     let mut changed = false;
     while let Ok(event) = receiver.try_recv() {
@@ -109,7 +111,15 @@ pub(crate) fn drain_settings_events(
             SettingsEvent::SandboxChanged(sandbox) => {
                 update::apply_sandbox_changed(state, *sandbox);
             }
-            SettingsEvent::OpenClawChanged(_) => {}
+            SettingsEvent::OpenClawChanged(updated) => {
+                state.openclaw_config = *updated;
+                let (_, _, used_auto_detect) =
+                    crate::config::openclaw::effective_connection_params(&state.openclaw_config);
+                state.openclaw.used_auto_detect = used_auto_detect;
+                if let Some(bridge) = openclaw_bridge {
+                    bridge.reconfigure(state.openclaw_config.clone());
+                }
+            }
         }
         changed = true;
     }

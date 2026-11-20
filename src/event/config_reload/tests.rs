@@ -35,6 +35,7 @@ impl TempConfigDir {
             sandbox: Some(config_dir.join("sandbox.json")),
             skills: Some(config_dir.join("skills.json")),
             user_mcp: Some(config_dir.join("mcp.json")),
+            openclaw: Some(config_dir.join("openclaw.json")),
         };
         Self { root, paths }
     }
@@ -957,5 +958,77 @@ fn connect_json_reload_updates_state_and_malformed_json_preserves_previous() {
             .and_then(|rec| rec.api_key.as_deref()),
         Some("sk-connect-v2-rotated"),
         "malformed connect.json must keep previous in-memory credentials"
+    );
+}
+
+#[test]
+fn openclaw_json_reload_updates_state_and_malformed_json_preserves_previous() {
+    use crate::config::openclaw::{OpenClawSettings, save_openclaw_to};
+
+    let dir = TempConfigDir::new("openclaw-json");
+    let openclaw_path = dir.paths.openclaw.as_ref().expect("openclaw path");
+    let initial = OpenClawSettings {
+        enabled: true,
+        gateway_url: "ws://127.0.0.1:18789".to_string(),
+        auth_token: "tok-v1".to_string(),
+        default_agent: "main".to_string(),
+        desktop_notifications: true,
+        in_app_alerts: true,
+        background_connect: true,
+    };
+    save_openclaw_to(openclaw_path, &initial).expect("write openclaw.json v1");
+
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
+    let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
+    let first = watcher.reload_all(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(first.openclaw);
+    assert_eq!(state.openclaw_config, initial);
+
+    let updated = OpenClawSettings {
+        gateway_url: "ws://127.0.0.1:19888".to_string(),
+        auth_token: "tok-v2".to_string(),
+        default_agent: "lily".to_string(),
+        desktop_notifications: false,
+        ..initial.clone()
+    };
+    save_openclaw_to(openclaw_path, &updated).expect("write openclaw.json v2");
+    let second = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(second.openclaw);
+    assert_eq!(state.openclaw_config, updated);
+
+    fs::write(openclaw_path, "{ broken openclaw").expect("corrupt openclaw.json");
+    let third = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(!third.openclaw);
+    assert_eq!(
+        state.openclaw_config, updated,
+        "malformed openclaw.json must preserve previous config"
     );
 }

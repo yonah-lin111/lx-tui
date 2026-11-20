@@ -14,6 +14,7 @@ pub(crate) mod detail_rewind;
 mod file_snapshots;
 mod host;
 pub mod mcp;
+pub(crate) mod openclaw;
 mod process_events;
 mod process_page;
 pub mod recap;
@@ -152,6 +153,10 @@ pub struct ChatStreams {
     /// spawn 时冻结的单轮 Token 预算覆写（`agent_id -> max_tokens`），
     /// 供后续排队/恢复轮次沿用，避免多轮累计预算退回默认值。
     pub(crate) subagent_budgets: HashMap<String, Option<u64>>,
+    /// OpenClaw Gateway 后台桥接句柄（由事件循环在启动时注入）。
+    openclaw: Option<openclaw::OpenClawBridge>,
+    /// 本地设置页 `#/settings` 基础 URL（由工作区/独立窗口事件循环按需注入）。
+    settings_url: Option<String>,
 }
 
 /// 一次等待裁决的沙箱审批。
@@ -196,6 +201,23 @@ impl ChatStreams {
     /// 注入应用事件通道（子 agent 的异步等待与终态回投用）。
     pub fn set_event_sender(&mut self, sender: mpsc::UnboundedSender<AppEvent>) {
         self.event_sender = Some(sender);
+    }
+
+    /// 注入 OpenClaw Gateway 后台桥接句柄（由事件循环在启动时调用一次）。
+    pub fn set_openclaw_bridge(&mut self, bridge: openclaw::OpenClawBridge) {
+        self.openclaw = Some(bridge);
+    }
+
+    /// 注入本地设置页 `#/settings` 基础 URL。
+    pub fn set_settings_url(&mut self, url: String) {
+        self.settings_url = Some(url);
+    }
+
+    /// 热更新 OpenClaw Gateway 配置并触发后台 WS 重连。
+    pub fn reconfigure_openclaw(&self, settings: crate::config::openclaw::OpenClawSettings) {
+        if let Some(bridge) = self.openclaw.as_ref() {
+            bridge.reconfigure(settings);
+        }
     }
 
     /// 订阅用户主动停止通知（`wait_agent` 在等待期间据此中断父轮）。
@@ -376,11 +398,13 @@ pub fn pump_chat_streams(
     changed |= btw::pump(state, streams, persistence, sender);
     // 已不再被任何窗格绑定的会话运行实例：停止其全部进程、释放句柄，并把终态回投落库。
     changed |= process_page::reap_orphan_runtimes(state, streams, sender);
+    let handle_openclaw = streams.openclaw.is_some();
     let effects: Vec<Effect> = state
         .effects
         .iter()
         .filter(|effect| {
             web::is_ai_web_effect(state, effect)
+                || (handle_openclaw && openclaw::is_openclaw_effect(effect))
                 || matches!(
                     effect,
                     Effect::StartChatStream { .. }
@@ -388,6 +412,7 @@ pub fn pump_chat_streams(
                         | Effect::AnswerAsk { .. }
                         | Effect::AnswerApproval { .. }
                         | Effect::Btw(_)
+                        | Effect::OpenOpenClawSettings
                 )
         })
         .cloned()
@@ -400,15 +425,18 @@ pub fn pump_chat_streams(
     state.effects = taken
         .into_iter()
         .filter(|effect| {
-            !web::is_ai_web_effect(state, effect)
-                && !matches!(
+            let consumed = web::is_ai_web_effect(state, effect)
+                || (handle_openclaw && openclaw::is_openclaw_effect(effect))
+                || matches!(
                     effect,
                     Effect::StartChatStream { .. }
                         | Effect::CancelChatStream { .. }
                         | Effect::AnswerAsk { .. }
                         | Effect::AnswerApproval { .. }
                         | Effect::Btw(_)
-                )
+                        | Effect::OpenOpenClawSettings
+                );
+            !consumed
         })
         .collect();
     for effect in effects {
@@ -441,6 +469,17 @@ pub fn pump_chat_streams(
             }
             Effect::Btw(effect) => {
                 changed |= btw::apply_effect(state, streams, persistence, sender, effect);
+            }
+            Effect::OpenOpenClawSettings => {
+                changed |= openclaw::open_openclaw_settings_browser(
+                    state,
+                    streams.settings_url.as_deref(),
+                );
+            }
+            other if openclaw::is_openclaw_effect(&other) => {
+                if let Some(bridge) = streams.openclaw.as_ref() {
+                    bridge.dispatch(state, &other);
+                }
             }
             other => {
                 changed |= web::apply_effect(state, streams, sender, other);

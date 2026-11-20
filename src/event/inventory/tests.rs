@@ -432,3 +432,40 @@ fn refresh_subagent_mentions_syncs_user_and_trusted_project_roles_to_panes() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn drain_settings_events_applies_openclaw_changed() {
+    use crate::config::openclaw::OpenClawSettings;
+
+    let mut state = AppState::demo_lx();
+    let persistence = Persistence::without_database();
+    let mut config = Config::default();
+    let mut commands_reload = false;
+    let mut skills_reload = false;
+    let mut mcp_statuses = BTreeMap::new();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let updated = OpenClawSettings {
+        enabled: true,
+        gateway_url: "ws://127.0.0.1:19999".to_string(),
+        auth_token: "tok-updated".to_string(),
+        default_agent: "lily".to_string(),
+        desktop_notifications: false,
+        in_app_alerts: true,
+        background_connect: true,
+    };
+    tx.send(SettingsEvent::OpenClawChanged(Box::new(updated.clone())))
+        .expect("send OpenClawChanged");
+
+    assert!(drain_settings_events(
+        &mut rx,
+        &mut state,
+        &persistence,
+        &mut config,
+        &mut commands_reload,
+        &mut skills_reload,
+        &mut mcp_statuses,
+        None,
+    ));
+    assert_eq!(state.openclaw_config, updated);
+}
