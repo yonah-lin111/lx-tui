@@ -1,0 +1,789 @@
+//! OpenClaw Gateway RPC 请求发送、响应解码与断连报错分派。
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use futures::SinkExt;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::Message;
+
+use crate::openclaw::events::{OpenClawEvent, OpenClawRpcResult};
+use crate::openclaw::protocol::{
+    RpcError, WireFrame, first_str, parse_agents_list, parse_chat_history, parse_commands_list,
+    parse_cron_list, parse_cron_runs, parse_models_list, parse_session_row, parse_sessions_list,
+    parse_tasks_list,
+};
+
+use super::OpenClawCommand;
+use super::session::{
+    BootstrapSlot, BootstrapState, DEFAULT_RPC_TIMEOUT, LONG_RPC_TIMEOUT, PendingKind, PendingRpc,
+};
+
+pub(super) async fn dispatch_rpc_command<S>(
+    ws_tx: &mut S,
+    seq_id: &mut u64,
+    pending: &mut HashMap<String, PendingRpc>,
+    cmd: OpenClawCommand,
+    event_tx: &mpsc::UnboundedSender<OpenClawEvent>,
+) where
+    S: futures::Sink<Message> + Unpin,
+{
+    match cmd {
+        OpenClawCommand::SendChat {
+            session_key,
+            agent_id,
+            message,
+            attachments,
+            queue_mode,
+            idempotency_key,
+        } => {
+            let id = next_id(seq_id);
+            let mut params = json!({
+                "sessionKey": session_key,
+                "message": message,
+                "idempotencyKey": idempotency_key.unwrap_or_else(|| id.clone()),
+            });
+            if let Some(map) = params.as_object_mut() {
+                if let Some(aid) = agent_id.filter(|s| !s.trim().is_empty()) {
+                    map.insert("agentId".into(), json!(aid));
+                }
+                if !attachments.is_empty()
+                    && let Ok(val) = serde_json::to_value(&attachments)
+                {
+                    map.insert("attachments".into(), val);
+                }
+                if let Some(mode) = queue_mode.filter(|s| !s.trim().is_empty()) {
+                    map.insert("queueMode".into(), json!(mode));
+                }
+            }
+            send_tracked(
+                ws_tx,
+                id,
+                "chat.send",
+                Some(params),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::ChatSend { session_key },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::AbortChat {
+            session_key,
+            run_id,
+        } => {
+            let mut params = json!({ "sessionKey": session_key });
+            if let (Some(map), Some(rid)) = (params.as_object_mut(), run_id) {
+                map.insert("runId".into(), json!(rid));
+            }
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "chat.abort",
+                Some(params),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::ChatAbort { session_key },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::LoadHistory {
+            session_key,
+            agent_id,
+            limit,
+        } => {
+            let mut params = json!({
+                "sessionKey": session_key,
+                "limit": limit.unwrap_or(80),
+                "maxBytes": 262_144
+            });
+            if let (Some(map), Some(aid)) = (
+                params.as_object_mut(),
+                agent_id.filter(|s| !s.trim().is_empty()),
+            ) {
+                map.insert("agentId".into(), json!(aid));
+            }
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "chat.history",
+                Some(params),
+                LONG_RPC_TIMEOUT,
+                PendingKind::History { session_key },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::ListSessions { agent_id } => {
+            let mut params = json!({
+                "limit": 60,
+                "includeDerivedTitles": true,
+                "includeLastMessage": true
+            });
+            if let (Some(map), Some(aid)) = (
+                params.as_object_mut(),
+                agent_id.filter(|s| !s.trim().is_empty()),
+            ) {
+                map.insert("agentId".into(), json!(aid));
+            }
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "sessions.list",
+                Some(params),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::SessionsList,
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::CreateSession { agent_id } => {
+            let mut params = json!({});
+            if let (Some(map), Some(aid)) = (
+                params.as_object_mut(),
+                agent_id.filter(|s| !s.trim().is_empty()),
+            ) {
+                map.insert("agentId".into(), json!(aid));
+            }
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "sessions.create",
+                Some(params),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::SessionCreate,
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::PatchSession { key, label, model } => {
+            let mut params = json!({ "key": key });
+            if let Some(map) = params.as_object_mut() {
+                if let Some(ref l) = label {
+                    map.insert("label".into(), json!(l));
+                }
+                if let Some(ref m) = model {
+                    map.insert("model".into(), json!(m));
+                }
+            }
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "sessions.patch",
+                Some(params),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::SessionPatch { key, label, model },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::DeleteSession { key } => {
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "sessions.delete",
+                Some(json!({ "key": key, "deleteTranscript": true })),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::SessionDelete { key },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::ResetSession { key, agent_id } => {
+            let mut params = json!({ "key": key, "reason": "reset" });
+            if let (Some(map), Some(aid)) = (
+                params.as_object_mut(),
+                agent_id.filter(|s| !s.trim().is_empty()),
+            ) {
+                map.insert("agentId".into(), json!(aid));
+            }
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "sessions.reset",
+                Some(params),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::SessionReset { key },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::CompactSession { key } => {
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "sessions.compact",
+                Some(json!({ "key": key })),
+                LONG_RPC_TIMEOUT,
+                PendingKind::SessionCompact { key },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::RewindSession {
+            key,
+            agent_id,
+            entry_id,
+        } => {
+            let mut params = json!({ "sessionKey": key, "entryId": entry_id });
+            if let (Some(map), Some(aid)) = (
+                params.as_object_mut(),
+                agent_id.filter(|s| !s.trim().is_empty()),
+            ) {
+                map.insert("agentId".into(), json!(aid));
+            }
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "sessions.rewind",
+                Some(params),
+                LONG_RPC_TIMEOUT,
+                PendingKind::SessionRewind { key, entry_id },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::ForkSession {
+            key,
+            agent_id,
+            entry_id,
+        } => {
+            let mut params = json!({ "sessionKey": key });
+            if let Some(map) = params.as_object_mut() {
+                if let Some(aid) = agent_id.filter(|s| !s.trim().is_empty()) {
+                    map.insert("agentId".into(), json!(aid));
+                }
+                if let Some(eid) = entry_id.filter(|s| !s.trim().is_empty()) {
+                    map.insert("entryId".into(), json!(eid));
+                }
+            }
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "sessions.fork",
+                Some(params),
+                LONG_RPC_TIMEOUT,
+                PendingKind::SessionFork { source_key: key },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::RefreshCommands {
+            agent_id,
+            session_key,
+        } => {
+            let resolved_agent = agent_id.clone().unwrap_or_default();
+            let mut params = json!({ "scope": "text", "includeArgs": true });
+            if let Some(map) = params.as_object_mut() {
+                if let Some(aid) = agent_id.filter(|s| !s.trim().is_empty()) {
+                    map.insert("agentId".into(), json!(aid));
+                }
+                if let Some(sk) = session_key.filter(|s| !s.trim().is_empty()) {
+                    map.insert("sessionKey".into(), json!(sk));
+                }
+            }
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "commands.list",
+                Some(params),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::Commands {
+                    agent_id: resolved_agent,
+                },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::RefreshTasksAndCron => {
+            let id1 = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id1,
+                "tasks.list",
+                Some(json!({ "limit": 100 })),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::TasksList,
+                pending,
+                event_tx,
+            )
+            .await;
+            let id2 = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id2,
+                "cron.list",
+                Some(json!({})),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::CronList,
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::LoadCronRuns { job_id } => {
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "cron.runs",
+                Some(json!({ "id": job_id, "limit": 20 })),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::CronRuns { job_id },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::CancelTask { task_id } => {
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "tasks.cancel",
+                Some(json!({ "taskId": task_id })),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::TaskMutate {
+                    task_id,
+                    action: "cancel",
+                },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::RetryTask { task_id } => {
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "tasks.retry",
+                Some(json!({ "taskIds": [task_id] })),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::TaskMutate {
+                    task_id,
+                    action: "retry",
+                },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::DismissTask { task_id } => {
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "tasks.dismiss",
+                Some(json!({ "taskIds": [task_id] })),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::TaskMutate {
+                    task_id,
+                    action: "dismiss",
+                },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::RunCronNow { job_id } => {
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "cron.run",
+                Some(json!({ "id": job_id, "mode": "force" })),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::CronMutate {
+                    job_id,
+                    action: "run",
+                },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::ToggleCron { job_id, enabled } => {
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "cron.update",
+                Some(json!({ "id": job_id, "patch": { "enabled": enabled } })),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::CronMutate {
+                    job_id,
+                    action: if enabled { "enable" } else { "disable" },
+                },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::RemoveCron { job_id } => {
+            let id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                id,
+                "cron.remove",
+                Some(json!({ "id": job_id })),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::CronMutate {
+                    job_id,
+                    action: "remove",
+                },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::ResolveApproval { id, decision } => {
+            let req_id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                req_id,
+                "exec.approval.resolve",
+                Some(json!({ "id": id, "decision": decision })),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::ApprovalResolve { id },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::ResolveQuestion { id, answers } => {
+            let req_id = next_id(seq_id);
+            send_tracked(
+                ws_tx,
+                req_id,
+                "question.resolve",
+                Some(json!({ "id": id, "answers": answers })),
+                DEFAULT_RPC_TIMEOUT,
+                PendingKind::QuestionResolve { id },
+                pending,
+                event_tx,
+            )
+            .await;
+        }
+        OpenClawCommand::Reconfigure(_)
+        | OpenClawCommand::ReconnectNow
+        | OpenClawCommand::Shutdown => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_tracked<S>(
+    ws_tx: &mut S,
+    id: String,
+    method: &'static str,
+    params: Option<Value>,
+    timeout: Duration,
+    kind: PendingKind,
+    pending: &mut HashMap<String, PendingRpc>,
+    event_tx: &mpsc::UnboundedSender<OpenClawEvent>,
+) where
+    S: futures::Sink<Message> + Unpin,
+{
+    if send_wire_req(ws_tx, &id, method, params).await.is_err() {
+        let session_key = pending_session_key(&kind);
+        let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+            op: method.to_string(),
+            session_key,
+            message: format!("Failed to send {method} request"),
+        }));
+        return;
+    }
+    pending.insert(
+        id,
+        PendingRpc {
+            op: method,
+            kind,
+            sent_at: Instant::now(),
+            timeout,
+        },
+    );
+}
+
+pub(super) async fn send_wire_req<S>(
+    ws_tx: &mut S,
+    id: &str,
+    method: &str,
+    params: Option<Value>,
+) -> Result<(), ()>
+where
+    S: futures::Sink<Message> + Unpin,
+{
+    let frame = WireFrame::Request {
+        id: id.to_string(),
+        method: method.to_string(),
+        params,
+    };
+    let json = serde_json::to_string(&frame).map_err(|_| ())?;
+    ws_tx.send(Message::Text(json.into())).await.map_err(|_| ())
+}
+
+pub(super) fn handle_rpc_response(
+    entry: PendingRpc,
+    ok: bool,
+    payload: Option<&Value>,
+    error: Option<RpcError>,
+    bootstrap: &mut BootstrapState,
+    event_tx: &mpsc::UnboundedSender<OpenClawEvent>,
+) {
+    if !ok {
+        let message = error
+            .as_ref()
+            .map(|e| e.message.clone())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| format!("{} failed", entry.op));
+
+        if let PendingKind::Bootstrap(_) = entry.kind {
+            tracing::warn!(op = entry.op, %message, "openclaw bootstrap RPC failed");
+            bootstrap.pending = bootstrap.pending.saturating_sub(1);
+            bootstrap.maybe_emit(event_tx);
+            return;
+        }
+        let session_key = pending_session_key(&entry.kind);
+        let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+            op: entry.op.to_string(),
+            session_key,
+            message,
+        }));
+        return;
+    }
+
+    match entry.kind {
+        PendingKind::Bootstrap(slot) => {
+            match slot {
+                BootstrapSlot::SessionsSubscribe => {
+                    bootstrap.sessions = parse_sessions_list(payload);
+                }
+                BootstrapSlot::Agents => {
+                    bootstrap.agents = parse_agents_list(payload);
+                }
+                BootstrapSlot::Models => {
+                    bootstrap.models = parse_models_list(payload);
+                }
+                BootstrapSlot::Commands => {
+                    bootstrap.commands = parse_commands_list(payload);
+                }
+                BootstrapSlot::Tasks => {
+                    bootstrap.tasks = parse_tasks_list(payload);
+                }
+                BootstrapSlot::Cron => {
+                    bootstrap.cron_jobs = parse_cron_list(payload);
+                }
+            }
+            bootstrap.pending = bootstrap.pending.saturating_sub(1);
+            bootstrap.maybe_emit(event_tx);
+        }
+        PendingKind::Commands { agent_id } => {
+            let _ = event_tx.send(OpenClawEvent::CommandsLoaded {
+                agent_id,
+                commands: parse_commands_list(payload),
+            });
+        }
+        PendingKind::SessionCreate => {
+            let session = payload
+                .and_then(|p| p.get("session").or(Some(p)))
+                .and_then(parse_session_row);
+            let key = session
+                .as_ref()
+                .map(|s| s.key.clone())
+                .or_else(|| payload.and_then(|p| first_str(p, &["key", "sessionKey"])))
+                .unwrap_or_default();
+            let _ = event_tx.send(OpenClawEvent::RpcResult(
+                OpenClawRpcResult::SessionCreated { key, session },
+            ));
+        }
+        PendingKind::SessionsList => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(
+                OpenClawRpcResult::SessionsListed {
+                    sessions: parse_sessions_list(payload),
+                },
+            ));
+        }
+        PendingKind::History { session_key } => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+                page: parse_chat_history(&session_key, payload),
+            }));
+        }
+        PendingKind::SessionPatch { key, label, model } => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(
+                OpenClawRpcResult::SessionPatched { key, label, model },
+            ));
+        }
+        PendingKind::SessionDelete { key } => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(
+                OpenClawRpcResult::SessionDeleted { key },
+            ));
+        }
+        PendingKind::SessionReset { key } => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::SessionReset {
+                key,
+            }));
+        }
+        PendingKind::SessionCompact { key } => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(
+                OpenClawRpcResult::SessionCompacted { key },
+            ));
+        }
+        PendingKind::SessionRewind { key, entry_id } => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(
+                OpenClawRpcResult::SessionRewound { key, entry_id },
+            ));
+        }
+        PendingKind::SessionFork { source_key } => {
+            let new_key = payload
+                .and_then(|p| {
+                    first_str(p, &["key", "sessionKey", "forkedSessionKey"]).or_else(|| {
+                        p.get("session")
+                            .and_then(|s| first_str(s, &["key", "sessionKey"]))
+                    })
+                })
+                .unwrap_or_default();
+            let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::SessionForked {
+                source_key,
+                new_key,
+            }));
+        }
+        PendingKind::ChatSend { session_key } => {
+            let run_id = payload.and_then(|p| first_str(p, &["runId", "id"]));
+            let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::SendAccepted {
+                session_key,
+                run_id,
+            }));
+        }
+        PendingKind::ChatAbort { session_key } => {
+            let run_id = payload.and_then(|p| first_str(p, &["runId", "id"]));
+            let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::Aborted {
+                session_key,
+                run_id,
+            }));
+        }
+        PendingKind::TasksList => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::TasksLoaded {
+                tasks: parse_tasks_list(payload),
+            }));
+        }
+        PendingKind::CronList => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(
+                OpenClawRpcResult::CronJobsLoaded {
+                    jobs: parse_cron_list(payload),
+                },
+            ));
+        }
+        PendingKind::CronRuns { job_id } => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(
+                OpenClawRpcResult::CronRunsLoaded {
+                    job_id,
+                    runs: parse_cron_runs(payload),
+                },
+            ));
+        }
+        PendingKind::TaskMutate { task_id, action } => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::TaskMutated {
+                task_id,
+                action: action.to_string(),
+            }));
+        }
+        PendingKind::CronMutate { job_id, action } => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::CronMutated {
+                job_id,
+                action: action.to_string(),
+            }));
+        }
+        PendingKind::ApprovalResolve { id } => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(
+                OpenClawRpcResult::ApprovalResolved { id },
+            ));
+        }
+        PendingKind::QuestionResolve { id } => {
+            let _ = event_tx.send(OpenClawEvent::RpcResult(
+                OpenClawRpcResult::QuestionResolved { id },
+            ));
+        }
+    }
+}
+
+pub(super) fn emit_disconnected_rpc_error(
+    event_tx: &mpsc::UnboundedSender<OpenClawEvent>,
+    cmd: OpenClawCommand,
+) {
+    let (op, session_key) = match cmd {
+        OpenClawCommand::SendChat { session_key, .. } => ("chat.send", Some(session_key)),
+        OpenClawCommand::AbortChat { session_key, .. } => ("chat.abort", Some(session_key)),
+        OpenClawCommand::LoadHistory { session_key, .. } => ("chat.history", Some(session_key)),
+        OpenClawCommand::ListSessions { .. } => ("sessions.list", None),
+        OpenClawCommand::CreateSession { .. } => ("sessions.create", None),
+        OpenClawCommand::PatchSession { key, .. } => ("sessions.patch", Some(key)),
+        OpenClawCommand::DeleteSession { key } => ("sessions.delete", Some(key)),
+        OpenClawCommand::ResetSession { key, .. } => ("sessions.reset", Some(key)),
+        OpenClawCommand::CompactSession { key } => ("sessions.compact", Some(key)),
+        OpenClawCommand::RewindSession { key, .. } => ("sessions.rewind", Some(key)),
+        OpenClawCommand::ForkSession { key, .. } => ("sessions.fork", Some(key)),
+        OpenClawCommand::RefreshCommands { .. } => ("commands.list", None),
+        OpenClawCommand::RefreshTasksAndCron => ("tasks.list", None),
+        OpenClawCommand::LoadCronRuns { .. } => ("cron.runs", None),
+        OpenClawCommand::CancelTask { .. } => ("tasks.cancel", None),
+        OpenClawCommand::RetryTask { .. } => ("tasks.retry", None),
+        OpenClawCommand::DismissTask { .. } => ("tasks.dismiss", None),
+        OpenClawCommand::RunCronNow { .. } => ("cron.run", None),
+        OpenClawCommand::ToggleCron { .. } => ("cron.update", None),
+        OpenClawCommand::RemoveCron { .. } => ("cron.remove", None),
+        OpenClawCommand::ResolveApproval { .. } => ("exec.approval.resolve", None),
+        OpenClawCommand::ResolveQuestion { .. } => ("question.resolve", None),
+        OpenClawCommand::Reconfigure(_)
+        | OpenClawCommand::ReconnectNow
+        | OpenClawCommand::Shutdown => return,
+    };
+    let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+        op: op.to_string(),
+        session_key,
+        message: "Not connected to OpenClaw Gateway".to_string(),
+    }));
+}
+
+pub(super) fn pending_session_key(kind: &PendingKind) -> Option<String> {
+    match kind {
+        PendingKind::History { session_key }
+        | PendingKind::ChatSend { session_key }
+        | PendingKind::ChatAbort { session_key } => Some(session_key.clone()),
+        PendingKind::SessionPatch { key, .. }
+        | PendingKind::SessionDelete { key }
+        | PendingKind::SessionReset { key }
+        | PendingKind::SessionCompact { key }
+        | PendingKind::SessionRewind { key, .. } => Some(key.clone()),
+        PendingKind::SessionFork { source_key } => Some(source_key.clone()),
+        _ => None,
+    }
+}
+
+pub(super) fn next_id(seq_id: &mut u64) -> String {
+    let id = *seq_id;
+    *seq_id = seq_id.saturating_add(1);
+    format!("lx-{id}")
+}
