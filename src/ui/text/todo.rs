@@ -14,9 +14,11 @@ pub const TODO_EMPTY: &str = "no todos yet";
 /// 新建编辑行的占位文案（输入框为空时显示，与页重命名同口径）。
 pub const TODO_EDIT_PLACEHOLDER: &str = "new todo";
 
-/// 一周快速切日带（Week Strip）控件。
-pub const TODO_WEEK_PREV_LABEL: &str = "‹";
-pub const TODO_WEEK_NEXT_LABEL: &str = "›";
+/// 一周快速切日带（Week Strip）与右上角翻周控件。
+pub const TODO_DAY_PREV_LABEL: &str = "‹";
+pub const TODO_DAY_NEXT_LABEL: &str = "›";
+pub const TODO_WEEK_PREV_LABEL: &str = "<";
+pub const TODO_WEEK_NEXT_LABEL: &str = ">";
 pub const TODO_TODAY_DOT: &str = "•";
 
 /// 历史未完成顺延横幅（Rollover Banner）。

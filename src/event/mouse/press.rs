@@ -365,6 +365,8 @@ pub(crate) fn handle_mouse_down_left(
             changed = match hit {
                 ui::right_panel::todo::WeekStripHit::PrevWeek => update::shift_todo_week(state, -1),
                 ui::right_panel::todo::WeekStripHit::NextWeek => update::shift_todo_week(state, 1),
+                ui::right_panel::todo::WeekStripHit::PrevDay => update::shift_todo_day(state, -1),
+                ui::right_panel::todo::WeekStripHit::NextDay => update::shift_todo_day(state, 1),
                 ui::right_panel::todo::WeekStripHit::Day(date) => {
                     update::select_todo_date(state, date)
                 }

@@ -13,13 +13,17 @@ use crate::ui::{style, text};
 
 use super::{write_cell, write_inline};
 
-/// 一周快速点击感知带的点击命中目标。
+/// 一周快速点击感知带与分割线翻周控件的点击命中目标。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WeekStripHit {
-    /// 上一周（`‹`）。
+    /// 上一周（分割线右上角 `<`）。
     PrevWeek,
-    /// 下一周（`›`）。
+    /// 下一周（分割线右上角 `>`）。
     NextWeek,
+    /// 前一天（周感知带左侧 `‹`）。
+    PrevDay,
+    /// 后一天（周感知带右侧 `›`）。
+    NextDay,
     /// 选中某一天（`YYYY-MM-DD`）。
     Day(String),
 }
@@ -44,16 +48,83 @@ pub fn week_strip_rect(panel: Rect) -> Option<Rect> {
     Some(Rect::new(body.x, body.y, body.width, 1))
 }
 
-/// 上一周按钮 `‹` 矩形。
-pub fn prev_week_rect(panel: Rect) -> Option<Rect> {
+/// 前一天按钮 `‹` 矩形。
+pub fn prev_day_rect(panel: Rect) -> Option<Rect> {
     let strip = week_strip_rect(panel)?;
     Some(Rect::new(strip.x, strip.y, 1, 1))
 }
 
-/// 下一周按钮 `›` 矩形。
-pub fn next_week_rect(panel: Rect) -> Option<Rect> {
+/// 后一天按钮 `›` 矩形。
+pub fn next_day_rect(panel: Rect) -> Option<Rect> {
     let strip = week_strip_rect(panel)?;
     Some(Rect::new(strip.right().saturating_sub(1), strip.y, 1, 1))
+}
+
+/// 分割线右上角周范围与翻周按钮的共享几何。
+struct DividerWeekLayout {
+    range_text: String,
+    full_rect: Rect,
+    range_rect: Rect,
+    buttons: Option<(Rect, Rect)>,
+}
+
+/// 计算分割线左侧 `yyyy/mm/dd` 结束后的右侧周范围布局（优先 `< DD-DD >`，窄屏退化为 `DD-DD`）。
+fn divider_week_layout(panel: Rect, state: &AppState) -> Option<DividerWeekLayout> {
+    let header = geometry::header_rect(panel)?;
+    let divider_y = header.y + geometry::PROMPT_TOOLBAR_HEIGHT;
+    let inner = crate::tiling::pane_inner_rect(panel);
+    if inner.width < 14 {
+        return None;
+    }
+
+    let date_str = state.todo.selected_date().replace('-', "/");
+    let left_w = u16::try_from(UnicodeWidthStr::width(date_str.as_str())).unwrap_or(u16::MAX);
+    let left_end = inner.x.saturating_add(left_w);
+
+    let week = crate::db::todo::week_dates(state.todo.selected_date());
+    let mon_day = crate::db::todo::day_of_month(&week[0]);
+    let sun_day = crate::db::todo::day_of_month(&week[6]);
+    let range_text = format!("{:02}-{:02}", mon_day, sun_day);
+    let range_w = u16::try_from(UnicodeWidthStr::width(range_text.as_str())).unwrap_or(u16::MAX);
+    let prev_w = u16::try_from(UnicodeWidthStr::width(text::TODO_WEEK_PREV_LABEL)).unwrap_or(1);
+    let next_w = u16::try_from(UnicodeWidthStr::width(text::TODO_WEEK_NEXT_LABEL)).unwrap_or(1);
+
+    let full_w = prev_w
+        .saturating_add(1)
+        .saturating_add(range_w)
+        .saturating_add(1)
+        .saturating_add(next_w);
+    let full_x = inner.right().saturating_sub(full_w);
+    if full_x > left_end {
+        let prev_rect = Rect::new(full_x, divider_y, prev_w, 1);
+        let range_x = full_x.saturating_add(prev_w).saturating_add(1);
+        let range_rect = Rect::new(range_x, divider_y, range_w, 1);
+        let next_x = range_x.saturating_add(range_w).saturating_add(1);
+        let next_rect = Rect::new(next_x, divider_y, next_w, 1);
+        return Some(DividerWeekLayout {
+            range_text,
+            full_rect: Rect::new(full_x, divider_y, full_w, 1),
+            range_rect,
+            buttons: Some((prev_rect, next_rect)),
+        });
+    }
+
+    let range_x = inner.right().saturating_sub(range_w);
+    if range_x > left_end {
+        let range_rect = Rect::new(range_x, divider_y, range_w, 1);
+        return Some(DividerWeekLayout {
+            range_text,
+            full_rect: range_rect,
+            range_rect,
+            buttons: None,
+        });
+    }
+    None
+}
+
+/// 分割线右上角 `<` / `>` 翻周按钮矩形；宽度不足以并排显示时返回 `None`。
+pub fn divider_week_button_rects(panel: Rect, state: &AppState) -> Option<(Rect, Rect)> {
+    divider_week_layout(panel, state)?.buttons
 }
 
 /// 周一至周日 7 个日期槽位的矩形（`index` 为 `0..7`）。
@@ -76,18 +147,26 @@ pub fn week_day_rect(panel: Rect, index: usize) -> Option<Rect> {
     Some(Rect::new(x, strip.y, slot_w, 1))
 }
 
-/// 一周感知带鼠标点击命中。
+/// 一周感知带与右上角翻周按钮鼠标点击命中。
 pub fn week_strip_hit_at(
     panel: Rect,
     state: &AppState,
     column: u16,
     row: u16,
 ) -> Option<WeekStripHit> {
-    if prev_week_rect(panel).is_some_and(|r| r.contains((column, row).into())) {
-        return Some(WeekStripHit::PrevWeek);
+    if let Some((prev_week, next_week)) = divider_week_button_rects(panel, state) {
+        if prev_week.contains((column, row).into()) {
+            return Some(WeekStripHit::PrevWeek);
+        }
+        if next_week.contains((column, row).into()) {
+            return Some(WeekStripHit::NextWeek);
+        }
     }
-    if next_week_rect(panel).is_some_and(|r| r.contains((column, row).into())) {
-        return Some(WeekStripHit::NextWeek);
+    if prev_day_rect(panel).is_some_and(|r| r.contains((column, row).into())) {
+        return Some(WeekStripHit::PrevDay);
+    }
+    if next_day_rect(panel).is_some_and(|r| r.contains((column, row).into())) {
+        return Some(WeekStripHit::NextDay);
     }
     let days = state.todo.week_days();
     for (index, day) in days.iter().enumerate() {
@@ -157,7 +236,7 @@ pub fn rollover_hit_at(
 }
 
 /// 绘制周感知带上方分割线内嵌的日期标签：
-/// 左侧当前选中年月日（`yyyy/mm/dd`），右侧当前周跨度（`DD-DD`，例如 `26-01`）。
+/// 左侧当前选中年月日（`yyyy/mm/dd`），右侧当前周跨度与翻周按钮（`< DD-DD >`，窄屏退化为 `DD-DD`）。
 pub(super) fn render_divider_labels(panel: Rect, buf: &mut Buffer, state: &AppState) {
     let Some(header) = geometry::header_rect(panel) else {
         return;
@@ -177,41 +256,69 @@ pub(super) fn render_divider_labels(panel: Rect, buf: &mut Buffer, state: &AppSt
         write_inline(buf, left_rect, left_x, &date_str, style::border_title());
     }
 
-    let week = crate::db::todo::week_dates(state.todo.selected_date());
-    let mon_day = crate::db::todo::day_of_month(&week[0]);
-    let sun_day = crate::db::todo::day_of_month(&week[6]);
-    let right_text = format!("{:02}-{:02}", mon_day, sun_day);
-    let right_w = u16::try_from(UnicodeWidthStr::width(right_text.as_str())).unwrap_or(u16::MAX);
-    let right_x = inner.right().saturating_sub(right_w);
-
-    if right_x > left_x.saturating_add(left_w) {
-        let right_rect = Rect::new(right_x, divider_y, right_w, 1);
-        buf.set_style(right_rect, Style::reset());
-        write_inline(buf, right_rect, right_x, &right_text, style::border_title());
+    if let Some(layout) = divider_week_layout(panel, state) {
+        buf.set_style(layout.full_rect, Style::reset());
+        if let Some((prev_rect, next_rect)) = layout.buttons {
+            let full_text = format!(
+                "{} {} {}",
+                text::TODO_WEEK_PREV_LABEL,
+                layout.range_text,
+                text::TODO_WEEK_NEXT_LABEL
+            );
+            write_inline(
+                buf,
+                layout.full_rect,
+                layout.full_rect.x,
+                &full_text,
+                style::border_title(),
+            );
+            write_cell(
+                buf,
+                prev_rect.x,
+                prev_rect.y,
+                text::TODO_WEEK_PREV_LABEL,
+                style::accent(),
+            );
+            write_cell(
+                buf,
+                next_rect.x,
+                next_rect.y,
+                text::TODO_WEEK_NEXT_LABEL,
+                style::accent(),
+            );
+        } else {
+            write_inline(
+                buf,
+                layout.range_rect,
+                layout.range_rect.x,
+                &layout.range_text,
+                style::border_title(),
+            );
+        }
     }
 }
 
-/// 绘制一周快速点击感知带（内嵌在工具栏下方分割线行）。
+/// 绘制一周快速点击感知带（位于工具栏分割线下方）。
 pub(super) fn render_week_strip(panel: Rect, buf: &mut Buffer, state: &AppState) {
     let Some(strip) = week_strip_rect(panel) else {
         return;
     };
     buf.set_style(strip, Style::reset());
-    let (Some(prev), Some(next)) = (prev_week_rect(panel), next_week_rect(panel)) else {
+    let (Some(prev), Some(next)) = (prev_day_rect(panel), next_day_rect(panel)) else {
         return;
     };
     write_cell(
         buf,
         prev.x,
         prev.y,
-        text::TODO_WEEK_PREV_LABEL,
+        text::TODO_DAY_PREV_LABEL,
         style::accent(),
     );
     write_cell(
         buf,
         next.x,
         next.y,
-        text::TODO_WEEK_NEXT_LABEL,
+        text::TODO_DAY_NEXT_LABEL,
         style::accent(),
     );
 

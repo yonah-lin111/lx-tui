@@ -10,7 +10,7 @@ use super::group::{
 };
 use super::{
     begin_todo_edit, blur_todo, cancel_todo_edit, commit_todo_edit, cycle_todo_priority,
-    delete_todo_selected, move_todo_selection, shift_todo_week, sort_todos,
+    delete_todo_selected, move_todo_selection, shift_todo_day, sort_todos,
 };
 
 /// todo 按键总入口：按 `editing` 分派到单行编辑或列表动作。
@@ -316,11 +316,11 @@ fn apply_todo_command(state: &mut AppState, ch: char) -> bool {
         }
         '[' => {
             state.todo.set_pending_g(false);
-            shift_todo_week(state, -1)
+            shift_todo_day(state, -1)
         }
         ']' => {
             state.todo.set_pending_g(false);
-            shift_todo_week(state, 1)
+            shift_todo_day(state, 1)
         }
         'q' => blur_todo(state),
         _ => {
