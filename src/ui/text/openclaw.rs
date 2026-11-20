@@ -12,6 +12,12 @@ pub const LX_STOP_COMMAND_DESC: &str = "Stop the active OpenClaw run";
 pub const SLASH_TAG_SKILL: &str = "skill";
 pub const SLASH_TAG_PLUGIN: &str = "plugin";
 pub const SLASH_TAG_OPENCLAW: &str = "openclaw";
+pub const OPENCLAW_AGENT_ACTIVE_TAG: &str = "active";
+
+pub const OPENCLAW_DOT_CONNECTED: &str = "●";
+pub const OPENCLAW_DOT_RECONNECTING: &str = "◐";
+pub const OPENCLAW_DOT_OFFLINE: &str = "○";
+pub const OPENCLAW_RECONNECT_FRAMES: [&str; 4] = ["◐", "◓", "◑", "◒"];
 
 // ===== Welcome Guide =====
 
@@ -102,6 +108,14 @@ pub const OPENCLAW_QUEUE_PANEL_TITLE: &str = "Queued messages";
 pub const OPENCLAW_QUEUE_PANEL_FOOTER: &str = "↑↓ select · ↵ edit · del remove · esc close";
 pub const OPENCLAW_QUEUE_EMPTY: &str = "No queued messages";
 
+pub fn openclaw_queue_label(index: usize) -> String {
+    format!("[queue #{index}]")
+}
+
+pub fn openclaw_queue_more(count: usize) -> String {
+    format!("+{count} more queued · {OPENCLAW_QUEUE_STRIP_HINT}")
+}
+
 // ===== Status Bar Heartbeat / Activity =====
 
 pub const OPENCLAW_STATUS_ONLINE: &str = "OpenClaw";
@@ -149,6 +163,32 @@ pub const OPENCLAW_TASKS_FOOTER_AGENTS: &str =
     "←→ tabs · ↑↓ select · ↵ switch · c abort · a scope · esc close";
 pub const OPENCLAW_TASKS_PANEL_FOOTER: &str = OPENCLAW_TASKS_FOOTER_TASKS;
 pub const OPENCLAW_CRON_DELETE_CONFIRM: &str = "Press d again to delete";
+pub const OPENCLAW_CRON_PAUSED: &str = "paused";
+pub const OPENCLAW_CRON_NO_RUNS: &str = "No recent runs";
+pub const OPENCLAW_TASK_DONE_MARK: &str = "○";
+pub const OPENCLAW_TASK_FAILED_MARK: &str = "✕";
+pub const OPENCLAW_SUBAGENT_PREFIX: &str = "subagent";
+
+pub fn openclaw_current_agent_scope(agent: &str) -> String {
+    format!("Current: {agent}")
+}
+
+pub fn openclaw_cron_in_label(remaining_ms: i64) -> String {
+    let mins = (remaining_ms.max(0) + 59_999) / 60_000;
+    if mins <= 1 {
+        "in <1m".to_string()
+    } else if mins < 60 {
+        format!("in {mins}m")
+    } else {
+        let hours = mins / 60;
+        let rem = mins % 60;
+        if rem == 0 {
+            format!("in {hours}h")
+        } else {
+            format!("in {hours}h {rem}m")
+        }
+    }
+}
 
 pub const OPENCLAW_AGENT_PANEL_TITLE: &str = "Agent";
 pub const OPENCLAW_AGENT_PANEL_FOOTER: &str = "↑↓ select · ↵ switch · esc close";
@@ -159,9 +199,11 @@ pub const OPENCLAW_AGENT_STATE_IDLE: &str = "Idle";
 
 // ===== Top Alert Banner =====
 
+pub const OPENCLAW_ALERT_ICON: &str = "◆";
 pub const OPENCLAW_ALERT_PREFIX: &str = "OpenClaw";
 pub const OPENCLAW_ALERT_OPEN: &str = "Open";
 pub const OPENCLAW_ALERT_DISMISS: &str = "Dismiss";
+pub const OPENCLAW_ALERT_DISMISS_GLYPH: &str = "×";
 
 // ===== Toasts & Hints =====
 

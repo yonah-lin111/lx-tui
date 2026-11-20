@@ -9,8 +9,8 @@
 use ratatui::layout::Rect;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::state::Lx;
 use crate::app::state::lx::chat::steer::PendingSteer;
+use crate::app::state::{Lx, LxEntry, OpenClawSendMode, QueuedOpenClawMessage};
 use crate::ui::{style, text};
 
 use super::Grid;
@@ -34,13 +34,26 @@ fn pending(lx: &Lx) -> &[PendingSteer] {
 
 /// 提示区高度（行）；无 pending 或 task/ask 打开时为 0。
 pub(crate) fn height(lx: &Lx) -> u16 {
+    if lx.task.is_some() || lx.ask.is_some() {
+        return 0;
+    }
+    if lx.entry == LxEntry::Automation {
+        return u16::try_from(lx.openclaw.queued.len().min(MAX_VISIBLE)).unwrap_or(0);
+    }
     u16::try_from(pending(lx).len().min(MAX_VISIBLE)).unwrap_or(0)
 }
 
 /// 绘制提示区；`rect` 由 [`super::layout`] 给出，宽度与输入框一致。
 pub(crate) fn draw(grid: &mut Grid, rect: Rect, lx: &Lx) {
+    if rect.width == 0 || rect.height == 0 || lx.task.is_some() || lx.ask.is_some() {
+        return;
+    }
+    if lx.entry == LxEntry::Automation {
+        draw_openclaw_queue(grid, rect, lx);
+        return;
+    }
     let pending = pending(lx);
-    if rect.width == 0 || rect.height == 0 || pending.is_empty() {
+    if pending.is_empty() {
         return;
     }
     let start_x = rect.x.saturating_add(INDENT);
@@ -166,6 +179,108 @@ fn folded_prefix(text: &str, budget: u16) -> String {
         chars.push('…');
     }
     chars.into_iter().collect()
+}
+
+/// 绘制 Automation 模式下的客户端待发排队预览条（最多 3 行，`[queue #N]` + 撤回/展开提示）。
+fn draw_openclaw_queue(grid: &mut Grid, rect: Rect, lx: &Lx) {
+    let queued = &lx.openclaw.queued;
+    if queued.is_empty() {
+        return;
+    }
+    let start_x = rect.x.saturating_add(INDENT);
+    let limit = rect.right().saturating_sub(INDENT);
+    if start_x >= limit {
+        return;
+    }
+    let rows = usize::from(rect.height).min(queued.len()).min(MAX_VISIBLE);
+    let more = queued.len() > MAX_VISIBLE && rows == MAX_VISIBLE;
+    let queue_rows = if more { rows - 1 } else { rows };
+    for (row, item) in queued.iter().take(queue_rows).enumerate() {
+        let y = rect
+            .y
+            .saturating_add(u16::try_from(row).unwrap_or(u16::MAX));
+        let show_hint = !more && row + 1 == queue_rows;
+        draw_openclaw_queue_row(grid, start_x, limit, y, row + 1, item, show_hint);
+    }
+    if more {
+        let y = rect
+            .y
+            .saturating_add(u16::try_from(queue_rows).unwrap_or(u16::MAX));
+        let label = text::openclaw_queue_more(queued.len() - queue_rows);
+        grid.put_clipped(start_x, y, &label, style::muted(), limit - start_x);
+    }
+}
+
+fn draw_openclaw_queue_row(
+    grid: &mut Grid,
+    start_x: u16,
+    limit: u16,
+    y: u16,
+    index: usize,
+    item: &QueuedOpenClawMessage,
+    show_hint: bool,
+) {
+    let muted = style::muted();
+    let label = text::openclaw_queue_label(index);
+    let label_style = style::openclaw_send_mode(OpenClawSendMode::Queue);
+    let label_w = u16::try_from(label.width()).unwrap_or(u16::MAX);
+    grid.put_clipped(
+        start_x,
+        y,
+        &label,
+        label_style,
+        limit.saturating_sub(start_x),
+    );
+    let text_x = start_x.saturating_add(label_w).saturating_add(LABEL_GAP);
+    if text_x >= limit {
+        return;
+    }
+    let total = limit - text_x;
+    let mut right_budget = total;
+    let hint = if show_hint {
+        let h = text::OPENCLAW_QUEUE_STRIP_HINT;
+        let hw = u16::try_from(h.width()).unwrap_or(u16::MAX);
+        // 至少留出 8 列给消息正文再附带右侧操作提示。
+        if total > hw.saturating_add(10) {
+            right_budget = total.saturating_sub(hw).saturating_sub(LABEL_GAP);
+            Some((h, hw))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let mut suffix = String::new();
+    let mut body_budget = right_budget;
+    if !item.attachments.is_empty() {
+        let candidate = format!(
+            "{ATTACHMENTS_SEP}{}",
+            text::lx_steer_attachments(item.attachments.len())
+        );
+        let cw = u16::try_from(candidate.width()).unwrap_or(u16::MAX);
+        if cw <= right_budget {
+            body_budget = right_budget.saturating_sub(cw);
+            suffix = candidate;
+        }
+    }
+    let body = if body_budget > 0 {
+        folded_prefix(&item.text, body_budget)
+    } else {
+        String::new()
+    };
+    let body_w = u16::try_from(body.width()).unwrap_or(u16::MAX);
+    grid.put_clipped(text_x, y, &body, muted, body_budget);
+    if !suffix.is_empty() {
+        let sx = text_x.saturating_add(body_w);
+        grid.put_clipped(sx, y, &suffix, muted, limit.saturating_sub(sx));
+    }
+    if let Some((hint_text, hint_w)) = hint {
+        let hx = limit.saturating_sub(hint_w);
+        if hx >= text_x.saturating_add(body_w) {
+            grid.put_clipped(hx, y, hint_text, muted, hint_w);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -405,12 +405,13 @@ fn slash_panel_renders_ascii_only() {
     let area = Rect::new(0, 0, 80, 24);
     let lx = slash_commands_lx(0);
     let mut buf = Buffer::empty(area);
-    let built = build(
+    let built = build_with_openclaw(
         area,
         &lx,
         true,
         &mut PaneCache::default(),
         crate::config::sandbox::SandboxMode::WorkspaceWrite,
+        None,
     )
     .grid;
     blit_grid(area, &mut buf, &built);

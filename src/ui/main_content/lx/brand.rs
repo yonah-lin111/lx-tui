@@ -5,13 +5,36 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::state::LxEntry;
 use crate::app::state::lx::{StartupCount, StartupCounts};
+use crate::openclaw::{OpenClawAgentInfo, OpenClawConnStatus, OpenClawDisconnectReason};
 use crate::ui::{style, text};
 
 use super::grid::Grid;
+
+/// 欢迎页 OpenClaw 引导卡可点击动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenClawGuideAction {
+    AutoDetect,
+    Retry,
+    OpenSettings,
+}
+
+/// 欢迎页 OpenClaw 引导按钮命中矩形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenClawGuideHit {
+    pub rect: Rect,
+    pub action: OpenClawGuideAction,
+}
+
+/// 欢迎页 OpenClaw Agent 标签命中矩形。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenClawAgentHit {
+    pub rect: Rect,
+    pub agent_id: String,
+}
 
 /// 图标像素画尺寸（列 × 像素行 = 单元格行 × 2）。
 pub(crate) const LOGO_WIDTH: u16 = 20;
@@ -374,4 +397,381 @@ pub(super) fn draw_entries(
             );
         }
     }
+}
+
+/// 按显示列安全裁剪字符串（不插入省略号、不拆分宽字符）。
+fn clip_to_display_width(value: &str, max_width: u16) -> String {
+    let budget = usize::from(max_width);
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in value.chars() {
+        let w = ch.width().unwrap_or(0);
+        if w == 0 {
+            continue;
+        }
+        if used.saturating_add(w) > budget {
+            break;
+        }
+        out.push(ch);
+        used = used.saturating_add(w);
+    }
+    out
+}
+
+fn agent_display_label(agent: &OpenClawAgentInfo) -> &str {
+    let trimmed = agent.name.trim();
+    if trimmed.is_empty() {
+        agent.id.as_str()
+    } else {
+        trimmed
+    }
+}
+
+/// 计算 Automation 欢迎页 Agent 二级切换条的命中矩形（水平居中于 `rect`）。
+pub(super) fn place_openclaw_agents(
+    rect: Rect,
+    agents: &[OpenClawAgentInfo],
+) -> Vec<OpenClawAgentHit> {
+    if rect.width == 0 || rect.height == 0 || agents.is_empty() {
+        return Vec::new();
+    }
+    const AGENT_GAP: u16 = 3;
+    let mut widths: Vec<u16> = agents
+        .iter()
+        .map(|agent| u16::try_from(agent_display_label(agent).width()).unwrap_or(u16::MAX))
+        .collect();
+    let gaps = u16::try_from(agents.len().saturating_sub(1)).unwrap_or(0);
+    let natural = widths
+        .iter()
+        .fold(0u16, |sum, w| sum.saturating_add(*w))
+        .saturating_add(AGENT_GAP.saturating_mul(gaps));
+    let gap = if natural > rect.width { 1 } else { AGENT_GAP };
+    if natural > rect.width {
+        let available = rect.width.saturating_sub(gap.saturating_mul(gaps));
+        let count = u16::try_from(agents.len()).unwrap_or(1).max(1);
+        let base = (available / count).max(1);
+        let remainder = available.saturating_sub(base.saturating_mul(count));
+        for (index, width) in widths.iter_mut().enumerate() {
+            let in_remainder = u16::try_from(index).is_ok_and(|i| i < remainder);
+            *width = base.saturating_add(u16::from(in_remainder));
+        }
+    }
+    let total = widths
+        .iter()
+        .fold(0u16, |sum, w| sum.saturating_add(*w))
+        .saturating_add(gap.saturating_mul(gaps))
+        .min(rect.width);
+    let mut x = rect.x.saturating_add(rect.width.saturating_sub(total) / 2);
+    let mut out = Vec::with_capacity(agents.len());
+    for (agent, w) in agents.iter().zip(widths) {
+        let avail = rect.right().saturating_sub(x);
+        if avail == 0 {
+            break;
+        }
+        let clamped_w = w.min(avail);
+        if clamped_w > 0 {
+            out.push(OpenClawAgentHit {
+                rect: Rect::new(x, rect.y, clamped_w, 1),
+                agent_id: agent.id.clone(),
+            });
+        }
+        x = x.saturating_add(w).saturating_add(gap);
+    }
+    out
+}
+
+/// 绘制 Automation 欢迎页 Agent 二级切换条：`main · Lily · Lucy · Amy`，选中项高亮加粗并加下划线。
+pub(super) fn draw_openclaw_agents(
+    grid: &mut Grid,
+    rect: Rect,
+    agents: &[OpenClawAgentInfo],
+    active_agent: &str,
+) -> Vec<OpenClawAgentHit> {
+    let placed = place_openclaw_agents(rect, agents);
+    let can_underline = rect.height > UNDERLINE_ROWS;
+    for (index, hit) in placed.iter().enumerate() {
+        let Some(agent) = agents.get(index) else {
+            continue;
+        };
+        let label = clip_to_display_width(agent_display_label(agent), hit.rect.width);
+        let is_active = agent.id == active_agent || (active_agent.is_empty() && agent.is_default);
+        let label_style = style::openclaw_agent_pill(is_active);
+        grid.put_clipped(hit.rect.x, hit.rect.y, &label, label_style, hit.rect.width);
+        let drawn_w = u16::try_from(label.width())
+            .unwrap_or(0)
+            .min(hit.rect.width);
+        if is_active && can_underline {
+            for offset in 0..drawn_w {
+                grid.set(
+                    hit.rect.x.saturating_add(offset),
+                    hit.rect.y + UNDERLINE_ROWS,
+                    ENTRY_UNDERLINE,
+                    style::openclaw_agent_underline(),
+                );
+            }
+        }
+        if let Some(next) = placed.get(index + 1) {
+            let gap = next.rect.x.saturating_sub(hit.rect.right());
+            if gap > 0 {
+                grid.put(
+                    hit.rect.right().saturating_add(gap / 2),
+                    hit.rect.y,
+                    text::LX_ENTRY_SEPARATOR,
+                    style::muted(),
+                );
+            }
+        }
+    }
+    placed
+}
+
+fn guide_actions(status: &OpenClawConnStatus) -> Vec<OpenClawGuideAction> {
+    match status {
+        OpenClawConnStatus::Connected => Vec::new(),
+        OpenClawConnStatus::Connecting | OpenClawConnStatus::Reconnecting { .. } => {
+            vec![OpenClawGuideAction::OpenSettings]
+        }
+        OpenClawConnStatus::Disconnected(reason) => match reason {
+            OpenClawDisconnectReason::Disabled => vec![OpenClawGuideAction::OpenSettings],
+            OpenClawDisconnectReason::NotConfigured
+            | OpenClawDisconnectReason::AuthFailed { .. } => {
+                vec![
+                    OpenClawGuideAction::AutoDetect,
+                    OpenClawGuideAction::OpenSettings,
+                ]
+            }
+            OpenClawDisconnectReason::GatewayUnreachable { .. }
+            | OpenClawDisconnectReason::ProtocolMismatch { .. }
+            | OpenClawDisconnectReason::NetworkError { .. } => {
+                vec![
+                    OpenClawGuideAction::Retry,
+                    OpenClawGuideAction::OpenSettings,
+                ]
+            }
+        },
+    }
+}
+
+fn guide_button_label(action: OpenClawGuideAction) -> String {
+    let text_label = match action {
+        OpenClawGuideAction::AutoDetect => text::OPENCLAW_BTN_AUTO_DETECT,
+        OpenClawGuideAction::Retry => text::OPENCLAW_BTN_RETRY,
+        OpenClawGuideAction::OpenSettings => text::OPENCLAW_BTN_OPEN_SETTINGS,
+    };
+    format!("[ {text_label} ]")
+}
+
+fn guide_is_error(status: &OpenClawConnStatus) -> bool {
+    matches!(
+        status,
+        OpenClawConnStatus::Disconnected(
+            OpenClawDisconnectReason::GatewayUnreachable { .. }
+                | OpenClawDisconnectReason::AuthFailed { .. }
+                | OpenClawDisconnectReason::ProtocolMismatch { .. }
+                | OpenClawDisconnectReason::NetworkError { .. }
+        )
+    )
+}
+
+fn wrap_guide_body(body: &str, inner_w: usize) -> Vec<String> {
+    if body.trim().is_empty() || inner_w == 0 {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    for para in body.lines() {
+        let trimmed = para.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        lines.extend(text::wrap(trimmed, inner_w));
+    }
+    lines
+}
+
+/// 引导卡在指定宽度下的理想高度（含上下边框）。
+pub(super) fn guide_height(status: &OpenClawConnStatus, avail_w: u16) -> u16 {
+    let Some((_, body)) = text::openclaw_status_guide(status) else {
+        return 0;
+    };
+    let card_w = avail_w.min(68).max(avail_w.min(28));
+    let inner_w = usize::from(card_w.saturating_sub(4)).max(1);
+    let body_lines = wrap_guide_body(&body, inner_w);
+    // 顶边框(1) + 标题(1) + 正文(N) + 呼吸空行(1) + 按钮行(1) + 底边框(1)
+    let base = 5u16;
+    base.saturating_add(u16::try_from(body_lines.len()).unwrap_or(0))
+}
+
+/// 计算未连接/离线引导卡的边框矩形与按钮命中矩形。
+pub(super) fn place_openclaw_guide(
+    rect: Rect,
+    status: &OpenClawConnStatus,
+) -> (Rect, Vec<OpenClawGuideHit>) {
+    if rect.width == 0 || rect.height == 0 || matches!(status, OpenClawConnStatus::Connected) {
+        return (Rect::default(), Vec::new());
+    }
+    let card_w = rect.width.min(68).max(rect.width.min(28));
+    let card_x = rect.x.saturating_add(rect.width.saturating_sub(card_w) / 2);
+    let ideal_h = guide_height(status, rect.width);
+    let card_h = ideal_h.min(rect.height).max(1);
+    let card_rect = Rect::new(card_x, rect.y, card_w, card_h);
+
+    let actions = guide_actions(status);
+    if actions.is_empty() || card_h < 2 || card_w < 8 {
+        return (card_rect, Vec::new());
+    }
+    let has_border = card_h >= 4 && card_w >= 12;
+    let btn_y = if has_border {
+        card_rect.bottom().saturating_sub(2)
+    } else {
+        card_rect.bottom().saturating_sub(1)
+    };
+    let inner_x = if has_border {
+        card_rect.x.saturating_add(2)
+    } else {
+        card_rect.x
+    };
+    let inner_w = if has_border {
+        card_rect.width.saturating_sub(4)
+    } else {
+        card_rect.width
+    };
+    if inner_w == 0 {
+        return (card_rect, Vec::new());
+    }
+
+    let labels: Vec<(OpenClawGuideAction, String)> = actions
+        .into_iter()
+        .map(|a| (a, guide_button_label(a)))
+        .collect();
+    let gap = 2u16;
+    let total_w: u16 = labels
+        .iter()
+        .map(|(_, l)| u16::try_from(l.width()).unwrap_or(u16::MAX))
+        .fold(0u16, |acc, w| acc.saturating_add(w))
+        .saturating_add(
+            gap.saturating_mul(u16::try_from(labels.len().saturating_sub(1)).unwrap_or(0)),
+        );
+    let gap = if total_w > inner_w { 1 } else { gap };
+    let mut x = inner_x;
+    let mut hits = Vec::with_capacity(labels.len());
+    for (action, label) in labels {
+        let avail = inner_x.saturating_add(inner_w).saturating_sub(x);
+        if avail == 0 {
+            break;
+        }
+        let w = u16::try_from(label.width()).unwrap_or(u16::MAX).min(avail);
+        if w > 0 {
+            hits.push(OpenClawGuideHit {
+                rect: Rect::new(x, btn_y, w, 1),
+                action,
+            });
+            x = x.saturating_add(w).saturating_add(gap);
+        }
+    }
+    (card_rect, hits)
+}
+
+/// 绘制未配置 / 离线 / 重连中的友好分步引导卡片与可点击胶囊按钮。
+pub(super) fn draw_openclaw_guide(
+    grid: &mut Grid,
+    rect: Rect,
+    status: &OpenClawConnStatus,
+    loading_frame: usize,
+) -> Vec<OpenClawGuideHit> {
+    let Some((title, body)) = text::openclaw_status_guide(status) else {
+        return Vec::new();
+    };
+    let (card_rect, hits) = place_openclaw_guide(rect, status);
+    if card_rect.width == 0 || card_rect.height == 0 {
+        return Vec::new();
+    }
+    let has_border = card_rect.height >= 4 && card_rect.width >= 12;
+    let is_error = guide_is_error(status);
+    let border_style = style::openclaw_guide_border(is_error);
+
+    if has_border {
+        let right = card_rect.right().saturating_sub(1);
+        let bottom = card_rect.bottom().saturating_sub(1);
+        grid.set(card_rect.x, card_rect.y, '┌', border_style);
+        grid.set(right, card_rect.y, '┐', border_style);
+        grid.set(card_rect.x, bottom, '└', border_style);
+        grid.set(right, bottom, '┘', border_style);
+        for x in (card_rect.x + 1)..right {
+            grid.set(x, card_rect.y, '─', border_style);
+            grid.set(x, bottom, '─', border_style);
+        }
+        for y in (card_rect.y + 1)..bottom {
+            grid.set(card_rect.x, y, '│', border_style);
+            grid.set(right, y, '│', border_style);
+        }
+    }
+
+    let inner_x = if has_border {
+        card_rect.x.saturating_add(2)
+    } else {
+        card_rect.x
+    };
+    let inner_w = if has_border {
+        card_rect.width.saturating_sub(4)
+    } else {
+        card_rect.width
+    };
+    if inner_w == 0 {
+        return hits;
+    }
+
+    let title_y = if has_border {
+        card_rect.y.saturating_add(1)
+    } else {
+        card_rect.y
+    };
+    let dot = match status {
+        OpenClawConnStatus::Connecting | OpenClawConnStatus::Reconnecting { .. } => {
+            text::OPENCLAW_RECONNECT_FRAMES[loading_frame % text::OPENCLAW_RECONNECT_FRAMES.len()]
+        }
+        _ => text::OPENCLAW_DOT_OFFLINE,
+    };
+    let dot_style = style::openclaw_conn_dot(status);
+    let dot_w = u16::try_from(dot.width()).unwrap_or(1);
+    grid.put_clipped(inner_x, title_y, dot, dot_style, inner_w);
+    let title_x = inner_x.saturating_add(dot_w).saturating_add(1);
+    let title_avail = inner_x.saturating_add(inner_w).saturating_sub(title_x);
+    if title_avail > 0 {
+        let clipped_title = text::truncate_to_width(title, usize::from(title_avail));
+        grid.put_clipped(
+            title_x,
+            title_y,
+            &clipped_title,
+            style::strong(),
+            title_avail,
+        );
+    }
+
+    // 留给正文的垂直行数（避开标题行与底部按钮行）。
+    let btn_y = hits.first().map_or(
+        if has_border {
+            card_rect.bottom().saturating_sub(1)
+        } else {
+            card_rect.bottom()
+        },
+        |hit| hit.rect.y,
+    );
+    let body_top = title_y.saturating_add(1);
+    let max_body_rows = usize::from(btn_y.saturating_sub(body_top));
+    if max_body_rows > 0 {
+        let wrapped = wrap_guide_body(&body, usize::from(inner_w));
+        for (idx, line) in wrapped.into_iter().take(max_body_rows).enumerate() {
+            let y = body_top.saturating_add(u16::try_from(idx).unwrap_or(0));
+            grid.put_clipped(inner_x, y, &line, style::muted(), inner_w);
+        }
+    }
+
+    for (idx, hit) in hits.iter().enumerate() {
+        let label =
+            text::truncate_to_width(&guide_button_label(hit.action), usize::from(hit.rect.width));
+        let btn_style = style::openclaw_guide_button(idx == 0);
+        grid.put_clipped(hit.rect.x, hit.rect.y, &label, btn_style, hit.rect.width);
+    }
+
+    hits
 }

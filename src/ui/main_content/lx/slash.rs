@@ -7,6 +7,8 @@
 use ratatui::layout::Rect;
 
 use crate::app::state::Lx;
+use crate::app::state::{OpenClawRuntimeState, SlashPanel};
+use crate::config::openclaw::OpenClawSettings;
 use crate::ui::text;
 use crate::ui::widgets::command_panel::{
     self, CommandItem, CommandPanelView, PanelLayout, PanelPlacement,
@@ -16,19 +18,31 @@ use super::mention;
 
 /// `/` 命令面板条目（与 `render` 同源）；面板在但无候选时给一行空态占位。
 ///
-/// 返回的 `CommandItem` 只借用 `panel` 与 `time_labels`（含 `&'static str` 占位），
+/// 返回的 `CommandItem` 只借用 `panel` 与切片参数（含 `&'static str` 占位），
 /// 无自有字符串；相对时间由调用方预先算好并以切片传入，避免在条目里持有临时值。
-/// 面板条目；`extra_tags` 是停止/报告面板的右端标签（计数或禁用原因）。
+/// 面板条目；`extra_tags` 是停止/报告/OpenClaw 面板的右端标签（计数或禁用原因）。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn items<'a>(
     panel: &'a crate::app::state::SlashPanel,
     time_labels: &'a [String],
     extra_tags: &'a [String],
 ) -> Vec<CommandItem<'a>> {
-    use crate::app::state::{ModelPickerStage, SlashPanel};
+    items_with_extra(panel, time_labels, extra_tags, &[], &[])
+}
+
+fn items_with_extra<'a>(
+    panel: &'a crate::app::state::SlashPanel,
+    time_labels: &'a [String],
+    extra_tags: &'a [String],
+    extra_labels: &'a [String],
+    extra_previews: &'a [String],
+) -> Vec<CommandItem<'a>> {
+    use crate::app::state::ModelPickerStage;
     match panel {
         SlashPanel::Commands { items, .. } => items
             .iter()
-            .map(|entry| match entry {
+            .enumerate()
+            .map(|(idx, entry)| match entry {
                 crate::app::state::SlashEntry::Command(command) => CommandItem::Inline {
                     label: command.text(),
                     preview: command.description(),
@@ -41,7 +55,10 @@ pub(super) fn items<'a>(
                 },
                 crate::app::state::SlashEntry::OpenClawDynamic(command) => CommandItem::Inline {
                     label: command.command_text.as_str(),
-                    preview: command.description.as_str(),
+                    preview: extra_previews
+                        .get(idx)
+                        .filter(|s| !s.is_empty())
+                        .map_or(command.description.as_str(), String::as_str),
                     tag: command.source_tag(),
                 },
             })
@@ -249,14 +266,24 @@ pub(super) fn items<'a>(
             panel
                 .entries
                 .iter()
-                .map(|agent| CommandItem::Inline {
-                    label: agent.name.as_str(),
-                    preview: agent.model.as_deref().unwrap_or(""),
-                    tag: if agent.is_default {
-                        text::SLASH_TAG_DEFAULT
-                    } else {
-                        ""
-                    },
+                .enumerate()
+                .map(|(idx, agent)| CommandItem::Inline {
+                    label: extra_labels
+                        .get(idx)
+                        .filter(|s| !s.is_empty())
+                        .map_or(agent.name.as_str(), String::as_str),
+                    preview: extra_previews
+                        .get(idx)
+                        .filter(|s| !s.is_empty())
+                        .map_or(agent.model.as_deref().unwrap_or(""), String::as_str),
+                    tag: extra_tags.get(idx).map_or(
+                        if agent.is_default {
+                            text::SLASH_TAG_DEFAULT
+                        } else {
+                            ""
+                        },
+                        String::as_str,
+                    ),
                 })
                 .collect()
         }
@@ -276,10 +303,17 @@ pub(super) fn items<'a>(
             panel
                 .items
                 .iter()
-                .map(|item| CommandItem::Inline {
-                    label: item.text.as_str(),
-                    preview: "",
-                    tag: text::OPENCLAW_SEND_MODE_QUEUE,
+                .enumerate()
+                .map(|(idx, item)| CommandItem::Inline {
+                    label: extra_labels
+                        .get(idx)
+                        .filter(|s| !s.is_empty())
+                        .map_or(item.text.as_str(), String::as_str),
+                    preview: extra_previews.get(idx).map_or("", String::as_str),
+                    tag: extra_tags
+                        .get(idx)
+                        .filter(|s| !s.is_empty())
+                        .map_or(text::OPENCLAW_SEND_MODE_QUEUE, String::as_str),
                 })
                 .collect()
         }
@@ -300,11 +334,85 @@ fn action_label(action: crate::app::state::RewindAction) -> &'static str {
     }
 }
 
-/// 当前面板的额外右端标签（只有停止面板用计数/禁用原因）。
-fn panel_tags(panel: &crate::app::state::SlashPanel) -> Vec<String> {
+/// 当前面板的额外标签、主列文案与预览文案。
+fn panel_extras(panel: &crate::app::state::SlashPanel) -> (Vec<String>, Vec<String>, Vec<String>) {
     match panel {
-        crate::app::state::SlashPanel::Stop(stop) => stop_tags(stop),
-        _ => Vec::new(),
+        SlashPanel::Stop(stop) => (Vec::new(), Vec::new(), stop_tags(stop)),
+        SlashPanel::Commands { items, .. } => {
+            let previews = items
+                .iter()
+                .map(|entry| match entry {
+                    crate::app::state::SlashEntry::OpenClawDynamic(cmd) if cmd.accepts_args => {
+                        match cmd
+                            .argument_hint
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            Some(hint) if cmd.description.trim().is_empty() => hint.to_string(),
+                            Some(hint) => format!("{hint} — {}", cmd.description),
+                            None => String::new(),
+                        }
+                    }
+                    _ => String::new(),
+                })
+                .collect();
+            (Vec::new(), previews, Vec::new())
+        }
+        SlashPanel::OpenClawAgent(agent_panel) => {
+            let mut labels = Vec::with_capacity(agent_panel.entries.len());
+            let mut previews = Vec::with_capacity(agent_panel.entries.len());
+            let mut tags = Vec::with_capacity(agent_panel.entries.len());
+            for (idx, agent) in agent_panel.entries.iter().enumerate() {
+                let is_current = agent_panel.current == Some(idx);
+                let dot = if is_current {
+                    text::OPENCLAW_DOT_CONNECTED
+                } else {
+                    text::OPENCLAW_DOT_OFFLINE
+                };
+                let name = if agent.name.trim().is_empty() {
+                    agent.id.as_str()
+                } else {
+                    agent.name.as_str()
+                };
+                labels.push(format!("{dot} {name}"));
+                let model = agent.model.as_deref().filter(|m| !m.trim().is_empty());
+                let preview = match (agent.id != name, model) {
+                    (true, Some(m)) => format!("{} · {m}", agent.id),
+                    (true, None) => agent.id.clone(),
+                    (false, Some(m)) => m.to_string(),
+                    (false, None) => String::new(),
+                };
+                previews.push(preview);
+                let tag = if is_current {
+                    text::OPENCLAW_AGENT_ACTIVE_TAG.to_string()
+                } else if agent.is_default {
+                    text::SLASH_TAG_DEFAULT.to_string()
+                } else {
+                    String::new()
+                };
+                tags.push(tag);
+            }
+            (labels, previews, tags)
+        }
+        SlashPanel::OpenClawQueue(queue_panel) => {
+            let mut labels = Vec::with_capacity(queue_panel.items.len());
+            let mut previews = Vec::with_capacity(queue_panel.items.len());
+            let mut tags = Vec::with_capacity(queue_panel.items.len());
+            for (idx, item) in queue_panel.items.iter().enumerate() {
+                labels.push(format!("#{}", idx + 1));
+                let collapsed = item.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                previews.push(collapsed);
+                let tag = if !item.attachments.is_empty() {
+                    text::lx_steer_attachments(item.attachments.len())
+                } else {
+                    text::OPENCLAW_SEND_MODE_QUEUE.to_string()
+                };
+                tags.push(tag);
+            }
+            (labels, previews, tags)
+        }
+        _ => (Vec::new(), Vec::new(), Vec::new()),
     }
 }
 
@@ -589,10 +697,19 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
     }
     let editor = lx.active_editor();
     let panel = editor.slash.as_ref()?;
+    if matches!(panel, SlashPanel::OpenClawTask(_)) {
+        return None;
+    }
     let input = super::input_rect(area, lx)?;
     let time_labels = history_time_labels(panel);
-    let extra_tags = panel_tags(panel);
-    let items = items(panel, &time_labels, &extra_tags);
+    let (extra_labels, extra_previews, extra_tags) = panel_extras(panel);
+    let items = items_with_extra(
+        panel,
+        &time_labels,
+        &extra_tags,
+        &extra_labels,
+        &extra_previews,
+    );
     let disabled = disabled_mask(panel);
     command_panel::layout(
         area_of(input, area),
@@ -607,14 +724,23 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
     }
     let editor = lx.active_editor();
     let panel = editor.slash.as_ref()?;
+    if matches!(panel, SlashPanel::OpenClawTask(_)) {
+        return None;
+    }
     // 空态占位行不可选（真无数据，或过滤后无命中）。
     if is_placeholder(panel) {
         return None;
     }
     let input = super::input_rect(area, lx)?;
     let time_labels = history_time_labels(panel);
-    let extra_tags = panel_tags(panel);
-    let items = items(panel, &time_labels, &extra_tags);
+    let (extra_labels, extra_previews, extra_tags) = panel_extras(panel);
+    let items = items_with_extra(
+        panel,
+        &time_labels,
+        &extra_tags,
+        &extra_labels,
+        &extra_previews,
+    );
     let disabled = disabled_mask(panel);
     let layout = command_panel::layout(
         area_of(input, area),
@@ -624,7 +750,18 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
 }
 
 /// 绘制 `/` 命令面板（复用 `layout` 的矩形口径）。
+#[allow(dead_code)]
 pub(super) fn render(area: Rect, buf: &mut ratatui::buffer::Buffer, lx: &Lx) {
+    render_with_openclaw(area, buf, lx, None);
+}
+
+/// 携带 OpenClaw 运行态绘制 `/` 命令面板（`OpenClawTask` 委托至 `openclaw_tasks::draw_panel`）。
+pub(super) fn render_with_openclaw(
+    area: Rect,
+    buf: &mut ratatui::buffer::Buffer,
+    lx: &Lx,
+    openclaw: Option<super::OpenClawUiContext<'_>>,
+) {
     if super::approval::visible(lx) {
         return;
     }
@@ -632,12 +769,30 @@ pub(super) fn render(area: Rect, buf: &mut ratatui::buffer::Buffer, lx: &Lx) {
     let Some(panel) = editor.slash.as_ref() else {
         return;
     };
+    if matches!(panel, SlashPanel::OpenClawTask(_)) {
+        let default_runtime = OpenClawRuntimeState::default();
+        let default_config = OpenClawSettings::default();
+        let ctx = openclaw.unwrap_or(super::OpenClawUiContext {
+            runtime: &default_runtime,
+            config: &default_config,
+            now_ms: super::current_epoch_ms(),
+        });
+        let _ =
+            super::openclaw_tasks::draw_panel(area, buf, lx, ctx.runtime, ctx.config, ctx.now_ms);
+        return;
+    }
     let Some(input) = super::input_rect(area, lx) else {
         return;
     };
     let time_labels = history_time_labels(panel);
-    let extra_tags = panel_tags(panel);
-    let items = items(panel, &time_labels, &extra_tags);
+    let (extra_labels, extra_previews, extra_tags) = panel_extras(panel);
+    let items = items_with_extra(
+        panel,
+        &time_labels,
+        &extra_tags,
+        &extra_labels,
+        &extra_previews,
+    );
     let disabled = disabled_mask(panel);
     command_panel::render(
         area_of(input, area),
