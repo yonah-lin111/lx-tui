@@ -6,10 +6,16 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::Block;
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::{AppState, Pane, PaneKind};
 use crate::tiling::PaneId;
 use crate::ui::{main_content, style, text, widgets};
+
+/// 窗格左上角边框标题的最大显示列数。
+const MAX_PANE_TITLE_WIDTH: usize = 36;
+/// 右侧 `agent:xxx` 标记显示前为左侧标题预留的最小显示列数。
+const MIN_TITLE_WIDTH_WITH_AGENT: usize = 12;
 
 /// 主区域：BSP 平铺窗格；矩形由调用方按当前几何计算，与命中测试共用。
 ///
@@ -38,11 +44,26 @@ pub(crate) fn render_panes(
         let block = Block::bordered().border_style(style::border(focused));
         let inner = block.inner(*rect);
         frame.render_widget(block, *rect);
-        let max_title = max_title_width(*rect);
-        let displayed_title_total = if max_title == 0 {
+        let agent_width = if pane.kind == PaneKind::Terminal {
+            pane.agent.as_ref().map_or(0, |agent| {
+                text::PANE_AGENT_PREFIX.width() + text::agent_snapshot_label(agent).width()
+            })
+        } else {
+            0
+        };
+        let available = max_title_width(*rect);
+        let title_budget =
+            if agent_width > 0 && available >= agent_width + 1 + MIN_TITLE_WIDTH_WITH_AGENT {
+                available
+                    .saturating_sub(agent_width + 1)
+                    .min(MAX_PANE_TITLE_WIDTH)
+            } else {
+                available.min(MAX_PANE_TITLE_WIDTH)
+            };
+        let displayed_title_total = if title_budget == 0 {
             0
         } else {
-            let clipped = text::truncate_to_width(&title, max_title);
+            let clipped = text::truncate_to_width(&title, title_budget);
             let limit_x = rect
                 .right()
                 .saturating_sub(1 + widgets::border_text::EDGE_DASHES);
@@ -249,5 +270,161 @@ mod tests {
         }
         let top = render_top_row(&state, 24);
         assert!(!top.contains("agent:"), "标题优先，标记让位: {top:?}");
+    }
+
+    fn render_top_row_logical(state: &AppState, width: u16) -> String {
+        let mut terminal =
+            RatatuiTerminal::new(TestBackend::new(width, 10)).expect("test backend is infallible");
+        let id = state.active_tab().layout.focus();
+        let rect = Rect::new(0, 0, width, 10);
+        terminal
+            .draw(|frame| {
+                render_panes(frame, &[(id, rect)], state);
+            })
+            .expect("draw succeeds");
+        let buf = terminal.backend().buffer();
+        let mut out = String::new();
+        let mut x = 0u16;
+        while x < width {
+            let cell = &buf[(x, 0)];
+            if cell.diff_option == ratatui::buffer::CellDiffOption::Skip {
+                x += 1;
+                continue;
+            }
+            let sym = cell.symbol();
+            out.push_str(sym);
+            let step = u16::try_from(sym.width().max(1)).unwrap_or(1);
+            x = x.saturating_add(step);
+        }
+        out
+    }
+
+    fn extract_left_title(top: &str) -> &str {
+        let after_corner = top.strip_prefix('┌').unwrap_or(top);
+        after_corner.split('─').next().unwrap_or(after_corner)
+    }
+
+    #[test]
+    fn wide_pane_caps_title_to_36_columns_for_lx_and_agents() {
+        let lx_title = "lx-automation:lucy · 我是 Gemini，由 Google 训练的大型语言模型，专门用于提供各种信息和帮助。";
+        let mut lx_state = AppState::demo();
+        let lx_id = lx_state.active_tab().layout.focus();
+        if let Some(pane) = lx_state.pane_mut_anywhere(lx_id) {
+            pane.agent = Some(PaneAgentSnapshot {
+                kind: AgentKind::Lx,
+                state: AgentState::Working,
+                title: Some(lx_title.to_string()),
+            });
+            let _ = pane
+                .terminal
+                .feed(format!("\x1b]0;{lx_title}\x07").as_bytes());
+        }
+        let lx_top = render_top_row_logical(&lx_state, 100);
+        let lx_rendered = extract_left_title(&lx_top);
+        assert!(
+            lx_rendered.width() <= MAX_PANE_TITLE_WIDTH,
+            "lx title width {} exceeded {MAX_PANE_TITLE_WIDTH}: {lx_top:?}",
+            lx_rendered.width()
+        );
+        assert!(lx_rendered.contains('…'), "expected ellipsis: {lx_top:?}");
+        assert!(
+            lx_top.ends_with("─agent:lx-automation┐"),
+            "expected right agent badge: {lx_top:?}"
+        );
+        assert!(
+            lx_top.contains("──────────"),
+            "title must not span across the whole top border: {lx_top:?}"
+        );
+
+        let claude_title = "claude · Investigating a very long multi-word session title that exceeds thirty six display columns";
+        let mut claude_state = AppState::demo();
+        let claude_id = claude_state.active_tab().layout.focus();
+        if let Some(pane) = claude_state.pane_mut_anywhere(claude_id) {
+            pane.agent = Some(PaneAgentSnapshot {
+                kind: AgentKind::Claude,
+                state: AgentState::Working,
+                title: None,
+            });
+            let _ = pane
+                .terminal
+                .feed(format!("\x1b]0;{claude_title}\x07").as_bytes());
+        }
+        let claude_top = render_top_row_logical(&claude_state, 100);
+        let claude_rendered = extract_left_title(&claude_top);
+        assert!(
+            claude_rendered.width() <= MAX_PANE_TITLE_WIDTH,
+            "claude title width {} exceeded {MAX_PANE_TITLE_WIDTH}: {claude_top:?}",
+            claude_rendered.width()
+        );
+        assert!(
+            claude_rendered.contains('…'),
+            "expected ellipsis: {claude_top:?}"
+        );
+        assert!(
+            claude_top.ends_with("─agent:claude┐"),
+            "expected right agent badge: {claude_top:?}"
+        );
+        assert!(
+            claude_top.contains("──────────"),
+            "title must not span across the whole top border: {claude_top:?}"
+        );
+    }
+
+    #[test]
+    fn medium_pane_reserves_space_for_agent_badge_before_truncating_title() {
+        let lx_title = "lx-automation:lucy · 我是 Gemini，由 Google 训练的大型语言模型，专门用于提供各种信息和帮助。";
+        let mut lx_state = AppState::demo();
+        let lx_id = lx_state.active_tab().layout.focus();
+        if let Some(pane) = lx_state.pane_mut_anywhere(lx_id) {
+            pane.agent = Some(PaneAgentSnapshot {
+                kind: AgentKind::Lx,
+                state: AgentState::Working,
+                title: Some(lx_title.to_string()),
+            });
+            let _ = pane
+                .terminal
+                .feed(format!("\x1b]0;{lx_title}\x07").as_bytes());
+        }
+        let lx_top = render_top_row_logical(&lx_state, 48);
+        let lx_rendered = extract_left_title(&lx_top);
+        assert!(
+            lx_rendered.width() >= MIN_TITLE_WIDTH_WITH_AGENT,
+            "lx title width {} below {MIN_TITLE_WIDTH_WITH_AGENT}: {lx_top:?}",
+            lx_rendered.width()
+        );
+        assert!(lx_rendered.contains('…'), "expected ellipsis: {lx_top:?}");
+        assert!(
+            lx_top.ends_with("─agent:lx-automation┐"),
+            "expected right agent badge: {lx_top:?}"
+        );
+
+        let claude_title = "claude · Implementing feature across multiple modules in workspace";
+        let mut claude_state = AppState::demo();
+        let claude_id = claude_state.active_tab().layout.focus();
+        if let Some(pane) = claude_state.pane_mut_anywhere(claude_id) {
+            pane.agent = Some(PaneAgentSnapshot {
+                kind: AgentKind::Claude,
+                state: AgentState::Working,
+                title: None,
+            });
+            let _ = pane
+                .terminal
+                .feed(format!("\x1b]0;{claude_title}\x07").as_bytes());
+        }
+        let claude_top = render_top_row_logical(&claude_state, 48);
+        let claude_rendered = extract_left_title(&claude_top);
+        assert!(
+            claude_rendered.width() >= MIN_TITLE_WIDTH_WITH_AGENT,
+            "claude title width {} below {MIN_TITLE_WIDTH_WITH_AGENT}: {claude_top:?}",
+            claude_rendered.width()
+        );
+        assert!(
+            claude_rendered.contains('…'),
+            "expected ellipsis: {claude_top:?}"
+        );
+        assert!(
+            claude_top.ends_with("─agent:claude┐"),
+            "expected right agent badge: {claude_top:?}"
+        );
     }
 }
