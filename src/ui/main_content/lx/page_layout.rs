@@ -238,12 +238,8 @@ pub(super) fn layout_with_openclaw(
     let center = area.y + area.height / 2;
     let default_runtime = OpenClawRuntimeState::default();
     let oc_runtime = openclaw.map_or(&default_runtime, |ctx| ctx.runtime);
-    let desired_below = if lx.entry == LxEntry::Automation {
-        if oc_runtime.is_connected() {
-            1u16.saturating_add(1 + brand::UNDERLINE_ROWS)
-        } else {
-            1u16.saturating_add(brand::guide_height(&oc_runtime.status, content_w))
-        }
+    let desired_below = if lx.entry == LxEntry::Automation && !oc_runtime.is_connected() {
+        1u16.saturating_add(brand::guide_height(&oc_runtime.status, content_w))
     } else {
         0
     };
@@ -303,7 +299,7 @@ pub(super) fn layout_with_openclaw(
                 LxEntry::AiWeb => (1 + brand::UNDERLINE_ROWS).min(max_h),
                 LxEntry::Automation => {
                     if oc_runtime.is_connected() {
-                        (1 + brand::UNDERLINE_ROWS).min(max_h)
+                        0
                     } else {
                         brand::guide_height(&oc_runtime.status, content_w).min(max_h)
                     }

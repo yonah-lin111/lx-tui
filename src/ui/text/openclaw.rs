@@ -10,8 +10,6 @@ pub const LX_TASKS_COMMAND_DESC: &str = "Open OpenClaw tasks, schedule, and agen
 pub const LX_STOP_COMMAND_DESC: &str = "Stop the active OpenClaw run";
 
 pub const SLASH_TAG_SKILL: &str = "skill";
-pub const SLASH_TAG_PLUGIN: &str = "plugin";
-pub const SLASH_TAG_OPENCLAW: &str = "openclaw";
 pub const OPENCLAW_AGENT_ACTIVE_TAG: &str = "active";
 
 pub const OPENCLAW_DOT_CONNECTED: &str = "●";

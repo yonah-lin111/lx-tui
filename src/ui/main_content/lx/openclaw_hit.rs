@@ -27,30 +27,6 @@ pub(crate) fn current_epoch_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// 命中测试：Automation 欢迎页已连接态，坐标落在某个 Agent 标签内则返回其 `agent_id`。
-pub(crate) fn openclaw_agent_hit(
-    area: Rect,
-    lx: &Lx,
-    openclaw: &OpenClawRuntimeState,
-    column: u16,
-    row: u16,
-) -> Option<String> {
-    if lx.entry != LxEntry::Automation || !openclaw.is_connected() {
-        return None;
-    }
-    let default_config = OpenClawSettings::default();
-    let ctx = OpenClawUiContext {
-        runtime: openclaw,
-        config: &default_config,
-        now_ms: current_epoch_ms(),
-    };
-    let inv = layout_with_openclaw(area, lx, Some(ctx)).inventory?;
-    brand::place_openclaw_agents(inv, &openclaw.agents)
-        .into_iter()
-        .find(|hit| hit.rect.contains((column, row).into()))
-        .map(|hit| hit.agent_id)
-}
-
 /// 命中测试：Automation 欢迎页未连接态，坐标落在引导卡快捷按钮内则返回动作。
 pub(crate) fn openclaw_guide_hit(
     area: Rect,

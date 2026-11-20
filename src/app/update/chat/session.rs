@@ -228,21 +228,52 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
         let session_key = crate::app::state::openclaw_session_key(session_id)
             .unwrap_or(session_id)
             .to_string();
-        let agent_id = state
+        let current_agent_id = state
             .pane_anywhere(pane)
             .map(|p| super::openclaw::resolved_agent_id(state, &p.lx));
+        let target_agent_id = state
+            .openclaw
+            .sessions
+            .iter()
+            .find(|row| row.key == session_key)
+            .and_then(|row| {
+                row.agent_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+            .or_else(|| super::openclaw::session::extract_agent_id_from_session_key(&session_key))
+            .or_else(|| current_agent_id.clone())
+            .unwrap_or_else(|| state.openclaw.default_agent_id(&state.openclaw_config));
+        let agent_changed = current_agent_id.as_deref() != Some(target_agent_id.as_str())
+            || state
+                .pane_anywhere(pane)
+                .is_some_and(|p| p.lx.openclaw.selected_agent != target_agent_id);
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.slash = None;
             target.lx.chat.loading_session = true;
             target.lx.chat.session_id =
                 Some(crate::app::state::format_openclaw_session_id(&session_key));
+            target.lx.openclaw.selected_agent = target_agent_id.clone();
+        }
+        if agent_changed {
+            super::openclaw::sync_openclaw_mention_for_pane(state, pane);
+            refresh_lx_status(state, pane);
+            if state.openclaw.is_connected() {
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::OpenClawRefreshMentionCatalog {
+                        agent_id: Some(target_agent_id.clone()),
+                    });
+            }
         }
         state
             .effects
             .push(crate::app::effects::Effect::OpenClawLoadHistory {
                 pane,
                 session_key,
-                agent_id,
+                agent_id: Some(target_agent_id),
             });
         return true;
     }

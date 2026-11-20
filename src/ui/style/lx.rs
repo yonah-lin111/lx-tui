@@ -419,11 +419,6 @@ pub fn openclaw_agent_pill(active: bool) -> Style {
     }
 }
 
-/// 欢迎页 OpenClaw 当前 Agent 下划线样式。
-pub fn openclaw_agent_underline() -> Style {
-    Style::default().fg(Color::Cyan)
-}
-
 /// OpenClaw 连接指示点：已连接（绿）。
 pub fn openclaw_dot_connected() -> Style {
     Style::default().fg(Color::Green)

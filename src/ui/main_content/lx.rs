@@ -55,11 +55,10 @@ pub(crate) mod toast;
 
 pub use brand::OpenClawGuideAction;
 #[allow(unused_imports)]
-pub use brand::{OpenClawAgentHit, OpenClawGuideHit};
+pub use brand::OpenClawGuideHit;
 pub(crate) use openclaw_hit::{
-    OpenClawUiContext, current_epoch_ms, openclaw_agent_hit, openclaw_guide_hit,
-    openclaw_queue_strip_hit, openclaw_send_mode_hit, openclaw_status_indicator_hit,
-    openclaw_task_panel_hit,
+    OpenClawUiContext, current_epoch_ms, openclaw_guide_hit, openclaw_queue_strip_hit,
+    openclaw_send_mode_hit, openclaw_status_indicator_hit, openclaw_task_panel_hit,
 };
 #[allow(unused_imports)]
 pub use openclaw_tasks::OpenClawTaskHits;
@@ -350,19 +349,8 @@ fn build_with_openclaw(
             LxEntry::AiWeb => brand::draw_ai_web_sites(&mut grid, rect, lx.ai_web_site),
             LxEntry::Automation => {
                 let default_runtime = crate::app::state::OpenClawRuntimeState::default();
-                let default_config = crate::config::openclaw::OpenClawSettings::default();
-                let (runtime, config) = match openclaw {
-                    Some(ctx) => (ctx.runtime, ctx.config),
-                    None => (&default_runtime, &default_config),
-                };
-                if runtime.is_connected() {
-                    let active = if lx.openclaw.selected_agent.trim().is_empty() {
-                        runtime.default_agent_id(config)
-                    } else {
-                        lx.openclaw.selected_agent.clone()
-                    };
-                    brand::draw_openclaw_agents(&mut grid, rect, &runtime.agents, &active);
-                } else {
+                let runtime = openclaw.map_or(&default_runtime, |ctx| ctx.runtime);
+                if !runtime.is_connected() {
                     brand::draw_openclaw_guide(
                         &mut grid,
                         rect,
@@ -410,7 +398,7 @@ fn build_with_openclaw(
             lay.input_visible,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
-        if lx.entry != LxEntry::AiWeb {
+        if lx.entry == LxEntry::Native {
             input::draw_permission_label(&mut grid, input, sandbox_mode, lx.sandbox_allow_all);
         }
     }
@@ -517,7 +505,7 @@ fn build_chat(
             lay.input_visible,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
-        if lx.entry != LxEntry::AiWeb {
+        if lx.entry == LxEntry::Native {
             input::draw_permission_label(&mut grid, input, sandbox_mode, lx.sandbox_allow_all);
         }
     }

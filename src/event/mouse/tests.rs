@@ -255,37 +255,6 @@ fn alert_banner_open_dismiss_and_hover_work_in_workspace_and_standalone() {
 }
 
 #[test]
-fn welcome_screen_agent_subrow_click_switches_selected_agent() {
-    let config = desktop_config();
-    let (mut state, pane) = automation_state();
-    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
-    let inner = pane_inner(&state, &geo, pane);
-
-    let lily_pt = {
-        let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        find_point(inner, |col, row| {
-            ui::main_content::lx::openclaw_agent_hit(inner, lx, &state.openclaw, col, row)
-                .as_deref()
-                == Some("lily")
-        })
-    };
-    assert!(click_at(&mut state, &geo, &config, lily_pt.0, lily_pt.1));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .openclaw
-            .selected_agent,
-        "lily"
-    );
-    assert!(state.effects.iter().any(|e| matches!(
-        e,
-        Effect::OpenClawRefreshCommands { agent_id: Some(id), .. } if id == "lily"
-    )));
-}
-
-#[test]
 fn welcome_screen_guide_buttons_emit_corresponding_effects() {
     let config = desktop_config();
     let (mut state, pane) = automation_state();

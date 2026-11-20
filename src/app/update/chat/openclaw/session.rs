@@ -132,11 +132,8 @@ pub fn finish_openclaw_model_selection(
     true
 }
 
-/// `/resume`（Automation 模式）：打开会话列表面板并请求 `sessions.list`。
+/// `/resume`（Automation 模式）：打开全 Agent 会话列表面板并请求 `sessions.list`。
 pub fn open_openclaw_history(state: &mut AppState, pane: PaneId) -> bool {
-    let agent_id = state
-        .pane_anywhere(pane)
-        .map(|p| resolved_agent_id(state, &p.lx));
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -144,10 +141,22 @@ pub fn open_openclaw_history(state: &mut AppState, pane: PaneId) -> bool {
         loading: true,
         ..Default::default()
     })));
-    state
-        .effects
-        .push(Effect::OpenClawListSessions { pane, agent_id });
+    state.effects.push(Effect::OpenClawListSessions {
+        pane,
+        agent_id: None,
+    });
     true
+}
+
+/// 从 OpenClaw session key（如 `agent:amy:dashboard:123` 或 `openclaw:agent:amy:...`）中提取 `<agent_id>`。
+pub(crate) fn extract_agent_id_from_session_key(session_key: &str) -> Option<String> {
+    let trimmed = session_key.trim();
+    let key = trimmed
+        .strip_prefix(crate::app::state::OPENCLAW_SESSION_PREFIX)
+        .unwrap_or(trimmed);
+    let rest = key.strip_prefix("agent:")?;
+    let id = rest.split(':').next()?.trim();
+    (!id.is_empty()).then(|| id.to_string())
 }
 
 /// `/new`（Automation 模式）：清空当前视图并请求 Gateway 创建新会话。
@@ -546,6 +555,15 @@ pub fn on_openclaw_history_loaded(
         .sessions
         .iter()
         .find(|s| s.key == page.session_key);
+    let session_agent_id = session_row
+        .and_then(|s| {
+            s.agent_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+        })
+        .or_else(|| extract_agent_id_from_session_key(&page.session_key));
     let session_title = session_row
         .and_then(|s| {
             s.label
@@ -564,10 +582,12 @@ pub fn on_openclaw_history_loaded(
             session_row.and_then(|s| s.derived_title.as_deref().and_then(clamp_openclaw_title))
         });
 
-    let pane_agent_id = state
-        .pane_anywhere(pane)
-        .map(|p| resolved_agent_id(state, &p.lx))
-        .unwrap_or_else(|| "main".to_string());
+    let pane_agent_id = session_agent_id.clone().unwrap_or_else(|| {
+        state
+            .pane_anywhere(pane)
+            .map(|p| resolved_agent_id(state, &p.lx))
+            .unwrap_or_else(|| "main".to_string())
+    });
     let agent_model = state
         .openclaw
         .agents
@@ -601,9 +621,16 @@ pub fn on_openclaw_history_loaded(
     let in_flight_model_label =
         format_openclaw_model_label(state, in_flight_agent, None, fallback_model.as_deref());
 
+    let mut agent_changed = false;
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
+    if let Some(agent_id) = session_agent_id
+        && target.lx.openclaw.selected_agent != agent_id
+    {
+        target.lx.openclaw.selected_agent = agent_id;
+        agent_changed = true;
+    }
     target.lx.chat.loading_session = false;
     target.lx.chat.session_id = Some(session_id.clone());
     if let Some(title) = session_title {
@@ -862,6 +889,9 @@ pub fn on_openclaw_history_loaded(
 
     target.lx.chat.follow_bottom = true;
     state.openclaw.unread_sessions.remove(&page.session_key);
+    if agent_changed {
+        super::sync_openclaw_mention_for_pane(state, pane);
+    }
     crate::app::update::clear_lx_selection_for(state, pane);
     super::super::loading::refresh_lx_status(state, pane);
     crate::app::update::mark_pane_layout_dirty(state, pane);

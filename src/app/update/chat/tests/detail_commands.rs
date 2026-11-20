@@ -138,7 +138,6 @@ fn file_entries(state: &AppState, pane: PaneId) -> Vec<&'static str> {
         .map(|entry| match entry {
             SlashEntry::Detail(command) => command.text(),
             SlashEntry::Command(command) => command.text(),
-            SlashEntry::OpenClawDynamic(_) => "",
         })
         .collect()
 }

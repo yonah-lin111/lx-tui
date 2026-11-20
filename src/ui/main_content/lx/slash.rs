@@ -41,8 +41,7 @@ fn items_with_extra<'a>(
     match panel {
         SlashPanel::Commands { items, .. } => items
             .iter()
-            .enumerate()
-            .map(|(idx, entry)| match entry {
+            .map(|entry| match entry {
                 crate::app::state::SlashEntry::Command(command) => CommandItem::Inline {
                     label: command.text(),
                     preview: command.description(),
@@ -52,14 +51,6 @@ fn items_with_extra<'a>(
                     label: command.text(),
                     preview: command.description(),
                     tag: text::SLASH_TAG_BUILTIN,
-                },
-                crate::app::state::SlashEntry::OpenClawDynamic(command) => CommandItem::Inline {
-                    label: command.command_text.as_str(),
-                    preview: extra_previews
-                        .get(idx)
-                        .filter(|s| !s.is_empty())
-                        .map_or(command.description.as_str(), String::as_str),
-                    tag: command.source_tag(),
                 },
             })
             .collect(),
@@ -338,27 +329,6 @@ fn action_label(action: crate::app::state::RewindAction) -> &'static str {
 fn panel_extras(panel: &crate::app::state::SlashPanel) -> (Vec<String>, Vec<String>, Vec<String>) {
     match panel {
         SlashPanel::Stop(stop) => (Vec::new(), Vec::new(), stop_tags(stop)),
-        SlashPanel::Commands { items, .. } => {
-            let previews = items
-                .iter()
-                .map(|entry| match entry {
-                    crate::app::state::SlashEntry::OpenClawDynamic(cmd) if cmd.accepts_args => {
-                        match cmd
-                            .argument_hint
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                        {
-                            Some(hint) if cmd.description.trim().is_empty() => hint.to_string(),
-                            Some(hint) => format!("{hint} — {}", cmd.description),
-                            None => String::new(),
-                        }
-                    }
-                    _ => String::new(),
-                })
-                .collect();
-            (Vec::new(), previews, Vec::new())
-        }
         SlashPanel::OpenClawAgent(agent_panel) => {
             let mut labels = Vec::with_capacity(agent_panel.entries.len());
             let mut previews = Vec::with_capacity(agent_panel.entries.len());

@@ -497,17 +497,8 @@ pub(crate) fn refresh_slash_panel(state: &mut AppState, pane: PaneId) {
     };
     // `/` 前缀或更具体前缀：命令候选实时过滤；skill 归 `@` 面板管理。
     // AI Web 只暴露 `/model`、`/new`、`/resume`、`/rewind`、`/rename`；
-    // Automation 合并 TUI 交互命令与 Gateway `commands.list` 动态命令。
-    let matching = if entry == LxEntry::Automation {
-        let agent = state
-            .pane_anywhere(pane)
-            .map(|target| super::openclaw::resolved_agent_id(state, &target.lx))
-            .unwrap_or_else(|| "main".to_string());
-        let dynamic = state.openclaw.commands_for_agent(&agent);
-        crate::app::state::lx::slash::SlashPanel::openclaw_command_entries(&query, dynamic)
-    } else {
-        crate::app::state::lx::slash::SlashPanel::command_entries_for(entry, &query)
-    };
+    // Automation 仅暴露 12 项核心 TUI 交互命令。
+    let matching = crate::app::state::lx::slash::SlashPanel::command_entries_for(entry, &query);
     if let Some(target) = state.pane_mut_anywhere(pane) {
         if matching.is_empty() {
             if matches!(
@@ -583,26 +574,6 @@ pub fn accept_slash_command(state: &mut AppState, pane: PaneId) -> bool {
                 target.lx.slash = None;
             }
             return false;
-        }
-        crate::app::state::SlashEntry::OpenClawDynamic(dynamic) => {
-            let line_start = input[..cursor].rfind('\n').map_or(0, |offset| offset + 1);
-            if let Some(target) = state.pane_mut_anywhere(pane) {
-                target.lx.input.replace_range(line_start..cursor, "");
-                target.lx.cursor = line_start;
-                target.lx.slash = None;
-            }
-            if dynamic.name.eq_ignore_ascii_case("models") && !dynamic.accepts_args {
-                return super::openclaw::open_openclaw_model_picker(state, pane);
-            }
-            if dynamic.accepts_args {
-                if let Some(target) = state.pane_mut_anywhere(pane) {
-                    target
-                        .lx
-                        .replace_input(&format!("{} ", dynamic.command_text));
-                }
-                return true;
-            }
-            return super::openclaw::send_openclaw_text(state, pane, dynamic.command_text);
         }
     };
     // 带参回显命令（如 `/rename`）：必须独立占满单行，采纳后将输入替换为 `<cmd> ` 并留待输入参数。

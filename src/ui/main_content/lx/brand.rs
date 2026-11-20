@@ -5,11 +5,11 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::LxEntry;
 use crate::app::state::lx::{StartupCount, StartupCounts};
-use crate::openclaw::{OpenClawAgentInfo, OpenClawConnStatus, OpenClawDisconnectReason};
+use crate::openclaw::{OpenClawConnStatus, OpenClawDisconnectReason};
 use crate::ui::{style, text};
 
 use super::grid::Grid;
@@ -27,13 +27,6 @@ pub enum OpenClawGuideAction {
 pub struct OpenClawGuideHit {
     pub rect: Rect,
     pub action: OpenClawGuideAction,
-}
-
-/// 欢迎页 OpenClaw Agent 标签命中矩形。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenClawAgentHit {
-    pub rect: Rect,
-    pub agent_id: String,
 }
 
 /// 图标像素画尺寸（列 × 像素行 = 单元格行 × 2）。
@@ -397,132 +390,6 @@ pub(super) fn draw_entries(
             );
         }
     }
-}
-
-/// 按显示列安全裁剪字符串（不插入省略号、不拆分宽字符）。
-fn clip_to_display_width(value: &str, max_width: u16) -> String {
-    let budget = usize::from(max_width);
-    let mut out = String::new();
-    let mut used = 0usize;
-    for ch in value.chars() {
-        let w = ch.width().unwrap_or(0);
-        if w == 0 {
-            continue;
-        }
-        if used.saturating_add(w) > budget {
-            break;
-        }
-        out.push(ch);
-        used = used.saturating_add(w);
-    }
-    out
-}
-
-fn agent_display_label(agent: &OpenClawAgentInfo) -> &str {
-    let trimmed = agent.name.trim();
-    if trimmed.is_empty() {
-        agent.id.as_str()
-    } else {
-        trimmed
-    }
-}
-
-/// 计算 Automation 欢迎页 Agent 二级切换条的命中矩形（水平居中于 `rect`）。
-pub(super) fn place_openclaw_agents(
-    rect: Rect,
-    agents: &[OpenClawAgentInfo],
-) -> Vec<OpenClawAgentHit> {
-    if rect.width == 0 || rect.height == 0 || agents.is_empty() {
-        return Vec::new();
-    }
-    const AGENT_GAP: u16 = 3;
-    let mut widths: Vec<u16> = agents
-        .iter()
-        .map(|agent| u16::try_from(agent_display_label(agent).width()).unwrap_or(u16::MAX))
-        .collect();
-    let gaps = u16::try_from(agents.len().saturating_sub(1)).unwrap_or(0);
-    let natural = widths
-        .iter()
-        .fold(0u16, |sum, w| sum.saturating_add(*w))
-        .saturating_add(AGENT_GAP.saturating_mul(gaps));
-    let gap = if natural > rect.width { 1 } else { AGENT_GAP };
-    if natural > rect.width {
-        let available = rect.width.saturating_sub(gap.saturating_mul(gaps));
-        let count = u16::try_from(agents.len()).unwrap_or(1).max(1);
-        let base = (available / count).max(1);
-        let remainder = available.saturating_sub(base.saturating_mul(count));
-        for (index, width) in widths.iter_mut().enumerate() {
-            let in_remainder = u16::try_from(index).is_ok_and(|i| i < remainder);
-            *width = base.saturating_add(u16::from(in_remainder));
-        }
-    }
-    let total = widths
-        .iter()
-        .fold(0u16, |sum, w| sum.saturating_add(*w))
-        .saturating_add(gap.saturating_mul(gaps))
-        .min(rect.width);
-    let mut x = rect.x.saturating_add(rect.width.saturating_sub(total) / 2);
-    let mut out = Vec::with_capacity(agents.len());
-    for (agent, w) in agents.iter().zip(widths) {
-        let avail = rect.right().saturating_sub(x);
-        if avail == 0 {
-            break;
-        }
-        let clamped_w = w.min(avail);
-        if clamped_w > 0 {
-            out.push(OpenClawAgentHit {
-                rect: Rect::new(x, rect.y, clamped_w, 1),
-                agent_id: agent.id.clone(),
-            });
-        }
-        x = x.saturating_add(w).saturating_add(gap);
-    }
-    out
-}
-
-/// 绘制 Automation 欢迎页 Agent 二级切换条：`main · Lily · Lucy · Amy`，选中项高亮加粗并加下划线。
-pub(super) fn draw_openclaw_agents(
-    grid: &mut Grid,
-    rect: Rect,
-    agents: &[OpenClawAgentInfo],
-    active_agent: &str,
-) -> Vec<OpenClawAgentHit> {
-    let placed = place_openclaw_agents(rect, agents);
-    let can_underline = rect.height > UNDERLINE_ROWS;
-    for (index, hit) in placed.iter().enumerate() {
-        let Some(agent) = agents.get(index) else {
-            continue;
-        };
-        let label = clip_to_display_width(agent_display_label(agent), hit.rect.width);
-        let is_active = agent.id == active_agent || (active_agent.is_empty() && agent.is_default);
-        let label_style = style::openclaw_agent_pill(is_active);
-        grid.put_clipped(hit.rect.x, hit.rect.y, &label, label_style, hit.rect.width);
-        let drawn_w = u16::try_from(label.width())
-            .unwrap_or(0)
-            .min(hit.rect.width);
-        if is_active && can_underline {
-            for offset in 0..drawn_w {
-                grid.set(
-                    hit.rect.x.saturating_add(offset),
-                    hit.rect.y + UNDERLINE_ROWS,
-                    ENTRY_UNDERLINE,
-                    style::openclaw_agent_underline(),
-                );
-            }
-        }
-        if let Some(next) = placed.get(index + 1) {
-            let gap = next.rect.x.saturating_sub(hit.rect.right());
-            if gap > 0 {
-                grid.put(
-                    hit.rect.right().saturating_add(gap / 2),
-                    hit.rect.y,
-                    text::LX_ENTRY_SEPARATOR,
-                    style::muted(),
-                );
-            }
-        }
-    }
-    placed
 }
 
 fn guide_actions(status: &OpenClawConnStatus) -> Vec<OpenClawGuideAction> {

@@ -1,11 +1,11 @@
 //! OpenClaw 历史重载、`inFlightRun` 恢复与 `/rewind` / `/fork` 单元测试。
 
 use crate::app::effects::Effect;
-use crate::app::state::{RequestState, RewindAction, SlashCommand};
+use crate::app::state::{RequestState, RewindAction, SlashCommand, SlashPanel};
 use crate::app::update::{apply_slash_command, handle_openclaw_event};
 use crate::openclaw::{
     ChatTerminalOutcome, OpenClawEvent, OpenClawHistoryMessage, OpenClawHistoryPage,
-    OpenClawHistoryTool, OpenClawInFlightRun, OpenClawRpcResult, OpenClawUsage,
+    OpenClawHistoryTool, OpenClawInFlightRun, OpenClawRpcResult, OpenClawSessionRow, OpenClawUsage,
 };
 use crate::ui::text;
 
@@ -541,5 +541,174 @@ fn rewind_on_earliest_turn_deletes_normal_session_and_resets_main_session() {
             .toast
             .as_ref()
             .is_some_and(|t| t.message == text::OPENCLAW_SESSION_REWOUND)
+    );
+}
+
+#[test]
+fn unified_resume_lists_all_agents_and_switches_agent_cleanly() {
+    let (mut state, pane) = automation_state();
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .selected_agent,
+        "main"
+    );
+
+    // 1. `/resume` 发出全 Agent 会话列表请求（agent_id: None）
+    assert!(apply_slash_command(&mut state, pane, SlashCommand::Resume));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawListSessions { pane: p, agent_id: None } if *p == pane
+    )));
+    state.effects.clear();
+
+    // 2. SessionsListed 返回跨 Agent（main 与 amy）会话，HistoryEntry 标题带 `<agent_id>: <title>` 且可搜索
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionsListed {
+            sessions: vec![
+                OpenClawSessionRow {
+                    key: "agent:main:work-1".into(),
+                    session_id: None,
+                    agent_id: Some("main".into()),
+                    label: Some("Fix login".into()),
+                    derived_title: None,
+                    last_message: None,
+                    updated_at_ms: Some(2_000),
+                    has_active_run: false,
+                    active_run_ids: Vec::new(),
+                    spawned_by: None,
+                    model: None,
+                },
+                OpenClawSessionRow {
+                    key: "agent:amy:dashboard:123".into(),
+                    session_id: None,
+                    agent_id: None,
+                    label: None,
+                    derived_title: Some("Deploy dashboard".into()),
+                    last_message: None,
+                    updated_at_ms: Some(3_000),
+                    has_active_run: false,
+                    active_run_ids: Vec::new(),
+                    spawned_by: None,
+                    model: None,
+                },
+                OpenClawSessionRow {
+                    key: "agent:amy:already-prefixed".into(),
+                    session_id: None,
+                    agent_id: Some("amy".into()),
+                    label: Some("amy: Existing prefix".into()),
+                    derived_title: None,
+                    last_message: None,
+                    updated_at_ms: Some(1_000),
+                    has_active_run: false,
+                    active_run_ids: Vec::new(),
+                    spawned_by: None,
+                    model: None,
+                },
+            ],
+        })
+    ));
+
+    let Some(SlashPanel::History(mut panel)) =
+        state.pane_anywhere(pane).expect("pane").lx.slash.clone()
+    else {
+        panic!("expected history panel");
+    };
+    let titles: Vec<&str> = panel.entries.iter().map(|e| e.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        vec![
+            "main: Fix login",
+            "amy: Deploy dashboard",
+            "amy: Existing prefix",
+        ]
+    );
+    panel.refilter("amy");
+    let filtered_amy: Vec<&str> = panel
+        .visible()
+        .into_iter()
+        .map(|e| e.title.as_str())
+        .collect();
+    assert_eq!(
+        filtered_amy,
+        vec!["amy: Deploy dashboard", "amy: Existing prefix"]
+    );
+    panel.refilter("login");
+    let filtered_kw: Vec<&str> = panel
+        .visible()
+        .into_iter()
+        .map(|e| e.title.as_str())
+        .collect();
+    assert_eq!(filtered_kw, vec!["main: Fix login"]);
+
+    // 3. 在 main 下恢复 `openclaw:agent:amy:dashboard:123`：切换 selected_agent 为 amy 并刷新目录/历史
+    assert!(crate::app::update::resume_session(
+        &mut state,
+        pane,
+        "openclaw:agent:amy:dashboard:123",
+    ));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .selected_agent,
+        "amy"
+    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawRefreshMentionCatalog { agent_id: Some(a) } if a == "amy"
+    )));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawLoadHistory {
+            pane: p,
+            session_key,
+            agent_id: Some(a),
+        } if *p == pane && session_key == "agent:amy:dashboard:123" && a == "amy"
+    )));
+
+    // 4. HistoryLoaded 回执后，pane.lx.chat.session_title 保持干净 `<title>`，不带 `"amy: "` 前缀
+    let page = OpenClawHistoryPage {
+        session_key: "agent:amy:dashboard:123".into(),
+        messages: vec![OpenClawHistoryMessage {
+            id: "u1".into(),
+            entry_id: Some("ent-u1".into()),
+            seq: Some(1),
+            role: "user".into(),
+            timestamp_ms: Some(100),
+            kind: "user".into(),
+            text: "Deploy dashboard".into(),
+            thinking: None,
+            tools: Vec::new(),
+            attachments: Vec::new(),
+            is_compaction: false,
+            is_reset: false,
+            model: None,
+            provider: None,
+            usage: None,
+            duration_ms: None,
+            agent_id: None,
+        }],
+        in_flight_run: None,
+        model: None,
+        context_tokens: None,
+        context_window: None,
+        has_more: false,
+    };
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { page })
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.openclaw.selected_agent, "amy");
+    assert_eq!(
+        target.lx.chat.session_title.as_deref(),
+        Some("Deploy dashboard")
     );
 }

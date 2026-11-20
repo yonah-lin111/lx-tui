@@ -256,11 +256,19 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
         }
         OpenClawRpcResult::SessionsListed { sessions } => {
             state.openclaw.sessions = sessions.clone();
+            let default_agent = state.openclaw.default_agent_id(&state.openclaw_config);
             let entries: Vec<crate::app::state::HistoryEntry> = sessions
                 .iter()
-                .map(|row| crate::app::state::HistoryEntry {
-                    session_id: format_openclaw_session_id(&row.key),
-                    title: row
+                .map(|row| {
+                    let agent_id = row
+                        .agent_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .or_else(|| super::session::extract_agent_id_from_session_key(&row.key))
+                        .unwrap_or_else(|| default_agent.clone());
+                    let raw_title = row
                         .label
                         .as_deref()
                         .map(str::trim)
@@ -268,13 +276,26 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                         .map(str::to_string)
                         .or_else(|| row.derived_title.as_deref().and_then(clamp_openclaw_title))
                         .or_else(|| row.last_message.as_deref().and_then(clamp_openclaw_title))
-                        .unwrap_or_else(|| row.key.clone()),
-                    status: if row.has_active_run {
-                        "active".to_string()
+                        .unwrap_or_else(|| row.key.clone());
+                    let prefix = format!("{agent_id}:");
+                    let title = if raw_title
+                        .get(..prefix.len())
+                        .is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
+                    {
+                        raw_title
                     } else {
-                        "idle".to_string()
-                    },
-                    updated_at_ms: row.updated_at_ms.unwrap_or(0),
+                        format!("{agent_id}: {raw_title}")
+                    };
+                    crate::app::state::HistoryEntry {
+                        session_id: format_openclaw_session_id(&row.key),
+                        title,
+                        status: if row.has_active_run {
+                            "active".to_string()
+                        } else {
+                            "idle".to_string()
+                        },
+                        updated_at_ms: row.updated_at_ms.unwrap_or(0),
+                    }
                 })
                 .collect();
             for pane in state.all_pane_ids() {

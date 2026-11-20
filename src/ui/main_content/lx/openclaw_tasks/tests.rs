@@ -1,6 +1,6 @@
 //! OpenClaw / Automation 模式渲染与命中单测：
-//! 欢迎页 Agent 二级切换条与分场景引导卡、状态栏心跳指示器、运行中发送策略徽标与排队条、
-//! 3 标签 `/tasks` 面板、顶部跨模式提醒横幅、动态 `/` 命令来源徽标与 `/agent` / 队列面板。
+//! 欢迎页断连引导卡与已连接态无 Agent 切换条、输入框权限标签显隐、
+//! 状态栏心跳指示器、运行中发送策略徽标与排队条、3 标签 `/tasks` 面板、顶部跨模式提醒横幅与 `/agent` / 队列面板。
 
 use std::time::{Duration, Instant};
 
@@ -8,15 +8,13 @@ use ratatui::Terminal as RatatuiTerminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier};
+use ratatui::style::Color;
 
 use super::*;
-use crate::app::state::lx::slash::OpenClawDynamicCommand;
 use crate::app::state::{
-    AppState, Lx, LxEntry, OpenClawAgentPanel, OpenClawAlert, OpenClawCommandSource,
-    OpenClawQueuePanel, OpenClawRuntimeState, OpenClawSendMode, OpenClawTaskPanel,
-    OpenClawTaskScope, OpenClawTaskTab, QueuedOpenClawMessage, RequestKey, RequestState,
-    SlashEntry, SlashPanel,
+    AppState, Lx, LxEntry, OpenClawAgentPanel, OpenClawAlert, OpenClawQueuePanel,
+    OpenClawRuntimeState, OpenClawSendMode, OpenClawTaskPanel, OpenClawTaskScope, OpenClawTaskTab,
+    QueuedOpenClawMessage, RequestKey, RequestState, SlashPanel,
 };
 use crate::config::openclaw::OpenClawSettings;
 use crate::config::sandbox::SandboxMode;
@@ -27,8 +25,8 @@ use crate::openclaw::{
 use crate::tiling::PaneId;
 use crate::ui::main_content::lx::{
     OpenClawGuideAction, OpenClawUiContext, PaneCache, brand, layout_with_openclaw,
-    openclaw_agent_hit, openclaw_guide_hit, openclaw_queue_strip_hit, openclaw_send_mode_hit,
-    render_with_openclaw, status,
+    openclaw_guide_hit, openclaw_queue_strip_hit, openclaw_send_mode_hit, render_with_openclaw,
+    status,
 };
 
 const NOW_MS: i64 = 1_000_000;
@@ -99,7 +97,7 @@ fn busy_request() -> RequestState {
 }
 
 #[test]
-fn welcome_screen_connected_shows_agent_subrow_with_underline_and_hits() {
+fn welcome_screen_connected_automation_omits_agent_bar_while_disconnected_keeps_guide() {
     let area = Rect::new(0, 0, 100, 30);
     let mut lx = automation_lx();
     lx.openclaw.selected_agent = "lily".into();
@@ -110,6 +108,13 @@ fn welcome_screen_connected_shows_agent_subrow_with_underline_and_hits() {
         config: &cfg,
         now_ms: NOW_MS,
     };
+
+    assert!(
+        layout_with_openclaw(area, &lx, Some(ctx))
+            .inventory
+            .is_none(),
+        "connected Automation welcome view should not reserve an inventory/agent bar"
+    );
 
     let mut buf = Buffer::empty(area);
     let _ = render_with_openclaw(
@@ -123,39 +128,78 @@ fn welcome_screen_connected_shows_agent_subrow_with_underline_and_hits() {
         Some(ctx),
     );
     let text = buffer_text(&buf);
-    assert!(text.contains("main"), "{text}");
-    assert!(text.contains("Lily"), "{text}");
-    assert!(text.contains("Lucy"), "{text}");
-    assert!(text.contains("Amy"), "{text}");
+    assert!(!text.contains("Lucy"), "{text}");
+    assert!(!text.contains("Amy"), "{text}");
 
-    let inv = layout_with_openclaw(area, &lx, Some(ctx))
-        .inventory
-        .expect("agent subrow");
-    let hits = brand::place_openclaw_agents(inv, &rt.agents);
-    assert_eq!(hits.len(), 4);
-    for hit in &hits {
-        assert_eq!(
-            openclaw_agent_hit(area, &lx, &rt, hit.rect.x, hit.rect.y).as_deref(),
-            Some(hit.agent_id.as_str())
+    let rt_off = OpenClawRuntimeState {
+        status: OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::NotConfigured),
+        ..Default::default()
+    };
+    let ctx_off = OpenClawUiContext {
+        runtime: &rt_off,
+        config: &cfg,
+        now_ms: NOW_MS,
+    };
+    assert!(
+        layout_with_openclaw(area, &lx, Some(ctx_off))
+            .inventory
+            .is_some(),
+        "disconnected Automation welcome view should keep guide card inventory"
+    );
+}
+
+#[test]
+fn input_permission_label_renders_only_in_native_entry_for_welcome_and_chat() {
+    let area = Rect::new(0, 0, 90, 28);
+    let rt = connected_runtime();
+    let cfg = OpenClawSettings::default();
+    let ctx = OpenClawUiContext {
+        runtime: &rt,
+        config: &cfg,
+        now_ms: NOW_MS,
+    };
+    let label = SandboxMode::WorkspaceWrite.short_label();
+
+    for loading_session in [false, true] {
+        let mut native = Lx::new();
+        native.entry = LxEntry::Native;
+        native.chat.loading_session = loading_session;
+        let mut native_buf = Buffer::empty(area);
+        let _ = render_with_openclaw(
+            area,
+            &mut native_buf,
+            &native,
+            true,
+            None,
+            &mut PaneCache::default(),
+            SandboxMode::WorkspaceWrite,
+            Some(ctx),
+        );
+        let native_text = buffer_text(&native_buf);
+        assert!(
+            native_text.contains(label),
+            "Native (loading_session={loading_session}) should render {label:?} in:\n{native_text}"
+        );
+
+        let mut auto = automation_lx();
+        auto.chat.loading_session = loading_session;
+        let mut auto_buf = Buffer::empty(area);
+        let _ = render_with_openclaw(
+            area,
+            &mut auto_buf,
+            &auto,
+            true,
+            None,
+            &mut PaneCache::default(),
+            SandboxMode::WorkspaceWrite,
+            Some(ctx),
+        );
+        let auto_text = buffer_text(&auto_buf);
+        assert!(
+            !auto_text.contains(label),
+            "Automation (loading_session={loading_session}) must hide {label:?} in:\n{auto_text}"
         );
     }
-
-    // 激活的 Lily 应加粗且下方存在下划线。
-    let lily_hit = hits
-        .iter()
-        .find(|h| h.agent_id == "lily")
-        .expect("lily hit");
-    assert!(
-        buf[(lily_hit.rect.x, lily_hit.rect.y)]
-            .modifier
-            .contains(Modifier::BOLD)
-    );
-    assert_eq!(buf[(lily_hit.rect.x, lily_hit.rect.y + 1)].symbol(), "─");
-    let main_hit = hits
-        .iter()
-        .find(|h| h.agent_id == "main")
-        .expect("main hit");
-    assert_eq!(buf[(main_hit.rect.x, main_hit.rect.y + 1)].symbol(), " ");
 }
 
 #[test]
@@ -661,7 +705,7 @@ fn top_alert_banner_renders_across_workspace_modes_and_handles_button_hits() {
 }
 
 #[test]
-fn slash_panel_renders_dynamic_badges_agents_and_queue_items() {
+fn slash_panel_renders_agents_and_queue_items() {
     let area = Rect::new(0, 0, 90, 24);
     let mut lx = automation_lx();
     let rt = connected_runtime();
@@ -672,49 +716,7 @@ fn slash_panel_renders_dynamic_badges_agents_and_queue_items() {
         now_ms: NOW_MS,
     };
 
-    // 1. 动态 `/` 命令带 [skill] / [plugin] 来源徽标与参数提示。
-    lx.slash = Some(SlashPanel::Commands {
-        query: String::new(),
-        items: vec![
-            SlashEntry::OpenClawDynamic(OpenClawDynamicCommand {
-                name: "daily-report".into(),
-                aliases: Vec::new(),
-                description: "Generate daily summary".into(),
-                source: OpenClawCommandSource::Skill,
-                accepts_args: true,
-                argument_hint: Some("[date]".into()),
-                command_text: "/daily-report".into(),
-            }),
-            SlashEntry::OpenClawDynamic(OpenClawDynamicCommand {
-                name: "weather".into(),
-                aliases: Vec::new(),
-                description: "Check forecast".into(),
-                source: OpenClawCommandSource::Plugin,
-                accepts_args: false,
-                argument_hint: None,
-                command_text: "/weather".into(),
-            }),
-        ],
-        window: Default::default(),
-    });
-    let mut buf = Buffer::empty(area);
-    let _ = render_with_openclaw(
-        area,
-        &mut buf,
-        &lx,
-        true,
-        None,
-        &mut PaneCache::default(),
-        SandboxMode::WorkspaceWrite,
-        Some(ctx),
-    );
-    let text = buffer_text(&buf);
-    assert!(text.contains("/daily-report"), "{text}");
-    assert!(text.contains("[date] — Generate daily summary"), "{text}");
-    assert!(text.contains("[skill]"), "{text}");
-    assert!(text.contains("[plugin]"), "{text}");
-
-    // 2. `/agent` 面板显示点、名称、模型与 [active]。
+    // 1. `/agent` 面板显示点、名称、模型与 [active]。
     lx.slash = Some(SlashPanel::OpenClawAgent(Box::new(
         OpenClawAgentPanel::new(sample_agents(), "lily"),
     )));

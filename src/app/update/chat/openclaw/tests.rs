@@ -87,9 +87,9 @@ fn entry_switching_isolation_and_shell_mention_rules() {
     assert!(!target.lx.shell_mode(), "Automation 禁止本地 Shell 模式");
     assert_eq!(target.lx.input, "!ls");
 
-    // `@` 面板开放完整 5 个 Tab（Files / RefDir / Skills / Mcp / Subagents）。
+    // `@` 面板仅开放 4 个 Tab（Files / RefDir / Skills / Mcp，不含 Subagents）。
     let tabs = target.lx.mention_tabs();
-    assert_eq!(tabs, &MentionTab::ALL);
+    assert_eq!(tabs, &MentionTab::PROMPT_ALL);
 
     // 绑定 OpenClaw 会话后切换到 Native / AiWeb 必须隔离清空。
     let _ = handle_openclaw_event(
@@ -545,7 +545,9 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
 }
 
 #[test]
-fn dynamic_slash_commands_merge_dedup_select_and_passthrough() {
+fn automation_slash_commands_only_expose_core_12_and_passthrough_others() {
+    use crate::app::state::lx::slash::{AUTOMATION_COMMANDS, openclaw_command_entries};
+
     let (mut state, pane) = automation_state();
     assert!(handle_openclaw_event(
         &mut state,
@@ -559,7 +561,6 @@ fn dynamic_slash_commands_merge_dedup_select_and_passthrough() {
         OpenClawEvent::CommandsLoaded {
             agent_id: "main".into(),
             commands: vec![
-                // 与 TUI 内置 `/new` 同名，应被去重
                 OpenClawCommandInfo {
                     name: "new".into(),
                     aliases: Vec::new(),
@@ -584,47 +585,48 @@ fn dynamic_slash_commands_merge_dedup_select_and_passthrough() {
                     accepts_args: true,
                     argument_hint: Some("[topic]".into()),
                 },
+                OpenClawCommandInfo {
+                    name: "tts".into(),
+                    aliases: Vec::new(),
+                    description: "Text to speech".into(),
+                    source: OpenClawCommandSource::Plugin,
+                    accepts_args: true,
+                    argument_hint: None,
+                },
             ],
         }
     ));
 
-    // 输入 `/`：隐藏 Native 专属 `/connect`/`/mcp`，合并去重后包含动态命令
+    // 纯状态 API 只返回 12 项核心 TUI 命令，不含 Gateway 动态命令，也不包含 `/models`
+    let expected_cmds: Vec<SlashEntry> = AUTOMATION_COMMANDS
+        .into_iter()
+        .map(SlashEntry::Command)
+        .collect();
+    assert_eq!(openclaw_command_entries(""), expected_cmds);
+    assert!(openclaw_command_entries("models").is_empty());
+
+    // 输入 `/`：仅展示 12 项核心命令，不含 `/connect`/`/mcp` 或 `/daily-report`/`/tts`
     type_str(&mut state, "/");
     let Some(SlashPanel::Commands { items, .. }) =
         state.pane_anywhere(pane).expect("pane").lx.slash.as_ref()
     else {
         panic!("expected commands panel");
     };
+    assert_eq!(items.as_slice(), expected_cmds.as_slice());
     assert!(!items.iter().any(|i| matches!(
         i,
         SlashEntry::Command(SlashCommand::Connect | SlashCommand::Mcp)
     )));
-    assert_eq!(
-        items
-            .iter()
-            .filter(|i| match i {
-                SlashEntry::Command(c) => c.name() == "new",
-                SlashEntry::OpenClawDynamic(d) => d.name == "new",
-                _ => false,
-            })
-            .count(),
-        1,
-        "同名 /new 必须去重"
-    );
-    assert!(items.iter().any(|i| matches!(
-        i,
-        SlashEntry::OpenClawDynamic(d) if d.name == "daily-report" && d.source == OpenClawCommandSource::Skill
-    )));
 
-    // 过滤选中带参数的 skill 命令：回填 `/daily-report `
-    type_str(&mut state, "daily");
-    apply_lx_input(&mut state, LxInput::Enter);
-    assert_eq!(
-        state.pane_anywhere(pane).expect("pane").lx.input,
-        "/daily-report "
+    // `/models` 不在 `/` 结果里
+    state.pane_mut_anywhere(pane).expect("pane").lx.clear();
+    type_str(&mut state, "/models");
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.slash.is_none(),
+        "/models 不得命中命令候选面板"
     );
 
-    // 清空后选中无参 `/status`：直接发送
+    // 清空后手动输入 `/status` 并回车：直接透传 Gateway
     state.effects.clear();
     state.pane_mut_anywhere(pane).expect("pane").lx.clear();
     type_str(&mut state, "/status");
@@ -634,7 +636,7 @@ fn dynamic_slash_commands_merge_dedup_select_and_passthrough() {
         Effect::OpenClawSend { message, .. } if message == "/status"
     )));
 
-    // 未知 `/custom_cmd arg` 直接透传，不报 unknown command
+    // 未知 `/custom_cmd arg` 同样直接透传，不报 unknown command
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::ChatTerminal {
@@ -874,7 +876,7 @@ fn chat_final_renders_gateway_injected_reply_without_prior_deltas() {
 }
 
 #[test]
-fn bare_models_opens_picker_and_models_with_args_passes_through() {
+fn only_model_opens_picker_and_models_passes_through() {
     let (mut state, pane) = automation_state();
     assert!(handle_openclaw_event(
         &mut state,
@@ -899,8 +901,8 @@ fn bare_models_opens_picker_and_models_with_args_passes_through() {
     ));
     state.effects.clear();
 
-    // 1. 面板打开态下输入裸 `/models` 回车 -> 优先命中交互模型选择器
-    type_str(&mut state, "/models");
+    // 1. `/model` 打开交互模型选择器且不发给 Gateway
+    type_str(&mut state, "/model");
     apply_lx_input(&mut state, LxInput::Enter);
     assert!(matches!(
         state.pane_anywhere(pane).expect("pane").lx.slash,
@@ -911,28 +913,37 @@ fn bare_models_opens_picker_and_models_with_args_passes_through() {
             .effects
             .iter()
             .any(|e| matches!(e, Effect::OpenClawSend { .. })),
-        "裸 /models 不得发送给 Gateway"
+        "/model 不得发送给 Gateway"
     );
 
-    // 2. 面板关闭后直接提交裸 `/models` -> 同样打开交互模型选择器
+    // 2. 裸 `/models` 不再拦截为模型选择器，直接透传给 Gateway
     apply_lx_input(&mut state, LxInput::Escape);
     state.effects.clear();
     type_str(&mut state, "/models");
-    apply_lx_input(&mut state, LxInput::Escape); // 关掉命令候选面板，直接走 try_send_openclaw
     apply_lx_input(&mut state, LxInput::Enter);
-    assert!(matches!(
-        state.pane_anywhere(pane).expect("pane").lx.slash,
-        Some(SlashPanel::Model(_))
-    ));
     assert!(
-        !state
-            .effects
-            .iter()
-            .any(|e| matches!(e, Effect::OpenClawSend { .. }))
+        !matches!(
+            state.pane_anywhere(pane).expect("pane").lx.slash,
+            Some(SlashPanel::Model(_))
+        ),
+        "裸 /models 不得打开模型选择器"
     );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawSend { message, .. } if message == "/models"
+    )));
 
-    // 3. 带参数的 `/models google` 回车 -> 透传 Gateway，不拦截
-    apply_lx_input(&mut state, LxInput::Escape);
+    // 3. 带参数的 `/models google` 同样透传 Gateway
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::ChatTerminal {
+            session_key: "agent:main:models-1".into(),
+            run_id: String::new(),
+            outcome: ChatTerminalOutcome::Final,
+            usage: None,
+            final_text: None,
+        }
+    ));
     state.effects.clear();
     type_str(&mut state, "/models google");
     apply_lx_input(&mut state, LxInput::Enter);
@@ -943,7 +954,7 @@ fn bare_models_opens_picker_and_models_with_args_passes_through() {
 }
 
 #[test]
-fn automation_mention_panel_isolates_openclaw_skills_mcp_agents_from_native() {
+fn automation_mention_panel_isolates_openclaw_skills_mcp_and_hides_subagents() {
     let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
 
@@ -1056,9 +1067,19 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_agents_from_native() {
         }
     ));
 
-    // Automation `@` 面板开放 5 个 Tab，且仅含 main 的 OpenClaw 条目（零原生泄漏）
+    // Automation `@` 面板仅开放 4 个 Tab（不含 Subagents），且严禁混入原生数据
+    type_str(&mut state, "@");
+    assert!(
+        !state
+            .pane_mut_anywhere(pane)
+            .expect("pane")
+            .lx
+            .mention_set_tab(MentionTab::Subagents),
+        "Automation 模式禁止切到 Subagents Tab"
+    );
     let target = state.pane_anywhere(pane).expect("pane");
-    assert_eq!(target.lx.mention_tabs(), &MentionTab::ALL);
+    assert_eq!(target.lx.mention_tabs(), &MentionTab::PROMPT_ALL);
+    assert!(target.lx.mention().filtered_subagents().is_empty());
     let skill_names: Vec<&str> = target
         .lx
         .mention()
@@ -1075,14 +1096,6 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_agents_from_native() {
         .map(|s| (s.name.as_str(), s.detail.as_str()))
         .collect();
     assert_eq!(mcp_entries, vec![("github", "12 tools")]);
-    let agent_names: Vec<String> = target
-        .lx
-        .mention()
-        .filtered_subagents()
-        .into_iter()
-        .map(|item| item.reference_target())
-        .collect();
-    assert_eq!(agent_names, vec!["main", "lily"]);
 
     // 切换 Agent 到 lily：发射 OpenClawRefreshMentionCatalog 并切换 Skills 到 lily
     state.effects.clear();
@@ -1102,9 +1115,10 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_agents_from_native() {
         .collect();
     assert_eq!(lily_skills, vec!["lily-research"]);
 
-    // 切回 Native：原生 Skills / MCP / Subagents 角色完好无损，不含 OpenClaw 数据
+    // 切回 Native：恢复全部 5 个 Tab 且原生 Skills / MCP / Subagents 角色完好无损
     set_lx_entry(&mut state, pane, LxEntry::Native);
     let native_target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(native_target.lx.mention_tabs(), &MentionTab::ALL);
     let native_skills: Vec<&str> = native_target
         .lx
         .mention()
@@ -1132,7 +1146,7 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_agents_from_native() {
 }
 
 #[test]
-fn outgoing_message_rewrites_refer_skill_mcp_and_subagent_while_keeping_local_chips() {
+fn outgoing_message_rewrites_refer_skill_and_mcp_while_keeping_local_chips() {
     let (mut state, pane) = automation_state();
     assert!(handle_openclaw_event(
         &mut state,
@@ -1157,7 +1171,7 @@ fn outgoing_message_rewrites_refer_skill_mcp_and_subagent_while_keeping_local_ch
     ));
     state.effects.clear();
 
-    let raw_prompt = "Use @[refer-skill](/home/.openclaw/skills/ego-browser/SKILL.md) with @[refer-mcp](github) and ask @[refer-subagent](lily) on @[refer-file](src/main.rs)";
+    let raw_prompt = "Use @[refer-skill](/home/.openclaw/skills/ego-browser/SKILL.md) with @[refer-mcp](github) and @[refer-subagent](lily) on @[refer-file](src/main.rs)";
     type_str(&mut state, raw_prompt);
     apply_lx_input(&mut state, LxInput::Enter);
 
@@ -1172,7 +1186,7 @@ fn outgoing_message_rewrites_refer_skill_mcp_and_subagent_while_keeping_local_ch
         .expect("user message");
     assert_eq!(user_msg.text(), raw_prompt);
 
-    // 发送到 Gateway 的 message 将 skill/mcp/subagent 翻译为可读提示词，file 保留原样
+    // 发送到 Gateway 的 message 仅翻译 skill/mcp，其余本地芯片（含 file/subagent）保持原样
     let sent = state
         .effects
         .iter()
@@ -1183,6 +1197,6 @@ fn outgoing_message_rewrites_refer_skill_mcp_and_subagent_while_keeping_local_ch
         .expect("OpenClawSend effect");
     assert_eq!(
         sent,
-        "Use skill \"ego-browser\" (/home/.openclaw/skills/ego-browser/SKILL.md) with MCP server \"github\" and ask agent \"lily\" on @[refer-file](src/main.rs)"
+        "Use skill \"ego-browser\" (/home/.openclaw/skills/ego-browser/SKILL.md) with MCP server \"github\" and @[refer-subagent](lily) on @[refer-file](src/main.rs)"
     );
 }

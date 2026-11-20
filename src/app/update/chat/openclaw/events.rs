@@ -3,7 +3,7 @@
 use crate::app::effects::Effect;
 use crate::app::state::{
     AppState, AssistantStepView, ChatMessageView, ChatPartView, InputHintLevel, LxEntry,
-    PlanSnapshotView, PlanStepView, RequestKey, RequestState, SlashPanel, ToolStatus, ToolSummary,
+    PlanSnapshotView, PlanStepView, RequestKey, RequestState, ToolStatus, ToolSummary,
     format_openclaw_session_id,
 };
 use crate::app::toast::ToastKind;
@@ -82,15 +82,6 @@ pub fn handle_openclaw_event(state: &mut AppState, event: OpenClawEvent) -> bool
         }
         OpenClawEvent::CommandsLoaded { agent_id, commands } => {
             state.openclaw.commands_by_agent.insert(agent_id, commands);
-            for pane in state.all_pane_ids() {
-                let should_refresh = state.pane_anywhere(pane).is_some_and(|target| {
-                    target.lx.entry == LxEntry::Automation
-                        && matches!(target.lx.slash, Some(SlashPanel::Commands { .. }))
-                });
-                if should_refresh {
-                    crate::app::update::chat::refresh_slash_panel(state, pane);
-                }
-            }
             true
         }
         OpenClawEvent::SkillsLoaded { agent_id, skills } => {

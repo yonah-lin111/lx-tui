@@ -184,7 +184,7 @@ fn try_dispatch_automation_tui_command(state: &mut AppState, pane: PaneId, draft
             super::slash::clear_lx_input(state, pane);
             open_agent_picker(state, pane)
         }
-        "model" | "models" => {
+        "model" => {
             super::slash::clear_lx_input(state, pane);
             open_openclaw_model_picker(state, pane)
         }
@@ -778,7 +778,7 @@ fn resolve_attachment_path(root: &Path, raw: &str) -> PathBuf {
     }
 }
 
-/// 将 OpenClaw 运行态目录（Skills / MCP / Agents）同步到指定 `Automation` 窗格的隔离 `@` 槽位；
+/// 将 OpenClaw 运行态目录（Skills / MCP）同步到指定 `Automation` 窗格的隔离 `@` 槽位；
 /// 非 `Automation` 入口时立即关闭隔离模式，保证原生槽位零污染。
 pub fn sync_openclaw_mention_for_pane(state: &mut AppState, pane: PaneId) {
     let Some(target) = state.pane_anywhere(pane) else {
@@ -819,38 +819,15 @@ pub fn sync_openclaw_mention_for_pane(state: &mut AppState, pane: PaneId) {
         .into_iter()
         .map(|server| crate::app::prompt::McpMentionEntry::new(server.name, server.detail))
         .collect();
-    let agents: Vec<crate::config::subagents::ResolvedRoleSpec> = state
-        .openclaw
-        .agents
-        .iter()
-        .map(|agent| crate::config::subagents::ResolvedRoleSpec {
-            name: agent.id.clone(),
-            base_role: crate::config::subagents::BaseRole::Explorer,
-            is_builtin: false,
-            is_project_scoped: false,
-            description: format!(
-                "{} · {}",
-                agent.name,
-                agent.model.as_deref().unwrap_or("OpenClaw agent")
-            ),
-            system_prompt_override: None,
-            default_model: None,
-            lock_model: false,
-            capabilities: crate::config::subagents::RoleCapabilities::default(),
-            nickname_candidates: Vec::new(),
-        })
-        .collect();
 
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.set_openclaw_mention_active(true);
-        target
-            .lx
-            .set_openclaw_mention_catalog(skills, mcp_servers, agents);
+        target.lx.set_openclaw_mention_catalog(skills, mcp_servers);
     }
 }
 
-/// 将发送给 OpenClaw Gateway 的 `@[refer-skill|mcp|subagent](...)` 标记翻译为模型可读文本；
-/// `@[refer-file|image|folder](...)` 保持原样，交由附件打包管线处理。
+/// 将发送给 OpenClaw Gateway 的 `@[refer-skill|mcp](...)` 标记翻译为模型可读文本；
+/// `@[refer-file|image|folder](...)` 与其余本地芯片保持原样。
 pub(crate) fn rewrite_openclaw_outgoing_mentions(
     raw: &str,
     skills: &[crate::openclaw::OpenClawSkillInfo],
@@ -865,8 +842,7 @@ pub(crate) fn rewrite_openclaw_outgoing_mentions(
         let replacement = match reference.kind {
             ReferKind::Skill => Some(format_openclaw_skill_mention(&reference.path, skills)),
             ReferKind::Mcp => Some(format!("MCP server \"{}\"", reference.path)),
-            ReferKind::Subagent => Some(format!("agent \"{}\"", reference.path)),
-            ReferKind::File | ReferKind::Image | ReferKind::Folder => None,
+            ReferKind::File | ReferKind::Image | ReferKind::Folder | ReferKind::Subagent => None,
         };
         if let Some(repl) = replacement {
             out.push_str(&raw[cursor..reference.range.start]);

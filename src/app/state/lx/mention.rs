@@ -49,14 +49,12 @@ pub struct LxMention {
     subagent_roles: Vec<crate::config::subagents::ResolvedRoleSpec>,
     /// 当前会话存活的 subagent 运行实例列表（仅 `running` / `idle` / `blocked`）。
     subagent_runs: Vec<SubagentRunMentionEntry>,
-    /// 是否处于 OpenClaw（`Automation`）隔离模式；开启时以下三个槽位完全替代原生槽位。
+    /// 是否处于 OpenClaw（`Automation`）隔离模式；开启时以下两个槽位完全替代原生槽位。
     openclaw_active: bool,
     /// OpenClaw 当前 Agent 可用 skill 列表。
     openclaw_skills: Vec<crate::skills::SkillEntry>,
     /// OpenClaw 当前 Agent 可用 MCP server 列表。
     openclaw_mcp_servers: Vec<McpMentionEntry>,
-    /// OpenClaw 可用 Agent 列表（映射为 `ResolvedRoleSpec` 供 Subagents Tab 展示）。
-    openclaw_agents: Vec<crate::config::subagents::ResolvedRoleSpec>,
     /// 扫描代号：根变化或新一轮扫描递增，用于丢弃过期回执。
     generation: u64,
     /// 扫描是否在途。
@@ -94,7 +92,6 @@ impl Default for LxMention {
             openclaw_active: false,
             openclaw_skills: Vec::new(),
             openclaw_mcp_servers: Vec::new(),
-            openclaw_agents: Vec::new(),
             generation: 0,
             pending: false,
             panel: None,
@@ -228,22 +225,17 @@ impl LxMention {
             .collect()
     }
 
-    /// 获取基于当前触发词过滤后的 subagent 候选：Automation 下仅列 OpenClaw Agents，
+    /// 获取基于当前触发词过滤后的 subagent 候选：Automation 下严格隔离返回空，
     /// 原生模式下为存活实例 → 内置角色 → 项目级自定义角色 → 用户级自定义角色。
     pub fn filtered_subagents(&self) -> Vec<SubagentMentionItem<'_>> {
+        if self.openclaw_active {
+            return Vec::new();
+        }
         let query_lower = self
             .trigger
             .as_ref()
             .map(|t| t.query.to_lowercase())
             .unwrap_or_default();
-        if self.openclaw_active {
-            return self
-                .openclaw_agents
-                .iter()
-                .map(SubagentMentionItem::Role)
-                .filter(|item| item.matches_query(&query_lower))
-                .collect();
-        }
         let active_iter = self.subagent_runs.iter().map(SubagentMentionItem::Active);
         let builtin_iter = self
             .subagent_roles
@@ -381,9 +373,7 @@ impl LxMention {
             return LxMentionView::Hidden;
         }
         let has_catalog = if self.openclaw_active {
-            !self.openclaw_skills.is_empty()
-                || !self.openclaw_mcp_servers.is_empty()
-                || !self.openclaw_agents.is_empty()
+            !self.openclaw_skills.is_empty() || !self.openclaw_mcp_servers.is_empty()
         } else {
             !self.skills.is_empty()
                 || !self.mcp_servers.is_empty()
@@ -787,9 +777,7 @@ impl LxMention {
     /// 关闭面板且不改文本、进入压制；面板未打开返回 false。
     pub fn escape(&mut self) -> bool {
         let has_catalog = if self.openclaw_active {
-            !self.openclaw_skills.is_empty()
-                || !self.openclaw_mcp_servers.is_empty()
-                || !self.openclaw_agents.is_empty()
+            !self.openclaw_skills.is_empty() || !self.openclaw_mcp_servers.is_empty()
         } else {
             !self.skills.is_empty() || !self.mcp_servers.is_empty()
         };
@@ -919,24 +907,19 @@ impl LxMention {
         self.refresh_if_active(text, cursor);
     }
 
-    /// 写入 OpenClaw 隔离提及目录快照（Skills / MCP / Agents），不触碰原生槽位。
+    /// 写入 OpenClaw 隔离提及目录快照（Skills / MCP），不触碰原生槽位。
     pub fn set_openclaw_catalog(
         &mut self,
         skills: Vec<crate::skills::SkillEntry>,
         mcp_servers: Vec<McpMentionEntry>,
-        agents: Vec<crate::config::subagents::ResolvedRoleSpec>,
         text: &str,
         cursor: usize,
     ) {
-        if self.openclaw_skills == skills
-            && self.openclaw_mcp_servers == mcp_servers
-            && self.openclaw_agents == agents
-        {
+        if self.openclaw_skills == skills && self.openclaw_mcp_servers == mcp_servers {
             return;
         }
         self.openclaw_skills = skills;
         self.openclaw_mcp_servers = mcp_servers;
-        self.openclaw_agents = agents;
         self.refresh_if_active(text, cursor);
     }
 }

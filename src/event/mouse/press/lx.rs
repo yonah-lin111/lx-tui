@@ -272,15 +272,6 @@ pub(super) fn handle_lx_pane_mouse_down_left(
     let entry = state.pane_anywhere(pane).and_then(|target| {
         ui::main_content::lx::entry_hit(inner, &target.lx, mouse.column, mouse.row)
     });
-    let openclaw_agent = state.pane_anywhere(pane).and_then(|target| {
-        ui::main_content::lx::openclaw_agent_hit(
-            inner,
-            &target.lx,
-            &state.openclaw,
-            mouse.column,
-            mouse.row,
-        )
-    });
     let openclaw_guide = state.pane_anywhere(pane).and_then(|target| {
         ui::main_content::lx::openclaw_guide_hit(
             inner,
@@ -313,9 +304,6 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         update::clear_lx_selection(state);
     } else if let Some(entry) = entry {
         update::set_lx_entry(state, pane, entry);
-        update::clear_lx_selection(state);
-    } else if let Some(agent_id) = openclaw_agent {
-        update::set_openclaw_agent(state, pane, agent_id);
         update::clear_lx_selection(state);
     } else if let Some(action) = openclaw_guide {
         match action {

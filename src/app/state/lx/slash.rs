@@ -14,9 +14,7 @@ pub use composer::{DetailCommand, DetailContext};
 #[cfg(test)]
 use history::format_date;
 pub use history::{ForkEntry, ForkPanel, HistoryEntry, HistoryPanel};
-pub use openclaw::{
-    AUTOMATION_COMMANDS, OpenClawCommandSource, OpenClawDynamicCommand, openclaw_command_entries,
-};
+pub use openclaw::{AUTOMATION_COMMANDS, openclaw_command_entries};
 pub use parse::{active_argument_hint, parse_btw_command, parse_rename_command, slash_trigger};
 pub(crate) use parse::{alias_prefix_score, command_score};
 pub use permission::{PermissionPicker, permission_candidates};
@@ -83,14 +81,12 @@ impl Default for PanelWindow {
     }
 }
 
-/// `/` 面板的一条候选：保留命令、详情输入框的上下文命令或 OpenClaw 动态命令。
+/// `/` 面板的一条候选：保留命令或详情输入框的上下文命令。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlashEntry {
     Command(SlashCommand),
     /// 详情输入框（Agents / BTW composer）的上下文命令。
     Detail(composer::DetailCommand),
-    /// Gateway `commands.list` 动态发现的 OpenClaw 命令（Native / Skill / Plugin）。
-    OpenClawDynamic(OpenClawDynamicCommand),
 }
 
 /// 保留命令。
@@ -554,18 +550,10 @@ impl SlashPanel {
                 .map(SlashEntry::Command)
                 .collect()
         } else if entry == super::LxEntry::Automation {
-            openclaw::openclaw_command_entries(query, &[])
+            openclaw::openclaw_command_entries(query)
         } else {
             Self::command_entries(query)
         }
-    }
-
-    /// Automation 模式命令候选：合并 TUI 交互命令与 Gateway `commands.list` 动态命令。
-    pub fn openclaw_command_entries(
-        query: &str,
-        dynamic_commands: &[crate::openclaw::OpenClawCommandInfo],
-    ) -> Vec<SlashEntry> {
-        openclaw::openclaw_command_entries(query, dynamic_commands)
     }
 
     /// 高亮项（命令面板）。
