@@ -101,13 +101,13 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
   const totalDays = Math.round((endDate - gridStart) / 86400000) + 1;
   const cols = Math.max(1, Math.ceil(totalDays / 7));
 
-  const cell = 10;
-  const gap = 3;
+  const cell = 20;
+  const gap = 5;
   const step = cell + gap;
-  const leftPad = 26;
-  const topPad = 16;
-  const width = leftPad + cols * step + 3;
-  const height = topPad + 7 * step + 3;
+  const leftPad = 36;
+  const topPad = 22;
+  const width = leftPad + cols * step + 4;
+  const height = topPad + 7 * step + 4;
 
   const svg = svgEl('svg', {
     class: 'home-heatmap-svg',
@@ -118,11 +118,11 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
 
   for (const label of HOME_WEEKDAY_LABELS) {
     svg.appendChild(svgEl('text', {
-      x: leftPad - 6,
-      y: topPad + label.row * step + cell - 1,
+      x: leftPad - 10,
+      y: topPad + label.row * step + cell - 5,
       'text-anchor': 'end',
       fill: '#78787f',
-      'font-size': 9
+      'font-size': 11
     }, label.text));
   }
 
@@ -138,9 +138,9 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
         if (col - lastMonthCol >= 2) {
           svg.appendChild(svgEl('text', {
             x: leftPad + col * step,
-            y: 9,
+            y: 13,
             fill: '#78787f',
-            'font-size': 9
+            'font-size': 11
           }, HOME_MONTH_LABELS[date.getMonth()]));
           lastMonthCol = col;
           monthShown = true;
@@ -157,8 +157,8 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
         y: topPad + row * step,
         width: cell,
         height: cell,
-        rx: 2.5,
-        ry: 2.5,
+        rx: 4,
+        ry: 4,
         class: 'home-heat-cell lv-' + level + (active ? ' clickable' : '')
       };
       if (active) {

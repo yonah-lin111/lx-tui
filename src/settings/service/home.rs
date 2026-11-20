@@ -25,7 +25,7 @@ use super::handlers::{Request, Response};
 use super::mcp::McpOverview;
 
 const HEATMAP_DAYS: i32 = 365;
-const HOME_TODO_ITEM_LIMIT: usize = 5;
+const HOME_TODO_ITEM_LIMIT: usize = 8;
 const HOME_TOP_MODEL_LIMIT: usize = 5;
 const TODO_OVERVIEW_DAYS: i32 = 7;
 const ONE_DAY_MS: i64 = 86_400_000;

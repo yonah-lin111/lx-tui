@@ -12,7 +12,7 @@ const homeState = {
   data: null
 };
 
-const HOME_TODO_LIMIT = 4;
+const HOME_TODO_LIMIT = 8;
 
 function homeIsActive() {
   const section = document.getElementById('view-home');
@@ -184,7 +184,7 @@ function homeRenderTodo(todo, fallbackDate) {
     list.replaceChildren();
     const items = (todo && Array.isArray(todo.items) ? todo.items : []).slice(0, HOME_TODO_LIMIT);
     if (!items.length) {
-      const empty = document.createElement('li');
+      const empty = domEl('li', 'home-todo-empty');
       empty.appendChild(domEl('span', 'home-tile-note', 'No open todos.'));
       list.appendChild(empty);
     } else {

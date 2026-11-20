@@ -193,17 +193,24 @@ html[data-theme="glass"] legend { color: var(--muted); padding: 0 8px; }
 
 /* ===== Home ===== */
 html[data-theme="glass"] {
-  --home-heat-0: rgba(255, 255, 255, .06);
-  --home-heat-1: rgba(52, 211, 153, .24);
-  --home-heat-2: rgba(52, 211, 153, .46);
-  --home-heat-3: rgba(52, 211, 153, .72);
+  --home-heat-0: rgba(255, 255, 255, .07);
+  --home-heat-1: rgba(52, 211, 153, .26);
+  --home-heat-2: rgba(52, 211, 153, .48);
+  --home-heat-3: rgba(52, 211, 153, .74);
   --home-heat-4: #34d399;
-  --home-heat-border: rgba(255, 255, 255, .08);
+  --home-heat-border: rgba(255, 255, 255, .10);
   --home-hairline: rgba(255, 255, 255, .09);
 }
+html[data-theme="glass"] .home-canvas {
+  padding: 14px 18px 18px;
+  gap: 12px;
+  background: transparent;
+}
+html[data-theme="glass"] .home-lower { gap: 12px; }
+html[data-theme="glass"] .home-right-stack { gap: 12px; background: transparent; }
 html[data-theme="glass"] .home-tile {
+  border: 1px solid var(--border);
   border-radius: 20px;
-  border-color: var(--border);
   background: var(--panel);
   backdrop-filter: blur(var(--glass-blur)) saturate(165%);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
@@ -218,7 +225,7 @@ html[data-theme="glass"] .home-tile:hover {
 html[data-theme="glass"] .home-tile-brand::before {
   background: radial-gradient(120% 90% at 50% 0%, rgba(135, 215, 255, .10), rgba(255, 175, 215, .04) 45%, transparent 72%);
 }
-html[data-theme="glass"] .home-brand-name { font-size: 22px; letter-spacing: -.01em; }
+html[data-theme="glass"] .home-brand-name { font-size: 24px; letter-spacing: -.01em; }
 html[data-theme="glass"] .home-refresh {
   border-radius: 999px;
   border-color: transparent;
@@ -233,7 +240,11 @@ html[data-theme="glass"] .home-todo-row:hover { background: var(--hover); }
 html[data-theme="glass"] .home-todo-priority { border-radius: 6px; }
 html[data-theme="glass"] .home-kv-dot,
 html[data-theme="glass"] .home-status-dot { box-shadow: 0 0 0 2px rgba(255, 255, 255, .06); }
-html[data-theme="glass"] .home-error { border-radius: 12px; }
+html[data-theme="glass"] .home-error {
+  margin: 12px 18px 0;
+  border: 1px solid var(--err);
+  border-radius: 12px;
+}
 
 /* ===== 表单、按钮与自绘 select ===== */
 html[data-theme="glass"] input,

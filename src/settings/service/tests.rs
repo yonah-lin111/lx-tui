@@ -93,7 +93,9 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(!html.contains("cmd-preview"), "no preview pane");
     assert!(html.contains("id=\"view-home\""), "home view present");
     assert!(
-        html.contains("home-bento")
+        html.contains("home-canvas")
+            && html.contains("home-lower")
+            && html.contains("home-right-stack")
             && html.contains("home-logo")
             && html.contains("home-heatmap-wrap")
             && html.contains("home-tile-brand")
@@ -104,7 +106,7 @@ async fn page_requires_token_and_serves_self_contained_assets() {
             && !html.contains("Open settings →")
             && !html.contains("Open usage →")
             && !html.contains("Open todo →"),
-        "home mounts the asymmetric bento dashboard without jump cards"
+        "home mounts the full-bleed cockpit dashboard without jump cards"
     );
     assert!(
         !html.contains("home-topbar")
@@ -549,13 +551,13 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(home_css.contains("text/css"), "home css content type");
     let home_css_body = body(&home_css);
     assert!(
-        home_css_body.contains(".home-bento")
-            && home_css_body.contains("grid-template-columns: repeat(12")
-            && home_css_body.contains("max-width: 1480px")
+        home_css_body.contains(".home-canvas")
+            && home_css_body.contains(".home-lower")
+            && home_css_body.contains(".home-right-stack")
             && home_css_body.contains("--home-heat-4")
             && home_css_body.contains(".home-heatmap-svg")
             && home_css_body.contains(".chart-tooltip"),
-        "home css defines the top-aligned 1480px 12-column bento grid, heatmap palette, and tooltip styles"
+        "home css defines the full-bleed canvas, asymmetric lower mosaic, heatmap palette, and tooltip styles"
     );
     assert!(
         !home_css_body.contains(".home-mid-grid") && !home_css_body.contains(".home-kpi"),
@@ -571,11 +573,11 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     let home_charts_body = body(&home_charts_js);
     assert!(
         home_charts_body.contains("function homeRenderHeatmap")
-            && home_charts_body.contains("cell = 10")
+            && home_charts_body.contains("cell = 20")
             && !home_charts_body.contains("function homeRenderTodoDonut")
             && !home_charts_body.contains("function homeRenderSettingsVisuals")
             && !home_charts_body.contains(".innerHTML"),
-        "home charts js keeps only the compact heatmap renderer without innerHTML"
+        "home charts js keeps only the full-width heatmap renderer without innerHTML"
     );
 
     let home_js = request(port, &get("/home.js")).await;
