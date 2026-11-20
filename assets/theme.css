@@ -241,6 +241,7 @@ html[data-theme="glass"] .home-card:hover {
   box-shadow: var(--glass-rim), 0 18px 40px -14px rgba(0, 0, 0, .5);
 }
 html[data-theme="glass"] .home-kpi { padding: 18px 20px; }
+html[data-theme="glass"] .home-kpi-top { min-height: 28px; }
 html[data-theme="glass"] .home-kpi-val { font-size: 28px; letter-spacing: -.03em; }
 html[data-theme="glass"] .home-heat-card,
 html[data-theme="glass"] .home-panel { padding: 20px 22px; }

@@ -91,7 +91,15 @@ fn get_sandbox(state: &ServiceState) -> Response {
         Ok(snap) => snap,
         Err(error) => return Response::error(500, &error),
     };
-    Response::json(200, body(state, &snap.settings, snap.warning.as_deref()))
+    Response::json(
+        200,
+        body(
+            state,
+            &snap.settings,
+            snap.warning.as_deref(),
+            Some(&snap.rules),
+        ),
+    )
 }
 
 fn put_sandbox(request: &Request, state: &ServiceState) -> Response {
@@ -116,18 +124,30 @@ fn put_sandbox(request: &Request, state: &ServiceState) -> Response {
     let _ = state
         .sender()
         .send(SettingsEvent::SandboxChanged(Box::new(normalized.clone())));
-    Response::json(200, body(state, &normalized, None))
+    Response::json(200, body(state, &normalized, None, None))
 }
 
-fn body(state: &ServiceState, settings: &SandboxSettings, warning: Option<&str>) -> String {
+fn body(
+    state: &ServiceState,
+    settings: &SandboxSettings,
+    warning: Option<&str>,
+    rules: Option<&crate::chat::exec_policy::RulesStatus>,
+) -> String {
     let support = crate::platform::sandbox::support();
     let config = serde_json::to_value(settings).unwrap_or_else(|_| json!({}));
-    let rules = match rules_dir_for(state) {
-        Ok(dir) => crate::chat::exec_policy::rules_status_for_dir(&dir),
-        Err(error) => crate::chat::exec_policy::RulesStatus {
-            errors: vec![error],
-            ..crate::chat::exec_policy::RulesStatus::default()
-        },
+    let scanned_rules;
+    let rules = match rules {
+        Some(rules) => rules,
+        None => {
+            scanned_rules = match rules_dir_for(state) {
+                Ok(dir) => crate::chat::exec_policy::rules_status_for_dir(&dir),
+                Err(error) => crate::chat::exec_policy::RulesStatus {
+                    errors: vec![error],
+                    ..crate::chat::exec_policy::RulesStatus::default()
+                },
+            };
+            &scanned_rules
+        }
     };
     let mut payload = json!({
         "config": config,

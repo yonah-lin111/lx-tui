@@ -3,29 +3,28 @@
 //! 单次请求汇总 52 周使用热力图、7d/30d 用量摘要、Todo 状态与焦点清单、以及
 //! Settings 脱敏环境概览。所有板块独立容错，严禁输出任何 API Key、Bearer Token 或密码。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
 use crate::config::ai::connect::{
-    ConnectSettings, load_connect, load_runtime_ai_or_empty, resolve_preset_connection_source,
+    ConnectSettings, load_connect, merge_runtime_ai_settings, resolve_preset_connection_source,
 };
 use crate::config::ai::presets::all_presets;
 use crate::config::ai::{AiSettings, load_ai};
 use crate::config::sandbox::SandboxSettings;
-use crate::config::subagents::SubagentsSection;
+use crate::config::subagents::{BaseRole, SubagentsSection};
 use crate::db::todo::{TodoFilter, TodoItemRow, shift_date, today_date};
-use crate::db::{
-    Database, UsageDailyPoint, UsageGranularity, UsageModelStats, UsageQuery, UsageSummary,
-};
+use crate::db::{Database, UsageGranularity, UsageModelStats, UsageQuery, UsageSummary};
 
 use super::ServiceState;
 use super::handlers::{Request, Response};
 use super::mcp::McpOverview;
 
 const HEATMAP_DAYS: i32 = 365;
-const HOME_TODO_ITEM_LIMIT: usize = 8;
+const HOME_TODO_ITEM_LIMIT: usize = 6;
 const HOME_TOP_MODEL_LIMIT: usize = 5;
 const TODO_OVERVIEW_DAYS: i32 = 7;
 const ONE_DAY_MS: i64 = 86_400_000;
@@ -124,7 +123,6 @@ struct HomeUsageSection {
     start_date: String,
     end_date: String,
     summary: UsageSummary,
-    daily: Vec<UsageDailyPoint>,
     top_models: Vec<UsageModelStats>,
     error: Option<String>,
 }
@@ -137,7 +135,6 @@ impl HomeUsageSection {
             start_date: shift_date(today, -(range.days() - 1)),
             end_date: today.to_string(),
             summary: UsageSummary::default(),
-            daily: Vec::new(),
             top_models: Vec::new(),
             error: Some(message),
         }
@@ -153,15 +150,6 @@ struct HomeTodoSummary {
     total: usize,
     open: usize,
     done: usize,
-}
-
-#[derive(Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct HomeTodoPriority {
-    p0: usize,
-    p1: usize,
-    p2: usize,
-    p3: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -201,7 +189,6 @@ struct HomeTodoSection {
     date: String,
     range_days: i32,
     summary: HomeTodoSummary,
-    priority: HomeTodoPriority,
     items: Vec<HomeTodoItem>,
     error: Option<String>,
 }
@@ -212,7 +199,6 @@ impl HomeTodoSection {
             date: today.to_string(),
             range_days: TODO_OVERVIEW_DAYS,
             summary: HomeTodoSummary::default(),
-            priority: HomeTodoPriority::default(),
             items: Vec::new(),
             error: Some(message),
         }
@@ -289,7 +275,7 @@ struct HomeSettingsSection {
 }
 
 /// `/api/home` 只读路由入口。
-pub(super) fn route(request: &Request, state: &ServiceState) -> Response {
+pub(super) async fn route(request: &Request, state: Arc<ServiceState>) -> Response {
     if request.path != "/api/home" {
         return Response::error(404, "not found");
     }
@@ -302,14 +288,40 @@ pub(super) fn route(request: &Request, state: &ServiceState) -> Response {
             Err(message) => return Response::error(422, &message),
         };
 
+    match tokio::task::spawn_blocking(move || build_home_response(&state, usage_range)).await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(target: "lx::settings", %error, "home overview task failed");
+            Response::error(500, "home overview task failed")
+        }
+    }
+}
+
+fn build_home_response(state: &ServiceState, usage_range: HomeUsageRange) -> Response {
     let today = today_date();
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
         .unwrap_or(0);
 
-    let runtime_ai =
-        load_runtime_ai_or_empty(&super::ai_path(state)).unwrap_or_else(|_| AiSettings::empty());
+    let mut settings_errors = Vec::new();
+    let raw_ai = match load_ai(&super::ai_path(state)) {
+        Ok(Some(settings)) => settings,
+        Ok(None) => AiSettings::empty(),
+        Err(error) => {
+            settings_errors.push(format!("ai config: {error}"));
+            AiSettings::empty()
+        }
+    };
+    let connect = match load_connect(&super::connect_path(state)) {
+        Ok(Some(settings)) => settings,
+        Ok(None) => ConnectSettings::default(),
+        Err(error) => {
+            settings_errors.push(format!("connect config: {error}"));
+            ConnectSettings::default()
+        }
+    };
+    let runtime_ai = merge_runtime_ai_settings(&raw_ai, &connect);
 
     let (heatmap, usage, todo) = match Database::open(&state.db_path()) {
         Ok(db) => {
@@ -322,7 +334,8 @@ pub(super) fn route(request: &Request, state: &ServiceState) -> Response {
             )
         }
         Err(error) => {
-            let message = format!("database unavailable: {error}");
+            tracing::warn!(target: "lx::settings", %error, "home overview database open failed");
+            let message = format!("database unavailable ({})", error.code());
             (
                 HomeHeatmapSection::failed(&today, message.clone()),
                 HomeUsageSection::failed(&today, usage_range, message.clone()),
@@ -331,7 +344,7 @@ pub(super) fn route(request: &Request, state: &ServiceState) -> Response {
         }
     };
 
-    let settings = build_settings(state, &runtime_ai);
+    let settings = build_settings(state, &raw_ai, &connect, &runtime_ai, settings_errors);
     let payload = HomeOverviewResponse {
         date: today,
         usage_range: usage_range.as_str(),
@@ -419,14 +432,23 @@ fn build_heatmap(db: &Database, today: &str, now_ms: i64) -> HomeHeatmapSection 
 fn compute_streaks(start_date: &str, end_date: &str, active: &HashSet<&str>) -> (usize, usize) {
     let mut longest = 0usize;
     let mut run = 0usize;
-    for offset in 0..HEATMAP_DAYS {
-        let day = shift_date(start_date, offset);
+    let mut day = start_date.to_string();
+    // 最多遍历 4000 天作为安全边界，防止异常日期格式导致死循环。
+    for _ in 0..4000 {
+        if day.as_str() > end_date {
+            break;
+        }
         if active.contains(day.as_str()) {
             run += 1;
             longest = longest.max(run);
         } else {
             run = 0;
         }
+        let next = shift_date(&day, 1);
+        if next == day {
+            break;
+        }
+        day = next;
     }
 
     // 今天尚未产生调用时允许从昨天继续计算当前连续天数，避免清晨打开页面立即归零。
@@ -440,7 +462,11 @@ fn compute_streaks(start_date: &str, end_date: &str, active: &HashSet<&str>) -> 
     if let Some(mut cursor) = anchor {
         while cursor.as_str() >= start_date && active.contains(cursor.as_str()) {
             current += 1;
-            cursor = shift_date(&cursor, -1);
+            let prev = shift_date(&cursor, -1);
+            if prev == cursor {
+                break;
+            }
+            cursor = prev;
         }
     }
     (current, longest)
@@ -453,7 +479,7 @@ fn build_usage(db: &Database, today: &str, now_ms: i64, range: HomeUsageRange) -
         .local_day_start_ms(&start_date)
         .ok()
         .flatten()
-        .unwrap_or_else(|| now_ms.saturating_sub(i64::from(days) * ONE_DAY_MS));
+        .unwrap_or_else(|| now_ms.saturating_sub(i64::from(days - 1) * ONE_DAY_MS));
     let query = UsageQuery {
         start_time_ms: Some(start_ms),
         end_time_ms: Some(now_ms),
@@ -462,15 +488,6 @@ fn build_usage(db: &Database, today: &str, now_ms: i64, range: HomeUsageRange) -
 
     let summary = match db.usage_summary(&query) {
         Ok(summary) => summary,
-        Err(error) => return HomeUsageSection::failed(today, range, error.to_string()),
-    };
-    let daily = match db.usage_series(&query, UsageGranularity::Day) {
-        Ok(series) => series
-            .into_iter()
-            .filter(|point| {
-                point.date.as_str() >= start_date.as_str() && point.date.as_str() <= today
-            })
-            .collect(),
         Err(error) => return HomeUsageSection::failed(today, range, error.to_string()),
     };
     let mut top_models = match db.usage_model_stats(&query) {
@@ -485,7 +502,6 @@ fn build_usage(db: &Database, today: &str, now_ms: i64, range: HomeUsageRange) -
         start_date,
         end_date: today.to_string(),
         summary,
-        daily,
         top_models,
         error: None,
     }
@@ -505,10 +521,6 @@ fn build_todo(db: &Database, today: &str) -> HomeTodoSection {
         Ok(summary) => summary,
         Err(error) => return HomeTodoSection::failed(today, error.to_string()),
     };
-    let counts = match db.query_todo_priority_counts(&recent_filter) {
-        Ok(counts) => counts,
-        Err(error) => return HomeTodoSection::failed(today, error.to_string()),
-    };
 
     HomeTodoSection {
         date: today.to_string(),
@@ -521,37 +533,18 @@ fn build_todo(db: &Database, today: &str) -> HomeTodoSection {
             open: overview_summary.open,
             done: overview_summary.done,
         },
-        priority: HomeTodoPriority {
-            p0: counts[0],
-            p1: counts[1],
-            p2: counts[2],
-            p3: counts[3],
-        },
         items: home.items.iter().map(HomeTodoItem::from).collect(),
         error: None,
     }
 }
 
-fn build_settings(state: &ServiceState, runtime_ai: &AiSettings) -> HomeSettingsSection {
-    let mut errors = Vec::new();
-
-    let raw_ai = match load_ai(&super::ai_path(state)) {
-        Ok(Some(settings)) => settings,
-        Ok(None) => AiSettings::empty(),
-        Err(error) => {
-            errors.push(format!("ai config: {error}"));
-            AiSettings::empty()
-        }
-    };
-    let connect = match load_connect(&super::connect_path(state)) {
-        Ok(Some(settings)) => settings,
-        Ok(None) => ConnectSettings::default(),
-        Err(error) => {
-            errors.push(format!("connect config: {error}"));
-            ConnectSettings::default()
-        }
-    };
-
+fn build_settings(
+    state: &ServiceState,
+    raw_ai: &AiSettings,
+    connect: &ConnectSettings,
+    runtime_ai: &AiSettings,
+    mut errors: Vec<String>,
+) -> HomeSettingsSection {
     let presets = all_presets();
     let connected_presets = presets
         .iter()
@@ -564,8 +557,10 @@ fn build_settings(state: &ServiceState, runtime_ai: &AiSettings) -> HomeSettings
     let enabled_providers = runtime_ai
         .enabled_providers
         .iter()
+        .map(String::as_str)
         .filter(|id| runtime_ai.providers.contains_key(*id))
-        .count();
+        .collect::<HashSet<&str>>()
+        .len();
     let total_models: usize = runtime_ai
         .providers
         .values()
@@ -593,21 +588,33 @@ fn build_settings(state: &ServiceState, runtime_ai: &AiSettings) -> HomeSettings
         });
 
     let mcp = match super::mcp::overview(state) {
-        Ok(overview) => overview,
+        Ok((overview, mcp_errors)) => {
+            errors.extend(mcp_errors);
+            overview
+        }
         Err(error) => {
             errors.push(format!("mcp: {error}"));
             McpOverview::default()
         }
     };
 
-    let skills = match super::skills::catalog(state) {
+    let skills = match super::skills::catalog_readonly(state) {
         Ok(snapshot) => {
-            let total = snapshot.entries.len();
-            let enabled = snapshot
-                .entries
-                .iter()
-                .filter(|entry| entry.enabled)
-                .count();
+            if let Some(config_error) = snapshot.config_error {
+                errors.push(format!("skills config: {config_error}"));
+            }
+            let mut active_by_name: HashMap<&str, bool> = HashMap::new();
+            for entry in &snapshot.entries {
+                if entry.shadowed_by.is_some() {
+                    continue;
+                }
+                active_by_name
+                    .entry(entry.name.as_str())
+                    .and_modify(|enabled| *enabled = *enabled || entry.enabled)
+                    .or_insert(entry.enabled);
+            }
+            let total = active_by_name.len();
+            let enabled = active_by_name.values().filter(|enabled| **enabled).count();
             HomeSkillsSummary {
                 total,
                 enabled,
@@ -627,7 +634,7 @@ fn build_settings(state: &ServiceState, runtime_ai: &AiSettings) -> HomeSettings
             SubagentsSection::default()
         }
     };
-    let builtin_count = 3usize;
+    let builtin_count = BaseRole::ALL.len();
     let custom_role_count = subagents_section.roles.len();
     let subagents = HomeSubagentsSummary {
         max_concurrent: subagents_section.max_concurrent,
@@ -639,15 +646,20 @@ fn build_settings(state: &ServiceState, runtime_ai: &AiSettings) -> HomeSettings
     };
 
     let sandbox = match super::sandbox::snapshot(state) {
-        Ok(snapshot) => HomeSandboxSummary {
-            mode: snapshot.settings.mode.as_str(),
-            network_access: snapshot.settings.network_access,
-            escalation: snapshot.settings.escalation.as_str(),
-            rules_loaded: snapshot.rules.loaded_files,
-            rules_total: snapshot.rules.total_files,
-            rules_errors: snapshot.rules.errors.len(),
-            warning: snapshot.warning,
-        },
+        Ok(snapshot) => {
+            if let Some(ref warning) = snapshot.warning {
+                errors.push(format!("sandbox config: {warning}"));
+            }
+            HomeSandboxSummary {
+                mode: snapshot.settings.mode.as_str(),
+                network_access: snapshot.settings.network_access,
+                escalation: snapshot.settings.escalation.as_str(),
+                rules_loaded: snapshot.rules.loaded_files,
+                rules_total: snapshot.rules.total_files,
+                rules_errors: snapshot.rules.errors.len(),
+                warning: snapshot.warning,
+            }
+        }
         Err(error) => {
             errors.push(format!("sandbox: {error}"));
             let default = SandboxSettings::default();

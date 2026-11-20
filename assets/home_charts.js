@@ -1,6 +1,6 @@
 // ===== Home Dashboard: 52-week activity heatmap =====
-// 依赖 web.js（domEl）与 usage_charts.js（svgEl、formatCompact、formatNumber、
-// formatUsd、showChartTooltip、hideChartTooltip）。顶层符号统一使用 HOME_ / home 前缀。
+// 依赖 web.js（domEl）与 usage_charts.js（CHART_COLORS、svgEl、formatCompact、
+// formatNumber、formatUsd、showChartTooltip、hideChartTooltip）。顶层符号统一使用 HOME_ / home 前缀。
 
 const HOME_MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const HOME_WEEKDAY_LABELS = [
@@ -10,11 +10,21 @@ const HOME_WEEKDAY_LABELS = [
 ];
 
 function homeParseDateKey(key) {
-  if (!key || key.length !== 10) { return null; }
-  const parts = key.split('-').map((part) => Number.parseInt(part, 10));
-  if (parts.length !== 3 || parts.some((num) => !Number.isFinite(num))) { return null; }
-  const date = new Date(parts[0], parts[1] - 1, parts[2]);
-  return Number.isNaN(date.getTime()) ? null : date;
+  const text = String(key || '');
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) { return null; }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+  return date;
 }
 
 function homeDateKeyOf(date) {
@@ -70,16 +80,19 @@ function homeEmptyDay(key) {
   };
 }
 
-// 7 行 Mon–Sun × 53 列紧凑热力图（cell=10, gap=3, viewBox 718×110）。
+// 7 行 Mon–Sun × 53 列全宽热力图（cell=20, gap=5）。
 function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
   if (!host) { return; }
+  if (typeof hideChartTooltip === 'function') { hideChartTooltip(); }
   host.replaceChildren();
   if (!heatmap || heatmap.error) {
     host.appendChild(domEl('div', 'home-card-note error', (heatmap && heatmap.error) || 'Heatmap unavailable.'));
     return;
   }
 
-  const endDate = homeParseDateKey(heatmap.endDate) || new Date();
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const endDate = homeParseDateKey(heatmap.endDate) || today;
   const startDate = homeParseDateKey(heatmap.startDate) || homeAddDays(endDate, -364);
   const startKey = homeDateKeyOf(startDate);
   const endKey = homeDateKeyOf(endDate);
@@ -95,10 +108,12 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
   }
   const thresholds = homeComputeHeatThresholds(metricValues);
 
-  // 对齐到 startDate 所在周的周一（Mon=0 .. Sun=6）。
+  // 对齐到 startDate 所在周的周一（Mon=0 .. Sun=6）；使用 UTC 差值避免跨夏令时偏差。
   const startDow = (startDate.getDay() + 6) % 7;
   const gridStart = homeAddDays(startDate, -startDow);
-  const totalDays = Math.round((endDate - gridStart) / 86400000) + 1;
+  const endUtc = Date.UTC(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+  const gridStartUtc = Date.UTC(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate());
+  const totalDays = Math.round((endUtc - gridStartUtc) / 86400000) + 1;
   const cols = Math.max(1, Math.ceil(totalDays / 7));
 
   const cell = 20;
@@ -108,6 +123,7 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
   const topPad = 22;
   const width = leftPad + cols * step + 4;
   const height = topPad + 7 * step + 4;
+  const cellRadius = document.documentElement.dataset.theme === 'glass' ? 4 : 0;
 
   const svg = svgEl('svg', {
     class: 'home-heatmap-svg',
@@ -121,7 +137,7 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
       x: leftPad - 10,
       y: topPad + label.row * step + cell - 5,
       'text-anchor': 'end',
-      fill: '#78787f',
+      class: 'home-heat-axis',
       'font-size': 11
     }, label.text));
   }
@@ -139,7 +155,7 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
           svg.appendChild(svgEl('text', {
             x: leftPad + col * step,
             y: 13,
-            fill: '#78787f',
+            class: 'home-heat-axis',
             'font-size': 11
           }, HOME_MONTH_LABELS[date.getMonth()]));
           lastMonthCol = col;
@@ -157,8 +173,8 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
         y: topPad + row * step,
         width: cell,
         height: cell,
-        rx: 4,
-        ry: 4,
+        rx: cellRadius,
+        ry: cellRadius,
         class: 'home-heat-cell lv-' + level + (active ? ' clickable' : '')
       };
       if (active) {
@@ -172,9 +188,9 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
 
       const showTip = (evt) => {
         const rows = [
-          {label: 'Tokens', value: formatNumber(day.totalTokens || 0), color: '#39d353'},
-          {label: 'Requests', value: formatNumber(day.requestCount || 0), color: '#38bdf8'},
-          {label: 'Cost', value: day.totalCostUsd != null ? formatUsd(day.totalCostUsd) : '--', color: '#fb7185'}
+          {label: 'Tokens', value: formatNumber(day.totalTokens || 0), color: 'var(--home-heat-4)'},
+          {label: 'Requests', value: formatNumber(day.requestCount || 0), color: CHART_COLORS.requests},
+          {label: 'Cost', value: day.totalCostUsd != null ? formatUsd(day.totalCostUsd) : '--', color: CHART_COLORS.cost}
         ];
         if (active) { rows.push({label: 'Action', value: 'Click to inspect'}); }
         showChartTooltip(evt, homeFormatLongDate(key), rows);

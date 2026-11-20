@@ -46,20 +46,24 @@ fn skills_config_path(root: &Path) -> PathBuf {
     root.join("config").join("skills.json")
 }
 
-fn disabled_set(root: &Path) -> HashSet<PathBuf> {
-    skills_config::load_skills(&skills_config_path(root))
-        .ok()
-        .flatten()
-        .map(|file| file.disabled_set().into_iter().collect())
-        .unwrap_or_default()
+fn load_skills_toggles(root: &Path) -> Result<(HashSet<PathBuf>, HashSet<PathBuf>), String> {
+    let path = skills_config_path(root);
+    match skills_config::load_skills(&path) {
+        Ok(Some(file)) => Ok((
+            file.disabled_set().into_iter().collect(),
+            file.enabled_set().into_iter().collect(),
+        )),
+        Ok(None) => Ok((HashSet::new(), HashSet::new())),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
-fn enabled_set(root: &Path) -> HashSet<PathBuf> {
-    skills_config::load_skills(&skills_config_path(root))
-        .ok()
-        .flatten()
-        .map(|file| file.enabled_set().into_iter().collect())
-        .unwrap_or_default()
+fn user_agents_root(state: &ServiceState, root: &Path) -> PathBuf {
+    if state.user_root().is_some() {
+        root.join("agents-skills")
+    } else {
+        skills_config::user_agents_skills_root().unwrap_or_else(|_| root.join("agents-skills"))
+    }
 }
 
 fn empty_root() -> &'static Path {
@@ -72,20 +76,37 @@ pub(super) struct SkillCatalogSnapshot {
     pub entries: Vec<SkillEntry>,
     pub errors: Vec<(PathBuf, String)>,
     pub project_scopes: Vec<(PathBuf, String)>,
+    pub config_error: Option<String>,
 }
 
 pub(super) fn catalog(state: &ServiceState) -> Result<SkillCatalogSnapshot, String> {
+    catalog_inner(state, true)
+}
+
+/// 只读 Skills 目录扫描（供 `/api/home` 使用，不触发系统 skill 写入）。
+pub(super) fn catalog_readonly(state: &ServiceState) -> Result<SkillCatalogSnapshot, String> {
+    catalog_inner(state, false)
+}
+
+fn catalog_inner(
+    state: &ServiceState,
+    install_system: bool,
+) -> Result<SkillCatalogSnapshot, String> {
     let root = data_root(state)?;
-    let disabled = disabled_set(&root);
-    let enabled = enabled_set(&root);
+    let mut errors: Vec<(PathBuf, String)> = Vec::new();
+    let (disabled, enabled, config_error) = match load_skills_toggles(&root) {
+        Ok((disabled, enabled)) => (disabled, enabled, None),
+        Err(error) => {
+            errors.push((skills_config_path(&root), error.clone()));
+            (HashSet::new(), HashSet::new(), Some(error))
+        }
+    };
     let user_root = user_skills_root(&root);
-    if let Err(error) = crate::skills::install_system_skills(&user_root) {
+    if install_system && let Err(error) = crate::skills::install_system_skills(&user_root) {
         tracing::warn!(target: "lx::skills", %error, "system skill install failed");
     }
-    let user_agents =
-        skills_config::user_agents_skills_root().unwrap_or_else(|_| root.join("agents-skills"));
+    let user_agents = user_agents_root(state, &root);
     let mut entries: Vec<SkillEntry> = Vec::new();
-    let mut errors: Vec<(PathBuf, String)> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
 
     let user = discover(&user_root, &user_agents, None, &disabled, &enabled);
@@ -132,6 +153,7 @@ pub(super) fn catalog(state: &ServiceState) -> Result<SkillCatalogSnapshot, Stri
         entries,
         errors,
         project_scopes,
+        config_error,
     })
 }
 
@@ -146,6 +168,7 @@ fn list_skills(state: &ServiceState) -> Response {
         entries,
         errors,
         project_scopes,
+        config_error: _,
     } = snapshot;
 
     let value = json!({
@@ -329,15 +352,13 @@ fn read_only_skill_named(state: &ServiceState, scope: &str, name: &str) -> bool 
     let Ok(root) = data_root(state) else {
         return false;
     };
-    let disabled = disabled_set(&root);
-    let enabled = enabled_set(&root);
+    let (disabled, enabled) = load_skills_toggles(&root).unwrap_or_default();
     let catalog = if scope == "user" {
         let user_root = user_skills_root(&root);
         if let Err(error) = crate::skills::install_system_skills(&user_root) {
             tracing::warn!(target: "lx::skills", %error, "system skill install failed");
         }
-        let user_agents =
-            skills_config::user_agents_skills_root().unwrap_or_else(|_| root.join("agents-skills"));
+        let user_agents = user_agents_root(state, &root);
         discover(&user_root, &user_agents, None, &disabled, &enabled)
     } else {
         let Some(project) = state.project_for_scope(scope) else {
@@ -390,7 +411,7 @@ fn set_enabled(request: &Request, state: &ServiceState) -> Response {
         Err(error) => return Response::error(500, &error.to_string()),
     };
     let canonical = std::fs::canonicalize(&path).unwrap_or(path);
-    let agents = path_is_agents_skill(state, &canonical);
+    let agents = path_is_agents_skill(state, &root, &canonical);
     if enabled {
         file.skills.disabled.retain(|entry| entry != &canonical);
         if agents && !file.skills.enabled.contains(&canonical) {
@@ -410,11 +431,8 @@ fn set_enabled(request: &Request, state: &ServiceState) -> Response {
 }
 
 /// 是否为 `.agents` 来源（用户级或项目级）；这类 skill 默认关闭，需显式启用。
-fn path_is_agents_skill(state: &ServiceState, canonical: &Path) -> bool {
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(user_agents) = skills_config::user_agents_skills_root() {
-        roots.push(user_agents);
-    }
+fn path_is_agents_skill(state: &ServiceState, root: &Path, canonical: &Path) -> bool {
+    let mut roots: Vec<PathBuf> = vec![user_agents_root(state, root)];
     for project in state.projects() {
         if !project.trusted {
             continue;
@@ -440,11 +458,7 @@ fn path_is_known_skill(state: &ServiceState, root: &Path, path: &str) -> bool {
     }
     let canonical = std::fs::canonicalize(&path).unwrap_or(path);
     let user = user_skills_root(root);
-    let user_agents = skills_config::user_agents_skills_root().ok();
-    let mut roots: Vec<PathBuf> = vec![user];
-    if let Some(agents) = user_agents {
-        roots.push(agents);
-    }
+    let mut roots: Vec<PathBuf> = vec![user, user_agents_root(state, root)];
     for project in state.projects() {
         if !project.trusted {
             continue;

@@ -41,6 +41,17 @@ fn week_strip_and_rollover_banner_hit_and_render() {
     );
     let (prev_week_rect, next_week_rect) =
         divider_week_button_rects(area, &state).expect("右上角翻周按钮可见");
+    for rect in [prev_week_rect, next_week_rect] {
+        let cell = &buffer[(rect.x, rect.y)];
+        assert!(
+            !cell.modifier.contains(Modifier::DIM),
+            "翻周按钮不得继承 DIM 修饰: {cell:?}"
+        );
+        assert!(
+            cell.modifier.contains(Modifier::BOLD),
+            "翻周按钮应保持 accent BOLD 修饰: {cell:?}"
+        );
+    }
     assert_eq!(
         week_strip_hit_at(area, &state, prev_week_rect.x, prev_week_rect.y),
         Some(WeekStripHit::PrevWeek)
@@ -109,5 +120,94 @@ fn narrow_divider_falls_back_to_plain_week_range_without_buttons() {
     assert!(
         divider_week_button_rects(narrow, &state).is_none(),
         "退化时不得暴露翻周按钮命中区域"
+    );
+}
+
+#[test]
+fn narrow_divider_keeps_date_when_week_range_omitted() {
+    let mut state = AppState::demo();
+    state.todo.set_today_date("2026-10-31");
+    // 内宽处于 10..=13 区间时：放得下 `2026/10/31`（10 列），放不下周跨度 `26-01`（5 列 + 间距）。
+    for narrow in [Rect::new(0, 0, 12, PANEL_HEIGHT), panel(12)] {
+        let (buffer, _) = render_panel(&state, narrow);
+        let header = crate::ui::right_panel::geometry::header_rect(narrow).expect("header");
+        let divider_y = header.y + crate::ui::right_panel::geometry::PROMPT_TOOLBAR_HEIGHT;
+        let divider_text: String = (narrow.x..narrow.right())
+            .map(|x| buffer[(x, divider_y)].symbol())
+            .collect();
+        assert!(
+            divider_text.contains("2026/10/31"),
+            "窄屏分割线仍应保留 yyyy/mm/dd: {divider_text:?}"
+        );
+        assert!(
+            !divider_text.contains("26-01"),
+            "宽度不足时应省略周跨度避免重叠: {divider_text:?}"
+        );
+        assert!(
+            divider_week_button_rects(narrow, &state).is_none(),
+            "周跨度省略时不得暴露翻周按钮"
+        );
+    }
+}
+
+#[test]
+fn tooltip_targets_include_todo_day_and_week_switchers() {
+    use crate::app::tooltip::TooltipTarget;
+
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Todo;
+    state.prompt_collapsed = false;
+    state.todo.set_today_date("2026-10-31");
+
+    let view = view_for(&state);
+    let targets = crate::ui::tooltip::targets(&view, &state, SCREEN);
+    let prev_day = prev_day_rect(view.right_panel).expect("‹ visible");
+    let next_day = next_day_rect(view.right_panel).expect("› visible");
+    let (prev_week, next_week) =
+        divider_week_button_rects(view.right_panel, &state).expect("< / > visible");
+
+    assert!(targets.contains(&(TooltipTarget::TodoDayPrev, prev_day)));
+    assert!(targets.contains(&(TooltipTarget::TodoDayNext, next_day)));
+    assert!(targets.contains(&(TooltipTarget::TodoWeekPrev, prev_week)));
+    assert!(targets.contains(&(TooltipTarget::TodoWeekNext, next_week)));
+    assert_eq!(
+        crate::ui::text::tooltip_hint(TooltipTarget::TodoDayPrev, &state),
+        crate::ui::text::TODO_TOOLTIP_DAY_PREV
+    );
+    assert_eq!(
+        crate::ui::text::tooltip_hint(TooltipTarget::TodoDayNext, &state),
+        crate::ui::text::TODO_TOOLTIP_DAY_NEXT
+    );
+    assert_eq!(
+        crate::ui::text::tooltip_hint(TooltipTarget::TodoWeekPrev, &state),
+        crate::ui::text::TODO_TOOLTIP_WEEK_PREV
+    );
+    assert_eq!(
+        crate::ui::text::tooltip_hint(TooltipTarget::TodoWeekNext, &state),
+        crate::ui::text::TODO_TOOLTIP_WEEK_NEXT
+    );
+
+    let mut narrow_view = view;
+    narrow_view.right_panel = panel(18);
+    let narrow_targets = crate::ui::tooltip::targets(&narrow_view, &state, SCREEN);
+    assert!(
+        narrow_targets
+            .iter()
+            .any(|(t, _)| *t == TooltipTarget::TodoDayPrev)
+    );
+    assert!(
+        narrow_targets
+            .iter()
+            .any(|(t, _)| *t == TooltipTarget::TodoDayNext)
+    );
+    assert!(
+        !narrow_targets
+            .iter()
+            .any(|(t, _)| *t == TooltipTarget::TodoWeekPrev)
+    );
+    assert!(
+        !narrow_targets
+            .iter()
+            .any(|(t, _)| *t == TooltipTarget::TodoWeekNext)
     );
 }

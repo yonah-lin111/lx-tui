@@ -1,7 +1,7 @@
 // ===== Home Dashboard Controller =====
 // 只读聚合首页（Editorial 布局）：拉取 /api/home，驱动 Hero、4 格 KPI 遥测条、
 // 52 周热力图、Focus Todos 与 Runtime & Settings 2×2 面板。
-// 依赖 web.js（domEl、showToast、syncSegmentPills）、usage.js（apiGet、usageFocusDateFromHome）、
+// 依赖 web.js（domEl、showToast）、usage.js（apiGet、usageFocusDateFromHome）、
 // usage_charts.js（formatCompact、formatNumber、formatUsd、formatPercent、calcCacheHitRate）、
 // todo.js（todoFocusFromHome）与 home_charts.js。
 
@@ -76,8 +76,8 @@ function homeFadeInInitial() {
 }
 
 function homeOpenTodo(item) {
-  if (location.hash !== '#/todo') { location.hash = '#/todo'; }
   if (typeof todoFocusFromHome === 'function') { todoFocusFromHome(item.text || ''); }
+  if (location.hash !== '#/todo') { location.hash = '#/todo'; }
 }
 
 function homeOpenUsageDate(dateKey) {
@@ -137,7 +137,11 @@ function homeRenderUsage(usage) {
     homeSetText('home-usage-cost', '--');
     homeSetText('home-usage-tokens', '--');
     homeSetText('home-usage-requests', usage.error);
-    homeSetText('home-usage-model', '--');
+    const modelEl = document.getElementById('home-usage-model');
+    if (modelEl) {
+      modelEl.textContent = '--';
+      modelEl.title = '';
+    }
     return;
   }
   const summary = (usage && usage.summary) || {};
@@ -173,6 +177,10 @@ function homeRenderTodoItem(item, today) {
 }
 
 function homeRenderTodo(todo, fallbackDate) {
+  homeSetText(
+    'home-todo-completion-label',
+    todo && todo.rangeDays ? 'Todo Completion (' + Number(todo.rangeDays) + 'd)' : 'Todo Completion (7d)'
+  );
   const meta = document.getElementById('home-todo-meta');
   const list = document.getElementById('home-todo-list');
   const progress = document.getElementById('home-todo-progress');
@@ -290,6 +298,7 @@ function homeRenderSettings(settings) {
       const parts = [Number(mcp.ready || 0) + ' ready'];
       if (Number(mcp.failed || 0) > 0) { parts.push(Number(mcp.failed) + ' failed'); }
       else if (Number(mcp.needsLogin || 0) > 0) { parts.push(Number(mcp.needsLogin) + ' login'); }
+      else if (Number(mcp.starting || 0) > 0) { parts.push(Number(mcp.starting) + ' starting'); }
       mcpText.textContent = parts.join(' · ');
     }
   }
@@ -309,6 +318,32 @@ function homeRenderDashboard(data) {
   homeRenderSettings(payload.settings || null);
 }
 
+function homeRenderLoadError() {
+  const heroPill = document.getElementById('home-hero-health');
+  if (heroPill) { heroPill.className = 'home-pill-status error'; }
+  homeSetText('home-hero-health-text', 'Unavailable');
+  const badge = document.getElementById('home-settings-health');
+  if (badge) {
+    badge.className = 'home-health-badge error';
+    badge.textContent = 'Unavailable';
+  }
+  const heatmapWrap = document.getElementById('home-heatmap-wrap');
+  if (heatmapWrap) {
+    heatmapWrap.replaceChildren(domEl('div', 'home-card-note error', 'Failed to load activity.'));
+  }
+  const list = document.getElementById('home-todo-list');
+  if (list) {
+    const empty = domEl('li', 'home-todo-empty');
+    empty.appendChild(domEl('span', 'home-card-note error', 'Failed to load todos.'));
+    list.replaceChildren(empty);
+  }
+  homeSetText('home-activity-days', '--');
+  homeSetText('home-todo-done', '--');
+  homeSetText('home-todo-pct', '--');
+  homeSetText('home-usage-cost', '--');
+  homeSetText('home-usage-tokens', '--');
+}
+
 async function loadHomeDashboard() {
   const reqId = ++homeState.requestSeq;
   homeSetStatus('loading');
@@ -326,6 +361,7 @@ async function loadHomeDashboard() {
     homeSetStatus('clean', 'Updated ' + nowText);
   } catch (error) {
     if (reqId !== homeState.requestSeq) { return; }
+    if (!homeState.data) { homeRenderLoadError(); }
     homeSetStatus('error', 'Load failed');
     homeSetError('Failed to load overview: ' + error.message);
     if (homeIsActive()) { showToast(error.message, 'error'); }
@@ -338,7 +374,6 @@ function homeToggleSegment(selector, activeBtn) {
     other.classList.toggle('active', active);
     other.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
-  if (typeof syncSegmentPills === 'function') { syncSegmentPills(true); }
 }
 
 function initHomeView() {

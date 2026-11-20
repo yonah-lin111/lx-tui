@@ -73,9 +73,6 @@ fn divider_week_layout(panel: Rect, state: &AppState) -> Option<DividerWeekLayou
     let header = geometry::header_rect(panel)?;
     let divider_y = header.y + geometry::PROMPT_TOOLBAR_HEIGHT;
     let inner = crate::tiling::pane_inner_rect(panel);
-    if inner.width < 14 {
-        return None;
-    }
 
     let date_str = state.todo.selected_date().replace('-', "/");
     let left_w = u16::try_from(UnicodeWidthStr::width(date_str.as_str())).unwrap_or(u16::MAX);
@@ -243,9 +240,6 @@ pub(super) fn render_divider_labels(panel: Rect, buf: &mut Buffer, state: &AppSt
     };
     let divider_y = header.y + geometry::PROMPT_TOOLBAR_HEIGHT;
     let inner = crate::tiling::pane_inner_rect(panel);
-    if inner.width < 14 {
-        return;
-    }
 
     let date_str = state.todo.selected_date().replace('-', "/");
     let left_w = u16::try_from(UnicodeWidthStr::width(date_str.as_str())).unwrap_or(u16::MAX);

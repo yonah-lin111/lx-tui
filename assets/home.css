@@ -1,13 +1,14 @@
 /* ===== Home 仪表盘视图样式（Default 主题，与 Settings / Usage / Todo 统一黑白灰直角风格；玻璃主题覆盖集中在 theme.css） ===== */
 
 :root {
-  --z-tooltip: 1200;
+  --z-tooltip: 200;
   --home-heat-0: #1f1f1f;
   --home-heat-1: #0e4429;
   --home-heat-2: #006d32;
   --home-heat-3: #26a641;
   --home-heat-4: #39d353;
   --home-heat-border: var(--border);
+  --home-starting: #38bdf8;
 }
 
 .home-shell {
@@ -331,6 +332,10 @@
   height: auto;
 }
 
+.home-heat-axis {
+  fill: var(--muted);
+}
+
 .home-heat-cell {
   rx: 0;
   ry: 0;
@@ -503,11 +508,22 @@
 }
 
 .home-sys-val {
+  display: block;
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#home-settings-mcp {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
-  color: var(--text);
+}
+
+#home-settings-mcp-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -521,7 +537,7 @@
   background: var(--faint);
 }
 .home-kv-dot.ready { background: var(--ok); }
-.home-kv-dot.starting { background: #38bdf8; }
+.home-kv-dot.starting { background: var(--home-starting); }
 .home-kv-dot.needs-login { background: var(--warn); }
 .home-kv-dot.failed { background: var(--err); }
 

@@ -228,6 +228,12 @@ window.addEventListener('scroll', () => {
   openSelects.forEach((inst) => inst.reposition());
   if (typeof hideChartTooltip === 'function') { hideChartTooltip(); }
 }, true);
+document.addEventListener('keydown', (evt) => {
+  if (evt.key === 'Escape') {
+    if (typeof hideChartTooltip === 'function') { hideChartTooltip(); }
+    if (typeof todoChartHideTooltip === 'function') { todoChartHideTooltip(); }
+  }
+});
 
 // ===== 主题切换：顶部 select 修改外观并持久化到 settings.json =====
 // 服务端已在首屏按持久化值注入 <html data-theme>，这里只负责后续切换与跨浏览器同步。
@@ -251,6 +257,9 @@ function applyWebTheme(theme) {
   settleViewTransitions();
   initSegmentPills();
   syncSegmentPills(true);
+  if (typeof homeState !== 'undefined' && homeState && homeState.data && typeof homeRenderActivity === 'function') {
+    homeRenderActivity(homeState.data.heatmap || null);
+  }
 }
 
 async function loadWebTheme() {

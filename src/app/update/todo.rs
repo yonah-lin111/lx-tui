@@ -222,6 +222,7 @@ pub fn select_todo_date(state: &mut AppState, date: impl Into<String>) -> bool {
         state.todo_hover = None;
         state.todo_scroll_drag = None;
         state.todo_drag = None;
+        state.todo_input_drag = false;
         changed = true;
     }
     changed |= focus_todo(state);
@@ -236,6 +237,7 @@ pub fn shift_todo_day(state: &mut AppState, delta_days: i32) -> bool {
         state.todo_hover = None;
         state.todo_scroll_drag = None;
         state.todo_drag = None;
+        state.todo_input_drag = false;
         changed = true;
     }
     changed |= focus_todo(state);

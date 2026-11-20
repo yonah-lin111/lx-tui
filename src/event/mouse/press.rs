@@ -51,6 +51,7 @@ pub(crate) fn handle_mouse_down_left(
     // 新的一次按下意味着上一轮 Down→Up 已结束：拖出窗口丢失 Up 后残留的手势与滚动条状态在此清空。
     state.prompt_drag = None;
     state.todo_drag = None;
+    state.todo_input_drag = false;
     state.drag_autoscroll = None;
     state.connect_scroll_drag = None;
     state.referenced_search_scroll_drag = None;

@@ -452,6 +452,23 @@ function renderCharts(overview, range) {
 
 // ===== 底部 3 个 Tab 表格与分页 =====
 
+// 只同步 tab 选中态与分页可见性；Home 跳转在数据返回前也要立即纠正界面。
+function syncUsageTableTabState() {
+  for (const [tabKey, id] of [
+    ['logs', 'tab-btn-logs'],
+    ['models', 'tab-btn-models'],
+    ['providers', 'tab-btn-providers']
+  ]) {
+    const btn = document.getElementById(id);
+    if (!btn) { continue; }
+    const active = usageState.activeTab === tabKey;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  }
+  const pagination = document.getElementById('logs-pagination');
+  if (pagination) { pagination.classList.toggle('hidden', usageState.activeTab !== 'logs'); }
+}
+
 function renderTableSection() {
   const overview = usageState.overview || {};
   const logPage = usageState.logPage || {rows: [], total: 0, page: 1, pageSize: usageState.pageSize};
@@ -465,26 +482,17 @@ function renderTableSection() {
   if (modelsBtn) { modelsBtn.textContent = 'Model Stats (' + formatNumber(models.length) + ')'; }
   if (providersBtn) { providersBtn.textContent = 'Provider Stats (' + formatNumber(providers.length) + ')'; }
 
-  for (const [tabKey, btn] of [['logs', logsBtn], ['models', modelsBtn], ['providers', providersBtn]]) {
-    if (!btn) { continue; }
-    const active = usageState.activeTab === tabKey;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-selected', active ? 'true' : 'false');
-  }
+  syncUsageTableTabState();
 
   const container = document.getElementById('table-container');
-  const pagination = document.getElementById('logs-pagination');
   if (!container) { return; }
 
   if (usageState.activeTab === 'logs') {
-    if (pagination) { pagination.classList.remove('hidden'); }
     renderLogsTable(container, logPage);
     renderPaginationBar(logPage);
   } else if (usageState.activeTab === 'models') {
-    if (pagination) { pagination.classList.add('hidden'); }
     renderModelsTable(container, models);
   } else {
-    if (pagination) { pagination.classList.add('hidden'); }
     renderProvidersTable(container, providers);
   }
 }
@@ -707,6 +715,8 @@ function usageFocusDateFromHome(dateKey) {
   usageState.activeTab = 'logs';
   usageState.page = 1;
   syncUsageRangeControls();
+  syncUsageTableTabState();
+  if (usageState.overview) { renderTableSection(); }
   if (selects.provider) { selects.provider.setValue(''); }
   if (selects.model) { selects.model.setValue(''); }
   if (selects.workspace) { selects.workspace.setValue(''); }

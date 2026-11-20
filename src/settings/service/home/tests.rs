@@ -323,7 +323,7 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
     })
     .expect("insert old usage");
 
-    // 写入 6 条待办（含 1 条逾期 P0 + 5 条今日）验证 5 条上限与状态统计。
+    // 写入 9 条待办（含 1 条逾期 P0 + 7 条未完成今日 + 1 条已完成今日）验证 6 条上限与状态统计。
     let overdue = TodoRecord::new_on(
         &yesterday,
         "overdue-p0",
@@ -332,10 +332,10 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
         0,
     );
     db.save_todo(&overdue).expect("save overdue");
-    for idx in 0..5 {
+    for idx in 0..8 {
         let status = if idx == 0 {
             TodoStatus::InProgress
-        } else if idx == 4 {
+        } else if idx == 7 {
             TodoStatus::Done
         } else {
             TodoStatus::Todo
@@ -382,12 +382,13 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
         "top models capped at 5"
     );
     assert_eq!(payload_7d["todo"]["summary"]["overdue"], 1);
+    assert_eq!(payload_7d["todo"]["summary"]["todayOpen"], 7);
     assert_eq!(payload_7d["todo"]["summary"]["inProgress"], 1);
     assert_eq!(payload_7d["todo"]["summary"]["done"], 1);
     assert_eq!(
         payload_7d["todo"]["items"].as_array().map(Vec::len),
-        Some(5),
-        "focus queue capped at 5 open items"
+        Some(6),
+        "focus queue capped at 6 open items"
     );
     assert_eq!(payload_7d["todo"]["items"][0]["text"], "overdue-p0");
 
@@ -444,9 +445,233 @@ async fn home_api_degrades_gracefully_when_sandbox_config_is_corrupted() {
             .is_some_and(|w| !w.is_empty()),
         "corrupted sandbox config surfaces warning without failing home overview"
     );
+    assert!(
+        payload["settings"]["errors"]
+            .as_array()
+            .is_some_and(|errs| errs.iter().any(|e| {
+                e.as_str()
+                    .is_some_and(|msg| msg.starts_with("sandbox config:"))
+            })),
+        "sandbox warning also surfaced in settings.errors: {}",
+        payload["settings"]["errors"]
+    );
     assert!(payload["heatmap"]["error"].is_null());
     assert!(payload["usage"]["error"].is_null());
     assert!(payload["todo"]["error"].is_null());
+
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn home_api_redacts_connect_secrets_and_deduplicates_enabled_providers() {
+    let (service, _events, _dir) = start_home_service("connect-dedup").await;
+    let port = service.port();
+    let token = service.token().to_string();
+    let config_dir = service.user_root_for_tests().join("config");
+    std::fs::create_dir_all(&config_dir).expect("config dir");
+
+    let sentinel_preset_key = "sk-sentinel-connect-apikey-111";
+    let sentinel_oauth_access = "oauth-sentinel-access-token-222";
+    let sentinel_oauth_refresh = "oauth-sentinel-refresh-token-333";
+
+    let connect_json = json!({
+        "providers": {
+            "openai": {
+                "id": "openai",
+                "enabled": true,
+                "apiKey": sentinel_preset_key
+            },
+            "anthropic": {
+                "id": "anthropic",
+                "enabled": true,
+                "oauth": {
+                    "methodId": "oauth",
+                    "accessToken": sentinel_oauth_access,
+                    "refreshToken": sentinel_oauth_refresh,
+                    "accountLabel": "test-user"
+                }
+            }
+        }
+    });
+    std::fs::write(
+        config_dir.join("connect.json"),
+        serde_json::to_string_pretty(&connect_json).expect("connect json"),
+    )
+    .expect("write connect.json");
+
+    let ai_json = json!({
+        "ai": {
+            "providers": {
+                "custom-one": {
+                    "id": "custom-one",
+                    "type": "openai-compatible",
+                    "name": "Custom One",
+                    "options": {
+                        "baseURL": "https://custom.invalid/v1",
+                        "apiKey": "sk-custom-secret-444"
+                    },
+                    "models": {
+                        "m1": { "id": "m1", "name": "Model 1" }
+                    }
+                }
+            },
+            "enabled_providers": ["custom-one", "custom-one"]
+        }
+    });
+    std::fs::write(
+        config_dir.join("ai.json"),
+        serde_json::to_string_pretty(&ai_json).expect("ai json"),
+    )
+    .expect("write ai.json");
+
+    let resp = request(port, &get(&format!("/api/home?token={token}"))).await;
+    assert_eq!(status(&resp), 200);
+    let raw_body = body(&resp);
+    for secret in [
+        sentinel_preset_key,
+        sentinel_oauth_access,
+        sentinel_oauth_refresh,
+        "sk-custom-secret-444",
+    ] {
+        assert!(
+            !raw_body.contains(secret),
+            "connect/ai secret `{secret}` must never leak"
+        );
+    }
+
+    let payload: Value = serde_json::from_str(raw_body).expect("valid json");
+    let total = payload["settings"]["providers"]["total"]
+        .as_u64()
+        .expect("total providers");
+    let enabled = payload["settings"]["providers"]["enabled"]
+        .as_u64()
+        .expect("enabled providers");
+    assert!(
+        enabled <= total,
+        "duplicate enabledProviders must not make enabled ({enabled}) exceed total ({total})"
+    );
+    assert!(
+        payload["settings"]["providers"]["connectedPresets"]
+            .as_u64()
+            .is_some_and(|n| n >= 2),
+        "connectedPresets counts both connect.json providers"
+    );
+
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn home_api_preserves_connect_presets_when_ai_json_is_malformed() {
+    let (service, _events, _dir) = start_home_service("bad-ai-keep-connect").await;
+    let port = service.port();
+    let token = service.token().to_string();
+    let config_dir = service.user_root_for_tests().join("config");
+    std::fs::create_dir_all(&config_dir).expect("config dir");
+
+    std::fs::write(config_dir.join("ai.json"), "{ invalid ai json").expect("write bad ai.json");
+    let connect_json = json!({
+        "providers": {
+            "openai": {
+                "id": "openai",
+                "enabled": true,
+                "apiKey": "sk-connect-still-works-555"
+            }
+        }
+    });
+    std::fs::write(
+        config_dir.join("connect.json"),
+        serde_json::to_string_pretty(&connect_json).expect("connect json"),
+    )
+    .expect("write connect.json");
+
+    let resp = request(port, &get(&format!("/api/home?token={token}"))).await;
+    assert_eq!(status(&resp), 200);
+    let raw_body = body(&resp);
+    assert!(!raw_body.contains("sk-connect-still-works-555"));
+
+    let payload: Value = serde_json::from_str(raw_body).expect("valid json");
+    assert!(
+        payload["settings"]["errors"]
+            .as_array()
+            .is_some_and(|errs| errs
+                .iter()
+                .any(|e| { e.as_str().is_some_and(|msg| msg.starts_with("ai config:")) })),
+        "malformed ai.json reported in settings.errors: {}",
+        payload["settings"]["errors"]
+    );
+    assert!(
+        payload["settings"]["providers"]["total"]
+            .as_u64()
+            .is_some_and(|n| n >= 1),
+        "connect.json preset provider preserved despite malformed ai.json"
+    );
+    assert!(
+        payload["settings"]["providers"]["enabled"]
+            .as_u64()
+            .is_some_and(|n| n >= 1),
+        "connect.json preset remains enabled"
+    );
+    assert!(
+        payload["settings"]["providers"]["totalModels"]
+            .as_u64()
+            .is_some_and(|n| n > 0),
+        "connect.json preset models preserved"
+    );
+
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn home_api_surfaces_corrupted_project_mcp_and_skills_configs_in_errors() {
+    let (service, _events, dir) = start_home_service("bad-mcp-skills").await;
+    let port = service.port();
+    let token = service.token().to_string();
+    let user_root = service.user_root_for_tests();
+    let config_dir = user_root.join("config");
+
+    let project_root = dir.join("repo-broken");
+    std::fs::create_dir_all(&project_root).expect("project dir");
+    let scope = crate::platform::path_text::scope_dir_name(&project_root).expect("scope");
+    service.set_projects(vec![ProjectView {
+        scope: scope.clone(),
+        root: project_root,
+        name: "repo-broken".into(),
+        trusted: true,
+    }]);
+
+    let project_mcp_dir = config_dir.join("mcp").join("projects");
+    std::fs::create_dir_all(&project_mcp_dir).expect("project mcp dir");
+    std::fs::write(project_mcp_dir.join(format!("{scope}.json")), "{ bad mcp")
+        .expect("corrupt project mcp");
+    std::fs::write(config_dir.join("skills.json"), "{ bad skills").expect("corrupt skills.json");
+
+    let resp = request(port, &get(&format!("/api/home?token={token}"))).await;
+    assert_eq!(status(&resp), 200);
+    let payload: Value = serde_json::from_str(body(&resp)).expect("valid json");
+    let errors = payload["settings"]["errors"]
+        .as_array()
+        .expect("settings.errors array");
+    let expected_mcp_prefix = format!("mcp ({scope}):");
+    assert!(
+        errors.iter().any(|e| {
+            e.as_str()
+                .is_some_and(|msg| msg.starts_with(&expected_mcp_prefix))
+        }),
+        "corrupted project mcp.json surfaced in settings.errors: {errors:?}"
+    );
+    assert!(
+        errors.iter().any(|e| {
+            e.as_str()
+                .is_some_and(|msg| msg.starts_with("skills config:"))
+        }),
+        "corrupted skills.json surfaced in settings.errors: {errors:?}"
+    );
+    assert!(
+        payload["settings"]["skills"]["errors"]
+            .as_u64()
+            .is_some_and(|n| n >= 1),
+        "skills.errors reflects corrupted skills.json"
+    );
 
     service.shutdown();
 }

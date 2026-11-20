@@ -135,9 +135,16 @@ pub(super) struct McpOverview {
 }
 
 /// 只读汇总当前生效的 MCP 服务器状态分布（供 `/api/home` 复用，不读取或暴露任何密钥）。
-pub(super) fn overview(state: &ServiceState) -> Result<McpOverview, String> {
+pub(super) fn overview(state: &ServiceState) -> Result<(McpOverview, Vec<String>), String> {
     let root = data_root(state)?;
-    let user = load_mcp(&user_config_path(&root)).map_err(|error| error.to_string())?;
+    let mut errors = Vec::new();
+    let user = match load_mcp(&user_config_path(&root)) {
+        Ok(file) => file,
+        Err(error) => {
+            errors.push(format!("mcp (user): {error}"));
+            None
+        }
+    };
     let projects = state.projects();
     let statuses = state.mcp_status();
 
@@ -150,8 +157,13 @@ pub(super) fn overview(state: &ServiceState) -> Result<McpOverview, String> {
         let Some(path) = project_config_path(&root, &project.root) else {
             continue;
         };
-        let Ok(Some(file)) = load_mcp(&path) else {
-            continue;
+        let file = match load_mcp(&path) {
+            Ok(Some(file)) => file,
+            Ok(None) => continue,
+            Err(error) => {
+                errors.push(format!("mcp ({}): {error}", project.scope));
+                continue;
+            }
         };
         for (name, config) in &file.mcp.servers {
             project_names.insert(name.clone());
@@ -214,7 +226,7 @@ pub(super) fn overview(state: &ServiceState) -> Result<McpOverview, String> {
         }
     }
     summary.servers = servers;
-    Ok(summary)
+    Ok((summary, errors))
 }
 
 fn status_sort_rank(status: &str) -> u8 {

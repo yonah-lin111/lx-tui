@@ -40,9 +40,13 @@ pub const TOAST_TODO_SAVE_FAILED: &str = "todo save failed";
 /// 文本超出上限提示（提交前拦下，条目不会进列表）。
 pub const TOAST_TODO_TOO_LONG: &str = "todo too long (max 500 chars)";
 
-/// 工具栏按钮 hover 提示。
+/// 工具栏按钮与日程切日/翻周控件 hover 提示。
 pub const TODO_TOOLTIP_NEW: &str = "new todo";
 pub const TODO_TOOLTIP_SORT: &str = "sort by priority";
+pub const TODO_TOOLTIP_DAY_PREV: &str = "previous day ([)";
+pub const TODO_TOOLTIP_DAY_NEXT: &str = "next day (])";
+pub const TODO_TOOLTIP_WEEK_PREV: &str = "previous week";
+pub const TODO_TOOLTIP_WEEK_NEXT: &str = "next week";
 
 /// Todo 右键菜单项与回退标题。
 pub const MENU_TODO_NEW: &str = "New todo";
