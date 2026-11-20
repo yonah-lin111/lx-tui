@@ -79,8 +79,12 @@ pub fn parse_agents_list(payload: Option<&Value>) -> Vec<OpenClawAgentInfo> {
         .into_iter()
         .filter_map(|item| {
             let id = first_str(item, &["id", "agentId"])?;
-            let name =
-                first_str(item, &["name", "displayName", "label"]).unwrap_or_else(|| id.clone());
+            let name = first_str(item, &["name", "displayName", "label"])
+                .or_else(|| {
+                    item.get("identity")
+                        .and_then(|ident| first_str(ident, &["name", "displayName"]))
+                })
+                .unwrap_or_else(|| id.clone());
             let model = extract_model_id(item.get("model"))
                 .or_else(|| first_str(item, &["defaultModel", "primaryModel"]));
             let is_default = first_bool(item, &["default", "isDefault", "is_default"])
@@ -178,10 +182,12 @@ pub fn parse_session_row(val: &Value) -> Option<OpenClawSessionRow> {
     let agent_id =
         first_str(val, &["agentId", "agent_id"]).or_else(|| infer_agent_from_session_key(&key));
     let label = first_str(val, &["label", "title", "name"]);
-    let derived_title = first_str(val, &["derivedTitle", "derived_title"]);
+    let derived_title = first_str(val, &["derivedTitle", "derived_title", "displayName"]);
     let last_message = val
         .get("lastMessage")
         .or_else(|| val.get("last_message"))
+        .or_else(|| val.get("lastMessagePreview"))
+        .or_else(|| val.get("last_message_preview"))
         .and_then(extract_text_from_value);
     let updated_at_ms = first_i64(val, &["updatedAtMs", "updatedAt", "updated_at_ms"]);
     let active_run_ids = val
@@ -212,7 +218,9 @@ pub fn parse_session_row(val: &Value) -> Option<OpenClawSessionRow> {
 
 /// 解析 `sessions.list` 或 `sessions.subscribe` 返回的会话列表。
 pub fn parse_sessions_list(payload: Option<&Value>) -> Vec<OpenClawSessionRow> {
-    extract_array(payload, &["sessions", "items"])
+    // OpenClaw 2026.9.3 的 `sessions.subscribe` 将列表包裹在 `payload.list.sessions` 中。
+    let target = payload.and_then(|p| p.get("list")).or(payload);
+    extract_array(target, &["sessions", "items"])
         .into_iter()
         .filter_map(parse_session_row)
         .collect()
@@ -225,10 +233,25 @@ pub fn parse_task_row(val: &Value) -> Option<OpenClawTaskRow> {
     let status = first_str(val, &["status", "state"]).unwrap_or_else(|| "unknown".to_string());
     let agent_id = first_str(val, &["agentId", "agent_id"]);
     let session_key = first_str(val, &["sessionKey", "session_key"]);
-    let summary = first_str(val, &["summary", "lastMessage", "message", "error"]);
-    let progress = parse_progress_text(val.get("progress"));
-    let started_at_ms = first_i64(val, &["startedAtMs", "startedAt", "createdAtMs"]);
-    let updated_at_ms = first_i64(val, &["updatedAtMs", "updatedAt", "finishedAtMs"]);
+    let summary = first_str(
+        val,
+        &[
+            "summary",
+            "lastMessage",
+            "message",
+            "error",
+            "progressSummary",
+        ],
+    );
+    let progress = parse_progress_text(val.get("progress").or_else(|| val.get("progressSummary")));
+    let started_at_ms = first_i64(
+        val,
+        &["startedAtMs", "startedAt", "createdAtMs", "createdAt"],
+    );
+    let updated_at_ms = first_i64(
+        val,
+        &["updatedAtMs", "updatedAt", "finishedAtMs", "endedAt"],
+    );
     let lower_status = status.to_ascii_lowercase();
     let can_cancel = first_bool(val, &["canCancel", "can_cancel"]).unwrap_or(matches!(
         lower_status.as_str(),
@@ -278,10 +301,33 @@ pub fn parse_cron_list(payload: Option<&Value>) -> Vec<OpenClawCronJob> {
                 .or_else(|| state_val.and_then(|s| first_i64(s, &["nextRunAtMs", "nextRunAt"])));
             let last_run_at_ms = first_i64(item, &["lastRunAtMs", "lastRunAt"])
                 .or_else(|| state_val.and_then(|s| first_i64(s, &["lastRunAtMs", "lastRunAt"])));
-            let last_status = first_str(item, &["lastStatus", "last_status"])
-                .or_else(|| state_val.and_then(|s| first_str(s, &["lastStatus", "status"])));
-            let last_summary = first_str(item, &["lastSummary", "last_summary", "summary"])
-                .or_else(|| state_val.and_then(|s| first_str(s, &["lastSummary", "summary"])));
+            let last_status = first_str(item, &["lastStatus", "lastRunStatus", "last_status"])
+                .or_else(|| {
+                    state_val.and_then(|s| first_str(s, &["lastStatus", "lastRunStatus", "status"]))
+                });
+            let last_summary = first_str(
+                item,
+                &[
+                    "lastSummary",
+                    "last_summary",
+                    "summary",
+                    "lastRunError",
+                    "lastError",
+                ],
+            )
+            .or_else(|| {
+                state_val.and_then(|s| {
+                    first_str(
+                        s,
+                        &[
+                            "lastSummary",
+                            "summary",
+                            "lastDiagnosticSummary",
+                            "lastError",
+                        ],
+                    )
+                })
+            });
 
             Some(OpenClawCronJob {
                 id,

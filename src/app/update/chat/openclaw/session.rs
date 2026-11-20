@@ -442,15 +442,25 @@ pub fn fork_openclaw_session(
             let sid = target.lx.chat.session_id.as_deref()?;
             let sk = openclaw_session_key(sid)?.to_string();
             let agent_id = Some(resolved_agent_id(state, &target.lx));
-            let entry_id = before_message_id.as_ref().and_then(|mid| {
-                target
+            let entry_id = match before_message_id.as_ref() {
+                Some(mid) => target
                     .lx
                     .openclaw
                     .message_meta
                     .get(mid)
                     .map(|m| m.entry_id.clone())
-                    .or_else(|| Some(mid.clone()))
-            });
+                    .or_else(|| Some(mid.clone())),
+                // OpenClaw 2026.9.3 `sessions.fork` 要求必填 `entryId`：全量分叉取最后一条消息节点。
+                None => target.lx.chat.messages.iter().rev().find_map(|m| {
+                    target
+                        .lx
+                        .openclaw
+                        .message_meta
+                        .get(&m.id)
+                        .map(|meta| meta.entry_id.clone())
+                        .or_else(|| (!m.id.is_empty()).then(|| m.id.clone()))
+                }),
+            };
             let refill = before_message_id.as_ref().and_then(|mid| {
                 target
                     .lx

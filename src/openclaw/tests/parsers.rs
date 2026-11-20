@@ -353,6 +353,34 @@ fn protocol_parsers_handle_schema_variations_defensively() {
     assert_eq!(sessions[0].agent_id.as_deref(), Some("amy"));
     assert!(sessions[0].has_active_run);
 
+    // OpenClaw 2026.9.3 `sessions.subscribe` 包裹在 `list.sessions` 且使用 `lastMessagePreview` / `displayName` / `updatedAt`
+    let subscribed_sessions = parse_sessions_list(Some(&json!({
+        "subscribed": true,
+        "list": {
+            "sessions": [{
+                "key": "agent:main:main",
+                "displayName": "Main Chat",
+                "lastMessagePreview": "Latest preview",
+                "updatedAt": 1795010827135i64
+            }]
+        }
+    })));
+    assert_eq!(subscribed_sessions.len(), 1);
+    assert_eq!(
+        subscribed_sessions[0].derived_title.as_deref(),
+        Some("Main Chat")
+    );
+    assert_eq!(
+        subscribed_sessions[0].last_message.as_deref(),
+        Some("Latest preview")
+    );
+    assert_eq!(subscribed_sessions[0].updated_at_ms, Some(1795010827135i64));
+
+    let agents_identity = parse_agents_list(Some(&json!({
+        "agents": [{ "id": "amy", "identity": { "name": "Amy" } }]
+    })));
+    assert_eq!(agents_identity[0].name, "Amy");
+
     let history = parse_chat_history(
         "agent:amy:chat-1",
         Some(&json!({
@@ -385,16 +413,37 @@ fn protocol_parsers_handle_schema_variations_defensively() {
     assert!(history.has_more);
 
     let tasks = parse_tasks_list(Some(&json!({
-        "tasks": [{ "id": "t2", "title": "Sync", "status": "failed" }]
+        "tasks": [{
+            "id": "t2",
+            "title": "Sync",
+            "status": "failed",
+            "progressSummary": "Running automation.",
+            "createdAt": 1795153458460i64,
+            "endedAt": 1795153458724i64
+        }]
     })));
     assert!(tasks[0].can_retry);
     assert!(!tasks[0].can_cancel);
+    assert_eq!(tasks[0].progress.as_deref(), Some("Running automation."));
+    assert_eq!(tasks[0].started_at_ms, Some(1795153458460i64));
+    assert_eq!(tasks[0].updated_at_ms, Some(1795153458724i64));
 
     let jobs = parse_cron_list(Some(&json!({
-        "jobs": [{ "id": "j1", "name": "Ping", "schedule": { "expr": "*/5 * * * *" }, "enabled": false }]
+        "jobs": [{
+            "id": "j1",
+            "name": "Ping",
+            "schedule": { "expr": "*/5 * * * *" },
+            "enabled": false,
+            "state": {
+                "lastRunStatus": "skipped",
+                "lastDiagnosticSummary": "no-route"
+            }
+        }]
     })));
     assert_eq!(jobs[0].schedule_label, "*/5 * * * *");
     assert!(!jobs[0].enabled);
+    assert_eq!(jobs[0].last_status.as_deref(), Some("skipped"));
+    assert_eq!(jobs[0].last_summary.as_deref(), Some("no-route"));
 
     let runs = parse_cron_runs(Some(&json!({
         "entries": [{ "runId": "r1", "status": "ok", "summary": "sent" }]

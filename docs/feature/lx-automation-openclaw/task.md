@@ -1,7 +1,7 @@
 # `Automation` 模式接入 OpenClaw — 执行任务清单 (`task.md`)
 
 - **设计文档**：[`design.md`](design.md)
-- **当前状态**：待用户审核确认（确认后再按阶段执行）
+- **当前状态**：已完成全部阶段 0–7 实现与自动化/本机真实 Gateway 端到端验证（待用户 `cargo run` 视觉确认及确认是否合并至 `dev`）
 - **执行原则**：
   - 严格遵守 `docs/standards/project-directory-structure.md`、`code-writing-standards.md`、`tui-design-requirements.md`、`html-assets.md`；
   - 生产单文件 `< 1000` 行，测试按子模块拆分镜像生产结构，不新增 SQLite schema 迁移；

@@ -8,7 +8,7 @@
   - [`docs/standards/code-writing-standards.md`](../../standards/code-writing-standards.md)
   - [`docs/standards/tui-design-requirements.md`](../../standards/tui-design-requirements.md)
   - [`docs/standards/html-assets.md`](../../standards/html-assets.md)
-- **当前状态**：设计评审阶段（待用户审核确认后进入实现与联调）
+- **当前状态**：已完成全部阶段 0–7 实现、单元测试、前端契约测试与本机真实 OpenClaw `2026.9.3` 端到端联调（位于独立工作区 `.worktrees/lx-automation-openclaw` 分支 `feat/lx-automation-openclaw`，待用户 `cargo run` 交互验收并确认是否合并）
 - **目标**：在 `LxEntry::Automation` 下完整接入本机 OpenClaw Gateway（WebSocket RPC v4），实现多 Agent 对话、会话与消息全生命周期 CRUD、动态 `/` 命令体系（内置 + Skills + Plugins）、多模态附件发送（图片/视频/音频/文件）、全过程可见与运行中控制（思考/工具/Plan/审批/提问/Steer-Queue-Interrupt 与排队撤回重编）、常驻后台连接与焦点感知定时提醒通知、三标签 `/tasks` 实时管控面板、浏览器设置页 `OpenClaw` 配置与友好新手引导。
 
 ---

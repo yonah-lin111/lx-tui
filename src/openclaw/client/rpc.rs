@@ -39,10 +39,13 @@ pub(super) async fn dispatch_rpc_command<S>(
             idempotency_key,
         } => {
             let id = next_id(seq_id);
+            let idem_key = idempotency_key
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| generate_idempotency_key(&id));
             let mut params = json!({
                 "sessionKey": session_key,
                 "message": message,
-                "idempotencyKey": idempotency_key.unwrap_or_else(|| id.clone()),
+                "idempotencyKey": idem_key,
             });
             if let Some(map) = params.as_object_mut() {
                 if let Some(aid) = agent_id.filter(|s| !s.trim().is_empty()) {
@@ -786,4 +789,14 @@ pub(super) fn next_id(seq_id: &mut u64) -> String {
     let id = *seq_id;
     *seq_id = seq_id.saturating_add(1);
     format!("lx-{id}")
+}
+
+fn generate_idempotency_key(rpc_id: &str) -> String {
+    let mut rnd = [0u8; 8];
+    let _ = crate::platform::fill_random_bytes(&mut rnd);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{rpc_id}-{nanos:x}-{:016x}", u64::from_le_bytes(rnd))
 }

@@ -742,3 +742,77 @@ async fn disabled_and_not_configured_emit_expected_status_and_reconfigure() {
 
     client.send(OpenClawCommand::Shutdown);
 }
+
+#[tokio::test]
+async fn send_chat_generates_unique_idempotency_keys_across_clients() {
+    let seen_keys = Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+    let seen_ref = Arc::clone(&seen_keys);
+
+    let (url, server) = spawn_mock_gateway(move |stream, _idx| {
+        let seen_ref = Arc::clone(&seen_ref);
+        async move {
+            let mut ws = accept_and_send_challenge(stream, false).await;
+            while let Some(Ok(Message::Text(text))) = ws.next().await {
+                let frame: WireFrame = serde_json::from_str(&text).unwrap();
+                let WireFrame::Request { id, method, params } = frame else {
+                    continue;
+                };
+                if method == "chat.send"
+                    && let Some(idem) = params
+                        .as_ref()
+                        .and_then(|p| p.get("idempotencyKey"))
+                        .and_then(Value::as_str)
+                {
+                    seen_ref.lock().await.push(idem.to_string());
+                }
+                let payload = match method.as_str() {
+                    "connect" => json!({ "server": { "version": "2026.9.3" } }),
+                    "chat.send" => json!({ "runId": "run-1" }),
+                    _ => json!({}),
+                };
+                let res = json!({ "type": "res", "id": id, "ok": true, "payload": payload });
+                let _ = ws.send(Message::Text(res.to_string().into())).await;
+            }
+        }
+    })
+    .await;
+
+    for _ in 0..2 {
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let client = OpenClawClient::spawn(
+            OpenClawSettings {
+                enabled: true,
+                gateway_url: url.clone(),
+                auth_token: "tok".to_string(),
+                ..OpenClawSettings::default()
+            },
+            ev_tx,
+        );
+        let _ = recv_matching(&mut ev_rx, |ev| {
+            matches!(ev, OpenClawEvent::CatalogLoaded { .. })
+        })
+        .await;
+        client.send(OpenClawCommand::SendChat {
+            session_key: "agent:main:main".to_string(),
+            agent_id: Some("main".to_string()),
+            message: "hi".to_string(),
+            attachments: Vec::new(),
+            queue_mode: None,
+            idempotency_key: None,
+        });
+        let _ = recv_matching(&mut ev_rx, |ev| {
+            matches!(
+                ev,
+                OpenClawEvent::RpcResult(OpenClawRpcResult::SendAccepted { .. })
+            )
+        })
+        .await;
+        client.send(OpenClawCommand::Shutdown);
+    }
+
+    let keys = seen_keys.lock().await;
+    assert_eq!(keys.len(), 2);
+    assert_ne!(keys[0], keys[1]);
+    assert!(keys[0].len() <= 128 && keys[1].len() <= 128);
+    server.abort();
+}
