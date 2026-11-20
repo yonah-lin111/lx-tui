@@ -1,7 +1,7 @@
 # Web Home 仪表盘与 TUI Todo 日/周切换器 — 设计文档
 
-- **分支**：`feature/web-home-dashboard`（`.worktrees/web-home-dashboard`）
-- **状态**：已实现 Editorial 开发者控制台 + Default/Glass 双主题拆分 + TUI Todo 日/周切换器，已完成 Review 并同步 P1–P3 修复
+- **分支**：`feature/web-home-dashboard`（已合并至 `dev` `569e4c33`，并移除 `.worktrees/web-home-dashboard`、分支及隔离库 `~/.lx-t-dev/db/worktrees/web-home-dashboard-53231c36`）
+- **状态**：已合入 `dev`（完成 Editorial 开发者控制台、Default/Glass 双主题拆分、TUI Todo 日/周切换器、P1–P3 Review 修复与合并验证）
 - **依赖规范**：`docs/standards/html-assets.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`
 
 ---

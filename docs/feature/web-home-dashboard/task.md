@@ -1,6 +1,6 @@
 # Web Home 仪表盘与 TUI Todo 日/周切换器 — 任务清单
 
-- **分支**：`feature/web-home-dashboard`（`.worktrees/web-home-dashboard`）
+- **分支**：`feature/web-home-dashboard`（已合并至 `dev` `569e4c33`，worktree / 分支 / 隔离库已清理）
 - **设计参考**：`docs/feature/web-home-dashboard/design.md`
 - **审查记录**：`docs/feature/web-home-dashboard/review.md`
 
@@ -53,4 +53,5 @@
 - [x] `rtk cargo fmt --check`
 - [x] `rtk cargo clippy --all-targets -- -D warnings`
 - [x] `rtk cargo test --test web_assets`、`rtk cargo test --lib settings::service::`、`rtk cargo test --lib db::usage::`、`rtk cargo test --lib ui::right_panel::todo::`、`rtk cargo test --lib app::update::todo::`、`rtk cargo test --lib app::state::todo::`、`rtk cargo test --lib ui::tooltip`、`rtk cargo test --lib ui::text::`
-- [x] 更新 `task.md` 与 `review.md` 修复状态，等待用户运行 `cargo run` 验收并确认是否同步/合并 `dev`
+- [x] 更新 `task.md` 与 `review.md` 修复状态，并经 `--no-ff` 合并至 `dev`（`569e4c33`，零冲突自动合并 `tests/web_assets.rs`，`dev` 侧验证全绿：`web_assets` 4、`settings::service` 83、`db::usage` 5、`ui::right_panel::todo` 41、`app::update::todo` 55、`app::state::todo` 20、`ui::tooltip` 16、`ui::text` 48）
+- [x] 清理 `.worktrees/web-home-dashboard`、删除 `feature/web-home-dashboard` 分支及隔离库 `~/.lx-t-dev/db/worktrees/web-home-dashboard-53231c36`
