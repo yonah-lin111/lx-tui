@@ -16,7 +16,8 @@ use crate::openclaw::protocol::{
 };
 
 use super::rpc::{
-    dispatch_rpc_command, handle_rpc_response, next_id, pending_session_key, send_wire_req,
+    dispatch_rpc_command, handle_rpc_response, next_id, pending_session_key,
+    send_mention_catalog_rpcs, send_wire_req,
 };
 use super::{OpenClawCommand, OpenClawWsStream};
 
@@ -39,6 +40,13 @@ pub(super) struct PendingRpc {
 pub(super) enum PendingKind {
     Bootstrap(BootstrapSlot),
     Commands {
+        agent_id: String,
+    },
+    SkillsStatus {
+        agent_id: String,
+    },
+    ConfigGetMcp,
+    ToolsCatalogMcp {
         agent_id: String,
     },
     SessionCreate,
@@ -309,6 +317,9 @@ async fn send_bootstrap_rpcs<S>(
             );
         }
     }
+
+    // 异步拉取 Skills 与 MCP 引用目录，不阻塞 Bootstrap CatalogLoaded 完成
+    send_mention_catalog_rpcs(ws_tx, seq_id, pending, Some(&settings.default_agent)).await;
 }
 
 fn handle_incoming_text(
@@ -360,6 +371,15 @@ fn expire_pending_rpcs(
                 tracing::warn!(op = entry.op, "openclaw bootstrap RPC timed out");
                 bootstrap.pending = bootstrap.pending.saturating_sub(1);
                 bootstrap.maybe_emit(event_tx);
+                continue;
+            }
+            if matches!(
+                entry.kind,
+                PendingKind::SkillsStatus { .. }
+                    | PendingKind::ConfigGetMcp
+                    | PendingKind::ToolsCatalogMcp { .. }
+            ) {
+                tracing::debug!(op = entry.op, "openclaw mention catalog RPC timed out");
                 continue;
             }
             let session_key = pending_session_key(&entry.kind);

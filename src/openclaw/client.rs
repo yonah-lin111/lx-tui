@@ -86,6 +86,9 @@ pub enum OpenClawCommand {
         agent_id: Option<String>,
         session_key: Option<String>,
     },
+    RefreshMentionCatalog {
+        agent_id: Option<String>,
+    },
     RefreshTasksAndCron,
     LoadCronRuns {
         job_id: String,

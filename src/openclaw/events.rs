@@ -5,10 +5,10 @@ use serde_json::Value;
 use crate::openclaw::protocol::{
     GatewayPolicy, OpenClawAgentInfo, OpenClawApprovalRequest, OpenClawCommandInfo,
     OpenClawConnStatus, OpenClawCronJob, OpenClawCronRunRow, OpenClawHistoryPage,
-    OpenClawModelInfo, OpenClawQuestionRequest, OpenClawSessionRow, OpenClawTaskRow, OpenClawUsage,
-    extract_text_from_value, first_bool, first_i64, first_raw_str, first_str, first_u64,
-    parse_approval_request, parse_plan_steps, parse_question_request, parse_session_row,
-    parse_task_row, parse_usage,
+    OpenClawMcpServerInfo, OpenClawModelInfo, OpenClawQuestionRequest, OpenClawSessionRow,
+    OpenClawSkillInfo, OpenClawTaskRow, OpenClawUsage, extract_text_from_value, first_bool,
+    first_i64, first_raw_str, first_str, first_u64, parse_approval_request, parse_plan_steps,
+    parse_question_request, parse_session_row, parse_task_row, parse_usage,
 };
 
 /// 工具调用生命周期阶段。
@@ -125,6 +125,15 @@ pub enum OpenClawEvent {
         agent_id: String,
         commands: Vec<OpenClawCommandInfo>,
     },
+    SkillsLoaded {
+        agent_id: String,
+        skills: Vec<OpenClawSkillInfo>,
+    },
+    McpServersLoaded {
+        agent_id: Option<String>,
+        from_config: bool,
+        servers: Vec<OpenClawMcpServerInfo>,
+    },
     /// 流式正文（仅来自 Gateway `chat` 事件，避免与 `agent.assistant` 双重累积）。
     ChatDelta {
         session_key: String,
@@ -139,6 +148,7 @@ pub enum OpenClawEvent {
         run_id: String,
         outcome: ChatTerminalOutcome,
         usage: Option<OpenClawUsage>,
+        final_text: Option<String>,
     },
     /// 思考增量（来自 `agent` stream = "thinking" | "reasoning"）。
     ThinkingDelta {
@@ -316,17 +326,26 @@ fn parse_chat_event(payload: &Value) -> Option<OpenClawEvent> {
                 phase_status: first_str(payload, &["status"]),
             })
         }
-        "final" => Some(OpenClawEvent::ChatTerminal {
-            session_key,
-            run_id,
-            outcome: ChatTerminalOutcome::Final,
-            usage,
-        }),
+        "final" => {
+            let final_text = payload
+                .get("message")
+                .and_then(extract_text_from_value)
+                .filter(|s| !s.is_empty())
+                .or_else(|| first_raw_str(payload, &["text"]).filter(|s| !s.is_empty()));
+            Some(OpenClawEvent::ChatTerminal {
+                session_key,
+                run_id,
+                outcome: ChatTerminalOutcome::Final,
+                usage,
+                final_text,
+            })
+        }
         "aborted" => Some(OpenClawEvent::ChatTerminal {
             session_key,
             run_id,
             outcome: ChatTerminalOutcome::Aborted,
             usage,
+            final_text: None,
         }),
         "error" => {
             let err_obj = payload.get("error");
@@ -340,6 +359,7 @@ fn parse_chat_event(payload: &Value) -> Option<OpenClawEvent> {
                 run_id,
                 outcome: ChatTerminalOutcome::Error { message, kind },
                 usage,
+                final_text: None,
             })
         }
         _ => None,
@@ -425,6 +445,7 @@ fn parse_agent_event(payload: &Value) -> Option<OpenClawEvent> {
                         kind: Some("lifecycle".to_string()),
                     },
                     usage: None,
+                    final_text: None,
                 });
             }
             if phase == "end" || phase.is_empty() {
@@ -456,6 +477,7 @@ fn parse_agent_event(payload: &Value) -> Option<OpenClawEvent> {
                 run_id,
                 outcome: ChatTerminalOutcome::Error { message, kind },
                 usage: None,
+                final_text: None,
             })
         }
         _ => None,

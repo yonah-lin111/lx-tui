@@ -7,7 +7,8 @@ use crate::openclaw::events::{ChatTerminalOutcome, OpenClawEvent, ToolPhase, par
 use crate::openclaw::protocol::{
     GatewayPolicy, OpenClawCommandSource, WireFrame, build_connect_request, parse_agents_list,
     parse_chat_history, parse_commands_list, parse_cron_list, parse_cron_runs, parse_hello_ok,
-    parse_models_list, parse_sessions_list, parse_tasks_list,
+    parse_mcp_servers_from_config, parse_mcp_servers_from_tools_catalog, parse_models_list,
+    parse_sessions_list, parse_skills_status, parse_tasks_list,
 };
 
 fn unique_temp_dir(label: &str) -> PathBuf {
@@ -72,6 +73,7 @@ fn gateway_event_parsers_cover_all_streams_and_ignore_agent_assistant() {
         Some(OpenClawEvent::ChatTerminal {
             outcome: ChatTerminalOutcome::Final,
             usage: Some(u),
+            final_text: None,
             ..
         }) if u.total_tokens == 30 && u.cache_read_tokens == 5
     ));
@@ -90,6 +92,7 @@ fn gateway_event_parsers_cover_all_streams_and_ignore_agent_assistant() {
         err_ev,
         Some(OpenClawEvent::ChatTerminal {
             outcome: ChatTerminalOutcome::Error { message, kind: Some(k) },
+            final_text: None,
             ..
         }) if message == "Rate limit" && k == "rate_limit"
     ));
@@ -464,4 +467,113 @@ fn protocol_parsers_handle_schema_variations_defensively() {
 
     let req = build_connect_request("id-1".into(), "tok");
     assert!(matches!(req, WireFrame::Request { method, .. } if method == "connect"));
+}
+
+#[test]
+fn chat_final_extracts_gateway_injected_reply_and_display_content_fallback() {
+    let models_reply = parse_gateway_event(
+        "chat",
+        Some(&json!({
+            "sessionKey": "agent:main:main",
+            "runId": "cmd-models-1",
+            "state": "final",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    { "type": "text", "text": "Providers:\n- google (1)\n- openai (2)" }
+                ]
+            }
+        })),
+    );
+    assert!(matches!(
+        models_reply,
+        Some(OpenClawEvent::ChatTerminal {
+            outcome: ChatTerminalOutcome::Final,
+            final_text: Some(text),
+            ..
+        }) if text == "Providers:\n- google (1)\n- openai (2)"
+    ));
+
+    let display_fallback = parse_gateway_event(
+        "chat",
+        Some(&json!({
+            "sessionKey": "agent:main:main",
+            "runId": "cmd-models-2",
+            "state": "final",
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "openclawDisplayContent": "Providers:\n- anthropic (1)"
+            }
+        })),
+    );
+    assert!(matches!(
+        display_fallback,
+        Some(OpenClawEvent::ChatTerminal {
+            outcome: ChatTerminalOutcome::Final,
+            final_text: Some(text),
+            ..
+        }) if text == "Providers:\n- anthropic (1)"
+    ));
+}
+
+#[test]
+fn mention_catalog_parsers_filter_sort_and_dedup() {
+    let skills = parse_skills_status(Some(&json!({
+        "skills": [
+            { "name": "zeta-skill", "description": "Zeta", "filePath": "/skills/zeta/SKILL.md", "source": "workspace", "eligible": true, "disabled": false },
+            { "name": "alpha-skill", "description": "Alpha", "eligible": true, "disabled": false },
+            { "name": "alpha-skill", "description": "Alpha dup", "eligible": true, "disabled": false },
+            { "name": "ineligible-skill", "eligible": false },
+            { "name": "disabled-skill", "eligible": true, "disabled": true },
+            { "name": "allowlist-blocked", "eligible": true, "blockedByAllowlist": true },
+            { "name": "agent-blocked", "eligible": true, "blocked_by_agent_filter": true }
+        ]
+    })));
+    assert_eq!(skills.len(), 2);
+    assert_eq!(skills[0].name, "alpha-skill");
+    assert_eq!(skills[1].name, "zeta-skill");
+    assert_eq!(
+        skills[1].file_path.as_deref(),
+        Some("/skills/zeta/SKILL.md")
+    );
+    assert_eq!(skills[1].source.as_deref(), Some("workspace"));
+
+    let mcp_cfg = parse_mcp_servers_from_config(Some(&json!({
+        "config": {
+            "mcp": {
+                "servers": {
+                    "zebra": { "command": "npx", "args": ["-y", "zebra-mcp"], "transport": "stdio" },
+                    "alpha": { "url": "https://mcp.example.com/sse", "type": "sse" },
+                    "disabled-a": { "url": "https://disabled.example.com", "enabled": false },
+                    "disabled-b": { "command": "node", "disabled": true }
+                }
+            }
+        }
+    })));
+    assert_eq!(mcp_cfg.len(), 2);
+    assert_eq!(mcp_cfg[0].name, "alpha");
+    assert_eq!(mcp_cfg[0].detail, "https://mcp.example.com/sse");
+    assert_eq!(mcp_cfg[0].transport.as_deref(), Some("sse"));
+    assert_eq!(mcp_cfg[1].name, "zebra");
+    assert_eq!(mcp_cfg[1].detail, "npx -y");
+
+    assert!(parse_mcp_servers_from_config(Some(&json!({}))).is_empty());
+
+    let mcp_tools = parse_mcp_servers_from_tools_catalog(Some(&json!({
+        "groups": [
+            { "id": "core", "source": "core", "label": "Core", "tools": [{ "name": "read" }] },
+            { "id": "plugin:git", "source": "plugin", "label": "Git", "tools": [{ "name": "git_status" }] },
+            { "id": "mcp:linear", "source": "mcp", "label": "Linear", "tools": [{ "name": "a" }, { "name": "b" }] },
+            { "id": "mcp:github", "source": "core", "tools": [{ "name": "issue" }] },
+            { "id": "mcp:empty", "source": "mcp", "label": "EmptyMcp", "tools": [] }
+        ]
+    })));
+    assert_eq!(mcp_tools.len(), 3);
+    assert_eq!(mcp_tools[0].name, "EmptyMcp");
+    assert_eq!(mcp_tools[0].detail, "MCP server");
+    assert_eq!(mcp_tools[1].name, "github");
+    assert_eq!(mcp_tools[1].detail, "1 tool");
+    assert_eq!(mcp_tools[2].name, "Linear");
+    assert_eq!(mcp_tools[2].detail, "2 tools");
 }

@@ -8,9 +8,9 @@ use super::history::{
 };
 use super::{
     GatewayPolicy, HelloOkInfo, OpenClawAgentInfo, OpenClawApprovalRequest, OpenClawCommandInfo,
-    OpenClawCommandSource, OpenClawCronJob, OpenClawCronRunRow, OpenClawModelInfo,
-    OpenClawQuestionItem, OpenClawQuestionOption, OpenClawQuestionRequest, OpenClawSessionRow,
-    OpenClawTaskRow, OpenClawUsage,
+    OpenClawCommandSource, OpenClawCronJob, OpenClawCronRunRow, OpenClawMcpServerInfo,
+    OpenClawModelInfo, OpenClawQuestionItem, OpenClawQuestionOption, OpenClawQuestionRequest,
+    OpenClawSessionRow, OpenClawSkillInfo, OpenClawTaskRow, OpenClawUsage,
 };
 
 /// 解析 `hello-ok` 响应载荷，缺失字段回退到安全默认值。
@@ -577,4 +577,156 @@ pub fn infer_agent_from_session_key(key: &str) -> Option<String> {
     let rest = key.strip_prefix("agent:")?;
     let agent = rest.split(':').next()?.trim();
     (!agent.is_empty()).then(|| agent.to_string())
+}
+
+/// 解析 `skills.status` 响应，过滤不可用技能并按名称去重排序。
+pub fn parse_skills_status(payload: Option<&Value>) -> Vec<OpenClawSkillInfo> {
+    let mut skills: Vec<OpenClawSkillInfo> = extract_array(payload, &["skills", "items"])
+        .into_iter()
+        .filter_map(|item| {
+            let name = first_str(item, &["name"])?;
+            let eligible = first_bool(item, &["eligible"]).unwrap_or(true);
+            let disabled = first_bool(item, &["disabled"]).unwrap_or(false);
+            let blocked_by_allowlist =
+                first_bool(item, &["blockedByAllowlist", "blocked_by_allowlist"]).unwrap_or(false);
+            let blocked_by_agent_filter =
+                first_bool(item, &["blockedByAgentFilter", "blocked_by_agent_filter"])
+                    .unwrap_or(false);
+            if !eligible || disabled || blocked_by_allowlist || blocked_by_agent_filter {
+                return None;
+            }
+            Some(OpenClawSkillInfo {
+                name,
+                description: first_str(item, &["description"]).unwrap_or_default(),
+                file_path: first_str(item, &["filePath", "file_path"]),
+                source: first_str(item, &["source"]),
+                eligible,
+                disabled,
+            })
+        })
+        .collect();
+
+    skills.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    skills.dedup_by(|a, b| a.name == b.name);
+    skills
+}
+
+/// 从 `config.get` 响应中解析已启用的 MCP 服务列表。
+pub fn parse_mcp_servers_from_config(payload: Option<&Value>) -> Vec<OpenClawMcpServerInfo> {
+    let Some(payload) = payload else {
+        return Vec::new();
+    };
+    let servers_obj = payload
+        .get("config")
+        .and_then(|c| c.get("mcp"))
+        .and_then(|m| m.get("servers"))
+        .or_else(|| {
+            payload
+                .get("parsed")
+                .and_then(|p| p.get("mcp"))
+                .and_then(|m| m.get("servers"))
+        })
+        .or_else(|| payload.get("mcp").and_then(|m| m.get("servers")))
+        .or_else(|| payload.get("servers"))
+        .and_then(Value::as_object);
+    let Some(servers_obj) = servers_obj else {
+        return Vec::new();
+    };
+
+    let mut servers: Vec<OpenClawMcpServerInfo> = servers_obj
+        .iter()
+        .filter_map(|(raw_name, val)| {
+            let name = raw_name.trim().to_string();
+            if name.is_empty() {
+                return None;
+            }
+            if first_bool(val, &["enabled"]) == Some(false)
+                || first_bool(val, &["disabled"]) == Some(true)
+            {
+                return None;
+            }
+            let transport = first_str(val, &["transport", "type"]);
+            let command_detail = first_str(val, &["command", "cmd"]).map(|cmd| {
+                let first_arg = val
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .and_then(|arr| arr.first())
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                match first_arg {
+                    Some(arg) => format!("{cmd} {arg}"),
+                    None => cmd,
+                }
+            });
+            let detail = first_str(val, &["description", "summary"])
+                .or_else(|| first_str(val, &["url", "endpoint"]))
+                .or(command_detail)
+                .or_else(|| transport.clone())
+                .unwrap_or_else(|| "MCP server".to_string());
+
+            Some(OpenClawMcpServerInfo {
+                name,
+                detail,
+                transport,
+                enabled: true,
+            })
+        })
+        .collect();
+
+    servers.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    servers
+}
+
+/// 从 `tools.catalog` 响应的分组中提取 MCP 服务信息。
+pub fn parse_mcp_servers_from_tools_catalog(payload: Option<&Value>) -> Vec<OpenClawMcpServerInfo> {
+    let mut servers: Vec<OpenClawMcpServerInfo> = extract_array(payload, &["groups"])
+        .into_iter()
+        .filter_map(|group| {
+            let source = first_str(group, &["source"]);
+            let id = first_str(group, &["id"]).unwrap_or_default();
+            if source.as_deref() != Some("mcp") && !id.starts_with("mcp:") {
+                return None;
+            }
+            let name = first_str(group, &["label"])
+                .unwrap_or_else(|| id.strip_prefix("mcp:").unwrap_or(&id).trim().to_string());
+            if name.is_empty() {
+                return None;
+            }
+            let tool_count = group
+                .get("tools")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let detail = match tool_count {
+                0 => "MCP server".to_string(),
+                1 => "1 tool".to_string(),
+                n => format!("{n} tools"),
+            };
+            let transport = first_str(group, &["transport", "type"]);
+            Some(OpenClawMcpServerInfo {
+                name,
+                detail,
+                transport,
+                enabled: true,
+            })
+        })
+        .collect();
+
+    servers.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    servers
 }

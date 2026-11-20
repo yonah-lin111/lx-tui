@@ -816,3 +816,154 @@ async fn send_chat_generates_unique_idempotency_keys_across_clients() {
     assert!(keys[0].len() <= 128 && keys[1].len() <= 128);
     server.abort();
 }
+
+#[tokio::test]
+async fn bootstrap_and_refresh_mention_catalog_are_non_blocking_and_non_fatal() {
+    let (url, server) = spawn_mock_gateway(|stream, _idx| async move {
+        let mut ws = accept_and_send_challenge(stream, false).await;
+        while let Some(Ok(Message::Text(text))) = ws.next().await {
+            let frame: WireFrame = serde_json::from_str(&text).unwrap();
+            let WireFrame::Request { id, method, params } = frame else {
+                continue;
+            };
+            match method.as_str() {
+                "connect" => {
+                    let res = json!({ "type": "res", "id": id, "ok": true, "payload": { "server": { "version": "2026.9.3" } } });
+                    let _ = ws.send(Message::Text(res.to_string().into())).await;
+                }
+                "skills.status" => {
+                    let agent = params
+                        .as_ref()
+                        .and_then(|p| p.get("agentId"))
+                        .and_then(Value::as_str);
+                    if agent == Some("lily") {
+                        let res = json!({
+                            "type": "res",
+                            "id": id,
+                            "ok": true,
+                            "payload": {
+                                "skills": [{ "name": "lily-skill", "description": "Lily only", "eligible": true }]
+                            }
+                        });
+                        let _ = ws.send(Message::Text(res.to_string().into())).await;
+                    } else {
+                        // 验证失败响应只记日志、不触发 RpcFailed
+                        let res = json!({
+                            "type": "res",
+                            "id": id,
+                            "ok": false,
+                            "error": { "code": "METHOD_NOT_FOUND", "message": "skills.status unavailable" }
+                        });
+                        let _ = ws.send(Message::Text(res.to_string().into())).await;
+                    }
+                }
+                "config.get" => {
+                    let res = json!({
+                        "type": "res",
+                        "id": id,
+                        "ok": true,
+                        "payload": {
+                            "config": {
+                                "mcp": {
+                                    "servers": {
+                                        "docs": { "url": "https://docs.example.com/mcp", "transport": "http" }
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    let _ = ws.send(Message::Text(res.to_string().into())).await;
+                }
+                "tools.catalog" => {
+                    let res = json!({
+                        "type": "res",
+                        "id": id,
+                        "ok": true,
+                        "payload": {
+                            "groups": [
+                                { "id": "mcp:linear", "source": "mcp", "label": "Linear", "tools": [{ "name": "list" }] }
+                            ]
+                        }
+                    });
+                    let _ = ws.send(Message::Text(res.to_string().into())).await;
+                }
+                _ => {
+                    let res = json!({ "type": "res", "id": id, "ok": true, "payload": {} });
+                    let _ = ws.send(Message::Text(res.to_string().into())).await;
+                }
+            }
+        }
+    })
+    .await;
+
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+    let client = OpenClawClient::spawn(
+        OpenClawSettings {
+            enabled: true,
+            gateway_url: url,
+            auth_token: "tok".to_string(),
+            ..OpenClawSettings::default()
+        },
+        ev_tx,
+    );
+
+    let _ = recv_matching(&mut ev_rx, |ev| {
+        matches!(ev, OpenClawEvent::CatalogLoaded { .. })
+    })
+    .await;
+
+    let cfg_mcp = recv_matching(&mut ev_rx, |ev| {
+        matches!(
+            ev,
+            OpenClawEvent::McpServersLoaded {
+                from_config: true,
+                ..
+            }
+        )
+    })
+    .await;
+    assert!(matches!(
+        cfg_mcp,
+        OpenClawEvent::McpServersLoaded { servers, .. } if servers.len() == 1 && servers[0].name == "docs"
+    ));
+
+    let tools_mcp = recv_matching(&mut ev_rx, |ev| {
+        matches!(
+            ev,
+            OpenClawEvent::McpServersLoaded {
+                from_config: false,
+                ..
+            }
+        )
+    })
+    .await;
+    assert!(matches!(
+        tools_mcp,
+        OpenClawEvent::McpServersLoaded { servers, .. } if servers.len() == 1 && servers[0].name == "Linear"
+    ));
+
+    client.send(OpenClawCommand::RefreshMentionCatalog {
+        agent_id: Some("lily".to_string()),
+    });
+
+    let lily_skills = recv_matching(
+        &mut ev_rx,
+        |ev| matches!(ev, OpenClawEvent::SkillsLoaded { agent_id, .. } if agent_id == "lily"),
+    )
+    .await;
+    assert!(matches!(
+        lily_skills,
+        OpenClawEvent::SkillsLoaded { skills, .. } if skills.len() == 1 && skills[0].name == "lily-skill"
+    ));
+
+    // 确保此前失败的 skills.status 没有发出 RpcFailed
+    while let Ok(ev) = ev_rx.try_recv() {
+        assert!(!matches!(
+            ev,
+            OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed { .. })
+        ));
+    }
+
+    client.send(OpenClawCommand::Shutdown);
+    server.abort();
+}

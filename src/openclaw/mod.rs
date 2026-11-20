@@ -19,8 +19,8 @@ pub use protocol::{
     GatewayPolicy, HelloOkInfo, OpenClawAgentInfo, OpenClawApprovalRequest, OpenClawCommandInfo,
     OpenClawCommandSource, OpenClawConnStatus, OpenClawCronJob, OpenClawCronRunRow,
     OpenClawDisconnectReason, OpenClawHistoryAttachment, OpenClawHistoryMessage,
-    OpenClawHistoryPage, OpenClawHistoryTool, OpenClawInFlightRun, OpenClawModelInfo,
-    OpenClawQuestionItem, OpenClawQuestionOption, OpenClawQuestionRequest, OpenClawSessionRow,
-    OpenClawTaskRow, OpenClawUsage, PROTOCOL_VERSION, RpcError, WireFrame, build_connect_request,
-    infer_agent_from_session_key,
+    OpenClawHistoryPage, OpenClawHistoryTool, OpenClawInFlightRun, OpenClawMcpServerInfo,
+    OpenClawModelInfo, OpenClawQuestionItem, OpenClawQuestionOption, OpenClawQuestionRequest,
+    OpenClawSessionRow, OpenClawSkillInfo, OpenClawTaskRow, OpenClawUsage, PROTOCOL_VERSION,
+    RpcError, WireFrame, build_connect_request, infer_agent_from_session_key,
 };

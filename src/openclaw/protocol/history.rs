@@ -323,7 +323,26 @@ pub(crate) fn extract_text_from_value(val: &Value) -> Option<String> {
             }
         }
         if let Some(content) = obj.get("content") {
-            return extract_text_from_value(content);
+            let extracted = extract_text_from_value(content);
+            if extracted.as_deref().is_some_and(|s| !s.is_empty()) {
+                return extracted;
+            }
+            if let Some(display) = obj
+                .get("openclawDisplayContent")
+                .and_then(extract_text_from_value)
+                .filter(|s| !s.is_empty())
+            {
+                return Some(display);
+            }
+            if extracted.is_some() && obj.get("message").is_none() {
+                return extracted;
+            }
+        } else if let Some(display) = obj
+            .get("openclawDisplayContent")
+            .and_then(extract_text_from_value)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(display);
         }
         if let Some(msg) = obj.get("message") {
             return extract_text_from_value(msg);

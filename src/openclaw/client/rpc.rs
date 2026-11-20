@@ -11,8 +11,9 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::openclaw::events::{OpenClawEvent, OpenClawRpcResult};
 use crate::openclaw::protocol::{
     RpcError, WireFrame, first_str, parse_agents_list, parse_chat_history, parse_commands_list,
-    parse_cron_list, parse_cron_runs, parse_models_list, parse_session_row, parse_sessions_list,
-    parse_tasks_list,
+    parse_cron_list, parse_cron_runs, parse_mcp_servers_from_config,
+    parse_mcp_servers_from_tools_catalog, parse_models_list, parse_session_row,
+    parse_sessions_list, parse_skills_status, parse_tasks_list,
 };
 
 use super::OpenClawCommand;
@@ -321,6 +322,9 @@ pub(super) async fn dispatch_rpc_command<S>(
             )
             .await;
         }
+        OpenClawCommand::RefreshMentionCatalog { agent_id } => {
+            send_mention_catalog_rpcs(ws_tx, seq_id, pending, agent_id.as_deref()).await;
+        }
         OpenClawCommand::RefreshTasksAndCron => {
             let id1 = next_id(seq_id);
             send_tracked(
@@ -530,6 +534,64 @@ async fn send_tracked<S>(
     );
 }
 
+pub(super) async fn send_mention_catalog_rpcs<S>(
+    ws_tx: &mut S,
+    seq_id: &mut u64,
+    pending: &mut HashMap<String, PendingRpc>,
+    agent_id: Option<&str>,
+) where
+    S: futures::Sink<Message> + Unpin,
+{
+    let resolved_agent = agent_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string();
+    let agent_params = if resolved_agent.is_empty() {
+        json!({})
+    } else {
+        json!({ "agentId": resolved_agent })
+    };
+
+    let specs = [
+        (
+            "skills.status",
+            agent_params.clone(),
+            PendingKind::SkillsStatus {
+                agent_id: resolved_agent.clone(),
+            },
+        ),
+        ("config.get", json!({}), PendingKind::ConfigGetMcp),
+        (
+            "tools.catalog",
+            agent_params,
+            PendingKind::ToolsCatalogMcp {
+                agent_id: resolved_agent,
+            },
+        ),
+    ];
+
+    for (method, params, kind) in specs {
+        let id = next_id(seq_id);
+        if send_wire_req(ws_tx, &id, method, Some(params))
+            .await
+            .is_ok()
+        {
+            pending.insert(
+                id,
+                PendingRpc {
+                    op: method,
+                    kind,
+                    sent_at: Instant::now(),
+                    timeout: DEFAULT_RPC_TIMEOUT,
+                },
+            );
+        } else {
+            tracing::debug!(op = method, "failed to send openclaw mention catalog RPC");
+        }
+    }
+}
+
 pub(super) async fn send_wire_req<S>(
     ws_tx: &mut S,
     id: &str,
@@ -567,6 +629,15 @@ pub(super) fn handle_rpc_response(
             tracing::warn!(op = entry.op, %message, "openclaw bootstrap RPC failed");
             bootstrap.pending = bootstrap.pending.saturating_sub(1);
             bootstrap.maybe_emit(event_tx);
+            return;
+        }
+        if matches!(
+            entry.kind,
+            PendingKind::SkillsStatus { .. }
+                | PendingKind::ConfigGetMcp
+                | PendingKind::ToolsCatalogMcp { .. }
+        ) {
+            tracing::debug!(op = entry.op, %message, "openclaw mention catalog RPC failed");
             return;
         }
         let session_key = pending_session_key(&entry.kind);
@@ -607,6 +678,26 @@ pub(super) fn handle_rpc_response(
             let _ = event_tx.send(OpenClawEvent::CommandsLoaded {
                 agent_id,
                 commands: parse_commands_list(payload),
+            });
+        }
+        PendingKind::SkillsStatus { agent_id } => {
+            let _ = event_tx.send(OpenClawEvent::SkillsLoaded {
+                agent_id,
+                skills: parse_skills_status(payload),
+            });
+        }
+        PendingKind::ConfigGetMcp => {
+            let _ = event_tx.send(OpenClawEvent::McpServersLoaded {
+                agent_id: None,
+                from_config: true,
+                servers: parse_mcp_servers_from_config(payload),
+            });
+        }
+        PendingKind::ToolsCatalogMcp { agent_id } => {
+            let _ = event_tx.send(OpenClawEvent::McpServersLoaded {
+                agent_id: Some(agent_id),
+                from_config: false,
+                servers: parse_mcp_servers_from_tools_catalog(payload),
             });
         }
         PendingKind::SessionCreate => {
@@ -759,7 +850,8 @@ pub(super) fn emit_disconnected_rpc_error(
         OpenClawCommand::RemoveCron { .. } => ("cron.remove", None),
         OpenClawCommand::ResolveApproval { .. } => ("exec.approval.resolve", None),
         OpenClawCommand::ResolveQuestion { .. } => ("question.resolve", None),
-        OpenClawCommand::Reconfigure(_)
+        OpenClawCommand::RefreshMentionCatalog { .. }
+        | OpenClawCommand::Reconfigure(_)
         | OpenClawCommand::ReconnectNow
         | OpenClawCommand::Shutdown => return,
     };
