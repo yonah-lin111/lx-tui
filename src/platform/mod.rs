@@ -51,6 +51,9 @@ pub use raw_image::{
 mod reveal;
 pub use reveal::{open_browser, reveal_in_file_manager};
 
+pub mod notify;
+pub use notify::{sanitize_notification_text, send_desktop_notification};
+
 /// 是否开发环境（与 `db` 的数据库路径判定同一口径）。
 ///
 /// 锁目录必须与数据库同环境，避免 dev 与生产实例互相看不见对方的锁。
