@@ -1,5 +1,6 @@
 //! OpenClaw Gateway 事件桥接：将应用层 `Effect` 分派到后台 WS 客户端，并回投领域事件。
 
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use tokio::sync::mpsc;
@@ -14,7 +15,8 @@ use crate::config::openclaw::{
 };
 use crate::openclaw::attachments::pack_attachments;
 use crate::openclaw::{
-    OpenClawClient, OpenClawCommand, OpenClawConnStatus, OpenClawDisconnectReason,
+    GatewayPolicy, OpenClawClient, OpenClawCommand, OpenClawConnStatus, OpenClawDisconnectReason,
+    OpenClawEvent,
 };
 use crate::settings::service::OpenClawRuntimeSummary;
 use crate::tiling::PaneId;
@@ -23,32 +25,157 @@ use crate::ui::text;
 use super::ChatStreams;
 use crate::event::AppEvent;
 
-/// OpenClaw Gateway 后台客户端桥接句柄：负责转发 RPC 指令、阻塞打包附件与触发系统通知。
+#[derive(Debug)]
+struct BridgeActivation {
+    client: Option<OpenClawClient>,
+    last_settings: OpenClawSettings,
+    last_effective_enabled: bool,
+    last_effective: Option<OpenClawSettings>,
+    last_has_automation_pane: bool,
+}
+
+/// OpenClaw Gateway 后台客户端桥接句柄：负责按激活策略启停、转发 RPC 指令、阻塞打包附件与触发系统通知。
 #[derive(Debug, Clone)]
 pub struct OpenClawBridge {
-    client: OpenClawClient,
+    inner: Arc<Mutex<BridgeActivation>>,
     event_tx: mpsc::UnboundedSender<AppEvent>,
 }
 
 impl OpenClawBridge {
-    /// 启动后台 `OpenClawClient` 并建立 `OpenClawEvent -> AppEvent::OpenClaw` 转发任务。
-    pub fn spawn(initial: OpenClawSettings, event_tx: mpsc::UnboundedSender<AppEvent>) -> Self {
+    fn spawn_client(
+        initial: OpenClawSettings,
+        event_tx: mpsc::UnboundedSender<AppEvent>,
+    ) -> OpenClawClient {
         let (oc_tx, mut oc_rx) = mpsc::unbounded_channel();
         let client = OpenClawClient::spawn(initial, oc_tx);
-        let forward_tx = event_tx.clone();
         tokio::spawn(async move {
             while let Some(event) = oc_rx.recv().await {
-                if forward_tx.send(AppEvent::OpenClaw(event)).is_err() {
+                if event_tx.send(AppEvent::OpenClaw(event)).is_err() {
                     break;
                 }
             }
         });
-        Self { client, event_tx }
+        client
     }
 
-    /// 热更新 OpenClaw 配置并通知后台 WS 客户端重连。
+    /// 携带当前工作区/单窗口是否存在 Automation 窗格的状态启动桥接。
+    pub fn spawn_with_activation(
+        initial: OpenClawSettings,
+        has_automation_pane: bool,
+        event_tx: mpsc::UnboundedSender<AppEvent>,
+    ) -> Self {
+        let mut bridge = Self {
+            inner: Arc::new(Mutex::new(BridgeActivation {
+                client: None,
+                last_settings: initial.clone(),
+                last_effective_enabled: false,
+                last_effective: None,
+                last_has_automation_pane: has_automation_pane,
+            })),
+            event_tx,
+        };
+        bridge.sync_activation(&initial, has_automation_pane);
+        bridge
+    }
+
+    /// 按 `enabled && (background_connect || has_automation_pane)` 动态启停后台 WS 连接；
+    /// 等效配置未变化时为 O(1) 空操作，离开 Automation 且关闭后台常驻时立即断连释放资源。
+    pub fn sync_activation(&mut self, settings: &OpenClawSettings, has_automation_pane: bool) {
+        self.apply_activation(settings, has_automation_pane);
+    }
+
+    /// 热更新 OpenClaw 配置并按当前激活策略决定重连或保持休眠。
     pub fn reconfigure(&self, settings: OpenClawSettings) {
-        self.client.send(OpenClawCommand::Reconfigure(settings));
+        let has_automation_pane = {
+            let inner = match self.inner.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            inner.last_has_automation_pane
+        };
+        self.apply_activation(&settings, has_automation_pane);
+    }
+
+    fn apply_activation(&self, settings: &OpenClawSettings, has_automation_pane: bool) {
+        let should_connect =
+            settings.enabled && (settings.background_connect || has_automation_pane);
+        let effective = OpenClawSettings {
+            enabled: should_connect,
+            ..settings.clone()
+        };
+        let mut inner = match self.inner.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let raw_enabled_changed = inner.last_settings.enabled != settings.enabled;
+        let first_sync = inner.last_effective.is_none();
+        inner.last_settings = settings.clone();
+        inner.last_has_automation_pane = has_automation_pane;
+        if inner.last_effective.as_ref() == Some(&effective) {
+            if !settings.enabled && raw_enabled_changed && inner.client.is_none() {
+                let _ = self
+                    .event_tx
+                    .send(AppEvent::OpenClaw(OpenClawEvent::ConnectionChanged {
+                        status: OpenClawConnStatus::Disconnected(
+                            OpenClawDisconnectReason::Disabled,
+                        ),
+                        server_version: None,
+                        policy: GatewayPolicy::default(),
+                    }));
+            }
+            return;
+        }
+        inner.last_effective = Some(effective.clone());
+        inner.last_effective_enabled = should_connect;
+        if should_connect {
+            if let Some(client) = inner.client.as_ref() {
+                client.send(OpenClawCommand::Reconfigure(effective));
+            } else {
+                inner.client = Some(Self::spawn_client(effective, self.event_tx.clone()));
+            }
+        } else if let Some(client) = inner.client.as_ref() {
+            client.send(OpenClawCommand::Reconfigure(effective));
+        } else if !settings.enabled && (first_sync || raw_enabled_changed) {
+            let _ = self
+                .event_tx
+                .send(AppEvent::OpenClaw(OpenClawEvent::ConnectionChanged {
+                    status: OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::Disabled),
+                    server_version: None,
+                    policy: GatewayPolicy::default(),
+                }));
+        }
+    }
+
+    fn client(&self) -> Option<OpenClawClient> {
+        let inner = match self.inner.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        inner.client.clone()
+    }
+
+    fn send_command(&self, command: OpenClawCommand) {
+        if let Some(client) = self.client() {
+            client.send(command);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_client_spawned(&self) -> bool {
+        let inner = match self.inner.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        inner.client.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_effective_enabled(&self) -> bool {
+        let inner = match self.inner.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        inner.last_effective_enabled
     }
 
     /// 将 OpenClaw `Effect` 分派到后台 Gateway 客户端或阻塞工作线程。
@@ -65,7 +192,7 @@ impl OpenClawBridge {
             } => {
                 let resolved_agent = non_empty_string(agent_id);
                 if attachment_paths.is_empty() {
-                    self.client.send(OpenClawCommand::SendChat {
+                    self.send_command(OpenClawCommand::SendChat {
                         session_key: session_key.clone(),
                         agent_id: resolved_agent,
                         message: message.clone(),
@@ -76,7 +203,9 @@ impl OpenClawBridge {
                     return;
                 }
 
-                let client = self.client.clone();
+                let Some(client) = self.client() else {
+                    return;
+                };
                 let event_tx = self.event_tx.clone();
                 let policy = state.openclaw.policy.clone();
                 let pane = *pane;
@@ -111,8 +240,9 @@ impl OpenClawBridge {
                     });
                 });
             }
-            Effect::OpenClawCreateSession { pane: _, agent_id } => {
-                self.client.send(OpenClawCommand::CreateSession {
+            Effect::OpenClawCreateSession { pane, agent_id } => {
+                self.send_command(OpenClawCommand::CreateSession {
+                    pane: Some(*pane),
                     agent_id: non_empty_string(agent_id),
                 });
             }
@@ -121,25 +251,29 @@ impl OpenClawBridge {
                 session_key,
                 run_id,
             } => {
-                self.client.send(OpenClawCommand::AbortChat {
+                self.send_command(OpenClawCommand::AbortChat {
                     session_key: session_key.clone(),
                     run_id: run_id.clone(),
                 });
             }
-            Effect::OpenClawListSessions { pane: _, agent_id } => {
-                self.client.send(OpenClawCommand::ListSessions {
+            Effect::OpenClawListSessions { pane, agent_id } => {
+                self.send_command(OpenClawCommand::ListSessions {
+                    pane: Some(*pane),
                     agent_id: non_empty_opt(agent_id.as_deref()),
                 });
             }
             Effect::OpenClawLoadHistory {
-                pane: _,
+                pane,
                 session_key,
                 agent_id,
+                silent,
             } => {
-                self.client.send(OpenClawCommand::LoadHistory {
+                self.send_command(OpenClawCommand::LoadHistory {
+                    pane: Some(*pane),
                     session_key: session_key.clone(),
                     agent_id: non_empty_opt(agent_id.as_deref()),
                     limit: None,
+                    silent: *silent,
                 });
             }
             Effect::OpenClawPatchSession {
@@ -148,7 +282,7 @@ impl OpenClawBridge {
                 label,
                 model,
             } => {
-                self.client.send(OpenClawCommand::PatchSession {
+                self.send_command(OpenClawCommand::PatchSession {
                     key: session_key.clone(),
                     label: label.clone(),
                     model: model.clone(),
@@ -158,7 +292,7 @@ impl OpenClawBridge {
                 pane: _,
                 session_key,
             } => {
-                self.client.send(OpenClawCommand::DeleteSession {
+                self.send_command(OpenClawCommand::DeleteSession {
                     key: session_key.clone(),
                 });
             }
@@ -167,7 +301,7 @@ impl OpenClawBridge {
                 session_key,
                 agent_id,
             } => {
-                self.client.send(OpenClawCommand::ResetSession {
+                self.send_command(OpenClawCommand::ResetSession {
                     key: session_key.clone(),
                     agent_id: non_empty_opt(agent_id.as_deref()),
                 });
@@ -176,7 +310,7 @@ impl OpenClawBridge {
                 pane: _,
                 session_key,
             } => {
-                self.client.send(OpenClawCommand::CompactSession {
+                self.send_command(OpenClawCommand::CompactSession {
                     key: session_key.clone(),
                 });
             }
@@ -187,86 +321,78 @@ impl OpenClawBridge {
                 entry_id,
                 refill_text: _,
             } => {
-                self.client.send(OpenClawCommand::RewindSession {
+                self.send_command(OpenClawCommand::RewindSession {
                     key: session_key.clone(),
                     agent_id: non_empty_opt(agent_id.as_deref()),
                     entry_id: entry_id.clone(),
                 });
             }
             Effect::OpenClawForkSession {
-                pane: _,
+                pane,
                 session_key,
                 agent_id,
                 entry_id,
                 refill_text: _,
             } => {
-                self.client.send(OpenClawCommand::ForkSession {
+                self.send_command(OpenClawCommand::ForkSession {
+                    pane: Some(*pane),
                     key: session_key.clone(),
                     agent_id: non_empty_opt(agent_id.as_deref()),
                     entry_id: entry_id.clone(),
                 });
             }
-            Effect::OpenClawRefreshCommands {
-                agent_id,
-                session_key,
-            } => {
-                self.client.send(OpenClawCommand::RefreshCommands {
-                    agent_id: agent_id.clone(),
-                    session_key: session_key.clone(),
-                });
-            }
             Effect::OpenClawRefreshMentionCatalog { agent_id } => {
-                self.client.send(OpenClawCommand::RefreshMentionCatalog {
+                self.send_command(OpenClawCommand::RefreshMentionCatalog {
                     agent_id: agent_id.clone(),
                 });
             }
             Effect::OpenClawRefreshTasksAndCron => {
-                self.client.send(OpenClawCommand::RefreshTasksAndCron);
+                self.send_command(OpenClawCommand::RefreshTasksAndCron);
             }
             Effect::OpenClawLoadCronRuns { job_id } => {
-                self.client.send(OpenClawCommand::LoadCronRuns {
+                self.send_command(OpenClawCommand::LoadCronRuns {
                     job_id: job_id.clone(),
                 });
             }
             Effect::OpenClawCancelTask { task_id } => {
-                self.client.send(OpenClawCommand::CancelTask {
+                self.send_command(OpenClawCommand::CancelTask {
                     task_id: task_id.clone(),
                 });
             }
             Effect::OpenClawRetryTask { task_id } => {
-                self.client.send(OpenClawCommand::RetryTask {
+                self.send_command(OpenClawCommand::RetryTask {
                     task_id: task_id.clone(),
                 });
             }
             Effect::OpenClawDismissTask { task_id } => {
-                self.client.send(OpenClawCommand::DismissTask {
+                self.send_command(OpenClawCommand::DismissTask {
                     task_id: task_id.clone(),
                 });
             }
             Effect::OpenClawRunCronNow { job_id } => {
-                self.client.send(OpenClawCommand::RunCronNow {
+                self.send_command(OpenClawCommand::RunCronNow {
                     job_id: job_id.clone(),
                 });
             }
             Effect::OpenClawToggleCron { job_id, enabled } => {
-                self.client.send(OpenClawCommand::ToggleCron {
+                self.send_command(OpenClawCommand::ToggleCron {
                     job_id: job_id.clone(),
                     enabled: *enabled,
                 });
             }
             Effect::OpenClawRemoveCron { job_id } => {
-                self.client.send(OpenClawCommand::RemoveCron {
+                self.send_command(OpenClawCommand::RemoveCron {
                     job_id: job_id.clone(),
                 });
             }
             Effect::OpenClawResolveApproval { id, decision } => {
-                self.client.send(OpenClawCommand::ResolveApproval {
+                self.send_command(OpenClawCommand::ResolveApproval {
                     id: id.clone(),
                     decision: decision.clone(),
                 });
             }
             Effect::OpenClawResolveQuestion { id, answers } => {
-                self.client.send(OpenClawCommand::ResolveQuestion {
+                self.send_command(OpenClawCommand::ResolveQuestion {
                     id: id.clone(),
                     answers: answers.clone(),
                 });
@@ -280,7 +406,7 @@ impl OpenClawBridge {
                 });
             }
             Effect::OpenClawReconnect => {
-                self.client.send(OpenClawCommand::ReconnectNow);
+                self.send_command(OpenClawCommand::ReconnectNow);
             }
             Effect::SendDesktopNotification { title, body } => {
                 let title = title.clone();
@@ -298,7 +424,7 @@ impl OpenClawBridge {
 
     /// 停止后台 Gateway WS 客户端。
     pub fn shutdown(&self) {
-        self.client.send(OpenClawCommand::Shutdown);
+        self.send_command(OpenClawCommand::Shutdown);
     }
 }
 

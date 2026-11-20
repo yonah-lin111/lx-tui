@@ -325,3 +325,68 @@ fn effective_connection_params_falls_back_only_when_token_empty_and_url_default(
         )
     );
 }
+
+#[test]
+fn resolve_connection_params_allows_empty_token_when_local_auth_mode_is_none() {
+    let none_detection = LocalOpenClawDetection {
+        config_path: PathBuf::from("/tmp/.openclaw/openclaw.json"),
+        installed: true,
+        gateway_url: "ws://127.0.0.1:19123".to_string(),
+        auth_mode: Some("none".to_string()),
+        auth_token: None,
+        default_agent: Some("main".to_string()),
+        configured_agents: vec!["main".to_string()],
+    };
+
+    let default_settings = OpenClawSettings::default();
+    assert_eq!(
+        resolve_connection_params_with_detection(&default_settings, Some(&none_detection)),
+        EffectiveOpenClawConnection {
+            gateway_url: "ws://127.0.0.1:19123".to_string(),
+            auth_token: String::new(),
+            used_auto_detect: true,
+            allow_empty_token: true,
+        }
+    );
+
+    let saved_local_settings = OpenClawSettings {
+        gateway_url: "ws://127.0.0.1:19123".to_string(),
+        ..OpenClawSettings::default()
+    };
+    assert_eq!(
+        resolve_connection_params_with_detection(&saved_local_settings, Some(&none_detection)),
+        EffectiveOpenClawConnection {
+            gateway_url: "ws://127.0.0.1:19123".to_string(),
+            auth_token: String::new(),
+            used_auto_detect: false,
+            allow_empty_token: true,
+        }
+    );
+
+    let custom_remote = OpenClawSettings {
+        gateway_url: "ws://127.0.0.1:29999".to_string(),
+        ..OpenClawSettings::default()
+    };
+    assert_eq!(
+        resolve_connection_params_with_detection(&custom_remote, Some(&none_detection)),
+        EffectiveOpenClawConnection {
+            gateway_url: "ws://127.0.0.1:29999".to_string(),
+            auth_token: String::new(),
+            used_auto_detect: false,
+            allow_empty_token: false,
+        }
+    );
+}
+
+#[test]
+fn token_preview_redacts_and_formats_lengths_safely() {
+    assert_eq!(token_preview(""), None);
+    assert_eq!(token_preview("   "), None);
+    assert_eq!(token_preview("abc"), Some("••••".to_string()));
+    assert_eq!(token_preview("1234567"), Some("••••".to_string()));
+    assert_eq!(token_preview("12345678"), Some("1234...5678".to_string()));
+    assert_eq!(
+        token_preview("  secret-gateway-token  "),
+        Some("secr...oken".to_string())
+    );
+}

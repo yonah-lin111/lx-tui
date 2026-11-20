@@ -66,9 +66,7 @@ pub use openclaw_tasks::{
     OpenClawAlertAction, OpenClawTaskHit, draw_alert_banner, openclaw_alert_hit,
     openclaw_alert_rect,
 };
-#[cfg(test)]
-use page_layout::layout_with_openclaw;
-use page_layout::{Layout, history_bottom, layout};
+use page_layout::{Layout, history_bottom, layout, layout_with_openclaw};
 #[allow(unused_imports)] // 供上层任务区布局查询复用。
 pub use page_layout::{TaskRects, task_rects};
 
@@ -264,10 +262,22 @@ pub(crate) fn ask_wheel_zone(
 
 /// 命中测试：坐标落在某个入口标签内则返回该入口。
 ///
-/// 入口区在后台任务面板打开时由 [`layout`] 置空（面板接管了那块区域），
+/// 入口区在后台任务面板打开时由 [`layout_with_openclaw`] 置空（面板接管了那块区域），
 /// 因此这里自然拿不到命中——点击不会再穿透到 agent 切换。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn entry_hit(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<LxEntry> {
-    layout(area, lx)
+    entry_hit_with_openclaw(area, lx, None, column, row)
+}
+
+/// 携带 OpenClaw 运行态上下文的入口标签命中测试（避免未连接引导卡高度差导致小屏坐标漂移）。
+pub fn entry_hit_with_openclaw(
+    area: Rect,
+    lx: &Lx,
+    openclaw: Option<OpenClawUiContext<'_>>,
+    column: u16,
+    row: u16,
+) -> Option<LxEntry> {
+    layout_with_openclaw(area, lx, openclaw)
         .entries
         .into_iter()
         .find(|(_, rect)| rect.contains((column, row).into()))

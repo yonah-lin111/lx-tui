@@ -8,6 +8,12 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
     let crossing = state
         .pane_anywhere(id)
         .is_some_and(|pane| pane.lx.entry != entry);
+    let was_remote = state.pane_anywhere(id).is_some_and(|pane| {
+        matches!(
+            pane.lx.entry,
+            crate::app::state::LxEntry::Automation | crate::app::state::LxEntry::AiWeb
+        )
+    });
     if crossing
         && state
             .pane_anywhere(id)
@@ -17,7 +23,7 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
     }
     let default_agent = state.openclaw.default_agent_id(&state.openclaw_config);
     let openclaw_connected = state.openclaw.is_connected();
-    let mut refresh_agent_cmds: Option<String> = None;
+    let mut refresh_agent_catalog: Option<String> = None;
 
     if let Some(pane) = state.pane_mut_anywhere(id) {
         pane.lx.text_paste_cancel();
@@ -25,6 +31,7 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
         if crossing {
             pane.lx.slash = None;
             pane.lx.ask = None;
+            pane.lx.approvals.clear();
             pane.lx.chat.reset_session_view();
             pane.lx.clear_agents();
             pane.lx.compact.reset();
@@ -36,6 +43,11 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
             pane.lx.ai_web_edit_cloud_files.clear();
             pane.lx.openclaw.reset_session();
             pane.lx.chat.loading_session = false;
+            if was_remote {
+                pane.lx.chat.request = crate::app::state::RequestState::Idle;
+                pane.lx.chat.status.streaming = false;
+                pane.lx.openclaw.active_run_id = None;
+            }
         }
         pane.lx.entry = entry;
         match entry {
@@ -54,19 +66,13 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
                     pane.lx.openclaw.selected_agent = default_agent;
                 }
                 if openclaw_connected {
-                    refresh_agent_cmds = Some(pane.lx.openclaw.selected_agent.clone());
+                    refresh_agent_catalog = Some(pane.lx.openclaw.selected_agent.clone());
                 }
             }
             _ => {}
         }
     }
-    if let Some(agent_id) = refresh_agent_cmds {
-        state
-            .effects
-            .push(crate::app::effects::Effect::OpenClawRefreshCommands {
-                agent_id: Some(agent_id.clone()),
-                session_key: None,
-            });
+    if let Some(agent_id) = refresh_agent_catalog {
         state
             .effects
             .push(crate::app::effects::Effect::OpenClawRefreshMentionCatalog {
@@ -81,7 +87,7 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
     super::super::workspace::mark_pane_layout_dirty(state, id);
 }
 
-/// 切换 `Automation` 模式下选中的 OpenClaw Agent，按需重置当前会话并刷新动态命令目录。
+/// 切换 `Automation` 模式下选中的 OpenClaw Agent，按需重置当前会话并刷新 `@` 引用目录。
 pub fn set_openclaw_agent(state: &mut AppState, pane: PaneId, agent_id: String) {
     let trimmed = agent_id.trim().to_string();
     if trimmed.is_empty() {
@@ -107,18 +113,15 @@ pub fn set_openclaw_agent(state: &mut AppState, pane: PaneId, agent_id: String) 
         target.lx.slash = None;
         target.lx.chat.reset_session_view();
         target.lx.openclaw.reset_session();
+        target.lx.chat.request = crate::app::state::RequestState::Idle;
+        target.lx.chat.status.streaming = false;
+        target.lx.openclaw.active_run_id = None;
         target.lx.compact.reset();
         target.lx.clear_rewind();
         target.lx.ask = None;
         target.lx.approvals.clear();
     }
     if state.openclaw.is_connected() {
-        state
-            .effects
-            .push(crate::app::effects::Effect::OpenClawRefreshCommands {
-                agent_id: Some(trimmed.clone()),
-                session_key: None,
-            });
         state
             .effects
             .push(crate::app::effects::Effect::OpenClawRefreshMentionCatalog {

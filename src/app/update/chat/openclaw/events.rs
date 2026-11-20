@@ -44,7 +44,6 @@ pub fn handle_openclaw_event(state: &mut AppState, event: OpenClawEvent) -> bool
         OpenClawEvent::CatalogLoaded {
             agents,
             models,
-            commands,
             sessions,
             tasks,
             cron_jobs,
@@ -56,18 +55,6 @@ pub fn handle_openclaw_event(state: &mut AppState, event: OpenClawEvent) -> bool
             state.openclaw.cron_jobs = cron_jobs;
 
             let default_agent = state.openclaw.default_agent_id(&state.openclaw_config);
-            if !commands.is_empty() {
-                state
-                    .openclaw
-                    .commands_by_agent
-                    .insert(default_agent.clone(), commands.clone());
-                state
-                    .openclaw
-                    .commands_by_agent
-                    .entry(String::new())
-                    .or_insert(commands);
-            }
-
             for pane in state.all_pane_ids() {
                 if let Some(target) = state.pane_mut_anywhere(pane)
                     && target.lx.entry == LxEntry::Automation
@@ -76,12 +63,9 @@ pub fn handle_openclaw_event(state: &mut AppState, event: OpenClawEvent) -> bool
                     target.lx.openclaw.selected_agent = default_agent.clone();
                 }
             }
+            crate::app::update::chat::openclaw_tasks::clamp_open_tasks_panels(state);
             sync_all_automation_mentions(state);
             refresh_all_automation_statuses(state);
-            true
-        }
-        OpenClawEvent::CommandsLoaded { agent_id, commands } => {
-            state.openclaw.commands_by_agent.insert(agent_id, commands);
             true
         }
         OpenClawEvent::SkillsLoaded { agent_id, skills } => {
@@ -229,6 +213,7 @@ pub fn handle_openclaw_event(state: &mut AppState, event: OpenClawEvent) -> bool
                     job.last_summary = summary.clone();
                 }
             }
+            crate::app::update::chat::openclaw_tasks::clamp_open_tasks_panels(state);
             crate::app::update::chat::openclaw_tasks::on_openclaw_cron_event(
                 state,
                 &job_id,
@@ -273,6 +258,7 @@ pub fn handle_openclaw_event(state: &mut AppState, event: OpenClawEvent) -> bool
                     );
                 }
             }
+            crate::app::update::chat::openclaw_tasks::clamp_open_tasks_panels(state);
             refresh_all_automation_statuses(state);
             true
         }
@@ -680,6 +666,18 @@ fn on_chat_terminal(
     let mut changed = false;
 
     for pane in panes {
+        if !run_id.is_empty()
+            && state.pane_anywhere(pane).is_some_and(|target| {
+                target
+                    .lx
+                    .openclaw
+                    .active_run_id
+                    .as_deref()
+                    .is_some_and(|active| !active.is_empty() && active != run_id)
+            })
+        {
+            continue;
+        }
         if final_payload_text.is_some()
             && state
                 .pane_anywhere(pane)
@@ -773,6 +771,30 @@ fn on_chat_terminal(
             target.lx.chat.stop_armed_at = None;
             target.lx.openclaw.active_run_id = None;
             target.lx.openclaw.phase_status = None;
+            if matches!(
+                outcome,
+                ChatTerminalOutcome::Aborted | ChatTerminalOutcome::Error { .. }
+            ) {
+                let bound_sid = target.lx.chat.session_id.clone();
+                target
+                    .lx
+                    .approvals
+                    .retain(|a| bound_sid.as_deref() != Some(a.key.session.as_str()));
+                target
+                    .lx
+                    .openclaw
+                    .pending_approval_map
+                    .retain(|call_id, _| target.lx.approvals.iter().any(|a| &a.call_id == call_id));
+                if target
+                    .lx
+                    .ask
+                    .as_ref()
+                    .is_some_and(|ask| bound_sid.as_deref() == Some(ask.key.session.as_str()))
+                {
+                    target.lx.ask = None;
+                    target.lx.openclaw.pending_question_id = None;
+                }
+            }
 
             if matches!(outcome, ChatTerminalOutcome::Final) {
                 target.lx.openclaw.queued.pop_front()
@@ -807,6 +829,17 @@ fn on_chat_terminal(
                 generation,
                 false,
             );
+        } else if matches!(outcome, ChatTerminalOutcome::Final) {
+            let agent_id = state
+                .pane_anywhere(pane)
+                .map(|p| resolved_agent_id(state, &p.lx))
+                .unwrap_or_else(|| "main".to_string());
+            state.effects.push(Effect::OpenClawLoadHistory {
+                pane,
+                session_key: session_key.to_string(),
+                agent_id: Some(agent_id),
+                silent: true,
+            });
         } else if !matches!(outcome, ChatTerminalOutcome::Final)
             && state
                 .pane_anywhere(pane)
@@ -839,6 +872,12 @@ fn on_session_changed(
             if let Some(target) = state.pane_mut_anywhere(pane) {
                 target.lx.chat.reset_session_view();
                 target.lx.openclaw.reset_session();
+                target.lx.chat.request = RequestState::Idle;
+                target.lx.chat.status.streaming = false;
+                target.lx.ask = None;
+                target.lx.approvals.clear();
+                target.lx.compact.reset();
+                target.lx.clear_rewind();
             }
             crate::app::update::chat::refresh_lx_status(state, pane);
         }
@@ -910,6 +949,7 @@ fn on_session_operation(
                     pane,
                     session_key: session_key.to_string(),
                     agent_id,
+                    silent: false,
                 });
             }
         }

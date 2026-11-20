@@ -350,6 +350,7 @@ fn openclaw_view_dom_ids_and_no_external_urls() {
         "openclaw-token-toggle",
         "openclaw-detect-btn",
         "openclaw-test-btn",
+        "openclaw-clear-token-btn",
         "openclaw-test-result",
         "openclaw-agent-host",
         "openclaw-in-app-alerts",
@@ -395,8 +396,9 @@ const source = fs.readFileSync(scriptPath, 'utf8');
 const elements = {
   'openclaw-enabled': { checked: true },
   'openclaw-url': { value: '' },
-  'openclaw-token': { value: '', type: 'password' },
+  'openclaw-token': { value: '', type: 'password', placeholder: '' },
   'openclaw-token-toggle': { classList: { toggle() {}, remove() {} }, setAttribute() {} },
+  'openclaw-clear-token-btn': { classList: { toggle() {} }, disabled: true },
   'openclaw-agent-host': {},
   'openclaw-in-app-alerts': { checked: true },
   'openclaw-desktop-notify': { checked: true },
@@ -421,7 +423,9 @@ const apiResponses = [
       desktop_notifications: true,
       enabled: true,
       gateway_url: 'ws://127.0.0.1:18789',
-      in_app_alerts: true
+      has_token: true,
+      in_app_alerts: true,
+      token_preview: 'my-s...-tok'
     },
     detected: { installed: true, configured_agents: ['main', 'lily'], has_token: true },
     runtime_status: null,
@@ -445,13 +449,15 @@ const apiResponses = [
   {
     ok: true,
     config: {
-      auth_token: 'tok-local',
+      auth_token: '',
       background_connect: true,
       default_agent: 'lily',
       desktop_notifications: true,
       enabled: true,
       gateway_url: 'ws://127.0.0.1:18789',
-      in_app_alerts: true
+      has_token: true,
+      in_app_alerts: true,
+      token_preview: 'tok-...ocal'
     },
     detected: { installed: true, configured_agents: ['main', 'lily'], has_token: true },
     runtime_status: null
@@ -496,6 +502,15 @@ vm.runInContext(source, context, { filename: scriptPath });
 vm.runInContext(`(async () => {
   await loadOpenClaw();
   assert.equal(openclawDirty(), false, 'GET /api/openclaw payload must stay clean');
+  assert.equal(elements['openclaw-token'].value, '');
+  assert.ok(elements['openclaw-token'].placeholder.includes('my-s...-tok'));
+  assert.equal(elements['openclaw-clear-token-btn'].disabled, false);
+
+  clearOpenClawToken();
+  assert.equal(openclawDirty(), true, 'clearOpenClawToken must mark OpenClaw dirty');
+  resetOpenClaw();
+  assert.equal(openclawDirty(), false, 'resetOpenClaw must restore saved token state');
+  assert.ok(elements['openclaw-token'].placeholder.includes('my-s...-tok'));
 
   await detectLocalOpenClaw();
   assert.equal(openclawDirty(), true, 'detectLocalOpenClaw must mark OpenClaw dirty');
@@ -513,6 +528,8 @@ vm.runInContext(`(async () => {
 
   await saveOpenClaw();
   assert.equal(openclawDirty(), false, 'saveOpenClaw must clear dirty state');
+  assert.equal(elements['openclaw-token'].value, '', 'saveOpenClaw must keep input empty after redacted response');
+  assert.ok(elements['openclaw-token'].placeholder.includes('tok-...ocal'));
 })()`, context).catch((err) => {
   console.error(err);
   process.exit(1);

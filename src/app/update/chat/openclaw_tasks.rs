@@ -166,6 +166,29 @@ fn tab_item_count(state: &AppState, pane: PaneId, panel: &OpenClawTaskPanel) -> 
     }
 }
 
+/// 当后台任务或 Cron 列表更新后，钳制所有已打开 `/tasks` 面板的选中索引与滚动窗口。
+pub fn clamp_open_tasks_panels(state: &mut AppState) {
+    for pane in state.all_pane_ids() {
+        let Some(panel_snapshot) = state.pane_anywhere(pane).and_then(|p| {
+            if p.lx.entry != LxEntry::Automation {
+                return None;
+            }
+            let SlashPanel::OpenClawTask(panel) = p.lx.slash.as_ref()? else {
+                return None;
+            };
+            Some((**panel).clone())
+        }) else {
+            continue;
+        };
+        let len = tab_item_count(state, pane, &panel_snapshot);
+        if let Some(target) = state.pane_mut_anywhere(pane)
+            && let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut()
+        {
+            panel.clamp(len);
+        }
+    }
+}
+
 /// 处理 `/tasks` 面板内全部键盘交互；返回是否消费该按键。
 pub fn apply_task_panel_input(state: &mut AppState, pane: PaneId, command: LxInput) -> bool {
     let Some(panel_snapshot) = state.pane_anywhere(pane).and_then(|p| {
@@ -185,6 +208,7 @@ pub fn apply_task_panel_input(state: &mut AppState, pane: PaneId, command: LxInp
             {
                 panel.active_tab = panel.active_tab.next();
                 panel.selected = 0;
+                panel.window = Default::default();
                 panel.confirm_delete_cron_id = None;
                 panel.expanded_cron_job_id = None;
             }
@@ -196,6 +220,7 @@ pub fn apply_task_panel_input(state: &mut AppState, pane: PaneId, command: LxInp
             {
                 panel.active_tab = panel.active_tab.prev();
                 panel.selected = 0;
+                panel.window = Default::default();
                 panel.confirm_delete_cron_id = None;
                 panel.expanded_cron_job_id = None;
             }
@@ -225,7 +250,9 @@ pub fn apply_task_panel_input(state: &mut AppState, pane: PaneId, command: LxInp
             {
                 panel.scope = panel.scope.toggle();
                 panel.selected = 0;
+                panel.window = Default::default();
                 panel.confirm_delete_cron_id = None;
+                panel.expanded_cron_job_id = None;
             }
             true
         }
@@ -538,6 +565,7 @@ fn route_notification(
                 pane,
                 session_key: sk.to_string(),
                 agent_id,
+                silent: false,
             });
         }
         return true;
@@ -659,26 +687,41 @@ fn open_session_in_automation_pane(
     agent_id: Option<&str>,
 ) {
     state.openclaw.unread_sessions.remove(session_key);
-    let resolved_agent = agent_id.map(str::to_string).or_else(|| {
-        state
-            .openclaw
-            .sessions
-            .iter()
-            .find(|s| s.key == session_key)
-            .and_then(|s| s.agent_id.clone())
-    });
-    if let Some(target) = state.pane_mut_anywhere(pane) {
-        if let Some(ref agent) = resolved_agent {
-            target.lx.openclaw.selected_agent = agent.clone();
+    if state
+        .pane_anywhere(pane)
+        .is_some_and(|p| p.lx.chat.request.is_busy())
+    {
+        super::openclaw::stop_openclaw_run(state, pane);
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.chat.request = crate::app::state::RequestState::Idle;
+            target.lx.chat.status.streaming = false;
+            target.lx.openclaw.active_run_id = None;
         }
-        target.lx.chat.session_id = Some(format_openclaw_session_id(session_key));
+    }
+    let resolved_agent = agent_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            state
+                .openclaw
+                .sessions
+                .iter()
+                .find(|s| s.key == session_key)
+                .and_then(|s| s.agent_id.clone())
+        })
+        .or_else(|| super::openclaw::session::extract_agent_id_from_session_key(session_key));
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.slash = None;
         target.lx.chat.loading_session = true;
+        target.lx.openclaw.pending_load_session_key = Some(session_key.to_string());
+        target.lx.openclaw.pending_load_agent_id = resolved_agent.clone();
     }
     state.effects.push(Effect::OpenClawLoadHistory {
         pane,
         session_key: session_key.to_string(),
         agent_id: resolved_agent,
+        silent: false,
     });
-    super::openclaw::sync_openclaw_mention_for_pane(state, pane);
     crate::app::update::chat::refresh_lx_status(state, pane);
 }

@@ -5,9 +5,9 @@ use std::time::Instant;
 
 use crate::config::openclaw::OpenClawSettings;
 use crate::openclaw::{
-    GatewayPolicy, OpenClawAgentInfo, OpenClawCommandInfo, OpenClawConnStatus, OpenClawCronJob,
-    OpenClawCronRunRow, OpenClawDisconnectReason, OpenClawMcpServerInfo, OpenClawModelInfo,
-    OpenClawSessionRow, OpenClawSkillInfo, OpenClawTaskRow,
+    GatewayPolicy, OpenClawAgentInfo, OpenClawConnStatus, OpenClawCronJob, OpenClawCronRunRow,
+    OpenClawDisconnectReason, OpenClawMcpServerInfo, OpenClawModelInfo, OpenClawSessionRow,
+    OpenClawSkillInfo, OpenClawTaskRow,
 };
 
 /// 全窗口共享的 OpenClaw 运行态快照（由后台 WS 客户端驱动更新，UI 只读）。
@@ -18,7 +18,6 @@ pub struct OpenClawRuntimeState {
     pub policy: GatewayPolicy,
     pub agents: Vec<OpenClawAgentInfo>,
     pub models: Vec<OpenClawModelInfo>,
-    pub commands_by_agent: HashMap<String, Vec<OpenClawCommandInfo>>,
     pub skills_by_agent: HashMap<String, Vec<OpenClawSkillInfo>>,
     pub config_mcp_servers: Vec<OpenClawMcpServerInfo>,
     pub catalog_mcp_by_agent: HashMap<String, Vec<OpenClawMcpServerInfo>>,
@@ -39,7 +38,6 @@ impl Default for OpenClawRuntimeState {
             policy: GatewayPolicy::default(),
             agents: Vec::new(),
             models: Vec::new(),
-            commands_by_agent: HashMap::new(),
             skills_by_agent: HashMap::new(),
             config_mcp_servers: Vec::new(),
             catalog_mcp_by_agent: HashMap::new(),
@@ -98,17 +96,6 @@ impl OpenClawRuntimeState {
             .filter_map(|job| job.next_run_at_ms)
             .filter(|&ts| ts >= now_ms)
             .min()
-    }
-
-    /// 取指定 Agent 缓存的动态 `/` 命令列表；未单独缓存时回退全局 `""` 键。
-    pub fn commands_for_agent(&self, agent: &str) -> &[OpenClawCommandInfo] {
-        if let Some(cmds) = self.commands_by_agent.get(agent) {
-            return cmds.as_slice();
-        }
-        if let Some(cmds) = self.commands_by_agent.get("") {
-            return cmds.as_slice();
-        }
-        &[]
     }
 
     /// 取指定 Agent 缓存的 OpenClaw Skills 列表；未单独缓存时回退全局 `""` 键。
@@ -172,11 +159,6 @@ impl OpenClawRuntimeState {
                 .then_with(|| a.name.cmp(&b.name))
         });
         out
-    }
-
-    /// 全部未读消息总数。
-    pub fn total_unread(&self) -> usize {
-        self.unread_sessions.values().sum()
     }
 
     /// 分配下一个提醒横幅 ID。

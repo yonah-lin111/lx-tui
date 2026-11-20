@@ -14,13 +14,12 @@ pub use client::{OpenClawClient, OpenClawCommand};
 pub use events::{
     ChatTerminalOutcome, OpenClawEvent, OpenClawRpcResult, ToolPhase, parse_gateway_event,
 };
-pub use probe::{OpenClawProbeResult, test_connection};
+pub use probe::{OpenClawProbeResult, test_connection, test_connection_with_auth_mode};
 pub use protocol::{
-    GatewayPolicy, HelloOkInfo, OpenClawAgentInfo, OpenClawApprovalRequest, OpenClawCommandInfo,
-    OpenClawCommandSource, OpenClawConnStatus, OpenClawCronJob, OpenClawCronRunRow,
-    OpenClawDisconnectReason, OpenClawHistoryAttachment, OpenClawHistoryMessage,
-    OpenClawHistoryPage, OpenClawHistoryTool, OpenClawInFlightRun, OpenClawMcpServerInfo,
-    OpenClawModelInfo, OpenClawQuestionItem, OpenClawQuestionOption, OpenClawQuestionRequest,
-    OpenClawSessionRow, OpenClawSkillInfo, OpenClawTaskRow, OpenClawUsage, PROTOCOL_VERSION,
-    RpcError, WireFrame, build_connect_request, infer_agent_from_session_key,
+    GatewayPolicy, HelloOkInfo, OpenClawAgentInfo, OpenClawApprovalRequest, OpenClawConnStatus,
+    OpenClawCronJob, OpenClawCronRunRow, OpenClawDisconnectReason, OpenClawHistoryAttachment,
+    OpenClawHistoryMessage, OpenClawHistoryPage, OpenClawHistoryTool, OpenClawInFlightRun,
+    OpenClawMcpServerInfo, OpenClawModelInfo, OpenClawQuestionItem, OpenClawQuestionOption,
+    OpenClawQuestionRequest, OpenClawSessionRow, OpenClawSkillInfo, OpenClawTaskRow, OpenClawUsage,
+    PROTOCOL_VERSION, RpcError, WireFrame, build_connect_request, infer_agent_from_session_key,
 };

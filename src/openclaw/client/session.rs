@@ -11,18 +11,19 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::config::openclaw::OpenClawSettings;
 use crate::openclaw::events::{OpenClawEvent, OpenClawRpcResult, parse_gateway_event};
 use crate::openclaw::protocol::{
-    GatewayPolicy, OpenClawAgentInfo, OpenClawCommandInfo, OpenClawCronJob,
-    OpenClawDisconnectReason, OpenClawModelInfo, OpenClawSessionRow, OpenClawTaskRow, WireFrame,
+    GatewayPolicy, OpenClawAgentInfo, OpenClawCronJob, OpenClawDisconnectReason, OpenClawModelInfo,
+    OpenClawSessionRow, OpenClawTaskRow, WireFrame,
 };
 
 use super::rpc::{
-    dispatch_rpc_command, handle_rpc_response, next_id, pending_session_key,
+    dispatch_rpc_command, handle_rpc_response, next_id, pending_pane, pending_session_key,
     send_mention_catalog_rpcs, send_wire_req,
 };
 use super::{OpenClawCommand, OpenClawWsStream};
 
 pub(super) const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const LONG_RPC_TIMEOUT: Duration = Duration::from_secs(30);
+const WS_CLOSE_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub(super) enum SessionExit {
     ReconnectImmediate,
@@ -39,9 +40,6 @@ pub(super) struct PendingRpc {
 
 pub(super) enum PendingKind {
     Bootstrap(BootstrapSlot),
-    Commands {
-        agent_id: String,
-    },
     SkillsStatus {
         agent_id: String,
     },
@@ -49,10 +47,16 @@ pub(super) enum PendingKind {
     ToolsCatalogMcp {
         agent_id: String,
     },
-    SessionCreate,
-    SessionsList,
+    SessionCreate {
+        pane: Option<crate::tiling::PaneId>,
+    },
+    SessionsList {
+        pane: Option<crate::tiling::PaneId>,
+    },
     History {
+        pane: Option<crate::tiling::PaneId>,
         session_key: String,
+        silent: bool,
     },
     SessionPatch {
         key: String,
@@ -73,6 +77,7 @@ pub(super) enum PendingKind {
         entry_id: String,
     },
     SessionFork {
+        pane: Option<crate::tiling::PaneId>,
         source_key: String,
     },
     ChatSend {
@@ -107,7 +112,6 @@ pub(super) enum BootstrapSlot {
     SessionsSubscribe,
     Agents,
     Models,
-    Commands,
     Tasks,
     Cron,
 }
@@ -118,7 +122,6 @@ pub(super) struct BootstrapState {
     pub emitted: bool,
     pub agents: Vec<OpenClawAgentInfo>,
     pub models: Vec<OpenClawModelInfo>,
-    pub commands: Vec<OpenClawCommandInfo>,
     pub sessions: Vec<OpenClawSessionRow>,
     pub tasks: Vec<OpenClawTaskRow>,
     pub cron_jobs: Vec<OpenClawCronJob>,
@@ -131,7 +134,6 @@ impl BootstrapState {
             let _ = event_tx.send(OpenClawEvent::CatalogLoaded {
                 agents: std::mem::take(&mut self.agents),
                 models: std::mem::take(&mut self.models),
-                commands: std::mem::take(&mut self.commands),
                 sessions: std::mem::take(&mut self.sessions),
                 tasks: std::mem::take(&mut self.tasks),
                 cron_jobs: std::mem::take(&mut self.cron_jobs),
@@ -190,38 +192,45 @@ pub(super) async fn run_active_session(
                             .map(|f| f.reason.to_string())
                             .filter(|s| !s.is_empty())
                             .unwrap_or_else(|| "Gateway closed connection".to_string());
+                        drain_pending_on_exit(&mut pending, event_tx, &detail);
                         return SessionExit::Disconnected(OpenClawDisconnectReason::NetworkError { detail });
                     }
                     Some(Ok(_)) => {}
                     Some(Err(error)) => {
+                        let detail = error.to_string();
+                        drain_pending_on_exit(&mut pending, event_tx, &detail);
                         return SessionExit::Disconnected(OpenClawDisconnectReason::NetworkError {
-                            detail: error.to_string(),
+                            detail,
                         });
                     }
                     None => {
+                        let detail = "Gateway stream ended".to_string();
+                        drain_pending_on_exit(&mut pending, event_tx, &detail);
                         return SessionExit::Disconnected(OpenClawDisconnectReason::NetworkError {
-                            detail: "Gateway stream ended".to_string(),
+                            detail,
                         });
                     }
                 }
             }
             cmd = cmd_rx.recv() => {
                 let Some(cmd) = cmd else {
-                    let _ = ws_tx.close().await;
+                    let _ = tokio::time::timeout(WS_CLOSE_TIMEOUT, ws_tx.close()).await;
                     return SessionExit::Shutdown;
                 };
                 match cmd {
                     OpenClawCommand::Reconfigure(next) => {
                         *settings = next;
-                        let _ = ws_tx.close().await;
+                        drain_pending_on_exit(&mut pending, event_tx, "OpenClaw client reconfigured");
+                        let _ = tokio::time::timeout(WS_CLOSE_TIMEOUT, ws_tx.close()).await;
                         return SessionExit::ReconnectImmediate;
                     }
                     OpenClawCommand::ReconnectNow => {
-                        let _ = ws_tx.close().await;
+                        drain_pending_on_exit(&mut pending, event_tx, "Reconnecting to Gateway");
+                        let _ = tokio::time::timeout(WS_CLOSE_TIMEOUT, ws_tx.close()).await;
                         return SessionExit::ReconnectImmediate;
                     }
                     OpenClawCommand::Shutdown => {
-                        let _ = ws_tx.close().await;
+                        let _ = tokio::time::timeout(WS_CLOSE_TIMEOUT, ws_tx.close()).await;
                         return SessionExit::Shutdown;
                     }
                     rpc_cmd => {
@@ -241,14 +250,18 @@ pub(super) async fn run_active_session(
                 let now = Instant::now();
                 if now.duration_since(last_rx) > stall_timeout {
                     tracing::warn!("openclaw gateway heartbeat stalled; reconnecting");
+                    let detail = "Gateway heartbeat timed out".to_string();
+                    drain_pending_on_exit(&mut pending, event_tx, &detail);
                     return SessionExit::Disconnected(OpenClawDisconnectReason::NetworkError {
-                        detail: "Gateway heartbeat timed out".to_string(),
+                        detail,
                     });
                 }
                 if now.duration_since(last_tx) >= ping_interval {
                     if ws_tx.send(Message::Ping(Vec::new().into())).await.is_err() {
+                        let detail = "Failed to send WebSocket ping".to_string();
+                        drain_pending_on_exit(&mut pending, event_tx, &detail);
                         return SessionExit::Disconnected(OpenClawDisconnectReason::NetworkError {
-                            detail: "Failed to send WebSocket ping".to_string(),
+                            detail,
                         });
                     }
                     last_tx = now;
@@ -268,16 +281,6 @@ async fn send_bootstrap_rpcs<S>(
 ) where
     S: futures::Sink<Message> + Unpin,
 {
-    let mut cmds_params = json!({
-        "scope": "text",
-        "includeArgs": true
-    });
-    if !settings.default_agent.trim().is_empty()
-        && let Some(map) = cmds_params.as_object_mut()
-    {
-        map.insert("agentId".into(), json!(settings.default_agent));
-    }
-
     let specs = [
         (
             "sessions.subscribe",
@@ -294,7 +297,6 @@ async fn send_bootstrap_rpcs<S>(
             json!({ "view": "configured" }),
             BootstrapSlot::Models,
         ),
-        ("commands.list", cmds_params, BootstrapSlot::Commands),
         ("tasks.list", json!({ "limit": 100 }), BootstrapSlot::Tasks),
         ("cron.list", json!({}), BootstrapSlot::Cron),
     ];
@@ -382,12 +384,41 @@ fn expire_pending_rpcs(
                 tracing::debug!(op = entry.op, "openclaw mention catalog RPC timed out");
                 continue;
             }
+            let pane = pending_pane(&entry.kind);
             let session_key = pending_session_key(&entry.kind);
             let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+                pane,
                 op: entry.op.to_string(),
                 session_key,
                 message: format!("{} timed out", entry.op),
             }));
         }
+    }
+}
+
+/// 会话退出或重连前排空在途 RPC，避免上层窗格永久卡在加载/提交状态。
+fn drain_pending_on_exit(
+    pending: &mut HashMap<String, PendingRpc>,
+    event_tx: &mpsc::UnboundedSender<OpenClawEvent>,
+    reason: &str,
+) {
+    for (_, entry) in pending.drain() {
+        if matches!(
+            entry.kind,
+            PendingKind::Bootstrap(_)
+                | PendingKind::SkillsStatus { .. }
+                | PendingKind::ConfigGetMcp
+                | PendingKind::ToolsCatalogMcp { .. }
+        ) {
+            continue;
+        }
+        let pane = pending_pane(&entry.kind);
+        let session_key = pending_session_key(&entry.kind);
+        let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+            pane,
+            op: entry.op.to_string(),
+            session_key,
+            message: format!("{} aborted: {reason}", entry.op),
+        }));
     }
 }

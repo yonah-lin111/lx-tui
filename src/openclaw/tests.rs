@@ -11,13 +11,14 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::config::openclaw::OpenClawSettings;
-use crate::openclaw::client::{OpenClawClient, OpenClawCommand};
+use crate::openclaw::attachments::pack_attachments;
+use crate::openclaw::client::{OpenClawClient, OpenClawCommand, classify_connect_error};
 use crate::openclaw::events::{OpenClawEvent, OpenClawRpcResult};
-use crate::openclaw::probe::test_connection;
+use crate::openclaw::probe::{test_connection, test_connection_with_auth_mode};
 use crate::openclaw::protocol::{
-    OpenClawCommandSource, OpenClawConnStatus, OpenClawDisconnectReason, PROTOCOL_VERSION,
-    WireFrame,
+    GatewayPolicy, OpenClawConnStatus, OpenClawDisconnectReason, PROTOCOL_VERSION, WireFrame,
 };
+use crate::tiling::PaneId;
 
 async fn recv_matching<F>(
     rx: &mut mpsc::UnboundedReceiver<OpenClawEvent>,
@@ -189,34 +190,6 @@ async fn handshake_v4_and_bootstrap_catalog_succeed() {
                             .await
                             .unwrap();
                     }
-                    "commands.list" => {
-                        let res = json!({
-                            "type": "res",
-                            "id": id,
-                            "ok": true,
-                            "payload": {
-                                "commands": [
-                                    {
-                                        "name": "status",
-                                        "textAliases": ["st"],
-                                        "description": "Show agent status",
-                                        "source": "native",
-                                        "acceptsArgs": false
-                                    },
-                                    {
-                                        "name": "daily-report",
-                                        "description": "Generate daily report",
-                                        "source": "skill",
-                                        "acceptsArgs": true,
-                                        "args": [{ "name": "topic", "required": false }]
-                                    }
-                                ]
-                            }
-                        });
-                        ws.send(Message::Text(res.to_string().into()))
-                            .await
-                            .unwrap();
-                    }
                     "tasks.list" => {
                         let res = json!({
                             "type": "res",
@@ -304,7 +277,6 @@ async fn handshake_v4_and_bootstrap_catalog_succeed() {
         OpenClawEvent::CatalogLoaded {
             agents,
             models,
-            commands,
             sessions,
             tasks,
             cron_jobs,
@@ -313,9 +285,6 @@ async fn handshake_v4_and_bootstrap_catalog_succeed() {
             assert!(agents[0].is_default);
             assert_eq!(models.len(), 1);
             assert!(models[0].reasoning);
-            assert_eq!(commands.len(), 2);
-            assert_eq!(commands[1].source, OpenClawCommandSource::Skill);
-            assert_eq!(commands[1].argument_hint.as_deref(), Some("[topic]"));
             assert_eq!(sessions.len(), 1);
             assert_eq!(tasks.len(), 1);
             assert_eq!(tasks[0].progress.as_deref(), Some("60%"));
@@ -605,7 +574,6 @@ async fn rpc_commands_use_exact_openclaw_param_shapes() {
                         | "sessions.subscribe"
                         | "agents.list"
                         | "models.list"
-                        | "commands.list"
                         | "tasks.list"
                         | "cron.list"
                 ) {
@@ -650,6 +618,7 @@ async fn rpc_commands_use_exact_openclaw_param_shapes() {
     })
     .await;
 
+    let target_pane = PaneId::alloc();
     client.send(OpenClawCommand::RewindSession {
         key: "agent:lily:main".to_string(),
         agent_id: Some("lily".to_string()),
@@ -663,9 +632,11 @@ async fn rpc_commands_use_exact_openclaw_param_shapes() {
         task_id: "task-9".to_string(),
     });
     client.send(OpenClawCommand::LoadHistory {
+        pane: Some(target_pane),
         session_key: "agent:lily:main".to_string(),
         agent_id: Some("lily".to_string()),
         limit: Some(40),
+        silent: true,
     });
 
     let hist = recv_matching(&mut ev_rx, |ev| {
@@ -675,7 +646,10 @@ async fn rpc_commands_use_exact_openclaw_param_shapes() {
         )
     })
     .await;
-    if let OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { page }) = hist {
+    if let OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { pane, silent, page }) = hist
+    {
+        assert_eq!(pane, Some(target_pane));
+        assert!(silent);
         assert_eq!(
             page.in_flight_run.as_ref().map(|r| r.run_id.as_str()),
             Some("run-77")
@@ -965,5 +939,261 @@ async fn bootstrap_and_refresh_mention_catalog_are_non_blocking_and_non_fatal() 
     }
 
     client.send(OpenClawCommand::Shutdown);
+    server.abort();
+}
+
+#[test]
+fn pack_attachments_degrades_oversized_sparse_file_without_reading() {
+    let dir = std::env::temp_dir().join(format!("lx-openclaw-sparse-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let big_bin = dir.join("huge.bin");
+    let file = std::fs::File::create(&big_bin).unwrap();
+    file.set_len(256 * 1024 * 1024).unwrap();
+    drop(file);
+
+    let big_png = dir.join("huge.png");
+    let png_file = std::fs::File::create(&big_png).unwrap();
+    png_file.set_len(8 * 1024 * 1024).unwrap();
+    drop(png_file);
+
+    let policy = GatewayPolicy {
+        max_payload_bytes: 26_214_400,
+        tick_interval_ms: 30_000,
+        max_attachment_bytes: 1_048_576,
+        max_image_bytes: 524_288,
+    };
+
+    let prepared = pack_attachments("See attached".to_string(), &[big_bin, big_png], &policy);
+    assert!(prepared.attachments.is_empty());
+    assert_eq!(prepared.degraded_paths.len(), 2);
+    assert!(prepared.message.contains("[Referenced local file:"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn classify_connect_error_distinguishes_transient_and_auth_errors() {
+    // retryable=true 一律归为可重连网络错误，即使带 UNAUTHORIZED 之类字样
+    assert!(matches!(
+        classify_connect_error("UNAVAILABLE", "Gateway starting", Some(true)),
+        OpenClawDisconnectReason::NetworkError { .. }
+    ));
+    assert!(matches!(
+        classify_connect_error("UNAUTHORIZED", "Temporary auth store reload", Some(true)),
+        OpenClawDisconnectReason::NetworkError { .. }
+    ));
+
+    // 未标 retryable 且非认证/协议错误的启动瞬态错误也按 NetworkError 重连
+    assert!(matches!(
+        classify_connect_error("GATEWAY_STARTING", "Warming up agents", None),
+        OpenClawDisconnectReason::NetworkError { .. }
+    ));
+
+    // 显式认证/令牌/配对错误归为致命 AuthFailed
+    for (code, msg) in [
+        ("UNAUTHORIZED", "Invalid token"),
+        ("FORBIDDEN", "Access denied"),
+        ("PAIRING_REQUIRED", "Device not paired"),
+        ("INVALID_AUTH", "401 credential mismatch"),
+    ] {
+        assert!(
+            matches!(
+                classify_connect_error(code, msg, Some(false)),
+                OpenClawDisconnectReason::AuthFailed { .. }
+            ),
+            "expected AuthFailed for ({code}, {msg})"
+        );
+    }
+
+    // 协议版本不匹配归为 ProtocolMismatch
+    assert!(matches!(
+        classify_connect_error("PROTOCOL_MISMATCH", "Unsupported version", None),
+        OpenClawDisconnectReason::ProtocolMismatch { .. }
+    ));
+}
+
+#[tokio::test]
+async fn transient_connect_error_retries_until_connected() {
+    let (url, server) = spawn_mock_gateway(|stream, idx| async move {
+        let mut ws = accept_and_send_challenge(stream, false).await;
+        while let Some(Ok(Message::Text(text))) = ws.next().await {
+            let frame: WireFrame = serde_json::from_str(&text).unwrap();
+            let WireFrame::Request { id, method, .. } = frame else {
+                continue;
+            };
+            if method == "connect" && idx == 0 {
+                let res = json!({
+                    "type": "res",
+                    "id": id,
+                    "ok": false,
+                    "error": {
+                        "code": "GATEWAY_STARTING",
+                        "message": "Gateway still warming up",
+                        "retryable": true
+                    }
+                });
+                let _ = ws.send(Message::Text(res.to_string().into())).await;
+                break;
+            }
+            let payload = match method.as_str() {
+                "connect" => json!({ "server": { "version": "2026.9.3" } }),
+                _ => json!({}),
+            };
+            let res = json!({ "type": "res", "id": id, "ok": true, "payload": payload });
+            let _ = ws.send(Message::Text(res.to_string().into())).await;
+        }
+    })
+    .await;
+
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+    let client = OpenClawClient::spawn(
+        OpenClawSettings {
+            enabled: true,
+            gateway_url: url,
+            auth_token: "tok".to_string(),
+            ..OpenClawSettings::default()
+        },
+        ev_tx,
+    );
+
+    let _ = recv_matching(&mut ev_rx, |ev| {
+        matches!(
+            ev,
+            OpenClawEvent::ConnectionChanged {
+                status: OpenClawConnStatus::Disconnected(
+                    OpenClawDisconnectReason::NetworkError { .. }
+                ),
+                ..
+            }
+        )
+    })
+    .await;
+
+    let _ = recv_matching(&mut ev_rx, |ev| {
+        matches!(
+            ev,
+            OpenClawEvent::ConnectionChanged {
+                status: OpenClawConnStatus::Connected,
+                ..
+            }
+        )
+    })
+    .await;
+
+    client.send(OpenClawCommand::Shutdown);
+    server.abort();
+}
+
+#[tokio::test]
+async fn active_session_drains_in_flight_rpcs_with_pane_on_disconnect() {
+    let (saw_req_tx, saw_req_rx) = oneshot::channel::<()>();
+    let saw_req_tx = Arc::new(tokio::sync::Mutex::new(Some(saw_req_tx)));
+
+    let (url, server) = spawn_mock_gateway(move |stream, idx| {
+        let saw_req_tx = Arc::clone(&saw_req_tx);
+        async move {
+            let mut ws = accept_and_send_challenge(stream, false).await;
+            while let Some(Ok(Message::Text(text))) = ws.next().await {
+                let frame: WireFrame = serde_json::from_str(&text).unwrap();
+                let WireFrame::Request { id, method, .. } = frame else {
+                    continue;
+                };
+                if idx == 0 && method == "sessions.create" {
+                    if let Some(tx) = saw_req_tx.lock().await.take() {
+                        let _ = tx.send(());
+                    }
+                    // 故意不回复直接断开，模拟断连瞬间仍有在途 RPC
+                    let _ = ws.close(None).await;
+                    break;
+                }
+                let payload = match method.as_str() {
+                    "connect" => json!({ "server": { "version": "2026.9.3" } }),
+                    _ => json!({}),
+                };
+                let res = json!({ "type": "res", "id": id, "ok": true, "payload": payload });
+                let _ = ws.send(Message::Text(res.to_string().into())).await;
+            }
+        }
+    })
+    .await;
+
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+    let client = OpenClawClient::spawn(
+        OpenClawSettings {
+            enabled: true,
+            gateway_url: url,
+            auth_token: "tok".to_string(),
+            ..OpenClawSettings::default()
+        },
+        ev_tx,
+    );
+
+    let _ = recv_matching(&mut ev_rx, |ev| {
+        matches!(ev, OpenClawEvent::CatalogLoaded { .. })
+    })
+    .await;
+
+    let pane = PaneId::alloc();
+    client.send(OpenClawCommand::CreateSession {
+        pane: Some(pane),
+        agent_id: Some("main".to_string()),
+    });
+
+    tokio::time::timeout(Duration::from_secs(5), saw_req_rx)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let failed = recv_matching(&mut ev_rx, |ev| {
+        matches!(
+            ev,
+            OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed { op, .. }) if op == "sessions.create"
+        )
+    })
+    .await;
+    match failed {
+        OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+            pane: failed_pane,
+            op,
+            session_key,
+            ..
+        }) => {
+            assert_eq!(failed_pane, Some(pane));
+            assert_eq!(op, "sessions.create");
+            assert_eq!(session_key, None);
+        }
+        _ => panic!("expected RpcFailed"),
+    }
+
+    client.send(OpenClawCommand::Shutdown);
+    server.abort();
+}
+
+#[tokio::test]
+async fn probe_allows_empty_token_when_auth_mode_is_none() {
+    let (url, server) = spawn_mock_gateway(|stream, _idx| async move {
+        let mut ws = accept_and_send_challenge(stream, false).await;
+        while let Some(Ok(Message::Text(text))) = ws.next().await {
+            let frame: WireFrame = serde_json::from_str(&text).unwrap();
+            let WireFrame::Request { id, method, .. } = frame else {
+                continue;
+            };
+            let payload = match method.as_str() {
+                "connect" => json!({ "server": { "version": "2026.9.3" } }),
+                "agents.list" => json!({ "agents": [{ "id": "main", "default": true }] }),
+                "models.list" => json!({ "models": [] }),
+                _ => json!({}),
+            };
+            let res = json!({ "type": "res", "id": id, "ok": true, "payload": payload });
+            let _ = ws.send(Message::Text(res.to_string().into())).await;
+        }
+    })
+    .await;
+
+    let res = test_connection_with_auth_mode(&url, "", true).await;
+    assert!(res.ok, "expected probe success: {res:?}");
+    assert_eq!(res.agents, vec!["main".to_string()]);
     server.abort();
 }

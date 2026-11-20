@@ -784,6 +784,14 @@ impl LxChat {
     /// 复位**会话级**展示状态（`/new`、会话删除、切换到别的会话共用）：`plan` 会拼进
     /// 本轮 system 上下文，`selected_tool` 残留会指向已删除的消息，两者都不能跨会话继承。
     pub fn reset_session_view(&mut self) {
+        let detached_remote = self.session_id.as_deref().is_some_and(|id| {
+            crate::app::state::is_openclaw_session(id) || crate::app::state::is_ai_web_session(id)
+        }) || matches!(
+            &self.request,
+            RequestState::Streaming { key, .. }
+                if crate::app::state::is_openclaw_session(&key.session)
+                    || crate::app::state::is_ai_web_session(&key.session)
+        );
         self.session_id = None;
         self.messages.clear();
         self.message_times.clear();
@@ -817,7 +825,7 @@ impl LxChat {
         self.loading_session = false;
         self.pending_lazy_load = false;
         self.status.streaming = false;
-        if matches!(self.request, RequestState::Committing { .. }) {
+        if detached_remote || matches!(self.request, RequestState::Committing { .. }) {
             self.request = RequestState::Idle;
         }
     }

@@ -13,7 +13,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-use crate::config::openclaw::{OpenClawSettings, effective_connection_params};
+use crate::config::openclaw::{OpenClawSettings, resolve_connection_params};
 use crate::openclaw::attachments::RpcChatAttachment;
 use crate::openclaw::events::OpenClawEvent;
 use crate::openclaw::protocol::{
@@ -47,14 +47,18 @@ pub enum OpenClawCommand {
         run_id: Option<String>,
     },
     LoadHistory {
+        pane: Option<crate::tiling::PaneId>,
         session_key: String,
         agent_id: Option<String>,
         limit: Option<u32>,
+        silent: bool,
     },
     ListSessions {
+        pane: Option<crate::tiling::PaneId>,
         agent_id: Option<String>,
     },
     CreateSession {
+        pane: Option<crate::tiling::PaneId>,
         agent_id: Option<String>,
     },
     PatchSession {
@@ -78,13 +82,10 @@ pub enum OpenClawCommand {
         entry_id: String,
     },
     ForkSession {
+        pane: Option<crate::tiling::PaneId>,
         key: String,
         agent_id: Option<String>,
         entry_id: Option<String>,
-    },
-    RefreshCommands {
-        agent_id: Option<String>,
-        session_key: Option<String>,
     },
     RefreshMentionCatalog {
         agent_id: Option<String>,
@@ -182,8 +183,11 @@ pub(crate) async fn connect_ws_handshake(
         serde_json::to_string(&frame).map_err(|error| OpenClawDisconnectReason::NetworkError {
             detail: error.to_string(),
         })?;
-    ws.send(Message::Text(payload.into()))
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, ws.send(Message::Text(payload.into())))
         .await
+        .map_err(|_| OpenClawDisconnectReason::NetworkError {
+            detail: "Timed out sending connect request".to_string(),
+        })?
         .map_err(|error| OpenClawDisconnectReason::NetworkError {
             detail: error.to_string(),
         })?;
@@ -270,7 +274,11 @@ async fn wait_for_hello_ok(
                         details: None,
                         retryable: None,
                     });
-                    return Err(classify_connect_error(&err.code, &err.message));
+                    return Err(classify_connect_error(
+                        &err.code,
+                        &err.message,
+                        err.retryable,
+                    ));
                 }
             }
             Some(Ok(Message::Ping(data))) => {
@@ -297,27 +305,63 @@ async fn wait_for_hello_ok(
     }
 }
 
-fn classify_connect_error(code: &str, message: &str) -> OpenClawDisconnectReason {
+pub(crate) fn classify_connect_error(
+    code: &str,
+    message: &str,
+    retryable: Option<bool>,
+) -> OpenClawDisconnectReason {
     let combined = format!("{code} {message}").to_ascii_lowercase();
-    if combined.contains("protocol")
-        || combined.contains("version")
-        || combined.contains("mismatch")
-    {
+    if combined.contains("protocol") || combined.contains("version") {
         return OpenClawDisconnectReason::ProtocolMismatch {
             expected: PROTOCOL_VERSION,
         };
     }
-    OpenClawDisconnectReason::AuthFailed {
-        code: if code.is_empty() {
-            "AUTH_FAILED".to_string()
-        } else {
-            code.to_string()
-        },
-        message: if message.is_empty() {
-            "Authentication failed".to_string()
-        } else {
-            message.to_string()
-        },
+    if retryable == Some(true) {
+        return OpenClawDisconnectReason::NetworkError {
+            detail: format_connect_error_detail(code, message),
+        };
+    }
+    if is_auth_connect_error(&combined) {
+        return OpenClawDisconnectReason::AuthFailed {
+            code: if code.is_empty() {
+                "AUTH_FAILED".to_string()
+            } else {
+                code.to_string()
+            },
+            message: if message.is_empty() {
+                "Authentication failed".to_string()
+            } else {
+                message.to_string()
+            },
+        };
+    }
+    OpenClawDisconnectReason::NetworkError {
+        detail: format_connect_error_detail(code, message),
+    }
+}
+
+fn is_auth_connect_error(lower_combined: &str) -> bool {
+    [
+        "auth",
+        "token",
+        "unauthorized",
+        "forbidden",
+        "pairing",
+        "credential",
+        "invalid_auth",
+        "401",
+        "403",
+    ]
+    .iter()
+    .any(|kw| lower_combined.contains(kw))
+}
+
+fn format_connect_error_detail(code: &str, message: &str) -> String {
+    match (code.trim(), message.trim()) {
+        ("", "") => "Handshake rejected by Gateway".to_string(),
+        (c, "") => c.to_string(),
+        ("", m) => m.to_string(),
+        (c, m) => format!("{c}: {m}"),
     }
 }
 
@@ -368,8 +412,8 @@ async fn run_client_loop(
             }
         }
 
-        let (gateway_url, auth_token, _) = effective_connection_params(&settings);
-        if auth_token.trim().is_empty() {
+        let resolved = resolve_connection_params(&settings);
+        if !resolved.allow_empty_token && resolved.auth_token.trim().is_empty() {
             emit_conn(
                 &event_tx,
                 OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::NotConfigured),
@@ -395,7 +439,7 @@ async fn run_client_loop(
         };
         emit_conn(&event_tx, status, None, GatewayPolicy::default());
 
-        match connect_ws_handshake(&gateway_url, &auth_token).await {
+        match connect_ws_handshake(&resolved.gateway_url, &resolved.auth_token).await {
             Ok((ws, hello_ok)) => {
                 let policy = hello_ok.policy.clone();
                 emit_conn(
@@ -417,8 +461,10 @@ async fn run_client_loop(
                             policy,
                         );
                         attempt = 1;
-                        if !backoff_wait(attempt, &mut settings, &mut cmd_rx, &event_tx).await {
-                            return;
+                        match backoff_wait(attempt, &mut settings, &mut cmd_rx, &event_tx).await {
+                            BackoffWake::Elapsed => {}
+                            BackoffWake::ImmediateReconnect => attempt = 0,
+                            BackoffWake::Shutdown => return,
                         }
                     }
                     SessionExit::Shutdown => return,
@@ -446,8 +492,10 @@ async fn run_client_loop(
                     }
                 } else {
                     attempt = attempt.saturating_add(1);
-                    if !backoff_wait(attempt, &mut settings, &mut cmd_rx, &event_tx).await {
-                        return;
+                    match backoff_wait(attempt, &mut settings, &mut cmd_rx, &event_tx).await {
+                        BackoffWake::Elapsed => {}
+                        BackoffWake::ImmediateReconnect => attempt = 0,
+                        BackoffWake::Shutdown => return,
                     }
                 }
             }
@@ -479,12 +527,18 @@ async fn wait_until_reconnect(
     WaitControl::Shutdown
 }
 
+enum BackoffWake {
+    Elapsed,
+    ImmediateReconnect,
+    Shutdown,
+}
+
 async fn backoff_wait(
     attempt: u32,
     settings: &mut OpenClawSettings,
     cmd_rx: &mut mpsc::UnboundedReceiver<OpenClawCommand>,
     event_tx: &mpsc::UnboundedSender<OpenClawEvent>,
-) -> bool {
+) -> BackoffWake {
     let idx = (attempt.saturating_sub(1) as usize).min(RECONNECT_BACKOFF_SECS.len() - 1);
     let delay = Duration::from_secs(RECONNECT_BACKOFF_SECS[idx]);
     let sleep = tokio::time::sleep(delay);
@@ -492,18 +546,18 @@ async fn backoff_wait(
 
     loop {
         tokio::select! {
-            _ = &mut sleep => return true,
+            _ = &mut sleep => return BackoffWake::Elapsed,
             cmd = cmd_rx.recv() => {
                 let Some(cmd) = cmd else {
-                    return false;
+                    return BackoffWake::Shutdown;
                 };
                 match cmd {
                     OpenClawCommand::Reconfigure(next) => {
                         *settings = next;
-                        return true;
+                        return BackoffWake::ImmediateReconnect;
                     }
-                    OpenClawCommand::ReconnectNow => return true,
-                    OpenClawCommand::Shutdown => return false,
+                    OpenClawCommand::ReconnectNow => return BackoffWake::ImmediateReconnect,
+                    OpenClawCommand::Shutdown => return BackoffWake::Shutdown,
                     other => emit_disconnected_rpc_error(event_tx, other),
                 }
             }

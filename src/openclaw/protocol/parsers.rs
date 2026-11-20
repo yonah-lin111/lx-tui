@@ -7,10 +7,10 @@ use super::history::{
     first_i64, first_str, first_str_obj, first_u64, first_u64_obj, first_usize,
 };
 use super::{
-    GatewayPolicy, HelloOkInfo, OpenClawAgentInfo, OpenClawApprovalRequest, OpenClawCommandInfo,
-    OpenClawCommandSource, OpenClawCronJob, OpenClawCronRunRow, OpenClawMcpServerInfo,
-    OpenClawModelInfo, OpenClawQuestionItem, OpenClawQuestionOption, OpenClawQuestionRequest,
-    OpenClawSessionRow, OpenClawSkillInfo, OpenClawTaskRow, OpenClawUsage,
+    GatewayPolicy, HelloOkInfo, OpenClawAgentInfo, OpenClawApprovalRequest, OpenClawCronJob,
+    OpenClawCronRunRow, OpenClawMcpServerInfo, OpenClawModelInfo, OpenClawQuestionItem,
+    OpenClawQuestionOption, OpenClawQuestionRequest, OpenClawSessionRow, OpenClawSkillInfo,
+    OpenClawTaskRow, OpenClawUsage,
 };
 
 /// 解析 `hello-ok` 响应载荷，缺失字段回退到安全默认值。
@@ -120,56 +120,6 @@ pub fn parse_models_list(payload: Option<&Value>) -> Vec<OpenClawModelInfo> {
                 label,
                 context_window,
                 reasoning,
-            })
-        })
-        .collect()
-}
-
-/// 解析 `commands.list` 响应。
-pub fn parse_commands_list(payload: Option<&Value>) -> Vec<OpenClawCommandInfo> {
-    extract_array(payload, &["commands", "items"])
-        .into_iter()
-        .filter_map(|item| {
-            let raw_name = first_str(item, &["name", "command"])?;
-            let name = raw_name.trim_start_matches('/').to_string();
-            if name.is_empty() {
-                return None;
-            }
-            let aliases = item
-                .get("textAliases")
-                .or_else(|| item.get("aliases"))
-                .map(extract_string_list)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|a| a.trim_start_matches('/').to_string())
-                .filter(|a| !a.is_empty() && a != &name)
-                .collect();
-            let description = first_str(item, &["description", "summary"]).unwrap_or_default();
-            let source = match first_str(item, &["source", "kind"])
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-                .as_str()
-            {
-                "skill" => OpenClawCommandSource::Skill,
-                "plugin" => OpenClawCommandSource::Plugin,
-                _ => OpenClawCommandSource::Native,
-            };
-            let accepts_args =
-                first_bool(item, &["acceptsArgs", "accepts_args"]).unwrap_or_else(|| {
-                    item.get("args")
-                        .and_then(Value::as_array)
-                        .is_some_and(|arr| !arr.is_empty())
-                });
-            let argument_hint = first_str(item, &["argumentHint", "argument_hint", "usage"])
-                .or_else(|| synthesize_argument_hint(item.get("args")));
-
-            Some(OpenClawCommandInfo {
-                name,
-                aliases,
-                description,
-                source,
-                accepts_args,
-                argument_hint,
             })
         })
         .collect()
@@ -487,31 +437,6 @@ fn parse_question_item(idx: usize, val: &Value) -> Option<OpenClawQuestionItem> 
         multi_select,
         options,
     })
-}
-
-fn synthesize_argument_hint(args: Option<&Value>) -> Option<String> {
-    let arr = args?.as_array()?;
-    let parts: Vec<String> = arr
-        .iter()
-        .filter_map(|arg| {
-            let name = first_str(arg, &["name", "key"])?;
-            let required = first_bool(arg, &["required"]).unwrap_or(false);
-            let choices = arg
-                .get("choices")
-                .map(extract_string_list)
-                .filter(|c| !c.is_empty());
-            let inner = match choices {
-                Some(list) => list.join("|"),
-                None => name,
-            };
-            Some(if required {
-                format!("<{inner}>")
-            } else {
-                format!("[{inner}]")
-            })
-        })
-        .collect();
-    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 fn parse_schedule_label(item: &Value) -> String {

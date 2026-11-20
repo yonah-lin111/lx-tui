@@ -1,10 +1,14 @@
 // ===== OpenClaw view =====
 let openclawState = null;
+let openclawSavedConfig = null;
 let openclawBaseline = null;
 let openclawDetected = null;
 let openclawRuntime = null;
 let openclawWarning = null;
 let openclawAgentSelect = null;
+let openclawSavedHasToken = false;
+let openclawSavedTokenPreview = null;
+let openclawClearToken = false;
 
 function initOpenClawSelect() {
   openclawAgentSelect = createSelect(document.getElementById('openclaw-agent-host'), {
@@ -38,6 +42,7 @@ function openclawValues() {
     enabled: document.getElementById('openclaw-enabled').checked,
     gateway_url: document.getElementById('openclaw-url').value.trim(),
     auth_token: document.getElementById('openclaw-token').value.trim(),
+    clear_token: openclawClearToken,
     default_agent: openclawAgentSelect ? openclawAgentSelect.value() : '',
     desktop_notifications: document.getElementById('openclaw-desktop-notify').checked,
     in_app_alerts: document.getElementById('openclaw-in-app-alerts').checked,
@@ -82,6 +87,47 @@ function bindOpenClawTokenToggle() {
   if (button && typeof button.addEventListener === 'function') {
     button.addEventListener('click', toggleOpenClawTokenVisibility);
   }
+  const input = document.getElementById('openclaw-token');
+  if (input && typeof input.addEventListener === 'function') {
+    input.addEventListener('input', () => {
+      if (openclawClearToken && input.value.trim()) {
+        openclawClearToken = false;
+        renderOpenClawTokenUi();
+      }
+      updateOpenClawGuide();
+    });
+  }
+}
+
+function renderOpenClawTokenUi() {
+  const input = document.getElementById('openclaw-token');
+  const clearBtn = document.getElementById('openclaw-clear-token-btn');
+  const willKeepSaved = openclawSavedHasToken && !openclawClearToken;
+  if (input) {
+    if (openclawClearToken) {
+      input.placeholder = 'Saved token will be cleared on Save (or enter a new token)';
+    } else if (willKeepSaved) {
+      const preview = openclawSavedTokenPreview || '••••';
+      input.placeholder = 'Saved token (' + preview + ') — leave empty to keep';
+    } else {
+      input.placeholder = 'Leave empty to auto-detect from ~/.openclaw/openclaw.json';
+    }
+  }
+  if (clearBtn) {
+    if (clearBtn.classList) {
+      clearBtn.classList.toggle('hidden', !willKeepSaved);
+    }
+    clearBtn.disabled = !willKeepSaved;
+  }
+}
+
+function clearOpenClawToken() {
+  const input = document.getElementById('openclaw-token');
+  if (input) { input.value = ''; }
+  openclawClearToken = true;
+  renderOpenClawTokenUi();
+  updateOpenClawGuide();
+  if (typeof refreshActionBars === 'function') { refreshActionBars(); }
 }
 
 function formatOpenClawBytes(bytes) {
@@ -178,12 +224,16 @@ function updateOpenClawGuide() {
     guide.textContent = label + detail;
     return;
   }
-  const hasToken = !!values.auth_token;
+  const hasToken = !!values.auth_token || (openclawSavedHasToken && !openclawClearToken);
   if (!hasToken && (!openclawDetected || !openclawDetected.installed)) {
     guide.textContent = 'OpenClaw is not configured yet. Install OpenClaw and run "openclaw onboard", or enter your Gateway URL and Auth Token and click Test Connection.';
     return;
   }
   if (!hasToken && openclawDetected && openclawDetected.installed) {
+    if (openclawDetected.auth_mode === 'none') {
+      guide.textContent = 'Local ~/.openclaw/openclaw.json detected (auth mode: none). Click Test Connection or Save.';
+      return;
+    }
     guide.textContent = 'Local ~/.openclaw/openclaw.json detected. Click "Auto-detect from ~/.openclaw" to fill your Gateway URL and token, then Test Connection and Save.';
     return;
   }
@@ -210,9 +260,13 @@ function collectedOpenClawAgents() {
 function renderOpenClaw() {
   if (!openclawState) { return; }
   resetOpenClawTokenReveal();
+  openclawSavedHasToken = !!openclawState.has_token;
+  openclawSavedTokenPreview = openclawState.token_preview || null;
+  openclawClearToken = false;
   document.getElementById('openclaw-enabled').checked = openclawState.enabled !== false;
   document.getElementById('openclaw-url').value = openclawState.gateway_url || 'ws://127.0.0.1:18789';
-  document.getElementById('openclaw-token').value = openclawState.auth_token || '';
+  document.getElementById('openclaw-token').value = '';
+  renderOpenClawTokenUi();
   rebuildOpenClawAgentSelect(collectedOpenClawAgents(), openclawState.default_agent || '');
   document.getElementById('openclaw-in-app-alerts').checked = openclawState.in_app_alerts !== false;
   document.getElementById('openclaw-desktop-notify').checked = openclawState.desktop_notifications !== false;
@@ -223,7 +277,9 @@ function renderOpenClaw() {
 
 function resetOpenClaw() {
   if (!openclawBaseline) { return; }
-  openclawState = JSON.parse(JSON.stringify(openclawBaseline));
+  openclawState = openclawSavedConfig
+    ? JSON.parse(JSON.stringify(openclawSavedConfig))
+    : JSON.parse(JSON.stringify(openclawBaseline));
   renderOpenClaw();
   if (typeof refreshActionBars === 'function') { refreshActionBars(); }
 }
@@ -235,6 +291,7 @@ async function loadOpenClaw(force) {
   try {
     const payload = await api('/api/openclaw');
     openclawState = payload.config || {};
+    openclawSavedConfig = JSON.parse(JSON.stringify(openclawState));
     openclawDetected = payload.detected || null;
     openclawRuntime = payload.runtime_status || null;
     openclawWarning = payload.warning || null;
@@ -258,6 +315,7 @@ async function saveOpenClaw() {
       body: JSON.stringify(openclawValues())
     });
     openclawState = payload.config || openclawValues();
+    openclawSavedConfig = JSON.parse(JSON.stringify(openclawState));
     if (payload.detected !== undefined) { openclawDetected = payload.detected; }
     if (payload.runtime_status !== undefined) { openclawRuntime = payload.runtime_status; }
     openclawWarning = null;
@@ -292,8 +350,10 @@ async function detectLocalOpenClaw() {
     };
     document.getElementById('openclaw-url').value = res.gateway_url || 'ws://127.0.0.1:18789';
     if (res.auth_token) {
+      openclawClearToken = false;
       document.getElementById('openclaw-token').value = res.auth_token;
     }
+    renderOpenClawTokenUi();
     const selectedAgent = res.default_agent || (openclawAgentSelect ? openclawAgentSelect.value() : '');
     rebuildOpenClawAgentSelect(openclawDetected.configured_agents, selectedAgent);
     renderOpenClawOverview(openclawRuntime);

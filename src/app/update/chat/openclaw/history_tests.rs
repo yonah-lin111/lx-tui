@@ -132,7 +132,11 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
 
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { page })
+        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+            pane: Some(pane),
+            silent: false,
+            page,
+        })
     ));
 
     let target = state.pane_anywhere(pane).expect("pane");
@@ -220,6 +224,7 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionForked {
+            pane: Some(pane),
             source_key: "agent:lily:chat-9".into(),
             new_key: "agent:lily:chat-9-fork".into(),
         })
@@ -305,7 +310,11 @@ fn reloaded_history_preserves_agent_model_footer_usage_and_no_fake_thinking_ms()
 
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { page })
+        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+            pane: Some(pane),
+            silent: false,
+            page,
+        })
     ));
 
     let target = state.pane_anywhere(pane).expect("pane");
@@ -386,7 +395,11 @@ fn rewind_on_earliest_turn_deletes_normal_session_and_resets_main_session() {
     };
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { page: normal_page })
+        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+            pane: Some(pane),
+            silent: false,
+            page: normal_page,
+        })
     ));
     state.effects.clear();
 
@@ -491,7 +504,11 @@ fn rewind_on_earliest_turn_deletes_normal_session_and_resets_main_session() {
     };
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { page: main_page })
+        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+            pane: Some(pane),
+            silent: false,
+            page: main_page,
+        })
     ));
     state.pane_mut_anywhere(pane).expect("pane").lx.clear();
     state.effects.clear();
@@ -569,6 +586,7 @@ fn unified_resume_lists_all_agents_and_switches_agent_cleanly() {
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionsListed {
+            pane: Some(pane),
             sessions: vec![
                 OpenClawSessionRow {
                     key: "agent:main:work-1".into(),
@@ -645,7 +663,7 @@ fn unified_resume_lists_all_agents_and_switches_agent_cleanly() {
         .collect();
     assert_eq!(filtered_kw, vec!["main: Fix login"]);
 
-    // 3. 在 main 下恢复 `openclaw:agent:amy:dashboard:123`：切换 selected_agent 为 amy 并刷新目录/历史
+    // 3. 在 main 下恢复 `openclaw:agent:amy:dashboard:123`：先挂起加载目标，待 HistoryLoaded 成功再原子提交 Agent 与标题
     assert!(crate::app::update::resume_session(
         &mut state,
         pane,
@@ -658,22 +676,39 @@ fn unified_resume_lists_all_agents_and_switches_agent_cleanly() {
             .lx
             .openclaw
             .selected_agent,
-        "amy"
+        "main"
     );
-    assert!(state.effects.iter().any(|e| matches!(
-        e,
-        Effect::OpenClawRefreshMentionCatalog { agent_id: Some(a) } if a == "amy"
-    )));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .pending_load_session_key
+            .as_deref(),
+        Some("agent:amy:dashboard:123")
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .pending_load_agent_id
+            .as_deref(),
+        Some("amy")
+    );
     assert!(state.effects.iter().any(|e| matches!(
         e,
         Effect::OpenClawLoadHistory {
             pane: p,
             session_key,
             agent_id: Some(a),
+            silent: false,
         } if *p == pane && session_key == "agent:amy:dashboard:123" && a == "amy"
     )));
 
-    // 4. HistoryLoaded 回执后，pane.lx.chat.session_title 保持干净 `<title>`，不带 `"amy: "` 前缀
+    // 4. HistoryLoaded 回执后原子切换 selected_agent 为 amy 并刷新目录；pane.lx.chat.session_title 保持干净 `<title>`
     let page = OpenClawHistoryPage {
         session_key: "agent:amy:dashboard:123".into(),
         messages: vec![OpenClawHistoryMessage {
@@ -703,8 +738,16 @@ fn unified_resume_lists_all_agents_and_switches_agent_cleanly() {
     };
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { page })
+        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+            pane: Some(pane),
+            silent: false,
+            page,
+        })
     ));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawRefreshMentionCatalog { agent_id: Some(a) } if a == "amy"
+    )));
     let target = state.pane_anywhere(pane).expect("pane");
     assert_eq!(target.lx.openclaw.selected_agent, "amy");
     assert_eq!(

@@ -102,7 +102,11 @@ pub fn apply_input(state: &mut AppState, pane: PaneId, command: LxInput) -> Rout
                     .as_deref()
                     .is_some_and(crate::app::state::is_openclaw_session)
             {
-                super::openclaw::open_openclaw_rewind(state, pane);
+                if !super::openclaw::open_openclaw_rewind(state, pane)
+                    && let Some(target) = state.pane_mut_anywhere(pane)
+                {
+                    target.lx.rewind.armed_at = None;
+                }
                 return Route::Consumed;
             }
             if target.lx.entry == crate::app::state::LxEntry::AiWeb

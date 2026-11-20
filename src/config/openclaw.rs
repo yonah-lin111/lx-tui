@@ -4,11 +4,16 @@
 //! 保存先校验再创建父目录、经 `write_file_atomic` 原子写入并收紧权限至 0600。
 //! 只读探测本机 `~/.openclaw/openclaw.json`，绝不反向写回。
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
 use super::{ConfigError, user_data_root};
+
+/// 进程内临时文件序号，保证并发保存不会互相覆盖。
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// 本机 OpenClaw Gateway 默认 WebSocket 地址。
 pub const DEFAULT_GATEWAY_URL: &str = "ws://127.0.0.1:18789";
@@ -109,7 +114,7 @@ pub fn save_openclaw(settings: &OpenClawSettings) -> Result<(), ConfigError> {
     save_openclaw_to(&path, settings)
 }
 
-/// 校验并原子保存 OpenClaw 配置到指定路径（Unix 下收紧至 0600）。
+/// 校验并原子保存 OpenClaw 配置到指定路径（先收紧临时文件至 0600 再替换，消除竞态窗口）。
 pub fn save_openclaw_to(path: &Path, settings: &OpenClawSettings) -> Result<(), ConfigError> {
     validate(settings)?;
     let body = serde_json::to_string_pretty(settings)
@@ -121,8 +126,32 @@ pub fn save_openclaw_to(path: &Path, settings: &OpenClawSettings) -> Result<(), 
         std::fs::create_dir_all(parent)?;
         crate::platform::restrict_dir_permissions(parent)?;
     }
-    crate::platform::write_file_atomic(path, body.as_bytes())?;
-    crate::platform::restrict_file_permissions(path)?;
+
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "openclaw.json".to_string());
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_file_name(format!(".{name}.tmp.{}.{seq}", std::process::id()));
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(body.as_bytes())?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = write_res {
+        let _ = std::fs::remove_file(&temp);
+        return Err(ConfigError::Io(error));
+    }
+    if let Err(error) = crate::platform::restrict_file_permissions(&temp) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(ConfigError::Io(error));
+    }
+    if let Err(error) = crate::platform::rename_over(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(ConfigError::Io(error));
+    }
     Ok(())
 }
 
@@ -186,41 +215,111 @@ pub fn detect_local_openclaw_from(path: &Path) -> Option<LocalOpenClawDetection>
     })
 }
 
+/// 解析后的 OpenClaw 生效连接参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectiveOpenClawConnection {
+    pub gateway_url: String,
+    pub auth_token: String,
+    pub used_auto_detect: bool,
+    pub allow_empty_token: bool,
+}
+
+/// 返回令牌脱敏预览（供设置页展示，不暴露原文）。
+pub fn token_preview(token: &str) -> Option<String> {
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() >= 8 {
+        let first4: String = chars.iter().take(4).collect();
+        let last4: String = chars[chars.len() - 4..].iter().collect();
+        Some(format!("{first4}...{last4}"))
+    } else {
+        Some("••••".to_string())
+    }
+}
+
+/// 解析实际连接参数（含本机 `auth.mode == "none"` 空令牌放行判定）。
+pub fn resolve_connection_params(settings: &OpenClawSettings) -> EffectiveOpenClawConnection {
+    if settings.auth_token.is_empty() {
+        return resolve_connection_params_with_detection(
+            settings,
+            detect_local_openclaw().as_ref(),
+        );
+    }
+    EffectiveOpenClawConnection {
+        gateway_url: settings.gateway_url.clone(),
+        auth_token: settings.auth_token.clone(),
+        used_auto_detect: false,
+        allow_empty_token: false,
+    }
+}
+
+/// 基于给定只读探测结果解析实际连接参数。
+pub fn resolve_connection_params_with_detection(
+    settings: &OpenClawSettings,
+    detected: Option<&LocalOpenClawDetection>,
+) -> EffectiveOpenClawConnection {
+    if settings.auth_token.is_empty()
+        && let Some(local) = detected
+    {
+        let is_default_url = settings.gateway_url == DEFAULT_GATEWAY_URL;
+        let is_local_url = settings.gateway_url == local.gateway_url;
+        let allow_empty_token =
+            local.auth_mode.as_deref() == Some("none") && (is_default_url || is_local_url);
+        if is_default_url {
+            let token = local.auth_token.clone().unwrap_or_default();
+            let used =
+                !token.is_empty() || local.gateway_url != DEFAULT_GATEWAY_URL || allow_empty_token;
+            if used {
+                return EffectiveOpenClawConnection {
+                    gateway_url: local.gateway_url.clone(),
+                    auth_token: token,
+                    used_auto_detect: true,
+                    allow_empty_token,
+                };
+            }
+        } else if allow_empty_token {
+            return EffectiveOpenClawConnection {
+                gateway_url: settings.gateway_url.clone(),
+                auth_token: String::new(),
+                used_auto_detect: false,
+                allow_empty_token: true,
+            };
+        }
+    }
+    EffectiveOpenClawConnection {
+        gateway_url: settings.gateway_url.clone(),
+        auth_token: settings.auth_token.clone(),
+        used_auto_detect: false,
+        allow_empty_token: false,
+    }
+}
+
 /// 计算实际连接参数 `(gateway_url, auth_token, used_auto_detect)`。
 ///
 /// 当 `auth_token` 为空且 `gateway_url == DEFAULT_GATEWAY_URL` 时，
 /// 只读回退到 `detect_local_openclaw()`。
 pub fn effective_connection_params(settings: &OpenClawSettings) -> (String, String, bool) {
-    if settings.auth_token.is_empty() && settings.gateway_url == DEFAULT_GATEWAY_URL {
-        return effective_connection_params_with_detection(settings, detect_local_openclaw());
-    }
+    let resolved = resolve_connection_params(settings);
     (
-        settings.gateway_url.clone(),
-        settings.auth_token.clone(),
-        false,
+        resolved.gateway_url,
+        resolved.auth_token,
+        resolved.used_auto_detect,
     )
 }
 
+#[cfg(test)]
 fn effective_connection_params_with_detection(
     settings: &OpenClawSettings,
     detected: Option<LocalOpenClawDetection>,
 ) -> (String, String, bool) {
-    if settings.auth_token.is_empty()
-        && settings.gateway_url == DEFAULT_GATEWAY_URL
-        && let Some(local) = detected
-    {
-        let token = local.auth_token.unwrap_or_default();
-        let used = !token.is_empty()
-            || local.gateway_url != DEFAULT_GATEWAY_URL
-            || local.auth_mode.as_deref() == Some("none");
-        if used {
-            return (local.gateway_url, token, true);
-        }
-    }
+    let resolved = resolve_connection_params_with_detection(settings, detected.as_ref());
     (
-        settings.gateway_url.clone(),
-        settings.auth_token.clone(),
-        false,
+        resolved.gateway_url,
+        resolved.auth_token,
+        resolved.used_auto_detect,
     )
 }
 

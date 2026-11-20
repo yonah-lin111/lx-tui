@@ -15,9 +15,7 @@ use lx_tui::openclaw::attachments::pack_attachments;
 use lx_tui::openclaw::client::{OpenClawClient, OpenClawCommand};
 use lx_tui::openclaw::events::{ChatTerminalOutcome, OpenClawEvent, OpenClawRpcResult};
 use lx_tui::openclaw::probe::test_connection;
-use lx_tui::openclaw::protocol::{
-    GatewayPolicy, OpenClawCommandSource, OpenClawConnStatus, OpenClawDisconnectReason,
-};
+use lx_tui::openclaw::protocol::{GatewayPolicy, OpenClawConnStatus, OpenClawDisconnectReason};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(30);
 const CHAT_TURN_TIMEOUT: Duration = Duration::from_secs(60);
@@ -92,6 +90,7 @@ async fn send_chat_and_collect_reply(
                     op,
                     session_key: sk,
                     message,
+                    ..
                 }) if op == "chat.send" && sk.as_deref() == Some(session_key) => {
                     return Err(format!("chat.send failed for {session_key}: {message}"));
                 }
@@ -166,6 +165,7 @@ async fn delete_session_best_effort(
                 op,
                 session_key,
                 message,
+                ..
             }) if op == "sessions.delete" && session_key.as_deref() == Some(key) => {
                 Err(format!("sessions.delete failed for {key}: {message}"))
             }
@@ -273,16 +273,14 @@ async fn live_e2e_openclaw_gateway_roundtrip() {
             OpenClawEvent::CatalogLoaded {
                 agents,
                 models,
-                commands,
                 sessions,
                 tasks,
                 cron_jobs,
             } => {
                 eprintln!(
-                    "[live] CatalogLoaded: agents={} models={} commands={} sessions={} tasks={} cron_jobs={}",
+                    "[live] CatalogLoaded: agents={} models={} sessions={} tasks={} cron_jobs={}",
                     agents.len(),
                     models.len(),
-                    commands.len(),
                     sessions.len(),
                     tasks.len(),
                     cron_jobs.len()
@@ -292,23 +290,6 @@ async fn live_e2e_openclaw_gateway_roundtrip() {
                 }
                 if models.is_empty() {
                     return Err("models catalog must be non-empty".to_string());
-                }
-                let has_native = commands
-                    .iter()
-                    .any(|c| c.source == OpenClawCommandSource::Native);
-                let has_skill_or_plugin = commands.iter().any(|c| {
-                    matches!(
-                        c.source,
-                        OpenClawCommandSource::Skill | OpenClawCommandSource::Plugin
-                    )
-                });
-                if !has_native {
-                    return Err(format!("expected native commands in catalog: {commands:?}"));
-                }
-                if !has_skill_or_plugin {
-                    return Err(format!(
-                        "expected skill/plugin commands in catalog: {commands:?}"
-                    ));
                 }
                 if sessions.is_empty() {
                     return Err("expected at least one existing session in catalog".to_string());
@@ -321,10 +302,13 @@ async fn live_e2e_openclaw_gateway_roundtrip() {
 
         // 4a) CreateSession
         client.send(OpenClawCommand::CreateSession {
+            pane: None,
             agent_id: Some("main".to_string()),
         });
         let temp_key = recv_until(&mut ev_rx, EVENT_TIMEOUT, "SessionCreated", |ev| match ev {
-            OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated { key, session }) => {
+            OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+                key, session, ..
+            }) => {
                 eprintln!("[live] SessionCreated key={key} session={session:?}");
                 if key.trim().is_empty() {
                     return Err("SessionCreated returned empty key".to_string());
@@ -375,6 +359,7 @@ async fn live_e2e_openclaw_gateway_roundtrip() {
                 op,
                 session_key,
                 message,
+                ..
             }) if op == "sessions.patch" && session_key.as_deref() == Some(temp_key.as_str()) => {
                 Err(format!("sessions.patch failed: {message}"))
             }
@@ -384,54 +369,55 @@ async fn live_e2e_openclaw_gateway_roundtrip() {
 
         // 4d) LoadHistory
         client.send(OpenClawCommand::LoadHistory {
+            pane: None,
             session_key: temp_key.clone(),
             agent_id: Some("main".to_string()),
             limit: Some(20),
+            silent: false,
         });
-        let user_entry_id =
-            recv_until(&mut ev_rx, EVENT_TIMEOUT, "HistoryLoaded", |ev| match ev {
-                OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { page })
-                    if page.session_key == temp_key =>
-                {
+        let user_entry_id = recv_until(&mut ev_rx, EVENT_TIMEOUT, "HistoryLoaded", |ev| match ev {
+            OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded { page, .. })
+                if page.session_key == temp_key =>
+            {
+                eprintln!(
+                    "[live] HistoryLoaded count={} model={:?}",
+                    page.messages.len(),
+                    page.model
+                );
+                for m in &page.messages {
                     eprintln!(
-                        "[live] HistoryLoaded count={} model={:?}",
-                        page.messages.len(),
-                        page.model
+                        "[live]   msg role={} id={} entry_id={:?} text={:?}",
+                        m.role, m.id, m.entry_id, m.text
                     );
-                    for m in &page.messages {
-                        eprintln!(
-                            "[live]   msg role={} id={} entry_id={:?} text={:?}",
-                            m.role, m.id, m.entry_id, m.text
-                        );
-                    }
-                    if page.messages.len() < 2 {
-                        return Err(format!(
-                            "expected >= 2 history messages, got {}",
-                            page.messages.len()
-                        ));
-                    }
-                    let user_msg = page
-                        .messages
-                        .iter()
-                        .find(|m| m.role == "user")
-                        .ok_or_else(|| "no user message found in history".to_string())?;
-                    let entry_id = user_msg.entry_id.clone().ok_or_else(|| {
-                        format!("user message missing entry_id: {user_msg:?}")
-                    })?;
-                    Ok(Some(entry_id))
                 }
-                OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
-                    op,
-                    session_key,
-                    message,
-                }) if op == "chat.history"
-                    && session_key.as_deref() == Some(temp_key.as_str()) =>
-                {
-                    Err(format!("chat.history failed: {message}"))
+                if page.messages.len() < 2 {
+                    return Err(format!(
+                        "expected >= 2 history messages, got {}",
+                        page.messages.len()
+                    ));
                 }
-                _ => Ok(None),
-            })
-            .await?;
+                let user_msg = page
+                    .messages
+                    .iter()
+                    .find(|m| m.role == "user")
+                    .ok_or_else(|| "no user message found in history".to_string())?;
+                let entry_id = user_msg
+                    .entry_id
+                    .clone()
+                    .ok_or_else(|| format!("user message missing entry_id: {user_msg:?}"))?;
+                Ok(Some(entry_id))
+            }
+            OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+                op,
+                session_key,
+                message,
+                ..
+            }) if op == "chat.history" && session_key.as_deref() == Some(temp_key.as_str()) => {
+                Err(format!("chat.history failed: {message}"))
+            }
+            _ => Ok(None),
+        })
+        .await?;
 
         // 4e) Wait briefly for Gateway run admission to settle (has_active_run == false), then ForkSession
         // (OpenClaw 2026.9.3 requires entryId)
@@ -454,34 +440,34 @@ async fn live_e2e_openclaw_gateway_roundtrip() {
         .await;
 
         client.send(OpenClawCommand::ForkSession {
+            pane: None,
             key: temp_key.clone(),
             agent_id: Some("main".to_string()),
             entry_id: Some(user_entry_id.clone()),
         });
-        let forked_key =
-            recv_until(&mut ev_rx, EVENT_TIMEOUT, "SessionForked", |ev| match ev {
-                OpenClawEvent::RpcResult(OpenClawRpcResult::SessionForked {
-                    source_key,
-                    new_key,
-                }) if source_key == temp_key => {
-                    eprintln!("[live] SessionForked source={source_key} new_key={new_key}");
-                    if new_key.trim().is_empty() {
-                        return Err("sessions.fork returned empty new_key".to_string());
-                    }
-                    Ok(Some(new_key))
+        let forked_key = recv_until(&mut ev_rx, EVENT_TIMEOUT, "SessionForked", |ev| match ev {
+            OpenClawEvent::RpcResult(OpenClawRpcResult::SessionForked {
+                source_key,
+                new_key,
+                ..
+            }) if source_key == temp_key => {
+                eprintln!("[live] SessionForked source={source_key} new_key={new_key}");
+                if new_key.trim().is_empty() {
+                    return Err("sessions.fork returned empty new_key".to_string());
                 }
-                OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
-                    op,
-                    session_key,
-                    message,
-                }) if op == "sessions.fork"
-                    && session_key.as_deref() == Some(temp_key.as_str()) =>
-                {
-                    Err(format!("sessions.fork failed: {message}"))
-                }
-                _ => Ok(None),
-            })
-            .await?;
+                Ok(Some(new_key))
+            }
+            OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+                op,
+                session_key,
+                message,
+                ..
+            }) if op == "sessions.fork" && session_key.as_deref() == Some(temp_key.as_str()) => {
+                Err(format!("sessions.fork failed: {message}"))
+            }
+            _ => Ok(None),
+        })
+        .await?;
         created_keys.lock().await.push(forked_key.clone());
 
         // 4f) RewindSession (rewind temp_key back to user_entry_id)
@@ -501,9 +487,8 @@ async fn live_e2e_openclaw_gateway_roundtrip() {
                 op,
                 session_key,
                 message,
-            }) if op == "sessions.rewind"
-                && session_key.as_deref() == Some(temp_key.as_str()) =>
-            {
+                ..
+            }) if op == "sessions.rewind" && session_key.as_deref() == Some(temp_key.as_str()) => {
                 Err(format!("sessions.rewind failed: {message}"))
             }
             _ => Ok(None),
@@ -526,6 +511,7 @@ async fn live_e2e_openclaw_gateway_roundtrip() {
                 op,
                 session_key,
                 message,
+                ..
             }) if op == "sessions.reset" && session_key.as_deref() == Some(temp_key.as_str()) => {
                 Err(format!("sessions.reset failed: {message}"))
             }
@@ -545,22 +531,28 @@ async fn live_e2e_openclaw_gateway_roundtrip() {
         }
 
         client.send(OpenClawCommand::CreateSession {
+            pane: None,
             agent_id: Some("main".to_string()),
         });
-        let img_key = recv_until(&mut ev_rx, EVENT_TIMEOUT, "SessionCreated(img)", |ev| match ev {
-            OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated { key, .. }) => {
-                if key.trim().is_empty() {
-                    return Err("SessionCreated(img) returned empty key".to_string());
+        let img_key = recv_until(
+            &mut ev_rx,
+            EVENT_TIMEOUT,
+            "SessionCreated(img)",
+            |ev| match ev {
+                OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated { key, .. }) => {
+                    if key.trim().is_empty() {
+                        return Err("SessionCreated(img) returned empty key".to_string());
+                    }
+                    Ok(Some(key))
                 }
-                Ok(Some(key))
-            }
-            OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed { op, message, .. })
-                if op == "sessions.create" =>
-            {
-                Err(format!("sessions.create(img) failed: {message}"))
-            }
-            _ => Ok(None),
-        })
+                OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed { op, message, .. })
+                    if op == "sessions.create" =>
+                {
+                    Err(format!("sessions.create(img) failed: {message}"))
+                }
+                _ => Ok(None),
+            },
+        )
         .await?;
         created_keys.lock().await.push(img_key.clone());
 

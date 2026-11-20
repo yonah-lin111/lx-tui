@@ -188,9 +188,9 @@ pub fn on_history_listed(
             .position(|entry| entry.session_id == session_id)
     });
     panel.now_ms = crate::db::now_ms();
-    // 打开面板时不过滤：恢复全量视图，再按当前过滤词重算（打开时为空的恒等视图）。
-    panel.filtered = (0..panel.entries.len()).collect();
-    panel.clamp_window();
+    // 列表回投保留当前过滤词重算视图索引（打开时过滤词为空即恒等全量视图）。
+    let query = panel.filter.clone();
+    panel.refilter(&query);
     let active = panel
         .current
         .and_then(|index| panel.filtered.iter().position(|item| *item == index))
@@ -225,6 +225,17 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
             .pane_anywhere(pane)
             .is_some_and(|p| p.lx.entry == crate::app::state::LxEntry::Automation)
     {
+        if state
+            .pane_anywhere(pane)
+            .is_some_and(|p| p.lx.chat.request.is_busy())
+        {
+            super::openclaw::stop_openclaw_run(state, pane);
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                target.lx.chat.request = crate::app::state::RequestState::Idle;
+                target.lx.chat.status.streaming = false;
+                target.lx.openclaw.active_run_id = None;
+            }
+        }
         let session_key = crate::app::state::openclaw_session_key(session_id)
             .unwrap_or(session_id)
             .to_string();
@@ -244,29 +255,13 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
                     .map(str::to_string)
             })
             .or_else(|| super::openclaw::session::extract_agent_id_from_session_key(&session_key))
-            .or_else(|| current_agent_id.clone())
+            .or(current_agent_id)
             .unwrap_or_else(|| state.openclaw.default_agent_id(&state.openclaw_config));
-        let agent_changed = current_agent_id.as_deref() != Some(target_agent_id.as_str())
-            || state
-                .pane_anywhere(pane)
-                .is_some_and(|p| p.lx.openclaw.selected_agent != target_agent_id);
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.slash = None;
             target.lx.chat.loading_session = true;
-            target.lx.chat.session_id =
-                Some(crate::app::state::format_openclaw_session_id(&session_key));
-            target.lx.openclaw.selected_agent = target_agent_id.clone();
-        }
-        if agent_changed {
-            super::openclaw::sync_openclaw_mention_for_pane(state, pane);
-            refresh_lx_status(state, pane);
-            if state.openclaw.is_connected() {
-                state
-                    .effects
-                    .push(crate::app::effects::Effect::OpenClawRefreshMentionCatalog {
-                        agent_id: Some(target_agent_id.clone()),
-                    });
-            }
+            target.lx.openclaw.pending_load_session_key = Some(session_key.clone());
+            target.lx.openclaw.pending_load_agent_id = Some(target_agent_id.clone());
         }
         state
             .effects
@@ -274,6 +269,7 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
                 pane,
                 session_key,
                 agent_id: Some(target_agent_id),
+                silent: false,
             });
         return true;
     }

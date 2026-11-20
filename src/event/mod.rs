@@ -331,8 +331,11 @@ async fn run_loop(
         service.set_openclaw_status(Some(chat::openclaw::build_runtime_summary(state)));
         chat_streams.set_settings_url(service.settings_url());
     }
-    let openclaw_bridge =
-        chat::openclaw::OpenClawBridge::spawn(state.openclaw_config.clone(), sender.clone());
+    let mut openclaw_bridge = chat::openclaw::OpenClawBridge::spawn_with_activation(
+        state.openclaw_config.clone(),
+        state.has_any_automation_pane(),
+        sender.clone(),
+    );
     chat_streams.set_openclaw_bridge(openclaw_bridge.clone());
     commands::seed_git_requests(state);
     // 进入应用即装载资源：AGENTS.md 计数、MCP 后台预热、skill 目录后台扫描。
@@ -476,6 +479,7 @@ async fn run_loop(
         }
         // 双 Esc 待命超时、聊天网络流、标题/recap、pending guard、本地命令、后台任务与子 agent 效应。
         dirty |= update::clear_expired_arms(state);
+        openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
         dirty |= chat::pump_chat_streams(state, &mut chat_streams, &sender, persistence);
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
@@ -645,6 +649,18 @@ async fn run_loop(
         tokio::select! {
             event = events.next() => match event {
                 Some(Ok(event)) => {
+                    if matches!(event, TerminalEvent::FocusGained) {
+                        dirty |= disk_config
+                            .sync_if_changed(
+                                state,
+                                &mut config,
+                                &mut chat_streams,
+                                persistence,
+                                &mut mcp_statuses,
+                                &sender,
+                            )
+                            .any();
+                    }
                     handle_terminal_event(
                         event,
                         state,
@@ -654,6 +670,7 @@ async fn run_loop(
                         &mut ui_cache,
                         &mut dirty,
                     );
+                    openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
                     commands::pump_mention_scan(state, &sender);
                     commands::pump_lx_mention_scan(state, &sender);
                     commands::pump_prompt_worktree(state, &sender, &mut git_inflight);
@@ -726,6 +743,7 @@ async fn run_loop(
                     if wrote_connect || wrote_openclaw {
                         disk_config.mark_synced(state);
                     }
+                    openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
                     if sync_openclaw_status
                         && let Some(service) = settings_service.as_ref()
                     {

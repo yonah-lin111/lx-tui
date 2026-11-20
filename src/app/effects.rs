@@ -567,10 +567,13 @@ pub enum Effect {
         agent_id: Option<String>,
     },
     /// 拉取 OpenClaw 会话历史（含 `inFlightRun` 恢复）。
+    ///
+    /// `silent = true` 时仅后台回填 Gateway `entry_id` 与用量元数据，不闪烁 loading 态也不重置消息视图。
     OpenClawLoadHistory {
         pane: crate::tiling::PaneId,
         session_key: String,
         agent_id: Option<String>,
+        silent: bool,
     },
     /// 修补 OpenClaw 会话元数据（重命名 `label` 或切换 `model`）。
     OpenClawPatchSession {
@@ -610,11 +613,6 @@ pub enum Effect {
         agent_id: Option<String>,
         entry_id: Option<String>,
         refill_text: Option<String>,
-    },
-    /// 刷新指定 Agent 的 `commands.list` 动态命令列表。
-    OpenClawRefreshCommands {
-        agent_id: Option<String>,
-        session_key: Option<String>,
     },
     /// 刷新指定 Agent 的 OpenClaw `@` 引用目录（Skills 与 MCP 服务）。
     OpenClawRefreshMentionCatalog { agent_id: Option<String> },
@@ -667,7 +665,6 @@ impl Effect {
                 | Self::OpenClawCompactSession { .. }
                 | Self::OpenClawRewindSession { .. }
                 | Self::OpenClawForkSession { .. }
-                | Self::OpenClawRefreshCommands { .. }
                 | Self::OpenClawRefreshMentionCatalog { .. }
                 | Self::OpenClawRefreshTasksAndCron
                 | Self::OpenClawLoadCronRuns { .. }

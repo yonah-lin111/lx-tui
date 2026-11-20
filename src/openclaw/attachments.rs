@@ -103,6 +103,31 @@ pub fn pack_attachments(
             );
             continue;
         }
+        if !meta.is_file() {
+            append_line(
+                &mut message,
+                &format!("[Referenced local file: {}]", path.display()),
+            );
+            degraded_paths.push(path.display().to_string());
+            continue;
+        }
+        let ext_mime = detect_mime(path, &[]);
+        let pre_limit = if ext_mime.starts_with("image/") {
+            policy.max_image_bytes
+        } else if ext_mime == "application/octet-stream" {
+            policy.max_attachment_bytes.max(policy.max_image_bytes)
+        } else {
+            policy.max_attachment_bytes
+        };
+        let estimated_encoded_len = meta.len().div_ceil(3).saturating_mul(4);
+        if meta.len() > pre_limit as u64 || estimated_encoded_len > remaining_wire_budget as u64 {
+            append_line(
+                &mut message,
+                &format!("[Referenced local file: {}]", path.display()),
+            );
+            degraded_paths.push(path.display().to_string());
+            continue;
+        }
         let Ok(bytes) = std::fs::read(path) else {
             append_line(
                 &mut message,

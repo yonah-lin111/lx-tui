@@ -183,6 +183,7 @@ fn is_openclaw_effect_filters_all_openclaw_effects_from_sqlite_persistence() {
             pane,
             session_key: "agent:main:main".into(),
             agent_id: Some("main".into()),
+            silent: false,
         },
         Effect::OpenClawPatchSession {
             pane,
@@ -216,10 +217,6 @@ fn is_openclaw_effect_filters_all_openclaw_effects_from_sqlite_persistence() {
             agent_id: Some("main".into()),
             entry_id: None,
             refill_text: None,
-        },
-        Effect::OpenClawRefreshCommands {
-            agent_id: Some("main".into()),
-            session_key: None,
         },
         Effect::OpenClawRefreshTasksAndCron,
         Effect::OpenClawLoadCronRuns {
@@ -330,7 +327,7 @@ async fn bridge_connects_packs_attachments_in_blocking_pool_and_reconfigures() {
         auth_token: "bridge-test-token".to_string(),
         ..OpenClawSettings::default()
     };
-    let bridge = OpenClawBridge::spawn(settings1, app_tx);
+    let bridge = OpenClawBridge::spawn_with_activation(settings1, false, app_tx);
 
     let conn_ev = recv_app_event(&mut app_rx, |ev| {
         matches!(
@@ -506,4 +503,87 @@ fn build_runtime_summary_reflects_connected_and_disconnected_states() {
     assert_eq!(online.default_model.as_deref(), Some("openai/gpt-5.4"));
     assert_eq!(online.max_image_bytes, 6_291_456);
     assert_eq!(online.max_attachment_bytes, 19_464_192);
+}
+
+#[tokio::test]
+async fn sync_activation_enforces_background_connect_and_automation_pane_presence() {
+    let connections = Arc::new(AtomicUsize::new(0));
+    let connections_cb = Arc::clone(&connections);
+    let (url, server) = spawn_mock_gateway(move |stream, _idx| {
+        connections_cb.fetch_add(1, Ordering::SeqCst);
+        async move {
+            let mut ws = accept_handshake_and_bootstrap(stream, "2026.10.2").await;
+            while let Some(Ok(_)) = ws.next().await {}
+        }
+    })
+    .await;
+
+    let (app_tx, mut app_rx) = mpsc::unbounded_channel();
+    let settings = OpenClawSettings {
+        enabled: true,
+        background_connect: false,
+        gateway_url: url,
+        auth_token: "sync-activation-token".to_string(),
+        ..OpenClawSettings::default()
+    };
+
+    // 1. enabled=true, background_connect=false, has_automation_pane=false => 保持不建连
+    let mut bridge = OpenClawBridge::spawn_with_activation(settings.clone(), false, app_tx);
+    bridge.sync_activation(&settings, false);
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(!bridge.is_client_spawned());
+    assert!(!bridge.is_effective_enabled());
+    assert_eq!(connections.load(Ordering::SeqCst), 0);
+
+    // 2. 进入 Automation 窗格 (has_automation_pane=true) => 立即启动并建连
+    bridge.sync_activation(&settings, true);
+    let _ = recv_app_event(&mut app_rx, |ev| {
+        matches!(
+            ev,
+            AppEvent::OpenClaw(OpenClawEvent::ConnectionChanged {
+                status: OpenClawConnStatus::Connected,
+                ..
+            })
+        )
+    })
+    .await;
+    assert!(bridge.is_client_spawned());
+    assert!(bridge.is_effective_enabled());
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
+
+    // 3. 离开 Automation 窗格且 background_connect=false => 断开 WS 并进入 Disabled
+    bridge.sync_activation(&settings, false);
+    let _ = recv_app_event(&mut app_rx, |ev| {
+        matches!(
+            ev,
+            AppEvent::OpenClaw(OpenClawEvent::ConnectionChanged {
+                status: OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::Disabled),
+                ..
+            })
+        )
+    })
+    .await;
+    assert!(!bridge.is_effective_enabled());
+
+    // 4. 开启 background_connect=true => 即使无 Automation 窗格也保持激活重连
+    let bg_settings = OpenClawSettings {
+        background_connect: true,
+        ..settings
+    };
+    bridge.sync_activation(&bg_settings, false);
+    let _ = recv_app_event(&mut app_rx, |ev| {
+        matches!(
+            ev,
+            AppEvent::OpenClaw(OpenClawEvent::ConnectionChanged {
+                status: OpenClawConnStatus::Connected,
+                ..
+            })
+        )
+    })
+    .await;
+    assert!(bridge.is_effective_enabled());
+    assert_eq!(connections.load(Ordering::SeqCst), 2);
+
+    bridge.shutdown();
+    server.abort();
 }

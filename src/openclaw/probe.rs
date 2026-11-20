@@ -30,6 +30,15 @@ pub struct OpenClawProbeResult {
 
 /// 发起 5 秒总超时的短连接 WS 握手 + `agents.list` + `models.list` 探测。
 pub async fn test_connection(gateway_url: &str, auth_token: &str) -> OpenClawProbeResult {
+    test_connection_with_auth_mode(gateway_url, auth_token, false).await
+}
+
+/// 支持显式指定是否允许空令牌（用于本机 `auth.mode == "none"`）的短连接 WS 探测。
+pub async fn test_connection_with_auth_mode(
+    gateway_url: &str,
+    auth_token: &str,
+    allow_empty_token: bool,
+) -> OpenClawProbeResult {
     let url = gateway_url.trim();
     if !(url.starts_with("ws://") || url.starts_with("wss://")) {
         return failure(
@@ -40,7 +49,7 @@ pub async fn test_connection(gateway_url: &str, auth_token: &str) -> OpenClawPro
     }
 
     let token = auth_token.trim();
-    if token.is_empty() {
+    if !allow_empty_token && token.is_empty() {
         return failure(
             "not_configured",
             "Gateway Auth Token is empty".to_string(),

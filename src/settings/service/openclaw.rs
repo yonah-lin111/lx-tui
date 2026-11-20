@@ -7,11 +7,40 @@ use super::handlers::{Request, Response};
 use super::{ServiceState, SettingsEvent};
 use crate::config::ConfigError;
 use crate::config::openclaw::{
-    LocalOpenClawDetection, OpenClawSettings, detect_local_openclaw, detect_local_openclaw_from,
-    load_openclaw_from, save_openclaw_to, validate,
+    DEFAULT_GATEWAY_URL, LocalOpenClawDetection, OpenClawSettings, detect_local_openclaw,
+    detect_local_openclaw_from, load_openclaw_from, save_openclaw_to, token_preview, validate,
 };
 
 const NOT_INSTALLED_HINT: &str = "Local ~/.openclaw/openclaw.json was not found. Install OpenClaw and run `openclaw onboard` first.";
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct PutOpenClawRequest {
+    enabled: bool,
+    gateway_url: String,
+    auth_token: String,
+    clear_token: bool,
+    default_agent: String,
+    desktop_notifications: bool,
+    in_app_alerts: bool,
+    background_connect: bool,
+}
+
+impl Default for PutOpenClawRequest {
+    fn default() -> Self {
+        let defaults = OpenClawSettings::default();
+        Self {
+            enabled: defaults.enabled,
+            gateway_url: defaults.gateway_url,
+            auth_token: String::new(),
+            clear_token: false,
+            default_agent: defaults.default_agent,
+            desktop_notifications: defaults.desktop_notifications,
+            in_app_alerts: defaults.in_app_alerts,
+            background_connect: defaults.background_connect,
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct TestConnectionRequest {
@@ -30,7 +59,7 @@ pub async fn route(request: &Request, state: &ServiceState) -> Response {
             put_openclaw(request, state)
         }
         ("POST", "/api/openclaw/detect") => post_detect(state),
-        ("POST", "/api/openclaw/test") => post_test(request).await,
+        ("POST", "/api/openclaw/test") => post_test(request, state).await,
         _ => Response::error(404, "not found"),
     }
 }
@@ -79,7 +108,15 @@ fn build_state_payload(
     warning: Option<&str>,
     include_ok: bool,
 ) -> Value {
-    let config = serde_json::to_value(settings).unwrap_or_else(|_| json!({}));
+    let mut config = serde_json::to_value(settings).unwrap_or_else(|_| json!({}));
+    let has_token = !settings.auth_token.trim().is_empty();
+    let preview = token_preview(&settings.auth_token);
+    if let Some(object) = config.as_object_mut() {
+        // 绝不向浏览器明文回传已保存的 Gateway Auth Token。
+        object.insert("auth_token".to_string(), json!(""));
+        object.insert("has_token".to_string(), json!(has_token));
+        object.insert("token_preview".to_string(), json!(preview));
+    }
     let detected = redacted_detection(detect_local_for_state(state));
     let runtime_status = state
         .openclaw_status()
@@ -123,14 +160,39 @@ fn get_openclaw(state: &ServiceState) -> Response {
 }
 
 fn put_openclaw(request: &Request, state: &ServiceState) -> Response {
-    let settings: OpenClawSettings = match serde_json::from_str(&request.body) {
+    let req: PutOpenClawRequest = match serde_json::from_str(&request.body) {
         Ok(parsed) => parsed,
         Err(error) => return Response::error(400, &format!("malformed json: {error}")),
+    };
+    let path = state.openclaw_path();
+    let existing_token = match load_openclaw_from(&path) {
+        Ok(existing) => existing.auth_token,
+        Err(ConfigError::Invalid(_)) => String::new(),
+        Err(error @ (ConfigError::Io(_) | ConfigError::HomeMissing)) => {
+            return Response::error(500, &error.to_string());
+        }
+    };
+    let auth_token = if req.auth_token.is_empty() {
+        if req.clear_token {
+            String::new()
+        } else {
+            existing_token
+        }
+    } else {
+        req.auth_token
+    };
+    let settings = OpenClawSettings {
+        enabled: req.enabled,
+        gateway_url: req.gateway_url,
+        auth_token,
+        default_agent: req.default_agent,
+        desktop_notifications: req.desktop_notifications,
+        in_app_alerts: req.in_app_alerts,
+        background_connect: req.background_connect,
     };
     if let Err(error) = validate(&settings) {
         return config_error_response(error);
     }
-    let path = state.openclaw_path();
     if let Err(error) = save_openclaw_to(&path, &settings) {
         return config_error_response(error);
     }
@@ -160,16 +222,43 @@ fn post_detect(state: &ServiceState) -> Response {
     Response::json(200, payload.to_string())
 }
 
-async fn post_test(request: &Request) -> Response {
+async fn post_test(request: &Request, state: &ServiceState) -> Response {
     let payload: TestConnectionRequest = match serde_json::from_str(&request.body) {
         Ok(parsed) => parsed,
         Err(error) => return Response::error(400, &format!("malformed json: {error}")),
     };
-    let result =
-        crate::openclaw::probe::test_connection(&payload.gateway_url, &payload.auth_token).await;
+    let req_url = payload.gateway_url.trim();
+    let (resolved_token, allow_empty_token) = if payload.auth_token.trim().is_empty() {
+        resolve_empty_test_token(state, req_url)
+    } else {
+        (payload.auth_token, false)
+    };
+    let result = crate::openclaw::probe::test_connection_with_auth_mode(
+        &payload.gateway_url,
+        &resolved_token,
+        allow_empty_token,
+    )
+    .await;
     let body = serde_json::to_string(&result)
         .unwrap_or_else(|error| json!({ "ok": false, "error": error.to_string() }).to_string());
     Response::json(200, body)
+}
+
+fn resolve_empty_test_token(state: &ServiceState, req_url: &str) -> (String, bool) {
+    if let Ok(saved) = load_openclaw_from(&state.openclaw_path())
+        && !saved.auth_token.trim().is_empty()
+        && (req_url == saved.gateway_url || req_url == DEFAULT_GATEWAY_URL)
+    {
+        return (saved.auth_token, false);
+    }
+    if let Some(local) = detect_local_for_state(state)
+        && (req_url == local.gateway_url || req_url == DEFAULT_GATEWAY_URL)
+    {
+        let allow_empty = local.auth_mode.as_deref() == Some("none");
+        let token = local.auth_token.unwrap_or_default();
+        return (token, allow_empty);
+    }
+    (String::new(), false)
 }
 
 #[cfg(test)]

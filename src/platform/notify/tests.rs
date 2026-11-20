@@ -86,3 +86,29 @@ fn linux_notify_send_args_uses_end_of_options_separator() {
     let args = linux_notify_send_args(&title, &body);
     assert_eq!(args, vec!["--", "-u critical", "--icon=evil \"body\"\\n"]);
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn spawn_notification_command_reaps_child_and_kills_on_timeout() {
+    // 1) 调用方非阻塞触发，不 panic
+    spawn_notification_command("true", &[]);
+
+    // 2) 后台线程正确 wait 并回收快速退出的子进程
+    let handle = spawn_notification_command_inner("true", &[], std::time::Duration::from_secs(5))
+        .expect("notify thread spawned");
+    let status = handle
+        .join()
+        .expect("notify thread joined")
+        .expect("child exited");
+    assert!(status.success());
+
+    // 3) 超时子进程会被 kill + wait 回收，不会永久挂起
+    let slow_args = vec!["5".to_string()];
+    let start = std::time::Instant::now();
+    let timeout_handle =
+        spawn_notification_command_inner("sleep", &slow_args, std::time::Duration::from_millis(80))
+            .expect("notify timeout thread spawned");
+    let timeout_status = timeout_handle.join().expect("notify timeout thread joined");
+    assert!(timeout_status.is_none());
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+}

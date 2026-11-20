@@ -9,7 +9,6 @@ pub const LX_RESET_COMMAND_DESC: &str = "Reset the current OpenClaw session";
 pub const LX_TASKS_COMMAND_DESC: &str = "Open OpenClaw tasks, schedule, and agents";
 pub const LX_STOP_COMMAND_DESC: &str = "Stop the active OpenClaw run";
 
-pub const SLASH_TAG_SKILL: &str = "skill";
 pub const OPENCLAW_AGENT_ACTIVE_TAG: &str = "active";
 
 pub const OPENCLAW_DOT_CONNECTED: &str = "●";

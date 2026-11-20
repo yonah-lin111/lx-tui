@@ -9,8 +9,8 @@ pub(crate) use history::{
     parse_plan_steps,
 };
 pub use parsers::{
-    infer_agent_from_session_key, parse_agents_list, parse_approval_request, parse_commands_list,
-    parse_cron_list, parse_cron_runs, parse_hello_ok, parse_mcp_servers_from_config,
+    infer_agent_from_session_key, parse_agents_list, parse_approval_request, parse_cron_list,
+    parse_cron_runs, parse_hello_ok, parse_mcp_servers_from_config,
     parse_mcp_servers_from_tools_catalog, parse_models_list, parse_question_request,
     parse_session_row, parse_sessions_list, parse_skills_status, parse_task_row, parse_tasks_list,
     parse_usage,
@@ -134,26 +134,6 @@ pub struct OpenClawModelInfo {
     pub label: String,
     pub context_window: Option<u64>,
     pub reasoning: bool,
-}
-
-/// OpenClaw 斜杠命令来源分类。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum OpenClawCommandSource {
-    Native,
-    Skill,
-    Plugin,
-}
-
-/// OpenClaw 动态斜杠命令（`commands.list`）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OpenClawCommandInfo {
-    pub name: String,
-    pub aliases: Vec<String>,
-    pub description: String,
-    pub source: OpenClawCommandSource,
-    pub accepts_args: bool,
-    pub argument_hint: Option<String>,
 }
 
 /// OpenClaw 技能条目（`skills.status`）。

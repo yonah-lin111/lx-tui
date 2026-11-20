@@ -7,16 +7,23 @@ use crate::app::update::{
     apply_lx_input, apply_slash_command, handle_openclaw_event, jump_to_openclaw_alert,
     set_lx_entry,
 };
-use crate::openclaw::{OpenClawCronJob, OpenClawEvent, OpenClawTaskRow};
+use crate::openclaw::{OpenClawCronJob, OpenClawEvent, OpenClawHistoryPage, OpenClawTaskRow};
 
 use super::tests::automation_state;
 
 #[test]
 fn focus_aware_notification_routing_and_jump() {
     let (mut state, pane) = automation_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_session = true;
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+            pane: Some(pane),
             key: "agent:main:active-1".into(),
             session: None,
         })
@@ -100,6 +107,31 @@ fn focus_aware_notification_routing_and_jump() {
         LxEntry::Automation
     );
     assert_eq!(
+        state.openclaw.unread_sessions.get("agent:lily:remind-2"),
+        None,
+        "跳转后清除未读"
+    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawLoadHistory { session_key, silent: false, .. } if session_key == "agent:lily:remind-2"
+    )));
+    assert!(handle_openclaw_event(
+        &mut state,
+        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+            pane: Some(pane),
+            silent: false,
+            page: OpenClawHistoryPage {
+                session_key: "agent:lily:remind-2".into(),
+                messages: Vec::new(),
+                in_flight_run: None,
+                model: None,
+                context_tokens: None,
+                context_window: None,
+                has_more: false,
+            },
+        })
+    ));
+    assert_eq!(
         state
             .pane_anywhere(pane)
             .expect("pane")
@@ -109,15 +141,6 @@ fn focus_aware_notification_routing_and_jump() {
             .as_deref(),
         Some("openclaw:agent:lily:remind-2")
     );
-    assert_eq!(
-        state.openclaw.unread_sessions.get("agent:lily:remind-2"),
-        None,
-        "跳转后清除未读"
-    );
-    assert!(state.effects.iter().any(|e| matches!(
-        e,
-        Effect::OpenClawLoadHistory { session_key, .. } if session_key == "agent:lily:remind-2"
-    )));
 
     // 4. 普通聊天回复（session.message）无论是否失焦都不得弹横幅或 OS 通知
     state.app_focused = false;

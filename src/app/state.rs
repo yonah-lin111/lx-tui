@@ -572,6 +572,14 @@ impl AppState {
             .is_some_and(|pane| pane.view == PaneView::Lx)
     }
 
+    /// 是否存在任一处于 `Automation` 入口的 `Lx` 窗格。
+    pub fn has_any_automation_pane(&self) -> bool {
+        self.all_pane_ids().into_iter().any(|pane| {
+            self.pane_anywhere(pane)
+                .is_some_and(|p| p.view == PaneView::Lx && p.lx.entry == LxEntry::Automation)
+        })
+    }
+
     /// 窗格内容区：工作区扣掉四边边框；独立 `lx` 窗口全屏无边框，原样返回。
     ///
     /// 渲染与鼠标命中共用同一口径，避免独立窗口最外圈 1 列/行点击漂移。

@@ -111,6 +111,28 @@ fn move_to(state: &mut AppState, geo: &Geometry, config: &Config, column: u16, r
     dirty
 }
 
+fn wheel_at(
+    state: &mut AppState,
+    geo: &Geometry,
+    config: &Config,
+    kind: MouseEventKind,
+    column: u16,
+    row: u16,
+) -> bool {
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+    handle_mouse_event(
+        mouse_event(kind, column, row),
+        state,
+        &mut sessions,
+        geo,
+        config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    dirty
+}
+
 fn pane_inner(state: &AppState, geo: &Geometry, pane: PaneId) -> Rect {
     let (_, rect) = geo
         .rects
@@ -218,9 +240,10 @@ fn alert_banner_open_dismiss_and_hover_work_in_workspace_and_standalone() {
     assert!(state.openclaw_alert.is_none());
     let target = state.pane_anywhere(pane).expect("pane");
     assert_eq!(target.lx.entry, LxEntry::Automation);
+    assert!(target.lx.chat.loading_session);
     assert_eq!(
-        target.lx.chat.session_id.as_deref(),
-        Some("openclaw:agent:lily:remind-1")
+        target.lx.openclaw.pending_load_session_key.as_deref(),
+        Some("agent:lily:remind-1")
     );
     assert!(state.effects.iter().any(|e| matches!(
         e,
@@ -710,4 +733,110 @@ fn openclaw_agent_picker_click_selects_agent() {
     let target = state.pane_anywhere(pane).expect("pane");
     assert!(target.lx.slash.is_none());
     assert_eq!(target.lx.openclaw.selected_agent, "lily");
+}
+
+#[test]
+fn openclaw_task_panel_wheel_moves_selection_without_swallowing() {
+    let config = desktop_config();
+    let (mut state, pane) = automation_state();
+    state.openclaw.tasks = vec![
+        OpenClawTaskRow {
+            id: "t1".into(),
+            title: "Build index".into(),
+            status: "running".into(),
+            agent_id: Some("main".into()),
+            session_key: Some("agent:main:t1".into()),
+            started_at_ms: Some(1000),
+            updated_at_ms: None,
+            progress: Some("50%".into()),
+            summary: None,
+            can_cancel: true,
+            can_retry: false,
+        },
+        OpenClawTaskRow {
+            id: "t2".into(),
+            title: "Run tests".into(),
+            status: "completed".into(),
+            agent_id: Some("main".into()),
+            session_key: Some("agent:main:t2".into()),
+            started_at_ms: Some(2000),
+            updated_at_ms: None,
+            progress: None,
+            summary: Some("ok".into()),
+            can_cancel: false,
+            can_retry: false,
+        },
+        OpenClawTaskRow {
+            id: "t3".into(),
+            title: "Deploy release".into(),
+            status: "queued".into(),
+            agent_id: Some("main".into()),
+            session_key: Some("agent:main:t3".into()),
+            started_at_ms: Some(3000),
+            updated_at_ms: None,
+            progress: None,
+            summary: None,
+            can_cancel: true,
+            can_retry: false,
+        },
+    ];
+    state.pane_mut_anywhere(pane).expect("pane").lx.slash =
+        Some(SlashPanel::OpenClawTask(Box::new(OpenClawTaskPanel {
+            active_tab: OpenClawTaskTab::Tasks,
+            scope: OpenClawTaskScope::CurrentAgent,
+            selected: 0,
+            ..Default::default()
+        })));
+
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
+    let inner = pane_inner(&state, &geo, pane);
+    let panel_rect = ui::main_content::lx::openclaw_tasks::panel_rect(
+        inner,
+        &state.pane_anywhere(pane).expect("pane").lx,
+    )
+    .expect("task panel rect");
+    let col = panel_rect.x + 2;
+    let row = panel_rect.y + 3;
+
+    assert!(wheel_at(
+        &mut state,
+        &geo,
+        &config,
+        MouseEventKind::ScrollDown,
+        col,
+        row,
+    ));
+    let Some(SlashPanel::OpenClawTask(panel)) = &state.pane_anywhere(pane).expect("pane").lx.slash
+    else {
+        panic!("task panel should stay open");
+    };
+    assert_eq!(panel.selected, 1);
+
+    assert!(wheel_at(
+        &mut state,
+        &geo,
+        &config,
+        MouseEventKind::ScrollDown,
+        col,
+        row,
+    ));
+    let Some(SlashPanel::OpenClawTask(panel)) = &state.pane_anywhere(pane).expect("pane").lx.slash
+    else {
+        panic!("task panel should stay open");
+    };
+    assert_eq!(panel.selected, 2);
+
+    assert!(wheel_at(
+        &mut state,
+        &geo,
+        &config,
+        MouseEventKind::ScrollUp,
+        col,
+        row,
+    ));
+    let Some(SlashPanel::OpenClawTask(panel)) = &state.pane_anywhere(pane).expect("pane").lx.slash
+    else {
+        panic!("task panel should stay open");
+    };
+    assert_eq!(panel.selected, 1);
 }

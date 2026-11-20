@@ -176,15 +176,6 @@ impl OpenClawTaskPanel {
         self.window = PanelWindow::new(next);
         changed
     }
-
-    pub fn set_selected(&mut self, index: usize, len: usize) -> bool {
-        if index >= len || self.selected == index {
-            return false;
-        }
-        self.selected = index;
-        self.window.set_active(index);
-        true
-    }
 }
 
 /// `/agent` Agent 选择面板状态。
@@ -237,10 +228,6 @@ impl OpenClawQueuePanel {
         }
     }
 
-    pub fn active_item(&self) -> Option<&QueuedOpenClawMessage> {
-        self.items.get(self.selected)
-    }
-
     pub fn sync_window(&mut self, window: PanelWindow) {
         self.window = window;
         self.selected = window.active;
@@ -255,6 +242,9 @@ pub struct LxOpenClawState {
     pub queued: VecDeque<QueuedOpenClawMessage>,
     pub next_queue_id: u64,
     pub message_meta: HashMap<String, OpenClawMsgRef>,
+    pub history_has_more: bool,
+    pub pending_load_session_key: Option<String>,
+    pub pending_load_agent_id: Option<String>,
     pub active_run_id: Option<String>,
     pub pending_create_prompt: Option<(String, Vec<PathBuf>)>,
     pub pending_create_session: bool,
@@ -278,6 +268,9 @@ impl Default for LxOpenClawState {
             queued: VecDeque::new(),
             next_queue_id: 1,
             message_meta: HashMap::new(),
+            history_has_more: false,
+            pending_load_session_key: None,
+            pending_load_agent_id: None,
             active_run_id: None,
             pending_create_prompt: None,
             pending_create_session: false,
@@ -300,6 +293,9 @@ impl LxOpenClawState {
     pub fn reset_session(&mut self) {
         self.queued.clear();
         self.message_meta.clear();
+        self.history_has_more = false;
+        self.pending_load_session_key = None;
+        self.pending_load_agent_id = None;
         self.active_run_id = None;
         self.pending_create_prompt = None;
         self.pending_create_session = false;

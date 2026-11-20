@@ -3,12 +3,12 @@
 use serde_json::Value;
 
 use crate::openclaw::protocol::{
-    GatewayPolicy, OpenClawAgentInfo, OpenClawApprovalRequest, OpenClawCommandInfo,
-    OpenClawConnStatus, OpenClawCronJob, OpenClawCronRunRow, OpenClawHistoryPage,
-    OpenClawMcpServerInfo, OpenClawModelInfo, OpenClawQuestionRequest, OpenClawSessionRow,
-    OpenClawSkillInfo, OpenClawTaskRow, OpenClawUsage, extract_text_from_value, first_bool,
-    first_i64, first_raw_str, first_str, first_u64, parse_approval_request, parse_plan_steps,
-    parse_question_request, parse_session_row, parse_task_row, parse_usage,
+    GatewayPolicy, OpenClawAgentInfo, OpenClawApprovalRequest, OpenClawConnStatus, OpenClawCronJob,
+    OpenClawCronRunRow, OpenClawHistoryPage, OpenClawMcpServerInfo, OpenClawModelInfo,
+    OpenClawQuestionRequest, OpenClawSessionRow, OpenClawSkillInfo, OpenClawTaskRow, OpenClawUsage,
+    extract_text_from_value, first_bool, first_i64, first_raw_str, first_str, first_u64,
+    parse_approval_request, parse_plan_steps, parse_question_request, parse_session_row,
+    parse_task_row, parse_usage,
 };
 
 /// 工具调用生命周期阶段。
@@ -35,13 +35,17 @@ pub enum ChatTerminalOutcome {
 #[derive(Debug, Clone)]
 pub enum OpenClawRpcResult {
     SessionCreated {
+        pane: Option<crate::tiling::PaneId>,
         key: String,
         session: Option<OpenClawSessionRow>,
     },
     SessionsListed {
+        pane: Option<crate::tiling::PaneId>,
         sessions: Vec<OpenClawSessionRow>,
     },
     HistoryLoaded {
+        pane: Option<crate::tiling::PaneId>,
+        silent: bool,
         page: OpenClawHistoryPage,
     },
     SessionPatched {
@@ -63,6 +67,7 @@ pub enum OpenClawRpcResult {
         entry_id: String,
     },
     SessionForked {
+        pane: Option<crate::tiling::PaneId>,
         source_key: String,
         new_key: String,
     },
@@ -99,6 +104,7 @@ pub enum OpenClawRpcResult {
         id: String,
     },
     RpcFailed {
+        pane: Option<crate::tiling::PaneId>,
         op: String,
         session_key: Option<String>,
         message: String,
@@ -116,14 +122,9 @@ pub enum OpenClawEvent {
     CatalogLoaded {
         agents: Vec<OpenClawAgentInfo>,
         models: Vec<OpenClawModelInfo>,
-        commands: Vec<OpenClawCommandInfo>,
         sessions: Vec<OpenClawSessionRow>,
         tasks: Vec<OpenClawTaskRow>,
         cron_jobs: Vec<OpenClawCronJob>,
-    },
-    CommandsLoaded {
-        agent_id: String,
-        commands: Vec<OpenClawCommandInfo>,
     },
     SkillsLoaded {
         agent_id: String,

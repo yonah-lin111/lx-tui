@@ -109,8 +109,11 @@ async fn run_loop(
     let (process_sender, mut process_receiver) = mpsc::unbounded_channel::<ProcessUiEvent>();
     chat_streams.set_process_sender(process_sender);
     chat_streams.set_event_sender(sender.clone());
-    let openclaw_bridge =
-        chat::openclaw::OpenClawBridge::spawn(state.openclaw_config.clone(), sender.clone());
+    let mut openclaw_bridge = chat::openclaw::OpenClawBridge::spawn_with_activation(
+        state.openclaw_config.clone(),
+        state.has_any_automation_pane(),
+        sender.clone(),
+    );
     chat_streams.set_openclaw_bridge(openclaw_bridge.clone());
     let mut git_inflight: HashSet<PathBuf> = HashSet::new();
 
@@ -232,6 +235,7 @@ async fn run_loop(
         if update::discard_stale_resume_edit(state) {
             dirty = true;
         }
+        openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
         dirty |= chat::pump_chat_streams(state, &mut chat_streams, &sender, persistence);
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
@@ -349,6 +353,7 @@ async fn run_loop(
                         &mut ui_cache,
                         &mut dirty,
                     );
+                    openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
                     super::commands::pump_lx_mention_scan(state, &sender);
                 }
                 Some(Err(error)) => return Err(error),
@@ -426,6 +431,7 @@ async fn run_loop(
                     if wrote_connect || wrote_openclaw {
                         disk_config.mark_synced(state);
                     }
+                    openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
                     if sync_openclaw_status
                         && let Some(service) = settings_service.as_ref()
                     {

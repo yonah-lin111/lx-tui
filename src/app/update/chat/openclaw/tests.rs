@@ -15,10 +15,10 @@ use crate::app::update::{
 };
 use crate::chat::events::PartKind;
 use crate::openclaw::{
-    ChatTerminalOutcome, OpenClawAgentInfo, OpenClawApprovalRequest, OpenClawCommandInfo,
-    OpenClawCommandSource, OpenClawConnStatus, OpenClawEvent, OpenClawMcpServerInfo,
-    OpenClawModelInfo, OpenClawQuestionItem, OpenClawQuestionOption, OpenClawQuestionRequest,
-    OpenClawRpcResult, OpenClawSessionRow, OpenClawSkillInfo, OpenClawUsage, ToolPhase,
+    ChatTerminalOutcome, OpenClawAgentInfo, OpenClawApprovalRequest, OpenClawConnStatus,
+    OpenClawEvent, OpenClawMcpServerInfo, OpenClawModelInfo, OpenClawQuestionItem,
+    OpenClawQuestionOption, OpenClawQuestionRequest, OpenClawRpcResult, OpenClawSessionRow,
+    OpenClawSkillInfo, OpenClawUsage, ToolPhase,
 };
 use crate::tiling::PaneId;
 use crate::ui::text;
@@ -92,9 +92,16 @@ fn entry_switching_isolation_and_shell_mention_rules() {
     assert_eq!(tabs, &MentionTab::PROMPT_ALL);
 
     // 绑定 OpenClaw 会话后切换到 Native / AiWeb 必须隔离清空。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_session = true;
     let _ = handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+            pane: Some(pane),
             key: "agent:main:s1".into(),
             session: None,
         }),
@@ -135,7 +142,7 @@ fn entry_switching_isolation_and_shell_mention_rules() {
     );
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawRefreshCommands { agent_id: Some(a), .. } if a == "lily"
+        Effect::OpenClawRefreshMentionCatalog { agent_id: Some(a) } if a == "lily"
     )));
 }
 
@@ -175,6 +182,7 @@ fn session_crud_and_main_protection() {
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+            pane: Some(pane),
             key: "agent:main:work-1".into(),
             session: Some(OpenClawSessionRow {
                 key: "agent:main:work-1".into(),
@@ -258,9 +266,16 @@ fn session_crud_and_main_protection() {
 #[test]
 fn streaming_projection_delta_thinking_tool_plan_and_terminal() {
     let (mut state, pane) = automation_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_session = true;
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+            pane: Some(pane),
             key: "agent:main:stream-1".into(),
             session: None,
         })
@@ -373,9 +388,16 @@ fn streaming_projection_delta_thinking_tool_plan_and_terminal() {
 #[test]
 fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
     let (mut state, pane) = automation_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_session = true;
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+            pane: Some(pane),
             key: "agent:main:q1".into(),
             session: None,
         })
@@ -549,52 +571,19 @@ fn automation_slash_commands_only_expose_core_12_and_passthrough_others() {
     use crate::app::state::lx::slash::{AUTOMATION_COMMANDS, openclaw_command_entries};
 
     let (mut state, pane) = automation_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_session = true;
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+            pane: Some(pane),
             key: "agent:main:cmd-1".into(),
             session: None,
         })
-    ));
-    assert!(handle_openclaw_event(
-        &mut state,
-        OpenClawEvent::CommandsLoaded {
-            agent_id: "main".into(),
-            commands: vec![
-                OpenClawCommandInfo {
-                    name: "new".into(),
-                    aliases: Vec::new(),
-                    description: "duplicate new".into(),
-                    source: OpenClawCommandSource::Native,
-                    accepts_args: false,
-                    argument_hint: None,
-                },
-                OpenClawCommandInfo {
-                    name: "status".into(),
-                    aliases: Vec::new(),
-                    description: "Show status".into(),
-                    source: OpenClawCommandSource::Native,
-                    accepts_args: false,
-                    argument_hint: None,
-                },
-                OpenClawCommandInfo {
-                    name: "daily-report".into(),
-                    aliases: Vec::new(),
-                    description: "Generate report".into(),
-                    source: OpenClawCommandSource::Skill,
-                    accepts_args: true,
-                    argument_hint: Some("[topic]".into()),
-                },
-                OpenClawCommandInfo {
-                    name: "tts".into(),
-                    aliases: Vec::new(),
-                    description: "Text to speech".into(),
-                    source: OpenClawCommandSource::Plugin,
-                    accepts_args: true,
-                    argument_hint: None,
-                },
-            ],
-        }
     ));
 
     // 纯状态 API 只返回 12 项核心 TUI 命令，不含 Gateway 动态命令，也不包含 `/models`
@@ -659,9 +648,16 @@ fn automation_slash_commands_only_expose_core_12_and_passthrough_others() {
 #[test]
 fn approval_and_ask_roundtrip_effects() {
     let (mut state, pane) = automation_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_session = true;
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+            pane: Some(pane),
             key: "agent:main:app-1".into(),
             session: None,
         })
@@ -731,9 +727,16 @@ fn first_send_clamps_title_and_ignores_bloated_derived_title() {
     use unicode_width::UnicodeWidthStr;
 
     let (mut state, pane) = automation_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_session = true;
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+            pane: Some(pane),
             key: "agent:main:title-1".into(),
             session: Some(OpenClawSessionRow {
                 key: "agent:main:title-1".into(),
@@ -847,9 +850,16 @@ fn first_send_clamps_title_and_ignores_bloated_derived_title() {
 #[test]
 fn chat_final_renders_gateway_injected_reply_without_prior_deltas() {
     let (mut state, pane) = automation_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_session = true;
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+            pane: Some(pane),
             key: "agent:main:cmd-reply".into(),
             session: None,
         })
@@ -878,26 +888,19 @@ fn chat_final_renders_gateway_injected_reply_without_prior_deltas() {
 #[test]
 fn only_model_opens_picker_and_models_passes_through() {
     let (mut state, pane) = automation_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_session = true;
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+            pane: Some(pane),
             key: "agent:main:models-1".into(),
             session: None,
         })
-    ));
-    assert!(handle_openclaw_event(
-        &mut state,
-        OpenClawEvent::CommandsLoaded {
-            agent_id: "main".into(),
-            commands: vec![OpenClawCommandInfo {
-                name: "models".into(),
-                aliases: Vec::new(),
-                description: "List gateway models".into(),
-                source: OpenClawCommandSource::Native,
-                accepts_args: true,
-                argument_hint: Some("[provider]".into()),
-            }],
-        }
     ));
     state.effects.clear();
 
@@ -1006,7 +1009,6 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_and_hides_subagents() {
                 },
             ],
             models: Vec::new(),
-            commands: Vec::new(),
             sessions: Vec::new(),
             tasks: Vec::new(),
             cron_jobs: Vec::new(),
@@ -1148,9 +1150,16 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_and_hides_subagents() {
 #[test]
 fn outgoing_message_rewrites_refer_skill_and_mcp_while_keeping_local_chips() {
     let (mut state, pane) = automation_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_session = true;
     assert!(handle_openclaw_event(
         &mut state,
         OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+            pane: Some(pane),
             key: "agent:main:mentions-1".into(),
             session: None,
         })

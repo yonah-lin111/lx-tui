@@ -118,17 +118,83 @@ pub fn send_desktop_notification(title: &str, body: &str) {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn spawn_notification_command(program: &str, args: &[String]) {
-    use std::process::{Command, Stdio};
+const NOTIFY_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const NOTIFY_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
 
-    if let Err(error) = Command::new(program)
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn spawn_notification_command(program: &str, args: &[String]) {
+    if let Some(handle) = spawn_notification_command_inner(program, args, NOTIFY_WAIT_TIMEOUT) {
+        drop(handle);
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn spawn_notification_command_inner(
+    program: &str,
+    args: &[String],
+    timeout: std::time::Duration,
+) -> Option<std::thread::JoinHandle<Option<std::process::ExitStatus>>> {
+    let program = program.to_string();
+    let args = args.to_vec();
+    match std::thread::Builder::new()
+        .name("lx-notify".into())
+        .spawn(move || run_and_reap_notification(&program, &args, timeout))
+    {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            tracing::debug!(%error, "failed to spawn desktop notification thread");
+            None
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn run_and_reap_notification(
+    program: &str,
+    args: &[String],
+    timeout: std::time::Duration,
+) -> Option<std::process::ExitStatus> {
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let mut child = match Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
     {
-        tracing::debug!(program, %error, "failed to spawn desktop notification command");
+        Ok(child) => child,
+        Err(error) => {
+            tracing::debug!(program, %error, "failed to spawn desktop notification command");
+            return None;
+        }
+    };
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    tracing::debug!(
+                        program,
+                        "desktop notification command timed out and was killed"
+                    );
+                    return None;
+                }
+                std::thread::sleep(NOTIFY_POLL_INTERVAL);
+            }
+            Err(error) => {
+                tracing::debug!(program, %error, "failed waiting for desktop notification command");
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
     }
 }
 

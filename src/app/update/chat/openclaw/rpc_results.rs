@@ -12,21 +12,25 @@ use crate::openclaw::{OpenClawApprovalRequest, OpenClawQuestionRequest, OpenClaw
 use crate::ui::text;
 
 use super::events::{panes_for_session, refresh_all_automation_statuses};
-use super::session::on_openclaw_history_loaded;
+use super::history::on_openclaw_history_loaded;
 use super::{clamp_openclaw_title, resolved_agent_id, send_to_bound_session, show_openclaw_toast};
 
+fn resolve_request_pane(
+    state: &AppState,
+    session_key: Option<&str>,
+) -> Option<crate::tiling::PaneId> {
+    if let Some(sk) = session_key.map(str::trim).filter(|s| !s.is_empty()) {
+        return panes_for_session(state, sk).into_iter().next();
+    }
+    let active = state.active_tab().layout.focus();
+    state
+        .pane_anywhere(active)
+        .filter(|p| p.view == crate::app::state::PaneView::Lx && p.lx.entry == LxEntry::Automation)
+        .map(|_| active)
+}
+
 pub(super) fn on_approval_requested(state: &mut AppState, req: OpenClawApprovalRequest) -> bool {
-    let target_pane = req
-        .session_key
-        .as_deref()
-        .and_then(|sk| panes_for_session(state, sk).into_iter().next())
-        .or_else(|| {
-            state.all_pane_ids().into_iter().find(|pane| {
-                state.pane_anywhere(*pane).is_some_and(|p| {
-                    p.view == crate::app::state::PaneView::Lx && p.lx.entry == LxEntry::Automation
-                })
-            })
-        });
+    let target_pane = resolve_request_pane(state, req.session_key.as_deref());
     let Some(pane) = target_pane else {
         return false;
     };
@@ -97,17 +101,7 @@ pub(super) fn on_approval_resolved(state: &mut AppState, openclaw_id: &str) -> b
 }
 
 pub(super) fn on_question_requested(state: &mut AppState, req: OpenClawQuestionRequest) -> bool {
-    let target_pane = req
-        .session_key
-        .as_deref()
-        .and_then(|sk| panes_for_session(state, sk).into_iter().next())
-        .or_else(|| {
-            state.all_pane_ids().into_iter().find(|pane| {
-                state.pane_anywhere(*pane).is_some_and(|p| {
-                    p.view == crate::app::state::PaneView::Lx && p.lx.entry == LxEntry::Automation
-                })
-            })
-        });
+    let target_pane = resolve_request_pane(state, req.session_key.as_deref());
     let Some(pane) = target_pane else {
         return false;
     };
@@ -180,30 +174,28 @@ pub(super) fn on_question_resolved(state: &mut AppState, openclaw_id: &str) -> b
 
 pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> bool {
     match result {
-        OpenClawRpcResult::SessionCreated { key, session } => {
+        OpenClawRpcResult::SessionCreated { pane, key, session } => {
             if let Some(row) = session.clone() {
                 state.openclaw.sessions.retain(|s| s.key != row.key);
                 state.openclaw.sessions.insert(0, row);
             }
-            let target_pane = state
-                .all_pane_ids()
-                .into_iter()
-                .find(|pane| {
-                    state.pane_anywhere(*pane).is_some_and(|p| {
-                        p.lx.entry == LxEntry::Automation
-                            && (p.lx.openclaw.pending_create_prompt.is_some()
-                                || p.lx.openclaw.pending_create_session)
+            let target_pane = match pane {
+                Some(p) => state
+                    .pane_anywhere(p)
+                    .is_some_and(|t| {
+                        t.lx.entry == LxEntry::Automation && t.lx.openclaw.pending_create_session
                     })
-                })
-                .or_else(|| {
-                    let active = state.active_tab().layout.focus();
-                    state
-                        .pane_anywhere(active)
-                        .filter(|p| p.lx.entry == LxEntry::Automation)
-                        .map(|_| active)
-                });
+                    .then_some(p),
+                None => state.all_pane_ids().into_iter().find(|p| {
+                    state.pane_anywhere(*p).is_some_and(|t| {
+                        t.lx.entry == LxEntry::Automation
+                            && (t.lx.openclaw.pending_create_prompt.is_some()
+                                || t.lx.openclaw.pending_create_session)
+                    })
+                }),
+            };
             let Some(pane) = target_pane else {
-                return false;
+                return session.is_some();
             };
             let title = session.as_ref().and_then(|s| {
                 s.label
@@ -246,15 +238,11 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                     target.lx.chat.request = RequestState::Idle;
                     target.lx.chat.status.streaming = false;
                 }
-                state.effects.push(Effect::OpenClawRefreshCommands {
-                    agent_id: Some(agent_id),
-                    session_key: Some(key),
-                });
                 crate::app::update::chat::refresh_lx_status(state, pane);
             }
             true
         }
-        OpenClawRpcResult::SessionsListed { sessions } => {
+        OpenClawRpcResult::SessionsListed { pane, sessions } => {
             state.openclaw.sessions = sessions.clone();
             let default_agent = state.openclaw.default_agent_id(&state.openclaw_config);
             let entries: Vec<crate::app::state::HistoryEntry> = sessions
@@ -298,27 +286,91 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                     }
                 })
                 .collect();
-            for pane in state.all_pane_ids() {
+            if let Some(origin) = pane {
                 if state
-                    .pane_anywhere(pane)
+                    .pane_anywhere(origin)
                     .is_some_and(|p| p.lx.entry == LxEntry::Automation)
                 {
-                    super::super::session::on_history_listed(state, pane, entries.clone());
+                    super::super::session::on_history_listed(state, origin, entries.clone());
+                }
+                for other in state.all_pane_ids() {
+                    if other == origin {
+                        continue;
+                    }
+                    if state.pane_anywhere(other).is_some_and(|p| {
+                        p.lx.entry == LxEntry::Automation
+                            && matches!(p.lx.slash, Some(SlashPanel::History(_)))
+                    }) {
+                        super::super::session::on_history_listed(state, other, entries.clone());
+                    }
+                }
+            } else {
+                for other in state.all_pane_ids() {
+                    if state.pane_anywhere(other).is_some_and(|p| {
+                        p.lx.entry == LxEntry::Automation
+                            && matches!(p.lx.slash, Some(SlashPanel::History(_)))
+                    }) {
+                        super::super::session::on_history_listed(state, other, entries.clone());
+                    }
                 }
             }
             true
         }
-        OpenClawRpcResult::HistoryLoaded { page } => {
+        OpenClawRpcResult::HistoryLoaded { pane, silent, page } => {
+            let expected = format_openclaw_session_id(&page.session_key);
             let mut changed = false;
-            for pane in state.all_pane_ids() {
-                let matches = state.pane_anywhere(pane).is_some_and(|p| {
-                    p.lx.entry == LxEntry::Automation
-                        && (p.lx.chat.session_id.as_deref()
-                            == Some(format_openclaw_session_id(&page.session_key).as_str())
-                            || p.lx.chat.loading_session)
+            if let Some(origin) = pane {
+                let origin_matches = state.pane_anywhere(origin).is_some_and(|p| {
+                    if p.lx.entry != LxEntry::Automation {
+                        return false;
+                    }
+                    if silent {
+                        p.lx.chat.session_id.as_deref() == Some(expected.as_str())
+                            && p.lx.openclaw.pending_load_session_key.is_none()
+                    } else {
+                        p.lx.openclaw.pending_load_session_key.as_deref()
+                            == Some(page.session_key.as_str())
+                            || (p.lx.openclaw.pending_load_session_key.is_none()
+                                && (p.lx.chat.loading_session
+                                    || p.lx.chat.session_id.as_deref() == Some(expected.as_str())))
+                    }
                 });
-                if matches {
-                    changed |= on_openclaw_history_loaded(state, pane, &page);
+                if origin_matches {
+                    changed |= on_openclaw_history_loaded(state, origin, &page, silent);
+                }
+                for other in state.all_pane_ids() {
+                    if other == origin {
+                        continue;
+                    }
+                    let same_session = state.pane_anywhere(other).is_some_and(|p| {
+                        p.lx.entry == LxEntry::Automation
+                            && p.lx.chat.session_id.as_deref() == Some(expected.as_str())
+                            && !p.lx.chat.loading_session
+                            && p.lx.openclaw.pending_load_session_key.is_none()
+                    });
+                    if same_session {
+                        changed |= on_openclaw_history_loaded(state, other, &page, silent);
+                    }
+                }
+            } else {
+                for other in state.all_pane_ids() {
+                    let matches = state.pane_anywhere(other).is_some_and(|p| {
+                        if p.lx.entry != LxEntry::Automation {
+                            return false;
+                        }
+                        if silent {
+                            p.lx.chat.session_id.as_deref() == Some(expected.as_str())
+                                && p.lx.openclaw.pending_load_session_key.is_none()
+                        } else {
+                            p.lx.openclaw.pending_load_session_key.as_deref()
+                                == Some(page.session_key.as_str())
+                                || (p.lx.openclaw.pending_load_session_key.is_none()
+                                    && p.lx.chat.session_id.as_deref() == Some(expected.as_str()))
+                        }
+                    });
+                    if matches {
+                        changed |= on_openclaw_history_loaded(state, other, &page, silent);
+                    }
                 }
             }
             changed
@@ -365,8 +417,13 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                         .map(|(_, text)| text);
                     target.lx.chat.reset_session_view();
                     target.lx.openclaw.reset_session();
+                    target.lx.chat.request = RequestState::Idle;
+                    target.lx.chat.status.streaming = false;
+                    target.lx.ask = None;
+                    target.lx.approvals.clear();
+                    target.lx.compact.reset();
+                    target.lx.clear_rewind();
                     if let Some(refill_text) = refill {
-                        target.lx.rewind.clear();
                         target.lx.replace_input(&refill_text);
                         true
                     } else {
@@ -395,9 +452,27 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                 let mut rewound = false;
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     target.lx.chat.messages.clear();
+                    target.lx.chat.message_times.clear();
                     target.lx.chat.plan = None;
-                    target.lx.openclaw.message_meta.clear();
+                    target.lx.chat.request = RequestState::Idle;
+                    target.lx.chat.status.streaming = false;
+                    target.lx.chat.context_tokens = None;
+                    target.lx.chat.stop_armed_at = None;
+                    target.lx.chat.turn_started_at_ms = None;
+                    target.lx.chat.turn_elapsed_ms = None;
+                    target.lx.chat.loading_session = true;
                     target.lx.openclaw.active_run_id = None;
+                    target.lx.openclaw.phase_status = None;
+                    target.lx.openclaw.message_meta.clear();
+                    target.lx.openclaw.history_has_more = false;
+                    target.lx.openclaw.context_tokens = None;
+                    target.lx.openclaw.queued.clear();
+                    target.lx.openclaw.pending_approval_map.clear();
+                    target.lx.openclaw.pending_question_id = None;
+                    target.lx.approvals.clear();
+                    target.lx.ask = None;
+                    target.lx.compact.reset();
+                    target.lx.clear_rewind();
                     if target
                         .lx
                         .openclaw
@@ -406,7 +481,6 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                         .is_some_and(|(k, _)| k == &key)
                         && let Some((_, refill)) = target.lx.openclaw.pending_rewind_refill.take()
                     {
-                        target.lx.rewind.clear();
                         target.lx.replace_input(&refill);
                         rewound = true;
                     }
@@ -421,10 +495,12 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                         text::OPENCLAW_SESSION_RESET
                     },
                 );
+                crate::app::update::chat::refresh_lx_status(state, pane);
                 state.effects.push(Effect::OpenClawLoadHistory {
                     pane,
                     session_key: key.clone(),
                     agent_id,
+                    silent: false,
                 });
             }
             true
@@ -436,12 +512,14 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                     .map(|p| resolved_agent_id(state, &p.lx));
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     target.lx.compact.finish();
+                    target.lx.chat.loading_session = true;
                 }
                 show_openclaw_toast(state, pane, ToastKind::Default, text::OPENCLAW_COMPACT_DONE);
                 state.effects.push(Effect::OpenClawLoadHistory {
                     pane,
                     session_key: key.clone(),
                     agent_id,
+                    silent: false,
                 });
             }
             true
@@ -452,8 +530,9 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                     .pane_anywhere(pane)
                     .map(|p| resolved_agent_id(state, &p.lx));
                 if let Some(target) = state.pane_mut_anywhere(pane) {
-                    target.lx.rewind.clear();
+                    target.lx.clear_rewind();
                     target.lx.slash = None;
+                    target.lx.chat.loading_session = true;
                     if let Some((_, refill)) = target.lx.openclaw.pending_rewind_refill.take() {
                         target.lx.replace_input(&refill);
                     }
@@ -468,25 +547,32 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                     pane,
                     session_key: key.clone(),
                     agent_id,
+                    silent: false,
                 });
             }
             true
         }
         OpenClawRpcResult::SessionForked {
+            pane,
             source_key,
             new_key,
         } => {
-            let target_pane = state
-                .all_pane_ids()
-                .into_iter()
-                .find(|pane| {
-                    state.pane_anywhere(*pane).is_some_and(|p| {
-                        p.lx.entry == LxEntry::Automation
-                            && p.lx
-                                .openclaw
-                                .pending_fork_refill
-                                .as_ref()
-                                .is_some_and(|(src, _)| src == &source_key)
+            let target_pane = pane
+                .filter(|p| {
+                    state
+                        .pane_anywhere(*p)
+                        .is_some_and(|t| t.lx.entry == LxEntry::Automation)
+                })
+                .or_else(|| {
+                    state.all_pane_ids().into_iter().find(|p| {
+                        state.pane_anywhere(*p).is_some_and(|t| {
+                            t.lx.entry == LxEntry::Automation
+                                && t.lx
+                                    .openclaw
+                                    .pending_fork_refill
+                                    .as_ref()
+                                    .is_some_and(|(src, _)| src == &source_key)
+                        })
                     })
                 })
                 .or_else(|| panes_for_session(state, &source_key).into_iter().next());
@@ -505,6 +591,8 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                     .and_then(|(_, text)| text);
                 target.lx.chat.reset_session_view();
                 target.lx.openclaw.reset_session();
+                target.lx.chat.request = RequestState::Idle;
+                target.lx.chat.status.streaming = false;
                 target.lx.chat.session_id = Some(format_openclaw_session_id(&new_key));
                 target.lx.chat.loading_session = true;
                 if let Some(refill_text) = refill
@@ -523,6 +611,7 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                 pane,
                 session_key: new_key,
                 agent_id,
+                silent: false,
             });
             true
         }
@@ -555,11 +644,13 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
         }
         OpenClawRpcResult::TasksLoaded { tasks } => {
             state.openclaw.tasks = tasks;
+            super::super::openclaw_tasks::clamp_open_tasks_panels(state);
             refresh_all_automation_statuses(state);
             true
         }
         OpenClawRpcResult::CronJobsLoaded { jobs } => {
             state.openclaw.cron_jobs = jobs;
+            super::super::openclaw_tasks::clamp_open_tasks_panels(state);
             refresh_all_automation_statuses(state);
             true
         }
@@ -575,28 +666,41 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
             true
         }
         OpenClawRpcResult::RpcFailed {
+            pane,
             op,
             session_key,
             message,
         } => {
-            let panes = session_key
-                .as_deref()
-                .map(|sk| panes_for_session(state, sk))
-                .unwrap_or_default();
-            let fallback = if panes.is_empty() {
-                state
-                    .all_pane_ids()
-                    .into_iter()
-                    .filter(|p| {
-                        state
-                            .pane_anywhere(*p)
-                            .is_some_and(|pane| pane.lx.entry == LxEntry::Automation)
-                    })
-                    .collect()
+            let targets = if let Some(origin) = pane {
+                vec![origin]
+            } else if let Some(sk) = session_key.as_deref() {
+                let mut matched = panes_for_session(state, sk);
+                for candidate in state.all_pane_ids() {
+                    if !matched.contains(&candidate)
+                        && state.pane_anywhere(candidate).is_some_and(|p| {
+                            p.lx.entry == LxEntry::Automation
+                                && p.lx.openclaw.pending_load_session_key.as_deref() == Some(sk)
+                        })
+                    {
+                        matched.push(candidate);
+                    }
+                }
+                matched
             } else {
-                panes
+                let active = state.active_tab().layout.focus();
+                state
+                    .pane_anywhere(active)
+                    .filter(|p| {
+                        p.view == crate::app::state::PaneView::Lx
+                            && p.lx.entry == LxEntry::Automation
+                    })
+                    .map(|_| vec![active])
+                    .unwrap_or_default()
             };
-            for pane in fallback {
+            for pane in targets {
+                let is_automation = state
+                    .pane_anywhere(pane)
+                    .is_some_and(|p| p.lx.entry == LxEntry::Automation);
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     if op == "sessions.create" {
                         target.lx.openclaw.pending_create_session = false;
@@ -628,15 +732,21 @@ pub(super) fn on_rpc_result(state: &mut AppState, result: OpenClawRpcResult) -> 
                     } else if op == "sessions.reset" {
                         target.lx.rewind.clear();
                         target.lx.openclaw.pending_rewind_refill = None;
+                    } else if op == "sessions.fork" {
+                        target.lx.openclaw.pending_fork_refill = None;
                     } else if op == "chat.history" {
                         target.lx.chat.loading_session = false;
+                        target.lx.openclaw.pending_load_session_key = None;
+                        target.lx.openclaw.pending_load_agent_id = None;
                     } else if op == "sessions.list"
                         && let Some(SlashPanel::History(panel)) = target.lx.slash.as_mut()
                     {
                         panel.loading = false;
                     }
                 }
-                show_openclaw_toast(state, pane, ToastKind::Danger, message.clone());
+                if is_automation {
+                    show_openclaw_toast(state, pane, ToastKind::Danger, message.clone());
+                }
                 crate::app::update::chat::refresh_lx_status(state, pane);
             }
             true

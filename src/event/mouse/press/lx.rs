@@ -270,7 +270,17 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         ui::main_content::lx::ai_web_site_hit(inner, &target.lx, mouse.column, mouse.row)
     });
     let entry = state.pane_anywhere(pane).and_then(|target| {
-        ui::main_content::lx::entry_hit(inner, &target.lx, mouse.column, mouse.row)
+        ui::main_content::lx::entry_hit_with_openclaw(
+            inner,
+            &target.lx,
+            Some(ui::main_content::lx::OpenClawUiContext {
+                runtime: &state.openclaw,
+                config: &state.openclaw_config,
+                now_ms: ui::main_content::lx::current_epoch_ms(),
+            }),
+            mouse.column,
+            mouse.row,
+        )
     });
     let openclaw_guide = state.pane_anywhere(pane).and_then(|target| {
         ui::main_content::lx::openclaw_guide_hit(

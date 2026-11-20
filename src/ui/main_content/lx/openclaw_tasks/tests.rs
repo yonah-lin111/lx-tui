@@ -24,9 +24,9 @@ use crate::openclaw::{
 };
 use crate::tiling::PaneId;
 use crate::ui::main_content::lx::{
-    OpenClawGuideAction, OpenClawUiContext, PaneCache, brand, layout_with_openclaw,
-    openclaw_guide_hit, openclaw_queue_strip_hit, openclaw_send_mode_hit, render_with_openclaw,
-    status,
+    OpenClawGuideAction, OpenClawUiContext, PaneCache, brand, entry_hit, entry_hit_with_openclaw,
+    layout_with_openclaw, openclaw_guide_hit, openclaw_queue_strip_hit, openclaw_send_mode_hit,
+    render_with_openclaw, status,
 };
 
 const NOW_MS: i64 = 1_000_000;
@@ -765,5 +765,51 @@ fn slash_panel_renders_agents_and_queue_items() {
     assert!(
         queue_text.contains(text::OPENCLAW_QUEUE_PANEL_FOOTER),
         "{queue_text}"
+    );
+}
+
+#[test]
+fn entry_hit_with_openclaw_tracks_rendered_tabs_on_short_connected_automation_pane() {
+    let area = Rect::new(0, 0, 80, 24);
+    let lx = automation_lx();
+    let rt = connected_runtime();
+    let cfg = OpenClawSettings::default();
+    let ctx = OpenClawUiContext {
+        runtime: &rt,
+        config: &cfg,
+        now_ms: NOW_MS,
+    };
+
+    let lay = layout_with_openclaw(area, &lx, Some(ctx));
+    assert_eq!(lay.entries.len(), LxEntry::ALL.len());
+
+    let mut buf = Buffer::empty(area);
+    let _ = render_with_openclaw(
+        area,
+        &mut buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+        SandboxMode::WorkspaceWrite,
+        Some(ctx),
+    );
+    let text = buffer_text(&buf);
+    for (entry, rect) in &lay.entries {
+        let label = crate::ui::text::lx_entry_label(*entry);
+        let row_text: String = (rect.x..rect.right())
+            .map(|x| buf[(x, rect.y)].symbol())
+            .collect();
+        assert_eq!(row_text, label, "rendered label mismatch in:\n{text}");
+        assert_eq!(
+            entry_hit_with_openclaw(area, &lx, Some(ctx), rect.x + 1, rect.y),
+            Some(*entry)
+        );
+        // 缺少 OpenClaw 上下文时会按未连接引导卡预留高度上移入口行，导致同坐标无法命中。
+        assert_eq!(entry_hit(area, &lx, rect.x + 1, rect.y), None);
+    }
+    assert_eq!(
+        entry_hit_with_openclaw(area, &lx, Some(ctx), area.x, area.y),
+        None
     );
 }

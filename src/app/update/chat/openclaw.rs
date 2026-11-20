@@ -17,23 +17,26 @@ use crate::tiling::PaneId;
 use crate::ui::text;
 
 pub mod events;
+pub mod history;
 mod rpc_results;
 pub mod session;
 
 #[cfg(test)]
 mod history_tests;
 #[cfg(test)]
+mod regression_tests;
+#[cfg(test)]
 mod tasks_tests;
 #[cfg(test)]
 mod tests;
 
 pub use events::handle_openclaw_event;
+pub use history::on_openclaw_history_loaded;
 pub use session::{
     compact_openclaw_session, confirm_openclaw_rewind, delete_openclaw_session,
     finish_openclaw_model_selection, fork_openclaw_session, new_openclaw_session,
-    on_openclaw_history_loaded, open_agent_picker, open_openclaw_history,
-    open_openclaw_model_picker, open_openclaw_rewind, rename_openclaw_session,
-    reset_openclaw_session,
+    open_agent_picker, open_openclaw_history, open_openclaw_model_picker, open_openclaw_rewind,
+    rename_openclaw_session, reset_openclaw_session,
 };
 
 /// 同步 Automation 窗格底部状态栏（`Agent · Model · Context`）。
@@ -158,17 +161,6 @@ pub fn try_send_openclaw(state: &mut AppState, pane: PaneId) -> bool {
     dispatch_openclaw_message(state, pane, draft, attachment_paths, true)
 }
 
-/// 直接发送一条不经过输入框草稿的 OpenClaw 文本消息（例如无参动态 `/` 命令）。
-pub fn send_openclaw_text(state: &mut AppState, pane: PaneId, text: String) -> bool {
-    let trimmed = text.trim().to_string();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let root = reference_root_for_pane(state, pane);
-    let attachment_paths = extract_openclaw_attachment_paths(&root, &trimmed);
-    dispatch_openclaw_message(state, pane, trimmed, attachment_paths, false)
-}
-
 /// 解析输入中的本地 TUI 交互命令；未知命令返回 `false` 以便透传 Gateway。
 fn try_dispatch_automation_tui_command(state: &mut AppState, pane: PaneId, draft: &str) -> bool {
     let after_slash = draft.trim().trim_start_matches('/');
@@ -198,7 +190,8 @@ fn try_dispatch_automation_tui_command(state: &mut AppState, pane: PaneId, draft
         }
         "rewind" | "undo" => {
             super::slash::clear_lx_input(state, pane);
-            open_openclaw_rewind(state, pane)
+            let _ = open_openclaw_rewind(state, pane);
+            true
         }
         "fork" => {
             super::slash::clear_lx_input(state, pane);
@@ -623,7 +616,7 @@ pub fn remove_queued_at(state: &mut AppState, pane: PaneId, index: usize) -> boo
 
 /// 中止当前 OpenClaw 运行（`/stop` 或切换入口）。
 pub fn stop_openclaw_run(state: &mut AppState, pane: PaneId) -> bool {
-    let Some((session_key, run_id, is_committing, pending_draft)) =
+    let Some((session_key, run_id, is_committing, pending_create, pending_draft)) =
         state.pane_anywhere(pane).map(|target| {
             let sk = target
                 .lx
@@ -634,25 +627,27 @@ pub fn stop_openclaw_run(state: &mut AppState, pane: PaneId) -> bool {
                 .map(str::to_string);
             let run_id = target.lx.openclaw.active_run_id.clone();
             let committing = matches!(target.lx.chat.request, RequestState::Committing { .. });
+            let pending_create = target.lx.openclaw.pending_create_session;
             let pending = target
                 .lx
                 .openclaw
                 .pending_create_prompt
                 .as_ref()
                 .map(|(text, _)| text.clone());
-            (sk, run_id, committing, pending)
+            (sk, run_id, committing, pending_create, pending)
         })
     else {
         return false;
     };
 
-    if is_committing {
+    if is_committing || pending_create {
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.chat.request = RequestState::Idle;
             target.lx.chat.status.streaming = false;
             target.lx.chat.main_stopped = true;
             target.lx.openclaw.pending_create_prompt = None;
             target.lx.openclaw.pending_create_session = false;
+            target.lx.openclaw.queued.clear();
             if let Some(draft) = pending_draft
                 && target.lx.input.trim().is_empty()
             {

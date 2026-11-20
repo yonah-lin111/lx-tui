@@ -5,10 +5,10 @@ use serde_json::json;
 use crate::openclaw::attachments::{detect_mime, pack_attachments};
 use crate::openclaw::events::{ChatTerminalOutcome, OpenClawEvent, ToolPhase, parse_gateway_event};
 use crate::openclaw::protocol::{
-    GatewayPolicy, OpenClawCommandSource, WireFrame, build_connect_request, parse_agents_list,
-    parse_chat_history, parse_commands_list, parse_cron_list, parse_cron_runs, parse_hello_ok,
-    parse_mcp_servers_from_config, parse_mcp_servers_from_tools_catalog, parse_models_list,
-    parse_sessions_list, parse_skills_status, parse_tasks_list,
+    GatewayPolicy, WireFrame, build_connect_request, parse_agents_list, parse_chat_history,
+    parse_cron_list, parse_cron_runs, parse_hello_ok, parse_mcp_servers_from_config,
+    parse_mcp_servers_from_tools_catalog, parse_models_list, parse_sessions_list,
+    parse_skills_status, parse_tasks_list,
 };
 
 fn unique_temp_dir(label: &str) -> PathBuf {
@@ -343,12 +343,6 @@ fn protocol_parsers_handle_schema_variations_defensively() {
         "models": [{ "id": "google/gemini-3.8-flash", "contextWindow": 1048576 }]
     })));
     assert_eq!(models[0].provider.as_deref(), Some("google"));
-
-    let cmds = parse_commands_list(Some(&json!({
-        "commands": [{ "name": "/think", "source": "plugin", "acceptsArgs": true, "argumentHint": "<level>" }]
-    })));
-    assert_eq!(cmds[0].name, "think");
-    assert_eq!(cmds[0].source, OpenClawCommandSource::Plugin);
 
     let sessions = parse_sessions_list(Some(&json!({
         "sessions": [{ "key": "agent:amy:chat-1", "activeRunIds": ["r1"] }]
