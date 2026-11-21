@@ -246,6 +246,7 @@ fn right_click_grouped_todo_exposes_split_and_ungroup_commands() {
             MenuCommand::SplitTodoFromGroup,
             MenuCommand::UngroupTodoAll,
             MenuCommand::CycleTodoPriority,
+            MenuCommand::MoveTodo,
             MenuCommand::DeleteTodo,
         ]
     );

@@ -720,6 +720,9 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
                 cycle_todo_priority(state);
             }
         }
+        (Some(MenuCommand::MoveTodo), OverlayTarget::TodoItem { id }) => {
+            super::todo::open_move_todo_dialog(state, id);
+        }
         (Some(MenuCommand::DeleteTodo), OverlayTarget::TodoItem { id }) => {
             commit_todo_edit(state);
             focus_todo(state);

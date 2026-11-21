@@ -25,6 +25,7 @@ mod lx_toast;
 mod lx_view;
 mod mouse_click;
 mod mouse_drag;
+mod move_todo;
 mod overlay;
 mod prompt_editor;
 mod prompt_menu;

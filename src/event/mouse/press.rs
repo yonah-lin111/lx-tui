@@ -67,6 +67,9 @@ pub(crate) fn handle_mouse_down_left(
     if let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_mut() {
         confirm.scroll_drag = None;
     }
+    if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_mut() {
+        dialog.scroll_drag = None;
+    }
     state.workspace_history.search_drag = false;
     state.workspace_history.scroll_drag = None;
     state.workspace_history.drag = None;
@@ -172,6 +175,27 @@ pub(crate) fn handle_mouse_down_left(
                 None => {
                     let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
                     if update::set_new_agent_viewport(state, offset, bar.visible) {
+                        *dirty = true;
+                    }
+                }
+            }
+            return;
+        }
+        // Move todo 弹窗滚动条：命中轨道/thumb 时滚动视口后再走浮层点击。
+        if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
+            && let Some(shell) = ui::overlay::move_todo_shell(*screen, dialog)
+            && let Some(bar) = ui::overlay::move_todo_scrollbar(&shell, dialog)
+            && bar.track.contains((mouse.column, mouse.row).into())
+        {
+            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
+                Some(grab) => {
+                    if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_mut() {
+                        dialog.scroll_drag = Some(grab);
+                    }
+                }
+                None => {
+                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
+                    if update::set_move_todo_viewport(state, offset, bar.visible) {
                         *dirty = true;
                     }
                 }

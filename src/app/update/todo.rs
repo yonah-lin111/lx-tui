@@ -6,6 +6,7 @@
 mod drag;
 mod group;
 mod key;
+mod move_dialog;
 mod scope;
 
 use std::time::Instant;
@@ -16,6 +17,11 @@ pub use group::{
     split_todo_by_id, split_todo_from_group, ungroup_todo_all, ungroup_todo_by_id,
 };
 pub use key::{apply_todo_key, apply_todo_paste};
+pub use move_dialog::{
+    apply_move_todo_key, build_move_todo_targets, confirm_move_todo, move_move_todo_selection,
+    move_todo_double_click, open_move_todo_dialog, refresh_move_todo_targets, scroll_move_todo,
+    set_move_todo_mode, set_move_todo_selection, set_move_todo_viewport, toggle_move_todo_mode,
+};
 pub use scope::{
     apply_todo_scope_paste, apply_todo_scope_search, build_todo_scope_rows, clear_todo_scope_all,
     clear_todo_scope_completed, clear_todo_scope_search, cut_todo_scope_search,
@@ -525,6 +531,7 @@ pub fn open_todo_item_menu(state: &mut AppState, id: impl Into<String>, anchor: 
         commands.push(crate::app::overlay::MenuCommand::UngroupTodoAll);
     }
     commands.push(crate::app::overlay::MenuCommand::CycleTodoPriority);
+    commands.push(crate::app::overlay::MenuCommand::MoveTodo);
     commands.push(crate::app::overlay::MenuCommand::DeleteTodo);
     state.overlay = Some(crate::app::overlay::Overlay::Menu(
         crate::app::overlay::Menu {

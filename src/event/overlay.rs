@@ -204,6 +204,41 @@ pub(crate) fn handle_overlay_click(
                 None => None,
             }
         }
+        Some(Overlay::MoveTodo(dialog)) => {
+            let Some(shell) = ui::overlay::move_todo_shell(screen, dialog) else {
+                update::close_overlay(state);
+                return None;
+            };
+            if modal_dismissed(state, &shell, column, row) {
+                return None;
+            }
+            let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref() else {
+                return None;
+            };
+            if let Some(mode) = ui::overlay::move_todo_mode_at(&shell, dialog, column, row) {
+                update::set_move_todo_mode(state, mode);
+                return None;
+            }
+            if let Some(index) = ui::overlay::move_todo_row_at(&shell, dialog, column, row) {
+                let double = update::move_todo_double_click(state, index, Instant::now());
+                update::set_move_todo_selection(state, index);
+                if double {
+                    update::confirm_move_todo(state);
+                }
+                return None;
+            }
+            match ui::overlay::move_todo_button_at(&shell, column, row) {
+                Some(ui::overlay::MoveTodoButton::Move) => {
+                    update::confirm_move_todo(state);
+                }
+                Some(ui::overlay::MoveTodoButton::Cancel) => {
+                    update::close_overlay(state);
+                }
+                // 内部空白：保持打开。
+                None => {}
+            }
+            None
+        }
         Some(Overlay::NewNode(_)) => {
             let Some(shell) = ui::overlay::new_node_shell(screen) else {
                 update::cancel_new_node(state);
@@ -530,6 +565,10 @@ pub(crate) fn overlay_input_rect(state: &AppState, screen: Rect) -> Option<Rect>
         Overlay::NewAgent(d) => {
             let shell = ui::overlay::new_agent_shell(screen, d.agents.len())?;
             ui::overlay::new_agent_search_rect(&shell)
+        }
+        Overlay::MoveTodo(d) => {
+            let shell = ui::overlay::move_todo_shell(screen, d)?;
+            ui::overlay::move_todo_search_rect(&shell, d)
         }
         Overlay::ReferencedFolderInput(i) if !i.validating => {
             let shell = ui::overlay::referenced_input_shell(screen)?;

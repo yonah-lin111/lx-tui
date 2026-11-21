@@ -632,6 +632,27 @@ impl TodoPanel {
         }
     }
 
+    /// 查询指定 ID 的 Todo 当前所属作用域。
+    pub fn scope_of_id(&self, id: &str) -> Option<TodoScope> {
+        if self.items.iter().any(|item| item.id == id)
+            || self
+                .other_dates
+                .values()
+                .any(|list| list.iter().any(|item| item.id == id))
+        {
+            return Some(self.active_scope.clone());
+        }
+        for (scope, dates) in &self.other_scopes {
+            if dates
+                .values()
+                .any(|list| list.iter().any(|item| item.id == id))
+            {
+                return Some(scope.clone());
+            }
+        }
+        None
+    }
+
     fn find_slice_containing_id(&self, id: &str) -> Option<(&[TodoRecord], usize)> {
         if let Some(pos) = self.items.iter().position(|item| item.id == id) {
             return Some((&self.items, pos));

@@ -167,6 +167,19 @@ pub(crate) fn handle_mouse_drag(
         }
         return;
     }
+    if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
+        && let Some(grab) = dialog.scroll_drag
+    {
+        if let Some(shell) = ui::overlay::move_todo_shell(geometry.screen, dialog)
+            && let Some(bar) = ui::overlay::move_todo_scrollbar(&shell, dialog)
+        {
+            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
+            if update::set_move_todo_viewport(state, offset, bar.visible) {
+                *dirty = true;
+            }
+        }
+        return;
+    }
     if let Some(grab) = state.task_scroll_drag {
         // 后台任务输出容器：按拖拽行换算目标偏移（与轨道点击同一套几何）。
         for (pane, rect) in rects {
@@ -721,6 +734,13 @@ pub(crate) fn handle_mouse_up_left(
     // 否则 thumb 释放后拖拽标记会永久残留。
     if let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_mut()
         && confirm.scroll_drag.take().is_some()
+    {
+        state.overlay_input_drag = false;
+        *dirty = true;
+        return;
+    }
+    if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_mut()
+        && dialog.scroll_drag.take().is_some()
     {
         state.overlay_input_drag = false;
         *dirty = true;

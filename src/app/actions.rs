@@ -64,6 +64,8 @@ pub enum OverlayKey {
     Remove,
     /// Ctrl/Cmd+R：`/connect` 模态刷新模型目录。
     Refresh,
+    /// Tab / Shift+Tab：Todo 移动弹窗切换单条或整组模式。
+    Tab,
 }
 
 /// lx 页输入命令；仅在焦点窗格显示 lx 页时产生。

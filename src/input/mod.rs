@@ -455,6 +455,15 @@ fn overlay_key(key: KeyEvent, kind: OverlayKind) -> Option<OverlayKey> {
             KeyCode::Down => Some(OverlayKey::Down),
             _ => overlay_text_edit_key(key),
         },
+        // Move todo 模态：搜索框编辑、上下移动、Tab 切换单条/整组模式、Enter 确认移动、Esc 关闭。
+        OverlayKind::MoveTodo => match key.code {
+            KeyCode::Esc => Some(OverlayKey::Esc),
+            KeyCode::Enter => Some(OverlayKey::Enter),
+            KeyCode::Up => Some(OverlayKey::Up),
+            KeyCode::Down => Some(OverlayKey::Down),
+            KeyCode::Tab | KeyCode::BackTab => Some(OverlayKey::Tab),
+            _ => overlay_text_edit_key(key),
+        },
         OverlayKind::Connect => match key.code {
             KeyCode::Esc => Some(OverlayKey::Esc),
             KeyCode::Enter => Some(OverlayKey::Enter),

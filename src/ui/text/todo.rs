@@ -98,10 +98,35 @@ pub const MENU_TODO_GROUP_NEXT: &str = "Group with next";
 pub const MENU_TODO_SPLIT_GROUP: &str = "Split from group";
 pub const MENU_TODO_UNGROUP_ALL: &str = "Ungroup all";
 pub const MENU_TODO_PRIORITY: &str = "Cycle priority";
+pub const MENU_TODO_MOVE: &str = "Move to...";
 pub const MENU_TODO_DELETE: &str = "Delete";
 pub const MENU_TODO_SORT: &str = "Sort by priority";
 pub const MENU_TITLE_TODO_ITEM: &str = "Todo";
 pub const MENU_TITLE_TODO_BLANK: &str = "Todos";
+
+/// Move todo 模态弹窗文案与移动成功 Toast。
+pub const MOVE_TODO_TITLE: &str = "Move todo";
+pub const MOVE_TODO_MODE_SINGLE: &str = "This item";
+pub const MOVE_TODO_SEARCH_PLACEHOLDER: &str = "search workspace…";
+pub const MOVE_TODO_EMPTY_TARGETS: &str = "No other workspaces";
+pub const MOVE_TODO_NO_MATCHES: &str = "No matching workspaces";
+pub const MOVE_TODO_CONFIRM: &str = " ↵ move ";
+pub const MOVE_TODO_CANCEL: &str = " esc cancel ";
+
+/// Move todo 弹窗聚合组模式按钮文案。
+pub fn move_todo_mode_group_label(count: usize) -> String {
+    format!("Entire group ({count})")
+}
+
+/// 移动单条 Todo 后的 Toast 提示文案。
+pub fn todo_moved_single_toast(label: &str) -> String {
+    format!("Moved to {label}")
+}
+
+/// 移动整组 Todo 后的 Toast 提示文案。
+pub fn todo_moved_group_toast(count: usize, label: &str) -> String {
+    format!("Moved {count} todos to {label}")
+}
 
 /// Todo 作用域列表右键菜单项及行内二次确认文案。
 pub const MENU_TODO_SCOPE_OPEN: &str = "Open";

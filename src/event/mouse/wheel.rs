@@ -380,6 +380,18 @@ pub(crate) fn handle_mouse_wheel(
         }
         return;
     }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(crate::app::overlay::Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
+        && let Some(shell) = ui::overlay::move_todo_shell(geometry.screen, dialog)
+        && shell.area.contains((mouse.column, mouse.row).into())
+    {
+        let visible = ui::overlay::move_todo_max_rows(&shell, dialog);
+        let start = ui::overlay::move_todo_visible_start(dialog, visible);
+        if update::scroll_move_todo(state, delta, start, visible) {
+            *dirty = true;
+        }
+        return;
+    }
     if state.overlay.is_some() {
         return;
     }

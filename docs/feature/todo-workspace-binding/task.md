@@ -116,21 +116,21 @@
 
 > 目标：在 Todo 条目右键菜单增加 `Move to...`，弹出带搜索过滤与聚合组单条/整组切换的模态选择框。
 
-- [ ] **Overlay 模型与路由**
+- [x] **Overlay 模型与路由**
   - 修改 `src/app/overlay.rs`：新增 `MoveTodoMode`、`MoveTodoTarget`、`MoveTodoDialog`、`OverlayKind::MoveTodo`、`Overlay::MoveTodo(MoveTodoDialog)`、`MenuCommand::MoveTodo`；补齐 `kind/input/input_mut/has_selection/clear_selection`。
   - 修改 `src/app/update/todo.rs`：条目右键菜单在 `CycleTodoPriority` 后、`DeleteTodo` 前加入 `MenuCommand::MoveTodo`。
   - 修改 `src/app/update/menu.rs`：`MenuCommand::MoveTodo` 调用 `super::todo::move_dialog::open_move_todo_dialog(state, id)`。
-- [ ] **弹窗逻辑**
+- [x] **弹窗逻辑**
   - 新建 `src/app/update/todo/move_dialog.rs`：
     - `open_move_todo_dialog`：构建 `Global` + 已打开 + 历史目标列表（按 `repo_key` 去重、排除 `source_scope`），若 `!workspace_history.loaded` 推 `Effect::LoadWorkspaceHistory`；检测目标是否属聚合组填充 `group: Option<(String, usize)>`；
     - `refresh_move_todo_targets`（供 `apply_workspace_history` 晚到刷新）；
     - `toggle_move_todo_mode` / `set_move_todo_mode` / `move_todo_selection` / `apply_move_todo_key` / `confirm_move_todo`（内存迁移 + `Effect::MoveTodosToScope` + `sync_all_bound_pages_from_todos` + 源容器 Toast `Some(state.prompt.id())`）。
   - 修改 `src/app/update/workspace_history/mod.rs`：`apply_workspace_history` 回流时刷新打开中的 `MoveTodoDialog`。
-- [ ] **弹窗渲染与键鼠 wiring**
+- [x] **弹窗渲染与键鼠 wiring**
   - 新建 `src/ui/overlay/move_todo.rs`：实现 `move_todo_shell`、`move_todo_mode_rects`、`move_todo_search_rect`、`move_todo_rows_rect`、`move_todo_scrollbar`、`move_todo_row_at`、`move_todo_button_at` 与 `render`。
   - 修改 `src/ui/overlay.rs`、`src/ui/overlay/menu.rs`：分派 `Overlay::MoveTodo` 渲染与 `MenuCommand::MoveTodo` 文案。
   - 修改 `src/input/mod.rs`（`OverlayKind::MoveTodo` 放行 `Tab`、`Up/Down`、`Enter`、`Esc` 与搜索框编辑键）、`src/app/update/dialog.rs`、`src/event/overlay.rs`、`src/event/mouse/{press,wheel,drag}.rs`。
-- [ ] **Phase 4 测试**
+- [x] **Phase 4 测试**
   - 新建 `src/ui/overlay/move_todo/tests.rs`：覆盖独立条目隐藏切换条、聚合组显示 `This item` / `Entire group (N)`、搜索过滤、滚动条、禁用主按钮态与精准命中。
   - 在 `src/app/update/todo/` 测试中覆盖单条拆组移动、整组移动、排除当前作用域、关闭后 Toast 落在右侧面板槽位、以及移动后 Prompt 绑定仍保持有效。
 

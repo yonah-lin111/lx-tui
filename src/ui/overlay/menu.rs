@@ -190,6 +190,7 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
                 MenuCommand::SplitTodoFromGroup => text::MENU_TODO_SPLIT_GROUP,
                 MenuCommand::UngroupTodoAll => text::MENU_TODO_UNGROUP_ALL,
                 MenuCommand::CycleTodoPriority => text::MENU_TODO_PRIORITY,
+                MenuCommand::MoveTodo => text::MENU_TODO_MOVE,
                 MenuCommand::DeleteTodo => {
                     if confirming {
                         text::MENU_CONFIRM_DELETE

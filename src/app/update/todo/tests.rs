@@ -893,6 +893,7 @@ fn todo_item_and_blank_context_menu_commands_execute() {
             MenuCommand::EditTodo,
             MenuCommand::GroupTodoWithNext,
             MenuCommand::CycleTodoPriority,
+            MenuCommand::MoveTodo,
             MenuCommand::DeleteTodo,
         ]
     );
@@ -903,7 +904,7 @@ fn todo_item_and_blank_context_menu_commands_execute() {
     assert_eq!(state.todo.selected(), Some(0));
     commit_todo_edit(&mut state);
 
-    // 3. 打开末项菜单：无下一项，包含 Edit / CyclePriority / Delete，执行 CycleTodoPriority
+    // 3. 打开末项菜单：无下一项，包含 Edit / CyclePriority / MoveTodo / Delete，执行 CycleTodoPriority
     open_todo_item_menu(&mut state, &id_1, (10, 10));
     assert!(crate::app::update::set_menu_selection(&mut state, 1));
     assert!(crate::app::update::activate_menu(&mut state).is_none());
@@ -911,7 +912,7 @@ fn todo_item_and_blank_context_menu_commands_execute() {
 
     // 4. DeleteTodo 需二次确认，确认后删除该项
     open_todo_item_menu(&mut state, &id_0, (10, 10));
-    assert!(crate::app::update::set_menu_selection(&mut state, 3));
+    assert!(crate::app::update::set_menu_selection(&mut state, 4));
     assert!(crate::app::update::activate_menu(&mut state).is_none());
     // 第一次点击进入确认中状态
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {

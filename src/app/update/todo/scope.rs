@@ -87,12 +87,7 @@ pub fn build_todo_scope_rows(state: &AppState) -> Vec<TodoScopeRow> {
         }
         let scope = TodoScope::Workspace(key_buf);
         let (open_count, total_count) = counts.get(&scope).copied().unwrap_or((0, 0));
-        let project = workspace.identity().project;
-        let label = if project.is_empty() {
-            workspace.name.clone()
-        } else {
-            project
-        };
+        let label = workspace_scope_label(workspace);
         rows.push(TodoScopeRow {
             current: *active == scope,
             scope,
@@ -567,6 +562,21 @@ fn fallback_if_closed_active_scope(state: &mut AppState, cleared_scope: &TodoSco
     }
 }
 
+/// 计算已打开工作区在 Todo 作用域列表与 Move 弹窗中的显示名：
+/// 非 linked worktree 且用户手动改过名时优先沿用手动名（与历史记录一致），否则取项目名。
+pub(super) fn workspace_scope_label(workspace: &crate::app::state::Workspace) -> String {
+    let is_linked = workspace.git.as_ref().is_some_and(|git| git.is_linked);
+    if !is_linked && workspace.name_is_manual && !workspace.name.trim().is_empty() {
+        return workspace.name.clone();
+    }
+    let project = workspace.identity().project;
+    if project.is_empty() {
+        workspace.name.clone()
+    } else {
+        project
+    }
+}
+
 fn scope_display_label(state: &AppState, scope: &TodoScope) -> String {
     match scope {
         TodoScope::Global => crate::ui::text::TODO_SCOPE_GLOBAL.to_string(),
@@ -576,12 +586,7 @@ fn scope_display_label(state: &AppState, scope: &TodoScope) -> String {
                 .iter()
                 .find(|ws| ws.repo_key() == Some(path.as_path()))
             {
-                let project = ws.identity().project;
-                return if project.is_empty() {
-                    ws.name.clone()
-                } else {
-                    project
-                };
+                return workspace_scope_label(ws);
             }
             if let Some(entry) = state
                 .workspace_history
@@ -596,7 +601,7 @@ fn scope_display_label(state: &AppState, scope: &TodoScope) -> String {
     }
 }
 
-fn history_entry_repo_key(entry: &WorkspaceHistoryEntry) -> &Path {
+pub(super) fn history_entry_repo_key(entry: &WorkspaceHistoryEntry) -> &Path {
     entry
         .git
         .as_ref()
@@ -604,7 +609,7 @@ fn history_entry_repo_key(entry: &WorkspaceHistoryEntry) -> &Path {
         .unwrap_or(entry.path.as_path())
 }
 
-fn history_entry_label(entry: &WorkspaceHistoryEntry, key: &Path) -> String {
+pub(super) fn history_entry_label(entry: &WorkspaceHistoryEntry, key: &Path) -> String {
     if entry.git.as_ref().is_some_and(|git| git.is_linked) {
         return scope_basename(key);
     }
@@ -615,7 +620,7 @@ fn history_entry_label(entry: &WorkspaceHistoryEntry, key: &Path) -> String {
     }
 }
 
-fn scope_basename(path: &Path) -> String {
+pub(super) fn scope_basename(path: &Path) -> String {
     path.file_name()
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty())

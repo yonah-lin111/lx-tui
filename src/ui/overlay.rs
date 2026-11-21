@@ -4,6 +4,7 @@ mod agent_title;
 mod connect;
 pub mod dialog;
 pub mod menu;
+mod move_todo;
 mod new_agent;
 mod referenced;
 pub mod save_draft;
@@ -16,6 +17,11 @@ pub use connect::{
 };
 pub use dialog::*;
 pub use menu::*;
+pub use move_todo::{
+    MoveTodoButton, move_todo_button_at, move_todo_max_rows, move_todo_mode_at,
+    move_todo_mode_rects, move_todo_row_at, move_todo_rows_rect, move_todo_scrollbar,
+    move_todo_search_rect, move_todo_shell, move_todo_visible_start,
+};
 pub use new_agent::{
     NewAgentButton, new_agent_button_at, new_agent_max_rows, new_agent_row_at, new_agent_scrollbar,
     new_agent_search_rect, new_agent_shell, new_agent_visible_start,
@@ -34,6 +40,7 @@ pub(crate) use dialog::BUTTON_GAP;
 pub(crate) use save_draft::SAVE_DRAFT_BUTTONS;
 
 use agent_title::render_agent_title;
+use move_todo::render_move_todo;
 use new_agent::render_new_agent;
 use referenced::{
     render_referenced_input, render_referenced_menu, render_referenced_menu_footer,
@@ -94,6 +101,7 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
         Overlay::Connect(panel) => render_connect(frame, screen, panel),
         Overlay::AgentTitle(dialog) => render_agent_title(frame, screen, dialog),
         Overlay::NewAgent(dialog) => render_new_agent(frame, screen, dialog),
+        Overlay::MoveTodo(dialog) => render_move_todo(frame, screen, dialog),
     }
 }
 

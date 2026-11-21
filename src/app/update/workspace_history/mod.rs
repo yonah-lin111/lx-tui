@@ -438,8 +438,14 @@ pub fn apply_workspace_history(
     let ws_reordered = state.workspace_history.drag.is_none()
         && state.workspace_drag.is_none()
         && sync_active_order_to_history(state);
+    let move_todo_refreshed = super::todo::refresh_move_todo_targets(state);
 
-    entries_changed || normalized || !was_loaded || ws_renamed || ws_reordered
+    entries_changed
+        || normalized
+        || !was_loaded
+        || ws_renamed
+        || ws_reordered
+        || move_todo_refreshed
 }
 
 /// 上下移动历史列表选中项并保持在视口内；返回是否变化。

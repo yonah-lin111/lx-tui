@@ -43,6 +43,11 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
         apply_new_agent_key(state, key);
         return None;
     }
+    // Todo 移动模态：搜索过滤、单条/整组切换、上下选择、Enter 移动、Esc 关闭。
+    if matches!(state.overlay, Some(Overlay::MoveTodo(_))) {
+        super::todo::apply_move_todo_key(state, key);
+        return None;
+    }
     // `/resume` 会话编辑模态：Enter 保存、^D 删除（二次确认）、Esc 关闭/退回。
     if matches!(state.overlay, Some(Overlay::ResumeSessionEdit(_))) {
         super::resume_edit::apply_resume_session_edit_key(state, key);
@@ -205,7 +210,8 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
                 | OverlayKind::ResumeSessionEdit
                 | OverlayKind::Connect
                 | OverlayKind::AgentTitle
-                | OverlayKind::NewAgent,
+                | OverlayKind::NewAgent
+                | OverlayKind::MoveTodo,
             )
             | None => None,
         },
@@ -238,6 +244,7 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
         | OverlayKey::Copy
         | OverlayKey::Remove
         | OverlayKey::Refresh
+        | OverlayKey::Tab
         | OverlayKey::PageUp
         | OverlayKey::PageDown => None,
     }
@@ -563,6 +570,9 @@ pub fn apply_overlay_paste(state: &mut AppState, text: &str) -> bool {
             Overlay::NewAgent(dialog) if inserted && dialog.query.text() != before => {
                 dialog.normalize_selection();
             }
+            Overlay::MoveTodo(dialog) if inserted && dialog.query.text() != before => {
+                dialog.normalize_selection();
+            }
             _ => {}
         }
         (
@@ -611,6 +621,7 @@ pub fn cut_overlay_selected_text(state: &mut AppState) -> Option<String> {
             Overlay::Connect(panel) => panel.clear_error(),
             Overlay::AgentTitle(dialog) => dialog.mark_custom(),
             Overlay::NewAgent(dialog) => dialog.normalize_selection(),
+            Overlay::MoveTodo(dialog) => dialog.normalize_selection(),
             _ => {}
         }
         (

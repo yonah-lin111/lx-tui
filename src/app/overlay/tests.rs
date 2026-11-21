@@ -232,6 +232,13 @@ fn overlay_kind_reports_variant() {
     assert_eq!(trust.kind(), OverlayKind::TrustWorkspace);
     let new_agent = Overlay::NewAgent(NewAgentDialog::new(0, Vec::new()));
     assert_eq!(new_agent.kind(), OverlayKind::NewAgent);
+    let move_todo = Overlay::MoveTodo(MoveTodoDialog::new(
+        "t1".into(),
+        crate::app::state::todo::TodoScope::Global,
+        None,
+        Vec::new(),
+    ));
+    assert_eq!(move_todo.kind(), OverlayKind::MoveTodo);
 }
 
 #[test]
@@ -275,6 +282,7 @@ fn menu_command_requires_confirm_for_destructive_and_cwd_actions() {
         MenuCommand::EditPrompt,
         MenuCommand::CopyPromptContent,
         MenuCommand::CopyPath,
+        MenuCommand::MoveTodo,
     ] {
         assert!(
             !cmd.requires_confirm(),
