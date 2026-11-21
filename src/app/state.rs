@@ -19,6 +19,7 @@ pub mod compact;
 mod interaction;
 pub mod lx;
 pub mod openclaw;
+pub mod openclaw_notice;
 pub mod pane;
 pub mod prompt_history;
 pub mod todo;

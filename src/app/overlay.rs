@@ -1,11 +1,13 @@
 //! 浮层模型：右键菜单、重命名输入与关闭确认；同一时刻最多存在一个浮层。
 
+pub mod openclaw_notice;
 mod text_input;
 
 use std::path::PathBuf;
 
 use crate::tiling::PaneId;
 
+pub use openclaw_notice::OpenClawNoticeDialog;
 pub use text_input::TextInput;
 
 use super::prompt::{PromptEditing, PromptPageId, RecentPageRow};

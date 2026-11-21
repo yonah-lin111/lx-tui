@@ -541,3 +541,31 @@ pub fn openclaw_guide_button(primary: bool) -> Style {
         super::button_secondary()
     }
 }
+
+/// 底栏右侧 `n notice` 徽标样式：含失败通知时用高亮警告黄加粗，其余用强调青加粗（无背景色）。
+pub fn openclaw_notice_badge(has_failure: bool) -> Style {
+    let fg = if has_failure {
+        Color::Yellow
+    } else {
+        Color::Cyan
+    };
+    Style::default()
+        .fg(fg)
+        .add_modifier(Modifier::BOLD)
+        .remove_modifier(Modifier::DIM)
+}
+
+/// 通知与分组面板中 `[Host]` 来源标签样式：清晰可读的非加粗青色（不铺背景）。
+pub fn openclaw_host_badge() -> Style {
+    Style::default()
+        .fg(Color::Cyan)
+        .remove_modifier(Modifier::DIM)
+}
+
+/// 远端设备等待配对徽标样式：黄色加粗（无背景）。
+pub fn openclaw_pairing_badge() -> Style {
+    Style::default()
+        .fg(Color::Yellow)
+        .add_modifier(Modifier::BOLD)
+        .remove_modifier(Modifier::DIM)
+}

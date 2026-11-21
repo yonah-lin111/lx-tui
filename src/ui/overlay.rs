@@ -5,6 +5,7 @@ mod connect;
 pub mod dialog;
 pub mod menu;
 mod new_agent;
+pub mod openclaw_notice;
 mod referenced;
 pub mod save_draft;
 
@@ -19,6 +20,11 @@ pub use menu::*;
 pub use new_agent::{
     NewAgentButton, new_agent_button_at, new_agent_max_rows, new_agent_row_at, new_agent_scrollbar,
     new_agent_search_rect, new_agent_shell, new_agent_visible_start,
+};
+pub use openclaw_notice::{
+    MAX_EXPANDED_BODY_LINES, NoticeItemLayout, NoticeModalHit, NoticeModalLayout,
+    compute_notice_layout, format_relative_time_ms, notice_hit_at, notice_modal_rect,
+    render_openclaw_notice,
 };
 pub use referenced::{
     ReferencedInputButton, ReferencedMenuLayout, ReferencedSearchLayout,
