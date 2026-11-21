@@ -304,13 +304,39 @@ fn todo_panel_renders_toolbar_and_placeholder() {
     let buffer = render_buffer(&state);
     let inner = crate::tiling::pane_inner_rect(view.right_panel);
 
-    // 工具栏行：左端是 `[new]`，不再整行空白。
-    let new_button = todo::button_rect(view.right_panel, crate::app::tooltip::TodoButton::New)
-        .expect("[new] visible");
+    // 工具栏行：左端是 `[≡]`，右端依次为 `[+] [sort]`。
+    let list_button = todo::button_rect(
+        view.right_panel,
+        &state,
+        crate::app::tooltip::TodoButton::List,
+    )
+    .expect("[≡] visible");
+    let list_label: String = (list_button.x..list_button.right())
+        .map(|x| buffer[(x, list_button.y)].symbol())
+        .collect();
+    assert_eq!(list_label, text::TODO_LIST_LABEL);
+
+    let new_button = todo::button_rect(
+        view.right_panel,
+        &state,
+        crate::app::tooltip::TodoButton::New,
+    )
+    .expect("[+] visible");
     let label: String = (new_button.x..new_button.right())
         .map(|x| buffer[(x, new_button.y)].symbol())
         .collect();
     assert_eq!(label, text::TODO_NEW_LABEL);
+
+    let sort_button = todo::button_rect(
+        view.right_panel,
+        &state,
+        crate::app::tooltip::TodoButton::Sort,
+    )
+    .expect("[sort] visible");
+    let sort_label: String = (sort_button.x..sort_button.right())
+        .map(|x| buffer[(x, sort_button.y)].symbol())
+        .collect();
+    assert_eq!(sort_label, text::TODO_SORT_LABEL);
 
     // 分割线行：两端 `├` / `┤`，左侧内嵌所选年月日，右侧内嵌当前周跨度。
     let divider_y = inner.y + crate::ui::right_panel::prompt::geometry::PROMPT_TOOLBAR_HEIGHT;
@@ -345,9 +371,14 @@ fn todo_panel_renders_toolbar_and_placeholder() {
 }
 
 #[test]
-fn bottom_identity_survives_tab_switch() {
+fn bottom_identity_tracks_active_tab_and_todo_scope() {
+    use crate::app::state::todo::TodoScope;
+
     let mut state = AppState::demo();
     state.prompt_width = 56;
+    state.workspaces[0].name = "main-proj".into();
+    state.workspaces[0].cwd = Some(std::path::PathBuf::from("/tmp/main-proj"));
+    state.workspaces[0].git = None;
     let view = view_for(&state);
     let bottom_y = view.right_panel.bottom() - 1;
     let identity = state.workspaces[0].identity();
@@ -355,19 +386,55 @@ fn bottom_identity_survives_tab_switch() {
     let prompt_bottom = panel_row(&render_buffer(&state), &view, bottom_y);
     assert!(
         prompt_bottom.contains(identity.project.as_str()),
-        "底边框含身份标签: {prompt_bottom:?}"
+        "Prompt 底边框含身份标签: {prompt_bottom:?}"
     );
     assert!(
         prompt_bottom.contains(text::RIGHT_COLLAPSE_LABEL),
         "底边框含折叠按钮: {prompt_bottom:?}"
     );
 
+    // 切到 Todo 且作用域为 Global：底边框显示 Global，折叠按钮保留。
     state.right_tab = RightTab::Todo;
-    let todo_bottom = panel_row(&render_buffer(&state), &view, bottom_y);
-    assert_eq!(
-        prompt_bottom, todo_bottom,
-        "底边框（身份标签 + 折叠按钮）不得随 tab 变化"
+    assert!(state.todo.active_scope().is_global());
+    let todo_global_bottom = panel_row(&render_buffer(&state), &view, bottom_y);
+    assert!(
+        todo_global_bottom.contains(text::TODO_SCOPE_GLOBAL),
+        "Todo Global 底边框应显示 Global: {todo_global_bottom:?}"
     );
+    assert!(todo_global_bottom.contains(text::RIGHT_COLLAPSE_LABEL));
+
+    // 切到已打开工作区作用域：显示工作区身份。
+    assert!(
+        state
+            .todo
+            .select_scope(TodoScope::Workspace(std::path::PathBuf::from(
+                "/tmp/main-proj"
+            )))
+    );
+    let todo_ws_bottom = panel_row(&render_buffer(&state), &view, bottom_y);
+    assert!(
+        todo_ws_bottom.contains("main-proj"),
+        "Todo 工作区作用域底边框应显示工作区名: {todo_ws_bottom:?}"
+    );
+
+    // 切到未打开历史工作区作用域：追加 ` (closed)`。
+    assert!(
+        state
+            .todo
+            .select_scope(TodoScope::Workspace(std::path::PathBuf::from(
+                "/tmp/archived-repo"
+            )))
+    );
+    let todo_closed_bottom = panel_row(&render_buffer(&state), &view, bottom_y);
+    assert!(
+        todo_closed_bottom.contains("archived-repo (closed)"),
+        "Todo 历史关闭工作区底边框应显示 `(closed)`: {todo_closed_bottom:?}"
+    );
+
+    // 切回 Prompt：底边框立即恢复 Prompt 所属工作区身份。
+    state.right_tab = RightTab::Prompt;
+    let restored_prompt = panel_row(&render_buffer(&state), &view, bottom_y);
+    assert_eq!(restored_prompt, prompt_bottom);
 }
 
 #[test]
@@ -505,4 +572,93 @@ fn desktop_bottom_identity_keeps_one_dash_gap_before_collapse_when_pin_is_hidden
         "身份标签与 `[▶]` 之间必须至少留 1 格 `─`: {row:?}"
     );
     assert!(!row.contains("lx-tui["), "短项目名不得紧贴 `[▶]`: {row:?}");
+}
+
+#[test]
+fn todo_bottom_border_uses_manual_primary_name_and_prefers_primary_over_worktree() {
+    use crate::app::state::todo::TodoScope;
+    use crate::app::state::{WorkspaceGit, WorkspaceHistoryEntry};
+    use std::path::PathBuf;
+
+    let mut state = AppState::demo();
+    state.prompt_width = 56;
+    state.right_tab = RightTab::Todo;
+
+    let repo_root = PathBuf::from("/tmp/blog-repo");
+    let wt_path = PathBuf::from("/tmp/blog-repo/.worktrees/feat");
+    let other_path = PathBuf::from("/tmp/other-proj");
+
+    // 1) 非 linked 主工作区手动改名为 MyBlog：Todo 顶部分割线与底边框必须一致显示 MyBlog。
+    state.workspaces[0].name = "MyBlog".into();
+    state.workspaces[0].name_is_manual = true;
+    state.workspaces[0].cwd = Some(repo_root.clone());
+    state.workspaces[0].git = Some(WorkspaceGit {
+        repo_root: repo_root.clone(),
+        checkout_path: repo_root.clone(),
+        is_linked: false,
+        branch: Some("main".into()),
+        main_branch: Some("main".into()),
+    });
+    assert!(
+        state
+            .todo
+            .select_scope(TodoScope::Workspace(repo_root.clone()))
+    );
+
+    let view = view_for(&state);
+    let bottom_y = view.right_panel.bottom() - 1;
+    let divider_y = crate::tiling::pane_inner_rect(view.right_panel).y
+        + crate::ui::right_panel::prompt::geometry::PROMPT_TOOLBAR_HEIGHT;
+    let buffer = render_buffer(&state);
+    let top_divider = panel_row(&buffer, &view, divider_y);
+    let bottom = panel_row(&buffer, &view, bottom_y);
+    assert!(top_divider.contains("MyBlog"), "{top_divider:?}");
+    assert!(bottom.contains("MyBlog"), "{bottom:?}");
+    assert!(!bottom.contains("blog-repo"), "{bottom:?}");
+
+    // 2) 同 repo_key 下 linked worktree 排在主 checkout 前，且 prompt_workspace 指向其它仓库：
+    // 底边框应优先选用非 linked 主工作区，不带随机 wt: 标签。
+    let mut primary = Workspace::single_terminal("MyBlog".into(), Some(repo_root.clone()));
+    primary.name_is_manual = true;
+    primary.git = Some(WorkspaceGit {
+        repo_root: repo_root.clone(),
+        checkout_path: repo_root.clone(),
+        is_linked: false,
+        branch: Some("main".into()),
+        main_branch: Some("main".into()),
+    });
+    let mut linked = Workspace::single_terminal("feat-wt".into(), Some(wt_path.clone()));
+    linked.git = Some(WorkspaceGit {
+        repo_root: repo_root.clone(),
+        checkout_path: wt_path,
+        is_linked: true,
+        branch: Some("feat".into()),
+        main_branch: Some("main".into()),
+    });
+    let other = Workspace::single_terminal("other-proj".into(), Some(other_path));
+    state.workspaces = vec![linked, primary, other];
+    state.active_workspace = 2;
+
+    let buffer = render_buffer(&state);
+    let bottom = panel_row(&buffer, &view, bottom_y);
+    assert!(bottom.contains("MyBlog"), "{bottom:?}");
+    assert!(!bottom.contains("wt:"), "{bottom:?}");
+    assert!(!bottom.contains("feat-wt"), "{bottom:?}");
+
+    // 3) 已关闭历史工作区直接复用 todo_scope_label：显示历史手动名 + (closed)。
+    let archived = PathBuf::from("/tmp/archived-blog");
+    state.workspace_history.loaded = true;
+    state.workspace_history.entries = vec![WorkspaceHistoryEntry {
+        name: "ArchivedBlog".into(),
+        path: archived.clone(),
+        exists: false,
+        name_is_manual: true,
+        position: 0,
+        trusted: true,
+        git: None,
+    }];
+    assert!(state.todo.select_scope(TodoScope::Workspace(archived)));
+    let buffer = render_buffer(&state);
+    let bottom = panel_row(&buffer, &view, bottom_y);
+    assert!(bottom.contains("ArchivedBlog (closed)"), "{bottom:?}");
 }

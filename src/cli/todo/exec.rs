@@ -1,5 +1,6 @@
 //! `lx-tui todo` 子命令执行与输出格式化。
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::json;
@@ -8,7 +9,10 @@ use crate::cli::EXIT_OK;
 use crate::cli::context::open_global_db;
 use crate::cli::output::Output;
 use crate::db::Database;
-use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus, new_todo_group_id, today_date};
+use crate::db::todo::{
+    GLOBAL_WORKSPACE_KEY, TodoDayStats, TodoPriority, TodoRecord, TodoStatus, new_todo_group_id,
+    today_date,
+};
 
 use super::*;
 
@@ -20,9 +24,11 @@ pub fn run(
 }
 
 fn execute(cli: TodoCli, linked_worktree: Option<&Path>) -> Result<i32, String> {
+    let scope = resolve_workspace_key(&cli.command, cli.global.cwd.as_deref())?;
     let ctx = Context {
         db: open_global_db(cli.global.cwd.as_deref(), linked_worktree)?,
         out: Output::new(cli.global.json, cli.global.color),
+        scope,
     };
     let handler = COMMANDS
         .iter()
@@ -36,6 +42,16 @@ fn execute(cli: TodoCli, linked_worktree: Option<&Path>) -> Result<i32, String> 
 pub(super) struct Context {
     db: Database,
     out: Output,
+    scope: Option<String>,
+}
+
+/// 读取候选条目；若显式传入 `--workspace` 或 `--global`，先收窄到目标作用域以消除前缀歧义。
+fn load_candidates(ctx: &Context) -> Result<Vec<TodoRecord>, String> {
+    let mut todos = db(ctx.db.list_todos(), "failed to list todos")?;
+    if let Some(ws_key) = ctx.scope.as_deref() {
+        todos.retain(|todo| todo.workspace_key == ws_key);
+    }
+    Ok(todos)
 }
 
 pub(super) fn list(ctx: &Context, command: &TodoCommand) -> Result<(), String> {
@@ -46,29 +62,35 @@ pub(super) fn list(ctx: &Context, command: &TodoCommand) -> Result<(), String> {
         return Err("cannot combine '--date', '--all', and '--past-incomplete'".to_string());
     }
     let (scope, date, mut todos) = if command.all {
-        (
-            "all",
-            None,
-            db(ctx.db.list_todos(), "failed to list todos")?,
-        )
+        ("all", None, load_candidates(ctx)?)
     } else if command.past {
-        (
-            "past_incomplete",
-            None,
-            db(
+        let records = match ctx.scope.as_deref() {
+            Some(ws_key) => db(
+                ctx.db.list_past_incomplete_todos_in_scope(ws_key, &today),
+                "failed to list past todos",
+            )?,
+            None => db(
                 ctx.db.list_past_incomplete_todos(&today),
                 "failed to list past todos",
             )?,
-        )
+        };
+        ("past_incomplete", None, records)
     } else {
         let date = match command.date.as_deref() {
             Some(raw) => date_value(raw, "--date")?,
             None => today,
         };
-        let records = db(
-            ctx.db.list_todos_by_date(&date),
-            "failed to list todos by date",
-        )?;
+        let records = match ctx.scope.as_deref() {
+            Some(ws_key) => db(
+                ctx.db.list_todos_by_scope_date(ws_key, &date),
+                "failed to list todos by date",
+            )?,
+            None => {
+                let mut all = db(ctx.db.list_todos(), "failed to list todos by date")?;
+                all.retain(|todo| todo.entry_date == date);
+                all
+            }
+        };
         ("day", Some(date), records)
     };
     if let Some(status) = command.status {
@@ -115,12 +137,14 @@ pub(super) fn add(ctx: &Context, command: &TodoCommand) -> Result<(), String> {
     };
     let status = command.status.unwrap_or(TodoStatus::Todo);
     let priority = command.priority.unwrap_or(TodoPriority::P1);
+    let ws_key = ctx.scope.as_deref().unwrap_or(GLOBAL_WORKSPACE_KEY);
     let position = db(
-        ctx.db.list_todos_by_date(&date),
+        ctx.db.list_todos_by_scope_date(ws_key, &date),
         "failed to list todos by date",
     )?
     .len();
-    let record = TodoRecord::new_on(date.clone(), text, status, priority, position as i64);
+    let record = TodoRecord::new_on(date.clone(), text, status, priority, position as i64)
+        .with_workspace_key(ws_key);
     db(ctx.db.save_todo(&record), "failed to create todo")?;
     let message = format!("Added todo {} on {date}.", record.id);
     action(&ctx.out, "add", &record.id, message)
@@ -128,7 +152,7 @@ pub(super) fn add(ctx: &Context, command: &TodoCommand) -> Result<(), String> {
 
 pub(super) fn update(ctx: &Context, command: &TodoCommand) -> Result<(), String> {
     let query = one_id(command)?;
-    let todos = db(ctx.db.list_todos(), "failed to list todos")?;
+    let todos = load_candidates(ctx)?;
     let mut record = resolve(&todos, &query)?.clone();
     let changed = command.text.is_some()
         || command.status.is_some()
@@ -164,7 +188,8 @@ pub(super) fn update(ctx: &Context, command: &TodoCommand) -> Result<(), String>
         let date = date_value(raw, "--date")?;
         if date != record.entry_date {
             record.position = db(
-                ctx.db.list_todos_by_date(&date),
+                ctx.db
+                    .list_todos_by_scope_date(&record.workspace_key, &date),
                 "failed to list todos by date",
             )?
             .len() as i64;
@@ -176,6 +201,7 @@ pub(super) fn update(ctx: &Context, command: &TodoCommand) -> Result<(), String>
     if let (Some(status), Some(gid)) = (command.status, record.group_id.as_ref()) {
         sync_group_status(
             ctx,
+            &record.workspace_key,
             &record.entry_date,
             gid,
             status,
@@ -204,7 +230,7 @@ pub(super) fn reopen(ctx: &Context, command: &TodoCommand) -> Result<(), String>
 
 fn set_status(ctx: &Context, command: &TodoCommand, status: TodoStatus) -> Result<(), String> {
     let query = one_id(command)?;
-    let todos = db(ctx.db.list_todos(), "failed to list todos")?;
+    let todos = load_candidates(ctx)?;
     let mut record = resolve(&todos, &query)?.clone();
     if status == TodoStatus::Done {
         if record.status != TodoStatus::Done || record.completed_date.is_none() {
@@ -217,6 +243,7 @@ fn set_status(ctx: &Context, command: &TodoCommand, status: TodoStatus) -> Resul
     if let Some(ref gid) = record.group_id {
         sync_group_status(
             ctx,
+            &record.workspace_key,
             &record.entry_date,
             gid,
             status,
@@ -231,13 +258,14 @@ fn set_status(ctx: &Context, command: &TodoCommand, status: TodoStatus) -> Resul
 
 fn sync_group_status(
     ctx: &Context,
+    workspace_key: &str,
     entry_date: &str,
     group_id: &str,
     status: TodoStatus,
     completed_date: Option<&str>,
 ) -> Result<(), String> {
     let mut day_todos = db(
-        ctx.db.list_todos_by_date(entry_date),
+        ctx.db.list_todos_by_scope_date(workspace_key, entry_date),
         "failed to list todos by date",
     )?;
     let target_completed = if status == TodoStatus::Done {
@@ -256,7 +284,8 @@ fn sync_group_status(
         }
     }
     db(
-        ctx.db.sync_date_todos(entry_date, &day_todos),
+        ctx.db
+            .sync_date_todos(workspace_key, entry_date, &day_todos),
         "failed to update todo",
     )
 }
@@ -272,17 +301,20 @@ pub(super) fn group(ctx: &Context, command: &TodoCommand) -> Result<(), String> 
     if queries.len() < 2 {
         return Err("todo group requires at least two todo IDs".to_string());
     }
-    let todos = db(ctx.db.list_todos(), "failed to list todos")?;
+    let todos = load_candidates(ctx)?;
     let mut resolved_ids: Vec<String> = Vec::with_capacity(queries.len());
-    let mut entry_date: Option<String> = None;
+    let mut scope_date: Option<(String, String)> = None;
     for query in queries {
         let item = resolve(&todos, query.trim())?;
-        if let Some(ref date) = entry_date {
+        if let Some((ref ws_key, ref date)) = scope_date {
+            if &item.workspace_key != ws_key {
+                return Err("cannot group todos from different workspaces".to_string());
+            }
             if &item.entry_date != date {
                 return Err("cannot group todos from different dates".to_string());
             }
         } else {
-            entry_date = Some(item.entry_date.clone());
+            scope_date = Some((item.workspace_key.clone(), item.entry_date.clone()));
         }
         if !resolved_ids.contains(&item.id) {
             resolved_ids.push(item.id.clone());
@@ -291,9 +323,10 @@ pub(super) fn group(ctx: &Context, command: &TodoCommand) -> Result<(), String> 
     if resolved_ids.len() < 2 {
         return Err("todo group requires at least two distinct todo IDs".to_string());
     }
-    let entry_date = entry_date.unwrap_or_else(today_date);
+    let (workspace_key, entry_date) =
+        scope_date.unwrap_or_else(|| (GLOBAL_WORKSPACE_KEY.to_string(), today_date()));
     let mut day_todos = db(
-        ctx.db.list_todos_by_date(&entry_date),
+        ctx.db.list_todos_by_scope_date(&workspace_key, &entry_date),
         "failed to list todos by date",
     )?;
     let first = day_todos
@@ -375,7 +408,8 @@ pub(super) fn group(ctx: &Context, command: &TodoCommand) -> Result<(), String> 
     }
 
     db(
-        ctx.db.sync_date_todos(&entry_date, &day_todos),
+        ctx.db
+            .sync_date_todos(&workspace_key, &entry_date, &day_todos),
         "failed to group todos",
     )?;
     let payload = json!({
@@ -407,13 +441,14 @@ pub(super) fn ungroup(ctx: &Context, command: &TodoCommand) -> Result<(), String
         [] => return Err("missing <TODO_ID>; run 'lx-tui todo --help' for usage".to_string()),
         _ => return Err("expected a single <TODO_ID>".to_string()),
     };
-    let todos = db(ctx.db.list_todos(), "failed to list todos")?;
+    let todos = load_candidates(ctx)?;
     let target = resolve(&todos, &query)?.clone();
     let Some(group_id) = target.group_id.clone() else {
         return Err(format!("todo '{}' is not in a group", target.id));
     };
     let mut day_todos = db(
-        ctx.db.list_todos_by_date(&target.entry_date),
+        ctx.db
+            .list_todos_by_scope_date(&target.workspace_key, &target.entry_date),
         "failed to list todos by date",
     )?;
     if command.all {
@@ -444,7 +479,8 @@ pub(super) fn ungroup(ctx: &Context, command: &TodoCommand) -> Result<(), String
         }
     }
     db(
-        ctx.db.sync_date_todos(&target.entry_date, &day_todos),
+        ctx.db
+            .sync_date_todos(&target.workspace_key, &target.entry_date, &day_todos),
         "failed to ungroup todo",
     )?;
     let payload = json!({
@@ -464,7 +500,7 @@ pub(super) fn ungroup(ctx: &Context, command: &TodoCommand) -> Result<(), String
 
 pub(super) fn delete(ctx: &Context, command: &TodoCommand) -> Result<(), String> {
     let query = one_id(command)?;
-    let todos = db(ctx.db.list_todos(), "failed to list todos")?;
+    let todos = load_candidates(ctx)?;
     let record = resolve(&todos, &query)?;
     db(ctx.db.delete_todo(&record.id), "failed to delete todo")?;
     action(
@@ -484,15 +520,19 @@ pub(super) fn reorder(ctx: &Context, command: &TodoCommand) -> Result<(), String
     if command.words.is_empty() {
         return Err("missing todo IDs; pass at least one <TODO_ID>".to_string());
     }
+    let ws_key = ctx.scope.as_deref().unwrap_or(GLOBAL_WORKSPACE_KEY);
     let todos = db(
-        ctx.db.list_todos_by_date(&date),
+        ctx.db.list_todos_by_scope_date(ws_key, &date),
         "failed to list todos by date",
     )?;
     let mut ids = Vec::with_capacity(command.words.len());
     for query in &command.words {
         ids.push(resolve(&todos, query)?.id.clone());
     }
-    db(ctx.db.reorder_todos(&date, &ids), "failed to reorder todos")?;
+    db(
+        ctx.db.reorder_todos(ws_key, &date, &ids),
+        "failed to reorder todos",
+    )?;
     let payload = json!({ "action": "reorder", "date": date, "ids": ids });
     ctx.out.emit(&payload, |_, writer| {
         writeln!(writer, "Reordered {} todos on {date}.", ids.len())
@@ -504,17 +544,23 @@ pub(super) fn rollover(ctx: &Context, command: &TodoCommand) -> Result<(), Strin
         Some(raw) => date_value(raw, "--to")?,
         None => today_date(),
     };
-    let ids = if command.ids.is_empty() {
-        db(
-            ctx.db.list_past_incomplete_todos(&target),
+    let mut ids = Vec::new();
+    if command.ids.is_empty() {
+        let ws_key = ctx.scope.as_deref().unwrap_or(GLOBAL_WORKSPACE_KEY);
+        ids = db(
+            ctx.db.list_past_incomplete_todos_in_scope(ws_key, &target),
             "failed to list past todos",
         )?
         .into_iter()
         .map(|todo| todo.id)
-        .collect::<Vec<_>>()
+        .collect();
+        db(
+            ctx.db.rollover_todos_to_date(ws_key, &ids, &target),
+            "failed to roll over todos",
+        )?;
     } else {
-        let todos = db(ctx.db.list_todos(), "failed to list todos")?;
-        let mut ids = Vec::with_capacity(command.ids.len());
+        let todos = load_candidates(ctx)?;
+        let mut by_scope: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for query in &command.ids {
             let item = resolve(&todos, query)?;
             if item.status == TodoStatus::Done {
@@ -523,26 +569,40 @@ pub(super) fn rollover(ctx: &Context, command: &TodoCommand) -> Result<(), Strin
                     "cannot roll over completed todo {id}; reopen it first"
                 ));
             }
+            if item.entry_date == target {
+                continue;
+            }
             if let Some(ref gid) = item.group_id {
                 for member in &todos {
-                    if member.entry_date == item.entry_date
+                    if member.workspace_key == item.workspace_key
+                        && member.entry_date == item.entry_date
+                        && member.entry_date != target
                         && member.group_id.as_deref() == Some(gid.as_str())
                         && member.status != TodoStatus::Done
                         && !ids.contains(&member.id)
                     {
                         ids.push(member.id.clone());
+                        by_scope
+                            .entry(member.workspace_key.clone())
+                            .or_default()
+                            .push(member.id.clone());
                     }
                 }
             } else if !ids.contains(&item.id) {
                 ids.push(item.id.clone());
+                by_scope
+                    .entry(item.workspace_key.clone())
+                    .or_default()
+                    .push(item.id.clone());
             }
         }
-        ids
-    };
-    db(
-        ctx.db.rollover_todos_to_date(&ids, &target),
-        "failed to roll over todos",
-    )?;
+        for (ws_key, scope_ids) in &by_scope {
+            db(
+                ctx.db.rollover_todos_to_date(ws_key, scope_ids, &target),
+                "failed to roll over todos",
+            )?;
+        }
+    }
     let payload = json!({ "action": "rollover", "to": target, "count": ids.len(), "ids": ids });
     ctx.out.emit(&payload, |_, writer| {
         writeln!(writer, "Rolled over {} todos to {target}.", ids.len())
@@ -551,13 +611,10 @@ pub(super) fn rollover(ctx: &Context, command: &TodoCommand) -> Result<(), Strin
 
 pub(super) fn stats(ctx: &Context, command: &TodoCommand) -> Result<(), String> {
     let (from, to) = range(command)?;
-    let days = db(
-        ctx.db.query_range_stats(&from, &to),
-        "failed to query stats",
-    )?;
-    let all = db(ctx.db.list_todos(), "failed to list todos")?;
+    let all = load_candidates(ctx)?;
     let mut status_counts = [0usize; 3];
     let mut priority_counts = [0usize; 4];
+    let mut by_day: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for todo in all.iter().filter(|todo| {
         todo.entry_date.as_str() >= from.as_str() && todo.entry_date.as_str() <= to.as_str()
     }) {
@@ -572,7 +629,20 @@ pub(super) fn stats(ctx: &Context, command: &TodoCommand) -> Result<(), String> 
             TodoPriority::P2 => 2,
             TodoPriority::P3 => 3,
         }] += 1;
+        let entry = by_day.entry(todo.entry_date.clone()).or_insert((0, 0));
+        entry.0 += 1;
+        if todo.status == TodoStatus::Done {
+            entry.1 += 1;
+        }
     }
+    let days: Vec<TodoDayStats> = by_day
+        .into_iter()
+        .map(|(date, (planned_count, completed_count))| TodoDayStats {
+            date,
+            planned_count,
+            completed_count,
+        })
+        .collect();
     let planned: usize = days.iter().map(|day| day.planned_count).sum();
     let completed: usize = days.iter().map(|day| day.completed_count).sum();
     let percent = if planned == 0 {

@@ -577,6 +577,17 @@ pub(crate) fn block_panel_layout(
     ui::right_panel::prompt::panel_layout(&state.prompt, area)
 }
 
+/// 斜杠命令面板顶部标签命中：返回标签索引（0 = Workspace，1 = Global）。
+pub(crate) fn slash_tab_at(
+    state: &AppState,
+    view: &ui::layout::ViewLayout,
+    column: u16,
+    row: u16,
+) -> Option<usize> {
+    let area = ui::right_panel::prompt::frame::prompt_main_rect(view.right_panel, state);
+    ui::right_panel::prompt::slash_tab_at(&state.prompt, area, column, row)
+}
+
 /// 斜杠命令面板命中：返回条目索引；面板未打开或未命中返回 None。
 pub(crate) fn slash_item_at(
     state: &AppState,
@@ -856,6 +867,23 @@ pub(crate) fn handle_todo_scrollbar_press(
     column: u16,
     row: u16,
 ) -> bool {
+    if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+        let Some(bar) = ui::right_panel::todo::scope_list::scrollbar(view.right_panel, state)
+        else {
+            return false;
+        };
+        if !bar.track.contains((column, row).into()) {
+            return false;
+        }
+        match ui::widgets::scrollbar::thumb_grab_offset(&bar, row) {
+            Some(grab) => state.todo.scope_list.scroll_drag = Some(grab),
+            None => {
+                let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, row);
+                update::set_todo_scope_scroll(state, offset, bar.visible);
+            }
+        }
+        return true;
+    }
     let Some(bar) = ui::right_panel::todo::scrollbar(view.right_panel, state) else {
         return false;
     };

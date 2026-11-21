@@ -204,6 +204,41 @@ pub(crate) fn handle_overlay_click(
                 None => None,
             }
         }
+        Some(Overlay::MoveTodo(dialog)) => {
+            let Some(shell) = ui::overlay::move_todo_shell(screen, dialog) else {
+                update::close_overlay(state);
+                return None;
+            };
+            if modal_dismissed(state, &shell, column, row) {
+                return None;
+            }
+            let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref() else {
+                return None;
+            };
+            if let Some(mode) = ui::overlay::move_todo_mode_at(&shell, dialog, column, row) {
+                update::set_move_todo_mode(state, mode);
+                return None;
+            }
+            if let Some(index) = ui::overlay::move_todo_row_at(&shell, dialog, column, row) {
+                let double = update::move_todo_double_click(state, index, Instant::now());
+                update::set_move_todo_selection(state, index);
+                if double {
+                    update::confirm_move_todo(state);
+                }
+                return None;
+            }
+            match ui::overlay::move_todo_button_at(&shell, column, row) {
+                Some(ui::overlay::MoveTodoButton::Move) => {
+                    update::confirm_move_todo(state);
+                }
+                Some(ui::overlay::MoveTodoButton::Cancel) => {
+                    update::close_overlay(state);
+                }
+                // 内部空白：保持打开。
+                None => {}
+            }
+            None
+        }
         Some(Overlay::NewNode(_)) => {
             let Some(shell) = ui::overlay::new_node_shell(screen) else {
                 update::cancel_new_node(state);
@@ -531,6 +566,10 @@ pub(crate) fn overlay_input_rect(state: &AppState, screen: Rect) -> Option<Rect>
             let shell = ui::overlay::new_agent_shell(screen, d.agents.len())?;
             ui::overlay::new_agent_search_rect(&shell)
         }
+        Overlay::MoveTodo(d) => {
+            let shell = ui::overlay::move_todo_shell(screen, d)?;
+            ui::overlay::move_todo_search_rect(&shell, d)
+        }
         Overlay::ReferencedFolderInput(i) if !i.validating => {
             let shell = ui::overlay::referenced_input_shell(screen)?;
             Some(Rect::new(
@@ -678,13 +717,29 @@ pub(crate) fn open_right_click_menu(
             return true;
         }
     }
-    // Todo 列表：行上打开条目菜单，空白区域打开空白菜单。
-    if !state.prompt_collapsed && state.right_tab == RightTab::Todo {
-        let list_rect = ui::right_panel::todo::effective_list_rect(view.right_panel, state);
-        if list_rect.contains((column, row).into()) {
-            let display = ui::right_panel::todo::row_at(view.right_panel, state, column, row);
-            update::right_click_todo_list(state, display, (column, row));
-            return true;
+    // Todo 列表：列表管理视图在作用域行上打开管理菜单；常规视图在条目上打开条目菜单，空白区域打开空白菜单。
+    if (!state.prompt_collapsed || (view.compact && view.right_panel.width > 0))
+        && state.right_tab == RightTab::Todo
+    {
+        if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+            if let Some(index) =
+                ui::right_panel::todo::scope_list::row_at(view.right_panel, state, column, row)
+                && let Some(item) = update::build_todo_scope_rows(state).into_iter().nth(index)
+            {
+                update::focus_todo(state);
+                update::open_todo_scope_menu(state, item.scope, item.label, column, row);
+                return true;
+            }
+            if view.right_panel.contains((column, row).into()) {
+                return false;
+            }
+        } else {
+            let list_rect = ui::right_panel::todo::effective_list_rect(view.right_panel, state);
+            if list_rect.contains((column, row).into()) {
+                let display = ui::right_panel::todo::row_at(view.right_panel, state, column, row);
+                update::right_click_todo_list(state, display, (column, row));
+                return true;
+            }
         }
     }
     // 页列表视图：行上打开页菜单，空白区域打开新建页菜单。

@@ -27,7 +27,7 @@ use super::hit::{
     handle_terminal_scrollbar_press, handle_todo_scrollbar_press, handle_workspace_scrollbar_press,
     lx_toast_at, mention_item_at, mention_tab_at, pane_at, pane_boundary_draggable,
     pane_content_inner, panel_item_at, prompt_boundary_hit, prompt_header_at, slash_item_at,
-    template_button_at,
+    slash_tab_at, template_button_at,
 };
 use super::hover::reset_pointer_shape;
 use super::wheel::forward_pane_mouse_event;
@@ -52,6 +52,7 @@ pub(crate) fn handle_mouse_down_left(
     state.prompt_drag = None;
     state.todo_drag = None;
     state.todo_input_drag = false;
+    state.todo.scope_list.scroll_drag = None;
     state.drag_autoscroll = None;
     state.connect_scroll_drag = None;
     state.referenced_search_scroll_drag = None;
@@ -65,6 +66,9 @@ pub(crate) fn handle_mouse_down_left(
     state.overlay_input_drag = false;
     if let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_mut() {
         confirm.scroll_drag = None;
+    }
+    if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_mut() {
+        dialog.scroll_drag = None;
     }
     state.workspace_history.search_drag = false;
     state.workspace_history.scroll_drag = None;
@@ -171,6 +175,27 @@ pub(crate) fn handle_mouse_down_left(
                 None => {
                     let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
                     if update::set_new_agent_viewport(state, offset, bar.visible) {
+                        *dirty = true;
+                    }
+                }
+            }
+            return;
+        }
+        // Move todo 弹窗滚动条：命中轨道/thumb 时滚动视口后再走浮层点击。
+        if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
+            && let Some(shell) = ui::overlay::move_todo_shell(*screen, dialog)
+            && let Some(bar) = ui::overlay::move_todo_scrollbar(&shell, dialog)
+            && bar.track.contains((mouse.column, mouse.row).into())
+        {
+            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
+                Some(grab) => {
+                    if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_mut() {
+                        dialog.scroll_drag = Some(grab);
+                    }
+                }
+                None => {
+                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
+                    if update::set_move_todo_viewport(state, offset, bar.visible) {
                         *dirty = true;
                     }
                 }
@@ -329,13 +354,13 @@ pub(crate) fn handle_mouse_down_left(
     {
         update::begin_prompt_resize(state);
         *dirty = true;
-    } else if !state.prompt_collapsed
+    } else if (!state.prompt_collapsed || (view.compact && view.right_panel.width > 0))
         && let Some(tab) = ui::right_panel::tab_at(view.right_panel, mouse.column, mouse.row)
     {
         if update::select_right_tab(state, tab) {
             *dirty = true;
         }
-    } else if !state.prompt_collapsed
+    } else if (!state.prompt_collapsed || (view.compact && view.right_panel.width > 0))
         && ui::right_panel::tab_row_at(view.right_panel, mouse.column, mouse.row)
     {
         // 顶边框 tab 之外的空白属于容器控件区：吞掉，不聚焦编辑器。
@@ -346,13 +371,47 @@ pub(crate) fn handle_mouse_down_left(
             *dirty = true;
         }
     } else if state.right_tab == crate::app::state::RightTab::Todo
-        && !state.prompt_collapsed
+        && (!state.prompt_collapsed || view.compact)
         && view.right_panel.contains((mouse.column, mouse.row).into())
     {
-        // Todo 面板：先按钮、再行、最后空白吞掉（顺序不可调换，
-        // 否则会先被下面的整块吞掉分支吃掉）。
+        // Todo 面板：按视图模式分别命中工具栏、搜索框/行或常规日程控件，最后空白吞掉。
         let mut changed = false;
-        if let Some(char_idx) = ui::right_panel::todo::edit_input_char_at(
+        if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+            if let Some(button) =
+                ui::right_panel::todo::button_at(view.right_panel, state, mouse.column, mouse.row)
+            {
+                changed = update::apply_todo_button(state, button);
+            } else if let Some(char_idx) = ui::right_panel::todo::scope_list::search_char_at(
+                view.right_panel,
+                state,
+                mouse.column,
+                mouse.row,
+            ) {
+                let clicks = crate::app::selection::next_click_count(
+                    &mut state.selection_click,
+                    mouse.column,
+                    mouse.row,
+                    Instant::now(),
+                );
+                update::clear_selection(state);
+                state
+                    .todo
+                    .scope_list
+                    .search
+                    .begin_selection_with_clicks(char_idx, clicks);
+                state.todo_input_drag = true;
+                changed = true;
+            } else if let Some(index) = ui::right_panel::todo::scope_list::row_at(
+                view.right_panel,
+                state,
+                mouse.column,
+                mouse.row,
+            ) && let Some(item) =
+                update::build_todo_scope_rows(state).into_iter().nth(index)
+            {
+                changed = update::enter_todo_scope(state, item.scope);
+            }
+        } else if let Some(char_idx) = ui::right_panel::todo::edit_input_char_at(
             view.right_panel,
             state,
             mouse.column,
@@ -371,7 +430,7 @@ pub(crate) fn handle_mouse_down_left(
                 changed = true;
             }
         } else if let Some(button) =
-            ui::right_panel::todo::button_at(view.right_panel, mouse.column, mouse.row)
+            ui::right_panel::todo::button_at(view.right_panel, state, mouse.column, mouse.row)
         {
             changed = update::apply_todo_button(state, button);
         } else if let Some(hit) = ui::right_panel::todo::week_strip_hit_at(
@@ -483,6 +542,9 @@ pub(crate) fn handle_mouse_down_left(
         *dirty = true;
     } else if let Some(index) = mention_item_at(state, view, mouse.column, mouse.row) {
         update::select_mention(state, index);
+        *dirty = true;
+    } else if let Some(tab) = slash_tab_at(state, view, mouse.column, mouse.row) {
+        update::switch_todo_chooser_tab(state, tab);
         *dirty = true;
     } else if let Some(index) = slash_item_at(state, view, mouse.column, mouse.row) {
         update::select_slash(state, index);

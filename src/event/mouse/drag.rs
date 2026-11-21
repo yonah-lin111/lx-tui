@@ -167,6 +167,19 @@ pub(crate) fn handle_mouse_drag(
         }
         return;
     }
+    if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
+        && let Some(grab) = dialog.scroll_drag
+    {
+        if let Some(shell) = ui::overlay::move_todo_shell(geometry.screen, dialog)
+            && let Some(bar) = ui::overlay::move_todo_scrollbar(&shell, dialog)
+        {
+            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
+            if update::set_move_todo_viewport(state, offset, bar.visible) {
+                *dirty = true;
+            }
+        }
+        return;
+    }
     if let Some(grab) = state.task_scroll_drag {
         // 后台任务输出容器：按拖拽行换算目标偏移（与轨道点击同一套几何）。
         for (pane, rect) in rects {
@@ -293,6 +306,25 @@ pub(crate) fn handle_mouse_drag(
                 *dirty = true;
             }
         } else if update::set_prompt_scroll(state, offset) {
+            *dirty = true;
+        }
+        return;
+    }
+    if let Some(grab) = state.todo.scope_list.scroll_drag {
+        if state.overlay.is_some()
+            || (!view.compact && state.prompt_collapsed)
+            || state.right_tab != crate::app::state::RightTab::Todo
+            || state.todo.view_mode() != crate::app::state::todo::TodoViewMode::ScopeList
+        {
+            state.todo.scope_list.scroll_drag = None;
+            return;
+        }
+        let Some(bar) = ui::right_panel::todo::scope_list::scrollbar(view.right_panel, state)
+        else {
+            return;
+        };
+        let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
+        if update::set_todo_scope_scroll(state, offset, bar.visible) {
             *dirty = true;
         }
         return;
@@ -515,6 +547,24 @@ pub(crate) fn handle_mouse_drag(
         return;
     }
     if state.todo_input_drag {
+        if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+            if state.overlay.is_some()
+                || (!view.compact && state.prompt_collapsed)
+                || state.right_tab != crate::app::state::RightTab::Todo
+            {
+                state.todo_input_drag = false;
+                return;
+            }
+            if let Some(char_idx) = ui::right_panel::todo::scope_list::search_drag_char_at(
+                view.right_panel,
+                state,
+                mouse.column,
+            ) {
+                state.todo.scope_list.search.drag_selection(char_idx);
+                *dirty = true;
+            }
+            return;
+        }
         if let Some(char_idx) = ui::right_panel::todo::edit_input_drag_char_at(
             view.right_panel,
             state,
@@ -689,6 +739,13 @@ pub(crate) fn handle_mouse_up_left(
         *dirty = true;
         return;
     }
+    if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_mut()
+        && dialog.scroll_drag.take().is_some()
+    {
+        state.overlay_input_drag = false;
+        *dirty = true;
+        return;
+    }
     // prompt 列表拖拽：必须在任何更早的早退之前收尾，保证一次 Down 必被一次 Up 清理；
     // 未跨行时这里走点击/双击语义（折叠与打开编辑器都发生在松开）。
     if state.prompt_drag.is_some() {
@@ -801,6 +858,9 @@ pub(crate) fn handle_mouse_up_left(
     }
     // 漏掉这一条会让 drag 分支永久停在 Todo 滚动条上：之后拖分隔线、拖选区、
     // 拖 lx 卡片全部被静默吞掉（只有再点一次 Todo 滚动条才能解除）。
+    if state.todo.scope_list.scroll_drag.take().is_some() {
+        return;
+    }
     if state.todo_scroll_drag.take().is_some() {
         return;
     }
@@ -866,7 +926,11 @@ pub(crate) fn handle_mouse_up_left(
     }
     if state.todo_input_drag {
         state.todo_input_drag = false;
-        if let Some(input) = state.todo.edit_input_mut()
+        if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+            if !state.todo.scope_list.search.has_selection() {
+                state.todo.scope_list.search.clear_selection();
+            }
+        } else if let Some(input) = state.todo.edit_input_mut()
             && !input.has_selection()
         {
             input.clear_selection();

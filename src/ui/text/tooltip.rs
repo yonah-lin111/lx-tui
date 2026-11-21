@@ -9,8 +9,8 @@ use super::{
     BLOCK_ORDERED_PREVIEW, BLOCK_QUOTE_LABEL, BLOCK_QUOTE_PREVIEW, BLOCK_TABLE_LABEL,
     BLOCK_TABLE_PREVIEW, BLOCK_TASK_LABEL, BLOCK_TASK_PREVIEW, BLOCK_UNORDERED_LABEL,
     BLOCK_UNORDERED_PREVIEW, PROMPT_TODO_COLLAPSE_TOOLTIP, PROMPT_TODO_EXPAND_TOOLTIP,
-    TODO_TOOLTIP_DAY_NEXT, TODO_TOOLTIP_DAY_PREV, TODO_TOOLTIP_NEW, TODO_TOOLTIP_SORT,
-    TODO_TOOLTIP_WEEK_NEXT, TODO_TOOLTIP_WEEK_PREV,
+    TODO_TOOLTIP_BACK, TODO_TOOLTIP_DAY_NEXT, TODO_TOOLTIP_DAY_PREV, TODO_TOOLTIP_LIST,
+    TODO_TOOLTIP_NEW, TODO_TOOLTIP_SORT, TODO_TOOLTIP_WEEK_NEXT, TODO_TOOLTIP_WEEK_PREV,
 };
 
 /// tooltip 边框标题；当前所有按钮共用一个固定标题。
@@ -77,6 +77,13 @@ pub fn tooltip_hint(target: TooltipTarget, state: &AppState) -> &'static str {
         },
         TooltipTarget::PromptFolders => "referenced folders",
         TooltipTarget::TodoButton(button) => match button {
+            crate::app::tooltip::TodoButton::List => {
+                if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+                    TODO_TOOLTIP_BACK
+                } else {
+                    TODO_TOOLTIP_LIST
+                }
+            }
             crate::app::tooltip::TodoButton::New => TODO_TOOLTIP_NEW,
             crate::app::tooltip::TodoButton::Sort => TODO_TOOLTIP_SORT,
         },

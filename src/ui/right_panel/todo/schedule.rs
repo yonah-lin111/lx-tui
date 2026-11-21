@@ -60,6 +60,9 @@ pub fn next_day_rect(panel: Rect) -> Option<Rect> {
     Some(Rect::new(strip.right().saturating_sub(1), strip.y, 1, 1))
 }
 
+/// 分割线左侧 `<ws>` 的最小可读宽度（不含 ` · `）；不足该宽度时先降级右侧周跨度，再极端窄屏回落为纯日期。
+const MIN_DIVIDER_SCOPE_WIDTH: u16 = 4;
+
 /// 分割线右上角周范围与翻周按钮的共享几何。
 struct DividerWeekLayout {
     range_text: String,
@@ -68,60 +71,127 @@ struct DividerWeekLayout {
     buttons: Option<(Rect, Rect)>,
 }
 
-/// 计算分割线左侧 `yyyy/mm/dd` 结束后的右侧周范围布局（优先 `< DD-DD >`，窄屏退化为 `DD-DD`）。
-fn divider_week_layout(panel: Rect, state: &AppState) -> Option<DividerWeekLayout> {
+/// 分割线整行标签（左侧 `yyyy/mm/dd · <ws>` + 右侧 `< DD-DD >` / `DD-DD`）共享几何。
+///
+/// 渲染与鼠标命中统一调用，避免视觉位置与点击区域错位。
+struct DividerLayout {
+    divider_y: u16,
+    inner: Rect,
+    date_str: String,
+    scope_text: Option<String>,
+    week: Option<DividerWeekLayout>,
+}
+
+/// 计算分割线左侧 `yyyy/mm/dd · <ws>` 与右侧周范围的共享布局：
+/// 1. 优先保留完整 `yyyy/mm/dd` + `< DD-DD >`，将剩余宽度分配给 `<ws>`（超长省略号截断）；
+/// 2. `<ws>` 可用宽不足 `MIN_DIVIDER_SCOPE_WIDTH` 时依次降级 `< DD-DD >` → `DD-DD` → 隐藏周跨度；
+/// 3. 极端窄屏无法同时容纳 `yyyy/mm/dd · ` 与最小可读 `<ws>` 时省略作用域前缀，保底显示 `yyyy/mm/dd`。
+fn divider_layout(panel: Rect, state: &AppState) -> Option<DividerLayout> {
     let header = geometry::header_rect(panel)?;
     let divider_y = header.y + geometry::PROMPT_TOOLBAR_HEIGHT;
     let inner = crate::tiling::pane_inner_rect(panel);
 
     let date_str = state.todo.selected_date().replace('-', "/");
-    let left_w = u16::try_from(UnicodeWidthStr::width(date_str.as_str())).unwrap_or(u16::MAX);
-    let left_end = inner.x.saturating_add(left_w);
+    let date_w = u16::try_from(UnicodeWidthStr::width(date_str.as_str())).unwrap_or(u16::MAX);
+    let sep_w = u16::try_from(UnicodeWidthStr::width(text::TODO_DIVIDER_SEP)).unwrap_or(3);
+    let raw_scope = crate::app::update::todo_scope_label(state, state.todo.active_scope());
+    let raw_scope_w = u16::try_from(UnicodeWidthStr::width(raw_scope.as_str())).unwrap_or(u16::MAX);
+    let min_scope_w = raw_scope_w.min(MIN_DIVIDER_SCOPE_WIDTH);
 
-    let week = crate::db::todo::week_dates(state.todo.selected_date());
-    let mon_day = crate::db::todo::day_of_month(&week[0]);
-    let sun_day = crate::db::todo::day_of_month(&week[6]);
+    let week_dates = crate::db::todo::week_dates(state.todo.selected_date());
+    let mon_day = crate::db::todo::day_of_month(&week_dates[0]);
+    let sun_day = crate::db::todo::day_of_month(&week_dates[6]);
     let range_text = format!("{:02}-{:02}", mon_day, sun_day);
     let range_w = u16::try_from(UnicodeWidthStr::width(range_text.as_str())).unwrap_or(u16::MAX);
     let prev_w = u16::try_from(UnicodeWidthStr::width(text::TODO_WEEK_PREV_LABEL)).unwrap_or(1);
     let next_w = u16::try_from(UnicodeWidthStr::width(text::TODO_WEEK_NEXT_LABEL)).unwrap_or(1);
-
     let full_w = prev_w
         .saturating_add(1)
         .saturating_add(range_w)
         .saturating_add(1)
         .saturating_add(next_w);
-    let full_x = inner.right().saturating_sub(full_w);
-    if full_x > left_end {
+
+    let make_full_week = || {
+        let full_x = inner.right().saturating_sub(full_w);
         let prev_rect = Rect::new(full_x, divider_y, prev_w, 1);
         let range_x = full_x.saturating_add(prev_w).saturating_add(1);
         let range_rect = Rect::new(range_x, divider_y, range_w, 1);
         let next_x = range_x.saturating_add(range_w).saturating_add(1);
         let next_rect = Rect::new(next_x, divider_y, next_w, 1);
-        return Some(DividerWeekLayout {
-            range_text,
+        DividerWeekLayout {
+            range_text: range_text.clone(),
             full_rect: Rect::new(full_x, divider_y, full_w, 1),
             range_rect,
             buttons: Some((prev_rect, next_rect)),
-        });
-    }
-
-    let range_x = inner.right().saturating_sub(range_w);
-    if range_x > left_end {
+        }
+    };
+    let make_plain_week = || {
+        let range_x = inner.right().saturating_sub(range_w);
         let range_rect = Rect::new(range_x, divider_y, range_w, 1);
-        return Some(DividerWeekLayout {
-            range_text,
+        DividerWeekLayout {
+            range_text: range_text.clone(),
             full_rect: range_rect,
             range_rect,
             buttons: None,
-        });
-    }
-    None
+        }
+    };
+
+    let avail = inner.width;
+    let (scope_text, week) = if raw_scope_w > 0 {
+        let min_left_with_scope = date_w.saturating_add(sep_w).saturating_add(min_scope_w);
+        if min_left_with_scope.saturating_add(1).saturating_add(full_w) <= avail {
+            let scope_room = avail
+                .saturating_sub(full_w)
+                .saturating_sub(1)
+                .saturating_sub(date_w)
+                .saturating_sub(sep_w);
+            (
+                Some(text::ellipsize_width(&raw_scope, usize::from(scope_room))),
+                Some(make_full_week()),
+            )
+        } else if min_left_with_scope
+            .saturating_add(1)
+            .saturating_add(range_w)
+            <= avail
+        {
+            let scope_room = avail
+                .saturating_sub(range_w)
+                .saturating_sub(1)
+                .saturating_sub(date_w)
+                .saturating_sub(sep_w);
+            (
+                Some(text::ellipsize_width(&raw_scope, usize::from(scope_room))),
+                Some(make_plain_week()),
+            )
+        } else if min_left_with_scope <= avail {
+            let scope_room = avail.saturating_sub(date_w).saturating_sub(sep_w);
+            (
+                Some(text::ellipsize_width(&raw_scope, usize::from(scope_room))),
+                None,
+            )
+        } else {
+            (None, None)
+        }
+    } else if date_w.saturating_add(1).saturating_add(full_w) <= avail {
+        (None, Some(make_full_week()))
+    } else if date_w.saturating_add(1).saturating_add(range_w) <= avail {
+        (None, Some(make_plain_week()))
+    } else {
+        (None, None)
+    };
+
+    Some(DividerLayout {
+        divider_y,
+        inner,
+        date_str,
+        scope_text,
+        week,
+    })
 }
 
 /// 分割线右上角 `<` / `>` 翻周按钮矩形；宽度不足以并排显示时返回 `None`。
 pub fn divider_week_button_rects(panel: Rect, state: &AppState) -> Option<(Rect, Rect)> {
-    divider_week_layout(panel, state)?.buttons
+    divider_layout(panel, state)?.week?.buttons
 }
 
 /// 周一至周日 7 个日期槽位的矩形（`index` 为 `0..7`）。
@@ -232,37 +302,60 @@ pub fn rollover_hit_at(
     None
 }
 
-/// 绘制周感知带上方分割线内嵌的日期标签：
-/// 左侧当前选中年月日（`yyyy/mm/dd`），右侧当前周跨度与翻周按钮（`< DD-DD >`，窄屏退化为 `DD-DD`）。
+/// 绘制周感知带上方分割线内嵌的日期与作用域标签：
+/// 左侧 `yyyy/mm/dd · <ws>`（窄屏按规则截断 `<ws>` 或降级），右侧当前周跨度与翻周按钮（`< DD-DD >`，窄屏退化为 `DD-DD`）。
 pub(super) fn render_divider_labels(panel: Rect, buf: &mut Buffer, state: &AppState) {
-    let Some(header) = geometry::header_rect(panel) else {
+    let Some(layout) = divider_layout(panel, state) else {
         return;
     };
-    let divider_y = header.y + geometry::PROMPT_TOOLBAR_HEIGHT;
-    let inner = crate::tiling::pane_inner_rect(panel);
+    let divider_y = layout.divider_y;
+    let inner = layout.inner;
 
-    let date_str = state.todo.selected_date().replace('-', "/");
-    let left_w = u16::try_from(UnicodeWidthStr::width(date_str.as_str())).unwrap_or(u16::MAX);
+    let date_w =
+        u16::try_from(UnicodeWidthStr::width(layout.date_str.as_str())).unwrap_or(u16::MAX);
     let left_x = inner.x;
-    if left_x.saturating_add(left_w) <= inner.right() {
-        let left_rect = Rect::new(left_x, divider_y, left_w, 1);
+    if left_x.saturating_add(date_w) <= inner.right() {
+        let sep_w = u16::try_from(UnicodeWidthStr::width(text::TODO_DIVIDER_SEP)).unwrap_or(3);
+        let scope_w = layout.scope_text.as_deref().map_or(0, |scope| {
+            sep_w.saturating_add(u16::try_from(UnicodeWidthStr::width(scope)).unwrap_or(u16::MAX))
+        });
+        let total_left_w = date_w
+            .saturating_add(scope_w)
+            .min(inner.right().saturating_sub(left_x));
+        let left_rect = Rect::new(left_x, divider_y, total_left_w, 1);
         buf.set_style(left_rect, Style::reset());
-        write_inline(buf, left_rect, left_x, &date_str, style::border_title());
+        let next_x = write_inline(
+            buf,
+            left_rect,
+            left_x,
+            &layout.date_str,
+            style::border_title(),
+        );
+        if let Some(scope) = layout.scope_text.as_deref() {
+            let next_x = write_inline(
+                buf,
+                left_rect,
+                next_x,
+                text::TODO_DIVIDER_SEP,
+                style::border_label_value(),
+            );
+            write_inline(buf, left_rect, next_x, scope, style::border_label_value());
+        }
     }
 
-    if let Some(layout) = divider_week_layout(panel, state) {
-        buf.set_style(layout.full_rect, Style::reset());
-        if let Some((prev_rect, next_rect)) = layout.buttons {
+    if let Some(week) = layout.week {
+        buf.set_style(week.full_rect, Style::reset());
+        if let Some((prev_rect, next_rect)) = week.buttons {
             let full_text = format!(
                 "{} {} {}",
                 text::TODO_WEEK_PREV_LABEL,
-                layout.range_text,
+                week.range_text,
                 text::TODO_WEEK_NEXT_LABEL
             );
             write_inline(
                 buf,
-                layout.full_rect,
-                layout.full_rect.x,
+                week.full_rect,
+                week.full_rect.x,
                 &full_text,
                 style::border_title(),
             );
@@ -283,9 +376,9 @@ pub(super) fn render_divider_labels(panel: Rect, buf: &mut Buffer, state: &AppSt
         } else {
             write_inline(
                 buf,
-                layout.range_rect,
-                layout.range_rect.x,
-                &layout.range_text,
+                week.range_rect,
+                week.range_rect.x,
+                &week.range_text,
                 style::border_title(),
             );
         }

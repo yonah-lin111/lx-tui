@@ -136,24 +136,28 @@ pub(crate) fn targets(
     }
     if !state.prompt_collapsed && state.right_tab == RightTab::Todo {
         for button in [
+            crate::app::tooltip::TodoButton::List,
             crate::app::tooltip::TodoButton::New,
             crate::app::tooltip::TodoButton::Sort,
         ] {
-            if let Some(area) = ui::right_panel::todo::button_rect(view.right_panel, button) {
+            if let Some(area) = ui::right_panel::todo::button_rect(view.right_panel, state, button)
+            {
                 targets.push((TooltipTarget::TodoButton(button), area));
             }
         }
-        if let Some(area) = ui::right_panel::todo::prev_day_rect(view.right_panel) {
-            targets.push((TooltipTarget::TodoDayPrev, area));
-        }
-        if let Some(area) = ui::right_panel::todo::next_day_rect(view.right_panel) {
-            targets.push((TooltipTarget::TodoDayNext, area));
-        }
-        if let Some((prev, next)) =
-            ui::right_panel::todo::divider_week_button_rects(view.right_panel, state)
-        {
-            targets.push((TooltipTarget::TodoWeekPrev, prev));
-            targets.push((TooltipTarget::TodoWeekNext, next));
+        if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::Items {
+            if let Some(area) = ui::right_panel::todo::prev_day_rect(view.right_panel) {
+                targets.push((TooltipTarget::TodoDayPrev, area));
+            }
+            if let Some(area) = ui::right_panel::todo::next_day_rect(view.right_panel) {
+                targets.push((TooltipTarget::TodoDayNext, area));
+            }
+            if let Some((prev, next)) =
+                ui::right_panel::todo::divider_week_button_rects(view.right_panel, state)
+            {
+                targets.push((TooltipTarget::TodoWeekPrev, prev));
+                targets.push((TooltipTarget::TodoWeekNext, next));
+            }
         }
     }
     if !state.prompt_collapsed && state.right_tab == RightTab::Prompt {

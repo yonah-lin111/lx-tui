@@ -6,6 +6,8 @@
 mod drag;
 mod group;
 mod key;
+mod move_dialog;
+mod scope;
 
 use std::time::Instant;
 
@@ -15,6 +17,19 @@ pub use group::{
     split_todo_by_id, split_todo_from_group, ungroup_todo_all, ungroup_todo_by_id,
 };
 pub use key::{apply_todo_key, apply_todo_paste};
+pub use move_dialog::{
+    apply_move_todo_key, build_move_todo_targets, confirm_move_todo, move_move_todo_selection,
+    move_todo_double_click, open_move_todo_dialog, refresh_move_todo_targets, scroll_move_todo,
+    set_move_todo_mode, set_move_todo_selection, set_move_todo_viewport, toggle_move_todo_mode,
+};
+pub use scope::{
+    apply_todo_scope_paste, apply_todo_scope_search, build_todo_scope_rows, clear_todo_scope_all,
+    clear_todo_scope_completed, clear_todo_scope_search, cut_todo_scope_search,
+    desired_workspace_scope, enter_selected_todo_scope, enter_todo_scope,
+    move_todo_scope_all_to_global, move_todo_scope_selection, open_todo_scope_menu,
+    scroll_todo_scope_list, set_todo_scope_hover, set_todo_scope_scroll,
+    sync_todo_scope_with_workspace, todo_scope_label, toggle_todo_scope_list,
+};
 
 use crate::app::effects::Effect;
 use crate::app::state::{AppState, FocusedContainer, RightTab, TodoEdit, TodoEditTarget};
@@ -28,6 +43,7 @@ use super::show_toast;
 /// 登记当前选中日期下全部条目的整日同步效应。
 pub(super) fn sync_current_date_todos(state: &mut AppState) {
     state.effects.push(Effect::SyncDateTodos {
+        workspace_key: state.todo.active_workspace_key(),
         entry_date: state.todo.selected_date().to_string(),
         records: state.todo.items().to_vec(),
     });
@@ -60,6 +76,12 @@ pub fn blur_todo(state: &mut AppState) -> bool {
         changed = true;
     }
     if state.todo_drag.take().is_some() {
+        changed = true;
+    }
+    if state.todo.scope_list.hover.take().is_some() {
+        changed = true;
+    }
+    if state.todo.scope_list.scroll_drag.take().is_some() {
         changed = true;
     }
     changed
@@ -205,6 +227,7 @@ pub fn sort_todos(state: &mut AppState) -> bool {
     state.todo_drag = None;
     if let Some(ordered_ids) = state.todo.sort_by_priority() {
         state.effects.push(Effect::ReorderTodos {
+            workspace_key: state.todo.active_workspace_key(),
             entry_date: state.todo.selected_date().to_string(),
             ordered_ids,
         });
@@ -261,6 +284,7 @@ pub fn execute_todo_rollover(state: &mut AppState) -> bool {
         let count = moved_ids.len();
         let target_date = state.todo.today_date().to_string();
         state.effects.push(Effect::RolloverTodos {
+            workspace_key: state.todo.active_workspace_key(),
             ids: moved_ids,
             target_date,
         });
@@ -325,8 +349,12 @@ pub fn begin_todo_edit(state: &mut AppState, target: TodoEditTarget) -> bool {
     true
 }
 
-/// 启动加载：整体替换列表并重置选中/视口/编辑/撤销槽。
+/// 启动加载：按当前激活工作区对齐初始作用域后整体替换列表并重置选中/视口/编辑/撤销槽。
 pub fn apply_todo_list(state: &mut AppState, items: Vec<TodoRecord>) {
+    if *state.todo.scope_mode() == crate::app::state::todo::TodoScopeMode::FollowWorkspace {
+        let target = desired_workspace_scope(state);
+        state.todo.select_scope(target);
+    }
     state.todo.replace(items);
     state.todo_scroll_drag = None;
     state.todo_hover = None;
@@ -367,6 +395,7 @@ pub fn commit_todo_edit(state: &mut AppState) -> bool {
                 TodoPriority::P1,
                 at as i64,
             )
+            .with_workspace_key(state.todo.active_workspace_key())
             .with_group_id(group_id);
             let index = state.todo.insert(at, record.clone());
             state.todo.select(index);
@@ -508,6 +537,7 @@ pub fn open_todo_item_menu(state: &mut AppState, id: impl Into<String>, anchor: 
         commands.push(crate::app::overlay::MenuCommand::UngroupTodoAll);
     }
     commands.push(crate::app::overlay::MenuCommand::CycleTodoPriority);
+    commands.push(crate::app::overlay::MenuCommand::MoveTodo);
     commands.push(crate::app::overlay::MenuCommand::DeleteTodo);
     state.overlay = Some(crate::app::overlay::Overlay::Menu(
         crate::app::overlay::Menu {
@@ -621,9 +651,11 @@ pub fn remove_todo_at(state: &mut AppState, index: usize) -> bool {
 
 /// 工具栏按钮是否可用（与渲染层的置灰口径必须一致）。
 pub fn todo_button_enabled(state: &AppState, button: TodoButton) -> bool {
+    let items_view = state.todo.view_mode() == crate::app::state::todo::TodoViewMode::Items;
     match button {
-        TodoButton::New => true,
-        TodoButton::Sort => state.todo.len() > 1 && !state.todo.is_editing(),
+        TodoButton::List => true,
+        TodoButton::New => items_view,
+        TodoButton::Sort => items_view && state.todo.len() > 1 && !state.todo.is_editing(),
     }
 }
 
@@ -637,6 +669,7 @@ pub fn apply_todo_button(state: &mut AppState, button: TodoButton) -> bool {
     }
     let mut changed = focus_todo(state);
     changed |= match button {
+        TodoButton::List => toggle_todo_scope_list(state),
         TodoButton::New => begin_todo_edit(state, TodoEditTarget::New),
         TodoButton::Sort => sort_todos(state),
     };
@@ -647,6 +680,14 @@ pub fn apply_todo_button(state: &mut AppState, button: TodoButton) -> bool {
 ///
 /// `app/` 拿不到布局，几何只有渲染层一个来源；这里只做一次纯算术。
 pub fn resolve_todo_viewport(state: &mut AppState, panel: ratatui::layout::Rect) -> bool {
+    let scope_visible = crate::ui::right_panel::todo::scope_list::visible_rows(panel);
+    if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+        let mut changed = state.todo.scope_list.visible_rows != scope_visible;
+        state.todo.scope_list.visible_rows = scope_visible;
+        changed |= scope::clamp_scope_list_viewport(state);
+        return changed;
+    }
+    state.todo.scope_list.visible_rows = scope_visible;
     let (rows, item_rows, edit_scroll_row, edit_text_width, edit_cont_width) =
         crate::ui::right_panel::todo::viewport_metrics(panel, state);
     state.todo.sync_viewport_indented(

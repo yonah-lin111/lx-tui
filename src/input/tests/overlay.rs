@@ -486,6 +486,7 @@ fn all_text_overlays_route_word_ops_and_cut() {
         OverlayKind::Connect,
         OverlayKind::AgentTitle,
         OverlayKind::NewAgent,
+        OverlayKind::MoveTodo,
     ];
     let cases = [
         (
@@ -549,6 +550,36 @@ fn new_agent_overlay_routes_text_and_navigation_keys() {
     assert_eq!(
         key(KeyCode::Down, KeyModifiers::NONE),
         Some(OverlayKey::Down)
+    );
+}
+
+#[test]
+fn move_todo_overlay_routes_tab_navigation_and_text_keys() {
+    let key = |code, modifiers| {
+        crate::input::overlay_key(KeyEvent::new(code, modifiers), OverlayKind::MoveTodo)
+    };
+    assert_eq!(key(KeyCode::Tab, KeyModifiers::NONE), Some(OverlayKey::Tab));
+    assert_eq!(
+        key(KeyCode::BackTab, KeyModifiers::SHIFT),
+        Some(OverlayKey::Tab)
+    );
+    assert_eq!(key(KeyCode::Esc, KeyModifiers::NONE), Some(OverlayKey::Esc));
+    assert_eq!(
+        key(KeyCode::Enter, KeyModifiers::NONE),
+        Some(OverlayKey::Enter)
+    );
+    assert_eq!(key(KeyCode::Up, KeyModifiers::NONE), Some(OverlayKey::Up));
+    assert_eq!(
+        key(KeyCode::Down, KeyModifiers::NONE),
+        Some(OverlayKey::Down)
+    );
+    assert_eq!(
+        key(KeyCode::Char('w'), KeyModifiers::NONE),
+        Some(OverlayKey::Char('w'))
+    );
+    assert_eq!(
+        key(KeyCode::Backspace, KeyModifiers::NONE),
+        Some(OverlayKey::Backspace)
     );
 }
 

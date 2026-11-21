@@ -85,6 +85,7 @@ pub enum TooltipTarget {
 /// Todo 工具栏按钮（渲染几何与命中、tooltip 目标共用一份定义）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TodoButton {
+    List,
     New,
     Sort,
 }

@@ -293,18 +293,38 @@ fn route_refer_panel(state: &mut AppState, command: &EditorCommand) -> bool {
     }
 }
 
-/// 斜杠命令面板打开时的按键优先：上下选择、回车插入、Esc 关闭；返回是否消费。
+/// 斜杠命令面板打开时的按键优先：上下选择、`/addTodo` 左右切 Tab、回车插入、Esc 关闭；返回是否消费。
 fn route_slash_panel(state: &mut AppState, command: &EditorCommand) -> bool {
     match command {
         EditorCommand::Up => state.prompt.slash_move(-1),
         EditorCommand::Down => state.prompt.slash_move(1),
+        EditorCommand::Left if state.prompt.todo_chooser_open() => {
+            if state
+                .prompt
+                .todo_chooser_set_tab(crate::app::markdown::TodoChooserTab::Workspace)
+            {
+                crate::app::update::flush_prompt_todo_action(state);
+            }
+            true
+        }
+        EditorCommand::Right if state.prompt.todo_chooser_open() => {
+            if state
+                .prompt
+                .todo_chooser_set_tab(crate::app::markdown::TodoChooserTab::Global)
+            {
+                crate::app::update::flush_prompt_todo_action(state);
+            }
+            true
+        }
         EditorCommand::Newline => {
+            let chooser_open =
+                state.prompt.todo_chooser_open() || state.prompt.worktree_chooser_open();
             let confirmed = state.prompt.slash_confirm();
             if confirmed {
                 crate::app::update::flush_prompt_title_action(state);
                 crate::app::update::flush_prompt_todo_action(state);
             }
-            confirmed
+            confirmed || chooser_open
         }
         EditorCommand::Escape => state.prompt.slash_escape(),
         _ => false,
@@ -536,6 +556,7 @@ pub fn release_prompt_pin(state: &mut AppState) {
     state.prompt_drag = None; // 拖拽现场不跨面板/工作区存活
     state.prompt_todo_hover = None;
     state.prompt_todo_scroll_drag = None;
+    super::todo::sync_todo_scope_with_workspace(state, false);
 }
 
 /// 写入文件提及扫描结果；按编辑器标识路由到显示中或挂起的草稿，工作区已关则丢弃。
@@ -655,6 +676,17 @@ pub fn select_slash(state: &mut AppState, index: usize) {
     }
 }
 
+/// 鼠标点击 `/addTodo` 二级选择器顶部 Tab：切换当前 Tab 并保留过滤词重算候选。
+pub fn switch_todo_chooser_tab(state: &mut AppState, index: usize) -> bool {
+    let Some(tab) = crate::app::markdown::TodoChooserTab::from_index(index) else {
+        return false;
+    };
+    if !state.prompt.todo_chooser_set_tab(tab) {
+        return false;
+    }
+    crate::app::update::flush_prompt_todo_action(state)
+}
+
 /// 滚轮在斜杠命令面板上滚动可见窗口：`base` 为当前窗口起点；高亮不动。
 pub fn scroll_slash(state: &mut AppState, delta: isize, base: usize) -> bool {
     state.prompt.slash_scroll(delta, base)
@@ -750,6 +782,10 @@ pub fn focus_prompt(state: &mut AppState) {
         state.todo_scroll_drag = None;
         state.todo_row_click = None;
         state.todo_input_drag = false;
+        state.todo.scope_list.hover = None;
+        state.todo.scope_list.scroll_drag = None;
+        state.todo.scope_list.search.clear_selection();
+        state.prompt_resize_pending = true;
     }
     state.todo_drag = None;
     state.set_focus(FocusedContainer::Prompt);

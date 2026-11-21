@@ -30,3 +30,20 @@ fn todo_tooltips_are_non_empty_ascii() {
 fn todo_placeholder_is_non_empty_ascii() {
     assert!(TODO_EDIT_PLACEHOLDER.is_ascii() && !TODO_EDIT_PLACEHOLDER.is_empty());
 }
+
+#[test]
+fn move_todo_labels_and_toasts_follow_conventions() {
+    assert_eq!(MENU_TODO_MOVE, "Move to...");
+    assert_eq!(MOVE_TODO_TITLE, "Move todo");
+    assert_eq!(MOVE_TODO_MODE_SINGLE, "This item");
+    assert_eq!(MOVE_TODO_SEARCH_PLACEHOLDER, "search workspace…");
+    assert_eq!(MOVE_TODO_EMPTY_TARGETS, "No other workspaces");
+    assert_eq!(MOVE_TODO_NO_MATCHES, "No matching workspaces");
+    assert!(MOVE_TODO_CONFIRM.contains(super::super::key::ENTER));
+    assert!(MOVE_TODO_CONFIRM.contains("move"));
+    assert!(MOVE_TODO_CANCEL.contains("esc"));
+    assert!(MOVE_TODO_CANCEL.contains("cancel"));
+    assert_eq!(move_todo_mode_group_label(3), "Entire group (3)");
+    assert_eq!(todo_moved_single_toast("Global"), "Moved to Global");
+    assert_eq!(todo_moved_group_toast(4, "ws-b"), "Moved 4 todos to ws-b");
+}

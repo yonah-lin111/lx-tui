@@ -5,6 +5,7 @@ use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 
 use super::TodoPanel;
 use super::group::slice_group_range;
+use super::scope::{TodoScope, TodoScopeMode, TodoViewMode};
 
 /// Prompt 页绑定 Todo 的实时解析视图。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,76 +190,92 @@ fn collect_slice_candidates(
 }
 
 impl TodoPanel {
-    /// 解析 Prompt 页绑定的 Todo（先查当前日期，再查其他日期归档）。
-    pub fn resolve_bound_todo(&self, binding: &PromptTodoBinding) -> ResolvedTodoBinding {
+    /// 全作用域解析 Prompt 页绑定的 Todo（返回绑定目标及它所在的实际作用域）。
+    pub fn resolve_bound_todo_with_scope(
+        &self,
+        binding: &PromptTodoBinding,
+    ) -> Option<(TodoScope, ResolvedTodoBinding)> {
         if let Some(resolved) = resolve_in_slice(&self.selected_date, &self.items, binding) {
-            return resolved;
+            return Some((self.active_scope.clone(), resolved));
         }
         for (date, list) in &self.other_dates {
             if let Some(resolved) = resolve_in_slice(date, list, binding) {
-                return resolved;
+                return Some((self.active_scope.clone(), resolved));
             }
         }
-        ResolvedTodoBinding::Missing
+        for (scope, dates) in &self.other_scopes {
+            for (date, list) in dates {
+                if let Some(resolved) = resolve_in_slice(date, list, binding) {
+                    return Some((scope.clone(), resolved));
+                }
+            }
+        }
+        None
     }
 
-    /// 收集 `/addTodo` 选择器候选：默认仅包含今天（`today_date`）的全部条目；
-    /// 同一聚合组始终折叠为一条候选。
-    pub fn bind_candidates(&self) -> Vec<TodoBindCandidate> {
+    /// 解析 Prompt 页绑定的 Todo（全作用域查找）。
+    pub fn resolve_bound_todo(&self, binding: &PromptTodoBinding) -> ResolvedTodoBinding {
+        self.resolve_bound_todo_with_scope(binding)
+            .map(|(_, resolved)| resolved)
+            .unwrap_or(ResolvedTodoBinding::Missing)
+    }
+
+    /// 收集指定作用域今天（`today_date`）的 `/addTodo` 候选（聚合组合并为一条）。
+    pub fn bind_candidates_for_scope(&self, scope: &TodoScope) -> Vec<TodoBindCandidate> {
         let mut out = Vec::new();
-        if self.selected_date == self.today_date {
-            collect_slice_candidates(&self.today_date, &self.items, false, &mut out);
-        } else if let Some(today_items) = self.other_dates.get(&self.today_date) {
+        if *scope == self.active_scope {
+            if self.selected_date == self.today_date {
+                collect_slice_candidates(&self.today_date, &self.items, false, &mut out);
+            } else if let Some(today_items) = self.other_dates.get(&self.today_date) {
+                collect_slice_candidates(&self.today_date, today_items, false, &mut out);
+            }
+        } else if let Some(today_items) = self
+            .other_scopes
+            .get(scope)
+            .and_then(|dates| dates.get(&self.today_date))
+        {
             collect_slice_candidates(&self.today_date, today_items, false, &mut out);
         }
         out
     }
 
-    /// 同步设定绑定 Todo（单条或其所在聚合组）的目标状态并返回所有发生变更的记录。
+    /// 收集 `/addTodo` 选择器候选：默认取当前活跃作用域今天（`today_date`）的全部条目；
+    /// 同一聚合组始终折叠为一条候选。
+    pub fn bind_candidates(&self) -> Vec<TodoBindCandidate> {
+        self.bind_candidates_for_scope(&self.active_scope)
+    }
+
+    /// 全作用域设定绑定 Todo（单条或其所在聚合组）的目标状态并返回所有发生变更的记录（携带各自 `workspace_key`）。
     pub fn set_bound_status(
         &mut self,
         binding: &PromptTodoBinding,
         next_status: TodoStatus,
     ) -> Vec<TodoRecord> {
         let today = self.today_date.clone();
-        let current_range = match binding {
-            PromptTodoBinding::Item(id) => self
-                .items
-                .iter()
-                .position(|item| item.id == *id)
-                .map(|idx| slice_group_range(&self.items, idx)),
-            PromptTodoBinding::Group(gid) => self
-                .items
-                .iter()
-                .position(|item| item.group_id.as_deref() == Some(gid.as_str()))
-                .map(|idx| slice_group_range(&self.items, idx))
-                .filter(|range| range.len() >= 2),
-        };
-        if let Some(range) = current_range {
+        if let Some(range) = find_binding_range(&self.items, binding) {
             return apply_status_to_range(&mut self.items[range], next_status, &today);
         }
         for list in self.other_dates.values_mut() {
-            let range = match binding {
-                PromptTodoBinding::Item(id) => list
-                    .iter()
-                    .position(|item| item.id == *id)
-                    .map(|idx| slice_group_range(list, idx)),
-                PromptTodoBinding::Group(gid) => list
-                    .iter()
-                    .position(|item| item.group_id.as_deref() == Some(gid.as_str()))
-                    .map(|idx| slice_group_range(list, idx))
-                    .filter(|range| range.len() >= 2),
-            };
-            if let Some(range) = range {
+            if let Some(range) = find_binding_range(list, binding) {
                 return apply_status_to_range(&mut list[range], next_status, &today);
+            }
+        }
+        for dates in self.other_scopes.values_mut() {
+            for list in dates.values_mut() {
+                if let Some(range) = find_binding_range(list, binding) {
+                    return apply_status_to_range(&mut list[range], next_status, &today);
+                }
             }
         }
         Vec::new()
     }
 
-    /// 跳转到绑定 Todo 所在日期并选中高亮目标条目（聚合组定位到首条）；失效返回 false。
+    /// 跳转到绑定 Todo 所在的实际作用域与日期并选中高亮目标条目（自动退出列表管理视图）；失效返回 false。
     pub fn jump_to_bound(&mut self, binding: &PromptTodoBinding) -> bool {
-        let (date, target_id) = match self.resolve_bound_todo(binding) {
+        let Some((scope, resolved)) = self.resolve_bound_todo_with_scope(binding) else {
+            return false;
+        };
+        let (date, target_id) = match resolved {
             ResolvedTodoBinding::Item { date, record } => (date, record.id),
             ResolvedTodoBinding::Group { date, records, .. } => {
                 let Some(first) = records.first() else {
@@ -268,6 +285,15 @@ impl TodoPanel {
             }
             ResolvedTodoBinding::Missing => return false,
         };
+        self.set_view_mode(TodoViewMode::Items);
+        if scope != *self.active_scope() {
+            let next_mode = match &scope {
+                TodoScope::Global => TodoScopeMode::PinnedGlobal,
+                TodoScope::Workspace(path) => TodoScopeMode::ExplicitWorkspace(path.clone()),
+            };
+            self.set_scope_mode(next_mode);
+            self.select_scope(scope);
+        }
         if date != self.selected_date {
             self.select_date(date);
         }
@@ -278,6 +304,23 @@ impl TodoPanel {
         self.follow_selected = true;
         self.scroll_into_view(self.rows);
         true
+    }
+}
+
+fn find_binding_range(
+    list: &[TodoRecord],
+    binding: &PromptTodoBinding,
+) -> Option<std::ops::Range<usize>> {
+    match binding {
+        PromptTodoBinding::Item(id) => list
+            .iter()
+            .position(|item| item.id == *id)
+            .map(|idx| slice_group_range(list, idx)),
+        PromptTodoBinding::Group(gid) => list
+            .iter()
+            .position(|item| item.group_id.as_deref() == Some(gid.as_str()))
+            .map(|idx| slice_group_range(list, idx))
+            .filter(|range| range.len() >= 2),
     }
 }
 

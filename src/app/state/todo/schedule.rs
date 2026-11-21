@@ -44,7 +44,7 @@ impl TodoPanel {
         }
         let was_viewing_today = self.selected_date == self.today_date;
         self.today_date = today.clone();
-        self.rollover_dismissed = false;
+        self.dismissed_rollovers.clear();
         if was_viewing_today && self.selected_date != today {
             let _ = self.select_date(today);
         }
@@ -113,17 +113,19 @@ impl TodoPanel {
 
     /// 是否应当显示「将历史未完成顺延到今天」横幅。
     ///
-    /// 仅当正在查看今日、未被手动关闭、且存在历史未完成项时显示（对齐 lx-agent）。
+    /// 仅当正在查看今日、当前作用域未被手动关闭、且存在历史未完成项时显示（对齐 lx-agent）。
     pub fn has_rollover_banner(&self) -> bool {
-        self.is_viewing_today() && !self.rollover_dismissed && self.past_incomplete_count() > 0
+        self.is_viewing_today()
+            && !self.dismissed_rollovers.contains(&self.active_scope)
+            && self.past_incomplete_count() > 0
     }
 
-    /// 手动忽略顺延横幅（当前会话内不再提示）。
+    /// 手动忽略当前作用域顺延横幅（当前会话内不再提示，切换其它作用域后仍独立保留）。
     pub fn dismiss_rollover(&mut self) -> bool {
         if !self.has_rollover_banner() {
             return false;
         }
-        self.rollover_dismissed = true;
+        self.dismissed_rollovers.insert(self.active_scope.clone());
         true
     }
 
@@ -168,7 +170,7 @@ impl TodoPanel {
                 self.selected = Some(0);
             }
         }
-        self.rollover_dismissed = true;
+        self.dismissed_rollovers.insert(self.active_scope.clone());
         moved_ids
     }
 

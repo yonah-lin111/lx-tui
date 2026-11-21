@@ -15,10 +15,13 @@ fn todo_state(texts: &[&str]) -> AppState {
         &mut state,
         RightTab::Todo
     ));
+    let ws_key = super::scope::desired_workspace_scope(&state).to_db_key();
     let records = texts
         .iter()
         .enumerate()
-        .map(|(index, text)| TodoRecord::new(*text, TodoStatus::Todo, index as i64))
+        .map(|(index, text)| {
+            TodoRecord::new(*text, TodoStatus::Todo, index as i64).with_workspace_key(&ws_key)
+        })
         .collect();
     apply_todo_list(&mut state, records);
     // 切到 Todo tab 已经同时把焦点交给右栏（见 `select_right_tab`），这里只做断言。
@@ -271,6 +274,22 @@ fn toolbar_button_disabled_states() {
         ),
         snapshot,
         "无效按钮不产生任何状态变化"
+    );
+
+    assert!(
+        apply_todo_button(&mut state, TodoButton::List),
+        "列表管理切换按钮始终可用"
+    );
+    assert_eq!(
+        state.todo.view_mode(),
+        crate::app::state::todo::TodoViewMode::ScopeList
+    );
+    assert!(!todo_button_enabled(&state, TodoButton::New));
+    assert!(!todo_button_enabled(&state, TodoButton::Sort));
+    assert!(apply_todo_button(&mut state, TodoButton::List));
+    assert_eq!(
+        state.todo.view_mode(),
+        crate::app::state::todo::TodoViewMode::Items
     );
 
     assert!(
@@ -699,17 +718,22 @@ fn paste_is_clipped_to_storage_limit() {
 fn sort_todos_orders_incomplete_first_then_by_priority() {
     let mut state = todo_state(&[]);
     let today = state.todo.today_date().to_string();
+    let ws_key = state.todo.active_workspace_key();
     state.todo.replace(vec![
-        TodoRecord::new_on(&today, "done-p0", TodoStatus::Done, TodoPriority::P0, 0),
-        TodoRecord::new_on(&today, "open-p3", TodoStatus::Todo, TodoPriority::P3, 1),
+        TodoRecord::new_on(&today, "done-p0", TodoStatus::Done, TodoPriority::P0, 0)
+            .with_workspace_key(&ws_key),
+        TodoRecord::new_on(&today, "open-p3", TodoStatus::Todo, TodoPriority::P3, 1)
+            .with_workspace_key(&ws_key),
         TodoRecord::new_on(
             &today,
             "doing-p0",
             TodoStatus::InProgress,
             TodoPriority::P0,
             2,
-        ),
-        TodoRecord::new_on(&today, "open-p1", TodoStatus::Todo, TodoPriority::P1, 3),
+        )
+        .with_workspace_key(&ws_key),
+        TodoRecord::new_on(&today, "open-p1", TodoStatus::Todo, TodoPriority::P1, 3)
+            .with_workspace_key(&ws_key),
     ]);
 
     assert!(apply_todo_button(&mut state, TodoButton::Sort));
@@ -718,10 +742,10 @@ fn sort_todos_orders_incomplete_first_then_by_priority() {
         vec!["doing-p0", "open-p1", "open-p3", "done-p0"]
     );
     assert!(
-        state
-            .effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::ReorderTodos { .. })),
+        state.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::ReorderTodos { workspace_key, .. } if workspace_key == &ws_key
+        )),
         "必须登记 ReorderTodos 效应"
     );
 }
@@ -745,22 +769,26 @@ fn cycle_priority_by_key_and_click() {
 fn date_selection_and_rollover_past_incomplete_to_today() {
     let mut state = todo_state(&[]);
     state.todo.set_today_date("2026-10-31");
+    let ws_key = state.todo.active_workspace_key();
+    let item = |date, text, status, prio, pos| {
+        TodoRecord::new_on(date, text, status, prio, pos).with_workspace_key(&ws_key)
+    };
     state.todo.replace(vec![
-        TodoRecord::new_on(
+        item(
             "2026-10-29",
             "old-open",
             TodoStatus::Todo,
             TodoPriority::P0,
             0,
         ),
-        TodoRecord::new_on(
+        item(
             "2026-10-29",
             "old-done",
             TodoStatus::Done,
             TodoPriority::P2,
             1,
         ),
-        TodoRecord::new_on(
+        item(
             "2026-10-31",
             "today-item",
             TodoStatus::Todo,
@@ -786,10 +814,10 @@ fn date_selection_and_rollover_past_incomplete_to_today() {
     assert!(!state.todo.has_rollover_banner());
     assert_eq!(texts(&state), vec!["today-item", "old-open"]);
     assert!(
-        state
-            .effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::RolloverTodos { .. })),
+        state.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::RolloverTodos { workspace_key, .. } if workspace_key == &ws_key
+        )),
         "必须登记 RolloverTodos 效应"
     );
 }
@@ -865,6 +893,7 @@ fn todo_item_and_blank_context_menu_commands_execute() {
             MenuCommand::EditTodo,
             MenuCommand::GroupTodoWithNext,
             MenuCommand::CycleTodoPriority,
+            MenuCommand::MoveTodo,
             MenuCommand::DeleteTodo,
         ]
     );
@@ -875,7 +904,7 @@ fn todo_item_and_blank_context_menu_commands_execute() {
     assert_eq!(state.todo.selected(), Some(0));
     commit_todo_edit(&mut state);
 
-    // 3. 打开末项菜单：无下一项，包含 Edit / CyclePriority / Delete，执行 CycleTodoPriority
+    // 3. 打开末项菜单：无下一项，包含 Edit / CyclePriority / MoveTodo / Delete，执行 CycleTodoPriority
     open_todo_item_menu(&mut state, &id_1, (10, 10));
     assert!(crate::app::update::set_menu_selection(&mut state, 1));
     assert!(crate::app::update::activate_menu(&mut state).is_none());
@@ -883,7 +912,7 @@ fn todo_item_and_blank_context_menu_commands_execute() {
 
     // 4. DeleteTodo 需二次确认，确认后删除该项
     open_todo_item_menu(&mut state, &id_0, (10, 10));
-    assert!(crate::app::update::set_menu_selection(&mut state, 3));
+    assert!(crate::app::update::set_menu_selection(&mut state, 4));
     assert!(crate::app::update::activate_menu(&mut state).is_none());
     // 第一次点击进入确认中状态
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
@@ -984,6 +1013,25 @@ fn delete_resets_double_click_sequence_and_clamps_hover() {
         !state.todo.is_editing(),
         "删除导致行上移后，同坐标单击不得被误判为双击进入编辑"
     );
+}
+
+#[test]
+fn list_esc_keeps_todo_focus_and_selection_while_q_blurs() {
+    let mut state = todo_state(&["first", "second"]);
+    assert!(state.todo.select(1));
+    assert!(state.todo_focused());
+
+    // 先按一次 `g` 进入 pending_g，随后按 Esc：清理 pending_g，但焦点与选中均留在 Todo。
+    assert!(!apply_todo_key(&mut state, TodoKey::Char('g')));
+    assert!(state.todo.pending_g());
+    assert!(!apply_todo_key(&mut state, TodoKey::Esc));
+    assert!(!state.todo.pending_g(), "列表态 Esc 清理 pending_g");
+    assert!(state.todo_focused(), "列表态 Esc 不得切回主内容区");
+    assert_eq!(state.todo.selected(), Some(1), "列表态 Esc 保持当前选中项");
+
+    // 主动按 `q` 依然切回主内容区。
+    assert!(apply_todo_key(&mut state, TodoKey::Char('q')));
+    assert!(!state.todo_focused(), "q 仍释放 Todo 焦点回主区");
 }
 
 mod grouping;

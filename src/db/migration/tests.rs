@@ -954,17 +954,18 @@ fn v14_database_upgrades_to_v15_with_todo_table() {
             "priority",
             "completed_date",
             "group_id",
+            "workspace_key",
         ]
     );
     let index: i64 = database
         .conn
         .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_todo_date_position'",
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_todo_scope_date_position'",
             [],
             |row| row.get(0),
         )
         .expect("index");
-    assert_eq!(index, 1, "date+position 唯一索引必须存在");
+    assert_eq!(index, 1, "scope+date+position 唯一索引必须存在");
 
     // 既有数据未动。
     let workspaces: i64 = database
@@ -1093,10 +1094,11 @@ fn migrate_v26_to_v27_adds_group_id_column_and_preserves_rows() {
         .expect("version");
     assert_eq!(version, SCHEMA_VERSION);
     assert!(columns(&database, "todo").contains(&"group_id".to_string()));
+    assert!(columns(&database, "todo").contains(&"workspace_key".to_string()));
     let index: i64 = database
         .connection()
         .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_todo_date_group'",
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_todo_scope_date_group'",
             [],
             |row| row.get(0),
         )
@@ -1418,3 +1420,5 @@ fn v36_database_upgrades_to_v37_with_active_ws_tables_and_agent_exited_column() 
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+mod v38_todo_workspace;

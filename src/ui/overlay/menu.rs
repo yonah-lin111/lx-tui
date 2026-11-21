@@ -96,6 +96,13 @@ pub(crate) fn menu_title(state: &AppState, menu: &Menu) -> String {
             .filter(|text| !text.is_empty())
             .unwrap_or_else(|| text::MENU_TITLE_TODO_ITEM.to_string()),
         OverlayTarget::TodoBlank => text::MENU_TITLE_TODO_BLANK.to_string(),
+        OverlayTarget::TodoScope { label, .. } => {
+            if label.is_empty() {
+                text::MENU_TITLE_TODO_BLANK.to_string()
+            } else {
+                label.clone()
+            }
+        }
         // 标题可能被用户改成很长或与第二行重复；边框标题保持稳定身份名，便于识别目标。
         OverlayTarget::Agent { pane, kind, .. } => state
             .pane_anywhere(*pane)
@@ -183,6 +190,7 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
                 MenuCommand::SplitTodoFromGroup => text::MENU_TODO_SPLIT_GROUP,
                 MenuCommand::UngroupTodoAll => text::MENU_TODO_UNGROUP_ALL,
                 MenuCommand::CycleTodoPriority => text::MENU_TODO_PRIORITY,
+                MenuCommand::MoveTodo => text::MENU_TODO_MOVE,
                 MenuCommand::DeleteTodo => {
                     if confirming {
                         text::MENU_CONFIRM_DELETE
@@ -191,6 +199,28 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
                     }
                 }
                 MenuCommand::SortTodos => text::MENU_TODO_SORT,
+                MenuCommand::OpenTodoScope => text::MENU_TODO_SCOPE_OPEN,
+                MenuCommand::ClearScopeCompleted => {
+                    if confirming {
+                        text::MENU_CONFIRM_TODO_CLEAR_DONE
+                    } else {
+                        text::MENU_TODO_SCOPE_CLEAR_DONE
+                    }
+                }
+                MenuCommand::MoveScopeToGlobal => {
+                    if confirming {
+                        text::MENU_CONFIRM_TODO_MOVE_GLOBAL
+                    } else {
+                        text::MENU_TODO_SCOPE_MOVE_GLOBAL
+                    }
+                }
+                MenuCommand::ClearScopeAll => {
+                    if confirming {
+                        text::MENU_CONFIRM_TODO_CLEAR_ALL
+                    } else {
+                        text::MENU_TODO_SCOPE_CLEAR_ALL
+                    }
+                }
                 MenuCommand::OpenPage => text::MENU_PAGE_OPEN,
                 MenuCommand::SelectAll => text::MENU_PAGE_SELECT_ALL,
                 MenuCommand::RenamePage => text::MENU_PAGE_RENAME,

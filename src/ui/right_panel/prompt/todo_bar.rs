@@ -5,9 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::prompt::geometry::{
-    BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GROUP_TEXT_OFFSET, PROMPT_TODO_TEXT_OFFSET,
-};
+use crate::app::prompt::geometry::{BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GROUP_BRANCH_WIDTH};
 use crate::app::state::PromptTodoHover;
 use crate::app::state::todo::ResolvedTodoBinding;
 use crate::db::todo::{TodoPriority, TodoStatus};
@@ -106,13 +104,58 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         return;
     }
 
+    // 无滚动条时按整栏内宽（`divider.width`）居中，避免右侧预留的 1 列滚动条槽造成视觉偏左；
+    // 有滚动条时收敛在正文列 `area` 内，避免与滚动条重叠。
+    let has_scrollbar = layout.rows.len() > visible_rows;
+    let paint_area = if has_scrollbar {
+        area
+    } else {
+        Rect {
+            x: divider.x,
+            width: divider.width.max(area.width),
+            ..area
+        }
+    };
+
     if matches!(resolved, ResolvedTodoBinding::Missing) {
         let msg = text::PROMPT_TODO_MISSING;
         let msg_w = u16::try_from(msg.width()).unwrap_or(u16::MAX);
-        let x = area.x.saturating_add(area.width.saturating_sub(msg_w) / 2);
-        paint_text_in(buf, x, area.y, msg, style::muted(), area.right());
+        let x = paint_area
+            .x
+            .saturating_add(paint_area.width.saturating_sub(msg_w) / 2);
+        paint_text_in(
+            buf,
+            x,
+            paint_area.y,
+            msg,
+            style::muted(),
+            paint_area.right(),
+        );
         return;
     }
+
+    // 整体块按最宽行在容器内水平居中，块内保持左对齐，确保单条居中且多行折行/聚合组树形连线垂直对齐；
+    // 基于全部行算宽可避免上下滚动时正文左右抖动。
+    let block_w = layout
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            BoundTodoRow::Item { text, grouped, .. } => {
+                let prefix = if *grouped {
+                    usize::from(PROMPT_TODO_GROUP_BRANCH_WIDTH)
+                } else {
+                    0
+                };
+                Some(prefix.saturating_add(text.width()))
+            }
+            BoundTodoRow::Missing => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let block_w = u16::try_from(block_w).unwrap_or(u16::MAX);
+    let block_x = paint_area
+        .x
+        .saturating_add(paint_area.width.saturating_sub(block_w) / 2);
 
     let body_hovered = hover == Some(PromptTodoHover::Body);
     let start = scroll.min(layout.rows.len().saturating_sub(visible_rows));
@@ -123,14 +166,14 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         .take(visible_rows)
         .enumerate()
     {
-        let y = area
+        let y = paint_area
             .y
             .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
-        if y >= area.bottom() {
+        if y >= paint_area.bottom() {
             break;
         }
         if body_hovered {
-            tree::fill_row(buf, area, y);
+            tree::fill_row(buf, paint_area, y);
         }
         let BoundTodoRow::Item {
             text: row_text,
@@ -147,17 +190,16 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
             Style::default()
         };
         if *grouped && !branch.is_empty() {
-            let branch_x = area.x.saturating_add(PROMPT_TODO_TEXT_OFFSET);
             let conn_style = row_bg.patch(style::todo_group_connector(*status));
-            paint_text_in(buf, branch_x, y, branch, conn_style, area.right());
+            paint_text_in(buf, block_x, y, branch, conn_style, paint_area.right());
         }
-        let text_x = area.x.saturating_add(if *grouped {
-            PROMPT_TODO_GROUP_TEXT_OFFSET
+        let text_x = if *grouped {
+            block_x.saturating_add(PROMPT_TODO_GROUP_BRANCH_WIDTH)
         } else {
-            PROMPT_TODO_TEXT_OFFSET
-        });
+            block_x
+        };
         let content_style = row_bg.patch(text_style(*status));
-        paint_text_in(buf, text_x, y, row_text, content_style, area.right());
+        paint_text_in(buf, text_x, y, row_text, content_style, paint_area.right());
     }
 }
 

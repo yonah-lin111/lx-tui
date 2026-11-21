@@ -198,6 +198,7 @@ const VALUE_OPTIONS: &[&str] = &[
     "--client-secret",
     "--scope-item",
     "--cwd",
+    "--workspace",
     "--folder",
     "--parent",
     "--page",

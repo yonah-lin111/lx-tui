@@ -453,3 +453,161 @@ fn todo_chooser_single_item_exact_two_lines_is_not_falsely_truncated() {
     assert_eq!(*line2, "b".repeat(33), "满两行文本不得被误截断追加省略号");
     assert_eq!(*prefix2, "  ");
 }
+
+#[test]
+fn todo_chooser_renders_tabs_active_style_and_hit_tests_including_narrow_widths() {
+    use ratatui::style::{Color, Modifier};
+
+    use crate::app::markdown::{SlashItem, TodoChooserEntry, TodoChooserTab};
+    use crate::db::PromptTodoBinding;
+    use crate::db::todo::{TodoPriority, TodoStatus};
+
+    let make_item = |id: &str, label: &str| {
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Item(id.into()),
+            status: TodoStatus::Todo,
+            priority: TodoPriority::P1,
+            lines: vec![label.into()],
+            bound: false,
+        })
+    };
+
+    // 1. 常规宽度：Workspace 激活（深青蓝实心底 + 加粗），Global 未激活（muted）。
+    let area = Rect::new(0, 0, 50, 24);
+    let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
+    editor.resize(50, 24);
+    editor.insert_str("/addTodo");
+    assert!(editor.slash_confirm());
+    editor.set_todo_chooser_state(
+        TodoChooserTab::Workspace,
+        false,
+        vec![make_item("t1", "workspace task")],
+    );
+
+    let layout = slash_layout(&editor, area).expect("todo chooser layout");
+    assert_eq!(layout.tabs.len(), 2);
+    let mut buf = Buffer::empty(area);
+    render_panels(&mut buf, area, &editor);
+    let header_y = layout.rect.y + 1;
+    let header: String = (layout.rect.x..layout.rect.right())
+        .map(|x| buf[(x, header_y)].symbol())
+        .collect();
+    assert!(
+        header.contains(text::TODO_CHOOSER_TAB_WORKSPACE),
+        "{header:?}"
+    );
+    assert!(header.contains(text::TODO_CHOOSER_TAB_GLOBAL), "{header:?}");
+    assert!(
+        !header.contains(text::TODO_CHOOSER_TAB_WORKSPACE_EMPTY),
+        "{header:?}"
+    );
+
+    let tab0 = layout.tabs[0].rect;
+    let tab1 = layout.tabs[1].rect;
+    assert_eq!(buf[(tab0.x + 1, tab0.y)].bg, Color::Indexed(24));
+    assert_eq!(buf[(tab0.x + 1, tab0.y)].fg, Color::Indexed(255));
+    assert!(buf[(tab0.x + 1, tab0.y)].modifier.contains(Modifier::BOLD));
+    assert_eq!(buf[(tab1.x + 1, tab1.y)].bg, Color::Reset);
+    assert!(buf[(tab1.x + 1, tab1.y)].modifier.contains(Modifier::DIM));
+
+    assert_eq!(slash_tab_at(&editor, area, tab0.x, tab0.y), Some(0));
+    assert_eq!(
+        slash_tab_at(&editor, area, tab0.right() - 1, tab0.y),
+        Some(0)
+    );
+    assert_eq!(slash_tab_at(&editor, area, tab1.x, tab1.y), Some(1));
+    assert_eq!(
+        slash_tab_at(&editor, area, tab1.right() - 1, tab1.y),
+        Some(1)
+    );
+    assert_eq!(slash_tab_at(&editor, area, tab0.right(), tab0.y), None);
+    assert_eq!(slash_tab_at(&editor, area, layout.rect.x, tab0.y), None);
+    assert_eq!(slash_tab_at(&editor, area, tab0.x, layout.rect.y), None);
+
+    // 2. 工作区为空 + Global 激活 + 占位行：显示 `Workspace (none)`，Global 高亮且可点击切回 Tab 0。
+    editor.set_todo_chooser_state(
+        TodoChooserTab::Global,
+        true,
+        vec![SlashItem::todo_placeholder(text::SLASH_TODO_EMPTY)],
+    );
+    let empty_layout = slash_layout(&editor, area).expect("empty layout");
+    assert_eq!(empty_layout.tabs.len(), 2);
+    let mut buf = Buffer::empty(area);
+    render_panels(&mut buf, area, &editor);
+    let header_y = empty_layout.rect.y + 1;
+    let header: String = (empty_layout.rect.x..empty_layout.rect.right())
+        .map(|x| buf[(x, header_y)].symbol())
+        .collect();
+    assert!(
+        header.contains(text::TODO_CHOOSER_TAB_WORKSPACE_EMPTY),
+        "{header:?}"
+    );
+    assert!(header.contains(text::TODO_CHOOSER_TAB_GLOBAL), "{header:?}");
+    let t0 = empty_layout.tabs[0].rect;
+    let t1 = empty_layout.tabs[1].rect;
+    assert_eq!(buf[(t0.x + 1, t0.y)].bg, Color::Reset);
+    assert!(buf[(t0.x + 1, t0.y)].modifier.contains(Modifier::DIM));
+    assert_eq!(buf[(t1.x + 1, t1.y)].bg, Color::Indexed(24));
+    assert!(buf[(t1.x + 1, t1.y)].modifier.contains(Modifier::BOLD));
+    assert_eq!(slash_tab_at(&editor, area, t0.x, t0.y), Some(0));
+    assert_eq!(slash_tab_at(&editor, area, t1.x, t1.y), Some(1));
+    assert_eq!(
+        slash_item_at(
+            &editor,
+            area,
+            empty_layout.content.x,
+            empty_layout.content.y
+        ),
+        None,
+        "占位行不可点选但顶栏 Tab 仍可命中"
+    );
+
+    // 3. 窄宽下窗口滑移保证当前激活 Tab 可见并正确映射原始下标。
+    let narrow = Rect::new(0, 0, 24, 20);
+    let mut narrow_editor = Prompt::new(PaneId::from_raw_for_test(2));
+    narrow_editor.resize(24, 20);
+    narrow_editor.insert_str("/addTodo");
+    assert!(narrow_editor.slash_confirm());
+    narrow_editor.set_todo_chooser_state(
+        TodoChooserTab::Global,
+        true,
+        vec![make_item("g1", "global task")],
+    );
+    let narrow_layout = slash_layout(&narrow_editor, narrow).expect("narrow layout");
+    assert_eq!(narrow_layout.tabs.len(), 1);
+    assert_eq!(narrow_layout.tabs[0].index, 1);
+    let slot = narrow_layout.tabs[0].rect;
+    assert_eq!(
+        slash_tab_at(&narrow_editor, narrow, slot.x, slot.y),
+        Some(1)
+    );
+
+    narrow_editor.set_todo_chooser_state(
+        TodoChooserTab::Workspace,
+        true,
+        vec![SlashItem::todo_placeholder(text::SLASH_TODO_EMPTY)],
+    );
+    let ws_narrow = slash_layout(&narrow_editor, narrow).expect("ws narrow layout");
+    assert_eq!(ws_narrow.tabs[0].index, 0);
+    let ws_slot = ws_narrow.tabs[0].rect;
+    assert_eq!(
+        slash_tab_at(&narrow_editor, narrow, ws_slot.x, ws_slot.y),
+        Some(0)
+    );
+
+    // 普通 `/` 命令面板不附带 Tab。
+    let mut cmd_editor = Prompt::new(PaneId::from_raw_for_test(3));
+    cmd_editor.resize(50, 20);
+    cmd_editor.insert_char('/');
+    let cmd_layout = slash_layout(&cmd_editor, area).expect("commands layout");
+    assert!(cmd_layout.tabs.is_empty());
+    assert_eq!(
+        slash_tab_at(
+            &cmd_editor,
+            area,
+            cmd_layout.rect.x + 2,
+            cmd_layout.rect.y + 1
+        ),
+        None
+    );
+}

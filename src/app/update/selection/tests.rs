@@ -886,3 +886,82 @@ fn arm_selection_autoscroll_preserves_next_at_on_lateral_move() {
         "同方向边缘内横向移动不得重置节拍"
     );
 }
+
+#[test]
+fn scope_list_search_selection_clears_across_focus_and_transient_states() {
+    use crate::app::state::FocusedContainer;
+    use crate::app::state::todo::{TodoScope, TodoViewMode};
+    use crate::app::update::{
+        blur_todo, clear_selection, open_todo_scope_menu, select_right_tab,
+        stop_active_selection_drags, toggle_todo_scope_list,
+    };
+
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Terminal;
+    }
+
+    assert!(select_right_tab(&mut state, RightTab::Todo));
+    assert!(toggle_todo_scope_list(&mut state));
+    assert_eq!(state.todo.view_mode(), TodoViewMode::ScopeList);
+
+    for ch in "repo".chars() {
+        assert!(apply_todo_key(&mut state, TodoKey::Char(ch)));
+    }
+    assert!(apply_todo_key(&mut state, TodoKey::SelectAll));
+    assert!(state.todo.scope_list.search.has_selection());
+
+    // 即使焦点切回终端窗格，ScopeList 搜索框选区仍可见且 Esc 优先清选区而不穿透 PTY。
+    state.set_focus(FocusedContainer::Panes);
+    assert!(state.panes_focused());
+    assert!(has_visible_selection(&state));
+    assert!(escape_clear_selection(&mut state));
+    assert!(!state.todo.scope_list.search.has_selection());
+    assert_eq!(state.todo.view_mode(), TodoViewMode::ScopeList);
+    assert!(!escape_clear_selection(&mut state));
+
+    // 空选区锚点由 stop_active_selection_drags 清理；非空选区由 clear_selection 清理。
+    state.todo.scope_list.search.begin_selection(1);
+    assert!(!has_visible_selection(&state));
+    stop_active_selection_drags(&mut state);
+    assert!(state.todo.scope_list.search.selection().is_none());
+
+    state.todo.scope_list.search.set_selection(0, 3);
+    assert!(has_visible_selection(&state));
+    stop_active_selection_drags(&mut state);
+    assert!(state.todo.scope_list.search.has_selection());
+    clear_selection(&mut state);
+    assert!(!state.todo.scope_list.search.has_selection());
+
+    // blur_todo / open_todo_scope_menu / 切回 Prompt 时清理 scope_list 瞬态并置 prompt_resize_pending。
+    state.todo.scope_list.hover = Some(0);
+    state.todo.scope_list.scroll_drag = Some(2);
+    assert!(open_todo_scope_menu(
+        &mut state,
+        TodoScope::Global,
+        "Global".into(),
+        5,
+        5
+    ));
+    assert_eq!(state.todo.scope_list.hover, None);
+    assert_eq!(state.todo.scope_list.scroll_drag, None);
+    state.overlay = None;
+
+    state.todo.scope_list.hover = Some(1);
+    state.todo.scope_list.scroll_drag = Some(3);
+    assert!(blur_todo(&mut state));
+    assert_eq!(state.todo.scope_list.hover, None);
+    assert_eq!(state.todo.scope_list.scroll_drag, None);
+
+    state.todo.scope_list.hover = Some(0);
+    state.todo.scope_list.scroll_drag = Some(1);
+    state.todo.scope_list.search.set_selection(0, 2);
+    state.prompt_resize_pending = false;
+    assert!(select_right_tab(&mut state, RightTab::Prompt));
+    assert_eq!(state.todo.scope_list.hover, None);
+    assert_eq!(state.todo.scope_list.scroll_drag, None);
+    assert!(!state.todo.scope_list.search.has_selection());
+    assert!(state.prompt_resize_pending);
+}

@@ -1,0 +1,344 @@
+//! Move todo 弹窗的几何、命中与渲染测试。
+
+use std::path::PathBuf;
+
+use super::*;
+
+use crate::app::overlay::{MoveTodoDialog, MoveTodoMode, MoveTodoTarget, TextInput};
+use crate::app::state::todo::TodoScope;
+use crate::ui::widgets;
+
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Color;
+
+const SCREEN: Rect = Rect {
+    x: 0,
+    y: 0,
+    width: 80,
+    height: 24,
+};
+
+fn target(name: &str, closed: bool) -> MoveTodoTarget {
+    if name == "Global" {
+        MoveTodoTarget {
+            scope: TodoScope::Global,
+            label: "Global".to_string(),
+            closed,
+        }
+    } else {
+        MoveTodoTarget {
+            scope: TodoScope::Workspace(PathBuf::from(format!("/tmp/{name}"))),
+            label: name.to_string(),
+            closed,
+        }
+    }
+}
+
+fn targets(count: usize) -> Vec<MoveTodoTarget> {
+    (0..count)
+        .map(|i| {
+            if i == 0 {
+                target("Global", false)
+            } else {
+                target(&format!("ws-{i}"), i % 2 == 1)
+            }
+        })
+        .collect()
+}
+
+fn make_dialog(
+    targets: Vec<MoveTodoTarget>,
+    group: Option<(String, usize)>,
+    selected: usize,
+) -> MoveTodoDialog {
+    let mut dialog = MoveTodoDialog::new(
+        "todo-1".to_string(),
+        TodoScope::Workspace(PathBuf::from("/tmp/source")),
+        group,
+        targets,
+    );
+    dialog.selected = selected;
+    dialog
+}
+
+fn draw(
+    dialog: &MoveTodoDialog,
+    width: u16,
+    height: u16,
+) -> (Vec<String>, Buffer, Option<(u16, u16)>) {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("test backend");
+    let mut cursor = None;
+    terminal
+        .draw(|frame| {
+            cursor = render_move_todo(frame, frame.area(), dialog);
+        })
+        .expect("draw succeeds");
+    let buffer = terminal.backend().buffer().clone();
+    let lines = (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect()
+        })
+        .collect();
+    (lines, buffer, cursor)
+}
+
+#[test]
+fn standalone_item_hides_mode_toggle_and_matches_new_agent_height() {
+    let height = |count| {
+        let dialog = make_dialog(targets(count), None, 0);
+        move_todo_shell(SCREEN, &dialog)
+            .expect("shell fits")
+            .area
+            .height
+    };
+    assert_eq!(height(0), 9);
+    assert_eq!(height(1), 9);
+    assert_eq!(height(2), 10);
+    assert_eq!(height(8), 16);
+    assert_eq!(height(20), 16, "超过 8 条按 8 条计算");
+
+    let dialog = make_dialog(targets(3), None, 0);
+    let shell = move_todo_shell(SCREEN, &dialog).expect("shell fits");
+    assert_eq!(move_todo_mode_rects(&shell, &dialog), None);
+    assert_eq!(
+        move_todo_mode_at(&shell, &dialog, shell.inner.x, shell.inner.y),
+        None
+    );
+    assert_eq!(
+        move_todo_search_rect(&shell, &dialog),
+        Some(Rect::new(
+            shell.inner.x,
+            shell.inner.y,
+            shell.inner.width,
+            1
+        ))
+    );
+    assert_eq!(move_todo_max_rows(&shell, &dialog), 3);
+
+    let (lines, _, _) = draw(&dialog, 80, 24);
+    assert!(lines.iter().any(|l| l.contains("Move todo")));
+    assert!(!lines.iter().any(|l| l.contains("This item")));
+    assert!(!lines.iter().any(|l| l.contains("Entire group")));
+}
+
+#[test]
+fn grouped_item_shows_mode_toggle_and_maps_mode_hits() {
+    let height = |count| {
+        let dialog = make_dialog(targets(count), Some(("g1".into(), 3)), 0);
+        move_todo_shell(SCREEN, &dialog)
+            .expect("shell fits")
+            .area
+            .height
+    };
+    assert_eq!(height(0), 11);
+    assert_eq!(height(1), 11);
+    assert_eq!(height(2), 12);
+    assert_eq!(height(8), 18);
+    assert_eq!(height(20), 18);
+
+    let mut dialog = make_dialog(targets(3), Some(("g1".into(), 3)), 0);
+    let shell = move_todo_shell(SCREEN, &dialog).expect("shell");
+    let (single_rect, group_rect) =
+        move_todo_mode_rects(&shell, &dialog).expect("mode rects visible");
+    assert_eq!(single_rect.y, shell.inner.y);
+    assert_eq!(group_rect.y, shell.inner.y);
+    assert_eq!(
+        move_todo_mode_at(&shell, &dialog, single_rect.x + 1, single_rect.y),
+        Some(MoveTodoMode::SingleItem)
+    );
+    assert_eq!(
+        move_todo_mode_at(&shell, &dialog, group_rect.x + 1, group_rect.y),
+        Some(MoveTodoMode::EntireGroup)
+    );
+    // 间隔空白与搜索行均不命中模式按钮
+    assert_eq!(
+        move_todo_mode_at(&shell, &dialog, single_rect.right(), single_rect.y),
+        None
+    );
+    assert_eq!(
+        move_todo_search_rect(&shell, &dialog),
+        Some(Rect::new(
+            shell.inner.x,
+            shell.inner.y + 2,
+            shell.inner.width,
+            1
+        ))
+    );
+    assert_eq!(move_todo_max_rows(&shell, &dialog), 3);
+
+    let (lines, buffer, cursor) = draw(&dialog, 80, 24);
+    assert!(lines.iter().any(|l| l.contains("This item")));
+    assert!(lines.iter().any(|l| l.contains("Entire group (3)")));
+    assert_eq!(
+        buffer[(single_rect.x, single_rect.y)].bg,
+        style::right_tab_active().bg.unwrap_or(Color::Reset),
+        "默认高亮 This item"
+    );
+    assert_ne!(
+        buffer[(group_rect.x, group_rect.y)].bg,
+        style::right_tab_active().bg.unwrap_or(Color::Reset)
+    );
+    assert!(
+        cursor.is_some_and(|(x, y)| x > shell.inner.x && y == shell.inner.y + 2),
+        "光标停在模式栏下方的搜索框行"
+    );
+
+    dialog.mode = MoveTodoMode::EntireGroup;
+    let (_, buffer2, _) = draw(&dialog, 80, 24);
+    assert_eq!(
+        buffer2[(group_rect.x, group_rect.y)].bg,
+        style::right_tab_active().bg.unwrap_or(Color::Reset),
+        "切到 Entire group 后胶囊高亮切换"
+    );
+    assert_ne!(
+        buffer2[(single_rect.x, single_rect.y)].bg,
+        style::right_tab_active().bg.unwrap_or(Color::Reset)
+    );
+}
+
+#[test]
+fn search_filtering_and_row_hit_mapping() {
+    let mut dialog = make_dialog(
+        vec![
+            target("Global", false),
+            target("alpha", false),
+            target("beta-repo", true),
+            target("gamma", false),
+        ],
+        Some(("g1".into(), 2)),
+        0,
+    );
+    dialog.query = TextInput::new("beta");
+    assert_eq!(dialog.filtered_indices(), vec![2]);
+
+    let shell = move_todo_shell(SCREEN, &dialog).expect("shell");
+    let rows_rect = move_todo_rows_rect(&shell, &dialog).expect("rows rect");
+    assert_eq!(rows_rect.y, shell.inner.y + 4);
+    assert_eq!(
+        move_todo_row_at(&shell, &dialog, rows_rect.x, rows_rect.y),
+        Some(0)
+    );
+    assert_eq!(
+        move_todo_row_at(&shell, &dialog, rows_rect.x, rows_rect.y + 1),
+        None
+    );
+
+    let (lines, _, _) = draw(&dialog, 80, 24);
+    assert!(lines.iter().any(|l| l.contains("beta-repo (closed)")));
+    assert!(!lines.iter().any(|l| l.contains("Global")));
+    assert!(!lines.iter().any(|l| l.contains("alpha")));
+}
+
+#[test]
+fn scrollbar_and_row_hit_exclude_track_and_respect_viewport() {
+    let mut dialog = make_dialog(targets(10), Some(("g1".into(), 2)), 0);
+    dialog.viewport = Some(3);
+    let short_screen = Rect::new(0, 0, 80, 12);
+    let shell = move_todo_shell(short_screen, &dialog).expect("short shell");
+    let rows_rect = move_todo_rows_rect(&shell, &dialog).expect("rows rect");
+    assert_eq!(rows_rect.height, 2);
+
+    let bar = move_todo_scrollbar(&shell, &dialog).expect("overflow scrollbar");
+    assert_eq!(bar.track.x, rows_rect.right() - 1);
+    assert_eq!(
+        move_todo_row_at(&shell, &dialog, rows_rect.x, rows_rect.y),
+        Some(3),
+        "显式视口起点映射到第 3 个候选"
+    );
+    assert_eq!(
+        move_todo_row_at(&shell, &dialog, bar.track.x, rows_rect.y),
+        None,
+        "滚动条列不命中候选行"
+    );
+    assert_eq!(
+        move_todo_row_at(&shell, &dialog, rows_rect.x, rows_rect.bottom()),
+        None,
+        "可视窗口外不命中"
+    );
+}
+
+#[test]
+fn empty_targets_and_no_matches_disable_move_button() {
+    let empty_dialog = make_dialog(Vec::new(), None, 0);
+    let (lines, buffer, _) = draw(&empty_dialog, 80, 24);
+    assert!(lines.iter().any(|l| l.contains("No other workspaces")));
+    let shell = move_todo_shell(SCREEN, &empty_dialog).expect("shell");
+    let rects = widgets::modal::button_row(
+        shell.inner,
+        &MOVE_TODO_BUTTONS,
+        BUTTON_GAP,
+        shell.inner.height.saturating_sub(1),
+    );
+    assert_ne!(
+        buffer[(rects[0].x, rects[0].y)].bg,
+        Color::Cyan,
+        "无目标时 move 主按钮置灰禁用"
+    );
+
+    let mut no_match = make_dialog(targets(3), Some(("g1".into(), 2)), 0);
+    no_match.query = TextInput::new("zzz");
+    let (lines2, buffer2, _) = draw(&no_match, 80, 24);
+    assert!(lines2.iter().any(|l| l.contains("No matching workspaces")));
+    let shell2 = move_todo_shell(SCREEN, &no_match).expect("shell2");
+    let rects2 = widgets::modal::button_row(
+        shell2.inner,
+        &MOVE_TODO_BUTTONS,
+        BUTTON_GAP,
+        shell2.inner.height.saturating_sub(1),
+    );
+    assert_ne!(
+        buffer2[(rects2[0].x, rects2[0].y)].bg,
+        Color::Cyan,
+        "搜索无匹配时 move 主按钮置灰禁用"
+    );
+}
+
+#[test]
+fn button_hit_targets_move_and_cancel_and_highlights_selected_row() {
+    let dialog = make_dialog(targets(3), None, 1);
+    let (lines, buffer, _) = draw(&dialog, 80, 24);
+    assert!(lines.iter().any(|l| l.contains("move")));
+    assert!(lines.iter().any(|l| l.contains("cancel")));
+
+    let shell = move_todo_shell(SCREEN, &dialog).expect("shell");
+    let rects = widgets::modal::button_row(
+        shell.inner,
+        &MOVE_TODO_BUTTONS,
+        BUTTON_GAP,
+        shell.inner.height.saturating_sub(1),
+    );
+    assert_eq!(
+        buffer[(rects[0].x, rects[0].y)].bg,
+        Color::Cyan,
+        "有目标时 move 主按钮启用"
+    );
+    assert_eq!(
+        move_todo_button_at(&shell, rects[0].x + 1, rects[0].y),
+        Some(MoveTodoButton::Move)
+    );
+    assert_eq!(
+        move_todo_button_at(&shell, rects[1].x + 1, rects[1].y),
+        Some(MoveTodoButton::Cancel)
+    );
+    assert_eq!(
+        move_todo_button_at(&shell, shell.inner.x, shell.inner.y),
+        None
+    );
+
+    let rows_rect = move_todo_rows_rect(&shell, &dialog).expect("rows");
+    assert_eq!(
+        buffer[(rows_rect.x, rows_rect.y + 1)].bg,
+        Color::Indexed(240),
+        "选中行铺 overlay_selection 底色"
+    );
+    assert_eq!(
+        buffer[(rows_rect.x, rows_rect.y)].bg,
+        Color::Reset,
+        "未选中行不铺底色"
+    );
+}

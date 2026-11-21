@@ -5,6 +5,7 @@
 
 mod item;
 pub mod schedule;
+pub mod scope_list;
 
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -17,6 +18,7 @@ pub use schedule::{
 };
 
 use crate::app::state::AppState;
+use crate::app::state::todo::TodoViewMode;
 use crate::app::tooltip::TodoButton;
 use crate::db::todo::TodoRecord;
 use crate::ui::text;
@@ -25,6 +27,7 @@ use super::prompt;
 use crate::ui::{style, widgets};
 
 /// 工具栏按钮宽度（列）；与 `text::TODO_*_LABEL` 的显示宽度一一对应。
+const LIST_WIDTH: u16 = 3;
 const NEW_WIDTH: u16 = 3;
 const SORT_WIDTH: u16 = 6;
 /// 按钮之间的空档（列）。
@@ -42,13 +45,17 @@ pub const MAX_TODO_ITEM_ROWS: usize = 3;
 /// 主体区低于此行数时降级：周感知带整块隐藏，列表独占。
 const MIN_SPLIT_BODY: u16 = 7;
 
-/// 工具栏左侧组：新建（`[+]`，贴近左边框）。
-const LEFT_BUTTONS: [(TodoButton, u16); 1] = [(TodoButton::New, NEW_WIDTH)];
-/// 工具栏右侧组：智能排序。
-const RIGHT_BUTTONS: [(TodoButton, u16); 1] = [(TodoButton::Sort, SORT_WIDTH)];
-/// 全部按钮（命中与文案查表用）。
-const BUTTONS: [(TodoButton, u16); 2] =
+/// 工具栏左侧组：列表管理视图切换（`[≡]` / `[/]`，贴近左边框，永不丢弃）。
+const LEFT_BUTTONS: [(TodoButton, u16); 1] = [(TodoButton::List, LIST_WIDTH)];
+/// 工具栏右侧组：新建与智能排序（`[+] [sort]`，窄屏先丢 `[sort]` 再丢 `[+]`，列表态两者隐藏）。
+const RIGHT_BUTTONS: [(TodoButton, u16); 2] =
     [(TodoButton::New, NEW_WIDTH), (TodoButton::Sort, SORT_WIDTH)];
+/// 全部按钮（命中与文案查表用）。
+const BUTTONS: [(TodoButton, u16); 3] = [
+    (TodoButton::List, LIST_WIDTH),
+    (TodoButton::New, NEW_WIDTH),
+    (TodoButton::Sort, SORT_WIDTH),
+];
 
 /// 主体区：表头两行之下的整块（含最右 1 列滚动条槽）。
 fn body_rect(panel: Rect) -> Rect {
@@ -95,7 +102,7 @@ pub fn visible_rows_for(panel: Rect, state: &AppState) -> usize {
     }
 }
 
-/// 左侧组占用宽度（`[+]` 恒显示，永不参与丢弃）。
+/// 左侧组占用宽度（`[≡]` / `[/]` 恒显示，永不参与丢弃）。
 fn left_width() -> u16 {
     LEFT_BUTTONS
         .iter()
@@ -106,7 +113,7 @@ fn left_width() -> u16 {
         })
 }
 
-/// 右侧组放得下的按钮数（宽度阶梯：从右缘往左丢弃）。
+/// 右侧组放得下的按钮数（宽度阶梯：从右缘往左丢弃，先丢 `[sort]` 再丢 `[+]`）。
 fn right_button_count(panel: Rect) -> usize {
     let width = crate::tiling::pane_inner_rect(panel).width;
     let mut total = left_width().saturating_add(BUTTON_GAP);
@@ -124,13 +131,16 @@ fn right_button_count(panel: Rect) -> usize {
     count
 }
 
-/// 工具栏按钮矩形；放不下时返回 None。
-pub fn button_rect(panel: Rect, button: TodoButton) -> Option<Rect> {
+/// 按指定视图模式计算工具栏按钮矩形；放不下或当前视图隐藏时返回 None。
+pub fn button_rect_for_mode(panel: Rect, mode: TodoViewMode, button: TodoButton) -> Option<Rect> {
     let bar = super::geometry::toolbar_rect(panel)?;
     if LEFT_BUTTONS.iter().any(|(kind, _)| *kind == button) {
         let width = LEFT_BUTTONS[0].1;
         let rect = Rect::new(bar.x, bar.y, width, 1);
         return (rect.right() <= bar.right()).then_some(rect);
+    }
+    if mode == TodoViewMode::ScopeList {
+        return None;
     }
     let count = right_button_count(panel);
     if count == 0 {
@@ -157,10 +167,15 @@ pub fn button_rect(panel: Rect, button: TodoButton) -> Option<Rect> {
     None
 }
 
+/// 工具栏按钮矩形；放不下或列表管理态隐藏时返回 None。
+pub fn button_rect(panel: Rect, state: &AppState, button: TodoButton) -> Option<Rect> {
+    button_rect_for_mode(panel, state.todo.view_mode(), button)
+}
+
 /// 按钮命中。
-pub fn button_at(panel: Rect, column: u16, row: u16) -> Option<TodoButton> {
+pub fn button_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<TodoButton> {
     BUTTONS.iter().find_map(|(button, _)| {
-        button_rect(panel, *button)
+        button_rect(panel, state, *button)
             .filter(|rect| rect.contains((column, row).into()))
             .map(|_| *button)
     })
@@ -526,8 +541,17 @@ pub fn edit_input_drag_char_at(
 
 /// 滚动条几何（无溢出时为 None）；轨道覆盖列表区整高。
 pub fn scrollbar(panel: Rect, state: &AppState) -> Option<widgets::scrollbar::ScrollbarLayout> {
-    if state.right_tab != crate::app::state::RightTab::Todo || state.prompt_collapsed {
+    if panel.width <= crate::tiling::COLLAPSED_STRIP || panel.height == 0 {
         return None;
+    }
+    let collapsed = state.prompt_collapsed
+        && state.compact_restore.is_none()
+        && state.compact_panel() != Some(crate::app::state::CompactPanel::Right);
+    if state.right_tab != crate::app::state::RightTab::Todo || collapsed {
+        return None;
+    }
+    if state.todo.view_mode() == TodoViewMode::ScopeList {
+        return scope_list::scrollbar(panel, state);
     }
     let body = body_rect(panel);
     if body.width < 2 {
@@ -545,13 +569,16 @@ pub fn scrollbar(panel: Rect, state: &AppState) -> Option<widgets::scrollbar::Sc
     widgets::scrollbar::layout(slot, total, visible, state.todo.scroll())
 }
 
-/// 绘制 Todo 面板体；有编辑现场时返回输入光标坐标（走与 prompt 相同的硬件光标链路）。
+/// 绘制 Todo 面板体；有编辑现场或列表搜索框聚焦时返回输入光标坐标（走与 prompt 相同的硬件光标链路）。
 pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Option<(u16, u16)> {
     let header = super::geometry::header_rect(area)?;
     let focused = state.todo_focused();
     prompt::render_divider(area, header, frame.buffer_mut(), focused);
+    render_toolbar(area, frame.buffer_mut(), state);
+    if state.todo.view_mode() == TodoViewMode::ScopeList {
+        return scope_list::render(frame, area, state).filter(|_| focused);
+    }
     let buf = frame.buffer_mut();
-    render_toolbar(area, buf, state);
     schedule::render_divider_labels(area, buf, state);
     schedule::render_week_strip(area, buf, state);
     schedule::render_rollover_banner(area, buf, state);
@@ -564,12 +591,20 @@ pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Opt
 
 /// 绘制工具栏按钮（无效按钮置灰）。
 fn render_toolbar(panel: Rect, buf: &mut Buffer, state: &AppState) {
+    let scope_list = state.todo.view_mode() == TodoViewMode::ScopeList;
     for (button, _) in BUTTONS {
-        let Some(rect) = button_rect(panel, button) else {
+        let Some(rect) = button_rect(panel, state, button) else {
             continue;
         };
         let enabled = crate::app::update::todo_button_enabled(state, button);
         let label = match button {
+            TodoButton::List => {
+                if scope_list {
+                    text::TODO_BACK_LABEL
+                } else {
+                    text::TODO_LIST_LABEL
+                }
+            }
             TodoButton::New => text::TODO_NEW_LABEL,
             TodoButton::Sort => text::TODO_SORT_LABEL,
         };
@@ -578,6 +613,13 @@ fn render_toolbar(panel: Rect, buf: &mut Buffer, state: &AppState) {
         } else {
             style::muted()
         };
+        for x in rect.x..rect.right() {
+            if let Some(cell) = buf.cell_mut((x, rect.y)) {
+                cell.reset();
+                cell.set_char(' ');
+                cell.set_style(button_style);
+            }
+        }
         for (offset, symbol) in label.chars().enumerate() {
             let x = rect
                 .x
@@ -586,9 +628,7 @@ fn render_toolbar(panel: Rect, buf: &mut Buffer, state: &AppState) {
                 break;
             }
             if let Some(cell) = buf.cell_mut((x, rect.y)) {
-                cell.reset();
                 cell.set_char(symbol);
-                cell.set_style(button_style);
             }
         }
     }

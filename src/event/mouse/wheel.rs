@@ -380,6 +380,18 @@ pub(crate) fn handle_mouse_wheel(
         }
         return;
     }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(crate::app::overlay::Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
+        && let Some(shell) = ui::overlay::move_todo_shell(geometry.screen, dialog)
+        && shell.area.contains((mouse.column, mouse.row).into())
+    {
+        let visible = ui::overlay::move_todo_max_rows(&shell, dialog);
+        let start = ui::overlay::move_todo_visible_start(dialog, visible);
+        if update::scroll_move_todo(state, delta, start, visible) {
+            *dirty = true;
+        }
+        return;
+    }
     if state.overlay.is_some() {
         return;
     }
@@ -473,12 +485,10 @@ pub(crate) fn handle_mouse_wheel(
     if let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row) {
         if pane == state.prompt.id() {
             // Todo 面板：滚轮只滚列表视口（不动高亮、不聚焦）。
-            if state.right_tab == crate::app::state::RightTab::Todo && !state.prompt_collapsed {
-                if let Some(direction) = vertical_wheel_direction(mouse.kind)
-                    && update::scroll_todo(state, direction)
-                {
-                    *dirty = true;
-                }
+            if state.right_tab == crate::app::state::RightTab::Todo
+                && (!state.prompt_collapsed || view.compact)
+            {
+                handle_todo_wheel(mouse, state, view, dirty);
                 return;
             }
             // 折叠态容器：滚轮不作用于隐藏的编辑器。
@@ -788,6 +798,12 @@ pub(crate) fn handle_mouse_wheel(
         {
             *dirty = true;
         }
+    } else if view.compact
+        && state.right_tab == crate::app::state::RightTab::Todo
+        && crate::tiling::pane_inner_rect(view.right_panel)
+            .contains((mouse.column, mouse.row).into())
+    {
+        handle_todo_wheel(mouse, state, view, dirty);
     } else if ui::workspace_section_at(view, state, mouse.column, mouse.row)
         && let Some(delta) = vertical_wheel_delta(mouse.kind)
     {
@@ -818,6 +834,36 @@ pub(crate) fn handle_mouse_wheel(
         // 列表滚动后指针下的条目可能已换行：按新偏移重算悬停。
         let hover = ui::agent_item_index_at(view, state, mouse.column, mouse.row);
         update::set_agent_hover(state, hover);
+        *dirty = true;
+    }
+}
+
+/// Todo 面板（常规日程与作用域列表视图）滚轮处理。
+fn handle_todo_wheel(
+    mouse: &MouseEvent,
+    state: &mut AppState,
+    view: &ui::layout::ViewLayout,
+    dirty: &mut bool,
+) {
+    if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+        if let Some(delta) = vertical_wheel_delta(mouse.kind) {
+            let visible = ui::right_panel::todo::scope_list::visible_rows(view.right_panel);
+            if visible > 0 && update::scroll_todo_scope_list(state, delta, visible) {
+                let hover = ui::right_panel::todo::scope_list::row_at(
+                    view.right_panel,
+                    state,
+                    mouse.column,
+                    mouse.row,
+                );
+                update::set_todo_scope_hover(state, hover);
+                *dirty = true;
+            }
+        }
+        return;
+    }
+    if let Some(direction) = vertical_wheel_direction(mouse.kind)
+        && update::scroll_todo(state, direction)
+    {
         *dirty = true;
     }
 }

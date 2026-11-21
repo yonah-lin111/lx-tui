@@ -680,6 +680,32 @@ pub struct SlashContext {
     pub page_todo_bound: bool,
 }
 
+/// `/addTodo` 二级选择器顶部 Tab。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TodoChooserTab {
+    Workspace,
+    Global,
+}
+
+impl TodoChooserTab {
+    /// 在 `Workspace` 与 `Global` 之间切换。
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Workspace => Self::Global,
+            Self::Global => Self::Workspace,
+        }
+    }
+
+    /// 由顶栏 Tab 下标（0 = Workspace，1 = Global）解析。
+    pub fn from_index(index: usize) -> Option<Self> {
+        match index {
+            0 => Some(Self::Workspace),
+            1 => Some(Self::Global),
+            _ => None,
+        }
+    }
+}
+
 /// 斜杠面板的显示模式：候选命令、worktree 选择器或 Todo 选择器。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlashPanelKind {
@@ -691,8 +717,12 @@ pub enum SlashPanelKind {
         block_end_line: usize,
         line: String,
     },
-    /// `/todo` 二级选择器：锚定命令行起始位置，支持 `/todo <query>` 实时过滤。
-    TodoChooser,
+    /// `/addTodo` 二级选择器：锚定命令行起始位置，支持顶部 Tab 与 `/addTodo <query>` 实时过滤。
+    TodoChooser {
+        tab: TodoChooserTab,
+        /// 当前工作区未绑定或今日待办为空（左 Tab 显示 `Workspace (none)`）。
+        workspace_empty: bool,
+    },
 }
 
 /// 斜杠命令面板状态：触发、候选、高亮索引、窗口锚点与显式视口，模型同 `BlockPanel`。
@@ -755,7 +785,7 @@ impl SlashPanel {
 
     /// `/addTodo` 二级选择器是否仍锚定在同一命令行；返回更新后的触发区间与过滤词。
     pub fn todo_anchored_query(&self, text: &str, cursor: usize) -> Option<(SlashTrigger, String)> {
-        if !matches!(self.kind, SlashPanelKind::TodoChooser) {
+        if !matches!(self.kind, SlashPanelKind::TodoChooser { .. }) {
             return None;
         }
         if cursor > text.len() || !text.is_char_boundary(cursor) {
@@ -784,6 +814,34 @@ impl SlashPanel {
         ))
     }
 
+    /// 当前 `TodoChooser` 的活跃 Tab；非 `TodoChooser` 模式返回 None。
+    pub fn todo_chooser_tab(&self) -> Option<TodoChooserTab> {
+        match self.kind {
+            SlashPanelKind::TodoChooser { tab, .. } => Some(tab),
+            _ => None,
+        }
+    }
+
+    /// 同步 `TodoChooser` 的活跃 Tab、工作区空态标记与候选列表，并把高亮落到首个可选项。
+    pub fn set_todo_chooser_state(
+        &mut self,
+        tab: TodoChooserTab,
+        workspace_empty: bool,
+        items: Vec<SlashItem>,
+    ) {
+        if !matches!(self.kind, SlashPanelKind::TodoChooser { .. }) {
+            return;
+        }
+        self.kind = SlashPanelKind::TodoChooser {
+            tab,
+            workspace_empty,
+        };
+        self.active = items.iter().position(|item| item.selectable).unwrap_or(0);
+        self.anchor = self.active;
+        self.viewport = None;
+        self.items = items;
+    }
+
     /// 刷新 `TodoChooser` 的触发区间（保持当前条目，等待 `update` 填充新候选）。
     pub fn set_trigger(&mut self, trigger: SlashTrigger) {
         self.trigger = trigger;
@@ -791,7 +849,7 @@ impl SlashPanel {
 
     /// 用最新匹配项替换 `TodoChooser` 候选列表，并把高亮落到首个可选项。
     pub fn update_todo_chooser_items(&mut self, items: Vec<SlashItem>) {
-        if !matches!(self.kind, SlashPanelKind::TodoChooser) {
+        if !matches!(self.kind, SlashPanelKind::TodoChooser { .. }) {
             return;
         }
         self.active = items.iter().position(|item| item.selectable).unwrap_or(0);

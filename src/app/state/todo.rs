@@ -6,12 +6,16 @@
 pub mod binding;
 pub mod group;
 pub mod schedule;
+pub mod scope;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use binding::{ResolvedTodoBinding, TodoBindCandidate};
 pub use group::TodoGroupRole;
 pub use schedule::WeekDayView;
+pub use scope::{
+    GLOBAL_WORKSPACE_KEY, TodoScope, TodoScopeListState, TodoScopeMode, TodoScopeRow, TodoViewMode,
+};
 
 use crate::app::overlay::TextInput;
 use crate::db::todo::{TodoRecord, TodoStatus, today_date};
@@ -69,14 +73,24 @@ impl TodoEdit {
 /// todo 面板状态。
 #[derive(Debug)]
 pub struct TodoPanel {
+    /// 当前正在查看的作用域（`Global` 或 `Workspace(repo_key)`）。
+    active_scope: TodoScope,
+    /// 作用域跟随策略（`FollowWorkspace` / `PinnedGlobal` / `ExplicitWorkspace`）。
+    scope_mode: TodoScopeMode,
+    /// 当前面板视图模式（`Items` / `ScopeList`）。
+    view_mode: TodoViewMode,
+    /// 列表管理视图交互态。
+    pub scope_list: TodoScopeListState,
     /// 当前选中查看的日期（`YYYY-MM-DD`）。
     selected_date: String,
     /// 今日日期基准（`YYYY-MM-DD`）。
     today_date: String,
-    /// 当前选中日期的条目列表，始终按 `position` 升序且 `position == 下标`（不变式）。
+    /// 当前作用域 + 当前选中日期的条目列表，始终按 `position` 升序且 `position == 下标`（不变式）。
     items: Vec<TodoRecord>,
-    /// 其它日期的条目归档（按日期键索引，各日内部保持 `position == 下标`）。
+    /// 当前作用域其它日期的条目归档（按日期键索引，各日内部保持 `position == 下标`）。
     other_dates: BTreeMap<String, Vec<TodoRecord>>,
+    /// 其它作用域的全部日期归档：`scope -> (entry_date -> Vec<TodoRecord>)`。
+    other_scopes: BTreeMap<TodoScope, BTreeMap<String, Vec<TodoRecord>>>,
     /// 选中行下标；列表为空时为 None。
     selected: Option<usize>,
     /// 视口首行下标；0 表示贴顶。
@@ -97,8 +111,8 @@ pub struct TodoPanel {
     edit_cont_width: usize,
     /// 是否自动将选中/编辑项滚入视口（键盘移动/选中/编辑时置 true，手动滚轮/滚动条置 false）。
     follow_selected: bool,
-    /// 是否已在当前会话中忽略历史未完成顺延提醒。
-    rollover_dismissed: bool,
+    /// 当前会话中已手动忽略（或已完成）历史未完成顺延提醒的作用域集合。
+    dismissed_rollovers: BTreeSet<TodoScope>,
 }
 
 impl Default for TodoPanel {
@@ -108,14 +122,19 @@ impl Default for TodoPanel {
 }
 
 impl TodoPanel {
-    /// 空列表，默认定位到今天。
+    /// 空列表，默认定位到今天、全局作用域与跟随工作区策略。
     pub fn new() -> Self {
         let today = today_date();
         Self {
+            active_scope: TodoScope::Global,
+            scope_mode: TodoScopeMode::FollowWorkspace,
+            view_mode: TodoViewMode::Items,
+            scope_list: TodoScopeListState::default(),
             selected_date: today.clone(),
             today_date: today,
             items: Vec::new(),
             other_dates: BTreeMap::new(),
+            other_scopes: BTreeMap::new(),
             selected: None,
             scroll: 0,
             editing: None,
@@ -126,7 +145,7 @@ impl TodoPanel {
             edit_text_width: 0,
             edit_cont_width: 0,
             follow_selected: true,
-            rollover_dismissed: false,
+            dismissed_rollovers: BTreeSet::new(),
         }
     }
 
@@ -326,17 +345,31 @@ impl TodoPanel {
         self.selected.and_then(|index| self.items.get(index))
     }
 
-    /// 整体替换列表（启动加载或测试注入）：按 `entry_date` 分发到当前选中日期与归档日期。
+    /// 整体替换列表（启动加载或测试注入）：按 `(workspace_key, entry_date)` 分桶分发到当前切片、同作用域归档日与其它作用域。
     pub fn replace(&mut self, items: Vec<TodoRecord>) {
         self.items.clear();
         self.other_dates.clear();
+        self.other_scopes.clear();
         for mut item in items {
-            if item.entry_date.is_empty() || item.entry_date == self.selected_date {
-                item.entry_date = self.selected_date.clone();
-                self.items.push(item);
+            let scope = TodoScope::from_db_key(&item.workspace_key);
+            item.workspace_key = scope.to_db_key();
+            let date = if item.entry_date.is_empty() {
+                self.selected_date.clone()
             } else {
-                self.other_dates
-                    .entry(item.entry_date.clone())
+                item.entry_date.clone()
+            };
+            item.entry_date = date.clone();
+            if scope == self.active_scope {
+                if date == self.selected_date {
+                    self.items.push(item);
+                } else {
+                    self.other_dates.entry(date).or_default().push(item);
+                }
+            } else {
+                self.other_scopes
+                    .entry(scope)
+                    .or_default()
+                    .entry(date)
                     .or_default()
                     .push(item);
             }
@@ -348,6 +381,12 @@ impl TodoPanel {
             list.sort_by_key(|item| item.position);
             normalize_slice_groups_and_positions(list, date, &today);
         }
+        for dates in self.other_scopes.values_mut() {
+            for (date, list) in dates {
+                list.sort_by_key(|item| item.position);
+                normalize_slice_groups_and_positions(list, date, &today);
+            }
+        }
         self.selected = (!self.items.is_empty()).then_some(0);
         self.scroll = 0;
         self.editing = None;
@@ -355,7 +394,7 @@ impl TodoPanel {
         self.pending_g = false;
         self.item_rows.clear();
         self.follow_selected = true;
-        self.rollover_dismissed = false;
+        self.dismissed_rollovers.clear();
     }
 
     /// 内存侧位置与聚合组不变量归一。
@@ -522,17 +561,23 @@ impl TodoPanel {
         self.editing.as_mut().map(|edit| &mut edit.input)
     }
 
-    /// 清除当前编辑输入框选区（不触发视口跟随重置）。
-    pub fn clear_selection(&mut self) {
+    /// 清除当前编辑输入框与作用域列表搜索框选区（不触发视口跟随重置）；任一存在有效选区时返回 `true`。
+    pub fn clear_selection(&mut self) -> bool {
+        let mut cleared = false;
         if let Some(edit) = self.editing.as_mut() {
+            cleared |= edit.input.has_selection();
             edit.input.clear_selection();
         }
+        cleared |= self.scope_list.search.has_selection();
+        self.scope_list.search.clear_selection();
+        cleared
     }
 
     /// 在 `at` 处插入一条记录并归一位置；返回插入条目在归一化后的下标。
     pub fn insert(&mut self, at: usize, mut record: TodoRecord) -> usize {
         let at = at.min(self.items.len());
         let id = record.id.clone();
+        record.workspace_key = self.active_scope.to_db_key();
         record.entry_date = self.selected_date.clone();
         record.position = at as i64;
         self.items.insert(at, record);
@@ -581,37 +626,44 @@ impl TodoPanel {
         let mut records = records;
         records.sort_by_key(|record| record.position);
         let today = self.today_date.clone();
+        let active_key = self.active_scope.to_db_key();
         for mut record in records {
-            if record.entry_date.is_empty() || record.entry_date == self.selected_date {
-                if let Some(existing) = self.items.iter_mut().find(|item| item.id == record.id) {
-                    existing.group_id = record.group_id;
-                    existing.status = record.status;
-                    existing.completed_date = record.completed_date;
-                    continue;
+            let scope = TodoScope::from_db_key(&record.workspace_key);
+            if scope == self.active_scope {
+                record.workspace_key = active_key.clone();
+                if record.entry_date.is_empty() || record.entry_date == self.selected_date {
+                    record.entry_date = self.selected_date.clone();
+                    restore_into_slice(&mut self.items, record);
+                } else {
+                    let date = record.entry_date.clone();
+                    let list = self.other_dates.entry(date).or_default();
+                    restore_into_slice(list, record);
                 }
-                record.entry_date = self.selected_date.clone();
-                let at = usize::try_from(record.position.max(0))
-                    .unwrap_or(usize::MAX)
-                    .min(self.items.len());
-                self.items.insert(at, record);
             } else {
-                let date = record.entry_date.clone();
-                let list = self.other_dates.entry(date).or_default();
-                if let Some(existing) = list.iter_mut().find(|item| item.id == record.id) {
-                    existing.group_id = record.group_id;
-                    existing.status = record.status;
-                    existing.completed_date = record.completed_date;
-                    continue;
-                }
-                let at = usize::try_from(record.position.max(0))
-                    .unwrap_or(usize::MAX)
-                    .min(list.len());
-                list.insert(at, record);
+                let date = if record.entry_date.is_empty() {
+                    self.selected_date.clone()
+                } else {
+                    record.entry_date.clone()
+                };
+                record.workspace_key = scope.to_db_key();
+                record.entry_date = date.clone();
+                let list = self
+                    .other_scopes
+                    .entry(scope)
+                    .or_default()
+                    .entry(date)
+                    .or_default();
+                restore_into_slice(list, record);
             }
         }
         self.normalize_positions();
         for (date, list) in &mut self.other_dates {
             normalize_slice_groups_and_positions(list, date, &today);
+        }
+        for dates in self.other_scopes.values_mut() {
+            for (date, list) in dates {
+                normalize_slice_groups_and_positions(list, date, &today);
+            }
         }
         self.item_rows.clear();
     }
@@ -639,6 +691,19 @@ impl TodoPanel {
         self.pending_g = pending;
         true
     }
+}
+
+fn restore_into_slice(list: &mut Vec<TodoRecord>, record: TodoRecord) {
+    if let Some(existing) = list.iter_mut().find(|item| item.id == record.id) {
+        existing.group_id = record.group_id;
+        existing.status = record.status;
+        existing.completed_date = record.completed_date;
+        return;
+    }
+    let at = usize::try_from(record.position.max(0))
+        .unwrap_or(usize::MAX)
+        .min(list.len());
+    list.insert(at, record);
 }
 
 #[cfg(test)]
