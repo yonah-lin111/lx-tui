@@ -1,6 +1,7 @@
 # Automation 局域网多主机 OpenClaw、Notice/Tasks 模态与底部 Todo 居中 — 代码评审报告 (`review.md`)
 
-- **评审范围**：工作区 `.worktrees/lan-openclaw-notice-todo`（分支 `feat/lan-openclaw-notice-todo` 相对 `dev` 的全部 10 个提交 + 当前未提交改动，涵盖多主机 OpenClaw、`Send: <Mode>`、两级 `/resume`、懒创建会话、`background_connect: false`、Notice 模态、Tasks 模态、零闪烁切换与底部 Todo 居中）。
+- **评审范围**：工作区 `.worktrees/lan-openclaw-notice-todo`（分支 `feat/lan-openclaw-notice-todo` 相对 `dev` 的全部 10 个提交 + 后续补充改动，涵盖多主机 OpenClaw、`Send: <Mode>`、两级 `/resume`、懒创建会话、`background_connect: false`、Notice 模态、Tasks 模态、零闪烁切换与底部 Todo 居中）。
+- **处置状态**：**全部 25 项问题已修复并随 `feat/lan-openclaw-notice-todo` 合入 `dev`（merge commit `6ebf411a`）；工作树、分支与隔离开发库均已移除。**
 - **评审方式**：委派 3 个并行只读 subagent 分别深度审计：
   1. 协议 / 配置 / 连接池 / 远程附件 / Web 设置后端与前端；
   2. `app/state` 与 `app/update` 状态机、多主机隔离与 Toast 归属规范；
@@ -203,9 +204,18 @@
 
 ---
 
-## 合并前特别注意事项（非本分支回归）
+## 合并落地记录（已完成）
 
-- 当前 `dev` 分支已合入 `feat/todo-workspace-binding`（`SCHEMA_VERSION = 38` 及 `todo_bar.rs` 的 `paint_area` 改进）。后续将 `feat/lan-openclaw-notice-todo` 合并回 `dev` 时，务必保留 `dev` 的 `SCHEMA_VERSION = 38` 与 `todo_bar.rs` 的 `paint_area`（在无滚动条时占满 `body.width`，避免 1 列 hover 与居中偏移）。
+- **合并提交**：`6ebf411a`（`merge: integrate LAN multi-host OpenClaw, notice center and on-demand connect`），合入 `dev` 后已移除 `.worktrees/lan-openclaw-notice-todo`、`feat/lan-openclaw-notice-todo` 分支与隔离开发库 `~/.lx-t-dev/db/worktrees/lan-openclaw-notice-todo-8312aa92`。
+- **冲突处置**（`Overlay` 体系双方各加变体，全部保留双方功能）：
+  - `src/app/overlay.rs`：`OverlayKind` / `Overlay` / `kind()` 同时保留 `MoveTodo` 与 `OpenClawNotice`、`OpenClawTasks`；
+  - `src/app/update/dialog.rs`：按键路由先 `MoveTodo` 后两个 OpenClaw 模态，各自独立 `return None`，`OverlayKind` 匹配合并两侧；`src/app/overlay/tests.rs` 同时断言三种 `kind()`；
+  - `src/event/mouse/{press,drag,wheel}.rs`、`src/ui/overlay.rs`：滚动条命中/拖拽/滚轮与渲染分派同时保留 `MoveTodo` 与两个 OpenClaw 模态；
+  - `src/ui/right_panel/prompt/todo_bar.rs`：保留 `dev` 的 `paint_area`（无滚动条时占满分割线内宽，消除右侧 1 列滚动条槽造成的偏左），内容块起点改由本分支的 `todo_block_start_x(paint_area, &layout.rows)` 计算；
+  - `src/ui/right_panel/prompt/todo_bar/tests.rs`：以本分支居中测试为主体，按 `paint_area` 语义修正两处期望值，并保留 `dev` 的 `single_item_centers_horizontally_within_container_width`。
+- **行数红线**：合并后 `src/event/mouse/drag.rs` 达 1029 行，已按职责拆出浮层滚动条拖拽 `src/event/mouse/drag/overlay.rs`（152 行），主文件降至 911 行。
+- **数据库**：本分支未触及 `src/db/mod.rs`，`dev` 的 `SCHEMA_VERSION = 38` 与 v38 迁移原样保留。
+- **合并后验证**：`cargo fmt`、`cargo clippy --all-targets -- -D warnings` 0 errors；`cargo test --lib` 6508 passed / 3 failed，3 项失败均为 `dev` 既有回归（`event::tests::workspace_history` 的 delete-missing 用例把当前进程工作区自动登记入历史，已在未合并的 `dev`（`887eb37e`）干净克隆中复现），与本特性无关；`tests/web_assets.rs` 6 passed。
 
 ---
 

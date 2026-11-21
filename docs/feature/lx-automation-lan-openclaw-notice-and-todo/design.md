@@ -9,7 +9,7 @@
   - [`docs/standards/code-writing-standards.md`](../../standards/code-writing-standards.md)
   - [`docs/standards/tui-design-requirements.md`](../../standards/tui-design-requirements.md)
   - [`docs/standards/html-assets.md`](../../standards/html-assets.md)
-- **当前状态**：已实现并通过代码评审（P1–P3 全量修复与定向验证通过），等待用户交互验收与合并确认
+- **当前状态**：**已合入 `dev`（merge commit `6ebf411a`）**；工作树 `.worktrees/lan-openclaw-notice-todo`、分支 `feat/lan-openclaw-notice-todo` 及其隔离开发库均已移除，P1–P3 全量评审修复与合并后定向验证通过
 - **需求范围**：
   1. **局域网多主机 OpenClaw 支持**：支持本机 + 多台局域网电脑的 OpenClaw Gateway 并行连接、Ed25519 设备身份签名与一次性配对审批、Web 设置页多主机管理与一键导入探测、TUI 分组 `/agent` 一键选择「电脑 + Agent」、两级 `/resume` 主机→会话切换、统一懒创建会话、默认按需建连（`background_connect: false`），以及面向远程主机的 `@文件 / @图片 / @文件夹` 智能传输与防失真链路；
   2. **OpenClaw 通知中心与居中管控模态**：取消独立窗口顶部自动弹出的单槽 `OpenClawAlert` 横幅，统一收纳至 `n notice` 与大尺寸手风琴模态 `Overlay::OpenClawNotice`；将 OpenClaw `/tasks` 三标签管控面板升级为居中大模态 `Overlay::OpenClawTasks`（对齐 `@` 面板视口滚动语义、轻高亮悬停、单点选中/二次点击触发、标准 thumb 拖拽滚动条与终态失败任务信息修正），同时消除切入 Automation 时的欢迎页引导卡闪现并常驻 `Send: <Mode>` 指示；

@@ -205,5 +205,7 @@
   - 全部生产 `.rs` 与 `.js` 文件严格 `< 1000` 行；
   - 受影响测试全绿（190 + 153 + 6 = 349 passed, 0 failed）；
   - 同步更新 `design.md`、`task.md`、`review.md` 与 `docs/standards/html-assets.md`。
-- [ ] **9.4 交付与人工确认**
-  - 交由用户在 `.worktrees/lan-openclaw-notice-todo` 运行 `cargo run` 进行 TUI 与 Web 设置页交互验收，确认后再决定提交与合并回 `dev`。
+- [x] **9.4 合并回 `dev` 与工作区清理**
+  - 经用户确认后合并 `feat/lan-openclaw-notice-todo` 回 `dev`（merge commit `6ebf411a`），保留 `dev` 的 `SCHEMA_VERSION = 38`、v38 迁移与 `todo_bar.rs` 的 `paint_area`，同时保留 `MoveTodo` 与 OpenClaw 两个模态的全部功能；
+  - 合并冲突处置记录见 [`review.md`](review.md) 的「合并落地记录」；`src/event/mouse/drag.rs` 拆分出 `src/event/mouse/drag/overlay.rs` 以满足 `< 1000` 行约束；
+  - 已移除 `.worktrees/lan-openclaw-notice-todo`、`feat/lan-openclaw-notice-todo` 分支与隔离开发库 `~/.lx-t-dev/db/worktrees/lan-openclaw-notice-todo-8312aa92`。
