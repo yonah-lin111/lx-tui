@@ -2,7 +2,7 @@
 
 > 特性目录：`docs/feature/todo-workspace-binding/`
 > 配套执行清单：[task.md](./task.md)
-> 状态：**已获批准，实施中**
+> 状态：**已在 `.worktrees/todo-workspace-binding`（`feat/todo-workspace-binding`）完成实施与测试验证，待用户 `cargo run` 验收并确认是否合入 `dev`**
 > 日期：2026-11-21
 > 项目：`/Users/yonah/projects/agent/lx-tui`
 > 代码检索：`codegraph`（indexed）+ `codebase-memory-mcp`（project `Users-yonah-projects-agent-lx-tui`，ready）

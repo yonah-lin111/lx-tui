@@ -326,7 +326,8 @@ fn slash_view<'a>(
         window_start: data.viewport,
         anchor_row: data.anchor_row,
         max_height,
-        title: Some(data.title),
+        // Todo 选择器顶栏直接展示 `Workspace │ Global` 双 Tab，省出标题列宽避免标准右栏把 Global 挤出。
+        title: data.tabs.is_none().then_some(data.title),
         tabs: data.tabs.as_ref().map(|t| &t[..]),
         right_title: None,
         footer: Some(text::COMMAND_PANEL_FOOTER),

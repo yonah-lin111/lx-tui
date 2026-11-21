@@ -492,7 +492,6 @@ fn todo_chooser_renders_tabs_active_style_and_hit_tests_including_narrow_widths(
     let header: String = (layout.rect.x..layout.rect.right())
         .map(|x| buf[(x, header_y)].symbol())
         .collect();
-    assert!(header.contains(text::TODO_PANEL_TITLE), "{header:?}");
     assert!(
         header.contains(text::TODO_CHOOSER_TAB_WORKSPACE),
         "{header:?}"
@@ -564,9 +563,9 @@ fn todo_chooser_renders_tabs_active_style_and_hit_tests_including_narrow_widths(
     );
 
     // 3. 窄宽下窗口滑移保证当前激活 Tab 可见并正确映射原始下标。
-    let narrow = Rect::new(0, 0, 28, 20);
+    let narrow = Rect::new(0, 0, 24, 20);
     let mut narrow_editor = Prompt::new(PaneId::from_raw_for_test(2));
-    narrow_editor.resize(28, 20);
+    narrow_editor.resize(24, 20);
     narrow_editor.insert_str("/addTodo");
     assert!(narrow_editor.slash_confirm());
     narrow_editor.set_todo_chooser_state(

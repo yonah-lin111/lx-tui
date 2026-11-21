@@ -174,10 +174,10 @@
 
 ### Phase 7：全量校验与行数审计
 
-- [ ] 运行格式化检查：`rtk cargo fmt --check`
-- [ ] 运行 Lint 检查：`rtk cargo clippy --all-targets -- -D warnings`
-- [ ] 运行测试套件：`rtk cargo test`
-- [ ] 执行单文件行数审计，确认所有改动/新增生产文件 ≤ 1000 行、测试文件 ≤ 1500 行，且无 `unwrap()`/`expect()` 与中文 UI 文案泄漏。
+- [x] 运行格式化检查：`rtk cargo fmt --check`
+- [x] 运行 Lint 检查：`rtk cargo clippy --all-targets -- -D warnings`
+- [x] 运行测试套件：`rtk cargo test`
+- [x] 执行单文件行数审计，确认所有改动/新增生产文件 ≤ 1000 行、测试文件 ≤ 1500 行，且无 `unwrap()`/`expect()` 与中文 UI 文案泄漏。
 - [ ] 汇总变更与风险，交由用户 `cargo run` 验收 TUI 交互与外观。
 
 ---
