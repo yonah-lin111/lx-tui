@@ -1,13 +1,15 @@
 //! Prompt 底部固定 Todo 栏渲染与几何命中单元测试。
 
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::Rect;
 
-use crate::app::prompt::geometry::{PROMPT_TODO_TEXT_OFFSET, bound_todo_layout};
+use crate::app::prompt::geometry::{
+    BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GROUP_BRANCH_WIDTH, bound_todo_layout,
+};
 use crate::app::state::todo::ResolvedTodoBinding;
 use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 
-use super::{TodoBarRender, collapse_rect, render};
+use super::{TodoBarRender, collapse_rect, render, todo_block_start_x};
 
 fn line_string(buf: &Buffer, area: Rect, y: u16) -> String {
     (area.x..area.right())
@@ -76,11 +78,18 @@ fn renders_group_tree_and_collapse_button() {
     assert!(btn_cell.modifier.contains(ratatui::style::Modifier::BOLD));
     assert!(!btn_cell.modifier.contains(ratatui::style::Modifier::DIM));
 
-    // 正文区不再绘制状态框与优先级徽标，树形连接符紧贴左缘（列偏移 1）。
+    // 正文区不再绘制状态框与优先级徽标，整块水平居中（max_width = 3 + 11 = 14，offset = (37 - 14) / 2 = 11）。
+    assert_eq!(todo_block_start_x(area, &layout.rows), area.x + 11);
     let row0 = line_string(&buf, area, area.y);
     let row1 = line_string(&buf, area, area.y + 1);
-    assert!(row0.starts_with(" ┌─ First step"), "{row0}");
-    assert!(row1.starts_with(" └─ Second step"), "{row1}");
+    assert!(
+        row0.starts_with(&format!("{:11}┌─ First step", "")),
+        "{row0}"
+    );
+    assert!(
+        row1.starts_with(&format!("{:11}└─ Second step", "")),
+        "{row1}"
+    );
     assert!(!row0.contains("[~]") && !row0.contains("P0"), "{row0}");
 }
 
@@ -277,16 +286,436 @@ fn hover_cjk_wide_char_preserves_skip_and_in_progress_cyan_and_un_dimmed_collaps
     assert_eq!(status_cell.symbol(), "[");
     assert_eq!(status_cell.fg, Color::Cyan);
 
-    // 3. CJK 宽字符从 PROMPT_TODO_TEXT_OFFSET 起绘，不破坏续格 Skip 标记，保留 Cyan 前景与悬停底色。
-    let text_x = area.x + PROMPT_TODO_TEXT_OFFSET;
+    // 3. CJK 宽字符从整块居中起始列起绘（width = 12，offset = (37 - 12) / 2 = 12），
+    //    不破坏续格 Skip 标记，保留 Cyan 前景与整行悬停底色。
+    let text_x = todo_block_start_x(area, &layout.rows);
+    assert_eq!(text_x, area.x + 12);
     let first_cjk = &buf[(text_x, area.y)];
     let trailing = &buf[(text_x + 1, area.y)];
     assert_eq!(first_cjk.symbol(), "修");
     assert_eq!(first_cjk.fg, Color::Cyan);
     assert_eq!(first_cjk.bg, Color::Indexed(240));
+    assert_eq!(buf[(area.x, area.y)].bg, Color::Indexed(240));
+    assert_eq!(buf[(area.right() - 1, area.y)].bg, Color::Indexed(240));
     assert_eq!(
         trailing.diff_option,
-        ratatui::buffer::CellDiffOption::Skip,
+        CellDiffOption::Skip,
         "CJK wide character trailing cell must be marked Skip so ratatui diff does not overwrite it"
+    );
+}
+
+#[test]
+fn centers_single_item_horizontally() {
+    let panel = Rect::new(0, 0, 40, 10);
+    let divider = Rect::new(1, 5, 38, 1);
+    let area = Rect::new(1, 6, 37, 1);
+    let mut r = TodoRecord::new_on(
+        "2026-11-18",
+        "Write tests",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    );
+    r.id = "s1".into();
+    let resolved = ResolvedTodoBinding::Item {
+        date: "2026-11-18".into(),
+        record: r,
+    };
+    let layout = bound_todo_layout(&resolved, area.width);
+    let mut buf = Buffer::empty(panel);
+    render(
+        &mut buf,
+        &TodoBarRender {
+            panel,
+            divider,
+            area: Some(area),
+            resolved: &resolved,
+            layout: &layout,
+            scroll: 0,
+            visible_rows: 1,
+            collapsed: false,
+            focused: false,
+            hover: None,
+        },
+    );
+
+    // "Write tests" 宽 11，offset = (37 - 11) / 2 = 13。
+    assert_eq!(todo_block_start_x(area, &layout.rows), area.x + 13);
+    let row0 = line_string(&buf, area, area.y);
+    assert_eq!(row0, format!("{:13}Write tests{:13}", "", ""));
+}
+
+#[test]
+fn centers_multiline_wrapped_block_by_widest_row() {
+    let panel = Rect::new(0, 0, 32, 10);
+    let divider = Rect::new(1, 4, 30, 1);
+    let area = Rect::new(1, 5, 30, 3);
+    let mut r = TodoRecord::new_on(
+        "2026-11-18",
+        "alpha beta gamma\nok",
+        TodoStatus::Todo,
+        TodoPriority::P2,
+        0,
+    );
+    r.id = "m1".into();
+    let resolved = ResolvedTodoBinding::Item {
+        date: "2026-11-18".into(),
+        record: r,
+    };
+    let layout = bound_todo_layout(&resolved, area.width);
+    assert_eq!(layout.rows.len(), 2);
+    let mut buf = Buffer::empty(panel);
+    render(
+        &mut buf,
+        &TodoBarRender {
+            panel,
+            divider,
+            area: Some(area),
+            resolved: &resolved,
+            layout: &layout,
+            scroll: 0,
+            visible_rows: 2,
+            collapsed: false,
+            focused: false,
+            hover: None,
+        },
+    );
+
+    // 最宽行 "alpha beta gamma" 宽 16，offset = (30 - 16) / 2 = 7；
+    // 次行 "ok" 与首行保持同一左沿（offset 7），而非按单行自身居中到 offset 14。
+    assert_eq!(todo_block_start_x(area, &layout.rows), area.x + 7);
+    let row0 = line_string(&buf, area, area.y);
+    let row1 = line_string(&buf, area, area.y + 1);
+    assert_eq!(row0, format!("{:7}alpha beta gamma{:7}", "", ""));
+    assert_eq!(row1, format!("{:7}ok{:21}", "", ""));
+
+    // 软折行场景同样按最宽视觉行对齐整块左沿。
+    let wrap_panel = Rect::new(0, 0, 18, 8);
+    let wrap_divider = Rect::new(1, 4, 16, 1);
+    let wrap_area = Rect::new(1, 5, 16, 2);
+    let mut r_wrap = TodoRecord::new_on(
+        "2026-11-18",
+        "123456789012345tail",
+        TodoStatus::Todo,
+        TodoPriority::P2,
+        0,
+    );
+    r_wrap.id = "m2".into();
+    let wrap_resolved = ResolvedTodoBinding::Item {
+        date: "2026-11-18".into(),
+        record: r_wrap,
+    };
+    let wrap_layout = bound_todo_layout(&wrap_resolved, wrap_area.width);
+    assert_eq!(wrap_layout.rows.len(), 2);
+    let mut wrap_buf = Buffer::empty(wrap_panel);
+    render(
+        &mut wrap_buf,
+        &TodoBarRender {
+            panel: wrap_panel,
+            divider: wrap_divider,
+            area: Some(wrap_area),
+            resolved: &wrap_resolved,
+            layout: &wrap_layout,
+            scroll: 0,
+            visible_rows: 2,
+            collapsed: false,
+            focused: false,
+            hover: None,
+        },
+    );
+    assert_eq!(
+        todo_block_start_x(wrap_area, &wrap_layout.rows),
+        wrap_area.x
+    );
+    assert_eq!(
+        line_string(&wrap_buf, wrap_area, wrap_area.y),
+        "123456789012345 "
+    );
+    assert_eq!(
+        line_string(&wrap_buf, wrap_area, wrap_area.y + 1),
+        "tail            "
+    );
+}
+
+#[test]
+fn centers_grouped_three_items_and_continuation_with_aligned_connectors() {
+    let panel = Rect::new(0, 0, 40, 12);
+    let divider = Rect::new(1, 5, 38, 1);
+    let area = Rect::new(1, 6, 37, 4);
+    let mut g1 = TodoRecord::new_on(
+        "2026-11-18",
+        "Step one\ncont",
+        TodoStatus::Todo,
+        TodoPriority::P2,
+        0,
+    );
+    g1.id = "g1".into();
+    let mut g2 = TodoRecord::new_on(
+        "2026-11-18",
+        "Middle step longer",
+        TodoStatus::InProgress,
+        TodoPriority::P0,
+        1,
+    );
+    g2.id = "g2".into();
+    let mut g3 = TodoRecord::new_on("2026-11-18", "Done", TodoStatus::Done, TodoPriority::P1, 2);
+    g3.id = "g3".into();
+    let resolved = ResolvedTodoBinding::Group {
+        date: "2026-11-18".into(),
+        group_id: "grp-3".into(),
+        records: vec![g1, g2, g3],
+    };
+    let layout = bound_todo_layout(&resolved, area.width);
+    assert_eq!(layout.rows.len(), 4);
+    let mut buf = Buffer::empty(panel);
+    render(
+        &mut buf,
+        &TodoBarRender {
+            panel,
+            divider,
+            area: Some(area),
+            resolved: &resolved,
+            layout: &layout,
+            scroll: 0,
+            visible_rows: 4,
+            collapsed: false,
+            focused: true,
+            hover: None,
+        },
+    );
+
+    // 最宽行 "├─ Middle step longer" 宽 3 + 18 = 21，offset = (37 - 21) / 2 = 8。
+    let block_x = todo_block_start_x(area, &layout.rows);
+    assert_eq!(block_x, area.x + 8);
+    assert_eq!(buf[(block_x, area.y)].symbol(), "┌");
+    assert_eq!(buf[(block_x, area.y + 1)].symbol(), "│");
+    assert_eq!(buf[(block_x, area.y + 2)].symbol(), "├");
+    assert_eq!(buf[(block_x, area.y + 3)].symbol(), "└");
+
+    let text_x = block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH;
+    assert_eq!(buf[(text_x, area.y)].symbol(), "S");
+    assert_eq!(buf[(text_x, area.y + 1)].symbol(), "c");
+    assert_eq!(buf[(text_x, area.y + 2)].symbol(), "M");
+    assert_eq!(buf[(text_x, area.y + 3)].symbol(), "D");
+
+    assert_eq!(
+        line_string(&buf, area, area.y),
+        format!("{:8}┌─ Step one{:18}", "", "")
+    );
+    assert_eq!(
+        line_string(&buf, area, area.y + 1),
+        format!("{:8}│  cont{:22}", "", "")
+    );
+    assert_eq!(
+        line_string(&buf, area, area.y + 2),
+        format!("{:8}├─ Middle step longer{:8}", "", "")
+    );
+    assert_eq!(
+        line_string(&buf, area, area.y + 3),
+        format!("{:8}└─ Done{:22}", "", "")
+    );
+}
+
+#[test]
+fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
+    // 1. 窄宽度聚合组（area 宽 4，连接符 3 列 + CJK 2 列 = 5 > 4）：回落左沿且不在末列写出半个中文字符。
+    let panel = Rect::new(0, 0, 6, 9);
+    let divider = Rect::new(1, 4, 4, 1);
+    let area = Rect::new(1, 5, 4, 2);
+    let mut g1 = TodoRecord::new_on("2026-11-18", "中文", TodoStatus::Todo, TodoPriority::P1, 0);
+    g1.id = "c1".into();
+    let mut g2 = TodoRecord::new_on("2026-11-18", "a", TodoStatus::Todo, TodoPriority::P2, 1);
+    g2.id = "c2".into();
+    let resolved = ResolvedTodoBinding::Group {
+        date: "2026-11-18".into(),
+        group_id: "narrow-cjk".into(),
+        records: vec![g1, g2],
+    };
+    let layout = bound_todo_layout(&resolved, area.width);
+    assert_eq!(todo_block_start_x(area, &layout.rows), area.x);
+
+    let mut buf = Buffer::empty(panel);
+    render(
+        &mut buf,
+        &TodoBarRender {
+            panel,
+            divider,
+            area: Some(area),
+            resolved: &resolved,
+            layout: &layout,
+            scroll: 0,
+            visible_rows: 2,
+            collapsed: false,
+            focused: false,
+            hover: None,
+        },
+    );
+    assert_eq!(buf[(area.x, area.y)].symbol(), "┌");
+    assert_eq!(buf[(area.x + 1, area.y)].symbol(), "─");
+    assert_eq!(buf[(area.x + 2, area.y)].symbol(), " ");
+    assert_eq!(buf[(area.x + 3, area.y)].symbol(), " ");
+    assert_ne!(buf[(area.x + 3, area.y)].diff_option, CellDiffOption::Skip);
+
+    // 2. 单条右边界 CJK 裁剪："a中文" 在宽 3 内容区仅绘制 "a中"（带 Skip），"文" 被安全截掉。
+    let single_panel = Rect::new(0, 0, 5, 6);
+    let single_divider = Rect::new(1, 3, 3, 1);
+    let single_area = Rect::new(1, 4, 3, 1);
+    let single_resolved = ResolvedTodoBinding::Item {
+        date: "2026-11-18".into(),
+        record: TodoRecord::new_on("2026-11-18", "a中文", TodoStatus::Todo, TodoPriority::P1, 0),
+    };
+    let single_layout = BoundTodoLayout {
+        rows: vec![BoundTodoRow::Item {
+            text: "a中文".into(),
+            status: TodoStatus::Todo,
+            grouped: false,
+            branch: "",
+        }],
+    };
+    assert_eq!(
+        todo_block_start_x(single_area, &single_layout.rows),
+        single_area.x
+    );
+    let mut single_buf = Buffer::empty(single_panel);
+    render(
+        &mut single_buf,
+        &TodoBarRender {
+            panel: single_panel,
+            divider: single_divider,
+            area: Some(single_area),
+            resolved: &single_resolved,
+            layout: &single_layout,
+            scroll: 0,
+            visible_rows: 1,
+            collapsed: false,
+            focused: false,
+            hover: None,
+        },
+    );
+    assert_eq!(single_buf[(single_area.x, single_area.y)].symbol(), "a");
+    assert_eq!(
+        single_buf[(single_area.x + 1, single_area.y)].symbol(),
+        "中"
+    );
+    assert_eq!(
+        single_buf[(single_area.x + 2, single_area.y)].diff_option,
+        CellDiffOption::Skip
+    );
+
+    // 3. 极窄 1 列宽容纳不下双宽字符时整字跳过，不写入半格字也不越界。
+    let tiny_area = Rect::new(1, 4, 1, 1);
+    let tiny_layout = BoundTodoLayout {
+        rows: vec![BoundTodoRow::Item {
+            text: "中".into(),
+            status: TodoStatus::Todo,
+            grouped: false,
+            branch: "",
+        }],
+    };
+    assert_eq!(
+        todo_block_start_x(tiny_area, &tiny_layout.rows),
+        tiny_area.x
+    );
+    let mut tiny_buf = Buffer::empty(Rect::new(0, 0, 3, 6));
+    render(
+        &mut tiny_buf,
+        &TodoBarRender {
+            panel: Rect::new(0, 0, 3, 6),
+            divider: Rect::new(1, 3, 1, 1),
+            area: Some(tiny_area),
+            resolved: &single_resolved,
+            layout: &tiny_layout,
+            scroll: 0,
+            visible_rows: 1,
+            collapsed: false,
+            focused: false,
+            hover: None,
+        },
+    );
+    assert_eq!(tiny_buf[(tiny_area.x, tiny_area.y)].symbol(), " ");
+}
+
+#[test]
+fn scroll_keeps_block_start_x_invariant_across_scroll_offsets() {
+    let panel = Rect::new(0, 0, 40, 10);
+    let divider = Rect::new(1, 5, 38, 1);
+    let area = Rect::new(1, 6, 37, 2);
+    let mut g1 = TodoRecord::new_on(
+        "2026-11-18",
+        "Very long first group item",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    );
+    g1.id = "sc1".into();
+    let mut g2 = TodoRecord::new_on("2026-11-18", "mid", TodoStatus::Todo, TodoPriority::P2, 1);
+    g2.id = "sc2".into();
+    let mut g3 = TodoRecord::new_on(
+        "2026-11-18",
+        "a",
+        TodoStatus::InProgress,
+        TodoPriority::P0,
+        2,
+    );
+    g3.id = "sc3".into();
+    let mut g4 = TodoRecord::new_on("2026-11-18", "b", TodoStatus::Done, TodoPriority::P2, 3);
+    g4.id = "sc4".into();
+    let resolved = ResolvedTodoBinding::Group {
+        date: "2026-11-18".into(),
+        group_id: "scroll-grp".into(),
+        records: vec![g1, g2, g3, g4],
+    };
+    let layout = bound_todo_layout(&resolved, area.width);
+    assert_eq!(layout.rows.len(), 4);
+
+    // 整份 layout.rows 最宽行 "┌─ Very long first group item" 宽 29，offset = (37 - 29) / 2 = 4。
+    let expected_block_x = area.x + 4;
+    assert_eq!(todo_block_start_x(area, &layout.rows), expected_block_x);
+
+    let mut top_buf = Buffer::empty(panel);
+    render(
+        &mut top_buf,
+        &TodoBarRender {
+            panel,
+            divider,
+            area: Some(area),
+            resolved: &resolved,
+            layout: &layout,
+            scroll: 0,
+            visible_rows: 2,
+            collapsed: false,
+            focused: true,
+            hover: None,
+        },
+    );
+    assert_eq!(top_buf[(expected_block_x, area.y)].symbol(), "┌");
+    assert_eq!(top_buf[(expected_block_x, area.y + 1)].symbol(), "├");
+
+    // 滚动到仅含极短条目 ("a", "b") 的底部切片时，起始列仍保持 area.x + 4 不左右抖动。
+    let mut bottom_buf = Buffer::empty(panel);
+    render(
+        &mut bottom_buf,
+        &TodoBarRender {
+            panel,
+            divider,
+            area: Some(area),
+            resolved: &resolved,
+            layout: &layout,
+            scroll: 2,
+            visible_rows: 2,
+            collapsed: false,
+            focused: true,
+            hover: None,
+        },
+    );
+    assert_eq!(bottom_buf[(expected_block_x, area.y)].symbol(), "├");
+    assert_eq!(bottom_buf[(expected_block_x, area.y + 1)].symbol(), "└");
+    assert_eq!(
+        line_string(&bottom_buf, area, area.y),
+        format!("{:4}├─ a{:29}", "", "")
+    );
+    assert_eq!(
+        line_string(&bottom_buf, area, area.y + 1),
+        format!("{:4}└─ b{:29}", "", "")
     );
 }

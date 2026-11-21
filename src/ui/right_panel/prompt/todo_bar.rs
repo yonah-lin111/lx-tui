@@ -1,13 +1,11 @@
-//! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线（`todo · [ ] · P(n)`）、`[▼]`/`[▲]` 折叠按钮、全宽单条/聚合组树形条目与滚动条。
+//! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线（`todo · [ ] · P(n)`）、`[▼]`/`[▲]` 折叠按钮、内容块水平居中单条/聚合组树形条目与滚动条。
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::prompt::geometry::{
-    BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GROUP_TEXT_OFFSET, PROMPT_TODO_TEXT_OFFSET,
-};
+use crate::app::prompt::geometry::{BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GROUP_BRANCH_WIDTH};
 use crate::app::state::PromptTodoHover;
 use crate::app::state::todo::ResolvedTodoBinding;
 use crate::db::todo::{TodoPriority, TodoStatus};
@@ -115,6 +113,7 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     }
 
     let body_hovered = hover == Some(PromptTodoHover::Body);
+    let block_x = todo_block_start_x(area, &layout.rows);
     let start = scroll.min(layout.rows.len().saturating_sub(visible_rows));
     for (offset, visual) in layout
         .rows
@@ -147,18 +146,42 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
             Style::default()
         };
         if *grouped && !branch.is_empty() {
-            let branch_x = area.x.saturating_add(PROMPT_TODO_TEXT_OFFSET);
             let conn_style = row_bg.patch(style::todo_group_connector(*status));
-            paint_text_in(buf, branch_x, y, branch, conn_style, area.right());
+            paint_text_in(buf, block_x, y, branch, conn_style, area.right());
         }
-        let text_x = area.x.saturating_add(if *grouped {
-            PROMPT_TODO_GROUP_TEXT_OFFSET
+        let text_x = if *grouped {
+            block_x.saturating_add(PROMPT_TODO_GROUP_BRANCH_WIDTH)
         } else {
-            PROMPT_TODO_TEXT_OFFSET
-        });
+            block_x
+        };
         let content_style = row_bg.patch(text_style(*status));
         paint_text_in(buf, text_x, y, row_text, content_style, area.right());
     }
+}
+
+/// 计算 Todo 内容块在 `area` 内的整体水平居中起始列。
+///
+/// 按整份 `layout.rows` 的最大视觉行宽计算（而非仅可见切片），确保上下滚动时整块不左右抖动；
+/// 聚合组将 3 列树形连接符纳入整块宽度，保证 `┌─ / ├─ / └─ / │` 垂直对齐。
+fn todo_block_start_x(area: Rect, rows: &[BoundTodoRow]) -> u16 {
+    let max_width = rows
+        .iter()
+        .filter_map(|row| match row {
+            BoundTodoRow::Item { text, grouped, .. } => {
+                let prefix = if *grouped {
+                    usize::from(PROMPT_TODO_GROUP_BRANCH_WIDTH)
+                } else {
+                    0
+                };
+                Some(prefix.saturating_add(text.width()))
+            }
+            BoundTodoRow::Missing => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let block_w = u16::try_from(max_width).unwrap_or(u16::MAX).min(area.width);
+    area.x
+        .saturating_add(area.width.saturating_sub(block_w) / 2)
 }
 
 /// 在 `├…┤` 分割线上按紧凑格式绘制 `todo · [ ] · P(n)`；
