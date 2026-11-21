@@ -1,21 +1,30 @@
-//! OpenClaw 3 标签 `/tasks` 面板与焦点感知通知路由单元测试。
+//! OpenClaw 3 标签 `/tasks` 面板、全模式焦点感知 Notice 队列与跨主机跳转单元测试。
 
-use crate::app::actions::LxInput;
+use crate::app::actions::{LxInput, OverlayKey};
 use crate::app::effects::Effect;
-use crate::app::state::{LxEntry, OpenClawTaskScope, OpenClawTaskTab, SlashCommand, SlashPanel};
+use crate::app::overlay::Overlay;
+use crate::app::state::{
+    AppState, LxEntry, MAX_OPENCLAW_NOTICES, OpenClawNoticeKind, OpenClawTaskScope,
+    OpenClawTaskTab, SlashCommand, SlashPanel,
+};
+use crate::app::toast::ToastKind;
 use crate::app::update::{
-    apply_lx_input, apply_slash_command, handle_openclaw_event, jump_to_openclaw_alert,
+    apply_lx_input, apply_overlay_key, apply_slash_command, clear_all_notices,
+    dismiss_notice_by_id, handle_openclaw_event, open_notice_by_id, open_openclaw_notice_modal,
     set_lx_entry,
 };
-use crate::config::openclaw::LOCAL_GATEWAY_ID;
+use crate::config::openclaw::{LOCAL_GATEWAY_ID, OpenClawGatewayProfile};
 use crate::openclaw::{
-    OpenClawCronJob, OpenClawEvent, OpenClawHistoryPage, OpenClawRpcResult, OpenClawTaskRow,
+    GatewayOpenClawEvent, OpenClawAgentInfo, OpenClawConnStatus, OpenClawCronJob,
+    OpenClawDisconnectReason, OpenClawEvent, OpenClawHistoryPage, OpenClawRpcResult,
+    OpenClawTaskRow,
 };
+use crate::ui::text;
 
 use super::tests::{automation_state, local_event};
 
 #[test]
-fn focus_aware_notification_routing_and_jump() {
+fn focus_aware_notice_routing_queues_across_modes_and_dedups_active_session() {
     let (mut state, pane) = automation_state();
     state
         .pane_mut_anywhere(pane)
@@ -35,7 +44,7 @@ fn focus_aware_notification_routing_and_jump() {
     ));
     state.effects.clear();
 
-    // 1. 应用在焦 + 正停在目标会话内 -> 静默同步历史，不弹顶部横幅
+    // 1. 应用在焦 + 正停在目标会话内 -> 静默同步历史，不入 Notice 队列
     state.app_focused = true;
     assert!(handle_openclaw_event(
         &mut state,
@@ -49,7 +58,11 @@ fn focus_aware_notification_routing_and_jump() {
             next_run_at_ms: None,
         })
     ));
-    assert!(state.openclaw_alert.is_none(), "同会话不弹横幅");
+    assert!(state.openclaw_notices.is_empty(), "同会话不入 Notice 队列");
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawLoadHistory { session_key, silent: false, .. } if session_key == "agent:main:active-1"
+    )));
     assert!(
         !state
             .effects
@@ -57,25 +70,34 @@ fn focus_aware_notification_routing_and_jump() {
             .any(|e| matches!(e, Effect::SendDesktopNotification { .. }))
     );
 
-    // 2. 外层多窗格工作区宿主（standalone_lx = false）在焦 + 切到 Native 模式 -> 记未读，但不弹跨窗格横幅
+    // 2. 外层多窗格工作区宿主（standalone_lx = false）在焦 + 切到 Native 模式 -> 记未读且入队 Notice（最新在前）
     set_lx_entry(&mut state, pane, LxEntry::Native);
     state.effects.clear();
+    let full_multiline_body = "  Line 1: first line\nLine 2: second line with details  ";
     assert!(handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::CronEvent {
             job_id: "job-host".into(),
             action: "finished".into(),
-            status: Some("ok".into()),
-            summary: Some("Quiet in host".into()),
+            status: Some("timeout".into()),
+            summary: Some(full_multiline_body.into()),
             job_name: Some("HostCron".into()),
             session_key: Some("agent:lily:host-1".into()),
             next_run_at_ms: None,
         })
     ));
-    assert!(
-        state.openclaw_alert.is_none(),
-        "外层 lx-tui 宿主禁止弹出跨窗格 OpenClawAlert"
+    assert_eq!(state.openclaw_notices.len(), 1, "工作区模式同样收纳 Notice");
+    let notice0 = &state.openclaw_notices[0];
+    assert_eq!(notice0.kind, OpenClawNoticeKind::CronFailed);
+    assert_eq!(notice0.gateway_id, LOCAL_GATEWAY_ID);
+    assert_eq!(notice0.gateway_name, "Local");
+    assert_eq!(notice0.title, "HostCron");
+    assert_eq!(
+        notice0.body, full_multiline_body,
+        "完整原文不得做截断或去空白"
     );
+    assert!(notice0.has_target_session);
+    assert_eq!(notice0.session_key.as_deref(), Some("agent:lily:host-1"));
     assert_eq!(
         state
             .openclaw
@@ -86,7 +108,7 @@ fn focus_aware_notification_routing_and_jump() {
         Some(&1)
     );
 
-    // 3. 独立单窗口 lx（standalone_lx = true）在焦 -> 弹顶部应用内提醒横幅 + 记未读
+    // 3. 独立单窗口 lx（standalone_lx = true）在焦 -> 同样头插队列并保留历史条目
     state.standalone_lx = true;
     state.effects.clear();
     assert!(handle_openclaw_event(
@@ -101,22 +123,18 @@ fn focus_aware_notification_routing_and_jump() {
             next_run_at_ms: None,
         })
     ));
-    let alert = state.openclaw_alert.as_ref().expect("in-app alert");
-    assert_eq!(alert.title, "Break");
-    assert_eq!(alert.body, "Stand up and stretch!");
+    assert_eq!(state.openclaw_notices.len(), 2);
+    assert_eq!(state.openclaw_notices[0].title, "Break");
     assert_eq!(
-        state
-            .openclaw
-            .gateway(LOCAL_GATEWAY_ID)
-            .expect("gw")
-            .unread_sessions
-            .get("agent:lily:remind-2"),
-        Some(&1)
+        state.openclaw_notices[0].kind,
+        OpenClawNoticeKind::CronFinished
     );
+    assert_eq!(state.openclaw_notices[1].title, "HostCron");
+    let break_id = state.openclaw_notices[0].id;
 
-    // 一键跳转回 Automation 并加载目标会话
-    assert!(jump_to_openclaw_alert(&mut state));
-    assert!(state.openclaw_alert.is_none());
+    // 打开该 Notice -> 移除并减数、切回 Automation、加载目标会话、清除未读
+    assert!(open_notice_by_id(&mut state, Some(pane), break_id));
+    assert_eq!(state.openclaw_notices.len(), 1);
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").lx.entry,
         LxEntry::Automation
@@ -129,11 +147,16 @@ fn focus_aware_notification_routing_and_jump() {
             .unread_sessions
             .get("agent:lily:remind-2"),
         None,
-        "跳转后清除未读"
+        "打开后清除未读"
     );
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawLoadHistory { session_key, silent: false, .. } if session_key == "agent:lily:remind-2"
+        Effect::OpenClawLoadHistory {
+            session_key,
+            silent: false,
+            fallback_new_session_on_missing: true,
+            ..
+        } if session_key == "agent:lily:remind-2"
     )));
     assert!(handle_openclaw_event(
         &mut state,
@@ -162,9 +185,10 @@ fn focus_aware_notification_routing_and_jump() {
         Some("openclaw:local:agent:lily:remind-2")
     );
 
-    // 4. 普通聊天回复（session.message）无论是否失焦都不得弹横幅或 OS 通知
+    // 4. 普通聊天回复（session.message）无论是否失焦都不得入队或发 OS 通知
     state.app_focused = false;
     state.effects.clear();
+    let count_before_msg = state.openclaw_notices.len();
     assert!(!handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::SessionMessage {
@@ -176,7 +200,7 @@ fn focus_aware_notification_routing_and_jump() {
             sender_is_owner: false,
         })
     ));
-    assert!(state.openclaw_alert.is_none());
+    assert_eq!(state.openclaw_notices.len(), count_before_msg);
     assert_eq!(
         state
             .openclaw
@@ -194,7 +218,7 @@ fn focus_aware_notification_routing_and_jump() {
         "普通聊天回复不得触发桌面通知"
     );
 
-    // 5. TaskEvent 仅在首次进入终态时触发提醒（失焦走 OS 通知，standalone 在焦弹横幅，重复终态去重）
+    // 5. TaskEvent 仅在首次进入终态时触发提醒（失焦同时发 OS 通知与入队 Notice；重复终态去重）
     state.effects.clear();
     assert!(handle_openclaw_event(
         &mut state,
@@ -217,6 +241,7 @@ fn focus_aware_notification_routing_and_jump() {
         })
     ));
     assert!(state.effects.is_empty(), "非终态任务不得触发提醒");
+    assert_eq!(state.openclaw_notices.len(), 1);
 
     assert!(handle_openclaw_event(
         &mut state,
@@ -238,21 +263,18 @@ fn focus_aware_notification_routing_and_jump() {
             }),
         })
     ));
+    assert_eq!(state.openclaw_notices.len(), 2);
     assert_eq!(
-        state
-            .openclaw
-            .gateway(LOCAL_GATEWAY_ID)
-            .expect("gw")
-            .unread_sessions
-            .get("agent:amy:bg-3"),
-        Some(&1)
+        state.openclaw_notices[0].kind,
+        OpenClawNoticeKind::TaskCompleted
     );
+    assert_eq!(state.openclaw_notices[0].body, "All checks passed");
     assert!(state.effects.iter().any(|e| matches!(
         e,
         Effect::SendDesktopNotification { body, .. } if body == "All checks passed"
     )));
 
-    // 重复相同终态不得再次弹出
+    // 重复相同终态不得再次入队
     state.app_focused = true;
     state.effects.clear();
     assert!(handle_openclaw_event(
@@ -275,9 +297,9 @@ fn focus_aware_notification_routing_and_jump() {
             }),
         })
     ));
-    assert!(state.openclaw_alert.is_none(), "重复终态不得重复提醒");
+    assert_eq!(state.openclaw_notices.len(), 2, "重复终态不得重复入队");
 
-    // standalone_lx 下新失败任务进入终态弹出横幅
+    // 无 session_key 的失败任务标记 has_target_session = false
     assert!(handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::TaskEvent {
@@ -288,8 +310,8 @@ fn focus_aware_notification_routing_and_jump() {
                 title: "Sync".into(),
                 status: "failed".into(),
                 agent_id: Some("amy".into()),
-                session_key: Some("agent:amy:bg-4".into()),
-                summary: Some("Network error".into()),
+                session_key: None,
+                summary: Some("Model idle timeout".into()),
                 progress: None,
                 started_at_ms: Some(100),
                 updated_at_ms: Some(400),
@@ -298,11 +320,353 @@ fn focus_aware_notification_routing_and_jump() {
             }),
         })
     ));
-    let task_alert = state
-        .openclaw_alert
-        .as_ref()
-        .expect("standalone task alert");
-    assert_eq!(task_alert.body, "Network error");
+    assert_eq!(state.openclaw_notices.len(), 3);
+    let newest = &state.openclaw_notices[0];
+    assert_eq!(newest.kind, OpenClawNoticeKind::TaskFailed);
+    assert_eq!(newest.body, "Model idle timeout");
+    assert!(!newest.has_target_session);
+}
+
+#[test]
+fn notice_queue_caps_at_50_shifts_open_dialog_and_respects_in_app_toggle() {
+    let (mut state, _) = automation_state();
+    state.openclaw_config.in_app_alerts = false;
+    assert!(handle_openclaw_event(
+        &mut state,
+        local_event(OpenClawEvent::CronEvent {
+            job_id: "j0".into(),
+            action: "finished".into(),
+            status: Some("ok".into()),
+            summary: Some("ignored".into()),
+            job_name: Some("Disabled".into()),
+            session_key: None,
+            next_run_at_ms: None,
+        })
+    ));
+    assert!(state.openclaw_notices.is_empty());
+
+    state.openclaw_config.in_app_alerts = true;
+    for i in 1..=55 {
+        assert!(handle_openclaw_event(
+            &mut state,
+            local_event(OpenClawEvent::CronEvent {
+                job_id: format!("j-{i}"),
+                action: "finished".into(),
+                status: Some("ok".into()),
+                summary: Some(format!("body-{i}")),
+                job_name: Some(format!("job-{i}")),
+                session_key: None,
+                next_run_at_ms: None,
+            })
+        ));
+    }
+    assert_eq!(state.openclaw_notices.len(), MAX_OPENCLAW_NOTICES);
+    assert_eq!(state.openclaw_notices[0].title, "job-55");
+    assert_eq!(state.openclaw_notices[49].title, "job-6");
+
+    // 模态打开且高亮第 2 项时新通知到达 -> 高亮下标顺移保持指向原条目
+    assert!(open_openclaw_notice_modal(&mut state, None));
+    if let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_mut() {
+        dialog.selected = 2;
+    }
+    assert!(handle_openclaw_event(
+        &mut state,
+        local_event(OpenClawEvent::CronEvent {
+            job_id: "j-56".into(),
+            action: "finished".into(),
+            status: Some("error".into()),
+            summary: Some("failed run".into()),
+            job_name: Some("job-56".into()),
+            session_key: None,
+            next_run_at_ms: None,
+        })
+    ));
+    let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref() else {
+        panic!("expected notice modal");
+    };
+    assert_eq!(dialog.selected, 3);
+    assert_eq!(state.openclaw_notices[3].title, "job-53");
+}
+
+#[test]
+fn notice_open_handles_cross_host_missing_session_fallback_new_session_offline_and_no_lx_pane() {
+    let (mut state, pane) = automation_state();
+    state.openclaw_config.gateways.push(OpenClawGatewayProfile {
+        id: "lab-mac".into(),
+        name: "Lab Mac mini".into(),
+        enabled: true,
+        gateway_url: "ws://192.168.1.50:18789".into(),
+        auth_token: "tok".into(),
+        device_token: String::new(),
+        default_agent: "coder".into(),
+        allow_empty_token: false,
+    });
+    {
+        let lab = state.openclaw.ensure_gateway("lab-mac");
+        lab.status = OpenClawConnStatus::Connected;
+        lab.agents = vec![OpenClawAgentInfo {
+            id: "coder".into(),
+            name: "Coder".into(),
+            model: Some("anthropic/claude-4.5".into()),
+            is_default: true,
+        }];
+    }
+
+    // 1. 远端带会话通知：切主机+Agent 并带 fallback_new_session_on_missing: true 加载历史；
+    //    若远端返回会话不存在，回执自动降级新建会话并弹窗格提示。
+    assert!(handle_openclaw_event(
+        &mut state,
+        GatewayOpenClawEvent {
+            gateway_id: "lab-mac".into(),
+            event: OpenClawEvent::CronEvent {
+                job_id: "remote-1".into(),
+                action: "finished".into(),
+                status: Some("ok".into()),
+                summary: Some("Remote cron summary".into()),
+                job_name: Some("Nightly Sync".into()),
+                session_key: Some("agent:coder:cron-99".into()),
+                next_run_at_ms: None,
+            },
+        }
+    ));
+    assert_eq!(state.openclaw_notices[0].gateway_name, "Lab Mac mini");
+    assert!(open_openclaw_notice_modal(&mut state, Some(pane)));
+    let id1 = state.openclaw_notices[0].id;
+    state.effects.clear();
+    assert!(open_notice_by_id(&mut state, Some(pane), id1));
+    assert!(state.overlay.is_none());
+    assert!(state.openclaw_notices.is_empty());
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .selected_gateway,
+        "lab-mac"
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .selected_agent,
+        "coder"
+    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawLoadHistory {
+            gateway_id,
+            session_key,
+            fallback_new_session_on_missing: true,
+            ..
+        } if gateway_id == "lab-mac" && session_key == "agent:coder:cron-99"
+    )));
+
+    // 模拟远端返回 session not found -> 自动降级创建新会话并弹 Warning Toast
+    state.effects.clear();
+    assert!(handle_openclaw_event(
+        &mut state,
+        GatewayOpenClawEvent {
+            gateway_id: "lab-mac".into(),
+            event: OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+                pane: Some(pane),
+                op: "chat.history".into(),
+                session_key: Some("agent:coder:cron-99".into()),
+                message: "unknown session".into(),
+            }),
+        }
+    ));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawCreateSession { gateway_id, agent_id, .. }
+            if gateway_id == "lab-mac" && agent_id == "coder"
+    )));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| t.message.as_str()),
+        Some(text::OPENCLAW_MISSING_SESSION_NEW)
+    );
+
+    // 2. 无会话错误通知 (has_target_session == false)：跳过历史加载，直接在该主机 Agent 下新建会话
+    assert!(handle_openclaw_event(
+        &mut state,
+        GatewayOpenClawEvent {
+            gateway_id: "lab-mac".into(),
+            event: OpenClawEvent::CronEvent {
+                job_id: "remote-2".into(),
+                action: "finished".into(),
+                status: Some("failed".into()),
+                summary: Some("Model idle timeout".into()),
+                job_name: Some("Broken Job".into()),
+                session_key: None,
+                next_run_at_ms: None,
+            },
+        }
+    ));
+    let id2 = state.openclaw_notices[0].id;
+    assert!(!state.openclaw_notices[0].has_target_session);
+    state.effects.clear();
+    assert!(open_notice_by_id(&mut state, Some(pane), id2));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawCreateSession { gateway_id, agent_id, .. }
+            if gateway_id == "lab-mac" && agent_id == "coder"
+    )));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::OpenClawLoadHistory { .. }))
+    );
+
+    // 3. 目标主机已离线：仍切换窗格的 selected_gateway & selected_agent 并弹 per-pane Warning Toast
+    state.openclaw.ensure_gateway("lab-mac").status =
+        OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::NetworkError {
+            detail: "offline".into(),
+        });
+    assert!(handle_openclaw_event(
+        &mut state,
+        GatewayOpenClawEvent {
+            gateway_id: "lab-mac".into(),
+            event: OpenClawEvent::CronEvent {
+                job_id: "remote-3".into(),
+                action: "finished".into(),
+                status: Some("ok".into()),
+                summary: Some("Finished before disconnect".into()),
+                job_name: Some("Offline Host Job".into()),
+                session_key: Some("agent:coder:cron-3".into()),
+                next_run_at_ms: None,
+            },
+        }
+    ));
+    let id3 = state.openclaw_notices[0].id;
+    crate::app::update::set_openclaw_target(&mut state, pane, LOCAL_GATEWAY_ID, "main");
+    state.effects.clear();
+    assert!(open_notice_by_id(&mut state, Some(pane), id3));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.openclaw.selected_gateway, "lab-mac");
+    assert_eq!(target.lx.openclaw.selected_agent, "coder");
+    assert!(!target.lx.chat.loading_session);
+    assert_eq!(
+        target
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| (t.kind, t.message.as_str())),
+        Some((
+            ToastKind::Warning,
+            text::openclaw_notice_host_offline("Lab Mac mini").as_str()
+        ))
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::OpenClawLoadHistory { .. }))
+    );
+
+    // 4. 工作区无任何 lx 窗格：移除 Notice、关闭模态并弹全局 Warning Toast
+    let mut term_only = AppState::demo();
+    term_only.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).status = OpenClawConnStatus::Connected;
+    assert!(handle_openclaw_event(
+        &mut term_only,
+        local_event(OpenClawEvent::CronEvent {
+            job_id: "j-term".into(),
+            action: "finished".into(),
+            status: Some("ok".into()),
+            summary: Some("Done".into()),
+            job_name: Some("Term".into()),
+            session_key: Some("agent:main:s1".into()),
+            next_run_at_ms: None,
+        })
+    ));
+    let id_term = term_only.openclaw_notices[0].id;
+    assert!(open_openclaw_notice_modal(&mut term_only, None));
+    assert!(open_notice_by_id(&mut term_only, None, id_term));
+    assert!(term_only.overlay.is_none());
+    assert!(term_only.openclaw_notices.is_empty());
+    assert_eq!(
+        term_only
+            .toast
+            .as_ref()
+            .map(|t| (t.kind, t.message.as_str())),
+        Some((ToastKind::Warning, text::OPENCLAW_ALERT_NO_LX_PANE))
+    );
+}
+
+#[test]
+fn notice_modal_keyboard_navigation_dismiss_and_clear_all() {
+    let (mut state, pane) = automation_state();
+    for i in 1..=3 {
+        assert!(handle_openclaw_event(
+            &mut state,
+            local_event(OpenClawEvent::CronEvent {
+                job_id: format!("j-{i}"),
+                action: "finished".into(),
+                status: Some("ok".into()),
+                summary: Some(format!("Body {i}")),
+                job_name: Some(format!("Notice {i}")),
+                session_key: Some(format!("agent:main:s-{i}")),
+                next_run_at_ms: None,
+            })
+        ));
+    }
+    assert!(open_openclaw_notice_modal(&mut state, Some(pane)));
+
+    // 列表顺序：[Notice 3, Notice 2, Notice 1]
+    apply_overlay_key(&mut state, OverlayKey::Down);
+    let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref() else {
+        panic!("expected dialog");
+    };
+    assert_eq!(dialog.selected, 1);
+
+    // 单条删除 Notice 2 -> 剩 [Notice 3, Notice 1]
+    apply_overlay_key(&mut state, OverlayKey::Remove);
+    assert_eq!(state.openclaw_notices.len(), 2);
+    assert_eq!(state.openclaw_notices[0].title, "Notice 3");
+    assert_eq!(state.openclaw_notices[1].title, "Notice 1");
+    assert!(state.overlay.is_some());
+
+    // Enter 打开当前选中的 Notice 1 并关闭模态
+    apply_overlay_key(&mut state, OverlayKey::Enter);
+    assert!(state.overlay.is_none());
+    assert_eq!(state.openclaw_notices.len(), 1);
+    assert_eq!(state.openclaw_notices[0].title, "Notice 3");
+
+    // 重开后按 c 清空全部并自动关窗
+    assert!(open_openclaw_notice_modal(&mut state, Some(pane)));
+    apply_overlay_key(&mut state, OverlayKey::Char('c'));
+    assert!(state.openclaw_notices.is_empty());
+    assert!(state.overlay.is_none());
+
+    // 直接 API：单删到最后一条也自动关窗
+    let id_last = {
+        assert!(handle_openclaw_event(
+            &mut state,
+            local_event(OpenClawEvent::CronEvent {
+                job_id: "j-last".into(),
+                action: "finished".into(),
+                status: Some("ok".into()),
+                summary: Some("Last".into()),
+                job_name: Some("Last".into()),
+                session_key: None,
+                next_run_at_ms: None,
+            })
+        ));
+        state.openclaw_notices[0].id
+    };
+    assert!(open_openclaw_notice_modal(&mut state, Some(pane)));
+    assert!(dismiss_notice_by_id(&mut state, id_last));
+    assert!(state.openclaw_notices.is_empty());
+    assert!(state.overlay.is_none());
+    assert!(!clear_all_notices(&mut state));
 }
 
 #[test]

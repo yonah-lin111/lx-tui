@@ -1,22 +1,19 @@
-//! OpenClaw 3 标签 `/tasks` 面板、多主机作用域聚合、焦点感知提醒路由与顶部横幅一键跳转。
-
-use std::time::{Duration, Instant};
+//! OpenClaw 3 标签 `/tasks` 面板、多主机作用域聚合与焦点感知通知路由。
 
 use crate::app::actions::LxInput;
 use crate::app::effects::Effect;
+use crate::app::overlay::Overlay;
+use crate::app::overlay::openclaw_notice::OpenClawNoticeHit;
 use crate::app::state::openclaw::is_active_task_status;
 use crate::app::state::{
-    AppState, FocusedContainer, LxEntry, OpenClawAlert, OpenClawTaskPanel, OpenClawTaskTab,
-    PaneView, SlashPanel, format_openclaw_session_id,
+    AppState, FocusedContainer, LxEntry, MAX_OPENCLAW_NOTICES, OpenClawNotice, OpenClawNoticeKind,
+    OpenClawTaskPanel, OpenClawTaskTab, PaneView, SlashPanel, format_openclaw_session_id,
 };
-use crate::app::toast::{Toast, ToastKind};
 use crate::openclaw::{OpenClawAgentInfo, OpenClawCronJob, OpenClawTaskRow};
 use crate::tiling::PaneId;
 use crate::ui::text;
 
 use super::openclaw::{parse_openclaw_session_in_state, resolved_agent_id, resolved_gateway_id};
-
-const ALERT_TTL: Duration = Duration::from_secs(12);
 
 /// 打开 3 标签 `/tasks` 面板（向全部已连接主机并发刷新任务与定时列表）。
 pub fn open_tasks_panel(
@@ -474,14 +471,14 @@ fn toggle_cron_history(state: &mut AppState, pane: PaneId, panel: &OpenClawTaskP
     true
 }
 
-/// 焦点感知：`cron` 事件到达（仅在 `action == "finished"` 且带 `summary` 时触发提醒）。
+/// 焦点感知：`cron` 事件到达（仅在 `action == "finished"` 且带 `summary` 时触发通知）。
 #[allow(clippy::too_many_arguments)]
 pub fn on_openclaw_cron_event(
     state: &mut AppState,
     gateway_id: &str,
     job_id: &str,
     action: &str,
-    _status: Option<&str>,
+    status: Option<&str>,
     summary: Option<&str>,
     job_name: Option<&str>,
     session_key: Option<&str>,
@@ -489,8 +486,19 @@ pub fn on_openclaw_cron_event(
     if action != "finished" {
         return true;
     }
-    let Some(body) = summary.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(raw_summary) = summary.filter(|s| !s.trim().is_empty()) else {
         return true;
+    };
+    let is_failed = status.is_some_and(|raw| {
+        matches!(
+            raw.trim().to_ascii_lowercase().as_str(),
+            "error" | "failed" | "timeout"
+        )
+    });
+    let kind = if is_failed {
+        OpenClawNoticeKind::CronFailed
+    } else {
+        OpenClawNoticeKind::CronFinished
     };
     let job = state
         .openclaw
@@ -502,6 +510,8 @@ pub fn on_openclaw_cron_event(
         .or_else(|| job.as_ref().and_then(|j| j.session_key.clone()));
     let resolved_agent = job.as_ref().and_then(|j| j.agent_id.clone());
     let title = job_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| job.map(|j| j.name))
         .unwrap_or_else(|| text::OPENCLAW_ALERT_PREFIX.to_string());
@@ -509,14 +519,15 @@ pub fn on_openclaw_cron_event(
     route_notification(
         state,
         gateway_id,
+        kind,
         title,
-        body.to_string(),
-        resolved_session,
+        raw_summary.to_string(),
         resolved_agent,
+        resolved_session,
     )
 }
 
-/// 焦点感知：`task` 事件到达（仅终态任务触发后台提醒）。
+/// 焦点感知：`task` 事件到达（仅终态任务触发后台通知）。
 pub fn on_openclaw_task_event(
     state: &mut AppState,
     gateway_id: &str,
@@ -533,6 +544,11 @@ pub fn on_openclaw_task_event(
     if !matches!(status.as_str(), "completed" | "done" | "failed" | "error") {
         return false;
     }
+    let kind = if matches!(status.as_str(), "failed" | "error") {
+        OpenClawNoticeKind::TaskFailed
+    } else {
+        OpenClawNoticeKind::TaskCompleted
+    };
     let title = if task.title.trim().is_empty() {
         text::OPENCLAW_ALERT_PREFIX.to_string()
     } else {
@@ -541,22 +557,22 @@ pub fn on_openclaw_task_event(
     let body = task
         .summary
         .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| task.status.trim())
-        .to_string();
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| task.status.trim().to_string());
 
     route_notification(
         state,
         gateway_id,
+        kind,
         title,
         body,
-        task.session_key.clone(),
         task.agent_id.clone(),
+        task.session_key.clone(),
     )
 }
 
-/// 焦点感知：`session.message` 事件到达（普通聊天回复不触发应用内横幅或桌面通知）。
+/// 焦点感知：`session.message` 事件到达（普通聊天回复不触发 Notice 通知或桌面通知）。
 pub fn on_openclaw_session_message(
     _state: &mut AppState,
     _gateway_id: &str,
@@ -572,16 +588,24 @@ pub fn on_openclaw_session_message(
 fn route_notification(
     state: &mut AppState,
     gateway_id: &str,
+    kind: OpenClawNoticeKind,
     title: String,
     body: String,
-    session_key: Option<String>,
     agent_id: Option<String>,
+    session_key: Option<String>,
 ) -> bool {
+    let normalized_session = session_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let normalized_agent = agent_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     if state.app_focused
-        && let Some(sk) = session_key.as_deref()
+        && let Some(sk) = normalized_session.as_deref()
         && is_actively_viewing_session(state, gateway_id, sk)
     {
-        // 当前在焦且正停在目标主机同一会话：静默同步历史，不弹打扰横幅。
+        // 当前在焦且正停在目标主机同一会话：静默同步历史，不入 Notice 队列。
         let pane = state.active_tab().layout.focus();
         if !state
             .active_pane()
@@ -591,7 +615,7 @@ fn route_notification(
                 gateway_id: gateway_id.to_string(),
                 pane,
                 session_key: sk.to_string(),
-                agent_id,
+                agent_id: normalized_agent,
                 silent: false,
                 fallback_new_session_on_missing: false,
             });
@@ -599,32 +623,66 @@ fn route_notification(
         return true;
     }
 
-    if let Some(sk) = session_key.as_ref() {
+    if let Some(sk) = normalized_session.as_ref() {
         let gw = state.openclaw.ensure_gateway(gateway_id);
         let count = gw.unread_sessions.entry(sk.clone()).or_insert(0);
         *count = count.saturating_add(1);
     }
 
-    if state.app_focused {
-        // 仅在独立单窗口 lx 模式下允许显示顶部横幅；外层多窗格工作区宿主禁止跨窗格弹出。
-        if state.standalone_lx && state.openclaw_config.in_app_alerts {
-            let now = Instant::now();
-            let id = state.openclaw.alloc_alert_id();
-            state.openclaw_alert = Some(OpenClawAlert {
-                id,
-                title,
-                body,
-                session_key,
-                agent_id,
-                created_at: now,
-                expires_at: now + ALERT_TTL,
-                hovered: false,
+    if !state.app_focused && state.openclaw_config.desktop_notifications {
+        state.effects.push(Effect::SendDesktopNotification {
+            title: title.clone(),
+            body: body.clone(),
+        });
+    }
+
+    if state.openclaw_config.in_app_alerts {
+        let gateway_name = state
+            .openclaw_config
+            .gateway(gateway_id)
+            .map(|g| g.name.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| {
+                state
+                    .openclaw
+                    .gateway_name_for(gateway_id, &state.openclaw_config)
             });
+        let id = state.alloc_openclaw_notice_id();
+        let has_target_session = normalized_session.is_some();
+        let notice = OpenClawNotice {
+            id,
+            gateway_id: gateway_id.to_string(),
+            gateway_name,
+            kind,
+            title,
+            body,
+            agent_id: normalized_agent,
+            session_key: normalized_session,
+            has_target_session,
+            created_at_ms: crate::db::now_ms(),
+        };
+        let was_empty = state.openclaw_notices.is_empty();
+        state.openclaw_notices.insert(0, notice);
+        state.openclaw_notices.truncate(MAX_OPENCLAW_NOTICES);
+        let len = state.openclaw_notices.len();
+        if let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_mut() {
+            if !was_empty {
+                dialog.selected = dialog.selected.saturating_add(1);
+                if let Some(row) = dialog.hovered_row.as_mut() {
+                    *row = row.saturating_add(1);
+                }
+                dialog.hovered_action = match dialog.hovered_action {
+                    Some(OpenClawNoticeHit::InlineOpen(i)) => {
+                        Some(OpenClawNoticeHit::InlineOpen(i.saturating_add(1)))
+                    }
+                    Some(OpenClawNoticeHit::InlineDismiss(i)) => {
+                        Some(OpenClawNoticeHit::InlineDismiss(i.saturating_add(1)))
+                    }
+                    other => other,
+                };
+            }
+            dialog.clamp(len);
         }
-    } else if state.openclaw_config.desktop_notifications {
-        state
-            .effects
-            .push(Effect::SendDesktopNotification { title, body });
     }
     true
 }
@@ -647,77 +705,6 @@ fn is_actively_viewing_session(state: &AppState, gateway_id: &str, session_key: 
                     .and_then(|sid| parse_openclaw_session_in_state(state, sid))
                     == Some((gateway_id.to_string(), session_key)))
     })
-}
-
-/// 顶部应用内提醒横幅一键跳转：切到 `Automation` 并加载目标会话。
-pub fn jump_to_openclaw_alert(state: &mut AppState) -> bool {
-    let Some(alert) = state.openclaw_alert.take() else {
-        return false;
-    };
-    let target_pane = find_target_lx_pane(state);
-    let Some(pane) = target_pane else {
-        crate::app::update::show_toast(
-            state,
-            Toast::new(
-                ToastKind::Warning,
-                text::OPENCLAW_ALERT_NO_LX_PANE,
-                None,
-                Instant::now(),
-            ),
-        );
-        return true;
-    };
-
-    let gateway_id = state.openclaw.default_gateway_id(&state.openclaw_config);
-    crate::app::update::set_lx_entry(state, pane, LxEntry::Automation);
-    state.set_focus(FocusedContainer::Panes);
-    if let Some(sk) = alert.session_key {
-        open_session_in_automation_pane(
-            state,
-            pane,
-            &gateway_id,
-            &sk,
-            alert.agent_id.as_deref(),
-            false,
-        );
-    } else if let Some(agent) = alert.agent_id {
-        crate::app::update::set_openclaw_target(state, pane, &gateway_id, &agent);
-    }
-    true
-}
-
-/// 关闭顶部提醒横幅。
-pub fn dismiss_openclaw_alert(state: &mut AppState) -> bool {
-    state.openclaw_alert.take().is_some()
-}
-
-/// 节拍推进顶部提醒横幅自动过期（hover 时暂停倒计时）。
-pub fn tick_openclaw_alert(state: &mut AppState, now: Instant) -> bool {
-    if state
-        .openclaw_alert
-        .as_ref()
-        .is_some_and(|alert| !alert.hovered && now >= alert.expires_at)
-    {
-        state.openclaw_alert = None;
-        return true;
-    }
-    false
-}
-
-fn find_target_lx_pane(state: &AppState) -> Option<PaneId> {
-    let active_id = state.active_tab().layout.focus();
-    if state.is_lx_pane(active_id) {
-        return Some(active_id);
-    }
-    for id in state.active_tab().layout.pane_ids() {
-        if state.is_lx_pane(id) {
-            return Some(id);
-        }
-    }
-    state
-        .all_pane_ids()
-        .into_iter()
-        .find(|id| state.is_lx_pane(*id))
 }
 
 pub(crate) fn open_session_in_automation_pane(

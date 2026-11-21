@@ -100,6 +100,11 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
         Overlay::Connect(panel) => render_connect(frame, screen, panel),
         Overlay::AgentTitle(dialog) => render_agent_title(frame, screen, dialog),
         Overlay::NewAgent(dialog) => render_new_agent(frame, screen, dialog),
+        Overlay::OpenClawNotice(dialog) => {
+            let now_ms = crate::ui::main_content::lx::current_epoch_ms();
+            render_openclaw_notice(frame, screen, &state.openclaw_notices, dialog, now_ms);
+            None
+        }
     }
 }
 

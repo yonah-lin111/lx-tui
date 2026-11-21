@@ -223,13 +223,17 @@ pub const OPENCLAW_MODEL_EMPTY: &str = "No OpenClaw models available";
 pub const OPENCLAW_AGENT_STATE_WORKING: &str = "Working";
 pub const OPENCLAW_AGENT_STATE_IDLE: &str = "Idle";
 
-// ===== Top Alert Banner =====
+// ===== Notices & Status Badge =====
 
-pub const OPENCLAW_ALERT_ICON: &str = "◆";
 pub const OPENCLAW_ALERT_PREFIX: &str = "OpenClaw";
-pub const OPENCLAW_ALERT_OPEN: &str = "Open";
-pub const OPENCLAW_ALERT_DISMISS: &str = "Dismiss";
-pub const OPENCLAW_ALERT_DISMISS_GLYPH: &str = "×";
+
+pub fn openclaw_notice_label(count: usize) -> String {
+    format!("{count} notice")
+}
+
+pub fn openclaw_notice_host_offline(host: &str) -> String {
+    format!("Target OpenClaw host {host} is offline")
+}
 
 // ===== Toasts & Hints =====
 

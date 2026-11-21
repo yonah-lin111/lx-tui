@@ -1,7 +1,6 @@
 //! OpenClaw 多主机全局运行时状态（逐主机连接诊断、目录快照与任务/定时列表）。
 
 use std::collections::{BTreeMap, HashMap};
-use std::time::Instant;
 
 use crate::config::openclaw::{LOCAL_GATEWAY_ID, OpenClawGatewayProfile, OpenClawSettings};
 use crate::openclaw::{
@@ -181,23 +180,11 @@ impl OpenClawGatewayRuntime {
 }
 
 /// 全窗口共享的多主机 OpenClaw 运行态注册表（由后台 WS 连接池驱动更新，UI 只读）。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct OpenClawRuntimeState {
     pub gateways: BTreeMap<String, OpenClawGatewayRuntime>,
     pub device_id: Option<String>,
     pub used_auto_detect: bool,
-    pub next_alert_id: u64,
-}
-
-impl Default for OpenClawRuntimeState {
-    fn default() -> Self {
-        Self {
-            gateways: BTreeMap::new(),
-            device_id: None,
-            used_auto_detect: false,
-            next_alert_id: 1,
-        }
-    }
 }
 
 impl OpenClawRuntimeState {
@@ -490,13 +477,6 @@ impl OpenClawRuntimeState {
         }
         out
     }
-
-    /// 分配下一个提醒横幅 ID。
-    pub fn alloc_alert_id(&mut self) -> u64 {
-        let id = self.next_alert_id;
-        self.next_alert_id = self.next_alert_id.saturating_add(1).max(1);
-        id
-    }
 }
 
 /// 判断后台任务状态是否仍处于活跃执行中。
@@ -505,17 +485,4 @@ pub fn is_active_task_status(status: &str) -> bool {
         status.trim().to_ascii_lowercase().as_str(),
         "running" | "queued" | "pending" | "active" | "in_progress" | "starting"
     )
-}
-
-/// 应用在焦时跨会话/跨模式展示的顶部提醒横幅。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenClawAlert {
-    pub id: u64,
-    pub title: String,
-    pub body: String,
-    pub session_key: Option<String>,
-    pub agent_id: Option<String>,
-    pub created_at: Instant,
-    pub expires_at: Instant,
-    pub hovered: bool,
 }

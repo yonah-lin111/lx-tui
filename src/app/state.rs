@@ -59,7 +59,8 @@ pub use lx::{
     WebSearchDetailView, ai_web_remote_session, format_openclaw_session_id, is_ai_web_session,
     is_openclaw_session, is_protected_main_session, openclaw_session_key, permission_candidates,
 };
-pub use openclaw::{OpenClawAlert, OpenClawRuntimeState};
+pub use openclaw::OpenClawRuntimeState;
+pub use openclaw_notice::{MAX_OPENCLAW_NOTICES, OpenClawNotice, OpenClawNoticeKind};
 pub use pane::{
     AgentPromptRef, AgentTitleOverride, Direction, Pane, PaneKind, PaneView, PendingAgentLaunch,
     SidebarAgentEntry, Tab,
@@ -295,8 +296,10 @@ pub struct AppState {
     pub openclaw_config: crate::config::openclaw::OpenClawSettings,
     /// OpenClaw 全局运行态快照（连接状态、Agents/Models/Commands/Tasks/Cron）。
     pub openclaw: OpenClawRuntimeState,
-    /// 应用在焦时展示在顶部的应用内提醒横幅；None 表示无提醒。
-    pub openclaw_alert: Option<OpenClawAlert>,
+    /// OpenClaw 后台通知队列（本机与局域网所有主机，最新在前，上限 `MAX_OPENCLAW_NOTICES`）。
+    pub openclaw_notices: Vec<OpenClawNotice>,
+    /// OpenClaw 通知唯一 ID 分配器。
+    pub(crate) next_openclaw_notice_id: u64,
     /// 终端窗口当前是否持有系统焦点（用于焦点感知通知路由，启动默认 true）。
     pub app_focused: bool,
     /// 在途的新会话自动标题生成（session_id 集合；手动 `/rename`、`/resume` 改名或删除立即移除）。
@@ -505,7 +508,8 @@ impl AppState {
             sandbox: crate::config::sandbox::SandboxSettings::default(),
             openclaw_config: crate::config::openclaw::OpenClawSettings::default(),
             openclaw: OpenClawRuntimeState::default(),
-            openclaw_alert: None,
+            openclaw_notices: Vec::new(),
+            next_openclaw_notice_id: 1,
             app_focused: true,
             pending_session_titles: std::collections::HashSet::new(),
             pending_prompt_titles: std::collections::HashMap::new(),
@@ -962,6 +966,13 @@ impl AppState {
         self.active_pane()
             .filter(|pane| pane.kind == PaneKind::Terminal)
             .and_then(|pane| pane.cwd.clone())
+    }
+
+    /// 分配下一个 OpenClaw Notice 唯一 ID。
+    pub(crate) fn alloc_openclaw_notice_id(&mut self) -> u64 {
+        let id = self.next_openclaw_notice_id;
+        self.next_openclaw_notice_id = self.next_openclaw_notice_id.saturating_add(1).max(1);
+        id
     }
 }
 

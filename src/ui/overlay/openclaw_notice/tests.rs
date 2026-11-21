@@ -497,3 +497,29 @@ fn semantic_notice_styles_match_tui_design_contract() {
     assert_eq!(pairing_badge.bg, None);
     assert!(pairing_badge.add_modifier.contains(Modifier::BOLD));
 }
+
+#[test]
+fn manual_scroll_lets_wheel_scroll_past_selected_item_and_selection_resets_it() {
+    let screen = Rect::new(0, 0, 80, 20);
+    let notices: Vec<OpenClawNotice> = (0..12)
+        .map(|i| make_notice(i + 1, OpenClawNoticeKind::CronFinished, "job", "body text"))
+        .collect();
+    let mut dialog = OpenClawNoticeDialog::new(None);
+    assert!(!dialog.manual_scroll);
+
+    let initial = compute_notice_layout(screen, &notices, &dialog, NOW_MS).expect("layout");
+    assert_eq!(initial.scroll, 0);
+    assert!(initial.max_scroll > 5);
+
+    // 滚轮从当前视口向下滚动 3 行：即使 selected == 0 也允许滚出视口。
+    assert!(dialog.scroll_by_from(initial.scroll, 3, initial.max_scroll));
+    assert!(dialog.manual_scroll);
+    assert_eq!(dialog.scroll, 3);
+    let scrolled = compute_notice_layout(screen, &notices, &dialog, NOW_MS).expect("scrolled");
+    assert_eq!(scrolled.scroll, 3);
+
+    // 键盘移动选中项复位 manual_scroll，视口重新跟随高亮。
+    assert!(dialog.select_next(notices.len()));
+    assert!(!dialog.manual_scroll);
+    assert_eq!(dialog.selected, 1);
+}

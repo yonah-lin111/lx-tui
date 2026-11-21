@@ -273,9 +273,6 @@ async fn run_loop(
         if update::tick(state, now) {
             dirty = true;
         }
-        if update::tick_openclaw_alert(state, now) {
-            dirty = true;
-        }
         if mouse::autoscroll::tick(state, &geometry, &mut ui_cache, now) {
             dirty = true;
         }
@@ -324,11 +321,6 @@ async fn run_loop(
         };
         if let Some(deadline) = update::next_deadline(state) {
             wait = wait.min(deadline.saturating_duration_since(Instant::now()));
-        }
-        if let Some(alert) = state.openclaw_alert.as_ref()
-            && !alert.hovered
-        {
-            wait = wait.min(alert.expires_at.saturating_duration_since(Instant::now()));
         }
         if let Some(at) = spinner_at {
             wait = wait.min(at.saturating_duration_since(Instant::now()));

@@ -232,6 +232,8 @@ fn overlay_kind_reports_variant() {
     assert_eq!(trust.kind(), OverlayKind::TrustWorkspace);
     let new_agent = Overlay::NewAgent(NewAgentDialog::new(0, Vec::new()));
     assert_eq!(new_agent.kind(), OverlayKind::NewAgent);
+    let notice = Overlay::OpenClawNotice(OpenClawNoticeDialog::new(None));
+    assert_eq!(notice.kind(), OverlayKind::OpenClawNotice);
 }
 
 #[test]

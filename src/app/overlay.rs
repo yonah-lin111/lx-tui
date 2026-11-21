@@ -47,6 +47,8 @@ pub enum OverlayKind {
     AgentTitle,
     /// 侧栏 Agents：选择已安装的 CLI Agent 新建标签。
     NewAgent,
+    /// OpenClaw 后台通知中心模态（手风琴式列表）。
+    OpenClawNotice,
 }
 
 /// 浮层：同一时刻最多一个，由 `Option` 保证。
@@ -71,6 +73,8 @@ pub enum Overlay {
     AgentTitle(AgentTitleDialog),
     /// 侧栏 Agents：选择已安装的 CLI Agent 新建标签。
     NewAgent(NewAgentDialog),
+    /// OpenClaw 后台通知中心模态（手风琴式列表）。
+    OpenClawNotice(OpenClawNoticeDialog),
 }
 
 impl Overlay {
@@ -92,6 +96,7 @@ impl Overlay {
             Self::Connect(_) => OverlayKind::Connect,
             Self::AgentTitle(_) => OverlayKind::AgentTitle,
             Self::NewAgent(_) => OverlayKind::NewAgent,
+            Self::OpenClawNotice(_) => OverlayKind::OpenClawNotice,
         }
     }
 

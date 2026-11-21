@@ -227,8 +227,10 @@ pub fn compute_notice_layout(
     let max_scroll = total_lines.saturating_sub(visible_lines);
     let mut effective_scroll = dialog.scroll.min(max_scroll);
 
-    // 同步保证当前选中条目的头部（并在空间允许时整块内容）可见。
-    if visible_lines > 0
+    // 键盘或初始态下同步保证当前选中条目的头部（并在空间允许时整块内容）可见；
+    // 滚轮/滚动条手动滚动期间尊重 `dialog.scroll`（对齐 `tui-design-requirements.md`）。
+    if !dialog.manual_scroll
+        && visible_lines > 0
         && let Some(sel) = selected_idx.and_then(|idx| items.get(idx))
     {
         if sel.start_line < effective_scroll {
@@ -912,7 +914,7 @@ fn wrap_paragraph(raw_line: &str, width: usize, lines: &mut Vec<String>) {
                 current.push(' ');
                 col += 1;
             } else if seen_non_space && col > 0 {
-                if col + 1 <= width {
+                if col < width {
                     current.push(' ');
                     col += 1;
                 } else {

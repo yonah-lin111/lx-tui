@@ -1,21 +1,17 @@
 //! OpenClaw / Automation 模式渲染与命中单测：
 //! 欢迎页断连引导卡与已连接态无 Agent 切换条、输入框权限标签显隐、
-//! 状态栏心跳指示器、运行中发送策略徽标与排队条、3 标签 `/tasks` 面板、顶部跨模式提醒横幅与 `/agent` / 队列面板。
+//! 状态栏心跳指示器与 `n notice` 徽标、运行中发送策略徽标与排队条、3 标签 `/tasks` 面板与 `/agent` / 队列面板。
 
-use std::time::{Duration, Instant};
-
-use ratatui::Terminal as RatatuiTerminal;
-use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 
 use super::*;
 use crate::app::state::lx::OpenClawAgentPickerEntry;
 use crate::app::state::{
-    AppState, Lx, LxEntry, OpenClawAgentPanel, OpenClawAlert, OpenClawQueuePanel,
-    OpenClawRuntimeState, OpenClawSendMode, OpenClawTaskPanel, OpenClawTaskScope, OpenClawTaskTab,
-    QueuedOpenClawMessage, RequestKey, RequestState, SlashPanel,
+    Lx, LxEntry, OpenClawAgentPanel, OpenClawQueuePanel, OpenClawRuntimeState, OpenClawSendMode,
+    OpenClawTaskPanel, OpenClawTaskScope, OpenClawTaskTab, QueuedOpenClawMessage, RequestKey,
+    RequestState, SlashPanel,
 };
 use crate::config::openclaw::{LOCAL_GATEWAY_ID, OpenClawGatewayProfile, OpenClawSettings};
 use crate::config::sandbox::SandboxMode;
@@ -26,11 +22,26 @@ use crate::openclaw::{
 use crate::tiling::PaneId;
 use crate::ui::main_content::lx::{
     OpenClawGuideAction, OpenClawUiContext, PaneCache, brand, entry_hit, entry_hit_with_openclaw,
-    layout_with_openclaw, openclaw_agent_pill_hit, openclaw_guide_hit, openclaw_queue_strip_hit,
-    openclaw_send_mode_hit, render_with_openclaw, slash_item_at, status,
+    layout_with_openclaw, openclaw_agent_pill_hit, openclaw_guide_hit, openclaw_notice_hit,
+    openclaw_notice_hit_with_ctx, openclaw_notice_rect, openclaw_queue_strip_hit,
+    openclaw_send_mode_hit, openclaw_status_indicator_hit_with_ctx, render_with_openclaw,
+    slash_item_at, status,
 };
 
 const NOW_MS: i64 = 1_000_000;
+
+fn oc_ctx<'a>(
+    runtime: &'a OpenClawRuntimeState,
+    config: &'a OpenClawSettings,
+) -> OpenClawUiContext<'a> {
+    OpenClawUiContext {
+        runtime,
+        config,
+        now_ms: NOW_MS,
+        notice_count: 0,
+        notice_has_failure: false,
+    }
+}
 
 fn buffer_text(buf: &Buffer) -> String {
     (0..buf.area.height)
@@ -121,11 +132,7 @@ fn welcome_screen_connected_automation_omits_agent_bar_while_disconnected_keeps_
     lx.openclaw.selected_agent = "lily".into();
     let rt = connected_runtime();
     let cfg = OpenClawSettings::default();
-    let ctx = OpenClawUiContext {
-        runtime: &rt,
-        config: &cfg,
-        now_ms: NOW_MS,
-    };
+    let ctx = oc_ctx(&rt, &cfg);
 
     assert!(
         layout_with_openclaw(area, &lx, Some(ctx))
@@ -152,11 +159,7 @@ fn welcome_screen_connected_automation_omits_agent_bar_while_disconnected_keeps_
     let mut rt_off = OpenClawRuntimeState::default();
     rt_off.ensure_gateway(LOCAL_GATEWAY_ID).status =
         OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::NotConfigured);
-    let ctx_off = OpenClawUiContext {
-        runtime: &rt_off,
-        config: &cfg,
-        now_ms: NOW_MS,
-    };
+    let ctx_off = oc_ctx(&rt_off, &cfg);
     assert!(
         layout_with_openclaw(area, &lx, Some(ctx_off))
             .inventory
@@ -170,11 +173,7 @@ fn input_permission_label_renders_only_in_native_entry_for_welcome_and_chat() {
     let area = Rect::new(0, 0, 90, 28);
     let rt = connected_runtime();
     let cfg = OpenClawSettings::default();
-    let ctx = OpenClawUiContext {
-        runtime: &rt,
-        config: &cfg,
-        now_ms: NOW_MS,
-    };
+    let ctx = oc_ctx(&rt, &cfg);
     let label = SandboxMode::WorkspaceWrite.short_label();
 
     for loading_session in [false, true] {
@@ -266,11 +265,7 @@ fn welcome_screen_disconnected_renders_friendly_guides_and_button_hits() {
     for (conn_status, expected_snippet, expected_actions) in cases {
         let mut rt = OpenClawRuntimeState::default();
         rt.ensure_gateway(LOCAL_GATEWAY_ID).status = conn_status.clone();
-        let ctx = OpenClawUiContext {
-            runtime: &rt,
-            config: &cfg,
-            now_ms: NOW_MS,
-        };
+        let ctx = oc_ctx(&rt, &cfg);
         let mut buf = Buffer::empty(area);
         let _ = render_with_openclaw(
             area,
@@ -356,11 +351,7 @@ fn status_bar_renders_heartbeat_indicator_and_records_hit_rect() {
             last_summary: None,
         }];
     }
-    let ctx = OpenClawUiContext {
-        runtime: &rt,
-        config: &cfg,
-        now_ms: NOW_MS,
-    };
+    let ctx = oc_ctx(&rt, &cfg);
     let bar = Rect::new(1, area.bottom() - 1, area.width - 2, 1);
     let lay = status::layout_openclaw(bar, &lx, ctx);
     assert!(!lay.openclaw_indicator.is_empty());
@@ -399,11 +390,7 @@ fn status_bar_renders_heartbeat_indicator_and_records_hit_rect() {
             url: "ws://127.0.0.1:18789".into(),
             detail: "refused".into(),
         });
-    let ctx_off = OpenClawUiContext {
-        runtime: &rt,
-        config: &cfg,
-        now_ms: NOW_MS,
-    };
+    let ctx_off = oc_ctx(&rt, &cfg);
     let mut buf_off = Buffer::empty(area);
     let _ = render_with_openclaw(
         area,
@@ -427,11 +414,7 @@ fn input_send_mode_pill_and_queue_strip_render_and_hit_test() {
     let mut lx = automation_lx();
     let rt = connected_runtime();
     let cfg = OpenClawSettings::default();
-    let ctx = OpenClawUiContext {
-        runtime: &rt,
-        config: &cfg,
-        now_ms: NOW_MS,
-    };
+    let ctx = oc_ctx(&rt, &cfg);
 
     // 空闲态：底边框保持干净，无模式徽标。
     let mut idle_buf = Buffer::empty(area);
@@ -571,11 +554,7 @@ fn three_tab_tasks_panel_renders_tabs_scope_and_inline_confirm() {
     }
 
     let cfg = OpenClawSettings::default();
-    let ctx = OpenClawUiContext {
-        runtime: &rt,
-        config: &cfg,
-        now_ms: NOW_MS,
-    };
+    let ctx = oc_ctx(&rt, &cfg);
 
     // Tab 1: Tasks
     lx.slash = Some(SlashPanel::OpenClawTask(Box::new(OpenClawTaskPanel {
@@ -684,46 +663,159 @@ fn three_tab_tasks_panel_renders_tabs_scope_and_inline_confirm() {
 }
 
 #[test]
-fn top_alert_banner_renders_across_workspace_modes_and_handles_button_hits() {
-    let mut state = AppState::demo();
-    let now = Instant::now();
-    state.openclaw_alert = Some(OpenClawAlert {
-        id: 1,
-        title: "Water reminder".into(),
-        body: "Time to drink a glass of water!".into(),
-        session_key: Some("agent:lily:main".into()),
+fn status_bar_notice_badge_renders_styles_degrades_and_hit_tests() {
+    let area = Rect::new(0, 0, 90, 16);
+    let mut lx = automation_lx();
+    lx.openclaw.selected_agent = "lily".into();
+    lx.openclaw.model_override = Some("google/gemini-3.8-flash".into());
+    lx.chat.status.context_limit = Some(100_000);
+    lx.chat.status.input_tokens = Some(25_000);
+    let cfg = OpenClawSettings::default();
+    let mut rt = connected_runtime();
+    rt.ensure_gateway(LOCAL_GATEWAY_ID).cron_jobs = vec![OpenClawCronJob {
+        id: "c1".into(),
+        name: "Brief".into(),
+        schedule_label: "0 * * * *".into(),
+        enabled: true,
         agent_id: Some("lily".into()),
-        created_at: now,
-        expires_at: now + Duration::from_secs(12),
-        hovered: false,
-    });
+        session_key: None,
+        next_run_at_ms: Some(NOW_MS + 8 * 60_000),
+        last_run_at_ms: None,
+        last_status: None,
+        last_summary: None,
+    }];
 
-    // 工作区终端主视图下也必须清晰渲染顶部横幅。
-    let config = crate::ui::test_support::desktop_config();
-    let mut terminal =
-        RatatuiTerminal::new(TestBackend::new(100, 24)).expect("test backend is infallible");
-    terminal
-        .draw(|frame| crate::ui::render(frame, &state, &config))
-        .expect("draw succeeds");
-    let buf = terminal.backend().buffer();
-    let text = buffer_text(buf);
-    assert!(text.contains("◆ Water reminder"), "{text}");
-    assert!(text.contains("Time to drink a glass of water!"), "{text}");
-    assert!(text.contains("[ ↵ Open ]"), "{text}");
-    assert!(text.contains("[ × ]"), "{text}");
+    let bar = Rect::new(1, area.bottom() - 1, area.width - 2, 1);
 
-    let screen = Rect::new(0, 0, 100, 24);
-    let lay =
-        alert_layout(screen, state.openclaw_alert.as_ref().expect("alert")).expect("alert layout");
+    // 1. 0 条通知：完全隐藏，不占宽度且不可命中。
+    let ctx_zero = oc_ctx(&rt, &cfg);
+    let lay_zero = status::layout_openclaw(bar, &lx, ctx_zero);
+    assert!(lay_zero.openclaw_notice.is_empty());
+    assert!(openclaw_notice_rect(area, &lx, ctx_zero).is_none());
+    assert!(!openclaw_notice_hit(
+        area, &lx, &rt, &cfg, 0, false, bar.x, bar.y
+    ));
+
+    // 2. 3 条普通通知（无失败）：Cyan BOLD，`3 notice · ● OpenClaw · cron 8m`，精确命中。
+    let ctx_ok = OpenClawUiContext {
+        runtime: &rt,
+        config: &cfg,
+        now_ms: NOW_MS,
+        notice_count: 3,
+        notice_has_failure: false,
+    };
+    let lay_ok = status::layout_openclaw(bar, &lx, ctx_ok);
+    assert!(!lay_ok.openclaw_notice.is_empty());
     assert_eq!(
-        openclaw_alert_hit(screen, &state, lay.open_button.x, lay.open_button.y),
-        Some(OpenClawAlertAction::Open)
+        lay_ok.openclaw_notice.right() + 3,
+        lay_ok.openclaw_indicator.x,
+        "notice 左侧紧接 ` · ` 再到指示器"
     );
+    let mut buf_ok = Buffer::empty(area);
+    let _ = render_with_openclaw(
+        area,
+        &mut buf_ok,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+        SandboxMode::WorkspaceWrite,
+        Some(ctx_ok),
+    );
+    let row_ok: String = (bar.x..bar.right())
+        .map(|x| buf_ok[(x, bar.y)].symbol())
+        .collect();
+    assert!(
+        row_ok.contains("3 notice · ● OpenClaw · cron 8m"),
+        "{row_ok}"
+    );
+    assert_eq!(buf_ok[(lay_ok.openclaw_notice.x, bar.y)].fg, Color::Cyan);
+    assert!(
+        buf_ok[(lay_ok.openclaw_notice.x, bar.y)]
+            .modifier
+            .contains(Modifier::BOLD)
+    );
+    // 分隔点用 muted（DIM）。
+    assert!(
+        buf_ok[(lay_ok.openclaw_notice.right() + 1, bar.y)]
+            .modifier
+            .contains(Modifier::DIM)
+    );
+
+    let n_rect = openclaw_notice_rect(area, &lx, ctx_ok).expect("notice rect");
+    assert_eq!(n_rect, lay_ok.openclaw_notice);
+    assert!(openclaw_notice_hit_with_ctx(
+        area, &lx, ctx_ok, n_rect.x, n_rect.y
+    ));
+    assert!(!openclaw_status_indicator_hit_with_ctx(
+        area, &lx, ctx_ok, n_rect.x, n_rect.y
+    ));
+    assert!(openclaw_status_indicator_hit_with_ctx(
+        area,
+        &lx,
+        ctx_ok,
+        lay_ok.openclaw_indicator.x,
+        bar.y
+    ));
+    assert!(!openclaw_notice_hit_with_ctx(
+        area,
+        &lx,
+        ctx_ok,
+        lay_ok.openclaw_indicator.x,
+        bar.y
+    ));
+
+    // 3. 含失败通知（1 条）：Yellow BOLD + `1 notice`。
+    let ctx_fail = OpenClawUiContext {
+        runtime: &rt,
+        config: &cfg,
+        now_ms: NOW_MS,
+        notice_count: 1,
+        notice_has_failure: true,
+    };
+    let mut buf_fail = Buffer::empty(area);
+    let _ = render_with_openclaw(
+        area,
+        &mut buf_fail,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+        SandboxMode::WorkspaceWrite,
+        Some(ctx_fail),
+    );
+    let lay_fail = status::layout_openclaw(bar, &lx, ctx_fail);
+    let row_fail: String = (bar.x..bar.right())
+        .map(|x| buf_fail[(x, bar.y)].symbol())
+        .collect();
+    assert!(row_fail.contains("1 notice · ● OpenClaw"), "{row_fail}");
     assert_eq!(
-        openclaw_alert_hit(screen, &state, lay.dismiss_button.x, lay.dismiss_button.y),
-        Some(OpenClawAlertAction::Dismiss)
+        buf_fail[(lay_fail.openclaw_notice.x, bar.y)].fg,
+        Color::Yellow
     );
-    assert_eq!(openclaw_alert_hit(screen, &state, 0, 0), None);
+    assert!(
+        buf_fail[(lay_fail.openclaw_notice.x, bar.y)]
+            .modifier
+            .contains(Modifier::BOLD)
+    );
+
+    // 4. 窄宽度优先保留 `n notice` 与指示器圆点（先丢 Context/Model、再缩短 OpenClaw 后缀）。
+    let narrow = Rect::new(0, 0, 26, 1);
+    let mut narrow_buf = Buffer::empty(narrow);
+    status::render_with_openclaw(&mut narrow_buf, narrow, &lx, Some(ctx_ok));
+    let narrow_line = buffer_text(&narrow_buf);
+    assert!(
+        narrow_line.contains("3 notice"),
+        "窄宽度下必须完整保留 `3 notice`: {narrow_line:?}"
+    );
+    assert!(
+        narrow_line.contains("●"),
+        "窄宽度下必须保留状态圆点: {narrow_line:?}"
+    );
+    assert!(
+        !narrow_line.contains("cron 8m"),
+        "窄宽度优先缩短 OpenClaw 后缀: {narrow_line:?}"
+    );
 }
 
 #[test]
@@ -732,11 +824,7 @@ fn slash_panel_renders_agents_and_queue_items() {
     let mut lx = automation_lx();
     let rt = connected_runtime();
     let cfg = OpenClawSettings::default();
-    let ctx = OpenClawUiContext {
-        runtime: &rt,
-        config: &cfg,
-        now_ms: NOW_MS,
-    };
+    let ctx = oc_ctx(&rt, &cfg);
 
     // 1. `/agent` 面板显示分组头、点、名称、模型与 [active]。
     lx.slash = Some(SlashPanel::OpenClawAgent(Box::new(
@@ -800,11 +888,7 @@ fn entry_hit_with_openclaw_tracks_rendered_tabs_on_short_connected_automation_pa
     let lx = automation_lx();
     let rt = connected_runtime();
     let cfg = OpenClawSettings::default();
-    let ctx = OpenClawUiContext {
-        runtime: &rt,
-        config: &cfg,
-        now_ms: NOW_MS,
-    };
+    let ctx = oc_ctx(&rt, &cfg);
 
     let lay = layout_with_openclaw(area, &lx, Some(ctx));
     assert_eq!(lay.entries.len(), LxEntry::ALL.len());
@@ -885,11 +969,7 @@ fn multi_host_status_pill_grouped_agent_headers_and_pairing_guide_render() {
     let mut lx = automation_lx();
     lx.openclaw.selected_gateway = "lab-mac".into();
     lx.openclaw.selected_agent = "coder".into();
-    let ctx = OpenClawUiContext {
-        runtime: &rt,
-        config: &cfg,
-        now_ms: NOW_MS,
-    };
+    let ctx = oc_ctx(&rt, &cfg);
     let mut buf = Buffer::empty(area);
     let _ = render_with_openclaw(
         area,

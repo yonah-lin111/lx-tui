@@ -3,12 +3,6 @@
 //! 纯只读渲染与几何命中：不修改状态、不执行 IO；所有浮层在绘制前统一经
 //! `ui::widgets::clear` 清底，避免底层宽字符残影。
 
-mod alert;
-
-#[cfg(test)]
-use alert::alert_layout;
-pub use alert::{OpenClawAlertAction, draw_alert_banner, openclaw_alert_hit, openclaw_alert_rect};
-
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;

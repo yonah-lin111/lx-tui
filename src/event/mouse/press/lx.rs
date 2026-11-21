@@ -266,6 +266,13 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         *dirty = true;
         return;
     }
+    let oc_ctx = ui::main_content::lx::OpenClawUiContext {
+        runtime: &state.openclaw,
+        config: &state.openclaw_config,
+        now_ms: ui::main_content::lx::current_epoch_ms(),
+        notice_count: state.openclaw_notices.len(),
+        notice_has_failure: state.openclaw_notices.iter().any(|n| n.kind.is_failure()),
+    };
     let site = state.pane_anywhere(pane).and_then(|target| {
         ui::main_content::lx::ai_web_site_hit(inner, &target.lx, mouse.column, mouse.row)
     });
@@ -273,11 +280,7 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         ui::main_content::lx::entry_hit_with_openclaw(
             inner,
             &target.lx,
-            Some(ui::main_content::lx::OpenClawUiContext {
-                runtime: &state.openclaw,
-                config: &state.openclaw_config,
-                now_ms: ui::main_content::lx::current_epoch_ms(),
-            }),
+            Some(oc_ctx),
             mouse.column,
             mouse.row,
         )
@@ -293,21 +296,28 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         )
     });
     let openclaw_agent_pill = state.pane_anywhere(pane).is_some_and(|target| {
-        ui::main_content::lx::openclaw_agent_pill_hit(
+        ui::main_content::lx::openclaw_agent_pill_hit_with_ctx(
             inner,
             &target.lx,
-            &state.openclaw,
-            &state.openclaw_config,
+            oc_ctx,
+            mouse.column,
+            mouse.row,
+        )
+    });
+    let openclaw_notice = state.pane_anywhere(pane).is_some_and(|target| {
+        ui::main_content::lx::openclaw_notice_hit_with_ctx(
+            inner,
+            &target.lx,
+            oc_ctx,
             mouse.column,
             mouse.row,
         )
     });
     let openclaw_status = state.pane_anywhere(pane).is_some_and(|target| {
-        ui::main_content::lx::openclaw_status_indicator_hit(
+        ui::main_content::lx::openclaw_status_indicator_hit_with_ctx(
             inner,
             &target.lx,
-            &state.openclaw,
-            &state.openclaw_config,
+            oc_ctx,
             mouse.column,
             mouse.row,
         )
@@ -367,6 +377,9 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         } else {
             update::open_agent_picker(state, pane);
         }
+        update::clear_lx_selection(state);
+    } else if openclaw_notice {
+        update::open_openclaw_notice_modal(state, Some(pane));
         update::clear_lx_selection(state);
     } else if openclaw_status {
         let pane_gw = state
@@ -507,11 +520,9 @@ pub(super) fn handle_lx_ctrl_right_click(
     if state.overlay.is_some() || !mouse.modifiers.contains(KeyModifiers::CONTROL) {
         return false;
     }
-    // 排除全局 Toast、顶部提醒横幅与窗格内 lx Toast 覆盖区域，防止浮层穿透。
+    // 排除全局 Toast 与窗格内 lx Toast 覆盖区域，防止浮层穿透。
     if ui::toast::rect(state, view, rects, *screen, config)
         .is_some_and(|toast| toast.contains((mouse.column, mouse.row).into()))
-        || ui::openclaw_alert_rect(*screen, state)
-            .is_some_and(|alert| alert.contains((mouse.column, mouse.row).into()))
         || lx_toast_at(rects, state, mouse.column, mouse.row).is_some()
     {
         return false;

@@ -28,6 +28,8 @@ pub struct OpenClawNoticeDialog {
     pub selected: usize,
     /// 列表视口的垂直行滚动偏移。
     pub scroll: usize,
+    /// 滚轮/滚动条手动滚动视口锁：为 `true` 时视口不再强制跟随选中项，键盘/点选后复位。
+    pub manual_scroll: bool,
     /// 当前鼠标悬停的通知条目索引。
     pub hovered_row: Option<usize>,
     /// 当前鼠标悬停的交互按钮。
@@ -41,6 +43,7 @@ impl OpenClawNoticeDialog {
             source_pane,
             selected: 0,
             scroll: 0,
+            manual_scroll: false,
             hovered_row: None,
             hovered_action: None,
         }
@@ -51,6 +54,7 @@ impl OpenClawNoticeDialog {
         if len == 0 {
             self.selected = 0;
             self.scroll = 0;
+            self.manual_scroll = false;
             self.hovered_row = None;
             if matches!(
                 self.hovered_action,
@@ -81,8 +85,9 @@ impl OpenClawNoticeDialog {
         }
         let current = self.selected.min(len - 1);
         let next = current.saturating_sub(1);
-        let changed = next != self.selected;
+        let changed = next != self.selected || self.manual_scroll;
         self.selected = next;
+        self.manual_scroll = false;
         changed
     }
 
@@ -95,21 +100,33 @@ impl OpenClawNoticeDialog {
         let last = len - 1;
         let current = self.selected.min(last);
         let next = current.saturating_add(1).min(last);
-        let changed = next != self.selected;
+        let changed = next != self.selected || self.manual_scroll;
         self.selected = next;
+        self.manual_scroll = false;
         changed
     }
 
     /// 按垂直行数增量滚动列表视口（钳制到 `0..=max_scroll`）；返回偏移是否变化。
     pub fn scroll_by(&mut self, delta: isize, max_scroll: usize) -> bool {
-        let current = self.scroll.min(max_scroll);
+        self.scroll_by_from(self.scroll, delta, max_scroll)
+    }
+
+    /// 从当前渲染视口基线 `base_scroll` 出发按增量滚动并锁定为手动视口；返回视口是否变化。
+    pub fn scroll_by_from(&mut self, base_scroll: usize, delta: isize, max_scroll: usize) -> bool {
+        let current = if self.manual_scroll {
+            self.scroll
+        } else {
+            base_scroll
+        }
+        .min(max_scroll);
         let next = if delta.is_negative() {
             current.saturating_sub(delta.unsigned_abs())
         } else {
             current.saturating_add(delta.unsigned_abs()).min(max_scroll)
         };
-        let changed = next != self.scroll;
+        let changed = next != current;
         self.scroll = next;
+        self.manual_scroll = true;
         changed
     }
 }

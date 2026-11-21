@@ -380,6 +380,21 @@ pub(crate) fn handle_mouse_wheel(
         }
         return;
     }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(crate::app::overlay::Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref()
+        && let Some(layout) = ui::overlay::compute_notice_layout(
+            geometry.screen,
+            &state.openclaw_notices,
+            dialog,
+            ui::main_content::lx::current_epoch_ms(),
+        )
+        && layout.area.contains((mouse.column, mouse.row).into())
+    {
+        if update::scroll_openclaw_notice(state, layout.scroll, delta, layout.max_scroll) {
+            *dirty = true;
+        }
+        return;
+    }
     if state.overlay.is_some() {
         return;
     }

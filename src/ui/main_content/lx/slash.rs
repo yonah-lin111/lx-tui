@@ -879,6 +879,8 @@ pub(super) fn render_with_openclaw(
             runtime: &default_runtime,
             config: &default_config,
             now_ms: super::current_epoch_ms(),
+            notice_count: 0,
+            notice_has_failure: false,
         });
         let _ =
             super::openclaw_tasks::draw_panel(area, buf, lx, ctx.runtime, ctx.config, ctx.now_ms);

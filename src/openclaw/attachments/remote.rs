@@ -678,7 +678,7 @@ pub fn rewrite_remote_outgoing_paths(
             }
         }
     }
-    raw_candidates.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    raw_candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.0.len()));
 
     collect_quoted_path_spans(raw_message, &raw_candidates, &mut claimed);
     collect_raw_path_spans(raw_message, &raw_candidates, &mut claimed);

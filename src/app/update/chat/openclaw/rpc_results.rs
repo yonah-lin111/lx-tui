@@ -628,7 +628,7 @@ fn merge_history_listed(
         merged = new_entries.to_vec();
     } else {
         merged.extend(new_entries.iter().cloned());
-        merged.sort_by(|left, right| right.updated_at_ms.cmp(&left.updated_at_ms));
+        merged.sort_by_key(|entry| std::cmp::Reverse(entry.updated_at_ms));
     }
 
     let Some(target) = state.pane_mut_anywhere(pane) else {

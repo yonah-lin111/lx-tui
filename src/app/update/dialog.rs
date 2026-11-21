@@ -43,6 +43,11 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
         apply_new_agent_key(state, key);
         return None;
     }
+    // OpenClaw Notice 通知中心模态：上下导航、Enter 打开、d/Backspace/Del 单删、c 全清、Esc 关闭。
+    if matches!(state.overlay, Some(Overlay::OpenClawNotice(_))) {
+        super::chat::apply_openclaw_notice_key(state, key);
+        return None;
+    }
     // `/resume` 会话编辑模态：Enter 保存、^D 删除（二次确认）、Esc 关闭/退回。
     if matches!(state.overlay, Some(Overlay::ResumeSessionEdit(_))) {
         super::resume_edit::apply_resume_session_edit_key(state, key);
@@ -205,7 +210,8 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
                 | OverlayKind::ResumeSessionEdit
                 | OverlayKind::Connect
                 | OverlayKind::AgentTitle
-                | OverlayKind::NewAgent,
+                | OverlayKind::NewAgent
+                | OverlayKind::OpenClawNotice,
             )
             | None => None,
         },

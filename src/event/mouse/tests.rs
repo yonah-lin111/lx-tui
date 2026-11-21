@@ -1,15 +1,18 @@
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::Terminal as RatatuiTerminal;
+use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
 
 use crate::app::effects::Effect;
+use crate::app::overlay::Overlay;
+use crate::app::overlay::openclaw_notice::OpenClawNoticeHit;
 use crate::app::state::lx::OpenClawAgentPickerEntry;
 use crate::app::state::{
-    AppState, LxEntry, OpenClawAgentPanel, OpenClawAlert, OpenClawSendMode, OpenClawTaskPanel,
-    OpenClawTaskScope, OpenClawTaskTab, QueuedOpenClawMessage, RequestKey, RequestState,
-    SlashPanel,
+    AppState, LxEntry, OpenClawAgentPanel, OpenClawNotice, OpenClawNoticeKind, OpenClawSendMode,
+    OpenClawTaskPanel, OpenClawTaskScope, OpenClawTaskTab, QueuedOpenClawMessage, RequestKey,
+    RequestState, SlashPanel,
 };
 use crate::app::update;
 use crate::config::Config;
@@ -185,101 +188,244 @@ where
 }
 
 #[test]
-fn alert_banner_open_dismiss_and_hover_work_in_workspace_and_standalone() {
+fn status_notice_badge_and_modal_mouse_interactions_work_in_workspace_and_standalone() {
     let config = desktop_config();
     let (mut state, pane) = automation_state();
-    update::set_lx_entry(&mut state, pane, LxEntry::Native);
-    state.effects.clear();
-    let now = Instant::now();
-    state.openclaw_alert = Some(OpenClawAlert {
-        id: 1,
-        title: "Break".into(),
-        body: "Stand up and stretch".into(),
-        session_key: Some("agent:lily:remind-1".into()),
-        agent_id: Some("lily".into()),
-        created_at: now,
-        expires_at: now + Duration::from_secs(12),
-        hovered: false,
-    });
+    state.openclaw_notices = (1..=12)
+        .map(|i| OpenClawNotice {
+            id: i,
+            gateway_id: LOCAL_GATEWAY_ID.to_string(),
+            gateway_name: "Local".to_string(),
+            kind: if i % 2 == 0 {
+                OpenClawNoticeKind::TaskFailed
+            } else {
+                OpenClawNoticeKind::CronFinished
+            },
+            title: format!("Notice {i}"),
+            body: format!("Full notice body for item {i}\nsecond line details"),
+            agent_id: Some("lily".to_string()),
+            session_key: Some(format!("agent:lily:s-{i}")),
+            has_target_session: true,
+            created_at_ms: 1_000_000,
+        })
+        .collect();
 
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
-    let alert_rect = ui::openclaw_alert_rect(geo.screen, &state).expect("alert rect");
+    let inner = pane_inner(&state, &geo, pane);
+    let ctx = ui::main_content::lx::OpenClawUiContext {
+        runtime: &state.openclaw,
+        config: &state.openclaw_config,
+        now_ms: ui::main_content::lx::current_epoch_ms(),
+        notice_count: state.openclaw_notices.len(),
+        notice_has_failure: true,
+    };
+    let badge_rect = {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        ui::main_content::lx::openclaw_notice_rect(inner, lx, ctx).expect("notice badge rect")
+    };
 
-    // 悬停进入横幅 -> hovered = true，计时到期也不会自动关闭
+    // 1. 点击底栏 `12 notice` 打开大尺寸 Notice 模态
+    assert!(click_at(
+        &mut state,
+        &geo,
+        &config,
+        badge_rect.x + 1,
+        badge_rect.y
+    ));
+    assert!(matches!(
+        state.overlay,
+        Some(Overlay::OpenClawNotice(ref d)) if d.source_pane == Some(pane) && d.selected == 0
+    ));
+
+    // 2. 悬停第 2 条条目与选中项的 [ Open ] 按钮更新 hover 状态
+    let layout0 = {
+        let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref() else {
+            panic!("notice modal expected");
+        };
+        ui::overlay::compute_notice_layout(geo.screen, &state.openclaw_notices, dialog, 1_000_000)
+            .expect("modal layout")
+    };
+    let open_rect = layout0.items[0].inline_open_rect.expect("inline open rect");
     assert!(move_to(
         &mut state,
         &geo,
         &config,
-        alert_rect.x + 1,
-        alert_rect.y + 1
+        open_rect.x + 1,
+        open_rect.y
     ));
-    assert!(state.openclaw_alert.as_ref().expect("alert").hovered);
-    assert!(!update::tick_openclaw_alert(
-        &mut state,
-        now + Duration::from_secs(60)
-    ));
-    assert!(state.openclaw_alert.is_some());
-
-    // 点击横幅主体（非按钮区域）被吞掉，不穿透到下层窗格或清掉 alert
-    let body_pt = find_point(alert_rect, |col, row| {
-        ui::openclaw_alert_hit(geo.screen, &state, col, row).is_none()
-    });
-    assert!(!click_at(&mut state, &geo, &config, body_pt.0, body_pt.1));
-    assert!(state.openclaw_alert.is_some());
-
-    // 悬停移出横幅 -> hovered = false
-    assert!(move_to(
-        &mut state,
-        &geo,
-        &config,
-        0,
-        geo.screen.bottom() - 1
-    ));
-    assert!(!state.openclaw_alert.as_ref().expect("alert").hovered);
-
-    // 点击 [Open] -> 切到 Automation 并加载目标会话
-    let open_pt = find_point(geo.screen, |col, row| {
-        ui::openclaw_alert_hit(geo.screen, &state, col, row) == Some(ui::OpenClawAlertAction::Open)
-    });
-    assert!(click_at(&mut state, &geo, &config, open_pt.0, open_pt.1));
-    assert!(state.openclaw_alert.is_none());
-    let target = state.pane_anywhere(pane).expect("pane");
-    assert_eq!(target.lx.entry, LxEntry::Automation);
-    assert!(target.lx.chat.loading_session);
     assert_eq!(
-        target.lx.openclaw.pending_load_session_key.as_deref(),
-        Some("agent:lily:remind-1")
+        match state.overlay.as_ref() {
+            Some(Overlay::OpenClawNotice(d)) => (d.hovered_row, d.hovered_action),
+            _ => unreachable!(),
+        },
+        (Some(0), Some(OpenClawNoticeHit::InlineOpen(0)))
     );
-    assert!(state.effects.iter().any(|e| matches!(
-        e,
-        Effect::OpenClawLoadHistory { session_key, .. } if session_key == "agent:lily:remind-1"
-    )));
 
-    // 独立窗口模式下点击 [Dismiss] -> 关闭横幅
+    // 3. 滚轮向下滚动 3 行，选中项保持 0 不动
+    assert!(wheel_at(
+        &mut state,
+        &geo,
+        &config,
+        MouseEventKind::ScrollDown,
+        layout0.area.x + 4,
+        layout0.area.y + 4,
+    ));
+    let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref() else {
+        panic!("modal expected");
+    };
+    assert_eq!(dialog.scroll, 3);
+    assert_eq!(dialog.selected, 0);
+    assert!(dialog.manual_scroll);
+
+    // 4. 点击第 2 项展开它（不跳走）；再点它的行内 [ × ] 删除该项（12 -> 11）
+    let layout_scrolled = {
+        let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref() else {
+            panic!("modal expected");
+        };
+        ui::overlay::compute_notice_layout(geo.screen, &state.openclaw_notices, dialog, 1_000_000)
+            .expect("modal layout")
+    };
+    let row1_rect = layout_scrolled.items[1].header_rect.expect("row 1 visible");
+    assert!(click_at(
+        &mut state,
+        &geo,
+        &config,
+        row1_rect.x + 2,
+        row1_rect.y
+    ));
+    let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref() else {
+        panic!("modal expected");
+    };
+    assert_eq!(dialog.selected, 1);
+
+    let layout_sel1 =
+        ui::overlay::compute_notice_layout(geo.screen, &state.openclaw_notices, dialog, 1_000_000)
+            .expect("layout sel 1");
+    let dismiss1 = layout_sel1.items[1]
+        .inline_dismiss_rect
+        .expect("inline dismiss");
+    assert!(click_at(
+        &mut state,
+        &geo,
+        &config,
+        dismiss1.x + 1,
+        dismiss1.y
+    ));
+    assert_eq!(state.openclaw_notices.len(), 11);
+    assert!(state.overlay.is_some());
+
+    // 5. 点击底栏 ` c clear all ` 清空并关闭模态
+    let layout_after = {
+        let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref() else {
+            panic!("modal expected");
+        };
+        ui::overlay::compute_notice_layout(geo.screen, &state.openclaw_notices, dialog, 1_000_000)
+            .expect("layout after")
+    };
+    assert!(click_at(
+        &mut state,
+        &geo,
+        &config,
+        layout_after.footer_clear_all.x + 1,
+        layout_after.footer_clear_all.y,
+    ));
+    assert!(state.openclaw_notices.is_empty());
+    assert!(state.overlay.is_none());
+
+    // 6. 独立窗口模式下：渲染底栏 `1 notice`、点击打开模态并点 [ Open ] 跳转加载目标会话
     let mut standalone = AppState::standalone_lx();
-    standalone.openclaw_alert = Some(OpenClawAlert {
-        id: 2,
+    let s_pane = standalone.standalone_pane_id().expect("standalone pane");
+    standalone.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).status = OpenClawConnStatus::Connected;
+    update::set_lx_entry(&mut standalone, s_pane, LxEntry::Automation);
+    standalone.openclaw_notices.push(OpenClawNotice {
+        id: 77,
+        gateway_id: LOCAL_GATEWAY_ID.to_string(),
+        gateway_name: "Local".to_string(),
+        kind: OpenClawNoticeKind::CronFinished,
         title: "Ping".into(),
         body: "Task done".into(),
-        session_key: Some("agent:main:s2".into()),
-        agent_id: Some("main".into()),
-        created_at: now,
-        expires_at: now + Duration::from_secs(12),
-        hovered: false,
+        agent_id: Some("lily".into()),
+        session_key: Some("agent:lily:s77".into()),
+        has_target_session: true,
+        created_at_ms: 1_000_000,
     });
+    standalone.effects.clear();
+
     let s_geo = geometry(&standalone, &config, Rect::new(0, 0, 100, 30));
-    let dismiss_pt = find_point(s_geo.screen, |col, row| {
-        ui::openclaw_alert_hit(s_geo.screen, &standalone, col, row)
-            == Some(ui::OpenClawAlertAction::Dismiss)
-    });
+    let mut terminal =
+        RatatuiTerminal::new(TestBackend::new(100, 30)).expect("test backend is infallible");
+    terminal
+        .draw(|frame| ui::render(frame, &standalone, &config))
+        .expect("standalone draw succeeds");
+    let rendered_standalone: String = (0..30)
+        .map(|y| {
+            (0..100)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered_standalone.contains("1 notice"),
+        "独立模式底栏应渲染 `1 notice`: {rendered_standalone}"
+    );
+
+    let s_ctx = ui::main_content::lx::OpenClawUiContext {
+        runtime: &standalone.openclaw,
+        config: &standalone.openclaw_config,
+        now_ms: ui::main_content::lx::current_epoch_ms(),
+        notice_count: 1,
+        notice_has_failure: false,
+    };
+    let s_badge = {
+        let lx = &standalone.pane_anywhere(s_pane).expect("pane").lx;
+        ui::main_content::lx::openclaw_notice_rect(s_geo.screen, lx, s_ctx)
+            .expect("standalone badge rect")
+    };
     assert!(click_at(
         &mut standalone,
         &s_geo,
         &config,
-        dismiss_pt.0,
-        dismiss_pt.1
+        s_badge.x + 1,
+        s_badge.y
     ));
-    assert!(standalone.openclaw_alert.is_none());
+    assert!(matches!(
+        standalone.overlay,
+        Some(Overlay::OpenClawNotice(_))
+    ));
+
+    let s_layout = {
+        let Some(Overlay::OpenClawNotice(dialog)) = standalone.overlay.as_ref() else {
+            panic!("modal expected");
+        };
+        ui::overlay::compute_notice_layout(
+            s_geo.screen,
+            &standalone.openclaw_notices,
+            dialog,
+            1_000_000,
+        )
+        .expect("standalone modal layout")
+    };
+    let s_open = s_layout.items[0]
+        .inline_open_rect
+        .expect("standalone inline open");
+    assert!(click_at(
+        &mut standalone,
+        &s_geo,
+        &config,
+        s_open.x + 1,
+        s_open.y
+    ));
+    assert!(standalone.overlay.is_none());
+    assert!(standalone.openclaw_notices.is_empty());
+    assert!(standalone.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawLoadHistory {
+            session_key,
+            fallback_new_session_on_missing: true,
+            ..
+        } if session_key == "agent:lily:s77"
+    )));
 }
 
 #[test]

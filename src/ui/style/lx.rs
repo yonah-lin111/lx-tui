@@ -468,35 +468,6 @@ pub fn openclaw_send_mode(mode: crate::app::state::OpenClawSendMode) -> Style {
         .remove_modifier(Modifier::BOLD)
 }
 
-/// 顶部应用内提醒横幅边框样式。
-pub fn openclaw_alert_border() -> Style {
-    Style::default()
-        .fg(Color::Cyan)
-        .add_modifier(Modifier::BOLD)
-}
-
-/// 顶部应用内提醒横幅标题样式。
-pub fn openclaw_alert_title() -> Style {
-    Style::default()
-        .fg(Color::Cyan)
-        .add_modifier(Modifier::BOLD)
-}
-
-/// 顶部应用内提醒横幅正文样式。
-pub fn openclaw_alert_body() -> Style {
-    Style::default()
-}
-
-/// 顶部应用内提醒横幅主按钮样式（`[ ↵ Open ]`）。
-pub fn openclaw_alert_button_primary() -> Style {
-    super::button_primary()
-}
-
-/// 顶部应用内提醒横幅关闭按钮样式（`[ × ]`）。
-pub fn openclaw_alert_button_secondary() -> Style {
-    super::button_secondary()
-}
-
 /// `/tasks` 三标签面板顶栏标签样式。
 pub fn openclaw_tasks_tab(active: bool) -> Style {
     if active {
