@@ -2,6 +2,7 @@
 
 > 审查范围：`.worktrees/todo-workspace-binding` 分支相对 `dev` 的全部已提交（10 commits）与未提交补充改动（覆盖 DB v38 迁移、作用域持久化、App 状态与生命周期、Prompt `/addTodo` 与底部 `todo_bar`、Todo 工具栏与作用域列表管理视图、右键 `Move to...` 弹窗、CLI `--workspace`/`--global`、以及 3 项补充改动：`yyyy/mm/dd · <ws>` 分割线、列表态 `Esc` 留焦点、`todo_bar` 水平居中）。
 > 审查日期：2026-11-21
+> 处置状态：**全部 17 项问题已修复，并随 `feat/todo-workspace-binding` 合入 `dev`（merge commit `ec524259`）**
 > 严重级别定义：
 > - **P0**：崩溃/Panic、迁移丢数据、数据损坏或阻塞主流程；
 > - **P1**：核心功能失效、数据不变量破坏、跨容器交互越界；

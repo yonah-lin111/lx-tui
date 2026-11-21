@@ -3,7 +3,7 @@
 > 特性目录：`docs/feature/todo-workspace-binding/`
 > 配套执行清单：[task.md](./task.md)
 > 代码审查记录：[review.md](./review.md)
-> 状态：**已在 `.worktrees/todo-workspace-binding`（`feat/todo-workspace-binding`）完成实施、补充需求打磨与 Review P1–P3 全部修复及回归验证，待用户 `cargo run` 验收并确认提交/合入 `dev`**
+> 状态：**已合入 `dev`（merge commit `ec524259`），`.worktrees/todo-workspace-binding` 工作树与 `feat/todo-workspace-binding` 分支已移除；实施、补充需求打磨、Review P1–P3 全部修复及回归验证均已完成**
 > 日期：2026-11-21
 > 项目：`/Users/yonah/projects/agent/lx-tui`
 > 代码检索：`codegraph`（indexed）+ `codebase-memory-mcp`（project `Users-yonah-projects-agent-lx-tui`，ready）

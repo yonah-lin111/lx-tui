@@ -3,7 +3,7 @@
 > 特性目录：`docs/feature/todo-workspace-binding/`
 > 详细设计：[design.md](./design.md)
 > 审查记录：[review.md](./review.md)
-> 状态：**已在 `.worktrees/todo-workspace-binding`（`feat/todo-workspace-binding`）完成 Phase 1–8（含补充需求与 Review P1–P3 全部修复）与验证，待用户 `cargo run` 验收并确认提交/合入 `dev`**
+> 状态：**已合入 `dev`（merge commit `ec524259`），`.worktrees/todo-workspace-binding` 工作树与 `feat/todo-workspace-binding` 分支已移除；Phase 1–8（含补充需求与 Review P1–P3 全部修复）与验证均已完成**
 > 日期：2026-11-21
 
 ### 硬性约束
@@ -192,7 +192,7 @@
   - **P2**：`restore_todos` 跨分区旧区重排与跨作用域操作清 `undo`（P2-1）；`todo_write` 失败写 Toast 透传脏标记（P2-2）；`close_workspace` 仅在关闭活动/显示工作区时重置 `ExplicitWorkspace`（P2-3）；`/addTodo` 与 `/gitWorkTree` 占位行吞掉 `Enter`（P2-4）；`MoveTodoDialog::select` 保留滚动 `viewport`（P2-5）；`rollover_dismissed` 升级为按 `TodoScope` 追踪的 `BTreeSet`（P2-6）；底边框与 `todo_scope_label` 优先非 linked 主工作区手动名（P2-7）；紧凑模式 `view.compact` 下 `prompt_collapsed == true` 完整支持 Todo/`ScopeList` 鼠键与滚动条（P2-8）。
   - **P3**：切回 `RightTab::Prompt` 置 `prompt_resize_pending`（P3-1）；`apply_git_refresh` 刷新打开中的 `MoveTodoDialog`（P3-2）；CLI `rollover --id` 跳过已在目标日期条目（P3-3）；Web `query_todos_page` 增加 `workspace_key ASC` 排序防多工作区组交错（P3-4）；极矮面板 `scope_list` 搜索命中前置 `header_rect` 守卫并删除死字段 `return_scope`（P3-5）。
 - [x] **同步更新文档与最终回归**：更新 `design.md`、`task.md`、`review.md`，通过 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、560 条定向 lib 单测 + 12 条集成测试与行数/`unwrap` 审计。
-- [ ] 汇总变更与审查结果，交由用户 `cargo run` 验收并确认是否提交/合入 `dev`。
+- [x] 汇总变更与审查结果，经用户确认后合入 `dev`（merge commit `ec524259`），并移除 `.worktrees/todo-workspace-binding`、`feat/todo-workspace-binding` 分支及其隔离开发库。
 
 ---
 
