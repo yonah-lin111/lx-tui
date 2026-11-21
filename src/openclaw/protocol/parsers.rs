@@ -21,6 +21,7 @@ pub fn parse_hello_ok(payload: Option<&Value>) -> HelloOkInfo {
             policy: GatewayPolicy::default(),
             methods: Vec::new(),
             scopes: Vec::new(),
+            device_token: None,
         };
     };
 
@@ -56,18 +57,30 @@ pub fn parse_hello_ok(payload: Option<&Value>) -> HelloOkInfo {
         .and_then(|f| f.get("methods"))
         .map(extract_string_list)
         .unwrap_or_default();
-    let scopes = obj
-        .get("auth")
+    let auth_val = obj.get("auth");
+    let scopes = auth_val
         .and_then(|a| a.get("scopes"))
         .map(extract_string_list)
         .unwrap_or_default();
+    let device_token = auth_val.and_then(|a| first_str(a, &["deviceToken", "device_token"]));
 
     HelloOkInfo {
         server_version,
         policy,
         methods,
         scopes,
+        device_token,
     }
+}
+
+/// 从 `connect` 错误的 `details` 字段中提取 `(detail_code, request_id)`。
+pub fn extract_pairing_error_details(details: Option<&Value>) -> (Option<String>, Option<String>) {
+    let Some(details) = details else {
+        return (None, None);
+    };
+    let detail_code = first_str(details, &["code", "reason"]);
+    let request_id = first_str(details, &["requestId", "request_id"]);
+    (detail_code, request_id)
 }
 
 /// 解析 `agents.list` 响应。

@@ -82,6 +82,20 @@ pub fn openclaw_status_guide(status: &OpenClawConnStatus) -> Option<(&'static st
                 OPENCLAW_GUIDE_PROTOCOL_MISMATCH_TITLE,
                 format!("Expected protocol v{expected}. {OPENCLAW_GUIDE_PROTOCOL_MISMATCH_HINT}"),
             ),
+            OpenClawDisconnectReason::PairingRequired {
+                request_id,
+                device_id,
+                ..
+            } => (
+                "Device pairing required",
+                if let Some(req) = request_id {
+                    format!(
+                        "Run on the remote OpenClaw host:\nopenclaw devices approve {req}\nDevice ID: {device_id}"
+                    )
+                } else {
+                    format!("Approve device {device_id} on the remote OpenClaw host, then retry.")
+                },
+            ),
             OpenClawDisconnectReason::NetworkError { detail } => (
                 OPENCLAW_GUIDE_NETWORK_ERROR_TITLE,
                 if detail.is_empty() {

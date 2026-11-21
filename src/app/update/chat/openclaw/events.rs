@@ -267,6 +267,7 @@ pub fn handle_openclaw_event(state: &mut AppState, event: OpenClawEvent) -> bool
         OpenClawEvent::QuestionRequested(req) => on_question_requested(state, req),
         OpenClawEvent::QuestionResolved { id } => on_question_resolved(state, &id),
         OpenClawEvent::RpcResult(res) => on_rpc_result(state, res),
+        OpenClawEvent::DeviceTokenIssued { .. } => false,
     }
 }
 

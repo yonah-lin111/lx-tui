@@ -1,19 +1,30 @@
-//! OpenClaw Gateway 连接与通知配置（`config/openclaw.json`）。
+//! OpenClaw Gateway 多主机连接与通知配置（`config/openclaw.json`）。
 //!
 //! 缺失文件返回默认值，损坏或非法配置返回错误；
-//! 保存先校验再创建父目录、经 `write_file_atomic` 原子写入并收紧权限至 0600。
-//! 只读探测本机 `~/.openclaw/openclaw.json`，绝不反向写回。
+//! 保存先校验再创建父目录、经临时文件先收紧至 0600 再原子替换。
+//! 仅当目标网关为本机 loopback 地址时才只读探测 `~/.openclaw/openclaw.json`，绝不反向写回。
 
+pub mod device;
+
+pub use device::{
+    OpenClawDeviceIdentity, load_or_create_device_identity, load_or_create_device_identity_in,
+    openclaw_device_identity_path,
+};
+
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{ConfigError, user_data_root};
 
 /// 进程内临时文件序号，保证并发保存不会互相覆盖。
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// 内置本机 OpenClaw Gateway 固定 ID。
+pub const LOCAL_GATEWAY_ID: &str = "local";
 
 /// 本机 OpenClaw Gateway 默认 WebSocket 地址。
 pub const DEFAULT_GATEWAY_URL: &str = "ws://127.0.0.1:18789";
@@ -21,37 +32,253 @@ pub const DEFAULT_GATEWAY_URL: &str = "ws://127.0.0.1:18789";
 /// 本机 OpenClaw Gateway 默认端口。
 const DEFAULT_GATEWAY_PORT: u64 = 18789;
 
-/// `config/openclaw.json` 中的 OpenClaw 客户端配置。
+/// 单台 OpenClaw Gateway 主机配置项。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct OpenClawSettings {
-    /// 是否启用 Automation 模式的 OpenClaw 后台连接。
+pub struct OpenClawGatewayProfile {
+    /// 稳定短 slug 标识（如 `"local"`、`"lab-mac-mini"`）。
+    pub id: String,
+    /// 用户可读主机名（如 `"Local"`、`"Lab Mac mini"`）。
+    pub name: String,
+    /// 是否启用该主机的连接。
     pub enabled: bool,
-    /// OpenClaw Gateway WebSocket 地址。
+    /// OpenClaw Gateway WebSocket 地址（`ws://` 或 `wss://`）。
     pub gateway_url: String,
-    /// Gateway 共享认证令牌（空串时可回退本机只读探测）。
+    /// Gateway 共享认证令牌（空串时本机可回退只读探测）。
     pub auth_token: String,
-    /// 默认对话 Agent ID（空串表示沿用 OpenClaw 默认 Agent）。
+    /// 配对成功后由 Gateway 颁发的持久化设备令牌（优先用于重连）。
+    #[serde(default)]
+    pub device_token: String,
+    /// 该主机的默认对话 Agent ID（空串表示沿用远端默认 Agent）。
     pub default_agent: String,
+    /// 是否显式放行空令牌（用于无鉴权局域网网关）。
+    #[serde(default)]
+    pub allow_empty_token: bool,
+}
+
+impl Default for OpenClawGatewayProfile {
+    fn default() -> Self {
+        Self {
+            id: LOCAL_GATEWAY_ID.to_string(),
+            name: "Local".to_string(),
+            enabled: true,
+            gateway_url: DEFAULT_GATEWAY_URL.to_string(),
+            auth_token: String::new(),
+            device_token: String::new(),
+            default_agent: String::new(),
+            allow_empty_token: false,
+        }
+    }
+}
+
+impl OpenClawGatewayProfile {
+    /// 判断该主机配置的 WebSocket 地址是否指向本机回环。
+    pub fn is_loopback(&self) -> bool {
+        is_loopback_gateway_url(&self.gateway_url)
+    }
+}
+
+/// `config/openclaw.json` 中的多主机 OpenClaw 客户端配置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OpenClawSettings {
+    /// 是否启用 Automation 模式的 OpenClaw 后台连接总开关。
+    pub enabled: bool,
+    /// 默认主机 ID（新开 Automation 窗格的默认绑定目标）。
+    pub default_gateway: String,
+    /// 已配置的全部 OpenClaw 主机列表（至少保留 1 台）。
+    pub gateways: Vec<OpenClawGatewayProfile>,
     /// 应用失焦时是否发送 OS 桌面通知。
     pub desktop_notifications: bool,
-    /// 应用聚焦时是否展示顶部应用内提醒横幅。
+    /// 应用聚焦时是否展示/收纳应用内提醒。
     pub in_app_alerts: bool,
     /// 启动后是否维持常驻后台连接。
     pub background_connect: bool,
+    /// 兼容旧版单机字段（反序列化旧配置或测试结构体字面量升级用，序列化写出时跳过）。
+    #[serde(default, skip_serializing)]
+    pub gateway_url: String,
+    /// 兼容旧版单机字段（序列化写出时跳过）。
+    #[serde(default, skip_serializing)]
+    pub auth_token: String,
+    /// 兼容旧版单机字段（序列化写出时跳过）。
+    #[serde(default, skip_serializing)]
+    pub default_agent: String,
 }
 
 impl Default for OpenClawSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            gateway_url: DEFAULT_GATEWAY_URL.to_string(),
-            auth_token: String::new(),
-            default_agent: String::new(),
+            default_gateway: LOCAL_GATEWAY_ID.to_string(),
+            gateways: vec![OpenClawGatewayProfile::default()],
             desktop_notifications: true,
             in_app_alerts: true,
             background_connect: true,
+            gateway_url: DEFAULT_GATEWAY_URL.to_string(),
+            auth_token: String::new(),
+            default_agent: String::new(),
         }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct RawOpenClawSettings {
+    enabled: bool,
+    default_gateway: String,
+    gateways: Option<Vec<OpenClawGatewayProfile>>,
+    desktop_notifications: bool,
+    in_app_alerts: bool,
+    background_connect: bool,
+    gateway_url: String,
+    auth_token: String,
+    default_agent: String,
+}
+
+impl Default for RawOpenClawSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_gateway: LOCAL_GATEWAY_ID.to_string(),
+            gateways: None,
+            desktop_notifications: true,
+            in_app_alerts: true,
+            background_connect: true,
+            gateway_url: DEFAULT_GATEWAY_URL.to_string(),
+            auth_token: String::new(),
+            default_agent: String::new(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for OpenClawSettings {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = RawOpenClawSettings::deserialize(deserializer)?;
+        match raw.gateways {
+            None => {
+                // 旧版单机平面 JSON：无 `gateways` 键时迁入 `local` 主机项。
+                let settings = Self {
+                    enabled: raw.enabled,
+                    default_gateway: raw.default_gateway,
+                    gateways: Vec::new(),
+                    desktop_notifications: raw.desktop_notifications,
+                    in_app_alerts: raw.in_app_alerts,
+                    background_connect: raw.background_connect,
+                    gateway_url: raw.gateway_url,
+                    auth_token: raw.auth_token,
+                    default_agent: raw.default_agent,
+                };
+                Ok(settings.normalize())
+            }
+            Some(gateways) => {
+                let mut settings = Self {
+                    enabled: raw.enabled,
+                    default_gateway: raw.default_gateway,
+                    gateways,
+                    desktop_notifications: raw.desktop_notifications,
+                    in_app_alerts: raw.in_app_alerts,
+                    background_connect: raw.background_connect,
+                    gateway_url: raw.gateway_url,
+                    auth_token: raw.auth_token,
+                    default_agent: raw.default_agent,
+                };
+                if !settings.gateways.is_empty() {
+                    if settings.default_gateway.trim().is_empty()
+                        || !settings
+                            .gateways
+                            .iter()
+                            .any(|g| g.id == settings.default_gateway)
+                    {
+                        settings.default_gateway = settings.gateways[0].id.clone();
+                    }
+                    settings.sync_legacy_from_default();
+                }
+                Ok(settings)
+            }
+        }
+    }
+}
+
+impl OpenClawSettings {
+    /// 归一化多主机配置：旧版单机字段自动迁入 `local` 主机项，保证至少存在 1 条主机配置。
+    pub fn normalize(mut self) -> Self {
+        if self.gateways.is_empty() {
+            let url = if self.gateway_url.is_empty() {
+                DEFAULT_GATEWAY_URL.to_string()
+            } else {
+                self.gateway_url.clone()
+            };
+            self.gateways.push(OpenClawGatewayProfile {
+                id: LOCAL_GATEWAY_ID.to_string(),
+                name: "Local".to_string(),
+                enabled: true,
+                gateway_url: url,
+                auth_token: self.auth_token.clone(),
+                device_token: String::new(),
+                default_agent: self.default_agent.clone(),
+                allow_empty_token: false,
+            });
+        } else if self.has_legacy_override() {
+            self.gateways[0].gateway_url = self.gateway_url.clone();
+            self.gateways[0].auth_token = self.auth_token.clone();
+            self.gateways[0].default_agent = self.default_agent.clone();
+        }
+        if self.default_gateway.trim().is_empty()
+            || !self.gateways.iter().any(|g| g.id == self.default_gateway)
+        {
+            self.default_gateway = self.gateways[0].id.clone();
+        }
+        self.sync_legacy_from_default();
+        self
+    }
+
+    /// 将默认主机的连接字段同步回兼容平面字段，保证尚未升级的只读调用方读取一致。
+    pub fn sync_legacy_from_default(&mut self) {
+        if let Some(profile) = self.default_profile().cloned() {
+            self.gateway_url = profile.gateway_url;
+            self.auth_token = profile.auth_token;
+            self.default_agent = profile.default_agent;
+        }
+    }
+
+    /// 返回归一化后的生效主机列表（兼容测试直接改写旧平面字段的构造方式）。
+    pub fn effective_gateways(&self) -> Vec<OpenClawGatewayProfile> {
+        self.clone().normalize().gateways
+    }
+
+    /// 按主机 ID 查找配置项。
+    pub fn gateway(&self, id: &str) -> Option<&OpenClawGatewayProfile> {
+        self.gateways.iter().find(|g| g.id == id)
+    }
+
+    /// 按主机 ID 查找可变配置项。
+    pub fn gateway_mut(&mut self, id: &str) -> Option<&mut OpenClawGatewayProfile> {
+        self.gateways.iter_mut().find(|g| g.id == id)
+    }
+
+    /// 返回当前默认主机配置（若 `default_gateway` 未命中则回退首台主机）。
+    pub fn default_profile(&self) -> Option<&OpenClawGatewayProfile> {
+        self.gateway(&self.default_gateway)
+            .or_else(|| self.gateways.first())
+    }
+
+    /// 返回考虑旧平面字段覆盖后的主连接配置。
+    pub fn primary_profile(&self) -> OpenClawGatewayProfile {
+        self.clone()
+            .normalize()
+            .default_profile()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn has_legacy_override(&self) -> bool {
+        self.gateways.len() == 1
+            && self.gateways[0] == OpenClawGatewayProfile::default()
+            && (self.gateway_url != DEFAULT_GATEWAY_URL
+                || !self.auth_token.is_empty()
+                || !self.default_agent.is_empty())
     }
 }
 
@@ -73,6 +300,9 @@ pub struct LocalOpenClawDetection {
     /// 已配置的全部 Agent ID 列表。
     pub configured_agents: Vec<String>,
 }
+
+/// 本机探测结果别名。
+pub type DetectedLocalOpenClaw = LocalOpenClawDetection;
 
 /// 返回用户级 `config/openclaw.json` 路径（`~/.lx-t[-dev]/config/openclaw.json`）。
 pub fn openclaw_config_path() -> Result<PathBuf, ConfigError> {
@@ -117,9 +347,14 @@ pub fn save_openclaw(settings: &OpenClawSettings) -> Result<(), ConfigError> {
 /// 校验并原子保存 OpenClaw 配置到指定路径（先收紧临时文件至 0600 再替换，消除竞态窗口）。
 pub fn save_openclaw_to(path: &Path, settings: &OpenClawSettings) -> Result<(), ConfigError> {
     validate(settings)?;
-    let body = serde_json::to_string_pretty(settings)
+    let normalized = settings.clone().normalize();
+    let body = serde_json::to_string_pretty(&normalized)
         .map_err(|error| ConfigError::Invalid(format!("serialize failed: {error}")))?;
-    let body = format!("{body}\n");
+    write_private_file_atomic(path, &format!("{body}\n"))
+}
+
+/// 以 0600 权限原子写入敏感配置文件（供 `openclaw.json` 与 `openclaw_device.json` 共用）。
+pub(super) fn write_private_file_atomic(path: &Path, body: &str) -> Result<(), ConfigError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -155,26 +390,144 @@ pub fn save_openclaw_to(path: &Path, settings: &OpenClawSettings) -> Result<(), 
     Ok(())
 }
 
-/// 校验 OpenClaw 配置：要求 `ws://`/`wss://`、非空主机名，且 url/token/agent 无空白或控制字符。
+/// 校验多主机 OpenClaw 配置：要求非空列表、唯一 slug ID、`ws://`/`wss://` URL、无空白/控制字符。
 pub fn validate(settings: &OpenClawSettings) -> Result<(), ConfigError> {
-    if has_whitespace_or_control(&settings.gateway_url) {
+    if settings.gateways.is_empty() {
+        return Err(ConfigError::Invalid("gateways must not be empty".into()));
+    }
+    if has_whitespace_or_control(&settings.default_gateway) {
+        return Err(ConfigError::Invalid(
+            "default_gateway must not contain whitespace or control characters".into(),
+        ));
+    }
+
+    let gateways: Vec<OpenClawGatewayProfile> = if settings.has_legacy_override() {
+        let mut overridden = settings.gateways.clone();
+        overridden[0].gateway_url = settings.gateway_url.clone();
+        overridden[0].auth_token = settings.auth_token.clone();
+        overridden[0].default_agent = settings.default_agent.clone();
+        overridden
+    } else {
+        settings.gateways.clone()
+    };
+
+    let mut seen_ids = HashSet::with_capacity(gateways.len());
+    for profile in &gateways {
+        validate_gateway_profile(profile)?;
+        if !seen_ids.insert(profile.id.as_str()) {
+            return Err(ConfigError::Invalid(format!(
+                "duplicate gateway id: {}",
+                profile.id
+            )));
+        }
+    }
+
+    if !settings.default_gateway.is_empty()
+        && settings.default_gateway != LOCAL_GATEWAY_ID
+        && !gateways.iter().any(|g| g.id == settings.default_gateway)
+    {
+        return Err(ConfigError::Invalid(format!(
+            "default_gateway '{}' does not match any configured gateway",
+            settings.default_gateway
+        )));
+    }
+
+    Ok(())
+}
+
+/// 校验单个 OpenClaw Gateway 主机配置项。
+pub fn validate_gateway_profile(profile: &OpenClawGatewayProfile) -> Result<(), ConfigError> {
+    if !is_valid_gateway_id(&profile.id) {
+        return Err(ConfigError::Invalid(
+            "gateway id must be non-empty ASCII alphanumeric, '-' or '_'".into(),
+        ));
+    }
+    if profile.name.chars().any(char::is_control) {
+        return Err(ConfigError::Invalid(
+            "gateway name must not contain control characters".into(),
+        ));
+    }
+    if profile.name.trim().is_empty() {
+        return Err(ConfigError::Invalid(
+            "gateway name must not be empty".into(),
+        ));
+    }
+    if has_whitespace_or_control(&profile.gateway_url) {
         return Err(ConfigError::Invalid(
             "gateway_url must not contain whitespace or control characters".into(),
         ));
     }
-    validate_gateway_url(&settings.gateway_url)?;
+    validate_gateway_url(&profile.gateway_url)?;
 
-    if has_whitespace_or_control(&settings.auth_token) {
+    if has_whitespace_or_control(&profile.auth_token) {
         return Err(ConfigError::Invalid(
             "auth_token must not contain whitespace or control characters".into(),
         ));
     }
-    if has_whitespace_or_control(&settings.default_agent) {
+    if has_whitespace_or_control(&profile.device_token) {
+        return Err(ConfigError::Invalid(
+            "device_token must not contain whitespace or control characters".into(),
+        ));
+    }
+    if has_whitespace_or_control(&profile.default_agent) {
         return Err(ConfigError::Invalid(
             "default_agent must not contain whitespace or control characters".into(),
         ));
     }
     Ok(())
+}
+
+/// 判断主机 ID 是否为合法非空 slug（ASCII 字母数字、`'-'`、`'_'`）。
+pub fn is_valid_gateway_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
+/// 唯一真源：判断目标 WebSocket URL 是否指向本机 loopback。
+pub fn is_loopback_gateway_url(raw: &str) -> bool {
+    let Some(host) = extract_gateway_host(raw) else {
+        return false;
+    };
+    let lower = host
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
+    lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
+        || lower
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn extract_gateway_host(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    let rest = if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("ws://") {
+        &trimmed[5..]
+    } else if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("wss://") {
+        &trimmed[6..]
+    } else {
+        return None;
+    };
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    if let Some(after_bracket) = host_port.strip_prefix('[') {
+        let (ipv6_host, suffix) = after_bracket.split_once(']')?;
+        if !suffix.is_empty() && !suffix.starts_with(':') {
+            return None;
+        }
+        return (!ipv6_host.is_empty()).then_some(ipv6_host);
+    }
+    if host_port.parse::<std::net::Ipv6Addr>().is_ok() {
+        return Some(host_port);
+    }
+    let host = host_port.split_once(':').map_or(host_port, |(h, _)| h);
+    (!host.is_empty()).then_some(host)
 }
 
 /// 只读探测本机 `~/.openclaw/openclaw.json`；缺失或损坏时返回 `None`。
@@ -215,7 +568,17 @@ pub fn detect_local_openclaw_from(path: &Path) -> Option<LocalOpenClawDetection>
     })
 }
 
-/// 解析后的 OpenClaw 生效连接参数。
+/// 解析后的单主机 OpenClaw 生效连接参数（支持共享令牌与设备令牌）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedConnectionParams {
+    pub gateway_url: String,
+    pub auth_token: String,
+    pub device_token: String,
+    pub used_auto_detect: bool,
+    pub allow_empty_token: bool,
+}
+
+/// 兼容旧调用方的生效连接参数视图。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectiveOpenClawConnection {
     pub gateway_url: String,
@@ -240,67 +603,121 @@ pub fn token_preview(token: &str) -> Option<String> {
     }
 }
 
-/// 解析实际连接参数（含本机 `auth.mode == "none"` 空令牌放行判定）。
-pub fn resolve_connection_params(settings: &OpenClawSettings) -> EffectiveOpenClawConnection {
-    if settings.auth_token.is_empty() {
-        return resolve_connection_params_with_detection(
-            settings,
-            detect_local_openclaw().as_ref(),
-        );
-    }
-    EffectiveOpenClawConnection {
-        gateway_url: settings.gateway_url.clone(),
-        auth_token: settings.auth_token.clone(),
-        used_auto_detect: false,
-        allow_empty_token: false,
-    }
+/// 按单个主机配置解析连接参数（自动按是否 loopback 决定是否探测 `~/.openclaw/openclaw.json`）。
+pub fn resolve_connection_params_for_gateway(
+    profile: &OpenClawGatewayProfile,
+) -> Option<ResolvedConnectionParams> {
+    let detected = if is_loopback_gateway_url(&profile.gateway_url)
+        && profile.auth_token.trim().is_empty()
+        && profile.device_token.trim().is_empty()
+    {
+        detect_local_openclaw()
+    } else {
+        None
+    };
+    resolve_connection_params_for_profile(profile, detected.as_ref())
 }
 
-/// 基于给定只读探测结果解析实际连接参数。
+/// 基于给定只读探测结果解析单个主机的连接参数；
+/// 仅当目标地址为本机 loopback 时才允许回退 `~/.openclaw/openclaw.json`。
+pub fn resolve_connection_params_for_profile(
+    profile: &OpenClawGatewayProfile,
+    detected: Option<&LocalOpenClawDetection>,
+) -> Option<ResolvedConnectionParams> {
+    let url = profile.gateway_url.trim();
+    if validate_gateway_url(url).is_err() {
+        return None;
+    }
+
+    let auth_token = profile.auth_token.trim().to_string();
+    let device_token = profile.device_token.trim().to_string();
+
+    if is_loopback_gateway_url(url)
+        && auth_token.is_empty()
+        && device_token.is_empty()
+        && let Some(local) = detected
+    {
+        let is_default_url = url == DEFAULT_GATEWAY_URL;
+        let is_local_url = url == local.gateway_url;
+        let local_none =
+            local.auth_mode.as_deref() == Some("none") && (is_default_url || is_local_url);
+        if is_default_url {
+            let token = local.auth_token.clone().unwrap_or_default();
+            let used = !token.is_empty() || local.gateway_url != DEFAULT_GATEWAY_URL || local_none;
+            if used {
+                return Some(ResolvedConnectionParams {
+                    gateway_url: local.gateway_url.clone(),
+                    auth_token: token,
+                    device_token: String::new(),
+                    used_auto_detect: true,
+                    allow_empty_token: profile.allow_empty_token || local_none,
+                });
+            }
+        } else if local_none {
+            return Some(ResolvedConnectionParams {
+                gateway_url: url.to_string(),
+                auth_token: String::new(),
+                device_token: String::new(),
+                used_auto_detect: false,
+                allow_empty_token: true,
+            });
+        }
+    }
+
+    if !profile.allow_empty_token && auth_token.is_empty() && device_token.is_empty() {
+        return None;
+    }
+
+    Some(ResolvedConnectionParams {
+        gateway_url: url.to_string(),
+        auth_token,
+        device_token,
+        used_auto_detect: false,
+        allow_empty_token: profile.allow_empty_token,
+    })
+}
+
+/// 解析默认主机的实际连接参数（含本机 `auth.mode == "none"` 空令牌放行判定）。
+pub fn resolve_connection_params(settings: &OpenClawSettings) -> EffectiveOpenClawConnection {
+    let profile = settings.primary_profile();
+    let detected = if is_loopback_gateway_url(&profile.gateway_url)
+        && profile.auth_token.trim().is_empty()
+        && profile.device_token.trim().is_empty()
+    {
+        detect_local_openclaw()
+    } else {
+        None
+    };
+    resolve_connection_params_with_detection(settings, detected.as_ref())
+}
+
+/// 基于给定只读探测结果解析默认主机的实际连接参数。
 pub fn resolve_connection_params_with_detection(
     settings: &OpenClawSettings,
     detected: Option<&LocalOpenClawDetection>,
 ) -> EffectiveOpenClawConnection {
-    if settings.auth_token.is_empty()
-        && let Some(local) = detected
-    {
-        let is_default_url = settings.gateway_url == DEFAULT_GATEWAY_URL;
-        let is_local_url = settings.gateway_url == local.gateway_url;
-        let allow_empty_token =
-            local.auth_mode.as_deref() == Some("none") && (is_default_url || is_local_url);
-        if is_default_url {
-            let token = local.auth_token.clone().unwrap_or_default();
-            let used =
-                !token.is_empty() || local.gateway_url != DEFAULT_GATEWAY_URL || allow_empty_token;
-            if used {
-                return EffectiveOpenClawConnection {
-                    gateway_url: local.gateway_url.clone(),
-                    auth_token: token,
-                    used_auto_detect: true,
-                    allow_empty_token,
-                };
-            }
-        } else if allow_empty_token {
-            return EffectiveOpenClawConnection {
-                gateway_url: settings.gateway_url.clone(),
-                auth_token: String::new(),
-                used_auto_detect: false,
-                allow_empty_token: true,
-            };
-        }
-    }
-    EffectiveOpenClawConnection {
-        gateway_url: settings.gateway_url.clone(),
-        auth_token: settings.auth_token.clone(),
-        used_auto_detect: false,
-        allow_empty_token: false,
+    let profile = settings.primary_profile();
+    match resolve_connection_params_for_profile(&profile, detected) {
+        Some(resolved) => EffectiveOpenClawConnection {
+            gateway_url: resolved.gateway_url,
+            auth_token: if !resolved.auth_token.is_empty() {
+                resolved.auth_token
+            } else {
+                resolved.device_token
+            },
+            used_auto_detect: resolved.used_auto_detect,
+            allow_empty_token: resolved.allow_empty_token,
+        },
+        None => EffectiveOpenClawConnection {
+            gateway_url: profile.gateway_url,
+            auth_token: profile.auth_token,
+            used_auto_detect: false,
+            allow_empty_token: profile.allow_empty_token,
+        },
     }
 }
 
-/// 计算实际连接参数 `(gateway_url, auth_token, used_auto_detect)`。
-///
-/// 当 `auth_token` 为空且 `gateway_url == DEFAULT_GATEWAY_URL` 时，
-/// 只读回退到 `detect_local_openclaw()`。
+/// 计算默认主机实际连接参数 `(gateway_url, auth_token, used_auto_detect)`。
 pub fn effective_connection_params(settings: &OpenClawSettings) -> (String, String, bool) {
     let resolved = resolve_connection_params(settings);
     (
@@ -329,7 +746,7 @@ fn has_whitespace_or_control(value: &str) -> bool {
         .any(|ch| ch.is_whitespace() || ch.is_control())
 }
 
-fn validate_gateway_url(url: &str) -> Result<(), ConfigError> {
+pub(crate) fn validate_gateway_url(url: &str) -> Result<(), ConfigError> {
     let rest = url
         .strip_prefix("ws://")
         .or_else(|| url.strip_prefix("wss://"))

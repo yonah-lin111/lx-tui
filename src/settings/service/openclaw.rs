@@ -109,13 +109,40 @@ fn build_state_payload(
     include_ok: bool,
 ) -> Value {
     let mut config = serde_json::to_value(settings).unwrap_or_else(|_| json!({}));
-    let has_token = !settings.auth_token.trim().is_empty();
-    let preview = token_preview(&settings.auth_token);
+    let primary = settings.primary_profile();
+    let has_token = !primary.auth_token.trim().is_empty();
+    let preview = token_preview(&primary.auth_token);
     if let Some(object) = config.as_object_mut() {
-        // 绝不向浏览器明文回传已保存的 Gateway Auth Token。
+        // 绝不向浏览器明文回传已保存的 Gateway Auth Token 或 Device Token。
+        object.insert("gateway_url".to_string(), json!(primary.gateway_url));
+        object.insert("default_agent".to_string(), json!(primary.default_agent));
         object.insert("auth_token".to_string(), json!(""));
         object.insert("has_token".to_string(), json!(has_token));
         object.insert("token_preview".to_string(), json!(preview));
+        if let Some(gateways) = object.get_mut("gateways").and_then(Value::as_array_mut) {
+            for (idx, item) in gateways.iter_mut().enumerate() {
+                if let Some(gw_obj) = item.as_object_mut() {
+                    let raw_tok = settings
+                        .gateways
+                        .get(idx)
+                        .map(|g| g.auth_token.as_str())
+                        .unwrap_or("");
+                    let raw_dev_tok = settings
+                        .gateways
+                        .get(idx)
+                        .map(|g| g.device_token.as_str())
+                        .unwrap_or("");
+                    gw_obj.insert("auth_token".to_string(), json!(""));
+                    gw_obj.insert("device_token".to_string(), json!(""));
+                    gw_obj.insert("has_token".to_string(), json!(!raw_tok.trim().is_empty()));
+                    gw_obj.insert("token_preview".to_string(), json!(token_preview(raw_tok)));
+                    gw_obj.insert(
+                        "has_device_token".to_string(),
+                        json!(!raw_dev_tok.trim().is_empty()),
+                    );
+                }
+            }
+        }
     }
     let detected = redacted_detection(detect_local_for_state(state));
     let runtime_status = state
@@ -189,7 +216,9 @@ fn put_openclaw(request: &Request, state: &ServiceState) -> Response {
         desktop_notifications: req.desktop_notifications,
         in_app_alerts: req.in_app_alerts,
         background_connect: req.background_connect,
-    };
+        ..OpenClawSettings::default()
+    }
+    .normalize();
     if let Err(error) = validate(&settings) {
         return config_error_response(error);
     }

@@ -119,6 +119,10 @@ pub enum OpenClawEvent {
         server_version: Option<String>,
         policy: GatewayPolicy,
     },
+    /// 握手成功后 Gateway 颁发的新设备令牌，供上层持久化写回对应主机配置。
+    DeviceTokenIssued {
+        device_token: String,
+    },
     CatalogLoaded {
         agents: Vec<OpenClawAgentInfo>,
         models: Vec<OpenClawModelInfo>,
@@ -233,6 +237,13 @@ pub enum OpenClawEvent {
     },
     /// 显式 RPC 响应回投。
     RpcResult(OpenClawRpcResult),
+}
+
+/// 携带来源主机标识的 OpenClaw 领域事件包装（供多主机并行连接池分流）。
+#[derive(Debug, Clone)]
+pub struct GatewayOpenClawEvent {
+    pub gateway_id: String,
+    pub event: OpenClawEvent,
 }
 
 /// 将 Gateway 下行的 `event` 帧载荷归一化为 `OpenClawEvent`。

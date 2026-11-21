@@ -470,6 +470,20 @@ pub fn build_runtime_summary(state: &AppState) -> OpenClawRuntimeSummary {
                 "Protocol mismatch".to_string(),
                 Some(format!("Expected protocol v{expected}")),
             ),
+            OpenClawDisconnectReason::PairingRequired {
+                request_id,
+                device_id,
+                message,
+            } => (
+                "Pairing required".to_string(),
+                Some(if let Some(req) = request_id {
+                    format!("Approve request {req} (device {device_id})")
+                } else if !message.trim().is_empty() {
+                    message.clone()
+                } else {
+                    format!("Approve device {device_id}")
+                }),
+            ),
             OpenClawDisconnectReason::NetworkError { detail } => (
                 "Disconnected".to_string(),
                 (!detail.trim().is_empty()).then(|| detail.clone()),

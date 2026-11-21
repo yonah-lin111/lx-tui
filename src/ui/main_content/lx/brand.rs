@@ -407,7 +407,8 @@ fn guide_actions(status: &OpenClawConnStatus) -> Vec<OpenClawGuideAction> {
                     OpenClawGuideAction::OpenSettings,
                 ]
             }
-            OpenClawDisconnectReason::GatewayUnreachable { .. }
+            OpenClawDisconnectReason::PairingRequired { .. }
+            | OpenClawDisconnectReason::GatewayUnreachable { .. }
             | OpenClawDisconnectReason::ProtocolMismatch { .. }
             | OpenClawDisconnectReason::NetworkError { .. } => {
                 vec![

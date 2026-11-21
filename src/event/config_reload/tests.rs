@@ -975,7 +975,9 @@ fn openclaw_json_reload_updates_state_and_malformed_json_preserves_previous() {
         desktop_notifications: true,
         in_app_alerts: true,
         background_connect: true,
-    };
+        ..OpenClawSettings::default()
+    }
+    .normalize();
     save_openclaw_to(openclaw_path, &initial).expect("write openclaw.json v1");
 
     let TestHarness {

@@ -9,18 +9,32 @@ pub(crate) use history::{
     parse_plan_steps,
 };
 pub use parsers::{
-    infer_agent_from_session_key, parse_agents_list, parse_approval_request, parse_cron_list,
-    parse_cron_runs, parse_hello_ok, parse_mcp_servers_from_config,
-    parse_mcp_servers_from_tools_catalog, parse_models_list, parse_question_request,
-    parse_session_row, parse_sessions_list, parse_skills_status, parse_task_row, parse_tasks_list,
-    parse_usage,
+    extract_pairing_error_details, infer_agent_from_session_key, parse_agents_list,
+    parse_approval_request, parse_cron_list, parse_cron_runs, parse_hello_ok,
+    parse_mcp_servers_from_config, parse_mcp_servers_from_tools_catalog, parse_models_list,
+    parse_question_request, parse_session_row, parse_sessions_list, parse_skills_status,
+    parse_task_row, parse_tasks_list, parse_usage,
 };
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::openclaw::device::ConnectDeviceProof;
+
+/// OpenClaw Gateway 主机标识别名。
+pub type GatewayId = String;
+
 /// OpenClaw Gateway WebSocket 协议固定版本。
 pub const PROTOCOL_VERSION: u32 = 4;
+
+/// `connect` 握手申请的 operator 权限集合（与设备 v3 签名载荷保持唯一真源）。
+pub const CONNECT_SCOPES: [&str; 5] = [
+    "operator.admin",
+    "operator.read",
+    "operator.write",
+    "operator.approvals",
+    "operator.questions",
+];
 
 /// Gateway WS 上行/下行统一帧信封。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,10 +107,25 @@ impl Default for GatewayPolicy {
 pub enum OpenClawDisconnectReason {
     Disabled,
     NotConfigured,
-    GatewayUnreachable { url: String, detail: String },
-    AuthFailed { code: String, message: String },
-    ProtocolMismatch { expected: u32 },
-    NetworkError { detail: String },
+    GatewayUnreachable {
+        url: String,
+        detail: String,
+    },
+    AuthFailed {
+        code: String,
+        message: String,
+    },
+    PairingRequired {
+        request_id: Option<String>,
+        device_id: String,
+        message: String,
+    },
+    ProtocolMismatch {
+        expected: u32,
+    },
+    NetworkError {
+        detail: String,
+    },
 }
 
 /// OpenClaw 后台连接状态。
@@ -115,6 +144,7 @@ pub struct HelloOkInfo {
     pub policy: GatewayPolicy,
     pub methods: Vec<String>,
     pub scopes: Vec<String>,
+    pub device_token: Option<String>,
 }
 
 /// OpenClaw Agent 信息（`agents.list`）。
@@ -324,9 +354,24 @@ pub struct OpenClawUsage {
     pub total_tokens: u64,
 }
 
-/// 构造本地 loopback 免配对、全权限的 `connect` 握手请求帧。
+/// 构造兼容无设备签名的 `connect` 握手请求帧。
 pub fn build_connect_request(id: String, token: &str) -> WireFrame {
-    let params = serde_json::json!({
+    build_connect_request_with_device(id, Some(token), None, None)
+}
+
+/// 构造携带可选 Ed25519 设备证明与 `auth.token` / `auth.deviceToken` 的 `connect` 握手请求帧。
+pub fn build_connect_request_with_device(
+    id: String,
+    auth_token: Option<&str>,
+    device_token: Option<&str>,
+    device: Option<&ConnectDeviceProof>,
+) -> WireFrame {
+    let auth = if let Some(dt) = device_token.filter(|s| !s.is_empty()) {
+        serde_json::json!({ "deviceToken": dt })
+    } else {
+        serde_json::json!({ "token": auth_token.unwrap_or("") })
+    };
+    let mut params = serde_json::json!({
         "minProtocol": PROTOCOL_VERSION,
         "maxProtocol": PROTOCOL_VERSION,
         "client": {
@@ -334,23 +379,23 @@ pub fn build_connect_request(id: String, token: &str) -> WireFrame {
             "displayName": "lx-tui",
             "version": env!("CARGO_PKG_VERSION"),
             "platform": std::env::consts::OS,
+            "deviceFamily": "desktop",
             "mode": "backend"
         },
         "role": "operator",
-        "scopes": [
-            "operator.admin",
-            "operator.read",
-            "operator.write",
-            "operator.approvals",
-            "operator.questions"
-        ],
+        "scopes": CONNECT_SCOPES,
         "caps": ["chat-only-assistant-text"],
         "commands": [],
         "permissions": {},
-        "auth": { "token": token },
+        "auth": auth,
         "locale": "en-US",
         "userAgent": format!("lx-tui/{}", env!("CARGO_PKG_VERSION"))
     });
+    if let (Some(map), Some(proof)) = (params.as_object_mut(), device)
+        && let Ok(val) = serde_json::to_value(proof)
+    {
+        map.insert("device".to_string(), val);
+    }
     WireFrame::Request {
         id,
         method: "connect".to_string(),

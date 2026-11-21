@@ -10,11 +10,15 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::config::openclaw::OpenClawSettings;
+use crate::config::openclaw::{OpenClawDeviceIdentity, OpenClawGatewayProfile, OpenClawSettings};
 use crate::openclaw::attachments::pack_attachments;
-use crate::openclaw::client::{OpenClawClient, OpenClawCommand, classify_connect_error};
-use crate::openclaw::events::{OpenClawEvent, OpenClawRpcResult};
-use crate::openclaw::probe::{test_connection, test_connection_with_auth_mode};
+use crate::openclaw::client::{
+    OpenClawClient, OpenClawCommand, classify_connect_error, classify_connect_error_with_details,
+};
+use crate::openclaw::events::{GatewayOpenClawEvent, OpenClawEvent, OpenClawRpcResult};
+use crate::openclaw::probe::{
+    OpenClawProbeOutcome, probe_gateway, test_connection, test_connection_with_auth_mode,
+};
 use crate::openclaw::protocol::{
     GatewayPolicy, OpenClawConnStatus, OpenClawDisconnectReason, PROTOCOL_VERSION, WireFrame,
 };
@@ -1014,11 +1018,10 @@ fn classify_connect_error_distinguishes_transient_and_auth_errors() {
         OpenClawDisconnectReason::NetworkError { .. }
     ));
 
-    // 显式认证/令牌/配对错误归为致命 AuthFailed
+    // 显式认证/令牌错误归为致命 AuthFailed
     for (code, msg) in [
         ("UNAUTHORIZED", "Invalid token"),
         ("FORBIDDEN", "Access denied"),
-        ("PAIRING_REQUIRED", "Device not paired"),
         ("INVALID_AUTH", "401 credential mismatch"),
     ] {
         assert!(
@@ -1029,6 +1032,33 @@ fn classify_connect_error_distinguishes_transient_and_auth_errors() {
             "expected AuthFailed for ({code}, {msg})"
         );
     }
+
+    // 配对错误识别 PAIRING_REQUIRED / NOT_PAIRED 并提取 details.requestId
+    assert!(matches!(
+        classify_connect_error("PAIRING_REQUIRED", "Device not paired", Some(false)),
+        OpenClawDisconnectReason::PairingRequired {
+            request_id: None,
+            ..
+        }
+    ));
+    let details = json!({
+        "code": "PAIRING_REQUIRED",
+        "requestId": "req-pair-99"
+    });
+    assert!(matches!(
+        classify_connect_error_with_details(
+            "NOT_PAIRED",
+            "pairing required",
+            Some(&details),
+            Some(false),
+            "dev-fp-1",
+        ),
+        OpenClawDisconnectReason::PairingRequired {
+            request_id: Some(ref rid),
+            ref device_id,
+            ..
+        } if rid == "req-pair-99" && device_id == "dev-fp-1"
+    ));
 
     // 协议版本不匹配归为 ProtocolMismatch
     assert!(matches!(
@@ -1218,5 +1248,172 @@ async fn probe_allows_empty_token_when_auth_mode_is_none() {
     let res = test_connection_with_auth_mode(&url, "", true).await;
     assert!(res.ok, "expected probe success: {res:?}");
     assert_eq!(res.agents, vec!["main".to_string()]);
+    server.abort();
+}
+
+#[tokio::test]
+async fn probe_gateway_reports_pairing_required_and_falls_back_from_stale_device_token() {
+    let identity = OpenClawDeviceIdentity::generate().expect("device identity");
+    let expected_dev_id = identity.device_id.clone();
+
+    // 1) NOT_PAIRED + requestId 提取
+    let (pair_url, pair_server) = spawn_mock_gateway(|stream, _idx| async move {
+        let mut ws = accept_and_send_challenge(stream, true).await;
+        if let Some(Ok(Message::Text(text))) = ws.next().await {
+            let frame: WireFrame = serde_json::from_str(&text).unwrap();
+            if let WireFrame::Request { id, params, .. } = frame {
+                assert!(params.as_ref().and_then(|p| p.get("device")).is_some());
+                let res = json!({
+                    "type": "res",
+                    "id": id,
+                    "ok": false,
+                    "error": {
+                        "code": "NOT_PAIRED",
+                        "message": "pairing required",
+                        "details": { "code": "PAIRING_REQUIRED", "requestId": "req-pair-1" }
+                    }
+                });
+                let _ = ws.send(Message::Text(res.to_string().into())).await;
+            }
+        }
+    })
+    .await;
+
+    let outcome = probe_gateway(&pair_url, "shared-tok", "", false, Some(&identity)).await;
+    assert_eq!(
+        outcome,
+        OpenClawProbeOutcome::PairingRequired {
+            gateway_url: pair_url,
+            device_id: expected_dev_id.clone(),
+            request_id: Some("req-pair-1".to_string()),
+            approve_command: "openclaw devices approve req-pair-1".to_string(),
+            message: "pairing required".to_string(),
+        }
+    );
+    pair_server.abort();
+
+    // 2) 陈旧 deviceToken 触发 DEVICE_TOKEN_MISMATCH 后自动回退共享 auth_token，并接收新 deviceToken
+    let (fb_url, fb_server) = spawn_mock_gateway(|stream, _idx| async move {
+        let mut ws = accept_and_send_challenge(stream, true).await;
+        while let Some(Ok(Message::Text(text))) = ws.next().await {
+            let frame: WireFrame = serde_json::from_str(&text).unwrap();
+            let WireFrame::Request { id, method, params } = frame else {
+                continue;
+            };
+            let res = match method.as_str() {
+                "connect" => {
+                    let has_stale_dev = params
+                        .as_ref()
+                        .and_then(|p| p.get("auth"))
+                        .and_then(|a| a.get("deviceToken"))
+                        .and_then(Value::as_str)
+                        == Some("stale-dev-tok");
+                    if has_stale_dev {
+                        json!({
+                            "type": "res",
+                            "id": id,
+                            "ok": false,
+                            "error": { "code": "DEVICE_TOKEN_MISMATCH", "message": "stale device token" }
+                        })
+                    } else {
+                        json!({
+                            "type": "res",
+                            "id": id,
+                            "ok": true,
+                            "payload": {
+                                "server": { "version": "2026.9.3" },
+                                "auth": { "deviceToken": "fresh-dev-tok" }
+                            }
+                        })
+                    }
+                }
+                "agents.list" => {
+                    json!({ "type": "res", "id": id, "ok": true, "payload": { "agents": [{ "id": "coder", "default": true }] } })
+                }
+                "models.list" => {
+                    json!({ "type": "res", "id": id, "ok": true, "payload": { "models": [{ "id": "m1" }] } })
+                }
+                _ => json!({ "type": "res", "id": id, "ok": true, "payload": {} }),
+            };
+            let _ = ws.send(Message::Text(res.to_string().into())).await;
+        }
+    })
+    .await;
+
+    let paired = probe_gateway(
+        &fb_url,
+        "shared-tok",
+        "stale-dev-tok",
+        false,
+        Some(&identity),
+    )
+    .await;
+    assert!(matches!(
+        paired,
+        OpenClawProbeOutcome::Paired {
+            issued_device_token: Some(ref dt),
+            default_agent: Some(ref agent),
+            models_count: 1,
+            ..
+        } if dt == "fresh-dev-tok" && agent == "coder"
+    ));
+    fb_server.abort();
+}
+
+#[tokio::test]
+async fn spawn_gateway_emits_device_token_issued_and_halts_on_pairing_required() {
+    let identity = Arc::new(OpenClawDeviceIdentity::generate().expect("device identity"));
+
+    let (url, server) = spawn_mock_gateway(|stream, _idx| async move {
+        let mut ws = accept_and_send_challenge(stream, true).await;
+        while let Some(Ok(Message::Text(text))) = ws.next().await {
+            let frame: WireFrame = serde_json::from_str(&text).unwrap();
+            let WireFrame::Request { id, method, params } = frame else {
+                continue;
+            };
+            let payload = match method.as_str() {
+                "connect" => {
+                    let dev = params.as_ref().and_then(|p| p.get("device")).unwrap();
+                    assert_eq!(dev["nonce"], "nonce-123");
+                    json!({
+                        "server": { "version": "2026.9.3" },
+                        "auth": { "deviceToken": "issued-gw-tok" }
+                    })
+                }
+                _ => json!({}),
+            };
+            let res = json!({ "type": "res", "id": id, "ok": true, "payload": payload });
+            let _ = ws.send(Message::Text(res.to_string().into())).await;
+        }
+    })
+    .await;
+
+    let profile = OpenClawGatewayProfile {
+        id: "lab-mac".to_string(),
+        name: "Lab Mac".to_string(),
+        enabled: true,
+        gateway_url: url,
+        auth_token: "shared-tok".to_string(),
+        device_token: String::new(),
+        default_agent: "main".to_string(),
+        allow_empty_token: false,
+    };
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<GatewayOpenClawEvent>();
+    let client = OpenClawClient::spawn_gateway("lab-mac".to_string(), profile, identity, ev_tx);
+
+    let token_ev = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let wrapped = ev_rx.recv().await.expect("event channel open");
+            assert_eq!(wrapped.gateway_id, "lab-mac");
+            if let OpenClawEvent::DeviceTokenIssued { device_token } = wrapped.event {
+                return device_token;
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for DeviceTokenIssued");
+    assert_eq!(token_ev, "issued-gw-tok");
+
+    client.send(OpenClawCommand::Shutdown);
     server.abort();
 }
