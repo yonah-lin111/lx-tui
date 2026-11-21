@@ -1,5 +1,7 @@
 //! OpenClaw 多模态附件 MIME 检测、大小校验、base64 打包与超限降级逻辑。
 
+pub mod remote;
+
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -7,8 +9,21 @@ use serde::Serialize;
 
 use crate::openclaw::protocol::GatewayPolicy;
 
+pub use remote::{
+    MAX_REMOTE_FOLDER_BUNDLE_BYTES, MAX_REMOTE_FOLDER_FILES, MAX_REMOTE_FOLDER_SINGLE_FILE_BYTES,
+    MAX_REMOTE_IMAGE_SOURCE_BYTES, PreparedRemoteMessage, RemoteAttachmentFailure,
+    pack_remote_attachments, rewrite_remote_outgoing_paths,
+};
+
+/// 附件传输模式：本机 loopback 保留路径降级兜底，远程主机走严格防失真打包管线。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentTransportMode {
+    Local,
+    Remote,
+}
+
 /// 预留给 JSON 信封与消息正文的线传输预算（512 KiB），防止触碰 WS 帧硬上限。
-const FRAME_HEADROOM_BYTES: usize = 512 * 1024;
+pub(crate) const FRAME_HEADROOM_BYTES: usize = 512 * 1024;
 
 /// `chat.send` 携带的单个附件结构。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
