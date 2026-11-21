@@ -129,7 +129,7 @@ async fn get_openclaw_returns_defaults_redacts_tokens_and_exposes_runtime_status
     assert_eq!(parsed["config"]["gateway_url"], "ws://127.0.0.1:18789");
     assert_eq!(parsed["config"]["auth_token"], "");
     assert_eq!(parsed["config"]["has_token"], true);
-    assert_eq!(parsed["config"]["token_preview"], "save...-tok");
+    assert_eq!(parsed["config"]["token_preview"], "sa...ok");
     let gateways = parsed["config"]["gateways"].as_array().expect("gateways");
     assert_eq!(gateways.len(), 2);
     assert_eq!(gateways[0]["auth_token"], "");
@@ -227,7 +227,7 @@ async fn put_openclaw_validates_saves_and_emits_event() {
     assert_eq!(parsed["config"]["gateway_url"], "ws://127.0.0.1:19444");
     assert_eq!(parsed["config"]["auth_token"], "");
     assert_eq!(parsed["config"]["has_token"], true);
-    assert_eq!(parsed["config"]["token_preview"], "my-s...-tok");
+    assert_eq!(parsed["config"]["token_preview"], "my...ok");
     assert_eq!(parsed["config"]["default_agent"], "lily");
     assert_eq!(parsed["config"]["desktop_notifications"], false);
     assert_eq!(parsed["config"]["background_connect"], false);
@@ -1237,5 +1237,134 @@ async fn post_openclaw_import_probe_handles_paired_auto_save_and_pairing_require
 
     paired_server.abort();
     pair_server.abort();
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn put_openclaw_changed_url_does_not_inherit_previous_auth_token() {
+    let (service, mut events, dir) = start("openclaw-put-url-gate").await;
+    let port = service.port();
+    let token = service.token().to_string();
+    let url = format!("/api/openclaw?token={token}");
+    let origin = format!("http://127.0.0.1:{port}");
+
+    let cfg_dir = dir.join("root").join("config");
+    std::fs::create_dir_all(&cfg_dir).expect("mkdir config");
+    std::fs::write(
+        cfg_dir.join("openclaw.json"),
+        json!({
+            "enabled": true,
+            "default_gateway": "lab-mac",
+            "gateways": [
+                { "id": "local", "name": "Local", "enabled": true, "gateway_url": "ws://127.0.0.1:18789" },
+                {
+                    "id": "lab-mac",
+                    "name": "Lab Mac",
+                    "enabled": true,
+                    "gateway_url": "ws://192.168.1.50:18789",
+                    "auth_token": "old-host-token",
+                    "device_token": "old-host-device"
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .expect("write openclaw.json");
+
+    let put_body = json!({
+        "enabled": true,
+        "default_gateway": "lab-mac",
+        "gateways": [
+            {
+                "id": "local",
+                "name": "Local",
+                "enabled": true,
+                "gateway_url": "ws://127.0.0.1:18789",
+                "auth_token": ""
+            },
+            {
+                "id": "lab-mac",
+                "name": "Lab Mac",
+                "enabled": true,
+                "gateway_url": "ws://192.168.1.77:18789",
+                "auth_token": ""
+            }
+        ]
+    });
+    let resp = request(
+        port,
+        &write("PUT", &url, &put_body.to_string(), Some(&origin)),
+    )
+    .await;
+    assert_eq!(status(&resp), 200, "{resp}");
+    let parsed: Value = serde_json::from_str(body(&resp)).expect("json");
+    assert_eq!(parsed["config"]["gateways"][1]["has_token"], false);
+    assert_eq!(parsed["config"]["gateways"][1]["has_device_token"], false);
+
+    match events.try_recv() {
+        Ok(SettingsEvent::OpenClawChanged(settings)) => {
+            let lab = settings.gateway("lab-mac").expect("lab-mac");
+            assert_eq!(lab.gateway_url, "ws://192.168.1.77:18789");
+            assert_eq!(lab.auth_token, "");
+            assert_eq!(lab.device_token, "");
+        }
+        other => panic!("expected OpenClawChanged, got {other:?}"),
+    }
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn post_openclaw_test_changed_url_does_not_inherit_saved_auth_token() {
+    let (service, _events, dir) = start("openclaw-test-url-gate").await;
+    let port = service.port();
+    let token = service.token().to_string();
+    let test_url = format!("/api/openclaw/test?token={token}");
+    let origin = format!("http://127.0.0.1:{port}");
+
+    let cfg_dir = dir.join("root").join("config");
+    std::fs::create_dir_all(&cfg_dir).expect("mkdir config");
+    std::fs::write(
+        cfg_dir.join("openclaw.json"),
+        json!({
+            "enabled": true,
+            "default_gateway": "lab-node",
+            "gateways": [
+                {
+                    "id": "lab-node",
+                    "name": "Lab Node",
+                    "enabled": true,
+                    "gateway_url": "ws://192.168.1.50:18789",
+                    "auth_token": "old-host-token"
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .expect("write openclaw.json");
+
+    let resp = request(
+        port,
+        &write(
+            "POST",
+            &test_url,
+            &json!({
+                "gateway_id": "lab-node",
+                "gateway_url": "ws://127.0.0.1:19999",
+                "auth_token": ""
+            })
+            .to_string(),
+            Some(&origin),
+        ),
+    )
+    .await;
+    assert_eq!(status(&resp), 200, "{resp}");
+    let parsed: Value = serde_json::from_str(body(&resp)).expect("json");
+    assert_eq!(parsed["status"], "auth_failed");
+    assert!(
+        parsed["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("empty")),
+        "changed URL must not inherit saved auth_token: {parsed}"
+    );
     service.shutdown();
 }

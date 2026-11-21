@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
-use crate::config::openclaw::{LOCAL_GATEWAY_ID, OpenClawSettings};
+use crate::config::openclaw::LOCAL_GATEWAY_ID;
 use crate::openclaw::OpenClawAgentInfo;
 use crate::ui::text;
 
@@ -40,15 +40,6 @@ pub fn parse_openclaw_session_id<'a>(
         return Some((first, tail));
     }
     Some((LOCAL_GATEWAY_ID, rest))
-}
-
-/// 基于 `OpenClawSettings` 已知主机列表解析会话 ID 为 `(gateway_id, sessionKey)`。
-pub fn parse_openclaw_session_id_with_config<'a>(
-    session_id: &'a str,
-    config: &OpenClawSettings,
-) -> Option<(&'a str, &'a str)> {
-    let known: Vec<&str> = config.gateways.iter().map(|g| g.id.as_str()).collect();
-    parse_openclaw_session_id(session_id, &known)
 }
 
 /// 从 `openclaw:<gateway_id>:<sessionKey>` 或旧格式 `openclaw:<sessionKey>` 提取原始 Gateway `sessionKey`。
@@ -123,8 +114,6 @@ pub enum OpenClawTaskTab {
 }
 
 impl OpenClawTaskTab {
-    pub const ALL: [Self; 3] = [Self::Tasks, Self::Schedule, Self::Agents];
-
     pub fn next(self) -> Self {
         match self {
             Self::Tasks => Self::Schedule,
@@ -164,46 +153,6 @@ impl OpenClawTaskScope {
             Self::CurrentAgent => Self::All,
             Self::All => Self::CurrentAgent,
         }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::CurrentAgent => text::OPENCLAW_SCOPE_CURRENT_AGENT,
-            Self::All => text::OPENCLAW_SCOPE_ALL,
-        }
-    }
-}
-
-/// 3 标签 OpenClaw 任务/定时/Agent 管控面板状态。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OpenClawTaskPanel {
-    pub active_tab: OpenClawTaskTab,
-    pub scope: OpenClawTaskScope,
-    pub selected: usize,
-    pub expanded_cron_job_id: Option<String>,
-    pub confirm_delete_cron_id: Option<String>,
-    pub window: PanelWindow,
-}
-
-impl OpenClawTaskPanel {
-    pub fn clamp(&mut self, len: usize) {
-        let last = len.saturating_sub(1);
-        self.selected = self.selected.min(last);
-        self.window.clamp(len);
-        self.window.active = self.selected;
-    }
-
-    pub fn move_selected(&mut self, delta: isize, len: usize) -> bool {
-        if len == 0 {
-            self.selected = 0;
-            self.window = PanelWindow::default();
-            return false;
-        }
-        let next = (self.selected as isize + delta).rem_euclid(len as isize) as usize;
-        let changed = next != self.selected;
-        self.selected = next;
-        self.window = PanelWindow::new(next);
-        changed
     }
 }
 
@@ -336,6 +285,128 @@ fn entry_match_score(entry: &OpenClawAgentPickerEntry, query: &str) -> Option<u3
     Some(total)
 }
 
+/// Automation `/resume` 第一级主机选择面板中的单台 OpenClaw 候选项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenClawResumeHostEntry {
+    pub gateway_id: String,
+    pub name: String,
+    pub address: String,
+    pub status_tag: &'static str,
+    pub connected: bool,
+}
+
+/// Automation `/resume` 第一级 OpenClaw 主机选择面板状态。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenClawResumeHostPanel {
+    pub query: String,
+    pub entries: Vec<OpenClawResumeHostEntry>,
+    pub filtered: Vec<usize>,
+    /// 当前窗格已绑定的主机 ID（行首 `❯` 标记）。
+    pub current: Option<String>,
+    pub window: PanelWindow,
+}
+
+impl OpenClawResumeHostPanel {
+    pub fn new(
+        entries: Vec<OpenClawResumeHostEntry>,
+        current: Option<String>,
+        initial_selected: Option<&str>,
+    ) -> Self {
+        let filtered: Vec<usize> = (0..entries.len()).collect();
+        let active_target = initial_selected.or(current.as_deref());
+        let active = active_target
+            .and_then(|target| entries.iter().position(|entry| entry.gateway_id == target))
+            .unwrap_or(0);
+        Self {
+            query: String::new(),
+            entries,
+            filtered,
+            current,
+            window: PanelWindow::new(active),
+        }
+    }
+
+    /// 按 `query` 重新模糊过滤（同时匹配主机名、主机 ID 与 IP/端口地址）。
+    pub fn refilter(&mut self, query: &str) {
+        if self.query != query {
+            self.query = query.to_string();
+            self.window = PanelWindow::default();
+        }
+        if query.trim().is_empty() {
+            self.filtered = (0..self.entries.len()).collect();
+            self.window.clamp(self.filtered.len());
+            return;
+        }
+        let mut scored: Vec<(u32, usize)> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                resume_host_match_score(entry, query).map(|score| (score, index))
+            })
+            .collect();
+        scored.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+        self.filtered = scored.into_iter().map(|(_, index)| index).collect();
+        self.window.clamp(self.filtered.len());
+    }
+
+    /// 当前高亮的过滤后主机项。
+    pub fn active_entry(&self) -> Option<&OpenClawResumeHostEntry> {
+        self.filtered
+            .get(self.window.active)
+            .and_then(|index| self.entries.get(*index))
+    }
+
+    /// 当前窗格已绑定主机在 `filtered` 视图中的索引。
+    pub fn current_filtered_index(&self) -> Option<usize> {
+        let current = self.current.as_deref()?;
+        self.filtered.iter().position(|&idx| {
+            self.entries
+                .get(idx)
+                .is_some_and(|entry| entry.gateway_id == current)
+        })
+    }
+
+    /// 按过滤视图顺序返回可见主机列表。
+    pub fn visible(&self) -> Vec<&OpenClawResumeHostEntry> {
+        self.filtered
+            .iter()
+            .filter_map(|index| self.entries.get(*index))
+            .collect()
+    }
+
+    /// 过滤词非空但无匹配结果。
+    pub fn is_filter_empty(&self) -> bool {
+        !self.query.trim().is_empty() && self.filtered.is_empty()
+    }
+}
+
+fn resume_host_match_score(entry: &OpenClawResumeHostEntry, query: &str) -> Option<u32> {
+    let trimmed = query.trim().to_lowercase();
+    if trimmed.is_empty() {
+        return Some(100);
+    }
+    let targets = [
+        entry.name.as_str(),
+        entry.gateway_id.as_str(),
+        entry.address.as_str(),
+        entry.status_tag,
+    ];
+    if let Some(whole) = best_score(&targets, &trimmed) {
+        return Some(whole);
+    }
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    if tokens.len() <= 1 {
+        return None;
+    }
+    let mut total = 0u32;
+    for token in tokens {
+        let score = best_score(&targets, token)?;
+        total = total.saturating_add(score);
+    }
+    Some(total)
+}
+
 /// 运行中排队消息列表浮层（点击排队条展开）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OpenClawQueuePanel {
@@ -373,10 +444,14 @@ pub struct LxOpenClawState {
     pub pending_load_session_key: Option<String>,
     pub pending_load_agent_id: Option<String>,
     pub pending_load_fallback_create: bool,
+    /// Automation `/resume` 二级历史面板当前正在查看的目标主机 ID。
+    pub resume_gateway_id: Option<String>,
     pub pending_resume_gateways: HashSet<String>,
     pub active_run_id: Option<String>,
     pub pending_create_prompt: Option<(String, Vec<PathBuf>)>,
     pub pending_create_session: bool,
+    /// 最近一次懒创建会话的尝试序号；仅匹配该序号的回执才可消费创建流程。
+    pub pending_create_attempt_id: Option<u64>,
     pub pending_rewind_refill: Option<(String, String)>,
     pub pending_delete_refill: Option<(String, String)>,
     pub pending_fork_refill: Option<(String, Option<String>)>,
@@ -403,10 +478,12 @@ impl Default for LxOpenClawState {
             pending_load_session_key: None,
             pending_load_agent_id: None,
             pending_load_fallback_create: false,
+            resume_gateway_id: None,
             pending_resume_gateways: HashSet::new(),
             active_run_id: None,
             pending_create_prompt: None,
             pending_create_session: false,
+            pending_create_attempt_id: None,
             pending_rewind_refill: None,
             pending_delete_refill: None,
             pending_fork_refill: None,
@@ -431,10 +508,12 @@ impl LxOpenClawState {
         self.pending_load_session_key = None;
         self.pending_load_agent_id = None;
         self.pending_load_fallback_create = false;
+        self.resume_gateway_id = None;
         self.pending_resume_gateways.clear();
         self.active_run_id = None;
         self.pending_create_prompt = None;
         self.pending_create_session = false;
+        self.pending_create_attempt_id = None;
         self.pending_rewind_refill = None;
         self.pending_delete_refill = None;
         self.pending_fork_refill = None;

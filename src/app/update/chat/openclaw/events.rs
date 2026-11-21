@@ -1,12 +1,13 @@
 //! OpenClaw Gateway 下行事件路由（按 `gateway_id` 分流连接态、目录、设备令牌、会话与任务事件）。
 
 use crate::app::effects::Effect;
-use crate::app::state::{AppState, LxEntry, RequestState, format_openclaw_session_id};
+use crate::app::state::{AppState, LxEntry, RequestState, SlashPanel, format_openclaw_session_id};
 use crate::config::openclaw::LOCAL_GATEWAY_ID;
 use crate::openclaw::{
     GatewayOpenClawEvent, OpenClawConnStatus, OpenClawDisconnectReason, OpenClawEvent,
 };
 use crate::tiling::PaneId;
+use crate::ui::text;
 
 use super::interactions::{
     on_approval_requested, on_approval_resolved, on_question_requested, on_question_resolved,
@@ -30,6 +31,20 @@ pub fn handle_openclaw_event(state: &mut AppState, gw_event: GatewayOpenClawEven
         gateway_id
     };
 
+    // 已从配置删除的主机可能仍有在途事件：直接忽略，绝不通过 `ensure_gateway` 复活运行态。
+    if !state
+        .openclaw_config
+        .effective_gateways()
+        .iter()
+        .any(|profile| profile.id == gateway_id)
+    {
+        tracing::debug!(
+            gateway_id,
+            "ignoring OpenClaw event for gateway removed from config"
+        );
+        return false;
+    }
+
     match event {
         OpenClawEvent::ConnectionChanged {
             status,
@@ -51,12 +66,27 @@ pub fn handle_openclaw_event(state: &mut AppState, gw_event: GatewayOpenClawEven
             }
             gw.policy = policy;
             refresh_all_automation_statuses(state);
+            refresh_resume_host_panels(state, &gateway_id);
             true
         }
         OpenClawEvent::DeviceTokenIssued { device_token } => {
             let token = device_token.trim();
             if token.is_empty() {
-                return false;
+                // 远端借助共享 `auth_token` 回退成功且未重新颁发令牌：清空失效缓存与磁盘持久化。
+                let had_token = state
+                    .openclaw_config
+                    .gateway(&gateway_id)
+                    .is_some_and(|profile| !profile.device_token.is_empty());
+                if let Some(profile) = state.openclaw_config.gateway_mut(&gateway_id) {
+                    profile.device_token.clear();
+                }
+                if had_token {
+                    state.effects.push(Effect::PersistOpenClawDeviceToken {
+                        gateway_id,
+                        device_token: String::new(),
+                    });
+                }
+                return had_token;
             }
             let needs_persist = state
                 .openclaw_config
@@ -373,14 +403,7 @@ fn on_session_changed(
         gw.unread_sessions.remove(session_key);
         for pane in panes_for_session(state, gateway_id, session_key) {
             if let Some(target) = state.pane_mut_anywhere(pane) {
-                target.lx.chat.reset_session_view();
-                target.lx.openclaw.reset_session();
-                target.lx.chat.request = RequestState::Idle;
-                target.lx.chat.status.streaming = false;
-                target.lx.ask = None;
-                target.lx.approvals.clear();
-                target.lx.compact.reset();
-                target.lx.clear_rewind();
+                clear_deleted_openclaw_session_on_pane(target, gateway_id, session_key);
             }
             crate::app::update::chat::refresh_lx_status(state, pane);
         }
@@ -457,6 +480,147 @@ fn on_session_operation(
         }
     }
     true
+}
+
+/// 配置删除主机后复位仍绑定该主机的 Automation 窗格：切回默认 `(gateway, agent)` 并清空失效会话视图。
+pub fn reconcile_removed_openclaw_gateways(state: &mut AppState) {
+    let profiles = state.openclaw_config.effective_gateways();
+    let configured: Vec<&str> = profiles.iter().map(|p| p.id.as_str()).collect();
+    let default_gw = state.openclaw.default_gateway_id(&state.openclaw_config);
+    let default_agent = state
+        .openclaw
+        .default_agent_id_for(&default_gw, &state.openclaw_config);
+    let panes: Vec<PaneId> = state
+        .all_pane_ids()
+        .into_iter()
+        .filter(|pane| {
+            state
+                .pane_anywhere(*pane)
+                .is_some_and(|p| p.lx.entry == LxEntry::Automation)
+        })
+        .collect();
+    for pane in panes {
+        let Some(target) = state.pane_anywhere(pane) else {
+            continue;
+        };
+        let selected = target.lx.openclaw.selected_gateway.trim();
+        let selected_removed = !selected.is_empty() && !configured.contains(&selected);
+        let pending_removed = target
+            .lx
+            .openclaw
+            .pending_load_gateway_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|gw| !gw.is_empty())
+            .is_some_and(|gw| !configured.contains(&gw));
+        let bound_removed = target
+            .lx
+            .chat
+            .session_id
+            .as_deref()
+            .is_some_and(|sid| bound_gateway_removed(sid, &configured));
+        if !selected_removed && !pending_removed && !bound_removed {
+            continue;
+        }
+        if state
+            .pane_anywhere(pane)
+            .is_some_and(|p| p.lx.chat.request.is_busy())
+        {
+            let _ = super::super::stop_stream(state, pane);
+        }
+        crate::app::update::set_openclaw_target(state, pane, &default_gw, &default_agent);
+        // 即使目标已是默认主机，也要清空仍绑定已删除主机的旧会话视图。
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.slash = None;
+            target.lx.chat.reset_session_view();
+            target.lx.openclaw.reset_session();
+            target.lx.chat.request = RequestState::Idle;
+            target.lx.chat.status.streaming = false;
+            target.lx.chat.loading_session = false;
+            target.lx.ask = None;
+            target.lx.approvals.clear();
+            target.lx.compact.reset();
+            target.lx.clear_rewind();
+        }
+        crate::app::update::chat::refresh_lx_status(state, pane);
+        crate::app::update::mark_pane_layout_dirty(state, pane);
+    }
+}
+
+/// 判断会话 ID 是否显式绑定了配置中已不存在的主机（旧两段格式 `openclaw:agent:<...>` 视为本机会话）。
+fn bound_gateway_removed(session_id: &str, configured: &[&str]) -> bool {
+    let Some(rest) = session_id.strip_prefix(crate::app::state::OPENCLAW_SESSION_PREFIX) else {
+        return false;
+    };
+    let Some((first, tail)) = rest.split_once(':') else {
+        return false;
+    };
+    if tail.is_empty() || first == LOCAL_GATEWAY_ID || first == "agent" {
+        return false;
+    }
+    !configured.contains(&first)
+}
+
+/// 会话被删除后的统一窗格清理：取出匹配的 `pending_delete_refill`、重置会话视图，
+/// 并在输入框为空时回填草稿。`session.changed { deleted }` 与 `SessionDeleted` 回执共用，
+/// 避免两条路径竞争时先到的一方吞掉回填文本。
+pub(super) fn clear_deleted_openclaw_session_on_pane(
+    pane: &mut crate::app::state::Pane,
+    _gateway_id: &str,
+    session_key: &str,
+) -> bool {
+    let refill = pane
+        .lx
+        .openclaw
+        .pending_delete_refill
+        .take()
+        .filter(|(key, _)| key == session_key)
+        .map(|(_, text)| text);
+    pane.lx.chat.reset_session_view();
+    pane.lx.openclaw.reset_session();
+    pane.lx.chat.request = RequestState::Idle;
+    pane.lx.chat.status.streaming = false;
+    pane.lx.ask = None;
+    pane.lx.approvals.clear();
+    pane.lx.compact.reset();
+    pane.lx.clear_rewind();
+    let had_refill = refill.is_some();
+    if let Some(refill_text) = refill
+        && pane.lx.input.trim().is_empty()
+    {
+        pane.lx.replace_input(&refill_text);
+    }
+    had_refill
+}
+
+/// 连接态变化时刷新所有已打开的 `/resume` 一级主机面板，避免沿用过期快照拒绝回车。
+fn refresh_resume_host_panels(state: &mut AppState, gateway_id: &str) {
+    let connected = state.openclaw.is_connected_for(gateway_id);
+    let status_tag = host_status_tag(state.openclaw.status_for(gateway_id));
+    for pane in state.all_pane_ids() {
+        if let Some(target) = state.pane_mut_anywhere(pane)
+            && let Some(SlashPanel::OpenClawResumeHost(panel)) = target.lx.slash.as_mut()
+            && let Some(entry) = panel
+                .entries
+                .iter_mut()
+                .find(|entry| entry.gateway_id == gateway_id)
+        {
+            entry.connected = connected;
+            entry.status_tag = status_tag;
+        }
+    }
+}
+
+fn host_status_tag(status: &OpenClawConnStatus) -> &'static str {
+    match status {
+        OpenClawConnStatus::Connected => text::OPENCLAW_HOST_STATUS_CONNECTED,
+        OpenClawConnStatus::Connecting => text::OPENCLAW_HOST_STATUS_CONNECTING,
+        OpenClawConnStatus::Reconnecting { .. } => text::OPENCLAW_HOST_STATUS_RECONNECTING,
+        OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::PairingRequired { .. }) => {
+            text::OPENCLAW_HOST_STATUS_PAIRING
+        }
+        OpenClawConnStatus::Disconnected(_) => text::OPENCLAW_HOST_STATUS_OFFLINE,
+    }
 }
 
 pub(super) fn refresh_all_automation_statuses(state: &mut AppState) {

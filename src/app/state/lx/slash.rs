@@ -510,8 +510,8 @@ pub enum SlashPanel {
     Permission(Box<PermissionPicker>),
     /// `/agent` OpenClaw Agent 选择面板。
     OpenClawAgent(Box<super::openclaw::OpenClawAgentPanel>),
-    /// `/tasks` OpenClaw 三标签任务/定时/Agent 管控面板。
-    OpenClawTask(Box<super::openclaw::OpenClawTaskPanel>),
+    /// Automation `/resume` 第一级 OpenClaw 主机选择面板。
+    OpenClawResumeHost(Box<super::openclaw::OpenClawResumeHostPanel>),
     /// Automation 排队消息展开面板。
     OpenClawQueue(Box<super::openclaw::OpenClawQueuePanel>),
 }
@@ -603,7 +603,7 @@ impl SlashPanel {
             Self::Mcp(panel) => panel.filtered.len(),
             Self::Permission(picker) => picker.candidate_count(),
             Self::OpenClawAgent(panel) => panel.filtered.len(),
-            Self::OpenClawTask(_) => 0,
+            Self::OpenClawResumeHost(panel) => panel.filtered.len(),
             Self::OpenClawQueue(panel) => panel.items.len(),
         }
     }
@@ -621,7 +621,7 @@ impl SlashPanel {
             Self::Mcp(panel) => panel.window,
             Self::Permission(picker) => picker.window,
             Self::OpenClawAgent(panel) => panel.window,
-            Self::OpenClawTask(panel) => PanelWindow::new(panel.selected),
+            Self::OpenClawResumeHost(panel) => panel.window,
             Self::OpenClawQueue(panel) => panel.window,
         }
     }
@@ -651,7 +651,7 @@ impl SlashPanel {
             Self::Mcp(_) => None,
             Self::Permission(picker) => picker.current_index(),
             Self::OpenClawAgent(panel) => panel.current_filtered_index(),
-            Self::OpenClawTask(_) => None,
+            Self::OpenClawResumeHost(panel) => panel.current_filtered_index(),
             Self::OpenClawQueue(_) => None,
         }
     }
@@ -671,10 +671,7 @@ impl SlashPanel {
             Self::Mcp(panel) => panel.window = window,
             Self::Permission(picker) => picker.window = window,
             Self::OpenClawAgent(panel) => panel.sync_window(window),
-            Self::OpenClawTask(panel) => {
-                panel.selected = window.active;
-                panel.window = window;
-            }
+            Self::OpenClawResumeHost(panel) => panel.window = window,
             Self::OpenClawQueue(panel) => panel.sync_window(window),
         }
     }

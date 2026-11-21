@@ -24,11 +24,18 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
     }
 
     let default_gw = state.openclaw.default_gateway_id(&state.openclaw_config);
+    let configured_ids: Vec<String> = state
+        .openclaw_config
+        .effective_gateways()
+        .into_iter()
+        .map(|profile| profile.id)
+        .collect();
     let target_gw = state
         .pane_anywhere(id)
         .map(|pane| {
             let gw = pane.lx.openclaw.selected_gateway.trim();
             if gw.is_empty()
+                || !configured_ids.iter().any(|id| id.as_str() == gw)
                 || (pane.lx.openclaw.selected_agent.trim().is_empty()
                     && pane.lx.chat.session_id.is_none()
                     && gw == LOCAL_GATEWAY_ID)
@@ -92,6 +99,30 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
                 }
             }
             _ => {}
+        }
+    }
+    if entry == crate::app::state::LxEntry::Automation && state.openclaw_config.enabled {
+        // 关闭 background_connect 时主机此前停在未初始化(NotConfigured)或休眠(Disabled)，
+        // 切入 Automation 的首帧立即标记为 Connecting，避免在后台建连完成前闪现离线引导卡。
+        let enabled_ids: Vec<String> = state
+            .openclaw_config
+            .effective_gateways()
+            .into_iter()
+            .filter(|p| p.enabled)
+            .map(|p| p.id)
+            .collect();
+        for gw_id in enabled_ids {
+            let parked = matches!(
+                state.openclaw.status_for(&gw_id),
+                crate::openclaw::OpenClawConnStatus::Disconnected(
+                    crate::openclaw::OpenClawDisconnectReason::Disabled
+                        | crate::openclaw::OpenClawDisconnectReason::NotConfigured
+                )
+            );
+            if parked {
+                state.openclaw.ensure_gateway(&gw_id).status =
+                    crate::openclaw::OpenClawConnStatus::Connecting;
+            }
         }
     }
     if let Some((gateway_id, agent_id)) = refresh_agent_catalog {

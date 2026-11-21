@@ -487,12 +487,46 @@ fn overlay_key(key: KeyEvent, kind: OverlayKind) -> Option<OverlayKey> {
                 KeyCode::Enter => Some(OverlayKey::Enter),
                 KeyCode::Up => Some(OverlayKey::Up),
                 KeyCode::Down => Some(OverlayKey::Down),
+                KeyCode::PageUp => Some(OverlayKey::PageUp),
+                KeyCode::PageDown => Some(OverlayKey::PageDown),
+                KeyCode::Home => Some(OverlayKey::Home),
+                KeyCode::End => Some(OverlayKey::End),
                 KeyCode::Backspace => Some(OverlayKey::Backspace),
                 KeyCode::Delete => Some(OverlayKey::Delete),
                 KeyCode::Char('k' | 'K') if plain => Some(OverlayKey::Up),
                 KeyCode::Char('j' | 'J') if plain => Some(OverlayKey::Down),
                 KeyCode::Char('d' | 'D') if plain => Some(OverlayKey::Remove),
                 KeyCode::Char('c' | 'C') if plain => Some(OverlayKey::Char('c')),
+                _ => None,
+            }
+        }
+        OverlayKind::OpenClawTasks => {
+            let plain = !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER);
+            match key.code {
+                KeyCode::Esc => Some(OverlayKey::Esc),
+                KeyCode::Enter => Some(OverlayKey::Enter),
+                KeyCode::Up => Some(OverlayKey::Up),
+                KeyCode::Down => Some(OverlayKey::Down),
+                KeyCode::PageUp => Some(OverlayKey::PageUp),
+                KeyCode::PageDown => Some(OverlayKey::PageDown),
+                KeyCode::Home => Some(OverlayKey::Home),
+                KeyCode::End => Some(OverlayKey::End),
+                // kitty 协议下 `Shift+Tab` 是带 SHIFT 的 Tab，必须优先于普通 Tab 匹配。
+                KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                    Some(OverlayKey::Left)
+                }
+                KeyCode::Left | KeyCode::BackTab => Some(OverlayKey::Left),
+                KeyCode::Right | KeyCode::Tab => Some(OverlayKey::Right),
+                KeyCode::Char('k' | 'K') if plain => Some(OverlayKey::Up),
+                KeyCode::Char('j' | 'J') if plain => Some(OverlayKey::Down),
+                KeyCode::Char('a' | 'A') if plain => Some(OverlayKey::Char('a')),
+                KeyCode::Char('c' | 'C') if plain => Some(OverlayKey::Char('c')),
+                KeyCode::Char('r' | 'R') if plain => Some(OverlayKey::Char('r')),
+                KeyCode::Char('d' | 'D') if plain => Some(OverlayKey::Char('d')),
+                KeyCode::Char('h' | 'H') if plain => Some(OverlayKey::Char('h')),
+                KeyCode::Char(' ') if plain => Some(OverlayKey::Char(' ')),
                 _ => None,
             }
         }

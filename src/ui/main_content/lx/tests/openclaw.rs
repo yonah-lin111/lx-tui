@@ -6,18 +6,16 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
-use super::*;
 use crate::app::state::lx::OpenClawAgentPickerEntry;
 use crate::app::state::{
     Lx, LxEntry, OpenClawAgentPanel, OpenClawQueuePanel, OpenClawRuntimeState, OpenClawSendMode,
-    OpenClawTaskPanel, OpenClawTaskScope, OpenClawTaskTab, QueuedOpenClawMessage, RequestKey,
-    RequestState, SlashPanel,
+    QueuedOpenClawMessage, RequestKey, RequestState, SlashPanel,
 };
 use crate::config::openclaw::{LOCAL_GATEWAY_ID, OpenClawGatewayProfile, OpenClawSettings};
 use crate::config::sandbox::SandboxMode;
 use crate::openclaw::{
-    OpenClawAgentInfo, OpenClawConnStatus, OpenClawCronJob, OpenClawCronRunRow,
-    OpenClawDisconnectReason, OpenClawSessionRow, OpenClawTaskRow,
+    OpenClawAgentInfo, OpenClawConnStatus, OpenClawCronJob, OpenClawDisconnectReason,
+    OpenClawTaskRow,
 };
 use crate::tiling::PaneId;
 use crate::ui::main_content::lx::{
@@ -27,6 +25,7 @@ use crate::ui::main_content::lx::{
     openclaw_send_mode_hit, openclaw_status_indicator_hit_with_ctx, render_with_openclaw,
     slash_item_at, status,
 };
+use crate::ui::text;
 
 const NOW_MS: i64 = 1_000_000;
 
@@ -523,174 +522,6 @@ fn input_send_mode_pill_and_queue_strip_render_and_hit_test() {
 }
 
 #[test]
-fn three_tab_tasks_panel_renders_tabs_scope_and_inline_confirm() {
-    let area = Rect::new(0, 0, 96, 28);
-    let mut lx = automation_lx();
-    lx.openclaw.selected_agent = "lily".into();
-
-    let mut rt = connected_runtime();
-    {
-        let gw = rt.ensure_gateway(LOCAL_GATEWAY_ID);
-        gw.tasks = vec![OpenClawTaskRow {
-            id: "t1".into(),
-            title: "Refactor protocol".into(),
-            status: "running".into(),
-            agent_id: Some("lily".into()),
-            session_key: Some("agent:lily:main".into()),
-            summary: None,
-            progress: Some("step 2/4".into()),
-            started_at_ms: Some(NOW_MS - 15_000),
-            updated_at_ms: None,
-            can_cancel: true,
-            can_retry: false,
-        }];
-        gw.cron_jobs = vec![OpenClawCronJob {
-            id: "c1".into(),
-            name: "Water reminder".into(),
-            schedule_label: "0 * * * *".into(),
-            enabled: true,
-            agent_id: Some("lily".into()),
-            session_key: None,
-            next_run_at_ms: Some(NOW_MS + 12 * 60_000),
-            last_run_at_ms: None,
-            last_status: Some("ok".into()),
-            last_summary: Some("Drink water".into()),
-        }];
-        gw.cron_runs.insert(
-            "c1".into(),
-            vec![OpenClawCronRunRow {
-                id: "r1".into(),
-                started_at_ms: Some(NOW_MS - 60_000),
-                finished_at_ms: Some(NOW_MS - 59_000),
-                status: "ok".into(),
-                summary: Some("sent reminder".into()),
-            }],
-        );
-        gw.sessions.push(OpenClawSessionRow {
-            key: "agent:lily:sub1".into(),
-            session_id: Some("s1".into()),
-            agent_id: Some("lily".into()),
-            label: Some("worker-1".into()),
-            derived_title: None,
-            last_message: None,
-            updated_at_ms: None,
-            has_active_run: true,
-            active_run_ids: vec!["run1".into()],
-            spawned_by: Some("agent:lily:main".into()),
-            model: None,
-        });
-    }
-
-    let cfg = OpenClawSettings::default();
-    let ctx = oc_ctx(&rt, &cfg);
-
-    // Tab 1: Tasks
-    lx.slash = Some(SlashPanel::OpenClawTask(Box::new(OpenClawTaskPanel {
-        active_tab: OpenClawTaskTab::Tasks,
-        scope: OpenClawTaskScope::CurrentAgent,
-        ..Default::default()
-    })));
-    let mut buf = Buffer::empty(area);
-    let _ = render_with_openclaw(
-        area,
-        &mut buf,
-        &lx,
-        true,
-        None,
-        &mut PaneCache::default(),
-        SandboxMode::WorkspaceWrite,
-        Some(ctx),
-    );
-    let text = buffer_text(&buf);
-    assert!(text.contains("[Tasks (1)]"), "{text}");
-    assert!(text.contains("[Schedule (1)]"), "{text}");
-    assert!(text.contains("[Agents (1)]"), "{text}");
-    assert!(text.contains("[Current: lily]"), "{text}");
-    assert!(text.contains("Refactor protocol"), "{text}");
-    assert!(text.contains("15s"), "{text}");
-
-    let hits = draw_panel(area, &mut Buffer::empty(area), &lx, &rt, &cfg, NOW_MS).expect("hits");
-    assert_eq!(
-        panel_hit(
-            area,
-            &lx,
-            &rt,
-            &cfg,
-            NOW_MS,
-            hits.tabs[1].1.x,
-            hits.tabs[1].1.y
-        ),
-        Some(OpenClawTaskHit::Tab(OpenClawTaskTab::Schedule))
-    );
-    assert_eq!(
-        panel_hit(area, &lx, &rt, &cfg, NOW_MS, hits.scope.x, hits.scope.y),
-        Some(OpenClawTaskHit::ToggleScope)
-    );
-    assert_eq!(
-        panel_hit(
-            area,
-            &lx,
-            &rt,
-            &cfg,
-            NOW_MS,
-            hits.rows[0].0.x + 1,
-            hits.rows[0].0.y
-        ),
-        Some(OpenClawTaskHit::Row(0))
-    );
-
-    // Tab 2: Schedule + expanded runs + inline delete confirmation
-    lx.slash = Some(SlashPanel::OpenClawTask(Box::new(OpenClawTaskPanel {
-        active_tab: OpenClawTaskTab::Schedule,
-        scope: OpenClawTaskScope::All,
-        expanded_cron_job_id: Some("c1".into()),
-        confirm_delete_cron_id: Some("c1".into()),
-        ..Default::default()
-    })));
-    let mut buf_sched = Buffer::empty(area);
-    let _ = render_with_openclaw(
-        area,
-        &mut buf_sched,
-        &lx,
-        true,
-        None,
-        &mut PaneCache::default(),
-        SandboxMode::WorkspaceWrite,
-        Some(ctx),
-    );
-    let sched_text = buffer_text(&buf_sched);
-    assert!(sched_text.contains("[All OpenClaw]"), "{sched_text}");
-    assert!(sched_text.contains("Water reminder"), "{sched_text}");
-    assert!(
-        sched_text.contains("Press d again to delete"),
-        "{sched_text}"
-    );
-    assert!(sched_text.contains("sent reminder"), "{sched_text}");
-
-    // Tab 3: Agents + spawned subagent
-    lx.slash = Some(SlashPanel::OpenClawTask(Box::new(OpenClawTaskPanel {
-        active_tab: OpenClawTaskTab::Agents,
-        scope: OpenClawTaskScope::All,
-        ..Default::default()
-    })));
-    let mut buf_agents = Buffer::empty(area);
-    let _ = render_with_openclaw(
-        area,
-        &mut buf_agents,
-        &lx,
-        true,
-        None,
-        &mut PaneCache::default(),
-        SandboxMode::WorkspaceWrite,
-        Some(ctx),
-    );
-    let agents_text = buffer_text(&buf_agents);
-    assert!(agents_text.contains("[Agents (4)]"), "{agents_text}");
-    assert!(agents_text.contains("Working (1)"), "{agents_text}");
-    assert!(agents_text.contains("subagent worker-1"), "{agents_text}");
-}
-
-#[test]
 fn status_bar_notice_badge_renders_styles_degrades_and_hit_tests() {
     let area = Rect::new(0, 0, 90, 16);
     let mut lx = automation_lx();
@@ -1102,4 +933,148 @@ fn multi_host_status_pill_grouped_agent_headers_and_pairing_guide_render() {
         slash_item_at(area, &lx, panel_lay.content.x + 2, panel_lay.content.y + 1),
         Some(0)
     );
+}
+
+#[test]
+fn resume_host_selector_renders_address_status_and_stage2_uses_esc_back() {
+    use crate::app::state::{
+        HistoryEntry, HistoryPanel, OpenClawResumeHostEntry, OpenClawResumeHostPanel,
+    };
+
+    let area = Rect::new(0, 0, 88, 22);
+    let mut lx = automation_lx();
+    let rt = connected_runtime();
+    let cfg = OpenClawSettings::default();
+    let ctx = oc_ctx(&rt, &cfg);
+
+    // 第一级：OpenClaw 主机选择面板（显示主机名 + IP:Port + 右侧连接状态，支持点击命中）
+    lx.slash = Some(SlashPanel::OpenClawResumeHost(Box::new(
+        OpenClawResumeHostPanel::new(
+            vec![
+                OpenClawResumeHostEntry {
+                    gateway_id: LOCAL_GATEWAY_ID.into(),
+                    name: "Local".into(),
+                    address: "127.0.0.1:18789".into(),
+                    status_tag: "connected",
+                    connected: true,
+                },
+                OpenClawResumeHostEntry {
+                    gateway_id: "yonah-deploy".into(),
+                    name: "Yonah deploy".into(),
+                    address: "192.168.210.219:18789".into(),
+                    status_tag: "pairing",
+                    connected: false,
+                },
+            ],
+            Some(LOCAL_GATEWAY_ID.into()),
+            None,
+        ),
+    )));
+    let mut stage1_buf = Buffer::empty(area);
+    let _ = render_with_openclaw(
+        area,
+        &mut stage1_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+        SandboxMode::WorkspaceWrite,
+        Some(ctx),
+    );
+    let stage1_text = buffer_text(&stage1_buf);
+    assert!(stage1_text.contains("OpenClaw"), "{stage1_text}");
+    assert!(stage1_text.contains("Local"), "{stage1_text}");
+    assert!(stage1_text.contains("127.0.0.1:18789"), "{stage1_text}");
+    assert!(stage1_text.contains("connected"), "{stage1_text}");
+    assert!(stage1_text.contains("Yonah deploy"), "{stage1_text}");
+    assert!(
+        stage1_text.contains("192.168.210.219:18789"),
+        "{stage1_text}"
+    );
+    assert!(stage1_text.contains("pairing"), "{stage1_text}");
+
+    let lay = crate::ui::main_content::lx::slash_layout(area, &lx).expect("stage1 layout");
+    assert_eq!(
+        slash_item_at(area, &lx, lay.content.x + 2, lay.content.y),
+        Some(0)
+    );
+    assert_eq!(
+        slash_item_at(area, &lx, lay.content.x + 2, lay.content.y + 1),
+        Some(1)
+    );
+
+    // 第二级：Automation /resume 会话列表底栏显示 esc back，且标题不含主机名
+    let mut history = HistoryPanel {
+        entries: vec![HistoryEntry {
+            session_id: "openclaw:yonah-deploy:agent:atlas:s1".into(),
+            title: "atlas: Remote check".into(),
+            status: "idle".into(),
+            updated_at_ms: NOW_MS - 60_000,
+        }],
+        loading: false,
+        current: None,
+        now_ms: NOW_MS,
+        ..Default::default()
+    };
+    history.refilter("");
+    lx.slash = Some(SlashPanel::History(Box::new(history)));
+
+    let mut stage2_buf = Buffer::empty(area);
+    let _ = render_with_openclaw(
+        area,
+        &mut stage2_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+        SandboxMode::WorkspaceWrite,
+        Some(ctx),
+    );
+    let stage2_text = buffer_text(&stage2_buf);
+    assert!(stage2_text.contains("Resume"), "{stage2_text}");
+    assert!(stage2_text.contains("atlas: Remote check"), "{stage2_text}");
+    assert!(!stage2_text.contains("Yonah deploy"), "{stage2_text}");
+    assert!(stage2_text.contains("esc back"), "{stage2_text}");
+}
+
+#[test]
+fn connecting_status_omits_welcome_guide_card_and_matches_connected_layout() {
+    let area = Rect::new(0, 0, 90, 26);
+    let lx = automation_lx();
+    let cfg = OpenClawSettings::default();
+
+    let mut connecting_rt = OpenClawRuntimeState::default();
+    connecting_rt.ensure_gateway(LOCAL_GATEWAY_ID).status = OpenClawConnStatus::Connecting;
+    let connected_rt = connected_runtime();
+
+    let lay_connecting = layout_with_openclaw(area, &lx, Some(oc_ctx(&connecting_rt, &cfg)));
+    let lay_connected = layout_with_openclaw(area, &lx, Some(oc_ctx(&connected_rt, &cfg)));
+
+    assert!(
+        lay_connecting.inventory.is_none(),
+        "Connecting 瞬态握手期间不得弹出欢迎页引导卡"
+    );
+    assert_eq!(
+        lay_connecting.entries, lay_connected.entries,
+        "Connecting -> Connected 切换期间欢迎页入口位置不得跳变"
+    );
+
+    let mut buf = Buffer::empty(area);
+    let _ = render_with_openclaw(
+        area,
+        &mut buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+        SandboxMode::WorkspaceWrite,
+        Some(oc_ctx(&connecting_rt, &cfg)),
+    );
+    let rendered = buffer_text(&buf);
+    assert!(
+        rendered.contains(text::OPENCLAW_STATUS_CONNECTING),
+        "底栏仍应显示 Connecting... 状态提示:\n{rendered}"
+    );
+    assert!(!rendered.contains("integration is disabled"), "{rendered}");
+    assert!(!rendered.contains("not configured yet"), "{rendered}");
 }

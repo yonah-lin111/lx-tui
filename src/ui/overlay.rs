@@ -6,6 +6,7 @@ pub mod dialog;
 pub mod menu;
 mod new_agent;
 pub mod openclaw_notice;
+pub mod openclaw_tasks;
 mod referenced;
 pub mod save_draft;
 
@@ -25,6 +26,10 @@ pub use openclaw_notice::{
     MAX_EXPANDED_BODY_LINES, NoticeItemLayout, NoticeModalHit, NoticeModalLayout,
     compute_notice_layout, format_relative_time_ms, notice_hit_at, notice_modal_rect,
     render_openclaw_notice,
+};
+pub use openclaw_tasks::{
+    TasksModalHit, TasksModalLayout, compute_tasks_layout, render_openclaw_tasks, tasks_hit_at,
+    tasks_modal_rect,
 };
 pub use referenced::{
     ReferencedInputButton, ReferencedMenuLayout, ReferencedSearchLayout,
@@ -103,6 +108,11 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
         Overlay::OpenClawNotice(dialog) => {
             let now_ms = crate::ui::main_content::lx::current_epoch_ms();
             render_openclaw_notice(frame, screen, &state.openclaw_notices, dialog, now_ms);
+            None
+        }
+        Overlay::OpenClawTasks(dialog) => {
+            let now_ms = crate::ui::main_content::lx::current_epoch_ms();
+            render_openclaw_tasks(frame, screen, state, dialog, now_ms);
             None
         }
     }

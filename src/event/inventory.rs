@@ -119,6 +119,7 @@ pub(crate) fn drain_settings_events(
                 state
                     .openclaw
                     .prune_unconfigured_gateways(&state.openclaw_config);
+                update::reconcile_removed_openclaw_gateways(state);
                 update::refresh_all_lx_status(state);
                 if let Some(bridge) = openclaw_bridge {
                     bridge.reconfigure(state.openclaw_config.clone());

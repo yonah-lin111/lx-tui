@@ -53,9 +53,11 @@ pub fn open_notice_by_id(
         return true;
     };
 
-    state.active_workspace = ws_idx;
-    if let Some(ws) = state.workspaces.get_mut(ws_idx) {
-        ws.active_tab = tab_idx;
+    if ws_idx != state.active_workspace {
+        crate::app::update::switch_workspace(state, ws_idx);
+    }
+    if state.active_workspace().active_tab != tab_idx {
+        crate::app::update::switch_tab(state, tab_idx);
     }
 
     let gw_raw = notice.gateway_id.trim();
@@ -107,7 +109,10 @@ pub fn open_notice_by_id(
             Some(pane),
             Toast::new(
                 ToastKind::Warning,
-                text::openclaw_notice_host_offline(&host_name),
+                text::openclaw_notice_host_unavailable(
+                    &host_name,
+                    state.openclaw.status_for(&gateway_id),
+                ),
                 Some(pane),
                 Instant::now(),
             ),
@@ -270,6 +275,31 @@ pub fn apply_openclaw_notice_key(state: &mut AppState, key: OverlayKey) -> bool 
             };
             dialog.select_next(len)
         }
+        OverlayKey::PageUp => {
+            let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_mut() else {
+                return false;
+            };
+            select_notice_row(dialog, len, dialog.selected.saturating_sub(5))
+        }
+        OverlayKey::PageDown => {
+            let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_mut() else {
+                return false;
+            };
+            let next = dialog.selected.saturating_add(5).min(len.saturating_sub(1));
+            select_notice_row(dialog, len, next)
+        }
+        OverlayKey::Home => {
+            let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_mut() else {
+                return false;
+            };
+            select_notice_row(dialog, len, 0)
+        }
+        OverlayKey::End => {
+            let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_mut() else {
+                return false;
+            };
+            select_notice_row(dialog, len, len.saturating_sub(1))
+        }
         OverlayKey::Enter => {
             let Some(notice_id) = state.openclaw_notices.get(selected).map(|n| n.id) else {
                 return false;
@@ -331,6 +361,15 @@ pub fn apply_openclaw_notice_hit(state: &mut AppState, hit: NoticeModalHit) -> b
         }
         NoticeModalHit::FooterClearAll => clear_all_notices(state),
     }
+}
+
+/// 选中指定通知条目并清除手动滚动锁；越界索引钳制到合法范围。
+fn select_notice_row(dialog: &mut OpenClawNoticeDialog, len: usize, index: usize) -> bool {
+    let next = index.min(len.saturating_sub(1));
+    let changed = dialog.selected != next || dialog.manual_scroll;
+    dialog.selected = next;
+    dialog.manual_scroll = false;
+    changed
 }
 
 fn pane_location(state: &AppState, target: PaneId) -> Option<(usize, usize, PaneId)> {

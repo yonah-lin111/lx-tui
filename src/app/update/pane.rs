@@ -162,16 +162,6 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
     ) {
         return;
     }
-    // OpenClaw 3 标签 `/tasks` 面板：整块接管键盘导航、作用域切换与任务操作。
-    if state.pane_anywhere(pane_id).is_some_and(|pane| {
-        matches!(
-            pane.lx.slash,
-            Some(super::super::state::SlashPanel::OpenClawTask(_))
-        )
-    }) {
-        super::chat::openclaw_tasks::apply_task_panel_input(state, pane_id, command);
-        return;
-    }
     // Automation 排队消息拉回重编：无浮层/面板时，`Alt+↑`（任意时刻）或 `↑`（空输入）弹出队尾消息回填输入框。
     let automation_recall = state.pane_anywhere(pane_id).is_some_and(|pane| {
         let lx = &pane.lx;
@@ -395,6 +385,25 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
                     | super::super::state::SlashPanel::OpenClawQueue(_) => {
                         lx.slash = None;
                     }
+                    // Automation `/resume` 第二级会话列表 Esc：退回第一级 OpenClaw 主机选择面板（同 `/model`）。
+                    super::super::state::SlashPanel::History(_)
+                        if lx.entry == super::super::state::LxEntry::Automation =>
+                    {
+                        let prev_gw = lx.openclaw.resume_gateway_id.clone();
+                        lx.openclaw.pending_resume_gateways.clear();
+                        lx.clear();
+                        super::chat::openclaw::open_openclaw_resume_hosts(
+                            state,
+                            pane_id,
+                            prev_gw.as_deref(),
+                        );
+                    }
+                    // Automation `/resume` 第一级 OpenClaw 主机选择面板 Esc：关闭面板并清空搜索词。
+                    super::super::state::SlashPanel::OpenClawResumeHost(_) => {
+                        lx.slash = None;
+                        lx.openclaw.resume_gateway_id = None;
+                        lx.clear();
+                    }
                     // `/agent` 面板未输入过滤词时保留既有草稿；有过滤词时清空搜索词。
                     super::super::state::SlashPanel::OpenClawAgent(panel) => {
                         let had_query = !panel.query.is_empty();
@@ -543,8 +552,17 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
         LxInput::SelectNextTool => {
             super::chat::select_adjacent_tool(state, pane_id, true);
         }
-        // Automation 模式下 Shift+Tab（`PrevStep`）随时循环切换 `Steer → Queue → Interrupt`。
-        LxInput::PrevStep if lx.entry == super::super::state::LxEntry::Automation => {
+        // Automation 模式下 Shift+Tab（`PrevStep`）在无输入面板打开时循环切换
+        // `Steer → Queue → Interrupt`；`@` 提及、refer、`/` 与粘贴面板打开时不得穿透。
+        LxInput::PrevStep
+            if lx.entry == super::super::state::LxEntry::Automation
+                && !lx.mention_visible()
+                && !lx.refer_active()
+                && lx.slash.is_none()
+                && lx.panel.is_none()
+                && lx.paste_panel().is_none()
+                && lx.text_paste_panel().is_none() =>
+        {
             lx.openclaw.send_mode = lx.openclaw.send_mode.next();
             super::chat::refresh_lx_status(state, pane_id);
         }

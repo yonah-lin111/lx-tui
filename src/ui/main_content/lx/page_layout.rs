@@ -7,7 +7,6 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::{Lx, LxEntry, OpenClawRuntimeState};
 use crate::config::openclaw::OpenClawSettings;
-use crate::openclaw::OpenClawConnStatus;
 use crate::ui::text;
 
 use super::openclaw_hit::OpenClawUiContext;
@@ -251,9 +250,13 @@ pub(super) fn layout_with_openclaw(
         }
     };
     let gw_status = oc_runtime.status_for(&gateway_id);
-    let gw_connected = matches!(gw_status, OpenClawConnStatus::Connected);
-    let desired_below = if lx.entry == LxEntry::Automation && !gw_connected {
-        1u16.saturating_add(brand::guide_height(gw_status, content_w))
+    let guide_h = if lx.entry == LxEntry::Automation {
+        brand::guide_height(gw_status, content_w)
+    } else {
+        0
+    };
+    let desired_below = if guide_h > 0 {
+        1u16.saturating_add(guide_h)
     } else {
         0
     };
@@ -311,13 +314,7 @@ pub(super) fn layout_with_openclaw(
             let max_h = top_limit.saturating_sub(inventory_top);
             let desired_h = match lx.entry {
                 LxEntry::AiWeb => (1 + brand::UNDERLINE_ROWS).min(max_h),
-                LxEntry::Automation => {
-                    if gw_connected {
-                        0
-                    } else {
-                        brand::guide_height(gw_status, content_w).min(max_h)
-                    }
-                }
+                LxEntry::Automation => guide_h.min(max_h),
                 _ => 1,
             };
             if desired_h > 0 {

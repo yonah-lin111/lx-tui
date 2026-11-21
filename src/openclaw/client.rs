@@ -4,7 +4,7 @@ mod rpc;
 mod session;
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -66,13 +66,16 @@ pub enum OpenClawCommand {
     CreateSession {
         pane: Option<crate::tiling::PaneId>,
         agent_id: Option<String>,
+        attempt_id: u64,
     },
     PatchSession {
+        pane: Option<crate::tiling::PaneId>,
         key: String,
         label: Option<String>,
         model: Option<String>,
     },
     DeleteSession {
+        pane: Option<crate::tiling::PaneId>,
         key: String,
     },
     ResetSession {
@@ -190,10 +193,13 @@ impl OpenClawClient {
     }
 
     /// 投递指令到后台任务；若任务已退出则静默忽略。
-    pub fn send(&self, cmd: OpenClawCommand) {
+    /// 投递控制/RPC 指令；返回 `false` 表示后台任务已停止、指令未被接收。
+    pub fn send(&self, cmd: OpenClawCommand) -> bool {
         if self.cmd_tx.send(cmd).is_err() {
             tracing::debug!("openclaw background task already stopped; dropping command");
+            return false;
         }
+        true
     }
 }
 
@@ -203,7 +209,13 @@ pub(crate) fn default_runtime_device_identity() -> Option<Arc<OpenClawDeviceIden
         return OpenClawDeviceIdentity::generate().ok().map(Arc::new);
     }
     load_or_create_device_identity()
-        .or_else(|_| OpenClawDeviceIdentity::generate())
+        .or_else(|err| {
+            tracing::warn!(
+                %err,
+                "failed to load persisted OpenClaw device identity; falling back to ephemeral keypair"
+            );
+            OpenClawDeviceIdentity::generate()
+        })
         .ok()
         .map(Arc::new)
 }
@@ -226,6 +238,23 @@ pub(crate) async fn connect_ws_handshake_with_fallback(
     device_token: Option<&str>,
     device_identity: Option<&OpenClawDeviceIdentity>,
 ) -> Result<(OpenClawWsStream, HelloOkInfo), OpenClawDisconnectReason> {
+    connect_ws_handshake_with_fallback_tracked(
+        gateway_url,
+        auth_token,
+        device_token,
+        device_identity,
+    )
+    .await
+    .map(|(ws, hello_ok, _)| (ws, hello_ok))
+}
+
+/// 同 [`connect_ws_handshake_with_fallback`]，并报告本次是否走共享令牌回退。
+pub(crate) async fn connect_ws_handshake_with_fallback_tracked(
+    gateway_url: &str,
+    auth_token: Option<&str>,
+    device_token: Option<&str>,
+    device_identity: Option<&OpenClawDeviceIdentity>,
+) -> Result<(OpenClawWsStream, HelloOkInfo, bool), OpenClawDisconnectReason> {
     let auth_trimmed = auth_token.map(str::trim).filter(|s| !s.is_empty());
     let device_trimmed = device_token.map(str::trim).filter(|s| !s.is_empty());
     match connect_ws_handshake_with_device(
@@ -236,7 +265,7 @@ pub(crate) async fn connect_ws_handshake_with_fallback(
     )
     .await
     {
-        Ok(ok) => Ok(ok),
+        Ok((ws, hello_ok)) => Ok((ws, hello_ok, false)),
         Err(OpenClawDisconnectReason::AuthFailed { code, message })
             if device_trimmed.is_some()
                 && auth_trimmed.is_some()
@@ -246,7 +275,9 @@ pub(crate) async fn connect_ws_handshake_with_fallback(
                 code = %code,
                 "stored openclaw deviceToken rejected; falling back once to shared auth_token"
             );
-            connect_ws_handshake_with_device(gateway_url, auth_trimmed, None, device_identity).await
+            connect_ws_handshake_with_device(gateway_url, auth_trimmed, None, device_identity)
+                .await
+                .map(|(ws, hello_ok)| (ws, hello_ok, true))
         }
         Err(err) => Err(err),
     }
@@ -662,7 +693,7 @@ async fn run_client_loop(
         let auth_opt = (!resolved.auth_token.is_empty()).then_some(resolved.auth_token.as_str());
         let dev_opt = (!resolved.device_token.is_empty()).then_some(resolved.device_token.as_str());
 
-        match connect_ws_handshake_with_fallback(
+        match connect_ws_handshake_with_fallback_tracked(
             &resolved.gateway_url,
             auth_opt,
             dev_opt,
@@ -670,7 +701,7 @@ async fn run_client_loop(
         )
         .await
         {
-            Ok((ws, hello_ok)) => {
+            Ok((ws, hello_ok, used_auth_fallback)) => {
                 let policy = hello_ok.policy.clone();
                 emit_conn(
                     &event_tx,
@@ -678,7 +709,13 @@ async fn run_client_loop(
                     hello_ok.server_version.clone(),
                     policy.clone(),
                 );
-                if let Some(ref issued_token) = hello_ok.device_token
+                if used_auth_fallback && hello_ok.device_token.is_none() {
+                    // 旧 device_token 已被网关拒绝：清空缓存并通知上层清除磁盘值。
+                    cached_device_token = None;
+                    let _ = event_tx.send(OpenClawEvent::DeviceTokenIssued {
+                        device_token: String::new(),
+                    });
+                } else if let Some(ref issued_token) = hello_ok.device_token
                     && !issued_token.is_empty()
                     && issued_token != &resolved.device_token
                 {
@@ -689,6 +726,7 @@ async fn run_client_loop(
                 }
 
                 settings.default_agent = profile.default_agent.clone();
+                let session_started = Instant::now();
                 match run_active_session(ws, &mut settings, &policy, &mut cmd_rx, &event_tx).await {
                     SessionExit::ReconnectImmediate => {
                         attempt = 0;
@@ -701,7 +739,12 @@ async fn run_client_loop(
                             hello_ok.server_version,
                             policy,
                         );
-                        attempt = 1;
+                        // 短命会话继续退避，避免网关反复断开时 1 秒热循环重连。
+                        attempt = if session_started.elapsed() >= Duration::from_secs(60) {
+                            1
+                        } else {
+                            attempt.saturating_add(1)
+                        };
                         match backoff_wait(attempt, &mut settings, &mut cmd_rx, &event_tx).await {
                             BackoffWake::Elapsed => {}
                             BackoffWake::ImmediateReconnect => {

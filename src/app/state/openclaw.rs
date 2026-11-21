@@ -357,7 +357,8 @@ impl OpenClawRuntimeState {
             .map_or_else(Vec::new, |gw| gw.mcp_servers_for_agent(agent_id))
     }
 
-    /// 返回按「本机优先，其次配置顺序，最后其余运行时主机」排序的主机 ID 列表。
+    /// 返回按「本机优先，其次配置顺序」排序的主机 ID 列表。
+    /// 仅保留当前配置中的主机：已删除主机的残留运行态不参与列表聚合。
     pub fn ordered_gateway_ids(&self, config: &OpenClawSettings) -> Vec<String> {
         let mut ordered = Vec::new();
         let profiles = config.effective_gateways();
@@ -372,11 +373,6 @@ impl OpenClawRuntimeState {
         for profile in &profiles {
             if self.gateways.contains_key(&profile.id) && !ordered.contains(&profile.id) {
                 ordered.push(profile.id.clone());
-            }
-        }
-        for id in self.gateways.keys() {
-            if !ordered.contains(id) {
-                ordered.push(id.clone());
             }
         }
         ordered

@@ -1,6 +1,7 @@
 //! OpenClaw Gateway RPC 回执处理（多主机按 `gateway_id` 路由与聚合）。
 
 use crate::app::effects::Effect;
+use crate::app::overlay::Overlay;
 use crate::app::state::{
     AppState, HistoryEntry, LxEntry, PanelWindow, RequestState, SlashPanel,
     format_openclaw_session_id,
@@ -10,7 +11,9 @@ use crate::openclaw::OpenClawRpcResult;
 use crate::tiling::PaneId;
 use crate::ui::text;
 
-use super::events::{panes_for_session, refresh_all_automation_statuses};
+use super::events::{
+    clear_deleted_openclaw_session_on_pane, panes_for_session, refresh_all_automation_statuses,
+};
 use super::history::on_openclaw_history_loaded;
 use super::{
     clamp_openclaw_title, format_openclaw_history_title, parse_openclaw_session_in_state,
@@ -24,7 +27,12 @@ pub(super) fn on_rpc_result(
     result: OpenClawRpcResult,
 ) -> bool {
     match result {
-        OpenClawRpcResult::SessionCreated { pane, key, session } => {
+        OpenClawRpcResult::SessionCreated {
+            pane,
+            key,
+            session,
+            attempt_id,
+        } => {
             if let Some(row) = session.clone() {
                 let gw = state.openclaw.ensure_gateway(gateway_id);
                 gw.sessions.retain(|s| s.key != row.key);
@@ -36,6 +44,7 @@ pub(super) fn on_rpc_result(
                     .is_some_and(|t| {
                         t.lx.entry == LxEntry::Automation
                             && t.lx.openclaw.pending_create_session
+                            && t.lx.openclaw.pending_create_attempt_id == Some(attempt_id)
                             && resolved_gateway_id(state, &t.lx) == gateway_id
                     })
                     .then_some(p),
@@ -43,8 +52,8 @@ pub(super) fn on_rpc_result(
                     state.pane_anywhere(*p).is_some_and(|t| {
                         t.lx.entry == LxEntry::Automation
                             && resolved_gateway_id(state, &t.lx) == gateway_id
-                            && (t.lx.openclaw.pending_create_prompt.is_some()
-                                || t.lx.openclaw.pending_create_session)
+                            && t.lx.openclaw.pending_create_session
+                            && t.lx.openclaw.pending_create_attempt_id == Some(attempt_id)
                     })
                 }),
             };
@@ -67,16 +76,32 @@ pub(super) fn on_rpc_result(
                         .openclaw
                         .default_agent_id_for(gateway_id, &state.openclaw_config)
                 });
-            let pending_prompt = state.pane_mut_anywhere(pane).and_then(|target| {
-                target.lx.openclaw.pending_create_session = false;
-                target.lx.openclaw.selected_gateway = gateway_id.to_string();
-                target.lx.chat.loading_session = false;
-                target.lx.chat.session_id = Some(format_openclaw_session_id(gateway_id, &key));
-                if let Some(t) = title {
-                    target.lx.chat.set_session_title(Some(t));
-                }
-                target.lx.openclaw.pending_create_prompt.take()
-            });
+            let (pending_prompt, model_override) = state
+                .pane_mut_anywhere(pane)
+                .map(|target| {
+                    target.lx.openclaw.pending_create_session = false;
+                    target.lx.openclaw.pending_create_attempt_id = None;
+                    target.lx.openclaw.selected_gateway = gateway_id.to_string();
+                    target.lx.chat.loading_session = false;
+                    target.lx.chat.session_id = Some(format_openclaw_session_id(gateway_id, &key));
+                    if let Some(t) = title {
+                        target.lx.chat.set_session_title(Some(t));
+                    }
+                    (
+                        target.lx.openclaw.pending_create_prompt.take(),
+                        target.lx.openclaw.model_override.clone(),
+                    )
+                })
+                .unwrap_or((None, None));
+            if let Some(model) = model_override {
+                state.effects.push(Effect::OpenClawPatchSession {
+                    gateway_id: gateway_id.to_string(),
+                    pane,
+                    session_key: key.clone(),
+                    label: None,
+                    model: Some(model),
+                });
+            }
             if let Some((draft, attachment_paths)) = pending_prompt {
                 let should_clear = state
                     .pane_anywhere(pane)
@@ -128,8 +153,7 @@ pub(super) fn on_rpc_result(
                         .or_else(|| row.derived_title.as_deref().and_then(clamp_openclaw_title))
                         .or_else(|| row.last_message.as_deref().and_then(clamp_openclaw_title))
                         .unwrap_or_else(|| row.key.clone());
-                    let title =
-                        format_openclaw_history_title(state, gateway_id, &agent_id, &raw_title);
+                    let title = format_openclaw_history_title(&agent_id, &raw_title);
                     HistoryEntry {
                         session_id: format_openclaw_session_id(gateway_id, &row.key),
                         title,
@@ -313,27 +337,7 @@ pub(super) fn on_rpc_result(
                             == Some((gateway_id.to_string(), key.as_str()))
                 });
                 let rewound = if is_bound && let Some(target) = state.pane_mut_anywhere(pane) {
-                    let refill = target
-                        .lx
-                        .openclaw
-                        .pending_delete_refill
-                        .take()
-                        .filter(|(k, _)| k == &key)
-                        .map(|(_, text)| text);
-                    target.lx.chat.reset_session_view();
-                    target.lx.openclaw.reset_session();
-                    target.lx.chat.request = RequestState::Idle;
-                    target.lx.chat.status.streaming = false;
-                    target.lx.ask = None;
-                    target.lx.approvals.clear();
-                    target.lx.compact.reset();
-                    target.lx.clear_rewind();
-                    if let Some(refill_text) = refill {
-                        target.lx.replace_input(&refill_text);
-                        true
-                    } else {
-                        false
-                    }
+                    clear_deleted_openclaw_session_on_pane(target, gateway_id, &key)
                 } else {
                     false
                 };
@@ -594,8 +598,17 @@ pub(super) fn on_rpc_result(
             pane,
             op,
             session_key,
+            attempt_id,
             message,
-        } => on_rpc_failed(state, gateway_id, pane, &op, session_key, message),
+        } => on_rpc_failed(
+            state,
+            gateway_id,
+            pane,
+            &op,
+            session_key,
+            attempt_id,
+            message,
+        ),
     }
 }
 
@@ -605,35 +618,18 @@ fn merge_history_listed(
     gateway_id: &str,
     new_entries: &[HistoryEntry],
 ) {
-    let other_entries: Vec<HistoryEntry> = state
-        .pane_anywhere(pane)
-        .and_then(|p| match p.lx.slash.as_ref() {
-            Some(SlashPanel::History(panel)) => Some(
-                panel
-                    .entries
-                    .iter()
-                    .filter(|entry| {
-                        parse_openclaw_session_in_state(state, &entry.session_id)
-                            .is_some_and(|(gw, _)| gw != gateway_id)
-                    })
-                    .cloned()
-                    .collect(),
-            ),
-            _ => None,
-        })
-        .unwrap_or_default();
-
-    let mut merged = other_entries;
-    if merged.is_empty() {
-        merged = new_entries.to_vec();
-    } else {
-        merged.extend(new_entries.iter().cloned());
-        merged.sort_by_key(|entry| std::cmp::Reverse(entry.updated_at_ms));
-    }
-
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return;
     };
+    if target
+        .lx
+        .openclaw
+        .resume_gateway_id
+        .as_deref()
+        .is_some_and(|expected| expected != gateway_id)
+    {
+        return;
+    }
     target
         .lx
         .openclaw
@@ -645,7 +641,7 @@ fn merge_history_listed(
         return;
     };
     panel.loading = still_loading;
-    panel.entries = merged;
+    panel.entries = new_entries.to_vec();
     panel.current = bound.as_deref().and_then(|session_id| {
         panel
             .entries
@@ -662,15 +658,17 @@ fn merge_history_listed(
     panel.window = PanelWindow::new(active);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_rpc_failed(
     state: &mut AppState,
     gateway_id: &str,
     pane: Option<PaneId>,
     op: &str,
     session_key: Option<String>,
+    attempt_id: Option<u64>,
     message: String,
 ) -> bool {
-    let targets = if let Some(origin) = pane {
+    let mut targets = if let Some(origin) = pane {
         vec![origin]
     } else if let Some(sk) = session_key.as_deref() {
         let mut matched = panes_for_session(state, gateway_id, sk);
@@ -691,24 +689,33 @@ fn on_rpc_failed(
         }
         matched
     } else {
-        let active = state.active_tab().layout.focus();
-        state
-            .pane_anywhere(active)
-            .filter(|p| {
-                p.view == crate::app::state::PaneView::Lx
-                    && p.lx.entry == LxEntry::Automation
-                    && resolved_gateway_id(state, &p.lx) == gateway_id
-            })
-            .map(|_| vec![active])
-            .unwrap_or_default()
+        Vec::new()
     };
+
+    // 跨主机/未绑定会话失败：优先回退到 Tasks 模态源窗格，保证模态作用域下操作失败可见。
+    if targets.is_empty()
+        && let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref()
+        && state.pane_anywhere(dialog.source_pane).is_some()
+    {
+        targets.push(dialog.source_pane);
+    }
+    // 任务/定时与未绑定会话改名/删除没有绑定窗格：回退到当前聚焦的 Automation 窗格，
+    // 绝不让失败静默丢失。
+    if targets.is_empty() && needs_automation_fallback(op) {
+        let active = state.active_tab().layout.focus();
+        if state
+            .pane_anywhere(active)
+            .is_some_and(|p| p.lx.entry == LxEntry::Automation)
+        {
+            targets.push(active);
+        }
+    }
 
     for pane in targets {
         let is_automation = state
             .pane_anywhere(pane)
             .is_some_and(|p| p.lx.entry == LxEntry::Automation);
         let fallback_agent = if op == "chat.history"
-            && is_missing_session_error(&message)
             && state.pane_anywhere(pane).is_some_and(|p| {
                 p.lx.openclaw.pending_load_fallback_create
                     && p.lx
@@ -737,18 +744,12 @@ fn on_rpc_failed(
                 target.lx.chat.reset_session_view();
                 target.lx.openclaw.reset_session();
                 target.lx.openclaw.selected_gateway = gateway_id.to_string();
-                target.lx.openclaw.selected_agent = agent_id.clone();
+                target.lx.openclaw.selected_agent = agent_id;
                 target.lx.chat.loading_session = false;
                 target.lx.chat.request = RequestState::Idle;
                 target.lx.chat.status.streaming = false;
-                target.lx.openclaw.pending_create_session = true;
             }
             sync_openclaw_mention_for_pane(state, pane);
-            state.effects.push(Effect::OpenClawCreateSession {
-                gateway_id: gateway_id.to_string(),
-                pane,
-                agent_id,
-            });
             show_openclaw_toast(
                 state,
                 pane,
@@ -762,7 +763,13 @@ fn on_rpc_failed(
 
         if let Some(target) = state.pane_mut_anywhere(pane) {
             if op == "sessions.create" {
+                let matches_attempt = attempt_id.is_none()
+                    || target.lx.openclaw.pending_create_attempt_id == attempt_id;
+                if !matches_attempt {
+                    continue;
+                }
                 target.lx.openclaw.pending_create_session = false;
+                target.lx.openclaw.pending_create_attempt_id = None;
                 if let Some((draft, _)) = target.lx.openclaw.pending_create_prompt.take()
                     && target.lx.input.trim().is_empty()
                 {
@@ -817,13 +824,8 @@ fn on_rpc_failed(
     true
 }
 
-fn is_missing_session_error(message: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    lower.contains("not found")
-        || lower.contains("unknown session")
-        || lower.contains("no such session")
-        || lower.contains("does not exist")
-        || lower.contains("missing session")
-        || lower.contains("session_not_found")
-        || lower.contains("enoent")
+fn needs_automation_fallback(op: &str) -> bool {
+    matches!(op, "sessions.patch" | "sessions.delete")
+        || op.starts_with("tasks.")
+        || op.starts_with("cron.")
 }

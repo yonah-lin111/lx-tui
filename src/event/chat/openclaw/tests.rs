@@ -22,7 +22,7 @@ use crate::openclaw::protocol::{
     GatewayPolicy, OpenClawAgentInfo, OpenClawConnStatus, OpenClawDisconnectReason,
     OpenClawModelInfo, WireFrame,
 };
-use crate::openclaw::{GatewayOpenClawEvent, OpenClawEvent};
+use crate::openclaw::{GatewayOpenClawEvent, OpenClawEvent, OpenClawRpcResult};
 use crate::tiling::PaneId;
 
 async fn recv_app_event<F>(rx: &mut mpsc::UnboundedReceiver<AppEvent>, mut pred: F) -> AppEvent
@@ -173,6 +173,7 @@ fn is_openclaw_effect_filters_all_openclaw_effects_from_sqlite_persistence() {
             gateway_id: gw.clone(),
             pane,
             agent_id: "main".into(),
+            attempt_id: 1,
         },
         Effect::OpenClawAbort {
             gateway_id: gw.clone(),
@@ -357,6 +358,7 @@ async fn bridge_connects_packs_attachments_in_blocking_pool_and_reconfigures() {
     let (app_tx, mut app_rx) = mpsc::unbounded_channel();
     let settings1 = OpenClawSettings {
         enabled: true,
+        background_connect: true,
         gateway_url: url1,
         auth_token: "bridge-test-token".to_string(),
         ..OpenClawSettings::default()
@@ -464,6 +466,7 @@ async fn bridge_connects_packs_attachments_in_blocking_pool_and_reconfigures() {
     // 验证 reconfigure 触发切换到第二个 Gateway。
     let settings2 = OpenClawSettings {
         enabled: true,
+        background_connect: true,
         gateway_url: url2,
         auth_token: "bridge-test-token-2".to_string(),
         ..OpenClawSettings::default()
@@ -776,4 +779,132 @@ async fn multi_host_bridge_connects_concurrently_and_rejects_invalid_remote_atta
     bridge.shutdown();
     server_a.abort();
     server_b.abort();
+}
+
+#[test]
+fn active_automation_gateways_connects_all_enabled_hosts_only_when_automation_pane_exists() {
+    let mut state = AppState::demo_lx();
+    state.openclaw_config = OpenClawSettings {
+        enabled: true,
+        background_connect: false,
+        default_gateway: LOCAL_GATEWAY_ID.into(),
+        gateways: vec![
+            OpenClawGatewayProfile {
+                id: LOCAL_GATEWAY_ID.into(),
+                name: "Local".into(),
+                enabled: true,
+                gateway_url: "ws://127.0.0.1:18789".into(),
+                auth_token: String::new(),
+                device_token: String::new(),
+                default_agent: "main".into(),
+                allow_empty_token: true,
+            },
+            OpenClawGatewayProfile {
+                id: "lan-host".into(),
+                name: "LAN Host".into(),
+                enabled: true,
+                gateway_url: "ws://192.168.1.50:18789".into(),
+                auth_token: "tok".into(),
+                device_token: String::new(),
+                default_agent: "main".into(),
+                allow_empty_token: false,
+            },
+            OpenClawGatewayProfile {
+                id: "disabled-host".into(),
+                name: "Disabled".into(),
+                enabled: false,
+                gateway_url: "ws://192.168.1.99:18789".into(),
+                auth_token: "tok".into(),
+                device_token: String::new(),
+                default_agent: "main".into(),
+                allow_empty_token: false,
+            },
+        ],
+        ..OpenClawSettings::default()
+    };
+
+    let pane = state.active_tab().layout.focus();
+    // 初始为 Native 入口：不激活任何 OpenClaw 主机
+    assert!(
+        active_automation_gateways(&state).is_empty(),
+        "未打开 Automation 窗格时必须零连接"
+    );
+
+    // 切到 Automation 入口：激活全部已启用主机（含局域网主机），排除已禁用主机
+    state.pane_mut_anywhere(pane).expect("pane").lx.entry = crate::app::state::LxEntry::Automation;
+    let active = active_automation_gateways(&state);
+    assert!(active.contains(LOCAL_GATEWAY_ID));
+    assert!(active.contains("lan-host"));
+    assert!(!active.contains("disabled-host"));
+
+    // 切回 Native 入口：再次回到空集，断开全部主机
+    state.pane_mut_anywhere(pane).expect("pane").lx.entry = crate::app::state::LxEntry::Native;
+    assert!(active_automation_gateways(&state).is_empty());
+}
+
+#[tokio::test]
+async fn dispatch_without_live_client_emits_rpc_failed_for_create_session() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let settings = OpenClawSettings {
+        enabled: true,
+        background_connect: false,
+        gateways: vec![OpenClawGatewayProfile {
+            id: "offline-lab".into(),
+            name: "Offline Lab".into(),
+            enabled: true,
+            gateway_url: "ws://192.0.2.10:18789".into(),
+            auth_token: "tok".into(),
+            device_token: String::new(),
+            default_agent: "main".into(),
+            allow_empty_token: false,
+        }],
+        ..OpenClawSettings::default()
+    };
+    let bridge = OpenClawBridge::spawn_with_activation(settings, HashSet::new(), tx);
+    assert!(
+        !bridge.is_client_spawned_for("offline-lab"),
+        "background_connect=false 且无激活窗格时不得建连"
+    );
+    let pane = PaneId::alloc();
+    let state = AppState::demo_lx();
+    bridge.dispatch(
+        &state,
+        &Effect::OpenClawCreateSession {
+            gateway_id: "offline-lab".into(),
+            pane,
+            agent_id: "main".into(),
+            attempt_id: 3,
+        },
+    );
+
+    let event = recv_app_event(&mut rx, |ev| {
+        matches!(
+            ev,
+            AppEvent::OpenClaw(GatewayOpenClawEvent {
+                event: OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed { op, .. }),
+                ..
+            }) if op == "sessions.create"
+        )
+    })
+    .await;
+    let AppEvent::OpenClaw(GatewayOpenClawEvent {
+        gateway_id,
+        event:
+            OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+                pane: failed_pane,
+                op,
+                session_key,
+                attempt_id,
+                message,
+            }),
+    }) = event
+    else {
+        panic!("expected OpenClaw RpcFailed event");
+    };
+    assert_eq!(gateway_id, "offline-lab");
+    assert_eq!(failed_pane, Some(pane));
+    assert_eq!(op, "sessions.create");
+    assert_eq!(session_key, None);
+    assert_eq!(attempt_id, Some(3));
+    assert_eq!(message, "Gateway is not connected");
 }

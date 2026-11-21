@@ -39,6 +39,17 @@ const BINARY_EXTENSIONS: &[&str] = &[
     "mkv", "mp3", "wav", "m4a", "ogg", "flac", "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "exe",
     "dll", "so", "dylib", "wasm", "o", "a", "rlib", "rmeta", "sqlite", "db", "pyc", "class",
 ];
+/// 打包目录时额外跳过的高敏感扩展名与文件名，避免私钥/凭据进入附件。
+const SENSITIVE_EXTENSIONS: &[&str] = &["pem", "key", "p12", "pfx", "kdbx"];
+const SENSITIVE_NAMES: &[&str] = &[
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
+    "credentials.json",
+    ".npmrc",
+    ".netrc",
+];
 
 /// 单个远程附件打包失败详情（面向用户展示的英文原因）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,7 +112,7 @@ pub fn pack_remote_attachments(
             continue;
         };
         if meta.is_dir() {
-            match bundle_remote_folder(path, remaining_wire_budget) {
+            match bundle_remote_folder(path, policy.max_attachment_bytes, remaining_wire_budget) {
                 Ok((packed, folder_name, included, skipped)) => {
                     remaining_wire_budget =
                         remaining_wire_budget.saturating_sub(packed.encoded_len);
@@ -451,8 +462,14 @@ fn read_folder_text_file(
     let is_binary_ext = file_path
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| BINARY_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
-    if is_binary_ext {
+        .is_some_and(|ext| {
+            let lower = ext.to_ascii_lowercase();
+            BINARY_EXTENSIONS.contains(&lower.as_str())
+                || SENSITIVE_EXTENSIONS.contains(&lower.as_str())
+        });
+    let name = file_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let sensitive = is_binary_ext || SENSITIVE_NAMES.iter().any(|n| name.eq_ignore_ascii_case(n));
+    if sensitive {
         return Ok(FolderFileRead::Skip);
     }
     if meta_len > MAX_REMOTE_FOLDER_SINGLE_FILE_BYTES {
@@ -484,6 +501,7 @@ fn read_folder_text_file(
 /// 将目录按 `.gitignore` 规则收集为单份 `<folder_name>.bundle.txt` 结构化文本附件。
 fn bundle_remote_folder(
     root: &Path,
+    max_attachment_bytes: usize,
     remaining_wire_budget: usize,
 ) -> Result<(PackedAttachment, String, usize, usize), String> {
     let folder_name = root
@@ -493,7 +511,9 @@ fn bundle_remote_folder(
         .unwrap_or("folder")
         .to_string();
     let bundle_name = format!("{folder_name}.bundle.txt");
-    let bundle_byte_limit = MAX_REMOTE_FOLDER_BUNDLE_BYTES.min(remaining_wire_budget / 2);
+    let bundle_byte_limit = MAX_REMOTE_FOLDER_BUNDLE_BYTES
+        .min(max_attachment_bytes)
+        .min(remaining_wire_budget / 2);
 
     // 仅当目录位于 git 仓库内时才向上查找父级 `.gitignore`，避免无 git 临时目录被 `~/.gitignore` 吞空。
     let has_git_ancestor = root
@@ -568,14 +588,6 @@ fn bundle_remote_folder(
             "Folder '{folder_name}' bundle ({}) exceeds the {} limit; please reference a narrower subfolder or single file.",
             format_bytes(bundle_text.len() as u64),
             format_bytes(bundle_byte_limit as u64),
-        ));
-    }
-    let encoded_len = bundle_text.len().div_ceil(3).saturating_mul(4);
-    if encoded_len > remaining_wire_budget {
-        return Err(format!(
-            "Folder '{folder_name}' bundle ({} encoded) exceeds the remaining WebSocket frame budget ({}); please reference a narrower subfolder or single file.",
-            format_bytes(encoded_len as u64),
-            format_bytes(remaining_wire_budget as u64),
         ));
     }
 
@@ -859,8 +871,12 @@ fn collect_raw_path_spans(
     for (needle, label) in candidates {
         let mut search_from = 0;
         while let Some(offset) = text[search_from..].find(needle.as_str()) {
-            let start = search_from + offset;
+            let mut start = search_from + offset;
             let mut end = start + needle.len();
+            // `@/path with spaces` 的 `@` 一并替换，避免残留孤立 `@`。
+            if start > 0 && text.as_bytes()[start - 1] == b'@' {
+                start -= 1;
+            }
             let line_start = text[..start].rfind('\n').map_or(0, |idx| idx + 1);
             if open_fence(&text[..start])
                 || inline_code_open(&text[line_start..start])

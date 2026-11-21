@@ -1192,6 +1192,7 @@ async fn active_session_drains_in_flight_rpcs_with_pane_on_disconnect() {
     client.send(OpenClawCommand::CreateSession {
         pane: Some(pane),
         agent_id: Some("main".to_string()),
+        attempt_id: 7,
     });
 
     tokio::time::timeout(Duration::from_secs(5), saw_req_rx)
@@ -1211,11 +1212,13 @@ async fn active_session_drains_in_flight_rpcs_with_pane_on_disconnect() {
             pane: failed_pane,
             op,
             session_key,
+            attempt_id,
             ..
         }) => {
             assert_eq!(failed_pane, Some(pane));
             assert_eq!(op, "sessions.create");
             assert_eq!(session_key, None);
+            assert_eq!(attempt_id, Some(7));
         }
         _ => panic!("expected RpcFailed"),
     }
@@ -1416,4 +1419,24 @@ async fn spawn_gateway_emits_device_token_issued_and_halts_on_pairing_required()
 
     client.send(OpenClawCommand::Shutdown);
     server.abort();
+}
+
+#[test]
+fn parse_task_deleted_event_reads_nested_task_id() {
+    let event = crate::openclaw::events::parse_gateway_event(
+        "task",
+        Some(&json!({ "action": "deleted", "task": { "id": "t1" } })),
+    );
+    match event {
+        Some(OpenClawEvent::TaskEvent {
+            action,
+            task,
+            task_id,
+        }) => {
+            assert_eq!(action, "deleted");
+            assert!(task.is_none());
+            assert_eq!(task_id.as_deref(), Some("t1"));
+        }
+        other => panic!("expected nested deleted task event, got {other:?}"),
+    }
 }

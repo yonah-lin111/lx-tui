@@ -6,12 +6,14 @@ use crate::app::effects::Effect;
 use crate::app::state::lx::OpenClawAgentPickerEntry;
 use crate::app::state::{
     AppState, HistoryPanel, InputHintLevel, ModelCandidate, ModelPicker, ModelPickerStage,
-    OpenClawAgentPanel, PanelWindow, RequestState, RewindAction, RewindPanel, RewindTarget,
-    RewindTargetKind, SlashPanel, SnapshotState, is_protected_main_session, openclaw_session_key,
+    OpenClawAgentPanel, OpenClawResumeHostEntry, OpenClawResumeHostPanel, PanelWindow,
+    RequestState, RewindAction, RewindPanel, RewindTarget, RewindTargetKind, SlashPanel,
+    SnapshotState, is_protected_main_session, openclaw_session_key,
 };
 use crate::app::toast::ToastKind;
 use crate::config::ai::ModelSelection;
 use crate::config::openclaw::{LOCAL_GATEWAY_ID, OpenClawGatewayProfile};
+use crate::openclaw::{OpenClawConnStatus, OpenClawDisconnectReason};
 use crate::tiling::PaneId;
 use crate::ui::text;
 
@@ -67,6 +69,9 @@ pub fn open_agent_picker(state: &mut AppState, pane: PaneId) -> bool {
 
 /// `/model`（Automation 模式）：打开当前绑定主机的 OpenClaw Gateway 模型列表。
 pub fn open_openclaw_model_picker(state: &mut AppState, pane: PaneId) -> bool {
+    if super::super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
     let Some((gateway_id, agent, models, model_override)) =
         state.pane_anywhere(pane).map(|target| {
             let gw = resolved_gateway_id(state, &target.lx);
@@ -140,6 +145,9 @@ pub fn finish_openclaw_model_selection(
     pane: PaneId,
     selection: ModelSelection,
 ) -> bool {
+    if super::super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
     let bound = state.pane_anywhere(pane).and_then(|target| {
         target
             .lx
@@ -168,39 +176,85 @@ pub fn finish_openclaw_model_selection(
     true
 }
 
-/// `/resume`（Automation 模式）：并发向所有已连接主机请求 `sessions.list` 并打开会话历史列表。
+/// `/resume`（Automation 模式）：先打开第一级 OpenClaw 主机选择面板（展示全部已启用主机与 IP:Port）。
 pub fn open_openclaw_history(state: &mut AppState, pane: PaneId) -> bool {
-    let Some(fallback_gw) = state
+    open_openclaw_resume_hosts(state, pane, None)
+}
+
+/// 打开 Automation `/resume` 第一级 OpenClaw 主机选择面板；
+/// `highlight_gateway` 用于从第二级会话列表按 `Esc` 返回时恢复高亮到刚才查看的主机。
+pub fn open_openclaw_resume_hosts(
+    state: &mut AppState,
+    pane: PaneId,
+    highlight_gateway: Option<&str>,
+) -> bool {
+    let Some(current_gateway) = state
         .pane_anywhere(pane)
         .map(|p| resolved_gateway_id(state, &p.lx))
     else {
         return false;
     };
-    let mut target_gateways: Vec<String> = state
-        .openclaw
-        .ordered_gateway_ids(&state.openclaw_config)
-        .into_iter()
-        .filter(|gw| state.openclaw.is_connected_for(gw))
-        .collect();
-    if target_gateways.is_empty() {
-        target_gateways.push(fallback_gw);
+    let profiles = state.openclaw_config.effective_gateways();
+    let ordered_gws = state.openclaw.ordered_gateway_ids(&state.openclaw_config);
+    let mut entries = Vec::new();
+    for gw_id in ordered_gws {
+        let Some(profile) = profiles.iter().find(|p| p.id == gw_id && p.enabled) else {
+            continue;
+        };
+        let name = state
+            .openclaw
+            .gateway_name_for(&profile.id, &state.openclaw_config);
+        let address = profile.address_display();
+        let (status_tag, connected) = match state.openclaw.status_for(&profile.id) {
+            OpenClawConnStatus::Connected => (text::OPENCLAW_HOST_STATUS_CONNECTED, true),
+            OpenClawConnStatus::Connecting => (text::OPENCLAW_HOST_STATUS_CONNECTING, false),
+            OpenClawConnStatus::Reconnecting { .. } => {
+                (text::OPENCLAW_HOST_STATUS_RECONNECTING, false)
+            }
+            OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::PairingRequired {
+                ..
+            }) => (text::OPENCLAW_HOST_STATUS_PAIRING, false),
+            OpenClawConnStatus::Disconnected(_) => (text::OPENCLAW_HOST_STATUS_OFFLINE, false),
+        };
+        entries.push(OpenClawResumeHostEntry {
+            gateway_id: profile.id.clone(),
+            name,
+            address,
+            status_tag,
+            connected,
+        });
     }
 
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    target.lx.openclaw.pending_resume_gateways = target_gateways.iter().cloned().collect();
+    target.lx.openclaw.pending_resume_gateways.clear();
+    target.lx.slash = Some(SlashPanel::OpenClawResumeHost(Box::new(
+        OpenClawResumeHostPanel::new(entries, Some(current_gateway), highlight_gateway),
+    )));
+    true
+}
+
+/// Automation `/resume` 第二级：按用户选中的单台 OpenClaw 主机拉取 `sessions.list` 并打开会话历史面板。
+pub fn open_openclaw_history_for_gateway(
+    state: &mut AppState,
+    pane: PaneId,
+    gateway_id: &str,
+) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    target.lx.openclaw.resume_gateway_id = Some(gateway_id.to_string());
+    target.lx.openclaw.pending_resume_gateways = HashSet::from([gateway_id.to_string()]);
     target.lx.slash = Some(SlashPanel::History(Box::new(HistoryPanel {
         loading: true,
         ..Default::default()
     })));
-    for gateway_id in target_gateways {
-        state.effects.push(Effect::OpenClawListSessions {
-            gateway_id,
-            pane,
-            agent_id: None,
-        });
-    }
+    state.effects.push(Effect::OpenClawListSessions {
+        gateway_id: gateway_id.to_string(),
+        pane,
+        agent_id: None,
+    });
     true
 }
 
@@ -215,7 +269,8 @@ pub(crate) fn extract_agent_id_from_session_key(session_key: &str) -> Option<Str
     (!id.is_empty()).then(|| id.to_string())
 }
 
-/// `/new`（Automation 模式）：清空当前视图并请求当前绑定 Gateway 创建新会话。
+/// `/new`（Automation 模式）：仅清空当前会话视图并保留当前绑定的 `(gateway, agent)`；
+/// 不立即向 OpenClaw 创建远端对话，直到用户真正发送首条消息时再懒创建。
 pub fn new_openclaw_session(state: &mut AppState, pane: PaneId) -> bool {
     if state
         .pane_anywhere(pane)
@@ -223,21 +278,18 @@ pub fn new_openclaw_session(state: &mut AppState, pane: PaneId) -> bool {
     {
         stop_openclaw_run(state, pane);
     }
-    let Some((gateway_id, agent_id)) = state.pane_anywhere(pane).map(|p| {
-        (
-            resolved_gateway_id(state, &p.lx),
-            resolved_agent_id(state, &p.lx),
-        )
-    }) else {
+    let Some(gateway_id) = state
+        .pane_anywhere(pane)
+        .map(|p| resolved_gateway_id(state, &p.lx))
+    else {
         return false;
     };
-    let connected = state.openclaw.is_connected_for(&gateway_id);
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
     target.lx.chat.reset_session_view();
     target.lx.openclaw.reset_session();
-    target.lx.openclaw.selected_gateway = gateway_id.clone();
+    target.lx.openclaw.selected_gateway = gateway_id;
     target.lx.chat.request = RequestState::Idle;
     target.lx.chat.status.streaming = false;
     target.lx.openclaw.active_run_id = None;
@@ -246,14 +298,6 @@ pub fn new_openclaw_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.ask = None;
     target.lx.approvals.clear();
     target.lx.slash = None;
-    if connected {
-        target.lx.openclaw.pending_create_session = true;
-        state.effects.push(Effect::OpenClawCreateSession {
-            gateway_id,
-            pane,
-            agent_id,
-        });
-    }
     crate::app::update::clear_lx_selection_for(state, pane);
     super::super::loading::refresh_lx_status(state, pane);
     crate::app::update::mark_pane_layout_dirty(state, pane);
@@ -334,6 +378,9 @@ pub fn delete_openclaw_session(state: &mut AppState, pane: PaneId, session_id: &
 
 /// `/reset`：原地重置当前 OpenClaw 会话。
 pub fn reset_openclaw_session(state: &mut AppState, pane: PaneId) -> bool {
+    if super::super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
     let Some((gateway_id, session_key, agent_id)) = state.pane_anywhere(pane).and_then(|target| {
         let sid = target.lx.chat.session_id.as_deref()?;
         let (gw, sk) = parse_openclaw_session_in_state(state, sid)?;
@@ -363,6 +410,9 @@ pub fn reset_openclaw_session(state: &mut AppState, pane: PaneId) -> bool {
 
 /// `/compact`：触发 OpenClaw `sessions.compact`。
 pub fn compact_openclaw_session(state: &mut AppState, pane: PaneId) -> bool {
+    if super::super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
     let Some(target) = state.pane_anywhere(pane) else {
         return false;
     };
@@ -618,6 +668,9 @@ pub fn fork_openclaw_session(
     pane: PaneId,
     before_message_id: Option<String>,
 ) -> bool {
+    if super::super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
     let Some((gateway_id, session_key, agent_id, entry_id, refill_text)) =
         state.pane_anywhere(pane).and_then(|target| {
             let sid = target.lx.chat.session_id.as_deref()?;
@@ -673,6 +726,3 @@ pub fn fork_openclaw_session(
     });
     true
 }
-
-/// 供编译器抑制未使用导入警告的占位：保留 `HashSet` 在并发回执清理的显式类型语义。
-const _: fn() -> HashSet<String> = HashSet::new;

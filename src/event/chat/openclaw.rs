@@ -48,15 +48,19 @@ pub struct OpenClawBridge {
     event_tx: mpsc::UnboundedSender<AppEvent>,
 }
 
-/// 收集当前所有处于 `Automation` 入口的窗格所绑定的主机 ID。
+/// 收集当前因 `Automation` 窗格打开而需激活的主机 ID：
+/// 未打开任何 `Automation` 窗格时返回空集（配合 `background_connect = false` 实现零连接）；
+/// 一旦存在任意 `Automation` 窗格，自动激活全部已启用主机以支持多主机 `/agent`、`/resume`、`/tasks`。
 pub(crate) fn active_automation_gateways(state: &AppState) -> HashSet<String> {
     let mut active = HashSet::new();
+    let mut has_automation = false;
     let default_gw = state.openclaw.default_gateway_id(&state.openclaw_config);
     for pane_id in state.all_pane_ids() {
         let Some(pane) = state.pane_anywhere(pane_id) else {
             continue;
         };
         if pane.view == PaneView::Lx && pane.lx.entry == LxEntry::Automation {
+            has_automation = true;
             let gw = pane.lx.openclaw.selected_gateway.trim();
             if gw.is_empty() {
                 active.insert(default_gw.clone());
@@ -72,6 +76,13 @@ pub(crate) fn active_automation_gateways(state: &AppState) -> HashSet<String> {
                 .filter(|s| !s.is_empty())
             {
                 active.insert(pending.to_string());
+            }
+        }
+    }
+    if has_automation {
+        for profile in state.openclaw_config.effective_gateways() {
+            if profile.enabled {
+                active.insert(profile.id);
             }
         }
     }
@@ -294,10 +305,11 @@ impl OpenClawBridge {
             .map(|managed| managed.client.clone())
     }
 
-    fn send_command(&self, gateway_id: &str, command: OpenClawCommand) {
-        if let Some(client) = self.client_for(gateway_id) {
-            client.send(command);
-        }
+    fn send_command(&self, gateway_id: &str, command: OpenClawCommand) -> bool {
+        let Some(client) = self.client_for(gateway_id) else {
+            return false;
+        };
+        client.send(command)
     }
 
     #[cfg(test)]
@@ -380,10 +392,10 @@ fn persist_device_token_to_disk(gateway_id: &str, device_token: &str) {
     if crate::platform::test_home_override().is_none() {
         return;
     }
+    let _guard = crate::config::openclaw::openclaw_config_io_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let trimmed = device_token.trim();
-    if trimmed.is_empty() {
-        return;
-    }
     let Ok(loaded) = load_openclaw() else {
         tracing::warn!(
             gateway_id,
@@ -398,6 +410,7 @@ fn persist_device_token_to_disk(gateway_id: &str, device_token: &str) {
     if profile.device_token == trimmed {
         return;
     }
+    // 空令牌表示远端已判定旧 `device_token` 失效：同步清空磁盘，避免每次重连重复撞墙。
     profile.device_token = trimmed.to_string();
     if let Err(error) = save_openclaw(&next) {
         tracing::warn!(%error, gateway_id, "persisting openclaw device_token failed");

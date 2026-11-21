@@ -150,6 +150,20 @@ pub(crate) fn handle_mouse_moved(
                 *dirty = true;
             }
         }
+        if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() {
+            let now_ms = ui::main_content::lx::current_epoch_ms();
+            let hit =
+                ui::overlay::tasks_hit_at(*screen, state, dialog, now_ms, mouse.column, mouse.row);
+            let (row, tab, scope) = match hit {
+                ui::overlay::TasksModalHit::Row(idx) => (Some(idx), None, false),
+                ui::overlay::TasksModalHit::Tab(tab) => (None, Some(tab), false),
+                ui::overlay::TasksModalHit::ToggleScope => (None, None, true),
+                _ => (None, None, false),
+            };
+            if update::hover_openclaw_tasks(state, row, tab, scope) {
+                *dirty = true;
+            }
+        }
         if update::set_prompt_tree_hover(state, None) {
             *dirty = true;
         }

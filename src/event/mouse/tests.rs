@@ -6,13 +6,13 @@ use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
 
 use crate::app::effects::Effect;
-use crate::app::overlay::Overlay;
-use crate::app::overlay::openclaw_notice::OpenClawNoticeHit;
+use crate::app::overlay::openclaw_notice::{OpenClawNoticeDialog, OpenClawNoticeHit};
+use crate::app::overlay::{OpenClawTasksDialog, Overlay};
 use crate::app::state::lx::OpenClawAgentPickerEntry;
 use crate::app::state::{
     AppState, LxEntry, OpenClawAgentPanel, OpenClawNotice, OpenClawNoticeKind, OpenClawSendMode,
-    OpenClawTaskPanel, OpenClawTaskScope, OpenClawTaskTab, QueuedOpenClawMessage, RequestKey,
-    RequestState, SlashPanel,
+    OpenClawTaskScope, OpenClawTaskTab, QueuedOpenClawMessage, RequestKey, RequestState,
+    SlashPanel,
 };
 use crate::app::update;
 use crate::config::Config;
@@ -106,6 +106,42 @@ fn move_to(state: &mut AppState, geo: &Geometry, config: &Config, column: u16, r
     let mut dirty = false;
     handle_mouse_event(
         mouse_event(MouseEventKind::Moved, column, row),
+        state,
+        &mut sessions,
+        geo,
+        config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    dirty
+}
+
+fn drag_at(state: &mut AppState, geo: &Geometry, config: &Config, column: u16, row: u16) -> bool {
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+    handle_mouse_event(
+        mouse_event(MouseEventKind::Drag(MouseButton::Left), column, row),
+        state,
+        &mut sessions,
+        geo,
+        config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    dirty
+}
+
+fn release_at(
+    state: &mut AppState,
+    geo: &Geometry,
+    config: &Config,
+    column: u16,
+    row: u16,
+) -> bool {
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+    handle_mouse_event(
+        mouse_event(MouseEventKind::Up(MouseButton::Left), column, row),
         state,
         &mut sessions,
         geo,
@@ -532,17 +568,14 @@ fn status_indicator_click_opens_tasks_when_connected_and_settings_when_offline()
         })
     };
     assert!(click_at(&mut state, &geo, &config, ind_pt.0, ind_pt.1));
-    assert!(matches!(
-        state.pane_anywhere(pane).expect("pane").lx.slash,
-        Some(SlashPanel::OpenClawTask(_))
-    ));
+    assert!(matches!(state.overlay, Some(Overlay::OpenClawTasks(_))));
     assert!(state.effects.iter().any(|e| matches!(
         e,
         Effect::OpenClawRefreshTasksAndCron { gateway_id } if gateway_id == LOCAL_GATEWAY_ID
     )));
 
     // 断开连接时点击底栏指示器 -> 打开 OpenClaw 设置页
-    state.pane_mut_anywhere(pane).expect("pane").lx.slash = None;
+    state.overlay = None;
     state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).status =
         OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::NotConfigured);
     state.effects.clear();
@@ -745,101 +778,69 @@ fn openclaw_task_panel_tabs_scope_and_row_clicks() {
             },
         ];
     }
-    state.pane_mut_anywhere(pane).expect("pane").lx.slash =
-        Some(SlashPanel::OpenClawTask(Box::new(OpenClawTaskPanel {
-            active_tab: OpenClawTaskTab::Tasks,
-            scope: OpenClawTaskScope::CurrentAgent,
-            selected: 0,
-            confirm_delete_cron_id: Some("c1".into()),
-            ..Default::default()
-        })));
+    let mut dialog = OpenClawTasksDialog::new(pane, OpenClawTaskTab::Tasks);
+    dialog.confirm_delete_cron_id = Some("c1".into());
+    state.overlay = Some(Overlay::OpenClawTasks(dialog));
 
-    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
-    let inner = pane_inner(&state, &geo, pane);
+    let screen = Rect::new(0, 0, 120, 34);
+    let geo = geometry(&state, &config, screen);
+    let now_ms = ui::main_content::lx::current_epoch_ms();
 
-    // 单击未选中的第 2 行 -> 选中第 2 行 (selected = 1)
+    // 悬停未选中的第 2 行 -> 仅设置 hovered_row，不动 selected
     let row1_pt = {
-        let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        find_point(inner, |col, row| {
-            ui::main_content::lx::openclaw_task_panel_hit(
-                inner,
-                lx,
-                &state.openclaw,
-                &state.openclaw_config,
-                col,
-                row,
-            ) == Some(ui::main_content::lx::OpenClawTaskHit::Row(1))
-        })
+        let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() else {
+            panic!("expected tasks modal");
+        };
+        let layout = ui::overlay::compute_tasks_layout(screen, &state, dialog, now_ms)
+            .expect("tasks modal layout");
+        (layout.rows[1].0.x + 2, layout.rows[1].0.y)
     };
+    assert!(move_to(&mut state, &geo, &config, row1_pt.0, row1_pt.1));
+    let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() else {
+        panic!("expected tasks modal");
+    };
+    assert_eq!(dialog.hovered_row, Some(1));
+    assert_eq!(dialog.selected, 0);
+
+    // 单击未选中的第 2 行 -> 选中第 2 行 (selected = 1)，模态保持打开
     assert!(click_at(&mut state, &geo, &config, row1_pt.0, row1_pt.1));
-    let Some(SlashPanel::OpenClawTask(panel)) = &state.pane_anywhere(pane).expect("pane").lx.slash
-    else {
-        panic!("task panel should stay open after selecting row");
+    let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() else {
+        panic!("tasks modal should stay open after selecting row");
     };
-    assert_eq!(panel.selected, 1);
+    assert_eq!(dialog.selected, 1);
 
     // 点击 Schedule 标签页 -> 切 tab、重置 selected = 0、清 delete 确认
     let sched_pt = {
-        let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        find_point(inner, |col, row| {
-            ui::main_content::lx::openclaw_task_panel_hit(
-                inner,
-                lx,
-                &state.openclaw,
-                &state.openclaw_config,
-                col,
-                row,
-            ) == Some(ui::main_content::lx::OpenClawTaskHit::Tab(
-                OpenClawTaskTab::Schedule,
-            ))
-        })
+        let layout = ui::overlay::compute_tasks_layout(screen, &state, dialog, now_ms)
+            .expect("tasks modal layout");
+        (layout.tabs[1].1.x + 1, layout.tabs[1].1.y)
     };
     assert!(click_at(&mut state, &geo, &config, sched_pt.0, sched_pt.1));
-    let Some(SlashPanel::OpenClawTask(panel)) = &state.pane_anywhere(pane).expect("pane").lx.slash
-    else {
-        panic!("task panel open");
+    let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() else {
+        panic!("tasks modal open");
     };
-    assert_eq!(panel.active_tab, OpenClawTaskTab::Schedule);
-    assert_eq!(panel.selected, 0);
-    assert!(panel.confirm_delete_cron_id.is_none());
+    assert_eq!(dialog.active_tab, OpenClawTaskTab::Schedule);
+    assert_eq!(dialog.selected, 0);
+    assert!(dialog.confirm_delete_cron_id.is_none());
 
     // 点击作用域切换胶囊 -> CurrentAgent <-> All，重置 selected = 0
     let scope_pt = {
-        let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        find_point(inner, |col, row| {
-            ui::main_content::lx::openclaw_task_panel_hit(
-                inner,
-                lx,
-                &state.openclaw,
-                &state.openclaw_config,
-                col,
-                row,
-            ) == Some(ui::main_content::lx::OpenClawTaskHit::ToggleScope)
-        })
+        let layout = ui::overlay::compute_tasks_layout(screen, &state, dialog, now_ms)
+            .expect("tasks modal layout");
+        (layout.scope.x + 1, layout.scope.y)
     };
     assert!(click_at(&mut state, &geo, &config, scope_pt.0, scope_pt.1));
-    let Some(SlashPanel::OpenClawTask(panel)) = &state.pane_anywhere(pane).expect("pane").lx.slash
-    else {
-        panic!("task panel open");
+    let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() else {
+        panic!("tasks modal open");
     };
-    assert_eq!(panel.scope, OpenClawTaskScope::All);
-    assert_eq!(panel.selected, 0);
+    assert_eq!(dialog.scope, OpenClawTaskScope::All);
+    assert_eq!(dialog.selected, 0);
 
     // 点击 Agents 标签页 -> 切 tab
     let agents_pt = {
-        let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        find_point(inner, |col, row| {
-            ui::main_content::lx::openclaw_task_panel_hit(
-                inner,
-                lx,
-                &state.openclaw,
-                &state.openclaw_config,
-                col,
-                row,
-            ) == Some(ui::main_content::lx::OpenClawTaskHit::Tab(
-                OpenClawTaskTab::Agents,
-            ))
-        })
+        let layout = ui::overlay::compute_tasks_layout(screen, &state, dialog, now_ms)
+            .expect("tasks modal layout");
+        (layout.tabs[2].1.x + 1, layout.tabs[2].1.y)
     };
     assert!(click_at(
         &mut state,
@@ -848,11 +849,14 @@ fn openclaw_task_panel_tabs_scope_and_row_clicks() {
         agents_pt.0,
         agents_pt.1
     ));
-    let Some(SlashPanel::OpenClawTask(panel)) = &state.pane_anywhere(pane).expect("pane").lx.slash
-    else {
-        panic!("task panel open");
+    let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() else {
+        panic!("tasks modal open");
     };
-    assert_eq!(panel.active_tab, OpenClawTaskTab::Agents);
+    assert_eq!(dialog.active_tab, OpenClawTaskTab::Agents);
+
+    // 点击模态外 -> 关闭模态
+    assert!(click_at(&mut state, &geo, &config, 0, 0));
+    assert!(state.overlay.is_none());
 }
 
 #[test]
@@ -970,67 +974,34 @@ fn openclaw_agent_pill_click_toggles_grouped_picker_and_remote_retry_targets_gat
 }
 
 #[test]
-fn openclaw_task_panel_wheel_moves_selection_without_swallowing() {
+fn openclaw_task_panel_wheel_scrolls_viewport_without_moving_selection() {
     let config = desktop_config();
     let (mut state, pane) = automation_state();
-    state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).tasks = vec![
-        OpenClawTaskRow {
-            id: "t1".into(),
-            title: "Build index".into(),
-            status: "running".into(),
+    state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).tasks = (0..40)
+        .map(|i| OpenClawTaskRow {
+            id: format!("t-{i}"),
+            title: format!("Task {i}"),
+            status: "failed".into(),
             agent_id: Some("main".into()),
-            session_key: Some("agent:main:t1".into()),
-            started_at_ms: Some(1000),
-            updated_at_ms: None,
-            progress: Some("50%".into()),
-            summary: None,
-            can_cancel: true,
-            can_retry: false,
-        },
-        OpenClawTaskRow {
-            id: "t2".into(),
-            title: "Run tests".into(),
-            status: "completed".into(),
-            agent_id: Some("main".into()),
-            session_key: Some("agent:main:t2".into()),
-            started_at_ms: Some(2000),
-            updated_at_ms: None,
+            session_key: Some(format!("agent:main:t-{i}")),
+            started_at_ms: Some(1000 + i * 1000),
+            updated_at_ms: Some(1500 + i * 1000),
             progress: None,
-            summary: Some("ok".into()),
+            summary: Some("boom".into()),
             can_cancel: false,
-            can_retry: false,
-        },
-        OpenClawTaskRow {
-            id: "t3".into(),
-            title: "Deploy release".into(),
-            status: "queued".into(),
-            agent_id: Some("main".into()),
-            session_key: Some("agent:main:t3".into()),
-            started_at_ms: Some(3000),
-            updated_at_ms: None,
-            progress: None,
-            summary: None,
-            can_cancel: true,
-            can_retry: false,
-        },
-    ];
-    state.pane_mut_anywhere(pane).expect("pane").lx.slash =
-        Some(SlashPanel::OpenClawTask(Box::new(OpenClawTaskPanel {
-            active_tab: OpenClawTaskTab::Tasks,
-            scope: OpenClawTaskScope::CurrentAgent,
-            selected: 0,
-            ..Default::default()
-        })));
+            can_retry: true,
+        })
+        .collect();
+    state.overlay = Some(Overlay::OpenClawTasks(OpenClawTasksDialog::new(
+        pane,
+        OpenClawTaskTab::Tasks,
+    )));
 
-    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
-    let inner = pane_inner(&state, &geo, pane);
-    let panel_rect = ui::main_content::lx::openclaw_tasks::panel_rect(
-        inner,
-        &state.pane_anywhere(pane).expect("pane").lx,
-    )
-    .expect("task panel rect");
-    let col = panel_rect.x + 2;
-    let row = panel_rect.y + 3;
+    let screen = Rect::new(0, 0, 120, 34);
+    let geo = geometry(&state, &config, screen);
+    let modal_rect = ui::overlay::tasks_modal_rect(screen).expect("tasks modal rect");
+    let col = modal_rect.x + 4;
+    let row = modal_rect.y + 5;
 
     assert!(wheel_at(
         &mut state,
@@ -1040,25 +1011,12 @@ fn openclaw_task_panel_wheel_moves_selection_without_swallowing() {
         col,
         row,
     ));
-    let Some(SlashPanel::OpenClawTask(panel)) = &state.pane_anywhere(pane).expect("pane").lx.slash
-    else {
-        panic!("task panel should stay open");
+    let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() else {
+        panic!("tasks modal should stay open");
     };
-    assert_eq!(panel.selected, 1);
-
-    assert!(wheel_at(
-        &mut state,
-        &geo,
-        &config,
-        MouseEventKind::ScrollDown,
-        col,
-        row,
-    ));
-    let Some(SlashPanel::OpenClawTask(panel)) = &state.pane_anywhere(pane).expect("pane").lx.slash
-    else {
-        panic!("task panel should stay open");
-    };
-    assert_eq!(panel.selected, 2);
+    assert_eq!(dialog.selected, 0, "滚轮只滚视口，不拖动选中项");
+    let after_down = dialog.viewport.expect("explicit viewport set");
+    assert!(after_down > 0);
 
     assert!(wheel_at(
         &mut state,
@@ -1068,9 +1026,137 @@ fn openclaw_task_panel_wheel_moves_selection_without_swallowing() {
         col,
         row,
     ));
-    let Some(SlashPanel::OpenClawTask(panel)) = &state.pane_anywhere(pane).expect("pane").lx.slash
-    else {
-        panic!("task panel should stay open");
+    let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() else {
+        panic!("tasks modal should stay open");
     };
-    assert_eq!(panel.selected, 1);
+    assert_eq!(dialog.selected, 0);
+    assert_eq!(dialog.viewport, Some(0), "向上滚回顶部并钳制，不循环到末尾");
+}
+
+#[test]
+fn openclaw_notice_scrollbar_thumb_drags_without_jumping_and_releases_cleanly() {
+    let config = desktop_config();
+    let screen = Rect::new(0, 0, 100, 30);
+    let (mut state, pane) = automation_state();
+    state.openclaw_notices = (1..=14)
+        .map(|i| OpenClawNotice {
+            id: i,
+            gateway_id: LOCAL_GATEWAY_ID.to_string(),
+            gateway_name: "Local".to_string(),
+            kind: OpenClawNoticeKind::CronFinished,
+            title: format!("Notice {i}"),
+            body: format!("Body {i}"),
+            agent_id: Some("lily".to_string()),
+            session_key: Some(format!("agent:lily:s-{i}")),
+            has_target_session: true,
+            created_at_ms: 1_000_000,
+        })
+        .collect();
+    state.overlay = Some(Overlay::OpenClawNotice(OpenClawNoticeDialog::new(Some(
+        pane,
+    ))));
+    let geo = geometry(&state, &config, screen);
+    let now = ui::main_content::lx::current_epoch_ms();
+    let layout = {
+        let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref() else {
+            panic!("notice modal expected");
+        };
+        ui::overlay::compute_notice_layout(screen, &state.openclaw_notices, dialog, now)
+            .expect("notice layout")
+    };
+    let bar = layout.scrollbar.expect("notice scrollbar");
+    assert!(layout.max_scroll > 0);
+
+    // 点 thumb 只登记抓取偏移，不跳变。
+    assert!(click_at(
+        &mut state,
+        &geo,
+        &config,
+        bar.track.x,
+        bar.thumb.y
+    ));
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::OpenClawNotice(dialog))
+            if dialog.scroll_drag == Some(0) && dialog.scroll == 0
+    ));
+
+    // 拖到轨道底部：视口跟随 thumb 到最大偏移。
+    let bottom = bar.track.bottom().saturating_sub(1);
+    assert!(drag_at(&mut state, &geo, &config, bar.track.x, bottom));
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::OpenClawNotice(dialog))
+            if dialog.scroll == layout.max_scroll && dialog.manual_scroll
+    ));
+
+    // 松开鼠标清空拖拽标记。
+    assert!(release_at(&mut state, &geo, &config, bar.track.x, bottom));
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::OpenClawNotice(dialog)) if dialog.scroll_drag.is_none()
+    ));
+}
+
+#[test]
+fn openclaw_tasks_scrollbar_thumb_drags_viewport_and_releases_cleanly() {
+    let config = desktop_config();
+    let screen = Rect::new(0, 0, 100, 30);
+    let (mut state, pane) = automation_state();
+    state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).tasks = (0..40)
+        .map(|i| OpenClawTaskRow {
+            id: format!("t-{i}"),
+            title: format!("task-{i:02}"),
+            status: "failed".into(),
+            agent_id: Some("main".into()),
+            session_key: Some(format!("agent:main:t-{i}")),
+            summary: Some(format!("err-{i}")),
+            progress: None,
+            started_at_ms: Some(1_000 + i * 1_000),
+            updated_at_ms: Some(1_500 + i * 1_000),
+            can_cancel: false,
+            can_retry: true,
+        })
+        .collect();
+    state.overlay = Some(Overlay::OpenClawTasks(OpenClawTasksDialog::new(
+        pane,
+        OpenClawTaskTab::Tasks,
+    )));
+    let geo = geometry(&state, &config, screen);
+    let now = ui::main_content::lx::current_epoch_ms();
+    let layout = {
+        let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() else {
+            panic!("tasks modal expected");
+        };
+        ui::overlay::compute_tasks_layout(screen, &state, dialog, now).expect("tasks layout")
+    };
+    let bar = layout.scrollbar.expect("tasks scrollbar");
+    assert!(layout.max_scroll > 0);
+
+    assert!(click_at(
+        &mut state,
+        &geo,
+        &config,
+        bar.track.x,
+        bar.thumb.y
+    ));
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::OpenClawTasks(dialog))
+            if dialog.scroll_drag == Some(0) && dialog.viewport.is_none()
+    ));
+
+    let bottom = bar.track.bottom().saturating_sub(1);
+    assert!(drag_at(&mut state, &geo, &config, bar.track.x, bottom));
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::OpenClawTasks(dialog))
+            if dialog.viewport == Some(layout.max_scroll)
+    ));
+
+    assert!(release_at(&mut state, &geo, &config, bar.track.x, bottom));
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::OpenClawTasks(dialog)) if dialog.scroll_drag.is_none()
+    ));
 }

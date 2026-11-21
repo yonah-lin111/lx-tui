@@ -7,7 +7,6 @@ use crate::config::openclaw::OpenClawSettings;
 use crate::openclaw::OpenClawConnStatus;
 
 use super::brand::{self, OpenClawGuideAction};
-use super::openclaw_tasks::{self, OpenClawTaskHit};
 use super::page_layout::{layout, layout_with_openclaw};
 use super::{input, status};
 
@@ -222,16 +221,4 @@ pub(crate) fn openclaw_queue_strip_hit(area: Rect, lx: &Lx, column: u16, row: u1
     layout(area, lx)
         .pending
         .is_some_and(|rect| rect.contains((column, row).into()))
-}
-
-/// 命中测试：3 标签 `/tasks` 面板标签页、作用域切换胶囊与条目行。
-pub(crate) fn openclaw_task_panel_hit(
-    area: Rect,
-    lx: &Lx,
-    openclaw: &OpenClawRuntimeState,
-    config: &OpenClawSettings,
-    column: u16,
-    row: u16,
-) -> Option<OpenClawTaskHit> {
-    openclaw_tasks::panel_hit(area, lx, openclaw, config, current_epoch_ms(), column, row)
 }

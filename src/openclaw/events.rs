@@ -38,6 +38,7 @@ pub enum OpenClawRpcResult {
         pane: Option<crate::tiling::PaneId>,
         key: String,
         session: Option<OpenClawSessionRow>,
+        attempt_id: u64,
     },
     SessionsListed {
         pane: Option<crate::tiling::PaneId>,
@@ -107,6 +108,7 @@ pub enum OpenClawRpcResult {
         pane: Option<crate::tiling::PaneId>,
         op: String,
         session_key: Option<String>,
+        attempt_id: Option<u64>,
         message: String,
     },
 }
@@ -644,8 +646,9 @@ fn parse_task_event(payload: &Value) -> Option<OpenClawEvent> {
     } else {
         parse_task_row(task_val)
     };
-    let task_id =
-        first_str(payload, &["taskId", "id"]).or_else(|| task.as_ref().map(|t| t.id.clone()));
+    let task_id = first_str(payload, &["taskId", "id"])
+        .or_else(|| first_str(task_val, &["taskId", "id"]))
+        .or_else(|| task.as_ref().map(|t| t.id.clone()));
     if task.is_none() && task_id.is_none() {
         return None;
     }

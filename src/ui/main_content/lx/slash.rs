@@ -7,8 +7,7 @@
 use ratatui::layout::Rect;
 
 use crate::app::state::Lx;
-use crate::app::state::{OpenClawRuntimeState, SlashPanel};
-use crate::config::openclaw::OpenClawSettings;
+use crate::app::state::SlashPanel;
 use crate::ui::text;
 use crate::ui::widgets::command_panel::{
     self, CommandItem, CommandPanelView, PanelLayout, PanelPlacement,
@@ -298,11 +297,31 @@ fn items_with_extra<'a>(
                 })
                 .collect()
         }
-        SlashPanel::OpenClawTask(panel) => vec![CommandItem::Inline {
-            label: panel.active_tab.label(),
-            preview: panel.scope.label(),
-            tag: "",
-        }],
+        SlashPanel::OpenClawResumeHost(panel) => {
+            if panel.entries.is_empty() {
+                return vec![CommandItem::Inline {
+                    label: text::OPENCLAW_RESUME_HOST_EMPTY,
+                    preview: "",
+                    tag: "",
+                }];
+            }
+            if panel.is_filter_empty() {
+                return vec![CommandItem::Inline {
+                    label: text::LX_SLASH_NO_MATCHES,
+                    preview: "",
+                    tag: "",
+                }];
+            }
+            panel
+                .visible()
+                .into_iter()
+                .map(|entry| CommandItem::Inline {
+                    label: entry.name.as_str(),
+                    preview: entry.address.as_str(),
+                    tag: entry.status_tag,
+                })
+                .collect()
+        }
         SlashPanel::OpenClawQueue(panel) => {
             if panel.items.is_empty() {
                 return vec![CommandItem::Inline {
@@ -551,7 +570,9 @@ fn is_placeholder(panel: &crate::app::state::SlashPanel) -> bool {
         crate::app::state::SlashPanel::OpenClawAgent(p) => {
             p.all_entries.is_empty() || p.is_filter_empty()
         }
-        crate::app::state::SlashPanel::OpenClawTask(_) => false,
+        crate::app::state::SlashPanel::OpenClawResumeHost(p) => {
+            p.entries.is_empty() || p.is_filter_empty()
+        }
         crate::app::state::SlashPanel::OpenClawQueue(p) => p.items.is_empty(),
     }
 }
@@ -594,6 +615,7 @@ fn view<'a>(
     panel: &'a crate::app::state::SlashPanel,
     disabled: Option<&'a [bool]>,
     agent_model: Option<&AgentPanelModel>,
+    is_automation: bool,
     input: Rect,
     area: Rect,
 ) -> CommandPanelView<'a> {
@@ -621,7 +643,11 @@ fn view<'a>(
         SlashPanel::History(history) => (
             text::LX_HISTORY_PANEL_TITLE,
             history.window,
-            text::LX_HISTORY_PANEL_FOOTER,
+            if is_automation {
+                text::OPENCLAW_HISTORY_PANEL_FOOTER
+            } else {
+                text::LX_HISTORY_PANEL_FOOTER
+            },
         ),
         SlashPanel::Fork(panel) => (
             text::LX_FORK_PANEL_TITLE,
@@ -663,10 +689,10 @@ fn view<'a>(
             panel.window,
             text::OPENCLAW_AGENT_PANEL_FOOTER,
         ),
-        SlashPanel::OpenClawTask(panel) => (
-            text::OPENCLAW_TASKS_PANEL_TITLE,
-            crate::app::state::PanelWindow::new(panel.selected),
-            text::OPENCLAW_TASKS_PANEL_FOOTER,
+        SlashPanel::OpenClawResumeHost(panel) => (
+            text::OPENCLAW_RESUME_HOST_PANEL_TITLE,
+            panel.window,
+            text::OPENCLAW_RESUME_HOST_PANEL_FOOTER,
         ),
         SlashPanel::OpenClawQueue(panel) => (
             text::OPENCLAW_QUEUE_PANEL_TITLE,
@@ -772,9 +798,6 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
     }
     let editor = lx.active_editor();
     let panel = editor.slash.as_ref()?;
-    if matches!(panel, SlashPanel::OpenClawTask(_)) {
-        return None;
-    }
     let input = super::input_rect(area, lx)?;
     let time_labels = history_time_labels(panel);
     let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel);
@@ -787,6 +810,7 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
+    let is_automation = lx.entry == crate::app::state::LxEntry::Automation;
     let mut panel_layout = command_panel::layout(
         area_of(input, area),
         &view(
@@ -794,6 +818,7 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
             panel,
             disabled.as_deref(),
             agent_model.as_ref(),
+            is_automation,
             input,
             area,
         ),
@@ -815,9 +840,6 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
     }
     let editor = lx.active_editor();
     let panel = editor.slash.as_ref()?;
-    if matches!(panel, SlashPanel::OpenClawTask(_)) {
-        return None;
-    }
     // 空态占位行不可选（真无数据，或过滤后无命中）。
     if is_placeholder(panel) {
         return None;
@@ -834,6 +856,7 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
+    let is_automation = lx.entry == crate::app::state::LxEntry::Automation;
     let layout = command_panel::layout(
         area_of(input, area),
         &view(
@@ -841,6 +864,7 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
             panel,
             disabled.as_deref(),
             agent_model.as_ref(),
+            is_automation,
             input,
             area,
         ),
@@ -858,12 +882,12 @@ pub(super) fn render(area: Rect, buf: &mut ratatui::buffer::Buffer, lx: &Lx) {
     render_with_openclaw(area, buf, lx, None);
 }
 
-/// 携带 OpenClaw 运行态绘制 `/` 命令面板（`OpenClawTask` 委托至 `openclaw_tasks::draw_panel`）。
+/// 携带 OpenClaw 运行态绘制 `/` 命令面板。
 pub(super) fn render_with_openclaw(
     area: Rect,
     buf: &mut ratatui::buffer::Buffer,
     lx: &Lx,
-    openclaw: Option<super::OpenClawUiContext<'_>>,
+    _openclaw: Option<super::OpenClawUiContext<'_>>,
 ) {
     if super::approval::visible(lx) {
         return;
@@ -872,20 +896,6 @@ pub(super) fn render_with_openclaw(
     let Some(panel) = editor.slash.as_ref() else {
         return;
     };
-    if matches!(panel, SlashPanel::OpenClawTask(_)) {
-        let default_runtime = OpenClawRuntimeState::default();
-        let default_config = OpenClawSettings::default();
-        let ctx = openclaw.unwrap_or(super::OpenClawUiContext {
-            runtime: &default_runtime,
-            config: &default_config,
-            now_ms: super::current_epoch_ms(),
-            notice_count: 0,
-            notice_has_failure: false,
-        });
-        let _ =
-            super::openclaw_tasks::draw_panel(area, buf, lx, ctx.runtime, ctx.config, ctx.now_ms);
-        return;
-    }
     let Some(input) = super::input_rect(area, lx) else {
         return;
     };
@@ -900,6 +910,7 @@ pub(super) fn render_with_openclaw(
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
+    let is_automation = lx.entry == crate::app::state::LxEntry::Automation;
     command_panel::render(
         area_of(input, area),
         buf,
@@ -908,6 +919,7 @@ pub(super) fn render_with_openclaw(
             panel,
             disabled.as_deref(),
             agent_model.as_ref(),
+            is_automation,
             input,
             area,
         ),

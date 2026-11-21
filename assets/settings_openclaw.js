@@ -58,7 +58,7 @@ function isLoopbackGatewayUrl(raw) {
   }
   const lower = host.toLowerCase();
   return lower === 'localhost' || lower.endsWith('.localhost') || lower === '::1'
-    || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(lower);
+    || lower.startsWith('::ffff:127.') || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(lower);
 }
 
 function normalizeOpenClawGatewayDraft(raw, fallbackId) {
@@ -85,9 +85,8 @@ function normalizeOpenClawConfig(raw) {
     ? cfg.gateways.map((g, idx) => normalizeOpenClawGatewayDraft(g, idx === 0 ? OPENCLAW_LOCAL_ID : ('host-' + (idx + 1))))
     : [normalizeOpenClawGatewayDraft({
         id: OPENCLAW_LOCAL_ID, name: 'Local', enabled: true,
-        gateway_url: cfg.gateway_url || OPENCLAW_DEFAULT_URL,
-        default_agent: cfg.default_agent || '', has_token: cfg.has_token,
-        token_preview: cfg.token_preview, has_device_token: cfg.has_device_token,
+        gateway_url: cfg.gateway_url || OPENCLAW_DEFAULT_URL, default_agent: cfg.default_agent || '',
+        has_token: cfg.has_token, token_preview: cfg.token_preview, has_device_token: cfg.has_device_token,
         allow_empty_token: cfg.allow_empty_token
       }, OPENCLAW_LOCAL_ID)];
   let defaultGateway = String(cfg.default_gateway || OPENCLAW_LOCAL_ID).trim();
@@ -97,7 +96,7 @@ function normalizeOpenClawConfig(raw) {
     default_gateway: defaultGateway,
     desktop_notifications: cfg.desktop_notifications !== false,
     in_app_alerts: cfg.in_app_alerts !== false,
-    background_connect: cfg.background_connect !== false,
+    background_connect: !!cfg.background_connect,
     gateways: gateways
   };
 }
@@ -290,7 +289,6 @@ function resolveOpenClawHostStatus(gw) {
     }
     return { dot: 'error', badge: 'Offline', badgeClass: 'err', detail: testRes.message || testRes.error || 'Gateway unreachable', pairing: null };
   }
-
   const rt = findOpenClawRuntimeGateway(gw.id);
   if (rt) {
     if (rt.connected) {
@@ -309,6 +307,9 @@ function resolveOpenClawHostStatus(gw) {
           approve_command: rt.approve_command || (rt.pairing_request_id ? ('openclaw devices approve ' + rt.pairing_request_id) : 'openclaw devices list')
         }
       };
+    }
+    if (String(rt.status_label || '').toLowerCase() === 'idle') {
+      return { dot: '', badge: 'Idle (on demand)', badgeClass: '', detail: rt.detail || '', pairing: null };
     }
     const label = String(rt.status_label || 'Offline');
     const lower = (label + ' ' + (rt.detail || '')).toLowerCase();
@@ -456,10 +457,8 @@ function renderOpenClawHostEditor() {
 
   const pairBox = document.getElementById('openclaw-editor-pairing');
   const info = resolveOpenClawHostStatus(gw);
-  if (!info.pairing) {
-    ocSetHidden(pairBox, true);
-  } else {
-    ocSetHidden(pairBox, false);
+  ocSetHidden(pairBox, !info.pairing);
+  if (info.pairing) {
     const reqEl = document.getElementById('openclaw-editor-pairing-req');
     const cmdEl = document.getElementById('openclaw-editor-pairing-cmd');
     if (reqEl) { reqEl.textContent = info.pairing.request_id || 'pending'; }
@@ -471,7 +470,7 @@ function renderOpenClawGlobals() {
   if (!openclawDraft) { return; }
   for (const [id, val] of [
     ['openclaw-enabled', openclawDraft.enabled !== false],
-    ['openclaw-bg-connect', openclawDraft.background_connect !== false],
+    ['openclaw-bg-connect', !!openclawDraft.background_connect],
     ['openclaw-in-app-alerts', openclawDraft.in_app_alerts !== false],
     ['openclaw-desktop-notify', openclawDraft.desktop_notifications !== false]
   ]) { const el = document.getElementById(id); if (el) { el.checked = val; } }
@@ -498,9 +497,7 @@ function updateOpenClawGuide() {
   } else if (openclawDetected && openclawDetected.installed) {
     const localGw = findOpenClawGateway(OPENCLAW_LOCAL_ID);
     const hasLocalTok = localGw && (!!localGw.auth_token || (localGw.has_token && !localGw.clear_token));
-    guide.textContent = (!hasLocalTok && openclawDetected.auth_mode !== 'none')
-      ? 'Local ~/.openclaw/openclaw.json detected. Edit Local and click Auto-detect, or use Quick Import to add a LAN computer.'
-      : 'Manage your Local and LAN OpenClaw gateways below, or use Quick Import Remote Host to connect another computer.';
+    guide.textContent = (!hasLocalTok && openclawDetected.auth_mode !== 'none') ? 'Local ~/.openclaw/openclaw.json detected. Edit Local and click Auto-detect, or use Quick Import to add a LAN computer.' : 'Manage your Local and LAN OpenClaw gateways below, or use Quick Import Remote Host to connect another computer.';
   } else {
     guide.textContent = 'Manage your Local and LAN OpenClaw gateways below, or use Quick Import Remote Host to connect another computer.';
   }
@@ -824,8 +821,7 @@ function applySmartPasteToImportForm() {
   if (parsed.port) { setVal('openclaw-import-port', parsed.port, 'port'); }
   if (parsed.token) { setVal('openclaw-import-token', parsed.token, 'token'); }
   if (parsed.allowEmpty) {
-    const allowEl = document.getElementById('openclaw-import-allow-empty');
-    if (allowEl) { allowEl.checked = true; }
+    const allowEl = document.getElementById('openclaw-import-allow-empty'); if (allowEl) { allowEl.checked = true; }
     filled.push('auth mode');
   }
   if (parsed.name) { setVal('openclaw-import-name', parsed.name, 'name'); }

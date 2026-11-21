@@ -26,7 +26,7 @@ fn defaults_and_partial_json_round_trip() {
     assert!(defaults.default_agent.is_empty());
     assert!(defaults.desktop_notifications);
     assert!(defaults.in_app_alerts);
-    assert!(defaults.background_connect);
+    assert!(!defaults.background_connect);
 
     let from_empty: OpenClawSettings = serde_json::from_str("{}").expect("empty object");
     assert_eq!(from_empty, defaults);
@@ -273,6 +273,7 @@ fn is_loopback_gateway_url_distinguishes_local_and_lan_hosts() {
         "ws://[0:0:0:0:0:0:0:1]:18789",
         "ws://::1",
         "WSS://127.0.0.1:18789",
+        "ws://[::ffff:127.0.0.1]:18789",
     ] {
         assert!(
             is_loopback_gateway_url(local_url),
@@ -293,6 +294,41 @@ fn is_loopback_gateway_url_distinguishes_local_and_lan_hosts() {
             "expected non-loopback: {remote_url}"
         );
     }
+}
+
+#[test]
+fn gateway_address_display_extracts_host_and_port() {
+    assert_eq!(
+        gateway_address_display("ws://127.0.0.1:18789"),
+        "127.0.0.1:18789"
+    );
+    assert_eq!(
+        gateway_address_display("wss://192.168.210.219:18789/ws?v=3"),
+        "192.168.210.219:18789"
+    );
+    assert_eq!(
+        gateway_address_display("ws://user@mac-mini.local:18789/path"),
+        "mac-mini.local:18789"
+    );
+    assert_eq!(gateway_address_display("ws://[::1]:18789"), "[::1]:18789");
+    assert_eq!(
+        gateway_address_display("WSS://127.0.0.1:18789"),
+        "127.0.0.1:18789"
+    );
+}
+
+#[test]
+fn strip_ws_scheme_handles_case_and_utf8_boundaries() {
+    assert_eq!(strip_ws_scheme("ws:中"), None);
+    assert_eq!(strip_ws_scheme("中文中文"), None);
+    assert_eq!(
+        strip_ws_scheme("WSS://127.0.0.1:18789"),
+        Some("127.0.0.1:18789")
+    );
+    assert_eq!(strip_ws_scheme("ws://"), Some(""));
+    assert!(validate_gateway_url("WSS://127.0.0.1:18789").is_ok());
+    assert!(validate_gateway_url("ws:中").is_err());
+    assert!(validate_gateway_url("中文中文").is_err());
 }
 
 #[test]
@@ -598,7 +634,16 @@ fn token_preview_redacts_and_formats_lengths_safely() {
     assert_eq!(token_preview("   "), None);
     assert_eq!(token_preview("abc"), Some("••••".to_string()));
     assert_eq!(token_preview("1234567"), Some("••••".to_string()));
-    assert_eq!(token_preview("12345678"), Some("1234...5678".to_string()));
+    assert_eq!(token_preview("12345678"), Some("••••".to_string()));
+    assert_eq!(token_preview("abcdefghijkl"), Some("ab...kl".to_string()));
+    assert_eq!(
+        token_preview("abcdefghijklmno"),
+        Some("ab...no".to_string())
+    );
+    assert_eq!(
+        token_preview("abcdefghijklmnop"),
+        Some("abcd...mnop".to_string())
+    );
     assert_eq!(
         token_preview("  secret-gateway-token  "),
         Some("secr...oken".to_string())

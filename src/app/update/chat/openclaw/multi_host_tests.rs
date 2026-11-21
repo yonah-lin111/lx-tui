@@ -13,8 +13,9 @@ use crate::app::update::{
 };
 use crate::config::openclaw::{LOCAL_GATEWAY_ID, OpenClawGatewayProfile};
 use crate::openclaw::{
-    ChatTerminalOutcome, OpenClawAgentInfo, OpenClawConnStatus, OpenClawEvent,
-    OpenClawHistoryMessage, OpenClawHistoryPage, OpenClawRpcResult, OpenClawSessionRow,
+    ChatTerminalOutcome, OpenClawAgentInfo, OpenClawConnStatus, OpenClawDisconnectReason,
+    OpenClawEvent, OpenClawHistoryMessage, OpenClawHistoryPage, OpenClawRpcResult,
+    OpenClawSessionRow,
 };
 use crate::tiling::PaneId;
 use crate::ui::text;
@@ -277,24 +278,94 @@ fn device_token_issued_updates_config_and_emits_persist_effect() {
 }
 
 #[test]
-fn cross_host_resume_merges_lists_and_switches_atomically_with_missing_fallback() {
+fn cross_host_resume_selects_host_first_omits_host_prefix_and_switches_atomically() {
     let (mut state, pane) = dual_host_state();
-    assert!(apply_slash_command(&mut state, pane, SlashCommand::Resume));
+    // 再加一台离线已启用主机与一台已禁用主机，验证第一级展示规则与离线拦截
+    state.openclaw_config.gateways.push(OpenClawGatewayProfile {
+        id: "offline-box".into(),
+        name: "Offline Box".into(),
+        enabled: true,
+        gateway_url: "ws://192.168.1.99:18789".into(),
+        auth_token: "tok".into(),
+        device_token: String::new(),
+        default_agent: String::new(),
+        allow_empty_token: false,
+    });
+    state.openclaw_config.gateways.push(OpenClawGatewayProfile {
+        id: "disabled-box".into(),
+        name: "Disabled Box".into(),
+        enabled: false,
+        gateway_url: "ws://192.168.1.100:18789".into(),
+        auth_token: "tok".into(),
+        device_token: String::new(),
+        default_agent: String::new(),
+        allow_empty_token: false,
+    });
+    state.openclaw.ensure_gateway("offline-box").status =
+        OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::PairingRequired {
+            request_id: Some("req-1".into()),
+            device_id: "dev-1".into(),
+            message: "pairing".into(),
+        });
 
-    // 向两台已连接主机并发查询 sessions.list
-    assert!(state.effects.iter().any(|e| matches!(
-        e,
-        Effect::OpenClawListSessions { gateway_id, pane: p, .. }
-            if gateway_id == LOCAL_GATEWAY_ID && *p == pane
-    )));
-    assert!(state.effects.iter().any(|e| matches!(
-        e,
-        Effect::OpenClawListSessions { gateway_id, pane: p, .. }
+    // 1. `/resume` 打开第一级 OpenClaw 选择面板：列出全部已启用主机（跳过 disabled），带 IP:Port 与状态
+    assert!(apply_slash_command(&mut state, pane, SlashCommand::Resume));
+    assert!(state.effects.is_empty());
+    let Some(SlashPanel::OpenClawResumeHost(host_panel)) =
+        state.pane_anywhere(pane).expect("pane").lx.slash.as_ref()
+    else {
+        panic!("expected OpenClawResumeHost panel");
+    };
+    assert_eq!(host_panel.entries.len(), 3);
+    assert_eq!(host_panel.entries[0].gateway_id, LOCAL_GATEWAY_ID);
+    assert_eq!(host_panel.entries[0].address, "127.0.0.1:18789");
+    assert_eq!(host_panel.entries[0].status_tag, "connected");
+    assert_eq!(host_panel.entries[1].gateway_id, "lab-mac");
+    assert_eq!(host_panel.entries[1].address, "192.168.1.50:18789");
+    assert_eq!(host_panel.entries[1].status_tag, "connected");
+    assert_eq!(host_panel.entries[2].gateway_id, "offline-box");
+    assert_eq!(host_panel.entries[2].address, "192.168.1.99:18789");
+    assert_eq!(host_panel.entries[2].status_tag, "pairing");
+
+    // 2. 输入 IP 片段模糊过滤出 pairing 主机并回车 -> 保留在第一级并弹出窗格内警告 toast
+    for ch in "1.99".chars() {
+        apply_lx_input(&mut state, LxInput::Char(ch));
+    }
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert!(matches!(
+        state.pane_anywhere(pane).expect("pane").lx.slash,
+        Some(SlashPanel::OpenClawResumeHost(_))
+    ));
+    assert!(state.effects.is_empty());
+    let toast_msg = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .toast
+        .as_ref()
+        .map(|t| t.message.clone())
+        .unwrap_or_default();
+    assert!(toast_msg.contains("192.168.1.99:18789"), "{toast_msg}");
+    assert!(toast_msg.contains("pairing"), "{toast_msg}");
+
+    // 3. 改按 IP 过滤出 lab-mac（192.168.1.50）并回车 -> 进入第二级 History 且仅查询 lab-mac
+    for _ in 0..4 {
+        apply_lx_input(&mut state, LxInput::Backspace);
+    }
+    for ch in "1.50".chars() {
+        apply_lx_input(&mut state, LxInput::Char(ch));
+    }
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert!(state.pane_anywhere(pane).expect("pane").lx.input.is_empty());
+    assert_eq!(state.effects.len(), 1);
+    assert!(matches!(
+        &state.effects[0],
+        Effect::OpenClawListSessions { gateway_id, pane: p, agent_id: None }
             if gateway_id == "lab-mac" && *p == pane
-    )));
+    ));
     state.effects.clear();
 
-    // 先收到 local 回执 -> 仍在等待 lab-mac
+    // 4. 来自其它主机（local）的 SessionsListed 不得污染当前 lab-mac 会话列表
     assert!(handle_openclaw_event(
         &mut state,
         gw_event(
@@ -319,10 +390,10 @@ fn cross_host_resume_merges_lists_and_switches_atomically_with_missing_fallback(
     ));
     assert!(matches!(
         state.pane_anywhere(pane).expect("pane").lx.slash,
-        Some(SlashPanel::History(ref h)) if h.loading && h.entries.len() == 1
+        Some(SlashPanel::History(ref h)) if h.loading && h.entries.is_empty()
     ));
 
-    // 再收到 lab-mac 回执 -> 合并按时间倒序且结束 loading
+    // 5. 收到 lab-mac 回执 -> 结束 loading，标题不含 OpenClaw 主机名，仅保留 `<agent_id>: <title>`
     assert!(handle_openclaw_event(
         &mut state,
         gw_event(
@@ -351,17 +422,55 @@ fn cross_host_resume_merges_lists_and_switches_atomically_with_missing_fallback(
         panic!("expected history panel");
     };
     assert!(!panel.loading);
-    assert_eq!(panel.entries.len(), 2);
+    assert_eq!(panel.entries.len(), 1);
     assert_eq!(
         panel.entries[0].session_id,
         "openclaw:lab-mac:agent:coder:s-lab"
     );
-    assert_eq!(panel.entries[0].title, "Lab Mac mini / coder: Remote build");
+    assert_eq!(panel.entries[0].title, "coder: Remote build");
+    assert!(!panel.entries[0].title.contains("Lab Mac mini"));
+
+    // 6. 第二级按 Esc 退回第一级 OpenClaw 主机面板并高亮刚才查看的 lab-mac；第一级再按 Esc 关闭面板
+    apply_lx_input(&mut state, LxInput::Escape);
+    let Some(SlashPanel::OpenClawResumeHost(back_panel)) =
+        state.pane_anywhere(pane).expect("pane").lx.slash.as_ref()
+    else {
+        panic!("expected Esc from History to return to OpenClawResumeHost");
+    };
     assert_eq!(
-        panel.entries[1].session_id,
-        "openclaw:local:agent:main:s-local"
+        back_panel.active_entry().map(|e| e.gateway_id.as_str()),
+        Some("lab-mac")
     );
-    assert_eq!(panel.entries[1].title, "Local / main: Local task");
+    apply_lx_input(&mut state, LxInput::Escape);
+    assert!(state.pane_anywhere(pane).expect("pane").lx.slash.is_none());
+
+    // 7. 再次 `/resume` -> 选 lab-mac -> 回执 -> 选中会话回车，原子切换到 (lab-mac, coder)
+    assert!(apply_slash_command(&mut state, pane, SlashCommand::Resume));
+    apply_lx_input(&mut state, LxInput::Down); // local -> lab-mac
+    apply_lx_input(&mut state, LxInput::Enter);
+    state.effects.clear();
+    assert!(handle_openclaw_event(
+        &mut state,
+        gw_event(
+            "lab-mac",
+            OpenClawEvent::RpcResult(OpenClawRpcResult::SessionsListed {
+                pane: Some(pane),
+                sessions: vec![OpenClawSessionRow {
+                    key: "agent:coder:s-lab".into(),
+                    session_id: None,
+                    agent_id: Some("coder".into()),
+                    label: Some("Remote build".into()),
+                    derived_title: None,
+                    last_message: None,
+                    updated_at_ms: Some(2_000),
+                    has_active_run: false,
+                    active_run_ids: Vec::new(),
+                    spawned_by: None,
+                    model: None,
+                }],
+            })
+        )
+    ));
 
     // 选中 lab-mac 会话回车 -> 原子挂起，HistoryLoaded 成功后切换到 (lab-mac, coder)
     apply_lx_input(&mut state, LxInput::Enter);
@@ -451,6 +560,7 @@ fn cross_host_resume_merges_lists_and_switches_atomically_with_missing_fallback(
         gw_event(
             "lab-mac",
             OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+                attempt_id: None,
                 pane: Some(pane),
                 op: "chat.history".into(),
                 session_key: Some("agent:reviewer:gone".into()),
@@ -461,7 +571,8 @@ fn cross_host_resume_merges_lists_and_switches_atomically_with_missing_fallback(
     let target = state.pane_anywhere(pane).expect("pane");
     assert_eq!(target.lx.openclaw.selected_gateway, "lab-mac");
     assert_eq!(target.lx.openclaw.selected_agent, "reviewer");
-    assert!(target.lx.openclaw.pending_create_session);
+    assert!(target.lx.chat.session_id.is_none());
+    assert!(!target.lx.openclaw.pending_create_session);
     assert!(
         target
             .lx
@@ -469,9 +580,22 @@ fn cross_host_resume_merges_lists_and_switches_atomically_with_missing_fallback(
             .as_ref()
             .is_some_and(|t| t.message == text::OPENCLAW_MISSING_SESSION_NEW)
     );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::OpenClawCreateSession { .. })),
+        "缺失会话降级只切到空白新会话视图，发消息时再建远端会话"
+    );
+
+    // 真正发送首条消息时才在 lab-mac / reviewer 下触发 OpenClawCreateSession
+    for ch in "start fresh".chars() {
+        apply_lx_input(&mut state, LxInput::Char(ch));
+    }
+    apply_lx_input(&mut state, LxInput::Enter);
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawCreateSession { gateway_id, pane: p, agent_id }
+        Effect::OpenClawCreateSession { gateway_id, pane: p, agent_id, .. }
             if gateway_id == "lab-mac" && *p == pane && agent_id == "reviewer"
     )));
 }
@@ -481,11 +605,24 @@ fn remote_attachment_rejected_rolls_back_optimistic_turn_and_restores_draft() {
     let (mut state, pane) = dual_host_state();
     crate::app::update::set_openclaw_target(&mut state, pane, "lab-mac", "coder");
     assert!(super::session::new_openclaw_session(&mut state, pane));
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
         gw_event(
             "lab-mac",
             OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
                 pane: Some(pane),
                 key: "agent:coder:remote-1".into(),
                 session: None,

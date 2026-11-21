@@ -10,29 +10,20 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::overlay::openclaw_notice::{OpenClawNoticeDialog, OpenClawNoticeHit};
 use crate::app::state::openclaw_notice::{OpenClawNotice, OpenClawNoticeKind};
 use crate::ui::widgets;
 use crate::ui::{style, text};
 
+use body::{sanitize_single_line, wrap_notice_body};
+
 /// 选中展开通知的正文最大显示行数（超出部分在末行尾追加 `…`）。
 pub const MAX_EXPANDED_BODY_LINES: usize = 10;
 
-/// 模态标题与空态英文文案。
-const NOTICE_MODAL_TITLE: &str = "OpenClaw Notices";
-const NOTICE_MODAL_EMPTY: &str = "No OpenClaw notices";
-
-/// 行内动作按钮文案（仅出现在当前选中展开条目第 1 行右侧）。
-const INLINE_OPEN_LABEL: &str = "[ Open ]";
-const INLINE_DISMISS_LABEL: &str = "[ × ]";
-
-/// 底栏实心胶囊按钮文案（无外侧方括号）。
-const FOOTER_OPEN_LABEL: &str = " ↵ open ";
-const FOOTER_DISMISS_LABEL: &str = " d dismiss ";
-const FOOTER_CLEAR_ALL_LABEL: &str = " c clear all ";
-const FOOTER_CLOSE_LABEL: &str = " esc close ";
+/// 条目头部在空间允许时为标题保留的最小显示列数（宽度 `< 16` 时按剩余空间等比收缩）。
+const MIN_TITLE_BUDGET: usize = 10;
 
 /// 底栏按钮间距（优先 2 列，窄屏降级为 1 列）。
 const FOOTER_BUTTON_GAP: u16 = 2;
@@ -139,18 +130,9 @@ pub fn notice_modal_rect(screen: Rect) -> Option<Rect> {
     Some(Rect::new(x, y, w, h))
 }
 
-/// 将通知创建时间戳格式化为相对时间标签（`just now` / `2m ago` / `1h ago` / `3d ago`）。
+/// 将通知创建时间戳格式化为相对时间标签（委托 `ui::text` 的集中文案实现）。
 pub fn format_relative_time_ms(created_at_ms: i64, now_ms: i64) -> String {
-    let elapsed = now_ms.saturating_sub(created_at_ms);
-    if elapsed < 60_000 {
-        "just now".to_string()
-    } else if elapsed < 3_600_000 {
-        format!("{}m ago", elapsed / 60_000)
-    } else if elapsed < 86_400_000 {
-        format!("{}h ago", elapsed / 3_600_000)
-    } else {
-        format!("{}d ago", elapsed / 86_400_000)
-    }
+    text::openclaw_relative_time_ms(created_at_ms, now_ms)
 }
 
 /// 纯函数计算 Notice 手风琴模态的完整布局与全部命中矩形。
@@ -357,6 +339,51 @@ pub fn notice_hit_at(
     NoticeModalHit::InsideBlank
 }
 
+/// 超小屏（`< 32×10`）降级提示：模态无法展开时仍压暗底层并绘制迷你提示框，
+/// 杜绝“有 overlay 却无画面”的隐形吞输入。
+pub(super) fn render_modal_too_small(frame: &mut Frame<'_>, screen: Rect) {
+    widgets::modal::dim_background(frame, screen);
+    if screen.width == 0 || screen.height == 0 {
+        return;
+    }
+    let msg = text::OPENCLAW_MODAL_TOO_SMALL;
+    if screen.width < 3 || screen.height < 3 {
+        let clipped = text::truncate_to_width(msg, usize::from(screen.width));
+        frame.buffer_mut().set_stringn(
+            screen.x,
+            screen.y,
+            &clipped,
+            usize::from(screen.width),
+            style::strong(),
+        );
+        return;
+    }
+    let msg_w = u16::try_from(msg.width()).unwrap_or(u16::MAX);
+    let width = msg_w.saturating_add(4).min(screen.width);
+    let area = Rect::new(
+        screen
+            .x
+            .saturating_add(screen.width.saturating_sub(width) / 2),
+        screen.y.saturating_add(screen.height.saturating_sub(3) / 2),
+        width,
+        3,
+    );
+    widgets::clear::render_buffer(frame.buffer_mut(), area);
+    frame.render_widget(Block::bordered().border_style(style::accent()), area);
+    let inner_w = area.width.saturating_sub(2);
+    let clipped = text::truncate_to_width(msg, usize::from(inner_w));
+    let text_w = u16::try_from(clipped.width()).unwrap_or(0);
+    frame.buffer_mut().set_stringn(
+        area.x
+            .saturating_add(1)
+            .saturating_add(inner_w.saturating_sub(text_w) / 2),
+        area.y.saturating_add(1),
+        &clipped,
+        usize::from(inner_w),
+        style::strong(),
+    );
+}
+
 /// 渲染大尺寸居中 Notice 手风琴模态。
 pub fn render_openclaw_notice(
     frame: &mut Frame<'_>,
@@ -366,6 +393,7 @@ pub fn render_openclaw_notice(
     now_ms: i64,
 ) {
     let Some(layout) = compute_notice_layout(screen, notices, dialog, now_ms) else {
+        render_modal_too_small(frame, screen);
         return;
     };
 
@@ -395,9 +423,9 @@ fn render_title(frame: &mut Frame<'_>, area: Rect, count: usize) {
         return;
     }
     let title = if count == 0 {
-        NOTICE_MODAL_TITLE.to_string()
+        text::OPENCLAW_NOTICE_MODAL_TITLE.to_string()
     } else {
-        format!("{NOTICE_MODAL_TITLE} ({count})")
+        format!("{} ({count})", text::OPENCLAW_NOTICE_MODAL_TITLE)
     };
     let avail = usize::from(area.width.saturating_sub(4));
     let clipped = text::truncate_to_width(&title, avail);
@@ -412,7 +440,10 @@ fn render_empty_state(frame: &mut Frame<'_>, content_area: Rect) {
     if content_area.width == 0 || content_area.height == 0 {
         return;
     }
-    let clipped = text::truncate_to_width(NOTICE_MODAL_EMPTY, usize::from(content_area.width));
+    let clipped = text::truncate_to_width(
+        text::OPENCLAW_NOTICE_MODAL_EMPTY,
+        usize::from(content_area.width),
+    );
     let text_w = u16::try_from(clipped.width()).unwrap_or(0);
     let x = content_area
         .x
@@ -508,13 +539,8 @@ fn render_item(
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("default");
-        let target = if notice.has_target_session {
-            "open session"
-        } else {
-            "new session"
-        };
-        let meta = format!("    Host: {host} · Agent: {agent} · Target: {target}");
+            .unwrap_or(text::OPENCLAW_NOTICE_META_DEFAULT_AGENT);
+        let meta = text::openclaw_notice_meta_line(&host, agent, notice.has_target_session);
         let clipped = text::truncate_to_width(&meta, usize::from(meta_rect.width));
         frame.render_widget(
             Paragraph::new(Span::styled(clipped, style::muted())),
@@ -569,7 +595,7 @@ fn render_header_row(
     let text_limit_x = buttons_left_x.saturating_sub(right_margin_before_buttons as u16);
     let mid_total_w = usize::from(text_limit_x.saturating_sub(header_rect.x));
 
-    let show_time = mid_total_w >= prefix_w + 10 + 2 + time_w;
+    let show_time = mid_total_w >= prefix_w + MIN_TITLE_BUDGET + 2 + time_w;
     let left_limit_w = if show_time {
         mid_total_w.saturating_sub(time_w + 2)
     } else {
@@ -578,11 +604,23 @@ fn render_header_row(
 
     let host_raw = sanitize_single_line(gateway_label(notice));
     let title_raw = sanitize_single_line(&notice.title);
-    let host_avail = left_limit_w.saturating_sub(prefix_w);
-    let host_budget = if host_avail > 16 {
-        (host_avail / 2).max(12)
+    // 标题优先：先按头部宽度预留最小可读预算，剩余列才分配给主机徽标；放不下就省略徽标。
+    let header_w = usize::from(header_rect.width);
+    let min_title = if header_w >= 16 {
+        MIN_TITLE_BUDGET
     } else {
-        host_avail
+        header_w / 2
+    };
+    let host_avail = left_limit_w.saturating_sub(prefix_w);
+    let host_budget = if host_avail >= min_title.saturating_add(4) {
+        let spare = host_avail.saturating_sub(min_title).saturating_sub(1);
+        if spare > 16 {
+            (spare / 2).max(12)
+        } else {
+            spare
+        }
+    } else {
+        0
     };
     let host_clipped = if host_budget >= 3 {
         let inner_host = text::truncate_to_width(&host_raw, host_budget.saturating_sub(2));
@@ -648,7 +686,7 @@ fn render_header_row(
             style::button_primary()
         };
         frame.render_widget(
-            Paragraph::new(Span::styled(INLINE_OPEN_LABEL, open_style)),
+            Paragraph::new(Span::styled(text::OPENCLAW_NOTICE_INLINE_OPEN, open_style)),
             open_rect,
         );
     }
@@ -660,7 +698,10 @@ fn render_header_row(
             style::button_secondary()
         };
         frame.render_widget(
-            Paragraph::new(Span::styled(INLINE_DISMISS_LABEL, dismiss_style)),
+            Paragraph::new(Span::styled(
+                text::OPENCLAW_NOTICE_INLINE_DISMISS,
+                dismiss_style,
+            )),
             dismiss_rect,
         );
     }
@@ -676,9 +717,40 @@ fn render_footer(
     if layout.inner.height < 2 {
         return;
     }
-    let mut paint = |rect: Rect, label: &str, hit: OpenClawNoticeHit, base: Style, hover: Style| {
+    let hover_secondary = style::overlay_selection().add_modifier(Modifier::BOLD);
+    let entries = [
+        (
+            layout.footer_open,
+            text::OPENCLAW_NOTICE_FOOTER_OPEN,
+            OpenClawNoticeHit::FooterOpen,
+            style::button_primary(),
+            style::button_primary().add_modifier(Modifier::UNDERLINED),
+        ),
+        (
+            layout.footer_dismiss,
+            text::OPENCLAW_NOTICE_FOOTER_DISMISS,
+            OpenClawNoticeHit::FooterDismiss,
+            style::button_secondary(),
+            hover_secondary,
+        ),
+        (
+            layout.footer_clear_all,
+            text::OPENCLAW_NOTICE_FOOTER_CLEAR_ALL,
+            OpenClawNoticeHit::FooterClearAll,
+            style::button_danger(),
+            style::button_danger().add_modifier(Modifier::UNDERLINED),
+        ),
+        (
+            layout.footer_close,
+            text::OPENCLAW_NOTICE_FOOTER_CLOSE,
+            OpenClawNoticeHit::FooterClose,
+            style::button_secondary(),
+            hover_secondary,
+        ),
+    ];
+    for (rect, label, hit, base, hover) in entries {
         if rect.width == 0 || rect.height == 0 {
-            return;
+            continue;
         }
         let s = if empty && hit != OpenClawNoticeHit::FooterClose {
             style::muted()
@@ -689,48 +761,27 @@ fn render_footer(
         };
         let clipped = text::truncate_to_width(label, usize::from(rect.width));
         frame.render_widget(Paragraph::new(Span::styled(clipped, s)), rect);
-    };
-    let hover_primary = style::button_primary().add_modifier(Modifier::UNDERLINED);
-    let hover_secondary = style::overlay_selection().add_modifier(Modifier::BOLD);
-    let hover_danger = style::button_danger().add_modifier(Modifier::UNDERLINED);
-    paint(
-        layout.footer_open,
-        FOOTER_OPEN_LABEL,
-        OpenClawNoticeHit::FooterOpen,
-        style::button_primary(),
-        hover_primary,
-    );
-    paint(
-        layout.footer_dismiss,
-        FOOTER_DISMISS_LABEL,
-        OpenClawNoticeHit::FooterDismiss,
-        style::button_secondary(),
-        hover_secondary,
-    );
-    paint(
-        layout.footer_clear_all,
-        FOOTER_CLEAR_ALL_LABEL,
-        OpenClawNoticeHit::FooterClearAll,
-        style::button_danger(),
-        hover_danger,
-    );
-    paint(
-        layout.footer_close,
-        FOOTER_CLOSE_LABEL,
-        OpenClawNoticeHit::FooterClose,
-        style::button_secondary(),
-        hover_secondary,
-    );
+    }
 }
 
 /// 计算选中条目的行内 `[ Open ]` 与 `[ × ]` 按钮矩形（右对齐在头部行尾）。
+///
+/// 先为标题预留最小可读宽度（含行首前缀）：宽度不足时省略行内按钮（底栏与键盘仍可操作）。
 fn inline_action_rects(header_rect: Rect) -> (Option<Rect>, Option<Rect>) {
-    let open_w = u16::try_from(INLINE_OPEN_LABEL.width()).unwrap_or(8);
-    let dismiss_w = u16::try_from(INLINE_DISMISS_LABEL.width()).unwrap_or(5);
+    const HEADER_PREFIX_WIDTH: u16 = 4;
+    const BUTTONS_TEXT_GAP: u16 = 2;
+    let open_w = u16::try_from(text::OPENCLAW_NOTICE_INLINE_OPEN.width()).unwrap_or(8);
+    let dismiss_w = u16::try_from(text::OPENCLAW_NOTICE_INLINE_DISMISS.width()).unwrap_or(5);
+    let title_guard = if header_rect.width >= 16 {
+        u16::try_from(MIN_TITLE_BUDGET).unwrap_or(10) + HEADER_PREFIX_WIDTH
+    } else {
+        0
+    };
     let needed = open_w
         .saturating_add(1)
         .saturating_add(dismiss_w)
-        .saturating_add(4);
+        .saturating_add(BUTTONS_TEXT_GAP)
+        .saturating_add(title_guard);
     if header_rect.width < needed {
         return (None, None);
     }
@@ -757,7 +808,7 @@ fn compute_footer_rects(inner: Rect) -> (Rect, Rect, Rect, Rect) {
     let left_edge = inner.x.saturating_add(pad);
     let right_edge = inner.right().saturating_sub(pad);
 
-    let close_w = u16::try_from(FOOTER_CLOSE_LABEL.width())
+    let close_w = u16::try_from(text::OPENCLAW_NOTICE_FOOTER_CLOSE.width())
         .unwrap_or(11)
         .min(right_edge.saturating_sub(left_edge));
     let close_x = right_edge.saturating_sub(close_w);
@@ -768,9 +819,9 @@ fn compute_footer_rects(inner: Rect) -> (Rect, Rect, Rect, Rect) {
     };
 
     let avail_left = close_x.saturating_sub(1).saturating_sub(left_edge);
-    let open_w = u16::try_from(FOOTER_OPEN_LABEL.width()).unwrap_or(8);
-    let dismiss_w = u16::try_from(FOOTER_DISMISS_LABEL.width()).unwrap_or(11);
-    let clear_w = u16::try_from(FOOTER_CLEAR_ALL_LABEL.width()).unwrap_or(13);
+    let open_w = u16::try_from(text::OPENCLAW_NOTICE_FOOTER_OPEN.width()).unwrap_or(8);
+    let dismiss_w = u16::try_from(text::OPENCLAW_NOTICE_FOOTER_DISMISS.width()).unwrap_or(11);
+    let clear_w = u16::try_from(text::OPENCLAW_NOTICE_FOOTER_CLEAR_ALL.width()).unwrap_or(13);
 
     let wide_total = open_w + FOOTER_BUTTON_GAP + dismiss_w + FOOTER_BUTTON_GAP + clear_w;
     let gap = if wide_total <= avail_left {
@@ -818,7 +869,7 @@ fn screen_y_for_line(layout: &NoticeModalLayout, logical_line: usize) -> Option<
     )
 }
 
-/// 返回可读主机名称（缺省回退 `gateway_id` 或 `"local"`）。
+/// 返回可读主机名称（缺省回退 `gateway_id` 或本地标签）。
 fn gateway_label(notice: &OpenClawNotice) -> &str {
     let name = notice.gateway_name.trim();
     if !name.is_empty() {
@@ -828,7 +879,7 @@ fn gateway_label(notice: &OpenClawNotice) -> &str {
     if !id.is_empty() {
         return id;
     }
-    "local"
+    text::OPENCLAW_NOTICE_HOST_LOCAL
 }
 
 /// 按通知类型映射状态图标样式（失败红，完成绿）。
@@ -840,139 +891,7 @@ fn notice_kind_style(kind: OpenClawNoticeKind) -> Style {
     }
 }
 
-/// 将单行文本中的换行符与控制字符折叠为空格。
-fn sanitize_single_line(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .map(|ch| if ch.is_control() { ' ' } else { ch })
-        .collect();
-    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// 保留显式换行并对宽字符/CJK 与英文单词按显示宽度安全折行，超出 `max_lines` 时末行尾追加 `…`。
-fn wrap_notice_body(body: &str, width: usize, max_lines: usize) -> Vec<String> {
-    if body.trim().is_empty() {
-        return Vec::new();
-    }
-    let width = width.max(1);
-    let max_lines = max_lines.max(1);
-    let normalized = normalize_body_text(body);
-    let mut lines = Vec::new();
-
-    for raw_line in normalized.split('\n') {
-        if raw_line.is_empty() {
-            lines.push(String::new());
-        } else {
-            wrap_paragraph(raw_line, width, &mut lines);
-        }
-    }
-
-    if lines.len() > max_lines {
-        lines.truncate(max_lines);
-        if let Some(last) = lines.last_mut() {
-            if last.width() < width {
-                last.push('…');
-            } else {
-                *last = text::ellipsize_width(last, width);
-            }
-        }
-    }
-    lines
-}
-
-fn normalize_body_text(body: &str) -> String {
-    let trimmed = body.trim_end_matches(['\r', '\n']);
-    let mut out = String::with_capacity(trimmed.len());
-    for ch in trimmed.chars() {
-        match ch {
-            '\r' => {}
-            '\t' => out.push_str("  "),
-            '\n' => out.push('\n'),
-            c if c.is_control() => out.push(' '),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-fn wrap_paragraph(raw_line: &str, width: usize, lines: &mut Vec<String>) {
-    let mut current = String::new();
-    let mut col = 0usize;
-    let mut seen_non_space = false;
-    let mut iter = raw_line.char_indices().peekable();
-
-    let flush = |cur: &mut String, col_ref: &mut usize, out: &mut Vec<String>| {
-        out.push(cur.trim_end_matches(' ').to_string());
-        cur.clear();
-        *col_ref = 0;
-    };
-
-    while let Some(&(start, ch)) = iter.peek() {
-        if ch == ' ' {
-            iter.next();
-            if !seen_non_space && col + 1 < width {
-                current.push(' ');
-                col += 1;
-            } else if seen_non_space && col > 0 {
-                if col < width {
-                    current.push(' ');
-                    col += 1;
-                } else {
-                    flush(&mut current, &mut col, lines);
-                }
-            }
-            continue;
-        }
-
-        seen_non_space = true;
-        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
-        let mut end = start + ch.len_utf8();
-        iter.next();
-        if cw < 2 {
-            // 收集连续窄字符，保持英文单词不断裂；宽字符与空格处允许断行。
-            while let Some(&(idx, next_ch)) = iter.peek() {
-                if next_ch == ' ' || UnicodeWidthChar::width(next_ch).unwrap_or(0) >= 2 {
-                    break;
-                }
-                end = idx + next_ch.len_utf8();
-                iter.next();
-            }
-        }
-
-        let token = &raw_line[start..end];
-        let tw = token.width();
-        if col + tw <= width {
-            current.push_str(token);
-            col += tw;
-        } else if tw <= width {
-            if col > 0 {
-                flush(&mut current, &mut col, lines);
-            }
-            current.push_str(token);
-            col = tw;
-        } else {
-            // 超宽无空白片段或 width==1 的宽字符：按字符显示宽度硬断。
-            if col > 0 {
-                flush(&mut current, &mut col, lines);
-            }
-            for wch in token.chars() {
-                let w_cw = UnicodeWidthChar::width(wch).unwrap_or(0);
-                if col > 0 && col + w_cw > width {
-                    flush(&mut current, &mut col, lines);
-                }
-                current.push(wch);
-                col += w_cw;
-            }
-        }
-        if col >= width && cw >= 2 {
-            flush(&mut current, &mut col, lines);
-        }
-    }
-
-    if !current.is_empty() || !seen_non_space {
-        lines.push(current.trim_end_matches(' ').to_string());
-    }
-}
+mod body;
 
 #[cfg(test)]
 mod tests;

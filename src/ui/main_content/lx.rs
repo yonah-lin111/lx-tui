@@ -46,7 +46,6 @@ pub(crate) mod grid;
 pub(crate) mod history;
 mod history_hit;
 pub(crate) mod notice;
-pub(crate) mod openclaw_tasks;
 pub(crate) mod slash;
 pub(crate) mod status;
 pub(crate) mod steer_strip;
@@ -59,16 +58,13 @@ pub use brand::OpenClawGuideHit;
 pub(crate) use openclaw_hit::{
     OpenClawUiContext, current_epoch_ms, openclaw_agent_pill_hit_with_ctx, openclaw_guide_hit,
     openclaw_notice_hit_with_ctx, openclaw_queue_strip_hit, openclaw_send_mode_hit,
-    openclaw_status_indicator_hit_with_ctx, openclaw_task_panel_hit,
+    openclaw_status_indicator_hit_with_ctx,
 };
 #[cfg(test)]
 pub(crate) use openclaw_hit::{
     openclaw_agent_pill_hit, openclaw_notice_hit, openclaw_notice_rect,
     openclaw_status_indicator_hit,
 };
-pub use openclaw_tasks::OpenClawTaskHit;
-#[allow(unused_imports)]
-pub use openclaw_tasks::OpenClawTaskHits;
 use page_layout::{Layout, history_bottom, layout, layout_with_openclaw};
 #[allow(unused_imports)] // 供上层任务区布局查询复用。
 pub use page_layout::{TaskRects, task_rects};

@@ -43,7 +43,6 @@ pub const OPENCLAW_GUIDE_NETWORK_ERROR_TITLE: &str = "OpenClaw connection lost";
 pub const OPENCLAW_GUIDE_NETWORK_ERROR_HINT: &str =
     "Reconnecting automatically to OpenClaw Gateway...";
 
-pub const OPENCLAW_GUIDE_CONNECTING: &str = "Connecting to OpenClaw Gateway...";
 pub const OPENCLAW_GUIDE_RECONNECTING: &str = "Reconnecting to OpenClaw Gateway...";
 
 pub const OPENCLAW_BTN_OPEN_SETTINGS: &str = "Open Settings";
@@ -51,10 +50,12 @@ pub const OPENCLAW_BTN_AUTO_DETECT: &str = "Auto-detect";
 pub const OPENCLAW_BTN_RETRY: &str = "Retry";
 
 /// 按连接状态返回友好的英文引导 `(标题, 提示正文)`。
+///
+/// `Connected` 与瞬态首次握手 `Connecting` 不在欢迎页弹出引导框（底栏已有 `◐ Connecting...` 指示），
+/// 避免关闭 `background_connect` 时切到 Automation 出现引导框闪现与布局跳变。
 pub fn openclaw_status_guide(status: &OpenClawConnStatus) -> Option<(&'static str, String)> {
     match status {
-        OpenClawConnStatus::Connected => None,
-        OpenClawConnStatus::Connecting => Some((OPENCLAW_GUIDE_CONNECTING, String::new())),
+        OpenClawConnStatus::Connected | OpenClawConnStatus::Connecting => None,
         OpenClawConnStatus::Reconnecting { attempt, .. } => Some((
             OPENCLAW_GUIDE_RECONNECTING,
             format!("Reconnect attempt {attempt}..."),
@@ -167,19 +168,19 @@ pub const OPENCLAW_TASKS_PANEL_TITLE: &str = "OpenClaw";
 pub const OPENCLAW_TAB_TASKS: &str = "Tasks";
 pub const OPENCLAW_TAB_SCHEDULE: &str = "Schedule";
 pub const OPENCLAW_TAB_AGENTS: &str = "Agents";
-pub const OPENCLAW_SCOPE_CURRENT_AGENT: &str = "Current Agent";
 pub const OPENCLAW_SCOPE_ALL: &str = "All OpenClaw";
 pub const OPENCLAW_SCOPE_ALL_HOSTS: &str = "All Hosts";
 pub const OPENCLAW_TASKS_EMPTY: &str = "No background tasks";
 pub const OPENCLAW_SCHEDULE_EMPTY: &str = "No scheduled jobs";
 pub const OPENCLAW_AGENTS_EMPTY: &str = "No agents available";
 pub const OPENCLAW_TASKS_FOOTER_TASKS: &str =
-    "←→ tabs · ↑↓ select · ↵ open · c cancel · r retry · d dismiss · a scope · esc close";
+    "←→ tabs · ↑↓ select · ↵ open · c cancel · r retry · d dismiss · a scope";
 pub const OPENCLAW_TASKS_FOOTER_SCHEDULE: &str =
-    "←→ tabs · ↑↓ select · ↵ run · space toggle · h history · d delete · a scope · esc close";
-pub const OPENCLAW_TASKS_FOOTER_AGENTS: &str =
-    "←→ tabs · ↑↓ select · ↵ switch · c abort · a scope · esc close";
-pub const OPENCLAW_TASKS_PANEL_FOOTER: &str = OPENCLAW_TASKS_FOOTER_TASKS;
+    "←→ tabs · ↑↓ select · ↵ run · space toggle · h history · d delete · a scope";
+pub const OPENCLAW_TASKS_FOOTER_AGENTS: &str = "←→ tabs · ↑↓ select · ↵ switch · c abort · a scope";
+pub const OPENCLAW_TASKS_ESC_CLOSE: &str = "esc close";
+pub const OPENCLAW_TASKS_ESC_CANCEL: &str = "esc cancel";
+pub const OPENCLAW_TASKS_ESC_COLLAPSE: &str = "esc collapse";
 pub const OPENCLAW_CRON_DELETE_CONFIRM: &str = "Press d again to delete";
 pub const OPENCLAW_CRON_PAUSED: &str = "paused";
 pub const OPENCLAW_CRON_NO_RUNS: &str = "No recent runs";
@@ -219,13 +220,46 @@ pub fn openclaw_cron_in_label(remaining_ms: i64) -> String {
 pub const OPENCLAW_AGENT_PANEL_TITLE: &str = "Agent";
 pub const OPENCLAW_AGENT_PANEL_FOOTER: &str = "↑↓ select · ↵ switch · esc close";
 pub const OPENCLAW_AGENT_EMPTY: &str = "No agents available";
+pub const OPENCLAW_RESUME_HOST_PANEL_TITLE: &str = "OpenClaw";
+pub const OPENCLAW_RESUME_HOST_PANEL_FOOTER: &str = "↑↓ select · ↵ open · esc close";
+pub const OPENCLAW_RESUME_HOST_EMPTY: &str = "No enabled OpenClaw hosts";
+pub const OPENCLAW_HISTORY_PANEL_FOOTER: &str = "↑↓ select · ↵ open · ^c copy · ⇧↵ edit · esc back";
+pub const OPENCLAW_HOST_STATUS_CONNECTED: &str = "connected";
+pub const OPENCLAW_HOST_STATUS_CONNECTING: &str = "connecting";
+pub const OPENCLAW_HOST_STATUS_RECONNECTING: &str = "reconnecting";
+pub const OPENCLAW_HOST_STATUS_PAIRING: &str = "pairing";
+pub const OPENCLAW_HOST_STATUS_OFFLINE: &str = "offline";
 pub const OPENCLAW_MODEL_EMPTY: &str = "No OpenClaw models available";
 pub const OPENCLAW_AGENT_STATE_WORKING: &str = "Working";
 pub const OPENCLAW_AGENT_STATE_IDLE: &str = "Idle";
 
+pub fn openclaw_host_unavailable_toast(name: &str, address: &str, status_tag: &str) -> String {
+    if status_tag == OPENCLAW_HOST_STATUS_PAIRING {
+        format!("{name} ({address}) requires device pairing")
+    } else {
+        format!("{name} ({address}) is {status_tag}")
+    }
+}
+
 // ===== Notices & Status Badge =====
 
 pub const OPENCLAW_ALERT_PREFIX: &str = "OpenClaw";
+pub const OPENCLAW_MODAL_TOO_SMALL: &str = "Too small (Esc)";
+
+pub const OPENCLAW_NOTICE_MODAL_TITLE: &str = "OpenClaw Notices";
+pub const OPENCLAW_NOTICE_MODAL_EMPTY: &str = "No OpenClaw notices";
+pub const OPENCLAW_NOTICE_INLINE_OPEN: &str = "[ Open ]";
+pub const OPENCLAW_NOTICE_INLINE_DISMISS: &str = "[ × ]";
+pub const OPENCLAW_NOTICE_FOOTER_OPEN: &str = " ↵ open ";
+pub const OPENCLAW_NOTICE_FOOTER_DISMISS: &str = " d dismiss ";
+pub const OPENCLAW_NOTICE_FOOTER_CLEAR_ALL: &str = " c clear all ";
+pub const OPENCLAW_NOTICE_FOOTER_CLOSE: &str = " esc close ";
+pub const OPENCLAW_NOTICE_META_DEFAULT_AGENT: &str = "default";
+pub const OPENCLAW_NOTICE_TARGET_OPEN: &str = "open session";
+pub const OPENCLAW_NOTICE_TARGET_NEW: &str = "new session";
+pub const OPENCLAW_NOTICE_HOST_LOCAL: &str = "local";
+
+pub const OPENCLAW_STATUS_PAIRING_REQUIRED: &str = "Pairing required";
 
 pub fn openclaw_notice_label(count: usize) -> String {
     format!("{count} notice")
@@ -233,6 +267,46 @@ pub fn openclaw_notice_label(count: usize) -> String {
 
 pub fn openclaw_notice_host_offline(host: &str) -> String {
     format!("Target OpenClaw host {host} is offline")
+}
+
+/// Notice 展开条目的元信息尾行：`    Host: <host> · Agent: <agent> · Target: <open/new session>`。
+pub fn openclaw_notice_meta_line(host: &str, agent: &str, has_session: bool) -> String {
+    let target = if has_session {
+        OPENCLAW_NOTICE_TARGET_OPEN
+    } else {
+        OPENCLAW_NOTICE_TARGET_NEW
+    };
+    format!("    Host: {host} · Agent: {agent} · Target: {target}")
+}
+
+/// 通知创建时间戳的相对时间标签（`just now` / `2m ago` / `1h ago` / `3d ago`）。
+pub fn openclaw_relative_time_ms(created_at_ms: i64, now_ms: i64) -> String {
+    let elapsed = now_ms.saturating_sub(created_at_ms);
+    if elapsed < 60_000 {
+        "just now".to_string()
+    } else if elapsed < 3_600_000 {
+        format!("{}m ago", elapsed / 60_000)
+    } else if elapsed < 86_400_000 {
+        format!("{}h ago", elapsed / 3_600_000)
+    } else {
+        format!("{}d ago", elapsed / 86_400_000)
+    }
+}
+
+/// 按实时连接态描述目标主机不可用的原因（Notice 打开会话被拒时提示）。
+pub fn openclaw_notice_host_unavailable(host: &str, status: &OpenClawConnStatus) -> String {
+    match status {
+        OpenClawConnStatus::Connecting => {
+            format!("{host} is still connecting; retry in a moment")
+        }
+        OpenClawConnStatus::Reconnecting { .. } => {
+            format!("{host} is reconnecting; retry in a moment")
+        }
+        OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::PairingRequired { .. }) => {
+            format!("{host} requires device pairing before opening")
+        }
+        _ => format!("{host} is offline; switched target pane"),
+    }
 }
 
 // ===== Toasts & Hints =====

@@ -10,8 +10,8 @@ use crate::config::openclaw::{
     DEFAULT_GATEWAY_URL, LOCAL_GATEWAY_ID, LocalOpenClawDetection, OpenClawDeviceIdentity,
     OpenClawGatewayProfile, OpenClawSettings, detect_local_openclaw, detect_local_openclaw_from,
     is_loopback_gateway_url, is_valid_gateway_id, load_openclaw_from,
-    load_or_create_device_identity_in, save_openclaw_to, token_preview, validate,
-    validate_gateway_profile,
+    load_or_create_device_identity_in, openclaw_config_io_lock, save_openclaw_to, strip_ws_scheme,
+    token_preview, validate, validate_gateway_profile,
 };
 use crate::openclaw::probe::{OpenClawProbeOutcome, probe_gateway};
 
@@ -184,6 +184,13 @@ fn config_error_response(error: ConfigError) -> Response {
     }
 }
 
+/// 进程级 `openclaw.json` 读改写互斥锁；中毒锁恢复内层数据继续使用。
+fn lock_config_io() -> std::sync::MutexGuard<'static, ()> {
+    openclaw_config_io_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn build_state_payload(
     state: &ServiceState,
     path: &std::path::Path,
@@ -289,8 +296,10 @@ fn resolve_put_tokens(
     clear_token: bool,
     gateway_url: &str,
 ) -> (String, String) {
+    // 网关地址变更后旧 auth_token 属于另一台主机，绝不跨主机继承。
+    let url_changed = prev.is_some_and(|g| g.gateway_url != gateway_url);
     let auth_token = if raw_token.is_empty() {
-        if clear_token {
+        if clear_token || url_changed {
             String::new()
         } else {
             prev.map(|g| g.auth_token.clone()).unwrap_or_default()
@@ -419,6 +428,7 @@ fn put_openclaw(request: &Request, state: &ServiceState) -> Response {
         Ok(parsed) => parsed,
         Err(error) => return Response::error(400, &format!("malformed json: {error}")),
     };
+    let _io_guard = lock_config_io();
     let path = state.openclaw_path();
     let existing = match load_existing_for_write(&path) {
         Ok(existing) => existing,
@@ -529,6 +539,7 @@ fn resolve_empty_test_auth(
     allow_empty_override: Option<bool>,
 ) -> (String, String, bool) {
     let mut auth_token = saved_gw
+        .filter(|g| g.gateway_url == effective_url)
         .map(|g| g.auth_token.trim().to_string())
         .unwrap_or_default();
     let device_token = saved_gw
@@ -563,6 +574,7 @@ async fn persist_tested_device_token(
     issued_device_token: &str,
 ) {
     let _guard = state.config_write_lock().lock().await;
+    let _io_guard = lock_config_io();
     let path = state.openclaw_path();
     let Ok(mut settings) = load_openclaw_from(&path) else {
         return;
@@ -784,6 +796,7 @@ async fn persist_imported_gateway(
     default_agent: Option<&str>,
 ) -> Result<(String, String, Value), Response> {
     let _guard = state.config_write_lock().lock().await;
+    let _io_guard = lock_config_io();
     let path = state.openclaw_path();
     let mut settings = load_existing_for_write(&path)?;
     let issued_dt = issued_device_token
@@ -855,10 +868,13 @@ fn normalize_import_gateway_url(req: &ImportProbeRequest) -> Result<(String, Str
         ));
     }
 
-    let (scheme, rest) = if raw_host.len() >= 5 && raw_host[..5].eq_ignore_ascii_case("ws://") {
-        ("ws".to_string(), &raw_host[5..])
-    } else if raw_host.len() >= 6 && raw_host[..6].eq_ignore_ascii_case("wss://") {
-        ("wss".to_string(), &raw_host[6..])
+    let (scheme, rest) = if let Some(rest) = strip_ws_scheme(raw_host) {
+        let scheme = if raw_host.len() - rest.len() == 6 {
+            "wss"
+        } else {
+            "ws"
+        };
+        (scheme.to_string(), rest)
     } else if raw_host.contains("://") {
         return Err(ConfigError::Invalid("scheme must be ws or wss".into()));
     } else {

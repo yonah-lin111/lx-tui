@@ -5,13 +5,43 @@ use crate::app::state::AppState;
 use crate::app::toast::ToastKind;
 use crate::config::openclaw::{LOCAL_GATEWAY_ID, is_loopback_gateway_url};
 use crate::event::AppEvent;
-use crate::openclaw::OpenClawCommand;
 use crate::openclaw::attachments::{pack_attachments, pack_remote_attachments};
+use crate::openclaw::{GatewayOpenClawEvent, OpenClawCommand, OpenClawEvent, OpenClawRpcResult};
 use crate::ui::text;
 
 use super::{OpenClawBridge, persist_device_token_to_disk, sync_cached_device_token};
 
 impl OpenClawBridge {
+    /// 向指定主机回投“客户端缺失/通道已关闭”的 RPC 失败，避免窗格永久卡在加载或提交态。
+    fn emit_rpc_failed(
+        &self,
+        gateway_id: &str,
+        pane: crate::tiling::PaneId,
+        op: &str,
+        session_key: Option<String>,
+        attempt_id: Option<u64>,
+    ) {
+        self.emit_rpc_failed_opt(gateway_id, Some(pane), op, session_key, attempt_id);
+    }
+
+    fn emit_rpc_failed_opt(
+        &self,
+        gateway_id: &str,
+        pane: Option<crate::tiling::PaneId>,
+        op: &str,
+        session_key: Option<String>,
+        attempt_id: Option<u64>,
+    ) {
+        let _ = send_missing_client_failure(
+            &self.event_tx,
+            gateway_id,
+            pane,
+            op,
+            session_key,
+            attempt_id,
+        );
+    }
+
     /// 将 OpenClaw `Effect` 分派到对应主机的后台 Gateway 客户端或阻塞工作线程。
     pub fn dispatch(&self, state: &AppState, effect: &Effect) {
         match effect {
@@ -27,7 +57,7 @@ impl OpenClawBridge {
             } => {
                 let resolved_agent = non_empty_string(agent_id);
                 if attachment_paths.is_empty() {
-                    self.send_command(
+                    let sent = self.send_command(
                         gateway_id,
                         OpenClawCommand::SendChat {
                             session_key: session_key.clone(),
@@ -38,10 +68,26 @@ impl OpenClawBridge {
                             idempotency_key: Some(idempotency_key.clone()),
                         },
                     );
+                    if !sent {
+                        self.emit_rpc_failed(
+                            gateway_id,
+                            *pane,
+                            "chat.send",
+                            Some(session_key.clone()),
+                            None,
+                        );
+                    }
                     return;
                 }
 
                 let Some(client) = self.client_for(gateway_id) else {
+                    self.emit_rpc_failed(
+                        gateway_id,
+                        *pane,
+                        "chat.send",
+                        Some(session_key.clone()),
+                        None,
+                    );
                     return;
                 };
                 let is_local = is_gateway_local(state, gateway_id);
@@ -62,6 +108,8 @@ impl OpenClawBridge {
                 let event_tx = self.event_tx.clone();
                 let policy = state.openclaw.policy_for(gateway_id);
                 let pane = *pane;
+                let session_key_for_failure = session_key.clone();
+                let gateway_id = gateway_id.clone();
                 let session_key = session_key.clone();
                 let message = message.clone();
                 let attachment_paths = attachment_paths.clone();
@@ -86,14 +134,23 @@ impl OpenClawBridge {
                                 message: notice,
                             });
                         }
-                        client.send(OpenClawCommand::SendChat {
+                        if !client.send(OpenClawCommand::SendChat {
                             session_key,
                             agent_id: resolved_agent,
                             message: prepared.message,
                             attachments: prepared.attachments,
                             queue_mode,
                             idempotency_key: Some(idempotency_key),
-                        });
+                        }) {
+                            let _ = send_missing_client_failure(
+                                &event_tx,
+                                &gateway_id,
+                                Some(pane),
+                                "chat.send",
+                                Some(session_key_for_failure),
+                                None,
+                            );
+                        }
                     } else {
                         match pack_remote_attachments(message, &attachment_paths, &policy) {
                             Ok(prepared) => {
@@ -110,14 +167,23 @@ impl OpenClawBridge {
                                             });
                                     }
                                 }
-                                client.send(OpenClawCommand::SendChat {
+                                if !client.send(OpenClawCommand::SendChat {
                                     session_key,
                                     agent_id: resolved_agent,
                                     message: prepared.message,
                                     attachments: prepared.attachments,
                                     queue_mode,
                                     idempotency_key: Some(idempotency_key),
-                                });
+                                }) {
+                                    let _ = send_missing_client_failure(
+                                        &event_tx,
+                                        &gateway_id,
+                                        Some(pane),
+                                        "chat.send",
+                                        Some(session_key_for_failure),
+                                        None,
+                                    );
+                                }
                             }
                             Err(failures) => {
                                 let reason = failures
@@ -139,14 +205,25 @@ impl OpenClawBridge {
                 gateway_id,
                 pane,
                 agent_id,
+                attempt_id,
             } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::CreateSession {
                         pane: Some(*pane),
                         agent_id: non_empty_string(agent_id),
+                        attempt_id: *attempt_id,
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed(
+                        gateway_id,
+                        *pane,
+                        "sessions.create",
+                        None,
+                        Some(*attempt_id),
+                    );
+                }
             }
             Effect::OpenClawAbort {
                 gateway_id,
@@ -183,7 +260,7 @@ impl OpenClawBridge {
                 silent,
                 fallback_new_session_on_missing: _,
             } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::LoadHistory {
                         pane: Some(*pane),
@@ -193,60 +270,107 @@ impl OpenClawBridge {
                         silent: *silent,
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed(
+                        gateway_id,
+                        *pane,
+                        "chat.history",
+                        Some(session_key.clone()),
+                        None,
+                    );
+                }
             }
             Effect::OpenClawPatchSession {
                 gateway_id,
-                pane: _,
+                pane,
                 session_key,
                 label,
                 model,
             } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::PatchSession {
+                        pane: Some(*pane),
                         key: session_key.clone(),
                         label: label.clone(),
                         model: model.clone(),
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed(
+                        gateway_id,
+                        *pane,
+                        "sessions.patch",
+                        Some(session_key.clone()),
+                        None,
+                    );
+                }
             }
             Effect::OpenClawDeleteSession {
                 gateway_id,
-                pane: _,
+                pane,
                 session_key,
             } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::DeleteSession {
+                        pane: Some(*pane),
                         key: session_key.clone(),
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed(
+                        gateway_id,
+                        *pane,
+                        "sessions.delete",
+                        Some(session_key.clone()),
+                        None,
+                    );
+                }
             }
             Effect::OpenClawResetSession {
                 gateway_id,
-                pane: _,
+                pane,
                 session_key,
                 agent_id,
             } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::ResetSession {
                         key: session_key.clone(),
                         agent_id: non_empty_opt(agent_id.as_deref()),
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed(
+                        gateway_id,
+                        *pane,
+                        "sessions.reset",
+                        Some(session_key.clone()),
+                        None,
+                    );
+                }
             }
             Effect::OpenClawCompactSession {
                 gateway_id,
-                pane: _,
+                pane,
                 session_key,
             } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::CompactSession {
                         key: session_key.clone(),
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed(
+                        gateway_id,
+                        *pane,
+                        "sessions.compact",
+                        Some(session_key.clone()),
+                        None,
+                    );
+                }
             }
             Effect::OpenClawRewindSession {
                 gateway_id,
@@ -273,7 +397,7 @@ impl OpenClawBridge {
                 entry_id,
                 refill_text: _,
             } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::ForkSession {
                         pane: Some(*pane),
@@ -282,6 +406,15 @@ impl OpenClawBridge {
                         entry_id: entry_id.clone(),
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed(
+                        gateway_id,
+                        *pane,
+                        "sessions.fork",
+                        Some(session_key.clone()),
+                        None,
+                    );
+                }
             }
             Effect::OpenClawRefreshMentionCatalog {
                 gateway_id,
@@ -298,74 +431,137 @@ impl OpenClawBridge {
                 self.send_command(gateway_id, OpenClawCommand::RefreshTasksAndCron);
             }
             Effect::OpenClawLoadCronRuns { gateway_id, job_id } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::LoadCronRuns {
                         job_id: job_id.clone(),
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed_opt(
+                        gateway_id,
+                        feedback_pane(state),
+                        "cron.runs",
+                        None,
+                        None,
+                    );
+                }
             }
             Effect::OpenClawCancelTask {
                 gateway_id,
                 task_id,
             } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::CancelTask {
                         task_id: task_id.clone(),
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed_opt(
+                        gateway_id,
+                        feedback_pane(state),
+                        "tasks.cancel",
+                        None,
+                        None,
+                    );
+                }
             }
             Effect::OpenClawRetryTask {
                 gateway_id,
                 task_id,
             } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::RetryTask {
                         task_id: task_id.clone(),
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed_opt(
+                        gateway_id,
+                        feedback_pane(state),
+                        "tasks.retry",
+                        None,
+                        None,
+                    );
+                }
             }
             Effect::OpenClawDismissTask {
                 gateway_id,
                 task_id,
             } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::DismissTask {
                         task_id: task_id.clone(),
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed_opt(
+                        gateway_id,
+                        feedback_pane(state),
+                        "tasks.dismiss",
+                        None,
+                        None,
+                    );
+                }
             }
             Effect::OpenClawRunCronNow { gateway_id, job_id } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::RunCronNow {
                         job_id: job_id.clone(),
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed_opt(
+                        gateway_id,
+                        feedback_pane(state),
+                        "cron.run",
+                        None,
+                        None,
+                    );
+                }
             }
             Effect::OpenClawToggleCron {
                 gateway_id,
                 job_id,
                 enabled,
             } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::ToggleCron {
                         job_id: job_id.clone(),
                         enabled: *enabled,
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed_opt(
+                        gateway_id,
+                        feedback_pane(state),
+                        "cron.update",
+                        None,
+                        None,
+                    );
+                }
             }
             Effect::OpenClawRemoveCron { gateway_id, job_id } => {
-                self.send_command(
+                let sent = self.send_command(
                     gateway_id,
                     OpenClawCommand::RemoveCron {
                         job_id: job_id.clone(),
                     },
                 );
+                if !sent {
+                    self.emit_rpc_failed_opt(
+                        gateway_id,
+                        feedback_pane(state),
+                        "cron.remove",
+                        None,
+                        None,
+                    );
+                }
             }
             Effect::OpenClawResolveApproval {
                 gateway_id,
@@ -433,6 +629,42 @@ impl OpenClawBridge {
             _ => {}
         }
     }
+}
+
+fn send_missing_client_failure(
+    event_tx: &tokio::sync::mpsc::UnboundedSender<AppEvent>,
+    gateway_id: &str,
+    pane: Option<crate::tiling::PaneId>,
+    op: &str,
+    session_key: Option<String>,
+    attempt_id: Option<u64>,
+) -> Result<(), ()> {
+    event_tx
+        .send(AppEvent::OpenClaw(GatewayOpenClawEvent {
+            gateway_id: gateway_id.to_string(),
+            event: OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+                pane,
+                op: op.to_string(),
+                session_key,
+                attempt_id,
+                message: "Gateway is not connected".to_string(),
+            }),
+        }))
+        .map_err(|_| ())
+}
+
+/// 任务/定时 RPC 没有绑定窗格：优先用 Tasks 模态的源窗格，其次当前聚焦的 Automation 窗格。
+fn feedback_pane(state: &AppState) -> Option<crate::tiling::PaneId> {
+    if let Some(crate::app::overlay::Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref()
+        && state.pane_anywhere(dialog.source_pane).is_some()
+    {
+        return Some(dialog.source_pane);
+    }
+    let active = state.active_tab().layout.focus();
+    state
+        .pane_anywhere(active)
+        .filter(|pane| pane.lx.entry == crate::app::state::LxEntry::Automation)
+        .map(|_| active)
 }
 
 fn is_gateway_local(state: &AppState, gateway_id: &str) -> bool {

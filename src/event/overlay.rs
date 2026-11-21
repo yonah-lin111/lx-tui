@@ -476,6 +476,16 @@ pub(crate) fn handle_overlay_click(
             }
             None
         }
+        Some(Overlay::OpenClawTasks(dialog)) => {
+            let now_ms = ui::main_content::lx::current_epoch_ms();
+            let hit = ui::overlay::tasks_hit_at(screen, state, dialog, now_ms, column, row);
+            let (current_start, max_scroll) =
+                ui::overlay::compute_tasks_layout(screen, state, dialog, now_ms)
+                    .map(|layout| (layout.start, layout.max_scroll))
+                    .unwrap_or((0, 0));
+            update::apply_openclaw_tasks_hit(state, hit, current_start, max_scroll);
+            None
+        }
         None => None,
     }
 }

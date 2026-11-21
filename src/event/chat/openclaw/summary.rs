@@ -87,7 +87,24 @@ pub fn build_runtime_summary(state: &AppState) -> OpenClawRuntimeSummary {
         };
         let status = rt_opt.map_or(&fallback_status, |rt| &rt.status);
         let connected = rt_opt.is_some_and(|rt| rt.is_connected());
-        let (status_label, detail) = summarize_status(status);
+        // 未开启后台常驻时，启用中的主机在 Automation 关闭期间处于按需待命而非禁用。
+        let parked_idle = state.openclaw_config.enabled
+            && profile.enabled
+            && !state.openclaw_config.background_connect
+            && matches!(
+                status,
+                OpenClawConnStatus::Disconnected(
+                    OpenClawDisconnectReason::Disabled | OpenClawDisconnectReason::NotConfigured
+                )
+            );
+        let (status_label, detail) = if parked_idle {
+            (
+                "idle".to_string(),
+                Some("Idle (connects when Automation opens)".to_string()),
+            )
+        } else {
+            summarize_status(status)
+        };
         let (pairing_required, pairing_request_id, pairing_device_id) = match status {
             OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::PairingRequired {
                 request_id,

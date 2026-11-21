@@ -239,6 +239,7 @@ async fn live_remote_lan_gateway_connect_and_attachments_chat() {
     client.send(OpenClawCommand::CreateSession {
         pane: None,
         agent_id: Some(agent_id.clone()),
+        attempt_id: 1,
     });
     let session_key = tokio::time::timeout(EVENT_TIMEOUT, async {
         loop {
@@ -340,6 +341,7 @@ async fn live_remote_lan_gateway_connect_and_attachments_chat() {
 
     // 5. 清理远端临时会话与本地临时文件。
     client.send(OpenClawCommand::DeleteSession {
+        pane: None,
         key: session_key.clone(),
     });
     let _ = tokio::time::timeout(Duration::from_secs(10), async {

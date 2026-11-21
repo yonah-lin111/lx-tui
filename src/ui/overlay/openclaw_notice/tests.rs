@@ -85,6 +85,52 @@ fn notice_modal_rect_matches_responsive_breakpoints() {
 }
 
 #[test]
+fn tiny_screen_renders_visible_too_small_fallback_instead_of_invisible_modal() {
+    let screen = Rect::new(0, 0, 20, 8);
+    let notices = vec![make_notice(
+        1,
+        OpenClawNoticeKind::CronFinished,
+        "job",
+        "body",
+    )];
+    let dialog = OpenClawNoticeDialog::new(None);
+    assert!(compute_notice_layout(screen, &notices, &dialog, NOW_MS).is_none());
+    let (lines, buf) = draw(screen, &notices, &dialog);
+    let joined = lines.join("\n");
+    assert!(joined.contains("Too small (Esc)"), "{joined}");
+    assert!(buf[(0, 0)].modifier.contains(Modifier::DIM));
+}
+
+#[test]
+fn narrow_header_omits_inline_buttons_but_keeps_title_readable() {
+    // 32×10 是最小模态：内容宽 25 列，行内按钮需要 28 列才放得下。
+    let screen = Rect::new(0, 0, 32, 10);
+    let mut notice = make_notice(
+        1,
+        OpenClawNoticeKind::TaskFailed,
+        "abcdefghijklmnopqrst",
+        "body",
+    );
+    notice.gateway_name = "lab-mac-mini".to_string();
+    let notices = vec![notice];
+    let dialog = OpenClawNoticeDialog::new(None);
+    let layout = compute_notice_layout(screen, &notices, &dialog, NOW_MS).expect("layout");
+    assert!(
+        layout.items[0].inline_open_rect.is_none(),
+        "窄宽必须省略行内 [ Open ]"
+    );
+    assert!(layout.items[0].inline_dismiss_rect.is_none());
+
+    let (lines, _) = draw(screen, &notices, &dialog);
+    let joined = lines.join("\n");
+    assert!(joined.contains("OpenClaw Notices"), "{joined}");
+    assert!(
+        joined.contains("abcdefghi"),
+        "标题必须至少保留 10 列可读预算: {joined}"
+    );
+}
+
+#[test]
 fn format_relative_time_formats_seconds_minutes_hours_days_and_future() {
     assert_eq!(format_relative_time_ms(NOW_MS, NOW_MS), "just now");
     assert_eq!(format_relative_time_ms(NOW_MS - 45_000, NOW_MS), "just now");

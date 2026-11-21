@@ -434,6 +434,10 @@ fn protocol_parsers_handle_schema_variations_defensively() {
     assert!(tasks[0].can_retry);
     assert!(!tasks[0].can_cancel);
     assert_eq!(tasks[0].progress.as_deref(), Some("Running automation."));
+    assert!(
+        tasks[0].summary.is_none(),
+        "终态失败任务不把 progressSummary 误当作终态 summary"
+    );
     assert_eq!(tasks[0].started_at_ms, Some(1795153458460i64));
     assert_eq!(tasks[0].updated_at_ms, Some(1795153458724i64));
 
@@ -461,6 +465,28 @@ fn protocol_parsers_handle_schema_variations_defensively() {
 
     let req = build_connect_request("id-1".into(), "tok");
     assert!(matches!(req, WireFrame::Request { method, .. } if method == "connect"));
+}
+
+#[test]
+fn task_rows_treat_extended_active_statuses_and_us_canceled_spelling() {
+    let tasks = parse_tasks_list(Some(&json!({
+        "tasks": [
+            { "id": "t-running", "status": "active" },
+            { "id": "t-starting", "status": "starting" },
+            { "id": "t-in-progress", "status": "in_progress" },
+            { "id": "t-canceled", "status": "canceled" },
+            { "id": "t-cancelled", "status": "cancelled" }
+        ]
+    })));
+
+    for task in &tasks[..3] {
+        assert!(task.can_cancel, "{} should be active", task.id);
+        assert!(!task.can_retry, "{} should not be retryable", task.id);
+    }
+    for task in &tasks[3..] {
+        assert!(!task.can_cancel, "{} should be terminal", task.id);
+        assert!(task.can_retry, "{} should be retryable", task.id);
+    }
 }
 
 #[test]

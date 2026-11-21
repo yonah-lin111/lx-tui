@@ -196,16 +196,28 @@ pub fn parse_task_row(val: &Value) -> Option<OpenClawTaskRow> {
     let status = first_str(val, &["status", "state"]).unwrap_or_else(|| "unknown".to_string());
     let agent_id = first_str(val, &["agentId", "agent_id"]);
     let session_key = first_str(val, &["sessionKey", "session_key"]);
+    let lower_status = status.to_ascii_lowercase();
+    // 与任务面板的 `is_active_task_status` 保持同一活跃集合。
+    let is_active = matches!(
+        lower_status.as_str(),
+        "running" | "queued" | "pending" | "active" | "in_progress" | "starting"
+    );
     let summary = first_str(
         val,
         &[
+            "terminalSummary",
+            "error",
+            "errorMessage",
             "summary",
             "lastMessage",
             "message",
-            "error",
-            "progressSummary",
         ],
-    );
+    )
+    .or_else(|| {
+        is_active
+            .then(|| first_str(val, &["progressSummary"]))
+            .flatten()
+    });
     let progress = parse_progress_text(val.get("progress").or_else(|| val.get("progressSummary")));
     let started_at_ms = first_i64(
         val,
@@ -215,14 +227,10 @@ pub fn parse_task_row(val: &Value) -> Option<OpenClawTaskRow> {
         val,
         &["updatedAtMs", "updatedAt", "finishedAtMs", "endedAt"],
     );
-    let lower_status = status.to_ascii_lowercase();
-    let can_cancel = first_bool(val, &["canCancel", "can_cancel"]).unwrap_or(matches!(
-        lower_status.as_str(),
-        "running" | "queued" | "pending"
-    ));
+    let can_cancel = first_bool(val, &["canCancel", "can_cancel"]).unwrap_or(is_active);
     let can_retry = first_bool(val, &["canRetry", "can_retry"]).unwrap_or(matches!(
         lower_status.as_str(),
-        "failed" | "error" | "cancelled"
+        "failed" | "error" | "cancelled" | "canceled"
     ));
 
     Some(OpenClawTaskRow {

@@ -556,6 +556,8 @@ pub enum Effect {
         gateway_id: String,
         pane: crate::tiling::PaneId,
         agent_id: String,
+        /// 创建尝试序号：仅匹配窗格最新 `pending_create_attempt_id` 的回执才生效。
+        attempt_id: u64,
     },
     /// 中止 OpenClaw 会话当前运行（`/stop` 或切换入口/Agent）。
     OpenClawAbort {

@@ -113,10 +113,17 @@ fn entry_switching_isolation_and_shell_mention_rules() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     let _ = handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::RpcResult(
             OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
                 pane: Some(pane),
                 key: "agent:main:s1".into(),
                 session: None,
@@ -188,20 +195,49 @@ fn offline_send_preserves_draft_and_shows_toast() {
 fn session_crud_and_main_protection() {
     let (mut state, pane) = automation_state();
 
-    // /new
+    // /new：仅清空视图并解绑会话，不立即向 OpenClaw 创建远端对话
     assert!(apply_slash_command(&mut state, pane, SlashCommand::New));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::OpenClawCreateSession { .. })),
+        "/new 不得立即触发 OpenClawCreateSession"
+    );
+    let after_new = state.pane_anywhere(pane).expect("pane");
+    assert!(after_new.lx.chat.session_id.is_none());
+    assert!(!after_new.lx.openclaw.pending_create_session);
+
+    // /new 后先用 /model 切模型，再发首条消息 -> 此时才触发 OpenClawCreateSession；
+    // SessionCreated 回执后自动 patch 选定模型并续发消息
+    assert!(super::finish_openclaw_model_selection(
+        &mut state,
+        pane,
+        crate::config::ai::ModelSelection {
+            provider: "anthropic".into(),
+            model: "anthropic/claude-4.5".into(),
+            variant: None,
+        },
+    ));
+    assert!(
+        state.effects.is_empty(),
+        "未绑定会话前切模型只暂存 model_override"
+    );
+    type_str(&mut state, "hello lazy create");
+    apply_lx_input(&mut state, LxInput::Enter);
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawCreateSession { gateway_id, pane: p, agent_id }
+        Effect::OpenClawCreateSession { gateway_id, pane: p, agent_id, .. }
             if gateway_id == LOCAL_GATEWAY_ID && *p == pane && agent_id == "main"
     )));
     state.effects.clear();
 
-    // SessionCreated 绑定会话
+    // SessionCreated 绑定会话，补发暂存的 model_override，并自动续发首条消息
     assert!(handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::RpcResult(
             OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
                 pane: Some(pane),
                 key: "agent:main:work-1".into(),
                 session: Some(OpenClawSessionRow {
@@ -220,6 +256,28 @@ fn session_crud_and_main_protection() {
             }
         ))
     ));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawPatchSession { session_key, model: Some(m), .. }
+            if session_key == "agent:main:work-1" && m == "anthropic/claude-4.5"
+    )));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawSend { session_key, message, .. }
+            if session_key == "agent:main:work-1" && message == "hello lazy create"
+    )));
+    // 结束首轮流式，恢复空闲后再测 /rename /delete /reset /compact
+    assert!(handle_openclaw_event(
+        &mut state,
+        local_event(OpenClawEvent::ChatTerminal {
+            session_key: "agent:main:work-1".into(),
+            run_id: String::new(),
+            outcome: ChatTerminalOutcome::Final,
+            usage: None,
+            final_text: Some("ok".into()),
+        })
+    ));
+    state.effects.clear();
     let sid = format_openclaw_session_id(LOCAL_GATEWAY_ID, "agent:main:work-1");
     assert_eq!(
         state
@@ -293,10 +351,17 @@ fn streaming_projection_delta_thinking_tool_plan_and_terminal() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::RpcResult(
             OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
                 pane: Some(pane),
                 key: "agent:main:stream-1".into(),
                 session: None,
@@ -417,10 +482,17 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::RpcResult(
             OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
                 pane: Some(pane),
                 key: "agent:main:q1".into(),
                 session: None,
@@ -645,10 +717,17 @@ fn automation_slash_commands_only_expose_core_12_and_passthrough_others() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::RpcResult(
             OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
                 pane: Some(pane),
                 key: "agent:main:cmd-1".into(),
                 session: None,
@@ -724,10 +803,17 @@ fn approval_and_ask_roundtrip_effects() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::RpcResult(
             OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
                 pane: Some(pane),
                 key: "agent:main:app-1".into(),
                 session: None,
@@ -805,10 +891,17 @@ fn first_send_clamps_title_and_ignores_bloated_derived_title() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::RpcResult(
             OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
                 pane: Some(pane),
                 key: "agent:main:title-1".into(),
                 session: Some(OpenClawSessionRow {
@@ -930,10 +1023,17 @@ fn chat_final_renders_gateway_injected_reply_without_prior_deltas() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::RpcResult(
             OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
                 pane: Some(pane),
                 key: "agent:main:cmd-reply".into(),
                 session: None,
@@ -970,10 +1070,17 @@ fn only_model_opens_picker_and_models_passes_through() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::RpcResult(
             OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
                 pane: Some(pane),
                 key: "agent:main:models-1".into(),
                 session: None,
@@ -1235,10 +1342,17 @@ fn outgoing_message_rewrites_refer_skill_and_mcp_while_keeping_local_chips() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::RpcResult(
             OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
                 pane: Some(pane),
                 key: "agent:main:mentions-1".into(),
                 session: None,

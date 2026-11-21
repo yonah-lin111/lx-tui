@@ -223,6 +223,29 @@ fn narrow_divider_degrades_meta_before_hiding_collapse_button() {
     assert!(narrow_line.contains("├todo─"), "{narrow_line}");
     assert!(!narrow_line.contains("[~]"), "{narrow_line}");
     assert!(narrow_line.contains("[▼]"), "{narrow_line}");
+
+    // 3. 恰好 4 列可用（divider 宽 4，无折叠按钮）：`avail == base_w` 仍必须渲染 `todo`。
+    let exact_panel = Rect::new(0, 0, 6, 6);
+    let exact_divider = Rect::new(1, 3, 4, 1);
+    let exact_layout = bound_todo_layout(&resolved, 4);
+    let mut exact_buf = Buffer::empty(exact_panel);
+    render(
+        &mut exact_buf,
+        &TodoBarRender {
+            panel: exact_panel,
+            divider: exact_divider,
+            area: Some(Rect::new(1, 4, 4, 1)),
+            resolved: &resolved,
+            layout: &exact_layout,
+            scroll: 0,
+            visible_rows: 1,
+            collapsed: false,
+            focused: false,
+            hover: None,
+        },
+    );
+    let exact_line = line_string(&exact_buf, exact_panel, exact_divider.y);
+    assert!(exact_line.contains("├todo┤"), "{exact_line}");
 }
 
 #[test]

@@ -196,7 +196,7 @@ fn render_divider_title(
     let avail = usize::from(limit_x.saturating_sub(start_x));
     let title_core = text::PROMPT_TODO_SECTION_LABEL.trim();
     let base_w = title_core.width();
-    if avail <= base_w {
+    if avail < base_w {
         return;
     }
     let sep = text::IDENTITY_SEPARATOR;

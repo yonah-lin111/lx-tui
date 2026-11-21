@@ -34,6 +34,8 @@ pub struct OpenClawNoticeDialog {
     pub hovered_row: Option<usize>,
     /// 当前鼠标悬停的交互按钮。
     pub hovered_action: Option<OpenClawNoticeHit>,
+    /// 滚动条 thumb 拖拽抓取偏移（按下 thumb 时登记，松开清空）。
+    pub scroll_drag: Option<u16>,
 }
 
 impl OpenClawNoticeDialog {
@@ -46,6 +48,7 @@ impl OpenClawNoticeDialog {
             manual_scroll: false,
             hovered_row: None,
             hovered_action: None,
+            scroll_drag: None,
         }
     }
 

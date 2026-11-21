@@ -1,8 +1,9 @@
 //! OpenClaw 历史重载、`inFlightRun` 恢复与 `/rewind` / `/fork` 单元测试。
 
+use crate::app::actions::LxInput;
 use crate::app::effects::Effect;
 use crate::app::state::{RequestState, RewindAction, SlashCommand, SlashPanel};
-use crate::app::update::{apply_slash_command, handle_openclaw_event};
+use crate::app::update::{apply_lx_input, apply_slash_command, handle_openclaw_event};
 use crate::openclaw::{
     ChatTerminalOutcome, OpenClawEvent, OpenClawHistoryMessage, OpenClawHistoryPage,
     OpenClawHistoryTool, OpenClawInFlightRun, OpenClawRpcResult, OpenClawSessionRow, OpenClawUsage,
@@ -211,6 +212,13 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
         state.pane_anywhere(pane).expect("pane").lx.input,
         "Second question"
     );
+    // 模拟回退后的历史重载完成，再执行 /fork（加载期间 P2-5 守卫会拦截会话命令）。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .loading_session = false;
 
     // /fork 并切换至新会话
     assert!(super::session::fork_openclaw_session(
@@ -578,8 +586,22 @@ fn unified_resume_lists_all_agents_and_switches_agent_cleanly() {
         "main"
     );
 
-    // 1. `/resume` 发出全 Agent 会话列表请求（agent_id: None）
+    // 1. `/resume` 先打开第一级 OpenClaw 主机选择面板（即使单主机也经此步，展示 IP:Port 与状态），回车后请求 sessions.list
     assert!(apply_slash_command(&mut state, pane, SlashCommand::Resume));
+    assert!(
+        state.effects.is_empty(),
+        "第一级主机面板尚未发 sessions.list"
+    );
+    let Some(SlashPanel::OpenClawResumeHost(host_panel)) =
+        state.pane_anywhere(pane).expect("pane").lx.slash.as_ref()
+    else {
+        panic!("expected OpenClawResumeHost panel");
+    };
+    assert_eq!(host_panel.entries.len(), 1);
+    assert_eq!(host_panel.entries[0].address, "127.0.0.1:18789");
+    assert_eq!(host_panel.entries[0].status_tag, "connected");
+
+    apply_lx_input(&mut state, LxInput::Enter);
     assert!(state.effects.iter().any(|e| matches!(
         e,
         Effect::OpenClawListSessions { pane: p, agent_id: None, .. } if *p == pane

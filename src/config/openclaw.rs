@@ -22,6 +22,9 @@ use super::{ConfigError, user_data_root};
 
 /// 进程内临时文件序号，保证并发保存不会互相覆盖。
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+/// 进程级 `openclaw.json` 读改写互斥锁（配置保存与设置服务共用）。
+static OPENCLAW_CONFIG_IO_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> =
+    std::sync::OnceLock::new();
 
 /// 内置本机 OpenClaw Gateway 固定 ID。
 pub const LOCAL_GATEWAY_ID: &str = "local";
@@ -76,6 +79,11 @@ impl OpenClawGatewayProfile {
     pub fn is_loopback(&self) -> bool {
         is_loopback_gateway_url(&self.gateway_url)
     }
+
+    /// 提取供 UI 展示的 `host:port`（去掉 `ws://`/`wss://`、用户信息与路径）。
+    pub fn address_display(&self) -> String {
+        gateway_address_display(&self.gateway_url)
+    }
 }
 
 /// `config/openclaw.json` 中的多主机 OpenClaw 客户端配置。
@@ -91,7 +99,7 @@ pub struct OpenClawSettings {
     pub desktop_notifications: bool,
     /// 应用聚焦时是否展示/收纳应用内提醒。
     pub in_app_alerts: bool,
-    /// 启动后是否维持常驻后台连接。
+    /// 启动后是否维持常驻后台连接（默认关闭，仅进入 Automation 窗格时自动连接全部启用主机）。
     pub background_connect: bool,
     /// 兼容旧版单机字段（反序列化旧配置或测试结构体字面量升级用，序列化写出时跳过）。
     #[serde(default, skip_serializing)]
@@ -112,7 +120,7 @@ impl Default for OpenClawSettings {
             gateways: vec![OpenClawGatewayProfile::default()],
             desktop_notifications: true,
             in_app_alerts: true,
-            background_connect: true,
+            background_connect: false,
             gateway_url: DEFAULT_GATEWAY_URL.to_string(),
             auth_token: String::new(),
             default_agent: String::new(),
@@ -142,7 +150,7 @@ impl Default for RawOpenClawSettings {
             gateways: None,
             desktop_notifications: true,
             in_app_alerts: true,
-            background_connect: true,
+            background_connect: false,
             gateway_url: DEFAULT_GATEWAY_URL.to_string(),
             auth_token: String::new(),
             default_agent: String::new(),
@@ -309,6 +317,11 @@ pub fn openclaw_config_path() -> Result<PathBuf, ConfigError> {
     Ok(user_data_root()?.join("config").join("openclaw.json"))
 }
 
+/// 返回进程级 `openclaw.json` 读改写互斥锁（配置与设置服务必须共用）。
+pub fn openclaw_config_io_lock() -> &'static std::sync::Mutex<()> {
+    OPENCLAW_CONFIG_IO_LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
 /// 载入用户 `config/openclaw.json`；文件缺失或 HOME 不可用时返回默认配置。
 ///
 /// 文件存在但 JSON 损坏或字段非法时返回 `Err(ConfigError)`。
@@ -344,7 +357,7 @@ pub fn save_openclaw(settings: &OpenClawSettings) -> Result<(), ConfigError> {
     save_openclaw_to(&path, settings)
 }
 
-/// 校验并原子保存 OpenClaw 配置到指定路径（先收紧临时文件至 0600 再替换，消除竞态窗口）。
+/// 校验并原子保存 OpenClaw 配置到指定路径（先创建 0600 临时文件再替换，消除竞态窗口）。
 pub fn save_openclaw_to(path: &Path, settings: &OpenClawSettings) -> Result<(), ConfigError> {
     validate(settings)?;
     let normalized = settings.clone().normalize();
@@ -370,16 +383,20 @@ pub(super) fn write_private_file_atomic(path: &Path, body: &str) -> Result<(), C
     let temp = path.with_file_name(format!(".{name}.tmp.{}.{seq}", std::process::id()));
 
     let write_res = (|| -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&temp)?;
+        let mut file = match crate::platform::create_private_file(&temp) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                // 进程号复用等场景下可能残留同名临时文件：清理后独占重建。
+                std::fs::remove_file(&temp)?;
+                crate::platform::create_private_file(&temp)?
+            }
+            Err(error) => return Err(error),
+        };
         file.write_all(body.as_bytes())?;
         file.sync_all()?;
         Ok(())
     })();
     if let Err(error) = write_res {
-        let _ = std::fs::remove_file(&temp);
-        return Err(ConfigError::Io(error));
-    }
-    if let Err(error) = crate::platform::restrict_file_permissions(&temp) {
         let _ = std::fs::remove_file(&temp);
         return Err(ConfigError::Io(error));
     }
@@ -485,6 +502,15 @@ pub fn is_valid_gateway_id(id: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
 }
 
+/// 去掉 `ws://` / `wss://` 前缀（ASCII 大小写不敏感，按字符边界安全截取）。
+pub fn strip_ws_scheme(raw: &str) -> Option<&str> {
+    ["ws://", "wss://"].iter().find_map(|prefix| {
+        raw.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+            .then(|| &raw[prefix.len()..])
+    })
+}
+
 /// 唯一真源：判断目标 WebSocket URL 是否指向本机 loopback。
 pub fn is_loopback_gateway_url(raw: &str) -> bool {
     let Some(host) = extract_gateway_host(raw) else {
@@ -495,23 +521,30 @@ pub fn is_loopback_gateway_url(raw: &str) -> bool {
         .to_ascii_lowercase();
     lower == "localhost"
         || lower.ends_with(".localhost")
-        || lower
-            .parse::<std::net::Ipv6Addr>()
-            .is_ok_and(|ip| ip.is_loopback())
+        || lower.parse::<std::net::Ipv6Addr>().is_ok_and(|ip| {
+            ip.to_ipv4_mapped()
+                .map_or(ip.is_loopback(), |v4| v4.is_loopback())
+        })
         || lower
             .parse::<std::net::Ipv4Addr>()
             .is_ok_and(|ip| ip.is_loopback())
 }
 
-fn extract_gateway_host(raw: &str) -> Option<&str> {
+/// 提取用于界面展示的 `host:port`（去掉 `ws://` / `wss://`、用户信息与路径）。
+pub fn gateway_address_display(raw: &str) -> String {
     let trimmed = raw.trim();
-    let rest = if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("ws://") {
-        &trimmed[5..]
-    } else if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("wss://") {
-        &trimmed[6..]
-    } else {
-        return None;
+    let Some(rest) = strip_ws_scheme(trimmed) else {
+        return trimmed.to_string();
     };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    host_port.to_string()
+}
+
+fn extract_gateway_host(raw: &str) -> Option<&str> {
+    let rest = strip_ws_scheme(raw.trim())?;
     let authority = rest.split(['/', '?', '#']).next()?;
     let host_port = authority
         .rsplit_once('@')
@@ -594,12 +627,18 @@ pub fn token_preview(token: &str) -> Option<String> {
         return None;
     }
     let chars: Vec<char> = trimmed.chars().collect();
-    if chars.len() >= 8 {
-        let first4: String = chars.iter().take(4).collect();
-        let last4: String = chars[chars.len() - 4..].iter().collect();
-        Some(format!("{first4}...{last4}"))
-    } else {
-        Some("••••".to_string())
+    match chars.len() {
+        0..=11 => Some("••••".to_string()),
+        12..=15 => {
+            let first2: String = chars.iter().take(2).collect();
+            let last2: String = chars[chars.len() - 2..].iter().collect();
+            Some(format!("{first2}...{last2}"))
+        }
+        _ => {
+            let first4: String = chars.iter().take(4).collect();
+            let last4: String = chars[chars.len() - 4..].iter().collect();
+            Some(format!("{first4}...{last4}"))
+        }
     }
 }
 
@@ -747,12 +786,9 @@ fn has_whitespace_or_control(value: &str) -> bool {
 }
 
 pub(crate) fn validate_gateway_url(url: &str) -> Result<(), ConfigError> {
-    let rest = url
-        .strip_prefix("ws://")
-        .or_else(|| url.strip_prefix("wss://"))
-        .ok_or_else(|| {
-            ConfigError::Invalid("gateway_url must start with ws:// or wss://".into())
-        })?;
+    let rest = strip_ws_scheme(url).ok_or_else(|| {
+        ConfigError::Invalid("gateway_url must start with ws:// or wss://".into())
+    })?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host_port = authority
         .rsplit_once('@')

@@ -32,18 +32,21 @@ mod multi_host_tests;
 #[cfg(test)]
 mod regression_tests;
 #[cfg(test)]
+mod review_fixes_tests;
+#[cfg(test)]
 mod tasks_tests;
 #[cfg(test)]
 mod tests;
 
-pub use events::handle_openclaw_event;
+pub use events::{handle_openclaw_event, reconcile_removed_openclaw_gateways};
 pub use history::on_openclaw_history_loaded;
 pub use mentions::{extract_openclaw_attachment_paths, sync_openclaw_mention_for_pane};
 use mentions::{reference_root_for_pane, rewrite_openclaw_outgoing_mentions};
 pub use session::{
     compact_openclaw_session, confirm_openclaw_rewind, delete_openclaw_session,
     finish_openclaw_model_selection, fork_openclaw_session, new_openclaw_session,
-    open_agent_picker, open_openclaw_history, open_openclaw_model_picker, open_openclaw_rewind,
+    open_agent_picker, open_openclaw_history, open_openclaw_history_for_gateway,
+    open_openclaw_model_picker, open_openclaw_resume_hosts, open_openclaw_rewind,
     rename_openclaw_session, reset_openclaw_session,
 };
 
@@ -80,10 +83,16 @@ pub fn apply_openclaw_status(
     lx.chat.status.streaming = lx.chat.request.is_busy() || lx.chat.status.streaming;
 }
 
-/// 解析窗格当前生效的 OpenClaw Gateway ID。
+/// 解析窗格当前生效的 OpenClaw Gateway ID（配置中不存在时回退默认主机）。
 pub(crate) fn resolved_gateway_id(state: &AppState, lx: &Lx) -> String {
     let selected = lx.openclaw.selected_gateway.trim();
-    if !selected.is_empty() {
+    if !selected.is_empty()
+        && state
+            .openclaw_config
+            .effective_gateways()
+            .iter()
+            .any(|profile| profile.id == selected)
+    {
         return selected.to_string();
     }
     state.openclaw.default_gateway_id(&state.openclaw_config)
@@ -121,32 +130,17 @@ pub(crate) fn parse_openclaw_session_in_state<'a>(
     Some((gw.to_string(), key))
 }
 
-/// 格式化 `/resume` 会话列表展示标题：多主机或远程主机时前缀 `<Host> / `，单本机保持 `<agent_id>: <title>`。
-pub(crate) fn format_openclaw_history_title(
-    state: &AppState,
-    gateway_id: &str,
-    agent_id: &str,
-    raw_title: &str,
-) -> String {
+/// 格式化 `/resume` 会话列表展示标题：仅保留 `<agent_id>: <title>`，不再前置 OpenClaw 主机名
+/// （主机已在第一级 OpenClaw 选择面板中确定）。
+pub(crate) fn format_openclaw_history_title(agent_id: &str, raw_title: &str) -> String {
     let prefix = format!("{agent_id}:");
-    let with_agent = if raw_title
+    if raw_title
         .get(..prefix.len())
         .is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
     {
         raw_title.to_string()
     } else {
         format!("{agent_id}: {raw_title}")
-    };
-    if state
-        .openclaw
-        .is_multi_host(&state.openclaw_config, gateway_id)
-    {
-        let host_name = state
-            .openclaw
-            .gateway_name_for(gateway_id, &state.openclaw_config);
-        format!("{host_name} / {with_agent}")
-    } else {
-        with_agent
     }
 }
 
@@ -245,6 +239,12 @@ fn try_dispatch_automation_tui_command(state: &mut AppState, pane: PaneId, draft
     }
 
     let cmd = first_word.to_ascii_lowercase();
+    // 会话历史加载期间禁止 `/model`、`/fork`、`/compact`、`/reset` 误操作旧会话。
+    if matches!(cmd.as_str(), "model" | "fork" | "compact" | "reset")
+        && super::session::block_if_session_loading(state, pane, true)
+    {
+        return true;
+    }
     match cmd.as_str() {
         "agent" | "agents" => {
             super::slash::clear_lx_input(state, pane);
@@ -427,9 +427,13 @@ fn dispatch_openclaw_message(
     }
 
     // 空白页首次发送：先建会话，SessionCreated 回执后自动续发。
+    let attempt_id = generation;
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
+    if clear_input {
+        target.lx.clear();
+    }
     target.lx.clear_rewind();
     target.lx.openclaw.selected_gateway = gateway_id.clone();
     target.lx.chat.generation_counter = generation;
@@ -442,10 +446,12 @@ fn dispatch_openclaw_message(
     };
     target.lx.openclaw.pending_create_prompt = Some((draft, attachment_paths));
     target.lx.openclaw.pending_create_session = true;
+    target.lx.openclaw.pending_create_attempt_id = Some(attempt_id);
     state.effects.push(Effect::OpenClawCreateSession {
         gateway_id,
         pane,
         agent_id,
+        attempt_id,
     });
     super::refresh_lx_status(state, pane);
     true
@@ -828,6 +834,7 @@ pub fn stop_openclaw_run(state: &mut AppState, pane: PaneId) -> bool {
             target.lx.chat.main_stopped = true;
             target.lx.openclaw.pending_create_prompt = None;
             target.lx.openclaw.pending_create_session = false;
+            target.lx.openclaw.pending_create_attempt_id = None;
             target.lx.openclaw.queued.clear();
             if let Some(draft) = pending_draft
                 && target.lx.input.trim().is_empty()
@@ -914,9 +921,9 @@ pub(crate) fn show_openclaw_toast(
     kind: ToastKind,
     message: impl Into<String>,
 ) {
-    crate::app::update::show_lx_toast(
+    crate::app::update::show_toast_at(
         state,
-        pane,
+        Some(pane),
         Toast::new(kind, message, Some(pane), Instant::now()),
     );
 }

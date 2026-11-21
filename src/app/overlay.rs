@@ -1,6 +1,7 @@
 //! 浮层模型：右键菜单、重命名输入与关闭确认；同一时刻最多存在一个浮层。
 
 pub mod openclaw_notice;
+pub mod openclaw_tasks;
 mod text_input;
 
 use std::path::PathBuf;
@@ -8,6 +9,7 @@ use std::path::PathBuf;
 use crate::tiling::PaneId;
 
 pub use openclaw_notice::OpenClawNoticeDialog;
+pub use openclaw_tasks::OpenClawTasksDialog;
 pub use text_input::TextInput;
 
 use super::prompt::{PromptEditing, PromptPageId, RecentPageRow};
@@ -49,6 +51,8 @@ pub enum OverlayKind {
     NewAgent,
     /// OpenClaw 后台通知中心模态（手风琴式列表）。
     OpenClawNotice,
+    /// OpenClaw 3 标签管控模态（Tasks / Schedule / Agents）。
+    OpenClawTasks,
 }
 
 /// 浮层：同一时刻最多一个，由 `Option` 保证。
@@ -75,6 +79,8 @@ pub enum Overlay {
     NewAgent(NewAgentDialog),
     /// OpenClaw 后台通知中心模态（手风琴式列表）。
     OpenClawNotice(OpenClawNoticeDialog),
+    /// OpenClaw 3 标签管控模态（Tasks / Schedule / Agents）。
+    OpenClawTasks(OpenClawTasksDialog),
 }
 
 impl Overlay {
@@ -97,6 +103,7 @@ impl Overlay {
             Self::AgentTitle(_) => OverlayKind::AgentTitle,
             Self::NewAgent(_) => OverlayKind::NewAgent,
             Self::OpenClawNotice(_) => OverlayKind::OpenClawNotice,
+            Self::OpenClawTasks(_) => OverlayKind::OpenClawTasks,
         }
     }
 

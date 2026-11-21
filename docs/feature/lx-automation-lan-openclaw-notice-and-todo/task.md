@@ -167,10 +167,43 @@
   - `cargo test openclaw::`
   - `cargo test app::update::chat::openclaw`
   - `cargo test ui::overlay::openclaw_notice`
+  - `cargo test ui::overlay::openclaw_tasks`
   - `cargo test ui::main_content::lx`
   - `cargo test ui::right_panel::prompt::todo_bar`
   - `cargo test event::tests::prompt_todo`
   - `cargo test settings::service`
   - `cargo test --test web_assets`
-- [ ] **7.3 交付与人工确认**
-  - 汇总改动清单、验证结果与风险点，交由用户执行 `cargo run` 进行 TUI 与 Web 设置页交互验收。
+
+---
+
+## Phase 8：Automation 交互增强、默认按需建连与居中 `/tasks` 模态
+
+- [x] **8.1 `Send: <Mode>` 常驻精简样式与点击/`Shift+Tab` 切换**
+  - 始终展示 `Send: Steer / Queue / Interrupt`（去除快捷键后缀），支持鼠标点击与无面板态 `Shift+Tab` 切换。
+- [x] **8.2 两级 Automation `/resume` 与统一懒创建会话**
+  - 新增 `SlashPanel::OpenClawResumeHost`（展示 `host:port` 与实时连接状态），回车进入无主机前缀的二级会话列表、`Esc` 退回第一级；
+  - `/new` 与 Notice 空回退统一延后至首次发送创建会话，自动补打 `model_override`。
+- [x] **8.3 `background_connect` 默认关闭 + 进 Automation 激活全量启用主机 + 零闪烁切换**
+  - Rust 默认值、`assets/settings_openclaw.js` 与开发配置同步置 `false`；
+  - `active_automation_gateways` 在存在任意 Automation 窗格时连接全部启用主机、离开后全断开；
+  - `set_lx_entry` 首帧将休眠/未注册启用主机置为 `Connecting`，欢迎页在 `Connecting` 态隐藏引导卡消除布局跳变。
+- [x] **8.4 OpenClaw `/tasks` 管控面板改为居中大模态弹窗 + 终态任务修正**
+  - 移除 `SlashPanel::OpenClawTask` 与旧 `src/ui/main_content/lx/openclaw_tasks.rs`，迁移非任务单测至 `src/ui/main_content/lx/tests/openclaw.rs`；
+  - 新增 `Overlay::OpenClawTasks`（`src/app/overlay/openclaw_tasks.rs`、`src/ui/overlay/openclaw_tasks.rs`），对齐 `@` 面板视口滚动与轻高亮悬停、单点选中/二次点击激活；
+  - 修复 `parse_task_row` 与 UI 终态失败任务展示（不再泄漏 `"Running automation."`，改显相对时间、时长与真实摘要/状态）。
+
+---
+
+## Phase 9：代码评审 (`review.md`) 与 P1–P3 全量修复
+
+- [x] **9.1 三路并行深度评审并产出 `review.md`**
+  - 委派 3 个并行 subagent 覆盖协议/配置/Web、状态机/更新、TUI/模态/Todo 栏，按 `P0`–`P3` 汇总至 [`review.md`](review.md)（0 P0、5 P1、12 P2、8 P3）。
+- [x] **9.2 三路并行执行 P1–P3 全量修复与回归单测**
+  - 完成全部 5 项 P1、12 项 P2、8 项 P3 修复：URL 门控 `auth_token`、`show_openclaw_toast` 模态归属、跨主机/缺客户端 `RpcFailed`、删主机窗格复位、短命会话退避、`strip_ws_scheme` 防 panic、进程级 `openclaw_config_io_lock()`、懒创建清输入+`attempt_id`、`/resume` 实时连接态、加载中命令守卫、嵌套删除任务事件、失效 `device_token` 清理、远程目录包上限与敏感文件黑名单、`token_preview` 与 IPv6-mapped loopback、两模态滚动条 thumb 拖拽与小屏降级、窄宽降级+kitty `Shift+Tab`+文案集中、`/rewind` 删除回填竞态与模态遮挡 Notice 防吞、Web 设置页 `Idle (on demand)` 状态与文档同步。
+- [x] **9.3 修复后精确验证与文档收尾**
+  - `cargo fmt`、`cargo clippy --all-targets -- -D warnings` 0 errors；
+  - 全部生产 `.rs` 与 `.js` 文件严格 `< 1000` 行；
+  - 受影响测试全绿（190 + 153 + 6 = 349 passed, 0 failed）；
+  - 同步更新 `design.md`、`task.md`、`review.md` 与 `docs/standards/html-assets.md`。
+- [ ] **9.4 交付与人工确认**
+  - 交由用户在 `.worktrees/lan-openclaw-notice-todo` 运行 `cargo run` 进行 TUI 与 Web 设置页交互验收，确认后再决定提交与合并回 `dev`。

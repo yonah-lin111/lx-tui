@@ -495,6 +495,11 @@ pub fn openclaw_tasks_row_status(active: bool, failed: bool) -> Style {
     }
 }
 
+/// OpenClaw 管控弹窗未选中行的悬停轻高亮底色（不与选中行 `overlay_selection` 混淆）。
+pub fn openclaw_tasks_row_hover() -> Style {
+    Style::default().bg(Color::Indexed(236))
+}
+
 /// 欢迎页离线/引导卡边框样式。
 pub fn openclaw_guide_border(is_error: bool) -> Style {
     if is_error {

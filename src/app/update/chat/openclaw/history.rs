@@ -192,6 +192,7 @@ pub fn on_openclaw_history_loaded(
         target.lx.clear_rewind();
         target.lx.openclaw.active_run_id = None;
         target.lx.openclaw.pending_create_session = false;
+        target.lx.openclaw.pending_create_attempt_id = None;
         target.lx.openclaw.pending_create_prompt = None;
         target.lx.openclaw.pending_rewind_refill = None;
         target.lx.openclaw.pending_delete_refill = None;

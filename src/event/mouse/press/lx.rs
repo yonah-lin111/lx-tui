@@ -206,31 +206,6 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         *dirty = true;
         return;
     }
-    let openclaw_task_hit = state.pane_anywhere(pane).and_then(|target| {
-        ui::main_content::lx::openclaw_task_panel_hit(
-            inner,
-            &target.lx,
-            &state.openclaw,
-            &state.openclaw_config,
-            mouse.column,
-            mouse.row,
-        )
-    });
-    if let Some(hit) = openclaw_task_hit {
-        match hit {
-            ui::main_content::lx::OpenClawTaskHit::Tab(tab) => {
-                update::select_openclaw_task_tab(state, pane, tab);
-            }
-            ui::main_content::lx::OpenClawTaskHit::ToggleScope => {
-                update::toggle_openclaw_task_scope(state, pane);
-            }
-            ui::main_content::lx::OpenClawTaskHit::Row(index) => {
-                update::click_openclaw_task_row(state, pane, index);
-            }
-        }
-        *dirty = true;
-        return;
-    }
     // 浮层边界拦截：点击落在任一已打开命令面板矩形内（如顶栏蓝色横线、
     // 空态占位行或滚动条列）时直接吞掉，绝不穿透到底层入口、历史或文本选区。
     if state.pane_anywhere(pane).is_some_and(|target| {
@@ -394,19 +369,7 @@ pub(super) fn handle_lx_pane_mouse_down_left(
             })
             .unwrap_or_else(|| state.openclaw.default_gateway_id(&state.openclaw_config));
         if state.openclaw.is_connected_for(&pane_gw) {
-            let already_open = state.pane_anywhere(pane).is_some_and(|target| {
-                matches!(
-                    target.lx.slash,
-                    Some(crate::app::state::SlashPanel::OpenClawTask(_))
-                )
-            });
-            if already_open {
-                if let Some(target) = state.pane_mut_anywhere(pane) {
-                    target.lx.slash = None;
-                }
-            } else {
-                update::open_tasks_panel(state, pane, None);
-            }
+            update::open_tasks_panel(state, pane, None);
         } else {
             state
                 .effects

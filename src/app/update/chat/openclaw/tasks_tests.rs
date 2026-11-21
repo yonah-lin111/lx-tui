@@ -1,17 +1,16 @@
 //! OpenClaw 3 标签 `/tasks` 面板、全模式焦点感知 Notice 队列与跨主机跳转单元测试。
 
-use crate::app::actions::{LxInput, OverlayKey};
+use crate::app::actions::OverlayKey;
 use crate::app::effects::Effect;
 use crate::app::overlay::Overlay;
 use crate::app::state::{
     AppState, LxEntry, MAX_OPENCLAW_NOTICES, OpenClawNoticeKind, OpenClawTaskScope,
-    OpenClawTaskTab, SlashCommand, SlashPanel,
+    OpenClawTaskTab, SlashCommand,
 };
 use crate::app::toast::ToastKind;
 use crate::app::update::{
-    apply_lx_input, apply_overlay_key, apply_slash_command, clear_all_notices,
-    dismiss_notice_by_id, handle_openclaw_event, open_notice_by_id, open_openclaw_notice_modal,
-    set_lx_entry,
+    apply_overlay_key, apply_slash_command, clear_all_notices, dismiss_notice_by_id,
+    handle_openclaw_event, open_notice_by_id, open_openclaw_notice_modal, set_lx_entry,
 };
 use crate::config::openclaw::{LOCAL_GATEWAY_ID, OpenClawGatewayProfile};
 use crate::openclaw::{
@@ -32,10 +31,17 @@ fn focus_aware_notice_routing_queues_across_modes_and_dedups_active_session() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
         local_event(OpenClawEvent::RpcResult(
             OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
                 pane: Some(pane),
                 key: "agent:main:active-1".into(),
                 session: None,
@@ -464,13 +470,14 @@ fn notice_open_handles_cross_host_missing_session_fallback_new_session_offline_a
         } if gateway_id == "lab-mac" && session_key == "agent:coder:cron-99"
     )));
 
-    // 模拟远端返回 session not found -> 自动降级创建新会话并弹 Warning Toast
+    // 模拟远端返回 session not found -> 降级为空白新会话视图（发消息时再建）并弹 Warning Toast
     state.effects.clear();
     assert!(handle_openclaw_event(
         &mut state,
         GatewayOpenClawEvent {
             gateway_id: "lab-mac".into(),
             event: OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
+                attempt_id: None,
                 pane: Some(pane),
                 op: "chat.history".into(),
                 session_key: Some("agent:coder:cron-99".into()),
@@ -478,23 +485,22 @@ fn notice_open_handles_cross_host_missing_session_fallback_new_session_offline_a
             }),
         }
     ));
-    assert!(state.effects.iter().any(|e| matches!(
-        e,
-        Effect::OpenClawCreateSession { gateway_id, agent_id, .. }
-            if gateway_id == "lab-mac" && agent_id == "coder"
-    )));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::OpenClawCreateSession { .. }))
+    );
+    let after_missing = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(after_missing.lx.openclaw.selected_gateway, "lab-mac");
+    assert_eq!(after_missing.lx.openclaw.selected_agent, "coder");
+    assert!(after_missing.lx.chat.session_id.is_none());
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .toast
-            .as_ref()
-            .map(|t| t.message.as_str()),
+        after_missing.lx.toast.as_ref().map(|t| t.message.as_str()),
         Some(text::OPENCLAW_MISSING_SESSION_NEW)
     );
 
-    // 2. 无会话错误通知 (has_target_session == false)：跳过历史加载，直接在该主机 Agent 下新建会话
+    // 2. 无会话错误通知 (has_target_session == false)：跳过历史加载，切到该主机 Agent 的空白新会话视图（不立即建远端会话）
     assert!(handle_openclaw_event(
         &mut state,
         GatewayOpenClawEvent {
@@ -514,17 +520,22 @@ fn notice_open_handles_cross_host_missing_session_fallback_new_session_offline_a
     assert!(!state.openclaw_notices[0].has_target_session);
     state.effects.clear();
     assert!(open_notice_by_id(&mut state, Some(pane), id2));
-    assert!(state.effects.iter().any(|e| matches!(
-        e,
-        Effect::OpenClawCreateSession { gateway_id, agent_id, .. }
-            if gateway_id == "lab-mac" && agent_id == "coder"
-    )));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::OpenClawCreateSession { .. }))
+    );
     assert!(
         !state
             .effects
             .iter()
             .any(|e| matches!(e, Effect::OpenClawLoadHistory { .. }))
     );
+    let after_err_open = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(after_err_open.lx.openclaw.selected_gateway, "lab-mac");
+    assert_eq!(after_err_open.lx.openclaw.selected_agent, "coder");
+    assert!(after_err_open.lx.chat.session_id.is_none());
 
     // 3. 目标主机已离线：仍切换窗格的 selected_gateway & selected_agent 并弹 per-pane Warning Toast
     state.openclaw.ensure_gateway("lab-mac").status =
@@ -550,6 +561,10 @@ fn notice_open_handles_cross_host_missing_session_fallback_new_session_offline_a
     crate::app::update::set_openclaw_target(&mut state, pane, LOCAL_GATEWAY_ID, "main");
     state.effects.clear();
     assert!(open_notice_by_id(&mut state, Some(pane), id3));
+    let expected_offline = text::openclaw_notice_host_unavailable(
+        "Lab Mac mini",
+        state.openclaw.status_for("lab-mac"),
+    );
     let target = state.pane_anywhere(pane).expect("pane");
     assert_eq!(target.lx.openclaw.selected_gateway, "lab-mac");
     assert_eq!(target.lx.openclaw.selected_agent, "coder");
@@ -560,10 +575,7 @@ fn notice_open_handles_cross_host_missing_session_fallback_new_session_offline_a
             .toast
             .as_ref()
             .map(|t| (t.kind, t.message.as_str())),
-        Some((
-            ToastKind::Warning,
-            text::openclaw_notice_host_offline("Lab Mac mini").as_str()
-        ))
+        Some((ToastKind::Warning, expected_offline.as_str()))
     );
     assert!(
         !state
@@ -718,13 +730,17 @@ fn tasks_panel_three_tabs_scope_and_actions() {
 
     assert!(apply_slash_command(&mut state, pane, SlashCommand::Tasks));
     assert!(matches!(
-        state.pane_anywhere(pane).expect("pane").lx.slash,
-        Some(SlashPanel::OpenClawTask(_))
+        state.overlay,
+        Some(crate::app::overlay::Overlay::OpenClawTasks(_))
     ));
+    assert!(state.pane_anywhere(pane).expect("pane").lx.slash.is_none());
 
     // 默认 Tasks 标签 + CurrentAgent (main) 作用域 -> 按 c 取消 t-main
     state.effects.clear();
-    apply_lx_input(&mut state, LxInput::Char('c'));
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Char('c')
+    ));
     assert!(state.effects.iter().any(|e| matches!(
         e,
         Effect::OpenClawCancelTask { gateway_id, task_id }
@@ -733,16 +749,26 @@ fn tasks_panel_three_tabs_scope_and_actions() {
 
     // 按 a 切换到 All OpenClaw，选中第 2 项 t-lily-fail，按 r 重试、按 d 清除
     state.effects.clear();
-    apply_lx_input(&mut state, LxInput::Char('a'));
-    let Some(SlashPanel::OpenClawTask(panel)) =
-        state.pane_anywhere(pane).expect("pane").lx.slash.as_ref()
-    else {
-        panic!("expected tasks panel");
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Char('a')
+    ));
+    let Some(crate::app::overlay::Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() else {
+        panic!("expected tasks modal");
     };
-    assert_eq!(panel.scope, OpenClawTaskScope::All);
-    apply_lx_input(&mut state, LxInput::Down);
-    apply_lx_input(&mut state, LxInput::Char('r'));
-    apply_lx_input(&mut state, LxInput::Char('d'));
+    assert_eq!(dialog.scope, OpenClawTaskScope::All);
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Down
+    ));
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Char('r')
+    ));
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Char('d')
+    ));
     assert!(state.effects.iter().any(|e| matches!(
         e,
         Effect::OpenClawRetryTask { gateway_id, task_id }
@@ -754,19 +780,29 @@ fn tasks_panel_three_tabs_scope_and_actions() {
             if gateway_id == LOCAL_GATEWAY_ID && task_id == "t-lily-fail"
     )));
 
-    // Tab 切到 Schedule 标签：Enter 立即触发、Space 启停、h 展开历史、d 二次确认删除
+    // Right/Tab 切到 Schedule 标签：Enter 立即触发、Space 启停、h 展开历史、d 二次确认删除
     state.effects.clear();
-    apply_lx_input(&mut state, LxInput::Tab);
-    let Some(SlashPanel::OpenClawTask(panel)) =
-        state.pane_anywhere(pane).expect("pane").lx.slash.as_ref()
-    else {
-        panic!("expected tasks panel");
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Right
+    ));
+    let Some(crate::app::overlay::Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() else {
+        panic!("expected tasks modal");
     };
-    assert_eq!(panel.active_tab, OpenClawTaskTab::Schedule);
+    assert_eq!(dialog.active_tab, OpenClawTaskTab::Schedule);
 
-    apply_lx_input(&mut state, LxInput::Enter);
-    apply_lx_input(&mut state, LxInput::Char(' '));
-    apply_lx_input(&mut state, LxInput::Char('h'));
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Enter
+    ));
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Char(' ')
+    ));
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Char('h')
+    ));
     assert!(state.effects.iter().any(|e| matches!(
         e,
         Effect::OpenClawRunCronNow { gateway_id, job_id }
@@ -785,30 +821,43 @@ fn tasks_panel_three_tabs_scope_and_actions() {
 
     // 第一次 d 只进入二次确认，第二次 d 才真正删除
     state.effects.clear();
-    apply_lx_input(&mut state, LxInput::Char('d'));
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Char('d')
+    ));
     assert!(
         !state
             .effects
             .iter()
             .any(|e| matches!(e, Effect::OpenClawRemoveCron { .. }))
     );
-    apply_lx_input(&mut state, LxInput::Char('d'));
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Char('d')
+    ));
     assert!(state.effects.iter().any(|e| matches!(
         e,
         Effect::OpenClawRemoveCron { gateway_id, job_id }
             if gateway_id == LOCAL_GATEWAY_ID && job_id == "cron-1"
     )));
 
-    // Tab 切到 Agents 标签，Enter 切换到对应 Agent
-    apply_lx_input(&mut state, LxInput::Tab);
-    let Some(SlashPanel::OpenClawTask(panel)) =
-        state.pane_anywhere(pane).expect("pane").lx.slash.as_ref()
-    else {
-        panic!("expected tasks panel");
+    // Right/Tab 切到 Agents 标签，Enter 切换到对应 Agent 并关闭模态
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Right
+    ));
+    let Some(crate::app::overlay::Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref() else {
+        panic!("expected tasks modal");
     };
-    assert_eq!(panel.active_tab, OpenClawTaskTab::Agents);
-    apply_lx_input(&mut state, LxInput::Down);
-    apply_lx_input(&mut state, LxInput::Enter);
+    assert_eq!(dialog.active_tab, OpenClawTaskTab::Agents);
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Down
+    ));
+    assert!(crate::app::update::apply_openclaw_tasks_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Enter
+    ));
     assert_eq!(
         state
             .pane_anywhere(pane)
@@ -818,5 +867,5 @@ fn tasks_panel_three_tabs_scope_and_actions() {
             .selected_agent,
         "lily"
     );
-    assert!(state.pane_anywhere(pane).expect("pane").lx.slash.is_none());
+    assert!(state.overlay.is_none());
 }

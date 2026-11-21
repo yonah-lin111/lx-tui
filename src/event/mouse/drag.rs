@@ -167,6 +167,40 @@ pub(crate) fn handle_mouse_drag(
         }
         return;
     }
+    if let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref()
+        && let Some(grab) = dialog.scroll_drag
+    {
+        if let Some(layout) = ui::overlay::compute_notice_layout(
+            geometry.screen,
+            &state.openclaw_notices,
+            dialog,
+            ui::main_content::lx::current_epoch_ms(),
+        ) && let Some(bar) = layout.scrollbar
+        {
+            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
+            if update::set_openclaw_notice_scroll(state, offset, layout.max_scroll) {
+                *dirty = true;
+            }
+        }
+        return;
+    }
+    if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref()
+        && let Some(grab) = dialog.scroll_drag
+    {
+        if let Some(layout) = ui::overlay::compute_tasks_layout(
+            geometry.screen,
+            state,
+            dialog,
+            ui::main_content::lx::current_epoch_ms(),
+        ) && let Some(bar) = layout.scrollbar
+        {
+            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
+            if update::set_openclaw_tasks_scroll(state, offset, layout.max_scroll) {
+                *dirty = true;
+            }
+        }
+        return;
+    }
     if let Some(grab) = state.task_scroll_drag {
         // 后台任务输出容器：按拖拽行换算目标偏移（与轨道点击同一套几何）。
         for (pane, rect) in rects {
@@ -686,6 +720,18 @@ pub(crate) fn handle_mouse_up_left(
         && confirm.scroll_drag.take().is_some()
     {
         state.overlay_input_drag = false;
+        *dirty = true;
+        return;
+    }
+    if let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_mut()
+        && dialog.scroll_drag.take().is_some()
+    {
+        *dirty = true;
+        return;
+    }
+    if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut()
+        && dialog.scroll_drag.take().is_some()
+    {
         *dirty = true;
         return;
     }

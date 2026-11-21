@@ -2,16 +2,17 @@
 
 - **特性目录**：`docs/feature/lx-automation-lan-openclaw-notice-and-todo/`
 - **关联任务清单**：[`task.md`](task.md)
+- **关联评审报告**：[`review.md`](review.md)
 - **基线与规范参考**：
   - [`docs/feature/lx-automation-openclaw/design.md`](../lx-automation-openclaw/design.md)（首版单机 OpenClaw 接入基线）
   - [`docs/standards/project-directory-structure.md`](../../standards/project-directory-structure.md)
   - [`docs/standards/code-writing-standards.md`](../../standards/code-writing-standards.md)
   - [`docs/standards/tui-design-requirements.md`](../../standards/tui-design-requirements.md)
   - [`docs/standards/html-assets.md`](../../standards/html-assets.md)
-- **当前状态**：设计文档与任务拆解完成，等待审核确认后执行
+- **当前状态**：已实现并通过代码评审（P1–P3 全量修复与定向验证通过），等待用户交互验收与合并确认
 - **需求范围**：
-  1. **局域网多主机 OpenClaw 支持**：支持本机 + 多台局域网电脑的 OpenClaw Gateway 并行连接、Ed25519 设备身份签名与一次性配对审批、Web 设置页多主机管理与一键导入探测、TUI 分组 `/agent` 一键选择「电脑 + Agent」，以及面向远程主机的 `@文件 / @图片 / @文件夹` 智能传输与防失真链路；
-  2. **OpenClaw 自动弹窗重构为 `n notice` 通知中心**：取消独立窗口顶部自动弹出的单槽 `OpenClawAlert` 横幅，在独立模式与工作区多窗格模式统一收纳所有主机的后台定时/任务终态通知；在 Automation 输入框下方右侧新增可点击的 `n notice`，点击打开大尺寸手风琴式模态列表，支持全文展开、跨主机精确跳会话/无会话新建会话、单条删除与一键清空；
+  1. **局域网多主机 OpenClaw 支持**：支持本机 + 多台局域网电脑的 OpenClaw Gateway 并行连接、Ed25519 设备身份签名与一次性配对审批、Web 设置页多主机管理与一键导入探测、TUI 分组 `/agent` 一键选择「电脑 + Agent」、两级 `/resume` 主机→会话切换、统一懒创建会话、默认按需建连（`background_connect: false`），以及面向远程主机的 `@文件 / @图片 / @文件夹` 智能传输与防失真链路；
+  2. **OpenClaw 通知中心与居中管控模态**：取消独立窗口顶部自动弹出的单槽 `OpenClawAlert` 横幅，统一收纳至 `n notice` 与大尺寸手风琴模态 `Overlay::OpenClawNotice`；将 OpenClaw `/tasks` 三标签管控面板升级为居中大模态 `Overlay::OpenClawTasks`（对齐 `@` 面板视口滚动语义、轻高亮悬停、单点选中/二次点击触发、标准 thumb 拖拽滚动条与终态失败任务信息修正），同时消除切入 Automation 时的欢迎页引导卡闪现并常驻 `Send: <Mode>` 指示；
   3. **右栏 Prompt 底部固定 Todo 栏内容块整体居中**：在 `src/ui/right_panel/prompt/todo_bar.rs` 中将单条与聚合组 Todo 内容按整块水平居中，保持顶部分割线、折行宽度、CJK 裁剪与整块命中不变，并同步更新规范文档。
 
 ---
@@ -77,6 +78,9 @@
 | **D5** | Notice 通知收纳与生效范围 | **彻底取消顶部自动弹窗横幅，统一收纳至 Notice 列表**：移除 `state.openclaw_alert` 与 `draw_alert_banner`；所有本机和局域网主机的 `cron` 完成摘要与 `task` 终态通知，在**独立 `lx` 模式与工作区多窗格模式**下统一汇入 `state.openclaw_notices`（最新在前，上限 50 条）；失焦时的 OS 原生桌面通知继续按 `desktop_notifications` 开关照常生效。 |
 | **D6** | `n notice` 入口与大尺寸手风琴模态交互 | ① Automation 输入框下方右侧排在状态指示器左侧（`3 notice · ● OpenClaw`），`0` 条时隐藏，`>= 1` 条时高亮可点；② 点击打开**大尺寸居中模态** `Overlay::OpenClawNotice`（宽约 85% 上限 108 列、高约 75% 上限 36 行）；③ 手风琴列表：未选中项 2 行紧凑预览，**选中项自动展开完整正文**并在项内露出 `[ Open ]` 与 `[ × ]`；④ 点 `Open`（或 `↵`）关闭模态、立即删除该条并扣减计数，精准切到对应**主机 + Agent**：有 `session_key` 且非无会话错误时打开原会话（远端若不存在则回退新建会话），无会话错误通知（如超时未生成会话）则在该主机该 Agent 下新建会话；⑤ 点 `[ × ]`（`d`/`⌫`）删单条、点 `Clear all`（`c`）全清，均即时移出列表并更新计数。 |
 | **D7** | 右栏 Prompt 底部 Todo 居中 | **内容块整体居中 + 顶部分割线保持原样**：`├todo · [ ] · P(n)───[▼]┤` 分割线不改；下方单条或聚合组按实际内容块最宽视觉列计算统一起始 `block_x`，整块居中（聚合组 `┌─ / ├─ / └─` 树形竖线严格垂直对齐）；不改 `bound_todo_layout` 折行宽度、不改整块命中区 `prompt_todo_body_rect`，保留宽字符裁剪与整行 hover 底色，并同步更新 `docs/standards/tui-design-requirements.md`。 |
+| **D8** | 默认按需建连与零闪烁切换 | **`background_connect` 默认 `false` + 进 Automation 激活全部启用主机 + 瞬态 `Connecting` 零跳变**：未打开任何 Automation 窗格时零 WS 连接；一旦进入任意 Automation 窗格，自动激活全部启用主机并在 `set_lx_entry` 首帧将休眠/未注册主机预置为 `Connecting`；欢迎页在 `Connecting` 期间不弹引导卡（仅底栏显示 `◐ Connecting...`），消除引导框闪现与布局跳变；Web 设置页将按需挂起主机以中性徽标展示为 `Idle (on demand)`。 |
+| **D9** | 两级 `/resume`、懒创建会话与常驻 `Send: <Mode>` | ① Automation `/resume` 先展示启用主机列表（`SlashPanel::OpenClawResumeHost`，含 `host:port` 与实时连接状态，连接变化即时刷新），回车进入该主机的会话列表（去掉冗余主机前缀，`Esc` 退回第一级）；② `/new` 与 Notice 空回退统一改为懒创建（只清视图，首次发送时携带 `attempt_id` 建会话并清空输入，回执自动补打 `model_override`）；③ 输入框右下角常驻简洁 `Send: <Mode>`（去掉快捷键后缀，可点击或无面板打开时按 `Shift+Tab` 切换）。 |
+| **D10** | OpenClaw `/tasks` 升级为居中大模态弹窗 | 移除行内 `SlashPanel::OpenClawTask`，改用居中大模态 `Overlay::OpenClawTasks`（顶边框内粗体标题 `OpenClaw` + 3 标签与作用域胶囊 + 1 行呼吸区 + 列表 + 右对齐动态 `esc` 提示）；滚轮与滚动条（支持 thumb 拖拽与轨道定位）仅移动显式视口 `viewport` 不拖动选中项；悬停仅铺轻高亮 `Indexed(236)`，单击选中保持视口静止、二次点击或 `Enter` 激活；终态/失败任务不再泄漏 `progressSummary`（`"Running automation."`），改显相对时间与真实错误/状态。 |
 
 ---
 
@@ -875,6 +879,32 @@ let text_x = if *grouped {
 let content_style = row_bg.patch(text_style(*status));
 paint_text_in(buf, text_x, y, row_text, content_style, area.right());
 ```
+
+---
+
+## 3.7 补充设计：按需连接、两级 `/resume`、懒创建会话、居中 `/tasks` 模态与评审加固
+
+1. **默认按需多主机连接与零闪烁切换**：
+   - `OpenClawSettings::default().background_connect = false`（Rust、`assets/settings_openclaw.js` 与开发配置统一）；
+   - `active_automation_gateways(state)` 在不存在任何 Automation 窗格时返回空集；存在任意 Automation 窗格时激活全部 `profile.enabled` 主机，离开全部 Automation 窗格后断开；
+   - `set_lx_entry` 切入 `Automation` 时在 `openclaw_config.enabled == true` 下将处于 `Disabled | NotConfigured` 的启用主机预置为 `Connecting`；`openclaw_status_guide`、`place_openclaw_guide`、`page_layout.rs` 在 `Connecting` 态隐藏欢迎页引导卡且不预留高度，彻底消除引导框闪现；
+   - Web 设置页汇总对按需挂起主机返回 `status: "idle"`（`Idle (on demand)`），避免误显红色 `Disabled`。
+2. **两级 `/resume`、统一懒创建会话与常驻 `Send: <Mode>`**：
+   - Stage 1：`SlashPanel::OpenClawResumeHost` 展示全部启用主机名、`host:port` 与实时状态，回车只校验实时 `is_connected_for` 且 `ConnectionChanged` 实时刷新列表；Stage 2：`SlashPanel::History` 仅展示该主机下会话（去主机前缀），`Esc` 退回 Stage 1；
+   - `/new` 与 Notice 空回退不再预发 `sessions.create`，延后至首次发送时分配 `attempt_id` 创建会话并立即清空输入框；`SessionCreated` / `RpcFailed` 按 `attempt_id` 精确匹配防重叠创建串线，并自动补打暂存的 `model_override`；
+   - 会话加载期间（`loading_session`）统一拦截 `/reset`、`/compact`、`/fork`、`/model`；
+   - 输入框右下角常驻 `Send: <Mode>`（点击或主输入态无面板打开时 `Shift+Tab` 切换）。
+3. **居中 `/tasks` 管控模态与终态任务展示修正**：
+   - 新增 `Overlay::OpenClawTasks(OpenClawTasksDialog)`（`src/app/overlay/openclaw_tasks.rs`、`src/ui/overlay/openclaw_tasks.rs`），移除原行内 `SlashPanel::OpenClawTask` 与 `src/ui/main_content/lx/openclaw_tasks.rs`；
+   - 顶边框内首行粗体标题 `OpenClaw`，次行 3 标签与作用域胶囊（窄屏保证激活 Tab 永不归零），底栏右对齐动态 `esc cancel / esc collapse / esc close` 防止 80 列裁剪；
+   - 滚动对齐 `@` 面板 `PanelWindow` 语义（显式 `viewport`、滚轮/滚动条不拖动选中项、`max_scroll == 0` 不锁视口、滚动清悬停），并与 Notice 模态共同接入标准 `scrollbar::thumb_grab_offset` / `offset_from_drag_row` / `offset_from_track_row` 拖拽与 `< 32×10` 极小屏可见降级提示（`Too small (Esc)`）；
+   - `parse_task_row` 终态任务优先提取 `terminalSummary / error / errorMessage / summary / lastMessage / message`，不再泄漏运行态 `progressSummary`；UI 终态行改显相对时间 + 时长（≥ 1s）+ 真实错误/状态。
+4. **评审安全与稳定性加固（详见 `review.md`）**：
+   - `resolve_put_tokens` / `resolve_empty_test_auth` 严格按 URL 门控 `auth_token` 继承，杜绝改 URL 后旧令牌外泄；
+   - `strip_ws_scheme` 消除非 ASCII URL 字节切片 panic 并统一大小写不敏感校验；`token_preview` 提高截断门槛至 `< 12` 全掩码；`is_loopback_gateway_url` 识别 IPv6-mapped IPv4；
+   - `openclaw_config_io_lock()` 串行化 TUI 与 Web 写盘，配合 `create_private_file` 创建即 `0o600`、`config_reload` 保护在途 `device_token`；
+   - 短命会话（`< 60s`）断线递增退避防 1s 热循环；失效 `device_token` 回退成功后清理缓存与磁盘；
+   - `show_openclaw_toast` 统一走 `show_toast_at` 遵守模态 Toast 归属；缺失客户端与跨主机 RPC 失败可靠回投 `RpcFailed`；删除主机后同步复位失效窗格并过滤僵尸事件；`/rewind` 首轮删除与 `session.changed(deleted)` 共用草稿回填逻辑；模态遮挡会话时不再静默吞 Notice。
 
 ---
 

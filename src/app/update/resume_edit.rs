@@ -345,8 +345,8 @@ fn strip_openclaw_agent_prefix(state: &AppState, session_id: &str, title: &str) 
 }
 
 fn openclaw_history_display_title(state: &AppState, session_id: &str, title: &str) -> String {
-    let (gateway_id, agent_id) = resolve_openclaw_session_agent(state, session_id);
-    super::chat::openclaw::format_openclaw_history_title(state, &gateway_id, &agent_id, title)
+    let (_, agent_id) = resolve_openclaw_session_agent(state, session_id);
+    super::chat::openclaw::format_openclaw_history_title(&agent_id, title)
 }
 
 /// 模态归属校验：工作区或焦点窗格变化即作废（丢弃未保存标题）。

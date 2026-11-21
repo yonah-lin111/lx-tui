@@ -201,6 +201,9 @@ pub fn apply_slash_enter(state: &mut AppState, pane: PaneId) -> bool {
             // 高亮位置是过滤视图内的位置，采纳时换算回原始条目。
             if let Some(entry) = history.active_entry() {
                 let session_id = entry.session_id.clone();
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    target.lx.openclaw.resume_gateway_id = None;
+                }
                 // 选中会话即结束这次搜索：整框清空。
                 clear_lx_input(state, pane);
                 resume_session(state, pane, &session_id);
@@ -278,11 +281,39 @@ pub fn apply_slash_enter(state: &mut AppState, pane: PaneId) -> bool {
             );
             true
         }
-        SlashPanel::OpenClawTask(_) => super::openclaw_tasks::apply_task_panel_input(
-            state,
-            pane,
-            crate::app::actions::LxInput::Enter,
-        ),
+        SlashPanel::OpenClawResumeHost(panel) => {
+            let Some(entry) = panel.active_entry().cloned() else {
+                return true;
+            };
+            if !state.openclaw.is_connected_for(&entry.gateway_id) {
+                let status_tag = match state.openclaw.status_for(&entry.gateway_id) {
+                    crate::openclaw::OpenClawConnStatus::Connected => {
+                        text::OPENCLAW_HOST_STATUS_CONNECTED
+                    }
+                    crate::openclaw::OpenClawConnStatus::Connecting => {
+                        text::OPENCLAW_HOST_STATUS_CONNECTING
+                    }
+                    crate::openclaw::OpenClawConnStatus::Reconnecting { .. } => {
+                        text::OPENCLAW_HOST_STATUS_RECONNECTING
+                    }
+                    crate::openclaw::OpenClawConnStatus::Disconnected(
+                        crate::openclaw::OpenClawDisconnectReason::PairingRequired { .. },
+                    ) => text::OPENCLAW_HOST_STATUS_PAIRING,
+                    crate::openclaw::OpenClawConnStatus::Disconnected(_) => {
+                        text::OPENCLAW_HOST_STATUS_OFFLINE
+                    }
+                };
+                super::openclaw::show_openclaw_toast(
+                    state,
+                    pane,
+                    crate::app::toast::ToastKind::Warning,
+                    text::openclaw_host_unavailable_toast(&entry.name, &entry.address, status_tag),
+                );
+                return true;
+            }
+            clear_lx_input(state, pane);
+            super::openclaw::open_openclaw_history_for_gateway(state, pane, &entry.gateway_id)
+        }
         SlashPanel::OpenClawQueue(panel) => {
             super::openclaw::recall_queued_at(state, pane, panel.selected)
         }
@@ -331,6 +362,16 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
     let is_automation = state
         .pane_anywhere(pane)
         .is_some_and(|target| target.lx.entry == LxEntry::Automation);
+    // 会话历史加载期间禁止误操作旧会话或跨主机 patch 模型。
+    if is_automation
+        && matches!(
+            command,
+            SlashCommand::Model | SlashCommand::Reset | SlashCommand::Compact | SlashCommand::Fork
+        )
+        && super::session::block_if_session_loading(state, pane, true)
+    {
+        return true;
+    }
     match command {
         SlashCommand::Model => open_model_picker(state, pane),
         SlashCommand::Resume => open_history(state, pane),
@@ -551,6 +592,7 @@ fn refresh_slash_filter(state: &mut AppState, pane: PaneId) {
         Some(crate::app::state::SlashPanel::Mcp(panel)) => panel.refilter(&query),
         Some(crate::app::state::SlashPanel::Permission(picker)) => picker.refilter(&query),
         Some(crate::app::state::SlashPanel::OpenClawAgent(panel)) => panel.refilter(&query),
+        Some(crate::app::state::SlashPanel::OpenClawResumeHost(panel)) => panel.refilter(&query),
         _ => {}
     }
 }

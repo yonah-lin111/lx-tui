@@ -404,3 +404,73 @@ fn rejects_missing_path_and_over_64mib_source_image() {
     assert!(err[0].reason.contains("does not exist"));
     assert!(err[1].reason.contains("64.0 MiB"));
 }
+
+#[test]
+fn folder_bundle_honors_max_attachment_bytes() {
+    let dir = TempDirGuard::new("folder-attach-cap");
+    let root = dir.path().join("capped");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "x".repeat(4096)).unwrap();
+
+    let policy = GatewayPolicy {
+        max_payload_bytes: 64 * 1024 * 1024,
+        tick_interval_ms: 30_000,
+        max_attachment_bytes: 900,
+        max_image_bytes: 1024,
+    };
+    let err = pack_remote_attachments("go".to_string(), &[root], &policy).unwrap_err();
+    assert_eq!(err.len(), 1);
+    assert!(err[0].reason.contains("900 B"), "{}", err[0].reason);
+}
+
+#[test]
+fn folder_bundle_skips_secret_files_by_name_and_extension() {
+    let dir = TempDirGuard::new("folder-secrets");
+    let root = dir.path().join("secrets");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("notes.txt"), "hello\n").unwrap();
+    std::fs::write(root.join("creds.json"), "keep\n").unwrap();
+    std::fs::write(root.join("server.pem"), "-----BEGIN-----\n").unwrap();
+    std::fs::write(root.join(".npmrc"), "token=abc\n").unwrap();
+    std::fs::write(root.join("id_rsa"), "private\n").unwrap();
+
+    let prepared = pack_remote_attachments(
+        "Review".to_string(),
+        std::slice::from_ref(&root),
+        &GatewayPolicy::default(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        prepared.bundled_folders,
+        vec![("secrets".to_string(), 2, 2)]
+    );
+    let bundle_text = String::from_utf8(
+        base64::engine::general_purpose::STANDARD
+            .decode(&prepared.attachments[0].content)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(bundle_text.contains("notes.txt"));
+    assert!(bundle_text.contains("creds.json"));
+    assert!(!bundle_text.contains("server.pem"));
+    assert!(!bundle_text.contains(".npmrc"));
+    assert!(!bundle_text.contains("id_rsa"));
+}
+
+#[test]
+fn rewrite_remote_outgoing_paths_swallows_at_before_space_containing_raw_path() {
+    let replacements = vec![(
+        PathBuf::from("/workspace/My Notes.txt"),
+        "[Attached file: My Notes.txt]".to_string(),
+    )];
+
+    let rewritten = rewrite_remote_outgoing_paths(
+        "Please read @/workspace/My Notes.txt and @/workspace/Other File.txt",
+        &replacements,
+    );
+    assert_eq!(
+        rewritten,
+        "Please read [Attached file: My Notes.txt] and @/workspace/Other File.txt"
+    );
+}

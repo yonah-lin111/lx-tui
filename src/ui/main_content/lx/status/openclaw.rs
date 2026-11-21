@@ -65,8 +65,8 @@ fn openclaw_indicator_parts(
             crate::openclaw::OpenClawDisconnectReason::PairingRequired { .. },
         ) => (
             text::OPENCLAW_DOT_OFFLINE,
-            "Pairing required".to_string(),
-            "Pairing required".to_string(),
+            text::OPENCLAW_STATUS_PAIRING_REQUIRED.to_string(),
+            text::OPENCLAW_STATUS_PAIRING_REQUIRED.to_string(),
             style::openclaw_pairing_badge(),
         ),
         OpenClawConnStatus::Disconnected(_) => (
