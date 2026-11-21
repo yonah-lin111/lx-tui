@@ -678,13 +678,27 @@ pub(crate) fn open_right_click_menu(
             return true;
         }
     }
-    // Todo 列表：行上打开条目菜单，空白区域打开空白菜单。
+    // Todo 列表：列表管理视图在作用域行上打开管理菜单；常规视图在条目上打开条目菜单，空白区域打开空白菜单。
     if !state.prompt_collapsed && state.right_tab == RightTab::Todo {
-        let list_rect = ui::right_panel::todo::effective_list_rect(view.right_panel, state);
-        if list_rect.contains((column, row).into()) {
-            let display = ui::right_panel::todo::row_at(view.right_panel, state, column, row);
-            update::right_click_todo_list(state, display, (column, row));
-            return true;
+        if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+            if let Some(index) =
+                ui::right_panel::todo::scope_list::row_at(view.right_panel, state, column, row)
+                && let Some(item) = update::build_todo_scope_rows(state).into_iter().nth(index)
+            {
+                update::focus_todo(state);
+                update::open_todo_scope_menu(state, item.scope, item.label, column, row);
+                return true;
+            }
+            if view.right_panel.contains((column, row).into()) {
+                return false;
+            }
+        } else {
+            let list_rect = ui::right_panel::todo::effective_list_rect(view.right_panel, state);
+            if list_rect.contains((column, row).into()) {
+                let display = ui::right_panel::todo::row_at(view.right_panel, state, column, row);
+                update::right_click_todo_list(state, display, (column, row));
+                return true;
+            }
         }
     }
     // 页列表视图：行上打开页菜单，空白区域打开新建页菜单。

@@ -402,3 +402,325 @@ fn persistence_service_handles_all_scoped_todo_effects() {
     assert!(after_clear.todo.select_scope(TodoScope::Global));
     assert!(after_clear.todo.items().is_empty());
 }
+
+#[test]
+fn ctrl_l_toggle_and_scope_list_navigation_enter_and_esc_behavior() {
+    use crate::app::actions::EditorCommand;
+    use crate::app::state::todo::TodoViewMode;
+    use crate::app::update::{apply_todo_key, apply_todo_paste};
+    use crate::input::TodoKey;
+
+    let path_a = "/lx-test-nav-a";
+    let path_b = "/lx-test-nav-b";
+    let mut state = two_workspace_state(path_a, path_b);
+    state.workspace_history.loaded = false;
+    assert!(select_right_tab(&mut state, RightTab::Todo));
+    apply_todo_list(
+        &mut state,
+        vec![
+            seeded_record("g1", GLOBAL_WORKSPACE_KEY, "global", TodoStatus::Todo, 0),
+            seeded_record("a1", path_a, "task a", TodoStatus::Todo, 0),
+            seeded_record("b1", path_b, "task b", TodoStatus::Todo, 0),
+        ],
+    );
+    assert_eq!(
+        state.todo.active_scope(),
+        &TodoScope::Workspace(PathBuf::from(path_a))
+    );
+
+    // 1) 编辑中途按 Ctrl/Cmd+L：先提交编辑再进入 ScopeList，请求加载工作区历史并高亮当前作用域。
+    assert!(begin_todo_edit(&mut state, TodoEditTarget::Current(0)));
+    assert!(apply_todo_key(&mut state, TodoKey::Char('!')));
+    state.effects.clear();
+    assert!(apply_todo_key(&mut state, TodoKey::ToggleList));
+    assert_eq!(state.todo.view_mode(), TodoViewMode::ScopeList);
+    assert!(!state.todo.is_editing());
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SaveTodo { .. }))
+    );
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::LoadWorkspaceHistory))
+    );
+    assert_eq!(state.todo.scope_list.selected, 1, "默认高亮当前作用域 ws-a");
+
+    // 2) 搜索输入、选区 `Esc` 优先清选区，第二次 `Esc` 才退出 ScopeList（保留原作用域）。
+    assert!(apply_todo_paste(&mut state, "ws"));
+    assert_eq!(state.todo.scope_list.search.text(), "ws");
+    assert!(apply_todo_key(&mut state, TodoKey::SelectAll));
+    assert!(state.todo.scope_list.search.has_selection());
+    assert!(apply_todo_key(&mut state, TodoKey::Esc));
+    assert_eq!(
+        state.todo.view_mode(),
+        TodoViewMode::ScopeList,
+        "首次 Esc 只清搜索选区，不退出列表"
+    );
+    assert!(!state.todo.scope_list.search.has_selection());
+    assert!(apply_todo_key(&mut state, TodoKey::Esc));
+    assert_eq!(state.todo.view_mode(), TodoViewMode::Items);
+    assert_eq!(
+        state.todo.active_scope(),
+        &TodoScope::Workspace(PathBuf::from(path_a)),
+        "Esc 退出不改变 active_scope"
+    );
+
+    // 3) 再次进入列表：上移选中 Global 并回车切入 -> PinnedGlobal。
+    assert!(apply_todo_key(&mut state, TodoKey::ToggleList));
+    assert_eq!(state.todo.scope_list.selected, 1);
+    assert!(apply_todo_key(&mut state, TodoKey::Up));
+    assert_eq!(state.todo.scope_list.selected, 0);
+    assert!(apply_todo_key(&mut state, TodoKey::Enter));
+    assert_eq!(state.todo.view_mode(), TodoViewMode::Items);
+    assert_eq!(state.todo.active_scope(), &TodoScope::Global);
+    assert_eq!(state.todo.scope_mode(), &TodoScopeMode::PinnedGlobal);
+
+    // 4) 切入其它工作区 ws-b -> ExplicitWorkspace；切回当前工作区 ws-a -> FollowWorkspace。
+    assert!(toggle_todo_scope_list(&mut state));
+    assert!(apply_todo_scope_search(
+        &mut state,
+        &EditorCommand::InsertText("nav-b".into())
+    ));
+    assert!(apply_todo_key(&mut state, TodoKey::Enter));
+    assert_eq!(
+        state.todo.active_scope(),
+        &TodoScope::Workspace(PathBuf::from(path_b))
+    );
+    assert_eq!(
+        state.todo.scope_mode(),
+        &TodoScopeMode::ExplicitWorkspace(PathBuf::from(path_b))
+    );
+
+    assert!(toggle_todo_scope_list(&mut state));
+    assert!(apply_todo_key(&mut state, TodoKey::Up));
+    assert!(apply_todo_key(&mut state, TodoKey::Enter));
+    assert_eq!(
+        state.todo.active_scope(),
+        &TodoScope::Workspace(PathBuf::from(path_a))
+    );
+    assert_eq!(state.todo.scope_mode(), &TodoScopeMode::FollowWorkspace);
+}
+
+#[test]
+fn scope_context_menu_commands_confirm_inline_sync_prompts_and_toast_in_right_panel() {
+    use crate::app::overlay::{MenuCommand, Overlay, OverlayTarget};
+    use crate::app::state::todo::TodoViewMode;
+    use crate::app::update::{activate_menu, apply_prompt_tree, edit_prompt_item};
+    use crate::db::{PromptPageRecord, PromptRecord, PromptTodoBinding};
+
+    let path_a = "/lx-test-menu-a";
+    let path_closed = "/lx-test-menu-closed";
+    let mut state = two_workspace_state(path_a, "/lx-test-menu-b");
+    state.workspace_history.loaded = true;
+    assert!(select_right_tab(&mut state, RightTab::Todo));
+
+    let today = state.todo.today_date().to_string();
+    let mut a_open = seeded_record("a-open", path_a, &today, TodoStatus::Todo, 0);
+    a_open.priority = TodoPriority::P1;
+    let a_done = seeded_record("a-done", path_a, &today, TodoStatus::Done, 1);
+    let c_open = seeded_record("c-open", path_closed, &today, TodoStatus::InProgress, 0);
+    state.todo.replace(vec![a_open, a_done, c_open]);
+
+    // Prompt 页绑定到 closed 工作区里的 todo：后续跨作用域操作后必须仍可解析并同步。
+    let prompts = vec![PromptRecord {
+        id: 1,
+        folder_id: None,
+        name: "P".into(),
+        content: "&&& addTemplate --start\n&&& addTemplate --end in_progress".into(),
+        active_page_id: Some(10),
+        pages: vec![PromptPageRecord {
+            id: 10,
+            position: 0,
+            name: "Page 1".into(),
+            content: "&&& addTemplate --start\n&&& addTemplate --end in_progress".into(),
+            updated_at: 0,
+            todo_binding: Some(PromptTodoBinding::Item("c-open".into())),
+        }],
+    }];
+    apply_prompt_tree(
+        &mut state,
+        0,
+        std::path::Path::new(path_a),
+        Vec::new(),
+        prompts,
+    );
+    assert!(edit_prompt_item(&mut state, 0, 1));
+    assert!(select_right_tab(&mut state, RightTab::Todo));
+    assert!(toggle_todo_scope_list(&mut state));
+
+    // 1) Global 0 条：仅提供 Open。
+    assert!(open_todo_scope_menu(
+        &mut state,
+        TodoScope::Global,
+        "Global".into(),
+        10,
+        10
+    ));
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("menu");
+    };
+    assert_eq!(menu.commands, vec![MenuCommand::OpenTodoScope]);
+    assert_eq!(
+        menu.target,
+        OverlayTarget::TodoScope {
+            scope: TodoScope::Global,
+            label: "Global".into()
+        }
+    );
+
+    // 2) ws-a 有 1 open + 1 done：提供 Open / Clear completed / Move all to Global / Clear all todos。
+    assert!(open_todo_scope_menu(
+        &mut state,
+        TodoScope::Workspace(PathBuf::from(path_a)),
+        "ws-a".into(),
+        10,
+        10
+    ));
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("menu");
+    };
+    assert_eq!(
+        menu.commands,
+        vec![
+            MenuCommand::OpenTodoScope,
+            MenuCommand::ClearScopeCompleted,
+            MenuCommand::MoveScopeToGlobal,
+            MenuCommand::ClearScopeAll,
+        ]
+    );
+
+    // Clear completed 需要行内二次确认，执行后落库效应 + 右侧面板 Toast。
+    assert!(crate::app::update::set_menu_selection(&mut state, 1));
+    state.effects.clear();
+    assert!(activate_menu(&mut state).is_none());
+    assert!(
+        matches!(state.overlay, Some(Overlay::Menu(ref m)) if m.confirming),
+        "第一次点击 Clear completed 进入行内确认"
+    );
+    assert!(activate_menu(&mut state).is_none());
+    assert!(state.overlay.is_none());
+    assert!(
+        state.effects.iter().any(|e| matches!(
+            e,
+            Effect::ClearScopeCompleted { workspace_key } if workspace_key == path_a
+        )),
+        "登记 ClearScopeCompleted 效应"
+    );
+    assert_eq!(
+        state
+            .todo
+            .scope_counts()
+            .get(&TodoScope::Workspace(PathBuf::from(path_a))),
+        Some(&(1, 1))
+    );
+    assert_eq!(
+        state.toast.as_ref().and_then(|t| t.anchor),
+        Some(state.prompt.id())
+    );
+
+    // 3) 对 closed 工作区执行 Move all to Global：全部移入 Global，原 closed 项消失，Prompt 绑定仍有效！
+    let closed_scope = TodoScope::Workspace(PathBuf::from(path_closed));
+    assert!(open_todo_scope_menu(
+        &mut state,
+        closed_scope.clone(),
+        "closed".into(),
+        10,
+        10
+    ));
+    // c-open 为 InProgress (completed == 0)，菜单不含 ClearScopeCompleted。
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("menu");
+    };
+    assert_eq!(
+        menu.commands,
+        vec![
+            MenuCommand::OpenTodoScope,
+            MenuCommand::MoveScopeToGlobal,
+            MenuCommand::ClearScopeAll,
+        ]
+    );
+    assert!(crate::app::update::set_menu_selection(&mut state, 1));
+    state.effects.clear();
+    assert!(activate_menu(&mut state).is_none());
+    assert!(matches!(state.overlay, Some(Overlay::Menu(ref m)) if m.confirming));
+    assert!(activate_menu(&mut state).is_none());
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::MoveAllScopeTodosToGlobal { source_workspace_key } if source_workspace_key == path_closed
+    )));
+    assert!(
+        !build_todo_scope_rows(&state)
+            .iter()
+            .any(|row| row.scope == closed_scope),
+        "closed 工作区移空后从列表消失"
+    );
+    assert_eq!(
+        state.todo.scope_counts().get(&TodoScope::Global),
+        Some(&(1, 1))
+    );
+    assert!(
+        state
+            .todo
+            .resolve_bound_todo(&PromptTodoBinding::Item("c-open".into()))
+            .status()
+            == Some(TodoStatus::InProgress),
+        "移入 Global 后 Prompt 绑定依然有效"
+    );
+
+    // 4) 查看一个已关闭历史作用域后，在列表中对其执行 Clear all todos：
+    // 自动回退到当前跟随工作区策略（避免停留在已消失的空壳作用域上）。
+    let closed_scope2 = TodoScope::Workspace(PathBuf::from("/lx-test-menu-closed-2"));
+    assert!(state.todo.select_scope(closed_scope2.clone()));
+    state
+        .todo
+        .set_scope_mode(TodoScopeMode::ExplicitWorkspace(PathBuf::from(
+            "/lx-test-menu-closed-2",
+        )));
+    state.todo.insert(
+        0,
+        seeded_record(
+            "c2-1",
+            "/lx-test-menu-closed-2",
+            &today,
+            TodoStatus::Todo,
+            0,
+        ),
+    );
+    assert!(open_todo_scope_menu(
+        &mut state,
+        closed_scope2.clone(),
+        "closed-2".into(),
+        10,
+        10
+    ));
+    assert!(crate::app::update::set_menu_selection(&mut state, 2));
+    assert!(activate_menu(&mut state).is_none());
+    assert!(activate_menu(&mut state).is_none());
+    assert_eq!(state.todo.view_mode(), TodoViewMode::ScopeList);
+    assert_eq!(
+        state.todo.active_scope(),
+        &TodoScope::Workspace(PathBuf::from(path_a)),
+        "清空当前查看的已关闭作用域后回退到 FollowWorkspace 目标作用域"
+    );
+    assert_eq!(state.todo.scope_mode(), &TodoScopeMode::FollowWorkspace);
+
+    // 5) 菜单 OpenTodoScope 直接切入并退出 ScopeList。
+    assert!(open_todo_scope_menu(
+        &mut state,
+        TodoScope::Global,
+        "Global".into(),
+        10,
+        10
+    ));
+    assert!(matches!(
+        state.overlay,
+        Some(Overlay::Menu(ref m)) if m.selected == 0
+    ));
+    assert!(activate_menu(&mut state).is_none());
+    assert_eq!(state.todo.view_mode(), TodoViewMode::Items);
+    assert_eq!(state.todo.active_scope(), &TodoScope::Global);
+}

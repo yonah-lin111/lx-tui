@@ -304,13 +304,39 @@ fn todo_panel_renders_toolbar_and_placeholder() {
     let buffer = render_buffer(&state);
     let inner = crate::tiling::pane_inner_rect(view.right_panel);
 
-    // 工具栏行：左端是 `[new]`，不再整行空白。
-    let new_button = todo::button_rect(view.right_panel, crate::app::tooltip::TodoButton::New)
-        .expect("[new] visible");
+    // 工具栏行：左端是 `[≡]`，右端依次为 `[+] [sort]`。
+    let list_button = todo::button_rect(
+        view.right_panel,
+        &state,
+        crate::app::tooltip::TodoButton::List,
+    )
+    .expect("[≡] visible");
+    let list_label: String = (list_button.x..list_button.right())
+        .map(|x| buffer[(x, list_button.y)].symbol())
+        .collect();
+    assert_eq!(list_label, text::TODO_LIST_LABEL);
+
+    let new_button = todo::button_rect(
+        view.right_panel,
+        &state,
+        crate::app::tooltip::TodoButton::New,
+    )
+    .expect("[+] visible");
     let label: String = (new_button.x..new_button.right())
         .map(|x| buffer[(x, new_button.y)].symbol())
         .collect();
     assert_eq!(label, text::TODO_NEW_LABEL);
+
+    let sort_button = todo::button_rect(
+        view.right_panel,
+        &state,
+        crate::app::tooltip::TodoButton::Sort,
+    )
+    .expect("[sort] visible");
+    let sort_label: String = (sort_button.x..sort_button.right())
+        .map(|x| buffer[(x, sort_button.y)].symbol())
+        .collect();
+    assert_eq!(sort_label, text::TODO_SORT_LABEL);
 
     // 分割线行：两端 `├` / `┤`，左侧内嵌所选年月日，右侧内嵌当前周跨度。
     let divider_y = inner.y + crate::ui::right_panel::prompt::geometry::PROMPT_TOOLBAR_HEIGHT;
@@ -345,9 +371,14 @@ fn todo_panel_renders_toolbar_and_placeholder() {
 }
 
 #[test]
-fn bottom_identity_survives_tab_switch() {
+fn bottom_identity_tracks_active_tab_and_todo_scope() {
+    use crate::app::state::todo::TodoScope;
+
     let mut state = AppState::demo();
     state.prompt_width = 56;
+    state.workspaces[0].name = "main-proj".into();
+    state.workspaces[0].cwd = Some(std::path::PathBuf::from("/tmp/main-proj"));
+    state.workspaces[0].git = None;
     let view = view_for(&state);
     let bottom_y = view.right_panel.bottom() - 1;
     let identity = state.workspaces[0].identity();
@@ -355,19 +386,55 @@ fn bottom_identity_survives_tab_switch() {
     let prompt_bottom = panel_row(&render_buffer(&state), &view, bottom_y);
     assert!(
         prompt_bottom.contains(identity.project.as_str()),
-        "底边框含身份标签: {prompt_bottom:?}"
+        "Prompt 底边框含身份标签: {prompt_bottom:?}"
     );
     assert!(
         prompt_bottom.contains(text::RIGHT_COLLAPSE_LABEL),
         "底边框含折叠按钮: {prompt_bottom:?}"
     );
 
+    // 切到 Todo 且作用域为 Global：底边框显示 Global，折叠按钮保留。
     state.right_tab = RightTab::Todo;
-    let todo_bottom = panel_row(&render_buffer(&state), &view, bottom_y);
-    assert_eq!(
-        prompt_bottom, todo_bottom,
-        "底边框（身份标签 + 折叠按钮）不得随 tab 变化"
+    assert!(state.todo.active_scope().is_global());
+    let todo_global_bottom = panel_row(&render_buffer(&state), &view, bottom_y);
+    assert!(
+        todo_global_bottom.contains(text::TODO_SCOPE_GLOBAL),
+        "Todo Global 底边框应显示 Global: {todo_global_bottom:?}"
     );
+    assert!(todo_global_bottom.contains(text::RIGHT_COLLAPSE_LABEL));
+
+    // 切到已打开工作区作用域：显示工作区身份。
+    assert!(
+        state
+            .todo
+            .select_scope(TodoScope::Workspace(std::path::PathBuf::from(
+                "/tmp/main-proj"
+            )))
+    );
+    let todo_ws_bottom = panel_row(&render_buffer(&state), &view, bottom_y);
+    assert!(
+        todo_ws_bottom.contains("main-proj"),
+        "Todo 工作区作用域底边框应显示工作区名: {todo_ws_bottom:?}"
+    );
+
+    // 切到未打开历史工作区作用域：追加 ` (closed)`。
+    assert!(
+        state
+            .todo
+            .select_scope(TodoScope::Workspace(std::path::PathBuf::from(
+                "/tmp/archived-repo"
+            )))
+    );
+    let todo_closed_bottom = panel_row(&render_buffer(&state), &view, bottom_y);
+    assert!(
+        todo_closed_bottom.contains("archived-repo (closed)"),
+        "Todo 历史关闭工作区底边框应显示 `(closed)`: {todo_closed_bottom:?}"
+    );
+
+    // 切回 Prompt：底边框立即恢复 Prompt 所属工作区身份。
+    state.right_tab = RightTab::Prompt;
+    let restored_prompt = panel_row(&render_buffer(&state), &view, bottom_y);
+    assert_eq!(restored_prompt, prompt_bottom);
 }
 
 #[test]

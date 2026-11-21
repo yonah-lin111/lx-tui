@@ -27,7 +27,7 @@ use super::hit::{
     handle_terminal_scrollbar_press, handle_todo_scrollbar_press, handle_workspace_scrollbar_press,
     lx_toast_at, mention_item_at, mention_tab_at, pane_at, pane_boundary_draggable,
     pane_content_inner, panel_item_at, prompt_boundary_hit, prompt_header_at, slash_item_at,
-    template_button_at,
+    slash_tab_at, template_button_at,
 };
 use super::hover::reset_pointer_shape;
 use super::wheel::forward_pane_mouse_event;
@@ -52,6 +52,7 @@ pub(crate) fn handle_mouse_down_left(
     state.prompt_drag = None;
     state.todo_drag = None;
     state.todo_input_drag = false;
+    state.todo.scope_list.scroll_drag = None;
     state.drag_autoscroll = None;
     state.connect_scroll_drag = None;
     state.referenced_search_scroll_drag = None;
@@ -349,10 +350,44 @@ pub(crate) fn handle_mouse_down_left(
         && !state.prompt_collapsed
         && view.right_panel.contains((mouse.column, mouse.row).into())
     {
-        // Todo 面板：先按钮、再行、最后空白吞掉（顺序不可调换，
-        // 否则会先被下面的整块吞掉分支吃掉）。
+        // Todo 面板：按视图模式分别命中工具栏、搜索框/行或常规日程控件，最后空白吞掉。
         let mut changed = false;
-        if let Some(char_idx) = ui::right_panel::todo::edit_input_char_at(
+        if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+            if let Some(button) =
+                ui::right_panel::todo::button_at(view.right_panel, state, mouse.column, mouse.row)
+            {
+                changed = update::apply_todo_button(state, button);
+            } else if let Some(char_idx) = ui::right_panel::todo::scope_list::search_char_at(
+                view.right_panel,
+                state,
+                mouse.column,
+                mouse.row,
+            ) {
+                let clicks = crate::app::selection::next_click_count(
+                    &mut state.selection_click,
+                    mouse.column,
+                    mouse.row,
+                    Instant::now(),
+                );
+                update::clear_selection(state);
+                state
+                    .todo
+                    .scope_list
+                    .search
+                    .begin_selection_with_clicks(char_idx, clicks);
+                state.todo_input_drag = true;
+                changed = true;
+            } else if let Some(index) = ui::right_panel::todo::scope_list::row_at(
+                view.right_panel,
+                state,
+                mouse.column,
+                mouse.row,
+            ) && let Some(item) =
+                update::build_todo_scope_rows(state).into_iter().nth(index)
+            {
+                changed = update::enter_todo_scope(state, item.scope);
+            }
+        } else if let Some(char_idx) = ui::right_panel::todo::edit_input_char_at(
             view.right_panel,
             state,
             mouse.column,
@@ -371,7 +406,7 @@ pub(crate) fn handle_mouse_down_left(
                 changed = true;
             }
         } else if let Some(button) =
-            ui::right_panel::todo::button_at(view.right_panel, mouse.column, mouse.row)
+            ui::right_panel::todo::button_at(view.right_panel, state, mouse.column, mouse.row)
         {
             changed = update::apply_todo_button(state, button);
         } else if let Some(hit) = ui::right_panel::todo::week_strip_hit_at(
@@ -483,6 +518,9 @@ pub(crate) fn handle_mouse_down_left(
         *dirty = true;
     } else if let Some(index) = mention_item_at(state, view, mouse.column, mouse.row) {
         update::select_mention(state, index);
+        *dirty = true;
+    } else if let Some(tab) = slash_tab_at(state, view, mouse.column, mouse.row) {
+        update::switch_todo_chooser_tab(state, tab);
         *dirty = true;
     } else if let Some(index) = slash_item_at(state, view, mouse.column, mouse.row) {
         update::select_slash(state, index);

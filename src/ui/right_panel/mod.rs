@@ -159,15 +159,12 @@ fn prompt_identity(state: &AppState) -> Option<WorkspaceIdentity> {
         .map(Workspace::identity)
 }
 
-/// 容器底边框：整段左对齐的身份标签 `项目 · b:分支 · wt:工作区名`（与 lx 窗格同款），
-/// 桌面态右侧保留钉住按钮与折叠按钮；紧凑态右侧按钮已隐藏，仅保留边框边距。
+/// 容器底边框：Prompt 下显示当前 Prompt 所属工作区身份标签，Todo 下显示当前 Todo 作用域
+/// （`Global`、打开工作区完整身份标签或历史工作区 `name (closed)`），桌面态右侧保留钉住与折叠按钮。
 fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppState) {
     if area.height == 0 || area.width == 0 {
         return;
     }
-    let Some(identity) = prompt_identity(state) else {
-        return;
-    };
     let row = area.bottom().saturating_sub(1);
     let start = widgets::border_text::left_padded_start(area.x);
     let end = if compact {
@@ -187,7 +184,25 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
     if avail == 0 {
         return;
     }
-    let Some(spans) = text::workspace_identity_spans(&identity, avail) else {
+    if state.right_tab == RightTab::Todo {
+        render_todo_bottom(frame.buffer_mut(), start, row, end, avail, state);
+        return;
+    }
+    let Some(identity) = prompt_identity(state) else {
+        return;
+    };
+    paint_identity_spans(frame.buffer_mut(), start, row, end, avail, &identity);
+}
+
+fn paint_identity_spans(
+    buf: &mut Buffer,
+    start: u16,
+    row: u16,
+    end: u16,
+    avail: usize,
+    identity: &WorkspaceIdentity,
+) {
+    let Some(spans) = text::workspace_identity_spans(identity, avail) else {
         return;
     };
     let styled: Vec<(&str, Style)> = spans
@@ -201,7 +216,115 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
             (span.text.as_str(), span_style)
         })
         .collect();
-    widgets::border_text::paint_left_spans(frame.buffer_mut(), start, row, end, &styled);
+    widgets::border_text::paint_left_spans(buf, start, row, end, &styled);
+}
+
+fn render_todo_bottom(
+    buf: &mut Buffer,
+    start: u16,
+    row: u16,
+    end: u16,
+    avail: usize,
+    state: &AppState,
+) {
+    use crate::app::state::todo::TodoScope;
+
+    match state.todo.active_scope() {
+        TodoScope::Global => {
+            if avail < 2 {
+                return;
+            }
+            let label = text::ellipsize_middle(text::TODO_SCOPE_GLOBAL, avail);
+            widgets::border_text::paint_left_spans(
+                buf,
+                start,
+                row,
+                end,
+                &[(label.as_str(), style::border_label_value())],
+            );
+        }
+        TodoScope::Workspace(path) => {
+            if let Some(identity) = todo_open_workspace_identity(state, path) {
+                paint_identity_spans(buf, start, row, end, avail, &identity);
+                return;
+            }
+            if avail < 2 {
+                return;
+            }
+            let label = closed_workspace_label(state, path);
+            let closed_tag = text::TODO_SCOPE_CLOSED_TAG;
+            let closed_w = UnicodeWidthStr::width(closed_tag);
+            if UnicodeWidthStr::width(label.as_str()).saturating_add(closed_w) <= avail {
+                widgets::border_text::paint_left_spans(
+                    buf,
+                    start,
+                    row,
+                    end,
+                    &[
+                        (label.as_str(), style::border_label_prefix()),
+                        (closed_tag, style::border_label_value()),
+                    ],
+                );
+            } else if avail > closed_w.saturating_add(2) {
+                let clipped = text::ellipsize_middle(&label, avail - closed_w);
+                widgets::border_text::paint_left_spans(
+                    buf,
+                    start,
+                    row,
+                    end,
+                    &[
+                        (clipped.as_str(), style::border_label_prefix()),
+                        (closed_tag, style::border_label_value()),
+                    ],
+                );
+            } else {
+                let clipped = text::ellipsize_middle(&label, avail);
+                widgets::border_text::paint_left_spans(
+                    buf,
+                    start,
+                    row,
+                    end,
+                    &[(clipped.as_str(), style::border_label_prefix())],
+                );
+            }
+        }
+    }
+}
+
+fn todo_open_workspace_identity(
+    state: &AppState,
+    path: &std::path::Path,
+) -> Option<WorkspaceIdentity> {
+    if let Some(owner) = state.workspaces.get(state.prompt_workspace())
+        && owner.repo_key() == Some(path)
+    {
+        return Some(owner.identity());
+    }
+    state
+        .workspaces
+        .iter()
+        .find(|ws| ws.repo_key() == Some(path))
+        .map(Workspace::identity)
+}
+
+fn closed_workspace_label(state: &AppState, path: &std::path::Path) -> String {
+    if let Some(entry) = state.workspace_history.entries.iter().find(|entry| {
+        let key = entry
+            .git
+            .as_ref()
+            .map(|git| git.repo_root.as_path())
+            .unwrap_or(entry.path.as_path());
+        key == path
+    }) && !entry.git.as_ref().is_some_and(|git| git.is_linked)
+        && !entry.name.trim().is_empty()
+    {
+        return entry.name.clone();
+    }
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 #[cfg(test)]

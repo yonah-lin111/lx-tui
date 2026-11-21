@@ -89,79 +89,131 @@ fn records(count: usize) -> Vec<TodoRecord> {
 }
 
 #[test]
-fn toolbar_puts_new_on_left_and_actions_on_right() {
+fn toolbar_puts_list_on_left_and_actions_on_right() {
+    let state = AppState::demo();
     let area = panel(38);
     let bar = crate::ui::right_panel::geometry::toolbar_rect(area).expect("toolbar visible");
-    let new = button_rect(area, TodoButton::New).expect("[+] visible");
-    assert_eq!(new.x, bar.x, "[+] 贴左边框");
-    assert_eq!(new.width, NEW_WIDTH);
+    let list = button_rect(area, &state, TodoButton::List).expect("[≡] visible");
+    assert_eq!(list.x, bar.x, "[≡] 贴左边框");
+    assert_eq!(list.width, LIST_WIDTH);
 
-    // 右侧组贴右缘：`[sort]`。
-    let sort = button_rect(area, TodoButton::Sort).expect("[sort] visible");
+    // 右侧组贴右缘：`[+] [sort]`，且 `[+]` 紧邻 `[sort]` 左侧。
+    let new = button_rect(area, &state, TodoButton::New).expect("[+] visible");
+    let sort = button_rect(area, &state, TodoButton::Sort).expect("[sort] visible");
     assert_eq!(sort.right(), bar.right(), "[sort] 贴右缘");
+    assert_eq!(
+        new.right().saturating_add(BUTTON_GAP),
+        sort.x,
+        "[+] 紧邻 [sort] 左侧 1 列"
+    );
     assert!(
-        new.right().saturating_add(BUTTON_GAP) <= sort.x,
-        "左右两组之间至少留 1 列空白: {new:?} / {sort:?}"
+        list.right().saturating_add(BUTTON_GAP) <= new.x,
+        "左右两组之间至少留 1 列空白: {list:?} / {new:?}"
     );
 }
 
 #[test]
-fn toolbar_drops_action_buttons_before_new() {
-    // `[+]` 恒在；右侧组靠右的 `[sort]` 在空间不足时丢弃。
-    let cases: [(u16, Vec<TodoButton>); 3] = [
-        (38, vec![TodoButton::New, TodoButton::Sort]),
-        (13, vec![TodoButton::New, TodoButton::Sort]),
-        (8, vec![TodoButton::New]),
+fn toolbar_drops_sort_then_new_keeping_list() {
+    let mut state = AppState::demo();
+    // `[≡]`/`[/]` 永不丢弃；宽不足时先丢 `[sort]` 再丢 `[+]`。
+    let cases: [(u16, Vec<TodoButton>); 6] = [
+        (
+            38,
+            vec![TodoButton::List, TodoButton::New, TodoButton::Sort],
+        ),
+        (
+            14,
+            vec![TodoButton::List, TodoButton::New, TodoButton::Sort],
+        ),
+        (13, vec![TodoButton::List, TodoButton::New]),
+        (7, vec![TodoButton::List, TodoButton::New]),
+        (6, vec![TodoButton::List]),
+        (3, vec![TodoButton::List]),
     ];
     for (inner, want) in cases {
         let area = panel(inner);
         let got: Vec<TodoButton> = BUTTONS
             .iter()
             .map(|(button, _)| *button)
-            .filter(|button| button_rect(area, *button).is_some())
+            .filter(|button| button_rect(area, &state, *button).is_some())
             .collect();
         assert_eq!(got, want, "内宽 {inner} 时可见按钮集");
     }
+
+    // 列表管理态隐藏 `[+]` 与 `[sort]`，仅保留左侧 `[/]`。
+    state
+        .todo
+        .set_view_mode(crate::app::state::todo::TodoViewMode::ScopeList);
+    let area = panel(38);
+    let got: Vec<TodoButton> = BUTTONS
+        .iter()
+        .map(|(button, _)| *button)
+        .filter(|button| button_rect(area, &state, *button).is_some())
+        .collect();
+    assert_eq!(got, vec![TodoButton::List], "ScopeList 仅保留 [/]");
 }
 
 /// `button_at` 必须与 `button_rect` 是同一份几何：两端命中、之外不命中，
-/// 两组之间的空档与分割线行都不命中。
+/// 两组之间的空档与分割线行都不命中；ScopeList 下隐藏按钮不命中。
 #[test]
 fn button_hit_matches_button_rect_boundaries() {
+    let mut state = AppState::demo();
     let area = panel(38);
     let bar = crate::ui::right_panel::geometry::toolbar_rect(area).expect("toolbar visible");
 
     for (button, _) in BUTTONS {
-        let rect = button_rect(area, button).expect("wide panel fits all buttons");
+        let rect = button_rect(area, &state, button).expect("wide panel fits all buttons");
         assert_eq!(
-            button_at(area, rect.x, rect.y),
+            button_at(area, &state, rect.x, rect.y),
             Some(button),
             "{button:?} 左端必须命中"
         );
         assert_eq!(
-            button_at(area, rect.right() - 1, rect.y),
+            button_at(area, &state, rect.right() - 1, rect.y),
             Some(button),
             "{button:?} 右端（含）必须命中"
         );
         assert_eq!(
-            button_at(area, rect.right(), rect.y),
+            button_at(area, &state, rect.right(), rect.y),
             None,
             "{button:?} 右端之外不得命中"
         );
         assert_eq!(
-            button_at(area, rect.x, rect.y + 1),
+            button_at(area, &state, rect.x, rect.y + 1),
             None,
             "{button:?} 下一行（分割线）不得命中"
         );
     }
 
-    // 左右两组之间的空档：不命中任何按钮。
-    let new = button_rect(area, TodoButton::New).expect("[+] visible");
-    let sort = button_rect(area, TodoButton::Sort).expect("[sort] visible");
-    assert!(new.right() < sort.x, "两组之间必须有空档");
-    for x in (new.right())..sort.x {
-        assert_eq!(button_at(area, x, bar.y), None, "第 {x} 列空档不命中");
+    // 左右两组之间及 `[+]` 与 `[sort]` 之间的空档：不命中任何按钮。
+    let list = button_rect(area, &state, TodoButton::List).expect("[≡] visible");
+    let new = button_rect(area, &state, TodoButton::New).expect("[+] visible");
+    let sort = button_rect(area, &state, TodoButton::Sort).expect("[sort] visible");
+    assert!(list.right() < new.x, "左右两组之间必须有空档");
+    for x in (list.right())..new.x {
+        assert_eq!(
+            button_at(area, &state, x, bar.y),
+            None,
+            "第 {x} 列空档不命中"
+        );
     }
+    for x in (new.right())..sort.x {
+        assert_eq!(
+            button_at(area, &state, x, bar.y),
+            None,
+            "第 {x} 列空档不命中"
+        );
+    }
+
+    state
+        .todo
+        .set_view_mode(crate::app::state::todo::TodoViewMode::ScopeList);
+    assert_eq!(
+        button_at(area, &state, list.x, list.y),
+        Some(TodoButton::List)
+    );
+    assert_eq!(button_at(area, &state, new.x, new.y), None);
+    assert_eq!(button_at(area, &state, sort.x, sort.y), None);
 }
 
 #[test]

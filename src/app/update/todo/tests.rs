@@ -277,6 +277,22 @@ fn toolbar_button_disabled_states() {
     );
 
     assert!(
+        apply_todo_button(&mut state, TodoButton::List),
+        "列表管理切换按钮始终可用"
+    );
+    assert_eq!(
+        state.todo.view_mode(),
+        crate::app::state::todo::TodoViewMode::ScopeList
+    );
+    assert!(!todo_button_enabled(&state, TodoButton::New));
+    assert!(!todo_button_enabled(&state, TodoButton::Sort));
+    assert!(apply_todo_button(&mut state, TodoButton::List));
+    assert_eq!(
+        state.todo.view_mode(),
+        crate::app::state::todo::TodoViewMode::Items
+    );
+
+    assert!(
         apply_todo_button(&mut state, TodoButton::New),
         "新建始终可用"
     );

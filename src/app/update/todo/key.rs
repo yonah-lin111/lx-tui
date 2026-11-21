@@ -1,6 +1,8 @@
 //! Todo 面板键盘与粘贴事件处理：列表态快捷键与行内编辑态输入处理。
 
+use crate::app::actions::EditorCommand;
 use crate::app::effects::Effect;
+use crate::app::state::todo::TodoViewMode;
 use crate::app::state::{AppState, TodoEditTarget};
 use crate::input::TodoKey;
 
@@ -9,13 +11,18 @@ use super::group::{
     ungroup_todo_all,
 };
 use super::{
-    begin_todo_edit, blur_todo, cancel_todo_edit, commit_todo_edit, cycle_todo_priority,
-    delete_todo_selected, move_todo_selection, shift_todo_day, sort_todos,
+    apply_todo_scope_paste, apply_todo_scope_search, begin_todo_edit, blur_todo, cancel_todo_edit,
+    clear_todo_scope_search, commit_todo_edit, cut_todo_scope_search, cycle_todo_priority,
+    delete_todo_selected, enter_selected_todo_scope, move_todo_scope_selection,
+    move_todo_selection, shift_todo_day, sort_todos, toggle_todo_scope_list,
 };
 
-/// todo 按键总入口：按 `editing` 分派到单行编辑或列表动作。
+/// todo 按键总入口：按视图模式（`ScopeList` / `Items`）与 `editing` 分派。
 pub fn apply_todo_key(state: &mut AppState, key: TodoKey) -> bool {
     state.todo_drag = None;
+    if state.todo.view_mode() == TodoViewMode::ScopeList {
+        return apply_scope_list_key(state, key);
+    }
     if key == TodoKey::Esc && super::super::escape_clear_selection(state) {
         return true;
     }
@@ -23,6 +30,75 @@ pub fn apply_todo_key(state: &mut AppState, key: TodoKey) -> bool {
         return apply_edit_key(state, key);
     }
     apply_list_key(state, key)
+}
+
+/// 作用域列表管理视图按键：导航/回车切入/Esc 返回或清选区/Ctrl+L 返回/搜索框单行编辑。
+fn apply_scope_list_key(state: &mut AppState, key: TodoKey) -> bool {
+    match key {
+        TodoKey::ToggleList => toggle_todo_scope_list(state),
+        TodoKey::Up => move_todo_scope_selection(state, -1),
+        TodoKey::Down => move_todo_scope_selection(state, 1),
+        TodoKey::Enter => enter_selected_todo_scope(state),
+        TodoKey::Esc => {
+            if state.todo.scope_list.search.has_selection() {
+                state.todo.scope_list.search.clear_selection();
+                state.todo_input_drag = false;
+                return true;
+            }
+            if super::super::escape_clear_selection(state) {
+                return true;
+            }
+            toggle_todo_scope_list(state)
+        }
+        TodoKey::Clear => {
+            if let Some(selected) = state.todo.scope_list.search.selected_text() {
+                state.effects.push(Effect::CopyToClipboard {
+                    text: selected,
+                    anchor: Some(state.prompt.id()),
+                });
+                return true;
+            }
+            clear_todo_scope_search(state)
+        }
+        TodoKey::Cut => {
+            let Some(text) = cut_todo_scope_search(state) else {
+                return false;
+            };
+            if !text.is_empty() {
+                state.effects.push(Effect::CopyToClipboard {
+                    text,
+                    anchor: Some(state.prompt.id()),
+                });
+            }
+            true
+        }
+        TodoKey::Tab | TodoKey::ShiftEnter => false,
+        TodoKey::Char(ch) => apply_todo_scope_search(state, &EditorCommand::InsertChar(ch)),
+        TodoKey::Space => apply_todo_scope_search(state, &EditorCommand::InsertChar(' ')),
+        TodoKey::Backspace => apply_todo_scope_search(state, &EditorCommand::Backspace),
+        TodoKey::Delete => apply_todo_scope_search(state, &EditorCommand::Delete),
+        TodoKey::Left => apply_todo_scope_search(state, &EditorCommand::Left),
+        TodoKey::Right => apply_todo_scope_search(state, &EditorCommand::Right),
+        TodoKey::Home | TodoKey::LineStart => {
+            apply_todo_scope_search(state, &EditorCommand::LineStart)
+        }
+        TodoKey::End | TodoKey::LineEnd => apply_todo_scope_search(state, &EditorCommand::LineEnd),
+        TodoKey::SelectAll => apply_todo_scope_search(state, &EditorCommand::SelectAll),
+        TodoKey::DeleteToLineStart => {
+            apply_todo_scope_search(state, &EditorCommand::DeleteToLineStart)
+        }
+        TodoKey::DeleteToLineEnd => apply_todo_scope_search(state, &EditorCommand::DeleteToLineEnd),
+        TodoKey::WordLeft => apply_todo_scope_search(state, &EditorCommand::WordLeft),
+        TodoKey::WordRight => apply_todo_scope_search(state, &EditorCommand::WordRight),
+        TodoKey::DeleteWordBackward => {
+            apply_todo_scope_search(state, &EditorCommand::DeleteWordBackward)
+        }
+        TodoKey::DeleteWordForward => {
+            apply_todo_scope_search(state, &EditorCommand::DeleteWordForward)
+        }
+        TodoKey::Undo => apply_todo_scope_search(state, &EditorCommand::Undo),
+        TodoKey::Redo => apply_todo_scope_search(state, &EditorCommand::Redo),
+    }
 }
 
 /// 编辑态按键。
@@ -208,6 +284,7 @@ fn apply_edit_key(state: &mut AppState, key: TodoKey) -> bool {
         }
         // 编辑态 `Tab`：循环切换该条目的状态（不退出编辑），对齐列表态 `Space`。
         TodoKey::Tab => cycle_editing_status(state),
+        TodoKey::ToggleList => toggle_todo_scope_list(state),
         // 编辑态上下键：在软折行视觉行间移动光标，不退出编辑、不切行。
         TodoKey::Up | TodoKey::Down => {
             let first_width = state.todo.edit_text_width();
@@ -251,6 +328,7 @@ fn apply_list_key(state: &mut AppState, key: TodoKey) -> bool {
             begin_todo_edit(state, TodoEditTarget::After(index))
         }
         TodoKey::Esc => blur_todo(state),
+        TodoKey::ToggleList => toggle_todo_scope_list(state),
         // 列表态完全移除/吞掉撤销与重做，不恢复已删除待办项。
         TodoKey::Undo | TodoKey::Redo => false,
         TodoKey::Clear => false,
@@ -330,8 +408,11 @@ fn apply_todo_command(state: &mut AppState, ch: char) -> bool {
     }
 }
 
-/// 粘贴：编辑态写入输入框，列表态吞掉。
+/// 粘贴：列表管理态写入搜索框，编辑态写入条目输入框，常规列表态吞掉。
 pub fn apply_todo_paste(state: &mut AppState, text: &str) -> bool {
+    if state.todo.view_mode() == TodoViewMode::ScopeList {
+        return apply_todo_scope_paste(state, text);
+    }
     let Some(input) = state.todo.edit_input_mut() else {
         return false;
     };

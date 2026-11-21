@@ -199,13 +199,12 @@ fn mouse_click_prompt_toolbar_ignored_on_todo_tab() {
         "Todo 下提示词工具栏按钮不切换视图"
     );
     assert!(state.overlay.is_none(), "Todo 下提示词工具栏按钮不打开浮层");
-    // 同一坐标现在属于 Todo 自己的 `[new]` 按钮（两个面板共用工具栏行），
-    // 因此这里**会**产生副作用：命中 Todo 按钮并进入编辑。旧断言「不置脏」
-    // 随 Todo 成为真实面板而作废。
+    // 同一坐标现在属于 Todo 自己的 `[≡]` 按钮（两个面板共用工具栏行），
+    // 因此这里**会**触发 Todo 自己的列表管理视图切换，而非 Prompt 动作。
     assert_eq!(
-        state.todo.editing().map(|edit| edit.target.is_none()),
-        Some(true),
-        "点击落到 Todo 的 [new] 按钮上，进入新建编辑"
+        state.todo.view_mode(),
+        crate::app::state::todo::TodoViewMode::ScopeList,
+        "点击落到 Todo 的 [≡] 按钮上，切入 ScopeList 视图"
     );
     assert!(dirty, "Todo 按钮命中必须置脏");
 }
@@ -331,6 +330,7 @@ fn mouse_click_todo_toolbar_button_runs_action() {
     ));
     let new = crate::ui::right_panel::todo::button_rect(
         geo.view.right_panel,
+        &state,
         crate::app::tooltip::TodoButton::New,
     )
     .expect("[new] visible");
@@ -481,6 +481,7 @@ fn mouse_click_todo_toolbar_gap_focuses_without_data_change() {
     ));
     let new = crate::ui::right_panel::todo::button_rect(
         geo.view.right_panel,
+        &state,
         crate::app::tooltip::TodoButton::New,
     )
     .expect("[+] visible");
@@ -1369,4 +1370,125 @@ fn tab_switch_collapse_wheel_and_right_click_handle_todo_drag_cleanly() {
         state.todo_drag.is_none(),
         "右栏折叠后拖拽立即清空残留 todo_drag"
     );
+}
+
+#[test]
+fn todo_scope_list_mouse_keyboard_wheel_scrollbar_and_menu_wiring() {
+    use crate::app::overlay::OverlayTarget;
+    use crate::app::state::todo::{TodoScope, TodoViewMode};
+    use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
+
+    struct Env {
+        state: AppState,
+        sessions: HashMap<PaneId, PtySession>,
+        geo: super::super::session::Geometry,
+        config: Config,
+        cache: ui::RenderCache,
+        dirty: bool,
+    }
+    impl Env {
+        fn ev(&mut self, ev: TerminalEvent) {
+            handle_terminal_event(
+                ev,
+                &mut self.state,
+                &mut self.sessions,
+                &self.geo,
+                &self.config,
+                &mut self.cache,
+                &mut self.dirty,
+            );
+        }
+        fn key(&mut self, c: KeyCode, m: KeyModifiers) {
+            self.ev(TerminalEvent::Key(KeyEvent::new(c, m)));
+        }
+        fn m(&mut self, k: MouseEventKind, x: u16, y: u16) {
+            self.ev(mouse(k, x, y));
+        }
+    }
+
+    let mut state = demo_terminal();
+    state.workspaces[0].name = "ws-a".into();
+    state.workspaces[0].cwd = Some(PathBuf::from("/tmp/todo-ev-a"));
+    state.workspaces[0].git = None;
+    state.workspace_history.loaded = true;
+    let today = state.todo.today_date().to_string();
+    let records: Vec<TodoRecord> = (0..30)
+        .map(|i| {
+            let mut r = TodoRecord::new_on(
+                &today,
+                format!("h-{i}"),
+                TodoStatus::Todo,
+                TodoPriority::P1,
+                0,
+            )
+            .with_workspace_key(format!("/tmp/hist-ev-{i:02}"));
+            r.id = format!("h-{i}");
+            r
+        })
+        .collect();
+    update::apply_todo_list(&mut state, records);
+    let (config, geo) = toolbar_geometry(&mut state);
+    assert!(update::select_right_tab(&mut state, RightTab::Todo));
+    let mut env = Env {
+        state,
+        sessions: HashMap::new(),
+        geo,
+        config,
+        cache: ui::RenderCache::default(),
+        dirty: false,
+    };
+    let (down, drag, up, rdown) = (
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Drag(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+        MouseEventKind::Down(MouseButton::Right),
+    );
+
+    let btn = ui::right_panel::todo::button_rect(
+        env.geo.view.right_panel,
+        &env.state,
+        crate::app::tooltip::TodoButton::List,
+    )
+    .expect("[≡]");
+    env.m(down, btn.x, btn.y);
+    assert_eq!(env.state.todo.view_mode(), TodoViewMode::ScopeList);
+    env.key(KeyCode::Char('l'), KeyModifiers::CONTROL);
+    assert_eq!(env.state.todo.view_mode(), TodoViewMode::Items);
+    env.key(KeyCode::Char('l'), KeyModifiers::SUPER);
+    assert_eq!(env.state.todo.view_mode(), TodoViewMode::ScopeList);
+
+    let bar = ui::right_panel::todo::scope_list::scrollbar(env.geo.view.right_panel, &env.state)
+        .expect("sb");
+    env.m(MouseEventKind::ScrollDown, bar.track.x - 2, bar.track.y);
+    assert!(env.state.todo.scope_list.scroll > 0);
+    let bar = ui::right_panel::todo::scope_list::scrollbar(env.geo.view.right_panel, &env.state)
+        .expect("sb after scroll");
+    env.m(down, bar.thumb.x, bar.thumb.y);
+    assert!(env.state.todo.scope_list.scroll_drag.is_some());
+    env.m(drag, bar.track.x, bar.track.bottom() - 1);
+    env.m(up, bar.track.x, bar.track.bottom() - 1);
+    assert!(env.state.todo.scope_list.scroll_drag.is_none());
+    let _ = update::set_todo_scope_scroll(&mut env.state, 0, bar.visible);
+
+    let body =
+        ui::right_panel::geometry::body_rect(tiling::pane_inner_rect(env.geo.view.right_panel));
+    env.m(MouseEventKind::Moved, body.x + 2, body.y + 2);
+    assert_eq!(env.state.todo.scope_list.hover, Some(0));
+    env.m(rdown, body.x + 2, body.y + 2);
+    assert!(
+        matches!(env.state.overlay, Some(Overlay::Menu(ref m)) if matches!(m.target, OverlayTarget::TodoScope { scope: TodoScope::Global, .. }))
+    );
+    update::close_overlay(&mut env.state);
+
+    env.key(KeyCode::Char('h'), KeyModifiers::NONE);
+    env.key(
+        KeyCode::Char('a'),
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+    );
+    env.key(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    assert_eq!(env.state.todo.scope_list.search.text(), "");
+    assert!(env.state.toast.is_some());
+    env.m(down, body.x + 2, body.y + 2);
+    assert_eq!(env.state.todo.view_mode(), TodoViewMode::Items);
+    assert_eq!(env.state.todo.active_scope(), &TodoScope::Global);
 }

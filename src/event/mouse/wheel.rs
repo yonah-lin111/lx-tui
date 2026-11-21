@@ -474,6 +474,23 @@ pub(crate) fn handle_mouse_wheel(
         if pane == state.prompt.id() {
             // Todo 面板：滚轮只滚列表视口（不动高亮、不聚焦）。
             if state.right_tab == crate::app::state::RightTab::Todo && !state.prompt_collapsed {
+                if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+                    if let Some(delta) = vertical_wheel_delta(mouse.kind) {
+                        let visible =
+                            ui::right_panel::todo::scope_list::visible_rows(view.right_panel);
+                        if visible > 0 && update::scroll_todo_scope_list(state, delta, visible) {
+                            let hover = ui::right_panel::todo::scope_list::row_at(
+                                view.right_panel,
+                                state,
+                                mouse.column,
+                                mouse.row,
+                            );
+                            update::set_todo_scope_hover(state, hover);
+                            *dirty = true;
+                        }
+                    }
+                    return;
+                }
                 if let Some(direction) = vertical_wheel_direction(mouse.kind)
                     && update::scroll_todo(state, direction)
                 {

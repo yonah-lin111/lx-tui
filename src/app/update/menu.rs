@@ -24,8 +24,10 @@ use super::prompt::{
 };
 use super::selection::clear_selection;
 use super::todo::{
-    begin_todo_edit, commit_todo_edit, cycle_todo_priority, focus_todo, group_todo_by_id_with_next,
-    remove_todo_at, sort_todos, split_todo_by_id, ungroup_todo_by_id,
+    begin_todo_edit, clear_todo_scope_all, clear_todo_scope_completed, commit_todo_edit,
+    cycle_todo_priority, enter_todo_scope, focus_todo, group_todo_by_id_with_next,
+    move_todo_scope_all_to_global, remove_todo_at, sort_todos, split_todo_by_id,
+    ungroup_todo_by_id,
 };
 use super::workspace::{
     close_pane, close_tab, close_workspace, create_tab, create_terminal_in_workspace,
@@ -724,6 +726,19 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             if let Some(index) = state.todo.items().iter().position(|item| item.id == *id) {
                 remove_todo_at(state, index);
             }
+        }
+        (Some(MenuCommand::OpenTodoScope), OverlayTarget::TodoScope { scope, .. }) => {
+            focus_todo(state);
+            enter_todo_scope(state, scope);
+        }
+        (Some(MenuCommand::ClearScopeCompleted), OverlayTarget::TodoScope { scope, .. }) => {
+            clear_todo_scope_completed(state, &scope);
+        }
+        (Some(MenuCommand::MoveScopeToGlobal), OverlayTarget::TodoScope { scope, .. }) => {
+            move_todo_scope_all_to_global(state, &scope);
+        }
+        (Some(MenuCommand::ClearScopeAll), OverlayTarget::TodoScope { scope, .. }) => {
+            clear_todo_scope_all(state, &scope);
         }
         (Some(MenuCommand::OpenPage), OverlayTarget::PromptPage { page, .. }) => {
             hide_prompt_pages(state);

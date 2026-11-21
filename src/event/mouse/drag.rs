@@ -297,6 +297,25 @@ pub(crate) fn handle_mouse_drag(
         }
         return;
     }
+    if let Some(grab) = state.todo.scope_list.scroll_drag {
+        if state.overlay.is_some()
+            || state.prompt_collapsed
+            || state.right_tab != crate::app::state::RightTab::Todo
+            || state.todo.view_mode() != crate::app::state::todo::TodoViewMode::ScopeList
+        {
+            state.todo.scope_list.scroll_drag = None;
+            return;
+        }
+        let Some(bar) = ui::right_panel::todo::scope_list::scrollbar(view.right_panel, state)
+        else {
+            return;
+        };
+        let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
+        if update::set_todo_scope_scroll(state, offset, bar.visible) {
+            *dirty = true;
+        }
+        return;
+    }
     if let Some(grab) = state.todo_scroll_drag {
         let Some(bar) = ui::right_panel::todo::scrollbar(view.right_panel, state) else {
             return;
@@ -515,6 +534,24 @@ pub(crate) fn handle_mouse_drag(
         return;
     }
     if state.todo_input_drag {
+        if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+            if state.overlay.is_some()
+                || state.prompt_collapsed
+                || state.right_tab != crate::app::state::RightTab::Todo
+            {
+                state.todo_input_drag = false;
+                return;
+            }
+            if let Some(char_idx) = ui::right_panel::todo::scope_list::search_drag_char_at(
+                view.right_panel,
+                state,
+                mouse.column,
+            ) {
+                state.todo.scope_list.search.drag_selection(char_idx);
+                *dirty = true;
+            }
+            return;
+        }
         if let Some(char_idx) = ui::right_panel::todo::edit_input_drag_char_at(
             view.right_panel,
             state,
@@ -801,6 +838,9 @@ pub(crate) fn handle_mouse_up_left(
     }
     // 漏掉这一条会让 drag 分支永久停在 Todo 滚动条上：之后拖分隔线、拖选区、
     // 拖 lx 卡片全部被静默吞掉（只有再点一次 Todo 滚动条才能解除）。
+    if state.todo.scope_list.scroll_drag.take().is_some() {
+        return;
+    }
     if state.todo_scroll_drag.take().is_some() {
         return;
     }
@@ -866,7 +906,11 @@ pub(crate) fn handle_mouse_up_left(
     }
     if state.todo_input_drag {
         state.todo_input_drag = false;
-        if let Some(input) = state.todo.edit_input_mut()
+        if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+            if !state.todo.scope_list.search.has_selection() {
+                state.todo.scope_list.search.clear_selection();
+            }
+        } else if let Some(input) = state.todo.edit_input_mut()
             && !input.has_selection()
         {
             input.clear_selection();

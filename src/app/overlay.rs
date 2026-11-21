@@ -376,6 +376,11 @@ pub enum OverlayTarget {
     },
     /// Todo 列表空白区域。
     TodoBlank,
+    /// Todo 列表管理页中的作用域条目。
+    TodoScope {
+        scope: crate::app::state::todo::TodoScope,
+        label: String,
+    },
     /// 侧栏 Agents 条目；同一窗格至多一个终端 Agent，`kind` 用于确认目标未漂移。
     Agent {
         workspace: usize,
@@ -429,6 +434,14 @@ pub enum MenuCommand {
     CycleTodoPriority,
     DeleteTodo,
     SortTodos,
+    /// Todo 列表管理页：打开目标作用域。
+    OpenTodoScope,
+    /// Todo 列表管理页：清空目标作用域已完成条目（行内二次确认）。
+    ClearScopeCompleted,
+    /// Todo 列表管理页：将该工作区全部条目移入 Global（行内二次确认）。
+    MoveScopeToGlobal,
+    /// Todo 列表管理页：清空目标作用域全部条目（行内二次确认）。
+    ClearScopeAll,
     /// 页列表：打开该页（切页并回编辑视图）。
     OpenPage,
     /// 编辑视图：全选当前页正文。
@@ -482,6 +495,9 @@ impl MenuCommand {
                 | Self::RestartAgent
                 | Self::CloseAgent
                 | Self::RemoveAgentTitle
+                | Self::ClearScopeCompleted
+                | Self::MoveScopeToGlobal
+                | Self::ClearScopeAll
         )
     }
 }

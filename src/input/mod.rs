@@ -84,6 +84,8 @@ pub enum TodoKey {
     DeleteWordBackward,
     /// Alt+D / Ctrl+Delete：向后删词。
     DeleteWordForward,
+    /// Ctrl/Cmd+L：切换 Todo 作用域列表管理视图。
+    ToggleList,
 }
 
 /// todo 按键映射：只做逐键翻译；未识别的键返回 None（由 `route` 吞掉）。
@@ -96,6 +98,7 @@ fn todo_key(key: KeyEvent) -> Option<TodoKey> {
         KeyCode::Char('z' | 'Z') if ctrl && shift && !alt => Some(TodoKey::Redo),
         KeyCode::Char('z' | 'Z') if ctrl && !alt => Some(TodoKey::Undo),
         KeyCode::Char('y' | 'Y') if ctrl && !alt => Some(TodoKey::Redo),
+        KeyCode::Char('l' | 'L') if ctrl && !shift && !alt => Some(TodoKey::ToggleList),
         KeyCode::Char('c' | 'C') if ctrl && !alt => Some(TodoKey::Clear),
         KeyCode::Char('x' | 'X') if ctrl && !alt => Some(TodoKey::Cut),
         KeyCode::Char('a' | 'A') if ctrl && shift && !alt => Some(TodoKey::SelectAll),

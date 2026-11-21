@@ -324,14 +324,33 @@ pub(crate) fn handle_key_event(
             }
         }
         Routed::Todo(code) => {
-            if code == TodoKey::Clear
+            let anchor = Some(state.prompt.id());
+            if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+                if code == TodoKey::Clear
+                    && let Some(text) = state.todo.scope_list.search.selected_text()
+                {
+                    if !text.trim().is_empty() {
+                        copy_with_toast(state, &text, anchor);
+                    }
+                    *dirty = true;
+                    return;
+                }
+                if code == TodoKey::Cut {
+                    if let Some(text) = update::cut_todo_scope_search(state) {
+                        if !text.is_empty() {
+                            copy_with_toast(state, &text, anchor);
+                        }
+                        *dirty = true;
+                    }
+                    return;
+                }
+            } else if code == TodoKey::Clear
                 && let Some(text) = state
                     .todo
                     .edit_input_mut()
                     .and_then(|inp| inp.selected_text())
             {
                 if !text.trim().is_empty() {
-                    let anchor = Some(state.prompt.id());
                     copy_with_toast(state, &text, anchor);
                 }
                 *dirty = true;

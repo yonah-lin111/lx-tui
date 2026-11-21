@@ -93,19 +93,19 @@
 
 > 目标：重排工具栏为左 `[≡]`/`[/]` + 右 `[+] [sort]`，实现列表管理视图（搜索、切作用域、右键管理）与底边框作用域展示。
 
-- [ ] **文案与 Tooltip**
+- [x] **文案与 Tooltip**
   - 修改 `src/ui/text/todo.rs`：新增英文常量 `TODO_LIST_LABEL = "[≡]"`、`TODO_BACK_LABEL = "[/]"`、`TODO_SCOPE_GLOBAL = "Global"`、`TODO_SCOPE_CLOSED_TAG = " (closed)"`、`TODO_SCOPE_SEARCH_PLACEHOLDER = "search workspaces…"`、`TODO_SCOPE_NO_MATCHES = "no matching workspaces"`、`MENU_TODO_MOVE = "Move to..."`、`MENU_TODO_SCOPE_OPEN = "Open"`、`MENU_TODO_SCOPE_CLEAR_DONE = "Clear completed"`、`MENU_TODO_SCOPE_MOVE_GLOBAL = "Move all to Global"`、`MENU_TODO_SCOPE_CLEAR_ALL = "Clear all todos"` 及对应 confirm / toast 文案。
   - 修改 `src/app/tooltip.rs`、`src/ui/tooltip.rs`、`src/ui/text/tooltip.rs`：新增 `TodoButton::List` 及双态 tooltip 文案。
-- [ ] **工具栏重排与列表视图 UI**
+- [x] **工具栏重排与列表视图 UI**
   - 修改 `src/ui/right_panel/todo.rs`：`LEFT_BUTTONS = [(List, 3)]`，`RIGHT_BUTTONS = [(New, 3), (Sort, 6)]`；`button_rect` / `button_at` 接收 `&AppState`（或 `TodoViewMode`）并在 `ScopeList` 态隐藏右侧 `[+]`/`[sort]`；`render` 按 `view_mode` 分派常规视图或 `scope_list::render`。
   - 新建 `src/ui/right_panel/todo/scope_list.rs`：实现列表视图几何（搜索行 + 分割线 + 行区 + 滚动条）、`render`、`row_at`、`search_char_at`、`scrollbar`。
   - 修改 `src/ui/right_panel/mod.rs`：`render_bottom()` 在 `RightTab::Todo` 时渲染 `Global` 或当前作用域工作区身份（历史关闭项附 `(closed)`），切回 `RightTab::Prompt` 恢复 `prompt_identity(state)`。
-- [ ] **列表管理视图交互与右键菜单**
+- [x] **列表管理视图交互与右键菜单**
   - 完善 `src/app/update/todo/scope.rs`：实现 `build_todo_scope_rows`、`toggle_todo_scope_list`、`enter_todo_scope`、`move_todo_scope_selection`、`apply_todo_scope_search`、`open_todo_scope_menu`、`clear_todo_scope_completed`、`move_todo_scope_all_to_global`、`clear_todo_scope_all`、`scroll_todo_scope_list`、`set_todo_scope_scroll`。
   - 修改 `src/app/overlay.rs`、`src/app/update/menu.rs`、`src/ui/overlay/menu.rs`：接入 `OverlayTarget::TodoScope` 与 `MenuCommand::{OpenTodoScope, ClearScopeCompleted, MoveScopeToGlobal, ClearScopeAll}`（含行内二次确认）。
   - 修改 `src/input/mod.rs`、`src/app/update/todo/key.rs`、`src/event/input.rs`：新增 `TodoKey::ToggleList`（`Ctrl/Cmd+L`），在 `ScopeList` 态完整路由搜索输入、选区复制/剪切、`↑`/`↓`、`Enter`、`Esc`。
   - 修改 `src/event/mouse/{press,hover,wheel,drag,hit}.rs` & `src/event/overlay.rs`：接入列表视图点击、悬停、滚轮、滚动条拖拽、搜索框点击拖选与右键菜单。
-- [ ] **Phase 3 测试**
+- [x] **Phase 3 测试**
   - 更新 `src/ui/right_panel/todo/tests.rs` 工具栏按钮坐标与窄屏降级断言。
   - 新增 `src/ui/right_panel/todo/scope_list/tests.rs`（或 `tests/scope_list.rs`）：验证 `Global` 置顶、去重、`(closed)` 过滤、`open/total` 计数、底边框切换与工具栏隐藏。
   - 新增列表视图右键管理菜单（行内确认清空/移至全局）与 `Ctrl+L` 往返单测。
@@ -140,19 +140,19 @@
 
 > 目标：`/addTodo` 面板支持 `Workspace` / `Workspace (none)` 与 `Global` 双 Tab、首次打开自动选中、键盘 `←/→` 与鼠标点击切换，以及跨作用域 `todo_bar` 跳转。
 
-- [ ] **模型与动作扩展**
+- [x] **模型与动作扩展**
   - 修改 `src/app/markdown/slash.rs`：新增 `TodoChooserTab`；`SlashPanelKind::TodoChooser { tab, workspace_empty }`；新增 `todo_chooser_tab()` / `set_todo_chooser_state()`。
   - 修改 `src/app/prompt.rs` & `src/app/prompt/panel.rs`：扩展 `PromptTodoAction`（`OpenChooser` / `RefreshChooser` / `SwitchTab` / `SetBinding`）；`open_todo_chooser` 登记 `OpenChooser`；新增 `todo_chooser_switch_tab` / `todo_chooser_set_tab` / `set_todo_chooser_state`。
-- [ ] **候选生成与自动选中逻辑**
+- [x] **候选生成与自动选中逻辑**
   - 修改 `src/app/update/prompt/todo_bind.rs`：
     - `flush_prompt_todo_action` 处理 `OpenChooser`（工作区未绑定或今日为空则设 `workspace_empty = true` 并默认选 `Global`，否则选 `Workspace`）、`RefreshChooser`（保持当前 Tab 不自动跳）、`SwitchTab`（带当前 query 重算）；
     - `jump_to_current_page_bound_todo` 切到 `RightTab::Todo` 时同步 `scope_mode`（目标即当前工作区时归位 `FollowWorkspace`）并定位目标条目。
-- [ ] **渲染与交互 wiring**
+- [x] **渲染与交互 wiring**
   - 修改 `src/ui/right_panel/prompt/panels/slash.rs`：为 `TodoChooser` 组装 `[PanelTab(Workspace / Workspace (none)), PanelTab(Global)]`；导出 `slash_tab_at`。
   - 修改 `src/ui/text/todo.rs`：新增 `TODO_CHOOSER_TAB_WORKSPACE = "Workspace"`、`TODO_CHOOSER_TAB_WORKSPACE_EMPTY = "Workspace (none)"`、`TODO_CHOOSER_TAB_GLOBAL = "Global"`。
   - 修改 `src/app/update/editor.rs`：`route_slash_panel` 在 `todo_chooser_open()` 时拦截 `Left` / `Right` 切换 Tab；新增 `switch_todo_chooser_tab(state, index)`。
   - 修改 `src/event/mouse/hit.rs` & `src/event/mouse/press.rs`：在 `slash_item_at` 前增加 `slash_tab_at` 命中并调用 `update::switch_todo_chooser_tab`。
-- [ ] **Phase 5 测试**
+- [x] **Phase 5 测试**
   - 在 `src/ui/right_panel/prompt/panels/tests.rs` 覆盖双 Tab 渲染、`Workspace (none)` 显示、宽窄屏 `slash_tab_at` 命中。
   - 在 `src/app/update/prompt/` 测试中覆盖：工作区无待办/未绑定默认选 `Global`、工作区有待办默认选 `Workspace`、打字过滤不自动跳 Tab、`←/→` 与鼠标点击切 Tab、绑定 Global 待办后底部 `todo_bar` 正常展示且点击自动切入 Global。
 

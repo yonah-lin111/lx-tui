@@ -16,7 +16,14 @@ pub use group::{
     split_todo_by_id, split_todo_from_group, ungroup_todo_all, ungroup_todo_by_id,
 };
 pub use key::{apply_todo_key, apply_todo_paste};
-pub use scope::{desired_workspace_scope, sync_todo_scope_with_workspace};
+pub use scope::{
+    apply_todo_scope_paste, apply_todo_scope_search, build_todo_scope_rows, clear_todo_scope_all,
+    clear_todo_scope_completed, clear_todo_scope_search, cut_todo_scope_search,
+    desired_workspace_scope, enter_selected_todo_scope, enter_todo_scope,
+    move_todo_scope_all_to_global, move_todo_scope_selection, open_todo_scope_menu,
+    scroll_todo_scope_list, set_todo_scope_hover, set_todo_scope_scroll,
+    sync_todo_scope_with_workspace, toggle_todo_scope_list,
+};
 
 use crate::app::effects::Effect;
 use crate::app::state::{AppState, FocusedContainer, RightTab, TodoEdit, TodoEditTarget};
@@ -631,9 +638,11 @@ pub fn remove_todo_at(state: &mut AppState, index: usize) -> bool {
 
 /// 工具栏按钮是否可用（与渲染层的置灰口径必须一致）。
 pub fn todo_button_enabled(state: &AppState, button: TodoButton) -> bool {
+    let items_view = state.todo.view_mode() == crate::app::state::todo::TodoViewMode::Items;
     match button {
-        TodoButton::New => true,
-        TodoButton::Sort => state.todo.len() > 1 && !state.todo.is_editing(),
+        TodoButton::List => true,
+        TodoButton::New => items_view,
+        TodoButton::Sort => items_view && state.todo.len() > 1 && !state.todo.is_editing(),
     }
 }
 
@@ -647,6 +656,7 @@ pub fn apply_todo_button(state: &mut AppState, button: TodoButton) -> bool {
     }
     let mut changed = focus_todo(state);
     changed |= match button {
+        TodoButton::List => toggle_todo_scope_list(state),
         TodoButton::New => begin_todo_edit(state, TodoEditTarget::New),
         TodoButton::Sort => sort_todos(state),
     };
@@ -657,6 +667,14 @@ pub fn apply_todo_button(state: &mut AppState, button: TodoButton) -> bool {
 ///
 /// `app/` 拿不到布局，几何只有渲染层一个来源；这里只做一次纯算术。
 pub fn resolve_todo_viewport(state: &mut AppState, panel: ratatui::layout::Rect) -> bool {
+    let scope_visible = crate::ui::right_panel::todo::scope_list::visible_rows(panel);
+    if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
+        let mut changed = state.todo.scope_list.visible_rows != scope_visible;
+        state.todo.scope_list.visible_rows = scope_visible;
+        changed |= scope::clamp_scope_list_viewport(state);
+        return changed;
+    }
+    state.todo.scope_list.visible_rows = scope_visible;
     let (rows, item_rows, edit_scroll_row, edit_text_width, edit_cont_width) =
         crate::ui::right_panel::todo::viewport_metrics(panel, state);
     state.todo.sync_viewport_indented(
