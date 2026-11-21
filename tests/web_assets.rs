@@ -14,6 +14,7 @@ use std::process::Command;
 const SCRIPTS: &[&str] = &[
     "web.js",
     "settings.js",
+    "settings_todo_types.js",
     "settings_models_card.js",
     "settings_models.js",
     "settings_connect.js",
@@ -156,6 +157,50 @@ fn browser_scripts_reference_existing_ids() {
             );
         }
     }
+}
+
+#[test]
+fn general_todo_types_section_and_palette_contract() {
+    let html = read("web.html");
+    assert!(html.contains("<legend>Todo Types</legend>"));
+    assert!(html.contains("config/todo.json"));
+    for id in [
+        "todo-type-builtins",
+        "todo-type-custom",
+        "todo-type-name",
+        "todo-type-add",
+        "todo-type-palette",
+        "todo-type-error",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "web.html missing Todo Types DOM id `{id}`"
+        );
+    }
+
+    let js = read("settings_todo_types.js");
+    assert!(
+        !js.contains(".innerHTML"),
+        "Todo Types must use textContent"
+    );
+    assert!(
+        !js.contains("http://") && !js.contains("https://"),
+        "Todo Types script must not reference external URLs"
+    );
+    assert!(js.contains("/api/todo/types"), "Todo Types API wired");
+    assert!(
+        js.contains("createElement") || js.contains("domEl("),
+        "DOM built programmatically"
+    );
+    let css = read("settings.css");
+    assert!(
+        css.contains(".todo-type-swatch-button"),
+        "palette styles present"
+    );
+    assert!(
+        css.contains("var(--swatch-color"),
+        "dynamic swatch colors go through a CSS variable"
+    );
 }
 
 #[test]

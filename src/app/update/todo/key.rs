@@ -103,6 +103,36 @@ fn apply_scope_list_key(state: &mut AppState, key: TodoKey) -> bool {
 
 /// 编辑态按键。
 fn apply_edit_key(state: &mut AppState, key: TodoKey) -> bool {
+    if let Some(result) = apply_type_panel_key(state, key) {
+        return result;
+    }
+    let changed = apply_edit_text_key(state, key);
+    changed | state.todo.sync_type_panel()
+}
+
+/// `-` 类型面板打开时的专用按键；未命中面板语义时返回 None 走常规编辑处理。
+fn apply_type_panel_key(state: &mut AppState, key: TodoKey) -> Option<bool> {
+    if !state.todo.type_panel_open() {
+        return None;
+    }
+    match key {
+        TodoKey::Up => Some(state.todo.move_type_panel(-1)),
+        TodoKey::Down => Some(state.todo.move_type_panel(1)),
+        TodoKey::Tab => Some(state.todo.adopt_type_panel_active()),
+        TodoKey::Enter => {
+            if state.todo.type_panel_candidates().is_empty() {
+                Some(commit_todo_edit(state))
+            } else {
+                Some(state.todo.adopt_type_panel_active())
+            }
+        }
+        TodoKey::Esc => Some(state.todo.dismiss_type_panel()),
+        _ => None,
+    }
+}
+
+/// 编辑态文本与光标输入。
+fn apply_edit_text_key(state: &mut AppState, key: TodoKey) -> bool {
     match key {
         // 单行输入：`Enter` 提交；`Shift+Enter` 提交后新建独立条目；
         // `Shift+Ctrl/Cmd+Enter` 提交后新建组内条目（独立条目延迟成组）。
@@ -433,17 +463,20 @@ pub fn apply_todo_paste(state: &mut AppState, text: &str) -> bool {
     if state.todo.view_mode() == TodoViewMode::ScopeList {
         return apply_todo_scope_paste(state, text);
     }
-    let Some(input) = state.todo.edit_input_mut() else {
-        return false;
+    let changed = {
+        let Some(input) = state.todo.edit_input_mut() else {
+            return false;
+        };
+        let selected_len = input.selection().map_or(0, |(s, e)| e.saturating_sub(s));
+        let remaining_chars = input.text().chars().count().saturating_sub(selected_len);
+        let room = crate::db::todo::MAX_TODO_TEXT_CHARS.saturating_sub(remaining_chars);
+        if room == 0 {
+            return false;
+        }
+        let clipped: String = text.chars().take(room).collect();
+        input.insert_str(&clipped)
     };
-    let selected_len = input.selection().map_or(0, |(s, e)| e.saturating_sub(s));
-    let remaining_chars = input.text().chars().count().saturating_sub(selected_len);
-    let room = crate::db::todo::MAX_TODO_TEXT_CHARS.saturating_sub(remaining_chars);
-    if room == 0 {
-        return false;
-    }
-    let clipped: String = text.chars().take(room).collect();
-    input.insert_str(&clipped)
+    changed | state.todo.sync_type_panel()
 }
 
 /// 在输入框里插入一个字符；已达上限时吞掉（返回 false，不产生变化）。

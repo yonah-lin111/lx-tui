@@ -111,6 +111,10 @@ pub(crate) fn drain_settings_events(
             SettingsEvent::SandboxChanged(sandbox) => {
                 update::apply_sandbox_changed(state, *sandbox);
             }
+            // Todo 类型配置热更新：列表前缀、`-` 面板候选与 Prompt 底栏共用同一份快照。
+            SettingsEvent::TodoTypesUpdated(types) => {
+                state.todo.set_types(types);
+            }
             SettingsEvent::OpenClawChanged(updated) => {
                 state.openclaw_config = *updated;
                 let (_, _, used_auto_detect) =

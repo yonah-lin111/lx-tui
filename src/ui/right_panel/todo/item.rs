@@ -5,6 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 
 use crate::app::state::{AppState, TodoEdit};
+use crate::config::todo::{TodoTypeColor, TodoTypesConfig};
 use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 use crate::ui::{style, text, widgets};
 
@@ -290,7 +291,7 @@ pub(super) fn render_rows(panel: Rect, buf: &mut Buffer, state: &AppState) -> Op
         let Some(row) = row_view(state, *item, pending_new, text_width, cont_width) else {
             continue;
         };
-        cursor = cursor.or(render_item(buf, list, *item, &row));
+        cursor = cursor.or(render_item(buf, list, *item, &row, state.todo.types()));
     }
     cursor
 }
@@ -306,6 +307,8 @@ struct RowView<'a> {
     drag_source_dimmed: bool,
     /// 条目（或所属聚合组）是否绑定至少一个 Prompt 页。
     bound: bool,
+    /// 行首 `<type>:` 前缀（颜色与字节长度）；未命中为 None。
+    type_prefix: Option<(TodoTypeColor, usize)>,
     role: DisplayGroupRole,
     edit: Option<&'a TodoEdit>,
 }
@@ -336,6 +339,7 @@ fn row_view<'a>(
             marker: state.todo_focused(),
             drag_source_dimmed: false,
             bound: false,
+            type_prefix: None,
             role: item.role,
             edit,
         });
@@ -370,6 +374,11 @@ fn row_view<'a>(
         marker: state.todo.selected() == Some(index),
         drag_source_dimmed,
         bound: state.is_todo_record_bound(record),
+        type_prefix: state
+            .todo
+            .types()
+            .match_prefix(&record.text)
+            .map(|(entry, len)| (entry.color, len)),
         role: item.role,
         edit: editing_row(state, record),
     })
@@ -381,6 +390,7 @@ fn render_item(
     list: Rect,
     item: VisibleItem,
     row: &RowView<'_>,
+    types: &TodoTypesConfig,
 ) -> Option<(u16, u16)> {
     if row.selected {
         buf.set_style(
@@ -466,29 +476,33 @@ fn render_item(
         );
     }
     match row.edit {
-        Some(edit) => render_edit_item(buf, list, item, edit, grouped),
+        Some(edit) => render_edit_item(buf, list, item, edit, grouped, types),
         None => {
             let cell_style = if row.drag_source_dimmed {
                 style::muted()
             } else {
                 text_style(row.status)
             };
-            render_wrapped_text(buf, list, item, &row.lines, grouped, cell_style);
+            render_wrapped_text(buf, list, item, row, grouped, cell_style);
             None
         }
     }
 }
 
 /// 逐行绘制折行正文：单条首行缩进 9 列/续行 6 列，聚合组子项首行与续行统一缩进 12 列。
+///
+/// 首行命中 `<type>:` 时只给前缀换类型色（已完成压暗 + 删除线、拖拽源压暗），
+/// 其余部分沿用行正文样式；选中底色保留（只覆盖前景与修饰符）。
 fn render_wrapped_text(
     buf: &mut Buffer,
     list: Rect,
     item: VisibleItem,
-    lines: &[String],
+    row: &RowView<'_>,
     grouped: bool,
     cell_style: Style,
 ) {
-    for (offset, line) in lines
+    for (offset, line) in row
+        .lines
         .iter()
         .enumerate()
         .take(usize::from(item.rendered_rows))
@@ -497,8 +511,49 @@ fn render_wrapped_text(
             .y
             .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
         let line_x = row_line_x_for(list, grouped, offset);
-        write_string_in(buf, list, line_x, y, line, cell_style);
+        match (offset == 0)
+            .then_some(row.type_prefix)
+            .flatten()
+            .and_then(|(color, len)| split_type_prefix(line, color, len))
+        {
+            Some((head, rest, color)) => {
+                let prefix_style = cell_style.patch(style::todo_type_prefix(
+                    color,
+                    row.status,
+                    row.drag_source_dimmed,
+                ));
+                write_string_in(buf, list, line_x, y, head, prefix_style);
+                let head_width =
+                    u16::try_from(unicode_width::UnicodeWidthStr::width(head)).unwrap_or(0);
+                write_string_in(
+                    buf,
+                    list,
+                    line_x.saturating_add(head_width),
+                    y,
+                    rest,
+                    cell_style,
+                );
+            }
+            None => {
+                write_string_in(buf, list, line_x, y, line, cell_style);
+            }
+        }
     }
+}
+
+/// 从可见行首切出 `<type>:` 前缀（窄宽截断时按字符边界收窄）。
+fn split_type_prefix(
+    line: &str,
+    color: TodoTypeColor,
+    len: usize,
+) -> Option<(&str, &str, TodoTypeColor)> {
+    let mut end = len.min(line.len());
+    while end > 0 && !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    (end > 0)
+        .then(|| line.split_at(end))
+        .map(|(head, rest)| (head, rest, color))
 }
 
 /// 绘制优先级徽标：未完成条目每格独立重置后写入专属底色与前景色，确保行选中/悬停底色不污染徽标。
@@ -549,6 +604,7 @@ fn render_edit_item(
     item: VisibleItem,
     edit: &TodoEdit,
     grouped: bool,
+    types: &TodoTypesConfig,
 ) -> Option<(u16, u16)> {
     let text_x = row_text_x_for(list, grouped);
     if list.right() <= text_x {
@@ -569,6 +625,7 @@ fn render_edit_item(
     let text_width = text_width_for(list, grouped);
     let cont_width = cont_width_for(list, grouped);
     let view = edit_view(edit, text_width, cont_width);
+    let prefix = types.match_prefix(text);
     for (offset, line) in view
         .visible_lines
         .iter()
@@ -581,15 +638,43 @@ fn render_edit_item(
         let spans =
             widgets::input::build_styled_spans(line.text, line.start_char, edit.input.selection());
         let mut cur_x = row_line_x_for(list, grouped, offset);
+        // 首行前缀着色：只染未被选区覆盖的字符，保留选中字符的反显高亮。
+        let prefix = if offset == 0 { prefix.as_ref() } else { None };
+        let mut char_cursor = line.start_char;
         for span in spans {
             if cur_x >= list.right() {
                 break;
             }
-            write_string_in(buf, list, cur_x, y, &span.content, span.style);
+            let content = span.content.as_ref();
+            let span_chars = content.chars().count();
+            let prefix_chars = prefix.map_or(0, |(_, len)| len.saturating_sub(char_cursor));
+            let prefix_chars = prefix_chars.min(span_chars);
+            let selection_reversed = span
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::REVERSED);
+            if let Some((entry, _)) = prefix
+                && prefix_chars > 0
+                && !selection_reversed
+            {
+                let split = content
+                    .char_indices()
+                    .nth(prefix_chars)
+                    .map_or(content.len(), |(byte, _)| byte);
+                let (head, rest) = content.split_at(split);
+                let head_style = span.style.patch(style::todo_type_swatch(entry.color));
+                write_string_in(buf, list, cur_x, y, head, head_style);
+                let head_width =
+                    u16::try_from(unicode_width::UnicodeWidthStr::width(head)).unwrap_or(0);
+                cur_x = cur_x.saturating_add(head_width);
+                write_string_in(buf, list, cur_x, y, rest, span.style);
+            } else {
+                write_string_in(buf, list, cur_x, y, content, span.style);
+            }
             let span_width =
-                u16::try_from(unicode_width::UnicodeWidthStr::width(span.content.as_ref()))
-                    .unwrap_or(0);
+                u16::try_from(unicode_width::UnicodeWidthStr::width(content)).unwrap_or(0);
             cur_x = cur_x.saturating_add(span_width);
+            char_cursor = char_cursor.saturating_add(span_chars);
         }
     }
     let cursor_line_x = row_line_x_for(list, grouped, usize::from(view.cursor_row_offset));

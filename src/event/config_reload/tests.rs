@@ -36,6 +36,7 @@ impl TempConfigDir {
             skills: Some(config_dir.join("skills.json")),
             user_mcp: Some(config_dir.join("mcp.json")),
             openclaw: Some(config_dir.join("openclaw.json")),
+            todo: Some(config_dir.join("todo.json")),
         };
         Self { root, paths }
     }
@@ -98,6 +99,19 @@ impl TempConfigDir {
         );
         fs::write(self.paths.subagents.as_ref().expect("subagents path"), json)
             .expect("write subagents.json");
+    }
+
+    fn write_todo(&self, custom: &[(&str, &str)]) {
+        let items = custom
+            .iter()
+            .map(|(name, color)| format!(r#"{{"name":"{name}","color":"{color}"}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        fs::write(
+            self.paths.todo.as_ref().expect("todo path"),
+            format!(r#"{{"customTypes":[{items}]}}"#),
+        )
+        .expect("write todo.json");
     }
 
     fn write_settings(&self, log_level: &str) {
@@ -1073,4 +1087,103 @@ fn reload_preserves_freshly_issued_device_token_only_for_same_connected_gateway(
     offline.gateways[0].device_token.clear();
     preserve_inflight_device_tokens(&state, &mut offline);
     assert!(offline.gateways[0].device_token.is_empty());
+}
+
+#[test]
+fn reload_all_and_sync_if_changed_reload_todo_types() {
+    let dir = TempConfigDir::new("todo-types");
+    dir.write_todo(&[("perf", "yellow")]);
+
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
+    let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
+
+    let initial = watcher.reload_all(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(initial.todo, "reload_all must report the todo domain");
+    let types = state.todo.types();
+    assert_eq!(types.custom_types.len(), 1);
+    assert_eq!(types.custom_types[0].name, "perf");
+
+    // 外部追加自定义类型：增量同步必须刷新。
+    dir.write_todo(&[("perf", "yellow"), ("release", "lime")]);
+    let report = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(report.todo);
+    assert_eq!(state.todo.types().custom_types.len(), 2);
+    assert_eq!(state.todo.types().custom_types[1].name, "release");
+
+    // 无改动时不得重复刷新。
+    let idle = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(!idle.todo);
+}
+
+#[test]
+fn malformed_todo_json_keeps_previous_valid_types() {
+    let dir = TempConfigDir::new("todo-malformed");
+    dir.write_todo(&[("perf", "yellow")]);
+
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
+    let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
+    watcher.reload_all(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert_eq!(state.todo.types().custom_types[0].name, "perf");
+
+    fs::write(
+        dir.paths.todo.as_ref().expect("todo path"),
+        "{not valid json",
+    )
+    .expect("corrupt todo.json");
+    let report = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(!report.todo, "malformed file must not report a reload");
+    assert_eq!(
+        state.todo.types().custom_types[0].name,
+        "perf",
+        "previous valid custom types are preserved"
+    );
 }

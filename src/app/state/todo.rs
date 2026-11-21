@@ -8,6 +8,7 @@ pub mod group;
 pub mod prompt_binding;
 pub mod schedule;
 pub mod scope;
+pub mod type_panel;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,8 +19,10 @@ pub use schedule::WeekDayView;
 pub use scope::{
     GLOBAL_WORKSPACE_KEY, TodoScope, TodoScopeListState, TodoScopeMode, TodoScopeRow, TodoViewMode,
 };
+pub use type_panel::{TYPE_PANEL_MAX_ROWS, TodoTypePanelState};
 
 use crate::app::overlay::TextInput;
+use crate::config::todo::{TodoTypeEntry, TodoTypesConfig};
 use crate::db::PromptTodoPageBinding;
 use crate::db::todo::{TodoRecord, TodoStatus, today_date};
 
@@ -56,6 +59,8 @@ pub struct TodoEdit {
     pub pending_group_anchor: Option<String>,
     /// 新建幽灵行的初始状态（组内新建时继承该组当前状态；普通新建为 `TodoStatus::Todo`）。
     pub initial_status: TodoStatus,
+    /// `-` 类型命令面板交互态。
+    pub type_panel: TodoTypePanelState,
 }
 
 impl TodoEdit {
@@ -69,6 +74,7 @@ impl TodoEdit {
             group_id: None,
             pending_group_anchor: None,
             initial_status: TodoStatus::Todo,
+            type_panel: TodoTypePanelState::default(),
         }
     }
 
@@ -84,6 +90,53 @@ impl TodoEdit {
         self.pending_group_anchor = anchor_id;
         self
     }
+
+    /// 当前 `-<query>` 查询：文本以 `-` 开头且光标仍在首 token 内时返回 `Some`。
+    ///
+    /// 首 token 从字节 0 的 `-` 起，到第一个空白（空格/换行/制表符）为止；
+    /// 光标越过该 token 后即视为离开命令面板。
+    pub fn type_query(&self) -> Option<String> {
+        let characters: Vec<char> = self.input.text().chars().collect();
+        if characters.first() != Some(&'-') {
+            return None;
+        }
+        let cursor = self.input.cursor().min(characters.len());
+        if cursor == 0 {
+            return None;
+        }
+        let token_end = type_token_end(&characters);
+        (cursor <= token_end).then(|| characters[1..cursor].iter().collect())
+    }
+
+    /// 采纳类型候选：把首 token 替换为 `<type>: `，光标落在前缀之后，保持编辑态。
+    ///
+    /// 若 token 后已紧跟一个空格，则连同该空格一起替换，避免出现双空格。
+    pub fn adopt_type(&mut self, entry: &TodoTypeEntry) -> bool {
+        let characters: Vec<char> = self.input.text().chars().collect();
+        if characters.first() != Some(&'-') {
+            return false;
+        }
+        let token_end = type_token_end(&characters);
+        let replace_end = if characters.get(token_end) == Some(&' ') {
+            token_end + 1
+        } else {
+            token_end
+        };
+        self.input.set_selection(0, replace_end);
+        self.input.insert_str(&format!("{}: ", entry.name));
+        self.type_panel.reset();
+        true
+    }
+}
+
+/// 首 token 的字符下标终点（开区间）：从 `-` 起至第一个空白。
+fn type_token_end(characters: &[char]) -> usize {
+    characters
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, ch)| ch.is_whitespace())
+        .map_or(characters.len(), |(index, _)| index)
 }
 
 /// todo 面板状态。
@@ -131,6 +184,8 @@ pub struct TodoPanel {
     dismissed_rollovers: BTreeSet<TodoScope>,
     /// 已保存 Prompt 页的 Todo 绑定快照（跨工作区；启动载入，绑定变更时同步）。
     saved_prompt_bindings: Vec<PromptTodoPageBinding>,
+    /// Todo 类型前缀配置（内置 + 自定义；启动载入，设置页/磁盘变更热刷新）。
+    todo_types: TodoTypesConfig,
 }
 
 impl Default for TodoPanel {
@@ -165,6 +220,7 @@ impl TodoPanel {
             follow_selected: true,
             dismissed_rollovers: BTreeSet::new(),
             saved_prompt_bindings: Vec::new(),
+            todo_types: TodoTypesConfig::default(),
         }
     }
 
@@ -709,6 +765,176 @@ impl TodoPanel {
         }
         self.pending_g = pending;
         true
+    }
+
+    /// Todo 类型配置（内置 + 自定义）。
+    pub fn types(&self) -> &TodoTypesConfig {
+        &self.todo_types
+    }
+
+    /// 整体替换类型配置；返回是否变化，并钳制已打开的 `-` 面板高亮/视口。
+    pub fn set_types(&mut self, config: TodoTypesConfig) -> bool {
+        if self.todo_types == config {
+            return false;
+        }
+        self.todo_types = config;
+        if let Some(edit) = self.editing.as_mut() {
+            let len = edit
+                .type_query()
+                .as_deref()
+                .map_or(0, |query| self.todo_types.filter_types(query).len());
+            edit.type_panel.clamp(len);
+        }
+        true
+    }
+
+    /// `-` 类型面板是否应展示（编辑中、首 token 命中且未被 `Esc` 关闭）。
+    pub fn type_panel_open(&self) -> bool {
+        self.editing
+            .as_ref()
+            .is_some_and(|edit| !edit.type_panel.dismissed && edit.type_query().is_some())
+    }
+
+    /// 当前查询过滤后的类型候选（面板关闭时为空）。
+    pub fn type_panel_candidates(&self) -> Vec<TodoTypeEntry> {
+        let Some(edit) = self.editing.as_ref() else {
+            return Vec::new();
+        };
+        if edit.type_panel.dismissed {
+            return Vec::new();
+        }
+        let Some(query) = edit.type_query() else {
+            return Vec::new();
+        };
+        self.todo_types.filter_types(&query)
+    }
+
+    /// `-` 面板高亮下标。
+    pub fn type_panel_active(&self) -> usize {
+        self.editing
+            .as_ref()
+            .map_or(0, |edit| edit.type_panel.active)
+    }
+
+    /// `-` 面板视口起点。
+    pub fn type_panel_scroll(&self) -> usize {
+        self.editing
+            .as_ref()
+            .map_or(0, |edit| edit.type_panel.scroll)
+    }
+
+    /// 文本变化后同步 `-` 面板：查询变化重置高亮/视口，前缀离开首 token 则清空状态。
+    pub fn sync_type_panel(&mut self) -> bool {
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        let Some(query) = edit.type_query() else {
+            if edit.type_panel.is_idle() {
+                return false;
+            }
+            edit.type_panel.reset();
+            return true;
+        };
+        if edit.type_panel.dismissed {
+            return false;
+        }
+        let len = self.todo_types.filter_types(&query).len();
+        edit.type_panel.sync_query(query, len)
+    }
+
+    /// `Esc`：仅关闭 `-` 面板并抑制其重新弹出（编辑现场保持不变）。
+    pub fn dismiss_type_panel(&mut self) -> bool {
+        if !self.type_panel_open() {
+            return false;
+        }
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        edit.type_panel.dismissed = true;
+        true
+    }
+
+    /// 循环移动 `-` 面板高亮；候选为空时不产生变化。
+    pub fn move_type_panel(&mut self, delta: isize) -> bool {
+        let len = self.type_panel_candidates().len();
+        if len == 0 {
+            return false;
+        }
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        let next = (edit.type_panel.active as isize + delta).rem_euclid(len as isize) as usize;
+        if next == edit.type_panel.active {
+            return false;
+        }
+        edit.type_panel.active = next;
+        edit.type_panel.follow_active(len);
+        true
+    }
+
+    /// 悬停命中：把高亮移到指定候选；越界或未变化返回 false。
+    pub fn set_type_panel_active(&mut self, index: usize) -> bool {
+        let len = self.type_panel_candidates().len();
+        if index >= len {
+            return false;
+        }
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        if edit.type_panel.active == index {
+            return false;
+        }
+        edit.type_panel.active = index;
+        edit.type_panel.follow_active(len);
+        true
+    }
+
+    /// 渲染前同步 `-` 面板实际可见行数，保证键盘窗口与裁切后的面板一致。
+    pub fn sync_type_panel_viewport(&mut self, visible: usize) -> bool {
+        let len = self.type_panel_candidates().len();
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        edit.type_panel.sync_visible(visible, len)
+    }
+
+    /// 滚轮滚动 `-` 面板视口（按实际可见行数钳制，不移动高亮）。
+    pub fn scroll_type_panel(&mut self, delta: isize, visible: usize) -> bool {
+        let len = self.type_panel_candidates().len();
+        let visible = visible.max(1);
+        let max = len.saturating_sub(visible);
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        let next = if delta < 0 {
+            edit.type_panel.scroll.saturating_sub(delta.unsigned_abs())
+        } else {
+            edit.type_panel.scroll.saturating_add(delta as usize)
+        }
+        .min(max);
+        if next == edit.type_panel.scroll {
+            return false;
+        }
+        edit.type_panel.scroll = next;
+        true
+    }
+
+    /// 采纳当前高亮的类型候选；空候选返回 false。
+    pub fn adopt_type_panel_active(&mut self) -> bool {
+        let index = self.type_panel_active();
+        self.adopt_type(index)
+    }
+
+    /// 采纳指定候选（鼠标点击与 `Tab` / `Enter` 共用）。
+    pub fn adopt_type(&mut self, index: usize) -> bool {
+        let candidates = self.type_panel_candidates();
+        let Some(entry) = candidates.get(index) else {
+            return false;
+        };
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        edit.adopt_type(entry)
     }
 }
 

@@ -10,6 +10,7 @@ use crate::app::prompt::geometry::{BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GR
 use crate::app::prompt::todo_selection::{TodoBarSelection, TodoTextPos, snap_col};
 use crate::app::state::PromptTodoHover;
 use crate::app::state::todo::ResolvedTodoBinding;
+use crate::config::todo::TodoTypesConfig;
 use crate::db::todo::{TodoPriority, TodoStatus};
 use crate::ui::widgets::border_text;
 use crate::ui::{style, text};
@@ -27,6 +28,8 @@ pub struct TodoBarRender<'a> {
     pub focused: bool,
     pub hover: Option<PromptTodoHover>,
     pub selection: Option<&'a TodoBarSelection>,
+    /// Todo 类型前缀配置（类型色着色）。
+    pub types: &'a TodoTypesConfig,
 }
 
 /// 分割线右上角按钮组：折叠钮固定保留，跳转钮紧贴其右侧（`[▼][↗]` / `[▲][↗]`）。
@@ -97,6 +100,7 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         focused,
         hover,
         selection,
+        types,
     } = *data;
 
     super::render_rule(panel, divider.y, buf, focused);
@@ -175,6 +179,7 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
             status,
             grouped,
             branch,
+            hard_break,
             ..
         } = visual
         else {
@@ -197,6 +202,11 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
             block_x
         };
         let selected = selection.and_then(|selection| selection.row_range(start + offset));
+        // 只在条目的首行（硬换行起点）尝试类型前缀；软折行续行不重复着色。
+        let type_prefix = hard_break
+            .then(|| types.match_prefix(row_text))
+            .flatten()
+            .map(|(entry, len)| (style::todo_type_prefix(entry.color, *status, false), len));
         paint_body_row(
             buf,
             text_x,
@@ -205,6 +215,7 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
             text_style(*status),
             selected,
             paint_area.right(),
+            type_prefix,
         );
     }
 }
@@ -311,7 +322,9 @@ fn paint_divider_button(buf: &mut Buffer, area: Rect, label: &str, hovered: bool
 }
 
 /// 绘制 Todo 正文行：只对 `selected`（文本区字符起始列闭区间）内的字符套选区底色；
+/// 首行命中 `<type>:` 时未被选中的前缀字符改用类型色。
 /// 宽字符续格照常标记 `Skip`，连接符与缩进不在本函数范围内。
+#[allow(clippy::too_many_arguments)]
 fn paint_body_row(
     buf: &mut Buffer,
     mut x: u16,
@@ -320,16 +333,23 @@ fn paint_body_row(
     base_style: Style,
     selected: Option<(u16, u16)>,
     right: u16,
+    type_prefix: Option<(Style, usize)>,
 ) -> u16 {
     use ratatui::buffer::CellDiffOption;
     use unicode_width::UnicodeWidthChar;
 
+    let prefix_len = type_prefix.map_or(0, |(_, len)| len);
     let mut col = 0u16;
     for ch in content.chars() {
         let width = u16::try_from(ch.width().unwrap_or(0)).unwrap_or(0);
         let is_selected = selected.is_some_and(|(lo, hi)| col >= lo && col <= hi);
+        let in_prefix = col < u16::try_from(prefix_len).unwrap_or(u16::MAX);
         let cell_style = if is_selected {
             base_style.patch(style::selection())
+        } else if in_prefix {
+            type_prefix.map_or(base_style, |(prefix_style, _)| {
+                base_style.patch(prefix_style)
+            })
         } else {
             base_style
         };

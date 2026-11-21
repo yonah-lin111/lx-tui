@@ -381,6 +381,7 @@ pub(crate) fn render_body(
                 focused,
                 hover: state.prompt_todo_hover,
                 selection: crate::app::update::active_prompt_todo_selection(state),
+                types: state.todo.types(),
             },
         );
         if let Some(gutter) = split.todo_scrollbar

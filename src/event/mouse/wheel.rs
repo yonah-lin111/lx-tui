@@ -858,6 +858,18 @@ fn handle_todo_wheel(
         }
         return;
     }
+    // `-` 类型面板优先：指针落在面板内时只滚候选视口，不滚底层 Todo 列表。
+    if let Some(direction) = vertical_wheel_direction(mouse.kind)
+        && ui::right_panel::todo::todo_type_panel_rect(view.right_panel, state)
+            .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()))
+    {
+        let visible =
+            ui::right_panel::todo::type_panel_visible_rows(view.right_panel, state).unwrap_or(0);
+        if update::scroll_todo_types(state, direction, visible) {
+            *dirty = true;
+        }
+        return;
+    }
     if let Some(direction) = vertical_wheel_direction(mouse.kind)
         && update::scroll_todo(state, direction)
     {

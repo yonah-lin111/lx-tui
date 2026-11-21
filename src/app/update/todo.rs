@@ -368,6 +368,8 @@ pub fn begin_todo_edit(state: &mut AppState, target: TodoEditTarget) -> bool {
         }
     };
     state.todo.begin_edit(edit);
+    // 编辑既有文本若已是首 token `-<query>`，进入编辑即恢复候选面板。
+    state.todo.sync_type_panel();
     // 编辑行可能落在视口外（列表溢出时在末尾新建）：先滚过去，否则用户看不到输入位置。
     state.todo.scroll_to_edit();
     state.set_focus(FocusedContainer::Todo);
@@ -663,6 +665,23 @@ pub fn set_todo_scroll(state: &mut AppState, offset: usize) -> bool {
     state.todo.set_scroll(offset)
 }
 
+/// 采纳 `-` 类型面板的指定候选（鼠标点击与键盘共用）。
+pub fn click_todo_type(state: &mut AppState, index: usize) -> bool {
+    state.todo.adopt_type(index)
+}
+
+/// 悬停 `-` 类型面板的候选行：把高亮移过去。
+pub fn set_todo_type_hover(state: &mut AppState, index: Option<usize>) -> bool {
+    index.is_some_and(|index| state.todo.set_type_panel_active(index))
+}
+
+/// 滚轮滚动 `-` 类型面板视口（不滚动底层 Todo 列表）。
+pub fn scroll_todo_types(state: &mut AppState, direction: isize, visible: usize) -> bool {
+    state
+        .todo
+        .scroll_type_panel(direction.saturating_mul(WHEEL_LINES), visible)
+}
+
 /// 服务回执：写入失败；在右侧面板展示错误 toast（内存列表保持不变）。
 pub fn fail_todo_write(state: &mut AppState) {
     let anchor = Some(state.prompt.id());
@@ -760,13 +779,18 @@ pub fn resolve_todo_viewport(state: &mut AppState, panel: ratatui::layout::Rect)
     state.todo.scope_list.visible_rows = scope_visible;
     let (rows, item_rows, edit_scroll_row, edit_text_width, edit_cont_width) =
         crate::ui::right_panel::todo::viewport_metrics(panel, state);
-    state.todo.sync_viewport_indented(
+    let mut changed = state.todo.sync_viewport_indented(
         rows,
         item_rows,
         edit_scroll_row,
         edit_text_width,
         edit_cont_width,
-    )
+    );
+    // `-` 面板被列表可见区裁切时，键盘窗口按实际行数移动高亮。
+    let type_visible = crate::ui::right_panel::todo::type_panel_visible_rows(panel, state)
+        .unwrap_or(crate::app::state::todo::TYPE_PANEL_MAX_ROWS);
+    changed |= state.todo.sync_type_panel_viewport(type_visible);
+    changed
 }
 
 #[cfg(test)]

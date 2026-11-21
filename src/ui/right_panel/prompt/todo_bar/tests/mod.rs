@@ -9,6 +9,7 @@ use crate::app::prompt::geometry::{
 };
 use crate::app::prompt::todo_selection::{TodoBarSelection, TodoTextPos};
 use crate::app::state::todo::ResolvedTodoBinding;
+use crate::config::todo::TodoTypesConfig;
 use crate::db::PromptTodoBinding;
 use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 
@@ -18,6 +19,11 @@ use super::{
 };
 
 mod selection;
+mod type_prefix;
+
+/// 未注入自定义类型时共用的默认配置（只含内置类型）。
+static DEFAULT_TYPES: std::sync::LazyLock<TodoTypesConfig> =
+    std::sync::LazyLock::new(TodoTypesConfig::default);
 
 fn line_string(buf: &Buffer, area: Rect, y: u16) -> String {
     (area.x..area.right())
@@ -73,6 +79,36 @@ fn render_with(
     hover: Option<crate::app::state::PromptTodoHover>,
     selection: Option<&TodoBarSelection>,
 ) -> Buffer {
+    render_with_types(
+        panel,
+        divider,
+        area,
+        resolved,
+        layout,
+        scroll,
+        visible_rows,
+        collapsed,
+        hover,
+        selection,
+        &DEFAULT_TYPES,
+    )
+}
+
+/// 同 [`render_with`]，但注入具体的 Todo 类型配置。
+#[allow(clippy::too_many_arguments)]
+fn render_with_types(
+    panel: Rect,
+    divider: Rect,
+    area: Option<Rect>,
+    resolved: &ResolvedTodoBinding,
+    layout: &BoundTodoLayout,
+    scroll: usize,
+    visible_rows: usize,
+    collapsed: bool,
+    hover: Option<crate::app::state::PromptTodoHover>,
+    selection: Option<&TodoBarSelection>,
+    types: &TodoTypesConfig,
+) -> Buffer {
     let mut buf = Buffer::empty(panel);
     render(
         &mut buf,
@@ -88,6 +124,7 @@ fn render_with(
             focused: true,
             hover,
             selection,
+            types,
         },
     );
     buf

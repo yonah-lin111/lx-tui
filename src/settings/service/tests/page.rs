@@ -131,12 +131,24 @@ async fn page_requires_token_and_serves_self_contained_assets() {
             && html.contains("href=\"#/todo\""),
         "topbar exposes hash-linked Home / Settings / Usage / Todo tabs"
     );
-    let web_js_pos = html.find("/web.js").expect("web.js linked");
-    let settings_js_pos = html.find("/settings.js").expect("settings.js linked");
-    let usage_charts_pos = html.find("/usage_charts.js").expect("usage charts linked");
-    let usage_js_pos = html.find("/usage.js").expect("usage.js linked");
-    let todo_charts_pos = html.find("/todo_charts.js").expect("todo charts linked");
-    let todo_js_pos = html.find("/todo.js").expect("todo.js linked");
+    let web_js_pos = html
+        .find("<script src=\"/web.js\">")
+        .expect("web.js linked");
+    let settings_js_pos = html
+        .find("<script src=\"/settings.js\">")
+        .expect("settings.js linked");
+    let usage_charts_pos = html
+        .find("<script src=\"/usage_charts.js\">")
+        .expect("usage charts linked");
+    let usage_js_pos = html
+        .find("<script src=\"/usage.js\">")
+        .expect("usage.js linked");
+    let todo_charts_pos = html
+        .find("<script src=\"/todo_charts.js\">")
+        .expect("todo charts linked");
+    let todo_js_pos = html
+        .find("<script src=\"/todo.js\">")
+        .expect("todo.js linked");
     assert!(
         web_js_pos < settings_js_pos
             && usage_charts_pos < usage_js_pos

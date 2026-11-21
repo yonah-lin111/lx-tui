@@ -277,6 +277,9 @@ pub async fn route(request: &Request, state: &Arc<ServiceState>) -> Response {
             super::home::route(request, Arc::clone(state)).await
         }
         (_, path) if path.starts_with("/api/usage") => super::usage::route(request, state),
+        (_, path) if path.starts_with("/api/todo/types") => {
+            super::todo_types::route(request, state).await
+        }
         (_, path) if path.starts_with("/api/todo") => super::todo::route(request, state),
         _ => Response::error(404, "not found"),
     }

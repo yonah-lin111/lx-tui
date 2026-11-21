@@ -2,6 +2,7 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
+use crate::config::todo::TodoTypeColor;
 use crate::db::todo::{TodoPriority, TodoStatus};
 
 use super::{accent, muted, right_tab_active, text};
@@ -82,4 +83,21 @@ pub fn todo_rollover_banner() -> Style {
 /// 顺延横幅动作按钮样式。
 pub fn todo_rollover_button() -> Style {
     accent()
+}
+
+/// 行首 `<type>:` 前缀：按类型色着色；拖拽源压暗；已完成项压暗并加删除线。
+pub fn todo_type_prefix(color: TodoTypeColor, status: TodoStatus, dimmed: bool) -> Style {
+    if dimmed {
+        return muted();
+    }
+    let base = Style::default().fg(Color::Indexed(color.ansi_256()));
+    if status == TodoStatus::Done {
+        return base.add_modifier(Modifier::DIM | Modifier::CROSSED_OUT);
+    }
+    base
+}
+
+/// 类型色块（`-` 面板的圆点与别名）：只染前景，不改底色。
+pub fn todo_type_swatch(color: TodoTypeColor) -> Style {
+    Style::default().fg(Color::Indexed(color.ansi_256()))
 }

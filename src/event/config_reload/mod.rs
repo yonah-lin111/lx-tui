@@ -6,7 +6,7 @@
 //! - **全量重读（`/new`）**：对齐 Codex `prepare_fresh_session`，无条件重读全部磁盘配置文件并刷新
 //!   `AGENTS.md` / Skills / MCP / Subagents / Logging 与常驻子 agent 模型快照；任意文件 JSON 损坏时
 //!   告警并保留旧值；
-//! - **增量同步（聚焦恢复 / 面板入口 / 轮次边界）**：通过 7 个用户级配置文件与已打开项目级 MCP 的
+//! - **增量同步（聚焦恢复 / 面板入口 / 轮次边界）**：通过用户级配置文件与已打开项目级 MCP 的
 //!   `fs::metadata`（`modified + len`）检测外部改盘，仅重载变化的域，遵守 Codex
 //!   `session_defaults_only` 语义——不覆盖当前会话已显式选择的模型或 `/permission` 模式，绝不打断在途轮次。
 
@@ -85,6 +85,7 @@ pub(crate) struct ConfigPaths {
     pub skills: Option<PathBuf>,
     pub user_mcp: Option<PathBuf>,
     pub openclaw: Option<PathBuf>,
+    pub todo: Option<PathBuf>,
 }
 
 impl ConfigPaths {
@@ -103,6 +104,7 @@ impl ConfigPaths {
             skills: crate::config::skills::skills_config_path().ok(),
             user_mcp: crate::config::mcp::user_mcp_path().ok(),
             openclaw: crate::config::openclaw::openclaw_config_path().ok(),
+            todo: crate::config::todo::todo_config_path().ok(),
         }
     }
 }
@@ -117,6 +119,7 @@ pub(crate) struct ReloadReport {
     pub skills: bool,
     pub mcp: bool,
     pub openclaw: bool,
+    pub todo: bool,
 }
 
 impl ReloadReport {
@@ -129,6 +132,7 @@ impl ReloadReport {
             || self.skills
             || self.mcp
             || self.openclaw
+            || self.todo
     }
 }
 
@@ -144,6 +148,7 @@ pub(crate) struct DiskConfigWatcher {
     skills: Option<FileStamp>,
     user_mcp: Option<FileStamp>,
     openclaw: Option<FileStamp>,
+    todo: Option<FileStamp>,
     project_mcps: BTreeMap<PathBuf, Option<FileStamp>>,
 }
 
@@ -165,6 +170,7 @@ impl DiskConfigWatcher {
             skills: None,
             user_mcp: None,
             openclaw: None,
+            todo: None,
             project_mcps: BTreeMap::new(),
         };
         watcher.snapshot_stamps(project_roots);
@@ -195,6 +201,7 @@ impl DiskConfigWatcher {
         let skills = self.reload_skills(state, persistence, sender);
         let mcp = self.reload_mcp(state, persistence, &roots, mcp_statuses);
         let openclaw = self.reload_openclaw(state, streams);
+        let todo = self.reload_todo(state);
         inventory::refresh_agents_md(state, persistence);
         self.snapshot_stamps(&roots);
         ReloadReport {
@@ -205,6 +212,7 @@ impl DiskConfigWatcher {
             skills,
             mcp,
             openclaw,
+            todo,
         }
     }
 
@@ -270,6 +278,12 @@ impl DiskConfigWatcher {
             report.openclaw = self.reload_openclaw(state, streams);
         }
 
+        let next_todo = stamp_opt(self.paths.todo.as_deref());
+        if next_todo != self.todo {
+            self.todo = next_todo;
+            report.todo = self.reload_todo(state);
+        }
+
         report
     }
 
@@ -282,6 +296,7 @@ impl DiskConfigWatcher {
         self.skills = stamp_opt(self.paths.skills.as_deref());
         self.user_mcp = stamp_opt(self.paths.user_mcp.as_deref());
         self.openclaw = stamp_opt(self.paths.openclaw.as_deref());
+        self.todo = stamp_opt(self.paths.todo.as_deref());
         self.project_mcps = collect_project_mcp_stamps(project_roots);
     }
 
@@ -421,6 +436,20 @@ impl DiskConfigWatcher {
         inventory::prune_mcp_statuses(persistence, roots, mcp_statuses);
         inventory::refresh_mcp(state, persistence, roots, mcp_statuses);
         true
+    }
+
+    /// 重读 `config/todo.json`；损坏 JSON / 校验失败时保留当前类型配置。
+    fn reload_todo(&self, state: &mut AppState) -> bool {
+        let Some(path) = self.paths.todo.as_deref() else {
+            return false;
+        };
+        match crate::config::todo::load_todo_config(path) {
+            Ok(types) => state.todo.set_types(types),
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "todo.json reload failed; keeping previous types");
+                false
+            }
+        }
     }
 
     fn reload_openclaw(&self, state: &mut AppState, streams: &ChatStreams) -> bool {

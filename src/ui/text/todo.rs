@@ -28,6 +28,17 @@ pub const TODO_EMPTY: &str = "no todos yet";
 /// 新建编辑行的占位文案（输入框为空时显示，与页重命名同口径）。
 pub const TODO_EDIT_PLACEHOLDER: &str = "new todo";
 
+/// `-` 类型命令面板标题。
+pub const TODO_TYPE_PANEL_TITLE: &str = "Todo Types";
+/// `-` 类型命令面板空态。
+pub const TODO_TYPE_PANEL_EMPTY: &str = "No matching types";
+/// 类型候选行首圆点。
+pub const TODO_TYPE_PANEL_MARKER: &str = "●";
+/// 内置类型标签。
+pub const TODO_TYPE_PANEL_BUILTIN: &str = "built-in";
+/// 自定义类型标签。
+pub const TODO_TYPE_PANEL_CUSTOM: &str = "custom";
+
 /// 一周快速切日带（Week Strip）与右上角翻周控件。
 pub const TODO_DIVIDER_SEP: &str = " · ";
 pub const TODO_DAY_PREV_LABEL: &str = "‹";

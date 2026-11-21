@@ -466,6 +466,19 @@ pub(crate) fn handle_mouse_down_left(
             {
                 changed = update::enter_todo_scope(state, item.scope);
             }
+        } else if let Some(index) = ui::right_panel::todo::todo_type_panel_row_at(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+        ) {
+            // `-` 类型面板：点击候选即采纳，不提交、不关闭编辑。
+            changed = update::click_todo_type(state, index);
+        } else if ui::right_panel::todo::todo_type_panel_rect(view.right_panel, state)
+            .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()))
+        {
+            // 面板空白/空态行：吞掉点击，避免穿透到底层列表行触发提交。
+            changed = true;
         } else if let Some(char_idx) = ui::right_panel::todo::edit_input_char_at(
             view.right_panel,
             state,

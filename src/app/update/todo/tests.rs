@@ -1042,3 +1042,4 @@ mod grouping;
 mod new_item;
 mod prompt;
 mod schedule;
+mod type_panel;

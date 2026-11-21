@@ -602,6 +602,11 @@ html[data-theme="glass"] .view-head h2,
 html[data-theme="glass"] .chart-title,
 html[data-theme="glass"] .card-title { letter-spacing: -.01em; }
 
+/* Todo Types：玻璃主题下类型徽标与色块跟随圆角语言。 */
+html[data-theme="glass"] .todo-type-chip { border-radius: 999px; }
+html[data-theme="glass"] .todo-type-swatch { border-radius: 999px; }
+html[data-theme="glass"] .todo-type-swatch-button { border-radius: 7px; }
+
 @media (prefers-reduced-motion: reduce) {
   html[data-theme="glass"] .home-card { transition: none; }
   html[data-theme="glass"] .home-todo-row { transition: none; }
