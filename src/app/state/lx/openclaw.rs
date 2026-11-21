@@ -62,7 +62,7 @@ pub fn is_protected_main_session(key: &str) -> bool {
     raw == "main" || raw.ends_with(":main")
 }
 
-/// 运行中发送策略（`Tab` 或点击右下角标签循环切换）。
+/// 运行中发送策略（`Shift+Tab` 或点击底边框右下角标签循环切换）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OpenClawSendMode {
     #[default]

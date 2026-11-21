@@ -416,7 +416,7 @@ fn input_send_mode_pill_and_queue_strip_render_and_hit_test() {
     let cfg = OpenClawSettings::default();
     let ctx = oc_ctx(&rt, &cfg);
 
-    // 空闲态：底边框保持干净，无模式徽标。
+    // 空闲态：底边框始终显示默认 `Send: Steer`，不含快捷键提示且可点击。
     let mut idle_buf = Buffer::empty(area);
     let _ = render_with_openclaw(
         area,
@@ -429,11 +429,37 @@ fn input_send_mode_pill_and_queue_strip_render_and_hit_test() {
         Some(ctx),
     );
     let idle_text = buffer_text(&idle_buf);
-    assert!(!idle_text.contains("Steer [Tab]"));
-    assert!(!idle_text.contains("Queue"));
-    assert!(!idle_text.contains("Interrupt"));
+    assert!(idle_text.contains("Send: Steer"), "{idle_text}");
+    assert!(!idle_text.contains("[Tab]"), "{idle_text}");
+    assert!(!idle_text.contains("Shift+Tab"), "{idle_text}");
+    let idle_input_r = layout_with_openclaw(area, &lx, Some(ctx))
+        .input
+        .expect("idle input");
+    assert!(openclaw_send_mode_hit(
+        area,
+        &lx,
+        idle_input_r.right() - 3,
+        idle_input_r.bottom() - 1
+    ));
 
-    // 运行态：三种发送策略 + 排队预览条。
+    // 窄宽降级：放不下 `Send: Steer` 时仅保留纯模式名 `Steer`。
+    let narrow_area = Rect::new(0, 0, 12, 16);
+    let mut narrow_buf = Buffer::empty(narrow_area);
+    let _ = render_with_openclaw(
+        narrow_area,
+        &mut narrow_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+        SandboxMode::WorkspaceWrite,
+        Some(ctx),
+    );
+    let narrow_text = buffer_text(&narrow_buf);
+    assert!(narrow_text.contains("Steer"), "{narrow_text}");
+    assert!(!narrow_text.contains("Send: Steer"), "{narrow_text}");
+
+    // 运行态：三种发送策略（不含快捷键提示）+ 排队预览条。
     lx.chat.request = busy_request();
     lx.openclaw.queued.push_back(QueuedOpenClawMessage {
         id: 1,
@@ -449,9 +475,9 @@ fn input_send_mode_pill_and_queue_strip_render_and_hit_test() {
     });
 
     for (mode, expected_badge) in [
-        (OpenClawSendMode::Steer, "Steer [Tab]"),
-        (OpenClawSendMode::Queue, "Queue (2) [Tab]"),
-        (OpenClawSendMode::Interrupt, "Interrupt [Tab]"),
+        (OpenClawSendMode::Steer, "Send: Steer"),
+        (OpenClawSendMode::Queue, "Send: Queue (2)"),
+        (OpenClawSendMode::Interrupt, "Send: Interrupt"),
     ] {
         lx.openclaw.send_mode = mode;
         let mut buf = Buffer::empty(area);
@@ -470,6 +496,8 @@ fn input_send_mode_pill_and_queue_strip_render_and_hit_test() {
             text.contains(expected_badge),
             "missing {expected_badge} in:\n{text}"
         );
+        assert!(!text.contains("[Tab]"), "{text}");
+        assert!(!text.contains("Shift+Tab"), "{text}");
         assert!(text.contains("[queue #1]"), "{text}");
         assert!(text.contains("↑ edit · click list"), "{text}");
 

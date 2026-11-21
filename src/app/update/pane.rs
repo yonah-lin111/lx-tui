@@ -543,16 +543,13 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
         LxInput::SelectNextTool => {
             super::chat::select_adjacent_tool(state, pane_id, true);
         }
-        // Automation 运行中 Tab 循环切换 `Steer → Queue → Interrupt`；否则忙时 Tab 把 shell 草稿排队。
+        // Automation 模式下 Shift+Tab（`PrevStep`）随时循环切换 `Steer → Queue → Interrupt`。
+        LxInput::PrevStep if lx.entry == super::super::state::LxEntry::Automation => {
+            lx.openclaw.send_mode = lx.openclaw.send_mode.next();
+            super::chat::refresh_lx_status(state, pane_id);
+        }
         LxInput::Tab => {
-            if lx.entry == super::super::state::LxEntry::Automation
-                && (lx.chat.request.is_busy() || lx.chat.status.streaming)
-            {
-                lx.openclaw.send_mode = lx.openclaw.send_mode.next();
-                super::chat::refresh_lx_status(state, pane_id);
-            } else {
-                super::chat::queue_shell(state, pane_id);
-            }
+            super::chat::queue_shell(state, pane_id);
         }
         // 上面带守卫的编辑分支已覆盖全部编辑命令；这里只兜住剩余无动作的键。
         _ => {}

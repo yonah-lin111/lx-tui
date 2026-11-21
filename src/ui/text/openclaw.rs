@@ -116,10 +116,10 @@ pub fn openclaw_status_guide(status: &OpenClawConnStatus) -> Option<(&'static st
 
 // ===== Send Modes & Queue =====
 
+pub const OPENCLAW_SEND_MODE_PREFIX: &str = "Send: ";
 pub const OPENCLAW_SEND_MODE_STEER: &str = "Steer";
 pub const OPENCLAW_SEND_MODE_QUEUE: &str = "Queue";
 pub const OPENCLAW_SEND_MODE_INTERRUPT: &str = "Interrupt";
-pub const OPENCLAW_SEND_MODE_TAB_HINT: &str = "[Tab]";
 pub const OPENCLAW_QUEUE_STRIP_HINT: &str = "↑ edit · click list";
 pub const OPENCLAW_QUEUE_PANEL_TITLE: &str = "Queued messages";
 pub const OPENCLAW_QUEUE_PANEL_FOOTER: &str = "↑↓ select · ↵ edit · del remove · esc close";

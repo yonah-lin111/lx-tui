@@ -428,6 +428,48 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
         ))
     ));
 
+    // 空闲态同样支持 Shift+Tab (`PrevStep`) 循环，普通 Tab 不再切换发送策略。
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .send_mode,
+        OpenClawSendMode::Steer
+    );
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .send_mode,
+        OpenClawSendMode::Steer
+    );
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .send_mode,
+        OpenClawSendMode::Queue
+    );
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .send_mode,
+        OpenClawSendMode::Steer
+    );
+
     // 首轮发送进入 Streaming
     type_str(&mut state, "turn 1");
     apply_lx_input(&mut state, LxInput::Enter);
@@ -442,7 +484,8 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
             .is_busy()
     );
 
-    // 运行中 Tab 循环：Steer -> Queue -> Interrupt -> Steer
+    // 运行中 Shift+Tab (`PrevStep`) 循环：Steer -> Queue -> Interrupt -> Steer，Tab 不切换。
+    apply_lx_input(&mut state, LxInput::Tab);
     assert_eq!(
         state
             .pane_anywhere(pane)
@@ -452,7 +495,7 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
             .send_mode,
         OpenClawSendMode::Steer
     );
-    apply_lx_input(&mut state, LxInput::Tab);
+    apply_lx_input(&mut state, LxInput::PrevStep);
     assert_eq!(
         state
             .pane_anywhere(pane)
@@ -511,8 +554,8 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
         2
     );
 
-    // Tab 切到 Interrupt；非空输入下 Alt+↑ (SelectPrevTool) 也能拉回队尾
-    apply_lx_input(&mut state, LxInput::Tab);
+    // Shift+Tab 切到 Interrupt；非空输入下 Alt+↑ (SelectPrevTool) 也能拉回队尾
+    apply_lx_input(&mut state, LxInput::PrevStep);
     assert_eq!(
         state
             .pane_anywhere(pane)
@@ -556,8 +599,8 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
 
     // 若遇到 Error 终态，剩余队列暂停自动出队并保留
     state.effects.clear();
-    apply_lx_input(&mut state, LxInput::Tab); // -> Steer
-    apply_lx_input(&mut state, LxInput::Tab); // -> Queue
+    apply_lx_input(&mut state, LxInput::PrevStep); // -> Steer
+    apply_lx_input(&mut state, LxInput::PrevStep); // -> Queue
     type_str(&mut state, "keep on error");
     apply_lx_input(&mut state, LxInput::Enter);
     assert!(handle_openclaw_event(

@@ -95,29 +95,29 @@ pub(super) fn draw(
         offset += line.len() + 1;
     }
     // 规则行右端的模式/排队提示：紧凑格式无外侧空格、最右保留 1 格 `─`（与顶边权限标签统一）；
-    // Automation 流中展示 `Steer [Tab]` / `Queue (N) [Tab]` / `Interrupt [Tab]`，空闲保持纯净；
+    // Automation 始终展示 `Send: Steer` / `Send: Queue (N)` / `Send: Interrupt`（窄宽降级为纯模式名，不显示快捷键）；
     // 窄宽度先丢弃队列后缀保留 `Shell mode`，再窄才整体隐藏，绝不改变输入框高度。
     if lx.entry == LxEntry::Automation {
-        if let Some((mode_label, tab_hint, label_rect)) = openclaw_send_mode_layout(rect, lx) {
+        if let Some((prefix, mode_label, label_rect)) = openclaw_send_mode_layout(rect, lx) {
             let mode_style = style::openclaw_send_mode(lx.openclaw.send_mode);
-            grid.put_clipped(
-                label_rect.x,
-                label_rect.y,
-                &mode_label,
-                mode_style,
-                label_rect.width,
-            );
-            if let Some(hint) = tab_hint {
-                let mode_w = u16::try_from(display_width(&mode_label)).unwrap_or(u16::MAX);
-                let gap_x = label_rect.x.saturating_add(mode_w);
-                if gap_x < label_rect.right() {
-                    grid.put_clipped(gap_x, label_rect.y, " ", style::muted_on_border(), 1);
-                }
-                let hint_x = gap_x.saturating_add(1);
-                let avail = label_rect.right().saturating_sub(hint_x);
+            let mut cursor_x = label_rect.x;
+            if let Some(prefix_text) = prefix {
+                let prefix_w = u16::try_from(display_width(prefix_text)).unwrap_or(u16::MAX);
+                let avail = label_rect.right().saturating_sub(cursor_x);
                 if avail > 0 {
-                    grid.put_clipped(hint_x, label_rect.y, hint, style::muted_on_border(), avail);
+                    grid.put_clipped(
+                        cursor_x,
+                        label_rect.y,
+                        prefix_text,
+                        style::muted_on_border(),
+                        avail,
+                    );
                 }
+                cursor_x = cursor_x.saturating_add(prefix_w);
+            }
+            let avail = label_rect.right().saturating_sub(cursor_x);
+            if avail > 0 {
+                grid.put_clipped(cursor_x, label_rect.y, &mode_label, mode_style, avail);
             }
         }
     } else {
@@ -325,16 +325,12 @@ fn paint_line(
     }
 }
 
-/// 按显示宽度计算 Automation 运行中底边框发送策略徽标文本与矩形。
+/// 按显示宽度计算 Automation 底边框发送策略徽标文本与矩形（空闲与运行中始终显示，无快捷键提示）。
 fn openclaw_send_mode_layout(
     rect: ratatui::layout::Rect,
     lx: &Lx,
-) -> Option<(String, Option<&'static str>, ratatui::layout::Rect)> {
-    if rect.width == 0
-        || rect.height < 3
-        || lx.entry != LxEntry::Automation
-        || !lx.chat.request.is_busy()
-    {
+) -> Option<(Option<&'static str>, String, ratatui::layout::Rect)> {
+    if rect.width == 0 || rect.height < 3 || lx.entry != LxEntry::Automation {
         return None;
     }
     let bottom_rule = rect.bottom() - 1;
@@ -345,13 +341,13 @@ fn openclaw_send_mode_layout(
     } else {
         mode.label().to_string()
     };
-    let full = format!("{mode_label} {}", text::OPENCLAW_SEND_MODE_TAB_HINT);
+    let full = format!("{}{mode_label}", text::OPENCLAW_SEND_MODE_PREFIX);
     let full_w = u16::try_from(display_width(&full)).unwrap_or(u16::MAX);
     if rect.width > full_w.saturating_add(INPUT_PREFIX) {
         let x = rect.right().saturating_sub(full_w).saturating_sub(1);
         return Some((
+            Some(text::OPENCLAW_SEND_MODE_PREFIX),
             mode_label,
-            Some(text::OPENCLAW_SEND_MODE_TAB_HINT),
             ratatui::layout::Rect::new(x, bottom_rule, full_w, 1),
         ));
     }
@@ -359,15 +355,15 @@ fn openclaw_send_mode_layout(
     if rect.width > short_w.saturating_add(INPUT_PREFIX) {
         let x = rect.right().saturating_sub(short_w).saturating_sub(1);
         return Some((
-            mode_label,
             None,
+            mode_label,
             ratatui::layout::Rect::new(x, bottom_rule, short_w, 1),
         ));
     }
     None
 }
 
-/// 返回 Automation 运行中底边框发送策略标签的命中矩形。
+/// 返回 Automation 底边框发送策略标签的命中矩形。
 pub(super) fn openclaw_send_mode_rect(
     rect: ratatui::layout::Rect,
     lx: &Lx,

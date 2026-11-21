@@ -198,7 +198,7 @@ pub(crate) fn openclaw_status_indicator_hit_with_ctx(
         .is_some_and(|rect| rect.contains((column, row).into()))
 }
 
-/// 命中测试：Automation 流中底边框发送策略徽标（`Steer` / `Queue` / `Interrupt`）。
+/// 命中测试：Automation 底边框发送策略徽标（`Send: Steer` / `Send: Queue` / `Send: Interrupt`，空闲与运行中均可见）。
 pub(crate) fn openclaw_send_mode_hit(area: Rect, lx: &Lx, column: u16, row: u16) -> bool {
     if lx.entry != LxEntry::Automation || lx.task.is_some() || lx.ask.is_some() {
         return false;
