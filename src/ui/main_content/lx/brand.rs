@@ -435,6 +435,7 @@ fn guide_is_error(status: &OpenClawConnStatus) -> bool {
         OpenClawConnStatus::Disconnected(
             OpenClawDisconnectReason::GatewayUnreachable { .. }
                 | OpenClawDisconnectReason::AuthFailed { .. }
+                | OpenClawDisconnectReason::PairingRequired { .. }
                 | OpenClawDisconnectReason::ProtocolMismatch { .. }
                 | OpenClawDisconnectReason::NetworkError { .. }
         )

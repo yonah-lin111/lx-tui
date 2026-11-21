@@ -1,12 +1,13 @@
 //! `LxEntry::Automation` 窗格级 OpenClaw 状态、发送策略、排队与面板模型。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
+use crate::config::openclaw::{LOCAL_GATEWAY_ID, OpenClawSettings};
 use crate::openclaw::OpenClawAgentInfo;
 use crate::ui::text;
 
-use super::slash::PanelWindow;
+use super::slash::{PanelWindow, best_score};
 
 /// OpenClaw 内存投影会话在 `LxChat.session_id` 中的统一前缀。
 pub const OPENCLAW_SESSION_PREFIX: &str = "openclaw:";
@@ -16,15 +17,43 @@ pub fn is_openclaw_session(id: &str) -> bool {
     id.starts_with(OPENCLAW_SESSION_PREFIX)
 }
 
-/// 从 `openclaw:<sessionKey>` 提取原始 Gateway `sessionKey`。
-pub fn openclaw_session_key(id: &str) -> Option<&str> {
-    id.strip_prefix(OPENCLAW_SESSION_PREFIX)
-        .filter(|key| !key.is_empty())
+/// 将 `(gateway_id, sessionKey)` 格式化为防碰撞的本地投影会话 ID（`openclaw:<gateway_id>:<sessionKey>`）。
+pub fn format_openclaw_session_id(gateway_id: &str, session_key: &str) -> String {
+    let gw = gateway_id.trim();
+    let gw = if gw.is_empty() { LOCAL_GATEWAY_ID } else { gw };
+    format!("{OPENCLAW_SESSION_PREFIX}{gw}:{session_key}")
 }
 
-/// 将 Gateway `sessionKey` 格式化为本地投影 ID。
-pub fn format_openclaw_session_id(key: &str) -> String {
-    format!("{OPENCLAW_SESSION_PREFIX}{key}")
+/// 解析 `openclaw:<gateway_id>:<sessionKey>`；兼容旧两段格式 `openclaw:<sessionKey>`（回退至 `local`）。
+pub fn parse_openclaw_session_id<'a>(
+    session_id: &'a str,
+    known_gateways: &[&str],
+) -> Option<(&'a str, &'a str)> {
+    let rest = session_id.strip_prefix(OPENCLAW_SESSION_PREFIX)?;
+    if rest.is_empty() {
+        return None;
+    }
+    if let Some((first, tail)) = rest.split_once(':')
+        && !tail.is_empty()
+        && (first == LOCAL_GATEWAY_ID || known_gateways.contains(&first))
+    {
+        return Some((first, tail));
+    }
+    Some((LOCAL_GATEWAY_ID, rest))
+}
+
+/// 基于 `OpenClawSettings` 已知主机列表解析会话 ID 为 `(gateway_id, sessionKey)`。
+pub fn parse_openclaw_session_id_with_config<'a>(
+    session_id: &'a str,
+    config: &OpenClawSettings,
+) -> Option<(&'a str, &'a str)> {
+    let known: Vec<&str> = config.gateways.iter().map(|g| g.id.as_str()).collect();
+    parse_openclaw_session_id(session_id, &known)
+}
+
+/// 从 `openclaw:<gateway_id>:<sessionKey>` 或旧格式 `openclaw:<sessionKey>` 提取原始 Gateway `sessionKey`。
+pub fn openclaw_session_key(id: &str) -> Option<&str> {
+    parse_openclaw_session_id(id, &[]).map(|(_, key)| key)
 }
 
 /// 是否受保护的 Agent 主会话（`main` 或 `*:main` 不可删除，需使用 `/reset`）。
@@ -178,37 +207,133 @@ impl OpenClawTaskPanel {
     }
 }
 
-/// `/agent` Agent 选择面板状态。
+/// `/agent` 分组面板中的单个主机 + Agent 候选项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenClawAgentPickerEntry {
+    pub gateway_id: String,
+    pub gateway_name: String,
+    pub is_local: bool,
+    pub agent: OpenClawAgentInfo,
+}
+
+/// `/agent` 多主机分组 Agent 选择面板状态。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OpenClawAgentPanel {
+    pub query: String,
+    pub all_entries: Vec<OpenClawAgentPickerEntry>,
+    pub filtered: Vec<usize>,
+    pub current: Option<(String, String)>,
     pub selected: usize,
-    pub entries: Vec<OpenClawAgentInfo>,
-    pub current: Option<usize>,
     pub window: PanelWindow,
 }
 
 impl OpenClawAgentPanel {
-    pub fn new(entries: Vec<OpenClawAgentInfo>, current_agent: &str) -> Self {
-        let current = entries
-            .iter()
-            .position(|agent| agent.id == current_agent || agent.name == current_agent);
-        let selected = current.unwrap_or(0);
+    pub fn new(entries: Vec<OpenClawAgentPickerEntry>, current: Option<(String, String)>) -> Self {
+        let filtered: Vec<usize> = (0..entries.len()).collect();
+        let current_idx = current.as_ref().and_then(|(gw_id, agent_id)| {
+            entries.iter().position(|entry| {
+                entry.gateway_id == *gw_id
+                    && (entry.agent.id == *agent_id || entry.agent.name == *agent_id)
+            })
+        });
+        let selected = current_idx.unwrap_or(0);
         Self {
-            selected,
-            entries,
+            query: String::new(),
+            all_entries: entries,
+            filtered,
             current,
+            selected,
             window: PanelWindow::new(selected),
         }
     }
 
-    pub fn active_agent(&self) -> Option<&OpenClawAgentInfo> {
-        self.entries.get(self.selected)
+    /// 按 `query` 重新模糊过滤（同时匹配主机名/ID 与 Agent 名/ID）。
+    pub fn refilter(&mut self, query: &str) {
+        if self.query != query {
+            self.query = query.to_string();
+            self.window = PanelWindow::default();
+        }
+        if query.trim().is_empty() {
+            self.filtered = (0..self.all_entries.len()).collect();
+            self.window.clamp(self.filtered.len());
+            self.selected = self.window.active;
+            return;
+        }
+        let mut scored: Vec<(u32, usize)> = self
+            .all_entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                entry_match_score(entry, query).map(|score| (score, index))
+            })
+            .collect();
+        scored.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+        self.filtered = scored.into_iter().map(|(_, index)| index).collect();
+        self.window.clamp(self.filtered.len());
+        self.selected = self.window.active;
+    }
+
+    /// 当前高亮的过滤后条目。
+    pub fn active_entry(&self) -> Option<&OpenClawAgentPickerEntry> {
+        self.filtered
+            .get(self.selected)
+            .and_then(|index| self.all_entries.get(*index))
+    }
+
+    /// 当前生效 `(gateway_id, agent_id)` 在 `filtered` 视图中的索引。
+    pub fn current_filtered_index(&self) -> Option<usize> {
+        let (gw_id, agent_id) = self.current.as_ref()?;
+        self.filtered.iter().position(|&idx| {
+            self.all_entries.get(idx).is_some_and(|entry| {
+                entry.gateway_id == *gw_id
+                    && (entry.agent.id == *agent_id || entry.agent.name == *agent_id)
+            })
+        })
+    }
+
+    /// 按过滤视图顺序返回可见条目。
+    pub fn visible(&self) -> Vec<&OpenClawAgentPickerEntry> {
+        self.filtered
+            .iter()
+            .filter_map(|index| self.all_entries.get(*index))
+            .collect()
+    }
+
+    /// 过滤词非空但无匹配结果。
+    pub fn is_filter_empty(&self) -> bool {
+        !self.query.trim().is_empty() && self.filtered.is_empty()
     }
 
     pub fn sync_window(&mut self, window: PanelWindow) {
         self.window = window;
         self.selected = window.active;
     }
+}
+
+fn entry_match_score(entry: &OpenClawAgentPickerEntry, query: &str) -> Option<u32> {
+    let trimmed = query.trim().to_lowercase();
+    if trimmed.is_empty() {
+        return Some(100);
+    }
+    let targets = [
+        entry.gateway_name.as_str(),
+        entry.gateway_id.as_str(),
+        entry.agent.name.as_str(),
+        entry.agent.id.as_str(),
+    ];
+    if let Some(whole) = best_score(&targets, &trimmed) {
+        return Some(whole);
+    }
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    if tokens.len() <= 1 {
+        return None;
+    }
+    let mut total = 0u32;
+    for token in tokens {
+        let score = best_score(&targets, token)?;
+        total = total.saturating_add(score);
+    }
+    Some(total)
 }
 
 /// 运行中排队消息列表浮层（点击排队条展开）。
@@ -234,17 +359,21 @@ impl OpenClawQueuePanel {
     }
 }
 
-/// 单个 `Lx` 窗格持有的 OpenClaw 会话、队列与交互挂起映射。
+/// 单个 `Lx` 窗格持有的 OpenClaw 会话、主机绑定、队列与交互挂起映射。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LxOpenClawState {
+    pub selected_gateway: String,
     pub selected_agent: String,
     pub send_mode: OpenClawSendMode,
     pub queued: VecDeque<QueuedOpenClawMessage>,
     pub next_queue_id: u64,
     pub message_meta: HashMap<String, OpenClawMsgRef>,
     pub history_has_more: bool,
+    pub pending_load_gateway_id: Option<String>,
     pub pending_load_session_key: Option<String>,
     pub pending_load_agent_id: Option<String>,
+    pub pending_load_fallback_create: bool,
+    pub pending_resume_gateways: HashSet<String>,
     pub active_run_id: Option<String>,
     pub pending_create_prompt: Option<(String, Vec<PathBuf>)>,
     pub pending_create_session: bool,
@@ -263,14 +392,18 @@ pub struct LxOpenClawState {
 impl Default for LxOpenClawState {
     fn default() -> Self {
         Self {
+            selected_gateway: LOCAL_GATEWAY_ID.to_string(),
             selected_agent: String::new(),
             send_mode: OpenClawSendMode::default(),
             queued: VecDeque::new(),
             next_queue_id: 1,
             message_meta: HashMap::new(),
             history_has_more: false,
+            pending_load_gateway_id: None,
             pending_load_session_key: None,
             pending_load_agent_id: None,
+            pending_load_fallback_create: false,
+            pending_resume_gateways: HashSet::new(),
             active_run_id: None,
             pending_create_prompt: None,
             pending_create_session: false,
@@ -289,13 +422,16 @@ impl Default for LxOpenClawState {
 }
 
 impl LxOpenClawState {
-    /// 切换会话/新建/跨模式时清空会话级瞬态，保留 `selected_agent` 与 `send_mode`。
+    /// 切换会话/新建/跨模式时清空会话级瞬态，保留 `selected_gateway`、`selected_agent` 与 `send_mode`。
     pub fn reset_session(&mut self) {
         self.queued.clear();
         self.message_meta.clear();
         self.history_has_more = false;
+        self.pending_load_gateway_id = None;
         self.pending_load_session_key = None;
         self.pending_load_agent_id = None;
+        self.pending_load_fallback_create = false;
+        self.pending_resume_gateways.clear();
         self.active_run_id = None;
         self.pending_create_prompt = None;
         self.pending_create_session = false;

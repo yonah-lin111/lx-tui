@@ -264,11 +264,18 @@ pub fn apply_slash_enter(state: &mut AppState, pane: PaneId) -> bool {
         // `/mcp` 面板：Enter 原地切换当前高亮项启用/禁用或触发失败重连（保持面板打开）。
         SlashPanel::Mcp(_) => super::mcp::toggle_mcp_entry(state, pane),
         SlashPanel::OpenClawAgent(panel) => {
-            let Some(agent) = panel.active_agent().cloned() else {
+            let Some(entry) = panel.active_entry().cloned() else {
                 return true;
             };
-            clear_lx_input(state, pane);
-            crate::app::update::set_openclaw_agent(state, pane, agent.id);
+            if !panel.query.is_empty() {
+                clear_lx_input(state, pane);
+            }
+            crate::app::update::set_openclaw_target(
+                state,
+                pane,
+                &entry.gateway_id,
+                &entry.agent.id,
+            );
             true
         }
         SlashPanel::OpenClawTask(_) => super::openclaw_tasks::apply_task_panel_input(
@@ -543,6 +550,7 @@ fn refresh_slash_filter(state: &mut AppState, pane: PaneId) {
         Some(crate::app::state::SlashPanel::Fork(panel)) => panel.refilter(&query),
         Some(crate::app::state::SlashPanel::Mcp(panel)) => panel.refilter(&query),
         Some(crate::app::state::SlashPanel::Permission(picker)) => picker.refilter(&query),
+        Some(crate::app::state::SlashPanel::OpenClawAgent(panel)) => panel.refilter(&query),
         _ => {}
     }
 }

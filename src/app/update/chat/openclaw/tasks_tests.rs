@@ -7,9 +7,12 @@ use crate::app::update::{
     apply_lx_input, apply_slash_command, handle_openclaw_event, jump_to_openclaw_alert,
     set_lx_entry,
 };
-use crate::openclaw::{OpenClawCronJob, OpenClawEvent, OpenClawHistoryPage, OpenClawTaskRow};
+use crate::config::openclaw::LOCAL_GATEWAY_ID;
+use crate::openclaw::{
+    OpenClawCronJob, OpenClawEvent, OpenClawHistoryPage, OpenClawRpcResult, OpenClawTaskRow,
+};
 
-use super::tests::automation_state;
+use super::tests::{automation_state, local_event};
 
 #[test]
 fn focus_aware_notification_routing_and_jump() {
@@ -22,11 +25,13 @@ fn focus_aware_notification_routing_and_jump() {
         .pending_create_session = true;
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
-            pane: Some(pane),
-            key: "agent:main:active-1".into(),
-            session: None,
-        })
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionCreated {
+                pane: Some(pane),
+                key: "agent:main:active-1".into(),
+                session: None,
+            }
+        ))
     ));
     state.effects.clear();
 
@@ -34,7 +39,7 @@ fn focus_aware_notification_routing_and_jump() {
     state.app_focused = true;
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::CronEvent {
+        local_event(OpenClawEvent::CronEvent {
             job_id: "job-1".into(),
             action: "finished".into(),
             status: Some("ok".into()),
@@ -42,7 +47,7 @@ fn focus_aware_notification_routing_and_jump() {
             job_name: Some("Hydration".into()),
             session_key: Some("agent:main:active-1".into()),
             next_run_at_ms: None,
-        }
+        })
     ));
     assert!(state.openclaw_alert.is_none(), "同会话不弹横幅");
     assert!(
@@ -57,7 +62,7 @@ fn focus_aware_notification_routing_and_jump() {
     state.effects.clear();
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::CronEvent {
+        local_event(OpenClawEvent::CronEvent {
             job_id: "job-host".into(),
             action: "finished".into(),
             status: Some("ok".into()),
@@ -65,14 +70,19 @@ fn focus_aware_notification_routing_and_jump() {
             job_name: Some("HostCron".into()),
             session_key: Some("agent:lily:host-1".into()),
             next_run_at_ms: None,
-        }
+        })
     ));
     assert!(
         state.openclaw_alert.is_none(),
         "外层 lx-tui 宿主禁止弹出跨窗格 OpenClawAlert"
     );
     assert_eq!(
-        state.openclaw.unread_sessions.get("agent:lily:host-1"),
+        state
+            .openclaw
+            .gateway(LOCAL_GATEWAY_ID)
+            .expect("gw")
+            .unread_sessions
+            .get("agent:lily:host-1"),
         Some(&1)
     );
 
@@ -81,7 +91,7 @@ fn focus_aware_notification_routing_and_jump() {
     state.effects.clear();
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::CronEvent {
+        local_event(OpenClawEvent::CronEvent {
             job_id: "job-2".into(),
             action: "finished".into(),
             status: Some("ok".into()),
@@ -89,13 +99,18 @@ fn focus_aware_notification_routing_and_jump() {
             job_name: Some("Break".into()),
             session_key: Some("agent:lily:remind-2".into()),
             next_run_at_ms: None,
-        }
+        })
     ));
     let alert = state.openclaw_alert.as_ref().expect("in-app alert");
     assert_eq!(alert.title, "Break");
     assert_eq!(alert.body, "Stand up and stretch!");
     assert_eq!(
-        state.openclaw.unread_sessions.get("agent:lily:remind-2"),
+        state
+            .openclaw
+            .gateway(LOCAL_GATEWAY_ID)
+            .expect("gw")
+            .unread_sessions
+            .get("agent:lily:remind-2"),
         Some(&1)
     );
 
@@ -107,7 +122,12 @@ fn focus_aware_notification_routing_and_jump() {
         LxEntry::Automation
     );
     assert_eq!(
-        state.openclaw.unread_sessions.get("agent:lily:remind-2"),
+        state
+            .openclaw
+            .gateway(LOCAL_GATEWAY_ID)
+            .expect("gw")
+            .unread_sessions
+            .get("agent:lily:remind-2"),
         None,
         "跳转后清除未读"
     );
@@ -117,7 +137,7 @@ fn focus_aware_notification_routing_and_jump() {
     )));
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+        local_event(OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
             pane: Some(pane),
             silent: false,
             page: OpenClawHistoryPage {
@@ -129,7 +149,7 @@ fn focus_aware_notification_routing_and_jump() {
                 context_window: None,
                 has_more: false,
             },
-        })
+        }))
     ));
     assert_eq!(
         state
@@ -139,7 +159,7 @@ fn focus_aware_notification_routing_and_jump() {
             .chat
             .session_id
             .as_deref(),
-        Some("openclaw:agent:lily:remind-2")
+        Some("openclaw:local:agent:lily:remind-2")
     );
 
     // 4. 普通聊天回复（session.message）无论是否失焦都不得弹横幅或 OS 通知
@@ -147,17 +167,25 @@ fn focus_aware_notification_routing_and_jump() {
     state.effects.clear();
     assert!(!handle_openclaw_event(
         &mut state,
-        OpenClawEvent::SessionMessage {
+        local_event(OpenClawEvent::SessionMessage {
             session_key: "agent:amy:bg-3".into(),
             agent_id: Some("amy".into()),
             role: "assistant".into(),
             preview_text: "Build finished".into(),
             message_id: Some("m-bg".into()),
             sender_is_owner: false,
-        }
+        })
     ));
     assert!(state.openclaw_alert.is_none());
-    assert_eq!(state.openclaw.unread_sessions.get("agent:amy:bg-3"), None);
+    assert_eq!(
+        state
+            .openclaw
+            .gateway(LOCAL_GATEWAY_ID)
+            .expect("gw")
+            .unread_sessions
+            .get("agent:amy:bg-3"),
+        None
+    );
     assert!(
         !state
             .effects
@@ -170,7 +198,7 @@ fn focus_aware_notification_routing_and_jump() {
     state.effects.clear();
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::TaskEvent {
+        local_event(OpenClawEvent::TaskEvent {
             action: "upserted".into(),
             task_id: None,
             task: Some(OpenClawTaskRow {
@@ -186,13 +214,13 @@ fn focus_aware_notification_routing_and_jump() {
                 can_cancel: true,
                 can_retry: false,
             }),
-        }
+        })
     ));
     assert!(state.effects.is_empty(), "非终态任务不得触发提醒");
 
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::TaskEvent {
+        local_event(OpenClawEvent::TaskEvent {
             action: "upserted".into(),
             task_id: None,
             task: Some(OpenClawTaskRow {
@@ -208,10 +236,15 @@ fn focus_aware_notification_routing_and_jump() {
                 can_cancel: false,
                 can_retry: false,
             }),
-        }
+        })
     ));
     assert_eq!(
-        state.openclaw.unread_sessions.get("agent:amy:bg-3"),
+        state
+            .openclaw
+            .gateway(LOCAL_GATEWAY_ID)
+            .expect("gw")
+            .unread_sessions
+            .get("agent:amy:bg-3"),
         Some(&1)
     );
     assert!(state.effects.iter().any(|e| matches!(
@@ -224,7 +257,7 @@ fn focus_aware_notification_routing_and_jump() {
     state.effects.clear();
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::TaskEvent {
+        local_event(OpenClawEvent::TaskEvent {
             action: "upserted".into(),
             task_id: None,
             task: Some(OpenClawTaskRow {
@@ -240,14 +273,14 @@ fn focus_aware_notification_routing_and_jump() {
                 can_cancel: false,
                 can_retry: false,
             }),
-        }
+        })
     ));
     assert!(state.openclaw_alert.is_none(), "重复终态不得重复提醒");
 
     // standalone_lx 下新失败任务进入终态弹出横幅
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::TaskEvent {
+        local_event(OpenClawEvent::TaskEvent {
             action: "upserted".into(),
             task_id: None,
             task: Some(OpenClawTaskRow {
@@ -263,7 +296,7 @@ fn focus_aware_notification_routing_and_jump() {
                 can_cancel: false,
                 can_retry: true,
             }),
-        }
+        })
     ));
     let task_alert = state
         .openclaw_alert
@@ -275,46 +308,49 @@ fn focus_aware_notification_routing_and_jump() {
 #[test]
 fn tasks_panel_three_tabs_scope_and_actions() {
     let (mut state, pane) = automation_state();
-    state.openclaw.tasks = vec![
-        OpenClawTaskRow {
-            id: "t-main".into(),
-            title: "Run tests".into(),
-            status: "running".into(),
+    {
+        let gw = state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID);
+        gw.tasks = vec![
+            OpenClawTaskRow {
+                id: "t-main".into(),
+                title: "Run tests".into(),
+                status: "running".into(),
+                agent_id: Some("main".into()),
+                session_key: Some("agent:main:s1".into()),
+                summary: None,
+                progress: Some("50%".into()),
+                started_at_ms: Some(100),
+                updated_at_ms: Some(200),
+                can_cancel: true,
+                can_retry: false,
+            },
+            OpenClawTaskRow {
+                id: "t-lily-fail".into(),
+                title: "Deploy".into(),
+                status: "failed".into(),
+                agent_id: Some("lily".into()),
+                session_key: Some("agent:lily:s2".into()),
+                summary: Some("timeout".into()),
+                progress: None,
+                started_at_ms: Some(100),
+                updated_at_ms: Some(200),
+                can_cancel: false,
+                can_retry: true,
+            },
+        ];
+        gw.cron_jobs = vec![OpenClawCronJob {
+            id: "cron-1".into(),
+            name: "Water".into(),
+            schedule_label: "every 30m".into(),
+            enabled: true,
             agent_id: Some("main".into()),
             session_key: Some("agent:main:s1".into()),
-            summary: None,
-            progress: Some("50%".into()),
-            started_at_ms: Some(100),
-            updated_at_ms: Some(200),
-            can_cancel: true,
-            can_retry: false,
-        },
-        OpenClawTaskRow {
-            id: "t-lily-fail".into(),
-            title: "Deploy".into(),
-            status: "failed".into(),
-            agent_id: Some("lily".into()),
-            session_key: Some("agent:lily:s2".into()),
-            summary: Some("timeout".into()),
-            progress: None,
-            started_at_ms: Some(100),
-            updated_at_ms: Some(200),
-            can_cancel: false,
-            can_retry: true,
-        },
-    ];
-    state.openclaw.cron_jobs = vec![OpenClawCronJob {
-        id: "cron-1".into(),
-        name: "Water".into(),
-        schedule_label: "every 30m".into(),
-        enabled: true,
-        agent_id: Some("main".into()),
-        session_key: Some("agent:main:s1".into()),
-        next_run_at_ms: Some(500_000),
-        last_run_at_ms: None,
-        last_status: None,
-        last_summary: None,
-    }];
+            next_run_at_ms: Some(500_000),
+            last_run_at_ms: None,
+            last_status: None,
+            last_summary: None,
+        }];
+    }
 
     assert!(apply_slash_command(&mut state, pane, SlashCommand::Tasks));
     assert!(matches!(
@@ -327,7 +363,8 @@ fn tasks_panel_three_tabs_scope_and_actions() {
     apply_lx_input(&mut state, LxInput::Char('c'));
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawCancelTask { task_id } if task_id == "t-main"
+        Effect::OpenClawCancelTask { gateway_id, task_id }
+            if gateway_id == LOCAL_GATEWAY_ID && task_id == "t-main"
     )));
 
     // 按 a 切换到 All OpenClaw，选中第 2 项 t-lily-fail，按 r 重试、按 d 清除
@@ -344,11 +381,13 @@ fn tasks_panel_three_tabs_scope_and_actions() {
     apply_lx_input(&mut state, LxInput::Char('d'));
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawRetryTask { task_id } if task_id == "t-lily-fail"
+        Effect::OpenClawRetryTask { gateway_id, task_id }
+            if gateway_id == LOCAL_GATEWAY_ID && task_id == "t-lily-fail"
     )));
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawDismissTask { task_id } if task_id == "t-lily-fail"
+        Effect::OpenClawDismissTask { gateway_id, task_id }
+            if gateway_id == LOCAL_GATEWAY_ID && task_id == "t-lily-fail"
     )));
 
     // Tab 切到 Schedule 标签：Enter 立即触发、Space 启停、h 展开历史、d 二次确认删除
@@ -366,15 +405,18 @@ fn tasks_panel_three_tabs_scope_and_actions() {
     apply_lx_input(&mut state, LxInput::Char('h'));
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawRunCronNow { job_id } if job_id == "cron-1"
+        Effect::OpenClawRunCronNow { gateway_id, job_id }
+            if gateway_id == LOCAL_GATEWAY_ID && job_id == "cron-1"
     )));
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawToggleCron { job_id, enabled: false } if job_id == "cron-1"
+        Effect::OpenClawToggleCron { gateway_id, job_id, enabled: false }
+            if gateway_id == LOCAL_GATEWAY_ID && job_id == "cron-1"
     )));
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawLoadCronRuns { job_id } if job_id == "cron-1"
+        Effect::OpenClawLoadCronRuns { gateway_id, job_id }
+            if gateway_id == LOCAL_GATEWAY_ID && job_id == "cron-1"
     )));
 
     // 第一次 d 只进入二次确认，第二次 d 才真正删除
@@ -389,7 +431,8 @@ fn tasks_panel_three_tabs_scope_and_actions() {
     apply_lx_input(&mut state, LxInput::Char('d'));
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawRemoveCron { job_id } if job_id == "cron-1"
+        Effect::OpenClawRemoveCron { gateway_id, job_id }
+            if gateway_id == LOCAL_GATEWAY_ID && job_id == "cron-1"
     )));
 
     // Tab 切到 Agents 标签，Enter 切换到对应 Agent
@@ -413,5 +456,3 @@ fn tasks_panel_three_tabs_scope_and_actions() {
     );
     assert!(state.pane_anywhere(pane).expect("pane").lx.slash.is_none());
 }
-
-use crate::openclaw::OpenClawRpcResult;

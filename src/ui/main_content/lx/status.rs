@@ -50,6 +50,8 @@ pub(super) struct StatusLayout {
     pub label: Rect,
     /// 模型名实际绘制宽度（由布局的降级链得出，渲染必须用同一值，不得重算）。
     pub model_width: u16,
+    /// Automation 模式下左侧可点击 `Host / Agent` 胶囊矩形（非 Automation 模式为空）。
+    pub openclaw_agent_pill: Rect,
     /// Automation 模式下右侧可点击 OpenClaw 心跳/活动指示器矩形（非 Automation 模式为空）。
     pub openclaw_indicator: Rect,
 }
@@ -64,6 +66,7 @@ fn hidden(left: u16, y: u16) -> StatusLayout {
         cache: Rect::new(left, y, 0, 1),
         label: Rect::new(left, y, 0, 1),
         model_width: 0,
+        openclaw_agent_pill: Rect::default(),
         openclaw_indicator: Rect::default(),
     }
 }
@@ -210,6 +213,7 @@ pub(super) fn layout(
         },
         label: Rect::new(left, y, content_budget, 1),
         model_width: drawn_model,
+        openclaw_agent_pill: Rect::default(),
         openclaw_indicator: Rect::default(),
     }
 }
@@ -406,18 +410,20 @@ struct OpenClawIndicatorParts {
 
 fn openclaw_indicator_parts(
     runtime: &OpenClawRuntimeState,
+    gateway_id: &str,
     now_ms: i64,
     max_width: u16,
 ) -> Option<OpenClawIndicatorParts> {
     if max_width < 3 {
         return None;
     }
-    let dot_style = style::openclaw_conn_dot(&runtime.status);
-    let (dot, full, short, text_style) = match &runtime.status {
+    let pane_status = runtime.status_for(gateway_id);
+    let dot_style = style::openclaw_conn_dot(pane_status);
+    let (dot, full, short, text_style) = match pane_status {
         OpenClawConnStatus::Connected => {
-            let running = runtime.running_count();
+            let running = runtime.total_running_count();
             let cron = runtime
-                .next_cron_at_ms(now_ms)
+                .next_cron_at_ms_across_all(now_ms)
                 .map(|ts| text::openclaw_next_cron_label(ts.saturating_sub(now_ms)));
             let head = if running > 0 {
                 text::openclaw_running_label(running)
@@ -441,6 +447,14 @@ fn openclaw_indicator_parts(
             text::OPENCLAW_STATUS_RECONNECTING.to_string(),
             text::OPENCLAW_STATUS_RECONNECTING.to_string(),
             style::muted(),
+        ),
+        OpenClawConnStatus::Disconnected(
+            crate::openclaw::OpenClawDisconnectReason::PairingRequired { .. },
+        ) => (
+            text::OPENCLAW_DOT_OFFLINE,
+            "Pairing required".to_string(),
+            "Pairing required".to_string(),
+            style::openclaw_pairing_badge(),
         ),
         OpenClawConnStatus::Disconnected(_) => (
             text::OPENCLAW_DOT_OFFLINE,
@@ -469,11 +483,17 @@ fn openclaw_indicator_parts(
     })
 }
 
-fn resolve_openclaw_agent_and_model(
+fn resolve_openclaw_target(
     lx: &Lx,
     runtime: &OpenClawRuntimeState,
     config: &OpenClawSettings,
-) -> (String, Option<String>) {
+) -> (String, Option<String>, String, Option<String>) {
+    let gw_raw = lx.openclaw.selected_gateway.trim();
+    let gateway_id = if gw_raw.is_empty() {
+        runtime.default_gateway_id(config)
+    } else {
+        gw_raw.to_string()
+    };
     let agent_id = {
         let selected = lx.openclaw.selected_agent.trim();
         if !selected.is_empty() {
@@ -488,10 +508,12 @@ fn resolve_openclaw_agent_and_model(
         {
             prov.to_string()
         } else {
-            runtime.default_agent_id(config)
+            runtime.default_agent_id_for(&gateway_id, config)
         }
     };
-    let agent_info = runtime.agents.iter().find(|a| a.id == agent_id);
+    let agent_info = runtime
+        .gateway(&gateway_id)
+        .and_then(|gw| gw.agents.iter().find(|a| a.id == agent_id));
     let agent_label = agent_info
         .map(|a| {
             let name = a.name.trim();
@@ -510,10 +532,41 @@ fn resolve_openclaw_agent_and_model(
         .or_else(|| lx.openclaw.model_override.clone())
         .or_else(|| agent_info.and_then(|a| a.model.clone()))
         .filter(|m| !m.trim().is_empty());
-    (agent_label, model)
+    let host_name = runtime
+        .is_multi_host(config, &gateway_id)
+        .then(|| runtime.gateway_name_for(&gateway_id, config));
+    (gateway_id, host_name, agent_label, model)
 }
 
-/// 计算 Automation 模式下底部状态栏布局（含右侧可点击 `openclaw_indicator` 矩形）。
+fn format_agent_pill_label(host_name: Option<&str>, agent_label: &str, max_width: u16) -> String {
+    let max_w = usize::from(max_width);
+    if max_w == 0 {
+        return String::new();
+    }
+    let Some(host) = host_name.map(str::trim).filter(|s| !s.is_empty()) else {
+        return cut_width(agent_label, max_w);
+    };
+    let full = format!("{host} / {agent_label}");
+    if full.width() <= max_w {
+        return full;
+    }
+    let sep = " / ";
+    let suffix_w = sep.width().saturating_add(agent_label.width());
+    if max_w > suffix_w {
+        let host_budget = max_w - suffix_w;
+        let clipped_host = if host_budget >= 2 {
+            text::truncate_to_width(host, host_budget)
+        } else {
+            cut_width(host, host_budget)
+        };
+        if !clipped_host.is_empty() {
+            return format!("{clipped_host}{sep}{agent_label}");
+        }
+    }
+    cut_width(agent_label, max_w)
+}
+
+/// 计算 Automation 模式下底部状态栏布局（含左侧可点击 `openclaw_agent_pill` 与右侧 `openclaw_indicator` 矩形）。
 pub(super) fn layout_openclaw(
     bar: Rect,
     lx: &Lx,
@@ -524,18 +577,20 @@ pub(super) fn layout_openclaw(
     if bar.height == 0 || bar.width < 6 {
         return hidden(left, y);
     }
-    let (agent_label, model) =
-        resolve_openclaw_agent_and_model(lx, openclaw.runtime, openclaw.config);
-    let agent_w = u16::try_from(agent_label.width()).unwrap_or(u16::MAX);
+    let (gateway_id, host_name, agent_label, model) =
+        resolve_openclaw_target(lx, openclaw.runtime, openclaw.config);
+    let full_pill = format_agent_pill_label(host_name.as_deref(), &agent_label, bar.width);
+    let full_pill_w = u16::try_from(full_pill.width()).unwrap_or(u16::MAX);
     // 至少给左侧 agent 留 4 列（若总宽允许）后再计算右侧指示器宽度。
     let ind_budget = if bar.width > 12 {
         bar.width
-            .saturating_sub(agent_w.min(10))
+            .saturating_sub(full_pill_w.min(10))
             .saturating_sub(GAP)
     } else {
         bar.width
     };
-    let parts = openclaw_indicator_parts(openclaw.runtime, openclaw.now_ms, ind_budget);
+    let parts =
+        openclaw_indicator_parts(openclaw.runtime, &gateway_id, openclaw.now_ms, ind_budget);
     let ind_w = parts.as_ref().map_or(0, |p| {
         u16::try_from(p.dot.width())
             .unwrap_or(1)
@@ -549,32 +604,36 @@ pub(super) fn layout_openclaw(
     } else {
         bar.width
     };
+    let pill_text = format_agent_pill_label(host_name.as_deref(), &agent_label, left_budget);
+    let pill_w = u16::try_from(pill_text.width())
+        .unwrap_or(u16::MAX)
+        .min(left_budget);
     let model_w = model
         .as_ref()
         .map_or(0, |m| u16::try_from(m.width()).unwrap_or(u16::MAX));
     let ctx_w = field_width(context_text(&lx.chat.status));
     let has_model = model.is_some();
     let keep_model = has_model
-        && agent_w
+        && pill_w
             .saturating_add(sep_w())
             .saturating_add(model_w.min(4))
             <= left_budget;
     let drawn_model = if keep_model {
-        let avail = left_budget.saturating_sub(agent_w).saturating_sub(sep_w());
+        let avail = left_budget.saturating_sub(pill_w).saturating_sub(sep_w());
         model_w.min(avail)
     } else {
         0
     };
     let keep_ctx = keep_model
         && ctx_w > 0
-        && agent_w
+        && pill_w
             .saturating_add(sep_w())
             .saturating_add(drawn_model)
             .saturating_add(sep_w())
             .saturating_add(ctx_w)
             <= left_budget;
     let ctx_x = if keep_ctx {
-        left.saturating_add(agent_w)
+        left.saturating_add(pill_w)
             .saturating_add(sep_w())
             .saturating_add(drawn_model)
             .saturating_add(sep_w())
@@ -594,12 +653,37 @@ pub(super) fn layout_openclaw(
         cache: Rect::new(left, y, 0, 1),
         label: Rect::new(left, y, left_budget, 1),
         model_width: drawn_model,
+        openclaw_agent_pill: if pill_w > 0 {
+            Rect::new(left, y, pill_w, 1)
+        } else {
+            Rect::default()
+        },
         openclaw_indicator: if ind_w > 0 {
             Rect::new(ind_x, y, ind_w, 1)
         } else {
             Rect::default()
         },
     }
+}
+
+/// 返回 Automation 模式下底栏左侧 `Host / Agent` 标签的精确命中矩形。
+pub(crate) fn openclaw_agent_pill_rect(
+    bar: Rect,
+    lx: &Lx,
+    openclaw: Option<super::OpenClawUiContext<'_>>,
+) -> Option<Rect> {
+    if lx.entry != LxEntry::Automation {
+        return None;
+    }
+    let default_runtime = OpenClawRuntimeState::default();
+    let default_config = OpenClawSettings::default();
+    let ctx = openclaw.unwrap_or(super::OpenClawUiContext {
+        runtime: &default_runtime,
+        config: &default_config,
+        now_ms: super::current_epoch_ms(),
+    });
+    let lay = layout_openclaw(bar, lx, ctx);
+    (!lay.openclaw_agent_pill.is_empty()).then_some(lay.openclaw_agent_pill)
 }
 
 /// 返回 Automation 模式下底栏右侧指示器的精确命中矩形。
@@ -636,21 +720,21 @@ fn render_openclaw(buf: &mut Buffer, bar: Rect, lx: &Lx, openclaw: super::OpenCl
         }
     }
 
-    let (agent_label, model) =
-        resolve_openclaw_agent_and_model(lx, openclaw.runtime, openclaw.config);
+    let (gateway_id, host_name, agent_label, model) =
+        resolve_openclaw_target(lx, openclaw.runtime, openclaw.config);
     let limit = lay.label.right();
     let mut x = lay.label.x;
-    if x < limit && !agent_label.is_empty() {
-        let clipped_agent = cut_width(&agent_label, usize::from(limit.saturating_sub(x)));
+    let pill_text = format_agent_pill_label(host_name.as_deref(), &agent_label, lay.label.width);
+    if x < limit && !pill_text.is_empty() {
         put(
             buf,
             x,
             y,
-            &clipped_agent,
+            &pill_text,
             style::openclaw_agent_pill(true),
             limit,
         );
-        x = x.saturating_add(u16::try_from(clipped_agent.width()).unwrap_or(u16::MAX));
+        x = x.saturating_add(u16::try_from(pill_text.width()).unwrap_or(u16::MAX));
     }
     if let Some(model) = model.filter(|_| lay.model_width > 0 && x < limit) {
         put(
@@ -677,6 +761,7 @@ fn render_openclaw(buf: &mut Buffer, bar: Rect, lx: &Lx, openclaw: super::OpenCl
     if !lay.openclaw_indicator.is_empty()
         && let Some(parts) = openclaw_indicator_parts(
             openclaw.runtime,
+            &gateway_id,
             openclaw.now_ms,
             lay.openclaw_indicator.width,
         )

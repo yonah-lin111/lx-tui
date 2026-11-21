@@ -542,6 +542,7 @@ pub enum Effect {
     // ===== OpenClaw / Automation =====
     /// 向 OpenClaw Gateway 发送对话消息（含多模态附件与 Steer/Interrupt queueMode）。
     OpenClawSend {
+        gateway_id: String,
         pane: crate::tiling::PaneId,
         session_key: String,
         agent_id: String,
@@ -552,17 +553,20 @@ pub enum Effect {
     },
     /// 在 OpenClaw Gateway 创建新会话（`/new` 或空白页首轮发送前）。
     OpenClawCreateSession {
+        gateway_id: String,
         pane: crate::tiling::PaneId,
         agent_id: String,
     },
     /// 中止 OpenClaw 会话当前运行（`/stop` 或切换入口/Agent）。
     OpenClawAbort {
+        gateway_id: String,
         pane: crate::tiling::PaneId,
         session_key: String,
         run_id: Option<String>,
     },
     /// 拉取 OpenClaw 会话列表（`/resume`）。
     OpenClawListSessions {
+        gateway_id: String,
         pane: crate::tiling::PaneId,
         agent_id: Option<String>,
     },
@@ -570,13 +574,16 @@ pub enum Effect {
     ///
     /// `silent = true` 时仅后台回填 Gateway `entry_id` 与用量元数据，不闪烁 loading 态也不重置消息视图。
     OpenClawLoadHistory {
+        gateway_id: String,
         pane: crate::tiling::PaneId,
         session_key: String,
         agent_id: Option<String>,
         silent: bool,
+        fallback_new_session_on_missing: bool,
     },
     /// 修补 OpenClaw 会话元数据（重命名 `label` 或切换 `model`）。
     OpenClawPatchSession {
+        gateway_id: String,
         pane: crate::tiling::PaneId,
         session_key: String,
         label: Option<String>,
@@ -584,22 +591,26 @@ pub enum Effect {
     },
     /// 删除 OpenClaw 非主会话。
     OpenClawDeleteSession {
+        gateway_id: String,
         pane: crate::tiling::PaneId,
         session_key: String,
     },
     /// 原地重置 OpenClaw 会话（`/reset`）。
     OpenClawResetSession {
+        gateway_id: String,
         pane: crate::tiling::PaneId,
         session_key: String,
         agent_id: Option<String>,
     },
     /// 压缩 OpenClaw 会话上下文（`/compact`）。
     OpenClawCompactSession {
+        gateway_id: String,
         pane: crate::tiling::PaneId,
         session_key: String,
     },
     /// 回退 OpenClaw 会话到指定节点（`/rewind`）并将消息原文回填输入框。
     OpenClawRewindSession {
+        gateway_id: String,
         pane: crate::tiling::PaneId,
         session_key: String,
         agent_id: Option<String>,
@@ -608,6 +619,7 @@ pub enum Effect {
     },
     /// 从 OpenClaw 会话分叉出新会话（`/fork`）。
     OpenClawForkSession {
+        gateway_id: String,
         pane: crate::tiling::PaneId,
         session_key: String,
         agent_id: Option<String>,
@@ -615,34 +627,54 @@ pub enum Effect {
         refill_text: Option<String>,
     },
     /// 刷新指定 Agent 的 OpenClaw `@` 引用目录（Skills 与 MCP 服务）。
-    OpenClawRefreshMentionCatalog { agent_id: Option<String> },
+    OpenClawRefreshMentionCatalog {
+        gateway_id: String,
+        agent_id: Option<String>,
+    },
     /// 刷新全局后台任务与 Cron 定时列表。
-    OpenClawRefreshTasksAndCron,
+    OpenClawRefreshTasksAndCron { gateway_id: String },
     /// 加载指定 Cron 任务的近期执行历史（`cron.runs`）。
-    OpenClawLoadCronRuns { job_id: String },
+    OpenClawLoadCronRuns { gateway_id: String, job_id: String },
     /// 取消运行中的 OpenClaw 后台任务。
-    OpenClawCancelTask { task_id: String },
+    OpenClawCancelTask { gateway_id: String, task_id: String },
     /// 重试失败的 OpenClaw 后台任务。
-    OpenClawRetryTask { task_id: String },
+    OpenClawRetryTask { gateway_id: String, task_id: String },
     /// 清除已完成/失败的 OpenClaw 后台任务记录。
-    OpenClawDismissTask { task_id: String },
+    OpenClawDismissTask { gateway_id: String, task_id: String },
     /// 立即触发一次 Cron 任务。
-    OpenClawRunCronNow { job_id: String },
+    OpenClawRunCronNow { gateway_id: String, job_id: String },
     /// 启用或暂停 Cron 任务。
-    OpenClawToggleCron { job_id: String, enabled: bool },
+    OpenClawToggleCron {
+        gateway_id: String,
+        job_id: String,
+        enabled: bool,
+    },
     /// 删除 Cron 任务。
-    OpenClawRemoveCron { job_id: String },
+    OpenClawRemoveCron { gateway_id: String, job_id: String },
     /// 回投 OpenClaw 工具执行审批裁决（`exec.approval.resolve`）。
-    OpenClawResolveApproval { id: String, decision: String },
+    OpenClawResolveApproval {
+        gateway_id: String,
+        id: String,
+        decision: String,
+    },
     /// 回投 OpenClaw 交互提问答案（`question.resolve`）。
     OpenClawResolveQuestion {
+        gateway_id: String,
         id: String,
         answers: serde_json::Value,
     },
     /// 从本机 `~/.openclaw/openclaw.json` 自动探测并热重载连接。
-    OpenClawAutoDetect { pane: crate::tiling::PaneId },
+    OpenClawAutoDetect {
+        gateway_id: String,
+        pane: crate::tiling::PaneId,
+    },
     /// 触发 OpenClaw WS 立即重连。
-    OpenClawReconnect,
+    OpenClawReconnect { gateway_id: String },
+    /// 持久化 Gateway 颁发的 `device_token` 回对应主机配置。
+    PersistOpenClawDeviceToken {
+        gateway_id: String,
+        device_token: String,
+    },
     /// 在浏览器打开设置页 `OpenClaw` 标签（`#/settings?tab=openclaw`）。
     OpenOpenClawSettings,
     /// 应用失焦时发送 OS 原生桌面通知。
@@ -666,7 +698,7 @@ impl Effect {
                 | Self::OpenClawRewindSession { .. }
                 | Self::OpenClawForkSession { .. }
                 | Self::OpenClawRefreshMentionCatalog { .. }
-                | Self::OpenClawRefreshTasksAndCron
+                | Self::OpenClawRefreshTasksAndCron { .. }
                 | Self::OpenClawLoadCronRuns { .. }
                 | Self::OpenClawCancelTask { .. }
                 | Self::OpenClawRetryTask { .. }
@@ -677,7 +709,8 @@ impl Effect {
                 | Self::OpenClawResolveApproval { .. }
                 | Self::OpenClawResolveQuestion { .. }
                 | Self::OpenClawAutoDetect { .. }
-                | Self::OpenClawReconnect
+                | Self::OpenClawReconnect { .. }
+                | Self::PersistOpenClawDeviceToken { .. }
                 | Self::OpenOpenClawSettings
                 | Self::SendDesktopNotification { .. }
         )

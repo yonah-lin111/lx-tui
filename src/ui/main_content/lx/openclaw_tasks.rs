@@ -1,18 +1,23 @@
-//! OpenClaw 3 标签 `/tasks` 面板与顶部应用内提醒横幅（`OpenClawAlert`）。
+//! OpenClaw 3 标签 `/tasks` 面板（支持多主机作用域与来源主机徽标）。
 //!
 //! 纯只读渲染与几何命中：不修改状态、不执行 IO；所有浮层在绘制前统一经
 //! `ui::widgets::clear` 清底，避免底层宽字符残影。
+
+mod alert;
+
+#[cfg(test)]
+use alert::alert_layout;
+pub use alert::{OpenClawAlertAction, draw_alert_banner, openclaw_alert_hit, openclaw_alert_rect};
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::{Block, Widget};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::openclaw::is_active_task_status;
 use crate::app::state::{
-    AppState, Lx, OpenClawAlert, OpenClawRuntimeState, OpenClawTaskPanel, OpenClawTaskScope,
-    OpenClawTaskTab, SlashPanel,
+    Lx, OpenClawRuntimeState, OpenClawTaskPanel, OpenClawTaskScope, OpenClawTaskTab, SlashPanel,
 };
 use crate::config::openclaw::OpenClawSettings;
 use crate::openclaw::{OpenClawAgentInfo, OpenClawCronJob, OpenClawTaskRow};
@@ -43,21 +48,6 @@ pub struct OpenClawTaskHits {
     pub rows: Vec<(Rect, usize)>,
 }
 
-/// 顶部应用内提醒横幅可点击动作。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpenClawAlertAction {
-    Open,
-    Dismiss,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct AlertLayout {
-    box_rect: Rect,
-    open_button: Rect,
-    dismiss_button: Rect,
-    body_rows: usize,
-}
-
 /// `/tasks` 面板外框矩形（贴在输入框上方、与输入框等宽）；未打开或空间不足返回 None。
 pub(crate) fn panel_rect(area: Rect, lx: &Lx) -> Option<Rect> {
     if super::approval::visible(lx) {
@@ -80,69 +70,89 @@ pub(crate) fn panel_rect(area: Rect, lx: &Lx) -> Option<Rect> {
     ))
 }
 
+fn resolved_gateway_id(
+    lx: &Lx,
+    openclaw: &OpenClawRuntimeState,
+    config: &OpenClawSettings,
+) -> String {
+    let gw = lx.openclaw.selected_gateway.trim();
+    if gw.is_empty() {
+        openclaw.default_gateway_id(config)
+    } else {
+        gw.to_string()
+    }
+}
+
 fn resolved_agent_id(
     lx: &Lx,
     openclaw: &OpenClawRuntimeState,
     config: &OpenClawSettings,
+    gateway_id: &str,
 ) -> String {
     let selected = lx.openclaw.selected_agent.trim();
     if !selected.is_empty() {
         selected.to_string()
     } else {
-        openclaw.default_agent_id(config)
+        openclaw.default_agent_id_for(gateway_id, config)
     }
 }
 
 fn filtered_tasks<'a>(
     openclaw: &'a OpenClawRuntimeState,
+    config: &'a OpenClawSettings,
+    gateway_id: &str,
     agent: &str,
     scope: OpenClawTaskScope,
-) -> Vec<&'a OpenClawTaskRow> {
-    openclaw
-        .tasks
-        .iter()
-        .filter(|task| scope == OpenClawTaskScope::All || task.agent_id.as_deref() == Some(agent))
-        .collect()
+) -> Vec<(&'a str, &'a OpenClawTaskRow)> {
+    openclaw.scoped_tasks(config, scope, gateway_id, agent)
 }
 
 fn filtered_jobs<'a>(
     openclaw: &'a OpenClawRuntimeState,
+    config: &'a OpenClawSettings,
+    gateway_id: &str,
     agent: &str,
     scope: OpenClawTaskScope,
-) -> Vec<&'a OpenClawCronJob> {
-    openclaw
-        .cron_jobs
-        .iter()
-        .filter(|job| scope == OpenClawTaskScope::All || job.agent_id.as_deref() == Some(agent))
-        .collect()
+) -> Vec<(&'a str, &'a OpenClawCronJob)> {
+    openclaw.scoped_cron_jobs(config, scope, gateway_id, agent)
 }
 
 fn filtered_agents<'a>(
     openclaw: &'a OpenClawRuntimeState,
+    config: &'a OpenClawSettings,
+    gateway_id: &str,
     agent: &str,
     scope: OpenClawTaskScope,
-) -> Vec<&'a OpenClawAgentInfo> {
-    openclaw
-        .agents
-        .iter()
-        .filter(|item| scope == OpenClawTaskScope::All || item.id == agent)
-        .collect()
+) -> Vec<(&'a str, &'a OpenClawAgentInfo)> {
+    openclaw.scoped_agents(config, scope, gateway_id, agent)
 }
 
 fn header_layout(
     rect: Rect,
     panel: &OpenClawTaskPanel,
     counts: (usize, usize, usize),
+    openclaw: &OpenClawRuntimeState,
+    config: &OpenClawSettings,
+    gateway_id: &str,
     agent: &str,
 ) -> ([(OpenClawTaskTab, Rect); 3], Rect, String) {
     let header_y = rect.y.saturating_add(1);
     let inner_left = rect.x.saturating_add(2);
     let inner_right = rect.right().saturating_sub(2);
 
+    let multi_host = openclaw.is_multi_host(config, gateway_id);
     let scope_text = match panel.scope {
+        OpenClawTaskScope::CurrentAgent if multi_host => {
+            let host = openclaw.gateway_name_for(gateway_id, config);
+            format!(
+                "[{}]",
+                text::openclaw_current_host_agent_scope(&host, agent)
+            )
+        }
         OpenClawTaskScope::CurrentAgent => {
             format!("[{}]", text::openclaw_current_agent_scope(agent))
         }
+        OpenClawTaskScope::All if multi_host => format!("[{}]", text::OPENCLAW_SCOPE_ALL_HOSTS),
         OpenClawTaskScope::All => format!("[{}]", text::OPENCLAW_SCOPE_ALL),
     };
     let scope_w = u16::try_from(scope_text.width()).unwrap_or(u16::MAX);
@@ -201,14 +211,17 @@ struct VisualRow {
 fn build_visual_rows(
     panel: &OpenClawTaskPanel,
     openclaw: &OpenClawRuntimeState,
+    config: &OpenClawSettings,
+    gateway_id: &str,
     resolved_agent: &str,
     now_ms: i64,
 ) -> Vec<VisualRow> {
+    let multi_host = openclaw.is_multi_host(config, gateway_id);
     match panel.active_tab {
         OpenClawTaskTab::Tasks => {
-            let tasks = filtered_tasks(openclaw, resolved_agent, panel.scope);
+            let tasks = filtered_tasks(openclaw, config, gateway_id, resolved_agent, panel.scope);
             let mut rows = Vec::with_capacity(tasks.len());
-            for (idx, task) in tasks.iter().enumerate() {
+            for (idx, (gw_id, task)) in tasks.iter().enumerate() {
                 let active = is_active_task_status(&task.status);
                 let lower = task.status.to_ascii_lowercase();
                 let failed = lower.contains("fail") || lower.contains("error");
@@ -220,10 +233,14 @@ fn build_visual_rows(
                     text::OPENCLAW_TASK_DONE_MARK
                 };
                 let mut main = task.title.clone();
-                if panel.scope == OpenClawTaskScope::All
-                    && let Some(aid) = task.agent_id.as_deref()
-                {
-                    main.push_str(&format!(" [{aid}]"));
+                if panel.scope == OpenClawTaskScope::All {
+                    let host_name = openclaw.gateway_name_for(gw_id, config);
+                    match (multi_host, task.agent_id.as_deref()) {
+                        (true, Some(aid)) => main.push_str(&format!(" [{host_name}/{aid}]")),
+                        (true, None) => main.push_str(&format!(" [{host_name}]")),
+                        (false, Some(aid)) => main.push_str(&format!(" [{aid}]")),
+                        (false, None) => {}
+                    }
                 }
                 let mut meta_parts = Vec::new();
                 if let Some(started) = task.started_at_ms {
@@ -255,9 +272,15 @@ fn build_visual_rows(
             rows
         }
         OpenClawTaskTab::Schedule => {
-            let jobs = filtered_jobs(openclaw, resolved_agent, panel.scope);
+            let jobs = filtered_jobs(openclaw, config, gateway_id, resolved_agent, panel.scope);
             let mut rows = Vec::with_capacity(jobs.len());
-            for (idx, job) in jobs.iter().enumerate() {
+            for (idx, (gw_id, job)) in jobs.iter().enumerate() {
+                let host_name = openclaw.gateway_name_for(gw_id, config);
+                let display_name = if multi_host && panel.scope == OpenClawTaskScope::All {
+                    format!("{} [{host_name}]", job.name)
+                } else {
+                    job.name.clone()
+                };
                 let confirming = panel.confirm_delete_cron_id.as_deref() == Some(job.id.as_str());
                 if confirming {
                     rows.push(VisualRow {
@@ -266,7 +289,7 @@ fn build_visual_rows(
                         row_style: Some(style::menu_confirm()),
                         lead: text::OPENCLAW_TASK_FAILED_MARK,
                         lead_style: style::menu_confirm(),
-                        main: job.name.clone(),
+                        main: display_name,
                         main_style: style::menu_confirm(),
                         meta: text::OPENCLAW_CRON_DELETE_CONFIRM.to_string(),
                         meta_style: style::menu_confirm(),
@@ -299,7 +322,7 @@ fn build_visual_rows(
                         row_style: None,
                         lead,
                         lead_style: style::openclaw_tasks_row_status(job.enabled, false),
-                        main: job.name.clone(),
+                        main: display_name,
                         main_style: style::text(),
                         meta: meta_parts.join(" · "),
                         meta_style: style::muted(),
@@ -308,8 +331,8 @@ fn build_visual_rows(
 
                 if panel.expanded_cron_job_id.as_deref() == Some(job.id.as_str()) {
                     let runs = openclaw
-                        .cron_runs
-                        .get(&job.id)
+                        .gateway(gw_id)
+                        .and_then(|gw| gw.cron_runs.get(&job.id))
                         .map(Vec::as_slice)
                         .unwrap_or(&[]);
                     if runs.is_empty() {
@@ -355,11 +378,14 @@ fn build_visual_rows(
             rows
         }
         OpenClawTaskTab::Agents => {
-            let agents = filtered_agents(openclaw, resolved_agent, panel.scope);
+            let agents = filtered_agents(openclaw, config, gateway_id, resolved_agent, panel.scope);
             let mut rows = Vec::with_capacity(agents.len());
-            for (idx, agent) in agents.iter().enumerate() {
-                let active_runs: usize = openclaw
-                    .sessions
+            for (idx, (gw_id, agent)) in agents.iter().enumerate() {
+                let sessions = openclaw
+                    .gateway(gw_id)
+                    .map(|gw| gw.sessions.as_slice())
+                    .unwrap_or(&[]);
+                let active_runs: usize = sessions
                     .iter()
                     .filter(|s| {
                         s.agent_id.as_deref() == Some(agent.id.as_str()) && s.has_active_run
@@ -378,7 +404,11 @@ fn build_visual_rows(
                     agent.name.clone()
                 };
                 let mut main = display_name;
-                if agent.id == resolved_agent {
+                if multi_host && panel.scope == OpenClawTaskScope::All {
+                    let host_name = openclaw.gateway_name_for(gw_id, config);
+                    main.push_str(&format!(" [{host_name}]"));
+                }
+                if *gw_id == gateway_id && agent.id == resolved_agent {
                     main.push_str(&format!(" [{}]", text::OPENCLAW_AGENT_ACTIVE_TAG));
                 }
                 let mut meta_parts = Vec::new();
@@ -406,7 +436,7 @@ fn build_visual_rows(
                 });
 
                 // 派生子 Agent 会话附着在所属 Agent 下方展示。
-                for sub in openclaw.sessions.iter().filter(|s| {
+                for sub in sessions.iter().filter(|s| {
                     s.spawned_by.is_some() && s.agent_id.as_deref() == Some(agent.id.as_str())
                 }) {
                     let sub_title = sub
@@ -460,18 +490,26 @@ fn compute_panel_layout(
     let SlashPanel::OpenClawTask(panel) = lx.active_editor().slash.as_ref()? else {
         return None;
     };
-    let agent = resolved_agent_id(lx, openclaw, config);
-    let tasks = filtered_tasks(openclaw, &agent, panel.scope);
-    let jobs = filtered_jobs(openclaw, &agent, panel.scope);
-    let agents = filtered_agents(openclaw, &agent, panel.scope);
-    let (tabs, scope, scope_text) =
-        header_layout(rect, panel, (tasks.len(), jobs.len(), agents.len()), &agent);
+    let gateway_id = resolved_gateway_id(lx, openclaw, config);
+    let agent = resolved_agent_id(lx, openclaw, config, &gateway_id);
+    let tasks = filtered_tasks(openclaw, config, &gateway_id, &agent, panel.scope);
+    let jobs = filtered_jobs(openclaw, config, &gateway_id, &agent, panel.scope);
+    let agents = filtered_agents(openclaw, config, &gateway_id, &agent, panel.scope);
+    let (tabs, scope, scope_text) = header_layout(
+        rect,
+        panel,
+        (tasks.len(), jobs.len(), agents.len()),
+        openclaw,
+        config,
+        &gateway_id,
+        &agent,
+    );
 
     let has_sep = rect.height >= 6;
     let content_y = rect.y.saturating_add(if has_sep { 3 } else { 2 });
     let footer_y = rect.bottom().saturating_sub(2);
     let visible = usize::from(footer_y.saturating_sub(content_y));
-    let visual_rows = build_visual_rows(panel, openclaw, &agent, now_ms);
+    let visual_rows = build_visual_rows(panel, openclaw, config, &gateway_id, &agent, now_ms);
     let start = compute_window(&visual_rows, visible);
 
     let mut row_hits = Vec::new();
@@ -515,25 +553,11 @@ pub(crate) fn draw_panel(
         .border_style(style::accent())
         .render(rect, buf);
 
-    // 顶栏 Tabs 与右对齐作用域切换胶囊。
-    let tasks_n = filtered_tasks(
-        openclaw,
-        &resolved_agent_id(lx, openclaw, config),
-        panel.scope,
-    )
-    .len();
-    let jobs_n = filtered_jobs(
-        openclaw,
-        &resolved_agent_id(lx, openclaw, config),
-        panel.scope,
-    )
-    .len();
-    let agents_n = filtered_agents(
-        openclaw,
-        &resolved_agent_id(lx, openclaw, config),
-        panel.scope,
-    )
-    .len();
+    let gateway_id = resolved_gateway_id(lx, openclaw, config);
+    let agent = resolved_agent_id(lx, openclaw, config, &gateway_id);
+    let tasks_n = filtered_tasks(openclaw, config, &gateway_id, &agent, panel.scope).len();
+    let jobs_n = filtered_jobs(openclaw, config, &gateway_id, &agent, panel.scope).len();
+    let agents_n = filtered_agents(openclaw, config, &gateway_id, &agent, panel.scope).len();
     let tab_labels = [
         format!("[{} ({tasks_n})]", text::OPENCLAW_TAB_TASKS),
         format!("[{} ({jobs_n})]", text::OPENCLAW_TAB_SCHEDULE),
@@ -611,7 +635,6 @@ pub(crate) fn draw_panel(
 
             let mut x = inner_x;
             let limit = inner_x.saturating_add(inner_w);
-            // 行首选中标记。
             let marker = if vrow.selected {
                 text::CURRENT_ITEM_MARKER
             } else {
@@ -699,187 +722,6 @@ pub(crate) fn panel_hit(
         }
     }
     None
-}
-
-// ===== 顶部应用内提醒横幅（OpenClawAlert） =====
-
-fn alert_open_label() -> String {
-    format!("[ {} {} ]", text::key::ENTER, text::OPENCLAW_ALERT_OPEN)
-}
-
-fn alert_dismiss_label() -> String {
-    format!("[ {} ]", text::OPENCLAW_ALERT_DISMISS_GLYPH)
-}
-
-fn alert_body_lines(body: &str, inner_w: usize) -> Vec<String> {
-    let trimmed = body.trim();
-    if trimmed.is_empty() || inner_w == 0 {
-        return Vec::new();
-    }
-    let mut lines = text::wrap(trimmed, inner_w);
-    if lines.len() > 2 {
-        lines.truncate(2);
-        if let Some(last) = lines.last_mut() {
-            let clipped = text::truncate_to_width(last, inner_w.saturating_sub(1));
-            *last = format!("{clipped}…");
-        }
-    }
-    lines
-}
-
-fn alert_layout(frame_area: Rect, alert: &OpenClawAlert) -> Option<AlertLayout> {
-    if frame_area.width < 20 || frame_area.height < 3 {
-        return None;
-    }
-    let box_w = frame_area
-        .width
-        .saturating_sub(4)
-        .clamp(24.min(frame_area.width), 76.min(frame_area.width));
-    let box_x = frame_area
-        .x
-        .saturating_add(frame_area.width.saturating_sub(box_w) / 2);
-    let box_y = if frame_area.height >= 6 {
-        frame_area.y.saturating_add(1)
-    } else {
-        frame_area.y
-    };
-    let inner_w = usize::from(box_w.saturating_sub(4));
-    let body_lines = alert_body_lines(&alert.body, inner_w);
-    let max_h = frame_area.bottom().saturating_sub(box_y);
-    let ideal_h = 3u16.saturating_add(u16::try_from(body_lines.len()).unwrap_or(0));
-    let box_h = ideal_h.min(max_h);
-    if box_h < 3 {
-        return None;
-    }
-    let box_rect = Rect::new(box_x, box_y, box_w, box_h);
-
-    let header_y = box_y.saturating_add(1);
-    let inner_right = box_rect.right().saturating_sub(2);
-    let dismiss_label = alert_dismiss_label();
-    let open_label = alert_open_label();
-    let dismiss_w = u16::try_from(dismiss_label.width()).unwrap_or(5);
-    let open_w = u16::try_from(open_label.width()).unwrap_or(10);
-
-    let dismiss_x = inner_right.saturating_sub(dismiss_w);
-    let open_x = dismiss_x.saturating_sub(1).saturating_sub(open_w);
-    let dismiss_button = Rect::new(dismiss_x, header_y, dismiss_w, 1);
-    let open_button = if open_x >= box_rect.x.saturating_add(2) {
-        Rect::new(open_x, header_y, open_w, 1)
-    } else {
-        Rect::default()
-    };
-
-    Some(AlertLayout {
-        box_rect,
-        open_button,
-        dismiss_button,
-        body_rows: usize::from(box_h.saturating_sub(3)),
-    })
-}
-
-/// 返回顶部应用内提醒横幅的外框矩形（供 hover 检测与点击防穿透）。
-pub fn openclaw_alert_rect(frame_area: Rect, state: &AppState) -> Option<Rect> {
-    let alert = state.openclaw_alert.as_ref()?;
-    alert_layout(frame_area, alert).map(|lay| lay.box_rect)
-}
-
-/// 顶部应用内提醒横幅鼠标按钮命中测试。
-pub fn openclaw_alert_hit(
-    frame_area: Rect,
-    state: &AppState,
-    col: u16,
-    row: u16,
-) -> Option<OpenClawAlertAction> {
-    let alert = state.openclaw_alert.as_ref()?;
-    let lay = alert_layout(frame_area, alert)?;
-    let pos = (col, row).into();
-    if lay.open_button.width > 0 && lay.open_button.contains(pos) {
-        return Some(OpenClawAlertAction::Open);
-    }
-    if lay.dismiss_button.width > 0 && lay.dismiss_button.contains(pos) {
-        return Some(OpenClawAlertAction::Dismiss);
-    }
-    None
-}
-
-/// 绘制全屏顶部应用内提醒横幅（跨 Native / Web / Terminal / Automation 所有界面可见）。
-pub fn draw_alert_banner(frame_area: Rect, buf: &mut Buffer, state: &AppState) -> Option<Rect> {
-    let alert = state.openclaw_alert.as_ref()?;
-    let lay = alert_layout(frame_area, alert)?;
-    clear::render_buffer(buf, lay.box_rect);
-    Block::bordered()
-        .border_style(style::openclaw_alert_border())
-        .render(lay.box_rect, buf);
-
-    let header_y = lay.box_rect.y.saturating_add(1);
-    let title_x = lay.box_rect.x.saturating_add(2);
-    let title_limit = if lay.open_button.width > 0 {
-        lay.open_button.x.saturating_sub(1)
-    } else {
-        lay.dismiss_button.x.saturating_sub(1)
-    };
-    let title_avail = usize::from(title_limit.saturating_sub(title_x));
-    if title_avail > 0 {
-        let title_text = format!("{} {}", text::OPENCLAW_ALERT_ICON, alert.title);
-        let clipped = text::truncate_to_width(&title_text, title_avail);
-        buf.set_stringn(
-            title_x,
-            header_y,
-            &clipped,
-            title_avail,
-            style::openclaw_alert_title(),
-        );
-    }
-
-    if lay.open_button.width > 0 {
-        let open_label = alert_open_label();
-        buf.set_stringn(
-            lay.open_button.x,
-            lay.open_button.y,
-            &open_label,
-            usize::from(lay.open_button.width),
-            style::openclaw_alert_button_primary(),
-        );
-    }
-    if lay.dismiss_button.width > 0 {
-        let dismiss_label = alert_dismiss_label();
-        buf.set_stringn(
-            lay.dismiss_button.x,
-            lay.dismiss_button.y,
-            &dismiss_label,
-            usize::from(lay.dismiss_button.width),
-            style::openclaw_alert_button_secondary(),
-        );
-    }
-
-    let inner_w = usize::from(lay.box_rect.width.saturating_sub(4));
-    for (idx, line) in alert_body_lines(&alert.body, inner_w)
-        .into_iter()
-        .take(lay.body_rows)
-        .enumerate()
-    {
-        let y = header_y
-            .saturating_add(1)
-            .saturating_add(u16::try_from(idx).unwrap_or(0));
-        let clipped = clip_str(&line, inner_w);
-        buf.set_stringn(title_x, y, &clipped, inner_w, style::openclaw_alert_body());
-    }
-
-    Some(lay.box_rect)
-}
-
-fn clip_str(s: &str, max_width: usize) -> String {
-    let mut out = String::new();
-    let mut used = 0usize;
-    for ch in s.chars() {
-        let w = ch.width().unwrap_or(0);
-        if used.saturating_add(w) > max_width {
-            break;
-        }
-        out.push(ch);
-        used = used.saturating_add(w);
-    }
-    out
 }
 
 #[cfg(test)]

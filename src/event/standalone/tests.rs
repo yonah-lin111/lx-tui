@@ -107,6 +107,29 @@ fn title_uses_selected_lx_mode_and_strips_control_characters() {
         target.lx.chat.set_session_title(Some("Daily brief".into()));
     }
     assert_eq!(desired_title(&state), "lx-automation:lily · Daily brief");
+
+    state
+        .openclaw_config
+        .gateways
+        .push(crate::config::openclaw::OpenClawGatewayProfile {
+            id: "lab-mac".into(),
+            name: "Lab Mac mini".into(),
+            enabled: true,
+            gateway_url: "ws://192.168.1.50:18789".into(),
+            auth_token: "tok".into(),
+            device_token: String::new(),
+            default_agent: "coder".into(),
+            allow_empty_token: false,
+        });
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.openclaw.selected_gateway = "lab-mac".into();
+        target.lx.openclaw.selected_agent = "coder".into();
+    }
+    assert_eq!(
+        desired_title(&state),
+        "lx-automation:Lab Mac mini/coder · Daily brief"
+    );
+
     state
         .pane_mut_anywhere(pane)
         .expect("pane")

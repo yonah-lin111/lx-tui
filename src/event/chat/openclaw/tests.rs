@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,14 +15,14 @@ use super::*;
 use crate::app::effects::Effect;
 use crate::app::state::AppState;
 use crate::app::toast::ToastKind;
-use crate::config::openclaw::OpenClawSettings;
+use crate::config::openclaw::{LOCAL_GATEWAY_ID, OpenClawGatewayProfile, OpenClawSettings};
 use crate::db::Database;
 use crate::db::service::Persistence;
-use crate::openclaw::OpenClawEvent;
 use crate::openclaw::protocol::{
     GatewayPolicy, OpenClawAgentInfo, OpenClawConnStatus, OpenClawDisconnectReason,
     OpenClawModelInfo, WireFrame,
 };
+use crate::openclaw::{GatewayOpenClawEvent, OpenClawEvent};
 use crate::tiling::PaneId;
 
 async fn recv_app_event<F>(rx: &mut mpsc::UnboundedReceiver<AppEvent>, mut pred: F) -> AppEvent
@@ -156,8 +157,10 @@ impl Drop for TempTestDir {
 #[test]
 fn is_openclaw_effect_filters_all_openclaw_effects_from_sqlite_persistence() {
     let pane = PaneId::alloc();
+    let gw = LOCAL_GATEWAY_ID.to_string();
     let openclaw_effects = vec![
         Effect::OpenClawSend {
+            gateway_id: gw.clone(),
             pane,
             session_key: "agent:main:main".into(),
             agent_id: "main".into(),
@@ -167,44 +170,54 @@ fn is_openclaw_effect_filters_all_openclaw_effects_from_sqlite_persistence() {
             idempotency_key: "k1".into(),
         },
         Effect::OpenClawCreateSession {
+            gateway_id: gw.clone(),
             pane,
             agent_id: "main".into(),
         },
         Effect::OpenClawAbort {
+            gateway_id: gw.clone(),
             pane,
             session_key: "agent:main:main".into(),
             run_id: Some("r1".into()),
         },
         Effect::OpenClawListSessions {
+            gateway_id: gw.clone(),
             pane,
             agent_id: None,
         },
         Effect::OpenClawLoadHistory {
+            gateway_id: gw.clone(),
             pane,
             session_key: "agent:main:main".into(),
             agent_id: Some("main".into()),
             silent: false,
+            fallback_new_session_on_missing: false,
         },
         Effect::OpenClawPatchSession {
+            gateway_id: gw.clone(),
             pane,
             session_key: "agent:main:main".into(),
             label: Some("Title".into()),
             model: None,
         },
         Effect::OpenClawDeleteSession {
+            gateway_id: gw.clone(),
             pane,
             session_key: "agent:main:tmp".into(),
         },
         Effect::OpenClawResetSession {
+            gateway_id: gw.clone(),
             pane,
             session_key: "agent:main:main".into(),
             agent_id: Some("main".into()),
         },
         Effect::OpenClawCompactSession {
+            gateway_id: gw.clone(),
             pane,
             session_key: "agent:main:main".into(),
         },
         Effect::OpenClawRewindSession {
+            gateway_id: gw.clone(),
             pane,
             session_key: "agent:main:main".into(),
             agent_id: Some("main".into()),
@@ -212,45 +225,66 @@ fn is_openclaw_effect_filters_all_openclaw_effects_from_sqlite_persistence() {
             refill_text: "edit".into(),
         },
         Effect::OpenClawForkSession {
+            gateway_id: gw.clone(),
             pane,
             session_key: "agent:main:main".into(),
             agent_id: Some("main".into()),
             entry_id: None,
             refill_text: None,
         },
-        Effect::OpenClawRefreshTasksAndCron,
+        Effect::OpenClawRefreshTasksAndCron {
+            gateway_id: gw.clone(),
+        },
         Effect::OpenClawLoadCronRuns {
+            gateway_id: gw.clone(),
             job_id: "c1".into(),
         },
         Effect::OpenClawCancelTask {
+            gateway_id: gw.clone(),
             task_id: "t1".into(),
         },
         Effect::OpenClawRetryTask {
+            gateway_id: gw.clone(),
             task_id: "t1".into(),
         },
         Effect::OpenClawDismissTask {
+            gateway_id: gw.clone(),
             task_id: "t1".into(),
         },
         Effect::OpenClawRunCronNow {
+            gateway_id: gw.clone(),
             job_id: "c1".into(),
         },
         Effect::OpenClawToggleCron {
+            gateway_id: gw.clone(),
             job_id: "c1".into(),
             enabled: false,
         },
         Effect::OpenClawRemoveCron {
+            gateway_id: gw.clone(),
             job_id: "c1".into(),
         },
         Effect::OpenClawResolveApproval {
+            gateway_id: gw.clone(),
             id: "ap1".into(),
             decision: "allow-once".into(),
         },
         Effect::OpenClawResolveQuestion {
+            gateway_id: gw.clone(),
             id: "q1".into(),
             answers: json!({}),
         },
-        Effect::OpenClawAutoDetect { pane },
-        Effect::OpenClawReconnect,
+        Effect::OpenClawAutoDetect {
+            gateway_id: gw.clone(),
+            pane,
+        },
+        Effect::OpenClawReconnect {
+            gateway_id: gw.clone(),
+        },
+        Effect::PersistOpenClawDeviceToken {
+            gateway_id: gw,
+            device_token: "dt-1".into(),
+        },
         Effect::OpenOpenClawSettings,
         Effect::SendDesktopNotification {
             title: "OpenClaw".into(),
@@ -326,28 +360,41 @@ async fn bridge_connects_packs_attachments_in_blocking_pool_and_reconfigures() {
         gateway_url: url1,
         auth_token: "bridge-test-token".to_string(),
         ..OpenClawSettings::default()
-    };
-    let bridge = OpenClawBridge::spawn_with_activation(settings1, false, app_tx);
+    }
+    .normalize();
+    let bridge = OpenClawBridge::spawn_with_activation(settings1, HashSet::new(), app_tx);
 
     let conn_ev = recv_app_event(&mut app_rx, |ev| {
         matches!(
             ev,
-            AppEvent::OpenClaw(OpenClawEvent::ConnectionChanged {
-                status: OpenClawConnStatus::Connected,
-                ..
-            })
+            AppEvent::OpenClaw(GatewayOpenClawEvent {
+                gateway_id,
+                event: OpenClawEvent::ConnectionChanged {
+                    status: OpenClawConnStatus::Connected,
+                    ..
+                },
+            }) if gateway_id == LOCAL_GATEWAY_ID
         )
     })
     .await;
     match conn_ev {
-        AppEvent::OpenClaw(OpenClawEvent::ConnectionChanged { server_version, .. }) => {
+        AppEvent::OpenClaw(GatewayOpenClawEvent {
+            event: OpenClawEvent::ConnectionChanged { server_version, .. },
+            ..
+        }) => {
             assert_eq!(server_version.as_deref(), Some("2026.9.3"));
         }
         other => panic!("unexpected event: {other:?}"),
     }
 
     let _catalog_ev = recv_app_event(&mut app_rx, |ev| {
-        matches!(ev, AppEvent::OpenClaw(OpenClawEvent::CatalogLoaded { .. }))
+        matches!(
+            ev,
+            AppEvent::OpenClaw(GatewayOpenClawEvent {
+                event: OpenClawEvent::CatalogLoaded { .. },
+                ..
+            })
+        )
     })
     .await;
 
@@ -358,9 +405,10 @@ async fn bridge_connects_packs_attachments_in_blocking_pool_and_reconfigures() {
     let missing_path = dir.root.join("missing.bin");
 
     let mut state = AppState::demo_lx();
-    state.openclaw.policy = GatewayPolicy::default();
+    state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).policy = GatewayPolicy::default();
     let pane = state.active_tab().layout.focus();
     let send_effect = Effect::OpenClawSend {
+        gateway_id: LOCAL_GATEWAY_ID.into(),
         pane,
         session_key: "agent:main:main".into(),
         agent_id: "main".into(),
@@ -419,15 +467,19 @@ async fn bridge_connects_packs_attachments_in_blocking_pool_and_reconfigures() {
         gateway_url: url2,
         auth_token: "bridge-test-token-2".to_string(),
         ..OpenClawSettings::default()
-    };
+    }
+    .normalize();
     bridge.reconfigure(settings2);
 
     let reconnected = recv_app_event(&mut app_rx, |ev| {
         matches!(
             ev,
-            AppEvent::OpenClaw(OpenClawEvent::ConnectionChanged {
-                status: OpenClawConnStatus::Connected,
-                server_version: Some(ver),
+            AppEvent::OpenClaw(GatewayOpenClawEvent {
+                event: OpenClawEvent::ConnectionChanged {
+                    status: OpenClawConnStatus::Connected,
+                    server_version: Some(ver),
+                    ..
+                },
                 ..
             }) if ver == "2026.10.1"
         )
@@ -435,8 +487,11 @@ async fn bridge_connects_packs_attachments_in_blocking_pool_and_reconfigures() {
     .await;
     assert!(matches!(
         reconnected,
-        AppEvent::OpenClaw(OpenClawEvent::ConnectionChanged {
-            status: OpenClawConnStatus::Connected,
+        AppEvent::OpenClaw(GatewayOpenClawEvent {
+            event: OpenClawEvent::ConnectionChanged {
+                status: OpenClawConnStatus::Connected,
+                ..
+            },
             ..
         })
     ));
@@ -449,7 +504,7 @@ async fn bridge_connects_packs_attachments_in_blocking_pool_and_reconfigures() {
 #[test]
 fn build_runtime_summary_reflects_connected_and_disconnected_states() {
     let mut state = AppState::demo_lx();
-    state.openclaw.status =
+    state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).status =
         OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::GatewayUnreachable {
             url: "ws://127.0.0.1:18789".into(),
             detail: "connection refused".into(),
@@ -464,35 +519,41 @@ fn build_runtime_summary_reflects_connected_and_disconnected_states() {
     assert!(offline.agents.is_empty());
 
     state.openclaw_config.default_agent = "lily".into();
-    state.openclaw.status = OpenClawConnStatus::Connected;
-    state.openclaw.server_version = Some("2026.9.3".into());
-    state.openclaw.policy = GatewayPolicy {
-        max_payload_bytes: 26_214_400,
-        tick_interval_ms: 30_000,
-        max_attachment_bytes: 19_464_192,
-        max_image_bytes: 6_291_456,
-    };
-    state.openclaw.agents = vec![
-        OpenClawAgentInfo {
-            id: "main".into(),
-            name: "Main".into(),
-            model: Some("google/gemini-3.8-flash".into()),
-            is_default: true,
-        },
-        OpenClawAgentInfo {
-            id: "lily".into(),
-            name: "Lily".into(),
-            model: Some("openai/gpt-5.4".into()),
-            is_default: false,
-        },
-    ];
-    state.openclaw.models = vec![OpenClawModelInfo {
-        id: "google/gemini-3.8-flash".into(),
-        provider: Some("google".into()),
-        label: "Gemini 3.8 Flash".into(),
-        context_window: Some(1_000_000),
-        reasoning: true,
-    }];
+    if let Some(gw_cfg) = state.openclaw_config.gateway_mut(LOCAL_GATEWAY_ID) {
+        gw_cfg.default_agent = "lily".into();
+    }
+    {
+        let gw = state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID);
+        gw.status = OpenClawConnStatus::Connected;
+        gw.server_version = Some("2026.9.3".into());
+        gw.policy = GatewayPolicy {
+            max_payload_bytes: 26_214_400,
+            tick_interval_ms: 30_000,
+            max_attachment_bytes: 19_464_192,
+            max_image_bytes: 6_291_456,
+        };
+        gw.agents = vec![
+            OpenClawAgentInfo {
+                id: "main".into(),
+                name: "Main".into(),
+                model: Some("google/gemini-3.8-flash".into()),
+                is_default: true,
+            },
+            OpenClawAgentInfo {
+                id: "lily".into(),
+                name: "Lily".into(),
+                model: Some("openai/gpt-5.4".into()),
+                is_default: false,
+            },
+        ];
+        gw.models = vec![OpenClawModelInfo {
+            id: "google/gemini-3.8-flash".into(),
+            provider: Some("google".into()),
+            label: "Gemini 3.8 Flash".into(),
+            context_window: Some(1_000_000),
+            reasoning: true,
+        }];
+    }
 
     let online = build_runtime_summary(&state);
     assert!(online.connected);
@@ -525,41 +586,52 @@ async fn sync_activation_enforces_background_connect_and_automation_pane_presenc
         gateway_url: url,
         auth_token: "sync-activation-token".to_string(),
         ..OpenClawSettings::default()
-    };
+    }
+    .normalize();
 
-    // 1. enabled=true, background_connect=false, has_automation_pane=false => 保持不建连
-    let mut bridge = OpenClawBridge::spawn_with_activation(settings.clone(), false, app_tx);
-    bridge.sync_activation(&settings, false);
+    let empty_active = HashSet::new();
+    let local_active: HashSet<String> = [LOCAL_GATEWAY_ID.to_string()].into_iter().collect();
+
+    // 1. enabled=true, background_connect=false, active_gateways={} => 保持不建连
+    let mut bridge =
+        OpenClawBridge::spawn_with_activation(settings.clone(), empty_active.clone(), app_tx);
+    bridge.sync_activation(&settings, &empty_active);
     tokio::time::sleep(Duration::from_millis(40)).await;
     assert!(!bridge.is_client_spawned());
     assert!(!bridge.is_effective_enabled());
     assert_eq!(connections.load(Ordering::SeqCst), 0);
 
-    // 2. 进入 Automation 窗格 (has_automation_pane=true) => 立即启动并建连
-    bridge.sync_activation(&settings, true);
+    // 2. 进入 Automation 窗格 (active_gateways={"local"}) => 立即启动并建连
+    bridge.sync_activation(&settings, &local_active);
     let _ = recv_app_event(&mut app_rx, |ev| {
         matches!(
             ev,
-            AppEvent::OpenClaw(OpenClawEvent::ConnectionChanged {
-                status: OpenClawConnStatus::Connected,
-                ..
-            })
+            AppEvent::OpenClaw(GatewayOpenClawEvent {
+                gateway_id,
+                event: OpenClawEvent::ConnectionChanged {
+                    status: OpenClawConnStatus::Connected,
+                    ..
+                },
+            }) if gateway_id == LOCAL_GATEWAY_ID
         )
     })
     .await;
-    assert!(bridge.is_client_spawned());
-    assert!(bridge.is_effective_enabled());
+    assert!(bridge.is_client_spawned_for(LOCAL_GATEWAY_ID));
+    assert!(bridge.is_effective_enabled_for(LOCAL_GATEWAY_ID));
     assert_eq!(connections.load(Ordering::SeqCst), 1);
 
     // 3. 离开 Automation 窗格且 background_connect=false => 断开 WS 并进入 Disabled
-    bridge.sync_activation(&settings, false);
+    bridge.sync_activation(&settings, &empty_active);
     let _ = recv_app_event(&mut app_rx, |ev| {
         matches!(
             ev,
-            AppEvent::OpenClaw(OpenClawEvent::ConnectionChanged {
-                status: OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::Disabled),
-                ..
-            })
+            AppEvent::OpenClaw(GatewayOpenClawEvent {
+                gateway_id,
+                event: OpenClawEvent::ConnectionChanged {
+                    status: OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::Disabled),
+                    ..
+                },
+            }) if gateway_id == LOCAL_GATEWAY_ID
         )
     })
     .await;
@@ -570,12 +642,15 @@ async fn sync_activation_enforces_background_connect_and_automation_pane_presenc
         background_connect: true,
         ..settings
     };
-    bridge.sync_activation(&bg_settings, false);
+    bridge.sync_activation(&bg_settings, &empty_active);
     let _ = recv_app_event(&mut app_rx, |ev| {
         matches!(
             ev,
-            AppEvent::OpenClaw(OpenClawEvent::ConnectionChanged {
-                status: OpenClawConnStatus::Connected,
+            AppEvent::OpenClaw(GatewayOpenClawEvent {
+                event: OpenClawEvent::ConnectionChanged {
+                    status: OpenClawConnStatus::Connected,
+                    ..
+                },
                 ..
             })
         )
@@ -586,4 +661,119 @@ async fn sync_activation_enforces_background_connect_and_automation_pane_presenc
 
     bridge.shutdown();
     server.abort();
+}
+
+#[tokio::test]
+async fn multi_host_bridge_connects_concurrently_and_rejects_invalid_remote_attachments() {
+    let (url_a, server_a) = spawn_mock_gateway(|stream, _idx| async move {
+        let mut ws = accept_handshake_and_bootstrap(stream, "2026.9.3").await;
+        while let Some(Ok(_)) = ws.next().await {}
+    })
+    .await;
+    let (url_b, server_b) = spawn_mock_gateway(|stream, _idx| async move {
+        let mut ws = accept_handshake_and_bootstrap(stream, "2026.10.5").await;
+        while let Some(Ok(_)) = ws.next().await {}
+    })
+    .await;
+
+    let settings = OpenClawSettings {
+        enabled: true,
+        background_connect: true,
+        default_gateway: LOCAL_GATEWAY_ID.into(),
+        gateways: vec![
+            OpenClawGatewayProfile {
+                id: LOCAL_GATEWAY_ID.into(),
+                name: "Local".into(),
+                enabled: true,
+                gateway_url: url_a,
+                auth_token: "tok-a".into(),
+                device_token: String::new(),
+                default_agent: "main".into(),
+                allow_empty_token: false,
+            },
+            OpenClawGatewayProfile {
+                id: "lab-b".into(),
+                name: "Lab B".into(),
+                enabled: true,
+                gateway_url: url_b,
+                auth_token: "tok-b".into(),
+                device_token: String::new(),
+                default_agent: "coder".into(),
+                allow_empty_token: false,
+            },
+            OpenClawGatewayProfile {
+                id: "remote-lan".into(),
+                name: "Remote LAN".into(),
+                enabled: true,
+                gateway_url: "ws://192.0.2.55:18789".into(),
+                auth_token: "tok-lan".into(),
+                device_token: String::new(),
+                default_agent: "main".into(),
+                allow_empty_token: false,
+            },
+        ],
+        ..OpenClawSettings::default()
+    };
+
+    let (app_tx, mut app_rx) = mpsc::unbounded_channel();
+    let bridge = OpenClawBridge::spawn_with_activation(settings.clone(), HashSet::new(), app_tx);
+
+    let _ = recv_app_event(&mut app_rx, |ev| {
+        matches!(
+            ev,
+            AppEvent::OpenClaw(GatewayOpenClawEvent {
+                gateway_id,
+                event: OpenClawEvent::ConnectionChanged {
+                    status: OpenClawConnStatus::Connected,
+                    ..
+                },
+            }) if gateway_id == LOCAL_GATEWAY_ID
+        )
+    })
+    .await;
+    let _ = recv_app_event(&mut app_rx, |ev| {
+        matches!(
+            ev,
+            AppEvent::OpenClaw(GatewayOpenClawEvent {
+                gateway_id,
+                event: OpenClawEvent::ConnectionChanged {
+                    status: OpenClawConnStatus::Connected,
+                    ..
+                },
+            }) if gateway_id == "lab-b"
+        )
+    })
+    .await;
+
+    // 远程主机缺失文件必须走 Remote 管线并回投 OpenClawRemoteAttachmentRejected（绝不发本机路径）
+    let mut state = AppState::demo_lx();
+    state.openclaw_config = settings;
+    let pane = state.active_tab().layout.focus();
+    let missing_remote_path = PathBuf::from("/nonexistent-remote-check/missing.bin");
+    bridge.dispatch(
+        &state,
+        &Effect::OpenClawSend {
+            gateway_id: "remote-lan".into(),
+            pane,
+            session_key: "agent:main:main".into(),
+            agent_id: "main".into(),
+            message: "check @[refer-file](/nonexistent-remote-check/missing.bin)".into(),
+            attachment_paths: vec![missing_remote_path],
+            queue_mode: None,
+            idempotency_key: "idem-remote-reject".into(),
+        },
+    );
+
+    let rejected = recv_app_event(&mut app_rx, |ev| {
+        matches!(ev, AppEvent::OpenClawRemoteAttachmentRejected { .. })
+    })
+    .await;
+    assert!(matches!(
+        rejected,
+        AppEvent::OpenClawRemoteAttachmentRejected { pane: p, .. } if p == pane
+    ));
+
+    bridge.shutdown();
+    server_a.abort();
+    server_b.abort();
 }

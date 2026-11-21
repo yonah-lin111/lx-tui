@@ -209,6 +209,16 @@ pub(crate) fn handle_app_event(
                 crate::app::toast::Toast::new(kind, message, Some(pane), Instant::now()),
             );
         }
+        AppEvent::OpenClawRemoteAttachmentRejected {
+            pane,
+            draft,
+            reason,
+        } => {
+            update::on_openclaw_remote_attachment_rejected(state, pane, draft, reason);
+        }
+        AppEvent::OpenClawRemoteAttachmentNote { pane, message } => {
+            update::on_openclaw_remote_attachment_note(state, pane, message);
+        }
         AppEvent::ProcessesReaped {
             workspace,
             epoch,

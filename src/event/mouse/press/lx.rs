@@ -292,6 +292,16 @@ pub(super) fn handle_lx_pane_mouse_down_left(
             mouse.row,
         )
     });
+    let openclaw_agent_pill = state.pane_anywhere(pane).is_some_and(|target| {
+        ui::main_content::lx::openclaw_agent_pill_hit(
+            inner,
+            &target.lx,
+            &state.openclaw,
+            &state.openclaw_config,
+            mouse.column,
+            mouse.row,
+        )
+    });
     let openclaw_status = state.pane_anywhere(pane).is_some_and(|target| {
         ui::main_content::lx::openclaw_status_indicator_hit(
             inner,
@@ -321,9 +331,20 @@ pub(super) fn handle_lx_pane_mouse_down_left(
                 update::auto_detect_openclaw(state, pane);
             }
             ui::main_content::lx::OpenClawGuideAction::Retry => {
+                let gateway_id = state
+                    .pane_anywhere(pane)
+                    .map(|target| {
+                        let gw = target.lx.openclaw.selected_gateway.trim();
+                        if gw.is_empty() {
+                            state.openclaw.default_gateway_id(&state.openclaw_config)
+                        } else {
+                            gw.to_string()
+                        }
+                    })
+                    .unwrap_or_else(|| state.openclaw.default_gateway_id(&state.openclaw_config));
                 state
                     .effects
-                    .push(crate::app::effects::Effect::OpenClawReconnect);
+                    .push(crate::app::effects::Effect::OpenClawReconnect { gateway_id });
             }
             ui::main_content::lx::OpenClawGuideAction::OpenSettings => {
                 state
@@ -332,8 +353,34 @@ pub(super) fn handle_lx_pane_mouse_down_left(
             }
         }
         update::clear_lx_selection(state);
+    } else if openclaw_agent_pill {
+        let already_open = state.pane_anywhere(pane).is_some_and(|target| {
+            matches!(
+                target.lx.slash,
+                Some(crate::app::state::SlashPanel::OpenClawAgent(_))
+            )
+        });
+        if already_open {
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                target.lx.slash = None;
+            }
+        } else {
+            update::open_agent_picker(state, pane);
+        }
+        update::clear_lx_selection(state);
     } else if openclaw_status {
-        if state.openclaw.is_connected() {
+        let pane_gw = state
+            .pane_anywhere(pane)
+            .map(|target| {
+                let gw = target.lx.openclaw.selected_gateway.trim();
+                if gw.is_empty() {
+                    state.openclaw.default_gateway_id(&state.openclaw_config)
+                } else {
+                    gw.to_string()
+                }
+            })
+            .unwrap_or_else(|| state.openclaw.default_gateway_id(&state.openclaw_config));
+        if state.openclaw.is_connected_for(&pane_gw) {
             let already_open = state.pane_anywhere(pane).is_some_and(|target| {
                 matches!(
                     target.lx.slash,

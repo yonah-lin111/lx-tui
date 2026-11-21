@@ -96,6 +96,7 @@ pub use mcp::{
 pub use model_switch::{set_switches as set_model_switches, toggle_model_switch};
 pub use openclaw::{
     auto_detect_openclaw, extract_openclaw_attachment_paths, handle_openclaw_event,
+    on_openclaw_remote_attachment_note, on_openclaw_remote_attachment_rejected, open_agent_picker,
     open_queue_panel, recall_last_queued_message, try_send_openclaw,
 };
 pub use openclaw_tasks::{

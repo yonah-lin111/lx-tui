@@ -15,7 +15,7 @@ mod task_page;
 
 #[cfg(test)]
 pub use super::chat::accept_slash_command;
-pub use entry::{set_ai_web_site, set_lx_entry, set_openclaw_agent};
+pub use entry::{set_ai_web_site, set_lx_entry, set_openclaw_agent, set_openclaw_target};
 pub use popups::{
     MentionScanOwner, apply_lx_mention_entries, hover_lx_mention, hover_lx_paste, hover_lx_refer,
     hover_lx_slash, lx_mention_root_for_pane, mark_mention_caches_dirty, scroll_lx_mention,
@@ -395,6 +395,14 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
                     | super::super::state::SlashPanel::OpenClawQueue(_) => {
                         lx.slash = None;
                     }
+                    // `/agent` 面板未输入过滤词时保留既有草稿；有过滤词时清空搜索词。
+                    super::super::state::SlashPanel::OpenClawAgent(panel) => {
+                        let had_query = !panel.query.is_empty();
+                        lx.slash = None;
+                        if had_query {
+                            lx.clear();
+                        }
+                    }
                     // 真正关闭二级面板（`/model` 第一级、`/resume`、命令候选）：整框清空。
                     // 命令候选面板（`/`）不清：它的过滤词就是命令本身，由
                     // `accept_slash_command` 按行删除，`Esc` 关闭时草稿应原样保留。
@@ -439,13 +447,8 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
                 super::chat::openclaw::remove_queued_at(state, pane_id, idx);
                 return;
             }
-            // `/agent` 与排队浮层仅接受导航/Enter/Esc，不向输入框写过滤字符。
-            _ if matches!(
-                slash,
-                super::super::state::SlashPanel::OpenClawAgent(_)
-                    | super::super::state::SlashPanel::OpenClawQueue(_)
-            ) =>
-            {
+            // 排队浮层仅接受导航/Enter/Esc/Delete，不向输入框写过滤字符。
+            _ if matches!(slash, super::super::state::SlashPanel::OpenClawQueue(_)) => {
                 return;
             }
             // `/model`、`/resume`、`/mcp` 二级面板：其余编辑键与选区键放行，编辑后重算过滤

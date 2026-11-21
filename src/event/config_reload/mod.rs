@@ -411,6 +411,10 @@ impl DiskConfigWatcher {
                             &state.openclaw_config,
                         );
                     state.openclaw.used_auto_detect = used_auto_detect;
+                    state
+                        .openclaw
+                        .prune_unconfigured_gateways(&state.openclaw_config);
+                    update::refresh_all_lx_status(state);
                     streams.reconfigure_openclaw(state.openclaw_config.clone());
                 }
                 changed

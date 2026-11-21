@@ -116,6 +116,10 @@ pub(crate) fn drain_settings_events(
                 let (_, _, used_auto_detect) =
                     crate::config::openclaw::effective_connection_params(&state.openclaw_config);
                 state.openclaw.used_auto_detect = used_auto_detect;
+                state
+                    .openclaw
+                    .prune_unconfigured_gateways(&state.openclaw_config);
+                update::refresh_all_lx_status(state);
                 if let Some(bridge) = openclaw_bridge {
                     bridge.reconfigure(state.openclaw_config.clone());
                 }

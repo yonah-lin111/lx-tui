@@ -290,13 +290,20 @@ pub fn on_session_removed(state: &mut AppState, pane: PaneId, session_id: &str) 
     true
 }
 
-fn resolve_openclaw_session_agent(state: &AppState, session_id: &str) -> String {
-    let key = crate::app::state::openclaw_session_key(session_id).unwrap_or(session_id);
-    state
+fn resolve_openclaw_session_agent(state: &AppState, session_id: &str) -> (String, String) {
+    let (gateway_id, key) = super::chat::openclaw::parse_openclaw_session_in_state(
+        state, session_id,
+    )
+    .unwrap_or_else(|| {
+        (
+            state.openclaw.default_gateway_id(&state.openclaw_config),
+            session_id,
+        )
+    });
+    let agent_id = state
         .openclaw
-        .sessions
-        .iter()
-        .find(|row| row.key == key)
+        .gateway(&gateway_id)
+        .and_then(|gw| gw.sessions.iter().find(|row| row.key == key))
         .and_then(|row| {
             row.agent_id
                 .as_deref()
@@ -305,33 +312,41 @@ fn resolve_openclaw_session_agent(state: &AppState, session_id: &str) -> String 
                 .map(str::to_string)
         })
         .or_else(|| super::chat::openclaw::session::extract_agent_id_from_session_key(key))
-        .unwrap_or_else(|| state.openclaw.default_agent_id(&state.openclaw_config))
+        .unwrap_or_else(|| {
+            state
+                .openclaw
+                .default_agent_id_for(&gateway_id, &state.openclaw_config)
+        });
+    (gateway_id, agent_id)
 }
 
 fn strip_openclaw_agent_prefix(state: &AppState, session_id: &str, title: &str) -> String {
-    let agent_id = resolve_openclaw_session_agent(state, session_id);
+    let (gateway_id, agent_id) = resolve_openclaw_session_agent(state, session_id);
+    let host_name = state
+        .openclaw
+        .gateway_name_for(&gateway_id, &state.openclaw_config);
+    let mut rest = title;
+    let host_prefix = format!("{host_name} / ");
+    if rest
+        .get(..host_prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(&host_prefix))
+    {
+        rest = &rest[host_prefix.len()..];
+    }
     let prefix = format!("{agent_id}:");
-    if title
+    if rest
         .get(..prefix.len())
         .is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
     {
-        title[prefix.len()..].trim_start().to_string()
+        rest[prefix.len()..].trim_start().to_string()
     } else {
-        title.to_string()
+        rest.to_string()
     }
 }
 
 fn openclaw_history_display_title(state: &AppState, session_id: &str, title: &str) -> String {
-    let agent_id = resolve_openclaw_session_agent(state, session_id);
-    let prefix = format!("{agent_id}:");
-    if title
-        .get(..prefix.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
-    {
-        title.to_string()
-    } else {
-        format!("{agent_id}: {title}")
-    }
+    let (gateway_id, agent_id) = resolve_openclaw_session_agent(state, session_id);
+    super::chat::openclaw::format_openclaw_history_title(state, &gateway_id, &agent_id, title)
 }
 
 /// 模态归属校验：工作区或焦点窗格变化即作废（丢弃未保存标题）。

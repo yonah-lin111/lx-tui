@@ -5,6 +5,7 @@ use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
 use crate::app::effects::Effect;
+use crate::app::state::lx::OpenClawAgentPickerEntry;
 use crate::app::state::{
     AppState, LxEntry, OpenClawAgentPanel, OpenClawAlert, OpenClawSendMode, OpenClawTaskPanel,
     OpenClawTaskScope, OpenClawTaskTab, QueuedOpenClawMessage, RequestKey, RequestState,
@@ -12,6 +13,7 @@ use crate::app::state::{
 };
 use crate::app::update;
 use crate::config::Config;
+use crate::config::openclaw::{LOCAL_GATEWAY_ID, OpenClawGatewayProfile};
 use crate::openclaw::{
     OpenClawAgentInfo, OpenClawConnStatus, OpenClawCronJob, OpenClawDisconnectReason,
     OpenClawTaskRow,
@@ -145,21 +147,24 @@ fn pane_inner(state: &AppState, geo: &Geometry, pane: PaneId) -> Rect {
 fn automation_state() -> (AppState, PaneId) {
     let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
-    state.openclaw.status = OpenClawConnStatus::Connected;
-    state.openclaw.agents = vec![
-        OpenClawAgentInfo {
-            id: "main".into(),
-            name: "Main".into(),
-            model: Some("google/gemini-3.8-flash".into()),
-            is_default: true,
-        },
-        OpenClawAgentInfo {
-            id: "lily".into(),
-            name: "Lily".into(),
-            model: Some("google/gemini-3.8-flash".into()),
-            is_default: false,
-        },
-    ];
+    {
+        let gw = state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID);
+        gw.status = OpenClawConnStatus::Connected;
+        gw.agents = vec![
+            OpenClawAgentInfo {
+                id: "main".into(),
+                name: "Main".into(),
+                model: Some("google/gemini-3.8-flash".into()),
+                is_default: true,
+            },
+            OpenClawAgentInfo {
+                id: "lily".into(),
+                name: "Lily".into(),
+                model: Some("google/gemini-3.8-flash".into()),
+                is_default: false,
+            },
+        ];
+    }
     update::set_lx_entry(&mut state, pane, LxEntry::Automation);
     state.effects.clear();
     (state, pane)
@@ -281,7 +286,7 @@ fn alert_banner_open_dismiss_and_hover_work_in_workspace_and_standalone() {
 fn welcome_screen_guide_buttons_emit_corresponding_effects() {
     let config = desktop_config();
     let (mut state, pane) = automation_state();
-    state.openclaw.status =
+    state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).status =
         OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::NotConfigured);
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 36));
     let inner = pane_inner(&state, &geo, pane);
@@ -300,12 +305,11 @@ fn welcome_screen_guide_buttons_emit_corresponding_effects() {
         })
     };
     assert!(click_at(&mut state, &geo, &config, auto_pt.0, auto_pt.1));
-    assert!(
-        state
-            .effects
-            .iter()
-            .any(|e| matches!(e, Effect::OpenClawAutoDetect { pane: p } if *p == pane))
-    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawAutoDetect { gateway_id, pane: p }
+            if gateway_id == LOCAL_GATEWAY_ID && *p == pane
+    )));
 
     let settings_pt = {
         let lx = &state.pane_anywhere(pane).expect("pane").lx;
@@ -335,7 +339,7 @@ fn welcome_screen_guide_buttons_emit_corresponding_effects() {
             .any(|e| matches!(e, Effect::OpenOpenClawSettings))
     );
 
-    state.openclaw.status =
+    state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).status =
         OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::GatewayUnreachable {
             url: "ws://127.0.0.1:18789".into(),
             detail: "conn refused".into(),
@@ -355,12 +359,10 @@ fn welcome_screen_guide_buttons_emit_corresponding_effects() {
         })
     };
     assert!(click_at(&mut state, &geo, &config, retry_pt.0, retry_pt.1));
-    assert!(
-        state
-            .effects
-            .iter()
-            .any(|e| matches!(e, Effect::OpenClawReconnect))
-    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawReconnect { gateway_id } if gateway_id == LOCAL_GATEWAY_ID
+    )));
 }
 
 #[test]
@@ -388,16 +390,14 @@ fn status_indicator_click_opens_tasks_when_connected_and_settings_when_offline()
         state.pane_anywhere(pane).expect("pane").lx.slash,
         Some(SlashPanel::OpenClawTask(_))
     ));
-    assert!(
-        state
-            .effects
-            .iter()
-            .any(|e| matches!(e, Effect::OpenClawRefreshTasksAndCron))
-    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawRefreshTasksAndCron { gateway_id } if gateway_id == LOCAL_GATEWAY_ID
+    )));
 
     // 断开连接时点击底栏指示器 -> 打开 OpenClaw 设置页
     state.pane_mut_anywhere(pane).expect("pane").lx.slash = None;
-    state.openclaw.status =
+    state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).status =
         OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::NotConfigured);
     state.effects.clear();
     let offline_pt = {
@@ -542,60 +542,63 @@ fn queue_strip_click_opens_queue_panel_and_item_click_recalls() {
 fn openclaw_task_panel_tabs_scope_and_row_clicks() {
     let config = desktop_config();
     let (mut state, pane) = automation_state();
-    state.openclaw.tasks = vec![
-        OpenClawTaskRow {
-            id: "t1".into(),
-            title: "Build index".into(),
-            status: "running".into(),
-            agent_id: Some("main".into()),
-            session_key: Some("agent:main:t1".into()),
-            started_at_ms: Some(1000),
-            updated_at_ms: None,
-            progress: Some("50%".into()),
-            summary: None,
-            can_cancel: true,
-            can_retry: false,
-        },
-        OpenClawTaskRow {
-            id: "t2".into(),
-            title: "Run tests".into(),
-            status: "completed".into(),
-            agent_id: Some("main".into()),
-            session_key: Some("agent:main:t2".into()),
-            started_at_ms: Some(2000),
-            updated_at_ms: None,
-            progress: None,
-            summary: Some("ok".into()),
-            can_cancel: false,
-            can_retry: false,
-        },
-    ];
-    state.openclaw.cron_jobs = vec![
-        OpenClawCronJob {
-            id: "c1".into(),
-            name: "Nightly".into(),
-            agent_id: Some("main".into()),
-            session_key: None,
-            enabled: true,
-            schedule_label: "0 0 * * *".into(),
-            next_run_at_ms: None,
-            last_run_at_ms: None,
-            last_status: None,
-            last_summary: None,
-        },
-        OpenClawCronJob {
-            id: "c2".into(),
-            name: "Lily sync".into(),
-            agent_id: Some("lily".into()),
-            session_key: None,
-            enabled: true,
-            schedule_label: "0 * * * *".into(),
-            next_run_at_ms: None,
-            last_run_at_ms: None,
-            last_status: None,
-            last_summary: None,
-        },
-    ];
+    {
+        let gw = state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID);
+        gw.tasks = vec![
+            OpenClawTaskRow {
+                id: "t1".into(),
+                title: "Build index".into(),
+                status: "running".into(),
+                agent_id: Some("main".into()),
+                session_key: Some("agent:main:t1".into()),
+                started_at_ms: Some(1000),
+                updated_at_ms: None,
+                progress: Some("50%".into()),
+                summary: None,
+                can_cancel: true,
+                can_retry: false,
+            },
+            OpenClawTaskRow {
+                id: "t2".into(),
+                title: "Run tests".into(),
+                status: "completed".into(),
+                agent_id: Some("main".into()),
+                session_key: Some("agent:main:t2".into()),
+                started_at_ms: Some(2000),
+                updated_at_ms: None,
+                progress: None,
+                summary: Some("ok".into()),
+                can_cancel: false,
+                can_retry: false,
+            },
+        ];
+        gw.cron_jobs = vec![
+            OpenClawCronJob {
+                id: "c1".into(),
+                name: "Nightly".into(),
+                agent_id: Some("main".into()),
+                session_key: None,
+                enabled: true,
+                schedule_label: "0 0 * * *".into(),
+                next_run_at_ms: None,
+                last_run_at_ms: None,
+                last_status: None,
+                last_summary: None,
+            },
+            OpenClawCronJob {
+                id: "c2".into(),
+                name: "Lily sync".into(),
+                agent_id: Some("lily".into()),
+                session_key: None,
+                enabled: true,
+                schedule_label: "0 * * * *".into(),
+                next_run_at_ms: None,
+                last_run_at_ms: None,
+                last_status: None,
+                last_summary: None,
+            },
+        ];
+    }
     state.pane_mut_anywhere(pane).expect("pane").lx.slash =
         Some(SlashPanel::OpenClawTask(Box::new(OpenClawTaskPanel {
             active_tab: OpenClawTaskTab::Tasks,
@@ -710,10 +713,24 @@ fn openclaw_task_panel_tabs_scope_and_row_clicks() {
 fn openclaw_agent_picker_click_selects_agent() {
     let config = desktop_config();
     let (mut state, pane) = automation_state();
-    let agents = state.openclaw.agents.clone();
-    state.pane_mut_anywhere(pane).expect("pane").lx.slash = Some(SlashPanel::OpenClawAgent(
-        Box::new(OpenClawAgentPanel::new(agents, "main")),
-    ));
+    let agents: Vec<OpenClawAgentPickerEntry> = state
+        .openclaw
+        .gateway(LOCAL_GATEWAY_ID)
+        .expect("gw")
+        .agents
+        .iter()
+        .cloned()
+        .map(|agent| OpenClawAgentPickerEntry {
+            gateway_id: LOCAL_GATEWAY_ID.into(),
+            gateway_name: "Local".into(),
+            is_local: true,
+            agent,
+        })
+        .collect();
+    state.pane_mut_anywhere(pane).expect("pane").lx.slash =
+        Some(SlashPanel::OpenClawAgent(Box::new(
+            OpenClawAgentPanel::new(agents, Some((LOCAL_GATEWAY_ID.into(), "main".into()))),
+        )));
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
     let inner = pane_inner(&state, &geo, pane);
 
@@ -736,10 +753,81 @@ fn openclaw_agent_picker_click_selects_agent() {
 }
 
 #[test]
+fn openclaw_agent_pill_click_toggles_grouped_picker_and_remote_retry_targets_gateway() {
+    let config = desktop_config();
+    let (mut state, pane) = automation_state();
+    state.openclaw_config.gateways.push(OpenClawGatewayProfile {
+        id: "lab-mac".into(),
+        name: "Lab Mac mini".into(),
+        enabled: true,
+        gateway_url: "ws://192.168.1.50:18789".into(),
+        auth_token: "tok-lab".into(),
+        device_token: String::new(),
+        default_agent: "coder".into(),
+        allow_empty_token: false,
+    });
+    {
+        let lab = state.openclaw.ensure_gateway("lab-mac");
+        lab.status = OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::PairingRequired {
+            request_id: Some("req-99".into()),
+            device_id: "dev-99".into(),
+            message: "pairing required".into(),
+        });
+    }
+
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
+    let inner = pane_inner(&state, &geo, pane);
+
+    // 1. 单击底栏左侧 Host / Agent 胶囊 -> 打开 /agent 分组面板，再单击收起
+    let pill_pt = {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        find_point(inner, |col, row| {
+            ui::main_content::lx::openclaw_agent_pill_hit(
+                inner,
+                lx,
+                &state.openclaw,
+                &state.openclaw_config,
+                col,
+                row,
+            )
+        })
+    };
+    assert!(click_at(&mut state, &geo, &config, pill_pt.0, pill_pt.1));
+    assert!(matches!(
+        state.pane_anywhere(pane).expect("pane").lx.slash,
+        Some(SlashPanel::OpenClawAgent(_))
+    ));
+    assert!(click_at(&mut state, &geo, &config, pill_pt.0, pill_pt.1));
+    assert!(state.pane_anywhere(pane).expect("pane").lx.slash.is_none());
+
+    // 2. 切到未配对的 lab-mac 窗格并点击引导卡 Retry -> 发射该主机的 OpenClawReconnect
+    update::set_openclaw_target(&mut state, pane, "lab-mac", "coder");
+    state.effects.clear();
+    let retry_pt = {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        find_point(inner, |col, row| {
+            ui::main_content::lx::openclaw_guide_hit(
+                inner,
+                lx,
+                &state.openclaw,
+                &state.openclaw_config,
+                col,
+                row,
+            ) == Some(ui::main_content::lx::OpenClawGuideAction::Retry)
+        })
+    };
+    assert!(click_at(&mut state, &geo, &config, retry_pt.0, retry_pt.1));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawReconnect { gateway_id } if gateway_id == "lab-mac"
+    )));
+}
+
+#[test]
 fn openclaw_task_panel_wheel_moves_selection_without_swallowing() {
     let config = desktop_config();
     let (mut state, pane) = automation_state();
-    state.openclaw.tasks = vec![
+    state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).tasks = vec![
         OpenClawTaskRow {
             id: "t1".into(),
             title: "Build index".into(),

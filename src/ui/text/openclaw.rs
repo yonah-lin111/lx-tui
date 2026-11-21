@@ -88,12 +88,18 @@ pub fn openclaw_status_guide(status: &OpenClawConnStatus) -> Option<(&'static st
                 ..
             } => (
                 "Device pairing required",
-                if let Some(req) = request_id {
+                if let Some(req) = request_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
                     format!(
-                        "Run on the remote OpenClaw host:\nopenclaw devices approve {req}\nDevice ID: {device_id}"
+                        "Request ID: {req}\nRun on the remote OpenClaw host:\nopenclaw devices approve {req}\nDevice ID: {device_id}"
                     )
                 } else {
-                    format!("Approve device {device_id} on the remote OpenClaw host, then retry.")
+                    format!(
+                        "Approve device {device_id} on the remote OpenClaw host, then click Retry."
+                    )
                 },
             ),
             OpenClawDisconnectReason::NetworkError { detail } => (
@@ -163,6 +169,7 @@ pub const OPENCLAW_TAB_SCHEDULE: &str = "Schedule";
 pub const OPENCLAW_TAB_AGENTS: &str = "Agents";
 pub const OPENCLAW_SCOPE_CURRENT_AGENT: &str = "Current Agent";
 pub const OPENCLAW_SCOPE_ALL: &str = "All OpenClaw";
+pub const OPENCLAW_SCOPE_ALL_HOSTS: &str = "All Hosts";
 pub const OPENCLAW_TASKS_EMPTY: &str = "No background tasks";
 pub const OPENCLAW_SCHEDULE_EMPTY: &str = "No scheduled jobs";
 pub const OPENCLAW_AGENTS_EMPTY: &str = "No agents available";
@@ -182,6 +189,14 @@ pub const OPENCLAW_SUBAGENT_PREFIX: &str = "subagent";
 
 pub fn openclaw_current_agent_scope(agent: &str) -> String {
     format!("Current: {agent}")
+}
+
+pub fn openclaw_current_host_agent_scope(host: &str, agent: &str) -> String {
+    format!("Current: {host}/{agent}")
+}
+
+pub fn openclaw_agent_group_header(host: &str) -> String {
+    format!("── {host} ──")
 }
 
 pub fn openclaw_cron_in_label(remaining_ms: i64) -> String {
@@ -237,7 +252,22 @@ pub const OPENCLAW_ALERT_NO_LX_PANE: &str = "Switch to an lx pane to open this s
 pub const OPENCLAW_QUEUE_PAUSED_ERROR: &str =
     "Queue paused after run stopped; edit or resend queued messages";
 pub const OPENCLAW_NO_SESSION: &str = "No active OpenClaw session";
+pub const OPENCLAW_MISSING_SESSION_NEW: &str =
+    "Previous session was not found; started a new session";
 
 pub fn openclaw_agent_switched(agent: &str) -> String {
     format!("Switched OpenClaw agent to {agent}")
+}
+
+pub fn openclaw_remote_attachment_note(compressed_images: usize, bundled_folders: usize) -> String {
+    match (compressed_images, bundled_folders) {
+        (0, 0) => String::new(),
+        (1, 0) => "Compressed 1 oversized image for remote send".to_string(),
+        (n, 0) => format!("Compressed {n} oversized images for remote send"),
+        (0, 1) => "Bundled 1 folder for remote send".to_string(),
+        (0, m) => format!("Bundled {m} folders for remote send"),
+        (n, m) => {
+            format!("Compressed {n} image(s) and bundled {m} folder(s) for remote send")
+        }
+    }
 }

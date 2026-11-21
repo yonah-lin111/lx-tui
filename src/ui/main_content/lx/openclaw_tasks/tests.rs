@@ -11,12 +11,13 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 
 use super::*;
+use crate::app::state::lx::OpenClawAgentPickerEntry;
 use crate::app::state::{
     AppState, Lx, LxEntry, OpenClawAgentPanel, OpenClawAlert, OpenClawQueuePanel,
     OpenClawRuntimeState, OpenClawSendMode, OpenClawTaskPanel, OpenClawTaskScope, OpenClawTaskTab,
     QueuedOpenClawMessage, RequestKey, RequestState, SlashPanel,
 };
-use crate::config::openclaw::OpenClawSettings;
+use crate::config::openclaw::{LOCAL_GATEWAY_ID, OpenClawGatewayProfile, OpenClawSettings};
 use crate::config::sandbox::SandboxMode;
 use crate::openclaw::{
     OpenClawAgentInfo, OpenClawConnStatus, OpenClawCronJob, OpenClawCronRunRow,
@@ -25,8 +26,8 @@ use crate::openclaw::{
 use crate::tiling::PaneId;
 use crate::ui::main_content::lx::{
     OpenClawGuideAction, OpenClawUiContext, PaneCache, brand, entry_hit, entry_hit_with_openclaw,
-    layout_with_openclaw, openclaw_guide_hit, openclaw_queue_strip_hit, openclaw_send_mode_hit,
-    render_with_openclaw, status,
+    layout_with_openclaw, openclaw_agent_pill_hit, openclaw_guide_hit, openclaw_queue_strip_hit,
+    openclaw_send_mode_hit, render_with_openclaw, slash_item_at, status,
 };
 
 const NOW_MS: i64 = 1_000_000;
@@ -72,11 +73,28 @@ fn sample_agents() -> Vec<OpenClawAgentInfo> {
 }
 
 fn connected_runtime() -> OpenClawRuntimeState {
-    OpenClawRuntimeState {
-        status: OpenClawConnStatus::Connected,
-        agents: sample_agents(),
-        ..Default::default()
-    }
+    let mut rt = OpenClawRuntimeState::default();
+    let gw = rt.ensure_gateway(LOCAL_GATEWAY_ID);
+    gw.status = OpenClawConnStatus::Connected;
+    gw.agents = sample_agents();
+    rt
+}
+
+fn picker_entries(
+    gateway_id: &str,
+    gateway_name: &str,
+    is_local: bool,
+    agents: Vec<OpenClawAgentInfo>,
+) -> Vec<OpenClawAgentPickerEntry> {
+    agents
+        .into_iter()
+        .map(|agent| OpenClawAgentPickerEntry {
+            gateway_id: gateway_id.to_string(),
+            gateway_name: gateway_name.to_string(),
+            is_local,
+            agent,
+        })
+        .collect()
 }
 
 fn automation_lx() -> Lx {
@@ -131,10 +149,9 @@ fn welcome_screen_connected_automation_omits_agent_bar_while_disconnected_keeps_
     assert!(!text.contains("Lucy"), "{text}");
     assert!(!text.contains("Amy"), "{text}");
 
-    let rt_off = OpenClawRuntimeState {
-        status: OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::NotConfigured),
-        ..Default::default()
-    };
+    let mut rt_off = OpenClawRuntimeState::default();
+    rt_off.ensure_gateway(LOCAL_GATEWAY_ID).status =
+        OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::NotConfigured);
     let ctx_off = OpenClawUiContext {
         runtime: &rt_off,
         config: &cfg,
@@ -247,10 +264,8 @@ fn welcome_screen_disconnected_renders_friendly_guides_and_button_hits() {
     ];
 
     for (conn_status, expected_snippet, expected_actions) in cases {
-        let rt = OpenClawRuntimeState {
-            status: conn_status.clone(),
-            ..Default::default()
-        };
+        let mut rt = OpenClawRuntimeState::default();
+        rt.ensure_gateway(LOCAL_GATEWAY_ID).status = conn_status.clone();
         let ctx = OpenClawUiContext {
             runtime: &rt,
             config: &cfg,
@@ -276,7 +291,7 @@ fn welcome_screen_disconnected_renders_friendly_guides_and_button_hits() {
         let inv = layout_with_openclaw(area, &lx, Some(ctx))
             .inventory
             .expect("guide card");
-        let (_, hits) = brand::place_openclaw_guide(inv, &rt.status);
+        let (_, hits) = brand::place_openclaw_guide(inv, rt.status_for(LOCAL_GATEWAY_ID));
         let actual_actions: Vec<OpenClawGuideAction> = hits.iter().map(|h| h.action).collect();
         assert_eq!(actual_actions, expected_actions);
         for hit in &hits {
@@ -298,46 +313,49 @@ fn status_bar_renders_heartbeat_indicator_and_records_hit_rect() {
 
     // 1. 已连接 + 2 running + cron 8m。
     let mut rt = connected_runtime();
-    rt.tasks = vec![
-        OpenClawTaskRow {
-            id: "t1".into(),
-            title: "Build".into(),
-            status: "running".into(),
+    {
+        let gw = rt.ensure_gateway(LOCAL_GATEWAY_ID);
+        gw.tasks = vec![
+            OpenClawTaskRow {
+                id: "t1".into(),
+                title: "Build".into(),
+                status: "running".into(),
+                agent_id: Some("lily".into()),
+                session_key: None,
+                summary: None,
+                progress: None,
+                started_at_ms: Some(NOW_MS - 5_000),
+                updated_at_ms: None,
+                can_cancel: true,
+                can_retry: false,
+            },
+            OpenClawTaskRow {
+                id: "t2".into(),
+                title: "Lint".into(),
+                status: "running".into(),
+                agent_id: Some("main".into()),
+                session_key: None,
+                summary: None,
+                progress: None,
+                started_at_ms: Some(NOW_MS - 2_000),
+                updated_at_ms: None,
+                can_cancel: true,
+                can_retry: false,
+            },
+        ];
+        gw.cron_jobs = vec![OpenClawCronJob {
+            id: "c1".into(),
+            name: "Drink water".into(),
+            schedule_label: "every 1h".into(),
+            enabled: true,
             agent_id: Some("lily".into()),
             session_key: None,
-            summary: None,
-            progress: None,
-            started_at_ms: Some(NOW_MS - 5_000),
-            updated_at_ms: None,
-            can_cancel: true,
-            can_retry: false,
-        },
-        OpenClawTaskRow {
-            id: "t2".into(),
-            title: "Lint".into(),
-            status: "running".into(),
-            agent_id: Some("main".into()),
-            session_key: None,
-            summary: None,
-            progress: None,
-            started_at_ms: Some(NOW_MS - 2_000),
-            updated_at_ms: None,
-            can_cancel: true,
-            can_retry: false,
-        },
-    ];
-    rt.cron_jobs = vec![OpenClawCronJob {
-        id: "c1".into(),
-        name: "Drink water".into(),
-        schedule_label: "every 1h".into(),
-        enabled: true,
-        agent_id: Some("lily".into()),
-        session_key: None,
-        next_run_at_ms: Some(NOW_MS + 8 * 60_000),
-        last_run_at_ms: None,
-        last_status: None,
-        last_summary: None,
-    }];
+            next_run_at_ms: Some(NOW_MS + 8 * 60_000),
+            last_run_at_ms: None,
+            last_status: None,
+            last_summary: None,
+        }];
+    }
     let ctx = OpenClawUiContext {
         runtime: &rt,
         config: &cfg,
@@ -376,10 +394,11 @@ fn status_bar_renders_heartbeat_indicator_and_records_hit_rect() {
     );
 
     // 2. 离线态。
-    rt.status = OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::GatewayUnreachable {
-        url: "ws://127.0.0.1:18789".into(),
-        detail: "refused".into(),
-    });
+    rt.ensure_gateway(LOCAL_GATEWAY_ID).status =
+        OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::GatewayUnreachable {
+            url: "ws://127.0.0.1:18789".into(),
+            detail: "refused".into(),
+        });
     let ctx_off = OpenClawUiContext {
         runtime: &rt,
         config: &cfg,
@@ -499,54 +518,57 @@ fn three_tab_tasks_panel_renders_tabs_scope_and_inline_confirm() {
     lx.openclaw.selected_agent = "lily".into();
 
     let mut rt = connected_runtime();
-    rt.tasks = vec![OpenClawTaskRow {
-        id: "t1".into(),
-        title: "Refactor protocol".into(),
-        status: "running".into(),
-        agent_id: Some("lily".into()),
-        session_key: Some("agent:lily:main".into()),
-        summary: None,
-        progress: Some("step 2/4".into()),
-        started_at_ms: Some(NOW_MS - 15_000),
-        updated_at_ms: None,
-        can_cancel: true,
-        can_retry: false,
-    }];
-    rt.cron_jobs = vec![OpenClawCronJob {
-        id: "c1".into(),
-        name: "Water reminder".into(),
-        schedule_label: "0 * * * *".into(),
-        enabled: true,
-        agent_id: Some("lily".into()),
-        session_key: None,
-        next_run_at_ms: Some(NOW_MS + 12 * 60_000),
-        last_run_at_ms: None,
-        last_status: Some("ok".into()),
-        last_summary: Some("Drink water".into()),
-    }];
-    rt.cron_runs.insert(
-        "c1".into(),
-        vec![OpenClawCronRunRow {
-            id: "r1".into(),
-            started_at_ms: Some(NOW_MS - 60_000),
-            finished_at_ms: Some(NOW_MS - 59_000),
-            status: "ok".into(),
-            summary: Some("sent reminder".into()),
-        }],
-    );
-    rt.sessions.push(OpenClawSessionRow {
-        key: "agent:lily:sub1".into(),
-        session_id: Some("s1".into()),
-        agent_id: Some("lily".into()),
-        label: Some("worker-1".into()),
-        derived_title: None,
-        last_message: None,
-        updated_at_ms: None,
-        has_active_run: true,
-        active_run_ids: vec!["run1".into()],
-        spawned_by: Some("agent:lily:main".into()),
-        model: None,
-    });
+    {
+        let gw = rt.ensure_gateway(LOCAL_GATEWAY_ID);
+        gw.tasks = vec![OpenClawTaskRow {
+            id: "t1".into(),
+            title: "Refactor protocol".into(),
+            status: "running".into(),
+            agent_id: Some("lily".into()),
+            session_key: Some("agent:lily:main".into()),
+            summary: None,
+            progress: Some("step 2/4".into()),
+            started_at_ms: Some(NOW_MS - 15_000),
+            updated_at_ms: None,
+            can_cancel: true,
+            can_retry: false,
+        }];
+        gw.cron_jobs = vec![OpenClawCronJob {
+            id: "c1".into(),
+            name: "Water reminder".into(),
+            schedule_label: "0 * * * *".into(),
+            enabled: true,
+            agent_id: Some("lily".into()),
+            session_key: None,
+            next_run_at_ms: Some(NOW_MS + 12 * 60_000),
+            last_run_at_ms: None,
+            last_status: Some("ok".into()),
+            last_summary: Some("Drink water".into()),
+        }];
+        gw.cron_runs.insert(
+            "c1".into(),
+            vec![OpenClawCronRunRow {
+                id: "r1".into(),
+                started_at_ms: Some(NOW_MS - 60_000),
+                finished_at_ms: Some(NOW_MS - 59_000),
+                status: "ok".into(),
+                summary: Some("sent reminder".into()),
+            }],
+        );
+        gw.sessions.push(OpenClawSessionRow {
+            key: "agent:lily:sub1".into(),
+            session_id: Some("s1".into()),
+            agent_id: Some("lily".into()),
+            label: Some("worker-1".into()),
+            derived_title: None,
+            last_message: None,
+            updated_at_ms: None,
+            has_active_run: true,
+            active_run_ids: vec!["run1".into()],
+            spawned_by: Some("agent:lily:main".into()),
+            model: None,
+        });
+    }
 
     let cfg = OpenClawSettings::default();
     let ctx = OpenClawUiContext {
@@ -716,9 +738,12 @@ fn slash_panel_renders_agents_and_queue_items() {
         now_ms: NOW_MS,
     };
 
-    // 1. `/agent` 面板显示点、名称、模型与 [active]。
+    // 1. `/agent` 面板显示分组头、点、名称、模型与 [active]。
     lx.slash = Some(SlashPanel::OpenClawAgent(Box::new(
-        OpenClawAgentPanel::new(sample_agents(), "lily"),
+        OpenClawAgentPanel::new(
+            picker_entries(LOCAL_GATEWAY_ID, "Local", true, sample_agents()),
+            Some((LOCAL_GATEWAY_ID.into(), "lily".into())),
+        ),
     )));
     let mut buf_agent = Buffer::empty(area);
     let _ = render_with_openclaw(
@@ -732,6 +757,7 @@ fn slash_panel_renders_agents_and_queue_items() {
         Some(ctx),
     );
     let agent_text = buffer_text(&buf_agent);
+    assert!(agent_text.contains("── Local ──"), "{agent_text}");
     assert!(agent_text.contains("● Lily"), "{agent_text}");
     assert!(agent_text.contains("[active]"), "{agent_text}");
     assert!(
@@ -811,5 +837,161 @@ fn entry_hit_with_openclaw_tracks_rendered_tabs_on_short_connected_automation_pa
     assert_eq!(
         entry_hit_with_openclaw(area, &lx, Some(ctx), area.x, area.y),
         None
+    );
+}
+
+#[test]
+fn multi_host_status_pill_grouped_agent_headers_and_pairing_guide_render() {
+    let cfg = OpenClawSettings {
+        enabled: true,
+        default_gateway: LOCAL_GATEWAY_ID.into(),
+        gateways: vec![
+            OpenClawGatewayProfile {
+                id: LOCAL_GATEWAY_ID.into(),
+                name: "Local".into(),
+                enabled: true,
+                gateway_url: "ws://127.0.0.1:18789".into(),
+                auth_token: "t1".into(),
+                device_token: String::new(),
+                default_agent: "main".into(),
+                allow_empty_token: false,
+            },
+            OpenClawGatewayProfile {
+                id: "lab-mac".into(),
+                name: "Lab Mac mini".into(),
+                enabled: true,
+                gateway_url: "ws://192.168.1.50:18789".into(),
+                auth_token: "t2".into(),
+                device_token: String::new(),
+                default_agent: "coder".into(),
+                allow_empty_token: false,
+            },
+        ],
+        ..OpenClawSettings::default()
+    };
+
+    let mut rt = connected_runtime();
+    {
+        let lab = rt.ensure_gateway("lab-mac");
+        lab.status = OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::PairingRequired {
+            request_id: Some("req-42".into()),
+            device_id: "dev-abc".into(),
+            message: "pairing required".into(),
+        });
+    }
+
+    // 1. PairingRequired 欢迎引导卡渲染 Request ID 与审批命令及 Retry/Open Settings 按钮命中
+    let area = Rect::new(0, 0, 96, 32);
+    let mut lx = automation_lx();
+    lx.openclaw.selected_gateway = "lab-mac".into();
+    lx.openclaw.selected_agent = "coder".into();
+    let ctx = OpenClawUiContext {
+        runtime: &rt,
+        config: &cfg,
+        now_ms: NOW_MS,
+    };
+    let mut buf = Buffer::empty(area);
+    let _ = render_with_openclaw(
+        area,
+        &mut buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+        SandboxMode::WorkspaceWrite,
+        Some(ctx),
+    );
+    let rendered = buffer_text(&buf);
+    assert!(rendered.contains("Device pairing required"), "{rendered}");
+    assert!(rendered.contains("Request ID: req-42"), "{rendered}");
+    assert!(
+        rendered.contains("openclaw devices approve req-42"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("Lab Mac mini / coder"),
+        "bottom bar must show Host / Agent pill: {rendered}"
+    );
+
+    let inv = layout_with_openclaw(area, &lx, Some(ctx))
+        .inventory
+        .expect("pairing guide");
+    let (_, guide_hits) = brand::place_openclaw_guide(inv, rt.status_for("lab-mac"));
+    assert_eq!(guide_hits.len(), 2);
+    assert_eq!(
+        openclaw_guide_hit(
+            area,
+            &lx,
+            &rt,
+            &cfg,
+            guide_hits[0].rect.x,
+            guide_hits[0].rect.y
+        ),
+        Some(OpenClawGuideAction::Retry)
+    );
+
+    // 底栏左侧 `Host / Agent` 胶囊命中测试与窄宽截断主机名保 Agent 名
+    let bar = Rect::new(1, area.bottom() - 1, area.width - 2, 1);
+    let pill_lay = status::layout_openclaw(bar, &lx, ctx);
+    assert!(!pill_lay.openclaw_agent_pill.is_empty());
+    assert!(openclaw_agent_pill_hit(
+        area,
+        &lx,
+        &rt,
+        &cfg,
+        pill_lay.openclaw_agent_pill.x,
+        bar.y
+    ));
+
+    let narrow_bar = Rect::new(0, 0, 34, 1);
+    let mut narrow_buf = Buffer::empty(narrow_bar);
+    status::render_with_openclaw(&mut narrow_buf, narrow_bar, &lx, Some(ctx));
+    let narrow_line = buffer_text(&narrow_buf);
+    assert!(
+        narrow_line.contains("coder"),
+        "narrow bar must keep agent name: {narrow_line}"
+    );
+
+    // 2. 多主机分组 `/agent` 面板：组头不可点（None），Agent 行映射回 filtered 索引
+    let mut entries = picker_entries(LOCAL_GATEWAY_ID, "Local", true, sample_agents());
+    entries.extend(picker_entries(
+        "lab-mac",
+        "Lab Mac mini",
+        false,
+        vec![OpenClawAgentInfo {
+            id: "coder".into(),
+            name: "Coder".into(),
+            model: Some("anthropic/claude-4.5".into()),
+            is_default: true,
+        }],
+    ));
+    lx.slash = Some(SlashPanel::OpenClawAgent(Box::new(
+        OpenClawAgentPanel::new(entries, Some(("lab-mac".into(), "coder".into()))),
+    )));
+    let mut group_buf = Buffer::empty(area);
+    let _ = render_with_openclaw(
+        area,
+        &mut group_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+        SandboxMode::WorkspaceWrite,
+        Some(ctx),
+    );
+    let group_text = buffer_text(&group_buf);
+    assert!(group_text.contains("── Local ──"), "{group_text}");
+    assert!(group_text.contains("── Lab Mac mini ──"), "{group_text}");
+    assert!(group_text.contains("● Coder"), "{group_text}");
+
+    let panel_lay = crate::ui::main_content::lx::slash_layout(area, &lx).expect("slash layout");
+    // 第 0 行是 `── Local ──` 组头，点击不得选中条目；第 1 行是第 0 个 filtered 项
+    assert_eq!(
+        slash_item_at(area, &lx, panel_lay.content.x + 2, panel_lay.content.y),
+        None
+    );
+    assert_eq!(
+        slash_item_at(area, &lx, panel_lay.content.x + 2, panel_lay.content.y + 1),
+        Some(0)
     );
 }

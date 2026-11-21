@@ -1,8 +1,8 @@
-//! lx 页 `/` 命令面板：条目、视图、几何与命中（`/` 命令 / `/model` 两级 / `/resume`）。
+//! lx 页 `/` 命令面板：条目、视图、几何与命中（`/` 命令 / `/model` 两级 / `/resume` / 分组 `/agent`）。
 //!
 //! 与 `@` 提及面板同款几何：与输入框等宽、底边紧贴输入框上沿、条目区滚动、
-//! 顶边标题 + 底边快捷键提示、右端来源标签；`/model`、`/resume` 无候选时显示
-//! 空态占位。全部文案为 ASCII，避免双宽字符撑破面板。
+//! 顶边标题 + 底边快捷键提示、右端来源标签；`/model`、`/resume`、`/agent` 无候选时显示
+//! 空态占位。
 
 use ratatui::layout::Rect;
 
@@ -16,6 +16,15 @@ use crate::ui::widgets::command_panel::{
 
 use super::mention;
 
+struct AgentPanelModel {
+    labels: Vec<String>,
+    previews: Vec<String>,
+    tags: Vec<String>,
+    disabled: Vec<bool>,
+    vis_to_filtered: Vec<Option<usize>>,
+    filtered_to_vis: Vec<usize>,
+}
+
 /// `/` 命令面板条目（与 `render` 同源）；面板在但无候选时给一行空态占位。
 ///
 /// 返回的 `CommandItem` 只借用 `panel` 与切片参数（含 `&'static str` 占位），
@@ -27,7 +36,7 @@ pub(super) fn items<'a>(
     time_labels: &'a [String],
     extra_tags: &'a [String],
 ) -> Vec<CommandItem<'a>> {
-    items_with_extra(panel, time_labels, extra_tags, &[], &[])
+    items_with_extra(panel, time_labels, extra_tags, &[], &[], None)
 }
 
 fn items_with_extra<'a>(
@@ -36,6 +45,7 @@ fn items_with_extra<'a>(
     extra_tags: &'a [String],
     extra_labels: &'a [String],
     extra_previews: &'a [String],
+    agent_model: Option<&'a AgentPanelModel>,
 ) -> Vec<CommandItem<'a>> {
     use crate::app::state::ModelPickerStage;
     match panel {
@@ -247,34 +257,44 @@ fn items_with_extra<'a>(
                 .collect()
         }
         SlashPanel::OpenClawAgent(panel) => {
-            if panel.entries.is_empty() {
+            if panel.all_entries.is_empty() {
                 return vec![CommandItem::Inline {
                     label: text::OPENCLAW_AGENT_EMPTY,
                     preview: "",
                     tag: "",
                 }];
             }
+            if panel.is_filter_empty() {
+                return vec![CommandItem::Inline {
+                    label: text::LX_SLASH_NO_MATCHES,
+                    preview: "",
+                    tag: "",
+                }];
+            }
+            if let Some(model) = agent_model {
+                return (0..model.labels.len())
+                    .map(|idx| CommandItem::Inline {
+                        label: model.labels.get(idx).map_or("", String::as_str),
+                        preview: model.previews.get(idx).map_or("", String::as_str),
+                        tag: model.tags.get(idx).map_or("", String::as_str),
+                    })
+                    .collect();
+            }
             panel
-                .entries
-                .iter()
-                .enumerate()
-                .map(|(idx, agent)| CommandItem::Inline {
-                    label: extra_labels
-                        .get(idx)
-                        .filter(|s| !s.is_empty())
-                        .map_or(agent.name.as_str(), String::as_str),
-                    preview: extra_previews
-                        .get(idx)
-                        .filter(|s| !s.is_empty())
-                        .map_or(agent.model.as_deref().unwrap_or(""), String::as_str),
-                    tag: extra_tags.get(idx).map_or(
-                        if agent.is_default {
-                            text::SLASH_TAG_DEFAULT
-                        } else {
-                            ""
-                        },
-                        String::as_str,
-                    ),
+                .visible()
+                .into_iter()
+                .map(|entry| CommandItem::Inline {
+                    label: if entry.agent.name.trim().is_empty() {
+                        entry.agent.id.as_str()
+                    } else {
+                        entry.agent.name.as_str()
+                    },
+                    preview: entry.agent.model.as_deref().unwrap_or(""),
+                    tag: if entry.agent.is_default {
+                        text::SLASH_TAG_DEFAULT
+                    } else {
+                        ""
+                    },
                 })
                 .collect()
         }
@@ -311,6 +331,80 @@ fn items_with_extra<'a>(
     }
 }
 
+fn build_agent_panel_model(panel: &crate::app::state::OpenClawAgentPanel) -> AgentPanelModel {
+    let mut labels = Vec::new();
+    let mut previews = Vec::new();
+    let mut tags = Vec::new();
+    let mut disabled = Vec::new();
+    let mut vis_to_filtered = Vec::new();
+    let mut filtered_to_vis = Vec::with_capacity(panel.filtered.len());
+    let mut last_gateway: Option<&str> = None;
+
+    for (filtered_idx, &entry_idx) in panel.filtered.iter().enumerate() {
+        let Some(entry) = panel.all_entries.get(entry_idx) else {
+            filtered_to_vis.push(0);
+            continue;
+        };
+        if last_gateway != Some(entry.gateway_id.as_str()) {
+            last_gateway = Some(entry.gateway_id.as_str());
+            labels.push(text::openclaw_agent_group_header(&entry.gateway_name));
+            previews.push(String::new());
+            tags.push(String::new());
+            disabled.push(true);
+            vis_to_filtered.push(None);
+        }
+
+        let is_current = panel.current.as_ref().is_some_and(|(gw_id, agent_id)| {
+            *gw_id == entry.gateway_id
+                && (entry.agent.id == *agent_id || entry.agent.name == *agent_id)
+        });
+        let dot = if is_current {
+            text::OPENCLAW_DOT_CONNECTED
+        } else {
+            text::OPENCLAW_DOT_OFFLINE
+        };
+        let name = if entry.agent.name.trim().is_empty() {
+            entry.agent.id.as_str()
+        } else {
+            entry.agent.name.as_str()
+        };
+        labels.push(format!("{dot} {name}"));
+        let model = entry
+            .agent
+            .model
+            .as_deref()
+            .filter(|m| !m.trim().is_empty());
+        let preview = match (entry.agent.id != name, model) {
+            (true, Some(m)) => format!("{} · {m}", entry.agent.id),
+            (true, None) => entry.agent.id.clone(),
+            (false, Some(m)) => m.to_string(),
+            (false, None) => String::new(),
+        };
+        previews.push(preview);
+        let tag = if is_current {
+            text::OPENCLAW_AGENT_ACTIVE_TAG.to_string()
+        } else if entry.agent.is_default {
+            text::SLASH_TAG_DEFAULT.to_string()
+        } else {
+            String::new()
+        };
+        tags.push(tag);
+        disabled.push(false);
+        let vis_idx = vis_to_filtered.len();
+        vis_to_filtered.push(Some(filtered_idx));
+        filtered_to_vis.push(vis_idx);
+    }
+
+    AgentPanelModel {
+        labels,
+        previews,
+        tags,
+        disabled,
+        vis_to_filtered,
+        filtered_to_vis,
+    }
+}
+
 /// 撤销动作文案（集中 `ui::text`）。
 fn action_label(action: crate::app::state::RewindAction) -> &'static str {
     use crate::app::state::RewindAction;
@@ -325,45 +419,28 @@ fn action_label(action: crate::app::state::RewindAction) -> &'static str {
     }
 }
 
-/// 当前面板的额外标签、主列文案与预览文案。
-fn panel_extras(panel: &crate::app::state::SlashPanel) -> (Vec<String>, Vec<String>, Vec<String>) {
+/// 当前面板的额外标签、主列文案与预览文案（`OpenClawAgent` 走 `build_agent_panel_model`）。
+fn panel_extras(
+    panel: &crate::app::state::SlashPanel,
+) -> (
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+    Option<AgentPanelModel>,
+) {
     match panel {
-        SlashPanel::Stop(stop) => (Vec::new(), Vec::new(), stop_tags(stop)),
+        SlashPanel::Stop(stop) => (Vec::new(), Vec::new(), stop_tags(stop), None),
         SlashPanel::OpenClawAgent(agent_panel) => {
-            let mut labels = Vec::with_capacity(agent_panel.entries.len());
-            let mut previews = Vec::with_capacity(agent_panel.entries.len());
-            let mut tags = Vec::with_capacity(agent_panel.entries.len());
-            for (idx, agent) in agent_panel.entries.iter().enumerate() {
-                let is_current = agent_panel.current == Some(idx);
-                let dot = if is_current {
-                    text::OPENCLAW_DOT_CONNECTED
-                } else {
-                    text::OPENCLAW_DOT_OFFLINE
-                };
-                let name = if agent.name.trim().is_empty() {
-                    agent.id.as_str()
-                } else {
-                    agent.name.as_str()
-                };
-                labels.push(format!("{dot} {name}"));
-                let model = agent.model.as_deref().filter(|m| !m.trim().is_empty());
-                let preview = match (agent.id != name, model) {
-                    (true, Some(m)) => format!("{} · {m}", agent.id),
-                    (true, None) => agent.id.clone(),
-                    (false, Some(m)) => m.to_string(),
-                    (false, None) => String::new(),
-                };
-                previews.push(preview);
-                let tag = if is_current {
-                    text::OPENCLAW_AGENT_ACTIVE_TAG.to_string()
-                } else if agent.is_default {
-                    text::SLASH_TAG_DEFAULT.to_string()
-                } else {
-                    String::new()
-                };
-                tags.push(tag);
+            if agent_panel.all_entries.is_empty() || agent_panel.is_filter_empty() {
+                (Vec::new(), Vec::new(), Vec::new(), None)
+            } else {
+                (
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Some(build_agent_panel_model(agent_panel)),
+                )
             }
-            (labels, previews, tags)
         }
         SlashPanel::OpenClawQueue(queue_panel) => {
             let mut labels = Vec::with_capacity(queue_panel.items.len());
@@ -380,9 +457,9 @@ fn panel_extras(panel: &crate::app::state::SlashPanel) -> (Vec<String>, Vec<Stri
                 };
                 tags.push(tag);
             }
-            (labels, previews, tags)
+            (labels, previews, tags, None)
         }
-        _ => (Vec::new(), Vec::new(), Vec::new()),
+        _ => (Vec::new(), Vec::new(), Vec::new(), None),
     }
 }
 
@@ -471,14 +548,19 @@ fn is_placeholder(panel: &crate::app::state::SlashPanel) -> bool {
         crate::app::state::SlashPanel::Report(_) => false,
         crate::app::state::SlashPanel::Mcp(p) => p.entries.is_empty() || p.is_filter_empty(),
         crate::app::state::SlashPanel::Permission(p) => p.is_filter_empty(),
-        crate::app::state::SlashPanel::OpenClawAgent(p) => p.entries.is_empty(),
+        crate::app::state::SlashPanel::OpenClawAgent(p) => {
+            p.all_entries.is_empty() || p.is_filter_empty()
+        }
         crate::app::state::SlashPanel::OpenClawTask(_) => false,
         crate::app::state::SlashPanel::OpenClawQueue(p) => p.items.is_empty(),
     }
 }
 
-/// 面板各可见行的置灰掩码（`/mcp` 的设置禁用行、停止/报告面板的不可用动作）。
-fn disabled_mask(panel: &crate::app::state::SlashPanel) -> Option<Vec<bool>> {
+/// 面板各可见行的置灰掩码（`/mcp` 的设置禁用行、停止/报告面板的不可用动作、`/agent` 分组头）。
+fn disabled_mask(
+    panel: &crate::app::state::SlashPanel,
+    agent_model: Option<&AgentPanelModel>,
+) -> Option<Vec<bool>> {
     match panel {
         crate::app::state::SlashPanel::Mcp(mcp) if !is_placeholder(panel) => Some(
             mcp.visible()
@@ -499,6 +581,9 @@ fn disabled_mask(panel: &crate::app::state::SlashPanel) -> Option<Vec<bool>> {
                 .map(|action| !report.enabled(*action))
                 .collect(),
         ),
+        crate::app::state::SlashPanel::OpenClawAgent(_) => {
+            agent_model.map(|model| model.disabled.clone())
+        }
         _ => None,
     }
 }
@@ -508,6 +593,7 @@ fn view<'a>(
     items: &'a [CommandItem<'a>],
     panel: &'a crate::app::state::SlashPanel,
     disabled: Option<&'a [bool]>,
+    agent_model: Option<&AgentPanelModel>,
     input: Rect,
     area: Rect,
 ) -> CommandPanelView<'a> {
@@ -632,13 +718,32 @@ fn view<'a>(
             .saturating_add(mention::PANEL_BORDER_ROWS)
             .saturating_add(mention::PANEL_FOOTER_ROWS),
     );
+    let active = agent_model
+        .and_then(|model| model.filtered_to_vis.get(window.active).copied())
+        .unwrap_or(window.active);
+    let current = match agent_model {
+        Some(model) => panel
+            .current_index()
+            .and_then(|fi| model.filtered_to_vis.get(fi).copied()),
+        None => panel.current_index(),
+    };
+    let window_anchor = Some(
+        agent_model
+            .and_then(|model| model.filtered_to_vis.get(window.anchor).copied())
+            .unwrap_or(window.anchor),
+    );
+    let window_start = match (window.viewport, agent_model) {
+        (Some(0), Some(_)) => Some(0),
+        (Some(vp), Some(model)) => Some(model.filtered_to_vis.get(vp).copied().unwrap_or(0)),
+        (other, _) => other,
+    };
     CommandPanelView {
         items,
-        active: window.active,
+        active,
         // 空态占位行时 current 越界，渲染侧按索引匹配不到，自然不画标记。
-        current: panel.current_index(),
-        window_anchor: Some(window.anchor),
-        window_start: window.viewport,
+        current,
+        window_anchor,
+        window_start,
         anchor_row: above,
         max_height: Some(cap),
         fixed_height: false,
@@ -672,22 +777,38 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
     }
     let input = super::input_rect(area, lx)?;
     let time_labels = history_time_labels(panel);
-    let (extra_labels, extra_previews, extra_tags) = panel_extras(panel);
+    let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel);
     let items = items_with_extra(
         panel,
         &time_labels,
         &extra_tags,
         &extra_labels,
         &extra_previews,
+        agent_model.as_ref(),
     );
-    let disabled = disabled_mask(panel);
-    command_panel::layout(
+    let disabled = disabled_mask(panel, agent_model.as_ref());
+    let mut panel_layout = command_panel::layout(
         area_of(input, area),
-        &view(&items, panel, disabled.as_deref(), input, area),
-    )
+        &view(
+            &items,
+            panel,
+            disabled.as_deref(),
+            agent_model.as_ref(),
+            input,
+            area,
+        ),
+    )?;
+    if let Some(model) = agent_model.as_ref() {
+        panel_layout.start = model
+            .vis_to_filtered
+            .get(panel_layout.start..)
+            .and_then(|slice| slice.iter().flatten().copied().next())
+            .unwrap_or(0);
+    }
+    Some(panel_layout)
 }
 
-/// `/` 命令面板命中：返回被点/悬停的条目索引；未命中返回 None。
+/// `/` 命令面板命中：返回被点/悬停的条目索引；未命中（含分组标题行）返回 None。
 pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usize> {
     if super::approval::visible(lx) {
         return None;
@@ -703,20 +824,32 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
     }
     let input = super::input_rect(area, lx)?;
     let time_labels = history_time_labels(panel);
-    let (extra_labels, extra_previews, extra_tags) = panel_extras(panel);
+    let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel);
     let items = items_with_extra(
         panel,
         &time_labels,
         &extra_tags,
         &extra_labels,
         &extra_previews,
+        agent_model.as_ref(),
     );
-    let disabled = disabled_mask(panel);
+    let disabled = disabled_mask(panel, agent_model.as_ref());
     let layout = command_panel::layout(
         area_of(input, area),
-        &view(&items, panel, disabled.as_deref(), input, area),
+        &view(
+            &items,
+            panel,
+            disabled.as_deref(),
+            agent_model.as_ref(),
+            input,
+            area,
+        ),
     )?;
-    command_panel::item_at(&layout, &items, column, row)
+    let hit = command_panel::item_at(&layout, &items, column, row)?;
+    match agent_model {
+        Some(model) => model.vis_to_filtered.get(hit).copied().flatten(),
+        None => Some(hit),
+    }
 }
 
 /// 绘制 `/` 命令面板（复用 `layout` 的矩形口径）。
@@ -755,18 +888,26 @@ pub(super) fn render_with_openclaw(
         return;
     };
     let time_labels = history_time_labels(panel);
-    let (extra_labels, extra_previews, extra_tags) = panel_extras(panel);
+    let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel);
     let items = items_with_extra(
         panel,
         &time_labels,
         &extra_tags,
         &extra_labels,
         &extra_previews,
+        agent_model.as_ref(),
     );
-    let disabled = disabled_mask(panel);
+    let disabled = disabled_mask(panel, agent_model.as_ref());
     command_panel::render(
         area_of(input, area),
         buf,
-        &view(&items, panel, disabled.as_deref(), input, area),
+        &view(
+            &items,
+            panel,
+            disabled.as_deref(),
+            agent_model.as_ref(),
+            input,
+            area,
+        ),
     );
 }

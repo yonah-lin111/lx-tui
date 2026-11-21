@@ -602,7 +602,7 @@ impl SlashPanel {
             Self::Report(panel) => panel.len(),
             Self::Mcp(panel) => panel.filtered.len(),
             Self::Permission(picker) => picker.candidate_count(),
-            Self::OpenClawAgent(panel) => panel.entries.len(),
+            Self::OpenClawAgent(panel) => panel.filtered.len(),
             Self::OpenClawTask(_) => 0,
             Self::OpenClawQueue(panel) => panel.items.len(),
         }
@@ -650,7 +650,7 @@ impl SlashPanel {
             Self::Report(_) => None,
             Self::Mcp(_) => None,
             Self::Permission(picker) => picker.current_index(),
-            Self::OpenClawAgent(panel) => panel.current,
+            Self::OpenClawAgent(panel) => panel.current_filtered_index(),
             Self::OpenClawTask(_) => None,
             Self::OpenClawQueue(_) => None,
         }

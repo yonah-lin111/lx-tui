@@ -12,25 +12,38 @@ use crate::openclaw::OpenClawHistoryPage;
 use crate::tiling::PaneId;
 
 use super::session::extract_agent_id_from_session_key;
-use super::{clamp_openclaw_title, format_openclaw_model_label, resolved_agent_id};
+use super::{
+    clamp_openclaw_title, format_openclaw_model_label, parse_openclaw_session_in_state,
+    resolved_agent_id,
+};
 
 /// 将 Gateway `chat.history` 分页投影为 `LxChat.messages` 与 `message_meta`，并恢复 `inFlightRun`。
 ///
 /// `silent = true` 时仅后台回填已有消息的 Gateway `entry_id` 与上下文用量，不重置消息视图或滚动位置。
 pub fn on_openclaw_history_loaded(
     state: &mut AppState,
+    gateway_id: &str,
     pane: PaneId,
     page: &OpenClawHistoryPage,
     silent: bool,
 ) -> bool {
-    let session_id = format_openclaw_session_id(&page.session_key);
+    let session_id = format_openclaw_session_id(gateway_id, &page.session_key);
     if silent {
+        let matches_bound = state.pane_anywhere(pane).is_some_and(|p| {
+            p.lx.chat.session_id.as_deref() == Some(session_id.as_str())
+                || p.lx
+                    .chat
+                    .session_id
+                    .as_deref()
+                    .and_then(|sid| parse_openclaw_session_in_state(state, sid))
+                    .is_some_and(|(gw, key)| gw == gateway_id && key == page.session_key)
+        });
         let Some(target) = state.pane_mut_anywhere(pane) else {
             return false;
         };
         if target.lx.entry != LxEntry::Automation
             || target.lx.chat.request.is_busy()
-            || target.lx.chat.session_id.as_deref() != Some(session_id.as_str())
+            || !matches_bound
         {
             return false;
         }
@@ -47,11 +60,8 @@ pub fn on_openclaw_history_loaded(
         return true;
     }
 
-    let session_row = state
-        .openclaw
-        .sessions
-        .iter()
-        .find(|s| s.key == page.session_key);
+    let gw_rt = state.openclaw.gateway(gateway_id);
+    let session_row = gw_rt.and_then(|gw| gw.sessions.iter().find(|s| s.key == page.session_key));
     let session_agent_id = session_row
         .and_then(|s| {
             s.agent_id
@@ -86,19 +96,25 @@ pub fn on_openclaw_history_loaded(
     let pane_agent_id = resolved_target_agent.clone().unwrap_or_else(|| {
         state
             .pane_anywhere(pane)
+            .filter(|p| super::resolved_gateway_id(state, &p.lx) == gateway_id)
             .map(|p| resolved_agent_id(state, &p.lx))
-            .unwrap_or_else(|| "main".to_string())
+            .unwrap_or_else(|| {
+                state
+                    .openclaw
+                    .default_agent_id_for(gateway_id, &state.openclaw_config)
+            })
     });
-    let agent_model = state
-        .openclaw
-        .agents
-        .iter()
-        .find(|a| a.id == pane_agent_id)
+    let agent_model = gw_rt
+        .and_then(|gw| gw.agents.iter().find(|a| a.id == pane_agent_id))
         .and_then(|a| a.model.clone());
     let prev_session_id = state
         .pane_anywhere(pane)
         .and_then(|p| p.lx.chat.session_id.clone());
-    let switching_session = prev_session_id.as_deref() != Some(session_id.as_str());
+    let switching_session = prev_session_id.as_deref() != Some(session_id.as_str())
+        && prev_session_id
+            .as_deref()
+            .and_then(|sid| parse_openclaw_session_in_state(state, sid))
+            != Some((gateway_id.to_string(), page.session_key.as_str()));
     let pane_model_override = page.model.clone().or_else(|| {
         (!switching_session)
             .then(|| {
@@ -123,25 +139,42 @@ pub fn on_openclaw_history_loaded(
                 .or(inferred_agent.as_deref())
                 .unwrap_or(&pane_agent_id);
             let msg_model = item.model.as_deref().or(fallback_model.as_deref());
-            format_openclaw_model_label(state, msg_agent, item.provider.as_deref(), msg_model)
+            format_openclaw_model_label(
+                state,
+                gateway_id,
+                msg_agent,
+                item.provider.as_deref(),
+                msg_model,
+            )
         })
         .collect();
     let in_flight_agent = inferred_agent.as_deref().unwrap_or(&pane_agent_id);
-    let in_flight_model_label =
-        format_openclaw_model_label(state, in_flight_agent, None, fallback_model.as_deref());
+    let in_flight_model_label = format_openclaw_model_label(
+        state,
+        gateway_id,
+        in_flight_agent,
+        None,
+        fallback_model.as_deref(),
+    );
 
-    let mut agent_changed = false;
+    let mut target_changed = false;
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
+    target.lx.openclaw.pending_load_gateway_id = None;
     target.lx.openclaw.pending_load_session_key = None;
     target.lx.openclaw.pending_load_agent_id = None;
+    target.lx.openclaw.pending_load_fallback_create = false;
     target.lx.openclaw.history_has_more = page.has_more;
+    if target.lx.openclaw.selected_gateway != gateway_id {
+        target.lx.openclaw.selected_gateway = gateway_id.to_string();
+        target_changed = true;
+    }
     if let Some(agent_id) = resolved_target_agent
         && target.lx.openclaw.selected_agent != agent_id
     {
         target.lx.openclaw.selected_agent = agent_id;
-        agent_changed = true;
+        target_changed = true;
     }
     target.lx.chat.loading_session = false;
     target.lx.chat.session_id = Some(session_id.clone());
@@ -423,16 +456,19 @@ pub fn on_openclaw_history_loaded(
     }
 
     target.lx.chat.follow_bottom = true;
-    state.openclaw.unread_sessions.remove(&page.session_key);
-    if agent_changed {
+    if let Some(gw) = state.openclaw.gateway_mut(gateway_id) {
+        gw.unread_sessions.remove(&page.session_key);
+    }
+    if target_changed {
         super::sync_openclaw_mention_for_pane(state, pane);
-        if state.openclaw.is_connected() {
+        if state.openclaw.is_connected_for(gateway_id) {
             let new_agent = state
                 .pane_anywhere(pane)
                 .map(|p| p.lx.openclaw.selected_agent.clone())
                 .filter(|s| !s.is_empty());
             if new_agent.is_some() {
                 state.effects.push(Effect::OpenClawRefreshMentionCatalog {
+                    gateway_id: gateway_id.to_string(),
                     agent_id: new_agent,
                 });
             }

@@ -446,6 +446,7 @@ async fn wait_for_hello_ok(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn classify_connect_error(
     code: &str,
     message: &str,

@@ -4,6 +4,7 @@ use ratatui::layout::Rect;
 
 use crate::app::state::{Lx, LxEntry, OpenClawRuntimeState};
 use crate::config::openclaw::OpenClawSettings;
+use crate::openclaw::OpenClawConnStatus;
 
 use super::brand::{self, OpenClawGuideAction};
 use super::openclaw_tasks::{self, OpenClawTaskHit};
@@ -27,7 +28,16 @@ pub(crate) fn current_epoch_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// 命中测试：Automation 欢迎页未连接态，坐标落在引导卡快捷按钮内则返回动作。
+fn pane_gateway_id(lx: &Lx, openclaw: &OpenClawRuntimeState, config: &OpenClawSettings) -> String {
+    let gw = lx.openclaw.selected_gateway.trim();
+    if gw.is_empty() {
+        openclaw.default_gateway_id(config)
+    } else {
+        gw.to_string()
+    }
+}
+
+/// 命中测试：Automation 欢迎页当前绑定主机未连接态，坐标落在引导卡快捷按钮内则返回动作。
 pub(crate) fn openclaw_guide_hit(
     area: Rect,
     lx: &Lx,
@@ -36,7 +46,12 @@ pub(crate) fn openclaw_guide_hit(
     column: u16,
     row: u16,
 ) -> Option<OpenClawGuideAction> {
-    if lx.entry != LxEntry::Automation || openclaw.is_connected() {
+    if lx.entry != LxEntry::Automation {
+        return None;
+    }
+    let gateway_id = pane_gateway_id(lx, openclaw, config);
+    let gw_status = openclaw.status_for(&gateway_id);
+    if matches!(gw_status, OpenClawConnStatus::Connected) {
         return None;
     }
     let ctx = OpenClawUiContext {
@@ -45,10 +60,45 @@ pub(crate) fn openclaw_guide_hit(
         now_ms: current_epoch_ms(),
     };
     let inv = layout_with_openclaw(area, lx, Some(ctx)).inventory?;
-    let (_, hits) = brand::place_openclaw_guide(inv, &openclaw.status);
+    let (_, hits) = brand::place_openclaw_guide(inv, gw_status);
     hits.into_iter()
         .find(|hit| hit.rect.contains((column, row).into()))
         .map(|hit| hit.action)
+}
+
+/// 命中测试：Automation 底栏左侧 `Host / Agent` 标签。
+pub(crate) fn openclaw_agent_pill_hit(
+    area: Rect,
+    lx: &Lx,
+    openclaw: &OpenClawRuntimeState,
+    config: &OpenClawSettings,
+    column: u16,
+    row: u16,
+) -> bool {
+    let ctx = OpenClawUiContext {
+        runtime: openclaw,
+        config,
+        now_ms: current_epoch_ms(),
+    };
+    openclaw_agent_pill_hit_with_ctx(area, lx, ctx, column, row)
+}
+
+/// 携带显式上下文的底栏 `Host / Agent` 标签命中测试（供单测做确定性坐标校验）。
+pub(crate) fn openclaw_agent_pill_hit_with_ctx(
+    area: Rect,
+    lx: &Lx,
+    ctx: OpenClawUiContext<'_>,
+    column: u16,
+    row: u16,
+) -> bool {
+    if lx.entry != LxEntry::Automation || lx.task.is_some() || lx.ask.is_some() {
+        return false;
+    }
+    let Some(bar) = layout_with_openclaw(area, lx, Some(ctx)).bottom_bar else {
+        return false;
+    };
+    status::openclaw_agent_pill_rect(bar, lx, Some(ctx))
+        .is_some_and(|rect| rect.contains((column, row).into()))
 }
 
 /// 命中测试：Automation 底栏右侧心跳/活动指示器。
@@ -79,7 +129,7 @@ pub(crate) fn openclaw_status_indicator_hit_with_ctx(
     if lx.entry != LxEntry::Automation || lx.task.is_some() || lx.ask.is_some() {
         return false;
     }
-    let Some(bar) = layout(area, lx).bottom_bar else {
+    let Some(bar) = layout_with_openclaw(area, lx, Some(ctx)).bottom_bar else {
         return false;
     };
     status::openclaw_indicator_rect(bar, lx, Some(ctx))

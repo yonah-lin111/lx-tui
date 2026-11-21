@@ -1,6 +1,7 @@
-//! `lx` 页入口（Native / Hybrid / Automation / Web）、AI Web 站点与 OpenClaw Agent 切换。
+//! `lx` 页入口（Native / Hybrid / Automation / Web）、AI Web 站点与 OpenClaw 主机/Agent 切换。
 
 use crate::app::state::AppState;
+use crate::config::openclaw::LOCAL_GATEWAY_ID;
 use crate::tiling::PaneId;
 
 /// 切换 lx 页选中入口（仅鼠标点击触发）；跨任意入口切换均隔离旧模式会话并重置瞬态。
@@ -21,9 +22,28 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
     {
         let _ = super::super::chat::stop_stream(state, id);
     }
-    let default_agent = state.openclaw.default_agent_id(&state.openclaw_config);
-    let openclaw_connected = state.openclaw.is_connected();
-    let mut refresh_agent_catalog: Option<String> = None;
+
+    let default_gw = state.openclaw.default_gateway_id(&state.openclaw_config);
+    let target_gw = state
+        .pane_anywhere(id)
+        .map(|pane| {
+            let gw = pane.lx.openclaw.selected_gateway.trim();
+            if gw.is_empty()
+                || (pane.lx.openclaw.selected_agent.trim().is_empty()
+                    && pane.lx.chat.session_id.is_none()
+                    && gw == LOCAL_GATEWAY_ID)
+            {
+                default_gw.clone()
+            } else {
+                gw.to_string()
+            }
+        })
+        .unwrap_or_else(|| default_gw.clone());
+    let default_agent = state
+        .openclaw
+        .default_agent_id_for(&target_gw, &state.openclaw_config);
+    let openclaw_connected = state.openclaw.is_connected_for(&target_gw);
+    let mut refresh_agent_catalog: Option<(String, String)> = None;
 
     if let Some(pane) = state.pane_mut_anywhere(id) {
         pane.lx.text_paste_cancel();
@@ -62,20 +82,23 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
                 pane.lx
                     .mention_force_tab(crate::app::prompt::MentionTab::Files);
                 pane.lx.refresh_refer_panel();
+                pane.lx.openclaw.selected_gateway = target_gw.clone();
                 if pane.lx.openclaw.selected_agent.trim().is_empty() {
                     pane.lx.openclaw.selected_agent = default_agent;
                 }
                 if openclaw_connected {
-                    refresh_agent_catalog = Some(pane.lx.openclaw.selected_agent.clone());
+                    refresh_agent_catalog =
+                        Some((target_gw, pane.lx.openclaw.selected_agent.clone()));
                 }
             }
             _ => {}
         }
     }
-    if let Some(agent_id) = refresh_agent_catalog {
+    if let Some((gateway_id, agent_id)) = refresh_agent_catalog {
         state
             .effects
             .push(crate::app::effects::Effect::OpenClawRefreshMentionCatalog {
+                gateway_id,
                 agent_id: Some(agent_id),
             });
     }
@@ -87,15 +110,21 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
     super::super::workspace::mark_pane_layout_dirty(state, id);
 }
 
-/// 切换 `Automation` 模式下选中的 OpenClaw Agent，按需重置当前会话并刷新 `@` 引用目录。
-pub fn set_openclaw_agent(state: &mut AppState, pane: PaneId, agent_id: String) {
-    let trimmed = agent_id.trim().to_string();
-    if trimmed.is_empty() {
+/// 原子切换 `Automation` 窗格绑定的 `(gateway_id, agent_id)`：安全停流、重置会话瞬态并刷新该主机目录。
+pub fn set_openclaw_target(state: &mut AppState, pane: PaneId, gateway_id: &str, agent_id: &str) {
+    let gw = gateway_id.trim();
+    let gw = if gw.is_empty() {
+        state.openclaw.default_gateway_id(&state.openclaw_config)
+    } else {
+        gw.to_string()
+    };
+    let agent = agent_id.trim().to_string();
+    if agent.is_empty() {
         return;
     }
-    let changed = state
-        .pane_anywhere(pane)
-        .is_some_and(|p| p.lx.openclaw.selected_agent != trimmed);
+    let changed = state.pane_anywhere(pane).is_some_and(|p| {
+        p.lx.openclaw.selected_gateway != gw || p.lx.openclaw.selected_agent != agent
+    });
     if !changed {
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.slash = None;
@@ -109,7 +138,8 @@ pub fn set_openclaw_agent(state: &mut AppState, pane: PaneId, agent_id: String) 
         let _ = super::super::chat::stop_stream(state, pane);
     }
     if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.lx.openclaw.selected_agent = trimmed.clone();
+        target.lx.openclaw.selected_gateway = gw.clone();
+        target.lx.openclaw.selected_agent = agent.clone();
         target.lx.slash = None;
         target.lx.chat.reset_session_view();
         target.lx.openclaw.reset_session();
@@ -121,17 +151,27 @@ pub fn set_openclaw_agent(state: &mut AppState, pane: PaneId, agent_id: String) 
         target.lx.ask = None;
         target.lx.approvals.clear();
     }
-    if state.openclaw.is_connected() {
+    if state.openclaw.is_connected_for(&gw) {
         state
             .effects
             .push(crate::app::effects::Effect::OpenClawRefreshMentionCatalog {
-                agent_id: Some(trimmed),
+                gateway_id: gw,
+                agent_id: Some(agent),
             });
     }
     super::super::chat::openclaw::sync_openclaw_mention_for_pane(state, pane);
     super::super::selection::clear_lx_selection_for(state, pane);
     super::super::chat::refresh_lx_status(state, pane);
     super::super::workspace::mark_pane_layout_dirty(state, pane);
+}
+
+/// 在当前绑定的主机内切换 `Automation` 选中的 OpenClaw Agent。
+pub fn set_openclaw_agent(state: &mut AppState, pane: PaneId, agent_id: String) {
+    let gw = state
+        .pane_anywhere(pane)
+        .map(|p| super::super::chat::openclaw::resolved_gateway_id(state, &p.lx))
+        .unwrap_or_else(|| state.openclaw.default_gateway_id(&state.openclaw_config));
+    set_openclaw_target(state, pane, &gw, &agent_id);
 }
 
 /// 切换 AI Web 目标站点；切换站点时停止在途流、清空跨站点残留会话与编辑态，并更新底部状态行。
