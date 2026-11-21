@@ -206,31 +206,6 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         *dirty = true;
         return;
     }
-    let openclaw_task_hit = state.pane_anywhere(pane).and_then(|target| {
-        ui::main_content::lx::openclaw_task_panel_hit(
-            inner,
-            &target.lx,
-            &state.openclaw,
-            &state.openclaw_config,
-            mouse.column,
-            mouse.row,
-        )
-    });
-    if let Some(hit) = openclaw_task_hit {
-        match hit {
-            ui::main_content::lx::OpenClawTaskHit::Tab(tab) => {
-                update::select_openclaw_task_tab(state, pane, tab);
-            }
-            ui::main_content::lx::OpenClawTaskHit::ToggleScope => {
-                update::toggle_openclaw_task_scope(state, pane);
-            }
-            ui::main_content::lx::OpenClawTaskHit::Row(index) => {
-                update::click_openclaw_task_row(state, pane, index);
-            }
-        }
-        *dirty = true;
-        return;
-    }
     // 浮层边界拦截：点击落在任一已打开命令面板矩形内（如顶栏蓝色横线、
     // 空态占位行或滚动条列）时直接吞掉，绝不穿透到底层入口、历史或文本选区。
     if state.pane_anywhere(pane).is_some_and(|target| {
@@ -266,6 +241,13 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         *dirty = true;
         return;
     }
+    let oc_ctx = ui::main_content::lx::OpenClawUiContext {
+        runtime: &state.openclaw,
+        config: &state.openclaw_config,
+        now_ms: ui::main_content::lx::current_epoch_ms(),
+        notice_count: state.openclaw_notices.len(),
+        notice_has_failure: state.openclaw_notices.iter().any(|n| n.kind.is_failure()),
+    };
     let site = state.pane_anywhere(pane).and_then(|target| {
         ui::main_content::lx::ai_web_site_hit(inner, &target.lx, mouse.column, mouse.row)
     });
@@ -273,11 +255,7 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         ui::main_content::lx::entry_hit_with_openclaw(
             inner,
             &target.lx,
-            Some(ui::main_content::lx::OpenClawUiContext {
-                runtime: &state.openclaw,
-                config: &state.openclaw_config,
-                now_ms: ui::main_content::lx::current_epoch_ms(),
-            }),
+            Some(oc_ctx),
             mouse.column,
             mouse.row,
         )
@@ -292,12 +270,29 @@ pub(super) fn handle_lx_pane_mouse_down_left(
             mouse.row,
         )
     });
-    let openclaw_status = state.pane_anywhere(pane).is_some_and(|target| {
-        ui::main_content::lx::openclaw_status_indicator_hit(
+    let openclaw_agent_pill = state.pane_anywhere(pane).is_some_and(|target| {
+        ui::main_content::lx::openclaw_agent_pill_hit_with_ctx(
             inner,
             &target.lx,
-            &state.openclaw,
-            &state.openclaw_config,
+            oc_ctx,
+            mouse.column,
+            mouse.row,
+        )
+    });
+    let openclaw_notice = state.pane_anywhere(pane).is_some_and(|target| {
+        ui::main_content::lx::openclaw_notice_hit_with_ctx(
+            inner,
+            &target.lx,
+            oc_ctx,
+            mouse.column,
+            mouse.row,
+        )
+    });
+    let openclaw_status = state.pane_anywhere(pane).is_some_and(|target| {
+        ui::main_content::lx::openclaw_status_indicator_hit_with_ctx(
+            inner,
+            &target.lx,
+            oc_ctx,
             mouse.column,
             mouse.row,
         )
@@ -321,9 +316,20 @@ pub(super) fn handle_lx_pane_mouse_down_left(
                 update::auto_detect_openclaw(state, pane);
             }
             ui::main_content::lx::OpenClawGuideAction::Retry => {
+                let gateway_id = state
+                    .pane_anywhere(pane)
+                    .map(|target| {
+                        let gw = target.lx.openclaw.selected_gateway.trim();
+                        if gw.is_empty() {
+                            state.openclaw.default_gateway_id(&state.openclaw_config)
+                        } else {
+                            gw.to_string()
+                        }
+                    })
+                    .unwrap_or_else(|| state.openclaw.default_gateway_id(&state.openclaw_config));
                 state
                     .effects
-                    .push(crate::app::effects::Effect::OpenClawReconnect);
+                    .push(crate::app::effects::Effect::OpenClawReconnect { gateway_id });
             }
             ui::main_content::lx::OpenClawGuideAction::OpenSettings => {
                 state
@@ -332,21 +338,38 @@ pub(super) fn handle_lx_pane_mouse_down_left(
             }
         }
         update::clear_lx_selection(state);
-    } else if openclaw_status {
-        if state.openclaw.is_connected() {
-            let already_open = state.pane_anywhere(pane).is_some_and(|target| {
-                matches!(
-                    target.lx.slash,
-                    Some(crate::app::state::SlashPanel::OpenClawTask(_))
-                )
-            });
-            if already_open {
-                if let Some(target) = state.pane_mut_anywhere(pane) {
-                    target.lx.slash = None;
-                }
-            } else {
-                update::open_tasks_panel(state, pane, None);
+    } else if openclaw_agent_pill {
+        let already_open = state.pane_anywhere(pane).is_some_and(|target| {
+            matches!(
+                target.lx.slash,
+                Some(crate::app::state::SlashPanel::OpenClawAgent(_))
+            )
+        });
+        if already_open {
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                target.lx.slash = None;
             }
+        } else {
+            update::open_agent_picker(state, pane);
+        }
+        update::clear_lx_selection(state);
+    } else if openclaw_notice {
+        update::open_openclaw_notice_modal(state, Some(pane));
+        update::clear_lx_selection(state);
+    } else if openclaw_status {
+        let pane_gw = state
+            .pane_anywhere(pane)
+            .map(|target| {
+                let gw = target.lx.openclaw.selected_gateway.trim();
+                if gw.is_empty() {
+                    state.openclaw.default_gateway_id(&state.openclaw_config)
+                } else {
+                    gw.to_string()
+                }
+            })
+            .unwrap_or_else(|| state.openclaw.default_gateway_id(&state.openclaw_config));
+        if state.openclaw.is_connected_for(&pane_gw) {
+            update::open_tasks_panel(state, pane, None);
         } else {
             state
                 .effects
@@ -460,11 +483,9 @@ pub(super) fn handle_lx_ctrl_right_click(
     if state.overlay.is_some() || !mouse.modifiers.contains(KeyModifiers::CONTROL) {
         return false;
     }
-    // 排除全局 Toast、顶部提醒横幅与窗格内 lx Toast 覆盖区域，防止浮层穿透。
+    // 排除全局 Toast 与窗格内 lx Toast 覆盖区域，防止浮层穿透。
     if ui::toast::rect(state, view, rects, *screen, config)
         .is_some_and(|toast| toast.contains((mouse.column, mouse.row).into()))
-        || ui::openclaw_alert_rect(*screen, state)
-            .is_some_and(|alert| alert.contains((mouse.column, mouse.row).into()))
         || lx_toast_at(rects, state, mouse.column, mouse.row).is_some()
     {
         return false;

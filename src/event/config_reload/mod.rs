@@ -48,6 +48,32 @@ impl FileStamp {
     }
 }
 
+/// 磁盘热重载会整份替换 `openclaw_config`；若异步落盘尚未完成，保留刚颁发且仍连通的
+/// 内存 `device_token`，避免握手成功后被磁盘旧值（空）回滚并触发无效重连。
+/// 仅在同 ID 且 `gateway_url` 未变时保留：用户改 URL 或显式清空令牌仍以磁盘为准。
+fn preserve_inflight_device_tokens(
+    state: &AppState,
+    next: &mut crate::config::openclaw::OpenClawSettings,
+) {
+    for profile in &mut next.gateways {
+        if !profile.device_token.is_empty() {
+            continue;
+        }
+        let Some(current) = state.openclaw_config.gateway(&profile.id) else {
+            continue;
+        };
+        if current.gateway_url != profile.gateway_url || current.device_token.is_empty() {
+            continue;
+        }
+        let connected = state.openclaw.gateway(&profile.id).is_some_and(|runtime| {
+            runtime.status == crate::openclaw::OpenClawConnStatus::Connected
+        });
+        if connected {
+            profile.device_token = current.device_token.clone();
+        }
+    }
+}
+
 /// 待监控的磁盘配置文件路径集合（生产从默认数据目录推导，测试注入临时目录）。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ConfigPaths {
@@ -403,6 +429,8 @@ impl DiskConfigWatcher {
         };
         match crate::config::openclaw::load_openclaw_from(path) {
             Ok(next) => {
+                let mut next = next;
+                preserve_inflight_device_tokens(state, &mut next);
                 let changed = state.openclaw_config != next;
                 if changed {
                     state.openclaw_config = next;
@@ -411,6 +439,11 @@ impl DiskConfigWatcher {
                             &state.openclaw_config,
                         );
                     state.openclaw.used_auto_detect = used_auto_detect;
+                    state
+                        .openclaw
+                        .prune_unconfigured_gateways(&state.openclaw_config);
+                    update::reconcile_removed_openclaw_gateways(state);
+                    update::refresh_all_lx_status(state);
                     streams.reconfigure_openclaw(state.openclaw_config.clone());
                 }
                 changed

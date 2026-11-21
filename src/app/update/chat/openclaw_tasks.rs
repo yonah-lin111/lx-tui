@@ -1,24 +1,22 @@
-//! OpenClaw 3 标签 `/tasks` 面板、焦点感知提醒通知路由与顶部横幅一键跳转。
+//! OpenClaw 3 标签管控模态（Tasks / Schedule / Agents）、多主机作用域聚合与焦点感知通知路由。
 
-use std::time::{Duration, Instant};
-
-use crate::app::actions::LxInput;
+use crate::app::actions::OverlayKey;
 use crate::app::effects::Effect;
+use crate::app::overlay::openclaw_notice::OpenClawNoticeHit;
+use crate::app::overlay::{OpenClawTasksDialog, Overlay};
 use crate::app::state::openclaw::is_active_task_status;
 use crate::app::state::{
-    AppState, FocusedContainer, LxEntry, OpenClawAlert, OpenClawTaskPanel, OpenClawTaskScope,
-    OpenClawTaskTab, PaneView, SlashPanel, format_openclaw_session_id,
+    AppState, FocusedContainer, LxEntry, MAX_OPENCLAW_NOTICES, OpenClawNotice, OpenClawNoticeKind,
+    OpenClawTaskTab, PaneView, format_openclaw_session_id,
 };
-use crate::app::toast::{Toast, ToastKind};
 use crate::openclaw::{OpenClawAgentInfo, OpenClawCronJob, OpenClawTaskRow};
 use crate::tiling::PaneId;
+use crate::ui::overlay::TasksModalHit;
 use crate::ui::text;
 
-use super::openclaw::resolved_agent_id;
+use super::openclaw::{parse_openclaw_session_in_state, resolved_agent_id, resolved_gateway_id};
 
-const ALERT_TTL: Duration = Duration::from_secs(12);
-
-/// 打开 3 标签 `/tasks` 面板（或从底栏心跳指示器点击打开）。
+/// 打开 OpenClaw 3 标签管控居中模态（向全部已连接主机并发刷新任务与定时列表）。
 pub fn open_tasks_panel(
     state: &mut AppState,
     pane: PaneId,
@@ -27,327 +25,362 @@ pub fn open_tasks_panel(
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    let panel = OpenClawTaskPanel {
-        active_tab: initial_tab.unwrap_or_default(),
-        ..Default::default()
-    };
-    target.lx.slash = Some(SlashPanel::OpenClawTask(Box::new(panel)));
-    if state.openclaw.is_connected() {
-        state.effects.push(Effect::OpenClawRefreshTasksAndCron);
+    target.lx.slash = None;
+    state.overlay = Some(Overlay::OpenClawTasks(OpenClawTasksDialog::new(
+        pane,
+        initial_tab.unwrap_or_default(),
+    )));
+    let connected_gws: Vec<String> = state
+        .openclaw
+        .ordered_gateway_ids(&state.openclaw_config)
+        .into_iter()
+        .filter(|gw| state.openclaw.is_connected_for(gw))
+        .collect();
+    for gateway_id in connected_gws {
+        state
+            .effects
+            .push(Effect::OpenClawRefreshTasksAndCron { gateway_id });
     }
     true
 }
 
-/// 鼠标点击切换 `/tasks` 面板标签页。
-pub fn select_openclaw_task_tab(state: &mut AppState, pane: PaneId, tab: OpenClawTaskTab) -> bool {
-    let Some(target) = state.pane_mut_anywhere(pane) else {
+/// 悬停更新 OpenClaw 管控模态中的条目/标签/作用域轻高亮（不移动 `selected` 也不滚动视口）。
+pub fn hover_openclaw_tasks(
+    state: &mut AppState,
+    row: Option<usize>,
+    tab: Option<OpenClawTaskTab>,
+    scope: bool,
+) -> bool {
+    let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() else {
         return false;
     };
-    let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut() else {
-        return false;
-    };
-    if panel.active_tab != tab {
-        panel.active_tab = tab;
-        panel.selected = 0;
-        panel.window = Default::default();
-        panel.expanded_cron_job_id = None;
-    }
-    panel.confirm_delete_cron_id = None;
-    true
+    let changed =
+        dialog.hovered_row != row || dialog.hovered_tab != tab || dialog.hovered_scope != scope;
+    dialog.hovered_row = row;
+    dialog.hovered_tab = tab;
+    dialog.hovered_scope = scope;
+    changed
 }
 
-/// 鼠标点击切换 `/tasks` 面板过滤作用域（当前 Agent / 全部）。
-pub fn toggle_openclaw_task_scope(state: &mut AppState, pane: PaneId) -> bool {
-    let Some(target) = state.pane_mut_anywhere(pane) else {
+/// 鼠标滚轮滚动 OpenClaw 管控模态视口（不循环、不拖动 `selected`）。
+pub fn scroll_openclaw_tasks(
+    state: &mut AppState,
+    base_start: usize,
+    delta: isize,
+    max_scroll: usize,
+) -> bool {
+    let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() else {
         return false;
     };
-    let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut() else {
-        return false;
-    };
-    panel.scope = panel.scope.toggle();
-    panel.selected = 0;
-    panel.window = Default::default();
-    panel.confirm_delete_cron_id = None;
-    panel.expanded_cron_job_id = None;
-    true
+    dialog.scroll_viewport(base_start, delta, max_scroll)
 }
 
-/// 鼠标点击 `/tasks` 面板条目行：未选中则选中该行；若已选中则按 Enter 激活该条目。
-pub fn click_openclaw_task_row(state: &mut AppState, pane: PaneId, index: usize) -> bool {
-    let Some(panel_snapshot) = state.pane_anywhere(pane).and_then(|p| {
-        let SlashPanel::OpenClawTask(panel) = p.lx.slash.as_ref()? else {
-            return None;
-        };
-        Some((**panel).clone())
+/// 滚动条直接定位 OpenClaw 管控模态视口（不拖动 `selected`）。
+pub fn set_openclaw_tasks_scroll(state: &mut AppState, target: usize, max_scroll: usize) -> bool {
+    let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() else {
+        return false;
+    };
+    dialog.set_viewport(target, max_scroll)
+}
+
+/// 处理 OpenClaw 管控模态内的鼠标点击命中。
+pub fn apply_openclaw_tasks_hit(
+    state: &mut AppState,
+    hit: TasksModalHit,
+    current_start: usize,
+    max_scroll: usize,
+) -> bool {
+    let Some(dialog_snapshot) = (match state.overlay.as_ref() {
+        Some(Overlay::OpenClawTasks(dialog)) => Some(dialog.clone()),
+        _ => None,
     }) else {
         return false;
     };
-    let len = tab_item_count(state, pane, &panel_snapshot);
-    if index >= len {
-        return false;
+    let pane = dialog_snapshot.source_pane;
+    match hit {
+        TasksModalHit::Outside => {
+            state.overlay = None;
+            true
+        }
+        _ if state.pane_anywhere(pane).is_none() => {
+            // 源窗格已关闭：模态失去指代，直接关闭而不是对着不存在的窗格执行操作。
+            state.overlay = None;
+            true
+        }
+        TasksModalHit::InsideBlank => false,
+        TasksModalHit::Tab(tab) => {
+            let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() else {
+                return false;
+            };
+            dialog.switch_tab(tab)
+        }
+        TasksModalHit::ToggleScope => {
+            let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() else {
+                return false;
+            };
+            dialog.toggle_scope();
+            true
+        }
+        TasksModalHit::ScrollbarTrack { ratio } => {
+            let target = ((max_scroll as f32) * ratio.clamp(0.0, 1.0)).round() as usize;
+            set_openclaw_tasks_scroll(state, target, max_scroll)
+        }
+        TasksModalHit::Row(index) => {
+            let len = tab_item_count(state, pane, &dialog_snapshot);
+            if index >= len {
+                return false;
+            }
+            if dialog_snapshot.selected == index {
+                return activate_selected_item(state, pane, &dialog_snapshot);
+            }
+            let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() else {
+                return false;
+            };
+            dialog.select_row_keep_viewport(index, len, current_start)
+        }
     }
-    if panel_snapshot.selected == index {
-        return activate_selected_item(state, pane, &panel_snapshot);
-    }
-    if let Some(target) = state.pane_mut_anywhere(pane)
-        && let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut()
-    {
-        panel.selected = index;
-        panel.window.set_active(index);
-        panel.confirm_delete_cron_id = None;
-    }
-    true
 }
 
-/// 当前面板状态下 `Tasks` 标签可见的任务切片。
+fn pane_target(state: &AppState, pane: PaneId) -> (String, String) {
+    state
+        .pane_anywhere(pane)
+        .map(|p| {
+            (
+                resolved_gateway_id(state, &p.lx),
+                resolved_agent_id(state, &p.lx),
+            )
+        })
+        .unwrap_or_else(|| {
+            let gw = state.openclaw.default_gateway_id(&state.openclaw_config);
+            let agent = state
+                .openclaw
+                .default_agent_id_for(&gw, &state.openclaw_config);
+            (gw, agent)
+        })
+}
+
+/// 当前弹窗状态下 `Tasks` 标签可见的 `(gateway_id, task)` 切片。
 pub fn visible_tasks<'a>(
     state: &'a AppState,
     pane: PaneId,
-    panel: &OpenClawTaskPanel,
-) -> Vec<&'a OpenClawTaskRow> {
-    let agent = state
-        .pane_anywhere(pane)
-        .map(|p| resolved_agent_id(state, &p.lx))
-        .unwrap_or_else(|| "main".to_string());
+    dialog: &OpenClawTasksDialog,
+) -> Vec<(&'a str, &'a OpenClawTaskRow)> {
+    let (gw, agent) = pane_target(state, pane);
     state
         .openclaw
-        .tasks
-        .iter()
-        .filter(|task| {
-            panel.scope == OpenClawTaskScope::All
-                || task.agent_id.as_deref() == Some(agent.as_str())
-        })
-        .collect()
+        .scoped_tasks(&state.openclaw_config, dialog.scope, &gw, &agent)
 }
 
-/// 当前面板状态下 `Schedule` 标签可见的 Cron 任务切片。
+/// 当前弹窗状态下 `Schedule` 标签可见的 `(gateway_id, cron_job)` 切片。
 pub fn visible_cron_jobs<'a>(
     state: &'a AppState,
     pane: PaneId,
-    panel: &OpenClawTaskPanel,
-) -> Vec<&'a OpenClawCronJob> {
-    let agent = state
-        .pane_anywhere(pane)
-        .map(|p| resolved_agent_id(state, &p.lx))
-        .unwrap_or_else(|| "main".to_string());
+    dialog: &OpenClawTasksDialog,
+) -> Vec<(&'a str, &'a OpenClawCronJob)> {
+    let (gw, agent) = pane_target(state, pane);
     state
         .openclaw
-        .cron_jobs
-        .iter()
-        .filter(|job| {
-            panel.scope == OpenClawTaskScope::All || job.agent_id.as_deref() == Some(agent.as_str())
-        })
-        .collect()
+        .scoped_cron_jobs(&state.openclaw_config, dialog.scope, &gw, &agent)
 }
 
-/// 当前面板状态下 `Agents` 标签可见的 Agent 列表。
+/// 当前弹窗状态下 `Agents` 标签可见的 `(gateway_id, agent)` 列表。
 pub fn visible_agents<'a>(
     state: &'a AppState,
     pane: PaneId,
-    panel: &OpenClawTaskPanel,
-) -> Vec<&'a OpenClawAgentInfo> {
-    let agent_id = state
-        .pane_anywhere(pane)
-        .map(|p| resolved_agent_id(state, &p.lx))
-        .unwrap_or_else(|| "main".to_string());
+    dialog: &OpenClawTasksDialog,
+) -> Vec<(&'a str, &'a OpenClawAgentInfo)> {
+    let (gw, agent) = pane_target(state, pane);
     state
         .openclaw
-        .agents
-        .iter()
-        .filter(|a| panel.scope == OpenClawTaskScope::All || a.id == agent_id)
-        .collect()
+        .scoped_agents(&state.openclaw_config, dialog.scope, &gw, &agent)
 }
 
-fn tab_item_count(state: &AppState, pane: PaneId, panel: &OpenClawTaskPanel) -> usize {
-    match panel.active_tab {
-        OpenClawTaskTab::Tasks => visible_tasks(state, pane, panel).len(),
-        OpenClawTaskTab::Schedule => visible_cron_jobs(state, pane, panel).len(),
-        OpenClawTaskTab::Agents => visible_agents(state, pane, panel).len(),
+fn tab_item_count(state: &AppState, pane: PaneId, dialog: &OpenClawTasksDialog) -> usize {
+    match dialog.active_tab {
+        OpenClawTaskTab::Tasks => visible_tasks(state, pane, dialog).len(),
+        OpenClawTaskTab::Schedule => visible_cron_jobs(state, pane, dialog).len(),
+        OpenClawTaskTab::Agents => visible_agents(state, pane, dialog).len(),
     }
 }
 
-/// 当后台任务或 Cron 列表更新后，钳制所有已打开 `/tasks` 面板的选中索引与滚动窗口。
+/// 当后台任务或 Cron 列表更新后，钳制已打开的 OpenClaw 管控模态选中索引。
 pub fn clamp_open_tasks_panels(state: &mut AppState) {
-    for pane in state.all_pane_ids() {
-        let Some(panel_snapshot) = state.pane_anywhere(pane).and_then(|p| {
-            if p.lx.entry != LxEntry::Automation {
-                return None;
-            }
-            let SlashPanel::OpenClawTask(panel) = p.lx.slash.as_ref()? else {
-                return None;
-            };
-            Some((**panel).clone())
-        }) else {
-            continue;
-        };
-        let len = tab_item_count(state, pane, &panel_snapshot);
-        if let Some(target) = state.pane_mut_anywhere(pane)
-            && let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut()
-        {
-            panel.clamp(len);
-        }
+    let Some(dialog_snapshot) = (match state.overlay.as_ref() {
+        Some(Overlay::OpenClawTasks(dialog)) => Some(dialog.clone()),
+        _ => None,
+    }) else {
+        return;
+    };
+    let len = tab_item_count(state, dialog_snapshot.source_pane, &dialog_snapshot);
+    if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+        dialog.clamp(len);
     }
 }
 
-/// 处理 `/tasks` 面板内全部键盘交互；返回是否消费该按键。
-pub fn apply_task_panel_input(state: &mut AppState, pane: PaneId, command: LxInput) -> bool {
-    let Some(panel_snapshot) = state.pane_anywhere(pane).and_then(|p| {
-        let SlashPanel::OpenClawTask(panel) = p.lx.slash.as_ref()? else {
-            return None;
-        };
-        Some((**panel).clone())
+/// 处理 OpenClaw 管控模态内的全部键盘交互；返回是否消费该按键。
+pub fn apply_openclaw_tasks_key(state: &mut AppState, key: OverlayKey) -> bool {
+    let Some(dialog_snapshot) = (match state.overlay.as_ref() {
+        Some(Overlay::OpenClawTasks(dialog)) => Some(dialog.clone()),
+        _ => None,
     }) else {
         return false;
     };
-
-    let len = tab_item_count(state, pane, &panel_snapshot);
-    match command {
-        LxInput::Tab | LxInput::Right => {
-            if let Some(target) = state.pane_mut_anywhere(pane)
-                && let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut()
-            {
-                panel.active_tab = panel.active_tab.next();
-                panel.selected = 0;
-                panel.window = Default::default();
-                panel.confirm_delete_cron_id = None;
-                panel.expanded_cron_job_id = None;
+    let pane = dialog_snapshot.source_pane;
+    if state.pane_anywhere(pane).is_none() {
+        state.overlay = None;
+        return true;
+    }
+    let len = tab_item_count(state, pane, &dialog_snapshot);
+    match key {
+        OverlayKey::Right => {
+            if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+                dialog.switch_tab(dialog.active_tab.next());
             }
             true
         }
-        LxInput::PrevStep | LxInput::Left => {
-            if let Some(target) = state.pane_mut_anywhere(pane)
-                && let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut()
-            {
-                panel.active_tab = panel.active_tab.prev();
-                panel.selected = 0;
-                panel.window = Default::default();
-                panel.confirm_delete_cron_id = None;
-                panel.expanded_cron_job_id = None;
+        OverlayKey::Left => {
+            if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+                dialog.switch_tab(dialog.active_tab.prev());
             }
             true
         }
-        LxInput::Up => {
-            if let Some(target) = state.pane_mut_anywhere(pane)
-                && let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut()
-            {
-                panel.move_selected(-1, len);
-                panel.confirm_delete_cron_id = None;
+        OverlayKey::Up => {
+            if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+                dialog.move_selected(-1, len);
             }
             true
         }
-        LxInput::Down => {
-            if let Some(target) = state.pane_mut_anywhere(pane)
-                && let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut()
-            {
-                panel.move_selected(1, len);
-                panel.confirm_delete_cron_id = None;
+        OverlayKey::Down => {
+            if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+                dialog.move_selected(1, len);
             }
             true
         }
-        LxInput::Char('a') => {
-            if let Some(target) = state.pane_mut_anywhere(pane)
-                && let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut()
-            {
-                panel.scope = panel.scope.toggle();
-                panel.selected = 0;
-                panel.window = Default::default();
-                panel.confirm_delete_cron_id = None;
-                panel.expanded_cron_job_id = None;
+        OverlayKey::PageUp => {
+            if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+                dialog.move_selected_clamped(-10, len);
             }
             true
         }
-        LxInput::Enter => activate_selected_item(state, pane, &panel_snapshot),
-        LxInput::Char('c') => cancel_selected_item(state, pane, &panel_snapshot),
-        LxInput::Char('r') => retry_selected_task(state, pane, &panel_snapshot),
-        LxInput::Char('d') => dismiss_or_delete_selected(state, pane, &panel_snapshot),
-        LxInput::Char(' ') => toggle_selected_cron(state, pane, &panel_snapshot),
-        LxInput::Char('h') => toggle_cron_history(state, pane, &panel_snapshot),
-        LxInput::Escape => {
-            if let Some(target) = state.pane_mut_anywhere(pane)
-                && let Some(SlashPanel::OpenClawTask(panel)) = target.lx.slash.as_mut()
-            {
-                if panel.confirm_delete_cron_id.take().is_some() {
+        OverlayKey::PageDown => {
+            if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+                dialog.move_selected_clamped(10, len);
+            }
+            true
+        }
+        OverlayKey::Home => {
+            if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+                dialog.select_edge(false, len);
+            }
+            true
+        }
+        OverlayKey::End => {
+            if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+                dialog.select_edge(true, len);
+            }
+            true
+        }
+        OverlayKey::Char('a') => {
+            if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+                dialog.toggle_scope();
+            }
+            true
+        }
+        OverlayKey::Enter => activate_selected_item(state, pane, &dialog_snapshot),
+        OverlayKey::Char('c') => cancel_selected_item(state, pane, &dialog_snapshot),
+        OverlayKey::Char('r') => retry_selected_task(state, pane, &dialog_snapshot),
+        OverlayKey::Char('d') => dismiss_or_delete_selected(state, pane, &dialog_snapshot),
+        OverlayKey::Char(' ') => toggle_selected_cron(state, pane, &dialog_snapshot),
+        OverlayKey::Char('h') => toggle_cron_history(state, pane, &dialog_snapshot),
+        OverlayKey::Esc => {
+            if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+                if dialog.confirm_delete_cron_id.take().is_some() {
                     return true;
                 }
-                if panel.expanded_cron_job_id.take().is_some() {
+                if dialog.expanded_cron_job_id.take().is_some() {
                     return true;
                 }
-                target.lx.slash = None;
             }
+            state.overlay = None;
             true
         }
         _ => true,
     }
 }
 
-fn activate_selected_item(state: &mut AppState, pane: PaneId, panel: &OpenClawTaskPanel) -> bool {
-    match panel.active_tab {
+fn activate_selected_item(
+    state: &mut AppState,
+    pane: PaneId,
+    dialog: &OpenClawTasksDialog,
+) -> bool {
+    clear_pending_cron_delete(state);
+    match dialog.active_tab {
         OpenClawTaskTab::Tasks => {
-            let tasks = visible_tasks(state, pane, panel);
-            let Some(task) = tasks.get(panel.selected) else {
+            let tasks = visible_tasks(state, pane, dialog);
+            let Some(&(gw_id, task)) = tasks.get(dialog.selected) else {
                 return true;
             };
             let Some(sk) = task.session_key.clone() else {
                 return true;
             };
+            let gw_id = gw_id.to_string();
             let agent_id = task.agent_id.clone();
-            if let Some(target) = state.pane_mut_anywhere(pane) {
-                target.lx.slash = None;
-            }
-            open_session_in_automation_pane(state, pane, &sk, agent_id.as_deref());
+            state.overlay = None;
+            open_session_in_automation_pane(state, pane, &gw_id, &sk, agent_id.as_deref(), false);
             true
         }
         OpenClawTaskTab::Schedule => {
-            let jobs = visible_cron_jobs(state, pane, panel);
-            let Some(job) = jobs.get(panel.selected) else {
+            let jobs = visible_cron_jobs(state, pane, dialog);
+            let Some(&(gw_id, job)) = jobs.get(dialog.selected) else {
                 return true;
             };
             state.effects.push(Effect::OpenClawRunCronNow {
+                gateway_id: gw_id.to_string(),
                 job_id: job.id.clone(),
             });
             true
         }
         OpenClawTaskTab::Agents => {
-            let agents = visible_agents(state, pane, panel);
-            let Some(agent) = agents.get(panel.selected) else {
+            let agents = visible_agents(state, pane, dialog);
+            let Some(&(gw_id, agent)) = agents.get(dialog.selected) else {
                 return true;
             };
+            let gw_id = gw_id.to_string();
             let agent_id = agent.id.clone();
-            if let Some(target) = state.pane_mut_anywhere(pane) {
-                target.lx.slash = None;
-            }
-            crate::app::update::set_openclaw_agent(state, pane, agent_id);
+            state.overlay = None;
+            crate::app::update::set_openclaw_target(state, pane, &gw_id, &agent_id);
             true
         }
     }
 }
 
-fn cancel_selected_item(state: &mut AppState, pane: PaneId, panel: &OpenClawTaskPanel) -> bool {
-    match panel.active_tab {
+fn cancel_selected_item(state: &mut AppState, pane: PaneId, dialog: &OpenClawTasksDialog) -> bool {
+    match dialog.active_tab {
         OpenClawTaskTab::Tasks => {
-            let tasks = visible_tasks(state, pane, panel);
-            let Some(task) = tasks.get(panel.selected) else {
+            let tasks = visible_tasks(state, pane, dialog);
+            let Some(&(gw_id, task)) = tasks.get(dialog.selected) else {
                 return true;
             };
             if task.can_cancel || is_active_task_status(&task.status) {
                 state.effects.push(Effect::OpenClawCancelTask {
+                    gateway_id: gw_id.to_string(),
                     task_id: task.id.clone(),
                 });
             }
             true
         }
         OpenClawTaskTab::Agents => {
-            let agents = visible_agents(state, pane, panel);
-            let Some(agent) = agents.get(panel.selected) else {
+            let agents = visible_agents(state, pane, dialog);
+            let Some(&(gw_id, agent)) = agents.get(dialog.selected) else {
                 return true;
             };
-            if let Some(session) = state
-                .openclaw
-                .sessions
-                .iter()
-                .find(|s| s.agent_id.as_deref() == Some(agent.id.as_str()) && s.has_active_run)
-            {
+            if let Some(session) = state.openclaw.gateway(gw_id).and_then(|gw| {
+                gw.sessions
+                    .iter()
+                    .find(|s| s.agent_id.as_deref() == Some(agent.id.as_str()) && s.has_active_run)
+            }) {
                 state.effects.push(Effect::OpenClawAbort {
+                    gateway_id: gw_id.to_string(),
                     pane,
                     session_key: session.key.clone(),
                     run_id: session.active_run_ids.first().cloned(),
@@ -359,16 +392,17 @@ fn cancel_selected_item(state: &mut AppState, pane: PaneId, panel: &OpenClawTask
     }
 }
 
-fn retry_selected_task(state: &mut AppState, pane: PaneId, panel: &OpenClawTaskPanel) -> bool {
-    if panel.active_tab != OpenClawTaskTab::Tasks {
+fn retry_selected_task(state: &mut AppState, pane: PaneId, dialog: &OpenClawTasksDialog) -> bool {
+    if dialog.active_tab != OpenClawTaskTab::Tasks {
         return true;
     }
-    let tasks = visible_tasks(state, pane, panel);
-    let Some(task) = tasks.get(panel.selected) else {
+    let tasks = visible_tasks(state, pane, dialog);
+    let Some(&(gw_id, task)) = tasks.get(dialog.selected) else {
         return true;
     };
     if task.can_retry {
         state.effects.push(Effect::OpenClawRetryTask {
+            gateway_id: gw_id.to_string(),
             task_id: task.id.clone(),
         });
     }
@@ -378,36 +412,38 @@ fn retry_selected_task(state: &mut AppState, pane: PaneId, panel: &OpenClawTaskP
 fn dismiss_or_delete_selected(
     state: &mut AppState,
     pane: PaneId,
-    panel: &OpenClawTaskPanel,
+    dialog: &OpenClawTasksDialog,
 ) -> bool {
-    match panel.active_tab {
+    match dialog.active_tab {
         OpenClawTaskTab::Tasks => {
-            let tasks = visible_tasks(state, pane, panel);
-            let Some(task) = tasks.get(panel.selected) else {
+            let tasks = visible_tasks(state, pane, dialog);
+            let Some(&(gw_id, task)) = tasks.get(dialog.selected) else {
                 return true;
             };
             state.effects.push(Effect::OpenClawDismissTask {
+                gateway_id: gw_id.to_string(),
                 task_id: task.id.clone(),
             });
             true
         }
         OpenClawTaskTab::Schedule => {
-            let jobs = visible_cron_jobs(state, pane, panel);
-            let Some(job_id) = jobs.get(panel.selected).map(|j| j.id.clone()) else {
+            let jobs = visible_cron_jobs(state, pane, dialog);
+            let Some(&(gw_id, job)) = jobs.get(dialog.selected) else {
                 return true;
             };
-            let confirmed = panel.confirm_delete_cron_id.as_deref() == Some(job_id.as_str());
+            let gw_id = gw_id.to_string();
+            let job_id = job.id.clone();
+            let confirmed = dialog.confirm_delete_cron_id.as_deref() == Some(job_id.as_str());
             if confirmed {
-                if let Some(target) = state.pane_mut_anywhere(pane)
-                    && let Some(SlashPanel::OpenClawTask(p)) = target.lx.slash.as_mut()
-                {
-                    p.confirm_delete_cron_id = None;
+                if let Some(Overlay::OpenClawTasks(d)) = state.overlay.as_mut() {
+                    d.confirm_delete_cron_id = None;
                 }
-                state.effects.push(Effect::OpenClawRemoveCron { job_id });
-            } else if let Some(target) = state.pane_mut_anywhere(pane)
-                && let Some(SlashPanel::OpenClawTask(p)) = target.lx.slash.as_mut()
-            {
-                p.confirm_delete_cron_id = Some(job_id);
+                state.effects.push(Effect::OpenClawRemoveCron {
+                    gateway_id: gw_id,
+                    job_id,
+                });
+            } else if let Some(Overlay::OpenClawTasks(d)) = state.overlay.as_mut() {
+                d.confirm_delete_cron_id = Some(job_id);
             }
             true
         }
@@ -415,51 +451,65 @@ fn dismiss_or_delete_selected(
     }
 }
 
-fn toggle_selected_cron(state: &mut AppState, pane: PaneId, panel: &OpenClawTaskPanel) -> bool {
-    if panel.active_tab != OpenClawTaskTab::Schedule {
+fn toggle_selected_cron(state: &mut AppState, pane: PaneId, dialog: &OpenClawTasksDialog) -> bool {
+    if dialog.active_tab != OpenClawTaskTab::Schedule {
         return true;
     }
-    let jobs = visible_cron_jobs(state, pane, panel);
-    let Some(job) = jobs.get(panel.selected) else {
+    clear_pending_cron_delete(state);
+    let jobs = visible_cron_jobs(state, pane, dialog);
+    let Some(&(gw_id, job)) = jobs.get(dialog.selected) else {
         return true;
     };
     state.effects.push(Effect::OpenClawToggleCron {
+        gateway_id: gw_id.to_string(),
         job_id: job.id.clone(),
         enabled: !job.enabled,
     });
     true
 }
 
-fn toggle_cron_history(state: &mut AppState, pane: PaneId, panel: &OpenClawTaskPanel) -> bool {
-    if panel.active_tab != OpenClawTaskTab::Schedule {
+fn toggle_cron_history(state: &mut AppState, pane: PaneId, dialog: &OpenClawTasksDialog) -> bool {
+    if dialog.active_tab != OpenClawTaskTab::Schedule {
         return true;
     }
-    let jobs = visible_cron_jobs(state, pane, panel);
-    let Some(job_id) = jobs.get(panel.selected).map(|j| j.id.clone()) else {
+    clear_pending_cron_delete(state);
+    let jobs = visible_cron_jobs(state, pane, dialog);
+    let Some(&(gw_id, job)) = jobs.get(dialog.selected) else {
         return true;
     };
-    let already_expanded = panel.expanded_cron_job_id.as_deref() == Some(job_id.as_str());
-    if let Some(target) = state.pane_mut_anywhere(pane)
-        && let Some(SlashPanel::OpenClawTask(p)) = target.lx.slash.as_mut()
-    {
-        p.expanded_cron_job_id = if already_expanded {
+    let gw_id = gw_id.to_string();
+    let job_id = job.id.clone();
+    let already_expanded = dialog.expanded_cron_job_id.as_deref() == Some(job_id.as_str());
+    if let Some(Overlay::OpenClawTasks(d)) = state.overlay.as_mut() {
+        d.expanded_cron_job_id = if already_expanded {
             None
         } else {
             Some(job_id.clone())
         };
     }
     if !already_expanded {
-        state.effects.push(Effect::OpenClawLoadCronRuns { job_id });
+        state.effects.push(Effect::OpenClawLoadCronRuns {
+            gateway_id: gw_id,
+            job_id,
+        });
     }
     true
 }
 
-/// 焦点感知：`cron` 事件到达（仅在 `action == "finished"` 且带 `summary` 时触发提醒）。
+fn clear_pending_cron_delete(state: &mut AppState) {
+    if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+        dialog.confirm_delete_cron_id = None;
+    }
+}
+
+/// 焦点感知：`cron` 事件到达（仅在 `action == "finished"` 且带 `summary` 时触发通知）。
+#[allow(clippy::too_many_arguments)]
 pub fn on_openclaw_cron_event(
     state: &mut AppState,
+    gateway_id: &str,
     job_id: &str,
     action: &str,
-    _status: Option<&str>,
+    status: Option<&str>,
     summary: Option<&str>,
     job_name: Option<&str>,
     session_key: Option<&str>,
@@ -467,36 +517,51 @@ pub fn on_openclaw_cron_event(
     if action != "finished" {
         return true;
     }
-    let Some(body) = summary.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(raw_summary) = summary.filter(|s| !s.trim().is_empty()) else {
         return true;
+    };
+    let is_failed = status.is_some_and(|raw| {
+        matches!(
+            raw.trim().to_ascii_lowercase().as_str(),
+            "error" | "failed" | "timeout"
+        )
+    });
+    let kind = if is_failed {
+        OpenClawNoticeKind::CronFailed
+    } else {
+        OpenClawNoticeKind::CronFinished
     };
     let job = state
         .openclaw
-        .cron_jobs
-        .iter()
-        .find(|j| j.id == job_id)
+        .gateway(gateway_id)
+        .and_then(|gw| gw.cron_jobs.iter().find(|j| j.id == job_id))
         .cloned();
     let resolved_session = session_key
         .map(str::to_string)
         .or_else(|| job.as_ref().and_then(|j| j.session_key.clone()));
     let resolved_agent = job.as_ref().and_then(|j| j.agent_id.clone());
     let title = job_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| job.map(|j| j.name))
         .unwrap_or_else(|| text::OPENCLAW_ALERT_PREFIX.to_string());
 
     route_notification(
         state,
+        gateway_id,
+        kind,
         title,
-        body.to_string(),
-        resolved_session,
+        raw_summary.to_string(),
         resolved_agent,
+        resolved_session,
     )
 }
 
-/// 焦点感知：`task` 事件到达（仅终态任务触发后台提醒）。
+/// 焦点感知：`task` 事件到达（仅终态任务触发后台通知）。
 pub fn on_openclaw_task_event(
     state: &mut AppState,
+    gateway_id: &str,
     action: &str,
     task: Option<&OpenClawTaskRow>,
 ) -> bool {
@@ -510,6 +575,11 @@ pub fn on_openclaw_task_event(
     if !matches!(status.as_str(), "completed" | "done" | "failed" | "error") {
         return false;
     }
+    let kind = if matches!(status.as_str(), "failed" | "error") {
+        OpenClawNoticeKind::TaskFailed
+    } else {
+        OpenClawNoticeKind::TaskCompleted
+    };
     let title = if task.title.trim().is_empty() {
         text::OPENCLAW_ALERT_PREFIX.to_string()
     } else {
@@ -518,23 +588,25 @@ pub fn on_openclaw_task_event(
     let body = task
         .summary
         .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| task.status.trim())
-        .to_string();
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| task.status.trim().to_string());
 
     route_notification(
         state,
+        gateway_id,
+        kind,
         title,
         body,
-        task.session_key.clone(),
         task.agent_id.clone(),
+        task.session_key.clone(),
     )
 }
 
-/// 焦点感知：`session.message` 事件到达（普通聊天回复不触发应用内横幅或桌面通知）。
+/// 焦点感知：`session.message` 事件到达（普通聊天回复不触发 Notice 通知或桌面通知）。
 pub fn on_openclaw_session_message(
     _state: &mut AppState,
+    _gateway_id: &str,
     _session_key: &str,
     _agent_id: Option<&str>,
     _role: &str,
@@ -546,147 +618,152 @@ pub fn on_openclaw_session_message(
 
 fn route_notification(
     state: &mut AppState,
+    gateway_id: &str,
+    kind: OpenClawNoticeKind,
     title: String,
     body: String,
-    session_key: Option<String>,
     agent_id: Option<String>,
+    session_key: Option<String>,
 ) -> bool {
+    let normalized_session = session_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let normalized_agent = agent_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     if state.app_focused
-        && let Some(sk) = session_key.as_deref()
-        && is_actively_viewing_session(state, sk)
+        && let Some(sk) = normalized_session.as_deref()
+        && is_actively_viewing_session(state, gateway_id, sk)
     {
-        // 当前在焦且正停在目标会话：静默同步历史，不弹打扰横幅。
+        // 当前在焦且正停在目标主机同一会话：静默同步历史，不入 Notice 队列。
         let pane = state.active_tab().layout.focus();
         if !state
             .active_pane()
             .is_some_and(|p| p.lx.chat.request.is_busy())
         {
             state.effects.push(Effect::OpenClawLoadHistory {
+                gateway_id: gateway_id.to_string(),
                 pane,
                 session_key: sk.to_string(),
-                agent_id,
+                agent_id: normalized_agent,
                 silent: false,
+                fallback_new_session_on_missing: false,
             });
         }
         return true;
     }
 
-    if let Some(sk) = session_key.as_ref() {
-        let count = state
-            .openclaw
-            .unread_sessions
-            .entry(sk.clone())
-            .or_insert(0);
+    if let Some(sk) = normalized_session.as_ref() {
+        let gw = state.openclaw.ensure_gateway(gateway_id);
+        let count = gw.unread_sessions.entry(sk.clone()).or_insert(0);
         *count = count.saturating_add(1);
     }
 
-    if state.app_focused {
-        // 仅在独立单窗口 lx 模式下允许显示顶部横幅；外层多窗格工作区宿主禁止跨窗格弹出。
-        if state.standalone_lx && state.openclaw_config.in_app_alerts {
-            let now = Instant::now();
-            let id = state.openclaw.alloc_alert_id();
-            state.openclaw_alert = Some(OpenClawAlert {
-                id,
-                title,
-                body,
-                session_key,
-                agent_id,
-                created_at: now,
-                expires_at: now + ALERT_TTL,
-                hovered: false,
+    if !state.app_focused && state.openclaw_config.desktop_notifications {
+        state.effects.push(Effect::SendDesktopNotification {
+            title: title.clone(),
+            body: body.clone(),
+        });
+    }
+
+    if state.openclaw_config.in_app_alerts {
+        let gateway_name = state
+            .openclaw_config
+            .gateway(gateway_id)
+            .map(|g| g.name.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| {
+                state
+                    .openclaw
+                    .gateway_name_for(gateway_id, &state.openclaw_config)
             });
+        let id = state.alloc_openclaw_notice_id();
+        let has_target_session = normalized_session.is_some();
+        let notice = OpenClawNotice {
+            id,
+            gateway_id: gateway_id.to_string(),
+            gateway_name,
+            kind,
+            title,
+            body,
+            agent_id: normalized_agent,
+            session_key: normalized_session,
+            has_target_session,
+            created_at_ms: crate::db::now_ms(),
+        };
+        let was_empty = state.openclaw_notices.is_empty();
+        state.openclaw_notices.insert(0, notice);
+        state.openclaw_notices.truncate(MAX_OPENCLAW_NOTICES);
+        let len = state.openclaw_notices.len();
+        if let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_mut() {
+            if !was_empty {
+                dialog.selected = dialog.selected.saturating_add(1);
+                if let Some(row) = dialog.hovered_row.as_mut() {
+                    *row = row.saturating_add(1);
+                }
+                dialog.hovered_action = match dialog.hovered_action {
+                    Some(OpenClawNoticeHit::InlineOpen(i)) => {
+                        Some(OpenClawNoticeHit::InlineOpen(i.saturating_add(1)))
+                    }
+                    Some(OpenClawNoticeHit::InlineDismiss(i)) => {
+                        Some(OpenClawNoticeHit::InlineDismiss(i.saturating_add(1)))
+                    }
+                    other => other,
+                };
+            }
+            dialog.clamp(len);
         }
-    } else if state.openclaw_config.desktop_notifications {
-        state
-            .effects
-            .push(Effect::SendDesktopNotification { title, body });
+    } else {
+        tracing::debug!(
+            gateway_id,
+            ?kind,
+            title = %title,
+            "skipping in-app OpenClaw notice because in_app_alerts is disabled"
+        );
     }
     true
 }
 
-fn is_actively_viewing_session(state: &AppState, session_key: &str) -> bool {
+fn is_actively_viewing_session(state: &AppState, gateway_id: &str, session_key: &str) -> bool {
+    if state
+        .overlay
+        .as_ref()
+        .is_some_and(|overlay| !matches!(overlay, Overlay::Menu(_)))
+    {
+        // 模态遮挡会话期间不算“正在查看”，否则通知会被静默吞掉。
+        return false;
+    }
     let focused_panes = state.standalone_lx || state.focused == FocusedContainer::Panes;
     if !focused_panes {
         return false;
     }
-    let expected = format_openclaw_session_id(session_key);
+    let expected = format_openclaw_session_id(gateway_id, session_key);
     state.active_pane().is_some_and(|pane| {
         pane.view == PaneView::Lx
             && pane.lx.entry == LxEntry::Automation
-            && pane.lx.chat.session_id.as_deref() == Some(expected.as_str())
+            && (pane.lx.chat.session_id.as_deref() == Some(expected.as_str())
+                || pane
+                    .lx
+                    .chat
+                    .session_id
+                    .as_deref()
+                    .and_then(|sid| parse_openclaw_session_in_state(state, sid))
+                    == Some((gateway_id.to_string(), session_key)))
     })
 }
 
-/// 顶部应用内提醒横幅一键跳转：切到 `Automation` 并加载目标会话。
-pub fn jump_to_openclaw_alert(state: &mut AppState) -> bool {
-    let Some(alert) = state.openclaw_alert.take() else {
-        return false;
-    };
-    let target_pane = find_target_lx_pane(state);
-    let Some(pane) = target_pane else {
-        crate::app::update::show_toast(
-            state,
-            Toast::new(
-                ToastKind::Warning,
-                text::OPENCLAW_ALERT_NO_LX_PANE,
-                None,
-                Instant::now(),
-            ),
-        );
-        return true;
-    };
-
-    crate::app::update::set_lx_entry(state, pane, LxEntry::Automation);
-    state.set_focus(FocusedContainer::Panes);
-    if let Some(sk) = alert.session_key {
-        open_session_in_automation_pane(state, pane, &sk, alert.agent_id.as_deref());
-    } else if let Some(agent) = alert.agent_id {
-        crate::app::update::set_openclaw_agent(state, pane, agent);
-    }
-    true
-}
-
-/// 关闭顶部提醒横幅。
-pub fn dismiss_openclaw_alert(state: &mut AppState) -> bool {
-    state.openclaw_alert.take().is_some()
-}
-
-/// 节拍推进顶部提醒横幅自动过期（hover 时暂停倒计时）。
-pub fn tick_openclaw_alert(state: &mut AppState, now: Instant) -> bool {
-    if state
-        .openclaw_alert
-        .as_ref()
-        .is_some_and(|alert| !alert.hovered && now >= alert.expires_at)
-    {
-        state.openclaw_alert = None;
-        return true;
-    }
-    false
-}
-
-fn find_target_lx_pane(state: &AppState) -> Option<PaneId> {
-    let active_id = state.active_tab().layout.focus();
-    if state.is_lx_pane(active_id) {
-        return Some(active_id);
-    }
-    for id in state.active_tab().layout.pane_ids() {
-        if state.is_lx_pane(id) {
-            return Some(id);
-        }
-    }
-    state
-        .all_pane_ids()
-        .into_iter()
-        .find(|id| state.is_lx_pane(*id))
-}
-
-fn open_session_in_automation_pane(
+pub(crate) fn open_session_in_automation_pane(
     state: &mut AppState,
     pane: PaneId,
+    gateway_id: &str,
     session_key: &str,
     agent_id: Option<&str>,
+    fallback_new_session_on_missing: bool,
 ) {
-    state.openclaw.unread_sessions.remove(session_key);
+    if let Some(gw) = state.openclaw.gateway_mut(gateway_id) {
+        gw.unread_sessions.remove(session_key);
+    }
     if state
         .pane_anywhere(pane)
         .is_some_and(|p| p.lx.chat.request.is_busy())
@@ -705,23 +782,26 @@ fn open_session_in_automation_pane(
         .or_else(|| {
             state
                 .openclaw
-                .sessions
-                .iter()
-                .find(|s| s.key == session_key)
+                .gateway(gateway_id)
+                .and_then(|gw| gw.sessions.iter().find(|s| s.key == session_key))
                 .and_then(|s| s.agent_id.clone())
         })
         .or_else(|| super::openclaw::session::extract_agent_id_from_session_key(session_key));
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.slash = None;
         target.lx.chat.loading_session = true;
+        target.lx.openclaw.pending_load_gateway_id = Some(gateway_id.to_string());
         target.lx.openclaw.pending_load_session_key = Some(session_key.to_string());
         target.lx.openclaw.pending_load_agent_id = resolved_agent.clone();
+        target.lx.openclaw.pending_load_fallback_create = fallback_new_session_on_missing;
     }
     state.effects.push(Effect::OpenClawLoadHistory {
+        gateway_id: gateway_id.to_string(),
         pane,
         session_key: session_key.to_string(),
         agent_id: resolved_agent,
         silent: false,
+        fallback_new_session_on_missing,
     });
     crate::app::update::chat::refresh_lx_status(state, pane);
 }

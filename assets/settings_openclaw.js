@@ -1,21 +1,194 @@
-// ===== OpenClaw view =====
+// ===== OpenClaw view: 多主机配置管理与局域网一键导入 =====
+
+const OPENCLAW_LOCAL_ID = 'local';
+const OPENCLAW_DEFAULT_URL = 'ws://127.0.0.1:18789';
+const OPENCLAW_DEFAULT_PORT = 18789;
+
 let openclawState = null;
 let openclawSavedConfig = null;
+let openclawDraft = null;
 let openclawBaseline = null;
 let openclawDetected = null;
+let openclawDeviceId = null;
 let openclawRuntime = null;
+let openclawRuntimeGateways = [];
 let openclawWarning = null;
+let openclawEditingId = null;
+let openclawDeleteConfirmId = null;
 let openclawAgentSelect = null;
-let openclawSavedHasToken = false;
-let openclawSavedTokenPreview = null;
-let openclawClearToken = false;
+let openclawImportSchemeSelect = null;
+let openclawHostTestResults = new Map();
+let openclawPendingImport = null;
 
-function initOpenClawSelect() {
-  openclawAgentSelect = createSelect(document.getElementById('openclaw-agent-host'), {
-    ariaLabel: 'Default agent',
-    value: '',
-    options: [{value: '', label: 'Auto (OpenClaw default)'}]
-  });
+function ocSetHidden(node, hidden) {
+  if (node && node.classList) { node.classList.toggle('hidden', !!hidden); }
+}
+
+function ocSetStatus(node, cls, text) {
+  if (!node) { return; }
+  node.className = cls ? ('status ' + cls) : 'status';
+  node.textContent = text || '';
+}
+
+function ocBtn(cls, label, onClick) {
+  const btn = domEl('button', cls, label);
+  btn.type = 'button';
+  btn.onclick = onClick;
+  return btn;
+}
+
+function ocNotifyActionBars() { if (typeof refreshActionBars === 'function') { refreshActionBars(); } }
+function ocRefreshViews() { renderOpenClawHostsList(); renderOpenClawHostEditor(); updateOpenClawGuide(); ocNotifyActionBars(); }
+function ocSetText(id, text) { const el = document.getElementById(id); if (el) { el.textContent = text; } }
+
+function isLoopbackGatewayUrl(raw) {
+  const match = String(raw || '').trim().match(/^(?:ws|wss):\/\/([^/?#]+)/i);
+  if (!match) { return false; }
+  let authority = match[1];
+  const atIdx = authority.lastIndexOf('@');
+  if (atIdx >= 0) { authority = authority.slice(atIdx + 1); }
+  let host = authority;
+  if (authority.startsWith('[')) {
+    const closeIdx = authority.indexOf(']');
+    if (closeIdx < 0) { return false; }
+    host = authority.slice(1, closeIdx);
+  } else {
+    const colonIdx = authority.indexOf(':');
+    if (colonIdx >= 0) { host = authority.slice(0, colonIdx); }
+  }
+  const lower = host.toLowerCase();
+  return lower === 'localhost' || lower.endsWith('.localhost') || lower === '::1'
+    || lower.startsWith('::ffff:127.') || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(lower);
+}
+
+function normalizeOpenClawGatewayDraft(raw, fallbackId) {
+  const g = raw || {};
+  const id = String(g.id || fallbackId || '').trim();
+  return {
+    id: id,
+    name: String(g.name || (id === OPENCLAW_LOCAL_ID ? 'Local' : id)).trim(),
+    enabled: g.enabled !== false,
+    gateway_url: String(g.gateway_url || (id === OPENCLAW_LOCAL_ID ? OPENCLAW_DEFAULT_URL : '')).trim(),
+    auth_token: String(g.auth_token || ''),
+    clear_token: !!g.clear_token,
+    default_agent: String(g.default_agent || '').trim(),
+    allow_empty_token: !!g.allow_empty_token,
+    has_token: !!g.has_token,
+    token_preview: g.token_preview || null,
+    has_device_token: !!g.has_device_token
+  };
+}
+
+function normalizeOpenClawConfig(raw) {
+  const cfg = raw || {};
+  const gateways = (Array.isArray(cfg.gateways) && cfg.gateways.length > 0)
+    ? cfg.gateways.map((g, idx) => normalizeOpenClawGatewayDraft(g, idx === 0 ? OPENCLAW_LOCAL_ID : ('host-' + (idx + 1))))
+    : [normalizeOpenClawGatewayDraft({
+        id: OPENCLAW_LOCAL_ID, name: 'Local', enabled: true,
+        gateway_url: cfg.gateway_url || OPENCLAW_DEFAULT_URL, default_agent: cfg.default_agent || '',
+        has_token: cfg.has_token, token_preview: cfg.token_preview, has_device_token: cfg.has_device_token,
+        allow_empty_token: cfg.allow_empty_token
+      }, OPENCLAW_LOCAL_ID)];
+  let defaultGateway = String(cfg.default_gateway || OPENCLAW_LOCAL_ID).trim();
+  if (!gateways.some((g) => g.id === defaultGateway)) { defaultGateway = gateways[0].id; }
+  return {
+    enabled: cfg.enabled !== false,
+    default_gateway: defaultGateway,
+    desktop_notifications: cfg.desktop_notifications !== false,
+    in_app_alerts: cfg.in_app_alerts !== false,
+    background_connect: !!cfg.background_connect,
+    gateways: gateways
+  };
+}
+
+function openclawComparableState(draftObj) {
+  if (!draftObj) { return null; }
+  return {
+    enabled: !!draftObj.enabled,
+    default_gateway: String(draftObj.default_gateway || OPENCLAW_LOCAL_ID).trim(),
+    desktop_notifications: !!draftObj.desktop_notifications,
+    in_app_alerts: !!draftObj.in_app_alerts,
+    background_connect: !!draftObj.background_connect,
+    gateways: (Array.isArray(draftObj.gateways) ? draftObj.gateways : []).map((g) => ({
+      id: String(g.id || '').trim(),
+      name: String(g.name || '').trim(),
+      enabled: g.enabled !== false,
+      gateway_url: String(g.gateway_url || '').trim(),
+      auth_token: String(g.auth_token || ''),
+      clear_token: !!g.clear_token,
+      default_agent: String(g.default_agent || '').trim(),
+      allow_empty_token: !!g.allow_empty_token
+    }))
+  };
+}
+
+function openclawDirty() {
+  return !!(openclawBaseline && openclawDraft)
+    && JSON.stringify(openclawComparableState(openclawDraft)) !== JSON.stringify(openclawBaseline);
+}
+
+function findOpenClawGateway(id) {
+  return (openclawDraft && Array.isArray(openclawDraft.gateways))
+    ? (openclawDraft.gateways.find((g) => g.id === id) || null)
+    : null;
+}
+
+function findOpenClawRuntimeGateway(id) {
+  if (Array.isArray(openclawRuntimeGateways)) {
+    const match = openclawRuntimeGateways.find((rt) => rt && rt.gateway_id === id);
+    if (match) { return match; }
+  }
+  if (id === OPENCLAW_LOCAL_ID && openclawRuntime && (!Array.isArray(openclawRuntimeGateways) || openclawRuntimeGateways.length === 0)) {
+    return openclawRuntime;
+  }
+  return null;
+}
+
+function collectedAgentsForGateway(gw) {
+  const merged = [];
+  const seen = new Set();
+  const addAll = (list) => {
+    if (!Array.isArray(list)) { return; }
+    for (const item of list) {
+      const trimmed = typeof item === 'string' ? item.trim() : '';
+      if (trimmed && !seen.has(trimmed)) { seen.add(trimmed); merged.push(trimmed); }
+    }
+  };
+  const testRes = gw ? openclawHostTestResults.get(gw.id) : null;
+  if (testRes) { addAll(testRes.agents); }
+  const rt = gw ? findOpenClawRuntimeGateway(gw.id) : null;
+  if (rt) { addAll(rt.agents); }
+  if (gw && (gw.id === OPENCLAW_LOCAL_ID || isLoopbackGatewayUrl(gw.gateway_url)) && openclawDetected) {
+    addAll(openclawDetected.configured_agents);
+  }
+  return merged;
+}
+
+function initOpenClawSelects() {
+  const agentHost = document.getElementById('openclaw-agent-host');
+  if (agentHost) {
+    openclawAgentSelect = createSelect(agentHost, {
+      ariaLabel: 'Default agent',
+      value: '',
+      options: [{value: '', label: 'Auto (OpenClaw default)'}],
+      onChange: (val) => {
+        const gw = findOpenClawGateway(openclawEditingId);
+        if (!gw) { return; }
+        gw.default_agent = String(val || '').trim();
+        renderOpenClawHostsList();
+        updateOpenClawGuide();
+        ocNotifyActionBars();
+      }
+    });
+  }
+  const schemeHost = document.getElementById('openclaw-import-scheme-host');
+  if (schemeHost) {
+    openclawImportSchemeSelect = createSelect(schemeHost, {
+      ariaLabel: 'WebSocket scheme',
+      value: 'ws',
+      options: [{value: 'ws', label: 'ws:// (LAN / plaintext)'}, {value: 'wss', label: 'wss:// (TLS)'}]
+    });
+  }
 }
 
 function rebuildOpenClawAgentSelect(agents, selectedValue) {
@@ -25,53 +198,31 @@ function rebuildOpenClawAgentSelect(agents, selectedValue) {
   if (Array.isArray(agents)) {
     for (const id of agents) {
       const trimmed = typeof id === 'string' ? id.trim() : '';
-      if (!trimmed || seen.has(trimmed)) { continue; }
-      seen.add(trimmed);
-      options.push({value: trimmed, label: trimmed});
+      if (trimmed && !seen.has(trimmed)) { seen.add(trimmed); options.push({value: trimmed, label: trimmed}); }
     }
   }
   const current = typeof selectedValue === 'string' ? selectedValue.trim() : '';
-  if (current && !seen.has(current)) {
-    options.push({value: current, label: current});
-  }
+  if (current && !seen.has(current)) { options.push({value: current, label: current}); }
   openclawAgentSelect.setOptions(options, current);
 }
 
-function openclawValues() {
-  return {
-    enabled: document.getElementById('openclaw-enabled').checked,
-    gateway_url: document.getElementById('openclaw-url').value.trim(),
-    auth_token: document.getElementById('openclaw-token').value.trim(),
-    clear_token: openclawClearToken,
-    default_agent: openclawAgentSelect ? openclawAgentSelect.value() : '',
-    desktop_notifications: document.getElementById('openclaw-desktop-notify').checked,
-    in_app_alerts: document.getElementById('openclaw-in-app-alerts').checked,
-    background_connect: document.getElementById('openclaw-bg-connect').checked
-  };
-}
-
-function openclawDirty() {
-  if (!openclawBaseline) { return false; }
-  return JSON.stringify(openclawValues()) !== JSON.stringify(openclawBaseline);
-}
-
-function toggleOpenClawTokenVisibility() {
-  const input = document.getElementById('openclaw-token');
-  const button = document.getElementById('openclaw-token-toggle');
+function togglePasswordInputReveal(inputId, buttonId, labelNoun) {
+  const input = document.getElementById(inputId);
+  const button = document.getElementById(buttonId);
   if (!input || !button) { return; }
   const show = input.type === 'password';
   input.type = show ? 'text' : 'password';
   if (button.classList) { button.classList.toggle('revealed', show); }
   if (typeof button.setAttribute === 'function') {
     button.setAttribute('aria-pressed', show ? 'true' : 'false');
-    button.setAttribute('aria-label', show ? 'Hide token' : 'Show token');
+    button.setAttribute('aria-label', (show ? 'Hide ' : 'Show ') + labelNoun);
   }
   if (typeof input.focus === 'function') { input.focus(); }
 }
 
-function resetOpenClawTokenReveal() {
-  const input = document.getElementById('openclaw-token');
-  const button = document.getElementById('openclaw-token-toggle');
+function resetSingleTokenReveal(inputId, buttonId) {
+  const input = document.getElementById(inputId);
+  const button = document.getElementById(buttonId);
   if (input) { input.type = 'password'; }
   if (button) {
     if (button.classList) { button.classList.remove('revealed'); }
@@ -82,206 +233,370 @@ function resetOpenClawTokenReveal() {
   }
 }
 
-function bindOpenClawTokenToggle() {
-  const button = document.getElementById('openclaw-token-toggle');
-  if (button && typeof button.addEventListener === 'function') {
-    button.addEventListener('click', toggleOpenClawTokenVisibility);
-  }
-  const input = document.getElementById('openclaw-token');
-  if (input && typeof input.addEventListener === 'function') {
-    input.addEventListener('input', () => {
-      if (openclawClearToken && input.value.trim()) {
-        openclawClearToken = false;
-        renderOpenClawTokenUi();
-      }
-      updateOpenClawGuide();
-    });
-  }
+function resetOpenClawTokenReveal() {
+  resetSingleTokenReveal('openclaw-host-token', 'openclaw-host-token-toggle');
+  resetSingleTokenReveal('openclaw-import-token', 'openclaw-import-token-toggle');
 }
 
-function renderOpenClawTokenUi() {
-  const input = document.getElementById('openclaw-token');
-  const clearBtn = document.getElementById('openclaw-clear-token-btn');
-  const willKeepSaved = openclawSavedHasToken && !openclawClearToken;
-  if (input) {
-    if (openclawClearToken) {
-      input.placeholder = 'Saved token will be cleared on Save (or enter a new token)';
-    } else if (willKeepSaved) {
-      const preview = openclawSavedTokenPreview || '••••';
-      input.placeholder = 'Saved token (' + preview + ') — leave empty to keep';
+async function copyOpenClawText(text, successMsg) {
+  const value = String(text || '').trim();
+  if (!value || value === '—') { showToast('Nothing to copy', 'error'); return; }
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(value);
+      showToast(successMsg || 'Copied to clipboard', 'ok');
     } else {
-      input.placeholder = 'Leave empty to auto-detect from ~/.openclaw/openclaw.json';
+      showToast('Clipboard unavailable in this browser', 'error');
     }
-  }
-  if (clearBtn) {
-    if (clearBtn.classList) {
-      clearBtn.classList.toggle('hidden', !willKeepSaved);
-    }
-    clearBtn.disabled = !willKeepSaved;
+  } catch (error) {
+    showToast('Copy failed: ' + error.message, 'error');
   }
 }
 
-function clearOpenClawToken() {
-  const input = document.getElementById('openclaw-token');
-  if (input) { input.value = ''; }
-  openclawClearToken = true;
-  renderOpenClawTokenUi();
-  updateOpenClawGuide();
-  if (typeof refreshActionBars === 'function') { refreshActionBars(); }
+function connectedAgentBadge(agents) {
+  const n = Array.isArray(agents) ? agents.length : 0;
+  return n > 0 ? ('Connected (' + n + (n === 1 ? ' agent)' : ' agents)')) : 'Connected';
 }
 
-function formatOpenClawBytes(bytes) {
-  if (!bytes || bytes <= 0) { return ''; }
-  const mib = bytes / (1024 * 1024);
-  if (mib >= 1) {
-    return mib.toFixed(mib >= 10 ? 0 : 1).replace(/\.0$/, '') + ' MiB';
+function resolveOpenClawHostStatus(gw) {
+  if (!openclawDraft || !openclawDraft.enabled || !gw.enabled) {
+    return { dot: '', badge: 'Disabled', badgeClass: '', detail: 'Disabled in configuration', pairing: null };
   }
-  return Math.round(bytes / 1024) + ' KiB';
-}
-
-function renderOpenClawOverview(summary) {
-  const statusEl = document.getElementById('openclaw-overview-status');
-  const versionEl = document.getElementById('openclaw-overview-version');
-  const agentsEl = document.getElementById('openclaw-overview-agents');
-  const modelEl = document.getElementById('openclaw-overview-model');
-  const limitsEl = document.getElementById('openclaw-overview-limits');
-  const enabled = document.getElementById('openclaw-enabled').checked;
-
-  const data = summary || null;
-  if (statusEl) {
-    if (!enabled) {
-      statusEl.textContent = 'Disabled';
-    } else if (!data) {
-      statusEl.textContent = 'Not connected (click Test Connection to probe)';
-    } else if (data.ok === true || data.connected === true) {
-      statusEl.textContent = data.status_label || 'Connected';
-    } else {
-      statusEl.textContent = data.status_label || data.error || 'Disconnected';
-    }
-  }
-  if (versionEl) {
-    versionEl.textContent = (data && data.version) ? data.version : '—';
-  }
-  if (agentsEl) {
-    if (data && Array.isArray(data.agents) && data.agents.length > 0) {
-      agentsEl.textContent = data.agents.join(', ');
-    } else if (openclawDetected && Array.isArray(openclawDetected.configured_agents) && openclawDetected.configured_agents.length > 0) {
-      agentsEl.textContent = openclawDetected.configured_agents.join(', ') + ' (from ~/.openclaw)';
-    } else {
-      agentsEl.textContent = '—';
-    }
-  }
-  if (modelEl) {
-    modelEl.textContent = (data && data.default_model) ? data.default_model : '—';
-  }
-  if (limitsEl) {
-    const imgLimit = data ? formatOpenClawBytes(data.max_image_bytes) : '';
-    const fileLimit = data ? formatOpenClawBytes(data.max_attachment_bytes) : '';
-    if (imgLimit || fileLimit) {
+  const testRes = openclawHostTestResults.get(gw.id);
+  if (testRes && (!testRes.tested_url || testRes.tested_url === gw.gateway_url)) {
+    if (testRes.status === 'paired' || testRes.ok) {
       const parts = [];
-      if (imgLimit) { parts.push(imgLimit + ' image'); }
-      if (fileLimit) { parts.push(fileLimit + ' file'); }
-      limitsEl.textContent = parts.join(' / ');
+      if (testRes.server_version || testRes.version) { parts.push('v' + (testRes.server_version || testRes.version)); }
+      if (typeof testRes.latency_ms === 'number') { parts.push(testRes.latency_ms + 'ms'); }
+      return {
+        dot: 'clean', badge: connectedAgentBadge(testRes.agents), badgeClass: 'ok',
+        detail: parts.length > 0 ? ('Verified · ' + parts.join(' · ')) : 'Verified', pairing: null
+      };
+    }
+    if (testRes.status === 'pairing_required') {
+      return {
+        dot: 'warn', badge: 'Pairing Required', badgeClass: 'warn',
+        detail: testRes.message || 'Approve this device on the remote host',
+        pairing: {
+          device_id: testRes.device_id || openclawDeviceId || '',
+          request_id: testRes.request_id || '',
+          approve_command: testRes.approve_command || 'openclaw devices list'
+        }
+      };
+    }
+    if (testRes.status === 'auth_failed') {
+      return { dot: 'error', badge: 'Auth Failed', badgeClass: 'err', detail: testRes.message || testRes.error || 'Authentication failed', pairing: null };
+    }
+    return { dot: 'error', badge: 'Offline', badgeClass: 'err', detail: testRes.message || testRes.error || 'Gateway unreachable', pairing: null };
+  }
+  const rt = findOpenClawRuntimeGateway(gw.id);
+  if (rt) {
+    if (rt.connected) {
+      const parts = [];
+      if (rt.version) { parts.push('v' + rt.version); }
+      if (rt.default_model) { parts.push(rt.default_model); }
+      return { dot: 'clean', badge: connectedAgentBadge(rt.agents), badgeClass: 'ok', detail: parts.join(' · '), pairing: null };
+    }
+    if (rt.pairing_required) {
+      return {
+        dot: 'warn', badge: 'Pairing Required', badgeClass: 'warn',
+        detail: rt.detail || 'Approve this device on the remote host',
+        pairing: {
+          device_id: rt.device_id || openclawDeviceId || '',
+          request_id: rt.pairing_request_id || '',
+          approve_command: rt.approve_command || (rt.pairing_request_id ? ('openclaw devices approve ' + rt.pairing_request_id) : 'openclaw devices list')
+        }
+      };
+    }
+    if (String(rt.status_label || '').toLowerCase() === 'idle') {
+      return { dot: '', badge: 'Idle (on demand)', badgeClass: '', detail: rt.detail || '', pairing: null };
+    }
+    const label = String(rt.status_label || 'Offline');
+    const lower = (label + ' ' + (rt.detail || '')).toLowerCase();
+    if (lower.includes('auth') || lower.includes('token')) {
+      return { dot: 'error', badge: 'Auth Failed', badgeClass: 'err', detail: rt.detail || label, pairing: null };
+    }
+    if (lower.includes('connect') || lower.includes('reconnect')) {
+      return { dot: 'saving', badge: label, badgeClass: '', detail: rt.detail || '', pairing: null };
+    }
+    return { dot: 'error', badge: label === 'Gateway unreachable' ? 'Offline' : label, badgeClass: 'err', detail: rt.detail || '', pairing: null };
+  }
+  return { dot: '', badge: 'Offline', badgeClass: '', detail: 'Not connected yet — click Test to probe', pairing: null };
+}
+
+function hostTokenSummary(gw) {
+  if (gw.clear_token) { return 'Token will be cleared on Save'; }
+  if (gw.auth_token && gw.auth_token.trim()) { return 'New token staged (unsaved)'; }
+  if (gw.has_token) { return 'Token saved (' + (gw.token_preview || '••••') + ')'; }
+  if (gw.allow_empty_token) { return 'Auth: none (empty token allowed)'; }
+  if (gw.id === OPENCLAW_LOCAL_ID && openclawDetected && openclawDetected.installed) {
+    return openclawDetected.auth_mode === 'none' ? 'Local auto-detect (auth: none)' : 'Local ~/.openclaw token available';
+  }
+  return 'No auth token';
+}
+
+function appendOpenClawActionButtons(cardActions, gw) {
+  if (!openclawDraft || openclawDraft.default_gateway !== gw.id) {
+    cardActions.appendChild(ocBtn('ghost', 'Set Default', () => setDefaultOpenClawGateway(gw.id)));
+  }
+  cardActions.appendChild(ocBtn('ghost', 'Test', () => testOpenClawHost(gw.id)));
+  const isEditing = openclawEditingId === gw.id;
+  cardActions.appendChild(ocBtn('ghost', isEditing ? 'Close' : 'Edit', () => {
+    openclawEditingId = isEditing ? null : gw.id;
+    openclawDeleteConfirmId = null;
+    renderOpenClawHostsList();
+    renderOpenClawHostEditor();
+  }));
+  if (gw.id !== OPENCLAW_LOCAL_ID) {
+    if (openclawDeleteConfirmId === gw.id) {
+      cardActions.appendChild(ocBtn('danger', 'Confirm Delete', () => removeOpenClawGateway(gw.id)));
+      cardActions.appendChild(ocBtn('ghost', 'Cancel', () => { openclawDeleteConfirmId = null; renderOpenClawHostsList(); }));
     } else {
-      limitsEl.textContent = '—';
+      cardActions.appendChild(ocBtn('danger', 'Delete', () => { openclawDeleteConfirmId = gw.id; renderOpenClawHostsList(); }));
     }
   }
+}
+
+function renderOpenClawHostsList() {
+  const list = document.getElementById('openclaw-hosts-list');
+  const summaryEl = document.getElementById('openclaw-hosts-summary');
+  if (!openclawDraft) { return; }
+  const gateways = Array.isArray(openclawDraft.gateways) ? openclawDraft.gateways : [];
+  if (summaryEl) { summaryEl.textContent = gateways.length + (gateways.length === 1 ? ' host' : ' hosts'); }
+  if (!list || typeof document.createElement !== 'function') { return; }
+  while (list.firstChild) { list.removeChild(list.firstChild); }
+
+  for (const gw of gateways) {
+    const info = resolveOpenClawHostStatus(gw);
+    const card = domEl('div', 'openclaw-host-card' + (openclawEditingId === gw.id ? ' is-editing' : '') + ((!openclawDraft.enabled || !gw.enabled) ? ' is-inactive' : ''));
+    card.dataset.gatewayId = gw.id;
+
+    const head = domEl('div', 'openclaw-host-head');
+    const title = domEl('div', 'openclaw-host-title');
+    title.appendChild(domEl('span', 'status-dot' + (info.dot ? ' ' + info.dot : '')));
+    title.appendChild(domEl('span', 'openclaw-host-name', gw.name || gw.id));
+    title.appendChild(domEl('span', 'openclaw-badge', (gw.id === OPENCLAW_LOCAL_ID || isLoopbackGatewayUrl(gw.gateway_url)) ? 'Local' : 'Remote'));
+    if (openclawDraft.default_gateway === gw.id) { title.appendChild(domEl('span', 'openclaw-badge default-tag', 'Default')); }
+    title.appendChild(domEl('span', 'openclaw-badge' + (info.badgeClass ? ' ' + info.badgeClass : ''), info.badge));
+    const actions = domEl('div', 'openclaw-host-actions');
+    appendOpenClawActionButtons(actions, gw);
+    head.appendChild(title);
+    head.appendChild(actions);
+    card.appendChild(head);
+
+    const meta = domEl('div', 'openclaw-host-meta');
+    meta.appendChild(domEl('code', null, gw.gateway_url || '—'));
+    meta.appendChild(domEl('span', null, 'Agent: ' + (gw.default_agent || 'Auto')));
+    meta.appendChild(domEl('span', null, hostTokenSummary(gw)));
+    if (gw.has_device_token) { meta.appendChild(domEl('span', null, 'Device paired')); }
+    card.appendChild(meta);
+
+    if (info.detail) {
+      const tone = info.badgeClass === 'ok' ? ' ok' : (info.badgeClass === 'warn' ? ' warn' : (info.badgeClass === 'err' ? ' err' : ''));
+      card.appendChild(domEl('div', 'openclaw-host-detail' + tone, info.detail));
+    }
+    if (info.pairing) {
+      const banner = domEl('div', 'openclaw-pairing-banner');
+      banner.appendChild(domEl('div', 'openclaw-pairing-title', 'Pairing approval required on remote host'));
+      banner.appendChild(domEl('div', 'openclaw-pairing-meta', 'Request ID: ' + (info.pairing.request_id || 'pending') + (info.pairing.device_id ? (' · Device: ' + info.pairing.device_id) : '')));
+      const cmdRow = domEl('div', 'openclaw-pairing-cmd-row');
+      cmdRow.appendChild(domEl('code', null, info.pairing.approve_command));
+      cmdRow.appendChild(ocBtn('ghost', 'Copy Approve Command', () => copyOpenClawText(info.pairing.approve_command, 'Approve command copied')));
+      cmdRow.appendChild(ocBtn('ghost', 'Re-check', () => testOpenClawHost(gw.id)));
+      banner.appendChild(cmdRow);
+      card.appendChild(banner);
+    }
+    list.appendChild(card);
+  }
+}
+
+function renderOpenClawEditorTokenUi(gw) {
+  const input = document.getElementById('openclaw-host-token');
+  const clearBtn = document.getElementById('openclaw-clear-token-btn');
+  if (!gw) { return; }
+  const willKeepSaved = !!gw.has_token && !gw.clear_token;
+  if (input) {
+    if (gw.clear_token) { input.placeholder = 'Saved token will be cleared on Save (or enter a new token)'; }
+    else if (willKeepSaved) { input.placeholder = 'Saved token (' + (gw.token_preview || '••••') + ') — leave empty to keep'; }
+    else { input.placeholder = gw.id === OPENCLAW_LOCAL_ID ? 'Leave empty to auto-detect from ~/.openclaw/openclaw.json' : 'Enter remote Gateway Auth Token'; }
+  }
+  if (clearBtn) { ocSetHidden(clearBtn, !willKeepSaved); clearBtn.disabled = !willKeepSaved; }
+}
+
+function renderOpenClawHostEditor() {
+  const editor = document.getElementById('openclaw-host-editor');
+  const gw = openclawEditingId ? findOpenClawGateway(openclawEditingId) : null;
+  if (!gw) { ocSetHidden(editor, true); return; }
+  ocSetHidden(editor, false);
+
+  const titleEl = document.getElementById('openclaw-editor-title');
+  if (titleEl) { titleEl.textContent = 'Edit Host · ' + (gw.name || gw.id); }
+  const setVal = (id, val) => { const el = document.getElementById(id); if (el) { el.value = val; } };
+  const setChk = (id, val) => { const el = document.getElementById(id); if (el) { el.checked = val; } };
+  setVal('openclaw-host-name', gw.name || '');
+  setVal('openclaw-host-url', gw.gateway_url || '');
+  setVal('openclaw-host-token', gw.auth_token || '');
+  setChk('openclaw-host-enabled', gw.enabled !== false);
+  setChk('openclaw-host-allow-empty', !!gw.allow_empty_token);
+
+  ocSetHidden(document.getElementById('openclaw-detect-btn'), gw.id !== OPENCLAW_LOCAL_ID);
+  renderOpenClawEditorTokenUi(gw);
+  rebuildOpenClawAgentSelect(collectedAgentsForGateway(gw), gw.default_agent || '');
+
+  const testResultEl = document.getElementById('openclaw-test-result');
+  const testRes = openclawHostTestResults.get(gw.id);
+  const validTest = testRes && (!testRes.tested_url || testRes.tested_url === gw.gateway_url) ? testRes : null;
+  if (!validTest) { ocSetStatus(testResultEl, '', ''); }
+  else if (validTest.status === 'paired' || validTest.ok) {
+    ocSetStatus(testResultEl, 'ok', 'Connected · OpenClaw ' + (validTest.server_version || validTest.version || 'unknown'));
+  } else if (validTest.status === 'pairing_required') {
+    ocSetStatus(testResultEl, 'warn', validTest.hint || validTest.error || 'Pairing required');
+  } else {
+    ocSetStatus(testResultEl, 'error', (validTest.error || validTest.message || 'Connection failed') + (validTest.hint ? ' — ' + validTest.hint : ''));
+  }
+
+  const pairBox = document.getElementById('openclaw-editor-pairing');
+  const info = resolveOpenClawHostStatus(gw);
+  ocSetHidden(pairBox, !info.pairing);
+  if (info.pairing) {
+    const reqEl = document.getElementById('openclaw-editor-pairing-req');
+    const cmdEl = document.getElementById('openclaw-editor-pairing-cmd');
+    if (reqEl) { reqEl.textContent = info.pairing.request_id || 'pending'; }
+    if (cmdEl) { cmdEl.textContent = info.pairing.approve_command || 'openclaw devices list'; }
+  }
+}
+
+function renderOpenClawGlobals() {
+  if (!openclawDraft) { return; }
+  for (const [id, val] of [
+    ['openclaw-enabled', openclawDraft.enabled !== false],
+    ['openclaw-bg-connect', !!openclawDraft.background_connect],
+    ['openclaw-in-app-alerts', openclawDraft.in_app_alerts !== false],
+    ['openclaw-desktop-notify', openclawDraft.desktop_notifications !== false]
+  ]) { const el = document.getElementById(id); if (el) { el.checked = val; } }
+  ocSetText('openclaw-device-id', openclawDeviceId || '—');
 }
 
 function updateOpenClawGuide() {
   const guide = document.getElementById('openclaw-guide');
-  if (!guide) { return; }
-  if (openclawWarning) {
-    guide.textContent = 'Warning: ' + openclawWarning + ' — fell back to defaults. Save to repair openclaw.json.';
-    return;
+  if (!guide || !openclawDraft) { return; }
+  if (openclawWarning) { guide.textContent = 'Warning: ' + openclawWarning + ' — fell back to defaults. Save to repair openclaw.json.'; return; }
+  if (!openclawDraft.enabled) { guide.textContent = 'OpenClaw integration is disabled. Enable it below and Save to connect your gateways.'; return; }
+  const gateways = Array.isArray(openclawDraft.gateways) ? openclawDraft.gateways : [];
+  let connectedCount = 0;
+  let pairingCount = 0;
+  for (const gw of gateways) {
+    if (!gw.enabled) { continue; }
+    const info = resolveOpenClawHostStatus(gw);
+    if (info.badgeClass === 'ok') { connectedCount += 1; } else if (info.badgeClass === 'warn') { pairingCount += 1; }
   }
-  const values = openclawValues();
-  if (!values.enabled) {
-    guide.textContent = 'OpenClaw integration is disabled. Enable it above and Save to use Automation mode in lx-tui.';
-    return;
+  if (pairingCount > 0) {
+    guide.textContent = pairingCount + ' host(s) require device pairing approval. Copy the approve command below, run it on the remote machine, then click Re-check.';
+  } else if (connectedCount > 0) {
+    guide.textContent = connectedCount + ' of ' + gateways.length + ' OpenClaw host(s) connected. Automation mode is ready.';
+  } else if (openclawDetected && openclawDetected.installed) {
+    const localGw = findOpenClawGateway(OPENCLAW_LOCAL_ID);
+    const hasLocalTok = localGw && (!!localGw.auth_token || (localGw.has_token && !localGw.clear_token));
+    guide.textContent = (!hasLocalTok && openclawDetected.auth_mode !== 'none') ? 'Local ~/.openclaw/openclaw.json detected. Edit Local and click Auto-detect, or use Quick Import to add a LAN computer.' : 'Manage your Local and LAN OpenClaw gateways below, or use Quick Import Remote Host to connect another computer.';
+  } else {
+    guide.textContent = 'Manage your Local and LAN OpenClaw gateways below, or use Quick Import Remote Host to connect another computer.';
   }
-  if (openclawRuntime) {
-    if (openclawRuntime.connected) {
-      const ver = openclawRuntime.version ? ' (v' + openclawRuntime.version + ')' : '';
-      guide.textContent = 'Connected to OpenClaw Gateway' + ver + '. Automation mode is ready.';
-      return;
-    }
-    const label = openclawRuntime.status_label || 'Disconnected';
-    const detail = openclawRuntime.detail ? ' — ' + openclawRuntime.detail : '';
-    const lower = (label + ' ' + (openclawRuntime.detail || '')).toLowerCase();
-    if (lower.includes('auth') || lower.includes('token')) {
-      guide.textContent = label + detail + '. Click Auto-detect from ~/.openclaw to refresh the token, then Test Connection and Save.';
-      return;
-    }
-    if (lower.includes('reach') || lower.includes('refused') || lower.includes('offline')) {
-      guide.textContent = label + detail + '. Make sure the local gateway is running (openclaw gateway start), then click Test Connection.';
-      return;
-    }
-    if (lower.includes('config')) {
-      guide.textContent = label + detail + '. Click Auto-detect from ~/.openclaw or enter your Gateway Auth Token above.';
-      return;
-    }
-    guide.textContent = label + detail;
-    return;
-  }
-  const hasToken = !!values.auth_token || (openclawSavedHasToken && !openclawClearToken);
-  if (!hasToken && (!openclawDetected || !openclawDetected.installed)) {
-    guide.textContent = 'OpenClaw is not configured yet. Install OpenClaw and run "openclaw onboard", or enter your Gateway URL and Auth Token and click Test Connection.';
-    return;
-  }
-  if (!hasToken && openclawDetected && openclawDetected.installed) {
-    if (openclawDetected.auth_mode === 'none') {
-      guide.textContent = 'Local ~/.openclaw/openclaw.json detected (auth mode: none). Click Test Connection or Save.';
-      return;
-    }
-    guide.textContent = 'Local ~/.openclaw/openclaw.json detected. Click "Auto-detect from ~/.openclaw" to fill your Gateway URL and token, then Test Connection and Save.';
-    return;
-  }
-  guide.textContent = 'Click "Test Connection" to verify the Gateway before saving, or Save to apply changes to lx-tui.';
-}
-
-function collectedOpenClawAgents() {
-  const merged = [];
-  const seen = new Set();
-  const addAll = (list) => {
-    if (!Array.isArray(list)) { return; }
-    for (const id of list) {
-      if (typeof id === 'string' && id.trim() && !seen.has(id.trim())) {
-        seen.add(id.trim());
-        merged.push(id.trim());
-      }
-    }
-  };
-  if (openclawRuntime) { addAll(openclawRuntime.agents); }
-  if (openclawDetected) { addAll(openclawDetected.configured_agents); }
-  return merged;
 }
 
 function renderOpenClaw() {
-  if (!openclawState) { return; }
-  resetOpenClawTokenReveal();
-  openclawSavedHasToken = !!openclawState.has_token;
-  openclawSavedTokenPreview = openclawState.token_preview || null;
-  openclawClearToken = false;
-  document.getElementById('openclaw-enabled').checked = openclawState.enabled !== false;
-  document.getElementById('openclaw-url').value = openclawState.gateway_url || 'ws://127.0.0.1:18789';
-  document.getElementById('openclaw-token').value = '';
-  renderOpenClawTokenUi();
-  rebuildOpenClawAgentSelect(collectedOpenClawAgents(), openclawState.default_agent || '');
-  document.getElementById('openclaw-in-app-alerts').checked = openclawState.in_app_alerts !== false;
-  document.getElementById('openclaw-desktop-notify').checked = openclawState.desktop_notifications !== false;
-  document.getElementById('openclaw-bg-connect').checked = openclawState.background_connect !== false;
-  renderOpenClawOverview(openclawRuntime);
-  updateOpenClawGuide();
+  if (!openclawDraft) { return; }
+  resetOpenClawTokenReveal(); renderOpenClawGlobals(); renderOpenClawHostsList(); renderOpenClawHostEditor(); updateOpenClawGuide();
+}
+
+function setDefaultOpenClawGateway(gatewayId) {
+  if (!openclawDraft || !findOpenClawGateway(gatewayId)) { return; }
+  openclawDraft.default_gateway = gatewayId;
+  renderOpenClawHostsList(); updateOpenClawGuide(); ocNotifyActionBars();
+}
+
+function allocateDraftGatewaySlug(seed) {
+  let base = String(seed || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '');
+  if (!base || base === OPENCLAW_LOCAL_ID) { base = 'remote'; }
+  if (!findOpenClawGateway(base)) { return base; }
+  let suffix = 2;
+  while (findOpenClawGateway(base + '-' + suffix)) { suffix += 1; }
+  return base + '-' + suffix;
+}
+
+function addManualOpenClawHost() {
+  if (!openclawDraft) { return; }
+  const id = allocateDraftGatewaySlug('remote');
+  openclawDraft.gateways.push(normalizeOpenClawGatewayDraft({ id: id, name: 'Remote Host', gateway_url: 'ws://' }, id));
+  openclawEditingId = id; openclawDeleteConfirmId = null;
+  ocRefreshViews();
+  const nameInput = document.getElementById('openclaw-host-name');
+  if (nameInput && typeof nameInput.focus === 'function') { nameInput.focus(); }
+}
+
+function removeOpenClawGateway(gatewayId) {
+  if (!openclawDraft || gatewayId === OPENCLAW_LOCAL_ID) { return; }
+  openclawDraft.gateways = openclawDraft.gateways.filter((g) => g.id !== gatewayId);
+  if (openclawDraft.gateways.length === 0) { openclawDraft.gateways.push(normalizeOpenClawGatewayDraft({ id: OPENCLAW_LOCAL_ID }, OPENCLAW_LOCAL_ID)); }
+  if (!findOpenClawGateway(openclawDraft.default_gateway)) { openclawDraft.default_gateway = openclawDraft.gateways[0].id; }
+  if (openclawEditingId === gatewayId) { openclawEditingId = null; }
+  openclawDeleteConfirmId = null;
+  openclawHostTestResults.delete(gatewayId);
+  ocRefreshViews();
+}
+
+function clearOpenClawToken() {
+  const gw = findOpenClawGateway(openclawEditingId);
+  if (!gw) { return; }
+  gw.auth_token = ''; gw.clear_token = true;
+  const input = document.getElementById('openclaw-host-token');
+  if (input) { input.value = ''; }
+  renderOpenClawEditorTokenUi(gw);
+  renderOpenClawHostsList(); updateOpenClawGuide(); ocNotifyActionBars();
 }
 
 function resetOpenClaw() {
-  if (!openclawBaseline) { return; }
-  openclawState = openclawSavedConfig
-    ? JSON.parse(JSON.stringify(openclawSavedConfig))
-    : JSON.parse(JSON.stringify(openclawBaseline));
+  const source = openclawSavedConfig || openclawBaseline;
+  if (!source) { return; }
+  openclawDraft = normalizeOpenClawConfig(JSON.parse(JSON.stringify(source)));
+  openclawDeleteConfirmId = null;
+  if (openclawEditingId && !findOpenClawGateway(openclawEditingId)) { openclawEditingId = null; }
   renderOpenClaw();
-  if (typeof refreshActionBars === 'function') { refreshActionBars(); }
+  ocNotifyActionBars();
+}
+
+function applyOpenClawServerPayload(payload, preserveDirtyEdits, updatedGatewayId) {
+  const wasDirty = preserveDirtyEdits && openclawDirty();
+  const prevEditing = openclawEditingId;
+  openclawState = payload.config || {};
+  openclawSavedConfig = normalizeOpenClawConfig(JSON.parse(JSON.stringify(openclawState)));
+  if (payload.detected !== undefined) { openclawDetected = payload.detected; }
+  if (payload.device_id !== undefined) { openclawDeviceId = payload.device_id; }
+  if (payload.runtime_status !== undefined) { openclawRuntime = payload.runtime_status; }
+  if (payload.runtime_gateways !== undefined) {
+    openclawRuntimeGateways = Array.isArray(payload.runtime_gateways) ? payload.runtime_gateways : [];
+  }
+  openclawWarning = payload.warning || null;
+  openclawBaseline = openclawComparableState(openclawSavedConfig);
+
+  if (wasDirty && openclawDraft) {
+    // 保留用户尚未保存的其它编辑，仅把新落盘或刚更新的远程主机同步进当前草稿。
+    const savedMap = new Map(openclawSavedConfig.gateways.map((g) => [g.id, g]));
+    for (const [idx, existing] of openclawDraft.gateways.entries()) {
+      const incoming = savedMap.get(existing.id);
+      if (!incoming) { continue; }
+      if (updatedGatewayId && existing.id === updatedGatewayId) {
+        openclawDraft.gateways[idx] = JSON.parse(JSON.stringify(incoming));
+      } else if (existing.id !== prevEditing && existing.gateway_url === incoming.gateway_url) {
+        openclawDraft.gateways[idx].has_device_token = incoming.has_device_token;
+      }
+    }
+    for (const incoming of openclawSavedConfig.gateways) {
+      if (!findOpenClawGateway(incoming.id)) { openclawDraft.gateways.push(JSON.parse(JSON.stringify(incoming))); }
+    }
+  } else {
+    openclawDraft = normalizeOpenClawConfig(JSON.parse(JSON.stringify(openclawSavedConfig)));
+  }
+  if (openclawEditingId && !findOpenClawGateway(openclawEditingId)) { openclawEditingId = null; }
 }
 
 async function loadOpenClaw(force) {
@@ -290,18 +605,13 @@ async function loadOpenClaw(force) {
   if (guide) { guide.textContent = 'Loading OpenClaw settings…'; }
   try {
     const payload = await api('/api/openclaw');
-    openclawState = payload.config || {};
-    openclawSavedConfig = JSON.parse(JSON.stringify(openclawState));
-    openclawDetected = payload.detected || null;
-    openclawRuntime = payload.runtime_status || null;
-    openclawWarning = payload.warning || null;
+    openclawHostTestResults.clear();
+    openclawDeleteConfirmId = null;
+    applyOpenClawServerPayload(payload, false);
     renderOpenClaw();
-    // 先渲染控件再采集基线，确保键序、trim 规则与 openclawDirty() 严格同源。
-    openclawBaseline = openclawValues();
-    if (typeof refreshActionBars === 'function') { refreshActionBars(); }
-    if (openclawWarning) {
-      showToast(openclawWarning, 'error');
-    }
+    openclawBaseline = openclawComparableState(openclawDraft);
+    ocNotifyActionBars();
+    if (openclawWarning) { showToast(openclawWarning, 'error'); }
   } catch (error) {
     if (guide) { guide.textContent = 'Failed to load OpenClaw settings: ' + error.message; }
     showToast(error.message, 'error');
@@ -309,19 +619,15 @@ async function loadOpenClaw(force) {
 }
 
 async function saveOpenClaw() {
+  if (!openclawDraft) { return; }
   try {
-    const payload = await api('/api/openclaw', {
-      method: 'PUT',
-      body: JSON.stringify(openclawValues())
-    });
-    openclawState = payload.config || openclawValues();
-    openclawSavedConfig = JSON.parse(JSON.stringify(openclawState));
-    if (payload.detected !== undefined) { openclawDetected = payload.detected; }
-    if (payload.runtime_status !== undefined) { openclawRuntime = payload.runtime_status; }
-    openclawWarning = null;
+    const payload = await api('/api/openclaw', { method: 'PUT', body: JSON.stringify(openclawComparableState(openclawDraft)) });
+    openclawHostTestResults.clear();
+    openclawDeleteConfirmId = null;
+    applyOpenClawServerPayload(payload, false);
     renderOpenClaw();
-    openclawBaseline = openclawValues();
-    if (typeof refreshActionBars === 'function') { refreshActionBars(); }
+    openclawBaseline = openclawComparableState(openclawDraft);
+    ocNotifyActionBars();
     showToast('OpenClaw settings saved', 'ok');
   } catch (error) {
     showToast(error.message, 'error');
@@ -334,94 +640,353 @@ async function detectLocalOpenClaw() {
   try {
     const res = await api('/api/openclaw/detect', {method: 'POST', body: '{}'});
     if (!res.installed) {
-      const msg = res.hint || 'Local ~/.openclaw/openclaw.json was not found. Install OpenClaw and run `openclaw onboard` first.';
-      if (guide) { guide.textContent = msg; }
+      if (guide) { guide.textContent = res.hint || 'Local ~/.openclaw/openclaw.json was not found. Install OpenClaw and run `openclaw onboard` first.'; }
       showToast('Local OpenClaw config not found', 'error');
       return;
     }
     openclawDetected = {
-      installed: true,
-      config_path: res.config_path || null,
-      gateway_url: res.gateway_url || 'ws://127.0.0.1:18789',
-      auth_mode: res.auth_mode || null,
-      has_token: !!res.auth_token,
-      default_agent: res.default_agent || null,
+      installed: true, config_path: res.config_path || null,
+      gateway_url: res.gateway_url || OPENCLAW_DEFAULT_URL, auth_mode: res.auth_mode || null,
+      has_token: !!res.auth_token, default_agent: res.default_agent || null,
       configured_agents: Array.isArray(res.configured_agents) ? res.configured_agents : []
     };
-    document.getElementById('openclaw-url').value = res.gateway_url || 'ws://127.0.0.1:18789';
-    if (res.auth_token) {
-      openclawClearToken = false;
-      document.getElementById('openclaw-token').value = res.auth_token;
+    if (!openclawDraft) { openclawDraft = normalizeOpenClawConfig({}); }
+    let localGw = findOpenClawGateway(OPENCLAW_LOCAL_ID);
+    if (!localGw) {
+      localGw = normalizeOpenClawGatewayDraft({ id: OPENCLAW_LOCAL_ID, name: 'Local' }, OPENCLAW_LOCAL_ID);
+      openclawDraft.gateways.unshift(localGw);
     }
-    renderOpenClawTokenUi();
-    const selectedAgent = res.default_agent || (openclawAgentSelect ? openclawAgentSelect.value() : '');
-    rebuildOpenClawAgentSelect(openclawDetected.configured_agents, selectedAgent);
-    renderOpenClawOverview(openclawRuntime);
-    if (guide) {
-      guide.textContent = 'Detected local OpenClaw config. Click Test Connection, then Save.';
-    }
-    if (typeof refreshActionBars === 'function') { refreshActionBars(); }
+    localGw.gateway_url = res.gateway_url || OPENCLAW_DEFAULT_URL;
+    if (res.auth_token) { localGw.auth_token = res.auth_token; localGw.clear_token = false; }
+    if (res.auth_mode === 'none') { localGw.allow_empty_token = true; }
+    if (res.default_agent) { localGw.default_agent = res.default_agent; }
+    openclawEditingId = OPENCLAW_LOCAL_ID;
+    ocRefreshViews();
     showToast('Detected local OpenClaw settings', 'ok');
   } catch (error) {
     showToast(error.message, 'error');
   }
 }
 
-async function testOpenClawConnection() {
-  const values = openclawValues();
-  const statusEl = document.getElementById('openclaw-test-result');
-  const guide = document.getElementById('openclaw-guide');
-  const button = document.getElementById('openclaw-test-btn');
-  if (statusEl) {
-    statusEl.className = 'status';
-    statusEl.textContent = 'Testing connection…';
-  }
-  if (button) { button.disabled = true; }
+async function testOpenClawHost(gatewayId) {
+  const gw = findOpenClawGateway(gatewayId || openclawEditingId);
+  if (!gw) { return; }
+  const testResultEl = document.getElementById('openclaw-test-result');
+  const testBtn = document.getElementById('openclaw-test-btn');
+  const isEditingTarget = openclawEditingId === gw.id;
+  if (isEditingTarget) { ocSetStatus(testResultEl, '', 'Testing connection…'); }
+  if (isEditingTarget && testBtn) { testBtn.disabled = true; }
+
   try {
     const res = await api('/api/openclaw/test', {
       method: 'POST',
       body: JSON.stringify({
-        gateway_url: values.gateway_url,
-        auth_token: values.auth_token
+        gateway_id: gw.id, gateway_url: gw.gateway_url,
+        auth_token: gw.clear_token ? '' : gw.auth_token, allow_empty_token: !!gw.allow_empty_token
       })
     });
-    renderOpenClawOverview(res);
-    if (res.ok) {
-      rebuildOpenClawAgentSelect(res.agents || [], values.default_agent);
-      if (statusEl) {
-        statusEl.className = 'status ok';
-        statusEl.textContent = 'Connected · OpenClaw ' + (res.version || 'unknown');
-      }
-      if (guide) {
-        guide.textContent = openclawDirty()
-          ? 'Connection succeeded. Click Save to apply your updated settings.'
-          : 'Connection succeeded. Automation mode is ready.';
-      }
-      showToast('OpenClaw connection succeeded', 'ok');
-    } else {
-      const detail = (res.error || 'Connection failed') + (res.hint ? ' — ' + res.hint : '');
-      if (statusEl) {
-        statusEl.className = 'status error';
-        statusEl.textContent = detail;
-      }
-      if (guide && res.hint) {
-        guide.textContent = res.hint;
-      }
-      showToast(res.error || 'Connection failed', 'error');
-    }
+    res.tested_url = gw.gateway_url;
+    openclawHostTestResults.set(gw.id, res);
+    renderOpenClawHostsList(); if (isEditingTarget) { renderOpenClawHostEditor(); } updateOpenClawGuide();
+    if (res.status === 'paired' || res.ok) { showToast('Connected to ' + (gw.name || gw.id), 'ok'); }
+    else if (res.status === 'pairing_required') { showToast('Device pairing required for ' + (gw.name || gw.id), 'info'); }
+    else { showToast(res.error || res.message || 'Connection failed', 'error'); }
   } catch (error) {
-    if (statusEl) {
-      statusEl.className = 'status error';
-      statusEl.textContent = error.message;
-    }
+    openclawHostTestResults.set(gw.id, { ok: false, status: 'unreachable', error: error.message, message: error.message, tested_url: gw.gateway_url });
+    renderOpenClawHostsList(); if (isEditingTarget) { renderOpenClawHostEditor(); } updateOpenClawGuide();
     showToast(error.message, 'error');
   } finally {
-    if (button) { button.disabled = false; }
+    if (isEditingTarget && testBtn) { testBtn.disabled = false; }
   }
 }
 
-initOpenClawSelect();
-bindOpenClawTokenToggle();
+function testOpenClawConnection() { return testOpenClawHost(openclawEditingId); }
+
+function parseOpenClawAuthority(rawAuthority) {
+  const auth = String(rawAuthority || '').trim().split(/[/?#]/)[0];
+  const atIdx = auth.lastIndexOf('@');
+  const hostPort = atIdx >= 0 ? auth.slice(atIdx + 1) : auth;
+  if (!hostPort) { return null; }
+  if (hostPort.startsWith('[')) {
+    const closeIdx = hostPort.indexOf(']');
+    if (closeIdx < 0) { return null; }
+    const host = hostPort.slice(1, closeIdx);
+    const suffix = hostPort.slice(closeIdx + 1);
+    if (!host) { return null; }
+    if (!suffix) { return { host: host, port: null }; }
+    if (!suffix.startsWith(':')) { return null; }
+    const portNum = Number(suffix.slice(1));
+    return Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535 ? { host: host, port: portNum } : null;
+  }
+  const firstColon = hostPort.indexOf(':');
+  const lastColon = hostPort.lastIndexOf(':');
+  if (firstColon >= 0 && firstColon !== lastColon) { return { host: hostPort, port: null }; }
+  if (firstColon > 0) {
+    const host = hostPort.slice(0, firstColon);
+    const portNum = Number(hostPort.slice(firstColon + 1));
+    return host && Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535 ? { host: host, port: portNum } : null;
+  }
+  return { host: hostPort, port: null };
+}
+
+function extractQueryToken(rawQuery) {
+  for (const pair of String(rawQuery || '').split('#')[0].split('&')) {
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx > 0 && pair.slice(0, eqIdx) === 'token') {
+      try {
+        const val = decodeURIComponent(pair.slice(eqIdx + 1).replace(/\+/g, ' ')).trim();
+        if (val) { return val; }
+      } catch (_err) {
+        const raw = pair.slice(eqIdx + 1).trim();
+        if (raw) { return raw; }
+      }
+    }
+  }
+  return '';
+}
+
+function parseOpenClawSmartPaste(rawText) {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed) { return null; }
+  if (trimmed.startsWith('{')) {
+    try {
+      const obj = JSON.parse(trimmed);
+      if (!obj || typeof obj !== 'object') { return null; }
+      const out = {};
+      const gwObj = obj.gateway && typeof obj.gateway === 'object' ? obj.gateway : null;
+      const authObj = (gwObj && gwObj.auth && typeof gwObj.auth === 'object')
+        ? gwObj.auth : (obj.auth && typeof obj.auth === 'object' ? obj.auth : null);
+      const parsedPort = Number((gwObj && gwObj.port !== undefined) ? gwObj.port : obj.port);
+      if (Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535) { out.port = parsedPort; }
+      const tokenStr = (authObj && typeof authObj.token === 'string' ? authObj.token : '')
+        || (typeof obj.auth_token === 'string' ? obj.auth_token : '')
+        || (typeof obj.token === 'string' ? obj.token : '');
+      if (tokenStr.trim()) { out.token = tokenStr.trim(); }
+      const modeStr = (authObj && typeof authObj.mode === 'string' ? authObj.mode : '')
+        || (typeof obj.auth_mode === 'string' ? obj.auth_mode : '');
+      if (modeStr.trim().toLowerCase() === 'none') { out.allowEmpty = true; }
+      const urlStr = (typeof obj.gateway_url === 'string' && obj.gateway_url)
+        || (gwObj && typeof gwObj.url === 'string' && gwObj.url)
+        || (typeof obj.url === 'string' && obj.url) || '';
+      if (urlStr) {
+        const urlParsed = parseOpenClawSmartPaste(urlStr);
+        if (urlParsed) { Object.assign(out, urlParsed); }
+      } else if (typeof (gwObj && gwObj.host ? gwObj.host : obj.host) === 'string') {
+        const hp = parseOpenClawAuthority(gwObj && gwObj.host ? gwObj.host : obj.host);
+        if (hp) { out.host = hp.host; if (hp.port) { out.port = hp.port; } }
+      }
+      if (typeof obj.name === 'string' && obj.name.trim()) { out.name = obj.name.trim(); }
+      return Object.keys(out).length > 0 ? out : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+  const wsMatch = trimmed.match(/^(ws|wss):\/\/(.+)$/i);
+  if (wsMatch) {
+    const rest = wsMatch[2];
+    const hp = parseOpenClawAuthority(rest);
+    if (!hp) { return null; }
+    const out = { scheme: wsMatch[1].toLowerCase(), host: hp.host };
+    if (hp.port) { out.port = hp.port; }
+    const queryIdx = rest.indexOf('?');
+    if (queryIdx >= 0) {
+      const tok = extractQueryToken(rest.slice(queryIdx + 1));
+      if (tok) { out.token = tok; }
+    }
+    return out;
+  }
+  if (!/\s/.test(trimmed)) {
+    const hp = parseOpenClawAuthority(trimmed);
+    if (hp) { return hp.port ? { host: hp.host, port: hp.port } : { host: hp.host }; }
+  }
+  return null;
+}
+
+function applySmartPasteToImportForm() {
+  const pasteEl = document.getElementById('openclaw-import-paste');
+  const hintEl = document.getElementById('openclaw-import-paste-hint');
+  if (!pasteEl) { return; }
+  const raw = pasteEl.value;
+  if (!raw || !raw.trim()) { ocSetStatus(hintEl, '', ''); return; }
+  const parsed = parseOpenClawSmartPaste(raw);
+  if (!parsed) { ocSetStatus(hintEl, 'error', 'Could not parse snippet — enter Host / IP and Token manually below.'); return; }
+  const filled = [];
+  const setVal = (id, val, label) => {
+    const el = document.getElementById(id);
+    if (el) { el.value = String(val); }
+    filled.push(label);
+  };
+  if (parsed.scheme && openclawImportSchemeSelect) { openclawImportSchemeSelect.setValue(parsed.scheme); filled.push('scheme'); }
+  if (parsed.host) { setVal('openclaw-import-host', parsed.host, 'host'); }
+  if (parsed.port) { setVal('openclaw-import-port', parsed.port, 'port'); }
+  if (parsed.token) { setVal('openclaw-import-token', parsed.token, 'token'); }
+  if (parsed.allowEmpty) {
+    const allowEl = document.getElementById('openclaw-import-allow-empty'); if (allowEl) { allowEl.checked = true; }
+    filled.push('auth mode');
+  }
+  if (parsed.name) { setVal('openclaw-import-name', parsed.name, 'name'); }
+  ocSetStatus(hintEl, 'ok', 'Parsed ' + filled.join(', ') + '.');
+}
+
+function clearImportForm() {
+  openclawPendingImport = null;
+  for (const [id, val] of [
+    ['openclaw-import-paste', ''], ['openclaw-import-host', ''],
+    ['openclaw-import-port', String(OPENCLAW_DEFAULT_PORT)], ['openclaw-import-name', ''], ['openclaw-import-token', '']
+  ]) { const el = document.getElementById(id); if (el) { el.value = val; } }
+  const allowEl = document.getElementById('openclaw-import-allow-empty');
+  if (allowEl) { allowEl.checked = false; }
+  const autoSaveEl = document.getElementById('openclaw-import-auto-save');
+  if (autoSaveEl) { autoSaveEl.checked = true; }
+  if (openclawImportSchemeSelect) { openclawImportSchemeSelect.setValue('ws'); }
+  resetSingleTokenReveal('openclaw-import-token', 'openclaw-import-token-toggle');
+  ocSetStatus(document.getElementById('openclaw-import-paste-hint'), '', '');
+  ocSetStatus(document.getElementById('openclaw-import-result'), '', '');
+  ocSetHidden(document.getElementById('openclaw-import-pairing'), true);
+  ocSetHidden(document.getElementById('openclaw-import-add-wrap'), true);
+}
+
+function readImportFormPayload(forceAutoSave) {
+  const valOf = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+  const allowEl = document.getElementById('openclaw-import-allow-empty');
+  const autoSaveEl = document.getElementById('openclaw-import-auto-save');
+  const rawPort = Number(valOf('openclaw-import-port'));
+  return {
+    host: valOf('openclaw-import-host'),
+    port: Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : OPENCLAW_DEFAULT_PORT,
+    scheme: openclawImportSchemeSelect ? openclawImportSchemeSelect.value() : 'ws',
+    auth_token: valOf('openclaw-import-token'),
+    allow_empty_token: allowEl ? !!allowEl.checked : false,
+    name: valOf('openclaw-import-name'),
+    auto_save: forceAutoSave !== undefined ? !!forceAutoSave : (autoSaveEl ? !!autoSaveEl.checked : true)
+  };
+}
+
+function addPendingImportToDraft() {
+  if (!openclawPendingImport || !openclawDraft) { return; }
+  const item = openclawPendingImport;
+  const existing = openclawDraft.gateways.find((g) => g.id !== OPENCLAW_LOCAL_ID && g.gateway_url === item.gateway_url);
+  if (existing) {
+    if (item.gateway_name) { existing.name = item.gateway_name; }
+    if (item.auth_token) { existing.auth_token = item.auth_token; existing.clear_token = false; }
+    if (item.default_agent) { existing.default_agent = item.default_agent; }
+    existing.allow_empty_token = !!item.allow_empty_token;
+    existing.enabled = true;
+    openclawEditingId = existing.id;
+  } else {
+    const id = allocateDraftGatewaySlug(item.gateway_name || item.gateway_url);
+    openclawDraft.gateways.push(normalizeOpenClawGatewayDraft({
+      id: id, name: item.gateway_name || item.gateway_url, enabled: true,
+      gateway_url: item.gateway_url, auth_token: item.auth_token || '',
+      default_agent: item.default_agent || '', allow_empty_token: !!item.allow_empty_token
+    }, id));
+    openclawEditingId = id;
+  }
+  openclawPendingImport = null;
+  ocSetHidden(document.getElementById('openclaw-import-add-wrap'), true);
+  ocRefreshViews();
+  showToast('Added host to draft — click Save to apply', 'info');
+}
+
+async function runImportOpenClawProbe(forceAutoSave) {
+  const reqBody = readImportFormPayload(forceAutoSave);
+  const resEl = document.getElementById('openclaw-import-result');
+  const pairingBox = document.getElementById('openclaw-import-pairing');
+  const addWrap = document.getElementById('openclaw-import-add-wrap');
+  const importBtn = document.getElementById('openclaw-import-btn');
+  const recheckBtn = document.getElementById('openclaw-import-recheck-btn');
+  if (!reqBody.host) { ocSetStatus(resEl, 'error', 'Enter a remote Host / IP or paste a URL above.'); showToast('Host / IP is required', 'error'); return; }
+  ocSetHidden(addWrap, true); ocSetStatus(resEl, '', 'Probing remote gateway…');
+  if (importBtn) { importBtn.disabled = true; }
+  if (recheckBtn) { recheckBtn.disabled = true; }
+
+  try {
+    const res = await api('/api/openclaw/import-probe', { method: 'POST', body: JSON.stringify(reqBody) });
+    if (res.status === 'paired') {
+      ocSetHidden(pairingBox, true);
+      const agents = Array.isArray(res.agents) ? res.agents : [];
+      const agentSummary = agents.length > 0
+        ? (agents.length + (agents.length === 1 ? ' agent (' : ' agents (') + agents.slice(0, 4).join(', ') + (agents.length > 4 ? ', …)' : ')'))
+        : '0 agents';
+      ocSetStatus(resEl, 'ok', 'Paired & ready · ' + (res.server_version ? ('OpenClaw ' + res.server_version) : 'OpenClaw') + ' · ' + agentSummary);
+      if (res.saved && res.state) {
+        openclawPendingImport = null;
+        if (res.gateway_id) { openclawHostTestResults.set(res.gateway_id, Object.assign({}, res, { ok: true, tested_url: res.gateway_url })); }
+        applyOpenClawServerPayload(res.state, true, res.gateway_id || null);
+        renderOpenClaw(); ocNotifyActionBars();
+        showToast('Imported ' + (res.gateway_name || res.gateway_url), 'ok');
+      } else {
+        openclawPendingImport = Object.assign({}, res, { auth_token: reqBody.auth_token, allow_empty_token: reqBody.allow_empty_token });
+        ocSetHidden(addWrap, false);
+        showToast('Remote gateway paired and verified', 'ok');
+      }
+      return;
+    }
+    if (res.status === 'pairing_required') {
+      openclawPendingImport = null;
+      ocSetText('openclaw-import-device-id', res.device_id || openclawDeviceId || '—');
+      ocSetText('openclaw-import-request-id', res.request_id || 'pending');
+      ocSetText('openclaw-import-approve-cmd', res.approve_command || 'openclaw devices list');
+      ocSetHidden(pairingBox, false); ocSetStatus(resEl, 'warn', 'Reachable, waiting for device pairing approval.');
+      showToast('Device pairing approval required', 'info');
+      return;
+    }
+    ocSetHidden(pairingBox, true); openclawPendingImport = null;
+    ocSetStatus(resEl, 'error', res.message || 'Import check failed');
+    showToast(res.message || 'Import check failed', 'error');
+  } catch (error) {
+    ocSetHidden(pairingBox, true); ocSetStatus(resEl, 'error', error.message); showToast(error.message, 'error');
+  } finally {
+    if (importBtn) { importBtn.disabled = false; }
+    if (recheckBtn) { recheckBtn.disabled = false; }
+  }
+}
+
+function bindOpenClawEvents() {
+  const bind = (id, ev, fn) => { const el = document.getElementById(id); if (el && typeof el.addEventListener === 'function') { el.addEventListener(ev, fn); } };
+  const editHost = (fn) => { const gw = findOpenClawGateway(openclawEditingId); if (gw) { fn(gw); } };
+
+  bind('openclaw-enabled', 'change', (e) => { if (openclawDraft) { openclawDraft.enabled = !!e.target.checked; renderOpenClawHostsList(); updateOpenClawGuide(); } });
+  bind('openclaw-bg-connect', 'change', (e) => { if (openclawDraft) { openclawDraft.background_connect = !!e.target.checked; } });
+  bind('openclaw-in-app-alerts', 'change', (e) => { if (openclawDraft) { openclawDraft.in_app_alerts = !!e.target.checked; } });
+  bind('openclaw-desktop-notify', 'change', (e) => { if (openclawDraft) { openclawDraft.desktop_notifications = !!e.target.checked; } });
+  bind('openclaw-copy-device-btn', 'click', () => copyOpenClawText(openclawDeviceId || '', 'Device ID copied'));
+  bind('openclaw-add-host-btn', 'click', addManualOpenClawHost);
+  bind('openclaw-editor-close-btn', 'click', () => { openclawEditingId = null; renderOpenClawHostsList(); renderOpenClawHostEditor(); });
+
+  bind('openclaw-host-name', 'input', (e) => editHost((gw) => {
+    gw.name = e.target.value;
+    const titleEl = document.getElementById('openclaw-editor-title');
+    if (titleEl) { titleEl.textContent = 'Edit Host · ' + (gw.name || gw.id); }
+    renderOpenClawHostsList();
+  }));
+  bind('openclaw-host-url', 'input', (e) => editHost((gw) => { gw.gateway_url = e.target.value; renderOpenClawHostsList(); updateOpenClawGuide(); }));
+  bind('openclaw-host-token', 'input', (e) => editHost((gw) => {
+    gw.auth_token = e.target.value;
+    if (gw.clear_token && gw.auth_token.trim()) { gw.clear_token = false; renderOpenClawEditorTokenUi(gw); }
+    renderOpenClawHostsList(); updateOpenClawGuide();
+  }));
+  bind('openclaw-host-enabled', 'change', (e) => editHost((gw) => { gw.enabled = !!e.target.checked; renderOpenClawHostsList(); updateOpenClawGuide(); }));
+  bind('openclaw-host-allow-empty', 'change', (e) => editHost((gw) => { gw.allow_empty_token = !!e.target.checked; renderOpenClawHostsList(); }));
+
+  bind('openclaw-host-token-toggle', 'click', () => togglePasswordInputReveal('openclaw-host-token', 'openclaw-host-token-toggle', 'token'));
+  bind('openclaw-import-token-toggle', 'click', () => togglePasswordInputReveal('openclaw-import-token', 'openclaw-import-token-toggle', 'token'));
+  bind('openclaw-detect-btn', 'click', detectLocalOpenClaw);
+  bind('openclaw-test-btn', 'click', testOpenClawConnection);
+  bind('openclaw-clear-token-btn', 'click', clearOpenClawToken);
+  bind('openclaw-editor-copy-cmd-btn', 'click', () => { const el = document.getElementById('openclaw-editor-pairing-cmd'); copyOpenClawText(el ? el.textContent : '', 'Approve command copied'); });
+  bind('openclaw-editor-recheck-btn', 'click', () => testOpenClawHost(openclawEditingId));
+
+  bind('openclaw-import-paste', 'input', applySmartPasteToImportForm);
+  bind('openclaw-import-btn', 'click', () => runImportOpenClawProbe());
+  bind('openclaw-import-clear-btn', 'click', clearImportForm);
+  bind('openclaw-import-add-draft-btn', 'click', addPendingImportToDraft);
+  bind('openclaw-import-copy-cmd-btn', 'click', () => { const el = document.getElementById('openclaw-import-approve-cmd'); copyOpenClawText(el ? el.textContent : '', 'Approve command copied'); });
+  bind('openclaw-import-recheck-btn', 'click', () => { const el = document.getElementById('openclaw-import-auto-save'); runImportOpenClawProbe(el ? !!el.checked : true); });
+}
+
+initOpenClawSelects();
+bindOpenClawEvents();
 
 actionBars.openclaw = createActionBar('actions-openclaw', {
   isDirty: openclawDirty,

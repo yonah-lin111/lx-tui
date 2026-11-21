@@ -154,6 +154,29 @@ pub fn restrict_dir_permissions(path: &Path) -> io::Result<()> {
     restrict_dir_permissions_impl(path)
 }
 
+/// 独占创建仅所有者可读写的新文件（Unix 以 0600 直接创建；Windows no-op 权限）。
+pub fn create_private_file(path: &Path) -> io::Result<std::fs::File> {
+    create_private_file_impl(path)
+}
+
+#[cfg(unix)]
+fn create_private_file_impl(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn create_private_file_impl(path: &Path) -> io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+}
+
 #[cfg(unix)]
 fn restrict_file_permissions_impl(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;

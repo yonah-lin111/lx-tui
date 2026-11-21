@@ -21,6 +21,7 @@ pub fn parse_hello_ok(payload: Option<&Value>) -> HelloOkInfo {
             policy: GatewayPolicy::default(),
             methods: Vec::new(),
             scopes: Vec::new(),
+            device_token: None,
         };
     };
 
@@ -56,18 +57,30 @@ pub fn parse_hello_ok(payload: Option<&Value>) -> HelloOkInfo {
         .and_then(|f| f.get("methods"))
         .map(extract_string_list)
         .unwrap_or_default();
-    let scopes = obj
-        .get("auth")
+    let auth_val = obj.get("auth");
+    let scopes = auth_val
         .and_then(|a| a.get("scopes"))
         .map(extract_string_list)
         .unwrap_or_default();
+    let device_token = auth_val.and_then(|a| first_str(a, &["deviceToken", "device_token"]));
 
     HelloOkInfo {
         server_version,
         policy,
         methods,
         scopes,
+        device_token,
     }
+}
+
+/// 从 `connect` 错误的 `details` 字段中提取 `(detail_code, request_id)`。
+pub fn extract_pairing_error_details(details: Option<&Value>) -> (Option<String>, Option<String>) {
+    let Some(details) = details else {
+        return (None, None);
+    };
+    let detail_code = first_str(details, &["code", "reason"]);
+    let request_id = first_str(details, &["requestId", "request_id"]);
+    (detail_code, request_id)
 }
 
 /// 解析 `agents.list` 响应。
@@ -183,16 +196,28 @@ pub fn parse_task_row(val: &Value) -> Option<OpenClawTaskRow> {
     let status = first_str(val, &["status", "state"]).unwrap_or_else(|| "unknown".to_string());
     let agent_id = first_str(val, &["agentId", "agent_id"]);
     let session_key = first_str(val, &["sessionKey", "session_key"]);
+    let lower_status = status.to_ascii_lowercase();
+    // 与任务面板的 `is_active_task_status` 保持同一活跃集合。
+    let is_active = matches!(
+        lower_status.as_str(),
+        "running" | "queued" | "pending" | "active" | "in_progress" | "starting"
+    );
     let summary = first_str(
         val,
         &[
+            "terminalSummary",
+            "error",
+            "errorMessage",
             "summary",
             "lastMessage",
             "message",
-            "error",
-            "progressSummary",
         ],
-    );
+    )
+    .or_else(|| {
+        is_active
+            .then(|| first_str(val, &["progressSummary"]))
+            .flatten()
+    });
     let progress = parse_progress_text(val.get("progress").or_else(|| val.get("progressSummary")));
     let started_at_ms = first_i64(
         val,
@@ -202,14 +227,10 @@ pub fn parse_task_row(val: &Value) -> Option<OpenClawTaskRow> {
         val,
         &["updatedAtMs", "updatedAt", "finishedAtMs", "endedAt"],
     );
-    let lower_status = status.to_ascii_lowercase();
-    let can_cancel = first_bool(val, &["canCancel", "can_cancel"]).unwrap_or(matches!(
-        lower_status.as_str(),
-        "running" | "queued" | "pending"
-    ));
+    let can_cancel = first_bool(val, &["canCancel", "can_cancel"]).unwrap_or(is_active);
     let can_retry = first_bool(val, &["canRetry", "can_retry"]).unwrap_or(matches!(
         lower_status.as_str(),
-        "failed" | "error" | "cancelled"
+        "failed" | "error" | "cancelled" | "canceled"
     ));
 
     Some(OpenClawTaskRow {

@@ -46,7 +46,6 @@ pub(crate) mod grid;
 pub(crate) mod history;
 mod history_hit;
 pub(crate) mod notice;
-pub(crate) mod openclaw_tasks;
 pub(crate) mod slash;
 pub(crate) mod status;
 pub(crate) mod steer_strip;
@@ -57,14 +56,14 @@ pub use brand::OpenClawGuideAction;
 #[allow(unused_imports)]
 pub use brand::OpenClawGuideHit;
 pub(crate) use openclaw_hit::{
-    OpenClawUiContext, current_epoch_ms, openclaw_guide_hit, openclaw_queue_strip_hit,
-    openclaw_send_mode_hit, openclaw_status_indicator_hit, openclaw_task_panel_hit,
+    OpenClawUiContext, current_epoch_ms, openclaw_agent_pill_hit_with_ctx, openclaw_guide_hit,
+    openclaw_notice_hit_with_ctx, openclaw_queue_strip_hit, openclaw_send_mode_hit,
+    openclaw_status_indicator_hit_with_ctx,
 };
-#[allow(unused_imports)]
-pub use openclaw_tasks::OpenClawTaskHits;
-pub use openclaw_tasks::{
-    OpenClawAlertAction, OpenClawTaskHit, draw_alert_banner, openclaw_alert_hit,
-    openclaw_alert_rect,
+#[cfg(test)]
+pub(crate) use openclaw_hit::{
+    openclaw_agent_pill_hit, openclaw_notice_hit, openclaw_notice_rect,
+    openclaw_status_indicator_hit,
 };
 use page_layout::{Layout, history_bottom, layout, layout_with_openclaw};
 #[allow(unused_imports)] // 供上层任务区布局查询复用。
@@ -359,14 +358,20 @@ fn build_with_openclaw(
             LxEntry::AiWeb => brand::draw_ai_web_sites(&mut grid, rect, lx.ai_web_site),
             LxEntry::Automation => {
                 let default_runtime = crate::app::state::OpenClawRuntimeState::default();
+                let default_config = crate::config::openclaw::OpenClawSettings::default();
                 let runtime = openclaw.map_or(&default_runtime, |ctx| ctx.runtime);
-                if !runtime.is_connected() {
-                    brand::draw_openclaw_guide(
-                        &mut grid,
-                        rect,
-                        &runtime.status,
-                        lx.chat.loading_frame,
-                    );
+                let config = openclaw.map_or(&default_config, |ctx| ctx.config);
+                let gateway_id = {
+                    let gw = lx.openclaw.selected_gateway.trim();
+                    if gw.is_empty() {
+                        runtime.default_gateway_id(config)
+                    } else {
+                        gw.to_string()
+                    }
+                };
+                let status = runtime.status_for(&gateway_id);
+                if !matches!(status, crate::openclaw::OpenClawConnStatus::Connected) {
+                    brand::draw_openclaw_guide(&mut grid, rect, status, lx.chat.loading_frame);
                 }
             }
             _ => brand::draw_inventory(&mut grid, rect, lx.startup),

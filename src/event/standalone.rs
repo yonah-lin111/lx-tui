@@ -111,9 +111,10 @@ async fn run_loop(
     chat_streams.set_event_sender(sender.clone());
     let mut openclaw_bridge = chat::openclaw::OpenClawBridge::spawn_with_activation(
         state.openclaw_config.clone(),
-        state.has_any_automation_pane(),
+        chat::openclaw::active_automation_gateways(state),
         sender.clone(),
     );
+    state.openclaw.device_id = openclaw_bridge.device_id();
     chat_streams.set_openclaw_bridge(openclaw_bridge.clone());
     let mut git_inflight: HashSet<PathBuf> = HashSet::new();
 
@@ -235,7 +236,10 @@ async fn run_loop(
         if update::discard_stale_resume_edit(state) {
             dirty = true;
         }
-        openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
+        openclaw_bridge.sync_activation(
+            &state.openclaw_config,
+            &chat::openclaw::active_automation_gateways(state),
+        );
         dirty |= chat::pump_chat_streams(state, &mut chat_streams, &sender, persistence);
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
@@ -267,9 +271,6 @@ async fn run_loop(
         }
         let now = Instant::now();
         if update::tick(state, now) {
-            dirty = true;
-        }
-        if update::tick_openclaw_alert(state, now) {
             dirty = true;
         }
         if mouse::autoscroll::tick(state, &geometry, &mut ui_cache, now) {
@@ -321,11 +322,6 @@ async fn run_loop(
         if let Some(deadline) = update::next_deadline(state) {
             wait = wait.min(deadline.saturating_duration_since(Instant::now()));
         }
-        if let Some(alert) = state.openclaw_alert.as_ref()
-            && !alert.hovered
-        {
-            wait = wait.min(alert.expires_at.saturating_duration_since(Instant::now()));
-        }
         if let Some(at) = spinner_at {
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
@@ -353,7 +349,10 @@ async fn run_loop(
                         &mut ui_cache,
                         &mut dirty,
                     );
-                    openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
+                    openclaw_bridge.sync_activation(
+                        &state.openclaw_config,
+                        &chat::openclaw::active_automation_gateways(state),
+                    );
                     super::commands::pump_lx_mention_scan(state, &sender);
                 }
                 Some(Err(error)) => return Err(error),
@@ -383,10 +382,11 @@ async fn run_loop(
                     let mut wrote_connect = super::config_reload::is_connect_disk_write(&message);
                     let mut sync_openclaw_status = matches!(
                         &message,
-                        AppEvent::OpenClaw(
-                            crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
-                                | crate::openclaw::OpenClawEvent::CatalogLoaded { .. }
-                        )
+                        AppEvent::OpenClaw(crate::openclaw::GatewayOpenClawEvent {
+                            event: crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
+                                | crate::openclaw::OpenClawEvent::CatalogLoaded { .. },
+                            ..
+                        })
                     );
                     let mut wrote_openclaw = matches!(
                         &message,
@@ -407,10 +407,11 @@ async fn run_loop(
                         wrote_connect |= super::config_reload::is_connect_disk_write(&message);
                         sync_openclaw_status |= matches!(
                             &message,
-                            AppEvent::OpenClaw(
-                                crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
-                                    | crate::openclaw::OpenClawEvent::CatalogLoaded { .. }
-                            )
+                            AppEvent::OpenClaw(crate::openclaw::GatewayOpenClawEvent {
+                                event: crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
+                                    | crate::openclaw::OpenClawEvent::CatalogLoaded { .. },
+                                ..
+                            })
                         );
                         wrote_openclaw |= matches!(
                             &message,
@@ -431,7 +432,10 @@ async fn run_loop(
                     if wrote_connect || wrote_openclaw {
                         disk_config.mark_synced(state);
                     }
-                    openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
+                    openclaw_bridge.sync_activation(
+                        &state.openclaw_config,
+                        &chat::openclaw::active_automation_gateways(state),
+                    );
                     if sync_openclaw_status
                         && let Some(service) = settings_service.as_ref()
                     {
@@ -624,17 +628,40 @@ fn desired_title(state: &AppState) -> String {
         .and_then(|id| state.pane_anywhere(id))
         .map(|pane| {
             let mode = if pane.lx.entry == crate::app::state::LxEntry::Automation {
+                let gw_raw = pane.lx.openclaw.selected_gateway.trim();
+                let gateway_id = if gw_raw.is_empty() {
+                    state.openclaw.default_gateway_id(&state.openclaw_config)
+                } else {
+                    gw_raw.to_string()
+                };
                 let selected = pane.lx.openclaw.selected_agent.trim();
                 let agent = if !selected.is_empty() {
                     selected.to_string()
                 } else {
-                    state.openclaw.default_agent_id(&state.openclaw_config)
+                    state
+                        .openclaw
+                        .default_agent_id_for(&gateway_id, &state.openclaw_config)
                 };
-                format!(
-                    "{}:{}",
-                    ui::text::LX_AGENT_AUTOMATION,
-                    sanitize_title(&agent)
-                )
+                if state
+                    .openclaw
+                    .is_multi_host(&state.openclaw_config, &gateway_id)
+                {
+                    let host = state
+                        .openclaw
+                        .gateway_name_for(&gateway_id, &state.openclaw_config);
+                    format!(
+                        "{}:{}/{}",
+                        ui::text::LX_AGENT_AUTOMATION,
+                        sanitize_title(&host),
+                        sanitize_title(&agent)
+                    )
+                } else {
+                    format!(
+                        "{}:{}",
+                        ui::text::LX_AGENT_AUTOMATION,
+                        sanitize_title(&agent)
+                    )
+                }
             } else {
                 ui::text::lx_agent_label(pane.lx.entry, pane.lx.ai_web_site).to_string()
             };

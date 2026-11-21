@@ -14,49 +14,64 @@ use crate::app::update::{
     set_lx_entry, set_openclaw_agent,
 };
 use crate::chat::events::PartKind;
+use crate::config::openclaw::LOCAL_GATEWAY_ID;
 use crate::openclaw::{
-    ChatTerminalOutcome, OpenClawAgentInfo, OpenClawApprovalRequest, OpenClawConnStatus,
-    OpenClawEvent, OpenClawMcpServerInfo, OpenClawModelInfo, OpenClawQuestionItem,
-    OpenClawQuestionOption, OpenClawQuestionRequest, OpenClawRpcResult, OpenClawSessionRow,
-    OpenClawSkillInfo, OpenClawUsage, ToolPhase,
+    ChatTerminalOutcome, GatewayOpenClawEvent, OpenClawAgentInfo, OpenClawApprovalRequest,
+    OpenClawConnStatus, OpenClawEvent, OpenClawMcpServerInfo, OpenClawModelInfo,
+    OpenClawQuestionItem, OpenClawQuestionOption, OpenClawQuestionRequest, OpenClawRpcResult,
+    OpenClawSessionRow, OpenClawSkillInfo, OpenClawUsage, ToolPhase,
 };
 use crate::tiling::PaneId;
 use crate::ui::text;
 
+pub(super) fn gw_event(gateway_id: &str, event: OpenClawEvent) -> GatewayOpenClawEvent {
+    GatewayOpenClawEvent {
+        gateway_id: gateway_id.to_string(),
+        event,
+    }
+}
+
+pub(super) fn local_event(event: OpenClawEvent) -> GatewayOpenClawEvent {
+    gw_event(LOCAL_GATEWAY_ID, event)
+}
+
 pub(super) fn automation_state() -> (AppState, PaneId) {
     let mut state = AppState::demo_lx();
     let pane = state.active_tab().layout.focus();
-    state.openclaw.status = OpenClawConnStatus::Connected;
-    state.openclaw.agents = vec![
-        OpenClawAgentInfo {
-            id: "main".into(),
-            name: "Main".into(),
-            model: Some("google/gemini-3.8-flash".into()),
-            is_default: true,
-        },
-        OpenClawAgentInfo {
-            id: "lily".into(),
-            name: "Lily".into(),
-            model: Some("google/gemini-3.8-flash".into()),
-            is_default: false,
-        },
-    ];
-    state.openclaw.models = vec![
-        OpenClawModelInfo {
-            id: "google/gemini-3.8-flash".into(),
-            provider: Some("google".into()),
-            label: "Gemini 3.8 Flash".into(),
-            context_window: Some(1_000_000),
-            reasoning: true,
-        },
-        OpenClawModelInfo {
-            id: "anthropic/claude-4.5".into(),
-            provider: Some("anthropic".into()),
-            label: "Claude 4.5".into(),
-            context_window: Some(200_000),
-            reasoning: true,
-        },
-    ];
+    {
+        let gw = state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID);
+        gw.status = OpenClawConnStatus::Connected;
+        gw.agents = vec![
+            OpenClawAgentInfo {
+                id: "main".into(),
+                name: "Main".into(),
+                model: Some("google/gemini-3.8-flash".into()),
+                is_default: true,
+            },
+            OpenClawAgentInfo {
+                id: "lily".into(),
+                name: "Lily".into(),
+                model: Some("google/gemini-3.8-flash".into()),
+                is_default: false,
+            },
+        ];
+        gw.models = vec![
+            OpenClawModelInfo {
+                id: "google/gemini-3.8-flash".into(),
+                provider: Some("google".into()),
+                label: "Gemini 3.8 Flash".into(),
+                context_window: Some(1_000_000),
+                reasoning: true,
+            },
+            OpenClawModelInfo {
+                id: "anthropic/claude-4.5".into(),
+                provider: Some("anthropic".into()),
+                label: "Claude 4.5".into(),
+                context_window: Some(200_000),
+                reasoning: true,
+            },
+        ];
+    }
     set_lx_entry(&mut state, pane, LxEntry::Automation);
     state.effects.clear();
     (state, pane)
@@ -98,13 +113,22 @@ fn entry_switching_isolation_and_shell_mention_rules() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     let _ = handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
-            pane: Some(pane),
-            key: "agent:main:s1".into(),
-            session: None,
-        }),
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
+                pane: Some(pane),
+                key: "agent:main:s1".into(),
+                session: None,
+            },
+        )),
     );
     assert!(is_openclaw_session(
         state
@@ -142,14 +166,15 @@ fn entry_switching_isolation_and_shell_mention_rules() {
     );
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawRefreshMentionCatalog { agent_id: Some(a) } if a == "lily"
+        Effect::OpenClawRefreshMentionCatalog { gateway_id, agent_id: Some(a) }
+            if gateway_id == LOCAL_GATEWAY_ID && a == "lily"
     )));
 }
 
 #[test]
 fn offline_send_preserves_draft_and_shows_toast() {
     let (mut state, pane) = automation_state();
-    state.openclaw.status =
+    state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).status =
         OpenClawConnStatus::Disconnected(crate::openclaw::OpenClawDisconnectReason::NotConfigured);
     type_str(&mut state, "hello offline");
     apply_lx_input(&mut state, LxInput::Enter);
@@ -170,36 +195,90 @@ fn offline_send_preserves_draft_and_shows_toast() {
 fn session_crud_and_main_protection() {
     let (mut state, pane) = automation_state();
 
-    // /new
+    // /new：仅清空视图并解绑会话，不立即向 OpenClaw 创建远端对话
     assert!(apply_slash_command(&mut state, pane, SlashCommand::New));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::OpenClawCreateSession { .. })),
+        "/new 不得立即触发 OpenClawCreateSession"
+    );
+    let after_new = state.pane_anywhere(pane).expect("pane");
+    assert!(after_new.lx.chat.session_id.is_none());
+    assert!(!after_new.lx.openclaw.pending_create_session);
+
+    // /new 后先用 /model 切模型，再发首条消息 -> 此时才触发 OpenClawCreateSession；
+    // SessionCreated 回执后自动 patch 选定模型并续发消息
+    assert!(super::finish_openclaw_model_selection(
+        &mut state,
+        pane,
+        crate::config::ai::ModelSelection {
+            provider: "anthropic".into(),
+            model: "anthropic/claude-4.5".into(),
+            variant: None,
+        },
+    ));
+    assert!(
+        state.effects.is_empty(),
+        "未绑定会话前切模型只暂存 model_override"
+    );
+    type_str(&mut state, "hello lazy create");
+    apply_lx_input(&mut state, LxInput::Enter);
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawCreateSession { pane: p, agent_id } if *p == pane && agent_id == "main"
+        Effect::OpenClawCreateSession { gateway_id, pane: p, agent_id, .. }
+            if gateway_id == LOCAL_GATEWAY_ID && *p == pane && agent_id == "main"
     )));
     state.effects.clear();
 
-    // SessionCreated 绑定会话
+    // SessionCreated 绑定会话，补发暂存的 model_override，并自动续发首条消息
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
-            pane: Some(pane),
-            key: "agent:main:work-1".into(),
-            session: Some(OpenClawSessionRow {
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
+                pane: Some(pane),
                 key: "agent:main:work-1".into(),
-                session_id: None,
-                agent_id: Some("main".into()),
-                label: Some("Work 1".into()),
-                derived_title: None,
-                last_message: None,
-                updated_at_ms: Some(1000),
-                has_active_run: false,
-                active_run_ids: Vec::new(),
-                spawned_by: None,
-                model: None,
-            }),
+                session: Some(OpenClawSessionRow {
+                    key: "agent:main:work-1".into(),
+                    session_id: None,
+                    agent_id: Some("main".into()),
+                    label: Some("Work 1".into()),
+                    derived_title: None,
+                    last_message: None,
+                    updated_at_ms: Some(1000),
+                    has_active_run: false,
+                    active_run_ids: Vec::new(),
+                    spawned_by: None,
+                    model: None,
+                }),
+            }
+        ))
+    ));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawPatchSession { session_key, model: Some(m), .. }
+            if session_key == "agent:main:work-1" && m == "anthropic/claude-4.5"
+    )));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenClawSend { session_key, message, .. }
+            if session_key == "agent:main:work-1" && message == "hello lazy create"
+    )));
+    // 结束首轮流式，恢复空闲后再测 /rename /delete /reset /compact
+    assert!(handle_openclaw_event(
+        &mut state,
+        local_event(OpenClawEvent::ChatTerminal {
+            session_key: "agent:main:work-1".into(),
+            run_id: String::new(),
+            outcome: ChatTerminalOutcome::Final,
+            usage: None,
+            final_text: Some("ok".into()),
         })
     ));
-    let sid = format_openclaw_session_id("agent:main:work-1");
+    state.effects.clear();
+    let sid = format_openclaw_session_id(LOCAL_GATEWAY_ID, "agent:main:work-1");
     assert_eq!(
         state
             .pane_anywhere(pane)
@@ -272,28 +351,37 @@ fn streaming_projection_delta_thinking_tool_plan_and_terminal() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
-            pane: Some(pane),
-            key: "agent:main:stream-1".into(),
-            session: None,
-        })
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
+                pane: Some(pane),
+                key: "agent:main:stream-1".into(),
+                session: None,
+            }
+        ))
     ));
 
     // Thinking -> Tool -> Plan -> Delta -> Replace -> Final
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ThinkingDelta {
+        local_event(OpenClawEvent::ThinkingDelta {
             session_key: "agent:main:stream-1".into(),
             run_id: "r1".into(),
             delta: "Analyzing...".into(),
             snapshot: None,
-        }
+        })
     ));
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ToolEvent {
+        local_event(OpenClawEvent::ToolEvent {
             session_key: "agent:main:stream-1".into(),
             run_id: "r1".into(),
             call_id: "tc1".into(),
@@ -303,11 +391,11 @@ fn streaming_projection_delta_thinking_tool_plan_and_terminal() {
             result_text: None,
             is_error: false,
             duration_ms: None,
-        }
+        })
     ));
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ToolEvent {
+        local_event(OpenClawEvent::ToolEvent {
             session_key: "agent:main:stream-1".into(),
             run_id: "r1".into(),
             call_id: "tc1".into(),
@@ -317,42 +405,42 @@ fn streaming_projection_delta_thinking_tool_plan_and_terminal() {
             result_text: Some("[package]".into()),
             is_error: false,
             duration_ms: Some(12),
-        }
+        })
     ));
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::PlanUpdated {
+        local_event(OpenClawEvent::PlanUpdated {
             session_key: "agent:main:stream-1".into(),
             run_id: "r1".into(),
             explanation: Some("Check Cargo".into()),
             steps: vec![("Read Cargo.toml".into(), "completed".into())],
-        }
+        })
     ));
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ChatDelta {
+        local_event(OpenClawEvent::ChatDelta {
             session_key: "agent:main:stream-1".into(),
             run_id: "r1".into(),
             seq: 1,
             delta_text: "Hello ".into(),
             replace: false,
             phase_status: None,
-        }
+        })
     ));
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ChatDelta {
+        local_event(OpenClawEvent::ChatDelta {
             session_key: "agent:main:stream-1".into(),
             run_id: "r1".into(),
             seq: 2,
             delta_text: "Hello world!".into(),
             replace: true,
             phase_status: None,
-        }
+        })
     ));
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ChatTerminal {
+        local_event(OpenClawEvent::ChatTerminal {
             session_key: "agent:main:stream-1".into(),
             run_id: "r1".into(),
             outcome: ChatTerminalOutcome::Final,
@@ -363,7 +451,7 @@ fn streaming_projection_delta_thinking_tool_plan_and_terminal() {
                 total_tokens: 165,
             }),
             final_text: None,
-        }
+        })
     ));
 
     let target = state.pane_anywhere(pane).expect("pane");
@@ -394,14 +482,65 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
-            pane: Some(pane),
-            key: "agent:main:q1".into(),
-            session: None,
-        })
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
+                pane: Some(pane),
+                key: "agent:main:q1".into(),
+                session: None,
+            }
+        ))
     ));
+
+    // 空闲态同样支持 Shift+Tab (`PrevStep`) 循环，普通 Tab 不再切换发送策略。
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .send_mode,
+        OpenClawSendMode::Steer
+    );
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .send_mode,
+        OpenClawSendMode::Steer
+    );
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .send_mode,
+        OpenClawSendMode::Queue
+    );
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .openclaw
+            .send_mode,
+        OpenClawSendMode::Steer
+    );
 
     // 首轮发送进入 Streaming
     type_str(&mut state, "turn 1");
@@ -417,7 +556,8 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
             .is_busy()
     );
 
-    // 运行中 Tab 循环：Steer -> Queue -> Interrupt -> Steer
+    // 运行中 Shift+Tab (`PrevStep`) 循环：Steer -> Queue -> Interrupt -> Steer，Tab 不切换。
+    apply_lx_input(&mut state, LxInput::Tab);
     assert_eq!(
         state
             .pane_anywhere(pane)
@@ -427,7 +567,7 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
             .send_mode,
         OpenClawSendMode::Steer
     );
-    apply_lx_input(&mut state, LxInput::Tab);
+    apply_lx_input(&mut state, LxInput::PrevStep);
     assert_eq!(
         state
             .pane_anywhere(pane)
@@ -486,8 +626,8 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
         2
     );
 
-    // Tab 切到 Interrupt；非空输入下 Alt+↑ (SelectPrevTool) 也能拉回队尾
-    apply_lx_input(&mut state, LxInput::Tab);
+    // Shift+Tab 切到 Interrupt；非空输入下 Alt+↑ (SelectPrevTool) 也能拉回队尾
+    apply_lx_input(&mut state, LxInput::PrevStep);
     assert_eq!(
         state
             .pane_anywhere(pane)
@@ -507,13 +647,13 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
     // 第一轮 Final 后 FIFO 出队 "queued first"
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ChatTerminal {
+        local_event(OpenClawEvent::ChatTerminal {
             session_key: "agent:main:q1".into(),
             run_id: String::new(),
             outcome: ChatTerminalOutcome::Final,
             usage: None,
             final_text: None,
-        }
+        })
     ));
     assert!(state.effects.iter().any(|e| matches!(
         e,
@@ -531,13 +671,13 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
 
     // 若遇到 Error 终态，剩余队列暂停自动出队并保留
     state.effects.clear();
-    apply_lx_input(&mut state, LxInput::Tab); // -> Steer
-    apply_lx_input(&mut state, LxInput::Tab); // -> Queue
+    apply_lx_input(&mut state, LxInput::PrevStep); // -> Steer
+    apply_lx_input(&mut state, LxInput::PrevStep); // -> Queue
     type_str(&mut state, "keep on error");
     apply_lx_input(&mut state, LxInput::Enter);
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ChatTerminal {
+        local_event(OpenClawEvent::ChatTerminal {
             session_key: "agent:main:q1".into(),
             run_id: String::new(),
             outcome: ChatTerminalOutcome::Error {
@@ -546,7 +686,7 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
             },
             usage: None,
             final_text: None,
-        }
+        })
     ));
     assert!(
         !state
@@ -577,13 +717,22 @@ fn automation_slash_commands_only_expose_core_12_and_passthrough_others() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
-            pane: Some(pane),
-            key: "agent:main:cmd-1".into(),
-            session: None,
-        })
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
+                pane: Some(pane),
+                key: "agent:main:cmd-1".into(),
+                session: None,
+            }
+        ))
     ));
 
     // 纯状态 API 只返回 12 项核心 TUI 命令，不含 Gateway 动态命令，也不包含 `/models`
@@ -628,13 +777,13 @@ fn automation_slash_commands_only_expose_core_12_and_passthrough_others() {
     // 未知 `/custom_cmd arg` 同样直接透传，不报 unknown command
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ChatTerminal {
+        local_event(OpenClawEvent::ChatTerminal {
             session_key: "agent:main:cmd-1".into(),
             run_id: String::new(),
             outcome: ChatTerminalOutcome::Final,
             usage: None,
             final_text: None,
-        }
+        })
     ));
     state.effects.clear();
     type_str(&mut state, "/custom_cmd arg");
@@ -654,19 +803,28 @@ fn approval_and_ask_roundtrip_effects() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
-            pane: Some(pane),
-            key: "agent:main:app-1".into(),
-            session: None,
-        })
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
+                pane: Some(pane),
+                key: "agent:main:app-1".into(),
+                session: None,
+            }
+        ))
     ));
 
     // Approval 请求与批准回投
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ApprovalRequested(OpenClawApprovalRequest {
+        local_event(OpenClawEvent::ApprovalRequested(OpenClawApprovalRequest {
             id: "oc-apr-42".into(),
             session_key: Some("agent:main:app-1".into()),
             agent_id: Some("main".into()),
@@ -674,7 +832,7 @@ fn approval_and_ask_roundtrip_effects() {
             cwd: Some("/tmp".into()),
             reason: Some("Clean".into()),
             expires_at_ms: None,
-        })
+        }))
     ));
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").lx.approvals.len(),
@@ -683,14 +841,14 @@ fn approval_and_ask_roundtrip_effects() {
     apply_lx_input(&mut state, LxInput::Enter);
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawResolveApproval { id, decision } if id == "oc-apr-42" && decision == "allow-once"
+        Effect::OpenClawResolveApproval { id, decision, .. } if id == "oc-apr-42" && decision == "allow-once"
     )));
     state.effects.clear();
 
     // Ask 提问请求与答案回投
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::QuestionRequested(OpenClawQuestionRequest {
+        local_event(OpenClawEvent::QuestionRequested(OpenClawQuestionRequest {
             id: "oc-q-99".into(),
             session_key: Some("agent:main:app-1".into()),
             agent_id: Some("main".into()),
@@ -710,13 +868,13 @@ fn approval_and_ask_roundtrip_effects() {
                     },
                 ],
             }],
-        })
+        }))
     ));
     assert!(state.pane_anywhere(pane).expect("pane").lx.ask.is_some());
     apply_lx_input(&mut state, LxInput::Enter);
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawResolveQuestion { id, answers }
+        Effect::OpenClawResolveQuestion { id, answers, .. }
             if id == "oc-q-99" && *answers == serde_json::json!({ "env": ["dev"] })
     )));
     assert!(BTreeMap::<String, Vec<String>>::new().is_empty());
@@ -733,25 +891,34 @@ fn first_send_clamps_title_and_ignores_bloated_derived_title() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
-            pane: Some(pane),
-            key: "agent:main:title-1".into(),
-            session: Some(OpenClawSessionRow {
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
+                pane: Some(pane),
                 key: "agent:main:title-1".into(),
-                session_id: None,
-                agent_id: Some("main".into()),
-                label: None,
-                derived_title: None,
-                last_message: None,
-                updated_at_ms: Some(100),
-                has_active_run: false,
-                active_run_ids: Vec::new(),
-                spawned_by: None,
-                model: None,
-            }),
-        })
+                session: Some(OpenClawSessionRow {
+                    key: "agent:main:title-1".into(),
+                    session_id: None,
+                    agent_id: Some("main".into()),
+                    label: None,
+                    derived_title: None,
+                    last_message: None,
+                    updated_at_ms: Some(100),
+                    has_active_run: false,
+                    active_run_ids: Vec::new(),
+                    spawned_by: None,
+                    model: None,
+                }),
+            }
+        ))
     ));
     state.effects.clear();
 
@@ -792,7 +959,7 @@ fn first_send_clamps_title_and_ignores_bloated_derived_title() {
     // 服务端推送长 derived_title（无显式 label）不得覆盖已有简洁标题
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::SessionChanged {
+        local_event(OpenClawEvent::SessionChanged {
             session_key: "agent:main:title-1".into(),
             reason: None,
             deleted: false,
@@ -811,7 +978,7 @@ fn first_send_clamps_title_and_ignores_bloated_derived_title() {
                 spawned_by: None,
                 model: None,
             }),
-        }
+        })
     ));
     assert_eq!(
         state
@@ -827,13 +994,13 @@ fn first_send_clamps_title_and_ignores_bloated_derived_title() {
     // 结束首轮后再发第二条消息，不得再次发送 OpenClawPatchSession
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ChatTerminal {
+        local_event(OpenClawEvent::ChatTerminal {
             session_key: "agent:main:title-1".into(),
             run_id: String::new(),
             outcome: ChatTerminalOutcome::Final,
             usage: None,
             final_text: None,
-        }
+        })
     ));
     state.effects.clear();
     type_str(&mut state, "Follow-up prompt");
@@ -856,25 +1023,34 @@ fn chat_final_renders_gateway_injected_reply_without_prior_deltas() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
-            pane: Some(pane),
-            key: "agent:main:cmd-reply".into(),
-            session: None,
-        })
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
+                pane: Some(pane),
+                key: "agent:main:cmd-reply".into(),
+                session: None,
+            }
+        ))
     ));
 
     // 无任何前置 ChatDelta，Gateway 直接推送单条 chat final 文本（如 /models google、/status、/help）
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ChatTerminal {
+        local_event(OpenClawEvent::ChatTerminal {
             session_key: "agent:main:cmd-reply".into(),
             run_id: "run-gw-1".into(),
             outcome: ChatTerminalOutcome::Final,
             usage: None,
             final_text: Some("Providers:\n- google (1)".into()),
-        }
+        })
     ));
 
     let target = state.pane_anywhere(pane).expect("pane");
@@ -894,13 +1070,22 @@ fn only_model_opens_picker_and_models_passes_through() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
-            pane: Some(pane),
-            key: "agent:main:models-1".into(),
-            session: None,
-        })
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
+                pane: Some(pane),
+                key: "agent:main:models-1".into(),
+                session: None,
+            }
+        ))
     ));
     state.effects.clear();
 
@@ -939,13 +1124,13 @@ fn only_model_opens_picker_and_models_passes_through() {
     // 3. 带参数的 `/models google` 同样透传 Gateway
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ChatTerminal {
+        local_event(OpenClawEvent::ChatTerminal {
             session_key: "agent:main:models-1".into(),
             run_id: String::new(),
             outcome: ChatTerminalOutcome::Final,
             usage: None,
             final_text: None,
-        }
+        })
     ));
     state.effects.clear();
     type_str(&mut state, "/models google");
@@ -987,13 +1172,13 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_and_hides_subagents() {
     }
 
     // 切到 Automation 并连接 OpenClaw
-    state.openclaw.status = OpenClawConnStatus::Connected;
+    state.openclaw.ensure_gateway(LOCAL_GATEWAY_ID).status = OpenClawConnStatus::Connected;
     set_lx_entry(&mut state, pane, LxEntry::Automation);
     state.effects.clear();
 
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::CatalogLoaded {
+        local_event(OpenClawEvent::CatalogLoaded {
             agents: vec![
                 OpenClawAgentInfo {
                     id: "main".into(),
@@ -1012,11 +1197,11 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_and_hides_subagents() {
             sessions: Vec::new(),
             tasks: Vec::new(),
             cron_jobs: Vec::new(),
-        }
+        })
     ));
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::SkillsLoaded {
+        local_event(OpenClawEvent::SkillsLoaded {
             agent_id: "main".into(),
             skills: vec![OpenClawSkillInfo {
                 name: "ego-browser".into(),
@@ -1026,11 +1211,11 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_and_hides_subagents() {
                 eligible: true,
                 disabled: false,
             }],
-        }
+        })
     ));
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::SkillsLoaded {
+        local_event(OpenClawEvent::SkillsLoaded {
             agent_id: "lily".into(),
             skills: vec![OpenClawSkillInfo {
                 name: "lily-research".into(),
@@ -1040,11 +1225,11 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_and_hides_subagents() {
                 eligible: true,
                 disabled: false,
             }],
-        }
+        })
     ));
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::McpServersLoaded {
+        local_event(OpenClawEvent::McpServersLoaded {
             agent_id: None,
             from_config: true,
             servers: vec![OpenClawMcpServerInfo {
@@ -1053,11 +1238,11 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_and_hides_subagents() {
                 transport: Some("stdio".into()),
                 enabled: true,
             }],
-        }
+        })
     ));
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::McpServersLoaded {
+        local_event(OpenClawEvent::McpServersLoaded {
             agent_id: Some("main".into()),
             from_config: false,
             servers: vec![OpenClawMcpServerInfo {
@@ -1066,7 +1251,7 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_and_hides_subagents() {
                 transport: None,
                 enabled: true,
             }],
-        }
+        })
     ));
 
     // Automation `@` 面板仅开放 4 个 Tab（不含 Subagents），且严禁混入原生数据
@@ -1104,7 +1289,8 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_and_hides_subagents() {
     set_openclaw_agent(&mut state, pane, "lily".into());
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawRefreshMentionCatalog { agent_id: Some(a) } if a == "lily"
+        Effect::OpenClawRefreshMentionCatalog { gateway_id, agent_id: Some(a) }
+            if gateway_id == LOCAL_GATEWAY_ID && a == "lily"
     )));
     let lily_skills: Vec<&str> = state
         .pane_anywhere(pane)
@@ -1156,17 +1342,26 @@ fn outgoing_message_rewrites_refer_skill_and_mcp_while_keeping_local_chips() {
         .lx
         .openclaw
         .pending_create_session = true;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .openclaw
+        .pending_create_attempt_id = Some(1);
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
-            pane: Some(pane),
-            key: "agent:main:mentions-1".into(),
-            session: None,
-        })
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionCreated {
+                attempt_id: 1,
+                pane: Some(pane),
+                key: "agent:main:mentions-1".into(),
+                session: None,
+            }
+        ))
     ));
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::SkillsLoaded {
+        local_event(OpenClawEvent::SkillsLoaded {
             agent_id: "main".into(),
             skills: vec![OpenClawSkillInfo {
                 name: "ego-browser".into(),
@@ -1176,7 +1371,7 @@ fn outgoing_message_rewrites_refer_skill_and_mcp_while_keeping_local_chips() {
                 eligible: true,
                 disabled: false,
             }],
-        }
+        })
     ));
     state.effects.clear();
 

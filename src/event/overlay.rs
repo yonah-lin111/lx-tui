@@ -472,6 +472,55 @@ pub(crate) fn handle_overlay_click(
                 None => None,
             }
         }
+        Some(Overlay::OpenClawNotice(dialog)) => {
+            let now_ms = ui::main_content::lx::current_epoch_ms();
+            let hit = ui::overlay::notice_hit_at(
+                screen,
+                &state.openclaw_notices,
+                dialog,
+                now_ms,
+                column,
+                row,
+            );
+            match hit {
+                ui::overlay::NoticeModalHit::ItemRow(idx) => {
+                    let base_scroll = ui::overlay::compute_notice_layout(
+                        screen,
+                        &state.openclaw_notices,
+                        dialog,
+                        now_ms,
+                    )
+                    .map(|layout| layout.scroll);
+                    update::select_openclaw_notice_row(state, idx, base_scroll);
+                }
+                ui::overlay::NoticeModalHit::ScrollbarTrack { ratio } => {
+                    if let Some(layout) = ui::overlay::compute_notice_layout(
+                        screen,
+                        &state.openclaw_notices,
+                        dialog,
+                        now_ms,
+                    ) {
+                        let target =
+                            ((layout.max_scroll as f32) * ratio.clamp(0.0, 1.0)).round() as usize;
+                        update::set_openclaw_notice_scroll(state, target, layout.max_scroll);
+                    }
+                }
+                other => {
+                    update::apply_openclaw_notice_hit(state, other);
+                }
+            }
+            None
+        }
+        Some(Overlay::OpenClawTasks(dialog)) => {
+            let now_ms = ui::main_content::lx::current_epoch_ms();
+            let hit = ui::overlay::tasks_hit_at(screen, state, dialog, now_ms, column, row);
+            let (current_start, max_scroll) =
+                ui::overlay::compute_tasks_layout(screen, state, dialog, now_ms)
+                    .map(|layout| (layout.start, layout.max_scroll))
+                    .unwrap_or((0, 0));
+            update::apply_openclaw_tasks_hit(state, hit, current_start, max_scroll);
+            None
+        }
         None => None,
     }
 }

@@ -1,4 +1,4 @@
-//! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线（`todo · [ ] · P(n)`）、`[▼]`/`[▲]` 折叠按钮、全宽单条/聚合组树形条目与滚动条。
+//! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线（`todo · [ ] · P(n)`）、`[▼]`/`[▲]` 折叠按钮、内容块水平居中单条/聚合组树形条目与滚动条。
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -136,28 +136,8 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
 
     // 整体块按最宽行在容器内水平居中，块内保持左对齐，确保单条居中且多行折行/聚合组树形连线垂直对齐；
     // 基于全部行算宽可避免上下滚动时正文左右抖动。
-    let block_w = layout
-        .rows
-        .iter()
-        .filter_map(|row| match row {
-            BoundTodoRow::Item { text, grouped, .. } => {
-                let prefix = if *grouped {
-                    usize::from(PROMPT_TODO_GROUP_BRANCH_WIDTH)
-                } else {
-                    0
-                };
-                Some(prefix.saturating_add(text.width()))
-            }
-            BoundTodoRow::Missing => None,
-        })
-        .max()
-        .unwrap_or(0);
-    let block_w = u16::try_from(block_w).unwrap_or(u16::MAX);
-    let block_x = paint_area
-        .x
-        .saturating_add(paint_area.width.saturating_sub(block_w) / 2);
-
     let body_hovered = hover == Some(PromptTodoHover::Body);
+    let block_x = todo_block_start_x(paint_area, &layout.rows);
     let start = scroll.min(layout.rows.len().saturating_sub(visible_rows));
     for (offset, visual) in layout
         .rows
@@ -203,6 +183,31 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     }
 }
 
+/// 计算 Todo 内容块在 `area` 内的整体水平居中起始列。
+///
+/// 按整份 `layout.rows` 的最大视觉行宽计算（而非仅可见切片），确保上下滚动时整块不左右抖动；
+/// 聚合组将 3 列树形连接符纳入整块宽度，保证 `┌─ / ├─ / └─ / │` 垂直对齐。
+fn todo_block_start_x(area: Rect, rows: &[BoundTodoRow]) -> u16 {
+    let max_width = rows
+        .iter()
+        .filter_map(|row| match row {
+            BoundTodoRow::Item { text, grouped, .. } => {
+                let prefix = if *grouped {
+                    usize::from(PROMPT_TODO_GROUP_BRANCH_WIDTH)
+                } else {
+                    0
+                };
+                Some(prefix.saturating_add(text.width()))
+            }
+            BoundTodoRow::Missing => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let block_w = u16::try_from(max_width).unwrap_or(u16::MAX).min(area.width);
+    area.x
+        .saturating_add(area.width.saturating_sub(block_w) / 2)
+}
+
 /// 在 `├…┤` 分割线上按紧凑格式绘制 `todo · [ ] · P(n)`；
 /// 窄宽按 `todo · [ ] · P(n)` → `todo · [ ]` → `todo` 降级，确保尾部与 `limit_x` 之间至少留 1 格 `─`。
 fn render_divider_title(
@@ -215,7 +220,7 @@ fn render_divider_title(
     let avail = usize::from(limit_x.saturating_sub(start_x));
     let title_core = text::PROMPT_TODO_SECTION_LABEL.trim();
     let base_w = title_core.width();
-    if avail <= base_w {
+    if avail < base_w {
         return;
     }
     let sep = text::IDENTITY_SEPARATOR;

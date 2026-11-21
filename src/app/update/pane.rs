@@ -15,7 +15,7 @@ mod task_page;
 
 #[cfg(test)]
 pub use super::chat::accept_slash_command;
-pub use entry::{set_ai_web_site, set_lx_entry, set_openclaw_agent};
+pub use entry::{set_ai_web_site, set_lx_entry, set_openclaw_agent, set_openclaw_target};
 pub use popups::{
     MentionScanOwner, apply_lx_mention_entries, hover_lx_mention, hover_lx_paste, hover_lx_refer,
     hover_lx_slash, lx_mention_root_for_pane, mark_mention_caches_dirty, scroll_lx_mention,
@@ -160,16 +160,6 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
         super::chat::rewind::apply_input(state, pane_id, command),
         super::chat::rewind::Route::Consumed
     ) {
-        return;
-    }
-    // OpenClaw 3 标签 `/tasks` 面板：整块接管键盘导航、作用域切换与任务操作。
-    if state.pane_anywhere(pane_id).is_some_and(|pane| {
-        matches!(
-            pane.lx.slash,
-            Some(super::super::state::SlashPanel::OpenClawTask(_))
-        )
-    }) {
-        super::chat::openclaw_tasks::apply_task_panel_input(state, pane_id, command);
         return;
     }
     // Automation 排队消息拉回重编：无浮层/面板时，`Alt+↑`（任意时刻）或 `↑`（空输入）弹出队尾消息回填输入框。
@@ -395,6 +385,33 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
                     | super::super::state::SlashPanel::OpenClawQueue(_) => {
                         lx.slash = None;
                     }
+                    // Automation `/resume` 第二级会话列表 Esc：退回第一级 OpenClaw 主机选择面板（同 `/model`）。
+                    super::super::state::SlashPanel::History(_)
+                        if lx.entry == super::super::state::LxEntry::Automation =>
+                    {
+                        let prev_gw = lx.openclaw.resume_gateway_id.clone();
+                        lx.openclaw.pending_resume_gateways.clear();
+                        lx.clear();
+                        super::chat::openclaw::open_openclaw_resume_hosts(
+                            state,
+                            pane_id,
+                            prev_gw.as_deref(),
+                        );
+                    }
+                    // Automation `/resume` 第一级 OpenClaw 主机选择面板 Esc：关闭面板并清空搜索词。
+                    super::super::state::SlashPanel::OpenClawResumeHost(_) => {
+                        lx.slash = None;
+                        lx.openclaw.resume_gateway_id = None;
+                        lx.clear();
+                    }
+                    // `/agent` 面板未输入过滤词时保留既有草稿；有过滤词时清空搜索词。
+                    super::super::state::SlashPanel::OpenClawAgent(panel) => {
+                        let had_query = !panel.query.is_empty();
+                        lx.slash = None;
+                        if had_query {
+                            lx.clear();
+                        }
+                    }
                     // 真正关闭二级面板（`/model` 第一级、`/resume`、命令候选）：整框清空。
                     // 命令候选面板（`/`）不清：它的过滤词就是命令本身，由
                     // `accept_slash_command` 按行删除，`Esc` 关闭时草稿应原样保留。
@@ -439,13 +456,8 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
                 super::chat::openclaw::remove_queued_at(state, pane_id, idx);
                 return;
             }
-            // `/agent` 与排队浮层仅接受导航/Enter/Esc，不向输入框写过滤字符。
-            _ if matches!(
-                slash,
-                super::super::state::SlashPanel::OpenClawAgent(_)
-                    | super::super::state::SlashPanel::OpenClawQueue(_)
-            ) =>
-            {
+            // 排队浮层仅接受导航/Enter/Esc/Delete，不向输入框写过滤字符。
+            _ if matches!(slash, super::super::state::SlashPanel::OpenClawQueue(_)) => {
                 return;
             }
             // `/model`、`/resume`、`/mcp` 二级面板：其余编辑键与选区键放行，编辑后重算过滤
@@ -540,16 +552,22 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
         LxInput::SelectNextTool => {
             super::chat::select_adjacent_tool(state, pane_id, true);
         }
-        // Automation 运行中 Tab 循环切换 `Steer → Queue → Interrupt`；否则忙时 Tab 把 shell 草稿排队。
-        LxInput::Tab => {
+        // Automation 模式下 Shift+Tab（`PrevStep`）在无输入面板打开时循环切换
+        // `Steer → Queue → Interrupt`；`@` 提及、refer、`/` 与粘贴面板打开时不得穿透。
+        LxInput::PrevStep
             if lx.entry == super::super::state::LxEntry::Automation
-                && (lx.chat.request.is_busy() || lx.chat.status.streaming)
-            {
-                lx.openclaw.send_mode = lx.openclaw.send_mode.next();
-                super::chat::refresh_lx_status(state, pane_id);
-            } else {
-                super::chat::queue_shell(state, pane_id);
-            }
+                && !lx.mention_visible()
+                && !lx.refer_active()
+                && lx.slash.is_none()
+                && lx.panel.is_none()
+                && lx.paste_panel().is_none()
+                && lx.text_paste_panel().is_none() =>
+        {
+            lx.openclaw.send_mode = lx.openclaw.send_mode.next();
+            super::chat::refresh_lx_status(state, pane_id);
+        }
+        LxInput::Tab => {
+            super::chat::queue_shell(state, pane_id);
         }
         // 上面带守卫的编辑分支已覆盖全部编辑命令；这里只兜住剩余无动作的键。
         _ => {}

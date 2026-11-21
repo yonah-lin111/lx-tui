@@ -68,10 +68,11 @@ pub use mcp::{McpCatalogEntry, McpPanel, McpPanelEntry, McpRuntimeState, McpServ
 pub use mention::{LxMention, LxMentionView, SubagentMentionItem, SubagentRunMentionEntry};
 pub use model_switch::{LxModelSwitch, ModelSwitchNoticeView};
 pub use openclaw::{
-    LxOpenClawState, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawMsgRef,
-    OpenClawQueuePanel, OpenClawSendMode, OpenClawTaskPanel, OpenClawTaskScope, OpenClawTaskTab,
-    QueuedOpenClawMessage, format_openclaw_session_id, is_openclaw_session,
-    is_protected_main_session, openclaw_session_key,
+    LxOpenClawState, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawAgentPickerEntry,
+    OpenClawMsgRef, OpenClawQueuePanel, OpenClawResumeHostEntry, OpenClawResumeHostPanel,
+    OpenClawSendMode, OpenClawTaskScope, OpenClawTaskTab, QueuedOpenClawMessage,
+    format_openclaw_session_id, is_openclaw_session, is_protected_main_session,
+    openclaw_session_key, parse_openclaw_session_id,
 };
 pub use permission_switch::{LxPermissionSwitch, PermissionSwitchNoticeView};
 pub use recap::{LxRecap, MessageRecapView, RecapPending};

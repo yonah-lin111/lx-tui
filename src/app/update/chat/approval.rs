@@ -102,8 +102,9 @@ fn commit_decision(state: &mut AppState, pane: PaneId, decision: SandboxApproval
         return false;
     };
     let (RequestKey { .. }, call_id) = (front.key.clone(), front.call_id.clone());
+    let gateway_id = target.lx.openclaw.selected_gateway.clone();
     if let Some(openclaw_id) = target.lx.openclaw.pending_approval_map.remove(&call_id) {
-        super::openclaw::resolve_openclaw_approval(state, openclaw_id, decision);
+        super::openclaw::resolve_openclaw_approval(state, &gateway_id, openclaw_id, decision);
         return true;
     }
     state.effects.push(Effect::AnswerApproval {
@@ -117,7 +118,7 @@ fn commit_decision(state: &mut AppState, pane: PaneId, decision: SandboxApproval
 /// 启用本会话纯内存态自动放行：清空当前队列并全部以 `Once` 回执（绝不落库/写规则文件），
 /// 同步同会话其他 `lx` 窗格开关并在当前窗格内弹出轻提示。
 fn commit_allow_all(state: &mut AppState, pane: PaneId) -> bool {
-    let (drained, session_id, openclaw_ids) = {
+    let (drained, session_id, gateway_id, openclaw_ids) = {
         let Some(target) = state.pane_mut_anywhere(pane) else {
             return false;
         };
@@ -137,11 +138,17 @@ fn commit_allow_all(state: &mut AppState, pane: PaneId) -> bool {
             );
         }
         let sid = target.lx.chat.session_id.clone();
-        (drained, sid, oc_ids)
+        let gw = target.lx.openclaw.selected_gateway.clone();
+        (drained, sid, gw, oc_ids)
     };
     for (item, oc_id) in drained.into_iter().zip(openclaw_ids) {
         if let Some(id) = oc_id {
-            super::openclaw::resolve_openclaw_approval(state, id, SandboxApprovalDecision::Once);
+            super::openclaw::resolve_openclaw_approval(
+                state,
+                &gateway_id,
+                id,
+                SandboxApprovalDecision::Once,
+            );
         } else {
             state.effects.push(Effect::AnswerApproval {
                 key: item.key,

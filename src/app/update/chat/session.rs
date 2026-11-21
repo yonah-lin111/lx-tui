@@ -236,17 +236,26 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
                 target.lx.openclaw.active_run_id = None;
             }
         }
-        let session_key = crate::app::state::openclaw_session_key(session_id)
-            .unwrap_or(session_id)
-            .to_string();
+        let (gateway_id, session_key) =
+            super::openclaw::parse_openclaw_session_in_state(state, session_id)
+                .map(|(gw, key)| (gw, key.to_string()))
+                .unwrap_or_else(|| {
+                    let gw = state
+                        .pane_anywhere(pane)
+                        .map(|p| super::openclaw::resolved_gateway_id(state, &p.lx))
+                        .unwrap_or_else(|| {
+                            state.openclaw.default_gateway_id(&state.openclaw_config)
+                        });
+                    (gw, session_id.to_string())
+                });
         let current_agent_id = state
             .pane_anywhere(pane)
+            .filter(|p| super::openclaw::resolved_gateway_id(state, &p.lx) == gateway_id)
             .map(|p| super::openclaw::resolved_agent_id(state, &p.lx));
         let target_agent_id = state
             .openclaw
-            .sessions
-            .iter()
-            .find(|row| row.key == session_key)
+            .gateway(&gateway_id)
+            .and_then(|gw| gw.sessions.iter().find(|row| row.key == session_key))
             .and_then(|row| {
                 row.agent_id
                     .as_deref()
@@ -256,20 +265,28 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
             })
             .or_else(|| super::openclaw::session::extract_agent_id_from_session_key(&session_key))
             .or(current_agent_id)
-            .unwrap_or_else(|| state.openclaw.default_agent_id(&state.openclaw_config));
+            .unwrap_or_else(|| {
+                state
+                    .openclaw
+                    .default_agent_id_for(&gateway_id, &state.openclaw_config)
+            });
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.slash = None;
             target.lx.chat.loading_session = true;
+            target.lx.openclaw.pending_load_gateway_id = Some(gateway_id.clone());
             target.lx.openclaw.pending_load_session_key = Some(session_key.clone());
             target.lx.openclaw.pending_load_agent_id = Some(target_agent_id.clone());
+            target.lx.openclaw.pending_load_fallback_create = false;
         }
         state
             .effects
             .push(crate::app::effects::Effect::OpenClawLoadHistory {
+                gateway_id,
                 pane,
                 session_key,
                 agent_id: Some(target_agent_id),
                 silent: false,
+                fallback_new_session_on_missing: false,
             });
         return true;
     }

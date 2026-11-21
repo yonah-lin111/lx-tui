@@ -239,6 +239,13 @@ fn overlay_kind_reports_variant() {
         Vec::new(),
     ));
     assert_eq!(move_todo.kind(), OverlayKind::MoveTodo);
+    let notice = Overlay::OpenClawNotice(OpenClawNoticeDialog::new(None));
+    assert_eq!(notice.kind(), OverlayKind::OpenClawNotice);
+    let tasks = Overlay::OpenClawTasks(OpenClawTasksDialog::new(
+        crate::tiling::PaneId::alloc(),
+        crate::app::state::lx::OpenClawTaskTab::Tasks,
+    ));
+    assert_eq!(tasks.kind(), OverlayKind::OpenClawTasks);
 }
 
 #[test]

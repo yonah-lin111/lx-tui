@@ -6,6 +6,7 @@ use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::{Lx, LxEntry, OpenClawRuntimeState};
+use crate::config::openclaw::OpenClawSettings;
 use crate::ui::text;
 
 use super::openclaw_hit::OpenClawUiContext;
@@ -237,9 +238,25 @@ pub(super) fn layout_with_openclaw(
 
     let center = area.y + area.height / 2;
     let default_runtime = OpenClawRuntimeState::default();
+    let default_config = OpenClawSettings::default();
     let oc_runtime = openclaw.map_or(&default_runtime, |ctx| ctx.runtime);
-    let desired_below = if lx.entry == LxEntry::Automation && !oc_runtime.is_connected() {
-        1u16.saturating_add(brand::guide_height(&oc_runtime.status, content_w))
+    let oc_config = openclaw.map_or(&default_config, |ctx| ctx.config);
+    let gateway_id = {
+        let gw = lx.openclaw.selected_gateway.trim();
+        if gw.is_empty() {
+            oc_runtime.default_gateway_id(oc_config)
+        } else {
+            gw.to_string()
+        }
+    };
+    let gw_status = oc_runtime.status_for(&gateway_id);
+    let guide_h = if lx.entry == LxEntry::Automation {
+        brand::guide_height(gw_status, content_w)
+    } else {
+        0
+    };
+    let desired_below = if guide_h > 0 {
+        1u16.saturating_add(guide_h)
     } else {
         0
     };
@@ -297,13 +314,7 @@ pub(super) fn layout_with_openclaw(
             let max_h = top_limit.saturating_sub(inventory_top);
             let desired_h = match lx.entry {
                 LxEntry::AiWeb => (1 + brand::UNDERLINE_ROWS).min(max_h),
-                LxEntry::Automation => {
-                    if oc_runtime.is_connected() {
-                        0
-                    } else {
-                        brand::guide_height(&oc_runtime.status, content_w).min(max_h)
-                    }
-                }
+                LxEntry::Automation => guide_h.min(max_h),
                 _ => 1,
             };
             if desired_h > 0 {

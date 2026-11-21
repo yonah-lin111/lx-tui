@@ -1,15 +1,16 @@
 //! OpenClaw 历史重载、`inFlightRun` 恢复与 `/rewind` / `/fork` 单元测试。
 
+use crate::app::actions::LxInput;
 use crate::app::effects::Effect;
 use crate::app::state::{RequestState, RewindAction, SlashCommand, SlashPanel};
-use crate::app::update::{apply_slash_command, handle_openclaw_event};
+use crate::app::update::{apply_lx_input, apply_slash_command, handle_openclaw_event};
 use crate::openclaw::{
     ChatTerminalOutcome, OpenClawEvent, OpenClawHistoryMessage, OpenClawHistoryPage,
     OpenClawHistoryTool, OpenClawInFlightRun, OpenClawRpcResult, OpenClawSessionRow, OpenClawUsage,
 };
 use crate::ui::text;
 
-use super::tests::automation_state;
+use super::tests::{automation_state, local_event};
 
 #[test]
 fn resume_history_restores_in_flight_run_and_rewind_fork() {
@@ -132,17 +133,17 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
 
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+        local_event(OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
             pane: Some(pane),
             silent: false,
             page,
-        })
+        }))
     ));
 
     let target = state.pane_anywhere(pane).expect("pane");
     assert_eq!(
         target.lx.chat.session_id.as_deref(),
-        Some("openclaw:agent:lily:chat-9")
+        Some("openclaw:local:agent:lily:chat-9")
     );
     assert!(matches!(
         target.lx.chat.request,
@@ -167,13 +168,13 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
     // 结束运行中流以便测试 /rewind 与 /fork
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::ChatTerminal {
+        local_event(OpenClawEvent::ChatTerminal {
             session_key: "agent:lily:chat-9".into(),
             run_id: "run-live-1".into(),
             outcome: ChatTerminalOutcome::Final,
             usage: None,
             final_text: None,
-        }
+        })
     ));
 
     // /rewind 选中并确认，回填用户原文
@@ -200,15 +201,24 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
     state.effects.clear();
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionRewound {
-            key: "agent:lily:chat-9".into(),
-            entry_id: "ent-u2".into(),
-        })
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionRewound {
+                key: "agent:lily:chat-9".into(),
+                entry_id: "ent-u2".into(),
+            }
+        ))
     ));
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").lx.input,
         "Second question"
     );
+    // 模拟回退后的历史重载完成，再执行 /fork（加载期间 P2-5 守卫会拦截会话命令）。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .loading_session = false;
 
     // /fork 并切换至新会话
     assert!(super::session::fork_openclaw_session(
@@ -223,11 +233,11 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
     state.effects.clear();
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionForked {
+        local_event(OpenClawEvent::RpcResult(OpenClawRpcResult::SessionForked {
             pane: Some(pane),
             source_key: "agent:lily:chat-9".into(),
             new_key: "agent:lily:chat-9-fork".into(),
-        })
+        }))
     ));
     assert_eq!(
         state
@@ -237,7 +247,7 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
             .chat
             .session_id
             .as_deref(),
-        Some("openclaw:agent:lily:chat-9-fork")
+        Some("openclaw:local:agent:lily:chat-9-fork")
     );
     assert!(state.effects.iter().any(|e| matches!(
         e,
@@ -310,11 +320,11 @@ fn reloaded_history_preserves_agent_model_footer_usage_and_no_fake_thinking_ms()
 
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+        local_event(OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
             pane: Some(pane),
             silent: false,
             page,
-        })
+        }))
     ));
 
     let target = state.pane_anywhere(pane).expect("pane");
@@ -395,11 +405,11 @@ fn rewind_on_earliest_turn_deletes_normal_session_and_resets_main_session() {
     };
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+        local_event(OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
             pane: Some(pane),
             silent: false,
             page: normal_page,
-        })
+        }))
     ));
     state.effects.clear();
 
@@ -431,9 +441,11 @@ fn rewind_on_earliest_turn_deletes_normal_session_and_resets_main_session() {
 
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionDeleted {
-            key: "agent:lily:temp-1".into(),
-        })
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionDeleted {
+                key: "agent:lily:temp-1".into(),
+            }
+        ))
     ));
     let target = state.pane_anywhere(pane).expect("pane");
     assert!(target.lx.chat.session_id.is_none());
@@ -504,11 +516,11 @@ fn rewind_on_earliest_turn_deletes_normal_session_and_resets_main_session() {
     };
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+        local_event(OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
             pane: Some(pane),
             silent: false,
             page: main_page,
-        })
+        }))
     ));
     state.pane_mut_anywhere(pane).expect("pane").lx.clear();
     state.effects.clear();
@@ -541,14 +553,14 @@ fn rewind_on_earliest_turn_deletes_normal_session_and_resets_main_session() {
 
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionReset {
+        local_event(OpenClawEvent::RpcResult(OpenClawRpcResult::SessionReset {
             key: "agent:lucy:main".into(),
-        })
+        }))
     ));
     let target = state.pane_anywhere(pane).expect("pane");
     assert_eq!(
         target.lx.chat.session_id.as_deref(),
-        Some("openclaw:agent:lucy:main")
+        Some("openclaw:local:agent:lucy:main")
     );
     assert!(target.lx.chat.messages.is_empty());
     assert_eq!(target.lx.input, "Main prompt");
@@ -574,61 +586,77 @@ fn unified_resume_lists_all_agents_and_switches_agent_cleanly() {
         "main"
     );
 
-    // 1. `/resume` 发出全 Agent 会话列表请求（agent_id: None）
+    // 1. `/resume` 先打开第一级 OpenClaw 主机选择面板（即使单主机也经此步，展示 IP:Port 与状态），回车后请求 sessions.list
     assert!(apply_slash_command(&mut state, pane, SlashCommand::Resume));
+    assert!(
+        state.effects.is_empty(),
+        "第一级主机面板尚未发 sessions.list"
+    );
+    let Some(SlashPanel::OpenClawResumeHost(host_panel)) =
+        state.pane_anywhere(pane).expect("pane").lx.slash.as_ref()
+    else {
+        panic!("expected OpenClawResumeHost panel");
+    };
+    assert_eq!(host_panel.entries.len(), 1);
+    assert_eq!(host_panel.entries[0].address, "127.0.0.1:18789");
+    assert_eq!(host_panel.entries[0].status_tag, "connected");
+
+    apply_lx_input(&mut state, LxInput::Enter);
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawListSessions { pane: p, agent_id: None } if *p == pane
+        Effect::OpenClawListSessions { pane: p, agent_id: None, .. } if *p == pane
     )));
     state.effects.clear();
 
     // 2. SessionsListed 返回跨 Agent（main 与 amy）会话，HistoryEntry 标题带 `<agent_id>: <title>` 且可搜索
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::SessionsListed {
-            pane: Some(pane),
-            sessions: vec![
-                OpenClawSessionRow {
-                    key: "agent:main:work-1".into(),
-                    session_id: None,
-                    agent_id: Some("main".into()),
-                    label: Some("Fix login".into()),
-                    derived_title: None,
-                    last_message: None,
-                    updated_at_ms: Some(2_000),
-                    has_active_run: false,
-                    active_run_ids: Vec::new(),
-                    spawned_by: None,
-                    model: None,
-                },
-                OpenClawSessionRow {
-                    key: "agent:amy:dashboard:123".into(),
-                    session_id: None,
-                    agent_id: None,
-                    label: None,
-                    derived_title: Some("Deploy dashboard".into()),
-                    last_message: None,
-                    updated_at_ms: Some(3_000),
-                    has_active_run: false,
-                    active_run_ids: Vec::new(),
-                    spawned_by: None,
-                    model: None,
-                },
-                OpenClawSessionRow {
-                    key: "agent:amy:already-prefixed".into(),
-                    session_id: None,
-                    agent_id: Some("amy".into()),
-                    label: Some("amy: Existing prefix".into()),
-                    derived_title: None,
-                    last_message: None,
-                    updated_at_ms: Some(1_000),
-                    has_active_run: false,
-                    active_run_ids: Vec::new(),
-                    spawned_by: None,
-                    model: None,
-                },
-            ],
-        })
+        local_event(OpenClawEvent::RpcResult(
+            OpenClawRpcResult::SessionsListed {
+                pane: Some(pane),
+                sessions: vec![
+                    OpenClawSessionRow {
+                        key: "agent:main:work-1".into(),
+                        session_id: None,
+                        agent_id: Some("main".into()),
+                        label: Some("Fix login".into()),
+                        derived_title: None,
+                        last_message: None,
+                        updated_at_ms: Some(2_000),
+                        has_active_run: false,
+                        active_run_ids: Vec::new(),
+                        spawned_by: None,
+                        model: None,
+                    },
+                    OpenClawSessionRow {
+                        key: "agent:amy:dashboard:123".into(),
+                        session_id: None,
+                        agent_id: None,
+                        label: None,
+                        derived_title: Some("Deploy dashboard".into()),
+                        last_message: None,
+                        updated_at_ms: Some(3_000),
+                        has_active_run: false,
+                        active_run_ids: Vec::new(),
+                        spawned_by: None,
+                        model: None,
+                    },
+                    OpenClawSessionRow {
+                        key: "agent:amy:already-prefixed".into(),
+                        session_id: None,
+                        agent_id: Some("amy".into()),
+                        label: Some("amy: Existing prefix".into()),
+                        derived_title: None,
+                        last_message: None,
+                        updated_at_ms: Some(1_000),
+                        has_active_run: false,
+                        active_run_ids: Vec::new(),
+                        spawned_by: None,
+                        model: None,
+                    },
+                ],
+            }
+        ))
     ));
 
     let Some(SlashPanel::History(mut panel)) =
@@ -705,6 +733,7 @@ fn unified_resume_lists_all_agents_and_switches_agent_cleanly() {
             session_key,
             agent_id: Some(a),
             silent: false,
+            ..
         } if *p == pane && session_key == "agent:amy:dashboard:123" && a == "amy"
     )));
 
@@ -738,15 +767,15 @@ fn unified_resume_lists_all_agents_and_switches_agent_cleanly() {
     };
     assert!(handle_openclaw_event(
         &mut state,
-        OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
+        local_event(OpenClawEvent::RpcResult(OpenClawRpcResult::HistoryLoaded {
             pane: Some(pane),
             silent: false,
             page,
-        })
+        }))
     ));
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        Effect::OpenClawRefreshMentionCatalog { agent_id: Some(a) } if a == "amy"
+        Effect::OpenClawRefreshMentionCatalog { agent_id: Some(a), .. } if a == "amy"
     )));
     let target = state.pane_anywhere(pane).expect("pane");
     assert_eq!(target.lx.openclaw.selected_agent, "amy");

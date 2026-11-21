@@ -543,12 +543,13 @@ pub fn submit_all(state: &mut AppState, pane: PaneId) -> bool {
     } else {
         None
     };
+    let gateway_id = target.lx.openclaw.selected_gateway.clone();
     let Some(ask) = target.lx.ask.take() else {
         return false;
     };
     ask.compensate_turn_clock(&mut target.lx.chat);
     if let Some(oc_id) = openclaw_id {
-        super::openclaw::resolve_openclaw_question(state, oc_id, &answers);
+        super::openclaw::resolve_openclaw_question(state, &gateway_id, oc_id, &answers);
     } else {
         state.effects.push(Effect::AnswerAsk {
             key,

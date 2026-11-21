@@ -394,8 +394,9 @@ pub(super) fn draw_entries(
 
 fn guide_actions(status: &OpenClawConnStatus) -> Vec<OpenClawGuideAction> {
     match status {
-        OpenClawConnStatus::Connected => Vec::new(),
-        OpenClawConnStatus::Connecting | OpenClawConnStatus::Reconnecting { .. } => {
+        // `Connecting` 在 `place_openclaw_guide` 已提前返回、不会走到这里，与 `Connected` 同臂。
+        OpenClawConnStatus::Connected | OpenClawConnStatus::Connecting => Vec::new(),
+        OpenClawConnStatus::Reconnecting { .. } => {
             vec![OpenClawGuideAction::OpenSettings]
         }
         OpenClawConnStatus::Disconnected(reason) => match reason {
@@ -407,7 +408,8 @@ fn guide_actions(status: &OpenClawConnStatus) -> Vec<OpenClawGuideAction> {
                     OpenClawGuideAction::OpenSettings,
                 ]
             }
-            OpenClawDisconnectReason::GatewayUnreachable { .. }
+            OpenClawDisconnectReason::PairingRequired { .. }
+            | OpenClawDisconnectReason::GatewayUnreachable { .. }
             | OpenClawDisconnectReason::ProtocolMismatch { .. }
             | OpenClawDisconnectReason::NetworkError { .. } => {
                 vec![
@@ -434,6 +436,7 @@ fn guide_is_error(status: &OpenClawConnStatus) -> bool {
         OpenClawConnStatus::Disconnected(
             OpenClawDisconnectReason::GatewayUnreachable { .. }
                 | OpenClawDisconnectReason::AuthFailed { .. }
+                | OpenClawDisconnectReason::PairingRequired { .. }
                 | OpenClawDisconnectReason::ProtocolMismatch { .. }
                 | OpenClawDisconnectReason::NetworkError { .. }
         )
@@ -473,7 +476,13 @@ pub(super) fn place_openclaw_guide(
     rect: Rect,
     status: &OpenClawConnStatus,
 ) -> (Rect, Vec<OpenClawGuideHit>) {
-    if rect.width == 0 || rect.height == 0 || matches!(status, OpenClawConnStatus::Connected) {
+    if rect.width == 0
+        || rect.height == 0
+        || matches!(
+            status,
+            OpenClawConnStatus::Connected | OpenClawConnStatus::Connecting
+        )
+    {
         return (Rect::default(), Vec::new());
     }
     let card_w = rect.width.min(68).max(rect.width.min(28));

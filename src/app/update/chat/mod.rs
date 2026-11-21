@@ -29,6 +29,7 @@ mod loading;
 pub mod mcp;
 pub mod model_switch;
 pub mod openclaw;
+pub mod openclaw_notice;
 pub mod openclaw_tasks;
 pub mod permission_switch;
 mod process;
@@ -96,13 +97,19 @@ pub use mcp::{
 pub use model_switch::{set_switches as set_model_switches, toggle_model_switch};
 pub use openclaw::{
     auto_detect_openclaw, extract_openclaw_attachment_paths, handle_openclaw_event,
-    open_queue_panel, recall_last_queued_message, try_send_openclaw,
+    on_openclaw_remote_attachment_note, on_openclaw_remote_attachment_rejected, open_agent_picker,
+    open_queue_panel, recall_last_queued_message, reconcile_removed_openclaw_gateways,
+    try_send_openclaw,
+};
+pub use openclaw_notice::{
+    apply_openclaw_notice_hit, apply_openclaw_notice_key, clear_all_notices, dismiss_notice_by_id,
+    hover_openclaw_notice, open_notice_by_id, open_openclaw_notice_modal, scroll_openclaw_notice,
+    select_openclaw_notice_row, set_openclaw_notice_scroll,
 };
 pub use openclaw_tasks::{
-    apply_task_panel_input, click_openclaw_task_row, dismiss_openclaw_alert,
-    jump_to_openclaw_alert, on_openclaw_cron_event, on_openclaw_session_message,
-    on_openclaw_task_event, open_tasks_panel, select_openclaw_task_tab, tick_openclaw_alert,
-    toggle_openclaw_task_scope,
+    apply_openclaw_tasks_hit, apply_openclaw_tasks_key, hover_openclaw_tasks,
+    on_openclaw_cron_event, on_openclaw_session_message, on_openclaw_task_event, open_tasks_panel,
+    scroll_openclaw_tasks, set_openclaw_tasks_scroll,
 };
 pub use permission_switch::{
     apply_sandbox_changed, set_sandbox_rules, set_switches as set_permission_switches,

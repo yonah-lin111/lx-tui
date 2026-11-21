@@ -2011,6 +2011,7 @@ dependencies = [
  "ratatui",
  "regex",
  "reqwest",
+ "ring",
  "rmcp",
  "rusqlite",
  "serde",

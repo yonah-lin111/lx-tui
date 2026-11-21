@@ -21,6 +21,7 @@ h2 { font-size: 16px; margin: 0 0 16px; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); }
 .status-dot.clean { background: var(--ok); }
 .status-dot.dirty { background: var(--text); }
+.status-dot.warn { background: var(--warn); }
 .status-dot.error { background: var(--err); }
 .status-dot.saving { background: var(--muted); animation: dot-pulse 1s ease-in-out infinite; }
 fieldset { border: 1px solid var(--border); margin: 0 0 16px; padding: 12px; background: var(--panel); }
@@ -41,6 +42,7 @@ button.ghost:hover { border-color: var(--muted); }
 button.danger { background: none; border: 1px solid var(--err); color: var(--err); padding: 6px 12px; cursor: pointer; }
 .status { font-size: 12px; color: var(--muted); margin-left: 8px; }
 .status.error { color: var(--err); }
+.status.warn { color: var(--warn); }
 .status.ok { color: var(--ok); }
 .commands-toolbar { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; flex-shrink: 0; }
 .commands-toolbar label { margin: 0; }
@@ -188,4 +190,35 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 #prov-name[readonly] { opacity: 0.7; }
 #log_path { overflow-wrap: anywhere; word-break: break-all; }
 #openclaw-guide { margin: 0 0 12px; font-size: 12px; color: var(--muted); line-height: 1.5; }
-#openclaw-test-result { margin: 4px 0 0; }
+#openclaw-test-result, #openclaw-import-result, #openclaw-import-paste-hint { margin: 4px 0 0; }
+.openclaw-device-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#openclaw-device-id { overflow-wrap: anywhere; word-break: break-all; font-size: 12px; border: 1px solid var(--border-strong); padding: 2px 8px; background: var(--field); color: var(--text); }
+.openclaw-section-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.openclaw-section-bar .status { margin-left: 0; }
+.openclaw-hosts-list { display: flex; flex-direction: column; gap: 8px; }
+.openclaw-host-card { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); background: var(--panel-raised); padding: 10px 12px; }
+.openclaw-host-card.is-editing { border-color: var(--accent); }
+.openclaw-host-card.is-inactive { opacity: 0.72; }
+.openclaw-host-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.openclaw-host-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.openclaw-host-name { font-weight: 600; color: var(--text); }
+.openclaw-host-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.openclaw-host-actions button { padding: 4px 10px; font-size: 12px; }
+.openclaw-host-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+.openclaw-host-meta code { overflow-wrap: anywhere; word-break: break-all; color: var(--text); }
+.openclaw-host-detail { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.openclaw-host-detail.ok { color: var(--ok); }
+.openclaw-host-detail.warn { color: var(--warn); }
+.openclaw-host-detail.err { color: var(--err); }
+.openclaw-badge { font-size: 11px; border: 1px solid var(--border-strong); padding: 1px 6px; color: var(--muted); }
+.openclaw-badge.ok { color: var(--ok); border-color: var(--ok); }
+.openclaw-badge.warn { color: var(--warn); border-color: var(--warn); }
+.openclaw-badge.err { color: var(--err); border-color: var(--err); }
+.openclaw-badge.default-tag { color: var(--text); border-color: var(--accent); }
+.openclaw-host-editor { margin-top: 12px; margin-bottom: 0; background: var(--panel-raised); }
+.openclaw-pairing-banner { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding: 10px; border: 1px solid var(--warn); background: var(--panel); font-size: 12px; }
+.openclaw-pairing-title { font-weight: 600; color: var(--warn); }
+.openclaw-pairing-meta { color: var(--muted); overflow-wrap: anywhere; word-break: break-all; }
+.openclaw-pairing-cmd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.openclaw-pairing-cmd-row code { overflow-wrap: anywhere; word-break: break-all; border: 1px solid var(--border-strong); padding: 2px 8px; background: var(--field); color: var(--text); }
+.openclaw-paste-input { min-height: 54px; resize: vertical; font-size: 12px; }

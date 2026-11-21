@@ -37,8 +37,6 @@ pub use left_panel::{
 #[cfg(test)]
 pub use left_panel::agent_item_at;
 
-pub use main_content::lx::{OpenClawAlertAction, openclaw_alert_hit, openclaw_alert_rect};
-
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::widgets::{Paragraph, Wrap};
@@ -138,14 +136,13 @@ pub(crate) fn render_cached(
         .then(|| tooltip::render(frame, area, state, &view))
         .flatten();
     let overlay_cursor = overlay::render(frame, area, state);
-    let alert_area = main_content::lx::draw_alert_banner(area, frame.buffer_mut(), state);
     let toast_area = toast::render(frame, area, state, &view, &pane_rects, config);
     let menu_tooltip_area = (!view.compact && border_tooltip_open)
         .then(|| tooltip::render(frame, area, state, &view))
         .flatten();
 
     // 浮层是模态：重命名等单行输入浮层接管硬件光标，其余浮层不显示光标。
-    // 若光标位置被后绘制的 tooltip/toast/alert 盒覆盖，一并隐藏，避免硬件光标穿透浮层。
+    // 若光标位置被后绘制的 tooltip/toast 盒覆盖，一并隐藏，避免硬件光标穿透浮层。
     let base_cursor = match state.overlay {
         Some(_) => overlay_cursor,
         None => prompt_cursor,
@@ -154,7 +151,6 @@ pub(crate) fn render_cached(
         !tooltip_area
             .into_iter()
             .chain(menu_tooltip_area)
-            .chain(alert_area)
             .chain(toast_area)
             .any(|box_area| box_area.contains((*position).into()))
     });

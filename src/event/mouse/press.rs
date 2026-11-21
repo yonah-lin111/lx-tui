@@ -70,6 +70,12 @@ pub(crate) fn handle_mouse_down_left(
     if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_mut() {
         dialog.scroll_drag = None;
     }
+    if let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_mut() {
+        dialog.scroll_drag = None;
+    }
+    if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+        dialog.scroll_drag = None;
+    }
     state.workspace_history.search_drag = false;
     state.workspace_history.scroll_drag = None;
     state.workspace_history.drag = None;
@@ -88,23 +94,6 @@ pub(crate) fn handle_mouse_down_left(
         if toast.contains((mouse.column, mouse.row).into()) {
             return;
         }
-    }
-    // 顶部应用内提醒横幅（OpenClawAlert）绘制在模态浮层之上、全局 toast 之下（工作区与独立窗口共用）。
-    if let Some(alert_rect) = ui::openclaw_alert_rect(*screen, state)
-        && alert_rect.contains((mouse.column, mouse.row).into())
-    {
-        match ui::openclaw_alert_hit(*screen, state, mouse.column, mouse.row) {
-            Some(ui::OpenClawAlertAction::Open) => {
-                update::jump_to_openclaw_alert(state);
-                *dirty = true;
-            }
-            Some(ui::OpenClawAlertAction::Dismiss) => {
-                update::dismiss_openclaw_alert(state);
-                *dirty = true;
-            }
-            None => {}
-        }
-        return;
     }
     if state.overlay.is_some() {
         // `/connect` 模态的滚动条独立于模态点击：命中轨道/thumb 时滚动视口后再走浮层点击。
@@ -196,6 +185,60 @@ pub(crate) fn handle_mouse_down_left(
                 None => {
                     let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
                     if update::set_move_todo_viewport(state, offset, bar.visible) {
+                        *dirty = true;
+                    }
+                }
+            }
+            return;
+        }
+        // OpenClaw Notice 模态滚动条：点 thumb 只登记抓取偏移（不跳变），轨道点击定位视口。
+        if let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref()
+            && let Some(layout) = ui::overlay::compute_notice_layout(
+                *screen,
+                &state.openclaw_notices,
+                dialog,
+                ui::main_content::lx::current_epoch_ms(),
+            )
+            && let Some(bar) = layout.scrollbar
+            && bar.track.contains((mouse.column, mouse.row).into())
+        {
+            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
+                Some(grab) => {
+                    if let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_mut() {
+                        dialog.scroll_drag = Some(grab);
+                    }
+                    *dirty = true;
+                }
+                None => {
+                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
+                    if update::set_openclaw_notice_scroll(state, offset, layout.max_scroll) {
+                        *dirty = true;
+                    }
+                }
+            }
+            return;
+        }
+        // OpenClaw Tasks 模态滚动条：与 Notice 同一套 thumb 抓取/轨道定位语义。
+        if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref()
+            && let Some(layout) = ui::overlay::compute_tasks_layout(
+                *screen,
+                state,
+                dialog,
+                ui::main_content::lx::current_epoch_ms(),
+            )
+            && let Some(bar) = layout.scrollbar
+            && bar.track.contains((mouse.column, mouse.row).into())
+        {
+            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
+                Some(grab) => {
+                    if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
+                        dialog.scroll_drag = Some(grab);
+                    }
+                    *dirty = true;
+                }
+                None => {
+                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
+                    if update::set_openclaw_tasks_scroll(state, offset, layout.max_scroll) {
                         *dirty = true;
                     }
                 }

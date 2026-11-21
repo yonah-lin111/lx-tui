@@ -468,35 +468,6 @@ pub fn openclaw_send_mode(mode: crate::app::state::OpenClawSendMode) -> Style {
         .remove_modifier(Modifier::BOLD)
 }
 
-/// 顶部应用内提醒横幅边框样式。
-pub fn openclaw_alert_border() -> Style {
-    Style::default()
-        .fg(Color::Cyan)
-        .add_modifier(Modifier::BOLD)
-}
-
-/// 顶部应用内提醒横幅标题样式。
-pub fn openclaw_alert_title() -> Style {
-    Style::default()
-        .fg(Color::Cyan)
-        .add_modifier(Modifier::BOLD)
-}
-
-/// 顶部应用内提醒横幅正文样式。
-pub fn openclaw_alert_body() -> Style {
-    Style::default()
-}
-
-/// 顶部应用内提醒横幅主按钮样式（`[ ↵ Open ]`）。
-pub fn openclaw_alert_button_primary() -> Style {
-    super::button_primary()
-}
-
-/// 顶部应用内提醒横幅关闭按钮样式（`[ × ]`）。
-pub fn openclaw_alert_button_secondary() -> Style {
-    super::button_secondary()
-}
-
 /// `/tasks` 三标签面板顶栏标签样式。
 pub fn openclaw_tasks_tab(active: bool) -> Style {
     if active {
@@ -524,6 +495,11 @@ pub fn openclaw_tasks_row_status(active: bool, failed: bool) -> Style {
     }
 }
 
+/// OpenClaw 管控弹窗未选中行的悬停轻高亮底色（不与选中行 `overlay_selection` 混淆）。
+pub fn openclaw_tasks_row_hover() -> Style {
+    Style::default().bg(Color::Indexed(236))
+}
+
 /// 欢迎页离线/引导卡边框样式。
 pub fn openclaw_guide_border(is_error: bool) -> Style {
     if is_error {
@@ -540,4 +516,32 @@ pub fn openclaw_guide_button(primary: bool) -> Style {
     } else {
         super::button_secondary()
     }
+}
+
+/// 底栏右侧 `n notice` 徽标样式：含失败通知时用高亮警告黄加粗，其余用强调青加粗（无背景色）。
+pub fn openclaw_notice_badge(has_failure: bool) -> Style {
+    let fg = if has_failure {
+        Color::Yellow
+    } else {
+        Color::Cyan
+    };
+    Style::default()
+        .fg(fg)
+        .add_modifier(Modifier::BOLD)
+        .remove_modifier(Modifier::DIM)
+}
+
+/// 通知与分组面板中 `[Host]` 来源标签样式：清晰可读的非加粗青色（不铺背景）。
+pub fn openclaw_host_badge() -> Style {
+    Style::default()
+        .fg(Color::Cyan)
+        .remove_modifier(Modifier::DIM)
+}
+
+/// 远端设备等待配对徽标样式：黄色加粗（无背景）。
+pub fn openclaw_pairing_badge() -> Style {
+    Style::default()
+        .fg(Color::Yellow)
+        .add_modifier(Modifier::BOLD)
+        .remove_modifier(Modifier::DIM)
 }

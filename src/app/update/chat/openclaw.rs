@@ -1,61 +1,77 @@
-//! `LxEntry::Automation`（OpenClaw Gateway）纯状态更新：发送、排队、撤回、审批与提问。
+//! `LxEntry::Automation`（OpenClaw Gateway）纯状态更新：发送、排队、撤回、审批、远程附件回滚与提问。
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::app::effects::Effect;
-use crate::app::markdown::{ReferKind, parse_references};
+use crate::app::state::lx::parse_openclaw_session_id;
 use crate::app::state::{
     AppState, AssistantStepView, ChatMessageView, ChatPartView, InputHintLevel, Lx, LxEntry,
     OpenClawQueuePanel, OpenClawSendMode, QueuedOpenClawMessage, RequestKey, RequestState,
-    SlashPanel, format_openclaw_session_id, openclaw_session_key,
+    SlashPanel, format_openclaw_session_id,
 };
 use crate::app::toast::{Toast, ToastKind};
 use crate::chat::events::PartKind;
 use crate::chat::sandbox::SandboxApprovalDecision;
+use crate::config::openclaw::LOCAL_GATEWAY_ID;
 use crate::tiling::PaneId;
 use crate::ui::text;
 
 pub mod events;
 pub mod history;
+mod interactions;
+mod mentions;
 mod rpc_results;
 pub mod session;
+mod stream;
 
 #[cfg(test)]
 mod history_tests;
 #[cfg(test)]
+mod multi_host_tests;
+#[cfg(test)]
 mod regression_tests;
+#[cfg(test)]
+mod review_fixes_tests;
 #[cfg(test)]
 mod tasks_tests;
 #[cfg(test)]
 mod tests;
 
-pub use events::handle_openclaw_event;
+pub use events::{handle_openclaw_event, reconcile_removed_openclaw_gateways};
 pub use history::on_openclaw_history_loaded;
+pub use mentions::{extract_openclaw_attachment_paths, sync_openclaw_mention_for_pane};
+use mentions::{reference_root_for_pane, rewrite_openclaw_outgoing_mentions};
 pub use session::{
     compact_openclaw_session, confirm_openclaw_rewind, delete_openclaw_session,
     finish_openclaw_model_selection, fork_openclaw_session, new_openclaw_session,
-    open_agent_picker, open_openclaw_history, open_openclaw_model_picker, open_openclaw_rewind,
+    open_agent_picker, open_openclaw_history, open_openclaw_history_for_gateway,
+    open_openclaw_model_picker, open_openclaw_resume_hosts, open_openclaw_rewind,
     rename_openclaw_session, reset_openclaw_session,
 };
 
-/// 同步 Automation 窗格底部状态栏（`Agent · Model · Context`）。
+/// 同步 Automation 窗格底部状态栏（`Host / Agent · Model · Context`）。
 pub fn apply_openclaw_status(
     openclaw: &crate::app::state::OpenClawRuntimeState,
     config: &crate::config::openclaw::OpenClawSettings,
     lx: &mut Lx,
 ) {
+    let gw_raw = lx.openclaw.selected_gateway.trim();
+    let gateway_id = if gw_raw.is_empty() {
+        openclaw.default_gateway_id(config)
+    } else {
+        gw_raw.to_string()
+    };
     let selected = lx.openclaw.selected_agent.trim();
     let agent_id = if !selected.is_empty() {
         selected.to_string()
     } else {
-        openclaw.default_agent_id(config)
+        openclaw.default_agent_id_for(&gateway_id, config)
     };
     let model = lx.openclaw.model_override.clone().or_else(|| {
         openclaw
-            .agents
-            .iter()
-            .find(|a| a.id == agent_id)
+            .gateway(&gateway_id)
+            .and_then(|gw| gw.agents.iter().find(|a| a.id == agent_id))
             .and_then(|a| a.model.clone())
     });
     lx.chat.status.provider_name = Some(agent_id);
@@ -67,13 +83,65 @@ pub fn apply_openclaw_status(
     lx.chat.status.streaming = lx.chat.request.is_busy() || lx.chat.status.streaming;
 }
 
+/// 解析窗格当前生效的 OpenClaw Gateway ID（配置中不存在时回退默认主机）。
+pub(crate) fn resolved_gateway_id(state: &AppState, lx: &Lx) -> String {
+    let selected = lx.openclaw.selected_gateway.trim();
+    if !selected.is_empty()
+        && state
+            .openclaw_config
+            .effective_gateways()
+            .iter()
+            .any(|profile| profile.id == selected)
+    {
+        return selected.to_string();
+    }
+    state.openclaw.default_gateway_id(&state.openclaw_config)
+}
+
 /// 解析窗格当前生效的 OpenClaw Agent ID。
 pub(crate) fn resolved_agent_id(state: &AppState, lx: &Lx) -> String {
     let selected = lx.openclaw.selected_agent.trim();
     if !selected.is_empty() {
         return selected.to_string();
     }
-    state.openclaw.default_agent_id(&state.openclaw_config)
+    let gateway_id = resolved_gateway_id(state, lx);
+    state
+        .openclaw
+        .default_agent_id_for(&gateway_id, &state.openclaw_config)
+}
+
+/// 结合配置与运行态已知主机列表解析 `openclaw:<gateway_id>:<sessionKey>`（兼容旧两段格式）。
+pub(crate) fn parse_openclaw_session_in_state<'a>(
+    state: &AppState,
+    session_id: &'a str,
+) -> Option<(String, &'a str)> {
+    let mut known: Vec<&str> = state
+        .openclaw_config
+        .gateways
+        .iter()
+        .map(|g| g.id.as_str())
+        .collect();
+    for id in state.openclaw.gateways.keys() {
+        if !known.contains(&id.as_str()) {
+            known.push(id.as_str());
+        }
+    }
+    let (gw, key) = parse_openclaw_session_id(session_id, &known)?;
+    Some((gw.to_string(), key))
+}
+
+/// 格式化 `/resume` 会话列表展示标题：仅保留 `<agent_id>: <title>`，不再前置 OpenClaw 主机名
+/// （主机已在第一级 OpenClaw 选择面板中确定）。
+pub(crate) fn format_openclaw_history_title(agent_id: &str, raw_title: &str) -> String {
+    let prefix = format!("{agent_id}:");
+    if raw_title
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
+    {
+        raw_title.to_string()
+    } else {
+        format!("{agent_id}: {raw_title}")
+    }
 }
 
 /// 将 OpenClaw 会话标题归一化为单行并截断至最多 24 个显示列。
@@ -101,15 +169,15 @@ pub(crate) fn clamp_openclaw_title(raw: &str) -> Option<String> {
 /// 组合 OpenClaw assistant 消息底部模型标签（`<AgentName> · <provider/model>`）。
 pub(super) fn format_openclaw_model_label(
     state: &AppState,
+    gateway_id: &str,
     agent_id: &str,
     provider: Option<&str>,
     model: Option<&str>,
 ) -> Option<String> {
     let agent_name = state
         .openclaw
-        .agents
-        .iter()
-        .find(|a| a.id == agent_id)
+        .gateway(gateway_id)
+        .and_then(|gw| gw.agents.iter().find(|a| a.id == agent_id))
         .map(|a| a.name.trim())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| agent_id.trim());
@@ -171,6 +239,12 @@ fn try_dispatch_automation_tui_command(state: &mut AppState, pane: PaneId, draft
     }
 
     let cmd = first_word.to_ascii_lowercase();
+    // 会话历史加载期间禁止 `/model`、`/fork`、`/compact`、`/reset` 误操作旧会话。
+    if matches!(cmd.as_str(), "model" | "fork" | "compact" | "reset")
+        && super::session::block_if_session_loading(state, pane, true)
+    {
+        return true;
+    }
     match cmd.as_str() {
         "agent" | "agents" => {
             super::slash::clear_lx_input(state, pane);
@@ -232,7 +306,38 @@ fn dispatch_openclaw_message(
     attachment_paths: Vec<PathBuf>,
     clear_input: bool,
 ) -> bool {
-    if !state.openclaw.is_connected() {
+    let Some((busy, send_mode, gateway_id, session_key, agent_id, generation)) =
+        state.pane_anywhere(pane).map(|target| {
+            let busy = target.lx.chat.request.is_busy();
+            let send_mode = target.lx.openclaw.send_mode;
+            let bound = target
+                .lx
+                .chat
+                .session_id
+                .as_deref()
+                .and_then(|sid| parse_openclaw_session_in_state(state, sid))
+                .map(|(gw, key)| (gw, key.to_string()));
+            let gateway_id = bound
+                .as_ref()
+                .map(|(gw, _)| gw.clone())
+                .unwrap_or_else(|| resolved_gateway_id(state, &target.lx));
+            let session_key = bound.map(|(_, key)| key);
+            let agent_id = resolved_agent_id(state, &target.lx);
+            let generation = super::loading::next_generation(state, pane);
+            (
+                busy,
+                send_mode,
+                gateway_id,
+                session_key,
+                agent_id,
+                generation,
+            )
+        })
+    else {
+        return false;
+    };
+
+    if !state.openclaw.is_connected_for(&gateway_id) {
         super::session::show_lx_hint(
             state,
             pane,
@@ -241,25 +346,6 @@ fn dispatch_openclaw_message(
         );
         return true;
     }
-
-    let Some((busy, send_mode, session_key, agent_id, generation)) =
-        state.pane_anywhere(pane).map(|target| {
-            let busy = target.lx.chat.request.is_busy();
-            let send_mode = target.lx.openclaw.send_mode;
-            let session_key = target
-                .lx
-                .chat
-                .session_id
-                .as_deref()
-                .and_then(openclaw_session_key)
-                .map(str::to_string);
-            let agent_id = resolved_agent_id(state, &target.lx);
-            let generation = super::loading::next_generation(state, pane);
-            (busy, send_mode, session_key, agent_id, generation)
-        })
-    else {
-        return false;
-    };
 
     if busy {
         match send_mode {
@@ -308,6 +394,7 @@ fn dispatch_openclaw_message(
                 return send_to_bound_session(
                     state,
                     pane,
+                    gateway_id,
                     sk,
                     agent_id,
                     draft,
@@ -328,6 +415,7 @@ fn dispatch_openclaw_message(
         return send_to_bound_session(
             state,
             pane,
+            gateway_id,
             sk,
             agent_id,
             draft,
@@ -339,10 +427,15 @@ fn dispatch_openclaw_message(
     }
 
     // 空白页首次发送：先建会话，SessionCreated 回执后自动续发。
+    let attempt_id = generation;
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
+    if clear_input {
+        target.lx.clear();
+    }
     target.lx.clear_rewind();
+    target.lx.openclaw.selected_gateway = gateway_id.clone();
     target.lx.chat.generation_counter = generation;
     target.lx.chat.main_stopped = false;
     target.lx.chat.turn_started_at_ms = Some(crate::db::now_ms());
@@ -353,9 +446,13 @@ fn dispatch_openclaw_message(
     };
     target.lx.openclaw.pending_create_prompt = Some((draft, attachment_paths));
     target.lx.openclaw.pending_create_session = true;
-    state
-        .effects
-        .push(Effect::OpenClawCreateSession { pane, agent_id });
+    target.lx.openclaw.pending_create_attempt_id = Some(attempt_id);
+    state.effects.push(Effect::OpenClawCreateSession {
+        gateway_id,
+        pane,
+        agent_id,
+        attempt_id,
+    });
     super::refresh_lx_status(state, pane);
     true
 }
@@ -364,6 +461,7 @@ fn dispatch_openclaw_message(
 pub(crate) fn send_to_bound_session(
     state: &mut AppState,
     pane: PaneId,
+    gateway_id: String,
     session_key: String,
     agent_id: String,
     draft: String,
@@ -372,26 +470,27 @@ pub(crate) fn send_to_bound_session(
     generation: u64,
     clear_input: bool,
 ) -> bool {
-    let session_id = format_openclaw_session_id(&session_key);
+    let session_id = format_openclaw_session_id(&gateway_id, &session_key);
     let active_model = state.pane_anywhere(pane).and_then(|target| {
         target.lx.openclaw.model_override.clone().or_else(|| {
             state
                 .openclaw
-                .agents
-                .iter()
-                .find(|a| a.id == agent_id)
+                .gateway(&gateway_id)
+                .and_then(|gw| gw.agents.iter().find(|a| a.id == agent_id))
                 .and_then(|a| a.model.clone())
         })
     });
-    let model_label = format_openclaw_model_label(state, &agent_id, None, active_model.as_deref());
-    let outgoing_message =
-        rewrite_openclaw_outgoing_mentions(&draft, state.openclaw.skills_for_agent(&agent_id));
+    let model_label =
+        format_openclaw_model_label(state, &gateway_id, &agent_id, None, active_model.as_deref());
+    let outgoing_message = rewrite_openclaw_outgoing_mentions(
+        &draft,
+        state.openclaw.skills_for_agent(&gateway_id, &agent_id),
+    );
 
     let has_session_label = state
         .openclaw
-        .sessions
-        .iter()
-        .find(|s| s.key == session_key)
+        .gateway(&gateway_id)
+        .and_then(|gw| gw.sessions.iter().find(|s| s.key == session_key))
         .and_then(|s| s.label.as_deref())
         .is_some_and(|l| !l.trim().is_empty());
     let needs_auto_label = !has_session_label
@@ -405,11 +504,8 @@ pub(crate) fn send_to_bound_session(
         None
     };
     if let Some(ref short) = auto_label
-        && let Some(row) = state
-            .openclaw
-            .sessions
-            .iter_mut()
-            .find(|s| s.key == session_key)
+        && let Some(gw) = state.openclaw.gateway_mut(&gateway_id)
+        && let Some(row) = gw.sessions.iter_mut().find(|s| s.key == session_key)
     {
         row.label = Some(short.clone());
     }
@@ -425,6 +521,7 @@ pub(crate) fn send_to_bound_session(
     }
     target.lx.end_history_browse();
     target.lx.clear_rewind();
+    target.lx.openclaw.selected_gateway = gateway_id.clone();
     target.lx.chat.session_id = Some(session_id.clone());
     target.lx.chat.generation_counter = generation;
     target.lx.chat.stop_armed_at = None;
@@ -521,6 +618,7 @@ pub(crate) fn send_to_bound_session(
     let idempotency_key = format!("lx-oc-{}-{generation}", pane.raw());
     if let Some(short) = auto_label {
         state.effects.push(Effect::OpenClawPatchSession {
+            gateway_id: gateway_id.clone(),
             pane,
             session_key: session_key.clone(),
             label: Some(short),
@@ -528,6 +626,7 @@ pub(crate) fn send_to_bound_session(
         });
     }
     state.effects.push(Effect::OpenClawSend {
+        gateway_id,
         pane,
         session_key,
         agent_id,
@@ -538,6 +637,89 @@ pub(crate) fn send_to_bound_session(
     });
     super::refresh_lx_status(state, pane);
     crate::app::update::mark_pane_layout_dirty(state, pane);
+    true
+}
+
+/// 远程 OpenClaw 附件打包被拦截：回滚乐观轮次、还原草稿并弹窗格错误 Toast。
+pub fn on_openclaw_remote_attachment_rejected(
+    state: &mut AppState,
+    pane: PaneId,
+    draft: String,
+    reason: String,
+) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    if target.lx.entry != LxEntry::Automation {
+        return false;
+    }
+
+    if let RequestState::Streaming { key, assistant_id } = target.lx.chat.request.clone() {
+        let expected_user_id = format!("{}-u-{}", key.session, key.generation);
+        let expected_assistant_id = format!("{}-a-{}", key.session, key.generation);
+
+        if assistant_id == expected_assistant_id {
+            target.lx.chat.messages.retain(|msg| {
+                !(msg.id == expected_assistant_id
+                    && msg.role == "assistant"
+                    && msg.status == "streaming"
+                    && msg.steps.is_empty())
+            });
+            target.lx.chat.message_times.remove(&expected_assistant_id);
+            target.lx.chat.request = RequestState::Idle;
+            target.lx.chat.status.streaming = false;
+            target.lx.chat.turn_started_at_ms = None;
+            target.lx.chat.turn_elapsed_ms = None;
+            target.lx.openclaw.active_run_id = None;
+            target.lx.openclaw.phase_status = None;
+        }
+        target
+            .lx
+            .chat
+            .messages
+            .retain(|msg| msg.id != expected_user_id);
+        target.lx.chat.message_times.remove(&expected_user_id);
+        target
+            .lx
+            .chat
+            .steered_user_messages
+            .remove(&expected_user_id);
+        if target.lx.chat.messages.is_empty() {
+            target.lx.chat.session_title = None;
+        }
+    }
+
+    if !draft.is_empty() {
+        if target.lx.input.trim().is_empty() {
+            target.lx.replace_input(&draft);
+        } else if target.lx.input.trim() != draft.trim() {
+            let merged = format!("{draft}\n{}", target.lx.input);
+            target.lx.replace_input(&merged);
+        }
+    }
+
+    show_openclaw_toast(state, pane, ToastKind::Danger, reason);
+    super::refresh_lx_status(state, pane);
+    crate::app::update::mark_pane_layout_dirty(state, pane);
+    true
+}
+
+/// 远程 OpenClaw 附件自动缩放或目录打包完成：在目标窗格显示温和提示 Toast。
+pub fn on_openclaw_remote_attachment_note(
+    state: &mut AppState,
+    pane: PaneId,
+    message: String,
+) -> bool {
+    if !state
+        .pane_anywhere(pane)
+        .is_some_and(|p| p.lx.entry == LxEntry::Automation)
+    {
+        return false;
+    }
+    if message.trim().is_empty() {
+        return false;
+    }
+    show_openclaw_toast(state, pane, ToastKind::Default, message);
     true
 }
 
@@ -616,15 +798,20 @@ pub fn remove_queued_at(state: &mut AppState, pane: PaneId, index: usize) -> boo
 
 /// 中止当前 OpenClaw 运行（`/stop` 或切换入口）。
 pub fn stop_openclaw_run(state: &mut AppState, pane: PaneId) -> bool {
-    let Some((session_key, run_id, is_committing, pending_create, pending_draft)) =
+    let Some((gateway_id, session_key, run_id, is_committing, pending_create, pending_draft)) =
         state.pane_anywhere(pane).map(|target| {
-            let sk = target
+            let bound = target
                 .lx
                 .chat
                 .session_id
                 .as_deref()
-                .and_then(openclaw_session_key)
-                .map(str::to_string);
+                .and_then(|sid| parse_openclaw_session_in_state(state, sid))
+                .map(|(gw, key)| (gw, key.to_string()));
+            let gateway_id = bound
+                .as_ref()
+                .map(|(gw, _)| gw.clone())
+                .unwrap_or_else(|| resolved_gateway_id(state, &target.lx));
+            let sk = bound.map(|(_, key)| key);
             let run_id = target.lx.openclaw.active_run_id.clone();
             let committing = matches!(target.lx.chat.request, RequestState::Committing { .. });
             let pending_create = target.lx.openclaw.pending_create_session;
@@ -634,7 +821,7 @@ pub fn stop_openclaw_run(state: &mut AppState, pane: PaneId) -> bool {
                 .pending_create_prompt
                 .as_ref()
                 .map(|(text, _)| text.clone());
-            (sk, run_id, committing, pending_create, pending)
+            (gateway_id, sk, run_id, committing, pending_create, pending)
         })
     else {
         return false;
@@ -647,6 +834,7 @@ pub fn stop_openclaw_run(state: &mut AppState, pane: PaneId) -> bool {
             target.lx.chat.main_stopped = true;
             target.lx.openclaw.pending_create_prompt = None;
             target.lx.openclaw.pending_create_session = false;
+            target.lx.openclaw.pending_create_attempt_id = None;
             target.lx.openclaw.queued.clear();
             if let Some(draft) = pending_draft
                 && target.lx.input.trim().is_empty()
@@ -666,6 +854,7 @@ pub fn stop_openclaw_run(state: &mut AppState, pane: PaneId) -> bool {
         target.lx.chat.main_stopped = true;
     }
     state.effects.push(Effect::OpenClawAbort {
+        gateway_id,
         pane,
         session_key: sk,
         run_id,
@@ -675,13 +864,17 @@ pub fn stop_openclaw_run(state: &mut AppState, pane: PaneId) -> bool {
 
 /// 触发从本机 `~/.openclaw/openclaw.json` 自动探测配置。
 pub fn auto_detect_openclaw(state: &mut AppState, pane: PaneId) -> bool {
-    state.effects.push(Effect::OpenClawAutoDetect { pane });
+    state.effects.push(Effect::OpenClawAutoDetect {
+        gateway_id: LOCAL_GATEWAY_ID.to_string(),
+        pane,
+    });
     true
 }
 
 /// 将审批裁决转发给 OpenClaw `exec.approval.resolve`。
 pub(crate) fn resolve_openclaw_approval(
     state: &mut AppState,
+    gateway_id: &str,
     openclaw_id: String,
     decision: SandboxApprovalDecision,
 ) {
@@ -690,7 +883,13 @@ pub(crate) fn resolve_openclaw_approval(
         SandboxApprovalDecision::ForSession => "allow-always",
         SandboxApprovalDecision::Denied => "deny",
     };
+    let gw = if gateway_id.trim().is_empty() {
+        state.openclaw.default_gateway_id(&state.openclaw_config)
+    } else {
+        gateway_id.to_string()
+    };
     state.effects.push(Effect::OpenClawResolveApproval {
+        gateway_id: gw,
         id: openclaw_id,
         decision: decision_str.to_string(),
     });
@@ -699,11 +898,18 @@ pub(crate) fn resolve_openclaw_approval(
 /// 将交互提问答案转发给 OpenClaw `question.resolve`。
 pub(crate) fn resolve_openclaw_question(
     state: &mut AppState,
+    gateway_id: &str,
     openclaw_id: String,
     answers: &crate::chat::tools::AskAnswers,
 ) {
     let payload = serde_json::to_value(answers).unwrap_or_else(|_| serde_json::json!({}));
+    let gw = if gateway_id.trim().is_empty() {
+        state.openclaw.default_gateway_id(&state.openclaw_config)
+    } else {
+        gateway_id.to_string()
+    };
     state.effects.push(Effect::OpenClawResolveQuestion {
+        gateway_id: gw,
         id: openclaw_id,
         answers: payload,
     });
@@ -715,167 +921,9 @@ pub(crate) fn show_openclaw_toast(
     kind: ToastKind,
     message: impl Into<String>,
 ) {
-    crate::app::update::show_lx_toast(
+    crate::app::update::show_toast_at(
         state,
-        pane,
+        Some(pane),
         Toast::new(kind, message, Some(pane), Instant::now()),
     );
-}
-
-fn reference_root_for_pane(state: &AppState, pane: PaneId) -> PathBuf {
-    state
-        .pane_anywhere(pane)
-        .and_then(|p| p.cwd.clone())
-        .or_else(|| state.workspace_cwd_for_pane(pane))
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-/// 从输入草稿提取 `@[refer-*](path)` 与有效的 `@相对路径` 引用，去重后返回绝对路径列表。
-pub fn extract_openclaw_attachment_paths(root: &Path, draft: &str) -> Vec<PathBuf> {
-    let masked = crate::app::paste::mask_pasted_text(draft);
-    let mut paths: Vec<PathBuf> = Vec::new();
-    let mut push_unique = |candidate: PathBuf| {
-        if !paths.iter().any(|existing| existing == &candidate) {
-            paths.push(candidate);
-        }
-    };
-
-    for reference in parse_references(&masked) {
-        if matches!(
-            reference.kind,
-            ReferKind::Image | ReferKind::File | ReferKind::Folder
-        ) {
-            let resolved = resolve_attachment_path(root, &reference.path);
-            push_unique(resolved);
-        }
-    }
-
-    for (raw_path, _) in crate::app::markdown::extract_mention_paths(&masked) {
-        let trimmed = raw_path.trim_end_matches('/');
-        if trimmed.is_empty() {
-            continue;
-        }
-        let resolved = resolve_attachment_path(root, trimmed);
-        if resolved.exists() {
-            push_unique(resolved);
-        }
-    }
-
-    paths
-}
-
-fn resolve_attachment_path(root: &Path, raw: &str) -> PathBuf {
-    let path = Path::new(raw);
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        root.join(path)
-    }
-}
-
-/// 将 OpenClaw 运行态目录（Skills / MCP）同步到指定 `Automation` 窗格的隔离 `@` 槽位；
-/// 非 `Automation` 入口时立即关闭隔离模式，保证原生槽位零污染。
-pub fn sync_openclaw_mention_for_pane(state: &mut AppState, pane: PaneId) {
-    let Some(target) = state.pane_anywhere(pane) else {
-        return;
-    };
-    if target.lx.entry != LxEntry::Automation {
-        if let Some(target) = state.pane_mut_anywhere(pane) {
-            target.lx.set_openclaw_mention_active(false);
-        }
-        return;
-    }
-
-    let agent_id = resolved_agent_id(state, &target.lx);
-    let skills: Vec<crate::skills::SkillEntry> = state
-        .openclaw
-        .skills_for_agent(&agent_id)
-        .iter()
-        .map(|skill| crate::skills::SkillEntry {
-            name: skill.name.clone(),
-            description: skill.description.clone(),
-            path: PathBuf::from(
-                skill
-                    .file_path
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|p| !p.is_empty())
-                    .unwrap_or(skill.name.as_str()),
-            ),
-            scope: crate::skills::SkillScope::User,
-            source: crate::skills::SkillSource::Lx,
-            enabled: skill.eligible && !skill.disabled,
-            shadowed_by: None,
-        })
-        .collect();
-    let mcp_servers: Vec<crate::app::prompt::McpMentionEntry> = state
-        .openclaw
-        .mcp_servers_for_agent(&agent_id)
-        .into_iter()
-        .map(|server| crate::app::prompt::McpMentionEntry::new(server.name, server.detail))
-        .collect();
-
-    if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.lx.set_openclaw_mention_active(true);
-        target.lx.set_openclaw_mention_catalog(skills, mcp_servers);
-    }
-}
-
-/// 将发送给 OpenClaw Gateway 的 `@[refer-skill|mcp](...)` 标记翻译为模型可读文本；
-/// `@[refer-file|image|folder](...)` 与其余本地芯片保持原样。
-pub(crate) fn rewrite_openclaw_outgoing_mentions(
-    raw: &str,
-    skills: &[crate::openclaw::OpenClawSkillInfo],
-) -> String {
-    let refs = parse_references(raw);
-    if refs.is_empty() {
-        return raw.to_string();
-    }
-    let mut out = String::with_capacity(raw.len());
-    let mut cursor = 0usize;
-    for reference in refs {
-        let replacement = match reference.kind {
-            ReferKind::Skill => Some(format_openclaw_skill_mention(&reference.path, skills)),
-            ReferKind::Mcp => Some(format!("MCP server \"{}\"", reference.path)),
-            ReferKind::File | ReferKind::Image | ReferKind::Folder | ReferKind::Subagent => None,
-        };
-        if let Some(repl) = replacement {
-            out.push_str(&raw[cursor..reference.range.start]);
-            out.push_str(&repl);
-            cursor = reference.range.end;
-        }
-    }
-    out.push_str(&raw[cursor..]);
-    out
-}
-
-fn format_openclaw_skill_mention(
-    target: &str,
-    skills: &[crate::openclaw::OpenClawSkillInfo],
-) -> String {
-    let matched_name = skills
-        .iter()
-        .find(|skill| skill.file_path.as_deref() == Some(target))
-        .map(|skill| skill.name.as_str());
-    let derived_name;
-    let name = if let Some(found) = matched_name {
-        found
-    } else {
-        let path = Path::new(target);
-        let from_dir = path
-            .file_name()
-            .is_some_and(|file| file.to_string_lossy().eq_ignore_ascii_case("SKILL.md"))
-            .then(|| path.parent().and_then(Path::file_name))
-            .flatten()
-            .and_then(|s| s.to_str());
-        let from_stem = path.file_stem().and_then(|s| s.to_str());
-        derived_name = from_dir.or(from_stem).unwrap_or(target).to_string();
-        derived_name.as_str()
-    };
-    let has_path_sep = target.contains('/') || target.contains('\\');
-    if !has_path_sep && target == name {
-        format!("skill \"{name}\"")
-    } else {
-        format!("skill \"{name}\" ({target})")
-    }
 }

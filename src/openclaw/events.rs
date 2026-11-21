@@ -38,6 +38,7 @@ pub enum OpenClawRpcResult {
         pane: Option<crate::tiling::PaneId>,
         key: String,
         session: Option<OpenClawSessionRow>,
+        attempt_id: u64,
     },
     SessionsListed {
         pane: Option<crate::tiling::PaneId>,
@@ -107,6 +108,7 @@ pub enum OpenClawRpcResult {
         pane: Option<crate::tiling::PaneId>,
         op: String,
         session_key: Option<String>,
+        attempt_id: Option<u64>,
         message: String,
     },
 }
@@ -118,6 +120,10 @@ pub enum OpenClawEvent {
         status: OpenClawConnStatus,
         server_version: Option<String>,
         policy: GatewayPolicy,
+    },
+    /// 握手成功后 Gateway 颁发的新设备令牌，供上层持久化写回对应主机配置。
+    DeviceTokenIssued {
+        device_token: String,
     },
     CatalogLoaded {
         agents: Vec<OpenClawAgentInfo>,
@@ -233,6 +239,13 @@ pub enum OpenClawEvent {
     },
     /// 显式 RPC 响应回投。
     RpcResult(OpenClawRpcResult),
+}
+
+/// 携带来源主机标识的 OpenClaw 领域事件包装（供多主机并行连接池分流）。
+#[derive(Debug, Clone)]
+pub struct GatewayOpenClawEvent {
+    pub gateway_id: String,
+    pub event: OpenClawEvent,
 }
 
 /// 将 Gateway 下行的 `event` 帧载荷归一化为 `OpenClawEvent`。
@@ -633,8 +646,9 @@ fn parse_task_event(payload: &Value) -> Option<OpenClawEvent> {
     } else {
         parse_task_row(task_val)
     };
-    let task_id =
-        first_str(payload, &["taskId", "id"]).or_else(|| task.as_ref().map(|t| t.id.clone()));
+    let task_id = first_str(payload, &["taskId", "id"])
+        .or_else(|| first_str(task_val, &["taskId", "id"]))
+        .or_else(|| task.as_ref().map(|t| t.id.clone()));
     if task.is_none() && task_id.is_none() {
         return None;
     }

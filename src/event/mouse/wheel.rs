@@ -392,6 +392,36 @@ pub(crate) fn handle_mouse_wheel(
         }
         return;
     }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(crate::app::overlay::Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref()
+        && let Some(layout) = ui::overlay::compute_notice_layout(
+            geometry.screen,
+            &state.openclaw_notices,
+            dialog,
+            ui::main_content::lx::current_epoch_ms(),
+        )
+        && layout.area.contains((mouse.column, mouse.row).into())
+    {
+        if update::scroll_openclaw_notice(state, layout.scroll, delta, layout.max_scroll) {
+            *dirty = true;
+        }
+        return;
+    }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(crate::app::overlay::Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref()
+        && let Some(layout) = ui::overlay::compute_tasks_layout(
+            geometry.screen,
+            state,
+            dialog,
+            ui::main_content::lx::current_epoch_ms(),
+        )
+        && layout.area.contains((mouse.column, mouse.row).into())
+    {
+        if update::scroll_openclaw_tasks(state, layout.start, delta, layout.max_scroll) {
+            *dirty = true;
+        }
+        return;
+    }
     if state.overlay.is_some() {
         return;
     }
@@ -612,39 +642,6 @@ pub(crate) fn handle_mouse_wheel(
                 && bar.rect.contains((mouse.column, mouse.row).into())
             {
                 if update::scroll_lx_slash(state, pane, delta, bar.start) {
-                    *dirty = true;
-                }
-                return;
-            }
-            // lx 页：`/tasks` 三标签面板打开且指针在其矩形内时，滚轮步进选中项并消费事件。
-            if let Some(direction) = vertical_wheel_direction(mouse.kind)
-                && let Some((prev_selected, had_confirm, rect)) =
-                    state.pane_anywhere(pane).and_then(|target| {
-                        let crate::app::state::SlashPanel::OpenClawTask(panel) =
-                            target.lx.slash.as_ref()?
-                        else {
-                            return None;
-                        };
-                        let rect =
-                            ui::main_content::lx::openclaw_tasks::panel_rect(inner, &target.lx)?;
-                        Some((panel.selected, panel.confirm_delete_cron_id.is_some(), rect))
-                    })
-                && rect.contains((mouse.column, mouse.row).into())
-            {
-                let cmd = if direction < 0 {
-                    crate::app::actions::LxInput::Up
-                } else {
-                    crate::app::actions::LxInput::Down
-                };
-                update::apply_task_panel_input(state, pane, cmd);
-                if state.pane_anywhere(pane).is_some_and(|target| {
-                    matches!(
-                        target.lx.slash.as_ref(),
-                        Some(crate::app::state::SlashPanel::OpenClawTask(panel))
-                            if panel.selected != prev_selected
-                                || (had_confirm && panel.confirm_delete_cron_id.is_none())
-                    )
-                }) {
                     *dirty = true;
                 }
                 return;

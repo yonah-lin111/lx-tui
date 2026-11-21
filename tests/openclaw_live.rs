@@ -151,6 +151,7 @@ async fn delete_session_best_effort(
 ) -> Result<(), String> {
     eprintln!("[live] cleanup deleting session={key}");
     client.send(OpenClawCommand::DeleteSession {
+        pane: None,
         key: key.to_string(),
     });
     recv_until(
@@ -304,6 +305,7 @@ async fn live_e2e_openclaw_gateway_roundtrip() {
         client.send(OpenClawCommand::CreateSession {
             pane: None,
             agent_id: Some("main".to_string()),
+            attempt_id: 1,
         });
         let temp_key = recv_until(&mut ev_rx, EVENT_TIMEOUT, "SessionCreated", |ev| match ev {
             OpenClawEvent::RpcResult(OpenClawRpcResult::SessionCreated {
@@ -344,6 +346,7 @@ async fn live_e2e_openclaw_gateway_roundtrip() {
 
         // 4c) PatchSession
         client.send(OpenClawCommand::PatchSession {
+            pane: None,
             key: temp_key.clone(),
             label: Some("lx-e2e-renamed".to_string()),
             model: None,
@@ -533,6 +536,7 @@ async fn live_e2e_openclaw_gateway_roundtrip() {
         client.send(OpenClawCommand::CreateSession {
             pane: None,
             agent_id: Some("main".to_string()),
+            attempt_id: 2,
         });
         let img_key = recv_until(
             &mut ev_rx,

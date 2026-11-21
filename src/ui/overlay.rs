@@ -6,6 +6,8 @@ pub mod dialog;
 pub mod menu;
 mod move_todo;
 mod new_agent;
+pub mod openclaw_notice;
+pub mod openclaw_tasks;
 mod referenced;
 pub mod save_draft;
 
@@ -25,6 +27,15 @@ pub use move_todo::{
 pub use new_agent::{
     NewAgentButton, new_agent_button_at, new_agent_max_rows, new_agent_row_at, new_agent_scrollbar,
     new_agent_search_rect, new_agent_shell, new_agent_visible_start,
+};
+pub use openclaw_notice::{
+    MAX_EXPANDED_BODY_LINES, NoticeItemLayout, NoticeModalHit, NoticeModalLayout,
+    compute_notice_layout, format_relative_time_ms, notice_hit_at, notice_modal_rect,
+    render_openclaw_notice,
+};
+pub use openclaw_tasks::{
+    TasksModalHit, TasksModalLayout, compute_tasks_layout, render_openclaw_tasks, tasks_hit_at,
+    tasks_modal_rect,
 };
 pub use referenced::{
     ReferencedInputButton, ReferencedMenuLayout, ReferencedSearchLayout,
@@ -102,6 +113,16 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
         Overlay::AgentTitle(dialog) => render_agent_title(frame, screen, dialog),
         Overlay::NewAgent(dialog) => render_new_agent(frame, screen, dialog),
         Overlay::MoveTodo(dialog) => render_move_todo(frame, screen, dialog),
+        Overlay::OpenClawNotice(dialog) => {
+            let now_ms = crate::ui::main_content::lx::current_epoch_ms();
+            render_openclaw_notice(frame, screen, &state.openclaw_notices, dialog, now_ms);
+            None
+        }
+        Overlay::OpenClawTasks(dialog) => {
+            let now_ms = crate::ui::main_content::lx::current_epoch_ms();
+            render_openclaw_tasks(frame, screen, state, dialog, now_ms);
+            None
+        }
     }
 }
 

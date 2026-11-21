@@ -55,6 +55,8 @@ pub(crate) fn render(
         runtime: &state.openclaw,
         config: &state.openclaw_config,
         now_ms: main_content::lx::current_epoch_ms(),
+        notice_count: state.openclaw_notices.len(),
+        notice_has_failure: state.openclaw_notices.iter().any(|n| n.kind.is_failure()),
     };
     let lx_cursor = main_content::lx::render_with_openclaw(
         area,
@@ -72,7 +74,6 @@ pub(crate) fn render(
     let overlay_cursor = overlay::render(frame, area, state);
     let view = view(area);
     let rects = [(pane_id, area)];
-    let alert_area = main_content::lx::draw_alert_banner(area, frame.buffer_mut(), state);
     let toast_area = toast::render(frame, area, state, &view, &rects, config);
 
     let cursor = match state.overlay {
@@ -80,9 +81,8 @@ pub(crate) fn render(
         None => lx_cursor,
     };
     if let Some(position) = cursor.filter(|position| {
-        !alert_area
-            .into_iter()
-            .chain(toast_area)
+        !toast_area
+            .iter()
             .any(|box_area| box_area.contains((*position).into()))
     }) {
         frame.set_cursor_position(position);

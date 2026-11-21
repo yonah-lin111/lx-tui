@@ -16,6 +16,7 @@ mod chat_bar_and_history;
 mod fork_panels;
 mod mention_and_slash;
 mod open_entry;
+mod openclaw;
 mod selection_copy;
 mod slash_panels;
 

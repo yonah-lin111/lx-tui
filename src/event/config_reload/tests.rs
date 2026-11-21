@@ -975,7 +975,9 @@ fn openclaw_json_reload_updates_state_and_malformed_json_preserves_previous() {
         desktop_notifications: true,
         in_app_alerts: true,
         background_connect: true,
-    };
+        ..OpenClawSettings::default()
+    }
+    .normalize();
     save_openclaw_to(openclaw_path, &initial).expect("write openclaw.json v1");
 
     let TestHarness {
@@ -998,13 +1000,12 @@ fn openclaw_json_reload_updates_state_and_malformed_json_preserves_previous() {
     assert!(first.openclaw);
     assert_eq!(state.openclaw_config, initial);
 
-    let updated = OpenClawSettings {
-        gateway_url: "ws://127.0.0.1:19888".to_string(),
-        auth_token: "tok-v2".to_string(),
-        default_agent: "lily".to_string(),
-        desktop_notifications: false,
-        ..initial.clone()
-    };
+    let mut updated = initial.clone();
+    updated.desktop_notifications = false;
+    updated.gateways[0].gateway_url = "ws://127.0.0.1:19888".to_string();
+    updated.gateways[0].auth_token = "tok-v2".to_string();
+    updated.gateways[0].default_agent = "lily".to_string();
+    let updated = updated.normalize();
     save_openclaw_to(openclaw_path, &updated).expect("write openclaw.json v2");
     let second = watcher.sync_if_changed(
         &mut state,
@@ -1031,4 +1032,45 @@ fn openclaw_json_reload_updates_state_and_malformed_json_preserves_previous() {
         state.openclaw_config, updated,
         "malformed openclaw.json must preserve previous config"
     );
+}
+
+#[test]
+fn reload_preserves_freshly_issued_device_token_only_for_same_connected_gateway() {
+    use crate::config::openclaw::OpenClawGatewayProfile;
+    use crate::openclaw::OpenClawConnStatus;
+
+    let mut state = AppState::demo_lx();
+    state.openclaw_config.gateways = vec![OpenClawGatewayProfile {
+        id: "lan-lab".into(),
+        name: "LAN Lab".into(),
+        enabled: true,
+        gateway_url: "ws://192.168.1.20:18789".into(),
+        auth_token: "tok".into(),
+        device_token: "fresh-token".into(),
+        default_agent: "main".into(),
+        allow_empty_token: false,
+    }];
+    state.openclaw.ensure_gateway("lan-lab").status = OpenClawConnStatus::Connected;
+
+    let mut next = state.openclaw_config.clone();
+    next.gateways[0].device_token.clear();
+    preserve_inflight_device_tokens(&state, &mut next);
+    assert_eq!(next.gateways[0].device_token, "fresh-token");
+
+    // URL 改变：视为新端点，绝不沿用旧令牌。
+    let mut moved = state.openclaw_config.clone();
+    moved.gateways[0].device_token.clear();
+    moved.gateways[0].gateway_url = "ws://192.168.1.21:18789".into();
+    preserve_inflight_device_tokens(&state, &mut moved);
+    assert!(moved.gateways[0].device_token.is_empty());
+
+    // 主机未连接：异步落盘完成前也不保留，交由磁盘真相决定。
+    state.openclaw.ensure_gateway("lan-lab").status =
+        OpenClawConnStatus::Disconnected(crate::openclaw::OpenClawDisconnectReason::NetworkError {
+            detail: "offline".into(),
+        });
+    let mut offline = state.openclaw_config.clone();
+    offline.gateways[0].device_token.clear();
+    preserve_inflight_device_tokens(&state, &mut offline);
+    assert!(offline.gateways[0].device_token.is_empty());
 }

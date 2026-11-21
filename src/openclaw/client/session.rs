@@ -16,8 +16,8 @@ use crate::openclaw::protocol::{
 };
 
 use super::rpc::{
-    dispatch_rpc_command, handle_rpc_response, next_id, pending_pane, pending_session_key,
-    send_mention_catalog_rpcs, send_wire_req,
+    dispatch_rpc_command, handle_rpc_response, next_id, pending_attempt_id, pending_pane,
+    pending_session_key, send_mention_catalog_rpcs, send_wire_req,
 };
 use super::{OpenClawCommand, OpenClawWsStream};
 
@@ -49,6 +49,7 @@ pub(super) enum PendingKind {
     },
     SessionCreate {
         pane: Option<crate::tiling::PaneId>,
+        attempt_id: u64,
     },
     SessionsList {
         pane: Option<crate::tiling::PaneId>,
@@ -59,11 +60,13 @@ pub(super) enum PendingKind {
         silent: bool,
     },
     SessionPatch {
+        pane: Option<crate::tiling::PaneId>,
         key: String,
         label: Option<String>,
         model: Option<String>,
     },
     SessionDelete {
+        pane: Option<crate::tiling::PaneId>,
         key: String,
     },
     SessionReset {
@@ -386,10 +389,12 @@ fn expire_pending_rpcs(
             }
             let pane = pending_pane(&entry.kind);
             let session_key = pending_session_key(&entry.kind);
+            let attempt_id = pending_attempt_id(&entry.kind);
             let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
                 pane,
                 op: entry.op.to_string(),
                 session_key,
+                attempt_id,
                 message: format!("{} timed out", entry.op),
             }));
         }
@@ -414,10 +419,12 @@ fn drain_pending_on_exit(
         }
         let pane = pending_pane(&entry.kind);
         let session_key = pending_session_key(&entry.kind);
+        let attempt_id = pending_attempt_id(&entry.kind);
         let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
             pane,
             op: entry.op.to_string(),
             session_key,
+            attempt_id,
             message: format!("{} aborted: {reason}", entry.op),
         }));
     }

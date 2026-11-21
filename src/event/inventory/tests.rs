@@ -453,7 +453,9 @@ fn drain_settings_events_applies_openclaw_changed() {
         desktop_notifications: false,
         in_app_alerts: true,
         background_connect: true,
-    };
+        ..OpenClawSettings::default()
+    }
+    .normalize();
     tx.send(SettingsEvent::OpenClawChanged(Box::new(updated.clone())))
         .expect("send OpenClawChanged");
 

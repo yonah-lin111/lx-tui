@@ -113,11 +113,14 @@ pub fn fill_main_input(
     if target.lx.chat.session_id.as_deref() != Some(parent_session) {
         return false;
     }
-    // `/resume` 选会话或历史加载期间草稿仍属于旧会话：此时填芯片会被带进新会话。
+    // `/resume` 选主机/会话或历史加载期间草稿仍属于旧会话：此时填芯片会被带进新会话。
     if target.lx.chat.loading_session
         || matches!(
             target.lx.slash,
-            Some(crate::app::state::SlashPanel::History(_))
+            Some(
+                crate::app::state::SlashPanel::History(_)
+                    | crate::app::state::SlashPanel::OpenClawResumeHost(_)
+            )
         )
     {
         return false;

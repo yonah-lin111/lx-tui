@@ -59,8 +59,29 @@ pub struct McpStatusView {
     pub error: Option<String>,
 }
 
+/// 单台 OpenClaw Gateway 的运行态摘要（供设置页多主机卡片展示）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OpenClawGatewayRuntimeSummary {
+    pub gateway_id: String,
+    pub name: String,
+    pub gateway_url: String,
+    pub enabled: bool,
+    pub connected: bool,
+    pub status_label: String,
+    pub detail: Option<String>,
+    pub pairing_required: bool,
+    pub pairing_request_id: Option<String>,
+    pub device_id: Option<String>,
+    pub approve_command: Option<String>,
+    pub version: Option<String>,
+    pub agents: Vec<String>,
+    pub default_model: Option<String>,
+    pub max_image_bytes: usize,
+    pub max_attachment_bytes: usize,
+}
+
 /// TUI 推送的 OpenClaw Gateway 运行态摘要。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OpenClawRuntimeSummary {
     pub connected: bool,
     pub status_label: String,
@@ -70,6 +91,9 @@ pub struct OpenClawRuntimeSummary {
     pub default_model: Option<String>,
     pub max_image_bytes: usize,
     pub max_attachment_bytes: usize,
+    /// 多主机逐台运行态摘要（按配置顺序）。
+    #[serde(default)]
+    pub gateways: Vec<OpenClawGatewayRuntimeSummary>,
 }
 
 /// Web 设置页产生的事件：由事件循环消费。
@@ -239,6 +263,15 @@ impl ServiceState {
             Some(root) => root.join("config").join("openclaw.json"),
             None => crate::config::openclaw::openclaw_config_path()
                 .unwrap_or_else(|_| PathBuf::from("config/openclaw.json")),
+        }
+    }
+
+    /// OpenClaw Ed25519 设备身份文件（`config/openclaw_device.json`）路径：测试注入的用户根优先。
+    pub fn openclaw_device_path(&self) -> PathBuf {
+        match &self.user_root {
+            Some(root) => root.join("config").join("openclaw_device.json"),
+            None => crate::config::openclaw::device::openclaw_device_identity_path()
+                .unwrap_or_else(|_| PathBuf::from("config/openclaw_device.json")),
         }
     }
 

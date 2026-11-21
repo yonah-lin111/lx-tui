@@ -154,7 +154,11 @@ pub(super) async fn dispatch_rpc_command<S>(
             )
             .await;
         }
-        OpenClawCommand::CreateSession { pane, agent_id } => {
+        OpenClawCommand::CreateSession {
+            pane,
+            agent_id,
+            attempt_id,
+        } => {
             let mut params = json!({});
             if let (Some(map), Some(aid)) = (
                 params.as_object_mut(),
@@ -169,13 +173,18 @@ pub(super) async fn dispatch_rpc_command<S>(
                 "sessions.create",
                 Some(params),
                 DEFAULT_RPC_TIMEOUT,
-                PendingKind::SessionCreate { pane },
+                PendingKind::SessionCreate { pane, attempt_id },
                 pending,
                 event_tx,
             )
             .await;
         }
-        OpenClawCommand::PatchSession { key, label, model } => {
+        OpenClawCommand::PatchSession {
+            pane,
+            key,
+            label,
+            model,
+        } => {
             let mut params = json!({ "key": key });
             if let Some(map) = params.as_object_mut() {
                 if let Some(ref l) = label {
@@ -192,13 +201,18 @@ pub(super) async fn dispatch_rpc_command<S>(
                 "sessions.patch",
                 Some(params),
                 DEFAULT_RPC_TIMEOUT,
-                PendingKind::SessionPatch { key, label, model },
+                PendingKind::SessionPatch {
+                    pane,
+                    key,
+                    label,
+                    model,
+                },
                 pending,
                 event_tx,
             )
             .await;
         }
-        OpenClawCommand::DeleteSession { key } => {
+        OpenClawCommand::DeleteSession { pane, key } => {
             let id = next_id(seq_id);
             send_tracked(
                 ws_tx,
@@ -206,7 +220,7 @@ pub(super) async fn dispatch_rpc_command<S>(
                 "sessions.delete",
                 Some(json!({ "key": key, "deleteTranscript": true })),
                 DEFAULT_RPC_TIMEOUT,
-                PendingKind::SessionDelete { key },
+                PendingKind::SessionDelete { pane, key },
                 pending,
                 event_tx,
             )
@@ -498,10 +512,12 @@ async fn send_tracked<S>(
     if send_wire_req(ws_tx, &id, method, params).await.is_err() {
         let pane = pending_pane(&kind);
         let session_key = pending_session_key(&kind);
+        let attempt_id = pending_attempt_id(&kind);
         let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
             pane,
             op: method.to_string(),
             session_key,
+            attempt_id,
             message: format!("Failed to send {method} request"),
         }));
         return;
@@ -625,10 +641,12 @@ pub(super) fn handle_rpc_response(
         }
         let pane = pending_pane(&entry.kind);
         let session_key = pending_session_key(&entry.kind);
+        let attempt_id = pending_attempt_id(&entry.kind);
         let _ = event_tx.send(OpenClawEvent::RpcResult(OpenClawRpcResult::RpcFailed {
             pane,
             op: entry.op.to_string(),
             session_key,
+            attempt_id,
             message,
         }));
         return;
@@ -676,7 +694,7 @@ pub(super) fn handle_rpc_response(
                 servers: parse_mcp_servers_from_tools_catalog(payload),
             });
         }
-        PendingKind::SessionCreate { pane } => {
+        PendingKind::SessionCreate { pane, attempt_id } => {
             let session = payload
                 .and_then(|p| p.get("session").or(Some(p)))
                 .and_then(parse_session_row);
@@ -686,7 +704,12 @@ pub(super) fn handle_rpc_response(
                 .or_else(|| payload.and_then(|p| first_str(p, &["key", "sessionKey"])))
                 .unwrap_or_default();
             let _ = event_tx.send(OpenClawEvent::RpcResult(
-                OpenClawRpcResult::SessionCreated { pane, key, session },
+                OpenClawRpcResult::SessionCreated {
+                    pane,
+                    key,
+                    session,
+                    attempt_id,
+                },
             ));
         }
         PendingKind::SessionsList { pane } => {
@@ -708,12 +731,17 @@ pub(super) fn handle_rpc_response(
                 page: parse_chat_history(&session_key, payload),
             }));
         }
-        PendingKind::SessionPatch { key, label, model } => {
+        PendingKind::SessionPatch {
+            pane: _,
+            key,
+            label,
+            model,
+        } => {
             let _ = event_tx.send(OpenClawEvent::RpcResult(
                 OpenClawRpcResult::SessionPatched { key, label, model },
             ));
         }
-        PendingKind::SessionDelete { key } => {
+        PendingKind::SessionDelete { pane: _, key } => {
             let _ = event_tx.send(OpenClawEvent::RpcResult(
                 OpenClawRpcResult::SessionDeleted { key },
             ));
@@ -811,30 +839,38 @@ pub(super) fn emit_disconnected_rpc_error(
     event_tx: &mpsc::UnboundedSender<OpenClawEvent>,
     cmd: OpenClawCommand,
 ) {
-    let (op, pane, session_key) = match cmd {
-        OpenClawCommand::SendChat { session_key, .. } => ("chat.send", None, Some(session_key)),
-        OpenClawCommand::AbortChat { session_key, .. } => ("chat.abort", None, Some(session_key)),
+    let (op, pane, session_key, attempt_id) = match cmd {
+        OpenClawCommand::SendChat { session_key, .. } => {
+            ("chat.send", None, Some(session_key), None)
+        }
+        OpenClawCommand::AbortChat { session_key, .. } => {
+            ("chat.abort", None, Some(session_key), None)
+        }
         OpenClawCommand::LoadHistory {
             pane, session_key, ..
-        } => ("chat.history", pane, Some(session_key)),
-        OpenClawCommand::ListSessions { pane, .. } => ("sessions.list", pane, None),
-        OpenClawCommand::CreateSession { pane, .. } => ("sessions.create", pane, None),
-        OpenClawCommand::PatchSession { key, .. } => ("sessions.patch", None, Some(key)),
-        OpenClawCommand::DeleteSession { key } => ("sessions.delete", None, Some(key)),
-        OpenClawCommand::ResetSession { key, .. } => ("sessions.reset", None, Some(key)),
-        OpenClawCommand::CompactSession { key } => ("sessions.compact", None, Some(key)),
-        OpenClawCommand::RewindSession { key, .. } => ("sessions.rewind", None, Some(key)),
-        OpenClawCommand::ForkSession { pane, key, .. } => ("sessions.fork", pane, Some(key)),
-        OpenClawCommand::RefreshTasksAndCron => ("tasks.list", None, None),
-        OpenClawCommand::LoadCronRuns { .. } => ("cron.runs", None, None),
-        OpenClawCommand::CancelTask { .. } => ("tasks.cancel", None, None),
-        OpenClawCommand::RetryTask { .. } => ("tasks.retry", None, None),
-        OpenClawCommand::DismissTask { .. } => ("tasks.dismiss", None, None),
-        OpenClawCommand::RunCronNow { .. } => ("cron.run", None, None),
-        OpenClawCommand::ToggleCron { .. } => ("cron.update", None, None),
-        OpenClawCommand::RemoveCron { .. } => ("cron.remove", None, None),
-        OpenClawCommand::ResolveApproval { .. } => ("exec.approval.resolve", None, None),
-        OpenClawCommand::ResolveQuestion { .. } => ("question.resolve", None, None),
+        } => ("chat.history", pane, Some(session_key), None),
+        OpenClawCommand::ListSessions { pane, .. } => ("sessions.list", pane, None, None),
+        OpenClawCommand::CreateSession {
+            pane, attempt_id, ..
+        } => ("sessions.create", pane, None, Some(attempt_id)),
+        OpenClawCommand::PatchSession { pane, key, .. } => {
+            ("sessions.patch", pane, Some(key), None)
+        }
+        OpenClawCommand::DeleteSession { pane, key } => ("sessions.delete", pane, Some(key), None),
+        OpenClawCommand::ResetSession { key, .. } => ("sessions.reset", None, Some(key), None),
+        OpenClawCommand::CompactSession { key } => ("sessions.compact", None, Some(key), None),
+        OpenClawCommand::RewindSession { key, .. } => ("sessions.rewind", None, Some(key), None),
+        OpenClawCommand::ForkSession { pane, key, .. } => ("sessions.fork", pane, Some(key), None),
+        OpenClawCommand::RefreshTasksAndCron => ("tasks.list", None, None, None),
+        OpenClawCommand::LoadCronRuns { .. } => ("cron.runs", None, None, None),
+        OpenClawCommand::CancelTask { .. } => ("tasks.cancel", None, None, None),
+        OpenClawCommand::RetryTask { .. } => ("tasks.retry", None, None, None),
+        OpenClawCommand::DismissTask { .. } => ("tasks.dismiss", None, None, None),
+        OpenClawCommand::RunCronNow { .. } => ("cron.run", None, None, None),
+        OpenClawCommand::ToggleCron { .. } => ("cron.update", None, None, None),
+        OpenClawCommand::RemoveCron { .. } => ("cron.remove", None, None, None),
+        OpenClawCommand::ResolveApproval { .. } => ("exec.approval.resolve", None, None, None),
+        OpenClawCommand::ResolveQuestion { .. } => ("question.resolve", None, None, None),
         OpenClawCommand::RefreshMentionCatalog { .. }
         | OpenClawCommand::Reconfigure(_)
         | OpenClawCommand::ReconnectNow
@@ -844,16 +880,26 @@ pub(super) fn emit_disconnected_rpc_error(
         pane,
         op: op.to_string(),
         session_key,
+        attempt_id,
         message: "Not connected to OpenClaw Gateway".to_string(),
     }));
 }
 
 pub(super) fn pending_pane(kind: &PendingKind) -> Option<crate::tiling::PaneId> {
     match kind {
-        PendingKind::SessionCreate { pane }
+        PendingKind::SessionCreate { pane, .. }
         | PendingKind::SessionsList { pane }
         | PendingKind::History { pane, .. }
-        | PendingKind::SessionFork { pane, .. } => *pane,
+        | PendingKind::SessionFork { pane, .. }
+        | PendingKind::SessionPatch { pane, .. }
+        | PendingKind::SessionDelete { pane, .. } => *pane,
+        _ => None,
+    }
+}
+
+pub(super) fn pending_attempt_id(kind: &PendingKind) -> Option<u64> {
+    match kind {
+        PendingKind::SessionCreate { attempt_id, .. } => Some(*attempt_id),
         _ => None,
     }
 }
@@ -863,8 +909,8 @@ pub(super) fn pending_session_key(kind: &PendingKind) -> Option<String> {
         PendingKind::History { session_key, .. }
         | PendingKind::ChatSend { session_key }
         | PendingKind::ChatAbort { session_key } => Some(session_key.clone()),
-        PendingKind::SessionPatch { key, .. }
-        | PendingKind::SessionDelete { key }
+        PendingKind::SessionPatch { pane: _, key, .. }
+        | PendingKind::SessionDelete { pane: _, key }
         | PendingKind::SessionReset { key }
         | PendingKind::SessionCompact { key }
         | PendingKind::SessionRewind { key, .. } => Some(key.clone()),

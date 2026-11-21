@@ -195,8 +195,8 @@ pub enum AppEvent {
     Connect(chat::connect::ConnectEvent),
     /// AI Web 后台会话事件（会话绑定、历史列表、历史加载与错误提示）。
     AiWeb(chat::web::AiWebEvent),
-    /// OpenClaw Gateway 后台客户端事件（连接状态、目录快照、流式消息、审批与提问）。
-    OpenClaw(crate::openclaw::OpenClawEvent),
+    /// OpenClaw Gateway 后台客户端事件（携带来源主机 ID）。
+    OpenClaw(crate::openclaw::GatewayOpenClawEvent),
     /// OpenClaw 本机配置探测结果回投。
     OpenClawAutoDetected {
         pane: PaneId,
@@ -206,6 +206,17 @@ pub enum AppEvent {
     OpenClawToast {
         pane: PaneId,
         kind: crate::app::toast::ToastKind,
+        message: String,
+    },
+    /// 远程 OpenClaw 附件打包失败拦截：不发送消息、回滚乐观轮次、恢复草稿并弹窗格错误 Toast。
+    OpenClawRemoteAttachmentRejected {
+        pane: PaneId,
+        draft: String,
+        reason: String,
+    },
+    /// 远程 OpenClaw 附件自动压缩或文件夹打包完成后的窗格内提示 Toast。
+    OpenClawRemoteAttachmentNote {
+        pane: PaneId,
         message: String,
     },
 }
@@ -327,15 +338,16 @@ async fn run_loop(
     let (process_sender, mut process_receiver) = mpsc::unbounded_channel::<ProcessUiEvent>();
     chat_streams.set_process_sender(process_sender);
     chat_streams.set_event_sender(sender.clone());
+    let mut openclaw_bridge = chat::openclaw::OpenClawBridge::spawn_with_activation(
+        state.openclaw_config.clone(),
+        chat::openclaw::active_automation_gateways(state),
+        sender.clone(),
+    );
+    state.openclaw.device_id = openclaw_bridge.device_id();
     if let Some(service) = settings_service.as_ref() {
         service.set_openclaw_status(Some(chat::openclaw::build_runtime_summary(state)));
         chat_streams.set_settings_url(service.settings_url());
     }
-    let mut openclaw_bridge = chat::openclaw::OpenClawBridge::spawn_with_activation(
-        state.openclaw_config.clone(),
-        state.has_any_automation_pane(),
-        sender.clone(),
-    );
     chat_streams.set_openclaw_bridge(openclaw_bridge.clone());
     commands::seed_git_requests(state);
     // 进入应用即装载资源：AGENTS.md 计数、MCP 后台预热、skill 目录后台扫描。
@@ -479,7 +491,10 @@ async fn run_loop(
         }
         // 双 Esc 待命超时、聊天网络流、标题/recap、pending guard、本地命令、后台任务与子 agent 效应。
         dirty |= update::clear_expired_arms(state);
-        openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
+        openclaw_bridge.sync_activation(
+            &state.openclaw_config,
+            &chat::openclaw::active_automation_gateways(state),
+        );
         dirty |= chat::pump_chat_streams(state, &mut chat_streams, &sender, persistence);
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
@@ -567,9 +582,6 @@ async fn run_loop(
         if update::tick(state, now) {
             dirty = true;
         }
-        if update::tick_openclaw_alert(state, now) {
-            dirty = true;
-        }
         if mouse::autoscroll::tick(state, &geometry, &mut ui_cache, now) {
             dirty = true;
         }
@@ -631,11 +643,6 @@ async fn run_loop(
         if let Some(deadline) = update::next_deadline(state) {
             wait = wait.min(deadline.saturating_duration_since(Instant::now()));
         }
-        if let Some(alert) = state.openclaw_alert.as_ref()
-            && !alert.hovered
-        {
-            wait = wait.min(alert.expires_at.saturating_duration_since(Instant::now()));
-        }
         if let Some(at) = spinner_at {
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
@@ -670,7 +677,10 @@ async fn run_loop(
                         &mut ui_cache,
                         &mut dirty,
                     );
-                    openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
+                    openclaw_bridge.sync_activation(
+                        &state.openclaw_config,
+                        &chat::openclaw::active_automation_gateways(state),
+                    );
                     commands::pump_mention_scan(state, &sender);
                     commands::pump_lx_mention_scan(state, &sender);
                     commands::pump_prompt_worktree(state, &sender, &mut git_inflight);
@@ -695,10 +705,11 @@ async fn run_loop(
                     let mut wrote_connect = config_reload::is_connect_disk_write(&message);
                     let mut sync_openclaw_status = matches!(
                         &message,
-                        AppEvent::OpenClaw(
-                            crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
-                                | crate::openclaw::OpenClawEvent::CatalogLoaded { .. }
-                        )
+                        AppEvent::OpenClaw(crate::openclaw::GatewayOpenClawEvent {
+                            event: crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
+                                | crate::openclaw::OpenClawEvent::CatalogLoaded { .. },
+                            ..
+                        })
                     );
                     let mut wrote_openclaw = matches!(
                         &message,
@@ -719,10 +730,11 @@ async fn run_loop(
                         wrote_connect |= config_reload::is_connect_disk_write(&message);
                         sync_openclaw_status |= matches!(
                             &message,
-                            AppEvent::OpenClaw(
-                                crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
-                                    | crate::openclaw::OpenClawEvent::CatalogLoaded { .. }
-                            )
+                            AppEvent::OpenClaw(crate::openclaw::GatewayOpenClawEvent {
+                                event: crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
+                                    | crate::openclaw::OpenClawEvent::CatalogLoaded { .. },
+                                ..
+                            })
                         );
                         wrote_openclaw |= matches!(
                             &message,
@@ -743,7 +755,10 @@ async fn run_loop(
                     if wrote_connect || wrote_openclaw {
                         disk_config.mark_synced(state);
                     }
-                    openclaw_bridge.sync_activation(&state.openclaw_config, state.has_any_automation_pane());
+                    openclaw_bridge.sync_activation(
+                        &state.openclaw_config,
+                        &chat::openclaw::active_automation_gateways(state),
+                    );
                     if sync_openclaw_status
                         && let Some(service) = settings_service.as_ref()
                     {

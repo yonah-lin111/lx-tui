@@ -611,3 +611,129 @@ fn connect_overlay_routes_refresh_navigation_and_text_edits() {
         Some(OverlayKey::Char('a'))
     );
 }
+
+#[test]
+fn openclaw_notice_overlay_routes_navigation_actions_and_swallows_others() {
+    let route_notice = |code, modifiers| {
+        crate::input::route(
+            KeyEvent::new(code, modifiers),
+            TermMode::empty(),
+            crate::app::state::FocusedContainer::Panes,
+            Some(OverlayKind::OpenClawNotice),
+            false,
+        )
+    };
+    for (code, modifiers, expected) in [
+        (KeyCode::Esc, KeyModifiers::NONE, OverlayKey::Esc),
+        (KeyCode::Enter, KeyModifiers::NONE, OverlayKey::Enter),
+        (KeyCode::Up, KeyModifiers::NONE, OverlayKey::Up),
+        (KeyCode::Down, KeyModifiers::NONE, OverlayKey::Down),
+        (KeyCode::PageUp, KeyModifiers::NONE, OverlayKey::PageUp),
+        (KeyCode::PageDown, KeyModifiers::NONE, OverlayKey::PageDown),
+        (KeyCode::Home, KeyModifiers::NONE, OverlayKey::Home),
+        (KeyCode::End, KeyModifiers::NONE, OverlayKey::End),
+        (KeyCode::Char('k'), KeyModifiers::NONE, OverlayKey::Up),
+        (KeyCode::Char('j'), KeyModifiers::NONE, OverlayKey::Down),
+        (KeyCode::Char('d'), KeyModifiers::NONE, OverlayKey::Remove),
+        (
+            KeyCode::Backspace,
+            KeyModifiers::NONE,
+            OverlayKey::Backspace,
+        ),
+        (KeyCode::Delete, KeyModifiers::NONE, OverlayKey::Delete),
+        (
+            KeyCode::Char('c'),
+            KeyModifiers::NONE,
+            OverlayKey::Char('c'),
+        ),
+    ] {
+        assert_eq!(
+            route_notice(code, modifiers),
+            Some(Routed::Overlay(expected)),
+            "{code:?} {modifiers:?}"
+        );
+    }
+    for (code, modifiers) in [
+        (KeyCode::Char('a'), KeyModifiers::NONE),
+        (KeyCode::Char('c'), KeyModifiers::CONTROL),
+        (KeyCode::Char('d'), KeyModifiers::CONTROL),
+        (KeyCode::Left, KeyModifiers::NONE),
+        (KeyCode::Tab, KeyModifiers::NONE),
+    ] {
+        assert_eq!(
+            route_notice(code, modifiers),
+            None,
+            "{code:?} {modifiers:?} should be swallowed"
+        );
+    }
+    assert_eq!(
+        route_notice(KeyCode::Char('q'), KeyModifiers::CONTROL),
+        Some(Routed::Action(Action::RequestQuit))
+    );
+}
+
+#[test]
+fn openclaw_tasks_overlay_routes_tabs_navigation_and_actions() {
+    let route_tasks = |code, modifiers| {
+        crate::input::route(
+            KeyEvent::new(code, modifiers),
+            TermMode::empty(),
+            crate::app::state::FocusedContainer::Panes,
+            Some(OverlayKind::OpenClawTasks),
+            false,
+        )
+    };
+    for (code, modifiers, expected) in [
+        (KeyCode::Esc, KeyModifiers::NONE, OverlayKey::Esc),
+        (KeyCode::Enter, KeyModifiers::NONE, OverlayKey::Enter),
+        (KeyCode::Up, KeyModifiers::NONE, OverlayKey::Up),
+        (KeyCode::Down, KeyModifiers::NONE, OverlayKey::Down),
+        (KeyCode::PageUp, KeyModifiers::NONE, OverlayKey::PageUp),
+        (KeyCode::PageDown, KeyModifiers::NONE, OverlayKey::PageDown),
+        (KeyCode::Home, KeyModifiers::NONE, OverlayKey::Home),
+        (KeyCode::End, KeyModifiers::NONE, OverlayKey::End),
+        (KeyCode::Left, KeyModifiers::NONE, OverlayKey::Left),
+        (KeyCode::BackTab, KeyModifiers::SHIFT, OverlayKey::Left),
+        // kitty 协议下 `Shift+Tab` 是带 SHIFT 的 Tab：必须切到左侧标签。
+        (KeyCode::Tab, KeyModifiers::SHIFT, OverlayKey::Left),
+        (KeyCode::Right, KeyModifiers::NONE, OverlayKey::Right),
+        (KeyCode::Tab, KeyModifiers::NONE, OverlayKey::Right),
+        (
+            KeyCode::Char('a'),
+            KeyModifiers::NONE,
+            OverlayKey::Char('a'),
+        ),
+        (
+            KeyCode::Char('c'),
+            KeyModifiers::NONE,
+            OverlayKey::Char('c'),
+        ),
+        (
+            KeyCode::Char('r'),
+            KeyModifiers::NONE,
+            OverlayKey::Char('r'),
+        ),
+        (
+            KeyCode::Char('d'),
+            KeyModifiers::NONE,
+            OverlayKey::Char('d'),
+        ),
+        (
+            KeyCode::Char('h'),
+            KeyModifiers::NONE,
+            OverlayKey::Char('h'),
+        ),
+        (
+            KeyCode::Char(' '),
+            KeyModifiers::NONE,
+            OverlayKey::Char(' '),
+        ),
+    ] {
+        assert_eq!(
+            route_tasks(code, modifiers),
+            Some(Routed::Overlay(expected)),
+            "{code:?} {modifiers:?}"
+        );
+    }
+    assert_eq!(route_tasks(KeyCode::Char('x'), KeyModifiers::NONE), None);
+}

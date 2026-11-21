@@ -26,8 +26,16 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::app::state::lx::chat::ChatStatus;
 use crate::app::state::{Lx, LxEntry, OpenClawRuntimeState};
 use crate::config::openclaw::OpenClawSettings;
-use crate::openclaw::OpenClawConnStatus;
 use crate::ui::{style, text};
+
+mod openclaw;
+
+#[cfg(test)]
+pub(super) use openclaw::layout_openclaw;
+use openclaw::render_openclaw;
+pub(crate) use openclaw::{
+    openclaw_agent_pill_rect, openclaw_indicator_rect, openclaw_notice_rect,
+};
 
 /// 各段之间的空档（列）。
 const GAP: u16 = 1;
@@ -50,6 +58,10 @@ pub(super) struct StatusLayout {
     pub label: Rect,
     /// 模型名实际绘制宽度（由布局的降级链得出，渲染必须用同一值，不得重算）。
     pub model_width: u16,
+    /// Automation 模式下左侧可点击 `Host / Agent` 胶囊矩形（非 Automation 模式为空）。
+    pub openclaw_agent_pill: Rect,
+    /// Automation 模式下右侧 `n notice` 徽标矩形（`notice_count == 0` 或非 Automation 模式为空）。
+    pub openclaw_notice: Rect,
     /// Automation 模式下右侧可点击 OpenClaw 心跳/活动指示器矩形（非 Automation 模式为空）。
     pub openclaw_indicator: Rect,
 }
@@ -64,6 +76,8 @@ fn hidden(left: u16, y: u16) -> StatusLayout {
         cache: Rect::new(left, y, 0, 1),
         label: Rect::new(left, y, 0, 1),
         model_width: 0,
+        openclaw_agent_pill: Rect::default(),
+        openclaw_notice: Rect::default(),
         openclaw_indicator: Rect::default(),
     }
 }
@@ -210,6 +224,8 @@ pub(super) fn layout(
         },
         label: Rect::new(left, y, content_budget, 1),
         model_width: drawn_model,
+        openclaw_agent_pill: Rect::default(),
+        openclaw_notice: Rect::default(),
         openclaw_indicator: Rect::default(),
     }
 }
@@ -271,6 +287,8 @@ pub(crate) fn render_with_openclaw(
             runtime: &default_runtime,
             config: &default_config,
             now_ms: super::current_epoch_ms(),
+            notice_count: 0,
+            notice_has_failure: false,
         });
         render_openclaw(buf, bar, lx, ctx);
         return;
@@ -394,301 +412,6 @@ pub(crate) fn render_with_openclaw(
         notice.filter(|_| notice_reserve > 0 && notice_w > 0 && notice_x >= notice_left)
     {
         put(buf, notice_x, y, &notice, style::muted(), end);
-    }
-}
-
-struct OpenClawIndicatorParts {
-    dot: &'static str,
-    text: String,
-    dot_style: Style,
-    text_style: Style,
-}
-
-fn openclaw_indicator_parts(
-    runtime: &OpenClawRuntimeState,
-    now_ms: i64,
-    max_width: u16,
-) -> Option<OpenClawIndicatorParts> {
-    if max_width < 3 {
-        return None;
-    }
-    let dot_style = style::openclaw_conn_dot(&runtime.status);
-    let (dot, full, short, text_style) = match &runtime.status {
-        OpenClawConnStatus::Connected => {
-            let running = runtime.running_count();
-            let cron = runtime
-                .next_cron_at_ms(now_ms)
-                .map(|ts| text::openclaw_next_cron_label(ts.saturating_sub(now_ms)));
-            let head = if running > 0 {
-                text::openclaw_running_label(running)
-            } else {
-                text::OPENCLAW_STATUS_ONLINE.to_string()
-            };
-            let full = match cron {
-                Some(ref cron_label) => format!("{head}{}{cron_label}", text::LX_CHAT_MODEL_SEP),
-                None => head.clone(),
-            };
-            (text::OPENCLAW_DOT_CONNECTED, full, head, style::text())
-        }
-        OpenClawConnStatus::Connecting => (
-            text::OPENCLAW_DOT_RECONNECTING,
-            text::OPENCLAW_STATUS_CONNECTING.to_string(),
-            text::OPENCLAW_STATUS_CONNECTING.to_string(),
-            style::muted(),
-        ),
-        OpenClawConnStatus::Reconnecting { .. } => (
-            text::OPENCLAW_DOT_RECONNECTING,
-            text::OPENCLAW_STATUS_RECONNECTING.to_string(),
-            text::OPENCLAW_STATUS_RECONNECTING.to_string(),
-            style::muted(),
-        ),
-        OpenClawConnStatus::Disconnected(_) => (
-            text::OPENCLAW_DOT_OFFLINE,
-            text::OPENCLAW_STATUS_OFFLINE.to_string(),
-            text::OPENCLAW_STATUS_OFFLINE.to_string(),
-            style::muted(),
-        ),
-    };
-    let dot_w = u16::try_from(dot.width()).unwrap_or(1).saturating_add(1);
-    let full_w = dot_w.saturating_add(u16::try_from(full.width()).unwrap_or(u16::MAX));
-    let chosen = if full_w <= max_width {
-        full
-    } else {
-        let short_w = dot_w.saturating_add(u16::try_from(short.width()).unwrap_or(u16::MAX));
-        if short_w <= max_width {
-            short
-        } else {
-            cut_width(&short, usize::from(max_width.saturating_sub(dot_w)))
-        }
-    };
-    Some(OpenClawIndicatorParts {
-        dot,
-        text: chosen,
-        dot_style,
-        text_style,
-    })
-}
-
-fn resolve_openclaw_agent_and_model(
-    lx: &Lx,
-    runtime: &OpenClawRuntimeState,
-    config: &OpenClawSettings,
-) -> (String, Option<String>) {
-    let agent_id = {
-        let selected = lx.openclaw.selected_agent.trim();
-        if !selected.is_empty() {
-            selected.to_string()
-        } else if let Some(prov) = lx
-            .chat
-            .status
-            .provider_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            prov.to_string()
-        } else {
-            runtime.default_agent_id(config)
-        }
-    };
-    let agent_info = runtime.agents.iter().find(|a| a.id == agent_id);
-    let agent_label = agent_info
-        .map(|a| {
-            let name = a.name.trim();
-            if name.is_empty() {
-                a.id.clone()
-            } else {
-                name.to_string()
-            }
-        })
-        .unwrap_or_else(|| agent_id.clone());
-    let model = lx
-        .chat
-        .status
-        .model_name
-        .clone()
-        .or_else(|| lx.openclaw.model_override.clone())
-        .or_else(|| agent_info.and_then(|a| a.model.clone()))
-        .filter(|m| !m.trim().is_empty());
-    (agent_label, model)
-}
-
-/// 计算 Automation 模式下底部状态栏布局（含右侧可点击 `openclaw_indicator` 矩形）。
-pub(super) fn layout_openclaw(
-    bar: Rect,
-    lx: &Lx,
-    openclaw: super::OpenClawUiContext<'_>,
-) -> StatusLayout {
-    let y = bar.y;
-    let left = bar.x;
-    if bar.height == 0 || bar.width < 6 {
-        return hidden(left, y);
-    }
-    let (agent_label, model) =
-        resolve_openclaw_agent_and_model(lx, openclaw.runtime, openclaw.config);
-    let agent_w = u16::try_from(agent_label.width()).unwrap_or(u16::MAX);
-    // 至少给左侧 agent 留 4 列（若总宽允许）后再计算右侧指示器宽度。
-    let ind_budget = if bar.width > 12 {
-        bar.width
-            .saturating_sub(agent_w.min(10))
-            .saturating_sub(GAP)
-    } else {
-        bar.width
-    };
-    let parts = openclaw_indicator_parts(openclaw.runtime, openclaw.now_ms, ind_budget);
-    let ind_w = parts.as_ref().map_or(0, |p| {
-        u16::try_from(p.dot.width())
-            .unwrap_or(1)
-            .saturating_add(1)
-            .saturating_add(u16::try_from(p.text.width()).unwrap_or(0))
-            .min(bar.width)
-    });
-    let ind_x = bar.right().saturating_sub(ind_w);
-    let left_budget = if ind_w > 0 {
-        ind_x.saturating_sub(left).saturating_sub(GAP)
-    } else {
-        bar.width
-    };
-    let model_w = model
-        .as_ref()
-        .map_or(0, |m| u16::try_from(m.width()).unwrap_or(u16::MAX));
-    let ctx_w = field_width(context_text(&lx.chat.status));
-    let has_model = model.is_some();
-    let keep_model = has_model
-        && agent_w
-            .saturating_add(sep_w())
-            .saturating_add(model_w.min(4))
-            <= left_budget;
-    let drawn_model = if keep_model {
-        let avail = left_budget.saturating_sub(agent_w).saturating_sub(sep_w());
-        model_w.min(avail)
-    } else {
-        0
-    };
-    let keep_ctx = keep_model
-        && ctx_w > 0
-        && agent_w
-            .saturating_add(sep_w())
-            .saturating_add(drawn_model)
-            .saturating_add(sep_w())
-            .saturating_add(ctx_w)
-            <= left_budget;
-    let ctx_x = if keep_ctx {
-        left.saturating_add(agent_w)
-            .saturating_add(sep_w())
-            .saturating_add(drawn_model)
-            .saturating_add(sep_w())
-    } else {
-        left
-    };
-
-    StatusLayout {
-        area: Rect::new(bar.x, y, bar.width, 1),
-        activity: Rect::new(left, y, 0, 1),
-        variant: Rect::new(left, y, 0, 1),
-        context: if keep_ctx {
-            Rect::new(ctx_x, y, ctx_w, 1)
-        } else {
-            Rect::new(left, y, 0, 1)
-        },
-        cache: Rect::new(left, y, 0, 1),
-        label: Rect::new(left, y, left_budget, 1),
-        model_width: drawn_model,
-        openclaw_indicator: if ind_w > 0 {
-            Rect::new(ind_x, y, ind_w, 1)
-        } else {
-            Rect::default()
-        },
-    }
-}
-
-/// 返回 Automation 模式下底栏右侧指示器的精确命中矩形。
-pub(crate) fn openclaw_indicator_rect(
-    bar: Rect,
-    lx: &Lx,
-    openclaw: Option<super::OpenClawUiContext<'_>>,
-) -> Option<Rect> {
-    if lx.entry != LxEntry::Automation {
-        return None;
-    }
-    let default_runtime = OpenClawRuntimeState::default();
-    let default_config = OpenClawSettings::default();
-    let ctx = openclaw.unwrap_or(super::OpenClawUiContext {
-        runtime: &default_runtime,
-        config: &default_config,
-        now_ms: super::current_epoch_ms(),
-    });
-    let lay = layout_openclaw(bar, lx, ctx);
-    (!lay.openclaw_indicator.is_empty()).then_some(lay.openclaw_indicator)
-}
-
-fn render_openclaw(buf: &mut Buffer, bar: Rect, lx: &Lx, openclaw: super::OpenClawUiContext<'_>) {
-    let lay = layout_openclaw(bar, lx, openclaw);
-    if lay.area.height == 0 {
-        return;
-    }
-    let y = lay.area.y;
-    for x in bar.x..bar.right() {
-        if let Some(cell) = buf.cell_mut((x, y)) {
-            cell.reset();
-            cell.set_char(' ');
-            cell.set_style(Style::default());
-        }
-    }
-
-    let (agent_label, model) =
-        resolve_openclaw_agent_and_model(lx, openclaw.runtime, openclaw.config);
-    let limit = lay.label.right();
-    let mut x = lay.label.x;
-    if x < limit && !agent_label.is_empty() {
-        let clipped_agent = cut_width(&agent_label, usize::from(limit.saturating_sub(x)));
-        put(
-            buf,
-            x,
-            y,
-            &clipped_agent,
-            style::openclaw_agent_pill(true),
-            limit,
-        );
-        x = x.saturating_add(u16::try_from(clipped_agent.width()).unwrap_or(u16::MAX));
-    }
-    if let Some(model) = model.filter(|_| lay.model_width > 0 && x < limit) {
-        put(
-            buf,
-            x,
-            y,
-            text::LX_CHAT_MODEL_SEP,
-            style::chat_provider(),
-            limit,
-        );
-        x = x.saturating_add(sep_w());
-        let clipped_model = cut_width(&model, usize::from(lay.model_width));
-        if !clipped_model.is_empty() && x < limit {
-            put_model(buf, x, y, &clipped_model, limit);
-            x = x.saturating_add(u16::try_from(clipped_model.width()).unwrap_or(u16::MAX));
-        }
-    }
-    if let Some(ctx) = context_text(&lx.chat.status).filter(|_| lay.context.width > 0 && x < limit)
-    {
-        let value = format!("{}{ctx}", text::LX_CHAT_MODEL_SEP);
-        put(buf, x, y, &value, style::chat_provider(), limit);
-    }
-
-    if !lay.openclaw_indicator.is_empty()
-        && let Some(parts) = openclaw_indicator_parts(
-            openclaw.runtime,
-            openclaw.now_ms,
-            lay.openclaw_indicator.width,
-        )
-    {
-        let ind_x = lay.openclaw_indicator.x;
-        let ind_limit = lay.openclaw_indicator.right();
-        put(buf, ind_x, y, parts.dot, parts.dot_style, ind_limit);
-        let dot_w = u16::try_from(parts.dot.width()).unwrap_or(1);
-        let text_x = ind_x.saturating_add(dot_w).saturating_add(1);
-        if text_x < ind_limit && !parts.text.is_empty() {
-            put(buf, text_x, y, &parts.text, parts.text_style, ind_limit);
-        }
     }
 }
 

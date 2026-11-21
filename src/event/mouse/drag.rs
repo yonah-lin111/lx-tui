@@ -17,7 +17,10 @@ use crate::ui::right_panel::prompt::geometry::prompt_content_rect;
 
 use super::super::session::Geometry;
 use super::hit::{pane_at, pane_content_inner};
+
+mod overlay;
 use super::wheel::forward_pane_mouse_event;
+use overlay::{finish_overlay_scroll_drag, handle_overlay_scroll_drag};
 
 /// 鼠标拖拽事件处理。
 pub(crate) fn handle_mouse_drag(
@@ -106,78 +109,7 @@ pub(crate) fn handle_mouse_drag(
         }
         return;
     }
-    if let Some(grab) = state.connect_scroll_drag {
-        if let Some(Overlay::Connect(panel)) = state.overlay.as_ref()
-            && let Some(layout) = ui::overlay::connect_layout(geometry.screen, panel)
-            && let Some(bar) = layout.scrollbar
-        {
-            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
-            if update::set_connect_viewport(state, offset, layout.visible) {
-                *dirty = true;
-            }
-        }
-        return;
-    }
-    if let Some(grab) = state.referenced_search_scroll_drag {
-        if let Some(Overlay::ReferencedFolderSearch(search)) = state.overlay.as_ref()
-            && let Some(layout) = ui::overlay::referenced_search_layout(geometry.screen, search)
-            && let Some(bar) = layout.scrollbar
-        {
-            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
-            if update::set_referenced_search_viewport(state, offset, layout.visible()) {
-                *dirty = true;
-            }
-        }
-        return;
-    }
-    if let Some(grab) = state.referenced_menu_scroll_drag {
-        if let Some(Overlay::ReferencedFolderMenu(menu)) = state.overlay.as_ref() {
-            let layout = ui::overlay::referenced_menu_layout(geometry.screen, menu);
-            if let Some(bar) = layout.scrollbar {
-                let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
-                if update::set_referenced_menu_viewport(state, offset, layout.visible()) {
-                    *dirty = true;
-                }
-            }
-        }
-        return;
-    }
-    if let Some(grab) = state.new_agent_scroll_drag {
-        if let Some(Overlay::NewAgent(dialog)) = state.overlay.as_ref()
-            && let Some(shell) = ui::overlay::new_agent_shell(geometry.screen, dialog.agents.len())
-            && let Some(bar) = ui::overlay::new_agent_scrollbar(&shell, dialog)
-        {
-            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
-            if update::set_new_agent_viewport(state, offset, bar.visible) {
-                *dirty = true;
-            }
-        }
-        return;
-    }
-    if let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref()
-        && let Some(grab) = confirm.scroll_drag
-    {
-        if let Some(layout) = ui::overlay::confirm_close_layout(state, geometry.screen, confirm)
-            && let Some(bar) = layout.scrollbar
-        {
-            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
-            if update::set_confirm_close_scroll_with_rows(state, offset, layout.visible_rows) {
-                *dirty = true;
-            }
-        }
-        return;
-    }
-    if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
-        && let Some(grab) = dialog.scroll_drag
-    {
-        if let Some(shell) = ui::overlay::move_todo_shell(geometry.screen, dialog)
-            && let Some(bar) = ui::overlay::move_todo_scrollbar(&shell, dialog)
-        {
-            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
-            if update::set_move_todo_viewport(state, offset, bar.visible) {
-                *dirty = true;
-            }
-        }
+    if handle_overlay_scroll_drag(mouse, state, geometry, dirty) {
         return;
     }
     if let Some(grab) = state.task_scroll_drag {
@@ -739,11 +671,7 @@ pub(crate) fn handle_mouse_up_left(
         *dirty = true;
         return;
     }
-    if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_mut()
-        && dialog.scroll_drag.take().is_some()
-    {
-        state.overlay_input_drag = false;
-        *dirty = true;
+    if finish_overlay_scroll_drag(state, dirty) {
         return;
     }
     // prompt 列表拖拽：必须在任何更早的早退之前收尾，保证一次 Down 必被一次 Up 清理；
