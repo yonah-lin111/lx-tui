@@ -190,6 +190,7 @@ pub fn create_workspace_with_cwd(state: &mut AppState, target_cwd: Option<PathBu
     clear_selection(state);
     super::focus::focus_panes(state);
     super::chat::refresh_active_tab_lx_status(state);
+    super::todo::sync_todo_scope_with_workspace(state, true);
 }
 
 /// 新建工作区（无指定路径，继承当前终端/工作区路径）。
@@ -239,6 +240,7 @@ fn create_terminal_tab(state: &mut AppState, target: usize) -> Option<PaneId> {
     clear_selection(state);
     if from != target {
         reset_workspace_switch_transient_state(state, true);
+        super::todo::sync_todo_scope_with_workspace(state, true);
     }
     super::focus::focus_panes(state);
     created
@@ -378,6 +380,7 @@ pub(crate) fn sync_workspace_cwd(state: &mut AppState, workspace: usize, pane: P
             path: record_path,
         });
     mark_workspace_layout_dirty(state, target_ws);
+    super::todo::sync_todo_scope_with_workspace(state, false);
 }
 
 /// 切换或切入工作区时统一清理跨工作区残留的拖拽、悬停、Agents 滚动状态并刷新缓存。
@@ -386,7 +389,7 @@ pub(super) fn reset_workspace_switch_transient_state(state: &mut AppState, switc
     state.prompt_recent_hover = None;
     state.prompt_todo_hover = None;
     state.prompt_todo_scroll_drag = None;
-    // 编辑中切工作区走提交；todo 的列表/选中/滚动/焦点**不随工作区变化**（全局列表）。
+    // 编辑中切工作区走提交；作用域切换由 `sync_todo_scope_with_workspace` 按跟随策略处理。
     commit_todo_edit(state);
     // Agents 列表随工作区切换：滚动、拖拽与悬停复位，避免旧槽位错位。
     state.agent_scroll = 0;
@@ -411,6 +414,7 @@ pub fn switch_workspace(state: &mut AppState, index: usize) {
     }
     clear_selection(state);
     reset_workspace_switch_transient_state(state, from != index);
+    super::todo::sync_todo_scope_with_workspace(state, true);
     // 只有 Prompt 持焦点时才交回主区：Todo 焦点按设计不随工作区变化，
     // 侧栏自己刚点的也不该被切换动作抢走。
     if state.prompt_focused() {
@@ -593,6 +597,7 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
         }
     }
     clear_selection(state);
+    super::todo::sync_todo_scope_with_workspace(state, true);
 }
 
 /// 关闭标签：至少保留一个；关闭当前标签后焦点落到同索引，越界回退末项。

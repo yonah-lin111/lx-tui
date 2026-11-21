@@ -491,7 +491,7 @@ pub enum Effect {
         pane: crate::tiling::PaneId,
         scope: UserShellStopScope,
     },
-    // ===== todo（全局列表）=====
+    // ===== todo（多作用域日程列表）=====
     /// 写入一条（UPSERT：不存在则按 `position` 插入并顺移，存在则只改文本/状态）。
     SaveTodo { record: crate::db::todo::TodoRecord },
     /// 删除一条 todo。
@@ -500,21 +500,36 @@ pub enum Effect {
     RestoreTodos {
         records: Vec<crate::db::todo::TodoRecord>,
     },
-    /// 按指定 ID 顺序重排某日期下的 todo（`[sort]`）。
+    /// 按指定 ID 顺序重排某作用域与日期下的 todo（`[sort]`）。
     ReorderTodos {
+        workspace_key: String,
         entry_date: String,
         ordered_ids: Vec<String>,
     },
-    /// 将历史未完成 todo 顺延移动到目标日期。
+    /// 将指定作用域下的历史未完成 todo 顺延移动到目标日期。
     RolloverTodos {
+        workspace_key: String,
         ids: Vec<String>,
         target_date: String,
     },
-    /// 单事务同步指定日期下全部 todo 的顺序、聚合组归属、状态与优先级。
+    /// 单事务同步指定作用域与日期下全部 todo 的顺序、聚合组归属、状态与优先级。
     SyncDateTodos {
+        workspace_key: String,
         entry_date: String,
         records: Vec<crate::db::todo::TodoRecord>,
     },
+    /// 将一条或一组 todo 跨作用域移动到目标作用域（保留原日期，追加到目标日期末尾）。
+    MoveTodosToScope {
+        ids: Vec<String>,
+        target_workspace_key: String,
+        detach_group: bool,
+    },
+    /// 清空指定作用域下全部已完成（`done`）todo。
+    ClearScopeCompleted { workspace_key: String },
+    /// 清空指定作用域下全部 todo。
+    ClearScopeAll { workspace_key: String },
+    /// 将指定工作区作用域下的全部 todo 按原日期追加移入 Global。
+    MoveAllScopeTodosToGlobal { source_workspace_key: String },
     // ===== 工作区历史列表 =====
     /// 记录工作区显式创建/打开并刷新历史列表（若数据库已有自定义名称则同步回活跃工作区）。
     RecordWorkspace { path: PathBuf, name: String },

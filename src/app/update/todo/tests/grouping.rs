@@ -304,16 +304,13 @@ fn undo_delete_in_two_item_group_restores_group_in_memory_and_db() {
     assert_eq!(state.todo.group_range(0), 0..2);
     let gid = state.todo.items()[0].group_id.clone().expect("grouped");
 
+    let ws_key = state.todo.active_workspace_key();
     let db = crate::db::Database::open_in_memory().expect("in-memory db");
     for item in state.todo.items() {
         db.save_todo(item).expect("seed todo in db");
     }
-    db.sync_date_todos(
-        crate::db::todo::GLOBAL_WORKSPACE_KEY,
-        state.todo.selected_date(),
-        state.todo.items(),
-    )
-    .expect("sync initial group");
+    db.sync_date_todos(&ws_key, state.todo.selected_date(), state.todo.items())
+        .expect("sync initial group");
 
     // 删除 2 人组中的首项 a：幸存项 b 自动退化为 Single。
     let removed_id = state.todo.items()[0].id.clone();
@@ -322,12 +319,8 @@ fn undo_delete_in_two_item_group_restores_group_in_memory_and_db() {
     assert!(!state.todo.is_grouped(0));
     assert_eq!(state.todo.items()[0].group_id, None);
     db.delete_todo(&removed_id).expect("delete a in db");
-    db.sync_date_todos(
-        crate::db::todo::GLOBAL_WORKSPACE_KEY,
-        state.todo.selected_date(),
-        state.todo.items(),
-    )
-    .expect("sync degenerated survivor");
+    db.sync_date_todos(&ws_key, state.todo.selected_date(), state.todo.items())
+        .expect("sync degenerated survivor");
 
     // 撤销删除：内存与数据库中的 2 人组 [a, b] 必须完整恢复原 group_id 与状态。
     state.effects.clear();
@@ -353,17 +346,19 @@ fn undo_delete_in_two_item_group_restores_group_in_memory_and_db() {
                 db.restore_todos(records).expect("restore todos in db");
             }
             Effect::SyncDateTodos {
+                workspace_key,
                 entry_date,
                 records,
             } => {
-                db.sync_date_todos(crate::db::todo::GLOBAL_WORKSPACE_KEY, entry_date, records)
+                assert_eq!(workspace_key, &ws_key);
+                db.sync_date_todos(workspace_key, entry_date, records)
                     .expect("sync restored group in db");
             }
             _ => {}
         }
     }
     let db_items = db
-        .list_todos_by_date(state.todo.selected_date())
+        .list_todos_by_scope_date(&ws_key, state.todo.selected_date())
         .expect("list todos");
     assert_eq!(db_items.len(), 3);
     assert_eq!(db_items[0].group_id.as_deref(), Some(gid.as_str()));

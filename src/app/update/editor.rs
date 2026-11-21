@@ -536,6 +536,7 @@ pub fn release_prompt_pin(state: &mut AppState) {
     state.prompt_drag = None; // 拖拽现场不跨面板/工作区存活
     state.prompt_todo_hover = None;
     state.prompt_todo_scroll_drag = None;
+    super::todo::sync_todo_scope_with_workspace(state, false);
 }
 
 /// 写入文件提及扫描结果；按编辑器标识路由到显示中或挂起的草稿，工作区已关则丢弃。

@@ -174,6 +174,7 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
     for index in first_linked {
         ensure_main_workspace(state, index);
     }
+    super::todo::sync_todo_scope_with_workspace(state, false);
 }
 
 /// 若 linked 工作区所属仓库的主 checkout 尚未打开，自动在其仓库首个成员前方插入主工作区，
@@ -362,6 +363,7 @@ pub(super) fn open_worktree_checkout(
     super::workspace::reset_workspace_switch_transient_state(state, true);
     super::focus::focus_panes(state);
     ensure_main_workspace(state, child);
+    super::todo::sync_todo_scope_with_workspace(state, true);
 }
 
 /// 右键菜单切换「Show git worktrees / Hide git worktrees」：仅非 linked 主工作区可用。

@@ -15,10 +15,13 @@ fn todo_state(texts: &[&str]) -> AppState {
         &mut state,
         RightTab::Todo
     ));
+    let ws_key = super::scope::desired_workspace_scope(&state).to_db_key();
     let records = texts
         .iter()
         .enumerate()
-        .map(|(index, text)| TodoRecord::new(*text, TodoStatus::Todo, index as i64))
+        .map(|(index, text)| {
+            TodoRecord::new(*text, TodoStatus::Todo, index as i64).with_workspace_key(&ws_key)
+        })
         .collect();
     apply_todo_list(&mut state, records);
     // 切到 Todo tab 已经同时把焦点交给右栏（见 `select_right_tab`），这里只做断言。
@@ -699,17 +702,22 @@ fn paste_is_clipped_to_storage_limit() {
 fn sort_todos_orders_incomplete_first_then_by_priority() {
     let mut state = todo_state(&[]);
     let today = state.todo.today_date().to_string();
+    let ws_key = state.todo.active_workspace_key();
     state.todo.replace(vec![
-        TodoRecord::new_on(&today, "done-p0", TodoStatus::Done, TodoPriority::P0, 0),
-        TodoRecord::new_on(&today, "open-p3", TodoStatus::Todo, TodoPriority::P3, 1),
+        TodoRecord::new_on(&today, "done-p0", TodoStatus::Done, TodoPriority::P0, 0)
+            .with_workspace_key(&ws_key),
+        TodoRecord::new_on(&today, "open-p3", TodoStatus::Todo, TodoPriority::P3, 1)
+            .with_workspace_key(&ws_key),
         TodoRecord::new_on(
             &today,
             "doing-p0",
             TodoStatus::InProgress,
             TodoPriority::P0,
             2,
-        ),
-        TodoRecord::new_on(&today, "open-p1", TodoStatus::Todo, TodoPriority::P1, 3),
+        )
+        .with_workspace_key(&ws_key),
+        TodoRecord::new_on(&today, "open-p1", TodoStatus::Todo, TodoPriority::P1, 3)
+            .with_workspace_key(&ws_key),
     ]);
 
     assert!(apply_todo_button(&mut state, TodoButton::Sort));
@@ -718,10 +726,10 @@ fn sort_todos_orders_incomplete_first_then_by_priority() {
         vec!["doing-p0", "open-p1", "open-p3", "done-p0"]
     );
     assert!(
-        state
-            .effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::ReorderTodos { .. })),
+        state.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::ReorderTodos { workspace_key, .. } if workspace_key == &ws_key
+        )),
         "必须登记 ReorderTodos 效应"
     );
 }
@@ -745,22 +753,26 @@ fn cycle_priority_by_key_and_click() {
 fn date_selection_and_rollover_past_incomplete_to_today() {
     let mut state = todo_state(&[]);
     state.todo.set_today_date("2026-10-31");
+    let ws_key = state.todo.active_workspace_key();
+    let item = |date, text, status, prio, pos| {
+        TodoRecord::new_on(date, text, status, prio, pos).with_workspace_key(&ws_key)
+    };
     state.todo.replace(vec![
-        TodoRecord::new_on(
+        item(
             "2026-10-29",
             "old-open",
             TodoStatus::Todo,
             TodoPriority::P0,
             0,
         ),
-        TodoRecord::new_on(
+        item(
             "2026-10-29",
             "old-done",
             TodoStatus::Done,
             TodoPriority::P2,
             1,
         ),
-        TodoRecord::new_on(
+        item(
             "2026-10-31",
             "today-item",
             TodoStatus::Todo,
@@ -786,10 +798,10 @@ fn date_selection_and_rollover_past_incomplete_to_today() {
     assert!(!state.todo.has_rollover_banner());
     assert_eq!(texts(&state), vec!["today-item", "old-open"]);
     assert!(
-        state
-            .effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::RolloverTodos { .. })),
+        state.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::RolloverTodos { workspace_key, .. } if workspace_key == &ws_key
+        )),
         "必须登记 RolloverTodos 效应"
     );
 }

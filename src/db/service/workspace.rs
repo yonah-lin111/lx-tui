@@ -125,35 +125,62 @@ impl Persistence {
                 false
             }
             Effect::ReorderTodos {
+                workspace_key,
                 entry_date,
                 ordered_ids,
             } => {
                 self.todo_write(state, |db| {
-                    db.reorder_todos(
-                        crate::db::todo::GLOBAL_WORKSPACE_KEY,
-                        &entry_date,
-                        &ordered_ids,
-                    )
+                    db.reorder_todos(&workspace_key, &entry_date, &ordered_ids)
                 });
                 false
             }
-            Effect::RolloverTodos { ids, target_date } => {
+            Effect::RolloverTodos {
+                workspace_key,
+                ids,
+                target_date,
+            } => {
                 self.todo_write(state, |db| {
-                    db.rollover_todos_to_date(
-                        crate::db::todo::GLOBAL_WORKSPACE_KEY,
-                        &ids,
-                        &target_date,
-                    )
-                    .map(|_| ())
+                    db.rollover_todos_to_date(&workspace_key, &ids, &target_date)
+                        .map(|_| ())
                 });
                 false
             }
             Effect::SyncDateTodos {
+                workspace_key,
                 entry_date,
                 records,
             } => {
                 self.todo_write(state, |db| {
-                    db.sync_date_todos(crate::db::todo::GLOBAL_WORKSPACE_KEY, &entry_date, &records)
+                    db.sync_date_todos(&workspace_key, &entry_date, &records)
+                });
+                false
+            }
+            Effect::MoveTodosToScope {
+                ids,
+                target_workspace_key,
+                detach_group,
+            } => {
+                self.todo_write(state, |db| {
+                    db.move_todos_to_scope(&ids, &target_workspace_key, detach_group)
+                });
+                false
+            }
+            Effect::ClearScopeCompleted { workspace_key } => {
+                self.todo_write(state, |db| {
+                    db.clear_scope_completed(&workspace_key).map(|_| ())
+                });
+                false
+            }
+            Effect::ClearScopeAll { workspace_key } => {
+                self.todo_write(state, |db| db.clear_scope_all(&workspace_key).map(|_| ()));
+                false
+            }
+            Effect::MoveAllScopeTodosToGlobal {
+                source_workspace_key,
+            } => {
+                self.todo_write(state, |db| {
+                    db.move_all_scope_todos_to_global(&source_workspace_key)
+                        .map(|_| ())
                 });
                 false
             }
@@ -417,6 +444,10 @@ pub(super) fn handles(effect: &Effect) -> bool {
             | Effect::ReorderTodos { .. }
             | Effect::RolloverTodos { .. }
             | Effect::SyncDateTodos { .. }
+            | Effect::MoveTodosToScope { .. }
+            | Effect::ClearScopeCompleted { .. }
+            | Effect::ClearScopeAll { .. }
+            | Effect::MoveAllScopeTodosToGlobal { .. }
             | Effect::RecordWorkspace { .. }
             | Effect::RenameWorkspace { .. }
             | Effect::DeleteWorkspaceHistory { .. }

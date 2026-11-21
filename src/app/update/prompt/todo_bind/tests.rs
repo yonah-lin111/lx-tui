@@ -302,6 +302,10 @@ fn shared_repo_worktrees_dedup_save_effect_and_preserve_unsaved_editor_text() {
     apply_prompt_tree(&mut state, 1, &repo_root, Vec::new(), bound_prompts);
 
     // 切换到工作区 1 (`prompt_ws = 1`) 编辑同页，并在编辑器中留下未保存文本（工作区 0 仍持旧树正文）。
+    // 将测试预置的全局 todo 固定在 Global 作用域，以验证共享 repo_key 的跨 worktree 同步与去重。
+    state
+        .todo
+        .set_scope_mode(crate::app::state::todo::TodoScopeMode::PinnedGlobal);
     crate::app::update::switch_workspace(&mut state, 1);
     assert!(crate::app::update::edit_prompt_item(&mut state, 1, 10));
     state.prompt.set_cursor_offset(0);

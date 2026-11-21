@@ -711,6 +711,7 @@ fn open_new_history_workspace(state: &mut AppState, entry: WorkspaceHistoryEntry
     request_git_refresh(state, &entry.path);
     // 立即按历史顺序重排已打开工作区（不必等待数据库回执）。
     sync_active_order_to_history(state);
+    super::todo::sync_todo_scope_with_workspace(state, true);
     state.effects.push(Effect::RecordWorkspace {
         path: entry.path.clone(),
         name: entry.name,
