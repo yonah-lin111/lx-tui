@@ -5,6 +5,7 @@
 
 pub mod binding;
 pub mod group;
+pub mod prompt_binding;
 pub mod schedule;
 pub mod scope;
 
@@ -12,12 +13,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub use binding::{ResolvedTodoBinding, TodoBindCandidate};
 pub use group::TodoGroupRole;
+pub use prompt_binding::TodoPromptTarget;
 pub use schedule::WeekDayView;
 pub use scope::{
     GLOBAL_WORKSPACE_KEY, TodoScope, TodoScopeListState, TodoScopeMode, TodoScopeRow, TodoViewMode,
 };
 
 use crate::app::overlay::TextInput;
+use crate::db::PromptTodoPageBinding;
 use crate::db::todo::{TodoRecord, TodoStatus, today_date};
 
 use group::normalize_slice_groups_and_positions;
@@ -126,6 +129,8 @@ pub struct TodoPanel {
     follow_selected: bool,
     /// 当前会话中已手动忽略（或已完成）历史未完成顺延提醒的作用域集合。
     dismissed_rollovers: BTreeSet<TodoScope>,
+    /// 已保存 Prompt 页的 Todo 绑定快照（跨工作区；启动载入，绑定变更时同步）。
+    saved_prompt_bindings: Vec<PromptTodoPageBinding>,
 }
 
 impl Default for TodoPanel {
@@ -159,6 +164,7 @@ impl TodoPanel {
             edit_cont_width: 0,
             follow_selected: true,
             dismissed_rollovers: BTreeSet::new(),
+            saved_prompt_bindings: Vec::new(),
         }
     }
 

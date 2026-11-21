@@ -1040,4 +1040,5 @@ fn list_esc_keeps_todo_focus_and_selection_while_q_blurs() {
 
 mod grouping;
 mod new_item;
+mod prompt;
 mod schedule;

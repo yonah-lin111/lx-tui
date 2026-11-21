@@ -126,6 +126,10 @@ pub fn set_current_page_todo_binding(
 ) -> bool {
     let workspace = state.prompt_workspace();
     let cwd = workspace_cwd(state, workspace);
+    let prompt_key = state
+        .workspaces
+        .get(workspace)
+        .and_then(|workspace| workspace.repo_key().map(Path::to_path_buf));
     let Some(ws) = state.workspaces.get_mut(workspace) else {
         return false;
     };
@@ -133,6 +137,7 @@ pub fn set_current_page_todo_binding(
     let Some(editing) = panel.editing else {
         return false;
     };
+    let mut saved_binding = None;
     let changed = match editing {
         PromptEditing::Item(prompt_id) => {
             let Some(item) = panel.tree.item_mut(prompt_id) else {
@@ -148,6 +153,7 @@ pub fn set_current_page_todo_binding(
             if let PromptPageId::Saved(page_id) = page.id
                 && let Some(workspace_path) = cwd
             {
+                saved_binding = Some((prompt_id, page_id));
                 state.effects.push(Effect::SetPromptPageTodoBinding {
                     workspace: workspace_path,
                     prompt_id,
@@ -172,6 +178,15 @@ pub fn set_current_page_todo_binding(
         }
     };
     if changed {
+        if let (Some(prompt_key), Some((prompt_id, page_id))) = (prompt_key, saved_binding) {
+            state.todo.set_saved_prompt_binding(
+                prompt_key,
+                prompt_id,
+                page_id,
+                binding.clone(),
+                crate::platform::current_unix_secs(),
+            );
+        }
         if let Some(ws) = state.workspaces.get_mut(workspace) {
             ws.prompt_panel.todo_scroll = 0;
             if binding.is_some() {

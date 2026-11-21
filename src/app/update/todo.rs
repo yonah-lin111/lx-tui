@@ -7,6 +7,7 @@ mod drag;
 mod group;
 mod key;
 mod move_dialog;
+mod prompt;
 mod scope;
 
 use std::time::Instant;
@@ -22,6 +23,7 @@ pub use move_dialog::{
     move_todo_double_click, open_move_todo_dialog, refresh_move_todo_targets, scroll_move_todo,
     set_move_todo_mode, set_move_todo_selection, set_move_todo_viewport, toggle_move_todo_mode,
 };
+pub use prompt::{apply_pending_todo_prompt_open, open_todo_prompt, unbind_todo_prompt};
 pub use scope::{
     apply_todo_scope_paste, apply_todo_scope_search, build_todo_scope_rows, clear_todo_scope_all,
     clear_todo_scope_completed, clear_todo_scope_search, cut_todo_scope_search,
@@ -584,7 +586,16 @@ pub fn open_todo_item_menu(state: &mut AppState, id: impl Into<String>, anchor: 
     state.todo.set_pending_g(false);
     state.todo_row_click = None;
     state.todo_hover = None;
-    let mut commands = vec![crate::app::overlay::MenuCommand::EditTodo];
+    let bound = state
+        .todo
+        .items()
+        .get(index)
+        .is_some_and(|record| state.is_todo_record_bound(record));
+    let mut commands = Vec::new();
+    if bound {
+        commands.push(crate::app::overlay::MenuCommand::OpenPrompt);
+    }
+    commands.push(crate::app::overlay::MenuCommand::EditTodo);
     if state.todo.has_next_to_group(index) {
         commands.push(crate::app::overlay::MenuCommand::GroupTodoWithNext);
     }
@@ -594,6 +605,9 @@ pub fn open_todo_item_menu(state: &mut AppState, id: impl Into<String>, anchor: 
     }
     commands.push(crate::app::overlay::MenuCommand::CycleTodoPriority);
     commands.push(crate::app::overlay::MenuCommand::MoveTodo);
+    if bound {
+        commands.push(crate::app::overlay::MenuCommand::UnbindTodoPrompt);
+    }
     commands.push(crate::app::overlay::MenuCommand::DeleteTodo);
     state.overlay = Some(crate::app::overlay::Overlay::Menu(
         crate::app::overlay::Menu {

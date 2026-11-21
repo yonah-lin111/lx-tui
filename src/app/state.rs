@@ -76,6 +76,15 @@ pub use workspace_history::{
     WorkspaceHistoryEntry, WorkspaceHistoryPanel, WorkspaceHistoryRow, WorkspaceMode,
 };
 
+/// 跨工作区打开 Todo 绑定 Prompt 页的待执行目标：工作区切换后树尚未载入时先登记，
+/// 由持久化 pump 在树载入后打开（避免菜单动作与惰性载入竞态）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingTodoPromptOpen {
+    pub workspace: usize,
+    pub prompt_id: i64,
+    pub page_id: i64,
+}
+
 /// 全局 prompt 右栏的兜底初始宽度（列，含边框）；
 /// 生产启动时按主区可用宽度的一半覆盖，之后可拖拽。
 const DEFAULT_PROMPT_WIDTH: u16 = 30;
@@ -326,6 +335,8 @@ pub struct AppState {
     pub btw_detail_history: PromptHistory,
     /// 全局 todo 列表状态（不随工作区变化；跟随所在数据库）。
     pub todo: TodoPanel,
+    /// 跨工作区 `Open prompt` 的待打开目标（目标工作区树载入后执行）。
+    pub pending_todo_prompt_open: Option<PendingTodoPromptOpen>,
     /// 拖拽 todo 滚动条 thumb 时相对顶部的抓取偏移。
     pub todo_scroll_drag: Option<u16>,
     /// 鼠标悬停的 todo **列表**下标（已扣掉幽灵行槽位）；None 表示未悬停。
@@ -525,6 +536,7 @@ impl AppState {
             agent_detail_history: PromptHistory::new(),
             btw_detail_history: PromptHistory::new(),
             todo: TodoPanel::new(),
+            pending_todo_prompt_open: None,
             todo_scroll_drag: None,
             todo_hover: None,
             todo_row_click: None,

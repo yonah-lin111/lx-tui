@@ -21,6 +21,11 @@ pub fn todo_status_done() -> Style {
     muted().add_modifier(Modifier::CROSSED_OUT)
 }
 
+/// 已绑定 Prompt 页的 Todo 状态框方括号（Amber：一眼识别跨工作区绑定）。
+pub fn todo_bound_bracket() -> Style {
+    Style::default().fg(Color::Indexed(214))
+}
+
 /// 聚合组树形连接符样式（`┌─ / ├─ / └─ / │`）：跟随整组状态着色，但已完成时不加删除线以免糊掉框线。
 pub fn todo_group_connector(status: TodoStatus) -> Style {
     match status {

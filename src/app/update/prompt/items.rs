@@ -86,6 +86,76 @@ pub fn edit_prompt_item(state: &mut AppState, workspace: usize, item_id: i64) ->
     true
 }
 
+/// 打开已保存条目中的指定页（工作区须为显示中）；供 Todo 的 `Open prompt` 精确定位。
+pub fn open_prompt_item_page(
+    state: &mut AppState,
+    workspace: usize,
+    item_id: i64,
+    page_id: i64,
+) -> bool {
+    if workspace != state.prompt_workspace() {
+        return false;
+    }
+    let page = PromptPageId::Saved(page_id);
+    if state
+        .workspaces
+        .get(workspace)
+        .and_then(|workspace| workspace.prompt_panel.tree.item(item_id))
+        .and_then(|item| item.page(page))
+        .is_none()
+    {
+        return false;
+    }
+    commit_editing_prompt(state);
+    let Some(content) = state
+        .workspaces
+        .get(workspace)
+        .and_then(|workspace| workspace.prompt_panel.tree.item(item_id))
+        .and_then(|item| item.page(page))
+        .map(|page| page.content.clone())
+    else {
+        return false;
+    };
+    let previous = state
+        .workspaces
+        .get(workspace)
+        .and_then(|workspace| workspace.prompt_panel.tree.item(item_id))
+        .map(|item| item.active_page);
+    let Some(workspace_state) = state.workspaces.get_mut(workspace) else {
+        return false;
+    };
+    workspace_state.prompt_panel.mode = PromptMode::Editor;
+    workspace_state.prompt_panel.editing = Some(PromptEditing::Item(item_id));
+    if let Some(item) = workspace_state.prompt_panel.tree.item_mut(item_id) {
+        item.active_page = page;
+    }
+    workspace_state.prompt_panel.todo_scroll = 0;
+    state.prompt_todo_hover = None;
+    state.prompt_todo_selection = None; // 切换编辑目标后正文重排，旧选区作废
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
+    load_editor_target(
+        state,
+        workspace,
+        PromptEditing::Item(item_id),
+        Some(page),
+        &content,
+    );
+    if previous != Some(page)
+        && let Some(cwd) = state
+            .workspaces
+            .get(workspace)
+            .and_then(|workspace| workspace.cwd.clone())
+    {
+        state.effects.push(Effect::SetActivePage {
+            workspace: cwd,
+            id: item_id,
+            page_id,
+        });
+    }
+    true
+}
+
 /// 打开指定临时提示词的编辑视图并聚焦面板；内容只存内存，恢复该临时提示词的当前页。
 pub fn edit_prompt_temp(state: &mut AppState, workspace: usize, temp_id: u64) -> bool {
     if workspace != state.prompt_workspace() {
@@ -110,6 +180,59 @@ pub fn edit_prompt_temp(state: &mut AppState, workspace: usize, temp_id: u64) ->
     workspace_state.prompt_panel.todo_scroll = 0;
     state.prompt_todo_hover = None;
     state.prompt_todo_selection = None; // 切换编辑目标后正文重排，旧选区作废
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
+    load_editor_target(
+        state,
+        workspace,
+        PromptEditing::Temp(temp_id),
+        Some(page),
+        &content,
+    );
+    true
+}
+
+/// 打开指定临时提示词中的指定页（工作区须为显示中）；供 Todo 的 `Open prompt` 精确定位。
+pub fn open_prompt_temp_page(
+    state: &mut AppState,
+    workspace: usize,
+    temp_id: u64,
+    page_id: u64,
+) -> bool {
+    if workspace != state.prompt_workspace() {
+        return false;
+    }
+    let page = PromptPageId::Temp(page_id);
+    if state
+        .workspaces
+        .get(workspace)
+        .and_then(|workspace| workspace.prompt_panel.temp(temp_id))
+        .and_then(|temp| temp.pages.iter().find(|candidate| candidate.id == page))
+        .is_none()
+    {
+        return false;
+    }
+    commit_editing_prompt(state);
+    let Some(content) = state
+        .workspaces
+        .get(workspace)
+        .and_then(|workspace| workspace.prompt_panel.temp(temp_id))
+        .and_then(|temp| temp.pages.iter().find(|candidate| candidate.id == page))
+        .map(|page| page.content.clone())
+    else {
+        return false;
+    };
+    let Some(workspace_state) = state.workspaces.get_mut(workspace) else {
+        return false;
+    };
+    workspace_state.prompt_panel.mode = PromptMode::Editor;
+    workspace_state.prompt_panel.editing = Some(PromptEditing::Temp(temp_id));
+    if let Some(temp) = workspace_state.prompt_panel.temp_mut(temp_id) {
+        temp.active_page = page;
+    }
+    workspace_state.prompt_panel.todo_scroll = 0;
+    state.prompt_todo_hover = None;
+    state.prompt_todo_selection = None;
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
     load_editor_target(

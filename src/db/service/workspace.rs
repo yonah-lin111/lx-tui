@@ -154,6 +154,9 @@ impl Persistence {
             Effect::ClearScopeAll { workspace_key } => {
                 self.todo_write(state, |db| db.clear_scope_all(&workspace_key).map(|_| ()))
             }
+            Effect::UnbindAllPromptTodoPages { targets } => self.todo_write(state, |db| {
+                db.unbind_all_prompt_pages_for_todo(&targets).map(|_| ())
+            }),
             Effect::MoveAllScopeTodosToGlobal {
                 source_workspace_key,
             } => self.todo_write(state, |db| {
@@ -417,6 +420,7 @@ pub(super) fn handles(effect: &Effect) -> bool {
             | Effect::AddReferencedFolder { .. }
             | Effect::DeleteReferencedFolder { .. }
             | Effect::RecordPromptHistory { .. }
+            | Effect::UnbindAllPromptTodoPages { .. }
             | Effect::SaveTodo { .. }
             | Effect::DeleteTodo { .. }
             | Effect::RestoreTodos { .. }

@@ -257,6 +257,7 @@ fn menu_command_requires_confirm_for_destructive_and_cwd_actions() {
         MenuCommand::DeleteFolder,
         MenuCommand::DeletePrompt,
         MenuCommand::DeleteTodo,
+        MenuCommand::UnbindTodoPrompt,
         MenuCommand::DeletePage,
         MenuCommand::DeleteWorkspaceHistory,
         MenuCommand::DeleteMissingWorkspaces,

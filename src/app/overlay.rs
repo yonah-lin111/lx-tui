@@ -455,6 +455,8 @@ pub enum MenuCommand {
     UngroupTodoAll,
     CycleTodoPriority,
     MoveTodo,
+    /// 已绑定 Prompt 的 Todo：解绑全部 Prompt 页（行内二次确认）。
+    UnbindTodoPrompt,
     DeleteTodo,
     SortTodos,
     /// Todo 列表管理页：打开目标作用域。
@@ -510,6 +512,7 @@ impl MenuCommand {
                 | Self::DeleteFolder
                 | Self::DeletePrompt
                 | Self::DeleteTodo
+                | Self::UnbindTodoPrompt
                 | Self::DeletePage
                 | Self::DeleteWorkspaceHistory
                 | Self::DeleteMissingWorkspaces

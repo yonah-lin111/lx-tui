@@ -157,6 +157,15 @@ fn slash_todo_keeps_empty_line_syncs_status_and_remove_todo_unbinds() {
             ..
         } if gid == "tgrp-1"
     )));
+    assert_eq!(
+        state.todo.saved_prompt_bindings().len(),
+        1,
+        "绑定后跨工作区索引立即写入"
+    );
+    assert_eq!(
+        state.todo.saved_prompt_bindings()[0].binding,
+        PromptTodoBinding::Group("tgrp-1".into())
+    );
 
     // `set_first_template_status` 原地对齐不额外入栈：单步撤销即回到回显命令行，单步重做回到绑定后正文。
     state.prompt.undo();
@@ -188,6 +197,10 @@ fn slash_todo_keeps_empty_line_syncs_status_and_remove_todo_unbinds() {
             ..
         }
     )));
+    assert!(
+        state.todo.saved_prompt_bindings().is_empty(),
+        "解绑后索引立即移除"
+    );
 }
 
 #[test]

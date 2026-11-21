@@ -191,6 +191,13 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
                 MenuCommand::UngroupTodoAll => text::MENU_TODO_UNGROUP_ALL,
                 MenuCommand::CycleTodoPriority => text::MENU_TODO_PRIORITY,
                 MenuCommand::MoveTodo => text::MENU_TODO_MOVE,
+                MenuCommand::UnbindTodoPrompt => {
+                    if confirming {
+                        text::MENU_CONFIRM_UNBIND
+                    } else {
+                        text::MENU_TODO_UNBIND_PROMPT
+                    }
+                }
                 MenuCommand::DeleteTodo => {
                     if confirming {
                         text::MENU_CONFIRM_DELETE

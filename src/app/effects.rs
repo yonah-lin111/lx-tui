@@ -115,6 +115,10 @@ pub enum Effect {
         page_id: i64,
         binding: Option<crate::db::PromptTodoBinding>,
     },
+    /// 批量清除所有匹配 Todo 目标的 Prompt 页绑定（跨工作区，含未打开/未载入工作区）。
+    UnbindAllPromptTodoPages {
+        targets: Vec<crate::db::PromptTodoBinding>,
+    },
     /// 删除一页（最后一页不可删除由应用层阻止）。
     DeletePage {
         workspace: PathBuf,

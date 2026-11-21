@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::app::prompt::PromptPageId;
+use crate::db::PromptPageInput;
 use crate::db::PromptTodoBinding;
+use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 
 #[test]
 fn save_draft_effect_persists_content_binds_editor_and_removes_temp() {
@@ -166,4 +168,121 @@ fn set_prompt_page_todo_binding_syncs_sharing_worktrees() {
     let reader = Database::open(&db_path).expect("reopen");
     let records = reader.list_prompts(&repo_root).expect("list");
     assert_eq!(records[0].pages[0].todo_binding, Some(binding));
+}
+
+#[test]
+fn load_todos_seeds_cross_workspace_prompt_binding_index() {
+    let (service, mut state, cwd, _db_path) = trusted_service("binding-index");
+    let closed = workspace_path("binding-index-closed");
+    let page = PromptPageInput {
+        name: "Page 1".into(),
+        content: "body".into(),
+        todo_binding: Some(PromptTodoBinding::Item("todo-index-1".into())),
+    };
+    let database = service.db.as_ref().expect("db");
+    database
+        .create_prompt_with_bindings(&cwd, None, "Open", &[page])
+        .expect("seed open workspace prompt");
+    database
+        .create_prompt_with_bindings(
+            &closed,
+            None,
+            "Closed",
+            &[PromptPageInput {
+                name: "Page 1".into(),
+                content: "body".into(),
+                todo_binding: Some(PromptTodoBinding::Group("grp-index".into())),
+            }],
+        )
+        .expect("seed closed workspace prompt");
+
+    service.load_todos(&mut state);
+    assert_eq!(
+        state.todo.saved_prompt_bindings().len(),
+        2,
+        "启动索引必须覆盖已打开与未打开的工作区"
+    );
+
+    let mut record = TodoRecord::new_on(
+        "2026-11-18",
+        "indexed",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    );
+    record.id = "todo-index-1".into();
+    state
+        .todo
+        .select_scope(crate::app::state::todo::TodoScope::Global);
+    let _ = state.todo.select_date("2026-11-18");
+    state.todo.replace(vec![record]);
+    assert!(state.is_todo_record_bound(&state.todo.items()[0]));
+
+    let mut stranger = TodoRecord::new_on(
+        "2026-11-18",
+        "stranger",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        1,
+    );
+    stranger.id = "todo-stranger".into();
+    state.todo.replace(vec![stranger]);
+    assert!(!state.is_todo_record_bound(&state.todo.items()[0]));
+}
+
+#[test]
+fn unbind_all_prompt_todo_pages_effect_clears_rows_in_every_workspace() {
+    let (mut service, mut state, cwd, db_path) = trusted_service("unbind-all-effect");
+    let closed = workspace_path("unbind-all-effect-closed");
+    let targets = vec![
+        PromptTodoBinding::Item("todo-1".into()),
+        PromptTodoBinding::Group("grp-1".into()),
+    ];
+    let database = service.db.as_ref().expect("db");
+    database
+        .create_prompt_with_bindings(
+            &cwd,
+            None,
+            "Open",
+            &[
+                PromptPageInput {
+                    name: "item".into(),
+                    content: String::new(),
+                    todo_binding: Some(PromptTodoBinding::Item("todo-1".into())),
+                },
+                PromptPageInput {
+                    name: "group".into(),
+                    content: String::new(),
+                    todo_binding: Some(PromptTodoBinding::Group("grp-1".into())),
+                },
+            ],
+        )
+        .expect("seed open workspace");
+    database
+        .create_prompt_with_bindings(
+            &closed,
+            None,
+            "Closed",
+            &[PromptPageInput {
+                name: "item".into(),
+                content: String::new(),
+                todo_binding: Some(PromptTodoBinding::Item("todo-1".into())),
+            }],
+        )
+        .expect("seed closed workspace");
+
+    state
+        .effects
+        .push(Effect::UnbindAllPromptTodoPages { targets });
+    service.pump(&mut state);
+    drop(service);
+
+    let reader = Database::open(&db_path).expect("reopen");
+    assert!(
+        reader
+            .list_all_prompt_todo_bindings()
+            .expect("list bindings")
+            .is_empty(),
+        "跨工作区所有匹配绑定都必须清空"
+    );
 }

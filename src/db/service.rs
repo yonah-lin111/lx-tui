@@ -146,6 +146,10 @@ impl Persistence {
             Ok(items) => update::apply_todo_list(state, items),
             Err(error) => tracing::warn!(%error, "loading todo list failed"),
         }
+        match db.list_all_prompt_todo_bindings() {
+            Ok(bindings) => state.todo.replace_saved_prompt_bindings(bindings),
+            Err(error) => tracing::warn!(%error, "loading prompt todo bindings failed"),
+        }
     }
 
     /// 载入全局 prompt 历史并写入状态（启动时调用一次）。
@@ -233,6 +237,7 @@ impl Persistence {
         }
         changed |= self.ensure_tree_loaded(state);
         changed |= self.ensure_referenced_loaded(state);
+        changed |= update::apply_pending_todo_prompt_open(state);
         self.sync_dirty_workspace_layouts(state);
         self.sync_active_workspaces(state);
         changed
@@ -444,6 +449,7 @@ impl Persistence {
             }
             Effect::DeletePrompt { workspace, id } => {
                 self.with_db(|db| db.delete_prompt(id));
+                state.todo.remove_saved_prompt(id);
                 self.reload_tree(state, &prompt_key_for(state, &workspace))
             }
             Effect::SavePromptContent {
@@ -508,6 +514,13 @@ impl Persistence {
                     return false;
                 }
                 let key = prompt_key_for(state, &workspace);
+                state.todo.set_saved_prompt_binding(
+                    key.clone(),
+                    prompt_id,
+                    page_id,
+                    binding.clone(),
+                    crate::platform::current_unix_secs(),
+                );
                 let mut changed = false;
                 for ws in &mut state.workspaces {
                     if ws.repo_key() != Some(key.as_path()) {
@@ -536,6 +549,7 @@ impl Persistence {
                 if deleted.is_none() {
                     return false;
                 }
+                state.todo.remove_saved_prompt_page(page_id);
                 let changed = self.reload_tree(state, &prompt_key_for(state, &workspace));
                 let rebound = workspace_index(state, &workspace)
                     .is_some_and(|index| update::rebind_after_page_delete(state, index, id));

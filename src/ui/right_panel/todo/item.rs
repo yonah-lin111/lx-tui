@@ -304,6 +304,8 @@ struct RowView<'a> {
     selected: bool,
     marker: bool,
     drag_source_dimmed: bool,
+    /// 条目（或所属聚合组）是否绑定至少一个 Prompt 页。
+    bound: bool,
     role: DisplayGroupRole,
     edit: Option<&'a TodoEdit>,
 }
@@ -333,6 +335,7 @@ fn row_view<'a>(
             selected: false,
             marker: state.todo_focused(),
             drag_source_dimmed: false,
+            bound: false,
             role: item.role,
             edit,
         });
@@ -366,6 +369,7 @@ fn row_view<'a>(
         selected: row_selected || hovered || drag_target_highlighted,
         marker: state.todo.selected() == Some(index),
         drag_source_dimmed,
+        bound: state.is_todo_record_bound(record),
         role: item.role,
         edit: editing_row(state, record),
     })
@@ -406,14 +410,31 @@ fn render_item(
         } else {
             status_style(row.status)
         };
-        write_string_in(
-            buf,
-            list,
-            row_status_x(list),
-            item.y,
-            status_label(row.status),
-            s_style,
-        );
+        let label = status_label(row.status);
+        let status_x = row_status_x(list);
+        if row.bound && !row.drag_source_dimmed {
+            // 绑定态：方括号用 Amber，中间状态字形保持原状态色。
+            let bracket_style = style::todo_bound_bracket();
+            write_string_in(buf, list, status_x, item.y, &label[..1], bracket_style);
+            write_string_in(
+                buf,
+                list,
+                status_x.saturating_add(1),
+                item.y,
+                &label[1..2],
+                s_style,
+            );
+            write_string_in(
+                buf,
+                list,
+                status_x.saturating_add(2),
+                item.y,
+                &label[2..],
+                bracket_style,
+            );
+        } else {
+            write_string_in(buf, list, status_x, item.y, label, s_style);
+        }
     }
     if let DisplayGroupRole::Member { offset, count } = row.role {
         let conn_style = if row.drag_source_dimmed {
