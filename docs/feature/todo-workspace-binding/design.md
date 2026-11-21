@@ -2,7 +2,8 @@
 
 > 特性目录：`docs/feature/todo-workspace-binding/`
 > 配套执行清单：[task.md](./task.md)
-> 状态：**已在 `.worktrees/todo-workspace-binding`（`feat/todo-workspace-binding`）完成实施与测试验证，待用户 `cargo run` 验收并确认是否合入 `dev`**
+> 代码审查记录：[review.md](./review.md)
+> 状态：**已在 `.worktrees/todo-workspace-binding`（`feat/todo-workspace-binding`）完成实施、补充需求打磨与 Review P1–P3 全部修复及回归验证，待用户 `cargo run` 验收并确认提交/合入 `dev`**
 > 日期：2026-11-21
 > 项目：`/Users/yonah/projects/agent/lx-tui`
 > 代码检索：`codegraph`（indexed）+ `codebase-memory-mcp`（project `Users-yonah-projects-agent-lx-tui`，ready）
@@ -32,19 +33,19 @@
 
 | 文件 | 现状行数 | 风险等级 | 本次拆分/控制策略 |
 | --- | --- | --- | --- |
-| `src/db/migration/schema.rs` | **993** | 红线（余 7 行） | **前置拆分**：将 v38 DDL 放入新子模块 `src/db/migration/schema/v38_todo_workspace.rs`（或转为目录模块 `schema/mod.rs`），不继续往 993 行文件追加 |
-| `src/ui/right_panel/prompt/panels.rs` | **987** | 红线（余 13 行） | **前置拆分**：将 Slash / `/addTodo` 面板渲染与命中逻辑抽到 `src/ui/right_panel/prompt/panels/slash.rs`（~260 行），使 `panels.rs` 降至 ~720 行 |
-| `src/db/mod.rs` | **970** | 高（余 30 行） | 仅改常量 `SCHEMA_VERSION = 38` 与 `SCHEMA_VERSION_FOR_TESTS = 38`（净增 0 行） |
-| `src/app/state.rs` | **968** | 高（余 32 行） | 不向 `AppState` 散落新增裸字段；Todo 列表管理与移动交互态收敛到 `TodoPanel`（或 `TodoScopeListState`）与 `Overlay::MoveTodo` 内部（`AppState` 仅增 1–2 个必要字段或 0 字段） |
-| `src/event/mouse/drag.rs` | **919** | 中 | 仅增 `move_todo_scroll_drag` 与 `todo_scope_scroll_drag` 的小型分支（~20 行），总行数 < 950 |
-| `src/app/update/menu.rs` | **905** | 中 | 新增 Todo 菜单动作转发给 `super::todo::scope` / `super::todo::move_dialog`（~18 行），总行数 < 930 |
-| `src/app/prompt.rs` | **895** | 中 | `PromptTodoAction` 变体增 2 行，辅助方法放 `src/app/prompt/panel.rs`（754 行） |
-| `src/app/markdown/slash.rs` | **874** | 中 | 仅增 `TodoChooserTab` 枚举与 3 个紧凑方法（~45 行），总行数 ~920 |
-| `src/db/todo.rs` | **754** | 中 | 核心 CRUD 加 `workspace_key` 参数；跨作用域移动与批量清理拆入新子模块 **`src/db/todo/scope.rs`**（~240 行），保持 `todo.rs` < 820 行 |
-| `src/app/state/todo.rs` | **645** | 低 | 新增子模块 **`src/app/state/todo/scope.rs`**（~300 行）承载 `TodoScope` / `TodoScopeMode` / `TodoViewMode` / `TodoScopeListState` / 多作用域索引操作 |
-| `src/app/update/todo.rs` | **662** | 低 | 新增子模块 **`src/app/update/todo/scope.rs`**（~320 行）与 **`src/app/update/todo/move_dialog.rs`**（~260 行） |
-| `src/ui/right_panel/todo.rs` | **642** | 低 | 新增子模块 **`src/ui/right_panel/todo/scope_list.rs`**（~260 行）渲染与命中列表管理视图 |
-| `src/ui/overlay/move_todo.rs` | 新建 | 低 | 独立模块（~290 行），单测放 `src/ui/overlay/move_todo/tests.rs` |
+| `src/db/migration/schema.rs` | **993** | 红线（余 7 行） | **前置拆分**：转为目录模块 `src/db/migration/schema/{mod.rs, legacy.rs, recent.rs, v38_todo_workspace.rs}` |
+| `src/ui/right_panel/prompt/panels.rs` | **987** | 红线（余 13 行） | **前置拆分**：将 Slash / `/addTodo` 面板渲染与命中逻辑抽到 `src/ui/right_panel/prompt/panels/slash.rs`（381 行） |
+| `src/db/mod.rs` | **970** | 高（余 30 行） | 仅改常量 `SCHEMA_VERSION = 38` 与 `SCHEMA_VERSION_FOR_TESTS = 38`（净增 0 行，现 970 行） |
+| `src/app/state.rs` | **968** | 高（余 32 行） | 不向 `AppState` 散落新增裸字段；Todo 列表管理与移动交互态收敛到 `TodoPanel`（`TodoScopeListState`）与 `Overlay::MoveTodo` 内部 |
+| `src/event/mouse/drag.rs` | **919** | 中 | 增加 `move_todo_scroll_drag` 与 `todo_scope_scroll_drag` 分支及紧凑模式守卫，实测 **983 行**（≤ 1000 上限） |
+| `src/app/update/menu.rs` | **905** | 中 | 新增 Todo 菜单动作转发给 `super::todo::scope` / `super::todo::move_dialog`，实测 923 行 |
+| `src/app/prompt.rs` | **895** | 中 | `PromptTodoAction` 变体扩展，辅助方法放 `src/app/prompt/panel.rs`（794 行） |
+| `src/app/markdown/slash.rs` | **874** | 中 | 新增 `TodoChooserTab` 枚举与辅助方法，实测 932 行 |
+| `src/db/todo.rs` | **754** | 中 | 核心 CRUD 加 `workspace_key` 过滤与 `restore_todos` 旧分区清理（879 行）；跨作用域移动与批量清理拆入 **`src/db/todo/scope.rs`** |
+| `src/app/state/todo.rs` | **645** | 低 | 新增子模块 **`src/app/state/todo/scope.rs`** 承载 `TodoScope` / `TodoScopeMode` / `TodoViewMode` / `TodoScopeRow` / `TodoScopeListState` 与多作用域索引操作；`rollover_dismissed` 升级为 `BTreeSet<TodoScope>` |
+| `src/app/update/todo.rs` | **662** | 低 | 新增子模块 **`src/app/update/todo/scope.rs`** 与 **`src/app/update/todo/move_dialog.rs`** |
+| `src/ui/right_panel/todo.rs` | **642** | 低 | 新增子模块 **`src/ui/right_panel/todo/scope_list.rs`**，并扩展 `src/ui/right_panel/todo/schedule.rs` 分割线 `yyyy/mm/dd · <ws>` 共享布局 |
+| `src/ui/overlay/move_todo.rs` | 新建 | 低 | 独立模块（404 行），单测放 `src/ui/overlay/move_todo/tests.rs` |
 
 ---
 
@@ -74,58 +75,66 @@ src/
     migration.rs                      [修改] 追加 migrate_v38_todo_workspace()
     migration/
       schema/
-        mod.rs                        [拆分] 原 schema.rs 迁入，新增导出 v38 常量
-        v38_todo_workspace.rs         [新建] v38 索引与列迁移 DDL 常量
-    todo.rs                           [修改] TodoRecord 增 workspace_key；全部 CRUD/重排加 workspace_key 过滤
+        mod.rs                        [拆分] 聚合导出各版本 DDL 常量
+        legacy.rs                     [拆分] 历史版本（v1–v22）建表与迁移 DDL
+        recent.rs                     [拆分] 近期版本（v23–v37）DDL
+        v38_todo_workspace.rs         [新建] v38 作用域级索引 DDL 常量
+    todo.rs                           [修改] TodoRecord 增 workspace_key；全部 CRUD/重排加 workspace_key 过滤；restore_todos 清理旧分区；确定性 resolve_collision_group_id
     todo/
-      scope.rs                        [新建] move_todos_to_scope / clear_scope_completed / clear_scope_all / move_all_scope_todos_to_global
-      query.rs                        [修改] 兼容全量聚合，收紧 group_label 与 query_todo_groups 作用域条件
+      scope.rs                        [新建] move_todos_to_scope / clear_scope_completed / clear_scope_all / move_all_scope_todos_to_global（含 group_id 碰撞/部分拆组确定性重映射）
+      query.rs                        [修改] 兼容全量聚合，收紧 group_label 与 query_todo_groups 作用域条件，列表排序增 workspace_key ASC 防多工作区组交错
     service/
-      workspace.rs                    [修改] 适配带 workspace_key 的 Todo Effect 与新增 4 个批量/移动 Effect
+      active_workspaces.rs            [修改] restore_active_workspaces 恢复后同步 Todo 作用域
+      workspace.rs                    [修改] 适配带 workspace_key 的 Todo Effect 与新增 4 个批量/移动 Effect；todo_write 写失败返回脏标记 true
   app/
+    actions.rs                        [修改] 配合 Todo 作用域与面板动作
     effects.rs                        [修改] 补齐 Todo Effect 的 workspace_key；新增 MoveTodosToScope / ClearScopeCompleted / ClearScopeAll / MoveAllScopeTodosToGlobal
     tooltip.rs                        [修改] TodoButton 新增 List 变体
-    overlay.rs                        [修改] 新增 OverlayKind::MoveTodo / Overlay::MoveTodo(MoveTodoDialog) / OverlayTarget::TodoScope / MenuCommand::{MoveTodo, OpenTodoScope, ClearScopeCompleted, MoveScopeToGlobal, ClearScopeAll}
+    overlay.rs                        [修改] 新增 OverlayKind::MoveTodo / Overlay::MoveTodo(MoveTodoDialog)（select 保持滚轮视口）/ OverlayTarget::TodoScope / MenuCommand::{MoveTodo, OpenTodoScope, ClearScopeCompleted, MoveScopeToGlobal, ClearScopeAll}
     markdown/
       slash.rs                        [修改] 新增 TodoChooserTab；SlashPanelKind::TodoChooser 携带 tab + workspace_empty
     prompt.rs                         [修改] PromptTodoAction 区分 OpenChooser / RefreshChooser / SwitchTab / SetBinding
     prompt/
       panel.rs                        [修改] open_todo_chooser / todo_chooser_tab / switch_todo_chooser_tab / set_todo_chooser_state
     state/
-      todo.rs                         [修改] 升级为多作用域存储，保留当前作用域+日期 items 不变式
+      todo.rs                         [修改] 升级为多作用域存储，clear_selection 覆盖 scope_list.search，rollover_dismissed 升级为 BTreeSet<TodoScope>
       todo/
-        scope.rs                      [新建] TodoScope / TodoScopeMode / TodoViewMode / TodoScopeEntry / TodoScopeListState 与多作用域读写原语
-        group.rs                      [修改] 配合当前作用域切片，保持不变式等价
-        schedule.rs                   [修改] 周带/顺延仅统计当前作用域，跨作用域切换复用归档路径
+        scope.rs                      [新建] TodoScope / TodoScopeMode / TodoViewMode / TodoScopeRow / TodoScopeListState 与多作用域读写原语（含 group_id 碰撞确定性重映射与 undo 失效）
+        schedule.rs                   [修改] 周带/顺延仅统计当前作用域，按 TodoScope 追踪顺延横幅忽略态
         binding.rs                    [修改] 全作用域 resolve_bound_todo / set_bound_status / jump_to_bound + 按作用域 bind_candidates_for_scope
     update/
-      todo.rs                         [修改] 工具栏按钮（List/New/Sort）、条目菜单加 MoveTodo、切作用域/视口适配
+      right_panel.rs                  [修改] 切页清理 scope_list 瞬态，切回 Prompt 置 prompt_resize_pending = true
+      selection/mod.rs                [修改] 将 ScopeList 搜索框选区纳入全局 has_visible_selection / stop_active_selection_drags / clear_selection
+      todo.rs                         [修改] 工具栏按钮（List/New/Sort）、条目菜单加 MoveTodo、blur_todo 清 scope_list 瞬态
       todo/
-        scope.rs                      [新建] 作用域跟随、列表管理视图开关/搜索/选择/点击/右键管理（Clear/MoveAll）、同步工作区变化
+        scope.rs                      [新建] 作用域跟随、todo_scope_label（优先非 linked 主条目）、列表管理视图开关/搜索/选择/点击/右键管理（Clear/MoveAll）
         move_dialog.rs                [新建] MoveTodoDialog 打开/候选构建/过滤/单条整组切换/滚动/确认移动
-        key.rs                        [修改] Ctrl+L 切列表；列表管理态按键路由（Up/Down/Enter/Esc/搜索编辑）
-      workspace.rs                    [修改] switch_workspace / close_workspace / sync_workspace_cwd 触发 sync_todo_scope
-      worktree.rs                     [修改] git 元数据晚到（apply_workspace_git）触发 sync_todo_scope
-      editor.rs                       [修改] release_prompt_pin 触发 sync_todo_scope；route_slash_panel 支持 TodoChooser `←/→` 切 Tab；switch_todo_chooser_tab
+        key.rs                        [修改] Ctrl/Cmd+L 切列表；列表管理态按键路由；常规列表态 Esc 留在 Todo 不失焦（保留 `q` 退回主区）
+      workspace.rs                    [修改] switch_workspace / create_workspace_with_cwd / create_terminal_tab / close_workspace（仅关闭活动/显示工作区时传 switched = true） / sync_workspace_cwd 触发 sync_todo_scope
+      worktree.rs                     [修改] open_worktree_checkout 与 apply_git_refresh 触发 sync_todo_scope 及 refresh_move_todo_targets
+      editor.rs                       [修改] release_prompt_pin 触发 sync_todo_scope；route_slash_panel 支持 TodoChooser `←/→` 切 Tab 与占位行吞掉 Enter；switch_todo_chooser_tab
       menu.rs                         [修改] 转发 Todo 新菜单命令（MoveTodo + Scope 管理命令）
       dialog.rs                       [修改] Overlay::MoveTodo 键盘/粘贴/剪切路由
       prompt/
         todo_bind.rs                  [修改] OpenChooser 自动选中逻辑、SwitchTab、RefreshChooser、jump_to_current_page_bound_todo 跨作用域跳转
-      workspace_history/mod.rs        [修改] apply_workspace_history 回流时若 MoveTodo 打开则刷新候选列表
+      workspace_history/mod.rs        [修改] open_new_history_workspace 同步 Todo 作用域；apply_workspace_history 回流刷新打开中的 MoveTodoDialog
   ui/
     text/
-      todo.rs                         [修改] 英文常量：列表按钮/搜索占位/空态/菜单项/Move 弹窗文案/Toast/Tab 文案
-      tooltip.rs                      [修改] TodoButton::List tooltip（"open todo list (^l)" / "back to todos"）
+      todo.rs                         [修改] 英文常量：列表按钮/分割线 ` · `/搜索占位/空态/菜单项/Move 弹窗文案/Toast/Tab 文案
+      tooltip.rs                      [修改] TodoButton::List tooltip（"open todo list (^l)" / "back to todos (^l)"）
     tooltip.rs                        [修改] 注册 TodoButton::List 命中
     right_panel/
-      mod.rs                          [修改] render_bottom() 按 state.right_tab 显示 Prompt 身份或 Todo 作用域身份
-      todo.rs                         [修改] 重排工具栏（左 `[≡]`/`[/]`，右 `[+] [sort]`）；按 TodoViewMode 分派渲染与命中
+      mod.rs                          [修改] render_bottom() 按 state.right_tab 显示 Prompt 身份或 Todo 作用域身份（优先非 linked 主工作区手动名，关闭态复用 todo_scope_label）
+      todo.rs                         [修改] 重排工具栏（左 `[≡]`/`[/]`，右 `[+] [sort]`）；按 TodoViewMode 分派渲染与命中；scrollbar 兼容紧凑模式
       todo/
-        scope_list.rs                 [新建] Todo 列表管理视图渲染（搜索框/分割线/Global+工作区行/计数/滚动条）与坐标命中
+        schedule.rs                   [修改] 共享 divider_layout 绘制 `yyyy/mm/dd · <ws>` 与 4 级窄屏降级，与 `< DD-DD >` 命中同源
+        scope_list.rs                 [新建] Todo 列表管理视图渲染（搜索框/分割线/Global+工作区行/计数/滚动条）与坐标命中（极矮面板前置 header_rect 守卫）
       prompt/
+        frame.rs                      [修改] prompt_todo_body_rect 在无滚动条时扩宽至整栏内宽与 todo_bar 居中区域对齐
+        todo_bar.rs                   [修改] 底部固定 Todo 栏正文按最宽行在容器内块级水平居中（无滚动条按 divider.width 居中并铺满悬停）
         panels.rs                     [修改] 保留 mention/block/paste/refer，委派 slash 给子模块
         panels/
-          slash.rs                    [新建] 从 panels.rs 迁出 Slash 渲染与命中，接入 PanelTab 与 slash_tab_at
+          slash.rs                    [新建] 从 panels.rs 迁出 Slash 渲染与命中，接入 PanelTab（有 Tab 时省略冗余 title）与 slash_tab_at
     overlay.rs                        [修改] 分派 Overlay::MoveTodo 渲染
     overlay/
       menu.rs                         [修改] OverlayTarget::TodoScope 标题与新增 MenuCommand 文案
@@ -134,16 +143,18 @@ src/
     mod.rs                            [修改] TodoKey 增 ToggleList（Ctrl/Cmd+L）；overlay_key 增 OverlayKind::MoveTodo
   event/
     input.rs                          [修改] Todo 列表态搜索选区复制/剪切；Overlay::MoveTodo 路由
-    overlay.rs                        [修改] MoveTodo 点击/输入命中/滚轮；TodoScope 列表右键菜单入口
+    overlay.rs                        [修改] MoveTodo 点击/输入命中/滚轮；TodoScope 列表右键菜单入口（兼容紧凑模式）
     mouse/
-      press.rs                        [修改] Todo 列表态点击/滚动条；Prompt `/addTodo` 顶部 `slash_tab_at` 点击
-      hover.rs                        [修改] Todo 列表态行悬停
-      wheel.rs                        [修改] Todo 列表态滚轮；MoveTodo 弹窗滚轮
-      drag.rs                         [修改] Todo 列表态滚动条拖拽；MoveTodo 滚动条拖拽
-      hit.rs                          [修改] 新增 slash_tab_at 包装与 Todo 列表滚动条命中
+      press.rs                        [修改] Todo 列表态点击/滚动条（兼容紧凑模式）；Prompt `/addTodo` 顶部 `slash_tab_at` 点击
+      hover.rs                        [修改] Todo 列表态行悬停（兼容紧凑模式）
+      wheel.rs                        [修改] Todo 列表态与紧凑模式 Todo 滚轮；MoveTodo 弹窗滚轮
+      drag.rs                         [修改] Todo 列表态滚动条拖拽（兼容紧凑模式）；MoveTodo 滚动条拖拽
+      hit.rs                          [修改] 新增 slash_tab_at 包装与 handle_todo_scrollbar_press 分流
   cli/
+    args.rs                           [修改] `--workspace` 注册进 VALUE_OPTIONS
+    help.rs                           [修改] 更新 TODO_HELP 文档
     todo.rs                           [修改] 解析可选 --workspace / --global；todo_json 增 workspace 字段
-    todo/exec.rs                      [修改] 按作用域路由读写与 resolve 消歧
+    todo/exec.rs                      [修改] 按作用域路由读写与 resolve 消歧；rollover --id 跳过已在目标日期条目
 ```
 
 ---
@@ -434,8 +445,6 @@ pub struct TodoScopeListState {
     pub hover: Option<usize>,
     pub scroll_drag: Option<u16>,
     pub visible_rows: usize,
-    /// 进入列表视图前的作用域（用于 `[/]` / `Esc` 取消返回，类比 Prompt 的 `tree_return`）。
-    pub return_scope: Option<TodoScope>,
 }
 ```
 
@@ -710,10 +719,10 @@ MoveAllScopeTodosToGlobal {
 常规待办视图（TodoViewMode::Items）：
 ┌ Prompt │ Todo ────────────────────────┐
 │ [≡]                        [+] [sort] │  ← toolbar_rect (1 行)
-├2026/11/21───────────────────< 16-22 >─┤  ← divider_rect (1 行)
+├2026/11/21 · lx-tui──────────< 16-22 >─┤  ← divider_rect (1 行，`yyyy/mm/dd · <ws>`)
 │ ‹  M  T  W  T  F  S• S  ›             │  ← week_strip_rect (1 行)
 │ ❯ [ ] P1  ...                         │
-└lx-tui · b:dev─────────────[pin]─[▶]───┘  ← bottom border（显示当前 Todo 作用域）
+└lx-tui · b:dev─────────────[pin]─[▶]───┘  ← bottom border（显示当前 Todo 完整作用域身份）
 
 列表管理视图（TodoViewMode::ScopeList）：
 ┌ Prompt │ Todo ────────────────────────┐
@@ -727,6 +736,15 @@ MoveAllScopeTodosToGlobal {
 │   demo-app (closed)               2/2 │
 └Global─────────────────────[pin]─[▶]───┘
 ```
+
+**顶部分割线 `yyyy/mm/dd · <ws>` 与窄屏降级**（`src/ui/right_panel/todo/schedule.rs`）：
+- 由共享纯函数 `divider_layout` 同时驱动绘制与 `<`/`>` 翻周按钮命中：左侧以 `style::border_title()` 绘 `yyyy/mm/dd`，随后以 `style::border_label_value()` 绘 ` · <ws>`（`<ws>` 来自 `update::todo_scope_label`，取短名，不含分支与 `(closed)`）；
+- 4 级窄屏降级（`MIN_DIVIDER_SCOPE_WIDTH = 4`）：
+  1. 优先保留完整 `yyyy/mm/dd` + `< DD-DD >`，将剩余列宽分配给 `<ws>`（超长经 `ellipsize_width` 截断）；
+  2. `<ws>` 可用宽不足 4 列时降级为 `yyyy/mm/dd · <ws>` + 纯周跨度 `DD-DD`（隐藏翻周按钮与命中）；
+  3. 仍放不下时隐藏周跨度，保留 `yyyy/mm/dd · <ws>`；
+  4. 极端窄屏连 `yyyy/mm/dd · ` + 最小可读 `<ws>` 都放不下时省略 ` · <ws>`，保底显示 `yyyy/mm/dd`。
+- **常规列表态 `Esc` 留焦规则**（`src/app/update/todo/key.rs`）：`TodoViewMode::Items` 列表态按 `Esc` 仅清理 `pending_g` 并停留在 Todo 面板（不调用 `blur_todo` 切回主内容区），避免连按 `Esc` 退出行内编辑或列表管理时误失焦；保留 `'q'` 与鼠标点击作为主动切回主区入口。
 
 **精确宽度与降级阶梯**（`src/ui/right_panel/todo.rs`）：
 
@@ -765,7 +783,7 @@ const RIGHT_BUTTONS: [(TodoButton, u16); 2] = [
 5. 关键词过滤：当 `state.todo.scope_list.search.text().trim()` 非空时，按小写子串匹配 `row.label`（以及工作区路径末尾）；`Global` 同样参与过滤。
 
 **交互规则**：
-- **打开列表视图**：点击 `[≡]` 或聚焦 Todo 时按 `Ctrl/Cmd+L` → 先 `commit_todo_edit(state)`，记录 `return_scope = Some(active_scope)`，清搜索词，切 `view_mode = TodoViewMode::ScopeList`，若 `!state.workspace_history.loaded` 则推 `Effect::LoadWorkspaceHistory`；默认高亮当前 `active_scope` 所在行并滚入可见。
+- **打开列表视图**：点击 `[≡]` 或聚焦 Todo 时按 `Ctrl/Cmd+L` → 先 `commit_todo_edit(state)`，清搜索词，切 `view_mode = TodoViewMode::ScopeList`，若 `!state.workspace_history.loaded` 则推 `Effect::LoadWorkspaceHistory`；默认高亮当前 `active_scope` 所在行并滚入可见。
 - **返回待办视图**：点击 `[/]`、`Esc` 或 `Ctrl/Cmd+L` → 切回 `TodoViewMode::Items`（不改变当前 `active_scope`）。
 - **切入某作用域**：左键单击行或按 `Enter` →
   - 选 `Global`：`scope_mode = TodoScopeMode::PinnedGlobal`，`select_scope(TodoScope::Global)`，`view_mode = Items`；
@@ -773,53 +791,23 @@ const RIGHT_BUTTONS: [(TodoButton, u16); 2] = [
 - **列表右键菜单**（`OverlayTarget::TodoScope { scope, label }`）：
   - `MenuCommand::OpenTodoScope`（`"Open"`，无确认）
   - `MenuCommand::ClearScopeCompleted`（`"Clear completed"`，仅 `completed_count > 0` 时显示，`requires_confirm = true` 行内二次确认）
-  - `MenuCommand::MoveScopeToGlobal`（`"Move all to Global"`，仅工作区项且 `total_count > 0` 时显示，无确认或行内确认——设为行内确认 `requires_confirm = true` 更防误操作）
+  - `MenuCommand::MoveScopeToGlobal`（`"Move all to Global"`，仅工作区项且 `total_count > 0` 时显示，`requires_confirm = true` 行内二次确认）
   - `MenuCommand::ClearScopeAll`（`"Clear all todos"`，仅 `total_count > 0` 时显示，`requires_confirm = true` 行内二次确认）
-- **键盘（列表态）**：`Up`/`Down` 移动选中、`Enter` 切入、`Esc` 返回（有搜索选区时优先清选区）、`Ctrl/Cmd+C` 复制搜索选区或清空搜索、`Ctrl/Cmd+X` 剪切搜索选区、其余文本键输入搜索框（与 Prompt 树视图 100% 对齐）。
+- **键盘（列表态）**：`Up`/`Down` 移动选中、`Enter` 切入、`Esc` 返回（有搜索选区时优先清选区，且搜索选区已接入全局单选区与 `escape_clear_selection`）、`Ctrl/Cmd+C` 复制搜索选区或清空搜索、`Ctrl/Cmd+X` 剪切搜索选区、其余文本键输入搜索框（与 Prompt 树视图 100% 对齐）。
 - **行渲染布局**（`src/ui/right_panel/todo/scope_list.rs`）：
   - 第 0 行：`> `（accent）+ 搜索输入或占位 `"search workspaces…"`（muted）；
-  - 第 1 行：贯穿分割线 `├────┤`（复用 `prompt::tree::paint_divider` 风格）；
+  - 第 1 行：贯穿分割线 `├────┤`（复用 `super::prompt::render_rule`）；
   - 第 2..N 行：每行 1 行高度，列布局：
     `[marker 2 cols: "❯ " / "  "] [label (截断留位)] [可选 " (closed)" muted] [可选 " ●" accent (current)] [右对齐 "{open}/{total}" muted]`
-  - 悬停铺 `style::selection()`，选中只显示 `❯` 标记（对齐 Prompt 树与引用目录弹窗规范）；溢出时右侧 1 列绘制 `widgets::scrollbar`。
+  - 悬停铺 `style::selection()`，选中只显示 `❯` 标记（对齐 Prompt 树与引用目录弹窗规范）；溢出时右侧 1 列绘制 `widgets::scrollbar`；极矮面板（`header_rect == None`）直接跳过搜索命中。
 
 ### 5.3 右栏底边框（`src/ui/right_panel/mod.rs`）
 
 `render_bottom()` 根据 `state.right_tab` 分流：
-
-```rust
-enum BottomIdentity {
-    Workspace(WorkspaceIdentity),
-    Label { text: String, suffix: Option<&'static str> },
-}
-
-fn right_panel_bottom_identity(state: &AppState) -> Option<BottomIdentity> {
-    match state.right_tab {
-        RightTab::Prompt => prompt_identity(state).map(BottomIdentity::Workspace),
-        RightTab::Todo => match state.todo.active_scope() {
-            TodoScope::Global => Some(BottomIdentity::Label {
-                text: text::TODO_SCOPE_GLOBAL.to_string(),
-                suffix: None,
-            }),
-            TodoScope::Workspace(path) => {
-                // 优先匹配已打开工作区以展示完整 WorkspaceIdentity（项目 · b:分支 · wt:名）
-                if let Some(ws) = state.workspaces.iter().find(|w| w.repo_key() == Some(path.as_path())) {
-                    Some(BottomIdentity::Workspace(ws.identity()))
-                } else {
-                    let name = state.workspace_history.entries.iter()
-                        .find(|e| e.repo_key() == path.as_path())
-                        .map(|e| e.name.clone())
-                        .unwrap_or_else(|| path_basename(path));
-                    Some(BottomIdentity::Label {
-                        text: name,
-                        suffix: Some(text::TODO_SCOPE_CLOSED_TAG), // " (closed)"
-                    })
-                }
-            }
-        },
-    }
-}
-```
+- `RightTab::Prompt`：沿用 `prompt_identity(state)`。
+- `RightTab::Todo`：
+  - `TodoScope::Global`：在 `avail >= 2` 时左对齐绘制 `Global`；
+  - `TodoScope::Workspace(path)`：优先匹配同 `repo_key` 的打开工作区（非 `prompt_workspace` 时优先非 linked 主工作区，且对手动改名的非 linked 工作区以手动名覆盖 `identity.project`，确保与顶部分割线一致）；无打开工作区时复用 `update::todo_scope_label` 并在空间足够（`avail > closed_w + 2`）时附压暗 ` (closed)`，极窄时省略 `(closed)`。
 
 ---
 
@@ -883,23 +871,24 @@ pub struct MoveTodoDialog {
 ```text
 ┌Move todo─────────────────────────────────────┐
 │                                              │
-│  [ This item ]  Entire group (3)             │  ← 仅 group.is_some() 时渲染（2 行含空行）
+│   This item    Entire group (3)              │  ← 仅 group.is_some() 时渲染（2 行含空行）
 │  > search workspace…                         │  ← modal_input 暗底输入框
 │  ──────────────────────────────────────────  │
 │  ❯ Global                                   ▐│
 │    my-blog                                   │
 │    demo-app (closed)                         │
 │                                              │
-│  [ ↵ move ]  [ esc cancel ]                  │  ← 胶囊按钮（无候选时 move 置灰）
+│   ↵ move    esc cancel                       │  ← 实心胶囊按钮（无候选时 move 置灰）
 └──────────────────────────────────────────────┘
 ```
 
 - 宽度：`MOVE_TODO_WIDTH = 48`（同 `NEW_AGENT_WIDTH`），最大列表可视行 `MOVE_TODO_MAX_ENTRIES = 8`；
 - 聚合组切换条（仅 `dialog.group.is_some()` 时绘制）：
-  - 两个可点击胶囊/标签：`This item` 与 `Entire group (N)`（选中项用 `style::right_tab_active()` 或 `style::button_primary()`，未选中用 `style::muted()`）；
-  - 鼠标点击直接切换 `MoveTodoMode`，键盘 `Tab` 或 `Ctrl+←/→`（或在搜索框为空时 `←/→`？为避免与搜索框左右移光标冲突，统一 **`Tab`** 在 `This item` / `Entire group` 间切换，并在页脚或标签旁清晰反馈，同时支持鼠标直接点击！）。
+  - 两个可点击实心/文本标签：`This item` 与 `Entire group (N)`（选中项用主按钮高亮，未选中用 `style::muted()`）；
+  - 鼠标点击直接切换 `MoveTodoMode`，键盘使用 `Tab` / `BackTab` 切换（不占用搜索框左右移光标）；
 - 搜索框：`render_input` 复用 `ui/overlay/dialog.rs` 统一样式，硬件光标同步到输入框；
-- 列表行：`❯ ` 标记 + 目标名 + 可选压暗 ` (closed)`；选中行铺 `style::overlay_selection()`；空态居中 `"No other workspaces"` / `"No matching workspaces"`；溢出右缘绘制 `widgets::scrollbar`。
+- 列表行：`❯ ` 标记 + 目标名 + 可选压暗 ` (closed)`；选中行铺 `style::overlay_selection()`；空态居中 `"No other workspaces"` / `"No matching workspaces"`；溢出右缘绘制 `widgets::scrollbar`；鼠标点击可视行保持当前滚轮 `viewport` 不跳动，确保滚动后双击稳定命中确认；
+- 跨作用域迁移时，若目标作用域已存在同 `group_id` 或仅部分拆出原组，内存与 DB 均经确定性 `resolve_collision_group_id`（`~1`/`~2`）重映射以保证双侧一致且不合并异态/异日组。
 
 ### 6.3 执行移动与副作用链（`src/app/update/todo/move_dialog.rs`，新建）
 
@@ -1062,7 +1051,7 @@ let tabs = match panel.kind() {
 };
 ```
 
-在 `slash_view` 中透传 `tabs: data.tabs.as_ref().map(|t| &t[..])`，同时新增 `slash_tab_at`：
+在 `slash_view` 中当 `data.tabs.is_some()` 时显式置 `title: None`（直接在顶栏展示 `Workspace · Global` 双 Tab，省出标题列宽避免标准 120 列窗口右栏挤掉 `Global`；极窄宽度由 `command_panel` 的 Tab 滑移窗口保证当前激活 Tab 可见），并透传 `tabs: data.tabs.as_ref().map(|t| &t[..])`，同时新增 `slash_tab_at`：
 
 ```rust
 pub fn slash_tab_at(prompt: &Prompt, area: Rect, column: u16, row: u16) -> Option<usize> {
@@ -1078,6 +1067,11 @@ pub fn slash_tab_at(prompt: &Prompt, area: Rect, column: u16, row: u16) -> Optio
     *dirty = true;
 } else if let Some(index) = slash_item_at(state, view, mouse.column, mouse.row) {
 ```
+
+### 7.4 Prompt 底部固定 `todo_bar` 水平居中（`src/ui/right_panel/prompt/todo_bar.rs` & `frame.rs`）
+
+- 当绑定 Todo 未溢出滚动条（`layout.rows.len() <= visible_rows`）时，`todo_bar::render` 与 `frame::prompt_todo_body_rect` 统一采用整栏内宽 `divider.width` 作为渲染、悬停底色与点击命中区域，消除右侧预留 1 列滚动条槽引起的偏左与末列悬停闪烁；溢出时收敛在正文列 `area` 内与滚动条隔离。
+- 按全部视觉行的最大显示宽度计算块起点 `block_x = paint_area.x + (paint_area.width - block_w) / 2`，使单条正文（如 `global`）严格水平居中，多行折行与聚合组树形连接符（`┌─ / ├─ / └─`）块内保持左对齐且上下滚动不左右抖动。
 
 ---
 

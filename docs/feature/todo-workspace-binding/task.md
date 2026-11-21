@@ -2,7 +2,8 @@
 
 > 特性目录：`docs/feature/todo-workspace-binding/`
 > 详细设计：[design.md](./design.md)
-> 状态：**待用户审核确认（未获明确确认前禁止修改任何 `src/`、`tests/` 代码）**
+> 审查记录：[review.md](./review.md)
+> 状态：**已在 `.worktrees/todo-workspace-binding`（`feat/todo-workspace-binding`）完成 Phase 1–8（含补充需求与 Review P1–P3 全部修复）与验证，待用户 `cargo run` 验收并确认提交/合入 `dev`**
 > 日期：2026-11-21
 
 ### 硬性约束
@@ -42,7 +43,7 @@
 > 目标：在零超限前提下完成 `todo` 表作用域化升级、v38 迁移与全量 DB 写路径改造。
 
 - [x] **前置拆分 `src/db/migration/schema.rs`（993 行）**
-  - 转为目录模块 `src/db/migration/schema/mod.rs`，新增 `src/db/migration/schema/v38_todo_workspace.rs` 存放 `SCHEMA_V38_TODO_WORKSPACE_INDEXES`。
+  - 转为目录模块 `src/db/migration/schema/{mod.rs, legacy.rs, recent.rs, v38_todo_workspace.rs}`，将 `SCHEMA_V38_TODO_WORKSPACE_INDEXES` 独立存放在 `v38_todo_workspace.rs`。
 - [x] **前置拆分 `src/ui/right_panel/prompt/panels.rs`（987 行）**
   - 抽离 Slash / `/addTodo` 面板渲染与命中逻辑至 `src/ui/right_panel/prompt/panels/slash.rs`，保持现有行为与测试 100% 不变。
 - [x] **DB Schema v38 迁移**
@@ -59,8 +60,8 @@
 - [x] **Web 查询层兼容收紧**
   - 修改 `src/db/todo/query.rs`：同步 `map_todo_row` 列序，收紧 `group_label` 子查询与 `query_todo_groups` 为 `(workspace_key, group_id)` 作用域安全。
 - [x] **Phase 1 测试**
-  - 在 `src/db/migration/tests.rs`（或对应迁移测试模块）新增 v37→v38 升级测试（存量入 Global、索引唯一性、幂等性与外键/integrity_check）。
-  - 在 `src/db/todo/tests.rs` 新增多作用域同日同位置独立写入、单条移动拆组+孤儿组清理、整组移动保留 `group_id`、`clear_scope_completed` / `clear_scope_all` / `move_all_scope_todos_to_global` 与 `restore_todos` 跨作用域撤销测试。
+  - 新建 `src/db/migration/tests/v38_todo_workspace.rs` 覆盖 v37→v38 升级（存量入 Global、索引唯一性、幂等性与外键/integrity_check）。
+  - 在 `src/db/todo/tests.rs` 与新建 `src/db/todo/scope/tests.rs` 覆盖多作用域同日同位置独立写入、单条移动拆组+孤儿组清理、整组移动与 `group_id` 碰撞确定性重映射、`clear_scope_completed` / `clear_scope_all` / `move_all_scope_todos_to_global` 与 `restore_todos` 跨分区覆盖清理。
 
 ---
 
@@ -106,9 +107,8 @@
   - 修改 `src/input/mod.rs`、`src/app/update/todo/key.rs`、`src/event/input.rs`：新增 `TodoKey::ToggleList`（`Ctrl/Cmd+L`），在 `ScopeList` 态完整路由搜索输入、选区复制/剪切、`↑`/`↓`、`Enter`、`Esc`。
   - 修改 `src/event/mouse/{press,hover,wheel,drag,hit}.rs` & `src/event/overlay.rs`：接入列表视图点击、悬停、滚轮、滚动条拖拽、搜索框点击拖选与右键菜单。
 - [x] **Phase 3 测试**
-  - 更新 `src/ui/right_panel/todo/tests.rs` 工具栏按钮坐标与窄屏降级断言。
-  - 新增 `src/ui/right_panel/todo/scope_list/tests.rs`（或 `tests/scope_list.rs`）：验证 `Global` 置顶、去重、`(closed)` 过滤、`open/total` 计数、底边框切换与工具栏隐藏。
-  - 新增列表视图右键管理菜单（行内确认清空/移至全局）与 `Ctrl+L` 往返单测。
+  - 更新 `src/ui/right_panel/todo/tests.rs` 与 `src/ui/right_panel/todo/tests/schedule.rs` 工具栏按钮坐标、窄屏降级与分割线 `yyyy/mm/dd · <ws>` 断言。
+  - 新建 `src/ui/right_panel/todo/scope_list/tests.rs` 与 `src/event/tests/todo_scope.rs`：验证 `Global` 置顶、去重、`(closed)` 过滤、`open/total` 计数、底边框切换、工具栏隐藏、右键行内确认菜单、`Ctrl/Cmd+L` 往返与紧凑模式交互。
 
 ---
 
@@ -131,8 +131,7 @@
   - 修改 `src/ui/overlay.rs`、`src/ui/overlay/menu.rs`：分派 `Overlay::MoveTodo` 渲染与 `MenuCommand::MoveTodo` 文案。
   - 修改 `src/input/mod.rs`（`OverlayKind::MoveTodo` 放行 `Tab`、`Up/Down`、`Enter`、`Esc` 与搜索框编辑键）、`src/app/update/dialog.rs`、`src/event/overlay.rs`、`src/event/mouse/{press,wheel,drag}.rs`。
 - [x] **Phase 4 测试**
-  - 新建 `src/ui/overlay/move_todo/tests.rs`：覆盖独立条目隐藏切换条、聚合组显示 `This item` / `Entire group (N)`、搜索过滤、滚动条、禁用主按钮态与精准命中。
-  - 在 `src/app/update/todo/` 测试中覆盖单条拆组移动、整组移动、排除当前作用域、关闭后 Toast 落在右侧面板槽位、以及移动后 Prompt 绑定仍保持有效。
+  - 新建 `src/ui/overlay/move_todo/tests.rs`、`src/app/update/todo/move_dialog/tests.rs` 与 `src/event/tests/move_todo.rs`：覆盖独立条目隐藏切换条、聚合组显示 `This item` / `Entire group (N)`、搜索过滤、滚动条、禁用主按钮态、滚动后双击确认、单条拆组/整组移动、排除当前作用域、关闭后 Toast 落在右侧面板槽位以及移动后 Prompt 绑定有效。
 
 ---
 
@@ -153,8 +152,7 @@
   - 修改 `src/app/update/editor.rs`：`route_slash_panel` 在 `todo_chooser_open()` 时拦截 `Left` / `Right` 切换 Tab；新增 `switch_todo_chooser_tab(state, index)`。
   - 修改 `src/event/mouse/hit.rs` & `src/event/mouse/press.rs`：在 `slash_item_at` 前增加 `slash_tab_at` 命中并调用 `update::switch_todo_chooser_tab`。
 - [x] **Phase 5 测试**
-  - 在 `src/ui/right_panel/prompt/panels/tests.rs` 覆盖双 Tab 渲染、`Workspace (none)` 显示、宽窄屏 `slash_tab_at` 命中。
-  - 在 `src/app/update/prompt/` 测试中覆盖：工作区无待办/未绑定默认选 `Global`、工作区有待办默认选 `Workspace`、打字过滤不自动跳 Tab、`←/→` 与鼠标点击切 Tab、绑定 Global 待办后底部 `todo_bar` 正常展示且点击自动切入 Global。
+  - 在 `src/ui/right_panel/prompt/panels/tests.rs`、`src/app/update/prompt/todo_bind/tests.rs` 与 `src/event/tests/prompt_todo.rs` 覆盖双 Tab 渲染、`Workspace (none)` 显示、宽窄屏 `slash_tab_at` 鼠标点击命中、默认自动选中、过滤不跳 Tab、占位行 `Enter` 吞掉换行、`←/→` 切 Tab、底部 `todo_bar` 水平居中与整栏悬停/点击跨作用域跳转。
 
 ---
 
@@ -178,7 +176,23 @@
 - [x] 运行 Lint 检查：`rtk cargo clippy --all-targets -- -D warnings`
 - [x] 运行测试套件：`rtk cargo test`
 - [x] 执行单文件行数审计，确认所有改动/新增生产文件 ≤ 1000 行、测试文件 ≤ 1500 行，且无 `unwrap()`/`expect()` 与中文 UI 文案泄漏。
-- [ ] 汇总变更与风险，交由用户 `cargo run` 验收 TUI 交互与外观。
+
+---
+
+### Phase 8：补充需求打磨与对抗审查（P1–P3 修复）
+
+- [x] **补充需求 1（Todo 分割线 `yyyy/mm/dd · <ws>`）**：
+  - 暴露 `todo_scope_label`，新增 `TODO_DIVIDER_SEP = " · "`，在 `src/ui/right_panel/todo/schedule.rs` 统一 `divider_layout` 实现 `yyyy/mm/dd · <ws>` 绘制与 4 级窄屏降级（先截断 `<ws>`，不足 4 列依次降级 `< DD-DD >` → `DD-DD` → 隐藏周跨度 → 纯日期）；底边框维持完整作用域身份。
+- [x] **补充需求 2（Todo 列表态 `Esc` 不切回主内容区）**：
+  - `src/app/update/todo/key.rs` 列表态 `TodoKey::Esc` 清 `pending_g` 后留在 Todo 面板内（不调用 `blur_todo`），保留 `'q'` 主动退回主区与编辑态/`ScopeList`/选区清除 `Esc` 行为。
+- [x] **补充需求 3（Prompt 底部 `todo_bar` 正文水平居中）**：
+  - `src/ui/right_panel/prompt/todo_bar.rs` 按最宽行块级水平居中（多行折行与聚合组树线内部左对齐，无滚动条时按 `divider.width` 全宽居中与悬停），并同步扩宽 `frame::prompt_todo_body_rect`（P1-4）。
+- [x] **对抗审查与 `review.md` P1–P3 全部修复（共 17 项，详见 [review.md](./review.md)）**：
+  - **P1**：冷启动 `restore_active_workspaces` 同步 Todo 作用域（P1-1）；`ScopeList` 搜索框选区接入全局选区与 `Esc` 清理并补清悬停/拖拽残留（P1-2）；跨作用域迁移 `group_id` 碰撞与部分拆组确定性重映射（P1-3）；`prompt_todo_body_rect` 无滚动条扩宽对齐（P1-4）。
+  - **P2**：`restore_todos` 跨分区旧区重排与跨作用域操作清 `undo`（P2-1）；`todo_write` 失败写 Toast 透传脏标记（P2-2）；`close_workspace` 仅在关闭活动/显示工作区时重置 `ExplicitWorkspace`（P2-3）；`/addTodo` 与 `/gitWorkTree` 占位行吞掉 `Enter`（P2-4）；`MoveTodoDialog::select` 保留滚动 `viewport`（P2-5）；`rollover_dismissed` 升级为按 `TodoScope` 追踪的 `BTreeSet`（P2-6）；底边框与 `todo_scope_label` 优先非 linked 主工作区手动名（P2-7）；紧凑模式 `view.compact` 下 `prompt_collapsed == true` 完整支持 Todo/`ScopeList` 鼠键与滚动条（P2-8）。
+  - **P3**：切回 `RightTab::Prompt` 置 `prompt_resize_pending`（P3-1）；`apply_git_refresh` 刷新打开中的 `MoveTodoDialog`（P3-2）；CLI `rollover --id` 跳过已在目标日期条目（P3-3）；Web `query_todos_page` 增加 `workspace_key ASC` 排序防多工作区组交错（P3-4）；极矮面板 `scope_list` 搜索命中前置 `header_rect` 守卫并删除死字段 `return_scope`（P3-5）。
+- [x] **同步更新文档与最终回归**：更新 `design.md`、`task.md`、`review.md`，通过 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、560 条定向 lib 单测 + 12 条集成测试与行数/`unwrap` 审计。
+- [ ] 汇总变更与审查结果，交由用户 `cargo run` 验收并确认是否提交/合入 `dev`。
 
 ---
 
