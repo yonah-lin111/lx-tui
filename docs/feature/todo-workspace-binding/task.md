@@ -41,9 +41,9 @@
 
 > 目标：在零超限前提下完成 `todo` 表作用域化升级、v38 迁移与全量 DB 写路径改造。
 
-- [ ] **前置拆分 `src/db/migration/schema.rs`（993 行）**
+- [x] **前置拆分 `src/db/migration/schema.rs`（993 行）**
   - 转为目录模块 `src/db/migration/schema/mod.rs`，新增 `src/db/migration/schema/v38_todo_workspace.rs` 存放 `SCHEMA_V38_TODO_WORKSPACE_INDEXES`。
-- [ ] **前置拆分 `src/ui/right_panel/prompt/panels.rs`（987 行）**
+- [x] **前置拆分 `src/ui/right_panel/prompt/panels.rs`（987 行）**
   - 抽离 Slash / `/addTodo` 面板渲染与命中逻辑至 `src/ui/right_panel/prompt/panels/slash.rs`，保持现有行为与测试 100% 不变。
 - [ ] **DB Schema v38 迁移**
   - 修改 `src/db/mod.rs`：`SCHEMA_VERSION = 38`、`SCHEMA_VERSION_FOR_TESTS = 38`。
