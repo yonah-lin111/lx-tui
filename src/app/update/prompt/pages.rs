@@ -724,6 +724,7 @@ pub fn reload_editor_from_active_page(state: &mut AppState, workspace: usize) ->
         ws.prompt_panel.todo_scroll = 0;
     }
     state.prompt_todo_hover = None;
+    state.prompt_todo_selection = None;
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
     state.prompt.set_text(&content);

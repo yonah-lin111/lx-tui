@@ -211,6 +211,7 @@ pub fn apply_prompt_tree(
 /// （条目或临时提示词），无有效绑定时高亮 default temp。
 pub fn show_prompt_tree(state: &mut AppState) {
     state.prompt_search_drag = false;
+    state.prompt_todo_selection = None; // 树视图不显示绑定 Todo 正文，旧选区作废
     commit_editing_prompt(state);
     let index = state.prompt_workspace();
     let visible = prompt_tree_visible_rows(state);
@@ -329,6 +330,7 @@ pub fn toggle_prompt_panel_mode(state: &mut AppState) {
     state.prompt_search_drag = false;
     state.prompt_tree_hover = None;
     state.prompt_recent_hover = None;
+    state.prompt_todo_selection = None; // 切换视图模式后正文布局不可见，旧选区作废
     if prompt_tree_mode(state) {
         restore_or_edit_selected(state);
     } else if prompt_pages_mode(state) {

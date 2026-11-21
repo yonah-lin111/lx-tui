@@ -3,6 +3,7 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
+use crate::app::prompt::todo_selection::TodoTextPos;
 use crate::app::prompt::{PromptEditing, PromptMode, page_display_title, page_rows};
 use crate::app::state::{AppState, RightTab};
 
@@ -186,7 +187,7 @@ pub fn prompt_status_at(panel: Rect, state: &AppState, column: u16, row: u16) ->
 }
 
 /// 解析显示中 Prompt 面板当前的绑定 Todo 及其视觉布局（仅 `Editor` 模式生效）。
-fn bound_todo_for_panel(
+pub(crate) fn bound_todo_for_panel(
     panel: Rect,
     state: &AppState,
 ) -> Option<(
@@ -379,6 +380,7 @@ pub(crate) fn render_body(
                 collapsed: panel.todo_collapsed,
                 focused,
                 hover: state.prompt_todo_hover,
+                selection: crate::app::update::active_prompt_todo_selection(state),
             },
         );
         if let Some(gutter) = split.todo_scrollbar
@@ -529,18 +531,46 @@ pub fn prompt_todo_contains(panel: Rect, state: &AppState, column: u16, row: u16
     divider.x <= column && column < inner.right() && divider.y <= row && row < inner.bottom()
 }
 
-/// 底部固定 Todo 栏右上角 `[▼]`/`[▲]` 折叠按钮矩形。
-pub fn prompt_todo_collapse_rect(panel: Rect, state: &AppState) -> Option<Rect> {
+/// 底部固定 Todo 栏右上角按钮组（折叠钮常驻，跳转钮在失效绑定时隐藏）。
+pub fn prompt_todo_buttons(
+    panel: Rect,
+    state: &AppState,
+) -> Option<super::todo_bar::DividerButtons> {
     if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
         return None;
     }
     let split = prompt_split(panel, state);
-    super::todo_bar::collapse_rect(split.todo_divider?)
+    super::todo_bar::divider_buttons(split.todo_divider?, bound_todo_jumpable(state))
+}
+
+/// 底部固定 Todo 栏右上角 `[▼]`/`[▲]` 折叠按钮矩形。
+pub fn prompt_todo_collapse_rect(panel: Rect, state: &AppState) -> Option<Rect> {
+    prompt_todo_buttons(panel, state).map(|buttons| buttons.collapse)
 }
 
 /// 命中底部固定 Todo 栏 `[▼]`/`[▲]` 折叠按钮。
 pub fn prompt_todo_collapse_at(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
     prompt_todo_collapse_rect(panel, state).is_some_and(|area| area.contains((column, row).into()))
+}
+
+/// 底部固定 Todo 栏右上角 `[↗]` 跳转按钮矩形；失效绑定或窄宽放不下时为 None。
+pub fn prompt_todo_jump_rect(panel: Rect, state: &AppState) -> Option<Rect> {
+    prompt_todo_buttons(panel, state)?.jump
+}
+
+/// 命中底部固定 Todo 栏 `[↗]` 跳转按钮。
+pub fn prompt_todo_jump_at(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
+    prompt_todo_jump_rect(panel, state).is_some_and(|area| area.contains((column, row).into()))
+}
+
+/// 绑定 Todo 是否仍可跳转：失效绑定隐藏 `[↗]`。
+fn bound_todo_jumpable(state: &AppState) -> bool {
+    crate::app::update::current_editing_page_todo_binding(state).is_some_and(|binding| {
+        !matches!(
+            state.todo.resolve_bound_todo(&binding),
+            crate::app::state::todo::ResolvedTodoBinding::Missing
+        )
+    })
 }
 
 /// 底部固定 Todo 栏可跳转正文区矩形（折叠态或失效占位返回 None）。
@@ -572,9 +602,69 @@ pub fn prompt_todo_body_rect(panel: Rect, state: &AppState) -> Option<Rect> {
     Some(todo_text)
 }
 
-/// 命中底部固定 Todo 栏可跳转正文区（整块内容区含状态框列，统一跳转 Todo 标签页）。
-pub fn prompt_todo_body_at(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
-    prompt_todo_body_rect(panel, state).is_some_and(|area| area.contains((column, row).into()))
+/// 屏幕坐标 → 底部固定 Todo 栏正文 `(layout 行, 文本列)`；不在可见正文行内时为 None。
+pub fn prompt_todo_text_pos(
+    panel: Rect,
+    state: &AppState,
+    column: u16,
+    row: u16,
+) -> Option<TodoTextPos> {
+    todo_text_pos(panel, state, column, row, false)
+}
+
+/// 与 [`prompt_todo_text_pos`] 相同，但把越界坐标夹到可见正文边界（拖选使用）。
+pub fn prompt_todo_text_pos_clamped(
+    panel: Rect,
+    state: &AppState,
+    column: u16,
+    row: u16,
+) -> Option<TodoTextPos> {
+    todo_text_pos(panel, state, column, row, true)
+}
+
+/// 当前 Todo 正文选区文本（排除树形连接符与缩进）；无有效选区或空选区时为 None。
+pub fn prompt_todo_copy_text(panel: Rect, state: &AppState) -> Option<String> {
+    let selection = crate::app::update::active_prompt_todo_selection(state)?;
+    let (_, layout) = bound_todo_for_panel(panel, state)?;
+    crate::app::prompt::todo_selection::selection_text(&layout, selection)
+}
+
+fn todo_text_pos(
+    panel: Rect,
+    state: &AppState,
+    column: u16,
+    row: u16,
+    clamped: bool,
+) -> Option<TodoTextPos> {
+    if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
+        return None;
+    }
+    let (_, layout) = bound_todo_for_panel(panel, state)?;
+    let split = prompt_split(panel, state);
+    let divider = split.todo_divider?;
+    let area = split.todo_text?;
+    let scroll = state.prompt_owner().prompt_panel.todo_scroll;
+    if clamped {
+        super::todo_bar::text_cell_at_clamped(
+            divider,
+            area,
+            &layout,
+            scroll,
+            split.todo_visible_rows,
+            column,
+            row,
+        )
+    } else {
+        super::todo_bar::text_cell_at(
+            divider,
+            area,
+            &layout,
+            scroll,
+            split.todo_visible_rows,
+            column,
+            row,
+        )
+    }
 }
 
 /// 底部固定 Todo 栏可见行数与总视觉行数 `(visible, total)`。

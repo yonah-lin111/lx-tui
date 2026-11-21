@@ -50,6 +50,25 @@ pub(crate) fn handle_mouse_drag(
         *dirty = true;
         return;
     }
+    if state.prompt_todo_selection.is_some() {
+        // Prompt 底部 Todo 栏正文拖选：越界坐标夹到可见正文边界，连接符列吸附到正文列。
+        let pos = ui::right_panel::prompt::frame::prompt_todo_text_pos_clamped(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+        );
+        match pos {
+            Some(pos) => {
+                if let Some(selection) = state.prompt_todo_selection.as_mut() {
+                    selection.drag(pos);
+                }
+            }
+            None => state.prompt_todo_selection = None,
+        }
+        *dirty = true;
+        return;
+    }
     if state.prompt_search_drag {
         let tree_mode = update::prompt_tree_mode(state);
         if !tree_mode && !update::prompt_pages_mode(state) {
@@ -651,6 +670,21 @@ pub(crate) fn handle_mouse_up_left(
         return;
     }
     if state.referenced_menu_scroll_drag.take().is_some() {
+        *dirty = true;
+        return;
+    }
+    // Prompt 底部 Todo 栏正文拖选松开：非空选区立即复制并保留高亮（右栏 toast）；
+    // 单击（未拖出范围）只清空选区，不复制也不跳转。
+    if state.prompt_todo_selection.is_some() {
+        let anchor = state.prompt.id();
+        if state.overlay.is_some() {
+            state.prompt_todo_selection = None;
+        } else {
+            match ui::right_panel::prompt::frame::prompt_todo_copy_text(view.right_panel, state) {
+                Some(text) => super::hit::copy_with_toast(state, &text, Some(anchor)),
+                None => state.prompt_todo_selection = None,
+            }
+        }
         *dirty = true;
         return;
     }

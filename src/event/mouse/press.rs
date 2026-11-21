@@ -270,6 +270,18 @@ pub(crate) fn handle_mouse_down_left(
         *dirty = true;
         return;
     }
+    // 点击落在底部 Todo 栏之外：立即清除其正文选区（编辑区、终端、侧栏、标签栏等一律适用）。
+    if state.prompt_todo_selection.is_some()
+        && !ui::right_panel::prompt::frame::prompt_todo_contains(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+        )
+    {
+        state.prompt_todo_selection = None;
+        *dirty = true;
+    }
     // 紧凑顶部栏：左右按钮切换全屏侧栏；中间 tab 条交给下方原 tab 命中逻辑。
     if view.compact
         && view
@@ -533,14 +545,24 @@ pub(crate) fn handle_mouse_down_left(
         // 底部固定 Todo 栏 `[▼]`/`[▲]` 折叠按钮：折叠或展开底部 Todo 栏。
         update::toggle_prompt_todo_collapsed(state);
         *dirty = true;
-    } else if ui::right_panel::prompt::frame::prompt_todo_body_at(
+    } else if ui::right_panel::prompt::frame::prompt_todo_jump_at(
         view.right_panel,
         state,
         mouse.column,
         mouse.row,
     ) {
-        // 底部固定 Todo 栏内容区（含状态框列）：统一跳至 Todo 标签页并选中对应条目。
+        // 底部固定 Todo 栏 `[↗]`：跳至 Todo 标签页并选中绑定条目。
         update::jump_to_current_page_bound_todo(state);
+        *dirty = true;
+    } else if let Some(pos) = ui::right_panel::prompt::frame::prompt_todo_text_pos(
+        view.right_panel,
+        state,
+        mouse.column,
+        mouse.row,
+    ) {
+        // 底部固定 Todo 栏正文：开始一次正文拖选（单击未拖动时在松开阶段清除，绝不跳转）。
+        update::clear_selection(state);
+        update::begin_prompt_todo_selection(state, pos);
         *dirty = true;
     } else if ui::right_panel::prompt::frame::prompt_todo_contains(
         view.right_panel,

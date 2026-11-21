@@ -18,7 +18,7 @@ pub enum AutoscrollDirection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptTodoHover {
     Collapse,
-    Body,
+    Jump,
 }
 
 /// 选区拖拽边缘自动滚动计划（prompt 与终端窗格）。

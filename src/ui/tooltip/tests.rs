@@ -424,7 +424,7 @@ fn hits_block_buttons_via_prompt_text_area() {
 }
 
 #[test]
-fn prompt_bound_todo_body_does_not_trigger_tooltip_while_collapse_still_does() {
+fn prompt_bound_todo_body_has_no_tooltip_while_jump_and_collapse_do() {
     use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
     use crate::db::{PromptPageRecord, PromptRecord, PromptTodoBinding};
 
@@ -475,6 +475,13 @@ fn prompt_bound_todo_body_does_not_trigger_tooltip_while_collapse_still_does() {
         target_at(&view, &state, SCREEN, body.x + 1, body.y),
         None,
         "底部 todo 条目正文悬停不显示 tooltip"
+    );
+
+    let jump = ui::right_panel::prompt::frame::prompt_todo_jump_rect(view.right_panel, &state)
+        .expect("jump rect");
+    assert_eq!(
+        target_at(&view, &state, SCREEN, jump.x, jump.y),
+        Some(TooltipTarget::PromptTodoJump)
     );
 
     let collapse =

@@ -183,6 +183,7 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
             status: TodoStatus::InProgress,
             grouped: true,
             branch: "┌─ ",
+            hard_break: true,
         } if text == "alpha"
     ));
     assert!(matches!(
@@ -192,6 +193,7 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
             status: TodoStatus::InProgress,
             grouped: true,
             branch: "├─ ",
+            hard_break: true,
         } if text == "beta"
     ));
     assert!(matches!(
@@ -201,6 +203,7 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
             status: TodoStatus::InProgress,
             grouped: true,
             branch: "└─ ",
+            hard_break: true,
         } if text == "gamma"
     ));
 

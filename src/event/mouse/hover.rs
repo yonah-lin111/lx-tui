@@ -467,14 +467,15 @@ pub(crate) fn handle_mouse_moved(
         mouse.row,
     ) {
         Some(crate::app::state::PromptTodoHover::Collapse)
-    } else if ui::right_panel::prompt::frame::prompt_todo_body_at(
+    } else if ui::right_panel::prompt::frame::prompt_todo_jump_at(
         view.right_panel,
         state,
         mouse.column,
         mouse.row,
     ) {
-        Some(crate::app::state::PromptTodoHover::Body)
+        Some(crate::app::state::PromptTodoHover::Jump)
     } else {
+        // 正文行不参与悬停：不高亮整行，也不显示跳转 tooltip。
         None
     };
     if update::set_prompt_todo_hover(state, todo_hover) {

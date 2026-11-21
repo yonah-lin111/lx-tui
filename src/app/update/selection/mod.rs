@@ -279,6 +279,7 @@ pub fn clear_selection(state: &mut AppState) {
     stop_active_selection_drags(state);
     state.selection = None;
     state.lx_selection = None;
+    state.prompt_todo_selection = None;
     state.workspace_history.search.clear_selection();
     if let Some(overlay) = state.overlay.as_mut() {
         overlay.clear_selection();
@@ -352,6 +353,9 @@ pub fn has_visible_selection(state: &AppState) -> bool {
     if right_visible {
         match state.right_tab {
             crate::app::state::RightTab::Prompt => {
+                if super::active_prompt_todo_selection(state).is_some() {
+                    return true;
+                }
                 if super::prompt_tree_mode(state) {
                     if state.prompt_owner().prompt_panel.search.has_selection() {
                         return true;

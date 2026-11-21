@@ -188,6 +188,8 @@ pub struct AppState {
     pub prompt_recent_scroll_drag: Option<u16>,
     /// 鼠标悬停在 Prompt 底部固定 Todo 栏的交互区；None 表示未悬停。
     pub prompt_todo_hover: Option<PromptTodoHover>,
+    /// Prompt 底部固定 Todo 栏正文拖选；绑定变化或离开编辑视图后自动失效。
+    pub prompt_todo_selection: Option<crate::app::prompt::todo_selection::TodoBarSelection>,
     /// 拖拽 Prompt 底部固定 Todo 栏滚动条 thumb 时相对顶部的抓取偏移。
     pub prompt_todo_scroll_drag: Option<u16>,
     /// prompt 视图几何需要按抽屉高度重算（切换抽屉/页数量变化时置位）。
@@ -454,6 +456,7 @@ impl AppState {
             prompt_recent_hover: None,
             prompt_recent_scroll_drag: None,
             prompt_todo_hover: None,
+            prompt_todo_selection: None,
             prompt_todo_scroll_drag: None,
             prompt_resize_pending: false,
             prompt_drag: None,

@@ -8,6 +8,7 @@ use ratatui::layout::Rect;
 use crate::app::effects::Effect;
 use crate::app::markdown::{self, SlashItem, TemplateStatus, TodoChooserEntry, TodoChooserTab};
 use crate::app::prompt::geometry::{body_text_rect, bound_todo_layout, prompt_body_rect};
+use crate::app::prompt::todo_selection::{TodoBarSelection, TodoTextPos};
 use crate::app::prompt::{PromptEditing, PromptMode, PromptPageId, PromptTodoAction};
 use crate::app::state::todo::{TodoScope, TodoScopeMode};
 use crate::app::state::{AppState, PromptTodoHover, RightTab};
@@ -178,6 +179,7 @@ pub fn set_current_page_todo_binding(
             }
         }
         state.prompt_todo_hover = None;
+        state.prompt_todo_selection = None; // 换绑/解绑后正文重排，旧选区作废
         state.prompt_todo_scroll_drag = None;
         state.prompt_resize_pending = true;
         sync_prompt_todo_bound_flag(state);
@@ -201,11 +203,12 @@ pub fn toggle_prompt_todo_collapsed(state: &mut AppState) -> bool {
     };
     ws.prompt_panel.todo_collapsed = !ws.prompt_panel.todo_collapsed;
     state.prompt_todo_scroll_drag = None;
+    state.prompt_todo_selection = None; // 折叠/展开后正文列宽与行集都会变，选区必然作废
     state.prompt_resize_pending = true;
     true
 }
 
-/// 点击 Prompt 底部 Todo 栏正文：切换右侧面板到 `Todo` 标签页并选中对应条目。
+/// 点击 Prompt 底部 Todo 栏右上角 `[↗]`：切换右侧面板到 `Todo` 标签页并选中对应条目。
 pub fn jump_to_current_page_bound_todo(state: &mut AppState) -> bool {
     let Some(binding) = current_editing_page_todo_binding(state) else {
         return false;
@@ -219,6 +222,7 @@ pub fn jump_to_current_page_bound_todo(state: &mut AppState) -> bool {
         state.todo.set_scope_mode(TodoScopeMode::FollowWorkspace);
     }
     state.prompt_collapsed = false;
+    state.prompt_todo_selection = None;
     crate::app::update::select_right_tab(state, RightTab::Todo);
     true
 }
@@ -689,6 +693,32 @@ pub fn set_prompt_todo_hover(state: &mut AppState, hover: Option<PromptTodoHover
         return false;
     }
     state.prompt_todo_hover = hover;
+    true
+}
+
+/// 当前有效的 Prompt 底部 Todo 栏正文选区。
+///
+/// 仅在编辑视图、右栏未折叠、Todo 栏展开，且选区登记的绑定仍是当前编辑页绑定的 Todo 时有效；
+/// 切换页/条目/视图模式/工作区或换绑后，旧选区自动失效，不会被画到别的 Todo 正文上。
+pub fn active_prompt_todo_selection(state: &AppState) -> Option<&TodoBarSelection> {
+    if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
+        return None;
+    }
+    let panel = &state.prompt_owner().prompt_panel;
+    if panel.mode != PromptMode::Editor || panel.todo_collapsed {
+        return None;
+    }
+    let selection = state.prompt_todo_selection.as_ref()?;
+    let binding = current_editing_page_todo_binding(state)?;
+    (selection.binding() == &binding).then_some(selection)
+}
+
+/// 以按下点开始一次 Prompt 底部 Todo 栏正文拖选；无有效绑定时不登记。
+pub fn begin_prompt_todo_selection(state: &mut AppState, pos: TodoTextPos) -> bool {
+    let Some(binding) = current_editing_page_todo_binding(state) else {
+        return false;
+    };
+    state.prompt_todo_selection = Some(TodoBarSelection::begin(binding, pos));
     true
 }
 

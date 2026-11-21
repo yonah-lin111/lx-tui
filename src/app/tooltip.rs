@@ -47,6 +47,8 @@ pub enum TooltipTarget {
     PromptRecentClose,
     /// Prompt 底部固定 Todo 栏右上角 `[▼]`/`[▲]` 折叠按钮。
     PromptTodoCollapse,
+    /// Prompt 底部固定 Todo 栏右上角 `[↗]` 跳转按钮。
+    PromptTodoJump,
     /// 工具栏页控件：上一页 `‹`、页码 `n/m`（开关页列表）、下一页 `›`。
     PromptPagePrev,
     PromptPageCounter,
