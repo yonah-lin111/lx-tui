@@ -315,6 +315,8 @@ pub fn dismiss_todo_rollover(state: &mut AppState) -> bool {
 ///
 /// - `New`：末尾追加（独立条目，`group_id == None`）；
 /// - `After(index)`：当前项之后插入；若当前项在聚合组内，则幽灵行继承该组的 `group_id` 与 `status`；
+/// - `AfterStandalone(index)`：当前**整块**之后插入独立条目——聚合组内落到组尾，不拆组；
+/// - `AfterGrouped(index)`：当前项之后插入组内条目——已在组内则继承组 ID，独立条目先记锚点、提交时才成组；
 /// - `Current(index)`：编辑该行原文。
 pub fn begin_todo_edit(state: &mut AppState, target: TodoEditTarget) -> bool {
     let changed = commit_todo_edit(state);
@@ -333,6 +335,27 @@ pub fn begin_todo_edit(state: &mut AppState, target: TodoEditTarget) -> bool {
                 edit
             }
         }
+        TodoEditTarget::AfterStandalone(index) => {
+            let at = match state.todo.items().get(index) {
+                Some(item) if item.group_id.is_some() => state.todo.group_range(index).end,
+                Some(_) => index + 1,
+                None => state.todo.len(),
+            };
+            TodoEdit::new(None, String::new(), at)
+        }
+        TodoEditTarget::AfterGrouped(index) => match state.todo.items().get(index) {
+            Some(item) => {
+                let edit = TodoEdit::new(None, String::new(), index + 1)
+                    .with_group(item.group_id.clone(), item.status);
+                if item.group_id.is_some() {
+                    edit
+                } else {
+                    edit.with_pending_group_anchor(Some(item.id.clone()))
+                }
+            }
+            // 空列表/无选中：退化为在 0 处新建独立条目。
+            None => TodoEdit::new(None, String::new(), 0),
+        },
         TodoEditTarget::Current(index) => {
             let Some(item) = state.todo.items().get(index) else {
                 return changed;
@@ -371,7 +394,8 @@ pub fn commit_todo_edit(state: &mut AppState) -> bool {
     let target = edit.target;
     let at = edit.at;
     let group_id = edit.group_id;
-    let initial_status = if group_id.is_some() {
+    let pending_group_anchor = edit.pending_group_anchor;
+    let mut initial_status = if group_id.is_some() {
         edit.initial_status
     } else {
         TodoStatus::Todo
@@ -387,7 +411,30 @@ pub fn commit_todo_edit(state: &mut AppState) -> bool {
     }
     match target {
         None => {
-            let has_group = group_id.is_some();
+            let mut group_id = group_id;
+            let mut anchor_to_merge = None;
+            // 延迟聚合：锚点仍是紧邻上方的独立条目时，提交时同批分配 `group_id`；
+            // 锚点已入组则直接加入其组；锚点消失或错位则退化为独立条目。
+            if let Some(anchor_id) = pending_group_anchor.as_deref()
+                && let Some(anchor_index) = state
+                    .todo
+                    .items()
+                    .iter()
+                    .position(|item| item.id == anchor_id)
+            {
+                let anchor = &state.todo.items()[anchor_index];
+                initial_status = anchor.status;
+                if let Some(gid) = anchor.group_id.clone() {
+                    group_id = Some(gid);
+                } else if anchor_index + 1 == at {
+                    anchor_to_merge = Some(anchor_index);
+                }
+            }
+            let initial_status = if group_id.is_some() {
+                initial_status
+            } else {
+                TodoStatus::Todo
+            };
             let record = TodoRecord::new_on(
                 state.todo.selected_date(),
                 text,
@@ -396,9 +443,18 @@ pub fn commit_todo_edit(state: &mut AppState) -> bool {
                 at as i64,
             )
             .with_workspace_key(state.todo.active_workspace_key())
-            .with_group_id(group_id);
+            .with_group_id(group_id.clone());
             let index = state.todo.insert(at, record.clone());
             state.todo.select(index);
+            let mut grouped = group_id.is_some();
+            if let Some(anchor_index) = anchor_to_merge
+                && state.todo.merge_with_next(anchor_index)
+            {
+                grouped = true;
+                if let Some(anchor) = state.todo.items().get(anchor_index).cloned() {
+                    state.effects.push(Effect::SaveTodo { record: anchor });
+                }
+            }
             let saved = state
                 .todo
                 .items()
@@ -409,7 +465,7 @@ pub fn commit_todo_edit(state: &mut AppState) -> bool {
                     ..record
                 });
             state.effects.push(Effect::SaveTodo { record: saved });
-            if has_group {
+            if grouped {
                 sync_current_date_todos(state);
             }
             true

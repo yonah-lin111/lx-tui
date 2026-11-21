@@ -43,8 +43,30 @@ impl DisplayGroupRole {
     }
 }
 
+/// 延迟聚合幽灵行的显示层组 ID：幽灵行与紧邻上方的独立锚点预演为同一组。
+///
+/// 只在锚点仍是**紧邻上方**的独立条目（`group_id == None`）时成立；锚点一旦已入组，
+/// 幽灵行按真实组 ID 渲染（或退化为单条），绝不伪造不存在的组。
+fn pending_group_display_id(
+    state: &AppState,
+    display: usize,
+    ghost: Option<usize>,
+) -> Option<&str> {
+    let ghost = ghost?;
+    let anchor_index = ghost.checked_sub(1)?;
+    if display != ghost && display != anchor_index {
+        return None;
+    }
+    let anchor_id = state.todo.editing()?.pending_group_anchor.as_deref()?;
+    let anchor = state.todo.items().get(anchor_index)?;
+    (anchor.group_id.is_none() && anchor.id.as_str() == anchor_id).then_some(anchor_id)
+}
+
 /// 解析指定显示槽位的有效 `group_id`（幽灵行取 `edit.group_id`，实体行取 `record.group_id`）。
 fn display_group_id(state: &AppState, display: usize, ghost: Option<usize>) -> Option<&str> {
+    if let Some(gid) = pending_group_display_id(state, display, ghost) {
+        return Some(gid);
+    }
     if ghost == Some(display) {
         return state
             .todo

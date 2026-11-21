@@ -46,8 +46,10 @@ pub enum TodoKey {
     /// 裸空格（不带修饰键）。
     Space,
     Enter,
-    /// Shift+Enter：列表态新建一条（与 `Enter` 的「编辑当前项」区分）。
+    /// Shift+Enter：新建一条独立待办（编辑态先提交当前编辑再新建）。
     ShiftEnter,
+    /// Shift+Ctrl/Cmd+Enter：新建一条组内待办；独立条目延迟到提交时再与锚点成组。
+    ShiftCtrlEnter,
     Esc,
     Tab,
     Backspace,
@@ -112,7 +114,9 @@ fn todo_key(key: KeyEvent) -> Option<TodoKey> {
         KeyCode::Char('d' | 'D') if alt && !ctrl => Some(TodoKey::DeleteWordForward),
         KeyCode::Char(' ') if !ctrl && !alt => Some(TodoKey::Space),
         KeyCode::Char(ch) if !ctrl && !alt => Some(TodoKey::Char(ch)),
-        KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => Some(TodoKey::ShiftEnter),
+        // 组合键必须先于裸 Shift+Enter 判定：`ctrl` 同时覆盖 CONTROL 与 SUPER（Cmd）。
+        KeyCode::Enter if ctrl && shift => Some(TodoKey::ShiftCtrlEnter),
+        KeyCode::Enter if shift => Some(TodoKey::ShiftEnter),
         KeyCode::Enter => Some(TodoKey::Enter),
         KeyCode::Esc => Some(TodoKey::Esc),
         KeyCode::Tab => Some(TodoKey::Tab),

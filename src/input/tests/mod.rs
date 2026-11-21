@@ -489,6 +489,7 @@ fn prompt_focus_maps_escape_and_unfocused_passes_to_pane() {
 }
 
 mod overlay;
+mod todo;
 #[test]
 fn lx_view_routes_editing_keys_and_swallows_others() {
     assert_eq!(
