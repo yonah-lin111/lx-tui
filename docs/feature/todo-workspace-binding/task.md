@@ -68,23 +68,23 @@
 
 > 目标：升级 `TodoPanel` 为二维 `(TodoScope, date)` 存储，打通工作区切换/Git 晚到/Pin 跟随与 Effect 落库。
 
-- [ ] **新建 `src/app/state/todo/scope.rs`**
+- [x] **新建 `src/app/state/todo/scope.rs`**
   - 定义 `GLOBAL_WORKSPACE_KEY`、`TodoScope`、`TodoScopeMode`、`TodoViewMode`、`TodoScopeRow`、`TodoScopeListState`。
   - 实现 `TodoPanel::select_scope`、`scope_counts`、`move_items_to_scope`、`clear_scope_completed`、`clear_scope_all`、`move_all_scope_todos_to_global` 等纯内存状态转换与不变量校验。
-- [ ] **更新 `src/app/state/todo.rs`、`group.rs`、`schedule.rs`、`binding.rs`**
+- [x] **更新 `src/app/state/todo.rs`、`group.rs`、`schedule.rs`、`binding.rs`**
   - `TodoPanel` 持有 `active_scope`、`scope_mode`、`view_mode`、`scope_list`、`other_scopes`。
   - `replace(items)` 按 `record.workspace_key` 分桶归入 `items` / `other_dates` / `other_scopes`。
   - `insert` 自动写入 `record.workspace_key = self.active_scope.to_db_key()`。
   - `schedule.rs` 的 7 日统计与过往未完成顺延保持只作用于当前 `active_scope`。
   - `binding.rs` 实现 `resolve_bound_todo_with_scope`、全作用域 `resolve_bound_todo` / `set_bound_status` / `jump_to_bound`（含自动切作用域与退出列表态）、以及 `bind_candidates_for_scope(&TodoScope)`。
-- [ ] **扩展 `Effect` 与 DB Service**
+- [x] **扩展 `Effect` 与 DB Service**
   - 修改 `src/app/effects.rs`：`ReorderTodos` / `RolloverTodos` / `SyncDateTodos` 补齐 `workspace_key`；新增 `MoveTodosToScope` / `ClearScopeCompleted` / `ClearScopeAll` / `MoveAllScopeTodosToGlobal`。
   - 修改 `src/db/service/workspace.rs`：`handles()` 与 `execute_workspace_effect()` 分派上述全部 Effect。
   - 检查 `src/db/service.rs::load_todos`：加载前按当前 `prompt_owner().repo_key()` 同步初始 `active_scope`。
-- [ ] **工作区生命周期联动**
+- [x] **工作区生命周期联动**
   - 新建 `src/app/update/todo/scope.rs`：实现 `sync_todo_scope_with_workspace(state, workspace_switched)`（落实 D2 跟随/PinnedGlobal/ExplicitWorkspace 规则）。
   - 修改 `src/app/update/workspace.rs`（`switch_workspace` / `create_workspace_with_cwd` / `close_workspace` / `sync_workspace_cwd`）、`src/app/update/editor.rs`（`release_prompt_pin`）、`src/app/update/worktree.rs`（`apply_workspace_git`）：接入 `sync_todo_scope_with_workspace`。
-- [ ] **Phase 2 测试**
+- [x] **Phase 2 测试**
   - 在 `src/app/state/todo/tests.rs`（及新子测试模块）覆盖 `select_scope` 往返保序、二维存储不变量、全作用域 `resolve_bound_todo` / `jump_to_bound`、跟随模式状态机（Follow / PinnedGlobal / ExplicitWorkspace + `[pin]` + Git 晚到）。
 
 ---
@@ -162,12 +162,12 @@
 
 > 目标：保证 `lx-tui todo` CLI 与 Web 控制台在 v38 多作用域 schema 下零回归。
 
-- [ ] **CLI 适配**
+- [x] **CLI 适配**
   - 修改 `src/cli/todo.rs`：支持 `--workspace <path>` 与 `--global`（互斥校验）；`todo_json` 增加 `workspace` 字段。
   - 修改 `src/cli/todo/exec.rs`：各子命令按作用域调用 `Database` 方法（`update/done/start/reopen/delete/group/ungroup` 遵循目标记录既有 `workspace_key`）。
-- [ ] **Web 看板接口核验**
+- [x] **Web 看板接口核验**
   - 核查 `src/settings/service/todo.rs`、`src/settings/service/home.rs` 与 `tests/web_assets.rs` 全部通过。
-- [ ] **Phase 6 测试**
+- [x] **Phase 6 测试**
   - 补充/更新 `src/cli/` todo 相关单测，覆盖 `--global` / `--workspace` 隔离与 `todo_json` 兼容。
 
 ---

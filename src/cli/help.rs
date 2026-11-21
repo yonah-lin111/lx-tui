@@ -217,18 +217,18 @@ Usage:
   lx-tui todo <SUBCOMMAND> [OPTIONS]
 
 Subcommands:
-  list [--date <YYYY-MM-DD> | --all | --past-incomplete] [--status <todo|in_progress|done>] [-p, --priority <P0|P1|P2|P3>]
-  add <TEXT> [--date <YYYY-MM-DD>] [-p, --priority <P0|P1|P2|P3>] [--status <todo|in_progress|done>]
-  update <TODO_ID> [--text <TEXT>] [--status <todo|in_progress|done>] [-p, --priority <P0|P1|P2|P3>] [--date <YYYY-MM-DD>]
-  done <TODO_ID>
-  start <TODO_ID>
-  reopen <TODO_ID>
-  delete <TODO_ID>
-  group <ID1> <ID2> ... [--id <TODO_ID>...]
-  ungroup <TODO_ID> [--all]
-  reorder --date <YYYY-MM-DD> <ID1> <ID2> ...
-  rollover [--to <YYYY-MM-DD>] [--id <TODO_ID>...]
-  stats [--days <N> | --from <YYYY-MM-DD> --to <YYYY-MM-DD>]
+  list [--date <YYYY-MM-DD> | --all | --past-incomplete] [--status <todo|in_progress|done>] [-p, --priority <P0|P1|P2|P3>] [--workspace <PATH> | --global]
+  add <TEXT> [--date <YYYY-MM-DD>] [-p, --priority <P0|P1|P2|P3>] [--status <todo|in_progress|done>] [--workspace <PATH> | --global]
+  update <TODO_ID> [--text <TEXT>] [--status <todo|in_progress|done>] [-p, --priority <P0|P1|P2|P3>] [--date <YYYY-MM-DD>] [--workspace <PATH> | --global]
+  done <TODO_ID> [--workspace <PATH> | --global]
+  start <TODO_ID> [--workspace <PATH> | --global]
+  reopen <TODO_ID> [--workspace <PATH> | --global]
+  delete <TODO_ID> [--workspace <PATH> | --global]
+  group <ID1> <ID2> ... [--id <TODO_ID>...] [--workspace <PATH> | --global]
+  ungroup <TODO_ID> [--all] [--workspace <PATH> | --global]
+  reorder --date <YYYY-MM-DD> <ID1> <ID2> ... [--workspace <PATH> | --global]
+  rollover [--to <YYYY-MM-DD>] [--id <TODO_ID>...] [--workspace <PATH> | --global]
+  stats [--days <N> | --from <YYYY-MM-DD> --to <YYYY-MM-DD>] [--workspace <PATH> | --global]
 
 Global Options:
   -C, --cd <DIR>                Working directory

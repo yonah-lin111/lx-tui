@@ -1,12 +1,18 @@
-//! `lx-tui todo` 无头 CLI：全局日程待办的增删改查、状态切换、重排、顺延与统计。
+//! `lx-tui todo` 无头 CLI：全局与工作区作用域日程待办的增删改查、状态切换、重排、顺延与统计。
 use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::cli::args::{GlobalOpts, extract_global_opts, parse_usize_flag, take_opt};
+use crate::cli::args::{
+    GlobalOpts, extract_global_opts, parse_usize_flag, required_non_empty, take_opt,
+};
+use crate::cli::context::WorkspaceContext;
 use crate::cli::output::Output;
 use crate::cli::{CliAction, HelpTopic};
-use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus, parse_date, shift_date, today_date};
+use crate::db::todo::{
+    GLOBAL_WORKSPACE_KEY, TodoPriority, TodoRecord, TodoStatus, parse_date, shift_date, today_date,
+};
 
 /// `lx-tui todo` 的解析结果。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -30,6 +36,8 @@ pub struct TodoCommand {
     days: Option<usize>,
     from: Option<String>,
     ids: Vec<String>,
+    pub workspace: Option<PathBuf>,
+    pub global: bool,
 }
 
 type Handler = fn(&Context, &TodoCommand) -> Result<(), String>;
@@ -106,12 +114,20 @@ impl TodoCommand {
                 command.days = Some(parse_usize_flag(&value, "--days")?);
             } else if let Some(value) = take_opt(args, &mut index, "", "--from")? {
                 command.from = Some(value);
+            } else if let Some(value) = take_opt(args, &mut index, "", "--workspace")? {
+                let path = required_non_empty(&value, "--workspace")?;
+                command.workspace = Some(PathBuf::from(path));
+            } else if arg == "--global" {
+                command.global = true;
             } else if arg.starts_with('-') && arg != "-" {
                 return Err(unexpected(arg, action));
             } else {
                 command.words.push(arg.to_string());
             }
             index += 1;
+        }
+        if command.global && command.workspace.is_some() {
+            return Err("cannot combine '--workspace' with '--global'".to_string());
         }
         if command.words.len() > arity {
             return Err(unexpected(&command.words[arity], action));
@@ -123,6 +139,34 @@ impl TodoCommand {
         let joined = self.words.join(" ");
         (!joined.trim().is_empty()).then(|| joined.trim().to_string())
     }
+}
+
+/// 解析目标作用域键：
+/// - `--global` 返回 `Some("")`（[`GLOBAL_WORKSPACE_KEY`]）；
+/// - `--workspace <PATH>` 复用 [`WorkspaceContext`] 路径规范化与主 checkout 解析（与 TUI `Workspace::repo_key()` 一致）；
+/// - 未指定返回 `None`（由各子命令按兼容规则决定全量或默认全局）。
+pub(super) fn resolve_workspace_key(
+    command: &TodoCommand,
+    global_cwd: Option<&Path>,
+) -> Result<Option<String>, String> {
+    if command.global && command.workspace.is_some() {
+        return Err("cannot combine '--workspace' with '--global'".to_string());
+    }
+    if command.global {
+        return Ok(Some(GLOBAL_WORKSPACE_KEY.to_string()));
+    }
+    let Some(path) = command.workspace.as_deref() else {
+        return Ok(None);
+    };
+    let target = if path.is_relative()
+        && let Some(base) = global_cwd
+    {
+        WorkspaceContext::resolve(Some(base), None)?.cwd.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    let resolved = WorkspaceContext::resolve(Some(&target), None)?;
+    Ok(Some(resolved.workspace.to_string_lossy().into_owned()))
 }
 
 fn parse_status(raw: &str) -> Result<TodoStatus, String> {
@@ -228,11 +272,20 @@ fn resolve<'a>(todos: &'a [TodoRecord], query: &str) -> Result<&'a TodoRecord, S
     }
 }
 
-fn todo_json(todo: &TodoRecord) -> Value {
+pub(super) fn todo_json(todo: &TodoRecord) -> Value {
     json!({
-        "id": todo.id, "date": todo.entry_date, "text": todo.text,
-        "status": todo.status.as_str(), "priority": todo.priority.as_str(),
-        "completed_date": todo.completed_date, "position": todo.position,
+        "id": todo.id,
+        "workspace": if todo.workspace_key.is_empty() {
+            Value::Null
+        } else {
+            Value::String(todo.workspace_key.clone())
+        },
+        "date": todo.entry_date,
+        "text": todo.text,
+        "status": todo.status.as_str(),
+        "priority": todo.priority.as_str(),
+        "completed_date": todo.completed_date,
+        "position": todo.position,
         "group_id": todo.group_id,
     })
 }

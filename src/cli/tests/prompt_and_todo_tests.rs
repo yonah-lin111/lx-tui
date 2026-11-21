@@ -523,3 +523,593 @@ fn cli_todo_group_preserves_existing_member_order_and_rollover_keeps_group() {
         assert_eq!(item.group_id.as_deref(), Some(gid.as_str()));
     }
 }
+
+fn git_available() -> bool {
+    std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+fn run_git(dir: &std::path::Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn parse_json_stdout(stdout: &str) -> serde_json::Value {
+    let start = stdout.find('{').expect("JSON object start");
+    let end = stdout.rfind('}').expect("JSON object end");
+    serde_json::from_str(&stdout[start..=end])
+        .unwrap_or_else(|error| panic!("invalid JSON ({error}); stdout:\n{stdout}"))
+}
+
+fn add_ws_todo(env: &CliTestEnv, ws: &std::path::Path, text: &str, date: &str) {
+    assert_exit_ok(env.exec_raw(&[
+        "todo",
+        "add",
+        "--workspace",
+        path_str(ws),
+        text,
+        "--date",
+        date,
+    ]));
+}
+
+#[test]
+fn cli_todo_scope_flag_validation_and_todo_json_workspace_field() {
+    use std::path::PathBuf;
+
+    use crate::cli::{CliAction, parse_cli};
+    use crate::db::todo::TodoRecord;
+
+    // 1. `--workspace` and `--global` must be mutually exclusive.
+    let err = parse_cli([
+        "lx-tui",
+        "todo",
+        "list",
+        "--workspace",
+        "/tmp/ws",
+        "--global",
+    ])
+    .expect_err("combining --workspace and --global must fail");
+    assert!(err.contains("cannot combine '--workspace' with '--global'"));
+
+    let err = parse_cli([
+        "lx-tui",
+        "todo",
+        "add",
+        "--global",
+        "--workspace=/tmp/ws",
+        "Task",
+    ])
+    .expect_err("combining --global and --workspace= must fail");
+    assert!(err.contains("cannot combine '--workspace' with '--global'"));
+
+    // 2. `--workspace` requires a non-empty value.
+    let missing_val =
+        parse_cli(["lx-tui", "todo", "list", "--workspace"]).expect_err("missing value");
+    assert!(missing_val.contains("requires a value"));
+    let empty_val =
+        parse_cli(["lx-tui", "todo", "list", "--workspace", "   "]).expect_err("empty value");
+    assert!(empty_val.contains("requires a non-empty value"));
+
+    // 3. Valid parsing captures `workspace` or `global`.
+    match parse_cli(["lx-tui", "todo", "add", "--workspace", "/tmp/ws", "Task"])
+        .expect("parse --workspace")
+    {
+        CliAction::Todo(cli) => {
+            assert_eq!(cli.command.workspace, Some(PathBuf::from("/tmp/ws")));
+            assert!(!cli.command.global);
+        }
+        other => panic!("expected Todo action, got {other:?}"),
+    }
+    match parse_cli(["lx-tui", "todo", "list", "--global"]).expect("parse --global") {
+        CliAction::Todo(cli) => {
+            assert_eq!(cli.command.workspace, None);
+            assert!(cli.command.global);
+        }
+        other => panic!("expected Todo action, got {other:?}"),
+    }
+
+    // 4. Execution rejects non-existent `--workspace` directory.
+    let env = CliTestEnv::new("todo-scope-validation");
+    let missing_dir = env.workspace.join("does-not-exist");
+    let err = env
+        .exec_raw(&["todo", "list", "--workspace", path_str(&missing_dir)])
+        .expect_err("non-existent workspace must fail");
+    assert!(err.contains("not accessible") || err.contains("not a directory"));
+
+    // 5. `todo_json` emits `"workspace": null` for global and `"workspace": "<path>"` for scoped.
+    let global_record = TodoRecord::new_on(
+        "2026-11-20",
+        "Global",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    );
+    let global_json = crate::cli::todo::todo_json(&global_record);
+    assert_eq!(global_json["id"], global_record.id);
+    assert_eq!(global_json["workspace"], serde_json::Value::Null);
+    assert_eq!(global_json["date"], "2026-11-20");
+    assert_eq!(global_json["text"], "Global");
+    assert_eq!(global_json["status"], "todo");
+    assert_eq!(global_json["priority"], "P1");
+    assert_eq!(global_json["completed_date"], serde_json::Value::Null);
+    assert_eq!(global_json["position"], 0);
+    assert_eq!(global_json["group_id"], serde_json::Value::Null);
+
+    let ws_record = TodoRecord::new_on(
+        "2026-11-20",
+        "Scoped",
+        TodoStatus::Done,
+        TodoPriority::P0,
+        2,
+    )
+    .with_workspace_key("/repo/alpha");
+    let ws_json = crate::cli::todo::todo_json(&ws_record);
+    assert_eq!(ws_json["workspace"], "/repo/alpha");
+    assert_eq!(ws_json["status"], "done");
+    assert_eq!(ws_json["priority"], "P0");
+    assert_eq!(ws_json["completed_date"], "2026-11-20");
+    assert_eq!(ws_json["position"], 2);
+}
+
+#[test]
+fn cli_todo_workspace_and_global_isolation_list_stats_and_git_repo_root() {
+    let env = CliTestEnv::new("todo-scope-list-stats");
+    let date = "2026-11-18";
+
+    let ws_a = env.create_subdir("repo-a");
+    let ws_a_sub = ws_a.join("packages").join("api");
+    std::fs::create_dir_all(&ws_a_sub).expect("create repo-a subdir");
+    let ws_b = env.create_subdir("plain-b");
+    let rel_ws = env.workspace.join("rel-proj");
+    std::fs::create_dir_all(&rel_ws).expect("create rel-proj");
+    let rel_ws_canon = std::fs::canonicalize(&rel_ws).expect("canonical rel-proj");
+
+    let mut worktree_a = None;
+    if git_available() {
+        run_git(&ws_a, &["init", "--quiet", "-b", "main"]);
+        run_git(
+            &ws_a,
+            &[
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "user.name=Test",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        );
+        let wt = env.create_subdir("repo-a-wt");
+        std::fs::remove_dir_all(&wt).expect("clear wt placeholder");
+        run_git(
+            &ws_a,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "feat/todo",
+                path_str(&wt),
+            ],
+        );
+        worktree_a = Some(std::fs::canonicalize(&wt).expect("canonical wt"));
+    }
+
+    assert_exit_ok(env.exec_raw(&["todo", "add", "--global", "Explicit global", "--date", date]));
+    assert_exit_ok(env.exec_raw(&["todo", "add", "Implicit global", "--date", date]));
+    assert_exit_ok(env.exec_raw(&[
+        "todo",
+        "add",
+        "--workspace",
+        path_str(&ws_a),
+        "Repo A root",
+        "--date",
+        date,
+        "-p",
+        "P0",
+    ]));
+    assert_exit_ok(env.exec_raw(&[
+        "todo",
+        "add",
+        "--workspace",
+        path_str(&ws_a_sub),
+        "Repo A subdir",
+        "--date",
+        date,
+        "--status",
+        "done",
+    ]));
+    if let Some(ref wt) = worktree_a {
+        add_ws_todo(&env, wt, "Repo A worktree", date);
+    }
+    add_ws_todo(&env, &ws_b, "Plain B task", date);
+    assert_exit_ok(env.exec_raw(&[
+        "todo",
+        "-C",
+        path_str(&env.workspace),
+        "add",
+        "--workspace",
+        "rel-proj",
+        "Relative task",
+        "--date",
+        date,
+    ]));
+
+    let db = env.open_db();
+    let global_todos = db
+        .list_todos_by_scope_date(crate::db::todo::GLOBAL_WORKSPACE_KEY, date)
+        .expect("global todos");
+    assert_eq!(global_todos.len(), 2);
+    assert_eq!((global_todos[0].position, global_todos[1].position), (0, 1));
+
+    let ws_a_key = path_str(&ws_a);
+    let ws_a_todos = db
+        .list_todos_by_scope_date(ws_a_key, date)
+        .expect("repo-a todos");
+    let expected_a_count = if worktree_a.is_some() { 3 } else { 2 };
+    assert_eq!(ws_a_todos.len(), expected_a_count);
+    assert!(ws_a_todos.iter().all(|t| t.workspace_key == ws_a_key));
+    assert_eq!(
+        db.list_todos_by_scope_date(path_str(&rel_ws_canon), date)
+            .expect("rel todos")
+            .len(),
+        1
+    );
+
+    // `todo list --workspace <ws_a> --json` returns only repo-a todos with `"workspace": <ws_a>`.
+    let ws_list = parse_json_stdout(
+        &env.exec_captured(&[
+            "todo",
+            "list",
+            "--workspace",
+            path_str(&ws_a),
+            "--date",
+            date,
+            "--json",
+        ])
+        .expect("scoped list json"),
+    );
+    assert_eq!(ws_list["count"], expected_a_count);
+    assert!(
+        ws_list["todos"]
+            .as_array()
+            .expect("ws todos array")
+            .iter()
+            .all(|item| item["workspace"] == ws_a_key)
+    );
+
+    // `todo list --global --json` returns only global todos with `"workspace": null`.
+    let global_list = parse_json_stdout(
+        &env.exec_captured(&["todo", "list", "--global", "--date", date, "--json"])
+            .expect("global list json"),
+    );
+    assert_eq!(global_list["count"], 2);
+    assert!(
+        global_list["todos"]
+            .as_array()
+            .expect("global array")
+            .iter()
+            .all(|item| item["workspace"].is_null())
+    );
+
+    // Unscoped `todo list --date <date> --json` returns ALL scopes together for compatibility.
+    let all_day = parse_json_stdout(
+        &env.exec_captured(&["todo", "list", "--date", date, "--json"])
+            .expect("unscoped day list json"),
+    );
+    assert_eq!(all_day["count"], 2 + expected_a_count + 1 + 1);
+
+    // `todo list --all --workspace <ws_b> --json` filters `--all` by scope.
+    let ws_b_all = parse_json_stdout(
+        &env.exec_captured(&[
+            "todo",
+            "list",
+            "--all",
+            "--workspace",
+            path_str(&ws_b),
+            "--json",
+        ])
+        .expect("ws_b --all json"),
+    );
+    assert_eq!(ws_b_all["count"], 1);
+    assert_eq!(ws_b_all["todos"][0]["workspace"], path_str(&ws_b));
+
+    // `todo stats --workspace <ws_a>` vs unscoped `todo stats`.
+    let ws_stats = parse_json_stdout(
+        &env.exec_captured(&[
+            "todo",
+            "stats",
+            "--workspace",
+            path_str(&ws_a),
+            "--from",
+            date,
+            "--to",
+            date,
+            "--json",
+        ])
+        .expect("ws stats json"),
+    );
+    assert_eq!(ws_stats["planned"], expected_a_count);
+    assert_eq!(ws_stats["completed"], 1);
+
+    let all_stats = parse_json_stdout(
+        &env.exec_captured(&["todo", "stats", "--from", date, "--to", date, "--json"])
+            .expect("unscoped stats json"),
+    );
+    assert_eq!(all_stats["planned"], 2 + expected_a_count + 1 + 1);
+    assert_eq!(all_stats["completed"], 1);
+}
+
+#[test]
+fn cli_todo_mutations_preserve_own_workspace_and_isolate_groups() {
+    use crate::db::todo::TodoRecord;
+
+    let env = CliTestEnv::new("todo-scope-mutations");
+    let ws_a = env.create_subdir("ws-a");
+    let ws_b = env.create_subdir("ws-b");
+    let date = "2026-11-15";
+    let next_date = "2026-11-16";
+
+    assert_exit_ok(env.exec_raw(&["todo", "add", "--global", "G1", "--date", date]));
+    for text in ["A1", "A2", "A3"] {
+        add_ws_todo(&env, &ws_a, text, date);
+    }
+    add_ws_todo(&env, &ws_b, "B1", date);
+
+    let db = env.open_db();
+    let g1 = db
+        .list_todos_by_scope_date(crate::db::todo::GLOBAL_WORKSPACE_KEY, date)
+        .expect("g")[0]
+        .id
+        .clone();
+    let a_items = db
+        .list_todos_by_scope_date(path_str(&ws_a), date)
+        .expect("a");
+    let (a1, a2, a3) = (
+        a_items[0].id.clone(),
+        a_items[1].id.clone(),
+        a_items[2].id.clone(),
+    );
+    let b1 = db
+        .list_todos_by_scope_date(path_str(&ws_b), date)
+        .expect("b")[0]
+        .id
+        .clone();
+
+    // Cross-workspace grouping must be rejected cleanly.
+    let cross_err = env
+        .exec_raw(&["todo", "group", &a1, &b1])
+        .expect_err("cannot group todos across workspaces");
+    assert!(cross_err.contains("different workspaces"));
+
+    // Grouping [a1, a3] without `--workspace` uses their own workspace_key (`ws_a`).
+    assert_exit_ok(env.exec_raw(&["todo", "group", &a1, &a3]));
+    let a_grouped = db
+        .list_todos_by_scope_date(path_str(&ws_a), date)
+        .expect("a grouped");
+    assert_eq!(
+        a_grouped.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        vec![a1.as_str(), a3.as_str(), a2.as_str()]
+    );
+    let gid = a_grouped[0].group_id.clone().expect("group_id");
+    assert_eq!(a_grouped[1].group_id.as_deref(), Some(gid.as_str()));
+    assert_eq!(a_grouped[2].group_id, None);
+
+    // `done` without `--workspace` syncs the group inside `ws_a` without touching Global or `ws_b`.
+    assert_exit_ok(env.exec_raw(&["todo", "done", &a1]));
+    let after_done = db
+        .list_todos_by_scope_date(path_str(&ws_a), date)
+        .expect("after done");
+    assert_eq!(after_done[0].status, TodoStatus::Done);
+    assert_eq!(after_done[1].status, TodoStatus::Done);
+    assert_eq!(after_done[2].status, TodoStatus::Todo);
+    assert_eq!(
+        db.todo_by_id(&g1).expect("g1").expect("exists").status,
+        TodoStatus::Todo
+    );
+    assert_eq!(
+        db.todo_by_id(&b1).expect("b1").expect("exists").status,
+        TodoStatus::Todo
+    );
+
+    // Passing `--global` when targeting a workspace todo must reject as not found.
+    let scope_miss = env
+        .exec_raw(&["todo", "start", "--global", &a1])
+        .expect_err("wrong scope must not match");
+    assert!(scope_miss.contains("not found"));
+
+    // Scope flag disambiguates shared ID prefixes across Global and workspace.
+    let mut shared_g =
+        TodoRecord::new_on(next_date, "Prefix G", TodoStatus::Todo, TodoPriority::P1, 0);
+    shared_g.id = "todo-shared-prefix-g".to_string();
+    let mut shared_a =
+        TodoRecord::new_on(next_date, "Prefix A", TodoStatus::Todo, TodoPriority::P1, 0)
+            .with_workspace_key(path_str(&ws_a));
+    shared_a.id = "todo-shared-prefix-a".to_string();
+    db.save_todo(&shared_g).expect("seed shared_g");
+    db.save_todo(&shared_a).expect("seed shared_a");
+    let ambig = env
+        .exec_raw(&["todo", "done", "todo-shared-prefix"])
+        .expect_err("unscoped prefix must be ambiguous");
+    assert!(ambig.contains("ambiguous"));
+    assert_exit_ok(env.exec_raw(&[
+        "todo",
+        "done",
+        "--workspace",
+        path_str(&ws_a),
+        "todo-shared-prefix",
+    ]));
+    assert_eq!(
+        db.todo_by_id("todo-shared-prefix-a")
+            .expect("a")
+            .expect("exists")
+            .status,
+        TodoStatus::Done
+    );
+    assert_eq!(
+        db.todo_by_id("todo-shared-prefix-g")
+            .expect("g")
+            .expect("exists")
+            .status,
+        TodoStatus::Todo
+    );
+
+    // `update --date` preserves `workspace_key` when moving to another date.
+    assert_exit_ok(env.exec_raw(&[
+        "todo", "update", &a2, "--date", next_date, "--text", "A2 moved",
+    ]));
+    let moved_a2 = db.todo_by_id(&a2).expect("a2").expect("exists");
+    assert_eq!(moved_a2.entry_date, next_date);
+    assert_eq!(moved_a2.workspace_key, path_str(&ws_a));
+    assert_eq!(moved_a2.text, "A2 moved");
+
+    // `ungroup`, `reorder`, and `delete` operate within `ws_a` only.
+    assert_exit_ok(env.exec_raw(&["todo", "ungroup", &a1]));
+    assert_exit_ok(env.exec_raw(&[
+        "todo",
+        "reorder",
+        "--workspace",
+        path_str(&ws_a),
+        "--date",
+        date,
+        &a3,
+        &a1,
+    ]));
+    let reordered = db
+        .list_todos_by_scope_date(path_str(&ws_a), date)
+        .expect("reordered");
+    assert_eq!(
+        reordered.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        vec![a3.as_str(), a1.as_str()]
+    );
+    assert_exit_ok(env.exec_raw(&["todo", "delete", &a3]));
+    let remaining_a = db
+        .list_todos_by_scope_date(path_str(&ws_a), date)
+        .expect("after delete");
+    assert_eq!(remaining_a.len(), 1);
+    assert_eq!(remaining_a[0].id, a1);
+    assert_eq!(remaining_a[0].position, 0);
+    assert!(db.todo_by_id(&g1).expect("g1 intact").is_some());
+    assert!(db.todo_by_id(&b1).expect("b1 intact").is_some());
+}
+
+#[test]
+fn cli_todo_rollover_respects_workspace_and_global_boundaries() {
+    let env = CliTestEnv::new("todo-scope-rollover");
+    let ws_a = env.create_subdir("roll-a");
+    let ws_b = env.create_subdir("roll-b");
+    let past = "2026-11-01";
+    let target = "2026-11-20";
+
+    assert_exit_ok(env.exec_raw(&["todo", "add", "--global", "G past", "--date", past]));
+    add_ws_todo(&env, &ws_a, "A past 1", past);
+    add_ws_todo(&env, &ws_a, "A past 2", past);
+    assert_exit_ok(env.exec_raw(&[
+        "todo",
+        "add",
+        "--workspace",
+        path_str(&ws_a),
+        "A done past",
+        "--date",
+        past,
+        "--status",
+        "done",
+    ]));
+    add_ws_todo(&env, &ws_b, "B past", past);
+
+    let db = env.open_db();
+    let a_past = db
+        .list_todos_by_scope_date(path_str(&ws_a), past)
+        .expect("ws_a past");
+    assert_exit_ok(env.exec_raw(&["todo", "group", &a_past[0].id, &a_past[1].id]));
+    let gid = db
+        .todo_by_id(&a_past[0].id)
+        .expect("a0")
+        .expect("exists")
+        .group_id
+        .expect("group_id");
+
+    // `rollover --workspace <ws_a>` moves ONLY ws_a's incomplete past todos.
+    assert_exit_ok(env.exec_raw(&[
+        "todo",
+        "rollover",
+        "--workspace",
+        path_str(&ws_a),
+        "--to",
+        target,
+    ]));
+    let ws_a_target = db
+        .list_todos_by_scope_date(path_str(&ws_a), target)
+        .expect("ws_a target");
+    assert_eq!(ws_a_target.len(), 2);
+    assert!(ws_a_target.iter().all(|t| {
+        t.workspace_key == path_str(&ws_a) && t.group_id.as_deref() == Some(gid.as_str())
+    }));
+    assert_eq!(
+        db.list_todos_by_scope_date(path_str(&ws_a), past)
+            .expect("ws_a past remaining")
+            .len(),
+        1
+    );
+    assert_eq!(
+        db.list_todos_by_scope_date(crate::db::todo::GLOBAL_WORKSPACE_KEY, past)
+            .expect("global untouched")
+            .len(),
+        1
+    );
+    assert_eq!(
+        db.list_todos_by_scope_date(path_str(&ws_b), past)
+            .expect("ws_b untouched")
+            .len(),
+        1
+    );
+
+    // Scoped `list --past-incomplete` respects `--workspace` vs `--global`.
+    let b_past_json = parse_json_stdout(
+        &env.exec_captured(&[
+            "todo",
+            "list",
+            "--past-incomplete",
+            "--workspace",
+            path_str(&ws_b),
+            "--json",
+        ])
+        .expect("ws_b past incomplete json"),
+    );
+    assert_eq!(b_past_json["count"], 1);
+    assert_eq!(b_past_json["todos"][0]["workspace"], path_str(&ws_b));
+
+    // Unscoped `todo rollover` defaults to Global and leaves ws_b untouched.
+    assert_exit_ok(env.exec_raw(&["todo", "rollover", "--to", target]));
+    assert!(
+        db.list_todos_by_scope_date(crate::db::todo::GLOBAL_WORKSPACE_KEY, past)
+            .expect("global past empty")
+            .is_empty()
+    );
+    assert_eq!(
+        db.list_todos_by_scope_date(crate::db::todo::GLOBAL_WORKSPACE_KEY, target)
+            .expect("global target")
+            .len(),
+        1
+    );
+    assert_eq!(
+        db.list_todos_by_scope_date(path_str(&ws_b), past)
+            .expect("ws_b still untouched")
+            .len(),
+        1
+    );
+}
