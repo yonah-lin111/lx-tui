@@ -117,7 +117,7 @@ impl Persistence {
                 false
             }
             Effect::DeleteTodo { id } => {
-                self.todo_write(state, |db| db.delete_todo(&id));
+                self.todo_write(state, |db| db.delete_todo(&id).map(|_| ()));
                 false
             }
             Effect::RestoreTodos { records } => {
@@ -128,18 +128,33 @@ impl Persistence {
                 entry_date,
                 ordered_ids,
             } => {
-                self.todo_write(state, |db| db.reorder_todos(&entry_date, &ordered_ids));
+                self.todo_write(state, |db| {
+                    db.reorder_todos(
+                        crate::db::todo::GLOBAL_WORKSPACE_KEY,
+                        &entry_date,
+                        &ordered_ids,
+                    )
+                });
                 false
             }
             Effect::RolloverTodos { ids, target_date } => {
-                self.todo_write(state, |db| db.rollover_todos_to_date(&ids, &target_date));
+                self.todo_write(state, |db| {
+                    db.rollover_todos_to_date(
+                        crate::db::todo::GLOBAL_WORKSPACE_KEY,
+                        &ids,
+                        &target_date,
+                    )
+                    .map(|_| ())
+                });
                 false
             }
             Effect::SyncDateTodos {
                 entry_date,
                 records,
             } => {
-                self.todo_write(state, |db| db.sync_date_todos(&entry_date, &records));
+                self.todo_write(state, |db| {
+                    db.sync_date_todos(crate::db::todo::GLOBAL_WORKSPACE_KEY, &entry_date, &records)
+                });
                 false
             }
             Effect::RecordWorkspace { path, name } => {

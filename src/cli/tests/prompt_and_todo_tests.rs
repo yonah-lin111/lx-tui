@@ -497,7 +497,8 @@ fn cli_todo_group_preserves_existing_member_order_and_rollover_keeps_group() {
         item.status = TodoStatus::Done;
         item.completed_date = Some("2000-01-01".to_string());
     }
-    db.sync_date_todos(past_date, &seeded).expect("seed done");
+    db.sync_date_todos(crate::db::todo::GLOBAL_WORKSPACE_KEY, past_date, &seeded)
+        .expect("seed done");
     assert_exit_ok(env.exec_raw(&["todo", "update", &id_1, "--status", "done"]));
     for item in db.list_todos_by_date(past_date).expect("after update done") {
         assert_eq!(item.status, TodoStatus::Done);

@@ -307,6 +307,24 @@ impl Database {
         if version < 37 {
             self.migrate_v37_active_ws_and_agent_exit()?;
         }
+        if version < 38 {
+            self.migrate_v38_todo_workspace()?;
+        }
+        Ok(())
+    }
+
+    /// v38：为 `todo` 表增量增加 `workspace_key` 列（默认空串即 Global）并重建作用域级索引。
+    fn migrate_v38_todo_workspace(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        if !column_exists(&transaction, "todo", "workspace_key")? {
+            transaction.execute_batch(
+                "ALTER TABLE todo ADD COLUMN workspace_key TEXT NOT NULL DEFAULT '';",
+            )?;
+        }
+        transaction.execute_batch(SCHEMA_V38_TODO_WORKSPACE_INDEXES)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 38)?;
+        transaction.commit()?;
         Ok(())
     }
 

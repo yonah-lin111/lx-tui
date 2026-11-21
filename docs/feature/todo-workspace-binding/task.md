@@ -45,20 +45,20 @@
   - 转为目录模块 `src/db/migration/schema/mod.rs`，新增 `src/db/migration/schema/v38_todo_workspace.rs` 存放 `SCHEMA_V38_TODO_WORKSPACE_INDEXES`。
 - [x] **前置拆分 `src/ui/right_panel/prompt/panels.rs`（987 行）**
   - 抽离 Slash / `/addTodo` 面板渲染与命中逻辑至 `src/ui/right_panel/prompt/panels/slash.rs`，保持现有行为与测试 100% 不变。
-- [ ] **DB Schema v38 迁移**
+- [x] **DB Schema v38 迁移**
   - 修改 `src/db/mod.rs`：`SCHEMA_VERSION = 38`、`SCHEMA_VERSION_FOR_TESTS = 38`。
   - 修改 `src/db/migration.rs`：在 `migrate()` 尾部追加 `if version < 38 { self.migrate_v38_todo_workspace()?; }`（`ALTER TABLE todo ADD COLUMN workspace_key TEXT NOT NULL DEFAULT ''` + 执行 `SCHEMA_V38_TODO_WORKSPACE_INDEXES` + `ensure_no_foreign_key_violation` + `user_version = 38`）。
-- [ ] **`TodoRecord` 与核心 CRUD 作用域化**
+- [x] **`TodoRecord` 与核心 CRUD 作用域化**
   - 修改 `src/db/todo.rs`：
     - `TodoRecord` 新增 `pub workspace_key: String` 与 `with_workspace_key()`；
     - 更新 `map_todo_row`（9 列）、`list_todos`、`list_todos_by_scope_date`、`list_past_incomplete_todos`；
     - `save_todo` 支持跨作用域或跨日迁移（双侧 `renumber_scope_date` + `cleanup_singleton_groups`）；
     - `delete_todo`、`sync_date_todos`、`restore_todos`、`reorder_todos`、`rollover_todos_to_date` 及全部私有辅助（`shift_positions_from` / `renumber_scope_date` / `compact_grouped_ids` / `cleanup_singleton_groups`）严格加 `AND workspace_key = ?`。
-- [ ] **新增跨作用域移动与批量管理 DB 方法**
+- [x] **新增跨作用域移动与批量管理 DB 方法**
   - 新建 `src/db/todo/scope.rs`：实现 `move_todos_to_scope`（支持单条拆组/整组保 `group_id`，使用 `RESTORE_OFFSET` 追加到目标日期末尾并重排）、`clear_scope_completed`、`clear_scope_all`、`move_all_scope_todos_to_global`。
-- [ ] **Web 查询层兼容收紧**
+- [x] **Web 查询层兼容收紧**
   - 修改 `src/db/todo/query.rs`：同步 `map_todo_row` 列序，收紧 `group_label` 子查询与 `query_todo_groups` 为 `(workspace_key, group_id)` 作用域安全。
-- [ ] **Phase 1 测试**
+- [x] **Phase 1 测试**
   - 在 `src/db/migration/tests.rs`（或对应迁移测试模块）新增 v37→v38 升级测试（存量入 Global、索引唯一性、幂等性与外键/integrity_check）。
   - 在 `src/db/todo/tests.rs` 新增多作用域同日同位置独立写入、单条移动拆组+孤儿组清理、整组移动保留 `group_id`、`clear_scope_completed` / `clear_scope_all` / `move_all_scope_todos_to_global` 与 `restore_todos` 跨作用域撤销测试。
 

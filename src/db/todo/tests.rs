@@ -131,8 +131,8 @@ fn save_todo_trims_text() {
 fn delete_todo_is_idempotent() {
     let db = open_test_database();
     let record = append(&db, "only");
-    db.delete_todo(&record.id).expect("delete");
-    db.delete_todo(&record.id).expect("delete missing is ok");
+    assert!(db.delete_todo(&record.id).expect("delete"));
+    assert!(!db.delete_todo(&record.id).expect("delete missing is ok"));
     assert_eq!(db.todo_count().expect("count"), 0);
 }
 
@@ -318,8 +318,14 @@ fn date_partitioned_positions_and_rollover_to_today() {
         .expect("list past incomplete");
     assert_eq!(texts(&past), vec!["fri-open", "sat-doing"]);
 
-    db.rollover_todos_to_date(&[d1.id.clone(), d3.id.clone()], "2026-10-31")
+    let moved = db
+        .rollover_todos_to_date(
+            GLOBAL_WORKSPACE_KEY,
+            &[d1.id.clone(), d3.id.clone()],
+            "2026-10-31",
+        )
         .expect("rollover");
+    assert_eq!(moved, 2);
 
     let fri = db.list_todos_by_date("2026-10-28").expect("fri");
     assert_eq!(texts(&fri), vec!["fri-done"]);
@@ -339,8 +345,12 @@ fn reorder_and_range_stats_by_date() {
     for record in [&a, &b, &c] {
         db.save_todo(record).expect("save");
     }
-    db.reorder_todos("2026-10-31", &[c.id.clone(), a.id.clone(), b.id.clone()])
-        .expect("reorder");
+    db.reorder_todos(
+        GLOBAL_WORKSPACE_KEY,
+        "2026-10-31",
+        &[c.id.clone(), a.id.clone(), b.id.clone()],
+    )
+    .expect("reorder");
     let reordered = db.list_todos_by_date("2026-10-31").expect("list");
     assert_eq!(texts(&reordered), vec!["c", "a", "b"]);
     assert_eq!(positions(&reordered), vec![0, 1, 2]);
@@ -396,8 +406,14 @@ fn rollover_does_not_collide_when_target_date_had_sparse_position() {
     db.save_todo(&target).expect("save target");
     db.save_todo(&past).expect("save past");
 
-    db.rollover_todos_to_date(std::slice::from_ref(&past.id), "2026-10-31")
+    let moved = db
+        .rollover_todos_to_date(
+            GLOBAL_WORKSPACE_KEY,
+            std::slice::from_ref(&past.id),
+            "2026-10-31",
+        )
         .expect("rollover without unique index collision");
+    assert_eq!(moved, 1);
 
     let today = db.list_todos_by_date("2026-10-31").expect("list today");
     assert_eq!(texts(&today), vec!["today-sparse", "past-open"]);
@@ -417,8 +433,12 @@ fn save_and_sync_date_todos_persists_group_id_and_positions() {
     for record in [&a, &b, &c] {
         db.save_todo(record).expect("save");
     }
-    db.sync_date_todos(date, &[a.clone(), b.clone(), c.clone()])
-        .expect("sync initial group");
+    db.sync_date_todos(
+        GLOBAL_WORKSPACE_KEY,
+        date,
+        &[a.clone(), b.clone(), c.clone()],
+    )
+    .expect("sync initial group");
 
     let listed = db.list_todos_by_date(date).expect("list by date");
     assert_eq!(
@@ -444,7 +464,7 @@ fn save_and_sync_date_todos_persists_group_id_and_positions() {
     a_done.status = TodoStatus::Done;
     let mut b_done = b.clone();
     b_done.status = TodoStatus::Done;
-    db.sync_date_todos(date, &[c_grouped, a_done, b_done])
+    db.sync_date_todos(GLOBAL_WORKSPACE_KEY, date, &[c_grouped, a_done, b_done])
         .expect("sync date todos");
 
     let synced = db.list_todos_by_date(date).expect("synced");
@@ -480,10 +500,10 @@ fn delete_todo_clears_singleton_group_id() {
     .with_group_id(Some(gid));
     db.save_todo(&a).expect("save a");
     db.save_todo(&b).expect("save b");
-    db.sync_date_todos(date, &[a.clone(), b.clone()])
+    db.sync_date_todos(GLOBAL_WORKSPACE_KEY, date, &[a.clone(), b.clone()])
         .expect("sync group");
 
-    db.delete_todo(&a.id).expect("delete a");
+    assert!(db.delete_todo(&a.id).expect("delete a"));
     let remaining = db.list_todos_by_date(date).expect("remaining");
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].id, b.id);
@@ -504,11 +524,11 @@ fn restore_todos_cleans_up_singleton_group_when_partner_missing() {
         .with_group_id(Some(gid.clone()));
     db.save_todo(&a).expect("save a");
     db.save_todo(&b).expect("save b");
-    db.sync_date_todos(date, &[a.clone(), b.clone()])
+    db.sync_date_todos(GLOBAL_WORKSPACE_KEY, date, &[a.clone(), b.clone()])
         .expect("sync group");
 
     // 删除 a 后，数据库里幸存的 b 已自动退化为 group_id = None。
-    db.delete_todo(&a.id).expect("delete a");
+    assert!(db.delete_todo(&a.id).expect("delete a"));
     assert_eq!(
         db.list_todos_by_date(date).expect("after delete")[0].group_id,
         None
@@ -556,12 +576,20 @@ fn reorder_and_save_todo_enforce_contiguous_and_non_singleton_group_invariants()
     for record in [&a, &b, &c] {
         db.save_todo(record).expect("save");
     }
-    db.sync_date_todos(date, &[a.clone(), b.clone(), c.clone()])
-        .expect("sync initial group");
+    db.sync_date_todos(
+        GLOBAL_WORKSPACE_KEY,
+        date,
+        &[a.clone(), b.clone(), c.clone()],
+    )
+    .expect("sync initial group");
 
     // 1. reorder_todos 传入把同组成员隔开的序列 [a, c, b] 时，必须按首次出现位置自动归拢为 [a, b, c]。
-    db.reorder_todos(date, &[a.id.clone(), c.id.clone(), b.id.clone()])
-        .expect("reorder");
+    db.reorder_todos(
+        GLOBAL_WORKSPACE_KEY,
+        date,
+        &[a.id.clone(), c.id.clone(), b.id.clone()],
+    )
+    .expect("reorder");
     let reordered = db.list_todos_by_date(date).expect("list after reorder");
     assert_eq!(texts(&reordered), vec!["a", "b", "c"]);
     assert_eq!(positions(&reordered), vec![0, 1, 2]);
@@ -582,8 +610,12 @@ fn reorder_and_save_todo_enforce_contiguous_and_non_singleton_group_invariants()
     );
 
     // 3. save_todo 跨日移动 2 人组中一条时，源日期与目标日期均不得残留单条孤儿组。
-    db.sync_date_todos(date, &[a.clone(), b.clone(), c.clone()])
-        .expect("re-sync group");
+    db.sync_date_todos(
+        GLOBAL_WORKSPACE_KEY,
+        date,
+        &[a.clone(), b.clone(), c.clone()],
+    )
+    .expect("re-sync group");
     let mut a_moved = a.clone();
     a_moved.entry_date = "2026-11-11".to_string();
     a_moved.position = 0;
@@ -602,5 +634,73 @@ fn reorder_and_save_todo_enforce_contiguous_and_non_singleton_group_invariants()
     assert_eq!(
         db.list_todos_by_date("2026-11-12").expect("lone day")[0].group_id,
         None
+    );
+}
+
+#[test]
+fn scoped_list_and_past_incomplete_queries_isolate_scopes() {
+    let db = open_test_database();
+    let ws_a = "/repo/alpha";
+    let g_past = TodoRecord::new_on(
+        "2026-10-29",
+        "g-past",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    );
+    let a_past = TodoRecord::new_on(
+        "2026-10-29",
+        "a-past",
+        TodoStatus::InProgress,
+        TodoPriority::P0,
+        0,
+    )
+    .with_workspace_key(ws_a);
+    let a_done = TodoRecord::new_on(
+        "2026-10-28",
+        "a-done",
+        TodoStatus::Done,
+        TodoPriority::P1,
+        0,
+    )
+    .with_workspace_key(ws_a);
+    let a_today = TodoRecord::new_on(
+        "2026-10-31",
+        "a-today",
+        TodoStatus::Todo,
+        TodoPriority::P2,
+        0,
+    )
+    .with_workspace_key(ws_a);
+
+    for record in [&g_past, &a_past, &a_done, &a_today] {
+        db.save_todo(record).expect("save");
+    }
+
+    let g_items = db
+        .list_todos_by_scope_date(GLOBAL_WORKSPACE_KEY, "2026-10-29")
+        .expect("global day");
+    assert_eq!(texts(&g_items), vec!["g-past"]);
+    let a_items = db
+        .list_todos_by_scope_date(ws_a, "2026-10-29")
+        .expect("ws_a day");
+    assert_eq!(texts(&a_items), vec!["a-past"]);
+    assert_eq!(a_items[0].workspace_key, ws_a);
+
+    let a_past_open = db
+        .list_past_incomplete_todos_in_scope(ws_a, "2026-10-31")
+        .expect("ws_a past incomplete");
+    assert_eq!(texts(&a_past_open), vec!["a-past"]);
+
+    let all_past_open = db
+        .list_past_incomplete_todos("2026-10-31")
+        .expect("all past incomplete");
+    assert_eq!(texts(&all_past_open), vec!["g-past", "a-past"]);
+    assert_eq!(
+        db.todo_by_id(&a_today.id)
+            .expect("by id")
+            .expect("exists")
+            .workspace_key,
+        ws_a
     );
 }

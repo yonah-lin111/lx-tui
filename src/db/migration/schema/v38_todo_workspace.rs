@@ -4,7 +4,6 @@
 /// - `workspace_key = ''` 表示全局 Todo（升级前全部存量数据默认落入全局）；
 /// - `workspace_key = '<repo_key path>'` 表示绑定到该工作区的独立 Todo；
 /// - 废弃仅按日期唯一的 `idx_todo_date_position`，改为 `(workspace_key, entry_date, position)` 唯一。
-#[allow(dead_code)] // Will be wired in v38 migration commit immediately after
 pub(in crate::db::migration) const SCHEMA_V38_TODO_WORKSPACE_INDEXES: &str = r#"
 DROP INDEX IF EXISTS idx_todo_date_position;
 DROP INDEX IF EXISTS idx_todo_date_status;

@@ -8,7 +8,9 @@ use crate::cli::EXIT_OK;
 use crate::cli::context::open_global_db;
 use crate::cli::output::Output;
 use crate::db::Database;
-use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus, new_todo_group_id, today_date};
+use crate::db::todo::{
+    GLOBAL_WORKSPACE_KEY, TodoPriority, TodoRecord, TodoStatus, new_todo_group_id, today_date,
+};
 
 use super::*;
 
@@ -256,7 +258,8 @@ fn sync_group_status(
         }
     }
     db(
-        ctx.db.sync_date_todos(entry_date, &day_todos),
+        ctx.db
+            .sync_date_todos(GLOBAL_WORKSPACE_KEY, entry_date, &day_todos),
         "failed to update todo",
     )
 }
@@ -375,7 +378,8 @@ pub(super) fn group(ctx: &Context, command: &TodoCommand) -> Result<(), String> 
     }
 
     db(
-        ctx.db.sync_date_todos(&entry_date, &day_todos),
+        ctx.db
+            .sync_date_todos(GLOBAL_WORKSPACE_KEY, &entry_date, &day_todos),
         "failed to group todos",
     )?;
     let payload = json!({
@@ -444,7 +448,8 @@ pub(super) fn ungroup(ctx: &Context, command: &TodoCommand) -> Result<(), String
         }
     }
     db(
-        ctx.db.sync_date_todos(&target.entry_date, &day_todos),
+        ctx.db
+            .sync_date_todos(GLOBAL_WORKSPACE_KEY, &target.entry_date, &day_todos),
         "failed to ungroup todo",
     )?;
     let payload = json!({
@@ -492,7 +497,10 @@ pub(super) fn reorder(ctx: &Context, command: &TodoCommand) -> Result<(), String
     for query in &command.words {
         ids.push(resolve(&todos, query)?.id.clone());
     }
-    db(ctx.db.reorder_todos(&date, &ids), "failed to reorder todos")?;
+    db(
+        ctx.db.reorder_todos(GLOBAL_WORKSPACE_KEY, &date, &ids),
+        "failed to reorder todos",
+    )?;
     let payload = json!({ "action": "reorder", "date": date, "ids": ids });
     ctx.out.emit(&payload, |_, writer| {
         writeln!(writer, "Reordered {} todos on {date}.", ids.len())
@@ -540,7 +548,8 @@ pub(super) fn rollover(ctx: &Context, command: &TodoCommand) -> Result<(), Strin
         ids
     };
     db(
-        ctx.db.rollover_todos_to_date(&ids, &target),
+        ctx.db
+            .rollover_todos_to_date(GLOBAL_WORKSPACE_KEY, &ids, &target),
         "failed to roll over todos",
     )?;
     let payload = json!({ "action": "rollover", "to": target, "count": ids.len(), "ids": ids });

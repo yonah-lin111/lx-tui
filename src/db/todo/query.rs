@@ -122,10 +122,11 @@ impl Database {
 
         let offset = page.saturating_sub(1).saturating_mul(page_size);
         let sql = format!(
-            r#"SELECT t.id, t.entry_date, t.text, t.status, t.priority, t.completed_date,
-                      t.position, t.group_id,
+            r#"SELECT t.id, t.workspace_key, t.entry_date, t.text, t.status, t.priority,
+                      t.completed_date, t.position, t.group_id,
                       (SELECT t2.text FROM todo t2
-                        WHERE t2.group_id = t.group_id
+                        WHERE t2.workspace_key = t.workspace_key
+                          AND t2.group_id = t.group_id
                         ORDER BY t2.entry_date ASC, t2.position ASC, t2.id ASC
                         LIMIT 1) AS group_label
                FROM todo t
@@ -147,7 +148,7 @@ impl Database {
             |row| {
                 Ok(TodoItemRow {
                     record: map_todo_row(row)?,
-                    group_label: row.get(8)?,
+                    group_label: row.get(9)?,
                 })
             },
         )?;
@@ -181,10 +182,11 @@ impl Database {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
 
-        let sql = r#"SELECT t.id, t.entry_date, t.text, t.status, t.priority, t.completed_date,
-                            t.position, t.group_id,
+        let sql = r#"SELECT t.id, t.workspace_key, t.entry_date, t.text, t.status, t.priority,
+                            t.completed_date, t.position, t.group_id,
                             (SELECT t2.text FROM todo t2
-                              WHERE t2.group_id = t.group_id
+                              WHERE t2.workspace_key = t.workspace_key
+                                AND t2.group_id = t.group_id
                               ORDER BY t2.entry_date ASC, t2.position ASC, t2.id ASC
                               LIMIT 1) AS group_label
                      FROM todo t
@@ -203,7 +205,7 @@ impl Database {
             |row| {
                 Ok(TodoItemRow {
                     record: map_todo_row(row)?,
-                    group_label: row.get(8)?,
+                    group_label: row.get(9)?,
                 })
             },
         )?;
@@ -339,30 +341,31 @@ impl Database {
         Ok(daily)
     }
 
-    /// 聚合组统计：只统计 `group_id` 非空的成员，标签取组内最早条目的文本。
+    /// 聚合组统计：只统计 `group_id` 非空的成员，按 `(workspace_key, group_id)` 聚合，标签取同作用域组内最早条目的文本。
     pub fn query_todo_groups(&self, filter: &TodoFilter) -> Result<Vec<TodoGroupRow>> {
         let sql = format!(
-            r#"SELECT group_id,
-                      MIN(entry_date) AS group_date,
+            r#"SELECT t.group_id,
+                      MIN(t.entry_date) AS group_date,
                       COUNT(*) AS items,
-                      COALESCE(SUM(CASE WHEN status = 'todo' THEN 1 ELSE 0 END), 0) AS open_count,
-                      COALESCE(SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END), 0) AS in_progress_count,
-                      COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS done_count,
-                      MIN(CASE priority
+                      COALESCE(SUM(CASE WHEN t.status = 'todo' THEN 1 ELSE 0 END), 0) AS open_count,
+                      COALESCE(SUM(CASE WHEN t.status = 'in_progress' THEN 1 ELSE 0 END), 0) AS in_progress_count,
+                      COALESCE(SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END), 0) AS done_count,
+                      MIN(CASE t.priority
                             WHEN 'P0' THEN 0
                             WHEN 'P2' THEN 2
                             WHEN 'P3' THEN 3
                             ELSE 1
                           END) AS priority_rank,
-                      MIN(position) AS first_position,
+                      MIN(t.position) AS first_position,
                       (SELECT t2.text FROM todo t2
-                        WHERE t2.group_id = todo.group_id
+                        WHERE t2.workspace_key = t.workspace_key
+                          AND t2.group_id = t.group_id
                         ORDER BY t2.entry_date ASC, t2.position ASC, t2.id ASC
                         LIMIT 1) AS label
-               FROM todo
-               {FILTER_WHERE} AND group_id IS NOT NULL
-               GROUP BY group_id
-               ORDER BY group_date DESC, first_position ASC"#
+               FROM todo t
+               {FILTER_WHERE} AND t.group_id IS NOT NULL
+               GROUP BY t.workspace_key, t.group_id
+               ORDER BY group_date DESC, first_position ASC, t.workspace_key ASC, t.group_id ASC"#
         );
         let mut statement = self.conn.prepare(&sql)?;
         let rows = statement.query_map(

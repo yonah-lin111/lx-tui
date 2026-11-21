@@ -84,8 +84,12 @@ fn seed_todos(db: &Database) {
         db.save_todo(record).expect("save yesterday");
     }
     // `save_todo` 会清理单成员聚合组；两条都写完后用整日同步把组关系落定。
-    db.sync_date_todos(&today, &[a, b, c, d, e])
-        .expect("sync today");
+    db.sync_date_todos(
+        crate::db::todo::GLOBAL_WORKSPACE_KEY,
+        &today,
+        &[a, b, c, d, e],
+    )
+    .expect("sync today");
 }
 
 #[tokio::test]

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::db::Database;
-use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
+use crate::db::todo::{GLOBAL_WORKSPACE_KEY, TodoPriority, TodoRecord, TodoStatus};
 
 use super::{TodoFilter, TodoPage, TodoSummary};
 
@@ -69,7 +69,8 @@ fn save_date(
     for record in &records {
         db.save_todo(record).expect("save todo");
     }
-    db.sync_date_todos(date, &records).expect("sync date");
+    db.sync_date_todos(GLOBAL_WORKSPACE_KEY, date, &records)
+        .expect("sync date");
     records
 }
 
@@ -903,4 +904,93 @@ fn home_is_empty_on_blank_database() {
     let home = db.query_todo_home("2026-11-15", 5).expect("home");
     assert_eq!((home.today_open, home.in_progress, home.overdue), (0, 0, 0));
     assert!(home.items.is_empty());
+}
+
+#[test]
+fn multi_scope_groups_isolate_group_labels_and_group_rows() {
+    let db = open_test_database();
+    let date = "2026-11-10";
+    let ws_a = "/repo/alpha";
+    let ws_b = "/repo/beta";
+    let shared_gid = "shared-gid";
+
+    let a1 = TodoRecord::new_on(date, "alpha-first", TodoStatus::Todo, TodoPriority::P1, 0)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some(shared_gid.to_string()));
+    let a2 = TodoRecord::new_on(
+        date,
+        "alpha-second",
+        TodoStatus::InProgress,
+        TodoPriority::P0,
+        1,
+    )
+    .with_workspace_key(ws_a)
+    .with_group_id(Some(shared_gid.to_string()));
+    let b1 = TodoRecord::new_on(date, "beta-first", TodoStatus::Done, TodoPriority::P2, 0)
+        .with_workspace_key(ws_b)
+        .with_group_id(Some(shared_gid.to_string()));
+    let b2 = TodoRecord::new_on(date, "beta-second", TodoStatus::Todo, TodoPriority::P3, 1)
+        .with_workspace_key(ws_b)
+        .with_group_id(Some(shared_gid.to_string()));
+    let global = TodoRecord::new_on(date, "global-solo", TodoStatus::Todo, TodoPriority::P1, 0);
+
+    for record in [&a1, &a2, &b1, &b2, &global] {
+        db.save_todo(record).expect("save");
+    }
+    db.sync_date_todos(ws_a, date, &[a1.clone(), a2.clone()])
+        .expect("sync ws_a");
+    db.sync_date_todos(ws_b, date, &[b1.clone(), b2.clone()])
+        .expect("sync ws_b");
+
+    let page = query(&db, &TodoFilter::default());
+    assert_eq!(page.total, 5);
+    for row in &page.rows {
+        match row.record.workspace_key.as_str() {
+            "/repo/alpha" => assert_eq!(row.group_label.as_deref(), Some("alpha-first")),
+            "/repo/beta" => assert_eq!(row.group_label.as_deref(), Some("beta-first")),
+            "" => assert_eq!(row.group_label, None),
+            other => panic!("unexpected workspace_key: {other}"),
+        }
+    }
+
+    let home = db.query_todo_home("2026-11-10", 10).expect("home");
+    assert_eq!(home.today_open, 4);
+    for row in &home.items {
+        if row.record.workspace_key == ws_a {
+            assert_eq!(row.group_label.as_deref(), Some("alpha-first"));
+        } else if row.record.workspace_key == ws_b {
+            assert_eq!(row.group_label.as_deref(), Some("beta-first"));
+        }
+    }
+
+    let groups = db
+        .query_todo_groups(&TodoFilter::default())
+        .expect("groups");
+    assert_eq!(
+        groups.len(),
+        2,
+        "同 group_id 跨作用域必须按 (workspace_key, group_id) 分别聚合"
+    );
+    assert_eq!(groups[0].label, "alpha-first");
+    assert_eq!(
+        (
+            groups[0].items,
+            groups[0].open,
+            groups[0].in_progress,
+            groups[0].done
+        ),
+        (2, 1, 1, 0)
+    );
+    assert_eq!(groups[0].top_priority, TodoPriority::P0);
+    assert_eq!(groups[1].label, "beta-first");
+    assert_eq!(
+        (
+            groups[1].items,
+            groups[1].open,
+            groups[1].in_progress,
+            groups[1].done
+        ),
+        (2, 1, 0, 1)
+    );
+    assert_eq!(groups[1].top_priority, TodoPriority::P2);
 }
