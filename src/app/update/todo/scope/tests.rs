@@ -724,3 +724,145 @@ fn scope_context_menu_commands_confirm_inline_sync_prompts_and_toast_in_right_pa
     assert_eq!(state.todo.view_mode(), TodoViewMode::Items);
     assert_eq!(state.todo.active_scope(), &TodoScope::Global);
 }
+
+#[test]
+fn close_workspace_preserves_explicit_workspace_unless_active_or_displayed() {
+    let path_a = "/lx-close-exp-a";
+    let path_b = "/lx-close-exp-b";
+    let path_c = "/lx-close-exp-c";
+    let mut state = two_workspace_state(path_a, path_b);
+    state.workspaces.push(Workspace::single_terminal(
+        "ws-c".into(),
+        Some(PathBuf::from(path_c)),
+    ));
+    apply_todo_list(
+        &mut state,
+        vec![
+            seeded_record("a1", path_a, "task a", TodoStatus::Todo, 0),
+            seeded_record("b1", path_b, "task b", TodoStatus::Todo, 0),
+        ],
+    );
+
+    let scope_b = TodoScope::Workspace(PathBuf::from(path_b));
+    state
+        .todo
+        .set_scope_mode(TodoScopeMode::ExplicitWorkspace(PathBuf::from(path_b)));
+    assert!(state.todo.select_scope(scope_b.clone()));
+
+    // 关闭无关后台工作区 ws-c：不得重置 ExplicitWorkspace。
+    close_workspace(&mut state, 2);
+    assert_eq!(
+        state.todo.scope_mode(),
+        &TodoScopeMode::ExplicitWorkspace(PathBuf::from(path_b))
+    );
+    assert_eq!(state.todo.active_scope(), &scope_b);
+
+    // 关闭当前激活且显示中的工作区 ws-a：重置为 FollowWorkspace 并对齐新的激活工作区 ws-b。
+    close_workspace(&mut state, 0);
+    assert_eq!(state.todo.scope_mode(), &TodoScopeMode::FollowWorkspace);
+    assert_eq!(state.todo.active_scope(), &scope_b);
+}
+
+#[test]
+fn todo_scope_label_and_rows_prefer_non_linked_primary_over_earlier_linked_worktree() {
+    use crate::app::state::WorkspaceHistoryEntry;
+
+    let open_repo = PathBuf::from("/lx-open-blog-repo");
+    let open_wt = PathBuf::from("/lx-open-blog-repo/.worktrees/feat");
+    let closed_repo = PathBuf::from("/lx-closed-blog-repo");
+    let closed_wt = PathBuf::from("/lx-closed-blog-repo/.worktrees/wt-1");
+
+    // 1. 已打开列表：linked worktree 排在手动改名的非 linked 主 checkout 之前。
+    let mut state = AppState::demo();
+    let mut wt_ws = Workspace::single_terminal("feat".into(), Some(open_wt.clone()));
+    wt_ws.git = Some(WorkspaceGit {
+        repo_root: open_repo.clone(),
+        checkout_path: open_wt,
+        is_linked: true,
+        branch: Some("feat".into()),
+        main_branch: Some("main".into()),
+    });
+    let mut main_ws = Workspace::single_terminal("MyBlog".into(), Some(open_repo.clone()));
+    main_ws.name_is_manual = true;
+    main_ws.git = Some(WorkspaceGit {
+        repo_root: open_repo.clone(),
+        checkout_path: open_repo.clone(),
+        is_linked: false,
+        branch: Some("main".into()),
+        main_branch: Some("main".into()),
+    });
+    state.workspaces = vec![wt_ws, main_ws];
+
+    // 2. 历史列表（未打开）：linked worktree 历史项排在手动改名主 checkout 历史项之前。
+    state.workspace_history.entries = vec![
+        WorkspaceHistoryEntry {
+            name: "wt-1".into(),
+            path: closed_wt,
+            exists: true,
+            name_is_manual: false,
+            position: 0,
+            trusted: true,
+            git: Some(WorkspaceGit {
+                repo_root: closed_repo.clone(),
+                checkout_path: PathBuf::from("/lx-closed-blog-repo/.worktrees/wt-1"),
+                is_linked: true,
+                branch: Some("wt-1".into()),
+                main_branch: Some("main".into()),
+            }),
+        },
+        WorkspaceHistoryEntry {
+            name: "ClosedBlog".into(),
+            path: closed_repo.clone(),
+            exists: true,
+            name_is_manual: true,
+            position: 1,
+            trusted: true,
+            git: Some(WorkspaceGit {
+                repo_root: closed_repo.clone(),
+                checkout_path: closed_repo.clone(),
+                is_linked: false,
+                branch: Some("main".into()),
+                main_branch: Some("main".into()),
+            }),
+        },
+    ];
+    apply_todo_list(
+        &mut state,
+        vec![
+            seeded_record(
+                "o1",
+                &open_repo.to_string_lossy(),
+                "open task",
+                TodoStatus::Todo,
+                0,
+            ),
+            seeded_record(
+                "c1",
+                &closed_repo.to_string_lossy(),
+                "closed task",
+                TodoStatus::Todo,
+                0,
+            ),
+        ],
+    );
+
+    let open_scope = TodoScope::Workspace(open_repo);
+    let closed_scope = TodoScope::Workspace(closed_repo);
+    assert_eq!(todo_scope_label(&state, &open_scope), "MyBlog");
+    assert_eq!(todo_scope_label(&state, &closed_scope), "ClosedBlog");
+
+    let rows = build_todo_scope_rows(&state);
+    let open_row = rows
+        .iter()
+        .find(|row| row.scope == open_scope)
+        .expect("open scope row");
+    assert_eq!(open_row.label, "MyBlog");
+    assert!(!open_row.closed);
+
+    let closed_row = rows
+        .iter()
+        .find(|row| row.scope == closed_scope)
+        .expect("closed scope row");
+    assert_eq!(closed_row.label, "ClosedBlog");
+    assert!(closed_row.closed);
+}

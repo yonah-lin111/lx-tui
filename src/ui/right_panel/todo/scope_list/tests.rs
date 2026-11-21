@@ -436,3 +436,40 @@ fn scope_list_tooltips_and_bottom_border_switch_between_views() {
     );
     assert!(bottom_ws.contains("lx-tui"), "{bottom_ws:?}");
 }
+
+#[test]
+fn search_hit_returns_none_when_panel_height_hides_header() {
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Todo;
+    assert!(toggle_todo_scope_list(&mut state));
+    assert!(apply_todo_scope_search(
+        &mut state,
+        &EditorCommand::InsertText("abc".into())
+    ));
+
+    for height in 0..=4u16 {
+        let tiny = Rect::new(0, 0, 40, height);
+        let body = super::super::body_rect(tiny);
+        assert_eq!(
+            search_char_at(tiny, &state, body.x + 2, body.y),
+            None,
+            "height={height} 时 todo::render 跳过绘制，搜索框点击不得命中"
+        );
+        assert_eq!(
+            search_drag_char_at(tiny, &state, body.x + 2),
+            None,
+            "height={height} 时 todo::render 跳过绘制，搜索框拖拽不得命中"
+        );
+    }
+
+    let visible_header = Rect::new(0, 0, 40, 5);
+    let body = super::super::body_rect(visible_header);
+    assert_eq!(
+        search_char_at(visible_header, &state, body.x + 2, body.y),
+        Some(0)
+    );
+    assert_eq!(
+        search_drag_char_at(visible_header, &state, body.x + 2),
+        Some(0)
+    );
+}

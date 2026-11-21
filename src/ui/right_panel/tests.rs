@@ -573,3 +573,92 @@ fn desktop_bottom_identity_keeps_one_dash_gap_before_collapse_when_pin_is_hidden
     );
     assert!(!row.contains("lx-tui["), "短项目名不得紧贴 `[▶]`: {row:?}");
 }
+
+#[test]
+fn todo_bottom_border_uses_manual_primary_name_and_prefers_primary_over_worktree() {
+    use crate::app::state::todo::TodoScope;
+    use crate::app::state::{WorkspaceGit, WorkspaceHistoryEntry};
+    use std::path::PathBuf;
+
+    let mut state = AppState::demo();
+    state.prompt_width = 56;
+    state.right_tab = RightTab::Todo;
+
+    let repo_root = PathBuf::from("/tmp/blog-repo");
+    let wt_path = PathBuf::from("/tmp/blog-repo/.worktrees/feat");
+    let other_path = PathBuf::from("/tmp/other-proj");
+
+    // 1) 非 linked 主工作区手动改名为 MyBlog：Todo 顶部分割线与底边框必须一致显示 MyBlog。
+    state.workspaces[0].name = "MyBlog".into();
+    state.workspaces[0].name_is_manual = true;
+    state.workspaces[0].cwd = Some(repo_root.clone());
+    state.workspaces[0].git = Some(WorkspaceGit {
+        repo_root: repo_root.clone(),
+        checkout_path: repo_root.clone(),
+        is_linked: false,
+        branch: Some("main".into()),
+        main_branch: Some("main".into()),
+    });
+    assert!(
+        state
+            .todo
+            .select_scope(TodoScope::Workspace(repo_root.clone()))
+    );
+
+    let view = view_for(&state);
+    let bottom_y = view.right_panel.bottom() - 1;
+    let divider_y = crate::tiling::pane_inner_rect(view.right_panel).y
+        + crate::ui::right_panel::prompt::geometry::PROMPT_TOOLBAR_HEIGHT;
+    let buffer = render_buffer(&state);
+    let top_divider = panel_row(&buffer, &view, divider_y);
+    let bottom = panel_row(&buffer, &view, bottom_y);
+    assert!(top_divider.contains("MyBlog"), "{top_divider:?}");
+    assert!(bottom.contains("MyBlog"), "{bottom:?}");
+    assert!(!bottom.contains("blog-repo"), "{bottom:?}");
+
+    // 2) 同 repo_key 下 linked worktree 排在主 checkout 前，且 prompt_workspace 指向其它仓库：
+    // 底边框应优先选用非 linked 主工作区，不带随机 wt: 标签。
+    let mut primary = Workspace::single_terminal("MyBlog".into(), Some(repo_root.clone()));
+    primary.name_is_manual = true;
+    primary.git = Some(WorkspaceGit {
+        repo_root: repo_root.clone(),
+        checkout_path: repo_root.clone(),
+        is_linked: false,
+        branch: Some("main".into()),
+        main_branch: Some("main".into()),
+    });
+    let mut linked = Workspace::single_terminal("feat-wt".into(), Some(wt_path.clone()));
+    linked.git = Some(WorkspaceGit {
+        repo_root: repo_root.clone(),
+        checkout_path: wt_path,
+        is_linked: true,
+        branch: Some("feat".into()),
+        main_branch: Some("main".into()),
+    });
+    let other = Workspace::single_terminal("other-proj".into(), Some(other_path));
+    state.workspaces = vec![linked, primary, other];
+    state.active_workspace = 2;
+
+    let buffer = render_buffer(&state);
+    let bottom = panel_row(&buffer, &view, bottom_y);
+    assert!(bottom.contains("MyBlog"), "{bottom:?}");
+    assert!(!bottom.contains("wt:"), "{bottom:?}");
+    assert!(!bottom.contains("feat-wt"), "{bottom:?}");
+
+    // 3) 已关闭历史工作区直接复用 todo_scope_label：显示历史手动名 + (closed)。
+    let archived = PathBuf::from("/tmp/archived-blog");
+    state.workspace_history.loaded = true;
+    state.workspace_history.entries = vec![WorkspaceHistoryEntry {
+        name: "ArchivedBlog".into(),
+        path: archived.clone(),
+        exists: false,
+        name_is_manual: true,
+        position: 0,
+        trusted: true,
+        git: None,
+    }];
+    assert!(state.todo.select_scope(TodoScope::Workspace(archived)));
+    let buffer = render_buffer(&state);
+    let bottom = panel_row(&buffer, &view, bottom_y);
+    assert!(bottom.contains("ArchivedBlog (closed)"), "{bottom:?}");
+}

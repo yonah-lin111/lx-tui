@@ -541,7 +541,13 @@ pub fn edit_input_drag_char_at(
 
 /// 滚动条几何（无溢出时为 None）；轨道覆盖列表区整高。
 pub fn scrollbar(panel: Rect, state: &AppState) -> Option<widgets::scrollbar::ScrollbarLayout> {
-    if state.right_tab != crate::app::state::RightTab::Todo || state.prompt_collapsed {
+    if panel.width <= crate::tiling::COLLAPSED_STRIP || panel.height == 0 {
+        return None;
+    }
+    let collapsed = state.prompt_collapsed
+        && state.compact_restore.is_none()
+        && state.compact_panel() != Some(crate::app::state::CompactPanel::Right);
+    if state.right_tab != crate::app::state::RightTab::Todo || collapsed {
         return None;
     }
     if state.todo.view_mode() == TodoViewMode::ScopeList {

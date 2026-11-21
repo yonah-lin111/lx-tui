@@ -327,7 +327,9 @@ fn apply_list_key(state: &mut AppState, key: TodoKey) -> bool {
             let index = state.todo.selected().unwrap_or(0);
             begin_todo_edit(state, TodoEditTarget::After(index))
         }
-        TodoKey::Esc => blur_todo(state),
+        // 列表态 Esc 留在 Todo 面板内（不切回主内容区），避免连续按 Esc 退出编辑或列表管理时误失焦；
+        // 需要主动退回主区仍可通过 `q` 或鼠标点击。
+        TodoKey::Esc => false,
         TodoKey::ToggleList => toggle_todo_scope_list(state),
         // 列表态完全移除/吞掉撤销与重做，不恢复已删除待办项。
         TodoKey::Undo | TodoKey::Redo => false,

@@ -317,12 +317,14 @@ fn route_slash_panel(state: &mut AppState, command: &EditorCommand) -> bool {
             true
         }
         EditorCommand::Newline => {
+            let chooser_open =
+                state.prompt.todo_chooser_open() || state.prompt.worktree_chooser_open();
             let confirmed = state.prompt.slash_confirm();
             if confirmed {
                 crate::app::update::flush_prompt_title_action(state);
                 crate::app::update::flush_prompt_todo_action(state);
             }
-            confirmed
+            confirmed || chooser_open
         }
         EditorCommand::Escape => state.prompt.slash_escape(),
         _ => false,
@@ -780,6 +782,10 @@ pub fn focus_prompt(state: &mut AppState) {
         state.todo_scroll_drag = None;
         state.todo_row_click = None;
         state.todo_input_drag = false;
+        state.todo.scope_list.hover = None;
+        state.todo.scope_list.scroll_drag = None;
+        state.todo.scope_list.search.clear_selection();
+        state.prompt_resize_pending = true;
     }
     state.todo_drag = None;
     state.set_focus(FocusedContainer::Prompt);

@@ -28,7 +28,7 @@ pub use scope::{
     desired_workspace_scope, enter_selected_todo_scope, enter_todo_scope,
     move_todo_scope_all_to_global, move_todo_scope_selection, open_todo_scope_menu,
     scroll_todo_scope_list, set_todo_scope_hover, set_todo_scope_scroll,
-    sync_todo_scope_with_workspace, toggle_todo_scope_list,
+    sync_todo_scope_with_workspace, todo_scope_label, toggle_todo_scope_list,
 };
 
 use crate::app::effects::Effect;
@@ -76,6 +76,12 @@ pub fn blur_todo(state: &mut AppState) -> bool {
         changed = true;
     }
     if state.todo_drag.take().is_some() {
+        changed = true;
+    }
+    if state.todo.scope_list.hover.take().is_some() {
+        changed = true;
+    }
+    if state.todo.scope_list.scroll_drag.take().is_some() {
         changed = true;
     }
     changed

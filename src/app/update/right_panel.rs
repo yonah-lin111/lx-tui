@@ -24,7 +24,12 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
     state.todo_scroll_drag = None;
     state.todo_row_click = None;
     state.todo_input_drag = false;
-    if tab != RightTab::Prompt {
+    state.todo.scope_list.hover = None;
+    state.todo.scope_list.scroll_drag = None;
+    if tab == RightTab::Prompt {
+        state.prompt_resize_pending = true;
+        state.todo.scope_list.search.clear_selection();
+    } else {
         clear_selection(state); // prompt 选区
         state.prompt.clear_panel(); // 块/斜杠/提及/引用/粘贴面板
         state.prompt_tree_hover = None; // 列表悬停行

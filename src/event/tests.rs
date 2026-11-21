@@ -36,4 +36,5 @@ mod prompt_tree;
 mod session_launch;
 mod terminal;
 mod todo;
+mod todo_scope;
 mod workspace_history;

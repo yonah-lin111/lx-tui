@@ -21,6 +21,7 @@ pub use lx::{
 
 use crate::app::overlay::Overlay;
 use crate::app::selection::{Selection, SelectionUnit};
+use crate::app::state::todo::TodoViewMode;
 use crate::app::state::{AppState, PaneKind};
 use crate::tiling::PaneId;
 
@@ -232,6 +233,9 @@ pub fn stop_active_selection_drags(state: &mut AppState) {
     {
         state.todo.clear_selection();
     }
+    if !state.todo.scope_list.search.has_selection() {
+        state.todo.scope_list.search.clear_selection();
+    }
     for workspace in &mut state.workspaces {
         if !workspace.prompt_panel.search.has_selection() {
             workspace.prompt_panel.search.clear_selection();
@@ -281,6 +285,7 @@ pub fn clear_selection(state: &mut AppState) {
     }
     state.prompt.clear_preview_selection();
     state.todo.clear_selection();
+    state.todo.scope_list.search.clear_selection();
     for workspace in &mut state.workspaces {
         workspace.prompt_panel.search.clear_selection();
         workspace.prompt_panel.pages_view.search.clear_selection();
@@ -312,7 +317,7 @@ pub fn clear_selection(state: &mut AppState) {
 /// 2. 紧凑模式下，三栏始终只有一个容器可见，仅检查当前 `compact_panel()` 对应的可见容器。
 /// 3. 无模态浮层且处于桌面三栏时，按各容器展开状态检查：
 ///    - 左栏：未折叠且处于工作区历史列表模式时，检查 `workspace_history.search`；
-///    - 右栏：未折叠时，按 `right_tab`（`Prompt` 树/页/正文与展开芯片，或 `Todo` 编辑框）检查；
+///    - 右栏：未折叠时，按 `right_tab`（`Prompt` 树/页/正文与展开芯片，或 `Todo` 列表搜索框/编辑框）检查；
 ///    - 主窗格区：未折叠时，遍历当前活动标签页中的所有可见窗格：
 ///      - `PaneView::Lx`：检查主内容区 `state.lx_selection`（含后台任务页输出区选区）；
 ///        若后台任务页打开则检查列表搜索框或详情 composer；若 `ask` 处于编辑态则检查 `ask.editor()`；
@@ -368,7 +373,11 @@ pub fn has_visible_selection(state: &AppState) -> bool {
                 }
             }
             crate::app::state::RightTab::Todo => {
-                if state
+                if state.todo.view_mode() == TodoViewMode::ScopeList {
+                    if state.todo.scope_list.search.has_selection() {
+                        return true;
+                    }
+                } else if state
                     .todo
                     .edit_input()
                     .is_some_and(|input| input.has_selection())

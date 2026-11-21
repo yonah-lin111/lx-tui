@@ -312,7 +312,7 @@ pub(crate) fn handle_mouse_drag(
     }
     if let Some(grab) = state.todo.scope_list.scroll_drag {
         if state.overlay.is_some()
-            || state.prompt_collapsed
+            || (!view.compact && state.prompt_collapsed)
             || state.right_tab != crate::app::state::RightTab::Todo
             || state.todo.view_mode() != crate::app::state::todo::TodoViewMode::ScopeList
         {
@@ -549,7 +549,7 @@ pub(crate) fn handle_mouse_drag(
     if state.todo_input_drag {
         if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
             if state.overlay.is_some()
-                || state.prompt_collapsed
+                || (!view.compact && state.prompt_collapsed)
                 || state.right_tab != crate::app::state::RightTab::Todo
             {
                 state.todo_input_drag = false;

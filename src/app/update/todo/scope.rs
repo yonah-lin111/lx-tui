@@ -85,9 +85,10 @@ pub fn build_todo_scope_rows(state: &AppState) -> Vec<TodoScopeRow> {
         if !seen_keys.insert(key_buf.clone()) {
             continue;
         }
-        let scope = TodoScope::Workspace(key_buf);
+        let scope = TodoScope::Workspace(key_buf.clone());
         let (open_count, total_count) = counts.get(&scope).copied().unwrap_or((0, 0));
-        let label = workspace_scope_label(workspace);
+        let label = preferred_open_workspace(state, &key_buf)
+            .map_or_else(|| workspace_scope_label(workspace), workspace_scope_label);
         rows.push(TodoScopeRow {
             current: *active == scope,
             scope,
@@ -112,7 +113,8 @@ pub fn build_todo_scope_rows(state: &AppState) -> Vec<TodoScopeRow> {
             continue;
         }
         seen_keys.insert(key_buf.clone());
-        let label = history_entry_label(entry, &key_buf);
+        let preferred = preferred_history_entry(state, &key_buf).unwrap_or(entry);
+        let label = history_entry_label(preferred, &key_buf);
         rows.push(TodoScopeRow {
             current: *active == scope,
             scope,
@@ -161,7 +163,6 @@ pub fn toggle_todo_scope_list(state: &mut AppState) -> bool {
         commit_todo_edit(state);
         state.todo.set_pending_g(false);
         clear_todo_transient_state(state);
-        state.todo.scope_list.return_scope = Some(state.todo.active_scope().clone());
         state.todo.scope_list.search.clear();
         state.todo.scope_list.scroll = 0;
         state.todo.set_view_mode(TodoViewMode::ScopeList);
@@ -177,7 +178,6 @@ pub fn toggle_todo_scope_list(state: &mut AppState) -> bool {
     } else {
         clear_todo_transient_state(state);
         state.todo.scope_list.search.clear_selection();
-        state.todo.scope_list.return_scope = None;
         state.todo.set_view_mode(TodoViewMode::Items);
         true
     }
@@ -192,7 +192,6 @@ pub fn enter_todo_scope(state: &mut AppState, scope: TodoScope) -> bool {
     state.todo.set_pending_g(false);
     clear_todo_transient_state(state);
     state.todo.scope_list.search.clear_selection();
-    state.todo.scope_list.return_scope = None;
     let next_mode = match &scope {
         TodoScope::Global => TodoScopeMode::PinnedGlobal,
         TodoScope::Workspace(path) => {
@@ -338,6 +337,7 @@ pub fn open_todo_scope_menu(
     state.todo_drag = None;
     state.todo_row_click = None;
     state.todo_hover = None;
+    state.todo.scope_list.hover = None;
     state.todo.scope_list.scroll_drag = None;
     let total_count = state
         .todo
@@ -378,7 +378,7 @@ pub fn clear_todo_scope_completed(state: &mut AppState, scope: &TodoScope) -> bo
     });
     crate::app::update::sync_all_bound_pages_from_todos(state);
     clamp_scope_list_viewport(state);
-    let label = scope_display_label(state, scope);
+    let label = todo_scope_label(state, scope);
     let anchor = Some(state.prompt.id());
     super::super::show_toast_at(
         state,
@@ -398,7 +398,7 @@ pub fn move_todo_scope_all_to_global(state: &mut AppState, scope: &TodoScope) ->
     if scope.is_global() {
         return false;
     }
-    let label = scope_display_label(state, scope);
+    let label = todo_scope_label(state, scope);
     let moved = state.todo.move_all_scope_todos_to_global(scope);
     if moved == 0 {
         return false;
@@ -427,7 +427,7 @@ pub fn move_todo_scope_all_to_global(state: &mut AppState, scope: &TodoScope) ->
 ///
 /// 若被清空的是当前正在查看的已关闭历史工作区，自动回退到当前跟随工作区策略（避免停留在列表外空壳）。
 pub fn clear_todo_scope_all(state: &mut AppState, scope: &TodoScope) -> bool {
-    let label = scope_display_label(state, scope);
+    let label = todo_scope_label(state, scope);
     let removed = state.todo.clear_scope_all(scope);
     if removed == 0 {
         return false;
@@ -577,23 +577,55 @@ pub(super) fn workspace_scope_label(workspace: &crate::app::state::Workspace) ->
     }
 }
 
-fn scope_display_label(state: &AppState, scope: &TodoScope) -> String {
+/// 同 `repo_key` 下优先选取非 linked 主工作区，防止先出现的 linked worktree 遮蔽手动改名。
+fn preferred_open_workspace<'a>(
+    state: &'a AppState,
+    key: &Path,
+) -> Option<&'a crate::app::state::Workspace> {
+    let mut fallback = None;
+    for ws in &state.workspaces {
+        if ws.repo_key() != Some(key) {
+            continue;
+        }
+        if !ws.git.as_ref().is_some_and(|git| git.is_linked) {
+            return Some(ws);
+        }
+        if fallback.is_none() {
+            fallback = Some(ws);
+        }
+    }
+    fallback
+}
+
+/// 同 `repo_key` 下优先选取非 linked 主历史工作区。
+fn preferred_history_entry<'a>(
+    state: &'a AppState,
+    key: &Path,
+) -> Option<&'a WorkspaceHistoryEntry> {
+    let mut fallback = None;
+    for entry in &state.workspace_history.entries {
+        if history_entry_repo_key(entry) != key {
+            continue;
+        }
+        if !entry.git.as_ref().is_some_and(|git| git.is_linked) {
+            return Some(entry);
+        }
+        if fallback.is_none() {
+            fallback = Some(entry);
+        }
+    }
+    fallback
+}
+
+/// 计算任意 Todo 作用域的短显示名：`Global`、已打开工作区短名或历史关闭工作区短名（不附带分支与 `(closed)`）。
+pub fn todo_scope_label(state: &AppState, scope: &TodoScope) -> String {
     match scope {
         TodoScope::Global => crate::ui::text::TODO_SCOPE_GLOBAL.to_string(),
         TodoScope::Workspace(path) => {
-            if let Some(ws) = state
-                .workspaces
-                .iter()
-                .find(|ws| ws.repo_key() == Some(path.as_path()))
-            {
+            if let Some(ws) = preferred_open_workspace(state, path) {
                 return workspace_scope_label(ws);
             }
-            if let Some(entry) = state
-                .workspace_history
-                .entries
-                .iter()
-                .find(|entry| history_entry_repo_key(entry) == path.as_path())
-            {
+            if let Some(entry) = preferred_history_entry(state, path) {
                 return history_entry_label(entry, path);
             }
             scope_basename(path)

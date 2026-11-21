@@ -3,7 +3,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-use crate::app::prompt::geometry::{PROMPT_TODO_TEXT_OFFSET, bound_todo_layout};
+use crate::app::prompt::geometry::bound_todo_layout;
 use crate::app::state::todo::ResolvedTodoBinding;
 use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 
@@ -76,11 +76,17 @@ fn renders_group_tree_and_collapse_button() {
     assert!(btn_cell.modifier.contains(ratatui::style::Modifier::BOLD));
     assert!(!btn_cell.modifier.contains(ratatui::style::Modifier::DIM));
 
-    // 正文区不再绘制状态框与优先级徽标，树形连接符紧贴左缘（列偏移 1）。
-    let row0 = line_string(&buf, area, area.y);
-    let row1 = line_string(&buf, area, area.y + 1);
-    assert!(row0.starts_with(" ┌─ First step"), "{row0}");
-    assert!(row1.starts_with(" └─ Second step"), "{row1}");
+    // 正文区不再绘制状态框与优先级徽标；聚合组按最宽行在容器内宽（38 列）整体水平居中，树形连线垂直对齐。
+    // 最宽行 `└─ Second step` 宽 14 列 -> 左侧留白 (38 - 14) / 2 = 12 列（x = divider.x + 12）。
+    let full_row = Rect::new(divider.x, area.y, divider.width, area.height);
+    let row0 = line_string(&buf, full_row, area.y);
+    let row1 = line_string(&buf, full_row, area.y + 1);
+    let pad = " ".repeat(12);
+    assert!(row0.starts_with(&format!("{pad}┌─ First step")), "{row0:?}");
+    assert!(
+        row1.starts_with(&format!("{pad}└─ Second step")),
+        "{row1:?}"
+    );
     assert!(!row0.contains("[~]") && !row0.contains("P0"), "{row0}");
 }
 
@@ -277,8 +283,9 @@ fn hover_cjk_wide_char_preserves_skip_and_in_progress_cyan_and_un_dimmed_collaps
     assert_eq!(status_cell.symbol(), "[");
     assert_eq!(status_cell.fg, Color::Cyan);
 
-    // 3. CJK 宽字符从 PROMPT_TODO_TEXT_OFFSET 起绘，不破坏续格 Skip 标记，保留 Cyan 前景与悬停底色。
-    let text_x = area.x + PROMPT_TODO_TEXT_OFFSET;
+    // 3. CJK 宽字符（宽 12 列）在容器内宽（38 列）水平居中（x = divider.x + (38 - 12) / 2 = 14），
+    //    不破坏续格 Skip 标记，保留 Cyan 前景与悬停底色。
+    let text_x = divider.x + (divider.width - 12) / 2;
     let first_cjk = &buf[(text_x, area.y)];
     let trailing = &buf[(text_x + 1, area.y)];
     assert_eq!(first_cjk.symbol(), "修");
@@ -289,4 +296,47 @@ fn hover_cjk_wide_char_preserves_skip_and_in_progress_cyan_and_un_dimmed_collaps
         ratatui::buffer::CellDiffOption::Skip,
         "CJK wide character trailing cell must be marked Skip so ratatui diff does not overwrite it"
     );
+}
+
+#[test]
+fn single_item_centers_horizontally_within_container_width() {
+    let panel = Rect::new(0, 0, 40, 8);
+    let divider = Rect::new(1, 5, 38, 1);
+    let area = Rect::new(1, 6, 37, 1);
+    let mut r = TodoRecord::new_on(
+        "2026-11-21",
+        "global",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    );
+    r.id = "g-1".into();
+    let resolved = ResolvedTodoBinding::Item {
+        date: "2026-11-21".into(),
+        record: r,
+    };
+    let layout = bound_todo_layout(&resolved, area.width);
+    let mut buf = Buffer::empty(panel);
+    render(
+        &mut buf,
+        &TodoBarRender {
+            panel,
+            divider,
+            area: Some(area),
+            resolved: &resolved,
+            layout: &layout,
+            scroll: 0,
+            visible_rows: 1,
+            collapsed: false,
+            focused: true,
+            hover: None,
+        },
+    );
+
+    // `global` 宽 6 列，容器内宽 38 列 -> 左右各 16 列留白（起始列 = divider.x + 16 = 17）。
+    let expected_x = divider.x + (divider.width - 6) / 2;
+    assert_eq!(buf[(expected_x, area.y)].symbol(), "g");
+    assert_eq!(buf[(expected_x + 5, area.y)].symbol(), "l");
+    assert_eq!(buf[(expected_x - 1, area.y)].symbol(), " ");
+    assert_eq!(buf[(expected_x + 6, area.y)].symbol(), " ");
 }

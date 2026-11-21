@@ -994,3 +994,37 @@ fn multi_scope_groups_isolate_group_labels_and_group_rows() {
     );
     assert_eq!(groups[1].top_priority, TodoPriority::P2);
 }
+
+#[test]
+fn query_todos_page_groups_same_date_rows_by_workspace_key() {
+    let db = open_test_database();
+    let date = "2026-11-10";
+    let ws_a = "/repo/alpha";
+    let ws_b = "/repo/beta";
+
+    let a1 = TodoRecord::new_on(date, "alpha-1", TodoStatus::Todo, TodoPriority::P1, 0)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("ga".into()));
+    let a2 = TodoRecord::new_on(date, "alpha-2", TodoStatus::Todo, TodoPriority::P1, 1)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("ga".into()));
+    let b1 = TodoRecord::new_on(date, "beta-1", TodoStatus::Todo, TodoPriority::P1, 0)
+        .with_workspace_key(ws_b)
+        .with_group_id(Some("gb".into()));
+    let b2 = TodoRecord::new_on(date, "beta-2", TodoStatus::Todo, TodoPriority::P1, 1)
+        .with_workspace_key(ws_b)
+        .with_group_id(Some("gb".into()));
+    let g1 = TodoRecord::new_on(date, "global-1", TodoStatus::Todo, TodoPriority::P1, 0);
+
+    for r in [&b1, &a1, &b2, &g1, &a2] {
+        db.save_todo(r).expect("save");
+    }
+    db.sync_date_todos(ws_a, date, &[a1, a2]).expect("sync a");
+    db.sync_date_todos(ws_b, date, &[b1, b2]).expect("sync b");
+
+    let page = query(&db, &TodoFilter::default());
+    assert_eq!(
+        page_texts(&page),
+        vec!["global-1", "alpha-1", "alpha-2", "beta-1", "beta-2"]
+    );
+}

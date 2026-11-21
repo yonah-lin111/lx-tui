@@ -597,7 +597,7 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
         }
     }
     clear_selection(state);
-    super::todo::sync_todo_scope_with_workspace(state, true);
+    super::todo::sync_todo_scope_with_workspace(state, removed_active || display_removed);
 }
 
 /// 关闭标签：至少保留一个；关闭当前标签后焦点落到同索引，越界回退末项。

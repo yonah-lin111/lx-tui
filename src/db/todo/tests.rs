@@ -704,3 +704,56 @@ fn scoped_list_and_past_incomplete_queries_isolate_scopes() {
         ws_a
     );
 }
+
+#[test]
+fn restore_todos_cross_partition_overwrite_renumbers_and_cleans_old_partition() {
+    let db = open_test_database();
+    let d1 = "2026-11-20";
+    let d2 = "2026-11-21";
+    let ws_a = "/repo/alpha";
+    let ws_b = "/repo/beta";
+    let gid = new_todo_group_id();
+
+    let a1 = TodoRecord::new_on(d1, "a1", TodoStatus::Todo, TodoPriority::P0, 0)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some(gid.clone()));
+    let a2 = TodoRecord::new_on(d1, "a2", TodoStatus::Todo, TodoPriority::P1, 1)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some(gid));
+    let a3 = TodoRecord::new_on(d1, "a3", TodoStatus::Todo, TodoPriority::P2, 2)
+        .with_workspace_key(ws_a);
+    let b1 = TodoRecord::new_on(d1, "b1", TodoStatus::Todo, TodoPriority::P1, 0)
+        .with_workspace_key(ws_b);
+
+    for r in [&a1, &a2, &a3, &b1] {
+        db.save_todo(r).expect("save");
+    }
+    db.sync_date_todos(ws_a, d1, &[a1.clone(), a2.clone(), a3.clone()])
+        .expect("sync ws_a");
+
+    // 模拟撤销恢复把原本在 (ws_a, d1) 的 a1 写回 (ws_b, d1)，同时把 a3 写回 (ws_a, d2)：
+    // 旧分区 (ws_a, d1) 必须同步重排位置并清理退化为单成员的孤儿组。
+    let mut a1_in_b = a1;
+    a1_in_b.workspace_key = ws_b.to_string();
+    a1_in_b.position = 1;
+    let mut a3_in_d2 = a3;
+    a3_in_d2.entry_date = d2.to_string();
+    a3_in_d2.position = 0;
+
+    db.restore_todos(&[a1_in_b, a3_in_d2])
+        .expect("restore cross-partition");
+
+    let left_a_d1 = db.list_todos_by_scope_date(ws_a, d1).expect("ws_a d1");
+    assert_eq!(texts(&left_a_d1), vec!["a2"]);
+    assert_eq!(positions(&left_a_d1), vec![0]);
+    assert_eq!(left_a_d1[0].group_id, None);
+
+    let new_a_d2 = db.list_todos_by_scope_date(ws_a, d2).expect("ws_a d2");
+    assert_eq!(texts(&new_a_d2), vec!["a3"]);
+    assert_eq!(positions(&new_a_d2), vec![0]);
+
+    let new_b_d1 = db.list_todos_by_scope_date(ws_b, d1).expect("ws_b d1");
+    assert_eq!(texts(&new_b_d1), vec!["b1", "a1"]);
+    assert_eq!(positions(&new_b_d1), vec![0, 1]);
+    assert_eq!(new_b_d1[1].group_id, None);
+}

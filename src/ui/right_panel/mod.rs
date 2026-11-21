@@ -251,7 +251,8 @@ fn render_todo_bottom(
             if avail < 2 {
                 return;
             }
-            let label = closed_workspace_label(state, path);
+            let label =
+                crate::app::update::todo_scope_label(state, &TodoScope::Workspace(path.clone()));
             let closed_tag = text::TODO_SCOPE_CLOSED_TAG;
             let closed_w = UnicodeWidthStr::width(closed_tag);
             if UnicodeWidthStr::width(label.as_str()).saturating_add(closed_w) <= avail {
@@ -295,36 +296,33 @@ fn todo_open_workspace_identity(
     state: &AppState,
     path: &std::path::Path,
 ) -> Option<WorkspaceIdentity> {
-    if let Some(owner) = state.workspaces.get(state.prompt_workspace())
-        && owner.repo_key() == Some(path)
-    {
-        return Some(owner.identity());
-    }
-    state
+    let primary = state.workspaces.iter().find(|ws| {
+        ws.repo_key() == Some(path) && !ws.git.as_ref().is_some_and(|git| git.is_linked)
+    });
+    let matched = state
         .workspaces
-        .iter()
-        .find(|ws| ws.repo_key() == Some(path))
-        .map(Workspace::identity)
-}
-
-fn closed_workspace_label(state: &AppState, path: &std::path::Path) -> String {
-    if let Some(entry) = state.workspace_history.entries.iter().find(|entry| {
-        let key = entry
-            .git
-            .as_ref()
-            .map(|git| git.repo_root.as_path())
-            .unwrap_or(entry.path.as_path());
-        key == path
-    }) && !entry.git.as_ref().is_some_and(|git| git.is_linked)
-        && !entry.name.trim().is_empty()
+        .get(state.prompt_workspace())
+        .filter(|ws| ws.repo_key() == Some(path))
+        .or(primary)
+        .or_else(|| {
+            state
+                .workspaces
+                .iter()
+                .find(|ws| ws.repo_key() == Some(path))
+        })?;
+    let mut identity = matched.identity();
+    let name_source = if !matched.git.as_ref().is_some_and(|git| git.is_linked) {
+        matched
+    } else {
+        primary.unwrap_or(matched)
+    };
+    if !name_source.git.as_ref().is_some_and(|git| git.is_linked)
+        && name_source.name_is_manual
+        && !name_source.name.trim().is_empty()
     {
-        return entry.name.clone();
+        identity.project = name_source.name.clone();
     }
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| path.display().to_string())
+    Some(identity)
 }
 
 #[cfg(test)]

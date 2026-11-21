@@ -829,3 +829,66 @@ fn binding_global_todo_syncs_across_scopes_and_jump_aligns_scope_and_mode() {
     );
     assert_eq!(state.todo.items()[0].id, "b-1");
 }
+
+#[test]
+fn chooser_enter_on_placeholder_consumes_newline_without_editing_prompt() {
+    // 1. `/addTodo` 切到 `Workspace (none)` 空态占位行后按 Enter：不插入换行、保持选择器打开。
+    let mut empty_ws = seed_state_with_todos();
+    empty_ws.workspaces[0].cwd = Some(PathBuf::from("/ws-empty"));
+    type_str(&mut empty_ws, "/addTodo");
+    apply_editor(&mut empty_ws, EditorCommand::Newline);
+    apply_editor(&mut empty_ws, EditorCommand::Left);
+    assert_eq!(
+        empty_ws.prompt.slash_panel().expect("chooser").kind(),
+        &SlashPanelKind::TodoChooser {
+            tab: TodoChooserTab::Workspace,
+            workspace_empty: true,
+        }
+    );
+    let before_text = empty_ws.prompt.text().to_string();
+    let before_cursor = empty_ws.prompt.cursor();
+    apply_editor(&mut empty_ws, EditorCommand::Newline);
+    assert_eq!(empty_ws.prompt.text(), before_text);
+    assert_eq!(empty_ws.prompt.cursor(), before_cursor);
+    assert!(empty_ws.prompt.todo_chooser_open());
+
+    // 2. `/addTodo` 搜索无匹配占位行按 Enter：同样消费换行、保持选择器打开。
+    type_str(&mut empty_ws, "zzz_no_match");
+    let no_match = empty_ws.prompt.slash_panel().expect("no match chooser");
+    assert!(!no_match.items()[0].selectable);
+    let before_text = empty_ws.prompt.text().to_string();
+    let before_cursor = empty_ws.prompt.cursor();
+    apply_editor(&mut empty_ws, EditorCommand::Newline);
+    assert_eq!(empty_ws.prompt.text(), before_text);
+    assert_eq!(empty_ws.prompt.cursor(), before_cursor);
+    assert!(empty_ws.prompt.todo_chooser_open());
+
+    // 3. `/gitWorkTree` 选择器处于占位行（如加载中/空列表）时按 Enter：同样不穿透插入换行。
+    let mut wt_state = AppState::demo();
+    wt_state.workspaces[0].cwd = Some(PathBuf::from("/repo"));
+    wt_state.workspaces[0].git = Some(WorkspaceGit {
+        repo_root: PathBuf::from("/repo"),
+        checkout_path: PathBuf::from("/repo"),
+        is_linked: false,
+        branch: Some("main".into()),
+        main_branch: Some("main".into()),
+    });
+    wt_state.prompt.resize(40, 12);
+    wt_state
+        .prompt
+        .set_text("&&& addTemplate --start\n\n&&& addTemplate --end");
+    wt_state
+        .prompt
+        .set_cursor_offset("&&& addTemplate --start\n".len());
+    type_str(&mut wt_state, "/gitWorkTree");
+    apply_editor(&mut wt_state, EditorCommand::Newline);
+    assert!(wt_state.prompt.worktree_chooser_open());
+    wt_state.prompt.apply_worktree_entries(Vec::new());
+    wt_state.prompt.rebuild_worktree_entries();
+    let before_text = wt_state.prompt.text().to_string();
+    let before_cursor = wt_state.prompt.cursor();
+    apply_editor(&mut wt_state, EditorCommand::Newline);
+    assert_eq!(wt_state.prompt.text(), before_text);
+    assert_eq!(wt_state.prompt.cursor(), before_cursor);
+    assert!(wt_state.prompt.worktree_chooser_open());
+}

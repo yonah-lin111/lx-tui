@@ -360,8 +360,8 @@ pub(crate) fn handle_mouse_moved(
             *dirty = true;
         }
     }
-    // 容器 tab 悬停：仅在未折叠且指针不在 toast 上时生效；离开即清空。
-    let right_tab_hover = if hovering_toast || state.prompt_collapsed {
+    // 容器 tab 悬停：仅在未折叠（或紧凑模式全屏右栏可见）且指针不在 toast 上时生效；离开即清空。
+    let right_tab_hover = if hovering_toast || (state.prompt_collapsed && !view.compact) {
         None
     } else {
         ui::right_panel::tab_at(view.right_panel, mouse.column, mouse.row)
@@ -372,7 +372,8 @@ pub(crate) fn handle_mouse_moved(
     // Todo 行悬停：仅在 Todo 面板可见时计算；指针离开或切入列表管理视图即清空。
     let todo_hover = if hovering_toast
         || state.todo_drag.is_some()
-        || state.prompt_collapsed
+        || (state.prompt_collapsed && !view.compact)
+        || view.right_panel.width == 0
         || state.right_tab != crate::app::state::RightTab::Todo
         || state.todo.view_mode() != crate::app::state::todo::TodoViewMode::Items
     {
@@ -387,7 +388,8 @@ pub(crate) fn handle_mouse_moved(
         *dirty = true;
     }
     let todo_scope_hover = if hovering_toast
-        || state.prompt_collapsed
+        || (state.prompt_collapsed && !view.compact)
+        || view.right_panel.width == 0
         || state.right_tab != crate::app::state::RightTab::Todo
         || state.todo.view_mode() != crate::app::state::todo::TodoViewMode::ScopeList
     {

@@ -112,78 +112,54 @@ impl Persistence {
                 false
             }
             // todo 写路径：单事务完成，失败只 toast（内存列表已更新，是真源）。
-            Effect::SaveTodo { record } => {
-                self.todo_write(state, |db| db.save_todo(&record));
-                false
-            }
+            Effect::SaveTodo { record } => self.todo_write(state, |db| db.save_todo(&record)),
             Effect::DeleteTodo { id } => {
-                self.todo_write(state, |db| db.delete_todo(&id).map(|_| ()));
-                false
+                self.todo_write(state, |db| db.delete_todo(&id).map(|_| ()))
             }
             Effect::RestoreTodos { records } => {
-                self.todo_write(state, |db| db.restore_todos(&records));
-                false
+                self.todo_write(state, |db| db.restore_todos(&records))
             }
             Effect::ReorderTodos {
                 workspace_key,
                 entry_date,
                 ordered_ids,
-            } => {
-                self.todo_write(state, |db| {
-                    db.reorder_todos(&workspace_key, &entry_date, &ordered_ids)
-                });
-                false
-            }
+            } => self.todo_write(state, |db| {
+                db.reorder_todos(&workspace_key, &entry_date, &ordered_ids)
+            }),
             Effect::RolloverTodos {
                 workspace_key,
                 ids,
                 target_date,
-            } => {
-                self.todo_write(state, |db| {
-                    db.rollover_todos_to_date(&workspace_key, &ids, &target_date)
-                        .map(|_| ())
-                });
-                false
-            }
+            } => self.todo_write(state, |db| {
+                db.rollover_todos_to_date(&workspace_key, &ids, &target_date)
+                    .map(|_| ())
+            }),
             Effect::SyncDateTodos {
                 workspace_key,
                 entry_date,
                 records,
-            } => {
-                self.todo_write(state, |db| {
-                    db.sync_date_todos(&workspace_key, &entry_date, &records)
-                });
-                false
-            }
+            } => self.todo_write(state, |db| {
+                db.sync_date_todos(&workspace_key, &entry_date, &records)
+            }),
             Effect::MoveTodosToScope {
                 ids,
                 target_workspace_key,
                 detach_group,
-            } => {
-                self.todo_write(state, |db| {
-                    db.move_todos_to_scope(&ids, &target_workspace_key, detach_group)
-                });
-                false
-            }
-            Effect::ClearScopeCompleted { workspace_key } => {
-                self.todo_write(state, |db| {
-                    db.clear_scope_completed(&workspace_key).map(|_| ())
-                });
-                false
-            }
+            } => self.todo_write(state, |db| {
+                db.move_todos_to_scope(&ids, &target_workspace_key, detach_group)
+            }),
+            Effect::ClearScopeCompleted { workspace_key } => self.todo_write(state, |db| {
+                db.clear_scope_completed(&workspace_key).map(|_| ())
+            }),
             Effect::ClearScopeAll { workspace_key } => {
-                self.todo_write(state, |db| db.clear_scope_all(&workspace_key).map(|_| ()));
-                false
+                self.todo_write(state, |db| db.clear_scope_all(&workspace_key).map(|_| ()))
             }
             Effect::MoveAllScopeTodosToGlobal {
                 source_workspace_key,
-            } => {
-                self.todo_write(state, |db| {
-                    db.move_all_scope_todos_to_global(&source_workspace_key)
-                        .map(|_| ())
-                });
-                false
-            }
+            } => self.todo_write(state, |db| {
+                db.move_all_scope_todos_to_global(&source_workspace_key)
+                    .map(|_| ())
+            }),
             Effect::RecordWorkspace { path, name } => {
                 self.with_db(|db| db.record_workspace_open(&path, &name));
                 self.with_db(|db| db.unhide_workspace(&path));
@@ -272,20 +248,23 @@ impl Persistence {
         }
     }
 
-    /// 执行一次 todo 写操作：失败时记录日志并提示用户（内存列表不回滚）。
+    /// 执行一次 todo 写操作：失败时记录日志并提示用户（内存列表不回滚）；
     /// 与 [`Self::with_db`] 的区别只有失败反馈：todo 写入是用户可见动作，不能静默失败。
+    /// 写失败写入错误 Toast 时返回 `true`，其余返回 `false`。
     pub(super) fn todo_write(
         &self,
         state: &mut AppState,
         operation: impl FnOnce(&Database) -> Result<()>,
-    ) {
+    ) -> bool {
         let Some(db) = self.db.as_ref() else {
-            return;
+            return false;
         };
         if let Err(error) = operation(db) {
             tracing::warn!(%error, "todo write failed");
             update::fail_todo_write(state);
+            return true;
         }
+        false
     }
 
     /// 工作区写失败提示；无数据库（只读降级）时不打扰用户。

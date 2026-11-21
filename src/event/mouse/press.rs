@@ -354,13 +354,13 @@ pub(crate) fn handle_mouse_down_left(
     {
         update::begin_prompt_resize(state);
         *dirty = true;
-    } else if !state.prompt_collapsed
+    } else if (!state.prompt_collapsed || (view.compact && view.right_panel.width > 0))
         && let Some(tab) = ui::right_panel::tab_at(view.right_panel, mouse.column, mouse.row)
     {
         if update::select_right_tab(state, tab) {
             *dirty = true;
         }
-    } else if !state.prompt_collapsed
+    } else if (!state.prompt_collapsed || (view.compact && view.right_panel.width > 0))
         && ui::right_panel::tab_row_at(view.right_panel, mouse.column, mouse.row)
     {
         // 顶边框 tab 之外的空白属于容器控件区：吞掉，不聚焦编辑器。
@@ -371,7 +371,7 @@ pub(crate) fn handle_mouse_down_left(
             *dirty = true;
         }
     } else if state.right_tab == crate::app::state::RightTab::Todo
-        && !state.prompt_collapsed
+        && (!state.prompt_collapsed || view.compact)
         && view.right_panel.contains((mouse.column, mouse.row).into())
     {
         // Todo 面板：按视图模式分别命中工具栏、搜索框/行或常规日程控件，最后空白吞掉。

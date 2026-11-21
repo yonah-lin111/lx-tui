@@ -426,3 +426,257 @@ fn cross_scope_binding_resolve_set_status_bind_candidates_and_jump() {
         Some("g-today")
     );
 }
+
+#[test]
+fn clear_selection_clears_editing_and_scope_list_search() {
+    let mut panel = TodoPanel::new();
+    assert!(!panel.clear_selection());
+
+    panel.scope_list.search = crate::app::overlay::TextInput::new("alpha");
+    panel.scope_list.search.set_selection(0, 3);
+    assert!(panel.scope_list.search.has_selection());
+    assert!(panel.clear_selection());
+    assert!(!panel.scope_list.search.has_selection());
+    assert!(!panel.clear_selection());
+
+    // 折叠态空锚点（cursor == anchor）也必须被清除，同时返回 false。
+    panel.scope_list.search.begin_selection(2);
+    assert!(!panel.clear_selection());
+    panel.scope_list.search.drag_selection(4);
+    assert!(panel.scope_list.search.has_selection());
+    assert!(panel.clear_selection());
+    assert!(!panel.scope_list.search.has_selection());
+
+    let mut edit = TodoEdit::new(None, "editing text", 0);
+    edit.input.set_selection(1, 5);
+    panel.begin_edit(edit);
+    assert!(panel.clear_selection());
+    assert!(!panel.edit_input().unwrap().has_selection());
+    assert!(!panel.clear_selection());
+}
+
+#[test]
+fn move_items_to_scope_and_move_all_to_global_remap_colliding_and_partial_groups() {
+    let mut panel = TodoPanel::new();
+    panel.set_today_date("2026-11-18");
+
+    let scope_a = TodoScope::Workspace(PathBuf::from("/ws/a"));
+    let scope_b = TodoScope::Workspace(PathBuf::from("/ws/b"));
+
+    // 1. 同日混合状态碰撞 + 跨日碰撞 + 部分拆组
+    let mut g_done_1 = item("g1", "", "2026-11-18", "g done 1", TodoStatus::Done, 0);
+    g_done_1.group_id = Some("grp-mix".into());
+    let mut g_done_2 = item("g2", "", "2026-11-18", "g done 2", TodoStatus::Done, 1);
+    g_done_2.group_id = Some("grp-mix".into());
+    let mut g_old_1 = item("g3", "", "2026-11-17", "g old 1", TodoStatus::Todo, 0);
+    g_old_1.group_id = Some("grp-xdate".into());
+    let mut g_old_2 = item("g4", "", "2026-11-17", "g old 2", TodoStatus::Todo, 1);
+    g_old_2.group_id = Some("grp-xdate".into());
+
+    let mut b_done_1 = item("b1", "/ws/b", "2026-11-18", "b1", TodoStatus::Done, 0);
+    b_done_1.group_id = Some("grp-mix".into());
+    let mut b_done_2 = item("b2", "/ws/b", "2026-11-18", "b2", TodoStatus::Done, 1);
+    b_done_2.group_id = Some("grp-mix".into());
+
+    let mut a_mix_1 = item("a1", "/ws/a", "2026-11-18", "a1", TodoStatus::Todo, 0);
+    a_mix_1.group_id = Some("grp-mix".into());
+    let mut a_mix_2 = item("a2", "/ws/a", "2026-11-18", "a2", TodoStatus::Todo, 1);
+    a_mix_2.group_id = Some("grp-mix".into());
+
+    let mut p1 = item("p1", "/ws/a", "2026-11-18", "p1", TodoStatus::Todo, 2);
+    p1.group_id = Some("grp-4".into());
+    let mut p2 = item("p2", "/ws/a", "2026-11-18", "p2", TodoStatus::Todo, 3);
+    p2.group_id = Some("grp-4".into());
+    let mut p3 = item("p3", "/ws/a", "2026-11-18", "p3", TodoStatus::Todo, 4);
+    p3.group_id = Some("grp-4".into());
+    let mut p4 = item("p4", "/ws/a", "2026-11-18", "p4", TodoStatus::Todo, 5);
+    p4.group_id = Some("grp-4".into());
+
+    let mut a_xd_1 = item(
+        "ax1",
+        "/ws/a",
+        "2026-11-18",
+        "ax1",
+        TodoStatus::InProgress,
+        6,
+    );
+    a_xd_1.group_id = Some("grp-xdate".into());
+    let mut a_xd_2 = item(
+        "ax2",
+        "/ws/a",
+        "2026-11-18",
+        "ax2",
+        TodoStatus::InProgress,
+        7,
+    );
+    a_xd_2.group_id = Some("grp-xdate".into());
+
+    panel.replace(vec![
+        g_done_1, g_done_2, g_old_1, g_old_2, b_done_1, b_done_2, a_mix_1, a_mix_2, p1, p2, p3, p4,
+        a_xd_1, a_xd_2,
+    ]);
+    assert!(panel.select_scope(scope_a.clone()));
+
+    // 移动 [a1, a2]（与 scope_b 的 grp-mix 碰撞）以及 [p1, p2]（4 人组部分拆组）。
+    assert_eq!(
+        panel.move_items_to_scope(
+            &["a1".into(), "a2".into(), "p1".into(), "p2".into()],
+            &scope_b,
+            false
+        ),
+        4
+    );
+    assert_multi_scope_invariants(&panel);
+    assert_eq!(
+        panel.items()[0].group_id.as_deref(),
+        Some("grp-4"),
+        "源侧 p3, p4 保留原组 ID"
+    );
+
+    assert!(panel.select_scope(scope_b.clone()));
+    assert_eq!(
+        panel
+            .items()
+            .iter()
+            .map(|r| (r.id.as_str(), r.group_id.as_deref(), r.status))
+            .collect::<Vec<_>>(),
+        vec![
+            ("b1", Some("grp-mix"), TodoStatus::Done),
+            ("b2", Some("grp-mix"), TodoStatus::Done),
+            ("a1", Some("grp-mix~1"), TodoStatus::Todo),
+            ("a2", Some("grp-mix~1"), TodoStatus::Todo),
+            ("p1", Some("grp-4~1"), TodoStatus::Todo),
+            ("p2", Some("grp-4~1"), TodoStatus::Todo),
+        ]
+    );
+
+    // 2. 将 scope_a 剩余条目（含与 Global 2026-11-17 同名碰撞的 grp-xdate）全部移入 Global。
+    assert_eq!(panel.move_all_scope_todos_to_global(&scope_a), 4);
+    assert_multi_scope_invariants(&panel);
+
+    assert!(panel.select_scope(TodoScope::Global));
+    assert_eq!(
+        panel
+            .items()
+            .iter()
+            .map(|r| (r.id.as_str(), r.group_id.as_deref(), r.status))
+            .collect::<Vec<_>>(),
+        vec![
+            ("g1", Some("grp-mix"), TodoStatus::Done),
+            ("g2", Some("grp-mix"), TodoStatus::Done),
+            ("p3", Some("grp-4"), TodoStatus::Todo),
+            ("p4", Some("grp-4"), TodoStatus::Todo),
+            ("ax1", Some("grp-xdate~1"), TodoStatus::InProgress),
+            ("ax2", Some("grp-xdate~1"), TodoStatus::InProgress),
+        ]
+    );
+}
+
+#[test]
+fn cross_scope_operations_invalidate_undo_slot() {
+    let mut panel = TodoPanel::new();
+    panel.set_today_date("2026-11-18");
+
+    let scope_a = TodoScope::Workspace(PathBuf::from("/ws/a"));
+    let scope_b = TodoScope::Workspace(PathBuf::from("/ws/b"));
+
+    let a1 = item("a1", "/ws/a", "2026-11-18", "a1", TodoStatus::Done, 0);
+    let a2 = item("a2", "/ws/a", "2026-11-18", "a2", TodoStatus::Todo, 1);
+    let b1 = item("b1", "/ws/b", "2026-11-18", "b1", TodoStatus::Done, 0);
+    let b2 = item("b2", "/ws/b", "2026-11-18", "b2", TodoStatus::Todo, 1);
+    panel.replace(vec![a1, a2, b1, b2]);
+    assert!(panel.select_scope(scope_a.clone()));
+
+    let seed_undo = |p: &mut TodoPanel| {
+        p.set_undo(vec![item(
+            "u",
+            "/ws/a",
+            "2026-11-18",
+            "u",
+            TodoStatus::Todo,
+            0,
+        )]);
+        assert!(p.can_undo());
+    };
+
+    // move_items_to_scope（跨作用域/非活跃作用域）失效 undo
+    seed_undo(&mut panel);
+    assert_eq!(panel.move_items_to_scope(&["b2".into()], &scope_a, true), 1);
+    assert!(!panel.can_undo());
+
+    // clear_scope_completed 失效 undo
+    seed_undo(&mut panel);
+    assert_eq!(panel.clear_scope_completed(&scope_b), 1);
+    assert!(!panel.can_undo());
+
+    // move_all_scope_todos_to_global（非活跃作用域）失效 undo
+    let scope_c = TodoScope::Workspace(PathBuf::from("/ws/c"));
+    panel.replace(vec![
+        item("a1", "/ws/a", "2026-11-18", "a1", TodoStatus::Todo, 0),
+        item("c1", "/ws/c", "2026-11-18", "c1", TodoStatus::Todo, 0),
+    ]);
+    assert_eq!(panel.active_scope(), &scope_a);
+    seed_undo(&mut panel);
+    assert_eq!(panel.move_all_scope_todos_to_global(&scope_c), 1);
+    assert!(!panel.can_undo());
+
+    // clear_scope_all（非活跃作用域）失效 undo
+    seed_undo(&mut panel);
+    assert_eq!(panel.clear_scope_all(&TodoScope::Global), 1);
+    assert!(!panel.can_undo());
+
+    // active_scope == Global 时 move_all_scope_todos_to_global 同样失效 undo
+    assert!(panel.select_scope(TodoScope::Global));
+    seed_undo(&mut panel);
+    assert_eq!(panel.move_all_scope_todos_to_global(&scope_a), 1);
+    assert!(!panel.can_undo());
+}
+
+#[test]
+fn rollover_dismissal_is_tracked_per_scope() {
+    let mut panel = TodoPanel::new();
+    panel.set_today_date("2026-11-18");
+
+    let scope_a = TodoScope::Workspace(PathBuf::from("/ws/a"));
+    let scope_b = TodoScope::Workspace(PathBuf::from("/ws/b"));
+
+    let a_past = item("ap", "/ws/a", "2026-11-17", "a past", TodoStatus::Todo, 0);
+    let b_past = item("bp", "/ws/b", "2026-11-17", "b past", TodoStatus::Todo, 0);
+    panel.replace(vec![a_past, b_past]);
+
+    assert!(panel.select_scope(scope_a.clone()));
+    assert!(panel.has_rollover_banner());
+    assert!(panel.dismiss_rollover());
+    assert!(!panel.has_rollover_banner());
+
+    // 切到 ws-b：ws-b 仍显示顺延横幅。
+    assert!(panel.select_scope(scope_b.clone()));
+    assert!(panel.has_rollover_banner());
+
+    // 切回 ws-a：ws-a 保持已忽略状态。
+    assert!(panel.select_scope(scope_a.clone()));
+    assert!(!panel.has_rollover_banner());
+
+    // 跨日后所有作用域重新允许显示顺延横幅。
+    panel.set_today_date("2026-11-19");
+    assert!(panel.has_rollover_banner());
+    assert!(panel.dismiss_rollover());
+    assert!(!panel.has_rollover_banner());
+
+    // clear_scope_all 清除该作用域的忽略记录；若再次有历史条目则重新显示。
+    assert_eq!(panel.clear_scope_all(&scope_a), 1);
+    panel.select_date("2026-11-18");
+    panel.insert(
+        0,
+        item(
+            "ap2",
+            "/ws/a",
+            "2026-11-18",
+            "a past 2",
+            TodoStatus::Todo,
+            0,
+        ),
+    );
+    panel.select_date("2026-11-19");
+    assert!(panel.has_rollover_banner());
+}

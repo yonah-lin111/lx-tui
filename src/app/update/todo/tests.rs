@@ -1015,5 +1015,24 @@ fn delete_resets_double_click_sequence_and_clamps_hover() {
     );
 }
 
+#[test]
+fn list_esc_keeps_todo_focus_and_selection_while_q_blurs() {
+    let mut state = todo_state(&["first", "second"]);
+    assert!(state.todo.select(1));
+    assert!(state.todo_focused());
+
+    // 先按一次 `g` 进入 pending_g，随后按 Esc：清理 pending_g，但焦点与选中均留在 Todo。
+    assert!(!apply_todo_key(&mut state, TodoKey::Char('g')));
+    assert!(state.todo.pending_g());
+    assert!(!apply_todo_key(&mut state, TodoKey::Esc));
+    assert!(!state.todo.pending_g(), "列表态 Esc 清理 pending_g");
+    assert!(state.todo_focused(), "列表态 Esc 不得切回主内容区");
+    assert_eq!(state.todo.selected(), Some(1), "列表态 Esc 保持当前选中项");
+
+    // 主动按 `q` 依然切回主内容区。
+    assert!(apply_todo_key(&mut state, TodoKey::Char('q')));
+    assert!(!state.todo_focused(), "q 仍释放 Todo 焦点回主区");
+}
+
 mod grouping;
 mod schedule;

@@ -569,10 +569,14 @@ pub(super) fn rollover(ctx: &Context, command: &TodoCommand) -> Result<(), Strin
                     "cannot roll over completed todo {id}; reopen it first"
                 ));
             }
+            if item.entry_date == target {
+                continue;
+            }
             if let Some(ref gid) = item.group_id {
                 for member in &todos {
                     if member.workspace_key == item.workspace_key
                         && member.entry_date == item.entry_date
+                        && member.entry_date != target
                         && member.group_id.as_deref() == Some(gid.as_str())
                         && member.status != TodoStatus::Done
                         && !ids.contains(&member.id)

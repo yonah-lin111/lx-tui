@@ -32,8 +32,8 @@ fn week_strip_and_rollover_banner_hit_and_render() {
         .map(|x| buffer[(x, divider_y)].symbol())
         .collect();
     assert!(
-        divider_text.contains("2026/10/31"),
-        "周感知带上方左侧边框包含 yyyy/mm/dd: {divider_text:?}"
+        divider_text.contains("2026/10/31 · Global"),
+        "周感知带上方左侧边框包含 yyyy/mm/dd · <ws>: {divider_text:?}"
     );
     assert!(
         divider_text.contains("< 26-01 >"),
@@ -105,14 +105,19 @@ fn week_strip_and_rollover_banner_hit_and_render() {
 fn narrow_divider_falls_back_to_plain_week_range_without_buttons() {
     let mut state = AppState::demo();
     state.todo.set_today_date("2026-10-31");
-    // 18 列内宽：能放下 `2026/10/31`（10 列）+ 间隔 + `26-01`（5 列），放不下 `< 26-01 >`（9 列）。
-    let narrow = panel(18);
+    // 25 列内宽：放不下 `2026/10/31 · Glo…`（>=17 列）+ 间隔 + `< 26-01 >`（9 列，合计 >=27 列），
+    // 能放下 `2026/10/31 · Global`（19 列）+ 间隔 + `26-01`（5 列，合计 25 列）。
+    let narrow = panel(25);
     let (buffer, _) = render_panel(&state, narrow);
     let header = crate::ui::right_panel::geometry::header_rect(narrow).expect("header");
     let divider_y = header.y + crate::ui::right_panel::geometry::PROMPT_TOOLBAR_HEIGHT;
     let divider_text: String = (narrow.x..narrow.right())
         .map(|x| buffer[(x, divider_y)].symbol())
         .collect();
+    assert!(
+        divider_text.contains("2026/10/31 · Global"),
+        "窄屏保留 yyyy/mm/dd · <ws>: {divider_text:?}"
+    );
     assert!(
         divider_text.contains("26-01") && !divider_text.contains("< 26-01 >"),
         "窄屏分割线退化为纯周跨度: {divider_text:?}"
@@ -124,10 +129,58 @@ fn narrow_divider_falls_back_to_plain_week_range_without_buttons() {
 }
 
 #[test]
+fn divider_shows_workspace_name_and_truncates_before_dropping_week_buttons() {
+    use crate::app::state::todo::TodoScope;
+    use std::path::PathBuf;
+
+    let mut state = AppState::demo();
+    let ws_path = PathBuf::from("/tmp/super-long-workspace-name");
+    state.workspaces[0].cwd = Some(ws_path.clone());
+    state.workspaces[0].git = None;
+    state.workspaces[0].name = "super-long-workspace-name".into();
+    state.workspaces[0].name_is_manual = false;
+    state.todo.set_today_date("2026-10-31");
+    state.todo.select_scope(TodoScope::Workspace(ws_path));
+
+    // 32 列内宽：能放下 `2026/10/31 · <ws>` + 间隔 + `< 26-01 >`，但 `<ws>` 需截断带省略号。
+    let medium = panel(32);
+    let (buffer, _) = render_panel(&state, medium);
+    let header = crate::ui::right_panel::geometry::header_rect(medium).expect("header");
+    let divider_y = header.y + crate::ui::right_panel::geometry::PROMPT_TOOLBAR_HEIGHT;
+    let divider_text: String = (medium.x..medium.right())
+        .map(|x| buffer[(x, divider_y)].symbol())
+        .collect();
+    assert!(
+        divider_text.contains("2026/10/31 · super-lo…"),
+        "优先截断过长工作区名以保住周翻页按钮: {divider_text:?}"
+    );
+    assert!(
+        divider_text.contains("< 26-01 >"),
+        "保留完整翻周按钮: {divider_text:?}"
+    );
+    assert!(divider_week_button_rects(medium, &state).is_some());
+
+    // 20 列内宽：隐藏周跨度，但仍保留 `2026/10/31 · super-…`。
+    let tighter = panel(20);
+    let (buffer, _) = render_panel(&state, tighter);
+    let header = crate::ui::right_panel::geometry::header_rect(tighter).expect("header");
+    let divider_y = header.y + crate::ui::right_panel::geometry::PROMPT_TOOLBAR_HEIGHT;
+    let divider_text: String = (tighter.x..tighter.right())
+        .map(|x| buffer[(x, divider_y)].symbol())
+        .collect();
+    assert!(
+        divider_text.contains("2026/10/31 · super-…"),
+        "周跨度隐藏后保留截断作用域: {divider_text:?}"
+    );
+    assert!(!divider_text.contains("26-01"), "{divider_text:?}");
+    assert!(divider_week_button_rects(tighter, &state).is_none());
+}
+
+#[test]
 fn narrow_divider_keeps_date_when_week_range_omitted() {
     let mut state = AppState::demo();
     state.todo.set_today_date("2026-10-31");
-    // 内宽处于 10..=13 区间时：放得下 `2026/10/31`（10 列），放不下周跨度 `26-01`（5 列 + 间距）。
+    // 内宽处于 10..=16 区间时：放得下 `2026/10/31`（10 列），放不下最小作用域与周跨度，保底显示日期。
     for narrow in [Rect::new(0, 0, 12, PANEL_HEIGHT), panel(12)] {
         let (buffer, _) = render_panel(&state, narrow);
         let header = crate::ui::right_panel::geometry::header_rect(narrow).expect("header");
@@ -138,6 +191,10 @@ fn narrow_divider_keeps_date_when_week_range_omitted() {
         assert!(
             divider_text.contains("2026/10/31"),
             "窄屏分割线仍应保留 yyyy/mm/dd: {divider_text:?}"
+        );
+        assert!(
+            !divider_text.contains("·"),
+            "极端窄屏省略作用域与分隔符避免重叠: {divider_text:?}"
         );
         assert!(
             !divider_text.contains("26-01"),

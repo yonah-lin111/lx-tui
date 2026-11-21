@@ -175,6 +175,7 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
         ensure_main_workspace(state, index);
     }
     super::todo::sync_todo_scope_with_workspace(state, false);
+    super::todo::refresh_move_todo_targets(state);
 }
 
 /// 若 linked 工作区所属仓库的主 checkout 尚未打开，自动在其仓库首个成员前方插入主工作区，

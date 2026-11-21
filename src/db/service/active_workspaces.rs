@@ -223,6 +223,7 @@ impl Persistence {
         }
         update::refresh_active_tab_lx_status(state);
         update::sync_mention_root(state);
+        update::sync_todo_scope_with_workspace(state, false);
         self.cached_active_workspaces = None;
         layout_changed || state.workspaces.len() > 1
     }

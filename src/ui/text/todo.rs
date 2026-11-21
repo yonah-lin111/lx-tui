@@ -29,6 +29,7 @@ pub const TODO_EMPTY: &str = "no todos yet";
 pub const TODO_EDIT_PLACEHOLDER: &str = "new todo";
 
 /// 一周快速切日带（Week Strip）与右上角翻周控件。
+pub const TODO_DIVIDER_SEP: &str = " · ";
 pub const TODO_DAY_PREV_LABEL: &str = "‹";
 pub const TODO_DAY_NEXT_LABEL: &str = "›";
 pub const TODO_WEEK_PREV_LABEL: &str = "<";

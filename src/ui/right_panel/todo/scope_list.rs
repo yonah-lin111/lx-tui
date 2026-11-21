@@ -49,8 +49,14 @@ fn scrollbar_for_count(
 
 /// 列表管理视图滚动条几何（仅 `Todo` 页且处于 `ScopeList` 视图、容器未折叠时生效）。
 pub fn scrollbar(panel: Rect, state: &AppState) -> Option<widgets::scrollbar::ScrollbarLayout> {
+    if panel.width <= crate::tiling::COLLAPSED_STRIP || panel.height == 0 {
+        return None;
+    }
+    let collapsed = state.prompt_collapsed
+        && state.compact_restore.is_none()
+        && state.compact_panel() != Some(crate::app::state::CompactPanel::Right);
     if state.right_tab != RightTab::Todo
-        || state.prompt_collapsed
+        || collapsed
         || state.todo.view_mode() != TodoViewMode::ScopeList
     {
         return None;
@@ -60,11 +66,12 @@ pub fn scrollbar(panel: Rect, state: &AppState) -> Option<widgets::scrollbar::Sc
     scrollbar_for_count(list, total, state.todo.scope_list.scroll)
 }
 
-/// 搜索框点击列对应的全文字符索引；非搜索框行或落在 `>` 前缀区返回 None。
+/// 搜索框点击列对应的全文字符索引；非搜索框行、超矮隐藏或落在 `>` 前缀区返回 None。
 pub fn search_char_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<usize> {
     if state.todo.view_mode() != TodoViewMode::ScopeList {
         return None;
     }
+    super::super::geometry::header_rect(panel)?;
     let body = super::body_rect(panel);
     if body.width == 0 || body.height == 0 || !body.contains((column, row).into()) || row != body.y
     {
@@ -74,11 +81,12 @@ pub fn search_char_at(panel: Rect, state: &AppState, column: u16, row: u16) -> O
     super::super::prompt::tree::input_char_at(body, search.text(), search.cursor(), column)
 }
 
-/// 搜索框拖拽选区时的列坐标换算（拖到左侧 `>` 前缀时钳制到 `0`，越过右缘钳制到可见末尾）。
+/// 搜索框拖拽选区时的列坐标换算（超矮隐藏返回 None；拖到左侧 `>` 前缀时钳制到 `0`，越过右缘钳制到可见末尾）。
 pub fn search_drag_char_at(panel: Rect, state: &AppState, column: u16) -> Option<usize> {
     if state.todo.view_mode() != TodoViewMode::ScopeList {
         return None;
     }
+    super::super::geometry::header_rect(panel)?;
     let body = super::body_rect(panel);
     if body.width == 0 || body.height == 0 {
         return None;

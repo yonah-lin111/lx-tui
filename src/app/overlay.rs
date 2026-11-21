@@ -848,14 +848,13 @@ impl MoveTodoDialog {
         moved
     }
 
-    /// 选中一行（越界忽略）；返回是否变化。
+    /// 选中一行（越界忽略）；保留鼠标滚动视口以免双击跳行，返回是否变化。
     pub fn select(&mut self, index: usize) -> bool {
         if index >= self.filtered_indices().len() {
             return false;
         }
-        let changed = index != self.selected || self.viewport.is_some();
+        let changed = index != self.selected;
         self.selected = index;
-        self.viewport = None;
         changed
     }
 

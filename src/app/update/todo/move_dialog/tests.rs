@@ -449,3 +449,107 @@ fn esc_clears_selection_first_and_no_match_enter_does_not_close() {
     apply_move_todo_key(&mut state, OverlayKey::Esc);
     assert!(state.overlay.is_none());
 }
+
+#[test]
+fn scrolled_row_click_preserves_viewport_and_double_click_confirms_target() {
+    use std::time::{Duration, Instant};
+
+    let path_a = "/lx-dbl-a";
+    let mut state = AppState::demo();
+    state.workspaces[0].name = "ws-a".into();
+    state.workspaces[0].cwd = Some(PathBuf::from(path_a));
+    for i in 0..6 {
+        state.workspaces.push(Workspace::single_terminal(
+            format!("target-{i}"),
+            Some(PathBuf::from(format!("/lx-dbl-{i}"))),
+        ));
+    }
+    state.workspace_history.loaded = true;
+    assert!(select_right_tab(&mut state, RightTab::Todo));
+    apply_todo_list(
+        &mut state,
+        vec![seeded_record("a1", path_a, "task", TodoStatus::Todo, 0)],
+    );
+
+    assert!(open_move_todo_dialog(&mut state, "a1".to_string()));
+    assert!(scroll_move_todo(&mut state, 2, 0, 3));
+
+    // 第一次点击第 4 行：选中第 4 行但保留 viewport=Some(2)。
+    let t0 = Instant::now();
+    assert!(!move_todo_double_click(&mut state, 4, t0));
+    assert!(set_move_todo_selection(&mut state, 4));
+    let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref() else {
+        panic!("MoveTodo stays open");
+    };
+    assert_eq!(dialog.selected, 4);
+    assert_eq!(dialog.viewport, Some(2));
+    let expected_scope = dialog.selected_target().expect("target").scope.clone();
+
+    // 窗口内第二次点击同一行：判定双击成立并确认移入第 4 行目标。
+    assert!(move_todo_double_click(
+        &mut state,
+        4,
+        t0 + Duration::from_millis(100)
+    ));
+    assert!(!set_move_todo_selection(&mut state, 4));
+    assert!(confirm_move_todo(&mut state));
+    assert!(state.overlay.is_none());
+    assert_eq!(state.todo.scope_of_id("a1"), Some(expected_scope));
+}
+
+#[test]
+fn apply_git_refresh_refreshes_open_move_todo_targets() {
+    use crate::app::update::{GitRefresh, ResolvedWorkspaceGit, apply_git_refresh};
+
+    let path_a = "/lx-git-src";
+    let repo_root = PathBuf::from("/lx-git-repo");
+    let wt_path = PathBuf::from("/lx-git-repo/.worktrees/feat");
+
+    let mut state = two_workspace_state(path_a, &wt_path.to_string_lossy());
+    state.workspace_history.loaded = true;
+    assert!(select_right_tab(&mut state, RightTab::Todo));
+    apply_todo_list(
+        &mut state,
+        vec![seeded_record("a1", path_a, "task", TodoStatus::Todo, 0)],
+    );
+
+    assert!(open_move_todo_dialog(&mut state, "a1".to_string()));
+    apply_move_todo_key(&mut state, OverlayKey::Char('l'));
+    apply_move_todo_key(&mut state, OverlayKey::Char('x'));
+
+    // git 元数据异步回流：将未解析 worktree 识别为 repo_root 的 linked checkout 并补开主工作区。
+    apply_git_refresh(
+        &mut state,
+        &wt_path,
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(WorkspaceGit {
+                repo_root: repo_root.clone(),
+                checkout_path: wt_path.clone(),
+                is_linked: true,
+                branch: Some("feat".into()),
+                main_branch: Some("main".into()),
+            }),
+            repo_root: Some(repo_root.clone()),
+            worktrees: Vec::new(),
+        }),
+    );
+
+    let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref() else {
+        panic!("MoveTodo stays open");
+    };
+    assert_eq!(dialog.query.text(), "lx");
+    assert!(
+        dialog
+            .targets
+            .iter()
+            .any(|t| t.scope == TodoScope::Workspace(repo_root.clone())),
+        "刷新后目标列表应包含归一化后的 repo_root"
+    );
+    assert!(
+        !dialog
+            .targets
+            .iter()
+            .any(|t| t.scope == TodoScope::Workspace(wt_path.clone())),
+        "未解析前的 worktree 路径应被 repo_root 替换"
+    );
+}

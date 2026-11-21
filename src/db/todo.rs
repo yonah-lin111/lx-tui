@@ -135,6 +135,19 @@ pub fn new_todo_group_id() -> String {
     new_external_id("tgrp")
 }
 
+/// 为跨作用域迁移发生碰撞或部分拆组的 `group_id` 生成确定性无冲突新 ID，
+/// 确保内存状态与数据库写入在无需额外同步的前提下产出完全一致的 `group_id`。
+pub fn resolve_collision_group_id(gid: &str, occupied: &mut BTreeSet<String>) -> String {
+    let mut seq = 1usize;
+    loop {
+        let candidate = format!("{gid}~{seq}");
+        if occupied.insert(candidate.clone()) {
+            return candidate;
+        }
+        seq += 1;
+    }
+}
+
 /// 一条 todo；内存视图与库记录同构。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TodoRecord {
@@ -485,6 +498,7 @@ impl Database {
                 .push(record);
         }
         let transaction = self.write_transaction()?;
+        let mut old_partitions: BTreeSet<(String, String)> = BTreeSet::new();
         for ((workspace_key, date), mut restored) in buckets {
             restored.sort_by_key(|record| record.position);
             transaction.execute(
@@ -504,6 +518,21 @@ impl Database {
                 } else {
                     None
                 };
+                // 若同 ID 记录已存在于其它 `(workspace_key, entry_date)` 分区，
+                // `INSERT OR REPLACE` 会静默删除旧行；记录受影响旧分区以便事务末尾重排与清理孤儿组。
+                let existing_partition: Option<(String, String)> = transaction
+                    .query_row(
+                        "SELECT workspace_key, entry_date FROM todo WHERE id = ?1",
+                        params![record.id.as_str()],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                if let Some((old_ws, old_date)) = existing_partition
+                    && (old_ws.as_str(), old_date.as_str())
+                        != (workspace_key.as_str(), date.as_str())
+                {
+                    old_partitions.insert((old_ws, old_date));
+                }
                 transaction.execute(
                     "INSERT OR REPLACE INTO todo
                          (id, workspace_key, entry_date, text, status, priority, completed_date, position, group_id, created_at_ms, updated_at_ms)
@@ -552,6 +581,10 @@ impl Database {
             let ordered = compact_grouped_ids(&transaction, &workspace_key, &date, ordered)?;
             apply_positions(&transaction, &ordered)?;
             cleanup_singleton_groups(&transaction, &workspace_key, &date)?;
+        }
+        for (old_ws, old_date) in old_partitions {
+            renumber_scope_date(&transaction, &old_ws, &old_date)?;
+            cleanup_singleton_groups(&transaction, &old_ws, &old_date)?;
         }
         transaction.commit()?;
         Ok(())

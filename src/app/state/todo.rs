@@ -8,7 +8,7 @@ pub mod group;
 pub mod schedule;
 pub mod scope;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use binding::{ResolvedTodoBinding, TodoBindCandidate};
 pub use group::TodoGroupRole;
@@ -111,8 +111,8 @@ pub struct TodoPanel {
     edit_cont_width: usize,
     /// 是否自动将选中/编辑项滚入视口（键盘移动/选中/编辑时置 true，手动滚轮/滚动条置 false）。
     follow_selected: bool,
-    /// 是否已在当前会话中忽略历史未完成顺延提醒。
-    rollover_dismissed: bool,
+    /// 当前会话中已手动忽略（或已完成）历史未完成顺延提醒的作用域集合。
+    dismissed_rollovers: BTreeSet<TodoScope>,
 }
 
 impl Default for TodoPanel {
@@ -145,7 +145,7 @@ impl TodoPanel {
             edit_text_width: 0,
             edit_cont_width: 0,
             follow_selected: true,
-            rollover_dismissed: false,
+            dismissed_rollovers: BTreeSet::new(),
         }
     }
 
@@ -394,7 +394,7 @@ impl TodoPanel {
         self.pending_g = false;
         self.item_rows.clear();
         self.follow_selected = true;
-        self.rollover_dismissed = false;
+        self.dismissed_rollovers.clear();
     }
 
     /// 内存侧位置与聚合组不变量归一。
@@ -561,11 +561,16 @@ impl TodoPanel {
         self.editing.as_mut().map(|edit| &mut edit.input)
     }
 
-    /// 清除当前编辑输入框选区（不触发视口跟随重置）。
-    pub fn clear_selection(&mut self) {
+    /// 清除当前编辑输入框与作用域列表搜索框选区（不触发视口跟随重置）；任一存在有效选区时返回 `true`。
+    pub fn clear_selection(&mut self) -> bool {
+        let mut cleared = false;
         if let Some(edit) = self.editing.as_mut() {
+            cleared |= edit.input.has_selection();
             edit.input.clear_selection();
         }
+        cleared |= self.scope_list.search.has_selection();
+        self.scope_list.search.clear_selection();
+        cleared
     }
 
     /// 在 `at` 处插入一条记录并归一位置；返回插入条目在归一化后的下标。

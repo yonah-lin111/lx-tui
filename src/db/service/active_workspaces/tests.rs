@@ -323,3 +323,72 @@ fn restore_active_workspaces_preserves_first_duplicate_layout_and_hidden_open_cu
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn restore_active_workspaces_syncs_todo_scope_to_restored_active_workspace() {
+    use crate::app::state::todo::{TodoScope, TodoScopeMode};
+    use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus, today_date};
+
+    let root = temp_dir("restore-todo-scope-sync");
+    let ws1 = root.join("ws1");
+    let ws2 = root.join("ws2");
+    std::fs::create_dir_all(&ws1).unwrap();
+    std::fs::create_dir_all(&ws2).unwrap();
+
+    let db = Database::open(&root.join("lx.db")).expect("db");
+    db.trust_workspace(&ws1, "ws1").unwrap();
+    db.trust_workspace(&ws2, "ws2").unwrap();
+
+    let today = today_date();
+    let t_global = TodoRecord::new_on(&today, "global-task", TodoStatus::Todo, TodoPriority::P1, 0);
+    let t_ws1 = TodoRecord::new_on(&today, "ws1-task", TodoStatus::Todo, TodoPriority::P1, 0)
+        .with_workspace_key(ws1.to_string_lossy().as_ref());
+    let t_ws2 = TodoRecord::new_on(&today, "ws2-task", TodoStatus::Todo, TodoPriority::P1, 0)
+        .with_workspace_key(ws2.to_string_lossy().as_ref());
+    for record in [&t_global, &t_ws1, &t_ws2] {
+        db.save_todo(record).unwrap();
+    }
+
+    db.save_active_workspaces(&PersistedActiveWorkspaces {
+        open: vec![
+            PersistedOpenWorkspace {
+                path: ws1.clone(),
+                name: "ws1".into(),
+                is_active: false,
+            },
+            PersistedOpenWorkspace {
+                path: ws2.clone(),
+                name: "ws2".into(),
+                is_active: true,
+            },
+        ],
+        groups: vec![],
+    })
+    .unwrap();
+
+    let mut persistence = Persistence::with_database(db);
+    let mut state = AppState::demo();
+    state.workspaces[0] = Workspace::single_terminal("ws1".into(), Some(ws1.clone()));
+    state.workspaces[0].prompt = None;
+
+    // 模拟 main.rs 冷启动顺序：先 load_todos（对齐 startup_cwd = ws1），再 restore_active_workspaces。
+    persistence.load_todos(&mut state);
+    assert_eq!(state.todo.active_scope(), &TodoScope::Workspace(ws1));
+
+    persistence.load_workspace_history(&mut state);
+    assert!(persistence.restore_active_workspaces(&mut state));
+    assert_eq!(state.active_workspace, 1);
+    assert_eq!(state.todo.scope_mode(), &TodoScopeMode::FollowWorkspace);
+    assert_eq!(state.todo.active_scope(), &TodoScope::Workspace(ws2));
+    assert_eq!(
+        state
+            .todo
+            .items()
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["ws2-task"]
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -131,7 +131,7 @@ impl Database {
                         LIMIT 1) AS group_label
                FROM todo t
                {FILTER_WHERE}
-               ORDER BY t.entry_date DESC, t.position ASC, t.id ASC
+               ORDER BY t.entry_date DESC, t.workspace_key ASC, t.position ASC, t.id ASC
                LIMIT ?6 OFFSET ?7"#
         );
         let mut statement = self.conn.prepare(&sql)?;

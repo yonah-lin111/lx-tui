@@ -1113,3 +1113,63 @@ fn cli_todo_rollover_respects_workspace_and_global_boundaries() {
         1
     );
 }
+
+#[test]
+fn cli_todo_rollover_by_id_skips_items_already_on_target_date() {
+    let env = CliTestEnv::new("todo-rollover-id-count");
+    let past = "2026-11-18";
+    let target = "2026-11-20";
+
+    assert_exit_ok(env.exec_raw(&["todo", "add", "--global", "On target", "--date", target]));
+    assert_exit_ok(env.exec_raw(&["todo", "add", "--global", "From past", "--date", past]));
+
+    let db = env.open_db();
+    let on_target_id = db
+        .list_todos_by_date(target)
+        .expect("target todos")
+        .into_iter()
+        .next()
+        .expect("on target")
+        .id;
+    let past_id = db
+        .list_todos_by_date(past)
+        .expect("past todos")
+        .into_iter()
+        .next()
+        .expect("past")
+        .id;
+
+    // 仅传入已在目标日期的条目：不计数、不报告为已移动。
+    let noop_json = parse_json_stdout(
+        &env.exec_captured(&[
+            "todo",
+            "rollover",
+            "--to",
+            target,
+            "--id",
+            &on_target_id,
+            "--json",
+        ])
+        .expect("rollover already-on-target"),
+    );
+    assert_eq!(noop_json["count"], 0);
+    assert_eq!(noop_json["ids"], serde_json::json!([]));
+
+    // 混传已在目标日期与历史日期条目：只计数真正顺延的条目。
+    let partial_json = parse_json_stdout(
+        &env.exec_captured(&[
+            "todo",
+            "rollover",
+            "--to",
+            target,
+            "--id",
+            &on_target_id,
+            "--id",
+            &past_id,
+            "--json",
+        ])
+        .expect("rollover mixed"),
+    );
+    assert_eq!(partial_json["count"], 1);
+    assert_eq!(partial_json["ids"], serde_json::json!([past_id]));
+}

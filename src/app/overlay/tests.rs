@@ -424,3 +424,32 @@ fn text_input_apply_edit_key_covers_word_and_history_commands() {
     assert!(input.apply_edit_key(OverlayKey::SelectAll));
     assert_eq!(input.selected_text().as_deref(), Some(all.as_str()));
 }
+
+#[test]
+fn move_todo_dialog_select_preserves_viewport_while_move_selection_clears_it() {
+    use crate::app::state::todo::TodoScope;
+
+    let targets = (0..6)
+        .map(|i| MoveTodoTarget {
+            scope: TodoScope::Workspace(PathBuf::from(format!("/ws-{i}"))),
+            label: format!("ws-{i}"),
+            closed: false,
+        })
+        .collect();
+    let mut dialog = MoveTodoDialog::new("t1".into(), TodoScope::Global, None, targets);
+
+    assert!(dialog.scroll_viewport(2, 0, 3));
+    assert_eq!(dialog.viewport, Some(2));
+
+    // 鼠标点击可见行：只改变选中行，保留滚动视口，防止双击第二下命中错行。
+    assert!(dialog.select(4));
+    assert_eq!(dialog.selected, 4);
+    assert_eq!(dialog.viewport, Some(2));
+    assert!(!dialog.select(4));
+    assert_eq!(dialog.viewport, Some(2));
+
+    // 键盘方向键移动：清空显式视口以重新跟随选中项。
+    assert!(dialog.move_selection(-1));
+    assert_eq!(dialog.selected, 3);
+    assert_eq!(dialog.viewport, None);
+}

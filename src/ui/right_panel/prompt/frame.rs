@@ -548,7 +548,7 @@ pub fn prompt_todo_body_rect(panel: Rect, state: &AppState) -> Option<Rect> {
     if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
         return None;
     }
-    let (resolved, _) = bound_todo_for_panel(panel, state)?;
+    let (resolved, layout) = bound_todo_for_panel(panel, state)?;
     if matches!(
         resolved,
         crate::app::state::todo::ResolvedTodoBinding::Missing
@@ -556,7 +556,20 @@ pub fn prompt_todo_body_rect(panel: Rect, state: &AppState) -> Option<Rect> {
         return None;
     }
     let split = prompt_split(panel, state);
-    split.todo_text
+    let todo_text = split.todo_text?;
+    if todo_text.width == 0 || todo_text.height == 0 || split.todo_visible_rows == 0 {
+        return None;
+    }
+    if layout.rows.len() <= split.todo_visible_rows
+        && let Some(divider) = split.todo_divider
+    {
+        return Some(Rect {
+            x: divider.x,
+            width: divider.width.max(todo_text.width),
+            ..todo_text
+        });
+    }
+    Some(todo_text)
 }
 
 /// 命中底部固定 Todo 栏可跳转正文区（整块内容区含状态框列，统一跳转 Todo 标签页）。

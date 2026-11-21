@@ -366,3 +366,94 @@ fn mouse_click_switches_add_todo_chooser_top_tabs() {
             .any(|item| item.label().contains("Workspace Task"))
     );
 }
+
+#[test]
+fn non_overflowing_todo_bar_hover_and_click_reach_rightmost_inner_column_while_scrollbar_column_stays_isolated()
+ {
+    let mut item = TodoRecord::new_on(
+        "2026-11-18",
+        "Rightmost hit test",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    );
+    item.id = "todo-rightmost".into();
+
+    let (mut state, geo) = bound_prompt_state(
+        PromptTodoBinding::Item("todo-rightmost".into()),
+        vec![item],
+        Rect::new(0, 0, 120, 30),
+    );
+    let split = ui::right_panel::prompt::frame::prompt_split(geo.view.right_panel, &state);
+    let divider = split.todo_divider.expect("todo divider");
+    let body = ui::right_panel::prompt::frame::prompt_todo_body_rect(geo.view.right_panel, &state)
+        .expect("body rect");
+    assert_eq!(body.width, divider.width);
+    assert_eq!(body.right(), divider.right());
+
+    let rightmost_col = divider.right() - 1;
+    let config = desktop_config();
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+    handle_terminal_event(
+        mouse(MouseEventKind::Moved, rightmost_col, body.y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert_eq!(
+        state.prompt_todo_hover,
+        Some(crate::app::state::PromptTodoHover::Body),
+        "无滚动条时最右内列悬停必须命中 Body"
+    );
+
+    click(&mut state, &geo, rightmost_col, body.y);
+    assert_eq!(state.right_tab, RightTab::Todo);
+    assert_eq!(
+        state.todo.selected_item().map(|r| r.id.as_str()),
+        Some("todo-rightmost")
+    );
+
+    // 溢出出现滚动条时，滚动条列不得触发 Body 悬停或跳转。
+    let mut todos = Vec::new();
+    for idx in 0..8 {
+        let mut r = TodoRecord::new_on(
+            "2026-11-18",
+            format!("Member {idx}"),
+            TodoStatus::Todo,
+            TodoPriority::P1,
+            idx,
+        )
+        .with_group_id(Some("tgrp-overflow".into()));
+        r.id = format!("ov-{idx}");
+        todos.push(r);
+    }
+    let (mut ov_state, ov_geo) = bound_prompt_state(
+        PromptTodoBinding::Group("tgrp-overflow".into()),
+        todos,
+        Rect::new(0, 0, 120, 14),
+    );
+    let bar =
+        ui::right_panel::prompt::frame::prompt_todo_scrollbar(ov_geo.view.right_panel, &ov_state)
+            .expect("overflow scrollbar");
+    let ov_body =
+        ui::right_panel::prompt::frame::prompt_todo_body_rect(ov_geo.view.right_panel, &ov_state)
+            .expect("overflow body");
+    assert_eq!(ov_body.right(), bar.track.x);
+
+    handle_terminal_event(
+        mouse(MouseEventKind::Moved, bar.track.x, ov_body.y),
+        &mut ov_state,
+        &mut sessions,
+        &ov_geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert_eq!(ov_state.prompt_todo_hover, None);
+    click(&mut ov_state, &ov_geo, bar.track.x, ov_body.y);
+    assert_eq!(ov_state.right_tab, RightTab::Prompt);
+}

@@ -572,3 +572,213 @@ fn restore_todos_across_multiple_scopes_isolates_buckets_and_cleans_singletons()
         vec![Some(gid.as_str()), Some(gid.as_str()), None]
     );
 }
+
+#[test]
+fn move_todos_to_scope_remaps_colliding_and_partially_split_group_ids() {
+    let db = open_test_database();
+    let d1 = "2026-11-21";
+    let d2 = "2026-11-20";
+    let ws_a = "/repo/alpha";
+    let ws_b = "/repo/beta";
+
+    // 1. 同日混合状态碰撞（ws_b 已有 Done 的 grp-mix，ws_a 移入 Todo 的 grp-mix）。
+    let b1 = TodoRecord::new_on(d1, "b-done-1", TodoStatus::Done, TodoPriority::P1, 0)
+        .with_workspace_key(ws_b)
+        .with_group_id(Some("grp-mix".into()));
+    let b2 = TodoRecord::new_on(d1, "b-done-2", TodoStatus::Done, TodoPriority::P1, 1)
+        .with_workspace_key(ws_b)
+        .with_group_id(Some("grp-mix".into()));
+    // 2. 跨日碰撞（ws_b 在 d2 已有 grp-xdate，ws_a 在 d1 有 grp-xdate）。
+    let b3 = TodoRecord::new_on(d2, "b-old-1", TodoStatus::Todo, TodoPriority::P1, 0)
+        .with_workspace_key(ws_b)
+        .with_group_id(Some("grp-xdate".into()));
+    let b4 = TodoRecord::new_on(d2, "b-old-2", TodoStatus::Todo, TodoPriority::P1, 1)
+        .with_workspace_key(ws_b)
+        .with_group_id(Some("grp-xdate".into()));
+
+    let a1 = TodoRecord::new_on(d1, "a-mix-1", TodoStatus::Todo, TodoPriority::P0, 0)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-mix".into()));
+    let a2 = TodoRecord::new_on(d1, "a-mix-2", TodoStatus::Todo, TodoPriority::P1, 1)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-mix".into()));
+    let a3 = TodoRecord::new_on(d1, "a-xd-1", TodoStatus::InProgress, TodoPriority::P1, 2)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-xdate".into()));
+    let a4 = TodoRecord::new_on(d1, "a-xd-2", TodoStatus::InProgress, TodoPriority::P1, 3)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-xdate".into()));
+
+    // 3. 部分拆组（4 人组 grp-part 仅移走 p1, p2；再单独移走 p3 且 detach_group=false）。
+    let p1 = TodoRecord::new_on(d1, "p1", TodoStatus::Todo, TodoPriority::P1, 4)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-part".into()));
+    let p2 = TodoRecord::new_on(d1, "p2", TodoStatus::Todo, TodoPriority::P1, 5)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-part".into()));
+    let p3 = TodoRecord::new_on(d1, "p3", TodoStatus::Todo, TodoPriority::P1, 6)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-part".into()));
+    let p4 = TodoRecord::new_on(d1, "p4", TodoStatus::Todo, TodoPriority::P1, 7)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-part".into()));
+
+    for r in [&b1, &b2, &b3, &b4, &a1, &a2, &a3, &a4, &p1, &p2, &p3, &p4] {
+        db.save_todo(r).expect("save");
+    }
+    db.sync_date_todos(ws_b, d1, &[b1.clone(), b2.clone()])
+        .expect("sync b d1");
+    db.sync_date_todos(ws_b, d2, &[b3.clone(), b4.clone()])
+        .expect("sync b d2");
+    db.sync_date_todos(
+        ws_a,
+        d1,
+        &[
+            a1.clone(),
+            a2.clone(),
+            a3.clone(),
+            a4.clone(),
+            p1.clone(),
+            p2.clone(),
+            p3.clone(),
+            p4.clone(),
+        ],
+    )
+    .expect("sync a d1");
+
+    db.move_todos_to_scope(
+        &[
+            a1.id.clone(),
+            a2.id.clone(),
+            a3.id.clone(),
+            a4.id.clone(),
+            p1.id.clone(),
+            p2.id.clone(),
+        ],
+        ws_b,
+        false,
+    )
+    .expect("move with collision & partial split");
+
+    let b_d1 = db.list_todos_by_scope_date(ws_b, d1).expect("b d1");
+    assert_eq!(
+        texts(&b_d1),
+        vec![
+            "b-done-1", "b-done-2", "a-mix-1", "a-mix-2", "a-xd-1", "a-xd-2", "p1", "p2"
+        ]
+    );
+    assert_eq!(
+        group_ids(&b_d1),
+        vec![
+            Some("grp-mix"),
+            Some("grp-mix"),
+            Some("grp-mix~1"),
+            Some("grp-mix~1"),
+            Some("grp-xdate~1"),
+            Some("grp-xdate~1"),
+            Some("grp-part~1"),
+            Some("grp-part~1"),
+        ]
+    );
+    assert_eq!(b_d1[0].status, TodoStatus::Done);
+    assert_eq!(b_d1[2].status, TodoStatus::Todo);
+
+    // 跨日组不被合并：query_todo_groups 仍返回 6 个独立组（ws_b 5组 + ws_a 剩余 grp-part）。
+    let groups = db
+        .query_todo_groups(&crate::db::todo::TodoFilter::default())
+        .expect("groups");
+    assert_eq!(groups.len(), 6);
+
+    // 再从剩余 2 人组 [p3, p4] 仅迁出 p3（detach_group=false）：双方均退化为孤立条目。
+    db.move_todos_to_scope(std::slice::from_ref(&p3.id), ws_b, false)
+        .expect("move single from remaining pair");
+    let a_d1_after = db.list_todos_by_scope_date(ws_a, d1).expect("a d1 after");
+    assert_eq!(texts(&a_d1_after), vec!["p4"]);
+    assert_eq!(group_ids(&a_d1_after), vec![None]);
+    let b_d1_after = db.list_todos_by_scope_date(ws_b, d1).expect("b d1 after");
+    assert_eq!(
+        b_d1_after.last().map(|r| r.id.as_str()),
+        Some(p3.id.as_str())
+    );
+    assert_eq!(b_d1_after.last().and_then(|r| r.group_id.as_deref()), None);
+}
+
+#[test]
+fn move_all_scope_todos_to_global_remaps_colliding_group_ids() {
+    let db = open_test_database();
+    let d1 = "2026-11-21";
+    let d2 = "2026-11-20";
+    let ws_a = "/repo/alpha";
+
+    let g1 = TodoRecord::new_on(d1, "g-done-1", TodoStatus::Done, TodoPriority::P1, 0)
+        .with_group_id(Some("grp-same".into()));
+    let g2 = TodoRecord::new_on(d1, "g-done-2", TodoStatus::Done, TodoPriority::P1, 1)
+        .with_group_id(Some("grp-same".into()));
+    let g3 = TodoRecord::new_on(d2, "g-old-1", TodoStatus::Todo, TodoPriority::P1, 0)
+        .with_group_id(Some("grp-xdate".into()));
+    let g4 = TodoRecord::new_on(d2, "g-old-2", TodoStatus::Todo, TodoPriority::P1, 1)
+        .with_group_id(Some("grp-xdate".into()));
+
+    let a1 = TodoRecord::new_on(d1, "a-todo-1", TodoStatus::Todo, TodoPriority::P0, 0)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-same".into()));
+    let a2 = TodoRecord::new_on(d1, "a-todo-2", TodoStatus::Todo, TodoPriority::P1, 1)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-same".into()));
+    let a3 = TodoRecord::new_on(d1, "a-xd-1", TodoStatus::InProgress, TodoPriority::P1, 2)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-xdate".into()));
+    let a4 = TodoRecord::new_on(d1, "a-xd-2", TodoStatus::InProgress, TodoPriority::P1, 3)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-xdate".into()));
+    let a5 = TodoRecord::new_on(d1, "a-ok-1", TodoStatus::Todo, TodoPriority::P2, 4)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-clean".into()));
+    let a6 = TodoRecord::new_on(d1, "a-ok-2", TodoStatus::Todo, TodoPriority::P2, 5)
+        .with_workspace_key(ws_a)
+        .with_group_id(Some("grp-clean".into()));
+
+    for r in [&g1, &g2, &g3, &g4, &a1, &a2, &a3, &a4, &a5, &a6] {
+        db.save_todo(r).expect("save");
+    }
+    db.sync_date_todos(GLOBAL_WORKSPACE_KEY, d1, &[g1, g2])
+        .expect("sync g d1");
+    db.sync_date_todos(GLOBAL_WORKSPACE_KEY, d2, &[g3, g4])
+        .expect("sync g d2");
+    db.sync_date_todos(ws_a, d1, &[a1, a2, a3, a4, a5, a6])
+        .expect("sync a d1");
+
+    assert_eq!(
+        db.move_all_scope_todos_to_global(ws_a).expect("move all"),
+        6
+    );
+
+    let g_d1 = db.list_todos_by_date(d1).expect("global d1");
+    assert_eq!(
+        texts(&g_d1),
+        vec![
+            "g-done-1", "g-done-2", "a-todo-1", "a-todo-2", "a-xd-1", "a-xd-2", "a-ok-1", "a-ok-2"
+        ]
+    );
+    assert_eq!(
+        group_ids(&g_d1),
+        vec![
+            Some("grp-same"),
+            Some("grp-same"),
+            Some("grp-same~1"),
+            Some("grp-same~1"),
+            Some("grp-xdate~1"),
+            Some("grp-xdate~1"),
+            Some("grp-clean"),
+            Some("grp-clean"),
+        ]
+    );
+    assert_eq!(g_d1[0].status, TodoStatus::Done);
+    assert_eq!(g_d1[2].status, TodoStatus::Todo);
+    assert_eq!(g_d1[4].status, TodoStatus::InProgress);
+
+    let groups = db
+        .query_todo_groups(&crate::db::todo::TodoFilter::default())
+        .expect("groups");
+    assert_eq!(groups.len(), 5);
+}

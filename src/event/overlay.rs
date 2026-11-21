@@ -718,7 +718,9 @@ pub(crate) fn open_right_click_menu(
         }
     }
     // Todo 列表：列表管理视图在作用域行上打开管理菜单；常规视图在条目上打开条目菜单，空白区域打开空白菜单。
-    if !state.prompt_collapsed && state.right_tab == RightTab::Todo {
+    if (!state.prompt_collapsed || (view.compact && view.right_panel.width > 0))
+        && state.right_tab == RightTab::Todo
+    {
         if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
             if let Some(index) =
                 ui::right_panel::todo::scope_list::row_at(view.right_panel, state, column, row)
