@@ -65,11 +65,15 @@ pub enum PromptTitleAction {
     },
 }
 
-/// `/todo` 命令与二级选择器触发后的待办动作（由 `app::update` 消费）。
+/// `/addTodo` 命令与二级选择器触发后的待办动作（由 `app::update` 消费）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptTodoAction {
-    /// 打开 TodoChooser 或按最新过滤词重算候选。
+    /// 首次打开 `/addTodo`：由 update 层判定工作区是否为空/未绑定并决定默认 Tab。
+    OpenChooser,
+    /// 过滤词变化：保持当前 Tab 不变，仅按新 query 重算候选。
     RefreshChooser(String),
+    /// 切换 Tab（鼠标点击或 `←/→`）：更新 Tab 并按当前 query 重算候选。
+    SwitchTab(crate::app::markdown::TodoChooserTab),
     /// 绑定或解绑当前编辑页 Todo（`None` 表示解绑）。
     SetBinding(Option<crate::db::PromptTodoBinding>),
 }

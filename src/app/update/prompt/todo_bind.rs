@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use ratatui::layout::Rect;
 
 use crate::app::effects::Effect;
-use crate::app::markdown::{self, SlashItem, TemplateStatus, TodoChooserEntry};
+use crate::app::markdown::{self, SlashItem, TemplateStatus, TodoChooserEntry, TodoChooserTab};
 use crate::app::prompt::geometry::{body_text_rect, bound_todo_layout, prompt_body_rect};
 use crate::app::prompt::{PromptEditing, PromptMode, PromptPageId, PromptTodoAction};
+use crate::app::state::todo::{TodoScope, TodoScopeMode};
 use crate::app::state::{AppState, PromptTodoHover, RightTab};
 use crate::db::PromptTodoBinding;
 use crate::db::todo::TodoStatus;
@@ -72,15 +73,43 @@ pub fn sync_prompt_todo_bound_flag(state: &mut AppState) {
     state.prompt.set_page_todo_bound(bound);
 }
 
-/// 消费 `Prompt` 在 `/todo` 或 `/removeTodo` 确认/过滤后登记的动作。
+/// 消费 `Prompt` 在 `/addTodo` 或 `/removeTodo` 确认/过滤/切 Tab 后登记的动作。
 pub fn flush_prompt_todo_action(state: &mut AppState) -> bool {
     let Some(action) = state.prompt.take_todo_action() else {
         return false;
     };
     match action {
+        PromptTodoAction::OpenChooser => {
+            let ws_empty = current_prompt_workspace_todos_empty(state);
+            let initial_tab = if ws_empty {
+                TodoChooserTab::Global
+            } else {
+                TodoChooserTab::Workspace
+            };
+            let items = build_todo_chooser_items_for_tab(state, initial_tab, "");
+            state
+                .prompt
+                .set_todo_chooser_state(initial_tab, ws_empty, items);
+            true
+        }
         PromptTodoAction::RefreshChooser(query) => {
-            let items = build_todo_chooser_items(state, &query);
-            state.prompt.set_todo_chooser_entries(items);
+            let Some(tab) = state.prompt.todo_chooser_tab() else {
+                return false;
+            };
+            let ws_empty = current_prompt_workspace_todos_empty(state);
+            let items = build_todo_chooser_items_for_tab(state, tab, &query);
+            state.prompt.set_todo_chooser_state(tab, ws_empty, items);
+            true
+        }
+        PromptTodoAction::SwitchTab(tab) => {
+            let query = state
+                .prompt
+                .slash_panel()
+                .map(|p| p.trigger().query.clone())
+                .unwrap_or_default();
+            let ws_empty = current_prompt_workspace_todos_empty(state);
+            let items = build_todo_chooser_items_for_tab(state, tab, &query);
+            state.prompt.set_todo_chooser_state(tab, ws_empty, items);
             true
         }
         PromptTodoAction::SetBinding(binding) => set_current_page_todo_binding(state, binding),
@@ -183,6 +212,11 @@ pub fn jump_to_current_page_bound_todo(state: &mut AppState) -> bool {
     };
     if !state.todo.jump_to_bound(&binding) {
         return false;
+    }
+    if matches!(state.todo.active_scope(), TodoScope::Workspace(_))
+        && *state.todo.active_scope() == crate::app::update::desired_workspace_scope(state)
+    {
+        state.todo.set_scope_mode(TodoScopeMode::FollowWorkspace);
     }
     state.prompt_collapsed = false;
     crate::app::update::select_right_tab(state, RightTab::Todo);
@@ -658,9 +692,36 @@ pub fn set_prompt_todo_hover(state: &mut AppState, hover: Option<PromptTodoHover
     true
 }
 
-fn build_todo_chooser_items(state: &AppState, query: &str) -> Vec<SlashItem> {
+/// 当前显示中 Prompt 所属工作区对应的 Todo 作用域；无路径绑定时返回 None。
+fn current_prompt_workspace_scope(state: &AppState) -> Option<TodoScope> {
+    state
+        .workspaces
+        .get(state.prompt_workspace())
+        .and_then(|ws| ws.repo_key())
+        .map(|p| TodoScope::Workspace(p.to_path_buf()))
+}
+
+/// 当前 Prompt 所属工作区是否未绑定或今日待办列表为空。
+fn current_prompt_workspace_todos_empty(state: &AppState) -> bool {
+    match current_prompt_workspace_scope(state) {
+        Some(scope) => state.todo.bind_candidates_for_scope(&scope).is_empty(),
+        None => true,
+    }
+}
+
+fn build_todo_chooser_items_for_tab(
+    state: &AppState,
+    tab: TodoChooserTab,
+    query: &str,
+) -> Vec<SlashItem> {
     let bound = current_editing_page_todo_binding(state);
-    let candidates = state.todo.bind_candidates();
+    let candidates = match tab {
+        TodoChooserTab::Global => state.todo.bind_candidates_for_scope(&TodoScope::Global),
+        TodoChooserTab::Workspace => match current_prompt_workspace_scope(state) {
+            Some(scope) => state.todo.bind_candidates_for_scope(&scope),
+            None => Vec::new(),
+        },
+    };
     let mut items = Vec::new();
     for candidate in &candidates {
         if !candidate.matches_query(query) {

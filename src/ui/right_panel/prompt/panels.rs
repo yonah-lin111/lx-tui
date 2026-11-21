@@ -13,7 +13,7 @@ use crate::ui::widgets::command_panel::{self, CommandItem, CommandPanelView, Pan
 mod slash;
 
 use self::slash::{SlashRow, render_slash_panel, slash_row_items};
-pub use self::slash::{slash_item_at, slash_layout, slash_panel_rect};
+pub use self::slash::{slash_item_at, slash_layout, slash_panel_rect, slash_tab_at};
 #[cfg(test)]
 use self::slash::{slash_items, slash_panel_data};
 

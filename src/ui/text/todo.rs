@@ -1,8 +1,22 @@
 //! 右侧容器 Todo 面板的全部文案。
 
 /// 工具栏按钮。
+pub const TODO_LIST_LABEL: &str = "[≡]";
+pub const TODO_BACK_LABEL: &str = "[/]";
 pub const TODO_NEW_LABEL: &str = "[+]";
 pub const TODO_SORT_LABEL: &str = "[sort]";
+
+/// 作用域列表管理视图文案。
+pub const TODO_SCOPE_GLOBAL: &str = "Global";
+pub const TODO_SCOPE_CLOSED_TAG: &str = " (closed)";
+pub const TODO_SCOPE_CURRENT_MARK: &str = " ●";
+pub const TODO_SCOPE_SEARCH_PLACEHOLDER: &str = "search workspaces…";
+pub const TODO_SCOPE_NO_MATCHES: &str = "no matching workspaces";
+
+/// `/addTodo` 顶部双 Tab 文案。
+pub const TODO_CHOOSER_TAB_WORKSPACE: &str = "Workspace";
+pub const TODO_CHOOSER_TAB_WORKSPACE_EMPTY: &str = "Workspace (none)";
+pub const TODO_CHOOSER_TAB_GLOBAL: &str = "Global";
 
 /// 状态框（三态各 3 列；`[ ]` 内含一个空格，与 markdown 任务列表口径一致）。
 pub const TODO_STATUS_TODO: &str = "[ ]";
@@ -35,12 +49,41 @@ pub fn toast_todo_rollover(count: usize) -> String {
     }
 }
 
+/// 清理某作用域已完成 Todo 后的 Toast 提示文案。
+pub fn toast_todo_cleared_completed(count: usize, label: &str) -> String {
+    if count == 1 {
+        format!("Cleared 1 completed todo in {label}")
+    } else {
+        format!("Cleared {count} completed todos in {label}")
+    }
+}
+
+/// 将某工作区全部 Todo 移入 Global 后的 Toast 提示文案。
+pub fn toast_todo_moved_all_global(count: usize, label: &str) -> String {
+    if count == 1 {
+        format!("Moved 1 todo from {label} to Global")
+    } else {
+        format!("Moved {count} todos from {label} to Global")
+    }
+}
+
+/// 清空某作用域全部 Todo 后的 Toast 提示文案。
+pub fn toast_todo_cleared_all(count: usize, label: &str) -> String {
+    if count == 1 {
+        format!("Cleared 1 todo in {label}")
+    } else {
+        format!("Cleared {count} todos in {label}")
+    }
+}
+
 /// 写库失败提示。
 pub const TOAST_TODO_SAVE_FAILED: &str = "todo save failed";
 /// 文本超出上限提示（提交前拦下，条目不会进列表）。
 pub const TOAST_TODO_TOO_LONG: &str = "todo too long (max 500 chars)";
 
 /// 工具栏按钮与日程切日/翻周控件 hover 提示。
+pub const TODO_TOOLTIP_LIST: &str = "open todo list (^l)";
+pub const TODO_TOOLTIP_BACK: &str = "back to todos (^l)";
 pub const TODO_TOOLTIP_NEW: &str = "new todo";
 pub const TODO_TOOLTIP_SORT: &str = "sort by priority";
 pub const TODO_TOOLTIP_DAY_PREV: &str = "previous day ([)";
@@ -59,6 +102,15 @@ pub const MENU_TODO_DELETE: &str = "Delete";
 pub const MENU_TODO_SORT: &str = "Sort by priority";
 pub const MENU_TITLE_TODO_ITEM: &str = "Todo";
 pub const MENU_TITLE_TODO_BLANK: &str = "Todos";
+
+/// Todo 作用域列表右键菜单项及行内二次确认文案。
+pub const MENU_TODO_SCOPE_OPEN: &str = "Open";
+pub const MENU_TODO_SCOPE_CLEAR_DONE: &str = "Clear completed";
+pub const MENU_TODO_SCOPE_MOVE_GLOBAL: &str = "Move all to Global";
+pub const MENU_TODO_SCOPE_CLEAR_ALL: &str = "Clear all todos";
+pub const MENU_CONFIRM_TODO_CLEAR_DONE: &str = "Confirm clear completed";
+pub const MENU_CONFIRM_TODO_MOVE_GLOBAL: &str = "Confirm move all to Global";
+pub const MENU_CONFIRM_TODO_CLEAR_ALL: &str = "Confirm clear all todos";
 
 #[cfg(test)]
 mod tests;

@@ -39,7 +39,7 @@ pub(super) enum SlashRow {
     },
 }
 
-/// 斜杠命令面板渲染数据：条目、高亮索引、当前已绑定项、窗口锚点/显式视口、锚点行与面板模式。
+/// 斜杠命令面板渲染数据：条目、高亮索引、当前已绑定项、窗口锚点/显式视口、锚点行、面板模式与顶部 Tab。
 pub(super) struct SlashPanelData {
     rows: Vec<SlashRow>,
     pub(super) active: usize,
@@ -50,21 +50,40 @@ pub(super) struct SlashPanelData {
     title: &'static str,
     pub(super) placeholder: bool,
     pub(super) is_todo_chooser: bool,
+    pub(super) tabs: Option<[command_panel::PanelTab<'static>; 2]>,
 }
 
 /// 斜杠命令面板渲染数据；面板未打开或光标滚出视口返回 None。
 pub(super) fn slash_panel_data(prompt: &Prompt, panel_width: u16) -> Option<SlashPanelData> {
+    use crate::app::markdown::{SlashPanelKind, TodoChooserTab};
     use unicode_width::UnicodeWidthStr;
     let panel = prompt.slash_panel()?;
     let (anchor_row, _) = prompt.cursor_cell()?;
-    let is_todo_chooser = matches!(
-        panel.kind(),
-        crate::app::markdown::SlashPanelKind::TodoChooser
-    );
+    let is_todo_chooser = matches!(panel.kind(), SlashPanelKind::TodoChooser { .. });
     let title = match panel.kind() {
-        crate::app::markdown::SlashPanelKind::Commands => text::SLASH_PANEL_TITLE,
-        crate::app::markdown::SlashPanelKind::WorktreeChooser { .. } => text::WORKTREE_PANEL_TITLE,
-        crate::app::markdown::SlashPanelKind::TodoChooser => text::TODO_PANEL_TITLE,
+        SlashPanelKind::Commands => text::SLASH_PANEL_TITLE,
+        SlashPanelKind::WorktreeChooser { .. } => text::WORKTREE_PANEL_TITLE,
+        SlashPanelKind::TodoChooser { .. } => text::TODO_PANEL_TITLE,
+    };
+    let tabs = match panel.kind() {
+        SlashPanelKind::TodoChooser {
+            tab,
+            workspace_empty,
+        } => Some([
+            command_panel::PanelTab {
+                label: if *workspace_empty {
+                    text::TODO_CHOOSER_TAB_WORKSPACE_EMPTY
+                } else {
+                    text::TODO_CHOOSER_TAB_WORKSPACE
+                },
+                active: *tab == TodoChooserTab::Workspace,
+            },
+            command_panel::PanelTab {
+                label: text::TODO_CHOOSER_TAB_GLOBAL,
+                active: *tab == TodoChooserTab::Global,
+            },
+        ]),
+        _ => None,
     };
     let placeholder = panel.items().iter().all(|item| {
         matches!(
@@ -101,6 +120,7 @@ pub(super) fn slash_panel_data(prompt: &Prompt, panel_width: u16) -> Option<Slas
         title,
         placeholder,
         is_todo_chooser,
+        tabs,
     })
 }
 
@@ -307,6 +327,7 @@ fn slash_view<'a>(
         anchor_row: data.anchor_row,
         max_height,
         title: Some(data.title),
+        tabs: data.tabs.as_ref().map(|t| &t[..]),
         right_title: None,
         footer: Some(text::COMMAND_PANEL_FOOTER),
         hide_active_marker: data.placeholder,
@@ -332,6 +353,12 @@ pub fn slash_layout(prompt: &Prompt, area: Rect) -> Option<PanelLayout> {
     let items = slash_items(&data);
     let max_height = data.is_todo_chooser.then_some(area.height / 2);
     command_panel::layout(area, &slash_view(&items, &data, max_height))
+}
+
+/// 斜杠命令面板顶边框 Tab 命中：返回被点中的 Tab 下标；面板未打开、无 Tab 或未命中返回 None。
+pub fn slash_tab_at(prompt: &Prompt, area: Rect, column: u16, row: u16) -> Option<usize> {
+    let layout = slash_layout(prompt, area)?;
+    command_panel::tab_at(&layout, column, row)
 }
 
 /// 斜杠命令面板命中：返回被点中的条目索引；面板未打开或未命中返回 None。

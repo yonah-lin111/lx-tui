@@ -224,12 +224,49 @@ impl Prompt {
         self.slash.as_ref()
     }
 
-    /// 斜杠面板是否处于 `/todo` 二级选择器模式。
+    /// 斜杠面板是否处于 `/addTodo` 二级选择器模式。
     pub fn todo_chooser_open(&self) -> bool {
         matches!(
             self.slash.as_ref().map(super::markdown::SlashPanel::kind),
-            Some(super::markdown::SlashPanelKind::TodoChooser)
+            Some(super::markdown::SlashPanelKind::TodoChooser { .. })
         )
+    }
+
+    /// 当前 `/addTodo` 二级选择器的活跃 Tab；未打开时返回 None。
+    pub fn todo_chooser_tab(&self) -> Option<markdown::TodoChooserTab> {
+        self.slash.as_ref().and_then(SlashPanel::todo_chooser_tab)
+    }
+
+    /// 切换 `/addTodo` 二级选择器到指定 Tab（已处于目标 Tab 或未打开返回 false）。
+    pub fn todo_chooser_set_tab(&mut self, tab: markdown::TodoChooserTab) -> bool {
+        let Some(current) = self.todo_chooser_tab() else {
+            return false;
+        };
+        if current == tab {
+            return false;
+        }
+        self.pending_todo_action = Some(super::PromptTodoAction::SwitchTab(tab));
+        true
+    }
+
+    /// 在 `Workspace` 与 `Global` Tab 之间翻转 `/addTodo` 二级选择器；未打开返回 false。
+    pub fn todo_chooser_toggle_tab(&mut self) -> bool {
+        let Some(current) = self.todo_chooser_tab() else {
+            return false;
+        };
+        self.todo_chooser_set_tab(current.toggle())
+    }
+
+    /// 同步 `/addTodo` 二级选择器的 Tab、工作区空态标记与候选列表（由 `update` 层计算后写入）。
+    pub fn set_todo_chooser_state(
+        &mut self,
+        tab: markdown::TodoChooserTab,
+        workspace_empty: bool,
+        items: Vec<markdown::SlashItem>,
+    ) {
+        if let Some(panel) = self.slash.as_mut() {
+            panel.set_todo_chooser_state(tab, workspace_empty, items);
+        }
     }
 
     /// 同步当前编辑页是否已绑定 Todo；变化且正在展示普通 `/` 候选时重算列表。
@@ -583,7 +620,7 @@ impl Prompt {
         true
     }
 
-    /// 打开 `/todo` 二级选择器：把当前命令行规范回显为 `/todo `，方便继续输入关键词过滤。
+    /// 打开 `/addTodo` 二级选择器：把当前命令行规范回显为 `/addTodo `，方便继续输入关键词过滤。
     fn open_todo_chooser(&mut self, trigger: markdown::SlashTrigger) -> bool {
         self.break_group();
         self.record(EditKind::Other);
@@ -599,11 +636,14 @@ impl Prompt {
         };
         self.slash = Some(SlashPanel::with_kind(
             echo,
-            markdown::SlashPanelKind::TodoChooser,
+            markdown::SlashPanelKind::TodoChooser {
+                tab: markdown::TodoChooserTab::Workspace,
+                workspace_empty: false,
+            },
             Vec::new(),
             0,
         ));
-        self.pending_todo_action = Some(super::PromptTodoAction::RefreshChooser(String::new()));
+        self.pending_todo_action = Some(super::PromptTodoAction::OpenChooser);
         true
     }
 

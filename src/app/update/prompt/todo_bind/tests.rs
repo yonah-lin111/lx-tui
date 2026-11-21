@@ -4,12 +4,13 @@ use std::path::PathBuf;
 
 use crate::app::actions::EditorCommand;
 use crate::app::effects::Effect;
-use crate::app::markdown::{SlashPanelKind, TemplateStatus};
+use crate::app::markdown::{SlashPanelKind, TemplateStatus, TodoChooserTab};
 use crate::app::prompt::{PromptEditing, PromptPageId};
-use crate::app::state::{AppState, Workspace, WorkspaceGit};
+use crate::app::state::todo::{GLOBAL_WORKSPACE_KEY, TodoScope, TodoScopeMode, TodoViewMode};
+use crate::app::state::{AppState, RightTab, Workspace, WorkspaceGit};
 use crate::app::update::{
     apply_editor, apply_prompt_tree, click_todo_status, cycle_page_template_status,
-    toggle_prompt_todo_collapsed,
+    switch_todo_chooser_tab, toggle_prompt_todo_collapsed,
 };
 use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 use crate::db::{PromptPageRecord, PromptRecord, PromptTodoBinding};
@@ -106,7 +107,13 @@ fn slash_todo_keeps_empty_line_syncs_status_and_remove_todo_unbinds() {
     apply_editor(&mut state, EditorCommand::Newline);
 
     let chooser = state.prompt.slash_panel().expect("TodoChooser open");
-    assert!(matches!(chooser.kind(), SlashPanelKind::TodoChooser));
+    assert_eq!(
+        chooser.kind(),
+        &SlashPanelKind::TodoChooser {
+            tab: TodoChooserTab::Global,
+            workspace_empty: true,
+        }
+    );
     assert_eq!(
         chooser.items().len(),
         2,
@@ -456,13 +463,369 @@ fn cursor_move_inside_add_todo_line_preserves_chooser_selection() {
     apply_editor(&mut state, EditorCommand::Down);
     assert_eq!(state.prompt.slash_panel().expect("chooser").active(), 1);
 
-    apply_editor(&mut state, EditorCommand::Left);
-    let after_left = state.prompt.slash_panel().expect("still open after Left");
-    assert!(matches!(after_left.kind(), SlashPanelKind::TodoChooser));
-    assert_eq!(after_left.active(), 1, "左移光标不得重置 TodoChooser 高亮");
+    apply_editor(&mut state, EditorCommand::LineStart);
+    let after_home = state
+        .prompt
+        .slash_panel()
+        .expect("still open after LineStart");
+    assert!(matches!(
+        after_home.kind(),
+        SlashPanelKind::TodoChooser { .. }
+    ));
+    assert_eq!(
+        after_home.active(),
+        1,
+        "行内移光标不得重置 TodoChooser 高亮"
+    );
 
+    apply_editor(&mut state, EditorCommand::LineEnd);
+    let after_end = state
+        .prompt
+        .slash_panel()
+        .expect("still open after LineEnd");
+    assert!(matches!(
+        after_end.kind(),
+        SlashPanelKind::TodoChooser { .. }
+    ));
+    assert_eq!(after_end.active(), 1, "行内移光标不得重置 TodoChooser 高亮");
+}
+
+fn seeded_scoped_record(
+    id: &str,
+    ws_key: &str,
+    date: &str,
+    text: &str,
+    status: TodoStatus,
+    pos: i64,
+) -> TodoRecord {
+    let mut record =
+        TodoRecord::new_on(date, text, status, TodoPriority::P1, pos).with_workspace_key(ws_key);
+    record.id = id.to_string();
+    record
+}
+
+#[test]
+fn add_todo_defaults_to_global_when_workspace_unbound_or_empty() {
+    // 1. 无工作区路径绑定（cwd = None, git = None）→ workspace_empty = true 且默认选中 Global。
+    let mut unbound = seed_state_with_todos();
+    unbound.workspaces[0].cwd = None;
+    unbound.workspaces[0].git = None;
+    type_str(&mut unbound, "/addTodo");
+    apply_editor(&mut unbound, EditorCommand::Newline);
+    let panel = unbound.prompt.slash_panel().expect("TodoChooser open");
+    assert_eq!(
+        panel.kind(),
+        &SlashPanelKind::TodoChooser {
+            tab: TodoChooserTab::Global,
+            workspace_empty: true,
+        }
+    );
+    assert!(
+        panel
+            .items()
+            .iter()
+            .any(|item| item.name.contains("Fix login bug"))
+    );
+
+    // 2. 工作区仅有历史日期 Todo、今日为空 → 仍判定 workspace_empty = true 并默认选中 Global。
+    let mut old_only = seed_state_with_todos();
+    old_only.workspaces[0].cwd = Some(PathBuf::from("/ws-old-only"));
+    old_only.todo.replace(vec![
+        seeded_scoped_record(
+            "g-today",
+            GLOBAL_WORKSPACE_KEY,
+            "2026-11-18",
+            "Global today task",
+            TodoStatus::Todo,
+            0,
+        ),
+        seeded_scoped_record(
+            "ws-past",
+            "/ws-old-only",
+            "2026-11-17",
+            "Yesterday workspace task",
+            TodoStatus::Todo,
+            0,
+        ),
+    ]);
+    type_str(&mut old_only, "/addTodo");
+    apply_editor(&mut old_only, EditorCommand::Newline);
+    let panel = old_only.prompt.slash_panel().expect("TodoChooser open");
+    assert_eq!(
+        panel.kind(),
+        &SlashPanelKind::TodoChooser {
+            tab: TodoChooserTab::Global,
+            workspace_empty: true,
+        }
+    );
+    assert_eq!(panel.items()[0].name, "Global today task");
+
+    // 切回 `Workspace (none)` Tab 时展示不可选今日空态占位。
+    apply_editor(&mut old_only, EditorCommand::Left);
+    let ws_tab = old_only.prompt.slash_panel().expect("still open");
+    assert_eq!(
+        ws_tab.kind(),
+        &SlashPanelKind::TodoChooser {
+            tab: TodoChooserTab::Workspace,
+            workspace_empty: true,
+        }
+    );
+    assert_eq!(ws_tab.items().len(), 1);
+    assert!(!ws_tab.items()[0].selectable);
+    assert_eq!(ws_tab.items()[0].preview, crate::ui::text::SLASH_TODO_EMPTY);
+}
+
+#[test]
+fn add_todo_defaults_to_workspace_and_typing_filter_never_auto_jumps_tab() {
+    let mut state = seed_state_with_todos();
+    state.workspaces[0].cwd = Some(PathBuf::from("/ws-a"));
+    state.todo.replace(vec![
+        seeded_scoped_record(
+            "ws-1",
+            "/ws-a",
+            "2026-11-18",
+            "Alpha workspace task",
+            TodoStatus::Todo,
+            0,
+        ),
+        seeded_scoped_record(
+            "g-1",
+            GLOBAL_WORKSPACE_KEY,
+            "2026-11-18",
+            "Beta global task",
+            TodoStatus::Todo,
+            0,
+        ),
+    ]);
+
+    type_str(&mut state, "/addTodo");
+    apply_editor(&mut state, EditorCommand::Newline);
+    let opened = state.prompt.slash_panel().expect("TodoChooser open");
+    assert_eq!(
+        opened.kind(),
+        &SlashPanelKind::TodoChooser {
+            tab: TodoChooserTab::Workspace,
+            workspace_empty: false,
+        }
+    );
+    assert_eq!(opened.items()[0].name, "Alpha workspace task");
+
+    // 输入仅在 Global 命中的关键词：停留在 Workspace Tab 并展示无匹配占位，不得自动跳走。
+    type_str(&mut state, "Beta");
+    let filtered = state.prompt.slash_panel().expect("still open");
+    assert_eq!(
+        filtered.kind(),
+        &SlashPanelKind::TodoChooser {
+            tab: TodoChooserTab::Workspace,
+            workspace_empty: false,
+        }
+    );
+    assert_eq!(filtered.items().len(), 1);
+    assert!(!filtered.items()[0].selectable);
+    assert_eq!(
+        filtered.items()[0].preview,
+        crate::ui::text::SLASH_TODO_NO_MATCH
+    );
+}
+
+#[test]
+fn add_todo_keyboard_and_mouse_tab_switch_preserve_filter_query() {
+    let mut state = seed_state_with_todos();
+    state.workspaces[0].cwd = Some(PathBuf::from("/ws-a"));
+    state.todo.replace(vec![
+        seeded_scoped_record(
+            "ws-1",
+            "/ws-a",
+            "2026-11-18",
+            "Alpha deploy",
+            TodoStatus::Todo,
+            0,
+        ),
+        seeded_scoped_record(
+            "ws-2",
+            "/ws-a",
+            "2026-11-18",
+            "Workspace cleanup",
+            TodoStatus::Todo,
+            1,
+        ),
+        seeded_scoped_record(
+            "g-1",
+            GLOBAL_WORKSPACE_KEY,
+            "2026-11-18",
+            "Global deploy",
+            TodoStatus::InProgress,
+            0,
+        ),
+        seeded_scoped_record(
+            "g-2",
+            GLOBAL_WORKSPACE_KEY,
+            "2026-11-18",
+            "Global notes",
+            TodoStatus::Todo,
+            1,
+        ),
+    ]);
+
+    type_str(&mut state, "/addTodo");
+    apply_editor(&mut state, EditorCommand::Newline);
+    type_str(&mut state, "deploy");
+
+    // 已经在 Workspace Tab 时按 Left 应消费按键且保持不动。
+    apply_editor(&mut state, EditorCommand::Left);
+    let on_ws = state.prompt.slash_panel().expect("chooser");
+    assert_eq!(on_ws.todo_chooser_tab(), Some(TodoChooserTab::Workspace));
+    assert_eq!(on_ws.trigger().query, "deploy");
+    assert_eq!(on_ws.items().len(), 1);
+    assert_eq!(on_ws.items()[0].name, "Alpha deploy");
+
+    // Right 切换到 Global，保留过滤词 `deploy`。
     apply_editor(&mut state, EditorCommand::Right);
-    let after_right = state.prompt.slash_panel().expect("still open after Right");
-    assert!(matches!(after_right.kind(), SlashPanelKind::TodoChooser));
-    assert_eq!(after_right.active(), 1, "右移光标不得重置 TodoChooser 高亮");
+    let on_global = state.prompt.slash_panel().expect("chooser");
+    assert_eq!(on_global.todo_chooser_tab(), Some(TodoChooserTab::Global));
+    assert_eq!(on_global.trigger().query, "deploy");
+    assert_eq!(on_global.items().len(), 1);
+    assert_eq!(on_global.items()[0].name, "Global deploy");
+
+    // 已经在 Global Tab 时按 Right 消费按键且不破坏 `/addTodo` 行。
+    apply_editor(&mut state, EditorCommand::Right);
+    assert_eq!(
+        state.prompt.todo_chooser_tab(),
+        Some(TodoChooserTab::Global)
+    );
+
+    // Left 切回 Workspace，再通过鼠标 Tab 切换函数切到 Global。
+    apply_editor(&mut state, EditorCommand::Left);
+    assert_eq!(
+        state.prompt.todo_chooser_tab(),
+        Some(TodoChooserTab::Workspace)
+    );
+    assert!(switch_todo_chooser_tab(&mut state, 1));
+    assert!(!switch_todo_chooser_tab(&mut state, 1));
+    assert!(!switch_todo_chooser_tab(&mut state, 2));
+    let after_click = state.prompt.slash_panel().expect("chooser");
+    assert_eq!(after_click.todo_chooser_tab(), Some(TodoChooserTab::Global));
+    assert_eq!(after_click.trigger().query, "deploy");
+    assert_eq!(after_click.items()[0].name, "Global deploy");
+}
+
+#[test]
+fn binding_global_todo_syncs_across_scopes_and_jump_aligns_scope_and_mode() {
+    let mut state = seed_state_with_todos();
+    state.workspaces[0].cwd = Some(PathBuf::from("/ws-a"));
+    let mut ws_b = Workspace::single_terminal("ws-b".into(), Some(PathBuf::from("/ws-b")));
+    ws_b.cwd = Some(PathBuf::from("/ws-b"));
+    state.workspaces.push(ws_b);
+
+    state.todo.set_today_date("2026-11-18");
+    let _ = state.todo.select_date("2026-11-18");
+    let _ = state
+        .todo
+        .select_scope(TodoScope::Workspace(PathBuf::from("/ws-a")));
+    state.todo.replace(vec![
+        seeded_scoped_record(
+            "ws-1",
+            "/ws-a",
+            "2026-11-18",
+            "Workspace task",
+            TodoStatus::Todo,
+            0,
+        ),
+        seeded_scoped_record(
+            "g-1",
+            GLOBAL_WORKSPACE_KEY,
+            "2026-11-18",
+            "Global task",
+            TodoStatus::InProgress,
+            0,
+        ),
+        seeded_scoped_record(
+            "b-1",
+            "/ws-b",
+            "2026-11-18",
+            "Other workspace task",
+            TodoStatus::Done,
+            0,
+        ),
+    ]);
+    assert!(crate::app::update::edit_prompt_item(&mut state, 0, 10));
+
+    // 通过 `/addTodo` 切到 Global Tab 并绑定 `g-1`（InProgress）。
+    state.prompt.set_cursor_offset(0);
+    apply_editor(&mut state, EditorCommand::Newline);
+    state.prompt.set_cursor_offset(0);
+    type_str(&mut state, "/addTodo");
+    apply_editor(&mut state, EditorCommand::Newline);
+    assert_eq!(
+        state.prompt.todo_chooser_tab(),
+        Some(TodoChooserTab::Workspace)
+    );
+    apply_editor(&mut state, EditorCommand::Right);
+    assert_eq!(
+        state.prompt.todo_chooser_tab(),
+        Some(TodoChooserTab::Global)
+    );
+    apply_editor(&mut state, EditorCommand::Newline);
+
+    assert_eq!(
+        super::current_editing_page_todo_binding(&state),
+        Some(PromptTodoBinding::Item("g-1".into()))
+    );
+    assert_eq!(
+        state.prompt.first_template_status(),
+        Some(TemplateStatus::InProgress)
+    );
+
+    // 跨作用域双向同步：Page 切到 Done -> Global 中的 g-1 同步为 Done 并附带空 workspace_key。
+    state.effects.clear();
+    assert!(cycle_page_template_status(&mut state));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::SaveTodo { record }
+            if record.id == "g-1"
+                && record.workspace_key == GLOBAL_WORKSPACE_KEY
+                && record.status == TodoStatus::Done
+    )));
+
+    // 1. 从折叠且处于 ScopeList 的状态下跳转 Global Todo → 展开、切 Todo tab、退出 ScopeList、进 Global + PinnedGlobal。
+    state.todo.set_view_mode(TodoViewMode::ScopeList);
+    state.prompt_collapsed = true;
+    state.right_tab = RightTab::Prompt;
+    assert!(super::jump_to_current_page_bound_todo(&mut state));
+    assert!(!state.prompt_collapsed);
+    assert_eq!(state.right_tab, RightTab::Todo);
+    assert_eq!(state.todo.view_mode(), TodoViewMode::Items);
+    assert_eq!(state.todo.active_scope(), &TodoScope::Global);
+    assert_eq!(state.todo.scope_mode(), &TodoScopeMode::PinnedGlobal);
+    assert_eq!(state.todo.selected(), Some(0));
+    assert_eq!(state.todo.items()[0].id, "g-1");
+
+    // 2. 绑定并跳转到当前 Prompt 所属工作区 `/ws-a` 的 Todo → 切到 `/ws-a` 且 scope_mode 归位 FollowWorkspace。
+    assert!(super::set_current_page_todo_binding(
+        &mut state,
+        Some(PromptTodoBinding::Item("ws-1".into()))
+    ));
+    assert!(super::jump_to_current_page_bound_todo(&mut state));
+    assert_eq!(
+        state.todo.active_scope(),
+        &TodoScope::Workspace(PathBuf::from("/ws-a"))
+    );
+    assert_eq!(state.todo.scope_mode(), &TodoScopeMode::FollowWorkspace);
+    assert_eq!(state.todo.items()[0].id, "ws-1");
+
+    // 3. 绑定并跳转到另一工作区 `/ws-b` 的 Todo → 切到 `/ws-b` 且保持 ExplicitWorkspace("/ws-b")。
+    assert!(super::set_current_page_todo_binding(
+        &mut state,
+        Some(PromptTodoBinding::Item("b-1".into()))
+    ));
+    assert!(super::jump_to_current_page_bound_todo(&mut state));
+    assert_eq!(
+        state.todo.active_scope(),
+        &TodoScope::Workspace(PathBuf::from("/ws-b"))
+    );
+    assert_eq!(
+        state.todo.scope_mode(),
+        &TodoScopeMode::ExplicitWorkspace(PathBuf::from("/ws-b"))
+    );
+    assert_eq!(state.todo.items()[0].id, "b-1");
 }
