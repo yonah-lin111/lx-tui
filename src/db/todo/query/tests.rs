@@ -342,6 +342,31 @@ fn items_order_by_date_desc_then_position_asc() {
 }
 
 #[test]
+fn items_keep_manual_position_order_regardless_of_status_and_priority() {
+    let db = open_test_database();
+    save_date(
+        &db,
+        "2026-11-10",
+        &[
+            ("manual-first", TodoStatus::Todo, TodoPriority::P3, None),
+            (
+                "manual-second",
+                TodoStatus::InProgress,
+                TodoPriority::P0,
+                None,
+            ),
+            ("manual-third", TodoStatus::Done, TodoPriority::P1, None),
+        ],
+    );
+
+    assert_eq!(
+        page_texts(&query(&db, &TodoFilter::default())),
+        vec!["manual-first", "manual-second", "manual-third"],
+        "明细页是按 position 的手动台账，不得按状态或优先级重排"
+    );
+}
+
+#[test]
 fn items_resolve_group_label_from_earliest_member() {
     let db = open_test_database();
     save_date(
@@ -894,7 +919,103 @@ fn home_counts_today_and_merges_overdue_open_items_by_priority() {
     assert_eq!(
         texts,
         vec!["today-p0", "old-p1", "today-p1"],
-        "按优先级、日期升序、位置排序，limit 生效且排除 done/future"
+        "按状态（in_progress 领先）、优先级、日期升序、位置排序，limit 生效且排除 done/future"
+    );
+}
+
+#[test]
+fn home_puts_in_progress_ahead_of_higher_priority_todo() {
+    let db = open_test_database();
+    save(
+        &db,
+        "2026-11-15",
+        "open-p0",
+        TodoStatus::Todo,
+        TodoPriority::P0,
+    );
+    save(
+        &db,
+        "2026-11-15",
+        "doing-p3",
+        TodoStatus::InProgress,
+        TodoPriority::P3,
+    );
+    save(
+        &db,
+        "2026-11-15",
+        "open-p1",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+    );
+
+    let home = db.query_todo_home("2026-11-15", 5).expect("home");
+    let texts: Vec<&str> = home
+        .items
+        .iter()
+        .map(|row| row.record.text.as_str())
+        .collect();
+    assert_eq!(
+        texts,
+        vec!["doing-p3", "open-p0", "open-p1"],
+        "in_progress 必须先于任意 todo，即使优先级更低"
+    );
+}
+
+#[test]
+fn home_orders_each_status_by_priority_then_date_then_position() {
+    let db = open_test_database();
+    save(
+        &db,
+        "2026-11-14",
+        "doing-old-p1",
+        TodoStatus::InProgress,
+        TodoPriority::P1,
+    );
+    save(
+        &db,
+        "2026-11-15",
+        "doing-a-p2",
+        TodoStatus::InProgress,
+        TodoPriority::P2,
+    );
+    save(
+        &db,
+        "2026-11-15",
+        "doing-b-p2",
+        TodoStatus::InProgress,
+        TodoPriority::P2,
+    );
+    save(
+        &db,
+        "2026-11-15",
+        "open-p0",
+        TodoStatus::Todo,
+        TodoPriority::P0,
+    );
+    save(
+        &db,
+        "2026-11-15",
+        "open-p2",
+        TodoStatus::Todo,
+        TodoPriority::P2,
+    );
+
+    let home = db.query_todo_home("2026-11-15", 10).expect("home");
+    let texts: Vec<&str> = home
+        .items
+        .iter()
+        .map(|row| row.record.text.as_str())
+        .collect();
+    assert_eq!(
+        texts,
+        vec![
+            "doing-old-p1",
+            "doing-a-p2",
+            "doing-b-p2",
+            "open-p0",
+            "open-p2"
+        ],
+        "同状态内：优先级 → 日期升序 → position；P2 并列时位置早者在前"
     );
 }
 

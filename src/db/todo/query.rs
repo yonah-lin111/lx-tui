@@ -166,8 +166,8 @@ impl Database {
 
     /// Home 摘要卡：今日 / 进行中 / 逾期计数，以及今日 + 逾期未完成条目。
     ///
-    /// 列表按优先级（P0→P3）、日期升序（更早的逾期先暴露）、位置排序；
-    /// `done` 与未来日期不进入卡片。
+    /// 列表按状态（`in_progress` → `todo`）、优先级（P0→P3）、日期升序（更早的逾期先暴露）、
+    /// 位置排序；`done` 与未来日期不进入卡片。
     pub fn query_todo_home(&self, today: &str, limit: usize) -> Result<TodoHome> {
         let limit = limit.clamp(1, 20);
         // 计数与列表必须来自同一读快照，避免 TUI 并发写入时出现数字与条目对不上。
@@ -191,7 +191,12 @@ impl Database {
                               LIMIT 1) AS group_label
                      FROM todo t
                      WHERE t.entry_date <= ?1 AND t.status != 'done'
-                     ORDER BY CASE t.priority
+                     ORDER BY CASE t.status
+                                WHEN 'in_progress' THEN 0
+                                WHEN 'todo' THEN 1
+                                ELSE 2
+                              END,
+                              CASE t.priority
                                 WHEN 'P0' THEN 0
                                 WHEN 'P1' THEN 1
                                 WHEN 'P2' THEN 2

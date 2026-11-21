@@ -169,8 +169,8 @@ async fn todo_home_returns_summary_and_limited_open_items() {
         .collect();
     assert_eq!(
         texts,
-        vec!["alpha-b", "epsilon-f", "alpha-a", "beta-c", "delta-e"],
-        "优先级 → 日期升序，且排除 done"
+        vec!["beta-c", "alpha-b", "epsilon-f", "alpha-a", "delta-e"],
+        "状态（in_progress 领先）→ 优先级 → 日期升序，且排除 done"
     );
     assert!(
         items.iter().all(|item| item["status"] != "done"),

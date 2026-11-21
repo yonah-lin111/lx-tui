@@ -75,6 +75,17 @@ impl TodoStatus {
             Self::Done => Self::Todo,
         }
     }
+
+    /// 状态排序权重：`InProgress` → `Todo` → `Done`（数值越小越靠前）。
+    ///
+    /// 面板显式排序、`/addTodo` 候选与 Home 摘要卡共用这一语义。
+    pub fn sort_rank(self) -> u8 {
+        match self {
+            Self::InProgress => 0,
+            Self::Todo => 1,
+            Self::Done => 2,
+        }
+    }
 }
 
 /// 日程优先级（四档，P0 最高），对齐 lx-agent 的 `SchedulePriority`。

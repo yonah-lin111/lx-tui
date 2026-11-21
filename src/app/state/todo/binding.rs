@@ -89,6 +89,22 @@ impl TodoBindCandidate {
         }
     }
 
+    /// 块首条目位置（聚合组取组内首条）。
+    fn first_position(&self) -> i64 {
+        match self {
+            Self::Item { record, .. } => record.position,
+            Self::Group { records, .. } => records.first().map_or(0, |record| record.position),
+        }
+    }
+
+    /// 块首条目 id（聚合组取组内首条）。
+    fn first_id(&self) -> &str {
+        match self {
+            Self::Item { record, .. } => record.id.as_str(),
+            Self::Group { records, .. } => records.first().map_or("", |record| record.id.as_str()),
+        }
+    }
+
     /// 单行展示摘要：单条为原文，聚合组以 ` / ` 串联各成员文本。
     pub fn summary_text(&self) -> String {
         self.member_lines().join(" / ")
@@ -221,6 +237,9 @@ impl TodoPanel {
     }
 
     /// 收集指定作用域今天（`today_date`）的 `/addTodo` 候选（聚合组合并为一条）。
+    ///
+    /// 只改变展示顺序，不改写列表与持久化 `position`：聚合组作为不可分割块，按
+    /// `(状态 InProgress → Todo → Done, 组内最高优先级, 块首 position, 块首 id)` 升序。
     pub fn bind_candidates_for_scope(&self, scope: &TodoScope) -> Vec<TodoBindCandidate> {
         let mut out = Vec::new();
         if *scope == self.active_scope {
@@ -236,6 +255,14 @@ impl TodoPanel {
         {
             collect_slice_candidates(&self.today_date, today_items, false, &mut out);
         }
+        out.sort_by(|left, right| {
+            left.status()
+                .sort_rank()
+                .cmp(&right.status().sort_rank())
+                .then_with(|| left.priority().cmp(&right.priority()))
+                .then_with(|| left.first_position().cmp(&right.first_position()))
+                .then_with(|| left.first_id().cmp(right.first_id()))
+        });
         out
     }
 

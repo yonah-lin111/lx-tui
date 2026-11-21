@@ -21,6 +21,15 @@ fn assert_dense(panel: &TodoPanel) {
     }
 }
 
+/// 列表文本序列（断言顺序）。
+fn texts(panel: &TodoPanel) -> Vec<&str> {
+    panel
+        .items()
+        .iter()
+        .map(|item| item.text.as_str())
+        .collect()
+}
+
 #[test]
 fn replace_resets_selection_scroll_and_undo() {
     let mut panel = TodoPanel::new();
@@ -430,6 +439,214 @@ fn sort_by_priority_keeps_group_contiguous_and_orders_by_highest_member_priority
     assert_eq!(texts, vec!["grp-p0", "grp-p2", "single-p1", "done-p0"]);
     assert_eq!(panel.group_range(0), 0..2);
     assert_dense(&panel);
+}
+
+#[test]
+fn sort_by_priority_orders_status_then_priority() {
+    let mut panel = TodoPanel::new();
+    let today = panel.today_date().to_string();
+    panel.replace(vec![
+        TodoRecord::new_on(&today, "done-p0", TodoStatus::Done, TodoPriority::P0, 0),
+        TodoRecord::new_on(&today, "todo-p0", TodoStatus::Todo, TodoPriority::P0, 1),
+        TodoRecord::new_on(
+            &today,
+            "doing-p3",
+            TodoStatus::InProgress,
+            TodoPriority::P3,
+            2,
+        ),
+        TodoRecord::new_on(&today, "todo-p3", TodoStatus::Todo, TodoPriority::P3, 3),
+        TodoRecord::new_on(
+            &today,
+            "doing-p2",
+            TodoStatus::InProgress,
+            TodoPriority::P2,
+            4,
+        ),
+        TodoRecord::new_on(&today, "done-p1", TodoStatus::Done, TodoPriority::P1, 5),
+    ]);
+
+    panel.sort_by_priority().expect("应发生重排");
+
+    assert_eq!(
+        texts(&panel),
+        vec![
+            "doing-p2", "doing-p3", "todo-p0", "todo-p3", "done-p0", "done-p1"
+        ],
+        "状态优先于优先级：InProgress P3 在 Todo P0 之前，Todo P3 在 Done P0 之前"
+    );
+    assert_dense(&panel);
+}
+
+#[test]
+fn sort_by_priority_orders_group_blocks_by_status_and_group_highest_priority() {
+    let mut panel = TodoPanel::new();
+    let today = panel.today_date().to_string();
+    panel.replace(vec![
+        TodoRecord::new_on(&today, "done-p0", TodoStatus::Done, TodoPriority::P0, 0),
+        TodoRecord::new_on(&today, "todo-grp-p3", TodoStatus::Todo, TodoPriority::P3, 1)
+            .with_group_id(Some("tgrp-todo".into())),
+        TodoRecord::new_on(
+            &today,
+            "doing-p3",
+            TodoStatus::InProgress,
+            TodoPriority::P3,
+            2,
+        ),
+        TodoRecord::new_on(&today, "todo-p2", TodoStatus::Todo, TodoPriority::P2, 3),
+        TodoRecord::new_on(&today, "todo-grp-p1", TodoStatus::Todo, TodoPriority::P1, 4)
+            .with_group_id(Some("tgrp-todo".into())),
+        TodoRecord::new_on(
+            &today,
+            "doing-grp-p3",
+            TodoStatus::InProgress,
+            TodoPriority::P3,
+            5,
+        )
+        .with_group_id(Some("tgrp-doing".into())),
+        TodoRecord::new_on(
+            &today,
+            "doing-grp-p2",
+            TodoStatus::InProgress,
+            TodoPriority::P2,
+            6,
+        )
+        .with_group_id(Some("tgrp-doing".into())),
+        TodoRecord::new_on(
+            &today,
+            "doing-p1",
+            TodoStatus::InProgress,
+            TodoPriority::P1,
+            7,
+        ),
+    ]);
+
+    panel.sort_by_priority().expect("应发生重排");
+
+    assert_eq!(
+        texts(&panel),
+        vec![
+            "doing-p1",
+            "doing-grp-p2",
+            "doing-grp-p3",
+            "doing-p3",
+            "todo-grp-p1",
+            "todo-grp-p3",
+            "todo-p2",
+            "done-p0",
+        ],
+        "InProgress 按组内最高优先级 P1→P2→P3；Todo 组 P1 先于单条 P2；Done 殿后且组内按优先级重排"
+    );
+    assert_eq!(panel.group_range(1), 1..3, "doing 组保持连续");
+    assert_eq!(panel.group_range(4), 4..6, "todo 组保持连续");
+    assert!(panel.is_grouped(1));
+    assert!(panel.is_grouped(4));
+    assert_dense(&panel);
+}
+
+#[test]
+fn sort_by_priority_keeps_original_order_for_same_status_and_priority() {
+    let mut panel = TodoPanel::new();
+    let today = panel.today_date().to_string();
+    panel.replace(vec![
+        TodoRecord::new_on(&today, "done", TodoStatus::Done, TodoPriority::P0, 0),
+        TodoRecord::new_on(&today, "todo-a", TodoStatus::Todo, TodoPriority::P1, 1),
+        TodoRecord::new_on(&today, "todo-b", TodoStatus::Todo, TodoPriority::P1, 2),
+        TodoRecord::new_on(&today, "doing", TodoStatus::InProgress, TodoPriority::P2, 3),
+    ]);
+
+    panel.sort_by_priority().expect("InProgress 应提前");
+
+    assert_eq!(
+        texts(&panel),
+        vec!["doing", "todo-a", "todo-b", "done"],
+        "同状态同优先级的块按原始 position 保持相对顺序"
+    );
+    assert_dense(&panel);
+}
+
+#[test]
+fn sort_by_priority_returns_none_when_order_is_already_sorted() {
+    let mut panel = TodoPanel::new();
+    let today = panel.today_date().to_string();
+    panel.replace(vec![
+        TodoRecord::new_on(&today, "doing", TodoStatus::InProgress, TodoPriority::P3, 0),
+        TodoRecord::new_on(&today, "todo", TodoStatus::Todo, TodoPriority::P0, 1),
+        TodoRecord::new_on(&today, "done", TodoStatus::Done, TodoPriority::P0, 2),
+    ]);
+
+    assert_eq!(panel.sort_by_priority(), None);
+    assert_eq!(texts(&panel), vec!["doing", "todo", "done"]);
+
+    let mut single = TodoPanel::new();
+    single.replace(vec![TodoRecord::new("only", TodoStatus::Done, 0)]);
+    assert_eq!(single.sort_by_priority(), None, "不足 2 项不排序");
+}
+
+#[test]
+fn sort_by_priority_keeps_selected_item_and_scroll() {
+    let mut panel = TodoPanel::new();
+    let today = panel.today_date().to_string();
+    panel.replace(vec![
+        TodoRecord::new_on(&today, "done", TodoStatus::Done, TodoPriority::P0, 0),
+        TodoRecord::new_on(&today, "doing", TodoStatus::InProgress, TodoPriority::P3, 1),
+        TodoRecord::new_on(&today, "todo", TodoStatus::Todo, TodoPriority::P1, 2),
+    ]);
+    panel.set_viewport_rows(1);
+    assert!(panel.select(2), "前提：选中 Todo 条目");
+
+    panel.sort_by_priority().expect("应发生重排");
+
+    assert_eq!(
+        panel.selected_item().map(|item| item.text.as_str()),
+        Some("todo")
+    );
+    assert_eq!(panel.selected(), Some(1));
+    assert_eq!(panel.scroll(), 1, "选中项移动后视口跟随");
+    assert_dense(&panel);
+}
+
+#[test]
+fn bind_candidates_sort_status_then_priority_and_keep_groups_contiguous() {
+    let mut panel = TodoPanel::new();
+    let today = panel.today_date().to_string();
+    panel.replace(vec![
+        TodoRecord::new_on(&today, "done-p0", TodoStatus::Done, TodoPriority::P0, 0),
+        TodoRecord::new_on(&today, "todo-p3", TodoStatus::Todo, TodoPriority::P3, 1),
+        TodoRecord::new_on(
+            &today,
+            "doing-a",
+            TodoStatus::InProgress,
+            TodoPriority::P2,
+            2,
+        )
+        .with_group_id(Some("tgrp-doing".into())),
+        TodoRecord::new_on(&today, "todo-p0", TodoStatus::Todo, TodoPriority::P0, 3),
+        TodoRecord::new_on(
+            &today,
+            "doing-b",
+            TodoStatus::InProgress,
+            TodoPriority::P3,
+            4,
+        )
+        .with_group_id(Some("tgrp-doing".into())),
+    ]);
+
+    let candidates = panel.bind_candidates_for_scope(&TodoScope::Global);
+
+    let labels: Vec<String> = candidates
+        .iter()
+        .map(TodoBindCandidate::summary_text)
+        .collect();
+    assert_eq!(
+        labels,
+        vec!["doing-a / doing-b", "todo-p0", "todo-p3", "done-p0"],
+        "in_progress 聚合组整体领先，组内成员保持连续"
+    );
+    assert!(matches!(
+        &candidates[0],
+        TodoBindCandidate::Group { records, .. } if records.len() == 2
+    ));
 }
 
 #[test]
