@@ -37,7 +37,7 @@ pub enum TodoEditTarget {
     After(usize),
     /// `Shift+Enter`：当前**整块**之后新建独立条目（聚合组内落到组尾，不拆组）。
     AfterStandalone(usize),
-    /// `Shift+Ctrl/Cmd+Enter`：当前项之后新建组内条目；独立条目延迟到提交时再与锚点成组。
+    /// `Ctrl+Enter`：当前项之后新建组内条目；独立条目延迟到提交时再与锚点成组。
     AfterGrouped(usize),
     /// 编辑当前项本身。
     Current(usize),
@@ -53,9 +53,9 @@ pub struct TodoEdit {
     pub at: usize,
     /// 多行编辑视口的首行偏移（由 `resolve_todo_viewport` 随光标滑动更新）。
     pub scroll_row: usize,
-    /// 新建幽灵行归属的聚合组 ID（`o` / `Shift+Ctrl/Cmd+Enter` 在组内触发时继承该组 ID；`a` / `[+]` 为 None）。
+    /// 新建幽灵行归属的聚合组 ID（`o` / `Ctrl+Enter` 在组内触发时继承该组 ID；`a` / `[+]` 为 None）。
     pub group_id: Option<String>,
-    /// 延迟聚合锚点：仅独立条目上的 `Shift+Ctrl/Cmd+Enter` 记录，提交时才与锚点同批分配 `group_id`。
+    /// 延迟聚合锚点：仅独立条目上的 `Ctrl+Enter` 记录，提交时才与锚点同批分配 `group_id`。
     pub pending_group_anchor: Option<String>,
     /// 新建幽灵行的初始状态（组内新建时继承该组当前状态；普通新建为 `TodoStatus::Todo`）。
     pub initial_status: TodoStatus,

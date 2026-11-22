@@ -1,4 +1,4 @@
-//! 新建待办快捷键：`Shift+Enter`（独立条目）与 `Shift+Ctrl/Cmd+Enter`（组内条目/延迟成组）。
+//! 新建待办快捷键：`Shift+Enter`（独立条目）与 `Ctrl+Enter`（组内条目/延迟成组）。
 
 use super::*;
 
@@ -135,7 +135,7 @@ fn shift_enter_while_editing_empty_ghost_closes_and_reinserts_after_selection() 
 }
 
 #[test]
-fn shift_ctrl_enter_on_group_member_joins_group_after_selected_row() {
+fn ctrl_enter_on_group_member_joins_group_after_selected_row() {
     for selected in [0, 1] {
         let mut state = grouped_state(&["g0", "g1"], 2, TodoStatus::InProgress);
         let gid = state.todo.items()[0].group_id.clone().expect("grouped");
@@ -143,7 +143,7 @@ fn shift_ctrl_enter_on_group_member_joins_group_after_selected_row() {
         assert_eq!(state.todo.selected(), Some(selected));
         state.effects.clear();
 
-        assert!(apply_todo_key(&mut state, TodoKey::ShiftCtrlEnter));
+        assert!(apply_todo_key(&mut state, TodoKey::CtrlEnter));
         let edit = state.todo.editing().expect("editing");
         assert_eq!(edit.at, selected + 1);
         assert_eq!(edit.group_id.as_deref(), Some(gid.as_str()));
@@ -173,12 +173,12 @@ fn shift_ctrl_enter_on_group_member_joins_group_after_selected_row() {
 }
 
 #[test]
-fn shift_ctrl_enter_on_standalone_holds_anchor_until_commit() {
+fn ctrl_enter_on_standalone_holds_anchor_until_commit() {
     let mut state = grouped_state(&["anchor"], 1, TodoStatus::InProgress);
     let anchor_id = state.todo.items()[0].id.clone();
     state.effects.clear();
 
-    assert!(apply_todo_key(&mut state, TodoKey::ShiftCtrlEnter));
+    assert!(apply_todo_key(&mut state, TodoKey::CtrlEnter));
     let edit = state.todo.editing().expect("editing");
     assert!(edit.target.is_none());
     assert_eq!(edit.at, 1);
@@ -198,10 +198,10 @@ fn shift_ctrl_enter_on_standalone_holds_anchor_until_commit() {
 }
 
 #[test]
-fn shift_ctrl_enter_commit_groups_anchor_and_new_item() {
+fn ctrl_enter_commit_groups_anchor_and_new_item() {
     let mut state = grouped_state(&["anchor", "tail"], 1, TodoStatus::InProgress);
     let anchor_id = state.todo.items()[0].id.clone();
-    assert!(apply_todo_key(&mut state, TodoKey::ShiftCtrlEnter));
+    assert!(apply_todo_key(&mut state, TodoKey::CtrlEnter));
     type_text(&mut state, "peer");
     state.effects.clear();
 
@@ -260,7 +260,7 @@ fn shift_ctrl_enter_commit_groups_anchor_and_new_item() {
 fn esc_cancels_deferred_group_and_leaves_anchor_untouched() {
     let mut state = grouped_state(&["anchor"], 1, TodoStatus::InProgress);
     let anchor_id = state.todo.items()[0].id.clone();
-    assert!(apply_todo_key(&mut state, TodoKey::ShiftCtrlEnter));
+    assert!(apply_todo_key(&mut state, TodoKey::CtrlEnter));
     type_text(&mut state, "draft");
     state.effects.clear();
 
@@ -279,7 +279,7 @@ fn empty_or_whitespace_commit_discards_deferred_group_without_touching_anchor() 
     for text in ["", "   "] {
         let mut state = grouped_state(&["anchor"], 1, TodoStatus::InProgress);
         let anchor_id = state.todo.items()[0].id.clone();
-        assert!(apply_todo_key(&mut state, TodoKey::ShiftCtrlEnter));
+        assert!(apply_todo_key(&mut state, TodoKey::CtrlEnter));
         type_text(&mut state, text);
         state.effects.clear();
 
@@ -297,7 +297,7 @@ fn empty_or_whitespace_commit_discards_deferred_group_without_touching_anchor() 
 #[test]
 fn deferred_commit_uses_anchor_current_status() {
     let mut state = todo_state(&["anchor"]);
-    assert!(apply_todo_key(&mut state, TodoKey::ShiftCtrlEnter));
+    assert!(apply_todo_key(&mut state, TodoKey::CtrlEnter));
     // 编辑期间锚点被外部改成 Done：提交必须跟随锚点的**当前**状态。
     assert!(
         state
@@ -320,7 +320,7 @@ fn deferred_commit_uses_anchor_current_status() {
 #[test]
 fn deferred_commit_joins_anchor_group_if_anchor_grouped_meanwhile() {
     let mut state = todo_state(&["anchor", "tail"]);
-    assert!(apply_todo_key(&mut state, TodoKey::ShiftCtrlEnter));
+    assert!(apply_todo_key(&mut state, TodoKey::CtrlEnter));
     // 编辑期间锚点被外部并入组（模拟并发变更）：新条目必须加入锚点的组而不是再开新组。
     assert!(state.todo.merge_with_next(0));
     let gid = state.todo.items()[0].group_id.clone().expect("grouped");
@@ -340,10 +340,10 @@ fn deferred_commit_joins_anchor_group_if_anchor_grouped_meanwhile() {
 }
 
 #[test]
-fn shift_ctrl_enter_on_empty_list_creates_standalone_at_zero() {
+fn ctrl_enter_on_empty_list_creates_standalone_at_zero() {
     let mut state = todo_state(&[]);
 
-    assert!(apply_todo_key(&mut state, TodoKey::ShiftCtrlEnter));
+    assert!(apply_todo_key(&mut state, TodoKey::CtrlEnter));
     let edit = state.todo.editing().expect("editing");
     assert_eq!(edit.at, 0);
     assert_eq!(edit.group_id, None);
@@ -351,12 +351,12 @@ fn shift_ctrl_enter_on_empty_list_creates_standalone_at_zero() {
 }
 
 #[test]
-fn shift_ctrl_enter_while_editing_standalone_commits_then_defers_group() {
+fn ctrl_enter_while_editing_standalone_commits_then_defers_group() {
     let mut state = todo_state(&["item"]);
     assert!(apply_todo_key(&mut state, TodoKey::Enter));
     type_text(&mut state, "-edited");
 
-    assert!(apply_todo_key(&mut state, TodoKey::ShiftCtrlEnter));
+    assert!(apply_todo_key(&mut state, TodoKey::CtrlEnter));
 
     assert_eq!(texts(&state), ["item-edited"]);
     let anchor_id = state.todo.items()[0].id.clone();
@@ -381,13 +381,13 @@ fn shift_ctrl_enter_while_editing_standalone_commits_then_defers_group() {
 }
 
 #[test]
-fn shift_ctrl_enter_while_editing_group_member_joins_same_group() {
+fn ctrl_enter_while_editing_group_member_joins_same_group() {
     let mut state = grouped_state(&["g0", "g1"], 2, TodoStatus::Todo);
     let gid = state.todo.items()[0].group_id.clone().expect("grouped");
     assert!(begin_todo_edit(&mut state, TodoEditTarget::Current(0)));
     type_text(&mut state, "-x");
 
-    assert!(apply_todo_key(&mut state, TodoKey::ShiftCtrlEnter));
+    assert!(apply_todo_key(&mut state, TodoKey::CtrlEnter));
     assert_eq!(texts(&state), ["g0-x", "g1"]);
     let edit = state.todo.editing().expect("grouped ghost");
     assert_eq!(edit.at, 1);

@@ -20,29 +20,23 @@ fn todo_key_maps_enter_variants_in_priority_order() {
     );
     assert_eq!(
         map(KeyCode::Enter, KeyModifiers::CONTROL),
-        Some(TodoKey::ShiftCtrlEnter),
-        "Ctrl+Enter 新建组内条目（macOS 终端吃掉 Cmd+Shift+Enter）"
+        Some(TodoKey::CtrlEnter),
+        "Ctrl+Enter 新建组内条目"
     );
-    assert_eq!(
-        map(KeyCode::Enter, KeyModifiers::SUPER),
-        Some(TodoKey::ShiftCtrlEnter),
-        "Cmd+Enter 新建组内条目"
-    );
-    assert_eq!(
-        map(KeyCode::Enter, KeyModifiers::SHIFT | KeyModifiers::CONTROL),
-        Some(TodoKey::ShiftCtrlEnter),
-        "Shift+Ctrl+Enter 新建组内条目"
-    );
-    assert_eq!(
-        map(KeyCode::Enter, KeyModifiers::SHIFT | KeyModifiers::SUPER),
-        Some(TodoKey::ShiftCtrlEnter),
-        "Shift+Cmd+Enter 与 Shift+Ctrl+Enter 同义"
-    );
-    assert_eq!(
-        map(KeyCode::Enter, KeyModifiers::CONTROL | KeyModifiers::ALT),
-        Some(TodoKey::Enter),
-        "带 Alt 的组合不抢占 Enter"
-    );
+    for modifiers in [
+        KeyModifiers::ALT,
+        KeyModifiers::SUPER,
+        KeyModifiers::CONTROL | KeyModifiers::ALT,
+        KeyModifiers::SHIFT | KeyModifiers::CONTROL,
+        KeyModifiers::SHIFT | KeyModifiers::SUPER,
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT | KeyModifiers::ALT,
+    ] {
+        assert_eq!(
+            map(KeyCode::Enter, modifiers),
+            None,
+            "裸 Shift / Ctrl 之外的 Enter 组合一律吞掉：{modifiers:?}"
+        );
+    }
 }
 
 #[test]
@@ -65,16 +59,20 @@ fn route_todo_focus_emits_enter_variants() {
         route(KeyModifiers::SHIFT),
         Some(Routed::Todo(TodoKey::ShiftEnter))
     );
+    assert_eq!(
+        route(KeyModifiers::CONTROL),
+        Some(Routed::Todo(TodoKey::CtrlEnter))
+    );
     for modifiers in [
-        KeyModifiers::CONTROL,
+        KeyModifiers::ALT,
         KeyModifiers::SUPER,
         KeyModifiers::CONTROL | KeyModifiers::SHIFT,
         KeyModifiers::SUPER | KeyModifiers::SHIFT,
     ] {
         assert_eq!(
             route(modifiers),
-            Some(Routed::Todo(TodoKey::ShiftCtrlEnter)),
-            "Ctrl/Cmd+Enter 与 Shift+Ctrl/Cmd+Enter 都新建组内条目：{modifiers:?}"
+            None,
+            "其余 Enter 组合被输入层吞掉：{modifiers:?}"
         );
     }
 }

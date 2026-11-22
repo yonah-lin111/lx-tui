@@ -72,7 +72,7 @@ fn apply_scope_list_key(state: &mut AppState, key: TodoKey) -> bool {
             }
             true
         }
-        TodoKey::Tab | TodoKey::ShiftEnter | TodoKey::ShiftCtrlEnter => false,
+        TodoKey::Tab | TodoKey::ShiftEnter | TodoKey::CtrlEnter => false,
         TodoKey::Char(ch) => apply_todo_scope_search(state, &EditorCommand::InsertChar(ch)),
         TodoKey::Space => apply_todo_scope_search(state, &EditorCommand::InsertChar(' ')),
         TodoKey::Backspace => apply_todo_scope_search(state, &EditorCommand::Backspace),
@@ -135,10 +135,10 @@ fn apply_type_panel_key(state: &mut AppState, key: TodoKey) -> Option<bool> {
 fn apply_edit_text_key(state: &mut AppState, key: TodoKey) -> bool {
     match key {
         // 单行输入：`Enter` 提交；`Shift+Enter` 提交后新建独立条目；
-        // `Shift+Ctrl/Cmd+Enter` 提交后新建组内条目（独立条目延迟成组）。
+        // `Ctrl+Enter` 提交后新建组内条目（独立条目延迟成组）。
         TodoKey::Enter => commit_todo_edit(state),
         TodoKey::ShiftEnter => begin_new_todo(state, false),
-        TodoKey::ShiftCtrlEnter => begin_new_todo(state, true),
+        TodoKey::CtrlEnter => begin_new_todo(state, true),
         TodoKey::Esc => cancel_todo_edit(state),
         TodoKey::Clear => {
             let Some(input) = state.todo.edit_input_mut() else {
@@ -342,7 +342,7 @@ fn apply_edit_text_key(state: &mut AppState, key: TodoKey) -> bool {
 
 /// 新建待办：先提交在途编辑，再以**提交后的选中项**为基准打开新建现场。
 ///
-/// `grouped` 为真走 `Shift+Ctrl/Cmd+Enter` 语义（组内新建；独立条目延迟成组），
+/// `grouped` 为真走 `Ctrl+Enter` 语义（组内新建；独立条目延迟成组），
 /// 否则走 `Shift+Enter` 语义（所在整块之后新建独立条目）。
 fn begin_new_todo(state: &mut AppState, grouped: bool) -> bool {
     let mut changed = commit_todo_edit(state);
@@ -368,13 +368,13 @@ fn apply_list_key(state: &mut AppState, key: TodoKey) -> bool {
         // `Tab` 切状态（与编辑态同义）：进入编辑走双击 / `e` / 右键菜单 `Edit`。
         TodoKey::Tab => cycle_todo_status(state),
         // `Enter` 编辑当前项（对齐 lx-agent 点行即改）；`Shift+Enter` 新建独立条目，
-        // `Shift+Ctrl/Cmd+Enter` 新建组内条目。
+        // `Ctrl+Enter` 新建组内条目。
         TodoKey::Enter => match state.todo.selected() {
             Some(index) => begin_todo_edit(state, TodoEditTarget::Current(index)),
             None => begin_todo_edit(state, TodoEditTarget::New),
         },
         TodoKey::ShiftEnter => begin_new_todo(state, false),
-        TodoKey::ShiftCtrlEnter => begin_new_todo(state, true),
+        TodoKey::CtrlEnter => begin_new_todo(state, true),
         // 列表态 Esc 留在 Todo 面板内（不切回主内容区），避免连续按 Esc 退出编辑或列表管理时误失焦；
         // 需要主动退回主区仍可通过 `q` 或鼠标点击。
         TodoKey::Esc => false,
