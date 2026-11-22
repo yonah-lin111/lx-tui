@@ -818,7 +818,7 @@ pub(crate) fn open_right_click_menu(
             return true;
         }
     }
-    // 编辑视图：正文区右键打开页菜单（全选/复制/重命名/新建/Fork/删除）。
+    // 编辑视图：正文区右键优先判定芯片解包、选区包裹，最后回落页菜单（全选/复制/重命名/新建/Fork/删除）。
     if update::prompt_panel_active(state)
         && !update::prompt_tree_mode(state)
         && !update::prompt_pages_mode(state)
@@ -834,7 +834,65 @@ pub(crate) fn open_right_click_menu(
         if area.contains((column, row).into()) {
             update::focus_prompt(state);
             state.prompt.dismiss_completion_panels();
+            if main.contains((column, row).into()) {
+                let vp_row = row - main.y;
+                let vp_col = column - main.x;
+                if !state.prompt.row_in_padding(vp_row) {
+                    if let Some(hit) = state.prompt.paste_hit_at(vp_row, vp_col) {
+                        update::open_prompt_paste_chip_menu(state, hit.raw_range, (column, row));
+                        return true;
+                    }
+                    let content_row = i32::from(vp_row) + state.prompt.scroll() as i32;
+                    let inside_sel = state.selection.is_some_and(|sel| {
+                        sel.pane() == state.prompt.id() && sel.contains(content_row, vp_col)
+                    });
+                    if inside_sel
+                        && state.prompt.preview_selection().is_none()
+                        && let Some((start, end)) = update::prompt_selection_bounds(state)
+                        && state.prompt.can_wrap_range(start..end)
+                    {
+                        update::open_prompt_selection_wrap_menu(state, start..end, (column, row));
+                        return true;
+                    }
+                }
+            }
             return update::open_prompt_editor_menu(state, (column, row));
+        }
+    }
+    // `lx` 输入框右键菜单：优先命中 `[Pasted ...]` 芯片解包，其次激活选区包裹；
+    // 必须位于 `!state.standalone_lx` 判定之前，以同时覆盖工作区窗格与独立 `lx` 窗口。
+    if let Some((pane, inner)) = pane_at(state, rects, column, row)
+        && state.is_lx_pane(pane)
+        && let Some(target) = state.pane_anywhere(pane)
+    {
+        let in_cmd = ui::main_content::lx::command_panel_contains(inner, &target.lx, column, row);
+        let in_ask = target.lx.task.is_none()
+            && !ui::main_content::lx::approval_visible(&target.lx)
+            && ui::main_content::lx::ask_rect(inner, &target.lx)
+                .is_some_and(|rect| rect.contains((column, row).into()));
+        if in_cmd || in_ask {
+            return false;
+        }
+        if let Some(geom) = ui::main_content::lx::input_geom(inner, &target.lx)
+            .filter(|geom| geom.contains(column, row))
+        {
+            let (visual_row, col) = geom.cell(column, row);
+            let editor = target.lx.active_editor();
+            if let Some(hit) = editor.paste_hit_at(visual_row, col) {
+                update::open_lx_paste_chip_menu(state, pane, hit.raw_range, (column, row));
+                return true;
+            }
+            if editor.preview_selection().is_none()
+                && let Some((start, end)) = editor.text_selection_range()
+                && editor.selection_contains_cell(visual_row, col, start..end)
+                && editor.can_wrap_range(start..end)
+            {
+                update::open_lx_selection_wrap_menu(state, pane, start..end, (column, row));
+                return true;
+            }
+            if state.standalone_lx || target.lx.btw_editing() || target.lx.agents_editing() {
+                return false;
+            }
         }
     }
     if !state.standalone_lx

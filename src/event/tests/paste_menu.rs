@@ -1,0 +1,420 @@
+use super::test_support::*;
+use super::*;
+
+use crate::app::overlay::{MenuCommand, OverlayTarget};
+use crate::app::paste::{FoldedKind, encode_pasted_kind, encode_pasted_text, folded_tokens};
+use crate::app::update;
+use crate::ui::right_panel::prompt::frame::prompt_main_rect;
+
+fn right_click(
+    state: &mut AppState,
+    geo: &session::Geometry,
+    config: &Config,
+    column: u16,
+    row: u16,
+) {
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+    handle_terminal_event(
+        mouse(MouseEventKind::Down(MouseButton::Right), column, row),
+        state,
+        &mut sessions,
+        geo,
+        config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+}
+
+fn click_menu_command(state: &mut AppState, geo: &session::Geometry, command: MenuCommand) {
+    let index = {
+        let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+            panic!("menu overlay expected");
+        };
+        menu.commands
+            .iter()
+            .position(|&cmd| cmd == command)
+            .unwrap_or_else(|| panic!("command {command:?} missing in {:?}", menu.commands))
+    };
+    let rect = {
+        let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+            panic!("menu overlay expected");
+        };
+        ui::overlay::menu_layout(state, geo.screen, menu).item_rects[index]
+    };
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+    handle_terminal_event(
+        mouse(MouseEventKind::Down(MouseButton::Left), rect.x + 1, rect.y),
+        state,
+        &mut sessions,
+        geo,
+        &desktop_config(),
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+}
+
+#[test]
+fn prompt_right_click_inside_and_outside_selection_routes_wrap_or_page_menu() {
+    let config = desktop_config();
+    let mut state = AppState::demo();
+    state.prompt.set_text("hello world\nsecond line");
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
+    let main = prompt_main_rect(geo.view.right_panel, &state);
+    state.prompt.resize(main.width, main.height);
+
+    // Drag-select "world" on row 0 (cols 6..10).
+    let prompt_id = state.prompt.id();
+    update::begin_selection(&mut state, prompt_id, 0, 6);
+    update::drag_selection(&mut state, prompt_id, 0, 10);
+    update::end_selection_drag(&mut state);
+    assert_eq!(
+        update::prompt_selection_text(&state).as_deref(),
+        Some("world")
+    );
+
+    // Right-click inside selection -> 3 wrap items, no Paste raw, selection preserved while open.
+    right_click(&mut state, &geo, &config, main.x + 7, main.y);
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("wrap menu expected");
+    };
+    assert!(matches!(
+        menu.target,
+        OverlayTarget::PromptSelectionWrap { .. }
+    ));
+    assert_eq!(
+        menu.commands,
+        vec![
+            MenuCommand::WrapAsText,
+            MenuCommand::WrapAsCode,
+            MenuCommand::WrapAsLog,
+        ]
+    );
+    assert_eq!(
+        ui::overlay::menu_title(&state, menu),
+        ui::text::MENU_TITLE_PASTE_WRAP
+    );
+    assert_eq!(
+        ui::overlay::menu_labels(menu),
+        vec![
+            ui::text::TEXT_PASTE_ACTION_TEXT,
+            ui::text::TEXT_PASTE_ACTION_CODE,
+            ui::text::TEXT_PASTE_ACTION_LOG,
+        ]
+    );
+    assert_eq!(
+        update::prompt_selection_text(&state).as_deref(),
+        Some("world"),
+        "selection stays highlighted while menu is open"
+    );
+
+    // Click outside selection -> falls back to Prompt page menu.
+    right_click(&mut state, &geo, &config, main.x + 1, main.y + 1);
+    let Some(Overlay::Menu(page_menu)) = state.overlay.as_ref() else {
+        panic!("page menu expected");
+    };
+    assert!(matches!(page_menu.target, OverlayTarget::PromptPage { .. }));
+
+    // Re-open wrap menu and activate WrapAsCode -> wraps & clears selection.
+    right_click(&mut state, &geo, &config, main.x + 7, main.y);
+    click_menu_command(&mut state, &geo, MenuCommand::WrapAsCode);
+    assert!(state.overlay.is_none());
+    assert!(update::prompt_selection_text(&state).is_none());
+    let tokens = folded_tokens(state.prompt.text());
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].kind, FoldedKind::Code);
+    assert_eq!(tokens[0].body, "world");
+
+    // Single-step undo restores original text.
+    state.prompt.undo();
+    assert_eq!(state.prompt.text(), "hello world\nsecond line");
+}
+
+#[test]
+fn prompt_right_click_collapsed_and_expanded_chip_unwraps_to_original_text() {
+    let config = desktop_config();
+    let mut state = AppState::demo();
+    let token = encode_pasted_kind(FoldedKind::Code, "alpha\n</pasted-code>\ngamma");
+    state.prompt.set_text(&format!("pre {token} post"));
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
+    let main = prompt_main_rect(geo.view.right_panel, &state);
+    state.prompt.resize(main.width, main.height);
+
+    // 1. Collapsed chip: right-click on `[Pasted ...]` opens Remove tag menu.
+    right_click(&mut state, &geo, &config, main.x + 6, main.y);
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("chip menu expected");
+    };
+    assert!(matches!(menu.target, OverlayTarget::PromptPasteChip { .. }));
+    assert_eq!(menu.commands, vec![MenuCommand::UnwrapPasteTag]);
+    assert_eq!(
+        ui::overlay::menu_title(&state, menu),
+        ui::text::MENU_TITLE_PASTE_TAG
+    );
+    assert_eq!(
+        ui::overlay::menu_labels(menu),
+        vec![ui::text::MENU_UNWRAP_PASTE_TAG]
+    );
+    update::close_overlay(&mut state);
+
+    // 2. Expanded chip: right-click on expanded body row also opens Remove tag and unwraps.
+    let parsed = folded_tokens(state.prompt.text()).remove(0);
+    assert!(state.prompt.toggle_paste(parsed.id, 0));
+    right_click(&mut state, &geo, &config, main.x + 2, main.y + 1);
+    let Some(Overlay::Menu(exp_menu)) = state.overlay.as_ref() else {
+        panic!("expanded chip menu expected");
+    };
+    assert!(matches!(
+        exp_menu.target,
+        OverlayTarget::PromptPasteChip { .. }
+    ));
+    assert_eq!(exp_menu.commands, vec![MenuCommand::UnwrapPasteTag]);
+
+    click_menu_command(&mut state, &geo, MenuCommand::UnwrapPasteTag);
+    assert!(folded_tokens(state.prompt.text()).is_empty());
+    assert!(!state.prompt.has_expanded_pastes());
+    assert_eq!(state.prompt.text(), "pre alpha\n</pasted-code>\ngamma post");
+}
+
+#[test]
+fn prompt_right_click_protected_or_fenced_selection_falls_back_to_page_menu() {
+    let config = desktop_config();
+    let mut state = AppState::demo();
+    state
+        .prompt
+        .set_text("```rust\nlet value = 42;\n```\nplain");
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
+    let main = prompt_main_rect(geo.view.right_panel, &state);
+    state.prompt.resize(main.width, main.height);
+
+    let prompt_id = state.prompt.id();
+    update::begin_selection(&mut state, prompt_id, 1, 0);
+    update::drag_selection(&mut state, prompt_id, 1, 10);
+    update::end_selection_drag(&mut state);
+
+    right_click(&mut state, &geo, &config, main.x + 2, main.y + 1);
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("page menu fallback expected");
+    };
+    assert!(matches!(menu.target, OverlayTarget::PromptPage { .. }));
+}
+
+#[test]
+fn lx_workspace_pane_right_click_wraps_selection_and_unwraps_chip_and_respects_shell() {
+    let config = desktop_config();
+    let mut state = AppState::demo_lx();
+    let pane = state.active_tab().layout.focus();
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
+    let inner = pane_inner(&geo, pane);
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.resize(inner.width.saturating_sub(4), 4);
+        lx.insert_str("hello world");
+    }
+    let geom = {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        ui::main_content::lx::input_geom(inner, lx).expect("input geom")
+    };
+    let (ox, oy) = geom.text_origin();
+    let (vrow_start, col_start) = geom.cell(ox + 6, oy);
+    let (vrow_end, col_end) = geom.cell(ox + 11, oy);
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.begin_text_selection(vrow_start, col_start);
+        lx.drag_text_selection(vrow_end, col_end);
+        assert_eq!(lx.selected_text().as_deref(), Some("world"));
+    }
+
+    // Right-click inside selection -> LxSelectionWrap with 3 items; preserves text selection.
+    right_click(&mut state, &geo, &config, ox + 7, oy);
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("lx wrap menu expected");
+    };
+    assert!(matches!(
+        menu.target,
+        OverlayTarget::LxSelectionWrap { pane: p, .. } if p == pane
+    ));
+    assert_eq!(
+        menu.commands,
+        vec![
+            MenuCommand::WrapAsText,
+            MenuCommand::WrapAsCode,
+            MenuCommand::WrapAsLog,
+        ]
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .text_selection_range()
+            .is_some()
+    );
+
+    // Right-click outside selection (on "hello") -> falls back to workspace Pane menu.
+    right_click(&mut state, &geo, &config, ox + 1, oy);
+    let Some(Overlay::Menu(pane_menu)) = state.overlay.as_ref() else {
+        panic!("pane menu fallback expected");
+    };
+    assert!(matches!(
+        pane_menu.target,
+        OverlayTarget::Pane { pane: p, .. } if p == pane
+    ));
+
+    // Re-open wrap menu and activate WrapAsText -> wraps selection.
+    right_click(&mut state, &geo, &config, ox + 7, oy);
+    click_menu_command(&mut state, &geo, MenuCommand::WrapAsText);
+    let tok = {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert!(lx.text_selection_range().is_none());
+        let tokens = folded_tokens(&lx.input);
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].kind, FoldedKind::Text);
+        assert_eq!(tokens[0].body, "world");
+        tokens[0].clone()
+    };
+
+    // Right-click on collapsed chip -> Remove tag unwraps back to "hello world".
+    right_click(&mut state, &geo, &config, ox + 7, oy);
+    let Some(Overlay::Menu(chip_menu)) = state.overlay.as_ref() else {
+        panic!("lx chip menu expected");
+    };
+    assert!(matches!(
+        chip_menu.target,
+        OverlayTarget::LxPasteChip { pane: p, .. } if p == pane
+    ));
+    assert_eq!(chip_menu.commands, vec![MenuCommand::UnwrapPasteTag]);
+    click_menu_command(&mut state, &geo, MenuCommand::UnwrapPasteTag);
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.input,
+        "hello world"
+    );
+
+    // Shell mode: selection right-click must NOT open wrap menu (falls back to Pane menu).
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.clear();
+        lx.insert_str("!echo hello");
+        assert!(lx.shell_mode());
+        let (r0, c0) = geom.cell(ox, oy);
+        let (r1, c1) = geom.cell(ox + 4, oy);
+        lx.begin_text_selection(r0, c0);
+        lx.drag_text_selection(r1, c1);
+    }
+    right_click(&mut state, &geo, &config, ox + 1, oy);
+    let Some(Overlay::Menu(shell_menu)) = state.overlay.as_ref() else {
+        panic!("pane menu expected in shell mode");
+    };
+    assert!(matches!(shell_menu.target, OverlayTarget::Pane { .. }));
+    let _ = tok;
+}
+
+#[test]
+fn standalone_lx_right_click_wraps_and_unwraps_but_blank_stays_closed() {
+    let config = desktop_config();
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("standalone pane");
+    let screen = Rect::new(0, 0, 80, 24);
+    update::resize_standalone_lx(&mut state, screen);
+    let geo = session::Geometry {
+        screen,
+        rects: vec![(pane, screen)],
+        view: ui::standalone::view(screen),
+    };
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.insert_str("standalone text");
+    }
+    let geom = {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        ui::main_content::lx::input_geom(screen, lx).expect("input geom")
+    };
+    let (ox, oy) = geom.text_origin();
+
+    // No selection / no chip -> standalone does NOT open any menu.
+    right_click(&mut state, &geo, &config, ox + 1, oy);
+    assert!(state.overlay.is_none());
+
+    // Select "standalone" -> opens wrap menu and wraps as Log.
+    let (r0, c0) = geom.cell(ox, oy);
+    let (r1, c1) = geom.cell(ox + 9, oy);
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.begin_text_selection(r0, c0);
+        lx.drag_text_selection(r1, c1);
+    }
+    right_click(&mut state, &geo, &config, ox + 2, oy);
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("standalone wrap menu expected");
+    };
+    assert!(matches!(
+        menu.target,
+        OverlayTarget::LxSelectionWrap { pane: p, .. } if p == pane
+    ));
+    click_menu_command(&mut state, &geo, MenuCommand::WrapAsLog);
+    assert_eq!(
+        folded_tokens(&state.pane_anywhere(pane).expect("pane").lx.input).len(),
+        1
+    );
+
+    // Right-click on chip -> Remove tag unwraps.
+    right_click(&mut state, &geo, &config, ox + 2, oy);
+    let Some(Overlay::Menu(chip_menu)) = state.overlay.as_ref() else {
+        panic!("standalone chip menu expected");
+    };
+    assert_eq!(chip_menu.commands, vec![MenuCommand::UnwrapPasteTag]);
+    click_menu_command(&mut state, &geo, MenuCommand::UnwrapPasteTag);
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.input,
+        "standalone text"
+    );
+}
+
+#[test]
+fn lx_btw_composer_right_click_wraps_and_unwraps_via_active_editor() {
+    let config = desktop_config();
+    let mut state = AppState::demo_lx();
+    let pane = state.active_tab().layout.focus();
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
+    let inner = pane_inner(&geo, pane);
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.task = Some(crate::app::state::TaskPage {
+            tab: crate::app::state::TaskTab::Btw,
+            ..Default::default()
+        });
+        lx.btw.ensure_thread("qa-1");
+        lx.btw.editing = true;
+        lx.btw.qa_loaded = true;
+        let tok = encode_pasted_text("row1\nrow2");
+        lx.with_active_editor(|ed| {
+            ed.insert_str(&format!("prefix {tok} tail"));
+        });
+    }
+    let geom = {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        ui::main_content::lx::input_geom(inner, lx).expect("composer geom")
+    };
+    let (ox, oy) = geom.text_origin();
+
+    // Right-click without selection/chip inside BTW composer -> returns false (no pane menu).
+    right_click(&mut state, &geo, &config, ox + 1, oy);
+    assert!(state.overlay.is_none());
+
+    // Right-click on chip inside BTW composer -> unwraps in active_editor.
+    right_click(&mut state, &geo, &config, ox + 8, oy);
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("btw chip menu expected");
+    };
+    assert_eq!(menu.commands, vec![MenuCommand::UnwrapPasteTag]);
+    click_menu_command(&mut state, &geo, MenuCommand::UnwrapPasteTag);
+    let active_input = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .active_editor()
+        .input
+        .clone();
+    assert_eq!(active_input, "prefix row1\nrow2 tail");
+}

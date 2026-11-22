@@ -111,6 +111,12 @@ pub(crate) fn menu_title(state: &AppState, menu: &Menu) -> String {
             .map_or_else(|| text::agent_label(*kind), text::agent_snapshot_label)
             .to_string(),
         OverlayTarget::AgentsBlank { .. } => text::MENU_TITLE_AGENTS.to_string(),
+        OverlayTarget::PromptSelectionWrap { .. } | OverlayTarget::LxSelectionWrap { .. } => {
+            text::MENU_TITLE_PASTE_WRAP.to_string()
+        }
+        OverlayTarget::PromptPasteChip { .. } | OverlayTarget::LxPasteChip { .. } => {
+            text::MENU_TITLE_PASTE_TAG.to_string()
+        }
     }
 }
 
@@ -271,6 +277,10 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
                         text::MENU_AGENT_CLOSE
                     }
                 }
+                MenuCommand::WrapAsText => text::TEXT_PASTE_ACTION_TEXT,
+                MenuCommand::WrapAsCode => text::TEXT_PASTE_ACTION_CODE,
+                MenuCommand::WrapAsLog => text::TEXT_PASTE_ACTION_LOG,
+                MenuCommand::UnwrapPasteTag => text::MENU_UNWRAP_PASTE_TAG,
             }
         })
         .collect()

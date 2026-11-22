@@ -162,6 +162,17 @@ impl ExpandedPastes {
         self.entries.clear();
         had
     }
+
+    /// 移除已解包芯片的展开态，并将同 `id` 后续出现序号前移一位，避免误展开相邻同内容芯片。
+    pub fn remove_and_shift(&mut self, id: u64, occurrence: usize) {
+        self.entries
+            .retain(|&(entry_id, occ)| !(entry_id == id && occ == occurrence));
+        for (entry_id, occ) in &mut self.entries {
+            if *entry_id == id && *occ > occurrence {
+                *occ -= 1;
+            }
+        }
+    }
 }
 
 /// 投影文本中命中的折叠芯片信息。

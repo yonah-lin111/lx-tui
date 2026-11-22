@@ -190,3 +190,109 @@ fn selection_before_chip_and_soft_wrapped_chip_copy_and_newline_below_preserve_t
         Some(tok.as_str())
     );
 }
+
+#[test]
+fn can_wrap_range_validates_bounds_protected_fences_chips_whitespace_and_size() {
+    use crate::app::paste::{FoldedKind, MAX_FOLDED_BYTES};
+
+    let mut p = prompt(60, 10);
+    p.set_text("+++ supplement --start\n{title: demo}\n  hello world  \n```rust\nlet a = 1;\n```\n+++ supplement --end");
+    let text = p.text().to_string();
+
+    // Out-of-bounds, empty/reversed, non-char-boundary.
+    assert!(!p.can_wrap_range(0..0));
+    assert!(!p.can_wrap_range(std::ops::Range { start: 5, end: 2 }));
+    assert!(!p.can_wrap_range(0..text.len() + 1));
+
+    // Multi-byte boundary check.
+    let mut mb = prompt(60, 10);
+    mb.set_text("你好");
+    assert!(!mb.can_wrap_range(0..1));
+    assert!(mb.can_wrap_range(0..mb.text().len()));
+
+    // Protected line `{title: demo}` is rejected.
+    let title_start = text.find("{title:").expect("title");
+    assert!(!p.can_wrap_range(title_start..title_start + 13));
+
+    // Inside fenced code block is rejected.
+    let code_start = text.find("let a = 1;").expect("code");
+    assert!(!p.can_wrap_range(code_start..code_start + 10));
+
+    // Whitespace-only range is rejected.
+    let ws_start = text.find("  hello").expect("ws");
+    assert!(!p.can_wrap_range(ws_start..ws_start + 2));
+
+    // Valid body slice is allowed.
+    let body_start = text.find("hello world").expect("body");
+    assert!(p.can_wrap_range(body_start..body_start + "hello world".len()));
+
+    // Overlapping existing folded chip is rejected.
+    let mut chipped = prompt(60, 10);
+    let tok = encode_pasted_text("one\ntwo");
+    chipped.set_text(&format!("pre {tok} post"));
+    assert!(!chipped.can_wrap_range(0..chipped.text().len()));
+    assert!(chipped.can_wrap_range(0..3));
+
+    // Exceeding MAX_FOLDED_BYTES is rejected.
+    let mut huge = prompt(60, 10);
+    huge.set_text(&"a".repeat(MAX_FOLDED_BYTES + 1));
+    assert!(!huge.can_wrap_range(0..huge.text().len()));
+    assert!(!huge.wrap_range_as_pasted(0..huge.text().len(), FoldedKind::Text));
+}
+
+#[test]
+fn wrap_range_as_pasted_and_unwrap_paste_at_roundtrip_with_single_undo() {
+    use crate::app::paste::FoldedKind;
+
+    let mut p = prompt(60, 10);
+    p.set_text("prefix   line1\n</pasted-code>\nline3   suffix");
+    let start = p.text().find("  line1").expect("start");
+    let end = p.text().find("   suffix").expect("end") + 2;
+
+    assert!(p.wrap_range_as_pasted(start..end, FoldedKind::Code));
+    let tokens = folded_tokens(p.text());
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].kind, FoldedKind::Code);
+    assert_eq!(tokens[0].body, "line1\n</pasted-code>\nline3");
+    assert!(p.text().starts_with("prefix <pasted-code"));
+    assert!(p.text().ends_with(" suffix"));
+
+    // Single-step undo restores exact pre-wrap text.
+    p.undo();
+    assert_eq!(p.text(), "prefix   line1\n</pasted-code>\nline3   suffix");
+    p.redo();
+    let wrapped_tokens = folded_tokens(p.text());
+    assert_eq!(wrapped_tokens.len(), 1);
+
+    // Unwrap restores unescaped original body in one undoable step.
+    assert!(p.toggle_paste(wrapped_tokens[0].id, 0));
+    assert!(p.has_expanded_pastes());
+    assert!(p.unwrap_paste_at(wrapped_tokens[0].range.clone()));
+    assert!(!p.has_expanded_pastes());
+    assert_eq!(p.text(), "prefix line1\n</pasted-code>\nline3 suffix");
+
+    p.undo();
+    assert_eq!(folded_tokens(p.text()).len(), 1);
+}
+
+#[test]
+fn unwrap_paste_at_shifts_identical_token_occurrences_cleanly() {
+    let mut p = prompt(60, 10);
+    let tok = encode_pasted_text("same\nbody");
+    p.set_text(&format!("{tok} {tok}"));
+    let tokens = folded_tokens(p.text());
+    assert_eq!(tokens.len(), 2);
+
+    // Expand only the second chip (occurrence 1), then unwrap the first (occurrence 0).
+    assert!(p.toggle_paste(tokens[1].id, 1));
+    assert!(p.unwrap_paste_at(tokens[0].range.clone()));
+    let remaining = folded_tokens(p.text());
+    assert_eq!(remaining.len(), 1);
+    assert!(
+        p.projection().segments().iter().any(|seg| matches!(
+            seg.kind,
+            crate::app::paste::SegmentKind::Chip { expanded: true, .. }
+        )),
+        "second chip should stay expanded after shifting occurrence 1 -> 0"
+    );
+}

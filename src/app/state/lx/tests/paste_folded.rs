@@ -157,3 +157,72 @@ fn lx_atomic_cursor_and_deletion_and_independent_multiple_expansions() {
     lx.clear();
     assert!(!lx.has_expanded_pastes());
 }
+
+#[test]
+fn lx_can_wrap_range_rejects_plain_shell_fence_nested_whitespace_and_oversize() {
+    use crate::app::paste::MAX_FOLDED_BYTES;
+
+    let mut plain = Lx::plain();
+    plain.insert_str("hello world");
+    assert!(!plain.can_wrap_range(0..5));
+
+    let mut shell = Lx::new();
+    shell.insert_str("!ls -la");
+    assert!(shell.shell_mode());
+    assert!(!shell.can_wrap_range(0..shell.input.len()));
+
+    let mut fenced = Lx::new();
+    fenced.insert_str("```rust\nlet x = 1;\n```");
+    let code_start = fenced.input.find("let x").expect("code");
+    assert!(!fenced.can_wrap_range(code_start..code_start + 10));
+
+    let mut ws = Lx::new();
+    ws.insert_str("   \n  ");
+    assert!(!ws.can_wrap_range(0..ws.input.len()));
+
+    let mut chipped = Lx::new();
+    let tok = encode_pasted_text("one\ntwo");
+    chipped.insert_str(&format!("a {tok} b"));
+    assert!(!chipped.can_wrap_range(0..chipped.input.len()));
+    assert!(chipped.can_wrap_range(0..1));
+
+    let mut huge = Lx::new();
+    huge.insert_str(&"x".repeat(MAX_FOLDED_BYTES + 1));
+    assert!(!huge.can_wrap_range(0..huge.input.len()));
+}
+
+#[test]
+fn lx_wrap_range_as_pasted_and_unwrap_paste_at_with_single_undo_and_selection_cell() {
+    let mut lx = Lx::new();
+    lx.resize(60, 6);
+    lx.insert_str("ask   line1\n</pasted-log>\nline2   end");
+    lx.begin_text_selection(0, 6);
+    lx.drag_text_selection(2, 5);
+    let (sel_start, sel_end) = lx.text_selection_range().expect("selection");
+    assert!(lx.selection_contains_cell(0, 6, sel_start..sel_end));
+    assert!(!lx.selection_contains_cell(0, 0, sel_start..sel_end));
+    assert!(!lx.selection_contains_cell(2, 40, sel_start..sel_end));
+
+    assert!(lx.wrap_range_as_pasted(sel_start..sel_end, FoldedKind::Log));
+    assert!(lx.text_selection_range().is_none());
+    let tokens = folded_tokens(&lx.input);
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].kind, FoldedKind::Log);
+    assert_eq!(tokens[0].body, "line1\n</pasted-log>\nline2");
+
+    lx.undo();
+    assert_eq!(lx.input, "ask   line1\n</pasted-log>\nline2   end");
+    lx.redo();
+
+    let wrapped = folded_tokens(&lx.input);
+    assert!(lx.toggle_paste(wrapped[0].id, 0));
+    assert!(lx.unwrap_paste_at(wrapped[0].range.clone()));
+    assert!(!lx.has_expanded_pastes());
+    assert_eq!(
+        lx.expanded_input(),
+        "ask   line1\n</pasted-log>\nline2   end"
+    );
+
+    lx.undo();
+    assert_eq!(folded_tokens(&lx.input).len(), 1);
+}

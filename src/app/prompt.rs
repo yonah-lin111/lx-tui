@@ -786,7 +786,7 @@ impl Prompt {
     }
 
     /// 编辑是否触碰受保护的绑定行或标题行；触碰时拒绝该次编辑。
-    fn protected_edit(&mut self, from: usize, to: usize) -> bool {
+    fn protected_edit(&self, from: usize, to: usize) -> bool {
         let masked = crate::app::paste::mask_pasted_text(&self.text);
         markdown::edit_touches_worktree_line(&masked, from, to)
             || markdown::edit_touches_title_line(&masked, from, to)

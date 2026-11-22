@@ -96,6 +96,9 @@ fn user_visible_labels_are_clean_ascii() {
         TODO_TYPE_PANEL_EMPTY,
         TODO_TYPE_PANEL_BUILTIN,
         TODO_TYPE_PANEL_CUSTOM,
+        MENU_TITLE_PASTE_WRAP,
+        MENU_TITLE_PASTE_TAG,
+        MENU_UNWRAP_PASTE_TAG,
     ] {
         assert!(!label.is_empty(), "文案不得为空");
         assert!(!label.contains('\u{fffd}'), "文案禁止替换字符: {label}");

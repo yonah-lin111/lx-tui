@@ -1,8 +1,8 @@
 //! Prompt 编辑器的长文本折叠粘贴集成：面板状态、显示投影、芯片命中与展开区选区。
 
 use crate::app::paste::{
-    ChipHit, PasteAnchor, Projection, TextPasteAction, TextPastePanel, encode_pasted_kind,
-    mask_pasted_text, snap_pasted_range,
+    ChipHit, FoldedKind, MAX_FOLDED_BYTES, PasteAnchor, Projection, TextPasteAction,
+    TextPastePanel, encode_pasted_kind, folded_tokens, mask_pasted_text, snap_pasted_range,
 };
 use crate::app::selection::SelectionUnit;
 
@@ -245,6 +245,68 @@ impl Prompt {
             self.preview_selection = None;
             self.toggle_paste(id, occurrence);
         }
+        true
+    }
+
+    /// 判定原始字节区间是否允许被包裹为折叠粘贴标签。
+    pub fn can_wrap_range(&self, range: std::ops::Range<usize>) -> bool {
+        if range.start >= range.end
+            || range.end > self.text.len()
+            || !self.text.is_char_boundary(range.start)
+            || !self.text.is_char_boundary(range.end)
+            || self.protected_edit(range.start, range.end)
+            || super::list::in_fence(&mask_pasted_text(&self.text), range.start)
+        {
+            return false;
+        }
+        // 若选区与现有折叠芯片相交，禁止嵌套包裹。
+        if folded_tokens(&self.text)
+            .iter()
+            .any(|tok| tok.range.start < range.end && range.start < tok.range.end)
+        {
+            return false;
+        }
+        let trimmed = self.text[range].trim();
+        !trimmed.is_empty() && trimmed.len() <= MAX_FOLDED_BYTES
+    }
+
+    /// 将指定原始字节区间的选中文字包裹为 `<pasted-{text|code|log}>` 标签；单步可撤销。
+    pub fn wrap_range_as_pasted(
+        &mut self,
+        range: std::ops::Range<usize>,
+        kind: FoldedKind,
+    ) -> bool {
+        if !self.can_wrap_range(range.clone()) {
+            return false;
+        }
+        let content = self.text[range.clone()].trim().to_string();
+        let token = encode_pasted_kind(kind, &content);
+        self.paste_cancel();
+        self.text_paste.cancel();
+        self.replace_at(range.start, range.end, &token)
+    }
+
+    /// 移除指定 `[Pasted ...]` 芯片的包裹标签，原地还原为已反转义的原始正文；单步可撤销。
+    pub fn unwrap_paste_at(&mut self, raw_range: std::ops::Range<usize>) -> bool {
+        let tokens = folded_tokens(&self.text);
+        let Some((idx, tok)) = tokens
+            .iter()
+            .enumerate()
+            .find(|(_, tok)| tok.range == raw_range)
+        else {
+            return false;
+        };
+        let occurrence = tokens[..idx].iter().filter(|t| t.id == tok.id).count();
+        let id = tok.id;
+        let range = tok.range.clone();
+        let body = tok.body.clone();
+        self.paste_cancel();
+        self.text_paste.cancel();
+        if !self.replace_at(range.start, range.end, &body) {
+            return false;
+        }
+        self.expanded_pastes.remove_and_shift(id, occurrence);
+        self.scroll = self.scroll.min(self.max_scroll());
         true
     }
 }

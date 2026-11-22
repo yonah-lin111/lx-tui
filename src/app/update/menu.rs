@@ -2,6 +2,13 @@
 
 use ratatui::layout::Direction;
 
+mod paste;
+
+pub use paste::{
+    open_lx_paste_chip_menu, open_lx_selection_wrap_menu, open_prompt_paste_chip_menu,
+    open_prompt_selection_wrap_menu,
+};
+
 use crate::app::effects::Effect;
 use crate::app::overlay::{
     Menu, MenuCommand, Overlay, OverlayTarget, Rename, RenameTarget, TextInput,
@@ -437,6 +444,10 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
     let Some(Overlay::Menu(menu)) = state.overlay.take() else {
         return None;
     };
+    let selected_cmd = menu.commands.get(menu.selected).copied();
+    if paste::activate_paste_menu(state, selected_cmd, &menu.target) {
+        return None;
+    }
     match (menu.commands.get(menu.selected), menu.target) {
         (Some(MenuCommand::NewTab), OverlayTarget::Tab { .. }) => create_tab(state),
         (Some(MenuCommand::NewWorkspace), OverlayTarget::WorkspaceList) => {

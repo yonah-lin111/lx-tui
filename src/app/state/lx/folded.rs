@@ -1,9 +1,9 @@
 //! `Lx` 输入框的长文本折叠粘贴集成：面板状态、显示投影、展开文本解码与预览选区。
 
 use crate::app::paste::{
-    ChipHit, FoldedKind, PasteAnchor, Projection, TextPasteAction, TextPastePanel, clamp_cursor,
-    encode_pasted_kind, encode_report, expand_pasted_text, folded_tokens, mask_pasted_text,
-    snap_pasted_range,
+    ChipHit, FoldedKind, MAX_FOLDED_BYTES, PasteAnchor, Projection, TextPasteAction,
+    TextPastePanel, clamp_cursor, encode_pasted_kind, encode_report, expand_pasted_text,
+    folded_tokens, mask_pasted_text, snap_pasted_range,
 };
 use crate::app::prompt::{list, text};
 use crate::app::selection::SelectionUnit;
@@ -351,6 +351,121 @@ impl Lx {
             self.preview_selection = None;
             self.toggle_paste(id, occurrence);
         }
+        true
+    }
+
+    /// 视觉行索引与内容列是否落在给定原始字节选区高亮范围内。
+    pub fn selection_contains_cell(
+        &self,
+        row: usize,
+        col: u16,
+        range: std::ops::Range<usize>,
+    ) -> bool {
+        let rows = self.visual_rows();
+        let Some(visual) = rows.get(row).copied() else {
+            return false;
+        };
+        let proj = self.projection();
+        if visual.start == visual.end {
+            if col != 0 {
+                return false;
+            }
+            let raw_pos = proj.display_to_raw(visual.start);
+            return raw_pos >= range.start && raw_pos < range.end;
+        }
+        let slice = &proj.text()[visual.start..visual.end];
+        let rel_col = usize::from(col);
+        if rel_col >= text::display_width(slice) {
+            return false;
+        }
+        let disp_offset = visual.start + text::offset_at_col(slice, rel_col);
+        let raw_pos = proj.display_to_raw(disp_offset);
+        raw_pos >= range.start && raw_pos < range.end
+    }
+
+    /// 判定 `lx` 输入框原始字节区间是否允许被包裹为折叠粘贴标签。
+    pub fn can_wrap_range(&self, range: std::ops::Range<usize>) -> bool {
+        if self.plain
+            || self.input_mode == LxInputMode::Shell
+            || range.start >= range.end
+            || range.end > self.input.len()
+            || !self.input.is_char_boundary(range.start)
+            || !self.input.is_char_boundary(range.end)
+            || list::in_fence(&mask_pasted_text(&self.input), range.start)
+        {
+            return false;
+        }
+        if folded_tokens(&self.input)
+            .iter()
+            .any(|tok| tok.range.start < range.end && range.start < tok.range.end)
+        {
+            return false;
+        }
+        let trimmed = self.input[range].trim();
+        !trimmed.is_empty() && trimmed.len() <= MAX_FOLDED_BYTES
+    }
+
+    /// 将指定字节区间包裹为折叠粘贴标签；单步可撤销，光标落于新 token 之后。
+    pub fn wrap_range_as_pasted(
+        &mut self,
+        range: std::ops::Range<usize>,
+        kind: FoldedKind,
+    ) -> bool {
+        if !self.can_wrap_range(range.clone()) {
+            return false;
+        }
+        let content = self.input[range.clone()].trim().to_string();
+        let token = encode_pasted_kind(kind, &content);
+        self.paste_cancel();
+        self.text_paste = None;
+        self.snapshot();
+        self.input.replace_range(range.clone(), &token);
+        self.cursor = range.start + token.len();
+        self.clear_text_selection();
+        self.clear_preview_selection();
+        self.adopt_shell_prefix();
+        if self.input_mode == LxInputMode::Chat {
+            self.panel = None;
+            self.slash = None;
+            self.refer = None;
+            self.refer_suppressed = true;
+            self.mention.suppress();
+        }
+        self.scroll_cursor_into_view();
+        true
+    }
+
+    /// 移除指定 `[Pasted ...]` 芯片的包裹标签，原地还原为已反转义的原始正文；单步可撤销。
+    pub fn unwrap_paste_at(&mut self, raw_range: std::ops::Range<usize>) -> bool {
+        let tokens = folded_tokens(&self.input);
+        let Some((idx, tok)) = tokens
+            .iter()
+            .enumerate()
+            .find(|(_, tok)| tok.range == raw_range)
+        else {
+            return false;
+        };
+        let occurrence = tokens[..idx].iter().filter(|t| t.id == tok.id).count();
+        let id = tok.id;
+        let range = tok.range.clone();
+        let body = tok.body.clone();
+        self.paste_cancel();
+        self.text_paste = None;
+        self.snapshot();
+        self.input.replace_range(range.clone(), &body);
+        self.cursor = range.start + body.len();
+        self.expanded_pastes.remove_and_shift(id, occurrence);
+        self.clear_text_selection();
+        self.clear_preview_selection();
+        self.adopt_shell_prefix();
+        if self.input_mode == LxInputMode::Chat {
+            self.panel = None;
+            self.slash = None;
+            self.refer = None;
+            self.refer_suppressed = true;
+            self.mention.suppress();
+        }
+        self.scroll_cursor_into_view();
         true
     }
 }

@@ -416,6 +416,24 @@ pub enum OverlayTarget {
     AgentsBlank {
         workspace: usize,
     },
+    /// Prompt 编辑器选区右键包裹目标。
+    PromptSelectionWrap {
+        range: std::ops::Range<usize>,
+    },
+    /// Prompt 编辑器 `[Pasted ...]` 芯片右键解包目标。
+    PromptPasteChip {
+        raw_range: std::ops::Range<usize>,
+    },
+    /// `lx` 输入框选区右键包裹目标（作用于当前激活编辑器）。
+    LxSelectionWrap {
+        pane: PaneId,
+        range: std::ops::Range<usize>,
+    },
+    /// `lx` 输入框 `[Pasted ...]` 芯片右键解包目标（作用于当前激活编辑器）。
+    LxPasteChip {
+        pane: PaneId,
+        raw_range: std::ops::Range<usize>,
+    },
 }
 
 /// 菜单命令；文案由 `ui/text.rs` 按命令映射，app 层不持有用户可见字符串。
@@ -499,6 +517,14 @@ pub enum MenuCommand {
     RestartAgent,
     /// 侧栏 Agents：关闭条目（关闭所属窗格/标签）。
     CloseAgent,
+    /// 选区右键：包裹为折叠文本芯片。
+    WrapAsText,
+    /// 选区右键：包裹为折叠代码芯片。
+    WrapAsCode,
+    /// 选区右键：包裹为折叠日志芯片。
+    WrapAsLog,
+    /// `[Pasted ...]` 芯片右键：移除包裹标签，还原原始正文。
+    UnwrapPasteTag,
 }
 
 impl MenuCommand {

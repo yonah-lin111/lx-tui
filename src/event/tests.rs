@@ -27,6 +27,7 @@ mod mouse_click;
 mod mouse_drag;
 mod move_todo;
 mod overlay;
+mod paste_menu;
 mod prompt_editor;
 mod prompt_menu;
 mod prompt_pages;

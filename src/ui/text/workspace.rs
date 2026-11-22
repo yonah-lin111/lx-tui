@@ -493,6 +493,10 @@ pub const TEXT_PASTE_ACTION_TEXT: &str = "Paste text";
 pub const TEXT_PASTE_ACTION_CODE: &str = "Paste code";
 pub const TEXT_PASTE_ACTION_LOG: &str = "Paste log";
 pub const TEXT_PASTE_TOO_LARGE: &str = "too large to collapse";
+/// 选区包裹与 `[Pasted ...]` 芯片解包右键菜单文案。
+pub const MENU_TITLE_PASTE_WRAP: &str = "Wrap";
+pub const MENU_TITLE_PASTE_TAG: &str = "Pasted";
+pub const MENU_UNWRAP_PASTE_TAG: &str = "Remove tag";
 
 /// 字母快捷候选面板标题。
 pub const REFER_PANEL_TITLE: &str = "References";
