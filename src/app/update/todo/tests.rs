@@ -615,17 +615,21 @@ fn enter_on_empty_list_starts_new_todo() {
     );
 }
 
-/// 编辑态 `Shift+Enter` 与 `Enter` 同义（单行输入没有换行）。
+/// 编辑态 `Shift+Enter`：先提交当前编辑，再在提交结果之后开始新的独立条目。
 #[test]
-fn shift_enter_while_editing_commits() {
+fn shift_enter_while_editing_commits_then_starts_standalone() {
     let mut state = todo_state(&["seed"]);
     assert!(apply_todo_key(&mut state, TodoKey::Enter));
     type_text(&mut state, "-x");
 
     assert!(apply_todo_key(&mut state, TodoKey::ShiftEnter));
 
-    assert!(!state.todo.is_editing(), "Shift+Enter 也提交");
-    assert_eq!(texts(&state), ["seed-x"]);
+    assert_eq!(texts(&state), ["seed-x"], "先提交当前编辑");
+    let edit = state.todo.editing().expect("提交后立刻打开新建现场");
+    assert!(edit.target.is_none());
+    assert_eq!(edit.at, 1, "新独立条目插在刚提交的条目之后");
+    assert_eq!(edit.group_id, None);
+    assert_eq!(edit.pending_group_anchor, None);
 }
 
 /// 切顶部标签栏：编辑现场必须被提交，不能悬空。
@@ -1035,4 +1039,7 @@ fn list_esc_keeps_todo_focus_and_selection_while_q_blurs() {
 }
 
 mod grouping;
+mod new_item;
+mod prompt;
 mod schedule;
+mod type_panel;

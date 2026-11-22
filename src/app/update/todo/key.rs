@@ -1,9 +1,12 @@
 //! Todo 面板键盘与粘贴事件处理：列表态快捷键与行内编辑态输入处理。
 
+use std::time::Instant;
+
 use crate::app::actions::EditorCommand;
 use crate::app::effects::Effect;
 use crate::app::state::todo::TodoViewMode;
 use crate::app::state::{AppState, TodoEditTarget};
+use crate::app::toast::{Toast, ToastKind};
 use crate::input::TodoKey;
 
 use super::group::{
@@ -72,7 +75,7 @@ fn apply_scope_list_key(state: &mut AppState, key: TodoKey) -> bool {
             }
             true
         }
-        TodoKey::Tab | TodoKey::ShiftEnter => false,
+        TodoKey::Tab | TodoKey::ShiftEnter | TodoKey::CtrlEnter => false,
         TodoKey::Char(ch) => apply_todo_scope_search(state, &EditorCommand::InsertChar(ch)),
         TodoKey::Space => apply_todo_scope_search(state, &EditorCommand::InsertChar(' ')),
         TodoKey::Backspace => apply_todo_scope_search(state, &EditorCommand::Backspace),
@@ -103,9 +106,63 @@ fn apply_scope_list_key(state: &mut AppState, key: TodoKey) -> bool {
 
 /// 编辑态按键。
 fn apply_edit_key(state: &mut AppState, key: TodoKey) -> bool {
+    if let Some(result) = apply_type_panel_key(state, key) {
+        return result;
+    }
+    let changed = apply_edit_text_key(state, key);
+    changed | state.todo.sync_type_panel()
+}
+
+/// `@` 类型面板打开时的专用按键；未命中面板语义时返回 None 走常规编辑处理。
+fn apply_type_panel_key(state: &mut AppState, key: TodoKey) -> Option<bool> {
+    if !state.todo.type_panel_open() {
+        return None;
+    }
     match key {
-        // 单行输入：`Enter` 与 `Shift+Enter` 都提交（Shift 只用于**列表态**的新建）。
-        TodoKey::Enter | TodoKey::ShiftEnter => commit_todo_edit(state),
+        TodoKey::Up => Some(state.todo.move_type_panel(-1)),
+        TodoKey::Down => Some(state.todo.move_type_panel(1)),
+        TodoKey::Tab => Some(adopt_active_type_with_feedback(state)),
+        TodoKey::Enter => {
+            if state.todo.type_panel_candidates().is_empty() {
+                Some(commit_todo_edit(state))
+            } else {
+                Some(adopt_active_type_with_feedback(state))
+            }
+        }
+        TodoKey::Esc => Some(state.todo.dismiss_type_panel()),
+        _ => None,
+    }
+}
+
+/// 采纳当前高亮的 `@` 类型候选；若超出最大长度上限则拒绝修改并弹右侧面板警告提示。
+fn adopt_active_type_with_feedback(state: &mut AppState) -> bool {
+    let candidates = state.todo.type_panel_candidates();
+    if candidates.get(state.todo.type_panel_active()).is_none() {
+        return false;
+    }
+    if state.todo.adopt_type_panel_active() {
+        return true;
+    }
+    super::super::show_toast(
+        state,
+        Toast::new(
+            ToastKind::Warning,
+            crate::ui::text::TOAST_TODO_TOO_LONG,
+            Some(state.prompt.id()),
+            Instant::now(),
+        ),
+    );
+    true
+}
+
+/// 编辑态文本与光标输入。
+fn apply_edit_text_key(state: &mut AppState, key: TodoKey) -> bool {
+    match key {
+        // 单行输入：`Enter` 提交；`Shift+Enter` 提交后新建独立条目；
+        // `Ctrl+Enter` 提交后新建组内条目（独立条目延迟成组）。
+        TodoKey::Enter => commit_todo_edit(state),
+        TodoKey::ShiftEnter => begin_new_todo(state, false),
+        TodoKey::CtrlEnter => begin_new_todo(state, true),
         TodoKey::Esc => cancel_todo_edit(state),
         TodoKey::Clear => {
             let Some(input) = state.todo.edit_input_mut() else {
@@ -307,6 +364,22 @@ fn apply_edit_key(state: &mut AppState, key: TodoKey) -> bool {
     }
 }
 
+/// 新建待办：先提交在途编辑，再以**提交后的选中项**为基准打开新建现场。
+///
+/// `grouped` 为真走 `Ctrl+Enter` 语义（组内新建；独立条目延迟成组），
+/// 否则走 `Shift+Enter` 语义（所在整块之后新建独立条目）。
+fn begin_new_todo(state: &mut AppState, grouped: bool) -> bool {
+    let mut changed = commit_todo_edit(state);
+    let target = match (state.todo.selected(), grouped) {
+        (Some(index), true) => TodoEditTarget::AfterGrouped(index),
+        (Some(index), false) => TodoEditTarget::AfterStandalone(index),
+        // 空列表 / 无选中：独立条目落到列表末尾（空列表即 0）。
+        (None, _) => TodoEditTarget::New,
+    };
+    changed |= begin_todo_edit(state, target);
+    changed
+}
+
 /// 列表态按键。
 fn apply_list_key(state: &mut AppState, key: TodoKey) -> bool {
     if !matches!(key, TodoKey::Char('g')) {
@@ -318,15 +391,14 @@ fn apply_list_key(state: &mut AppState, key: TodoKey) -> bool {
         TodoKey::Space => cycle_todo_status(state),
         // `Tab` 切状态（与编辑态同义）：进入编辑走双击 / `e` / 右键菜单 `Edit`。
         TodoKey::Tab => cycle_todo_status(state),
-        // `Enter` 编辑当前项（对齐 lx-agent 点行即改）；`Shift+Enter` 新建一条。
+        // `Enter` 编辑当前项（对齐 lx-agent 点行即改）；`Shift+Enter` 新建独立条目，
+        // `Ctrl+Enter` 新建组内条目。
         TodoKey::Enter => match state.todo.selected() {
             Some(index) => begin_todo_edit(state, TodoEditTarget::Current(index)),
             None => begin_todo_edit(state, TodoEditTarget::New),
         },
-        TodoKey::ShiftEnter => {
-            let index = state.todo.selected().unwrap_or(0);
-            begin_todo_edit(state, TodoEditTarget::After(index))
-        }
+        TodoKey::ShiftEnter => begin_new_todo(state, false),
+        TodoKey::CtrlEnter => begin_new_todo(state, true),
         // 列表态 Esc 留在 Todo 面板内（不切回主内容区），避免连续按 Esc 退出编辑或列表管理时误失焦；
         // 需要主动退回主区仍可通过 `q` 或鼠标点击。
         TodoKey::Esc => false,
@@ -415,17 +487,20 @@ pub fn apply_todo_paste(state: &mut AppState, text: &str) -> bool {
     if state.todo.view_mode() == TodoViewMode::ScopeList {
         return apply_todo_scope_paste(state, text);
     }
-    let Some(input) = state.todo.edit_input_mut() else {
-        return false;
+    let changed = {
+        let Some(input) = state.todo.edit_input_mut() else {
+            return false;
+        };
+        let selected_len = input.selection().map_or(0, |(s, e)| e.saturating_sub(s));
+        let remaining_chars = input.text().chars().count().saturating_sub(selected_len);
+        let room = crate::db::todo::MAX_TODO_TEXT_CHARS.saturating_sub(remaining_chars);
+        if room == 0 {
+            return false;
+        }
+        let clipped: String = text.chars().take(room).collect();
+        input.insert_str(&clipped)
     };
-    let selected_len = input.selection().map_or(0, |(s, e)| e.saturating_sub(s));
-    let remaining_chars = input.text().chars().count().saturating_sub(selected_len);
-    let room = crate::db::todo::MAX_TODO_TEXT_CHARS.saturating_sub(remaining_chars);
-    if room == 0 {
-        return false;
-    }
-    let clipped: String = text.chars().take(room).collect();
-    input.insert_str(&clipped)
+    changed | state.todo.sync_type_panel()
 }
 
 /// 在输入框里插入一个字符；已达上限时吞掉（返回 false，不产生变化）。

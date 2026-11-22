@@ -26,8 +26,8 @@ use super::selection::clear_selection;
 use super::todo::{
     begin_todo_edit, clear_todo_scope_all, clear_todo_scope_completed, commit_todo_edit,
     cycle_todo_priority, enter_todo_scope, focus_todo, group_todo_by_id_with_next,
-    move_todo_scope_all_to_global, remove_todo_at, sort_todos, split_todo_by_id,
-    ungroup_todo_by_id,
+    move_todo_scope_all_to_global, open_todo_prompt, remove_todo_at, sort_todos, split_todo_by_id,
+    unbind_todo_prompt, ungroup_todo_by_id,
 };
 use super::workspace::{
     close_pane, close_tab, close_workspace, create_tab, create_terminal_in_workspace,
@@ -722,6 +722,12 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
         }
         (Some(MenuCommand::MoveTodo), OverlayTarget::TodoItem { id }) => {
             super::todo::open_move_todo_dialog(state, id);
+        }
+        (Some(MenuCommand::OpenPrompt), OverlayTarget::TodoItem { id }) => {
+            open_todo_prompt(state, &id);
+        }
+        (Some(MenuCommand::UnbindTodoPrompt), OverlayTarget::TodoItem { id }) => {
+            unbind_todo_prompt(state, &id);
         }
         (Some(MenuCommand::DeleteTodo), OverlayTarget::TodoItem { id }) => {
             commit_todo_edit(state);

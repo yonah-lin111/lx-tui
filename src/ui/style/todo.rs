@@ -2,6 +2,7 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
+use crate::config::todo::TodoTypeColor;
 use crate::db::todo::{TodoPriority, TodoStatus};
 
 use super::{accent, muted, right_tab_active, text};
@@ -19,6 +20,11 @@ pub fn todo_status_active() -> Style {
 /// 已完成行：muted + 删除线。
 pub fn todo_status_done() -> Style {
     muted().add_modifier(Modifier::CROSSED_OUT)
+}
+
+/// 已绑定 Prompt 页的 Todo 状态框方括号（Amber：一眼识别跨工作区绑定）。
+pub fn todo_bound_bracket() -> Style {
+    Style::default().fg(Color::Indexed(214))
 }
 
 /// 聚合组树形连接符样式（`┌─ / ├─ / └─ / │`）：跟随整组状态着色，但已完成时不加删除线以免糊掉框线。
@@ -77,4 +83,21 @@ pub fn todo_rollover_banner() -> Style {
 /// 顺延横幅动作按钮样式。
 pub fn todo_rollover_button() -> Style {
     accent()
+}
+
+/// 行首 `<type>:` 前缀：按类型色着色；拖拽源压暗；已完成项压暗并加删除线。
+pub fn todo_type_prefix(color: TodoTypeColor, status: TodoStatus, dimmed: bool) -> Style {
+    if dimmed {
+        return muted();
+    }
+    let base = Style::default().fg(Color::Indexed(color.ansi_256()));
+    if status == TodoStatus::Done {
+        return base.add_modifier(Modifier::DIM | Modifier::CROSSED_OUT);
+    }
+    base
+}
+
+/// 类型色块（`@` 面板的圆点与别名）：只染前景，不改底色。
+pub fn todo_type_swatch(color: TodoTypeColor) -> Style {
+    Style::default().fg(Color::Indexed(color.ansi_256()))
 }

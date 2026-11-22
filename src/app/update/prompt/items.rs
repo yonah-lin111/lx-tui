@@ -72,7 +72,7 @@ pub fn edit_prompt_item(state: &mut AppState, workspace: usize, item_id: i64) ->
         .tree
         .item(item_id)
         .map(|item| item.active_page);
-    state.prompt_todo_hover = None;
+    state.prompt_todo_selection = None; // 切换编辑目标后正文重排，旧选区作废
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
     load_editor_target(
@@ -82,6 +82,87 @@ pub fn edit_prompt_item(state: &mut AppState, workspace: usize, item_id: i64) ->
         page,
         &content,
     );
+    true
+}
+
+/// 打开已保存条目中的指定页（工作区须为显示中）；供 Todo 的 `Open prompt` 精确定位。
+pub fn open_prompt_item_page(
+    state: &mut AppState,
+    workspace: usize,
+    item_id: i64,
+    page_id: i64,
+) -> bool {
+    if workspace != state.prompt_workspace() {
+        return false;
+    }
+    let page = PromptPageId::Saved(page_id);
+    if state
+        .workspaces
+        .get(workspace)
+        .and_then(|workspace| workspace.prompt_panel.tree.item(item_id))
+        .and_then(|item| item.page(page))
+        .is_none()
+    {
+        return false;
+    }
+    if state.workspaces.get(workspace).is_some_and(|workspace| {
+        let panel = &workspace.prompt_panel;
+        panel.editing == Some(PromptEditing::Item(item_id))
+            && panel
+                .tree
+                .item(item_id)
+                .is_some_and(|item| item.active_page == page)
+    }) {
+        reveal_active_prompt_editor(state, workspace);
+        return true;
+    }
+    commit_editing_prompt(state);
+    let Some(content) = state
+        .workspaces
+        .get(workspace)
+        .and_then(|workspace| workspace.prompt_panel.tree.item(item_id))
+        .and_then(|item| item.page(page))
+        .map(|page| page.content.clone())
+    else {
+        return false;
+    };
+    let previous = state
+        .workspaces
+        .get(workspace)
+        .and_then(|workspace| workspace.prompt_panel.tree.item(item_id))
+        .map(|item| item.active_page);
+    let Some(workspace_state) = state.workspaces.get_mut(workspace) else {
+        return false;
+    };
+    workspace_state.prompt_panel.mode = PromptMode::Editor;
+    workspace_state.prompt_panel.editing = Some(PromptEditing::Item(item_id));
+    if let Some(item) = workspace_state.prompt_panel.tree.item_mut(item_id) {
+        item.active_page = page;
+    }
+    workspace_state.prompt_panel.todo_scroll = 0;
+    state.prompt_todo_selection = None; // 切换编辑目标后正文重排，旧选区作废
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
+    load_editor_target(
+        state,
+        workspace,
+        PromptEditing::Item(item_id),
+        Some(page),
+        &content,
+    );
+    clear_prompt_open_transients(state);
+    if previous != Some(page)
+        && let Some(cwd) = state
+            .workspaces
+            .get(workspace)
+            .and_then(|workspace| workspace.cwd.clone())
+    {
+        state.effects.push(Effect::SetActivePage {
+            workspace: cwd,
+            id: item_id,
+            page_id,
+        });
+    }
     true
 }
 
@@ -107,7 +188,7 @@ pub fn edit_prompt_temp(state: &mut AppState, workspace: usize, temp_id: u64) ->
     workspace_state.prompt_panel.mode = PromptMode::Editor;
     workspace_state.prompt_panel.editing = Some(PromptEditing::Temp(temp_id));
     workspace_state.prompt_panel.todo_scroll = 0;
-    state.prompt_todo_hover = None;
+    state.prompt_todo_selection = None; // 切换编辑目标后正文重排，旧选区作废
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
     load_editor_target(
@@ -118,6 +199,90 @@ pub fn edit_prompt_temp(state: &mut AppState, workspace: usize, temp_id: u64) ->
         &content,
     );
     true
+}
+
+/// 打开指定临时提示词中的指定页（工作区须为显示中）；供 Todo 的 `Open prompt` 精确定位。
+pub fn open_prompt_temp_page(
+    state: &mut AppState,
+    workspace: usize,
+    temp_id: u64,
+    page_id: u64,
+) -> bool {
+    if workspace != state.prompt_workspace() {
+        return false;
+    }
+    let page = PromptPageId::Temp(page_id);
+    if state
+        .workspaces
+        .get(workspace)
+        .and_then(|workspace| workspace.prompt_panel.temp(temp_id))
+        .and_then(|temp| temp.pages.iter().find(|candidate| candidate.id == page))
+        .is_none()
+    {
+        return false;
+    }
+    if state.workspaces.get(workspace).is_some_and(|workspace| {
+        let panel = &workspace.prompt_panel;
+        panel.editing == Some(PromptEditing::Temp(temp_id))
+            && panel
+                .temp(temp_id)
+                .is_some_and(|temp| temp.active_page == page)
+    }) {
+        reveal_active_prompt_editor(state, workspace);
+        return true;
+    }
+    commit_editing_prompt(state);
+    let Some(content) = state
+        .workspaces
+        .get(workspace)
+        .and_then(|workspace| workspace.prompt_panel.temp(temp_id))
+        .and_then(|temp| temp.pages.iter().find(|candidate| candidate.id == page))
+        .map(|page| page.content.clone())
+    else {
+        return false;
+    };
+    let Some(workspace_state) = state.workspaces.get_mut(workspace) else {
+        return false;
+    };
+    workspace_state.prompt_panel.mode = PromptMode::Editor;
+    workspace_state.prompt_panel.editing = Some(PromptEditing::Temp(temp_id));
+    if let Some(temp) = workspace_state.prompt_panel.temp_mut(temp_id) {
+        temp.active_page = page;
+    }
+    workspace_state.prompt_panel.todo_scroll = 0;
+    state.prompt_todo_selection = None;
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
+    load_editor_target(
+        state,
+        workspace,
+        PromptEditing::Temp(temp_id),
+        Some(page),
+        &content,
+    );
+    clear_prompt_open_transients(state);
+    true
+}
+
+/// 清理打开指定页后的瞬态状态：命令面板、旧选区与 Recent 抽屉。
+fn clear_prompt_open_transients(state: &mut AppState) {
+    state.prompt.clear_panel();
+    super::super::selection::clear_selection(state);
+    state.prompt_recent_hover = None;
+    recent::close_prompt_recent(state);
+}
+
+/// 同页短路：保留当前编辑缓冲（撤销栈与光标不丢），仅恢复编辑视图并清理瞬态。
+fn reveal_active_prompt_editor(state: &mut AppState, workspace: usize) {
+    if let Some(workspace_state) = state.workspaces.get_mut(workspace) {
+        workspace_state.prompt_panel.mode = PromptMode::Editor;
+    }
+    clear_prompt_open_transients(state);
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_collapsed = false;
+    super::super::focus_prompt(state);
+    super::todo_bind::sync_prompt_todo_bound_flag(state);
+    state.prompt_resize_pending = true;
 }
 
 /// 载入编辑目标正文到编辑器缓冲：暂存的目标、页与正文均一致时恢复完整历史与光标，
@@ -174,7 +339,7 @@ pub fn open_temp_prompt(state: &mut AppState) -> bool {
     workspace_state.prompt_panel.mode = PromptMode::Editor;
     workspace_state.prompt_panel.editing = Some(PromptEditing::Temp(id));
     workspace_state.prompt_panel.todo_scroll = 0;
-    state.prompt_todo_hover = None;
+    state.prompt_todo_selection = None; // 切换编辑目标后正文重排，旧选区作废
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
     state.prompt.set_text("");
@@ -272,6 +437,20 @@ pub fn delete_prompt_folder(state: &mut AppState, workspace: usize, folder_id: i
     {
         return;
     }
+    let removed_prompts: Vec<i64> = workspace_state
+        .prompt_panel
+        .tree
+        .items()
+        .iter()
+        .filter(|item| {
+            tree_view::removed_with_folder(
+                &workspace_state.prompt_panel.tree,
+                folder_id,
+                item.folder_id,
+            )
+        })
+        .map(|item| item.id)
+        .collect();
     let editing_removed = workspace_state
         .prompt_panel
         .editing
@@ -298,6 +477,13 @@ pub fn delete_prompt_folder(state: &mut AppState, workspace: usize, folder_id: i
         workspace_state.prompt_panel.mode = PromptMode::Tree;
     }
     workspace_state.prompt_panel.clamp_selection(visible);
+    for prompt_id in removed_prompts {
+        state.todo.remove_saved_prompt(prompt_id);
+    }
+    if editing_removed {
+        state.prompt_todo_selection = None;
+        state.prompt_todo_scroll_drag = None;
+    }
     if workspace == state.prompt_workspace() {
         state.prompt.clear_panel();
         recent::sync_prompt_recent_selection(state, recent_target);

@@ -1,6 +1,7 @@
 mod api;
 mod page;
 mod subagents;
+mod todo_types;
 
 use std::path::PathBuf;
 

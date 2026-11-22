@@ -424,7 +424,7 @@ fn hits_block_buttons_via_prompt_text_area() {
 }
 
 #[test]
-fn prompt_bound_todo_body_does_not_trigger_tooltip_while_collapse_still_does() {
+fn prompt_bound_todo_body_has_no_tooltip_while_jump_and_collapse_do() {
     use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
     use crate::db::{PromptPageRecord, PromptRecord, PromptTodoBinding};
 
@@ -477,12 +477,33 @@ fn prompt_bound_todo_body_does_not_trigger_tooltip_while_collapse_still_does() {
         "底部 todo 条目正文悬停不显示 tooltip"
     );
 
+    let jump = ui::right_panel::prompt::frame::prompt_todo_jump_rect(view.right_panel, &state)
+        .expect("jump rect");
+    assert_eq!(
+        target_at(&view, &state, SCREEN, jump.x, jump.y),
+        Some(TooltipTarget::PromptTodoJump)
+    );
+    assert_eq!(
+        text::tooltip_hint(TooltipTarget::PromptTodoJump, &state),
+        "jump to todo"
+    );
+
     let collapse =
         ui::right_panel::prompt::frame::prompt_todo_collapse_rect(view.right_panel, &state)
             .expect("collapse rect");
+    let divider = ui::right_panel::prompt::frame::prompt_split(view.right_panel, &state)
+        .todo_divider
+        .expect("todo divider");
+    assert_eq!(collapse.x, divider.right() - 3, "折叠钮贴右缘");
+    assert_eq!(jump.right() + 1, collapse.x, "两个按钮之间隔 1 列横线");
     assert_eq!(
         target_at(&view, &state, SCREEN, collapse.x, collapse.y),
         Some(TooltipTarget::PromptTodoCollapse)
+    );
+    assert_eq!(
+        target_at(&view, &state, SCREEN, collapse.x - 1, collapse.y),
+        None,
+        "按钮间隙不触发 tooltip"
     );
 }
 

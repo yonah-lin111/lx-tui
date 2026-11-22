@@ -131,6 +131,44 @@ fn wheel_lx_selection(
     true
 }
 
+/// Prompt 底部 Todo 栏拖拽选区中滚轮：滚动 Todo 栏视口并把选区终点延伸到鼠标所在新正文位置。
+fn wheel_prompt_todo_selection(
+    state: &mut AppState,
+    panel: Rect,
+    direction: isize,
+    mouse: &MouseEvent,
+) -> bool {
+    let Some((visible, total)) = ui::right_panel::prompt::frame::prompt_todo_metrics(panel, state)
+    else {
+        return false;
+    };
+    if !update::scroll_prompt_todo(state, direction, visible, total) {
+        return false;
+    }
+    let Some(unit) = state
+        .prompt_todo_selection
+        .as_ref()
+        .map(crate::app::prompt::TodoBarSelection::unit)
+    else {
+        return true;
+    };
+    match ui::right_panel::prompt::frame::prompt_todo_unit_range_clamped(
+        panel,
+        state,
+        mouse.column,
+        mouse.row,
+        unit,
+    ) {
+        Some((start, end)) => {
+            if let Some(selection) = state.prompt_todo_selection.as_mut() {
+                selection.drag_range(start, end);
+            }
+        }
+        None => state.prompt_todo_selection = None,
+    }
+    true
+}
+
 /// 按终端模式把滚轮交给窗格：转发鼠标上报、备用屏方向键或本地回滚。
 ///
 /// 前两种由应用接管滚动，本地视口吸回底部；返回事件是否被消费（需要重绘）。
@@ -505,6 +543,20 @@ pub(crate) fn handle_mouse_wheel(
         }
         return;
     }
+    // Prompt 底部 Todo 栏拖拽选区：滚轮滚动 Todo 栏视口，并把选区终点延伸到鼠标所在新正文位置。
+    if state
+        .prompt_todo_selection
+        .as_ref()
+        .is_some_and(crate::app::prompt::TodoBarSelection::is_dragging)
+        && update::active_prompt_todo_selection(state).is_some()
+    {
+        if let Some(direction) = vertical_wheel_direction(mouse.kind)
+            && wheel_prompt_todo_selection(state, view.right_panel, direction, mouse)
+        {
+            *dirty = true;
+        }
+        return;
+    }
     // 终端拖拽选区优先于鼠标上报：滚动选区所在窗格并延伸选区。
     if let Some(pane) = state.terminal_selection
         && scroll_selection_wheel(state, pane, rects, mouse)
@@ -525,28 +577,29 @@ pub(crate) fn handle_mouse_wheel(
             if !update::prompt_panel_active(state) {
                 return;
             }
-            // 底部固定 Todo 栏与最近页面抽屉：指针落在对应区域时滚轮不穿透到上方视图。
-            if let Some(direction) = vertical_wheel_direction(mouse.kind) {
-                if ui::right_panel::prompt::frame::prompt_todo_contains(
-                    view.right_panel,
-                    state,
-                    mouse.column,
-                    mouse.row,
-                ) {
-                    if let Some((visible, total)) =
+            // 底部固定 Todo 栏与最近页面抽屉：指针落在对应区域时（含横向滚轮）不穿透到上方视图或误清选区。
+            if ui::right_panel::prompt::frame::prompt_todo_contains(
+                view.right_panel,
+                state,
+                mouse.column,
+                mouse.row,
+            ) {
+                if let Some(direction) = vertical_wheel_direction(mouse.kind)
+                    && let Some((visible, total)) =
                         ui::right_panel::prompt::frame::prompt_todo_metrics(view.right_panel, state)
-                        && update::scroll_prompt_todo(state, direction, visible, total)
-                    {
-                        *dirty = true;
-                    }
-                    return;
+                    && update::scroll_prompt_todo(state, direction, visible, total)
+                {
+                    *dirty = true;
                 }
-                if ui::right_panel::prompt::frame::prompt_recent_contains(
-                    view.right_panel,
-                    state,
-                    mouse.column,
-                    mouse.row,
-                ) {
+                return;
+            }
+            if ui::right_panel::prompt::frame::prompt_recent_contains(
+                view.right_panel,
+                state,
+                mouse.column,
+                mouse.row,
+            ) {
+                if let Some(direction) = vertical_wheel_direction(mouse.kind) {
                     let recent_rows = ui::right_panel::prompt::frame::recent_rows(state);
                     let split =
                         ui::right_panel::prompt::frame::prompt_split(view.right_panel, state);
@@ -558,8 +611,8 @@ pub(crate) fn handle_mouse_wheel(
                     ) {
                         *dirty = true;
                     }
-                    return;
                 }
+                return;
             }
             update::clear_selection(state);
             if let Some(direction) = vertical_wheel_direction(mouse.kind) {
@@ -855,6 +908,18 @@ fn handle_todo_wheel(
                 update::set_todo_scope_hover(state, hover);
                 *dirty = true;
             }
+        }
+        return;
+    }
+    // `@` 类型面板优先：指针落在面板内时只滚候选视口，不滚底层 Todo 列表。
+    if let Some(direction) = vertical_wheel_direction(mouse.kind)
+        && ui::right_panel::todo::todo_type_panel_rect(view.right_panel, state)
+            .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()))
+    {
+        let visible =
+            ui::right_panel::todo::type_panel_visible_rows(view.right_panel, state).unwrap_or(0);
+        if update::scroll_todo_types(state, direction, visible) {
+            *dirty = true;
         }
         return;
     }

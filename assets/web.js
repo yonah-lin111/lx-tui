@@ -332,6 +332,11 @@ function initWebTheme() {
 // ===== 视图路由 =====
 
 const VIEWS = ['home', 'settings', 'usage', 'todo'];
+// 设置页的 Todo 子 tab 使用 `#view-todo`，顶栏 Todo 看板改用独立 id，避免重复 id。
+const VIEW_SECTION_IDS = {home: 'view-home', settings: 'view-settings', usage: 'view-usage', todo: 'view-todo-page'};
+function viewSection(name) {
+  return document.getElementById(VIEW_SECTION_IDS[name] || ('view-' + name));
+}
 const VIEW_TITLES = {
   home: 'lx-tui',
   settings: 'lx-tui · Settings',
@@ -347,7 +352,7 @@ const SEGMENT_GROUPS = [
   {selector: '.web-tabs', item: '.web-tab', active: '.web-tab.active'},
   {selector: '.range-group', item: '.range-btn', active: '.range-btn.active'},
   {selector: '.provider-tabs', item: '.provider-tab', active: '.provider-tab.active'},
-  {selector: 'nav.side', item: 'button', active: 'button.active', vertical: true},
+  {selector: 'nav.side', item: 'button', active: 'button.active', vertical: true, nested: true},
   {selector: '.command-list', item: '.nav-item', active: '.nav-item.selected', vertical: true, fallback: false},
   {selector: '.provider-list', item: '.nav-item', active: '.nav-item.selected', vertical: true, fallback: false},
   SELECT_MENU_CONFIG
@@ -359,7 +364,9 @@ let glassEnterTimer = null;
 function segmentItemOf(group, config, target) {
   if (!(target instanceof Element)) { return null; }
   const item = target.closest(config.item);
-  return item && item.parentElement === group ? item : null;
+  if (!item) { return null; }
+  // 侧栏存在折叠分组：子 tab 在容器内，仍属于同一个竖向指示块。
+  return item.parentElement === group || config.nested ? item : null;
 }
 
 function ensureSegmentPill(group) {
@@ -373,14 +380,23 @@ function ensureSegmentPill(group) {
   return pill;
 }
 
-// hover / focus 优先，其次才是 active；离开分组后自动回落到选中项。
+function isSegmentVisible(el) {
+  return !!el && el.isConnected && !el.closest('[hidden]') && el.getBoundingClientRect().width > 0;
+}
+
+// hover / focus 优先，其次才是 active；离开分组或目标被隐藏后自动回落到可见选中项。
 function segmentTarget(group, config) {
   const preview = segmentPreview.get(group);
-  if (preview && preview.hover && preview.hover.isConnected) { return preview.hover; }
-  if (preview && preview.focus && preview.focus.isConnected) { return preview.focus; }
-  const active = group.querySelector(config.active);
-  if (active) { return active; }
-  return config.fallback === false ? null : group.querySelector(config.item);
+  if (preview && isSegmentVisible(preview.hover)) { return preview.hover; }
+  if (preview && isSegmentVisible(preview.focus)) { return preview.focus; }
+  for (const active of group.querySelectorAll(config.active)) {
+    if (isSegmentVisible(active)) { return active; }
+  }
+  if (config.fallback === false) { return null; }
+  for (const item of group.querySelectorAll(config.item)) {
+    if (isSegmentVisible(item)) { return item; }
+  }
+  return null;
 }
 
 function syncSegmentPill(group, config, immediate) {
@@ -498,7 +514,7 @@ function settleViewTransitions() {
     glassEnterTimer = null;
   }
   for (const name of VIEWS) {
-    const section = document.getElementById('view-' + name);
+    const section = viewSection(name);
     if (!section) { continue; }
     section.onanimationend = null;
     section.classList.remove('glass-enter');
@@ -582,7 +598,7 @@ function showView(view) {
   if (typeof hideChartTooltip === 'function') { hideChartTooltip(); }
   if (typeof todoChartHideTooltip === 'function') { todoChartHideTooltip(); }
   const current = VIEWS.find((name) => {
-    const section = document.getElementById('view-' + name);
+    const section = viewSection(name);
     return section && section.classList.contains('active');
   });
   const reduceMotion = window.matchMedia
@@ -591,7 +607,7 @@ function showView(view) {
     && current && current !== view && !reduceMotion;
   settleViewTransitions();
   for (const name of VIEWS) {
-    const section = document.getElementById('view-' + name);
+    const section = viewSection(name);
     if (section) { section.classList.toggle('active', name === view); }
     const tab = document.querySelector('.web-tab[data-view="' + name + '"]');
     if (tab) {
@@ -604,7 +620,7 @@ function showView(view) {
     }
   }
   if (animateGlass) {
-    const entering = document.getElementById('view-' + view);
+    const entering = viewSection(view);
     if (entering) {
       const done = () => {
         entering.classList.remove('glass-enter');

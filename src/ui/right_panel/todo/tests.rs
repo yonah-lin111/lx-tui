@@ -11,8 +11,12 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 
+mod binding;
+mod deferred_group;
 mod grouping;
 mod schedule;
+mod type_panel;
+mod type_prefix;
 
 /// 面板高度：足够容纳表头两行与列表区。
 const PANEL_HEIGHT: u16 = 14;

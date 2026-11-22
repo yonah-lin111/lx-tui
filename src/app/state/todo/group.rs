@@ -251,7 +251,8 @@ impl TodoPanel {
     }
 
     /// 保组优先级排序：
-    /// - 聚合组作为不可分割整体参与外部排序，外层按 `(is_done, 组内最高优先级, 块首原 position, 块首原 id)` 升序；
+    /// - 聚合组作为不可分割整体参与外部排序，外层按
+    ///   `(状态 InProgress → Todo → Done, 组内最高优先级, 块首原 position, 块首原 id)` 升序；
     /// - 每个聚合组内部同步按 `(priority, position, id)` 升序重排；
     /// - 返回排序后的 ID 序列；若列表不足 2 项或顺序未发生改变则返回 `None`。
     pub fn sort_by_priority(&mut self) -> Option<Vec<String>> {
@@ -281,8 +282,6 @@ impl TodoPanel {
         }
 
         blocks.sort_by(|(l_pos, l_id, left), (r_pos, r_id, right)| {
-            let left_done = left[0].status == TodoStatus::Done;
-            let right_done = right[0].status == TodoStatus::Done;
             let left_prio = left
                 .iter()
                 .map(|item| item.priority)
@@ -293,8 +292,10 @@ impl TodoPanel {
                 .map(|item| item.priority)
                 .min()
                 .unwrap_or_default();
-            left_done
-                .cmp(&right_done)
+            left[0]
+                .status
+                .sort_rank()
+                .cmp(&right[0].status.sort_rank())
                 .then_with(|| left_prio.cmp(&right_prio))
                 .then_with(|| l_pos.cmp(r_pos))
                 .then_with(|| l_id.cmp(r_id))

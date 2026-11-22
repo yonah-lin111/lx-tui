@@ -390,7 +390,16 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
         Some(6),
         "focus queue capped at 6 open items"
     );
-    assert_eq!(payload_7d["todo"]["items"][0]["text"], "overdue-p0");
+    assert_eq!(
+        payload_7d["todo"]["items"][0]["text"], "today-task-0",
+        "in_progress leads the focus queue before higher-priority todo"
+    );
+    assert!(
+        payload_7d["todo"]["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["text"] == "overdue-p0")),
+        "逾期 P0 仍应出现在焦点队列中"
+    );
 
     assert_eq!(
         payload_7d["settings"]["errors"].as_array().map(Vec::len),

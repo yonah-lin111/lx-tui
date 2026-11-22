@@ -6,6 +6,7 @@
 mod item;
 pub mod schedule;
 pub mod scope_list;
+mod type_panel;
 
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -16,9 +17,25 @@ pub use schedule::{
     RolloverHit, WeekStripHit, divider_week_button_rects, next_day_rect, prev_day_rect,
     rollover_banner_rect, rollover_hit_at, week_strip_hit_at, week_strip_rect,
 };
+pub use type_panel::{type_panel_rect, type_panel_row_at, type_panel_visible_rows};
+
+/// `@` Todo 类型命令面板矩形（规范命名，供事件层与测试直接调用）。
+pub fn todo_type_panel_rect(panel: Rect, state: &AppState) -> Option<Rect> {
+    type_panel_rect(panel, state)
+}
+
+/// `@` Todo 类型命令面板候选行命中（返回过滤结果中的全局下标）。
+pub fn todo_type_panel_row_at(
+    panel: Rect,
+    state: &AppState,
+    column: u16,
+    row: u16,
+) -> Option<usize> {
+    type_panel_row_at(panel, state, column, row)
+}
 
 use crate::app::state::AppState;
-use crate::app::state::todo::TodoViewMode;
+use crate::app::state::todo::{TYPE_PANEL_MAX_ROWS, TodoViewMode};
 use crate::app::tooltip::TodoButton;
 use crate::db::todo::TodoRecord;
 use crate::ui::text;
@@ -586,6 +603,8 @@ pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Opt
     if let Some(bar) = scrollbar(area, state) {
         widgets::scrollbar::render_buffer(buf, &bar);
     }
+    // `@` 类型面板最后绘制：清底并贴住编辑行，避免被列表行/滚动条覆盖。
+    type_panel::render(area, buf, state);
     cursor
 }
 

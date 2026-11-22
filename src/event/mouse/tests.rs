@@ -27,6 +27,8 @@ use crate::ui;
 use super::super::session::Geometry;
 use super::handle_mouse_event;
 
+mod type_panel;
+
 fn desktop_config() -> Config {
     Config {
         narrow_width: 80,

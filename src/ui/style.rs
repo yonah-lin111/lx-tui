@@ -34,6 +34,11 @@ pub fn accent() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
+/// 分割线右上角按钮（`[▼]`/`[▲]`/`[↗]`）：与 Agents 折叠钮同款的强调色加粗。
+pub fn divider_button() -> Style {
+    accent()
+}
+
 /// 侧栏已打开的 Git worktree 子项（含 `├─`/`└─` 连接符与分支名）：
 /// 非加粗青色，区别于普通白字工作区/主仓库、暗灰未打开 worktree 与加粗 `accent()` 标记。
 pub fn workspace_worktree() -> Style {

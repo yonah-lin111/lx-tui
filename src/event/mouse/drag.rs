@@ -50,6 +50,49 @@ pub(crate) fn handle_mouse_drag(
         *dirty = true;
         return;
     }
+    if let Some(unit) = state
+        .prompt_todo_selection
+        .as_ref()
+        .filter(|selection| selection.is_dragging())
+        .map(crate::app::prompt::TodoBarSelection::unit)
+    {
+        if state.overlay.is_some() || update::active_prompt_todo_selection(state).is_none() {
+            state.prompt_todo_selection = None;
+            clear_prompt_todo_autoscroll(state);
+            *dirty = true;
+            if state.overlay.is_none() {
+                return;
+            }
+        } else {
+            // Prompt 底部 Todo 栏正文拖选：按当前选区粒度更新终点并登记边缘自动滚动。
+            match ui::right_panel::prompt::frame::prompt_todo_unit_range_clamped(
+                view.right_panel,
+                state,
+                mouse.column,
+                mouse.row,
+                unit,
+            ) {
+                Some((start, end)) => {
+                    if let Some(selection) = state.prompt_todo_selection.as_mut() {
+                        selection.drag_range(start, end);
+                    }
+                    super::autoscroll::arm_drag(
+                        state,
+                        DragScrollSurface::PromptTodoSelection,
+                        view,
+                        (mouse.column, mouse.row),
+                        Instant::now(),
+                    );
+                }
+                None => {
+                    state.prompt_todo_selection = None;
+                    clear_prompt_todo_autoscroll(state);
+                }
+            }
+            *dirty = true;
+            return;
+        }
+    }
     if state.prompt_search_drag {
         let tree_mode = update::prompt_tree_mode(state);
         if !tree_mode && !update::prompt_pages_mode(state) {
@@ -505,6 +548,7 @@ pub(crate) fn handle_mouse_drag(
         ) && let Some(input) = state.todo.edit_input_mut()
         {
             input.drag_selection(char_idx);
+            state.todo.sync_type_panel();
             *dirty = true;
         }
         return;
@@ -653,6 +697,30 @@ pub(crate) fn handle_mouse_up_left(
     if state.referenced_menu_scroll_drag.take().is_some() {
         *dirty = true;
         return;
+    }
+    // Prompt 底部 Todo 栏正文拖选松开：结束拖动；非空选区保留高亮供 Ctrl/Cmd+C 复制
+    // （不在松开时自动复制），单击或空选区直接清除。
+    if state
+        .prompt_todo_selection
+        .as_ref()
+        .is_some_and(crate::app::prompt::TodoBarSelection::is_dragging)
+    {
+        clear_prompt_todo_autoscroll(state);
+        if state.overlay.is_some() {
+            state.prompt_todo_selection = None;
+            *dirty = true;
+        } else {
+            if let Some(selection) = state.prompt_todo_selection.as_mut() {
+                selection.finish();
+            }
+            if ui::right_panel::prompt::frame::prompt_todo_copy_text(view.right_panel, state)
+                .is_none()
+            {
+                state.prompt_todo_selection = None;
+            }
+            *dirty = true;
+            return;
+        }
     }
     if state.connect_scroll_drag.take().is_some() {
         *dirty = true;
@@ -906,6 +974,20 @@ pub(crate) fn handle_mouse_up_left(
             }
         }
     }
+    if ui::right_panel::prompt::frame::prompt_todo_copy_text(view.right_panel, state).is_some() {
+        *dirty = true;
+        return;
+    }
     update::clear_selection(state);
     *dirty = true;
+}
+
+/// 清理绑定到 Prompt 底部 Todo 栏正文拖选的边缘自动滚动计划。
+fn clear_prompt_todo_autoscroll(state: &mut AppState) {
+    if state
+        .drag_autoscroll
+        .is_some_and(|plan| plan.surface == DragScrollSurface::PromptTodoSelection)
+    {
+        state.drag_autoscroll = None;
+    }
 }

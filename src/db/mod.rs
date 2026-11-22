@@ -22,7 +22,7 @@ pub mod workspace;
 pub mod workspace_active;
 pub mod workspace_layout;
 
-pub use prompt_todo::{PromptPageInput, PromptTodoBinding};
+pub use prompt_todo::{PromptPageInput, PromptTodoBinding, PromptTodoPageBinding};
 pub use usage::*;
 pub use workspace::WorkspaceRecord;
 

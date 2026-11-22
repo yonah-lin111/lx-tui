@@ -136,14 +136,22 @@ pub(crate) fn handle_key_event(
         // 面板过矮无法展示 recent 抽屉时自动收起，避免不可见抽屉吞掉键盘输入。
         update::close_prompt_recent(state);
     }
-    // recent 抽屉展开时，prompt 的保存/复制/剪切快捷键同样由抽屉吞掉，
-    // 避免“键盘已归抽屉”却仍改到后方编辑器或写系统剪贴板。
+    // recent 抽屉展开时，prompt 的保存/复制/剪切快捷键默认由抽屉吞掉，
+    // 避免“键盘已归抽屉”却仍改到后方编辑器或写系统剪贴板；
+    // 若底部 Todo 栏可见且存在有效正文选区，仍允许 Ctrl/Cmd+C 复制该选区。
     if ui::right_panel::prompt::frame::prompt_recent_visible(view.right_panel, state)
         && matches!(
             &routed,
             Routed::SavePrompt | Routed::Copy | Routed::Cut | Routed::CopyTemplateBlock
         )
     {
+        if matches!(&routed, Routed::Copy)
+            && let Some(text) =
+                ui::right_panel::prompt::frame::prompt_todo_copy_text(view.right_panel, state)
+        {
+            copy_with_toast(state, &text, Some(state.prompt.id()));
+            *dirty = true;
+        }
         return;
     }
 
@@ -231,7 +239,13 @@ pub(crate) fn handle_key_event(
         }
         Routed::Copy => {
             let anchor = Some(state.prompt.id());
-            if update::prompt_tree_mode(state) {
+            if let Some(text) =
+                ui::right_panel::prompt::frame::prompt_todo_copy_text(view.right_panel, state)
+            {
+                // 底部 Todo 栏正文选区优先：复制后保留高亮，Esc 才清除。
+                copy_with_toast(state, &text, anchor);
+                *dirty = true;
+            } else if update::prompt_tree_mode(state) {
                 // 树视图 Ctrl+C：有搜索框选区时复制选区，否则清空搜索过滤。
                 if let Some(text) = update::prompt_search_selection(state) {
                     if !text.is_empty() {

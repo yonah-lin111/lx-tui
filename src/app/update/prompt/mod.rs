@@ -119,6 +119,25 @@ pub fn apply_prompt_tree(
         }
     }
     workspace_state.prompt_panel.tree.replace(folders, prompts);
+    let saved_bindings: Vec<crate::db::PromptTodoPageBinding> = workspace_state
+        .prompt_panel
+        .tree
+        .items()
+        .iter()
+        .flat_map(|item| {
+            item.pages.iter().filter_map(move |page| {
+                let page_id = page.id.saved()?;
+                let binding = page.todo_binding.clone()?;
+                Some(crate::db::PromptTodoPageBinding {
+                    workspace_path: key.to_path_buf(),
+                    prompt_id: item.id,
+                    page_id,
+                    binding,
+                    updated_at: page.updated_at,
+                })
+            })
+        })
+        .collect();
     let keep: Vec<(i64, i64)> = workspace_state
         .prompt_panel
         .pending_saves()
@@ -155,6 +174,9 @@ pub fn apply_prompt_tree(
             repairs.push((id, first));
         }
     }
+    state
+        .todo
+        .replace_saved_prompt_bindings_for_workspace(key, saved_bindings);
     // 后台停泊工作区：同键面板切页或正文更新后刷新停泊缓冲，切回时才不会把
     // 旧页正文提交进新的当前页。页身份切换按换文档处理（光标文末、滚到光标），
     // 只有同一页的后台正文刷新才保留视口。
@@ -211,6 +233,7 @@ pub fn apply_prompt_tree(
 /// （条目或临时提示词），无有效绑定时高亮 default temp。
 pub fn show_prompt_tree(state: &mut AppState) {
     state.prompt_search_drag = false;
+    state.prompt_todo_selection = None; // 树视图不显示绑定 Todo 正文，旧选区作废
     commit_editing_prompt(state);
     let index = state.prompt_workspace();
     let visible = prompt_tree_visible_rows(state);
@@ -229,7 +252,6 @@ pub fn show_prompt_tree(state: &mut AppState) {
     state.selection = None;
     state.prompt_tree_hover = None;
     state.prompt_recent_hover = None;
-    state.prompt_todo_hover = None;
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
     select_tree_entry_row(state, index);
@@ -329,6 +351,7 @@ pub fn toggle_prompt_panel_mode(state: &mut AppState) {
     state.prompt_search_drag = false;
     state.prompt_tree_hover = None;
     state.prompt_recent_hover = None;
+    state.prompt_todo_selection = None; // 切换视图模式后正文布局不可见，旧选区作废
     if prompt_tree_mode(state) {
         restore_or_edit_selected(state);
     } else if prompt_pages_mode(state) {

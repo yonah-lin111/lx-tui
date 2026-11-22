@@ -14,6 +14,7 @@ use std::process::Command;
 const SCRIPTS: &[&str] = &[
     "web.js",
     "settings.js",
+    "settings_todo_types.js",
     "settings_models_card.js",
     "settings_models.js",
     "settings_connect.js",
@@ -156,6 +157,185 @@ fn browser_scripts_reference_existing_ids() {
             );
         }
     }
+}
+
+/// 截取 `id="{id}"` 所在视图到下一个 `view-*` 视图之间的 HTML。
+fn view_markup<'a>(html: &'a str, id: &str) -> &'a str {
+    let marker = format!("id=\"{id}\"");
+    let start = html
+        .find(&marker)
+        .unwrap_or_else(|| panic!("missing view `{id}`"));
+    let rest = &html[start..];
+    let end = rest[1..]
+        .find("<section id=\"view-")
+        .map(|offset| offset + 1)
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
+#[test]
+fn settings_right_panel_group_and_tab_contract() {
+    let html = read("web.html");
+    for id in [
+        "tab-group-right-panel",
+        "side-group-right-panel-children",
+        "tab-prompt",
+        "tab-todo",
+        "view-prompt",
+        "view-todo",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "web.html missing Right Panel DOM id `{id}`"
+        );
+    }
+    assert!(
+        html.contains("aria-controls=\"side-group-right-panel-children\"")
+            && html.contains("aria-expanded=\"false\""),
+        "Right Panel toggle exposes collapsible state"
+    );
+    assert!(
+        !html.contains("id=\"tab-commands\"") && !html.contains("id=\"view-commands\""),
+        "standalone Commands tab is replaced by the Prompt sub-tab"
+    );
+
+    let prompt = view_markup(&html, "view-prompt");
+    for id in [
+        "actions-prompt",
+        "cmd-filter-select",
+        "commands-status",
+        "command-list",
+        "new-command-row",
+        "cmd-resizer",
+        "cmd-name",
+        "cmd-body",
+    ] {
+        assert!(
+            prompt.contains(&format!("id=\"{id}\"")),
+            "view-prompt missing command editor DOM id `{id}`"
+        );
+    }
+    assert!(
+        prompt.contains("Custom Commands"),
+        "Prompt view labels its first section"
+    );
+
+    let todo = view_markup(&html, "view-todo");
+    for id in [
+        "todo-type-builtins",
+        "todo-type-custom",
+        "todo-type-name",
+        "todo-type-add",
+        "todo-type-palette",
+        "todo-type-error",
+    ] {
+        assert!(
+            todo.contains(&format!("id=\"{id}\"")),
+            "view-todo missing Todo Types DOM id `{id}`"
+        );
+    }
+    assert!(
+        todo.contains("triggered by \"@\""),
+        "Todo type hint follows the @ trigger"
+    );
+
+    let settings_js = read("settings.js");
+    assert!(
+        settings_js.contains("actionBars.prompt")
+            && settings_js.contains("actions-prompt")
+            && settings_js.contains("'prompt', 'todo'"),
+        "settings.js wires the Prompt action bar and both sub-tabs"
+    );
+}
+
+#[test]
+fn todo_types_section_lives_in_todo_tab() {
+    let html = read("web.html");
+    assert!(html.contains("<legend>Todo Types</legend>"));
+    assert!(html.contains("config/todo.json"));
+
+    let general = view_markup(&html, "view-general");
+    assert!(
+        !general.contains("Todo Types") && !general.contains("todo-type-builtins"),
+        "Todo Types must not remain in the General view"
+    );
+
+    let js = read("settings_todo_types.js");
+    assert!(
+        !js.contains(".innerHTML"),
+        "Todo Types must use textContent"
+    );
+    assert!(
+        !js.contains("http://") && !js.contains("https://"),
+        "Todo Types script must not reference external URLs"
+    );
+    assert!(js.contains("/api/todo/types"), "Todo Types API wired");
+    assert!(
+        js.contains("createElement") || js.contains("domEl("),
+        "DOM built programmatically"
+    );
+    let css = read("settings.css");
+    assert!(
+        css.contains(".todo-type-swatch-button"),
+        "palette styles present"
+    );
+    assert!(
+        css.contains("var(--swatch-color"),
+        "dynamic swatch colors go through a CSS variable"
+    );
+
+    // P2-3: Todo Types 懒加载、并发去重且加载失败必须展示内联错误。
+    assert!(
+        js.contains("todoTypesLoadingPromise"),
+        "loadTodoTypes must deduplicate concurrent in-flight requests"
+    );
+    let load_start = js
+        .find("async function loadTodoTypes")
+        .expect("loadTodoTypes defined");
+    let init_start = js
+        .find("function initTodoTypes")
+        .expect("initTodoTypes defined");
+    let load_body = &js[load_start..init_start];
+    let catch_start = load_body
+        .find("catch (error)")
+        .expect("loadTodoTypes catches errors");
+    assert!(
+        load_body[catch_start..].contains("todoTypeShowError(error.message)"),
+        "loadTodoTypes catch block must surface error inline via todoTypeShowError"
+    );
+    let init_body = &js[init_start..];
+    assert!(
+        !init_body.contains("loadTodoTypes("),
+        "initTodoTypes must bind events only and not eagerly fetch /api/todo/types"
+    );
+
+    // P2-2: Glass 主题折叠侧栏分组时跳过 [hidden] 元素并清理隐藏子项焦点。
+    let web_js = read("web.js");
+    let seg_start = web_js
+        .find("function segmentTarget(")
+        .expect("segmentTarget defined");
+    let seg_end = web_js[seg_start..]
+        .find("function syncSegmentPill(")
+        .map(|offset| seg_start + offset)
+        .expect("syncSegmentPill follows segmentTarget");
+    let seg_block = &web_js[..seg_end];
+    assert!(
+        seg_block.contains("closest('[hidden]')")
+            && web_js[seg_start..seg_end].contains("isSegmentVisible("),
+        "segmentTarget must filter out [hidden] elements"
+    );
+    let settings_js = read("settings.js");
+    let sync_start = settings_js
+        .find("function syncSideGroupState(")
+        .expect("syncSideGroupState defined");
+    let sync_end = settings_js[sync_start..]
+        .find("function setSideGroupExpanded(")
+        .map(|offset| sync_start + offset)
+        .expect("setSideGroupExpanded follows syncSideGroupState");
+    assert!(
+        settings_js[sync_start..sync_end].contains("document.activeElement.blur()"),
+        "syncSideGroupState must blur focused child before collapsing group"
+    );
 }
 
 #[test]

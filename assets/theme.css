@@ -479,6 +479,9 @@ html[data-theme="glass"] nav.side button.active {
   box-shadow: none;
   font-weight: 500;
 }
+/* Right Panel 分组：分组头保持标题字重，子 tab 在胶囊下保留缩进。 */
+html[data-theme="glass"] nav.side .side-group-toggle { color: var(--text); font-weight: 600; }
+html[data-theme="glass"] nav.side .side-sub-tab { padding-left: 22px; }
 html[data-theme="glass"] nav.side .seg-pill {
   top: 0;
   bottom: auto;
@@ -601,6 +604,11 @@ html[data-theme="glass"] h2 { font-weight: 650; letter-spacing: -.01em; }
 html[data-theme="glass"] .view-head h2,
 html[data-theme="glass"] .chart-title,
 html[data-theme="glass"] .card-title { letter-spacing: -.01em; }
+
+/* Todo Types：玻璃主题下类型徽标与色块跟随圆角语言。 */
+html[data-theme="glass"] .todo-type-chip { border-radius: 999px; }
+html[data-theme="glass"] .todo-type-swatch { border-radius: 999px; }
+html[data-theme="glass"] .todo-type-swatch-button { border-radius: 7px; }
 
 @media (prefers-reduced-motion: reduce) {
   html[data-theme="glass"] .home-card { transition: none; }

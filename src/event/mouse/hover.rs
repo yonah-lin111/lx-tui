@@ -176,9 +176,6 @@ pub(crate) fn handle_mouse_moved(
         if update::set_workspace_history_hover(state, None) {
             *dirty = true;
         }
-        if update::set_prompt_todo_hover(state, None) {
-            *dirty = true;
-        }
         // 引用文件夹内容弹窗的边框按钮可提示；其余浮层与紧凑模式一律抑制 tooltip。
         let tooltip_target =
             if !view.compact && matches!(state.overlay, Some(Overlay::ReferencedFolderSearch(_))) {
@@ -222,9 +219,6 @@ pub(crate) fn handle_mouse_moved(
         if update::hover_paste(state, index) {
             *dirty = true;
         }
-        if update::set_prompt_todo_hover(state, None) {
-            *dirty = true;
-        }
         if update::clear_tooltip(state) {
             *dirty = true;
         }
@@ -234,9 +228,6 @@ pub(crate) fn handle_mouse_moved(
         if update::hover_refer(state, index) {
             *dirty = true;
         }
-        if update::set_prompt_todo_hover(state, None) {
-            *dirty = true;
-        }
         if update::clear_tooltip(state) {
             *dirty = true;
         }
@@ -244,9 +235,6 @@ pub(crate) fn handle_mouse_moved(
     }
     if let Some(index) = mention_item_at(state, view, mouse.column, mouse.row) {
         if update::hover_mention(state, index) {
-            *dirty = true;
-        }
-        if update::set_prompt_todo_hover(state, None) {
             *dirty = true;
         }
         if update::clear_tooltip(state) {
@@ -321,9 +309,6 @@ pub(crate) fn handle_mouse_moved(
         if update::hover_slash(state, index) {
             *dirty = true;
         }
-        if update::set_prompt_todo_hover(state, None) {
-            *dirty = true;
-        }
         if update::clear_tooltip(state) {
             *dirty = true;
         }
@@ -331,9 +316,6 @@ pub(crate) fn handle_mouse_moved(
     }
     if let Some(index) = panel_item_at(state, view, mouse.column, mouse.row) {
         if update::hover_panel(state, index) {
-            *dirty = true;
-        }
-        if update::set_prompt_todo_hover(state, None) {
             *dirty = true;
         }
         if update::clear_tooltip(state) {
@@ -389,13 +371,30 @@ pub(crate) fn handle_mouse_moved(
         *dirty = true;
     }
     // Todo 行悬停：仅在 Todo 面板可见时计算；指针离开或切入列表管理视图即清空。
-    let todo_hover = if hovering_toast
-        || state.todo_drag.is_some()
-        || (state.prompt_collapsed && !view.compact)
-        || view.right_panel.width == 0
-        || state.right_tab != crate::app::state::RightTab::Todo
-        || state.todo.view_mode() != crate::app::state::todo::TodoViewMode::Items
-    {
+    let todo_panel_visible = (view.compact || !state.prompt_collapsed)
+        && view.right_panel.width > 0
+        && state.right_tab == crate::app::state::RightTab::Todo
+        && state.todo.view_mode() == crate::app::state::todo::TodoViewMode::Items
+        && state.todo_drag.is_none()
+        && !hovering_toast;
+    // `@` 类型面板优先于底层列表行：指针停在其候选行上时只高亮候选；面板空白/空态也吞掉悬停。
+    let over_type_panel = todo_panel_visible
+        && ui::right_panel::todo::todo_type_panel_rect(view.right_panel, state)
+            .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()));
+    let type_hover = if over_type_panel {
+        ui::right_panel::todo::todo_type_panel_row_at(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+        )
+    } else {
+        None
+    };
+    if update::set_todo_type_hover(state, type_hover) {
+        *dirty = true;
+    }
+    let todo_hover = if !todo_panel_visible || over_type_panel {
         None
     } else {
         // `row_at` 给的是**显示**下标；悬停状态与渲染层都用列表下标比较，
@@ -456,28 +455,6 @@ pub(crate) fn handle_mouse_moved(
         )
     };
     if update::set_prompt_recent_hover(state, recent_hover) {
-        *dirty = true;
-    }
-    let todo_hover = if hovering_toast || state.prompt_drag.is_some() {
-        None
-    } else if ui::right_panel::prompt::frame::prompt_todo_collapse_at(
-        view.right_panel,
-        state,
-        mouse.column,
-        mouse.row,
-    ) {
-        Some(crate::app::state::PromptTodoHover::Collapse)
-    } else if ui::right_panel::prompt::frame::prompt_todo_body_at(
-        view.right_panel,
-        state,
-        mouse.column,
-        mouse.row,
-    ) {
-        Some(crate::app::state::PromptTodoHover::Body)
-    } else {
-        None
-    };
-    if update::set_prompt_todo_hover(state, todo_hover) {
         *dirty = true;
     }
     // 按钮 tooltip：紧凑模式、拖拽排序/列表拖拽或指针在 toast 上时不触发；目标变化重置显示计时。

@@ -9,6 +9,7 @@ pub mod openclaw;
 pub mod sandbox;
 pub mod skills;
 pub mod subagents;
+pub mod todo;
 
 pub use openclaw::{
     DEFAULT_GATEWAY_URL, LocalOpenClawDetection, OpenClawSettings, detect_local_openclaw,

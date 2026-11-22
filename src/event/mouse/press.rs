@@ -270,6 +270,18 @@ pub(crate) fn handle_mouse_down_left(
         *dirty = true;
         return;
     }
+    // 点击落在底部 Todo 栏之外：立即清除其正文选区（编辑区、终端、侧栏、标签栏等一律适用）。
+    if state.prompt_todo_selection.is_some()
+        && !ui::right_panel::prompt::frame::prompt_todo_contains(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+        )
+    {
+        state.prompt_todo_selection = None;
+        *dirty = true;
+    }
     // 紧凑顶部栏：左右按钮切换全屏侧栏；中间 tab 条交给下方原 tab 命中逻辑。
     if view.compact
         && view
@@ -454,6 +466,19 @@ pub(crate) fn handle_mouse_down_left(
             {
                 changed = update::enter_todo_scope(state, item.scope);
             }
+        } else if let Some(index) = ui::right_panel::todo::todo_type_panel_row_at(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+        ) {
+            // `@` 类型面板：点击候选即采纳，不提交、不关闭编辑。
+            changed = update::click_todo_type(state, index);
+        } else if ui::right_panel::todo::todo_type_panel_rect(view.right_panel, state)
+            .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()))
+        {
+            // 面板空白/空态行：吞掉点击，避免穿透到底层列表行触发提交。
+            changed = true;
         } else if let Some(char_idx) = ui::right_panel::todo::edit_input_char_at(
             view.right_panel,
             state,
@@ -469,6 +494,7 @@ pub(crate) fn handle_mouse_down_left(
             update::clear_selection(state);
             if let Some(input) = state.todo.edit_input_mut() {
                 input.begin_selection_with_clicks(char_idx, clicks);
+                state.todo.sync_type_panel();
                 state.todo_input_drag = true;
                 changed = true;
             }
@@ -533,14 +559,41 @@ pub(crate) fn handle_mouse_down_left(
         // 底部固定 Todo 栏 `[▼]`/`[▲]` 折叠按钮：折叠或展开底部 Todo 栏。
         update::toggle_prompt_todo_collapsed(state);
         *dirty = true;
-    } else if ui::right_panel::prompt::frame::prompt_todo_body_at(
+    } else if ui::right_panel::prompt::frame::prompt_todo_jump_at(
         view.right_panel,
         state,
         mouse.column,
         mouse.row,
     ) {
-        // 底部固定 Todo 栏内容区（含状态框列）：统一跳至 Todo 标签页并选中对应条目。
+        // 底部固定 Todo 栏 `[↗]`：跳至 Todo 标签页并选中绑定条目。
         update::jump_to_current_page_bound_todo(state);
+        *dirty = true;
+    } else if ui::right_panel::prompt::frame::prompt_todo_body_rect(view.right_panel, state)
+        .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()))
+    {
+        // 底部固定 Todo 栏正文：支持单击逐字拖选、双击选词与三击选逻辑行（松开保留高亮，绝不跳转）；
+        // 同时聚焦 Prompt 容器，确保后续 Ctrl/Cmd+C 路由到 Routed::Copy 而非穿透到终端。
+        update::focus_prompt(state);
+        let clicks = crate::app::selection::next_click_count(
+            &mut state.selection_click,
+            mouse.column,
+            mouse.row,
+            Instant::now(),
+        );
+        let unit = crate::app::selection::SelectionUnit::from_clicks(clicks);
+        if let Some((start, end)) = ui::right_panel::prompt::frame::prompt_todo_unit_range(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+            unit,
+        ) {
+            update::clear_selection(state);
+            update::begin_prompt_todo_selection_range(state, start, end, unit);
+        } else {
+            // 连接符/空白边距等不可选位置：清除残留选区，绝不留下空壳选区。
+            update::clear_selection(state);
+        }
         *dirty = true;
     } else if ui::right_panel::prompt::frame::prompt_todo_contains(
         view.right_panel,
@@ -548,7 +601,11 @@ pub(crate) fn handle_mouse_down_left(
         mouse.column,
         mouse.row,
     ) {
-        // 底部固定 Todo 栏分割线/失效占位/滚动条槽：吞掉点击，不穿透上方区域。
+        // 底部固定 Todo 栏分割线/失效占位/滚动条槽：吞掉点击，不穿透上方区域，并清除残留选区。
+        if update::has_visible_selection(state) || state.prompt_todo_selection.is_some() {
+            update::clear_selection(state);
+            *dirty = true;
+        }
     } else if ui::right_panel::prompt::frame::prompt_recent_close_at(
         view.right_panel,
         state,
@@ -878,13 +935,26 @@ pub(crate) fn handle_mouse_down_right(
     dirty: &mut bool,
 ) {
     let Geometry { rects, view, .. } = geometry;
-    let canceled_drag = state.todo_drag.take().is_some()
+    let mut canceled_drag = state.todo_drag.take().is_some()
         | state.prompt_drag.take().is_some()
+        | state.prompt_todo_scroll_drag.take().is_some()
         | state.workspace_drag.take().is_some()
         | state.workspace_history.drag.take().is_some()
         | state.drag_autoscroll.take().is_some()
         | state.selection_autoscroll.take().is_some()
         | state.lx_selection_autoscroll.take().is_some();
+    if let Some(sel) = state
+        .prompt_todo_selection
+        .as_mut()
+        .filter(|sel| sel.is_dragging())
+    {
+        if sel.range().is_some() {
+            sel.finish();
+        } else {
+            state.prompt_todo_selection = None;
+        }
+        canceled_drag = true;
+    }
     state.workspace_dragging = false;
     state.workspace_drag_moved = false;
     state.workspace_history.dragging = false;

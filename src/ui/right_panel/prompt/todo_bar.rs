@@ -1,4 +1,5 @@
-//! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线（`todo · [ ] · P(n)`）、`[▼]`/`[▲]` 折叠按钮、内容块水平居中单条/聚合组树形条目与滚动条。
+//! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线（`todo · [ ] · P(n)`）、`[↗]─[▼]`/`[↗]─[▲]`
+//! 折叠与跳转按钮、内容块水平居中单条/聚合组树形条目、正文拖选高亮与滚动条。
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -6,13 +7,15 @@ use ratatui::style::Style;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::prompt::geometry::{BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GROUP_BRANCH_WIDTH};
-use crate::app::state::PromptTodoHover;
+use crate::app::prompt::todo_selection::{
+    TodoBarSelection, TodoTextPos, snap_col, unit_text_range,
+};
+use crate::app::selection::SelectionUnit;
 use crate::app::state::todo::ResolvedTodoBinding;
+use crate::config::todo::TodoTypesConfig;
 use crate::db::todo::{TodoPriority, TodoStatus};
 use crate::ui::widgets::border_text;
 use crate::ui::{style, text};
-
-use super::tree;
 
 /// 底部固定 Todo 栏渲染输入。
 pub struct TodoBarRender<'a> {
@@ -25,20 +28,60 @@ pub struct TodoBarRender<'a> {
     pub visible_rows: usize,
     pub collapsed: bool,
     pub focused: bool,
-    pub hover: Option<PromptTodoHover>,
+    pub selection: Option<&'a TodoBarSelection>,
+    /// Todo 类型前缀配置（类型色着色）。
+    pub types: &'a TodoTypesConfig,
 }
 
-/// 分割线右上角 `[▼]`/`[▲]` 折叠按钮矩形（与左侧 Agents 折叠钮及右栏底栏同列）；
-/// 宽度不足或与最小必需标签 `todo` 重叠时为 None。
-pub fn collapse_rect(divider: Rect) -> Option<Rect> {
-    let width = u16::try_from(text::AGENTS_COLLAPSE_LABEL.width()).ok()?;
-    let x = divider.right().checked_sub(width)?;
+/// 按钮之间保留的横线间隙列数（与左侧栏 Workspaces `[+]─[≡]` 一致）。
+const BUTTON_GAP: u16 = 1;
+
+/// 分割线右上角按钮组：折叠钮贴右缘，跳转钮位于其左侧并隔 1 列横线
+/// （`[↗]─[▼]` / `[↗]─[▲]`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DividerButtons {
+    pub collapse: Rect,
+    pub jump: Option<Rect>,
+}
+
+/// 计算分割线右上角按钮组。
+///
+/// `show_jump` 为 false（失效绑定）或宽度放不下两个按钮时只保留折叠钮；
+/// 折叠钮也放不下时返回 None。折叠钮恒定贴右，跳转钮在其左侧隔 [`BUTTON_GAP`] 列横线。
+pub fn divider_buttons(divider: Rect, show_jump: bool) -> Option<DividerButtons> {
+    let collapse_width = u16::try_from(text::AGENTS_COLLAPSE_LABEL.width()).ok()?;
+    let jump_width = u16::try_from(text::PROMPT_TODO_JUMP_LABEL.width()).unwrap_or(3);
     let min_label_right = divider
         .x
         .saturating_add(border_text::EDGE_DASHES)
-        .saturating_add(text::PROMPT_TODO_SECTION_LABEL.trim().width() as u16)
+        .saturating_add(u16::try_from(text::PROMPT_TODO_SECTION_LABEL.trim().width()).ok()?)
         .saturating_add(border_text::TEXT_PAD * 2);
-    (x > min_label_right).then_some(Rect::new(x, divider.y, width, 1))
+    let collapse_x = divider.right().checked_sub(collapse_width)?;
+    if collapse_x <= min_label_right {
+        return None;
+    }
+    let jump = show_jump
+        .then(|| collapse_x.checked_sub(jump_width.saturating_add(BUTTON_GAP)))
+        .flatten()
+        .filter(|jump_x| *jump_x > min_label_right)
+        .map(|jump_x| Rect::new(jump_x, divider.y, jump_width, 1));
+    Some(DividerButtons {
+        collapse: Rect::new(collapse_x, divider.y, collapse_width, 1),
+        jump,
+    })
+}
+
+/// 按条目下标提取源 Todo 原文（用于首逻辑行跨软折行连续着色 `<type>:` 前缀）。
+fn source_item_text(resolved: &ResolvedTodoBinding, item_index: usize) -> Option<&str> {
+    match resolved {
+        ResolvedTodoBinding::Missing => None,
+        ResolvedTodoBinding::Item { record, .. } => {
+            (item_index == 0).then_some(record.text.as_str())
+        }
+        ResolvedTodoBinding::Group { records, .. } => {
+            records.get(item_index).map(|record| record.text.as_str())
+        }
+    }
 }
 
 /// 从已解析的 Todo 绑定中提取分割线元信息（状态 + 最高优先级）。
@@ -55,7 +98,8 @@ fn binding_meta(resolved: &ResolvedTodoBinding) -> Option<(TodoStatus, TodoPrior
     }
 }
 
-/// 绘制 `├todo · [ ] · P(n)───[▼]┤`（或折叠态 `[▲]`）分割线与绑定 Todo 内容（单条、聚合组树形或失效占位）。
+/// 绘制 `├todo · [ ] · P(n)──[↗]─[▼]┤`（折叠态 `[↗]─[▲]`，失效绑定仅 `[▼]`/`[▲]`）分割线、
+/// 绑定 Todo 内容（单条、聚合组树形或失效占位）与正文拖选高亮。
 pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     let TodoBarRender {
         panel,
@@ -67,31 +111,26 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         visible_rows,
         collapsed,
         focused,
-        hover,
+        selection,
+        types,
     } = *data;
 
     super::render_rule(panel, divider.y, buf, focused);
-    let collapse = collapse_rect(divider);
-    let limit_x = collapse.map_or(divider.right(), |btn| btn.x);
+    let buttons = divider_buttons(divider, !matches!(resolved, ResolvedTodoBinding::Missing));
+    let limit_x = buttons.map_or(divider.right(), |buttons| {
+        buttons.jump.map_or(buttons.collapse.x, |jump| jump.x)
+    });
     render_divider_title(buf, divider, limit_x, binding_meta(resolved));
-    if let Some(btn) = collapse {
-        for x in btn.x..btn.right() {
-            if let Some(cell) = buf.cell_mut((x, btn.y)) {
-                cell.reset();
-            }
-        }
-        let btn_label = if collapsed {
+    if let Some(buttons) = buttons {
+        let collapse_label = if collapsed {
             text::AGENTS_EXPAND_LABEL
         } else {
             text::AGENTS_COLLAPSE_LABEL
         };
-        buf.set_stringn(
-            btn.x,
-            btn.y,
-            btn_label,
-            usize::from(btn.width),
-            style::accent(),
-        );
+        paint_divider_button(buf, buttons.collapse, collapse_label);
+        if let Some(jump) = buttons.jump {
+            paint_divider_button(buf, jump, text::PROMPT_TODO_JUMP_LABEL);
+        }
     }
 
     if collapsed {
@@ -104,19 +143,7 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         return;
     }
 
-    // 无滚动条时按整栏内宽（`divider.width`）居中，避免右侧预留的 1 列滚动条槽造成视觉偏左；
-    // 有滚动条时收敛在正文列 `area` 内，避免与滚动条重叠。
-    let has_scrollbar = layout.rows.len() > visible_rows;
-    let paint_area = if has_scrollbar {
-        area
-    } else {
-        Rect {
-            x: divider.x,
-            width: divider.width.max(area.width),
-            ..area
-        }
-    };
-
+    let paint_area = paint_area(divider, area, layout.rows.len(), visible_rows);
     if matches!(resolved, ResolvedTodoBinding::Missing) {
         let msg = text::PROMPT_TODO_MISSING;
         let msg_w = u16::try_from(msg.width()).unwrap_or(u16::MAX);
@@ -136,7 +163,6 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
 
     // 整体块按最宽行在容器内水平居中，块内保持左对齐，确保单条居中且多行折行/聚合组树形连线垂直对齐；
     // 基于全部行算宽可避免上下滚动时正文左右抖动。
-    let body_hovered = hover == Some(PromptTodoHover::Body);
     let block_x = todo_block_start_x(paint_area, &layout.rows);
     let start = scroll.min(layout.rows.len().saturating_sub(visible_rows));
     for (offset, visual) in layout
@@ -152,42 +178,288 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         if y >= paint_area.bottom() {
             break;
         }
-        if body_hovered {
-            tree::fill_row(buf, paint_area, y);
-        }
         let BoundTodoRow::Item {
             text: row_text,
             status,
             grouped,
             branch,
+            item_index,
+            prefix_offset,
+            ..
         } = visual
         else {
             continue;
         };
-        let row_bg = if body_hovered {
-            style::selection()
-        } else {
-            Style::default()
-        };
         if *grouped && !branch.is_empty() {
-            let conn_style = row_bg.patch(style::todo_group_connector(*status));
-            paint_text_in(buf, block_x, y, branch, conn_style, paint_area.right());
+            // 连接符只吃状态色：选区永不覆盖 `┌─ / ├─ / └─ / │`。
+            paint_text_in(
+                buf,
+                block_x,
+                y,
+                branch,
+                style::todo_group_connector(*status),
+                paint_area.right(),
+            );
         }
         let text_x = if *grouped {
             block_x.saturating_add(PROMPT_TODO_GROUP_BRANCH_WIDTH)
         } else {
             block_x
         };
-        let content_style = row_bg.patch(text_style(*status));
-        paint_text_in(buf, text_x, y, row_text, content_style, paint_area.right());
+        let selected = selection.and_then(|selection| selection.row_range(start + offset));
+        // 在条目原文首逻辑行一次匹配 `<type>:` 并按视觉行偏移连续着色，
+        // 既覆盖跨软折行的长前缀，又不误染 `\n` 之后的次行。
+        let type_prefix = prefix_offset.and_then(|offset| {
+            let source = source_item_text(resolved, *item_index)?;
+            let (entry, len) = types.match_prefix(source)?;
+            let remaining = len.saturating_sub(offset);
+            (remaining > 0).then(|| {
+                (
+                    style::todo_type_prefix(entry.color, *status, false),
+                    remaining,
+                )
+            })
+        });
+        paint_body_row(
+            buf,
+            text_x,
+            y,
+            row_text,
+            text_style(*status),
+            selected,
+            paint_area.right(),
+            type_prefix,
+        );
     }
+}
+
+/// 正文绘制区：无溢出滚动条时扩到整栏内宽（`divider.width`），避免右侧预留的 1 列滚动条槽
+/// 造成视觉偏左；有滚动条时收敛在正文列 `area` 内，避免与滚动条重叠。
+pub fn paint_area(divider: Rect, area: Rect, total_rows: usize, visible_rows: usize) -> Rect {
+    if total_rows > visible_rows {
+        area
+    } else {
+        Rect {
+            x: divider.x,
+            width: divider.width.max(area.width),
+            ..area
+        }
+    }
+}
+
+/// 屏幕坐标 → Todo 正文 `(layout 行, 文本列)`；不在可见正文行内时为 None。
+///
+/// 列只统计正文文本：落在树形连接符/缩进或行尾留白时按最近文本边界吸附，
+/// 宽字符续格吸附到字符首列，保证选区端点永远落在完整字符上。
+pub fn text_cell_at(
+    divider: Rect,
+    area: Rect,
+    layout: &BoundTodoLayout,
+    scroll: usize,
+    visible_rows: usize,
+    column: u16,
+    row: u16,
+) -> Option<TodoTextPos> {
+    if visible_rows == 0 || layout.rows.is_empty() {
+        return None;
+    }
+    let paint = paint_area(divider, area, layout.rows.len(), visible_rows);
+    if !paint.contains((column, row).into()) {
+        return None;
+    }
+    let start = scroll.min(layout.rows.len().saturating_sub(visible_rows));
+    let index = start + usize::from(row - paint.y);
+    text_pos(&paint, layout, index, column)
+}
+
+/// 与 [`text_cell_at`] 相同，但把越界坐标夹到可见正文边界（拖拽越过栏位时使用）。
+pub fn text_cell_at_clamped(
+    divider: Rect,
+    area: Rect,
+    layout: &BoundTodoLayout,
+    scroll: usize,
+    visible_rows: usize,
+    column: u16,
+    row: u16,
+) -> Option<TodoTextPos> {
+    if visible_rows == 0 || layout.rows.is_empty() {
+        return None;
+    }
+    let paint = paint_area(divider, area, layout.rows.len(), visible_rows);
+    if paint.width == 0 || paint.height == 0 {
+        return None;
+    }
+    let start = scroll.min(layout.rows.len().saturating_sub(visible_rows));
+    let visible_end = start.saturating_add(visible_rows).min(layout.rows.len());
+    if visible_end <= start {
+        return None;
+    }
+    let row = row.clamp(paint.y, paint.bottom().saturating_sub(1));
+    let index = (start + usize::from(row - paint.y)).min(visible_end - 1);
+    text_pos(&paint, layout, index, column)
+}
+
+/// 把屏幕列换算成指定正文行的文本列（左侧连接符吸附到 0，右侧越界吸附到行尾）。
+fn text_pos(
+    paint: &Rect,
+    layout: &BoundTodoLayout,
+    index: usize,
+    column: u16,
+) -> Option<TodoTextPos> {
+    let BoundTodoRow::Item { text, grouped, .. } = layout.rows.get(index)? else {
+        return None;
+    };
+    let block_x = todo_block_start_x(*paint, &layout.rows);
+    let text_x = if *grouped {
+        block_x.saturating_add(PROMPT_TODO_GROUP_BRANCH_WIDTH)
+    } else {
+        block_x
+    };
+    let col = column.saturating_sub(text_x);
+    Some(TodoTextPos::new(index, snap_col(text, col)))
+}
+
+/// 屏幕坐标 → 按选区粒度计算 Todo 正文区起止位置；落在连接符、空白边距或失效占位时返回 None。
+#[allow(clippy::too_many_arguments)]
+pub fn unit_range_at(
+    divider: Rect,
+    area: Rect,
+    layout: &BoundTodoLayout,
+    scroll: usize,
+    visible_rows: usize,
+    column: u16,
+    row: u16,
+    unit: SelectionUnit,
+) -> Option<(TodoTextPos, TodoTextPos)> {
+    if unit == SelectionUnit::Character {
+        let pos = text_cell_at(divider, area, layout, scroll, visible_rows, column, row)?;
+        return Some((pos, pos));
+    }
+    if visible_rows == 0 || layout.rows.is_empty() {
+        return None;
+    }
+    let paint = paint_area(divider, area, layout.rows.len(), visible_rows);
+    if !paint.contains((column, row).into()) {
+        return None;
+    }
+    let start = scroll.min(layout.rows.len().saturating_sub(visible_rows));
+    let index = start + usize::from(row - paint.y);
+    let BoundTodoRow::Item { text, grouped, .. } = layout.rows.get(index)? else {
+        return None;
+    };
+    let block_x = todo_block_start_x(paint, &layout.rows);
+    let text_x = if *grouped {
+        block_x.saturating_add(PROMPT_TODO_GROUP_BRANCH_WIDTH)
+    } else {
+        block_x
+    };
+    if column < text_x {
+        return None;
+    }
+    if unit == SelectionUnit::Word {
+        let text_w = u16::try_from(text.width()).unwrap_or(u16::MAX);
+        if column >= text_x.saturating_add(text_w) {
+            return None;
+        }
+    }
+    let pos = TodoTextPos::new(index, snap_col(text, column.saturating_sub(text_x)));
+    unit_text_range(layout, pos, unit)
+}
+
+/// 屏幕坐标（越界夹到可见正文边界）→ 按选区粒度计算 Todo 正文区起止位置（拖拽与滚轮跟随使用）。
+#[allow(clippy::too_many_arguments)]
+pub fn unit_range_at_clamped(
+    divider: Rect,
+    area: Rect,
+    layout: &BoundTodoLayout,
+    scroll: usize,
+    visible_rows: usize,
+    column: u16,
+    row: u16,
+    unit: SelectionUnit,
+) -> Option<(TodoTextPos, TodoTextPos)> {
+    let pos = text_cell_at_clamped(divider, area, layout, scroll, visible_rows, column, row)?;
+    Some(unit_text_range(layout, pos, unit).unwrap_or((pos, pos)))
+}
+
+/// 绘制分割线按钮：先清空原分割线单元格，再以静态强调色写入标签（无悬停高亮）。
+fn paint_divider_button(buf: &mut Buffer, area: Rect, label: &str) {
+    for x in area.x..area.right() {
+        if let Some(cell) = buf.cell_mut((x, area.y)) {
+            cell.reset();
+        }
+    }
+    buf.set_stringn(
+        area.x,
+        area.y,
+        label,
+        usize::from(area.width),
+        style::divider_button(),
+    );
+}
+
+/// 绘制 Todo 正文行：只对 `selected`（文本区字符起始列闭区间）内的字符套选区底色；
+/// 首行命中 `<type>:` 时未被选中的前缀字符改用类型色。
+/// 宽字符续格照常标记 `Skip`，连接符与缩进不在本函数范围内。
+#[allow(clippy::too_many_arguments)]
+fn paint_body_row(
+    buf: &mut Buffer,
+    mut x: u16,
+    y: u16,
+    content: &str,
+    base_style: Style,
+    selected: Option<(u16, u16)>,
+    right: u16,
+    type_prefix: Option<(Style, usize)>,
+) -> u16 {
+    use ratatui::buffer::CellDiffOption;
+    use unicode_width::UnicodeWidthChar;
+
+    let prefix_len = type_prefix.map_or(0, |(_, len)| len);
+    let mut col = 0u16;
+    for ch in content.chars() {
+        let width = u16::try_from(ch.width().unwrap_or(0)).unwrap_or(0);
+        let is_selected = selected.is_some_and(|(lo, hi)| col >= lo && col <= hi);
+        let in_prefix = col < u16::try_from(prefix_len).unwrap_or(u16::MAX);
+        let cell_style = if is_selected {
+            base_style.patch(style::selection())
+        } else if in_prefix {
+            type_prefix.map_or(base_style, |(prefix_style, _)| {
+                base_style.patch(prefix_style)
+            })
+        } else {
+            base_style
+        };
+        if width > 0 {
+            if x.saturating_add(width) > right {
+                break;
+            }
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.reset();
+                cell.set_char(ch);
+                cell.set_style(cell_style);
+                cell.set_diff_option(CellDiffOption::None);
+            }
+            for offset in 1..width {
+                if let Some(cell) = buf.cell_mut((x.saturating_add(offset), y)) {
+                    cell.reset();
+                    cell.set_char(' ');
+                    cell.set_style(cell_style);
+                    cell.set_diff_option(CellDiffOption::Skip);
+                }
+            }
+            x = x.saturating_add(width);
+        }
+        col = col.saturating_add(width);
+    }
+    x
 }
 
 /// 计算 Todo 内容块在 `area` 内的整体水平居中起始列。
 ///
 /// 按整份 `layout.rows` 的最大视觉行宽计算（而非仅可见切片），确保上下滚动时整块不左右抖动；
 /// 聚合组将 3 列树形连接符纳入整块宽度，保证 `┌─ / ├─ / └─ / │` 垂直对齐。
-fn todo_block_start_x(area: Rect, rows: &[BoundTodoRow]) -> u16 {
+pub fn todo_block_start_x(area: Rect, rows: &[BoundTodoRow]) -> u16 {
     let max_width = rows
         .iter()
         .filter_map(|row| match row {

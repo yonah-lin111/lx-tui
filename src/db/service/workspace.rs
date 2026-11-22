@@ -154,6 +154,9 @@ impl Persistence {
             Effect::ClearScopeAll { workspace_key } => {
                 self.todo_write(state, |db| db.clear_scope_all(&workspace_key).map(|_| ()))
             }
+            Effect::UnbindAllPromptTodoPages { targets } => self.todo_write(state, |db| {
+                db.unbind_all_prompt_pages_for_todo(&targets).map(|_| ())
+            }),
             Effect::MoveAllScopeTodosToGlobal {
                 source_workspace_key,
             } => self.todo_write(state, |db| {
@@ -220,6 +223,7 @@ impl Persistence {
                     self.with_db(|db| db.hide_workspace(&path));
                 }
                 let deleted = self.with_db(|db| db.delete_workspace(&path));
+                let mut changed = false;
                 if deleted.is_none() {
                     self.workspace_write_failed(state);
                 } else {
@@ -231,7 +235,24 @@ impl Persistence {
                     self.with_db(|db| db.trust_workspace(&path, &name));
                     self.with_db(|db| db.hide_workspace(&path));
                 }
-                self.reload_workspace_history(state)
+                if deleted.is_some() {
+                    changed |= self.reload_saved_prompt_bindings(state);
+                    let target = canonical_path(&path);
+                    let mut reload_keys: Vec<PathBuf> = Vec::new();
+                    for ws in &state.workspaces {
+                        if let Some(key) = ws.repo_key()
+                            && (key == path.as_path() || canonical_path(key) == target)
+                            && !reload_keys.iter().any(|existing| existing == key)
+                        {
+                            reload_keys.push(key.to_path_buf());
+                        }
+                    }
+                    for key in reload_keys {
+                        changed |= self.reload_tree(state, &key);
+                    }
+                }
+                changed |= self.reload_workspace_history(state);
+                changed
             }
             Effect::SaveWorkspaceOrder { entries } => {
                 let changed = self
@@ -393,6 +414,24 @@ impl Persistence {
         }
     }
 
+    /// 从数据库刷新全库已保存 Prompt 页绑定快照；返回快照是否有变化。
+    pub(super) fn reload_saved_prompt_bindings(&self, state: &mut AppState) -> bool {
+        let Some(db) = self.db.as_ref() else {
+            return false;
+        };
+        match db.list_all_prompt_todo_bindings() {
+            Ok(bindings) => {
+                let before = state.todo.saved_prompt_bindings().to_vec();
+                state.todo.replace_saved_prompt_bindings(bindings);
+                state.todo.saved_prompt_bindings() != before.as_slice()
+            }
+            Err(error) => {
+                tracing::warn!(%error, "loading prompt todo bindings failed");
+                false
+            }
+        }
+    }
+
     /// 从数据库重新加载工作区历史列表并同步到 `state.workspace_history`。
     pub(super) fn reload_workspace_history(&self, state: &mut AppState) -> bool {
         let Some(db) = &self.db else {
@@ -417,6 +456,7 @@ pub(super) fn handles(effect: &Effect) -> bool {
             | Effect::AddReferencedFolder { .. }
             | Effect::DeleteReferencedFolder { .. }
             | Effect::RecordPromptHistory { .. }
+            | Effect::UnbindAllPromptTodoPages { .. }
             | Effect::SaveTodo { .. }
             | Effect::DeleteTodo { .. }
             | Effect::RestoreTodos { .. }

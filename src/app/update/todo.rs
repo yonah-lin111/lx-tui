@@ -7,6 +7,7 @@ mod drag;
 mod group;
 mod key;
 mod move_dialog;
+mod prompt;
 mod scope;
 
 use std::time::Instant;
@@ -22,6 +23,7 @@ pub use move_dialog::{
     move_todo_double_click, open_move_todo_dialog, refresh_move_todo_targets, scroll_move_todo,
     set_move_todo_mode, set_move_todo_selection, set_move_todo_viewport, toggle_move_todo_mode,
 };
+pub use prompt::{apply_pending_todo_prompt_open, open_todo_prompt, unbind_todo_prompt};
 pub use scope::{
     apply_todo_scope_paste, apply_todo_scope_search, build_todo_scope_rows, clear_todo_scope_all,
     clear_todo_scope_completed, clear_todo_scope_search, cut_todo_scope_search,
@@ -220,7 +222,7 @@ pub fn cycle_todo_priority(state: &mut AppState) -> bool {
     true
 }
 
-/// 一键排序当前选中日期下的条目（未完成优先 → 组内最高优先级 → 原顺序 → id）。
+/// 一键排序当前选中日期下的条目（状态 InProgress → Todo → Done → 组内最高优先级 → 原顺序 → id）。
 pub fn sort_todos(state: &mut AppState) -> bool {
     let mut changed = commit_todo_edit(state);
     state.todo_row_click = None;
@@ -315,6 +317,8 @@ pub fn dismiss_todo_rollover(state: &mut AppState) -> bool {
 ///
 /// - `New`：末尾追加（独立条目，`group_id == None`）；
 /// - `After(index)`：当前项之后插入；若当前项在聚合组内，则幽灵行继承该组的 `group_id` 与 `status`；
+/// - `AfterStandalone(index)`：当前**整块**之后插入独立条目——聚合组内落到组尾，不拆组；
+/// - `AfterGrouped(index)`：当前项之后插入组内条目——已在组内则继承组 ID，独立条目先记锚点、提交时才成组；
 /// - `Current(index)`：编辑该行原文。
 pub fn begin_todo_edit(state: &mut AppState, target: TodoEditTarget) -> bool {
     let changed = commit_todo_edit(state);
@@ -333,6 +337,27 @@ pub fn begin_todo_edit(state: &mut AppState, target: TodoEditTarget) -> bool {
                 edit
             }
         }
+        TodoEditTarget::AfterStandalone(index) => {
+            let at = match state.todo.items().get(index) {
+                Some(item) if item.group_id.is_some() => state.todo.group_range(index).end,
+                Some(_) => index + 1,
+                None => state.todo.len(),
+            };
+            TodoEdit::new(None, String::new(), at)
+        }
+        TodoEditTarget::AfterGrouped(index) => match state.todo.items().get(index) {
+            Some(item) => {
+                let edit = TodoEdit::new(None, String::new(), index + 1)
+                    .with_group(item.group_id.clone(), item.status);
+                if item.group_id.is_some() {
+                    edit
+                } else {
+                    edit.with_pending_group_anchor(Some(item.id.clone()))
+                }
+            }
+            // 空列表/无选中：退化为在 0 处新建独立条目。
+            None => TodoEdit::new(None, String::new(), 0),
+        },
         TodoEditTarget::Current(index) => {
             let Some(item) = state.todo.items().get(index) else {
                 return changed;
@@ -343,6 +368,8 @@ pub fn begin_todo_edit(state: &mut AppState, target: TodoEditTarget) -> bool {
         }
     };
     state.todo.begin_edit(edit);
+    // 编辑既有文本若已是首 token `@<query>`，进入编辑即恢复候选面板。
+    state.todo.sync_type_panel();
     // 编辑行可能落在视口外（列表溢出时在末尾新建）：先滚过去，否则用户看不到输入位置。
     state.todo.scroll_to_edit();
     state.set_focus(FocusedContainer::Todo);
@@ -359,6 +386,8 @@ pub fn apply_todo_list(state: &mut AppState, items: Vec<TodoRecord>) {
     state.todo_scroll_drag = None;
     state.todo_hover = None;
     state.todo_drag = None;
+    state.prompt_todo_selection = None;
+    state.prompt_todo_scroll_drag = None;
     crate::app::update::sync_all_bound_pages_from_todos(state);
 }
 
@@ -371,7 +400,8 @@ pub fn commit_todo_edit(state: &mut AppState) -> bool {
     let target = edit.target;
     let at = edit.at;
     let group_id = edit.group_id;
-    let initial_status = if group_id.is_some() {
+    let pending_group_anchor = edit.pending_group_anchor;
+    let mut initial_status = if group_id.is_some() {
         edit.initial_status
     } else {
         TodoStatus::Todo
@@ -387,7 +417,30 @@ pub fn commit_todo_edit(state: &mut AppState) -> bool {
     }
     match target {
         None => {
-            let has_group = group_id.is_some();
+            let mut group_id = group_id;
+            let mut anchor_to_merge = None;
+            // 延迟聚合：锚点仍是紧邻上方的独立条目时，提交时同批分配 `group_id`；
+            // 锚点已入组则直接加入其组；锚点消失或错位则退化为独立条目。
+            if let Some(anchor_id) = pending_group_anchor.as_deref()
+                && let Some(anchor_index) = state
+                    .todo
+                    .items()
+                    .iter()
+                    .position(|item| item.id == anchor_id)
+            {
+                let anchor = &state.todo.items()[anchor_index];
+                initial_status = anchor.status;
+                if let Some(gid) = anchor.group_id.clone() {
+                    group_id = Some(gid);
+                } else if anchor_index + 1 == at {
+                    anchor_to_merge = Some(anchor_index);
+                }
+            }
+            let initial_status = if group_id.is_some() {
+                initial_status
+            } else {
+                TodoStatus::Todo
+            };
             let record = TodoRecord::new_on(
                 state.todo.selected_date(),
                 text,
@@ -396,9 +449,18 @@ pub fn commit_todo_edit(state: &mut AppState) -> bool {
                 at as i64,
             )
             .with_workspace_key(state.todo.active_workspace_key())
-            .with_group_id(group_id);
+            .with_group_id(group_id.clone());
             let index = state.todo.insert(at, record.clone());
             state.todo.select(index);
+            let mut grouped = group_id.is_some();
+            if let Some(anchor_index) = anchor_to_merge
+                && state.todo.merge_with_next(anchor_index)
+            {
+                grouped = true;
+                if let Some(anchor) = state.todo.items().get(anchor_index).cloned() {
+                    state.effects.push(Effect::SaveTodo { record: anchor });
+                }
+            }
             let saved = state
                 .todo
                 .items()
@@ -409,7 +471,7 @@ pub fn commit_todo_edit(state: &mut AppState) -> bool {
                     ..record
                 });
             state.effects.push(Effect::SaveTodo { record: saved });
-            if has_group {
+            if grouped {
                 sync_current_date_todos(state);
             }
             true
@@ -528,7 +590,16 @@ pub fn open_todo_item_menu(state: &mut AppState, id: impl Into<String>, anchor: 
     state.todo.set_pending_g(false);
     state.todo_row_click = None;
     state.todo_hover = None;
-    let mut commands = vec![crate::app::overlay::MenuCommand::EditTodo];
+    let bound = state
+        .todo
+        .items()
+        .get(index)
+        .is_some_and(|record| state.is_todo_record_bound(record));
+    let mut commands = Vec::new();
+    if bound {
+        commands.push(crate::app::overlay::MenuCommand::OpenPrompt);
+    }
+    commands.push(crate::app::overlay::MenuCommand::EditTodo);
     if state.todo.has_next_to_group(index) {
         commands.push(crate::app::overlay::MenuCommand::GroupTodoWithNext);
     }
@@ -538,6 +609,9 @@ pub fn open_todo_item_menu(state: &mut AppState, id: impl Into<String>, anchor: 
     }
     commands.push(crate::app::overlay::MenuCommand::CycleTodoPriority);
     commands.push(crate::app::overlay::MenuCommand::MoveTodo);
+    if bound {
+        commands.push(crate::app::overlay::MenuCommand::UnbindTodoPrompt);
+    }
     commands.push(crate::app::overlay::MenuCommand::DeleteTodo);
     state.overlay = Some(crate::app::overlay::Overlay::Menu(
         crate::app::overlay::Menu {
@@ -591,6 +665,38 @@ pub fn scroll_todo(state: &mut AppState, direction: isize) -> bool {
 /// 滚动条拖拽/轨道点击。
 pub fn set_todo_scroll(state: &mut AppState, offset: usize) -> bool {
     state.todo.set_scroll(offset)
+}
+
+/// 采纳 `@` 类型面板的指定候选（鼠标点击与键盘共用）；超长时弹警告提示。
+pub fn click_todo_type(state: &mut AppState, index: usize) -> bool {
+    if state.todo.type_panel_candidates().get(index).is_none() {
+        return false;
+    }
+    if state.todo.adopt_type(index) {
+        return true;
+    }
+    super::show_toast(
+        state,
+        Toast::new(
+            ToastKind::Warning,
+            crate::ui::text::TOAST_TODO_TOO_LONG,
+            Some(state.prompt.id()),
+            Instant::now(),
+        ),
+    );
+    true
+}
+
+/// 悬停 `@` 类型面板的候选行：把高亮移过去。
+pub fn set_todo_type_hover(state: &mut AppState, index: Option<usize>) -> bool {
+    index.is_some_and(|index| state.todo.set_type_panel_active(index))
+}
+
+/// 滚轮滚动 `@` 类型面板视口（不滚动底层 Todo 列表）。
+pub fn scroll_todo_types(state: &mut AppState, direction: isize, visible: usize) -> bool {
+    state
+        .todo
+        .scroll_type_panel(direction.saturating_mul(WHEEL_LINES), visible)
 }
 
 /// 服务回执：写入失败；在右侧面板展示错误 toast（内存列表保持不变）。
@@ -690,13 +796,18 @@ pub fn resolve_todo_viewport(state: &mut AppState, panel: ratatui::layout::Rect)
     state.todo.scope_list.visible_rows = scope_visible;
     let (rows, item_rows, edit_scroll_row, edit_text_width, edit_cont_width) =
         crate::ui::right_panel::todo::viewport_metrics(panel, state);
-    state.todo.sync_viewport_indented(
+    let mut changed = state.todo.sync_viewport_indented(
         rows,
         item_rows,
         edit_scroll_row,
         edit_text_width,
         edit_cont_width,
-    )
+    );
+    // `@` 面板被列表可见区裁切时，键盘窗口按实际行数移动高亮。
+    let type_visible = crate::ui::right_panel::todo::type_panel_visible_rows(panel, state)
+        .unwrap_or(crate::app::state::todo::TYPE_PANEL_MAX_ROWS);
+    changed |= state.todo.sync_type_panel_viewport(type_visible);
+    changed
 }
 
 #[cfg(test)]

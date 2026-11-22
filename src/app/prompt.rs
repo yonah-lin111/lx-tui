@@ -28,6 +28,8 @@ mod folded;
 pub mod geometry;
 mod navigation;
 pub(crate) mod text;
+pub mod todo_selection;
+pub use todo_selection::TodoBarSelection;
 mod viewport;
 
 pub use mention::{McpMentionEntry, MentionTab};

@@ -8,10 +8,17 @@ nav.side button::before { content: ''; flex: 0 0 6px; width: 6px; height: 6px; b
 nav.side button.dirty::before { background: var(--warn); }
 nav.side button:hover { color: var(--text); background: var(--hover); }
 nav.side button.active { background: var(--active); color: var(--text); font-weight: 600; }
+nav.side .side-group-toggle { font-weight: 600; }
+nav.side .side-group-chevron { flex: 0 0 12px; width: 12px; height: 12px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .6; transition: transform .16s ease, opacity .16s ease; }
+nav.side .side-group-toggle:hover .side-group-chevron { opacity: 1; }
+nav.side .side-group-toggle[aria-expanded="true"] .side-group-chevron { transform: rotate(90deg); }
+nav.side .side-group-children { padding: 2px 0 4px; }
+nav.side .side-sub-tab { padding-left: 28px; font-size: 13px; }
 .view { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
 .view.hidden { display: none; }
 #view-general, #view-model, #view-sandbox { overflow-y: auto; }
 #view-openclaw { overflow-y: auto; }
+#view-todo { overflow-y: auto; }
 h2 { font-size: 16px; margin: 0 0 16px; }
 .view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
 .view-head h2 { margin: 0; }
@@ -45,6 +52,7 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 .status.warn { color: var(--warn); }
 .status.ok { color: var(--ok); }
 .commands-toolbar { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; flex-shrink: 0; }
+.view-section-title { margin: 0 12px 0 0; font-size: 13px; font-weight: 600; }
 .commands-toolbar label { margin: 0; }
 .commands-grid { display: grid; flex: 1 1 auto; min-height: 0; grid-template-columns: var(--cmd-list-width, 220px) 5px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; align-items: stretch; }
 .commands-nav { display: flex; min-height: 0; flex-direction: column; gap: 2px; }
@@ -222,3 +230,28 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 .openclaw-pairing-cmd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .openclaw-pairing-cmd-row code { overflow-wrap: anywhere; word-break: break-all; border: 1px solid var(--border-strong); padding: 2px 8px; background: var(--field); color: var(--text); }
 .openclaw-paste-input { min-height: 54px; resize: vertical; font-size: 12px; }
+
+/* ===== Right Panel: Todo Types ===== */
+.todo-type-hint { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+.todo-type-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
+.todo-type-group-label { flex: 0 0 64px; font-size: 11px; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
+.todo-type-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.todo-type-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--panel-raised); padding: 3px 8px; font-size: 12px; color: var(--text); }
+.todo-type-swatch { flex: 0 0 9px; width: 9px; height: 9px; background: var(--swatch-color, var(--muted)); box-shadow: 0 0 0 1px var(--border-strong); }
+.todo-type-tag { border-left: 1px solid var(--border); padding-left: 6px; font-size: 10px; color: var(--muted); }
+.todo-type-remove { padding: 0 0 0 2px; border: 0; background: none; color: var(--muted); font: inherit; line-height: 1; cursor: pointer; }
+.todo-type-remove:hover { color: var(--err); }
+.todo-type-empty { font-size: 12px; color: var(--muted); }
+.todo-type-add { margin-top: 4px; border-top: 1px solid var(--border); padding-top: 10px; }
+.todo-type-add-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.todo-type-add-row input { flex: 0 1 220px; }
+.todo-type-palette { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.todo-type-swatch-button { width: 22px; height: 22px; padding: 0; border: 1px solid var(--border-strong); background: var(--swatch-color, var(--muted)); cursor: pointer; }
+.todo-type-swatch-button:hover { border-color: var(--text); }
+.todo-type-swatch-button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--text); }
+.todo-type-swatch-button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 700px) {
+  .todo-type-group { align-items: flex-start; }
+  .todo-type-group-label { flex-basis: 100%; }
+}
+

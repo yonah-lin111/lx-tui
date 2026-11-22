@@ -290,6 +290,16 @@ async fn run_loop(
         });
     state.subagents_config = crate::config::subagents::load_subagents_or_default();
     state.sandbox = crate::config::sandbox::load_sandbox_or_default();
+    // Todo 类型前缀：缺失文件回退内置类型，损坏文件只告警并回退默认，绝不阻断启动。
+    state
+        .todo
+        .set_types(match crate::config::todo::todo_config_path() {
+            Ok(path) => crate::config::todo::load_todo_config_or_default(&path).unwrap_or_default(),
+            Err(error) => {
+                tracing::warn!(%error, "todo config path unavailable; using built-in types");
+                crate::config::todo::TodoTypesConfig::default()
+            }
+        });
     state.openclaw_config = match crate::config::openclaw::load_openclaw() {
         Ok(cfg) => cfg,
         Err(error) => {

@@ -387,7 +387,6 @@ pub(crate) fn sync_workspace_cwd(state: &mut AppState, workspace: usize, pane: P
 pub(super) fn reset_workspace_switch_transient_state(state: &mut AppState, switched: bool) {
     state.prompt_drag = None; // 拖拽现场不跨工作区存活
     state.prompt_recent_hover = None;
-    state.prompt_todo_hover = None;
     state.prompt_todo_scroll_drag = None;
     // 编辑中切工作区走提交；作用域切换由 `sync_todo_scope_with_workspace` 按跟随策略处理。
     commit_todo_edit(state);
@@ -549,6 +548,11 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     match state.prompt_pinned {
         Some(pinned) if pinned == target => state.prompt_pinned = None,
         Some(pinned) if pinned > target => state.prompt_pinned = Some(pinned - 1),
+        _ => {}
+    }
+    match state.pending_todo_prompt_open.as_mut() {
+        Some(pending) if pending.workspace == target => state.pending_todo_prompt_open = None,
+        Some(pending) if pending.workspace > target => pending.workspace -= 1,
         _ => {}
     }
     if display_removed {

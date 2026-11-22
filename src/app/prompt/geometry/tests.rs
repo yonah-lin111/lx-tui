@@ -183,6 +183,9 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
             status: TodoStatus::InProgress,
             grouped: true,
             branch: "┌─ ",
+            hard_break: true,
+            item_index: 0,
+            prefix_offset: Some(0),
         } if text == "alpha"
     ));
     assert!(matches!(
@@ -192,6 +195,9 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
             status: TodoStatus::InProgress,
             grouped: true,
             branch: "├─ ",
+            hard_break: true,
+            item_index: 1,
+            prefix_offset: Some(0),
         } if text == "beta"
     ));
     assert!(matches!(
@@ -201,6 +207,9 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
             status: TodoStatus::InProgress,
             grouped: true,
             branch: "└─ ",
+            hard_break: true,
+            item_index: 2,
+            prefix_offset: Some(0),
         } if text == "gamma"
     ));
 
@@ -227,7 +236,62 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
             text,
             grouped: false,
             branch: "",
+            item_index: 0,
+            prefix_offset: Some(0),
             ..
         } if text == "123456789012345"
+    ));
+}
+
+#[test]
+fn bound_todo_layout_tracks_prefix_offset_across_soft_wraps_and_clears_after_newline() {
+    use crate::app::state::todo::ResolvedTodoBinding;
+    use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
+
+    let mut rec = TodoRecord::new_on(
+        "2026-11-18",
+        "1234567890abcdef\nbug: line2",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    );
+    rec.id = "wrap-1".into();
+    let layout = bound_todo_layout(
+        &ResolvedTodoBinding::Item {
+            date: "2026-11-18".into(),
+            record: rec,
+        },
+        11, // text_w = 10
+    );
+    assert_eq!(layout.rows.len(), 3);
+    assert!(matches!(
+        &layout.rows[0],
+        BoundTodoRow::Item {
+            text,
+            hard_break: true,
+            item_index: 0,
+            prefix_offset: Some(0),
+            ..
+        } if text == "1234567890"
+    ));
+    assert!(matches!(
+        &layout.rows[1],
+        BoundTodoRow::Item {
+            text,
+            hard_break: false,
+            item_index: 0,
+            prefix_offset: Some(10),
+            ..
+        } if text == "abcdef"
+    ));
+    assert!(matches!(
+        &layout.rows[2],
+        BoundTodoRow::Item {
+            text,
+            hard_break: true,
+            item_index: 0,
+            prefix_offset: None,
+            ..
+        } if text == "bug: line2"
     ));
 }

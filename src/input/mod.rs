@@ -46,8 +46,10 @@ pub enum TodoKey {
     /// 裸空格（不带修饰键）。
     Space,
     Enter,
-    /// Shift+Enter：列表态新建一条（与 `Enter` 的「编辑当前项」区分）。
+    /// Shift+Enter：新建一条独立待办（编辑态先提交当前编辑再新建）。
     ShiftEnter,
+    /// Ctrl+Enter：新建一条组内待办；独立条目延迟到提交时再与锚点成组。
+    CtrlEnter,
     Esc,
     Tab,
     Backspace,
@@ -89,6 +91,9 @@ pub enum TodoKey {
 }
 
 /// todo 按键映射：只做逐键翻译；未识别的键返回 None（由 `route` 吞掉）。
+///
+/// Enter 家族只认裸键与单一修饰：`Shift+Enter` 新建独立待办，`Ctrl+Enter` 映射为
+/// [`TodoKey::CtrlEnter`]（新建组内待办），其余组合键一律不映射（吞掉）。
 fn todo_key(key: KeyEvent) -> Option<TodoKey> {
     let modifiers = key.modifiers;
     let ctrl = modifiers.contains(KeyModifiers::CONTROL) || modifiers.contains(KeyModifiers::SUPER);
@@ -112,8 +117,12 @@ fn todo_key(key: KeyEvent) -> Option<TodoKey> {
         KeyCode::Char('d' | 'D') if alt && !ctrl => Some(TodoKey::DeleteWordForward),
         KeyCode::Char(' ') if !ctrl && !alt => Some(TodoKey::Space),
         KeyCode::Char(ch) if !ctrl && !alt => Some(TodoKey::Char(ch)),
-        KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => Some(TodoKey::ShiftEnter),
-        KeyCode::Enter => Some(TodoKey::Enter),
+        // Enter 家族只认裸键与单一修饰：Shift 新建独立条目，Ctrl 新建组内条目；
+        // 其余带修饰的组合（Cmd / Shift+Ctrl / Alt 等）一律吞掉。
+        KeyCode::Enter if modifiers == KeyModifiers::SHIFT => Some(TodoKey::ShiftEnter),
+        KeyCode::Enter if modifiers == KeyModifiers::CONTROL => Some(TodoKey::CtrlEnter),
+        KeyCode::Enter if modifiers.is_empty() => Some(TodoKey::Enter),
+        KeyCode::Enter => None,
         KeyCode::Esc => Some(TodoKey::Esc),
         KeyCode::Tab => Some(TodoKey::Tab),
         KeyCode::Backspace if ctrl || alt => Some(TodoKey::DeleteWordBackward),

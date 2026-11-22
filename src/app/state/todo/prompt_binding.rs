@@ -1,0 +1,386 @@
+//! Todo 条目/聚合组与跨工作区 Prompt 页绑定的内存索引、绑定判定与 `Open prompt` 目标解析。
+//!
+//! 已保存页的索引是数据库快照（启动时全量载入，绑定/解绑/删页时同步更新）；
+//! 已载入树与临时提示词是实时真源，查询时覆盖同一工作区的快照，避免异步落库造成陈旧。
+
+use std::path::PathBuf;
+
+use crate::app::prompt::PromptPageId;
+use crate::app::state::AppState;
+use crate::db::PromptTodoBinding;
+use crate::db::PromptTodoPageBinding;
+use crate::db::todo::TodoRecord;
+
+use super::TodoPanel;
+
+/// `Open prompt` 解析出的 Prompt 页目标。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TodoPromptTarget {
+    /// 已保存页：`workspace` 为已打开工作区索引，工作区未打开时为 None。
+    Saved {
+        workspace: Option<usize>,
+        workspace_path: PathBuf,
+        prompt_id: i64,
+        page_id: i64,
+        /// 目标工作区的提示词树是否已载入（未载入时需延迟到载入后打开）。
+        loaded: bool,
+    },
+    /// 仅存在于内存的临时提示词页。
+    Temp {
+        workspace: usize,
+        temp_id: u64,
+        page_id: u64,
+    },
+}
+
+impl TodoPromptTarget {
+    /// 页 id 的数值形式（排序平手时取新页优先）。
+    fn page_order(&self) -> i128 {
+        match self {
+            Self::Saved { page_id, .. } => i128::from(*page_id),
+            Self::Temp { page_id, .. } => i128::from(*page_id),
+        }
+    }
+}
+
+/// 候选页的排序键：工作区优先级 → 来源（临时 > 实时树 > DB 快照）→ 最后修改时间。
+struct PromptCandidate {
+    workspace_rank: u8,
+    source_rank: u8,
+    updated_at: i64,
+    target: TodoPromptTarget,
+}
+
+impl PromptCandidate {
+    fn sort_key(&self) -> (u8, u8, std::cmp::Reverse<i64>, std::cmp::Reverse<i128>) {
+        (
+            self.workspace_rank,
+            self.source_rank,
+            std::cmp::Reverse(self.updated_at),
+            std::cmp::Reverse(self.target.page_order()),
+        )
+    }
+}
+
+impl TodoPanel {
+    /// 整体替换已保存 Prompt 页绑定快照（启动加载）。
+    pub fn replace_saved_prompt_bindings(&mut self, bindings: Vec<PromptTodoPageBinding>) {
+        self.saved_prompt_bindings = bindings;
+        self.sort_saved_prompt_bindings();
+    }
+
+    /// 已保存 Prompt 页绑定快照。
+    pub fn saved_prompt_bindings(&self) -> &[PromptTodoPageBinding] {
+        &self.saved_prompt_bindings
+    }
+
+    /// 写入或清除单页快照（`binding == None` 时移除）。
+    pub fn set_saved_prompt_binding(
+        &mut self,
+        workspace_path: PathBuf,
+        prompt_id: i64,
+        page_id: i64,
+        binding: Option<PromptTodoBinding>,
+        updated_at: i64,
+    ) {
+        self.saved_prompt_bindings
+            .retain(|entry| entry.page_id != page_id);
+        if let Some(binding) = binding {
+            self.saved_prompt_bindings.push(PromptTodoPageBinding {
+                workspace_path,
+                prompt_id,
+                page_id,
+                binding,
+                updated_at,
+            });
+            self.sort_saved_prompt_bindings();
+        }
+    }
+
+    /// 移除某页的快照（页被删除）。
+    pub fn remove_saved_prompt_page(&mut self, page_id: i64) {
+        self.saved_prompt_bindings
+            .retain(|entry| entry.page_id != page_id);
+    }
+
+    /// 移除某条提示词的全部页快照（条目被删除）。
+    pub fn remove_saved_prompt(&mut self, prompt_id: i64) {
+        self.saved_prompt_bindings
+            .retain(|entry| entry.prompt_id != prompt_id);
+    }
+
+    /// 移除匹配任一 Todo 绑定目标的快照（批量解绑）。
+    pub fn remove_saved_prompt_bindings_for_targets(&mut self, targets: &[PromptTodoBinding]) {
+        self.saved_prompt_bindings
+            .retain(|entry| !targets.contains(&entry.binding));
+    }
+
+    /// 用某工作区树重载后的真实页绑定替换该工作区的快照（保留其它工作区）。
+    pub fn replace_saved_prompt_bindings_for_workspace(
+        &mut self,
+        workspace_path: &std::path::Path,
+        bindings: Vec<PromptTodoPageBinding>,
+    ) {
+        self.saved_prompt_bindings
+            .retain(|entry| entry.workspace_path != workspace_path);
+        self.saved_prompt_bindings.extend(bindings);
+        self.sort_saved_prompt_bindings();
+    }
+
+    fn sort_saved_prompt_bindings(&mut self) {
+        self.saved_prompt_bindings.sort_by(|left, right| {
+            right
+                .updated_at
+                .cmp(&left.updated_at)
+                .then_with(|| right.page_id.cmp(&left.page_id))
+        });
+    }
+
+    /// 全作用域按 id 查条目。
+    pub fn record_by_id(&self, id: &str) -> Option<&TodoRecord> {
+        self.items
+            .iter()
+            .find(|record| record.id == id)
+            .or_else(|| {
+                self.other_dates
+                    .values()
+                    .flatten()
+                    .find(|record| record.id == id)
+            })
+            .or_else(|| {
+                self.other_scopes
+                    .values()
+                    .flat_map(|dates| dates.values())
+                    .flatten()
+                    .find(|record| record.id == id)
+            })
+    }
+
+    /// 聚合组全部成员 id（全作用域查找；不含组外条目）。
+    fn group_member_ids(&self, group_id: &str) -> Vec<String> {
+        let matches = |record: &&TodoRecord| record.group_id.as_deref() == Some(group_id);
+        self.items
+            .iter()
+            .chain(self.other_dates.values().flatten())
+            .chain(
+                self.other_scopes
+                    .values()
+                    .flat_map(|dates| dates.values())
+                    .flatten(),
+            )
+            .filter(matches)
+            .map(|record| record.id.clone())
+            .collect()
+    }
+
+    /// 条目对应的全部持久化绑定目标：独立条目为 `Item(id)`；
+    /// 聚合组为 `Group(group_id)` 加全部成员的 `Item(id)`（散落的成员绑定也算命中）。
+    pub fn binding_targets_for_record(&self, record: &TodoRecord) -> Vec<PromptTodoBinding> {
+        let mut targets = Vec::new();
+        if let Some(group_id) = record.group_id.as_deref() {
+            push_unique(&mut targets, PromptTodoBinding::Group(group_id.to_string()));
+            for member in self.group_member_ids(group_id) {
+                push_unique(&mut targets, PromptTodoBinding::Item(member));
+            }
+        }
+        push_unique(&mut targets, PromptTodoBinding::Item(record.id.clone()));
+        targets
+    }
+}
+
+fn push_unique(targets: &mut Vec<PromptTodoBinding>, binding: PromptTodoBinding) {
+    if !targets.contains(&binding) {
+        targets.push(binding);
+    }
+}
+
+impl AppState {
+    /// 条目（或所属聚合组任一成员）是否绑定到至少一个 Prompt 页。
+    pub fn is_todo_record_bound(&self, record: &TodoRecord) -> bool {
+        for workspace in &self.workspaces {
+            if authoritative_tree(workspace) {
+                for item in workspace.prompt_panel.tree.items() {
+                    for page in &item.pages {
+                        if page.id.saved().is_some()
+                            && page.todo_binding.as_ref().is_some_and(|binding| {
+                                binding_matches_record(&self.todo, record, binding)
+                            })
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            for temp in workspace.prompt_panel.temps() {
+                for page in &temp.pages {
+                    if matches!(page.id, PromptPageId::Temp(_))
+                        && page.todo_binding.as_ref().is_some_and(|binding| {
+                            binding_matches_record(&self.todo, record, binding)
+                        })
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        for entry in self.todo.saved_prompt_bindings() {
+            if !binding_matches_record(&self.todo, record, &entry.binding) {
+                continue;
+            }
+            let open_index = open_workspace_for(self, &entry.workspace_path);
+            if open_index.is_some_and(|index| authoritative_tree(&self.workspaces[index])) {
+                continue;
+            }
+            return true;
+        }
+        false
+    }
+
+    /// 解析 `Open prompt` 的最佳目标：当前工作区优先，其次其它已打开工作区，最后未打开工作区；
+    /// 同级内临时页 > 实时树 > DB 快照，再按 `updated_at` 降序。
+    pub fn todo_prompt_target(&self, record: &TodoRecord) -> Option<TodoPromptTarget> {
+        let targets = self.todo.binding_targets_for_record(record);
+        let mut candidates = self.prompt_candidates_for_targets(&targets);
+        candidates.sort_by_key(PromptCandidate::sort_key);
+        candidates
+            .into_iter()
+            .next()
+            .map(|candidate| candidate.target)
+    }
+
+    fn prompt_candidates_for_targets(&self, targets: &[PromptTodoBinding]) -> Vec<PromptCandidate> {
+        let mut candidates = Vec::new();
+        for (index, workspace) in self.workspaces.iter().enumerate() {
+            let workspace_rank =
+                u8::from(index != self.active_workspace && index != self.prompt_workspace());
+            let workspace_path = workspace.repo_key().map(PathBuf::from);
+            if authoritative_tree(workspace) {
+                for item in workspace.prompt_panel.tree.items() {
+                    for page in &item.pages {
+                        let Some(binding) = page.todo_binding.as_ref() else {
+                            continue;
+                        };
+                        if !targets.contains(binding) {
+                            continue;
+                        }
+                        let Some(page_id) = page.id.saved() else {
+                            continue;
+                        };
+                        candidates.push(PromptCandidate {
+                            workspace_rank,
+                            source_rank: 1,
+                            updated_at: page.updated_at,
+                            target: TodoPromptTarget::Saved {
+                                workspace: Some(index),
+                                workspace_path: workspace_path.clone().unwrap_or_default(),
+                                prompt_id: item.id,
+                                page_id,
+                                loaded: true,
+                            },
+                        });
+                    }
+                }
+            }
+            for temp in workspace.prompt_panel.temps() {
+                for page in &temp.pages {
+                    let Some(binding) = page.todo_binding.as_ref() else {
+                        continue;
+                    };
+                    if !targets.contains(binding) {
+                        continue;
+                    }
+                    let PromptPageId::Temp(page_id) = page.id else {
+                        continue;
+                    };
+                    candidates.push(PromptCandidate {
+                        workspace_rank,
+                        source_rank: 0,
+                        updated_at: 0,
+                        target: TodoPromptTarget::Temp {
+                            workspace: index,
+                            temp_id: temp.id,
+                            page_id,
+                        },
+                    });
+                }
+            }
+        }
+        for entry in self.todo.saved_prompt_bindings() {
+            if !targets.contains(&entry.binding) {
+                continue;
+            }
+            let open_index = open_workspace_for(self, &entry.workspace_path);
+            if open_index.is_some_and(|index| authoritative_tree(&self.workspaces[index])) {
+                continue;
+            }
+            let workspace_rank = open_index.map_or(2, |index| {
+                u8::from(index != self.active_workspace && index != self.prompt_workspace())
+            });
+            candidates.push(PromptCandidate {
+                workspace_rank,
+                source_rank: 2,
+                updated_at: entry.updated_at,
+                target: TodoPromptTarget::Saved {
+                    workspace: open_index,
+                    workspace_path: entry.workspace_path.clone(),
+                    prompt_id: entry.prompt_id,
+                    page_id: entry.page_id,
+                    loaded: false,
+                },
+            });
+        }
+        candidates
+    }
+}
+
+/// 判定单条 Prompt 绑定是否命中给定 Todo 条目（或其所属聚合组任一成员），零分配。
+fn binding_matches_record(
+    todo: &TodoPanel,
+    record: &TodoRecord,
+    binding: &PromptTodoBinding,
+) -> bool {
+    match binding {
+        PromptTodoBinding::Group(group_id) => record.group_id.as_deref() == Some(group_id.as_str()),
+        PromptTodoBinding::Item(item_id) => {
+            if item_id == &record.id {
+                return true;
+            }
+            let Some(group_id) = record.group_id.as_deref() else {
+                return false;
+            };
+            todo.items
+                .iter()
+                .chain(todo.other_dates.values().flatten())
+                .chain(
+                    todo.other_scopes
+                        .values()
+                        .flat_map(|dates| dates.values())
+                        .flatten(),
+                )
+                .any(|candidate| {
+                    candidate.id == *item_id && candidate.group_id.as_deref() == Some(group_id)
+                })
+        }
+    }
+}
+
+/// 提示词树是否为该工作区的权威快照（已载入且键匹配）。
+fn authoritative_tree(workspace: &crate::app::state::Workspace) -> bool {
+    workspace.prompt_panel.loaded
+        && workspace.prompt_panel.loaded_key.as_deref() == workspace.repo_key()
+}
+
+/// 按 prompt 键查找已打开工作区；优先激活/显示中的工作区。
+fn open_workspace_for(state: &AppState, path: &std::path::Path) -> Option<usize> {
+    let mut fallback = None;
+    for (index, workspace) in state.workspaces.iter().enumerate() {
+        if workspace.repo_key() != Some(path) {
+            continue;
+        }
+        if index == state.active_workspace || index == state.prompt_workspace() {
+            return Some(index);
+        }
+        fallback.get_or_insert(index);
+    }
+    fallback
+}

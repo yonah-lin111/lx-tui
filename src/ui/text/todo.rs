@@ -28,6 +28,17 @@ pub const TODO_EMPTY: &str = "no todos yet";
 /// 新建编辑行的占位文案（输入框为空时显示，与页重命名同口径）。
 pub const TODO_EDIT_PLACEHOLDER: &str = "new todo";
 
+/// `@` 类型命令面板标题。
+pub const TODO_TYPE_PANEL_TITLE: &str = "@Types";
+/// `@` 类型命令面板空态。
+pub const TODO_TYPE_PANEL_EMPTY: &str = "No matching types";
+/// 类型候选行首圆点。
+pub const TODO_TYPE_PANEL_MARKER: &str = "●";
+/// 内置类型标签。
+pub const TODO_TYPE_PANEL_BUILTIN: &str = "built-in";
+/// 自定义类型标签。
+pub const TODO_TYPE_PANEL_CUSTOM: &str = "custom";
+
 /// 一周快速切日带（Week Strip）与右上角翻周控件。
 pub const TODO_DIVIDER_SEP: &str = " · ";
 pub const TODO_DAY_PREV_LABEL: &str = "‹";
@@ -81,6 +92,10 @@ pub fn toast_todo_cleared_all(count: usize, label: &str) -> String {
 pub const TOAST_TODO_SAVE_FAILED: &str = "todo save failed";
 /// 文本超出上限提示（提交前拦下，条目不会进列表）。
 pub const TOAST_TODO_TOO_LONG: &str = "todo too long (max 500 chars)";
+/// `Open prompt` 目标页已失效（被删除或工作区树不再包含该页）。
+pub const TOAST_TODO_PROMPT_UNAVAILABLE: &str = "Prompt page unavailable";
+/// `Open prompt` 目标页属于未打开的工作区。
+pub const TOAST_TODO_PROMPT_WORKSPACE_CLOSED: &str = "Prompt workspace is not open";
 
 /// 工具栏按钮与日程切日/翻周控件 hover 提示。
 pub const TODO_TOOLTIP_LIST: &str = "open todo list (^l)";
@@ -100,6 +115,7 @@ pub const MENU_TODO_SPLIT_GROUP: &str = "Split from group";
 pub const MENU_TODO_UNGROUP_ALL: &str = "Ungroup all";
 pub const MENU_TODO_PRIORITY: &str = "Cycle priority";
 pub const MENU_TODO_MOVE: &str = "Move to...";
+pub const MENU_TODO_UNBIND_PROMPT: &str = "Unbind prompt";
 pub const MENU_TODO_DELETE: &str = "Delete";
 pub const MENU_TODO_SORT: &str = "Sort by priority";
 pub const MENU_TITLE_TODO_ITEM: &str = "Todo";

@@ -69,6 +69,12 @@ pub enum BoundTodoRow {
         status: TodoStatus,
         grouped: bool,
         branch: &'static str,
+        /// 该视觉行是否以硬换行开始（条目首行或源文本 `\n` 之后）；false 表示同一条目的软折行续行。
+        hard_break: bool,
+        /// 所属绑定条目的下标（单条为 0，聚合组为 `records` 下标）。
+        item_index: usize,
+        /// 该视觉行在条目首逻辑行内的起始显示列偏移；非首逻辑行（源文本 `\n` 之后）为 None。
+        prefix_offset: Option<usize>,
     },
 }
 
@@ -90,14 +96,17 @@ pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> 
             let text_w = width
                 .saturating_sub(usize::from(PROMPT_TODO_TEXT_OFFSET))
                 .max(1);
-            let lines =
-                wrap_clamped_indented(&record.text, text_w, text_w, PROMPT_TODO_MAX_ITEM_ROWS);
-            for text in lines {
+            for (text, hard_break, prefix_offset) in
+                wrap_todo_lines(&record.text, text_w, PROMPT_TODO_MAX_ITEM_ROWS)
+            {
                 rows.push(BoundTodoRow::Item {
                     text,
                     status: record.status,
                     grouped: false,
                     branch: "",
+                    hard_break,
+                    item_index: 0,
+                    prefix_offset,
                 });
             }
         }
@@ -107,15 +116,17 @@ pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> 
                 .saturating_sub(usize::from(PROMPT_TODO_GROUP_TEXT_OFFSET))
                 .max(1);
             for (member_idx, record) in records.iter().enumerate() {
-                let lines =
-                    wrap_clamped_indented(&record.text, text_w, text_w, PROMPT_TODO_MAX_ITEM_ROWS);
-                for (line_idx, text) in lines.into_iter().enumerate() {
+                let lines = wrap_todo_lines(&record.text, text_w, PROMPT_TODO_MAX_ITEM_ROWS);
+                for (line_idx, (text, hard_break, prefix_offset)) in lines.into_iter().enumerate() {
                     let branch = group_branch_glyph(member_idx, count, line_idx);
                     rows.push(BoundTodoRow::Item {
                         text,
                         status: record.status,
                         grouped: true,
                         branch,
+                        hard_break,
+                        item_index: member_idx,
+                        prefix_offset,
                     });
                 }
             }
@@ -135,6 +146,53 @@ fn group_branch_glyph(offset: usize, count: usize, line_offset: usize) -> &'stat
     } else {
         "└─ "
     }
+}
+
+/// 绑定 Todo 正文的软折行：折行规则与 [`wrap_clamped_indented`] 一致，
+/// 同时标记每行是否起始于硬换行（供拖选取词区分换行与软折行）以及在首逻辑行内的列偏移
+/// （供 `<type>:` 前缀跨软折行连续着色，并避免对 `\n` 之后的次行误再匹配）。
+fn wrap_todo_lines(
+    text: &str,
+    width: usize,
+    max_rows: usize,
+) -> Vec<(String, bool, Option<usize>)> {
+    let width = width.max(1);
+    let max_rows = max_rows.max(1);
+    let mut lines: Vec<(String, bool, Option<usize>)> = Vec::new();
+    for (raw_idx, raw_line) in text.split('\n').enumerate() {
+        let mut current = String::new();
+        let mut col = 0usize;
+        let mut line_col = 0usize;
+        let mut start_col = 0usize;
+        let mut hard_break = true;
+        for ch in raw_line.chars() {
+            let cells = ch.width().unwrap_or(0);
+            if col + cells > width && col > 0 {
+                lines.push((
+                    std::mem::take(&mut current),
+                    hard_break,
+                    (raw_idx == 0).then_some(start_col),
+                ));
+                hard_break = false;
+                start_col = line_col;
+                col = 0;
+            }
+            current.push(ch);
+            col += cells;
+            line_col += cells;
+        }
+        lines.push((current, hard_break, (raw_idx == 0).then_some(start_col)));
+    }
+    if lines.is_empty() {
+        lines.push((String::new(), true, Some(0)));
+    }
+    if lines.len() > max_rows {
+        lines.truncate(max_rows);
+        if let Some((last, _, _)) = lines.last_mut() {
+            *last = truncate_ellipsis(last, width);
+        }
+    }
+    lines
 }
 
 /// 纯只读多行软折行（不追加编辑器尾部空行），超出 `max_rows` 时末行以 `…` 截断。

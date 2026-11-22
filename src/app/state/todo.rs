@@ -5,19 +5,25 @@
 
 pub mod binding;
 pub mod group;
+pub mod prompt_binding;
 pub mod schedule;
 pub mod scope;
+pub mod type_panel;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use binding::{ResolvedTodoBinding, TodoBindCandidate};
 pub use group::TodoGroupRole;
+pub use prompt_binding::TodoPromptTarget;
 pub use schedule::WeekDayView;
 pub use scope::{
     GLOBAL_WORKSPACE_KEY, TodoScope, TodoScopeListState, TodoScopeMode, TodoScopeRow, TodoViewMode,
 };
+pub use type_panel::{TYPE_PANEL_MAX_ROWS, TodoTypePanelState};
 
 use crate::app::overlay::TextInput;
+use crate::config::todo::{TodoTypeEntry, TodoTypesConfig};
+use crate::db::PromptTodoPageBinding;
 use crate::db::todo::{TodoRecord, TodoStatus, today_date};
 
 use group::normalize_slice_groups_and_positions;
@@ -27,8 +33,12 @@ use group::normalize_slice_groups_and_positions;
 pub enum TodoEditTarget {
     /// 末尾追加。
     New,
-    /// 当前项之后插入。
+    /// 当前项之后插入；在聚合组内触发时继承该组（`o` 的既有语义）。
     After(usize),
+    /// `Shift+Enter`：当前**整块**之后新建独立条目（聚合组内落到组尾，不拆组）。
+    AfterStandalone(usize),
+    /// `Ctrl+Enter`：当前项之后新建组内条目；独立条目延迟到提交时再与锚点成组。
+    AfterGrouped(usize),
     /// 编辑当前项本身。
     Current(usize),
 }
@@ -43,10 +53,14 @@ pub struct TodoEdit {
     pub at: usize,
     /// 多行编辑视口的首行偏移（由 `resolve_todo_viewport` 随光标滑动更新）。
     pub scroll_row: usize,
-    /// 新建幽灵行归属的聚合组 ID（`o` / `Shift+Enter` 在组内触发时继承该组 ID；`a` / `[+]` 为 None）。
+    /// 新建幽灵行归属的聚合组 ID（`o` / `Ctrl+Enter` 在组内触发时继承该组 ID；`a` / `[+]` 为 None）。
     pub group_id: Option<String>,
+    /// 延迟聚合锚点：仅独立条目上的 `Ctrl+Enter` 记录，提交时才与锚点同批分配 `group_id`。
+    pub pending_group_anchor: Option<String>,
     /// 新建幽灵行的初始状态（组内新建时继承该组当前状态；普通新建为 `TodoStatus::Todo`）。
     pub initial_status: TodoStatus,
+    /// `@` 类型命令面板交互态。
+    pub type_panel: TodoTypePanelState,
 }
 
 impl TodoEdit {
@@ -58,7 +72,9 @@ impl TodoEdit {
             at,
             scroll_row: 0,
             group_id: None,
+            pending_group_anchor: None,
             initial_status: TodoStatus::Todo,
+            type_panel: TodoTypePanelState::default(),
         }
     }
 
@@ -67,6 +83,60 @@ impl TodoEdit {
         self.group_id = group_id;
         self.initial_status = initial_status;
         self
+    }
+
+    /// 设定延迟聚合锚点：提交时才与锚点条目同批成组。
+    pub fn with_pending_group_anchor(mut self, anchor_id: Option<String>) -> Self {
+        self.pending_group_anchor = anchor_id;
+        self
+    }
+
+    /// 当前 `@<query>` 查询：文本以 `@` 开头且光标仍在首个 token 内时返回 `Some`。
+    ///
+    /// 查询只取 `@` 与光标之间的字符；该区间出现空白（空格/换行/制表符）即视为
+    /// 已离开命令面板。只认行首的 `@`，正文中的 `@` 不触发。
+    pub fn type_query(&self) -> Option<String> {
+        let characters: Vec<char> = self.input.text().chars().collect();
+        if characters.first() != Some(&'@') {
+            return None;
+        }
+        let cursor = self.input.cursor().min(characters.len());
+        if cursor < 1 || characters[1..cursor].iter().any(|ch| ch.is_whitespace()) {
+            return None;
+        }
+        Some(characters[1..cursor].iter().collect())
+    }
+
+    /// 采纳类型候选：把行首 `@<query>` 替换为 `<type>: `，光标落在前缀之后，保持编辑态。
+    ///
+    /// 只替换光标之前的 `@` 前缀（光标后若已有一个空格则一并吃掉，避免双空格），
+    /// 光标之后的正文原样保留。
+    pub fn adopt_type(&mut self, entry: &TodoTypeEntry) -> bool {
+        let characters: Vec<char> = self.input.text().chars().collect();
+        let cursor = self.input.cursor().min(characters.len());
+        if characters.first() != Some(&'@')
+            || cursor < 1
+            || characters[1..cursor].iter().any(|ch| ch.is_whitespace())
+        {
+            return false;
+        }
+        let replace_end = if characters.get(cursor) == Some(&' ') {
+            cursor + 1
+        } else {
+            cursor
+        };
+        let resulting_chars = characters
+            .len()
+            .saturating_sub(replace_end)
+            .saturating_add(entry.name.chars().count())
+            .saturating_add(2);
+        if resulting_chars > crate::db::todo::MAX_TODO_TEXT_CHARS {
+            return false;
+        }
+        self.input.set_selection(0, replace_end);
+        self.input.insert_str(&format!("{}: ", entry.name));
+        self.type_panel.reset();
+        true
     }
 }
 
@@ -113,6 +183,10 @@ pub struct TodoPanel {
     follow_selected: bool,
     /// 当前会话中已手动忽略（或已完成）历史未完成顺延提醒的作用域集合。
     dismissed_rollovers: BTreeSet<TodoScope>,
+    /// 已保存 Prompt 页的 Todo 绑定快照（跨工作区；启动载入，绑定变更时同步）。
+    saved_prompt_bindings: Vec<PromptTodoPageBinding>,
+    /// Todo 类型前缀配置（内置 + 自定义；启动载入，设置页/磁盘变更热刷新）。
+    todo_types: TodoTypesConfig,
 }
 
 impl Default for TodoPanel {
@@ -146,6 +220,8 @@ impl TodoPanel {
             edit_cont_width: 0,
             follow_selected: true,
             dismissed_rollovers: BTreeSet::new(),
+            saved_prompt_bindings: Vec::new(),
+            todo_types: TodoTypesConfig::default(),
         }
     }
 
@@ -690,6 +766,176 @@ impl TodoPanel {
         }
         self.pending_g = pending;
         true
+    }
+
+    /// Todo 类型配置（内置 + 自定义）。
+    pub fn types(&self) -> &TodoTypesConfig {
+        &self.todo_types
+    }
+
+    /// 整体替换类型配置；返回是否变化，并钳制已打开的 `@` 面板高亮/视口。
+    pub fn set_types(&mut self, config: TodoTypesConfig) -> bool {
+        if self.todo_types == config {
+            return false;
+        }
+        self.todo_types = config;
+        if let Some(edit) = self.editing.as_mut() {
+            let len = edit
+                .type_query()
+                .as_deref()
+                .map_or(0, |query| self.todo_types.filter_types(query).len());
+            edit.type_panel.clamp(len);
+        }
+        true
+    }
+
+    /// `@` 类型面板是否应展示（编辑中、首 token 命中且未被 `Esc` 关闭）。
+    pub fn type_panel_open(&self) -> bool {
+        self.editing
+            .as_ref()
+            .is_some_and(|edit| !edit.type_panel.dismissed && edit.type_query().is_some())
+    }
+
+    /// 当前查询过滤后的类型候选（面板关闭时为空）。
+    pub fn type_panel_candidates(&self) -> Vec<TodoTypeEntry> {
+        let Some(edit) = self.editing.as_ref() else {
+            return Vec::new();
+        };
+        if edit.type_panel.dismissed {
+            return Vec::new();
+        }
+        let Some(query) = edit.type_query() else {
+            return Vec::new();
+        };
+        self.todo_types.filter_types(&query)
+    }
+
+    /// `@` 面板高亮下标。
+    pub fn type_panel_active(&self) -> usize {
+        self.editing
+            .as_ref()
+            .map_or(0, |edit| edit.type_panel.active)
+    }
+
+    /// `@` 面板视口起点。
+    pub fn type_panel_scroll(&self) -> usize {
+        self.editing
+            .as_ref()
+            .map_or(0, |edit| edit.type_panel.scroll)
+    }
+
+    /// 文本变化后同步 `@` 面板：查询变化重置高亮/视口，前缀离开首 token 则清空状态。
+    pub fn sync_type_panel(&mut self) -> bool {
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        let Some(query) = edit.type_query() else {
+            if edit.type_panel.is_idle() {
+                return false;
+            }
+            edit.type_panel.reset();
+            return true;
+        };
+        if edit.type_panel.dismissed {
+            return false;
+        }
+        let len = self.todo_types.filter_types(&query).len();
+        edit.type_panel.sync_query(query, len)
+    }
+
+    /// `Esc`：仅关闭 `@` 面板并抑制其重新弹出（编辑现场保持不变）。
+    pub fn dismiss_type_panel(&mut self) -> bool {
+        if !self.type_panel_open() {
+            return false;
+        }
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        edit.type_panel.dismissed = true;
+        true
+    }
+
+    /// 循环移动 `@` 面板高亮；候选为空时不产生变化。
+    pub fn move_type_panel(&mut self, delta: isize) -> bool {
+        let len = self.type_panel_candidates().len();
+        if len == 0 {
+            return false;
+        }
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        let next = (edit.type_panel.active as isize + delta).rem_euclid(len as isize) as usize;
+        if next == edit.type_panel.active {
+            return false;
+        }
+        edit.type_panel.active = next;
+        edit.type_panel.follow_active(len);
+        true
+    }
+
+    /// 悬停命中：把高亮移到指定候选；越界或未变化返回 false。
+    pub fn set_type_panel_active(&mut self, index: usize) -> bool {
+        let len = self.type_panel_candidates().len();
+        if index >= len {
+            return false;
+        }
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        if edit.type_panel.active == index {
+            return false;
+        }
+        edit.type_panel.active = index;
+        edit.type_panel.follow_active(len);
+        true
+    }
+
+    /// 渲染前同步 `@` 面板实际可见行数，保证键盘窗口与裁切后的面板一致。
+    pub fn sync_type_panel_viewport(&mut self, visible: usize) -> bool {
+        let len = self.type_panel_candidates().len();
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        edit.type_panel.sync_visible(visible, len)
+    }
+
+    /// 滚轮滚动 `@` 面板视口（按实际可见行数钳制，不移动高亮）。
+    pub fn scroll_type_panel(&mut self, delta: isize, visible: usize) -> bool {
+        let len = self.type_panel_candidates().len();
+        let visible = visible.max(1);
+        let max = len.saturating_sub(visible);
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        let next = if delta < 0 {
+            edit.type_panel.scroll.saturating_sub(delta.unsigned_abs())
+        } else {
+            edit.type_panel.scroll.saturating_add(delta as usize)
+        }
+        .min(max);
+        if next == edit.type_panel.scroll {
+            return false;
+        }
+        edit.type_panel.scroll = next;
+        true
+    }
+
+    /// 采纳当前高亮的类型候选；空候选返回 false。
+    pub fn adopt_type_panel_active(&mut self) -> bool {
+        let index = self.type_panel_active();
+        self.adopt_type(index)
+    }
+
+    /// 采纳指定候选（鼠标点击与 `Tab` / `Enter` 共用）。
+    pub fn adopt_type(&mut self, index: usize) -> bool {
+        let candidates = self.type_panel_candidates();
+        let Some(entry) = candidates.get(index) else {
+            return false;
+        };
+        let Some(edit) = self.editing.as_mut() else {
+            return false;
+        };
+        edit.adopt_type(entry)
     }
 }
 

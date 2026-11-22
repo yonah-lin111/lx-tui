@@ -15,6 +15,7 @@ mod sandbox;
 mod skills;
 mod subagents;
 mod todo;
+mod todo_types;
 mod usage;
 
 #[cfg(test)]
@@ -117,6 +118,8 @@ pub enum SettingsEvent {
     SubagentsChanged(Box<crate::config::subagents::SubagentsSection>),
     /// 沙箱配置已保存（下一个 turn 生效）。
     SandboxChanged(Box<crate::config::sandbox::SandboxSettings>),
+    /// Todo 类型配置已保存（自定义类型热更新到 Todo 面板与 Prompt 底栏）。
+    TodoTypesUpdated(crate::config::todo::TodoTypesConfig),
     /// OpenClaw 配置已保存（事件循环热重载后台 Gateway 连接）。
     OpenClawChanged(Box<crate::config::openclaw::OpenClawSettings>),
 }
@@ -272,6 +275,15 @@ impl ServiceState {
             Some(root) => root.join("config").join("openclaw_device.json"),
             None => crate::config::openclaw::device::openclaw_device_identity_path()
                 .unwrap_or_else(|_| PathBuf::from("config/openclaw_device.json")),
+        }
+    }
+
+    /// Todo 类型配置文件（`config/todo.json`）路径：测试注入的用户根优先。
+    pub fn todo_config_path(&self) -> PathBuf {
+        match &self.user_root {
+            Some(root) => root.join("config").join("todo.json"),
+            None => crate::config::todo::todo_config_path()
+                .unwrap_or_else(|_| PathBuf::from("config/todo.json")),
         }
     }
 
