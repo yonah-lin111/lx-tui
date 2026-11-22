@@ -1,6 +1,6 @@
 # LX 请求超时治理、模板字段高亮、选区包裹右键菜单与 Todo `@` 命令面板对齐：详细设计方案
 
-> 状态：**待用户审核确认（确认后开始执行）**
+> 状态：**已完成全部实现与验证（位于 `.worktrees/lx-timeout-prompt-highlight-paste-menu-todo-panel`，待用户确认是否合并至 `dev`）**
 >
 > 关联文档：
 > - 任务清单：`docs/feature/lx-timeout-prompt-highlight-paste-menu-todo-panel/task.md`
