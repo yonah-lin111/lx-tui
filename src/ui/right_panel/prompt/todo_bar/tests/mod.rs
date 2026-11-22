@@ -671,6 +671,8 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
             grouped: false,
             branch: "",
             hard_break: true,
+            item_index: 0,
+            prefix_offset: Some(0),
         }],
     };
     assert_eq!(
@@ -707,6 +709,8 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
             grouped: false,
             branch: "",
             hard_break: true,
+            item_index: 0,
+            prefix_offset: Some(0),
         }],
     };
     assert_eq!(

@@ -65,13 +65,14 @@ pub struct DragAutoscroll {
     pub next_at: Instant,
 }
 
-/// 支持边缘自动滚动的拖拽排序列表。
+/// 支持边缘自动滚动的拖拽排序列表与选区视口。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DragScrollSurface {
     WorkspaceActive,
     WorkspaceHistory,
     Todo,
     PromptTree,
+    PromptTodoSelection,
 }
 
 /// 右侧统一容器的当前面板。

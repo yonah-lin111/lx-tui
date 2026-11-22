@@ -264,9 +264,13 @@ fn last_char_start_col(text: &str) -> Option<u16> {
 /// 提取选区文本（排除连接符与缩进）。
 ///
 /// 同一条目的软折行直接拼接；硬换行（条目首行、源文本 `\n` 之后）与聚合组新成员之间用 `\n`。
+/// 延迟记账换行以消除从行尾留白起拖或拖入尾部空行产生的前导/尾随 `\n` 与纯 `"\n"` 幽灵选区，
+/// 同时保留非空内容之间的显式空行（如 `"a\n\nb"`）。
 pub fn selection_text(layout: &BoundTodoLayout, selection: &TodoBarSelection) -> Option<String> {
     let (start, end) = selection.range()?;
     let mut text = String::new();
+    let mut has_output = false;
+    let mut pending_breaks = 0usize;
     let mut previous: Option<usize> = None;
     for row in start.row..=end.row {
         let Some(BoundTodoRow::Item {
@@ -278,13 +282,27 @@ pub fn selection_text(layout: &BoundTodoLayout, selection: &TodoBarSelection) ->
             continue;
         };
         let (lo, hi) = selection.row_range(row)?;
-        if let Some(previous) = previous
-            && (*hard_break || row != previous + 1)
-        {
-            text.push('\n');
-        }
-        text.push_str(&cell_slice(content, lo, hi));
+        let slice = cell_slice(content, lo, hi);
+        let is_break = previous.is_some_and(|prev| *hard_break || row != prev + 1);
         previous = Some(row);
+        if !has_output {
+            if slice.is_empty() {
+                continue;
+            }
+            text.push_str(&slice);
+            has_output = true;
+            continue;
+        }
+        if is_break {
+            pending_breaks += 1;
+        }
+        if !slice.is_empty() {
+            for _ in 0..pending_breaks {
+                text.push('\n');
+            }
+            pending_breaks = 0;
+            text.push_str(&slice);
+        }
     }
     (!text.is_empty()).then_some(text)
 }
@@ -308,12 +326,23 @@ pub fn snap_col(text: &str, col: u16) -> u16 {
 }
 
 /// 取字符起始列落在 `lo..=hi` 内的字符；宽字符按首列归属，整字参与或整字排除。
+///
+/// 零宽字符（如 NFD 组合音标、Emoji 变体选择符 `U+FE0F`）归属于紧邻的前一个非零宽基字符。
 pub fn cell_slice(text: &str, lo: u16, hi: u16) -> String {
     let mut out = String::new();
     let mut x = 0u16;
+    let mut prev_included = false;
     for ch in text.chars() {
         let width = u16::try_from(ch.width().unwrap_or(0)).unwrap_or(0);
-        if x >= lo && x <= hi {
+        if width == 0 {
+            if prev_included {
+                out.push(ch);
+            }
+            continue;
+        }
+        let included = x >= lo && x <= hi;
+        prev_included = included;
+        if included {
             out.push(ch);
         }
         x = x.saturating_add(width);

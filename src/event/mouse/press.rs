@@ -494,6 +494,7 @@ pub(crate) fn handle_mouse_down_left(
             update::clear_selection(state);
             if let Some(input) = state.todo.edit_input_mut() {
                 input.begin_selection_with_clicks(char_idx, clicks);
+                state.todo.sync_type_panel();
                 state.todo_input_drag = true;
                 changed = true;
             }
@@ -601,7 +602,8 @@ pub(crate) fn handle_mouse_down_left(
         mouse.row,
     ) {
         // 底部固定 Todo 栏分割线/失效占位/滚动条槽：吞掉点击，不穿透上方区域，并清除残留选区。
-        if state.prompt_todo_selection.take().is_some() {
+        if update::has_visible_selection(state) || state.prompt_todo_selection.is_some() {
+            update::clear_selection(state);
             *dirty = true;
         }
     } else if ui::right_panel::prompt::frame::prompt_recent_close_at(
@@ -933,13 +935,26 @@ pub(crate) fn handle_mouse_down_right(
     dirty: &mut bool,
 ) {
     let Geometry { rects, view, .. } = geometry;
-    let canceled_drag = state.todo_drag.take().is_some()
+    let mut canceled_drag = state.todo_drag.take().is_some()
         | state.prompt_drag.take().is_some()
+        | state.prompt_todo_scroll_drag.take().is_some()
         | state.workspace_drag.take().is_some()
         | state.workspace_history.drag.take().is_some()
         | state.drag_autoscroll.take().is_some()
         | state.selection_autoscroll.take().is_some()
         | state.lx_selection_autoscroll.take().is_some();
+    if let Some(sel) = state
+        .prompt_todo_selection
+        .as_mut()
+        .filter(|sel| sel.is_dragging())
+    {
+        if sel.range().is_some() {
+            sel.finish();
+        } else {
+            state.prompt_todo_selection = None;
+        }
+        canceled_drag = true;
+    }
     state.workspace_dragging = false;
     state.workspace_drag_moved = false;
     state.workspace_history.dragging = false;

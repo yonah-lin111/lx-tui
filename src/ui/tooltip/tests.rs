@@ -483,6 +483,10 @@ fn prompt_bound_todo_body_has_no_tooltip_while_jump_and_collapse_do() {
         target_at(&view, &state, SCREEN, jump.x, jump.y),
         Some(TooltipTarget::PromptTodoJump)
     );
+    assert_eq!(
+        text::tooltip_hint(TooltipTarget::PromptTodoJump, &state),
+        "jump to todo"
+    );
 
     let collapse =
         ui::right_panel::prompt::frame::prompt_todo_collapse_rect(view.right_panel, &state)

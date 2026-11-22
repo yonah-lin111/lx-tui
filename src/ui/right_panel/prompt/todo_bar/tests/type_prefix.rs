@@ -162,3 +162,107 @@ fn prompt_todo_bar_skips_prefix_coloring_on_soft_wrap_continuation() {
         .all(|cell| cell.fg != yellow);
     assert!(continuation, "软折行续行不得重新着类型色");
 }
+
+#[test]
+fn prompt_todo_bar_colors_long_custom_prefix_across_soft_wrap() {
+    let panel = Rect::new(0, 0, 18, 10);
+    let divider = Rect::new(1, 5, 16, 1);
+    let area = Rect::new(1, 6, 16, 3);
+    let long_type = "abcdefghijklmnopqrstuvwx";
+    let types = custom_types(&[(long_type, TodoTypeColor::Purple)]);
+    let resolved = item_resolved(&format!("{long_type}: body"), TodoStatus::Todo);
+    let layout = bound_todo_layout(&resolved, area.width);
+    assert_eq!(layout.rows.len(), 2, "25 列前缀在 15 列正文宽下跨两行折断");
+
+    let buf = render_with_types(
+        panel,
+        divider,
+        Some(area),
+        &resolved,
+        &layout,
+        0,
+        layout.rows.len(),
+        false,
+        None,
+        &types,
+    );
+    let paint = paint_area(divider, area, layout.rows.len(), layout.rows.len());
+    let block_x = todo_block_start_x(paint, &layout.rows);
+    let purple = Color::Indexed(TodoTypeColor::Purple.ansi_256());
+
+    // 首行 15 列全部属于 `<type>:` 前缀，应连续着色。
+    let row0_cells = prefix_cells(&buf, Rect::new(block_x, paint.y, 15, 1), 15);
+    assert_eq!(
+        row0_cells.iter().map(|(ch, _, _)| *ch).collect::<String>(),
+        "abcdefghijklmno"
+    );
+    assert!(
+        row0_cells.iter().all(|(_, fg, _)| *fg == purple),
+        "首行前缀段必须全部着类型色: {row0_cells:?}"
+    );
+
+    // 续行前 10 列 (`pqrstuvwx:`) 仍属前缀并延续类型色，其后 ` body` 恢复正文色。
+    let row1_y = paint.y + 1;
+    let row1_prefix = prefix_cells(&buf, Rect::new(block_x, row1_y, 10, 1), 10);
+    assert_eq!(
+        row1_prefix.iter().map(|(ch, _, _)| *ch).collect::<String>(),
+        "pqrstuvwx:"
+    );
+    assert!(
+        row1_prefix.iter().all(|(_, fg, _)| *fg == purple),
+        "跨软折行续行的前缀尾段必须继续着类型色: {row1_prefix:?}"
+    );
+    assert_ne!(
+        buf[(block_x + 10, row1_y)].fg,
+        purple,
+        "冒号后的空格与正文不得着前缀色"
+    );
+    assert_ne!(buf[(block_x + 11, row1_y)].fg, purple);
+}
+
+#[test]
+fn prompt_todo_bar_does_not_color_prefix_on_newline_second_line() {
+    let panel = Rect::new(0, 0, 32, 10);
+    let divider = Rect::new(1, 5, 30, 1);
+    let area = Rect::new(1, 6, 30, 3);
+    let resolved = item_resolved("fix: line1\nbug: line2", TodoStatus::Todo);
+    let layout = bound_todo_layout(&resolved, area.width);
+    assert_eq!(layout.rows.len(), 2);
+
+    let buf = render_with_types(
+        panel,
+        divider,
+        Some(area),
+        &resolved,
+        &layout,
+        0,
+        layout.rows.len(),
+        false,
+        None,
+        &DEFAULT_TYPES,
+    );
+    let paint = paint_area(divider, area, layout.rows.len(), layout.rows.len());
+    let block_x = todo_block_start_x(paint, &layout.rows);
+    let fix_color = Color::Indexed(TodoTypeColor::Orange.ansi_256());
+    let bug_color = Color::Indexed(TodoTypeColor::Red.ansi_256());
+
+    // 首行 `fix:` 着色。
+    let row0 = prefix_cells(&buf, Rect::new(block_x, paint.y, 4, 1), 4);
+    assert_eq!(
+        row0.iter().map(|(ch, _, _)| *ch).collect::<String>(),
+        "fix:"
+    );
+    assert!(row0.iter().all(|(_, fg, _)| *fg == fix_color));
+
+    // `\n` 之后的第二逻辑行 `bug: line2` 不得误染 `bug` 类型色。
+    let row1_y = paint.y + 1;
+    let row1 = prefix_cells(&buf, Rect::new(block_x, row1_y, 4, 1), 4);
+    assert_eq!(
+        row1.iter().map(|(ch, _, _)| *ch).collect::<String>(),
+        "bug:"
+    );
+    assert!(
+        row1.iter().all(|(_, fg, _)| *fg != bug_color),
+        "多行条目 \\n 次行不得误匹配 <type>: 前缀: {row1:?}"
+    );
+}

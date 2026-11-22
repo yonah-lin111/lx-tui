@@ -577,28 +577,29 @@ pub(crate) fn handle_mouse_wheel(
             if !update::prompt_panel_active(state) {
                 return;
             }
-            // 底部固定 Todo 栏与最近页面抽屉：指针落在对应区域时滚轮不穿透到上方视图。
-            if let Some(direction) = vertical_wheel_direction(mouse.kind) {
-                if ui::right_panel::prompt::frame::prompt_todo_contains(
-                    view.right_panel,
-                    state,
-                    mouse.column,
-                    mouse.row,
-                ) {
-                    if let Some((visible, total)) =
+            // 底部固定 Todo 栏与最近页面抽屉：指针落在对应区域时（含横向滚轮）不穿透到上方视图或误清选区。
+            if ui::right_panel::prompt::frame::prompt_todo_contains(
+                view.right_panel,
+                state,
+                mouse.column,
+                mouse.row,
+            ) {
+                if let Some(direction) = vertical_wheel_direction(mouse.kind)
+                    && let Some((visible, total)) =
                         ui::right_panel::prompt::frame::prompt_todo_metrics(view.right_panel, state)
-                        && update::scroll_prompt_todo(state, direction, visible, total)
-                    {
-                        *dirty = true;
-                    }
-                    return;
+                    && update::scroll_prompt_todo(state, direction, visible, total)
+                {
+                    *dirty = true;
                 }
-                if ui::right_panel::prompt::frame::prompt_recent_contains(
-                    view.right_panel,
-                    state,
-                    mouse.column,
-                    mouse.row,
-                ) {
+                return;
+            }
+            if ui::right_panel::prompt::frame::prompt_recent_contains(
+                view.right_panel,
+                state,
+                mouse.column,
+                mouse.row,
+            ) {
+                if let Some(direction) = vertical_wheel_direction(mouse.kind) {
                     let recent_rows = ui::right_panel::prompt::frame::recent_rows(state);
                     let split =
                         ui::right_panel::prompt::frame::prompt_split(view.right_panel, state);
@@ -610,8 +611,8 @@ pub(crate) fn handle_mouse_wheel(
                     ) {
                         *dirty = true;
                     }
-                    return;
                 }
+                return;
             }
             update::clear_selection(state);
             if let Some(direction) = vertical_wheel_direction(mouse.kind) {

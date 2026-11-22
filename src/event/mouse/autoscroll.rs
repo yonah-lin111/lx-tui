@@ -250,8 +250,10 @@ fn horizontal_in_bounds(surface: DragScrollSurface, view: &ViewLayout, column: u
     match surface {
         // 工作区活跃/历史落点本身横向不限，不因移出窄侧栏中断滚动。
         DragScrollSurface::WorkspaceActive | DragScrollSurface::WorkspaceHistory => true,
-        // Todo/Prompt 树保持与右栏对齐（含滚动条列），横移离开右栏进主区时停止滚动。
-        DragScrollSurface::Todo | DragScrollSurface::PromptTree => {
+        // Todo/Prompt 树与底部 Todo 栏选区保持与右栏对齐（含滚动条列），横移离开右栏进主区时停止滚动。
+        DragScrollSurface::Todo
+        | DragScrollSurface::PromptTree
+        | DragScrollSurface::PromptTodoSelection => {
             column >= view.right_panel.x && column < view.right_panel.right()
         }
     }
@@ -282,6 +284,13 @@ fn drag_active(state: &AppState, surface: DragScrollSurface, distance: u16) -> b
                     .prompt_drag
                     .as_ref()
                     .is_some_and(|drag| drag.enabled && (drag.dragging || distance > 0))
+        }
+        DragScrollSurface::PromptTodoSelection => {
+            state
+                .prompt_todo_selection
+                .as_ref()
+                .is_some_and(crate::app::prompt::TodoBarSelection::is_dragging)
+                && update::active_prompt_todo_selection(state).is_some()
         }
     }
 }
@@ -314,6 +323,9 @@ fn surface_rect(state: &AppState, surface: DragScrollSurface, view: &ViewLayout)
                 ..area
             };
             (area.width > 0 && area.height > 0).then_some(area)
+        }
+        DragScrollSurface::PromptTodoSelection => {
+            ui::right_panel::prompt::frame::prompt_todo_body_rect(view.right_panel, state)
         }
     }
 }
@@ -371,6 +383,38 @@ fn step(
             }
             let hit = prompt_drag_hit(view, state, mouse.0, mouse.1);
             update::drag_prompt_to(state, hit);
+            true
+        }
+        DragScrollSurface::PromptTodoSelection => {
+            let Some((visible, total)) =
+                ui::right_panel::prompt::frame::prompt_todo_metrics(view.right_panel, state)
+            else {
+                return false;
+            };
+            if !update::scroll_prompt_todo(state, delta, visible, total) {
+                return false;
+            }
+            let Some(unit) = state
+                .prompt_todo_selection
+                .as_ref()
+                .map(crate::app::prompt::TodoBarSelection::unit)
+            else {
+                return true;
+            };
+            match ui::right_panel::prompt::frame::prompt_todo_unit_range_clamped(
+                view.right_panel,
+                state,
+                mouse.0,
+                mouse.1,
+                unit,
+            ) {
+                Some((start, end)) => {
+                    if let Some(selection) = state.prompt_todo_selection.as_mut() {
+                        selection.drag_range(start, end);
+                    }
+                }
+                None => state.prompt_todo_selection = None,
+            }
             true
         }
     }

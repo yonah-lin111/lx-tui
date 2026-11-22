@@ -16,6 +16,8 @@ fn rows_layout(rows: Vec<(&str, bool)>) -> BoundTodoLayout {
                 grouped: false,
                 branch: "",
                 hard_break,
+                item_index: 0,
+                prefix_offset: None,
             })
             .collect(),
     }
@@ -340,6 +342,8 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
                 grouped: true,
                 branch: "┌─ ",
                 hard_break: true,
+                item_index: 0,
+                prefix_offset: Some(0),
             },
             BoundTodoRow::Item {
                 text: "beta".into(),
@@ -347,6 +351,8 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
                 grouped: true,
                 branch: "│  ",
                 hard_break: false,
+                item_index: 0,
+                prefix_offset: Some(6),
             },
             BoundTodoRow::Item {
                 text: "中文".into(),
@@ -354,6 +360,8 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
                 grouped: true,
                 branch: "├─ ",
                 hard_break: true,
+                item_index: 1,
+                prefix_offset: Some(0),
             },
             BoundTodoRow::Item {
                 text: "a".into(),
@@ -361,6 +369,8 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
                 grouped: true,
                 branch: "└─ ",
                 hard_break: true,
+                item_index: 2,
+                prefix_offset: Some(0),
             },
         ],
     };
@@ -402,4 +412,90 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
         SelectionUnit::Line,
     );
     assert_eq!(selection_text(&layout, &single_line).as_deref(), Some("a"));
+}
+
+#[test]
+fn selection_text_strips_leading_trailing_newlines_and_ghost_newline_selection() {
+    // 1. 从 row 0 行尾留白（col=3）拖到 row 1 "def" 的前两字符：无前导 `\n`。
+    let two_rows = rows_layout(vec![("abc", true), ("def", true)]);
+    assert_eq!(
+        selection_text(&two_rows, &selection((0, 3), (1, 1))).as_deref(),
+        Some("de")
+    );
+
+    // 2. 从 row 0 行尾留白拖到空行 row 1：不得返回 `Some("\n")` 幽灵选区。
+    let trailing_blank = rows_layout(vec![("abc", true), ("", true)]);
+    assert_eq!(
+        selection_text(&trailing_blank, &selection((0, 3), (1, 0))),
+        None
+    );
+
+    // 3. 选中非空 row 0 再拖到尾随空行 row 1：不产生尾随 `\n`。
+    assert_eq!(
+        selection_text(&trailing_blank, &selection((0, 0), (1, 0))).as_deref(),
+        Some("abc")
+    );
+
+    // 4. 中间真实空行仍保留双换行 `"abc\n\ndef"`。
+    let middle_blank = rows_layout(vec![("abc", true), ("", true), ("def", true)]);
+    assert_eq!(
+        selection_text(&middle_blank, &selection((0, 0), (2, 2))).as_deref(),
+        Some("abc\n\ndef")
+    );
+}
+
+#[test]
+fn cell_slice_attaches_combining_marks_and_variation_selectors_to_base_char() {
+    // 1. NFD 组合音标 `"cafe\u{0301} ok"`：双击词保留组合符，单选相邻空格不混入组合符，三击保留整行。
+    let nfd = rows_layout(vec![("cafe\u{0301} ok", true)]);
+    let word = unit_text_range(&nfd, TodoTextPos::new(0, 1), SelectionUnit::Word).expect("word");
+    let word_sel = TodoBarSelection::begin_range(
+        PromptTodoBinding::Item("nfd".into()),
+        word.0,
+        word.1,
+        SelectionUnit::Word,
+    );
+    assert_eq!(
+        selection_text(&nfd, &word_sel).as_deref(),
+        Some("cafe\u{0301}")
+    );
+    assert_eq!(cell_slice("cafe\u{0301} ok", 4, 4), " ");
+    let line = unit_text_range(&nfd, TodoTextPos::new(0, 0), SelectionUnit::Line).expect("line");
+    let line_sel = TodoBarSelection::begin_range(
+        PromptTodoBinding::Item("nfd".into()),
+        line.0,
+        line.1,
+        SelectionUnit::Line,
+    );
+    assert_eq!(
+        selection_text(&nfd, &line_sel).as_deref(),
+        Some("cafe\u{0301} ok")
+    );
+
+    // 2. Emoji 变体选择符 `"⚠\u{FE0F} fix"`：双击符号保留 `U+FE0F`，单选空格不污染，三击保留整行。
+    let emoji = rows_layout(vec![("⚠\u{FE0F} fix", true)]);
+    let sym = unit_text_range(&emoji, TodoTextPos::new(0, 0), SelectionUnit::Word).expect("sym");
+    let sym_sel = TodoBarSelection::begin_range(
+        PromptTodoBinding::Item("emoji".into()),
+        sym.0,
+        sym.1,
+        SelectionUnit::Word,
+    );
+    assert_eq!(
+        selection_text(&emoji, &sym_sel).as_deref(),
+        Some("⚠\u{FE0F}")
+    );
+    assert_eq!(cell_slice("⚠\u{FE0F} fix", 1, 1), " ");
+    let emoji_line =
+        unit_text_range(&emoji, TodoTextPos::new(0, 0), SelectionUnit::Line).expect("line");
+    let emoji_line_sel = TodoBarSelection::begin_range(
+        PromptTodoBinding::Item("emoji".into()),
+        emoji_line.0,
+        emoji_line.1,
+        SelectionUnit::Line,
+    );
+    assert_eq!(
+        selection_text(&emoji, &emoji_line_sel).as_deref(),
+        Some("⚠\u{FE0F} fix")
+    );
 }

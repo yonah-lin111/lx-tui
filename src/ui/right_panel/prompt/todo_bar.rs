@@ -49,25 +49,39 @@ pub struct DividerButtons {
 /// `show_jump` 为 false（失效绑定）或宽度放不下两个按钮时只保留折叠钮；
 /// 折叠钮也放不下时返回 None。折叠钮恒定贴右，跳转钮在其左侧隔 [`BUTTON_GAP`] 列横线。
 pub fn divider_buttons(divider: Rect, show_jump: bool) -> Option<DividerButtons> {
-    let width = u16::try_from(text::AGENTS_COLLAPSE_LABEL.width()).ok()?;
+    let collapse_width = u16::try_from(text::AGENTS_COLLAPSE_LABEL.width()).ok()?;
+    let jump_width = u16::try_from(text::PROMPT_TODO_JUMP_LABEL.width()).unwrap_or(3);
     let min_label_right = divider
         .x
         .saturating_add(border_text::EDGE_DASHES)
         .saturating_add(u16::try_from(text::PROMPT_TODO_SECTION_LABEL.trim().width()).ok()?)
         .saturating_add(border_text::TEXT_PAD * 2);
-    let collapse_x = divider.right().checked_sub(width)?;
+    let collapse_x = divider.right().checked_sub(collapse_width)?;
     if collapse_x <= min_label_right {
         return None;
     }
     let jump = show_jump
-        .then(|| collapse_x.checked_sub(width.saturating_add(BUTTON_GAP)))
+        .then(|| collapse_x.checked_sub(jump_width.saturating_add(BUTTON_GAP)))
         .flatten()
         .filter(|jump_x| *jump_x > min_label_right)
-        .map(|jump_x| Rect::new(jump_x, divider.y, width, 1));
+        .map(|jump_x| Rect::new(jump_x, divider.y, jump_width, 1));
     Some(DividerButtons {
-        collapse: Rect::new(collapse_x, divider.y, width, 1),
+        collapse: Rect::new(collapse_x, divider.y, collapse_width, 1),
         jump,
     })
+}
+
+/// 按条目下标提取源 Todo 原文（用于首逻辑行跨软折行连续着色 `<type>:` 前缀）。
+fn source_item_text(resolved: &ResolvedTodoBinding, item_index: usize) -> Option<&str> {
+    match resolved {
+        ResolvedTodoBinding::Missing => None,
+        ResolvedTodoBinding::Item { record, .. } => {
+            (item_index == 0).then_some(record.text.as_str())
+        }
+        ResolvedTodoBinding::Group { records, .. } => {
+            records.get(item_index).map(|record| record.text.as_str())
+        }
+    }
 }
 
 /// 从已解析的 Todo 绑定中提取分割线元信息（状态 + 最高优先级）。
@@ -169,7 +183,8 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
             status,
             grouped,
             branch,
-            hard_break,
+            item_index,
+            prefix_offset,
             ..
         } = visual
         else {
@@ -192,11 +207,19 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
             block_x
         };
         let selected = selection.and_then(|selection| selection.row_range(start + offset));
-        // 只在条目的首行（硬换行起点）尝试类型前缀；软折行续行不重复着色。
-        let type_prefix = hard_break
-            .then(|| types.match_prefix(row_text))
-            .flatten()
-            .map(|(entry, len)| (style::todo_type_prefix(entry.color, *status, false), len));
+        // 在条目原文首逻辑行一次匹配 `<type>:` 并按视觉行偏移连续着色，
+        // 既覆盖跨软折行的长前缀，又不误染 `\n` 之后的次行。
+        let type_prefix = prefix_offset.and_then(|offset| {
+            let source = source_item_text(resolved, *item_index)?;
+            let (entry, len) = types.match_prefix(source)?;
+            let remaining = len.saturating_sub(offset);
+            (remaining > 0).then(|| {
+                (
+                    style::todo_type_prefix(entry.color, *status, false),
+                    remaining,
+                )
+            })
+        });
         paint_body_row(
             buf,
             text_x,
