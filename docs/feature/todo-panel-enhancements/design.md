@@ -3,8 +3,8 @@
 > 特性目录：`docs/feature/todo-panel-enhancements/`
 > 配套执行清单：[task.md](./task.md)
 > 代码审查记录：[review.md](./review.md)
-> 分支 / 工作区：`feat/todo-panel-enhancements`（`.worktrees/todo-panel-enhancements`，基于 `dev` `042a27ae`）
-> 状态：**核心功能、补充打磨及 Review P1–P3 全部 26 项整改与回归验证已完成，待人工 `cargo run` 实测并确认合入 `dev`**
+> 分支 / 工作区：`feat/todo-panel-enhancements`（`.worktrees/todo-panel-enhancements`，基于 `dev` `042a27ae`；已合入 `dev` merge commit `f821fc2b`，工作树与分支已移除）
+> 状态：**已合入 `dev`（merge commit `f821fc2b`）；核心功能、补充打磨及 Review P1–P3 全部 26 项整改与回归验证均已完成**
 > 日期：2026-11-22
 > 规范依据：`AGENTS.md`、`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`、`docs/standards/html-assets.md`
 

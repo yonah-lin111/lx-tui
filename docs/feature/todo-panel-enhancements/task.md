@@ -3,7 +3,7 @@
 > 特性目录：`docs/feature/todo-panel-enhancements/`
 > 详细设计：[design.md](./design.md)
 > 审查记录：[review.md](./review.md)
-> 分支 / 工作区：`feat/todo-panel-enhancements`（`.worktrees/todo-panel-enhancements`）
+> 分支 / 工作区：`feat/todo-panel-enhancements`（`.worktrees/todo-panel-enhancements`；已合入 `dev` merge commit `f821fc2b`，工作树与分支已移除）
 > 日期：2026-11-22
 
 ---
@@ -75,4 +75,5 @@
 - [x] 受影响模块单元测试（630 passed）与 `tests/web_assets.rs`（8 passed）全部通过
 - [x] 全部生产文件 ≤ 993 行（上限 1000）、测试文件 ≤ 1189 行（上限 1500）、生产代码零 `unwrap()`/`expect()`
 - [x] `review.md`、`design.md`、`task.md` 状态同步更新并独立提交
-- [ ] 等待用户在 `.worktrees/todo-panel-enhancements` 运行 `cargo run` 实测并确认是否合并至 `dev`
+- [x] 用户确认后已合并至 `dev`（merge commit `f821fc2b`，2026-11-22）
+- [x] `.worktrees/todo-panel-enhancements` 工作树、`feat/todo-panel-enhancements` 分支与隔离开发库已清理

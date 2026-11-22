@@ -1,6 +1,7 @@
 # 右侧 Todo 面板增强、Web 设置重组与 Prompt 底部 Todo 栏交互对齐（`feat/todo-panel-enhancements`）代码审查报告
 
-> 审查范围：`.worktrees/todo-panel-enhancements` 分支相对 `dev`（`042a27ae..c88c2e4e`，12 commits，107 files）的全部代码与静态资源变更。
+> 审查范围：`.worktrees/todo-panel-enhancements` 分支相对 `dev`（`042a27ae..c88c2e4e`，12 commits，107 files）的全部代码与静态资源变更；含 3 个整改提交（`719a22ca`、`ff0448c2`、`80d62e43`）与文档提交 `5a384fde`。
+> 合并状态：**已合入 `dev`（merge commit `f821fc2b`，2026-11-22），工作树与分支已移除**。
 > 审查日期：2026-11-22
 > 审查方式：三路并行深度只读代码审查（Domain 1：Todo `@Types`/Web Settings/排序；Domain 2：绑定索引/右键菜单/快捷键与延迟聚合组；Domain 3：Prompt 底部 Todo 栏/多击选区复制/体积与规范）+ 主线去重与交叉复核。
 > 处置状态：**全部 26 项（P1 × 9、P2 × 8、P3 × 9）已修复并通过回归验证**（`cargo fmt --check` 通过、`cargo clippy --all-targets -- -D warnings` 0 警告、受影响模块 630 条 lib 单测 + 8 条 `web_assets` 集成测试全过、生产代码零 `unwrap()`/`expect()`、生产文件 ≤ 993 行、拆分后 `prompt_todo` 单测文件 ≤ 399 行）
