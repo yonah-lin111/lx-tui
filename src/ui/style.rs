@@ -701,6 +701,14 @@ pub fn markdown_refer_image() -> Style {
         .add_modifier(Modifier::UNDERLINED)
 }
 
+/// 模板块预设字段标签（`- Requirements:` 的字段名与冒号）：编辑器语义黄。
+///
+/// 仅用 ANSI `Yellow` 且不加粗，与编辑侧 ANSI 色板保持一致；
+/// 不得改用阅读侧的 GitHub truecolor。
+pub fn template_field() -> Style {
+    Style::default().fg(Color::Yellow)
+}
+
 /// 用户消息下方的文件引用树分支标签色（无下划线）。
 pub fn user_ref_file() -> Style {
     Style::default().fg(Color::LightGreen)

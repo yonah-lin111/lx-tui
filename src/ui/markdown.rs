@@ -47,7 +47,21 @@ pub enum TokenKind {
     ReferImage,
     /// `@ref/末两段` 短引用（文件 / 文件夹 / 图片由形状推断，统一一种样式）。
     ShortRef,
+    /// 模板块预设字段标签（`- Requirements:` 的字段名与冒号）。
+    TemplateField,
 }
+
+/// 模板块内视为字段标签的预设字段名。
+const PRESET_TEMPLATE_FIELDS: [&str; 8] = [
+    "Reference",
+    "Location",
+    "Description",
+    "Reproduction",
+    "Requirements",
+    "Expectations",
+    "Notes",
+    "Goal",
+];
 
 /// 引用类型 → 高亮分类。
 fn refer_token(kind: markdown::ReferKind) -> TokenKind {
@@ -159,6 +173,17 @@ fn scan_line(
                 scan_inline(line, checkbox_end, &mut tokens);
                 return tokens;
             }
+        }
+        // 模板块内的预设字段标签：`- Requirements: …` 的标签段单独成色，
+        // 冒号之后仍走行内语法（保持 `@` 提及与行内代码的高亮）。
+        if block.is_some_and(|info| info.role == markdown::BlockRole::Middle)
+            && kind == TokenKind::ListBullet
+            && line[..prefix_end].trim_start().starts_with('-')
+            && let Some(field_end) = preset_template_field_end(line, prefix_end)
+        {
+            push(&mut tokens, prefix_end..field_end, TokenKind::TemplateField);
+            scan_inline(line, field_end, &mut tokens);
+            return tokens;
         }
         scan_inline(line, prefix_end, &mut tokens);
         return tokens;
@@ -418,6 +443,19 @@ fn list_prefix(line: &str) -> Option<(usize, TokenKind)> {
         return Some((end, TokenKind::ListBullet));
     }
     Some((end, TokenKind::ListOrdered))
+}
+
+/// 模板块预设字段标签结束偏移：项目符号后为 `名称:` / `名称：` 且名称命中预设字段时，
+/// 返回字段名加冒号的结束位置。
+fn preset_template_field_end(line: &str, prefix_end: usize) -> Option<usize> {
+    let rest = line.get(prefix_end..)?;
+    let (colon_idx, colon) = rest
+        .char_indices()
+        .find(|(_, ch)| matches!(ch, ':' | '：'))?;
+    let field = &rest[..colon_idx];
+    PRESET_TEMPLATE_FIELDS
+        .contains(&field)
+        .then_some(prefix_end + colon_idx + colon.len_utf8())
 }
 
 /// 行内语法扫描：代码段优先，内部不再解析其他标记。

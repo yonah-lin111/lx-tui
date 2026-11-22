@@ -282,6 +282,102 @@ fn second_template_and_nested_supple_are_plain_while_top_level_supple_is_highlig
 }
 
 #[test]
+fn template_preset_fields_highlight_inside_blocks() {
+    let doc = concat!(
+        "&&& addTemplate --start\n",
+        "- Requirements: add flag\n",
+        "  - Reference: docs/a.md\n",
+        "&&& addTemplate --end\n",
+        "+++ supplement --start\n",
+        "- Goal: ship it\n",
+        "+++ supplement --end",
+    );
+    let lines = summarize(doc);
+    assert_eq!(
+        lines[1],
+        vec![
+            (TokenKind::ListBullet, "- "),
+            (TokenKind::TemplateField, "Requirements:"),
+        ],
+        "&&& 内顶层预设字段加粗成段"
+    );
+    assert_eq!(
+        lines[2],
+        vec![
+            (TokenKind::ListBullet, "  - "),
+            (TokenKind::TemplateField, "Reference:"),
+        ],
+        "缩进的预设字段同样识别"
+    );
+    assert_eq!(
+        lines[5],
+        vec![
+            (TokenKind::ListBullet, "- "),
+            (TokenKind::TemplateField, "Goal:"),
+        ],
+        "+++ 内预设字段同样识别"
+    );
+}
+
+#[test]
+fn template_preset_field_accepts_full_width_colon() {
+    assert_eq!(
+        summarize("&&& addTemplate --start\n- Reference：docs/a.md\n&&& addTemplate --end")[1],
+        vec![
+            (TokenKind::ListBullet, "- "),
+            (TokenKind::TemplateField, "Reference："),
+        ]
+    );
+}
+
+#[test]
+fn template_preset_field_keeps_inline_tokens_after_colon() {
+    assert_eq!(
+        summarize("&&& addTemplate --start\n- Location: @src/main.rs `fn`\n&&& addTemplate --end")
+            [1],
+        vec![
+            (TokenKind::ListBullet, "- "),
+            (TokenKind::TemplateField, "Location:"),
+            (TokenKind::FileMention, "@src/main.rs"),
+            (TokenKind::Marker, "`"),
+            (TokenKind::InlineCode, "fn"),
+            (TokenKind::Marker, "`"),
+        ],
+        "冒号之后仍走行内语法"
+    );
+}
+
+#[test]
+fn template_preset_field_requires_preset_name_and_dash_bullet() {
+    let custom =
+        summarize("&&& addTemplate --start\n- Custom: foo\n&&& addTemplate --end")[1].clone();
+    assert_eq!(custom, vec![(TokenKind::ListBullet, "- ")]);
+    let star =
+        summarize("&&& addTemplate --start\n* Requirements: foo\n&&& addTemplate --end")[1].clone();
+    assert_eq!(star, vec![(TokenKind::ListBullet, "* ")]);
+    assert_eq!(
+        kinds("- Requirements: foo"),
+        vec![(TokenKind::ListBullet, "- ")],
+        "块外不识别字段"
+    );
+}
+
+#[test]
+fn template_preset_field_skips_fenced_code_inside_block() {
+    let lines = summarize(concat!(
+        "&&& addTemplate --start\n",
+        "```\n",
+        "- Requirements: foo\n",
+        "```\n",
+        "&&& addTemplate --end",
+    ));
+    assert_eq!(
+        lines[2],
+        vec![(TokenKind::CodeBlock, "- Requirements: foo")]
+    );
+}
+
+#[test]
 fn template_body_lines_keep_markdown_highlight() {
     let summary =
         summarize("&&& addTemplate --start {title: }\n# Add Requirement\n&&& addTemplate --end");

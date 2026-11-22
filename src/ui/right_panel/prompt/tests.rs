@@ -71,6 +71,32 @@ fn paints_markdown_styles() {
 }
 
 #[test]
+fn template_preset_field_renders_yellow_without_bold() {
+    let area = Rect::new(0, 0, 40, 4);
+    let prompt = prompt(
+        40,
+        4,
+        "&&& addTemplate --start\n- Requirements: foo\n&&& addTemplate --end",
+    );
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &prompt, None);
+    assert_eq!(buf[(3, 2)].symbol(), "R");
+    assert_eq!(
+        buf[(3, 2)].fg,
+        Color::Yellow,
+        "字段标签走 template_field 黄"
+    );
+    assert!(
+        !buf[(3, 2)].modifier.contains(Modifier::BOLD),
+        "字段标签不得加粗"
+    );
+    assert_eq!(buf[(15, 2)].symbol(), ":");
+    assert_eq!(buf[(15, 2)].fg, Color::Yellow, "冒号随标签同色");
+    assert_eq!(buf[(17, 2)].symbol(), "f");
+    assert_eq!(buf[(17, 2)].fg, Color::Reset, "冒号之后回到正文默认色");
+}
+
+#[test]
 fn fence_lines_are_markers_and_content_stays_default() {
     let area = Rect::new(0, 0, 10, 4);
     let prompt = prompt(10, 4, "```\nx\n```");

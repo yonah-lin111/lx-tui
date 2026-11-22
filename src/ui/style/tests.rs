@@ -491,6 +491,10 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
     assert_eq!(markdown_refer_image().fg, Some(Color::LightMagenta));
     assert_eq!(markdown_short_ref().fg, Some(Color::Indexed(141)));
 
+    // 模板块预设字段标签：ANSI Yellow，不加粗，和 @ 提及区分靠语义而非新色。
+    assert_eq!(template_field().fg, Some(Color::Yellow));
+    assert!(!template_field().add_modifier.contains(Modifier::BOLD));
+
     // 两边独立：编辑侧不得出现 GitHub Dark 的任意 truecolor；阅读侧不得回到 ANSI 槽位。
     let editor = [
         markdown_heading(),
@@ -507,6 +511,7 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
         markdown_refer_image(),
         markdown_short_ref(),
         markdown_marker(),
+        template_field(),
     ];
     for style in editor {
         assert!(
