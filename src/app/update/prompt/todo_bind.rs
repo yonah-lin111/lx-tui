@@ -718,13 +718,28 @@ pub fn active_prompt_todo_selection(state: &AppState) -> Option<&TodoBarSelectio
     (selection.binding() == &binding).then_some(selection)
 }
 
-/// 以按下点开始一次 Prompt 底部 Todo 栏正文拖选；无有效绑定时不登记。
-pub fn begin_prompt_todo_selection(state: &mut AppState, pos: TodoTextPos) -> bool {
+/// 按选区粒度（单字 / 双击选词 / 三击选逻辑行）在 Prompt 底部 Todo 栏开始正文选区；无有效绑定时不登记。
+pub fn begin_prompt_todo_selection_range(
+    state: &mut AppState,
+    start: TodoTextPos,
+    end: TodoTextPos,
+    unit: crate::app::selection::SelectionUnit,
+) -> bool {
     let Some(binding) = current_editing_page_todo_binding(state) else {
         return false;
     };
-    state.prompt_todo_selection = Some(TodoBarSelection::begin(binding, pos));
+    state.prompt_todo_selection = Some(TodoBarSelection::begin_range(binding, start, end, unit));
     true
+}
+
+/// 以按下点开始一次 Prompt 底部 Todo 栏正文拖选；无有效绑定时不登记。
+pub fn begin_prompt_todo_selection(state: &mut AppState, pos: TodoTextPos) -> bool {
+    begin_prompt_todo_selection_range(
+        state,
+        pos,
+        pos,
+        crate::app::selection::SelectionUnit::Character,
+    )
 }
 
 /// 当前显示中 Prompt 所属工作区对应的 Todo 作用域；无路径绑定时返回 None。

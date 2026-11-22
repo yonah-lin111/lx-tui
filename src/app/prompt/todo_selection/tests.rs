@@ -1,7 +1,8 @@
 //! Prompt 底部 Todo 栏正文选区取词测试：连接符排除、软折行拼接、硬换行与 CJK 宽字符安全。
 
-use super::{TodoBarSelection, TodoTextPos, cell_slice, selection_text, snap_col};
+use super::{TodoBarSelection, TodoTextPos, cell_slice, selection_text, snap_col, unit_text_range};
 use crate::app::prompt::geometry::{BoundTodoLayout, BoundTodoRow};
+use crate::app::selection::SelectionUnit;
 use crate::db::PromptTodoBinding;
 use crate::db::todo::TodoStatus;
 
@@ -155,4 +156,250 @@ fn empty_rows_do_not_emit_spurious_newlines() {
         selection_text(&only_blank, &selection((0, 0), (0, 1))),
         None
     );
+}
+
+#[test]
+fn begin_range_and_drag_range_preserve_origin_word_and_single_char_range() {
+    let binding = PromptTodoBinding::Item("todo-word".into());
+
+    // 1. begin_range 归一化反转端点，单字词（start == end）的 Word/Line 选区 range() 必须为 Some。
+    let single = TodoBarSelection::begin_range(
+        binding.clone(),
+        TodoTextPos::new(0, 0),
+        TodoTextPos::new(0, 0),
+        SelectionUnit::Word,
+    );
+    assert_eq!(single.unit(), SelectionUnit::Word);
+    assert_eq!(
+        single.range(),
+        Some((TodoTextPos::new(0, 0), TodoTextPos::new(0, 0)))
+    );
+    let single_layout = rows_layout(vec![("中", true)]);
+    assert_eq!(
+        selection_text(&single_layout, &single).as_deref(),
+        Some("中")
+    );
+
+    let reversed = TodoBarSelection::begin_range(
+        binding.clone(),
+        TodoTextPos::new(1, 5),
+        TodoTextPos::new(0, 2),
+        SelectionUnit::Line,
+    );
+    assert_eq!(
+        reversed.origin(),
+        (TodoTextPos::new(0, 2), TodoTextPos::new(1, 5))
+    );
+    assert_eq!(
+        reversed.range(),
+        Some((TodoTextPos::new(0, 2), TodoTextPos::new(1, 5)))
+    );
+
+    // 2. Word 拖拽双向保留初始 origin 词区间。
+    let layout = rows_layout(vec![("alpha beta gamma", true)]);
+    let mut word_sel = TodoBarSelection::begin_range(
+        binding,
+        TodoTextPos::new(0, 6),
+        TodoTextPos::new(0, 9),
+        SelectionUnit::Word,
+    );
+    // 向左拖到 "alpha"：保留右侧 "beta" 结尾 (0, 9)。
+    word_sel.drag_range(TodoTextPos::new(0, 0), TodoTextPos::new(0, 4));
+    assert_eq!(
+        word_sel.range(),
+        Some((TodoTextPos::new(0, 0), TodoTextPos::new(0, 9)))
+    );
+    assert_eq!(
+        selection_text(&layout, &word_sel).as_deref(),
+        Some("alpha beta")
+    );
+    // 再向右拖到 "gamma"：左侧回收到 origin.0 (0, 6)，保留初始词并向右侧延伸。
+    word_sel.drag_range(TodoTextPos::new(0, 11), TodoTextPos::new(0, 15));
+    assert_eq!(
+        word_sel.range(),
+        Some((TodoTextPos::new(0, 6), TodoTextPos::new(0, 15)))
+    );
+    assert_eq!(
+        selection_text(&layout, &word_sel).as_deref(),
+        Some("beta gamma")
+    );
+    // drag(pos) 委托给 drag_range(pos, pos)。
+    word_sel.drag(TodoTextPos::new(0, 7));
+    assert_eq!(
+        word_sel.range(),
+        Some((TodoTextPos::new(0, 6), TodoTextPos::new(0, 9)))
+    );
+    assert_eq!(selection_text(&layout, &word_sel).as_deref(), Some("beta"));
+}
+
+#[test]
+fn unit_text_range_covers_english_cjk_punct_single_char_and_clamps_drag() {
+    let layout = rows_layout(vec![
+        ("hello foo_bar_123 你好世界...!", true),
+        ("a", true),
+        ("中", true),
+        ("", true),
+    ]);
+
+    let eng = unit_text_range(&layout, TodoTextPos::new(0, 8), SelectionUnit::Word).expect("eng");
+    let eng_sel = TodoBarSelection::begin_range(
+        PromptTodoBinding::Item("t".into()),
+        eng.0,
+        eng.1,
+        SelectionUnit::Word,
+    );
+    assert_eq!(
+        selection_text(&layout, &eng_sel).as_deref(),
+        Some("foo_bar_123")
+    );
+
+    // 点击宽字符右侧续格（"好" 占 20..=21，点击 21）仍能准确命中整段 CJK 词。
+    let cjk = unit_text_range(&layout, TodoTextPos::new(0, 21), SelectionUnit::Word).expect("cjk");
+    let cjk_sel = TodoBarSelection::begin_range(
+        PromptTodoBinding::Item("t".into()),
+        cjk.0,
+        cjk.1,
+        SelectionUnit::Word,
+    );
+    assert_eq!(
+        selection_text(&layout, &cjk_sel).as_deref(),
+        Some("你好世界")
+    );
+
+    let punct =
+        unit_text_range(&layout, TodoTextPos::new(0, 27), SelectionUnit::Word).expect("punct");
+    let punct_sel = TodoBarSelection::begin_range(
+        PromptTodoBinding::Item("t".into()),
+        punct.0,
+        punct.1,
+        SelectionUnit::Word,
+    );
+    assert_eq!(selection_text(&layout, &punct_sel).as_deref(), Some("...!"));
+
+    let space =
+        unit_text_range(&layout, TodoTextPos::new(0, 5), SelectionUnit::Word).expect("space");
+    let space_sel = TodoBarSelection::begin_range(
+        PromptTodoBinding::Item("t".into()),
+        space.0,
+        space.1,
+        SelectionUnit::Word,
+    );
+    assert_eq!(selection_text(&layout, &space_sel).as_deref(), Some(" "));
+
+    // 越界列钳制到行尾最后一个 token（供拖拽越界使用）。
+    let clamped =
+        unit_text_range(&layout, TodoTextPos::new(0, 99), SelectionUnit::Word).expect("clamped");
+    assert_eq!(clamped, punct);
+
+    // 单字符词（ASCII / CJK）。
+    for (row, expected) in [(1usize, "a"), (2usize, "中")] {
+        let range =
+            unit_text_range(&layout, TodoTextPos::new(row, 0), SelectionUnit::Word).expect("char");
+        let sel = TodoBarSelection::begin_range(
+            PromptTodoBinding::Item("t".into()),
+            range.0,
+            range.1,
+            SelectionUnit::Word,
+        );
+        assert_eq!(selection_text(&layout, &sel).as_deref(), Some(expected));
+    }
+
+    // 空行和 Missing 行无词/行范围。
+    assert_eq!(
+        unit_text_range(&layout, TodoTextPos::new(3, 0), SelectionUnit::Word),
+        None
+    );
+    assert_eq!(
+        unit_text_range(&layout, TodoTextPos::new(3, 0), SelectionUnit::Line),
+        None
+    );
+    let missing = BoundTodoLayout {
+        rows: vec![BoundTodoRow::Missing],
+    };
+    assert_eq!(
+        unit_text_range(&missing, TodoTextPos::new(0, 0), SelectionUnit::Character),
+        None
+    );
+    assert_eq!(
+        unit_text_range(&missing, TodoTextPos::new(0, 0), SelectionUnit::Word),
+        None
+    );
+    assert_eq!(
+        unit_text_range(&missing, TodoTextPos::new(0, 0), SelectionUnit::Line),
+        None
+    );
+}
+
+#[test]
+fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
+    let layout = BoundTodoLayout {
+        rows: vec![
+            BoundTodoRow::Item {
+                text: "alpha ".into(),
+                status: TodoStatus::Todo,
+                grouped: true,
+                branch: "┌─ ",
+                hard_break: true,
+            },
+            BoundTodoRow::Item {
+                text: "beta".into(),
+                status: TodoStatus::Todo,
+                grouped: true,
+                branch: "│  ",
+                hard_break: false,
+            },
+            BoundTodoRow::Item {
+                text: "中文".into(),
+                status: TodoStatus::Todo,
+                grouped: true,
+                branch: "├─ ",
+                hard_break: true,
+            },
+            BoundTodoRow::Item {
+                text: "a".into(),
+                status: TodoStatus::Done,
+                grouped: true,
+                branch: "└─ ",
+                hard_break: true,
+            },
+        ],
+    };
+
+    // 三击软折行首行或续行都选中整个逻辑行，且不包含 `┌─ ` / `│  `。
+    let from_head =
+        unit_text_range(&layout, TodoTextPos::new(0, 2), SelectionUnit::Line).expect("head");
+    let from_cont =
+        unit_text_range(&layout, TodoTextPos::new(1, 1), SelectionUnit::Line).expect("cont");
+    assert_eq!(from_head, (TodoTextPos::new(0, 0), TodoTextPos::new(1, 3)));
+    assert_eq!(from_cont, from_head);
+    let mut line_sel = TodoBarSelection::begin_range(
+        PromptTodoBinding::Group("g".into()),
+        from_cont.0,
+        from_cont.1,
+        SelectionUnit::Line,
+    );
+    assert_eq!(
+        selection_text(&layout, &line_sel).as_deref(),
+        Some("alpha beta")
+    );
+
+    // 按组员整行向下拖选：以 `\n` 拼接组员正文，连接符永不混入。
+    let row2 = unit_text_range(&layout, TodoTextPos::new(2, 0), SelectionUnit::Line).expect("row2");
+    assert_eq!(row2, (TodoTextPos::new(2, 0), TodoTextPos::new(2, 2)));
+    line_sel.drag_range(row2.0, row2.1);
+    assert_eq!(
+        selection_text(&layout, &line_sel).as_deref(),
+        Some("alpha beta\n中文")
+    );
+
+    // 单字符行 "a" 也必须正确高亮与复制。
+    let row3 = unit_text_range(&layout, TodoTextPos::new(3, 0), SelectionUnit::Line).expect("row3");
+    assert_eq!(row3, (TodoTextPos::new(3, 0), TodoTextPos::new(3, 0)));
+    let single_line = TodoBarSelection::begin_range(
+        PromptTodoBinding::Group("g".into()),
+        row3.0,
+        row3.1,
+        SelectionUnit::Line,
+    );
+    assert_eq!(selection_text(&layout, &single_line).as_deref(), Some("a"));
 }

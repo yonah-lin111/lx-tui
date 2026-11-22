@@ -131,6 +131,44 @@ fn wheel_lx_selection(
     true
 }
 
+/// Prompt 底部 Todo 栏拖拽选区中滚轮：滚动 Todo 栏视口并把选区终点延伸到鼠标所在新正文位置。
+fn wheel_prompt_todo_selection(
+    state: &mut AppState,
+    panel: Rect,
+    direction: isize,
+    mouse: &MouseEvent,
+) -> bool {
+    let Some((visible, total)) = ui::right_panel::prompt::frame::prompt_todo_metrics(panel, state)
+    else {
+        return false;
+    };
+    if !update::scroll_prompt_todo(state, direction, visible, total) {
+        return false;
+    }
+    let Some(unit) = state
+        .prompt_todo_selection
+        .as_ref()
+        .map(crate::app::prompt::TodoBarSelection::unit)
+    else {
+        return true;
+    };
+    match ui::right_panel::prompt::frame::prompt_todo_unit_range_clamped(
+        panel,
+        state,
+        mouse.column,
+        mouse.row,
+        unit,
+    ) {
+        Some((start, end)) => {
+            if let Some(selection) = state.prompt_todo_selection.as_mut() {
+                selection.drag_range(start, end);
+            }
+        }
+        None => state.prompt_todo_selection = None,
+    }
+    true
+}
+
 /// 按终端模式把滚轮交给窗格：转发鼠标上报、备用屏方向键或本地回滚。
 ///
 /// 前两种由应用接管滚动，本地视口吸回底部；返回事件是否被消费（需要重绘）。
@@ -502,6 +540,20 @@ pub(crate) fn handle_mouse_wheel(
             if wheel_lx_selection(state, pane, rects, direction, mouse, cache) {
                 *dirty = true;
             }
+        }
+        return;
+    }
+    // Prompt 底部 Todo 栏拖拽选区：滚轮滚动 Todo 栏视口，并把选区终点延伸到鼠标所在新正文位置。
+    if state
+        .prompt_todo_selection
+        .as_ref()
+        .is_some_and(crate::app::prompt::TodoBarSelection::is_dragging)
+        && update::active_prompt_todo_selection(state).is_some()
+    {
+        if let Some(direction) = vertical_wheel_direction(mouse.kind)
+            && wheel_prompt_todo_selection(state, view.right_panel, direction, mouse)
+        {
+            *dirty = true;
         }
         return;
     }

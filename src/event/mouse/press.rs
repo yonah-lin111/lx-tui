@@ -567,17 +567,32 @@ pub(crate) fn handle_mouse_down_left(
         // 底部固定 Todo 栏 `[↗]`：跳至 Todo 标签页并选中绑定条目。
         update::jump_to_current_page_bound_todo(state);
         *dirty = true;
-    } else if let Some(pos) = ui::right_panel::prompt::frame::prompt_todo_text_pos(
-        view.right_panel,
-        state,
-        mouse.column,
-        mouse.row,
-    ) {
-        // 底部固定 Todo 栏正文：开始一次正文拖选（单击未拖动时在松开阶段清除，绝不跳转）；
+    } else if ui::right_panel::prompt::frame::prompt_todo_body_rect(view.right_panel, state)
+        .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()))
+    {
+        // 底部固定 Todo 栏正文：支持单击逐字拖选、双击选词与三击选逻辑行（松开保留高亮，绝不跳转）；
         // 同时聚焦 Prompt 容器，确保后续 Ctrl/Cmd+C 路由到 Routed::Copy 而非穿透到终端。
         update::focus_prompt(state);
-        update::clear_selection(state);
-        update::begin_prompt_todo_selection(state, pos);
+        let clicks = crate::app::selection::next_click_count(
+            &mut state.selection_click,
+            mouse.column,
+            mouse.row,
+            Instant::now(),
+        );
+        let unit = crate::app::selection::SelectionUnit::from_clicks(clicks);
+        if let Some((start, end)) = ui::right_panel::prompt::frame::prompt_todo_unit_range(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+            unit,
+        ) {
+            update::clear_selection(state);
+            update::begin_prompt_todo_selection_range(state, start, end, unit);
+        } else {
+            // 连接符/空白边距等不可选位置：清除残留选区，绝不留下空壳选区。
+            update::clear_selection(state);
+        }
         *dirty = true;
     } else if ui::right_panel::prompt::frame::prompt_todo_contains(
         view.right_panel,

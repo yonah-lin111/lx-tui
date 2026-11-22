@@ -7,7 +7,10 @@ use ratatui::style::Style;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::prompt::geometry::{BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GROUP_BRANCH_WIDTH};
-use crate::app::prompt::todo_selection::{TodoBarSelection, TodoTextPos, snap_col};
+use crate::app::prompt::todo_selection::{
+    TodoBarSelection, TodoTextPos, snap_col, unit_text_range,
+};
+use crate::app::selection::SelectionUnit;
 use crate::app::state::todo::ResolvedTodoBinding;
 use crate::config::todo::TodoTypesConfig;
 use crate::db::todo::{TodoPriority, TodoStatus};
@@ -291,6 +294,69 @@ fn text_pos(
     };
     let col = column.saturating_sub(text_x);
     Some(TodoTextPos::new(index, snap_col(text, col)))
+}
+
+/// 屏幕坐标 → 按选区粒度计算 Todo 正文区起止位置；落在连接符、空白边距或失效占位时返回 None。
+#[allow(clippy::too_many_arguments)]
+pub fn unit_range_at(
+    divider: Rect,
+    area: Rect,
+    layout: &BoundTodoLayout,
+    scroll: usize,
+    visible_rows: usize,
+    column: u16,
+    row: u16,
+    unit: SelectionUnit,
+) -> Option<(TodoTextPos, TodoTextPos)> {
+    if unit == SelectionUnit::Character {
+        let pos = text_cell_at(divider, area, layout, scroll, visible_rows, column, row)?;
+        return Some((pos, pos));
+    }
+    if visible_rows == 0 || layout.rows.is_empty() {
+        return None;
+    }
+    let paint = paint_area(divider, area, layout.rows.len(), visible_rows);
+    if !paint.contains((column, row).into()) {
+        return None;
+    }
+    let start = scroll.min(layout.rows.len().saturating_sub(visible_rows));
+    let index = start + usize::from(row - paint.y);
+    let BoundTodoRow::Item { text, grouped, .. } = layout.rows.get(index)? else {
+        return None;
+    };
+    let block_x = todo_block_start_x(paint, &layout.rows);
+    let text_x = if *grouped {
+        block_x.saturating_add(PROMPT_TODO_GROUP_BRANCH_WIDTH)
+    } else {
+        block_x
+    };
+    if column < text_x {
+        return None;
+    }
+    if unit == SelectionUnit::Word {
+        let text_w = u16::try_from(text.width()).unwrap_or(u16::MAX);
+        if column >= text_x.saturating_add(text_w) {
+            return None;
+        }
+    }
+    let pos = TodoTextPos::new(index, snap_col(text, column.saturating_sub(text_x)));
+    unit_text_range(layout, pos, unit)
+}
+
+/// 屏幕坐标（越界夹到可见正文边界）→ 按选区粒度计算 Todo 正文区起止位置（拖拽与滚轮跟随使用）。
+#[allow(clippy::too_many_arguments)]
+pub fn unit_range_at_clamped(
+    divider: Rect,
+    area: Rect,
+    layout: &BoundTodoLayout,
+    scroll: usize,
+    visible_rows: usize,
+    column: u16,
+    row: u16,
+    unit: SelectionUnit,
+) -> Option<(TodoTextPos, TodoTextPos)> {
+    let pos = text_cell_at_clamped(divider, area, layout, scroll, visible_rows, column, row)?;
+    Some(unit_text_range(layout, pos, unit).unwrap_or((pos, pos)))
 }
 
 /// 绘制分割线按钮：先清空原分割线单元格，再以静态强调色写入标签（无悬停高亮）。

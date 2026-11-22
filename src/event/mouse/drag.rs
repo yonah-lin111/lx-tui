@@ -50,22 +50,23 @@ pub(crate) fn handle_mouse_drag(
         *dirty = true;
         return;
     }
-    if state
+    if let Some(unit) = state
         .prompt_todo_selection
         .as_ref()
-        .is_some_and(crate::app::prompt::TodoBarSelection::is_dragging)
+        .filter(|selection| selection.is_dragging())
+        .map(crate::app::prompt::TodoBarSelection::unit)
     {
-        // Prompt 底部 Todo 栏正文拖选：越界坐标夹到可见正文边界，连接符列吸附到正文列。
-        let pos = ui::right_panel::prompt::frame::prompt_todo_text_pos_clamped(
+        // Prompt 底部 Todo 栏正文拖选：按当前选区粒度更新终点（越界夹到可见正文边界）。
+        match ui::right_panel::prompt::frame::prompt_todo_unit_range_clamped(
             view.right_panel,
             state,
             mouse.column,
             mouse.row,
-        );
-        match pos {
-            Some(pos) => {
+            unit,
+        ) {
+            Some((start, end)) => {
                 if let Some(selection) = state.prompt_todo_selection.as_mut() {
-                    selection.drag(pos);
+                    selection.drag_range(start, end);
                 }
             }
             None => state.prompt_todo_selection = None,

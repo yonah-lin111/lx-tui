@@ -622,11 +622,74 @@ pub fn prompt_todo_text_pos_clamped(
     todo_text_pos(panel, state, column, row, true)
 }
 
+/// 屏幕坐标 → 按选区粒度计算底部固定 Todo 栏正文起止位置；不可选位置返回 None。
+pub fn prompt_todo_unit_range(
+    panel: Rect,
+    state: &AppState,
+    column: u16,
+    row: u16,
+    unit: crate::app::selection::SelectionUnit,
+) -> Option<(TodoTextPos, TodoTextPos)> {
+    todo_unit_range(panel, state, column, row, unit, false)
+}
+
+/// 与 [`prompt_todo_unit_range`] 相同，但把越界坐标夹到可见正文边界（拖选与滚轮跟随使用）。
+pub fn prompt_todo_unit_range_clamped(
+    panel: Rect,
+    state: &AppState,
+    column: u16,
+    row: u16,
+    unit: crate::app::selection::SelectionUnit,
+) -> Option<(TodoTextPos, TodoTextPos)> {
+    todo_unit_range(panel, state, column, row, unit, true)
+}
+
 /// 当前 Todo 正文选区文本（排除树形连接符与缩进）；无有效选区或空选区时为 None。
 pub fn prompt_todo_copy_text(panel: Rect, state: &AppState) -> Option<String> {
     let selection = crate::app::update::active_prompt_todo_selection(state)?;
     let (_, layout) = bound_todo_for_panel(panel, state)?;
     crate::app::prompt::todo_selection::selection_text(&layout, selection)
+}
+
+fn todo_unit_range(
+    panel: Rect,
+    state: &AppState,
+    column: u16,
+    row: u16,
+    unit: crate::app::selection::SelectionUnit,
+    clamped: bool,
+) -> Option<(TodoTextPos, TodoTextPos)> {
+    if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
+        return None;
+    }
+    let (_, layout) = bound_todo_for_panel(panel, state)?;
+    let split = prompt_split(panel, state);
+    let divider = split.todo_divider?;
+    let area = split.todo_text?;
+    let scroll = state.prompt_owner().prompt_panel.todo_scroll;
+    if clamped {
+        super::todo_bar::unit_range_at_clamped(
+            divider,
+            area,
+            &layout,
+            scroll,
+            split.todo_visible_rows,
+            column,
+            row,
+            unit,
+        )
+    } else {
+        super::todo_bar::unit_range_at(
+            divider,
+            area,
+            &layout,
+            scroll,
+            split.todo_visible_rows,
+            column,
+            row,
+            unit,
+        )
+    }
 }
 
 fn todo_text_pos(

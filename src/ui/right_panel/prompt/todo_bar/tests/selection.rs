@@ -278,3 +278,134 @@ fn missing_binding_has_no_selectable_text_position() {
         None
     );
 }
+
+#[test]
+fn unit_range_at_enforces_strict_bounds_while_clamped_keeps_drag_alive() {
+    use crate::app::selection::SelectionUnit;
+
+    let divider = Rect::new(1, 4, 38, 1);
+    let area = Rect::new(1, 5, 37, 2);
+    let resolved = group_resolved("grp", vec![("a", "foo bar"), ("b", "中文")]);
+    let layout = bound_todo_layout(&resolved, area.width);
+    let paint = paint_area(divider, area, layout.rows.len(), 2);
+    let block_x = todo_block_start_x(paint, &layout.rows);
+    let text_x = block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH;
+
+    // 1. Word 严格命中：连接符列、左侧留白、右侧留白均返回 None；正文字符列返回词区间。
+    assert_eq!(
+        unit_range_at(
+            divider,
+            area,
+            &layout,
+            0,
+            2,
+            block_x,
+            area.y,
+            SelectionUnit::Word
+        ),
+        None
+    );
+    assert_eq!(
+        unit_range_at(
+            divider,
+            area,
+            &layout,
+            0,
+            2,
+            block_x - 1,
+            area.y,
+            SelectionUnit::Word
+        ),
+        None
+    );
+    assert_eq!(
+        unit_range_at(
+            divider,
+            area,
+            &layout,
+            0,
+            2,
+            text_x + 7,
+            area.y,
+            SelectionUnit::Word
+        ),
+        None
+    );
+    assert_eq!(
+        unit_range_at(
+            divider,
+            area,
+            &layout,
+            0,
+            2,
+            text_x + 1,
+            area.y,
+            SelectionUnit::Word
+        ),
+        Some((TodoTextPos::new(0, 0), TodoTextPos::new(0, 2)))
+    );
+
+    // 2. Line 严格命中：拒绝连接符与左侧留白，允许同行右侧留白。
+    assert_eq!(
+        unit_range_at(
+            divider,
+            area,
+            &layout,
+            0,
+            2,
+            block_x + 2,
+            area.y,
+            SelectionUnit::Line
+        ),
+        None
+    );
+    assert_eq!(
+        unit_range_at(
+            divider,
+            area,
+            &layout,
+            0,
+            2,
+            text_x + 12,
+            area.y,
+            SelectionUnit::Line
+        ),
+        Some((TodoTextPos::new(0, 0), TodoTextPos::new(0, 6)))
+    );
+
+    // 3. Clamped 版本供拖拽与滚轮使用：越界坐标夹回首/末可见行与首/末词。
+    assert_eq!(
+        unit_range_at_clamped(divider, area, &layout, 0, 2, 0, 0, SelectionUnit::Word),
+        Some((TodoTextPos::new(0, 0), TodoTextPos::new(0, 2)))
+    );
+    assert_eq!(
+        unit_range_at_clamped(
+            divider,
+            area,
+            &layout,
+            0,
+            2,
+            u16::MAX,
+            u16::MAX,
+            SelectionUnit::Line
+        ),
+        Some((TodoTextPos::new(1, 0), TodoTextPos::new(1, 2)))
+    );
+
+    // 4. Missing 绑定对所有粒度返回 None。
+    let missing = bound_todo_layout(&ResolvedTodoBinding::Missing, area.width);
+    for unit in [
+        SelectionUnit::Character,
+        SelectionUnit::Word,
+        SelectionUnit::Line,
+    ] {
+        assert_eq!(
+            unit_range_at(divider, area, &missing, 0, 2, text_x, area.y, unit),
+            None
+        );
+        assert_eq!(
+            unit_range_at_clamped(divider, area, &missing, 0, 2, text_x, area.y, unit),
+            None
+        );
+    }
+}

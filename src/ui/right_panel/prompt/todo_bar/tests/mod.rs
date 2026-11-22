@@ -15,7 +15,7 @@ use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 
 use super::{
     DividerButtons, TodoBarRender, divider_buttons, paint_area, render, text_cell_at,
-    text_cell_at_clamped, todo_block_start_x,
+    text_cell_at_clamped, todo_block_start_x, unit_range_at, unit_range_at_clamped,
 };
 
 mod selection;
