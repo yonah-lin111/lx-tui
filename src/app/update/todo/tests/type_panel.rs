@@ -2,7 +2,7 @@
 //! 既有正文保留与空候选退化。
 
 use super::*;
-use crate::app::state::todo::TYPE_PANEL_MAX_ROWS;
+use crate::app::state::todo::TodoTypeTab;
 use crate::config::todo::{CustomTodoType, TodoTypeColor, TodoTypesConfig};
 
 fn type_names(state: &AppState) -> Vec<String> {
@@ -71,7 +71,7 @@ fn at_query_filters_types_and_resets_highlight() {
 }
 
 #[test]
-fn at_navigation_wraps_and_scrolls_with_long_candidate_lists() {
+fn at_navigation_wraps_and_updates_anchor_with_long_candidate_lists() {
     let mut state = todo_state(&[]);
     let custom = (0..8)
         .map(|index| CustomTodoType {
@@ -85,18 +85,25 @@ fn at_navigation_wraps_and_scrolls_with_long_candidate_lists() {
     open_new_edit(&mut state);
     type_text(&mut state, "@");
     let total = type_names(&state).len();
-    assert!(total > TYPE_PANEL_MAX_ROWS, "前提：候选超过可视行数");
+    assert!(total > 7, "前提：候选超过可视行数");
 
     assert!(apply_todo_key(&mut state, TodoKey::Up));
     assert_eq!(state.todo.type_panel_active(), total - 1, "Up 循环到末尾");
-    assert!(
-        state.todo.type_panel_scroll() > 0,
-        "高亮移动后窗口跟随，保证末尾项可见"
+    assert_eq!(
+        state.todo.type_panel_anchor(),
+        total - 1,
+        "键盘导航同步窗口锚点"
+    );
+    assert_eq!(
+        state.todo.type_panel_viewport(),
+        None,
+        "键盘导航清空显式视口"
     );
 
     assert!(apply_todo_key(&mut state, TodoKey::Down));
     assert_eq!(state.todo.type_panel_active(), 0, "Down 循环回开头");
-    assert_eq!(state.todo.type_panel_scroll(), 0);
+    assert_eq!(state.todo.type_panel_anchor(), 0);
+    assert_eq!(state.todo.type_panel_viewport(), None);
 }
 
 #[test]
@@ -409,4 +416,94 @@ fn adopting_type_refuses_when_result_would_exceed_max_todo_chars() {
         crate::db::todo::MAX_TODO_TEXT_CHARS
     );
     assert!(edit_text(&exact).starts_with("refactor: "));
+}
+
+#[test]
+fn left_right_switches_tabs_filters_candidates_and_resets_window_state() {
+    let mut state = todo_state(&[]);
+    assert!(state.todo.set_types(TodoTypesConfig {
+        custom_types: vec![
+            CustomTodoType {
+                name: "perf".into(),
+                color: TodoTypeColor::Yellow,
+            },
+            CustomTodoType {
+                name: "ops".into(),
+                color: TodoTypeColor::Teal,
+            },
+        ],
+    }));
+    open_new_edit(&mut state);
+    type_text(&mut state, "@");
+    assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::All);
+    assert_eq!(
+        type_names(&state),
+        [
+            "add", "bug", "fix", "refactor", "docs", "chore", "perf", "ops"
+        ]
+    );
+
+    // 移动高亮并设置滚轮视口后切 Tab：须重置 active/anchor/viewport。
+    assert!(apply_todo_key(&mut state, TodoKey::Down));
+    assert!(scroll_todo_types(&mut state, 1, 0, 3));
+    assert_eq!(state.todo.type_panel_active(), 1);
+    assert_eq!(state.todo.type_panel_viewport(), Some(3));
+
+    assert!(apply_todo_key(&mut state, TodoKey::Right));
+    assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::BuiltIn);
+    assert_eq!(
+        type_names(&state),
+        ["add", "bug", "fix", "refactor", "docs", "chore"]
+    );
+    assert_eq!(state.todo.type_panel_active(), 0);
+    assert_eq!(state.todo.type_panel_anchor(), 0);
+    assert_eq!(state.todo.type_panel_viewport(), None);
+
+    assert!(apply_todo_key(&mut state, TodoKey::Right));
+    assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::Custom);
+    assert_eq!(type_names(&state), ["perf", "ops"]);
+
+    assert!(apply_todo_key(&mut state, TodoKey::Right));
+    assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::All);
+
+    assert!(apply_todo_key(&mut state, TodoKey::Left));
+    assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::Custom);
+
+    // 离开首 token 后 Tab 重置回默认 All。
+    assert!(apply_todo_key(&mut state, TodoKey::Space));
+    assert!(!state.todo.type_panel_open());
+    assert!(apply_todo_key(&mut state, TodoKey::Backspace));
+    assert!(state.todo.type_panel_open());
+    assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::All);
+}
+
+#[test]
+fn anchor_and_viewport_stay_separate_across_keys_hover_and_wheel() {
+    let mut state = todo_state(&[]);
+    open_new_edit(&mut state);
+    type_text(&mut state, "@");
+
+    assert!(apply_todo_key(&mut state, TodoKey::Down));
+    assert!(apply_todo_key(&mut state, TodoKey::Down));
+    assert_eq!(state.todo.type_panel_active(), 2);
+    assert_eq!(state.todo.type_panel_anchor(), 2);
+    assert_eq!(state.todo.type_panel_viewport(), None);
+
+    // 滚轮只改 viewport，不动 active 与 anchor。
+    assert!(scroll_todo_types(&mut state, 1, 0, 2));
+    assert_eq!(state.todo.type_panel_active(), 2);
+    assert_eq!(state.todo.type_panel_anchor(), 2);
+    assert_eq!(state.todo.type_panel_viewport(), Some(3));
+
+    // 悬停只改 active，不动 anchor 与 viewport。
+    assert!(set_todo_type_hover(&mut state, Some(4)));
+    assert_eq!(state.todo.type_panel_active(), 4);
+    assert_eq!(state.todo.type_panel_anchor(), 2);
+    assert_eq!(state.todo.type_panel_viewport(), Some(3));
+
+    // 键盘导航清 viewport，并同步 anchor = active。
+    assert!(apply_todo_key(&mut state, TodoKey::Up));
+    assert_eq!(state.todo.type_panel_active(), 3);
+    assert_eq!(state.todo.type_panel_anchor(), 3);
+    assert_eq!(state.todo.type_panel_viewport(), None);
 }

@@ -31,6 +31,7 @@ impl MentionRow {
             label: &self.label,
             label_style: self.label_style,
             detail: &self.detail,
+            tag: "",
         }
     }
 }

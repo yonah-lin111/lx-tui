@@ -1,6 +1,8 @@
-//! `@` 类型命令面板渲染与几何：整宽、上下锚定、候选/空态、底边提示与滚动条。
+//! `@` 类型命令面板渲染与几何：青色强调边框、框内 `@Command` + Tab 顶栏、
+//! 呼吸空行、彩色候选 + 右对齐 tag、多行编辑上下锚定、空态居中、底栏提示与滚动条。
 
 use super::*;
+use crate::app::state::todo::TodoTypeTab;
 use crate::config::todo::{CustomTodoType, TodoTypeColor, TodoTypesConfig};
 
 fn replace(state: &mut AppState, count: usize) {
@@ -41,25 +43,6 @@ fn type_text(state: &mut AppState, text: &str) {
     }
 }
 
-fn inner(rect: Rect) -> Rect {
-    Rect {
-        x: rect.x + 1,
-        y: rect.y + 1,
-        width: rect.width.saturating_sub(2),
-        height: rect.height.saturating_sub(2),
-    }
-}
-
-/// 候选行内容区：边框内扣除溢出时占用的最右滚动条列。
-fn content_rect(state: &AppState, rect: Rect) -> Rect {
-    let inner = inner(rect);
-    let overflow = state.todo.type_panel_candidates().len() > usize::from(inner.height).max(1);
-    Rect {
-        width: inner.width.saturating_sub(u16::from(overflow)),
-        ..inner
-    }
-}
-
 fn line_text(buffer: &Buffer, rect: Rect) -> String {
     (rect.x..rect.right())
         .map(|x| buffer[(x, rect.y)].symbol())
@@ -74,21 +57,17 @@ fn panel_spans_list_width_and_opens_below_the_editing_row() {
     type_at(&mut state);
 
     let area = panel(40);
-    let rect = type_panel_rect(area, &state).expect("panel visible");
+    let layout = type_panel_layout(area, &state).expect("panel layout");
     let list = list_rect(area);
-    assert_eq!(rect.x, list.x, "左对齐列表内容区");
-    assert_eq!(rect.width, list.width, "占满列表内容区整宽");
-    assert_eq!(rect.y, list.y.saturating_add(1), "首行编辑行下方");
-    assert_eq!(
-        rect.height,
-        (list.height / 2).max(3),
-        "高度上限为列表区一半"
-    );
-    assert_eq!(type_panel_visible_rows(area, &state), Some(2));
+    assert_eq!(layout.rect.x, list.x, "左对齐列表内容区");
+    assert_eq!(layout.rect.width, list.width, "占满列表内容区整宽");
+    assert_eq!(layout.rect.y, list.y.saturating_add(1), "首行编辑行下方");
+    assert_eq!(layout.rect.height, 8, "下方 8 行空间：6 行框体 + 2 行候选");
+    assert_eq!(layout.visible, 2);
 }
 
 #[test]
-fn panel_flips_above_the_editing_row_when_below_is_too_small() {
+fn panel_flips_above_and_never_covers_multiline_editing_row() {
     let mut state = todo_state();
     replace(&mut state, 8);
     begin_edit(&mut state, TodoEdit::new(None, "", 7));
@@ -103,38 +82,149 @@ fn panel_flips_above_the_editing_row_when_below_is_too_small() {
         "上方锚定不得覆盖编辑行: {rect:?} vs {edit_y}"
     );
     assert_eq!(rect.width, list.width, "上方锚定时仍占满整宽");
+
+    // 多行软折编辑条目：下方打开贴底缘，翻转上方贴顶缘，绝不覆盖编辑行任一视觉行。
+    let mut multi = todo_state();
+    replace(&mut multi, 8);
+    let long_tail = " word".repeat(12);
+    begin_edit(&mut multi, TodoEdit::new(None, format!("@{long_tail}"), 0));
+    multi.todo.edit_input_mut().expect("editing").set_cursor(1);
+    multi.todo.sync_type_panel();
+    assert!(multi.todo.type_panel_open());
+    let multi_area = Rect::new(0, 0, 32, 20);
+    let (buf, _) = render_panel(&multi, multi_area);
+    let below_rect = type_panel_rect(multi_area, &multi).expect("below multiline");
+    let multi_list = list_rect(multi_area);
+    assert!(
+        below_rect.y > multi_list.y + 1,
+        "多行编辑条目下方展开必须跳过全部编辑视觉行: {below_rect:?} vs list.y={}",
+        multi_list.y
+    );
+    // 编辑行首行仍完整保留在面板上方。
+    let first_edit_row = line_text(
+        &buf,
+        Rect::new(multi_list.x, multi_list.y, multi_list.width, 1),
+    );
+    assert!(first_edit_row.contains('@'), "{first_edit_row:?}");
+
+    // 底部多行编辑条目翻转上方时，底边紧贴编辑首行之上。
+    let mut bottom_multi = todo_state();
+    replace(&mut bottom_multi, 12);
+    begin_edit(
+        &mut bottom_multi,
+        TodoEdit::new(None, format!("@{long_tail}"), 12),
+    );
+    bottom_multi
+        .todo
+        .edit_input_mut()
+        .expect("editing")
+        .set_cursor(1);
+    bottom_multi.todo.sync_type_panel();
+    crate::app::update::resolve_todo_viewport(&mut bottom_multi, multi_area);
+    bottom_multi.todo.scroll_to_edit();
+    assert!(bottom_multi.todo.type_panel_open());
+    let (above_buf, _) = render_panel(&bottom_multi, multi_area);
+    let above_rect = type_panel_rect(multi_area, &bottom_multi).expect("above multiline");
+    assert!(
+        above_rect.bottom() <= multi_list.bottom().saturating_sub(3),
+        "上方翻转底边不得覆盖 3 行多行编辑条目: {above_rect:?} vs list_bottom={}",
+        multi_list.bottom()
+    );
+    let edit_first_row = line_text(
+        &above_buf,
+        Rect::new(multi_list.x, above_rect.bottom(), multi_list.width, 1),
+    );
+    assert!(
+        edit_first_row.contains('@'),
+        "编辑首行紧贴面板底边之下且未被覆盖: {edit_first_row:?}"
+    );
 }
 
 #[test]
-fn panel_renders_title_footer_candidates_tags_and_highlight() {
+fn panel_renders_cyan_border_header_tabs_breathing_rows_tags_and_footer() {
     let mut state = todo_state();
     replace(&mut state, 3);
     begin_edit(&mut state, TodoEdit::new(None, "", 0));
     type_at(&mut state);
 
-    let area = panel(40);
-    let rect = type_panel_rect(area, &state).expect("panel visible");
+    let area = panel(50);
+    let layout = type_panel_layout(area, &state).expect("panel layout");
+    let rect = layout.rect;
     let (buffer, _) = render_panel(&state, area);
 
-    let title_width = u16::try_from(text::TODO_TYPE_PANEL_TITLE.chars().count()).unwrap_or(0);
-    let title = line_text(&buffer, Rect::new(rect.x + 1, rect.y, title_width, 1));
-    assert_eq!(title, text::TODO_TYPE_PANEL_TITLE, "顶边标题");
+    // 青色强调边框。
+    assert_eq!(
+        buffer[(rect.x, rect.y)].fg,
+        style::accent().fg.unwrap_or(Color::Reset),
+        "边框采用青色强调色"
+    );
 
-    let footer_width = u16::try_from(text::COMMAND_PANEL_FOOTER.chars().count()).unwrap_or(0);
+    // 框内首行：`@Command` + `All · Built-in · Custom` 三个 Tab。
+    let header_y = rect.y + 1;
+    let header = line_text(&buffer, Rect::new(rect.x + 1, header_y, rect.width - 2, 1));
+    assert!(
+        header.contains(text::MENTION_PANEL_TITLE),
+        "顶栏包含 @Command: {header:?}"
+    );
+    assert!(header.contains(text::TODO_TYPE_PANEL_TAB_ALL), "{header:?}");
+    assert!(
+        header.contains(text::TODO_TYPE_PANEL_TAB_BUILTIN),
+        "{header:?}"
+    );
+    assert!(
+        header.contains(text::TODO_TYPE_PANEL_TAB_CUSTOM),
+        "{header:?}"
+    );
+
+    // 3 个 Tab 槽位均可命中，且默认高亮 `All`。
+    assert_eq!(layout.tabs.len(), 3);
+    for (idx, slot) in layout.tabs.iter().enumerate() {
+        assert_eq!(
+            type_panel_tab_at(area, &state, slot.x, slot.y),
+            Some(idx),
+            "Tab {idx} 命中"
+        );
+    }
+    assert_eq!(
+        buffer[(layout.tabs[0].x + 1, header_y)].bg,
+        style::right_tab_active().bg.unwrap_or(Color::Reset),
+        "All 默认激活"
+    );
+    assert_ne!(
+        buffer[(layout.tabs[1].x + 1, header_y)].bg,
+        style::right_tab_active().bg.unwrap_or(Color::Reset),
+        "Built-in 未激活"
+    );
+
+    // 顶栏下方与底栏上方各 1 行呼吸空白。
+    let top_breath = line_text(
+        &buffer,
+        Rect::new(rect.x + 1, rect.y + 2, rect.width - 2, 1),
+    );
+    assert!(top_breath.trim().is_empty(), "顶栏呼吸空行: {top_breath:?}");
+    let bottom_breath = line_text(
+        &buffer,
+        Rect::new(rect.x + 1, rect.bottom() - 3, rect.width - 2, 1),
+    );
+    assert!(
+        bottom_breath.trim().is_empty(),
+        "底栏呼吸空行: {bottom_breath:?}"
+    );
+
+    // 框内底栏快捷键提示。
     let footer = line_text(
         &buffer,
-        Rect::new(rect.x + 1, rect.bottom() - 1, footer_width, 1),
+        Rect::new(rect.x + 1, rect.bottom() - 2, rect.width - 2, 1),
     );
-    assert_eq!(footer, text::COMMAND_PANEL_FOOTER, "底边快捷键提示");
+    assert!(
+        footer.contains(text::TODO_TYPE_PANEL_FOOTER),
+        "框内底栏提示: {footer:?}"
+    );
 
-    let content = content_rect(&state, rect);
+    let content = layout.content;
+    assert_eq!(content.y, rect.y + 3);
     assert_eq!(
-        buffer[(content.x, content.y)].symbol(),
-        " ",
-        "左侧 1 列内边距"
-    );
-    assert_eq!(
-        buffer[(content.x + 1, content.y)].symbol(),
+        buffer[(content.x + 2, content.y)].symbol(),
         text::TODO_TYPE_PANEL_MARKER,
         "圆点位于内边距之后"
     );
@@ -152,7 +242,7 @@ fn panel_renders_title_footer_candidates_tags_and_highlight() {
 
     let selection_bg = style::overlay_selection().bg.expect("selection bg");
     for x in [
-        content.x,
+        content.x + 1,
         content.x + content.width / 2,
         content.right().saturating_sub(1),
     ] {
@@ -163,40 +253,77 @@ fn panel_renders_title_footer_candidates_tags_and_highlight() {
         );
     }
     assert_ne!(
-        buffer[(content.x, content.y + 1)].bg,
+        buffer[(content.x + 1, content.y + 1)].bg,
         selection_bg,
         "非高亮行不铺选中底色"
     );
 }
 
 #[test]
-fn panel_filters_candidates_and_shows_empty_state() {
+fn panel_filters_candidates_and_shows_centered_empty_state() {
     let mut state = todo_state();
     replace(&mut state, 3);
     begin_edit(&mut state, TodoEdit::new(None, "", 0));
     type_text(&mut state, "@bu");
 
-    let area = panel(40);
-    let rect = type_panel_rect(area, &state).expect("panel visible");
+    let area = panel(50);
+    let layout = type_panel_layout(area, &state).expect("panel layout");
     let (buffer, _) = render_panel(&state, area);
-    let content = content_rect(&state, rect);
+    let content = layout.content;
     let row0 = line_text(&buffer, Rect::new(content.x, content.y, content.width, 1));
     assert!(row0.contains("bug:"), "过滤后只显示 bug: {row0:?}");
     assert!(!row0.contains("add:"), "过滤后不显示 add: {row0:?}");
-    assert_eq!(rect.height, 3, "单候选面板只占一行内容");
+    assert_eq!(layout.rect.height, 7, "单候选面板：6 行框体 + 1 行内容");
 
     type_text(&mut state, "zzz");
-    let empty_rect = type_panel_rect(area, &state).expect("empty panel still visible");
+    let empty_layout = type_panel_layout(area, &state).expect("empty panel still visible");
     let (empty_buffer, _) = render_panel(&state, area);
-    let empty_inner = inner(empty_rect);
     let empty_row = line_text(
         &empty_buffer,
-        Rect::new(empty_inner.x + 1, empty_inner.y, empty_inner.width - 1, 1),
+        Rect::new(
+            empty_layout.content.x,
+            empty_layout.content.y,
+            empty_layout.content.width,
+            1,
+        ),
     );
     assert!(
-        empty_row.starts_with(text::TODO_TYPE_PANEL_EMPTY),
-        "空态文案带 1 列左内边距: {empty_row:?}"
+        empty_row.contains(text::TODO_TYPE_PANEL_EMPTY),
+        "空态文案居中显示: {empty_row:?}"
     );
+    assert!(
+        !empty_row.starts_with(text::TODO_TYPE_PANEL_EMPTY),
+        "空态文案应水平居中而非贴左: {empty_row:?}"
+    );
+    assert_eq!(
+        type_panel_row_at(
+            area,
+            &state,
+            empty_layout.content.x + 1,
+            empty_layout.content.y
+        ),
+        None,
+        "空态行不可点击采纳"
+    );
+
+    // 切到 Custom Tab 且未配置自定义类型时也呈现空态。
+    let mut custom_empty = todo_state();
+    replace(&mut custom_empty, 3);
+    begin_edit(&mut custom_empty, TodoEdit::new(None, "", 0));
+    type_at(&mut custom_empty);
+    assert!(custom_empty.todo.set_type_panel_tab(TodoTypeTab::Custom));
+    let custom_layout = type_panel_layout(area, &custom_empty).expect("custom empty visible");
+    let (custom_buf, _) = render_panel(&custom_empty, area);
+    let custom_row = line_text(
+        &custom_buf,
+        Rect::new(
+            custom_layout.content.x,
+            custom_layout.content.y,
+            custom_layout.content.width,
+            1,
+        ),
+    );
+    assert!(custom_row.contains(text::TODO_TYPE_PANEL_EMPTY));
 }
 
 #[test]
@@ -212,14 +339,14 @@ fn panel_renders_custom_type_with_custom_tag_and_color() {
     begin_edit(&mut state, TodoEdit::new(None, "", 0));
     type_text(&mut state, "@perf");
 
-    let area = panel(40);
-    let rect = type_panel_rect(area, &state).expect("panel visible");
+    let area = panel(50);
+    let layout = type_panel_layout(area, &state).expect("panel visible");
     let (buffer, _) = render_panel(&state, area);
-    let content = content_rect(&state, rect);
+    let content = layout.content;
     let row = line_text(&buffer, Rect::new(content.x, content.y, content.width, 1));
     assert!(row.contains("perf:"), "{row:?}");
     assert!(row.contains("[custom]"), "自定义类型方括号标签: {row:?}");
-    let name_x = content.x + 3;
+    let name_x = content.x + 4;
     assert_eq!(
         buffer[(name_x, content.y)].fg,
         Color::Indexed(TodoTypeColor::Yellow.ansi_256())
@@ -242,15 +369,18 @@ fn overflowing_panel_renders_right_edge_thumb_and_row_hits() {
     begin_edit(&mut state, TodoEdit::new(None, "", 0));
     type_at(&mut state);
 
-    let area = panel(40);
-    let rect = type_panel_rect(area, &state).expect("panel visible");
+    let area = panel(50);
+    let layout = type_panel_layout(area, &state).expect("panel visible");
     let (buffer, _) = render_panel(&state, area);
-    let content = content_rect(&state, rect);
-    assert_eq!(content.height, 2, "半高上限下保留两行候选: {rect:?}");
+    let content = layout.content;
+    assert_eq!(
+        content.height, 2,
+        "半高上限下保留两行候选: {:?}",
+        layout.rect
+    );
     let thumb = (content.y..content.bottom()).any(|y| buffer[(content.right(), y)].symbol() == "▐");
     assert!(thumb, "溢出时右缘绘制 thumb-only 滚动条");
 
-    // 行命中与渲染同源：首行对应 add，最后可见行对应下一个候选。
     let first = type_panel_row_at(area, &state, content.x, content.y).expect("row 0");
     assert_eq!(first, 0);
     let second =
@@ -274,9 +404,9 @@ fn narrow_panel_preserves_minimum_type_name_width_by_hiding_tags() {
     let area = panel(18);
     let list = list_rect(area);
     assert_eq!(list.width, 17);
-    let rect = type_panel_rect(area, &state).expect("narrow panel still visible");
+    let layout = type_panel_layout(area, &state).expect("narrow panel still visible");
     let (buffer, _) = render_panel(&state, area);
-    let content = content_rect(&state, rect);
+    let content = layout.content;
 
     let row0 = line_text(&buffer, Rect::new(content.x, content.y, content.width, 1));
     let row1 = line_text(

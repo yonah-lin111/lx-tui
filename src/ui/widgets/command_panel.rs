@@ -46,6 +46,7 @@ pub enum CommandItem<'a> {
         label: &'a str,
         label_style: Style,
         detail: &'a str,
+        tag: &'a str,
     },
     /// 纵向 Todo 卡片条目（如 `/addTodo` 候选）：首行 `[ ] · P(n)` 元信息，下方 1–2 行 `• ` 正文。
     TreeRow {
@@ -650,11 +651,19 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
         })
         .max()
         .unwrap_or(0);
-    let tag = items
+    let inline_tag = items
         .iter()
         .filter_map(|item| match item {
             CommandItem::Inline { tag, .. } => Some(tag.width()),
             CommandItem::Stacked { .. } | CommandItem::TreeRow { .. } => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let stacked_tag = items
+        .iter()
+        .filter_map(|item| match item {
+            CommandItem::Stacked { tag, .. } => Some(tag.width()),
+            CommandItem::Inline { .. } | CommandItem::TreeRow { .. } => None,
         })
         .max()
         .unwrap_or(0);
@@ -669,13 +678,23 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
     let has_stacked = items
         .iter()
         .any(|item| matches!(item, CommandItem::Stacked { .. }));
-    let tag = if tag == 0 { 0 } else { TAG_GAP + tag + 2 };
+    let tag = if inline_tag == 0 {
+        0
+    } else {
+        TAG_GAP + inline_tag + 2
+    };
+    let stacked_tag = if stacked_tag == 0 {
+        0
+    } else {
+        TAG_GAP + stacked_tag + 2
+    };
     let marker = marker_width(view);
     let content = match (has_inline, has_stacked) {
         (true, false) => marker + label + COLUMN_GAP + preview + tag,
-        (false, true) => marker + label.max(detail) + tag,
+        (false, true) => marker + (label + stacked_tag).max(detail),
         (false, false) => marker + tree_max,
-        _ => (marker + label + COLUMN_GAP + preview + tag).max(marker + label.max(detail) + tag),
+        _ => (marker + label + COLUMN_GAP + preview + tag)
+            .max(marker + (label + stacked_tag).max(detail)),
     }
     .max(if tree_max > 0 { marker + tree_max } else { 0 });
     // 标题与提示自带的包裹空格随文案宽度计入；最终宽度还需容纳两侧边框。

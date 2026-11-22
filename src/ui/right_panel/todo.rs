@@ -17,11 +17,29 @@ pub use schedule::{
     RolloverHit, WeekStripHit, divider_week_button_rects, next_day_rect, prev_day_rect,
     rollover_banner_rect, rollover_hit_at, week_strip_hit_at, week_strip_rect,
 };
-pub use type_panel::{type_panel_rect, type_panel_row_at, type_panel_visible_rows};
+pub use type_panel::{type_panel_layout, type_panel_rect, type_panel_row_at, type_panel_tab_at};
+
+/// `@` Todo 类型命令面板布局（规范命名，供事件层与测试直接调用）。
+pub fn todo_type_panel_layout(
+    panel: Rect,
+    state: &AppState,
+) -> Option<widgets::command_panel::PanelLayout> {
+    type_panel_layout(panel, state)
+}
 
 /// `@` Todo 类型命令面板矩形（规范命名，供事件层与测试直接调用）。
 pub fn todo_type_panel_rect(panel: Rect, state: &AppState) -> Option<Rect> {
     type_panel_rect(panel, state)
+}
+
+/// `@` Todo 类型命令面板顶栏 Tab 命中（返回 Tab 下标）。
+pub fn todo_type_panel_tab_at(
+    panel: Rect,
+    state: &AppState,
+    column: u16,
+    row: u16,
+) -> Option<usize> {
+    type_panel_tab_at(panel, state, column, row)
 }
 
 /// `@` Todo 类型命令面板候选行命中（返回过滤结果中的全局下标）。
@@ -35,7 +53,7 @@ pub fn todo_type_panel_row_at(
 }
 
 use crate::app::state::AppState;
-use crate::app::state::todo::{TYPE_PANEL_MAX_ROWS, TodoViewMode};
+use crate::app::state::todo::TodoViewMode;
 use crate::app::tooltip::TodoButton;
 use crate::db::todo::TodoRecord;
 use crate::ui::text;

@@ -14,6 +14,9 @@ use super::{
     marker_width,
 };
 
+/// `Stacked` 条目在显示右侧 `[tag]` 时为名称保留的最小列宽，不足则隐藏标签保名称。
+const STACKED_MIN_NAME_WIDTH: usize = 4;
+
 /// `TreeRow` 纵向卡片条目的内容显示宽度（不含外侧 `marker`）；非 `TreeRow` 返回 `None`。
 pub(super) fn tree_row_width(item: &CommandItem<'_>) -> Option<usize> {
     let CommandItem::TreeRow {
@@ -233,6 +236,7 @@ fn render_item(
             label,
             label_style,
             detail,
+            tag,
         } => {
             let mut spans = Vec::new();
             if lead > 0 {
@@ -250,7 +254,29 @@ fn render_item(
             } else {
                 *label_style
             };
-            spans.push(Span::styled(*label, item_label_style));
+            if tag.is_empty() {
+                spans.push(Span::styled(*label, item_label_style));
+            } else {
+                let available = usize::from(inner.width);
+                let prefix_w: usize = spans.iter().map(|span| span.content.width()).sum();
+                let avail = available.saturating_sub(prefix_w);
+                let tag_label = format!("[{tag}]");
+                let tag_w = tag_label.width();
+                if avail >= STACKED_MIN_NAME_WIDTH + 1 + tag_w {
+                    let max_label_w = avail.saturating_sub(tag_w + 1);
+                    let clipped = text::truncate_to_width(label, max_label_w);
+                    let clipped_w = clipped.width();
+                    spans.push(Span::styled(clipped, item_label_style));
+                    let pad = avail.saturating_sub(clipped_w + tag_w);
+                    if pad > 0 {
+                        spans.push(Span::raw(" ".repeat(pad)));
+                    }
+                    spans.push(Span::styled(tag_label, style::muted()));
+                } else {
+                    let clipped = text::truncate_to_width(label, avail);
+                    spans.push(Span::styled(clipped, item_label_style));
+                }
+            }
             let mut lines = vec![Line::from(spans)];
             if !detail.is_empty() {
                 lines.push(Line::from(vec![

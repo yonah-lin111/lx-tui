@@ -25,6 +25,7 @@ fn stacked<'a>(pairs: &[(&'a str, &'a str)]) -> Vec<CommandItem<'a>> {
             label,
             label_style: crate::ui::style::text(),
             detail,
+            tag: "",
         })
         .collect()
 }
@@ -39,6 +40,7 @@ fn stacked_icons<'a>(triples: &[(&'a str, &'a str, &'a str)]) -> Vec<CommandItem
             label,
             label_style: crate::ui::style::text(),
             detail,
+            tag: "",
         })
         .collect()
 }
@@ -150,6 +152,7 @@ fn scrollbar_keeps_transparent_background_inside_command_panel() {
             label,
             label_style: style::text(),
             detail,
+            tag: "",
         })
         .collect();
     let view = view(&items, 0, 0, None);
@@ -295,6 +298,7 @@ fn caps_panel_height_and_follows_active() {
             label,
             label_style: crate::ui::style::text(),
             detail,
+            tag: "",
         })
         .collect();
     let rect = render(area, &mut buf, &view(&items, 5, 0, Some(8))).expect("panel renders");
@@ -387,6 +391,7 @@ fn explicit_window_start_ignores_active_highlight() {
             label,
             label_style: crate::ui::style::text(),
             detail,
+            tag: "",
         })
         .collect();
 
@@ -915,4 +920,67 @@ fn tree_row_three_line_card_degrades_frame_under_max_height_cap_and_hit_tests() 
             Some(1)
         );
     }
+}
+
+#[test]
+fn stacked_renders_right_aligned_muted_tag_and_hides_tag_when_narrow() {
+    let items = [
+        CommandItem::Stacked {
+            icon: Some("●"),
+            icon_style: style::accent(),
+            label: "add:",
+            label_style: style::accent(),
+            detail: "",
+            tag: "built-in",
+        },
+        CommandItem::Stacked {
+            icon: Some("●"),
+            icon_style: style::muted(),
+            label: "perf:",
+            label_style: style::text(),
+            detail: "",
+            tag: "custom",
+        },
+    ];
+    // 自适应宽度须计入 Stacked.tag（`[built-in]` + TAG_GAP）。
+    let wide = Rect::new(0, 0, 40, 10);
+    let mut wide_buf = Buffer::empty(wide);
+    let wide_view = CommandPanelView {
+        items: &items,
+        active: 0,
+        anchor_row: 0,
+        ..Default::default()
+    };
+    let wide_rect = render(wide, &mut wide_buf, &wide_view).expect("wide panel renders");
+    let row0 = row_text(&wide_buf, wide_rect, wide_rect.y + 1);
+    assert!(row0.contains("add:"), "正常宽度保留名称: {row0:?}");
+    assert!(row0.contains("[built-in]"), "正常宽度绘制 tag: {row0:?}");
+    let tag_col = wide_rect.right() - 1 - "[built-in]".len() as u16;
+    assert_eq!(wide_buf[(tag_col, wide_rect.y + 1)].symbol(), "[");
+    assert!(
+        wide_buf[(tag_col, wide_rect.y + 1)]
+            .modifier
+            .contains(Modifier::DIM)
+    );
+
+    // 强制窄宽：只剩 < 4 + 1 + tag 宽度时隐藏 tag 保住名称。
+    let narrow = Rect::new(0, 0, 14, 10);
+    let mut narrow_buf = Buffer::empty(narrow);
+    let narrow_view = CommandPanelView {
+        items: &items,
+        active: 0,
+        anchor_row: 0,
+        width: Some(14),
+        ..Default::default()
+    };
+    let narrow_rect = render(narrow, &mut narrow_buf, &narrow_view).expect("narrow panel renders");
+    let narrow_row0 = row_text(&narrow_buf, narrow_rect, narrow_rect.y + 1);
+    assert!(
+        narrow_row0.contains("add:"),
+        "窄宽保留名称: {narrow_row0:?}"
+    );
+    assert!(
+        !narrow_row0.contains("[built-in]"),
+        "窄宽应隐藏右侧 tag: {narrow_row0:?}"
+    );
 }

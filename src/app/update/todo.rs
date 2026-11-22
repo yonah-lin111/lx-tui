@@ -687,16 +687,31 @@ pub fn click_todo_type(state: &mut AppState, index: usize) -> bool {
     true
 }
 
-/// 悬停 `@` 类型面板的候选行：把高亮移过去。
+/// 鼠标点击 `@` 类型面板顶栏 Tab：切换分类 Tab。
+pub fn select_todo_type_tab(state: &mut AppState, index: usize) -> bool {
+    let Some(tab) = crate::app::state::todo::TodoTypeTab::from_index(index) else {
+        return false;
+    };
+    state.todo.set_type_panel_tab(tab)
+}
+
+/// 悬停 `@` 类型面板的候选行：只把高亮移过去，不动窗口锚点与视口。
 pub fn set_todo_type_hover(state: &mut AppState, index: Option<usize>) -> bool {
     index.is_some_and(|index| state.todo.set_type_panel_active(index))
 }
 
-/// 滚轮滚动 `@` 类型面板视口（不滚动底层 Todo 列表）。
-pub fn scroll_todo_types(state: &mut AppState, direction: isize, visible: usize) -> bool {
-    state
-        .todo
-        .scroll_type_panel(direction.saturating_mul(WHEEL_LINES), visible)
+/// 滚轮滚动 `@` 类型面板视口（不滚动底层 Todo 列表，不动高亮）。
+pub fn scroll_todo_types(
+    state: &mut AppState,
+    direction: isize,
+    current_start: usize,
+    visible: usize,
+) -> bool {
+    state.todo.scroll_type_panel(
+        direction.saturating_mul(WHEEL_LINES),
+        current_start,
+        visible,
+    )
 }
 
 /// 服务回执：写入失败；在右侧面板展示错误 toast（内存列表保持不变）。
@@ -796,18 +811,13 @@ pub fn resolve_todo_viewport(state: &mut AppState, panel: ratatui::layout::Rect)
     state.todo.scope_list.visible_rows = scope_visible;
     let (rows, item_rows, edit_scroll_row, edit_text_width, edit_cont_width) =
         crate::ui::right_panel::todo::viewport_metrics(panel, state);
-    let mut changed = state.todo.sync_viewport_indented(
+    state.todo.sync_viewport_indented(
         rows,
         item_rows,
         edit_scroll_row,
         edit_text_width,
         edit_cont_width,
-    );
-    // `@` 面板被列表可见区裁切时，键盘窗口按实际行数移动高亮。
-    let type_visible = crate::ui::right_panel::todo::type_panel_visible_rows(panel, state)
-        .unwrap_or(crate::app::state::todo::TYPE_PANEL_MAX_ROWS);
-    changed |= state.todo.sync_type_panel_viewport(type_visible);
-    changed
+    )
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
-//! `@` 类型命令面板鼠标交互：点击采纳、悬停高亮与滚轮滚动。
+//! `@` 类型命令面板鼠标交互：顶栏 Tab 点击切换、点击采纳、悬停高亮（不动视口）与滚轮滚动（不动高亮）。
 
 use super::*;
 use crate::app::state::TodoEditTarget;
+use crate::app::state::todo::TodoTypeTab;
 use crate::app::update;
 use crate::config::todo::{CustomTodoType, TodoTypeColor, TodoTypesConfig};
 use crate::input::TodoKey;
@@ -41,17 +42,9 @@ fn todo_panel_state(custom: usize) -> AppState {
     state
 }
 
-fn panel_rect(state: &AppState, geo: &Geometry) -> Rect {
-    ui::right_panel::todo::type_panel_rect(geo.view.right_panel, state).expect("panel visible")
-}
-
-fn content(rect: Rect) -> Rect {
-    Rect {
-        x: rect.x + 1,
-        y: rect.y + 1,
-        width: rect.width.saturating_sub(2),
-        height: rect.height.saturating_sub(2),
-    }
+fn panel_layout(state: &AppState, geo: &Geometry) -> ui::widgets::command_panel::PanelLayout {
+    ui::right_panel::todo::todo_type_panel_layout(geo.view.right_panel, state)
+        .expect("panel visible")
 }
 
 fn edit_text(state: &AppState) -> String {
@@ -67,11 +60,11 @@ fn click_on_candidate_row_adopts_type_without_committing_edit() {
     let config = desktop_config();
     let mut state = todo_panel_state(0);
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
-    let rect = panel_rect(&state, &geo);
+    let layout = panel_layout(&state, &geo);
     let list = ui::right_panel::todo::list_rect(geo.view.right_panel);
-    assert_eq!(rect.x, list.x, "面板左对齐列表内容区");
-    assert_eq!(rect.width, list.width, "面板占满列表内容区整宽");
-    let inner = content(rect);
+    assert_eq!(layout.rect.x, list.x, "面板左对齐列表内容区");
+    assert_eq!(layout.rect.width, list.width, "面板占满列表内容区整宽");
+    let content = layout.content;
     let initial_len = state.todo.len();
 
     // 行 1 对应内置候选 bug（行 0 是 add）。
@@ -79,8 +72,8 @@ fn click_on_candidate_row_adopts_type_without_committing_edit() {
         &mut state,
         &geo,
         &config,
-        inner.x.saturating_add(2),
-        inner.y.saturating_add(1)
+        content.x.saturating_add(2),
+        content.y.saturating_add(1)
     ));
 
     assert_eq!(edit_text(&state), "bug: ", "点击直接采纳候选");
@@ -90,34 +83,94 @@ fn click_on_candidate_row_adopts_type_without_committing_edit() {
 }
 
 #[test]
-fn hover_on_candidate_row_moves_highlight_and_clears_row_hover() {
+fn click_on_header_tabs_switches_category_and_keeps_panel_open() {
     let config = desktop_config();
-    let mut state = todo_panel_state(0);
+    let mut state = todo_panel_state(2);
+    state.prompt_width = 45;
+    let geo = geometry(&state, &config, Rect::new(0, 0, 140, 34));
+    let layout = panel_layout(&state, &geo);
+    assert_eq!(layout.tabs.len(), 3, "顶栏须展示 All / Built-in / Custom");
+    assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::All);
+
+    // 点击 Built-in Tab。
+    let builtin_tab = layout.tabs[1];
+    assert!(click_at(
+        &mut state,
+        &geo,
+        &config,
+        builtin_tab.x,
+        builtin_tab.y
+    ));
+    assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::BuiltIn);
+    assert!(state.todo.type_panel_open());
+    assert!(
+        state
+            .todo
+            .type_panel_candidates()
+            .iter()
+            .all(|entry| entry.builtin)
+    );
+
+    // 点击 Custom Tab。
+    let layout2 = panel_layout(&state, &geo);
+    let custom_tab = layout2.tabs[2];
+    assert!(click_at(
+        &mut state,
+        &geo,
+        &config,
+        custom_tab.x,
+        custom_tab.y
+    ));
+    assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::Custom);
+    assert_eq!(
+        state
+            .todo
+            .type_panel_candidates()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["tag0", "tag1"]
+    );
+}
+
+#[test]
+fn hover_on_candidate_row_moves_highlight_without_moving_window_and_clears_row_hover() {
+    let config = desktop_config();
+    let mut state = todo_panel_state(10);
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
-    let rect = panel_rect(&state, &geo);
-    let inner = content(rect);
+    let layout = panel_layout(&state, &geo);
+    let content = layout.content;
     assert_eq!(state.todo.type_panel_active(), 0);
+    assert_eq!(state.todo.type_panel_anchor(), 0);
+    assert_eq!(state.todo.type_panel_viewport(), None);
 
     assert!(move_to(
         &mut state,
         &geo,
         &config,
-        inner.x.saturating_add(2),
-        inner.y.saturating_add(2)
+        content.x.saturating_add(2),
+        content.y.saturating_add(2)
     ));
 
     assert_eq!(state.todo.type_panel_active(), 2, "悬停行成为高亮");
+    assert_eq!(state.todo.type_panel_anchor(), 0, "悬停不得修改窗口锚点");
+    assert_eq!(
+        state.todo.type_panel_viewport(),
+        None,
+        "悬停不得触发显式视口滚动"
+    );
     assert_eq!(state.todo_hover, None, "面板盖住的列表行不得同时悬停");
 }
 
 #[test]
-fn wheel_over_panel_scrolls_candidates_not_underlying_todo_list() {
+fn wheel_over_panel_scrolls_viewport_without_moving_highlight_or_underlying_list() {
     let config = desktop_config();
     let mut state = todo_panel_state(10);
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
-    let rect = panel_rect(&state, &geo);
-    let inner = content(rect);
-    assert_eq!(state.todo.type_panel_scroll(), 0);
+    let layout = panel_layout(&state, &geo);
+    let content = layout.content;
+    assert_eq!(state.todo.type_panel_viewport(), None);
+    assert_eq!(state.todo.type_panel_active(), 0);
     let list_scroll = state.todo.scroll();
 
     assert!(wheel_at(
@@ -125,10 +178,17 @@ fn wheel_over_panel_scrolls_candidates_not_underlying_todo_list() {
         &geo,
         &config,
         MouseEventKind::ScrollDown,
-        inner.x.saturating_add(2),
-        inner.y
+        content.x.saturating_add(2),
+        content.y
     ));
-    assert!(state.todo.type_panel_scroll() > 0, "滚轮滚动候选视口");
+    assert!(
+        state
+            .todo
+            .type_panel_viewport()
+            .is_some_and(|start| start > 0),
+        "滚轮滚动候选视口"
+    );
+    assert_eq!(state.todo.type_panel_active(), 0, "滚轮不得移动高亮");
     assert_eq!(state.todo.scroll(), list_scroll, "底层 Todo 列表不动");
 
     assert!(wheel_at(
@@ -136,10 +196,11 @@ fn wheel_over_panel_scrolls_candidates_not_underlying_todo_list() {
         &geo,
         &config,
         MouseEventKind::ScrollUp,
-        inner.x.saturating_add(2),
-        inner.y
+        content.x.saturating_add(2),
+        content.y
     ));
-    assert_eq!(state.todo.type_panel_scroll(), 0, "向上滚回顶部");
+    assert_eq!(state.todo.type_panel_viewport(), Some(0), "向上滚回顶部");
+    assert_eq!(state.todo.type_panel_active(), 0, "向上滚仍不动高亮");
 }
 
 #[test]
@@ -147,8 +208,8 @@ fn right_click_on_panel_does_not_open_menu_or_commit_edit() {
     let config = desktop_config();
     let mut state = todo_panel_state(0);
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
-    let rect = panel_rect(&state, &geo);
-    let inner = content(rect);
+    let layout = panel_layout(&state, &geo);
+    let content = layout.content;
     let initial_len = state.todo.len();
 
     let mut sessions = HashMap::new();
@@ -156,8 +217,8 @@ fn right_click_on_panel_does_not_open_menu_or_commit_edit() {
     handle_mouse_event(
         mouse_event(
             MouseEventKind::Down(MouseButton::Right),
-            inner.x.saturating_add(2),
-            inner.y,
+            content.x.saturating_add(2),
+            content.y,
         ),
         &mut state,
         &mut sessions,
@@ -169,10 +230,7 @@ fn right_click_on_panel_does_not_open_menu_or_commit_edit() {
 
     assert!(state.overlay.is_none(), "右键面板不得弹出底层列表右键菜单");
     assert!(state.todo.is_editing(), "右键面板不得误提交或退出编辑");
-    assert!(
-        state.todo.type_panel_open(),
-        "右键面板后 `@Types` 面板保持打开"
-    );
+    assert!(state.todo.type_panel_open(), "右键面板后面板保持打开");
     assert_eq!(edit_text(&state), "@", "编辑缓冲保持原样");
     assert_eq!(state.todo.len(), initial_len, "不得误提交新条目");
 }

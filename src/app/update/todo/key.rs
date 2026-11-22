@@ -121,6 +121,8 @@ fn apply_type_panel_key(state: &mut AppState, key: TodoKey) -> Option<bool> {
     match key {
         TodoKey::Up => Some(state.todo.move_type_panel(-1)),
         TodoKey::Down => Some(state.todo.move_type_panel(1)),
+        TodoKey::Left => Some(state.todo.switch_type_panel_tab(-1)),
+        TodoKey::Right => Some(state.todo.switch_type_panel_tab(1)),
         TodoKey::Tab => Some(adopt_active_type_with_feedback(state)),
         TodoKey::Enter => {
             if state.todo.type_panel_candidates().is_empty() {

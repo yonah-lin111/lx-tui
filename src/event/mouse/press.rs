@@ -466,6 +466,14 @@ pub(crate) fn handle_mouse_down_left(
             {
                 changed = update::enter_todo_scope(state, item.scope);
             }
+        } else if let Some(tab) = ui::right_panel::todo::todo_type_panel_tab_at(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+        ) {
+            // `@` 类型面板顶栏 Tab：点击切换分类 Tab。
+            changed = update::select_todo_type_tab(state, tab);
         } else if let Some(index) = ui::right_panel::todo::todo_type_panel_row_at(
             view.right_panel,
             state,
@@ -477,7 +485,7 @@ pub(crate) fn handle_mouse_down_left(
         } else if ui::right_panel::todo::todo_type_panel_rect(view.right_panel, state)
             .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()))
         {
-            // 面板空白/空态行：吞掉点击，避免穿透到底层列表行触发提交。
+            // 面板空白/空态行/滚动条：吞掉点击，避免穿透到底层列表行触发提交。
             changed = true;
         } else if let Some(char_idx) = ui::right_panel::todo::edit_input_char_at(
             view.right_panel,

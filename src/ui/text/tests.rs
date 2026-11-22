@@ -89,6 +89,13 @@ fn user_visible_labels_are_clean_ascii() {
         LX_REFER_PANEL_FOOTER,
         LX_MENTION_FOOTER_FILES,
         LX_MENTION_FOOTER_REF_DIR,
+        TODO_TYPE_PANEL_TAB_ALL,
+        TODO_TYPE_PANEL_TAB_BUILTIN,
+        TODO_TYPE_PANEL_TAB_CUSTOM,
+        TODO_TYPE_PANEL_FOOTER,
+        TODO_TYPE_PANEL_EMPTY,
+        TODO_TYPE_PANEL_BUILTIN,
+        TODO_TYPE_PANEL_CUSTOM,
     ] {
         assert!(!label.is_empty(), "文案不得为空");
         assert!(!label.contains('\u{fffd}'), "文案禁止替换字符: {label}");
@@ -544,6 +551,7 @@ fn shortcut_symbols_are_single_width_non_pua_and_used_consistently() {
         ("refer panel", LX_REFER_PANEL_FOOTER),
         ("mention files", LX_MENTION_FOOTER_FILES),
         ("mention refDir", LX_MENTION_FOOTER_REF_DIR),
+        ("todo type panel", TODO_TYPE_PANEL_FOOTER),
         ("resume edit confirm", RESUME_EDIT_CONFIRM_HINT),
         ("referenced menu", REFERENCED_MENU_FOOTER),
         ("referenced search", REFERENCED_SEARCH_FOOTER),
