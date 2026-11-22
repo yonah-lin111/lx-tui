@@ -19,6 +19,16 @@ fn todo_key_maps_enter_variants_in_priority_order() {
         "Shift+Enter 新建独立条目"
     );
     assert_eq!(
+        map(KeyCode::Enter, KeyModifiers::CONTROL),
+        Some(TodoKey::ShiftCtrlEnter),
+        "Ctrl+Enter 新建组内条目（macOS 终端吃掉 Cmd+Shift+Enter）"
+    );
+    assert_eq!(
+        map(KeyCode::Enter, KeyModifiers::SUPER),
+        Some(TodoKey::ShiftCtrlEnter),
+        "Cmd+Enter 新建组内条目"
+    );
+    assert_eq!(
         map(KeyCode::Enter, KeyModifiers::SHIFT | KeyModifiers::CONTROL),
         Some(TodoKey::ShiftCtrlEnter),
         "Shift+Ctrl+Enter 新建组内条目"
@@ -29,9 +39,9 @@ fn todo_key_maps_enter_variants_in_priority_order() {
         "Shift+Cmd+Enter 与 Shift+Ctrl+Enter 同义"
     );
     assert_eq!(
-        map(KeyCode::Enter, KeyModifiers::CONTROL),
+        map(KeyCode::Enter, KeyModifiers::CONTROL | KeyModifiers::ALT),
         Some(TodoKey::Enter),
-        "裸 Ctrl+Enter 不被组合键吞掉"
+        "带 Alt 的组合不抢占 Enter"
     );
 }
 
@@ -55,12 +65,16 @@ fn route_todo_focus_emits_enter_variants() {
         route(KeyModifiers::SHIFT),
         Some(Routed::Todo(TodoKey::ShiftEnter))
     );
-    assert_eq!(
-        route(KeyModifiers::SHIFT | KeyModifiers::CONTROL),
-        Some(Routed::Todo(TodoKey::ShiftCtrlEnter))
-    );
-    assert_eq!(
-        route(KeyModifiers::SHIFT | KeyModifiers::SUPER),
-        Some(Routed::Todo(TodoKey::ShiftCtrlEnter))
-    );
+    for modifiers in [
+        KeyModifiers::CONTROL,
+        KeyModifiers::SUPER,
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        KeyModifiers::SUPER | KeyModifiers::SHIFT,
+    ] {
+        assert_eq!(
+            route(modifiers),
+            Some(Routed::Todo(TodoKey::ShiftCtrlEnter)),
+            "Ctrl/Cmd+Enter 与 Shift+Ctrl/Cmd+Enter 都新建组内条目：{modifiers:?}"
+        );
+    }
 }

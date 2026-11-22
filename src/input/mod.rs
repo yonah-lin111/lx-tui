@@ -48,7 +48,8 @@ pub enum TodoKey {
     Enter,
     /// Shift+Enter：新建一条独立待办（编辑态先提交当前编辑再新建）。
     ShiftEnter,
-    /// Shift+Ctrl/Cmd+Enter：新建一条组内待办；独立条目延迟到提交时再与锚点成组。
+    /// Ctrl/Cmd+Enter 或 Shift+Ctrl/Cmd+Enter：新建一条组内待办；独立条目延迟到提交时
+    /// 再与锚点成组。两族组合同义，因为 macOS 终端会把 `Cmd+Shift+Enter` 截作窗格缩放。
     ShiftCtrlEnter,
     Esc,
     Tab,
@@ -91,6 +92,9 @@ pub enum TodoKey {
 }
 
 /// todo 按键映射：只做逐键翻译；未识别的键返回 None（由 `route` 吞掉）。
+///
+/// `Ctrl/Cmd+Enter` 与 `Shift+Ctrl/Cmd+Enter` 均映射为 [`TodoKey::ShiftCtrlEnter`]
+/// （新建组内待办）：macOS 终端会抢走 `Cmd+Shift+Enter` 做窗格缩放，用户只能发前者。
 fn todo_key(key: KeyEvent) -> Option<TodoKey> {
     let modifiers = key.modifiers;
     let ctrl = modifiers.contains(KeyModifiers::CONTROL) || modifiers.contains(KeyModifiers::SUPER);
@@ -115,8 +119,9 @@ fn todo_key(key: KeyEvent) -> Option<TodoKey> {
         KeyCode::Char(' ') if !ctrl && !alt => Some(TodoKey::Space),
         KeyCode::Char(ch) if !ctrl && !alt => Some(TodoKey::Char(ch)),
         // 组合键必须先于裸 Shift+Enter 判定：`ctrl` 同时覆盖 CONTROL 与 SUPER（Cmd）。
-        KeyCode::Enter if ctrl && shift => Some(TodoKey::ShiftCtrlEnter),
-        KeyCode::Enter if shift => Some(TodoKey::ShiftEnter),
+        // 无 Shift 的 Ctrl/Cmd+Enter 同样新建组内条目：macOS 终端会拦截 Cmd+Shift+Enter。
+        KeyCode::Enter if ctrl && !alt => Some(TodoKey::ShiftCtrlEnter),
+        KeyCode::Enter if shift && !alt => Some(TodoKey::ShiftEnter),
         KeyCode::Enter => Some(TodoKey::Enter),
         KeyCode::Esc => Some(TodoKey::Esc),
         KeyCode::Tab => Some(TodoKey::Tab),
