@@ -297,15 +297,21 @@ fn template_preset_fields_highlight_inside_blocks() {
         lines[1],
         vec![
             (TokenKind::ListBullet, "- "),
-            (TokenKind::TemplateField, "Requirements:"),
+            (
+                TokenKind::TemplateField(TemplateFieldKind::Requirements),
+                "Requirements:"
+            ),
         ],
-        "&&& 内顶层预设字段加粗成段"
+        "&&& 内顶层预设字段按字段分类着色"
     );
     assert_eq!(
         lines[2],
         vec![
             (TokenKind::ListBullet, "  - "),
-            (TokenKind::TemplateField, "Reference:"),
+            (
+                TokenKind::TemplateField(TemplateFieldKind::Reference),
+                "Reference:"
+            ),
         ],
         "缩进的预设字段同样识别"
     );
@@ -313,10 +319,46 @@ fn template_preset_fields_highlight_inside_blocks() {
         lines[5],
         vec![
             (TokenKind::ListBullet, "- "),
-            (TokenKind::TemplateField, "Goal:"),
+            (TokenKind::TemplateField(TemplateFieldKind::Goal), "Goal:"),
         ],
         "+++ 内预设字段同样识别"
     );
+}
+
+#[test]
+fn template_preset_fields_are_distinguished_in_both_block_kinds() {
+    let fields = [
+        ("Reference", TemplateFieldKind::Reference),
+        ("Location", TemplateFieldKind::Location),
+        ("Description", TemplateFieldKind::Description),
+        ("Reproduction", TemplateFieldKind::Reproduction),
+        ("Requirements", TemplateFieldKind::Requirements),
+        ("Expectations", TemplateFieldKind::Expectations),
+        ("Notes", TemplateFieldKind::Notes),
+        ("Goal", TemplateFieldKind::Goal),
+    ];
+    for (start, end) in [
+        ("&&& addTemplate --start", "&&& addTemplate --end"),
+        ("+++ supplement --start", "+++ supplement --end"),
+    ] {
+        let body = fields
+            .iter()
+            .map(|(name, _)| format!("- {name}: value\n"))
+            .collect::<String>();
+        let doc = format!("{start}\n{body}{end}");
+        let lines = summarize(&doc);
+        for (index, (name, kind)) in fields.iter().enumerate() {
+            let line = &lines[index + 1];
+            assert_eq!(line[0], (TokenKind::ListBullet, "- "));
+            assert_eq!(
+                line[1].0,
+                TokenKind::TemplateField(*kind),
+                "{start} 块内 {name} 应按字段分类着色"
+            );
+            assert_eq!(line[1].1, format!("{name}:"));
+        }
+    }
+    assert_eq!(TemplateFieldKind::ALL.len(), fields.len());
 }
 
 #[test]
@@ -325,7 +367,10 @@ fn template_preset_field_accepts_full_width_colon() {
         summarize("&&& addTemplate --start\n- Reference：docs/a.md\n&&& addTemplate --end")[1],
         vec![
             (TokenKind::ListBullet, "- "),
-            (TokenKind::TemplateField, "Reference："),
+            (
+                TokenKind::TemplateField(TemplateFieldKind::Reference),
+                "Reference："
+            ),
         ]
     );
 }
@@ -337,7 +382,10 @@ fn template_preset_field_keeps_inline_tokens_after_colon() {
             [1],
         vec![
             (TokenKind::ListBullet, "- "),
-            (TokenKind::TemplateField, "Location:"),
+            (
+                TokenKind::TemplateField(TemplateFieldKind::Location),
+                "Location:"
+            ),
             (TokenKind::FileMention, "@src/main.rs"),
             (TokenKind::Marker, "`"),
             (TokenKind::InlineCode, "fn"),

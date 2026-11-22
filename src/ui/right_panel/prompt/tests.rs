@@ -71,29 +71,55 @@ fn paints_markdown_styles() {
 }
 
 #[test]
-fn template_preset_field_renders_yellow_without_bold() {
-    let area = Rect::new(0, 0, 40, 4);
+fn template_preset_fields_render_distinct_colors_without_bold() {
+    let area = Rect::new(0, 0, 32, 8);
     let prompt = prompt(
-        40,
-        4,
-        "&&& addTemplate --start\n- Requirements: foo\n&&& addTemplate --end",
+        32,
+        8,
+        concat!(
+            "&&& addTemplate --start\n",
+            "- Reference: a\n",
+            "- Location: b\n",
+            "- Requirements: c\n",
+            "- Notes: d\n",
+            "&&& addTemplate --end",
+        ),
     );
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &prompt, None);
-    assert_eq!(buf[(3, 2)].symbol(), "R");
-    assert_eq!(
-        buf[(3, 2)].fg,
-        Color::Yellow,
-        "字段标签走 template_field 黄"
-    );
-    assert!(
-        !buf[(3, 2)].modifier.contains(Modifier::BOLD),
-        "字段标签不得加粗"
-    );
-    assert_eq!(buf[(15, 2)].symbol(), ":");
-    assert_eq!(buf[(15, 2)].fg, Color::Yellow, "冒号随标签同色");
-    assert_eq!(buf[(17, 2)].symbol(), "f");
-    assert_eq!(buf[(17, 2)].fg, Color::Reset, "冒号之后回到正文默认色");
+    // 按行定位字段标签首个字符，避免依赖块 gutter 与顶部边框行数。
+    let cell = |needle: &str| -> (u16, u16) {
+        for y in 0..area.height {
+            let row: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+            if let Some(byte) = row.find(needle) {
+                return (row[..byte].chars().count() as u16, y);
+            }
+        }
+        panic!("未找到 {needle:?}");
+    };
+    // 不同预设字段各走一种独立配色，且都不加粗。
+    let expected: [(&str, Color); 4] = [
+        ("Reference:", Color::Cyan),
+        ("Location:", Color::LightBlue),
+        ("Requirements:", Color::Yellow),
+        ("Notes:", Color::Indexed(183)),
+    ];
+    for (needle, fg) in expected {
+        let (x, y) = cell(&format!("- {needle}"));
+        assert_eq!(buf[(x, y)].symbol(), "-", "{needle} 行首为项目符号");
+        assert_eq!(
+            buf[(x + 2, y)].fg,
+            fg,
+            "{needle} 字段标签按字段分色（row={y}）"
+        );
+        assert!(
+            !buf[(x + 2, y)].modifier.contains(Modifier::BOLD),
+            "{needle} 字段标签不得加粗"
+        );
+        let colon_x = x + 2 + needle.len() as u16 - 1;
+        assert_eq!(buf[(colon_x, y)].symbol(), ":", "{needle} 冒号位置");
+        assert_eq!(buf[(colon_x, y)].fg, fg, "{needle} 冒号随标签同色");
+    }
 }
 
 #[test]

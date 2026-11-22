@@ -491,9 +491,28 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
     assert_eq!(markdown_refer_image().fg, Some(Color::LightMagenta));
     assert_eq!(markdown_short_ref().fg, Some(Color::Indexed(141)));
 
-    // 模板块预设字段标签：ANSI Yellow，不加粗，和 @ 提及区分靠语义而非新色。
-    assert_eq!(template_field().fg, Some(Color::Yellow));
-    assert!(!template_field().add_modifier.contains(Modifier::BOLD));
+    // 模板块预设字段标签：8 个字段各一种 ANSI/256 色，两两不同、无 truecolor、不加粗。
+    let field_styles: Vec<Style> = TemplateFieldKind::ALL
+        .into_iter()
+        .map(template_field)
+        .collect();
+    for (index, style) in field_styles.iter().enumerate() {
+        assert!(
+            !matches!(style.fg, Some(Color::Rgb(..))),
+            "预设字段标签不得使用 truecolor：{:?}",
+            style.fg
+        );
+        assert!(
+            !style.add_modifier.contains(Modifier::BOLD),
+            "预设字段标签不得加粗"
+        );
+        for other in &field_styles[index + 1..] {
+            assert_ne!(
+                style.fg, other.fg,
+                "预设字段配色必须两两不同（第 {index} 项撞色）"
+            );
+        }
+    }
 
     // 两边独立：编辑侧不得出现 GitHub Dark 的任意 truecolor；阅读侧不得回到 ANSI 槽位。
     let editor = [
@@ -511,8 +530,10 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
         markdown_refer_image(),
         markdown_short_ref(),
         markdown_marker(),
-        template_field(),
-    ];
+    ]
+    .into_iter()
+    .chain(field_styles)
+    .collect::<Vec<_>>();
     for style in editor {
         assert!(
             !matches!(style.fg, Some(Color::Rgb(..))),

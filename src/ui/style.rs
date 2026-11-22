@@ -10,6 +10,7 @@ use crate::app::markdown::{SlashCommandId, TemplateStatus};
 #[cfg(test)]
 use crate::app::state::LxEntry;
 use crate::detect::AgentState;
+use crate::ui::markdown::TemplateFieldKind;
 
 pub mod lx;
 pub mod todo;
@@ -701,12 +702,21 @@ pub fn markdown_refer_image() -> Style {
         .add_modifier(Modifier::UNDERLINED)
 }
 
-/// 模板块预设字段标签（`- Requirements:` 的字段名与冒号）：编辑器语义黄。
+/// 模板块预设字段标签（`- Requirements:` 的字段名与冒号）：编辑器侧按字段独立分色。
 ///
-/// 仅用 ANSI `Yellow` 且不加粗，与编辑侧 ANSI 色板保持一致；
-/// 不得改用阅读侧的 GitHub truecolor。
-pub fn template_field() -> Style {
-    Style::default().fg(Color::Yellow)
+/// 只用 ANSI/256 色的 `Indexed` 槽位且不加粗；不得改用阅读侧的 GitHub truecolor。
+pub fn template_field(kind: TemplateFieldKind) -> Style {
+    let color = match kind {
+        TemplateFieldKind::Reference => Color::Cyan,
+        TemplateFieldKind::Location => Color::LightBlue,
+        TemplateFieldKind::Description => Color::Indexed(117),
+        TemplateFieldKind::Reproduction => Color::LightRed,
+        TemplateFieldKind::Requirements => Color::Yellow,
+        TemplateFieldKind::Expectations => Color::LightGreen,
+        TemplateFieldKind::Goal => Color::Green,
+        TemplateFieldKind::Notes => Color::Indexed(183),
+    };
+    Style::default().fg(color)
 }
 
 /// 用户消息下方的文件引用树分支标签色（无下划线）。
