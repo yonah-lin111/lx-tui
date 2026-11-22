@@ -550,6 +550,11 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
         Some(pinned) if pinned > target => state.prompt_pinned = Some(pinned - 1),
         _ => {}
     }
+    match state.pending_todo_prompt_open.as_mut() {
+        Some(pending) if pending.workspace == target => state.pending_todo_prompt_open = None,
+        Some(pending) if pending.workspace > target => pending.workspace -= 1,
+        _ => {}
+    }
     if display_removed {
         load_displayed_draft(state);
     }

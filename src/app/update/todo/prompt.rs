@@ -25,6 +25,7 @@ pub fn open_todo_prompt(state: &mut AppState, id: &str) -> bool {
 
 /// 执行已解析的打开目标。
 fn open_target(state: &mut AppState, target: TodoPromptTarget) -> bool {
+    state.pending_todo_prompt_open = None;
     match target {
         TodoPromptTarget::Temp {
             workspace,

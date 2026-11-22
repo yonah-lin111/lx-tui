@@ -314,3 +314,35 @@ fn unbind_all_prompt_pages_for_todo_clears_item_and_group_across_workspaces() {
     );
     let _ = std::fs::remove_dir_all(path.parent().unwrap_or(Path::new(".")));
 }
+
+#[test]
+fn list_all_prompt_todo_bindings_canonicalizes_workspace_paths() {
+    let path = temp_db_path("canonical-binding-path");
+    let root = path.parent().expect("temp root");
+    let dir = root.join("workspace-dir");
+    let sub = dir.join("sub");
+    std::fs::create_dir_all(&sub).expect("create workspace sub dir");
+    let non_canonical = sub.join("..");
+    let canonical = std::fs::canonicalize(&dir).expect("canonical workspace dir");
+
+    let database = Database::open(&path).expect("open");
+    database
+        .create_prompt_with_bindings(
+            &non_canonical,
+            None,
+            "Bound",
+            &[PromptPageInput {
+                name: "Page 1".into(),
+                content: "body".into(),
+                todo_binding: Some(PromptTodoBinding::Item("todo-canon".into())),
+            }],
+        )
+        .expect("create with non-canonical workspace path");
+
+    let bindings = database
+        .list_all_prompt_todo_bindings()
+        .expect("list bindings");
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].workspace_path, canonical);
+    let _ = std::fs::remove_dir_all(root);
+}

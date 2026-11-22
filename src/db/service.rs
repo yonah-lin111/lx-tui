@@ -393,8 +393,15 @@ impl Persistence {
                 self.reload_tree(state, &prompt_key_for(state, &workspace))
             }
             Effect::DeleteFolder { workspace, id } => {
-                self.with_db(|db| db.delete_folder(id));
-                self.reload_tree(state, &prompt_key_for(state, &workspace))
+                let deleted = self.with_db(|db| db.delete_folder(id));
+                let key = prompt_key_for(state, &workspace);
+                if self.reload_tree(state, &key) {
+                    true
+                } else if deleted.is_some() {
+                    self.reload_saved_prompt_bindings(state)
+                } else {
+                    false
+                }
             }
             Effect::MovePrompt {
                 workspace,

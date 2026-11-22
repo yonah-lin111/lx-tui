@@ -222,7 +222,7 @@ pub fn cycle_todo_priority(state: &mut AppState) -> bool {
     true
 }
 
-/// 一键排序当前选中日期下的条目（未完成优先 → 组内最高优先级 → 原顺序 → id）。
+/// 一键排序当前选中日期下的条目（状态 InProgress → Todo → Done → 组内最高优先级 → 原顺序 → id）。
 pub fn sort_todos(state: &mut AppState) -> bool {
     let mut changed = commit_todo_edit(state);
     state.todo_row_click = None;
@@ -368,7 +368,7 @@ pub fn begin_todo_edit(state: &mut AppState, target: TodoEditTarget) -> bool {
         }
     };
     state.todo.begin_edit(edit);
-    // 编辑既有文本若已是首 token `-<query>`，进入编辑即恢复候选面板。
+    // 编辑既有文本若已是首 token `@<query>`，进入编辑即恢复候选面板。
     state.todo.sync_type_panel();
     // 编辑行可能落在视口外（列表溢出时在末尾新建）：先滚过去，否则用户看不到输入位置。
     state.todo.scroll_to_edit();
@@ -386,6 +386,8 @@ pub fn apply_todo_list(state: &mut AppState, items: Vec<TodoRecord>) {
     state.todo_scroll_drag = None;
     state.todo_hover = None;
     state.todo_drag = None;
+    state.prompt_todo_selection = None;
+    state.prompt_todo_scroll_drag = None;
     crate::app::update::sync_all_bound_pages_from_todos(state);
 }
 
@@ -665,17 +667,32 @@ pub fn set_todo_scroll(state: &mut AppState, offset: usize) -> bool {
     state.todo.set_scroll(offset)
 }
 
-/// 采纳 `-` 类型面板的指定候选（鼠标点击与键盘共用）。
+/// 采纳 `@` 类型面板的指定候选（鼠标点击与键盘共用）；超长时弹警告提示。
 pub fn click_todo_type(state: &mut AppState, index: usize) -> bool {
-    state.todo.adopt_type(index)
+    if state.todo.type_panel_candidates().get(index).is_none() {
+        return false;
+    }
+    if state.todo.adopt_type(index) {
+        return true;
+    }
+    super::show_toast(
+        state,
+        Toast::new(
+            ToastKind::Warning,
+            crate::ui::text::TOAST_TODO_TOO_LONG,
+            Some(state.prompt.id()),
+            Instant::now(),
+        ),
+    );
+    true
 }
 
-/// 悬停 `-` 类型面板的候选行：把高亮移过去。
+/// 悬停 `@` 类型面板的候选行：把高亮移过去。
 pub fn set_todo_type_hover(state: &mut AppState, index: Option<usize>) -> bool {
     index.is_some_and(|index| state.todo.set_type_panel_active(index))
 }
 
-/// 滚轮滚动 `-` 类型面板视口（不滚动底层 Todo 列表）。
+/// 滚轮滚动 `@` 类型面板视口（不滚动底层 Todo 列表）。
 pub fn scroll_todo_types(state: &mut AppState, direction: isize, visible: usize) -> bool {
     state
         .todo
@@ -786,7 +803,7 @@ pub fn resolve_todo_viewport(state: &mut AppState, panel: ratatui::layout::Rect)
         edit_text_width,
         edit_cont_width,
     );
-    // `-` 面板被列表可见区裁切时，键盘窗口按实际行数移动高亮。
+    // `@` 面板被列表可见区裁切时，键盘窗口按实际行数移动高亮。
     let type_visible = crate::ui::right_panel::todo::type_panel_visible_rows(panel, state)
         .unwrap_or(crate::app::state::todo::TYPE_PANEL_MAX_ROWS);
     changed |= state.todo.sync_type_panel_viewport(type_visible);

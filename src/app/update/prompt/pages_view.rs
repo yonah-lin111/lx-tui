@@ -51,6 +51,7 @@ pub fn show_prompt_pages(state: &mut AppState) -> bool {
     panel.pages_view.search.clear();
     panel.pages_view.selected = selected;
     clamp_page_view(panel, total, visible);
+    state.prompt_todo_selection = None;
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
     true

@@ -105,6 +105,17 @@ pub fn open_prompt_item_page(
     {
         return false;
     }
+    if state.workspaces.get(workspace).is_some_and(|workspace| {
+        let panel = &workspace.prompt_panel;
+        panel.editing == Some(PromptEditing::Item(item_id))
+            && panel
+                .tree
+                .item(item_id)
+                .is_some_and(|item| item.active_page == page)
+    }) {
+        reveal_active_prompt_editor(state, workspace);
+        return true;
+    }
     commit_editing_prompt(state);
     let Some(content) = state
         .workspaces
@@ -139,6 +150,7 @@ pub fn open_prompt_item_page(
         Some(page),
         &content,
     );
+    clear_prompt_open_transients(state);
     if previous != Some(page)
         && let Some(cwd) = state
             .workspaces
@@ -209,6 +221,16 @@ pub fn open_prompt_temp_page(
     {
         return false;
     }
+    if state.workspaces.get(workspace).is_some_and(|workspace| {
+        let panel = &workspace.prompt_panel;
+        panel.editing == Some(PromptEditing::Temp(temp_id))
+            && panel
+                .temp(temp_id)
+                .is_some_and(|temp| temp.active_page == page)
+    }) {
+        reveal_active_prompt_editor(state, workspace);
+        return true;
+    }
     commit_editing_prompt(state);
     let Some(content) = state
         .workspaces
@@ -238,7 +260,29 @@ pub fn open_prompt_temp_page(
         Some(page),
         &content,
     );
+    clear_prompt_open_transients(state);
     true
+}
+
+/// 清理打开指定页后的瞬态状态：命令面板、旧选区与 Recent 抽屉。
+fn clear_prompt_open_transients(state: &mut AppState) {
+    state.prompt.clear_panel();
+    super::super::selection::clear_selection(state);
+    state.prompt_recent_hover = None;
+    recent::close_prompt_recent(state);
+}
+
+/// 同页短路：保留当前编辑缓冲（撤销栈与光标不丢），仅恢复编辑视图并清理瞬态。
+fn reveal_active_prompt_editor(state: &mut AppState, workspace: usize) {
+    if let Some(workspace_state) = state.workspaces.get_mut(workspace) {
+        workspace_state.prompt_panel.mode = PromptMode::Editor;
+    }
+    clear_prompt_open_transients(state);
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_collapsed = false;
+    super::super::focus_prompt(state);
+    super::todo_bind::sync_prompt_todo_bound_flag(state);
+    state.prompt_resize_pending = true;
 }
 
 /// 载入编辑目标正文到编辑器缓冲：暂存的目标、页与正文均一致时恢复完整历史与光标，
@@ -393,6 +437,20 @@ pub fn delete_prompt_folder(state: &mut AppState, workspace: usize, folder_id: i
     {
         return;
     }
+    let removed_prompts: Vec<i64> = workspace_state
+        .prompt_panel
+        .tree
+        .items()
+        .iter()
+        .filter(|item| {
+            tree_view::removed_with_folder(
+                &workspace_state.prompt_panel.tree,
+                folder_id,
+                item.folder_id,
+            )
+        })
+        .map(|item| item.id)
+        .collect();
     let editing_removed = workspace_state
         .prompt_panel
         .editing
@@ -419,6 +477,13 @@ pub fn delete_prompt_folder(state: &mut AppState, workspace: usize, folder_id: i
         workspace_state.prompt_panel.mode = PromptMode::Tree;
     }
     workspace_state.prompt_panel.clamp_selection(visible);
+    for prompt_id in removed_prompts {
+        state.todo.remove_saved_prompt(prompt_id);
+    }
+    if editing_removed {
+        state.prompt_todo_selection = None;
+        state.prompt_todo_scroll_drag = None;
+    }
     if workspace == state.prompt_workspace() {
         state.prompt.clear_panel();
         recent::sync_prompt_recent_selection(state, recent_target);

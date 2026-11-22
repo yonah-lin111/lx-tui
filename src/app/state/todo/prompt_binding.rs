@@ -197,8 +197,43 @@ fn push_unique(targets: &mut Vec<PromptTodoBinding>, binding: PromptTodoBinding)
 impl AppState {
     /// 条目（或所属聚合组任一成员）是否绑定到至少一个 Prompt 页。
     pub fn is_todo_record_bound(&self, record: &TodoRecord) -> bool {
-        let targets = self.todo.binding_targets_for_record(record);
-        !self.prompt_candidates_for_targets(&targets).is_empty()
+        for workspace in &self.workspaces {
+            if authoritative_tree(workspace) {
+                for item in workspace.prompt_panel.tree.items() {
+                    for page in &item.pages {
+                        if page.id.saved().is_some()
+                            && page.todo_binding.as_ref().is_some_and(|binding| {
+                                binding_matches_record(&self.todo, record, binding)
+                            })
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            for temp in workspace.prompt_panel.temps() {
+                for page in &temp.pages {
+                    if matches!(page.id, PromptPageId::Temp(_))
+                        && page.todo_binding.as_ref().is_some_and(|binding| {
+                            binding_matches_record(&self.todo, record, binding)
+                        })
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        for entry in self.todo.saved_prompt_bindings() {
+            if !binding_matches_record(&self.todo, record, &entry.binding) {
+                continue;
+            }
+            let open_index = open_workspace_for(self, &entry.workspace_path);
+            if open_index.is_some_and(|index| authoritative_tree(&self.workspaces[index])) {
+                continue;
+            }
+            return true;
+        }
+        false
     }
 
     /// 解析 `Open prompt` 的最佳目标：当前工作区优先，其次其它已打开工作区，最后未打开工作区；
@@ -295,6 +330,37 @@ impl AppState {
             });
         }
         candidates
+    }
+}
+
+/// 判定单条 Prompt 绑定是否命中给定 Todo 条目（或其所属聚合组任一成员），零分配。
+fn binding_matches_record(
+    todo: &TodoPanel,
+    record: &TodoRecord,
+    binding: &PromptTodoBinding,
+) -> bool {
+    match binding {
+        PromptTodoBinding::Group(group_id) => record.group_id.as_deref() == Some(group_id.as_str()),
+        PromptTodoBinding::Item(item_id) => {
+            if item_id == &record.id {
+                return true;
+            }
+            let Some(group_id) = record.group_id.as_deref() else {
+                return false;
+            };
+            todo.items
+                .iter()
+                .chain(todo.other_dates.values().flatten())
+                .chain(
+                    todo.other_scopes
+                        .values()
+                        .flat_map(|dates| dates.values())
+                        .flatten(),
+                )
+                .any(|candidate| {
+                    candidate.id == *item_id && candidate.group_id.as_deref() == Some(group_id)
+                })
+        }
     }
 }
 

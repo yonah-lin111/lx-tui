@@ -438,3 +438,301 @@ fn unbind_todo_prompt_requires_inline_confirm_and_clears_all_pages() {
     assert!(targets.contains(&PromptTodoBinding::Item(member)));
     assert!(targets.contains(&PromptTodoBinding::Item(anchor)));
 }
+
+#[test]
+fn open_todo_prompt_same_page_preserves_undo_and_cursor() {
+    let mut state = todo_state(&["saved task", "temp task"]);
+    let saved_todo_id = state.todo.items()[0].id.clone();
+    let temp_todo_id = state.todo.items()[1].id.clone();
+    set_workspace_cwd(&mut state, 0, "/tmp/lx-same-page-ws");
+    apply_prompt_tree(
+        &mut state,
+        0,
+        std::path::Path::new("/tmp/lx-same-page-ws"),
+        Vec::new(),
+        vec![prompt_record(
+            70,
+            700,
+            "base",
+            Some(PromptTodoBinding::Item(saved_todo_id.clone())),
+            10,
+        )],
+    );
+    assert!(crate::app::update::open_prompt_item_page(
+        &mut state, 0, 70, 700
+    ));
+    state.prompt.insert_str(" edit");
+    state.prompt.move_left();
+    let saved_cursor = state.prompt.cursor();
+    assert_eq!(state.prompt.text(), "base edit");
+
+    // 切到 Todo 再点 Open prompt 打开同一已保存页：不重载缓冲，撤销栈与光标原样保留。
+    crate::app::update::select_right_tab(&mut state, RightTab::Todo);
+    assert!(open_todo_prompt(&mut state, &saved_todo_id));
+    assert_eq!(state.right_tab, RightTab::Prompt);
+    assert_eq!(state.prompt.text(), "base edit");
+    assert_eq!(state.prompt.cursor(), saved_cursor);
+    state.prompt.undo();
+    assert_eq!(
+        state.prompt.text(),
+        "base",
+        "已保存页同页短路必须保留撤销栈"
+    );
+
+    // 临时页同样适用同页短路：保留撤销栈与光标。
+    assert!(crate::app::update::open_temp_prompt(&mut state));
+    let Some(PromptEditing::Temp(temp_id)) = state.workspaces[0].prompt_panel.editing else {
+        panic!("temp prompt should be editing");
+    };
+    state.workspaces[0]
+        .prompt_panel
+        .temp_mut(temp_id)
+        .expect("temp")
+        .active_page_mut()
+        .expect("temp page")
+        .todo_binding = Some(PromptTodoBinding::Item(temp_todo_id.clone()));
+    state.prompt.insert_str("draft");
+    state.prompt.move_left();
+    let temp_cursor = state.prompt.cursor();
+    crate::app::update::select_right_tab(&mut state, RightTab::Todo);
+    assert!(open_todo_prompt(&mut state, &temp_todo_id));
+    assert_eq!(state.prompt.text(), "draft");
+    assert_eq!(state.prompt.cursor(), temp_cursor);
+    state.prompt.undo();
+    assert_eq!(state.prompt.text(), "", "临时页同页短路必须保留撤销栈");
+}
+
+#[test]
+fn open_todo_prompt_closes_recent_drawer_on_same_and_different_page() {
+    let mut state = todo_state(&["task a", "task b"]);
+    let id_a = state.todo.items()[0].id.clone();
+    let id_b = state.todo.items()[1].id.clone();
+    set_workspace_cwd(&mut state, 0, "/tmp/lx-recent-close-ws");
+    apply_prompt_tree(
+        &mut state,
+        0,
+        std::path::Path::new("/tmp/lx-recent-close-ws"),
+        Vec::new(),
+        vec![
+            prompt_record(
+                80,
+                800,
+                "page a",
+                Some(PromptTodoBinding::Item(id_a.clone())),
+                10,
+            ),
+            prompt_record(
+                81,
+                810,
+                "page b",
+                Some(PromptTodoBinding::Item(id_b.clone())),
+                20,
+            ),
+        ],
+    );
+    assert!(crate::app::update::open_prompt_item_page(
+        &mut state, 0, 80, 800
+    ));
+    // 同页路径：Recent 抽屉展开后切到 Todo，再 Open prompt 必须关闭抽屉。
+    assert!(crate::app::update::toggle_prompt_recent(&mut state));
+    assert!(crate::app::update::prompt_recent_open(&state));
+    crate::app::update::select_right_tab(&mut state, RightTab::Todo);
+    assert!(open_todo_prompt(&mut state, &id_a));
+    assert!(
+        !crate::app::update::prompt_recent_open(&state),
+        "同页 Open prompt 必须关闭 Recent 抽屉"
+    );
+
+    // 切页路径：Recent 抽屉展开后切到 Todo，再 Open prompt 打开另一页也必须关闭抽屉。
+    assert!(crate::app::update::toggle_prompt_recent(&mut state));
+    assert!(crate::app::update::prompt_recent_open(&state));
+    crate::app::update::select_right_tab(&mut state, RightTab::Todo);
+    assert!(open_todo_prompt(&mut state, &id_b));
+    assert!(
+        !crate::app::update::prompt_recent_open(&state),
+        "切页 Open prompt 必须关闭 Recent 抽屉"
+    );
+    assert_eq!(state.prompt.text(), "page b");
+}
+
+#[test]
+fn delete_prompt_folder_evicts_nested_bindings_and_clears_todo_selection() {
+    let mut state = todo_state(&["nested task"]);
+    let todo_id = state.todo.items()[0].id.clone();
+    let record = state.todo.items()[0].clone();
+    set_workspace_cwd(&mut state, 0, "/tmp/lx-del-folder-ws");
+    let folders = vec![
+        crate::db::FolderRecord {
+            id: 1,
+            parent_id: None,
+            name: "Outer".into(),
+        },
+        crate::db::FolderRecord {
+            id: 2,
+            parent_id: Some(1),
+            name: "Inner".into(),
+        },
+    ];
+    let mut prompt = prompt_record(
+        90,
+        900,
+        "inside inner",
+        Some(PromptTodoBinding::Item(todo_id.clone())),
+        10,
+    );
+    prompt.folder_id = Some(2);
+    apply_prompt_tree(
+        &mut state,
+        0,
+        std::path::Path::new("/tmp/lx-del-folder-ws"),
+        folders,
+        vec![prompt],
+    );
+    assert!(crate::app::update::open_prompt_item_page(
+        &mut state, 0, 90, 900
+    ));
+    state.prompt_todo_selection =
+        Some(crate::app::prompt::todo_selection::TodoBarSelection::begin(
+            PromptTodoBinding::Item(todo_id),
+            crate::app::prompt::todo_selection::TodoTextPos { row: 0, col: 0 },
+        ));
+    state.prompt_todo_scroll_drag = Some(1);
+    assert_eq!(state.todo.saved_prompt_bindings().len(), 1);
+    assert!(state.is_todo_record_bound(&record));
+
+    crate::app::update::delete_prompt_folder(&mut state, 0, 1);
+    assert!(
+        state.todo.saved_prompt_bindings().is_empty(),
+        "删除文件夹须立即从内存快照驱逐所有子孙 Prompt 绑定"
+    );
+    assert!(!state.is_todo_record_bound(&record));
+    assert!(state.prompt_todo_selection.is_none());
+    assert!(state.prompt_todo_scroll_drag.is_none());
+}
+
+#[test]
+fn show_prompt_pages_and_apply_todo_list_clear_prompt_todo_selection() {
+    let mut state = todo_state(&["bound task"]);
+    let todo_id = state.todo.items()[0].id.clone();
+    set_workspace_cwd(&mut state, 0, "/tmp/lx-clear-sel-ws");
+    apply_prompt_tree(
+        &mut state,
+        0,
+        std::path::Path::new("/tmp/lx-clear-sel-ws"),
+        Vec::new(),
+        vec![prompt_record(
+            91,
+            910,
+            "body",
+            Some(PromptTodoBinding::Item(todo_id.clone())),
+            10,
+        )],
+    );
+    assert!(crate::app::update::open_prompt_item_page(
+        &mut state, 0, 91, 910
+    ));
+    let sample_selection = || {
+        Some(crate::app::prompt::todo_selection::TodoBarSelection::begin(
+            PromptTodoBinding::Item(todo_id.clone()),
+            crate::app::prompt::todo_selection::TodoTextPos { row: 0, col: 0 },
+        ))
+    };
+
+    state.prompt_todo_selection = sample_selection();
+    state.prompt_todo_scroll_drag = Some(2);
+    assert!(crate::app::update::show_prompt_pages(&mut state));
+    assert!(
+        state.prompt_todo_selection.is_none(),
+        "show_prompt_pages 必须清理 prompt_todo_selection"
+    );
+    assert!(state.prompt_todo_scroll_drag.is_none());
+
+    state.prompt_todo_selection = sample_selection();
+    state.prompt_todo_scroll_drag = Some(3);
+    apply_todo_list(&mut state, Vec::new());
+    assert!(
+        state.prompt_todo_selection.is_none(),
+        "apply_todo_list 必须清理 prompt_todo_selection"
+    );
+    assert!(state.prompt_todo_scroll_drag.is_none());
+}
+
+#[test]
+fn is_todo_record_bound_respects_authoritative_tree_shadowing() {
+    let mut state = todo_state(&["shadow task"]);
+    let todo_id = state.todo.items()[0].id.clone();
+    let record = state.todo.items()[0].clone();
+    set_workspace_cwd(&mut state, 0, "/tmp/lx-shadow-ws");
+    // 树已载入但无绑定，快照里人为保留同工作区陈旧项：权威树覆盖后必须判定为未绑定。
+    apply_prompt_tree(
+        &mut state,
+        0,
+        std::path::Path::new("/tmp/lx-shadow-ws"),
+        Vec::new(),
+        vec![prompt_record(92, 920, "unbound", None, 10)],
+    );
+    state
+        .todo
+        .replace_saved_prompt_bindings(vec![PromptTodoPageBinding {
+            workspace_path: PathBuf::from("/tmp/lx-shadow-ws"),
+            prompt_id: 92,
+            page_id: 920,
+            binding: PromptTodoBinding::Item(todo_id),
+            updated_at: 10,
+        }]);
+    assert!(
+        !state.is_todo_record_bound(&record),
+        "已载入权威树覆盖同工作区陈旧快照"
+    );
+    assert!(state.todo_prompt_target(&record).is_none());
+}
+
+#[test]
+fn pending_todo_prompt_open_cleared_on_open_target_and_synced_on_close_workspace() {
+    let mut state = todo_state(&["task"]);
+    let id = state.todo.items()[0].id.clone();
+    set_workspace_cwd(&mut state, 0, "/tmp/lx-pending-ws-0");
+    state.workspaces.push(Workspace::single_terminal(
+        "ws1".into(),
+        Some(PathBuf::from("/tmp/lx-pending-ws-1")),
+    ));
+    state.workspaces.push(Workspace::single_terminal(
+        "ws2".into(),
+        Some(PathBuf::from("/tmp/lx-pending-ws-2")),
+    ));
+
+    // 关闭前序工作区时，待打开工作区索引应同步前移。
+    state.pending_todo_prompt_open = Some(PendingTodoPromptOpen {
+        workspace: 2,
+        prompt_id: 10,
+        page_id: 100,
+    });
+    crate::app::update::close_workspace(&mut state, 1);
+    assert_eq!(
+        state.pending_todo_prompt_open,
+        Some(PendingTodoPromptOpen {
+            workspace: 1,
+            prompt_id: 10,
+            page_id: 100,
+        })
+    );
+
+    // 关闭目标工作区本身时，待打开请求应清空。
+    crate::app::update::close_workspace(&mut state, 1);
+    assert!(state.pending_todo_prompt_open.is_none());
+
+    // 再次调用 open_todo_prompt（例如命中未打开工作区）必须先清空旧 pending。
+    state.pending_todo_prompt_open = Some(PendingTodoPromptOpen {
+        workspace: 0,
+        prompt_id: 99,
+        page_id: 999,
+    });
+    state
+        .todo
+        .replace_saved_prompt_bindings(vec![index_binding(PromptTodoBinding::Item(id.clone()))]);
+    assert!(!open_todo_prompt(&mut state, &id));
+    assert!(
+        state.pending_todo_prompt_open.is_none(),
+        "open_target 入口必须清理陈旧 pending_todo_prompt_open"
+    );
+}
