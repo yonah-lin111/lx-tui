@@ -787,6 +787,11 @@ pub(crate) fn open_right_click_menu(
                 return false;
             }
         } else {
+            if ui::right_panel::todo::todo_type_panel_rect(view.right_panel, state)
+                .is_some_and(|rect| rect.contains((column, row).into()))
+            {
+                return false;
+            }
             let list_rect = ui::right_panel::todo::effective_list_rect(view.right_panel, state);
             if list_rect.contains((column, row).into()) {
                 let display = ui::right_panel::todo::row_at(view.right_panel, state, column, row);

@@ -21,8 +21,8 @@ assets/
   home_charts.js          Home 52 周使用热力图渲染（分位数 5 级色阶、悬停明细与点击下钻 Usage 单日）
   home.js                 Home 聚合仪表盘控制器（读取 `/api/home`，驱动 Editorial Hero / 4 格 KPI / 52 周热力图 / Focus Todos / Runtime & Settings，处理 `Tokens/Requests` 与 `7d/30d` 切换、下钻 Usage 单日与 Todo 搜索）
   settings.css            Settings 视图样式（非当前视图时以 media="not all" 挂起）
-  settings.js             设置页骨架与 General / Commands 业务（首次进入 Settings 视图才初始化）
-  settings_todo_types.js  General 页 Todo 类型前缀（内置只读类型、自定义类型与预设调色板）
+  settings.js             设置页骨架与 General / Right Panel（Prompt / Todo）业务（首次进入 Settings 视图才初始化）
+  settings_todo_types.js  Right Panel -> Todo 页 Todo 类型前缀（内置只读类型、自定义类型与预设调色板）
   settings_models_card.js 模型卡片渲染、单价（Pricing）、模态与思考等级编辑组件
   settings_models.js      Models 视图脚本（全局草稿、供应商编辑与保存）
   settings_connect.js     Quick Connect 视图脚本（预设列表、表单、OAuth、连接状态与预设草稿）

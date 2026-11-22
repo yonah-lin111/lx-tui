@@ -155,6 +155,28 @@ pub(super) fn group_priority(
     best
 }
 
+/// 计算显示槽位 `display` 所在聚合组是否存在已绑定 Prompt 页的真实成员（忽略幽灵行）。
+fn group_bound(state: &AppState, display: usize, ghost: Option<usize>, total: usize) -> bool {
+    let role = display_group_role(state, display, ghost, total);
+    let DisplayGroupRole::Member { offset, count } = role else {
+        return display_record(state, display)
+            .is_some_and(|record| state.is_todo_record_bound(record));
+    };
+    let start = display.saturating_sub(offset);
+    let end = start.saturating_add(count).min(total);
+    for candidate in start..end {
+        if ghost == Some(candidate) {
+            continue;
+        }
+        if let Some(record) = display_record(state, candidate)
+            && state.is_todo_record_bound(record)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// 聚合组子项首行与折行续行的 3 列连接符（位于 `list.x + 9..list.x + 12`）。
 ///
 /// 锚点行的状态框与 `P(n)` 已移到连接符左侧，`─` 前导不再需要，锚点与非锚点同形。
@@ -307,7 +329,7 @@ struct RowView<'a> {
     drag_source_dimmed: bool,
     /// 条目（或所属聚合组）是否绑定至少一个 Prompt 页。
     bound: bool,
-    /// 行首 `<type>:` 前缀（颜色与字节长度）；未命中为 None。
+    /// 行首 `<type>:` 前缀（颜色与字符数）；未命中为 None。
     type_prefix: Option<(TodoTypeColor, usize)>,
     role: DisplayGroupRole,
     edit: Option<&'a TodoEdit>,
@@ -331,6 +353,8 @@ fn row_view<'a>(
         } else {
             TodoPriority::P1
         };
+        let bound =
+            item.role.is_status_anchor() && group_bound(state, item.display, pending_new, total);
         return Some(RowView {
             status,
             priority,
@@ -338,7 +362,7 @@ fn row_view<'a>(
             selected: false,
             marker: state.todo_focused(),
             drag_source_dimmed: false,
-            bound: false,
+            bound,
             type_prefix: None,
             role: item.role,
             edit,
@@ -373,7 +397,7 @@ fn row_view<'a>(
         selected: row_selected || hovered || drag_target_highlighted,
         marker: state.todo.selected() == Some(index),
         drag_source_dimmed,
-        bound: state.is_todo_record_bound(record),
+        bound: item.role.is_status_anchor() && state.is_todo_record_bound(record),
         type_prefix: state
             .todo
             .types()
@@ -423,25 +447,44 @@ fn render_item(
         let label = status_label(row.status);
         let status_x = row_status_x(list);
         if row.bound && !row.drag_source_dimmed {
-            // 绑定态：方括号用 Amber，中间状态字形保持原状态色。
+            // 绑定态：方括号用 Amber，中间状态字形保持原状态色（按字符拆分，避免多字节切片越界）。
             let bracket_style = style::todo_bound_bracket();
-            write_string_in(buf, list, status_x, item.y, &label[..1], bracket_style);
-            write_string_in(
-                buf,
-                list,
-                status_x.saturating_add(1),
-                item.y,
-                &label[1..2],
-                s_style,
-            );
-            write_string_in(
-                buf,
-                list,
-                status_x.saturating_add(2),
-                item.y,
-                &label[2..],
-                bracket_style,
-            );
+            let mut chars = label.chars();
+            if let (Some(open), Some(mid), Some(close), None) =
+                (chars.next(), chars.next(), chars.next(), chars.next())
+            {
+                let mut open_buf = [0u8; 4];
+                let mut mid_buf = [0u8; 4];
+                let mut close_buf = [0u8; 4];
+                let open_str = open.encode_utf8(&mut open_buf);
+                let mid_str = mid.encode_utf8(&mut mid_buf);
+                let close_str = close.encode_utf8(&mut close_buf);
+                let open_width =
+                    u16::try_from(unicode_width::UnicodeWidthStr::width(open_str)).unwrap_or(1);
+                let mid_width =
+                    u16::try_from(unicode_width::UnicodeWidthStr::width(mid_str)).unwrap_or(1);
+                write_string_in(buf, list, status_x, item.y, open_str, bracket_style);
+                write_string_in(
+                    buf,
+                    list,
+                    status_x.saturating_add(open_width),
+                    item.y,
+                    mid_str,
+                    s_style,
+                );
+                write_string_in(
+                    buf,
+                    list,
+                    status_x
+                        .saturating_add(open_width)
+                        .saturating_add(mid_width),
+                    item.y,
+                    close_str,
+                    bracket_style,
+                );
+            } else {
+                write_string_in(buf, list, status_x, item.y, label, s_style);
+            }
         } else {
             write_string_in(buf, list, status_x, item.y, label, s_style);
         }
@@ -491,7 +534,7 @@ fn render_item(
 
 /// 逐行绘制折行正文：单条首行缩进 9 列/续行 6 列，聚合组子项首行与续行统一缩进 12 列。
 ///
-/// 首行命中 `<type>:` 时只给前缀换类型色（已完成压暗 + 删除线、拖拽源压暗），
+/// 命中 `<type>:` 时按累计字符偏移跨软折行连续着色（已完成压暗 + 删除线、拖拽源压暗），
 /// 其余部分沿用行正文样式；选中底色保留（只覆盖前景与修饰符）。
 fn render_wrapped_text(
     buf: &mut Buffer,
@@ -501,6 +544,7 @@ fn render_wrapped_text(
     grouped: bool,
     cell_style: Style,
 ) {
+    let mut consumed = 0usize;
     for (offset, line) in row
         .lines
         .iter()
@@ -511,11 +555,10 @@ fn render_wrapped_text(
             .y
             .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
         let line_x = row_line_x_for(list, grouped, offset);
-        match (offset == 0)
-            .then_some(row.type_prefix)
-            .flatten()
-            .and_then(|(color, len)| split_type_prefix(line, color, len))
-        {
+        let remaining = row
+            .type_prefix
+            .map(|(color, len)| (color, len.saturating_sub(consumed)));
+        match remaining.and_then(|(color, len)| split_type_prefix(line, color, len)) {
             Some((head, rest, color)) => {
                 let prefix_style = cell_style.patch(style::todo_type_prefix(
                     color,
@@ -525,32 +568,38 @@ fn render_wrapped_text(
                 write_string_in(buf, list, line_x, y, head, prefix_style);
                 let head_width =
                     u16::try_from(unicode_width::UnicodeWidthStr::width(head)).unwrap_or(0);
-                write_string_in(
-                    buf,
-                    list,
-                    line_x.saturating_add(head_width),
-                    y,
-                    rest,
-                    cell_style,
-                );
+                if !rest.is_empty() {
+                    write_string_in(
+                        buf,
+                        list,
+                        line_x.saturating_add(head_width),
+                        y,
+                        rest,
+                        cell_style,
+                    );
+                }
             }
             None => {
                 write_string_in(buf, list, line_x, y, line, cell_style);
             }
         }
+        consumed = consumed.saturating_add(line.chars().count());
     }
 }
 
-/// 从可见行首切出 `<type>:` 前缀（窄宽截断时按字符边界收窄）。
+/// 从可见行首切出最多 `prefix_chars` 个字符作为 `<type>:` 前缀。
 fn split_type_prefix(
     line: &str,
     color: TodoTypeColor,
-    len: usize,
+    prefix_chars: usize,
 ) -> Option<(&str, &str, TodoTypeColor)> {
-    let mut end = len.min(line.len());
-    while end > 0 && !line.is_char_boundary(end) {
-        end -= 1;
+    if prefix_chars == 0 || line.is_empty() {
+        return None;
     }
+    let end = line
+        .char_indices()
+        .nth(prefix_chars)
+        .map_or(line.len(), |(byte, _)| byte);
     (end > 0)
         .then(|| line.split_at(end))
         .map(|(head, rest)| (head, rest, color))
@@ -638,8 +687,7 @@ fn render_edit_item(
         let spans =
             widgets::input::build_styled_spans(line.text, line.start_char, edit.input.selection());
         let mut cur_x = row_line_x_for(list, grouped, offset);
-        // 首行前缀着色：只染未被选区覆盖的字符，保留选中字符的反显高亮。
-        let prefix = if offset == 0 { prefix.as_ref() } else { None };
+        // 跨软折行连续前缀着色：按全文字符偏移只染未被选区覆盖的字符，保留选中字符的反显高亮。
         let mut char_cursor = line.start_char;
         for span in spans {
             if cur_x >= list.right() {
@@ -647,13 +695,15 @@ fn render_edit_item(
             }
             let content = span.content.as_ref();
             let span_chars = content.chars().count();
-            let prefix_chars = prefix.map_or(0, |(_, len)| len.saturating_sub(char_cursor));
+            let prefix_chars = prefix
+                .as_ref()
+                .map_or(0, |(_, len)| len.saturating_sub(char_cursor));
             let prefix_chars = prefix_chars.min(span_chars);
             let selection_reversed = span
                 .style
                 .add_modifier
                 .contains(ratatui::style::Modifier::REVERSED);
-            if let Some((entry, _)) = prefix
+            if let Some((entry, _)) = prefix.as_ref()
                 && prefix_chars > 0
                 && !selection_reversed
             {
@@ -666,8 +716,16 @@ fn render_edit_item(
                 write_string_in(buf, list, cur_x, y, head, head_style);
                 let head_width =
                     u16::try_from(unicode_width::UnicodeWidthStr::width(head)).unwrap_or(0);
-                cur_x = cur_x.saturating_add(head_width);
-                write_string_in(buf, list, cur_x, y, rest, span.style);
+                if !rest.is_empty() {
+                    write_string_in(
+                        buf,
+                        list,
+                        cur_x.saturating_add(head_width),
+                        y,
+                        rest,
+                        span.style,
+                    );
+                }
             } else {
                 write_string_in(buf, list, cur_x, y, content, span.style);
             }

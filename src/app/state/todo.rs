@@ -125,6 +125,14 @@ impl TodoEdit {
         } else {
             cursor
         };
+        let resulting_chars = characters
+            .len()
+            .saturating_sub(replace_end)
+            .saturating_add(entry.name.chars().count())
+            .saturating_add(2);
+        if resulting_chars > crate::db::todo::MAX_TODO_TEXT_CHARS {
+            return false;
+        }
         self.input.set_selection(0, replace_end);
         self.input.insert_str(&format!("{}: ", entry.name));
         self.type_panel.reset();

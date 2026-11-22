@@ -141,3 +141,117 @@ fn wheel_over_panel_scrolls_candidates_not_underlying_todo_list() {
     ));
     assert_eq!(state.todo.type_panel_scroll(), 0, "向上滚回顶部");
 }
+
+#[test]
+fn right_click_on_panel_does_not_open_menu_or_commit_edit() {
+    let config = desktop_config();
+    let mut state = todo_panel_state(0);
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
+    let rect = panel_rect(&state, &geo);
+    let inner = content(rect);
+    let initial_len = state.todo.len();
+
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+    handle_mouse_event(
+        mouse_event(
+            MouseEventKind::Down(MouseButton::Right),
+            inner.x.saturating_add(2),
+            inner.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+
+    assert!(state.overlay.is_none(), "右键面板不得弹出底层列表右键菜单");
+    assert!(state.todo.is_editing(), "右键面板不得误提交或退出编辑");
+    assert!(
+        state.todo.type_panel_open(),
+        "右键面板后 `@Types` 面板保持打开"
+    );
+    assert_eq!(edit_text(&state), "@", "编辑缓冲保持原样");
+    assert_eq!(state.todo.len(), initial_len, "不得误提交新条目");
+}
+
+#[test]
+fn mouse_click_cursor_reopens_dismissed_type_panel_and_syncs_query() {
+    let config = desktop_config();
+    let mut state = todo_panel_state(0);
+    // 已有 "@bu rest"，先按 Esc 抑制面板。
+    for ch in ['b', 'u', ' ', 'r', 'e', 's', 't'] {
+        assert!(update::apply_todo_key(&mut state, TodoKey::Char(ch)));
+    }
+    // 把光标移回 "@bu" 末尾使面板打开，再按 Esc 抑制。
+    for _ in 0..5 {
+        assert!(update::apply_todo_key(&mut state, TodoKey::Left));
+    }
+    assert!(state.todo.type_panel_open());
+    assert!(update::apply_todo_key(&mut state, TodoKey::Esc));
+    assert!(!state.todo.type_panel_open(), "Esc 抑制后应关闭面板");
+
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
+    // 扫描右栏内编辑行，找到 "rest"（索引 6）与 "@bu"（索引 2）对应的精确屏幕坐标。
+    let mut rest_pos = None;
+    let mut query_pos = None;
+    for row in geo.view.right_panel.y..geo.view.right_panel.bottom() {
+        for col in geo.view.right_panel.x..geo.view.right_panel.right() {
+            if let Some(idx) =
+                ui::right_panel::todo::edit_input_char_at(geo.view.right_panel, &state, col, row)
+            {
+                if idx == 6 && rest_pos.is_none() {
+                    rest_pos = Some((col, row));
+                }
+                if idx == 2 && query_pos.is_none() {
+                    query_pos = Some((col, row));
+                }
+            }
+        }
+    }
+    let (rest_col, rest_row) = rest_pos.expect("find rest column");
+    let (query_col, query_row) = query_pos.expect("find @bu column");
+
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+    let mut cache = ui::RenderCache::default();
+    // 鼠标点击 "rest" 离开首 token，重置 dismissed。
+    handle_mouse_event(
+        mouse_event(MouseEventKind::Down(MouseButton::Left), rest_col, rest_row),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(!state.todo.type_panel_open(), "光标在 rest 时面板保持关闭");
+
+    // 再点击回 "@bu" 内，面板应重新弹出且查询同步。
+    handle_mouse_event(
+        mouse_event(
+            MouseEventKind::Down(MouseButton::Left),
+            query_col,
+            query_row,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        state.todo.type_panel_open(),
+        "鼠标移出首 token 再点回后应重置 dismissed 并重开面板"
+    );
+    let names: Vec<String> = state
+        .todo
+        .type_panel_candidates()
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert_eq!(names, vec!["bug".to_string()]);
+}

@@ -262,3 +262,31 @@ fn overflowing_panel_renders_right_edge_thumb_and_row_hits() {
         "滚动条列不参与候选命中"
     );
 }
+
+#[test]
+fn narrow_panel_preserves_minimum_type_name_width_by_hiding_tags() {
+    let mut state = todo_state();
+    replace(&mut state, 3);
+    begin_edit(&mut state, TodoEdit::new(None, "", 0));
+    type_at(&mut state);
+
+    // panel(18) -> inner 18, 扣 1 列滚动条 -> list.width == 17。
+    let area = panel(18);
+    let list = list_rect(area);
+    assert_eq!(list.width, 17);
+    let rect = type_panel_rect(area, &state).expect("narrow panel still visible");
+    let (buffer, _) = render_panel(&state, area);
+    let content = content_rect(&state, rect);
+
+    let row0 = line_text(&buffer, Rect::new(content.x, content.y, content.width, 1));
+    let row1 = line_text(
+        &buffer,
+        Rect::new(content.x, content.y + 1, content.width, 1),
+    );
+    assert!(row0.contains("add:"), "窄宽下必须保留类型名 add:: {row0:?}");
+    assert!(row1.contains("bug:"), "窄宽下必须保留类型名 bug:: {row1:?}");
+    assert!(
+        !row0.contains("[built-in]"),
+        "空间不足时应隐藏右侧标签以保住类型名: {row0:?}"
+    );
+}

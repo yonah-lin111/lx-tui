@@ -360,3 +360,53 @@ fn mid_line_at_sign_never_opens_panel() {
     type_text(&mut fresh, "email user@example.com");
     assert!(!fresh.todo.type_panel_open(), "输入中途的 `@` 不触发面板");
 }
+
+#[test]
+fn adopting_type_refuses_when_result_would_exceed_max_todo_chars() {
+    let body = "a".repeat(crate::db::todo::MAX_TODO_TEXT_CHARS - 1);
+    let mut state = todo_state(&[&body]);
+    edit_existing_at_line_start(&mut state, 0);
+    type_text(&mut state, "@");
+    assert!(state.todo.type_panel_open());
+    assert_eq!(
+        edit_text(&state).chars().count(),
+        crate::db::todo::MAX_TODO_TEXT_CHARS
+    );
+
+    // 选中内置类型 "refactor"（add=0, bug=1, fix=2, refactor=3）。
+    for _ in 0..3 {
+        assert!(apply_todo_key(&mut state, TodoKey::Down));
+    }
+    let before = edit_text(&state);
+    assert!(apply_todo_key(&mut state, TodoKey::Tab));
+
+    assert_eq!(
+        edit_text(&state),
+        before,
+        "采纳后会超过 500 字符上限时必须拒绝修改缓冲"
+    );
+    assert!(
+        edit_text(&state).chars().count() <= crate::db::todo::MAX_TODO_TEXT_CHARS,
+        "编辑缓冲长度绝不能突破 MAX_TODO_TEXT_CHARS"
+    );
+    assert!(state.todo.is_editing());
+    assert!(state.todo.type_panel_open());
+    let toast = state.toast.as_ref().expect("拒绝采纳应给出超长提示");
+    assert_eq!(toast.message, crate::ui::text::TOAST_TODO_TOO_LONG);
+    assert_eq!(toast.anchor, Some(state.prompt.id()));
+
+    // 恰好贴合 500 字符上限时（490 + "refactor: " = 500）允许采纳。
+    let exact_body = "b".repeat(crate::db::todo::MAX_TODO_TEXT_CHARS - "refactor: ".len());
+    let mut exact = todo_state(&[&exact_body]);
+    edit_existing_at_line_start(&mut exact, 0);
+    type_text(&mut exact, "@");
+    for _ in 0..3 {
+        assert!(apply_todo_key(&mut exact, TodoKey::Down));
+    }
+    assert!(apply_todo_key(&mut exact, TodoKey::Enter));
+    assert_eq!(
+        edit_text(&exact).chars().count(),
+        crate::db::todo::MAX_TODO_TEXT_CHARS
+    );
+    assert!(edit_text(&exact).starts_with("refactor: "));
+}

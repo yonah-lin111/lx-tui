@@ -188,3 +188,176 @@ fn non_prefixed_rows_keep_body_style() {
     assert_eq!(cell.symbol(), "p");
     assert_eq!(cell.fg, Color::Reset, "无前缀行使用默认正文色");
 }
+
+#[test]
+fn edit_row_selection_after_prefix_has_no_column_gap() {
+    let mut state = AppState::demo();
+    let mut edit = TodoEdit::new(None, "bug: fix crash", 0);
+    edit.input.set_selection(9, 14);
+    begin_edit(&mut state, edit);
+
+    let area = panel(40);
+    let (buffer, _) = render_panel(&state, area);
+    let list = list_rect(area);
+    let cells = colored_prefix(&buffer, list, list.y, 14);
+    assert_eq!(
+        cells.iter().map(|(ch, _, _)| *ch).collect::<String>(),
+        "bug: fix crash",
+        "前缀后的正文与选区必须紧接绘制，不得出现 head_width 空白裂口"
+    );
+    let red = Color::Indexed(TodoTypeColor::Red.ansi_256());
+    for (index, (_, fg, modifier)) in cells.iter().enumerate() {
+        if index < 4 {
+            assert_eq!(*fg, red, "列 {index} 应为类型色");
+            assert!(!modifier.contains(Modifier::REVERSED), "列 {index} 未选中");
+        } else if index < 9 {
+            assert_eq!(*fg, Color::Reset, "列 {index} 应为默认正文色");
+            assert!(!modifier.contains(Modifier::REVERSED), "列 {index} 未选中");
+        } else {
+            assert!(
+                modifier.contains(Modifier::REVERSED),
+                "选区 \"crash\" 列 {index} 必须反显: {cells:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn edit_row_selection_crossing_prefix_boundary_stays_aligned() {
+    let mut state = AppState::demo();
+    let mut edit = TodoEdit::new(None, "bug: fix crash", 0);
+    // 选区跨过 "bug:" 边界：选中 "g: fix"（字符 2..8）。
+    edit.input.set_selection(2, 8);
+    begin_edit(&mut state, edit);
+
+    let area = panel(40);
+    let (buffer, _) = render_panel(&state, area);
+    let list = list_rect(area);
+    let cells = colored_prefix(&buffer, list, list.y, 14);
+    assert_eq!(
+        cells.iter().map(|(ch, _, _)| *ch).collect::<String>(),
+        "bug: fix crash",
+        "跨前缀边界选区不得错位"
+    );
+    let red = Color::Indexed(TodoTypeColor::Red.ansi_256());
+    for (index, (_, fg, modifier)) in cells.iter().enumerate() {
+        if index < 2 {
+            assert_eq!(*fg, red, "前缀未选中段列 {index} 保持类型色");
+            assert!(!modifier.contains(Modifier::REVERSED));
+        } else if index < 8 {
+            assert!(
+                modifier.contains(Modifier::REVERSED),
+                "跨边界选区列 {index} 必须反显"
+            );
+        } else {
+            assert_eq!(*fg, Color::Reset, "选区后正文列 {index} 为默认色");
+            assert!(!modifier.contains(Modifier::REVERSED));
+        }
+    }
+}
+
+#[test]
+fn wrapped_long_custom_type_prefix_colors_continuously_in_display_and_edit_modes() {
+    let custom_name = "super_long_feature";
+    let text = format!("{custom_name}: ship");
+    let color = TodoTypeColor::Pink;
+    let expected_fg = Color::Indexed(color.ansi_256());
+
+    // 窄面板：panel(22) -> inner 22, list.width = 21, first_width = 12, cont_width = 15。
+    // 19 列前缀 "super_long_feature:" 将跨 2 行："super_long_f"（12 列）+ "eature: ship"（12 列）。
+    let area = panel(22);
+    let list = list_rect(area);
+    assert_eq!(text_width_for(list, false), 12);
+
+    // 1. 列表展示态
+    let mut state = AppState::demo();
+    assert!(state.todo.set_types(types_with(&[(custom_name, color)])));
+    replace(&mut state, &[(&text, TodoStatus::Todo)]);
+    let (buffer, _) = render_panel(&state, area);
+
+    let row0_x = row_line_x_for(list, false, 0);
+    let row0: Vec<_> = (0..12)
+        .map(|off| {
+            let cell = &buffer[(row0_x + off, list.y)];
+            (cell.symbol().to_string(), cell.fg)
+        })
+        .collect();
+    assert_eq!(
+        row0.iter().map(|(s, _)| s.as_str()).collect::<String>(),
+        "super_long_f"
+    );
+    assert!(
+        row0.iter().all(|(_, fg)| *fg == expected_fg),
+        "展示态首行前缀段应全着类型色: {row0:?}"
+    );
+
+    let row1_x = row_line_x_for(list, false, 1);
+    let row1: Vec<_> = (0..12)
+        .map(|off| {
+            let cell = &buffer[(row1_x + off, list.y + 1)];
+            (cell.symbol().to_string(), cell.fg)
+        })
+        .collect();
+    assert_eq!(
+        row1.iter().map(|(s, _)| s.as_str()).collect::<String>(),
+        "eature: ship"
+    );
+    assert!(
+        row1[..7].iter().all(|(_, fg)| *fg == expected_fg),
+        "展示态折行续段 \"eature:\" 必须延续类型色: {row1:?}"
+    );
+    assert!(
+        row1[7..].iter().all(|(_, fg)| *fg == Color::Reset),
+        "展示态冒号后正文恢复正文色: {row1:?}"
+    );
+
+    // 2. 行内编辑态
+    let mut edit_state = AppState::demo();
+    assert!(
+        edit_state
+            .todo
+            .set_types(types_with(&[(custom_name, color)]))
+    );
+    begin_edit(&mut edit_state, TodoEdit::new(None, text.clone(), 0));
+    let (edit_buf, _) = render_panel(&edit_state, area);
+
+    let edit_row0: Vec<_> = (0..12)
+        .map(|off| {
+            let cell = &edit_buf[(row0_x + off, list.y)];
+            (cell.symbol().to_string(), cell.fg)
+        })
+        .collect();
+    assert_eq!(
+        edit_row0
+            .iter()
+            .map(|(s, _)| s.as_str())
+            .collect::<String>(),
+        "super_long_f"
+    );
+    assert!(
+        edit_row0.iter().all(|(_, fg)| *fg == expected_fg),
+        "编辑态首行前缀段应全着类型色: {edit_row0:?}"
+    );
+
+    let edit_row1: Vec<_> = (0..12)
+        .map(|off| {
+            let cell = &edit_buf[(row1_x + off, list.y + 1)];
+            (cell.symbol().to_string(), cell.fg)
+        })
+        .collect();
+    assert_eq!(
+        edit_row1
+            .iter()
+            .map(|(s, _)| s.as_str())
+            .collect::<String>(),
+        "eature: ship"
+    );
+    assert!(
+        edit_row1[..7].iter().all(|(_, fg)| *fg == expected_fg),
+        "编辑态折行续段 \"eature:\" 必须延续类型色: {edit_row1:?}"
+    );
+    assert!(
+        edit_row1[7..].iter().all(|(_, fg)| *fg == Color::Reset),
+        "编辑态冒号后正文恢复默认色: {edit_row1:?}"
+    );
+}

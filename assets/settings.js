@@ -38,6 +38,10 @@ function syncSideGroupState(name) {
   const group = SIDE_GROUPS[name];
   if (!toggle || !children || !group) { return; }
   const expanded = toggle.getAttribute('aria-expanded') === 'true';
+  // 折叠前先移除隐藏容器内的焦点，避免 .seg-pill 的 focus 预览停留在已隐藏子按钮上。
+  if (!expanded && document.activeElement && children.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
   children.hidden = !expanded;
   const activeChild = group.tabs.some((key) => {
     const tab = document.getElementById('tab-' + key);
@@ -91,7 +95,7 @@ function showTab(name) {
   if (name === 'skills' && (typeof skillsState === 'undefined' || skillsState === null)) { loadSkills(); }
   if (name === 'sandbox' && (typeof sandboxState === 'undefined' || sandboxState === null)) { loadSandbox(); }
   if (name === 'openclaw' && (typeof openclawState === 'undefined' || openclawState === null)) { loadOpenClaw(); }
-  if (name === 'todo' && typeof loadTodoTypes === 'function') { loadTodoTypes(); }
+  if (name === 'todo' && (typeof todoTypesState === 'undefined' || todoTypesState === null) && typeof loadTodoTypes === 'function') { loadTodoTypes(); }
   if (name === 'subagents') {
     if (typeof subagentsState === 'undefined' || subagentsState === null) {
       loadSubagents();

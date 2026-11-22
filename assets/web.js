@@ -380,14 +380,23 @@ function ensureSegmentPill(group) {
   return pill;
 }
 
-// hover / focus 优先，其次才是 active；离开分组后自动回落到选中项。
+function isSegmentVisible(el) {
+  return !!el && el.isConnected && !el.closest('[hidden]') && el.getBoundingClientRect().width > 0;
+}
+
+// hover / focus 优先，其次才是 active；离开分组或目标被隐藏后自动回落到可见选中项。
 function segmentTarget(group, config) {
   const preview = segmentPreview.get(group);
-  if (preview && preview.hover && preview.hover.isConnected) { return preview.hover; }
-  if (preview && preview.focus && preview.focus.isConnected) { return preview.focus; }
-  const active = group.querySelector(config.active);
-  if (active) { return active; }
-  return config.fallback === false ? null : group.querySelector(config.item);
+  if (preview && isSegmentVisible(preview.hover)) { return preview.hover; }
+  if (preview && isSegmentVisible(preview.focus)) { return preview.focus; }
+  for (const active of group.querySelectorAll(config.active)) {
+    if (isSegmentVisible(active)) { return active; }
+  }
+  if (config.fallback === false) { return null; }
+  for (const item of group.querySelectorAll(config.item)) {
+    if (isSegmentVisible(item)) { return item; }
+  }
+  return null;
 }
 
 function syncSegmentPill(group, config, immediate) {

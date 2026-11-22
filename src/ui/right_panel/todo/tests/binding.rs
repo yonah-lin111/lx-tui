@@ -199,3 +199,32 @@ fn unbound_group_anchor_keeps_status_color() {
     assert_eq!(center.fg, status_fg(TodoStatus::InProgress));
     assert_eq!(close.fg, status_fg(TodoStatus::InProgress));
 }
+
+#[test]
+fn bound_group_ghost_anchor_keeps_amber_brackets() {
+    let mut state = grouped_state(Some(PromptTodoBinding::Group("grp-bound".into())));
+    assert!(crate::app::update::begin_todo_edit(
+        &mut state,
+        crate::app::state::TodoEditTarget::AfterGrouped(0)
+    ));
+
+    let area = panel(44);
+    let list = list_rect(area);
+    let (buffer, _) = render_panel(&state, area);
+    // 2 条已绑定组在首项之后插入幽灵行（3 槽，锚点位于 display 1 即 list.y + 1）。
+    let [open, center, close] = bracket_cells(&buffer, list, list.y + 1);
+    assert_eq!(open.symbol(), "[");
+    assert_eq!(center.symbol(), "~");
+    assert_eq!(close.symbol(), "]");
+    assert_eq!(
+        open.fg,
+        Color::Indexed(214),
+        "组内幽灵行成为状态锚点时左括号必须保持 Amber"
+    );
+    assert_eq!(
+        close.fg,
+        Color::Indexed(214),
+        "组内幽灵行成为状态锚点时右括号必须保持 Amber"
+    );
+    assert_eq!(center.fg, status_fg(TodoStatus::InProgress));
+}

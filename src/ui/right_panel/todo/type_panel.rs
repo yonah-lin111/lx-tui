@@ -30,6 +30,8 @@ const ROW_LEFT_PAD: u16 = 1;
 const ROW_RIGHT_PAD: u16 = 1;
 /// 候选圆点与名称之间的间隔（列）。
 const MARKER_GAP: u16 = 1;
+/// 为类型名称保留的最小可读列宽（放得下 `add:` / `bug:`），空间不足时优先隐藏右侧标签。
+const MIN_NAME_WIDTH: u16 = 4;
 
 /// 面板矩形；未打开、编辑行不可见或空间不足时返回 None。
 pub fn type_panel_rect(panel: Rect, state: &AppState) -> Option<Rect> {
@@ -220,7 +222,8 @@ fn render_row(buf: &mut Buffer, row: Rect, entry: &TodoTypeEntry, base: Style) {
         .right()
         .saturating_sub(ROW_RIGHT_PAD)
         .saturating_sub(tag_width);
-    let name_limit = if tag_x > name_x {
+    let show_tag = tag_x >= name_x.saturating_add(MIN_NAME_WIDTH + 1);
+    let name_limit = if show_tag {
         tag_x.saturating_sub(name_x).saturating_sub(1)
     } else {
         row.right()
@@ -236,7 +239,7 @@ fn render_row(buf: &mut Buffer, row: Rect, entry: &TodoTypeEntry, base: Style) {
             base.patch(style::todo_type_swatch(entry.color)),
         );
     }
-    if tag_x > name_x {
+    if show_tag {
         buf.set_stringn(
             tag_x,
             row.y,

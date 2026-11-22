@@ -4,6 +4,8 @@ let todoTypesState = null;
 let todoTypesPalette = [];
 let todoTypesColor = '';
 let todoTypesSaving = false;
+let todoTypesInitialized = false;
+let todoTypesLoadingPromise = null;
 
 function todoTypeShowError(message) {
   const host = document.getElementById('todo-type-error');
@@ -131,21 +133,33 @@ async function removeTodoType(name) {
 
 async function loadTodoTypes(force) {
   if (todoTypesState && !force) { return; }
-  try {
-    const payload = await api('/api/todo/types');
-    todoTypesState = payload;
-    todoTypesPalette = payload.palette || [];
-    if (!todoTypesColor && todoTypesPalette.length > 0) {
-      todoTypesColor = todoTypesPalette[0].key;
+  if (todoTypesLoadingPromise && !force) { return todoTypesLoadingPromise; }
+  const request = (async () => {
+    try {
+      const payload = await api('/api/todo/types');
+      todoTypesState = payload;
+      todoTypesPalette = payload.palette || [];
+      if (!todoTypesColor && todoTypesPalette.length > 0) {
+        todoTypesColor = todoTypesPalette[0].key;
+      }
+      todoTypeShowError('');
+      renderTodoTypes();
+    } catch (error) {
+      todoTypeShowError(error.message);
+      showToast(error.message, 'error');
+    } finally {
+      if (todoTypesLoadingPromise === request) {
+        todoTypesLoadingPromise = null;
+      }
     }
-    todoTypeShowError('');
-    renderTodoTypes();
-  } catch (error) {
-    showToast(error.message, 'error');
-  }
+  })();
+  todoTypesLoadingPromise = request;
+  return request;
 }
 
 function initTodoTypes() {
+  if (todoTypesInitialized) { return; }
+  todoTypesInitialized = true;
   const input = document.getElementById('todo-type-name');
   const add = document.getElementById('todo-type-add');
   if (input) {
@@ -157,5 +171,4 @@ function initTodoTypes() {
     });
   }
   if (add) { add.addEventListener('click', addTodoType); }
-  return loadTodoTypes();
 }

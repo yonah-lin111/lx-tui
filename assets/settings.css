@@ -231,7 +231,7 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 .openclaw-pairing-cmd-row code { overflow-wrap: anywhere; word-break: break-all; border: 1px solid var(--border-strong); padding: 2px 8px; background: var(--field); color: var(--text); }
 .openclaw-paste-input { min-height: 54px; resize: vertical; font-size: 12px; }
 
-/* ===== General: Todo Types ===== */
+/* ===== Right Panel: Todo Types ===== */
 .todo-type-hint { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
 .todo-type-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
 .todo-type-group-label { flex: 0 0 64px; font-size: 11px; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }

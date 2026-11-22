@@ -50,7 +50,7 @@ pub struct TodoHome {
     pub in_progress: usize,
     /// 今天之前仍未完成的条目。
     pub overdue: usize,
-    /// 今日 + 逾期未完成，按优先级、日期、位置排序。
+    /// 今日 + 逾期未完成，按状态（InProgress → Todo → Done）、优先级、日期、位置排序。
     pub items: Vec<TodoItemRow>,
 }
 

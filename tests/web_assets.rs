@@ -283,6 +283,59 @@ fn todo_types_section_lives_in_todo_tab() {
         css.contains("var(--swatch-color"),
         "dynamic swatch colors go through a CSS variable"
     );
+
+    // P2-3: Todo Types 懒加载、并发去重且加载失败必须展示内联错误。
+    assert!(
+        js.contains("todoTypesLoadingPromise"),
+        "loadTodoTypes must deduplicate concurrent in-flight requests"
+    );
+    let load_start = js
+        .find("async function loadTodoTypes")
+        .expect("loadTodoTypes defined");
+    let init_start = js
+        .find("function initTodoTypes")
+        .expect("initTodoTypes defined");
+    let load_body = &js[load_start..init_start];
+    let catch_start = load_body
+        .find("catch (error)")
+        .expect("loadTodoTypes catches errors");
+    assert!(
+        load_body[catch_start..].contains("todoTypeShowError(error.message)"),
+        "loadTodoTypes catch block must surface error inline via todoTypeShowError"
+    );
+    let init_body = &js[init_start..];
+    assert!(
+        !init_body.contains("loadTodoTypes("),
+        "initTodoTypes must bind events only and not eagerly fetch /api/todo/types"
+    );
+
+    // P2-2: Glass 主题折叠侧栏分组时跳过 [hidden] 元素并清理隐藏子项焦点。
+    let web_js = read("web.js");
+    let seg_start = web_js
+        .find("function segmentTarget(")
+        .expect("segmentTarget defined");
+    let seg_end = web_js[seg_start..]
+        .find("function syncSegmentPill(")
+        .map(|offset| seg_start + offset)
+        .expect("syncSegmentPill follows segmentTarget");
+    let seg_block = &web_js[..seg_end];
+    assert!(
+        seg_block.contains("closest('[hidden]')")
+            && web_js[seg_start..seg_end].contains("isSegmentVisible("),
+        "segmentTarget must filter out [hidden] elements"
+    );
+    let settings_js = read("settings.js");
+    let sync_start = settings_js
+        .find("function syncSideGroupState(")
+        .expect("syncSideGroupState defined");
+    let sync_end = settings_js[sync_start..]
+        .find("function setSideGroupExpanded(")
+        .map(|offset| sync_start + offset)
+        .expect("setSideGroupExpanded follows syncSideGroupState");
+    assert!(
+        settings_js[sync_start..sync_end].contains("document.activeElement.blur()"),
+        "syncSideGroupState must blur focused child before collapsing group"
+    );
 }
 
 #[test]
