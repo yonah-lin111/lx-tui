@@ -11,7 +11,7 @@ use crate::app::prompt::geometry::{body_text_rect, bound_todo_layout, prompt_bod
 use crate::app::prompt::todo_selection::{TodoBarSelection, TodoTextPos};
 use crate::app::prompt::{PromptEditing, PromptMode, PromptPageId, PromptTodoAction};
 use crate::app::state::todo::{TodoScope, TodoScopeMode};
-use crate::app::state::{AppState, PromptTodoHover, RightTab};
+use crate::app::state::{AppState, RightTab};
 use crate::db::PromptTodoBinding;
 use crate::db::todo::TodoStatus;
 use crate::tiling::pane_inner_rect;
@@ -193,7 +193,6 @@ pub fn set_current_page_todo_binding(
                 ws.prompt_panel.todo_collapsed = false;
             }
         }
-        state.prompt_todo_hover = None;
         state.prompt_todo_selection = None; // 换绑/解绑后正文重排，旧选区作废
         state.prompt_todo_scroll_drag = None;
         state.prompt_resize_pending = true;
@@ -699,15 +698,6 @@ pub fn set_prompt_todo_scroll(
         return false;
     }
     ws.prompt_panel.todo_scroll = next;
-    true
-}
-
-/// 更新 Prompt 底部 Todo 栏鼠标悬停目标；返回是否变化。
-pub fn set_prompt_todo_hover(state: &mut AppState, hover: Option<PromptTodoHover>) -> bool {
-    if state.prompt_todo_hover == hover {
-        return false;
-    }
-    state.prompt_todo_hover = hover;
     true
 }
 

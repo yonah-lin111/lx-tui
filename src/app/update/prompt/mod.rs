@@ -252,7 +252,6 @@ pub fn show_prompt_tree(state: &mut AppState) {
     state.selection = None;
     state.prompt_tree_hover = None;
     state.prompt_recent_hover = None;
-    state.prompt_todo_hover = None;
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
     select_tree_entry_row(state, index);

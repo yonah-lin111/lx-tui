@@ -243,7 +243,9 @@ fn jump_button_is_hidden_for_missing_binding() {
 }
 
 #[test]
-fn body_hover_is_inert_while_jump_and_collapse_hover() {
+fn body_hover_has_no_tooltip_while_jump_and_collapse_do() {
+    use crate::app::tooltip::TooltipTarget;
+
     let (mut state, geo) = bound_prompt_state(
         PromptTodoBinding::Item("todo-1".into()),
         vec![item_todo("todo-1", "Rightmost hit test", TodoStatus::Todo)],
@@ -251,14 +253,18 @@ fn body_hover_is_inert_while_jump_and_collapse_hover() {
     );
     let (text_x, body_y) = text_origin(&state, &geo, 0);
     send_mouse(&mut state, &geo, MouseEventKind::Moved, text_x, body_y);
-    assert_eq!(state.prompt_todo_hover, None, "正文悬停不高亮");
+    assert_eq!(
+        ui::tooltip::target_at(&geo.view, &state, geo.screen, text_x, body_y),
+        None,
+        "正文悬停不显示 tooltip"
+    );
 
     let jump = ui::right_panel::prompt::frame::prompt_todo_jump_rect(geo.view.right_panel, &state)
         .expect("jump rect");
     send_mouse(&mut state, &geo, MouseEventKind::Moved, jump.x, jump.y);
     assert_eq!(
-        state.prompt_todo_hover,
-        Some(crate::app::state::PromptTodoHover::Jump)
+        ui::tooltip::target_at(&geo.view, &state, geo.screen, jump.x, jump.y),
+        Some(TooltipTarget::PromptTodoJump)
     );
 
     let collapse =
@@ -272,8 +278,17 @@ fn body_hover_is_inert_while_jump_and_collapse_hover() {
         collapse.y,
     );
     assert_eq!(
-        state.prompt_todo_hover,
-        Some(crate::app::state::PromptTodoHover::Collapse)
+        ui::tooltip::target_at(&geo.view, &state, geo.screen, collapse.x, collapse.y),
+        Some(TooltipTarget::PromptTodoCollapse)
+    );
+
+    // 两个按钮之间的 1 列横线属于分割线，不触发任何按钮 tooltip。
+    let gap_x = collapse.x - 1;
+    send_mouse(&mut state, &geo, MouseEventKind::Moved, gap_x, collapse.y);
+    assert_eq!(
+        ui::tooltip::target_at(&geo.view, &state, geo.screen, gap_x, collapse.y),
+        None,
+        "按钮间隙不触发 tooltip"
     );
 }
 
@@ -766,7 +781,11 @@ fn rightmost_inner_column_reaches_body_while_scrollbar_column_stays_isolated() {
         rightmost_col,
         body.y,
     );
-    assert_eq!(state.prompt_todo_hover, None, "正文悬停不再高亮");
+    assert_eq!(
+        ui::tooltip::target_at(&geo.view, &state, geo.screen, rightmost_col, body.y),
+        None,
+        "正文悬停不显示 tooltip"
+    );
 
     click(&mut state, &geo, rightmost_col, body.y);
     assert_eq!(state.right_tab, RightTab::Prompt);
@@ -813,7 +832,17 @@ fn rightmost_inner_column_reaches_body_while_scrollbar_column_stays_isolated() {
         bar.track.x,
         ov_body.y,
     );
-    assert_eq!(ov_state.prompt_todo_hover, None);
+    assert_eq!(
+        ui::tooltip::target_at(
+            &ov_geo.view,
+            &ov_state,
+            ov_geo.screen,
+            bar.track.x,
+            ov_body.y
+        ),
+        None,
+        "滚动条列不触发 tooltip"
+    );
     click(&mut ov_state, &ov_geo, bar.track.x, ov_body.y);
     assert_eq!(ov_state.right_tab, RightTab::Prompt);
     assert!(ov_state.prompt_todo_selection.is_none());

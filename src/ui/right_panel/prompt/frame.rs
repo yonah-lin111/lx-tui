@@ -379,7 +379,6 @@ pub(crate) fn render_body(
                 visible_rows: split.todo_visible_rows,
                 collapsed: panel.todo_collapsed,
                 focused,
-                hover: state.prompt_todo_hover,
                 selection: crate::app::update::active_prompt_todo_selection(state),
                 types: state.todo.types(),
             },

@@ -58,7 +58,6 @@ fn prompt_todo_bar_colors_builtin_prefix_by_type() {
         1,
         false,
         None,
-        None,
         &DEFAULT_TYPES,
     );
 
@@ -106,7 +105,6 @@ fn prompt_todo_bar_colors_custom_prefix_and_keeps_selection_highlight() {
         0,
         1,
         false,
-        None,
         Some(&selection),
         &types,
     );
@@ -150,7 +148,6 @@ fn prompt_todo_bar_skips_prefix_coloring_on_soft_wrap_continuation() {
         0,
         layout.rows.len(),
         false,
-        None,
         None,
         &types,
     );

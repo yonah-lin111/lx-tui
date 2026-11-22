@@ -80,7 +80,6 @@ pub fn apply(action: Action, state: &mut AppState) {
                 state.todo_row_click = None;
                 state.todo_input_drag = false;
                 state.todo_hover = None;
-                state.prompt_todo_hover = None;
                 state.prompt_todo_scroll_drag = None;
             }
         }

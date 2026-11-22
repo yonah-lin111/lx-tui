@@ -72,7 +72,6 @@ pub fn edit_prompt_item(state: &mut AppState, workspace: usize, item_id: i64) ->
         .tree
         .item(item_id)
         .map(|item| item.active_page);
-    state.prompt_todo_hover = None;
     state.prompt_todo_selection = None; // 切换编辑目标后正文重排，旧选区作废
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
@@ -130,7 +129,6 @@ pub fn open_prompt_item_page(
         item.active_page = page;
     }
     workspace_state.prompt_panel.todo_scroll = 0;
-    state.prompt_todo_hover = None;
     state.prompt_todo_selection = None; // 切换编辑目标后正文重排，旧选区作废
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
@@ -178,7 +176,6 @@ pub fn edit_prompt_temp(state: &mut AppState, workspace: usize, temp_id: u64) ->
     workspace_state.prompt_panel.mode = PromptMode::Editor;
     workspace_state.prompt_panel.editing = Some(PromptEditing::Temp(temp_id));
     workspace_state.prompt_panel.todo_scroll = 0;
-    state.prompt_todo_hover = None;
     state.prompt_todo_selection = None; // 切换编辑目标后正文重排，旧选区作废
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
@@ -231,7 +228,6 @@ pub fn open_prompt_temp_page(
         temp.active_page = page;
     }
     workspace_state.prompt_panel.todo_scroll = 0;
-    state.prompt_todo_hover = None;
     state.prompt_todo_selection = None;
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
@@ -299,7 +295,6 @@ pub fn open_temp_prompt(state: &mut AppState) -> bool {
     workspace_state.prompt_panel.mode = PromptMode::Editor;
     workspace_state.prompt_panel.editing = Some(PromptEditing::Temp(id));
     workspace_state.prompt_panel.todo_scroll = 0;
-    state.prompt_todo_hover = None;
     state.prompt_todo_selection = None; // 切换编辑目标后正文重排，旧选区作废
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;

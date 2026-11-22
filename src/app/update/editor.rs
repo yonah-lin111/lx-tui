@@ -554,7 +554,6 @@ pub fn release_prompt_pin(state: &mut AppState) {
     swap_display_prompt(state, pinned, state.active_workspace);
     clear_selection(state);
     state.prompt_drag = None; // 拖拽现场不跨面板/工作区存活
-    state.prompt_todo_hover = None;
     state.prompt_todo_scroll_drag = None;
     super::todo::sync_todo_scope_with_workspace(state, false);
 }

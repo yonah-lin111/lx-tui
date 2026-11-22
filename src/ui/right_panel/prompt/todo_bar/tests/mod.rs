@@ -76,7 +76,6 @@ fn render_with(
     scroll: usize,
     visible_rows: usize,
     collapsed: bool,
-    hover: Option<crate::app::state::PromptTodoHover>,
     selection: Option<&TodoBarSelection>,
 ) -> Buffer {
     render_with_types(
@@ -88,7 +87,6 @@ fn render_with(
         scroll,
         visible_rows,
         collapsed,
-        hover,
         selection,
         &DEFAULT_TYPES,
     )
@@ -105,7 +103,6 @@ fn render_with_types(
     scroll: usize,
     visible_rows: usize,
     collapsed: bool,
-    hover: Option<crate::app::state::PromptTodoHover>,
     selection: Option<&TodoBarSelection>,
     types: &TodoTypesConfig,
 ) -> Buffer {
@@ -122,7 +119,6 @@ fn render_with_types(
             visible_rows,
             collapsed,
             focused: true,
-            hover,
             selection,
             types,
         },
@@ -131,23 +127,43 @@ fn render_with_types(
 }
 
 #[test]
-fn divider_buttons_place_jump_right_of_collapse() {
+fn divider_buttons_place_jump_left_of_collapse_with_gap() {
     let divider = Rect::new(1, 6, 38, 1);
     let buttons = divider_buttons(divider, true).expect("buttons");
     assert_eq!(
         buttons.collapse,
-        Rect::new(divider.right() - 6, 6, 3, 1),
-        "折叠钮让出一格按钮位给跳转钮"
+        Rect::new(divider.right() - 3, 6, 3, 1),
+        "折叠钮恒定贴右缘"
     );
     assert_eq!(
         buttons.jump,
-        Some(Rect::new(divider.right() - 3, 6, 3, 1)),
-        "跳转钮紧贴折叠钮且贴右缘"
+        Some(Rect::new(divider.right() - 7, 6, 3, 1)),
+        "跳转钮位于折叠钮左侧，隔 1 列横线"
+    );
+    assert_eq!(
+        buttons.jump.expect("jump").right() + 1,
+        buttons.collapse.x,
+        "两个按钮之间恰好空出 1 列"
     );
 
+    // 失效绑定只保留折叠钮，位置与双按钮态完全一致。
     let missing = divider_buttons(divider, false).expect("collapse only");
     assert_eq!(missing.jump, None);
-    assert_eq!(missing.collapse, Rect::new(divider.right() - 3, 6, 3, 1));
+    assert_eq!(missing.collapse, buttons.collapse);
+}
+
+#[test]
+fn divider_buttons_drop_jump_when_it_would_touch_section_label() {
+    // 宽 12：min_label_right = 5，jump_x = 6 > 5，两个按钮都在。
+    let wide = Rect::new(1, 3, 12, 1);
+    let wide_buttons = divider_buttons(wide, true).expect("buttons");
+    assert_eq!(wide_buttons.jump, Some(Rect::new(6, 3, 3, 1)));
+
+    // 宽 11：jump_x 恰好落在 `todo` 标签右缘（5），必须优先保住折叠钮。
+    let tight = Rect::new(1, 3, 11, 1);
+    let tight_buttons = divider_buttons(tight, true).expect("collapse only");
+    assert_eq!(tight_buttons.jump, None, "跳转钮不得与 todo 标签相撞");
+    assert_eq!(tight_buttons.collapse.x, tight.right() - 3);
 }
 
 #[test]
@@ -161,6 +177,42 @@ fn divider_buttons_degrade_to_collapse_then_nothing_on_narrow_width() {
     // 宽度 4：连折叠钮都放不下（会压到 `todo` 标签）。
     assert_eq!(divider_buttons(Rect::new(1, 3, 4, 1), true), None);
     assert_eq!(divider_buttons(Rect::new(1, 3, 4, 1), false), None);
+}
+
+#[test]
+fn divider_gap_between_jump_and_collapse_renders_border_rule() {
+    use ratatui::style::Modifier;
+
+    let panel = Rect::new(0, 0, 40, 8);
+    let divider = Rect::new(1, 4, 38, 1);
+    let area = Rect::new(1, 5, 37, 1);
+    let resolved = item_resolved("gap", "Task", TodoStatus::Todo, TodoPriority::P1);
+    let layout = bound_todo_layout(&resolved, area.width);
+    let buf = render_with(
+        panel,
+        divider,
+        Some(area),
+        &resolved,
+        &layout,
+        0,
+        1,
+        false,
+        None,
+    );
+
+    let buttons = divider_buttons(divider, true).expect("buttons");
+    let jump = buttons.jump.expect("jump");
+    let gap_x = buttons.collapse.x - 1;
+    assert_eq!(jump.right(), gap_x);
+    let gap = &buf[(gap_x, divider.y)];
+    assert_eq!(gap.symbol(), "─", "按钮之间必须是分割线横线");
+    assert_eq!(gap.fg, Color::Reset, "间隙保留边框色，不得被按钮强调色污染");
+    assert!(
+        gap.modifier.contains(Modifier::DIM),
+        "间隙沿用边框 muted 样式"
+    );
+    assert!(!gap.modifier.contains(Modifier::BOLD));
+    assert!(!gap.modifier.contains(Modifier::REVERSED));
 }
 
 #[test]
@@ -200,7 +252,6 @@ fn renders_group_tree_with_flush_right_collapse_and_jump_buttons() {
         3,
         false,
         None,
-        None,
     );
 
     let div_line = line_string(&buf, panel, divider.y);
@@ -212,13 +263,14 @@ fn renders_group_tree_with_flush_right_collapse_and_jump_buttons() {
     );
     let jump = buttons.jump.expect("jump button");
     assert_eq!(line_string(&buf, jump, jump.y), "[↗]");
+    assert_eq!(buttons.collapse.x, divider.right() - 3, "折叠钮贴右缘");
     assert!(
-        div_line.ends_with("──[▼][↗]┤"),
-        "按钮组必须以 [▼][↗] 形式贴右缘: {div_line}"
+        div_line.ends_with("─[↗]─[▼]┤"),
+        "按钮组必须以 [↗]─[▼] 形式贴右缘: {div_line}"
     );
     assert!(
-        !div_line.contains("[▼]─["),
-        "按钮之间不得夹分隔横线: {div_line}"
+        !div_line.contains("[▼][↗]"),
+        "跳转钮已移到折叠钮左侧: {div_line}"
     );
 
     let btn_cell = &buf[(buttons.collapse.x, buttons.collapse.y)];
@@ -247,9 +299,7 @@ fn collapsed_divider_renders_expand_glyph_and_jump_button() {
     let divider = Rect::new(1, 6, 38, 1);
     let resolved = item_resolved("1", "Task", TodoStatus::Todo, TodoPriority::P1);
     let layout = bound_todo_layout(&resolved, 37);
-    let buf = render_with(
-        panel, divider, None, &resolved, &layout, 0, 0, true, None, None,
-    );
+    let buf = render_with(panel, divider, None, &resolved, &layout, 0, 0, true, None);
     let div_line = line_string(&buf, panel, divider.y);
     assert!(div_line.contains("├todo · [ ] · P1─"), "{div_line}");
     let buttons = divider_buttons(divider, true).expect("buttons");
@@ -259,7 +309,7 @@ fn collapsed_divider_renders_expand_glyph_and_jump_button() {
     );
     let jump = buttons.jump.expect("jump button");
     assert_eq!(line_string(&buf, jump, jump.y), "[↗]");
-    assert!(div_line.ends_with("──[▲][↗]┤"), "{div_line}");
+    assert!(div_line.ends_with("─[↗]─[▲]┤"), "{div_line}");
 }
 
 #[test]
@@ -279,7 +329,6 @@ fn missing_binding_hides_jump_button_and_keeps_collapse_flush_right() {
         1,
         false,
         None,
-        None,
     );
 
     let div_line = line_string(&buf, panel, divider.y);
@@ -293,6 +342,19 @@ fn missing_binding_hides_jump_button_and_keeps_collapse_flush_right() {
 
     let collapse = divider_buttons(divider, false).expect("collapse").collapse;
     assert_eq!(collapse.x, divider.right() - 3, "只有一个按钮时贴右缘");
+    assert_eq!(
+        collapse.x,
+        divider_buttons(divider, true)
+            .expect("valid binding")
+            .collapse
+            .x,
+        "失效绑定只隐藏跳转钮，折叠钮位置不变"
+    );
+    assert_eq!(
+        buf[(collapse.x - 1, divider.y)].symbol(),
+        "─",
+        "跳转钮隐藏后其占位恢复为分割线"
+    );
     let row = line_string(&buf, area, area.y);
     assert!(row.contains(crate::ui::text::PROMPT_TODO_MISSING), "{row}");
 }
@@ -301,26 +363,25 @@ fn missing_binding_hides_jump_button_and_keeps_collapse_flush_right() {
 fn narrow_divider_degrades_meta_and_hides_jump_before_collapse() {
     let resolved = item_resolved("n1", "Task", TodoStatus::InProgress, TodoPriority::P1);
 
-    // 1. 宽 22：两个按钮都在，元信息完整。
-    let wide_panel = Rect::new(0, 0, 24, 6);
-    let wide_divider = Rect::new(1, 3, 22, 1);
-    let wide_layout = bound_todo_layout(&resolved, 21);
+    // 1. 宽 24：两个按钮都在，元信息完整。
+    let wide_panel = Rect::new(0, 0, 26, 6);
+    let wide_divider = Rect::new(1, 3, 24, 1);
+    let wide_layout = bound_todo_layout(&resolved, 23);
     let wide_buf = render_with(
         wide_panel,
         wide_divider,
-        Some(Rect::new(1, 4, 21, 1)),
+        Some(Rect::new(1, 4, 23, 1)),
         &resolved,
         &wide_layout,
         0,
         1,
         false,
         None,
-        None,
     );
     let wide_line = line_string(&wide_buf, wide_panel, wide_divider.y);
     assert!(wide_line.contains("├todo · [~] · P1"), "{wide_line}");
-    assert!(wide_line.ends_with("[▼][↗]┤"), "{wide_line}");
-    assert!(!wide_line.contains("[▼]─["), "{wide_line}");
+    assert!(wide_line.ends_with("─[↗]─[▼]┤"), "{wide_line}");
+    assert!(!wide_line.contains("[▼][↗]"), "{wide_line}");
 
     // 2. 宽 10：降级为仅 `todo`，保住折叠钮并隐藏跳转钮。
     let narrow_panel = Rect::new(0, 0, 12, 6);
@@ -336,13 +397,20 @@ fn narrow_divider_degrades_meta_and_hides_jump_before_collapse() {
         1,
         false,
         None,
-        None,
     );
     let narrow_line = line_string(&narrow_buf, narrow_panel, narrow_divider.y);
     assert!(narrow_line.contains("├todo─"), "{narrow_line}");
     assert!(!narrow_line.contains("[~]"), "{narrow_line}");
     assert!(narrow_line.ends_with("[▼]┤"), "{narrow_line}");
     assert!(!narrow_line.contains("[↗]"), "{narrow_line}");
+    let narrow_collapse = divider_buttons(narrow_divider, true)
+        .expect("collapse")
+        .collapse;
+    assert_eq!(
+        narrow_collapse.x,
+        narrow_divider.right() - 3,
+        "窄宽先丢跳转钮，折叠钮仍贴右缘"
+    );
 
     // 3. 恰好 4 列可用（divider 宽 4，无任何按钮）：`avail == base_w` 仍必须渲染 `todo`。
     let exact_panel = Rect::new(0, 0, 6, 6);
@@ -358,10 +426,41 @@ fn narrow_divider_degrades_meta_and_hides_jump_before_collapse() {
         1,
         false,
         None,
-        None,
     );
     let exact_line = line_string(&exact_buf, exact_panel, exact_divider.y);
     assert!(exact_line.contains("├todo┤"), "{exact_line}");
+}
+
+#[test]
+fn divider_title_degrades_before_leftmost_jump_button() {
+    let resolved = item_resolved("t1", "Task", TodoStatus::InProgress, TodoPriority::P1);
+
+    // 宽 20：limit_x 取跳转钮左缘（14），13 列可用只够 `todo · [~]`。
+    let panel = Rect::new(0, 0, 22, 6);
+    let divider = Rect::new(1, 3, 20, 1);
+    let layout = bound_todo_layout(&resolved, 19);
+    let buf = render_with(
+        panel,
+        divider,
+        Some(Rect::new(1, 4, 19, 1)),
+        &resolved,
+        &layout,
+        0,
+        1,
+        false,
+        None,
+    );
+    let buttons = divider_buttons(divider, true).expect("buttons");
+    let jump = buttons.jump.expect("jump");
+    let line = line_string(&buf, panel, divider.y);
+    assert!(line.contains("├todo · [~]"), "{line}");
+    assert!(!line.contains("P1"), "先压掉优先级: {line}");
+    assert_eq!(line_string(&buf, jump, jump.y), "[↗]");
+    assert_eq!(
+        buf[(jump.x - 1, divider.y)].symbol(),
+        "─",
+        "标题与跳转钮之间至少留 1 列横线"
+    );
 }
 
 #[test]
@@ -380,7 +479,6 @@ fn centers_single_item_horizontally() {
         0,
         1,
         false,
-        None,
         None,
     );
 
@@ -413,7 +511,6 @@ fn centers_multiline_wrapped_block_by_widest_row() {
         2,
         false,
         None,
-        None,
     );
 
     // 最宽行 "alpha beta gamma" 宽 16，offset = (30 - 16) / 2 = 7；
@@ -445,7 +542,6 @@ fn centers_multiline_wrapped_block_by_widest_row() {
         0,
         2,
         false,
-        None,
         None,
     );
     assert_eq!(
@@ -502,7 +598,6 @@ fn centers_grouped_three_items_and_continuation_with_aligned_connectors() {
         4,
         false,
         None,
-        None,
     );
 
     // 最宽行 "├─ Middle step longer" 宽 3 + 18 = 21，offset = (37 - 21) / 2 = 8。
@@ -557,7 +652,6 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         2,
         false,
         None,
-        None,
     );
     assert_eq!(buf[(area.x, area.y)].symbol(), "┌");
     assert_eq!(buf[(area.x + 1, area.y)].symbol(), "─");
@@ -592,7 +686,6 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         0,
         1,
         false,
-        None,
         None,
     );
     assert_eq!(single_buf[(single_area.x, single_area.y)].symbol(), "a");
@@ -629,7 +722,6 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         0,
         1,
         false,
-        None,
         None,
     );
     assert_eq!(tiny_buf[(tiny_area.x, tiny_area.y)].symbol(), " ");
@@ -682,7 +774,6 @@ fn scroll_keeps_block_start_x_invariant_across_scroll_offsets() {
         2,
         false,
         None,
-        None,
     );
     assert_eq!(top_buf[(expected_block_x, area.y)].symbol(), "┌");
     assert_eq!(top_buf[(expected_block_x, area.y + 1)].symbol(), "├");
@@ -697,7 +788,6 @@ fn scroll_keeps_block_start_x_invariant_across_scroll_offsets() {
         2,
         2,
         false,
-        None,
         None,
     );
     assert_eq!(bottom_buf[(expected_block_x, area.y)].symbol(), "├");
@@ -728,7 +818,6 @@ fn single_item_centers_horizontally_within_container_width() {
         0,
         1,
         false,
-        None,
         None,
     );
 

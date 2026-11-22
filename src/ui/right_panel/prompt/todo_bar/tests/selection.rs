@@ -15,10 +15,8 @@ fn selection(anchor: (usize, u16), cursor: (usize, u16)) -> TodoBarSelection {
 }
 
 #[test]
-fn hovered_jump_button_highlights_like_collapse_button() {
+fn divider_buttons_never_highlight_on_hover() {
     use ratatui::style::Modifier;
-
-    use crate::app::state::PromptTodoHover;
 
     let panel = Rect::new(0, 0, 40, 10);
     let divider = Rect::new(1, 5, 38, 1);
@@ -27,69 +25,41 @@ fn hovered_jump_button_highlights_like_collapse_button() {
     let layout = bound_todo_layout(&resolved, area.width);
     let buttons = divider_buttons(divider, true).expect("buttons");
     let jump = buttons.jump.expect("jump");
-    let buf = render_with(
-        panel,
-        divider,
-        Some(area),
-        &resolved,
-        &layout,
-        0,
-        1,
-        false,
-        Some(PromptTodoHover::Jump),
-        None,
-    );
 
-    for x in jump.x..jump.right() {
-        let cell = &buf[(x, jump.y)];
-        assert_eq!(cell.fg, Color::Cyan);
-        assert!(
-            cell.modifier.contains(Modifier::REVERSED),
-            "跳转钮悬停必须高亮 ({x})"
+    for collapsed in [false, true] {
+        let buf = render_with(
+            panel,
+            divider,
+            Some(area),
+            &resolved,
+            &layout,
+            0,
+            1,
+            collapsed,
+            None,
         );
-    }
-    for x in buttons.collapse.x..buttons.collapse.right() {
-        assert!(
-            !buf[(x, buttons.collapse.y)]
-                .modifier
-                .contains(Modifier::REVERSED),
-            "未悬停的折叠钮保持静态样式"
-        );
-    }
-
-    // 悬停折叠钮时只高亮折叠钮。
-    let collapse_buf = render_with(
-        panel,
-        divider,
-        Some(area),
-        &resolved,
-        &layout,
-        0,
-        1,
-        false,
-        Some(PromptTodoHover::Collapse),
-        None,
-    );
-    for x in buttons.collapse.x..buttons.collapse.right() {
-        assert!(
-            collapse_buf[(x, buttons.collapse.y)]
-                .modifier
-                .contains(Modifier::REVERSED)
-        );
-    }
-    for x in jump.x..jump.right() {
-        assert!(
-            !collapse_buf[(x, jump.y)]
-                .modifier
-                .contains(Modifier::REVERSED)
-        );
+        let collapse_label = if collapsed { "[▲]" } else { "[▼]" };
+        for (rect, label) in [(jump, "[↗]"), (buttons.collapse, collapse_label)] {
+            assert_eq!(line_string(&buf, rect, rect.y), label);
+            for x in rect.x..rect.right() {
+                let cell = &buf[(x, rect.y)];
+                assert_eq!(cell.fg, Color::Cyan);
+                assert!(cell.modifier.contains(Modifier::BOLD));
+                assert!(
+                    !cell.modifier.contains(Modifier::REVERSED),
+                    "悬停/静态均不得反显按钮 ({label}, x={x})"
+                );
+                assert!(
+                    !cell.modifier.contains(Modifier::DIM),
+                    "按钮使用强调色而非 dim 边框色 ({label}, x={x})"
+                );
+            }
+        }
     }
 }
 
 #[test]
-fn body_rows_are_never_hover_highlighted() {
-    use crate::app::state::PromptTodoHover;
-
+fn body_rows_are_never_highlighted() {
     let panel = Rect::new(0, 0, 40, 10);
     let divider = Rect::new(1, 5, 38, 1);
     let area = Rect::new(1, 6, 37, 1);
@@ -104,7 +74,6 @@ fn body_rows_are_never_hover_highlighted() {
         0,
         1,
         false,
-        Some(PromptTodoHover::Jump),
         None,
     );
     for x in area.x..area.right() {
@@ -135,7 +104,6 @@ fn selection_highlights_only_text_cells_and_skips_tree_connectors() {
         0,
         3,
         false,
-        None,
         Some(&picked),
     );
 
@@ -188,7 +156,6 @@ fn selection_scrolls_with_layout_rows() {
         1,
         2,
         false,
-        None,
         Some(&picked),
     );
 
@@ -225,7 +192,6 @@ fn selection_on_cjk_wide_char_keeps_skip_cell_intact() {
         0,
         1,
         false,
-        None,
         Some(&picked),
     );
 
