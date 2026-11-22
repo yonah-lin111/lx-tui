@@ -395,7 +395,7 @@ pub(crate) fn handle_mouse_moved(
         && state.todo.view_mode() == crate::app::state::todo::TodoViewMode::Items
         && state.todo_drag.is_none()
         && !hovering_toast;
-    // `-` 类型面板优先于底层列表行：指针停在其候选行上时只高亮候选；面板空白/空态也吞掉悬停。
+    // `@` 类型面板优先于底层列表行：指针停在其候选行上时只高亮候选；面板空白/空态也吞掉悬停。
     let over_type_panel = todo_panel_visible
         && ui::right_panel::todo::todo_type_panel_rect(view.right_panel, state)
             .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()));

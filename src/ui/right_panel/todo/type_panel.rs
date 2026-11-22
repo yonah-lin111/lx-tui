@@ -1,7 +1,8 @@
-//! `-` Todo 类型命令面板：几何、命中与渲染。
+//! `@` Todo 类型命令面板：几何、命中与渲染。
 //!
-//! 面板贴在编辑行下方（下方空间不足时改为上方），绝不覆盖编辑行本身；
-//! 矩形夹在列表可见区内，最大 7 行候选，溢出时右缘绘制 thumb-only 滚动条。
+//! 面板占满列表内容区整宽，贴在编辑行下方（下方空间不足时改为上方），
+//! 绝不覆盖编辑行本身；高度上限为列表区的一半，且最多 `TYPE_PANEL_MAX_ROWS`
+//! 个候选加两行边框；溢出时右缘绘制 thumb-only 滚动条。
 //! 渲染只读状态：命中与绘制共用 [`type_panel_rect`] / [`type_panel_row_at`]。
 
 use ratatui::buffer::Buffer;
@@ -15,14 +16,18 @@ use crate::config::todo::TodoTypeEntry;
 use crate::ui::widgets::{border_text, clear, scrollbar};
 use crate::ui::{style, text};
 
-use super::{TYPE_PANEL_MAX_ROWS, effective_list_rect, layout_visible_items, row_text_x_for};
+use super::{TYPE_PANEL_MAX_ROWS, effective_list_rect, layout_visible_items};
 
-/// 面板最大宽度（列，含边框）。
-const MAX_WIDTH: u16 = 34;
 /// 面板最小宽度（列，含边框）：放得下标题与左右边框。
 const MIN_WIDTH: u16 = 12;
-/// 内容和内边距之外的边框列数。
+/// 上下边框合计行数。
+const BORDER_ROWS: u16 = 2;
+/// 左右边框合计列数。
 const BORDER_COLUMNS: u16 = 2;
+/// 候选行左内边距（列）。
+const ROW_LEFT_PAD: u16 = 1;
+/// 候选行右留白（列）：标签不紧贴边框或滚动条。
+const ROW_RIGHT_PAD: u16 = 1;
 /// 候选圆点与名称之间的间隔（列）。
 const MARKER_GAP: u16 = 1;
 
@@ -44,7 +49,9 @@ pub fn type_panel_rect(panel: Rect, state: &AppState) -> Option<Rect> {
     let item = layout.items.iter().find(|item| item.display == display)?;
     let candidates = state.todo.type_panel_candidates().len();
     let rows = u16::try_from(candidates.clamp(1, TYPE_PANEL_MAX_ROWS)).unwrap_or(1);
-    let needed = rows.saturating_add(BORDER_COLUMNS);
+    // 对齐 prompt 的 `@` 面板：最高不超过列表区一半，且最多 7 行候选 + 上下边框。
+    let max_height = (list.height / 2).max(3);
+    let needed = rows.saturating_add(BORDER_ROWS).min(max_height);
     let anchor_bottom = item.y.saturating_add(item.rendered_rows);
     let below = list.bottom().saturating_sub(anchor_bottom);
     let above = item.y.saturating_sub(list.y);
@@ -54,22 +61,18 @@ pub fn type_panel_rect(panel: Rect, state: &AppState) -> Option<Rect> {
     if height < 3 {
         return None;
     }
-    let width = MAX_WIDTH.min(list.width);
-    let grouped = item.role.is_grouped();
-    let anchor_x = row_text_x_for(list, grouped);
-    let x = anchor_x.clamp(list.x, list.right().saturating_sub(width));
     let y = if place_below {
         anchor_bottom
     } else {
         item.y.saturating_sub(height)
     };
-    Some(Rect::new(x, y, width, height))
+    Some(Rect::new(list.x, y, list.width, height))
 }
 
 /// 面板实际可见候选行数（无面板时为 None）。
 pub fn type_panel_visible_rows(panel: Rect, state: &AppState) -> Option<usize> {
     let rect = type_panel_rect(panel, state)?;
-    Some(usize::from(rect.height.saturating_sub(BORDER_COLUMNS)).max(1))
+    Some(usize::from(rect.height.saturating_sub(BORDER_ROWS)).max(1))
 }
 
 /// 面板内容区（边框内）。
@@ -78,7 +81,15 @@ fn inner_rect(rect: Rect) -> Rect {
         x: rect.x.saturating_add(1),
         y: rect.y.saturating_add(1),
         width: rect.width.saturating_sub(BORDER_COLUMNS),
-        height: rect.height.saturating_sub(BORDER_COLUMNS),
+        height: rect.height.saturating_sub(BORDER_ROWS),
+    }
+}
+
+/// 候选行内容区：内容区去掉溢出时占用的最右滚动条列。
+fn content_rect(inner: Rect, overflow: bool) -> Rect {
+    Rect {
+        width: inner.width.saturating_sub(u16::from(overflow)),
+        ..inner
     }
 }
 
@@ -100,7 +111,8 @@ pub fn type_panel_row_at(panel: Rect, state: &AppState, column: u16, row: u16) -
     }
     let candidates = state.todo.type_panel_candidates();
     let visible = usize::from(inner.height).max(1);
-    if candidates.len() > visible && column >= inner.right().saturating_sub(1) {
+    let content = content_rect(inner, candidates.len() > visible);
+    if column >= content.right() {
         // 右缘一列是滚动条轨道，不参与候选命中。
         return None;
     }
@@ -109,7 +121,7 @@ pub fn type_panel_row_at(panel: Rect, state: &AppState, column: u16, row: u16) -
     (index < candidates.len()).then_some(index)
 }
 
-/// 绘制面板：清底、方角边框、`Todo Types` 标题、候选行、空态与滚动条。
+/// 绘制面板：清底、方角边框、`@Types` 标题、候选行、空态、底边快捷键提示与滚动条。
 pub fn render(panel: Rect, buf: &mut Buffer, state: &AppState) {
     let Some(rect) = type_panel_rect(panel, state) else {
         return;
@@ -120,15 +132,22 @@ pub fn render(panel: Rect, buf: &mut Buffer, state: &AppState) {
         .border_type(BorderType::Plain)
         .border_style(style::border(false))
         .render(rect, buf);
-    if rect.width >= MIN_WIDTH {
-        border_text::paint_left_spans(
-            buf,
-            rect.x.saturating_add(1),
-            rect.y,
-            rect.right().saturating_sub(1),
-            &[(text::TODO_TYPE_PANEL_TITLE, style::border_title())],
-        );
-    }
+    let title_x = rect.x.saturating_add(1);
+    let border_limit = rect.right().saturating_sub(1);
+    border_text::paint_left_spans(
+        buf,
+        title_x,
+        rect.y,
+        border_limit,
+        &[(text::TODO_TYPE_PANEL_TITLE, style::border_title())],
+    );
+    border_text::paint_left_spans(
+        buf,
+        title_x,
+        rect.bottom().saturating_sub(1),
+        border_limit,
+        &[(text::COMMAND_PANEL_FOOTER, style::muted())],
+    );
     let inner = inner_rect(rect);
     if inner.width == 0 || inner.height == 0 {
         return;
@@ -136,10 +155,10 @@ pub fn render(panel: Rect, buf: &mut Buffer, state: &AppState) {
     let candidates = state.todo.type_panel_candidates();
     if candidates.is_empty() {
         buf.set_stringn(
-            inner.x.saturating_add(1),
+            inner.x.saturating_add(ROW_LEFT_PAD),
             inner.y,
             text::TODO_TYPE_PANEL_EMPTY,
-            usize::from(inner.width.saturating_sub(1)),
+            usize::from(inner.width.saturating_sub(ROW_LEFT_PAD)),
             style::muted(),
         );
         return;
@@ -147,15 +166,15 @@ pub fn render(panel: Rect, buf: &mut Buffer, state: &AppState) {
     let visible = usize::from(inner.height).max(1);
     let start = viewport_start(state, visible);
     let overflow = candidates.len() > visible;
-    let content_width = inner.width.saturating_sub(u16::from(overflow));
+    let content = content_rect(inner, overflow);
     let active = state.todo.type_panel_active();
     for (offset, entry) in candidates.iter().skip(start).take(visible).enumerate() {
         let row = Rect::new(
-            inner.x,
+            content.x,
             inner
                 .y
                 .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX)),
-            content_width,
+            content.width,
             1,
         );
         let highlighted = start.saturating_add(offset) == active;
@@ -167,30 +186,27 @@ pub fn render(panel: Rect, buf: &mut Buffer, state: &AppState) {
         };
         render_row(buf, row, entry, base);
     }
-    if overflow {
-        let bar = scrollbar::layout(inner, candidates.len(), visible, start);
-        if let Some(bar) = bar {
-            scrollbar::render_buffer_with_base(buf, &bar, style::overlay_panel());
-        }
+    if overflow && let Some(bar) = scrollbar::layout(inner, candidates.len(), visible, start) {
+        scrollbar::render_buffer_with_base(buf, &bar, style::overlay_panel());
     }
 }
 
-/// 单行候选：类型色圆点 + 名称，右端可选 `built-in` / `custom` 压暗标签。
+/// 单行候选：类型色圆点 + 类型色 `name:`，右端压暗 `[built-in]` / `[custom]` 标签。
 fn render_row(buf: &mut Buffer, row: Rect, entry: &TodoTypeEntry, base: Style) {
     if row.width == 0 {
         return;
     }
     let marker_style = base.patch(style::todo_type_swatch(entry.color));
     let marker_width = u16::try_from(text::TODO_TYPE_PANEL_MARKER.width()).unwrap_or(1);
+    let marker_x = row.x.saturating_add(ROW_LEFT_PAD);
     buf.set_stringn(
-        row.x,
+        marker_x,
         row.y,
         text::TODO_TYPE_PANEL_MARKER,
-        usize::from(marker_width.min(row.width)),
+        usize::from(marker_width.min(row.right().saturating_sub(marker_x))),
         marker_style,
     );
-    let name_x = row
-        .x
+    let name_x = marker_x
         .saturating_add(marker_width)
         .saturating_add(MARKER_GAP);
     let tag = if entry.builtin {
@@ -198,18 +214,24 @@ fn render_row(buf: &mut Buffer, row: Rect, entry: &TodoTypeEntry, base: Style) {
     } else {
         text::TODO_TYPE_PANEL_CUSTOM
     };
-    let tag_width = u16::try_from(tag.width()).unwrap_or(u16::MAX);
-    let tag_x = row.right().saturating_sub(tag_width);
+    let tag_label = format!("[{tag}]");
+    let tag_width = u16::try_from(tag_label.width()).unwrap_or(u16::MAX);
+    let tag_x = row
+        .right()
+        .saturating_sub(ROW_RIGHT_PAD)
+        .saturating_sub(tag_width);
     let name_limit = if tag_x > name_x {
         tag_x.saturating_sub(name_x).saturating_sub(1)
     } else {
-        row.right().saturating_sub(name_x)
+        row.right()
+            .saturating_sub(name_x)
+            .saturating_sub(ROW_RIGHT_PAD)
     };
     if name_limit > 0 {
         buf.set_stringn(
             name_x,
             row.y,
-            &entry.name,
+            format!("{}:", entry.name),
             usize::from(name_limit),
             base.patch(style::todo_type_swatch(entry.color)),
         );
@@ -218,7 +240,7 @@ fn render_row(buf: &mut Buffer, row: Rect, entry: &TodoTypeEntry, base: Style) {
         buf.set_stringn(
             tag_x,
             row.y,
-            tag,
+            &tag_label,
             usize::from(tag_width.min(row.right().saturating_sub(tag_x))),
             base.patch(style::muted()),
         );

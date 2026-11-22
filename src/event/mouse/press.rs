@@ -472,7 +472,7 @@ pub(crate) fn handle_mouse_down_left(
             mouse.column,
             mouse.row,
         ) {
-            // `-` 类型面板：点击候选即采纳，不提交、不关闭编辑。
+            // `@` 类型面板：点击候选即采纳，不提交、不关闭编辑。
             changed = update::click_todo_type(state, index);
         } else if ui::right_panel::todo::todo_type_panel_rect(view.right_panel, state)
             .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()))

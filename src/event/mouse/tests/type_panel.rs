@@ -1,4 +1,4 @@
-//! `-` 类型命令面板鼠标交互：点击采纳、悬停高亮与滚轮滚动。
+//! `@` 类型命令面板鼠标交互：点击采纳、悬停高亮与滚轮滚动。
 
 use super::*;
 use crate::app::state::TodoEditTarget;
@@ -37,7 +37,7 @@ fn todo_panel_state(custom: usize) -> AppState {
         .collect();
     state.todo.replace(records);
     assert!(update::begin_todo_edit(&mut state, TodoEditTarget::New));
-    assert!(update::apply_todo_key(&mut state, TodoKey::Char('-')));
+    assert!(update::apply_todo_key(&mut state, TodoKey::Char('@')));
     state
 }
 
@@ -68,6 +68,9 @@ fn click_on_candidate_row_adopts_type_without_committing_edit() {
     let mut state = todo_panel_state(0);
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
     let rect = panel_rect(&state, &geo);
+    let list = ui::right_panel::todo::list_rect(geo.view.right_panel);
+    assert_eq!(rect.x, list.x, "面板左对齐列表内容区");
+    assert_eq!(rect.width, list.width, "面板占满列表内容区整宽");
     let inner = content(rect);
     let initial_len = state.todo.len();
 

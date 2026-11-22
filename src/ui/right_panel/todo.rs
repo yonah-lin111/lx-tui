@@ -19,12 +19,12 @@ pub use schedule::{
 };
 pub use type_panel::{type_panel_rect, type_panel_row_at, type_panel_visible_rows};
 
-/// `-` Todo 类型命令面板矩形（规范命名，供事件层与测试直接调用）。
+/// `@` Todo 类型命令面板矩形（规范命名，供事件层与测试直接调用）。
 pub fn todo_type_panel_rect(panel: Rect, state: &AppState) -> Option<Rect> {
     type_panel_rect(panel, state)
 }
 
-/// `-` Todo 类型命令面板候选行命中（返回过滤结果中的全局下标）。
+/// `@` Todo 类型命令面板候选行命中（返回过滤结果中的全局下标）。
 pub fn todo_type_panel_row_at(
     panel: Rect,
     state: &AppState,
@@ -603,7 +603,7 @@ pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Opt
     if let Some(bar) = scrollbar(area, state) {
         widgets::scrollbar::render_buffer(buf, &bar);
     }
-    // `-` 类型面板最后绘制：清底并贴住编辑行，避免被列表行/滚动条覆盖。
+    // `@` 类型面板最后绘制：清底并贴住编辑行，避免被列表行/滚动条覆盖。
     type_panel::render(area, buf, state);
     cursor
 }

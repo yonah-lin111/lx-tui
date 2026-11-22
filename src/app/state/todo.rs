@@ -59,7 +59,7 @@ pub struct TodoEdit {
     pub pending_group_anchor: Option<String>,
     /// 新建幽灵行的初始状态（组内新建时继承该组当前状态；普通新建为 `TodoStatus::Todo`）。
     pub initial_status: TodoStatus,
-    /// `-` 类型命令面板交互态。
+    /// `@` 类型命令面板交互态。
     pub type_panel: TodoTypePanelState,
 }
 
@@ -91,52 +91,45 @@ impl TodoEdit {
         self
     }
 
-    /// 当前 `-<query>` 查询：文本以 `-` 开头且光标仍在首 token 内时返回 `Some`。
+    /// 当前 `@<query>` 查询：文本以 `@` 开头且光标仍在首个 token 内时返回 `Some`。
     ///
-    /// 首 token 从字节 0 的 `-` 起，到第一个空白（空格/换行/制表符）为止；
-    /// 光标越过该 token 后即视为离开命令面板。
+    /// 查询只取 `@` 与光标之间的字符；该区间出现空白（空格/换行/制表符）即视为
+    /// 已离开命令面板。只认行首的 `@`，正文中的 `@` 不触发。
     pub fn type_query(&self) -> Option<String> {
         let characters: Vec<char> = self.input.text().chars().collect();
-        if characters.first() != Some(&'-') {
+        if characters.first() != Some(&'@') {
             return None;
         }
         let cursor = self.input.cursor().min(characters.len());
-        if cursor == 0 {
+        if cursor < 1 || characters[1..cursor].iter().any(|ch| ch.is_whitespace()) {
             return None;
         }
-        let token_end = type_token_end(&characters);
-        (cursor <= token_end).then(|| characters[1..cursor].iter().collect())
+        Some(characters[1..cursor].iter().collect())
     }
 
-    /// 采纳类型候选：把首 token 替换为 `<type>: `，光标落在前缀之后，保持编辑态。
+    /// 采纳类型候选：把行首 `@<query>` 替换为 `<type>: `，光标落在前缀之后，保持编辑态。
     ///
-    /// 若 token 后已紧跟一个空格，则连同该空格一起替换，避免出现双空格。
+    /// 只替换光标之前的 `@` 前缀（光标后若已有一个空格则一并吃掉，避免双空格），
+    /// 光标之后的正文原样保留。
     pub fn adopt_type(&mut self, entry: &TodoTypeEntry) -> bool {
         let characters: Vec<char> = self.input.text().chars().collect();
-        if characters.first() != Some(&'-') {
+        let cursor = self.input.cursor().min(characters.len());
+        if characters.first() != Some(&'@')
+            || cursor < 1
+            || characters[1..cursor].iter().any(|ch| ch.is_whitespace())
+        {
             return false;
         }
-        let token_end = type_token_end(&characters);
-        let replace_end = if characters.get(token_end) == Some(&' ') {
-            token_end + 1
+        let replace_end = if characters.get(cursor) == Some(&' ') {
+            cursor + 1
         } else {
-            token_end
+            cursor
         };
         self.input.set_selection(0, replace_end);
         self.input.insert_str(&format!("{}: ", entry.name));
         self.type_panel.reset();
         true
     }
-}
-
-/// 首 token 的字符下标终点（开区间）：从 `-` 起至第一个空白。
-fn type_token_end(characters: &[char]) -> usize {
-    characters
-        .iter()
-        .enumerate()
-        .skip(1)
-        .find(|(_, ch)| ch.is_whitespace())
-        .map_or(characters.len(), |(index, _)| index)
 }
 
 /// todo 面板状态。
@@ -772,7 +765,7 @@ impl TodoPanel {
         &self.todo_types
     }
 
-    /// 整体替换类型配置；返回是否变化，并钳制已打开的 `-` 面板高亮/视口。
+    /// 整体替换类型配置；返回是否变化，并钳制已打开的 `@` 面板高亮/视口。
     pub fn set_types(&mut self, config: TodoTypesConfig) -> bool {
         if self.todo_types == config {
             return false;
@@ -788,7 +781,7 @@ impl TodoPanel {
         true
     }
 
-    /// `-` 类型面板是否应展示（编辑中、首 token 命中且未被 `Esc` 关闭）。
+    /// `@` 类型面板是否应展示（编辑中、首 token 命中且未被 `Esc` 关闭）。
     pub fn type_panel_open(&self) -> bool {
         self.editing
             .as_ref()
@@ -809,21 +802,21 @@ impl TodoPanel {
         self.todo_types.filter_types(&query)
     }
 
-    /// `-` 面板高亮下标。
+    /// `@` 面板高亮下标。
     pub fn type_panel_active(&self) -> usize {
         self.editing
             .as_ref()
             .map_or(0, |edit| edit.type_panel.active)
     }
 
-    /// `-` 面板视口起点。
+    /// `@` 面板视口起点。
     pub fn type_panel_scroll(&self) -> usize {
         self.editing
             .as_ref()
             .map_or(0, |edit| edit.type_panel.scroll)
     }
 
-    /// 文本变化后同步 `-` 面板：查询变化重置高亮/视口，前缀离开首 token 则清空状态。
+    /// 文本变化后同步 `@` 面板：查询变化重置高亮/视口，前缀离开首 token 则清空状态。
     pub fn sync_type_panel(&mut self) -> bool {
         let Some(edit) = self.editing.as_mut() else {
             return false;
@@ -842,7 +835,7 @@ impl TodoPanel {
         edit.type_panel.sync_query(query, len)
     }
 
-    /// `Esc`：仅关闭 `-` 面板并抑制其重新弹出（编辑现场保持不变）。
+    /// `Esc`：仅关闭 `@` 面板并抑制其重新弹出（编辑现场保持不变）。
     pub fn dismiss_type_panel(&mut self) -> bool {
         if !self.type_panel_open() {
             return false;
@@ -854,7 +847,7 @@ impl TodoPanel {
         true
     }
 
-    /// 循环移动 `-` 面板高亮；候选为空时不产生变化。
+    /// 循环移动 `@` 面板高亮；候选为空时不产生变化。
     pub fn move_type_panel(&mut self, delta: isize) -> bool {
         let len = self.type_panel_candidates().len();
         if len == 0 {
@@ -889,7 +882,7 @@ impl TodoPanel {
         true
     }
 
-    /// 渲染前同步 `-` 面板实际可见行数，保证键盘窗口与裁切后的面板一致。
+    /// 渲染前同步 `@` 面板实际可见行数，保证键盘窗口与裁切后的面板一致。
     pub fn sync_type_panel_viewport(&mut self, visible: usize) -> bool {
         let len = self.type_panel_candidates().len();
         let Some(edit) = self.editing.as_mut() else {
@@ -898,7 +891,7 @@ impl TodoPanel {
         edit.type_panel.sync_visible(visible, len)
     }
 
-    /// 滚轮滚动 `-` 面板视口（按实际可见行数钳制，不移动高亮）。
+    /// 滚轮滚动 `@` 面板视口（按实际可见行数钳制，不移动高亮）。
     pub fn scroll_type_panel(&mut self, delta: isize, visible: usize) -> bool {
         let len = self.type_panel_candidates().len();
         let visible = visible.max(1);

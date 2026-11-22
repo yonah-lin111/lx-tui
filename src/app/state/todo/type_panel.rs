@@ -1,12 +1,12 @@
-//! `-` Todo 类型命令面板：编辑态首 token 查询与候选窗口状态。
+//! `@` Todo 类型命令面板：编辑态首 token 查询与候选窗口状态。
 //!
-//! 触发条件是**编辑文本以 `-` 开头且光标仍在首个 token 内**；状态随 `TodoEdit`
+//! 触发条件是**编辑文本以 `@` 开头且光标仍在首个 token 内**；状态随 `TodoEdit`
 //! 存在，编辑结束即丢弃。候选过滤复用 `TodoTypesConfig::filter_types`。
 
 /// 面板最大可见候选行数；实际可见行数由渲染前的视口同步回写。
 pub const TYPE_PANEL_MAX_ROWS: usize = 7;
 
-/// `-` 面板交互态。
+/// `@` 面板交互态。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TodoTypePanelState {
     /// 高亮候选下标（过滤结果中的位置）。
@@ -36,7 +36,7 @@ impl TodoTypePanelState {
         self.active == 0 && self.scroll == 0 && !self.dismissed && self.query.is_empty()
     }
 
-    /// 清空为关闭态：前缀消失后调用，保证再次输入 `-` 能重新弹出。
+    /// 清空为关闭态：前缀消失后调用，保证再次输入 `@` 能重新弹出。
     pub(super) fn reset(&mut self) {
         self.active = 0;
         self.scroll = 0;

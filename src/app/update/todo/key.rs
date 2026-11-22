@@ -110,7 +110,7 @@ fn apply_edit_key(state: &mut AppState, key: TodoKey) -> bool {
     changed | state.todo.sync_type_panel()
 }
 
-/// `-` 类型面板打开时的专用按键；未命中面板语义时返回 None 走常规编辑处理。
+/// `@` 类型面板打开时的专用按键；未命中面板语义时返回 None 走常规编辑处理。
 fn apply_type_panel_key(state: &mut AppState, key: TodoKey) -> Option<bool> {
     if !state.todo.type_panel_open() {
         return None;

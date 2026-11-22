@@ -28,9 +28,9 @@ pub const TODO_EMPTY: &str = "no todos yet";
 /// 新建编辑行的占位文案（输入框为空时显示，与页重命名同口径）。
 pub const TODO_EDIT_PLACEHOLDER: &str = "new todo";
 
-/// `-` 类型命令面板标题。
-pub const TODO_TYPE_PANEL_TITLE: &str = "Todo Types";
-/// `-` 类型命令面板空态。
+/// `@` 类型命令面板标题。
+pub const TODO_TYPE_PANEL_TITLE: &str = "@Types";
+/// `@` 类型命令面板空态。
 pub const TODO_TYPE_PANEL_EMPTY: &str = "No matching types";
 /// 类型候选行首圆点。
 pub const TODO_TYPE_PANEL_MARKER: &str = "●";
