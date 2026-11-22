@@ -376,7 +376,8 @@ impl Lx {
         let slice = &proj.text()[visual.start..visual.end];
         let rel_col = usize::from(col);
         if rel_col >= text::display_width(slice) {
-            return false;
+            let end_raw = proj.display_to_raw(visual.end);
+            return end_raw >= range.start && end_raw < range.end;
         }
         let disp_offset = visual.start + text::offset_at_col(slice, rel_col);
         let raw_pos = proj.display_to_raw(disp_offset);

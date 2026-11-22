@@ -1,13 +1,16 @@
 //! `lx` 视图窗格内的鼠标按下分派：Ask 面板、后台任务面板、命令候选浮层、聊天控件、超链接/生图 `Ctrl + 点击` 与选区。
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use crossterm::event::{KeyModifiers, MouseEvent};
 use ratatui::layout::Rect;
 
-use crate::app::state::{AppState, CardTarget, TaskTab};
+use crate::app::overlay::Overlay;
+use crate::app::state::{AppState, CardTarget, PaneView, TaskTab};
 use crate::app::update;
 use crate::config::Config;
+use crate::pty::PtySession;
 use crate::tiling::PaneId;
 use crate::ui;
 
@@ -533,6 +536,44 @@ pub(super) fn handle_lx_ctrl_right_click(
     apply_immediate_lx_open_card(state, pane, card);
     *dirty = true;
     true
+}
+
+/// 嵌套在终端窗格里的 `lx`（`LX_TUI_PANE=1`）声明了右键透传区且落点命中时，
+/// 优先将右键按鼠标上报协议转发给子 PTY，避免被外层工作区窗格右键菜单拦截。
+pub(super) fn forward_nested_lx_right_click(
+    mouse: &MouseEvent,
+    state: &mut AppState,
+    sessions: &mut HashMap<PaneId, PtySession>,
+    rects: &[(PaneId, Rect)],
+    dirty: &mut bool,
+) -> bool {
+    if !(state.overlay.is_none() || matches!(state.overlay, Some(Overlay::Menu(_)))) {
+        return false;
+    }
+    let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row) else {
+        return false;
+    };
+    let Some(zone) = state
+        .pane_anywhere(pane)
+        .filter(|target| target.view == PaneView::Terminal)
+        .and_then(|target| target.terminal.lx_right_click_zone())
+    else {
+        return false;
+    };
+    let rel_col = mouse.column.saturating_sub(inner.x);
+    let rel_row = mouse.row.saturating_sub(inner.y);
+    if !zone.contains((rel_col, rel_row).into()) {
+        return false;
+    }
+    if super::super::wheel::forward_pane_mouse_event(state, sessions, pane, inner, mouse) {
+        if matches!(state.overlay, Some(Overlay::Menu(_))) {
+            update::close_overlay(state);
+        }
+        update::focus_pane(state, pane);
+        *dirty = true;
+        return true;
+    }
+    false
 }
 
 fn is_immediate_open_card(card: &CardTarget) -> bool {

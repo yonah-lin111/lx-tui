@@ -395,3 +395,76 @@ fn ctrl_c_repeat_does_not_confirm_quit_and_whitespace_or_rewind_blocks_idle_quit
     });
     assert!(!can_idle_quit(&state));
 }
+
+#[test]
+fn desired_right_click_zone_tracks_selection_chips_and_overlay() {
+    use crate::app::paste::encode_pasted_text;
+
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("standalone pane");
+    let screen = Rect::new(0, 0, 80, 24);
+    update::resize_standalone_lx(&mut state, screen);
+
+    // 1. 空闲输入：无需拦截右键。
+    assert_eq!(desired_right_click_zone(&state, screen), None);
+
+    // 2. 输入普通文本并建可折叠选区：返回输入框文本区矩形。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .insert_str("hello world");
+    let geom = {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        ui::main_content::lx::input_geom(screen, lx).expect("input geom")
+    };
+    let (ox, oy) = geom.text_origin();
+    let (r0, c0) = geom.cell(ox + 6, oy);
+    let (r1, c1) = geom.cell(ox + 11, oy);
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.begin_text_selection(r0, c0);
+        lx.drag_text_selection(r1, c1);
+    }
+    assert_eq!(desired_right_click_zone(&state, screen), Some(geom.rect()));
+
+    // 3. 清除选区但在 Shell 模式下即使有选区也不可折叠：返回 None。
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.clear();
+        lx.insert_str("!ls -la");
+        let (sr0, sc0) = geom.cell(ox, oy);
+        let (sr1, sc1) = geom.cell(ox + 3, oy);
+        lx.begin_text_selection(sr0, sc0);
+        lx.drag_text_selection(sr1, sc1);
+    }
+    assert_eq!(desired_right_click_zone(&state, screen), None);
+
+    // 4. 存在 `[Pasted ...]` 芯片（无选区）：返回输入框文本区矩形。
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.clear();
+        let tok = encode_pasted_text("line1\nline2");
+        lx.insert_str(&format!("pre {tok}"));
+    }
+    let chip_geom = {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        ui::main_content::lx::input_geom(screen, lx).expect("input geom")
+    };
+    assert_eq!(
+        desired_right_click_zone(&state, screen),
+        Some(chip_geom.rect())
+    );
+
+    // 5. 浮层打开时覆盖整屏，让右键切换/关闭子 lx 菜单。
+    state.overlay = Some(crate::app::overlay::Overlay::Menu(
+        crate::app::overlay::Menu {
+            anchor: (1, 1),
+            target: crate::app::overlay::OverlayTarget::AgentsBlank { workspace: 0 },
+            commands: vec![crate::app::overlay::MenuCommand::NewAgent],
+            selected: 0,
+            confirming: false,
+        },
+    ));
+    assert_eq!(desired_right_click_zone(&state, screen), Some(screen));
+}

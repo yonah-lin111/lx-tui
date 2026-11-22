@@ -429,3 +429,92 @@ fn lx_btw_composer_right_click_wraps_and_unwraps_via_active_editor() {
         .clone();
     assert_eq!(active_input, "prefix row1\nrow2 tail");
 }
+
+#[test]
+fn nested_lx_in_terminal_pane_forwards_right_click_inside_zone_and_falls_back_outside() {
+    use crate::input::encode::encode_mouse_button;
+
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    // 拆出第二个窗格，验证未聚焦的嵌套 lx 窗格被右键命中时也能聚焦并转发（且不弹出外层 Pane 菜单）。
+    let first_pane = state.active_tab().layout.focus();
+    let ws = state.active_workspace;
+    let tab = state.active_workspace().active_tab;
+    assert!(update::split_pane(
+        &mut state,
+        ws,
+        tab,
+        first_pane,
+        ratatui::layout::Direction::Horizontal,
+    ));
+    let other_pane = state.active_tab().layout.focus();
+    assert_ne!(first_pane, other_pane);
+
+    let geo = geometry(&state, &config, Rect::new(0, 0, 140, 30));
+    let inner = pane_inner(&geo, first_pane);
+    let zone_x = 2u16;
+    let zone_y = inner.height.saturating_sub(4);
+    let zone_w = inner.width.saturating_sub(4).max(1);
+    let zone_h = 2u16;
+    {
+        let target = state.pane_mut_anywhere(first_pane).expect("terminal pane");
+        let seq = format!(
+            "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b]777;lx-rc;{zone_x},{zone_y},{zone_w},{zone_h}\x07"
+        );
+        target.terminal.feed(seq.as_bytes());
+    }
+
+    // 1. 落在 zone 内：转发右键给子 PTY（不弹出外层 Pane 菜单），并聚焦目标窗格。
+    let click_col = inner.x + zone_x + 1;
+    let click_row = inner.y + zone_y;
+    right_click(&mut state, &geo, &config, click_col, click_row);
+    assert!(
+        state.overlay.is_none(),
+        "right-click inside nested lx zone must not open outer Pane menu"
+    );
+    assert_eq!(state.active_tab().layout.focus(), first_pane);
+    let mode = state
+        .pane_anywhere(first_pane)
+        .expect("pane")
+        .terminal
+        .mode();
+    assert_eq!(
+        encode_mouse_button(
+            MouseEventKind::Down(MouseButton::Right),
+            click_col - inner.x,
+            click_row - inner.y,
+            KeyModifiers::NONE,
+            mode,
+        ),
+        Some(format!("\x1b[<2;{};{}M", zone_x + 2, zone_y + 1).into_bytes())
+    );
+
+    // 2. 落在 zone 外：回落到外层工作区 Pane 右键菜单。
+    right_click(&mut state, &geo, &config, inner.x + 1, inner.y + 1);
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("outer pane menu expected outside nested lx zone");
+    };
+    assert!(matches!(
+        menu.target,
+        OverlayTarget::Pane { pane, .. } if pane == first_pane
+    ));
+
+    // 3. 外层 Menu 打开期间再次右键 zone 内：关闭外层 Menu 并转发，不重开外层菜单。
+    right_click(&mut state, &geo, &config, click_col, click_row);
+    assert!(state.overlay.is_none());
+
+    // 4. 子进程退出备用屏后 zone 自动清除，再右键原 zone 位置恢复外层 Pane 菜单。
+    state
+        .pane_mut_anywhere(first_pane)
+        .expect("pane")
+        .terminal
+        .feed(b"\x1b[?1049l");
+    right_click(&mut state, &geo, &config, click_col, click_row);
+    let Some(Overlay::Menu(after_exit)) = state.overlay.as_ref() else {
+        panic!("outer pane menu expected after alt-screen exit");
+    };
+    assert!(matches!(
+        after_exit.target,
+        OverlayTarget::Pane { pane, .. } if pane == first_pane
+    ));
+}

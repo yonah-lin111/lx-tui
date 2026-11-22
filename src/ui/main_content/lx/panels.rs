@@ -75,6 +75,16 @@ impl InputGeom {
             && column < self.content_x.saturating_add(self.content_w)
     }
 
+    /// 输入框文本内容区矩形（绝对/窗格内屏幕坐标）。
+    pub(crate) fn rect(&self) -> Rect {
+        Rect::new(
+            self.content_x,
+            self.text_top,
+            self.content_w,
+            u16::try_from(self.visible).unwrap_or(u16::MAX),
+        )
+    }
+
     /// 单元格 →（视觉行索引，内容列）；行、列各自钳到可视区。
     pub(crate) fn cell(&self, column: u16, row: u16) -> (usize, u16) {
         let bottom = self

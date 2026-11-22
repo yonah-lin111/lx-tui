@@ -131,6 +131,7 @@ async fn run_loop(
 
     let mut last_size: Option<(u16, u16)> = None;
     let mut last_title: Option<String> = None;
+    let mut last_rc_zone: Option<Option<Rect>> = None;
 
     while !state.should_quit {
         let size = tui.terminal().size()?;
@@ -290,6 +291,7 @@ async fn run_loop(
             spinner_at = None;
         }
         sync_title(&mut last_title, state);
+        sync_right_click_zone(&mut last_rc_zone, state, screen);
         chat_streams.set_visible_panes(&geometry.rects);
 
         if dirty && last_draw.elapsed() >= FRAME_INTERVAL {
@@ -451,6 +453,7 @@ async fn run_loop(
     }
 
     reset_title();
+    reset_right_click_zone();
     // 停止并 reap 全部会话进程；与工作区同一有界等待与终态落库口径。
     let runtimes: Vec<String> = chat_streams.runtimes.sessions();
     for session in runtimes {
@@ -684,6 +687,64 @@ fn desired_title(state: &AppState) -> String {
 fn reset_title() {
     let mut stdout = std::io::stdout();
     let _ = crossterm::execute!(stdout, SetTitle(String::new()));
+}
+
+/// 计算嵌套 `lx` 需要外层转发右键的窗格相对区域：浮层打开时覆盖整屏，
+/// 否则仅在存在折叠芯片或可折叠文本选区时覆盖输入框内容区。
+pub(crate) fn desired_right_click_zone(state: &AppState, screen: Rect) -> Option<Rect> {
+    if state.overlay.is_some() {
+        return (!screen.is_empty()).then_some(screen);
+    }
+    let pane = state
+        .standalone_pane_id()
+        .and_then(|id| state.pane_anywhere(id))?;
+    let geom = ui::main_content::lx::input_geom(screen, &pane.lx)?;
+    let editor = pane.lx.active_editor();
+    let wants_right_click = editor.projection().has_tokens()
+        || (editor.preview_selection().is_none()
+            && editor
+                .text_selection_range()
+                .is_some_and(|(start, end)| editor.can_wrap_range(start..end)));
+    if wants_right_click {
+        let rect = geom.rect();
+        (!rect.is_empty()).then_some(rect)
+    } else {
+        None
+    }
+}
+
+/// 同步 `OSC 777;lx-rc;...` 给外层 `lx-tui` 终端窗格（仅在 `LX_TUI_PANE` 嵌套下发送）。
+fn sync_right_click_zone(last: &mut Option<Option<Rect>>, state: &AppState, screen: Rect) {
+    if std::env::var_os(crate::pty::LX_TUI_PANE_ENV).is_none() {
+        return;
+    }
+    let desired = desired_right_click_zone(state, screen);
+    if *last == Some(desired) {
+        return;
+    }
+    let seq = match desired {
+        Some(rect) => format!(
+            "\x1b]777;lx-rc;{},{},{},{}\x07",
+            rect.x, rect.y, rect.width, rect.height
+        ),
+        None => "\x1b]777;lx-rc;none\x07".to_string(),
+    };
+    use std::io::Write;
+    let mut stdout = std::io::stdout();
+    let _ = stdout.write_all(seq.as_bytes());
+    let _ = stdout.flush();
+    *last = Some(desired);
+}
+
+/// 退出嵌套 `lx` 时清除外层终端窗格的右键透传区。
+fn reset_right_click_zone() {
+    if std::env::var_os(crate::pty::LX_TUI_PANE_ENV).is_none() {
+        return;
+    }
+    use std::io::Write;
+    let mut stdout = std::io::stdout();
+    let _ = stdout.write_all(b"\x1b]777;lx-rc;none\x07");
+    let _ = stdout.flush();
 }
 
 /// 剔除 ASCII 控制字符，防止会话标题注入终端控制序列。

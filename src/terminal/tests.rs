@@ -256,3 +256,31 @@ fn responds_to_kitty_keyboard_query_and_maintains_mode_stack() {
     term.feed(b"\x1b[<u");
     assert!(!term.mode().intersects(TermMode::KITTY_KEYBOARD_PROTOCOL));
 }
+
+#[test]
+fn tracks_osc_777_lx_right_click_zone_and_clears_on_alt_screen_exit() {
+    let mut term = Terminal::new(80, 24);
+    assert_eq!(term.lx_right_click_zone(), None);
+
+    // 进入备用屏后解析矩形载荷。
+    term.feed(b"\x1b[?1049h\x1b]777;lx-rc;2,18,74,3\x07");
+    assert_eq!(term.lx_right_click_zone(), Some(Rect::new(2, 18, 74, 3)));
+
+    // 非法载荷（零宽高、缺段、非数字）必须忽略，保留当前有效区域。
+    term.feed(b"\x1b]777;lx-rc;2,18,0,3\x07");
+    term.feed(b"\x1b]777;lx-rc;2,18,74,0\x07");
+    term.feed(b"\x1b]777;lx-rc;2,18,bad,3\x07");
+    term.feed(b"\x1b]777;lx-rc;2,18,74\x07");
+    term.feed(b"\x1b]777;lx-rc;2,18,74,3,9\x07");
+    assert_eq!(term.lx_right_click_zone(), Some(Rect::new(2, 18, 74, 3)));
+
+    // `none` 清除。
+    term.feed(b"\x1b]777;lx-rc;none\x07");
+    assert_eq!(term.lx_right_click_zone(), None);
+
+    // 再次设置并在退出备用屏时自动清除。
+    term.feed(b"\x1b]777;lx-rc;0,0,80,24\x07");
+    assert_eq!(term.lx_right_click_zone(), Some(Rect::new(0, 0, 80, 24)));
+    term.feed(b"\x1b[?1049l");
+    assert_eq!(term.lx_right_click_zone(), None);
+}

@@ -200,6 +200,14 @@ fn lx_wrap_range_as_pasted_and_unwrap_paste_at_with_single_undo_and_selection_ce
     lx.drag_text_selection(2, 5);
     let (sel_start, sel_end) = lx.text_selection_range().expect("selection");
     assert!(lx.selection_contains_cell(0, 6, sel_start..sel_end));
+    assert!(
+        lx.selection_contains_cell(0, 40, sel_start..sel_end),
+        "trailing space on selected line in multi-line selection must count as selected"
+    );
+    assert!(
+        lx.selection_contains_cell(1, 40, sel_start..sel_end),
+        "trailing space on middle selected line must count as selected"
+    );
     assert!(!lx.selection_contains_cell(0, 0, sel_start..sel_end));
     assert!(!lx.selection_contains_cell(2, 40, sel_start..sel_end));
 

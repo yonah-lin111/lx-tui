@@ -13,6 +13,7 @@ use alacritty_terminal::term::{
 };
 use alacritty_terminal::vte::ansi::{CursorShape, Processor};
 use alacritty_terminal::vte::{Params, Parser, Perform};
+use ratatui::layout::Rect;
 
 /// 回滚缓冲行数。
 const SCROLLBACK_LINES: usize = 10_000;
@@ -64,10 +65,11 @@ pub enum WheelRouting {
     HostScroll,
 }
 
-/// 旁观解析器：只记录本批字节是否出现清屏（ED2），供 `feed` 决定丢弃回滚。
+/// 旁观解析器：记录清屏（ED2）与嵌套 `lx` 右键透传区 OSC，供 `feed` 消费。
 #[derive(Debug, Default)]
 struct ClearWatcher {
     erase_display: bool,
+    lx_rc_update: Option<Option<Rect>>,
 }
 
 impl Perform for ClearWatcher {
@@ -84,6 +86,33 @@ impl Perform for ClearWatcher {
             }
         }
     }
+
+    fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
+        let [b"777", b"lx-rc", payload] = params else {
+            return;
+        };
+        if *payload == b"none" {
+            self.lx_rc_update = Some(None);
+            return;
+        }
+        if let Some(rect) = parse_lx_rc_rect(payload) {
+            self.lx_rc_update = Some(Some(rect));
+        }
+    }
+}
+
+/// 解析 `OSC 777;lx-rc;x,y,w,h` 矩形载荷；仅接受非空矩形。
+fn parse_lx_rc_rect(payload: &[u8]) -> Option<Rect> {
+    let text = std::str::from_utf8(payload).ok()?;
+    let mut parts = text.split(',');
+    let x = parts.next()?.parse::<u16>().ok()?;
+    let y = parts.next()?.parse::<u16>().ok()?;
+    let w = parts.next()?.parse::<u16>().ok()?;
+    let h = parts.next()?.parse::<u16>().ok()?;
+    if parts.next().is_some() || w == 0 || h == 0 {
+        return None;
+    }
+    Some(Rect::new(x, y, w, h))
 }
 
 /// 单个窗格的终端仿真状态。
@@ -95,6 +124,7 @@ pub struct Terminal {
     events: Arc<Mutex<Vec<EmulatorEvent>>>,
     size: GridSize,
     title: Option<String>,
+    lx_right_click_zone: Option<Rect>,
 }
 
 impl Terminal {
@@ -125,16 +155,26 @@ impl Terminal {
             events,
             size,
             title: None,
+            lx_right_click_zone: None,
         }
     }
 
     /// 喂入 PTY 字节；返回需要写回 PTY 的响应（DSR/DA 等）。
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.clear_watcher.erase_display = false;
+        self.clear_watcher.lx_rc_update = None;
         self.clear_parser.advance(&mut self.clear_watcher, bytes);
         let erase_display = self.clear_watcher.erase_display;
+        let lx_rc_update = self.clear_watcher.lx_rc_update.take();
 
         self.parser.advance(&mut self.term, bytes);
+
+        if let Some(zone) = lx_rc_update {
+            self.lx_right_click_zone = zone;
+        }
+        if !self.term.mode().contains(TermMode::ALT_SCREEN) {
+            self.lx_right_click_zone = None;
+        }
 
         // alacritty 的 ED2 会把屏上内容推进回滚缓冲（xterm 是原位擦除），使 clear 后
         // 仍能向上翻出旧画面；主屏上按“清屏即清空”丢弃回滚，备用屏不动主屏历史。
@@ -182,6 +222,11 @@ impl Terminal {
     /// 程序通过 OSC 设置的标题。
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
+    }
+
+    /// 嵌套 `lx` 上报的右键透传区域（窗格内相对坐标）；仅备用屏有效。
+    pub fn lx_right_click_zone(&self) -> Option<Rect> {
+        self.lx_right_click_zone
     }
 
     /// 当前滚轮去向：鼠标上报优先，其次备用屏 alternate scroll，最后本地回滚。
