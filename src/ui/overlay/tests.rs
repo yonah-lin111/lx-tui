@@ -365,6 +365,48 @@ fn agent_remove_title_label_follows_binding_and_confirmation() {
     assert_eq!(menu_labels(menu), vec![text::MENU_CONFIRM_UNBIND]);
 }
 
+/// 选区与折叠芯片右键菜单不得复用粘贴措辞。
+#[test]
+fn selection_and_chip_menus_use_fold_wording() {
+    let state = AppState::demo();
+    let selection = Menu {
+        anchor: (0, 0),
+        target: OverlayTarget::PromptSelectionWrap { range: 0..5 },
+        commands: vec![
+            MenuCommand::WrapAsText,
+            MenuCommand::WrapAsCode,
+            MenuCommand::WrapAsLog,
+        ],
+        selected: 0,
+        confirming: false,
+    };
+    assert_eq!(menu_title(&state, &selection), "Fold");
+    assert_eq!(
+        menu_labels(&selection),
+        vec!["Fold as text", "Fold as code", "Fold as log"]
+    );
+
+    let chip = Menu {
+        anchor: (0, 0),
+        target: OverlayTarget::PromptPasteChip { raw_range: 0..5 },
+        commands: vec![MenuCommand::UnwrapPasteTag],
+        selected: 0,
+        confirming: false,
+    };
+    assert_eq!(menu_title(&state, &chip), "Folded");
+    assert_eq!(menu_labels(&chip), vec!["Remove tag"]);
+
+    let mut all = vec![menu_title(&state, &selection), menu_title(&state, &chip)];
+    all.extend(menu_labels(&selection).into_iter().map(str::to_string));
+    all.extend(menu_labels(&chip).into_iter().map(str::to_string));
+    for label in all {
+        assert!(
+            !label.to_ascii_lowercase().contains("paste"),
+            "右键菜单文案不得包含 paste: {label:?}"
+        );
+    }
+}
+
 #[test]
 fn unopened_worktree_menu_title_strips_prefix_and_falls_back_to_dir_name() {
     let state = AppState::demo();

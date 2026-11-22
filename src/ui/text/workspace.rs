@@ -493,9 +493,12 @@ pub const TEXT_PASTE_ACTION_TEXT: &str = "Paste text";
 pub const TEXT_PASTE_ACTION_CODE: &str = "Paste code";
 pub const TEXT_PASTE_ACTION_LOG: &str = "Paste log";
 pub const TEXT_PASTE_TOO_LARGE: &str = "too large to collapse";
-/// 选区包裹与 `[Pasted ...]` 芯片解包右键菜单文案。
-pub const MENU_TITLE_PASTE_WRAP: &str = "Wrap";
-pub const MENU_TITLE_PASTE_TAG: &str = "Pasted";
+/// 选区折叠与折叠芯片解包右键菜单文案；不复用粘贴面板措辞，避免与粘贴确认混淆。
+pub const MENU_TITLE_PASTE_WRAP: &str = "Fold";
+pub const MENU_FOLD_AS_TEXT: &str = "Fold as text";
+pub const MENU_FOLD_AS_CODE: &str = "Fold as code";
+pub const MENU_FOLD_AS_LOG: &str = "Fold as log";
+pub const MENU_TITLE_PASTE_TAG: &str = "Folded";
 pub const MENU_UNWRAP_PASTE_TAG: &str = "Remove tag";
 
 /// 字母快捷候选面板标题。

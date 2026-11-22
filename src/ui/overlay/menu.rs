@@ -277,9 +277,9 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
                         text::MENU_AGENT_CLOSE
                     }
                 }
-                MenuCommand::WrapAsText => text::TEXT_PASTE_ACTION_TEXT,
-                MenuCommand::WrapAsCode => text::TEXT_PASTE_ACTION_CODE,
-                MenuCommand::WrapAsLog => text::TEXT_PASTE_ACTION_LOG,
+                MenuCommand::WrapAsText => text::MENU_FOLD_AS_TEXT,
+                MenuCommand::WrapAsCode => text::MENU_FOLD_AS_CODE,
+                MenuCommand::WrapAsLog => text::MENU_FOLD_AS_LOG,
                 MenuCommand::UnwrapPasteTag => text::MENU_UNWRAP_PASTE_TAG,
             }
         })

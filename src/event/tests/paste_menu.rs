@@ -91,17 +91,24 @@ fn prompt_right_click_inside_and_outside_selection_routes_wrap_or_page_menu() {
             MenuCommand::WrapAsLog,
         ]
     );
+    let title = ui::overlay::menu_title(&state, menu);
+    assert_eq!(title, ui::text::MENU_TITLE_PASTE_WRAP);
+    assert_eq!(title, "Fold");
+    assert!(!title.to_ascii_lowercase().contains("paste"));
+    let labels = ui::overlay::menu_labels(menu);
     assert_eq!(
-        ui::overlay::menu_title(&state, menu),
-        ui::text::MENU_TITLE_PASTE_WRAP
-    );
-    assert_eq!(
-        ui::overlay::menu_labels(menu),
+        labels,
         vec![
-            ui::text::TEXT_PASTE_ACTION_TEXT,
-            ui::text::TEXT_PASTE_ACTION_CODE,
-            ui::text::TEXT_PASTE_ACTION_LOG,
+            ui::text::MENU_FOLD_AS_TEXT,
+            ui::text::MENU_FOLD_AS_CODE,
+            ui::text::MENU_FOLD_AS_LOG,
         ]
+    );
+    assert_eq!(labels, vec!["Fold as text", "Fold as code", "Fold as log"]);
+    assert!(
+        labels
+            .iter()
+            .all(|label| !label.to_ascii_lowercase().contains("paste"))
     );
     assert_eq!(
         update::prompt_selection_text(&state).as_deref(),
@@ -148,13 +155,17 @@ fn prompt_right_click_collapsed_and_expanded_chip_unwraps_to_original_text() {
     };
     assert!(matches!(menu.target, OverlayTarget::PromptPasteChip { .. }));
     assert_eq!(menu.commands, vec![MenuCommand::UnwrapPasteTag]);
-    assert_eq!(
-        ui::overlay::menu_title(&state, menu),
-        ui::text::MENU_TITLE_PASTE_TAG
-    );
-    assert_eq!(
-        ui::overlay::menu_labels(menu),
-        vec![ui::text::MENU_UNWRAP_PASTE_TAG]
+    let title = ui::overlay::menu_title(&state, menu);
+    assert_eq!(title, ui::text::MENU_TITLE_PASTE_TAG);
+    assert_eq!(title, "Folded");
+    assert!(!title.to_ascii_lowercase().contains("paste"));
+    let labels = ui::overlay::menu_labels(menu);
+    assert_eq!(labels, vec![ui::text::MENU_UNWRAP_PASTE_TAG]);
+    assert_eq!(labels, vec!["Remove tag"]);
+    assert!(
+        labels
+            .iter()
+            .all(|label| !label.to_ascii_lowercase().contains("paste"))
     );
     update::close_overlay(&mut state);
 

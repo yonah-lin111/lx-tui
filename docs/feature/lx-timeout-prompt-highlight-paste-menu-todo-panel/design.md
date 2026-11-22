@@ -14,9 +14,9 @@
 | 编号 | 议题 | 已确认结论 |
 |---|---|---|
 | D1 | 需求一「参考主 agent 的请求超时逻辑」的参考对象 | **选 A**：参考主流开源 Agent（`codex` / `opencode` / `openclaude`）的 LLM 请求超时、连接复用、保活、错误分类与重试退避逻辑。 |
-| D2 | 需求二 `&&&` / `+++` 内 `- xxx:` 高亮范围与配色 | **选 B + 仅预设字段**：在 `&&&` 和 `+++` 块内（围栏代码块外）**任意缩进层级**均生效，但**仅高亮内置预设字段名**（8 个：`Reference` / `Location` / `Description` / `Reproduction` / `Requirements` / `Expectations` / `Notes` / `Goal`，兼容半角 `:` 与全角 `：`）；样式采用与 `# Execute Task`（`Color::Yellow + BOLD`）同色系但**不加粗**的柔和黄色 `Style::default().fg(Color::Yellow)`。 |
+| D2 | 需求二 `&&&` / `+++` 内 `- xxx:` 高亮范围与配色 | **选 B + 仅预设字段 + 8 字段独立分色**：在 `&&&` 和 `+++` 块内（围栏代码块外）**任意缩进层级**均生效，**仅高亮 8 个内置预设字段名**（兼容半角 `:` 与全角 `：`），各字段采用独立 ANSI/256 色（无 `BOLD`、无 `Rgb`）：`Reference` 青（`Cyan`）、`Location` 亮蓝（`LightBlue`）、`Description` 天蓝（`Indexed(117)`）、`Reproduction` 亮红（`LightRed`）、`Requirements` 黄（`Yellow`）、`Expectations` 亮绿（`LightGreen`）、`Goal` 绿（`Green`）、`Notes` 淡紫（`Indexed(183)`）。 |
 | D3 | 需求三右键 `[Pasted xxx n line]` 的「移除」语义 | **选 A**：**移除包裹标签（解包还原原文）**——剥离 `<pasted-*>` 标签并以反转义后的原始正文原地替换，单步可 `Ctrl+Z` 撤销，无需二次确认。 |
-| D4 | 需求三选中文字右键菜单的条目与 Prompt 原菜单共存策略 | **选 A**：**语境切换菜单**。命中 `[Pasted ...]` 芯片时仅弹 `Remove tag`；存在有效文字选区时仅弹 3 个粘贴折叠包裹项（`Wrap as text` / `Wrap as code` / `Wrap as log`，不含 `Paste raw`）；无选区且未命中芯片时 Prompt 保持原页菜单、`lx` 保持原行为。 |
+| D4 | 需求三选中文字右键菜单的条目与 Prompt 原菜单共存策略 | **选 A + `Fold` 文案**：**语境切换菜单**。命中 `[Pasted ...]` 芯片时仅弹 `Folded` → `Remove tag`；存在有效文字选区时仅弹 `Fold` → `Fold as text` / `Fold as code` / `Fold as log`（不使用 `Paste`/`Pasted` 文案，不含 `Paste raw`）；无选区且未命中芯片时 Prompt 保持原页菜单、`lx` 保持原行为。 |
 | D5 | 需求四 Todo `@` 命令面板候选范围 | **选 A**：聚焦 Todo 类型（保留行首 `@` 触发与 `<type>: ` 插入语义），不接入文件/refDir/Skills/MCP 异步扫描；全面复用 `command_panel` 样式与键鼠交互。 |
 | D6 | 需求四 Todo `@` 命令面板顶栏 Tab 结构 | **选 A1**：顶栏与参考图同构，显示 `@Command  All · Built-in · Custom` 三个分类 Tab，支持 `←`/`→` 与鼠标点击切换 Tab，底栏显示 `↔ tab · ↑↓ select · ↵ confirm · esc close`。 |
 

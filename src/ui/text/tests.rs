@@ -97,6 +97,9 @@ fn user_visible_labels_are_clean_ascii() {
         TODO_TYPE_PANEL_BUILTIN,
         TODO_TYPE_PANEL_CUSTOM,
         MENU_TITLE_PASTE_WRAP,
+        MENU_FOLD_AS_TEXT,
+        MENU_FOLD_AS_CODE,
+        MENU_FOLD_AS_LOG,
         MENU_TITLE_PASTE_TAG,
         MENU_UNWRAP_PASTE_TAG,
     ] {
@@ -205,6 +208,24 @@ fn workspace_menu_copy_is_ws_abbreviated_english() {
         MENU_CONFIRM_SYNC_WS_TO_TERMINAL_CWD,
         "Confirm sync ws to terminal path"
     );
+}
+
+/// 选区折叠与折叠芯片解包右键菜单不得复用粘贴措辞。
+#[test]
+fn selection_and_chip_menu_labels_avoid_paste_wording() {
+    for label in [
+        MENU_TITLE_PASTE_WRAP,
+        MENU_FOLD_AS_TEXT,
+        MENU_FOLD_AS_CODE,
+        MENU_FOLD_AS_LOG,
+        MENU_TITLE_PASTE_TAG,
+        MENU_UNWRAP_PASTE_TAG,
+    ] {
+        assert!(
+            !label.to_ascii_lowercase().contains("paste"),
+            "右键菜单文案不得包含 paste: {label:?}"
+        );
+    }
 }
 
 /// Agents 归属标签固定 `[T{n} P{m}]`，入参为 0 基，展示为 1 基。
