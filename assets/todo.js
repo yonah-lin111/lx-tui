@@ -102,13 +102,13 @@ function setTodoError(message) {
 }
 
 function isTodoViewActive() {
-  const section = document.getElementById('view-todo');
+  const section = document.getElementById('view-todo-page');
   return !!section && section.classList.contains('active');
 }
 
 // 筛选/搜索/页码变化后回到内容顶部；手动 Refresh 保持当前滚动位置。
 function todoScrollToTop() {
-  const main = document.querySelector('#view-todo .todo-main');
+  const main = document.querySelector('#view-todo-page .todo-main');
   if (main) { main.scrollTop = 0; }
 }
 
@@ -582,7 +582,7 @@ function todoFocusFromHome(text) {
   // 旧的状态/优先级筛选会把目标条目藏掉，这里一并清空。
   if (todoSelects.status) { todoSelects.status.setValue(''); }
   if (todoSelects.priority) { todoSelects.priority.setValue(''); }
-  for (const btn of document.querySelectorAll('#view-todo .range-btn')) {
+  for (const btn of document.querySelectorAll('#view-todo-page .range-btn')) {
     const isCurrent = btn.dataset.range === 'all';
     btn.classList.toggle('active', isCurrent);
     btn.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
@@ -623,12 +623,12 @@ function initTodoDashboard() {
     });
   }
 
-  for (const btn of document.querySelectorAll('#view-todo .range-btn')) {
+  for (const btn of document.querySelectorAll('#view-todo-page .range-btn')) {
     btn.addEventListener('click', () => {
       const preset = btn.dataset.range || '7d';
       todoState.rangePreset = preset;
       todoState.page = 1;
-      for (const other of document.querySelectorAll('#view-todo .range-btn')) {
+      for (const other of document.querySelectorAll('#view-todo-page .range-btn')) {
         const isCurrent = other === btn;
         other.classList.toggle('active', isCurrent);
         other.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
@@ -691,7 +691,7 @@ function initTodoDashboard() {
     refreshBtn.addEventListener('click', () => loadTodoDashboard());
   }
 
-  for (const tabBtn of document.querySelectorAll('#view-todo .todo-tabs .provider-tab')) {
+  for (const tabBtn of document.querySelectorAll('#view-todo-page .todo-tabs .provider-tab')) {
     tabBtn.addEventListener('click', () => {
       todoState.activeTab = tabBtn.dataset.tab || 'todos';
       renderTodoTableSection();

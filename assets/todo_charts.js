@@ -205,7 +205,7 @@ function todoChartEnsureTooltip() {
     document.body.appendChild(todoChartTooltipNode);
   }
   if (!todoChartTooltipBound) {
-    const view = document.getElementById('view-todo');
+    const view = document.getElementById('view-todo-page');
     if (view) {
       todoChartTooltipBound = true;
       view.addEventListener('mouseleave', todoChartHideTooltip);

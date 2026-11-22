@@ -14,7 +14,25 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert_eq!(status(&ok), 200);
     let html = body(&ok);
     assert!(html.contains("General"), "tabs present");
-    assert!(html.contains("Commands"), "commands tab present");
+    assert!(
+        html.contains("id=\"tab-group-right-panel\"")
+            && html.contains("id=\"side-group-right-panel-children\"")
+            && html.contains("id=\"tab-prompt\"")
+            && html.contains("id=\"tab-todo\""),
+        "Right Panel groups the Prompt and Todo sub-tabs"
+    );
+    assert!(
+        !html.contains("id=\"tab-commands\"") && !html.contains("id=\"view-commands\""),
+        "standalone Commands tab replaced by the Prompt sub-tab"
+    );
+    assert!(
+        html.contains("id=\"view-prompt\"") && html.contains("id=\"actions-prompt\""),
+        "prompt view container"
+    );
+    assert!(
+        html.contains("id=\"view-todo\""),
+        "settings todo view container"
+    );
     assert!(html.contains("tab-model"), "model tab present");
     assert!(html.contains("view-model"), "model view container");
     assert!(html.contains("tab-provider"), "provider tab present");
@@ -83,7 +101,10 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         "settings view present"
     );
     assert!(html.contains("id=\"view-usage\""), "usage view present");
-    assert!(html.contains("id=\"view-todo\""), "todo view present");
+    assert!(
+        html.contains("id=\"view-todo-page\""),
+        "todo dashboard view present"
+    );
     assert!(
         html.contains("/web.css") && html.contains("/web.js"),
         "web shell assets linked"
@@ -787,7 +808,7 @@ async fn page_header_actions_fill_width_and_resizers() {
     // 保存入口统一到每个视图标题行右侧的全局操作条；页面内不再有独立保存按钮。
     for id in [
         "actions-general",
-        "actions-commands",
+        "actions-prompt",
         "actions-model",
         "actions-provider",
     ] {

@@ -479,6 +479,9 @@ html[data-theme="glass"] nav.side button.active {
   box-shadow: none;
   font-weight: 500;
 }
+/* Right Panel 分组：分组头保持标题字重，子 tab 在胶囊下保留缩进。 */
+html[data-theme="glass"] nav.side .side-group-toggle { color: var(--text); font-weight: 600; }
+html[data-theme="glass"] nav.side .side-sub-tab { padding-left: 22px; }
 html[data-theme="glass"] nav.side .seg-pill {
   top: 0;
   bottom: auto;

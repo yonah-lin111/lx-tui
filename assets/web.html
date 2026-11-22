@@ -198,7 +198,14 @@
         <button id="tab-general" class="active" onclick="showTab('general')">General</button>
         <button id="tab-sandbox" onclick="showTab('sandbox')">Sandbox</button>
         <button id="tab-openclaw" onclick="showTab('openclaw')">OpenClaw</button>
-        <button id="tab-commands" onclick="showTab('commands')">Commands</button>
+        <button id="tab-group-right-panel" type="button" class="side-group-toggle" aria-expanded="false" aria-controls="side-group-right-panel-children" onclick="toggleSideGroup('right-panel')">
+          Right Panel
+          <svg class="side-group-chevron" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>
+        </button>
+        <div id="side-group-right-panel-children" class="side-group-children" hidden>
+          <button id="tab-prompt" type="button" class="side-sub-tab" onclick="showTab('prompt')">Prompt</button>
+          <button id="tab-todo" type="button" class="side-sub-tab" onclick="showTab('todo')">Todo</button>
+        </div>
         <button id="tab-model" onclick="showTab('model')">Model</button>
         <button id="tab-provider" onclick="showTab('provider')">Provider</button>
         <button id="tab-mcp" onclick="showTab('mcp')">MCP</button>
@@ -278,27 +285,6 @@
                   <button type="button" class="ghost" onclick="openLogFolder()">Open folder</button>
                 </div>
               </div>
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>Todo Types</legend>
-            <p class="todo-type-hint">Type prefixes triggered by "-" at the start of a Todo item (saved to config/todo.json).</p>
-            <div class="todo-type-group">
-              <span class="todo-type-group-label">Built-in</span>
-              <div id="todo-type-builtins" class="todo-type-chips" aria-label="Built-in todo types"></div>
-            </div>
-            <div class="todo-type-group">
-              <span class="todo-type-group-label">Custom</span>
-              <div id="todo-type-custom" class="todo-type-chips" aria-label="Custom todo types"></div>
-            </div>
-            <div class="todo-type-add">
-              <label for="todo-type-name">Add custom type</label>
-              <div class="todo-type-add-row">
-                <input id="todo-type-name" type="text" autocomplete="off" maxlength="24" placeholder="e.g. perf" spellcheck="false">
-                <button id="todo-type-add" type="button" class="ghost">Add</button>
-              </div>
-              <div id="todo-type-palette" class="todo-type-palette" role="group" aria-label="Todo type color"></div>
-              <p id="todo-type-error" class="status error" role="alert" hidden></p>
             </div>
           </fieldset>
           <div class="actions">
@@ -494,13 +480,14 @@
           </fieldset>
         </section>
 
-        <section id="view-commands" class="view hidden">
+        <section id="view-prompt" class="view hidden">
           <div class="view-head">
-            <h2>Commands</h2>
-            <div id="actions-commands" class="view-actions"></div>
+            <h2>Prompt</h2>
+            <div id="actions-prompt" class="view-actions"></div>
           </div>
           <div class="commands-toolbar">
-            <label>Type</label>
+            <h3 class="view-section-title">Custom Commands</h3>
+            <label for="cmd-filter-select">Type</label>
             <div id="cmd-filter-select" class="select-host toolbar-select"></div>
             <button class="ghost" onclick="reloadCommands(true)">Reload</button>
             <span class="status" id="commands-status">Loading…</span>
@@ -570,6 +557,33 @@
               </div>
             </section>
           </div>
+        </section>
+
+        <section id="view-todo" class="view hidden">
+          <div class="view-head">
+            <h2>Todo</h2>
+          </div>
+          <fieldset>
+            <legend>Todo Types</legend>
+            <p class="todo-type-hint">Type prefixes triggered by "@" at the start of a Todo item (saved to config/todo.json).</p>
+            <div class="todo-type-group">
+              <span class="todo-type-group-label">Built-in</span>
+              <div id="todo-type-builtins" class="todo-type-chips" aria-label="Built-in todo types"></div>
+            </div>
+            <div class="todo-type-group">
+              <span class="todo-type-group-label">Custom</span>
+              <div id="todo-type-custom" class="todo-type-chips" aria-label="Custom todo types"></div>
+            </div>
+            <div class="todo-type-add">
+              <label for="todo-type-name">Add custom type</label>
+              <div class="todo-type-add-row">
+                <input id="todo-type-name" type="text" autocomplete="off" maxlength="24" placeholder="e.g. perf" spellcheck="false">
+                <button id="todo-type-add" type="button" class="ghost">Add</button>
+              </div>
+              <div id="todo-type-palette" class="todo-type-palette" role="group" aria-label="Todo type color"></div>
+              <p id="todo-type-error" class="status error" role="alert" hidden></p>
+            </div>
+          </fieldset>
         </section>
 
         <section id="view-model" class="view hidden">
@@ -1165,7 +1179,7 @@
     </div>
   </section>
 
-  <section id="view-todo" class="web-view" aria-label="Todo">
+  <section id="view-todo-page" class="web-view" aria-label="Todo">
     <div class="todo-shell">
       <section class="todo-controls" aria-label="Todo controls">
         <div class="range-group" role="group" aria-label="Date range">

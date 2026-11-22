@@ -1,4 +1,4 @@
-// ===== General: Todo Types =====
+// ===== Todo: Todo Types =====
 // 内置类型只读，自定义类型即时保存到 config/todo.json；调色板来自 /api/todo/types。
 let todoTypesState = null;
 let todoTypesPalette = [];

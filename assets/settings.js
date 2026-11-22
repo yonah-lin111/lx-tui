@@ -17,7 +17,53 @@ function api(path, options) {
   });
 }
 
+// ===== 侧栏分组：Right Panel 下的 Prompt / Todo 子 tab =====
+// 子 tab 折叠时把 active 挂回分组头，避免 .seg-pill 停在被隐藏的按钮上。
+const SIDE_GROUPS = {'right-panel': {tabs: ['prompt', 'todo']}};
+
+function sideGroupElements(name) {
+  return {
+    toggle: document.getElementById('tab-group-' + name),
+    children: document.getElementById('side-group-' + name + '-children')
+  };
+}
+
+function sideGroupExpanded(name) {
+  const {toggle} = sideGroupElements(name);
+  return !!toggle && toggle.getAttribute('aria-expanded') === 'true';
+}
+
+function syncSideGroupState(name) {
+  const {toggle, children} = sideGroupElements(name);
+  const group = SIDE_GROUPS[name];
+  if (!toggle || !children || !group) { return; }
+  const expanded = toggle.getAttribute('aria-expanded') === 'true';
+  children.hidden = !expanded;
+  const activeChild = group.tabs.some((key) => {
+    const tab = document.getElementById('tab-' + key);
+    return !!tab && tab.classList.contains('active');
+  });
+  toggle.classList.toggle('active', !expanded && activeChild);
+  toggle.classList.toggle('dirty', !expanded && group.tabs.some(
+    (key) => actionBars[key] && actionBars[key].isDirty()
+  ));
+  if (typeof syncSegmentPills === 'function') { syncSegmentPills(false); }
+}
+
+function setSideGroupExpanded(name, expanded) {
+  const {toggle} = sideGroupElements(name);
+  if (!toggle) { return; }
+  toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  syncSideGroupState(name);
+}
+
+function toggleSideGroup(name) {
+  setSideGroupExpanded(name, !sideGroupExpanded(name));
+}
+
 function showTab(name) {
+  // 旧书签 ?tab=commands 仍可直达 Prompt。
+  if (name === 'commands') { name = 'prompt'; }
   if (!TAB_KEYS.includes(name)) { return; }
   resetWebSearchReveals();
   if (typeof resetOpenClawTokenReveal === 'function') { resetOpenClawTokenReveal(); }
@@ -25,6 +71,14 @@ function showTab(name) {
     const active = key === name;
     document.getElementById('tab-' + key).classList.toggle('active', active);
     document.getElementById('view-' + key).classList.toggle('hidden', !active);
+  }
+  for (const [groupName, group] of Object.entries(SIDE_GROUPS)) {
+    // 程序化跳转（如保存失败）也必须展开分组，让激活的子 tab 可见。
+    if (group.tabs.includes(name)) {
+      setSideGroupExpanded(groupName, true);
+    } else {
+      syncSideGroupState(groupName);
+    }
   }
   if (name === 'model' || name === 'provider') {
     if (typeof modelsDraft === 'undefined' || modelsDraft === null) {
@@ -37,6 +91,7 @@ function showTab(name) {
   if (name === 'skills' && (typeof skillsState === 'undefined' || skillsState === null)) { loadSkills(); }
   if (name === 'sandbox' && (typeof sandboxState === 'undefined' || sandboxState === null)) { loadSandbox(); }
   if (name === 'openclaw' && (typeof openclawState === 'undefined' || openclawState === null)) { loadOpenClaw(); }
+  if (name === 'todo' && typeof loadTodoTypes === 'function') { loadTodoTypes(); }
   if (name === 'subagents') {
     if (typeof subagentsState === 'undefined' || subagentsState === null) {
       loadSubagents();
@@ -52,7 +107,7 @@ function showTab(name) {
 // 每个视图注册一个控制器（isDirty/save/reset），标题行右侧只有这一套按钮；
 // 页面内不再有其它保存入口。状态圆点：绿=已保存，白=未保存，红=保存失败，灰脉冲=保存中。
 const actionBars = {};
-const TAB_KEYS = ['general', 'sandbox', 'openclaw', 'commands', 'model', 'provider', 'mcp', 'skills', 'subagents'];
+const TAB_KEYS = ['general', 'sandbox', 'openclaw', 'prompt', 'todo', 'model', 'provider', 'mcp', 'skills', 'subagents'];
 let settingsSaving = false;
 let settingsFailed = false;
 function anySettingsDirty() {
@@ -157,6 +212,13 @@ function refreshActionBars() {
   for (const key of TAB_KEYS) {
     const tab = document.getElementById('tab-' + key);
     if (tab) { tab.classList.toggle('dirty', !!dirtyMap[key]); }
+  }
+  // 折叠状态下脏点汇总到分组头，展开后交还给实际子 tab。
+  for (const [name, group] of Object.entries(SIDE_GROUPS)) {
+    const toggle = document.getElementById('tab-group-' + name);
+    if (!toggle) { continue; }
+    const collapsed = toggle.getAttribute('aria-expanded') !== 'true';
+    toggle.classList.toggle('dirty', collapsed && group.tabs.some((key) => !!dirtyMap[key]));
   }
 }
 document.addEventListener('input', refreshActionBars);
@@ -837,9 +899,10 @@ function initSettingsView() {
     );
   }
   actionBars.general = createActionBar('actions-general', { isDirty: generalDirty, save: saveGeneral, reset: resetGeneral });
-  actionBars.commands = createActionBar('actions-commands', { isDirty: commandsDirty, save: saveCommand, reset: resetCommandEditor });
+  actionBars.prompt = createActionBar('actions-prompt', { isDirty: commandsDirty, save: saveCommand, reset: resetCommandEditor });
   initLoggingSelect();
   initCommandSelects();
   if (typeof initTodoTypes === 'function') { initTodoTypes(); }
+  syncSideGroupState('right-panel');
   return loadState();
 }

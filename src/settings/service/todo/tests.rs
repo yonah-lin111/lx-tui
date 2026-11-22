@@ -417,7 +417,7 @@ async fn todo_page_and_assets_are_wired() {
     assert_eq!(status(&page), 200);
     let html = body(&page);
     for needle in [
-        "id=\"view-todo\"",
+        "id=\"view-todo-page\"",
         "data-view=\"todo\"",
         "href=\"#/todo\"",
         "/todo.css",
