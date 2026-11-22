@@ -187,7 +187,7 @@ async fn run_compact(
     // 因此用「不可取消」通道。**必须同时持有 sender**：只留 receiver 会让
     // `watch::Receiver::changed()` 立刻返回，请求在发出前就被当成用户取消
     // （历史 bug：`summary request failed: cancelled`）。
-    let (_cancel_sender, cancel) = crate::chat::client::uncancellable();
+    let (cancel_sender, cancel) = crate::chat::client::uncancellable();
     let stream_log = crate::chat::client::StreamLog {
         kind: if request.kind.is_report() {
             "report"
@@ -198,17 +198,45 @@ async fn run_compact(
         session_id: Some(request.session_id.clone()),
         ..crate::chat::client::StreamLog::default()
     };
-    let outcome = crate::chat::client::run_stream_with_log(
-        &request.transport,
-        &request.base_url,
-        Some(request.api_key.as_str()),
-        std::time::Duration::from_millis(request.idle_timeout_ms),
-        chat_request,
-        &stream_log,
-        cancel,
-        |_| {},
+    let idle_timeout = std::time::Duration::from_millis(request.idle_timeout_ms);
+    let total_timeout = idle_timeout
+        .max(std::time::Duration::from_secs(300))
+        .saturating_mul(2);
+    let outcome = match tokio::time::timeout(
+        total_timeout,
+        crate::chat::client::run_stream_with_log(
+            &request.transport,
+            &request.base_url,
+            Some(request.api_key.as_str()),
+            idle_timeout,
+            chat_request,
+            &stream_log,
+            cancel,
+            |_| {},
+        ),
     )
-    .await;
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(_) => {
+            let _ = cancel_sender.send(true);
+            let what = if request.kind.is_report() {
+                "report"
+            } else {
+                "summary"
+            };
+            tracing::warn!(
+                target: "lx::agent::request",
+                session = %request.session_id,
+                kind = stream_log.kind,
+                timeout_ms = total_timeout.as_millis() as u64,
+                "compact stream exceeded total timeout budget"
+            );
+            return CompactOutcome::Failed {
+                message: format!("{what} request failed: timeout"),
+            };
+        }
+    };
     if outcome.stop != crate::chat::events::StopReason::Complete {
         let what = if request.kind.is_report() {
             "report"

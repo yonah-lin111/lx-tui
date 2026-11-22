@@ -19,6 +19,8 @@ use super::sse::{SseFrame, SseParser};
 use super::transport::tools::{TOOLS_UNSUPPORTED_CODE, is_tools_unsupported_status};
 use super::transport::{self, TransportRequest};
 
+mod retry;
+
 /// 一次流式请求的最终结果（恰好一个终态）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamOutcome {
@@ -116,11 +118,38 @@ impl StreamLog {
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// 首字节超时（TTFB）。
 const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(60);
-/// 最大重试次数：对齐 opencode（`schedule.recurs(10)`）。
-const MAX_RETRIES: u32 = 10;
-/// 指数退避基线与单次间隔上限：对齐 opencode 的 `exponential(2s)` + `spaced(10s)`。
-const RETRY_BASE_DELAY: Duration = Duration::from_secs(2);
-const RETRY_MAX_DELAY: Duration = Duration::from_secs(10);
+/// 非 2xx 错误体读取短超时，避免 5xx 挂住错误体空等 300s。
+const ERROR_BODY_TIMEOUT: Duration = Duration::from_secs(10);
+/// TCP Keep-Alive 探测间隔，避免长思考静默期被 NAT / 代理回收连接。
+const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
+/// 连接池空闲连接淘汰时长。
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// 进程级共享 HTTP 客户端：跨重试复用连接池与 TLS 会话，启用 TCP keepalive。
+fn shared_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .tcp_keepalive(Some(TCP_KEEPALIVE))
+                .pool_idle_timeout(Some(POOL_IDLE_TIMEOUT))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|error| format!("client build failed: {error}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+/// 生成退避抖动种子（仅用于打散并发重试，无需密码学随机）。
+fn backoff_seed(attempt: u32) -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    nanos ^ u64::from(attempt).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+}
 
 /// 执行一次流式请求。
 ///
@@ -223,6 +252,7 @@ pub async fn run_stream_with_log(
     );
     let mut deltas = Vec::new();
     let mut attempt = 0u32;
+    let mut timeout_retries = 0u32;
     let mut metrics = StreamStepMetrics::default();
     let stop = loop {
         if *cancel.borrow() {
@@ -233,7 +263,7 @@ pub async fn run_stream_with_log(
         }
         let attempt_started = Instant::now();
         let before = deltas.len();
-        let (reason, attempt_metrics) = stream_once(
+        let (reason, attempt_metrics, meta) = stream_once(
             &built,
             transport_kind,
             idle_timeout,
@@ -259,27 +289,32 @@ pub async fn run_stream_with_log(
         );
         // 只在“本响应零增量、零工具输入”时重试：已有 partial 说明请求已被接受，
         // 重试会导致重复内容；已出现工具输入说明可能有文件副作用，绝不重试。
-        let retryable = !*cancel.borrow() && can_retry(&deltas, &reason) && attempt < MAX_RETRIES;
+        let retryable = !*cancel.borrow()
+            && retry::should_retry_attempt(&deltas, &reason, &meta, attempt, timeout_retries);
         if !retryable {
             break reason;
         }
+        if matches!(&reason, StopReason::Failed { code } if code == "timeout") {
+            timeout_retries += 1;
+        }
         deltas.retain(|delta| !matches!(delta, ChatDelta::Finished { .. }));
         attempt += 1;
-        // 指数退避（2s、4s、8s，随后每次 10s），与 opencode 的节奏一致。
-        let backoff = RETRY_BASE_DELAY
-            .saturating_mul(1u32 << (attempt - 1).min(4))
-            .min(RETRY_MAX_DELAY);
+        // 指数退避 + ±20% 抖动，并与服务端 Retry-After 取最大值。
+        let backoff = retry::compute_retry_delay(attempt, meta.retry_after, backoff_seed(attempt));
         tracing::warn!(
             target: "lx::agent::request",
             request_id = %request_id,
             session = %log.session_str(),
             attempt,
+            timeout_retries,
             reason = reason.as_str(),
             backoff_ms = backoff.as_millis() as u64,
+            retry_after_ms = meta.retry_after.map(|d| d.as_millis() as u64),
             "agent request retrying"
         );
+        let deadline = tokio::time::Instant::now() + backoff;
         tokio::select! {
-            _ = tokio::time::sleep(backoff) => {}
+            _ = tokio::time::sleep_until(deadline) => {}
             _ = wait_cancel(&mut cancel) => {
                 tracing::debug!(
                     target: "lx::agent::request",
@@ -333,50 +368,6 @@ pub async fn run_stream_with_log(
     }
 }
 
-/// 本响应是否仍可安全重试：零增量、零工具输入，且错误属于临时故障。
-///
-/// `deltas` 是本次调用**累计**的增量（跨尝试累积），因此任一工具输入事件都会
-/// 永久关闭重试；`ResponseFinished` 也视为已产出内容（模型已给出结论）。
-fn can_retry(deltas: &[ChatDelta], reason: &StopReason) -> bool {
-    if deltas.iter().any(has_tool_input) {
-        return false;
-    }
-    let produced_content = deltas
-        .iter()
-        .any(|delta| !matches!(delta, ChatDelta::Finished { .. }));
-    if produced_content {
-        return false;
-    }
-    matches!(reason, StopReason::Failed { code } if is_transient(code))
-}
-
-/// 是否为工具输入类增量（Started/Delta/Ended）。
-fn has_tool_input(delta: &ChatDelta) -> bool {
-    matches!(
-        delta,
-        ChatDelta::ToolInputStarted { .. }
-            | ChatDelta::ToolInputDelta { .. }
-            | ChatDelta::ToolInputEnded { .. }
-    )
-}
-
-/// 错误码是否属于可安全重试的临时故障（连接失败/超时/限流/5xx）。
-fn is_transient(code: &str) -> bool {
-    if code == "timeout" || code == "connection failed" {
-        return true;
-    }
-    // 错误码形如 `http 503` 或 `http 503 · <detail>`：取状态码前缀。
-    if let Some(rest) = code.strip_prefix("http ")
-        && let Some(status) = rest
-            .split_whitespace()
-            .next()
-            .and_then(|token| token.parse::<u16>().ok())
-    {
-        return status == 429 || (500..=599).contains(&status);
-    }
-    false
-}
-
 /// 把 HTTP 失败归类成稳定错误码。
 ///
 /// 本轮请求带了 `tools` 且状态码属于能力类 4xx/501 时，错误码前缀明确为
@@ -422,7 +413,7 @@ async fn stream_once(
     log: &StreamLog,
     attempt: u32,
     attempt_started: Instant,
-) -> (StopReason, StreamStepMetrics) {
+) -> (StopReason, StreamStepMetrics, retry::AttemptMeta) {
     let mut capture = PayloadCapture::start(
         crate::logging::payload_enabled(),
         crate::logging::active_log_dir(),
@@ -438,7 +429,7 @@ async fn stream_once(
         },
     );
     let mut timing = StreamTiming::default();
-    let reason = stream_once_inner(
+    let (reason, meta) = stream_once_inner(
         built,
         transport_kind,
         idle_timeout,
@@ -463,7 +454,7 @@ async fn stream_once(
     };
     let error = (!matches!(reason, StopReason::Complete)).then(|| reason.as_str());
     capture.finish(error);
-    (reason, metrics)
+    (reason, metrics, meta)
 }
 
 /// 单次流尝试内的首个输出时刻与思考流特征。
@@ -511,23 +502,17 @@ async fn stream_once_inner(
     request_id: &str,
     capture: &mut PayloadCapture,
     timing: &mut StreamTiming,
-) -> StopReason {
-    let client = match reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-    {
+) -> (StopReason, retry::AttemptMeta) {
+    let client = match shared_http_client() {
         Ok(client) => client,
-        Err(error) => {
+        Err(code) => {
             tracing::warn!(
                 target: "lx::agent::request",
                 request_id,
-                code = %format!("client build failed: {error}"),
+                code = %code,
                 "agent http client build failed"
             );
-            return StopReason::Failed {
-                code: format!("client build failed: {error}"),
-            };
+            return (StopReason::Failed { code }, retry::AttemptMeta::default());
         }
     };
     let mut builder = client
@@ -556,7 +541,10 @@ async fn stream_once_inner(
                     code = %code,
                     "agent http request failed"
                 );
-                return StopReason::Failed { code };
+                return (
+                    StopReason::Failed { code },
+                    retry::AttemptMeta::default(),
+                );
             }
             Err(_) => {
                 tracing::warn!(
@@ -565,9 +553,12 @@ async fn stream_once_inner(
                     timeout_ms = first_byte_timeout.as_millis() as u64,
                     "agent http first byte timeout"
                 );
-                return StopReason::Failed {
-                    code: "timeout".into(),
-                };
+                return (
+                    StopReason::Failed {
+                        code: "timeout".into(),
+                    },
+                    retry::AttemptMeta::default(),
+                );
             }
         },
         _ = wait_cancel(cancel) => {
@@ -577,20 +568,30 @@ async fn stream_once_inner(
                 stage = "send",
                 "agent request cancelled"
             );
-            return StopReason::Cancelled;
+            return (StopReason::Cancelled, retry::AttemptMeta::default());
         }
     };
     let status = response.status();
     capture.response_status(status.as_u16());
     if !status.is_success() {
+        // 先提取重试相关响应头，再消费响应体（response.text() 会拿走 response 所有权）。
+        let headers = response.headers();
+        let mut meta = retry::AttemptMeta {
+            should_retry_header: retry::parse_should_retry(headers),
+            retry_after: retry::parse_retry_after(headers, std::time::SystemTime::now()),
+            quota_exhausted: false,
+        };
+        // 错误体使用短超时，避免 5xx 响应体挂起导致白等 300s。
+        let body_timeout = ERROR_BODY_TIMEOUT.min(idle_timeout);
         // 读取错误体用于诊断，但只取截断/脱敏后的一段说明（设计允许：错误体经裁剪
         // 后可进入 UI/DB，且不得含密钥——Key 只在 header）。
-        let raw_body = tokio::time::timeout(idle_timeout, response.text())
+        let raw_body = tokio::time::timeout(body_timeout, response.text())
             .await
             .ok()
             .and_then(Result::ok);
         if let Some(body) = raw_body.as_deref() {
             capture.response_body(body);
+            meta.quota_exhausted = retry::is_quota_exhausted(status.as_u16(), body);
         }
         let detail = raw_body
             .as_deref()
@@ -602,13 +603,16 @@ async fn stream_once_inner(
             request_id,
             status = status.as_u16(),
             tools_requested = built.tools_requested,
+            quota_exhausted = meta.quota_exhausted,
+            should_retry_header = ?meta.should_retry_header,
+            retry_after_ms = meta.retry_after.map(|d| d.as_millis() as u64),
             detail = %crate::logging::sanitize_text(
                 raw_body.as_deref().unwrap_or_default(),
                 2048
             ),
             "agent http error response"
         );
-        return StopReason::Failed { code };
+        return (StopReason::Failed { code }, meta);
     }
     // 逐 chunk 喂入 SSE 解析器。
     let mut stream = response.bytes_stream();
@@ -630,12 +634,15 @@ async fn stream_once_inner(
                         code = %code,
                         "agent stream read failed"
                     );
-                    return finalize_partial(
-                        decoder.as_mut(),
-                        deltas,
-                        StopReason::Failed { code },
-                        on_delta,
-                        timing,
+                    return (
+                        finalize_partial(
+                            decoder.as_mut(),
+                            deltas,
+                            StopReason::Failed { code },
+                            on_delta,
+                            timing,
+                        ),
+                        retry::AttemptMeta::default(),
                     );
                 }
                 Ok(None) => break,
@@ -646,14 +653,17 @@ async fn stream_once_inner(
                         timeout_ms = idle_timeout.as_millis() as u64,
                         "agent stream idle timeout"
                     );
-                    return finalize_partial(
-                        decoder.as_mut(),
-                        deltas,
-                        StopReason::Failed {
-                            code: "timeout".into(),
-                        },
-                        on_delta,
-                        timing,
+                    return (
+                        finalize_partial(
+                            decoder.as_mut(),
+                            deltas,
+                            StopReason::Failed {
+                                code: "timeout".into(),
+                            },
+                            on_delta,
+                            timing,
+                        ),
+                        retry::AttemptMeta::default(),
                     );
                 }
             },
@@ -664,12 +674,15 @@ async fn stream_once_inner(
                     stage = "stream",
                     "agent request cancelled"
                 );
-                return finalize_partial(
-                    decoder.as_mut(),
-                    deltas,
-                    StopReason::Cancelled,
-                    on_delta,
-                    timing,
+                return (
+                    finalize_partial(
+                        decoder.as_mut(),
+                        deltas,
+                        StopReason::Cancelled,
+                        on_delta,
+                        timing,
+                    ),
+                    retry::AttemptMeta::default(),
                 );
             }
         };
@@ -680,14 +693,17 @@ async fn stream_once_inner(
                 max_frame_bytes = MAX_FRAME_BYTES,
                 "agent stream frame exceeds size limit"
             );
-            return finalize_partial(
-                decoder.as_mut(),
-                deltas,
-                StopReason::Failed {
-                    code: "frame exceeds size limit".into(),
-                },
-                on_delta,
-                timing,
+            return (
+                finalize_partial(
+                    decoder.as_mut(),
+                    deltas,
+                    StopReason::Failed {
+                        code: "frame exceeds size limit".into(),
+                    },
+                    on_delta,
+                    timing,
+                ),
+                retry::AttemptMeta::default(),
             );
         }
         for frame in parser.take_frames() {
@@ -710,12 +726,15 @@ async fn stream_once_inner(
                         frame_bytes = frame.data.len(),
                         "agent stream frame decode failed"
                     );
-                    return finalize_partial(
-                        decoder.as_mut(),
-                        deltas,
-                        StopReason::Failed { code },
-                        on_delta,
-                        timing,
+                    return (
+                        finalize_partial(
+                            decoder.as_mut(),
+                            deltas,
+                            StopReason::Failed { code },
+                            on_delta,
+                            timing,
+                        ),
+                        retry::AttemptMeta::default(),
                     );
                 }
             }
@@ -740,12 +759,15 @@ async fn stream_once_inner(
                 frame_bytes = frame.data.len(),
                 "agent stream frame decode failed"
             );
-            return finalize_partial(
-                decoder.as_mut(),
-                deltas,
-                StopReason::Failed { code },
-                on_delta,
-                timing,
+            return (
+                finalize_partial(
+                    decoder.as_mut(),
+                    deltas,
+                    StopReason::Failed { code },
+                    on_delta,
+                    timing,
+                ),
+                retry::AttemptMeta::default(),
             );
         }
     }
@@ -762,9 +784,12 @@ async fn stream_once_inner(
             request_id,
             "agent stream ended with open tool input"
         );
-        return StopReason::Failed {
-            code: super::transport::tools::TOOL_INPUT_TRUNCATED_CODE.to_string(),
-        };
+        return (
+            StopReason::Failed {
+                code: super::transport::tools::TOOL_INPUT_TRUNCATED_CODE.to_string(),
+            },
+            retry::AttemptMeta::default(),
+        );
     }
     // 已有协议终态（finish_reason / message_stop / response.completed 等）则沿用；
     // 缺完成信号按设计视为中断/协议错误，不擅自标记完成。
@@ -772,7 +797,7 @@ async fn stream_once_inner(
         ChatDelta::Finished { reason } => Some(reason.clone()),
         _ => None,
     }) {
-        return reason;
+        return (reason, retry::AttemptMeta::default());
     }
     let reason = if decoder.has_completion() {
         StopReason::Complete
@@ -787,7 +812,7 @@ async fn stream_once_inner(
         reason = reason.as_str(),
         "agent stream eof"
     );
-    reason
+    (reason, retry::AttemptMeta::default())
 }
 
 /// 解码一帧并累计正文大小；新增量即时回调 `on_delta`（打字机效果）。
