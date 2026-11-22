@@ -496,6 +496,8 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
         .into_iter()
         .map(template_field)
         .collect();
+    // 与既有语义色必须互不撞色：`# Heading`/提及黄、`{title:}`/URL 青、`&&&` 边框 218。
+    let reserved = [Color::Yellow, Color::Cyan, Color::Indexed(218)];
     for (index, style) in field_styles.iter().enumerate() {
         assert!(
             !matches!(style.fg, Some(Color::Rgb(..))),
@@ -506,6 +508,14 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
             !style.add_modifier.contains(Modifier::BOLD),
             "预设字段标签不得加粗"
         );
+        let fg = style.fg.expect("预设字段标签必须有前景色");
+        assert!(
+            matches!(fg, Color::Indexed(_)),
+            "预设字段标签必须使用 256 色槽位：{fg:?}"
+        );
+        for clash in reserved {
+            assert_ne!(fg, clash, "预设字段标签不得与既有语义色撞色：{clash:?}");
+        }
         for other in &field_styles[index + 1..] {
             assert_ne!(
                 style.fg, other.fg,

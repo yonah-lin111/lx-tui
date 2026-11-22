@@ -194,6 +194,22 @@ fn scan_line(
         return tokens;
     }
     if let Some((prefix_end, kind)) = list_prefix(line) {
+        // 模板块内的预设字段标签：`- Requirements: …` 的项目符号、字段名与冒号共用同一字段色，
+        // 冒号之后仍走行内语法（保持 `@` 提及与行内代码的高亮）。
+        // 必须在常规项目符号成段之前判断，否则 `- ` 会先被当成 ListBullet 抢走。
+        if block.is_some_and(|info| info.role == markdown::BlockRole::Middle)
+            && kind == TokenKind::ListBullet
+            && line[..prefix_end].trim_start().starts_with('-')
+            && let Some((field_end, field_kind)) = preset_template_field_end(line, prefix_end)
+        {
+            push(
+                &mut tokens,
+                0..field_end,
+                TokenKind::TemplateField(field_kind),
+            );
+            scan_inline(line, field_end, &mut tokens);
+            return tokens;
+        }
         push(&mut tokens, 0..prefix_end, kind);
         // 任务列表：项目符号之后紧跟 `[ ]`/`[x]` 复选框，单独成段以便按状态分色。
         if matches!(kind, TokenKind::TaskOpen | TokenKind::TaskDone) {
@@ -203,21 +219,6 @@ fn scan_line(
                 scan_inline(line, checkbox_end, &mut tokens);
                 return tokens;
             }
-        }
-        // 模板块内的预设字段标签：`- Requirements: …` 的标签段单独成色，
-        // 冒号之后仍走行内语法（保持 `@` 提及与行内代码的高亮）。
-        if block.is_some_and(|info| info.role == markdown::BlockRole::Middle)
-            && kind == TokenKind::ListBullet
-            && line[..prefix_end].trim_start().starts_with('-')
-            && let Some((field_end, field_kind)) = preset_template_field_end(line, prefix_end)
-        {
-            push(
-                &mut tokens,
-                prefix_end..field_end,
-                TokenKind::TemplateField(field_kind),
-            );
-            scan_inline(line, field_end, &mut tokens);
-            return tokens;
         }
         scan_inline(line, prefix_end, &mut tokens);
         return tokens;

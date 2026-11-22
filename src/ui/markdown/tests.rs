@@ -295,32 +295,23 @@ fn template_preset_fields_highlight_inside_blocks() {
     let lines = summarize(doc);
     assert_eq!(
         lines[1],
-        vec![
-            (TokenKind::ListBullet, "- "),
-            (
-                TokenKind::TemplateField(TemplateFieldKind::Requirements),
-                "Requirements:"
-            ),
-        ],
-        "&&& 内顶层预设字段按字段分类着色"
+        vec![(
+            TokenKind::TemplateField(TemplateFieldKind::Requirements),
+            "- Requirements:"
+        )],
+        "&&& 内顶层预设字段：`- ` 与字段名同色"
     );
     assert_eq!(
         lines[2],
-        vec![
-            (TokenKind::ListBullet, "  - "),
-            (
-                TokenKind::TemplateField(TemplateFieldKind::Reference),
-                "Reference:"
-            ),
-        ],
-        "缩进的预设字段同样识别"
+        vec![(
+            TokenKind::TemplateField(TemplateFieldKind::Reference),
+            "  - Reference:"
+        )],
+        "缩进的预设字段同样识别，项目符号一起着色"
     );
     assert_eq!(
         lines[5],
-        vec![
-            (TokenKind::ListBullet, "- "),
-            (TokenKind::TemplateField(TemplateFieldKind::Goal), "Goal:"),
-        ],
+        vec![(TokenKind::TemplateField(TemplateFieldKind::Goal), "- Goal:")],
         "+++ 内预设字段同样识别"
     );
 }
@@ -349,13 +340,12 @@ fn template_preset_fields_are_distinguished_in_both_block_kinds() {
         let lines = summarize(&doc);
         for (index, (name, kind)) in fields.iter().enumerate() {
             let line = &lines[index + 1];
-            assert_eq!(line[0], (TokenKind::ListBullet, "- "));
             assert_eq!(
-                line[1].0,
+                line[0].0,
                 TokenKind::TemplateField(*kind),
                 "{start} 块内 {name} 应按字段分类着色"
             );
-            assert_eq!(line[1].1, format!("{name}:"));
+            assert_eq!(line[0].1, format!("- {name}:"), "`- ` 与字段名同色");
         }
     }
     assert_eq!(TemplateFieldKind::ALL.len(), fields.len());
@@ -365,13 +355,10 @@ fn template_preset_fields_are_distinguished_in_both_block_kinds() {
 fn template_preset_field_accepts_full_width_colon() {
     assert_eq!(
         summarize("&&& addTemplate --start\n- Reference：docs/a.md\n&&& addTemplate --end")[1],
-        vec![
-            (TokenKind::ListBullet, "- "),
-            (
-                TokenKind::TemplateField(TemplateFieldKind::Reference),
-                "Reference："
-            ),
-        ]
+        vec![(
+            TokenKind::TemplateField(TemplateFieldKind::Reference),
+            "- Reference："
+        )]
     );
 }
 
@@ -381,10 +368,9 @@ fn template_preset_field_keeps_inline_tokens_after_colon() {
         summarize("&&& addTemplate --start\n- Location: @src/main.rs `fn`\n&&& addTemplate --end")
             [1],
         vec![
-            (TokenKind::ListBullet, "- "),
             (
                 TokenKind::TemplateField(TemplateFieldKind::Location),
-                "Location:"
+                "- Location:"
             ),
             (TokenKind::FileMention, "@src/main.rs"),
             (TokenKind::Marker, "`"),
@@ -407,6 +393,17 @@ fn template_preset_field_requires_preset_name_and_dash_bullet() {
         kinds("- Requirements: foo"),
         vec![(TokenKind::ListBullet, "- ")],
         "块外不识别字段"
+    );
+    // 块内普通子项（非预设字段名）仍保持常规列表符号色。
+    assert_eq!(
+        summarize("&&& addTemplate --start\n  - sub\n&&& addTemplate --end")[1],
+        vec![(TokenKind::ListBullet, "  - ")],
+        "普通子项仍是 ListBullet"
+    );
+    assert_eq!(
+        summarize("&&& addTemplate --start\n- Custom: x\n&&& addTemplate --end")[1],
+        vec![(TokenKind::ListBullet, "- ")],
+        "自定义字段名仍是 ListBullet"
     );
 }
 

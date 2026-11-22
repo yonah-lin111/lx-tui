@@ -72,16 +72,18 @@ fn paints_markdown_styles() {
 
 #[test]
 fn template_preset_fields_render_distinct_colors_without_bold() {
-    let area = Rect::new(0, 0, 32, 8);
+    let area = Rect::new(0, 0, 32, 10);
     let prompt = prompt(
         32,
-        8,
+        10,
         concat!(
             "&&& addTemplate --start\n",
             "- Reference: a\n",
             "- Location: b\n",
-            "- Requirements: c\n",
-            "- Notes: d\n",
+            "- Description: c\n",
+            "- Requirements: d\n",
+            "- Notes: e\n",
+            "  - child\n",
             "&&& addTemplate --end",
         ),
     );
@@ -97,16 +99,26 @@ fn template_preset_fields_render_distinct_colors_without_bold() {
         }
         panic!("未找到 {needle:?}");
     };
-    // 不同预设字段各走一种独立配色，且都不加粗。
-    let expected: [(&str, Color); 4] = [
-        ("Reference:", Color::Cyan),
-        ("Location:", Color::LightBlue),
-        ("Requirements:", Color::Yellow),
+    // 不同预设字段各走一种独立配色；`- ` 项目符号与字段名、冒号同色且都不加粗。
+    let expected: [(&str, Color); 5] = [
+        ("Reference:", Color::Indexed(73)),
+        ("Location:", Color::Indexed(215)),
+        ("Description:", Color::Indexed(111)),
+        ("Requirements:", Color::Indexed(114)),
         ("Notes:", Color::Indexed(183)),
     ];
     for (needle, fg) in expected {
         let (x, y) = cell(&format!("- {needle}"));
         assert_eq!(buf[(x, y)].symbol(), "-", "{needle} 行首为项目符号");
+        assert_eq!(
+            buf[(x, y)].fg,
+            fg,
+            "{needle} 项目符号与字段标签同色（row={y}）"
+        );
+        assert!(
+            !buf[(x, y)].modifier.contains(Modifier::BOLD),
+            "{needle} 项目符号不得加粗"
+        );
         assert_eq!(
             buf[(x + 2, y)].fg,
             fg,
@@ -120,6 +132,20 @@ fn template_preset_fields_render_distinct_colors_without_bold() {
         assert_eq!(buf[(colon_x, y)].symbol(), ":", "{needle} 冒号位置");
         assert_eq!(buf[(colon_x, y)].fg, fg, "{needle} 冒号随标签同色");
     }
+    // 普通子项 `  - ` 不是预设字段，仍走黄色的 ListBullet。
+    let (child_x, child_y) = cell("  - child");
+    assert_eq!(buf[(child_x + 2, child_y)].symbol(), "-");
+    assert_eq!(
+        buf[(child_x + 2, child_y)].fg,
+        Color::Yellow,
+        "普通子项项目符号仍为 ListBullet 黄"
+    );
+    assert!(
+        buf[(child_x + 2, child_y)]
+            .modifier
+            .contains(Modifier::BOLD),
+        "普通子项项目符号仍加粗"
+    );
 }
 
 #[test]

@@ -702,18 +702,23 @@ pub fn markdown_refer_image() -> Style {
         .add_modifier(Modifier::UNDERLINED)
 }
 
-/// 模板块预设字段标签（`- Requirements:` 的字段名与冒号）：编辑器侧按字段独立分色。
+/// 模板块预设字段标签（`- Requirements:` 的项目符号、字段名与冒号）：编辑器侧按字段独立分色。
 ///
 /// 只用 ANSI/256 色的 `Indexed` 槽位且不加粗；不得改用阅读侧的 GitHub truecolor。
+/// 8 个字段按色相分离成一圈互不相同的浅色，避免相近字段被看成同一色：
+/// Teal / Apricot / Periwinkle / Coral / Sage / Pale Gold / Dusty Rose / Lilac。
+/// 同时刻意避开既有语义色——黄（`# Heading`、`@` 提及、列表符号）、青（`{title:}`、
+/// URL）、LightBlue 下划线（链接）、Indexed(208)（refer-folder）、Indexed(218)（`&&&` 边框）、
+/// Indexed(141)（`@ref/` 短引用）、LightGreen（refer-file）、LightMagenta（`+++` 边框）。
 pub fn template_field(kind: TemplateFieldKind) -> Style {
     let color = match kind {
-        TemplateFieldKind::Reference => Color::Cyan,
-        TemplateFieldKind::Location => Color::LightBlue,
-        TemplateFieldKind::Description => Color::Indexed(117),
-        TemplateFieldKind::Reproduction => Color::LightRed,
-        TemplateFieldKind::Requirements => Color::Yellow,
-        TemplateFieldKind::Expectations => Color::LightGreen,
-        TemplateFieldKind::Goal => Color::Green,
+        TemplateFieldKind::Reference => Color::Indexed(73),
+        TemplateFieldKind::Location => Color::Indexed(215),
+        TemplateFieldKind::Description => Color::Indexed(111),
+        TemplateFieldKind::Reproduction => Color::Indexed(203),
+        TemplateFieldKind::Requirements => Color::Indexed(114),
+        TemplateFieldKind::Expectations => Color::Indexed(222),
+        TemplateFieldKind::Goal => Color::Indexed(175),
         TemplateFieldKind::Notes => Color::Indexed(183),
     };
     Style::default().fg(color)
