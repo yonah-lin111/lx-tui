@@ -293,15 +293,51 @@ fn body_hover_has_no_tooltip_while_jump_and_collapse_do() {
 }
 
 #[test]
-fn drag_on_single_line_copies_text_and_anchors_toast_to_right_panel() {
+fn drag_on_single_line_keeps_highlight_until_ctrl_c_copies_with_right_panel_toast() {
     let (mut state, geo) = bound_prompt_state(
         PromptTodoBinding::Item("todo-copy".into()),
         vec![item_todo("todo-copy", "Ship feature", TodoStatus::Todo)],
         Rect::new(0, 0, 120, 30),
     );
+    let pane = state.active_tab().layout.focus();
+    update::focus_pane(&mut state, pane);
+    assert!(!state.prompt_focused(), "初始焦点在窗格，Prompt 未聚焦");
     let (text_x, body_y) = text_origin(&state, &geo, 0);
-    // 从 `S` 拖到 `p`（"Ship" 的最后一列）。
-    drag(&mut state, &geo, (text_x, body_y), (text_x + 3, body_y));
+
+    click(&mut state, &geo, text_x, body_y);
+    assert!(state.prompt_focused(), "按下 Todo 正文应聚焦 Prompt");
+    assert!(
+        state
+            .prompt_todo_selection
+            .as_ref()
+            .is_some_and(crate::app::prompt::TodoBarSelection::is_dragging)
+    );
+
+    send_mouse(
+        &mut state,
+        &geo,
+        MouseEventKind::Drag(MouseButton::Left),
+        text_x + 3,
+        body_y,
+    );
+    assert!(
+        state
+            .prompt_todo_selection
+            .as_ref()
+            .is_some_and(crate::app::prompt::TodoBarSelection::is_dragging)
+    );
+
+    send_mouse(
+        &mut state,
+        &geo,
+        MouseEventKind::Up(MouseButton::Left),
+        text_x + 3,
+        body_y,
+    );
+    assert!(
+        state.toast.is_none(),
+        "松开鼠标只结束拖拽并保留高亮，不得自动复制"
+    );
 
     let panel = geo.view.right_panel;
     assert_eq!(
@@ -312,8 +348,14 @@ fn drag_on_single_line_copies_text_and_anchors_toast_to_right_panel() {
         .prompt_todo_selection
         .as_ref()
         .expect("selection kept after mouse up");
+    assert!(!selection.is_dragging(), "松开后退出拖拽态");
     assert!(selection.range().is_some());
 
+    press_key(
+        &mut state,
+        &geo,
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+    );
     let toast = state.toast.as_ref().expect("copy toast");
     assert_eq!(
         toast.anchor,
@@ -325,6 +367,10 @@ fn drag_on_single_line_copies_text_and_anchors_toast_to_right_panel() {
         Some(crate::ui::text::TOAST_CLIPBOARD_TITLE)
     );
     assert_eq!(toast.message, copied_message("Ship"));
+    assert!(
+        state.prompt_todo_selection.is_some(),
+        "Ctrl+C 复制后保留高亮"
+    );
 }
 
 #[test]
@@ -353,13 +399,26 @@ fn drag_across_group_tree_excludes_connectors_from_copied_text() {
     // rows: 0=Step one, 1=cont（软折行）, 2=Done。整体拖选三行。
     drag(&mut state, &geo, (row0_x, row0_y), (row2_x + 3, row2_y));
 
+    assert!(state.toast.is_none(), "松开鼠标不自动复制");
+    assert!(
+        state
+            .prompt_todo_selection
+            .as_ref()
+            .is_some_and(|sel| !sel.is_dragging())
+    );
     assert_eq!(
         ui::right_panel::prompt::frame::prompt_todo_copy_text(geo.view.right_panel, &state)
             .as_deref(),
         Some("Step one\ncont\nDone"),
         "连接符 `┌─ / │ / └─` 与缩进不进入复制文本，硬换行保留"
     );
+    press_key(
+        &mut state,
+        &geo,
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+    );
     let toast = state.toast.as_ref().expect("copy toast");
+    assert_eq!(toast.anchor, Some(state.prompt.id()));
     assert_eq!(toast.message, copied_message("Step one\ncont\nDone"));
 }
 
@@ -374,12 +433,26 @@ fn drag_across_soft_wrapped_rows_joins_without_newline() {
     let (row0_x, row0_y) = text_origin(&state, &geo, 0);
     let (row1_x, row1_y) = text_origin(&state, &geo, 1);
     drag(&mut state, &geo, (row0_x, row0_y), (row1_x + 7, row1_y));
+    assert!(state.toast.is_none());
+    assert!(
+        state
+            .prompt_todo_selection
+            .as_ref()
+            .is_some_and(|sel| !sel.is_dragging())
+    );
     assert_eq!(
         ui::right_panel::prompt::frame::prompt_todo_copy_text(geo.view.right_panel, &state)
             .as_deref(),
         Some(text),
         "同一条目的软折行续行直接拼接，不插多余换行"
     );
+    press_key(
+        &mut state,
+        &geo,
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+    );
+    let toast = state.toast.as_ref().expect("copy toast");
+    assert_eq!(toast.message, copied_message(text));
 }
 
 #[test]
@@ -393,11 +466,25 @@ fn drag_across_cjk_wide_chars_copies_whole_glyphs() {
     // 拖到 `复` 的右侧续格：吸附回字符起始列，绝不切半个字。
     drag(&mut state, &geo, (text_x, body_y), (text_x + 3, body_y));
 
+    assert!(state.toast.is_none());
+    assert!(
+        state
+            .prompt_todo_selection
+            .as_ref()
+            .is_some_and(|sel| !sel.is_dragging())
+    );
     assert_eq!(
         ui::right_panel::prompt::frame::prompt_todo_copy_text(geo.view.right_panel, &state)
             .as_deref(),
         Some("修复")
     );
+    press_key(
+        &mut state,
+        &geo,
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER),
+    );
+    let toast = state.toast.as_ref().expect("copy toast");
+    assert_eq!(toast.message, copied_message("修复"));
 }
 
 #[test]
@@ -409,6 +496,9 @@ fn single_click_clears_selection_without_copying() {
     );
     let (text_x, body_y) = text_origin(&state, &geo, 0);
     click(&mut state, &geo, text_x, body_y);
+    assert!(state.prompt_focused());
+    // 尚未拖动出范围时按 Esc 不应消费按键，但应清理空锚点。
+    assert!(!update::has_visible_selection(&state));
     send_mouse(
         &mut state,
         &geo,
@@ -438,11 +528,20 @@ fn ctrl_and_cmd_c_copy_active_selection_and_esc_clears_it() {
             vec![item_todo("todo-key", "Ship feature", TodoStatus::Todo)],
             Rect::new(0, 0, 120, 30),
         );
+        let pane = state.active_tab().layout.focus();
+        update::focus_pane(&mut state, pane);
+        assert!(
+            !state.prompt_focused(),
+            "拖选前焦点位于主区窗格（如 Terminal）"
+        );
         let (text_x, body_y) = text_origin(&state, &geo, 0);
         drag(&mut state, &geo, (text_x, body_y), (text_x + 3, body_y));
-        state.toast = None;
+        assert!(
+            state.prompt_focused(),
+            "从非 Prompt 焦点起手拖选 Todo 栏应自动聚焦 Prompt"
+        );
+        assert!(state.toast.is_none(), "松开鼠标不自动复制");
 
-        update::focus_prompt(&mut state);
         press_key(&mut state, &geo, key);
         let toast = state.toast.as_ref().expect("copy toast");
         assert_eq!(toast.message, copied_message("Ship"));
@@ -461,6 +560,203 @@ fn ctrl_and_cmd_c_copy_active_selection_and_esc_clears_it() {
         assert!(state.prompt_todo_selection.is_none(), "Esc 清除 Todo 选区");
         assert!(state.toast.is_none());
     }
+}
+
+#[test]
+fn kept_selection_does_not_hijack_buttons_or_other_container_drags() {
+    let (mut state, geo) = bound_prompt_state(
+        PromptTodoBinding::Item("todo-no-hijack".into()),
+        vec![item_todo(
+            "todo-no-hijack",
+            "Ship feature",
+            TodoStatus::Todo,
+        )],
+        Rect::new(0, 0, 120, 30),
+    );
+    state.prompt.set_text("hello prompt");
+    let pane = state.active_tab().layout.focus();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("terminal pane")
+        .terminal
+        .feed(b"terminal output\r\n");
+
+    // 1. 拖选 Todo 正文并松开后保留高亮（!is_dragging），随后拖选 Prompt 正文不得被劫持。
+    let (text_x, body_y) = text_origin(&state, &geo, 0);
+    drag(&mut state, &geo, (text_x, body_y), (text_x + 3, body_y));
+    assert!(
+        state
+            .prompt_todo_selection
+            .as_ref()
+            .is_some_and(|sel| !sel.is_dragging())
+    );
+    let main = ui::right_panel::prompt::frame::prompt_main_rect(geo.view.right_panel, &state);
+    drag(&mut state, &geo, (main.x, main.y), (main.x + 4, main.y));
+    assert!(state.prompt_todo_selection.is_none());
+    assert_eq!(
+        update::prompt_selection_text(&state).as_deref(),
+        Some("hello")
+    );
+
+    // 2. 再次拖选 Todo 正文并保留高亮，随后拖选 Terminal 窗格不得被劫持。
+    drag(&mut state, &geo, (text_x, body_y), (text_x + 3, body_y));
+    assert!(state.prompt_todo_selection.is_some());
+    let term_inner = pane_inner(&geo, pane);
+    drag(
+        &mut state,
+        &geo,
+        (term_inner.x, term_inner.y),
+        (term_inner.x + 7, term_inner.y),
+    );
+    assert!(state.prompt_todo_selection.is_none());
+    assert_eq!(
+        update::terminal_selection_text(&state, pane).as_deref(),
+        Some("terminal")
+    );
+
+    // 3. 鼠标上报模式终端：即使直接发 Drag / Up 也不得被已结束的 Todo 选区拦截。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("terminal pane")
+        .terminal
+        .feed(b"\x1b[?1000h\x1b[?1002h\x1b[?1006h");
+    drag(&mut state, &geo, (text_x, body_y), (text_x + 3, body_y));
+    assert!(
+        state
+            .prompt_todo_selection
+            .as_ref()
+            .is_some_and(|sel| !sel.is_dragging())
+    );
+    let mut dirty = false;
+    let mut sessions = HashMap::new();
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Up(MouseButton::Left),
+            term_inner.x + 1,
+            term_inner.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &desktop_config(),
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert!(dirty, "鼠标上报终端收到 Up 应正常处理而非被静默吞掉");
+    assert!(state.toast.is_none());
+
+    // 4. 保留高亮时点击 `[↗]` 正常跳转并清选区，不被劫持。
+    let jump = ui::right_panel::prompt::frame::prompt_todo_jump_rect(geo.view.right_panel, &state)
+        .expect("jump rect");
+    click(&mut state, &geo, jump.x, jump.y);
+    send_mouse(
+        &mut state,
+        &geo,
+        MouseEventKind::Up(MouseButton::Left),
+        jump.x,
+        jump.y,
+    );
+    assert_eq!(state.right_tab, RightTab::Todo);
+    assert!(state.prompt_todo_selection.is_none());
+
+    // 5. 切回 Prompt，保留高亮时点击 `[▼]` 正常折叠并清选区，不被劫持。
+    assert!(update::select_right_tab(&mut state, RightTab::Prompt));
+    drag(&mut state, &geo, (text_x, body_y), (text_x + 3, body_y));
+    let collapse =
+        ui::right_panel::prompt::frame::prompt_todo_collapse_rect(geo.view.right_panel, &state)
+            .expect("collapse rect");
+    click(&mut state, &geo, collapse.x, collapse.y);
+    send_mouse(
+        &mut state,
+        &geo,
+        MouseEventKind::Up(MouseButton::Left),
+        collapse.x,
+        collapse.y,
+    );
+    assert!(state.prompt_owner().prompt_panel.todo_collapsed);
+    assert!(state.prompt_todo_selection.is_none());
+}
+
+#[test]
+fn clicking_divider_clears_kept_selection_while_scrollbar_drag_keeps_it() {
+    let mut todos = Vec::new();
+    for idx in 0..8 {
+        let mut r = TodoRecord::new_on(
+            "2026-11-18",
+            format!("Member {idx}"),
+            TodoStatus::Todo,
+            TodoPriority::P1,
+            idx,
+        )
+        .with_group_id(Some("tgrp-scroll-sel".into()));
+        r.id = format!("ms-{idx}");
+        todos.push(r);
+    }
+    let (mut state, geo) = bound_prompt_state(
+        PromptTodoBinding::Group("tgrp-scroll-sel".into()),
+        todos,
+        Rect::new(0, 0, 120, 14),
+    );
+    let (text_x, body_y) = text_origin(&state, &geo, 0);
+    drag(&mut state, &geo, (text_x, body_y), (text_x + 5, body_y));
+    assert!(
+        state
+            .prompt_todo_selection
+            .as_ref()
+            .is_some_and(|sel| !sel.is_dragging())
+    );
+
+    // 拖滚动条 thumb 必须滚动列表而不被 Todo 选区劫持，且保留选区。
+    let bar = ui::right_panel::prompt::frame::prompt_todo_scrollbar(geo.view.right_panel, &state)
+        .expect("scrollbar");
+    drag(
+        &mut state,
+        &geo,
+        (bar.thumb.x, bar.thumb.y),
+        (bar.thumb.x, bar.track.bottom() - 1),
+    );
+    assert!(state.prompt_owner().prompt_panel.todo_scroll > 0);
+    assert!(state.prompt_todo_scroll_drag.is_none());
+    assert!(state.prompt_todo_selection.is_some(), "滚动条拖拽保留选区");
+    assert!(state.toast.is_none());
+
+    // 点滚动条轨道跳转到顶部同样保留选区。
+    click(&mut state, &geo, bar.track.x, bar.track.y);
+    send_mouse(
+        &mut state,
+        &geo,
+        MouseEventKind::Up(MouseButton::Left),
+        bar.track.x,
+        bar.track.y,
+    );
+    assert_eq!(state.prompt_owner().prompt_panel.todo_scroll, 0);
+    assert!(state.prompt_todo_selection.is_some(), "轨道点击保留选区");
+
+    // 点击分割线非按钮处（如标题位置）清除残留选区。
+    let split = ui::right_panel::prompt::frame::prompt_split(geo.view.right_panel, &state);
+    let divider = split.todo_divider.expect("todo divider");
+    click(&mut state, &geo, divider.x + 2, divider.y);
+    assert!(
+        state.prompt_todo_selection.is_none(),
+        "点击分割线非正文区应清除残留选区"
+    );
+}
+
+#[test]
+fn undragged_press_in_todo_bar_does_not_consume_escape() {
+    let (mut state, geo) = bound_prompt_state(
+        PromptTodoBinding::Item("todo-esc".into()),
+        vec![item_todo("todo-esc", "Ship feature", TodoStatus::Todo)],
+        Rect::new(0, 0, 120, 30),
+    );
+    let (text_x, body_y) = text_origin(&state, &geo, 0);
+    click(&mut state, &geo, text_x, body_y);
+    assert!(state.prompt_todo_selection.is_some());
+    assert!(!update::escape_clear_selection(&mut state));
+    assert!(
+        state.prompt_todo_selection.is_none(),
+        "未拖出范围的空锚点在 Esc 时被顺带清理但不消费 Esc"
+    );
 }
 
 #[test]

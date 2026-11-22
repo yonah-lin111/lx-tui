@@ -573,7 +573,9 @@ pub(crate) fn handle_mouse_down_left(
         mouse.column,
         mouse.row,
     ) {
-        // 底部固定 Todo 栏正文：开始一次正文拖选（单击未拖动时在松开阶段清除，绝不跳转）。
+        // 底部固定 Todo 栏正文：开始一次正文拖选（单击未拖动时在松开阶段清除，绝不跳转）；
+        // 同时聚焦 Prompt 容器，确保后续 Ctrl/Cmd+C 路由到 Routed::Copy 而非穿透到终端。
+        update::focus_prompt(state);
         update::clear_selection(state);
         update::begin_prompt_todo_selection(state, pos);
         *dirty = true;
@@ -583,7 +585,10 @@ pub(crate) fn handle_mouse_down_left(
         mouse.column,
         mouse.row,
     ) {
-        // 底部固定 Todo 栏分割线/失效占位/滚动条槽：吞掉点击，不穿透上方区域。
+        // 底部固定 Todo 栏分割线/失效占位/滚动条槽：吞掉点击，不穿透上方区域，并清除残留选区。
+        if state.prompt_todo_selection.take().is_some() {
+            *dirty = true;
+        }
     } else if ui::right_panel::prompt::frame::prompt_recent_close_at(
         view.right_panel,
         state,

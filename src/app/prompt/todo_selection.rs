@@ -30,6 +30,7 @@ pub struct TodoBarSelection {
     binding: PromptTodoBinding,
     anchor: TodoTextPos,
     cursor: TodoTextPos,
+    dragging: bool,
 }
 
 impl TodoBarSelection {
@@ -39,6 +40,7 @@ impl TodoBarSelection {
             binding,
             anchor,
             cursor: anchor,
+            dragging: true,
         }
     }
 
@@ -50,6 +52,16 @@ impl TodoBarSelection {
     /// 拖动端点扩展到新的正文位置。
     pub fn drag(&mut self, cursor: TodoTextPos) {
         self.cursor = cursor;
+    }
+
+    /// 鼠标松开：结束拖动，选区保留。
+    pub fn finish(&mut self) {
+        self.dragging = false;
+    }
+
+    /// 是否仍处于按住拖动状态。
+    pub fn is_dragging(&self) -> bool {
+        self.dragging
     }
 
     /// 规范化后的包含范围（左上 -> 右下）；单击未拖动时为 None。

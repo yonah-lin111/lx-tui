@@ -215,6 +215,13 @@ pub fn stop_active_selection_drags(state: &mut AppState) {
     end_selection_drag(state);
     let _ = end_lx_selection_drag(state);
     let _ = end_terminal_selection_drag(state);
+    if let Some(selection) = state.prompt_todo_selection.as_mut() {
+        if selection.range().is_some() {
+            selection.finish();
+        } else {
+            state.prompt_todo_selection = None;
+        }
+    }
     if state.prompt.is_preview_dragging() {
         state.prompt.finish_preview_selection();
     }
@@ -353,7 +360,9 @@ pub fn has_visible_selection(state: &AppState) -> bool {
     if right_visible {
         match state.right_tab {
             crate::app::state::RightTab::Prompt => {
-                if super::active_prompt_todo_selection(state).is_some() {
+                if super::active_prompt_todo_selection(state)
+                    .is_some_and(|selection| selection.range().is_some())
+                {
                     return true;
                 }
                 if super::prompt_tree_mode(state) {

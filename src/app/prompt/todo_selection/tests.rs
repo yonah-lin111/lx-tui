@@ -30,6 +30,26 @@ fn selection(anchor: (usize, u16), cursor: (usize, u16)) -> TodoBarSelection {
 }
 
 #[test]
+fn begin_sets_dragging_and_finish_keeps_range_and_text() {
+    let layout = rows_layout(vec![("Ship feature", true)]);
+    let mut picked = TodoBarSelection::begin(
+        PromptTodoBinding::Item("todo-1".into()),
+        TodoTextPos::new(0, 0),
+    );
+    assert!(picked.is_dragging());
+    picked.drag(TodoTextPos::new(0, 3));
+    assert!(picked.is_dragging());
+
+    picked.finish();
+    assert!(!picked.is_dragging());
+    assert_eq!(
+        picked.range(),
+        Some((TodoTextPos::new(0, 0), TodoTextPos::new(0, 3)))
+    );
+    assert_eq!(selection_text(&layout, &picked).as_deref(), Some("Ship"));
+}
+
+#[test]
 fn single_row_selection_copies_only_text_columns() {
     let layout = rows_layout(vec![("Ship feature", true)]);
     let picked = selection((0, 0), (0, 3));

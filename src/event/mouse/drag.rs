@@ -50,7 +50,11 @@ pub(crate) fn handle_mouse_drag(
         *dirty = true;
         return;
     }
-    if state.prompt_todo_selection.is_some() {
+    if state
+        .prompt_todo_selection
+        .as_ref()
+        .is_some_and(crate::app::prompt::TodoBarSelection::is_dragging)
+    {
         // Prompt 底部 Todo 栏正文拖选：越界坐标夹到可见正文边界，连接符列吸附到正文列。
         let pos = ui::right_panel::prompt::frame::prompt_todo_text_pos_clamped(
             view.right_panel,
@@ -673,16 +677,23 @@ pub(crate) fn handle_mouse_up_left(
         *dirty = true;
         return;
     }
-    // Prompt 底部 Todo 栏正文拖选松开：非空选区立即复制并保留高亮（右栏 toast）；
-    // 单击（未拖出范围）只清空选区，不复制也不跳转。
-    if state.prompt_todo_selection.is_some() {
-        let anchor = state.prompt.id();
+    // Prompt 底部 Todo 栏正文拖选松开：结束拖动；非空选区保留高亮供 Ctrl/Cmd+C 复制
+    // （不在松开时自动复制），单击或空选区直接清除。
+    if state
+        .prompt_todo_selection
+        .as_ref()
+        .is_some_and(crate::app::prompt::TodoBarSelection::is_dragging)
+    {
         if state.overlay.is_some() {
             state.prompt_todo_selection = None;
         } else {
-            match ui::right_panel::prompt::frame::prompt_todo_copy_text(view.right_panel, state) {
-                Some(text) => super::hit::copy_with_toast(state, &text, Some(anchor)),
-                None => state.prompt_todo_selection = None,
+            if let Some(selection) = state.prompt_todo_selection.as_mut() {
+                selection.finish();
+            }
+            if ui::right_panel::prompt::frame::prompt_todo_copy_text(view.right_panel, state)
+                .is_none()
+            {
+                state.prompt_todo_selection = None;
             }
         }
         *dirty = true;
@@ -939,6 +950,10 @@ pub(crate) fn handle_mouse_up_left(
                 update::toggle_lx_card(state, pane, card);
             }
         }
+    }
+    if ui::right_panel::prompt::frame::prompt_todo_copy_text(view.right_panel, state).is_some() {
+        *dirty = true;
+        return;
     }
     update::clear_selection(state);
     *dirty = true;
