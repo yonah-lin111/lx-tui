@@ -1,9 +1,9 @@
 # 验证报告：lx Agent 系统提示词表达优化（`->` 逻辑链路与字符布局图）
 
-> 状态：**CLI 实机与隔离库全量审计通过，待用户确认合并入 `dev`**
+> 状态：**CLI 实机与补充需求复验全部通过，待用户确认合并入 `dev`**
 >
 > 验证分支：`feat/lx-prompt-arrow-and-layout`
-> 验证基线提交：`3f1cf01e test(chat): cover arrow chain and layout sketch prompt rules`
+> 验证基线提交：`97a083b feat(ui): right-align code block language next to flush copy button`（含首轮 `3f1cf01e` 及补充需求 `d5dd425`、`97a083b`）
 > 验证日期：2026-11-23
 > 设计与任务文档：[`design.md`](design.md) / [`task.md`](task.md)
 > 验证工作区：`/Users/yonah/projects/agent/lx-tui/.worktrees/lx-prompt-arrow-and-layout`
@@ -297,3 +297,61 @@
    这两项均属于 LLM 非确定性排版微差，整体可读性、对齐与 `>` 箭头纪律均已稳定达标，无需继续加长系统提示词以免增加固定 token 成本。
 3. **验证过程注记**：首次带仓库专有词（`user_version` / `PRAGMA integrity_check`）的 V03 与未限范围的 V07 触发了模型主动全仓核查而达到 120s/180s 壳层超时，随后分别改为通用架构提问（V03）与精确行范围调研（V07）顺利跑通；这两次中途会话同样落入 worktree 隔离库并纳入 V09 审计。
 4. **隔离库清理提示**：后续若合并 `feat/lx-prompt-arrow-and-layout` 并删除 `.worktrees/lx-prompt-arrow-and-layout`，请按 `AGENTS.md` 同步删除隔离库 `~/.lx-t-dev/db/worktrees/lx-prompt-arrow-and-layout-ccc760eb/`。
+
+---
+
+## 4. 补充需求复验（不嵌套 MD 代码块 + 代码块语言邻接复制按钮且按钮贴右缘）
+
+基于最新提交 `d5dd425` 与 `97a083b` 重新编译 `./target/debug/lx-tui`，针对补充需求新增 **V10–V12** 独立验证项：
+
+### V10 — 逻辑流图纯文本输出（不嵌套 Markdown 围栏代码块）
+
+- **输入内容**：
+  `无需查看当前仓库代码，请说明缓存读取（Cache-Aside）的执行流转：先查 Redis 缓存，命中直接返回；未命中则查数据库，回填缓存后返回。`
+- **验证步骤**：
+  1. 重新编译 `./target/debug/lx-tui` 后执行 `./target/debug/lx-tui exec --json --color never "<输入>"`（默认模型）；
+  2. 检查输出正文是否直接使用纯文本呈现多行流图、是否完全不含 ```` ``` ```` 围栏代码块，以及箭头字形与 `►`/`&gt;` 情况。
+- **期望结果**：
+  - 退出码 `0`；
+  - 输出中直接以纯文本呈现行内 `->` 链路、`Step 1 / Step 2 / Step 3`、`│` + `▼`、`(choose one)`、`├─>` / `└─>`，**不使用任何 ```` ``` ```` 围栏代码块包裹**；
+  - 零 `►`、零 `&gt;`。
+- **实际结果**：✅ **PASS（附 1 处缩进观察）**（会话 `sess-18eaaf02a0153218-0`）
+  - 回复正文完全不含任何 ```` ``` ```` 围栏代码块，直接输出纯文本流图（含 `Step 1..3`、`│`/`▼`、`├─>`/`└─>`、行内 `->` 链路），零 `►`、零 `&gt;`；
+  - 轻微观察：二级嵌套分支 `└─> [未命中]` 下方的续行 `        │` 缩进了 8 列（大于 4 列），顶层主干 `  │` / `  ├─>` / `  └─>` 保持 2 列。
+
+---
+
+### V11 — 字符布局改版图 + 降级分支流纯文本输出（不嵌套 MD 代码块、全行缩进 < 4 列）
+
+- **输入内容**：
+  `只做方案设计（不改任何代码、不读仓库文件）：请帮我设计一个底部状态栏布局改版方案。改版前左侧是分支名 main、右侧是 [Sync]；改版后把 [Sync] 移到左侧紧跟分支名，右侧改为只读标签 saved。`
+- **验证步骤**：
+  1. 执行 `./target/debug/lx-tui exec --json --color never "<输入>"`（默认模型）；
+  2. 检查完整回复正文是否完全不含 ```` ``` ```` 围栏代码块、单线框 `Before`/`After` 布局图与下方分支流是否全部保持 `< 4` 列前导缩进，且无 `►` 与 `&gt;`。
+- **期望结果**：
+  - 退出码 `0`；
+  - 直接以纯文本输出 `Before` 与 `After` 单线框字符图（`┌ ┐ └ ┘ ─ │`）及 `Step 1 / Step 2` `│` + `▼` + `├─>`/`└─>` 响应式降级流图；
+  - 全文 **0 处 ```` ``` ```` 围栏代码块**、**0 处 `>= 4` 空格前导缩进**、零 `►`、零 `&gt;`。
+- **实际结果**：✅ **PASS**（会话 `sess-18eaaf218cb78170-0`）
+  - 完整回复零 ```` ``` ```` 围栏代码块、零 `>= 4` 空格缩进行、零 `►`、零 `&gt;`；
+  - 精确输出纯文本 55 列单线框 `Before` / `After` 字符图及 2 空格主干的 `Step 1 -> Step 2` 降级分支流。
+
+---
+
+### V12 — Markdown 代码块头部重排（`<lang> [❐]` 贴右缘无尾随空格 + 点击命中与纯文本不误判代码块）
+
+- **输入内容**：
+  - 宽/窄/极窄宽度（`30` / `24` / `20` / `10` / `7` / `6` / `5` / `4` / `1..=3`）的带语言、无语言、缩进及含控制/零宽字符的 Markdown 代码块；
+  - 纯文本 2 空格缩进流图与单线框布局草图（无围栏）；
+  - TUI 渲染与鼠标点击命中场景（`[❐]` 三列区间、左侧 1 列间隔、紧邻左侧语言名 `rust` 末字符、按钮右缘外滚动条列）。
+- **验证步骤**：
+  1. 执行 `rtk cargo test --lib -- ui::markdown_render:: ui::main_content::lx::history_hit:: ui::main_content::lx::selection:: ui::main_content::lx::tests::chat_bar_and_history event::tests::lx_view`；
+  2. 执行 `rtk cargo fmt --check` 与 `rtk cargo clippy --all-targets -- -D warnings`。
+- **期望结果**：
+  - `width = 30` 时 `rust` 代码块头部精确渲染为 `"▎                     rust [❐]"`，`button_cols = (27, 30)`，右侧无尾随空格；
+  - 窄宽 `10` 渲染 `"▎ typ… [❐]"`（`button_cols = (7, 10)`），`4..=7` 渲染 `"▎[❐]"` / `"▎ [❐]"` / `"▎  [❐]"` / `"▎ … [❐]"`，无越界；
+  - 点击 `[` / `❐` / `]`（含内容区最右列 `geom.rect.right() - 1`）触发 `CopyCode` 并弹窗格内 toast，点击紧邻左侧间隔与 `rust` 末字符 `t` 均返回 `None`；
+  - 纯文本流图与 `┌Workspaces─────[+]─[≡]┐` 布局图经 `render_wrapped_code_blocks` 渲染后全部行 `line.code == None`（不触发代码块边框）。
+- **实际结果**：✅ **PASS**
+  - 全部 `153 passed, 0 failed`（0.09s）；`cargo fmt --check` 通过；`cargo clippy --all-targets -- -D warnings` 0 错误。
+  - 注：最终 TUI 视觉效果请用户在 `cargo run` 中目视复核。

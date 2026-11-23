@@ -233,3 +233,39 @@ fn explorer_prompt_prefers_arrow_chains_without_solid_triangles() {
 | 字节预算膨胀 | 新增约 `1.48 KiB`，`LX_SYSTEM_PROMPT` 约 `10.1 KiB`，距 `12 KiB` 测试门限仍有 `~2.1 KiB` 安全缓冲。 |
 | 用户已自定义覆写 `explorer` 提示词 | 若用户在设置页手动覆写了 `explorer` 的 `system_prompt`，自定义配置优先于内置 `EXPLORER_PROMPT`（设计预期行为）；未覆写用户自动生效。 |
 | 过度画图导致简单回复变啰嗦 | 已在 `### Logic chains and flow diagrams` 中写入 `Skip diagrams for simple one-line answers`，并在 `### Layout sketches` 明确限定于布局设计/评审/对比/修改场景。 |
+
+---
+
+## 6. 补充需求变更（不嵌套 MD 代码块 + 代码块头部右对齐布局）
+
+### 6.1 提示词禁止嵌套 Markdown 围栏代码块（`src/chat/prompt.rs` / `src/chat/agent/prompts.rs`）
+
+- **问题原因**：`lx-tui` 对 AI 助手正文内的 Markdown 围栏代码块（```` ``` ````）与 4 空格缩进代码块均渲染 `▂` 顶边、`▎ ... <lang> [❐]` 头部与每行 `▎` 左栏；若把逻辑流图或单线框布局草图再包一层 ```` ```text ````，会产生视觉厚重的双层边框并污染阅读观感。
+- **关键改动**：
+  - `src/chat/prompt.rs::LX_SYSTEM_PROMPT`：
+    - 明确要求多行逻辑流图与单线框布局草图**直接以纯文本输出，绝不包裹 Markdown 围栏代码块，且行首缩进不得 `>= 4` 空格**（避免触发 `markdown_render::is_indented_code` 缩进代码块）；
+    - 移除提示词正文中 3 段迷你范例的 ```` ```text ```` 围栏，并统一顶格/2 空格主干缩进；
+    - 精简措辞，使 `LX_SYSTEM_PROMPT` 总长控制在 `12 KiB`（`12_288` 字节）测试预算以内。
+  - `src/chat/agent/prompts.rs::EXPLORER_PROMPT`：同步要求 `->` / `├─>` / `└─>` 链路汇报直接以纯文本输出、不包 Markdown 围栏代码块。
+
+### 6.2 Markdown 代码块头部重排（`src/ui/markdown_render/code_block.rs`）
+
+- **布局变化（以宽度 30 为例）**：
+  ```text
+  Before:
+  ▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂
+  ▎ rust                    [❐] 
+    │
+    ▼  语言右移紧邻复制按钮左侧（隔 1 列空白）；移除按钮右侧 1 列空白，按钮贴右缘
+  After:
+  ▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂
+  ▎                     rust [❐]
+  ```
+- **关键代码（`src/ui/markdown_render/code_block.rs::header_line`）**：
+  - 移除原 `right_pad = 1`；`btn_start = cols.saturating_sub(btn_w)`、`btn_end = cols`（例如 `width = 30` 时 `button_cols` 从 `(26, 29)` 右移为 `(27, 30)`）。
+  - `fixed_with_lang = bar_w(1) + left_pad(1) + lang_gap(1) + btn_w(3) = 6`；`lang_budget = cols.saturating_sub(6)`：
+    - `cols >= 7`：渲染 `▎` + `fill` 空白（`>= 1`）+ `lang_display`（`muted`，超宽截断为 `…`）+ `1` 空格 + `[❐]`（`template_button`）；
+    - `4 <= cols <= 6`：`lang_budget == 0`，省略语言并保持 `[❐]` 贴右缘（`"▎[❐]"` / `"▎ [❐]"` / `"▎  [❐]"`）；
+    - `1 <= cols <= 3`：极窄兜底，画 `▎` + 裁剪后的 `[❐]` 片段，不越界。
+  - 同步更新 `src/ui/markdown_render.rs` 文档注释、`docs/standards/tui-design-requirements.md` 代码块格式规范，以及 `code_block/tests.rs`、`chat_bar_and_history.rs`、`history_hit/tests.rs`、`lx_view.rs` 单元测试与点击命中边界断言。
+

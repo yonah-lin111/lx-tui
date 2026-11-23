@@ -52,3 +52,36 @@
   - `rtk cargo fmt --check`（通过）
   - `rtk cargo clippy --all-targets -- -D warnings`（0 errors，仅 Cargo.toml 既有双 bin target 提示）
 - [x] 校验无误后更新 `design.md` 与 `task.md` 状态为已完成并汇总变更结果。
+
+---
+
+## P4. 补充需求：提示词禁止嵌套 Markdown 围栏代码块（`src/chat/prompt.rs`、`src/chat/agent/prompts.rs`）
+
+- [x] 更新 `LX_SYSTEM_PROMPT` 的 `### Logic chains and flow diagrams` 与 `### Layout sketches`：
+  - 明确要求流图与字符布局草图直接以纯文本输出，禁止包裹 Markdown 围栏代码块，禁止 `>= 4` 前导空格缩进；
+  - 移除提示词 3 段迷你范例中的 ```` ```text ```` 围栏并优化措辞，确保 `LX_SYSTEM_PROMPT.len() < 12_288`。
+- [x] 更新 `EXPLORER_PROMPT` 的 `# Final message`，明确纯文本无围栏代码块输出。
+- [x] 更新 `src/chat/prompt/tests.rs` 与 `src/chat/agent/tests/mod.rs` 锁定负向断言（禁止提示词正文出现 ```` ``` ```` 与 `►`），通过 `chat::prompt::` / `chat::agent::` / `chat::transport::` 共 360 项单测并原子提交（`d5dd425`）。
+
+---
+
+## P5. 补充需求：Markdown 代码块语言右对齐邻接复制按钮且按钮贴右缘（`src/ui/markdown_render/code_block.rs`）
+
+- [x] 修改 `src/ui/markdown_render/code_block.rs::header_line`：
+  - 移除复制按钮右侧 1 列尾随空白，按钮位置右移至贴齐内容区右缘（`button_cols = (cols - 3, cols)`）；
+  - 将语言标签移至右侧紧邻 `[❐]` 左侧（间隔 1 列空白），`▎` 与语言之间保留弹性填充空白（至少 1 列）；
+  - 覆盖极窄宽度 `1..=7` 的省略语言与裁剪按钮兜底。
+- [x] 同步更新 `src/ui/markdown_render.rs` 与 `docs/standards/tui-design-requirements.md` 规范描述。
+- [x] 适配并补充回归测试：
+  - `src/ui/markdown_render/code_block/tests.rs`（覆盖标准宽度、默认 `text`、窄宽 `4..=10`、控制/零宽字符清洗，以及纯文本流图/布局框图不触发代码块 chrome 回归）；
+  - `src/ui/main_content/lx/tests/chat_bar_and_history.rs`（断言 `js [❐]` 且不再出现 `▎ js`）；
+  - `src/ui/main_content/lx/history_hit/tests.rs`（断言紧邻左侧间隔与 `rust` 末字符均不触发复制、`[❐]` 贴右缘命中）；
+  - `src/event/tests/lx_view.rs`（验证右缘 `geom.rect.right() - 1` 点击 `[❐]` 正常复制并弹窗格内 toast）。
+- [x] 通过受影响 UI/事件单测（153 passed）、`cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 并原子提交（`97a083b`）。
+
+---
+
+## P6. 补充需求端到端复验与文档收口
+
+- [x] 重新编译 `./target/debug/lx-tui` 并在隔离 worktree 下执行新 CLI 实机验证（V10 / V11）及代码块头部渲染/点击验证（V12），确认纯文本流图与布局图均不再嵌套 Markdown 围栏代码块。
+- [x] 同步更新 `design.md`、`task.md` 与 `verification.md` 并提交。
