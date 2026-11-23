@@ -68,15 +68,44 @@ impl Lx {
         self.text_paste = None;
         let (start, end) = panel.anchor.range();
         let range = snap_pasted_range(&self.input, start..end.min(self.input.len()));
-        let insertion = match action.folded_kind() {
+        let overwritten: Vec<(u64, usize)> = if range.start < range.end {
+            let tokens = folded_tokens(&self.input);
+            tokens
+                .iter()
+                .enumerate()
+                .filter(|(_, tok)| tok.range.start >= range.start && tok.range.end <= range.end)
+                .map(|(idx, tok)| {
+                    let occ = tokens[..idx].iter().filter(|t| t.id == tok.id).count();
+                    (tok.id, occ)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let (insertion, new_token_shift) = match action.folded_kind() {
             Some(kind) => {
                 let token = encode_pasted_kind(kind, &panel.content);
-                self.paste_insertion_at(range.start, &[token])
+                let shift = folded_tokens(&token).first().map(|tok| {
+                    let occ = folded_tokens(&self.input)
+                        .iter()
+                        .filter(|existing| {
+                            existing.range.end <= range.start && existing.id == tok.id
+                        })
+                        .count();
+                    (tok.id, occ)
+                });
+                (self.paste_insertion_at(range.start, &[token]), shift)
             }
-            None => panel.full_text,
+            None => (panel.full_text, None),
         };
         self.snapshot();
         self.input.replace_range(range.clone(), &insertion);
+        for (id, occ) in overwritten.into_iter().rev() {
+            self.expanded_pastes.remove_and_shift(id, occ);
+        }
+        if let Some((id, occurrence)) = new_token_shift {
+            self.expanded_pastes.insert_and_shift(id, occurrence);
+        }
         self.cursor = range.start + insertion.len();
         self.adopt_shell_prefix();
         if self.input_mode == LxInputMode::Chat {
@@ -485,6 +514,12 @@ impl Lx {
         let slice = &proj.text()[visual.start..visual.end];
         let rel_col = usize::from(col.saturating_sub(visual.hang));
         if rel_col >= text::display_width(slice) {
+            let soft_wrapped = rows
+                .get(row + 1)
+                .is_some_and(|next| next.start == visual.end);
+            if soft_wrapped {
+                return false;
+            }
             let end_raw = proj.display_to_raw(visual.end);
             return end_raw >= range.start && end_raw < range.end;
         }
@@ -495,24 +530,20 @@ impl Lx {
 
     /// 判定 `lx` 输入框原始字节区间是否允许被包裹为折叠粘贴标签。
     pub fn can_wrap_range(&self, range: std::ops::Range<usize>) -> bool {
-        if self.plain
-            || self.input_mode == LxInputMode::Shell
-            || range.start >= range.end
-            || range.end > self.input.len()
-            || !self.input.is_char_boundary(range.start)
-            || !self.input.is_char_boundary(range.end)
-            || list::in_fence(&mask_pasted_text(&self.input), range.start)
+        if self.plain || self.input_mode == LxInputMode::Shell {
+            return false;
+        }
+        let Some(trimmed_range) = wrap::trimmed_subrange(&self.input, range) else {
+            return false;
+        };
+        if trimmed_range.len() > MAX_FOLDED_BYTES
+            || wrap::range_touches_fence(&mask_pasted_text(&self.input), trimmed_range.clone())
         {
             return false;
         }
-        if folded_tokens(&self.input)
+        !folded_tokens(&self.input)
             .iter()
-            .any(|tok| tok.range.start < range.end && range.start < tok.range.end)
-        {
-            return false;
-        }
-        let trimmed = self.input[range].trim();
-        !trimmed.is_empty() && trimmed.len() <= MAX_FOLDED_BYTES
+            .any(|tok| tok.range.start < trimmed_range.end && trimmed_range.start < tok.range.end)
     }
 
     /// 将指定字节区间包裹为折叠粘贴标签；单步可撤销，光标落于新 token 之后。
@@ -524,13 +555,26 @@ impl Lx {
         if !self.can_wrap_range(range.clone()) {
             return false;
         }
-        let content = self.input[range.clone()].trim().to_string();
+        let Some(wrap_range) = wrap::trimmed_subrange(&self.input, range) else {
+            return false;
+        };
+        let content = self.input[wrap_range.clone()].to_string();
         let token = encode_pasted_kind(kind, &content);
+        let new_id = folded_tokens(&token).first().map(|tok| tok.id);
+        let occurrence = new_id.map_or(0, |id| {
+            folded_tokens(&self.input)
+                .iter()
+                .filter(|tok| tok.range.end <= wrap_range.start && tok.id == id)
+                .count()
+        });
         self.paste_cancel();
         self.text_paste = None;
         self.snapshot();
-        self.input.replace_range(range.clone(), &token);
-        self.cursor = range.start + token.len();
+        self.input.replace_range(wrap_range.clone(), &token);
+        if let Some(id) = new_id {
+            self.expanded_pastes.insert_and_shift(id, occurrence);
+        }
+        self.cursor = wrap_range.start + token.len();
         self.clear_text_selection();
         self.clear_preview_selection();
         self.adopt_shell_prefix();

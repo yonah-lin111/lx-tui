@@ -75,15 +75,44 @@ impl Prompt {
         }
         let (start, end) = panel.anchor.range();
         let range = snap_pasted_range(&self.text, start..end.min(self.text.len()));
-        let insertion = match action.folded_kind() {
+        let overwritten: Vec<(u64, usize)> = if range.start < range.end {
+            let tokens = folded_tokens(&self.text);
+            tokens
+                .iter()
+                .enumerate()
+                .filter(|(_, tok)| tok.range.start >= range.start && tok.range.end <= range.end)
+                .map(|(idx, tok)| {
+                    let occ = tokens[..idx].iter().filter(|t| t.id == tok.id).count();
+                    (tok.id, occ)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let (insertion, new_token_shift) = match action.folded_kind() {
             Some(kind) => {
                 let token = encode_pasted_kind(kind, &panel.content);
-                self.paste_insertion(range.start, &[token])
+                let shift = folded_tokens(&token).first().map(|tok| {
+                    let occ = folded_tokens(&self.text)
+                        .iter()
+                        .filter(|existing| {
+                            existing.range.end <= range.start && existing.id == tok.id
+                        })
+                        .count();
+                    (tok.id, occ)
+                });
+                (self.paste_insertion(range.start, &[token]), shift)
             }
-            None => panel.full_text,
+            None => (panel.full_text, None),
         };
         if !self.replace_at(range.start, range.end, &insertion) {
             return false;
+        }
+        for (id, occ) in overwritten.into_iter().rev() {
+            self.expanded_pastes.remove_and_shift(id, occ);
+        }
+        if let Some((id, occurrence)) = new_token_shift {
+            self.expanded_pastes.insert_and_shift(id, occurrence);
         }
         self.text_paste.cancel();
         true
@@ -250,24 +279,22 @@ impl Prompt {
 
     /// 判定原始字节区间是否允许被包裹为折叠粘贴标签。
     pub fn can_wrap_range(&self, range: std::ops::Range<usize>) -> bool {
-        if range.start >= range.end
-            || range.end > self.text.len()
-            || !self.text.is_char_boundary(range.start)
-            || !self.text.is_char_boundary(range.end)
-            || self.protected_edit(range.start, range.end)
-            || super::list::in_fence(&mask_pasted_text(&self.text), range.start)
+        let Some(trimmed_range) = super::wrap::trimmed_subrange(&self.text, range) else {
+            return false;
+        };
+        if trimmed_range.len() > MAX_FOLDED_BYTES
+            || self.protected_edit(trimmed_range.start, trimmed_range.end)
+            || super::wrap::range_touches_fence(
+                &mask_pasted_text(&self.text),
+                trimmed_range.clone(),
+            )
         {
             return false;
         }
         // 若选区与现有折叠芯片相交，禁止嵌套包裹。
-        if folded_tokens(&self.text)
+        !folded_tokens(&self.text)
             .iter()
-            .any(|tok| tok.range.start < range.end && range.start < tok.range.end)
-        {
-            return false;
-        }
-        let trimmed = self.text[range].trim();
-        !trimmed.is_empty() && trimmed.len() <= MAX_FOLDED_BYTES
+            .any(|tok| tok.range.start < trimmed_range.end && trimmed_range.start < tok.range.end)
     }
 
     /// 将指定原始字节区间的选中文字包裹为 `<pasted-{text|code|log}>` 标签；单步可撤销。
@@ -279,11 +306,27 @@ impl Prompt {
         if !self.can_wrap_range(range.clone()) {
             return false;
         }
-        let content = self.text[range.clone()].trim().to_string();
+        let Some(wrap_range) = super::wrap::trimmed_subrange(&self.text, range) else {
+            return false;
+        };
+        let content = self.text[wrap_range.clone()].to_string();
         let token = encode_pasted_kind(kind, &content);
+        let new_id = folded_tokens(&token).first().map(|tok| tok.id);
+        let occurrence = new_id.map_or(0, |id| {
+            folded_tokens(&self.text)
+                .iter()
+                .filter(|tok| tok.range.end <= wrap_range.start && tok.id == id)
+                .count()
+        });
         self.paste_cancel();
         self.text_paste.cancel();
-        self.replace_at(range.start, range.end, &token)
+        if !self.replace_at(wrap_range.start, wrap_range.end, &token) {
+            return false;
+        }
+        if let Some(id) = new_id {
+            self.expanded_pastes.insert_and_shift(id, occurrence);
+        }
+        true
     }
 
     /// 移除指定 `[Pasted ...]` 芯片的包裹标签，原地还原为已反转义的原始正文；单步可撤销。

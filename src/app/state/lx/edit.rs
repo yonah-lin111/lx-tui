@@ -251,10 +251,17 @@ impl Lx {
         if index == 0 {
             self.cursor = proj.display_to_raw_directed(rows[0].start, false);
         } else {
-            let target = rows[index - 1];
+            let target_idx = index - 1;
+            let target = rows[target_idx];
             let target_col = col.saturating_sub(usize::from(target.hang));
-            let disp = target.start
+            let mut disp = target.start
                 + text::offset_at_col(&proj.text()[target.start..target.end], target_col);
+            let continues = rows
+                .get(target_idx + 1)
+                .is_some_and(|next| next.start == target.end);
+            if continues && disp >= target.end && target.start < target.end {
+                disp = text::prev_boundary(proj.text(), target.end).max(target.start);
+            }
             self.cursor = proj.display_to_raw_directed(disp, false);
         }
         self.refresh_panel_moved();
@@ -269,10 +276,17 @@ impl Lx {
         if index + 1 >= rows.len() {
             self.cursor = proj.display_to_raw_directed(rows[rows.len() - 1].end, true);
         } else {
-            let target = rows[index + 1];
+            let target_idx = index + 1;
+            let target = rows[target_idx];
             let target_col = col.saturating_sub(usize::from(target.hang));
-            let disp = target.start
+            let mut disp = target.start
                 + text::offset_at_col(&proj.text()[target.start..target.end], target_col);
+            let continues = rows
+                .get(target_idx + 1)
+                .is_some_and(|next| next.start == target.end);
+            if continues && disp >= target.end && target.start < target.end {
+                disp = text::prev_boundary(proj.text(), target.end).max(target.start);
+            }
             self.cursor = proj.display_to_raw_directed(disp, true);
         }
         self.refresh_panel_moved();

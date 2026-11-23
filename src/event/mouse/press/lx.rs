@@ -555,7 +555,7 @@ pub(super) fn forward_nested_lx_right_click(
     };
     let Some(zone) = state
         .pane_anywhere(pane)
-        .filter(|target| target.view == PaneView::Terminal)
+        .filter(|target| target.view == PaneView::Terminal && !target.exited)
         .and_then(|target| target.terminal.lx_right_click_zone())
     else {
         return false;

@@ -118,22 +118,22 @@ fn apply_type_panel_key(state: &mut AppState, key: TodoKey) -> Option<bool> {
     if !state.todo.type_panel_open() {
         return None;
     }
-    match key {
-        TodoKey::Up => Some(state.todo.move_type_panel(-1)),
-        TodoKey::Down => Some(state.todo.move_type_panel(1)),
-        TodoKey::Left => Some(state.todo.switch_type_panel_tab(-1)),
-        TodoKey::Right => Some(state.todo.switch_type_panel_tab(1)),
-        TodoKey::Tab => Some(adopt_active_type_with_feedback(state)),
+    let result = match key {
+        TodoKey::Up => state.todo.move_type_panel(-1),
+        TodoKey::Down => state.todo.move_type_panel(1),
+        TodoKey::Left => state.todo.switch_type_panel_tab(-1),
+        TodoKey::Right => state.todo.switch_type_panel_tab(1),
+        TodoKey::Tab => adopt_active_type_with_feedback(state),
         TodoKey::Enter => {
             if state.todo.type_panel_candidates().is_empty() {
-                Some(commit_todo_edit(state))
-            } else {
-                Some(adopt_active_type_with_feedback(state))
+                return Some(commit_todo_edit(state));
             }
+            adopt_active_type_with_feedback(state)
         }
-        TodoKey::Esc => Some(state.todo.dismiss_type_panel()),
-        _ => None,
-    }
+        TodoKey::Esc => return Some(state.todo.dismiss_type_panel()),
+        _ => return None,
+    };
+    Some(result | state.todo.scroll_to_edit())
 }
 
 /// 采纳当前高亮的 `@` 类型候选；若超出最大长度上限则拒绝修改并弹右侧面板警告提示。

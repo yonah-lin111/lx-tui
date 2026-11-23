@@ -211,7 +211,9 @@ pub fn apply_deltas(chat: &mut crate::app::state::LxChat, deltas: &[ChatDelta]) 
             ChatDelta::Finished { .. } => {
                 changed |= chat.clear_retry();
             }
-            ChatDelta::Usage(_) => {}
+            ChatDelta::Usage(_) => {
+                changed |= chat.clear_retry();
+            }
         }
     }
     changed

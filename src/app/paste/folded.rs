@@ -173,6 +173,15 @@ impl ExpandedPastes {
             }
         }
     }
+
+    /// 在相同 `id` 的第 `occurrence` 个位置前插入新芯片后，将后续既有展开项序号后移一位。
+    pub fn insert_and_shift(&mut self, id: u64, occurrence: usize) {
+        for (entry_id, occ) in &mut self.entries {
+            if *entry_id == id && *occ >= occurrence {
+                *occ = occ.saturating_add(1);
+            }
+        }
+    }
 }
 
 /// 投影文本中命中的折叠芯片信息。
@@ -866,3 +875,32 @@ fn next_occurrence(counts: &mut Vec<(u64, usize)>, id: u64) -> usize {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod insert_shift_tests {
+    use super::ExpandedPastes;
+
+    #[test]
+    fn insert_and_shift_advances_same_id_at_or_after_occurrence() {
+        let mut expanded = ExpandedPastes::default();
+        assert!(expanded.toggle(42, 0));
+        assert!(expanded.toggle(42, 2));
+        assert!(expanded.toggle(99, 1));
+
+        // Insert a new collapsed occurrence at index 1 for id=42:
+        // occurrence 0 stays at 0, occurrence 2 shifts to 3, other ids stay untouched.
+        expanded.insert_and_shift(42, 1);
+
+        assert!(expanded.is_expanded(42, 0));
+        assert!(!expanded.is_expanded(42, 1));
+        assert!(!expanded.is_expanded(42, 2));
+        assert!(expanded.is_expanded(42, 3));
+        assert!(expanded.is_expanded(99, 1));
+
+        // Insert at 0 shifts both 0 -> 1 and 3 -> 4.
+        expanded.insert_and_shift(42, 0);
+        assert!(!expanded.is_expanded(42, 0));
+        assert!(expanded.is_expanded(42, 1));
+        assert!(expanded.is_expanded(42, 4));
+    }
+}

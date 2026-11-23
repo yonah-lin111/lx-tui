@@ -234,3 +234,93 @@ fn lx_wrap_range_as_pasted_and_unwrap_paste_at_with_single_undo_and_selection_ce
     lx.undo();
     assert_eq!(folded_tokens(&lx.input).len(), 1);
 }
+
+#[test]
+fn lx_wrap_range_preserves_surrounding_spaces_and_trailing_newline() {
+    let mut lx = Lx::new();
+    lx.insert_str("hello foo bar");
+    assert!(lx.wrap_range_as_pasted(5..10, FoldedKind::Text));
+    let tok = encode_pasted_text("foo");
+    assert_eq!(lx.input, format!("hello {tok} bar"));
+
+    let mut lx2 = Lx::new();
+    lx2.insert_str("hello bar\n");
+    assert!(lx2.wrap_range_as_pasted(6..10, FoldedKind::Text));
+    let tok_bar = encode_pasted_text("bar");
+    assert_eq!(lx2.input, format!("hello {tok_bar}\n"));
+}
+
+#[test]
+fn lx_wrap_range_and_text_paste_before_expanded_identical_chip_shift_occurrence() {
+    use crate::app::paste::SegmentKind;
+
+    let mut lx = Lx::new();
+    let tok = encode_pasted_text("same\nbody");
+    lx.insert_str(&format!("same\nbody {tok}"));
+    let original = folded_tokens(&lx.input);
+    assert_eq!(original.len(), 1);
+    assert!(lx.toggle_paste(original[0].id, 0));
+
+    assert!(lx.wrap_range_as_pasted(0..9, FoldedKind::Text));
+    let chips: Vec<(bool, usize)> = lx
+        .projection()
+        .segments()
+        .iter()
+        .filter_map(|seg| match seg.kind {
+            SegmentKind::Chip {
+                expanded,
+                occurrence,
+                ..
+            } => Some((expanded, occurrence)),
+            SegmentKind::Plain => None,
+        })
+        .collect();
+    assert_eq!(chips, vec![(false, 0), (true, 1)]);
+
+    lx.cursor = 0;
+    assert!(lx.begin_text_paste("same\nbody".into(), "same\nbody".into()));
+    assert!(lx.text_paste_confirm(TextPasteAction::Text));
+    let chips_after: Vec<(bool, usize)> = lx
+        .projection()
+        .segments()
+        .iter()
+        .filter_map(|seg| match seg.kind {
+            SegmentKind::Chip {
+                expanded,
+                occurrence,
+                ..
+            } => Some((expanded, occurrence)),
+            SegmentKind::Plain => None,
+        })
+        .collect();
+    assert_eq!(chips_after, vec![(false, 0), (false, 1), (true, 2)]);
+}
+
+#[test]
+fn lx_can_wrap_range_rejects_fence_crossing_and_tilde_fences() {
+    let mut lx = Lx::new();
+    lx.insert_str("hello\n```rust\nlet x = 1;\n```\n~~~\nlet y = 2;\n~~~");
+    let cross_end = lx.input.find("let x = 1;").expect("x") + 10;
+    assert!(!lx.can_wrap_range(0..cross_end));
+
+    let y_start = lx.input.find("let y = 2;").expect("y");
+    assert!(!lx.can_wrap_range(y_start..y_start + 10));
+
+    assert!(lx.can_wrap_range(0..5));
+    assert!(lx.can_wrap_range(0..6));
+}
+
+#[test]
+fn lx_selection_contains_cell_ignores_trailing_blank_on_soft_wrapped_row() {
+    let mut lx = Lx::new();
+    lx.resize(10, 5);
+    lx.insert_str("alpha1234 beta");
+    let rows = lx.visual_rows();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(&lx.input[rows[0].start..rows[0].end], "alpha1234 ");
+    assert_eq!(&lx.input[rows[1].start..rows[1].end], "beta");
+
+    // Only "beta" (10..14) is selected; trailing blank on soft-wrapped row 0 must NOT be hit.
+    assert!(!lx.selection_contains_cell(0, 15, 10..14));
+    assert!(lx.selection_contains_cell(1, 0, 10..14));
+}

@@ -468,3 +468,37 @@ fn desired_right_click_zone_tracks_selection_chips_and_overlay() {
     ));
     assert_eq!(desired_right_click_zone(&state, screen), Some(screen));
 }
+
+#[test]
+fn desired_right_click_zone_uses_resolved_btw_composer_width() {
+    use crate::app::paste::encode_pasted_text;
+
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("standalone pane");
+    let screen = Rect::new(0, 0, 100, 30);
+    update::resize_standalone_lx(&mut state, screen);
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.task = Some(crate::app::state::TaskPage {
+            tab: crate::app::state::TaskTab::Btw,
+            ..Default::default()
+        });
+        lx.btw.ensure_thread("qa-1");
+        lx.btw.editing = true;
+        lx.btw.qa_loaded = true;
+        let tok = encode_pasted_text("line1\nline2");
+        lx.with_active_editor(|ed| {
+            ed.insert_str(&format!("pre {tok}"));
+        });
+    }
+    let mut cache = ui::RenderCache::default();
+    update::resolve_task_btw_visible(&mut state, &[(pane, screen)], &mut cache);
+    let expected_geom = {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        ui::main_content::lx::input_geom(screen, lx).expect("composer geom")
+    };
+    assert_eq!(
+        desired_right_click_zone(&state, screen),
+        Some(expected_geom.rect())
+    );
+}

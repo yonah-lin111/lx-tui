@@ -105,10 +105,13 @@ fn panel_data(panel: Rect, state: &AppState) -> Option<TypePanelData> {
     let below = list.bottom().saturating_sub(anchor_bottom);
     let above = anchor_top.saturating_sub(list.y);
     let candidates = state.todo.type_panel_candidates();
-    let max_height = (list.height / 2).max(9);
+    let max_height = (list.height / 2)
+        .max(8)
+        .min(list.height.saturating_sub(1).max(3));
     let content_rows = u16::try_from(candidates.len().max(1)).unwrap_or(u16::MAX);
-    let below_chrome = if below >= 7 { 6u16 } else { 2 };
-    let desired_below = content_rows.saturating_add(below_chrome).min(max_height);
+    let full_available = below.max(above).min(max_height);
+    let chrome = if full_available >= 7 { 6u16 } else { 2 };
+    let desired_below = content_rows.saturating_add(chrome).min(max_height);
     let place_below = below >= desired_below || below >= above;
     let (sub_area, anchor_row, placement) = if place_below {
         (

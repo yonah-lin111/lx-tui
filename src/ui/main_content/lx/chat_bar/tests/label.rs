@@ -266,3 +266,32 @@ fn retrying_overrides_todo_and_clears_when_cleared() {
     assert!(!row.contains("Reconnecting"), "{row:?}");
     assert!(!row.contains("Server is busy"), "{row:?}");
 }
+
+#[test]
+fn wide_reconnecting_label_does_not_leave_jump_bottom_residue() {
+    let mut lx = streaming_lx("a1", vec![text_step("答")]);
+    lx.chat.follow_bottom = false;
+    lx.chat.set_retrying(2, 5, "http 429", 30_000);
+
+    let (grid, bar) = draw_bar(&lx, 44);
+    let narrow_row = row_text(&grid, bar);
+    assert!(
+        narrow_row.contains("Server is busy, reconnecting 2/5"),
+        "{narrow_row:?}"
+    );
+    assert!(
+        !narrow_row.contains("ottom"),
+        "must not leave partial jump-to-bottom residue at width 44: {narrow_row:?}"
+    );
+
+    let (grid, bar) = draw_bar(&lx, 52);
+    let mid_row = row_text(&grid, bar);
+    assert!(
+        mid_row.contains("Server is busy, reconnecting 2/5 (30s)"),
+        "{mid_row:?}"
+    );
+    assert!(
+        !mid_row.contains("ottom"),
+        "must not leave partial jump-to-bottom residue at width 52: {mid_row:?}"
+    );
+}

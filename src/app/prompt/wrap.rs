@@ -3,7 +3,7 @@
 //! 供右侧 `Prompt` 编辑器与 `lx` 输入框共同使用，保证两处视觉折行、坐标映射与项间呼吸空行语义一致。
 
 use super::list::parse_list_item;
-use super::text::{char_width, display_width, is_fence};
+use super::text::{char_width, display_width};
 
 /// 续行保留的最小正文字宽：窄窗下若扣除悬挂缩进后剩余不足此宽，则退回 `hang = 0`。
 const MIN_CONT_WIDTH: usize = 4;
@@ -28,18 +28,66 @@ pub(crate) struct ListWrapMeta {
 
 /// 按原始逻辑行扫描围栏代码块归属（`true` 表示围栏起止行或围栏内部行）。
 pub(crate) fn fence_lines(masked: &str) -> Vec<bool> {
-    let mut in_fence = false;
+    let mut fence: Option<(u8, usize)> = None;
     masked
         .split('\n')
         .map(|line| {
-            if is_fence(line) {
-                in_fence = !in_fence;
+            if let Some((marker, length)) = fence {
+                if crate::app::markdown::fence_delimiter(line)
+                    .is_some_and(|(m, l)| m == marker && l >= length)
+                {
+                    fence = None;
+                }
+                true
+            } else if let Some(delim) = crate::app::markdown::fence_delimiter(line) {
+                fence = Some(delim);
                 true
             } else {
-                in_fence
+                false
             }
         })
         .collect()
+}
+
+/// 检查原始字节区间是否触碰任何围栏代码块（起止围栏行或围栏内正文行）。
+pub(crate) fn range_touches_fence(masked_text: &str, range: std::ops::Range<usize>) -> bool {
+    if range.start >= range.end || range.end > masked_text.len() {
+        return false;
+    }
+    let fences = fence_lines(masked_text);
+    let mut line_start = 0;
+    for (idx, line) in masked_text.split('\n').enumerate() {
+        let line_end = line_start + line.len();
+        let line_span_end = if line_end < masked_text.len() {
+            line_end + 1
+        } else {
+            line_end
+        };
+        if line_start < range.end
+            && range.start < line_span_end
+            && fences.get(idx).copied().unwrap_or(false)
+        {
+            return true;
+        }
+        if line_span_end >= range.end {
+            break;
+        }
+        line_start = line_end + 1;
+    }
+    false
+}
+
+/// 裁剪字节区间首尾空白，返回非空子区间（保留外侧空格与换行）。
+pub(crate) fn trimmed_subrange(
+    text: &str,
+    range: std::ops::Range<usize>,
+) -> Option<std::ops::Range<usize>> {
+    let raw = text.get(range.clone())?;
+    let lead = raw.len() - raw.trim_start().len();
+    let trail = raw.len() - raw.trim_end().len();
+    let start = range.start.saturating_add(lead);
+    let end = range.end.saturating_sub(trail);
+    (start < end).then_some(start..end)
 }
 
 /// 计算单条逻辑行的列表悬挂缩进元数据。
@@ -148,94 +196,4 @@ fn backtrack_ascii_word(segment: &str, pos: usize, end: usize, min_break: usize)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn slice_texts<'a>(segment: &'a str, slices: &[WrappedSlice]) -> Vec<(&'a str, u16)> {
-        slices
-            .iter()
-            .map(|s| (&segment[s.start..s.end], s.hang))
-            .collect()
-    }
-
-    #[test]
-    fn list_meta_handles_bullet_ordered_task_and_narrow_fallback() {
-        assert_eq!(
-            list_wrap_meta("  - hello", 20, true),
-            ListWrapMeta {
-                marker_end: 4,
-                hang: 4,
-            }
-        );
-        assert_eq!(
-            list_wrap_meta("10. item", 20, true),
-            ListWrapMeta {
-                marker_end: 4,
-                hang: 4,
-            }
-        );
-        assert_eq!(
-            list_wrap_meta("  - [x] done", 20, true),
-            ListWrapMeta {
-                marker_end: 8,
-                hang: 8,
-            }
-        );
-        // 窄宽下扣除 hang 后不足 MIN_CONT_WIDTH (4) 时降级为 hang = 0。
-        assert_eq!(
-            list_wrap_meta("  - [x] done", 10, true),
-            ListWrapMeta {
-                marker_end: 8,
-                hang: 0,
-            }
-        );
-        // 禁止列表排版时返回默认空元数据。
-        assert_eq!(
-            list_wrap_meta("  - hello", 20, false),
-            ListWrapMeta::default()
-        );
-    }
-
-    #[test]
-    fn wraps_list_with_hanging_indent_and_ascii_word_boundary() {
-        let line = "  - 需要委派 explore 工具";
-        let meta = list_wrap_meta(line, 16, true);
-        let slices = wrap_segment(0, line, 16, meta, true);
-        assert_eq!(
-            slice_texts(line, &slices),
-            vec![("  - 需要委派 ", 0), ("explore 工具", 4)]
-        );
-        // 所有切片严格连续、零字节丢失。
-        assert_eq!(slices[0].end, slices[1].start);
-        assert_eq!(slices.last().map(|s| s.end), Some(line.len()));
-    }
-
-    #[test]
-    fn keeps_cjk_full_width_wrapping_without_backtracking_to_earlier_space() {
-        let line = "  - 调整 lx 请求超时逻辑";
-        // "  - "(4) + "调整 "(5) + "lx "(3) + "请求"(4) = 16 列，下一字为 "超"（非 ASCII），直接满宽折行。
-        let meta = list_wrap_meta(line, 16, true);
-        let slices = wrap_segment(0, line, 16, meta, true);
-        assert_eq!(
-            slice_texts(line, &slices),
-            vec![("  - 调整 lx 请求", 0), ("超时逻辑", 4)]
-        );
-    }
-
-    #[test]
-    fn overlong_ascii_token_falls_back_to_character_cut_without_orphan_marker() {
-        let line = "  - superlongidentifier";
-        let meta = list_wrap_meta(line, 12, true);
-        let slices = wrap_segment(0, line, 12, meta, true);
-        assert_eq!(
-            slice_texts(line, &slices),
-            vec![("  - superlon", 0), ("gidentif", 4), ("ier", 4)]
-        );
-    }
-
-    #[test]
-    fn fence_lines_marks_open_body_and_close() {
-        let doc = "- before\n```rust\n- inside\n```\n- after";
-        assert_eq!(fence_lines(doc), vec![false, true, true, true, false]);
-    }
-}
+mod tests;

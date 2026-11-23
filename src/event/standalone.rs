@@ -291,7 +291,6 @@ async fn run_loop(
             spinner_at = None;
         }
         sync_title(&mut last_title, state);
-        sync_right_click_zone(&mut last_rc_zone, state, screen);
         chat_streams.set_visible_panes(&geometry.rects);
 
         if dirty && last_draw.elapsed() >= FRAME_INTERVAL {
@@ -303,6 +302,7 @@ async fn run_loop(
             update::resolve_task_agents_visible(state, &geometry.rects, &mut ui_cache);
             update::resolve_task_btw_visible(state, &geometry.rects, &mut ui_cache);
             update::resolve_ask_list_window(state, &geometry.rects);
+            sync_right_click_zone(&mut last_rc_zone, state, screen);
             ui_cache.begin_frame();
             let drawn = tui.draw(|frame| {
                 ui::render_cached(frame, state, &config, &mut ui_cache);
@@ -713,9 +713,16 @@ pub(crate) fn desired_right_click_zone(state: &AppState, screen: Rect) -> Option
     }
 }
 
+/// 当前进程是否运行在 `lx-tui` 终端窗格嵌套内（`LX_TUI_PANE` 非空且不为 `"0"`）。
+fn is_nested_lx_pane() -> bool {
+    std::env::var(crate::pty::LX_TUI_PANE_ENV)
+        .ok()
+        .is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 /// 同步 `OSC 777;lx-rc;...` 给外层 `lx-tui` 终端窗格（仅在 `LX_TUI_PANE` 嵌套下发送）。
 fn sync_right_click_zone(last: &mut Option<Option<Rect>>, state: &AppState, screen: Rect) {
-    if std::env::var_os(crate::pty::LX_TUI_PANE_ENV).is_none() {
+    if !is_nested_lx_pane() {
         return;
     }
     let desired = desired_right_click_zone(state, screen);
@@ -738,7 +745,7 @@ fn sync_right_click_zone(last: &mut Option<Option<Rect>>, state: &AppState, scre
 
 /// 退出嵌套 `lx` 时清除外层终端窗格的右键透传区。
 fn reset_right_click_zone() {
-    if std::env::var_os(crate::pty::LX_TUI_PANE_ENV).is_none() {
+    if !is_nested_lx_pane() {
         return;
     }
     use std::io::Write;

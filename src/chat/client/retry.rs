@@ -59,10 +59,13 @@ pub(super) fn should_retry_attempt(
     is_transient_code(code)
 }
 
-/// 返回本类错误的最大重试次数（超时 3 次、常规 5 次）。
-pub(super) fn max_attempts_for_code(code: &str) -> u32 {
+/// 返回本次重试展示用的有效最大次数（对齐总预算，混合故障下保持单调）。
+pub(super) fn effective_max_attempts(code: &str, attempt: u32, timeout_retries: u32) -> u32 {
     if code == "timeout" {
-        MAX_TIMEOUT_RETRIES
+        let non_timeout = attempt.saturating_sub(timeout_retries);
+        non_timeout
+            .saturating_add(MAX_TIMEOUT_RETRIES)
+            .min(MAX_RETRIES)
     } else {
         MAX_RETRIES
     }
@@ -78,25 +81,17 @@ pub(super) fn needs_fresh_client(code: &str) -> bool {
     is_connection_failure(code)
 }
 
-/// 是否已产出任意内容或工具输入事件（`Finished` / `Retrying` 通知除外）。
+/// 是否已产出任意真实内容或工具输入事件（`Usage` / `Finished` / `Retrying` 除外）。
 pub(super) fn has_produced_output(deltas: &[ChatDelta]) -> bool {
-    deltas.iter().any(|delta| {
-        has_tool_input(delta)
-            || !matches!(
-                delta,
-                ChatDelta::Finished { .. } | ChatDelta::Retrying { .. }
-            )
+    deltas.iter().any(|delta| match delta {
+        ChatDelta::Part(part) => !part.text.is_empty(),
+        ChatDelta::ReasoningEnded { .. }
+        | ChatDelta::ToolInputStarted { .. }
+        | ChatDelta::ToolInputDelta { .. }
+        | ChatDelta::ToolInputEnded { .. }
+        | ChatDelta::ResponseFinished { .. } => true,
+        ChatDelta::Usage(_) | ChatDelta::Retrying { .. } | ChatDelta::Finished { .. } => false,
     })
-}
-
-/// 是否为工具输入类增量（Started/Delta/Ended）。
-fn has_tool_input(delta: &ChatDelta) -> bool {
-    matches!(
-        delta,
-        ChatDelta::ToolInputStarted { .. }
-            | ChatDelta::ToolInputDelta { .. }
-            | ChatDelta::ToolInputEnded { .. }
-    )
 }
 
 /// 错误码是否属于可安全重试的临时故障（仅在零输出时由上层调用）。
@@ -115,7 +110,7 @@ pub(super) fn is_transient_code(code: &str) -> bool {
             .next()
             .and_then(|token| token.parse::<u16>().ok())
     {
-        return matches!(status, 408 | 409 | 429 | 500..=599);
+        return matches!(status, 408 | 409 | 429 | 500 | 502..=599);
     }
     false
 }
@@ -138,15 +133,20 @@ pub(super) fn is_terminal_error(status: u16, detail: &str) -> bool {
             return true;
         }
     }
-    const SEMANTIC_KEYWORDS: [&str; 8] = [
+    const SEMANTIC_KEYWORDS: [&str; 13] = [
         "context_length_exceeded",
         "maximum context length",
         "context window exceeded",
+        "prompt is too long",
+        "exceeds the maximum number of tokens",
         "content_policy_violation",
-        "content policy",
+        "violates our content policy",
+        "rejected by content policy",
+        "blocked by content policy",
         "invalid_api_key",
         "authentication_error",
         "model_not_found",
+        "model does not exist",
     ];
     if SEMANTIC_KEYWORDS
         .iter()
@@ -154,7 +154,7 @@ pub(super) fn is_terminal_error(status: u16, detail: &str) -> bool {
     {
         return true;
     }
-    lower.contains("does not exist") && lower.contains("model")
+    (lower.contains("the model ") || lower.contains("model `")) && lower.contains(" does not exist")
 }
 
 /// 解析响应头中的 `x-should-retry`（`true` / `false`，忽略大小写与空白）。
@@ -202,7 +202,9 @@ pub(super) fn compute_retry_delay(
     retry_after: Option<Duration>,
     seed: u64,
 ) -> Duration {
-    if let Some(server) = retry_after {
+    if let Some(server) = retry_after
+        && !server.is_zero()
+    {
         return server.min(RETRY_AFTER_MAX);
     }
     let (base, max) = if is_connection_failure(code) {

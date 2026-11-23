@@ -202,24 +202,23 @@ async fn run_compact(
     let total_timeout = idle_timeout
         .max(std::time::Duration::from_secs(300))
         .saturating_mul(2);
-    let outcome = match tokio::time::timeout(
-        total_timeout,
-        crate::chat::client::run_stream_with_log(
-            &request.transport,
-            &request.base_url,
-            Some(request.api_key.as_str()),
-            idle_timeout,
-            chat_request,
-            &stream_log,
-            cancel,
-            |_| {},
-        ),
-    )
-    .await
-    {
-        Ok(outcome) => outcome,
-        Err(_) => {
+    let stream_fut = crate::chat::client::run_stream_with_log(
+        &request.transport,
+        &request.base_url,
+        Some(request.api_key.as_str()),
+        idle_timeout,
+        chat_request,
+        &stream_log,
+        cancel,
+        |_| {},
+    );
+    tokio::pin!(stream_fut);
+    let outcome = tokio::select! {
+        biased;
+        outcome = &mut stream_fut => outcome,
+        _ = tokio::time::sleep(total_timeout) => {
             let _ = cancel_sender.send(true);
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), &mut stream_fut).await;
             let what = if request.kind.is_report() {
                 "report"
             } else {

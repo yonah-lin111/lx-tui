@@ -154,9 +154,11 @@ fn move_up_down_cross_wrapped_rows() {
     lx.insert_str("abcd");
     assert_eq!(lx.cursor_visual(), (1, 2));
     lx.move_up();
-    assert_eq!(lx.cursor, 2, "上移到第一折行行尾");
+    assert_eq!(lx.cursor, 1, "上移落到第一折行末字符，避免退回第二折行行首");
+    assert_eq!(lx.cursor_visual(), (0, 1));
     lx.move_down();
-    assert_eq!(lx.cursor, 4, "下移回末折行行尾");
+    assert_eq!(lx.cursor, 3, "下移保持视觉列回到第二折行");
+    assert_eq!(lx.cursor_visual(), (1, 1));
 }
 
 #[test]
@@ -599,4 +601,46 @@ fn plain_and_shell_modes_disable_list_hanging_indent() {
         "- hello worl"
     );
     assert_eq!(&shell.input[shell_rows[1].start..shell_rows[1].end], "d!");
+}
+
+#[test]
+fn three_row_word_wrapped_list_navigation_and_selection_do_not_skip_middle_row() {
+    let mut lx = Lx::new();
+    lx.resize(16, 10);
+    lx.insert_str("- alpha beta g_1234567 zeta123456789");
+    let rows = lx.visual_rows();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(&lx.input[rows[0].start..rows[0].end], "- alpha beta ");
+    assert_eq!(&lx.input[rows[1].start..rows[1].end], "g_1234567 ");
+    assert_eq!(rows[1].hang, 2);
+    assert_eq!(&lx.input[rows[2].start..rows[2].end], "zeta123456789");
+    assert_eq!(rows[2].hang, 2);
+
+    // move_down from Row 0 col 12 lands on Row 1.
+    lx.cursor = 12;
+    assert_eq!(lx.cursor_visual(), (0, 12));
+    lx.move_down();
+    assert_eq!(lx.cursor_visual().0, 1);
+    assert_eq!(lx.cursor, 22);
+
+    // move_up from Row 2 end lands on Row 1.
+    lx.cursor = lx.input.len();
+    assert_eq!(lx.cursor_visual(), (2, 15));
+    lx.move_up();
+    assert_eq!(lx.cursor_visual().0, 1);
+    assert_eq!(lx.cursor, 22);
+
+    // select_down from Row 0 col 12 lands on Row 1.
+    lx.clear_text_selection();
+    lx.cursor = 12;
+    lx.select_down();
+    assert_eq!(lx.cursor_visual().0, 1);
+    assert_eq!(lx.text_selection_range(), Some((12, 22)));
+
+    // select_up from Row 2 end lands on Row 1.
+    lx.clear_text_selection();
+    lx.cursor = lx.input.len();
+    lx.select_up();
+    assert_eq!(lx.cursor_visual().0, 1);
+    assert_eq!(lx.text_selection_range(), Some((22, lx.input.len())));
 }

@@ -405,9 +405,45 @@ pub(super) fn draw(grid: &mut Grid, bar: Option<Rect>, lx: &Lx) {
     if bar.width == 0 {
         return;
     }
-    // 回到底部控件（仅未跟随底部时）。
+    // 优先级：loading > 回到底部。先绘制 loading 并记录实际占用的右边界（独占），
+    // 只有剩余空间能完整容纳「回到底部」控件时才绘制它，防止被挤出时残余半截文案（如 `ottom`）。
+    let loading_end = if let Some(loading) = task_loading(lx) {
+        Some(draw_task_loading(grid, bar, &loading))
+    } else if loading_visible(lx) {
+        // 计划原文先净化成单行副本（模型给的换行/Tab/控制字符不能进终端）。
+        let todo = plan_todo(lx.chat.plan.as_ref()).map(text::chat::single_line_label);
+        let label = activity_label(lx, todo.as_deref());
+        // 统计静态 dim、不参与扫描：它回答「这轮跑了多久、大概用了多少 token」，
+        // 与左侧的进行中动画是两种信息，不能一起闪。Esc 待命时同样保留（空间够时），
+        // 极窄才让停止反馈优先。
+        //
+        // 压缩期间统计换成**本次压缩耗时**：此时聊天请求空闲，`turn_elapsed_ms` 与
+        // 输出 token 都是上一轮的陈旧值，必须整段不显示（`None`）。
+        let stats = if lx.compact.is_running() {
+            text::chat::stream_stats_label(lx.compact.elapsed_ms, None)
+        } else if lx.chat.status.streaming {
+            text::chat::stream_stats_label(lx.chat.turn_elapsed_ms, lx.chat.stream_output_tokens())
+        } else {
+            // 主轮次 idle、只剩子 agent 在跑：上一轮的耗时/token 不能冒充本轮等待。
+            None
+        };
+        // 压缩不能被 Esc 打断（关掉当前轮次也一样）：待命提示只在真正的流中出现。
+        let stop_armed = !lx.compact.is_running() && lx.chat.stop_armed_at.is_some();
+        Some(draw_loading(
+            grid,
+            bar,
+            lx.chat.loading_frame,
+            stop_armed,
+            &label.text(),
+            stats.as_deref(),
+        ))
+    } else {
+        None
+    };
+    // 回到底部控件（仅未跟随底部且未被 loading 挤占时）。
     if jump_visible(lx)
         && let Some(button) = jump_rect(bar)
+        && loading_end.is_none_or(|end| end < button.x)
     {
         let jump_style = style::chat_jump_bottom(lx.chat.jump_bottom_hover);
         grid.put_clipped(
@@ -430,44 +466,9 @@ pub(super) fn draw(grid: &mut Grid, bar: Option<Rect>, lx: &Lx) {
             );
         }
     }
-    // 后台面板编辑态 / 压缩态：同一位置显示当前 BTW / 子 agent 的 loading。
-    if let Some(loading) = task_loading(lx) {
-        draw_task_loading(grid, bar, &loading);
-        return;
-    }
-    if !loading_visible(lx) {
-        return;
-    }
-    // 计划原文先净化成单行副本（模型给的换行/Tab/控制字符不能进终端）。
-    let todo = plan_todo(lx.chat.plan.as_ref()).map(text::chat::single_line_label);
-    let label = activity_label(lx, todo.as_deref());
-    // 统计静态 dim、不参与扫描：它回答「这轮跑了多久、大概用了多少 token」，
-    // 与左侧的进行中动画是两种信息，不能一起闪。Esc 待命时同样保留（空间够时），
-    // 极窄才让停止反馈优先。
-    //
-    // 压缩期间统计换成**本次压缩耗时**：此时聊天请求空闲，`turn_elapsed_ms` 与
-    // 输出 token 都是上一轮的陈旧值，必须整段不显示（`None`）。
-    let stats = if lx.compact.is_running() {
-        text::chat::stream_stats_label(lx.compact.elapsed_ms, None)
-    } else if lx.chat.status.streaming {
-        text::chat::stream_stats_label(lx.chat.turn_elapsed_ms, lx.chat.stream_output_tokens())
-    } else {
-        // 主轮次 idle、只剩子 agent 在跑：上一轮的耗时/token 不能冒充本轮等待。
-        None
-    };
-    // 压缩不能被 Esc 打断（关掉当前轮次也一样）：待命提示只在真正的流中出现。
-    let stop_armed = !lx.compact.is_running() && lx.chat.stop_armed_at.is_some();
-    draw_loading(
-        grid,
-        bar,
-        lx.chat.loading_frame,
-        stop_armed,
-        &label.text(),
-        stats.as_deref(),
-    );
 }
 
-/// 画一行 loading：扫描高亮文字 + 静态统计，各自在自己的预算内绘制。
+/// 画一行 loading：扫描高亮文字 + 静态统计，各自在自己的预算内绘制；返回实际绘制结束列（独占）。
 ///
 /// 顺序不可交换：先按统计优先算出文字预算并绘制文字，统计再紧贴**实际文字尾部**
 /// 落位。这样长 todo 只会自己截断，不可能挤掉统计；也不会把短文案右对齐。
@@ -478,12 +479,12 @@ fn draw_loading(
     stop_armed: bool,
     activity: &str,
     stats: Option<&str>,
-) {
+) -> u16 {
     // 左右各留 1 列空档（既有口径：左侧起点、右侧不贴边）。
     let x = bar.x.saturating_add(1);
     let limit = bar.right().saturating_sub(1);
     if x >= limit {
-        return;
+        return x;
     }
     let available = limit.saturating_sub(x);
     let stats_width = stats.map(|stats| u16::try_from(stats.width()).unwrap_or(u16::MAX));
@@ -509,7 +510,7 @@ fn draw_loading(
         x
     };
     let Some(stats) = stats else {
-        return;
+        return text_end;
     };
     // 文字被整体隐藏时统计从起点开始，不留无意义的前导间隔。
     let stats_x = if text_end > x {
@@ -518,15 +519,18 @@ fn draw_loading(
         x
     };
     if stats_x >= limit {
-        return;
+        return text_end;
     }
+    let stats_avail = limit.saturating_sub(stats_x);
     grid.put_clipped(
         stats_x,
         bar.y,
         stats,
         style::chat_loading_label(),
-        limit.saturating_sub(stats_x),
+        stats_avail,
     );
+    let stats_w = u16::try_from(stats.width()).unwrap_or(u16::MAX);
+    stats_x.saturating_add(stats_w.min(stats_avail))
 }
 
 /// 按显示列宽把文案裁到 `budget` 列（尾部 `…`，`budget == 0` 返回空串）。
@@ -560,12 +564,13 @@ fn draw_scanned_label(
     )
 }
 
-/// 后台面板目标 loading：与主聊天同一扫描窗口，但只用默认前景色（base dim / 窗口 bold）。
-fn draw_task_loading(grid: &mut Grid, bar: Rect, loading: &TaskLoading) {
+/// 后台面板目标 loading：与主聊天同一扫描窗口，但只用默认前景色（base dim / 窗口 bold）；
+/// 返回实际绘制结束列（独占）。
+fn draw_task_loading(grid: &mut Grid, bar: Rect, loading: &TaskLoading) -> u16 {
     let x = bar.x.saturating_add(1);
     let limit = bar.right().saturating_sub(1);
     if x >= limit {
-        return;
+        return x;
     }
     // 压缩耗时与主聊天 `/compact` 同款括号统计：静态 dim，不参与扫描。
     let stats = loading
@@ -589,7 +594,7 @@ fn draw_task_loading(grid: &mut Grid, bar: Rect, loading: &TaskLoading) {
         style::task_loading_scan(),
     );
     let Some(stats) = stats else {
-        return;
+        return text_end;
     };
     let stats_x = if text_end > x {
         text_end.saturating_add(STATS_GAP)
@@ -597,15 +602,18 @@ fn draw_task_loading(grid: &mut Grid, bar: Rect, loading: &TaskLoading) {
         x
     };
     if stats_x >= limit {
-        return;
+        return text_end;
     }
+    let stats_avail = limit.saturating_sub(stats_x);
     grid.put_clipped(
         stats_x,
         bar.y,
         &stats,
         style::task_loading_base(),
-        limit.saturating_sub(stats_x),
+        stats_avail,
     );
+    let stats_w = u16::try_from(stats.width()).unwrap_or(u16::MAX);
+    stats_x.saturating_add(stats_w.min(stats_avail))
 }
 
 /// 扫描文案的通用绘制：调用方给定窗口外/窗口内样式。

@@ -10,7 +10,7 @@ use super::*;
 use crate::chat::client::retry::{
     AttemptMeta, CONNECTION_RETRY_BASE_DELAY, CONNECTION_RETRY_MAX_DELAY, MAX_RETRIES,
     MAX_TIMEOUT_RETRIES, RETRY_AFTER_MAX, RETRY_BASE_DELAY, RETRY_MAX_DELAY, compute_retry_delay,
-    has_produced_output, is_terminal_error, is_transient_code, max_attempts_for_code,
+    effective_max_attempts, has_produced_output, is_terminal_error, is_transient_code,
     needs_fresh_client, parse_retry_after, parse_should_retry, should_retry_attempt,
 };
 
@@ -182,6 +182,8 @@ fn is_transient_code_covers_extended_transient_failures() {
         "http 401 · unauthorized",
         "http 403 · forbidden",
         "http 404 · not found",
+        "http 501",
+        "http 501 · not implemented",
         "frame exceeds size limit",
     ] {
         assert!(!is_transient_code(code), "不应判定为临时故障：{code}");
@@ -269,8 +271,8 @@ fn should_retry_respects_header_override_and_terminal_error() {
 #[test]
 fn timeout_retries_cap_at_three_while_other_transient_errors_allow_five() {
     assert_eq!(MAX_RETRIES, 5);
-    assert_eq!(max_attempts_for_code("timeout"), MAX_TIMEOUT_RETRIES);
-    assert_eq!(max_attempts_for_code("http 503"), MAX_RETRIES);
+    assert_eq!(effective_max_attempts("timeout", 1, 1), MAX_TIMEOUT_RETRIES);
+    assert_eq!(effective_max_attempts("http 503", 1, 0), MAX_RETRIES);
     assert!(needs_fresh_client("connection failed"));
     assert!(needs_fresh_client("request failed: broken pipe"));
     assert!(!needs_fresh_client("http 503"));
@@ -346,17 +348,31 @@ fn terminal_error_detects_billing_and_codex_semantic_keywords() {
         "context_length_exceeded",
         "This model's maximum context length is 128000 tokens",
         "context window exceeded",
+        "prompt is too long",
+        "exceeds the maximum number of tokens",
         "content_policy_violation",
+        "violates our content policy",
         "Rejected by content policy",
+        "blocked by content policy",
         "invalid_api_key",
         "authentication_error",
         "model_not_found",
+        "model does not exist",
         "The model `gpt-99` does not exist",
+        "the model foo does not exist",
     ] {
         assert!(is_terminal_error(429, detail), "429 detail={detail}");
         assert!(is_terminal_error(500, detail), "500 detail={detail}");
     }
     assert!(!is_terminal_error(500, "Resource does not exist"));
+    assert!(!is_terminal_error(
+        503,
+        "503 worker pod does not exist for model gpt-5"
+    ));
+    assert!(!is_terminal_error(
+        503,
+        "503 content policy check service temporarily unavailable"
+    ));
 }
 
 #[test]
@@ -502,6 +518,13 @@ fn compute_retry_delay_stays_within_jitter_bounds_and_respects_server_advice() {
     assert_eq!(
         compute_retry_delay(1, "http 429", Some(Duration::from_secs(3600)), 42),
         RETRY_AFTER_MAX
+    );
+
+    // Retry-After: 0 或过期 HTTP-date 回退到本地抖动退避，不以 0ms 狂刷。
+    let zero_delay = compute_retry_delay(1, "http 429", Some(Duration::ZERO), 42);
+    assert!(
+        (Duration::from_millis(180)..=Duration::from_millis(220)).contains(&zero_delay),
+        "Retry-After: 0 应回退到本地退避：{zero_delay:?}"
     );
 }
 
@@ -835,5 +858,211 @@ async fn http_retry_emits_retrying_delta_without_polluting_outcome_deltas() {
             .iter()
             .any(|delta| matches!(delta, ChatDelta::Retrying { .. })),
         "Retrying 通知不得污染最终 outcome.deltas"
+    );
+}
+
+fn simulate_retry_counters(codes: &[&str]) -> Vec<(u32, u32, String)> {
+    let mut attempt = 0u32;
+    let mut timeout_retries = 0u32;
+    let mut emitted = Vec::new();
+    for &code in codes {
+        let reason = StopReason::Failed {
+            code: code.to_string(),
+        };
+        if !should_retry_attempt(
+            &[],
+            &reason,
+            &AttemptMeta::default(),
+            attempt,
+            timeout_retries,
+        ) {
+            break;
+        }
+        if code == "timeout" {
+            timeout_retries += 1;
+        }
+        attempt += 1;
+        let max_attempts = effective_max_attempts(code, attempt, timeout_retries);
+        emitted.push((attempt, max_attempts, code.to_string()));
+    }
+    emitted
+}
+
+#[test]
+fn mixed_failure_counters_remain_monotonic_and_accurate() {
+    assert_eq!(
+        simulate_retry_counters(&["timeout", "timeout", "timeout", "timeout"]),
+        vec![
+            (1, 3, "timeout".into()),
+            (2, 3, "timeout".into()),
+            (3, 3, "timeout".into()),
+        ]
+    );
+    assert_eq!(
+        simulate_retry_counters(&[
+            "http 503", "timeout", "timeout", "timeout", "http 503", "http 503"
+        ]),
+        vec![
+            (1, 5, "http 503".into()),
+            (2, 4, "timeout".into()),
+            (3, 4, "timeout".into()),
+            (4, 4, "timeout".into()),
+            (5, 5, "http 503".into()),
+        ]
+    );
+    assert_eq!(
+        simulate_retry_counters(&[
+            "http 503", "http 503", "http 503", "http 503", "timeout", "timeout"
+        ]),
+        vec![
+            (1, 5, "http 503".into()),
+            (2, 5, "http 503".into()),
+            (3, 5, "http 503".into()),
+            (4, 5, "http 503".into()),
+            (5, 5, "timeout".into()),
+        ]
+    );
+}
+
+#[test]
+fn usage_only_delta_does_not_block_retry() {
+    let usage_only = [ChatDelta::Usage(crate::db::chat::Usage {
+        input: Some(10),
+        output: Some(0),
+        ..Default::default()
+    })];
+    assert!(!has_produced_output(&usage_only));
+    let empty_text = [ChatDelta::Part(crate::chat::events::PartDelta {
+        kind: PartKind::Text,
+        text: String::new(),
+        metadata: None,
+    })];
+    assert!(!has_produced_output(&empty_text));
+    assert!(should_retry_attempt(
+        &usage_only,
+        &StopReason::Failed {
+            code: "stream ended without completion".into(),
+        },
+        &AttemptMeta::default(),
+        0,
+        0,
+    ));
+}
+
+#[tokio::test]
+async fn http_usage_only_stream_eof_retries_without_leaking_stale_usage() {
+    let stale_body =
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":999,\"completion_tokens\":0}}\n\n";
+    let first = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        stale_body.len(),
+        stale_body
+    );
+    let ok_body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let second = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        ok_body.len(),
+        ok_body
+    );
+    let (base, served) = spawn_scripted_http(vec![first, second]).await;
+    let (_tx, rx) = no_cancel();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        run_stream(
+            "openai-compatible",
+            &base,
+            Some("k"),
+            Duration::from_secs(5),
+            request(),
+            rx,
+            |_| {},
+        ),
+    )
+    .await
+    .expect("completes within timeout");
+    assert_eq!(outcome.stop, StopReason::Complete);
+    assert_eq!(served.load(Ordering::SeqCst), 2);
+    assert!(
+        !outcome
+            .deltas
+            .iter()
+            .any(|delta| matches!(delta, ChatDelta::Usage(u) if u.input == Some(999))),
+        "失败尝试的 usage 不得泄漏进最终结果"
+    );
+}
+
+#[tokio::test]
+async fn http_409_with_tools_retries_and_501_without_tools_does_not_retry() {
+    let err_409 =
+        "HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string();
+    let ok_body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let ok_200 = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        ok_body.len(),
+        ok_body
+    );
+    let (base, served) = spawn_scripted_http(vec![err_409, ok_200]).await;
+    let mut req = request();
+    req.tools = std::sync::Arc::new(vec![crate::chat::tools::ToolDecl {
+        name: "read".into(),
+        description: "Read a file".into(),
+        parameters: serde_json::json!({"type": "object", "properties": {}}),
+    }]);
+    let (_tx, rx) = no_cancel();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        run_stream(
+            "openai-compatible",
+            &base,
+            Some("k"),
+            Duration::from_secs(5),
+            req,
+            rx,
+            |_| {},
+        ),
+    )
+    .await
+    .expect("completes within timeout");
+    assert_eq!(outcome.stop, StopReason::Complete);
+    assert_eq!(
+        served.load(Ordering::SeqCst),
+        2,
+        "409 即使带 tools 也应重试"
+    );
+
+    let err_501 = "HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        .to_string();
+    let (base, served) = spawn_scripted_http(vec![err_501.clone(), err_501]).await;
+    let (_tx, rx) = no_cancel();
+    let mut compact_req = request();
+    compact_req.purpose = crate::chat::events::RequestPurpose::CompactSummary;
+    let outcome = run_stream(
+        "openai-compatible",
+        &base,
+        Some("k"),
+        Duration::from_secs(5),
+        compact_req,
+        rx,
+        |_| {},
+    )
+    .await;
+    assert!(
+        matches!(&outcome.stop, StopReason::Failed { code } if code == "http 501"),
+        "unexpected stop: {:?}",
+        outcome.stop
+    );
+    assert_eq!(
+        served.load(Ordering::SeqCst),
+        1,
+        "501 为永久不支持，不得重试"
     );
 }

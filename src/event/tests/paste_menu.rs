@@ -518,3 +518,67 @@ fn nested_lx_in_terminal_pane_forwards_right_click_inside_zone_and_falls_back_ou
         OverlayTarget::Pane { pane, .. } if pane == first_pane
     ));
 }
+
+#[test]
+fn exited_terminal_pane_with_stale_lx_zone_opens_outer_pane_menu_instead_of_forwarding() {
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    let pane = state.active_tab().layout.focus();
+    let geo = geometry(&state, &config, Rect::new(0, 0, 100, 30));
+    let inner = pane_inner(&geo, pane);
+    let zone_x = 1u16;
+    let zone_y = 2u16;
+    let zone_w = inner.width.saturating_sub(2).max(1);
+    let zone_h = 3u16;
+
+    {
+        let target = state.pane_mut_anywhere(pane).expect("terminal pane");
+        let seq = format!(
+            "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b]777;lx-rc;{zone_x},{zone_y},{zone_w},{zone_h}\x07"
+        );
+        target.terminal.feed(seq.as_bytes());
+        assert!(target.terminal.lx_right_click_zone().is_some());
+        // Simulate stale zone remaining while pane is marked exited.
+        target.exited = true;
+    }
+
+    let click_col = inner.x + zone_x + 1;
+    let click_row = inner.y + zone_y;
+    right_click(&mut state, &geo, &config, click_col, click_row);
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("outer pane menu expected when terminal pane is exited");
+    };
+    assert!(matches!(
+        menu.target,
+        OverlayTarget::Pane { pane: p, .. } if p == pane
+    ));
+
+    // Also verify mark_pane_exited clears lx_right_click_zone directly.
+    update::close_overlay(&mut state);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("terminal pane");
+        target.exited = false;
+        let seq = format!(
+            "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b]777;lx-rc;{zone_x},{zone_y},{zone_w},{zone_h}\x07"
+        );
+        target.terminal.feed(seq.as_bytes());
+        assert!(target.terminal.lx_right_click_zone().is_some());
+    }
+    update::mark_pane_exited(&mut state, pane);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal
+            .lx_right_click_zone(),
+        None
+    );
+    right_click(&mut state, &geo, &config, click_col, click_row);
+    let Some(Overlay::Menu(after_mark)) = state.overlay.as_ref() else {
+        panic!("outer pane menu expected after mark_pane_exited");
+    };
+    assert!(matches!(
+        after_mark.target,
+        OverlayTarget::Pane { pane: p, .. } if p == pane
+    ));
+}

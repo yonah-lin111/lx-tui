@@ -246,11 +246,18 @@ fn render_item(
                 spans.push(Span::styled(marker_span, marker_style));
             }
             if let Some(icon) = icon {
-                spans.push(Span::styled(*icon, *icon_style));
+                let item_icon_style = if placeholder {
+                    style::muted()
+                } else {
+                    *icon_style
+                };
+                spans.push(Span::styled(*icon, item_icon_style));
                 spans.push(Span::raw(" "));
             }
             let item_label_style = if borderless && current {
                 style::accent()
+            } else if placeholder {
+                style::muted()
             } else {
                 *label_style
             };

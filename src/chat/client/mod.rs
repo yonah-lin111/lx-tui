@@ -268,14 +268,14 @@ pub async fn run_stream_with_log(
             break StopReason::Cancelled;
         }
         let attempt_started = Instant::now();
-        let before = deltas.len();
+        let mut attempt_deltas = Vec::new();
         let (reason, attempt_metrics, meta) = stream_once(
             &built,
             transport_kind,
             idle_timeout,
             force_fresh_client,
             &mut cancel,
-            &mut deltas,
+            &mut attempt_deltas,
             &mut on_delta,
             &request_id,
             log,
@@ -290,34 +290,36 @@ pub async fn run_stream_with_log(
             session = %log.session_str(),
             attempt,
             reason = reason.as_str(),
-            attempt_deltas = deltas.len().saturating_sub(before),
+            attempt_deltas = attempt_deltas.len(),
             elapsed_ms = attempt_started.elapsed().as_millis() as u64,
             "agent request attempt finished"
         );
-        // 只在“本响应零增量、零工具输入”时重试：已有 partial 说明请求已被接受，
+        // 只在“本响应零真实输出、零工具输入”时重试：已有 partial 说明请求已被接受，
         // 重试会导致重复内容；已出现工具输入说明可能有文件副作用，绝不重试。
         let retryable = !*cancel.borrow()
-            && retry::should_retry_attempt(&deltas, &reason, &meta, attempt, timeout_retries);
+            && retry::should_retry_attempt(
+                &attempt_deltas,
+                &reason,
+                &meta,
+                attempt,
+                timeout_retries,
+            );
         if !retryable {
+            deltas = attempt_deltas;
             break reason;
         }
         let StopReason::Failed { code } = reason else {
+            deltas = attempt_deltas;
             break reason;
         };
         if code == "timeout" {
             timeout_retries += 1;
         }
-        deltas.retain(|delta| !matches!(delta, ChatDelta::Finished { .. }));
         attempt += 1;
         force_fresh_client = retry::needs_fresh_client(&code);
         let backoff =
             retry::compute_retry_delay(attempt, &code, meta.retry_after, backoff_seed(attempt));
-        let max_attempts = retry::max_attempts_for_code(&code);
-        let retry_attempt = if code == "timeout" {
-            timeout_retries
-        } else {
-            attempt
-        };
+        let max_attempts = retry::effective_max_attempts(&code, attempt, timeout_retries);
         tracing::warn!(
             target: "lx::agent::request",
             request_id = %request_id,
@@ -331,7 +333,7 @@ pub async fn run_stream_with_log(
             "agent request retrying"
         );
         on_delta(&[ChatDelta::Retrying {
-            attempt: retry_attempt,
+            attempt,
             max_attempts,
             code,
             delay_ms: backoff.as_millis() as u64,

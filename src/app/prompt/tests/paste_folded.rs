@@ -254,8 +254,8 @@ fn wrap_range_as_pasted_and_unwrap_paste_at_roundtrip_with_single_undo() {
     assert_eq!(tokens.len(), 1);
     assert_eq!(tokens[0].kind, FoldedKind::Code);
     assert_eq!(tokens[0].body, "line1\n</pasted-code>\nline3");
-    assert!(p.text().starts_with("prefix <pasted-code"));
-    assert!(p.text().ends_with(" suffix"));
+    assert!(p.text().starts_with("prefix   <pasted-code"));
+    assert!(p.text().ends_with("   suffix"));
 
     // Single-step undo restores exact pre-wrap text.
     p.undo();
@@ -269,7 +269,7 @@ fn wrap_range_as_pasted_and_unwrap_paste_at_roundtrip_with_single_undo() {
     assert!(p.has_expanded_pastes());
     assert!(p.unwrap_paste_at(wrapped_tokens[0].range.clone()));
     assert!(!p.has_expanded_pastes());
-    assert_eq!(p.text(), "prefix line1\n</pasted-code>\nline3 suffix");
+    assert_eq!(p.text(), "prefix   line1\n</pasted-code>\nline3   suffix");
 
     p.undo();
     assert_eq!(folded_tokens(p.text()).len(), 1);
@@ -295,4 +295,93 @@ fn unwrap_paste_at_shifts_identical_token_occurrences_cleanly() {
         )),
         "second chip should stay expanded after shifting occurrence 1 -> 0"
     );
+}
+
+#[test]
+fn wrap_range_preserves_surrounding_spaces_and_trailing_newline() {
+    use crate::app::paste::FoldedKind;
+
+    let mut p = prompt(60, 10);
+    p.set_text("hello foo bar");
+    // Selection covers " foo " (5..10): both outer spaces must be preserved.
+    assert!(p.wrap_range_as_pasted(5..10, FoldedKind::Text));
+    let tok = encode_pasted_text("foo");
+    assert_eq!(p.text(), format!("hello {tok} bar"));
+
+    // Selection includes trailing newline: trailing newline must not be eaten.
+    let mut p2 = prompt(60, 10);
+    p2.set_text("hello bar\n");
+    assert!(p2.wrap_range_as_pasted(6..10, FoldedKind::Text));
+    let tok_bar = encode_pasted_text("bar");
+    assert_eq!(p2.text(), format!("hello {tok_bar}\n"));
+}
+
+#[test]
+fn wrap_range_and_text_paste_before_expanded_identical_chip_shift_occurrence() {
+    use crate::app::paste::{FoldedKind, SegmentKind};
+
+    let mut p = prompt(60, 10);
+    let tok = encode_pasted_text("same\nbody");
+    p.set_text(&format!("same\nbody {tok}"));
+    let original = folded_tokens(p.text());
+    assert_eq!(original.len(), 1);
+    assert!(p.toggle_paste(original[0].id, 0));
+
+    // Fold identical content BEFORE the already-expanded chip.
+    assert!(p.wrap_range_as_pasted(0..9, FoldedKind::Text));
+    let chips: Vec<(bool, usize)> = p
+        .projection()
+        .segments()
+        .iter()
+        .filter_map(|seg| match seg.kind {
+            SegmentKind::Chip {
+                expanded,
+                occurrence,
+                ..
+            } => Some((expanded, occurrence)),
+            SegmentKind::Plain => None,
+        })
+        .collect();
+    assert_eq!(chips, vec![(false, 0), (true, 1)]);
+
+    // Also insert another identical chip at the start via text_paste_confirm.
+    assert!(p.begin_text_paste(
+        "same\nbody".into(),
+        "same\nbody".into(),
+        PasteAnchor::at_cursor(0),
+    ));
+    assert!(p.text_paste_confirm(TextPasteAction::Text));
+    let chips_after: Vec<(bool, usize)> = p
+        .projection()
+        .segments()
+        .iter()
+        .filter_map(|seg| match seg.kind {
+            SegmentKind::Chip {
+                expanded,
+                occurrence,
+                ..
+            } => Some((expanded, occurrence)),
+            SegmentKind::Plain => None,
+        })
+        .collect();
+    assert_eq!(chips_after, vec![(false, 0), (false, 1), (true, 2)]);
+}
+
+#[test]
+fn can_wrap_range_rejects_fence_crossing_and_tilde_fences() {
+    let mut p = prompt(60, 10);
+    p.set_text("hello\n```rust\nlet x = 1;\n```\n~~~\nlet y = 2;\n~~~");
+    let text = p.text().to_string();
+
+    // Selection starting outside fence and crossing into opening ```rust fence.
+    let cross_end = text.find("let x = 1;").expect("x") + 10;
+    assert!(!p.can_wrap_range(0..cross_end));
+
+    // Selection inside ~~~ fence.
+    let y_start = text.find("let y = 2;").expect("y");
+    assert!(!p.can_wrap_range(y_start..y_start + 10));
+
+    // Plain "hello" before fence is still allowed.
+    assert!(p.can_wrap_range(0..5));
+    assert!(p.can_wrap_range(0..6));
 }

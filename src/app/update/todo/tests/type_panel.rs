@@ -507,3 +507,27 @@ fn anchor_and_viewport_stay_separate_across_keys_hover_and_wheel() {
     assert_eq!(state.todo.type_panel_anchor(), 3);
     assert_eq!(state.todo.type_panel_viewport(), None);
 }
+
+#[test]
+fn panel_keys_scroll_edited_row_back_into_view_when_scrolled_away() {
+    let mut state = todo_state(&["0", "1", "2", "3", "4", "5"]);
+    state.todo.set_viewport_rows(2);
+    edit_existing_at_line_start(&mut state, 0);
+    type_text(&mut state, "@");
+    assert!(state.todo.type_panel_open());
+    assert_eq!(state.todo.scroll(), 0);
+
+    // 滚轮手动滚离编辑行（follow_selected 置为 false）。
+    assert!(state.todo.scroll_by(3));
+    assert_eq!(state.todo.scroll(), 3);
+
+    // Down 移动高亮时应把编辑行滚回视口并恢复跟随。
+    assert!(apply_todo_key(&mut state, TodoKey::Down));
+    assert_eq!(state.todo.scroll(), 0);
+
+    // 再次滚离后按 Right 切换 Tab，同样把编辑行滚回视口。
+    assert!(state.todo.scroll_by(3));
+    assert_eq!(state.todo.scroll(), 3);
+    assert!(apply_todo_key(&mut state, TodoKey::Right));
+    assert_eq!(state.todo.scroll(), 0);
+}

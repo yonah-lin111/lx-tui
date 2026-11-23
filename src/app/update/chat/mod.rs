@@ -598,6 +598,7 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
             ChatDelta::Usage(usage) => {
                 // 上下文占用只认单步 input + output：同一次响应内分帧到达的字段先在
                 // step_usage 里合并，绝不跨工具步累加 input（多步循环不再撑爆 100%）。
+                target.lx.chat.clear_retry();
                 target.lx.chat.absorb_usage_delta(usage);
                 changed = true;
             }

@@ -921,9 +921,15 @@ fn down_moves_cursor_across_wrapped_custom_rows() {
     press(&mut state, LxInput::Down);
     assert_eq!(cursor(&state), 10);
     press(&mut state, LxInput::Up);
-    assert_eq!(cursor(&state), 5);
+    assert_eq!(cursor(&state), 4, "从第二折行末上移直接落到第一折行");
+    // 此时已在首个视觉行，再按 Up 离开编辑框并上移选项高亮。
     press(&mut state, LxInput::Up);
-    assert_eq!(cursor(&state), 0);
+    let ask = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.ask.as_ref())
+        .expect("ask state");
+    assert!(!ask.editing, "首个视觉行按 Up 应离开编辑框");
+    assert_eq!(ask.highlight[0], 0, "并上移高亮到上一选项");
 }
 
 #[test]

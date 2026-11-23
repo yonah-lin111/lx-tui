@@ -122,10 +122,10 @@ pub fn scan(text: &str) -> Vec<Vec<Token>> {
         .collect()
 }
 
-/// 跨行扫描状态：围栏的开合（块归属由 `block_scan` 提供）。
+/// 跨行扫描状态：围栏的开合与定界符（块归属由 `block_scan` 提供）。
 #[derive(Debug, Default, Clone, Copy)]
 struct ScanState {
-    fence: bool,
+    fence: Option<(u8, usize)>,
 }
 
 /// 扫描单行，按围栏/块状态产出 token。
@@ -135,13 +135,18 @@ fn scan_line(
     state: &mut ScanState,
 ) -> Vec<Token> {
     let mut tokens = Vec::new();
-    if is_fence(line) {
-        state.fence = !state.fence;
-        push(&mut tokens, 0..line.len(), TokenKind::Marker);
+    if let Some((marker, length)) = state.fence {
+        if markdown::fence_delimiter(line).is_some_and(|(m, l)| m == marker && l >= length) {
+            state.fence = None;
+            push(&mut tokens, 0..line.len(), TokenKind::Marker);
+        } else {
+            push(&mut tokens, 0..line.len(), TokenKind::CodeBlock);
+        }
         return tokens;
     }
-    if state.fence {
-        push(&mut tokens, 0..line.len(), TokenKind::CodeBlock);
+    if let Some(delim) = markdown::fence_delimiter(line) {
+        state.fence = Some(delim);
+        push(&mut tokens, 0..line.len(), TokenKind::Marker);
         return tokens;
     }
     if let Some(info) = block {
@@ -368,11 +373,6 @@ fn word_spans(line: &str) -> Vec<(&str, Range<usize>)> {
         spans.push((&line[start..index], start..index));
     }
     spans
-}
-/// 围栏代码块行：至多 3 个前导空格后以 ``` 开头。
-fn is_fence(line: &str) -> bool {
-    let trimmed = line.trim_start_matches(' ');
-    line.len() - trimmed.len() <= 3 && trimmed.starts_with("```")
 }
 
 /// ATX 标题的标记段结束偏移（`#` 与后随空白）；非法或非标题返回 None。

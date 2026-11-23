@@ -229,6 +229,11 @@ impl Terminal {
         self.lx_right_click_zone
     }
 
+    /// 清空嵌套 `lx` 上报的右键透传区域（如子进程退出时防止陈旧区域阻塞外层窗格菜单）。
+    pub fn clear_lx_right_click_zone(&mut self) {
+        self.lx_right_click_zone = None;
+    }
+
     /// 当前滚轮去向：鼠标上报优先，其次备用屏 alternate scroll，最后本地回滚。
     pub fn wheel_routing(&self) -> WheelRouting {
         let mode = self.mode();

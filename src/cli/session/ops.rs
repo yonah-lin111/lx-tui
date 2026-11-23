@@ -422,32 +422,52 @@ pub fn run_compact(
             session_id: Some(session_id.to_string()),
             ..crate::chat::client::StreamLog::default()
         };
-        let outcome = crate::chat::client::run_stream_with_log(
-            &target.transport,
-            &target.base_url,
-            Some(target.api_key.as_str()),
-            Duration::from_millis(target.idle_timeout_ms),
-            request,
-            &stream_log,
-            cancel_rx,
-            |deltas: &[ChatDelta]| {
-                for delta in deltas {
-                    match delta {
-                        ChatDelta::ToolInputStarted { .. }
-                        | ChatDelta::ToolInputDelta { .. }
-                        | ChatDelta::ToolInputEnded { .. } => {
-                            saw_tool_call = true;
-                            let _ = cancel_tx.send(true);
+        let idle_timeout = Duration::from_millis(target.idle_timeout_ms);
+        let total_timeout = idle_timeout.max(Duration::from_secs(300)).saturating_mul(2);
+        let outcome = {
+            let stream_fut = crate::chat::client::run_stream_with_log(
+                &target.transport,
+                &target.base_url,
+                Some(target.api_key.as_str()),
+                idle_timeout,
+                request,
+                &stream_log,
+                cancel_rx,
+                |deltas: &[ChatDelta]| {
+                    for delta in deltas {
+                        match delta {
+                            ChatDelta::ToolInputStarted { .. }
+                            | ChatDelta::ToolInputDelta { .. }
+                            | ChatDelta::ToolInputEnded { .. } => {
+                                saw_tool_call = true;
+                                let _ = cancel_tx.send(true);
+                            }
+                            ChatDelta::Part(part) if part.kind == PartKind::Text => {
+                                text.push_str(&part.text);
+                            }
+                            _ => {}
                         }
-                        ChatDelta::Part(part) if part.kind == PartKind::Text => {
-                            text.push_str(&part.text);
-                        }
-                        _ => {}
                     }
+                },
+            );
+            tokio::pin!(stream_fut);
+            tokio::select! {
+                biased;
+                outcome = &mut stream_fut => outcome,
+                _ = tokio::time::sleep(total_timeout) => {
+                    let _ = cancel_tx.send(true);
+                    let _ = tokio::time::timeout(Duration::from_secs(2), &mut stream_fut).await;
+                    tracing::warn!(
+                        target: "lx::agent::request",
+                        session = %session_id,
+                        kind = stream_log.kind,
+                        timeout_ms = total_timeout.as_millis() as u64,
+                        "compact stream exceeded total timeout budget"
+                    );
+                    return Err("compact summary request failed: timeout".to_string());
                 }
-            },
-        )
-        .await;
+            }
+        };
         if saw_tool_call {
             return Err("compact summary response unexpectedly contained tool calls".to_string());
         }

@@ -112,10 +112,17 @@ impl Lx {
         let target = if index == 0 {
             proj.display_to_raw_directed(rows[0].start, false)
         } else {
-            let row = rows[index - 1];
+            let target_idx = index - 1;
+            let row = rows[target_idx];
             let target_col = col.saturating_sub(usize::from(row.hang));
-            let disp =
+            let mut disp =
                 row.start + text::offset_at_col(&proj.text()[row.start..row.end], target_col);
+            let continues = rows
+                .get(target_idx + 1)
+                .is_some_and(|next| next.start == row.end);
+            if continues && disp >= row.end && row.start < row.end {
+                disp = text::prev_boundary(proj.text(), row.end).max(row.start);
+            }
             proj.display_to_raw_directed(disp, false)
         };
         self.extend_selection_to(target);
@@ -129,10 +136,17 @@ impl Lx {
         let target = if index + 1 >= rows.len() {
             proj.display_to_raw_directed(rows[rows.len() - 1].end, true)
         } else {
-            let row = rows[index + 1];
+            let target_idx = index + 1;
+            let row = rows[target_idx];
             let target_col = col.saturating_sub(usize::from(row.hang));
-            let disp =
+            let mut disp =
                 row.start + text::offset_at_col(&proj.text()[row.start..row.end], target_col);
+            let continues = rows
+                .get(target_idx + 1)
+                .is_some_and(|next| next.start == row.end);
+            if continues && disp >= row.end && row.start < row.end {
+                disp = text::prev_boundary(proj.text(), row.end).max(row.start);
+            }
             proj.display_to_raw_directed(disp, true)
         };
         self.extend_selection_to(target);

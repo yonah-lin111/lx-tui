@@ -348,20 +348,28 @@ impl Prompt {
             let indent = self.row_indent(*row);
             let slice = &proj_text[row.start..row.end];
             let from = if index == first_row {
-                let col_offset = column_offset(slice, first.1.saturating_sub(indent));
-                if !allow_single_cell
-                    && col_offset < slice.len()
-                    && slice[..col_offset].bytes().all(|byte| byte == b' ')
-                {
+                if first.1 < indent {
                     row.start
                 } else {
-                    row.start + col_offset
+                    let col_offset = column_offset(slice, first.1 - indent);
+                    if !allow_single_cell
+                        && col_offset < slice.len()
+                        && slice[..col_offset].bytes().all(|byte| byte == b' ')
+                    {
+                        row.start
+                    } else {
+                        row.start + col_offset
+                    }
                 }
             } else {
                 row.start
             };
             let to = if index == last_row {
-                row.start + column_offset_inclusive(slice, last.1.saturating_sub(indent))
+                if last.1 < indent {
+                    row.start
+                } else {
+                    row.start + column_offset_inclusive(slice, last.1 - indent)
+                }
             } else {
                 row.end
             };
@@ -453,7 +461,10 @@ impl Prompt {
             return visual.start;
         }
         let indent = self.row_indent(visual);
-        let col = col.saturating_sub(indent);
+        if col < indent {
+            return visual.start;
+        }
+        let col = col - indent;
         let slice = &proj.text()[visual.start..visual.end];
         let mut cell = 0;
         for (offset, ch) in slice.char_indices() {

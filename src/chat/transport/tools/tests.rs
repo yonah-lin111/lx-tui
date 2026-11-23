@@ -76,13 +76,13 @@ fn google_tools_use_function_declarations() {
     }
 }
 
-/// 能力类 4xx/501 才归类为“不支持工具”；认证/限流/超时保持原错误。
+/// 能力类 4xx/501 才归类为“不支持工具”；认证/限流/冲突/超时保持原错误。
 #[test]
 fn only_capability_statuses_count_as_tools_unsupported() {
-    for status in [400_u16, 404, 405, 409, 415, 422, 501] {
+    for status in [400_u16, 404, 405, 415, 422, 501] {
         assert!(is_tools_unsupported_status(status), "status {status}");
     }
-    for status in [401_u16, 403, 408, 429, 500, 502, 503] {
+    for status in [401_u16, 403, 408, 409, 429, 500, 502, 503] {
         assert!(!is_tools_unsupported_status(status), "status {status}");
     }
 }

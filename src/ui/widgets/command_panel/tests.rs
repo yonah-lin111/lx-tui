@@ -984,3 +984,54 @@ fn stacked_renders_right_aligned_muted_tag_and_hides_tag_when_narrow() {
         "窄宽应隐藏右侧 tag: {narrow_row0:?}"
     );
 }
+
+#[test]
+fn disabled_stacked_row_renders_icon_label_and_tag_muted() {
+    let area = Rect::new(0, 0, 40, 8);
+    let mut buf = Buffer::empty(area);
+    let items = [
+        CommandItem::Stacked {
+            icon: Some("●"),
+            icon_style: style::accent(),
+            label: "add:",
+            label_style: style::accent(),
+            detail: "",
+            tag: "built-in",
+        },
+        CommandItem::Stacked {
+            icon: Some("●"),
+            icon_style: style::accent(),
+            label: "bug:",
+            label_style: style::accent(),
+            detail: "",
+            tag: "built-in",
+        },
+    ];
+    let disabled = [true, false];
+    let v = CommandPanelView {
+        items: &items,
+        active: 0,
+        anchor_row: 6,
+        width: Some(40),
+        placement: PanelPlacement::Above,
+        borderless: true,
+        disabled: Some(&disabled),
+        ..Default::default()
+    };
+    let l = layout(area, &v).expect("layout");
+    render(area, &mut buf, &v).expect("renders");
+    let row0_y = l.content.y;
+    let muted = style::muted();
+    let muted_fg = muted.fg.unwrap_or(Color::Reset);
+    assert_eq!(buf[(0, row0_y)].symbol(), " ");
+    assert_eq!(buf[(2, row0_y)].symbol(), "●");
+    assert_eq!(buf[(2, row0_y)].fg, muted_fg);
+    assert!(buf[(2, row0_y)].modifier.contains(Modifier::DIM));
+    assert_eq!(buf[(4, row0_y)].symbol(), "a");
+    assert_eq!(buf[(4, row0_y)].fg, muted_fg);
+    assert!(buf[(4, row0_y)].modifier.contains(Modifier::DIM));
+    let tag_x = l.content.right() - "[built-in]".len() as u16;
+    assert_eq!(buf[(tag_x, row0_y)].symbol(), "[");
+    assert_eq!(buf[(tag_x, row0_y)].fg, muted_fg);
+    assert!(buf[(tag_x, row0_y)].modifier.contains(Modifier::DIM));
+}

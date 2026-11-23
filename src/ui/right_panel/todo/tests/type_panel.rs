@@ -420,3 +420,107 @@ fn narrow_panel_preserves_minimum_type_name_width_by_hiding_tags() {
         "空间不足时应隐藏右侧标签以保住类型名: {row0:?}"
     );
 }
+
+#[test]
+fn panel_flips_above_instead_of_degrading_when_below_is_tighter_than_above() {
+    let mut state = todo_state();
+    replace(&mut state, 19);
+    begin_edit(&mut state, TodoEdit::new(None, "", 13));
+    // `@f` 命中 `fix`、`refactor`（2 个候选）：期望完整框体高度 6 + 2 = 8。
+    type_text(&mut state, "@f");
+
+    // 面板高 25 -> 列表高 20：第 13 行为编辑行时，above = 13、below = 6。
+    let area = Rect::new(0, 0, 50, 25);
+    let list = list_rect(area);
+    assert_eq!(list.height, 20);
+    let layout = type_panel_layout(area, &state).expect("panel layout");
+    let edit_y = list.y.saturating_add(13);
+    assert!(
+        layout.rect.bottom() <= edit_y,
+        "below=6 放不下完整 8 行框体且 above=13 更充裕，应向上翻转而非下方退化: {:?}",
+        layout.rect
+    );
+    assert_eq!(
+        layout.rect.height, 8,
+        "向上翻转后保留完整 6 行框体 + 2 行候选"
+    );
+    assert_eq!(layout.tabs.len(), 3, "向上翻转后保留全部 3 个顶栏 Tab");
+
+    let mut terminal =
+        Terminal::new(TestBackend::new(area.width, area.height)).expect("test backend");
+    terminal
+        .draw(|frame| {
+            let _ = render(frame, area, &state);
+        })
+        .expect("draw succeeds");
+    let buffer = terminal.backend().buffer();
+    let header = line_text(
+        buffer,
+        Rect::new(
+            layout.rect.x + 1,
+            layout.rect.y + 1,
+            layout.rect.width - 2,
+            1,
+        ),
+    );
+    assert!(
+        header.contains(text::MENTION_PANEL_TITLE),
+        "向上翻转后顶栏包含 @Command: {header:?}"
+    );
+    assert!(header.contains(text::TODO_TYPE_PANEL_TAB_ALL), "{header:?}");
+    assert!(
+        header.contains(text::TODO_TYPE_PANEL_TAB_BUILTIN),
+        "{header:?}"
+    );
+    assert!(
+        header.contains(text::TODO_TYPE_PANEL_TAB_CUSTOM),
+        "{header:?}"
+    );
+    let footer = line_text(
+        buffer,
+        Rect::new(
+            layout.rect.x + 1,
+            layout.rect.bottom().saturating_sub(2),
+            layout.rect.width - 2,
+            1,
+        ),
+    );
+    assert!(
+        footer.contains(text::TODO_TYPE_PANEL_FOOTER),
+        "向上翻转后保留底栏快捷键提示: {footer:?}"
+    );
+}
+
+#[test]
+fn short_list_clamps_panel_height_below_list_height() {
+    // 面板高 13 -> 列表高 8；无论在首行展开还是末行向上翻转，面板高度都不超过 list.height - 1。
+    let area = Rect::new(0, 0, 50, 13);
+    let list = list_rect(area);
+    assert_eq!(list.height, 8);
+
+    let mut top = todo_state();
+    replace(&mut top, 8);
+    begin_edit(&mut top, TodoEdit::new(None, "", 0));
+    type_at(&mut top);
+    let top_layout = type_panel_layout(area, &top).expect("top panel layout");
+    assert!(
+        top_layout.rect.height < list.height,
+        "短列表下面板高度不得覆盖编辑行: {:?} vs list.height={}",
+        top_layout.rect,
+        list.height
+    );
+    assert!(top_layout.rect.y > list.y);
+
+    let mut bottom = todo_state();
+    replace(&mut bottom, 8);
+    begin_edit(&mut bottom, TodoEdit::new(None, "", 7));
+    type_at(&mut bottom);
+    let bottom_layout = type_panel_layout(area, &bottom).expect("bottom panel layout");
+    assert!(
+        bottom_layout.rect.height < list.height,
+        "短列表向上翻转同样受限于 list.height - 1: {:?} vs list.height={}",
+        bottom_layout.rect,
+        list.height
+    );
+    assert!(bottom_layout.rect.bottom() <= list.y + 7);
+}

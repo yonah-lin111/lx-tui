@@ -423,6 +423,47 @@ fn template_preset_field_skips_fenced_code_inside_block() {
 }
 
 #[test]
+fn template_preset_field_skips_tilde_and_longer_backtick_fences_inside_block() {
+    let tilde_lines = summarize(concat!(
+        "&&& addTemplate --start\n",
+        "~~~\n",
+        "- Requirements: foo\n",
+        "~~~\n",
+        "&&& addTemplate --end",
+    ));
+    assert_eq!(tilde_lines[1], vec![(TokenKind::Marker, "~~~")]);
+    assert_eq!(
+        tilde_lines[2],
+        vec![(TokenKind::CodeBlock, "- Requirements: foo")]
+    );
+    assert_eq!(tilde_lines[3], vec![(TokenKind::Marker, "~~~")]);
+
+    let nested_lines = summarize(concat!(
+        "&&& addTemplate --start\n",
+        "````\n",
+        "```\n",
+        "- Requirements: foo\n",
+        "````\n",
+        "- Requirements: outside\n",
+        "&&& addTemplate --end",
+    ));
+    assert_eq!(nested_lines[1], vec![(TokenKind::Marker, "````")]);
+    assert_eq!(nested_lines[2], vec![(TokenKind::CodeBlock, "```")]);
+    assert_eq!(
+        nested_lines[3],
+        vec![(TokenKind::CodeBlock, "- Requirements: foo")]
+    );
+    assert_eq!(nested_lines[4], vec![(TokenKind::Marker, "````")]);
+    assert_eq!(
+        nested_lines[5],
+        vec![(
+            TokenKind::TemplateField(TemplateFieldKind::Requirements),
+            "- Requirements:"
+        )]
+    );
+}
+
+#[test]
 fn template_body_lines_keep_markdown_highlight() {
     let summary =
         summarize("&&& addTemplate --start {title: }\n# Add Requirement\n&&& addTemplate --end");

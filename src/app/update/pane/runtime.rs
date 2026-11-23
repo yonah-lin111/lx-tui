@@ -22,11 +22,12 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
         .unwrap_or_default()
 }
 
-/// 标记窗格进程已退出；保留最后一屏，同时清理残留终端 Agent 恢复态。
+/// 标记窗格进程已退出；保留最后一屏，同时清理残留终端 Agent 恢复态与嵌套右键透传区。
 pub fn mark_pane_exited(state: &mut AppState, id: PaneId) {
     if let Some(pane) = state.pane_mut_anywhere(id) {
         pane.exited = true;
         pane.restoring_agent = None;
+        pane.terminal.clear_lx_right_click_zone();
     }
     update_pane_agent(state, id, None);
 }

@@ -130,3 +130,49 @@ fn paste_hit_respects_hanging_indent() {
     assert!(p.paste_hit_at_content(cont_row, 1).is_none());
     assert!(p.paste_hit_at_content(cont_row, 2).is_some());
 }
+
+#[test]
+fn three_row_word_wrapped_list_navigation_does_not_skip_or_stick_middle_row() {
+    let mut p = prompt(16, 10);
+    p.set_text("- alpha beta g_1234567 zeta123456789");
+    let rows = p.visual_rows();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(&p.text()[rows[0].start..rows[0].end], "- alpha beta ");
+    assert_eq!(&p.text()[rows[1].start..rows[1].end], "g_1234567 ");
+    assert_eq!(rows[1].hang, 2);
+    assert_eq!(&p.text()[rows[2].start..rows[2].end], "zeta123456789");
+    assert_eq!(rows[2].hang, 2);
+
+    // Down from Row 0 col 12 lands on Row 1 (must NOT skip to Row 2).
+    p.set_cursor_from_cell(0, 12);
+    assert_eq!(p.cursor_cell(), Some((0, 12)));
+    p.move_down();
+    let down_cell = p.cursor_cell().expect("cell on row 1");
+    assert_eq!(down_cell.0, 1, "Down must land on Row 1, got {down_cell:?}");
+
+    // Up from Row 2 end lands on Row 1 (must NOT get stuck on Row 2).
+    p.set_cursor_offset(p.text().len());
+    assert_eq!(p.cursor_cell(), Some((2, 15)));
+    p.move_up();
+    let up_cell = p.cursor_cell().expect("cell on row 1");
+    assert_eq!(up_cell.0, 1, "Up must land on Row 1, got {up_cell:?}");
+}
+
+#[test]
+fn dragging_strictly_inside_left_margin_produces_no_selection() {
+    let mut p = prompt(16, 10);
+    p.set_text("- alpha beta gamma");
+    // Row 1 is "gamma" with hang = 2 (cols 0..=1 are left margin).
+    assert_eq!(p.selection_text((1, 0), (1, 1)), None);
+    assert_eq!(p.selection_bounds((1, 0), (1, 1)), None);
+    assert_eq!(p.selection_text_with((1, 1), (1, 1), true), None);
+    assert_eq!(p.selection_bounds_with((1, 1), (1, 1), true), None);
+
+    // Dragging into the hang margin from row 0 must stop before row 1's first character.
+    assert_eq!(
+        p.selection_text((0, 2), (1, 1)).as_deref(),
+        Some("alpha beta ")
+    );
+    let gamma_start = p.text().find("gamma").expect("gamma");
+    assert_eq!(p.selection_bounds((0, 2), (1, 1)), Some((2, gamma_start)));
+}

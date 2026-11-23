@@ -37,8 +37,14 @@ impl Prompt {
             let screen_col = col.saturating_add(usize::from(rows[index].hang));
             let target = rows[prev];
             let target_col = screen_col.saturating_sub(usize::from(target.hang));
-            let disp =
+            let mut disp =
                 target.start + offset_at_col(&proj.text()[target.start..target.end], target_col);
+            let continues = rows
+                .get(prev + 1)
+                .is_some_and(|next| !next.top_border && next.start == target.end);
+            if continues && disp >= target.end && target.start < target.end {
+                disp = prev_boundary(proj.text(), target.end).max(target.start);
+            }
             self.cursor = proj.display_to_raw_directed(disp, false);
         } else {
             self.cursor = proj.display_to_raw_directed(rows[index].start, false);
@@ -60,8 +66,14 @@ impl Prompt {
             let screen_col = col.saturating_add(usize::from(rows[index].hang));
             let target = rows[next];
             let target_col = screen_col.saturating_sub(usize::from(target.hang));
-            let disp =
+            let mut disp =
                 target.start + offset_at_col(&proj.text()[target.start..target.end], target_col);
+            let continues = rows
+                .get(next + 1)
+                .is_some_and(|after| !after.top_border && after.start == target.end);
+            if continues && disp >= target.end && target.start < target.end {
+                disp = prev_boundary(proj.text(), target.end).max(target.start);
+            }
             self.cursor = proj.display_to_raw_directed(disp, true);
         } else {
             self.cursor = proj.display_to_raw_directed(rows[index].end, true);
