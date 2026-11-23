@@ -1340,6 +1340,8 @@ fn explorer_prompt_prefers_arrow_chains_without_solid_triangles() {
     assert!(!has_cjk(EXPLORER_PROMPT));
     assert!(EXPLORER_PROMPT.starts_with("You are an explorer:"));
     assert!(EXPLORER_PROMPT.contains("`->` chains"));
+    assert!(EXPLORER_PROMPT.contains("without Markdown fenced\ncode blocks"));
     assert!(EXPLORER_PROMPT.contains("`├─>` / `└─>`"));
     assert!(!EXPLORER_PROMPT.contains('►'));
+    assert!(!EXPLORER_PROMPT.contains("```"));
 }

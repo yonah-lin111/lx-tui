@@ -117,18 +117,21 @@ fn btw_prompt_declares_the_read_only_boundary() {
 }
 
 /// 输出格式规范：逻辑链路必须用 `->` / `├─>` / `└─>`（禁 `►`），
-/// 布局设计优先给等宽字符框图并支持 `Before -> After` 修改方向箭头。
+/// 布局设计优先给等宽字符框图并支持 `Before -> After` 修改方向箭头，
+/// 且均直接以纯文本输出，不嵌套 Markdown 围栏代码块。
 #[test]
 fn prompt_documents_arrow_chains_and_layout_sketches() {
     for needle in [
         "### Logic chains and flow diagrams",
         "### Layout sketches",
         "`->` chains",
+        "never wrap them in Markdown fenced code blocks or indent by 4+ spaces",
         "`├─>`, `└─>`",
         "Step 1 / Step 2",
         "(choose one)",
         "[when ...]",
         "<= 78",
+        "never wrap it in Markdown fenced code blocks",
         "┌Workspaces─────[+]─[≡]┐",
         "└[WEB]──────────────[◀]┘",
         "`Before` -> `After`",
@@ -140,10 +143,10 @@ fn prompt_documents_arrow_chains_and_layout_sketches() {
             "提示缺少表达格式规则 `{needle}`"
         );
     }
-    for forbidden in ["├─►", "└─►", "►"] {
+    for forbidden in ["├─►", "└─►", "►", "```text", "```"] {
         assert!(
             !LX_SYSTEM_PROMPT.contains(forbidden),
-            "提示不得包含旧实心三角箭头 `{forbidden}`"
+            "提示不得包含实心三角或围栏代码块示例 `{forbidden}`"
         );
     }
 }

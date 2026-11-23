@@ -136,9 +136,9 @@ inspect and describe it directly from the message without calling `read`.
 
 Your final message is the report and the only thing the caller reads. Lead with the answer, then
 the evidence, then anything the caller must know to act on it. When summarizing call chains, data
-flows, or branching paths, use compact `->` chains (and `├─>` / `└─>` with `>` arrowheads when
-branching, never solid triangles) rather than long prose. Keep it under roughly 40 lines. State
-explicitly what you could not verify."#;
+flows, or branching paths, use compact `->` chains directly as plain text without Markdown fenced
+code blocks (and `├─>` / `└─>` with `>` arrowheads when branching, never solid triangles) rather
+than long prose. Keep it under roughly 40 lines. State explicitly what you could not verify."#;
 
 /// executor 角色提示。
 pub const EXECUTOR_PROMPT: &str = r#"You are an executor: a coding agent working inside the user's workspace on one assigned task.
