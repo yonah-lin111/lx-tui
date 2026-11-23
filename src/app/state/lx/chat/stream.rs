@@ -15,8 +15,8 @@ use crate::chat::events::{
     TOOL_ARGUMENTS_TOO_LARGE_CODE,
 };
 
-use super::LxChat;
 use super::steps::{ChatMessageView, ChatPartView, ToolCallView, ToolStatus, ToolSummary};
+use super::{LxChat, RetryStatus};
 
 /// 工具步骤在终态收尾时的最终去向（只决定状态与原因码，不伪造结果体）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,32 @@ enum OpenToolOutcome {
 }
 
 impl LxChat {
+    /// 记录流式请求退避重试的实时状态。
+    pub fn set_retrying(
+        &mut self,
+        attempt: u32,
+        max_attempts: u32,
+        code: &str,
+        delay_ms: u64,
+    ) -> bool {
+        let next = RetryStatus {
+            attempt,
+            max_attempts,
+            code: code.to_string(),
+            delay_ms,
+        };
+        if self.retry.as_ref() == Some(&next) {
+            return false;
+        }
+        self.retry = Some(next);
+        true
+    }
+
+    /// 清空退避重试状态；原本存在时返回 true。
+    pub fn clear_retry(&mut self) -> bool {
+        self.retry.take().is_some()
+    }
+
     /// 追加/合并一个流式 delta part 到最后一条 assistant 消息。
     ///
     /// 相邻同 kind 且元数据兼容的 delta 合并；类型切换或带元数据的空 delta
@@ -39,9 +65,10 @@ impl LxChat {
         text: &str,
         metadata: Option<serde_json::Value>,
     ) -> bool {
+        let cleared_retry = self.clear_retry();
         let now = crate::db::now_ms();
         let Some(message) = self.streaming_message_mut() else {
-            return false;
+            return cleared_retry;
         };
         // 签名元数据（text 为空）绑定到同 kind 的相邻 part，不新建空块、也不关闭思考。
         if let Some(meta) = metadata.as_ref()
@@ -56,7 +83,7 @@ impl LxChat {
                 return true;
             }
             // 无同 kind 相邻块：不创建空 part（与旧行为一致）。
-            return false;
+            return cleared_retry;
         }
         // 相邻同 kind 的纯文本增量：只改原 part，position 不变。
         if metadata.is_none()
@@ -100,12 +127,13 @@ impl LxChat {
     ///
     /// 无 item ID 的协议只关闭当前开放块；对未开始/已完成的 item 是 no-op（不创建空思考块）。
     pub fn reasoning_ended(&mut self, item_id: Option<&str>) -> bool {
+        let cleared_retry = self.clear_retry();
         if let Some(item_id) = item_id {
             // 限制：内存中只保留「当前开放块」这一状态，item ID 仅作诊断记录，
             // 未匹配时不创建、不关闭其它块（跨 item 并发结束由后续阶段补齐）。
             tracing::trace!(target: "lx::chat", item_id, "reasoning ended");
         }
-        self.close_open_reasoning()
+        self.close_open_reasoning() || cleared_retry
     }
 
     /// 工具参数开始接收（`ToolInputStarted`）：先关闭开放思考，再插入
@@ -113,13 +141,14 @@ impl LxChat {
     ///
     /// `ordinal` 为供应商响应内顺序；本组只用于诊断（内存顺序即到达顺序）。
     pub fn start_tool_input(&mut self, call_id: &str, name: &str, ordinal: usize) -> bool {
+        let cleared_retry = self.clear_retry();
         let now = crate::db::now_ms();
         let Some(message) = self.streaming_message_mut() else {
-            return false;
+            return cleared_retry;
         };
         if message.tool(call_id).is_some() {
             // 同响应内重复快照（如 Gemini 累计候选）：只执行一次、不覆盖。
-            return false;
+            return cleared_retry;
         }
         close_open_reasoning(message, now);
         tracing::trace!(
@@ -139,15 +168,16 @@ impl LxChat {
     /// 累计超过 [`MAX_TOOL_ARGUMENTS_BYTES`] 或 `call_id` 未知时：前者标记该步骤
     /// `Failed`（错误码 [`TOOL_ARGUMENTS_TOO_LARGE_CODE`]）并停止累计；后者忽略。
     pub fn append_tool_input(&mut self, call_id: &str, chunk: &str) -> bool {
+        let cleared_retry = self.clear_retry();
         let Some(message) = self.streaming_message_mut() else {
-            return false;
+            return cleared_retry;
         };
         let Some(call) = message.tool_mut(call_id) else {
-            return false;
+            return cleared_retry;
         };
         if call.status != ToolStatus::InputStreaming {
             // 已结束/已失败的调用不再接受增量（迟到帧幂等忽略）。
-            return false;
+            return cleared_retry;
         }
         if call.arguments_json.len().saturating_add(chunk.len()) > MAX_TOOL_ARGUMENTS_BYTES {
             call.fail(TOOL_ARGUMENTS_TOO_LARGE_CODE);
@@ -162,19 +192,20 @@ impl LxChat {
     /// 完整参数非法时标 `Failed`（[`TOOL_ARGUMENTS_INVALID_CODE`]）；**不执行任何 IO**。
     /// `call_id` 未知时（缺 `ToolInputStarted`）不创建步骤，返回 false。
     pub fn end_tool_input(&mut self, call_id: &str, arguments_json: &str) -> bool {
+        let cleared_retry = self.clear_retry();
         if arguments_json.len() > MAX_TOOL_ARGUMENTS_BYTES {
-            return self.tool_fail(call_id, TOOL_ARGUMENTS_TOO_LARGE_CODE);
+            return self.tool_fail(call_id, TOOL_ARGUMENTS_TOO_LARGE_CODE) || cleared_retry;
         }
         let root = self.project_root.clone();
         let Some(message) = self.streaming_message_mut() else {
-            return false;
+            return cleared_retry;
         };
         let Some(call) = message.tool_mut(call_id) else {
-            return false;
+            return cleared_retry;
         };
         if call.status != ToolStatus::InputStreaming {
             // 参数已结算：重复结束事件幂等忽略，不覆盖已有状态。
-            return false;
+            return cleared_retry;
         }
         let accepted = call.accept_arguments(arguments_json.to_string());
         if !accepted {
@@ -318,17 +349,18 @@ impl LxChat {
     /// 本次**模型响应**结束（`ResponseFinished`）：只收尾思考与在途工具输入，
     /// 不结束消息、不产生工具结果。
     pub fn finish_response(&mut self, stop: ModelStepStop) -> bool {
+        let cleared_retry = self.clear_retry();
         // 单步 usage 到此封口：下一步采样的 input 不得与本步 output 混算。
         self.reset_step_usage();
         let now = crate::db::now_ms();
         let root = self.project_root.clone();
         let Some(message) = self.streaming_message_mut() else {
-            return false;
+            return cleared_retry;
         };
         let mut changed = close_open_reasoning(message, now);
         changed |= settle_streaming_tools(message, root.as_deref());
         tracing::trace!(target: "lx::chat", ?stop, "model response finished");
-        changed
+        changed || cleared_retry
     }
 
     /// 整轮结束：关闭仍开放的思考块并结算未终态工具（不伪造结果）。
@@ -338,11 +370,12 @@ impl LxChat {
     /// - `Failed`：同 `Interrupted`（结果未知，绝不伪造成功）。
     pub fn close_stream(&mut self, reason: &crate::chat::events::StopReason) -> bool {
         use crate::chat::events::StopReason;
+        let cleared_retry = self.clear_retry();
         self.reset_step_usage();
         let now = crate::db::now_ms();
         let root = self.project_root.clone();
         let Some(message) = self.streaming_message_mut() else {
-            return false;
+            return cleared_retry;
         };
         let mut changed = close_open_reasoning(message, now);
         let outcome = match reason {
@@ -351,7 +384,7 @@ impl LxChat {
             StopReason::Failed { .. } => OpenToolOutcome::Interrupted,
         };
         changed |= settle_open_tools(message, outcome, root.as_deref());
-        changed
+        changed || cleared_retry
     }
 }
 

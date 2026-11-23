@@ -43,6 +43,7 @@ mod steer;
 mod stop;
 pub(crate) mod subagent;
 mod subagent_cards;
+mod subagent_page;
 mod task_page;
 mod thinking;
 pub mod title;
@@ -346,6 +347,7 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.chat.selection = Some(selection.clone());
     target.lx.chat.generation_counter = generation;
     target.lx.chat.main_stopped = false;
+    target.lx.chat.clear_retry();
     target.lx.chat.request = RequestState::Committing {
         generation,
         draft: draft.clone(),
@@ -432,6 +434,7 @@ pub fn on_turn_committed(
     target.lx.chat.pending_lazy_load = false;
     target.lx.chat.turn_started_at_ms = Some(committed.created_at_ms);
     target.lx.chat.main_stopped = false;
+    target.lx.chat.clear_retry();
     // 本轮模型展示名：发送时冻结的选择（设置页缺失时回退 provider/model）。
     let model_label = target
         .lx
@@ -548,6 +551,7 @@ pub fn on_turn_failed(state: &mut AppState, pane: PaneId, generation: u64) -> bo
     let promoting_steers = target.lx.chat.promoting_steers;
     target.lx.chat.request = RequestState::Idle;
     target.lx.chat.promoting_steers = 0;
+    target.lx.chat.clear_retry();
     show_lx_hint(
         state,
         pane,
@@ -620,8 +624,20 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
                 // 一次模型响应结束（可能是工具阶段）：不结束消息、不产生工具结果。
                 changed |= target.lx.chat.finish_response(*stop);
             }
+            ChatDelta::Retrying {
+                attempt,
+                max_attempts,
+                code,
+                delay_ms,
+            } => {
+                changed |= target
+                    .lx
+                    .chat
+                    .set_retrying(*attempt, *max_attempts, code, *delay_ms);
+            }
             ChatDelta::Finished { .. } => {
-                // 终态事件由 on_stream_finished 处理；此处只标记。
+                // 终态事件由 on_stream_finished 处理；此处先清空重试状态并标记。
+                target.lx.chat.clear_retry();
                 changed = true;
             }
         }

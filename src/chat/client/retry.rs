@@ -1,4 +1,4 @@
-//! 模型流式请求的重试策略、退避抖动与响应头解析（对齐 Codex / OpenCode / OpenClaude）。
+//! 模型流式请求的重试策略、退避抖动与响应头解析（对齐 Codex）。
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -6,14 +6,17 @@ use reqwest::header::HeaderMap;
 
 use crate::chat::events::{ChatDelta, StopReason};
 
-/// 常规临时故障（429/5xx/断连）的最大重试次数（对齐 OpenCode `recurs(10)`）。
-pub(super) const MAX_RETRIES: u32 = 10;
-/// 超时类故障的最大重试次数（对齐 OpenCode `MAX_TIMEOUT_RETRIES = 3`，防 10×300s 假死）。
+/// 常规临时故障（429/5xx/断连）的最大重试次数（对齐 Codex `DEFAULT_STREAM_MAX_RETRIES = 5`）。
+pub(super) const MAX_RETRIES: u32 = 5;
+/// 超时类故障的最大重试次数（防 5×300s 假死）。
 pub(super) const MAX_TIMEOUT_RETRIES: u32 = 3;
-/// 指数退避基线与上限（2s → 4s → 8s → 10s）。
-pub(super) const RETRY_BASE_DELAY: Duration = Duration::from_secs(2);
+/// 常规指数退避基线与上限（200ms → 400ms → 800ms → 1.6s → 3.2s，对齐 Codex）。
+pub(super) const RETRY_BASE_DELAY: Duration = Duration::from_millis(200);
 pub(super) const RETRY_MAX_DELAY: Duration = Duration::from_secs(10);
-/// 服务端 `Retry-After` 上限（15 分钟，对齐 OpenCode，防异常 header 永久阻塞）。
+/// 连接/传输失败慢退避基线与上限（2s → 4s → 8s → 16s → 30s）。
+pub(super) const CONNECTION_RETRY_BASE_DELAY: Duration = Duration::from_secs(2);
+pub(super) const CONNECTION_RETRY_MAX_DELAY: Duration = Duration::from_secs(30);
+/// 服务端 `Retry-After` 上限（15 分钟，防异常 header 永久阻塞）。
 pub(super) const RETRY_AFTER_MAX: Duration = Duration::from_secs(15 * 60);
 
 /// 单次尝试携带的重试元信息（从 HTTP 响应头与错误分类提取）。
@@ -23,8 +26,8 @@ pub(super) struct AttemptMeta {
     pub should_retry_header: Option<bool>,
     /// 服务端给出的 `Retry-After` / `retry-after-ms` 等待时长（已夹到上限）。
     pub retry_after: Option<Duration>,
-    /// 响应体是否命中计费/配额耗尽（不可重试）。
-    pub quota_exhausted: bool,
+    /// 响应体是否命中不可重试的终结错误（配额耗尽、上下文超限、鉴权/模型错误等）。
+    pub terminal_error: bool,
 }
 
 /// 判定本次尝试失败后是否应继续重试。
@@ -50,17 +53,40 @@ pub(super) fn should_retry_attempt(
     if let Some(explicit) = meta.should_retry_header {
         return explicit;
     }
-    if meta.quota_exhausted {
+    if meta.terminal_error {
         return false;
     }
     is_transient_code(code)
 }
 
-/// 是否已产出任意内容或工具输入事件（`Finished` 终态占位除外）。
+/// 返回本类错误的最大重试次数（超时 3 次、常规 5 次）。
+pub(super) fn max_attempts_for_code(code: &str) -> u32 {
+    if code == "timeout" {
+        MAX_TIMEOUT_RETRIES
+    } else {
+        MAX_RETRIES
+    }
+}
+
+/// 错误码是否属于连接或传输层读流失败。
+fn is_connection_failure(code: &str) -> bool {
+    code == "connection failed" || code.starts_with("request failed:")
+}
+
+/// 断连或传输层读流失败后，下次重试应跳过连接池建立干净 socket。
+pub(super) fn needs_fresh_client(code: &str) -> bool {
+    is_connection_failure(code)
+}
+
+/// 是否已产出任意内容或工具输入事件（`Finished` / `Retrying` 通知除外）。
 pub(super) fn has_produced_output(deltas: &[ChatDelta]) -> bool {
-    deltas
-        .iter()
-        .any(|delta| has_tool_input(delta) || !matches!(delta, ChatDelta::Finished { .. }))
+    deltas.iter().any(|delta| {
+        has_tool_input(delta)
+            || !matches!(
+                delta,
+                ChatDelta::Finished { .. } | ChatDelta::Retrying { .. }
+            )
+    })
 }
 
 /// 是否为工具输入类增量（Started/Delta/Ended）。
@@ -94,23 +120,41 @@ pub(super) fn is_transient_code(code: &str) -> bool {
     false
 }
 
-/// 识别 429 / 402 / 403 响应中的配额/计费耗尽关键词，避免无意义重试。
-pub(super) fn is_quota_exhausted(status: u16, detail: &str) -> bool {
-    if !matches!(status, 402 | 403 | 429) {
-        return false;
-    }
+/// 识别不可重试的终结错误（计费/配额耗尽，及网关可能包装成 429/5xx 的语义错误）。
+pub(super) fn is_terminal_error(status: u16, detail: &str) -> bool {
     let lower = detail.to_ascii_lowercase();
-    const KEYWORDS: [&str; 8] = [
-        "insufficient_quota",
-        "quota_exceeded",
-        "quota exceeded",
-        "billing_hard_limit",
-        "credit balance is too low",
-        "usage_limit",
-        "exceeded your current quota",
-        "out of credits",
+    if matches!(status, 402 | 403 | 429 | 500..=599) {
+        const QUOTA_KEYWORDS: [&str; 8] = [
+            "insufficient_quota",
+            "quota_exceeded",
+            "quota exceeded",
+            "billing_hard_limit",
+            "credit balance is too low",
+            "usage_limit",
+            "exceeded your current quota",
+            "out of credits",
+        ];
+        if QUOTA_KEYWORDS.iter().any(|keyword| lower.contains(keyword)) {
+            return true;
+        }
+    }
+    const SEMANTIC_KEYWORDS: [&str; 8] = [
+        "context_length_exceeded",
+        "maximum context length",
+        "context window exceeded",
+        "content_policy_violation",
+        "content policy",
+        "invalid_api_key",
+        "authentication_error",
+        "model_not_found",
     ];
-    KEYWORDS.iter().any(|keyword| lower.contains(keyword))
+    if SEMANTIC_KEYWORDS
+        .iter()
+        .any(|keyword| lower.contains(keyword))
+    {
+        return true;
+    }
+    lower.contains("does not exist") && lower.contains("model")
 }
 
 /// 解析响应头中的 `x-should-retry`（`true` / `false`，忽略大小写与空白）。
@@ -151,28 +195,30 @@ pub(super) fn parse_retry_after(headers: &HeaderMap, now: SystemTime) -> Option<
     Some(delta.min(RETRY_AFTER_MAX))
 }
 
-/// 指数退避 + ±20% 抖动，并与服务端 `Retry-After` 取最大值。
+/// 遵循服务端 `Retry-After` 建议；缺省时按故障类型选指数退避基线 + ±10% 抖动。
 pub(super) fn compute_retry_delay(
     attempt: u32,
+    code: &str,
     retry_after: Option<Duration>,
     seed: u64,
 ) -> Duration {
+    if let Some(server) = retry_after {
+        return server.min(RETRY_AFTER_MAX);
+    }
+    let (base, max) = if is_connection_failure(code) {
+        (CONNECTION_RETRY_BASE_DELAY, CONNECTION_RETRY_MAX_DELAY)
+    } else {
+        (RETRY_BASE_DELAY, RETRY_MAX_DELAY)
+    };
     let shift = attempt.saturating_sub(1).min(4);
-    let base_ms = RETRY_BASE_DELAY
-        .saturating_mul(1u32 << shift)
-        .min(RETRY_MAX_DELAY)
-        .as_millis() as u64;
-    // SplitMix64 混合种子得到 0..401，映射到 [800, 1200] 千分比（±20% 抖动）。
+    let base_ms = base.saturating_mul(1u32 << shift).min(max).as_millis() as u64;
+    // SplitMix64 混合种子得到 0..201，映射到 [900, 1100] 千分比（±10% 抖动）。
     let mut z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^= z >> 31;
-    let factor_permille = 800 + (z % 401);
-    let jittered = Duration::from_millis(base_ms.saturating_mul(factor_permille) / 1000);
-    match retry_after {
-        Some(server) => jittered.max(server).min(RETRY_AFTER_MAX),
-        None => jittered,
-    }
+    let factor_permille = 900 + (z % 201);
+    Duration::from_millis(base_ms.saturating_mul(factor_permille) / 1000)
 }
 
 /// 解析 RFC 7231 IMF-fixdate（例如 `Sun, 06 Nov 1994 08:49:37 GMT`）。

@@ -428,6 +428,7 @@ pub fn on_session_loaded_full(
     target.lx.chat.thinking_toggled.clear();
     target.lx.chat.turn_started_at_ms = None;
     target.lx.chat.turn_elapsed_ms = None;
+    target.lx.chat.clear_retry();
     // 展开状态与键盘选择按稳定 ID 定位；切会话后默认折叠、不选中任何卡片。
     target.lx.chat.detail_expanded.clear();
     target.lx.chat.report_expand_steps.clear();

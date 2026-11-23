@@ -69,6 +69,17 @@ pub enum ChatDelta {
         call_id: String,
         arguments_json: String,
     },
+    /// 本次尝试失败，正在退避等待下一次重试（纯状态通知，不代表已产出内容）。
+    Retrying {
+        /// 当前即将发起的重试序号（从 1 开始，如 `1/5`）。
+        attempt: u32,
+        /// 本类故障的最大重试次数（常规 5、超时 3）。
+        max_attempts: u32,
+        /// 触发重试的简短错误码（如 `http 429`、`timeout`、`connection failed`）。
+        code: String,
+        /// 本次退避等待时长（毫秒）。
+        delay_ms: u64,
+    },
     /// 本次**模型响应**结束（不等于用户轮次结束）。
     ResponseFinished { stop: ModelStepStop },
     /// 结束原因（整轮终态）。

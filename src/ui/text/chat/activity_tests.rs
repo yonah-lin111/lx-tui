@@ -46,3 +46,31 @@ fn stage_labels_are_short_fixed_phrases() {
     assert_eq!(THINKING_LABEL, "Thinking...");
     assert_eq!(RUNNING_TOOLS_LABEL, "Running tools...");
 }
+
+#[test]
+fn reconnecting_label_formats_normal_rate_limit_and_long_delays() {
+    assert_eq!(
+        reconnecting_label(1, 5, "timeout", 500),
+        "Reconnecting... 1/5"
+    );
+    assert_eq!(
+        reconnecting_label(1, 5, "http 502", 1_999),
+        "Reconnecting... 1/5"
+    );
+    assert_eq!(
+        reconnecting_label(2, 5, "http 429", 1_000),
+        "Server is busy, reconnecting 2/5"
+    );
+    assert_eq!(
+        reconnecting_label(2, 5, "http 429", 30_000),
+        "Server is busy, reconnecting 2/5 (30s)"
+    );
+    assert_eq!(
+        reconnecting_label(3, 5, "http 429 rate limited", 2_000),
+        "Server is busy, reconnecting 3/5 (2s)"
+    );
+    assert_eq!(
+        reconnecting_label(3, 5, "http 4290", 2_100),
+        "Reconnecting... 3/5 (3s)"
+    );
+}

@@ -259,6 +259,8 @@ fn lx_states() {
         "Generating report...",
         "Searching the web: \"ratatui\"",
         "Generating recap...",
+        "Reconnecting... 1/5",
+        "Server is busy, reconnecting 2/5 (30s)",
         "Press esc again to stop",
         "(3s · ↓320 tok)",
     ] {

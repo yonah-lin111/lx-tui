@@ -213,6 +213,8 @@ fn jump_rect(bar: Rect) -> Option<Rect> {
 enum ActivityLabel<'a> {
     /// `/compact` 正在执行：摘要请求没有流式输出，优先级最高（此时聊天必然空闲）。
     Compacting,
+    /// 当前流式请求正在退避重试（优先级高于 Todo/Thinking/Working）。
+    Reconnecting(String),
     /// 当前计划里第一个 `in_progress` 步骤的（已净化的）原文。
     Todo(&'a str),
     /// 当前 assistant 最后一步是开放思考块。
@@ -232,6 +234,7 @@ impl ActivityLabel<'_> {
     fn text(&self) -> String {
         match self {
             Self::Compacting => text::chat::COMPACTING_LABEL.to_string(),
+            Self::Reconnecting(label) => label.clone(),
             Self::Todo(todo) => (*todo).to_string(),
             Self::Thinking => text::chat::THINKING_LABEL.to_string(),
             Self::SearchingWeb(label) => label
@@ -264,6 +267,14 @@ fn activity_label_from_chat<'a>(
     plan_text: Option<&'a str>,
     running_agents: bool,
 ) -> ActivityLabel<'a> {
+    if let Some(retry) = &chat.retry {
+        return ActivityLabel::Reconnecting(text::chat::reconnecting_label(
+            retry.attempt,
+            retry.max_attempts,
+            &retry.code,
+            retry.delay_ms,
+        ));
+    }
     if let Some(todo) = plan_text {
         return ActivityLabel::Todo(todo);
     }

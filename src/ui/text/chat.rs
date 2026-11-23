@@ -35,6 +35,27 @@ pub fn searching_web_query_label(query: &str, extra: usize) -> String {
     }
 }
 
+/// 流式请求退避重试中的加载行文案（对齐 Codex：`Reconnecting... k/N`；429 限流提示繁忙）。
+pub fn reconnecting_label(attempt: u32, max_attempts: u32, code: &str, delay_ms: u64) -> String {
+    let base = if is_rate_limit_code(code) {
+        format!("Server is busy, reconnecting {attempt}/{max_attempts}")
+    } else {
+        format!("Reconnecting... {attempt}/{max_attempts}")
+    };
+    if delay_ms >= 2_000 {
+        let secs = delay_ms.div_ceil(1_000);
+        format!("{base} ({secs}s)")
+    } else {
+        base
+    }
+}
+
+fn is_rate_limit_code(code: &str) -> bool {
+    code.strip_prefix("http ")
+        .and_then(|rest| rest.split_whitespace().next())
+        == Some("429")
+}
+
 /// 计划步骤原文 → 状态栏**单行**文案。
 ///
 /// 计划原文由模型给出，可能含换行、Tab、CR、ESC 或其他控制字符：这里把控制字符与

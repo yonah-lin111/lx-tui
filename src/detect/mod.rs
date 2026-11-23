@@ -311,6 +311,8 @@ impl<'a> Tail<'a> {
             "generating report...",
             "searching the web",
             "generating recap...",
+            "reconnecting...",
+            "server is busy, reconnecting",
             "press esc again to stop",
             "esc again to stop",
             "esc again: stop",

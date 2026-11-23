@@ -116,8 +116,6 @@ impl StreamLog {
 
 /// 连接超时。
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// 首字节超时（TTFB）。
-const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(60);
 /// 非 2xx 错误体读取短超时，避免 5xx 挂住错误体空等 300s。
 const ERROR_BODY_TIMEOUT: Duration = Duration::from_secs(10);
 /// TCP Keep-Alive 探测间隔，避免长思考静默期被 NAT / 代理回收连接。
@@ -125,22 +123,29 @@ const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 /// 连接池空闲连接淘汰时长。
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// 进程级共享 HTTP 客户端：跨重试复用连接池与 TLS 会话，启用 TCP keepalive。
+/// 进程级共享 HTTP 客户端：跨正常请求复用连接池与 TLS 会话，启用 TCP keepalive。
 fn shared_http_client() -> Result<&'static reqwest::Client, String> {
     static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
         std::sync::OnceLock::new();
     CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .connect_timeout(CONNECT_TIMEOUT)
-                .tcp_keepalive(Some(TCP_KEEPALIVE))
-                .pool_idle_timeout(Some(POOL_IDLE_TIMEOUT))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(|error| format!("client build failed: {error}"))
-        })
+        .get_or_init(|| build_http_client(true))
         .as_ref()
         .map_err(Clone::clone)
+}
+
+/// 构造 HTTP 客户端；`pooled = false` 时禁用空闲连接池，避免复用到半断开连接。
+fn build_http_client(pooled: bool) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .tcp_keepalive(Some(TCP_KEEPALIVE))
+        .pool_idle_timeout(Some(POOL_IDLE_TIMEOUT))
+        .redirect(reqwest::redirect::Policy::none());
+    if !pooled {
+        builder = builder.pool_max_idle_per_host(0);
+    }
+    builder
+        .build()
+        .map_err(|error| format!("client build failed: {error}"))
 }
 
 /// 生成退避抖动种子（仅用于打散并发重试，无需密码学随机）。
@@ -158,8 +163,8 @@ fn backoff_seed(attempt: u32) -> u64 {
 /// 事件层按 request key 过滤过期结果；本函数不触碰应用状态。
 /// 每个新产出的增量批经 `on_delta` 即时回调（打字机效果：内容随网络分块实时到达），
 /// 同时仍完整累计在返回值里供终态/usage 使用。
-/// 仅在**尚未产出任何内容、也没有任何工具输入事件**时重试（最多 10 次，指数退避
-/// 2s→10s，对齐 opencode）。一旦本响应出现过 `ToolInputStarted/Delta/Ended`，
+/// 仅在**尚未产出任何内容、也没有任何工具输入事件**时重试（最多 5 次、超时最多 3 次，
+/// 常规 200ms→10s、断连 2s→30s，对齐 Codex）。一旦本响应出现过 `ToolInputStarted/Delta/Ended`，
 /// 说明模型已经规划了文件操作，重试可能造成重复副作用：该响应绝不重试。
 /// 半截流同样不重试，避免重复内容。
 pub async fn run_stream(
@@ -253,6 +258,7 @@ pub async fn run_stream_with_log(
     let mut deltas = Vec::new();
     let mut attempt = 0u32;
     let mut timeout_retries = 0u32;
+    let mut force_fresh_client = false;
     let mut metrics = StreamStepMetrics::default();
     let stop = loop {
         if *cancel.borrow() {
@@ -267,6 +273,7 @@ pub async fn run_stream_with_log(
             &built,
             transport_kind,
             idle_timeout,
+            force_fresh_client,
             &mut cancel,
             &mut deltas,
             &mut on_delta,
@@ -294,24 +301,41 @@ pub async fn run_stream_with_log(
         if !retryable {
             break reason;
         }
-        if matches!(&reason, StopReason::Failed { code } if code == "timeout") {
+        let StopReason::Failed { code } = reason else {
+            break reason;
+        };
+        if code == "timeout" {
             timeout_retries += 1;
         }
         deltas.retain(|delta| !matches!(delta, ChatDelta::Finished { .. }));
         attempt += 1;
-        // 指数退避 + ±20% 抖动，并与服务端 Retry-After 取最大值。
-        let backoff = retry::compute_retry_delay(attempt, meta.retry_after, backoff_seed(attempt));
+        force_fresh_client = retry::needs_fresh_client(&code);
+        let backoff =
+            retry::compute_retry_delay(attempt, &code, meta.retry_after, backoff_seed(attempt));
+        let max_attempts = retry::max_attempts_for_code(&code);
+        let retry_attempt = if code == "timeout" {
+            timeout_retries
+        } else {
+            attempt
+        };
         tracing::warn!(
             target: "lx::agent::request",
             request_id = %request_id,
             session = %log.session_str(),
             attempt,
             timeout_retries,
-            reason = reason.as_str(),
+            force_fresh_client,
+            reason = %code,
             backoff_ms = backoff.as_millis() as u64,
             retry_after_ms = meta.retry_after.map(|d| d.as_millis() as u64),
             "agent request retrying"
         );
+        on_delta(&[ChatDelta::Retrying {
+            attempt: retry_attempt,
+            max_attempts,
+            code,
+            delay_ms: backoff.as_millis() as u64,
+        }]);
         let deadline = tokio::time::Instant::now() + backoff;
         tokio::select! {
             _ = tokio::time::sleep_until(deadline) => {}
@@ -406,6 +430,7 @@ async fn stream_once(
     built: &TransportRequest,
     transport_kind: &str,
     idle_timeout: Duration,
+    force_fresh_client: bool,
     cancel: &mut watch::Receiver<bool>,
     deltas: &mut Vec<ChatDelta>,
     on_delta: &mut impl FnMut(&[ChatDelta]),
@@ -433,6 +458,7 @@ async fn stream_once(
         built,
         transport_kind,
         idle_timeout,
+        force_fresh_client,
         cancel,
         deltas,
         on_delta,
@@ -496,6 +522,7 @@ async fn stream_once_inner(
     built: &TransportRequest,
     transport_kind: &str,
     idle_timeout: Duration,
+    force_fresh_client: bool,
     cancel: &mut watch::Receiver<bool>,
     deltas: &mut Vec<ChatDelta>,
     on_delta: &mut impl FnMut(&[ChatDelta]),
@@ -503,7 +530,12 @@ async fn stream_once_inner(
     capture: &mut PayloadCapture,
     timing: &mut StreamTiming,
 ) -> (StopReason, retry::AttemptMeta) {
-    let client = match shared_http_client() {
+    let client = if force_fresh_client {
+        build_http_client(false)
+    } else {
+        shared_http_client().cloned()
+    };
+    let client = match client {
         Ok(client) => client,
         Err(code) => {
             tracing::warn!(
@@ -523,7 +555,7 @@ async fn stream_once_inner(
     }
     // 首字节也按空闲超时处理（不是整请求总时长）：大上下文预填充可能长时间没有
     // 任何 SSE 字节，但一旦开始流式输出，持续产出不应被一个固定总时长杀掉。
-    let first_byte_timeout = idle_timeout.max(FIRST_BYTE_TIMEOUT);
+    let first_byte_timeout = idle_timeout;
     let response = tokio::select! {
         response = tokio::time::timeout(
             first_byte_timeout,
@@ -579,7 +611,7 @@ async fn stream_once_inner(
         let mut meta = retry::AttemptMeta {
             should_retry_header: retry::parse_should_retry(headers),
             retry_after: retry::parse_retry_after(headers, std::time::SystemTime::now()),
-            quota_exhausted: false,
+            terminal_error: false,
         };
         // 错误体使用短超时，避免 5xx 响应体挂起导致白等 300s。
         let body_timeout = ERROR_BODY_TIMEOUT.min(idle_timeout);
@@ -591,7 +623,7 @@ async fn stream_once_inner(
             .and_then(Result::ok);
         if let Some(body) = raw_body.as_deref() {
             capture.response_body(body);
-            meta.quota_exhausted = retry::is_quota_exhausted(status.as_u16(), body);
+            meta.terminal_error = retry::is_terminal_error(status.as_u16(), body);
         }
         let detail = raw_body
             .as_deref()
@@ -603,7 +635,7 @@ async fn stream_once_inner(
             request_id,
             status = status.as_u16(),
             tools_requested = built.tools_requested,
-            quota_exhausted = meta.quota_exhausted,
+            terminal_error = meta.terminal_error,
             should_retry_header = ?meta.should_retry_header,
             retry_after_ms = meta.retry_after.map(|d| d.as_millis() as u64),
             detail = %crate::logging::sanitize_text(

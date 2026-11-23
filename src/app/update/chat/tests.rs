@@ -14,6 +14,7 @@ mod permission;
 mod process_cards;
 mod prompt_history;
 mod report_fill;
+mod retry;
 mod rewind;
 mod session;
 mod slash_panels;

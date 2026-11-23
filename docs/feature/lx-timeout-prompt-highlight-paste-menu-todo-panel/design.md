@@ -13,7 +13,7 @@
 
 | 编号 | 议题 | 已确认结论 |
 |---|---|---|
-| D1 | 需求一「参考主 agent 的请求超时逻辑」的参考对象 | **选 A**：参考主流开源 Agent（`codex` / `opencode` / `openclaude`）的 LLM 请求超时、连接复用、保活、错误分类与重试退避逻辑。 |
+| D1 | 需求一「参考主 agent 的请求超时逻辑」的参考对象 | **选 A + 深度对齐 Codex**：参考主流开源 Agent（重点对齐 `codex-main`）：共享连接池 + 断连重试强制绕过旧连接池、`first_byte_timeout = idle_timeout`（解除 60s 硬下限，默认 300s）、常规重试上限 `MAX_RETRIES = 5` / 超时 `MAX_TIMEOUT_RETRIES = 3`、Codex 快启动退避 `200ms`（±10% 抖动；断连 `2s→30s`）、精确遵循服务端 `Retry-After` deadline、扩展不可重试终态语义错误，以及在 `lx` 加载行实时呈现 Codex 同款 `Reconnecting... k/N` / `Server is busy, reconnecting k/N` 状态提示。 |
 | D2 | 需求二 `&&&` / `+++` 内 `- xxx:` 高亮范围与配色 | **选 B + 仅预设字段 + `-` 同色 + 8 字段高对比分色**：在 `&&&` 和 `+++` 块内（围栏代码块外）**任意缩进层级**均生效，**仅高亮 8 个内置预设字段（含前缀 `- ` 与半角 `:` / 全角 `：`）**；采用 8 色 256 色调色板（无 `BOLD`、无 `Rgb`，避开 `# Heading` 黄、`{title:}` 青、`&&&` 粉 `218`、`+++` 品红与引用色，保证任意模板内相邻行色相高对比）：`Reference` 青绿 `Indexed(73)`、`Location` 暖杏橙 `Indexed(215)`、`Description` 矢车菊蓝 `Indexed(111)`、`Reproduction` 珊瑚红 `Indexed(203)`、`Requirements` 柔草绿 `Indexed(114)`、`Expectations` 淡奶金 `Indexed(222)`、`Goal` 干玫瑰粉 `Indexed(175)`、`Notes` 淡紫 `Indexed(183)`。普通子列表 `- ` 仍保持 `ListBullet` 黄加粗。 |
 | D3 | 需求三右键 `[Pasted xxx n line]` 的「移除」语义 | **选 A**：**移除包裹标签（解包还原原文）**——剥离 `<pasted-*>` 标签并以反转义后的原始正文原地替换，单步可 `Ctrl+Z` 撤销，无需二次确认。 |
 | D4 | 需求三选中文字右键菜单的条目与 Prompt 原菜单共存策略 | **选 A + `Fold` 文案**：**语境切换菜单**。命中 `[Pasted ...]` 芯片时仅弹 `Folded` → `Remove tag`；存在有效文字选区时仅弹 `Fold` → `Fold as text` / `Fold as code` / `Fold as log`（不使用 `Paste`/`Pasted` 文案，不含 `Paste raw`）；无选区且未命中芯片时 Prompt 保持原页菜单、`lx` 保持原行为。 |

@@ -52,8 +52,8 @@ pub use chat::{
     FileDiffView, FrozenModel, GeneratedImageOriginal, InputHintLevel, InteractionAction, LxChat,
     McpDetailView, McpImageView, ModelsSnapshot, OriginalImageDownloadState, PendingShell,
     PlanSnapshotView, PlanStepView, ProcessInteractionView, ProcessStateView, QueuedSubmission,
-    RequestKey, RequestState, SearchDetailView, SearchMatchView, SubagentDetailView, ToolCallView,
-    ToolDetailView, ToolStatus, ToolSummary, UserShellView, WebSearchDetailView,
+    RequestKey, RequestState, RetryStatus, SearchDetailView, SearchMatchView, SubagentDetailView,
+    ToolCallView, ToolDetailView, ToolStatus, ToolSummary, UserShellView, WebSearchDetailView,
 };
 pub use compact::{CompactNoticeView, LxCompact};
 pub use composer::DetailComposer;

@@ -429,6 +429,15 @@ pub struct ChatStatus {
     pub blocked_subagents: usize,
 }
 
+/// 当前流式请求正在退避重试的实时状态（收到有效内容或流结束时自动清空）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetryStatus {
+    pub attempt: u32,
+    pub max_attempts: u32,
+    pub code: String,
+    pub delay_ms: u64,
+}
+
 /// 置顶用户消息行的抑制记忆（对齐 codex `suppressed_prompt_header`）。
 ///
 /// 非跟随时，若"视口 + 顶行位置"与记忆一致，则整帧跳过置顶行重判——避免
@@ -557,6 +566,8 @@ pub struct LxChat {
     pub generation_counter: u64,
     /// 状态行展示数据。
     pub status: ChatStatus,
+    /// 当前流式请求退避重试状态（`None` = 未在重试）。
+    pub retry: Option<RetryStatus>,
     /// 用户显式切换过的 thinking 块（消息索引, part 索引, 是否展开）；覆盖流中自动展开。
     pub thinking_toggled: Vec<(usize, usize, bool)>,
     /// 当前轮开始时刻（毫秒；来自 `begin_turn` 落库时间），用于在线计算本轮耗时。
@@ -707,6 +718,7 @@ impl LxChat {
             omitted_turns_notice: None,
             generation_counter: 0,
             status: ChatStatus::default(),
+            retry: None,
             thinking_toggled: Vec::new(),
             turn_started_at_ms: None,
             history_scroll: 0,
@@ -825,6 +837,7 @@ impl LxChat {
         self.loading_session = false;
         self.pending_lazy_load = false;
         self.status.streaming = false;
+        self.retry = None;
         if detached_remote || matches!(self.request, RequestState::Committing { .. }) {
             self.request = RequestState::Idle;
         }

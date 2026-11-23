@@ -230,3 +230,39 @@ fn session_switch_does_not_leak_previous_plan() {
     assert!(!row.contains("上个会话的任务"), "{row:?}");
     assert!(row.contains(text::chat::LOADING_LABEL), "{row:?}");
 }
+
+/// Retrying overrides Todo / Thinking / Working and clears cleanly when retry ends.
+#[test]
+fn retrying_overrides_todo_and_clears_when_cleared() {
+    let mut lx = streaming_lx("a1", vec![reasoning_step(0, true)]);
+    lx.chat.plan = Some(plan(&[("修复输入框布局", PlanStepView::InProgress)]));
+    lx.chat.set_retrying(1, 5, "timeout", 500);
+    let (grid, bar) = draw_bar(&lx, 60);
+    let row = row_text(&grid, bar);
+    assert!(row.contains("Reconnecting... 1/5"), "{row:?}");
+    assert!(!row.contains("修复输入框布局"), "{row:?}");
+
+    lx.chat.set_retrying(2, 5, "http 429", 30_000);
+    let (grid, bar) = draw_bar(&lx, 60);
+    let row = row_text(&grid, bar);
+    assert!(
+        row.contains("Server is busy, reconnecting 2/5 (30s)"),
+        "{row:?}"
+    );
+
+    // Compacting still takes priority over retry if compact is running.
+    lx.compact.running = Some("op-1".into());
+    let (grid, bar) = draw_bar(&lx, 60);
+    assert!(
+        row_text(&grid, bar).contains(text::chat::COMPACTING_LABEL),
+        "Compacting takes precedence over Reconnecting"
+    );
+    lx.compact.running = None;
+
+    lx.chat.clear_retry();
+    let (grid, bar) = draw_bar(&lx, 60);
+    let row = row_text(&grid, bar);
+    assert!(row.contains("修复输入框布局"), "{row:?}");
+    assert!(!row.contains("Reconnecting"), "{row:?}");
+    assert!(!row.contains("Server is busy"), "{row:?}");
+}

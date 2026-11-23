@@ -8,9 +8,10 @@ use reqwest::header::{HeaderMap, HeaderValue};
 
 use super::*;
 use crate::chat::client::retry::{
-    AttemptMeta, MAX_RETRIES, MAX_TIMEOUT_RETRIES, RETRY_AFTER_MAX, RETRY_BASE_DELAY,
-    RETRY_MAX_DELAY, compute_retry_delay, is_quota_exhausted, is_transient_code, parse_retry_after,
-    parse_should_retry, should_retry_attempt,
+    AttemptMeta, CONNECTION_RETRY_BASE_DELAY, CONNECTION_RETRY_MAX_DELAY, MAX_RETRIES,
+    MAX_TIMEOUT_RETRIES, RETRY_AFTER_MAX, RETRY_BASE_DELAY, RETRY_MAX_DELAY, compute_retry_delay,
+    has_produced_output, is_terminal_error, is_transient_code, max_attempts_for_code,
+    needs_fresh_client, parse_retry_after, parse_should_retry, should_retry_attempt,
 };
 
 fn headers_with(pairs: &[(&str, &str)]) -> HeaderMap {
@@ -187,9 +188,9 @@ fn is_transient_code_covers_extended_transient_failures() {
     }
 }
 
-/// `x-should-retry` 与配额耗尽判定优先级正确。
+/// `x-should-retry` 与终结错误判定优先级正确。
 #[test]
-fn should_retry_respects_header_override_and_quota_exhaustion() {
+fn should_retry_respects_header_override_and_terminal_error() {
     let s503 = StopReason::Failed {
         code: "http 503".into(),
     };
@@ -222,12 +223,12 @@ fn should_retry_respects_header_override_and_quota_exhaustion() {
         0,
         0
     ));
-    // 429 配额耗尽不重试；普通限流可重试。
+    // 429 终结错误不重试；普通限流可重试。
     assert!(!should_retry_attempt(
         &[],
         &s429,
         &AttemptMeta {
-            quota_exhausted: true,
+            terminal_error: true,
             ..AttemptMeta::default()
         },
         0,
@@ -237,17 +238,43 @@ fn should_retry_respects_header_override_and_quota_exhaustion() {
         &[],
         &s429,
         &AttemptMeta {
-            quota_exhausted: false,
+            terminal_error: false,
             ..AttemptMeta::default()
         },
         0,
         0
     ));
+    // `Retrying` 纯状态通知不关闭重试闸门。
+    assert!(!has_produced_output(&[ChatDelta::Retrying {
+        attempt: 1,
+        max_attempts: 5,
+        code: "http 503".into(),
+        delay_ms: 200,
+    }]));
+    assert!(should_retry_attempt(
+        &[ChatDelta::Retrying {
+            attempt: 1,
+            max_attempts: 5,
+            code: "http 503".into(),
+            delay_ms: 200,
+        }],
+        &s503,
+        &AttemptMeta::default(),
+        1,
+        0
+    ));
 }
 
-/// `MAX_TIMEOUT_RETRIES = 3` 把连续超时限制为最多 3 次重试（共 4 次尝试）。
+/// `MAX_TIMEOUT_RETRIES = 3` 把连续超时限制为最多 3 次重试，常规临时错误上限对齐 Codex 为 5 次。
 #[test]
-fn timeout_retries_cap_at_three_while_other_transient_errors_allow_ten() {
+fn timeout_retries_cap_at_three_while_other_transient_errors_allow_five() {
+    assert_eq!(MAX_RETRIES, 5);
+    assert_eq!(max_attempts_for_code("timeout"), MAX_TIMEOUT_RETRIES);
+    assert_eq!(max_attempts_for_code("http 503"), MAX_RETRIES);
+    assert!(needs_fresh_client("connection failed"));
+    assert!(needs_fresh_client("request failed: broken pipe"));
+    assert!(!needs_fresh_client("http 503"));
+
     let timeout = StopReason::Failed {
         code: "timeout".into(),
     };
@@ -299,19 +326,37 @@ fn timeout_retries_cap_at_three_while_other_transient_errors_allow_ten() {
 }
 
 #[test]
-fn quota_exhausted_detects_billing_keywords_on_402_403_429() {
-    assert!(is_quota_exhausted(
+fn terminal_error_detects_billing_and_codex_semantic_keywords() {
+    assert!(is_terminal_error(
         429,
         r#"{"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}"#
     ));
-    assert!(is_quota_exhausted(
+    assert!(is_terminal_error(
         402,
         "Your credit balance is too low to access this API."
     ));
-    assert!(is_quota_exhausted(403, "billing_hard_limit reached"));
-    assert!(is_quota_exhausted(429, "out of credits"));
-    assert!(!is_quota_exhausted(429, "rate limit exceeded, slow down"));
-    assert!(!is_quota_exhausted(503, "insufficient_quota"));
+    assert!(is_terminal_error(403, "billing_hard_limit reached"));
+    assert!(is_terminal_error(429, "out of credits"));
+    assert!(is_terminal_error(503, "insufficient_quota"));
+    assert!(!is_terminal_error(429, "rate limit exceeded, slow down"));
+    assert!(!is_terminal_error(400, "insufficient_quota"));
+
+    // Codex non-retryable semantic errors even if wrapped in 429/5xx.
+    for detail in [
+        "context_length_exceeded",
+        "This model's maximum context length is 128000 tokens",
+        "context window exceeded",
+        "content_policy_violation",
+        "Rejected by content policy",
+        "invalid_api_key",
+        "authentication_error",
+        "model_not_found",
+        "The model `gpt-99` does not exist",
+    ] {
+        assert!(is_terminal_error(429, detail), "429 detail={detail}");
+        assert!(is_terminal_error(500, detail), "500 detail={detail}");
+    }
+    assert!(!is_terminal_error(500, "Resource does not exist"));
 }
 
 #[test]
@@ -398,17 +443,23 @@ fn parse_retry_after_caps_values_at_fifteen_minutes() {
 }
 
 #[test]
-fn compute_retry_delay_stays_within_jitter_bounds_and_respects_server_floor() {
-    for attempt in 1u32..=6 {
+fn compute_retry_delay_stays_within_jitter_bounds_and_respects_server_advice() {
+    assert_eq!(RETRY_BASE_DELAY, Duration::from_millis(200));
+    assert_eq!(CONNECTION_RETRY_BASE_DELAY, Duration::from_secs(2));
+    assert_eq!(CONNECTION_RETRY_MAX_DELAY, Duration::from_secs(30));
+
+    // 常规错误：200ms -> 400ms -> 800ms -> 1.6s -> 3.2s，±10% 抖动 [0.9, 1.1]。
+    for attempt in 1u32..=5 {
         let shift = attempt.saturating_sub(1).min(4);
         let base_ms = RETRY_BASE_DELAY
             .saturating_mul(1u32 << shift)
             .min(RETRY_MAX_DELAY)
             .as_millis() as u64;
-        let min_ms = base_ms * 800 / 1000;
-        let max_ms = base_ms * 1200 / 1000;
+        let min_ms = base_ms * 900 / 1000;
+        let max_ms = base_ms * 1100 / 1000;
         for seed in 0..100u64 {
-            let delay = compute_retry_delay(attempt, None, seed * 7919 + u64::from(attempt));
+            let delay =
+                compute_retry_delay(attempt, "http 503", None, seed * 7919 + u64::from(attempt));
             let ms = delay.as_millis() as u64;
             assert!(
                 (min_ms..=max_ms).contains(&ms),
@@ -417,13 +468,39 @@ fn compute_retry_delay_stays_within_jitter_bounds_and_respects_server_floor() {
         }
     }
 
-    // 服务端 Retry-After 更大时取最大值；超上限时夹到 15 分钟。
+    // 断连/传输失败：2s -> 4s -> 8s -> 16s -> 30s，±10% 抖动 [0.9, 1.1]。
+    for code in ["connection failed", "request failed: connection reset"] {
+        for attempt in 1u32..=5 {
+            let shift = attempt.saturating_sub(1).min(4);
+            let base_ms = CONNECTION_RETRY_BASE_DELAY
+                .saturating_mul(1u32 << shift)
+                .min(CONNECTION_RETRY_MAX_DELAY)
+                .as_millis() as u64;
+            let min_ms = base_ms * 900 / 1000;
+            let max_ms = base_ms * 1100 / 1000;
+            for seed in 0..50u64 {
+                let delay =
+                    compute_retry_delay(attempt, code, None, seed * 7919 + u64::from(attempt));
+                let ms = delay.as_millis() as u64;
+                assert!(
+                    (min_ms..=max_ms).contains(&ms),
+                    "code={code} attempt={attempt} seed={seed} ms={ms} not in [{min_ms}, {max_ms}]"
+                );
+            }
+        }
+    }
+
+    // Codex 服务端建议规则：有 Retry-After 直接遵循（哪怕比本地退避更短），超上限时夹到 15 分钟。
     assert_eq!(
-        compute_retry_delay(1, Some(Duration::from_secs(30)), 42),
+        compute_retry_delay(1, "connection failed", Some(Duration::from_millis(100)), 42),
+        Duration::from_millis(100)
+    );
+    assert_eq!(
+        compute_retry_delay(1, "http 429", Some(Duration::from_secs(30)), 42),
         Duration::from_secs(30)
     );
     assert_eq!(
-        compute_retry_delay(1, Some(Duration::from_secs(3600)), 42),
+        compute_retry_delay(1, "http 429", Some(Duration::from_secs(3600)), 42),
         RETRY_AFTER_MAX
     );
 }
@@ -626,5 +703,137 @@ async fn http_slow_error_body_aborts_within_short_timeout() {
         matches!(&outcome.stop, StopReason::Failed { code } if code == "http 500"),
         "错误体超时后仍返回状态码：{:?}",
         outcome.stop
+    );
+}
+
+#[tokio::test]
+async fn http_first_byte_timeout_respects_small_idle_timeout() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let served = Arc::new(AtomicUsize::new(0));
+    let counter = served.clone();
+    let server = tokio::spawn(async move {
+        let mut sockets = Vec::new();
+        for _ in 0..=MAX_TIMEOUT_RETRIES {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut buf = [0_u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            counter.fetch_add(1, Ordering::SeqCst);
+            // 读完请求后保持连接静默，不发任何响应头（触发 TTFB 超时）。
+            sockets.push(stream);
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        drop(sockets);
+    });
+    let (_tx, rx) = no_cancel();
+    let mut emitted = Vec::new();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(6),
+        run_stream(
+            "openai-compatible",
+            &format!("http://127.0.0.1:{port}"),
+            Some("k"),
+            Duration::from_millis(150),
+            request(),
+            rx,
+            |deltas| emitted.extend_from_slice(deltas),
+        ),
+    )
+    .await
+    .expect("TTFB 应受小 idle_timeout(150ms) 控制而非被 60s 兜底夹死");
+    server.abort();
+    assert_eq!(
+        outcome.stop,
+        StopReason::Failed {
+            code: "timeout".into()
+        }
+    );
+    assert_eq!(served.load(Ordering::SeqCst), 4, "1 次首试 + 3 次超时重试");
+    let retrying: Vec<(u32, u32, String)> = emitted
+        .iter()
+        .filter_map(|delta| match delta {
+            ChatDelta::Retrying {
+                attempt,
+                max_attempts,
+                code,
+                ..
+            } => Some((*attempt, *max_attempts, code.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        retrying,
+        vec![
+            (1, MAX_TIMEOUT_RETRIES, "timeout".into()),
+            (2, MAX_TIMEOUT_RETRIES, "timeout".into()),
+            (3, MAX_TIMEOUT_RETRIES, "timeout".into()),
+        ]
+    );
+    assert!(
+        !outcome
+            .deltas
+            .iter()
+            .any(|delta| matches!(delta, ChatDelta::Retrying { .. })),
+        "Retrying 不得进入 outcome.deltas"
+    );
+}
+
+#[tokio::test]
+async fn http_retry_emits_retrying_delta_without_polluting_outcome_deltas() {
+    let ok_body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let (base, served) = spawn_flaky_mock(2, ok_body).await;
+    let (_tx, rx) = no_cancel();
+    let mut emitted = Vec::new();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        run_stream(
+            "openai-compatible",
+            &base,
+            Some("k"),
+            Duration::from_secs(5),
+            request(),
+            rx,
+            |deltas| emitted.extend_from_slice(deltas),
+        ),
+    )
+    .await
+    .expect("completes within timeout");
+    assert_eq!(outcome.stop, StopReason::Complete);
+    assert_eq!(served.load(Ordering::SeqCst), 3);
+
+    let retrying: Vec<(u32, u32, String, u64)> = emitted
+        .iter()
+        .filter_map(|delta| match delta {
+            ChatDelta::Retrying {
+                attempt,
+                max_attempts,
+                code,
+                delay_ms,
+            } => Some((*attempt, *max_attempts, code.clone(), *delay_ms)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(retrying.len(), 2);
+    assert_eq!(retrying[0].0, 1);
+    assert_eq!(retrying[0].1, MAX_RETRIES);
+    assert_eq!(retrying[0].2, "http 503");
+    assert!(retrying[0].3 > 0);
+    assert_eq!(retrying[1].0, 2);
+    assert_eq!(retrying[1].1, MAX_RETRIES);
+    assert_eq!(retrying[1].2, "http 503");
+    assert!(retrying[1].3 > 0);
+
+    assert!(
+        !outcome
+            .deltas
+            .iter()
+            .any(|delta| matches!(delta, ChatDelta::Retrying { .. })),
+        "Retrying 通知不得污染最终 outcome.deltas"
     );
 }
