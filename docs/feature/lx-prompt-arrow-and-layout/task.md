@@ -31,9 +31,9 @@
 
 ## P2. 子 Agent `explorer` 提示词更新（`src/chat/agent/prompts.rs`）
 
-- [ ] 在 `EXPLORER_PROMPT` 的 `# Final message` 段落（第 135–139 行）补充精简链路表达指引：总结调用链、数据流或分支路径时优先使用紧凑 `->` 链（分支用 `├─>` / `└─>` 的 `>` 箭头，不用实心三角），替代冗长文字描述。
-- [ ] 保持 `EXPLORER_PROMPT` 首行 `You are an explorer:`、40 行报告上限、只读边界声明完全不变。
-- [ ] 保持 `EXECUTOR_PROMPT`、`MONITOR_PROMPT` 与 `BTW_SYSTEM_PROMPT` 原样不改。
+- [x] 在 `EXPLORER_PROMPT` 的 `# Final message` 段落（第 135–139 行）补充精简链路表达指引：总结调用链、数据流或分支路径时优先使用紧凑 `->` 链（分支用 `├─>` / `└─>` 的 `>` 箭头，不用实心三角），替代冗长文字描述。
+- [x] 保持 `EXPLORER_PROMPT` 首行 `You are an explorer:`、40 行报告上限、只读边界声明完全不变。
+- [x] 保持 `EXECUTOR_PROMPT`、`MONITOR_PROMPT` 与 `BTW_SYSTEM_PROMPT` 原样不改。
 
 ---
 
