@@ -211,3 +211,41 @@ fn block_and_list_spacing_transitions_match_full_render_at_every_char_boundary()
     let list_indented_table = "- 列表项\n    | A | B |\n  | --- | --- |\n  | 1 | 2 |\n";
     assert_equivalent(list_indented_table, 60);
 }
+
+/// 混合多级纯文本流图（含 8 空格竖线与 6 空格续行）、闭合字符框图、缩进代码块与围栏代码块的增量等价性。
+#[test]
+fn plain_text_diagrams_and_box_frames_match_full_render_incrementally() {
+    let sample = "\
+Step 1: check cache\n\
+  │\n\
+  ▼\n\
+Step 2 (choose one)\n\
+  ├─> [hit] return cached\n\
+  └─> [miss] query DB\n\
+        │\n\
+        ▼\n\
+      当前页与 Tabs 段保持不变\n\
+\n\
+- item\n\
+  └─> lvl1\n\
+      └─> lvl2\n\
+          └─> lvl3\n\
+\n\
+┌Panel──┐\n\
+│ `saved` *req* _opt_ ~~old~~ │\n\
+└───────┘\n\
+\n\
+    indented_after_blank();\n\
+    second_indented_line();\n\
+\n\
+```rust\n\
+fn main() {\n\
+    println!(\"ok\");\n\
+}\n\
+```\n\
+\n\
+Done.\n";
+    for width in [80u16, 36, 16] {
+        assert_equivalent(sample, width);
+    }
+}

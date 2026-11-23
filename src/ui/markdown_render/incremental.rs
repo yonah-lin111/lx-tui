@@ -13,9 +13,9 @@
 use std::sync::Arc;
 
 use super::{
-    MdLine, ParserState, clear_list_context, fence_ticks, heading, is_indented_code, is_rule,
-    list_code_min_indent, list_depth, list_item, md_bytes, render_blocks_stateful,
-    update_list_context, wrap_md_line,
+    MdLine, ParserState, PrevBlock, clear_list_context, diagram, fence_ticks, heading,
+    is_indented_code, is_rule, list_code_min_indent, list_depth, list_item, md_bytes,
+    render_blocks_stateful, update_list_context, wrap_md_line,
 };
 
 /// 单个流式 Markdown 块的增量解析状态。
@@ -137,12 +137,17 @@ fn safe_line_count(lines: &[&str], state: &ParserState) -> usize {
             if fence_ticks(line).is_some_and(|ticks| ticks >= open_ticks) {
                 in_fence = false;
                 open_ticks = 0;
+                local_state.prev_block = Some(PrevBlock::CodeBlock);
+                local_state.saw_blank_line = false;
             }
             index += 1;
             continue;
         }
         let trimmed = line.trim_end();
         if trimmed.is_empty() {
+            if local_state.prev_block.is_some() {
+                local_state.saw_blank_line = true;
+            }
             index += 1;
             continue;
         }
@@ -152,25 +157,45 @@ fn safe_line_count(lines: &[&str], state: &ParserState) -> usize {
         if let Some(ticks) = fence_ticks(line) {
             in_fence = true;
             open_ticks = ticks;
+            local_state.prev_block = Some(PrevBlock::CodeBlock);
+            local_state.saw_blank_line = false;
             index += 1;
             continue;
         }
         if let Some(item) = item {
-            let _ = list_depth(&mut local_state.list_indents, item.indent());
+            let depth = list_depth(&mut local_state.list_indents, item.indent());
+            local_state.prev_block = Some(PrevBlock::ListItem {
+                depth,
+                kind: item.kind(),
+            });
+            local_state.saw_blank_line = false;
             index += 1;
             continue;
         }
-        if is_indented_code(line, min_indent) {
+        if diagram::can_start_indented_code(local_state.prev_block, local_state.saw_blank_line)
+            && is_indented_code(line, min_indent)
+        {
             match indented_block_end(lines, index, min_indent) {
                 Some(end) => {
+                    local_state.prev_block = Some(PrevBlock::CodeBlock);
+                    local_state.saw_blank_line = false;
                     index = end;
                     continue;
                 }
                 None => return index,
             }
         }
-        if heading(trimmed).is_some() || is_rule(trimmed) {
+        if heading(trimmed).is_some() {
             clear_list_context(&mut local_state);
+            local_state.prev_block = Some(PrevBlock::Heading);
+            local_state.saw_blank_line = false;
+            index += 1;
+            continue;
+        }
+        if is_rule(trimmed) {
+            clear_list_context(&mut local_state);
+            local_state.prev_block = Some(PrevBlock::Rule);
+            local_state.saw_blank_line = false;
             index += 1;
             continue;
         }
@@ -183,14 +208,24 @@ fn safe_line_count(lines: &[&str], state: &ParserState) -> usize {
             if end == lines.len() {
                 return index;
             }
+            local_state.prev_block = Some(PrevBlock::Table);
+            local_state.saw_blank_line = false;
             index = end;
             continue;
         }
         if trimmed.trim_start().starts_with('>') {
             clear_list_context(&mut local_state);
+            local_state.prev_block = Some(PrevBlock::Quote);
+            local_state.saw_blank_line = false;
             index += 1;
             continue;
         }
+        local_state.prev_block = Some(PrevBlock::Paragraph {
+            in_list: !local_state.list_indents.is_empty(),
+            depth: local_state.list_indents.len().saturating_sub(1),
+            loose: false,
+        });
+        local_state.saw_blank_line = false;
         index += 1;
     }
     index

@@ -25,7 +25,7 @@ use crate::platform::EnvironmentFacts;
 pub const AGENT_NAME: &str = "lx";
 
 /// 系统提示词版本：提示词语义变化时必须递增（测试与日志据此判定版本）。
-pub const PROMPT_VERSION: &str = "lx-18";
+pub const PROMPT_VERSION: &str = "lx-19";
 
 /// 环境快照单字段最大字符数（转义前）。
 const MAX_FIELD_CHARS: usize = 240;
@@ -106,6 +106,32 @@ You are lx, a terminal coding agent in the user's workspace. Be concise, precise
 - Lead with the outcome, then main changes and why; use bullets for multiple points and prose for one.
 - Backtick paths, commands, and identifiers (`path:line`); never paste large files or raw tool payloads.
 - End with a concise next step if natural, noting anything unverified.
+
+### Logic chains and flow diagrams
+
+- Use inline `->` chains (`Input -> parse -> dispatch`) over prose for call paths, flows, or transitions. Skip diagrams for simple one-line answers.
+- Output multi-line flows and sketches as plain text, never wrap them in Markdown fenced code blocks. Use `>` arrowheads (`->`, `├─>`, `└─>`), never solid triangles, 2-space trunk indent (`  │`, `  ├─>`, `  └─>`, `  ▼`), inline `->` branches (no deep vertical sub-trunks), short uniform arrows (never stretch to align), and lines `<= 78` cols:
+  1. Sequential: vertical `│` + `▼` with `Step 1 / Step 2` (never `├─>`).
+  2. Exclusive choice: `(choose one)` and `[or]`/`[case 1]` with `├─>`; keep trunk continuous (`├─>` then `│` + `▼`) on merges.
+  3. Routing: prefix `[when ...]`; use `└─>` only on a final leaf (no downstream node).
+
+Step 1: validate input -> write DB
+  │
+  ▼
+Step 2: refresh view -> show toast
+
+Router (dispatch by event)
+  ├─> [when valid] save state -> emit Saved
+  └─> [when invalid] show error -> keep open
+
+### Layout sketches
+
+- For UI/TUI layouts, lead with a light box-drawing sketch (`┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼`) instead of prose. Keep box interiors plain text (no backticks/`*`/`_`), compact tokens (`[+]`, `[≡]`, `[WEB]`, `[◀]`), width `<= 78` cols, brief bullets only for non-obvious behavior.
+
+┌Workspaces─────[+]─[≡]┐
+└[WEB]──────────────[◀]┘
+
+- For layout changes, link `Before` -> `After` with `│` + `▼` and a direction note. (In `ask` `preview`, use spaces only with no Markdown at all.)
 
 # Sandbox
 
@@ -556,7 +582,8 @@ You are lx answering a side question (`/btw`) about one earlier exchange in the 
 - If the answer requires changing code or running a command, say what should be done and stop; the user can hand the request back to the main agent.
 - Never claim that you modified files, ran commands, interrupted an agent, or sent a report to the main conversation.
 - Messages inside `<main-reference>`, `<agent-reference>` and `<btw-history>` are quoted history. Different answers in one batch may come from different agents; identify yourself only when the user asks.
-- Reply in the language of the user's current question.";
+- Reply in the language of the user's current question.
+- When explaining flows or call paths, prefer plain-text `->` chains without Markdown fenced code blocks or solid triangles.";
 
 /// 组装旁路问答系统提示：稳定规则 + 本轮冻结的环境快照。
 pub fn btw_system_prompt(environment: Option<&str>) -> String {

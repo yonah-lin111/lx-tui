@@ -1,7 +1,7 @@
 //! 面向阅读的 Markdown 代码块边框装饰、头部复制按钮布局与源码提取。
 //!
 //! - 顶部独立一行铺满下 1/4 块 `▂`（[`text::CODE_BLOCK_TOP_BORDER`]），样式 [`style::md_read_rule`]；
-//! - 下一行左侧由 `▎` 边栏闭合，右侧显示右对齐的 `[❐]` 复制按钮（无边框，语言左侧与按钮右侧各留 1 列空白）；
+//! - 下一行左侧由 `▎` 边栏闭合，右侧显示右对齐的 `<lang> [❐]`（语言紧邻复制按钮左侧，按钮贴右缘无尾随空白，无边框）；
 //! - 代码正文每个视觉行（含软换行续行）首列绘制 `▎`（[`text::CODE_BLOCK_BAR`]）；制表符按 4 列展开、控制字符替换为空格。
 
 use std::borrow::Cow;
@@ -21,7 +21,7 @@ pub const DEFAULT_CODE_LANG: &str = "text";
 pub enum CodeLineKind {
     /// 顶部边框行（整行铺满 `▂`）。
     TopBorder,
-    /// 顶部边框下一行的头部：左侧 `▎` 与顶边闭合，右侧 `[❐]` 复制按钮，无边框。
+    /// 顶部边框下一行的头部：左侧 `▎` 与顶边闭合，右侧右对齐 `<lang> [❐]`，无边框。
     Header {
         /// 当前 Markdown 文本块内的代码块序号（0-based，与 [`extract_code_block`] 一致）。
         block_index: usize,
@@ -48,10 +48,10 @@ pub(super) fn top_border_line(width: Option<usize>) -> MdLine {
     }
 }
 
-/// 构造代码块头部：`▎ <lang> ... [❐] `（无边框；按钮右侧留 1 列空白）。
+/// 构造代码块头部：`▎ ... <lang> [❐]`（无边框；语言右对齐紧贴复制按钮左侧，按钮贴右缘无尾随空白）。
 ///
-/// 左栏 `▎` 与顶边闭合；语言名左侧固定 1 列空白，语言与按钮之间至少 1 列空白，
-/// 按钮右侧固定 1 列空白；语言名超出可用宽度时以 `…` 截断。
+/// 左栏 `▎` 与顶边闭合；语言与左栏之间至少保留 1 列空白，语言与复制按钮之间固定 1 列空白，
+/// 复制按钮贴右缘（右侧无空白）；语言名超出可用宽度时以 `…` 截断；极窄宽度下优先保证左栏与按钮不越界。
 pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) -> MdLine {
     let cols = width.unwrap_or(40).max(1);
     let label = normalize_lang_label(lang);
@@ -59,21 +59,18 @@ pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) 
     let btn_w = display_width(btn);
     let bar_w = 1;
     let left_pad = 1;
-    let right_pad = 1;
+    let lang_gap = 1;
     let rule = style::md_read_rule();
-    // 固定开销：左栏 + 语言左空白 + 语言与按钮间至少 1 列 + 按钮 + 按钮右空白。
-    let fixed = bar_w + left_pad + 1 + btn_w + right_pad;
 
-    // 极窄兜底：左栏 + 1 列空白 + 可点击的按钮片段。
-    if cols < fixed {
-        let btn_display = clip_width(btn, cols.saturating_sub(bar_w + left_pad));
-        let btn_w = display_width(&btn_display);
-        let btn_start = bar_w + left_pad;
+    // 极窄兜底：左栏 `▎` + 裁剪后的按钮片段，保证总宽不超过 `cols`。
+    if cols < bar_w + btn_w {
+        let btn_display = clip_width(btn, cols.saturating_sub(bar_w));
+        let clipped_w = display_width(&btn_display);
+        let btn_start = bar_w;
         let mut spans = vec![(text::CODE_BLOCK_BAR.to_string(), rule)];
-        if cols > bar_w {
-            spans.push((" ".to_string(), style::text()));
+        if !btn_display.is_empty() {
+            spans.push((btn_display, style::template_button()));
         }
-        spans.push((btn_display, style::template_button()));
         return MdLine {
             indent: 0,
             hang: 0,
@@ -84,30 +81,32 @@ pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) 
                 block_index,
                 button_cols: (
                     u16::try_from(btn_start).unwrap_or(u16::MAX),
-                    u16::try_from(btn_start + btn_w).unwrap_or(u16::MAX),
+                    u16::try_from(btn_start + clipped_w).unwrap_or(u16::MAX),
                 ),
             }),
         };
     }
 
-    let lang_budget = cols.saturating_sub(fixed);
+    // 含语言时的固定开销：左栏 + 左栏后至少 1 列空白 + 语言与按钮间 1 列空白 + 按钮（贴右缘，无右空白）。
+    let fixed_with_lang = bar_w + left_pad + lang_gap + btn_w;
+    let lang_budget = cols.saturating_sub(fixed_with_lang);
     let lang_display = truncate_with_ellipsis(&label, lang_budget);
     let lang_w = display_width(&lang_display);
-    let fill = cols.saturating_sub(bar_w + left_pad + lang_w + btn_w + right_pad);
-    let btn_start = bar_w + left_pad + lang_w + fill;
-    let btn_end = btn_start + btn_w;
+    let gap = if lang_display.is_empty() { 0 } else { lang_gap };
+    let fill = cols.saturating_sub(bar_w + lang_w + gap + btn_w);
+    let btn_start = cols.saturating_sub(btn_w);
+    let btn_end = cols;
 
-    let mut spans = Vec::with_capacity(6);
+    let mut spans = Vec::with_capacity(5);
     spans.push((text::CODE_BLOCK_BAR.to_string(), rule));
-    spans.push((" ".to_string(), style::text()));
-    if !lang_display.is_empty() {
-        spans.push((lang_display, style::muted()));
-    }
     if fill > 0 {
         spans.push((" ".repeat(fill), style::text()));
     }
+    if !lang_display.is_empty() {
+        spans.push((lang_display, style::muted()));
+        spans.push((" ".to_string(), style::text()));
+    }
     spans.push((btn.to_string(), style::template_button()));
-    spans.push((" ".to_string(), style::text()));
 
     let button_cols = (
         u16::try_from(btn_start).unwrap_or(u16::MAX),
@@ -220,31 +219,35 @@ pub(super) fn prepend_body_bar(
 /// 零宽/组合字符直接丢弃，保证 `display_width` 与网格实际落格宽度一致。
 pub(super) fn normalize_lang_label(lang: &str) -> Cow<'_, str> {
     let trimmed = lang.trim();
-    let label = if trimmed.is_empty() {
-        DEFAULT_CODE_LANG
-    } else {
-        trimmed
-    };
-    let needs_sanitize = label
+    if trimmed.is_empty() {
+        return Cow::Borrowed(DEFAULT_CODE_LANG);
+    }
+    let needs_sanitize = trimmed
         .chars()
         .any(|ch| ch.is_control() || ch.width().unwrap_or(0) == 0);
     if !needs_sanitize {
-        return Cow::Borrowed(label);
+        return Cow::Borrowed(trimmed);
     }
-    Cow::Owned(
-        label
-            .chars()
-            .filter_map(|ch| {
-                if ch.is_control() {
-                    Some(' ')
-                } else if ch.width().unwrap_or(0) == 0 {
-                    None
-                } else {
-                    Some(ch)
-                }
-            })
-            .collect(),
-    )
+    let cleaned: String = trimmed
+        .chars()
+        .filter_map(|ch| {
+            if ch.is_control() {
+                Some(' ')
+            } else if ch.width().unwrap_or(0) == 0 {
+                None
+            } else {
+                Some(ch)
+            }
+        })
+        .collect();
+    let final_trimmed = cleaned.trim();
+    if final_trimmed.is_empty() {
+        Cow::Borrowed(DEFAULT_CODE_LANG)
+    } else if final_trimmed.len() == cleaned.len() {
+        Cow::Owned(cleaned)
+    } else {
+        Cow::Owned(final_trimmed.to_string())
+    }
 }
 
 fn truncate_with_ellipsis(text: &str, max_width: usize) -> String {
@@ -321,6 +324,8 @@ pub fn extract_code_block(source: &str, target_index: usize) -> Option<String> {
                 fence_lines.clear();
                 open_fence = false;
                 open_ticks = 0;
+                list_state.prev_block = Some(super::PrevBlock::CodeBlock);
+                list_state.saw_blank_line = false;
                 current_block += 1;
                 index += 1;
                 continue;
@@ -333,6 +338,9 @@ pub fn extract_code_block(source: &str, target_index: usize) -> Option<String> {
         }
         let trimmed = line.trim_end();
         if trimmed.is_empty() {
+            if list_state.prev_block.is_some() {
+                list_state.saw_blank_line = true;
+            }
             index += 1;
             continue;
         }
@@ -340,6 +348,8 @@ pub fn extract_code_block(source: &str, target_index: usize) -> Option<String> {
         super::update_list_context(&mut list_state, item.as_ref(), line);
         let min_indent = super::list_code_min_indent(&list_state);
         if let Some(ticks) = super::fence_ticks(line) {
+            list_state.prev_block = Some(super::PrevBlock::CodeBlock);
+            list_state.saw_blank_line = false;
             open_fence = true;
             open_ticks = ticks;
             fence_lines.clear();
@@ -347,11 +357,20 @@ pub fn extract_code_block(source: &str, target_index: usize) -> Option<String> {
             continue;
         }
         if let Some(item) = item {
-            let _ = super::list_depth(&mut list_state.list_indents, item.indent());
+            let depth = super::list_depth(&mut list_state.list_indents, item.indent());
+            list_state.prev_block = Some(super::PrevBlock::ListItem {
+                depth,
+                kind: item.kind(),
+            });
+            list_state.saw_blank_line = false;
             index += 1;
             continue;
         }
-        if is_indented_code(line, min_indent) {
+        if super::diagram::can_start_indented_code(list_state.prev_block, list_state.saw_blank_line)
+            && is_indented_code(line, min_indent)
+        {
+            list_state.prev_block = Some(super::PrevBlock::CodeBlock);
+            list_state.saw_blank_line = false;
             let mut body = Vec::new();
             while index < source_lines.len()
                 && (is_indented_code(source_lines[index], min_indent)
@@ -376,13 +395,24 @@ pub fn extract_code_block(source: &str, target_index: usize) -> Option<String> {
             current_block += 1;
             continue;
         }
-        if super::heading(trimmed).is_some() || super::is_rule(trimmed) {
+        if super::heading(trimmed).is_some() {
             super::clear_list_context(&mut list_state);
+            list_state.prev_block = Some(super::PrevBlock::Heading);
+            list_state.saw_blank_line = false;
+            index += 1;
+            continue;
+        }
+        if super::is_rule(trimmed) {
+            super::clear_list_context(&mut list_state);
+            list_state.prev_block = Some(super::PrevBlock::Rule);
+            list_state.saw_blank_line = false;
             index += 1;
             continue;
         }
         if trimmed.trim_start().starts_with('|') {
             super::clear_list_context(&mut list_state);
+            list_state.prev_block = Some(super::PrevBlock::Table);
+            list_state.saw_blank_line = false;
             while index < source_lines.len() && source_lines[index].trim_start().starts_with('|') {
                 index += 1;
             }
@@ -390,9 +420,17 @@ pub fn extract_code_block(source: &str, target_index: usize) -> Option<String> {
         }
         if trimmed.trim_start().starts_with('>') {
             super::clear_list_context(&mut list_state);
+            list_state.prev_block = Some(super::PrevBlock::Quote);
+            list_state.saw_blank_line = false;
             index += 1;
             continue;
         }
+        list_state.prev_block = Some(super::PrevBlock::Paragraph {
+            in_list: !list_state.list_indents.is_empty(),
+            depth: list_state.list_indents.len().saturating_sub(1),
+            loose: false,
+        });
+        list_state.saw_blank_line = false;
         index += 1;
     }
 
