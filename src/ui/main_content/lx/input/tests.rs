@@ -536,3 +536,85 @@ fn input_draw_renders_list_hanging_indent_and_hang_cursor() {
     // Cursor x includes hang (2) + "wor" (3) = content_x + 5.
     assert_eq!(cursor, Some((2, content_x + 5)));
 }
+
+#[test]
+fn lx_input_renders_template_command_and_field_badges_without_bg_leak() {
+    let area = Rect::new(0, 0, 32, 16);
+    let mut lx = Lx::new();
+    let probe = layout(area, &lx).input.expect("input rect");
+    let content_w = probe.width - INPUT_PREFIX - INPUT_SCROLLBAR;
+    lx.resize(content_w, 10);
+    lx.insert_str(
+        "&&& addTemplate --start\n- Requirements: alpha beta gamma\n&&& addTemplate --end",
+    );
+
+    let input = layout(area, &lx).input.expect("input rect");
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+
+    let content_x = input.x + INPUT_PREFIX;
+    let start_y = input.y + 1;
+    let field_y = input.y + 2;
+    let wrap_y = input.y + 3;
+    let end_y = input.y + 4;
+
+    // 起始行与结束行：`addTemplate` 使用高对比绿字深绿底加粗，`&&& ` 与 ` --start`/`--end` 及尾随空白保持透明。
+    let cmd_x = content_x + 4;
+    let cmd_len = "addTemplate".len() as u16;
+    for y in [start_y, end_y] {
+        for x in content_x..cmd_x {
+            assert_eq!(buf[(x, y)].bg, Color::Reset, "标记 ({x},{y}) 透明");
+        }
+        for x in cmd_x..cmd_x + cmd_len {
+            let cell = &buf[(x, y)];
+            assert_eq!(cell.fg, Color::Indexed(120), "命令前景 ({x},{y})");
+            assert_eq!(cell.bg, Color::Indexed(22), "命令背景 ({x},{y})");
+            assert!(cell.modifier.contains(Modifier::BOLD), "命令加粗 ({x},{y})");
+        }
+        for x in (cmd_x + cmd_len)..input.right() {
+            assert_eq!(
+                buf[(x, y)].bg,
+                Color::Reset,
+                "尾随列 ({x},{y}) 不得泄漏底色"
+            );
+        }
+    }
+
+    // 字段行：`- ` 与 `:` 同前景色但透明底，仅 `Requirements` 带深绿底（不加粗），冒号后正文、续行悬挂缩进与尾随空白均透明。
+    assert_eq!(buf[(content_x, field_y)].symbol(), "-");
+    assert_eq!(buf[(content_x, field_y)].fg, Color::Indexed(114));
+    assert_eq!(buf[(content_x, field_y)].bg, Color::Reset);
+    assert_eq!(buf[(content_x + 1, field_y)].fg, Color::Indexed(114));
+    assert_eq!(buf[(content_x + 1, field_y)].bg, Color::Reset);
+
+    let name_x = content_x + 2;
+    let name_len = "Requirements".len() as u16;
+    for x in name_x..name_x + name_len {
+        let cell = &buf[(x, field_y)];
+        assert_eq!(cell.fg, Color::Indexed(114), "字段名前景 ({x},{field_y})");
+        assert_eq!(cell.bg, Color::Indexed(22), "字段名背景 ({x},{field_y})");
+        assert!(!cell.modifier.contains(Modifier::BOLD), "字段名不加粗");
+    }
+    let colon_x = name_x + name_len;
+    assert_eq!(buf[(colon_x, field_y)].symbol(), ":");
+    assert_eq!(buf[(colon_x, field_y)].fg, Color::Indexed(114));
+    assert_eq!(buf[(colon_x, field_y)].bg, Color::Reset);
+    for x in (colon_x + 1)..input.right() {
+        assert_eq!(
+            buf[(x, field_y)].bg,
+            Color::Reset,
+            "冒号后正文 ({x},{field_y}) 透明"
+        );
+    }
+
+    // 软换行续行（hang = 2）：前导缩进空白与正文及行尾全透明。
+    assert_eq!(buf[(content_x, wrap_y)].symbol(), " ");
+    assert_eq!(buf[(content_x + 1, wrap_y)].symbol(), " ");
+    for x in input.x..input.right() {
+        assert_eq!(
+            buf[(x, wrap_y)].bg,
+            Color::Reset,
+            "续行 ({x},{wrap_y}) 不得泄漏底色"
+        );
+    }
+}

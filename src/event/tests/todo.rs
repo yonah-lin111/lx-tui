@@ -1384,3 +1384,63 @@ fn tab_switch_collapse_wheel_and_right_click_handle_todo_drag_cleanly() {
         "右栏折叠后拖拽立即清空残留 todo_drag"
     );
 }
+
+#[test]
+fn inline_edit_slash_opens_type_panel_while_at_sign_does_not() {
+    let mut state = demo_terminal();
+    let (config, geo) = toolbar_geometry(&mut state);
+    assert!(crate::app::update::select_right_tab(
+        &mut state,
+        RightTab::Todo
+    ));
+    assert!(crate::app::update::begin_todo_edit(
+        &mut state,
+        crate::app::state::TodoEditTarget::New
+    ));
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('@'), KeyModifiers::NONE)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(dirty);
+    assert_eq!(
+        state.todo.editing().map(|edit| edit.input.text()),
+        Some("@")
+    );
+    assert!(!state.todo.type_panel_open(), "行首 `@` 不打开类型面板");
+
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    dirty = false;
+
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(dirty);
+    assert_eq!(
+        state.todo.editing().map(|edit| edit.input.text()),
+        Some("/")
+    );
+    assert!(state.todo.type_panel_open(), "行首 `/` 打开类型面板");
+}

@@ -96,6 +96,7 @@ fn user_visible_labels_are_clean_ascii() {
         TODO_TYPE_PANEL_EMPTY,
         TODO_TYPE_PANEL_BUILTIN,
         TODO_TYPE_PANEL_CUSTOM,
+        SLASH_PANEL_TITLE,
         MENU_TITLE_PASTE_WRAP,
         MENU_FOLD_AS_TEXT,
         MENU_FOLD_AS_CODE,

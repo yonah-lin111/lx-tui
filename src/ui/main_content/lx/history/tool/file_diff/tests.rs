@@ -499,3 +499,90 @@ fn partial_note_is_rendered_after_the_file_blocks() {
         "{text:?}"
     );
 }
+
+#[test]
+fn markdown_diff_template_lines_do_not_duplicate_text_or_leak_badge_bg() {
+    let diff = complete(vec![vec![
+        line(
+            DiffLineKind::Context,
+            Some(1),
+            Some(1),
+            "&&& addTemplate --start",
+        ),
+        line(
+            DiffLineKind::Context,
+            Some(2),
+            Some(2),
+            "+++ supplement --start",
+        ),
+        line(
+            DiffLineKind::Context,
+            Some(3),
+            Some(3),
+            "&&& addTemplate {title: --start }",
+        ),
+    ]]);
+    let mut call = tool_call("edit", detail_of(vec![(diff, 0, 0)]));
+    if let Some(crate::app::state::ToolDetailView::File(view)) = call.detail.as_deref_mut() {
+        view.files[0].path = "docs/template.md".into();
+    }
+    let width = 80u16;
+    let (lines, total) = render(&call, width, true);
+    assert!(lines.iter().any(|l| l.contains("&&& addTemplate --start")));
+    assert!(lines.iter().any(|l| l.contains("+++ supplement --start")));
+    let title_row_text = lines
+        .iter()
+        .find(|l| l.contains("&&& addTemplate {title: --start }"))
+        .expect("title line present without duplication");
+    assert_eq!(
+        title_row_text.matches("--start").count(),
+        1,
+        "不得重复输出 --start: {title_row_text:?}"
+    );
+
+    // 验证渲染网格：上下文行中模板命令名即使走 markdown_spans，也剥离了徽标背景，只保留展开灰底。
+    let rect = Rect::new(0, 0, width, u16::try_from(total).unwrap_or(u16::MAX));
+    let mut grid = Grid::new(rect);
+    let mut row_index = 0usize;
+    draw(&mut grid, rect, 0, &mut row_index, &call, 0, true, false);
+    let grey = style::chat_expanded_bg().bg;
+    for (row_idx, needle) in [
+        ("&&& addTemplate --start", "addTemplate"),
+        ("+++ supplement --start", "supplement"),
+        ("&&& addTemplate {title: --start }", "addTemplate"),
+    ] {
+        let y = u16::try_from(
+            lines
+                .iter()
+                .position(|l| l.contains(row_idx))
+                .expect("diff row"),
+        )
+        .expect("row index");
+        let x = u16::try_from(unicode_width::UnicodeWidthStr::width(
+            &lines[usize::from(y)][..lines[usize::from(y)].find(needle).expect("command")],
+        ))
+        .expect("col");
+        assert_eq!(
+            grid.cell(x, y).style.bg,
+            grey,
+            "上下文 .md diff 行不得泄漏命令徽标背景（{needle} at ({x},{y})）"
+        );
+    }
+
+    // 直接校验 `markdown_spans` 在 `fill == None`（plain）口径下不带任何背景色，且不丢不重文本。
+    for sample in [
+        "&&& addTemplate --start",
+        "+++ supplement --start",
+        "&&& addTemplate {title: --start }",
+    ] {
+        let spans = markdown_spans(sample, style::text());
+        let rebuilt: String = spans.iter().map(|(part, _)| part.as_str()).collect();
+        assert_eq!(rebuilt, sample, "分段拼接必须精确还原原文");
+        for (part, span_style) in spans {
+            assert_eq!(
+                span_style.bg, None,
+                "markdown_spans 分段不得自带背景色：{part:?}"
+            );
+        }
+    }
+}

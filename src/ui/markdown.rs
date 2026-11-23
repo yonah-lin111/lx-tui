@@ -62,8 +62,8 @@ pub enum TemplateFieldKind {
     Reproduction,
     Requirements,
     Expectations,
-    Notes,
     Goal,
+    Notes,
 }
 
 impl TemplateFieldKind {
@@ -75,8 +75,8 @@ impl TemplateFieldKind {
         Self::Reproduction,
         Self::Requirements,
         Self::Expectations,
-        Self::Notes,
         Self::Goal,
+        Self::Notes,
     ];
 
     /// 字段名 → 分类；非预设字段返回 `None`。
@@ -88,8 +88,8 @@ impl TemplateFieldKind {
             "Reproduction" => Self::Reproduction,
             "Requirements" => Self::Requirements,
             "Expectations" => Self::Expectations,
-            "Notes" => Self::Notes,
             "Goal" => Self::Goal,
+            "Notes" => Self::Notes,
             _ => return None,
         })
     }
@@ -250,7 +250,8 @@ fn scan_template_start(line: &str, tokens: &mut Vec<Token>) -> bool {
     let Some(parsed) = markdown::parse_template_start_line(line) else {
         return false;
     };
-    let spans = word_spans(line);
+    let title_start = line.find("{title:").unwrap_or(line.len());
+    let spans = word_spans(&line[..title_start]);
     if let Some((_, range)) = spans.first() {
         push(tokens, range.clone(), TokenKind::TemplateMarker);
     }
@@ -318,7 +319,11 @@ fn scan_supple_start(line: &str, tokens: &mut Vec<Token>) -> bool {
     let Some(parsed) = markdown::parse_supple_start_line(line) else {
         return false;
     };
-    let spans = word_spans(line);
+    let title_start = line
+        .find("{title:")
+        .or_else(|| line.find("「title:"))
+        .unwrap_or(line.len());
+    let spans = word_spans(&line[..title_start]);
     if let Some((_, range)) = spans.first() {
         push(tokens, range.clone(), TokenKind::SuppleMarker);
     }

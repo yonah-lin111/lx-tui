@@ -955,7 +955,7 @@ fn template_command_and_title_and_mention_styles() {
     assert!(buf[(1, 1)].modifier.contains(Modifier::DIM), "&&& 为 dim");
     assert_eq!(buf[(1, 1)].bg, Color::Reset, "&&& 不铺背景");
     assert_eq!(buf[(5, 1)].symbol(), "a");
-    assert_eq!(buf[(5, 1)].fg, Color::Green, "add 命令为绿色");
+    assert_eq!(buf[(5, 1)].fg, Color::Indexed(120), "add 命令为亮绿 120");
     assert_eq!(
         buf[(5, 1)].bg,
         Color::Indexed(22),
@@ -963,7 +963,11 @@ fn template_command_and_title_and_mention_styles() {
     );
     assert!(buf[(5, 1)].modifier.contains(Modifier::BOLD));
     assert_eq!(buf[(5, 2)].symbol(), "a");
-    assert_eq!(buf[(5, 2)].fg, Color::Green, "add 命令底部同为绿色");
+    assert_eq!(
+        buf[(5, 2)].fg,
+        Color::Indexed(120),
+        "add 命令底部同为亮绿 120"
+    );
     assert_eq!(
         buf[(5, 2)].bg,
         Color::Indexed(22),

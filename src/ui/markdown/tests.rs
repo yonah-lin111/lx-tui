@@ -665,3 +665,70 @@ fn short_ref_tokens_are_one_highlight() {
         ]
     );
 }
+
+#[test]
+fn template_and_supple_start_do_not_mis_tokenize_flag_inside_title() {
+    let line = "&&& addTemplate {title: --start }";
+    let tokens = scan(line).into_iter().next().unwrap_or_default();
+    for pair in tokens.windows(2) {
+        assert!(
+            pair[0].range.end <= pair[1].range.start,
+            "token 区间必须严格递增且互不重叠: {tokens:?}"
+        );
+    }
+    assert_eq!(
+        kinds(line),
+        vec![
+            (TokenKind::TemplateMarker, "&&&"),
+            (
+                TokenKind::TemplateCommand(Some(SlashCommandId::Add)),
+                "addTemplate"
+            ),
+            (TokenKind::TemplateTitle, "{title: --start }"),
+        ]
+    );
+
+    assert_eq!(
+        kinds("&&& addTemplate{title: foo}"),
+        vec![
+            (TokenKind::TemplateMarker, "&&&"),
+            (
+                TokenKind::TemplateCommand(Some(SlashCommandId::Add)),
+                "addTemplate"
+            ),
+            (TokenKind::TemplateTitle, "{title: foo}"),
+        ]
+    );
+
+    let supple = "+++ supplement --start {title: --start }";
+    let supple_tokens = scan(supple).into_iter().next().unwrap_or_default();
+    for pair in supple_tokens.windows(2) {
+        assert!(
+            pair[0].range.end <= pair[1].range.start,
+            "补充块 token 区间必须严格递增且互不重叠: {supple_tokens:?}"
+        );
+    }
+    assert_eq!(
+        kinds(supple),
+        vec![
+            (TokenKind::SuppleMarker, "+++"),
+            (TokenKind::SuppleCommand, "supplement"),
+            (TokenKind::SuppleMarker, "--start"),
+            (TokenKind::TemplateTitle, "{title: --start }"),
+        ]
+    );
+
+    assert_eq!(
+        TemplateFieldKind::ALL,
+        [
+            TemplateFieldKind::Reference,
+            TemplateFieldKind::Location,
+            TemplateFieldKind::Description,
+            TemplateFieldKind::Reproduction,
+            TemplateFieldKind::Requirements,
+            TemplateFieldKind::Expectations,
+            TemplateFieldKind::Goal,
+            TemplateFieldKind::Notes,
+        ]
+    );
+}

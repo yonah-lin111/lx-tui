@@ -567,3 +567,112 @@ fn panel_keys_scroll_edited_row_back_into_view_when_scrolled_away() {
     assert!(apply_todo_key(&mut state, TodoKey::Right));
     assert_eq!(state.todo.scroll(), 0);
 }
+
+#[test]
+fn unix_paths_and_urls_close_panel_without_hijacking_navigation_or_esc() {
+    for path in ["/usr/bin", "/src/main.rs", "/api/v1"] {
+        let mut state = todo_state(&[]);
+        open_new_edit(&mut state);
+        type_text(&mut state, path);
+
+        assert_eq!(
+            state.todo.editing().and_then(|edit| edit.type_query()),
+            None,
+            "路径/URL `{path}` 的 query 必须为 None"
+        );
+        assert!(
+            !state.todo.type_panel_open(),
+            "路径/URL `{path}` 必须立即关闭类型面板"
+        );
+
+        let len = path.chars().count();
+        assert_eq!(edit_cursor(&state), len);
+        assert!(apply_todo_key(&mut state, TodoKey::Left));
+        assert_eq!(
+            edit_cursor(&state),
+            len - 1,
+            "`{path}` 下 Left 移动文本光标而非切面板 Tab"
+        );
+        assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::All);
+
+        assert!(apply_todo_key(&mut state, TodoKey::Right));
+        assert_eq!(
+            edit_cursor(&state),
+            len,
+            "`{path}` 下 Right 移动文本光标而非切面板 Tab"
+        );
+        assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::All);
+
+        assert!(apply_todo_key(&mut state, TodoKey::Esc));
+        assert!(!state.todo.is_editing(), "`{path}` 下 Esc 直接取消编辑");
+    }
+}
+
+#[test]
+fn inline_edit_on_existing_path_does_not_open_panel_or_hijack_keys() {
+    let mut state = todo_state(&["/api/v1"]);
+    assert!(begin_todo_edit(&mut state, TodoEditTarget::Current(0)));
+
+    assert_eq!(
+        state.todo.editing().and_then(|edit| edit.type_query()),
+        None
+    );
+    assert!(!state.todo.type_panel_open());
+    assert_eq!(edit_cursor(&state), 7);
+
+    assert!(apply_todo_key(&mut state, TodoKey::Left));
+    assert_eq!(edit_cursor(&state), 6);
+    assert!(apply_todo_key(&mut state, TodoKey::Right));
+    assert_eq!(edit_cursor(&state), 7);
+    assert!(apply_todo_key(&mut state, TodoKey::Esc));
+    assert!(!state.todo.is_editing());
+}
+
+#[test]
+fn prefix_slash_b_before_cjk_text_keeps_query_and_adopts() {
+    let mut state = todo_state(&["修复登录问题"]);
+    edit_existing_at_line_start(&mut state, 0);
+    type_text(&mut state, "/b");
+
+    assert_eq!(
+        state
+            .todo
+            .editing()
+            .and_then(|edit| edit.type_query())
+            .as_deref(),
+        Some("b")
+    );
+    assert!(state.todo.type_panel_open());
+
+    assert!(apply_todo_key(&mut state, TodoKey::Tab));
+    assert_eq!(edit_text(&state), "bug: 修复登录问题");
+    assert_eq!(edit_cursor(&state), 5);
+}
+
+#[test]
+fn undo_after_adopting_slash_before_space_restores_cursor_and_reopens_panel() {
+    let mut state = todo_state(&[" hello world"]);
+    edit_existing_at_line_start(&mut state, 0);
+    type_text(&mut state, "/");
+    assert_eq!(edit_text(&state), "/ hello world");
+    assert_eq!(edit_cursor(&state), 1);
+    assert!(state.todo.type_panel_open());
+
+    assert!(apply_todo_key(&mut state, TodoKey::Tab));
+    assert_eq!(edit_text(&state), "add: hello world");
+    assert_eq!(edit_cursor(&state), 5);
+    assert!(!state.todo.type_panel_open());
+
+    assert!(apply_todo_key(&mut state, TodoKey::Undo));
+    assert_eq!(edit_text(&state), "/ hello world");
+    assert_eq!(edit_cursor(&state), 1, "撤销后光标回到 `/` 之后");
+    assert_eq!(
+        state
+            .todo
+            .editing()
+            .and_then(|edit| edit.type_query())
+            .as_deref(),
+        Some("")
+    );
+    assert!(state.todo.type_panel_open(), "撤销后 `/` 面板重新打开");
+}
