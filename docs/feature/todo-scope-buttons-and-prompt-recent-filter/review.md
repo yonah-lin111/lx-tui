@@ -2,7 +2,9 @@
 
 > 审查对象：worktree `.worktrees/todo-scope-buttons-and-prompt-recent-filter`（分支 `feat/todo-scope-buttons-and-prompt-recent-filter`，审查基线 `dev..1331a255`，代码整改提交 `a0ae672c`、`da3f6be5`）
 >
-> 审查状态：**全部 P1–P3 审查项已完成修复、文档同步与回归验证（待合并至 `dev`）**
+> 审查状态：**全部 P1–P3 审查项已完成修复、文档同步与回归验证**
+>
+> 合并状态：**已快进合入 `dev`（`fe584a61..762c4a6f`，2026-11-23），工作树与分支已移除；合并后 `cargo fmt` / `cargo clippy` / 受影响单测复验通过**
 >
 > 关联文档：
 > - 设计文档：`docs/feature/todo-scope-buttons-and-prompt-recent-filter/design.md`
