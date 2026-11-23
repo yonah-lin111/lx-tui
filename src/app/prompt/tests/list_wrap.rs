@@ -32,12 +32,21 @@ fn consecutive_wrapped_list_items_insert_single_spacer_row() {
 }
 
 #[test]
-fn short_single_line_list_items_do_not_insert_spacer() {
-    let mut p = prompt(40, 10);
-    p.set_text("- Reference:\n- Location:\n- Notes:");
+fn empty_headers_and_parent_to_child_stay_tight_while_single_line_siblings_space() {
+    let mut p = prompt(40, 12);
+    p.set_text("- Reference:\n- Location:\n- Notes:\n  - first short\n  - second short");
     let rows = p.visual_rows();
-    assert_eq!(rows.len(), 3, "{rows:?}");
-    assert!(rows.iter().all(|r| !r.spacer && r.hang == 0));
+    // 0: "- Reference:"
+    // 1: "- Location:"        (空字段头之间无空行)
+    // 2: "- Notes:"           (空字段头之间无空行)
+    // 3: "  - first short"    (父标题 → 首条缩进子项无空行)
+    // 4: spacer               (同级单行子项统一触发空行)
+    // 5: "  - second short"
+    assert_eq!(rows.len(), 6, "{rows:?}");
+    assert!(!rows[0].spacer && !rows[1].spacer && !rows[2].spacer && !rows[3].spacer);
+    assert!(rows[4].spacer);
+    assert_eq!(rows[4].line, 4);
+    assert!(!rows[5].spacer);
 }
 
 #[test]

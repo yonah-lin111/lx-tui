@@ -281,7 +281,7 @@ impl Lx {
         }
         let masked = mask_pasted_text(&self.input);
         let fences = wrap::fence_lines(&masked);
-        let mut prev_wrapped_list = false;
+        let mut prev_list = wrap::ListWrapMeta::default();
         for segment in proj_text.split('\n') {
             let line_end = line_start + segment.len();
             let raw_line = proj.raw_line_of_display(line_start);
@@ -292,7 +292,7 @@ impl Lx {
             let allow_list = !in_fence && !in_expanded_chip;
             let word_wrap = !in_fence && !in_expanded_chip;
             let meta = wrap::list_wrap_meta(segment, width, allow_list);
-            if prev_wrapped_list && meta.is_list {
+            if wrap::should_insert_list_spacer(prev_list, meta) {
                 rows.push(LxRow {
                     start: line_start,
                     end: line_start,
@@ -301,7 +301,6 @@ impl Lx {
                 });
             }
             let slices = wrap::wrap_segment(line_start, segment, width, meta, word_wrap);
-            let wrapped_multi = slices.len() >= 2;
             for slice in slices {
                 rows.push(LxRow {
                     start: slice.start,
@@ -310,7 +309,7 @@ impl Lx {
                     hang: slice.hang,
                 });
             }
-            prev_wrapped_list = meta.is_list && wrapped_multi;
+            prev_list = meta;
             line_start = line_end + 1;
         }
         rows

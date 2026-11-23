@@ -21,10 +21,24 @@ pub(crate) struct WrappedSlice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct ListWrapMeta {
     pub(crate) is_list: bool,
+    /// 行首前导空格数（用于区分父项与更深缩进子项）。
+    pub(crate) indent: usize,
+    /// 是否为无正文的字段头（空项或以 `:` / `：` 结尾，如 `- Reference:`、`- Notes:`）。
+    pub(crate) empty_header: bool,
     /// 列表标记结束字节偏移（首行词折断点不得回退到此偏移及之前，避免孤儿标记）。
     pub(crate) marker_end: usize,
     /// 续行悬挂缩进列数（窄窗自动降级为 0）。
     pub(crate) hang: u16,
+}
+
+/// 判定两条相邻逻辑行之间是否插入纯视觉呼吸空行：
+///
+/// - 两条均须为列表项（非空行、非围栏、非展开芯片预览）；
+/// - 缩进加深（父项 → 首条子项，如 `- Notes:` 后接 `  - ...`）不插空行，保持父子贴合；
+/// - 上一条为无正文的字段头（如 `- Reference:` 后接 `- Location:`）不插空行，保持空模板骨架紧凑；
+/// - 其余相邻列表项（无论单行还是多行）统一插入 1 行纯视觉呼吸空行。
+pub(crate) fn should_insert_list_spacer(prev: ListWrapMeta, curr: ListWrapMeta) -> bool {
+    prev.is_list && curr.is_list && curr.indent <= prev.indent && !prev.empty_header
 }
 
 /// 按原始逻辑行扫描围栏代码块归属（`true` 表示围栏起止行或围栏内部行）。
@@ -60,8 +74,12 @@ pub(crate) fn list_wrap_meta(segment: &str, row_width: usize, allow_list: bool) 
     } else {
         0
     };
+    let body = segment[item.marker_end..].trim();
+    let empty_header = body.is_empty() || body.ends_with(':') || body.ends_with('：');
     ListWrapMeta {
         is_list: true,
+        indent: item.indent,
+        empty_header,
         marker_end: item.marker_end,
         hang,
     }
@@ -166,6 +184,8 @@ mod tests {
             list_wrap_meta("  - hello", 20, true),
             ListWrapMeta {
                 is_list: true,
+                indent: 2,
+                empty_header: false,
                 marker_end: 4,
                 hang: 4,
             }
@@ -174,6 +194,8 @@ mod tests {
             list_wrap_meta("10. item", 20, true),
             ListWrapMeta {
                 is_list: true,
+                indent: 0,
+                empty_header: false,
                 marker_end: 4,
                 hang: 4,
             }
@@ -182,6 +204,8 @@ mod tests {
             list_wrap_meta("  - [x] done", 20, true),
             ListWrapMeta {
                 is_list: true,
+                indent: 2,
+                empty_header: false,
                 marker_end: 8,
                 hang: 8,
             }
@@ -191,6 +215,8 @@ mod tests {
             list_wrap_meta("  - [x] done", 10, true),
             ListWrapMeta {
                 is_list: true,
+                indent: 2,
+                empty_header: false,
                 marker_end: 8,
                 hang: 0,
             }
@@ -200,6 +226,30 @@ mod tests {
             list_wrap_meta("  - hello", 20, false),
             ListWrapMeta::default()
         );
+    }
+
+    #[test]
+    fn spacer_rule_spaces_single_and_multiline_siblings_while_keeping_headers_and_children_tight() {
+        let header_ref = list_wrap_meta("- Reference:", 40, true);
+        let header_loc = list_wrap_meta("- Location:", 40, true);
+        let header_notes = list_wrap_meta("- Notes：", 40, true);
+        let filled_ref = list_wrap_meta("- Reference: @src/main.rs", 40, true);
+        let child_short = list_wrap_meta("  - 单行子项", 40, true);
+        let child_next = list_wrap_meta("  - 下一条子项", 40, true);
+        let parent_body = list_wrap_meta("- 第一阶段", 40, true);
+
+        // 空字段头之间保持紧凑，不插空行。
+        assert!(!should_insert_list_spacer(header_ref, header_loc));
+        assert!(!should_insert_list_spacer(header_loc, header_notes));
+        // 父标题 / 父项紧跟更深缩进首条子项，不插空行。
+        assert!(!should_insert_list_spacer(header_notes, child_short));
+        assert!(!should_insert_list_spacer(parent_body, child_short));
+        // 同级子项无论单行还是多行，统一插空行。
+        assert!(should_insert_list_spacer(child_short, child_next));
+        // 缩进回退到外层列表项（子项结束 → 下一个字段头），插空行。
+        assert!(should_insert_list_spacer(child_next, header_loc));
+        // 已填写内容的字段后接下一个字段，插空行。
+        assert!(should_insert_list_spacer(filled_ref, header_loc));
     }
 
     #[test]

@@ -479,13 +479,18 @@ fn rich_wrap_list_hanging_indent_and_spacer_rules() {
     assert!(!rows[3].is_virtual());
     assert_eq!(rows[3].hang, 0);
 
-    // Single-line list items do NOT get a virtual spacer.
+    // Consecutive single-line sibling list items also get a virtual spacer, while
+    // empty headers and parent -> indented first child stay compact.
     let mut single = Lx::new();
-    single.resize(12, 20);
-    single.insert_str("- a\n- b");
+    single.resize(40, 20);
+    single.insert_str("- Reference:\n- Notes:\n  - a\n  - b");
     let single_rows = single.visual_rows();
-    assert_eq!(single_rows.len(), 2);
-    assert!(single_rows.iter().all(|row| !row.is_virtual()));
+    assert_eq!(single_rows.len(), 5);
+    assert!(!single_rows[0].is_virtual());
+    assert!(!single_rows[1].is_virtual());
+    assert!(!single_rows[2].is_virtual());
+    assert!(single_rows[3].spacer);
+    assert!(!single_rows[4].is_virtual());
 
     // Explicit blank line between wrapped list item and next item does NOT double-space.
     let mut spaced = Lx::new();

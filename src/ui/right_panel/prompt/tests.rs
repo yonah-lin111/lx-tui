@@ -72,10 +72,10 @@ fn paints_markdown_styles() {
 
 #[test]
 fn template_preset_fields_render_distinct_colors_without_bold() {
-    let area = Rect::new(0, 0, 32, 10);
+    let area = Rect::new(0, 0, 32, 16);
     let prompt = prompt(
         32,
-        10,
+        16,
         concat!(
             "&&& addTemplate --start\n",
             "- Reference: a\n",

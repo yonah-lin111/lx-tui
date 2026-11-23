@@ -22,7 +22,7 @@ impl Prompt {
         let mut rows = Vec::new();
         let mut line_start = 0;
         let mut prev_raw_line = None;
-        let mut prev_wrapped_list = false;
+        let mut prev_list = super::wrap::ListWrapMeta::default();
         for segment in &lines {
             let line_end = line_start + segment.len();
             let line = proj.raw_line_of_display(line_start);
@@ -38,7 +38,7 @@ impl Prompt {
                     spacer: false,
                     hang: 0,
                 });
-                prev_wrapped_list = false;
+                prev_list = super::wrap::ListWrapMeta::default();
             }
             prev_raw_line = Some(line);
             let row_width = if info.is_some() {
@@ -62,7 +62,7 @@ impl Prompt {
             let allow_list = !in_fence && !in_expanded_chip && !is_block_edge;
             let word_wrap = !in_fence && !in_expanded_chip && !is_block_edge;
             let meta = super::wrap::list_wrap_meta(segment, row_width, allow_list);
-            if prev_wrapped_list && meta.is_list {
+            if super::wrap::should_insert_list_spacer(prev_list, meta) {
                 rows.push(VisualRow {
                     line,
                     start: line_start,
@@ -73,7 +73,6 @@ impl Prompt {
                 });
             }
             let slices = super::wrap::wrap_segment(line_start, segment, row_width, meta, word_wrap);
-            let wrapped_multi = slices.len() >= 2;
             for slice in slices {
                 rows.push(VisualRow {
                     line,
@@ -84,7 +83,7 @@ impl Prompt {
                     hang: slice.hang,
                 });
             }
-            prev_wrapped_list = meta.is_list && wrapped_multi;
+            prev_list = meta;
             line_start = line_end + 1;
         }
         rows
