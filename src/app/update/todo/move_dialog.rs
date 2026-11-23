@@ -90,10 +90,12 @@ pub fn open_move_todo_dialog(state: &mut AppState, todo_id: String) -> bool {
         return false;
     };
     let group = state.todo.group_info_for_id(&todo_id);
+    let source_label = super::scope::todo_scope_label(state, &source_scope);
     let targets = build_move_todo_targets(state, &source_scope);
     state.overlay = Some(Overlay::MoveTodo(MoveTodoDialog::new(
         todo_id,
         source_scope,
+        source_label,
         group,
         targets,
     )));
@@ -114,12 +116,17 @@ pub fn refresh_move_todo_targets(state: &mut AppState) -> bool {
             dialog.selected_target().map(|target| target.scope.clone()),
         )
     };
+    let new_source_label = super::scope::todo_scope_label(state, &source_scope);
     let new_targets = build_move_todo_targets(state, &source_scope);
     let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_mut() else {
         return false;
     };
+    let label_changed = dialog.source_label != new_source_label;
+    if label_changed {
+        dialog.source_label = new_source_label;
+    }
     if dialog.targets == new_targets {
-        return false;
+        return label_changed;
     }
     dialog.targets = new_targets;
     let filtered = dialog.filtered_indices();

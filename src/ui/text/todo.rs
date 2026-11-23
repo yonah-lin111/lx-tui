@@ -131,6 +131,7 @@ pub const MENU_TITLE_TODO_BLANK: &str = "Todos";
 
 /// Move todo 模态弹窗文案与移动成功 Toast。
 pub const MOVE_TODO_TITLE: &str = "Move todo";
+pub const MOVE_TODO_FROM_PREFIX: &str = " · from ";
 pub const MOVE_TODO_MODE_SINGLE: &str = "This item";
 pub const MOVE_TODO_SEARCH_PLACEHOLDER: &str = "search workspace…";
 pub const MOVE_TODO_EMPTY_TARGETS: &str = "No other workspaces";

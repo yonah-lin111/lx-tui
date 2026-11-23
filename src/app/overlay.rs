@@ -797,6 +797,8 @@ pub struct MoveTodoDialog {
     pub todo_id: String,
     /// 该 Todo 当前所在作用域（候选列表自动排除）。
     pub source_scope: crate::app::state::todo::TodoScope,
+    /// 当前所在作用域的短显示名（如 `Global` 或工作区名，展示在弹窗标题行）。
+    pub source_label: String,
     /// 若该 Todo 属于聚合组，记录其 `group_id` 与组内条目数（`>= 2`）。
     pub group: Option<(String, usize)>,
     /// 当前移动模式（独立条目恒为 `SingleItem`）。
@@ -820,12 +822,14 @@ impl MoveTodoDialog {
     pub fn new(
         todo_id: String,
         source_scope: crate::app::state::todo::TodoScope,
+        source_label: String,
         group: Option<(String, usize)>,
         targets: Vec<MoveTodoTarget>,
     ) -> Self {
         Self {
             todo_id,
             source_scope,
+            source_label,
             group,
             mode: MoveTodoMode::SingleItem,
             targets,

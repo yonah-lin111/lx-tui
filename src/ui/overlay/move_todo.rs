@@ -222,14 +222,15 @@ pub fn move_todo_button_at(
     }
 }
 
-/// 渲染 Move todo 弹窗：可选模式切换栏、搜索框、分隔线、目标作用域列表与底部胶囊按钮。
+/// 渲染 Move todo 弹窗：标题行（含来源作用域）、可选模式切换栏、搜索框、分隔线、目标作用域列表与底部胶囊按钮。
 pub(super) fn render_move_todo(
     frame: &mut Frame<'_>,
     screen: Rect,
     dialog: &MoveTodoDialog,
 ) -> Option<(u16, u16)> {
     let shell = move_todo_shell(screen, dialog)?;
-    widgets::modal::render(frame, &shell, text::MOVE_TODO_TITLE);
+    widgets::modal::render_plain(frame, &shell);
+    render_title(frame, &shell, dialog);
     if shell.inner.width == 0 || shell.inner.height == 0 {
         return None;
     }
@@ -298,6 +299,39 @@ pub(super) fn render_move_todo(
         );
     }
     cursor
+}
+
+/// 渲染弹窗首行标题：`Move todo · from <scope>`（标题加粗、连接词压暗、来源作用域强调色；
+/// 窄屏先截断 `<scope>`，连连接词都放不下时退化为仅渲染 `Move todo`）。
+fn render_title(
+    frame: &mut Frame<'_>,
+    shell: &widgets::modal::ModalShell,
+    dialog: &MoveTodoDialog,
+) {
+    if shell.area.height < 4 || shell.area.width < 4 {
+        return;
+    }
+    let width = shell.area.width.saturating_sub(4);
+    let area = Rect::new(shell.area.x + 2, shell.area.y + 1, width, 1);
+    let avail = usize::from(width);
+    let base_w = text::MOVE_TODO_TITLE.width();
+    let prefix_w = text::MOVE_TODO_FROM_PREFIX.width();
+    let source = dialog.source_label.trim();
+    let line = if !source.is_empty() && avail > base_w.saturating_add(prefix_w) {
+        let max_source = avail - base_w - prefix_w;
+        let fitted_source = text::ellipsize_width(source, max_source);
+        Line::from(vec![
+            Span::styled(text::MOVE_TODO_TITLE, style::strong()),
+            Span::styled(text::MOVE_TODO_FROM_PREFIX, style::muted()),
+            Span::styled(fitted_source, style::accent()),
+        ])
+    } else {
+        Line::from(Span::styled(
+            text::ellipsize_width(text::MOVE_TODO_TITLE, avail),
+            style::strong(),
+        ))
+    };
+    frame.render_widget(Paragraph::new(line), area);
 }
 
 /// 渲染目标列表；无其它作用域或无过滤匹配时居中显示空态；溢出时右侧绘制滚动条。
