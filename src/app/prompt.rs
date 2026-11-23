@@ -31,6 +31,7 @@ pub(crate) mod text;
 pub mod todo_selection;
 pub use todo_selection::TodoBarSelection;
 mod viewport;
+pub(crate) mod wrap;
 
 pub use mention::{McpMentionEntry, MentionTab};
 
@@ -144,6 +145,17 @@ pub struct VisualRow {
     pub end: usize,
     /// 是否为块起始行上方的纯视觉顶边行（不对应可编辑文本，`start == end`）。
     pub top_border: bool,
+    /// 是否为多行列表项后的纯视觉呼吸空行（不对应可编辑文本，`start == end`）。
+    pub spacer: bool,
+    /// 续行相对内容起点的悬挂缩进列数（首行与非列表行恒为 0）。
+    pub hang: u16,
+}
+
+impl VisualRow {
+    /// 是否为纯视觉虚拟行（顶边行或列表呼吸空行），导航/光标/选区复制均跳过。
+    pub fn is_virtual(self) -> bool {
+        self.top_border || self.spacer
+    }
 }
 
 /// 历史快照：文本与光标位置。

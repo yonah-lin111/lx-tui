@@ -1,14 +1,14 @@
 //! `Lx` 输入框的长文本折叠粘贴集成：面板状态、显示投影、展开文本解码与预览选区。
 
 use crate::app::paste::{
-    ChipHit, FoldedKind, MAX_FOLDED_BYTES, PasteAnchor, Projection, TextPasteAction,
+    ChipHit, FoldedKind, MAX_FOLDED_BYTES, PasteAnchor, Projection, SegmentKind, TextPasteAction,
     TextPastePanel, clamp_cursor, encode_pasted_kind, encode_report, expand_pasted_text,
     folded_tokens, mask_pasted_text, snap_pasted_range,
 };
-use crate::app::prompt::{list, text};
+use crate::app::prompt::{list, text, wrap};
 use crate::app::selection::SelectionUnit;
 
-use super::{Lx, LxInputMode, LxTextPaste};
+use super::{Lx, LxInputMode, LxRow, LxTextPaste};
 
 impl Lx {
     /// 当前长文本粘贴面板；未打开时为 `None`。
@@ -241,10 +241,135 @@ impl Lx {
         self.preview_drag.is_some()
     }
 
+    /// 按内容宽度软换行得到的视觉行（基于折叠/展开投影文本）。
+    pub fn visual_rows(&self) -> Vec<LxRow> {
+        let width = usize::from(self.width.max(1));
+        let proj = self.projection();
+        let proj_text = proj.text();
+        let rich_wrap = !self.plain && self.input_mode != LxInputMode::Shell;
+        let mut rows = Vec::new();
+        let mut line_start = 0;
+        if !rich_wrap {
+            for segment in proj_text.split('\n') {
+                let line_end = line_start + segment.len();
+                let mut row_start = line_start;
+                let mut col = 0;
+                for (offset, ch) in segment.char_indices() {
+                    let absolute = line_start + offset;
+                    let cell = text::char_width(ch);
+                    if col > 0 && col + cell > width {
+                        rows.push(LxRow {
+                            start: row_start,
+                            end: absolute,
+                            spacer: false,
+                            hang: 0,
+                        });
+                        row_start = absolute;
+                        col = 0;
+                    }
+                    col += cell;
+                }
+                rows.push(LxRow {
+                    start: row_start,
+                    end: line_end,
+                    spacer: false,
+                    hang: 0,
+                });
+                line_start = line_end + 1;
+            }
+            return rows;
+        }
+        let masked = mask_pasted_text(&self.input);
+        let fences = wrap::fence_lines(&masked);
+        let mut prev_wrapped_list = false;
+        for segment in proj_text.split('\n') {
+            let line_end = line_start + segment.len();
+            let raw_line = proj.raw_line_of_display(line_start);
+            let in_fence = fences.get(raw_line).copied().unwrap_or(false);
+            let in_expanded_chip = proj
+                .segment_at(line_start)
+                .is_some_and(|seg| matches!(seg.kind, SegmentKind::Chip { expanded: true, .. }));
+            let allow_list = !in_fence && !in_expanded_chip;
+            let word_wrap = !in_fence && !in_expanded_chip;
+            let meta = wrap::list_wrap_meta(segment, width, allow_list);
+            if prev_wrapped_list && meta.is_list {
+                rows.push(LxRow {
+                    start: line_start,
+                    end: line_start,
+                    spacer: true,
+                    hang: 0,
+                });
+            }
+            let slices = wrap::wrap_segment(line_start, segment, width, meta, word_wrap);
+            let wrapped_multi = slices.len() >= 2;
+            for slice in slices {
+                rows.push(LxRow {
+                    start: slice.start,
+                    end: slice.end,
+                    spacer: false,
+                    hang: slice.hang,
+                });
+            }
+            prev_wrapped_list = meta.is_list && wrapped_multi;
+            line_start = line_end + 1;
+        }
+        rows
+    }
+
+    /// 光标在视觉行中的索引与显示列（跨折行边界归入下一视觉行）。
+    pub fn cursor_visual(&self) -> (usize, usize) {
+        let rows = self.visual_rows();
+        self.cursor_visual_in(&rows)
+    }
+
+    pub(super) fn cursor_visual_in(&self, rows: &[LxRow]) -> (usize, usize) {
+        let proj = self.projection();
+        let disp_cursor = proj.raw_to_display(self.cursor);
+        let disp_text = proj.text();
+        for (index, row) in rows.iter().enumerate() {
+            if row.is_virtual() {
+                continue;
+            }
+            if disp_cursor < row.start {
+                return (index, usize::from(row.hang));
+            }
+            if disp_cursor < row.end {
+                return (
+                    index,
+                    usize::from(row.hang) + text::display_width(&disp_text[row.start..disp_cursor]),
+                );
+            }
+            if disp_cursor == row.end {
+                let continues = rows
+                    .get(index + 1)
+                    .is_some_and(|next| !next.is_virtual() && next.start == row.end);
+                if !continues {
+                    return (
+                        index,
+                        usize::from(row.hang) + text::display_width(&disp_text[row.start..row.end]),
+                    );
+                }
+            }
+        }
+        let index = rows
+            .iter()
+            .rposition(|row| !row.is_virtual())
+            .unwrap_or_else(|| rows.len().saturating_sub(1));
+        rows.get(index).map_or((0, 0), |row| {
+            (
+                index,
+                usize::from(row.hang) + text::display_width(&disp_text[row.start..row.end]),
+            )
+        })
+    }
+
     /// 视觉行索引与内容列命中的折叠芯片（折叠或已展开）。
     pub fn paste_hit_at(&self, row: usize, col: u16) -> Option<ChipHit> {
         let rows = self.visual_rows();
         let visual = *rows.get(row)?;
+        if visual.is_virtual() || col < visual.hang {
+            return None;
+        }
         let proj = self.projection();
         if !proj.has_tokens() {
             return None;
@@ -252,7 +377,7 @@ impl Lx {
         if visual.start == visual.end {
             return proj.chip_at(visual.start).filter(|hit| hit.expanded);
         }
-        let rel_col = usize::from(col);
+        let rel_col = usize::from(col.saturating_sub(visual.hang));
         let slice = &proj.text()[visual.start..visual.end];
         if rel_col >= text::display_width(slice) {
             return None;
@@ -270,6 +395,10 @@ impl Lx {
         let proj = self.projection();
         let index = row.min(rows.len() - 1);
         let visual = rows[index];
+        if visual.is_virtual() {
+            return visual.start;
+        }
+        let col = col.saturating_sub(visual.hang);
         let slice = &proj.text()[visual.start..visual.end];
         let mut cell = 0;
         for (offset, ch) in slice.char_indices() {
@@ -365,16 +494,19 @@ impl Lx {
         let Some(visual) = rows.get(row).copied() else {
             return false;
         };
+        if visual.is_virtual() || col < visual.hang {
+            return false;
+        }
         let proj = self.projection();
         if visual.start == visual.end {
-            if col != 0 {
+            if col != visual.hang {
                 return false;
             }
             let raw_pos = proj.display_to_raw(visual.start);
             return raw_pos >= range.start && raw_pos < range.end;
         }
         let slice = &proj.text()[visual.start..visual.end];
-        let rel_col = usize::from(col);
+        let rel_col = usize::from(col.saturating_sub(visual.hang));
         if rel_col >= text::display_width(slice) {
             let end_raw = proj.display_to_raw(visual.end);
             return end_raw >= range.start && end_raw < range.end;

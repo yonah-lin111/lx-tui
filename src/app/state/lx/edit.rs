@@ -248,13 +248,14 @@ impl Lx {
         let rows = self.visual_rows();
         let proj = self.projection();
         let (index, col) = self.cursor_visual_in(&rows);
-        if index == 0 {
-            self.cursor = proj.display_to_raw_directed(rows[0].start, false);
-        } else {
-            let target = rows[index - 1];
-            let disp =
-                target.start + text::offset_at_col(&proj.text()[target.start..target.end], col);
+        if let Some(prev) = (0..index).rev().find(|&i| !rows[i].is_virtual()) {
+            let target = rows[prev];
+            let target_col = col.saturating_sub(usize::from(target.hang));
+            let disp = target.start
+                + text::offset_at_col(&proj.text()[target.start..target.end], target_col);
             self.cursor = proj.display_to_raw_directed(disp, false);
+        } else {
+            self.cursor = proj.display_to_raw_directed(rows[index].start, false);
         }
         self.refresh_panel_moved();
     }
@@ -265,13 +266,14 @@ impl Lx {
         let rows = self.visual_rows();
         let proj = self.projection();
         let (index, col) = self.cursor_visual_in(&rows);
-        if index + 1 >= rows.len() {
-            self.cursor = proj.display_to_raw_directed(rows[rows.len() - 1].end, true);
-        } else {
-            let target = rows[index + 1];
-            let disp =
-                target.start + text::offset_at_col(&proj.text()[target.start..target.end], col);
+        if let Some(next) = ((index + 1)..rows.len()).find(|&i| !rows[i].is_virtual()) {
+            let target = rows[next];
+            let target_col = col.saturating_sub(usize::from(target.hang));
+            let disp = target.start
+                + text::offset_at_col(&proj.text()[target.start..target.end], target_col);
             self.cursor = proj.display_to_raw_directed(disp, true);
+        } else {
+            self.cursor = proj.display_to_raw_directed(rows[index].end, true);
         }
         self.refresh_panel_moved();
     }

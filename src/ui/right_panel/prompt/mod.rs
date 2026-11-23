@@ -224,10 +224,19 @@ pub fn render(area: Rect, buf: &mut Buffer, prompt: &Prompt, selection: Option<&
             }
             continue;
         }
+        if row.spacer {
+            if let Some(info) = info {
+                paint_block_bar(buf, area, y, info);
+            }
+            if let Some(selection) = selection {
+                paint_selection(buf, area, y, index as u16, selection);
+            }
+            continue;
+        }
         let first = first_text_row(&rows, index);
         let last = index + 1 >= rows.len() || rows[index + 1].line != row.line;
         let start_row = info.is_some_and(|info| info.role == BlockRole::Start && first);
-        let text_start = area.x + block_gutter(info.is_some());
+        let text_start = area.x + block_gutter(info.is_some()) + row.hang;
         let buttons_start = if start_row {
             let labels = block_button_labels(info);
             block_buttons_start(area, block_buttons_total(&labels))
@@ -332,11 +341,11 @@ const TEMPLATE_BUTTONS: [TemplateBlockButton; 3] = [
 const SUPPLE_BUTTONS: [BlockButton; 3] =
     [BlockButton::Copy, BlockButton::Clean, BlockButton::Delete];
 
-/// 是否为所属逻辑行的首个文本视觉行（跳过块顶边装饰行）。
+/// 是否为所属逻辑行的首个文本视觉行（跳过块顶边与列表呼吸空行等虚拟行）。
 fn first_text_row(rows: &[VisualRow], index: usize) -> bool {
     let row = rows[index];
-    !row.top_border
-        && (index == 0 || rows[index - 1].line != row.line || rows[index - 1].top_border)
+    !row.is_virtual()
+        && (index == 0 || rows[index - 1].line != row.line || rows[index - 1].is_virtual())
 }
 
 /// 块行左侧色条槽宽度：块行为 `PROMPT_BLOCK_GUTTER_LEFT`，其余为 0。

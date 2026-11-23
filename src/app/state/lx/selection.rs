@@ -109,12 +109,14 @@ impl Lx {
         let rows = self.visual_rows();
         let proj = self.projection();
         let (index, col) = self.cursor_visual_in(&rows);
-        let target = if index == 0 {
-            proj.display_to_raw_directed(rows[0].start, false)
-        } else {
-            let row = rows[index - 1];
-            let disp = row.start + text::offset_at_col(&proj.text()[row.start..row.end], col);
+        let target = if let Some(prev) = (0..index).rev().find(|&i| !rows[i].is_virtual()) {
+            let row = rows[prev];
+            let target_col = col.saturating_sub(usize::from(row.hang));
+            let disp =
+                row.start + text::offset_at_col(&proj.text()[row.start..row.end], target_col);
             proj.display_to_raw_directed(disp, false)
+        } else {
+            proj.display_to_raw_directed(rows[index].start, false)
         };
         self.extend_selection_to(target);
     }
@@ -124,12 +126,15 @@ impl Lx {
         let rows = self.visual_rows();
         let proj = self.projection();
         let (index, col) = self.cursor_visual_in(&rows);
-        let target = if index + 1 >= rows.len() {
-            proj.display_to_raw_directed(rows[rows.len() - 1].end, true)
-        } else {
-            let row = rows[index + 1];
-            let disp = row.start + text::offset_at_col(&proj.text()[row.start..row.end], col);
+        let target = if let Some(next) = ((index + 1)..rows.len()).find(|&i| !rows[i].is_virtual())
+        {
+            let row = rows[next];
+            let target_col = col.saturating_sub(usize::from(row.hang));
+            let disp =
+                row.start + text::offset_at_col(&proj.text()[row.start..row.end], target_col);
             proj.display_to_raw_directed(disp, true)
+        } else {
+            proj.display_to_raw_directed(rows[index].end, true)
         };
         self.extend_selection_to(target);
     }

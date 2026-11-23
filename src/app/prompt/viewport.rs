@@ -9,18 +9,20 @@ use super::{Prompt, VisualRow, char_width, display_width};
 pub type UnitCellSpan = (((i32, u16), (i32, u16)), (usize, usize));
 
 impl Prompt {
-    /// 按内容宽度软换行得到的可见视觉行；块行扣除左侧色条槽、展开芯片行扣除 2 列缩进后再换行。
+    /// 按内容宽度软换行得到的可见视觉行；块行扣除左侧色条槽后换行，列表续行应用悬挂缩进与项间呼吸空行。
     pub fn visual_rows(&self) -> Vec<VisualRow> {
         let width = usize::from(self.width.max(1));
         let margins = usize::from(super::geometry::PROMPT_BLOCK_GUTTER_LEFT);
         let masked = mask_pasted_text(&self.text);
         let scan = markdown::block_scan(&masked);
+        let fences = super::wrap::fence_lines(&masked);
         let proj = self.projection();
         let proj_text = proj.text();
         let lines: Vec<&str> = proj_text.split('\n').collect();
         let mut rows = Vec::new();
         let mut line_start = 0;
         let mut prev_raw_line = None;
+        let mut prev_wrapped_list = false;
         for segment in &lines {
             let line_end = line_start + segment.len();
             let line = proj.raw_line_of_display(line_start);
@@ -33,7 +35,10 @@ impl Prompt {
                     start: line_start,
                     end: line_start,
                     top_border: true,
+                    spacer: false,
+                    hang: 0,
                 });
+                prev_wrapped_list = false;
             }
             prev_raw_line = Some(line);
             let row_width = if info.is_some() {
@@ -41,35 +46,56 @@ impl Prompt {
             } else {
                 width
             };
-            let mut row_start = line_start;
-            let mut col = 0;
-            for (offset, ch) in segment.char_indices() {
-                let absolute = line_start + offset;
-                let cell = char_width(ch);
-                if col > 0 && col + cell > row_width {
-                    rows.push(VisualRow {
-                        line,
-                        start: row_start,
-                        end: absolute,
-                        top_border: false,
-                    });
-                    row_start = absolute;
-                    col = 0;
-                }
-                col += cell;
-            }
-            rows.push(VisualRow {
-                line,
-                start: row_start,
-                end: line_end,
-                top_border: false,
+            let in_fence = fences.get(line).copied().unwrap_or(false);
+            let in_expanded_chip = proj.segment_at(line_start).is_some_and(|seg| {
+                matches!(
+                    seg.kind,
+                    crate::app::paste::SegmentKind::Chip { expanded: true, .. }
+                )
             });
+            let is_block_edge = info.is_some_and(|info| {
+                matches!(
+                    info.role,
+                    markdown::BlockRole::Start | markdown::BlockRole::End
+                )
+            });
+            let allow_list = !in_fence && !in_expanded_chip && !is_block_edge;
+            let word_wrap = !in_fence && !in_expanded_chip && !is_block_edge;
+            let meta = super::wrap::list_wrap_meta(segment, row_width, allow_list);
+            if prev_wrapped_list && meta.is_list {
+                rows.push(VisualRow {
+                    line,
+                    start: line_start,
+                    end: line_start,
+                    top_border: false,
+                    spacer: true,
+                    hang: 0,
+                });
+            }
+            let slices = super::wrap::wrap_segment(line_start, segment, row_width, meta, word_wrap);
+            let wrapped_multi = slices.len() >= 2;
+            for slice in slices {
+                rows.push(VisualRow {
+                    line,
+                    start: slice.start,
+                    end: slice.end,
+                    top_border: false,
+                    spacer: false,
+                    hang: slice.hang,
+                });
+            }
+            prev_wrapped_list = meta.is_list && wrapped_multi;
             line_start = line_end + 1;
         }
         rows
     }
 
-    /// 光标在视口内的坐标（行、列，列含模板块左边框槽与展开预览缩进）；滚出视口时为 None。
+    /// 视觉行总左侧缩进列数（块左侧色条槽 + 列表续行悬挂缩进）。
+    fn row_indent(&self, row: VisualRow) -> u16 {
+        self.line_gutter(row.line).saturating_add(row.hang)
+    }
+
+    /// 光标在视口内的坐标（行、列，列含模板块左边框槽与列表悬挂缩进）；滚出视口时为 None。
     pub fn cursor_cell(&self) -> Option<(u16, u16)> {
         if self.height == 0 || self.width == 0 {
             return None;
@@ -83,8 +109,8 @@ impl Prompt {
         if visible >= usize::from(self.height) {
             return None;
         }
-        let gutter = usize::from(self.line_gutter(rows[row].line));
-        let col = (col + gutter).min(usize::from(self.width) - 1);
+        let indent = usize::from(self.row_indent(rows[row]));
+        let col = (col + indent).min(usize::from(self.width) - 1);
         Some((visible as u16, col as u16))
     }
 
@@ -166,11 +192,11 @@ impl Prompt {
                 let target_line = rows[index].line;
                 let first_row = rows
                     .iter()
-                    .position(|r| r.line == target_line)
+                    .position(|r| r.line == target_line && !r.is_virtual())
                     .unwrap_or(index);
                 let last_row = rows
                     .iter()
-                    .rposition(|r| r.line == target_line)
+                    .rposition(|r| r.line == target_line && !r.is_virtual())
                     .unwrap_or(index);
                 let start_byte = proj.display_to_raw_directed(rows[first_row].start, false);
                 let end_byte = proj.display_to_raw_directed(rows[last_row].end, true);
@@ -243,15 +269,15 @@ impl Prompt {
         }
         let row_at = |byte: usize| {
             rows.iter().enumerate().find_map(|(index, row)| {
-                (!row.top_border
+                (!row.is_virtual()
                     && row.start <= byte
                     && (byte < row.end || (byte == row.end && row.start == row.end)))
                     .then_some(index)
             })
         };
         let start_idx = row_at(start_byte)?;
-        let start_gutter = self.line_gutter(rows[start_idx].line);
-        let start_col = start_gutter
+        let start_indent = self.row_indent(rows[start_idx]);
+        let start_col = start_indent
             .saturating_add(display_width(&disp_text[rows[start_idx].start..start_byte]) as u16);
         let slice = &disp_text[start_byte..end_byte];
         let (last_rel, last_ch) = slice
@@ -260,8 +286,8 @@ impl Prompt {
             .or_else(|| slice.char_indices().next_back())?;
         let last_char_byte = start_byte + last_rel;
         let end_idx = row_at(last_char_byte).unwrap_or(start_idx);
-        let end_gutter = self.line_gutter(rows[end_idx].line);
-        let end_col = end_gutter
+        let end_indent = self.row_indent(rows[end_idx]);
+        let end_col = end_indent
             .saturating_add(display_width(&disp_text[rows[end_idx].start..last_char_byte]) as u16)
             .saturating_add(char_width(last_ch).saturating_sub(1) as u16);
         Some((
@@ -327,6 +353,9 @@ impl Prompt {
         let mut line_ranges: Vec<Option<(usize, usize)>> = Vec::new();
         let mut prev_end: Option<usize> = None;
         for (offset, row) in rows[first_row..=last_row].iter().enumerate() {
+            if row.spacer {
+                continue;
+            }
             if row.top_border {
                 if prev_end.is_none_or(|pe| row.start > pe) {
                     line_ranges.push(None);
@@ -335,10 +364,10 @@ impl Prompt {
                 continue;
             }
             let index = first_row + offset;
-            let gutter = self.line_gutter(row.line);
+            let indent = self.row_indent(*row);
             let slice = &proj_text[row.start..row.end];
             let from = if index == first_row {
-                let col_offset = column_offset(slice, first.1.saturating_sub(gutter));
+                let col_offset = column_offset(slice, first.1.saturating_sub(indent));
                 if !allow_single_cell
                     && col_offset < slice.len()
                     && slice[..col_offset].bytes().all(|byte| byte == b' ')
@@ -351,7 +380,7 @@ impl Prompt {
                 row.start
             };
             let to = if index == last_row {
-                row.start + column_offset_inclusive(slice, last.1.saturating_sub(gutter))
+                row.start + column_offset_inclusive(slice, last.1.saturating_sub(indent))
             } else {
                 row.end
             };
@@ -391,7 +420,7 @@ impl Prompt {
         let disp_cursor = proj.raw_to_display(self.cursor);
         let disp_text = proj.text();
         for (index, row) in rows.iter().enumerate() {
-            if row.top_border {
+            if row.is_virtual() {
                 continue;
             }
             if disp_cursor < row.start {
@@ -403,7 +432,7 @@ impl Prompt {
             if disp_cursor == row.end {
                 let continues = rows
                     .get(index + 1)
-                    .is_some_and(|next| !next.top_border && next.start == row.end);
+                    .is_some_and(|next| !next.is_virtual() && next.start == row.end);
                 if !continues {
                     return (index, display_width(&disp_text[row.start..row.end]));
                 }
@@ -439,8 +468,11 @@ impl Prompt {
         let proj = self.projection();
         let index = index.min(rows.len() - 1);
         let visual = rows[index];
-        let gutter = self.line_gutter(visual.line);
-        let col = col.saturating_sub(gutter);
+        if visual.is_virtual() {
+            return visual.start;
+        }
+        let indent = self.row_indent(visual);
+        let col = col.saturating_sub(indent);
         let slice = &proj.text()[visual.start..visual.end];
         let mut cell = 0;
         for (offset, ch) in slice.char_indices() {

@@ -6,7 +6,6 @@ use crate::app::paste::{
 };
 #[cfg(test)]
 use crate::app::paste::{PasteAction, PasteCandidate};
-use crate::app::prompt::text;
 use crate::app::selection::SelectionUnit;
 
 pub mod agent;
@@ -251,6 +250,17 @@ pub struct Lx {
 pub struct LxRow {
     pub start: usize,
     pub end: usize,
+    /// 是否为多行列表项后的纯视觉呼吸空行（不对应可编辑文本，`start == end`）。
+    pub spacer: bool,
+    /// 续行相对内容起点的悬挂缩进列数（首行与非列表行恒为 0）。
+    pub hang: u16,
+}
+
+impl LxRow {
+    /// 是否为纯视觉虚拟行（列表呼吸空行），导航/光标/选区均跳过。
+    pub fn is_virtual(self) -> bool {
+        self.spacer
+    }
 }
 
 /// 在途路径粘贴：参照面板与占位插入现场。
@@ -769,70 +779,6 @@ impl Lx {
         let disp = self.display_offset_at_cell(row, col, false);
         let raw = self.projection().display_to_raw(disp);
         clamp_cursor(&self.input, raw)
-    }
-
-    /// 按内容宽度软换行得到的视觉行（基于折叠/展开投影文本）。
-    pub fn visual_rows(&self) -> Vec<LxRow> {
-        let width = usize::from(self.width.max(1));
-        let proj = self.projection();
-        let proj_text = proj.text();
-        let mut rows = Vec::new();
-        let mut line_start = 0;
-        for segment in proj_text.split('\n') {
-            let line_end = line_start + segment.len();
-            let mut row_start = line_start;
-            let mut col = 0;
-            for (offset, ch) in segment.char_indices() {
-                let absolute = line_start + offset;
-                let cell = text::char_width(ch);
-                if col > 0 && col + cell > width {
-                    rows.push(LxRow {
-                        start: row_start,
-                        end: absolute,
-                    });
-                    row_start = absolute;
-                    col = 0;
-                }
-                col += cell;
-            }
-            rows.push(LxRow {
-                start: row_start,
-                end: line_end,
-            });
-            line_start = line_end + 1;
-        }
-        rows
-    }
-
-    /// 光标在视觉行中的索引与显示列（跨折行边界归入下一视觉行）。
-    pub fn cursor_visual(&self) -> (usize, usize) {
-        let rows = self.visual_rows();
-        self.cursor_visual_in(&rows)
-    }
-
-    pub(super) fn cursor_visual_in(&self, rows: &[LxRow]) -> (usize, usize) {
-        let proj = self.projection();
-        let disp_cursor = proj.raw_to_display(self.cursor);
-        let disp_text = proj.text();
-        for (index, row) in rows.iter().enumerate() {
-            if disp_cursor < row.end {
-                return (
-                    index,
-                    text::display_width(&disp_text[row.start..disp_cursor]),
-                );
-            }
-            if disp_cursor == row.end {
-                let continues = rows
-                    .get(index + 1)
-                    .is_some_and(|next| next.start == row.end);
-                if !continues {
-                    return (index, text::display_width(&disp_text[row.start..row.end]));
-                }
-            }
-        }
-        let index = rows.len().saturating_sub(1);
-        let row = rows[index];
-        (index, text::display_width(&disp_text[row.start..row.end]))
     }
 
     /// 是否正在浏览已发送 prompt 的历史。

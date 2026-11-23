@@ -506,3 +506,42 @@ fn permission_label_shows_auto_approve_suffix_and_degrades_when_narrow() {
         .collect();
     assert!(!reset_top.contains("Auto-approve"), "{reset_top}");
 }
+
+#[test]
+fn input_draw_renders_list_hanging_indent_blank_spacer_and_hang_cursor() {
+    use crate::ui::main_content::lx::grid::Grid;
+
+    let mut lx = Lx::new();
+    lx.resize(12, 10);
+    lx.insert_str("- hello world!\n- next");
+    lx.cursor = 11; // "wor" into continuation row "world!" (hang = 2)
+
+    let box_rect = Rect::new(0, 0, 15, 7); // content_x = 2, content_w = 12
+    let mut grid = Grid::new(box_rect);
+    let cursor = draw(&mut grid, box_rect, &lx, true, 0, 5);
+    let content_x = box_rect.x + INPUT_PREFIX;
+
+    // Row 1 (y = 2) is continuation row with hang = 2: first 2 cols blank, then "world!".
+    assert_eq!(grid.cell(content_x, 2).ch, ' ');
+    assert_eq!(grid.cell(content_x + 1, 2).ch, ' ');
+    let cont_text: String = (0..6)
+        .map(|dx| grid.cell(content_x + 2 + dx, 2).ch)
+        .collect();
+    assert_eq!(cont_text, "world!");
+
+    // Row 2 (y = 3) is virtual spacer: entire row stays blank.
+    for x in box_rect.x..box_rect.right() {
+        assert_eq!(
+            grid.cell(x, 3).ch,
+            ' ',
+            "spacer row must stay blank at x={x}"
+        );
+    }
+
+    // Row 3 (y = 4) renders next list item "- next".
+    let next_text: String = (0..6).map(|dx| grid.cell(content_x + dx, 4).ch).collect();
+    assert_eq!(next_text, "- next");
+
+    // Cursor x includes hang (2) + "wor" (3) = content_x + 5.
+    assert_eq!(cursor, Some((2, content_x + 5)));
+}

@@ -33,9 +33,12 @@ impl Prompt {
         }
         let proj = self.projection();
         let (index, col) = self.cursor_visual_in(&rows);
-        if let Some(prev) = (0..index).rev().find(|&i| !rows[i].top_border) {
+        if let Some(prev) = (0..index).rev().find(|&i| !rows[i].is_virtual()) {
+            let screen_col = col.saturating_add(usize::from(rows[index].hang));
             let target = rows[prev];
-            let disp = target.start + offset_at_col(&proj.text()[target.start..target.end], col);
+            let target_col = screen_col.saturating_sub(usize::from(target.hang));
+            let disp =
+                target.start + offset_at_col(&proj.text()[target.start..target.end], target_col);
             self.cursor = proj.display_to_raw_directed(disp, false);
         } else {
             self.cursor = proj.display_to_raw_directed(rows[index].start, false);
@@ -53,9 +56,12 @@ impl Prompt {
         }
         let proj = self.projection();
         let (index, col) = self.cursor_visual_in(&rows);
-        if let Some(next) = ((index + 1)..rows.len()).find(|&i| !rows[i].top_border) {
+        if let Some(next) = ((index + 1)..rows.len()).find(|&i| !rows[i].is_virtual()) {
+            let screen_col = col.saturating_add(usize::from(rows[index].hang));
             let target = rows[next];
-            let disp = target.start + offset_at_col(&proj.text()[target.start..target.end], col);
+            let target_col = screen_col.saturating_sub(usize::from(target.hang));
+            let disp =
+                target.start + offset_at_col(&proj.text()[target.start..target.end], target_col);
             self.cursor = proj.display_to_raw_directed(disp, true);
         } else {
             self.cursor = proj.display_to_raw_directed(rows[index].end, true);

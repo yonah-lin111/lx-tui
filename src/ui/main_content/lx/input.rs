@@ -178,6 +178,9 @@ pub(super) fn draw(
                 );
             }
         }
+        if row.spacer {
+            continue;
+        }
         paint_line(
             grid,
             content_x,
@@ -192,7 +195,7 @@ pub(super) fn draw(
         );
         if row_index == cursor_row && focused && content_w > 0 {
             let disp_cursor = proj.raw_to_display(lx.cursor).clamp(row.start, row.end);
-            let col = content_x.saturating_add(
+            let col = content_x.saturating_add(row.hang).saturating_add(
                 u16::try_from(display_width(&proj.text()[row.start..disp_cursor]))
                     .unwrap_or(u16::MAX),
             );
@@ -251,7 +254,7 @@ fn paint_line(
     preview_selection: Option<(usize, usize)>,
 ) {
     let right_limit = x.saturating_add(max_w);
-    let mut cx = x;
+    let mut cx = x.saturating_add(row.hang);
     let disp_text = proj.text();
     for (offset, ch) in disp_text[row.start..row.end].char_indices() {
         let width = ch.width().unwrap_or(0);

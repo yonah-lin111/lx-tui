@@ -126,6 +126,29 @@
 
 ---
 
+## Track E：Prompt 与 `lx` 输入框列表排版可读性优化（`medium-task`）
+
+### E1. 共享折行引擎 `src/app/prompt/wrap.rs`
+- [x] 新建 `src/app/prompt/wrap.rs`，实现 `WrappedSlice`、`ListWrapMeta`、`list_wrap_meta` 与 `wrap_segment`（支持无序/有序/任务列表悬挂缩进、窄窗 `MIN_CONT_WIDTH = 4` 安全降级、ASCII 词边界软折且零字节丢失、中文满宽折行、超长词/URL 兜底硬切）。
+- [x] 在 `src/app/prompt/wrap.rs` 编写完备单元测试。
+
+### E2. Prompt 编辑器接入悬挂缩进 + 虚拟项间空行 + 词边界软折
+- [x] `src/app/prompt.rs`：`VisualRow` 新增 `pub hang: u16`、`pub spacer: bool` 与 `is_virtual()`。
+- [x] `src/app/prompt/viewport.rs`：`visual_rows()` 接入 `wrap` 引擎、围栏追踪与 `prev_wrapped_list` 虚拟空行；同步更新 `cursor_cell`、`cursor_visual_in`、`cell_range_for_display_span`、`unit_cell_range`、`selection_text_with`、`display_content_offset_at`。
+- [x] `src/app/prompt/navigation.rs` & `folded.rs`：`move_up`/`move_down` 跳过虚拟行并按屏幕视觉列对齐；`paste_hit_at_content` 跳过虚拟行并扣除 `hang`。
+- [x] `src/ui/right_panel/prompt/mod.rs`：绘制 `spacer` 行时保持 `&&&`/`+++` 左侧色条连续，正文行 `text_start` 叠加 `row.hang`，更新 `first_text_row()`。
+
+### E3. `lx` 输入框接入悬挂缩进 + 虚拟项间空行 + 词边界软折
+- [x] `src/app/state/lx.rs`：`LxRow` 新增 `pub hang: u16`、`pub spacer: bool` 与 `is_virtual()`；`visual_rows()` 在非 `plain` 且非 `Shell` 模式下接入 `wrap` 引擎与 `prev_wrapped_list` 虚拟空行；更新 `cursor_visual_in()`。
+- [x] `src/app/state/lx/edit.rs`、`selection.rs`、`folded.rs`：`move_up`/`move_down`/`select_up`/`select_down` 跳过虚拟行并按屏幕列对齐；更新 `display_offset_at_cell`、`paste_hit_at`、`selection_contains_cell`。
+- [x] `src/ui/main_content/lx/input.rs`：`draw_input` 跳过 `spacer` 行并为正文与光标叠加 `row.hang`；`paint_line` 起始列叠加 `row.hang`。
+
+### E4. 测试与验证
+- [x] 补全 `src/app/prompt/tests/list_wrap.rs`、`src/ui/right_panel/prompt/tests.rs`、`src/app/state/lx/tests.rs`、`src/ui/main_content/lx/input/tests.rs` 的折行、导航、框选复制、模板色条连续性与渲染断言测试。
+- [x] 核查单文件行数 ≤ 1000、无 `unwrap()`/`expect()`，执行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 与受影响模块 `cargo test`。
+
+---
+
 ## 最终统一验收（主控执行）
 
 - [x] 核查所有修改文件的行数（生产代码单文件 ≤1000 行，测试文件遵循模块镜像拆分原则 ≤1500 行）。

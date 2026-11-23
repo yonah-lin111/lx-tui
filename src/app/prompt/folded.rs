@@ -157,21 +157,21 @@ impl Prompt {
     pub fn paste_hit_at_content(&self, content_row: usize, col: u16) -> Option<ChipHit> {
         let rows = self.visual_rows();
         let visual = *rows.get(content_row)?;
-        if visual.top_border {
+        if visual.is_virtual() {
             return None;
         }
         let proj = self.projection();
         if !proj.has_tokens() {
             return None;
         }
-        let gutter = self.line_gutter(visual.line);
-        if col < gutter {
+        let indent = self.line_gutter(visual.line).saturating_add(visual.hang);
+        if col < indent {
             return None;
         }
         if visual.start == visual.end {
             return proj.chip_at(visual.start).filter(|hit| hit.expanded);
         }
-        let rel_col = usize::from(col.saturating_sub(gutter));
+        let rel_col = usize::from(col.saturating_sub(indent));
         let slice = &proj.text()[visual.start..visual.end];
         if rel_col >= display_width(slice) {
             return None;

@@ -216,16 +216,19 @@ fn wrapped_continuation_row_keeps_line_token_offsets() {
     assert_eq!(prompt.visual_rows().len(), 2);
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &prompt, None);
-    assert_eq!(buf[(0, 1)].symbol(), "o");
+    // 列表续行有 hang = 2，且第二个 refer-folder 作为整体 ASCII 片段移到第 2 行。
+    assert_eq!(buf[(0, 1)].symbol(), " ");
+    assert_eq!(buf[(1, 1)].symbol(), " ");
+    assert_eq!(buf[(2, 1)].symbol(), "@");
     assert_eq!(
-        buf[(0, 1)].fg,
+        buf[(2, 1)].fg,
         style::markdown_refer_folder().fg.unwrap_or(Color::Reset),
         "引用整段着 refer-folder 色"
     );
-    assert!(buf[(0, 1)].modifier.contains(Modifier::UNDERLINED));
-    assert_eq!(buf[(7, 1)].symbol(), "/");
+    assert!(buf[(2, 1)].modifier.contains(Modifier::UNDERLINED));
+    assert_eq!(buf[(18, 1)].symbol(), "/");
     assert_eq!(
-        buf[(7, 1)].fg,
+        buf[(18, 1)].fg,
         style::markdown_refer_folder().fg.unwrap_or(Color::Reset),
         "路径与标记同色"
     );
@@ -1404,4 +1407,58 @@ fn selection_reverse_keeps_inline_code_foreground() {
         Color::LightRed,
         "选区反显不覆盖行内代码前景"
     );
+}
+
+#[test]
+fn template_block_renders_list_hanging_indent_and_spacer_with_continuous_left_bar() {
+    let area = Rect::new(0, 0, 24, 10);
+    let text = concat!(
+        "&&& addTemplate --start\n",
+        "- alpha beta gamma delta\n",
+        "- next item\n",
+        "&&& addTemplate --end",
+    );
+    let editor = prompt(24, 10, text);
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &editor, None);
+
+    // y = 0: 顶边 `▂`
+    assert_eq!(buf[(0, 0)].symbol(), text::PROMPT_BLOCK_TOP_BORDER);
+    // y = 1: "&&& addTemplate --start" (截断 + 按钮组)
+    assert_eq!(buf[(0, 1)].symbol(), text::PROMPT_BLOCK_BAR);
+    assert_eq!(buf[(0, 1)].fg, style::LX_PINK);
+
+    // y = 2: "- alpha beta gamma " (块 gutter = 1 -> x = 1..20)
+    assert_eq!(buf[(0, 2)].symbol(), text::PROMPT_BLOCK_BAR);
+    assert_eq!(buf[(1, 2)].symbol(), "-");
+    assert_eq!(buf[(3, 2)].symbol(), "a");
+
+    // y = 3: 续行 "delta" 从 gutter(1) + hang(2) = x=3 起绘制，x=1..=2 为纯空白
+    assert_eq!(buf[(0, 3)].symbol(), text::PROMPT_BLOCK_BAR);
+    assert_eq!(buf[(0, 3)].fg, style::LX_PINK);
+    assert_eq!(buf[(1, 3)].symbol(), " ");
+    assert_eq!(buf[(2, 3)].symbol(), " ");
+    let cont_text: String = (3..8).map(|x| buf[(x, 3)].symbol()).collect();
+    assert_eq!(cont_text, "delta");
+
+    // y = 4: 列表项间呼吸空行：左侧粉条不断，其余列为空白
+    assert_eq!(buf[(0, 4)].symbol(), text::PROMPT_BLOCK_BAR);
+    assert_eq!(buf[(0, 4)].fg, style::LX_PINK);
+    for x in 1..area.width {
+        assert_eq!(
+            buf[(x, 4)].symbol(),
+            " ",
+            "spacer row x={x} should be blank"
+        );
+    }
+
+    // y = 5: 下一条列表项 "- next item"
+    assert_eq!(buf[(0, 5)].symbol(), text::PROMPT_BLOCK_BAR);
+    let next_text: String = (1..12).map(|x| buf[(x, 5)].symbol()).collect();
+    assert_eq!(next_text, "- next item");
+
+    // 块按钮仍准确落在起始行 (y = 1) 上。
+    let hits = template_buttons(&editor, area);
+    assert_eq!(hits.len(), 3);
+    assert!(hits.iter().all(|h| h.rect.y == 1));
 }

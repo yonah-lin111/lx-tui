@@ -19,6 +19,7 @@
 | D4 | 需求三选中文字右键菜单的条目与 Prompt 原菜单共存策略 | **选 A + `Fold` 文案**：**语境切换菜单**。命中 `[Pasted ...]` 芯片时仅弹 `Folded` → `Remove tag`；存在有效文字选区时仅弹 `Fold` → `Fold as text` / `Fold as code` / `Fold as log`（不使用 `Paste`/`Pasted` 文案，不含 `Paste raw`）；无选区且未命中芯片时 Prompt 保持原页菜单、`lx` 保持原行为。 |
 | D5 | 需求四 Todo `@` 命令面板候选范围 | **选 A**：聚焦 Todo 类型（保留行首 `@` 触发与 `<type>: ` 插入语义），不接入文件/refDir/Skills/MCP 异步扫描；全面复用 `command_panel` 样式与键鼠交互。 |
 | D6 | 需求四 Todo `@` 命令面板顶栏 Tab 结构 | **选 A1**：顶栏与参考图同构，显示 `@Command  All · Built-in · Custom` 三个分类 Tab，支持 `←`/`→` 与鼠标点击切换 Tab，底栏显示 `↔ tab · ↑↓ select · ↵ confirm · esc close`。 |
+| D7 | 补充需求五：连续列表排版可读性优化 | **全启用 A + B（仅折行长项后留空）+ C，Prompt 与 `lx` 输入框统一生效**：① 无序/有序/任务列表项续行悬挂缩进（纯空白留白，不画竖线）；② 上一条列表项软折行 ≥ 2 行且下一行紧跟非空列表项时插入 1 行纯视觉空行（不改动原始文本）；③ 英文 ASCII 单词边界优先折行（不破坏中文逐字折行、不丢字节）；围栏代码块、展开粘贴预览、模板起止行、`AskEditor`（`plain`）与 `lx` Shell 模式不启用。 |
 
 ---
 
@@ -784,7 +785,117 @@ pub const TODO_TYPE_PANEL_FOOTER: &str = "↔ tab · ↑↓ select · ↵ confir
 
 ---
 
-## 模块五：非目标与风险清单
+## 模块五：Prompt 与 `lx` 输入框列表排版可读性优化（Track E）
+
+### 5.1 问题根因与设计目标
+
+在宽/中屏下编辑连续的多行无序列表（`- ` / `* ` / `+ `）、有序列表（`1. ` / `1) `）或任务列表（`- [ ] ` / `- [x] `）时，原有折行算法存在三个痛点：
+1. **无悬挂缩进**：折行后的续行直接回到第 0 列，凸出到 `- ` 左侧，吞没列表符号、破坏层次感；
+2. **多行长项紧贴无间距**：相邻多行列表项之间零空隙，视觉上粘连成整块文字墙；
+3. **英文单词被字符硬截断**：行尾出现 `e / xplore`、`medium-ta / sk` 等劈词断行。
+
+**目标**：在不修改用户原始 Markdown 文本（复制/保存/发送给 AI 保持 100% 原样）、不铺实心底色（兼容半透明背景图终端）的前提下，于 **Prompt 编辑器**与 **`lx` 输入框**统一落地三项纯视觉增强：
+- **A. 悬挂缩进（Hanging Indent）**：列表项软换行时，续行自动向右缩进对齐首行正文起始列（跳过前导空格 + 列表标记 + 后随空格），留白处保持纯空白；
+- **B. 纯视觉项间呼吸空行（Virtual List Spacer）**：复用现有 `VisualRow` 虚拟行模型（同 `&&&` 块 `top_border`），仅当上一条列表项发生软折行（占 ≥ 2 个视觉行）且下一行紧跟非空列表项时，在两项之间插入 1 行不可编辑的纯视觉空行；单行短项（如 `- Reference:` / `- Location:`）及用户已手写空行（`\n\n`）的场景绝不额外插空行；
+- **C. 英文词边界软折（ASCII Word-Aware Wrap）**：仅当硬折点把连续 ASCII 非空白片段劈成两半且该词起点位于当前行/列表标记之后时，将断点前移至该词起点；不回退跨越中文字符，且**绝不丢弃任何字节**（前一行保留尾随空格，`prev.end == next.start` 恒成立）。
+
+### 5.2 共享纯函数折行引擎 `src/app/prompt/wrap.rs`
+
+避免在 `Prompt` 与 `Lx` 之间重复实现折行逻辑，新建共享纯模块 `src/app/prompt/wrap.rs`（`pub(crate)` 供 `app::prompt::viewport` 与 `app::state::lx` 共用）：
+
+```rust
+/// 续行保留的最小正文字宽：窄窗下若扣除悬挂缩进后剩余不足此宽，则退回 `hang = 0`。
+const MIN_CONT_WIDTH: usize = 4;
+
+/// 单条逻辑行软折后产出的一段视觉切片。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WrappedSlice {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    /// 续行相对内容起点的悬挂缩进列数（首行与非列表行恒为 0）。
+    pub(crate) hang: u16,
+}
+
+/// 逻辑行的列表折行元数据。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct ListWrapMeta {
+    pub(crate) is_list: bool,
+    /// 列表标记结束字节偏移（首行词折断点不得回退到此偏移及之前，避免孤儿 `- `）。
+    pub(crate) marker_end: usize,
+    /// 续行悬挂缩进列数（窄窗自动降级为 0）。
+    pub(crate) hang: u16,
+}
+```
+
+核心规则：
+1. **`list_wrap_meta(segment, row_width, allow_list)`**：
+   - 若 `!allow_list`（围栏代码块内、展开粘贴芯片预览体、`Prompt` 块起止行、`Lx::plain()` / `LxInputMode::Shell`），返回 `ListWrapMeta::default()`；
+   - 否则调用既有 `crate::app::prompt::list::parse_list_item(segment)`：
+     - `raw_hang = display_width(&segment[..item.marker_end])`；
+     - `hang = if raw_hang + MIN_CONT_WIDTH <= row_width { u16::try_from(raw_hang).unwrap_or(0) } else { 0 }`；
+     - 返回 `ListWrapMeta { is_list: true, marker_end: item.marker_end, hang }`。
+2. **`wrap_segment(line_start, segment, row_width, meta, word_wrap)`**：
+   - 空行直接产出 1 条 `WrappedSlice { start: line_start, end: line_start, hang: 0 }`；
+   - 首行可用宽 `avail = row_width.max(1)`（`hang = 0`），续行可用宽 `avail = row_width.saturating_sub(usize::from(meta.hang)).max(1)`（`hang = meta.hang`）；
+   - 按 `char_width(ch)` 前进至 `end`（单宽字符超宽时至少推进 1 字符，防止死循环）；
+   - 当 `word_wrap && end < segment.len()` 且 `is_ascii_word_glue(prev_ch) && is_ascii_word_glue(next_ch)`（其中 `is_ascii_word_glue(ch) = ch.is_ascii() && !ch.is_ascii_whitespace()`）：
+     - 从 `end` 在 `segment[pos..end]` 内向左回溯连续 ASCII 非空白起点 `run_start`；
+     - `min_break = if is_first { pos.max(meta.marker_end) } else { pos }`；
+     - 若 `run_start > min_break`，令 `end = run_start`（超长 URL/路径因 `run_start <= min_break` 自动按原硬切点折断，不留异常大空白）；
+   - 不变式：所有切片连续覆盖 `line_start..line_start + segment.len()`，绝不吞空格或丢字节。
+3. **虚拟项间空行触发条件**：
+   - 遍历逻辑行时维护 `prev_wrapped_list: bool`（上一逻辑行是否满足 `meta.is_list && slices.len() >= 2`）；
+   - 当前行满足 `prev_wrapped_list && meta.is_list`（空行/非列表行/围栏内/展开预览行自然 `meta.is_list == false`，绝不重复插空行）时，在当前行首切片之前插入 1 条虚拟空行（`spacer: true, start: line_start, end: line_start, hang: 0`）。
+
+### 5.3 数据模型与全链路坐标一致性
+
+1. **Prompt 侧**：
+   - `src/app/prompt.rs`：`VisualRow` 新增 `pub hang: u16` 与 `pub spacer: bool`，并提供 `pub fn is_virtual(self) -> bool { self.top_border || self.spacer }`。
+   - `src/app/prompt/viewport.rs`：
+     - `visual_rows()` 接入 `wrap::list_wrap_meta` + `wrap::wrap_segment` + `prev_wrapped_list` 虚拟空行；围栏状态由原始行（`mask_pasted_text` 后的行）同步追踪；展开芯片预览行经 `proj.segment_at(line_start)` 识别为 `SegmentKind::Chip { expanded: true, .. }` 并跳过列表排版；
+     - `row_indent(row) = line_gutter(row.line).saturating_add(row.hang)` 统一用于 `cursor_cell`、`cell_range_for_display_span`、`selection_text_with`、`display_content_offset_at`；
+     - `cursor_visual_in`、`cell_range_for_display_span`、`unit_cell_range`（三击选行）全部跳过 `row.is_virtual()`；
+     - `selection_text_with` 遇到 `row.spacer` 直接 `continue`（不推进 `line_ranges`/`prev_end`），确保跨虚拟空行框选复制出的文本仍是精确的单个 `\n`、绝不夹带多余空行。
+   - `src/app/prompt/navigation.rs`：`move_up` / `move_down` 跳过 `rows[i].is_virtual()`，并按屏幕视觉列 `screen_col = col + rows[index].hang` → `target_col = screen_col.saturating_sub(target.hang)` 保持垂直对齐。
+   - `src/app/prompt/folded.rs`：`paste_hit_at_content` 对 `visual.is_virtual()` 返回 `None`，并扣除 `gutter + visual.hang`。
+   - `src/ui/right_panel/prompt/mod.rs`：
+     - `render()` 遇到 `row.spacer` 时仍绘制 `paint_block_bar(buf, area, y, info)`（保持 `&&&` / `+++` 左侧色条完整不断裂）与选区高亮后 `continue`；
+     - 正文绘制起点改为 `text_start = area.x + block_gutter(info.is_some()) + row.hang`；
+     - `first_text_row()` 按 `!row.is_virtual()` 判断，避免把 `spacer` 误判成首文本行。
+
+2. **`lx` 输入框侧**：
+   - `src/app/state/lx.rs`：`LxRow` 新增 `pub hang: u16` 与 `pub spacer: bool`，提供 `pub fn is_virtual(self) -> bool { self.spacer }`；
+     - `visual_rows()` 在 `!self.plain && self.input_mode != LxInputMode::Shell` 时复用 `wrap::list_wrap_meta` + `wrap::wrap_segment` + `prev_wrapped_list` 虚拟空行（`AskEditor` 使用 `Lx::plain()`、Shell 模式保持原纯字符折行，零回归）；
+     - `cursor_visual_in()` 跳过 `row.is_virtual()`，`continues` 检查 `!next.is_virtual() && next.start == row.end`，返回含 `row.hang` 的屏幕内容列 `(index, text_col + usize::from(row.hang))`。
+   - `src/app/state/lx/edit.rs` & `selection.rs`：`move_up` / `move_down` / `select_up` / `select_down` 跳过 `rows[i].is_virtual()`，按屏幕列扣除 `target.hang` 垂直移动光标与选区。
+   - `src/app/state/lx/folded.rs`：
+     - `display_offset_at_cell`：对 `visual.is_virtual()` 返回 `visual.start`，正文行扣除 `visual.hang`；
+     - `paste_hit_at`：对 `visual.is_virtual()` 或 `col < visual.hang` 返回 `None`，命中时扣除 `visual.hang`；
+     - `selection_contains_cell`：对 `visual.is_virtual()` 或 `col < visual.hang` 返回 `false`，与高亮绘制 1:1 对齐。
+   - `src/ui/main_content/lx/input.rs`：
+     - `draw_input`：遇到 `row.spacer` 跳过 `paint_line`；光标列 `content_x + row.hang + text_col`；
+     - `paint_line`：起始列 `cx = x.saturating_add(row.hang)`。
+
+### 5.4 边界与测试点
+
+- **纯折行单元测试（`src/app/prompt/wrap.rs`）**：
+  - 无序（`- ` / `* ` / `+ `）、嵌套缩进（`  - `）、有序（`1. ` / `10) `）、任务列表（`- [ ] ` / `- [x] `）的 `hang` 计算准确；
+  - 窄宽下 `raw_hang + 4 > row_width` 自动退回 `hang = 0`，不崩溃、不挤死正文；
+  - ASCII 词优先折行：`"  - 需要委派 explore 工具"` 不断在 `e/xplore`，保留尾随空格、零字节丢失；中文连续字符正常满宽折行；超长单词/URL 自动硬切；
+  - 围栏代码块内禁用 `hang`、禁用 `spacer`、禁用词折。
+- **Prompt 集成测试（`src/app/prompt/tests.rs` & `src/ui/right_panel/prompt/tests.rs`）**：
+  - 连续多行列表项之间插入 1 行 `spacer`，单行短项（如 `- Reference:` / `- Location:`）之间不插 `spacer`，已有空行不双重留空；
+  - `↑`/`↓` 跳过 `spacer` 并跨悬挂缩进保持垂直列；点击 `spacer` 与续行悬挂列定位光标准确；
+  - 跨 `spacer` 框选复制出的文本无多余 `\n`；
+  - `&&&` 模板块内的 `spacer` 行左侧粉色色条连续不断裂，续行文本从 `gutter + hang` 起绘制。
+- **`lx` 输入框集成测试（`src/app/state/lx/tests.rs` & `src/ui/main_content/lx/tests.rs`）**：
+  - 连续多行列表项折行带 `hang` 与 `spacer`，`cursor_visual` / `move_up` / `move_down` / `select_up` / `select_down` / `display_offset_at_cell` / `paste_hit_at` / `selection_contains_cell` 坐标全一致；
+  - `Lx::plain()`（`AskEditor`）与 `LxInputMode::Shell` 保持纯折行不受影响；
+  - 渲染网格验证续行前 `hang` 列为空白、`spacer` 行为空行、光标落点正确。
+
+---
+
+## 模块六：非目标与风险清单
 
 ### 5.1 非目标
 - 不新增数据库表/列迁移、不新增 `Cargo.toml` 外部依赖。
