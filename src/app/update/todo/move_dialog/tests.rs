@@ -553,3 +553,78 @@ fn apply_git_refresh_refreshes_open_move_todo_targets() {
         "未解析前的 worktree 路径应被 repo_root 替换"
     );
 }
+
+#[test]
+fn open_and_history_refresh_populate_and_update_source_label() {
+    let path_a = "/lx-src-a";
+    let path_b = "/lx-src-b";
+    let path_closed = PathBuf::from("/lx-src-closed-dir");
+
+    let mut state = two_workspace_state(path_a, path_b);
+    state.workspace_history.loaded = false;
+    assert!(select_right_tab(&mut state, RightTab::Todo));
+    apply_todo_list(
+        &mut state,
+        vec![
+            seeded_record("a1", path_a, "ws task", TodoStatus::Todo, 0),
+            seeded_record("b1", path_b, "manual ws task", TodoStatus::Todo, 0),
+            seeded_record(
+                "g1",
+                GLOBAL_WORKSPACE_KEY,
+                "global task",
+                TodoStatus::Todo,
+                0,
+            ),
+            seeded_record(
+                "c1",
+                &path_closed.to_string_lossy(),
+                "closed task",
+                TodoStatus::Todo,
+                0,
+            ),
+        ],
+    );
+
+    // 1. 打开已打开工作区条目：默认取项目名，手动改名工作区取自定义名。
+    assert!(open_move_todo_dialog(&mut state, "a1".to_string()));
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::MoveTodo(d)) if d.source_label == "lx-src-a"
+    ));
+    assert!(open_move_todo_dialog(&mut state, "b1".to_string()));
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::MoveTodo(d)) if d.source_label == "ws-b"
+    ));
+
+    // 2. 打开 Global 条目：`source_label` 为 `Global`。
+    assert!(open_move_todo_dialog(&mut state, "g1".to_string()));
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::MoveTodo(d)) if d.source_label == "Global"
+    ));
+
+    // 3. 打开历史未打开工作区条目：历史未回流前先回落目录基名，历史回流后同步为自定义名称。
+    assert!(open_move_todo_dialog(&mut state, "c1".to_string()));
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::MoveTodo(d)) if d.source_label == "lx-src-closed-dir"
+    ));
+
+    apply_workspace_history(
+        &mut state,
+        vec![WorkspaceHistoryEntry {
+            name: "My Archived Repo".into(),
+            path: path_closed,
+            exists: true,
+            name_is_manual: true,
+            position: 0,
+            trusted: true,
+            git: None,
+        }],
+    );
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::MoveTodo(d)) if d.source_label == "My Archived Repo"
+    ));
+}

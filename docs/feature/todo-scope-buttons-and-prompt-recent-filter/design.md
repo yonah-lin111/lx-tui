@@ -861,7 +861,15 @@ pub fn redo_prompt_editor(state: &mut AppState) -> bool {
 
 ---
 
-## 7. 验证方案
+## 7. 补充需求（Part C）：Move Todo 弹窗注明当前所属作用域
+
+- **已确认方案**：在 `Move todo` 弹窗首行标题内联显示 **`Move todo · from <scope>`**（`Move todo` 粗体 `style::strong()`、` · from ` 压暗 `style::muted()`、`<scope>` 强调色 `style::accent()`），不增加弹窗高度。
+- **数据来源与刷新**：`MoveTodoDialog` 新增 `source_label: String`，打开时由 `todo_scope_label(state, &source_scope)` 计算（`Global` / 工作区短名 / 历史工作区名或目录基名），并在 `refresh_move_todo_targets` 异步历史回流时同步刷新。
+- **窄屏与超长名降级**：渲染改用 `widgets::modal::render_plain` + `render_title`，超宽时仅按显示列（`text::ellipsize_width`）截断 `<scope>`，连前缀都放不下时平滑退化为仅展示 `Move todo`。
+
+---
+
+## 8. 验证方案
 
 修改完成后，按项目规范执行精准与完整校验：
 1. `cargo fmt --check`

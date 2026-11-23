@@ -223,3 +223,10 @@ TodoButton::Current => {
 - [x] 执行 `cargo clippy --all-targets -- -D warnings`。
 - [x] 执行精准测试：`cargo test todo`、`cargo test recent`、`cargo test tooltip`、`cargo test right_panel`。
 - [x] 更新 `docs/feature/todo-scope-buttons-and-prompt-recent-filter/` 中文档状态并向用户汇报结果。
+
+---
+
+### Phase 4（补充需求）：Move Todo 弹窗标题注明当前所属作用域
+
+- [x] **Task 4.1**：`MoveTodoDialog` 新增 `source_label: String`，`open_move_todo_dialog` 经 `todo_scope_label` 填充，`refresh_move_todo_targets` 异步历史回流时同步刷新；`ui/text/todo.rs` 新增 `MOVE_TODO_FROM_PREFIX = " · from "`；`ui/overlay/move_todo.rs` 渲染 `Move todo · from <scope>`（`strong` / `muted` / `accent`）并支持中英文显示列截断与窄屏退化。
+- [x] **Task 4.2**：更新 `src/app/overlay/tests.rs`、`src/ui/overlay/move_todo/tests.rs`、`src/app/update/todo/move_dialog/tests.rs`，补齐工作区/Global/历史刷新/超长 CJK 截断/窄屏退化回归测试，并同步 `docs/standards/tui-design-requirements.md`。

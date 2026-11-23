@@ -235,6 +235,7 @@ fn overlay_kind_reports_variant() {
     let move_todo = Overlay::MoveTodo(MoveTodoDialog::new(
         "t1".into(),
         crate::app::state::todo::TodoScope::Global,
+        "Global".into(),
         None,
         Vec::new(),
     ));
@@ -444,7 +445,13 @@ fn move_todo_dialog_select_preserves_viewport_while_move_selection_clears_it() {
             closed: false,
         })
         .collect();
-    let mut dialog = MoveTodoDialog::new("t1".into(), TodoScope::Global, None, targets);
+    let mut dialog = MoveTodoDialog::new(
+        "t1".into(),
+        TodoScope::Global,
+        "Global".into(),
+        None,
+        targets,
+    );
 
     assert!(dialog.scroll_viewport(2, 0, 3));
     assert_eq!(dialog.viewport, Some(2));

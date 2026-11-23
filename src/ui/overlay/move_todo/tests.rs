@@ -57,6 +57,7 @@ fn make_dialog(
     let mut dialog = MoveTodoDialog::new(
         "todo-1".to_string(),
         TodoScope::Workspace(PathBuf::from("/tmp/source")),
+        "source".to_string(),
         group,
         targets,
     );
@@ -341,4 +342,76 @@ fn button_hit_targets_move_and_cancel_and_highlights_selected_row() {
         Color::Reset,
         "未选中行不铺底色"
     );
+}
+
+#[test]
+fn title_shows_source_scope_with_styles_and_degrades_on_long_or_narrow_width() {
+    use ratatui::style::Modifier;
+
+    // 1. 普通工作区：标题行显示 `Move todo · from source`，三段样式分别为 strong / muted / accent。
+    let ws_dialog = make_dialog(targets(2), None, 0);
+    let shell = move_todo_shell(SCREEN, &ws_dialog).expect("shell");
+    let (lines, buffer, _) = draw(&ws_dialog, 80, 24);
+    let title_y = shell.area.y + 1;
+    let title_line = &lines[usize::from(title_y)];
+    assert!(
+        title_line.contains("Move todo · from source"),
+        "title line: {title_line:?}"
+    );
+    let title_x = shell.area.x + 2;
+    assert!(
+        buffer[(title_x, title_y)].modifier.contains(Modifier::BOLD),
+        "Move todo 保持加粗"
+    );
+    assert!(
+        buffer[(title_x + 11, title_y)]
+            .modifier
+            .contains(Modifier::DIM),
+        "· from 连接段使用 muted"
+    );
+    assert_eq!(
+        buffer[(title_x + 17, title_y)].fg,
+        Color::Cyan,
+        "来源工作区使用 accent"
+    );
+
+    // 2. Global 来源：标题行显示 `Move todo · from Global`。
+    let global_dialog = MoveTodoDialog::new(
+        "todo-g".into(),
+        TodoScope::Global,
+        "Global".into(),
+        None,
+        targets(2),
+    );
+    let (global_lines, _, _) = draw(&global_dialog, 80, 24);
+    assert!(
+        global_lines
+            .iter()
+            .any(|l| l.contains("Move todo · from Global")),
+        "{global_lines:?}"
+    );
+
+    // 3. 超长中英文来源名：只截断来源名并追加 `…`，不破坏 `Move todo` 与右边框。
+    let long_dialog = MoveTodoDialog::new(
+        "todo-long".into(),
+        TodoScope::Workspace(PathBuf::from("/tmp/long")),
+        "超长工作区名称-workspace-with-a-very-long-name-1234567890".into(),
+        None,
+        targets(2),
+    );
+    let long_shell = move_todo_shell(SCREEN, &long_dialog).expect("shell");
+    let (long_lines, long_buf, _) = draw(&long_dialog, 80, 24);
+    let long_y = long_shell.area.y + 1;
+    assert!(long_lines[usize::from(long_y)].contains("Move todo · from "));
+    assert!(long_lines[usize::from(long_y)].contains('…'));
+    assert_eq!(
+        long_buf[(long_shell.area.right() - 1, long_y)].symbol(),
+        "│",
+        "长来源名不得覆盖模态右边框"
+    );
+
+    // 4. 窄屏下放不下 ` · from ` 时平滑退化为仅展示 `Move todo`，不留残缺前缀。
+    let (narrow_lines, _, _) = draw(&ws_dialog, 20, 24);
+    assert!(narrow_lines.iter().any(|l| l.contains("Move todo")));
+    assert!(!narrow_lines.iter().any(|l| l.contains("from")));
 }
