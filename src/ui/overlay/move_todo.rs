@@ -308,7 +308,7 @@ fn render_title(
     shell: &widgets::modal::ModalShell,
     dialog: &MoveTodoDialog,
 ) {
-    if shell.area.height < 4 || shell.area.width < 4 {
+    if shell.area.height < 6 || shell.area.width < 4 {
         return;
     }
     let width = shell.area.width.saturating_sub(4);
@@ -316,7 +316,12 @@ fn render_title(
     let avail = usize::from(width);
     let base_w = text::MOVE_TODO_TITLE.width();
     let prefix_w = text::MOVE_TODO_FROM_PREFIX.width();
-    let source = dialog.source_label.trim();
+    let cleaned_source: String = dialog
+        .source_label
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let source = cleaned_source.trim();
     let line = if !source.is_empty() && avail > base_w.saturating_add(prefix_w) {
         let max_source = avail - base_w - prefix_w;
         let fitted_source = text::ellipsize_width(source, max_source);

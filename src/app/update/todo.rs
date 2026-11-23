@@ -820,7 +820,15 @@ pub fn apply_todo_button(state: &mut AppState, button: TodoButton) -> bool {
         TodoButton::List => toggle_todo_scope_list(state),
         TodoButton::Global => {
             if state.todo.active_scope().is_global() {
-                false
+                if *state.todo.scope_mode() == crate::app::state::todo::TodoScopeMode::PinnedGlobal
+                {
+                    false
+                } else {
+                    state
+                        .todo
+                        .set_scope_mode(crate::app::state::todo::TodoScopeMode::PinnedGlobal);
+                    true
+                }
             } else {
                 enter_todo_scope(state, crate::app::state::todo::TodoScope::Global)
             }
@@ -829,11 +837,17 @@ pub fn apply_todo_button(state: &mut AppState, button: TodoButton) -> bool {
             let Some(target) = current_workspace_todo_scope(state) else {
                 return changed;
             };
-            if *state.todo.active_scope() == target
-                && *state.todo.scope_mode()
+            if *state.todo.active_scope() == target {
+                if *state.todo.scope_mode()
                     == crate::app::state::todo::TodoScopeMode::FollowWorkspace
-            {
-                false
+                {
+                    false
+                } else {
+                    state
+                        .todo
+                        .set_scope_mode(crate::app::state::todo::TodoScopeMode::FollowWorkspace);
+                    true
+                }
             } else {
                 enter_todo_scope(state, target)
             }

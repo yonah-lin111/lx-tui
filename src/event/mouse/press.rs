@@ -425,11 +425,12 @@ pub(crate) fn handle_mouse_down_left(
         && view.right_panel.contains((mouse.column, mouse.row).into())
     {
         // Todo 面板：按视图模式分别命中工具栏、搜索框/行或常规日程控件，最后空白吞掉。
-        let mut changed = false;
+        let (mut changed, mut focus_on_click) = (false, true);
         if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
             if let Some(button) =
                 ui::right_panel::todo::button_at(view.right_panel, state, mouse.column, mouse.row)
             {
+                focus_on_click = update::todo_button_enabled(state, button);
                 changed = update::apply_todo_button(state, button);
             } else if let Some(char_idx) = ui::right_panel::todo::scope_list::search_char_at(
                 view.right_panel,
@@ -504,6 +505,7 @@ pub(crate) fn handle_mouse_down_left(
         } else if let Some(button) =
             ui::right_panel::todo::button_at(view.right_panel, state, mouse.column, mouse.row)
         {
+            focus_on_click = update::todo_button_enabled(state, button);
             changed = update::apply_todo_button(state, button);
         } else if let Some(hit) = ui::right_panel::todo::week_strip_hit_at(
             view.right_panel,
@@ -542,10 +544,10 @@ pub(crate) fn handle_mouse_down_left(
         {
             changed = update::begin_todo_row_press(state, row, Instant::now());
         }
-        // 容器内其余位置（工具栏空白 / 列表外空白）同样让容器进入选中态，
-        // 但不改数据、不打断编辑、不穿透到窗格。焦点高亮只由边框表达，
-        // 不再依赖"点进输入框"才算选中。
-        changed |= update::focus_todo_from_click(state);
+        // 工具栏空白与列表外空白仅聚焦容器；禁用按钮不聚焦。
+        if focus_on_click {
+            changed |= update::focus_todo_from_click(state);
+        }
         if changed {
             *dirty = true;
         }

@@ -415,3 +415,79 @@ fn title_shows_source_scope_with_styles_and_degrades_on_long_or_narrow_width() {
     assert!(narrow_lines.iter().any(|l| l.contains("Move todo")));
     assert!(!narrow_lines.iter().any(|l| l.contains("from")));
 }
+
+#[test]
+fn short_screen_height_5_skips_title_and_keeps_search_row_clean() {
+    let dialog = make_dialog(targets(3), None, 0);
+    let short_screen = Rect::new(0, 0, 80, 5);
+    let shell = move_todo_shell(short_screen, &dialog).expect("shell fits height 5");
+    assert_eq!(shell.area.height, 5);
+    assert_eq!(shell.inner.y, shell.area.y + 1);
+
+    let (lines, _, cursor) = draw(&dialog, 80, 5);
+    let search_row = usize::from(shell.area.y + 1);
+    assert!(
+        !lines[search_row].contains("Move todo"),
+        "短屏高度 5 不得把标题写进搜索行: {:?}",
+        lines[search_row]
+    );
+    assert!(
+        !lines[search_row].contains("from"),
+        "短屏高度 5 搜索行不得残留 from: {:?}",
+        lines[search_row]
+    );
+    assert!(
+        lines[search_row].contains(text::MOVE_TODO_SEARCH_PLACEHOLDER),
+        "搜索行应正常显示占位符: {:?}",
+        lines[search_row]
+    );
+    assert!(
+        cursor.is_some_and(|(_, y)| y == shell.area.y + 1),
+        "光标仍落在搜索行"
+    );
+
+    let mut query_dialog = dialog;
+    query_dialog.query = TextInput::new("beta");
+    let (query_lines, _, _) = draw(&query_dialog, 80, 5);
+    assert!(query_lines[search_row].contains("beta"));
+    assert!(!query_lines[search_row].contains("Move todo"));
+    assert!(!query_lines[search_row].contains("from"));
+}
+
+#[test]
+fn title_sanitizes_control_characters_in_source_label() {
+    let dialog = MoveTodoDialog::new(
+        "todo-ctrl".into(),
+        TodoScope::Workspace(PathBuf::from("/tmp/ctrl")),
+        "alpha\nbeta\tgamma\x07delta".into(),
+        None,
+        targets(2),
+    );
+    let shell = move_todo_shell(SCREEN, &dialog).expect("shell fits");
+    let title_y = shell.area.y + 1;
+    let (lines, buffer, _) = draw(&dialog, 80, 24);
+    let title_line = &lines[usize::from(title_y)];
+    assert!(
+        title_line.contains("Move todo · from alpha beta gamma delta"),
+        "控制字符应替换为单空格且不得在 \\n 处截断: {title_line:?}"
+    );
+    for x in shell.area.x..shell.area.right() {
+        assert!(
+            !buffer[(x, title_y)].symbol().chars().any(char::is_control),
+            "单元格 ({x}, {title_y}) 不得写入控制字符"
+        );
+    }
+
+    // 纯控制字符与空白的 source_label 清理后为空，应退化为仅展示 `Move todo`。
+    let blank_ctrl_dialog = MoveTodoDialog::new(
+        "todo-ctrl-blank".into(),
+        TodoScope::Workspace(PathBuf::from("/tmp/ctrl-blank")),
+        "\n\t\x1b ".into(),
+        None,
+        targets(2),
+    );
+    let (blank_lines, _, _) = draw(&blank_ctrl_dialog, 80, 24);
+    let blank_title = &blank_lines[usize::from(title_y)];
+    assert!(blank_title.contains("Move todo"));
+    assert!(!blank_title.contains("from"));
+}

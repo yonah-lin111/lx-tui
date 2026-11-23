@@ -437,3 +437,93 @@ fn mouse_click_scope_shortcut_buttons_switches_scope_only_in_items_mode() {
     assert_eq!(state.todo.view_mode(), TodoViewMode::ScopeList);
     assert_eq!(*state.todo.active_scope(), TodoScope::Global);
 }
+
+#[test]
+fn mouse_click_disabled_todo_buttons_keeps_panes_focus_while_toolbar_gap_focuses_todo() {
+    use crate::app::state::FocusedContainer;
+    use crate::app::tooltip::TodoButton;
+
+    let mut state = demo_terminal();
+    state.workspaces[0].cwd = None;
+    state.workspaces[0].git = None;
+    update::apply_todo_list(&mut state, vec![]);
+    let (config, geo) = toolbar_geometry(&mut state);
+    assert!(update::select_right_tab(&mut state, RightTab::Todo));
+    state.set_focus(FocusedContainer::Panes);
+    assert!(!update::todo_button_enabled(&state, TodoButton::Current));
+    assert!(!update::todo_button_enabled(&state, TodoButton::Sort));
+
+    let cur_rect =
+        ui::right_panel::todo::button_rect(geo.view.right_panel, &state, TodoButton::Current)
+            .expect("[cur] rect visible");
+    let sort_rect =
+        ui::right_panel::todo::button_rect(geo.view.right_panel, &state, TodoButton::Sort)
+            .expect("[sort] rect visible");
+    let global_rect =
+        ui::right_panel::todo::button_rect(geo.view.right_panel, &state, TodoButton::Global)
+            .expect("[global] rect visible");
+
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    // 1) 无路径工作区点击禁用的 `[cur]`：保持 Panes 焦点且 dirty == false。
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            cur_rect.x + 1,
+            cur_rect.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(!dirty, "点击禁用 [cur] 不得置脏");
+    assert_eq!(state.focus(), FocusedContainer::Panes);
+    assert!(!state.todo_focused());
+
+    // 2) 空列表点击禁用的 `[sort]`：保持 Panes 焦点且 dirty == false。
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            sort_rect.x + 1,
+            sort_rect.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(!dirty, "点击禁用 [sort] 不得置脏");
+    assert_eq!(state.focus(), FocusedContainer::Panes);
+    assert!(!state.todo_focused());
+
+    // 3) 点击工具栏按钮间空白仍会聚焦 Todo。
+    let gap_x = global_rect.right();
+    assert!(gap_x < cur_rect.x);
+    assert_eq!(
+        ui::right_panel::todo::button_at(geo.view.right_panel, &state, gap_x, global_rect.y),
+        None
+    );
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            gap_x,
+            global_rect.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(dirty, "点击工具栏空白应聚焦 Todo 并置脏");
+    assert_eq!(state.focus(), FocusedContainer::Todo);
+    assert!(state.todo_focused());
+}

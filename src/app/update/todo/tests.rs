@@ -1168,6 +1168,88 @@ fn scope_shortcut_buttons_guard_pathless_workspace_and_ongoing_edit() {
     assert!(state.effects.is_empty(), "不触发提交写库");
 }
 
+#[test]
+fn global_button_pins_pathless_workspace_and_current_button_reattaches_explicit_without_interrupting_edit()
+ {
+    use crate::app::state::todo::{TodoScope, TodoScopeMode};
+    use std::path::PathBuf;
+
+    // 1) 无路径占位工作区（初始即 Global + FollowWorkspace）：
+    //    点 `[global]` 应在不打断编辑的前提下切至 PinnedGlobal，随后切入有路径工作区仍保持 Global。
+    let mut pathless = AppState::demo();
+    pathless.workspaces[0].cwd = None;
+    pathless.workspaces[0].git = None;
+    crate::app::update::create_workspace(&mut pathless);
+    pathless.workspaces[1].cwd = Some(PathBuf::from("/tmp/todo-pathed-ws"));
+    pathless.workspaces[1].git = None;
+    crate::app::update::switch_workspace(&mut pathless, 0);
+    assert!(crate::app::update::select_right_tab(
+        &mut pathless,
+        RightTab::Todo
+    ));
+    apply_todo_list(&mut pathless, vec![]);
+    assert_eq!(*pathless.todo.active_scope(), TodoScope::Global);
+    assert_eq!(*pathless.todo.scope_mode(), TodoScopeMode::FollowWorkspace);
+
+    assert!(begin_todo_edit(&mut pathless, TodoEditTarget::New));
+    type_text(&mut pathless, "pin-global-draft");
+    pathless.effects.clear();
+    assert!(apply_todo_button(&mut pathless, TodoButton::Global));
+    assert_eq!(*pathless.todo.active_scope(), TodoScope::Global);
+    assert_eq!(*pathless.todo.scope_mode(), TodoScopeMode::PinnedGlobal);
+    assert!(
+        pathless.todo.is_editing(),
+        "固定 Global 不得打断进行中的编辑"
+    );
+    assert_eq!(
+        pathless.todo.editing().expect("editing").input.text(),
+        "pin-global-draft"
+    );
+    assert!(pathless.effects.is_empty());
+
+    assert!(cancel_todo_edit(&mut pathless));
+    crate::app::update::switch_workspace(&mut pathless, 1);
+    assert_eq!(
+        *pathless.todo.active_scope(),
+        TodoScope::Global,
+        "固定 Global 后切到有路径工作区仍停留在 Global"
+    );
+    assert_eq!(*pathless.todo.scope_mode(), TodoScopeMode::PinnedGlobal);
+
+    // 2) 处于 ExplicitWorkspace(cur) 且 active_scope == Workspace(cur) 时编辑中点击 `[cur]`：
+    //    应切回 FollowWorkspace 且不提交、不取消进行中的编辑。
+    let cur_path = PathBuf::from("/tmp/todo-explicit-cur");
+    let mut state = AppState::demo();
+    state.workspaces[0].cwd = Some(cur_path.clone());
+    state.workspaces[0].git = None;
+    assert!(crate::app::update::select_right_tab(
+        &mut state,
+        RightTab::Todo
+    ));
+    apply_todo_list(&mut state, vec![]);
+    state
+        .todo
+        .set_scope_mode(TodoScopeMode::ExplicitWorkspace(cur_path.clone()));
+    assert_eq!(
+        *state.todo.active_scope(),
+        TodoScope::Workspace(cur_path.clone())
+    );
+
+    assert!(begin_todo_edit(&mut state, TodoEditTarget::New));
+    type_text(&mut state, "reattach-draft");
+    assert!(apply_todo_button(&mut state, TodoButton::Current));
+    assert_eq!(*state.todo.active_scope(), TodoScope::Workspace(cur_path));
+    assert_eq!(*state.todo.scope_mode(), TodoScopeMode::FollowWorkspace);
+    assert!(state.todo.is_editing(), "切回 FollowWorkspace 不得打断编辑");
+    assert_eq!(
+        state.todo.editing().expect("editing").input.text(),
+        "reattach-draft"
+    );
+    assert!(state.effects.is_empty(), "不触发提交写库");
+    assert!(!apply_todo_button(&mut state, TodoButton::Current));
+    assert!(state.todo.is_editing());
+}
+
 mod grouping;
 mod new_item;
 mod prompt;
