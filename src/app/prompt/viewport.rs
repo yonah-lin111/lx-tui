@@ -22,7 +22,6 @@ impl Prompt {
         let mut rows = Vec::new();
         let mut line_start = 0;
         let mut prev_raw_line = None;
-        let mut prev_list = super::wrap::ListWrapMeta::default();
         for segment in &lines {
             let line_end = line_start + segment.len();
             let line = proj.raw_line_of_display(line_start);
@@ -35,10 +34,8 @@ impl Prompt {
                     start: line_start,
                     end: line_start,
                     top_border: true,
-                    spacer: false,
                     hang: 0,
                 });
-                prev_list = super::wrap::ListWrapMeta::default();
             }
             prev_raw_line = Some(line);
             let row_width = if info.is_some() {
@@ -62,16 +59,6 @@ impl Prompt {
             let allow_list = !in_fence && !in_expanded_chip && !is_block_edge;
             let word_wrap = !in_fence && !in_expanded_chip && !is_block_edge;
             let meta = super::wrap::list_wrap_meta(segment, row_width, allow_list);
-            if super::wrap::should_insert_list_spacer(prev_list, meta) {
-                rows.push(VisualRow {
-                    line,
-                    start: line_start,
-                    end: line_start,
-                    top_border: false,
-                    spacer: true,
-                    hang: 0,
-                });
-            }
             let slices = super::wrap::wrap_segment(line_start, segment, row_width, meta, word_wrap);
             for slice in slices {
                 rows.push(VisualRow {
@@ -79,11 +66,9 @@ impl Prompt {
                     start: slice.start,
                     end: slice.end,
                     top_border: false,
-                    spacer: false,
                     hang: slice.hang,
                 });
             }
-            prev_list = meta;
             line_start = line_end + 1;
         }
         rows
@@ -191,11 +176,11 @@ impl Prompt {
                 let target_line = rows[index].line;
                 let first_row = rows
                     .iter()
-                    .position(|r| r.line == target_line && !r.is_virtual())
+                    .position(|r| r.line == target_line && !r.top_border)
                     .unwrap_or(index);
                 let last_row = rows
                     .iter()
-                    .rposition(|r| r.line == target_line && !r.is_virtual())
+                    .rposition(|r| r.line == target_line && !r.top_border)
                     .unwrap_or(index);
                 let start_byte = proj.display_to_raw_directed(rows[first_row].start, false);
                 let end_byte = proj.display_to_raw_directed(rows[last_row].end, true);
@@ -268,7 +253,7 @@ impl Prompt {
         }
         let row_at = |byte: usize| {
             rows.iter().enumerate().find_map(|(index, row)| {
-                (!row.is_virtual()
+                (!row.top_border
                     && row.start <= byte
                     && (byte < row.end || (byte == row.end && row.start == row.end)))
                     .then_some(index)
@@ -352,9 +337,6 @@ impl Prompt {
         let mut line_ranges: Vec<Option<(usize, usize)>> = Vec::new();
         let mut prev_end: Option<usize> = None;
         for (offset, row) in rows[first_row..=last_row].iter().enumerate() {
-            if row.spacer {
-                continue;
-            }
             if row.top_border {
                 if prev_end.is_none_or(|pe| row.start > pe) {
                     line_ranges.push(None);
@@ -419,7 +401,7 @@ impl Prompt {
         let disp_cursor = proj.raw_to_display(self.cursor);
         let disp_text = proj.text();
         for (index, row) in rows.iter().enumerate() {
-            if row.is_virtual() {
+            if row.top_border {
                 continue;
             }
             if disp_cursor < row.start {
@@ -431,7 +413,7 @@ impl Prompt {
             if disp_cursor == row.end {
                 let continues = rows
                     .get(index + 1)
-                    .is_some_and(|next| !next.is_virtual() && next.start == row.end);
+                    .is_some_and(|next| !next.top_border && next.start == row.end);
                 if !continues {
                     return (index, display_width(&disp_text[row.start..row.end]));
                 }
@@ -467,7 +449,7 @@ impl Prompt {
         let proj = self.projection();
         let index = index.min(rows.len() - 1);
         let visual = rows[index];
-        if visual.is_virtual() {
+        if visual.top_border {
             return visual.start;
         }
         let indent = self.row_indent(visual);

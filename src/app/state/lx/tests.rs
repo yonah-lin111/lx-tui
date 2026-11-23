@@ -461,60 +461,37 @@ fn exit_shell_is_undoable() {
 }
 
 #[test]
-fn rich_wrap_list_hanging_indent_and_spacer_rules() {
+fn rich_wrap_list_hanging_indent_rules() {
     let mut lx = Lx::new();
     lx.resize(12, 20);
     lx.insert_str("- hello world!\n- next");
     let rows = lx.visual_rows();
-    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.len(), 3);
     assert_eq!(&lx.input[rows[0].start..rows[0].end], "- hello ");
-    assert!(!rows[0].is_virtual());
     assert_eq!(rows[0].hang, 0);
     assert_eq!(&lx.input[rows[1].start..rows[1].end], "world!");
-    assert!(!rows[1].is_virtual());
     assert_eq!(rows[1].hang, 2);
-    assert!(rows[2].is_virtual());
-    assert_eq!((rows[2].start, rows[2].end, rows[2].hang), (15, 15, 0));
-    assert_eq!(&lx.input[rows[3].start..rows[3].end], "- next");
-    assert!(!rows[3].is_virtual());
-    assert_eq!(rows[3].hang, 0);
+    assert_eq!(&lx.input[rows[2].start..rows[2].end], "- next");
+    assert_eq!(rows[2].hang, 0);
 
-    // Consecutive single-line sibling list items also get a virtual spacer, while
-    // empty headers and parent -> indented first child stay compact.
-    let mut single = Lx::new();
-    single.resize(40, 20);
-    single.insert_str("- Reference:\n- Notes:\n  - a\n  - b");
-    let single_rows = single.visual_rows();
-    assert_eq!(single_rows.len(), 5);
-    assert!(!single_rows[0].is_virtual());
-    assert!(!single_rows[1].is_virtual());
-    assert!(!single_rows[2].is_virtual());
-    assert!(single_rows[3].spacer);
-    assert!(!single_rows[4].is_virtual());
-
-    // Explicit blank line between wrapped list item and next item does NOT double-space.
+    // Explicit blank line between list items stays as a single empty row.
     let mut spaced = Lx::new();
     spaced.resize(12, 20);
     spaced.insert_str("- hello world!\n\n- next");
     let spaced_rows = spaced.visual_rows();
     assert_eq!(spaced_rows.len(), 4);
-    assert!(spaced_rows.iter().all(|row| !row.is_virtual()));
     assert_eq!((spaced_rows[2].start, spaced_rows[2].end), (15, 15));
     assert_eq!(
         &spaced.input[spaced_rows[3].start..spaced_rows[3].end],
         "- next"
     );
 
-    // Code fence disables list hanging indent, spacers, and word-aware wrapping.
+    // Code fence disables list hanging indent and word-aware wrapping.
     let mut fenced = Lx::new();
     fenced.resize(12, 20);
     fenced.insert_str("```\n- hello world!\n- next\n```");
     let fenced_rows = fenced.visual_rows();
-    assert!(
-        fenced_rows
-            .iter()
-            .all(|row| !row.is_virtual() && row.hang == 0)
-    );
+    assert!(fenced_rows.iter().all(|row| row.hang == 0));
     assert_eq!(
         &fenced.input[fenced_rows[1].start..fenced_rows[1].end],
         "- hello worl"
@@ -526,14 +503,14 @@ fn rich_wrap_list_hanging_indent_and_spacer_rules() {
 }
 
 #[test]
-fn cursor_and_selection_navigation_skip_spacer_and_keep_hang_col() {
+fn cursor_and_selection_navigation_keep_hang_col() {
     let mut lx = Lx::new();
     lx.resize(12, 20);
     lx.insert_str("- hello world!\n- next");
     assert_eq!(lx.cursor, 21);
-    assert_eq!(lx.cursor_visual(), (3, 6));
+    assert_eq!(lx.cursor_visual(), (2, 6));
 
-    // move_up skips virtual spacer row 2 and preserves screen col 6 across hang=2.
+    // move_up preserves screen col 6 across hang=2.
     lx.move_up();
     assert_eq!(lx.cursor, 12);
     assert_eq!(lx.cursor_visual(), (1, 6));
@@ -548,11 +525,11 @@ fn cursor_and_selection_navigation_skip_spacer_and_keep_hang_col() {
 
     lx.move_down();
     assert_eq!(lx.cursor, 21);
-    assert_eq!(lx.cursor_visual(), (3, 6));
+    assert_eq!(lx.cursor_visual(), (2, 6));
 
-    // select_up / select_down also skip virtual spacer and respect hang.
+    // select_up / select_down respect hang.
     lx.cursor = 15;
-    assert_eq!(lx.cursor_visual(), (3, 0));
+    assert_eq!(lx.cursor_visual(), (2, 0));
     lx.select_up();
     assert_eq!(lx.cursor, 8);
     assert_eq!(lx.text_selection_range(), Some((8, 15)));
@@ -569,23 +546,21 @@ fn cursor_and_selection_navigation_skip_spacer_and_keep_hang_col() {
 }
 
 #[test]
-fn cell_mapping_selection_and_paste_hit_respect_hang_and_spacer() {
+fn cell_mapping_selection_and_paste_hit_respect_hang() {
     let mut lx = Lx::new();
     lx.resize(12, 20);
     lx.insert_str("- hello world!\n- next");
     assert_eq!(lx.offset_at_cell(1, 0), 8);
     assert_eq!(lx.offset_at_cell(1, 2), 8);
     assert_eq!(lx.offset_at_cell(1, 3), 9);
-    assert_eq!(lx.offset_at_cell(2, 4), 15);
+    assert_eq!(lx.offset_at_cell(2, 0), 15);
 
     lx.select_all();
     let (sel_start, sel_end) = lx.text_selection_range().expect("selection");
     assert!(!lx.selection_contains_cell(1, 0, sel_start..sel_end));
     assert!(!lx.selection_contains_cell(1, 1, sel_start..sel_end));
     assert!(lx.selection_contains_cell(1, 2, sel_start..sel_end));
-    assert!(!lx.selection_contains_cell(2, 0, sel_start..sel_end));
-    assert!(!lx.selection_contains_cell(2, 3, sel_start..sel_end));
-    assert!(lx.selection_contains_cell(3, 0, sel_start..sel_end));
+    assert!(lx.selection_contains_cell(2, 0, sel_start..sel_end));
 
     let tok = crate::app::paste::encode_pasted_text("one\ntwo");
     let mut chip_lx = Lx::new();
@@ -596,25 +571,16 @@ fn cell_mapping_selection_and_paste_hit_respect_hang_and_spacer() {
     assert!(chip_lx.paste_hit_at(1, 0).is_none());
     assert!(chip_lx.paste_hit_at(1, 1).is_none());
     assert!(chip_lx.paste_hit_at(1, 2).is_some());
-    let spacer_row = rows
-        .iter()
-        .position(|r| r.is_virtual())
-        .expect("spacer row");
-    assert!(chip_lx.paste_hit_at(spacer_row, 0).is_none());
 }
 
 #[test]
-fn plain_and_shell_modes_disable_list_hanging_indent_and_spacers() {
+fn plain_and_shell_modes_disable_list_hanging_indent() {
     let mut plain = Lx::plain();
     plain.resize(12, 20);
     plain.insert_str("- hello world!\n- next");
     let plain_rows = plain.visual_rows();
     assert_eq!(plain_rows.len(), 3);
-    assert!(
-        plain_rows
-            .iter()
-            .all(|row| !row.is_virtual() && row.hang == 0)
-    );
+    assert!(plain_rows.iter().all(|row| row.hang == 0));
     assert_eq!(
         &plain.input[plain_rows[0].start..plain_rows[0].end],
         "- hello worl"
@@ -627,11 +593,7 @@ fn plain_and_shell_modes_disable_list_hanging_indent_and_spacers() {
     assert!(shell.shell_mode());
     let shell_rows = shell.visual_rows();
     assert_eq!(shell_rows.len(), 3);
-    assert!(
-        shell_rows
-            .iter()
-            .all(|row| !row.is_virtual() && row.hang == 0)
-    );
+    assert!(shell_rows.iter().all(|row| row.hang == 0));
     assert_eq!(
         &shell.input[shell_rows[0].start..shell_rows[0].end],
         "- hello worl"

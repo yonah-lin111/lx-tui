@@ -33,7 +33,7 @@ impl Prompt {
         }
         let proj = self.projection();
         let (index, col) = self.cursor_visual_in(&rows);
-        if let Some(prev) = (0..index).rev().find(|&i| !rows[i].is_virtual()) {
+        if let Some(prev) = (0..index).rev().find(|&i| !rows[i].top_border) {
             let screen_col = col.saturating_add(usize::from(rows[index].hang));
             let target = rows[prev];
             let target_col = screen_col.saturating_sub(usize::from(target.hang));
@@ -56,7 +56,7 @@ impl Prompt {
         }
         let proj = self.projection();
         let (index, col) = self.cursor_visual_in(&rows);
-        if let Some(next) = ((index + 1)..rows.len()).find(|&i| !rows[i].is_virtual()) {
+        if let Some(next) = ((index + 1)..rows.len()).find(|&i| !rows[i].top_border) {
             let screen_col = col.saturating_add(usize::from(rows[index].hang));
             let target = rows[next];
             let target_col = screen_col.saturating_sub(usize::from(target.hang));

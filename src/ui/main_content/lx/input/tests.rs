@@ -508,7 +508,7 @@ fn permission_label_shows_auto_approve_suffix_and_degrades_when_narrow() {
 }
 
 #[test]
-fn input_draw_renders_list_hanging_indent_blank_spacer_and_hang_cursor() {
+fn input_draw_renders_list_hanging_indent_and_hang_cursor() {
     use crate::ui::main_content::lx::grid::Grid;
 
     let mut lx = Lx::new();
@@ -529,17 +529,8 @@ fn input_draw_renders_list_hanging_indent_blank_spacer_and_hang_cursor() {
         .collect();
     assert_eq!(cont_text, "world!");
 
-    // Row 2 (y = 3) is virtual spacer: entire row stays blank.
-    for x in box_rect.x..box_rect.right() {
-        assert_eq!(
-            grid.cell(x, 3).ch,
-            ' ',
-            "spacer row must stay blank at x={x}"
-        );
-    }
-
-    // Row 3 (y = 4) renders next list item "- next".
-    let next_text: String = (0..6).map(|dx| grid.cell(content_x + dx, 4).ch).collect();
+    // Row 2 (y = 3) renders next list item "- next" directly without a virtual blank row.
+    let next_text: String = (0..6).map(|dx| grid.cell(content_x + dx, 3).ch).collect();
     assert_eq!(next_text, "- next");
 
     // Cursor x includes hang (2) + "wor" (3) = content_x + 5.

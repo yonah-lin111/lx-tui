@@ -178,9 +178,6 @@ pub(super) fn draw(
                 );
             }
         }
-        if row.spacer {
-            continue;
-        }
         paint_line(
             grid,
             content_x,

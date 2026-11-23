@@ -261,7 +261,6 @@ impl Lx {
                         rows.push(LxRow {
                             start: row_start,
                             end: absolute,
-                            spacer: false,
                             hang: 0,
                         });
                         row_start = absolute;
@@ -272,7 +271,6 @@ impl Lx {
                 rows.push(LxRow {
                     start: row_start,
                     end: line_end,
-                    spacer: false,
                     hang: 0,
                 });
                 line_start = line_end + 1;
@@ -281,7 +279,6 @@ impl Lx {
         }
         let masked = mask_pasted_text(&self.input);
         let fences = wrap::fence_lines(&masked);
-        let mut prev_list = wrap::ListWrapMeta::default();
         for segment in proj_text.split('\n') {
             let line_end = line_start + segment.len();
             let raw_line = proj.raw_line_of_display(line_start);
@@ -292,24 +289,14 @@ impl Lx {
             let allow_list = !in_fence && !in_expanded_chip;
             let word_wrap = !in_fence && !in_expanded_chip;
             let meta = wrap::list_wrap_meta(segment, width, allow_list);
-            if wrap::should_insert_list_spacer(prev_list, meta) {
-                rows.push(LxRow {
-                    start: line_start,
-                    end: line_start,
-                    spacer: true,
-                    hang: 0,
-                });
-            }
             let slices = wrap::wrap_segment(line_start, segment, width, meta, word_wrap);
             for slice in slices {
                 rows.push(LxRow {
                     start: slice.start,
                     end: slice.end,
-                    spacer: false,
                     hang: slice.hang,
                 });
             }
-            prev_list = meta;
             line_start = line_end + 1;
         }
         rows
@@ -326,9 +313,6 @@ impl Lx {
         let disp_cursor = proj.raw_to_display(self.cursor);
         let disp_text = proj.text();
         for (index, row) in rows.iter().enumerate() {
-            if row.is_virtual() {
-                continue;
-            }
             if disp_cursor < row.start {
                 return (index, usize::from(row.hang));
             }
@@ -341,7 +325,7 @@ impl Lx {
             if disp_cursor == row.end {
                 let continues = rows
                     .get(index + 1)
-                    .is_some_and(|next| !next.is_virtual() && next.start == row.end);
+                    .is_some_and(|next| next.start == row.end);
                 if !continues {
                     return (
                         index,
@@ -350,10 +334,7 @@ impl Lx {
                 }
             }
         }
-        let index = rows
-            .iter()
-            .rposition(|row| !row.is_virtual())
-            .unwrap_or_else(|| rows.len().saturating_sub(1));
+        let index = rows.len().saturating_sub(1);
         rows.get(index).map_or((0, 0), |row| {
             (
                 index,
@@ -366,7 +347,7 @@ impl Lx {
     pub fn paste_hit_at(&self, row: usize, col: u16) -> Option<ChipHit> {
         let rows = self.visual_rows();
         let visual = *rows.get(row)?;
-        if visual.is_virtual() || col < visual.hang {
+        if col < visual.hang {
             return None;
         }
         let proj = self.projection();
@@ -394,9 +375,6 @@ impl Lx {
         let proj = self.projection();
         let index = row.min(rows.len() - 1);
         let visual = rows[index];
-        if visual.is_virtual() {
-            return visual.start;
-        }
         let col = col.saturating_sub(visual.hang);
         let slice = &proj.text()[visual.start..visual.end];
         let mut cell = 0;
@@ -493,7 +471,7 @@ impl Lx {
         let Some(visual) = rows.get(row).copied() else {
             return false;
         };
-        if visual.is_virtual() || col < visual.hang {
+        if col < visual.hang {
             return false;
         }
         let proj = self.projection();

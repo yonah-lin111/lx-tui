@@ -250,17 +250,8 @@ pub struct Lx {
 pub struct LxRow {
     pub start: usize,
     pub end: usize,
-    /// 是否为多行列表项后的纯视觉呼吸空行（不对应可编辑文本，`start == end`）。
-    pub spacer: bool,
     /// 续行相对内容起点的悬挂缩进列数（首行与非列表行恒为 0）。
     pub hang: u16,
-}
-
-impl LxRow {
-    /// 是否为纯视觉虚拟行（列表呼吸空行），导航/光标/选区均跳过。
-    pub fn is_virtual(self) -> bool {
-        self.spacer
-    }
 }
 
 /// 在途路径粘贴：参照面板与占位插入现场。

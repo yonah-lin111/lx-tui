@@ -157,7 +157,7 @@ impl Prompt {
     pub fn paste_hit_at_content(&self, content_row: usize, col: u16) -> Option<ChipHit> {
         let rows = self.visual_rows();
         let visual = *rows.get(content_row)?;
-        if visual.is_virtual() {
+        if visual.top_border {
             return None;
         }
         let proj = self.projection();

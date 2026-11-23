@@ -25,7 +25,6 @@ fn new_prompt_is_empty_with_single_row() {
             start: 0,
             end: 0,
             top_border: false,
-            spacer: false,
             hang: 0,
         }]
     );
@@ -102,7 +101,6 @@ fn wraps_long_lines_at_content_width() {
                 start: 0,
                 end: 4,
                 top_border: false,
-                spacer: false,
                 hang: 0,
             },
             VisualRow {
@@ -110,7 +108,6 @@ fn wraps_long_lines_at_content_width() {
                 start: 4,
                 end: 5,
                 top_border: false,
-                spacer: false,
                 hang: 0,
             },
         ]
@@ -129,7 +126,6 @@ fn wide_chars_are_never_split_across_rows() {
                 start: 0,
                 end: 6,
                 top_border: false,
-                spacer: false,
                 hang: 0,
             },
             VisualRow {
@@ -137,7 +133,6 @@ fn wide_chars_are_never_split_across_rows() {
                 start: 6,
                 end: 9,
                 top_border: false,
-                spacer: false,
                 hang: 0,
             },
         ]

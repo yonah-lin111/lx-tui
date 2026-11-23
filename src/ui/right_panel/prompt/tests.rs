@@ -1410,7 +1410,7 @@ fn selection_reverse_keeps_inline_code_foreground() {
 }
 
 #[test]
-fn template_block_renders_list_hanging_indent_and_spacer_with_continuous_left_bar() {
+fn template_block_renders_list_hanging_indent_with_continuous_left_bar() {
     let area = Rect::new(0, 0, 24, 10);
     let text = concat!(
         "&&& addTemplate --start\n",
@@ -1441,20 +1441,9 @@ fn template_block_renders_list_hanging_indent_and_spacer_with_continuous_left_ba
     let cont_text: String = (3..8).map(|x| buf[(x, 3)].symbol()).collect();
     assert_eq!(cont_text, "delta");
 
-    // y = 4: 列表项间呼吸空行：左侧粉条不断，其余列为空白
+    // y = 4: 下一条列表项 "- next item" 紧随其后（无虚拟空行）
     assert_eq!(buf[(0, 4)].symbol(), text::PROMPT_BLOCK_BAR);
-    assert_eq!(buf[(0, 4)].fg, style::LX_PINK);
-    for x in 1..area.width {
-        assert_eq!(
-            buf[(x, 4)].symbol(),
-            " ",
-            "spacer row x={x} should be blank"
-        );
-    }
-
-    // y = 5: 下一条列表项 "- next item"
-    assert_eq!(buf[(0, 5)].symbol(), text::PROMPT_BLOCK_BAR);
-    let next_text: String = (1..12).map(|x| buf[(x, 5)].symbol()).collect();
+    let next_text: String = (1..12).map(|x| buf[(x, 4)].symbol()).collect();
     assert_eq!(next_text, "- next item");
 
     // 块按钮仍准确落在起始行 (y = 1) 上。
