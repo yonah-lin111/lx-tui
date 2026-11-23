@@ -1,6 +1,6 @@
 # Prompt 模板字段/命令背景与 Todo `/` 类型面板：设计文档
 
-- 状态：**全部实现与 Review P0–P3 整改已完成（整改提交 `53f6b923`，待合入 `dev`）**
+- 状态：**已合并入 `dev`（合并提交 `2ff7d61b`，特性提交 `39e11a65..c78fb0df`，2026-11-23），Review P0–P3 全部清零，工作树与分支已移除**
 - 关联任务：`docs/feature/prompt-field-bg-todo-slash/task.md`
 - 审查报告：`docs/feature/prompt-field-bg-todo-slash/review.md`
 - 日期：2026-11-23

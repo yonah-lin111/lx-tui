@@ -2,7 +2,7 @@
 
 > 审查对象：worktree `.worktrees/prompt-field-bg-todo-slash`（分支 `feat/prompt-field-bg-todo-slash`，审查基线 `956503fa..d2085515`，代码整改提交 `53f6b923`）
 > 审查状态：**全部 P0–P3 共 8 项审查问题已完成修复、文档同步与精准回归验证**
-> 合并状态：待用户实机目测确认后决定是否合入 `dev`
+> 合并状态：**已合并入 `dev`（合并提交 `2ff7d61b`，特性提交 `39e11a65..c78fb0df`，2026-11-23），冲突仅涉及 `docs/standards/tui-design-requirements.md`（保留 `dev` 代码块右对齐头与本特性编辑器/Todo 规格），主工作区合并后 `cargo fmt`、`clippy` 及 12 组精准集成/单元测试（含 `web_assets` 9 passed、`prompt_template_commands` 6 passed）全部复验通过；工作树、分支与隔离库已移除**
 > 关联文档：`docs/feature/prompt-field-bg-todo-slash/design.md`、`docs/feature/prompt-field-bg-todo-slash/task.md`
 > 审查维度：集成测试契约、WCAG 2.1 对比度与明暗终端可读性、词法边界与共享消费端（`lx::input` / `file_diff`）、Todo `/` 触发防误触与撤销快照、文档代码一致性及项目开发规范（生产 ≤1000 行 / 测试 ≤1500 行、零 `unwrap()`、全英文 UI、`app/`/`ui/` 边界）
 

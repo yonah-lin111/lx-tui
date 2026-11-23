@@ -1,6 +1,6 @@
 # Prompt 模板字段/命令背景与 Todo `/` 类型面板实施任务
 
-- 状态：**Phase 1–5 全部完成（worktree `.worktrees/prompt-field-bg-todo-slash`，分支 `feat/prompt-field-bg-todo-slash`，Review P0–P3 整改提交 `53f6b923`，精准验证全绿，待合入 `dev`）**
+- 状态：**已随 `feat/prompt-field-bg-todo-slash` 合并入 `dev`（合并提交 `2ff7d61b`，特性提交 `39e11a65..c78fb0df`，2026-11-23），Review P0–P3 整改完成，合并后精准复验全绿，工作树与分支已移除**
 - 关联设计：`docs/feature/prompt-field-bg-todo-slash/design.md`
 - 审查报告：`docs/feature/prompt-field-bg-todo-slash/review.md`
 - 日期：2026-11-23
