@@ -1,11 +1,13 @@
-# Todo 快捷作用域切换按钮与 Prompt Recent 空页过滤设计
+# Todo 快捷作用域切换按钮、Prompt Recent 空页过滤与 Move Todo 来源标注设计
 
-- 状态：**已在 worktree 完成实现与校验（待合并）**
+- 状态：**已在 worktree 完成实现、Review 整改（P1–P3 全部清零）与校验（待合并）**
 - 关联任务：`docs/feature/todo-scope-buttons-and-prompt-recent-filter/task.md`
+- 审查报告：`docs/feature/todo-scope-buttons-and-prompt-recent-filter/review.md`
 - 日期：2026-11-23
 - 范围：
-  - **Part A（Todo 工具栏快捷切换）**：`src/app/tooltip.rs`、`src/app/update/todo.rs`、`src/ui/text/todo.rs`、`src/ui/text/tooltip.rs`、`src/ui/tooltip.rs`、`src/ui/right_panel/todo.rs` 及对应测试
-  - **Part B（Prompt Recent 空页过滤）**：`src/app/prompt/recent.rs`、`src/app/update/prompt/recent.rs`、`src/app/update/prompt/mod.rs`、`src/app/update/prompt/save.rs`、`src/app/update/editor.rs`、`src/app/update/pane.rs`、`src/ui/right_panel/prompt/frame.rs`、`src/event/mouse/press.rs` 及对应测试
+  - **Part A（Todo 工具栏快捷切换）**：`src/app/tooltip.rs`、`src/app/update/todo.rs`、`src/ui/text/todo.rs`、`src/ui/text/tooltip.rs`、`src/ui/tooltip.rs`、`src/ui/right_panel/todo.rs`、`src/event/mouse/press.rs` 及对应测试
+  - **Part B（Prompt Recent 空页过滤）**：`src/app/prompt/recent.rs`、`src/app/update/prompt/recent.rs`、`src/app/update/prompt/mod.rs`、`src/app/update/prompt/save.rs`、`src/app/update/editor.rs`、`src/app/update/menu/paste.rs`、`src/app/update/pane.rs`、`src/ui/right_panel/prompt/frame.rs`、`src/event/mouse/press.rs` 及对应测试
+  - **Part C（Move Todo 弹窗来源标注）**：`src/app/overlay.rs`、`src/app/update/todo/move_dialog.rs`、`src/ui/text/todo.rs`、`src/ui/overlay/move_todo.rs` 及对应测试
 
 ---
 
@@ -59,6 +61,7 @@
 | Q3 | Todo 窄屏降级顺序 | 单调递减：**先藏 `[sort]` → 再成对藏掉 `[global] [cur]` → 再藏 `[+]` → 永不丢 `[≡]`**（阈值：全显 ≥29 列、藏 `[sort]` ≥22 列、藏 `[global][cur]` ≥7 列、保底 `[≡]` ≥3 列） |
 | Q4 | Prompt Recent 空页判定口径 | 统一按 **`content.trim().is_empty()`** 判定；纯空或仅含空白/换行/制表符的页不进入 `recent`；仍保留未删除模板块（`&&& ...`）或其他可见文本的页正常进入 `recent` |
 | Q5 | 空页过滤生效时机与作用范围 | 在 `recent_page_rows` / `recent_page_count` 投影层按实时正文统一过滤：历史空页自动隐藏（无需改库）；删掉模板块变空后**立即**从 `recent` 消失并同步抽屉高度/选中项，空正文仍正常落库保存；Prompt 底部 `recent` 抽屉、高度/滚动条计算与 Agents `Edit title` 弹窗全处一致 |
+| Q6 | Move Todo 弹窗来源工作区展示 | 内联于弹窗标题行：**`Move todo · from <scope>`**（`Move todo` 粗体、` · from ` 压暗、`<scope>` 强调色），复用 `todo_scope_label`，不增加弹窗高度；超宽按显示列截断 `<scope>`，短屏（`< 6` 行）跳过标题避免与搜索框重叠 |
 
 ---
 
@@ -69,7 +72,8 @@
 1. Todo 面板在待办列表模式（`TodoViewMode::Items`）下，在 `[≡]` 右侧提供 `[global]` 与 `[cur]` 两个一键切换作用域的快捷按钮，并支持悬停 Tooltip 与精确窄屏降级。
 2. Todo 面板在作用域列表模式（`TodoViewMode::ScopeList`）下自动隐藏 `[global]` 与 `[cur]`（不绘制、不命中、不注册 Tooltip）。
 3. Prompt 的 `recent` 列表及其计数在实时态与持久化态下均严格排除空页（`content.trim().is_empty()`），解决“新建空页”和“添加模板块后删除”仍占据 `recent` 的问题。
-4. 实时删除/清理模板块或撤销/重做导致当前页在空 ↔ 非空之间切换时，展开中的 `recent` 抽屉立即同步选中项、滚动条与高度，不出现幽灵行或高度滞后。
+4. 实时删除/清理模板块、斜杠命令清空、解包空白粘贴芯片或撤销/重做导致当前已入库页在空 ↔ 非空之间切换时，展开中的 `recent` 抽屉立即同步选中项、滚动条与高度，不出现幽灵行或高度滞后。
+5. `Move todo` 移动弹窗在标题行明确注明当前待移动条目所属作用域（`Move todo · from <scope>`），并在历史工作区/git 元数据异步回流时自动刷新来源名称。
 
 ### 2.2 非目标
 
@@ -399,7 +403,16 @@ pub fn apply_todo_button(state: &mut AppState, button: TodoButton) -> bool {
         TodoButton::List => toggle_todo_scope_list(state),
         TodoButton::Global => {
             if state.todo.active_scope().is_global() {
-                false
+                if *state.todo.scope_mode()
+                    == crate::app::state::todo::TodoScopeMode::PinnedGlobal
+                {
+                    false
+                } else {
+                    state
+                        .todo
+                        .set_scope_mode(crate::app::state::todo::TodoScopeMode::PinnedGlobal);
+                    true
+                }
             } else {
                 enter_todo_scope(state, crate::app::state::todo::TodoScope::Global)
             }
@@ -408,10 +421,17 @@ pub fn apply_todo_button(state: &mut AppState, button: TodoButton) -> bool {
             let Some(target) = current_workspace_todo_scope(state) else {
                 return changed;
             };
-            if *state.todo.active_scope() == target
-                && *state.todo.scope_mode() == crate::app::state::todo::TodoScopeMode::FollowWorkspace
-            {
-                false
+            if *state.todo.active_scope() == target {
+                if *state.todo.scope_mode()
+                    == crate::app::state::todo::TodoScopeMode::FollowWorkspace
+                {
+                    false
+                } else {
+                    state
+                        .todo
+                        .set_scope_mode(crate::app::state::todo::TodoScopeMode::FollowWorkspace);
+                    true
+                }
             } else {
                 enter_todo_scope(state, target)
             }
@@ -666,28 +686,35 @@ pub fn prompt_recent_count(state: &AppState) -> usize {
 #### 4.3.1 问题场景回放
 
 当底部 `recent` 抽屉处于**展开状态**时，用户仍可以：
-1. 点击上方编辑区中模板块的 `[delete]` / `[clean]` 按钮（`src/event/mouse/hit.rs:657-665` → `update::delete_template_block` / `clean_template_block`）或补充块的 `[delete]` / `[clean]` 按钮；
+1. 点击上方编辑区中模板块的 `[delete]` / `[clean]` 按钮（`src/event/mouse/hit.rs:646-666` → `update::delete_template_block` / `clean_template_block`）或补充块的 `[delete]` / `[clean]` 按钮（`src/event/mouse/hit.rs:686-709`）；
 2. 点击顶部工具栏的 `[←]` Undo / `[→]` Redo 按钮（`src/event/mouse/press.rs:703-704`）；
-3. 自动保存定时器触发 `commit_prompt_buffer`（`src/app/update/prompt/save.rs:26-110`）。
+3. 通过重新激活的 `/` 命令面板鼠标点选清空指令（`select_slash`）或右键解包纯空白粘贴芯片（`activate_paste_menu` 的 `UnwrapPasteTag`）；
+4. 自动保存定时器触发 `commit_prompt_buffer`（`src/app/update/prompt/save.rs:26-110`）。
 
-若上述操作让当前正在编辑的已入库页从**非空变为纯空**（如删掉唯一的模板块），或从**纯空变为非空**（如点 `[←]` 撤销删除把模板块恢复回来），`recent` 列表长度会实时 ±1。此时必须同步两件事：
+若上述操作让当前正在编辑的**已入库正式条目页**（`PromptEditing::Item(_)` + `PromptPageId::Saved(_)`；`Temp` 临时提示词永不进入 `recent`，不触发无效重算）从**非空变为纯空**（如删掉唯一的模板块），或从**纯空变为非空**（如点 `[←]` 撤销删除把模板块恢复回来），`recent` 列表长度会实时 ±1。此时必须同步两件事：
 - 调用 `sync_prompt_recent_selection(state, recent_target)`，更新 `recent_active`、`recent_scroll` 与 `prompt_recent_hover`（如果减到 0 条，自动清成 `None` / `0` 并展示空态）；
 - 置 `state.prompt_resize_pending = true`，让事件循环在下一帧渲染前运行 `resize_panes` 重算抽屉高度与 `recent_visible`（例如从 3 条缩成 2 条，或从 1 条缩成空态 2 行，避免高度与可见条数滞后）。
 
-#### 4.3.2 关键代码：`src/app/update/editor.rs`
+#### 4.3.2 关键代码：`src/app/update/editor.rs` 与 `src/app/update/menu/paste.rs`
 
-新增紧凑私有辅助函数与工具栏撤销/重做更新入口：
+新增紧凑同步辅助函数与工具栏撤销/重做更新入口：
 
 ```rust
-/// 编辑器实时正文变化后，若当前页在空 ↔ 非空之间切换且 recent 抽屉已展开，
-/// 立即同步抽屉选中/滚动并请求按新条数重算抽屉高度。
-fn sync_recent_after_live_edit(
+/// 编辑器实时正文变化后，若当前已入库条目页在空 ↔ 非空之间切换且 recent 抽屉已展开，
+/// 立即同步抽屉选中/滚动并请求按新条数重算抽屉高度（`Temp` 不进入 recent，直接跳过）。
+pub(super) fn sync_recent_after_live_edit(
     state: &mut AppState,
     before_blank: bool,
     recent_target: Option<(i64, crate::app::prompt::PromptPageId)>,
 ) {
     let after_blank = state.prompt.text().trim().is_empty();
     if before_blank == after_blank || !super::prompt::prompt_recent_open(state) {
+        return;
+    }
+    if !matches!(
+        current_editing_page_key(state),
+        Some((_, PromptEditing::Item(_), crate::app::prompt::PromptPageId::Saved(_)))
+    ) {
         return;
     }
     super::prompt::sync_prompt_recent_selection(state, recent_target);
@@ -708,54 +735,40 @@ fn edit_prompt_with_recent_sync(
     changed
 }
 
-/// 清理模板块内未填写的空项（单步撤销）；返回是否产生变更。
-pub fn clean_template_block(state: &mut AppState, start_line: usize) -> bool {
-    edit_prompt_with_recent_sync(state, |state| state.prompt.clean_template_block(start_line))
-}
-
-/// 删除整个模板块（单步撤销）；返回是否产生变更。
-pub fn delete_template_block(state: &mut AppState, start_line: usize) -> bool {
-    edit_prompt_with_recent_sync(state, |state| state.prompt.delete_template_block(start_line))
-}
-
-/// 清理补充块内未填写的空项（单步撤销）；返回是否产生变更。
-pub fn clean_supple_block(state: &mut AppState, start_line: usize) -> bool {
-    edit_prompt_with_recent_sync(state, |state| state.prompt.clean_supple_block(start_line))
-}
-
-/// 删除整个补充块（单步撤销）；返回是否产生变更。
-pub fn delete_supple_block(state: &mut AppState, start_line: usize) -> bool {
-    edit_prompt_with_recent_sync(state, |state| state.prompt.delete_supple_block(start_line))
-}
-
-/// 工具栏 `[←]` 撤销按钮：撤销编辑器并在空 ↔ 非空切换时同步 recent 抽屉。
+/// 工具栏 `[←]` 撤销按钮：撤销编辑器、清理 Prompt 选区、按撤销口径对齐绑定 Todo 并同步 recent 抽屉。
 pub fn undo_prompt_editor(state: &mut AppState) -> bool {
-    let prev_status = state.prompt.first_template_status();
     let changed = edit_prompt_with_recent_sync(state, |state| {
         let before = state.prompt.revision();
         state.prompt.undo();
         state.prompt.revision() != before
     });
     if changed {
-        super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+        if super::prompt_selection_range(state).is_some() {
+            clear_selection(state);
+        }
+        super::prompt::sync_bound_todo_for_undo(state);
     }
     changed
 }
 
-/// 工具栏 `[→]` 重做按钮：重做编辑器并在空 ↔ 非空切换时同步 recent 抽屉。
+/// 工具栏 `[→]` 重做按钮：重做编辑器、清理 Prompt 选区、按撤销口径对齐绑定 Todo 并同步 recent 抽屉。
 pub fn redo_prompt_editor(state: &mut AppState) -> bool {
-    let prev_status = state.prompt.first_template_status();
     let changed = edit_prompt_with_recent_sync(state, |state| {
         let before = state.prompt.revision();
         state.prompt.redo();
         state.prompt.revision() != before
     });
     if changed {
-        super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+        if super::prompt_selection_range(state).is_some() {
+            clear_selection(state);
+        }
+        super::prompt::sync_bound_todo_for_undo(state);
     }
     changed
 }
 ```
+
+> 同理，`clean_template_block`、`delete_template_block`、`clean_supple_block`、`delete_supple_block` 均经 `edit_prompt_with_recent_sync` 包装；`apply_editor`、`select_slash` 与 `src/app/update/menu/paste.rs` 的 `MenuCommand::UnwrapPasteTag` 分支均在原地编辑变更后调用 `sync_recent_after_live_edit`。
 
 #### 4.3.3 关键代码：`src/event/mouse/press.rs` 与 `src/app/update/prompt/save.rs`
 
@@ -809,14 +822,16 @@ pub fn redo_prompt_editor(state: &mut AppState) -> bool {
 | Todo 处于 `ScopeList` 模式 | `[global]` / `[cur]` 不渲染、不命中、不注册 Tooltip、`todo_button_enabled` 返回 `false` | `toolbar_visibility` 对 `ScopeList` 直接置 `scopes = false`；`todo_button_enabled` 校验 `items_view` |
 | Todo 面板从 29 列缩到 21 列 | `[sort]` 在 <29 列先隐藏；`[global]`/`[cur]` 在 <22 列成对隐藏，`[sort]` 不会反弹 | `toolbar_visibility` 严格阶梯分支 |
 | 右侧面板启用 `[pin]` 钉住工作区 A，此时侧栏切到工作区 B | `[cur]` 代表 `state.prompt_workspace()`（即工作区 A）；在 Global 下点 `[cur]` 回到工作区 A | 复用 `desired_workspace_scope(state)`，与 Todo 其余作用域逻辑完全同源 |
-| 当前工作区无路径（占位工作区） | `[cur]` 置灰不可点，点击不聚焦、不置脏；`[global]` 高亮 | `current_workspace_todo_scope` 返回 `None`，`todo_button_enabled` 返回 `false` |
-| 正在编辑 Todo 时点当前已激活的 `[global]` 或 `[cur]` | 不提交/不中断当前编辑，不重置选区与滚动 | `apply_todo_button` 判断已在目标态时短路返回 `false` |
+| 当前工作区无路径（占位工作区） | `[cur]` 置灰不可点，未聚焦时点击也不聚焦、不置脏；`[global]` 高亮，点击后切为 `PinnedGlobal` 不打断编辑 | `current_workspace_todo_scope` 返回 `None`，`press.rs` 按 `todo_button_enabled` 门控 `focus_todo_from_click`，`apply_todo_button` 同作用域仅调 `set_scope_mode` |
+| 正在编辑 Todo 时点当前已激活的 `[global]` 或 `[cur]`（含 `ExplicitWorkspace(cur)`） | 不提交/不中断当前编辑，不重置选区与滚动；若 `scope_mode` 尚未对齐则原地切为 `PinnedGlobal` / `FollowWorkspace` | `apply_todo_button` 同作用域直接原地 `set_scope_mode`，不走 `enter_todo_scope` |
 | 正在编辑 Todo 时点另一个作用域按钮 | 先提交当前编辑，再平滑切换作用域 | 调用 `enter_todo_scope`（内部先 `commit_todo_edit`） |
 | Prompt 页仅含空格/空行/制表符（如删掉模板块残留 `"\n  \n"`） | 视为“空 prompt”，不进入 `recent` | `content.trim().is_empty()` |
 | Prompt 页插入模板块后未等 800ms 自动保存立即删掉 | 删掉瞬间从 `recent` 消失；因内存页仍为空且 `!pending`，自动保存甚至无需空转写库 | `recent_page_rows` 读实时正文 + `commit_prompt_buffer` 原有等值短路 |
 | Prompt 页插入模板块 → 等待自动保存 → 再删除模板块 | 删块瞬间从 `recent` 消失；若 `recent` 抽屉开着则同步选中并触发 `prompt_resize_pending`；800ms 后空串正常落库，重启后依然为空且不在 `recent` | `delete_template_block` 调 `edit_prompt_with_recent_sync` + `commit_prompt_buffer` 照常落库 |
 | 抽屉打开时全部页被删空（`recent` 从 1 条变 0 条） | `recent_active` 清为 `None`、`recent_scroll` 清为 `0`、抽屉收缩为空态 2 行并显示 `no recent pages` | `sync_prompt_recent_selection` + `prompt_resize_pending = true` + `prompt_split` 使用实时 `recent_page_count` |
+| 抽屉打开时编辑 `Temp` 临时提示词空 ↔ 非空切换 | 不触发无意义的 `sync_prompt_recent_selection` 与 `prompt_resize_pending` | `sync_recent_after_live_edit` 守卫 `PromptEditing::Item(_) + PromptPageId::Saved(_)` |
 | 侧栏 Agents `Edit title` 弹窗读取 recent 候选 | 不出现空白页 | 共享 `prompt_recent_rows_for_workspace` → `recent_page_rows` |
+| `Move todo` 弹窗短屏（`height == 4 \| 5`）或来源名含控制字符/超长 CJK | 短屏跳过标题避免覆盖搜索框；控制字符映射空格不换行；超长名仅截断 `<scope>` 不压右边框 | `render_title` 守卫 `shell.area.height < 6` + `c.is_control()` 归一化 + `text::ellipsize_width` |
 | 既有测试中使用 `""` 造测试页验证 recent | 2 个单元测试假设空页进入 recent，需同步更新测试夹具为非空正文并补充空页排除测试 | 见第 6 节影响测试清单 |
 
 ---
@@ -826,46 +841,97 @@ pub fn redo_prompt_editor(state: &mut AppState) -> bool {
 ### 6.1 生产代码改动文件
 
 1. `src/app/tooltip.rs`：`TodoButton` 新增 `Global`、`Current`
-2. `src/ui/text/todo.rs`：新增 `TODO_GLOBAL_LABEL`、`TODO_CURRENT_LABEL`、`TODO_TOOLTIP_GLOBAL`、`TODO_TOOLTIP_CURRENT`
+2. `src/ui/text/todo.rs`：新增 `TODO_GLOBAL_LABEL`、`TODO_CURRENT_LABEL`、`TODO_TOOLTIP_GLOBAL`、`TODO_TOOLTIP_CURRENT`、`MOVE_TODO_FROM_PREFIX`
 3. `src/ui/text/tooltip.rs`：`tooltip_hint` 补全 `TodoButton::Global`、`TodoButton::Current`
 4. `src/ui/tooltip.rs`：`targets()` 登记 `TodoButton::Global`、`TodoButton::Current`
-5. `src/app/update/todo.rs`：新增 `current_workspace_todo_scope`、`todo_button_active`，更新 `todo_button_enabled`、`apply_todo_button`
+5. `src/app/update/todo.rs`：新增 `current_workspace_todo_scope`、`todo_button_active`，更新 `todo_button_enabled`、`apply_todo_button`（含同作用域原地 `set_scope_mode`）
 6. `src/ui/right_panel/todo.rs`：重构工具栏几何为 `ToolbarVisibility` + 5 按钮布局，更新 `render_toolbar` 渲染与 `[rec]` 同款高亮样式
 7. `src/app/prompt/recent.rs`：新增 `has_recent_content` / `effective_page_content`，更新 `recent_page_rows` 与 `recent_page_count(panel, live)`
 8. `src/app/update/prompt/recent.rs`：新增 `prompt_live_editor`、`prompt_recent_count`
 9. `src/app/update/pane.rs`：`resize_panes` 改为调用 `super::prompt::prompt_recent_count(state)`
 10. `src/app/update/prompt/mod.rs`：`clamp_prompt_list_scroll` 改为调用 `recent::prompt_recent_count(state)`
 11. `src/ui/right_panel/prompt/frame.rs`：`prompt_split` 改为传入 `live_editor(state)` 给 `recent_page_count`
-12. `src/app/update/editor.rs`：新增 `sync_recent_after_live_edit` / `edit_prompt_with_recent_sync` / `undo_prompt_editor` / `redo_prompt_editor`，接入模板块与补充块删除/清理
-13. `src/event/mouse/press.rs`：Prompt 工具栏 `Undo` / `Redo` 改调 `update::undo_prompt_editor` / `redo_prompt_editor`
-14. `src/app/update/prompt/save.rs`：`commit_prompt_buffer` 在空 ↔ 非空切换且 `recent_open` 时置 `state.prompt_resize_pending = true`
+12. `src/app/update/editor.rs`：新增 `sync_recent_after_live_edit`（含 `Item + Saved` 守卫）/ `edit_prompt_with_recent_sync` / `undo_prompt_editor` / `redo_prompt_editor`（清 Prompt 选区 + `sync_bound_todo_for_undo`），接入 `apply_editor`、`select_slash` 及模板块/补充块删清
+13. `src/app/update/menu/paste.rs`：`activate_paste_menu` 的 `UnwrapPasteTag` 分支接入 `sync_recent_after_live_edit`
+14. `src/event/mouse/press.rs`：Prompt 工具栏 `Undo` / `Redo` 改调 `update::undo_prompt_editor` / `redo_prompt_editor`；Todo 工具栏禁用按钮点击门控 `focus_todo_from_click`
+15. `src/app/update/prompt/save.rs`：`commit_prompt_buffer` 在空 ↔ 非空切换且 `recent_open` 时置 `state.prompt_resize_pending = true`
+16. `src/app/overlay.rs`：`MoveTodoDialog` 新增 `source_label: String`
+17. `src/app/update/todo/move_dialog.rs`：`open_move_todo_dialog` 经 `todo_scope_label` 填充 `source_label`，`refresh_move_todo_targets` 在历史/git 刷新回流时同步更新 `source_label`
+18. `src/ui/overlay/move_todo.rs`：改用 `widgets::modal::render_plain` + 自绘 `render_title` 渲染 `Move todo · from <scope>`（`height >= 6` 守卫、控制字符归一化、显示列截断、窄屏退化）
 
 ### 6.2 受影响的既有测试与新增回归测试
 
 - **必须适配的既有测试**：
-  1. `src/ui/right_panel/todo/tests.rs`：`toolbar_puts_list_on_left_and_actions_on_right`、`toolbar_drops_sort_then_new_keeping_list`（更新为新 4 档阈值 29/22/7/3 与 5 按钮集合）、`button_hit_matches_button_rect_boundaries`（覆盖 `[≡]`/`[global]`/`[cur]`/`[+]`/`[sort]` 及间隔空档，`ScopeList` 下隐藏全部 4 个非 `List` 按钮）
+  1. `src/ui/right_panel/todo/tests.rs`：`toolbar_puts_list_on_left_and_actions_on_right`、`toolbar_drops_sort_then_new_keeping_list`（覆盖内宽 38/29/28/22/21/7/6/3 与 `ScopeList`）、`button_hit_matches_button_rect_boundaries`（覆盖全部 5 个按钮边界与间隔空档）
   2. `src/ui/right_panel/tests.rs`：`todo_panel_renders_toolbar_and_placeholder` 补充 `[global]` 与 `[cur]` 的渲染文案与样式断言
   3. `src/ui/text/todo/tests.rs`：`todo_buttons_are_ascii_words` 与 `todo_tooltips_are_non_empty_ascii` 补入新常量
   4. `src/ui/right_panel/todo/scope_list/tests.rs`：`scope_list_tooltips_and_bottom_border_switch_between_views` 补入 `Global`/`Current` 在 `Items` 下可见、在 `ScopeList` 下不可见断言
-  5. `src/app/prompt/recent/tests.rs`：`rows_are_capped_at_twenty` 与 `count_includes_only_saved_pages` 原本使用 `""` 作为页正文，需改为非空正文并同步 `recent_page_count(&panel, None)` 签名
+  5. `src/app/prompt/recent/tests.rs`：`rows_are_capped_at_twenty` 与 `count_includes_only_saved_pages` 改为非空正文并适配 `recent_page_count(&panel, None)` 签名
+  6. `src/app/overlay/tests.rs`、`src/ui/overlay/move_todo/tests.rs`：适配 `MoveTodoDialog::new` 新增的 `source_label` 参数
 - **新增核心回归测试**：
-  1. Todo 工具栏样式与切换测试（`src/app/update/todo/tests.rs` + `src/ui/right_panel/todo/tests.rs` + `src/event/tests/todo.rs`）：
+  1. Todo 工具栏样式、状态机与事件测试（`src/app/update/todo/tests.rs` + `src/ui/right_panel/todo/tests.rs` + `src/event/tests/todo_scope.rs`）：
      - `[cur]` / `[global]` 高亮随 `active_scope` 切换（当前工作区 / 全局 / 第 3 工作区 / 无路径占位工作区置灰禁用）；
-     - 鼠标点击 `[global]` / `[cur]` 切换作用域，重复点击已激活按钮不中断编辑；
-     - `ScopeList` 模式下点击原 `[global]` / `[cur]` 坐标不触发切换。
-  2. Prompt Recent 空页过滤与模板块删除测试（`src/app/prompt/recent/tests.rs` + `src/app/update/prompt/recent/tests.rs` + `src/event/tests/prompt_recent.rs`）：
-     - 空串与纯空白页不进入 `recent_page_rows` 与 `recent_page_count`；
-     - 保留未删除模板块的页正常进入 `recent`；
-     - 完整模拟“添加模板块 → 自动保存落库 → 删除模板块”流程：删块瞬间从 `recent` 消失、`prompt_resize_pending` 置位、再次落库后重启模型仍不进入 `recent`；点击 `[←]` Undo 恢复模板块后重新进入 `recent`；
+     - 无路径工作区点 `[global]` 原地钉住 `PinnedGlobal`、`ExplicitWorkspace(cur)` 编辑中点 `[cur]` 原地回 `FollowWorkspace` 且不打断编辑；
+     - 鼠标点击 `[global]` / `[cur]` 切换作用域、`ScopeList` 下同坐标不切换、未聚焦时点击禁用 `[cur]`/`[sort]` 不聚焦不置脏。
+  2. Prompt Recent 空页过滤与实时同步测试（`src/app/prompt/recent/tests.rs` + `src/app/update/prompt/recent/tests.rs` + `src/event/tests/prompt_recent.rs`）：
+     - 空串与纯空白页不进入 `recent_page_rows` 与 `recent_page_count`；含未删除模板块的页正常进入；
+     - “添加模板块 → 自动保存 → 删除模板块 → 再落库 → `[←]` Undo 恢复”全链路；
+     - `select_slash` 清空、`UnwrapPasteTag` 解包纯空白芯片、工具栏 Undo/Redo 清 Prompt 选区、`Temp` 临时提示词不触发 `prompt_resize_pending`；
      - Agents `Edit title` 弹窗快照同样排除空页。
+  3. Move Todo 来源标注测试（`src/app/update/todo/move_dialog/tests.rs` + `src/ui/overlay/move_todo/tests.rs`）：
+     - 已打开工作区（默认项目名与手动改名）、`Global`、历史关闭工作区回流刷新 `source_label`；
+     - `Move todo · from <scope>` 三段样式（`strong` / `muted` / `accent`）、超长中英文按显示列截断、窄屏退化为 `Move todo`、`height == 5` 短屏跳过标题不与搜索框碰撞、控制字符/换行归一化。
 
 ---
 
 ## 7. 补充需求（Part C）：Move Todo 弹窗注明当前所属作用域
 
-- **已确认方案**：在 `Move todo` 弹窗首行标题内联显示 **`Move todo · from <scope>`**（`Move todo` 粗体 `style::strong()`、` · from ` 压暗 `style::muted()`、`<scope>` 强调色 `style::accent()`），不增加弹窗高度。
-- **数据来源与刷新**：`MoveTodoDialog` 新增 `source_label: String`，打开时由 `todo_scope_label(state, &source_scope)` 计算（`Global` / 工作区短名 / 历史工作区名或目录基名），并在 `refresh_move_todo_targets` 异步历史回流时同步刷新。
-- **窄屏与超长名降级**：渲染改用 `widgets::modal::render_plain` + `render_title`，超宽时仅按显示列（`text::ellipsize_width`）截断 `<scope>`，连前缀都放不下时平滑退化为仅展示 `Move todo`。
+### 7.1 数据结构与异步刷新（`src/app/overlay.rs` & `src/app/update/todo/move_dialog.rs`）
+
+- `MoveTodoDialog` 新增 `pub source_label: String` 字段，`ui/overlay/move_todo.rs` 只读 `dialog`，不破坏 `ui/` 与 `AppState` 的隔离边界。
+- `open_move_todo_dialog` 经既有 `super::scope::todo_scope_label(state, &source_scope)` 计算来源短名（`Global` / 非 linked 手动改名工作区名 / 项目名 / 历史工作区名 / 兜底目录基名）。
+- `refresh_move_todo_targets`（同时被 `apply_workspace_history` 与 `apply_git_refresh` 调用）同步重算 `new_source_label`；即使 `targets` 未变化，只要 `source_label` 变化仍更新字段并返回 `true` 触发重绘。
+
+### 7.2 标题行渲染与边界降级（`src/ui/text/todo.rs` & `src/ui/overlay/move_todo.rs`）
+
+- 新增常量 `pub const MOVE_TODO_FROM_PREFIX: &str = " · from ";`。
+- `render_move_todo` 改用 `widgets::modal::render_plain(frame, &shell)` 绘框并由专用 `render_title` 渲染首行多段样式标题，避免增加弹窗高度（独立条目 9..16 行、聚合组 11..18 行均保持不变）：
+
+```rust
+fn render_title(frame: &mut Frame<'_>, shell: &widgets::modal::ModalShell, dialog: &MoveTodoDialog) {
+    if shell.area.height < 6 || shell.area.width < 4 {
+        return;
+    }
+    let width = shell.area.width.saturating_sub(4);
+    let area = Rect::new(shell.area.x + 2, shell.area.y + 1, width, 1);
+    let avail = usize::from(width);
+    let base_w = text::MOVE_TODO_TITLE.width();
+    let prefix_w = text::MOVE_TODO_FROM_PREFIX.width();
+    let cleaned: String = dialog
+        .source_label
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let source = cleaned.trim();
+    let line = if !source.is_empty() && avail > base_w.saturating_add(prefix_w) {
+        let max_source = avail - base_w - prefix_w;
+        let fitted_source = text::ellipsize_width(source, max_source);
+        Line::from(vec![
+            Span::styled(text::MOVE_TODO_TITLE, style::strong()),
+            Span::styled(text::MOVE_TODO_FROM_PREFIX, style::muted()),
+            Span::styled(fitted_source, style::accent()),
+        ])
+    } else {
+        Line::from(Span::styled(
+            text::ellipsize_width(text::MOVE_TODO_TITLE, avail),
+            style::strong(),
+        ))
+    };
+    frame.render_widget(Paragraph::new(line), area);
+}
+```
+
+- **短屏防碰撞**：与 `widgets::modal::layout` 的 `area.height >= 6` 预留标题行规则一致，`height < 6` 时 `inner.y == area.y + 1`，跳过标题渲染，不与搜索框重叠。
 
 ---
 
@@ -874,5 +940,5 @@ pub fn redo_prompt_editor(state: &mut AppState) -> bool {
 修改完成后，按项目规范执行精准与完整校验：
 1. `cargo fmt --check`
 2. `cargo clippy --all-targets -- -D warnings`
-3. 针对受影响模块运行定向测试：`cargo test todo`、`cargo test recent`、`cargo test tooltip`、`cargo test right_panel`
+3. 针对受影响模块运行定向测试：`cargo test --lib todo`、`cargo test --lib recent`、`cargo test --lib tooltip`、`cargo test --lib right_panel`、`cargo test --lib move_todo`、`cargo test --lib move_dialog`、`cargo test --lib app::overlay::tests`、`cargo test --lib app::update::menu`
 4. 交互与视觉外观由用户执行 `cargo run` 最终确认（Agent 不运行交互式 TUI）。

@@ -1,7 +1,8 @@
-# Todo 快捷作用域切换按钮与 Prompt Recent 空页过滤实施任务
+# Todo 快捷作用域切换按钮、Prompt Recent 空页过滤与 Move Todo 来源标注实施任务
 
-- 状态：**已完成（worktree `feat/todo-scope-buttons-and-prompt-recent-filter`，待合并）**
+- 状态：**已完成含 Review P1–P3 整改（worktree `feat/todo-scope-buttons-and-prompt-recent-filter`，待合并）**
 - 关联设计：`docs/feature/todo-scope-buttons-and-prompt-recent-filter/design.md`
+- 审查报告：`docs/feature/todo-scope-buttons-and-prompt-recent-filter/review.md`
 - 日期：2026-11-23
 
 ---
@@ -13,6 +14,7 @@
 - [x] **Q3（窄屏降级）**：单调隐藏顺序为先藏 `[sort]`（<29 列）→ 再成对藏 `[global] [cur]`（<22 列）→ 再藏 `[+]`（<7 列）→ 永不丢 `[≡]`（≥3 列）。
 - [x] **Q4（Prompt Recent 空页判定）**：统一以 `content.trim().is_empty()` 判定；纯空与纯空白页不进入 `recent`，含未删除模板块或任何可见文本的页正常进入 `recent`。
 - [x] **Q5（生效时机与范围）**：在 `recent_page_rows` / `recent_page_count` 投影层按实时正文统一过滤；删模板块变空后立即从 `recent` 消失并同步抽屉高度/选中，空正文仍正常落库；底部 `recent` 抽屉、高度/滚动条与 Agents `Edit title` 弹窗全处一致。
+- [x] **Q6（Move Todo 弹窗来源标注）**：在 `Move todo` 弹窗首行标题内联显示 `Move todo · from <scope>`（`strong` / `muted` / `accent`），不增加弹窗高度；超宽按显示列截断 `<scope>`，短屏（`< 6` 行）跳过标题避免与搜索框碰撞。
 
 ---
 
@@ -187,7 +189,7 @@ TodoButton::Current => {
 **涉及文件：**
 - `src/app/update/todo/tests.rs`
 - `src/ui/right_panel/todo/tests.rs`
-- `src/event/tests/todo.rs`
+- `src/event/tests/todo_scope.rs`
 - `src/app/prompt/recent/tests.rs`
 - `src/app/update/prompt/recent/tests.rs`
 - `src/event/tests/prompt_recent.rs`
@@ -201,7 +203,7 @@ TodoButton::Current => {
   - `ScopeList` 模式下 `Global` / `Current` 均 `enabled == false`。
 - [x] **Todo 按钮视觉样式单测（`src/ui/right_panel/todo/tests.rs`）**：
   - 验证 `[global]` / `[cur]` 激活态单元格样式为 `style::accent()`、未激活可点击态为 `style::text()`、无路径工作区 `[cur]` 为 `style::muted()`。
-- [x] **Todo 鼠标事件端到端测试（`src/event/tests/todo.rs`）**：
+- [x] **Todo 鼠标事件端到端测试（`src/event/tests/todo_scope.rs`）**：
   - 点击 `[global]` / `[cur]` 矩形完成作用域切换；在 `ScopeList` 下点击同坐标不触发切换。
 - [x] **Prompt Recent 空页过滤单测（`src/app/prompt/recent/tests.rs`）**：
   - 空串 `""`、纯空格/换行 `"  \n\t "` 不出现在 `recent_page_rows` 且不计入 `recent_page_count`；
@@ -228,5 +230,35 @@ TodoButton::Current => {
 
 ### Phase 4（补充需求）：Move Todo 弹窗标题注明当前所属作用域
 
-- [x] **Task 4.1**：`MoveTodoDialog` 新增 `source_label: String`，`open_move_todo_dialog` 经 `todo_scope_label` 填充，`refresh_move_todo_targets` 异步历史回流时同步刷新；`ui/text/todo.rs` 新增 `MOVE_TODO_FROM_PREFIX = " · from "`；`ui/overlay/move_todo.rs` 渲染 `Move todo · from <scope>`（`strong` / `muted` / `accent`）并支持中英文显示列截断与窄屏退化。
-- [x] **Task 4.2**：更新 `src/app/overlay/tests.rs`、`src/ui/overlay/move_todo/tests.rs`、`src/app/update/todo/move_dialog/tests.rs`，补齐工作区/Global/历史刷新/超长 CJK 截断/窄屏退化回归测试，并同步 `docs/standards/tui-design-requirements.md`。
+#### Task 4.1：状态与异步刷新
+- [x] `src/app/overlay.rs`：`MoveTodoDialog` 新增 `pub source_label: String` 并扩展 `MoveTodoDialog::new`。
+- [x] `src/app/update/todo/move_dialog.rs`：`open_move_todo_dialog` 经 `todo_scope_label` 填充 `source_label`；`refresh_move_todo_targets` 在历史与 git 元数据回流时同步刷新 `source_label`（即使 `targets` 未变，仅 `source_label` 变化也返回 `true`）。
+
+#### Task 4.2：标题文案与自绘降级渲染
+- [x] `src/ui/text/todo.rs`：新增 `pub const MOVE_TODO_FROM_PREFIX: &str = " · from ";`。
+- [x] `src/ui/overlay/move_todo.rs`：改为 `widgets::modal::render_plain` + `render_title`，渲染 `Move todo · from <scope>`（`strong` / `muted` / `accent`），支持超宽显示列截断与窄屏退化为 `Move todo`。
+
+#### Task 4.3：测试适配与回归
+- [x] 适配 `src/app/overlay/tests.rs` 与 `src/ui/overlay/move_todo/tests.rs` 的 `MoveTodoDialog::new` 调用。
+- [x] `src/app/update/todo/move_dialog/tests.rs` 新增已打开工作区（默认项目名与手动改名）、`Global` 及历史回流刷新 `source_label` 回归测试。
+- [x] `src/ui/overlay/move_todo/tests.rs` 新增三段样式、`Global` 来源、超长 CJK 截断与窄屏退化回归测试；同步 `docs/standards/tui-design-requirements.md`。
+
+---
+
+### Phase 5：代码审查（Review）P1–P3 整改与回归验证
+
+#### Task 5.1：Part A & Part C 审查项修复（P1-1 / P1-2 / P2-1 / P3-1）
+- [x] **P1-1 & P3-1（`src/ui/overlay/move_todo.rs` & `tests.rs`）**：将 `render_title` 高度守卫收紧为 `shell.area.height < 6` 避免短屏（4/5 行）覆盖搜索输入行；将 `source_label` 中的控制字符映射为空格再 `.trim()`；补齐短屏 5 行与控制字符/换行回归测试。
+- [x] **P1-2（`src/event/mouse/press.rs` & `src/event/tests/todo_scope.rs`）**：Todo 工具栏命中按钮时按 `todo_button_enabled` 门控 `focus_todo_from_click`，点击禁用 `[cur]`/`[sort]` 不聚焦、不置脏（文件保持 999 行 `<= 1000`）；补齐事件层回归测试。
+- [x] **P2-1（`src/app/update/todo.rs` & `tests.rs`）**：同作用域下点击 `[global]` / `[cur]` 仅在 `scope_mode` 不匹配时原地 `set_scope_mode`（不调用 `enter_todo_scope`、不打断在途编辑）；补齐无路径钉住 `PinnedGlobal` 与 `ExplicitWorkspace(cur)` 编辑中恢复 `FollowWorkspace` 单元测试。
+
+#### Task 5.2：Part B 审查项修复（P1-3 / P2-2 / P2-3 / P2-4）
+- [x] **P2-4（`src/app/update/editor.rs`）**：将 `sync_recent_after_live_edit` 提升为 `pub(super)` 并守卫 `PromptEditing::Item(_) + PromptPageId::Saved(_)`，避免编辑 `Temp` 临时提示词时误触发 `prompt_resize_pending`。
+- [x] **P1-3（`src/app/update/editor.rs`）**：`select_slash` 原地编辑变更后补充调用 `sync_recent_after_live_edit`。
+- [x] **P2-2（`src/app/update/editor.rs`）**：`undo_prompt_editor` / `redo_prompt_editor` 变更后在 Prompt 有选区时调用 `clear_selection(state)`（不误清终端选区）。
+- [x] **P2-3（`src/app/update/menu/paste.rs`）**：`activate_paste_menu` 的 `UnwrapPasteTag` 分支接入 `sync_recent_after_live_edit`。
+- [x] `src/app/update/prompt/recent/tests.rs` 补齐 P1-3 / P2-2 / P2-3 / P2-4 4 项回归测试。
+
+#### Task 5.3：文档同步与最终校验（P2-5 / P3-2）
+- [x] 修正 `design.md` / `task.md` 中 `sync_bound_todo_for_undo`、`todo_scope.rs`、`hit.rs` 引用并补全 Part C 与 Phase 5 内容；同步 `docs/standards/tui-design-requirements.md` 与 `review.md`。
+- [x] 全量执行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 与全套受影响模块回归测试。
