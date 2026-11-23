@@ -1,6 +1,6 @@
 # Todo 快捷作用域切换按钮与 Prompt Recent 空页过滤设计
 
-- 状态：**待审核**
+- 状态：**已在 worktree 完成实现与校验（待合并）**
 - 关联任务：`docs/feature/todo-scope-buttons-and-prompt-recent-filter/task.md`
 - 日期：2026-11-23
 - 范围：
