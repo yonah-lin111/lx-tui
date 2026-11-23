@@ -38,7 +38,7 @@ function syncSideGroupState(name) {
   const group = SIDE_GROUPS[name];
   if (!toggle || !children || !group) { return; }
   const expanded = toggle.getAttribute('aria-expanded') === 'true';
-  // 折叠前先移除隐藏容器内的焦点，避免 .seg-pill 的 focus 预览停留在已隐藏子按钮上。
+  // 折叠前先移除隐藏容器内的焦点，避免键盘焦点滞留在 [hidden] 子树内。
   if (!expanded && document.activeElement && children.contains(document.activeElement)) {
     document.activeElement.blur();
   }
@@ -517,7 +517,7 @@ function initCommandSelects() {
 function renderCommands() {
   syncCommandEditorToDraft();
   const list = document.getElementById('command-list');
-  while (list.firstChild) { list.removeChild(list.firstChild); }
+  clearSegmentList(list);
   const filter = commandSelects.filter.value();
   const all = (state && state.commands) || [];
   const commands = all.filter((command) => filter === 'all' || command.kind === filter);

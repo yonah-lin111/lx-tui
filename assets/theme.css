@@ -24,9 +24,10 @@ html[data-theme="glass"] {
   --text: #f5f5f7;
   --muted: rgba(235, 235, 245, .70);
   --faint: rgba(235, 235, 245, .45);
-  /* 玻璃分段/Tab 三档文字色：非选中偏灰、hover 提亮、选中态最亮（--text）。 */
+  /* 玻璃分段/Tab 三档文字色：非选中偏灰、hover 提亮、选中态最亮（--text）；焦点环内缩防止滚动容器裁剪。 */
   --glass-tab-idle: rgba(235, 235, 245, .52);
   --glass-tab-hover: rgba(235, 235, 245, .85);
+  --glass-focus-ring: rgba(255, 255, 255, .42);
   --accent: #f2f2f7;
   --accent-ink: #141416;
   --ok: #30d158;
@@ -106,6 +107,7 @@ html[data-theme="glass"] .web-tab {
   transition: color .18s ease, opacity .14s ease;
 }
 html[data-theme="glass"] .web-tab:hover { background: transparent; color: var(--glass-tab-hover); }
+html[data-theme="glass"] .web-tab:focus-visible { outline: 2px solid var(--glass-focus-ring); outline-offset: -2px; }
 html[data-theme="glass"] .web-tab:active { opacity: .78; }
 html[data-theme="glass"] .web-tab.active,
 html[data-theme="glass"] .web-tab.active:hover {
@@ -375,13 +377,22 @@ html[data-theme="glass"] .select-option {
   transition: color .14s ease, opacity .12s ease;
 }
 html[data-theme="glass"] .select-option:hover { background: transparent; color: var(--glass-tab-hover); }
-html[data-theme="glass"] .select-option.active,
-html[data-theme="glass"] .select-option.selected,
-html[data-theme="glass"] .select-option.active:hover,
+html[data-theme="glass"] .select-option:focus-visible { outline: 2px solid var(--glass-focus-ring); outline-offset: -2px; }
+/* 已选值在键盘移开后只保留稍重字重，不与胶囊所在的 .active 项抢最亮色。 */
+html[data-theme="glass"] .select-option.selected {
+  background: transparent;
+  color: var(--glass-tab-idle);
+  font-weight: 600;
+  box-shadow: none;
+}
 html[data-theme="glass"] .select-option.selected:hover {
   background: transparent;
+  color: var(--glass-tab-hover);
+}
+html[data-theme="glass"] .select-option.active,
+html[data-theme="glass"] .select-option.active:hover {
+  background: transparent;
   color: var(--text);
-  font-weight: 500;
   box-shadow: none;
 }
 html[data-theme="glass"] .select-menu .seg-pill {
@@ -428,6 +439,11 @@ html[data-theme="glass"] .provider-tab:hover {
   background: transparent;
   color: var(--glass-tab-hover);
 }
+html[data-theme="glass"] .range-btn:focus-visible,
+html[data-theme="glass"] .provider-tab:focus-visible {
+  outline: 2px solid var(--glass-focus-ring);
+  outline-offset: -2px;
+}
 html[data-theme="glass"] .range-btn:active,
 html[data-theme="glass"] .provider-tab:active { opacity: .78; }
 html[data-theme="glass"] .range-btn.active,
@@ -459,13 +475,26 @@ html[data-theme="glass"] .nav-item {
   margin: 1px 8px;
   padding: 8px 10px;
   border-radius: 10px;
+  background: transparent;
+  color: var(--glass-tab-idle);
   transition: background-color .18s ease, color .18s ease, box-shadow .18s ease;
 }
-html[data-theme="glass"] .nav-item:hover { background: rgba(118, 118, 128, .22); }
-html[data-theme="glass"] .nav-item.selected {
-  background: rgba(255, 255, 255, .16);
+html[data-theme="glass"] .nav-item:hover {
+  background: transparent;
+  color: var(--glass-tab-hover);
+}
+html[data-theme="glass"] .nav-item:focus-visible,
+html[data-theme="glass"] .nav-item:has(> button.nav-name:focus-visible) {
+  outline: 2px solid var(--glass-focus-ring);
+  outline-offset: -2px;
+}
+html[data-theme="glass"] .nav-item > button.nav-name:focus-visible { outline: none; }
+/* 列表外侧的 + New 项不在 .seg-pill 容器内，选中态复用同一套胶囊材质。 */
+html[data-theme="glass"] .nav-item.selected,
+html[data-theme="glass"] .nav-item.selected:hover {
+  background: var(--pill-indicator-bg);
   color: var(--text);
-  box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .32);
+  box-shadow: var(--pill-indicator-shadow);
 }
 /* 设置页左侧是一列竖向 tab：指示块锁定在当前选中项，hover 只提亮文字。 */
 html[data-theme="glass"] nav.side button {
@@ -477,6 +506,7 @@ html[data-theme="glass"] nav.side button {
   transition: color .18s ease, opacity .14s ease;
 }
 html[data-theme="glass"] nav.side button:hover { background: transparent; color: var(--glass-tab-hover); }
+html[data-theme="glass"] nav.side button:focus-visible { outline: 2px solid var(--glass-focus-ring); outline-offset: -2px; }
 html[data-theme="glass"] nav.side button:active { opacity: .78; }
 html[data-theme="glass"] nav.side button.active,
 html[data-theme="glass"] nav.side button.active:hover {
@@ -485,8 +515,9 @@ html[data-theme="glass"] nav.side button.active:hover {
   box-shadow: none;
   font-weight: 500;
 }
-/* Right Panel 分组：分组头保持标题字重，颜色随普通侧栏 tab 遵循三档层次；子 tab 在胶囊下保留缩进。 */
-html[data-theme="glass"] nav.side .side-group-toggle { font-weight: 600; }
+/* Right Panel 分组：分组头保持标题字重（含折叠激活态），颜色随普通侧栏 tab 遵循三档层次；子 tab 在胶囊下保留缩进。 */
+html[data-theme="glass"] nav.side button.side-group-toggle,
+html[data-theme="glass"] nav.side button.side-group-toggle.active { font-weight: 600; }
 html[data-theme="glass"] nav.side .side-sub-tab { padding-left: 22px; }
 html[data-theme="glass"] nav.side .seg-pill {
   top: 0;
@@ -520,6 +551,13 @@ html[data-theme="glass"] .command-list .nav-item.selected:hover {
   color: var(--text);
   box-shadow: none;
 }
+/* 列表次级徽标亮度始终低于主标题：非选中用 --faint，hover/选中升至 --muted，避免亮度倒置。 */
+html[data-theme="glass"] .nav-item .tag,
+html[data-theme="glass"] .nav-item .nav-status:not(.connected) { color: var(--faint); }
+html[data-theme="glass"] .nav-item:hover .tag,
+html[data-theme="glass"] .nav-item:hover .nav-status:not(.connected),
+html[data-theme="glass"] .nav-item.selected .tag,
+html[data-theme="glass"] .nav-item.selected .nav-status:not(.connected) { color: var(--muted); }
 html[data-theme="glass"] .provider-list .seg-pill,
 html[data-theme="glass"] .command-list .seg-pill {
   top: 0;

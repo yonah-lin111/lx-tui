@@ -363,7 +363,7 @@ async function loadSubagents(showReloadToast) {
 
 function renderSubagentList() {
   const list = document.getElementById('subagent-role-list');
-  while (list.firstChild) { list.removeChild(list.firstChild); }
+  clearSegmentList(list);
   for (const [name, base] of subagentBaselines.entries()) {
     const row = domEl('button', 'nav-item' + (!subagentsNew && subagentsSelectedName === name ? ' selected' : ''));
     row.type = 'button';

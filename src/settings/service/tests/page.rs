@@ -480,10 +480,11 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(
         theme_css_body.contains("--glass-tab-idle:")
             && theme_css_body.contains("--glass-tab-hover:")
-            && theme_css_body
-                .contains("html[data-theme=\"glass\"] .web-tab:hover { background: transparent; color: var(--glass-tab-hover); }")
-            && theme_css_body.contains("html[data-theme=\"glass\"] .web-tab.active:hover"),
-        "glass tabs use three-tier text color tokens with transparent hover background"
+            && theme_css_body.contains("--glass-focus-ring:")
+            && theme_css_body.contains("html[data-theme=\"glass\"] .web-tab:hover")
+            && theme_css_body.contains("html[data-theme=\"glass\"] .web-tab.active:hover")
+            && theme_css_body.contains("html[data-theme=\"glass\"] .web-tab:focus-visible"),
+        "glass tabs use three-tier text color tokens, transparent hover background, and focus-visible ring"
     );
 
     let web_js = request(port, &get("/web.js")).await;

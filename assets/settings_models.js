@@ -193,7 +193,7 @@ function renderModelsView() {
 
 function renderProviders() {
   const list = document.getElementById('provider-list');
-  while (list.firstChild) { list.removeChild(list.firstChild); }
+  clearSegmentList(list);
   if (activeProviderTab === 'quick') {
     renderPresetList();
     return;

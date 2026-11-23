@@ -77,7 +77,7 @@ function createSelect(host, config) {
     label.classList.toggle('placeholder', !match);
   };
 
-  const renderMenu = () => {
+  const renderMenu = (immediate) => {
     menu.querySelectorAll(':scope > .select-option').forEach((row) => row.remove());
     options.forEach((opt, index) => {
       const row = domEl(
@@ -100,7 +100,7 @@ function createSelect(host, config) {
         menu.scrollTop = bottom - menu.clientHeight;
       }
     }
-    syncSegmentPill(menu, SELECT_MENU_CONFIG, false);
+    syncSegmentPill(menu, SELECT_MENU_CONFIG, !!immediate);
   };
 
   const reposition = () => {
@@ -126,6 +126,9 @@ function createSelect(host, config) {
     opened = false;
     menu.classList.add('hidden');
     button.setAttribute('aria-expanded', 'false');
+    // 关闭时重置胶囊落位标记，避免下次打开从旧位置滑入。
+    const pill = menu.querySelector(':scope > .seg-pill');
+    if (pill) { delete pill.dataset.segmentSized; }
     openSelects.delete(instance);
   };
 
@@ -148,9 +151,9 @@ function createSelect(host, config) {
     menu.classList.remove('hidden');
     button.setAttribute('aria-expanded', 'true');
     active = Math.max(0, options.findIndex((opt) => opt.value === current));
-    renderMenu();
+    // 先按视口确定宽度与 maxHeight，再渲染滚动可视区并一次性瞬时落位胶囊。
     reposition();
-    syncSegmentPill(menu, SELECT_MENU_CONFIG, true);
+    renderMenu(true);
     openSelects.add(instance);
   };
 
@@ -192,13 +195,17 @@ function createSelect(host, config) {
       options = next || [];
       if (value !== undefined) { current = value; }
       if (!options.some((opt) => opt.value === current)) { current = ''; }
+      const matched = options.findIndex((opt) => opt.value === current);
+      active = matched >= 0 ? matched : Math.min(active, Math.max(0, options.length - 1));
       renderLabel();
-      renderMenu();
+      renderMenu(!opened);
     },
     setValue: (value) => {
       current = value;
+      const matched = options.findIndex((opt) => opt.value === current);
+      if (matched >= 0) { active = matched; }
       renderLabel();
-      if (opened) { renderMenu(); }
+      if (opened) { renderMenu(false); }
     },
     setDisabled: (disabled) => {
       button.disabled = !!disabled;
@@ -358,6 +365,18 @@ const SEGMENT_GROUPS = [
 const segmentPillTimers = new WeakMap();
 let glassEnterTimer = null;
 
+// 列表整批重绘时清空非指示块子节点，保留 .seg-pill 以维持点击切换时的平滑滑动。
+function clearSegmentList(container) {
+  if (!container) { return; }
+  for (const node of Array.from(container.childNodes)) {
+    if (node instanceof Element
+      && (node.classList.contains('seg-pill') || node.classList.contains('web-tab-pill'))) {
+      continue;
+    }
+    container.removeChild(node);
+  }
+}
+
 function ensureSegmentPill(group) {
   let pill = group.querySelector(':scope > .web-tab-pill, :scope > .seg-pill');
   if (!pill) {
@@ -424,16 +443,25 @@ function syncSegmentPill(group, config, immediate) {
   }
 }
 
+function isSegmentPillNode(node) {
+  return node instanceof Element
+    && (node.classList.contains('seg-pill') || node.classList.contains('web-tab-pill'));
+}
+
 function bindSegmentGroup(group, config) {
   if (group.dataset.segmentBound === '1') { return; }
   group.dataset.segmentBound = '1';
   ensureSegmentPill(group);
-  // active 类由各视图脚本切换；childList 负责列表/下拉选项整批重绘后的重新挂载。
+  // active 类由各视图脚本切换；childList 负责列表/下拉选项整批重绘后的同步（忽略 pill 自身插入）。
   new MutationObserver((records) => {
     for (const record of records) {
       if (record.type === 'childList') {
-        syncSegmentPill(group, config, false);
-        return;
+        const changed = Array.from(record.addedNodes || []).concat(Array.from(record.removedNodes || []));
+        if (changed.length === 0 || changed.some((node) => !isSegmentPillNode(node))) {
+          syncSegmentPill(group, config, false);
+          return;
+        }
+        continue;
       }
       if (record.target instanceof Element && record.target.matches(config.item)) {
         syncSegmentPill(group, config, false);
