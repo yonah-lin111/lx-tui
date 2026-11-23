@@ -573,3 +573,180 @@ fn agent_title_dialog_recent_snapshot_excludes_blank_and_whitespace_pages() {
         "Agents Edit title 弹窗快照必须排除空白页"
     );
 }
+
+#[test]
+fn select_slash_emptying_live_text_removes_page_from_recent_and_sets_resize_pending() {
+    let mut state = demo_state();
+    {
+        let page = state.workspaces[0]
+            .prompt_panel
+            .tree
+            .item_mut(10)
+            .expect("alpha item")
+            .page_mut(PromptPageId::Saved(10))
+            .expect("alpha page");
+        page.content.clear();
+        page.todo_binding = Some(crate::db::PromptTodoBinding::Item("todo-1".into()));
+    }
+    assert!(crate::app::update::edit_prompt_item(&mut state, 0, 10));
+    crate::app::update::apply_editor(
+        &mut state,
+        EditorCommand::InsertText("/removeTod".to_string()),
+    );
+    assert_eq!(prompt_recent_count(&state), 2);
+
+    assert!(toggle_prompt_recent(&mut state));
+    let prompt_id = state.prompt.id();
+    crate::app::update::resize_panes(&mut state, &[(prompt_id, Rect::new(0, 0, 60, 24))]);
+    assert!(!state.prompt_resize_pending);
+    assert_eq!(
+        state.workspaces[0].prompt_panel.recent_active,
+        Some(1),
+        "Alpha 排在第二条，应被默认选中"
+    );
+
+    // 抽屉展开后再触发斜杠候选面板，验证鼠标点选 select_slash(&mut state, 0) 会同步 recent。
+    state.prompt.set_page_todo_bound(true);
+    state.prompt.insert_str("o");
+    assert!(
+        state.prompt.slash_panel().is_some(),
+        "输入 /removeTodo 后应打开斜杠候选面板"
+    );
+
+    crate::app::update::select_slash(&mut state, 0);
+
+    assert!(state.prompt.text().trim().is_empty());
+    assert_eq!(prompt_recent_count(&state), 1);
+    assert!(
+        prompt_recent_rows(&state)
+            .iter()
+            .all(|row| row.page_id != PromptPageId::Saved(10)),
+        "斜杠命令清空正文后，DB 为空的当前页必须立即从 recent 消失"
+    );
+    assert_eq!(
+        state.workspaces[0].prompt_panel.recent_active,
+        Some(0),
+        "recent_active 必须收敛到剩余行数内"
+    );
+    assert!(state.prompt_resize_pending);
+}
+
+#[test]
+fn undo_and_redo_prompt_editor_clear_prompt_selection_without_clearing_terminal_selection() {
+    let mut state = demo_state();
+    assert!(crate::app::update::edit_prompt_item(&mut state, 0, 10));
+    crate::app::update::apply_editor(&mut state, EditorCommand::InsertText(" edited".to_string()));
+    assert_eq!(state.prompt.text(), "alpha edited");
+
+    state.select_all_prompt();
+    assert!(state.selection.is_some());
+    assert!(crate::app::update::undo_prompt_editor(&mut state));
+    assert_eq!(state.prompt.text(), "alpha");
+    assert!(
+        state.selection.is_none(),
+        "undo_prompt_editor 应清除 Prompt 文本选区"
+    );
+
+    state.select_all_prompt();
+    assert!(state.selection.is_some());
+    assert!(crate::app::update::redo_prompt_editor(&mut state));
+    assert_eq!(state.prompt.text(), "alpha edited");
+    assert!(
+        state.selection.is_none(),
+        "redo_prompt_editor 应清除 Prompt 文本选区"
+    );
+
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = crate::app::state::PaneView::Terminal;
+        target.terminal.feed(b"hello terminal world\r\n");
+    }
+    crate::app::update::begin_terminal_selection_with_clicks(&mut state, pane, 0, 0, 1);
+    crate::app::update::drag_terminal_selection(&mut state, pane, 0, 4);
+    crate::app::update::end_terminal_selection_drag(&mut state);
+    assert!(state.selection.is_none());
+    assert_eq!(
+        crate::app::update::terminal_selection_text(&state, pane).as_deref(),
+        Some("hello")
+    );
+
+    assert!(crate::app::update::undo_prompt_editor(&mut state));
+    assert_eq!(state.prompt.text(), "alpha");
+    assert_eq!(
+        crate::app::update::terminal_selection_text(&state, pane).as_deref(),
+        Some("hello"),
+        "undo_prompt_editor 不得误清终端窗格选区"
+    );
+}
+
+#[test]
+fn unwrap_paste_tag_to_whitespace_excludes_page_from_recent_and_sets_resize_pending() {
+    let mut state = demo_state();
+    let token = "<pasted-text lines=\"1\">   </pasted-text>".to_string();
+    state.workspaces[0]
+        .prompt_panel
+        .tree
+        .item_mut(10)
+        .expect("alpha item")
+        .page_mut(PromptPageId::Saved(10))
+        .expect("alpha page")
+        .content = token.clone();
+    assert!(crate::app::update::edit_prompt_item(&mut state, 0, 10));
+    assert_eq!(prompt_recent_count(&state), 2);
+
+    assert!(toggle_prompt_recent(&mut state));
+    let prompt_id = state.prompt.id();
+    crate::app::update::resize_panes(&mut state, &[(prompt_id, Rect::new(0, 0, 60, 24))]);
+    assert!(!state.prompt_resize_pending);
+    assert_eq!(state.workspaces[0].prompt_panel.recent_active, Some(1));
+
+    let raw_range = crate::app::paste::folded_tokens(state.prompt.text())
+        .into_iter()
+        .next()
+        .expect("folded paste token")
+        .range;
+    crate::app::update::open_prompt_paste_chip_menu(&mut state, raw_range, (0, 0));
+    crate::app::update::activate_menu(&mut state);
+
+    assert_eq!(state.prompt.text(), "   ");
+    assert_eq!(prompt_recent_count(&state), 1);
+    assert!(
+        prompt_recent_rows(&state)
+            .iter()
+            .all(|row| row.page_id != PromptPageId::Saved(10)),
+        "解包后正文仅剩空白，必须立即从 recent 排除"
+    );
+    assert_eq!(state.workspaces[0].prompt_panel.recent_active, Some(0));
+    assert!(state.prompt_resize_pending);
+}
+
+#[test]
+fn editing_temp_prompt_to_empty_does_not_set_resize_pending() {
+    let mut state = demo_state();
+    let temp_id = state.workspaces[0].prompt_panel.ensure_blank_temp();
+    assert!(crate::app::update::edit_prompt_temp(&mut state, 0, temp_id));
+    assert!(matches!(
+        state.workspaces[0].prompt_panel.editing,
+        Some(PromptEditing::Temp(_))
+    ));
+
+    let (template, _) =
+        crate::app::markdown::slash_template_content(crate::app::markdown::SlashCommandId::Add);
+    crate::app::update::apply_editor(&mut state, EditorCommand::InsertText(template.to_string()));
+    assert!(!state.prompt.text().trim().is_empty());
+
+    assert!(toggle_prompt_recent(&mut state));
+    let prompt_id = state.prompt.id();
+    crate::app::update::resize_panes(&mut state, &[(prompt_id, Rect::new(0, 0, 60, 24))]);
+    assert!(!state.prompt_resize_pending);
+    let recent_before = prompt_recent_count(&state);
+
+    assert!(crate::app::update::delete_template_block(&mut state, 0));
+    assert!(state.prompt.text().trim().is_empty());
+    assert_eq!(prompt_recent_count(&state), recent_before);
+    assert!(
+        !state.prompt_resize_pending,
+        "Temp 提示词不参与 recent，空/非空切换不得置位 prompt_resize_pending"
+    );
+}

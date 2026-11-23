@@ -112,11 +112,18 @@ pub(super) fn activate_paste_menu(
         }
         (Some(MenuCommand::UnwrapPasteTag), OverlayTarget::PromptPasteChip { raw_range }) => {
             let prev_status = state.prompt.first_template_status();
+            let before_blank = state.prompt.text().trim().is_empty();
+            let recent_target = super::super::prompt::current_recent_target(state);
             if state.prompt.unwrap_paste_at(raw_range.clone()) {
                 clear_selection(state);
                 focus_prompt(state);
                 crate::app::update::flush_prompt_todo_action(state);
                 sync_bound_todo_after_prompt_edit(state, prev_status);
+                super::super::editor::sync_recent_after_live_edit(
+                    state,
+                    before_blank,
+                    recent_target,
+                );
             }
             true
         }

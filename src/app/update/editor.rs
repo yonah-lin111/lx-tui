@@ -671,12 +671,15 @@ pub fn hover_slash(state: &mut AppState, index: usize) -> bool {
 pub fn select_slash(state: &mut AppState, index: usize) {
     super::prompt::sync_prompt_todo_bound_flag(state);
     let before_target = current_editing_page_key(state);
+    let before_blank = state.prompt.text().trim().is_empty();
+    let recent_target = super::prompt::current_recent_target(state);
     let prev_status = state.prompt.first_template_status();
     state.prompt.slash_confirm_at(index);
     crate::app::update::flush_prompt_title_action(state);
     crate::app::update::flush_prompt_todo_action(state);
     if before_target.is_some() && before_target == current_editing_page_key(state) {
         super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+        sync_recent_after_live_edit(state, before_blank, recent_target);
     }
 }
 
@@ -720,11 +723,21 @@ pub fn copy_template_block_at_cursor(state: &mut AppState) -> Option<String> {
 
 /// 编辑器实时正文变化后，若当前页在空 ↔ 非空之间切换且 recent 抽屉已展开，
 /// 立即同步抽屉选中/滚动并请求按新条数重算抽屉高度。
-fn sync_recent_after_live_edit(
+pub(super) fn sync_recent_after_live_edit(
     state: &mut AppState,
     before_blank: bool,
     recent_target: Option<(i64, crate::app::prompt::PromptPageId)>,
 ) {
+    if !matches!(
+        current_editing_page_key(state),
+        Some((
+            _,
+            PromptEditing::Item(_),
+            crate::app::prompt::PromptPageId::Saved(_)
+        ))
+    ) {
+        return;
+    }
     let after_blank = state.prompt.text().trim().is_empty();
     if before_blank == after_blank || !super::prompt::prompt_recent_open(state) {
         return;
@@ -797,6 +810,9 @@ pub fn undo_prompt_editor(state: &mut AppState) -> bool {
         state.prompt.revision() != before
     });
     if changed {
+        if super::prompt_selection_range(state).is_some() {
+            clear_selection(state);
+        }
         super::prompt::sync_bound_todo_for_undo(state);
     }
     changed
@@ -810,6 +826,9 @@ pub fn redo_prompt_editor(state: &mut AppState) -> bool {
         state.prompt.revision() != before
     });
     if changed {
+        if super::prompt_selection_range(state).is_some() {
+            clear_selection(state);
+        }
         super::prompt::sync_bound_todo_for_undo(state);
     }
     changed
