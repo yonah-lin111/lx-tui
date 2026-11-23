@@ -22,6 +22,8 @@
 - [x] 复审 P1：Default 视图切换改为纯透明度淡入；`.action-status` 标准改为宽度跟随文案。
 - [x] 复审 P2：Todo 图表/徽标令牌统一；reduced-motion 全局兜底；select Tab/方向键与 Quick Connect 菜单清理。
 - [x] `review.md` 记录本轮 P1–P2 与接受风险。
+- [x] 2026-11-23 调整：全站 7 类 Glass 水滴控件移除 hover/focus 跟随，仅锁定选中态并保留点击/方向键平滑滑动；文字按三档令牌（`--glass-tab-idle` / `--glass-tab-hover` / `--text`）区分，hover 保持透明底色。
+- [x] 2026-11-23 复审修复（P1–P3）：5 处设置列表经 `clearSegmentList` 保留 `.seg-pill`、`createSelect` 展开/关闭/选项缩减时序与 `.selected`/`.active` 对比修复、全站 7 类控件内缩 `:focus-visible` 焦点环、`side-group-toggle.active` 字重、`.nav-item.new` 与次级标签层级修正、升级全量回归测试与文档同步。
 - [ ] 用户在真实浏览器确认观感与主题持久化。
 
-> 合并：`ddd4ec6d`（`merge: web todo dashboard and glass theme into dev`）。
+> 合并：`ddd4ec6d`（`merge: web todo dashboard and glass theme into dev`）；后续调整随 `c89a5fc4`（`merge: lock glass pill to active item and distinguish tab hover text`）合入 `dev`。

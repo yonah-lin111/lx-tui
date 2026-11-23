@@ -284,3 +284,36 @@ design 增加 D10 与“复审修复”章节；task 增加复审清单；目录
 - `bindSegmentGroup` 有 `dataset.segmentBound` 守卫，主题切换反复 `initSegmentPills` 不会重复绑定。
 - 主题 select 菜单选项在 Glass 下只由 `.seg-pill` 表达 hover/选中，Default 才使用选项底色；此前 `.web-theme-menu` 特异性覆盖已修正。
 - 主题保存失败会回滚并 toast；迟到 `/api/state` 响应不会覆盖手动选择。
+
+---
+
+## 二次迭代复审记录（2026-11-23：Glass Tab 移除水滴跟随与三档文字色）
+
+> 日期：2026-11-23
+> 分支：`feat/web-glass-tab-hover`（worktree `.worktrees/web-glass-tab-hover`，已合并并清理）
+> 合并提交：`c89a5fc4`（`merge: lock glass pill to active item and distinguish tab hover text`）
+> 范围：全站 7 类 Glass 水滴控件移除 hover/focus 跟随、三档文字色与透明 hover 底色、`assets/web.js` / `assets/theme.css` / 5 处设置列表渲染器 / 回归测试与规范
+> 结论：**无 P0；P1 3 项、P2 4 项、P3 1 项，已全部修复并随 `c89a5fc4` 合入 `dev`**
+
+### P1（已修复）
+
+1. **P1-1：5 处设置列表点击切项时 `.seg-pill` 瞬移**
+   - 位置：`assets/settings.js`、`assets/settings_models.js`、`assets/settings_mcp.js`、`assets/settings_skills.js`、`assets/settings_subagents.js`、`assets/web.js`。
+   - 根因：`while (list.firstChild)` 清空列表时销毁 `.seg-pill`，重建的新 pill 缺少 `dataset.segmentSized` 触发 `.no-transition` 瞬移。
+   - 修复：`web.js` 新增 `clearSegmentList()` 保留 `.seg-pill`，5 处列表渲染统一复用；`MutationObserver` 忽略 pill 自身插入突变。
+2. **P1-2：`.select-menu` 键盘导航 `.selected` 与 `.active` 亮色冲突及 `open`/`close`/`setOptions` 时序缺陷**
+   - 位置：`assets/theme.css`、`assets/web.js`（`createSelect`）。
+   - 根因：`.selected` 与 `.active` 同用 `--text` 导致双最亮行；`open()` 先 `renderMenu` 再 `reposition`；`close()` 未重置 `dataset.segmentSized`；`setOptions` 缩减未钳制 `active`。
+   - 修复：`.select-option.selected` 使用 `--glass-tab-idle` + `600` 字重（hover 提亮），仅 `.active` 使用 `--text`；调整 `open()` 顺序为先 `reposition()` 再 `renderMenu(true)`，`close()` 重置标记，`setOptions`/`setValue` 同步钳制 `active`。
+3. **P1-3：移除 `focusin` 预览后 7 类控件缺少可见 `:focus-visible` 焦点指示**
+   - 位置：`assets/theme.css`。
+   - 根因：去除 `focusin` 跟随且滚动容器设 `overflow: auto` 会裁剪默认外扩 `outline`。
+   - 修复：新增 `--glass-focus-ring` 令牌，为 7 类控件（含 `#skill-list` 嵌套按钮 `:has(> button.nav-name:focus-visible)`）统一添加内缩式 `outline: 2px solid var(--glass-focus-ring); outline-offset: -2px;`。
+
+### P2–P3（已修复）
+
+- **P2-1**：`nav.side button.side-group-toggle.active` 提升选择器权重保持 `font-weight: 600`。
+- **P2-2**：列表外 `.nav-item.new` 统一采用 `--glass-tab-idle` / 透明底 `--glass-tab-hover` / `.selected` 胶囊材质。
+- **P2-3**：列表次级 `.tag` 与 `.nav-status:not(.connected)` 非选中态设为 `--faint`、hover/选中升至 `--muted`，消除亮度倒置。
+- **P2-4**：升级 `tests/web_assets.rs` 与 `src/settings/service/tests/page.rs`，用可控定时器验证全部 7 类控件过渡态、`clearSegmentList` 重绘、select 键盘流程及 Default 样式表零泄漏。
+- **P3-1**：同步清理 `assets/settings.js` 过时注释并更新 `docs/standards/html-assets.md`。
