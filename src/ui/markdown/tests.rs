@@ -305,9 +305,9 @@ fn template_preset_fields_highlight_inside_blocks() {
         lines[2],
         vec![(
             TokenKind::TemplateField(TemplateFieldKind::Reference),
-            "  - Reference:"
+            "- Reference:"
         )],
-        "缩进的预设字段同样识别，项目符号一起着色"
+        "缩进的预设字段同样识别，token 从 `-` 开始，不包含前导缩进空白"
     );
     assert_eq!(
         lines[5],

@@ -1,4 +1,4 @@
-//! `@` 类型命令面板渲染与几何：青色强调边框、框内 `@Command` + Tab 顶栏、
+//! `/` 类型命令面板渲染与几何：青色强调边框、框内 `/Command` + Tab 顶栏、
 //! 呼吸空行、彩色候选 + 右对齐 tag、多行编辑上下锚定、空态居中、底栏提示与滚动条。
 
 use super::*;
@@ -30,10 +30,10 @@ fn todo_state() -> AppState {
     state
 }
 
-fn type_at(state: &mut AppState) {
+fn type_slash(state: &mut AppState) {
     assert!(crate::app::update::apply_todo_key(
         state,
-        crate::input::TodoKey::Char('@')
+        crate::input::TodoKey::Char('/')
     ));
 }
 
@@ -54,7 +54,7 @@ fn panel_spans_list_width_and_opens_below_the_editing_row() {
     let mut state = todo_state();
     replace(&mut state, 8);
     begin_edit(&mut state, TodoEdit::new(None, "", 0));
-    type_at(&mut state);
+    type_slash(&mut state);
 
     let area = panel(40);
     let layout = type_panel_layout(area, &state).expect("panel layout");
@@ -71,7 +71,7 @@ fn panel_flips_above_and_never_covers_multiline_editing_row() {
     let mut state = todo_state();
     replace(&mut state, 8);
     begin_edit(&mut state, TodoEdit::new(None, "", 7));
-    type_at(&mut state);
+    type_slash(&mut state);
 
     let area = panel(40);
     let rect = type_panel_rect(area, &state).expect("panel visible");
@@ -87,7 +87,7 @@ fn panel_flips_above_and_never_covers_multiline_editing_row() {
     let mut multi = todo_state();
     replace(&mut multi, 8);
     let long_tail = " word".repeat(12);
-    begin_edit(&mut multi, TodoEdit::new(None, format!("@{long_tail}"), 0));
+    begin_edit(&mut multi, TodoEdit::new(None, format!("/{long_tail}"), 0));
     multi.todo.edit_input_mut().expect("editing").set_cursor(1);
     multi.todo.sync_type_panel();
     assert!(multi.todo.type_panel_open());
@@ -105,14 +105,14 @@ fn panel_flips_above_and_never_covers_multiline_editing_row() {
         &buf,
         Rect::new(multi_list.x, multi_list.y, multi_list.width, 1),
     );
-    assert!(first_edit_row.contains('@'), "{first_edit_row:?}");
+    assert!(first_edit_row.contains('/'), "{first_edit_row:?}");
 
     // 底部多行编辑条目翻转上方时，底边紧贴编辑首行之上。
     let mut bottom_multi = todo_state();
     replace(&mut bottom_multi, 12);
     begin_edit(
         &mut bottom_multi,
-        TodoEdit::new(None, format!("@{long_tail}"), 12),
+        TodoEdit::new(None, format!("/{long_tail}"), 12),
     );
     bottom_multi
         .todo
@@ -135,7 +135,7 @@ fn panel_flips_above_and_never_covers_multiline_editing_row() {
         Rect::new(multi_list.x, above_rect.bottom(), multi_list.width, 1),
     );
     assert!(
-        edit_first_row.contains('@'),
+        edit_first_row.contains('/'),
         "编辑首行紧贴面板底边之下且未被覆盖: {edit_first_row:?}"
     );
 }
@@ -145,7 +145,7 @@ fn panel_renders_cyan_border_header_tabs_breathing_rows_tags_and_footer() {
     let mut state = todo_state();
     replace(&mut state, 3);
     begin_edit(&mut state, TodoEdit::new(None, "", 0));
-    type_at(&mut state);
+    type_slash(&mut state);
 
     let area = panel(50);
     let layout = type_panel_layout(area, &state).expect("panel layout");
@@ -159,12 +159,12 @@ fn panel_renders_cyan_border_header_tabs_breathing_rows_tags_and_footer() {
         "边框采用青色强调色"
     );
 
-    // 框内首行：`@Command` + `All · Built-in · Custom` 三个 Tab。
+    // 框内首行：`/Command` + `All · Built-in · Custom` 三个 Tab。
     let header_y = rect.y + 1;
     let header = line_text(&buffer, Rect::new(rect.x + 1, header_y, rect.width - 2, 1));
     assert!(
-        header.contains(text::MENTION_PANEL_TITLE),
-        "顶栏包含 @Command: {header:?}"
+        header.contains(text::SLASH_PANEL_TITLE),
+        "顶栏包含 /Command: {header:?}"
     );
     assert!(header.contains(text::TODO_TYPE_PANEL_TAB_ALL), "{header:?}");
     assert!(
@@ -264,7 +264,7 @@ fn panel_filters_candidates_and_shows_centered_empty_state() {
     let mut state = todo_state();
     replace(&mut state, 3);
     begin_edit(&mut state, TodoEdit::new(None, "", 0));
-    type_text(&mut state, "@bu");
+    type_text(&mut state, "/bu");
 
     let area = panel(50);
     let layout = type_panel_layout(area, &state).expect("panel layout");
@@ -310,7 +310,7 @@ fn panel_filters_candidates_and_shows_centered_empty_state() {
     let mut custom_empty = todo_state();
     replace(&mut custom_empty, 3);
     begin_edit(&mut custom_empty, TodoEdit::new(None, "", 0));
-    type_at(&mut custom_empty);
+    type_slash(&mut custom_empty);
     assert!(custom_empty.todo.set_type_panel_tab(TodoTypeTab::Custom));
     let custom_layout = type_panel_layout(area, &custom_empty).expect("custom empty visible");
     let (custom_buf, _) = render_panel(&custom_empty, area);
@@ -337,7 +337,7 @@ fn panel_renders_custom_type_with_custom_tag_and_color() {
     }));
     replace(&mut state, 2);
     begin_edit(&mut state, TodoEdit::new(None, "", 0));
-    type_text(&mut state, "@perf");
+    type_text(&mut state, "/perf");
 
     let area = panel(50);
     let layout = type_panel_layout(area, &state).expect("panel visible");
@@ -367,7 +367,7 @@ fn overflowing_panel_renders_right_edge_thumb_and_row_hits() {
     }));
     replace(&mut state, 3);
     begin_edit(&mut state, TodoEdit::new(None, "", 0));
-    type_at(&mut state);
+    type_slash(&mut state);
 
     let area = panel(50);
     let layout = type_panel_layout(area, &state).expect("panel visible");
@@ -398,7 +398,7 @@ fn narrow_panel_preserves_minimum_type_name_width_by_hiding_tags() {
     let mut state = todo_state();
     replace(&mut state, 3);
     begin_edit(&mut state, TodoEdit::new(None, "", 0));
-    type_at(&mut state);
+    type_slash(&mut state);
 
     // panel(18) -> inner 18, 扣 1 列滚动条 -> list.width == 17。
     let area = panel(18);
@@ -426,8 +426,8 @@ fn panel_flips_above_instead_of_degrading_when_below_is_tighter_than_above() {
     let mut state = todo_state();
     replace(&mut state, 19);
     begin_edit(&mut state, TodoEdit::new(None, "", 13));
-    // `@f` 命中 `fix`、`refactor`（2 个候选）：期望完整框体高度 6 + 2 = 8。
-    type_text(&mut state, "@f");
+    // `/f` 命中 `fix`、`refactor`（2 个候选）：期望完整框体高度 6 + 2 = 8。
+    type_text(&mut state, "/f");
 
     // 面板高 25 -> 列表高 20：第 13 行为编辑行时，above = 13、below = 6。
     let area = Rect::new(0, 0, 50, 25);
@@ -464,8 +464,8 @@ fn panel_flips_above_instead_of_degrading_when_below_is_tighter_than_above() {
         ),
     );
     assert!(
-        header.contains(text::MENTION_PANEL_TITLE),
-        "向上翻转后顶栏包含 @Command: {header:?}"
+        header.contains(text::SLASH_PANEL_TITLE),
+        "向上翻转后顶栏包含 /Command: {header:?}"
     );
     assert!(header.contains(text::TODO_TYPE_PANEL_TAB_ALL), "{header:?}");
     assert!(
@@ -501,7 +501,7 @@ fn short_list_clamps_panel_height_below_list_height() {
     let mut top = todo_state();
     replace(&mut top, 8);
     begin_edit(&mut top, TodoEdit::new(None, "", 0));
-    type_at(&mut top);
+    type_slash(&mut top);
     let top_layout = type_panel_layout(area, &top).expect("top panel layout");
     assert!(
         top_layout.rect.height < list.height,
@@ -514,7 +514,7 @@ fn short_list_clamps_panel_height_below_list_height() {
     let mut bottom = todo_state();
     replace(&mut bottom, 8);
     begin_edit(&mut bottom, TodoEdit::new(None, "", 7));
-    type_at(&mut bottom);
+    type_slash(&mut bottom);
     let bottom_layout = type_panel_layout(area, &bottom).expect("bottom panel layout");
     assert!(
         bottom_layout.rect.height < list.height,
@@ -523,4 +523,19 @@ fn short_list_clamps_panel_height_below_list_height() {
         list.height
     );
     assert!(bottom_layout.rect.bottom() <= list.y + 7);
+}
+
+#[test]
+fn leading_at_sign_does_not_render_type_panel() {
+    let mut state = todo_state();
+    replace(&mut state, 4);
+    begin_edit(&mut state, TodoEdit::new(None, "", 0));
+    type_text(&mut state, "@bug");
+
+    let area = panel(50);
+    assert!(
+        type_panel_layout(area, &state).is_none(),
+        "行首 `@` 不得渲染 Todo 类型面板"
+    );
+    assert!(type_panel_rect(area, &state).is_none());
 }

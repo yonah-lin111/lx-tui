@@ -491,7 +491,7 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
     assert_eq!(markdown_refer_image().fg, Some(Color::LightMagenta));
     assert_eq!(markdown_short_ref().fg, Some(Color::Indexed(141)));
 
-    // 模板块预设字段标签：8 个字段各一种 ANSI/256 色，两两不同、无 truecolor、不加粗。
+    // 模板块预设字段标签：8 个字段各一种 ANSI/256 前景与同色系深底，两两不同、无 truecolor、不加粗。
     let field_styles: Vec<Style> = TemplateFieldKind::ALL
         .into_iter()
         .map(template_field)
@@ -515,6 +515,11 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
             style.fg
         );
         assert!(
+            !matches!(style.bg, Some(Color::Rgb(..))),
+            "预设字段标签背景不得使用 truecolor：{:?}",
+            style.bg
+        );
+        assert!(
             !style.add_modifier.contains(Modifier::BOLD),
             "预设字段标签不得加粗"
         );
@@ -523,6 +528,12 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
             matches!(fg, Color::Indexed(_)),
             "预设字段标签必须使用 256 色槽位：{fg:?}"
         );
+        let bg = style.bg.expect("预设字段标签必须有背景色");
+        assert!(
+            matches!(bg, Color::Indexed(_)),
+            "预设字段标签背景必须使用 256 色槽位：{bg:?}"
+        );
+        assert_ne!(fg, bg, "预设字段标签前景与背景不得相同");
         for clash in reserved {
             assert_ne!(fg, clash, "预设字段标签不得与既有语义色撞色：{clash:?}");
         }
@@ -530,6 +541,10 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
             assert_ne!(
                 style.fg, other.fg,
                 "预设字段配色必须两两不同（第 {index} 项撞色）"
+            );
+            assert_ne!(
+                style.bg, other.bg,
+                "预设字段背景配色必须两两不同（第 {index} 项撞色）"
             );
         }
     }

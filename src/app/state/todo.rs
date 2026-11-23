@@ -59,7 +59,7 @@ pub struct TodoEdit {
     pub pending_group_anchor: Option<String>,
     /// 新建幽灵行的初始状态（组内新建时继承该组当前状态；普通新建为 `TodoStatus::Todo`）。
     pub initial_status: TodoStatus,
-    /// `@` 类型命令面板交互态。
+    /// `/` 类型命令面板交互态。
     pub type_panel: TodoTypePanelState,
 }
 
@@ -91,13 +91,13 @@ impl TodoEdit {
         self
     }
 
-    /// 当前 `@<query>` 查询：文本以 `@` 开头且光标仍在首个 token 内时返回 `Some`。
+    /// 当前 `/<query>` 查询：文本以 `/` 开头且光标仍在首个 token 内时返回 `Some`。
     ///
-    /// 查询只取 `@` 与光标之间的字符；该区间出现空白（空格/换行/制表符）即视为
-    /// 已离开命令面板。只认行首的 `@`，正文中的 `@` 不触发。
+    /// 查询只取 `/` 与光标之间的字符；该区间出现空白（空格/换行/制表符）即视为
+    /// 已离开命令面板。只认行首的 `/`，正文中的 `/` 不触发。
     pub fn type_query(&self) -> Option<String> {
         let characters: Vec<char> = self.input.text().chars().collect();
-        if characters.first() != Some(&'@') {
+        if characters.first() != Some(&'/') {
             return None;
         }
         let cursor = self.input.cursor().min(characters.len());
@@ -107,14 +107,14 @@ impl TodoEdit {
         Some(characters[1..cursor].iter().collect())
     }
 
-    /// 采纳类型候选：把行首 `@<query>` 替换为 `<type>: `，光标落在前缀之后，保持编辑态。
+    /// 采纳类型候选：把行首 `/<query>` 替换为 `<type>: `，光标落在前缀之后，保持编辑态。
     ///
-    /// 只替换光标之前的 `@` 前缀（光标后若已有一个空格则一并吃掉，避免双空格），
+    /// 只替换光标之前的 `/` 前缀（光标后若已有一个空格则一并吃掉，避免双空格），
     /// 光标之后的正文原样保留。
     pub fn adopt_type(&mut self, entry: &TodoTypeEntry) -> bool {
         let characters: Vec<char> = self.input.text().chars().collect();
         let cursor = self.input.cursor().min(characters.len());
-        if characters.first() != Some(&'@')
+        if characters.first() != Some(&'/')
             || cursor < 1
             || characters[1..cursor].iter().any(|ch| ch.is_whitespace())
         {

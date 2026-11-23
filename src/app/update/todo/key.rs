@@ -113,7 +113,7 @@ fn apply_edit_key(state: &mut AppState, key: TodoKey) -> bool {
     changed | state.todo.sync_type_panel()
 }
 
-/// `@` 类型面板打开时的专用按键；未命中面板语义时返回 None 走常规编辑处理。
+/// `/` 类型面板打开时的专用按键；未命中面板语义时返回 None 走常规编辑处理。
 fn apply_type_panel_key(state: &mut AppState, key: TodoKey) -> Option<bool> {
     if !state.todo.type_panel_open() {
         return None;
@@ -136,7 +136,7 @@ fn apply_type_panel_key(state: &mut AppState, key: TodoKey) -> Option<bool> {
     Some(result | state.todo.scroll_to_edit())
 }
 
-/// 采纳当前高亮的 `@` 类型候选；若超出最大长度上限则拒绝修改并弹右侧面板警告提示。
+/// 采纳当前高亮的 `/` 类型候选；若超出最大长度上限则拒绝修改并弹右侧面板警告提示。
 fn adopt_active_type_with_feedback(state: &mut AppState) -> bool {
     let candidates = state.todo.type_panel_candidates();
     if candidates.get(state.todo.type_panel_active()).is_none() {

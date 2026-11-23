@@ -1,6 +1,7 @@
 //! 单元测试；仅测试构建编译。
 
 mod paste_folded;
+mod template_fields;
 
 use super::*;
 use crate::app::markdown::MentionEntry;
@@ -81,8 +82,11 @@ fn template_preset_fields_render_distinct_colors_without_bold() {
             "- Reference: a\n",
             "- Location: b\n",
             "- Description: c\n",
-            "- Requirements: d\n",
-            "- Notes: e\n",
+            "- Reproduction: d\n",
+            "- Requirements: e\n",
+            "- Expectations: f\n",
+            "- Goal: g\n",
+            "- Notes: h\n",
             "  - child\n",
             "&&& addTemplate --end",
         ),
@@ -99,46 +103,60 @@ fn template_preset_fields_render_distinct_colors_without_bold() {
         }
         panic!("未找到 {needle:?}");
     };
-    // 不同预设字段各走一种独立配色；`- ` 项目符号与字段名、冒号同色且都不加粗。
-    let expected: [(&str, Color); 5] = [
-        ("Reference:", Color::Indexed(73)),
-        ("Location:", Color::Indexed(215)),
-        ("Description:", Color::Indexed(111)),
-        ("Requirements:", Color::Indexed(114)),
-        ("Notes:", Color::Indexed(183)),
+    // 8 个预设字段各有独立前景色与同色系深底；`- xxx:` 整段共用该样式且不加粗，
+    // 冒号后的空格与正文保持透明背景。
+    let expected: [(&str, Color, Color); 8] = [
+        ("Reference:", Color::Indexed(73), Color::Indexed(23)),
+        ("Location:", Color::Indexed(215), Color::Indexed(94)),
+        ("Description:", Color::Indexed(111), Color::Indexed(24)),
+        ("Reproduction:", Color::Indexed(203), Color::Indexed(52)),
+        ("Requirements:", Color::Indexed(114), Color::Indexed(22)),
+        ("Expectations:", Color::Indexed(222), Color::Indexed(58)),
+        ("Goal:", Color::Indexed(175), Color::Indexed(53)),
+        ("Notes:", Color::Indexed(183), Color::Indexed(54)),
     ];
-    for (needle, fg) in expected {
-        let (x, y) = cell(&format!("- {needle}"));
+    for (needle, fg, bg) in expected {
+        let label = format!("- {needle}");
+        let (x, y) = cell(&label);
+        let span_len = label.chars().count() as u16;
         assert_eq!(buf[(x, y)].symbol(), "-", "{needle} 行首为项目符号");
         assert_eq!(
-            buf[(x, y)].fg,
-            fg,
-            "{needle} 项目符号与字段标签同色（row={y}）"
+            buf[(x + span_len - 1, y)].symbol(),
+            ":",
+            "{needle} 冒号位置"
         );
-        assert!(
-            !buf[(x, y)].modifier.contains(Modifier::BOLD),
-            "{needle} 项目符号不得加粗"
+        for dx in 0..span_len {
+            let c = &buf[(x + dx, y)];
+            assert_eq!(c.fg, fg, "{needle} col+={dx} 前景色（row={y}）");
+            assert_eq!(c.bg, bg, "{needle} col+={dx} 背景色（row={y}）");
+            assert!(
+                !c.modifier.contains(Modifier::BOLD),
+                "{needle} col+={dx} 不得加粗"
+            );
+        }
+        assert_eq!(
+            buf[(x + span_len, y)].bg,
+            Color::Reset,
+            "{needle} 冒号后空格保持透明底"
         );
         assert_eq!(
-            buf[(x + 2, y)].fg,
-            fg,
-            "{needle} 字段标签按字段分色（row={y}）"
+            buf[(x + span_len + 1, y)].bg,
+            Color::Reset,
+            "{needle} 正文保持透明底"
         );
-        assert!(
-            !buf[(x + 2, y)].modifier.contains(Modifier::BOLD),
-            "{needle} 字段标签不得加粗"
-        );
-        let colon_x = x + 2 + needle.len() as u16 - 1;
-        assert_eq!(buf[(colon_x, y)].symbol(), ":", "{needle} 冒号位置");
-        assert_eq!(buf[(colon_x, y)].fg, fg, "{needle} 冒号随标签同色");
     }
-    // 普通子项 `  - ` 不是预设字段，仍走黄色的 ListBullet。
+    // 普通子项 `  - ` 不是预设字段，仍走黄色的 ListBullet 且无背景。
     let (child_x, child_y) = cell("  - child");
     assert_eq!(buf[(child_x + 2, child_y)].symbol(), "-");
     assert_eq!(
         buf[(child_x + 2, child_y)].fg,
         Color::Yellow,
         "普通子项项目符号仍为 ListBullet 黄"
+    );
+    assert_eq!(
+        buf[(child_x + 2, child_y)].bg,
+        Color::Reset,
+        "普通子项项目符号不铺背景"
     );
     assert!(
         buf[(child_x + 2, child_y)]

@@ -705,23 +705,24 @@ pub fn markdown_refer_image() -> Style {
 /// 模板块预设字段标签（`- Requirements:` 的项目符号、字段名与冒号）：编辑器侧按字段独立分色。
 ///
 /// 只用 ANSI/256 色的 `Indexed` 槽位且不加粗；不得改用阅读侧的 GitHub truecolor。
-/// 8 个字段按色相分离成一圈互不相同的浅色，避免相近字段被看成同一色：
-/// Teal / Apricot / Periwinkle / Coral / Sage / Pale Gold / Dusty Rose / Lilac。
+/// 8 个字段按色相分离成一圈互不相同的浅色前景，并各自配以同色系深色 256 色背景：
+/// Teal (73 on 23) / Apricot (215 on 94) / Periwinkle (111 on 24) / Coral (203 on 52) /
+/// Sage (114 on 22) / Pale Gold (222 on 58) / Dusty Rose (175 on 53) / Lilac (183 on 54)。
 /// 同时刻意避开既有语义色——黄（`# Heading`、`@` 提及、列表符号）、青（`{title:}`、
 /// URL）、LightBlue 下划线（链接）、Indexed(208)（refer-folder）、Indexed(218)（`&&&` 边框）、
 /// Indexed(141)（`@ref/` 短引用）、LightGreen（refer-file）、LightMagenta（`+++` 边框）。
 pub fn template_field(kind: TemplateFieldKind) -> Style {
-    let color = match kind {
-        TemplateFieldKind::Reference => Color::Indexed(73),
-        TemplateFieldKind::Location => Color::Indexed(215),
-        TemplateFieldKind::Description => Color::Indexed(111),
-        TemplateFieldKind::Reproduction => Color::Indexed(203),
-        TemplateFieldKind::Requirements => Color::Indexed(114),
-        TemplateFieldKind::Expectations => Color::Indexed(222),
-        TemplateFieldKind::Goal => Color::Indexed(175),
-        TemplateFieldKind::Notes => Color::Indexed(183),
+    let (fg, bg) = match kind {
+        TemplateFieldKind::Reference => (Color::Indexed(73), Color::Indexed(23)),
+        TemplateFieldKind::Location => (Color::Indexed(215), Color::Indexed(94)),
+        TemplateFieldKind::Description => (Color::Indexed(111), Color::Indexed(24)),
+        TemplateFieldKind::Reproduction => (Color::Indexed(203), Color::Indexed(52)),
+        TemplateFieldKind::Requirements => (Color::Indexed(114), Color::Indexed(22)),
+        TemplateFieldKind::Expectations => (Color::Indexed(222), Color::Indexed(58)),
+        TemplateFieldKind::Goal => (Color::Indexed(175), Color::Indexed(53)),
+        TemplateFieldKind::Notes => (Color::Indexed(183), Color::Indexed(54)),
     };
-    Style::default().fg(color)
+    Style::default().fg(fg).bg(bg)
 }
 
 /// 用户消息下方的文件引用树分支标签色（无下划线）。

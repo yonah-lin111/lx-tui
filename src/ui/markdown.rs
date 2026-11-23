@@ -207,9 +207,10 @@ fn scan_line(
             && line[..prefix_end].trim_start().starts_with('-')
             && let Some((field_end, field_kind)) = preset_template_field_end(line, prefix_end)
         {
+            let bullet_start = line.len() - line.trim_start_matches(' ').len();
             push(
                 &mut tokens,
-                0..field_end,
+                bullet_start..field_end,
                 TokenKind::TemplateField(field_kind),
             );
             scan_inline(line, field_end, &mut tokens);
