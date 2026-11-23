@@ -1,4 +1,4 @@
-//! `@` 类型命令面板行为：触发条件、过滤、导航、采纳、`Esc` 关闭、
+//! `/` 类型命令面板行为：触发条件、过滤、导航、采纳、`Esc` 关闭、
 //! 既有正文保留与空候选退化。
 
 use super::*;
@@ -38,10 +38,10 @@ fn edit_existing_at_line_start(state: &mut AppState, index: usize) {
 }
 
 #[test]
-fn at_opens_panel_with_all_types_and_empty_query() {
+fn slash_opens_panel_with_all_types_and_empty_query() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    assert!(apply_todo_key(&mut state, TodoKey::Char('@')));
+    assert!(apply_todo_key(&mut state, TodoKey::Char('/')));
 
     assert!(state.todo.type_panel_open());
     assert_eq!(
@@ -53,10 +53,10 @@ fn at_opens_panel_with_all_types_and_empty_query() {
 }
 
 #[test]
-fn at_query_filters_types_and_resets_highlight() {
+fn slash_query_filters_types_and_resets_highlight() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    type_text(&mut state, "@");
+    type_text(&mut state, "/");
     assert!(apply_todo_key(&mut state, TodoKey::Down));
     assert_eq!(state.todo.type_panel_active(), 1);
 
@@ -71,7 +71,7 @@ fn at_query_filters_types_and_resets_highlight() {
 }
 
 #[test]
-fn at_navigation_wraps_and_updates_anchor_with_long_candidate_lists() {
+fn slash_navigation_wraps_and_updates_anchor_with_long_candidate_lists() {
     let mut state = todo_state(&[]);
     let custom = (0..8)
         .map(|index| CustomTodoType {
@@ -83,7 +83,7 @@ fn at_navigation_wraps_and_updates_anchor_with_long_candidate_lists() {
         custom_types: custom
     }));
     open_new_edit(&mut state);
-    type_text(&mut state, "@");
+    type_text(&mut state, "/");
     let total = type_names(&state).len();
     assert!(total > 7, "前提：候选超过可视行数");
 
@@ -110,7 +110,7 @@ fn at_navigation_wraps_and_updates_anchor_with_long_candidate_lists() {
 fn tab_adopts_active_type_and_stays_in_edit_mode() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    type_text(&mut state, "@bu");
+    type_text(&mut state, "/bu");
 
     assert!(apply_todo_key(&mut state, TodoKey::Tab));
 
@@ -125,7 +125,7 @@ fn tab_adopts_active_type_and_stays_in_edit_mode() {
 fn adoption_replaces_token_and_preserves_trailing_text_with_single_space() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    type_text(&mut state, "@bu rest");
+    type_text(&mut state, "/bu rest");
     assert!(!state.todo.type_panel_open(), "光标越过首 token 后面板关闭");
     for _ in 0..5 {
         apply_todo_key(&mut state, TodoKey::Left);
@@ -144,7 +144,7 @@ fn adoption_replaces_token_and_preserves_trailing_text_with_single_space() {
 fn enter_adopts_type_before_committing() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    type_text(&mut state, "@fi");
+    type_text(&mut state, "/fi");
 
     assert!(apply_todo_key(&mut state, TodoKey::Enter));
     assert_eq!(edit_text(&state), "fix: ");
@@ -157,43 +157,43 @@ fn enter_adopts_type_before_committing() {
 }
 
 #[test]
-fn at_later_in_text_never_opens_panel() {
+fn slash_later_in_text_never_opens_panel() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    type_text(&mut state, "add: foo @bar");
+    type_text(&mut state, "add: foo /bar");
 
     assert!(!state.todo.type_panel_open());
     assert!(type_names(&state).is_empty());
 }
 
 #[test]
-fn space_after_at_closes_panel_and_backspace_reopens() {
+fn space_after_slash_closes_panel_and_backspace_reopens() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    type_text(&mut state, "@");
+    type_text(&mut state, "/");
     assert!(state.todo.type_panel_open());
 
     assert!(apply_todo_key(&mut state, TodoKey::Space));
-    assert!(!state.todo.type_panel_open(), "`@ ` 关闭面板");
+    assert!(!state.todo.type_panel_open(), "`/ ` 关闭面板");
 
     assert!(apply_todo_key(&mut state, TodoKey::Backspace));
     assert!(state.todo.type_panel_open(), "删掉空格后重新打开");
 
     assert!(apply_todo_key(&mut state, TodoKey::Backspace));
-    assert!(!state.todo.type_panel_open(), "删掉 `@` 后面板关闭");
+    assert!(!state.todo.type_panel_open(), "删掉 `/` 后面板关闭");
 }
 
 #[test]
 fn esc_dismisses_panel_without_cancelling_edit_and_second_esc_cancels() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    type_text(&mut state, "@bu");
+    type_text(&mut state, "/bu");
     assert!(state.todo.type_panel_open());
 
     assert!(apply_todo_key(&mut state, TodoKey::Esc));
     assert!(state.todo.is_editing(), "第一次 Esc 只关闭面板");
     assert!(!state.todo.type_panel_open());
-    assert_eq!(edit_text(&state), "@bu");
+    assert_eq!(edit_text(&state), "/bu");
 
     // 继续输入仍不重新弹出（抑制态持续到前缀离开首 token）。
     type_text(&mut state, "g");
@@ -207,15 +207,15 @@ fn esc_dismisses_panel_without_cancelling_edit_and_second_esc_cancels() {
 fn cleared_prefix_resets_esc_suppression() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    type_text(&mut state, "@");
+    type_text(&mut state, "/");
     assert!(apply_todo_key(&mut state, TodoKey::Esc));
     assert!(!state.todo.type_panel_open());
 
     assert!(apply_todo_key(&mut state, TodoKey::Backspace));
-    type_text(&mut state, "@");
+    type_text(&mut state, "/");
     assert!(
         state.todo.type_panel_open(),
-        "清空 `@` 前缀后重新输入应恢复自动弹出"
+        "清空 `/` 前缀后重新输入应恢复自动弹出"
     );
 }
 
@@ -223,13 +223,13 @@ fn cleared_prefix_resets_esc_suppression() {
 fn enter_with_no_matches_commits_normally() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    type_text(&mut state, "@zzz");
+    type_text(&mut state, "/zzz");
     assert!(state.todo.type_panel_open());
     assert!(type_names(&state).is_empty());
 
     assert!(apply_todo_key(&mut state, TodoKey::Enter));
 
-    assert_eq!(texts(&state), ["@zzz"], "空候选时 Enter 走普通提交");
+    assert_eq!(texts(&state), ["/zzz"], "空候选时 Enter 走普通提交");
     assert!(!state.todo.is_editing());
 }
 
@@ -237,10 +237,10 @@ fn enter_with_no_matches_commits_normally() {
 fn tab_with_no_matches_is_noop() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    type_text(&mut state, "@zzz");
+    type_text(&mut state, "/zzz");
 
     assert!(!apply_todo_key(&mut state, TodoKey::Tab));
-    assert_eq!(edit_text(&state), "@zzz");
+    assert_eq!(edit_text(&state), "/zzz");
     assert!(state.todo.is_editing());
 }
 
@@ -257,7 +257,7 @@ fn set_types_clamps_open_panel_selection() {
         custom_types: custom
     }));
     open_new_edit(&mut state);
-    type_text(&mut state, "@tag");
+    type_text(&mut state, "/tag");
     let total = type_names(&state).len();
     assert!(total > 1);
     for _ in 0..total - 1 {
@@ -275,7 +275,7 @@ fn set_types_clamps_open_panel_selection() {
 fn paste_updates_panel_query() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    assert!(apply_todo_paste(&mut state, "@bu"));
+    assert!(apply_todo_paste(&mut state, "/bu"));
 
     assert!(state.todo.type_panel_open());
     assert_eq!(type_names(&state), ["bug"], "粘贴后立即按新查询过滤");
@@ -285,8 +285,8 @@ fn paste_updates_panel_query() {
 fn adopting_type_at_line_start_preserves_existing_chinese_text() {
     let mut state = todo_state(&["修复登录问题"]);
     edit_existing_at_line_start(&mut state, 0);
-    type_text(&mut state, "@");
-    assert!(state.todo.type_panel_open(), "行首 `@` 打开全部候选");
+    type_text(&mut state, "/");
+    assert!(state.todo.type_panel_open(), "行首 `/` 打开全部候选");
     assert_eq!(edit_cursor(&state), 1);
 
     assert!(apply_todo_key(&mut state, TodoKey::Down));
@@ -301,7 +301,7 @@ fn adopting_type_at_line_start_preserves_existing_chinese_text() {
 fn filtered_prefix_at_line_start_preserves_existing_chinese_text() {
     let mut state = todo_state(&["修复登录问题"]);
     edit_existing_at_line_start(&mut state, 0);
-    type_text(&mut state, "@b");
+    type_text(&mut state, "/b");
     assert!(state.todo.type_panel_open());
 
     assert!(apply_todo_key(&mut state, TodoKey::Tab));
@@ -314,7 +314,7 @@ fn filtered_prefix_at_line_start_preserves_existing_chinese_text() {
 fn adopting_type_at_line_start_preserves_existing_english_text() {
     let mut state = todo_state(&["hello world"]);
     edit_existing_at_line_start(&mut state, 0);
-    type_text(&mut state, "@");
+    type_text(&mut state, "/");
     assert!(state.todo.type_panel_open());
 
     // add -> bug -> fix
@@ -330,17 +330,17 @@ fn adopting_type_at_line_start_preserves_existing_english_text() {
 fn space_after_trigger_on_existing_todo_closes_panel() {
     let mut state = todo_state(&["hello world"]);
     edit_existing_at_line_start(&mut state, 0);
-    type_text(&mut state, "@ ");
+    type_text(&mut state, "/ ");
 
-    assert_eq!(edit_text(&state), "@ hello world");
-    assert!(!state.todo.type_panel_open(), "`@ ` 不弹出面板");
+    assert_eq!(edit_text(&state), "/ hello world");
+    assert!(!state.todo.type_panel_open(), "`/ ` 不弹出面板");
 }
 
 #[test]
 fn adopting_before_existing_leading_space_does_not_double_it() {
     let mut state = todo_state(&[" hello world"]);
     edit_existing_at_line_start(&mut state, 0);
-    type_text(&mut state, "@");
+    type_text(&mut state, "/");
     assert!(state.todo.type_panel_open());
     assert_eq!(edit_cursor(&state), 1);
 
@@ -351,21 +351,57 @@ fn adopting_before_existing_leading_space_does_not_double_it() {
 }
 
 #[test]
-fn mid_line_at_sign_never_opens_panel() {
-    let mut state = todo_state(&["email user@example.com"]);
+fn mid_line_slash_never_opens_panel() {
+    let mut state = todo_state(&["fix src/ui/mod.rs"]);
     assert!(begin_todo_edit(&mut state, TodoEditTarget::Current(0)));
     assert!(apply_todo_key(&mut state, TodoKey::Home));
-    for _ in 0..10 {
+    for _ in 0..8 {
         assert!(apply_todo_key(&mut state, TodoKey::Right));
     }
-    assert_eq!(edit_cursor(&state), 10, "光标停在正文中的 `@` 之前");
-    assert!(!state.todo.type_panel_open(), "正文中的 `@` 不触发面板");
+    assert_eq!(edit_cursor(&state), 8, "光标停在正文中的 `/` 之后");
+    assert!(!state.todo.type_panel_open(), "正文中的 `/` 不触发面板");
     assert!(type_names(&state).is_empty());
 
     let mut fresh = todo_state(&[]);
     open_new_edit(&mut fresh);
-    type_text(&mut fresh, "email user@example.com");
-    assert!(!fresh.todo.type_panel_open(), "输入中途的 `@` 不触发面板");
+    type_text(&mut fresh, "fix src/ui/mod.rs");
+    assert!(!fresh.todo.type_panel_open(), "输入中途的 `/` 不触发面板");
+}
+
+#[test]
+fn leading_at_sign_never_opens_panel() {
+    let mut state = todo_state(&[]);
+    open_new_edit(&mut state);
+    type_text(&mut state, "@");
+    assert!(!state.todo.type_panel_open(), "行首 `@` 不触发类型面板");
+    assert!(type_names(&state).is_empty());
+
+    type_text(&mut state, "bug");
+    assert!(!state.todo.type_panel_open(), "`@bug` 不触发类型面板");
+    assert!(!apply_todo_key(&mut state, TodoKey::Tab));
+    assert_eq!(edit_text(&state), "@bug", "Tab 不应改写 `@bug`");
+    assert!(apply_todo_key(&mut state, TodoKey::Enter));
+    assert_eq!(texts(&state), ["@bug"], "Enter 直接提交 `@bug`");
+    assert!(!state.todo.is_editing());
+
+    let mut mention = todo_state(&[]);
+    open_new_edit(&mut mention);
+    type_text(&mut mention, "@alice check api");
+    assert!(!mention.todo.type_panel_open());
+    assert!(!apply_todo_key(&mut mention, TodoKey::Tab));
+    assert_eq!(edit_text(&mention), "@alice check api");
+    assert!(apply_todo_key(&mut mention, TodoKey::Enter));
+    assert_eq!(texts(&mention), ["@alice check api"]);
+
+    // 既有 `@bug fix` 进入编辑并将光标放到首 token 内，同样不得弹出面板且 Tab 保持文本原样。
+    let mut existing = todo_state(&["@bug fix"]);
+    edit_existing_at_line_start(&mut existing, 0);
+    assert!(apply_todo_key(&mut existing, TodoKey::Right));
+    assert!(apply_todo_key(&mut existing, TodoKey::Right));
+    assert_eq!(edit_cursor(&existing), 2);
+    assert!(!existing.todo.type_panel_open());
+    assert!(apply_todo_key(&mut existing, TodoKey::Tab));
+    assert_eq!(edit_text(&existing), "@bug fix");
 }
 
 #[test]
@@ -373,7 +409,7 @@ fn adopting_type_refuses_when_result_would_exceed_max_todo_chars() {
     let body = "a".repeat(crate::db::todo::MAX_TODO_TEXT_CHARS - 1);
     let mut state = todo_state(&[&body]);
     edit_existing_at_line_start(&mut state, 0);
-    type_text(&mut state, "@");
+    type_text(&mut state, "/");
     assert!(state.todo.type_panel_open());
     assert_eq!(
         edit_text(&state).chars().count(),
@@ -406,7 +442,7 @@ fn adopting_type_refuses_when_result_would_exceed_max_todo_chars() {
     let exact_body = "b".repeat(crate::db::todo::MAX_TODO_TEXT_CHARS - "refactor: ".len());
     let mut exact = todo_state(&[&exact_body]);
     edit_existing_at_line_start(&mut exact, 0);
-    type_text(&mut exact, "@");
+    type_text(&mut exact, "/");
     for _ in 0..3 {
         assert!(apply_todo_key(&mut exact, TodoKey::Down));
     }
@@ -434,7 +470,7 @@ fn left_right_switches_tabs_filters_candidates_and_resets_window_state() {
         ],
     }));
     open_new_edit(&mut state);
-    type_text(&mut state, "@");
+    type_text(&mut state, "/");
     assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::All);
     assert_eq!(
         type_names(&state),
@@ -481,7 +517,7 @@ fn left_right_switches_tabs_filters_candidates_and_resets_window_state() {
 fn anchor_and_viewport_stay_separate_across_keys_hover_and_wheel() {
     let mut state = todo_state(&[]);
     open_new_edit(&mut state);
-    type_text(&mut state, "@");
+    type_text(&mut state, "/");
 
     assert!(apply_todo_key(&mut state, TodoKey::Down));
     assert!(apply_todo_key(&mut state, TodoKey::Down));
@@ -513,7 +549,7 @@ fn panel_keys_scroll_edited_row_back_into_view_when_scrolled_away() {
     let mut state = todo_state(&["0", "1", "2", "3", "4", "5"]);
     state.todo.set_viewport_rows(2);
     edit_existing_at_line_start(&mut state, 0);
-    type_text(&mut state, "@");
+    type_text(&mut state, "/");
     assert!(state.todo.type_panel_open());
     assert_eq!(state.todo.scroll(), 0);
 
@@ -530,4 +566,113 @@ fn panel_keys_scroll_edited_row_back_into_view_when_scrolled_away() {
     assert_eq!(state.todo.scroll(), 3);
     assert!(apply_todo_key(&mut state, TodoKey::Right));
     assert_eq!(state.todo.scroll(), 0);
+}
+
+#[test]
+fn unix_paths_and_urls_close_panel_without_hijacking_navigation_or_esc() {
+    for path in ["/usr/bin", "/src/main.rs", "/api/v1"] {
+        let mut state = todo_state(&[]);
+        open_new_edit(&mut state);
+        type_text(&mut state, path);
+
+        assert_eq!(
+            state.todo.editing().and_then(|edit| edit.type_query()),
+            None,
+            "路径/URL `{path}` 的 query 必须为 None"
+        );
+        assert!(
+            !state.todo.type_panel_open(),
+            "路径/URL `{path}` 必须立即关闭类型面板"
+        );
+
+        let len = path.chars().count();
+        assert_eq!(edit_cursor(&state), len);
+        assert!(apply_todo_key(&mut state, TodoKey::Left));
+        assert_eq!(
+            edit_cursor(&state),
+            len - 1,
+            "`{path}` 下 Left 移动文本光标而非切面板 Tab"
+        );
+        assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::All);
+
+        assert!(apply_todo_key(&mut state, TodoKey::Right));
+        assert_eq!(
+            edit_cursor(&state),
+            len,
+            "`{path}` 下 Right 移动文本光标而非切面板 Tab"
+        );
+        assert_eq!(state.todo.type_panel_tab(), TodoTypeTab::All);
+
+        assert!(apply_todo_key(&mut state, TodoKey::Esc));
+        assert!(!state.todo.is_editing(), "`{path}` 下 Esc 直接取消编辑");
+    }
+}
+
+#[test]
+fn inline_edit_on_existing_path_does_not_open_panel_or_hijack_keys() {
+    let mut state = todo_state(&["/api/v1"]);
+    assert!(begin_todo_edit(&mut state, TodoEditTarget::Current(0)));
+
+    assert_eq!(
+        state.todo.editing().and_then(|edit| edit.type_query()),
+        None
+    );
+    assert!(!state.todo.type_panel_open());
+    assert_eq!(edit_cursor(&state), 7);
+
+    assert!(apply_todo_key(&mut state, TodoKey::Left));
+    assert_eq!(edit_cursor(&state), 6);
+    assert!(apply_todo_key(&mut state, TodoKey::Right));
+    assert_eq!(edit_cursor(&state), 7);
+    assert!(apply_todo_key(&mut state, TodoKey::Esc));
+    assert!(!state.todo.is_editing());
+}
+
+#[test]
+fn prefix_slash_b_before_cjk_text_keeps_query_and_adopts() {
+    let mut state = todo_state(&["修复登录问题"]);
+    edit_existing_at_line_start(&mut state, 0);
+    type_text(&mut state, "/b");
+
+    assert_eq!(
+        state
+            .todo
+            .editing()
+            .and_then(|edit| edit.type_query())
+            .as_deref(),
+        Some("b")
+    );
+    assert!(state.todo.type_panel_open());
+
+    assert!(apply_todo_key(&mut state, TodoKey::Tab));
+    assert_eq!(edit_text(&state), "bug: 修复登录问题");
+    assert_eq!(edit_cursor(&state), 5);
+}
+
+#[test]
+fn undo_after_adopting_slash_before_space_restores_cursor_and_reopens_panel() {
+    let mut state = todo_state(&[" hello world"]);
+    edit_existing_at_line_start(&mut state, 0);
+    type_text(&mut state, "/");
+    assert_eq!(edit_text(&state), "/ hello world");
+    assert_eq!(edit_cursor(&state), 1);
+    assert!(state.todo.type_panel_open());
+
+    assert!(apply_todo_key(&mut state, TodoKey::Tab));
+    assert_eq!(edit_text(&state), "add: hello world");
+    assert_eq!(edit_cursor(&state), 5);
+    assert!(!state.todo.type_panel_open());
+
+    assert!(apply_todo_key(&mut state, TodoKey::Undo));
+    assert_eq!(edit_text(&state), "/ hello world");
+    assert_eq!(edit_cursor(&state), 1, "撤销后光标回到 `/` 之后");
+    assert_eq!(
+        state
+            .todo
+            .editing()
+            .and_then(|edit| edit.type_query())
+            .as_deref(),
+        Some("")
+    );
+    assert!(state.todo.type_panel_open(), "撤销后 `/` 面板重新打开");
 }

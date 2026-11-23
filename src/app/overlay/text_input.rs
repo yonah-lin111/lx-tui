@@ -226,17 +226,7 @@ impl TextInput {
     /// 在光标处插入一段文本（单行语义：换行与制表符替换为空格；有选区时先替换）；
     /// 返回是否实际插入。
     pub fn insert_str(&mut self, value: &str) -> bool {
-        let cleaned: String = value
-            .chars()
-            .map(|ch| {
-                if matches!(ch, '\n' | '\r' | '\t') {
-                    ' '
-                } else {
-                    ch
-                }
-            })
-            .filter(|ch| !ch.is_control())
-            .collect();
+        let cleaned = clean_single_line(value);
         if cleaned.is_empty() {
             return false;
         }
@@ -251,6 +241,27 @@ impl TextInput {
         let at = self.byte_offset(self.cursor);
         self.text.insert_str(at, &cleaned);
         self.cursor += cleaned.chars().count();
+        true
+    }
+
+    /// 用单行清洗后的 `replacement` 替换字符区间 `start..end`，把光标移到替换文本末尾并清除选区。
+    ///
+    /// 先于文本/光标/选区变更登记撤销快照，保证撤销后恢复调用方原有的 `text` 与 `cursor`；
+    /// 区间为空且替换文本清洗后也为空时返回 false 且不记撤销步。
+    pub fn replace_char_range(&mut self, start: usize, end: usize, replacement: &str) -> bool {
+        let len = self.text.chars().count();
+        let start = start.min(len);
+        let end = end.min(len).max(start);
+        let cleaned = clean_single_line(replacement);
+        if start == end && cleaned.is_empty() {
+            return false;
+        }
+        self.push_undo();
+        let start_byte = self.byte_offset(start);
+        let end_byte = self.byte_offset(end);
+        self.text.replace_range(start_byte..end_byte, &cleaned);
+        self.cursor = start + cleaned.chars().count();
+        self.selection_anchor = None;
         true
     }
 
@@ -585,6 +596,21 @@ impl TextInput {
 struct WrappedRange {
     start_char: usize,
     end_char: usize,
+}
+
+/// 单行输入文本清洗：换行与制表符替换为空格，过滤控制字符。
+fn clean_single_line(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| {
+            if matches!(ch, '\n' | '\r' | '\t') {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .filter(|ch| !ch.is_control())
+        .collect()
 }
 
 /// 字符显示列数；控制字符按 0 列。

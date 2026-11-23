@@ -1,6 +1,6 @@
-//! `@` Todo 类型命令面板：几何、命中与渲染。
+//! `/` Todo 类型命令面板：几何、命中与渲染。
 //!
-//! 完全复用 `ui::widgets::command_panel`（青色强调边框、框内 `@Command  All · Built-in · Custom`
+//! 完全复用 `ui::widgets::command_panel`（青色强调边框、框内 `/Command  All · Built-in · Custom`
 //! 顶栏、1 行呼吸空白、右侧 `[built-in]`/`[custom]` 标签、底栏快捷键提示与溢出滚动条）。
 //! 面板占满列表内容区整宽，贴在编辑行（支持 1~3 行软折）下方（下方空间不足时翻转到上方），
 //! 绝不覆盖编辑行本身；渲染只读状态：命中与绘制共用同一套布局计算。
@@ -164,7 +164,7 @@ fn panel_view<'a>(
         window_start: if empty { None } else { data.viewport },
         anchor_row: data.anchor_row,
         max_height: Some(data.max_height),
-        title: Some(text::MENTION_PANEL_TITLE),
+        title: Some(text::SLASH_PANEL_TITLE),
         tabs: Some(tabs),
         right_title: None,
         footer: Some(text::TODO_TYPE_PANEL_FOOTER),

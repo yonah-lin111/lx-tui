@@ -235,8 +235,8 @@ fn settings_right_panel_group_and_tab_contract() {
         );
     }
     assert!(
-        todo.contains("triggered by \"@\""),
-        "Todo type hint follows the @ trigger"
+        todo.contains("triggered by \"/\""),
+        "Todo type hint follows the / trigger"
     );
 
     let settings_js = read("settings.js");

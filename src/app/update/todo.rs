@@ -368,7 +368,7 @@ pub fn begin_todo_edit(state: &mut AppState, target: TodoEditTarget) -> bool {
         }
     };
     state.todo.begin_edit(edit);
-    // 编辑既有文本若已是首 token `@<query>`，进入编辑即恢复候选面板。
+    // 编辑既有文本若已是首 token `/<query>`，进入编辑即恢复候选面板。
     state.todo.sync_type_panel();
     // 编辑行可能落在视口外（列表溢出时在末尾新建）：先滚过去，否则用户看不到输入位置。
     state.todo.scroll_to_edit();
@@ -667,7 +667,7 @@ pub fn set_todo_scroll(state: &mut AppState, offset: usize) -> bool {
     state.todo.set_scroll(offset)
 }
 
-/// 采纳 `@` 类型面板的指定候选（鼠标点击与键盘共用）；超长时弹警告提示。
+/// 采纳 `/` 类型面板的指定候选（鼠标点击与键盘共用）；超长时弹警告提示。
 pub fn click_todo_type(state: &mut AppState, index: usize) -> bool {
     if state.todo.type_panel_candidates().get(index).is_none() {
         return false;
@@ -687,7 +687,7 @@ pub fn click_todo_type(state: &mut AppState, index: usize) -> bool {
     true
 }
 
-/// 鼠标点击 `@` 类型面板顶栏 Tab：切换分类 Tab。
+/// 鼠标点击 `/` 类型面板顶栏 Tab：切换分类 Tab。
 pub fn select_todo_type_tab(state: &mut AppState, index: usize) -> bool {
     let Some(tab) = crate::app::state::todo::TodoTypeTab::from_index(index) else {
         return false;
@@ -695,12 +695,12 @@ pub fn select_todo_type_tab(state: &mut AppState, index: usize) -> bool {
     state.todo.set_type_panel_tab(tab)
 }
 
-/// 悬停 `@` 类型面板的候选行：只把高亮移过去，不动窗口锚点与视口。
+/// 悬停 `/` 类型面板的候选行：只把高亮移过去，不动窗口锚点与视口。
 pub fn set_todo_type_hover(state: &mut AppState, index: Option<usize>) -> bool {
     index.is_some_and(|index| state.todo.set_type_panel_active(index))
 }
 
-/// 滚轮滚动 `@` 类型面板视口（不滚动底层 Todo 列表，不动高亮）。
+/// 滚轮滚动 `/` 类型面板视口（不滚动底层 Todo 列表，不动高亮）。
 pub fn scroll_todo_types(
     state: &mut AppState,
     direction: isize,

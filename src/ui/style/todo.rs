@@ -97,7 +97,7 @@ pub fn todo_type_prefix(color: TodoTypeColor, status: TodoStatus, dimmed: bool) 
     base
 }
 
-/// 类型色块（`@` 面板的圆点与别名）：只染前景，不改底色。
+/// 类型色块（`/` 面板的圆点与别名）：只染前景，不改底色。
 pub fn todo_type_swatch(color: TodoTypeColor) -> Style {
     Style::default().fg(Color::Indexed(color.ansi_256()))
 }

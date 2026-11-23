@@ -189,13 +189,6 @@ pub fn chat_jump_bottom(hovered: bool) -> Style {
     }
 }
 
-/// 补充块命令名：固定品红加粗（不随父 `&&&` 状态变化）。
-pub fn supple_command() -> Style {
-    Style::default()
-        .fg(Color::LightMagenta)
-        .add_modifier(Modifier::BOLD)
-}
-
 /// 补充块边框：固定品红（覆盖父块状态色）。
 pub fn supple_border() -> Style {
     Style::default().fg(Color::LightMagenta)

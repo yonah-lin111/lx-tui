@@ -1,4 +1,4 @@
-//! `@` 类型命令面板鼠标交互：顶栏 Tab 点击切换、点击采纳、悬停高亮（不动视口）与滚轮滚动（不动高亮）。
+//! `/` 类型命令面板鼠标交互：顶栏 Tab 点击切换、点击采纳、悬停高亮（不动视口）与滚轮滚动（不动高亮）。
 
 use super::*;
 use crate::app::state::TodoEditTarget;
@@ -38,7 +38,7 @@ fn todo_panel_state(custom: usize) -> AppState {
         .collect();
     state.todo.replace(records);
     assert!(update::begin_todo_edit(&mut state, TodoEditTarget::New));
-    assert!(update::apply_todo_key(&mut state, TodoKey::Char('@')));
+    assert!(update::apply_todo_key(&mut state, TodoKey::Char('/')));
     state
 }
 
@@ -231,7 +231,7 @@ fn right_click_on_panel_does_not_open_menu_or_commit_edit() {
     assert!(state.overlay.is_none(), "右键面板不得弹出底层列表右键菜单");
     assert!(state.todo.is_editing(), "右键面板不得误提交或退出编辑");
     assert!(state.todo.type_panel_open(), "右键面板后面板保持打开");
-    assert_eq!(edit_text(&state), "@", "编辑缓冲保持原样");
+    assert_eq!(edit_text(&state), "/", "编辑缓冲保持原样");
     assert_eq!(state.todo.len(), initial_len, "不得误提交新条目");
 }
 
@@ -239,11 +239,11 @@ fn right_click_on_panel_does_not_open_menu_or_commit_edit() {
 fn mouse_click_cursor_reopens_dismissed_type_panel_and_syncs_query() {
     let config = desktop_config();
     let mut state = todo_panel_state(0);
-    // 已有 "@bu rest"，先按 Esc 抑制面板。
+    // 已有 "/bu rest"，先按 Esc 抑制面板。
     for ch in ['b', 'u', ' ', 'r', 'e', 's', 't'] {
         assert!(update::apply_todo_key(&mut state, TodoKey::Char(ch)));
     }
-    // 把光标移回 "@bu" 末尾使面板打开，再按 Esc 抑制。
+    // 把光标移回 "/bu" 末尾使面板打开，再按 Esc 抑制。
     for _ in 0..5 {
         assert!(update::apply_todo_key(&mut state, TodoKey::Left));
     }
@@ -252,7 +252,7 @@ fn mouse_click_cursor_reopens_dismissed_type_panel_and_syncs_query() {
     assert!(!state.todo.type_panel_open(), "Esc 抑制后应关闭面板");
 
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
-    // 扫描右栏内编辑行，找到 "rest"（索引 6）与 "@bu"（索引 2）对应的精确屏幕坐标。
+    // 扫描右栏内编辑行，找到 "rest"（索引 6）与 "/bu"（索引 2）对应的精确屏幕坐标。
     let mut rest_pos = None;
     let mut query_pos = None;
     for row in geo.view.right_panel.y..geo.view.right_panel.bottom() {
@@ -270,7 +270,7 @@ fn mouse_click_cursor_reopens_dismissed_type_panel_and_syncs_query() {
         }
     }
     let (rest_col, rest_row) = rest_pos.expect("find rest column");
-    let (query_col, query_row) = query_pos.expect("find @bu column");
+    let (query_col, query_row) = query_pos.expect("find /bu column");
 
     let mut sessions = HashMap::new();
     let mut dirty = false;
@@ -287,7 +287,7 @@ fn mouse_click_cursor_reopens_dismissed_type_panel_and_syncs_query() {
     );
     assert!(!state.todo.type_panel_open(), "光标在 rest 时面板保持关闭");
 
-    // 再点击回 "@bu" 内，面板应重新弹出且查询同步。
+    // 再点击回 "/bu" 内，面板应重新弹出且查询同步。
     handle_mouse_event(
         mouse_event(
             MouseEventKind::Down(MouseButton::Left),

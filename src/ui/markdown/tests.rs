@@ -295,23 +295,50 @@ fn template_preset_fields_highlight_inside_blocks() {
     let lines = summarize(doc);
     assert_eq!(
         lines[1],
-        vec![(
-            TokenKind::TemplateField(TemplateFieldKind::Requirements),
-            "- Requirements:"
-        )],
-        "&&& 内顶层预设字段：`- ` 与字段名同色"
+        vec![
+            (
+                TokenKind::TemplateFieldMarker(TemplateFieldKind::Requirements),
+                "- "
+            ),
+            (
+                TokenKind::TemplateField(TemplateFieldKind::Requirements),
+                "Requirements"
+            ),
+            (
+                TokenKind::TemplateFieldMarker(TemplateFieldKind::Requirements),
+                ":"
+            ),
+        ],
+        "&&& 内顶层预设字段：`- ` 与 `:` 走无背景结构符，仅字段名走 TemplateField"
     );
     assert_eq!(
         lines[2],
-        vec![(
-            TokenKind::TemplateField(TemplateFieldKind::Reference),
-            "  - Reference:"
-        )],
-        "缩进的预设字段同样识别，项目符号一起着色"
+        vec![
+            (
+                TokenKind::TemplateFieldMarker(TemplateFieldKind::Reference),
+                "- "
+            ),
+            (
+                TokenKind::TemplateField(TemplateFieldKind::Reference),
+                "Reference"
+            ),
+            (
+                TokenKind::TemplateFieldMarker(TemplateFieldKind::Reference),
+                ":"
+            ),
+        ],
+        "缩进的预设字段同样识别，token 从 `-` 开始，不包含前导缩进空白"
     );
     assert_eq!(
         lines[5],
-        vec![(TokenKind::TemplateField(TemplateFieldKind::Goal), "- Goal:")],
+        vec![
+            (
+                TokenKind::TemplateFieldMarker(TemplateFieldKind::Goal),
+                "- "
+            ),
+            (TokenKind::TemplateField(TemplateFieldKind::Goal), "Goal"),
+            (TokenKind::TemplateFieldMarker(TemplateFieldKind::Goal), ":"),
+        ],
         "+++ 内预设字段同样识别"
     );
 }
@@ -341,11 +368,14 @@ fn template_preset_fields_are_distinguished_in_both_block_kinds() {
         for (index, (name, kind)) in fields.iter().enumerate() {
             let line = &lines[index + 1];
             assert_eq!(
-                line[0].0,
-                TokenKind::TemplateField(*kind),
-                "{start} 块内 {name} 应按字段分类着色"
+                line,
+                &vec![
+                    (TokenKind::TemplateFieldMarker(*kind), "- "),
+                    (TokenKind::TemplateField(*kind), *name),
+                    (TokenKind::TemplateFieldMarker(*kind), ":"),
+                ],
+                "{start} 块内 {name} 应拆分结构符与字段名并按字段分类着色"
             );
-            assert_eq!(line[0].1, format!("- {name}:"), "`- ` 与字段名同色");
         }
     }
     assert_eq!(TemplateFieldKind::ALL.len(), fields.len());
@@ -355,10 +385,20 @@ fn template_preset_fields_are_distinguished_in_both_block_kinds() {
 fn template_preset_field_accepts_full_width_colon() {
     assert_eq!(
         summarize("&&& addTemplate --start\n- Reference：docs/a.md\n&&& addTemplate --end")[1],
-        vec![(
-            TokenKind::TemplateField(TemplateFieldKind::Reference),
-            "- Reference："
-        )]
+        vec![
+            (
+                TokenKind::TemplateFieldMarker(TemplateFieldKind::Reference),
+                "- "
+            ),
+            (
+                TokenKind::TemplateField(TemplateFieldKind::Reference),
+                "Reference"
+            ),
+            (
+                TokenKind::TemplateFieldMarker(TemplateFieldKind::Reference),
+                "："
+            ),
+        ]
     );
 }
 
@@ -369,8 +409,16 @@ fn template_preset_field_keeps_inline_tokens_after_colon() {
             [1],
         vec![
             (
+                TokenKind::TemplateFieldMarker(TemplateFieldKind::Location),
+                "- "
+            ),
+            (
                 TokenKind::TemplateField(TemplateFieldKind::Location),
-                "- Location:"
+                "Location"
+            ),
+            (
+                TokenKind::TemplateFieldMarker(TemplateFieldKind::Location),
+                ":"
             ),
             (TokenKind::FileMention, "@src/main.rs"),
             (TokenKind::Marker, "`"),
@@ -456,10 +504,20 @@ fn template_preset_field_skips_tilde_and_longer_backtick_fences_inside_block() {
     assert_eq!(nested_lines[4], vec![(TokenKind::Marker, "````")]);
     assert_eq!(
         nested_lines[5],
-        vec![(
-            TokenKind::TemplateField(TemplateFieldKind::Requirements),
-            "- Requirements:"
-        )]
+        vec![
+            (
+                TokenKind::TemplateFieldMarker(TemplateFieldKind::Requirements),
+                "- "
+            ),
+            (
+                TokenKind::TemplateField(TemplateFieldKind::Requirements),
+                "Requirements"
+            ),
+            (
+                TokenKind::TemplateFieldMarker(TemplateFieldKind::Requirements),
+                ":"
+            ),
+        ]
     );
 }
 
@@ -604,6 +662,73 @@ fn short_ref_tokens_are_one_highlight() {
             (TokenKind::Marker, "`"),
             (TokenKind::InlineCode, "@ref/a/b"),
             (TokenKind::Marker, "`"),
+        ]
+    );
+}
+
+#[test]
+fn template_and_supple_start_do_not_mis_tokenize_flag_inside_title() {
+    let line = "&&& addTemplate {title: --start }";
+    let tokens = scan(line).into_iter().next().unwrap_or_default();
+    for pair in tokens.windows(2) {
+        assert!(
+            pair[0].range.end <= pair[1].range.start,
+            "token 区间必须严格递增且互不重叠: {tokens:?}"
+        );
+    }
+    assert_eq!(
+        kinds(line),
+        vec![
+            (TokenKind::TemplateMarker, "&&&"),
+            (
+                TokenKind::TemplateCommand(Some(SlashCommandId::Add)),
+                "addTemplate"
+            ),
+            (TokenKind::TemplateTitle, "{title: --start }"),
+        ]
+    );
+
+    assert_eq!(
+        kinds("&&& addTemplate{title: foo}"),
+        vec![
+            (TokenKind::TemplateMarker, "&&&"),
+            (
+                TokenKind::TemplateCommand(Some(SlashCommandId::Add)),
+                "addTemplate"
+            ),
+            (TokenKind::TemplateTitle, "{title: foo}"),
+        ]
+    );
+
+    let supple = "+++ supplement --start {title: --start }";
+    let supple_tokens = scan(supple).into_iter().next().unwrap_or_default();
+    for pair in supple_tokens.windows(2) {
+        assert!(
+            pair[0].range.end <= pair[1].range.start,
+            "补充块 token 区间必须严格递增且互不重叠: {supple_tokens:?}"
+        );
+    }
+    assert_eq!(
+        kinds(supple),
+        vec![
+            (TokenKind::SuppleMarker, "+++"),
+            (TokenKind::SuppleCommand, "supplement"),
+            (TokenKind::SuppleMarker, "--start"),
+            (TokenKind::TemplateTitle, "{title: --start }"),
+        ]
+    );
+
+    assert_eq!(
+        TemplateFieldKind::ALL,
+        [
+            TemplateFieldKind::Reference,
+            TemplateFieldKind::Location,
+            TemplateFieldKind::Description,
+            TemplateFieldKind::Reproduction,
+            TemplateFieldKind::Requirements,
+            TemplateFieldKind::Expectations,
+            TemplateFieldKind::Goal,
+            TemplateFieldKind::Notes,
         ]
     );
 }

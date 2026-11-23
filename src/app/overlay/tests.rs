@@ -468,3 +468,30 @@ fn move_todo_dialog_select_preserves_viewport_while_move_selection_clears_it() {
     assert_eq!(dialog.selected, 3);
     assert_eq!(dialog.viewport, None);
 }
+
+#[test]
+fn text_input_replace_char_range_preserves_original_cursor_for_undo() {
+    let mut input = TextInput::new("/ hello world");
+    input.begin_selection(5);
+    input.drag_selection(1);
+    assert_eq!(input.cursor(), 1);
+    assert!(input.has_selection());
+
+    // 替换空区间且替换文本为空白控制符：不产生修改也不压栈。
+    assert!(!input.replace_char_range(1, 1, "\x07"));
+    assert!(!input.can_undo());
+
+    assert!(input.replace_char_range(0, 2, "add:\t\n"));
+    assert_eq!(input.text(), "add:  hello world");
+    assert_eq!(input.cursor(), 6);
+    assert!(!input.has_selection());
+
+    assert!(input.undo());
+    assert_eq!(input.text(), "/ hello world");
+    assert_eq!(input.cursor(), 1, "撤销必须恢复替换前的原始光标位置");
+
+    // 越界与倒序区间钳制到文本长度。
+    assert!(input.replace_char_range(99, 50, "x"));
+    assert_eq!(input.text(), "/ hello worldx");
+    assert_eq!(input.cursor(), 14);
+}

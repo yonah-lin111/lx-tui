@@ -1,6 +1,7 @@
 //! 单元测试；仅测试构建编译。
 
 mod paste_folded;
+mod template_fields;
 
 use super::*;
 use crate::app::markdown::MentionEntry;
@@ -68,84 +69,6 @@ fn paints_markdown_styles() {
     assert!(buf[(1, 5)].modifier.contains(Modifier::UNDERLINED));
     assert_eq!(buf[(4, 5)].symbol(), "u");
     assert_eq!(buf[(4, 5)].fg, Color::Cyan, "URL 青色");
-}
-
-#[test]
-fn template_preset_fields_render_distinct_colors_without_bold() {
-    let area = Rect::new(0, 0, 32, 16);
-    let prompt = prompt(
-        32,
-        16,
-        concat!(
-            "&&& addTemplate --start\n",
-            "- Reference: a\n",
-            "- Location: b\n",
-            "- Description: c\n",
-            "- Requirements: d\n",
-            "- Notes: e\n",
-            "  - child\n",
-            "&&& addTemplate --end",
-        ),
-    );
-    let mut buf = Buffer::empty(area);
-    render(area, &mut buf, &prompt, None);
-    // 按行定位字段标签首个字符，避免依赖块 gutter 与顶部边框行数。
-    let cell = |needle: &str| -> (u16, u16) {
-        for y in 0..area.height {
-            let row: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
-            if let Some(byte) = row.find(needle) {
-                return (row[..byte].chars().count() as u16, y);
-            }
-        }
-        panic!("未找到 {needle:?}");
-    };
-    // 不同预设字段各走一种独立配色；`- ` 项目符号与字段名、冒号同色且都不加粗。
-    let expected: [(&str, Color); 5] = [
-        ("Reference:", Color::Indexed(73)),
-        ("Location:", Color::Indexed(215)),
-        ("Description:", Color::Indexed(111)),
-        ("Requirements:", Color::Indexed(114)),
-        ("Notes:", Color::Indexed(183)),
-    ];
-    for (needle, fg) in expected {
-        let (x, y) = cell(&format!("- {needle}"));
-        assert_eq!(buf[(x, y)].symbol(), "-", "{needle} 行首为项目符号");
-        assert_eq!(
-            buf[(x, y)].fg,
-            fg,
-            "{needle} 项目符号与字段标签同色（row={y}）"
-        );
-        assert!(
-            !buf[(x, y)].modifier.contains(Modifier::BOLD),
-            "{needle} 项目符号不得加粗"
-        );
-        assert_eq!(
-            buf[(x + 2, y)].fg,
-            fg,
-            "{needle} 字段标签按字段分色（row={y}）"
-        );
-        assert!(
-            !buf[(x + 2, y)].modifier.contains(Modifier::BOLD),
-            "{needle} 字段标签不得加粗"
-        );
-        let colon_x = x + 2 + needle.len() as u16 - 1;
-        assert_eq!(buf[(colon_x, y)].symbol(), ":", "{needle} 冒号位置");
-        assert_eq!(buf[(colon_x, y)].fg, fg, "{needle} 冒号随标签同色");
-    }
-    // 普通子项 `  - ` 不是预设字段，仍走黄色的 ListBullet。
-    let (child_x, child_y) = cell("  - child");
-    assert_eq!(buf[(child_x + 2, child_y)].symbol(), "-");
-    assert_eq!(
-        buf[(child_x + 2, child_y)].fg,
-        Color::Yellow,
-        "普通子项项目符号仍为 ListBullet 黄"
-    );
-    assert!(
-        buf[(child_x + 2, child_y)]
-            .modifier
-            .contains(Modifier::BOLD),
-        "普通子项项目符号仍加粗"
-    );
 }
 
 #[test]
@@ -1030,10 +953,28 @@ fn template_command_and_title_and_mention_styles() {
     assert_eq!(buf[(0, 1)].fg, style::LX_PINK, "&&& 色条固定 lx 粉");
 
     assert!(buf[(1, 1)].modifier.contains(Modifier::DIM), "&&& 为 dim");
+    assert_eq!(buf[(1, 1)].bg, Color::Reset, "&&& 不铺背景");
     assert_eq!(buf[(5, 1)].symbol(), "a");
-    assert_eq!(buf[(5, 1)].fg, Color::Green, "add 命令为绿色");
+    assert_eq!(buf[(5, 1)].fg, Color::Indexed(120), "add 命令为亮绿 120");
+    assert_eq!(
+        buf[(5, 1)].bg,
+        Color::Indexed(22),
+        "add 命令顶部带同色系深绿底"
+    );
     assert!(buf[(5, 1)].modifier.contains(Modifier::BOLD));
+    assert_eq!(buf[(5, 2)].symbol(), "a");
+    assert_eq!(
+        buf[(5, 2)].fg,
+        Color::Indexed(120),
+        "add 命令底部同为亮绿 120"
+    );
+    assert_eq!(
+        buf[(5, 2)].bg,
+        Color::Indexed(22),
+        "add 命令底部同样带同色系深绿底"
+    );
     assert_eq!(buf[(17, 1)].symbol(), "-", "--start 为 dim 标记");
+    assert_eq!(buf[(17, 1)].bg, Color::Reset, "--start 不铺背景");
     assert!(buf[(17, 1)].modifier.contains(Modifier::DIM));
 
     assert_eq!(buf[(25, 1)].symbol(), "{");
@@ -1085,6 +1026,7 @@ fn template_block_draws_status_colored_bar() {
 #[test]
 fn template_block_keeps_transparent_background() {
     let area = Rect::new(0, 0, 60, 5);
+    let cmd_cols = 5u16..5 + "bugTemplate".len() as u16;
     for text in [
         "&&& bugTemplate --start {title: }\n# Fix\n&&& bugTemplate --end",
         "&&& bugTemplate --start {title: }\n# Fix\n&&& bugTemplate --end in_progress",
@@ -1095,7 +1037,12 @@ fn template_block_keeps_transparent_background() {
         render(area, &mut buf, &editor, None);
         for y in 0..5 {
             for x in 0..area.width {
-                assert_eq!(buf[(x, y)].bg, Color::Reset, "{text:?} ({x},{y})");
+                let expected = if (y == 1 || y == 3) && cmd_cols.contains(&x) {
+                    Color::Indexed(52)
+                } else {
+                    Color::Reset
+                };
+                assert_eq!(buf[(x, y)].bg, expected, "{text:?} ({x},{y})");
             }
         }
     }

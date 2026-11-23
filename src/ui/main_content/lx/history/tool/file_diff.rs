@@ -720,8 +720,11 @@ fn markdown_spans(text: &str, plain: Style) -> Vec<(String, Style)> {
     let mut spans: Vec<(String, Style)> = Vec::new();
     let mut cursor = 0usize;
     for token in tokens {
-        let start = token.range.start.min(text.len());
         let end = token.range.end.min(text.len());
+        if end <= cursor {
+            continue;
+        }
+        let start = token.range.start.min(text.len()).max(cursor);
         if start >= end {
             continue;
         }
@@ -729,12 +732,12 @@ fn markdown_spans(text: &str, plain: Style) -> Vec<(String, Style)> {
             spans.push((gap.to_string(), plain));
         }
         if let Some(part) = text.get(start..end) {
-            spans.push((
-                part.to_string(),
-                crate::ui::right_panel::prompt::token_style(token.kind),
-            ));
+            // diff 行由 `tint` 统一铺整行底色（上下文行无底色）；剥掉编辑器徽标 bg，避免泄漏到 `.md` diff 行。
+            let mut token_style = crate::ui::right_panel::prompt::token_style(token.kind);
+            token_style.bg = None;
+            spans.push((part.to_string(), token_style));
+            cursor = end;
         }
-        cursor = cursor.max(end);
     }
     if let Some(tail) = text.get(cursor..).filter(|tail| !tail.is_empty()) {
         spans.push((tail.to_string(), plain));

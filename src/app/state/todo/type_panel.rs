@@ -1,13 +1,13 @@
-//! `@` Todo 类型命令面板：编辑态首 token 查询与候选窗口状态。
+//! `/` Todo 类型命令面板：编辑态首 token 查询与候选窗口状态。
 //!
-//! 触发条件是**编辑文本以 `@` 开头且光标仍在首个 token 内**；状态随 `TodoEdit`
+//! 触发条件是**编辑文本以 `/` 开头且光标仍在首个 token 内**；状态随 `TodoEdit`
 //! 存在，编辑结束即丢弃。候选过滤复用 `TodoTypesConfig::filter_types`。
 
 use crate::config::todo::{TodoTypeEntry, TodoTypesConfig};
 
 use super::TodoPanel;
 
-/// Todo `@` 命令面板顶栏分类 Tab。
+/// Todo `/` 命令面板顶栏分类 Tab。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TodoTypeTab {
     #[default]
@@ -32,7 +32,7 @@ impl TodoTypeTab {
     }
 }
 
-/// `@` 面板交互态（对齐 Prompt `MentionPanel`：高亮、窗口锚点、显式滚轮视口分离）。
+/// `/` 面板交互态（对齐 Prompt `MentionPanel`：高亮、窗口锚点、显式滚轮视口分离）。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TodoTypePanelState {
     pub tab: TodoTypeTab,
@@ -56,7 +56,7 @@ impl TodoTypePanelState {
             && self.query.is_empty()
     }
 
-    /// 清空为关闭态：前缀消失或采纳后调用，保证再次输入 `@` 能重新弹出并回到 `All` Tab。
+    /// 清空为关闭态：前缀消失或采纳后调用，保证再次输入 `/` 能重新弹出并回到 `All` Tab。
     pub(super) fn reset(&mut self) {
         self.tab = TodoTypeTab::default();
         self.active = 0;
@@ -124,7 +124,7 @@ impl TodoPanel {
             .collect()
     }
 
-    /// 整体替换类型配置；返回是否变化，并钳制已打开的 `@` 面板高亮/锚点/视口。
+    /// 整体替换类型配置；返回是否变化，并钳制已打开的 `/` 面板高亮/锚点/视口。
     pub fn set_types(&mut self, config: TodoTypesConfig) -> bool {
         if self.todo_types == config {
             return false;
@@ -145,7 +145,7 @@ impl TodoPanel {
         true
     }
 
-    /// `@` 类型面板是否应展示（编辑中、首 token 命中且未被 `Esc` 关闭）。
+    /// `/` 类型面板是否应展示（编辑中、首 token 命中且未被 `Esc` 关闭）。
     pub fn type_panel_open(&self) -> bool {
         self.editing
             .as_ref()
@@ -166,35 +166,35 @@ impl TodoPanel {
         self.filter_types_for_tab(&query, edit.type_panel.tab)
     }
 
-    /// `@` 面板当前顶栏分类 Tab。
+    /// `/` 面板当前顶栏分类 Tab。
     pub fn type_panel_tab(&self) -> TodoTypeTab {
         self.editing
             .as_ref()
             .map_or_else(TodoTypeTab::default, |edit| edit.type_panel.tab)
     }
 
-    /// `@` 面板高亮下标。
+    /// `/` 面板高亮下标。
     pub fn type_panel_active(&self) -> usize {
         self.editing
             .as_ref()
             .map_or(0, |edit| edit.type_panel.active)
     }
 
-    /// `@` 面板窗口底部锚点（键盘导航更新，鼠标悬停不动）。
+    /// `/` 面板窗口底部锚点（键盘导航更新，鼠标悬停不动）。
     pub fn type_panel_anchor(&self) -> usize {
         self.editing
             .as_ref()
             .map_or(0, |edit| edit.type_panel.anchor)
     }
 
-    /// `@` 面板滚轮显式视口起点（跟随高亮时为 None）。
+    /// `/` 面板滚轮显式视口起点（跟随高亮时为 None）。
     pub fn type_panel_viewport(&self) -> Option<usize> {
         self.editing
             .as_ref()
             .and_then(|edit| edit.type_panel.viewport)
     }
 
-    /// 切换 `@` 面板顶栏 Tab（`←`/`→` 循环）；重置高亮、锚点与显式视口。
+    /// 切换 `/` 面板顶栏 Tab（`←`/`→` 循环）；重置高亮、锚点与显式视口。
     pub fn switch_type_panel_tab(&mut self, delta: isize) -> bool {
         if !self.type_panel_open() {
             return false;
@@ -207,7 +207,7 @@ impl TodoPanel {
         self.set_type_panel_tab(next)
     }
 
-    /// 直接设置 `@` 面板顶栏 Tab（鼠标点击 Tab）；重置高亮、锚点与显式视口。
+    /// 直接设置 `/` 面板顶栏 Tab（鼠标点击 Tab）；重置高亮、锚点与显式视口。
     pub fn set_type_panel_tab(&mut self, tab: TodoTypeTab) -> bool {
         if !self.type_panel_open() {
             return false;
@@ -225,7 +225,7 @@ impl TodoPanel {
         true
     }
 
-    /// 文本变化后同步 `@` 面板：查询变化重置高亮/锚点/视口，前缀离开首 token 则清空状态。
+    /// 文本变化后同步 `/` 面板：查询变化重置高亮/锚点/视口，前缀离开首 token 则清空状态。
     pub fn sync_type_panel(&mut self) -> bool {
         let Some((query, tab, dismissed)) = self.editing.as_ref().map(|edit| {
             (
@@ -256,7 +256,7 @@ impl TodoPanel {
         edit.type_panel.sync_query(query, len)
     }
 
-    /// `Esc`：仅关闭 `@` 面板并抑制其重新弹出（编辑现场保持不变），同时重置 Tab 与窗口位置。
+    /// `Esc`：仅关闭 `/` 面板并抑制其重新弹出（编辑现场保持不变），同时重置 Tab 与窗口位置。
     pub fn dismiss_type_panel(&mut self) -> bool {
         if !self.type_panel_open() {
             return false;
@@ -272,7 +272,7 @@ impl TodoPanel {
         true
     }
 
-    /// 循环移动 `@` 面板高亮；清空显式视口并同步窗口锚点。候选为空时不产生变化。
+    /// 循环移动 `/` 面板高亮；清空显式视口并同步窗口锚点。候选为空时不产生变化。
     pub fn move_type_panel(&mut self, delta: isize) -> bool {
         let len = self.type_panel_candidates().len();
         if len == 0 {
@@ -307,7 +307,7 @@ impl TodoPanel {
         true
     }
 
-    /// 滚轮滚动 `@` 面板视口（从 `current_start` 起按实际可见行数钳制，不移动高亮与锚点）。
+    /// 滚轮滚动 `/` 面板视口（从 `current_start` 起按实际可见行数钳制，不移动高亮与锚点）。
     pub fn scroll_type_panel(
         &mut self,
         delta: isize,

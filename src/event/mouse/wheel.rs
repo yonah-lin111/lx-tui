@@ -911,7 +911,7 @@ fn handle_todo_wheel(
         }
         return;
     }
-    // `@` 类型面板优先：指针落在面板内时只滚候选视口（高亮不动），不滚底层 Todo 列表。
+    // `/` 类型面板优先：指针落在面板内时只滚候选视口（高亮不动），不滚底层 Todo 列表。
     if let Some(direction) = vertical_wheel_direction(mouse.kind)
         && let Some(layout) = ui::right_panel::todo::todo_type_panel_layout(view.right_panel, state)
         && layout.rect.contains((mouse.column, mouse.row).into())
