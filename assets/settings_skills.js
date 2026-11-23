@@ -107,7 +107,7 @@ function renderSkillList() {
   syncSkillEditorToDraft();
   const list = document.getElementById('skill-list');
   if (!list || !skillsState) { return; }
-  while (list.firstChild) { list.removeChild(list.firstChild); }
+  clearSegmentList(list);
   const groups = new Map();
   for (const entry of skillsState.entries) {
     const sourceLabel = entry.source === 'agents'

@@ -77,7 +77,7 @@ function createSelect(host, config) {
     label.classList.toggle('placeholder', !match);
   };
 
-  const renderMenu = () => {
+  const renderMenu = (immediate) => {
     menu.querySelectorAll(':scope > .select-option').forEach((row) => row.remove());
     options.forEach((opt, index) => {
       const row = domEl(
@@ -100,7 +100,7 @@ function createSelect(host, config) {
         menu.scrollTop = bottom - menu.clientHeight;
       }
     }
-    syncSegmentPill(menu, SELECT_MENU_CONFIG, false);
+    syncSegmentPill(menu, SELECT_MENU_CONFIG, !!immediate);
   };
 
   const reposition = () => {
@@ -126,6 +126,9 @@ function createSelect(host, config) {
     opened = false;
     menu.classList.add('hidden');
     button.setAttribute('aria-expanded', 'false');
+    // 关闭时重置胶囊落位标记，避免下次打开从旧位置滑入。
+    const pill = menu.querySelector(':scope > .seg-pill');
+    if (pill) { delete pill.dataset.segmentSized; }
     openSelects.delete(instance);
   };
 
@@ -148,9 +151,9 @@ function createSelect(host, config) {
     menu.classList.remove('hidden');
     button.setAttribute('aria-expanded', 'true');
     active = Math.max(0, options.findIndex((opt) => opt.value === current));
-    renderMenu();
+    // 先按视口确定宽度与 maxHeight，再渲染滚动可视区并一次性瞬时落位胶囊。
     reposition();
-    syncSegmentPill(menu, SELECT_MENU_CONFIG, true);
+    renderMenu(true);
     openSelects.add(instance);
   };
 
@@ -163,8 +166,6 @@ function createSelect(host, config) {
       if (!opened) { open(); return; }
       const step = evt.key === 'ArrowDown' ? 1 : -1;
       active = (active + step + options.length) % Math.max(1, options.length);
-      // 键盘接管后清除鼠标 hover 预览，否则胶囊会停在旧行。
-      clearSegmentPreview(menu, SELECT_MENU_CONFIG, 'hover');
       renderMenu();
       return;
     }
@@ -194,13 +195,17 @@ function createSelect(host, config) {
       options = next || [];
       if (value !== undefined) { current = value; }
       if (!options.some((opt) => opt.value === current)) { current = ''; }
+      const matched = options.findIndex((opt) => opt.value === current);
+      active = matched >= 0 ? matched : Math.min(active, Math.max(0, options.length - 1));
       renderLabel();
-      renderMenu();
+      renderMenu(!opened);
     },
     setValue: (value) => {
       current = value;
+      const matched = options.findIndex((opt) => opt.value === current);
+      if (matched >= 0) { active = matched; }
       renderLabel();
-      if (opened) { renderMenu(); }
+      if (opened) { renderMenu(false); }
     },
     setDisabled: (disabled) => {
       button.disabled = !!disabled;
@@ -345,28 +350,31 @@ const VIEW_TITLES = {
 };
 const VIEW_CSS = { home: 'css-home', settings: 'css-settings', usage: 'css-usage', todo: 'css-todo' };
 
-// ===== 分段指示块：顶栏 tab 与视图内小 tab 共用 hover / 选中逻辑 =====
-// 顶栏的 pill 已在 HTML 中；range/provider 分组在启动时注入 .seg-pill。
+// ===== 分段指示块：顶栏、视图内小 tab、侧栏、列表与下拉菜单共用选中态滑动逻辑 =====
+// 顶栏的 pill 已在 HTML 中；其余分组在启动时注入 .seg-pill，只锁定当前选中项，不随 hover/focus 漂移。
 const SELECT_MENU_CONFIG = {selector: '.select-menu', item: '.select-option', active: '.select-option.active', vertical: true};
 const SEGMENT_GROUPS = [
   {selector: '.web-tabs', item: '.web-tab', active: '.web-tab.active'},
   {selector: '.range-group', item: '.range-btn', active: '.range-btn.active'},
   {selector: '.provider-tabs', item: '.provider-tab', active: '.provider-tab.active'},
-  {selector: 'nav.side', item: 'button', active: 'button.active', vertical: true, nested: true},
+  {selector: 'nav.side', item: 'button', active: 'button.active', vertical: true},
   {selector: '.command-list', item: '.nav-item', active: '.nav-item.selected', vertical: true, fallback: false},
   {selector: '.provider-list', item: '.nav-item', active: '.nav-item.selected', vertical: true, fallback: false},
   SELECT_MENU_CONFIG
 ];
-const segmentPreview = new WeakMap();
 const segmentPillTimers = new WeakMap();
 let glassEnterTimer = null;
 
-function segmentItemOf(group, config, target) {
-  if (!(target instanceof Element)) { return null; }
-  const item = target.closest(config.item);
-  if (!item) { return null; }
-  // 侧栏存在折叠分组：子 tab 在容器内，仍属于同一个竖向指示块。
-  return item.parentElement === group || config.nested ? item : null;
+// 列表整批重绘时清空非指示块子节点，保留 .seg-pill 以维持点击切换时的平滑滑动。
+function clearSegmentList(container) {
+  if (!container) { return; }
+  for (const node of Array.from(container.childNodes)) {
+    if (node instanceof Element
+      && (node.classList.contains('seg-pill') || node.classList.contains('web-tab-pill'))) {
+      continue;
+    }
+    container.removeChild(node);
+  }
 }
 
 function ensureSegmentPill(group) {
@@ -384,11 +392,8 @@ function isSegmentVisible(el) {
   return !!el && el.isConnected && !el.closest('[hidden]') && el.getBoundingClientRect().width > 0;
 }
 
-// hover / focus 优先，其次才是 active；离开分组或目标被隐藏后自动回落到可见选中项。
+// 指示块只跟随当前可见的选中项；无可见选中项时按配置回退到首个可见条目。
 function segmentTarget(group, config) {
-  const preview = segmentPreview.get(group);
-  if (preview && isSegmentVisible(preview.hover)) { return preview.hover; }
-  if (preview && isSegmentVisible(preview.focus)) { return preview.focus; }
   for (const active of group.querySelectorAll(config.active)) {
     if (isSegmentVisible(active)) { return active; }
   }
@@ -438,45 +443,25 @@ function syncSegmentPill(group, config, immediate) {
   }
 }
 
-function setSegmentPreview(group, config, key, item) {
-  const state = segmentPreview.get(group) || {hover: null, focus: null};
-  if (state[key] === item) { return; }
-  state[key] = item;
-  segmentPreview.set(group, state);
-  syncSegmentPill(group, config, false);
-}
-
-function clearSegmentPreview(group, config, key) {
-  const state = segmentPreview.get(group);
-  if (!state || !state[key]) { return; }
-  state[key] = null;
-  syncSegmentPill(group, config, false);
+function isSegmentPillNode(node) {
+  return node instanceof Element
+    && (node.classList.contains('seg-pill') || node.classList.contains('web-tab-pill'));
 }
 
 function bindSegmentGroup(group, config) {
   if (group.dataset.segmentBound === '1') { return; }
   group.dataset.segmentBound = '1';
   ensureSegmentPill(group);
-  group.addEventListener('pointerover', (event) => {
-    // 悬停分组内的标题/空白同样是一次预览变更：没有条目就清掉，
-    // 否则指示块会停在上一个条目上，看起来像一直选中。
-    setSegmentPreview(group, config, 'hover', segmentItemOf(group, config, event.target));
-  });
-  group.addEventListener('pointerleave', () => clearSegmentPreview(group, config, 'hover'));
-  group.addEventListener('focusin', (event) => {
-    const item = segmentItemOf(group, config, event.target);
-    if (item) { setSegmentPreview(group, config, 'focus', item); }
-  });
-  group.addEventListener('focusout', (event) => {
-    if (event.relatedTarget && group.contains(event.relatedTarget)) { return; }
-    clearSegmentPreview(group, config, 'focus');
-  });
-  // active 类由各视图脚本切换；childList 负责列表/下拉选项整批重绘后的重新挂载。
+  // active 类由各视图脚本切换；childList 负责列表/下拉选项整批重绘后的同步（忽略 pill 自身插入）。
   new MutationObserver((records) => {
     for (const record of records) {
       if (record.type === 'childList') {
-        syncSegmentPill(group, config, false);
-        return;
+        const changed = Array.from(record.addedNodes || []).concat(Array.from(record.removedNodes || []));
+        if (changed.length === 0 || changed.some((node) => !isSegmentPillNode(node))) {
+          syncSegmentPill(group, config, false);
+          return;
+        }
+        continue;
       }
       if (record.target instanceof Element && record.target.matches(config.item)) {
         syncSegmentPill(group, config, false);

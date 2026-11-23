@@ -150,7 +150,7 @@ function renderMcpList() {
   syncMcpEditorToDraft();
   const list = document.getElementById('mcp-list');
   if (!list || !mcpState) { return; }
-  while (list.firstChild) { list.removeChild(list.firstChild); }
+  clearSegmentList(list);
   const groups = new Map();
   for (const server of mcpState.servers) {
     const key = server.scope === 'user' ? 'User' : ('Project · ' + server.project_root);
