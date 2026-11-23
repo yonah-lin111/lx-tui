@@ -137,6 +137,8 @@ pub(crate) fn targets(
     if !state.prompt_collapsed && state.right_tab == RightTab::Todo {
         for button in [
             crate::app::tooltip::TodoButton::List,
+            crate::app::tooltip::TodoButton::Global,
+            crate::app::tooltip::TodoButton::Current,
             crate::app::tooltip::TodoButton::New,
             crate::app::tooltip::TodoButton::Sort,
         ] {

@@ -770,11 +770,38 @@ pub fn remove_todo_at(state: &mut AppState, index: usize) -> bool {
     true
 }
 
+/// 当前 Prompt 所属工作区对应的独立工作区 Todo 作用域；无路径（仅能回落 Global）时返回 `None`。
+pub fn current_workspace_todo_scope(
+    state: &AppState,
+) -> Option<crate::app::state::todo::TodoScope> {
+    match desired_workspace_scope(state) {
+        crate::app::state::todo::TodoScope::Workspace(path) => {
+            Some(crate::app::state::todo::TodoScope::Workspace(path))
+        }
+        crate::app::state::todo::TodoScope::Global => None,
+    }
+}
+
+/// `[global]` / `[cur]` 是否处于当前激活高亮态（与 Prompt 工具栏 `[rec]` 同口径）。
+pub fn todo_button_active(state: &AppState, button: TodoButton) -> bool {
+    if state.todo.view_mode() != crate::app::state::todo::TodoViewMode::Items {
+        return false;
+    }
+    match button {
+        TodoButton::Global => state.todo.active_scope().is_global(),
+        TodoButton::Current => current_workspace_todo_scope(state)
+            .is_some_and(|scope| *state.todo.active_scope() == scope),
+        TodoButton::List | TodoButton::New | TodoButton::Sort => false,
+    }
+}
+
 /// 工具栏按钮是否可用（与渲染层的置灰口径必须一致）。
 pub fn todo_button_enabled(state: &AppState, button: TodoButton) -> bool {
     let items_view = state.todo.view_mode() == crate::app::state::todo::TodoViewMode::Items;
     match button {
         TodoButton::List => true,
+        TodoButton::Global => items_view,
+        TodoButton::Current => items_view && current_workspace_todo_scope(state).is_some(),
         TodoButton::New => items_view,
         TodoButton::Sort => items_view && state.todo.len() > 1 && !state.todo.is_editing(),
     }
@@ -791,6 +818,26 @@ pub fn apply_todo_button(state: &mut AppState, button: TodoButton) -> bool {
     let mut changed = focus_todo(state);
     changed |= match button {
         TodoButton::List => toggle_todo_scope_list(state),
+        TodoButton::Global => {
+            if state.todo.active_scope().is_global() {
+                false
+            } else {
+                enter_todo_scope(state, crate::app::state::todo::TodoScope::Global)
+            }
+        }
+        TodoButton::Current => {
+            let Some(target) = current_workspace_todo_scope(state) else {
+                return changed;
+            };
+            if *state.todo.active_scope() == target
+                && *state.todo.scope_mode()
+                    == crate::app::state::todo::TodoScopeMode::FollowWorkspace
+            {
+                false
+            } else {
+                enter_todo_scope(state, target)
+            }
+        }
         TodoButton::New => begin_todo_edit(state, TodoEditTarget::New),
         TodoButton::Sort => sort_todos(state),
     };

@@ -88,6 +88,8 @@ pub enum TooltipTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TodoButton {
     List,
+    Global,
+    Current,
     New,
     Sort,
 }

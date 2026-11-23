@@ -3,6 +3,8 @@
 /// 工具栏按钮。
 pub const TODO_LIST_LABEL: &str = "[≡]";
 pub const TODO_BACK_LABEL: &str = "[/]";
+pub const TODO_GLOBAL_LABEL: &str = "[global]";
+pub const TODO_CURRENT_LABEL: &str = "[cur]";
 pub const TODO_NEW_LABEL: &str = "[+]";
 pub const TODO_SORT_LABEL: &str = "[sort]";
 
@@ -104,6 +106,8 @@ pub const TOAST_TODO_PROMPT_WORKSPACE_CLOSED: &str = "Prompt workspace is not op
 /// 工具栏按钮与日程切日/翻周控件 hover 提示。
 pub const TODO_TOOLTIP_LIST: &str = "open todo list (^l)";
 pub const TODO_TOOLTIP_BACK: &str = "back to todos (^l)";
+pub const TODO_TOOLTIP_GLOBAL: &str = "switch to global todos";
+pub const TODO_TOOLTIP_CURRENT: &str = "switch to current workspace todos";
 pub const TODO_TOOLTIP_NEW: &str = "new todo";
 pub const TODO_TOOLTIP_SORT: &str = "sort by priority";
 pub const TODO_TOOLTIP_DAY_PREV: &str = "previous day ([)";

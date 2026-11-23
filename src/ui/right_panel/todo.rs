@@ -63,10 +63,24 @@ use crate::ui::{style, widgets};
 
 /// 工具栏按钮宽度（列）；与 `text::TODO_*_LABEL` 的显示宽度一一对应。
 const LIST_WIDTH: u16 = 3;
+const GLOBAL_WIDTH: u16 = 8;
+const CURRENT_WIDTH: u16 = 5;
 const NEW_WIDTH: u16 = 3;
 const SORT_WIDTH: u16 = 6;
 /// 按钮之间的空档（列）。
 const BUTTON_GAP: u16 = 1;
+/// 快捷作用域双按钮成对总宽：`[global]`(8) + 1 + `[cur]`(5) = 14。
+const SCOPE_PAIR_WIDTH: u16 = GLOBAL_WIDTH + BUTTON_GAP + CURRENT_WIDTH;
+/// 左侧完整组宽：`[≡]`(3) + 1 + 14 = 18。
+const LEFT_WITH_SCOPES_WIDTH: u16 = LIST_WIDTH + BUTTON_GAP + SCOPE_PAIR_WIDTH;
+/// 右侧完整组宽：`[+]`(3) + 1 + `[sort]`(6) = 10。
+const RIGHT_FULL_WIDTH: u16 = NEW_WIDTH + BUTTON_GAP + SORT_WIDTH;
+/// 档位 1（全显）：`[≡] [global] [cur] [+] [sort]` = 18 + 1 + 10 = 29。
+const TOOLBAR_FULL_MIN_WIDTH: u16 = LEFT_WITH_SCOPES_WIDTH + BUTTON_GAP + RIGHT_FULL_WIDTH;
+/// 档位 2（隐藏 `[sort]`）：`[≡] [global] [cur] [+]` = 18 + 1 + 3 = 22。
+const TOOLBAR_WITH_SCOPES_MIN_WIDTH: u16 = LEFT_WITH_SCOPES_WIDTH + BUTTON_GAP + NEW_WIDTH;
+/// 档位 3（成对隐藏 `[global] [cur]`）：`[≡] [+]` = 3 + 1 + 3 = 7。
+const TOOLBAR_WITH_NEW_MIN_WIDTH: u16 = LIST_WIDTH + BUTTON_GAP + NEW_WIDTH;
 /// 行首选中标记槽宽（列）：`❯` 与未选中的空格共用同一列，保证文本左对齐。
 pub(super) const MARKER_WIDTH: u16 = 1;
 /// 状态框宽度（列）：`[ ]` / `[~]` / `[x]` 均为 3。
@@ -80,14 +94,11 @@ pub const MAX_TODO_ITEM_ROWS: usize = 3;
 /// 主体区低于此行数时降级：周感知带整块隐藏，列表独占。
 const MIN_SPLIT_BODY: u16 = 7;
 
-/// 工具栏左侧组：列表管理视图切换（`[≡]` / `[/]`，贴近左边框，永不丢弃）。
-const LEFT_BUTTONS: [(TodoButton, u16); 1] = [(TodoButton::List, LIST_WIDTH)];
-/// 工具栏右侧组：新建与智能排序（`[+] [sort]`，窄屏先丢 `[sort]` 再丢 `[+]`，列表态两者隐藏）。
-const RIGHT_BUTTONS: [(TodoButton, u16); 2] =
-    [(TodoButton::New, NEW_WIDTH), (TodoButton::Sort, SORT_WIDTH)];
-/// 全部按钮（命中与文案查表用）。
-const BUTTONS: [(TodoButton, u16); 3] = [
+/// 全部工具栏按钮（命中与渲染遍历用，按从左到右视觉顺序排列）。
+const BUTTONS: [(TodoButton, u16); 5] = [
     (TodoButton::List, LIST_WIDTH),
+    (TodoButton::Global, GLOBAL_WIDTH),
+    (TodoButton::Current, CURRENT_WIDTH),
     (TodoButton::New, NEW_WIDTH),
     (TodoButton::Sort, SORT_WIDTH),
 ];
@@ -137,69 +148,101 @@ pub fn visible_rows_for(panel: Rect, state: &AppState) -> usize {
     }
 }
 
-/// 左侧组占用宽度（`[≡]` / `[/]` 恒显示，永不参与丢弃）。
-fn left_width() -> u16 {
-    LEFT_BUTTONS
-        .iter()
-        .enumerate()
-        .fold(0u16, |acc, (index, (_, width))| {
-            acc.saturating_add(if index == 0 { 0 } else { BUTTON_GAP })
-                .saturating_add(*width)
-        })
+/// 工具栏可见按钮组合：单调降级 `[sort] → ([global]+[cur]) → [+] → 保留 [≡]`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ToolbarVisibility {
+    list: bool,
+    scopes: bool,
+    new: bool,
+    sort: bool,
 }
 
-/// 右侧组放得下的按钮数（宽度阶梯：从右缘往左丢弃，先丢 `[sort]` 再丢 `[+]`）。
-fn right_button_count(panel: Rect) -> usize {
-    let width = crate::tiling::pane_inner_rect(panel).width;
-    let mut total = left_width().saturating_add(BUTTON_GAP);
-    let mut count = 0;
-    for (index, (_, button_width)) in RIGHT_BUTTONS.iter().enumerate() {
-        let next = total
-            .saturating_add(if index == 0 { 0 } else { BUTTON_GAP })
-            .saturating_add(*button_width);
-        if next > width {
-            break;
-        }
-        total = next;
-        count += 1;
+fn toolbar_visibility(width: u16, mode: TodoViewMode) -> ToolbarVisibility {
+    let list = width >= LIST_WIDTH;
+    if mode == TodoViewMode::ScopeList || !list {
+        return ToolbarVisibility {
+            list,
+            scopes: false,
+            new: false,
+            sort: false,
+        };
     }
-    count
+    if width >= TOOLBAR_FULL_MIN_WIDTH {
+        ToolbarVisibility {
+            list: true,
+            scopes: true,
+            new: true,
+            sort: true,
+        }
+    } else if width >= TOOLBAR_WITH_SCOPES_MIN_WIDTH {
+        ToolbarVisibility {
+            list: true,
+            scopes: true,
+            new: true,
+            sort: false,
+        }
+    } else if width >= TOOLBAR_WITH_NEW_MIN_WIDTH {
+        ToolbarVisibility {
+            list: true,
+            scopes: false,
+            new: true,
+            sort: false,
+        }
+    } else {
+        ToolbarVisibility {
+            list: true,
+            scopes: false,
+            new: false,
+            sort: false,
+        }
+    }
 }
 
 /// 按指定视图模式计算工具栏按钮矩形；放不下或当前视图隐藏时返回 None。
 pub fn button_rect_for_mode(panel: Rect, mode: TodoViewMode, button: TodoButton) -> Option<Rect> {
     let bar = super::geometry::toolbar_rect(panel)?;
-    if LEFT_BUTTONS.iter().any(|(kind, _)| *kind == button) {
-        let width = LEFT_BUTTONS[0].1;
-        let rect = Rect::new(bar.x, bar.y, width, 1);
-        return (rect.right() <= bar.right()).then_some(rect);
-    }
-    if mode == TodoViewMode::ScopeList {
-        return None;
-    }
-    let count = right_button_count(panel);
-    if count == 0 {
-        return None;
-    }
-    let visible = &RIGHT_BUTTONS[..count.min(RIGHT_BUTTONS.len())];
-    let total = visible
-        .iter()
-        .enumerate()
-        .fold(0u16, |acc, (index, (_, width))| {
-            acc.saturating_add(if index == 0 { 0 } else { BUTTON_GAP })
-                .saturating_add(*width)
-        });
-    let mut x = bar.right().saturating_sub(total);
-    for (index, (kind, width)) in visible.iter().enumerate() {
-        if index > 0 {
-            x = x.saturating_add(BUTTON_GAP);
+    let vis = toolbar_visibility(bar.width, mode);
+    match button {
+        TodoButton::List => vis.list.then_some(Rect::new(bar.x, bar.y, LIST_WIDTH, 1)),
+        TodoButton::Global => {
+            if !vis.scopes {
+                return None;
+            }
+            let x = bar.x.saturating_add(LIST_WIDTH).saturating_add(BUTTON_GAP);
+            Some(Rect::new(x, bar.y, GLOBAL_WIDTH, 1))
         }
-        if *kind == button {
-            return Some(Rect::new(x, bar.y, *width, 1));
+        TodoButton::Current => {
+            if !vis.scopes {
+                return None;
+            }
+            let x = bar
+                .x
+                .saturating_add(LIST_WIDTH)
+                .saturating_add(BUTTON_GAP)
+                .saturating_add(GLOBAL_WIDTH)
+                .saturating_add(BUTTON_GAP);
+            Some(Rect::new(x, bar.y, CURRENT_WIDTH, 1))
         }
-        x = x.saturating_add(*width);
+        TodoButton::New => {
+            if !vis.new {
+                return None;
+            }
+            let right_total = if vis.sort {
+                RIGHT_FULL_WIDTH
+            } else {
+                NEW_WIDTH
+            };
+            let x = bar.right().saturating_sub(right_total);
+            Some(Rect::new(x, bar.y, NEW_WIDTH, 1))
+        }
+        TodoButton::Sort => {
+            if !vis.sort {
+                return None;
+            }
+            let x = bar.right().saturating_sub(SORT_WIDTH);
+            Some(Rect::new(x, bar.y, SORT_WIDTH, 1))
+        }
     }
-    None
 }
 
 /// 工具栏按钮矩形；放不下或列表管理态隐藏时返回 None。
@@ -642,13 +685,28 @@ fn render_toolbar(panel: Rect, buf: &mut Buffer, state: &AppState) {
                     text::TODO_LIST_LABEL
                 }
             }
+            TodoButton::Global => text::TODO_GLOBAL_LABEL,
+            TodoButton::Current => text::TODO_CURRENT_LABEL,
             TodoButton::New => text::TODO_NEW_LABEL,
             TodoButton::Sort => text::TODO_SORT_LABEL,
         };
-        let button_style = if enabled {
-            style::accent()
-        } else {
-            style::muted()
+        let button_style = match button {
+            TodoButton::Global | TodoButton::Current => {
+                if !enabled {
+                    style::muted()
+                } else if crate::app::update::todo_button_active(state, button) {
+                    style::accent()
+                } else {
+                    style::text()
+                }
+            }
+            TodoButton::List | TodoButton::New | TodoButton::Sort => {
+                if enabled {
+                    style::accent()
+                } else {
+                    style::muted()
+                }
+            }
         };
         for x in rect.x..rect.right() {
             if let Some(cell) = buf.cell_mut((x, rect.y)) {
