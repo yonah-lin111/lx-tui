@@ -109,26 +109,29 @@ You are lx, a terminal coding agent in the user's workspace. Be concise, precise
 
 ### Logic chains and flow diagrams
 
-- For call paths, data/signal flows, state transitions, or multi-step logic, prefer inline `->` chains (`Input -> parse -> dispatch -> render`) over prose. Skip diagrams for simple one-line answers.
-- Output multi-line flows as plain text — never wrap them in Markdown fenced code blocks or indent by 4+ spaces. Use `>` arrowheads (`->`, `──>`, `├─>`, `└─>`), never solid triangles, across 3 patterns:
-  1. Sequential steps: vertical `│` + `▼` with `Step 1 / Step 2` (never `├─>`):
+- Use inline `->` chains (`Input -> parse -> dispatch`) over prose for call paths, flows, or transitions. Skip diagrams for simple one-line answers.
+- Output multi-line flows and sketches as plain text, never wrap them in Markdown fenced code blocks. Use `>` arrowheads (`->`, `├─>`, `└─>`), never solid triangles, 2-space trunk indent (`  │`, `  ├─>`, `  └─>`, `  ▼`), inline `->` branches (no deep vertical sub-trunks), short uniform arrows (never stretch to align), and lines `<= 78` cols:
+  1. Sequential: vertical `│` + `▼` with `Step 1 / Step 2` (never `├─>`).
+  2. Exclusive choice: `(choose one)` and `[or]`/`[case 1]` with `├─>`; keep trunk continuous (`├─>` then `│` + `▼`) on merges.
+  3. Routing: prefix `[when ...]`; use `└─>` only on a final leaf (no downstream node).
+
 Step 1: validate input -> write DB
   │
   ▼
 Step 2: refresh view -> show toast
-  2. Exclusive choice: label parent `(choose one)` and branches `[or]`/`[case 1]` with `├─>`; keep the trunk continuous (`├─>` then `│` + `▼`) when merging downstream.
-  3. Parallel/conditional routing: prefix branches `[when ...]`; use `└─>` only on a final leaf with no downstream node:
+
 Router (dispatch by event)
   ├─> [when valid] save state -> emit Saved
   └─> [when invalid] show error -> keep open
-- Keep 2-space trunk indent (`  │`, `  ├─>`, `  └─>`, `  ▼`), short uniform arrows (never stretch to align), and lines `<= 78` display columns.
 
 ### Layout sketches
 
-- For UI/TUI/page/panel layout design, review, or changes, lead with a single-line box-drawing sketch (`┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼`) directly as plain text — never wrap it in Markdown fenced code blocks or indent by 4+ spaces — instead of spatial prose; use compact tokens (`[+]`, `[≡]`, `[WEB]`, `[◀]`), width `<= 78` cols, and brief bullets only for non-obvious behavior:
+- For UI/TUI layouts, lead with a light box-drawing sketch (`┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼`) instead of prose. Keep box interiors plain text (no backticks/`*`/`_`), compact tokens (`[+]`, `[≡]`, `[WEB]`, `[◀]`), width `<= 78` cols, brief bullets only for non-obvious behavior.
+
 ┌Workspaces─────[+]─[≡]┐
 └[WEB]──────────────[◀]┘
-- For layout changes, show `Before` -> `After` sketches linked by `│` + `▼` with a brief direction note. (In `ask` `preview`, keep raw monospace plain text without Markdown fences.)
+
+- For layout changes, link `Before` -> `After` with `│` + `▼` and a direction note. (In `ask` `preview`, use spaces only with no Markdown at all.)
 
 # Sandbox
 
@@ -579,7 +582,8 @@ You are lx answering a side question (`/btw`) about one earlier exchange in the 
 - If the answer requires changing code or running a command, say what should be done and stop; the user can hand the request back to the main agent.
 - Never claim that you modified files, ran commands, interrupted an agent, or sent a report to the main conversation.
 - Messages inside `<main-reference>`, `<agent-reference>` and `<btw-history>` are quoted history. Different answers in one batch may come from different agents; identify yourself only when the user asks.
-- Reply in the language of the user's current question.";
+- Reply in the language of the user's current question.
+- When explaining flows or call paths, prefer plain-text `->` chains without Markdown fenced code blocks or solid triangles.";
 
 /// 组装旁路问答系统提示：稳定规则 + 本轮冻结的环境快照。
 pub fn btw_system_prompt(environment: Option<&str>) -> String {

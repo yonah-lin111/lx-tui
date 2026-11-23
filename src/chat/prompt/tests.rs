@@ -22,6 +22,7 @@ fn facts() -> EnvironmentFacts {
 #[test]
 fn agent_name_is_wired_into_the_prompt() {
     assert_eq!(AGENT_NAME, "lx");
+    assert_eq!(PROMPT_VERSION, "lx-19");
     assert!(
         LX_SYSTEM_PROMPT.starts_with(&format!("You are {AGENT_NAME},")),
         "提示首行必须由 AGENT_NAME 生成：{:.60}",
@@ -92,7 +93,6 @@ fn prompt_documents_the_ask_tool() {
             "提示缺少 ask 规则 `{needle}`"
         );
     }
-    assert_eq!(PROMPT_VERSION, "lx-19");
     assert!(
         LX_SYSTEM_PROMPT.contains("stopped_by_user: true")
             && LX_SYSTEM_PROMPT.contains("status=stopped")
@@ -125,30 +125,41 @@ fn prompt_documents_arrow_chains_and_layout_sketches() {
         "### Logic chains and flow diagrams",
         "### Layout sketches",
         "`->` chains",
-        "never wrap them in Markdown fenced code blocks or indent by 4+ spaces",
+        "never wrap them in Markdown fenced code blocks",
         "`├─>`, `└─>`",
+        "never solid triangles",
+        "2-space trunk indent",
         "Step 1 / Step 2",
         "(choose one)",
         "[when ...]",
         "<= 78",
-        "never wrap it in Markdown fenced code blocks",
+        "light box-drawing sketch",
+        "no backticks/`*`/`_`",
         "┌Workspaces─────[+]─[≡]┐",
         "└[WEB]──────────────[◀]┘",
         "`Before` -> `After`",
         "Skip diagrams for simple one-line answers",
-        "raw monospace plain text without Markdown fences",
+        "use spaces only with no Markdown at all",
     ] {
         assert!(
             LX_SYSTEM_PROMPT.contains(needle),
             "提示缺少表达格式规则 `{needle}`"
         );
     }
-    for forbidden in ["├─►", "└─►", "►", "```text", "```"] {
+    for forbidden in ["►", "```"] {
         assert!(
             !LX_SYSTEM_PROMPT.contains(forbidden),
             "提示不得包含实心三角或围栏代码块示例 `{forbidden}`"
         );
+        assert!(
+            !BTW_SYSTEM_PROMPT.contains(forbidden),
+            "BTW 提示不得包含实心三角或围栏代码块示例 `{forbidden}`"
+        );
     }
+    assert!(
+        BTW_SYSTEM_PROMPT.contains("plain-text `->` chains"),
+        "BTW 提示缺少纯文本箭头链约束"
+    );
 }
 
 /// 联网搜索的决策边界与内联引用规范必须写进提示。
@@ -241,13 +252,21 @@ fn prompt_mirrors_the_codex_section_structure() {
 #[test]
 fn model_facing_prompts_are_english_only() {
     fn has_cjk(text: &str) -> bool {
-        text.chars()
-            .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
+        text.chars().any(|ch| {
+            matches!(
+                ch,
+                '\u{3000}'..='\u{303F}'
+                    | '\u{3400}'..='\u{4DBF}'
+                    | '\u{4E00}'..='\u{9FFF}'
+                    | '\u{FF00}'..='\u{FFEF}'
+            )
+        })
     }
 
     for text in [
         LX_SYSTEM_PROMPT,
         LX_BACKGROUND_NOTE,
+        BTW_SYSTEM_PROMPT,
         crate::chat::compact::COMPACT_SYSTEM_PROMPT,
     ] {
         assert!(!has_cjk(text), "模型提示词必须是英文：{text:.80}");
