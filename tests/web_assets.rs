@@ -985,3 +985,287 @@ vm.runInContext(`(async () => {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn glass_tabs_lock_pill_to_active_and_distinguish_text_states() {
+    let theme_css = read("theme.css");
+    assert!(
+        theme_css.contains("--glass-tab-idle: rgba(235, 235, 245, .52);")
+            && theme_css.contains("--glass-tab-hover: rgba(235, 235, 245, .85);"),
+        "glass theme defines dedicated idle and hover tab text color tokens"
+    );
+    for expected in [
+        "html[data-theme=\"glass\"] .web-tab {",
+        "html[data-theme=\"glass\"] .web-tab:hover { background: transparent; color: var(--glass-tab-hover); }",
+        "html[data-theme=\"glass\"] .web-tab.active:hover",
+        "html[data-theme=\"glass\"] .select-option:hover { background: transparent; color: var(--glass-tab-hover); }",
+        "html[data-theme=\"glass\"] .select-option.selected:hover",
+        "html[data-theme=\"glass\"] .range-btn:hover,\nhtml[data-theme=\"glass\"] .provider-tab:hover {\n  background: transparent;\n  color: var(--glass-tab-hover);\n}",
+        "html[data-theme=\"glass\"] .range-btn.active:hover",
+        "html[data-theme=\"glass\"] .provider-tab.active:hover",
+        "html[data-theme=\"glass\"] nav.side button:hover { background: transparent; color: var(--glass-tab-hover); }",
+        "html[data-theme=\"glass\"] nav.side button.active:hover",
+        "html[data-theme=\"glass\"] .provider-list .nav-item,\nhtml[data-theme=\"glass\"] .command-list .nav-item {\n  background: transparent;\n  color: var(--glass-tab-idle);\n}",
+        "html[data-theme=\"glass\"] .provider-list .nav-item:hover,\nhtml[data-theme=\"glass\"] .command-list .nav-item:hover {\n  background: transparent;\n  color: var(--glass-tab-hover);\n}",
+        "html[data-theme=\"glass\"] .provider-list .nav-item.selected:hover",
+        "html[data-theme=\"glass\"] .command-list .nav-item.selected:hover",
+    ] {
+        assert!(
+            theme_css.contains(expected),
+            "theme.css missing glass tab state rule: {expected}"
+        );
+    }
+    assert!(
+        !theme_css.contains("nav.side .side-group-toggle { color: var(--text);"),
+        "side-group-toggle must follow the same idle/hover/active color hierarchy"
+    );
+
+    let web_js = read("web.js");
+    for forbidden in [
+        "pointerover",
+        "pointerleave",
+        "focusin",
+        "focusout",
+        "segmentPreview",
+        "setSegmentPreview",
+        "clearSegmentPreview",
+    ] {
+        assert!(
+            !web_js.contains(forbidden),
+            "web.js must not retain hover/focus pill tracking symbol `{forbidden}`"
+        );
+    }
+
+    if !node_available() {
+        eprintln!("skipping glass pill runtime check: node not found");
+        return;
+    }
+
+    let script_path = assets_dir().join("web.js");
+    let harness = r#"
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const scriptPath = process.argv[1];
+const source = fs.readFileSync(scriptPath, 'utf8');
+
+class FakeElement {
+  constructor(tag, classes = [], opts = {}) {
+    this.tagName = tag.toUpperCase();
+    this.dataset = {};
+    this.style = {};
+    this.children = [];
+    this.parentElement = null;
+    this.parentNode = null;
+    this.isConnected = true;
+    this.hidden = !!opts.hidden;
+    this.rect = opts.rect || { left: 0, width: 100, top: 0, height: 32, bottom: 32 };
+    this.offsetTop = opts.offsetTop || 0;
+    this.offsetHeight = opts.offsetHeight || 32;
+    this.clientLeft = 0;
+    this.scrollLeft = 0;
+    this.listeners = new Map();
+    const set = new Set(classes);
+    this._classes = set;
+    this.classList = {
+      add: (...xs) => xs.forEach((x) => set.add(x)),
+      remove: (...xs) => xs.forEach((x) => set.delete(x)),
+      toggle: (x, force) => {
+        const next = force === undefined ? !set.has(x) : !!force;
+        if (next) { set.add(x); } else { set.delete(x); }
+        return next;
+      },
+      contains: (x) => set.has(x)
+    };
+  }
+  set className(val) {
+    this._classes.clear();
+    for (const part of String(val || '').split(/\s+/).filter(Boolean)) {
+      this._classes.add(part);
+    }
+  }
+  get className() { return Array.from(this._classes).join(' '); }
+  setAttribute() {}
+  removeAttribute() {}
+  getBoundingClientRect() { return this.rect; }
+  appendChild(child) {
+    child.parentElement = this;
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
+  prepend(child) {
+    child.parentElement = this;
+    child.parentNode = this;
+    this.children.unshift(child);
+    return child;
+  }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) { this.listeners.set(type, []); }
+    this.listeners.get(type).push(fn);
+  }
+  closest(sel) {
+    if (sel === '[hidden]') {
+      let cur = this;
+      while (cur) {
+        if (cur.hidden) { return cur; }
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+    return null;
+  }
+  matches(sel) {
+    return sel.split(',').map((s) => s.trim()).some((part) => {
+      const cleaned = part.replace(/^:scope\s*>\s*/, '');
+      const tagMatch = cleaned.match(/^[a-z]+/i);
+      if (tagMatch && this.tagName !== tagMatch[0].toUpperCase()) { return false; }
+      const classMatches = cleaned.match(/\.[a-z0-9_-]+/gi) || [];
+      return classMatches.every((c) => this._classes.has(c.slice(1)));
+    });
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const directOnly = sel.includes(':scope >');
+    const walk = (node, depth) => {
+      for (const child of node.children) {
+        if (child.matches(sel)) { out.push(child); }
+        if (!directOnly || depth === 0) {
+          if (!directOnly) { walk(child, depth + 1); }
+        }
+      }
+    };
+    walk(this, 0);
+    return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+const observers = [];
+class FakeMutationObserver {
+  constructor(cb) { this.cb = cb; observers.push(this); }
+  observe(target) { this.target = target; }
+  trigger(records) { this.cb(records); }
+}
+
+const context = vm.createContext({
+  Element: FakeElement,
+  MutationObserver: FakeMutationObserver,
+  location: { search: '', hash: '#/', pathname: '/' },
+  history: { replaceState() {} },
+  URLSearchParams,
+  setTimeout: () => 1,
+  clearTimeout() {},
+  window: {
+    addEventListener() {},
+    matchMedia: () => ({ matches: false }),
+    innerHeight: 900,
+    innerWidth: 1200
+  },
+  document: {
+    readyState: 'loading',
+    documentElement: { dataset: { theme: 'glass' } },
+    body: new FakeElement('body'),
+    title: '',
+    addEventListener() {},
+    createElement(tag) { return new FakeElement(tag); },
+    getElementById() { return null; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; }
+  },
+  observers,
+  assert
+});
+
+vm.runInContext(source, context, { filename: scriptPath });
+
+vm.runInContext(`(() => {
+  // 1) 顶栏水平 Tab：不注册 hover/focus 监听，只跟随 .active 变化。
+  const tabs = new Element('nav', ['web-tabs'], { rect: { left: 0, width: 320 } });
+  const pill = new Element('span', ['web-tab-pill']);
+  const home = new Element('a', ['web-tab', 'active'], { rect: { left: 10, width: 60 } });
+  const settings = new Element('a', ['web-tab'], { rect: { left: 80, width: 84 } });
+  tabs.appendChild(pill);
+  tabs.appendChild(home);
+  tabs.appendChild(settings);
+
+  const tabCfg = SEGMENT_GROUPS.find((c) => c.selector === '.web-tabs');
+  bindSegmentGroup(tabs, tabCfg);
+  for (const evt of ['pointerover', 'pointerleave', 'focusin', 'focusout']) {
+    assert.equal(tabs.listeners.has(evt), false, 'tabs must not register ' + evt);
+  }
+  syncSegmentPill(tabs, tabCfg, true);
+  assert.equal(pill.style.opacity, '1');
+  assert.equal(pill.style.width, '60px');
+  assert.equal(pill.style.transform, 'translate3d(10px, 0, 0)');
+
+  // 切换到 Settings 时，MutationObserver 驱动水滴平滑移到新选中项。
+  home.classList.remove('active');
+  settings.classList.add('active');
+  observers[observers.length - 1].trigger([{ type: 'attributes', target: settings }]);
+  assert.equal(pill.style.width, '84px');
+  assert.equal(pill.style.transform, 'translate3d(80px, 0, 0)');
+
+  // 2) 设置页竖向侧栏：支持折叠子组，隐藏子项时自动跳过。
+  const side = new Element('nav', ['side'], { rect: { left: 0, width: 200 } });
+  const general = new Element('button', ['active'], { rect: { left: 8, width: 184 }, offsetTop: 12, offsetHeight: 34 });
+  const subWrap = new Element('div', ['side-group-children'], { hidden: false });
+  const promptTab = new Element('button', ['side-sub-tab'], { rect: { left: 8, width: 184 }, offsetTop: 120, offsetHeight: 30 });
+  subWrap.appendChild(promptTab);
+  side.appendChild(general);
+  side.appendChild(subWrap);
+
+  const sideCfg = SEGMENT_GROUPS.find((c) => c.selector === 'nav.side');
+  bindSegmentGroup(side, sideCfg);
+  syncSegmentPill(side, sideCfg, true);
+  const sidePill = side.querySelector(':scope > .seg-pill');
+  assert.equal(sidePill.style.height, '34px');
+  assert.equal(sidePill.style.transform, 'translate3d(0, 12px, 0)');
+
+  general.classList.remove('active');
+  promptTab.classList.add('active');
+  syncSegmentPill(side, sideCfg, false);
+  assert.equal(sidePill.style.height, '30px');
+  assert.equal(sidePill.style.transform, 'translate3d(0, 120px, 0)');
+
+  // 折叠隐藏子组时，不再命中隐藏子项。
+  subWrap.hidden = true;
+  syncSegmentPill(side, sideCfg, false);
+  assert.equal(sidePill.style.height, '34px');
+  assert.equal(sidePill.style.transform, 'translate3d(0, 12px, 0)');
+
+  // 3) 列表（fallback: false）：无选中项时隐藏水滴，选中后定位到选中条目。
+  const list = new Element('div', ['provider-list'], { rect: { left: 0, width: 220 } });
+  const itemA = new Element('button', ['nav-item'], { rect: { left: 8, width: 204 }, offsetTop: 4, offsetHeight: 40 });
+  const itemB = new Element('button', ['nav-item'], { rect: { left: 8, width: 204 }, offsetTop: 48, offsetHeight: 40 });
+  list.appendChild(itemA);
+  list.appendChild(itemB);
+
+  const listCfg = SEGMENT_GROUPS.find((c) => c.selector === '.provider-list');
+  bindSegmentGroup(list, listCfg);
+  syncSegmentPill(list, listCfg, true);
+  const listPill = list.querySelector(':scope > .seg-pill');
+  assert.equal(listPill.style.opacity, '0');
+
+  itemB.classList.add('selected');
+  syncSegmentPill(list, listCfg, false);
+  assert.equal(listPill.style.opacity, '1');
+  assert.equal(listPill.style.height, '40px');
+  assert.equal(listPill.style.transform, 'translate3d(0, 48px, 0)');
+})()`, context);
+"#;
+
+    let output = Command::new("node")
+        .arg("-e")
+        .arg(harness)
+        .arg(&script_path)
+        .output()
+        .expect("node glass pill regression test starts");
+    assert!(
+        output.status.success(),
+        "glass pill regression test failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

@@ -477,6 +477,14 @@ async fn page_requires_token_and_serves_self_contained_assets() {
             && theme_css_body.contains(".command-list .seg-pill"),
         "select menus and settings lists reuse the vertical pill"
     );
+    assert!(
+        theme_css_body.contains("--glass-tab-idle:")
+            && theme_css_body.contains("--glass-tab-hover:")
+            && theme_css_body
+                .contains("html[data-theme=\"glass\"] .web-tab:hover { background: transparent; color: var(--glass-tab-hover); }")
+            && theme_css_body.contains("html[data-theme=\"glass\"] .web-tab.active:hover"),
+        "glass tabs use three-tier text color tokens with transparent hover background"
+    );
 
     let web_js = request(port, &get("/web.js")).await;
     assert_eq!(status(&web_js), 200);
@@ -498,14 +506,12 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         assert!(web_js_body.contains(entry), "web js entry: {entry}");
     }
     assert!(
-        web_js_body.contains("pointerover") && web_js_body.contains("pointerleave"),
-        "segmented pills preview the hovered item"
-    );
-    assert!(
-        web_js_body.contains(
-            "setSegmentPreview(group, config, 'hover', segmentItemOf(group, config, event.target));"
-        ) && !web_js_body.contains("if (item) { setSegmentPreview(group, config, 'hover'"),
-        "hovering non-item areas clears the pill preview"
+        !web_js_body.contains("pointerover")
+            && !web_js_body.contains("pointerleave")
+            && !web_js_body.contains("focusin")
+            && !web_js_body.contains("focusout")
+            && !web_js_body.contains("setSegmentPreview"),
+        "segmented pills stay locked to active/selected items and do not follow hover or focus"
     );
     assert!(
         web_js_body.contains("nav.side") && web_js_body.contains("vertical: true"),

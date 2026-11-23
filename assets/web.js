@@ -163,8 +163,6 @@ function createSelect(host, config) {
       if (!opened) { open(); return; }
       const step = evt.key === 'ArrowDown' ? 1 : -1;
       active = (active + step + options.length) % Math.max(1, options.length);
-      // 键盘接管后清除鼠标 hover 预览，否则胶囊会停在旧行。
-      clearSegmentPreview(menu, SELECT_MENU_CONFIG, 'hover');
       renderMenu();
       return;
     }
@@ -345,29 +343,20 @@ const VIEW_TITLES = {
 };
 const VIEW_CSS = { home: 'css-home', settings: 'css-settings', usage: 'css-usage', todo: 'css-todo' };
 
-// ===== 分段指示块：顶栏 tab 与视图内小 tab 共用 hover / 选中逻辑 =====
-// 顶栏的 pill 已在 HTML 中；range/provider 分组在启动时注入 .seg-pill。
+// ===== 分段指示块：顶栏、视图内小 tab、侧栏、列表与下拉菜单共用选中态滑动逻辑 =====
+// 顶栏的 pill 已在 HTML 中；其余分组在启动时注入 .seg-pill，只锁定当前选中项，不随 hover/focus 漂移。
 const SELECT_MENU_CONFIG = {selector: '.select-menu', item: '.select-option', active: '.select-option.active', vertical: true};
 const SEGMENT_GROUPS = [
   {selector: '.web-tabs', item: '.web-tab', active: '.web-tab.active'},
   {selector: '.range-group', item: '.range-btn', active: '.range-btn.active'},
   {selector: '.provider-tabs', item: '.provider-tab', active: '.provider-tab.active'},
-  {selector: 'nav.side', item: 'button', active: 'button.active', vertical: true, nested: true},
+  {selector: 'nav.side', item: 'button', active: 'button.active', vertical: true},
   {selector: '.command-list', item: '.nav-item', active: '.nav-item.selected', vertical: true, fallback: false},
   {selector: '.provider-list', item: '.nav-item', active: '.nav-item.selected', vertical: true, fallback: false},
   SELECT_MENU_CONFIG
 ];
-const segmentPreview = new WeakMap();
 const segmentPillTimers = new WeakMap();
 let glassEnterTimer = null;
-
-function segmentItemOf(group, config, target) {
-  if (!(target instanceof Element)) { return null; }
-  const item = target.closest(config.item);
-  if (!item) { return null; }
-  // 侧栏存在折叠分组：子 tab 在容器内，仍属于同一个竖向指示块。
-  return item.parentElement === group || config.nested ? item : null;
-}
 
 function ensureSegmentPill(group) {
   let pill = group.querySelector(':scope > .web-tab-pill, :scope > .seg-pill');
@@ -384,11 +373,8 @@ function isSegmentVisible(el) {
   return !!el && el.isConnected && !el.closest('[hidden]') && el.getBoundingClientRect().width > 0;
 }
 
-// hover / focus 优先，其次才是 active；离开分组或目标被隐藏后自动回落到可见选中项。
+// 指示块只跟随当前可见的选中项；无可见选中项时按配置回退到首个可见条目。
 function segmentTarget(group, config) {
-  const preview = segmentPreview.get(group);
-  if (preview && isSegmentVisible(preview.hover)) { return preview.hover; }
-  if (preview && isSegmentVisible(preview.focus)) { return preview.focus; }
   for (const active of group.querySelectorAll(config.active)) {
     if (isSegmentVisible(active)) { return active; }
   }
@@ -438,39 +424,10 @@ function syncSegmentPill(group, config, immediate) {
   }
 }
 
-function setSegmentPreview(group, config, key, item) {
-  const state = segmentPreview.get(group) || {hover: null, focus: null};
-  if (state[key] === item) { return; }
-  state[key] = item;
-  segmentPreview.set(group, state);
-  syncSegmentPill(group, config, false);
-}
-
-function clearSegmentPreview(group, config, key) {
-  const state = segmentPreview.get(group);
-  if (!state || !state[key]) { return; }
-  state[key] = null;
-  syncSegmentPill(group, config, false);
-}
-
 function bindSegmentGroup(group, config) {
   if (group.dataset.segmentBound === '1') { return; }
   group.dataset.segmentBound = '1';
   ensureSegmentPill(group);
-  group.addEventListener('pointerover', (event) => {
-    // 悬停分组内的标题/空白同样是一次预览变更：没有条目就清掉，
-    // 否则指示块会停在上一个条目上，看起来像一直选中。
-    setSegmentPreview(group, config, 'hover', segmentItemOf(group, config, event.target));
-  });
-  group.addEventListener('pointerleave', () => clearSegmentPreview(group, config, 'hover'));
-  group.addEventListener('focusin', (event) => {
-    const item = segmentItemOf(group, config, event.target);
-    if (item) { setSegmentPreview(group, config, 'focus', item); }
-  });
-  group.addEventListener('focusout', (event) => {
-    if (event.relatedTarget && group.contains(event.relatedTarget)) { return; }
-    clearSegmentPreview(group, config, 'focus');
-  });
   // active 类由各视图脚本切换；childList 负责列表/下拉选项整批重绘后的重新挂载。
   new MutationObserver((records) => {
     for (const record of records) {
