@@ -103,46 +103,59 @@ fn template_preset_fields_render_distinct_colors_without_bold() {
         }
         panic!("未找到 {needle:?}");
     };
-    // 8 个预设字段各有独立前景色与同色系深底；`- xxx:` 整段共用该样式且不加粗，
+    // 8 个预设字段各有独立前景色与同色系深底：仅字段名铺底色，`- ` 与 `:` 保持同前景色且透明底，全段不加粗；
     // 冒号后的空格与正文保持透明背景。
     let expected: [(&str, Color, Color); 8] = [
-        ("Reference:", Color::Indexed(73), Color::Indexed(23)),
-        ("Location:", Color::Indexed(215), Color::Indexed(94)),
-        ("Description:", Color::Indexed(111), Color::Indexed(24)),
-        ("Reproduction:", Color::Indexed(203), Color::Indexed(52)),
-        ("Requirements:", Color::Indexed(114), Color::Indexed(22)),
-        ("Expectations:", Color::Indexed(222), Color::Indexed(58)),
-        ("Goal:", Color::Indexed(175), Color::Indexed(53)),
-        ("Notes:", Color::Indexed(183), Color::Indexed(54)),
+        ("Reference", Color::Indexed(73), Color::Indexed(23)),
+        ("Location", Color::Indexed(215), Color::Indexed(94)),
+        ("Description", Color::Indexed(111), Color::Indexed(24)),
+        ("Reproduction", Color::Indexed(203), Color::Indexed(52)),
+        ("Requirements", Color::Indexed(114), Color::Indexed(22)),
+        ("Expectations", Color::Indexed(222), Color::Indexed(58)),
+        ("Goal", Color::Indexed(175), Color::Indexed(53)),
+        ("Notes", Color::Indexed(183), Color::Indexed(54)),
     ];
-    for (needle, fg, bg) in expected {
-        let label = format!("- {needle}");
+    for (name, fg, bg) in expected {
+        let label = format!("- {name}:");
         let (x, y) = cell(&label);
-        let span_len = label.chars().count() as u16;
-        assert_eq!(buf[(x, y)].symbol(), "-", "{needle} 行首为项目符号");
-        assert_eq!(
-            buf[(x + span_len - 1, y)].symbol(),
-            ":",
-            "{needle} 冒号位置"
-        );
-        for dx in 0..span_len {
+        let name_len = name.chars().count() as u16;
+        let colon_x = x + 2 + name_len;
+        assert_eq!(buf[(x, y)].symbol(), "-", "{name} 行首为项目符号");
+        assert_eq!(buf[(colon_x, y)].symbol(), ":", "{name} 冒号位置");
+        // `- `：同前景色、不铺背景、不加粗。
+        for dx in 0..2u16 {
             let c = &buf[(x + dx, y)];
-            assert_eq!(c.fg, fg, "{needle} col+={dx} 前景色（row={y}）");
-            assert_eq!(c.bg, bg, "{needle} col+={dx} 背景色（row={y}）");
+            assert_eq!(c.fg, fg, "{name} 前缀 col+={dx} 前景色（row={y}）");
+            assert_eq!(c.bg, Color::Reset, "{name} `- ` 不得铺背景色（row={y}）");
+            assert!(!c.modifier.contains(Modifier::BOLD), "{name} 前缀不得加粗");
+        }
+        // 字段名本身：前景色 + 同色系深底、不加粗。
+        for dx in 0..name_len {
+            let c = &buf[(x + 2 + dx, y)];
+            assert_eq!(c.fg, fg, "{name} 字段名 col+={dx} 前景色（row={y}）");
+            assert_eq!(c.bg, bg, "{name} 字段名 col+={dx} 背景色（row={y}）");
             assert!(
                 !c.modifier.contains(Modifier::BOLD),
-                "{needle} col+={dx} 不得加粗"
+                "{name} 字段名 col+={dx} 不得加粗"
             );
         }
-        assert_eq!(
-            buf[(x + span_len, y)].bg,
-            Color::Reset,
-            "{needle} 冒号后空格保持透明底"
+        // `:`：同前景色、不铺背景、不加粗。
+        let colon = &buf[(colon_x, y)];
+        assert_eq!(colon.fg, fg, "{name} 冒号前景色（row={y}）");
+        assert_eq!(colon.bg, Color::Reset, "{name} `:` 不得铺背景色（row={y}）");
+        assert!(
+            !colon.modifier.contains(Modifier::BOLD),
+            "{name} 冒号不得加粗"
         );
         assert_eq!(
-            buf[(x + span_len + 1, y)].bg,
+            buf[(colon_x + 1, y)].bg,
             Color::Reset,
-            "{needle} 正文保持透明底"
+            "{name} 冒号后空格保持透明底"
+        );
+        assert_eq!(
+            buf[(colon_x + 2, y)].bg,
+            Color::Reset,
+            "{name} 正文保持透明底"
         );
     }
     // 普通子项 `  - ` 不是预设字段，仍走黄色的 ListBullet 且无背景。

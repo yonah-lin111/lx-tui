@@ -32,17 +32,59 @@ fn indented_preset_field_leaves_leading_spaces_transparent() {
     assert_eq!(buf[(x + 1, y)].symbol(), " ");
     assert_eq!(buf[(x + 1, y)].bg, Color::Reset);
 
-    // `- Reference:` 整段（12 列）上色与深色背景。
-    let label_start = x + 2;
-    let label_len = "- Reference:".chars().count() as u16;
-    for dx in 0..label_len {
-        let cell = &buf[(label_start + dx, y)];
+    // `- ` 同前景色且不铺背景。
+    assert_eq!(buf[(x + 2, y)].symbol(), "-");
+    assert_eq!(buf[(x + 2, y)].fg, Color::Indexed(73));
+    assert_eq!(buf[(x + 2, y)].bg, Color::Reset);
+    assert_eq!(buf[(x + 3, y)].symbol(), " ");
+    assert_eq!(buf[(x + 3, y)].fg, Color::Indexed(73));
+    assert_eq!(buf[(x + 3, y)].bg, Color::Reset);
+
+    // 仅 `Reference` 字段名本身铺深色背景。
+    let name_start = x + 4;
+    let name_len = "Reference".chars().count() as u16;
+    for dx in 0..name_len {
+        let cell = &buf[(name_start + dx, y)];
         assert_eq!(cell.fg, Color::Indexed(73), "dx={dx}");
         assert_eq!(cell.bg, Color::Indexed(23), "dx={dx}");
     }
-    // 冒号后的空格与正文保持透明背景。
-    assert_eq!(buf[(label_start + label_len, y)].bg, Color::Reset);
-    assert_eq!(buf[(label_start + label_len + 1, y)].bg, Color::Reset);
+    // `:` 同前景色且不铺背景，冒号后的空格与正文保持透明背景。
+    let colon_x = name_start + name_len;
+    assert_eq!(buf[(colon_x, y)].symbol(), ":");
+    assert_eq!(buf[(colon_x, y)].fg, Color::Indexed(73));
+    assert_eq!(buf[(colon_x, y)].bg, Color::Reset);
+    assert_eq!(buf[(colon_x + 1, y)].bg, Color::Reset);
+    assert_eq!(buf[(colon_x + 2, y)].bg, Color::Reset);
+}
+
+#[test]
+fn full_width_colon_template_field_keeps_bullet_and_colon_transparent() {
+    let area = Rect::new(0, 0, 32, 8);
+    let editor = prompt(
+        32,
+        8,
+        concat!(
+            "&&& addTemplate --start\n",
+            "- Notes：说明\n",
+            "&&& addTemplate --end",
+        ),
+    );
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &editor, None);
+
+    let (x, y) = find_text_in_buffer(&buf, area, "- Notes");
+    assert_eq!(buf[(x, y)].fg, Color::Indexed(183));
+    assert_eq!(buf[(x, y)].bg, Color::Reset);
+    assert_eq!(buf[(x + 1, y)].bg, Color::Reset);
+    for dx in 0.."Notes".len() as u16 {
+        let cell = &buf[(x + 2 + dx, y)];
+        assert_eq!(cell.fg, Color::Indexed(183), "dx={dx}");
+        assert_eq!(cell.bg, Color::Indexed(54), "dx={dx}");
+    }
+    let colon_x = x + 2 + "Notes".len() as u16;
+    assert_eq!(buf[(colon_x, y)].symbol(), "：");
+    assert_eq!(buf[(colon_x, y)].fg, Color::Indexed(183));
+    assert_eq!(buf[(colon_x, y)].bg, Color::Reset);
 }
 
 #[test]
@@ -93,12 +135,14 @@ fn selection_over_template_field_preserves_fg_and_bg_with_reversed() {
     render(area, &mut probe, &editor, None);
     let (x, y) = find_text_in_buffer(&probe, area, "- Requirements:");
     let label_len = "- Requirements:".chars().count() as u16;
+    let name_len = "Requirements".chars().count() as u16;
 
     // 选区覆盖整段 `- Requirements:`（行坐标即视觉行 y）。
     let sel = selection(&editor, (y, x), (y, x + label_len - 1));
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &editor, Some(&sel));
 
+    // `- ` 与 `:` 叠加 REVERSED 且仍不铺背景色；字段名叠加 REVERSED 且保留 fg/bg。
     for dx in 0..label_len {
         let cell = &buf[(x + dx, y)];
         assert!(
@@ -106,7 +150,12 @@ fn selection_over_template_field_preserves_fg_and_bg_with_reversed() {
             "col+={dx} 应叠加 REVERSED"
         );
         assert_eq!(cell.fg, Color::Indexed(114), "col+={dx} 保留前景");
-        assert_eq!(cell.bg, Color::Indexed(22), "col+={dx} 保留背景");
+        let expected_bg = if (2..2 + name_len).contains(&dx) {
+            Color::Indexed(22)
+        } else {
+            Color::Reset
+        };
+        assert_eq!(cell.bg, expected_bg, "col+={dx} 保留原背景");
     }
     assert!(
         !buf[(x + label_len, y)]

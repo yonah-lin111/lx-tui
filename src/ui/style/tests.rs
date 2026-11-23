@@ -508,7 +508,8 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
         Color::Indexed(218),
         Color::Indexed(141),
     ];
-    for (index, style) in field_styles.iter().enumerate() {
+    for (index, kind) in TemplateFieldKind::ALL.into_iter().enumerate() {
+        let style = field_styles[index];
         assert!(
             !matches!(style.fg, Some(Color::Rgb(..))),
             "预设字段标签不得使用 truecolor：{:?}",
@@ -534,6 +535,14 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
             "预设字段标签背景必须使用 256 色槽位：{bg:?}"
         );
         assert_ne!(fg, bg, "预设字段标签前景与背景不得相同");
+        // 结构符（`- ` 与 `:`/`：`）与字段名共用前景色，但不得铺背景或加粗。
+        let marker = template_field_marker(kind);
+        assert_eq!(marker.fg, Some(fg), "结构符与字段名同前景色");
+        assert_eq!(marker.bg, None, "结构符不得铺背景色");
+        assert!(
+            !marker.add_modifier.contains(Modifier::BOLD),
+            "结构符不得加粗"
+        );
         for clash in reserved {
             assert_ne!(fg, clash, "预设字段标签不得与既有语义色撞色：{clash:?}");
         }

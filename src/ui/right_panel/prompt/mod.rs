@@ -729,6 +729,7 @@ pub(crate) fn token_style(kind: TokenKind) -> Style {
         TokenKind::ReferImage => style::markdown_refer_image(),
         TokenKind::ShortRef => style::markdown_short_ref(),
         TokenKind::TemplateField(kind) => style::template_field(kind),
+        TokenKind::TemplateFieldMarker(kind) => style::template_field_marker(kind),
     }
 }
 

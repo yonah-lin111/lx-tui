@@ -47,8 +47,10 @@ pub enum TokenKind {
     ReferImage,
     /// `@ref/末两段` 短引用（文件 / 文件夹 / 图片由形状推断，统一一种样式）。
     ShortRef,
-    /// 模板块预设字段标签（`- Requirements:` 的字段名与冒号），按字段独立配色。
+    /// 模板块预设字段名（`- Requirements:` 中的 `Requirements`），按字段独立配前景色与深色背景。
     TemplateField(TemplateFieldKind),
+    /// 模板块预设字段结构符（`- ` 与 `:`/`：`），与字段名同前景色但不铺背景。
+    TemplateFieldMarker(TemplateFieldKind),
 }
 
 /// 模板块预设字段标签的分类：每个预设字段一种独立颜色。
@@ -199,19 +201,29 @@ fn scan_line(
         return tokens;
     }
     if let Some((prefix_end, kind)) = list_prefix(line) {
-        // 模板块内的预设字段标签：`- Requirements: …` 的项目符号、字段名与冒号共用同一字段色，
+        // 模板块内的预设字段标签：`- ` 与 `:`/`：` 走字段前景色不铺底，字段名本身带同色系深底，
         // 冒号之后仍走行内语法（保持 `@` 提及与行内代码的高亮）。
         // 必须在常规项目符号成段之前判断，否则 `- ` 会先被当成 ListBullet 抢走。
         if block.is_some_and(|info| info.role == markdown::BlockRole::Middle)
             && kind == TokenKind::ListBullet
             && line[..prefix_end].trim_start().starts_with('-')
-            && let Some((field_end, field_kind)) = preset_template_field_end(line, prefix_end)
+            && let Some((name_end, field_end, field_kind)) = preset_template_field(line, prefix_end)
         {
             let bullet_start = line.len() - line.trim_start_matches(' ').len();
             push(
                 &mut tokens,
-                bullet_start..field_end,
+                bullet_start..prefix_end,
+                TokenKind::TemplateFieldMarker(field_kind),
+            );
+            push(
+                &mut tokens,
+                prefix_end..name_end,
                 TokenKind::TemplateField(field_kind),
+            );
+            push(
+                &mut tokens,
+                name_end..field_end,
+                TokenKind::TemplateFieldMarker(field_kind),
             );
             scan_inline(line, field_end, &mut tokens);
             return tokens;
@@ -481,15 +493,19 @@ fn list_prefix(line: &str) -> Option<(usize, TokenKind)> {
     Some((end, TokenKind::ListOrdered))
 }
 
-/// 模板块预设字段标签结束偏移与分类：项目符号后为 `名称:` / `名称：` 且名称命中预设字段时，
-/// 返回字段名加冒号的结束位置与对应字段分类。
-fn preset_template_field_end(line: &str, prefix_end: usize) -> Option<(usize, TemplateFieldKind)> {
+/// 模板块预设字段区间与分类：项目符号后为 `名称:` / `名称：` 且名称命中预设字段时，
+/// 返回 `(字段名结束偏移, 含冒号结束偏移, 字段分类)`。
+fn preset_template_field(
+    line: &str,
+    prefix_end: usize,
+) -> Option<(usize, usize, TemplateFieldKind)> {
     let rest = line.get(prefix_end..)?;
     let (colon_idx, colon) = rest
         .char_indices()
         .find(|(_, ch)| matches!(ch, ':' | '：'))?;
     let kind = TemplateFieldKind::from_name(&rest[..colon_idx])?;
-    Some((prefix_end + colon_idx + colon.len_utf8(), kind))
+    let name_end = prefix_end + colon_idx;
+    Some((name_end, name_end + colon.len_utf8(), kind))
 }
 
 /// 行内语法扫描：代码段优先，内部不再解析其他标记。

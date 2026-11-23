@@ -702,7 +702,21 @@ pub fn markdown_refer_image() -> Style {
         .add_modifier(Modifier::UNDERLINED)
 }
 
-/// 模板块预设字段标签（`- Requirements:` 的项目符号、字段名与冒号）：编辑器侧按字段独立分色。
+/// 模板块预设字段的 `(前景, 背景)` 256 色配对表（单一来源）。
+fn template_field_colors(kind: TemplateFieldKind) -> (Color, Color) {
+    match kind {
+        TemplateFieldKind::Reference => (Color::Indexed(73), Color::Indexed(23)),
+        TemplateFieldKind::Location => (Color::Indexed(215), Color::Indexed(94)),
+        TemplateFieldKind::Description => (Color::Indexed(111), Color::Indexed(24)),
+        TemplateFieldKind::Reproduction => (Color::Indexed(203), Color::Indexed(52)),
+        TemplateFieldKind::Requirements => (Color::Indexed(114), Color::Indexed(22)),
+        TemplateFieldKind::Expectations => (Color::Indexed(222), Color::Indexed(58)),
+        TemplateFieldKind::Goal => (Color::Indexed(175), Color::Indexed(53)),
+        TemplateFieldKind::Notes => (Color::Indexed(183), Color::Indexed(54)),
+    }
+}
+
+/// 模板块预设字段名（`- Requirements:` 中的 `Requirements`）：编辑器侧按字段独立分色并铺同色系深底。
 ///
 /// 只用 ANSI/256 色的 `Indexed` 槽位且不加粗；不得改用阅读侧的 GitHub truecolor。
 /// 8 个字段按色相分离成一圈互不相同的浅色前景，并各自配以同色系深色 256 色背景：
@@ -712,17 +726,14 @@ pub fn markdown_refer_image() -> Style {
 /// URL）、LightBlue 下划线（链接）、Indexed(208)（refer-folder）、Indexed(218)（`&&&` 边框）、
 /// Indexed(141)（`@ref/` 短引用）、LightGreen（refer-file）、LightMagenta（`+++` 边框）。
 pub fn template_field(kind: TemplateFieldKind) -> Style {
-    let (fg, bg) = match kind {
-        TemplateFieldKind::Reference => (Color::Indexed(73), Color::Indexed(23)),
-        TemplateFieldKind::Location => (Color::Indexed(215), Color::Indexed(94)),
-        TemplateFieldKind::Description => (Color::Indexed(111), Color::Indexed(24)),
-        TemplateFieldKind::Reproduction => (Color::Indexed(203), Color::Indexed(52)),
-        TemplateFieldKind::Requirements => (Color::Indexed(114), Color::Indexed(22)),
-        TemplateFieldKind::Expectations => (Color::Indexed(222), Color::Indexed(58)),
-        TemplateFieldKind::Goal => (Color::Indexed(175), Color::Indexed(53)),
-        TemplateFieldKind::Notes => (Color::Indexed(183), Color::Indexed(54)),
-    };
+    let (fg, bg) = template_field_colors(kind);
     Style::default().fg(fg).bg(bg)
+}
+
+/// 模板块预设字段结构符（`- ` 与 `:`/`：`）：与字段名同前景色，不加粗、不铺背景。
+pub fn template_field_marker(kind: TemplateFieldKind) -> Style {
+    let (fg, _) = template_field_colors(kind);
+    Style::default().fg(fg)
 }
 
 /// 用户消息下方的文件引用树分支标签色（无下划线）。
