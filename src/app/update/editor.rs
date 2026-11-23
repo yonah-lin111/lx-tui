@@ -76,10 +76,13 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
     sync_mention_root(state);
     super::prompt::sync_prompt_todo_bound_flag(state);
     let before_target = current_editing_page_key(state);
+    let before_blank = state.prompt.text().trim().is_empty();
+    let recent_target = super::prompt::current_recent_target(state);
     let prev_status = state.prompt.first_template_status();
     if route_panel(state, &command) {
         if before_target.is_some() && before_target == current_editing_page_key(state) {
             super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+            sync_recent_after_live_edit(state, before_blank, recent_target);
         }
         return;
     }
@@ -101,6 +104,7 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
             crate::app::update::flush_prompt_todo_action(state);
             if before_target.is_some() && before_target == current_editing_page_key(state) {
                 super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+                sync_recent_after_live_edit(state, before_blank, recent_target);
             }
             return;
         }
@@ -173,6 +177,7 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
         } else {
             super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
         }
+        sync_recent_after_live_edit(state, before_blank, recent_target);
     }
 }
 
@@ -713,14 +718,45 @@ pub fn copy_template_block_at_cursor(state: &mut AppState) -> Option<String> {
     state.prompt.copy_text_at_cursor()
 }
 
+/// 编辑器实时正文变化后，若当前页在空 ↔ 非空之间切换且 recent 抽屉已展开，
+/// 立即同步抽屉选中/滚动并请求按新条数重算抽屉高度。
+fn sync_recent_after_live_edit(
+    state: &mut AppState,
+    before_blank: bool,
+    recent_target: Option<(i64, crate::app::prompt::PromptPageId)>,
+) {
+    let after_blank = state.prompt.text().trim().is_empty();
+    if before_blank == after_blank || !super::prompt::prompt_recent_open(state) {
+        return;
+    }
+    super::prompt::sync_prompt_recent_selection(state, recent_target);
+    state.prompt_resize_pending = true;
+}
+
+/// 包装单步编辑区修改并在空 ↔ 非空切换时同步 recent 抽屉。
+fn edit_prompt_with_recent_sync(
+    state: &mut AppState,
+    edit: impl FnOnce(&mut AppState) -> bool,
+) -> bool {
+    let before_blank = state.prompt.text().trim().is_empty();
+    let recent_target = super::prompt::current_recent_target(state);
+    let changed = edit(state);
+    if changed {
+        sync_recent_after_live_edit(state, before_blank, recent_target);
+    }
+    changed
+}
+
 /// 清理模板块内未填写的空项（单步撤销）；返回是否产生变更。
 pub fn clean_template_block(state: &mut AppState, start_line: usize) -> bool {
-    state.prompt.clean_template_block(start_line)
+    edit_prompt_with_recent_sync(state, |state| state.prompt.clean_template_block(start_line))
 }
 
 /// 删除整个模板块（单步撤销）；返回是否产生变更。
 pub fn delete_template_block(state: &mut AppState, start_line: usize) -> bool {
-    state.prompt.delete_template_block(start_line)
+    edit_prompt_with_recent_sync(state, |state| {
+        state.prompt.delete_template_block(start_line)
+    })
 }
 
 /// 切换模板块状态 todo → in_progress → done（单步撤销）；返回是否产生变更。
@@ -745,12 +781,38 @@ pub fn cycle_page_template_status(state: &mut AppState) -> bool {
 
 /// 清理补充块内未填写的空项（单步撤销）；返回是否产生变更。
 pub fn clean_supple_block(state: &mut AppState, start_line: usize) -> bool {
-    state.prompt.clean_supple_block(start_line)
+    edit_prompt_with_recent_sync(state, |state| state.prompt.clean_supple_block(start_line))
 }
 
 /// 删除整个补充块（单步撤销）；返回是否产生变更。
 pub fn delete_supple_block(state: &mut AppState, start_line: usize) -> bool {
-    state.prompt.delete_supple_block(start_line)
+    edit_prompt_with_recent_sync(state, |state| state.prompt.delete_supple_block(start_line))
+}
+
+/// 工具栏 `[←]` 撤销按钮：撤销编辑器并在空 ↔ 非空切换时同步 recent 抽屉。
+pub fn undo_prompt_editor(state: &mut AppState) -> bool {
+    let changed = edit_prompt_with_recent_sync(state, |state| {
+        let before = state.prompt.revision();
+        state.prompt.undo();
+        state.prompt.revision() != before
+    });
+    if changed {
+        super::prompt::sync_bound_todo_for_undo(state);
+    }
+    changed
+}
+
+/// 工具栏 `[→]` 重做按钮：重做编辑器并在空 ↔ 非空切换时同步 recent 抽屉。
+pub fn redo_prompt_editor(state: &mut AppState) -> bool {
+    let changed = edit_prompt_with_recent_sync(state, |state| {
+        let before = state.prompt.revision();
+        state.prompt.redo();
+        state.prompt.revision() != before
+    });
+    if changed {
+        super::prompt::sync_bound_todo_for_undo(state);
+    }
+    changed
 }
 
 /// 按方向滚动 prompt 视口（负数向上、正数向下）；光标不动，编辑后自动吸回。

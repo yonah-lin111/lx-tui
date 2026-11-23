@@ -700,8 +700,8 @@ pub(crate) fn handle_mouse_down_left(
             PromptToolbarButton::Folders => {
                 update::open_referenced_folder_menu(state, (mouse.column, mouse.row));
             }
-            PromptToolbarButton::Undo if editor_view => state.prompt.undo(),
-            PromptToolbarButton::Redo if editor_view => state.prompt.redo(),
+            PromptToolbarButton::Undo if editor_view => _ = update::undo_prompt_editor(state),
+            PromptToolbarButton::Redo if editor_view => _ = update::redo_prompt_editor(state),
             PromptToolbarButton::Save if editor_view => {
                 update::save_prompt_now(state);
             }

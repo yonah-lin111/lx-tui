@@ -74,7 +74,7 @@ pub fn commit_prompt_buffer(state: &mut AppState, workspace: usize) {
             let recent_target = (workspace == state.prompt_workspace())
                 .then(|| recent::current_recent_target(state))
                 .flatten();
-            {
+            let (before_blank, after_blank) = {
                 let Some(page) = state
                     .workspaces
                     .get_mut(workspace)
@@ -88,11 +88,17 @@ pub fn commit_prompt_buffer(state: &mut AppState, workspace: usize) {
                     state.prompt.confirm_saved(revision);
                     return;
                 }
+                let before_blank = page.content.trim().is_empty();
+                let after_blank = content.trim().is_empty();
                 page.content.clone_from(&content);
                 page.touch(now);
-            }
+                (before_blank, after_blank)
+            };
             if workspace == state.prompt_workspace() {
                 recent::sync_prompt_recent_selection(state, recent_target);
+                if before_blank != after_blank && recent::prompt_recent_open(state) {
+                    state.prompt_resize_pending = true;
+                }
             }
             if let Some(workspace_state) = state.workspaces.get_mut(workspace) {
                 workspace_state.prompt_panel.mark_page_pending(id, page_id);
