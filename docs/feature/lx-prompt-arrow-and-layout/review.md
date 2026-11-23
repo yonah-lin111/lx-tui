@@ -4,7 +4,7 @@
 > 工作区：`/Users/yonah/projects/agent/lx-tui/.worktrees/lx-prompt-arrow-and-layout`
 > Review 日期：2026-11-23
 > 对应文档：[`design.md`](design.md) / [`task.md`](task.md) / [`verification.md`](verification.md)
-> 审查结论：**发现 2 个 P0 渲染缺陷、2 个 P1 提示词与预算缺陷、2 个 P2 边界与测试缺口、4 个 P3 文档与注释不一致；已按 P0–P3 排序并逐项安排修复。**
+> 审查结论：**发现 2 个 P0 渲染缺陷、2 个 P1 提示词与预算缺陷、2 个 P2 边界与测试缺口、4 个 P3 文档与注释不一致；已按 P0–P3 顺序全部完成修复并通过定向 1307 项单测、`fmt`、`clippy` 与 CLI 实机复验。**
 
 ---
 
@@ -12,16 +12,16 @@
 
 | 优先级 | 编号 | 关键点 | 核心模块 | 状态 |
 |---|---|---|---|---|
-| **P0** | P0-1 | 无围栏纯文本多级流图与嵌套树分支（`>= 4` 空格）被 `is_indented_code` 劫持为代码块并撕裂流程图；列表内树形续行缩进被抹平 | `src/ui/markdown_render.rs`、`incremental.rs`、`code_block.rs` | 待修复 |
-| **P0** | P0-2 | 无围栏纯文本字符框图经过 `inline_spans_with_links`，框内反引号/星号/下划线被折叠导致右侧 `│` 边框错位 | `src/ui/markdown_render.rs`、`inline.rs` | 待修复 |
-| **P1** | P1-1 | `LX_SYSTEM_PROMPT` 存在 4 空格禁令与多级树几何矛盾、0 缩进范例打断列表结构、`single-line` 英文歧义、`ask.preview` 括号过时，且距 12 KiB 预算仅剩 276 B | `src/chat/prompt.rs` | 待修复 |
-| **P1** | P1-2 | `EXPLORER_PROMPT` 缺紧凑宽度/扁平链约束导致超宽与深层嵌套；`BTW_SYSTEM_PROMPT` 共享渲染栈但未同步纯文本 `->` 约束 | `src/chat/agent/prompts.rs`、`src/chat/prompt.rs` | 待修复 |
-| **P2** | P2-1 | `normalize_lang_label` 先 `trim()` 判空后过滤零宽/控制字符，纯零宽语言标签（如 ```` ```\u{200b} ````）不回退 `text` | `src/ui/markdown_render/code_block.rs` | 待修复 |
-| **P2** | P2-2 | 回归测试缺口与旧测试脱靶（`lx_view.rs:1318` 双击坐标过时、缺 V10/V07/V08/框内标记/极窄 `cols=1..=3,8,None`/增量渲染测试、`prompt/tests.rs` 冗余断言与 `has_cjk` 盲区） | `code_block/tests.rs`、`incremental/tests.rs`、`lx_view.rs`、`prompt/tests.rs`、`agent/tests/mod.rs` | 待修复 |
-| **P3** | P3-1 | `design.md` 第 0–5 节与第 6 节及当前代码自相矛盾（文件数、改 TUI 渲染、围栏代码块、字节预算严重失实） | `docs/feature/lx-prompt-arrow-and-layout/design.md` | 待修复 |
-| **P3** | P3-2 | `task.md` 顶部阶段声明与 P0–P3 描述过期，未覆盖 P4–P6 及本轮 Review 修复阶段 | `docs/feature/lx-prompt-arrow-and-layout/task.md` | 待修复 |
-| **P3** | P3-3 | `verification.md` 速览与 V09 统计过期（12/21 vs 实测 15/23）、V02–V08 未标历史轮次、V10/V11 未如实反映缺陷 | `docs/feature/lx-prompt-arrow-and-layout/verification.md` | 待修复 |
-| **P3** | P3-4 | 源码旧头部布局注释残留（`grid.rs:26`、`selection/tests.rs:626`）与标准文档窄宽裁剪阈值描述不精确（`tui-design-requirements.md:50`） | `grid.rs`、`selection/tests.rs`、`tui-design-requirements.md` | 待修复 |
+| **P0** | P0-1 | 无围栏纯文本多级流图与嵌套树分支（`>= 4` 空格）被 `is_indented_code` 劫持为代码块并撕裂流程图；列表内树形续行缩进被抹平 | `src/ui/markdown_render/diagram.rs`、`markdown_render.rs`、`incremental.rs`、`code_block.rs` | ✅ 已修复（`357662b`） |
+| **P0** | P0-2 | 无围栏纯文本字符框图经过 `inline_spans_with_links`，框内反引号/星号/下划线被折叠导致右侧 `│` 边框错位 | `src/ui/markdown_render/diagram.rs`、`markdown_render.rs` | ✅ 已修复（`357662b`） |
+| **P1** | P1-1 | `LX_SYSTEM_PROMPT` 存在 4 空格禁令与多级树几何矛盾、0 缩进范例打断列表结构、`single-line` 英文歧义、`ask.preview` 括号过时，且距 12 KiB 预算仅剩 276 B | `src/chat/prompt.rs`（压至 `11,739 B`，余量 `549 B`） | ✅ 已修复（`917bcfc`） |
+| **P1** | P1-2 | `EXPLORER_PROMPT` 缺紧凑宽度/扁平链约束导致超宽与深层嵌套；`BTW_SYSTEM_PROMPT` 共享渲染栈但未同步纯文本 `->` 约束 | `src/chat/agent/prompts.rs`、`src/chat/prompt.rs` | ✅ 已修复（`917bcfc`） |
+| **P2** | P2-1 | `normalize_lang_label` 先 `trim()` 判空后过滤零宽/控制字符，纯零宽语言标签（如 ```` ```\u{200b} ````）不回退 `text` | `src/ui/markdown_render/code_block.rs` | ✅ 已修复（`357662b`） |
+| **P2** | P2-2 | 回归测试缺口与旧测试脱靶（`lx_view.rs:1318` 双击坐标过时、缺 V10/V07/V08/框内标记/极窄 `cols=1..=3,8,None`/增量渲染测试、`prompt/tests.rs` 冗余断言与 `has_cjk` 盲区） | `code_block/tests.rs`、`incremental/tests.rs`、`lx_view.rs`、`prompt/tests.rs`、`agent/tests/mod.rs` | ✅ 已修复（`357662b`、`917bcfc`） |
+| **P3** | P3-1 | `design.md` 第 0–5 节与第 6 节及当前代码自相矛盾（文件数、改 TUI 渲染、围栏代码块、字节预算严重失实） | `docs/feature/lx-prompt-arrow-and-layout/design.md` | ✅ 已修复（本次文档收口） |
+| **P3** | P3-2 | `task.md` 顶部阶段声明与 P0–P3 描述过期，未覆盖 P4–P6 及本轮 Review 修复阶段 | `docs/feature/lx-prompt-arrow-and-layout/task.md` | ✅ 已修复（本次文档收口） |
+| **P3** | P3-3 | `verification.md` 速览与 V09 统计过期（12/21 vs 实测 16/24）、V02–V08 未标历史轮次、V10/V11 未如实反映缺陷 | `docs/feature/lx-prompt-arrow-and-layout/verification.md` | ✅ 已修复（本次文档收口） |
+| **P3** | P3-4 | 源码旧头部布局注释残留（`grid.rs:26`、`selection/tests.rs:626`）与标准文档窄宽裁剪阈值描述不精确（`tui-design-requirements.md:50`） | `grid.rs`、`selection/tests.rs`、`tui-design-requirements.md` | ✅ 已修复（`357662b`） |
 
 ---
 

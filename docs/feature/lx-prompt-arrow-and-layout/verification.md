@@ -1,11 +1,11 @@
 # 验证报告：lx Agent 系统提示词表达优化（`->` 逻辑链路与字符布局图）
 
-> 状态：**CLI 实机与补充需求复验全部通过，待用户确认合并入 `dev`**
+> 状态：**CLI 实机与 Review P0–P3 深度修复复验全部通过，待用户确认合并入 `dev`**
 >
 > 验证分支：`feat/lx-prompt-arrow-and-layout`
-> 验证基线提交：`97a083b feat(ui): right-align code block language next to flush copy button`（含首轮 `3f1cf01e` 及补充需求 `d5dd425`、`97a083b`）
+> 验证基线提交：`917bcfc fix(chat): refine arrow/layout prompts, trim budget, and strengthen tests`（含渲染修复 `357662b`、补充需求 `d5dd425`/`97a083b` 及首轮 `3f1cf01e`）
 > 验证日期：2026-11-23
-> 设计与任务文档：[`design.md`](design.md) / [`task.md`](task.md)
+> 设计、审查与任务文档：[`design.md`](design.md) / [`review.md`](review.md) / [`task.md`](task.md)
 > 验证工作区：`/Users/yonah/projects/agent/lx-tui/.worktrees/lx-prompt-arrow-and-layout`
 > 隔离开发库：`~/.lx-t-dev/db/worktrees/lx-prompt-arrow-and-layout-ccc760eb/lx.db`
 > 默认模型：`provider-alq374/cbcn/deepseek-v4.1-flash#medium`
@@ -16,12 +16,14 @@
 
 | 维度 | 结论 | 关键证据 |
 |---|---|---|
-| 新工作区 CLI 实机编译与会话创建 | ✅ PASS | `./target/debug/lx-tui` 编译 0 错误；全部 12 个 CLI 会话均走默认模型 `provider-alq374/cbcn/deepseek-v4.1-flash#medium` 且落入 worktree 隔离库，未触碰主库 |
-| 主 Agent `->` 链路与 3 类拓扑图 | ✅ PASS | V02 / V03 / V04 / V08 均在用户**未提示任何箭头符号**的前提下，自发输出 `->`、`├─>`、`└─>`、`│` + `▼`、`Step 1 / Step 2`、`(choose one)`，全库 21 段正文 `►` 命中数为 `0` |
-| 主 Agent 字符布局图与修改方向 | ✅ PASS | V05 / V06 / V08 均直接以 ```` ```text ```` 单线框字符图起手（对齐精确、紧凑控件标记、少方位废话），V08 同时在 `Before -> After` 中用 `│` + `▼` 与方向说明连接 |
-| 简单单句问答克制边界 | ✅ PASS | V01 一句话直接答完并正确保持 `lx` 身份（未被 9router 2000 码元门限替换），无多余拓扑图或框图 |
-| 子 Agent `explorer` 链路汇报 | ✅ PASS | V07 实机拉起 `Turing [explorer]`（`sub-18eaaaca81c9b680-27`），其真实落库报告使用 `└─>` 箭头与 `prompts.rs:line` 证据，零 `►` |
-| 传输层 `>` XML 转义零泄漏审计 | ✅ PASS | 隔离库 21 段 assistant 正文与全部子 Agent 报告中 `&gt;` 泄漏数为 `0`，`version="lx-19"` 注入覆盖 `12/12` 会话 |
+| 新工作区 CLI 实机编译与会话创建 | ✅ PASS | `./target/debug/lx-tui` 编译 0 错误；截至 V13 全库 **16 个会话**均走默认模型 `cbcn/deepseek-v4.1-flash` 且落入 worktree 隔离库，未触碰主库 |
+| 主 Agent `->` 链路与 3 类拓扑图 | ✅ PASS | V02–V04 / V08 / V10 / V13 在未提示箭头字形下稳定输出 `->`、`├─>`、`└─>`、`│` + `▼`、`Step 1 / Step 2`、`(choose one)`，全库 24 段正文 `►` 命中数为 `0` |
+| 无围栏纯文本流图 / 布局草图与渲染层保护 | ✅ PASS | V10 / V11 / V13 均直接以纯文本输出（0 处 ```` ``` ```` 围栏）；经 `357662b` 新增 `diagram.rs` 后，V10 的 8 空格 `│`/`▼`、V07 的列表 6/10 空格树、V08/V13 的 6 空格续行与框内反引号/星号均不再触发代码块边框或破坏右边框对齐（V14 全量 + 增量测试通过） |
+| Markdown 代码块头部重排（`<lang> [❐]` 贴右缘） | ✅ PASS | V12 / V14 验证宽/窄/极窄（`cols = 1..=30` 及 `None`）布局精确、纯零宽/控制字符语言回退 `text`、`[❐]` 贴右缘点击命中准确且双击语言/按钮列无隐形选区 |
+| 简单单句问答克制边界与子 Agent `explorer` | ✅ PASS | V01 一句话直给结论且保持 `lx` 身份；V07 实机拉起 `Turing [explorer]` 使用 `└─>` 箭头、零 `►` |
+| 传输层 `>` XML 转义零泄漏审计 | ✅ PASS | 隔离库 **16/16 会话**覆盖 `version="lx-19"`，**24 段 assistant 正文**与子 Agent 报告中 `&gt;` 泄漏数为 `0`、`►` 命中数为 `0` |
+
+> 注：下方第 1 节中的 **V02–V08** 为补充需求（`d5dd425` 取消 ```` ```text ```` 围栏）之前的首轮历史实机验证记录，用于验证箭头字形与拓扑结构；其“包裹 ```` ```text ```` 代码块”的旧期望已被第 4–5 节的 **V10–V14**（无围栏纯文本 + 渲染层豁免）取代。
 
 ---
 
@@ -277,20 +279,20 @@
   - 主工作区保持干净。
 - **实际结果**：✅ **PASS**
   - `subagent show --json`：`explorer.systemPrompt == null`；
-  - 隔离库全量统计：
-    - `sessions = 12`，`models_used = provider-alq374/cbcn/deepseek-v4.1-flash#medium`；
-    - `lx19_turn_ctx = 12`（100% 命中 `version="lx-19"`）；
-    - `assistant_text_parts = 21`；
+  - 隔离库全量统计（截至首轮 V01–V08 时点为 `12` 会话 / `21` 段正文；截至第 5 节 V13 完成后的最新全库审计已更新为）：
+    - `sessions = 16`，`models_used = cbcn/deepseek-v4.1-flash`；
+    - `lx19_turn_ctx = 16`（100% 命中 `version="lx-19"`）；
+    - `assistant_text_parts = 24`；
     - `solid_triangle_hits_in_assistant = 0`，`solid_triangle_hits_in_reports = 0`；
     - `html_gt_leak_in_assistant = 0`（证明 `SystemPromptParts::split` 的 XML 转义未导致线上模型字面输出 `&gt;`）；
-    - `arrow_gt_hits_in_assistant = 8`，`box_drawing_hits_in_assistant = 3`；
+    - `arrow_gt_hits_in_assistant = 11`，`box_drawing_hits_in_assistant = 5`；
   - 主工作区 `git status` 为 `clean — nothing to commit`。
 
 ---
 
 ## 3. 边界观察与备注
 
-1. **传输层 `&gt;` 转义风险实测消除**：在 `design.md` 第 5 节预判的「`tail` 段中 `>` 被 `escape_instruction_text` 转义为 `&gt;` 后是否会被模型原样回吐」风险，经 12 个真实会话 / 21 段正文实测验证，泄漏数为 `0`，默认模型能稳定输出真正的 `->`、`├─>`、`└─>`。
+1. **传输层 `&gt;` 转义风险实测消除**：在 `design.md` 预判的「`tail` 段中 `>` 被 `escape_instruction_text` 转义为 `&gt;` 后是否会被模型原样回吐」风险，经 16 个真实会话 / 24 段正文实测验证，泄漏数为 `0`，默认模型能稳定输出真正的 `->`、`├─>`、`└─>`。
 2. **模型生成的两处轻微概率性细节**：
    - V04 中三路汇入下游 `Step 2` 时，第 3 分支用了 `└─>` 而非全程 `├─>`；
    - V06 中 `Before` 与 `After` 拆成两个独立代码块、未在块内画 `│` + `▼`（但 V08 已正常连绘）。
@@ -315,9 +317,9 @@
   - 退出码 `0`；
   - 输出中直接以纯文本呈现行内 `->` 链路、`Step 1 / Step 2 / Step 3`、`│` + `▼`、`(choose one)`、`├─>` / `└─>`，**不使用任何 ```` ``` ```` 围栏代码块包裹**；
   - 零 `►`、零 `&gt;`。
-- **实际结果**：✅ **PASS（附 1 处缩进观察）**（会话 `sess-18eaaf02a0153218-0`）
+- **实际结果**：⚠️ **首轮暴露 P0-1 渲染缺陷，已在 `357662b` 彻底修复（见 V14）**（会话 `sess-18eaaf02a0153218-0`）
   - 回复正文完全不含任何 ```` ``` ```` 围栏代码块，直接输出纯文本流图（含 `Step 1..3`、`│`/`▼`、`├─>`/`└─>`、行内 `->` 链路），零 `►`、零 `&gt;`；
-  - 轻微观察：二级嵌套分支 `└─> [未命中]` 下方的续行 `        │` 缩进了 8 列（大于 4 列），顶层主干 `  │` / `  ├─>` / `  └─>` 保持 2 列。
+  - Review 深度审计发现：二级嵌套分支 `└─> [未命中]` 下方的续行 `        │` / `        ▼` 缩进 8 列，在修复前会触发 `markdown_render::is_indented_code` 产生断裂 `text [❐]` 代码块；经 `357662b` 新增 `diagram.rs` 后，原样 V10 文本已纳入 `code_block/tests.rs` 回归测试并完全消除误判。
 
 ---
 
@@ -332,9 +334,10 @@
   - 退出码 `0`；
   - 直接以纯文本输出 `Before` 与 `After` 单线框字符图（`┌ ┐ └ ┘ ─ │`）及 `Step 1 / Step 2` `│` + `▼` + `├─>`/`└─>` 响应式降级流图；
   - 全文 **0 处 ```` ``` ```` 围栏代码块**、**0 处 `>= 4` 空格前导缩进**、零 `►`、零 `&gt;`。
-- **实际结果**：✅ **PASS**（会话 `sess-18eaaf218cb78170-0`）
+- **实际结果**：✅ **PASS（附 Review 排版观察）**（会话 `sess-18eaaf218cb78170-0`）
   - 完整回复零 ```` ``` ```` 围栏代码块、零 `>= 4` 空格缩进行、零 `►`、零 `&gt;`；
-  - 精确输出纯文本 55 列单线框 `Before` / `After` 字符图及 2 空格主干的 `Step 1 -> Step 2` 降级分支流。
+  - 精确输出纯文本 55 列单线框 `Before` / `After` 字符图及 2 空格主干的 `Step 1 -> Step 2` 降级分支流；
+  - Review 观察记录：该轮 `Before`/`After` 框之间未画 `│` + `▼`、先写简短概览后出框图，且正文中两处混用 `→`；后续在 `917bcfc` 精简优化提示词后已于 V13 复验。
 
 ---
 
@@ -355,3 +358,45 @@
 - **实际结果**：✅ **PASS**
   - 全部 `153 passed, 0 failed`（0.09s）；`cargo fmt --check` 通过；`cargo clippy --all-targets -- -D warnings` 0 错误。
   - 注：最终 TUI 视觉效果请用户在 `cargo run` 中目视复核。
+
+---
+
+## 5. Review P0–P3 修复后复验（提交 `357662b` + `917bcfc`）
+
+### V13 — 精简版提示词（`11,739 B`）实机布局改版 + 条件路由分支复验
+
+- **输入内容**：
+  `只做方案设计（不改任何代码、不读仓库文件）：请帮我改版一个极简工具栏布局：改版前左侧显示标题 Tasks、右侧显示 [New] 和 [Filter]；改版后把 [Filter] 移到左侧紧跟 Tasks，右侧保留 [New]，并用简短流图说明点击 [New] 后的分支（输入有效 -> 创建任务并刷新；输入为空 -> 弹窗内提示）。`
+- **验证步骤**：
+  1. 基于 `357662b` + `917bcfc` 重新编译 `./target/debug/lx-tui`；
+  2. 执行 `./target/debug/lx-tui exec --json --color never "<输入>"`（默认模型）；
+  3. 检查输出正文是否直接以纯文本呈现布局改版框图、`│` + `▼` 方向流与 `├─>`/`└─>` 路由分支，是否 0 围栏、0 `►`、0 `&gt;`，并核查缩进续行在 `diagram.rs` 下的渲染安全性。
+- **期望结果**：
+  - 退出码 `0`；
+  - 纯文本输出改版前/后单线框（`┌Tasks…┐` / `└…┘`）、`│` + `▼` 与 `├─> [when ...]` / `└─> [when ...]`，0 处 ```` ``` ```` 围栏、0 处 `►`、0 处 `&gt;`；
+  - 分支下紧跟的 6 空格续行（`      -> 保持弹窗打开…`）由 CommonMark §4.4 规则保护，不触发 `is_indented_code`。
+- **实际结果**：✅ **PASS**（会话 `sess-18eab13ec8620a28-0`）
+  - 退出码 `0`，全回复 0 处 ```` ``` ```` 围栏、0 处 `►`、0 处 `&gt;`；
+  - 正确输出纯文本 42/33 列单线框改版前/后草图、`│` + `▼` 方向说明及 `Click [New]` -> `Router` -> `├─> [when 非空]` / `└─> [when 为空]`；
+  - 实机出现的 6 空格续行 `      -> 保持弹窗打开、焦点留在输入框，不刷新列表` 紧跟在段落行之后无空行，被 `diagram::can_start_indented_code` 安全保护为普通文本行。
+
+---
+
+### V14 — P0/P1/P2 修复全量定向自动化回归（渲染 + 增量 + 点击选区 + 提示词预算）
+
+- **输入内容**：
+  - V10 原样 8 空格 `│`/`▼` 嵌套流图、V07 原样列表内 6/10 空格 `└─>` 树、V08 `▼` 后 6 空格普通续行、框内含 `` `saved` ``/`*req*`/`_opt_`/`~~old~~` 闭合框图；
+  - 纯零宽（`\u{200b}`）与纯控制字符（`\u{0007}`）语言标签；极窄宽度 `cols = 1, 2, 3, 8` 与 `width = None`；
+  - 混合纯文本流图/框图/空行后缩进代码块/围栏代码块的逐字符流式增量渲染等价性；
+  - `lx_view` 双击右对齐语言标签列与 `[❐]` 列选区免疫；
+  - `LX_SYSTEM_PROMPT`（`11,739 B`）、`EXPLORER_PROMPT`、`BTW_SYSTEM_PROMPT` 全英文/零 CJK/零 `►`/零 ```` ``` ````/字节与 UTF-16 预算测试。
+- **验证步骤**：
+  1. `rtk cargo test --lib -- ui::markdown_render:: ui::main_content::lx:: event::tests::lx_view chat::prompt:: chat::agent:: chat::transport:: settings::service::subagents`
+  2. `rtk cargo fmt --check`
+  3. `rtk cargo clippy --all-targets -- -D warnings`
+- **期望结果**：
+  - 全部单测通过，0 failed；`cargo fmt --check` 通过；`cargo clippy --all-targets -- -D warnings` 0 errors。
+- **实际结果**：✅ **PASS**
+  - `1307 passed, 5 ignored, 0 failed`（2.73s）；
+  - `cargo fmt --check` 通过；
+  - `cargo clippy --all-targets -- -D warnings` 0 errors。
