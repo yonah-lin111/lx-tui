@@ -1,6 +1,6 @@
 # lx Agent 系统提示词表达优化（`->` 逻辑链路与字符布局图）— 设计文档
 
-> 状态：**执行中**（用户已审核确认，正在 `.worktrees/lx-prompt-arrow-and-layout` 分支 `feat/lx-prompt-arrow-and-layout` 执行）
+> 状态：**已完成（待用户确认合并入 `dev`）**（在 `.worktrees/lx-prompt-arrow-and-layout` 分支 `feat/lx-prompt-arrow-and-layout` 完成编码与全部校验）
 > 参考规范：
 > - `/Users/yonah/projects/company/doc/bp soundbar/AGENTS.md`（链路表达与拓扑图防变形规范）
 > - `docs/standards/code-writing-standards.md`（模型提示词英文约束、12 KiB / 16 KiB 字节预算、UTF-16 2000 码元拆分与 XML 转义约束）

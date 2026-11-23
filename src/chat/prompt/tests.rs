@@ -92,7 +92,7 @@ fn prompt_documents_the_ask_tool() {
             "提示缺少 ask 规则 `{needle}`"
         );
     }
-    assert_eq!(PROMPT_VERSION, "lx-18");
+    assert_eq!(PROMPT_VERSION, "lx-19");
     assert!(
         LX_SYSTEM_PROMPT.contains("stopped_by_user: true")
             && LX_SYSTEM_PROMPT.contains("status=stopped")
@@ -114,6 +114,38 @@ fn btw_prompt_declares_the_read_only_boundary() {
     assert!(prompt.contains("cannot edit files, run commands, spawn agents"));
     assert!(prompt.contains("Never claim that you modified files"));
     assert!(prompt.contains("<environment>test</environment>"));
+}
+
+/// 输出格式规范：逻辑链路必须用 `->` / `├─>` / `└─>`（禁 `►`），
+/// 布局设计优先给等宽字符框图并支持 `Before -> After` 修改方向箭头。
+#[test]
+fn prompt_documents_arrow_chains_and_layout_sketches() {
+    for needle in [
+        "### Logic chains and flow diagrams",
+        "### Layout sketches",
+        "`->` chains",
+        "`├─>`, `└─>`",
+        "Step 1 / Step 2",
+        "(choose one)",
+        "[when ...]",
+        "<= 78",
+        "┌Workspaces─────[+]─[≡]┐",
+        "└[WEB]──────────────[◀]┘",
+        "`Before` -> `After`",
+        "Skip diagrams for simple one-line answers",
+        "raw monospace plain text without Markdown fences",
+    ] {
+        assert!(
+            LX_SYSTEM_PROMPT.contains(needle),
+            "提示缺少表达格式规则 `{needle}`"
+        );
+    }
+    for forbidden in ["├─►", "└─►", "►"] {
+        assert!(
+            !LX_SYSTEM_PROMPT.contains(forbidden),
+            "提示不得包含旧实心三角箭头 `{forbidden}`"
+        );
+    }
 }
 
 /// 联网搜索的决策边界与内联引用规范必须写进提示。

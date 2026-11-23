@@ -1334,3 +1334,12 @@ fn prompts_have_no_cjk_and_are_composed() {
     assert!(MONITOR_PROMPT.contains(r#"escalation="ask""#));
     assert!(MONITOR_PROMPT.contains("parent conversation"));
 }
+
+#[test]
+fn explorer_prompt_prefers_arrow_chains_without_solid_triangles() {
+    assert!(!has_cjk(EXPLORER_PROMPT));
+    assert!(EXPLORER_PROMPT.starts_with("You are an explorer:"));
+    assert!(EXPLORER_PROMPT.contains("`->` chains"));
+    assert!(EXPLORER_PROMPT.contains("`├─>` / `└─>`"));
+    assert!(!EXPLORER_PROMPT.contains('►'));
+}

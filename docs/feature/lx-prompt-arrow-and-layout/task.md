@@ -1,6 +1,6 @@
 # lx Agent 系统提示词表达优化（`->` 逻辑链路与字符布局图）— 执行任务清单
 
-> 状态：**执行中**（正在 `.worktrees/lx-prompt-arrow-and-layout` 分支 `feat/lx-prompt-arrow-and-layout` 逐项执行并按 task 提交）
+> 状态：**已完成（待用户确认合并入 `dev`）**（P0–P3 全部执行完毕并按 task 提交，定向测试 / `fmt` / `clippy` 全绿）
 > 设计依据：[design.md](design.md)
 > 阶段划分：P0（审核门槛）-> P1（主 Agent 提示词更新）-> P2（`explorer` 子 Agent 提示词更新）-> P3（单元测试与回归校验）
 
@@ -39,20 +39,16 @@
 
 ## P3. 单元测试补充与精确校验
 
-- [ ] 更新 `src/chat/prompt/tests.rs`：
+- [x] 更新 `src/chat/prompt/tests.rs`：
   - 第 95 行版本号断言更新为 `assert_eq!(PROMPT_VERSION, "lx-19");`。
   - 新增 `prompt_documents_arrow_chains_and_layout_sketches` 测试，锁定：
     - 两个新子标题与核心规则关键词（`->`、`├─>`、`└─>`、`Step 1 / Step 2`、`(choose one)`、`[when ...]`、`<= 78`、`Before` -> `After`、简单问答克制边界）；
     - 迷你边框布局范例（`┌Workspaces─────[+]─[≡]┐`、`└[WEB]──────────────[◀]┘`）；
     - 禁止出现 `├─►`、`└─►`、`►` 的负向断言。
-- [ ] 更新 `src/chat/agent/tests/mod.rs`：
+- [x] 更新 `src/chat/agent/tests/mod.rs`：
   - 新增 `explorer_prompt_prefers_arrow_chains_without_solid_triangles` 测试，锁定 `EXPLORER_PROMPT` 的 `->` / `├─>` / `└─>` 规则、无 CJK、无 `►`。
-- [ ] 执行精确校验（优先通过 `rtk` 封装）：
-  - `rtk cargo test chat::prompt::`
-  - `rtk cargo test chat::agent::`
-  - `rtk cargo test chat::transport::`
-  - `rtk cargo test event::chat::tests::subagent_roles`
-  - `rtk cargo test settings::service::subagents`
-  - `rtk cargo fmt --check`
-  - `rtk cargo clippy --all-targets -- -D warnings`
-- [ ] 校验无误后更新 `design.md` 与 `task.md` 状态为已完成并汇总变更结果。
+- [x] 执行精确校验（优先通过 `rtk` 封装）：
+  - `rtk cargo test --lib -- chat::prompt:: chat::agent:: chat::transport:: event::chat::tests::subagent_roles settings::service::subagents`（381 passed, 0 failed）
+  - `rtk cargo fmt --check`（通过）
+  - `rtk cargo clippy --all-targets -- -D warnings`（0 errors，仅 Cargo.toml 既有双 bin target 提示）
+- [x] 校验无误后更新 `design.md` 与 `task.md` 状态为已完成并汇总变更结果。
