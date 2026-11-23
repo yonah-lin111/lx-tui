@@ -30,7 +30,6 @@ use std::path::Path;
 use crate::app::effects::Effect;
 use crate::app::prompt::{
     MAX_RECENT_PAGES, PromptEditing, PromptFolder, PromptItem, PromptMode, PromptPageId, page_rows,
-    recent_page_count,
 };
 use crate::app::state::AppState;
 use crate::db::{FolderRecord, PromptRecord};
@@ -264,6 +263,7 @@ pub fn show_prompt_tree(state: &mut AppState) {
 pub(crate) fn clamp_prompt_list_scroll(state: &mut AppState) {
     let index = state.prompt_workspace();
     let visible = prompt_tree_visible_rows(state);
+    let recent_len = recent::prompt_recent_count(state).min(MAX_RECENT_PAGES);
     let Some(workspace) = state.workspaces.get_mut(index) else {
         return;
     };
@@ -278,7 +278,6 @@ pub(crate) fn clamp_prompt_list_scroll(state: &mut AppState) {
         clamp_page_view(panel, page_len, visible);
     }
     if panel.recent_open {
-        let recent_len = recent_page_count(panel).min(MAX_RECENT_PAGES);
         panel.recent_scroll = panel
             .recent_scroll
             .min(recent_len.saturating_sub(panel.recent_visible.max(1)));

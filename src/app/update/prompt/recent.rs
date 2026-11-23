@@ -3,7 +3,8 @@
 use crate::app::actions::EditorCommand;
 use crate::app::effects::Effect;
 use crate::app::prompt::{
-    PromptEditing, PromptMode, PromptPageId, RecentPageRow, recent_page_rows,
+    LiveEditor, PromptEditing, PromptMode, PromptPageId, RecentPageRow, recent_page_count,
+    recent_page_rows,
 };
 use crate::app::state::AppState;
 use ratatui::layout::Rect;
@@ -15,24 +16,47 @@ pub fn prompt_recent_rows(state: &AppState) -> Vec<RecentPageRow> {
     prompt_recent_rows_for_workspace(state, state.prompt_workspace())
 }
 
+/// 读取指定工作区的实时编辑正文上下文；非当前显示工作区或处于树视图时为 None。
+pub(crate) fn prompt_live_editor<'a>(
+    state: &'a AppState,
+    workspace: usize,
+) -> Option<LiveEditor<'a>> {
+    let workspace_state = state.workspaces.get(workspace)?;
+    let panel = &workspace_state.prompt_panel;
+    if workspace != state.prompt_workspace() || panel.mode == PromptMode::Tree {
+        return None;
+    }
+    panel.editing.and_then(|editing| {
+        let page = match editing {
+            PromptEditing::Item(id) => panel.tree.item(id)?.active_page,
+            PromptEditing::Temp(id) => panel.temp(id)?.active_page,
+        };
+        Some((editing, page, state.prompt.text()))
+    })
+}
+
 /// 指定工作区的最近页面行；仅当该工作区正在显示时带入实时正文。
 pub fn prompt_recent_rows_for_workspace(state: &AppState, workspace: usize) -> Vec<RecentPageRow> {
     let Some(workspace_state) = state.workspaces.get(workspace) else {
         return Vec::new();
     };
-    let panel = &workspace_state.prompt_panel;
-    let live = if workspace != state.prompt_workspace() || panel.mode == PromptMode::Tree {
-        None
-    } else {
-        panel.editing.and_then(|editing| {
-            let page = match editing {
-                PromptEditing::Item(id) => panel.tree.item(id)?.active_page,
-                PromptEditing::Temp(id) => panel.temp(id)?.active_page,
-            };
-            Some((editing, page, state.prompt.text()))
-        })
+    recent_page_rows(
+        &workspace_state.prompt_panel,
+        prompt_live_editor(state, workspace),
+        crate::platform::current_unix_secs(),
+    )
+}
+
+/// 当前工作区具备进入 `recent` 资格的非空已入库页总数。
+pub fn prompt_recent_count(state: &AppState) -> usize {
+    let workspace = state.prompt_workspace();
+    let Some(workspace_state) = state.workspaces.get(workspace) else {
+        return 0;
     };
-    recent_page_rows(panel, live, crate::platform::current_unix_secs())
+    recent_page_count(
+        &workspace_state.prompt_panel,
+        prompt_live_editor(state, workspace),
+    )
 }
 
 /// 是否已展开 recent 抽屉（键盘将由抽屉接管）。

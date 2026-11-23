@@ -855,14 +855,11 @@ pub fn resize_standalone_lx(state: &mut AppState, area: Rect) {
 pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
     for (id, rect) in pane_rects {
         if *id == state.prompt.id() {
-            let (recent_open, recent_count, todo_collapsed) = {
+            let (recent_open, todo_collapsed) = {
                 let panel = &state.prompt_owner().prompt_panel;
-                (
-                    panel.recent_open,
-                    crate::app::prompt::recent_page_count(panel),
-                    panel.todo_collapsed,
-                )
+                (panel.recent_open, panel.todo_collapsed)
             };
+            let recent_count = super::prompt::prompt_recent_count(state);
             let bound_todo_rows = super::prompt::prompt_bound_todo_rows(state, *rect);
             let split = crate::app::prompt::geometry::prompt_body_split_with_todo(
                 *rect,

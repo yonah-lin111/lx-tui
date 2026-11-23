@@ -214,7 +214,7 @@ pub fn prompt_split(
     state: &AppState,
 ) -> crate::ui::right_panel::prompt::geometry::PromptBodySplit {
     let panel_state = &state.prompt_owner().prompt_panel;
-    let recent_count = crate::app::prompt::recent_page_count(panel_state);
+    let recent_count = crate::app::prompt::recent_page_count(panel_state, live_editor(state));
     let todo_rows = bound_todo_for_panel(panel, state).map_or(0, |(_, layout)| layout.rows.len());
     crate::ui::right_panel::prompt::geometry::prompt_body_split_with_todo(
         panel,
