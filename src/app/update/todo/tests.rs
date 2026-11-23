@@ -1038,6 +1038,136 @@ fn list_esc_keeps_todo_focus_and_selection_while_q_blurs() {
     assert!(!state.todo_focused(), "q 仍释放 Todo 焦点回主区");
 }
 
+#[test]
+fn scope_shortcut_buttons_track_active_state_and_switch_scopes() {
+    use crate::app::state::todo::{TodoScope, TodoScopeMode, TodoViewMode};
+    use std::path::PathBuf;
+
+    let cur_path = PathBuf::from("/tmp/todo-btn-cur");
+    let other_path = PathBuf::from("/tmp/todo-btn-other");
+
+    let mut state = AppState::demo();
+    state.workspaces[0].cwd = Some(cur_path.clone());
+    state.workspaces[0].git = None;
+    assert!(crate::app::update::select_right_tab(
+        &mut state,
+        RightTab::Todo
+    ));
+    apply_todo_list(&mut state, vec![]);
+
+    // 1) 当前工作区：`Current` 激活、`Global` 未激活；点 `Global` 切至 `Global (PinnedGlobal)`，再点 `Current` 回到工作区 (`FollowWorkspace`)。
+    assert_eq!(
+        *state.todo.active_scope(),
+        TodoScope::Workspace(cur_path.clone())
+    );
+    assert_eq!(*state.todo.scope_mode(), TodoScopeMode::FollowWorkspace);
+    assert!(todo_button_active(&state, TodoButton::Current));
+    assert!(!todo_button_active(&state, TodoButton::Global));
+    assert!(todo_button_enabled(&state, TodoButton::Global));
+    assert!(todo_button_enabled(&state, TodoButton::Current));
+
+    assert!(apply_todo_button(&mut state, TodoButton::Global));
+    assert_eq!(*state.todo.active_scope(), TodoScope::Global);
+    assert_eq!(*state.todo.scope_mode(), TodoScopeMode::PinnedGlobal);
+    assert!(todo_button_active(&state, TodoButton::Global));
+    assert!(!todo_button_active(&state, TodoButton::Current));
+
+    assert!(apply_todo_button(&mut state, TodoButton::Current));
+    assert_eq!(
+        *state.todo.active_scope(),
+        TodoScope::Workspace(cur_path.clone())
+    );
+    assert_eq!(*state.todo.scope_mode(), TodoScopeMode::FollowWorkspace);
+    assert!(todo_button_active(&state, TodoButton::Current));
+    assert!(!todo_button_active(&state, TodoButton::Global));
+
+    // 2) 处于第 3 个 `ExplicitWorkspace`：两者均未激活且均可点，点 `Current` 一键回到当前工作区。
+    assert!(enter_todo_scope(
+        &mut state,
+        TodoScope::Workspace(other_path.clone())
+    ));
+    assert_eq!(
+        *state.todo.scope_mode(),
+        TodoScopeMode::ExplicitWorkspace(other_path)
+    );
+    assert!(!todo_button_active(&state, TodoButton::Global));
+    assert!(!todo_button_active(&state, TodoButton::Current));
+    assert!(todo_button_enabled(&state, TodoButton::Global));
+    assert!(todo_button_enabled(&state, TodoButton::Current));
+
+    assert!(apply_todo_button(&mut state, TodoButton::Current));
+    assert_eq!(*state.todo.active_scope(), TodoScope::Workspace(cur_path));
+    assert_eq!(*state.todo.scope_mode(), TodoScopeMode::FollowWorkspace);
+    assert!(todo_button_active(&state, TodoButton::Current));
+
+    // 3) `ScopeList` 模式下 `Global` 与 `Current` 均禁用且未激活。
+    assert!(toggle_todo_scope_list(&mut state));
+    assert_eq!(state.todo.view_mode(), TodoViewMode::ScopeList);
+    assert!(!todo_button_enabled(&state, TodoButton::Global));
+    assert!(!todo_button_enabled(&state, TodoButton::Current));
+    assert!(!todo_button_active(&state, TodoButton::Global));
+    assert!(!todo_button_active(&state, TodoButton::Current));
+    assert!(!apply_todo_button(&mut state, TodoButton::Global));
+    assert!(!apply_todo_button(&mut state, TodoButton::Current));
+}
+
+#[test]
+fn scope_shortcut_buttons_guard_pathless_workspace_and_ongoing_edit() {
+    use crate::app::state::todo::{TodoScope, TodoScopeMode};
+    use std::path::PathBuf;
+
+    // 1) 无路径占位工作区：`Current` 禁用，未聚焦时点击不聚焦、不置脏、不改状态。
+    let mut pathless = AppState::demo();
+    pathless.workspaces[0].cwd = None;
+    pathless.workspaces[0].git = None;
+    assert!(crate::app::update::select_right_tab(
+        &mut pathless,
+        RightTab::Todo
+    ));
+    apply_todo_list(&mut pathless, vec![]);
+    pathless.set_focus(FocusedContainer::Panes);
+    assert!(!todo_button_enabled(&pathless, TodoButton::Current));
+    assert!(todo_button_enabled(&pathless, TodoButton::Global));
+    assert_eq!(current_workspace_todo_scope(&pathless), None);
+    assert!(!apply_todo_button(&mut pathless, TodoButton::Current));
+    assert!(!pathless.todo_focused(), "禁用按钮点击不得聚焦");
+    assert_eq!(*pathless.todo.active_scope(), TodoScope::Global);
+    assert!(pathless.effects.is_empty());
+
+    // 2) 已在目标作用域且处于编辑态时，重复点对应按钮不提交、不取消编辑。
+    let mut state = AppState::demo();
+    state.workspaces[0].cwd = Some(PathBuf::from("/tmp/todo-edit-guard"));
+    state.workspaces[0].git = None;
+    assert!(crate::app::update::select_right_tab(
+        &mut state,
+        RightTab::Todo
+    ));
+    apply_todo_list(&mut state, vec![]);
+
+    assert!(begin_todo_edit(&mut state, TodoEditTarget::New));
+    type_text(&mut state, "cur-draft");
+    assert!(!apply_todo_button(&mut state, TodoButton::Current));
+    assert!(state.todo.is_editing(), "重复点 [cur] 不打断编辑");
+    assert_eq!(
+        state.todo.editing().expect("editing").input.text(),
+        "cur-draft"
+    );
+    assert!(state.effects.is_empty(), "不触发提交写库");
+    assert!(cancel_todo_edit(&mut state));
+
+    assert!(apply_todo_button(&mut state, TodoButton::Global));
+    assert_eq!(*state.todo.scope_mode(), TodoScopeMode::PinnedGlobal);
+    assert!(begin_todo_edit(&mut state, TodoEditTarget::New));
+    type_text(&mut state, "global-draft");
+    assert!(!apply_todo_button(&mut state, TodoButton::Global));
+    assert!(state.todo.is_editing(), "重复点 [global] 不打断编辑");
+    assert_eq!(
+        state.todo.editing().expect("editing").input.text(),
+        "global-draft"
+    );
+    assert!(state.effects.is_empty(), "不触发提交写库");
+}
+
 mod grouping;
 mod new_item;
 mod prompt;

@@ -11,17 +11,29 @@ fn todo_labels_align_to_three_columns() {
 
 #[test]
 fn todo_buttons_are_ascii_words() {
-    // `[+]` 是加号图标（新建），`[sort]` 为小写单词。
+    // `[+]` 是加号图标（新建），`[global]` / `[cur]` / `[sort]` 为小写单词。
+    assert_eq!(TODO_GLOBAL_LABEL, "[global]");
+    assert_eq!(TODO_CURRENT_LABEL, "[cur]");
     assert_eq!(TODO_NEW_LABEL, "[+]");
     assert_eq!(TODO_SORT_LABEL, "[sort]");
-    for label in [TODO_NEW_LABEL, TODO_SORT_LABEL] {
+    for label in [
+        TODO_GLOBAL_LABEL,
+        TODO_CURRENT_LABEL,
+        TODO_NEW_LABEL,
+        TODO_SORT_LABEL,
+    ] {
         assert!(label.is_ascii(), "{label} 必须纯 ASCII");
     }
 }
 
 #[test]
 fn todo_tooltips_are_non_empty_ascii() {
-    for hint in [TODO_TOOLTIP_NEW, TODO_TOOLTIP_SORT] {
+    for hint in [
+        TODO_TOOLTIP_GLOBAL,
+        TODO_TOOLTIP_CURRENT,
+        TODO_TOOLTIP_NEW,
+        TODO_TOOLTIP_SORT,
+    ] {
         assert!(!hint.is_empty() && hint.is_ascii(), "{hint:?}");
     }
 }

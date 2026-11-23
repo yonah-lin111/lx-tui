@@ -304,7 +304,7 @@ fn todo_panel_renders_toolbar_and_placeholder() {
     let buffer = render_buffer(&state);
     let inner = crate::tiling::pane_inner_rect(view.right_panel);
 
-    // 工具栏行：左端是 `[≡]`，右端依次为 `[+] [sort]`。
+    // 工具栏行：左端依次是 `[≡] [global] [cur]`，右端依次为 `[+] [sort]`。
     let list_button = todo::button_rect(
         view.right_panel,
         &state,
@@ -315,6 +315,37 @@ fn todo_panel_renders_toolbar_and_placeholder() {
         .map(|x| buffer[(x, list_button.y)].symbol())
         .collect();
     assert_eq!(list_label, text::TODO_LIST_LABEL);
+
+    let global_button = todo::button_rect(
+        view.right_panel,
+        &state,
+        crate::app::tooltip::TodoButton::Global,
+    )
+    .expect("[global] visible");
+    let global_label: String = (global_button.x..global_button.right())
+        .map(|x| buffer[(x, global_button.y)].symbol())
+        .collect();
+    assert_eq!(global_label, text::TODO_GLOBAL_LABEL);
+    assert_eq!(
+        buffer[(global_button.x, global_button.y)].style(),
+        ratatui::style::Style::default()
+            .fg(Color::Reset)
+            .bg(Color::Reset)
+            .underline_color(Color::Reset)
+            .patch(style::accent()),
+        "demo 默认处于 Global 作用域，[global] 高亮"
+    );
+
+    let current_button = todo::button_rect(
+        view.right_panel,
+        &state,
+        crate::app::tooltip::TodoButton::Current,
+    )
+    .expect("[cur] visible");
+    let current_label: String = (current_button.x..current_button.right())
+        .map(|x| buffer[(x, current_button.y)].symbol())
+        .collect();
+    assert_eq!(current_label, text::TODO_CURRENT_LABEL);
 
     let new_button = todo::button_rect(
         view.right_panel,

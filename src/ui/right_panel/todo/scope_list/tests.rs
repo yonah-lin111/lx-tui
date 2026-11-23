@@ -352,12 +352,22 @@ fn scope_list_tooltips_and_bottom_border_switch_between_views() {
     state.workspaces[0].git = None;
     let view = view_for(&state);
 
-    // 1) Items 视图：包含 List / New / Sort 与日期周带 tooltip。
+    // 1) Items 视图：包含 List / Global / Current / New / Sort 与日期周带 tooltip。
     let items_targets = crate::ui::tooltip::targets(&view, &state, SCREEN);
     assert!(
         items_targets
             .iter()
             .any(|(t, _)| *t == TooltipTarget::TodoButton(TodoButton::List))
+    );
+    assert!(
+        items_targets
+            .iter()
+            .any(|(t, _)| *t == TooltipTarget::TodoButton(TodoButton::Global))
+    );
+    assert!(
+        items_targets
+            .iter()
+            .any(|(t, _)| *t == TooltipTarget::TodoButton(TodoButton::Current))
     );
     assert!(
         items_targets
@@ -378,14 +388,32 @@ fn scope_list_tooltips_and_bottom_border_switch_between_views() {
         text::tooltip_hint(TooltipTarget::TodoButton(TodoButton::List), &state),
         text::TODO_TOOLTIP_LIST
     );
+    assert_eq!(
+        text::tooltip_hint(TooltipTarget::TodoButton(TodoButton::Global), &state),
+        text::TODO_TOOLTIP_GLOBAL
+    );
+    assert_eq!(
+        text::tooltip_hint(TooltipTarget::TodoButton(TodoButton::Current), &state),
+        text::TODO_TOOLTIP_CURRENT
+    );
 
-    // 2) ScopeList 视图：仅保留 List (`back to todos (^l)`)，隐藏 New/Sort 与周带 tooltip。
+    // 2) ScopeList 视图：仅保留 List (`back to todos (^l)`)，隐藏 Global/Current/New/Sort 与周带 tooltip。
     assert!(toggle_todo_scope_list(&mut state));
     let list_targets = crate::ui::tooltip::targets(&view, &state, SCREEN);
     assert!(
         list_targets
             .iter()
             .any(|(t, _)| *t == TooltipTarget::TodoButton(TodoButton::List))
+    );
+    assert!(
+        !list_targets
+            .iter()
+            .any(|(t, _)| *t == TooltipTarget::TodoButton(TodoButton::Global))
+    );
+    assert!(
+        !list_targets
+            .iter()
+            .any(|(t, _)| *t == TooltipTarget::TodoButton(TodoButton::Current))
     );
     assert!(
         !list_targets

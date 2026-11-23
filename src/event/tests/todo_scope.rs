@@ -288,3 +288,152 @@ fn compact_mode_with_prompt_collapsed_supports_todo_and_scope_list_interactions(
     assert_eq!(state.todo.view_mode(), TodoViewMode::Items);
     assert_eq!(state.todo.active_scope(), &TodoScope::Global);
 }
+
+#[test]
+fn mouse_click_scope_shortcut_buttons_switches_scope_only_in_items_mode() {
+    use crate::app::state::todo::{TodoScope, TodoScopeMode, TodoViewMode};
+    use crate::app::tooltip::TodoButton;
+    use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
+
+    let mut state = demo_terminal();
+    let ws_path = PathBuf::from("/tmp/todo-scope-click-e2e");
+    state.workspaces[0].name = "click-e2e".into();
+    state.workspaces[0].cwd = Some(ws_path.clone());
+    state.workspaces[0].git = None;
+
+    let today = state.todo.today_date().to_string();
+    let ws_record = TodoRecord::new_on(&today, "ws-item", TodoStatus::Todo, TodoPriority::P1, 0)
+        .with_workspace_key(ws_path.to_string_lossy().as_ref());
+    let global_record =
+        TodoRecord::new_on(&today, "global-item", TodoStatus::Todo, TodoPriority::P1, 0);
+    update::apply_todo_list(&mut state, vec![ws_record, global_record]);
+
+    let (config, geo) = toolbar_geometry(&mut state);
+    assert!(update::select_right_tab(&mut state, RightTab::Todo));
+    assert_eq!(
+        *state.todo.active_scope(),
+        TodoScope::Workspace(ws_path.clone())
+    );
+    assert_eq!(state.todo.items()[0].text, "ws-item");
+
+    let global_rect =
+        ui::right_panel::todo::button_rect(geo.view.right_panel, &state, TodoButton::Global)
+            .expect("[global] visible");
+    let current_rect =
+        ui::right_panel::todo::button_rect(geo.view.right_panel, &state, TodoButton::Current)
+            .expect("[cur] visible");
+    let list_rect =
+        ui::right_panel::todo::button_rect(geo.view.right_panel, &state, TodoButton::List)
+            .expect("[≡] visible");
+
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    // 1) Items 模式下点击 `[global]`：切到 Global (PinnedGlobal)。
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            global_rect.x + 1,
+            global_rect.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(dirty);
+    assert_eq!(*state.todo.active_scope(), TodoScope::Global);
+    assert_eq!(*state.todo.scope_mode(), TodoScopeMode::PinnedGlobal);
+    assert_eq!(state.todo.items()[0].text, "global-item");
+
+    // 2) Items 模式下点击 `[cur]`：切回当前工作区 (FollowWorkspace)。
+    dirty = false;
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            current_rect.x + 1,
+            current_rect.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(dirty);
+    assert_eq!(
+        *state.todo.active_scope(),
+        TodoScope::Workspace(ws_path.clone())
+    );
+    assert_eq!(*state.todo.scope_mode(), TodoScopeMode::FollowWorkspace);
+    assert_eq!(state.todo.items()[0].text, "ws-item");
+
+    // 3) 切入 ScopeList 模式后，点击原 `[global]` / `[cur]` 坐标不得触发作用域切换。
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            list_rect.x,
+            list_rect.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(state.todo.view_mode(), TodoViewMode::ScopeList);
+    assert!(
+        ui::right_panel::todo::button_rect(geo.view.right_panel, &state, TodoButton::Global)
+            .is_none()
+    );
+    assert!(
+        ui::right_panel::todo::button_rect(geo.view.right_panel, &state, TodoButton::Current)
+            .is_none()
+    );
+
+    dirty = false;
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            global_rect.x + 1,
+            global_rect.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(!dirty);
+    assert_eq!(state.todo.view_mode(), TodoViewMode::ScopeList);
+    assert_eq!(*state.todo.active_scope(), TodoScope::Workspace(ws_path));
+
+    // 再以 Global 为当前作用域进入 ScopeList，点击原 `[cur]` 坐标同样不切换作用域。
+    assert!(update::enter_todo_scope(&mut state, TodoScope::Global));
+    assert!(update::toggle_todo_scope_list(&mut state));
+    assert_eq!(state.todo.view_mode(), TodoViewMode::ScopeList);
+
+    dirty = false;
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            current_rect.x + 1,
+            current_rect.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(!dirty);
+    assert_eq!(state.todo.view_mode(), TodoViewMode::ScopeList);
+    assert_eq!(*state.todo.active_scope(), TodoScope::Global);
+}

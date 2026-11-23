@@ -101,6 +101,22 @@ fn toolbar_puts_list_on_left_and_actions_on_right() {
     assert_eq!(list.x, bar.x, "[≡] 贴左边框");
     assert_eq!(list.width, LIST_WIDTH);
 
+    // `[global]` 紧邻 `[≡]` 右侧 1 列，`[cur]` 紧邻 `[global]` 右侧 1 列。
+    let global = button_rect(area, &state, TodoButton::Global).expect("[global] visible");
+    let current = button_rect(area, &state, TodoButton::Current).expect("[cur] visible");
+    assert_eq!(
+        list.right().saturating_add(BUTTON_GAP),
+        global.x,
+        "[global] 紧邻 [≡] 右侧 1 列"
+    );
+    assert_eq!(global.width, GLOBAL_WIDTH);
+    assert_eq!(
+        global.right().saturating_add(BUTTON_GAP),
+        current.x,
+        "[cur] 紧邻 [global] 右侧 1 列"
+    );
+    assert_eq!(current.width, CURRENT_WIDTH);
+
     // 右侧组贴右缘：`[+] [sort]`，且 `[+]` 紧邻 `[sort]` 左侧。
     let new = button_rect(area, &state, TodoButton::New).expect("[+] visible");
     let sort = button_rect(area, &state, TodoButton::Sort).expect("[sort] visible");
@@ -111,25 +127,55 @@ fn toolbar_puts_list_on_left_and_actions_on_right() {
         "[+] 紧邻 [sort] 左侧 1 列"
     );
     assert!(
-        list.right().saturating_add(BUTTON_GAP) <= new.x,
-        "左右两组之间至少留 1 列空白: {list:?} / {new:?}"
+        current.right().saturating_add(BUTTON_GAP) <= new.x,
+        "左右两组之间至少留 1 列空白: {current:?} / {new:?}"
     );
 }
 
 #[test]
 fn toolbar_drops_sort_then_new_keeping_list() {
     let mut state = AppState::demo();
-    // `[≡]`/`[/]` 永不丢弃；宽不足时先丢 `[sort]` 再丢 `[+]`。
-    let cases: [(u16, Vec<TodoButton>); 6] = [
+    // 单调降级：`[sort]` (<29) → `[global]+[cur]` 成对 (<22，且 `[sort]` 不反弹) → `[+]` (<7) → 永不丢 `[≡]` (>=3)。
+    let cases: [(u16, Vec<TodoButton>); 8] = [
         (
             38,
-            vec![TodoButton::List, TodoButton::New, TodoButton::Sort],
+            vec![
+                TodoButton::List,
+                TodoButton::Global,
+                TodoButton::Current,
+                TodoButton::New,
+                TodoButton::Sort,
+            ],
         ),
         (
-            14,
-            vec![TodoButton::List, TodoButton::New, TodoButton::Sort],
+            29,
+            vec![
+                TodoButton::List,
+                TodoButton::Global,
+                TodoButton::Current,
+                TodoButton::New,
+                TodoButton::Sort,
+            ],
         ),
-        (13, vec![TodoButton::List, TodoButton::New]),
+        (
+            28,
+            vec![
+                TodoButton::List,
+                TodoButton::Global,
+                TodoButton::Current,
+                TodoButton::New,
+            ],
+        ),
+        (
+            22,
+            vec![
+                TodoButton::List,
+                TodoButton::Global,
+                TodoButton::Current,
+                TodoButton::New,
+            ],
+        ),
+        (21, vec![TodoButton::List, TodoButton::New]),
         (7, vec![TodoButton::List, TodoButton::New]),
         (6, vec![TodoButton::List]),
         (3, vec![TodoButton::List]),
@@ -144,7 +190,7 @@ fn toolbar_drops_sort_then_new_keeping_list() {
         assert_eq!(got, want, "内宽 {inner} 时可见按钮集");
     }
 
-    // 列表管理态隐藏 `[+]` 与 `[sort]`，仅保留左侧 `[/]`。
+    // 列表管理态隐藏 `[global]`、`[cur]`、`[+]` 与 `[sort]`，仅保留左侧 `[/]`。
     state
         .todo
         .set_view_mode(crate::app::state::todo::TodoViewMode::ScopeList);
@@ -158,7 +204,7 @@ fn toolbar_drops_sort_then_new_keeping_list() {
 }
 
 /// `button_at` 必须与 `button_rect` 是同一份几何：两端命中、之外不命中，
-/// 两组之间的空档与分割线行都不命中；ScopeList 下隐藏按钮不命中。
+/// 按钮之间的空档与分割线行都不命中；ScopeList 下隐藏按钮不命中。
 #[test]
 fn button_hit_matches_button_rect_boundaries() {
     let mut state = AppState::demo();
@@ -189,19 +235,18 @@ fn button_hit_matches_button_rect_boundaries() {
         );
     }
 
-    // 左右两组之间及 `[+]` 与 `[sort]` 之间的空档：不命中任何按钮。
+    // 按钮之间的 1 列（或更宽）空档：不命中任何按钮。
     let list = button_rect(area, &state, TodoButton::List).expect("[≡] visible");
+    let global = button_rect(area, &state, TodoButton::Global).expect("[global] visible");
+    let current = button_rect(area, &state, TodoButton::Current).expect("[cur] visible");
     let new = button_rect(area, &state, TodoButton::New).expect("[+] visible");
     let sort = button_rect(area, &state, TodoButton::Sort).expect("[sort] visible");
-    assert!(list.right() < new.x, "左右两组之间必须有空档");
-    for x in (list.right())..new.x {
-        assert_eq!(
-            button_at(area, &state, x, bar.y),
-            None,
-            "第 {x} 列空档不命中"
-        );
-    }
-    for x in (new.right())..sort.x {
+    assert!(current.right() < new.x, "左右两组之间必须有空档");
+    for x in (list.right()..global.x)
+        .chain(global.right()..current.x)
+        .chain(current.right()..new.x)
+        .chain(new.right()..sort.x)
+    {
         assert_eq!(
             button_at(area, &state, x, bar.y),
             None,
@@ -216,8 +261,79 @@ fn button_hit_matches_button_rect_boundaries() {
         button_at(area, &state, list.x, list.y),
         Some(TodoButton::List)
     );
+    assert_eq!(button_at(area, &state, global.x, global.y), None);
+    assert_eq!(button_at(area, &state, current.x, current.y), None);
     assert_eq!(button_at(area, &state, new.x, new.y), None);
     assert_eq!(button_at(area, &state, sort.x, sort.y), None);
+}
+
+#[test]
+fn toolbar_scope_buttons_follow_active_inactive_and_disabled_styles() {
+    use crate::app::state::todo::TodoScope;
+    use std::path::PathBuf;
+
+    let mut state = AppState::demo();
+    let cur_path = PathBuf::from("/tmp/todo-cur-style");
+    let other_path = PathBuf::from("/tmp/todo-other-style");
+    state.workspaces[0].cwd = Some(cur_path.clone());
+    state.workspaces[0].git = None;
+
+    let area = panel(38);
+    let global = button_rect(area, &state, TodoButton::Global).expect("[global] visible");
+    let current = button_rect(area, &state, TodoButton::Current).expect("[cur] visible");
+
+    let assert_rect_style = |buf: &Buffer, rect: Rect, expected: Style, desc: &str| {
+        let rendered_expected = Style::default()
+            .fg(Color::Reset)
+            .bg(Color::Reset)
+            .underline_color(Color::Reset)
+            .patch(expected);
+        for x in rect.x..rect.right() {
+            assert_eq!(
+                buf[(x, rect.y)].style(),
+                rendered_expected,
+                "{desc} (x={x})"
+            );
+        }
+    };
+
+    // 1) 当前工作区激活：`[cur]` 为 accent，`[global]` 为 text。
+    assert!(crate::app::update::enter_todo_scope(
+        &mut state,
+        TodoScope::Workspace(cur_path)
+    ));
+    let (buf, _) = render_panel(&state, area);
+    assert_rect_style(&buf, global, style::text(), "当前工作区下 [global] 未激活");
+    assert_rect_style(&buf, current, style::accent(), "当前工作区下 [cur] 激活");
+
+    // 2) Global 激活：`[global]` 为 accent，`[cur]` 为 text。
+    assert!(crate::app::update::enter_todo_scope(
+        &mut state,
+        TodoScope::Global
+    ));
+    let (buf, _) = render_panel(&state, area);
+    assert_rect_style(&buf, global, style::accent(), "Global 下 [global] 激活");
+    assert_rect_style(&buf, current, style::text(), "Global 下 [cur] 可点击未激活");
+
+    // 3) 第 3 个工作区激活：两者均未激活，均为 text。
+    assert!(crate::app::update::enter_todo_scope(
+        &mut state,
+        TodoScope::Workspace(other_path)
+    ));
+    let (buf, _) = render_panel(&state, area);
+    assert_rect_style(&buf, global, style::text(), "第三工作区下 [global] 未激活");
+    assert_rect_style(&buf, current, style::text(), "第三工作区下 [cur] 未激活");
+
+    // 4) 无路径工作区：`[cur]` 禁用置灰为 muted；Global 激活时 `[global]` 为 accent。
+    state.workspaces[0].cwd = None;
+    state.workspaces[0].git = None;
+    assert!(crate::app::update::enter_todo_scope(
+        &mut state,
+        TodoScope::Global
+    ));
+    let (buf, _) = render_panel(&state, area);
+    assert_rect_style(&buf, global, style::accent(), "无路径工作区 Global 激活");
+    assert_rect_style(&buf, current, style::muted(), "无路径工作区 [cur] 禁用置灰");
 }
 
 #[test]
