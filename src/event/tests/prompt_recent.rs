@@ -535,3 +535,74 @@ fn deleting_item_clamps_recent_active_into_bounds() {
         "删除条目后 recent_active 钳制回有效范围"
     );
 }
+
+#[test]
+fn clicking_template_delete_and_toolbar_undo_updates_open_recent_drawer() {
+    use crate::app::prompt::PromptItem;
+    use crate::ui::right_panel::prompt::TemplateBlockButton;
+    use crate::ui::right_panel::prompt::geometry::{
+        PromptToolbarButton, prompt_toolbar_button_rect,
+    };
+
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    state.prompt_width = 80;
+    let (template, _) =
+        crate::app::markdown::slash_template_content(crate::app::markdown::SlashCommandId::Add);
+    let item_templated = PromptItem::single(7, None, "templated", template);
+    let item_other = PromptItem::single(8, None, "other", "keep me");
+    state.workspaces[0]
+        .prompt_panel
+        .tree
+        .replace(vec![], vec![item_templated, item_other]);
+    assert!(update::edit_prompt_item(&mut state, 0, 7));
+    update::focus_prompt(&mut state);
+
+    let geo = geometry(&state, &config, Rect::new(0, 0, 220, 40));
+    update::resize_panes(&mut state, &geo.rects);
+
+    key(&mut state, &geo, KeyCode::Char('r'), KeyModifiers::CONTROL);
+    assert!(state.workspaces[0].prompt_panel.recent_open);
+    update::resize_panes(&mut state, &geo.rects);
+    assert!(!state.prompt_resize_pending);
+    assert_eq!(ui::right_panel::prompt::frame::recent_rows(&state).len(), 2);
+
+    // 点击模板块 [delete]：页立即从 recent 消失并标记 prompt_resize_pending。
+    let main_area = ui::right_panel::prompt::frame::prompt_main_rect(geo.view.right_panel, &state);
+    let delete = ui::right_panel::prompt::template_buttons(&state.prompt, main_area)
+        .into_iter()
+        .find(|hit| hit.button == TemplateBlockButton::Delete)
+        .expect("template delete button visible");
+    click(&mut state, &geo, delete.rect.x + 1, delete.rect.y);
+
+    assert!(state.prompt.text().trim().is_empty());
+    let rows_after_delete = ui::right_panel::prompt::frame::recent_rows(&state);
+    assert_eq!(rows_after_delete.len(), 1);
+    assert!(
+        rows_after_delete.iter().all(|row| row.item_id != 7),
+        "删除模板块变空后立即从 recent 移除"
+    );
+    assert!(state.prompt_resize_pending);
+
+    update::resize_panes(&mut state, &geo.rects);
+    assert!(!state.prompt_resize_pending);
+
+    // 点击工具栏 [←] Undo：恢复模板块并重新进入 recent，同时置位 prompt_resize_pending。
+    let undo = prompt_toolbar_button_rect(
+        geo.view.right_panel,
+        PromptToolbarButton::Undo,
+        PromptMode::Editor,
+        Some("1/1"),
+    )
+    .expect("undo button visible");
+    click(&mut state, &geo, undo.x, undo.y);
+
+    assert!(state.prompt.text().contains("&&& addTemplate --start"));
+    let rows_after_undo = ui::right_panel::prompt::frame::recent_rows(&state);
+    assert_eq!(rows_after_undo.len(), 2);
+    assert!(
+        rows_after_undo.iter().any(|row| row.item_id == 7),
+        "点击 Undo 恢复模板块后立即回到 recent"
+    );
+    assert!(state.prompt_resize_pending);
+}

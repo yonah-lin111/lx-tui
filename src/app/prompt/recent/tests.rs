@@ -103,7 +103,9 @@ fn page_name_fallback_and_missing_template_has_no_status() {
 #[test]
 fn rows_are_capped_at_twenty() {
     let pages = (0..25)
-        .map(|index| PromptPage::saved_at(100 + index, "Page", "", 1_000 + index))
+        .map(|index| {
+            PromptPage::saved_at(100 + index, "Page", format!("body {index}"), 1_000 + index)
+        })
         .collect();
     let panel = panel(vec![item(1, "Alpha", pages)]);
     let rows = recent_page_rows(&panel, None, 2_000);
@@ -117,9 +119,74 @@ fn count_includes_only_saved_pages() {
         1,
         "Alpha",
         vec![
-            PromptPage::saved_at(10, "Page 1", "", 100),
-            PromptPage::temp(99, "Temp", ""),
+            PromptPage::saved_at(10, "Page 1", "saved body", 100),
+            PromptPage::temp(99, "Temp", "temp body"),
         ],
     )]);
-    assert_eq!(recent_page_count(&panel), 1);
+    assert_eq!(recent_page_count(&panel, None), 1);
+}
+
+#[test]
+fn excludes_empty_and_whitespace_only_saved_pages() {
+    let panel = panel(vec![item(
+        1,
+        "Alpha",
+        vec![
+            PromptPage::saved_at(10, "Empty", "", 300),
+            PromptPage::saved_at(11, "Blank", "  \n\t ", 200),
+            PromptPage::saved_at(12, "Visible", "non-empty", 100),
+        ],
+    )]);
+
+    let rows = recent_page_rows(&panel, None, 400);
+    let ids: Vec<i64> = rows.iter().filter_map(|row| row.page_id.saved()).collect();
+    assert_eq!(ids, vec![12]);
+    assert_eq!(recent_page_count(&panel, None), 1);
+}
+
+#[test]
+fn includes_page_with_undeleted_template_block() {
+    let template_only = "&&& bugTemplate --start {title: }\n&&& bugTemplate --end";
+    let panel = panel(vec![item(
+        1,
+        "Alpha",
+        vec![PromptPage::saved_at(10, "Page 1", template_only, 100)],
+    )]);
+
+    let rows = recent_page_rows(&panel, None, 200);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].page_id, PromptPageId::Saved(10));
+    assert_eq!(recent_page_count(&panel, None), 1);
+}
+
+#[test]
+fn live_editor_text_overrides_saved_content_for_recent_filter() {
+    let panel = panel(vec![item(
+        1,
+        "Alpha",
+        vec![
+            PromptPage::saved_at(10, "Saved NonEmpty", "saved body", 100),
+            PromptPage::saved_at(11, "Saved Empty", "", 200),
+            PromptPage::saved_at(12, "Other", "other body", 50),
+        ],
+    )]);
+
+    // 1. 实时清空当前页：立即从 rows 与 count 中排除。
+    let cleared_live = Some((PromptEditing::Item(1), PromptPageId::Saved(10), "  \n\t "));
+    let rows = recent_page_rows(&panel, cleared_live, 300);
+    let ids: Vec<i64> = rows.iter().filter_map(|row| row.page_id.saved()).collect();
+    assert_eq!(ids, vec![12]);
+    assert_eq!(recent_page_count(&panel, cleared_live), 1);
+
+    // 2. 在空白已入库页输入非空实时正文：立即进入 rows 与 count 并标记为 current。
+    let filled_live = Some((
+        PromptEditing::Item(1),
+        PromptPageId::Saved(11),
+        "live draft",
+    ));
+    let rows = recent_page_rows(&panel, filled_live, 300);
+    let ids: Vec<i64> = rows.iter().filter_map(|row| row.page_id.saved()).collect();
+    assert_eq!(ids, vec![11, 10, 12]);
+    assert!(rows[0].current);
+    assert_eq!(recent_page_count(&panel, filled_live), 3);
 }

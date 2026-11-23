@@ -390,3 +390,186 @@ fn recent_auto_sync_does_not_scroll_to_active_row() {
         "自动同步不得为让选中项可见而滚动"
     );
 }
+
+#[test]
+fn newly_created_empty_page_is_excluded_from_recent() {
+    let mut state = demo_state();
+    assert!(crate::app::update::edit_prompt_item(&mut state, 0, 10));
+    state.effects.clear();
+
+    assert!(crate::app::update::open_new_page(&mut state));
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::CreatePage { id: 10, content, .. } if content.is_empty()
+    )));
+
+    // 模拟数据库创建空页回报并切换到该新建空白页。
+    state.workspaces[0]
+        .prompt_panel
+        .tree
+        .item_mut(10)
+        .expect("alpha item")
+        .pages
+        .push(PromptPage::saved_at(11, "Page 2", "", 300));
+    assert!(open_prompt_page(&mut state, 10, PromptPageId::Saved(11)));
+    assert_eq!(state.prompt.text(), "");
+
+    let rows = prompt_recent_rows(&state);
+    assert_eq!(prompt_recent_count(&state), 2);
+    assert!(
+        rows.iter()
+            .all(|row| row.page_id != PromptPageId::Saved(11)),
+        "新建空白页不得出现在 recent"
+    );
+}
+
+#[test]
+fn template_block_lifecycle_syncs_recent_and_saves_empty_content() {
+    let mut state = demo_state();
+    // 把 page 10 置为空白页，仅保留 page 12（"beta"）在 recent 中。
+    state.workspaces[0]
+        .prompt_panel
+        .tree
+        .item_mut(10)
+        .expect("alpha item")
+        .page_mut(PromptPageId::Saved(10))
+        .expect("alpha page")
+        .content
+        .clear();
+    assert!(crate::app::update::edit_prompt_item(&mut state, 0, 10));
+    assert_eq!(prompt_recent_count(&state), 1);
+    assert!(
+        prompt_recent_rows(&state)
+            .iter()
+            .all(|row| row.page_id != PromptPageId::Saved(10))
+    );
+
+    // 1. 插入模板块并提交保存：进入 recent。
+    let (template, _) =
+        crate::app::markdown::slash_template_content(crate::app::markdown::SlashCommandId::Add);
+    crate::app::update::apply_editor(
+        &mut state,
+        crate::app::actions::EditorCommand::InsertText(template.to_string()),
+    );
+    state.effects.clear();
+    crate::app::update::commit_prompt_buffer(&mut state, 0);
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::SavePromptContent { id: 10, page_id: 10, content, .. }
+            if !content.trim().is_empty()
+    )));
+    assert_eq!(prompt_recent_count(&state), 2);
+    assert!(
+        prompt_recent_rows(&state)
+            .iter()
+            .any(|row| row.page_id == PromptPageId::Saved(10))
+    );
+
+    // 2. 展开 recent 抽屉并完成布局计算，清零 prompt_resize_pending。
+    assert!(toggle_prompt_recent(&mut state));
+    let prompt_id = state.prompt.id();
+    crate::app::update::resize_panes(&mut state, &[(prompt_id, Rect::new(0, 0, 60, 24))]);
+    assert!(!state.prompt_resize_pending);
+    assert!(state.workspaces[0].prompt_panel.recent_active.is_some());
+
+    // 3. 删除模板块使当前页变空：立即从 recent 消失，置位 resize_pending 并收敛选中项。
+    assert!(crate::app::update::delete_template_block(&mut state, 0));
+    assert!(state.prompt.text().trim().is_empty());
+    assert_eq!(prompt_recent_count(&state), 1);
+    assert!(
+        prompt_recent_rows(&state)
+            .iter()
+            .all(|row| row.page_id != PromptPageId::Saved(10))
+    );
+    assert!(state.prompt_resize_pending);
+    assert_eq!(state.workspaces[0].prompt_panel.recent_active, Some(0));
+
+    // 4. 随后自动保存仍发出空串落库，且落库后仍排除在 recent 之外。
+    state.effects.clear();
+    crate::app::update::commit_prompt_buffer(&mut state, 0);
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::SavePromptContent { id: 10, page_id: 10, content, .. }
+            if content.is_empty()
+    )));
+    assert_eq!(prompt_recent_count(&state), 1);
+    assert!(
+        prompt_recent_rows(&state)
+            .iter()
+            .all(|row| row.page_id != PromptPageId::Saved(10))
+    );
+}
+
+#[test]
+fn undo_prompt_editor_restores_template_and_reenters_recent() {
+    let mut state = demo_state();
+    let (template, _) =
+        crate::app::markdown::slash_template_content(crate::app::markdown::SlashCommandId::Add);
+    state.workspaces[0]
+        .prompt_panel
+        .tree
+        .item_mut(10)
+        .expect("alpha item")
+        .page_mut(PromptPageId::Saved(10))
+        .expect("alpha page")
+        .content = template.to_string();
+    assert!(crate::app::update::edit_prompt_item(&mut state, 0, 10));
+    assert!(toggle_prompt_recent(&mut state));
+    let prompt_id = state.prompt.id();
+    crate::app::update::resize_panes(&mut state, &[(prompt_id, Rect::new(0, 0, 60, 24))]);
+
+    assert!(crate::app::update::delete_template_block(&mut state, 0));
+    assert_eq!(prompt_recent_count(&state), 1);
+    crate::app::update::resize_panes(&mut state, &[(prompt_id, Rect::new(0, 0, 60, 24))]);
+    assert!(!state.prompt_resize_pending);
+
+    assert!(crate::app::update::undo_prompt_editor(&mut state));
+    assert!(state.prompt.text().contains("&&& addTemplate --start"));
+    assert_eq!(prompt_recent_count(&state), 2);
+    assert!(
+        prompt_recent_rows(&state)
+            .iter()
+            .any(|row| row.page_id == PromptPageId::Saved(10))
+    );
+    assert!(state.prompt_resize_pending);
+}
+
+#[test]
+fn agent_title_dialog_recent_snapshot_excludes_blank_and_whitespace_pages() {
+    let mut state = demo_state();
+    let pages = &mut state.workspaces[0]
+        .prompt_panel
+        .tree
+        .item_mut(10)
+        .expect("alpha item")
+        .pages;
+    pages.push(PromptPage::saved_at(13, "Empty", "", 400));
+    pages.push(PromptPage::saved_at(14, "Whitespace", " \n\t ", 500));
+
+    let pane = state.active_tab().layout.focus();
+    let target = state.pane_mut_anywhere(pane).expect("pane");
+    target.lx.chat.session_id = Some("session-1".to_string());
+    target.agent = Some(crate::detect::PaneAgentSnapshot {
+        kind: crate::detect::AgentKind::Lx,
+        state: crate::detect::AgentState::Idle,
+        title: None,
+    });
+
+    crate::app::update::open_agent_title_dialog(
+        &mut state,
+        0,
+        0,
+        pane,
+        crate::detect::AgentKind::Lx,
+    );
+
+    let Some(crate::app::overlay::Overlay::AgentTitle(dialog)) = state.overlay.as_ref() else {
+        panic!("agent title dialog expected");
+    };
+    let ids: Vec<PromptPageId> = dialog.rows.iter().map(|row| row.page_id).collect();
+    assert_eq!(
+        ids,
+        vec![PromptPageId::Saved(12), PromptPageId::Saved(10)],
+        "Agents Edit title 弹窗快照必须排除空白页"
+    );
+}
