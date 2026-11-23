@@ -84,7 +84,7 @@ fn chat_hit_returns_copy_code_on_assistant_code_block_button_and_misses_outside(
         )),
         "点击 `[❐]` 应返回未折行的原始代码块内容"
     );
-    // 按钮左边缘 `[` 与右边缘 `]` 命中，右侧 1 列空白不命中。
+    // 按钮左边缘 `[` 与右边缘 `]` 命中，按钮贴内容区右缘（右侧无空白，btn_x + 2 为滚动条列不命中）。
     assert_eq!(
         chat_hit(area, &lx, btn_x - 1, btn_y, &mut cache),
         Some(LxChatHit::CopyCode(
@@ -100,13 +100,23 @@ fn chat_hit_returns_copy_code_on_assistant_code_block_button_and_misses_outside(
     assert_eq!(
         chat_hit(area, &lx, btn_x + 2, btn_y, &mut cache),
         None,
-        "按钮右侧 1 列空白不得命中复制"
+        "按钮右缘之外不得命中复制"
     );
-    // 同一行左侧语言标签 `rust` 位置不应触发复制。
+    // 按钮左侧紧邻的 1 列间隔与语言标签 `rust` 均不应触发复制。
     assert_eq!(
-        chat_hit(area, &lx, area.x + 4, btn_y, &mut cache),
+        chat_hit(area, &lx, btn_x - 2, btn_y, &mut cache),
         None,
-        "点击同行的语言名区域不应命中复制按钮"
+        "按钮与语言之间的空格不应命中复制按钮"
+    );
+    assert_eq!(
+        chat_hit(area, &lx, btn_x - 3, btn_y, &mut cache),
+        None,
+        "点击紧邻按钮左侧的语言名区域不应命中复制按钮"
+    );
+    assert_eq!(
+        buf[(btn_x - 3, btn_y)].symbol(),
+        "t",
+        "语言名 `rust` 末字符应紧邻复制按钮左侧间隔"
     );
 }
 

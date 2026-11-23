@@ -1,7 +1,7 @@
 //! 面向阅读的 Markdown 代码块边框装饰、头部复制按钮布局与源码提取。
 //!
 //! - 顶部独立一行铺满下 1/4 块 `▂`（[`text::CODE_BLOCK_TOP_BORDER`]），样式 [`style::md_read_rule`]；
-//! - 下一行左侧由 `▎` 边栏闭合，右侧显示右对齐的 `[❐]` 复制按钮（无边框，语言左侧与按钮右侧各留 1 列空白）；
+//! - 下一行左侧由 `▎` 边栏闭合，右侧显示右对齐的 `<lang> [❐]`（语言紧邻复制按钮左侧，按钮贴右缘无尾随空白，无边框）；
 //! - 代码正文每个视觉行（含软换行续行）首列绘制 `▎`（[`text::CODE_BLOCK_BAR`]）；制表符按 4 列展开、控制字符替换为空格。
 
 use std::borrow::Cow;
@@ -21,7 +21,7 @@ pub const DEFAULT_CODE_LANG: &str = "text";
 pub enum CodeLineKind {
     /// 顶部边框行（整行铺满 `▂`）。
     TopBorder,
-    /// 顶部边框下一行的头部：左侧 `▎` 与顶边闭合，右侧 `[❐]` 复制按钮，无边框。
+    /// 顶部边框下一行的头部：左侧 `▎` 与顶边闭合，右侧右对齐 `<lang> [❐]`，无边框。
     Header {
         /// 当前 Markdown 文本块内的代码块序号（0-based，与 [`extract_code_block`] 一致）。
         block_index: usize,
@@ -48,10 +48,10 @@ pub(super) fn top_border_line(width: Option<usize>) -> MdLine {
     }
 }
 
-/// 构造代码块头部：`▎ <lang> ... [❐] `（无边框；按钮右侧留 1 列空白）。
+/// 构造代码块头部：`▎ ... <lang> [❐]`（无边框；语言右对齐紧贴复制按钮左侧，按钮贴右缘无尾随空白）。
 ///
-/// 左栏 `▎` 与顶边闭合；语言名左侧固定 1 列空白，语言与按钮之间至少 1 列空白，
-/// 按钮右侧固定 1 列空白；语言名超出可用宽度时以 `…` 截断。
+/// 左栏 `▎` 与顶边闭合；语言与左栏之间至少保留 1 列空白，语言与复制按钮之间固定 1 列空白，
+/// 复制按钮贴右缘（右侧无空白）；语言名超出可用宽度时以 `…` 截断；极窄宽度下优先保证左栏与按钮不越界。
 pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) -> MdLine {
     let cols = width.unwrap_or(40).max(1);
     let label = normalize_lang_label(lang);
@@ -59,21 +59,18 @@ pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) 
     let btn_w = display_width(btn);
     let bar_w = 1;
     let left_pad = 1;
-    let right_pad = 1;
+    let lang_gap = 1;
     let rule = style::md_read_rule();
-    // 固定开销：左栏 + 语言左空白 + 语言与按钮间至少 1 列 + 按钮 + 按钮右空白。
-    let fixed = bar_w + left_pad + 1 + btn_w + right_pad;
 
-    // 极窄兜底：左栏 + 1 列空白 + 可点击的按钮片段。
-    if cols < fixed {
-        let btn_display = clip_width(btn, cols.saturating_sub(bar_w + left_pad));
-        let btn_w = display_width(&btn_display);
-        let btn_start = bar_w + left_pad;
+    // 极窄兜底：左栏 `▎` + 裁剪后的按钮片段，保证总宽不超过 `cols`。
+    if cols < bar_w + btn_w {
+        let btn_display = clip_width(btn, cols.saturating_sub(bar_w));
+        let clipped_w = display_width(&btn_display);
+        let btn_start = bar_w;
         let mut spans = vec![(text::CODE_BLOCK_BAR.to_string(), rule)];
-        if cols > bar_w {
-            spans.push((" ".to_string(), style::text()));
+        if !btn_display.is_empty() {
+            spans.push((btn_display, style::template_button()));
         }
-        spans.push((btn_display, style::template_button()));
         return MdLine {
             indent: 0,
             hang: 0,
@@ -84,30 +81,32 @@ pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) 
                 block_index,
                 button_cols: (
                     u16::try_from(btn_start).unwrap_or(u16::MAX),
-                    u16::try_from(btn_start + btn_w).unwrap_or(u16::MAX),
+                    u16::try_from(btn_start + clipped_w).unwrap_or(u16::MAX),
                 ),
             }),
         };
     }
 
-    let lang_budget = cols.saturating_sub(fixed);
+    // 含语言时的固定开销：左栏 + 左栏后至少 1 列空白 + 语言与按钮间 1 列空白 + 按钮（贴右缘，无右空白）。
+    let fixed_with_lang = bar_w + left_pad + lang_gap + btn_w;
+    let lang_budget = cols.saturating_sub(fixed_with_lang);
     let lang_display = truncate_with_ellipsis(&label, lang_budget);
     let lang_w = display_width(&lang_display);
-    let fill = cols.saturating_sub(bar_w + left_pad + lang_w + btn_w + right_pad);
-    let btn_start = bar_w + left_pad + lang_w + fill;
-    let btn_end = btn_start + btn_w;
+    let gap = if lang_display.is_empty() { 0 } else { lang_gap };
+    let fill = cols.saturating_sub(bar_w + lang_w + gap + btn_w);
+    let btn_start = cols.saturating_sub(btn_w);
+    let btn_end = cols;
 
-    let mut spans = Vec::with_capacity(6);
+    let mut spans = Vec::with_capacity(5);
     spans.push((text::CODE_BLOCK_BAR.to_string(), rule));
-    spans.push((" ".to_string(), style::text()));
-    if !lang_display.is_empty() {
-        spans.push((lang_display, style::muted()));
-    }
     if fill > 0 {
         spans.push((" ".repeat(fill), style::text()));
     }
+    if !lang_display.is_empty() {
+        spans.push((lang_display, style::muted()));
+        spans.push((" ".to_string(), style::text()));
+    }
     spans.push((btn.to_string(), style::template_button()));
-    spans.push((" ".to_string(), style::text()));
 
     let button_cols = (
         u16::try_from(btn_start).unwrap_or(u16::MAX),

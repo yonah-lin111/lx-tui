@@ -18,20 +18,20 @@ fn fenced_code_block_renders_top_border_header_and_left_bar() {
     assert_eq!(lines[0].width(), 30);
     assert_eq!(lines[0].spans[0].1, style::md_read_rule());
 
-    // 第 1 行：`▎ rust ... [❐] `，语言左侧 1 列空白、按钮右侧 1 列空白。
+    // 第 1 行：`▎ ... rust [❐]`，语言右对齐紧邻复制按钮左侧（间隔 1 列空白），按钮贴右缘无尾随空白。
     assert_eq!(
         lines[1].code,
         Some(CodeLineKind::Header {
             block_index: 0,
-            button_cols: (26, 29),
+            button_cols: (27, 30),
         })
     );
     assert_eq!(lines[1].width(), 30);
-    assert!(lines[1].text().starts_with("▎ rust "));
-    assert!(lines[1].text().ends_with("[❐] "));
+    assert_eq!(lines[1].text(), "▎                     rust [❐]");
     assert_eq!(lines[1].spans[0], ("▎".to_string(), style::md_read_rule()));
-    assert_eq!(lines[1].spans[1], (" ".to_string(), style::text()));
+    assert_eq!(lines[1].spans[1], (" ".repeat(21), style::text()));
     assert_eq!(lines[1].spans[2], ("rust".to_string(), style::muted()));
+    assert_eq!(lines[1].spans[3], (" ".to_string(), style::text()));
     assert_eq!(
         lines[1].spans[4],
         (
@@ -68,19 +68,19 @@ fn empty_lang_and_indented_code_block_fallback_to_text_label() {
     assert_eq!(borders, 2, "两个代码块各 1 行 `▂` 顶边");
     for (expected_idx, header) in headers.iter().enumerate() {
         assert!(
-            header
-                .text()
-                .starts_with(&format!("▎ {DEFAULT_CODE_LANG} ")),
-            "默认语言应显示为 text：{:?}",
+            header.text().starts_with("▎ ")
+                && header
+                    .text()
+                    .ends_with(&format!(" {DEFAULT_CODE_LANG} [❐]")),
+            "默认语言应右对齐紧邻复制按钮左侧：{:?}",
             header.text()
         );
-        assert!(header.text().ends_with("[❐] "));
         assert_eq!(header.width(), 24);
         assert_eq!(
             header.code,
             Some(CodeLineKind::Header {
                 block_index: expected_idx,
-                button_cols: (20, 23),
+                button_cols: (21, 24),
             })
         );
     }
@@ -89,19 +89,39 @@ fn empty_lang_and_indented_code_block_fallback_to_text_label() {
 #[test]
 fn narrow_width_truncates_language_with_ellipsis_and_keeps_copy_button() {
     let src = "```typescript\nconst x = 1;\n```";
-    // width = 10：第 0 行顶边（10 列），第 1 行 `▎ ty… [❐] `（按钮右侧 1 列空白）。
+    // width = 10：第 0 行顶边（10 列），第 1 行 `▎ typ… [❐]`（按钮贴右缘无尾随空白）。
     let lines = render_wrapped_code_blocks(src, 10);
     assert_eq!(lines[0].code, Some(CodeLineKind::TopBorder));
     assert_eq!(lines[0].width(), 10);
-    assert_eq!(lines[1].text(), "▎ ty… [❐] ");
+    assert_eq!(lines[1].text(), "▎ typ… [❐]");
     assert_eq!(lines[1].width(), 10);
     assert_eq!(
         lines[1].code,
         Some(CodeLineKind::Header {
             block_index: 0,
-            button_cols: (6, 9),
+            button_cols: (7, 10),
         })
     );
+
+    // 边界宽度 4..=7：语言不足 1 列时省略语言并保持 `[❐]` 贴右缘。
+    for (width, expected_text, expected_cols) in [
+        (7u16, "▎ … [❐]", (4, 7)),
+        (6u16, "▎  [❐]", (3, 6)),
+        (5u16, "▎ [❐]", (2, 5)),
+        (4u16, "▎[❐]", (1, 4)),
+    ] {
+        let lines = render_wrapped_code_blocks(src, width);
+        assert_eq!(lines[1].text(), expected_text, "width={width}");
+        assert_eq!(lines[1].width(), usize::from(width), "width={width}");
+        assert_eq!(
+            lines[1].code,
+            Some(CodeLineKind::Header {
+                block_index: 0,
+                button_cols: expected_cols,
+            }),
+            "width={width}"
+        );
+    }
 }
 
 #[test]
@@ -147,7 +167,7 @@ fn code_blocks_have_one_blank_line_only_below_surrounding_text() {
         lines[2].code,
         Some(CodeLineKind::Header {
             block_index: 0,
-            button_cols: (26, 29),
+            button_cols: (27, 30),
         })
     );
     assert_eq!(lines[3].text(), "▎let x = 1;");
@@ -180,7 +200,7 @@ fn consecutive_code_blocks_share_a_single_blank_line_and_edges_stay_tight() {
         "缩进代码块顶边紧接前一段正文"
     );
     assert!(
-        texts[2].starts_with("▎ text ") && texts[2].ends_with("[❐] "),
+        texts[2].starts_with("▎ ") && texts[2].ends_with(" text [❐]"),
         "缩进代码块头部：{:?}",
         texts[2]
     );
@@ -266,9 +286,10 @@ fn header_sanitizes_control_chars_in_language_label() {
         "语言标签不得把控制字符带进渲染行：{:?}",
         header.text()
     );
-    assert!(
-        header.text().starts_with("▎ ru st "),
-        "制表符应替换为空格后再参与排版：{:?}",
+    assert_eq!(
+        header.text(),
+        "▎          ru st [❐]",
+        "制表符应替换为空格并右对齐紧邻复制按钮：{:?}",
         header.text()
     );
     assert_eq!(header.width(), 20);
@@ -276,7 +297,7 @@ fn header_sanitizes_control_chars_in_language_label() {
         header.code,
         Some(CodeLineKind::Header {
             block_index: 0,
-            button_cols: (16, 19),
+            button_cols: (17, 20),
         })
     );
 }
@@ -291,17 +312,48 @@ fn header_drops_zero_width_language_chars() {
         "语言标签不得把零宽/组合字符带进渲染行：{:?}",
         header.text()
     );
-    assert!(
-        header.text().starts_with("▎ e "),
-        "组合字符应被丢弃后再参与排版：{:?}",
+    assert_eq!(
+        header.text(),
+        "▎              e [❐]",
+        "组合字符应被丢弃并右对齐紧邻复制按钮：{:?}",
         header.text()
     );
     assert_eq!(
         header.code,
         Some(CodeLineKind::Header {
             block_index: 0,
-            button_cols: (16, 19),
+            button_cols: (17, 20),
         })
+    );
+}
+
+#[test]
+fn plain_text_flow_diagram_and_layout_sketch_render_without_code_block_chrome() {
+    let src = [
+        "Router (dispatch by event)",
+        "  ├─> [when valid] save state -> emit Saved",
+        "  └─> [when invalid] show error -> keep open",
+        "",
+        "┌Workspaces─────[+]─[≡]┐",
+        "└[WEB]──────────────[◀]┘",
+    ]
+    .join("\n");
+    let lines = render_wrapped_code_blocks(&src, 60);
+    assert!(
+        lines.iter().all(|line| line.code.is_none()),
+        "纯文本流图与字符框图（缩进 < 4 列）不得触发代码块边框：{lines:?}"
+    );
+    let texts: Vec<String> = lines.iter().map(MdLine::text).collect();
+    assert_eq!(
+        texts,
+        vec![
+            "Router (dispatch by event)".to_string(),
+            "  ├─> [when valid] save state -> emit Saved".to_string(),
+            "  └─> [when invalid] show error -> keep open".to_string(),
+            String::new(),
+            "┌Workspaces─────[+]─[≡]┐".to_string(),
+            "└[WEB]──────────────[◀]┘".to_string(),
+        ]
     );
 }
 

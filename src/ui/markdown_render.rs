@@ -151,7 +151,7 @@ pub fn render_wrapped(source: &str, width: u16) -> Vec<MdLine> {
     render_wrapped_with_options(source, width, true, false)
 }
 
-/// 与 [`render_wrapped`] 相同，但为代码块启用内部第一行 `<lang> ... [❐]` 头部与左侧 `▎` 单栏。
+/// 与 [`render_wrapped`] 相同，但为代码块启用内部第一行 `▎ ... <lang> [❐]` 头部与左侧 `▎` 单栏。
 ///
 /// 供 `lx` 聊天历史的 AI 助手正文块（主对话与子 Agent 详情页）使用；
 /// 思考块与工具/汇报卡片内的压暗 Markdown 仍用 [`render_wrapped`] 或 [`render_wrapped_literal_rules`]。
