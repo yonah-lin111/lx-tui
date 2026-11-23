@@ -1,9 +1,9 @@
 # 验证报告：lx Agent 系统提示词表达优化（`->` 逻辑链路与字符布局图）
 
-> 状态：**CLI 实机与 Review P0–P3 深度修复复验全部通过，待用户确认合并入 `dev`**
+> 状态：**已合并入 `dev`（合并提交 `3344300e`，主工作区合并后回归验证通过）**
 >
-> 验证分支：`feat/lx-prompt-arrow-and-layout`
-> 验证基线提交：`917bcfc fix(chat): refine arrow/layout prompts, trim budget, and strengthen tests`（含渲染修复 `357662b`、补充需求 `d5dd425`/`97a083b` 及首轮 `3f1cf01e`）
+> 验证分支：`dev`（合并自 `feat/lx-prompt-arrow-and-layout` `0fa3670b`）
+> 验证基线提交：`3344300e merge: add lx arrow/layout prompts, plain-text diagram rendering, and right-aligned code header`（含 `917bcfc`、`357662b`、`97a083b`、`d5dd425`、`3f1cf01e`）
 > 验证日期：2026-11-23
 > 设计、审查与任务文档：[`design.md`](design.md) / [`review.md`](review.md) / [`task.md`](task.md)
 > 验证工作区：`/Users/yonah/projects/agent/lx-tui/.worktrees/lx-prompt-arrow-and-layout`
@@ -298,7 +298,7 @@
    - V06 中 `Before` 与 `After` 拆成两个独立代码块、未在块内画 `│` + `▼`（但 V08 已正常连绘）。
    这两项均属于 LLM 非确定性排版微差，整体可读性、对齐与 `>` 箭头纪律均已稳定达标，无需继续加长系统提示词以免增加固定 token 成本。
 3. **验证过程注记**：首次带仓库专有词（`user_version` / `PRAGMA integrity_check`）的 V03 与未限范围的 V07 触发了模型主动全仓核查而达到 120s/180s 壳层超时，随后分别改为通用架构提问（V03）与精确行范围调研（V07）顺利跑通；这两次中途会话同样落入 worktree 隔离库并纳入 V09 审计。
-4. **隔离库清理提示**：后续若合并 `feat/lx-prompt-arrow-and-layout` 并删除 `.worktrees/lx-prompt-arrow-and-layout`，请按 `AGENTS.md` 同步删除隔离库 `~/.lx-t-dev/db/worktrees/lx-prompt-arrow-and-layout-ccc760eb/`。
+4. **隔离库清理记录**：已于合并提交 `3344300e` 后停止 `.worktrees/lx-prompt-arrow-and-layout` 下的运行进程，并同步清理 worktree、分支 `feat/lx-prompt-arrow-and-layout` 及隔离库 `~/.lx-t-dev/db/worktrees/lx-prompt-arrow-and-layout-ccc760eb/`。
 
 ---
 

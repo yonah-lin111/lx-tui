@@ -1,6 +1,6 @@
 # Review 报告：lx Agent 提示词优化与 Markdown 代码块头部重排
 
-> Review 分支：`feat/lx-prompt-arrow-and-layout`（基线 `dev` `956503fa`，审查基线提交 `0ac13b39`）
+> Review 分支：`feat/lx-prompt-arrow-and-layout`（基线 `dev` `956503fa`，审查基线 `0ac13b39`，已于 `3344300e` 合并入 `dev`）
 > 工作区：`/Users/yonah/projects/agent/lx-tui/.worktrees/lx-prompt-arrow-and-layout`
 > Review 日期：2026-11-23
 > 对应文档：[`design.md`](design.md) / [`task.md`](task.md) / [`verification.md`](verification.md)
@@ -18,9 +18,9 @@
 | **P1** | P1-2 | `EXPLORER_PROMPT` 缺紧凑宽度/扁平链约束导致超宽与深层嵌套；`BTW_SYSTEM_PROMPT` 共享渲染栈但未同步纯文本 `->` 约束 | `src/chat/agent/prompts.rs`、`src/chat/prompt.rs` | ✅ 已修复（`917bcfc`） |
 | **P2** | P2-1 | `normalize_lang_label` 先 `trim()` 判空后过滤零宽/控制字符，纯零宽语言标签（如 ```` ```\u{200b} ````）不回退 `text` | `src/ui/markdown_render/code_block.rs` | ✅ 已修复（`357662b`） |
 | **P2** | P2-2 | 回归测试缺口与旧测试脱靶（`lx_view.rs:1318` 双击坐标过时、缺 V10/V07/V08/框内标记/极窄 `cols=1..=3,8,None`/增量渲染测试、`prompt/tests.rs` 冗余断言与 `has_cjk` 盲区） | `code_block/tests.rs`、`incremental/tests.rs`、`lx_view.rs`、`prompt/tests.rs`、`agent/tests/mod.rs` | ✅ 已修复（`357662b`、`917bcfc`） |
-| **P3** | P3-1 | `design.md` 第 0–5 节与第 6 节及当前代码自相矛盾（文件数、改 TUI 渲染、围栏代码块、字节预算严重失实） | `docs/feature/lx-prompt-arrow-and-layout/design.md` | ✅ 已修复（本次文档收口） |
-| **P3** | P3-2 | `task.md` 顶部阶段声明与 P0–P3 描述过期，未覆盖 P4–P6 及本轮 Review 修复阶段 | `docs/feature/lx-prompt-arrow-and-layout/task.md` | ✅ 已修复（本次文档收口） |
-| **P3** | P3-3 | `verification.md` 速览与 V09 统计过期（12/21 vs 实测 16/24）、V02–V08 未标历史轮次、V10/V11 未如实反映缺陷 | `docs/feature/lx-prompt-arrow-and-layout/verification.md` | ✅ 已修复（本次文档收口） |
+| **P3** | P3-1 | `design.md` 第 0–5 节与第 6 节及当前代码自相矛盾（文件数、改 TUI 渲染、围栏代码块、字节预算严重失实） | `docs/feature/lx-prompt-arrow-and-layout/design.md` | ✅ 已修复（`0fa3670b`） |
+| **P3** | P3-2 | `task.md` 顶部阶段声明与 P0–P3 描述过期，未覆盖 P4–P6 及本轮 Review 修复阶段 | `docs/feature/lx-prompt-arrow-and-layout/task.md` | ✅ 已修复（`0fa3670b`） |
+| **P3** | P3-3 | `verification.md` 速览与 V09 统计过期（12/21 vs 实测 16/24）、V02–V08 未标历史轮次、V10/V11 未如实反映缺陷 | `docs/feature/lx-prompt-arrow-and-layout/verification.md` | ✅ 已修复（`0fa3670b`） |
 | **P3** | P3-4 | 源码旧头部布局注释残留（`grid.rs:26`、`selection/tests.rs:626`）与标准文档窄宽裁剪阈值描述不精确（`tui-design-requirements.md:50`） | `grid.rs`、`selection/tests.rs`、`tui-design-requirements.md` | ✅ 已修复（`357662b`） |
 
 ---

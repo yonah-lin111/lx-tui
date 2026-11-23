@@ -1,6 +1,6 @@
 # lx Agent 提示词表达优化与 Markdown 代码块渲染改造 — 执行任务清单
 
-> 状态：**已完成（P0–P7 全部执行完毕，含 Review 缺陷修复与实机复验，待用户确认合并入 `dev`）**
+> 状态：**已合并入 `dev`（合并提交 `3344300e`；P0–P7 全部执行完毕并已清理 worktree 与开发分支）**
 > 设计依据：[design.md](design.md) | 审查记录：[review.md](review.md) | 验证报告：[verification.md](verification.md)
 > 阶段划分：P0（设计与审核）-> P1（主 Agent 提示词）-> P2（`explorer` 提示词）-> P3（首轮单测与 CLI 验证）-> P4（补充需求：无围栏纯文本提示词）-> P5（补充需求：代码块头部右对齐重排）-> P6（补充需求复验）-> P7（Review P0–P3 深度修复与收口）
 
@@ -58,4 +58,8 @@
   - 受影响模块全量测试：`rtk cargo test --lib -- ui::markdown_render:: ui::main_content::lx:: event::tests::lx_view chat::prompt:: chat::agent:: chat::transport:: settings::service::subagents`（**1307 passed, 0 failed**）；
   - `rtk cargo fmt --check` 与 `rtk cargo clippy --all-targets -- -D warnings` 全部通过（0 errors）；
   - 重新编译 `./target/debug/lx-tui` 完成 V13 实机复验（`sess-18eab13ec8620a28-0`），全库 16 会话 / 24 段正文保持 0 `►`、0 `&gt;`；
-  - 同步更新 `design.md`、`task.md`、`verification.md` 与 `review.md` 状态为已修复并提交。
+  - 同步更新 `design.md`、`task.md`、`verification.md` 与 `review.md` 状态为已修复并提交（`0fa3670b`）。
+- [x] **合并与清理**：
+  - 将 `feat/lx-prompt-arrow-and-layout` 合并入主工作区 `dev`（`3344300e`，无冲突）；
+  - 在主工作区 `dev` 完成合并后定向单测（`1307 passed, 5 ignored, 0 failed`）、`cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings`（0 errors）；
+  - 停止该 worktree 下的运行进程并移除 `.worktrees/lx-prompt-arrow-and-layout`、分支 `feat/lx-prompt-arrow-and-layout` 及隔离开发库 `~/.lx-t-dev/db/worktrees/lx-prompt-arrow-and-layout-ccc760eb/`。

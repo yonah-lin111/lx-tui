@@ -1,6 +1,6 @@
 # lx Agent 提示词表达优化与 Markdown 代码块渲染改造 — 设计文档
 
-> 状态：**已完成（含 Review P0–P3 全部修复，待用户确认合并入 `dev`）**（在 `.worktrees/lx-prompt-arrow-and-layout` 分支 `feat/lx-prompt-arrow-and-layout` 完成编码、审查修复与全部校验）
+> 状态：**已合并入 `dev`（合并提交 `3344300e`；临时 worktree、开发分支及隔离库已清理）**
 > 参考规范：
 > - `/Users/yonah/projects/company/doc/bp soundbar/AGENTS.md`（链路表达与拓扑图防变形规范）
 > - `docs/standards/code-writing-standards.md`（模型提示词英文约束、12 KiB / 16 KiB 字节预算、UTF-16 2000 码元拆分与 XML 转义约束）
