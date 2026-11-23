@@ -1,6 +1,7 @@
 # LX 请求超时治理、模板字段高亮、右键 Fold 菜单、Todo `@` 面板与列表排版优化：执行任务清单
 
-> 状态：**已完成全部实现、Code Review 修复与验证（位于 `.worktrees/lx-timeout-prompt-highlight-paste-menu-todo-panel`，待用户确认是否合并至 `dev`）**
+> 分支 / 工作区：`feat/lx-timeout-prompt-highlight-paste-menu-todo-panel`（`.worktrees/lx-timeout-prompt-highlight-paste-menu-todo-panel`；已快进合入 `dev` `01e93376`，工作树与分支已移除）
+> 状态：**已合入 `dev`（fast-forward `39365485..01e93376`，2026-11-23）；全部实现、Code Review 修复与验证完成**
 >
 > 关联文档：
 > - 设计方案：`docs/feature/lx-timeout-prompt-highlight-paste-menu-todo-panel/design.md`
@@ -81,3 +82,5 @@
 - [x] `cargo clippy --all-targets -- -D warnings` 通过（0 errors）。
 - [x] 全部受影响模块单元测试通过（**1943 passed, 0 failed**）。
 - [x] CLI 新建 Session 实测通过（`sess-18ea8dd85004ace0-0`，多轮续跑与落库核验通过）。
+- [x] 用户确认后已快进合入 `dev`（`39365485..01e93376`，2026-11-23），合并后 `cargo fmt` / `cargo clippy` / 1943 条受影响单测复验通过。
+- [x] `.worktrees/lx-timeout-prompt-highlight-paste-menu-todo-panel` 工作树、`feat/lx-timeout-prompt-highlight-paste-menu-todo-panel` 分支与隔离开发库已清理。

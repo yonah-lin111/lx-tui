@@ -1,6 +1,7 @@
 # LX 请求超时治理、模板字段高亮、右键 Fold 菜单、Todo `@` 面板与列表排版优化：详细设计方案
 
-> 状态：**已完成全部实现、Code Review 修复与自动化验证（位于 `.worktrees/lx-timeout-prompt-highlight-paste-menu-todo-panel`，待用户确认是否合并至 `dev`）**
+> 分支 / 工作区：`feat/lx-timeout-prompt-highlight-paste-menu-todo-panel`（`.worktrees/lx-timeout-prompt-highlight-paste-menu-todo-panel`；已快进合入 `dev` `01e93376`，工作树与分支已移除）
+> 状态：**已合入 `dev`（fast-forward `39365485..01e93376`，2026-11-23）；全部实现、Code Review 修复与自动化验证完成**
 >
 > 关联文档：
 > - 任务清单：`docs/feature/lx-timeout-prompt-highlight-paste-menu-todo-panel/task.md`

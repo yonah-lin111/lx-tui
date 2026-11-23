@@ -1,8 +1,10 @@
 # 代码审查报告（Review）：LX 超时重试对齐 Codex、模板字段高亮、右键 Fold 菜单、Todo `@` 面板与列表排版优化
 
-> 审查对象：worktree `.worktrees/lx-timeout-prompt-highlight-paste-menu-todo-panel`（分支 `feat/lx-timeout-prompt-highlight-paste-menu-todo-panel`，对比基线 `dev..1da5d331`，覆盖 Track A–E 共 78 个变更文件）
+> 审查对象：worktree `.worktrees/lx-timeout-prompt-highlight-paste-menu-todo-panel`（分支 `feat/lx-timeout-prompt-highlight-paste-menu-todo-panel`，审查基线 `dev..1da5d331`，整改提交 `01e93376`，覆盖 Track A–E 共 85 个变更文件（含本特性文档））
 >
 > 审查状态：**全部 P0–P3 审查项已完成修复与回归验证**（19 项落地修复 + 1 项 `P2-6` 经既有块导航契约复核后保留既有设计）
+>
+> 合并状态：**已快进合入 `dev`（`39365485..01e93376`，2026-11-23），工作树与分支已移除；合并后 `cargo fmt` / `cargo clippy` / 1943 条受影响单测复验通过**。
 >
 > 关联文档：
 > - 设计文档：`docs/feature/lx-timeout-prompt-highlight-paste-menu-todo-panel/design.md`
