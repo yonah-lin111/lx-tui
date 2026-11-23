@@ -17,6 +17,7 @@ use ratatui::style::Style;
 use crate::ui::style;
 
 mod code_block;
+mod diagram;
 mod highlight;
 mod incremental;
 mod inline;
@@ -199,15 +200,15 @@ fn render_blocks(
 
 /// 列表项种类：用于区分无序、有序与任务列表，同级切换列表类型时视作新列表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ListKind {
+pub(super) enum ListKind {
     Bullet,
     Ordered,
     Task,
 }
 
-/// 上一个已产出块的种类（供 `code_chrome == true` 的块间距状态机判定是否插入前导空行）。
+/// 上一个已产出块的种类（供 `code_chrome == true` 的块间距状态机与缩进代码块判定使用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PrevBlock {
+pub(super) enum PrevBlock {
     /// 普通段落或图片行；`in_list` 表示该行是否作为列表项内的缩进续段，`depth` 为其所属列表层级，
     /// `loose` 表示该列表内续段是否由空行（`\n\n`）引导。
     Paragraph {
@@ -424,7 +425,9 @@ fn render_blocks_stateful(
             index += 1;
             continue;
         }
-        if is_indented_code(line, min_indent) {
+        if diagram::can_start_indented_code(state.prev_block, state.saw_blank_line)
+            && is_indented_code(line, min_indent)
+        {
             transition_block(state, PrevBlock::CodeBlock, code_chrome, &mut lines);
             let block_index = state.next_code_block_index;
             state.next_code_block_index += 1;
@@ -497,21 +500,30 @@ fn render_blocks_stateful(
             code_chrome,
             &mut lines,
         );
-        // 普通段落或图片行：行内渲染（若仍处于列表上下文内，续段按当前列表层级的正文列缩进）。
-        let cont_indent = if !in_list {
-            0
+        // 普通段落、纯文本流图/框图或图片行：列表续段保留流图相对树形缩进，闭合框线行直出原样文本。
+        let (line_indent, body) = if !in_list {
+            (0, trimmed)
         } else {
             let hang = state.list_hangs.get(depth).copied().unwrap_or(2);
-            indent(depth).saturating_add(hang)
+            let cont_indent = indent(depth).saturating_add(hang);
+            if diagram::is_diagram_line(trimmed) {
+                let raw_indent = line.len() - line.trim_start_matches(' ').len();
+                let base_content = state.list_content_indents.get(depth).copied().unwrap_or(0);
+                let extra =
+                    u16::try_from(raw_indent.saturating_sub(base_content)).unwrap_or(u16::MAX);
+                (cont_indent.saturating_add(extra), trimmed.trim_start())
+            } else {
+                (cont_indent, trimmed.trim_start())
+            }
         };
-        let body = if cont_indent > 0 {
-            trimmed.trim_start()
-        } else {
-            trimmed
-        };
+        if diagram::is_box_frame_line(body) {
+            lines.push(MdLine::plain(line_indent, body, style::text()));
+            index += 1;
+            continue;
+        }
         if let Some((alt, url)) = image(body) {
             lines.push(MdLine::spans(
-                cont_indent,
+                line_indent,
                 vec![
                     (alt.to_string(), style::text()),
                     (" ".to_string(), style::text()),
@@ -522,7 +534,7 @@ fn render_blocks_stateful(
             continue;
         }
         let (spans, links) = spans_and_links(body);
-        lines.push(MdLine::spans_with_links(cont_indent, spans, links));
+        lines.push(MdLine::spans_with_links(line_indent, spans, links));
         index += 1;
     }
     lines
@@ -574,12 +586,15 @@ fn is_rule(line: &str) -> bool {
     count >= 3
 }
 
-/// 缩进代码块行：4 个以上前导空格且非空（列表项已在调用前按列表处理，走不到这里）。
+/// 缩进代码块行：4 个以上前导空格且非空（列表项与纯文本流图/框线行不算缩进代码）。
 fn is_indented_code(line: &str, min_indent: usize) -> bool {
     let indent = line.len() - line.trim_start_matches(' ').len();
-    // 列表项不算缩进代码：块级分派已优先按列表处理，这里同时兜住 `indented_code` 的
-    // 续行判断——紧跟在代码行后的 `- 子项` 形态的行会提前收尾代码块，不再漏成 `▎ - 子项`。
-    indent >= min_indent && !line.trim().is_empty() && list_item(line).is_none()
+    // 列表项与流图不算缩进代码：块级分派已优先按列表处理，这里同时兜住 `indented_code` 的
+    // 续行判断——紧跟在代码行后的 `- 子项` 或 `├─>` 会提前收尾代码块，不再漏成 `▎ - 子项`。
+    indent >= min_indent
+        && !line.trim().is_empty()
+        && list_item(line).is_none()
+        && !diagram::is_diagram_line(line)
 }
 
 /// 图片 `![alt](url)`。

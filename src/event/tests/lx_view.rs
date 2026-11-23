@@ -1314,8 +1314,10 @@ fn code_block_chrome_double_or_triple_click_does_not_leave_invisible_selection()
     let geom = ui::main_content::lx::content_geom(inner, lx, cache.pane(pane)).expect("geom");
     let mut sessions = HashMap::new();
 
-    // 顶边、语言标签、正文左侧 `▎`：双击不得留下不可见的 Word 选区。
-    for (row, col) in [(0u16, 5u16), (1, 5), (2, 2)] {
+    let lang_col = geom.rect.width.saturating_sub(6);
+    let btn_col = geom.rect.width.saturating_sub(2);
+    // 顶边、右对齐语言标签（`rust`）、复制按钮 `[❐]`、正文左侧 `▎`：双击不得留下不可见的 Word 选区。
+    for (row, col) in [(0u16, 5u16), (1, lang_col), (1, btn_col), (2, 2)] {
         state.selection_click = None;
         let mut dirty = false;
         for _ in 0..2 {
@@ -1352,33 +1354,35 @@ fn code_block_chrome_double_or_triple_click_does_not_leave_invisible_selection()
         );
     }
 
-    // 三击顶边同样不得留下 Line 选区。
-    state.selection_click = None;
-    let mut dirty = false;
-    for _ in 0..3 {
-        let x = geom.rect.x + 5;
-        let y = geom.rect.y;
-        handle_terminal_event(
-            mouse(MouseEventKind::Down(MouseButton::Left), x, y),
-            &mut state,
-            &mut sessions,
-            &geo,
-            &config,
-            &mut cache,
-            &mut dirty,
-        );
-        handle_terminal_event(
-            mouse(MouseEventKind::Up(MouseButton::Left), x, y),
-            &mut state,
-            &mut sessions,
-            &geo,
-            &config,
-            &mut cache,
-            &mut dirty,
+    // 三击顶边、右对齐语言标签与复制按钮同样不得留下 Line 选区。
+    for (row, col) in [(0u16, 5u16), (1, lang_col), (1, btn_col)] {
+        state.selection_click = None;
+        let mut dirty = false;
+        for _ in 0..3 {
+            let x = geom.rect.x + col;
+            let y = geom.rect.y + row;
+            handle_terminal_event(
+                mouse(MouseEventKind::Down(MouseButton::Left), x, y),
+                &mut state,
+                &mut sessions,
+                &geo,
+                &config,
+                &mut cache,
+                &mut dirty,
+            );
+            handle_terminal_event(
+                mouse(MouseEventKind::Up(MouseButton::Left), x, y),
+                &mut state,
+                &mut sessions,
+                &geo,
+                &config,
+                &mut cache,
+                &mut dirty,
+            );
+        }
+        assert!(
+            state.lx_selection.is_none(),
+            "row={row} col={col} 三击装饰区不得留下不可见 Line 选区"
         );
     }
-    assert!(
-        state.lx_selection.is_none(),
-        "三击顶边不得留下不可见 Line 选区"
-    );
 }
