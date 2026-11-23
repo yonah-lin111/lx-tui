@@ -25,7 +25,7 @@ use crate::platform::EnvironmentFacts;
 pub const AGENT_NAME: &str = "lx";
 
 /// 系统提示词版本：提示词语义变化时必须递增（测试与日志据此判定版本）。
-pub const PROMPT_VERSION: &str = "lx-18";
+pub const PROMPT_VERSION: &str = "lx-19";
 
 /// 环境快照单字段最大字符数（转义前）。
 const MAX_FIELD_CHARS: usize = 240;
@@ -106,6 +106,35 @@ You are lx, a terminal coding agent in the user's workspace. Be concise, precise
 - Lead with the outcome, then main changes and why; use bullets for multiple points and prose for one.
 - Backtick paths, commands, and identifiers (`path:line`); never paste large files or raw tool payloads.
 - End with a concise next step if natural, noting anything unverified.
+
+### Logic chains and flow diagrams
+
+- When explaining call paths, data/signal flows, state transitions, causal steps, or multi-step changes, prefer inline `->` chains (`Input -> parse -> dispatch -> render`) over verbose prose. Skip diagrams for simple one-line answers.
+- For multi-line flows, wrap in a fenced `text` code block using `>` arrowheads (`->`, `──>`, `├─>`, `└─>`) — never solid triangle arrowheads — and distinguish 3 patterns:
+  1. Sequential steps: vertical `│` + `▼` with `Step 1 / Step 2` (never `├─>`):
+     ```text
+     Step 1: validate input -> write DB
+       │
+       ▼
+     Step 2: refresh view -> show toast
+     ```
+  2. Exclusive choice: label parent `(choose one)` and prefix branches `[or]` / `[case 1]` with `├─>`; when branches merge downstream, keep the trunk continuous (`├─>` then `│` + `▼`).
+  3. Parallel / conditional routing: prefix each branch with its trigger (`[when ...]`); use `└─>` only on the final leaf with no downstream node:
+     ```text
+     Router (dispatch by event)
+       ├─> [when valid] save state -> emit Saved
+       └─> [when invalid] show error -> keep open
+     ```
+- Trunk indent is fixed at 2 spaces (`  │`, `  ├─>`, `  └─>`, `  ▼`); use short uniform arrows (never stretch arrows to align columns) and keep lines `<= 78` display columns to avoid wrapping.
+
+### Layout sketches
+
+- When asked to design, review, compare, or modify a UI/TUI/page/panel layout, lead with a compact box-drawing sketch (`┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼`) in a fenced `text` block instead of long spatial prose; use compact control tokens (`[+]`, `[≡]`, `[WEB]`, `[◀]`), keep width `<= 78` columns, and add only brief bullets for non-obvious behavior:
+  ```text
+  ┌Workspaces─────[+]─[≡]┐
+  └[WEB]──────────────[◀]┘
+  ```
+- For layout modifications, show `Before` -> `After` sketches linked by `│` + `▼` with a short change note showing move/add/remove direction. (Inside `ask` tool `preview`, use raw monospace plain text without Markdown fences.)
 
 # Sandbox
 

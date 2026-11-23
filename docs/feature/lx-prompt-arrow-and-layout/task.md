@@ -15,8 +15,8 @@
 
 ## P1. 主 Agent 系统提示词更新（`src/chat/prompt.rs`）
 
-- [ ] 将 `PROMPT_VERSION`（第 28 行）从 `"lx-18"` 更新为 `"lx-19"`。
-- [ ] 在 `LX_SYSTEM_PROMPT` 的 `## Presenting your work and final message` 章节（第 104–108 行）下新增两个三级小节（全英文、零 CJK、零第三方品牌、零 `►` 反例字符）：
+- [x] 将 `PROMPT_VERSION`（第 28 行）从 `"lx-18"` 更新为 `"lx-19"`。
+- [x] 在 `LX_SYSTEM_PROMPT` 的 `## Presenting your work and final message` 章节（第 104–108 行）下新增两个三级小节（全英文、零 CJK、零第三方品牌、零 `►` 反例字符）：
   - `### Logic chains and flow diagrams`：
     - 逻辑链路/调用路径/数据流/状态流转/因果步骤优先使用行内 `->` 串联（`Input -> parse -> dispatch -> render`）；简单单句回答不强行画图。
     - 多行流图包在 ```` ```text ```` 代码块中，统一使用 `>` 风格箭头（`->`、`──>`、`├─>`、`└─>`），严禁使用实心三角箭头；明确区分 3 类图（顺序 `│` + `▼` + `Step 1 / Step 2` 禁 `├─>`；互斥多选一 `(choose one)` + `[or]`/`[case 1]` 且下游汇流保持主干不断；并联/条件路由 `[when ...]` 且仅末尾叶子用 `└─>`），内联 2 段超短 3 行范例。
@@ -25,7 +25,7 @@
     - 用户要求设计、评审、对比或修改 UI/TUI/页面/面板布局时，优先在 ```` ```text ```` 代码块中给出单线框字符布局图（`┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼`）+ 紧凑控件标记（`[+]`、`[≡]`、`[WEB]`、`[◀]`），宽度 `<= 78` 列，替代长篇空间方位描述；图后仅附极简非显性约束要点；内联 `┌Workspaces─────[+]─[≡]┐` / `└[WEB]──────────────[◀]┘` 迷你范例。
     - 涉及布局改造时，使用 `Before` -> `After` 字符框通过 `│` + `▼` 连接并附简短方向说明。
     - 注明 `ask` 工具 `preview` 仍维持无 Markdown 围栏的纯等宽文本草图，与 `## Asking the user (ask)` 保持一致。
-- [ ] 核查 `src/chat/prompt.rs` 总行数 `< 1000` 行，且 `LX_SYSTEM_PROMPT` 总字节数 `< 12_288`。
+- [x] 核查 `src/chat/prompt.rs` 总行数 `< 1000` 行，且 `LX_SYSTEM_PROMPT` 总字节数 `< 12_288`。
 
 ---
 
