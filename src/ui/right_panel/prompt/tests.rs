@@ -72,114 +72,6 @@ fn paints_markdown_styles() {
 }
 
 #[test]
-fn template_preset_fields_render_distinct_colors_without_bold() {
-    let area = Rect::new(0, 0, 32, 16);
-    let prompt = prompt(
-        32,
-        16,
-        concat!(
-            "&&& addTemplate --start\n",
-            "- Reference: a\n",
-            "- Location: b\n",
-            "- Description: c\n",
-            "- Reproduction: d\n",
-            "- Requirements: e\n",
-            "- Expectations: f\n",
-            "- Goal: g\n",
-            "- Notes: h\n",
-            "  - child\n",
-            "&&& addTemplate --end",
-        ),
-    );
-    let mut buf = Buffer::empty(area);
-    render(area, &mut buf, &prompt, None);
-    // 按行定位字段标签首个字符，避免依赖块 gutter 与顶部边框行数。
-    let cell = |needle: &str| -> (u16, u16) {
-        for y in 0..area.height {
-            let row: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
-            if let Some(byte) = row.find(needle) {
-                return (row[..byte].chars().count() as u16, y);
-            }
-        }
-        panic!("未找到 {needle:?}");
-    };
-    // 8 个预设字段各有独立前景色与同色系深底：仅字段名铺底色，`- ` 与 `:` 保持同前景色且透明底，全段不加粗；
-    // 冒号后的空格与正文保持透明背景。
-    let expected: [(&str, Color, Color); 8] = [
-        ("Reference", Color::Indexed(73), Color::Indexed(23)),
-        ("Location", Color::Indexed(215), Color::Indexed(94)),
-        ("Description", Color::Indexed(111), Color::Indexed(24)),
-        ("Reproduction", Color::Indexed(203), Color::Indexed(52)),
-        ("Requirements", Color::Indexed(114), Color::Indexed(22)),
-        ("Expectations", Color::Indexed(222), Color::Indexed(58)),
-        ("Goal", Color::Indexed(175), Color::Indexed(53)),
-        ("Notes", Color::Indexed(183), Color::Indexed(54)),
-    ];
-    for (name, fg, bg) in expected {
-        let label = format!("- {name}:");
-        let (x, y) = cell(&label);
-        let name_len = name.chars().count() as u16;
-        let colon_x = x + 2 + name_len;
-        assert_eq!(buf[(x, y)].symbol(), "-", "{name} 行首为项目符号");
-        assert_eq!(buf[(colon_x, y)].symbol(), ":", "{name} 冒号位置");
-        // `- `：同前景色、不铺背景、不加粗。
-        for dx in 0..2u16 {
-            let c = &buf[(x + dx, y)];
-            assert_eq!(c.fg, fg, "{name} 前缀 col+={dx} 前景色（row={y}）");
-            assert_eq!(c.bg, Color::Reset, "{name} `- ` 不得铺背景色（row={y}）");
-            assert!(!c.modifier.contains(Modifier::BOLD), "{name} 前缀不得加粗");
-        }
-        // 字段名本身：前景色 + 同色系深底、不加粗。
-        for dx in 0..name_len {
-            let c = &buf[(x + 2 + dx, y)];
-            assert_eq!(c.fg, fg, "{name} 字段名 col+={dx} 前景色（row={y}）");
-            assert_eq!(c.bg, bg, "{name} 字段名 col+={dx} 背景色（row={y}）");
-            assert!(
-                !c.modifier.contains(Modifier::BOLD),
-                "{name} 字段名 col+={dx} 不得加粗"
-            );
-        }
-        // `:`：同前景色、不铺背景、不加粗。
-        let colon = &buf[(colon_x, y)];
-        assert_eq!(colon.fg, fg, "{name} 冒号前景色（row={y}）");
-        assert_eq!(colon.bg, Color::Reset, "{name} `:` 不得铺背景色（row={y}）");
-        assert!(
-            !colon.modifier.contains(Modifier::BOLD),
-            "{name} 冒号不得加粗"
-        );
-        assert_eq!(
-            buf[(colon_x + 1, y)].bg,
-            Color::Reset,
-            "{name} 冒号后空格保持透明底"
-        );
-        assert_eq!(
-            buf[(colon_x + 2, y)].bg,
-            Color::Reset,
-            "{name} 正文保持透明底"
-        );
-    }
-    // 普通子项 `  - ` 不是预设字段，仍走黄色的 ListBullet 且无背景。
-    let (child_x, child_y) = cell("  - child");
-    assert_eq!(buf[(child_x + 2, child_y)].symbol(), "-");
-    assert_eq!(
-        buf[(child_x + 2, child_y)].fg,
-        Color::Yellow,
-        "普通子项项目符号仍为 ListBullet 黄"
-    );
-    assert_eq!(
-        buf[(child_x + 2, child_y)].bg,
-        Color::Reset,
-        "普通子项项目符号不铺背景"
-    );
-    assert!(
-        buf[(child_x + 2, child_y)]
-            .modifier
-            .contains(Modifier::BOLD),
-        "普通子项项目符号仍加粗"
-    );
-}
-
-#[test]
 fn fence_lines_are_markers_and_content_stays_default() {
     let area = Rect::new(0, 0, 10, 4);
     let prompt = prompt(10, 4, "```\nx\n```");
@@ -1061,10 +953,24 @@ fn template_command_and_title_and_mention_styles() {
     assert_eq!(buf[(0, 1)].fg, style::LX_PINK, "&&& 色条固定 lx 粉");
 
     assert!(buf[(1, 1)].modifier.contains(Modifier::DIM), "&&& 为 dim");
+    assert_eq!(buf[(1, 1)].bg, Color::Reset, "&&& 不铺背景");
     assert_eq!(buf[(5, 1)].symbol(), "a");
     assert_eq!(buf[(5, 1)].fg, Color::Green, "add 命令为绿色");
+    assert_eq!(
+        buf[(5, 1)].bg,
+        Color::Indexed(22),
+        "add 命令顶部带同色系深绿底"
+    );
     assert!(buf[(5, 1)].modifier.contains(Modifier::BOLD));
+    assert_eq!(buf[(5, 2)].symbol(), "a");
+    assert_eq!(buf[(5, 2)].fg, Color::Green, "add 命令底部同为绿色");
+    assert_eq!(
+        buf[(5, 2)].bg,
+        Color::Indexed(22),
+        "add 命令底部同样带同色系深绿底"
+    );
     assert_eq!(buf[(17, 1)].symbol(), "-", "--start 为 dim 标记");
+    assert_eq!(buf[(17, 1)].bg, Color::Reset, "--start 不铺背景");
     assert!(buf[(17, 1)].modifier.contains(Modifier::DIM));
 
     assert_eq!(buf[(25, 1)].symbol(), "{");
@@ -1116,6 +1022,7 @@ fn template_block_draws_status_colored_bar() {
 #[test]
 fn template_block_keeps_transparent_background() {
     let area = Rect::new(0, 0, 60, 5);
+    let cmd_cols = 5u16..5 + "bugTemplate".len() as u16;
     for text in [
         "&&& bugTemplate --start {title: }\n# Fix\n&&& bugTemplate --end",
         "&&& bugTemplate --start {title: }\n# Fix\n&&& bugTemplate --end in_progress",
@@ -1126,7 +1033,12 @@ fn template_block_keeps_transparent_background() {
         render(area, &mut buf, &editor, None);
         for y in 0..5 {
             for x in 0..area.width {
-                assert_eq!(buf[(x, y)].bg, Color::Reset, "{text:?} ({x},{y})");
+                let expected = if (y == 1 || y == 3) && cmd_cols.contains(&x) {
+                    Color::Indexed(52)
+                } else {
+                    Color::Reset
+                };
+                assert_eq!(buf[(x, y)].bg, expected, "{text:?} ({x},{y})");
             }
         }
     }

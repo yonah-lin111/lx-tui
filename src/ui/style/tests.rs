@@ -558,6 +558,46 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
         }
     }
 
+    // 模板块与补充块命令名：全部使用 ANSI 前景 + 同色系深暗 256 色背景 + 加粗，无 truecolor。
+    let command_cases = [
+        (
+            template_command(Some(SlashCommandId::Add)),
+            Color::Green,
+            Color::Indexed(22),
+        ),
+        (
+            template_command(Some(SlashCommandId::Bug)),
+            Color::LightRed,
+            Color::Indexed(52),
+        ),
+        (
+            template_command(Some(SlashCommandId::Refactor)),
+            Color::LightMagenta,
+            Color::Indexed(53),
+        ),
+        (
+            template_command(Some(SlashCommandId::Common)),
+            Color::LightBlue,
+            Color::Indexed(24),
+        ),
+        (
+            template_command(Some(SlashCommandId::Style)),
+            Color::Magenta,
+            Color::Indexed(54),
+        ),
+        (
+            template_command(None),
+            Color::LightMagenta,
+            Color::Indexed(53),
+        ),
+        (supple_command(), Color::LightMagenta, Color::Indexed(53)),
+    ];
+    for (style, expected_fg, expected_bg) in command_cases {
+        assert_eq!(style.fg, Some(expected_fg));
+        assert_eq!(style.bg, Some(expected_bg));
+        assert!(style.add_modifier.contains(Modifier::BOLD));
+    }
+
     // 两边独立：编辑侧不得出现 GitHub Dark 的任意 truecolor；阅读侧不得回到 ANSI 槽位。
     let editor = [
         markdown_heading(),

@@ -651,17 +651,18 @@ pub fn template_marker() -> Style {
     muted()
 }
 
-/// 模板块命令名：按业务分色并加粗；未知命令用通用紫。
+/// 模板块命令名（起止两行的 `addTemplate` / `bugTemplate` / 自定义模板名）：
+/// 按业务分色、加粗并配以同色系深暗 ANSI-256 背景。
 pub fn template_command(id: Option<SlashCommandId>) -> Style {
-    let color = match id {
-        Some(SlashCommandId::Add) => Color::Green,
-        Some(SlashCommandId::Bug) => Color::LightRed,
-        Some(SlashCommandId::Refactor) => Color::LightMagenta,
-        Some(SlashCommandId::Common) => Color::LightBlue,
-        Some(SlashCommandId::Style) => Color::Magenta,
-        None => Color::LightMagenta,
+    let (fg, bg) = match id {
+        Some(SlashCommandId::Add) => (Color::Green, Color::Indexed(22)),
+        Some(SlashCommandId::Bug) => (Color::LightRed, Color::Indexed(52)),
+        Some(SlashCommandId::Refactor) => (Color::LightMagenta, Color::Indexed(53)),
+        Some(SlashCommandId::Common) => (Color::LightBlue, Color::Indexed(24)),
+        Some(SlashCommandId::Style) => (Color::Magenta, Color::Indexed(54)),
+        None => (Color::LightMagenta, Color::Indexed(53)),
     };
-    Style::default().fg(color).add_modifier(Modifier::BOLD)
+    Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
 }
 
 /// 模板块标题占位符 `{title: …}`：Cyan 下划线（与状态标签色、@ 提及黄区分）。
