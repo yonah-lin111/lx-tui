@@ -8,7 +8,7 @@ use crate::ui::{style, text};
 
 use super::super::super::Grid;
 use super::super::{StepKind, StepMark, truncate_with_ellipsis};
-use super::{MAX_FALLBACK_PARSE_BYTES, TEXT_SAMPLE_CHARS, file_summary, subagent};
+use super::{MAX_FALLBACK_PARSE_BYTES, TEXT_SAMPLE_CHARS, file_summary, hybrid, subagent};
 
 /// 行内一段着色文本。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,7 +90,7 @@ pub(in crate::ui::main_content::lx::history) fn verb_label(call: &ToolCallView) 
             | "close_agent" | "list_agents" | "cancel_agent_input" => {
                 subagent::verb(&call.name).to_string()
             }
-            crate::chat::hybrid::HYBRID_TOOL_NAME => text::VERB_TOOL_HYBRID_GENERIC.to_string(),
+            crate::chat::hybrid::HYBRID_TOOL_NAME => hybrid::verb_for_call(call).to_string(),
             name if crate::mcp::is_mcp_or_resource_tool(name) => a::VERB_MCP.to_string(),
             _ => single_line(&call.name, TEXT_SAMPLE_CHARS),
         },
