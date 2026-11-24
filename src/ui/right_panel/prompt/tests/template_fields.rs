@@ -265,7 +265,7 @@ fn selection_over_template_field_preserves_fg_with_transparent_bg_and_reversed()
 #[test]
 fn template_and_supple_commands_render_without_bg_on_both_start_and_end_lines() {
     let cases: [(&str, &str, Color); 7] = [
-        ("&&&", "addTemplate", Color::Indexed(120)),
+        ("&&&", "addTemplate", Color::Indexed(71)),
         ("&&&", "bugTemplate", Color::Indexed(210)),
         ("&&&", "refactorTemplate", Color::Indexed(213)),
         ("&&&", "commonTemplate", Color::Indexed(75)),
@@ -324,7 +324,7 @@ fn selection_over_template_and_supple_commands_preserves_fg_with_transparent_bg_
         (
             "&&& addTemplate --start\n&&& addTemplate --end",
             "addTemplate",
-            Color::Indexed(120),
+            Color::Indexed(71),
         ),
         (
             "+++ supplement --start\n+++ supplement --end",
@@ -516,7 +516,7 @@ fn template_block_removes_syntax_bg_while_keeping_pasted_chip_bg() {
     // 模板块命令、补充块命令与预设字段均保持各自前景色且透明底。
     let (add_x, add_y) = find_text_in_buffer(&buf, area, "addTemplate");
     for dx in 0.."addTemplate".len() as u16 {
-        assert_eq!(buf[(add_x + dx, add_y)].fg, Color::Indexed(120));
+        assert_eq!(buf[(add_x + dx, add_y)].fg, Color::Indexed(71));
         assert_eq!(buf[(add_x + dx, add_y)].bg, Color::Reset);
     }
     let (loc_x, loc_y) = find_text_in_buffer(&buf, area, "- Location:");

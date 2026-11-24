@@ -955,14 +955,14 @@ fn template_command_and_title_and_mention_styles() {
     assert!(buf[(1, 1)].modifier.contains(Modifier::DIM), "&&& 为 dim");
     assert_eq!(buf[(1, 1)].bg, Color::Reset, "&&& 不铺背景");
     assert_eq!(buf[(5, 1)].symbol(), "a");
-    assert_eq!(buf[(5, 1)].fg, Color::Indexed(120), "add 命令为亮绿 120");
+    assert_eq!(buf[(5, 1)].fg, Color::Indexed(71), "add 命令为暗绿 71");
     assert_eq!(buf[(5, 1)].bg, Color::Reset, "add 命令顶部不铺背景");
     assert!(buf[(5, 1)].modifier.contains(Modifier::BOLD));
     assert_eq!(buf[(5, 2)].symbol(), "a");
     assert_eq!(
         buf[(5, 2)].fg,
-        Color::Indexed(120),
-        "add 命令底部同为亮绿 120"
+        Color::Indexed(71),
+        "add 命令底部同为暗绿 71"
     );
     assert_eq!(buf[(5, 2)].bg, Color::Reset, "add 命令底部同样不铺背景");
     assert_eq!(buf[(17, 1)].symbol(), "-", "--start 为 dim 标记");

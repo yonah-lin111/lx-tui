@@ -549,7 +549,7 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
         (
             "Add",
             template_command(Some(SlashCommandId::Add)),
-            Color::Indexed(120),
+            Color::Indexed(71),
         ),
         (
             "Bug",

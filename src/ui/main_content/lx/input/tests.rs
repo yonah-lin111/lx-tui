@@ -560,13 +560,13 @@ fn lx_input_renders_template_command_and_field_without_bg() {
     let supple_start_y = input.y + 5;
     let supple_end_y = input.y + 6;
 
-    // 起始行与结束行：`addTemplate` 保留亮绿前景并加粗，整行透明不铺底色。
+    // 起始行与结束行：`addTemplate` 保留暗绿前景并加粗，整行透明不铺底色。
     let cmd_x = content_x + 4;
     let cmd_len = "addTemplate".len() as u16;
     for y in [start_y, end_y] {
         for x in cmd_x..cmd_x + cmd_len {
             let cell = &buf[(x, y)];
-            assert_eq!(cell.fg, Color::Indexed(120), "命令前景 ({x},{y})");
+            assert_eq!(cell.fg, Color::Indexed(71), "命令前景 ({x},{y})");
             assert_eq!(cell.bg, Color::Reset, "命令不铺背景 ({x},{y})");
             assert!(cell.modifier.contains(Modifier::BOLD), "命令加粗 ({x},{y})");
         }

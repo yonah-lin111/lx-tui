@@ -656,7 +656,7 @@ pub fn template_marker() -> Style {
 /// （`Refactor` / 自定义 `None` / `supple_command` 互不撞色）。
 pub fn template_command(id: Option<SlashCommandId>) -> Style {
     let fg = match id {
-        Some(SlashCommandId::Add) => Color::Indexed(120),
+        Some(SlashCommandId::Add) => Color::Indexed(71),
         Some(SlashCommandId::Bug) => Color::Indexed(210),
         Some(SlashCommandId::Refactor) => Color::Indexed(213),
         Some(SlashCommandId::Common) => Color::Indexed(75),
