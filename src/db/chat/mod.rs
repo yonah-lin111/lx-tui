@@ -8,6 +8,7 @@ pub mod btw;
 mod compact;
 mod finish;
 mod fork;
+mod hybrid;
 mod model_switch;
 mod process;
 mod recap;
@@ -31,6 +32,7 @@ pub use compact::{
     CompactKind, CompactRevert,
 };
 pub use fork::{ForkedChatSession, copy_session_images};
+pub use hybrid::ExternalRunRecord;
 pub use model_switch::{ModelSwitchCommit, ModelSwitchRecord};
 pub use process::{NewProcess, OutputSnapshot, ProcessFinish, ProcessRecord};
 pub use recap::{MessageRecap, RecapCommit};

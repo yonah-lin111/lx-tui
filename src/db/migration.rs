@@ -310,6 +310,19 @@ impl Database {
         if version < 38 {
             self.migrate_v38_todo_workspace()?;
         }
+        if version < 39 {
+            self.migrate_v39_hybrid_external()?;
+        }
+        Ok(())
+    }
+
+    /// v39：新增 Hybrid 外部 Agent 运行实例表 `agent_external_run`（只增表，幂等安全）。
+    fn migrate_v39_hybrid_external(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(SCHEMA_V39_HYBRID_EXTERNAL)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 39)?;
+        transaction.commit()?;
         Ok(())
     }
 

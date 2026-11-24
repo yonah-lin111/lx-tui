@@ -124,8 +124,10 @@ fn fresh_db_creates_v38_todo_workspace_schema_and_indexes() {
     let dir = path.parent().expect("parent").to_path_buf();
 
     let database = Database::open(&path).expect("open fresh v38");
-    assert_eq!(SCHEMA_VERSION, 38);
-    assert_eq!(SCHEMA_VERSION_FOR_TESTS, 38);
+    const {
+        assert!(SCHEMA_VERSION >= 38);
+    }
+    assert_eq!(SCHEMA_VERSION, SCHEMA_VERSION_FOR_TESTS);
     assert_v38_todo_schema(&database);
     assert_db_healthy(&database);
 
