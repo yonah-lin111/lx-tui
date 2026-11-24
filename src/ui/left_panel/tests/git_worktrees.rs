@@ -232,7 +232,7 @@ fn workspace_drop_index_on_unopened_worktree_targets_group_not_duplicate_main() 
 }
 
 #[test]
-fn opened_git_worktree_connectors_and_names_use_non_bold_cyan() {
+fn opened_git_worktree_connectors_stay_muted_and_names_use_non_bold_cyan() {
     let mut state = AppState::demo();
     state.workspaces[0].name = "main".to_string();
     state.workspaces[0].cwd = Some(PathBuf::from("/repo"));
@@ -266,24 +266,52 @@ fn opened_git_worktree_connectors_and_names_use_non_bold_cyan() {
             .chars()
             .count() as u16;
         let name_x = line[..line.find(name).expect("name col")].chars().count() as u16;
-        for x in [conn_x, name_x] {
-            let cell = &buf[(x, y)];
-            assert_eq!(cell.fg, Color::Cyan, "row {offset} col {x} should be cyan");
-            assert!(
-                !cell.modifier.contains(Modifier::BOLD),
-                "row {offset} col {x} must not be bold"
-            );
-        }
+        let conn_cell = &buf[(conn_x, y)];
+        assert_eq!(
+            conn_cell.fg,
+            Color::Reset,
+            "row {offset} connector should stay muted"
+        );
+        assert!(
+            conn_cell.modifier.contains(Modifier::DIM),
+            "row {offset} connector should be dim"
+        );
+        assert!(
+            !conn_cell.modifier.contains(Modifier::BOLD),
+            "row {offset} connector must not be bold"
+        );
+
+        let name_cell = &buf[(name_x, y)];
+        assert_eq!(
+            name_cell.fg,
+            Color::Cyan,
+            "row {offset} name should be cyan"
+        );
+        assert!(
+            !name_cell.modifier.contains(Modifier::BOLD),
+            "row {offset} name must not be bold"
+        );
     }
 
-    // Hover keeps Cyan foreground and adds selection background.
+    // Hover keeps muted connector foreground and Cyan name foreground, adding selection background.
     state.workspace_hover = Some(1);
     let hovered = render_buffer(&state);
     let feat_y = parent_row + 1;
+    let feat_conn_x = lines[feat_y as usize]
+        [..lines[feat_y as usize].find('├').expect("feat conn col")]
+        .chars()
+        .count() as u16;
     let feat_name_x = lines[feat_y as usize]
         [..lines[feat_y as usize].find("feature/x").expect("feat col")]
         .chars()
         .count() as u16;
+    assert_eq!(hovered[(feat_conn_x, feat_y)].fg, Color::Reset);
+    assert!(
+        hovered[(feat_conn_x, feat_y)]
+            .modifier
+            .contains(Modifier::DIM)
+    );
+    assert_eq!(hovered[(feat_conn_x, feat_y)].bg, Color::Indexed(240));
     assert_eq!(hovered[(feat_name_x, feat_y)].fg, Color::Cyan);
     assert_eq!(hovered[(feat_name_x, feat_y)].bg, Color::Indexed(240));
 

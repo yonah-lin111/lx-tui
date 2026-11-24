@@ -130,8 +130,12 @@ static TOOLS: [ToolSpec; 18] = [
          when a user preference really decides the outcome and the workspace cannot answer \
          it. Each question has 0-4 options (recommended first) plus automatic free-form \
          input; `multi_select` allows several choices. Optional `preview` is a plain-text \
-         monospace sketch rendered verbatim (useful for layout/design choices). The result \
-         is `{\"answers\":{\"<id>\":{\"answers\":[...]}}}`. Do not ask permission questions.",
+         monospace sketch (useful for layout/design choices) without Markdown code fences \
+         (never wrap in ```): keep lines <= 78 cols, close boxes cleanly with light \
+         box-drawing chars (`┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼`), never mix ASCII `|` with `│`, and \
+         use ASCII tokens (`[+]`, `[v]`, `[x]`, `[ ]`, `[R]`) instead of ambiguous-width \
+         symbols. The result is `{\"answers\":{\"<id>\":{\"answers\":[...]}}}`. Do not ask \
+         permission questions.",
         ask_parameters,
     ),
     ToolSpec::new(
@@ -668,7 +672,7 @@ fn ask_parameters() -> Value {
                                     "preview": {
                                         "type": "string",
                                         "description": format!(
-                                            "Optional plain-text monospace sketch (layout/diagram). Rendered verbatim; max {MAX_ASK_PREVIEW_BYTES} bytes, {MAX_ASK_PREVIEW_LINES} lines, {MAX_ASK_PREVIEW_LINE_CHARS} chars per line."
+                                            "Optional plain-text monospace sketch (layout/diagram) without Markdown code fences (NEVER wrap in ```). Keep <= 78 cols; use light box-drawing chars (┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼) closed to exact column width, never mix ASCII | with │, keep interiors plain text, and avoid ambiguous-width symbols (use ASCII tokens like [+], [v], [x], [ ], [R]). Limits: max {MAX_ASK_PREVIEW_BYTES} bytes, {MAX_ASK_PREVIEW_LINES} lines, {MAX_ASK_PREVIEW_LINE_CHARS} chars per line."
                                         )
                                     }
                                 },

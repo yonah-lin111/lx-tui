@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::chat::events::{
     ChatDelta, ChatRequest, ChatTurn, MAX_TOOL_ARGUMENTS_BYTES, ModelItem, ModelStepStop, PartKind,
-    StopReason, TOOL_ARGUMENTS_INVALID_CODE, TOOL_ARGUMENTS_TOO_LARGE_CODE,
+    StopReason, TOOL_ARGUMENTS_TOO_LARGE_CODE,
 };
 use crate::chat::transport::tools::{TOOL_INPUT_TRUNCATED_CODE, TOOL_PROTOCOL_ERROR_CODE};
 
@@ -682,24 +682,47 @@ fn input_json_delta_on_non_tool_block_is_protocol_error() {
     assert!(error.contains(TOOL_PROTOCOL_ERROR_CODE), "{error}");
 }
 
-/// 半截 JSON：content_block_stop 时校验失败（不发 Ended）。
+/// 协议闭合时畸形 JSON：`content_block_stop` 不杀流，透传 `ToolInputEnded` 交由 `agent_loop` 自纠；
+/// 若是双重序列化 / 代码围栏包装的合法对象则无损修复。
 #[test]
-fn malformed_tool_arguments_fail_with_invalid_code() {
+fn malformed_tool_arguments_defer_on_block_stop_and_wrapped_json_normalizes() {
     let mut decoder = Decoder::default();
-    decoder
-        .decode_frame(
+    let deltas = decode_all(
+        &mut decoder,
+        &[
             r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_a","name":"read","input":{}}}"#,
-        )
-        .expect("start frame");
-    decoder
-        .decode_frame(
             r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}"#,
-        )
-        .expect("delta frame");
-    let error = decoder
-        .decode_frame(r#"{"type":"content_block_stop","index":0}"#)
-        .expect_err("half json rejected");
-    assert!(error.contains(TOOL_ARGUMENTS_INVALID_CODE), "{error}");
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#,
+            r#"{"type":"message_stop"}"#,
+        ],
+    );
+    assert_eq!(
+        trace(&deltas),
+        vec![
+            "started:toolu_a:read:0".to_string(),
+            "delta:toolu_a:{\"path\":".to_string(),
+            "ended:toolu_a:{\"path\":".to_string(),
+            "response:ToolCalls".to_string(),
+            "finished:complete".to_string(),
+        ]
+    );
+
+    let mut wrapped = Decoder::default();
+    let deltas = decode_all(
+        &mut wrapped,
+        &[
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_b","name":"read","input":{}}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\"{\\\"path\\\":\\\"a.rs\\\"}\""}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#,
+            r#"{"type":"message_stop"}"#,
+        ],
+    );
+    assert!(deltas.contains(&ChatDelta::ToolInputEnded {
+        call_id: "toolu_b".into(),
+        arguments_json: r#"{"path":"a.rs"}"#.into(),
+    }));
 }
 
 /// 参数超限：立即失败，不进入结束阶段。
@@ -1106,4 +1129,53 @@ fn cache_control_marks_system_instructions_and_skips_empty_blocks() {
         !built.body.contains("cache_control"),
         "空 system 与空文本消息不得加 cache_control"
     );
+}
+
+/// P0-2：`stop_reason="max_tokens"` 在工具调用阶段打断时，闭合剩余开放 block（含空串）
+/// 并发 `ResponseFinished{TruncatedToolCalls}`；无工具调用时仍发 `Final`。
+#[test]
+fn max_tokens_with_tool_calls_emits_truncated_tool_calls_and_without_calls_emits_final() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_done","name":"read","input":{}}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"a.rs\"}"}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_cut","name":"write","input":{}}}"#,
+            r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"b"}}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#,
+            r#"{"type":"message_stop"}"#,
+        ],
+    );
+    assert_eq!(
+        trace(&deltas),
+        vec![
+            "started:toolu_done:read:0".to_string(),
+            "delta:toolu_done:{\"path\":\"a.rs\"}".to_string(),
+            "ended:toolu_done:{\"path\":\"a.rs\"}".to_string(),
+            "started:toolu_cut:write:1".to_string(),
+            "delta:toolu_cut:{\"path\":\"b".to_string(),
+            "ended:toolu_cut:{\"path\":\"b".to_string(),
+            "response:TruncatedToolCalls".to_string(),
+            "finished:complete".to_string(),
+        ]
+    );
+    assert!(!decoder.has_open_tool_input());
+
+    // 无工具调用时的 `max_tokens` 仍按 `Final` 收尾。
+    let mut text_only = Decoder::default();
+    let deltas = decode_all(
+        &mut text_only,
+        &[
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"text"}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#,
+            r#"{"type":"message_stop"}"#,
+        ],
+    );
+    assert!(deltas.contains(&ChatDelta::ResponseFinished {
+        stop: ModelStepStop::Final
+    }));
 }

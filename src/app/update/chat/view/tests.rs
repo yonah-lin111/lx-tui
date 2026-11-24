@@ -801,3 +801,46 @@ fn view_map_roundtrip_preserves_turn_context_and_model_output() {
         Some("1: hello")
     );
 }
+
+/// P2-1：失败的 `wait_agent` / `list_agents` / `web_search` 带 `{"tool":"error",...}` 时，
+/// `/resume` 不得回退 `from_arguments("{}")` 生成虚假默认详情树（与实时失败卡片一致）。
+#[test]
+fn failed_subagent_and_web_search_error_records_do_not_synthesize_argument_details() {
+    let models = ModelsSnapshot::default();
+    let error_json =
+        r#"{"tool":"error","code":"invalid_arguments","message":"Malformed JSON","changes":[]}"#;
+    for (idx, name) in ["wait_agent", "list_agents", "web_search"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut record = tool(idx as i64, &format!("c-{idx}"), name, "failed");
+        record.arguments_json = "{}".into();
+        record.result_json = Some(error_json.into());
+        record.error_text = Some("Malformed JSON in tool arguments".into());
+        let view = view_message_of(&message(Vec::new(), vec![record]), &models);
+        let call = view.tool(&format!("c-{idx}")).expect("tool view");
+        assert_eq!(call.status, ToolStatus::Failed);
+        assert!(
+            call.detail.is_none(),
+            "{name} 通用错误结果不得回退参数兜底构造虚假 detail: {:?}",
+            call.detail
+        );
+        assert_eq!(
+            call.error.as_deref(),
+            Some("Malformed JSON in tool arguments")
+        );
+    }
+
+    // 部分变更失败的 edit 仍保留 FileDiffDetailView。
+    let mut failed_edit = tool(3, "c-edit", "edit", "failed");
+    failed_edit.arguments_json = "{}".into();
+    failed_edit.result_json = Some(
+        r#"{"tool":"error","code":"patch_invalid","message":"bad hunk","changes":[{"path":"a.rs","added":1,"removed":0,"kind":"updated"}]}"#.into(),
+    );
+    failed_edit.error_text = Some("bad hunk".into());
+    let view = view_message_of(&message(Vec::new(), vec![failed_edit]), &models);
+    assert!(matches!(
+        view.tool("c-edit").and_then(|c| c.detail.as_deref()),
+        Some(ToolDetailView::File(_))
+    ));
+}

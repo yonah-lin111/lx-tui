@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::chat::events::{
     ChatDelta, ChatRequest, ChatTurn, MAX_TOOL_ARGUMENTS_BYTES, ModelItem, ModelStepStop, PartKind,
-    StopReason, TOOL_ARGUMENTS_INVALID_CODE, TOOL_ARGUMENTS_TOO_LARGE_CODE,
+    StopReason, TOOL_ARGUMENTS_TOO_LARGE_CODE,
 };
 use crate::chat::transport::tools::{TOOL_INPUT_TRUNCATED_CODE, TOOL_PROTOCOL_ERROR_CODE};
 
@@ -739,16 +739,148 @@ fn late_id_still_emits_started_once_with_buffered_arguments() {
     );
 }
 
-/// 非法 JSON 参数：不发 Ended、不产生可执行调用，按参数错误失败。
+/// 协议闭合时的畸形 JSON 参数：不杀流，发出 `ToolInputEnded` + `ResponseFinished{ToolCalls}`
+/// 交由 `agent_loop` 结算为工具级错误并自纠。
 #[test]
-fn malformed_arguments_fail_with_invalid_code() {
+fn malformed_arguments_are_deferred_to_tool_input_ended() {
     let mut decoder = Decoder::default();
-    let error = decoder
-        .decode_frame(
+    let deltas = decode_frames(
+        &mut decoder,
+        &[
             r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"read","arguments":"{\"path\":"}}]},"finish_reason":"tool_calls"}]}"#,
-        )
-        .expect_err("half json rejected");
-    assert!(error.contains(TOOL_ARGUMENTS_INVALID_CODE), "{error}");
+        ],
+    );
+    assert_eq!(
+        tool_trace(&deltas),
+        vec![
+            "started:call_a:read:0".to_string(),
+            "delta:call_a:{\"path\":".to_string(),
+            "ended:call_a:{\"path\":".to_string(),
+            "response:ToolCalls".to_string(),
+        ]
+    );
+    assert!(decoder.has_completion());
+    assert!(!decoder.has_open_tool_input());
+}
+
+/// 复现 `sess-18eadd7380ad75a8-0`：流式拼接出完整参数对象后，末帧（`finish_reason="tool_calls"`）
+/// 兼容网关再次重发同一份完整 `arguments` 对象，必须幂等去重而不拼成 `{...}{...}`。
+#[test]
+fn duplicate_final_snapshot_on_tool_calls_finish_does_not_concatenate() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_frames(
+        &mut decoder,
+        &[
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":""}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"src/lib.rs\"}"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read","arguments":"{\"path\":\"src/lib.rs\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+        ],
+    );
+    assert_eq!(
+        tool_trace(&deltas),
+        vec![
+            "started:call_1:read:0".to_string(),
+            "delta:call_1:{\"path\":".to_string(),
+            "delta:call_1:\"src/lib.rs\"}".to_string(),
+            "ended:call_1:{\"path\":\"src/lib.rs\"}".to_string(),
+            "response:ToolCalls".to_string(),
+        ]
+    );
+}
+
+/// 兼容端点在流末重发完整累计前缀快照（`{"path":` -> `{"path":"a.rs"}`）：流中照常拼接，闭合时恢复完整快照。
+#[test]
+fn cumulative_prefix_snapshot_resend_emits_tail_and_single_ended() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_frames(
+        &mut decoder,
+        &[
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read","arguments":"{\"path\":"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\"a.rs\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+        ],
+    );
+    assert_eq!(
+        tool_trace(&deltas),
+        vec![
+            "started:call_1:read:0".to_string(),
+            "delta:call_1:{\"path\":".to_string(),
+            "delta:call_1:{\"path\":\"a.rs\"}".to_string(),
+            "ended:call_1:{\"path\":\"a.rs\"}".to_string(),
+            "response:ToolCalls".to_string(),
+        ]
+    );
+}
+
+/// P0-1：合法嵌套 JSON（`{"filter":` + `{"filter":true}` + `}`）不被累计前缀快照逻辑误覆写。
+#[test]
+fn nested_json_with_matching_prefix_is_not_corrupted() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_frames(
+        &mut decoder,
+        &[
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_nest","function":{"name":"search","arguments":"{\"filter\":"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"filter\":true}"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}"#,
+        ],
+    );
+    assert_eq!(
+        tool_trace(&deltas),
+        vec![
+            "started:call_nest:search:0".to_string(),
+            "delta:call_nest:{\"filter\":".to_string(),
+            "delta:call_nest:{\"filter\":true}".to_string(),
+            "delta:call_nest:}".to_string(),
+            "ended:call_nest:{\"filter\":{\"filter\":true}}".to_string(),
+            "response:ToolCalls".to_string(),
+        ]
+    );
+}
+
+/// `finish_reason="length"` 且存在未闭合工具调用：闭合调用并发 `ResponseFinished{TruncatedToolCalls}`
+/// 交由 `agent_loop` 零 IO 结算（不按协议崩溃杀轮、也不按正常 `ToolCalls` 执行）。
+#[test]
+fn length_finish_with_open_tool_calls_closes_calls_for_recovery() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_frames(
+        &mut decoder,
+        &[
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_len","function":{"name":"write","arguments":"{\"path\":\"a.txt\",\"content\":\"cut"}}]},"finish_reason":"length"}]}"#,
+        ],
+    );
+    assert_eq!(
+        tool_trace(&deltas),
+        vec![
+            "started:call_len:write:0".to_string(),
+            "delta:call_len:{\"path\":\"a.txt\",\"content\":\"cut".to_string(),
+            "ended:call_len:{\"path\":\"a.txt\",\"content\":\"cut".to_string(),
+            "response:TruncatedToolCalls".to_string(),
+        ]
+    );
+    assert!(decoder.has_completion());
+    assert!(!decoder.has_open_tool_input());
+}
+
+/// P0-2：`finish_reason="length"` 且零参数工具尚未吐出任何参数时保留空串（绝不伪造 `{}` 执行）。
+#[test]
+fn length_finish_with_empty_tool_arguments_preserves_empty_string() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_frames(
+        &mut decoder,
+        &[
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_zero","function":{"name":"curr_time","arguments":""}}]},"finish_reason":"length"}]}"#,
+        ],
+    );
+    assert_eq!(
+        tool_trace(&deltas),
+        vec![
+            "started:call_zero:curr_time:0".to_string(),
+            "ended:call_zero:".to_string(),
+            "response:TruncatedToolCalls".to_string(),
+        ]
+    );
+    assert!(decoder.has_completion());
+    assert!(!decoder.has_open_tool_input());
 }
 
 /// 半截参数继续累计超过上限：立即报超限错误码。

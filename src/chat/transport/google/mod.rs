@@ -27,14 +27,12 @@ use serde_json::{Value, json};
 
 use super::super::transport::tools::{
     HistoryBlock, Role, ToolCallBuffer, arguments_string, google_tools, history_blocks,
-    protocol_error,
+    normalize_or_defer_arguments, protocol_error,
 };
 use super::{
     StreamDecoder, TransportRequest, json_i64, json_str, reasoning_delta, segments_to_deltas,
 };
-use crate::chat::events::{
-    ChatDelta, ChatRequest, ModelStepStop, StopReason, TOOL_ARGUMENTS_INVALID_CODE,
-};
+use crate::chat::events::{ChatDelta, ChatRequest, ModelStepStop, StopReason};
 use crate::chat::thinking::TagSplitter;
 
 /// Gemini API 基础 URL。
@@ -375,13 +373,9 @@ impl Decoder {
             .and_then(Value::as_str)
             .filter(|name| !name.is_empty())
             .ok_or_else(|| protocol_error("functionCall without name"))?;
-        // Gemini 的 `functionCall.args` 是 JSON 对象；缺省按空对象处理，非对象即协议错误。
+        // Gemini 的 `functionCall.args` 缺省按空对象处理；若是非对象（含双重编码字符串），
+        // 统一序列化后交由 `normalize_or_defer_arguments` 解包或延迟到工具结算层自纠。
         let args = call.get("args").cloned().unwrap_or_else(|| json!({}));
-        if !args.is_object() {
-            return Err(format!(
-                "{TOOL_ARGUMENTS_INVALID_CODE}: functionCall args of {name} are not a JSON object"
-            ));
-        }
         let arguments_json = arguments_string(&args)?;
         let key = (candidate, part, name.to_string(), arguments_json.clone());
         // 累计快照重复给同一 functionCall：只执行一次。
@@ -399,7 +393,7 @@ impl Decoder {
         else {
             return Ok(());
         };
-        validate_arguments(&arguments_json)?;
+        let arguments_json = normalize_or_defer_arguments(&call_id, arguments_json);
         out.push(ChatDelta::ToolInputStarted {
             call_id: call_id.clone(),
             name: name.to_string(),
@@ -538,13 +532,6 @@ impl StreamDecoder for Decoder {
     fn has_open_tool_input(&self) -> bool {
         self.calls.has_open()
     }
-}
-
-/// 校验完整参数是合法 JSON。
-fn validate_arguments(arguments_json: &str) -> Result<(), String> {
-    serde_json::from_str::<Value>(arguments_json)
-        .map(|_| ())
-        .map_err(|_| format!("{TOOL_ARGUMENTS_INVALID_CODE}: malformed tool arguments"))
 }
 
 /// 截断稳定错误码。

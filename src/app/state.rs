@@ -761,9 +761,7 @@ impl AppState {
 
     /// 窗格所属工作区的工作目录；PTY 启动目录、git 查询与 agent 工具根依据。
     pub fn workspace_cwd_for_pane(&self, id: PaneId) -> Option<PathBuf> {
-        self.workspaces
-            .iter()
-            .find(|workspace| workspace.tabs.iter().any(|tab| tab.pane(id).is_some()))
+        self.workspace_for_pane(id)
             .and_then(|workspace| workspace.cwd.clone())
     }
 
@@ -773,9 +771,7 @@ impl AppState {
     /// **只用于 DB 键**：agent 执行 cwd 仍是 [`Self::workspace_cwd_for_pane`]，
     /// 否则在 worktree 里发的消息会把文件改到主 checkout。
     pub fn chat_session_key_for_pane(&self, id: PaneId) -> Option<PathBuf> {
-        self.workspaces
-            .iter()
-            .find(|workspace| workspace.tabs.iter().any(|tab| tab.pane(id).is_some()))
+        self.workspace_for_pane(id)
             .and_then(|workspace| workspace.repo_key())
             .map(Path::to_path_buf)
     }

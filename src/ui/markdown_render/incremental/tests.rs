@@ -249,3 +249,18 @@ Done.\n";
         assert_equivalent(sample, width);
     }
 }
+
+/// P1-1：裸框图含空左边框 `│`/`║` 时，在任意字节边界下流式增量与全量渲染严格一致。
+#[test]
+fn bare_box_diagrams_with_empty_bars_match_full_render_incrementally() {
+    for sample in [
+        "┌──────┐\n│\nplain\n└──────┘\n",
+        "┌──────┐\n│ foo\n│\nplain\n└──────┘\n",
+        "┌──────┐\n│\n│\n└──────┘\n",
+        "┌──────┐\n│ foo\n\nplain\n└──────┘\n",
+    ] {
+        for width in [80u16, 24] {
+            assert_equivalent(sample, width);
+        }
+    }
+}

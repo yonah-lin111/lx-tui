@@ -114,8 +114,8 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Option<(u1
 ///
 /// 顶层项统一缩进 2 列：行首为标记列（`❯ ` 或空），组父项行随后显示折叠箭头
 /// （未开启「Show git worktrees」用默认字体色，开启后用蓝色 `accent`，占 2 列），
-/// 其名字与分组子项的连接符同列；子项连接符（`├─ `/`└─ `，无 `•`，末位按可见子项判定）
-/// 之后是名字；未打开 worktree 子项整行使用灰色。普通顶层项在箭头列显示 `•`。
+/// 其名字与分组子项的连接符同列；子项连接符（`├─ `/`└─ ` 固定暗灰，无 `•`，末位按可见子项判定）
+/// 之后是青色分支名；未打开 worktree 子项整行使用灰色。普通顶层项在箭头列显示 `•`。
 /// 折叠组只渲染父项与当前激活子项。
 /// 行由 `AppState::workspace_rows` 给出，渲染与命中一一对应。
 /// 标记项为标记预留 2 列，名字超宽先截断，保证 `*` 不被裁剪。
@@ -161,7 +161,7 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                 let worktree_style = highlight.patch(style::workspace_worktree());
                 let content_style = if *child { worktree_style } else { item_style };
                 // 组父项之外的普通顶层项用 `•`；分组父项小三角未开启列表时默认色、开启后蓝色；
-                // 已打开树形子项（含连接符与分支名）使用非加粗青色，去掉 `•`。
+                // 已打开树形子项的连接符 `├─`/`└─` 固定暗灰，仅分支名使用非加粗青色，去掉 `•`。
                 let flat_item = !*parent && !*child;
                 let prefix_style = if *parent {
                     if *git_worktrees_shown {
@@ -169,9 +169,7 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                     } else {
                         item_style
                     }
-                } else if *child {
-                    worktree_style
-                } else if flat_item && !active {
+                } else if *child || (flat_item && !active) {
                     highlight.patch(style::muted_on_border())
                 } else {
                     item_style

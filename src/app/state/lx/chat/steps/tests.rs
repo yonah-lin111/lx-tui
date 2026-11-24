@@ -183,13 +183,16 @@ fn accept_arguments_marks_pending_or_reports_invalid() {
         Some("a")
     );
 
-    let mut broken = ToolCallView::new("c2", "read", 1);
-    assert!(!broken.accept_arguments("{半截".into()));
-    // 调用方负责标失败（此处只报结果）。
-    assert_eq!(broken.status, ToolStatus::InputStreaming);
-    broken.fail("bad");
-    assert_eq!(broken.status, ToolStatus::Failed);
-    assert_eq!(broken.error.as_deref(), Some("bad"));
+    for bad in ["{半截", "[1,2,3]", "null", "42", ""] {
+        let mut broken = ToolCallView::new("c2", "read", 1);
+        broken.arguments_json = bad.into();
+        assert!(!broken.accept_arguments(bad.into()), "{bad}");
+        assert_eq!(broken.arguments_json, "{}", "{bad} 必须立即归一为 {{}}");
+        assert_eq!(broken.status, ToolStatus::InputStreaming);
+        broken.fail("bad");
+        assert_eq!(broken.status, ToolStatus::Failed);
+        assert_eq!(broken.error.as_deref(), Some("bad"));
+    }
 }
 
 #[test]

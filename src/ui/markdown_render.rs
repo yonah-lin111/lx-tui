@@ -17,7 +17,7 @@ use ratatui::style::Style;
 use crate::ui::style;
 
 mod code_block;
-mod diagram;
+pub(crate) mod diagram;
 mod highlight;
 mod incremental;
 mod inline;
@@ -224,6 +224,8 @@ pub(super) enum PrevBlock {
     CodeBlock,
     /// 表格块。
     Table,
+    /// 字符图表块（拆壳后的围栏图表或多行字符框图）。
+    Diagram,
     /// 引用块（`>`）。
     Quote,
     /// 水平分割线（`---` / `***` / `___`）。
@@ -295,8 +297,8 @@ fn should_insert_blank_line(
     match curr {
         // 代码块自带 `▂` 顶边（上半截 7/8 留白），仅在连续两个代码块之间补 1 行空行。
         PrevBlock::CodeBlock => prev == PrevBlock::CodeBlock,
-        // 标题、表格、分割线作为独立顶层块，上方恒隔 1 行。
-        PrevBlock::Heading | PrevBlock::Table | PrevBlock::Rule => true,
+        // 标题、表格、图表、分割线作为独立顶层块，上方恒隔 1 行。
+        PrevBlock::Heading | PrevBlock::Table | PrevBlock::Diagram | PrevBlock::Rule => true,
         // 引用块：连续 `>` 行（无空行分隔）同属一个引用块，其余情况上方隔 1 行。
         PrevBlock::Quote => prev != PrevBlock::Quote || saw_blank_line,
         // 列表项：区分进入列表、父进子、子退父、同级异类切换与松紧列表。
@@ -331,6 +333,7 @@ fn should_insert_blank_line(
             PrevBlock::Heading
             | PrevBlock::CodeBlock
             | PrevBlock::Table
+            | PrevBlock::Diagram
             | PrevBlock::Quote
             | PrevBlock::Rule => true,
             PrevBlock::ListItem { .. } => saw_blank_line || !in_list,
@@ -394,8 +397,20 @@ fn render_blocks_stateful(
         update_list_context(state, item.as_ref(), line);
         let min_indent = list_code_min_indent(state);
         if let Some(ticks) = fence_ticks(line) {
-            transition_block(state, PrevBlock::CodeBlock, code_chrome, &mut lines);
             let lang = line.trim().trim_start_matches('`').trim();
+            if let Some(unwrapped) =
+                diagram::try_unwrap_fenced_diagram(&source_lines, index, ticks, lang)
+            {
+                clear_list_context(state);
+                transition_block(state, PrevBlock::Diagram, code_chrome, &mut lines);
+                diagram::render_unwrapped_diagram(
+                    &source_lines[unwrapped.body_start..unwrapped.body_end],
+                    &mut lines,
+                );
+                index = unwrapped.next_index;
+                continue;
+            }
+            transition_block(state, PrevBlock::CodeBlock, code_chrome, &mut lines);
             let block_index = state.next_code_block_index;
             state.next_code_block_index += 1;
             if code_chrome {
@@ -425,13 +440,13 @@ fn render_blocks_stateful(
             index += 1;
             continue;
         }
-        if diagram::can_start_indented_code(state.prev_block, state.saw_blank_line)
+        if code_block::can_start_indented_code(state.prev_block, state.saw_blank_line)
             && is_indented_code(line, min_indent)
         {
             transition_block(state, PrevBlock::CodeBlock, code_chrome, &mut lines);
             let block_index = state.next_code_block_index;
             state.next_code_block_index += 1;
-            index = indented_code(
+            index = code_block::indented_code(
                 &source_lines,
                 index,
                 width,
@@ -478,6 +493,16 @@ fn render_blocks_stateful(
             index += 1;
             continue;
         }
+        if diagram::starts_box_frame_block(&source_lines, index) {
+            let box_end = diagram::collect_box_frame_block(&source_lines, index);
+            if box_end.saturating_sub(index) >= 2 {
+                clear_list_context(state);
+                transition_block(state, PrevBlock::Diagram, code_chrome, &mut lines);
+                diagram::render_box_frame_block(&source_lines[index..box_end], &mut lines);
+                index = box_end;
+                continue;
+            }
+        }
         let in_list = !state.list_indents.is_empty();
         let depth = state.list_indents.len().saturating_sub(1);
         let loose = in_list
@@ -517,7 +542,7 @@ fn render_blocks_stateful(
             }
         };
         if diagram::is_box_frame_line(body) {
-            lines.push(MdLine::plain(line_indent, body, style::text()));
+            lines.push(diagram::styled_box_line(line_indent, body));
             index += 1;
             continue;
         }
@@ -605,44 +630,6 @@ fn image(line: &str) -> Option<(&str, &str)> {
     let after = after.strip_prefix('(')?;
     let url_close = after.find(')')?;
     Some((&rest[..alt_close], &after[..url_close]))
-}
-
-/// 缩进代码块：收集连续 4 空格缩进行。
-fn indented_code(
-    source: &[&str],
-    start: usize,
-    width: Option<usize>,
-    block_index: usize,
-    code_chrome: bool,
-    min_indent: usize,
-    lines: &mut Vec<MdLine>,
-) -> usize {
-    let mut index = start;
-    let mut body = Vec::new();
-    while index < source.len()
-        && (is_indented_code(source[index], min_indent) || source[index].trim().is_empty())
-    {
-        if source[index].trim().is_empty() {
-            // 段内空行保留，但行尾空行不追加。
-            if index + 1 < source.len() && is_indented_code(source[index + 1], min_indent) {
-                body.push("");
-                index += 1;
-                continue;
-            }
-            break;
-        }
-        // 去掉 4 空格缩进。
-        body.push(source[index].strip_prefix("    ").unwrap_or(source[index]));
-        index += 1;
-    }
-    if code_chrome {
-        lines.push(code_block::top_border_line(width));
-        lines.push(code_block::header_line("", block_index, width));
-    }
-    for line in &body {
-        code_block::render_code_line(line, None, code_chrome, lines);
-    }
-    index
 }
 
 /// 引用行：用 `>` 作前缀（不用左边框），正文支持行内 markdown 折叠与着色。

@@ -132,6 +132,18 @@ fn missing_directory_entry_renders_in_error_color_and_git_tree_renders_connector
         "子行应缩进显示树连接符与分支名，且不带圆点: {row1_text}"
     );
     assert_ne!(buf[(name_x, row0_y)].fg, Color::Red);
+    let conn_x = sections.workspaces.x + 4;
+    assert_eq!(buf[(conn_x, row1_y)].symbol(), "└");
+    assert_eq!(
+        buf[(conn_x, row1_y)].fg,
+        Color::Reset,
+        "失效 worktree 连接符仍固定暗灰"
+    );
+    assert!(
+        buf[(conn_x, row1_y)]
+            .modifier
+            .contains(ratatui::style::Modifier::DIM)
+    );
     assert_eq!(buf[(name_x, row1_y)].fg, Color::Red);
     assert_eq!(
         ui::workspace_history_group_toggle_at(&view, &state, sections.workspaces.x + 2, row0_y),
@@ -383,14 +395,31 @@ fn history_marks_entries_after_group_parent() {
             + char_col(row_line, conn_ch).expect("child tree connector") as u16;
         let child_name_x =
             sections.workspaces.x + char_col(row_line, needle).expect("child name") as u16;
-        for x in [tree_x, child_name_x] {
-            let cell = &buf[(x, row_y)];
-            assert_eq!(cell.fg, Color::Cyan, "已存在 git worktree 子项使用青色");
-            assert!(
-                !cell.modifier.contains(ratatui::style::Modifier::BOLD),
-                "git worktree 子项青色不得加粗"
-            );
-        }
+        let tree_cell = &buf[(tree_x, row_y)];
+        assert_eq!(
+            tree_cell.fg,
+            Color::Reset,
+            "历史 git worktree 连接符固定暗灰"
+        );
+        assert!(
+            tree_cell.modifier.contains(ratatui::style::Modifier::DIM),
+            "历史 git worktree 连接符使用 DIM"
+        );
+        assert!(
+            !tree_cell.modifier.contains(ratatui::style::Modifier::BOLD),
+            "历史 git worktree 连接符不得加粗"
+        );
+
+        let name_cell = &buf[(child_name_x, row_y)];
+        assert_eq!(
+            name_cell.fg,
+            Color::Cyan,
+            "已存在 git worktree 标题使用青色"
+        );
+        assert!(
+            !name_cell.modifier.contains(ratatui::style::Modifier::BOLD),
+            "git worktree 标题青色不得加粗"
+        );
     }
     assert!(
         git_flat.contains(&format!("{icon} git-flat")),
@@ -449,18 +478,27 @@ fn history_marks_entries_after_group_parent() {
     assert!(cell.modifier.contains(ratatui::style::Modifier::DIM));
     assert_eq!(cell.bg, Color::Indexed(240));
 
-    // 子项 hover 保留 Cyan 前景并叠加 selection 背景。
+    // 子项 hover 保留暗灰连接符与 Cyan 标题前景，并叠加 selection 背景。
     let feat_index = rows
         .iter()
         .position(|row| row.contains("feat-a"))
         .expect("feat-a row index");
     let feat_y = sections.workspaces.y + LIST_HEADER_HEIGHT + feat_index as u16;
+    let feat_tree_x =
+        sections.workspaces.x + char_col(feat_a, "├").expect("feat-a conn col") as u16;
     let feat_x = sections.workspaces.x + char_col(feat_a, "feat-a").expect("feat-a col") as u16;
     state.workspace_history.hover = Some(feat_index);
     terminal
         .draw(|frame| ui::render(frame, &state, &config))
         .expect("draw hovered child");
     let hovered_child = terminal.backend().buffer();
+    assert_eq!(hovered_child[(feat_tree_x, feat_y)].fg, Color::Reset);
+    assert!(
+        hovered_child[(feat_tree_x, feat_y)]
+            .modifier
+            .contains(ratatui::style::Modifier::DIM)
+    );
+    assert_eq!(hovered_child[(feat_tree_x, feat_y)].bg, Color::Indexed(240));
     assert_eq!(hovered_child[(feat_x, feat_y)].fg, Color::Cyan);
     assert_eq!(hovered_child[(feat_x, feat_y)].bg, Color::Indexed(240));
 }

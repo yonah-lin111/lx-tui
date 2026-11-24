@@ -293,7 +293,10 @@ impl LxChat {
     ///
     /// 摘要由 `chat::tools::to_summary` 生成、事件层做一次字段映射；摘要绝不含文件内容。
     /// `result_json` 是刚落库的规范化结果（上下文回放需要，UI 不铺开全文）。
-    /// 只接受从开放状态的转移，已终态时幂等返回 false（迟到结果不覆盖真实终态）。
+    /// 只接受从开放状态的转移，已终态时幂等返回 false（迟到结果不覆盖真实终态）；
+    /// 例外：对 `end_tool_input` 早期解析失败占位（`Failed` 且 `result_json` 为空）：
+    /// - 收到 `Failed` 时允许回填落库 `result_json`、详细 `error` 并将 `arguments_json` 对齐为 `"{}"`；
+    /// - 收到 `Cancelled`（用户在结算前取消）时允许转 `Cancelled`、清空 `error`/`summary` 并保持 `arguments_json = "{}"`。
     pub fn settle_tool_result(
         &mut self,
         call_id: &str,
@@ -313,7 +316,28 @@ impl LxChat {
             return false;
         };
         if call.status.is_terminal() {
-            return false;
+            let early_parse_placeholder =
+                call.status == ToolStatus::Failed && call.result_json.is_none();
+            if early_parse_placeholder && status == ToolStatus::Cancelled {
+                call.arguments_json = "{}".to_string();
+                call.summary = None;
+                call.settle(ToolStatus::Cancelled, None);
+                return true;
+            }
+            let can_backfill_failed = early_parse_placeholder
+                && status == ToolStatus::Failed
+                && (result_json.is_some() || error.is_some());
+            if !can_backfill_failed {
+                return false;
+            }
+            call.arguments_json = "{}".to_string();
+        } else if status == ToolStatus::Failed
+            && !serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+                .is_ok_and(|value| value.is_object())
+        {
+            // 非对象 JSON（如 `[1,2,3]`）在 `end_tool_input` 未标 `Failed` 时，
+            // 结算失败同样把内存参数对齐为安全空对象 `"{}"`（与 DB 一致）。
+            call.arguments_json = "{}".to_string();
         }
         call.settle(status, error);
         if let Some(summary) = summary {
@@ -347,7 +371,7 @@ impl LxChat {
     }
 
     /// 本次**模型响应**结束（`ResponseFinished`）：只收尾思考与在途工具输入，
-    /// 不结束消息、不产生工具结果。
+    /// 不结束消息、不产生工具结果（`ToolCalls` 与 `TruncatedToolCalls` 均保持消息流式开放等待工具结算）。
     pub fn finish_response(&mut self, stop: ModelStepStop) -> bool {
         let cleared_retry = self.clear_retry();
         // 单步 usage 到此封口：下一步采样的 input 不得与本步 output 混算。
@@ -359,6 +383,11 @@ impl LxChat {
         };
         let mut changed = close_open_reasoning(message, now);
         changed |= settle_streaming_tools(message, root.as_deref());
+        // `TruncatedToolCalls` 与 `ToolCalls` 一样保持流式消息开放，等待后续零 IO 失败结算。
+        let _keep_open = matches!(
+            stop,
+            ModelStepStop::ToolCalls | ModelStepStop::TruncatedToolCalls
+        );
         tracing::trace!(target: "lx::chat", ?stop, "model response finished");
         changed || cleared_retry
     }

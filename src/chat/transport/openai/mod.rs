@@ -18,16 +18,14 @@
 use serde_json::{Value, json};
 
 use super::super::transport::tools::{
-    HistoryBlock, Role, ToolCallBuffer, arguments_string, history_blocks, openai_chat_tools,
-    protocol_error,
+    HistoryBlock, Role, ToolCallBuffer, arguments_string, history_blocks,
+    normalize_or_defer_arguments, openai_chat_tools, protocol_error,
 };
 use super::{
     StreamDecoder, TransportRequest, join_url, json_str, openai_usage, reasoning_delta,
     segments_to_deltas,
 };
-use crate::chat::events::{
-    ChatDelta, ChatRequest, ModelStepStop, StopReason, TOOL_ARGUMENTS_INVALID_CODE,
-};
+use crate::chat::events::{ChatDelta, ChatRequest, ModelStepStop, StopReason};
 use crate::chat::thinking::TagSplitter;
 
 /// 官方 OpenAI API 基础 URL。
@@ -512,26 +510,20 @@ impl Decoder {
         }
         match reason {
             "tool_calls" | "function_call" => {
-                // 先闭合所有调用：参数不完整/非法属于协议错误，绝不执行半截参数。
+                // 先闭合所有调用：缺 call ID 仍属协议错误；参数畸形延迟到工具层自纠。
                 let ended = self.calls.end_all_open()?;
                 if ended.is_empty() {
                     return Err(protocol_error(format!(
                         "finish_reason={reason} without any tool call"
                     )));
                 }
-                for (call_id, arguments_json) in ended {
-                    validate_arguments(&arguments_json)?;
-                    out.push(ChatDelta::ToolInputEnded {
-                        call_id,
-                        arguments_json,
-                    });
-                }
-                out.push(ChatDelta::ResponseFinished {
-                    stop: ModelStepStop::ToolCalls,
-                });
-                // `finish_reason` 已声明本次响应流结束：即使端点没补 `[DONE]`，
-                // 也不应把整轮判成 "stream ended without completion"。
-                self.finished = true;
+                self.emit_ended_tool_calls(ended, &mut out);
+            }
+            "length" if self.calls.has_calls() => {
+                // 生成被输出上限截断且已出现工具调用：闭合剩余开放调用并声明
+                // `TruncatedToolCalls`，交由 `agent_loop` 零 IO 结算失败并提示模型拆分重试。
+                let ended = self.calls.end_all_open_truncated()?;
+                self.emit_truncated_tool_calls(ended, &mut out);
             }
             "stop" | "length" | "content_filter" => {
                 if self.calls.has_calls() {
@@ -554,6 +546,47 @@ impl Decoder {
         }
         self.response_finished = true;
         Ok(out)
+    }
+
+    /// 规范化已闭合的工具调用参数并输出 `ToolInputEnded` + `ResponseFinished{ToolCalls}`。
+    fn emit_ended_tool_calls(&mut self, ended: Vec<(String, String)>, out: &mut Vec<ChatDelta>) {
+        for (call_id, arguments_json) in ended {
+            let arguments_json = normalize_or_defer_arguments(&call_id, arguments_json);
+            out.push(ChatDelta::ToolInputEnded {
+                call_id,
+                arguments_json,
+            });
+        }
+        out.push(ChatDelta::ResponseFinished {
+            stop: ModelStepStop::ToolCalls,
+        });
+        // `finish_reason` 已声明本次响应流结束：即使端点没补 `[DONE]`，
+        // 也不应把整轮判成 "stream ended without completion"。
+        self.finished = true;
+    }
+
+    /// 输出被截断的剩余开放调用与 `ResponseFinished{TruncatedToolCalls}`（不将空串补成 `{}`）。
+    fn emit_truncated_tool_calls(
+        &mut self,
+        ended: Vec<(String, String)>,
+        out: &mut Vec<ChatDelta>,
+    ) {
+        for (call_id, arguments_json) in ended {
+            tracing::warn!(
+                target: "lx::agent::request",
+                call_id = %call_id,
+                args_bytes = arguments_json.len(),
+                "tool call truncated by model output limit"
+            );
+            out.push(ChatDelta::ToolInputEnded {
+                call_id,
+                arguments_json,
+            });
+        }
+        out.push(ChatDelta::ResponseFinished {
+            stop: ModelStepStop::TruncatedToolCalls,
+        });
+        self.finished = true;
     }
 }
 
@@ -594,13 +627,6 @@ fn is_placeholder_tool_call(call: &Value) -> bool {
     !non_empty_string(call.get("id"))
         && !non_empty_string(function.and_then(|function| function.get("name")))
         && !non_empty_string(function.and_then(|function| function.get("arguments")))
-}
-
-/// 校验完整参数是合法 JSON（`ToolInputEnded` 之前必须成立）。
-fn validate_arguments(arguments_json: &str) -> Result<(), String> {
-    serde_json::from_str::<Value>(arguments_json)
-        .map(|_| ())
-        .map_err(|_| format!("{TOOL_ARGUMENTS_INVALID_CODE}: malformed tool arguments"))
 }
 
 /// 截断错误码（不含完整响应体）。

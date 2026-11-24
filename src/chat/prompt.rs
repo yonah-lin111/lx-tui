@@ -25,7 +25,7 @@ use crate::platform::EnvironmentFacts;
 pub const AGENT_NAME: &str = "lx";
 
 /// 系统提示词版本：提示词语义变化时必须递增（测试与日志据此判定版本）。
-pub const PROMPT_VERSION: &str = "lx-19";
+pub const PROMPT_VERSION: &str = "lx-20";
 
 /// 环境快照单字段最大字符数（转义前）。
 const MAX_FIELD_CHARS: usize = 240;
@@ -110,7 +110,7 @@ You are lx, a terminal coding agent in the user's workspace. Be concise, precise
 ### Logic chains and flow diagrams
 
 - Use inline `->` chains (`Input -> parse -> dispatch`) over prose for call paths, flows, or transitions. Skip diagrams for simple one-line answers.
-- Output multi-line flows and sketches as plain text, never wrap them in Markdown fenced code blocks. Use `>` arrowheads (`->`, `├─>`, `└─>`), never solid triangles, 2-space trunk indent (`  │`, `  ├─>`, `  └─>`, `  ▼`), inline `->` branches (no deep vertical sub-trunks), short uniform arrows (never stretch to align), and lines `<= 78` cols:
+- Output multi-line flows and sketches directly as bare plain text—NEVER wrap them in Markdown code fences (not even ``` or ```text). Use `>` arrowheads (`->`, `├─>`, `└─>`), never solid triangles, 2-space trunk indent (`  │`, `  ├─>`, `  └─>`, `  ▼`), inline `->` branches (no deep vertical sub-trunks), short uniform arrows (never stretch to align), and lines `<= 78` cols:
   1. Sequential: vertical `│` + `▼` with `Step 1 / Step 2` (never `├─>`).
   2. Exclusive choice: `(choose one)` and `[or]`/`[case 1]` with `├─>`; keep trunk continuous (`├─>` then `│` + `▼`) on merges.
   3. Routing: prefix `[when ...]`; use `└─>` only on a final leaf (no downstream node).
@@ -126,10 +126,10 @@ Router (dispatch by event)
 
 ### Layout sketches
 
-- For UI/TUI layouts, lead with a light box-drawing sketch (`┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼`) instead of prose. Keep box interiors plain text (no backticks/`*`/`_`), compact tokens (`[+]`, `[≡]`, `[WEB]`, `[◀]`), width `<= 78` cols, brief bullets only for non-obvious behavior.
+- For UI/TUI layouts, lead with a light box-drawing sketch (`┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼`) instead of prose. Emit layout sketches directly as bare plain text (NEVER wrap in ``` fences). Close every row cleanly to the exact same column width; never mix ASCII `|` with `│`, and avoid ambiguous-width symbols (`⟳`, `⌄`, `◉`, `☐`) inside aligned boxes (use ASCII tokens like `[+]`, `[v]`, `[x]`, `[ ]`, `[R]`). Keep box interiors plain text (no backticks/`*`/`_`), compact tokens (`[+]`, `[=]`, `[WEB]`, `[<]`), width `<= 78` cols, brief bullets only for non-obvious behavior.
 
-┌Workspaces─────[+]─[≡]┐
-└[WEB]──────────────[◀]┘
+┌Workspaces─────[+]─[=]┐
+└[WEB]──────────────[<]┘
 
 - For layout changes, link `Before` -> `After` with `│` + `▼` and a direction note. (In `ask` `preview`, use spaces only with no Markdown at all.)
 

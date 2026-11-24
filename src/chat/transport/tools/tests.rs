@@ -524,3 +524,174 @@ fn all_four_transports_preserve_interleaved_user_content_order() {
         );
     }
 }
+
+/// 兼容网关在末帧重复重发完全相同的 JSON 对象：幂等忽略，绝不拼成 `{...}{...}`。
+#[test]
+fn buffer_ignores_duplicate_complete_object_snapshot_resend() {
+    let mut buffer = ToolCallBuffer::default();
+    buffer.identify(0, "call_dup", "read").expect("identify");
+    buffer.take_start(0);
+    let snapshot = r#"{"path":"src/main.rs"}"#;
+    buffer.push_delta(0, snapshot).expect("first");
+    assert_eq!(buffer.take_emittable(0), snapshot);
+    // 末帧重发完全相同的对象：幂等忽略且不再补发重复 delta。
+    buffer.push_delta(0, snapshot).expect("duplicate ignored");
+    assert_eq!(buffer.take_emittable(0), "");
+    let (call_id, arguments) = buffer.end(0).expect("end");
+    assert_eq!(call_id, "call_dup");
+    assert_eq!(arguments, snapshot);
+}
+
+/// 兼容网关重发完整累计前缀快照（如 `{"a":` 后重发 `{"a":1}`）：流中照常拼接（避免误覆盖合法嵌套 JSON），闭合时回退为累计快照。
+#[test]
+fn buffer_replaces_cumulative_prefix_snapshot_without_panic() {
+    let mut buffer = ToolCallBuffer::default();
+    buffer.identify(0, "call_cum", "read").expect("identify");
+    buffer.take_start(0);
+    buffer.push_delta(0, r#"{"a":"#).expect("prefix");
+    assert_eq!(buffer.take_emittable(0), r#"{"a":"#);
+    buffer.push_delta(0, r#"{"a":1}"#).expect("cumulative");
+    assert_eq!(buffer.take_emittable(0), r#"{"a":1}"#);
+    assert_eq!(buffer.take_emittable(0), "");
+    let (_, arguments) = buffer.end(0).expect("end");
+    assert_eq!(arguments, r#"{"a":1}"#);
+}
+
+/// P0-1：外层键名与内层对象前缀重合的合法嵌套 JSON（`{"filter":{"filter":true}}`）绝不被流中途误覆写。
+#[test]
+fn buffer_preserves_valid_nested_json_with_matching_prefix() {
+    let mut buffer = ToolCallBuffer::default();
+    buffer
+        .identify(0, "call_nested", "search")
+        .expect("identify");
+    buffer.take_start(0);
+    buffer.push_delta(0, r#"{"filter":"#).expect("chunk 1");
+    buffer.push_delta(0, r#"{"filter":true}"#).expect("chunk 2");
+    buffer.push_delta(0, "").expect("empty delta");
+    buffer.push_delta(0, "}").expect("chunk 3");
+    let (_, arguments) = buffer.end(0).expect("end");
+    assert_eq!(arguments, r#"{"filter":{"filter":true}}"#);
+
+    let mut multi = ToolCallBuffer::default();
+    multi.identify(0, "call_data", "write").expect("identify");
+    multi.push_delta(0, r#"{"data":"#).expect("chunk 1");
+    multi.push_delta(0, r#"{"data":1}"#).expect("chunk 2");
+    multi.push_delta(0, r#","ok":true}"#).expect("chunk 3");
+    let (_, arguments) = multi.end(0).expect("end");
+    assert_eq!(arguments, r#"{"data":{"data":1},"ok":true}"#);
+}
+
+/// P3-1：`end_all_open` / `end_all_open_truncated` 同样拒绝缺少工具名或 call ID 的开放调用。
+#[test]
+fn buffer_end_all_open_rejects_missing_name() {
+    let mut buffer = ToolCallBuffer::default();
+    buffer.bind_call_id(0, "call_only_id").expect("id bound");
+    buffer.push_delta(0, "{}").expect("delta");
+    let error = buffer.end_all_open().expect_err("missing name rejected");
+    assert!(error.contains(TOOL_PROTOCOL_ERROR_CODE), "{error}");
+    assert!(error.contains("no name"), "{error}");
+
+    let mut trunc = ToolCallBuffer::default();
+    trunc.bind_call_id(0, "call_only_id").expect("id bound");
+    let error = trunc
+        .end_all_open_truncated()
+        .expect_err("missing name rejected in truncated close");
+    assert!(error.contains(TOOL_PROTOCOL_ERROR_CODE), "{error}");
+    assert!(error.contains("no name"), "{error}");
+}
+
+/// P0-2：`end_all_open_truncated` 保留空串与残缺片段，绝不补 `{}` 且丢弃累计快照候选。
+#[test]
+fn buffer_end_all_open_truncated_preserves_empty_and_partial_arguments() {
+    let mut buffer = ToolCallBuffer::default();
+    buffer.identify(2, "call_closed", "read").expect("id 2");
+    buffer.push_delta(2, r#"{"path":"a"}"#).expect("delta 2");
+    let _ = buffer.end(2).expect("closed earlier");
+
+    buffer.identify(0, "call_empty", "curr_time").expect("id 0");
+    buffer.identify(1, "call_cut", "write").expect("id 1");
+    buffer.push_delta(1, r#"{"path":"#).expect("prefix");
+    buffer.push_delta(1, r#"{"path":"a"}"#).expect("snapshot");
+
+    let ended = buffer.end_all_open_truncated().expect("truncated close");
+    assert_eq!(
+        ended,
+        vec![
+            ("call_empty".to_string(), "".to_string()),
+            (
+                "call_cut".to_string(),
+                r#"{"path":{"path":"a"}"#.to_string()
+            ),
+        ]
+    );
+    assert!(!buffer.has_open());
+}
+
+#[test]
+fn normalize_tool_arguments_handles_padding_fences_double_string_and_identical_concat() {
+    assert_eq!(normalize_tool_arguments("").expect("empty"), "{}");
+    assert_eq!(
+        normalize_tool_arguments(" \u{feff}\n\0\t ").expect("bom/nul/ws"),
+        "{}"
+    );
+    assert_eq!(
+        normalize_tool_arguments("```json\n\n```").expect("empty json fence"),
+        "{}"
+    );
+    assert_eq!(
+        normalize_tool_arguments("```json\n```").expect("compact empty json fence"),
+        "{}"
+    );
+    assert_eq!(
+        normalize_tool_arguments("```\n  \n```").expect("whitespace fence"),
+        "{}"
+    );
+    assert_eq!(
+        normalize_tool_arguments("```json\n{\"path\":\"a.rs\"}\n```").expect("json fence"),
+        r#"{"path":"a.rs"}"#
+    );
+    assert_eq!(
+        normalize_tool_arguments("```\r\n{\"path\":\"b.rs\"}\r\n```").expect("bare fence crlf"),
+        r#"{"path":"b.rs"}"#
+    );
+    assert_eq!(
+        normalize_tool_arguments(r#""{\"path\":\"c.rs\"}""#).expect("double-stringified"),
+        r#"{"path":"c.rs"}"#
+    );
+    assert_eq!(
+        normalize_tool_arguments(r#"{"path":"d.rs"}{"path":"d.rs"}{"path":"d.rs"}"#)
+            .expect("identical concat"),
+        r#"{"path":"d.rs"}"#
+    );
+}
+
+#[test]
+fn normalize_tool_arguments_rejects_distinct_concat_non_object_and_malformed_without_echo() {
+    // 不同 JSON 对象串联不得静默丢弃其中一个。
+    let distinct = normalize_tool_arguments(r#"{"path":"a.rs"}{"path":"b.rs"}"#)
+        .expect_err("distinct objects must not be merged");
+    assert!(!distinct.contains("a.rs"), "{distinct}");
+    assert!(!distinct.contains("b.rs"), "{distinct}");
+
+    for mixed in [r#"{"path":"a.rs"}[1,2]"#, r#"{"path":"a.rs"}{bad"#] {
+        let err = normalize_tool_arguments(mixed).expect_err(mixed);
+        assert!(!err.contains("a.rs"), "{err}");
+    }
+
+    for non_object in [
+        "[1,2,3]",
+        "42",
+        "true",
+        "null",
+        r#""[1,2,3]""#,
+        r#""hello""#,
+    ] {
+        let err = normalize_tool_arguments(non_object).expect_err(non_object);
+        assert_eq!(err, "arguments must be a JSON object");
+    }
+
+    let raw_secret = r#"{"secret_token":"SENSITIVE_PAYLOAD_123""#;
+    let err = normalize_tool_arguments(raw_secret).expect_err("malformed");
+    assert!(!err.contains("secret_token"), "{err}");
+    assert!(!err.contains("SENSITIVE_PAYLOAD_123"), "{err}");
+}

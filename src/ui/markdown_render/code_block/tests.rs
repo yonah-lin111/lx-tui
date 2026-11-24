@@ -865,17 +865,24 @@ fn box_drawing_frame_preserves_inline_markdown_delimiters_verbatim() {
     );
     assert_eq!(
         lines.iter().map(MdLine::text).collect::<Vec<_>>(),
-        vec!["┌Panel──┐", "│ `saved` *req* _opt_ ~~old~~ │", "└───────┘",]
+        vec![
+            "┌Panel────────────────────────┐",
+            "│ `saved` *req* _opt_ ~~old~~ │",
+            "└─────────────────────────────┘",
+        ]
     );
     assert_eq!(
-        lines[1].spans.len(),
-        1,
-        "闭合框内行不得被拆分为行内 Markdown 样式片段"
+        lines[1].spans,
+        vec![
+            ("│".to_string(), style::md_read_rule()),
+            (" `saved` *req* _opt_ ~~old~~ ".to_string(), style::text()),
+            ("│".to_string(), style::md_read_rule()),
+        ],
+        "闭合框内行不得被拆分为行内 Markdown 样式片段，且左右框线为弱化灰"
     );
-    assert_eq!(
-        lines[1].width(),
-        "│ `saved` *req* _opt_ ~~old~~ │".chars().count()
-    );
+    for line in &lines {
+        assert_eq!(line.width(), 31);
+    }
 }
 
 #[test]
