@@ -144,7 +144,7 @@ fn tab_label(tab: MentionTab) -> &'static str {
         MentionTab::Skills => text::MENTION_TAB_SKILLS,
         MentionTab::Mcp => text::MENTION_TAB_MCP,
         MentionTab::Subagents => text::MENTION_TAB_SUBAGENTS,
-        MentionTab::External => text::MENTION_TAB_EXTERNAL,
+        MentionTab::External => text::hybrid::MENTION_TAB_EXTERNAL,
     }
 }
 
@@ -286,12 +286,12 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
             })
         }
         (MentionTab::External, LxMentionView::Empty | LxMentionView::Loading) => {
-            Some(status(text::MENTION_EXTERNAL_EMPTY))
+            Some(status(text::hybrid::MENTION_EXTERNAL_EMPTY))
         }
         (MentionTab::External, LxMentionView::Items) => {
             let filtered = lx.mention().filtered_external();
             if filtered.is_empty() {
-                return Some(status(text::MENTION_EXTERNAL_EMPTY));
+                return Some(status(text::hybrid::MENTION_EXTERNAL_EMPTY));
             }
             Some(PanelData {
                 rows: filtered

@@ -14,6 +14,7 @@ use std::path::Path;
 mod bottom_bar;
 mod chat_bar_and_history;
 mod fork_panels;
+mod hybrid_mention;
 mod mention_and_slash;
 mod open_entry;
 mod openclaw;

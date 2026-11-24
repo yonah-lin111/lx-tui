@@ -204,17 +204,17 @@ pub fn external_agent_row(
     let (label, detail, style) = match item {
         crate::app::state::ExternalMentionCandidate::ActiveRun(run) => {
             let label = run.display_label();
-            let title = run.title.trim();
+            let title: String = run.title.split_whitespace().collect::<Vec<_>>().join(" ");
             let detail = if title.is_empty() {
                 format!(
                     "{}{sep}{}",
-                    text::MENTION_EXTERNAL_ACTIVE_PREFIX,
+                    text::hybrid::MENTION_EXTERNAL_ACTIVE_PREFIX,
                     run.status.as_str()
                 )
             } else {
                 format!(
                     "{}{sep}{}{sep}{title}",
-                    text::MENTION_EXTERNAL_ACTIVE_PREFIX,
+                    text::hybrid::MENTION_EXTERNAL_ACTIVE_PREFIX,
                     run.status.as_str()
                 )
             };
@@ -224,20 +224,24 @@ pub fn external_agent_row(
         crate::app::state::ExternalMentionCandidate::Catalog(entry) => {
             let label = format!("{} ({})", entry.display_name, entry.id);
             if entry.installed {
-                let detail = if entry.description.trim().is_empty() {
-                    text::MENTION_EXTERNAL_READY_PREFIX.to_string()
+                let description: String = entry
+                    .description
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let detail = if description.is_empty() {
+                    text::hybrid::MENTION_EXTERNAL_READY_PREFIX.to_string()
                 } else {
                     format!(
-                        "{}{sep}{}",
-                        text::MENTION_EXTERNAL_READY_PREFIX,
-                        entry.description.trim()
+                        "{}{sep}{description}",
+                        text::hybrid::MENTION_EXTERNAL_READY_PREFIX,
                     )
                 };
                 (label, detail, crate::ui::style::chat_tool_param())
             } else {
                 (
                     label,
-                    text::mention_external_missing_detail(&entry.id),
+                    text::hybrid::mention_external_missing_detail(&entry.id),
                     crate::ui::style::muted(),
                 )
             }
@@ -247,7 +251,7 @@ pub fn external_agent_row(
         icon: text::MENTION_SKILL_ICON,
         icon_style: style,
         label_style: style,
-        label,
+        label: text::truncate_to_width(&label, detail_width),
         detail: text::truncate_to_width(&detail, detail_width),
     }
 }
