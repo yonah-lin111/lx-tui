@@ -1,0 +1,724 @@
+//! ACP JSON-RPC 2.0 线协议解析与真实子进程客户端集成单测。
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use serde_json::json;
+use tokio::sync::mpsc;
+
+use super::protocol::{
+    IncomingMessage, encode_permission_outcome, encode_request, parse_incoming_line,
+    parse_initialize_result, parse_permission_request, parse_session_update,
+};
+use super::{AcpClient, AcpEvent, AcpPermissionDecision};
+
+static NEXT_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct TempDirGuard {
+    dir: PathBuf,
+}
+
+impl TempDirGuard {
+    fn new(label: &str) -> Self {
+        let seq = NEXT_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "lx-hybrid-acp-test-{}-{}-{}",
+            std::process::id(),
+            label,
+            seq
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+        Self { dir }
+    }
+
+    fn write_script(&self, name: &str, body: &str) -> PathBuf {
+        let path = self.dir.join(name);
+        std::fs::write(&path, body).expect("write mock script");
+        path
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn protocol_parses_real_opencode_v2_2_7_wire_formats() {
+    // 实测 opencode v2.2.7 `initialize` 响应。
+    let init_result = json!({
+        "protocolVersion": 1,
+        "agentCapabilities": {
+            "loadSession": true,
+            "mcpCapabilities": { "http": true, "sse": false },
+            "promptCapabilities": { "embeddedContext": true, "image": true },
+            "sessionCapabilities": {
+                "close": {},
+                "resume": {}
+            }
+        },
+        "agentInfo": { "name": "OpenCode", "version": "2.2.7" }
+    });
+    let caps = parse_initialize_result(&init_result).expect("parse init");
+    assert_eq!(caps.protocol_version, 1);
+    assert!(caps.load_session);
+    assert!(caps.supports_close);
+    assert_eq!(caps.agent_name.as_deref(), Some("OpenCode"));
+    assert_eq!(caps.agent_version.as_deref(), Some("2.2.7"));
+
+    // 思考、文本、工具开始、工具更新、retry 与未知通知。
+    let thought = parse_session_update(&json!({
+        "sessionId": "ses_1",
+        "update": {
+            "sessionUpdate": "agent_thought_chunk",
+            "content": { "type": "text", "text": "thinking..." }
+        }
+    }))
+    .expect("thought");
+    assert!(matches!(
+        thought,
+        AcpEvent::ThoughtChunk { session_id, text } if session_id == "ses_1" && text == "thinking..."
+    ));
+
+    let text = parse_session_update(&json!({
+        "sessionId": "ses_1",
+        "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": "Done!" }
+        }
+    }))
+    .expect("text");
+    assert!(matches!(
+        text,
+        AcpEvent::TextChunk { session_id, text } if session_id == "ses_1" && text == "Done!"
+    ));
+
+    let start = parse_session_update(&json!({
+        "sessionId": "ses_1",
+        "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "tc_1",
+            "title": "Edit src/main.rs",
+            "kind": "edit",
+            "status": "in_progress"
+        }
+    }))
+    .expect("tool_call");
+    assert!(matches!(
+        start,
+        AcpEvent::ToolCallStart {
+            tool_call_id,
+            title,
+            kind: Some(kind),
+            status,
+            ..
+        } if tool_call_id == "tc_1" && title == "Edit src/main.rs" && kind == "edit" && status == "in_progress"
+    ));
+
+    let update = parse_session_update(&json!({
+        "sessionId": "ses_1",
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "tc_1",
+            "status": "completed",
+            "content": [
+                { "type": "content", "content": { "type": "text", "text": "updated 3 lines" } }
+            ]
+        }
+    }))
+    .expect("tool_call_update");
+    assert!(matches!(
+        update,
+        AcpEvent::ToolCallUpdate {
+            tool_call_id,
+            status: Some(status),
+            output: Some(output),
+            ..
+        } if tool_call_id == "tc_1" && status == "completed" && output == "updated 3 lines"
+    ));
+
+    let retry = parse_session_update(&json!({
+        "sessionId": "ses_1",
+        "update": {
+            "sessionUpdate": "session_info_update",
+            "_meta": {
+                "opencode/retry": {
+                    "attempt": 2,
+                    "message": "rate limited",
+                    "next": 5000
+                }
+            }
+        }
+    }))
+    .expect("retry");
+    assert!(matches!(
+        retry,
+        AcpEvent::RetryNotice {
+            session_id,
+            message,
+            attempt: Some(2),
+            next_ms: Some(5000)
+        } if session_id == "ses_1" && message == "rate limited"
+    ));
+
+    // 普通 session_info_update 或 available_commands_update 应被忽略。
+    assert!(
+        parse_session_update(&json!({
+            "sessionId": "ses_1",
+            "update": { "sessionUpdate": "available_commands_update", "availableCommands": [] }
+        }))
+        .is_none()
+    );
+    assert!(
+        parse_session_update(&json!({
+            "sessionId": "ses_1",
+            "update": { "sessionUpdate": "session_info_update", "title": "Renamed" }
+        }))
+        .is_none()
+    );
+
+    // 反向权限请求解码与决策编码。
+    let perm = parse_permission_request(
+        json!("perm_7"),
+        &json!({
+            "sessionId": "ses_1",
+            "toolCall": {
+                "toolCallId": "tc_2",
+                "title": "Run shell command",
+                "kind": "execute",
+                "rawInput": { "command": "cargo test" }
+            },
+            "options": [
+                { "optionId": "once", "name": "Allow once", "kind": "allow_once" },
+                { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+            ]
+        }),
+    );
+    assert_eq!(perm.rpc_id, json!("perm_7"));
+    assert_eq!(perm.tool_title, "Run shell command");
+    assert_eq!(perm.tool_kind.as_deref(), Some("execute"));
+    assert_eq!(perm.command_preview.as_deref(), Some("cargo test"));
+    assert_eq!(perm.options.len(), 2);
+
+    let selected_line = encode_permission_outcome(
+        &json!("perm_7"),
+        &AcpPermissionDecision::Selected("once".into()),
+    )
+    .expect("encode selected");
+    let selected_val: serde_json::Value =
+        serde_json::from_str(&selected_line).expect("json selected");
+    assert_eq!(selected_val["id"], "perm_7");
+    assert_eq!(selected_val["result"]["outcome"]["outcome"], "selected");
+    assert_eq!(selected_val["result"]["outcome"]["optionId"], "once");
+
+    let cancelled_line = encode_permission_outcome(&json!(9), &AcpPermissionDecision::Cancelled)
+        .expect("encode cancelled");
+    let cancelled_val: serde_json::Value =
+        serde_json::from_str(&cancelled_line).expect("json cancelled");
+    assert_eq!(cancelled_val["id"], 9);
+    assert_eq!(cancelled_val["result"]["outcome"]["outcome"], "cancelled");
+
+    // IncomingMessage 分发与错误回执。
+    let req_line = encode_request(4, "session/new", json!({"cwd": "."})).expect("req");
+    assert!(matches!(
+        parse_incoming_line(&req_line).expect("parsed req"),
+        IncomingMessage::Request { method, .. } if method == "session/new"
+    ));
+    let err_resp = r#"{"jsonrpc":"2.0","id":4,"error":{"code":-32601,"message":"not found"}}"#;
+    assert!(matches!(
+        parse_incoming_line(err_resp).expect("parsed err"),
+        IncomingMessage::Response { id: 4, result: Err(msg) } if msg.contains("-32601")
+    ));
+}
+
+#[tokio::test]
+async fn acp_client_full_lifecycle_streaming_permissions_cancel_and_close() {
+    let temp = TempDirGuard::new("lifecycle");
+    let script = temp.write_script(
+        "mock_acp.py",
+        r#"import json, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+active_prompt_id = None
+
+while True:
+    raw = sys.stdin.readline()
+    if not raw:
+        break
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    rpc_id = msg.get("id")
+    params = msg.get("params") or {}
+
+    if method == "initialize":
+        send({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {
+                    "loadSession": True,
+                    "sessionCapabilities": {"close": {}}
+                },
+                "agentInfo": {"name": "MockOpenCode", "version": "2.2.7"}
+            }
+        })
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {"sessionId": "ses_mock_1"}})
+    elif method == "session/load":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+    elif method == "session/set_config_option":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+    elif method == "session/prompt":
+        sid = params.get("sessionId", "")
+        text = params.get("prompt", [{}])[0].get("text", "")
+        if text == "cancel_me":
+            active_prompt_id = rpc_id
+            continue
+        send({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": sid,
+                "update": {
+                    "sessionUpdate": "agent_thought_chunk",
+                    "content": {"type": "text", "text": "planning fix"}
+                }
+            }
+        })
+        send({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": sid,
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "tc_1",
+                    "title": "Edit app.rs",
+                    "kind": "edit",
+                    "status": "in_progress"
+                }
+            }
+        })
+        send({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": sid,
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "tc_1",
+                    "status": "completed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": "ok"}}]
+                }
+            }
+        })
+        send({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": sid,
+                "update": {
+                    "sessionUpdate": "session_info_update",
+                    "_meta": {"opencode/retry": {"attempt": 1, "message": "transient retry", "next": 1200}}
+                }
+            }
+        })
+        # 校验客户端对未知服务端反向请求必须回复 -32601，否则对端会卡死。
+        send({"jsonrpc": "2.0", "id": "srv_unknown_1", "method": "unknown/ping", "params": {}})
+        unk_resp = json.loads(sys.stdin.readline())
+        assert unk_resp["id"] == "srv_unknown_1"
+        assert unk_resp["error"]["code"] == -32601
+
+        # 校验权限双向请求/响应闭环。
+        send({
+            "jsonrpc": "2.0",
+            "id": "perm_req_1",
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": sid,
+                "toolCall": {
+                    "toolCallId": "tc_2",
+                    "title": "Run tests",
+                    "kind": "execute",
+                    "rawInput": {"command": "cargo test"}
+                },
+                "options": [
+                    {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"}
+                ]
+            }
+        })
+        perm_resp = json.loads(sys.stdin.readline())
+        chosen = perm_resp["result"]["outcome"].get("optionId", "none")
+        send({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": sid,
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": f"final:{chosen}"}
+                }
+            }
+        })
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {"stopReason": "end_turn"}})
+    elif method == "session/cancel":
+        if active_prompt_id is not None:
+            send({"jsonrpc": "2.0", "id": active_prompt_id, "result": {"stopReason": "cancelled"}})
+            active_prompt_id = None
+    elif method == "session/close":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+"#,
+    );
+
+    let script_str = script.to_string_lossy().into_owned();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let client = AcpClient::spawn("python3", &["-u", &script_str], &temp.dir, tx)
+        .await
+        .expect("spawn mock acp");
+
+    assert_eq!(client.capabilities().protocol_version, 1);
+    assert!(client.capabilities().load_session);
+    assert!(client.capabilities().supports_close);
+    assert_eq!(
+        client.capabilities().agent_name.as_deref(),
+        Some("MockOpenCode")
+    );
+    assert!(client.pid().is_some());
+
+    let sid = client.session_new(&temp.dir).await.expect("session_new");
+    assert_eq!(sid, "ses_mock_1");
+    client
+        .session_set_model(&sid, "openai/gpt-5")
+        .await
+        .expect("set_model");
+    client
+        .session_load(&sid, &temp.dir)
+        .await
+        .expect("session_load");
+
+    let prompt_handle = tokio::spawn({
+        let sid = sid.clone();
+        async move {
+            // 同步等待事件流中的权限询问并作出选择。
+            let mut saw_thought = false;
+            let mut saw_tool_start = false;
+            let mut saw_tool_update = false;
+            let mut saw_retry = false;
+            let mut texts = Vec::new();
+            let prompt_fut = client.session_prompt(&sid, "run task");
+            tokio::pin!(prompt_fut);
+
+            let mut stop_reason = None;
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    tokio::select! {
+                        res = &mut prompt_fut, if stop_reason.is_none() => {
+                            stop_reason = Some(res.expect("prompt ok"));
+                        }
+                        ev = rx.recv() => {
+                            let Some(ev) = ev else {
+                                break;
+                            };
+                            match ev {
+                                AcpEvent::ThoughtChunk { text, .. } => {
+                                    if text == "planning fix" { saw_thought = true; }
+                                }
+                                AcpEvent::ToolCallStart { tool_call_id, .. } => {
+                                    if tool_call_id == "tc_1" { saw_tool_start = true; }
+                                }
+                                AcpEvent::ToolCallUpdate { tool_call_id, output, .. } => {
+                                    if tool_call_id == "tc_1" && output.as_deref() == Some("ok") {
+                                        saw_tool_update = true;
+                                    }
+                                }
+                                AcpEvent::RetryNotice { message, attempt, .. } => {
+                                    if message == "transient retry" && attempt == Some(1) {
+                                        saw_retry = true;
+                                    }
+                                }
+                                AcpEvent::PermissionAsked { request, reply } => {
+                                    assert_eq!(request.tool_title, "Run tests");
+                                    assert_eq!(request.command_preview.as_deref(), Some("cargo test"));
+                                    let _ = reply.send(AcpPermissionDecision::Selected("allow_once".into()));
+                                }
+                                AcpEvent::TextChunk { text, .. } => {
+                                    texts.push(text);
+                                }
+                                AcpEvent::ProcessExited { .. } => {}
+                            }
+                        }
+                    }
+                    if stop_reason.is_some() && texts.iter().any(|t| t == "final:allow_once") {
+                        break;
+                    }
+                }
+            })
+            .await
+            .expect("first prompt phase timeout");
+            assert_eq!(stop_reason.as_deref(), Some("end_turn"));
+            assert!(saw_thought);
+            assert!(saw_tool_start);
+            assert!(saw_tool_update);
+            assert!(saw_retry);
+
+            // 测试 session/cancel 打断进行中的 prompt。
+            let cancel_fut = client.session_prompt(&sid, "cancel_me");
+            tokio::pin!(cancel_fut);
+            let mut cancel_sent = false;
+            let cancel_reason = tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    tokio::select! {
+                        res = &mut cancel_fut => break res.expect("cancel prompt result"),
+                        _ = tokio::time::sleep(Duration::from_millis(30)), if !cancel_sent => {
+                            client.session_cancel(&sid).expect("session_cancel");
+                            cancel_sent = true;
+                        }
+                    }
+                }
+            })
+            .await
+            .expect("cancel phase timeout");
+            assert_eq!(cancel_reason, "cancelled");
+
+            tokio::time::timeout(Duration::from_secs(2), client.session_close(&sid))
+                .await
+                .expect("session_close timeout")
+                .expect("session_close");
+            tokio::time::timeout(Duration::from_secs(4), client.shutdown(Some(&sid)))
+                .await
+                .expect("shutdown timeout");
+            assert!(client.pid().is_none());
+
+            let exited = tokio::time::timeout(Duration::from_secs(2), async {
+                while let Some(ev) = rx.recv().await {
+                    if let AcpEvent::ProcessExited { exit_code, .. } = ev {
+                        return exit_code;
+                    }
+                }
+                None
+            })
+            .await
+            .expect("process exited event");
+            assert_eq!(exited, Some(0));
+        }
+    });
+
+    tokio::time::timeout(Duration::from_secs(10), prompt_handle)
+        .await
+        .expect("lifecycle timeout")
+        .expect("lifecycle task");
+}
+
+#[tokio::test]
+async fn shutdown_kills_stubborn_process_and_grandchild_group() {
+    let temp = TempDirGuard::new("stubborn");
+    let script = temp.write_script(
+        "stubborn_acp.py",
+        r#"import json, signal, subprocess, sys, time
+
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+
+subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if msg.get("method") == "initialize":
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "id": msg["id"],
+            "result": {"protocolVersion": 1, "agentCapabilities": {}}
+        }) + "\n")
+        sys.stdout.flush()
+    # 故意忽略后续 stdin 与 EOF，模拟卡死的子进程。
+while True:
+    time.sleep(1)
+"#,
+    );
+
+    let script_str = script.to_string_lossy().into_owned();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let client = AcpClient::spawn("python3", &["-u", &script_str], &temp.dir, tx)
+        .await
+        .expect("spawn stubborn");
+
+    let parent_pid = client.pid().expect("parent pid");
+    assert!(crate::platform::process_group_has_members(parent_pid));
+
+    // shutdown 必须在优雅超时 + SIGTERM 超时后强杀整组并收割。
+    tokio::time::timeout(Duration::from_secs(5), client.shutdown(None))
+        .await
+        .expect("shutdown stubborn child");
+    assert!(client.pid().is_none());
+
+    // `process_group_has_members(parent_pid)` 通过 `kill(-pgid, 0)` 验证组长与孙进程全部退出。
+    for _ in 0..20 {
+        if !crate::platform::process_group_has_members(parent_pid) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!crate::platform::process_group_has_members(parent_pid));
+
+    let saw_exit = tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(ev) = rx.recv().await {
+            if matches!(ev, AcpEvent::ProcessExited { .. }) {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    assert!(saw_exit);
+}
+
+#[tokio::test]
+async fn dropping_unshutdown_client_kills_process_group() {
+    let temp = TempDirGuard::new("drop-guard");
+    let script = temp.write_script(
+        "hang_acp.py",
+        r#"import json, subprocess, sys, time
+
+subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+line = sys.stdin.readline()
+msg = json.loads(line)
+sys.stdout.write(json.dumps({
+    "jsonrpc": "2.0",
+    "id": msg["id"],
+    "result": {"protocolVersion": 1, "agentCapabilities": {}}
+}) + "\n")
+sys.stdout.flush()
+while True:
+    time.sleep(1)
+"#,
+    );
+    let script_str = script.to_string_lossy().into_owned();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let client = AcpClient::spawn("python3", &["-u", &script_str], &temp.dir, tx)
+        .await
+        .expect("spawn hang");
+    let pid = client.pid().expect("pid");
+    assert!(crate::platform::process_group_has_members(pid));
+
+    // 不调用 shutdown() 直接 Drop：AcpChildGuard 必须强杀整组防孤儿。
+    drop(client);
+    for _ in 0..25 {
+        if !crate::platform::process_group_has_members(pid) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!crate::platform::process_group_has_members(pid));
+}
+
+#[tokio::test]
+async fn failed_initialize_reports_stderr_and_cleans_up() {
+    let temp = TempDirGuard::new("init-fail");
+    let script = temp.write_script(
+        "fail_init.py",
+        r#"import sys
+sys.stderr.write("startup boom\n")
+sys.stderr.flush()
+sys.exit(2)
+"#,
+    );
+    let script_str = script.to_string_lossy().into_owned();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let err = match AcpClient::spawn("python3", &["-u", &script_str], &temp.dir, tx).await {
+        Ok(_) => panic!("expected initialize error"),
+        Err(err) => err,
+    };
+    assert!(err.contains("startup boom"), "unexpected error: {err}");
+}
+
+#[tokio::test]
+async fn shutdown_wakes_pending_permission_with_cancelled() {
+    let temp = TempDirGuard::new("perm-cancel");
+    let outcome_file = temp.dir.join("perm_outcome.txt");
+    let script = temp.write_script(
+        "perm_cancel_acp.py",
+        r#"import json, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+outcome_file = sys.argv[1]
+
+while True:
+    raw = sys.stdin.readline()
+    if not raw:
+        break
+    msg = json.loads(raw.strip())
+    method = msg.get("method")
+    rpc_id = msg.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"close": {}}}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {"sessionId": "ses_perm"}})
+    elif method == "session/prompt":
+        send({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": "ses_perm",
+                "toolCall": {"title": "Write file", "kind": "edit"},
+                "options": [{"optionId": "allow_once", "name": "Allow", "kind": "allow_once"}]
+            }
+        })
+        resp = json.loads(sys.stdin.readline())
+        with open(outcome_file, "w") as f:
+            f.write(resp["result"]["outcome"]["outcome"])
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {"stopReason": "cancelled"}})
+    elif method == "session/close":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+"#,
+    );
+
+    let script_str = script.to_string_lossy().into_owned();
+    let outcome_str = outcome_file.to_string_lossy().into_owned();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let client = AcpClient::spawn("python3", &["-u", &script_str, &outcome_str], &temp.dir, tx)
+        .await
+        .expect("spawn");
+    let sid = client.session_new(&temp.dir).await.expect("session_new");
+
+    let prompt_fut = client.session_prompt(&sid, "edit");
+    tokio::pin!(prompt_fut);
+
+    // 收到权限询问但不立即回复，直接触发 `shutdown(Some(&sid))`。
+    let _held_perm = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            tokio::select! {
+                _ = &mut prompt_fut => panic!("prompt ended unexpectedly"),
+                ev = rx.recv() => {
+                    if let Some(perm @ AcpEvent::PermissionAsked { .. }) = ev {
+                        return perm;
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .expect("permission asked");
+
+    tokio::time::timeout(Duration::from_secs(3), client.shutdown(Some(&sid)))
+        .await
+        .expect("shutdown while permission pending");
+    let recorded = std::fs::read_to_string(&outcome_file).expect("read recorded outcome");
+    assert_eq!(recorded, "cancelled");
+}
