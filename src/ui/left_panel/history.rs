@@ -175,7 +175,7 @@ fn paint_rows(buf: &mut Buffer, rows_area: Rect, state: &AppState) {
             Style::default()
         };
         // 磁盘路径已不存在的条目使用红色（style::error()），hover 时只借用选中底色、保留红色前景；
-        // 存在的 git worktree 子项（含连接符与分支名）与 Active 列表一致使用非加粗青色。
+        // 存在的 git worktree 子项分支名与 Active 列表一致使用非加粗青色，树连接符 `├─`/`└─` 固定暗灰。
         let base_style = if entry.exists {
             style::text().patch(highlight)
         } else {
@@ -187,9 +187,11 @@ fn paint_rows(buf: &mut Buffer, rows_area: Rect, state: &AppState) {
             base_style
         };
         // 组父项之外的工作区条目一律用 `•`：普通顶层项占分组箭头列，linked 子项跟在连接符后。
-        // 历史列表没有激活工作区概念，标记恒压暗；路径失效时跟随整行使用错误色。
+        // 历史列表没有激活工作区概念，标记恒压暗；树形连接符 `├─`/`└─` 固定暗灰，不随路径是否存在变色。
         let flat_item = !row.parent && !row.child;
-        let prefix_style = if row.parent && entry.exists {
+        let prefix_style = if row.child {
+            highlight.patch(style::muted_on_border())
+        } else if row.parent && entry.exists {
             highlight.patch(style::accent())
         } else if flat_item && entry.exists {
             highlight.patch(style::muted_on_border())

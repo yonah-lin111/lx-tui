@@ -36,7 +36,7 @@
 
 ### Phase 2：左侧栏 WS 状态渲染、Tooltip 集成与 Git Worktree 连接符固定色
 
-- [ ] **2.1 样式与文案 Token 补齐**
+- [x] **2.1 样式与文案 Token 补齐**
   - 文件：`src/ui/style.rs`、`src/ui/text/workspace.rs`、`src/app/tooltip.rs`、`src/ui/text/tooltip.rs`
   - 内容：
     - `style.rs`：新增 `pub fn workspace_agent_status(status: WorkspaceAgentStatus) -> Style`；更新 `workspace_worktree()` 注释。
@@ -44,7 +44,7 @@
     - `app/tooltip.rs`：`TooltipTarget` 新增 `WorkspaceAgentStatus(usize)`。
     - `text/tooltip.rs`：`tooltip_hint` 穷尽匹配 `WorkspaceAgentStatus`，输出英文文案（`Agent blocked` / `Agent working` / `Agent done` / `Agent idle`）。
 
-- [ ] **2.2 左侧栏 Active 列表渲染、Tooltip 几何与连接符固定色**
+- [x] **2.2 左侧栏 Active 列表渲染、Tooltip 几何与连接符固定色**
   - 文件：`src/ui/left_panel/mod.rs`、`src/ui/tooltip.rs`
   - 内容：
     - `workspace_items` 中将 `Open { child: true }` 的 `prefix_style` 改为 `highlight.patch(style::muted_on_border())`，仅标题保持 `worktree_style`（青色）。
@@ -52,12 +52,12 @@
     - 新增 `workspace_status_targets(view, state)` 并接入 `src/ui/tooltip.rs` 的 `targets()`。
     - 确认 `src/ui/left_panel/mod.rs` 总行数保持 `< 1000`。
 
-- [ ] **2.3 左侧栏 History 列表连接符固定色**
+- [x] **2.3 左侧栏 History 列表连接符固定色**
   - 文件：`src/ui/left_panel/history.rs`
   - 内容：
     - `paint_rows` 中 `row.child` 的 `prefix_style` 统一固定为 `highlight.patch(style::muted_on_border())`，不再随 `entry.exists` 变青或变红；仅标题 `item_style` 随状态着色。
 
-- [ ] **2.4 Phase 2 单元测试与回归更新**
+- [x] **2.4 Phase 2 单元测试与回归更新**
   - 文件：`src/ui/left_panel/tests/workspace_status.rs` [新增]、`src/ui/left_panel/tests/mod.rs`、`src/ui/left_panel/tests/git_worktrees.rs`、`src/ui/left_panel/tests/history.rs`
   - 内容：
     - 新增 `workspace_status.rs` 覆盖 4 态渲染、纯 Shell 留白、未打开 worktree 留白、CJK 截断右对齐、折叠聚合、悬停保留状态色、Tooltip 锚点命中与文案。

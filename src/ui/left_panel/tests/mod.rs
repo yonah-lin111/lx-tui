@@ -1187,3 +1187,4 @@ fn flat_item_icon_is_muted_until_workspace_is_active() {
 
 mod agents_lifecycle;
 mod git_worktrees;
+mod workspace_status;

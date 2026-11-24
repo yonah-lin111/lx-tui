@@ -40,10 +40,22 @@ pub fn divider_button() -> Style {
     accent()
 }
 
-/// 侧栏已打开的 Git worktree 子项（含 `├─`/`└─` 连接符与分支名）：
+/// 侧栏已打开的 Git worktree 分支/标题（不含 `├─`/`└─` 连接符）：
 /// 非加粗青色，区别于普通白字工作区/主仓库、暗灰未打开 worktree 与加粗 `accent()` 标记。
 pub fn workspace_worktree() -> Style {
     Style::default().fg(Color::Cyan)
+}
+
+/// 侧栏工作区条目的聚合 Agent 状态标识色：
+/// Blocked 黄、Working 绿、DoneUnread 绿、Idle 次要灰。
+pub fn workspace_agent_status(status: crate::app::state::WorkspaceAgentStatus) -> Style {
+    use crate::app::state::WorkspaceAgentStatus;
+    match status {
+        WorkspaceAgentStatus::Blocked => agent_status(AgentState::Blocked),
+        WorkspaceAgentStatus::Working => agent_status(AgentState::Working),
+        WorkspaceAgentStatus::DoneUnread => agent_ok(),
+        WorkspaceAgentStatus::Idle => agent_status(AgentState::Idle),
+    }
 }
 
 /// shell 模式前缀：浅红色，明确区别于聊天的 accent。

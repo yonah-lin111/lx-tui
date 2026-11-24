@@ -101,6 +101,15 @@ pub fn tooltip_hint(target: TooltipTarget, state: &AppState) -> &'static str {
             BlockButtonKind::Clean => "clean block",
             BlockButtonKind::Delete => "delete block",
         },
+        TooltipTarget::WorkspaceAgentStatus(workspace) => {
+            use crate::app::state::WorkspaceAgentStatus;
+            match state.workspace_display_agent_status(workspace) {
+                Some(WorkspaceAgentStatus::Blocked) => "Agent blocked",
+                Some(WorkspaceAgentStatus::Working) => "Agent working",
+                Some(WorkspaceAgentStatus::DoneUnread) => "Agent done",
+                Some(WorkspaceAgentStatus::Idle) | None => "Agent idle",
+            }
+        }
     }
 }
 
