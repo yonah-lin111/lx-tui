@@ -37,6 +37,7 @@ impl super::Builder<'_> {
                     message,
                     group.start,
                     count,
+                    &group.anchor_call_id,
                     group.expanded,
                     blocks,
                 );
@@ -75,6 +76,7 @@ impl super::Builder<'_> {
         message: &crate::app::state::ChatMessageView,
         first_step: usize,
         count: usize,
+        anchor_call_id: &str,
         expanded: bool,
         blocks: &mut Vec<SnapBlock>,
     ) {
@@ -106,6 +108,28 @@ impl super::Builder<'_> {
                 spans: Vec::new(),
             },
         );
+        if let Some(cols) = tool_summary::header_cols(
+            source,
+            message_index,
+            first_step,
+            count,
+            expanded,
+            self.width,
+        ) {
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::ToolSummary {
+                    message_id: message.id.clone(),
+                    anchor_call_id: anchor_call_id.to_string(),
+                    first_step,
+                    count,
+                    expanded,
+                },
+                card_start: header_start,
+                card_rows: 1,
+                card_cols: CardCols::Text(vec![Some(cols)]),
+                clickable: true,
+            });
+        }
         self.rows += header.rows;
         blocks.push(header);
     }

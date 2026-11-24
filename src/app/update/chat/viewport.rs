@@ -797,6 +797,28 @@ pub fn toggle_lx_card(state: &mut AppState, pane: PaneId, target: CardTarget) ->
             }
             true
         }
+        CardTarget::ToolSummary {
+            message_id,
+            anchor_call_id,
+            first_step,
+            count,
+        } => {
+            let exists = state.pane_anywhere(pane).is_some_and(|target| {
+                target.lx.chat.messages.iter().any(|message| {
+                    message.id == message_id && message.tool(&anchor_call_id).is_some()
+                })
+            });
+            if !exists {
+                return false;
+            }
+            super::pin_lx_viewport(state, pane);
+            state.pane_mut_anywhere(pane).is_some_and(|target| {
+                target
+                    .lx
+                    .chat
+                    .toggle_summary_group(&message_id, &anchor_call_id, first_step, count)
+            })
+        }
     };
     if changed {
         crate::app::update::clear_lx_selection_for(state, pane);

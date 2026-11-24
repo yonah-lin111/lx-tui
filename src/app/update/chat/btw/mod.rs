@@ -688,8 +688,20 @@ pub fn toggle_btw_card(
             .messages
             .iter()
             .any(|message| message.id == *message_id && message.tool(call_id).is_some()),
+        crate::app::state::CardTarget::ToolSummary {
+            message_id,
+            anchor_call_id,
+            ..
+        } => thread
+            .chat
+            .messages
+            .iter()
+            .any(|message| message.id == *message_id && message.tool(anchor_call_id).is_some()),
         _ => true,
     };
+    if !tool_present {
+        return false;
+    }
     let Some(thread) = state
         .pane_mut_anywhere(pane)
         .and_then(|target| target.lx.btw.active_thread_mut())
@@ -705,7 +717,15 @@ pub fn toggle_btw_card(
             message_id,
             call_id,
             section,
-        } => tool_present && thread.chat.toggle_section(&message_id, &call_id, section),
+        } => thread.chat.toggle_section(&message_id, &call_id, section),
+        crate::app::state::CardTarget::ToolSummary {
+            message_id,
+            anchor_call_id,
+            first_step,
+            count,
+        } => thread
+            .chat
+            .toggle_summary_group(&message_id, &anchor_call_id, first_step, count),
         crate::app::state::CardTarget::Thinking {
             message_index,
             step_index,

@@ -286,6 +286,14 @@ pub fn toggle_agent_card(state: &mut AppState, pane: PaneId, target: CardTarget)
                 .toggle_user_paste(&message_id, paste_id, occurrence);
             true
         }
+        CardTarget::ToolSummary {
+            message_id,
+            anchor_call_id,
+            first_step,
+            count,
+        } => run
+            .chat
+            .toggle_summary_group(&message_id, &anchor_call_id, first_step, count),
     };
     if changed {
         // 贴底展开：先钉住上一帧的顶部行，下一轮按锚点补偿；否则底部会被顶走。
