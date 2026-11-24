@@ -411,19 +411,7 @@ impl StreamDecoder for Decoder {
                 });
             }
             "response.incomplete" => {
-                self.finished = true;
-                // 未闭合工具参数在 incomplete 时不执行；无工具时按完成处理（旧行为）。
-                if self.calls.has_open() {
-                    return Err(protocol_error(
-                        "response.incomplete with unclosed tool call",
-                    ));
-                }
-                out.push(ChatDelta::ResponseFinished {
-                    stop: ModelStepStop::Final,
-                });
-                out.push(ChatDelta::Finished {
-                    reason: StopReason::Complete,
-                });
+                out.extend(self.incomplete()?);
             }
             "error" => {
                 self.finished = true;
@@ -499,6 +487,41 @@ impl Decoder {
             ModelStepStop::Final
         };
         out.push(ChatDelta::ResponseFinished { stop });
+        self.response_finished = true;
+        self.finished = true;
+        out.push(ChatDelta::Finished {
+            reason: StopReason::Complete,
+        });
+        Ok(out)
+    }
+
+    /// `response.incomplete`：存在工具调用时闭合剩余开放调用并发 `TruncatedToolCalls`，否则按 `Final` 完成。
+    fn incomplete(&mut self) -> Result<Vec<ChatDelta>, String> {
+        let mut out = Vec::new();
+        if self.response_finished {
+            return Ok(out);
+        }
+        if self.calls.has_calls() {
+            for (call_id, arguments_json) in self.calls.end_all_open_truncated()? {
+                tracing::warn!(
+                    target: "lx::agent::request",
+                    call_id = %call_id,
+                    args_bytes = arguments_json.len(),
+                    "tool call truncated by response.incomplete"
+                );
+                out.push(ChatDelta::ToolInputEnded {
+                    call_id,
+                    arguments_json,
+                });
+            }
+            out.push(ChatDelta::ResponseFinished {
+                stop: ModelStepStop::TruncatedToolCalls,
+            });
+        } else {
+            out.push(ChatDelta::ResponseFinished {
+                stop: ModelStepStop::Final,
+            });
+        }
         self.response_finished = true;
         self.finished = true;
         out.push(ChatDelta::Finished {

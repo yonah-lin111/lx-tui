@@ -167,16 +167,19 @@ pub(crate) fn finish_child_tool(
                 &key.session,
                 &ticket.call_id,
                 status,
-                summary,
-                settled_json,
-                error,
+                summary.clone(),
+                settled_json.clone(),
+                error.clone(),
                 detail,
             );
             if let Some(handle) = streams.subagents.get_mut(&key.session) {
-                changed |=
-                    handle
-                        .chat
-                        .settle_tool_result(&ticket.call_id, status, None, None, None);
+                changed |= handle.chat.settle_tool_result(
+                    &ticket.call_id,
+                    status,
+                    summary,
+                    settled_json,
+                    error,
+                );
             }
             // 与主轮同口径：结算后按真实运行实例校正卡片，并登记进程记录供历史恢复。
             if let ToolOutcome::Executed(ToolExecutionResult::Process(process)) = &outcome {
@@ -244,3 +247,6 @@ fn is_mutating_tool(name: Option<&str>, outcome: &ToolOutcome) -> bool {
             )
         })
 }
+
+#[cfg(test)]
+mod tests;

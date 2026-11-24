@@ -614,19 +614,53 @@ fn eof_without_completed_is_protocol_error() {
     );
 }
 
-/// `response.incomplete` 且工具参数未闭合：协议错误（不执行）。
+/// `response.incomplete` 且存在工具调用：闭合剩余开放调用（不补 `{}`）并发 `TruncatedToolCalls`；
+/// 无工具调用时保持 `Final`。
 #[test]
-fn incomplete_with_open_call_is_protocol_error() {
+fn incomplete_with_calls_emits_truncated_tool_calls_and_without_calls_emits_final() {
     let mut decoder = Decoder::default();
-    decoder
-        .decode_frame(
-            r#"{"type":"response.output_item.added","output_index":0,"item":{"id":"item-1","type":"function_call","call_id":"call_a","name":"read","arguments":""}}"#,
-        )
-        .expect("added frame");
-    let error = decoder
-        .decode_frame(r#"{"type":"response.incomplete","response":{}}"#)
-        .expect_err("incomplete with open call rejected");
-    assert!(error.contains(TOOL_PROTOCOL_ERROR_CODE), "{error}");
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"type":"response.output_item.added","output_index":0,"item":{"id":"item-1","type":"function_call","call_id":"call_a","name":"curr_time","arguments":""}}"#,
+            r#"{"type":"response.output_item.added","output_index":1,"item":{"id":"item-2","type":"function_call","call_id":"call_b","name":"write","arguments":""}}"#,
+            r#"{"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"path\":\"cut"}"#,
+            r#"{"type":"response.incomplete","response":{}}"#,
+        ],
+    );
+    assert_eq!(
+        trace(&deltas),
+        vec![
+            "started:call_a:curr_time:0".to_string(),
+            "started:call_b:write:1".to_string(),
+            "delta:call_b:{\"path\":\"cut".to_string(),
+            "ended:call_a:".to_string(),
+            "ended:call_b:{\"path\":\"cut".to_string(),
+            "response:TruncatedToolCalls".to_string(),
+            "finished:complete".to_string(),
+        ]
+    );
+    assert!(decoder.has_completion());
+    assert!(!decoder.has_open_tool_input());
+
+    // 无工具调用时 `response.incomplete` 仍发 `Final` + `Complete`。
+    let mut text_only = Decoder::default();
+    let deltas = decode_all(
+        &mut text_only,
+        &[
+            r#"{"type":"response.output_text.delta","delta":"partial"}"#,
+            r#"{"type":"response.incomplete","response":{}}"#,
+        ],
+    );
+    assert!(deltas.contains(&ChatDelta::ResponseFinished {
+        stop: ModelStepStop::Final
+    }));
+    assert_eq!(
+        deltas.last(),
+        Some(&ChatDelta::Finished {
+            reason: StopReason::Complete
+        })
+    );
 }
 
 #[test]

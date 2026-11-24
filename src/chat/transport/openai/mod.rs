@@ -520,15 +520,10 @@ impl Decoder {
                 self.emit_ended_tool_calls(ended, &mut out);
             }
             "length" if self.calls.has_calls() => {
-                // 生成被 max_tokens 截断但已有带 call_id 的工具片段：闭合后延迟交由
-                // agent_loop 结算工具级错误，避免整轮协议崩溃并告知模型拆分重试。
-                let ended = self.calls.end_all_open()?;
-                if ended.is_empty() {
-                    return Err(protocol_error(format!(
-                        "finish_reason={reason} after tool call fragments"
-                    )));
-                }
-                self.emit_ended_tool_calls(ended, &mut out);
+                // 生成被输出上限截断且已出现工具调用：闭合剩余开放调用并声明
+                // `TruncatedToolCalls`，交由 `agent_loop` 零 IO 结算失败并提示模型拆分重试。
+                let ended = self.calls.end_all_open_truncated()?;
+                self.emit_truncated_tool_calls(ended, &mut out);
             }
             "stop" | "length" | "content_filter" => {
                 if self.calls.has_calls() {
@@ -567,6 +562,30 @@ impl Decoder {
         });
         // `finish_reason` 已声明本次响应流结束：即使端点没补 `[DONE]`，
         // 也不应把整轮判成 "stream ended without completion"。
+        self.finished = true;
+    }
+
+    /// 输出被截断的剩余开放调用与 `ResponseFinished{TruncatedToolCalls}`（不将空串补成 `{}`）。
+    fn emit_truncated_tool_calls(
+        &mut self,
+        ended: Vec<(String, String)>,
+        out: &mut Vec<ChatDelta>,
+    ) {
+        for (call_id, arguments_json) in ended {
+            tracing::warn!(
+                target: "lx::agent::request",
+                call_id = %call_id,
+                args_bytes = arguments_json.len(),
+                "tool call truncated by model output limit"
+            );
+            out.push(ChatDelta::ToolInputEnded {
+                call_id,
+                arguments_json,
+            });
+        }
+        out.push(ChatDelta::ResponseFinished {
+            stop: ModelStepStop::TruncatedToolCalls,
+        });
         self.finished = true;
     }
 }

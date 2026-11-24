@@ -457,3 +457,51 @@ async fn steer_injection_resets_step_usage_for_new_assistant_while_preserving_bi
         "整轮 billing 仍保留已产生的首段用量"
     );
 }
+
+/// P3-2：用户注入 steer 切入新指令时重置 `consecutive_malformed_steps`，不沿用旧指令累计次数提前熔断。
+#[tokio::test]
+async fn steer_injection_resets_consecutive_malformed_counter() {
+    let fixture = Fixture::new("steer-resets-malformed");
+    let bad_step = |call_id: &str| {
+        vec![
+            ChatDelta::ToolInputStarted {
+                call_id: call_id.into(),
+                name: "read".into(),
+                ordinal: 0,
+            },
+            ChatDelta::ToolInputEnded {
+                call_id: call_id.into(),
+                arguments_json: "{bad".into(),
+            },
+            ChatDelta::ResponseFinished {
+                stop: ModelStepStop::ToolCalls,
+            },
+        ]
+    };
+    let script = Script::new(
+        vec![
+            bad_step("m1"),
+            bad_step("m2"),
+            bad_step("m3"),
+            bad_step("m4"),
+            final_response("recovered after steer", None),
+        ],
+        StopReason::Complete,
+    );
+    // 第 2 步结算后回到顶部取第 1 次 steer（第 1 步前 can_drain_steer 为 false，不取），
+    // 因此前两批次留空、第 3 步前注入 steer，刚好把连续 2 次清零。
+    let host = RecordingHost::new()
+        .with_steer_batch(Vec::new())
+        .with_steer_batch(vec![steer_text("NEW_DIRECTION")]);
+    let summary = run_agent_turn(
+        context(fixture.path()),
+        host,
+        RecordingExecutor::new(),
+        script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(script.request_count(), 5);
+}

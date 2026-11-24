@@ -530,8 +530,8 @@ fn settle_tool_result_backfills_early_malformed_failure_and_normalizes_args() {
     );
 }
 
-/// 非对象 JSON（如 `[1,2,3]`）在 `end_tool_input` 尚未标 `Failed` 时，
-/// `settle_tool_result(Failed, ...)` 同样把内存 `arguments_json` 对齐为 `{}`。
+/// 非对象 JSON（如 `[1,2,3]`）在 `end_tool_input` 即时判定为 `Failed` 且内存参数归一 `{}`，
+/// 不闪烁经过 `Pending -> Running`；随后 `settle_tool_result(Failed, ...)` 回填详细错误与结果体。
 #[test]
 fn settle_tool_result_normalizes_non_object_arguments_on_failure() {
     use crate::app::state::ToolStatus;
@@ -539,8 +539,9 @@ fn settle_tool_result_normalizes_non_object_arguments_on_failure() {
     let mut chat = streaming_chat();
     chat.start_tool_input("c1", "write", 0);
     assert!(chat.end_tool_input("c1", "[1,2,3]"));
-    assert_eq!(tool(&chat, "c1").status, ToolStatus::Pending);
-    assert!(chat.mark_tool_running("c1"));
+    assert_eq!(tool(&chat, "c1").status, ToolStatus::Failed);
+    assert_eq!(tool(&chat, "c1").arguments_json, "{}");
+    assert!(!chat.mark_tool_running("c1"));
     assert!(chat.settle_tool_result(
         "c1",
         ToolStatus::Failed,
@@ -551,4 +552,57 @@ fn settle_tool_result_normalizes_non_object_arguments_on_failure() {
     let call = tool(&chat, "c1");
     assert_eq!(call.status, ToolStatus::Failed);
     assert_eq!(call.arguments_json, "{}");
+    assert_eq!(call.result_json.as_deref(), Some(r#"{"tool":"error"}"#));
+}
+
+/// P2-1：用户在 `settle_tool_result` 前按 Esc 取消时，早停占位（`Failed` 且 `result_json` 为空）
+/// 必须允许转为 `Cancelled`、清空 `error`/`summary` 且保持 `arguments_json = "{}"`。
+#[test]
+fn settle_tool_result_allows_cancelling_early_malformed_placeholder() {
+    use crate::app::state::{ToolStatus, ToolSummary};
+
+    let mut chat = streaming_chat();
+    chat.start_tool_input("c1", "write", 0);
+    assert!(chat.end_tool_input("c1", "{bad"));
+    assert_eq!(tool(&chat, "c1").status, ToolStatus::Failed);
+    assert_eq!(tool(&chat, "c1").arguments_json, "{}");
+
+    assert!(chat.settle_tool_result(
+        "c1",
+        ToolStatus::Cancelled,
+        Some(ToolSummary::default()),
+        None,
+        Some("stale".into()),
+    ));
+    let call = tool(&chat, "c1");
+    assert_eq!(call.status, ToolStatus::Cancelled);
+    assert_eq!(call.arguments_json, "{}");
+    assert_eq!(call.error, None);
+    assert!(call.summary.is_none());
+
+    // 已经进入 Cancelled 后不允许再次被回填覆写。
+    assert!(!chat.settle_tool_result(
+        "c1",
+        ToolStatus::Failed,
+        None,
+        Some(r#"{"tool":"error"}"#.into()),
+        Some("late".into()),
+    ));
+    assert_eq!(tool(&chat, "c1").status, ToolStatus::Cancelled);
+}
+
+/// P0-2：`ResponseFinished{TruncatedToolCalls}` 保持流式消息开放，等待零 IO 失败结算。
+#[test]
+fn finish_response_truncated_tool_calls_keeps_message_streaming() {
+    let mut chat = streaming_chat();
+    chat.append_stream_delta(PartKind::Reasoning, "想", None);
+    chat.start_tool_input("c1", "curr_time", 0);
+    assert!(chat.finish_response(crate::chat::events::ModelStepStop::TruncatedToolCalls));
+    assert_eq!(chat.messages[0].status, "streaming");
+    assert!(last_reasoning_completed(&chat).is_some());
+    assert_eq!(
+        tool(&chat, "c1").status,
+        crate::app::state::ToolStatus::Failed
+    );
+    assert_eq!(tool(&chat, "c1").arguments_json, "{}");
 }

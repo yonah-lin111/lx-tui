@@ -254,6 +254,8 @@ struct ToolCallEntry {
     name: Option<String>,
     /// 已累计的参数片段（原始字符串，未解析）。
     arguments: String,
+    /// 疑似兼容网关重发的完整累计前缀快照；仅在闭合阶段常规拼接解析失败时回退使用。
+    pending_cumulative_snapshot: Option<String>,
     /// 已作为 `ToolInputDelta` 发出的参数字节数（Started 之前到达的片段延后发出）。
     emitted: usize,
     /// 是否已发出 `ToolInputStarted`。
@@ -283,6 +285,7 @@ impl ToolCallBuffer {
             call_id: None,
             name: None,
             arguments: String::new(),
+            pending_cumulative_snapshot: None,
             emitted: 0,
             started: false,
             ended: false,
@@ -401,25 +404,22 @@ impl ToolCallBuffer {
             // 兼容网关末帧重复回传完全相同的合法 JSON 对象：幂等忽略，避免拼成 `{...}{...}`。
             return Ok(());
         }
+        let projected = entry.arguments.len().saturating_add(chunk.len());
+        if projected > MAX_TOOL_ARGUMENTS_BYTES {
+            return Err(TOOL_ARGUMENTS_TOO_LARGE_CODE.to_string());
+        }
         if !entry.arguments.is_empty()
             && chunk.len() > entry.arguments.len()
             && chunk.starts_with(&entry.arguments)
             && serde_json::from_str::<Value>(chunk).is_ok_and(|value| value.is_object())
         {
-            // 兼容网关重发完整累计前缀快照：替换现有缓冲并夹紧 `emitted`，避免重复拼接或切分越界。
-            if chunk.len() > MAX_TOOL_ARGUMENTS_BYTES {
-                return Err(TOOL_ARGUMENTS_TOO_LARGE_CODE.to_string());
-            }
-            entry.arguments = chunk.to_string();
-            entry.emitted = entry.emitted.min(entry.arguments.len());
-            if !entry.arguments.is_char_boundary(entry.emitted) {
-                entry.emitted = entry.arguments.len();
-            }
-            return Ok(());
-        }
-        let projected = entry.arguments.len().saturating_add(chunk.len());
-        if projected > MAX_TOOL_ARGUMENTS_BYTES {
-            return Err(TOOL_ARGUMENTS_TOO_LARGE_CODE.to_string());
+            // 可能是兼容网关重发的完整累计前缀快照，也可能是合法嵌套 JSON
+            // （如 `{"filter":{"filter":true}}`）：仅暂存候选快照并照常拼接，
+            // 闭合阶段若常规拼接解析失败再回退使用，避免流中途误覆写合法嵌套对象。
+            entry.pending_cumulative_snapshot = Some(chunk.to_string());
+        } else if !chunk.is_empty() {
+            // 收到后续非空分片（例如嵌套对象的闭合 `}`）：清除累计快照候选。
+            entry.pending_cumulative_snapshot = None;
         }
         entry.arguments.push_str(chunk);
         Ok(())
@@ -445,12 +445,14 @@ impl ToolCallBuffer {
         };
         entry.arguments = arguments.to_string();
         entry.emitted = arguments.len();
+        entry.pending_cumulative_snapshot = None;
         Ok(())
     }
 
     /// 结束一个调用：返回 `(call_id, arguments_json)`；已结束时返回 `None`。
     ///
-    /// 参数为空串时补成 `{}`（无参调用的合法空对象），避免把“没有参数”误判成半截 JSON。
+    /// 参数为空串时补成 `{}`（无参调用的合法空对象），避免把“没有参数”误判成半截 JSON；
+    /// 若常规拼接解析失败且曾暂存累计快照，则回退返回该最终快照。
     pub(crate) fn end(&mut self, ordinal: usize) -> Option<(String, String)> {
         let entry = self
             .entries
@@ -461,11 +463,32 @@ impl ToolCallBuffer {
         }
         let call_id = entry.call_id.clone()?;
         entry.ended = true;
+        let snapshot = entry.pending_cumulative_snapshot.take();
         let arguments = if entry.arguments.is_empty() {
             "{}".to_string()
         } else {
-            std::mem::take(&mut entry.arguments)
+            let raw = std::mem::take(&mut entry.arguments);
+            match (normalize_tool_arguments(&raw), snapshot) {
+                (Err(_), Some(snapshot)) => snapshot,
+                _ => raw,
+            }
         };
+        Some((call_id, arguments))
+    }
+
+    /// 因输出上限截断而强制闭合单个未结束调用：保留原始片段，**绝不**把空串补成 `{}`。
+    fn end_truncated(&mut self, ordinal: usize) -> Option<(String, String)> {
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.ordinal == ordinal)?;
+        if entry.ended {
+            return None;
+        }
+        let call_id = entry.call_id.clone()?;
+        entry.ended = true;
+        entry.pending_cumulative_snapshot = None;
+        let arguments = std::mem::take(&mut entry.arguments);
         Some((call_id, arguments))
     }
 
@@ -490,20 +513,27 @@ impl ToolCallBuffer {
         Ok(self.end(ordinal))
     }
 
-    /// 按 ordinal 顺序结束所有未闭合调用（协议完成事件到达时使用）。
-    ///
-    /// 缺 call ID 的未闭合调用无法构造结果与续传键，按协议错误返回。
-    pub(crate) fn end_all_open(&mut self) -> Result<Vec<(String, String)>, String> {
+    /// 校验全部未闭合调用均已绑定 `call_id` 与 `name`。
+    fn ensure_open_entries_identified(&self) -> Result<(), String> {
         if let Some(entry) = self
             .entries
             .iter()
-            .find(|entry| !entry.ended && entry.call_id.is_none())
+            .find(|entry| !entry.ended && (entry.call_id.is_none() || entry.name.is_none()))
         {
-            return Err(protocol_error(format!(
-                "ordinal {} has arguments but no call id",
-                entry.ordinal
-            )));
+            return Err(protocol_error(if entry.call_id.is_none() {
+                format!("ordinal {} has arguments but no call id", entry.ordinal)
+            } else {
+                format!("ordinal {} has arguments but no name", entry.ordinal)
+            }));
         }
+        Ok(())
+    }
+
+    /// 按 ordinal 顺序结束所有未闭合调用（协议完成事件到达时使用）。
+    ///
+    /// 缺 call ID 或工具名的未闭合调用无法构造结果与续传键，按协议错误返回。
+    pub(crate) fn end_all_open(&mut self) -> Result<Vec<(String, String)>, String> {
+        self.ensure_open_entries_identified()?;
         let mut ordinals: Vec<usize> = self
             .entries
             .iter()
@@ -514,6 +544,25 @@ impl ToolCallBuffer {
         Ok(ordinals
             .into_iter()
             .filter_map(|ordinal| self.end(ordinal))
+            .collect())
+    }
+
+    /// 按 ordinal 顺序强制闭合因输出上限截断的开放调用（不把空串补成 `{}`）。
+    ///
+    /// 仅闭合仍未结束的调用（同一响应内更早结束的调用不再重复发射）；缺 call ID 或工具名
+    /// 仍按协议错误返回。
+    pub(crate) fn end_all_open_truncated(&mut self) -> Result<Vec<(String, String)>, String> {
+        self.ensure_open_entries_identified()?;
+        let mut ordinals: Vec<usize> = self
+            .entries
+            .iter()
+            .filter(|entry| !entry.ended)
+            .map(|entry| entry.ordinal)
+            .collect();
+        ordinals.sort_unstable();
+        Ok(ordinals
+            .into_iter()
+            .filter_map(|ordinal| self.end_truncated(ordinal))
             .collect())
     }
 
@@ -552,7 +601,7 @@ fn strip_markdown_code_fence(raw: &str) -> &str {
     }
     let rest = &raw[first_newline + 1..];
     let Some(last_newline) = rest.rfind('\n') else {
-        return raw;
+        return if rest.trim() == "```" { "" } else { raw };
     };
     if rest[last_newline + 1..].trim() != "```" {
         return raw;
@@ -562,10 +611,10 @@ fn strip_markdown_code_fence(raw: &str) -> &str {
 
 /// 无损规范化已闭合的工具参数：仅接受或无损修复为单个合法 JSON 对象。
 ///
-/// - 去除首尾空白/BOM/NUL，空串归一为 `{}`；
+/// - 去除首尾空白/BOM/NUL，空串与空围栏归一为 `{}`；
 /// - 剥离外层 Markdown 代码围栏；
 /// - 解包双重序列化的 JSON 对象（`"{...}"` → `{...}`）；
-/// - 去重串联的完全相同 JSON 对象（`{...}{...}` → `{...}`，不合并不同对象）；
+/// - 流式 O(1) 去重串联的完全相同 JSON 对象（`{...}{...}` → `{...}`，遇不同或非对象早退）；
 /// - 其余非对象或非法 JSON 返回简洁解析错因（不回显原始文本）。
 pub(crate) fn normalize_tool_arguments(raw: &str) -> Result<String, String> {
     let trimmed = trim_argument_padding(raw);
@@ -573,6 +622,9 @@ pub(crate) fn normalize_tool_arguments(raw: &str) -> Result<String, String> {
         return Ok("{}".to_string());
     }
     let candidate = strip_markdown_code_fence(trimmed);
+    if candidate.is_empty() {
+        return Ok("{}".to_string());
+    }
     match serde_json::from_str::<Value>(candidate) {
         Ok(Value::Object(_)) => Ok(candidate.to_string()),
         Ok(Value::String(inner)) => {
@@ -585,21 +637,28 @@ pub(crate) fn normalize_tool_arguments(raw: &str) -> Result<String, String> {
         }
         Ok(_) => Err("arguments must be a JSON object".to_string()),
         Err(err) => {
-            let items: Vec<std::result::Result<Value, serde_json::Error>> =
-                serde_json::Deserializer::from_str(candidate)
-                    .into_iter::<Value>()
-                    .collect();
-            if items.len() >= 2
-                && items
-                    .iter()
-                    .all(|item| matches!(item, Ok(Value::Object(_))))
-            {
-                let mut objects = items.into_iter().filter_map(Result::ok);
-                if let Some(first) = objects.next()
-                    && objects.all(|value| value == first)
-                {
-                    return Ok(serde_json::to_string(&first).unwrap_or_else(|_| "{}".to_string()));
+            let mut first: Option<Value> = None;
+            let mut count: usize = 0;
+            for item in serde_json::Deserializer::from_str(candidate).into_iter::<Value>() {
+                let Ok(value) = item else {
+                    return Err(err.to_string());
+                };
+                if !value.is_object() {
+                    return Err(err.to_string());
                 }
+                match &first {
+                    None => first = Some(value),
+                    Some(expected) if value != *expected => {
+                        return Err(err.to_string());
+                    }
+                    Some(_) => {}
+                }
+                count += 1;
+            }
+            if count >= 2
+                && let Some(first) = first
+            {
+                return serde_json::to_string(&first).map_err(|e| e.to_string());
             }
             Err(err.to_string())
         }

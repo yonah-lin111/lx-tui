@@ -29,8 +29,8 @@ impl StepCall {
 ///
 /// 任一调用未闭合（`TOOL_INPUT_TRUNCATED_CODE`）或同响应内 call ID 重复/孤儿事件
 /// （`TOOL_PROTOCOL_ERROR_CODE`）仍立即返回协议级错误；协议已闭合但参数 JSON 畸形
-/// 的调用会安全降级为带 `malformed_error` 的 [`StepCall`]。
-pub(super) fn ready_calls(deltas: &[ChatDelta]) -> Result<Vec<StepCall>, String> {
+/// 或因输出上限截断（`truncated == true`）的调用会安全降级为带 `malformed_error` 的 [`StepCall`]。
+pub(super) fn ready_calls(deltas: &[ChatDelta], truncated: bool) -> Result<Vec<StepCall>, String> {
     struct Open {
         ordinal: usize,
         call_id: String,
@@ -72,6 +72,22 @@ pub(super) fn ready_calls(deltas: &[ChatDelta]) -> Result<Vec<StepCall>, String>
                     return Err(TOOL_PROTOCOL_ERROR_CODE.to_string());
                 };
                 let call = open.remove(index);
+                if truncated {
+                    let error = format!(
+                        "Tool call `{}` was truncated because the response hit the output token limit. Split or shorten the tool arguments and resend a valid JSON object.",
+                        call.name
+                    );
+                    ready.push(StepCall {
+                        call: ReadyToolCall {
+                            call_id: call.call_id,
+                            name: call.name,
+                            arguments_json: "{}".to_string(),
+                            ordinal: call.ordinal,
+                        },
+                        malformed_error: Some(error),
+                    });
+                    continue;
+                }
                 // 以 `ToolInputEnded` 携带的完整串为权威值（跨帧缓冲只用于展示）。
                 let raw_arguments = if arguments_json.is_empty() {
                     call.arguments

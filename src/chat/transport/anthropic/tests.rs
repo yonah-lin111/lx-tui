@@ -1130,3 +1130,52 @@ fn cache_control_marks_system_instructions_and_skips_empty_blocks() {
         "空 system 与空文本消息不得加 cache_control"
     );
 }
+
+/// P0-2：`stop_reason="max_tokens"` 在工具调用阶段打断时，闭合剩余开放 block（含空串）
+/// 并发 `ResponseFinished{TruncatedToolCalls}`；无工具调用时仍发 `Final`。
+#[test]
+fn max_tokens_with_tool_calls_emits_truncated_tool_calls_and_without_calls_emits_final() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_done","name":"read","input":{}}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"a.rs\"}"}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_cut","name":"write","input":{}}}"#,
+            r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"b"}}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#,
+            r#"{"type":"message_stop"}"#,
+        ],
+    );
+    assert_eq!(
+        trace(&deltas),
+        vec![
+            "started:toolu_done:read:0".to_string(),
+            "delta:toolu_done:{\"path\":\"a.rs\"}".to_string(),
+            "ended:toolu_done:{\"path\":\"a.rs\"}".to_string(),
+            "started:toolu_cut:write:1".to_string(),
+            "delta:toolu_cut:{\"path\":\"b".to_string(),
+            "ended:toolu_cut:{\"path\":\"b".to_string(),
+            "response:TruncatedToolCalls".to_string(),
+            "finished:complete".to_string(),
+        ]
+    );
+    assert!(!decoder.has_open_tool_input());
+
+    // 无工具调用时的 `max_tokens` 仍按 `Final` 收尾。
+    let mut text_only = Decoder::default();
+    let deltas = decode_all(
+        &mut text_only,
+        &[
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"text"}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#,
+            r#"{"type":"message_stop"}"#,
+        ],
+    );
+    assert!(deltas.contains(&ChatDelta::ResponseFinished {
+        stop: ModelStepStop::Final
+    }));
+}

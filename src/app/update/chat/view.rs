@@ -122,13 +122,22 @@ fn tool_view_of(tool: &ToolCallRecord) -> ToolCallView {
     // 详见 design §14.6。
     // 文件工具的差异详情与进程/计划同源：都从落库 JSON 解码；文件分支缺失时
     // `from_result_json` 返回 None，卡片沿用原两行摘要。
+    let is_error_result = status == ToolStatus::Failed
+        && tool
+            .result_json
+            .as_deref()
+            .is_some_and(is_error_result_json);
     let detail = if crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&tool.name.as_str()) {
-        crate::app::state::SubagentDetailView::from_tool(
-            &tool.name,
-            &tool.arguments_json,
-            tool.result_json.as_deref(),
-        )
-        .map(ToolDetailView::Subagent)
+        (!is_error_result)
+            .then(|| {
+                crate::app::state::SubagentDetailView::from_tool(
+                    &tool.name,
+                    &tool.arguments_json,
+                    tool.result_json.as_deref(),
+                )
+                .map(ToolDetailView::Subagent)
+            })
+            .flatten()
     } else if crate::mcp::is_mcp_or_resource_tool(&tool.name) {
         crate::app::state::McpDetailView::from_tool(
             &tool.name,
@@ -137,11 +146,15 @@ fn tool_view_of(tool: &ToolCallRecord) -> ToolCallView {
         )
         .map(ToolDetailView::Mcp)
     } else if tool.name == crate::chat::tools::WEB_SEARCH_TOOL {
-        crate::app::state::WebSearchDetailView::from_tool(
-            tool.result_json.as_deref(),
-            &tool.arguments_json,
-        )
-        .map(ToolDetailView::WebSearch)
+        (!is_error_result)
+            .then(|| {
+                crate::app::state::WebSearchDetailView::from_tool(
+                    tool.result_json.as_deref(),
+                    &tool.arguments_json,
+                )
+                .map(ToolDetailView::WebSearch)
+            })
+            .flatten()
     } else {
         ToolDetailView::from_tool(tool.result_json.as_deref(), &tool.arguments_json)
             .or_else(|| ToolDetailView::file_detail(tool.result_json.as_deref()))
@@ -179,6 +192,12 @@ fn tool_view_of(tool: &ToolCallRecord) -> ToolCallView {
         detail: detail.map(Box::new),
         model_output: tool.model_output.clone(),
     }
+}
+
+/// 结果体是否为通用工具错误体（`{"tool": "error", ...}`）：用于失败卡片避免参数兜底造假。
+fn is_error_result_json(raw: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(raw)
+        .is_ok_and(|value| value.get("tool").and_then(serde_json::Value::as_str) == Some("error"))
 }
 
 #[cfg(test)]

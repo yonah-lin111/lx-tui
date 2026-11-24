@@ -93,6 +93,9 @@ pub enum ModelStepStop {
     Final,
     /// 本次响应要求执行工具，需要继续下一次模型响应。
     ToolCalls,
+    /// 本次响应在生成工具调用阶段触达输出 token 上限（`length` / `max_tokens` / `response.incomplete`）：
+    /// 绝不执行本步任何工具调用，统一按零 IO 工具级失败结算，提示模型拆分或缩短参数后重试。
+    TruncatedToolCalls,
     /// 本次响应失败。
     Failed,
     /// 用户取消。

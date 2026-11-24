@@ -832,6 +832,23 @@ impl Decoder {
         }
         let stop = match reason {
             "tool_use" => ModelStepStop::ToolCalls,
+            "max_tokens" if self.calls.has_calls() => {
+                // `max_tokens` 在工具调用阶段打断输出：闭合剩余开放块（不补 `{}`）
+                // 并声明 `TruncatedToolCalls`，交由 `agent_loop` 零 IO 结算失败。
+                for (call_id, arguments_json) in self.calls.end_all_open_truncated()? {
+                    tracing::warn!(
+                        target: "lx::agent::request",
+                        call_id = %call_id,
+                        args_bytes = arguments_json.len(),
+                        "tool call truncated by anthropic max_tokens"
+                    );
+                    out.push(ChatDelta::ToolInputEnded {
+                        call_id,
+                        arguments_json,
+                    });
+                }
+                ModelStepStop::TruncatedToolCalls
+            }
             "end_turn" | "stop_sequence" | "max_tokens" | "pause_turn" => ModelStepStop::Final,
             other => {
                 return Err(protocol_error(format!("unknown stop_reason: {other}")));

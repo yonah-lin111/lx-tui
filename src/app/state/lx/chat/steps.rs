@@ -567,12 +567,16 @@ impl ToolCallView {
         }
     }
 
-    /// 参数接收完成：写入完整 JSON 并转 `Pending`；JSON 非法返回 false 并记为失败。
+    /// 参数接收完成：仅接受合法 JSON 对象，写入完整 JSON 并转 `Pending`；
+    /// 非法或非对象 JSON 立即归一为 `"{}"` 并返回 false（调用方记为失败）。
     pub fn accept_arguments(&mut self, arguments_json: String) -> bool {
-        self.arguments_json = arguments_json;
-        if serde_json::from_str::<serde_json::Value>(&self.arguments_json).is_err() {
+        if !serde_json::from_str::<serde_json::Value>(&arguments_json)
+            .is_ok_and(|value| value.is_object())
+        {
+            self.arguments_json = "{}".to_string();
             return false;
         }
+        self.arguments_json = arguments_json;
         self.summary = Some(Box::new(ToolSummary::from_arguments(&self.arguments_json)));
         if self.name == crate::chat::tools::web_search::WEB_SEARCH_TOOL {
             self.detail =

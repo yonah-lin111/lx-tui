@@ -287,3 +287,228 @@ async fn valid_step_resets_consecutive_malformed_counter() {
     assert_eq!(summary.outcome, TurnOutcome::Complete);
     assert_eq!(script.request_count(), 6);
 }
+
+/// P0-2：`TruncatedToolCalls` 步内零工具执行（连 `curr_time` 与同响应已先闭合的只读调用也不执行），
+/// 全部调用按零 IO 失败结算并明确告知模型因输出上限截断，第 2 步自纠恢复。
+#[tokio::test]
+async fn truncated_tool_calls_never_execute_zero_arg_or_closed_calls_and_recover() {
+    let fixture = Fixture::new("truncated-tool-calls");
+    std::fs::write(fixture.path().join("a.txt"), "alpha\n").expect("seed a");
+    let step_one = vec![
+        ChatDelta::ToolInputStarted {
+            call_id: "c_read".into(),
+            name: "read".into(),
+            ordinal: 0,
+        },
+        ChatDelta::ToolInputEnded {
+            call_id: "c_read".into(),
+            arguments_json: r#"{"path":"a.txt"}"#.into(),
+        },
+        ChatDelta::ToolInputStarted {
+            call_id: "c_time".into(),
+            name: "curr_time".into(),
+            ordinal: 1,
+        },
+        ChatDelta::ToolInputEnded {
+            call_id: "c_time".into(),
+            arguments_json: String::new(),
+        },
+        ChatDelta::ResponseFinished {
+            stop: ModelStepStop::TruncatedToolCalls,
+        },
+    ];
+    let valid_args = r#"{"path":"a.txt"}"#.to_string();
+    let script = Script::new(
+        vec![
+            step_one,
+            tool_calls(&[("c_ok", "read", &valid_args, 0)], None),
+            final_response("recovered", None),
+        ],
+        StopReason::Complete,
+    );
+    let host = RecordingHost::new();
+    let executor = RecordingExecutor::new();
+    let executed = executor.executed.clone();
+    let summary = run_agent_turn(
+        context(fixture.path()),
+        host.clone(),
+        executor,
+        script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(
+        executed.lock().expect("lock").as_slice(),
+        &["c_ok".to_string()],
+        "截断步内的 read 与 curr_time 都不得进入 ToolExecutor"
+    );
+    assert_eq!(
+        host.trace(),
+        vec![
+            HostTrace::Begin("c_read".into()),
+            HostTrace::Finish("c_read".into(), false),
+            HostTrace::Begin("c_time".into()),
+            HostTrace::Finish("c_time".into(), false),
+            HostTrace::Begin("c_ok".into()),
+            HostTrace::Finish("c_ok".into(), false),
+        ]
+    );
+    let items = script.items_of(1);
+    for (expected_id, expected_name) in [("c_read", "read"), ("c_time", "curr_time")] {
+        let err = items
+            .iter()
+            .find_map(|item| match item {
+                ModelItem::ToolResult {
+                    call_id,
+                    content,
+                    is_error: true,
+                    ..
+                } if call_id == expected_id => Some(content.clone()),
+                _ => None,
+            })
+            .expect("truncated tool result");
+        assert!(
+            err.contains(&format!("Tool call `{expected_name}` was truncated because the response hit the output token limit")),
+            "{err}"
+        );
+    }
+}
+
+/// P0-2：连续 3 步 `TruncatedToolCalls` 触发连续畸形熔断。
+#[tokio::test]
+async fn three_consecutive_truncated_tool_steps_trip_circuit_breaker() {
+    let fixture = Fixture::new("truncated-breaker");
+    let trunc_step = |call_id: &str| {
+        vec![
+            ChatDelta::ToolInputStarted {
+                call_id: call_id.into(),
+                name: "curr_time".into(),
+                ordinal: 0,
+            },
+            ChatDelta::ToolInputEnded {
+                call_id: call_id.into(),
+                arguments_json: String::new(),
+            },
+            ChatDelta::ResponseFinished {
+                stop: ModelStepStop::TruncatedToolCalls,
+            },
+        ]
+    };
+    let script = Script::new(
+        vec![
+            trunc_step("t1"),
+            trunc_step("t2"),
+            trunc_step("t3"),
+            final_response("unreachable", None),
+        ],
+        StopReason::Complete,
+    );
+    let host = RecordingHost::new();
+    let summary = run_agent_turn(
+        context(fixture.path()),
+        host,
+        RecordingExecutor::new(),
+        script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(
+        summary.outcome,
+        TurnOutcome::Failed {
+            code: TOOL_ARGUMENTS_INVALID_CODE.into()
+        }
+    );
+    assert_eq!(script.request_count(), 3);
+}
+
+/// P0-2：没有工具调用却声明 `TruncatedToolCalls` 时按意外结束失败。
+#[tokio::test]
+async fn truncated_stop_without_tool_calls_fails_with_unexpected_stop() {
+    let fixture = Fixture::new("truncated-empty");
+    let script = Script::new(
+        vec![vec![ChatDelta::ResponseFinished {
+            stop: ModelStepStop::TruncatedToolCalls,
+        }]],
+        StopReason::Complete,
+    );
+    let summary = run_agent_turn(
+        context(fixture.path()),
+        RecordingHost::new(),
+        RecordingExecutor::new(),
+        script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(
+        summary.outcome,
+        TurnOutcome::Failed {
+            code: UNEXPECTED_STOP_CODE.into()
+        }
+    );
+}
+
+/// P3-2：`call_allowed` 与深度守卫先于 `malformed_error` 判定，不可用工具或触达深度的控制工具
+/// 即使参数畸形也直接报 `UNAVAILABLE_CODE` / `DEPTH_LIMIT_REACHED_CODE`。
+#[tokio::test]
+async fn unavailable_and_depth_limited_tools_report_availability_before_malformed() {
+    use crate::chat::agent::{AgentRole, DEPTH_LIMIT_REACHED_CODE, UNAVAILABLE_CODE};
+    use crate::chat::events::RequestPurpose;
+
+    let fixture = Fixture::new("unavailable-before-malformed");
+    let script = Script::new(
+        vec![
+            malformed_step("c_ghost", "nonexistent_tool", "{bad", 0),
+            final_response("ok", None),
+        ],
+        StopReason::Complete,
+    );
+    let summary = run_agent_turn(
+        context(fixture.path()),
+        RecordingHost::new(),
+        RecordingExecutor::new(),
+        script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    let text = format!("{:?}", script.items_of(1));
+    assert!(text.contains(UNAVAILABLE_CODE), "{text}");
+    assert!(!text.contains("Malformed JSON"), "{text}");
+
+    let depth_script = Script::new(
+        vec![
+            malformed_step("c_spawn", "spawn_agent", "{bad", 0),
+            final_response("ok", None),
+        ],
+        StopReason::Complete,
+    );
+    let mut sub_req = ChatRequest {
+        turns: Vec::new(),
+        items: vec![ModelItem::UserText("work".into())],
+        model: crate::db::chat::ModelSnapshot {
+            provider: "p".into(),
+            model: "m".into(),
+            variant: None,
+        },
+        variant_params: None,
+        purpose: RequestPurpose::Subagent(AgentRole::Executor),
+        system_prompt: None,
+        tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
+    };
+    sub_req.tools = std::sync::Arc::new(Vec::new());
+    let summary = run_agent_turn(
+        ModelContext::new(sub_req, fixture.path()).with_subagent_depth(2, 2),
+        RecordingHost::new(),
+        RecordingExecutor::new(),
+        depth_script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    let text = format!("{:?}", depth_script.items_of(1));
+    assert!(text.contains(DEPTH_LIMIT_REACHED_CODE), "{text}");
+    assert!(!text.contains("Malformed JSON"), "{text}");
+}
