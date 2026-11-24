@@ -5,7 +5,47 @@ use crate::config::ai::ModelSelection;
 
 use super::{AssistantStepView, ChatMessageView, LxChat, RequestState};
 
+/// 摘要组在 [`LxChat::detail_expanded`] 中的槽位前缀。
+pub const SUMMARY_SLOT_PREFIX: &str = "summary:";
+
+/// 构造工具折叠摘要组在 [`LxChat::detail_expanded`] 中的稳定槽位键。
+pub fn summary_slot(anchor_call_id: &str) -> String {
+    format!("{SUMMARY_SLOT_PREFIX}{anchor_call_id}")
+}
+
 impl LxChat {
+    /// 工具折叠摘要组当前是否处于展开态（按消息 ID 与组锚点 `call_id` 定位）。
+    pub fn summary_is_expanded(&self, message_id: &str, anchor_call_id: &str) -> bool {
+        self.detail_is_expanded(message_id, &summary_slot(anchor_call_id))
+    }
+
+    /// 切换某个工具摘要组的展开状态；返回是否命中有效消息与锚点工具。
+    ///
+    /// 从展开态收起时，同步清理该组 `[first_step..first_step + count)` 区间内
+    /// 手动切换过的思考块记录，防止组内曾手动展开的思考块被单独遗留在组外。
+    pub fn toggle_summary_group(
+        &mut self,
+        message_id: &str,
+        anchor_call_id: &str,
+        first_step: usize,
+        count: usize,
+    ) -> bool {
+        let Some(message_index) = self.messages.iter().position(|m| m.id == message_id) else {
+            return false;
+        };
+        if self.messages[message_index].tool(anchor_call_id).is_none() {
+            return false;
+        }
+        let slot = summary_slot(anchor_call_id);
+        let now_expanded = self.toggle_detail(message_id, &slot);
+        if !now_expanded {
+            let end = first_step.saturating_add(count);
+            self.thinking_toggled.retain(|(msg_idx, step_idx, _)| {
+                !(*msg_idx == message_index && *step_idx >= first_step && *step_idx < end)
+            });
+        }
+        true
+    }
     /// 切换 thinking 块展开状态（记录显式选择，覆盖流中自动展开）。
     ///
     /// `step_index` 为时间线步骤下标（与 [`Self::reasoning_expanded`] 同口径）。
@@ -116,3 +156,6 @@ impl LxChat {
         results
     }
 }
+
+#[cfg(test)]
+mod tests;

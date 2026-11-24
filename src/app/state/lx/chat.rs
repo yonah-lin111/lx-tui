@@ -8,6 +8,7 @@
 use crate::config::ai::{AiSettings, ModelSelection};
 use crate::db::chat::Usage;
 
+mod cards;
 pub mod file_diff;
 mod image;
 pub mod private;
@@ -20,8 +21,10 @@ pub mod subagent_view;
 pub mod tool_view;
 mod usage;
 
+pub use cards::{CardSection, CardTarget, SHELL_SLOT};
 pub use file_diff::{DiffHunkView, DiffLineView, FileChangeView, FileDiffDetailView, FileDiffView};
 pub use image::{GeneratedImageOriginal, OriginalImageDownloadState};
+pub use queries::{SUMMARY_SLOT_PREFIX, summary_slot};
 pub use shell::{PendingShell, QueuedSubmission, UserShellView};
 pub use steer::{PendingSteer, SteerBatch, build_batch};
 pub use steps::{
@@ -464,73 +467,6 @@ pub enum InputHintLevel {
     /// 需要留意但不算失败：黄色（warning）。
     Warning,
 }
-
-/// 可点击折叠/展开的聊天历史块。
-///
-/// 既回答「按下这里点的是哪一块」（松开时切换折叠），也回答「鼠标现在悬在哪一块」
-/// （折叠内容提亮 / 思考块恢复品红）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CardTarget {
-    /// 工具卡片（按稳定 ID 定位，与展开状态同一口径）。
-    Tool {
-        message_id: String,
-        call_id: String,
-        section: CardSection,
-    },
-    /// 思考块（按时间线步骤下标定位，与 [`LxChat::reasoning_expanded`] 同口径）。
-    Thinking {
-        message_index: usize,
-        step_index: usize,
-    },
-    /// 本地命令卡片（按稳定消息 ID 定位；折叠状态存 detail_expanded 的 `shell` 槽）。
-    Shell {
-        message_id: String,
-        section: CardSection,
-    },
-    /// compact 检查点条目（按检查点 ID 定位；默认折叠）。
-    Compact { checkpoint_id: String },
-    /// 模型切换提示条目（按切换记录 ID 定位；默认折叠）。
-    ModelSwitch { switch_id: String },
-    /// 沙箱权限切换提示条目（按切换记录 ID 定位；默认折叠）。
-    PermissionSwitch { switch_id: String },
-    /// 消息末尾的预览图片附件文件名（点击在系统文件管理器中定位该文件）。
-    Attachment { path: String },
-    /// 助手生成图片右侧的原图下载按钮（点击下载原图到配置目录，已下载则定位原图）。
-    DownloadOriginalImage { attachment_id: String },
-    /// 消息尾部 recap 系统事件卡（按消息 ID 定位）。
-    Recap { message_id: String },
-    /// 子 agent 汇报块（按消息 ID + agent ID 定位；槽位 `report:<agent_id>`）。
-    Report {
-        message_id: String,
-        agent_id: String,
-        /// 点击的是 `… N more lines`：追加固定一批正文；false 时折叠整块。
-        more: bool,
-    },
-    /// 子 agent 卡片里的 agent 链接：打开 Agents 面板并定位。
-    OpenAgent { agent_id: String },
-    /// 用户消息正文折叠/展开（按稳定消息 ID 定位）。
-    UserMessage { message_id: String },
-    /// 用户消息内的折叠粘贴芯片展开/折叠（按消息 ID + 粘贴块哈希 + 出现序号定位）。
-    UserPaste {
-        message_id: String,
-        paste_id: u64,
-        occurrence: usize,
-    },
-    /// Markdown 超链接（`Ctrl + 点击` 在系统默认浏览器中打开该 URL）。
-    OpenUrl { url: String },
-}
-
-/// 卡片内可独立折叠的区域：命令卡片拆分为参数区与输出区，其余卡片只有 [`Self::Body`]。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CardSection {
-    /// 卡片主体（文件差异 / 普通工具详情 / 命令参数）。
-    Body,
-    /// 命令卡片的输出区。
-    Output,
-}
-
-/// 本地命令卡片在 [`LxChat::detail_expanded`] 里的槽位（它没有 call_id）。
-pub const SHELL_SLOT: &str = "shell";
 
 /// 单窗格的聊天状态：会话引用、历史视图与请求状态机。
 #[derive(Debug)]
