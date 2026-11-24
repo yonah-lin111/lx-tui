@@ -523,6 +523,22 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
         commit_prompt_buffer(state, target);
     }
     let removed = state.workspaces.remove(target);
+    for tab in &removed.tabs {
+        for pane_id in tab.layout.pane_ids() {
+            if let Some(session_id) = tab
+                .pane(pane_id)
+                .and_then(|pane| pane.lx.chat.session_id.clone())
+            {
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::CancelExternalAgents {
+                        pane: Some(pane_id),
+                        session_id,
+                        agent_id: None,
+                    });
+            }
+        }
+    }
     if state.toast.is_none()
         && let Some(mut rescued) = removed
             .tabs
@@ -613,7 +629,25 @@ pub(crate) fn close_tab(state: &mut AppState, workspace: usize, tab: usize) {
         return;
     }
     let removed_panes = workspace_state.tabs[tab].layout.pane_ids();
+    let closing_sessions: Vec<(PaneId, String)> = removed_panes
+        .iter()
+        .filter_map(|&pane_id| {
+            workspace_state.tabs[tab]
+                .pane(pane_id)
+                .and_then(|pane| pane.lx.chat.session_id.clone())
+                .map(|session_id| (pane_id, session_id))
+        })
+        .collect();
     workspace_state.tabs.remove(tab);
+    for (pane_id, session_id) in closing_sessions {
+        state
+            .effects
+            .push(crate::app::effects::Effect::CancelExternalAgents {
+                pane: Some(pane_id),
+                session_id,
+                agent_id: None,
+            });
+    }
     let last = workspace_state.tabs.len() - 1;
     if tab < workspace_state.active_tab {
         workspace_state.active_tab -= 1;
@@ -638,15 +672,30 @@ pub(crate) fn close_tab(state: &mut AppState, workspace: usize, tab: usize) {
 
 /// 关闭窗格：至少保留一个；被关闭窗格是焦点时，焦点落到提升兄弟子树的首个窗格。
 pub(crate) fn close_pane(state: &mut AppState, workspace: usize, tab: usize, pane: PaneId) {
-    let Some(tab_state) = state
-        .workspaces
-        .get_mut(workspace)
-        .and_then(|workspace| workspace.tabs.get_mut(tab))
-    else {
-        return;
+    let closing_session = {
+        let Some(tab_state) = state
+            .workspaces
+            .get_mut(workspace)
+            .and_then(|workspace| workspace.tabs.get_mut(tab))
+        else {
+            return;
+        };
+        let session_id = tab_state
+            .pane(pane)
+            .and_then(|target| target.lx.chat.session_id.clone());
+        if !tab_state.remove_pane(pane) {
+            return;
+        }
+        session_id
     };
-    if !tab_state.remove_pane(pane) {
-        return;
+    if let Some(session_id) = closing_session {
+        state
+            .effects
+            .push(crate::app::effects::Effect::CancelExternalAgents {
+                pane: Some(pane),
+                session_id,
+                agent_id: None,
+            });
     }
     if workspace == state.active_workspace {
         state.agent_hover = None;

@@ -299,7 +299,16 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
                 return;
             }
             LxInput::Tab | LxInput::Enter => {
-                lx.mention_confirm();
+                if !lx.mention_confirm()
+                    && let Some(name) = lx.mention().selected_unavailable_external_name()
+                {
+                    super::chat::show_lx_hint(
+                        state,
+                        pane_id,
+                        crate::app::state::InputHintLevel::Warning,
+                        crate::ui::text::lx_external_not_installed_hint(&name),
+                    );
+                }
                 return;
             }
             _ => {}

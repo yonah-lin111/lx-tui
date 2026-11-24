@@ -324,6 +324,7 @@ pub enum ToolDetailView {
     File(super::file_diff::FileDiffDetailView),
     Ask(AskDetailView),
     Subagent(SubagentDetailView),
+    Hybrid(HybridToolDetailView),
     Search(SearchDetailView),
     Mcp(McpDetailView),
     WebSearch(WebSearchDetailView),
@@ -384,13 +385,17 @@ impl SearchDetailView {
     }
 }
 
+pub use super::hybrid_view::HybridToolDetailView;
 pub use super::subagent_view::SubagentDetailView;
 
 impl ToolDetailView {
-    /// 参数阶段即生成的卡片详情（MCP / 子 agent / 联网搜索）：
+    /// 参数阶段即生成的卡片详情（MCP / 子 agent / Hybrid / 联网搜索）：
     /// 当工具因失败或取消而未产出结算详情（`detail == None`）时，保留已有视图以继续展示入参。
     pub const fn preserves_on_empty_settle(&self) -> bool {
-        matches!(self, Self::Mcp(_) | Self::Subagent(_) | Self::WebSearch(_))
+        matches!(
+            self,
+            Self::Mcp(_) | Self::Subagent(_) | Self::Hybrid(_) | Self::WebSearch(_)
+        )
     }
 
     /// 由进程结果构造（`exec_command` 与 `write_stdin` 共用同一份形状解析）。
@@ -435,14 +440,22 @@ impl ToolDetailView {
         }
     }
 
-    /// 工具结果 + 调用参数（MCP 与联网搜索卡片需要两者；其余工具只看结果体）。
+    /// 工具结果 + 调用参数（MCP、Hybrid 与联网搜索卡片需要两者；其余工具只看结果体）。
     pub fn from_tool(result_json: Option<&str>, arguments_json: &str) -> Option<Self> {
         McpDetailView::from_parts(result_json, arguments_json)
             .map(Self::Mcp)
             .or_else(|| {
                 WebSearchDetailView::from_parts(result_json, arguments_json).map(Self::WebSearch)
             })
-            .or_else(|| Self::from_result_json(result_json))
+            .or_else(|| {
+                Self::from_result_json(result_json).map(|detail| match detail {
+                    Self::Hybrid(mut view) => {
+                        view.merge_arguments(arguments_json);
+                        Self::Hybrid(view)
+                    }
+                    other => other,
+                })
+            })
     }
 
     /// 由落库结果 JSON 还原（历史重载路径；形状不符返回 None）。
@@ -537,6 +550,9 @@ impl ToolDetailView {
             "spawn_agent" | "send_input" | "interrupt_agent" | "resume_agent" | "wait_agent"
             | "close_agent" | "list_agents" | "cancel_agent_input" => Some(Self::Subagent(
                 SubagentDetailView::from_outcome_value(&value)?,
+            )),
+            crate::chat::hybrid::HYBRID_TOOL_NAME => Some(Self::Hybrid(
+                HybridToolDetailView::from_outcome_value(&value)?,
             )),
             "search" => Some(Self::Search(SearchDetailView::from_value(&value)?)),
             "web_search" => Some(Self::WebSearch(WebSearchDetailView::from_parts(

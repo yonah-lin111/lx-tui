@@ -243,7 +243,7 @@ fn auto_eligibility(state: &AppState, pane: PaneId) -> Eligibility {
     let Some(target) = state.pane_anywhere(pane) else {
         return Eligibility::Ineligible;
     };
-    if target.view != PaneView::Lx || target.lx.entry != LxEntry::Native {
+    if target.view != PaneView::Lx || !target.lx.entry.uses_local_chat() {
         return Eligibility::Ineligible;
     }
     if target.lx.chat.session_id.is_none() || target.lx.recap.pending.is_some() {
@@ -273,6 +273,7 @@ fn target_busy(lx: &Lx) -> bool {
         || lx.compact.is_running()
         || lx.chat.has_running_shell()
         || lx.agents.running_count() > 0
+        || lx.external_agents.running_count() > 0
         || !lx.chat.queue.is_empty()
 }
 

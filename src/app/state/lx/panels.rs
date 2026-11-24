@@ -72,6 +72,7 @@ impl Lx {
             return;
         }
         self.sync_mention_subagent_runs();
+        self.sync_mention_external_runs();
         let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
         if edited {
             self.mention.unsuppress();
@@ -170,6 +171,21 @@ impl Lx {
         self.mention.set_subagent_roles(roles, &masked, self.cursor);
     }
 
+    /// 当前外部 ACP Agent 目录快照；分割窗格时复制给新窗格。
+    pub fn mention_external_catalog(&self) -> Vec<crate::chat::hybrid::ExternalAgentCatalogEntry> {
+        self.mention.external_catalog().to_vec()
+    }
+
+    /// 写入外部 ACP Agent 目录快照；由事件层调用以保持 `app/` 无 IO。
+    pub fn set_mention_external_catalog(
+        &mut self,
+        catalog: Vec<crate::chat::hybrid::ExternalAgentCatalogEntry>,
+    ) {
+        let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
+        self.mention
+            .set_external_catalog(catalog, &masked, self.cursor);
+    }
+
     /// 切换 `@` 面板是否使用 OpenClaw 隔离目录（`Automation` 入口专用）。
     pub fn set_openclaw_mention_active(&mut self, active: bool) {
         let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
@@ -218,6 +234,18 @@ impl Lx {
         let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
         self.mention
             .sync_subagent_runs(active_runs, &masked, self.cursor)
+    }
+
+    /// 从 `self.external_agents.runs` 提取当前会话活跃（`running` / `idle`）的外部 Agent，
+    /// 同步至 `@` 提及面板；内容变化时自动重算面板。
+    pub fn sync_mention_external_runs(&mut self) -> bool {
+        if self.mention_minimal || !self.entry.is_hybrid() || self.mention_runs_external {
+            return false;
+        }
+        let active_runs = self.external_agents.mention_entries();
+        let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
+        self.mention
+            .sync_external_runs(active_runs, &masked, self.cursor)
     }
 
     /// 同步 `@` 提及扫描根；根变化时作废旧候选并重算面板；返回根是否变化。
@@ -380,6 +408,15 @@ impl Lx {
         if self.entry == super::LxEntry::AiWeb && self.mention.active_is_directory() {
             return self.mention_enter_folder();
         }
+        if let Some(name) = self.mention.selected_unavailable_external_name() {
+            self.toast = Some(crate::app::toast::Toast::new(
+                crate::app::toast::ToastKind::Warning,
+                crate::ui::text::lx_external_not_installed_hint(&name),
+                None,
+                std::time::Instant::now(),
+            ));
+            return false;
+        }
         let plain = self.mention_minimal;
         let Some((range, insertion)) = self.mention.confirm(self.input.len(), plain) else {
             return false;
@@ -426,13 +463,15 @@ impl Lx {
         self.mention.tab()
     }
 
-    /// `@` 面板可用 Tab 集合：AI Web 仅 Files；Agents 追问与 Automation 不含 Subagents（4 项）；Native/Hybrid 5 项。
+    /// `@` 面板可用 Tab 集合：AI Web 仅 Files；Agents 追问与 Automation 4 项；Native 5 项；Hybrid 6 项。
     pub fn mention_tabs(&self) -> &'static [crate::app::prompt::MentionTab] {
         use crate::app::prompt::MentionTab;
         if self.entry == super::LxEntry::AiWeb {
             &[MentionTab::Files]
         } else if self.mention_minimal || self.entry == super::LxEntry::Automation {
             &MentionTab::PROMPT_ALL
+        } else if self.entry.is_hybrid() {
+            &MentionTab::HYBRID_ALL
         } else {
             &MentionTab::ALL
         }
@@ -441,6 +480,7 @@ impl Lx {
     /// 提及面板切换 Tab：在可用集合内循环；面板不可见返回 false。
     pub fn mention_switch_tab(&mut self, delta: isize) -> bool {
         self.sync_mention_subagent_runs();
+        self.sync_mention_external_runs();
         let tabs = self.mention_tabs();
         self.mention
             .switch_tab(delta, &self.input, self.cursor, tabs)
@@ -449,6 +489,7 @@ impl Lx {
     /// 提及面板直接设置 Tab；不在可用集合内返回 false。
     pub fn mention_set_tab(&mut self, tab: crate::app::prompt::MentionTab) -> bool {
         self.sync_mention_subagent_runs();
+        self.sync_mention_external_runs();
         let tabs = self.mention_tabs();
         self.mention.set_tab(tab, &self.input, self.cursor, tabs)
     }
@@ -456,6 +497,7 @@ impl Lx {
     /// 无视可见性守卫，强制将提及面板 Tab 归位。
     pub fn mention_force_tab(&mut self, tab: crate::app::prompt::MentionTab) {
         self.sync_mention_subagent_runs();
+        self.sync_mention_external_runs();
         self.mention.force_tab(tab);
     }
 

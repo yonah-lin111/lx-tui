@@ -129,3 +129,76 @@ pub(crate) fn draw_empty(grid: &mut Grid, rect: Rect, empty: EmptyState<'_>) {
         }
     }
 }
+
+/// Agents 详情区的 `(可见行数, 总行数, 快照是否最新)`；不在该页或无高亮项返回 None。
+pub(in crate::ui::main_content::lx) fn agents_rows(
+    area: Rect,
+    lx: &crate::app::state::Lx,
+    cache: &mut crate::ui::PaneCache,
+) -> Option<(usize, usize, bool)> {
+    let page = lx.task.as_ref()?;
+    if page.tab != crate::app::state::TaskTab::Agents {
+        return None;
+    }
+    let rect = super::super::layout(area, lx).task_output?;
+    let run = page
+        .detail_agent_index(&lx.agents)
+        .and_then(|index| lx.agents.runs.get(index))?;
+    let (total, fresh) = super::agents::detail_rows(rect, run, cache);
+    Some((usize::from(rect.height), total, fresh))
+}
+
+/// Agents 详情区变化前的阅读锚点（事件循环在重建快照前调用）。
+pub(in crate::ui::main_content::lx) fn agents_anchor_before(
+    area: Rect,
+    lx: &crate::app::state::Lx,
+    cache: &mut crate::ui::PaneCache,
+    scroll: usize,
+) -> Option<history::HistoryAnchor> {
+    super::agents::anchor_before(area, lx, cache, scroll)
+}
+
+/// Agents 详情区变化后的锚点行（事件循环在重建快照后调用）。
+pub(in crate::ui::main_content::lx) fn agents_anchor_row(
+    area: Rect,
+    lx: &crate::app::state::Lx,
+    cache: &mut crate::ui::PaneCache,
+    anchor: &history::HistoryAnchor,
+) -> Option<usize> {
+    super::agents::anchor_row(area, lx, cache, anchor)
+}
+
+/// BTW 详情区变化前的阅读锚点。
+pub(in crate::ui::main_content::lx) fn btw_anchor_before(
+    area: Rect,
+    lx: &crate::app::state::Lx,
+    cache: &mut crate::ui::PaneCache,
+    scroll: usize,
+) -> Option<history::HistoryAnchor> {
+    super::btw::anchor_before(area, lx, cache, scroll)
+}
+
+/// BTW 详情区变化后的锚点行。
+pub(in crate::ui::main_content::lx) fn btw_anchor_row(
+    area: Rect,
+    lx: &crate::app::state::Lx,
+    cache: &mut crate::ui::PaneCache,
+    anchor: &history::HistoryAnchor,
+) -> Option<usize> {
+    super::btw::anchor_row(area, lx, cache, anchor)
+}
+
+/// BTW 对话区的 `(可见行数, 总行数, 快照是否最新)`。
+pub(in crate::ui::main_content::lx) fn btw_rows(
+    area: Rect,
+    lx: &crate::app::state::Lx,
+    cache: &mut crate::ui::PaneCache,
+) -> Option<(usize, usize, bool)> {
+    if !lx.is_btw_tab() {
+        return None;
+    }
+    let rect = super::super::layout(area, lx).task_output?;
+    let thread = lx.btw.active_thread()?;
+    let (total, fresh) = super::btw::detail_rows(rect, thread, cache);
+    Some((usize::from(rect.height), total, fresh))
+}

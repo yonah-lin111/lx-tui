@@ -25,6 +25,7 @@ mod detail_compact;
 mod detail_report;
 mod detail_rewind;
 mod fork;
+pub mod hybrid;
 mod loading;
 pub mod mcp;
 pub mod model_switch;
@@ -91,6 +92,7 @@ pub use detail_rewind::{
     on_reload_failed as on_detail_rewind_reload_failed, on_succeeded as on_detail_rewind_succeeded,
 };
 pub use fork::{on_fork_completed, on_fork_failed, open_fork_panel};
+pub use hybrid::*;
 pub use mcp::{
     build_panel_entries as build_mcp_panel_entries, mcp_root_for_pane, open_mcp_panel,
     refresh_all_open_mcp_panels, refresh_pane_mcp_panel, toggle_mcp_entry,
@@ -261,8 +263,8 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
     if entry == crate::app::state::LxEntry::AiWeb {
         return web::try_send_ai_web(state, pane, draft, busy, generation);
     }
-    // 只有 Native Agent 发送；Hybrid/Automation 显示不可用提示。
-    if entry != crate::app::state::LxEntry::Native {
+    // 只有本地 chat 入口（Native / Hybrid）允许走本管线发送；其余显示不可用提示。
+    if !entry.uses_local_chat() {
         show_lx_hint(
             state,
             pane,

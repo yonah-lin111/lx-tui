@@ -23,8 +23,7 @@ pub(crate) use super::slash::finish_model_selection;
 pub(crate) fn block_if_session_loading(state: &mut AppState, pane: PaneId, warn: bool) -> bool {
     let Some((pending, loading, session_id)) = state.pane_anywhere(pane).map(|target| {
         (
-            target.lx.entry == crate::app::state::LxEntry::Native
-                && target.lx.chat.pending_lazy_load,
+            target.lx.entry.uses_local_chat() && target.lx.chat.pending_lazy_load,
             target.lx.chat.loading_session,
             target.lx.chat.session_id.clone(),
         )
@@ -83,6 +82,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
+    let old_session_id = target.lx.chat.session_id.clone();
     // AI Web 会话只存在内存：`/new` 同时要求网页端开启新对话。
     let reset_ai_web = target.lx.entry == crate::app::state::LxEntry::AiWeb
         || target
@@ -100,6 +100,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.reset_session_sandbox_state();
     target.lx.btw.clear();
     target.lx.clear_agents();
+    target.lx.clear_external_agents();
     target.lx.compact.reset();
     target.lx.model_switch.reset();
     target.lx.recap.reset();
@@ -107,6 +108,15 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.strip_report_chips();
     target.lx.text_paste_cancel();
     target.lx.clear_expanded_pastes();
+    if let Some(old_session) = old_session_id {
+        state
+            .effects
+            .push(crate::app::effects::Effect::CancelExternalAgents {
+                pane: Some(pane),
+                session_id: old_session,
+                agent_id: None,
+            });
+    }
     crate::app::update::clear_lx_selection_for(state, pane);
     if reset_ai_web {
         state
@@ -366,6 +376,7 @@ pub fn on_session_loaded_full(
         target.lx.sandbox_allow_all = inherited_allow_all;
         target.lx.btw.clear();
         target.lx.clear_agents();
+        target.lx.clear_external_agents();
         target.lx.chat.main_stopped = false;
         target.lx.chat.stop_armed_at = None;
         target.lx.chat.session_title = None;
@@ -463,6 +474,12 @@ pub fn on_session_loaded_full(
                 pane,
                 parent_session: session_id.to_string(),
             });
+        state
+            .effects
+            .push(crate::app::effects::Effect::LoadExternalAgents {
+                pane,
+                session_id: session_id.to_string(),
+            });
     }
     crate::app::update::clear_lx_selection_for(state, pane);
     crate::app::update::mark_pane_layout_dirty(state, pane);
@@ -532,6 +549,13 @@ pub fn delete_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
     ));
     state
         .effects
+        .push(crate::app::effects::Effect::CancelExternalAgents {
+            pane: None,
+            session_id: session_id.to_string(),
+            agent_id: None,
+        });
+    state
+        .effects
         .push(crate::app::effects::Effect::DeleteChatSession {
             workspace,
             session_id: session_id.to_string(),
@@ -555,6 +579,7 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         target.lx.reset_session_sandbox_state();
         target.lx.btw.clear();
         target.lx.clear_agents();
+        target.lx.clear_external_agents();
         target.lx.compact.reset();
         target.lx.model_switch.reset();
         target.lx.recap.reset();

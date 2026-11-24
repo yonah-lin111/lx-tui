@@ -10,6 +10,7 @@ use crate::db::chat::Usage;
 
 mod cards;
 pub mod file_diff;
+pub mod hybrid_view;
 mod image;
 pub mod private;
 mod queries;
@@ -35,9 +36,10 @@ pub use steps::{
     relativize_project_path,
 };
 pub use tool_view::{
-    AskAnsweredView, AskDetailView, CommandView, InteractionAction, McpDetailView, McpImageView,
-    PlanSnapshotView, PlanStepView, ProcessInteractionView, ProcessStateView, SearchDetailView,
-    SearchMatchView, SubagentDetailView, ToolDetailView, WebSearchDetailView,
+    AskAnsweredView, AskDetailView, CommandView, HybridToolDetailView, InteractionAction,
+    McpDetailView, McpImageView, PlanSnapshotView, PlanStepView, ProcessInteractionView,
+    ProcessStateView, SearchDetailView, SearchMatchView, SubagentDetailView, ToolDetailView,
+    WebSearchDetailView,
 };
 
 /// 最近使用模型的保留条数（对齐 opencode `recentModels` 的 10 条上限）。

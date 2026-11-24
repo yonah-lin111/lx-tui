@@ -210,6 +210,34 @@ pub(super) fn tool_signature(
                 hash.write_str(query);
             }
         }
+        Some(ToolDetailView::Hybrid(view)) => {
+            hash.write_u8(11);
+            hash.write_str(&view.action);
+            hash.write_str(view.provider.as_deref().unwrap_or(""));
+            hash.write_str(view.agent_id.as_deref().unwrap_or(""));
+            hash.write_str(view.title.as_deref().unwrap_or(""));
+            hash.write_str(view.cwd.as_deref().unwrap_or(""));
+            hash.write_str(view.model.as_deref().unwrap_or(""));
+            hash.write_str(view.status.as_deref().unwrap_or(""));
+            hash.write_str(view.live_activity.as_deref().unwrap_or(""));
+            hash.write_usize(view.targets.len());
+            for target in &view.targets {
+                hash.write_str(target);
+            }
+            hash.write_u8(u8::from(view.timed_out));
+            hash.write_usize(view.agents.len());
+            for agent in &view.agents {
+                hash.write_str(&agent.agent_id);
+                hash.write_str(&agent.provider);
+                hash.write_str(&agent.title);
+                hash.write_str(&agent.status);
+                hash.write_str(agent.live_activity.as_deref().unwrap_or(""));
+                hash.write_str(agent.report.as_deref().unwrap_or(""));
+                hash.write_str(agent.error.as_deref().unwrap_or(""));
+            }
+            hash.write_str(view.report.as_deref().unwrap_or(""));
+            hash.write_str(view.error.as_deref().unwrap_or(""));
+        }
         Some(ToolDetailView::File(view)) => {
             hash.write_u8(4);
             hash.write_usize(view.files.len());

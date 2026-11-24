@@ -144,6 +144,7 @@ fn tab_label(tab: MentionTab) -> &'static str {
         MentionTab::Skills => text::MENTION_TAB_SKILLS,
         MentionTab::Mcp => text::MENTION_TAB_MCP,
         MentionTab::Subagents => text::MENTION_TAB_SUBAGENTS,
+        MentionTab::External => text::MENTION_TAB_EXTERNAL,
     }
 }
 
@@ -275,6 +276,27 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
                 rows: filtered
                     .iter()
                     .map(|item| PanelRow::File(mention::subagent_row(item, detail_width)))
+                    .collect(),
+                active: lx.mention().ref_active(),
+                anchor: Some(lx.mention().ref_anchor()),
+                viewport: lx.mention().ref_viewport(),
+                scope: None,
+                interactive: true,
+                tabs,
+            })
+        }
+        (MentionTab::External, LxMentionView::Empty | LxMentionView::Loading) => {
+            Some(status(text::MENTION_EXTERNAL_EMPTY))
+        }
+        (MentionTab::External, LxMentionView::Items) => {
+            let filtered = lx.mention().filtered_external();
+            if filtered.is_empty() {
+                return Some(status(text::MENTION_EXTERNAL_EMPTY));
+            }
+            Some(PanelData {
+                rows: filtered
+                    .iter()
+                    .map(|item| PanelRow::File(mention::external_agent_row(item, detail_width)))
                     .collect(),
                 active: lx.mention().ref_active(),
                 anchor: Some(lx.mention().ref_anchor()),

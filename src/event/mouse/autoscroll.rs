@@ -438,7 +438,7 @@ fn lx_surface_geom(
     }
     let surface = match target.lx.task.as_ref().map(|page| page.tab) {
         None => LxScrollSurface::History,
-        Some(TaskTab::Processes) => LxScrollSurface::TaskOutput,
+        Some(TaskTab::Processes | TaskTab::External) => LxScrollSurface::TaskOutput,
         Some(TaskTab::Agents) => LxScrollSurface::TaskAgents,
         Some(TaskTab::Btw) => LxScrollSurface::TaskBtw,
     };
@@ -469,7 +469,7 @@ fn lx_step(
         .map(
             |target| match target.lx.task.as_ref().map(|page| page.tab) {
                 None => LxScrollSurface::History,
-                Some(TaskTab::Processes) => LxScrollSurface::TaskOutput,
+                Some(TaskTab::Processes | TaskTab::External) => LxScrollSurface::TaskOutput,
                 Some(TaskTab::Agents) => LxScrollSurface::TaskAgents,
                 Some(TaskTab::Btw) => LxScrollSurface::TaskBtw,
             },

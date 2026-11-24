@@ -134,6 +134,7 @@ pub(super) fn rows_with_group(
         Some(crate::app::state::ToolDetailView::Subagent(_)) => {
             subagent::rows_with_group(call, width, folds.body, in_group)
         }
+        Some(crate::app::state::ToolDetailView::Hybrid(_)) => HEADER_ROWS,
         Some(crate::app::state::ToolDetailView::Search(view)) => {
             search::rows_with_group(call, view, width, folds.body, in_group)
         }
@@ -375,6 +376,21 @@ pub(super) fn draw_animated(
             );
             return;
         }
+        Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
+            if let Some(y) = visible_row(rect, scroll, *row_index) {
+                let segments = header_with_verb(
+                    call,
+                    rect.width,
+                    loading_frame,
+                    animating,
+                    hybrid_verb(&view.action),
+                    view.status.clone(),
+                );
+                put_segments(grid, rect.x, y, rect.width, &segments);
+            }
+            *row_index += 1;
+            return;
+        }
         Some(crate::app::state::ToolDetailView::Search(view)) => {
             search::draw(
                 grid,
@@ -487,7 +503,8 @@ pub(super) fn has_expandable_content_with_group(
                 || command::output_expandable_with_group(call, width, in_group)
         }
         Some(crate::app::state::ToolDetailView::Plan(_))
-        | Some(crate::app::state::ToolDetailView::Ask(_)) => false,
+        | Some(crate::app::state::ToolDetailView::Ask(_))
+        | Some(crate::app::state::ToolDetailView::Hybrid(_)) => false,
         Some(crate::app::state::ToolDetailView::Subagent(_)) => {
             subagent::has_more_with_group(call, width, in_group)
         }
@@ -733,7 +750,8 @@ pub(super) fn card_regions_with_group(
                 clickable: true,
             }]
         }
-        Some(crate::app::state::ToolDetailView::Mcp(_)) => Vec::new(),
+        Some(crate::app::state::ToolDetailView::Mcp(_))
+        | Some(crate::app::state::ToolDetailView::Hybrid(_)) => Vec::new(),
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
             if !has_expandable_content_with_group(call, width, in_group) {
                 return Vec::new();
@@ -781,6 +799,20 @@ fn card_text_cols(
     cols.extend(body);
     cols.resize(rows, None);
     CardCols::Text(cols)
+}
+
+/// `hybrid_agent` 卡片动作动词。
+pub(super) fn hybrid_verb(action: &str) -> &'static str {
+    match action {
+        "spawn" => text::VERB_TOOL_HYBRID_SPAWN,
+        "send" => text::VERB_TOOL_HYBRID_SEND,
+        "wait" => text::VERB_TOOL_HYBRID_WAIT,
+        "interrupt" => text::VERB_TOOL_HYBRID_INTERRUPT,
+        "resume" => text::VERB_TOOL_HYBRID_RESUME,
+        "close" => text::VERB_TOOL_HYBRID_CLOSE,
+        "list" => text::VERB_TOOL_HYBRID_LIST,
+        _ => text::VERB_TOOL_HYBRID_GENERIC,
+    }
 }
 
 #[cfg(test)]

@@ -23,19 +23,39 @@ pub enum TaskTab {
     Processes,
     /// 子代理列表（运行时记录 + 历史记录）。
     Agents,
+    /// 外部 ACP Agent 列表与执行流（仅 `LxEntry::Hybrid` 可见）。
+    External,
     /// 旁路问答：对话、QA 列表与独立输入框。
     Btw,
 }
 
 impl TaskTab {
-    /// 全部 tab（固定顺序）。
+    /// 默认 tab（非 Hybrid 入口固定 3 项）。
     pub const ALL: [TaskTab; 3] = [TaskTab::Processes, TaskTab::Agents, TaskTab::Btw];
+
+    /// Hybrid 入口完整 tab（4 项，含 `External`）。
+    pub const HYBRID_ALL: [TaskTab; 4] = [
+        TaskTab::Processes,
+        TaskTab::Agents,
+        TaskTab::External,
+        TaskTab::Btw,
+    ];
+
+    /// 按 `lx` 入口返回可用 tab 列表。
+    pub const fn tabs_for(entry: super::LxEntry) -> &'static [TaskTab] {
+        if entry.is_hybrid() {
+            &Self::HYBRID_ALL
+        } else {
+            &Self::ALL
+        }
+    }
 
     /// tab 标签。
     pub fn label(self) -> &'static str {
         match self {
             Self::Processes => text::LX_TASK_TAB_PROCESSES,
             Self::Agents => text::LX_TASK_TAB_AGENTS,
+            Self::External => text::LX_TASK_TAB_EXTERNAL,
             Self::Btw => text::LX_TASK_TAB_BTW,
         }
     }
@@ -178,6 +198,14 @@ pub struct TaskPage {
     pub agent_edit: Option<String>,
     /// Agents 列表请求在途（打开/切到该页时置位，列表回投后清除）。
     pub agents_loading: bool,
+    /// External 页签列表高亮窗口状态。
+    pub external_window: PanelWindow,
+    /// External 详情区滚动偏移。
+    pub external_scroll: usize,
+    /// External 详情区可见行数（事件循环/渲染前写入）。
+    pub external_visible: usize,
+    /// 一次性的外部 Agent 定位请求（`agent_id`）。
+    pub external_focus: Option<String>,
 }
 
 impl TaskPage {
@@ -193,14 +221,27 @@ impl TaskPage {
             TaskTab::Agents => agents
                 .visible_indices(self.agent_filter, self.agents_search.text())
                 .len(),
-            // BTW 的列表窗口独立维护，不参与 `TaskPage` 的进程/agent 窗口。
-            TaskTab::Btw => 0,
+            // BTW / External 列表不通过 `AgentsState` 计数；请使用 `len_for(&lx)`。
+            TaskTab::External | TaskTab::Btw => 0,
+        }
+    }
+
+    /// 完整上下文下的当前 tab 条目数（含 External 运行列表）。
+    pub fn len_for(&self, lx: &Lx) -> usize {
+        match self.tab {
+            TaskTab::External => lx.external_agents.runs.len(),
+            _ => self.len(&lx.agents),
         }
     }
 
     /// 当前 tab 是否没有条目。
     pub fn is_empty(&self, agents: &AgentsState) -> bool {
         self.len(agents) == 0
+    }
+
+    /// 完整上下文下当前 tab 是否为空。
+    pub fn is_empty_for(&self, lx: &Lx) -> bool {
+        self.len_for(lx) == 0
     }
 
     /// 当前激活页签的上方内容区是否处于最底部。
@@ -222,6 +263,14 @@ impl TaskPage {
                         || (run.visible > 0
                             && run.scroll >= run.total_rows.saturating_sub(run.visible))
                 }),
+            TaskTab::External => {
+                self.external_visible == 0
+                    || lx
+                        .external_agents
+                        .runs
+                        .get(self.external_window.active)
+                        .is_none_or(|run| run.transcript.is_empty())
+            }
             TaskTab::Btw => lx.btw.active_thread().is_none_or(|thread| {
                 thread.chat.messages.is_empty()
                     || thread.follow
@@ -270,6 +319,43 @@ impl TaskPage {
         })
     }
 
+    /// External tab 当前高亮索引（若越界则返回 None）。
+    pub fn selected_external_index(
+        &self,
+        external: &super::hybrid::ExternalAgentsState,
+    ) -> Option<usize> {
+        matches!(self.tab, TaskTab::External)
+            .then_some(self.external_window.active)
+            .filter(|index| *index < external.runs.len())
+    }
+
+    /// External tab 当前高亮的外部 Agent 实例。
+    pub fn selected_external<'a>(
+        &self,
+        external: &'a super::hybrid::ExternalAgentsState,
+    ) -> Option<&'a super::hybrid::ExternalAgentRunView> {
+        self.selected_external_index(external)
+            .and_then(|index| external.runs.get(index))
+    }
+
+    /// 按稳定 `selected_id` 恢复 External 列表高亮；缺失时落在首项并钳制视口。
+    pub fn sync_external_window(&mut self, external: &super::hybrid::ExternalAgentsState) {
+        let position = external
+            .selected_id
+            .as_deref()
+            .and_then(|selected| {
+                external
+                    .runs
+                    .iter()
+                    .position(|run| run.agent_id == selected)
+            })
+            .unwrap_or(0);
+        self.external_window.active = position;
+        self.external_window.anchor = position;
+        self.external_window.viewport = None;
+        clamp_task_window(&mut self.external_window, external.runs.len());
+    }
+
     /// 按稳定 `selected_id` 恢复 Agents 列表高亮；无稳定项时落在首个可见项。
     pub fn sync_agent_window(&mut self, agents: &AgentsState) {
         let visible = agents.visible_indices(self.agent_filter, self.agents_search.text());
@@ -295,11 +381,12 @@ impl TaskPage {
         );
     }
 
-    /// 当前 tab 的高亮窗口（进程 / 子 agent 各一份）。
+    /// 当前 tab 的高亮窗口（进程 / 子 agent / 外部 agent 各一份）。
     fn active_window(&self) -> &PanelWindow {
         match self.tab {
             TaskTab::Processes => &self.window,
             TaskTab::Agents => &self.agents_window,
+            TaskTab::External => &self.external_window,
             // BTW 没有列表窗口；保留主列表引用只为满足穷尽匹配。
             TaskTab::Btw => &self.window,
         }
@@ -310,6 +397,7 @@ impl TaskPage {
         match self.tab {
             TaskTab::Processes => &mut self.window,
             TaskTab::Agents => &mut self.agents_window,
+            TaskTab::External => &mut self.external_window,
             TaskTab::Btw => &mut self.window,
         }
     }
@@ -326,27 +414,28 @@ impl TaskPage {
         );
     }
 
-    /// 切换 tab（←/→ 轮转），并钳制高亮。
-    pub fn cycle_tab(&mut self, delta: isize) -> bool {
-        let count = TaskTab::ALL.len() as isize;
-        let current = TaskTab::ALL
-            .iter()
-            .position(|tab| *tab == self.tab)
-            .unwrap_or(0) as isize;
+    /// 按全部数据源（含 External 列表）钳制高亮窗口。
+    pub fn clamp_for(
+        &mut self,
+        agents: &AgentsState,
+        external: &super::hybrid::ExternalAgentsState,
+    ) {
+        self.clamp(agents);
+        clamp_task_window(&mut self.external_window, external.runs.len());
+    }
+
+    /// 按指定入口的 Tab 集合轮转（`Hybrid` 4 项，其余 3 项）。
+    pub fn cycle_tab_for(&mut self, entry: super::LxEntry, delta: isize) -> bool {
+        let tabs = TaskTab::tabs_for(entry);
+        let count = tabs.len() as isize;
+        let current = tabs.iter().position(|tab| *tab == self.tab).unwrap_or(0) as isize;
         let next = (current + delta).rem_euclid(count) as usize;
-        let tab = TaskTab::ALL[next];
-        if tab == self.tab {
-            return false;
-        }
-        self.tab = tab;
-        self.agent_edit = None;
-        self.agents_search.clear();
-        self.agents_loading = false;
-        // 窗口状态属于**进程列表**，与当前 tab 的条目数无关：`Agents` 恒为 0，
-        // 若按 `self.len()` 钳制会把 `active/anchor/viewport` 全部抹成 0，
-        // 切回 Processes 时用户原来选的那项已经丢了（`^d` 会停错进程）。
-        clamp_task_window(&mut self.window, self.processes.len());
-        true
+        self.select_tab(tabs[next])
+    }
+
+    /// 切换 tab（←/→ 轮转默认 3 项），并钳制高亮。
+    pub fn cycle_tab(&mut self, delta: isize) -> bool {
+        self.cycle_tab_for(super::LxEntry::Native, delta)
     }
 
     /// 直接切到指定 tab（鼠标点击）；返回是否变化。
@@ -493,6 +582,21 @@ impl TaskPage {
     /// 直接设置 Agents 列表显式视口起点（滚动条轨道点击/thumb 拖拽）；返回是否变化。
     pub fn set_agents_window_scroll(&mut self, offset: usize, visible: usize, len: usize) -> bool {
         set_window_scroll(&mut self.agents_window, len, offset, visible)
+    }
+
+    /// External 列表滚轮：移动显式视口起点；返回是否移动。
+    pub fn scroll_external_window(&mut self, delta: isize, visible: usize, len: usize) -> bool {
+        scroll_window(&mut self.external_window, len, delta, visible)
+    }
+
+    /// 直接设置 External 列表显式视口起点；返回是否变化。
+    pub fn set_external_window_scroll(
+        &mut self,
+        offset: usize,
+        visible: usize,
+        len: usize,
+    ) -> bool {
+        set_window_scroll(&mut self.external_window, len, offset, visible)
     }
 
     /// 翻动输出区（负数向上）；返回视口是否移动。

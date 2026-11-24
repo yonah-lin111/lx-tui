@@ -413,7 +413,7 @@ fn build_with_openclaw(
             lay.input_visible,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
-        if lx.entry == LxEntry::Native {
+        if lx.entry.uses_local_chat() {
             input::draw_permission_label(&mut grid, input, sandbox_mode, lx.sandbox_allow_all);
         }
     }
@@ -520,7 +520,7 @@ fn build_chat(
             lay.input_visible,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
-        if lx.entry == LxEntry::Native {
+        if lx.entry.uses_local_chat() {
             input::draw_permission_label(&mut grid, input, sandbox_mode, lx.sandbox_allow_all);
         }
     }

@@ -29,10 +29,11 @@ pub enum MentionTab {
     Skills,
     Mcp,
     Subagents,
+    External,
 }
 
 impl MentionTab {
-    /// `lx` 主输入框完整 Tab 列表（5 项）。
+    /// `lx` 主输入框（Native）完整 Tab 列表（5 项）。
     pub const ALL: [Self; 5] = [
         Self::Files,
         Self::RefDir,
@@ -41,12 +42,27 @@ impl MentionTab {
         Self::Subagents,
     ];
 
-    /// 右侧 `Prompt` 编辑器 Tab 列表（保持 4 项，不含会话态 `Subagents`）。
+    /// `lx` Hybrid 入口完整 Tab 列表（6 项，含 `External`）。
+    pub const HYBRID_ALL: [Self; 6] = [
+        Self::Files,
+        Self::RefDir,
+        Self::Skills,
+        Self::Mcp,
+        Self::Subagents,
+        Self::External,
+    ];
+
+    /// 右侧 `Prompt` 编辑器 Tab 列表（保持 4 项，不含会话态 `Subagents` 与 `External`）。
     pub const PROMPT_ALL: [Self; 4] = [Self::Files, Self::RefDir, Self::Skills, Self::Mcp];
 
     /// 由顶栏 Tab 下标（0..5）解析。
     pub fn from_index(index: usize) -> Option<Self> {
         Self::ALL.get(index).copied()
+    }
+
+    /// 由 Hybrid 顶栏 Tab 下标（0..6）解析。
+    pub fn from_hybrid_index(index: usize) -> Option<Self> {
+        Self::HYBRID_ALL.get(index).copied()
     }
 
     /// 由右侧 `Prompt` 顶栏 Tab 下标（0..4）解析。
@@ -61,7 +77,7 @@ impl MentionTab {
             Self::RefDir => Self::Skills,
             Self::Skills => Self::Mcp,
             Self::Mcp => Self::Subagents,
-            Self::Subagents => Self::Files,
+            Self::Subagents | Self::External => Self::Files,
         }
     }
 
@@ -72,7 +88,7 @@ impl MentionTab {
             Self::RefDir => Self::Files,
             Self::Skills => Self::RefDir,
             Self::Mcp => Self::Skills,
-            Self::Subagents => Self::Mcp,
+            Self::Subagents | Self::External => Self::Mcp,
         }
     }
 
@@ -82,14 +98,14 @@ impl MentionTab {
             Self::Files => Self::RefDir,
             Self::RefDir => Self::Skills,
             Self::Skills => Self::Mcp,
-            Self::Mcp | Self::Subagents => Self::Files,
+            Self::Mcp | Self::Subagents | Self::External => Self::Files,
         }
     }
 
     /// 右侧 `Prompt` 编辑器向前循环切换（4 Tab）。
     pub fn prev_prompt(self) -> Self {
         match self {
-            Self::Files | Self::Subagents => Self::Mcp,
+            Self::Files | Self::Subagents | Self::External => Self::Mcp,
             Self::RefDir => Self::Files,
             Self::Skills => Self::RefDir,
             Self::Mcp => Self::Skills,
@@ -320,7 +336,7 @@ impl MentionState {
 
     fn secondary_count(&self) -> usize {
         match self.tab {
-            MentionTab::Files | MentionTab::Subagents => 0,
+            MentionTab::Files | MentionTab::Subagents | MentionTab::External => 0,
             MentionTab::RefDir => self.filtered_ref_folders().len(),
             MentionTab::Skills => self.filtered_skills().len(),
             MentionTab::Mcp => self.filtered_mcp_servers().len(),
@@ -352,9 +368,12 @@ impl MentionState {
         true
     }
 
-    /// 直接设置活跃 Tab；右侧 `Prompt` 不支持会话态 `Subagents`。
+    /// 直接设置活跃 Tab；右侧 `Prompt` 不支持会话态 `Subagents` 与 `External`。
     pub fn set_tab(&mut self, tab: MentionTab) -> bool {
-        if tab == MentionTab::Subagents || !self.view_open() || self.tab == tab {
+        if matches!(tab, MentionTab::Subagents | MentionTab::External)
+            || !self.view_open()
+            || self.tab == tab
+        {
             return false;
         }
         self.tab = tab;
@@ -676,7 +695,7 @@ impl MentionState {
                     )
                     .unwrap_or_else(|| format!("@[refer-mcp]({})", server.name))
                 }
-                MentionTab::Files | MentionTab::Subagents => return None,
+                MentionTab::Files | MentionTab::Subagents | MentionTab::External => return None,
             };
             let insertion = format!("{ref_text} ");
             self.reset_session();

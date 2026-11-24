@@ -458,6 +458,12 @@ pub(crate) fn detail_of(
             arguments_json.unwrap_or("{}"),
         )
         .map(crate::app::state::ToolDetailView::WebSearch),
+        ToolExecutionResult::Hybrid(outcome) => Some(crate::app::state::ToolDetailView::Hybrid(
+            crate::app::state::HybridToolDetailView::from_outcome_with_arguments(
+                outcome,
+                arguments_json.unwrap_or("{}"),
+            ),
+        )),
         _ => None,
     }
 }

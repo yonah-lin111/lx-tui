@@ -7,12 +7,16 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+mod external;
 mod subagent;
 
 use crate::app::markdown::{
     self, MentionEntry, MentionPanel, filter_mentions, mention_insertion, mention_trigger,
 };
 pub use crate::app::prompt::{McpMentionEntry, MentionTab};
+pub use external::{
+    ExternalMentionCandidate, filtered_external_candidates, format_external_insert,
+};
 pub use subagent::{SubagentMentionItem, SubagentRunMentionEntry};
 
 /// 提及面板可用视图：无触发/无根、扫描中、无匹配或候选列表。
@@ -49,6 +53,10 @@ pub struct LxMention {
     subagent_roles: Vec<crate::config::subagents::ResolvedRoleSpec>,
     /// 当前会话存活的 subagent 运行实例列表（仅 `running` / `idle` / `blocked`）。
     subagent_runs: Vec<SubagentRunMentionEntry>,
+    /// 已注册外部 ACP Agent 目录（默认空，由事件层同步 `discover_catalog()` 写入，保持纯无 IO）。
+    external_catalog: Vec<crate::chat::hybrid::ExternalAgentCatalogEntry>,
+    /// 当前会话存活的外部 ACP Agent 实例列表（仅 `running` / `idle`）。
+    external_runs: Vec<super::hybrid::ExternalAgentMentionEntry>,
     /// 是否处于 OpenClaw（`Automation`）隔离模式；开启时以下两个槽位完全替代原生槽位。
     openclaw_active: bool,
     /// OpenClaw 当前 Agent 可用 skill 列表。
@@ -89,6 +97,8 @@ impl Default for LxMention {
             disabled_mcp_servers: std::collections::BTreeSet::new(),
             subagent_roles: crate::config::subagents::SubagentsSection::default().all_roles(),
             subagent_runs: Vec::new(),
+            external_catalog: Vec::new(),
+            external_runs: Vec::new(),
             openclaw_active: false,
             openclaw_skills: Vec::new(),
             openclaw_mcp_servers: Vec::new(),
@@ -147,13 +157,16 @@ impl LxMention {
         true
     }
 
-    /// 获取基于当前触发词过滤后的引用文件夹列表。
-    pub fn filtered_ref_folders(&self) -> Vec<&crate::app::referenced::ReferencedFolder> {
-        let query = self
-            .trigger
+    fn current_query(&self) -> &str {
+        self.trigger
             .as_ref()
             .map(|t| t.query.as_str())
-            .unwrap_or("");
+            .unwrap_or("")
+    }
+
+    /// 获取基于当前触发词过滤后的引用文件夹列表。
+    pub fn filtered_ref_folders(&self) -> Vec<&crate::app::referenced::ReferencedFolder> {
+        let query = self.current_query();
         if query.is_empty() {
             return self.referenced_folders.iter().collect();
         }
@@ -173,12 +186,7 @@ impl LxMention {
 
     /// 获取基于当前触发词过滤后的已启用 skill 列表。
     pub fn filtered_skills(&self) -> Vec<&crate::skills::SkillEntry> {
-        let query = self
-            .trigger
-            .as_ref()
-            .map(|t| t.query.as_str())
-            .unwrap_or("");
-        let query_lower = query.to_lowercase();
+        let query_lower = self.current_query().to_lowercase();
         let skills = if self.openclaw_active {
             &self.openclaw_skills
         } else {
@@ -197,12 +205,7 @@ impl LxMention {
 
     /// 获取基于当前触发词过滤后的 MCP server 列表。
     pub fn filtered_mcp_servers(&self) -> Vec<&McpMentionEntry> {
-        let query = self
-            .trigger
-            .as_ref()
-            .map(|t| t.query.as_str())
-            .unwrap_or("");
-        let query_lower = query.to_lowercase();
+        let query_lower = self.current_query().to_lowercase();
         if self.openclaw_active {
             return self
                 .openclaw_mcp_servers
@@ -231,33 +234,27 @@ impl LxMention {
         if self.openclaw_active {
             return Vec::new();
         }
-        let query_lower = self
-            .trigger
-            .as_ref()
-            .map(|t| t.query.to_lowercase())
-            .unwrap_or_default();
-        let active_iter = self.subagent_runs.iter().map(SubagentMentionItem::Active);
-        let builtin_iter = self
-            .subagent_roles
-            .iter()
-            .filter(|role| role.is_builtin)
-            .map(SubagentMentionItem::Role);
-        let project_custom_iter = self
-            .subagent_roles
-            .iter()
-            .filter(|role| !role.is_builtin && role.is_project_scoped)
-            .map(SubagentMentionItem::Role);
-        let user_custom_iter = self
-            .subagent_roles
-            .iter()
-            .filter(|role| !role.is_builtin && !role.is_project_scoped)
-            .map(SubagentMentionItem::Role);
-        active_iter
-            .chain(builtin_iter)
-            .chain(project_custom_iter)
-            .chain(user_custom_iter)
-            .filter(|item| item.matches_query(&query_lower))
-            .collect()
+        subagent::filtered_subagents(
+            &self.subagent_roles,
+            &self.subagent_runs,
+            self.current_query(),
+        )
+    }
+
+    /// 获取基于当前触发词过滤后的外部 ACP Agent 候选（活跃实例置顶 + 目录条目）。
+    pub fn filtered_external(&self) -> Vec<ExternalMentionCandidate> {
+        filtered_external_candidates(
+            &self.external_catalog,
+            &self.external_runs,
+            self.current_query(),
+        )
+    }
+
+    /// 若当前 `External` Tab 高亮未安装的外部 Agent，返回其展示名供调用方弹告警。
+    pub fn selected_unavailable_external_name(&self) -> Option<String> {
+        (self.tab == MentionTab::External)
+            .then(|| external::unavailable_name(&self.filtered_external(), self.ref_active))
+            .flatten()
     }
 
     fn secondary_count(&self) -> usize {
@@ -267,6 +264,7 @@ impl LxMention {
             MentionTab::Skills => self.filtered_skills().len(),
             MentionTab::Mcp => self.filtered_mcp_servers().len(),
             MentionTab::Subagents => self.filtered_subagents().len(),
+            MentionTab::External => self.filtered_external().len(),
         }
     }
 
@@ -348,7 +346,11 @@ impl LxMention {
     pub fn is_open(&self) -> bool {
         match self.tab {
             MentionTab::Files => self.panel.is_some(),
-            MentionTab::RefDir | MentionTab::Skills | MentionTab::Mcp | MentionTab::Subagents => {
+            MentionTab::RefDir
+            | MentionTab::Skills
+            | MentionTab::Mcp
+            | MentionTab::Subagents
+            | MentionTab::External => {
                 self.trigger.is_some() && !self.suppressed && self.secondary_count() > 0
             }
         }
@@ -379,6 +381,8 @@ impl LxMention {
                 || !self.mcp_servers.is_empty()
                 || !self.subagent_roles.is_empty()
                 || !self.subagent_runs.is_empty()
+                || !self.external_catalog.is_empty()
+                || !self.external_runs.is_empty()
         };
         if self.root.is_none()
             && self.referenced_folders.is_empty()
@@ -397,7 +401,11 @@ impl LxMention {
                     LxMentionView::Loading
                 }
             }
-            MentionTab::RefDir | MentionTab::Skills | MentionTab::Mcp | MentionTab::Subagents => {
+            MentionTab::RefDir
+            | MentionTab::Skills
+            | MentionTab::Mcp
+            | MentionTab::Subagents
+            | MentionTab::External => {
                 if self.secondary_count() == 0 {
                     LxMentionView::Empty
                 } else {
@@ -716,16 +724,15 @@ impl LxMention {
                 }
                 MentionTab::Subagents => {
                     let item = *self.filtered_subagents().get(self.ref_active)?;
-                    let target = item.reference_target();
-                    if plain {
-                        format!("@{target}")
-                    } else {
-                        crate::app::markdown::format_reference(
-                            crate::app::markdown::ReferKind::Subagent,
-                            Path::new(&target),
-                        )
-                        .unwrap_or_else(|| format!("@[refer-subagent]({target})"))
-                    }
+                    subagent::format_subagent_ref(item, plain)
+                }
+                MentionTab::External => {
+                    let candidates = self.filtered_external();
+                    let candidate = candidates.get(self.ref_active)?;
+                    let insertion = format_external_insert(candidate)?;
+                    self.reset_session();
+                    self.suppressed = true;
+                    return Some((range, insertion));
                 }
                 MentionTab::Files => unreachable!(),
             };
@@ -779,7 +786,10 @@ impl LxMention {
         let has_catalog = if self.openclaw_active {
             !self.openclaw_skills.is_empty() || !self.openclaw_mcp_servers.is_empty()
         } else {
-            !self.skills.is_empty() || !self.mcp_servers.is_empty()
+            !self.skills.is_empty()
+                || !self.mcp_servers.is_empty()
+                || !self.external_catalog.is_empty()
+                || !self.external_runs.is_empty()
         };
         let open = self.panel.is_some()
             || (self.trigger.is_some()
@@ -894,6 +904,40 @@ impl LxMention {
             return false;
         }
         self.subagent_runs = runs;
+        self.refresh_if_active(text, cursor);
+        true
+    }
+
+    /// 外部 ACP Agent 目录快照。
+    pub fn external_catalog(&self) -> &[crate::chat::hybrid::ExternalAgentCatalogEntry] {
+        &self.external_catalog
+    }
+
+    /// 写入外部 ACP Agent 目录快照；有打开的 `@` 面板时重算候选。
+    pub fn set_external_catalog(
+        &mut self,
+        catalog: Vec<crate::chat::hybrid::ExternalAgentCatalogEntry>,
+        text: &str,
+        cursor: usize,
+    ) {
+        if self.external_catalog == catalog {
+            return;
+        }
+        self.external_catalog = catalog;
+        self.refresh_if_active(text, cursor);
+    }
+
+    /// 同步活跃外部 ACP Agent 实例快照；内容变化时重算候选并返回 true。
+    pub fn sync_external_runs(
+        &mut self,
+        runs: Vec<super::hybrid::ExternalAgentMentionEntry>,
+        text: &str,
+        cursor: usize,
+    ) -> bool {
+        if self.external_runs == runs {
+            return false;
+        }
+        self.external_runs = runs;
         self.refresh_if_active(text, cursor);
         true
     }

@@ -90,6 +90,7 @@ pub(in crate::ui::main_content::lx::history) fn verb_label(call: &ToolCallView) 
             | "close_agent" | "list_agents" | "cancel_agent_input" => {
                 subagent::verb(&call.name).to_string()
             }
+            crate::chat::hybrid::HYBRID_TOOL_NAME => text::VERB_TOOL_HYBRID_GENERIC.to_string(),
             name if crate::mcp::is_mcp_or_resource_tool(name) => a::VERB_MCP.to_string(),
             _ => single_line(&call.name, TEXT_SAMPLE_CHARS),
         },

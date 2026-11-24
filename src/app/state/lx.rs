@@ -20,6 +20,7 @@ pub mod detail;
 mod edit;
 mod folded;
 mod history;
+pub mod hybrid;
 pub mod mcp;
 pub mod mention;
 pub mod model_switch;
@@ -49,11 +50,12 @@ pub use chat::SHELL_SLOT;
 pub use chat::{
     AskAnsweredView, AskDetailView, AssistantStepView, CardSection, CardTarget, ChatMessageView,
     ChatPartView, CommandView, DiffHunkView, DiffLineView, FileChangeView, FileDiffDetailView,
-    FileDiffView, FrozenModel, GeneratedImageOriginal, InputHintLevel, InteractionAction, LxChat,
-    McpDetailView, McpImageView, ModelsSnapshot, OriginalImageDownloadState, PendingShell,
-    PlanSnapshotView, PlanStepView, ProcessInteractionView, ProcessStateView, QueuedSubmission,
-    RequestKey, RequestState, RetryStatus, SearchDetailView, SearchMatchView, SubagentDetailView,
-    ToolCallView, ToolDetailView, ToolStatus, ToolSummary, UserShellView, WebSearchDetailView,
+    FileDiffView, FrozenModel, GeneratedImageOriginal, HybridToolDetailView, InputHintLevel,
+    InteractionAction, LxChat, McpDetailView, McpImageView, ModelsSnapshot,
+    OriginalImageDownloadState, PendingShell, PlanSnapshotView, PlanStepView,
+    ProcessInteractionView, ProcessStateView, QueuedSubmission, RequestKey, RequestState,
+    RetryStatus, SearchDetailView, SearchMatchView, SubagentDetailView, ToolCallView,
+    ToolDetailView, ToolStatus, ToolSummary, UserShellView, WebSearchDetailView,
 };
 pub use compact::{CompactNoticeView, LxCompact};
 pub use composer::DetailComposer;
@@ -63,8 +65,12 @@ pub use connect::{
 pub use detail::{
     DetailRewindExecution, DetailRewindKind, DetailRewindPlan, DetailRewindState, DetailTarget,
 };
+pub use hybrid::{ExternalAgentMentionEntry, ExternalAgentRunView, ExternalAgentsState};
 pub use mcp::{McpCatalogEntry, McpPanel, McpPanelEntry, McpRuntimeState, McpServerState};
-pub use mention::{LxMention, LxMentionView, SubagentMentionItem, SubagentRunMentionEntry};
+pub use mention::{
+    ExternalMentionCandidate, LxMention, LxMentionView, SubagentMentionItem,
+    SubagentRunMentionEntry,
+};
 pub use model_switch::{LxModelSwitch, ModelSwitchNoticeView};
 pub use openclaw::{
     LxOpenClawState, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawAgentPickerEntry,
@@ -110,6 +116,16 @@ impl LxEntry {
         LxEntry::Automation,
         LxEntry::AiWeb,
     ];
+
+    /// 是否使用本地 `lx` 对话与工具管线（`Native` 与 `Hybrid`）。
+    pub const fn uses_local_chat(self) -> bool {
+        matches!(self, Self::Native | Self::Hybrid)
+    }
+
+    /// 是否启用 Hybrid 外部 Agent 编排能力（`hybrid_agent` 工具、`@` External Tab、`TaskPage` External Tab）。
+    pub const fn is_hybrid(self) -> bool {
+        matches!(self, Self::Hybrid)
+    }
 }
 
 /// 首页资源计数的一类（MCP server / skill）。
@@ -187,6 +203,8 @@ pub struct Lx {
     pub chat: LxChat,
     /// 本窗格派发的子 agent 展示态（面板关闭时依然保留）。
     pub agents: AgentsState,
+    /// 本窗格会话管理的外部 ACP Agent 运行视图（仅 Hybrid 会话使用）。
+    pub external_agents: ExternalAgentsState,
     /// 最新轮次撤销：待命、目标选择、动作面板与执行中。
     pub rewind: LxRewind,
     /// 详情（Agents / BTW）撤销的待确认计划与执行中状态。
@@ -353,6 +371,7 @@ impl Lx {
             slash: None,
             chat: LxChat::new(),
             agents: AgentsState::default(),
+            external_agents: ExternalAgentsState::default(),
             rewind: LxRewind::default(),
             detail_rewind: DetailRewindState::default(),
             compact: LxCompact::default(),
@@ -419,6 +438,12 @@ impl Lx {
         self.sync_mention_subagent_runs();
     }
 
+    /// 清空外部 ACP Agent 展示态（会话切换/新建/切入口时随会话一起复位）。
+    pub fn clear_external_agents(&mut self) {
+        self.external_agents.clear();
+        self.sync_mention_external_runs();
+    }
+
     /// 清除撤销状态，并关闭 `/rewind` 动作面板。
     pub fn clear_rewind(&mut self) {
         self.rewind.clear();
@@ -478,6 +503,7 @@ impl Lx {
             || self.recap.pending.is_some()
             || self.rewind.is_executing()
             || (!self.chat.main_stopped && self.agents.running_count() > 0)
+            || self.external_agents.running_count() > 0
         {
             AgentState::Working
         } else {
@@ -536,6 +562,13 @@ impl Lx {
         self.task
             .as_ref()
             .is_some_and(|page| page.tab == task::TaskTab::Agents)
+    }
+
+    /// 后台面板当前是否停在 External 标签页。
+    pub fn is_external_tab(&self) -> bool {
+        self.task
+            .as_ref()
+            .is_some_and(|page| page.tab == task::TaskTab::External)
     }
 
     /// BTW 页签是否处于编辑态。

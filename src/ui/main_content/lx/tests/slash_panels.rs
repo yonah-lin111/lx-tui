@@ -841,6 +841,7 @@ fn stop_panel_renders_actions_counts_and_disabled_reasons() {
         StopAvailability {
             main: false,
             subagents: 3,
+            external_agents: 2,
             shells: 1,
             processes: 2,
         },
@@ -853,9 +854,11 @@ fn stop_panel_renders_actions_counts_and_disabled_reasons() {
         text::LX_STOP_ACTION_ALL,
         text::LX_STOP_ACTION_MAIN,
         text::LX_STOP_ACTION_SUBAGENTS,
+        text::LX_STOP_EXTERNAL_AGENTS,
         text::LX_STOP_ACTION_SHELLS,
         text::LX_STOP_ACTION_CANCEL,
         "3 running",
+        "2 running",
         "1 shells",
         text::LX_STOP_UNAVAILABLE_MAIN,
     ] {

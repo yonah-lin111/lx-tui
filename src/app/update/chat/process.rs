@@ -34,6 +34,7 @@ pub fn settle_tool_detail(
         &detail,
         Some(crate::app::state::ToolDetailView::Subagent(_))
     );
+    let is_hybrid = matches!(&detail, Some(crate::app::state::ToolDetailView::Hybrid(_)));
     let project_root = state.project_root_for_pane(key.pane);
     let changed = {
         let Some(target) = state.pane_mut_anywhere(key.pane) else {
@@ -69,6 +70,8 @@ pub fn settle_tool_detail(
     if changed && is_subagent {
         // spawn 的结果只带来 agent_id；标题状态必须再从 run 回填。
         super::subagent::request_subagent_cards_refresh(state, key.pane);
+    } else if changed && is_hybrid {
+        super::hybrid::request_external_cards_refresh(state, key.pane);
     }
     changed
 }
@@ -658,7 +661,8 @@ pub fn open_task_for_selected_tool(state: &mut AppState, pane: PaneId) -> bool {
             Some(crate::app::state::CardSection::Body)
         }
         Some(crate::app::state::ToolDetailView::Search(_))
-        | Some(crate::app::state::ToolDetailView::Subagent(_)) => {
+        | Some(crate::app::state::ToolDetailView::Subagent(_))
+        | Some(crate::app::state::ToolDetailView::Hybrid(_)) => {
             Some(crate::app::state::CardSection::Body)
         }
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {

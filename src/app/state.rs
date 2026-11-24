@@ -38,17 +38,18 @@ pub use lx::{
     AskWheelZone, AssistantStepView, CardSection, CardTarget, ChatMessageView, ChatPartView,
     CommandView, CompactNoticeView, ConnectManageAction, ConnectPanel, ConnectPromptStep,
     ConnectProviderEntry, ConnectStage, DeepseekThinkingMode, DetailRewindExecution,
-    DetailRewindKind, DetailRewindPlan, DetailTarget, DiffHunkView, DiffLineView, FileChangeView,
-    FileDiffDetailView, FileDiffView, ForkEntry, ForkPanel, FrozenModel, GeminiThinkingLevel,
-    GeminiWebModel, GeneratedImageOriginal, GrokWebModel, HistoryEntry, HistoryPanel,
-    InputHintLevel, InteractionAction, Lx, LxChat, LxCompact, LxEntry, LxModelSwitch,
-    LxOpenClawState, LxPermissionSwitch, MAX_RESIDENT_SUBAGENT_CHATS, McpCatalogEntry,
-    McpDetailView, McpImageView, McpPanel, McpPanelEntry, McpRuntimeState, McpServerState,
-    ModelCandidate, ModelPicker, ModelPickerStage, ModelSwitchNoticeView, ModelsSnapshot,
-    OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawMsgRef, OpenClawQueuePanel,
-    OpenClawResumeHostEntry, OpenClawResumeHostPanel, OpenClawSendMode, OpenClawTaskScope,
-    OpenClawTaskTab, OriginalImageDownloadState, PanelWindow, PendingShell, PermissionPicker,
-    PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView, ProcessEntry,
+    DetailRewindKind, DetailRewindPlan, DetailTarget, DiffHunkView, DiffLineView,
+    ExternalAgentMentionEntry, ExternalAgentRunView, ExternalAgentsState, ExternalMentionCandidate,
+    FileChangeView, FileDiffDetailView, FileDiffView, ForkEntry, ForkPanel, FrozenModel,
+    GeminiThinkingLevel, GeminiWebModel, GeneratedImageOriginal, GrokWebModel, HistoryEntry,
+    HistoryPanel, HybridToolDetailView, InputHintLevel, InteractionAction, Lx, LxChat, LxCompact,
+    LxEntry, LxModelSwitch, LxOpenClawState, LxPermissionSwitch, MAX_RESIDENT_SUBAGENT_CHATS,
+    McpCatalogEntry, McpDetailView, McpImageView, McpPanel, McpPanelEntry, McpRuntimeState,
+    McpServerState, ModelCandidate, ModelPicker, ModelPickerStage, ModelSwitchNoticeView,
+    ModelsSnapshot, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawMsgRef,
+    OpenClawQueuePanel, OpenClawResumeHostEntry, OpenClawResumeHostPanel, OpenClawSendMode,
+    OpenClawTaskScope, OpenClawTaskTab, OriginalImageDownloadState, PanelWindow, PendingShell,
+    PermissionPicker, PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView, ProcessEntry,
     ProcessInteractionView, ProcessStateView, QueuedOpenClawMessage, QueuedSubmission,
     ReportAction, ReportPanel, RequestKey, RequestState, RetryStatus, RewindAction,
     RewindExecution, RewindNoticeView, RewindPanel, RewindScope, RewindTarget, RewindTargetKind,
@@ -871,8 +872,9 @@ impl AppState {
                         // 详情会话（子 agent / BTW 线程）的手动压缩同样是静默等待，
                         // 必须驱动计时与呼吸帧，否则界面整段冻结。
                         || target.lx.any_detail_compacting()
-                        // 子 agent 在后台跑时主 loading 也要扫描，即使 Agents 面板没开。
+                        // 子 agent 或外部 ACP agent 在后台跑时主 loading 也要扫描，即使面板没开。
                         || target.lx.agents.runs.iter().any(|run| run.is_running())
+                        || target.lx.external_agents.running_count() > 0
                         // BTW 只有当前显示线程的帧会被推进；后台线程的完成由事件
                         // 回投，不需要 10Hz 空唤醒。
                         || (target.lx.is_btw_tab()

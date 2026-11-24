@@ -61,6 +61,7 @@ pub(crate) fn display_verb(call: &ToolCallView) -> String {
         Some(ToolDetailView::Ask(_)) => text::agent::VERB_TOOL_ASK.to_string(),
         Some(ToolDetailView::Search(_)) => text::agent::VERB_TOOL_SEARCH.to_string(),
         Some(ToolDetailView::Subagent(_)) => super::subagent::verb(&call.name).to_string(),
+        Some(ToolDetailView::Hybrid(view)) => super::hybrid_verb(&view.action).to_string(),
         Some(ToolDetailView::Mcp(_)) => text::agent::VERB_MCP.to_string(),
         Some(ToolDetailView::WebSearch(_)) => text::agent::VERB_TOOL_WEB_SEARCH.to_string(),
         Some(ToolDetailView::File(_)) if super::file_diff::is_card(call) => {
@@ -271,6 +272,7 @@ pub(crate) fn draw_body_animated(
                 last,
             );
         }
+        Some(ToolDetailView::Hybrid(_)) => {}
         Some(ToolDetailView::Search(view)) => {
             super::search::draw_body(
                 grid,

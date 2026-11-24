@@ -40,7 +40,7 @@ pub fn open_btw_tab(state: &mut AppState, pane: PaneId) -> bool {
     if target.view != crate::app::state::PaneView::Lx {
         return false;
     }
-    if target.lx.entry != crate::app::state::LxEntry::Native {
+    if !target.lx.entry.uses_local_chat() {
         show_lx_hint(
             state,
             pane,
