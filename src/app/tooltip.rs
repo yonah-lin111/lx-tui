@@ -82,8 +82,6 @@ pub enum TooltipTarget {
         line: usize,
         button: BlockButtonKind,
     },
-    /// 左侧栏工作区条目最右侧的聚合 Agent 状态图标（值为工作区索引）。
-    WorkspaceAgentStatus(usize),
 }
 
 /// Todo 工具栏按钮（渲染几何与命中、tooltip 目标共用一份定义）。

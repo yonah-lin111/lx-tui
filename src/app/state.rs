@@ -27,7 +27,7 @@ pub mod workspace;
 pub mod workspace_history;
 pub mod workspace_layout;
 
-pub use compact::{CompactPanel, CompactRestore, WorkspaceAgentStatus};
+pub use compact::{CompactPanel, CompactRestore};
 pub use interaction::*;
 
 pub use lx::LxInputMode;
@@ -457,7 +457,6 @@ impl AppState {
                 layout_dirty: false,
                 git_pending: false,
                 pty_active: true,
-                agent_done_unread: false,
             }],
             active_workspace: 0,
             workspace_history: WorkspaceHistoryPanel::new(),
@@ -758,13 +757,6 @@ impl AppState {
         self.workspaces
             .iter()
             .find(|workspace| workspace.tabs.iter().any(|tab| tab.pane(id).is_some()))
-    }
-
-    /// 窗格所属工作区索引（任意标签内）；状态更新时定位工作区使用。
-    pub fn workspace_index_for_pane(&self, id: PaneId) -> Option<usize> {
-        self.workspaces
-            .iter()
-            .position(|workspace| workspace.tabs.iter().any(|tab| tab.pane(id).is_some()))
     }
 
     /// 窗格所属工作区的工作目录；PTY 启动目录、git 查询与 agent 工具根依据。

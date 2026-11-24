@@ -357,7 +357,6 @@ pub(super) fn open_worktree_checkout(
     state.effects.push(Effect::RestoreWorkspaceLayout { path });
     let child = insert_at;
     state.active_workspace = child;
-    super::workspace::clear_workspace_done_unread(state, child);
     if state.prompt_pinned.is_none() {
         swap_display_prompt(state, from, child);
     }

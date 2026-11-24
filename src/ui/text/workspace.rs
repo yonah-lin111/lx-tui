@@ -27,20 +27,6 @@ pub const CURRENT_ITEM_MARKER: &str = AGENT_SELECTED_MARKER;
 /// Agent 状态圆点：运行/阻塞实心、空闲空心。
 pub const AGENT_STATUS_DOT: &str = "●";
 pub const AGENT_STATUS_RING: &str = "○";
-/// 工作区后台 Agent 已完成待查看标记（绿色勾号）。
-pub const WORKSPACE_AGENT_DONE_ICON: &str = "✓";
-
-/// 工作区条目右侧 Agent 状态图标。
-pub const fn workspace_agent_status_icon(
-    status: crate::app::state::WorkspaceAgentStatus,
-) -> &'static str {
-    use crate::app::state::WorkspaceAgentStatus;
-    match status {
-        WorkspaceAgentStatus::Blocked | WorkspaceAgentStatus::Working => AGENT_STATUS_DOT,
-        WorkspaceAgentStatus::DoneUnread => WORKSPACE_AGENT_DONE_ICON,
-        WorkspaceAgentStatus::Idle => AGENT_STATUS_RING,
-    }
-}
 
 /// 侧栏与窗格角标中 lx 各模式的稳定小写名称。
 pub const LX_AGENT_NATIVE: &str = "lx-native";

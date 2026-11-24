@@ -109,8 +109,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Option<(u1
 }
 
 /// 工作区列表项：激活项行首 `❯` 标记（同 Agents 条目，不独立着色）；
-/// 鼠标悬停项终端反显、拖动排序中的项反显；启动工作区在名字后追加不可移除的 `*` 标记；
-/// 有存活 Agent 的工作区在最右侧右对齐展示聚合状态图标（至少留 1 列间隔）。
+/// 鼠标悬停项终端反显、拖动排序中的项反显；启动工作区在名字后追加不可移除的 `*` 标记。
 /// 悬停与标记互不冲突，拖动反显优先。
 ///
 /// 顶层项统一缩进 2 列：行首为标记列（`❯ ` 或空），组父项行随后显示折叠箭头
@@ -119,9 +118,9 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Option<(u1
 /// 之后是青色分支名；未打开 worktree 子项整行使用灰色。普通顶层项在箭头列显示 `•`。
 /// 折叠组只渲染父项与当前激活子项。
 /// 行由 `AppState::workspace_rows` 给出，渲染与命中一一对应。
-/// 截断优先保留前缀、去重序号、`*` 与右侧状态图标，优先截断工作区名。
+/// 标记项为标记预留 2 列，名字超宽先截断，保证 `*` 不被裁剪。
 fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
-    let marker_width = text::INITIAL_WORKSPACE_MARKER.width();
+    let marker_width = text::INITIAL_WORKSPACE_MARKER.chars().count();
     let rows = state.workspace_rows();
     let drag_block = state
         .workspace_drag
@@ -199,45 +198,32 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                 // 特殊标记（`*` 表示最初路径、去重序号）用强调色标识，hover 只提供背景。
                 let mark_style = highlight.patch(style::accent());
                 let prefix = format!("{marker}{group_prefix}");
-                let prefix_w = prefix.width();
                 let label = workspace_item_label(workspace, *child);
                 let index_text = child_index
                     .map(|index| format!(" {index}"))
                     .unwrap_or_default();
-                let index_w = index_text.width();
-                let initial_w = if workspace.is_initial {
-                    marker_width
-                } else {
-                    0
-                };
-                let status = open_row_status(state, row, width);
-                let status_reserve = if status.is_some() { 2 } else { 0 };
-                let name_width =
-                    width.saturating_sub(prefix_w + index_w + initial_w + status_reserve);
-                let display_name = text::ellipsize_width(&label, name_width);
-                let display_name_w = display_name.width();
-                let mut spans = vec![Span::styled(marker, item_style)];
+                let name_width = width
+                    .saturating_sub(prefix.chars().count())
+                    .saturating_sub(index_text.chars().count())
+                    .saturating_sub(if workspace.is_initial {
+                        marker_width
+                    } else {
+                        0
+                    });
+                let mut spans = Vec::new();
+                spans.push(Span::styled(marker, item_style));
                 if !group_prefix.is_empty() {
                     spans.push(Span::styled(group_prefix, prefix_style));
                 }
-                spans.push(Span::styled(display_name, content_style));
+                spans.push(Span::styled(
+                    text::ellipsize(&label, name_width),
+                    content_style,
+                ));
                 if !index_text.is_empty() {
                     spans.push(Span::styled(index_text, mark_style));
                 }
                 if workspace.is_initial {
                     spans.push(Span::styled(text::INITIAL_WORKSPACE_MARKER, mark_style));
-                }
-                if let Some(ws_status) = status {
-                    let pad =
-                        width.saturating_sub(prefix_w + display_name_w + index_w + initial_w + 1);
-                    spans.push(Span::styled(
-                        " ".repeat(pad),
-                        Style::default().patch(highlight),
-                    ));
-                    spans.push(Span::styled(
-                        text::workspace_agent_status_icon(ws_status),
-                        highlight.patch(style::workspace_agent_status(ws_status)),
-                    ));
                 }
                 items.push(ListItem::new(Line::from(spans)).style(highlight));
             }
@@ -292,80 +278,6 @@ fn workspace_item_label(workspace: &Workspace, grouped_child: bool) -> String {
         return branch.to_string();
     }
     workspace.name.clone()
-}
-
-/// 判定已打开工作区行是否应在最右侧绘制状态图标（至少留 1 列间隔 + 1 列图标）。
-fn open_row_status(
-    state: &AppState,
-    row: &WorkspaceRow,
-    width: usize,
-) -> Option<crate::app::state::WorkspaceAgentStatus> {
-    let WorkspaceRowKind::Open {
-        index,
-        child,
-        parent,
-        collapsed,
-        child_index,
-        ..
-    } = &row.kind
-    else {
-        return None;
-    };
-    let workspace = state.workspaces.get(*index)?;
-    let collapsed_repo = (*parent && *collapsed)
-        .then(|| row.repo_root(state))
-        .flatten();
-    let status = state.workspace_row_agent_status(*index, collapsed_repo)?;
-    let marker_w = text::AGENT_SELECTED_MARKER.width().max(1) + 1;
-    let group_w = if *parent {
-        text::WORKSPACE_GROUP_EXPANDED.width() + 1
-    } else if *child {
-        WORKSPACE_ITEM_INDENT + text::WORKSPACE_TREE_MIDDLE.width() + 1
-    } else {
-        text::WORKSPACE_ITEM_ICON.width() + 1
-    };
-    let index_w = child_index.map_or(0, |i| format!(" {i}").width());
-    let initial_w = if workspace.is_initial {
-        text::INITIAL_WORKSPACE_MARKER.width()
-    } else {
-        0
-    };
-    (width >= marker_w + group_w + index_w + initial_w + 2).then_some(status)
-}
-
-/// Active 工作区列表可见行的右侧 Agent 状态图标锚点（供 Tooltip 命中与定位共用）。
-pub(crate) fn workspace_status_targets(
-    view: &layout::ViewLayout,
-    state: &AppState,
-) -> Vec<(usize, Rect)> {
-    let Some(content) = (state.workspace_history.mode == WorkspaceMode::Active)
-        .then(|| workspace_list_content(view, state))
-        .flatten()
-    else {
-        return Vec::new();
-    };
-    let width = usize::from(content.width);
-    state
-        .workspace_rows()
-        .iter()
-        .skip(state.workspace_scroll)
-        .take(usize::from(content.height))
-        .enumerate()
-        .filter_map(|(vis_row, row)| {
-            let index = row.open_index()?;
-            open_row_status(state, row, width).map(|_| {
-                (
-                    index,
-                    Rect::new(
-                        content.right().saturating_sub(1),
-                        content.y + vis_row as u16,
-                        1,
-                        1,
-                    ),
-                )
-            })
-        })
-        .collect()
 }
 
 /// 工作区列表滚动条几何；不需要滚动或分区缺失时 None。

@@ -115,9 +115,6 @@ pub(crate) fn targets(
     if let Some(area) = left_panel::add_workspace_button(view) {
         targets.push((TooltipTarget::AddWorkspace, area));
     }
-    for (workspace, area) in left_panel::workspace_status_targets(view, state) {
-        targets.push((TooltipTarget::WorkspaceAgentStatus(workspace), area));
-    }
     if let Some(area) = ui::web_button(view, state) {
         targets.push((TooltipTarget::SidebarWeb, area));
     }

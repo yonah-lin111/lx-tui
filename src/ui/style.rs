@@ -46,18 +46,6 @@ pub fn workspace_worktree() -> Style {
     Style::default().fg(Color::Cyan)
 }
 
-/// 侧栏工作区条目的聚合 Agent 状态标识色：
-/// Blocked 黄、Working 绿、DoneUnread 绿、Idle 次要灰。
-pub fn workspace_agent_status(status: crate::app::state::WorkspaceAgentStatus) -> Style {
-    use crate::app::state::WorkspaceAgentStatus;
-    match status {
-        WorkspaceAgentStatus::Blocked => agent_status(AgentState::Blocked),
-        WorkspaceAgentStatus::Working => agent_status(AgentState::Working),
-        WorkspaceAgentStatus::DoneUnread => agent_ok(),
-        WorkspaceAgentStatus::Idle => agent_status(AgentState::Idle),
-    }
-}
-
 /// shell 模式前缀：浅红色，明确区别于聊天的 accent。
 pub fn shell_prompt() -> Style {
     Style::default().fg(Color::LightRed)

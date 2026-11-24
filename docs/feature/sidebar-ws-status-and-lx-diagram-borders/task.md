@@ -130,9 +130,9 @@
 
 ### Phase 5：移除 WS Item 运行状态（保留 Git Worktree 连接符固定暗灰）
 
-- [ ] **5.1 回滚 WS 状态模型、流转与后台轮询扩展**
+- [x] **5.1 回滚 WS 状态模型、流转与后台轮询扩展**
   - 文件：`src/app/state/workspace.rs`、`src/app/state/compact.rs`、`src/app/state/compact/tests.rs`、`src/app/state.rs`、`src/app/update/pane/runtime.rs`、`src/app/update/pane/runtime_tests.rs`、`src/app/update/workspace.rs`、`src/app/update/worktree.rs`、`src/app/update/workspace_history/mod.rs`、`src/event/session.rs`、`src/event/tests/layout_persistence.rs`
-- [ ] **5.2 回滚侧栏 WS 状态图标渲染、样式/文案与 Tooltip 集成**
+- [x] **5.2 回滚侧栏 WS 状态图标渲染、样式/文案与 Tooltip 集成**
   - 文件：`src/app/tooltip.rs`、`src/ui/tooltip.rs`、`src/ui/style.rs`、`src/ui/text/workspace.rs`、`src/ui/text/tooltip.rs`、`src/ui/left_panel/mod.rs`、`src/ui/left_panel/tests/mod.rs`、删除 `src/ui/left_panel/tests/workspace_status.rs`
   - 保留：`src/ui/left_panel/mod.rs` 与 `src/ui/left_panel/history.rs` 的 `├─`/`└─` 固定暗灰连接符及 `git_worktrees.rs`/`history.rs` 测试。
 

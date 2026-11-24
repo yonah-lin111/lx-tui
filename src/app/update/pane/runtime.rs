@@ -51,10 +51,6 @@ pub fn update_pane_agent(
     id: PaneId,
     snapshot: Option<PaneAgentSnapshot>,
 ) -> bool {
-    let prev_state = state
-        .pane_anywhere(id)
-        .and_then(|pane| pane.agent.as_ref().map(|snap| snap.state));
-    let owner_ws = state.workspace_index_for_pane(id);
     let Some(pane) = state.pane_mut_anywhere(id) else {
         return false;
     };
@@ -113,25 +109,6 @@ pub fn update_pane_agent(
         // Agent 退出或换种类后，指向旧条目的菜单/标题弹窗必须失效。
         super::super::close_agent_overlays_for_pane(state, id);
         workspace::mark_pane_layout_dirty(state, id);
-    }
-    if let Some(ws_index) = owner_ws {
-        let next_state = state
-            .pane_anywhere(id)
-            .and_then(|pane| pane.agent.as_ref().map(|snap| snap.state));
-        let has_live_agent = state
-            .agent_entries_for_workspace(ws_index)
-            .iter()
-            .any(|entry| !entry.exited);
-        if !has_live_agent || ws_index == state.active_workspace {
-            if let Some(ws) = state.workspaces.get_mut(ws_index) {
-                ws.agent_done_unread = false;
-            }
-        } else if prev_state == Some(AgentState::Working)
-            && next_state == Some(AgentState::Idle)
-            && let Some(ws) = state.workspaces.get_mut(ws_index)
-        {
-            ws.agent_done_unread = true;
-        }
     }
     true
 }

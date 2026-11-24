@@ -40,8 +40,6 @@ pub struct Workspace {
     pub git_pending: bool,
     /// 本工作区终端窗格是否允许启动 PTY（默认 true；启动恢复的后台工作区初始为 false，切入时激活）。
     pub pty_active: bool,
-    /// 非激活期间有 Agent 完成工作进入空闲且尚未切入查看的瞬态提醒标记（不落库）。
-    pub agent_done_unread: bool,
 }
 
 /// 工作区挂起的 prompt 草稿：编辑器完整状态与显式上下文根绑定。
@@ -287,7 +285,6 @@ impl Workspace {
             layout_dirty: false,
             git_pending: false,
             pty_active: true,
-            agent_done_unread: false,
         }
     }
 

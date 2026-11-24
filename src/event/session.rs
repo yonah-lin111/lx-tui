@@ -169,9 +169,8 @@ pub(crate) fn poll_process_cwds(
     changed
 }
 
-/// 扫描当前激活工作区及全部已激活 PTY 的后台工作区各终端窗格：前台进程定 Agent 身份、终端尾部行定状态；
+/// 扫描当前激活工作区各终端窗格：前台进程定 Agent 身份、终端尾部行定状态；
 /// 未识别或非终端窗格清空快照；处于启动恢复宽限窗内且尚未探测到前景进程时暂保快照。
-/// 未曾访问的懒启动工作区（`pty_active == false`）不在扫描范围内，避免意外拉起或误判状态。
 /// 返回是否有变化。
 pub(crate) fn poll_active_agents(
     state: &mut AppState,
@@ -180,7 +179,7 @@ pub(crate) fn poll_active_agents(
     poll_active_agents_at(state, sessions, Instant::now())
 }
 
-/// 可指定时刻的终端 Agent 轮询（便于单元测试验证恢复保护窗口与后台已激活 PTY 轮询）。
+/// 可指定时刻的终端 Agent 轮询（便于单元测试验证恢复保护窗口）。
 pub(crate) fn poll_active_agents_at(
     state: &mut AppState,
     sessions: &HashMap<PaneId, PtySession>,
@@ -189,7 +188,11 @@ pub(crate) fn poll_active_agents_at(
     let mut changed = false;
     let mut ids = state.active_pane_ids();
     for id in state.all_active_pty_pane_ids() {
-        if !ids.contains(&id) {
+        if !ids.contains(&id)
+            && state
+                .pane_anywhere(id)
+                .is_some_and(|pane| pane.restoring_agent.is_some())
+        {
             ids.push(id);
         }
     }
