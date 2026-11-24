@@ -172,6 +172,12 @@ pub enum AgentHostRequest {
         op: crate::chat::agent::SubagentOp,
         reply: oneshot::Sender<Result<crate::chat::agent::SubagentOutcome, HostError>>,
     },
+    /// Hybrid 外部 agent 编排工具（spawn / send / wait / interrupt / resume / close / list）。
+    HybridAgent {
+        call_id: String,
+        op: crate::chat::hybrid::HybridOp,
+        reply: oneshot::Sender<Result<crate::chat::hybrid::HybridOutcome, HostError>>,
+    },
 }
 
 /// loop 对事件层的依赖（持久化门槛 + 可见状态门槛）。
@@ -274,6 +280,25 @@ pub trait AgentHost: Send {
         async move {
             let (reply, receiver) = oneshot::channel();
             self.send(AgentHostRequest::Subagent { call_id, op, reply });
+            match receiver.await {
+                Ok(result) => result,
+                Err(_) => Err(HostError::Cancelled),
+            }
+        }
+    }
+
+    /// 执行一次 Hybrid 外部 agent 编排操作；回执丢失（事件循环退出）等价于取消。
+    fn hybrid_agent(
+        &mut self,
+        call_id: String,
+        op: crate::chat::hybrid::HybridOp,
+    ) -> impl Future<Output = Result<crate::chat::hybrid::HybridOutcome, HostError>> + Send
+    where
+        Self: Sized,
+    {
+        async move {
+            let (reply, receiver) = oneshot::channel();
+            self.send(AgentHostRequest::HybridAgent { call_id, op, reply });
             match receiver.await {
                 Ok(result) => result,
                 Err(_) => Err(HostError::Cancelled),
@@ -644,6 +669,25 @@ where
                 // 畸形参数或截断调用绝不进入 `ToolExecutor` / 沙箱 / 提问 / 子 agent，
                 // 直接结算为 `InvalidArguments` 并回传简洁英文提示，同时让同一步其它合法调用照常执行。
                 ToolFailure::new(ToolErrorCode::InvalidArguments, err_msg).into_result(Vec::new())
+            } else if call.name == crate::chat::hybrid::HYBRID_TOOL_NAME {
+                let args: serde_json::Value =
+                    serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null);
+                match crate::chat::hybrid::parse::parse_hybrid_op(&args) {
+                    Err(message) => ToolFailure::invalid(message).into_result(Vec::new()),
+                    Ok(op) => match host.hybrid_agent(call.call_id.clone(), op).await {
+                        Ok(outcome) => ToolExecutionResult::Hybrid(Box::new(outcome)),
+                        Err(HostError::Cancelled) => {
+                            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
+                            cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                            return TurnSummary::interrupted(usage)
+                                .with_billing(billing)
+                                .with_throughput(throughput);
+                        }
+                        Err(HostError::Failed { code }) => {
+                            ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
+                        }
+                    },
+                }
             } else if let Some(parsed) =
                 crate::chat::agent::parse_control(&call.name, &call.arguments_json)
             {

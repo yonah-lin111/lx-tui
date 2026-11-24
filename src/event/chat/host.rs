@@ -178,6 +178,13 @@ impl AgentHost for EventHost {
                 op,
                 reply,
             },
+            // Phase 3 接入运行时之前临时返回不可用，避免阻塞编译或引入 dead_code。
+            AgentHostRequest::HybridAgent { reply, .. } => {
+                let _ = reply.send(Err(HostError::Failed {
+                    code: crate::chat::hybrid::ERR_UNAVAILABLE.into(),
+                }));
+                return;
+            }
         };
         // 发送失败（事件循环已退出）时 drop 回执通道：调用方按取消处理。
         let _ = self.sender.send(AppEvent::AgentHost(event));

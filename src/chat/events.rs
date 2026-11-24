@@ -226,6 +226,8 @@ pub enum RequestPurpose {
     /// 普通对话轮次（四工具 + 稳定系统提示）。
     #[default]
     Chat,
+    /// Hybrid main chat turn with external agent orchestration.
+    HybridChat,
     /// 上下文压缩的摘要请求（专用系统提示、无工具）。
     CompactSummary,
     /// 面板 `/report` 总结请求（专用系统提示、无工具、不落消息）。
@@ -243,6 +245,7 @@ impl RequestPurpose {
     pub fn tools_surface(self) -> Option<crate::chat::agent::ToolSurface> {
         match self {
             Self::Chat => Some(crate::chat::agent::ToolSurface::Main),
+            Self::HybridChat => Some(crate::chat::agent::ToolSurface::HybridMain),
             Self::Subagent(role) => Some(crate::chat::agent::ToolSurface::from_role(role)),
             Self::ExecTurn => Some(crate::chat::agent::ToolSurface::ExecMain),
             Self::Btw => Some(crate::chat::agent::ToolSurface::Btw),
@@ -325,6 +328,7 @@ impl ChatRequest {
     ) -> Option<crate::chat::agent::ToolSurface> {
         match self.purpose {
             RequestPurpose::Chat => Some(crate::chat::agent::ToolSurface::Main),
+            RequestPurpose::HybridChat => Some(crate::chat::agent::ToolSurface::HybridMain),
             RequestPurpose::ExecTurn => Some(crate::chat::agent::ToolSurface::ExecMain),
             RequestPurpose::Subagent(role) => Some(role.tool_surface_at_depth(depth, max_depth)),
             RequestPurpose::Btw => Some(crate::chat::agent::ToolSurface::Btw),

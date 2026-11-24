@@ -427,6 +427,11 @@ impl ExecSubagentPool {
             AgentHostRequest::HasPendingSteers { reply } => {
                 let _ = reply.send(false);
             }
+            AgentHostRequest::HybridAgent { reply, .. } => {
+                let _ = reply.send(Err(HostError::Failed {
+                    code: crate::chat::hybrid::ERR_UNAVAILABLE.into(),
+                }));
+            }
         }
     }
 

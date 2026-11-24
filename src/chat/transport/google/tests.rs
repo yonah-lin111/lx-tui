@@ -212,7 +212,7 @@ fn tools_use_function_declarations() {
     let declarations = body["tools"][0]["functionDeclarations"]
         .as_array()
         .expect("declarations");
-    let specs = crate::chat::tools::available_tools();
+    let specs = crate::chat::tools::tools_for(crate::chat::agent::ToolSurface::Main);
     assert_eq!(declarations.len(), specs.len());
     for (wire, spec) in declarations.iter().zip(specs) {
         assert_eq!(wire["name"], spec.name);

@@ -22,7 +22,7 @@ use crate::chat::process::{
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 18] = [
+static TOOLS: [ToolSpec; 19] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
@@ -152,9 +152,10 @@ static TOOLS: [ToolSpec; 18] = [
     super::subagent::close_agent_spec(),
     super::subagent::list_agents_spec(),
     super::subagent::cancel_agent_input_spec(),
+    crate::chat::hybrid::schema::hybrid_agent_spec(),
 ];
 
-/// 全部可用工具规格（固定十八个）。
+/// 全部可用工具规格（固定十九个：18 项原生工具 + `hybrid_agent`）。
 pub fn available_tools() -> &'static [ToolSpec] {
     &TOOLS
 }
@@ -255,6 +256,21 @@ pub fn turn_tools_with_subagents(
         mcp,
         subagents,
     )
+}
+
+/// Hybrid 主轮的完整工具声明：在 `turn_tools_with_subagents` 基础上向 `hybrid_agent`
+/// 注入本机已探测到的外部 Agent 目录状态。
+pub fn turn_tools_with_hybrid(
+    surface: crate::chat::agent::ToolSurface,
+    mcp: &crate::mcp::McpToolSnapshot,
+    subagents: Option<&crate::config::subagents::SubagentsSection>,
+    external_catalog: &[crate::chat::hybrid::ExternalAgentCatalogEntry],
+) -> Vec<super::types::ToolDecl> {
+    let mut decls = turn_tools_with_subagents(surface, mcp, subagents);
+    for decl in &mut decls {
+        crate::chat::hybrid::schema::enrich_hybrid_tool_decl(decl, external_catalog);
+    }
+    decls
 }
 
 /// 子 agent 轮次的完整工具声明（按 `RoleCapabilities` 执行细粒度能力收紧：只减不增）。

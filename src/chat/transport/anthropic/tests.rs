@@ -196,7 +196,7 @@ fn plain_text_history_is_unchanged() {
 fn tools_use_input_schema() {
     let body = body_of(&request());
     let tools = body["tools"].as_array().expect("tools array");
-    let specs = crate::chat::tools::available_tools();
+    let specs = crate::chat::tools::tools_for(crate::chat::agent::ToolSurface::Main);
     assert_eq!(tools.len(), specs.len());
     for (wire, spec) in tools.iter().zip(specs) {
         assert_eq!(wire["name"], spec.name);

@@ -17,6 +17,7 @@ use crate::chat::tools::{self, ToolContext, ToolErrorCode};
 
 mod ask_turn;
 mod context;
+mod hybrid;
 mod limits;
 mod malformed_args;
 mod parallel;
@@ -72,6 +73,10 @@ struct RecordingHost {
     subagent_result: Arc<Mutex<Result<crate::chat::agent::SubagentOutcome, HostError>>>,
     /// 收到的子 agent 控制操作（断言有没有真正下发给事件层）。
     subagent_ops: Arc<Mutex<Vec<crate::chat::agent::SubagentOp>>>,
+    /// Hybrid 外部 agent 操作回执（默认取消：模拟无事件层）。
+    hybrid_result: Arc<Mutex<Result<crate::chat::hybrid::HybridOutcome, HostError>>>,
+    /// 收到的 Hybrid 外部 agent 操作（断言有没有真正下发给事件层）。
+    hybrid_ops: Arc<Mutex<Vec<(String, crate::chat::hybrid::HybridOp)>>>,
     /// 依次消费的 steer 批次；用尽后返回空批次。
     steer_batches: Arc<Mutex<SteerScript>>,
     /// 依次消费的 `has_pending_steers` 回执；用尽后 false。
@@ -96,6 +101,8 @@ impl Default for RecordingHost {
             ask_result: Arc::new(Mutex::new(Ok(AskAnswers::new()))),
             subagent_result: Arc::new(Mutex::new(Err(HostError::Cancelled))),
             subagent_ops: Arc::new(Mutex::new(Vec::new())),
+            hybrid_result: Arc::new(Mutex::new(Err(HostError::Cancelled))),
+            hybrid_ops: Arc::new(Mutex::new(Vec::new())),
             steer_batches: Arc::new(Mutex::new(VecDeque::new())),
             pending_steers: Arc::new(Mutex::new(VecDeque::new())),
             steer_trace: Arc::new(Mutex::new(Vec::new())),
@@ -178,6 +185,24 @@ impl RecordingHost {
         self.subagent_ops.lock().expect("lock").clone()
     }
 
+    /// Hybrid 外部 agent 工具调用回执成功（模拟事件层派发）。
+    fn hybrid_returning(outcome: crate::chat::hybrid::HybridOutcome) -> Self {
+        let host = Self::new();
+        *host.hybrid_result.lock().expect("lock") = Ok(outcome);
+        host
+    }
+
+    /// Hybrid 外部 agent 工具调用注入错误（模拟取消 / 不可用）。
+    fn hybrid_failing(error: HostError) -> Self {
+        let host = Self::new();
+        *host.hybrid_result.lock().expect("lock") = Err(error);
+        host
+    }
+
+    fn hybrid_ops(&self) -> Vec<(String, crate::chat::hybrid::HybridOp)> {
+        self.hybrid_ops.lock().expect("lock").clone()
+    }
+
     fn trace(&self) -> Vec<HostTrace> {
         self.trace.lock().expect("lock").clone()
     }
@@ -254,6 +279,11 @@ impl AgentHost for RecordingHost {
             AgentHostRequest::Subagent { op, reply, .. } => {
                 self.subagent_ops.lock().expect("lock").push(op);
                 let result = self.subagent_result.lock().expect("lock").clone();
+                let _ = reply.send(result);
+            }
+            AgentHostRequest::HybridAgent { call_id, op, reply } => {
+                self.hybrid_ops.lock().expect("lock").push((call_id, op));
+                let result = self.hybrid_result.lock().expect("lock").clone();
                 let _ = reply.send(result);
             }
             AgentHostRequest::AskUser {

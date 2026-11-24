@@ -69,7 +69,8 @@ pub use read_version::{
 };
 pub use schema::{
     available_tools, builtin_tools, builtin_tools_with_subagents, resource_tools, tools_for,
-    turn_tools, turn_tools_for_btw, turn_tools_for_subagent, turn_tools_with_subagents,
+    turn_tools, turn_tools_for_btw, turn_tools_for_subagent, turn_tools_with_hybrid,
+    turn_tools_with_subagents,
 };
 pub use subagent::{build_spawn_role_guidance, enrich_spawn_tool_decl};
 pub use types::{
@@ -170,14 +171,18 @@ pub fn execute_with(
         "edit" => edit::run_with(ctx, arguments_json, recorder),
         "write" => write::run_with(ctx, arguments_json, recorder),
         "curr_time" => wrap(run_curr_time(ctx, arguments_json)),
-        // 需要长期进程句柄/会话状态：本入口不执行，返回明确的错误而不是静默成功。
-        "exec_command" | "write_stdin" | "update_plan" | ASK_TOOL | web_search::WEB_SEARCH_TOOL => {
-            ToolFailure::new(
-                ToolErrorCode::UnknownTool,
-                format!("tool '{name}' must be executed by the agent loop, not the file executor"),
-            )
-            .into_result(Vec::new())
-        }
+        // 需要长期进程句柄/会话状态或经 agent loop host 分派（与控制工具同口径）：
+        // 本入口不执行，返回明确的错误而不是静默成功。
+        "exec_command"
+        | "write_stdin"
+        | "update_plan"
+        | ASK_TOOL
+        | web_search::WEB_SEARCH_TOOL
+        | crate::chat::hybrid::HYBRID_TOOL_NAME => ToolFailure::new(
+            ToolErrorCode::UnknownTool,
+            format!("tool '{name}' must be executed by the agent loop, not the file executor"),
+        )
+        .into_result(Vec::new()),
         other => {
             // 只回显截断后的名字：模型可能塞入超长内容，错误消息不得被撑爆。
             let shown: String = other.chars().take(64).collect();

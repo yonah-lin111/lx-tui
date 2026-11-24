@@ -473,6 +473,7 @@ fn summarize_result(result: &ToolExecutionResult) -> String {
             format!("Answered {} questions", questions.len())
         }
         ToolExecutionResult::Subagent(outcome) => collab_summary(outcome),
+        ToolExecutionResult::Hybrid(outcome) => outcome.summary(),
         ToolExecutionResult::CurrentTime { current_time } => current_time.clone(),
         ToolExecutionResult::Mcp(details) => {
             format!("{} · {} completed", details.server, details.tool)

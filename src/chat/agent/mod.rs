@@ -55,6 +55,8 @@ mod tests;
 pub enum ToolSurface {
     /// 主 agent：现有内置工具 + 8 个控制工具。
     Main,
+    /// Hybrid 主 agent：18 项原生工具 + `hybrid_agent` 外部 Agent 编排工具。
+    HybridMain,
     /// 只读调查。
     Explorer,
     /// 有边界的实现（叶节点或已达 `max_depth`）。
@@ -89,6 +91,29 @@ const MAIN_TOOLS: [&str; 18] = [
     "close_agent",
     "list_agents",
     "cancel_agent_input",
+];
+
+/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 18 项 + `hybrid_agent`（顺序即呈现顺序）。
+const HYBRID_MAIN_TOOLS: [&str; 19] = [
+    "read",
+    "search",
+    "web_search",
+    "edit",
+    "write",
+    "exec_command",
+    "write_stdin",
+    "update_plan",
+    "ask",
+    "curr_time",
+    "spawn_agent",
+    "send_input",
+    "interrupt_agent",
+    "resume_agent",
+    "wait_agent",
+    "close_agent",
+    "list_agents",
+    "cancel_agent_input",
+    crate::chat::hybrid::HYBRID_TOOL_NAME,
 ];
 
 /// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask`，顺序保持一致。
@@ -156,6 +181,7 @@ impl ToolSurface {
     pub const fn names(self) -> &'static [&'static str] {
         match self {
             Self::Main => &MAIN_TOOLS,
+            Self::HybridMain => &HYBRID_MAIN_TOOLS,
             Self::Explorer => &EXPLORER_TOOLS,
             Self::Executor => &EXECUTOR_TOOLS,
             Self::ExecutorCoordinator => &EXECUTOR_COORDINATOR_TOOLS,
