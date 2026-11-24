@@ -20,6 +20,24 @@ use super::prompt::commit_prompt_buffer;
 use super::selection::clear_selection;
 use super::worktree::request_git_refresh;
 
+/// 清除指定工作区的「后台 Agent 已完成未读」瞬态标记。
+pub(super) fn clear_workspace_done_unread(state: &mut AppState, index: usize) {
+    if let Some(ws) = state.workspaces.get_mut(index) {
+        ws.agent_done_unread = false;
+    }
+}
+
+/// 当工作区内不再有存活 Agent 时清除未读完成标记，避免新开空闲 Agent 误亮旧提醒。
+fn clear_done_unread_if_no_live_agent(state: &mut AppState, workspace: usize) {
+    let has_live = state
+        .agent_entries_for_workspace(workspace)
+        .iter()
+        .any(|entry| !entry.exited);
+    if !has_live {
+        clear_workspace_done_unread(state, workspace);
+    }
+}
+
 /// 标记指定工作区的标签/窗格/Agent 布局需要持久化同步。
 pub fn mark_workspace_layout_dirty(state: &mut AppState, workspace: usize) {
     if let Some(ws) = state.workspaces.get_mut(workspace) {
@@ -165,6 +183,7 @@ pub fn create_workspace_with_cwd(state: &mut AppState, target_cwd: Option<PathBu
     state.workspaces.push(workspace);
     let from = state.active_workspace;
     state.active_workspace = state.workspaces.len().saturating_sub(1);
+    clear_workspace_done_unread(state, state.active_workspace);
     if state.prompt_pinned.is_none() {
         swap_display_prompt(state, from, state.active_workspace);
     }
@@ -233,6 +252,7 @@ fn create_terminal_tab(state: &mut AppState, target: usize) -> Option<PaneId> {
     workspace.active_tab = workspace.tabs.len().saturating_sub(1);
     let from = state.active_workspace;
     state.active_workspace = target;
+    clear_workspace_done_unread(state, target);
     mark_workspace_layout_dirty(state, target);
     if state.prompt_pinned.is_none() {
         swap_display_prompt(state, from, target);
@@ -408,6 +428,7 @@ pub fn switch_workspace(state: &mut AppState, index: usize) {
     let from = state.active_workspace;
     state.active_workspace = index;
     state.workspaces[index].pty_active = true;
+    clear_workspace_done_unread(state, index);
     if state.prompt_pinned.is_none() {
         swap_display_prompt(state, from, index);
     }
@@ -541,6 +562,7 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     if removed_active {
         state.active_workspace = state.active_workspace.min(state.workspaces.len() - 1);
         state.workspaces[state.active_workspace].pty_active = true;
+        clear_workspace_done_unread(state, state.active_workspace);
         reset_workspace_switch_transient_state(state, true);
     } else if target < state.active_workspace {
         state.active_workspace -= 1;
@@ -632,6 +654,7 @@ pub(crate) fn close_tab(state: &mut AppState, workspace: usize, tab: usize) {
         state.agent_hover = None;
         state.agent_scroll_drag = None;
     }
+    clear_done_unread_if_no_live_agent(state, workspace);
     mark_workspace_layout_dirty(state, workspace);
     clear_selection(state);
 }
@@ -674,5 +697,6 @@ pub(crate) fn close_pane(state: &mut AppState, workspace: usize, tab: usize, pan
     {
         state.lx_selection_autoscroll = None;
     }
+    clear_done_unread_if_no_live_agent(state, workspace);
     mark_workspace_layout_dirty(state, workspace);
 }

@@ -300,3 +300,50 @@ fn restart_pane_pty_replaces_session_token_and_drops_stale_exit_event() {
     assert!(!state.pane_anywhere(pane).expect("pane").exited);
     sessions.clear();
 }
+
+#[test]
+fn poll_active_agents_polls_inactive_active_pty_workspace_and_skips_lazy_workspace() {
+    let mut state = AppState::demo();
+    // 工作区 1：后台已激活 PTY（pty_active = true），无 restoring_agent。
+    state
+        .workspaces
+        .push(Workspace::single_terminal("bg-active".to_string(), None));
+    let bg_active_pane = state.workspaces[1].tabs[0].layout.focus();
+    // 工作区 2：懒启动未访问后台工作区（pty_active = false）。
+    let mut bg_lazy = Workspace::single_terminal("bg-lazy".to_string(), None);
+    bg_lazy.pty_active = false;
+    state.workspaces.push(bg_lazy);
+    let bg_lazy_pane = state.workspaces[2].tabs[0].layout.focus();
+
+    for id in [bg_active_pane, bg_lazy_pane] {
+        let pane = state.pane_mut_anywhere(id).expect("pane");
+        pane.kind = PaneKind::Terminal;
+        pane.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Codex,
+            state: AgentState::Working,
+            title: None,
+        });
+    }
+    assert_eq!(state.active_workspace, 0);
+
+    let sessions = HashMap::new();
+    assert!(poll_active_agents_at(&mut state, &sessions, Instant::now()));
+    // 后台 pty_active == true 工作区已被轮询（无前台会话时清理陈旧快照）。
+    assert!(
+        state
+            .pane_anywhere(bg_active_pane)
+            .expect("bg1")
+            .agent
+            .is_none()
+    );
+    // 懒启动工作区（pty_active == false）完全未被触碰，快照保持原状。
+    assert_eq!(
+        state
+            .pane_anywhere(bg_lazy_pane)
+            .expect("bg2")
+            .agent
+            .as_ref()
+            .map(|snap| snap.state),
+        Some(AgentState::Working)
+    );
+}

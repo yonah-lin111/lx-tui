@@ -710,6 +710,7 @@ fn open_new_history_workspace(state: &mut AppState, entry: WorkspaceHistoryEntry
     let child = state.workspaces.len().saturating_sub(1);
     let from = state.active_workspace;
     state.active_workspace = child;
+    super::workspace::clear_workspace_done_unread(state, child);
     if state.prompt_pinned.is_none() {
         swap_display_prompt(state, from, state.active_workspace);
     }

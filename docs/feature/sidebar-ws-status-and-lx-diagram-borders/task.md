@@ -9,7 +9,7 @@
 
 ### Phase 1：工作区 Agent 状态模型、未读完成态流转与后台轮询
 
-- [ ] **1.1 扩展 `Workspace` 瞬态未读标记与纯状态查询**
+- [x] **1.1 扩展 `Workspace` 瞬态未读标记与纯状态查询**
   - 文件：`src/app/state/workspace.rs`、`src/app/state/compact.rs`、`src/app/state.rs`
   - 内容：
     - `Workspace` 新增 `pub agent_done_unread: bool`（所有构造点初始化为 `false`，不落库、不改 DB Schema）。
@@ -17,18 +17,18 @@
     - 实现 `AppState::workspace_own_agent_status`（忽略 `exited == true` 条目；纯 Shell 返回 `None`）、`AppState::workspace_row_agent_status`（折叠态父项聚合隐藏的已打开子 worktree，排除当前激活可见子项）、`AppState::workspace_display_agent_status`（供 Tooltip 文案查询）。
     - `src/app/state.rs` 新增 `workspace_index_for_pane(&self, id: PaneId) -> Option<usize>` 并重导出 `WorkspaceAgentStatus`。
 
-- [ ] **1.2 未读完成态状态转换与切入清除**
+- [x] **1.2 未读完成态状态转换与切入清除**
   - 文件：`src/app/update/pane/runtime.rs`、`src/app/update/workspace.rs`、`src/app/update/worktree.rs`、`src/app/update/workspace_history/mod.rs`
   - 内容：
     - `update_pane_agent` 在写入 `pane.agent` 前记录 `prev_state` 与所属工作区索引；更新后若该工作区无存活 agent 或处于激活态则清零 `agent_done_unread`，否则当 `prev_state == Some(AgentState::Working) && next_state == Some(AgentState::Idle)` 时置 `agent_done_unread = true`。
     - 在 `switch_workspace`、`close_workspace` 以及通过 worktree/history 切入已有工作区的激活路径中统一清除目标工作区的 `agent_done_unread = false`。
 
-- [ ] **1.3 扩展后台已激活 PTY 的工作区轮询**
+- [x] **1.3 扩展后台已激活 PTY 的工作区轮询**
   - 文件：`src/event/session.rs`
   - 内容：
     - 修改 `poll_active_agents_at`，将轮询目标扩展为 `active_pane_ids()` ∪ `all_active_pty_pane_ids()`（去重），保持对 `pty_active == false` 懒启动工作区零触碰。
 
-- [ ] **1.4 Phase 1 单元测试**
+- [x] **1.4 Phase 1 单元测试**
   - 文件：`src/app/state/compact/tests.rs`、`src/app/update/pane/runtime_tests.rs`、`src/event/tests/layout_persistence.rs`
   - 覆盖：4 态优先级、纯 Shell/已退出过滤、折叠父项聚合与激活子项去重、非激活 `Working -> Idle` 置位与切入/全员退出清除、后台 `pty_active == true` 轮询与 `pty_active == false` 豁免。
 
