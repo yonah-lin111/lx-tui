@@ -204,12 +204,22 @@ fn mouse_click_mode_button_toggles_history_and_typing_filters_rows() {
     assert_eq!(state.workspace_history.mode, WorkspaceMode::Active);
 }
 
+/// 双击/删除测试的初始状态：把唯一打开的工作区指向 `path`。
+///
+/// `Persistence::pump` 收尾会把所有已打开工作区写入 `workspace` 表，若初始工作区仍
+/// 指向测试进程 cwd（仓库根），它会被历史列表当作额外条目载入，污染删除后的断言。
+fn demo_terminal_at(path: &std::path::Path) -> AppState {
+    let mut state = demo_terminal();
+    state.workspaces[0].cwd = Some(path.to_path_buf());
+    state
+}
+
 #[test]
 fn double_click_history_row_opens_workspace_and_right_click_missing_cascades_delete() {
     let config = desktop_config();
-    let mut state = demo_terminal();
-    let db = Database::open_in_memory().expect("in-memory db");
     let existing = std::env::temp_dir();
+    let mut state = demo_terminal_at(&existing);
+    let db = Database::open_in_memory().expect("in-memory db");
     let missing = PathBuf::from("/tmp/lx-event-history-cascade-del-99999");
 
     db.record_workspace_open(&existing, "ExistingWS")
@@ -350,9 +360,9 @@ fn missing_entry_index(state: &AppState, path: &std::path::Path) -> usize {
 #[test]
 fn right_click_blank_delete_missing_removes_only_missing_entries() {
     let config = desktop_config();
-    let mut state = demo_terminal();
-    let db = Database::open_in_memory().expect("in-memory db");
     let existing = std::env::temp_dir();
+    let mut state = demo_terminal_at(&existing);
+    let db = Database::open_in_memory().expect("in-memory db");
     let missing_a = PathBuf::from("/tmp/lx-event-history-missing-a-99999");
     let missing_b = PathBuf::from("/tmp/lx-event-history-missing-b-99999");
     for (path, name) in [
@@ -442,9 +452,9 @@ fn right_click_blank_delete_missing_removes_only_missing_entries() {
 #[test]
 fn confirm_close_list_scrolls_with_wheel_and_deletes_all_missing() {
     let config = desktop_config();
-    let mut state = demo_terminal();
-    let db = Database::open_in_memory().expect("in-memory db");
     let existing = std::env::temp_dir();
+    let mut state = demo_terminal_at(&existing);
+    let db = Database::open_in_memory().expect("in-memory db");
     db.record_workspace_open(&existing, "ExistingWS")
         .expect("record existing");
     let missing: Vec<PathBuf> = (0..8)
