@@ -1,6 +1,6 @@
 # Worktree 连接符固定色、`lx`/`ask` 字符图表边框优化与畸形工具参数自纠设计
 
-> **状态：已完成实施、Review（P0–P3 全量修复）与校验**，分支 `feat/sidebar-ws-status-and-lx-diagram-borders`（位于 `.worktrees/sidebar-ws-status-and-lx-diagram-borders`）。
+> **状态：已完成实施、Review（P0–P3 全量修复）、校验并合并至 `dev`**（合并提交 `f48feade`；临时工作区 `.worktrees/sidebar-ws-status-and-lx-diagram-borders`、分支 `feat/sidebar-ws-status-and-lx-diagram-borders` 及隔离开发库已清理）。
 > **范围变更说明**：初版曾包含“侧栏 WS Agent 四态标识、后台轮询与悬停 Tooltip（Phase 1–2 / 决策 D3–D6、D8）”，用户实机体验后已于 **Phase 5** 完整撤销并清理，仅保留 git worktree `├─`/`└─` 固定暗灰连接符（D7）及 `src/app/state.rs` 中 `workspace_for_pane` 复用的 8 行去重。本文档已按最终落盘代码同步收口，审查发现与修复记录见同目录 `review.md`。
 
 ---

@@ -2,7 +2,7 @@
 
 > 关联设计文档：`docs/feature/sidebar-ws-status-and-lx-diagram-borders/design.md`
 > 关联审查报告：`docs/feature/sidebar-ws-status-and-lx-diagram-borders/review.md`
-> **状态：全部有效任务及 Review（P0–P3）修复均已在 `.worktrees/sidebar-ws-status-and-lx-diagram-borders` 完成并验证，待用户确认是否合并。**
+> **状态：全部有效任务及 Review（P0–P3）修复均已完成验证并合并至 `dev`**（合并提交 `f48feade`；临时工作区与特性分支已清理）。
 
 ---
 

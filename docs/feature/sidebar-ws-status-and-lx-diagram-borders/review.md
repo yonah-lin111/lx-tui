@@ -14,7 +14,7 @@
 | **P0-2** | **P0** | Transport / AgentLoop | `openai` `finish_reason="length"` 将空/截断调用补成 `{}` 并照常发 `ToolCalls`；`anthropic` `max_tokens` 与 `responses` `response.incomplete` 在有工具调用时发 `Final`/杀流 | ✅ 已修复（`da425e1`） |
 | **P1-1** | **P1** | Markdown / Incremental | 裸框图含空左边框 `│`/`║` 时跨行前瞻导致流式增量与全量渲染永久分歧 | ✅ 已修复（`aef10a5`） |
 | **P1-2** | **P1** | Ask UI / 行数红线 | `ask.rs` 绘制阶段逐行全量重跑 `render_preview_diagram`（`O(H * N)`/帧）且 `ask.rs`（978 行）逼近 1000 行上限 | ✅ 已修复（`aef10a5`） |
-| **P1-3** | **P1** | Feature Docs | `design.md` 与 `task.md` 仍将已撤销的 WS Agent 状态作为现役方案/已完成项，且 §8.3 遗漏关键实现与语义偏差 | ✅ 已修复（本次文档提交） |
+| **P1-3** | **P1** | Feature Docs | `design.md` 与 `task.md` 仍将已撤销的 WS Agent 状态作为现役方案/已完成项，且 §8.3 遗漏关键实现与语义偏差 | ✅ 已修复（`d0b624b1`） |
 | **P2-1** | **P2** | Chat State / View | 畸形参数在取消、`accept_arguments` 非对象 JSON、`/resume` 重载 `wait_agent`/`list_agents`/`web_search` 时出现实时/落库状态分裂 | ✅ 已修复（`da425e1`） |
 | **P2-2** | **P2** | Diagram | `is_diagram_block` 误拆带 `│` 隔行的 `tree` 目录树与含 `"├─>"` 字面量代码，同时漏判并行竖柱 `│  │` 与加长分支箭头 `├───>` | ✅ 已修复（`aef10a5`） |
 | **P2-3** | **P2** | Diagram / Sanitize | 聊天区拆壳图表与裸框图缺失 `\t` 制表位展开与控制字符净化；`expand_preview_tabs` 为固定 4 空格而非 4 列制表位 | ✅ 已修复（`aef10a5`） |
