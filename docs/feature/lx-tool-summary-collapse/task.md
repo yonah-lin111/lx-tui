@@ -1,6 +1,6 @@
 # lx 消息列表工具调用折叠摘要（Claude Code 风格）：实施任务清单
 
-> 状态：**已完成 Phase 1–6 实施与验证，待用户确认是否合并入 `dev`**（分支 `feat/lx-tool-summary-collapse` @ `.worktrees/lx-tool-summary-collapse`）。
+> 状态：**已完成 Phase 1–6 实施、Review（P0–P3）修复与验证并合并至 `dev`**（合并提交 `add02069`；临时工作区与特性分支已清理）。
 > 对应设计：`docs/feature/lx-tool-summary-collapse/design.md`。
 
 ---
