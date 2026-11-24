@@ -3,7 +3,8 @@
 > 状态：**已实现**（2026-11-11）。
 > 本文件是 `tui-design-requirements.md` 的 lx 消息块分册，专门记录消息列表里每个工具、每个非正文块的单体显示与合并显示。
 > 合并与 `read` 单条路径的历史设计见 `docs/feature/lx-tool-call-grouping/`；
-> MCP 身份卡、`read` 行数与合并组分隔行的最新设计见 `docs/feature/mcp-identity-card-and-group-spacing/`。
+> MCP 身份卡、`read` 行数与合并组分隔行的最新设计见 `docs/feature/mcp-identity-card-and-group-spacing/`；
+> 工具折叠摘要组（Claude Code 风格）的设计见 `docs/feature/lx-tool-summary-collapse/design.md`。
 
 ## 1. 适用范围
 
@@ -33,6 +34,7 @@
 
 - 运行中为实心/空心两帧呼吸；终态一律实心。
 - 字形只在 `ui::text::agent::STEP_MARK_*` 定义，渲染层不得写死字符。
+- **例外（工具折叠摘要组）**：折叠摘要行与展开态摘要头不是工具块也不是文字块，不取任何字形——折叠态顶格左对齐纯 `style::muted()` 单行，展开态只在行首加 `▾ `（仍 `style::muted()`）。详见 §3.5。
 
 ### 2.2 颜色
 
@@ -60,6 +62,7 @@
 ### 2.5 折叠
 
 - 每个可折叠块独立；点击一块只切换该块。
+- 工具折叠摘要组是一层独立折叠：点击摘要行只切换该组，展开后内部卡片/同名组仍各自折叠。详见 §3.5。
 - 工具合并组头不可点击，不提供“整组折叠”。
 - `read` 标题下方只显示一条路径（结果体确认后带 `:12-40 · 29 lines` 后缀）；路径不换行，结果正文不占第二行。
 - 折叠提示行属于折叠区，计入点击面；`… N more lines` 不单独收口。
@@ -105,6 +108,50 @@
 | 列表合并 | 组头下按顺序显示每个调用 | 大多数工具 |
 | 快照合并 | 组头下只显示**最后一次**调用，组头标注更新次数 | 状态快照类工具 |
 | 不合并 | 每个调用/块独立显示，中间空一行 | `ask`、`wait_agent`、系统事件、消息级块 |
+
+### 3.5 工具折叠摘要组（Tool Summary Collapse）
+
+完整设计与逐项边界决策见 `docs/feature/lx-tool-summary-collapse/design.md`。
+
+在 §3 的同名合并之上再加一层「过程段」折叠：把相邻的探索/执行步骤压成 **1 行压暗摘要**，需要审阅或交互的步骤原样保留。
+
+**纳入与排除**
+
+| 类别 | 步骤 | 行为 |
+| --- | --- | --- |
+| 纳入折叠 | `read` / `search` / `web_search` / `curr_time` / `exec_command` / `write_stdin` / MCP（含 resources 桥接）/ 未知工具 | 计入摘要组 |
+| 条件纳入 | 未手动展开的 `Thought`（`PartKind::Reasoning`），且与至少 1 个可折叠工具相邻 | 吸收进组（`Thought for 900ms`）；独立存在时保持 `● Thought · 320ms` 原样 |
+| 保持展开（打断分组） | 助手正文 `Text`、`edit`、`write`、`ask`、`update_plan`、全部子 agent 工具（`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`） | 各自成块，不进入摘要组，并把过程段切成两段 |
+
+- 门槛：组内 **>= 1** 个可折叠工具即折叠（`Ran 1 shell command`），不需要满 2 个调用。
+- 尾部 `Thought` 不吸收：组止于最后一个可折叠工具之后，`Run command → Thought → 正文` 的尾随思考仍是独立思考块（流式时照常显示 `● Thinking` 呼吸）。
+- 组锚点是组内首个可折叠工具的 `call_id`，展开态存 `LxChat::detail_expanded` 的 `summary:<call_id>` 槽；组内思考的展开态走原有 `thinking_toggled`。
+
+**摘要文案**
+
+- 组内按固定语义顺序拼接非零分句（`,` 连接，首分句首字母大写）：Thinking → Read → Search → WebSearch → MCP（按 server 首现保序）→ Shell → Other/Unknown。
+- 运行中为进行时并在句尾加 `…`（`Running 1 shell command…`、`Called codebase-memory-mcp, running 1 shell command…`）；全部完成后切过去时（`Ran 1 shell command`）。
+- 异常绝不隐藏，句尾按语义色追加：`· N failed`（红 `style::agent_fail()`）、`· N interrupted`（黄 `style::agent_warn()`）、`· N cancelled`（`style::muted()`）；分隔符恒 `muted`。
+- 恒定 1 个物理行：超宽尾部补 `…` 省略，绝不软换行、不切半个宽字符；`width == 0` 占 0 行、不登记点击面。
+
+```text
+Ran 3 shell commands
+Thought for 901ms, read 3 files, searched for 2 patterns · 1 failed
+
+▾ Ran 1 shell command
+■ Run command · Exited 0 · 241ms
+  ├─ $ cargo check
+  └─ Finished `dev` profile ...
+```
+
+**展开与收起**
+
+- 只有点击落在实际文字列才切换（行尾空白不可点），命中区间等于绘制出的显示列宽；带选区拖拽释放只复制、不切换。
+- 展开态保留 1 行摘要头 `▾ ...`，**头与首个展开块之间不空行**，其下直接复用原有卡片与同名合并组（`■ Verb · N calls`）；组内块之间、组与组外块之间仍按 §2.4 空一行。
+- 再次点击 `▾` 收起，并同步清空该组区间内已置 `true` 的 `thinking_toggled`，整组干净收回 1 行。
+- 折叠态下用户已手动展开的 `Thought` 留在组外继续可读；组本身展开时，组内相邻 `Thought` 稳定保留在组内，不会因点开内部思考被弹出。
+- 主对话、Subagent 详情页、BTW 线程三处行为一致；展开状态只存内存，不落库、不改 `SCHEMA_VERSION`，切会话或 `/resume` 后默认全部折叠。
+- 既有 `Ctrl+O` 语义不变。
 
 ## 4. 工具清单
 
@@ -714,6 +761,7 @@ for step in message.steps:
 ## 10. 相关文档
 
 - `docs/feature/lx-tool-call-grouping/design.md`：合并与 `read` 单条路径的详细设计与待确认项。
+- `docs/feature/lx-tool-summary-collapse/design.md`：工具折叠摘要组的纳入/排除、文案、展开态与缓存/锚点设计。
 - `docs/feature/mcp-identity-card-and-group-spacing/design.md`：MCP 身份卡、`read` 行数与合并组分隔行的详细设计。
 - `docs/feature/lx-tool-call-grouping/task.md`：实施步骤与测试矩阵。
 - `docs/standards/tui-design-requirements.md`：lx 聊天区的完整交互与视觉规范。
