@@ -206,7 +206,7 @@ fn tool_steps_occupy_a_header_plus_one_or_two_detail_rows() {
         let mut message = message("assistant", "complete", Vec::new());
         push_tool(&mut message, status);
         let mut lx = lx_with(vec![message]);
-        assert!(lx.chat.toggle_summary_group("assistant-1", "call-0", 0, 1));
+        assert!(lx.chat.toggle_summary_group("assistant-1", "call-0"));
         let area = Rect::new(0, 0, 40, 10);
         let computed = layout(area, &lx, &mut cache());
         // 摘要组头 1 + `read`（标题 1 + 路径 1 + 错误/取消 0~1 行）+ 呼吸 1 = 4~5。
@@ -234,7 +234,7 @@ fn tool_and_text_still_have_a_blank_line_between_them() {
     assert_eq!(layout(area, &lx, &mut cache()).total_rows, 4);
     assert_eq!(render_rows(area, &lx, 0), 4);
 
-    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1", 1, 1));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let computed = layout(area, &lx, &mut cache());
     // 展开态：正文 1 + 空行 1 + 摘要头 1 + read 2（标题+路径）+ 呼吸行 1 = 6。
     assert_eq!(computed.total_rows, 6, "异构块之间保留空行");
@@ -252,7 +252,7 @@ fn completed_thinking_has_no_spinner_even_after_tool_steps() {
     let mut message = message("assistant", "streaming", vec![part, text_part("接着说话")]);
     push_tool(&mut message, ToolStatus::Running);
     let mut lx = lx_with(vec![message]);
-    assert!(lx.chat.toggle_summary_group("assistant-1", "call-2", 2, 1));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-2"));
     assert!(
         !lx.chat.reasoning_streaming(0, 0),
         "思考块已有完成时刻 → 不再进行中"
@@ -324,7 +324,7 @@ fn terminal_tool_states_keep_a_filled_marker_in_every_frame() {
             let mut message = message("assistant", "complete", Vec::new());
             push_tool(&mut message, status);
             let mut lx = lx_with(vec![message]);
-            assert!(lx.chat.toggle_summary_group("assistant-1", "call-0", 0, 1));
+            assert!(lx.chat.toggle_summary_group("assistant-1", "call-0"));
             lx.chat.loading_frame = frame;
             lx.chat.status.streaming = streaming;
             let area = Rect::new(0, 0, 40, 10);

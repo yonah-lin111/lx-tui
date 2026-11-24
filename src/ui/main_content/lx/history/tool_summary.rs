@@ -31,26 +31,9 @@ pub(crate) struct SummaryGroup {
     pub(crate) expanded: bool,
 }
 
-/// 判断工具是否纳入单行折叠摘要组。
-///
-/// 排除直接面向用户审阅或交互的步骤（代码编辑、提问、计划、子 agent 控制）；
-/// 探索、命令执行、MCP 及未知工具一律纳入。
+/// 判断工具是否纳入单行折叠摘要组（委托 [`crate::app::state::lx::chat::is_summary_collapsible_tool_name`] 唯一来源）。
 pub(crate) fn is_collapsible_tool(call: &ToolCallView) -> bool {
-    !matches!(
-        call.name.as_str(),
-        "edit"
-            | "write"
-            | "ask"
-            | "update_plan"
-            | "spawn_agent"
-            | "send_input"
-            | "interrupt_agent"
-            | "resume_agent"
-            | "wait_agent"
-            | "close_agent"
-            | "list_agents"
-            | "cancel_agent_input"
-    )
+    crate::app::state::lx::chat::is_summary_collapsible_tool_name(&call.name)
 }
 
 /// 从 `start` 位置扫描一段摘要组；若该位置不构成摘要组则返回 `None`。
@@ -60,76 +43,15 @@ pub(crate) fn scan_group(
     message: &ChatMessageView,
     start: usize,
 ) -> Option<SummaryGroup> {
-    if message.role == "user" {
-        return None;
-    }
-    let steps = &message.steps;
-    let first_step = steps.get(start)?;
-
-    // 1. 寻找首个可折叠工具，确定组锚点与展开态。
-    let first_tool_index = match first_step {
-        AssistantStepView::Tool { call, .. } if is_collapsible_tool(call) => start,
-        AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
-            let mut probe = start;
-            while let Some(AssistantStepView::Part { part, .. }) = steps.get(probe) {
-                if part.kind != PartKind::Reasoning {
-                    break;
-                }
-                probe += 1;
-            }
-            match steps.get(probe) {
-                Some(AssistantStepView::Tool { call, .. }) if is_collapsible_tool(call) => probe,
-                _ => return None,
-            }
-        }
-        _ => return None,
-    };
-
-    let AssistantStepView::Tool {
-        call: anchor_call, ..
-    } = &steps[first_tool_index]
-    else {
-        return None;
-    };
-    let anchor_call_id = anchor_call.call_id.clone();
-    let expanded = source
+    let span = source
         .chat
-        .summary_is_expanded(&message.id, &anchor_call_id);
-
-    // 2. 折叠态下，前导区间若包含用户手动展开的思考块，则该思考块留在组外，
-    //    此处返回 None 让调用方先按独立块输出，待越过该思考块后再与工具成组。
-    if !expanded
-        && (start..first_tool_index).any(|idx| source.chat.reasoning_expanded(message_index, idx))
-    {
-        return None;
-    }
-
-    // 3. 向右扩张：吸收所有相邻可折叠工具，以及工具之间允许吸收的思考块；
-    //    不倒吸最后一个工具之后的尾随思考块。
-    let mut last_tool_end = first_tool_index + 1;
-    let mut cursor = last_tool_end;
-    while let Some(step) = steps.get(cursor) {
-        match step {
-            AssistantStepView::Tool { call, .. } if is_collapsible_tool(call) => {
-                last_tool_end = cursor + 1;
-                cursor += 1;
-            }
-            AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
-                if !expanded && source.chat.reasoning_expanded(message_index, cursor) {
-                    break;
-                }
-                cursor += 1;
-            }
-            _ => break,
-        }
-    }
-
+        .scan_summary_group_in(message_index, message, start)?;
     Some(SummaryGroup {
-        start,
-        end: last_tool_end,
-        anchor_step: first_tool_index,
-        anchor_call_id,
-        expanded,
+        start: span.start,
+        end: span.end,
+        anchor_step: span.anchor_step,
+        anchor_call_id: span.anchor_call_id,
+        expanded: span.expanded,
     })
 }
 

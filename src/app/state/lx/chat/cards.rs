@@ -53,12 +53,10 @@ pub enum CardTarget {
     },
     /// Markdown 超链接（`Ctrl + 点击` 在系统默认浏览器中打开该 URL）。
     OpenUrl { url: String },
-    /// 工具折叠摘要组头（按消息 ID + 组内首个可折叠工具 call_id 定位）。
+    /// 工具折叠摘要组头（按消息 ID + 组内首个可折叠工具锚点键定位）。
     ToolSummary {
         message_id: String,
         anchor_call_id: String,
-        first_step: usize,
-        count: usize,
     },
 }
 

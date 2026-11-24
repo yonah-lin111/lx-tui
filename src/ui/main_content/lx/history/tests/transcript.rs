@@ -32,7 +32,7 @@ fn tool_step_shows_kind_in_title_and_path_below() {
     let mut message = message("assistant", "complete", vec![text_part("正文")]);
     message.steps.push(tool_step(1));
     let mut lx = lx_with(vec![message]);
-    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1", 1, 1));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let area = Rect::new(0, 0, 60, 20);
     let computed = layout(area, &lx, &mut cache());
     // 正文 1 + 块间空行 1 + 摘要头 1 + read 2（标题+路径）+ 消息间空行 1 = 6。
@@ -107,7 +107,7 @@ fn tool_only_message_still_occupies_rows() {
     let computed = layout(Rect::new(0, 0, 40, 10), &lx, &mut cache());
     assert_eq!(computed.total_rows, 2);
 
-    assert!(lx.chat.toggle_summary_group("assistant-1", "call-0", 0, 1));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-0"));
     // 展开后：摘要头 1 + read 2（标题+路径）+ 消息间空行/呼吸行 1 = 4。
     let expanded = layout(Rect::new(0, 0, 40, 10), &lx, &mut cache());
     assert_eq!(expanded.total_rows, 4);
@@ -132,7 +132,7 @@ fn transcript_lays_out_step_marks_with_two_column_gutter() {
         assistant,
     ]);
     lx.chat.toggle_reasoning(1, 0);
-    assert!(lx.chat.toggle_summary_group("assistant-1", "call-2", 2, 1));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-2"));
     lx.chat.loading_frame = text::agent::STEP_BREATH_TICKS; // 呼吸进入空心相位
     // 动画推进中才呼吸（停止后恒实心，见 `StepMark::glyph`）。
     lx.chat.status.streaming = true;

@@ -358,8 +358,9 @@ fn step_signature(
             hash.write_u8(1);
             tool_signature(hash, source, message, call);
             if super::super::tool_summary::is_collapsible_tool(call) {
+                let anchor_key = crate::app::state::lx::chat::summary_anchor_key(call);
                 hash.write_u8(u8::from(
-                    source.chat.summary_is_expanded(&message.id, &call.call_id),
+                    source.chat.summary_is_expanded(&message.id, &anchor_key),
                 ));
             }
         }

@@ -64,8 +64,6 @@ pub enum CardKind {
     ToolSummary {
         message_id: String,
         anchor_call_id: String,
-        first_step: usize,
-        count: usize,
         expanded: bool,
     },
 }

@@ -82,7 +82,7 @@ fn consecutive_tool_steps_share_one_group_header() {
         message.steps.push(step);
     }
     let mut lx = lx_with(vec![message]);
-    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1", 0, 3));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let area = Rect::new(0, 0, 60, 14);
     let computed = layout(area, &lx, &mut cache());
     assert_eq!(
@@ -139,10 +139,7 @@ fn command_group_keeps_each_exit_status_on_its_body() {
         message.steps.push(command_step(position, id, code));
     }
     let mut lx = lx_with(vec![message]);
-    assert!(
-        lx.chat
-            .toggle_summary_group("assistant-1", "call-cmd-1", 0, 2)
-    );
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-cmd-1"));
     let area = Rect::new(0, 0, 70, 12);
     let text = rendered_text(&lx, area);
     assert_eq!(
@@ -170,10 +167,7 @@ fn search_group_aggregates_matches_and_keeps_each_status() {
         message.steps.push(search_step(position, matches));
     }
     let mut lx = lx_with(vec![message]);
-    assert!(
-        lx.chat
-            .toggle_summary_group("assistant-1", "call-search-1", 0, 2)
-    );
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-search-1"));
     let area = Rect::new(0, 0, 80, 10);
     let text = rendered_text(&lx, area);
     let body_text: String = text.lines().skip(1).collect::<Vec<_>>().join("\n");
@@ -310,7 +304,7 @@ fn narrow_single_root_group_keeps_tree_but_blank_separator() {
     message.steps.push(read_step(1, ToolStatus::Completed));
     message.steps.push(read_step(2, ToolStatus::Completed));
     let mut lx = lx_with(vec![message]);
-    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1", 0, 2));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let area = Rect::new(0, 0, 7, 20);
     let mut pane_cache = cache();
     let snapshot = pane_cache.snapshot(super::content_rect(area).width, &lx);
@@ -367,10 +361,7 @@ fn write_stdin_groups_by_display_verb() {
         "cargo test",
     ));
     let mut lx = lx_with(vec![message]);
-    assert!(
-        lx.chat
-            .toggle_summary_group("assistant-1", "call-stdin-1", 0, 3)
-    );
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-stdin-1"));
     let area = Rect::new(0, 0, 80, 16);
     let text = rendered_text(&lx, area);
     assert_eq!(
@@ -607,10 +598,7 @@ fn web_search_group_nests_results_under_each_query() {
         "https://crates.io/crates/crossterm",
     ));
     let mut lx = lx_with(vec![message]);
-    assert!(
-        lx.chat
-            .toggle_summary_group("assistant-1", "call-ws-1", 0, 2)
-    );
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-ws-1"));
     let area = Rect::new(0, 0, 80, 16);
     let text = rendered_text(&lx, area);
     let lines: Vec<&str> = text.lines().collect();
@@ -679,10 +667,7 @@ fn grouped_child_nodes_wrap_at_nested_width_without_clipping() {
     message.steps.push(cmd1);
     message.steps.push(cmd2);
     let mut lx = lx_with(vec![message]);
-    assert!(
-        lx.chat
-            .toggle_summary_group("assistant-1", "call-cmd-1", 0, 2)
-    );
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-cmd-1"));
     let area = Rect::new(0, 0, 22, 14);
     let text = rendered_text(&lx, area);
     assert!(
@@ -753,10 +738,7 @@ fn adjacent_mcp_calls_merge_into_one_identity_group() {
         "{\"count\": 2}",
     ));
     let mut lx = lx_with(vec![message]);
-    assert!(
-        lx.chat
-            .toggle_summary_group("assistant-1", "call-mcp-1", 0, 2)
-    );
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-mcp-1"));
     let area = Rect::new(0, 0, 70, 12);
     let text = rendered_text(&lx, area);
     let lines: Vec<&str> = text.lines().collect();
@@ -897,7 +879,7 @@ fn appending_same_tool_updates_previous_leaf_connector_to_branch() {
     message.steps.push(read_step(1, ToolStatus::Completed));
     message.steps.push(read_step(2, ToolStatus::Completed));
     let mut lx = lx_with(vec![message]);
-    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1", 0, 2));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let mut cache = cache();
 
     let mut grid = Grid::new(area);

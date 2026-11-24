@@ -800,13 +800,12 @@ pub fn toggle_lx_card(state: &mut AppState, pane: PaneId, target: CardTarget) ->
         CardTarget::ToolSummary {
             message_id,
             anchor_call_id,
-            first_step,
-            count,
         } => {
             let exists = state.pane_anywhere(pane).is_some_and(|target| {
-                target.lx.chat.messages.iter().any(|message| {
-                    message.id == message_id && message.tool(&anchor_call_id).is_some()
-                })
+                target
+                    .lx
+                    .chat
+                    .has_summary_anchor(&message_id, &anchor_call_id)
             });
             if !exists {
                 return false;
@@ -816,7 +815,7 @@ pub fn toggle_lx_card(state: &mut AppState, pane: PaneId, target: CardTarget) ->
                 target
                     .lx
                     .chat
-                    .toggle_summary_group(&message_id, &anchor_call_id, first_step, count)
+                    .toggle_summary_group(&message_id, &anchor_call_id)
             })
         }
     };

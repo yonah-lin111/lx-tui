@@ -24,7 +24,10 @@ mod usage;
 pub use cards::{CardSection, CardTarget, SHELL_SLOT};
 pub use file_diff::{DiffHunkView, DiffLineView, FileChangeView, FileDiffDetailView, FileDiffView};
 pub use image::{GeneratedImageOriginal, OriginalImageDownloadState};
-pub use queries::{SUMMARY_SLOT_PREFIX, summary_slot};
+pub use queries::{
+    SUMMARY_SLOT_PREFIX, SummaryGroupSpan, is_summary_collapsible_tool_name, summary_anchor_key,
+    summary_slot,
+};
 pub use shell::{PendingShell, QueuedSubmission, UserShellView};
 pub use steer::{PendingSteer, SteerBatch, build_batch};
 pub use steps::{

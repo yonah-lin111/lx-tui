@@ -123,8 +123,6 @@ impl super::Builder<'_> {
                 kind: CardKind::ToolSummary {
                     message_id: message.id.clone(),
                     anchor_call_id: anchor_call_id.to_string(),
-                    first_step,
-                    count,
                     expanded,
                 },
                 card_start: header_start,

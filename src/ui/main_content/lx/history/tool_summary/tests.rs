@@ -403,7 +403,7 @@ fn scan_group_respects_manually_expanded_thought_unless_group_expanded() {
 
     // 摘要组本身展开时，前导与中间已展开思考稳定保留在组内
     chat.toggle_reasoning(0, 0);
-    assert!(chat.toggle_summary_group("m1", "c1", 0, 4));
+    assert!(chat.toggle_summary_group("m1", "c1"));
     {
         let source = HistorySource::from_chat(&chat, &compact);
         assert_eq!(

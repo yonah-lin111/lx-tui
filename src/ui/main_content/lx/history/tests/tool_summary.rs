@@ -512,8 +512,6 @@ fn click_hit_testing_hits_text_only_for_collapsed_and_expanded_headers() {
     let expected = CardTarget::ToolSummary {
         message_id: "m1".into(),
         anchor_call_id: "c1".into(),
-        first_step: 0,
-        count: 2,
     };
 
     let _ = c.snapshot(width, &lx);
@@ -526,7 +524,7 @@ fn click_hit_testing_hits_text_only_for_collapsed_and_expanded_headers() {
     assert_eq!(hit_at(area, &lx, &mut c, 0, cols), None);
     assert_eq!(hit_at(area, &lx, &mut c, 0, width - 1), None);
 
-    assert!(lx.chat.toggle_summary_group("m1", "c1", 0, 2));
+    assert!(lx.chat.toggle_summary_group("m1", "c1"));
     let _ = c.snapshot(width, &lx);
     let exp_cols = "« Called codebase-memory-mcp, ran 1 shell command".width() as u16;
     assert_eq!(hit_at(area, &lx, &mut c, 0, 0), Some(expected.clone()));
@@ -560,7 +558,7 @@ fn expand_collapse_symmetry_and_nested_cards_and_thinking_cleanup() {
     let mut c = cache();
     assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
 
-    assert!(lx.chat.toggle_summary_group("m1", "c1", 0, 5));
+    assert!(lx.chat.toggle_summary_group("m1", "c1"));
     let lines = render_lines(&lx, area);
     assert_eq!(
         lines[0],
@@ -627,7 +625,7 @@ fn expand_collapse_symmetry_and_nested_cards_and_thinking_cleanup() {
             .join("\n")
             .contains("└─ hidden reasoning")
     );
-    assert!(lx.chat.toggle_summary_group("m1", "c1", 0, 5));
+    assert!(lx.chat.toggle_summary_group("m1", "c1"));
     assert!(!lx.chat.reasoning_expanded(0, 0));
     assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
     assert_eq!(
@@ -699,8 +697,6 @@ fn cache_invalidation_and_frame_only_stability() {
     lx.chat.hover = Some(CardTarget::ToolSummary {
         message_id: "m1".into(),
         anchor_call_id: "c1".into(),
-        first_step: 1,
-        count: 1,
     });
     let snap2 = c.snapshot(60, &lx);
     assert_eq!(c.builds(), 1);
@@ -716,7 +712,7 @@ fn cache_invalidation_and_frame_only_stability() {
         &snap3.entries[0].blocks[1].paint
     ));
 
-    assert!(lx.chat.toggle_summary_group("m1", "c1", 1, 1));
+    assert!(lx.chat.toggle_summary_group("m1", "c1"));
     let snap4 = c.snapshot(60, &lx);
     assert_eq!(c.builds(), 3);
     assert!(snap4.total_rows > snap3.total_rows);
@@ -749,7 +745,7 @@ fn cache_invalidation_and_frame_only_stability() {
     assert!(!sc.snapshot_source_fresh(60, HistorySource::from(&lx_s)).1);
     assert_eq!(sc.builds(), builds_before);
 
-    assert!(lx_s.chat.toggle_summary_group("tail", "c-tail", 1, 1));
+    assert!(lx_s.chat.toggle_summary_group("tail", "c-tail"));
     let (snap_tail, fresh) = sc.snapshot_source_fresh(60, HistorySource::from(&lx_s));
     assert!(fresh);
     assert_eq!(sc.builds(), builds_before + 1);
@@ -783,14 +779,14 @@ fn scroll_anchor_stays_on_summary_header_across_toggle_and_append() {
         }
     ));
 
-    assert!(lx.chat.toggle_summary_group("a1", "c1", 1, 1));
+    assert!(lx.chat.toggle_summary_group("a1", "c1"));
     let snap2 = c.snapshot(width, &lx);
     assert_eq!(
         anchor_row(&snap2, HistorySource::from(&lx), &anchor, width),
         Some(header_row)
     );
 
-    assert!(lx.chat.toggle_summary_group("a1", "c1", 1, 1));
+    assert!(lx.chat.toggle_summary_group("a1", "c1"));
     let snap3 = c.snapshot(width, &lx);
     assert_eq!(
         anchor_row(&snap3, HistorySource::from(&lx), &anchor, width),
@@ -920,8 +916,6 @@ fn three_surface_click_routing_toggles_summary_groups() {
         CardTarget::ToolSummary {
             message_id: "m-sub".into(),
             anchor_call_id: "missing".into(),
-            first_step: 0,
-            count: 1
         }
     ));
 
@@ -976,8 +970,6 @@ fn three_surface_click_routing_toggles_summary_groups() {
         CardTarget::ToolSummary {
             message_id: "m-btw".into(),
             anchor_call_id: "missing".into(),
-            first_step: 0,
-            count: 1
         }
     ));
 }

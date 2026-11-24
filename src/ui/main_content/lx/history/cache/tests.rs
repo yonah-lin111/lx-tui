@@ -696,7 +696,7 @@ fn tool_card_geometry_is_cached_with_the_block() {
         call: command,
     });
     let mut lx = lx_with(vec![card]);
-    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1", 1, 1));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let mut cache = PaneCache::default();
     let first = cache.snapshot(40, &lx);
     let spans: Vec<_> = first
@@ -1048,7 +1048,7 @@ fn tool_group_header_slot_and_append_invalidation_keep_blocks_consistent() {
     msg.steps.push(read_tool(1, "src/a.rs"));
     msg.steps.push(read_tool(2, "src/b.rs"));
     let mut lx = lx_with(vec![msg]);
-    assert!(lx.chat.toggle_summary_group("m1", "call-r-1", 0, 2));
+    assert!(lx.chat.toggle_summary_group("m1", "call-r-1"));
     let mut cache = PaneCache::default();
 
     let snap2 = cache.snapshot(60, &lx);

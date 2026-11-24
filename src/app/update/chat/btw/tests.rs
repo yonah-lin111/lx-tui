@@ -1015,3 +1015,104 @@ fn btw_follow_up_after_report_lands_after_the_checkpoint() {
         "assistant 必须排在同一个问题之后"
     );
 }
+
+#[test]
+fn toggle_btw_card_keeps_follow_and_selection_on_noop_or_unmeasured_thread() {
+    use crate::app::selection::{Selection, SelectionUnit};
+    use crate::app::state::{CardTarget, ChatMessageView, ToolCallView};
+
+    let (mut state, pane) = btw_pane();
+    {
+        let thread = state
+            .pane_mut_anywhere(pane)
+            .expect("pane")
+            .lx
+            .btw
+            .active_thread_mut()
+            .expect("thread");
+        thread.follow = true;
+        thread.visible = 10;
+        thread.total_rows = 0; // 首帧测量前
+        thread.scroll = 7;
+        thread.rows_dirty = false;
+        thread.chat.messages.push(ChatMessageView {
+            sequence: 1,
+            id: "m1".into(),
+            kind: "chat".into(),
+            role: "assistant".into(),
+            status: "complete".into(),
+            turn_index: 0,
+            shell: None,
+            steps: vec![crate::app::state::AssistantStepView::Tool {
+                position: 0,
+                call: ToolCallView::new("c1", "read", 0),
+            }],
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        });
+    }
+    state.lx_selection = Some(Selection::begin_range(
+        pane,
+        (0, 0),
+        (0, 2),
+        SelectionUnit::Character,
+    ));
+
+    // 无效/未处理卡片返回 false：不得误解除 follow 或清空选区。
+    assert!(!toggle_btw_card(
+        &mut state,
+        pane,
+        CardTarget::Compact {
+            checkpoint_id: "cp-1".into(),
+        }
+    ));
+    assert!(!toggle_btw_card(
+        &mut state,
+        pane,
+        CardTarget::ToolSummary {
+            message_id: "m1".into(),
+            anchor_call_id: "missing".into(),
+        }
+    ));
+    let thread = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .btw
+        .active_thread()
+        .expect("thread");
+    assert!(thread.follow);
+    assert_eq!(thread.scroll, 7);
+    assert!(!thread.rows_dirty);
+    assert!(state.lx_selection.is_some());
+
+    // 有效切换但在 total_rows == 0（首帧未测量）：保持 follow=true 与原 scroll，标记 rows_dirty 并清选区。
+    assert!(toggle_btw_card(
+        &mut state,
+        pane,
+        CardTarget::ToolSummary {
+            message_id: "m1".into(),
+            anchor_call_id: "c1".into(),
+        }
+    ));
+    let thread = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .btw
+        .active_thread()
+        .expect("thread");
+    assert!(thread.follow);
+    assert_eq!(thread.scroll, 7);
+    assert!(thread.rows_dirty);
+    assert!(state.lx_selection.is_none());
+}

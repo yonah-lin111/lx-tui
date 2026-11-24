@@ -100,7 +100,7 @@ fn folded_hint_row_does_not_swallow_the_click() {
         .collect::<Vec<_>>()
         .join("\n");
     let mut lx = lx_with_command(finished_command(command, &output));
-    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1", 1, 1));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let area = Rect::new(0, 0, 80, 40);
     let mut cache = PaneCache::default();
     assert_eq!(
@@ -124,7 +124,7 @@ fn short_output_above_preview_still_expands() {
         .collect::<Vec<_>>()
         .join("\n");
     let mut lx = lx_with_command(finished_command("$ ls", &output));
-    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1", 1, 1));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let area = Rect::new(0, 0, 80, 40);
     let mut cache = PaneCache::default();
     assert_eq!(
@@ -494,7 +494,7 @@ fn search_result_lines_are_part_of_copyable_history_text() {
         files_scanned: 1,
     })));
     let mut lx = lx_with_command(call);
-    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1", 1, 1));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let area = Rect::new(0, 0, 100, 20);
     let copied = crate::ui::main_content::lx::copy_text(
         area,

@@ -261,7 +261,7 @@ fn running_process_card_is_clickable_without_an_open_row() {
     // 只有末行的引导文字。
     let area = Rect::new(0, 0, 60, 20);
     let mut lx = lx_with_command("call-1", 42);
-    assert!(lx.chat.toggle_summary_group("msg-call-1", "call-1", 0, 1));
+    assert!(lx.chat.toggle_summary_group("msg-call-1", "call-1"));
     let view = history_view(area, &lx, &mut PaneCache::default()).expect("历史区");
     let cards: Vec<_> =
         crate::ui::main_content::lx::history::layout(view.body, &lx, &mut PaneCache::default())
@@ -294,7 +294,7 @@ fn long_process_command_wraps_and_is_clickable() {
     // 长命令折行后确实有更多内容：内容区可点，点它切换折叠。
     let area = Rect::new(0, 0, 60, 20);
     let mut lx = lx_with_command("call-1", 42);
-    assert!(lx.chat.toggle_summary_group("msg-call-1", "call-1", 0, 1));
+    assert!(lx.chat.toggle_summary_group("msg-call-1", "call-1"));
     if let AssistantStepView::Tool { call, .. } = &mut lx.chat.messages[0].steps[0]
         && let Some(crate::app::state::ToolDetailView::Command(view)) = call.detail.as_deref_mut()
     {

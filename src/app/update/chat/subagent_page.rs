@@ -289,15 +289,11 @@ pub fn toggle_agent_card(state: &mut AppState, pane: PaneId, target: CardTarget)
         CardTarget::ToolSummary {
             message_id,
             anchor_call_id,
-            first_step,
-            count,
-        } => run
-            .chat
-            .toggle_summary_group(&message_id, &anchor_call_id, first_step, count),
+        } => run.chat.toggle_summary_group(&message_id, &anchor_call_id),
     };
     if changed {
         // 贴底展开：先钉住上一帧的顶部行，下一轮按锚点补偿；否则底部会被顶走。
-        if run.follow && run.visible > 0 {
+        if run.follow && run.visible > 0 && run.total_rows > 0 {
             run.scroll = run.total_rows.saturating_sub(run.visible);
             run.follow = false;
         }
