@@ -586,3 +586,48 @@ Step 4: 边框弱化灰 + 正文默认色分段着色（D2）
   1. 侧栏 Workspaces 列表切换工作区观察后台运行中（绿 `●`）→ 阻塞（黄 `●`）→ 后台完成（绿 `✓` + 悬停 Tooltip）→ 切入恢复空闲（灰 `○`）；纯 Shell 留白；折叠 git 组聚合子 worktree 状态。
   2. Active 与 History 工作区列表中 git worktree 的 `├─` / `└─` 始终暗灰，仅右侧标题变青/变红/变灰。
   3. 打开历史会话 `sess-18ead8f4dab974f8-0`，确认 Turn 3 与 Turn 5 的布局草图均无代码块外框，且右侧外框与内嵌表格框完全闭合、边框呈弱化灰。
+
+---
+
+## 8. 补充需求变更设计（Phase 5–7）
+
+用户在实机体验后追加了三项明确调整：
+
+### 8.1 Phase 5：移除工作区条目运行状态标识（保留 Worktree 连接符固定色）
+- **变更范围**：
+  - 完整回滚 Phase 1 与 Phase 2 中与工作区（WS）条目运行状态相关的全部代码、测试与文档：
+    - 移除 `Workspace.agent_done_unread`、`WorkspaceAgentStatus`、`workspace_own_agent_status`、`workspace_row_agent_status`、`workspace_display_agent_status`、`workspace_index_for_pane`（若无其他引用）；
+    - 移除 `update_pane_agent` 未读完成态跟踪与切入清零钩子；
+    - 恢复 `poll_active_agents_at` 仅轮询激活工作区与 `restoring_agent` 窗格；
+    - 移除 `TooltipTarget::WorkspaceAgentStatus`、`style::workspace_agent_status`、`WORKSPACE_AGENT_DONE_ICON`、`workspace_agent_status_icon`、`workspace_status_targets` 及 `src/ui/left_panel/tests/workspace_status.rs`。
+  - **明确保留**：Active（`src/ui/left_panel/mod.rs`）与 History（`src/ui/left_panel/history.rs`）两处的 git worktree `├─`/`└─` 连接符固定暗灰 `style::muted_on_border()`（仅标题变色）及其单测。
+
+### 8.2 Phase 6：`ask` 工具字符布局图对齐 `lx` 消息列表规则
+- **现状问题**：`src/ui/main_content/lx/ask.rs:640` 的 `draw_preview_line` 目前直接 `grid.put_clipped(..., style::text())`，未处理模型误包 ```` ``` ```` 围栏、框图右边框不齐、ASCII `|` 混用以及边框弱化灰着色；`src/chat/tools/schema.rs` 中 `ask` 的 `preview` 参数描述也未对齐 `lx` 系统提示词的框图闭合规范。
+- **实现方案**：
+  1. 在 `src/ui/markdown_render/diagram/mod.rs` 暴露共享入口 `pub fn render_preview_diagram(source: &str) -> Vec<MdLine>`：
+     - 先将 `\t` 按 4 列展开（保证对齐按真实显示宽度计算）；
+     - 若整段（或其中分段）被候选语言代码围栏（`""`/`text`/`ascii`/`diagram` 等）误包裹，复用 `try_unwrap_fenced_diagram` 自动拆壳；
+     - 复用 `render_unwrapped_diagram` 与两阶段 `unicode_width` 闭合对齐算法，对框图行补齐内嵌子框与外框、归一末尾 ASCII `|`，框线字符着 `style::md_read_rule()`（`#7d8590`），框内正文保持 `style::text()`；纯非框图预览保持原样与缩进。
+  2. `src/ui/main_content/lx/ask.rs`（当前 985 行，**严守 ≤ 1000 行**）：
+     - `rows_model` 与 `draw_preview_line` 共用 `diagram::render_preview_diagram(content)`：行数严格等于返回 `MdLine` 数量，绘制时按 `line.indent` 偏移并逐 span `put_clipped` 写入网格。
+  3. `src/chat/tools/schema.rs`：同步更新 `ask` 工具说明与 `preview` schema 英文描述（要求无围栏纯文本、轻量制表符严格闭合、禁混用 ASCII `|`、框内禁用宽窄不确定的符号而优先 ASCII 令牌、`<= 78` 列）。
+
+### 8.3 Phase 7：修复 `sess-18eadd7380ad75a8-0` 的 `malformed tool arguments` 整轮崩溃（加固版方案 A）
+- **根因复盘**（`~/.lx-t-dev/db/worktrees/sidebar-ws-status-and-lx-diagram-borders-2c87d372/lx.db` + `lx-tui.log.2026-11-24`）：
+  - `req-146d2761`（`openai-compatible` / `cbcn/deepseek-v4.1-flash`）流式输出 183 个 delta 后，在 755 字节末帧（`finish_reason="tool_calls"`）触发 `validate_arguments` 失败，整轮直接 `◆ Failed └─ tool arguments invalid: malformed tool arguments`。
+  - 结合 OpenCode（`repairToolCallJson` + 合成错误回传）、Codex（`FunctionCallError::RespondToModel`）与 Claude Code（解析失败重试引导）的业界实践与已知生产坑，实施两层根治：
+  1. **传输层无损归一（`src/chat/transport/tools/mod.rs` + 四协议解码器）**：
+     - `ToolCallBuffer::push_delta`：识别兼容网关在末帧重复回传完全相同的合法 JSON 对象（忽略重发）或回传完整累计前缀 JSON 对象（覆盖替代），避免拼成 `{...}{...}`。
+     - 统一 `pub(crate) fn normalize_tool_arguments(raw: &str) -> Result<String, String>`：去除首尾空白/BOM、剥离 ```` ```json ```` / ```` ``` ```` 围栏、解包双重序列化 JSON 对象（`"{...}"` → `{...}`）、去重串联的完全相同 JSON 对象（`{...}{...}` → `{...}`）；必须为 JSON 对象。
+     - 四协议解码器（`openai` / `anthropic` / `responses` / `google`）在协议正常闭合调用（`finish_reason="tool_calls"` / `content_block_stop` / `arguments.done` / `functionCall`）时：
+       - `Ok(normalized)` → 发 `ToolInputEnded { call_id, arguments_json: normalized }`；
+       - `Err(parse_err)` → 记录 `tracing::warn!`（含 `call_id`、`args_bytes`、`parse_error`，不泄露敏感内容），**不再从 `decode_frame` 返回致命流错误**，而是继续发出 `ToolInputEnded { call_id, arguments_json }` 交由 `agent_loop` 结算为工具级失败！
+       - `openai` 遇到 `finish_reason="length"` 且存在未闭合调用时，以明确截断标记结束而非协议崩溃，使模型获知超长截断并可拆分重试；真正 EOF 断流（未收到任何协议闭合事件）仍按 `tool input truncated` 终止本轮。
+  2. **Agent Loop 工具级错误自纠 + 四大防坑（`src/chat/agent_loop/mod.rs` + `src/app/state/lx/chat/stream.rs`）**：
+     - 内部 `StepCall { call: ReadyToolCall, malformed_error: Option<String> }`：
+       - **规避 Codex 历史毒化坑（#56850/#20688）**：畸形参数调用的 `ReadyToolCall.arguments_json` 统一规范化为安全空对象 `"{}"`，落库与 `ModelItem::AssistantToolCall.input` 永不存畸形原串，跨轮回放与 `/resume` 兼容全协议。
+       - **规避 OpenCode 控制符回显坑（#37297）**：回传模型的 `ToolFailure(InvalidArguments)` 仅包含简洁 `serde_json` 报错（如 `Malformed JSON in tool arguments for <name>: <parse_err>. Resend a valid JSON object matching the tool schema.`），**绝不回显原始畸形文本**。
+       - **规避 OpenCode 悬空工具坑（#36421）**：畸形调用走完整 `BeginTool -> FinishTool(Executed(ToolFailure))` 结算（**绝不进入 `ToolExecutor` / 沙箱 / 文件 IO**），同一步其他合法调用正常执行；`stream.rs::settle_tool_result` 允许对早期 `end_tool_input` 标为 `Failed` 且 `result_json.is_none()` 的卡片补齐落库 `result_json` 与详细 `error`。
+       - **规避死循环坑（#18108）**：连续 `MAX_CONSECUTIVE_MALFORMED_TOOL_STEPS = 3` 步全部为畸形参数时，结算后以 `TurnSummary::failed(TOOL_ARGUMENTS_INVALID_CODE, usage)` 熔断终止本轮。
+

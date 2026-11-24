@@ -1,7 +1,7 @@
 # 任务清单：左侧栏 WS Agent 状态、Worktree 连接符固定色与 `lx` 字符图表边框优化
 
 > 关联设计文档：`docs/feature/sidebar-ws-status-and-lx-diagram-borders/design.md`
-> **状态：全部 Phase 已在 `.worktrees/sidebar-ws-status-and-lx-diagram-borders` 实施并验证完成，待用户确认是否合并。**
+> **状态：正在 `.worktrees/sidebar-ws-status-and-lx-diagram-borders` 执行补充需求 Phase 5–7。**
 
 ---
 
@@ -123,3 +123,37 @@
 1. **Subagent A（`medium-task`）**：Phase 1 + Phase 2（`app/state`、`app/update`、`event/session`、`ui/left_panel`、`ui/tooltip`、`ui/style`、`ui/text` 及全部对应单测）。
 2. **Subagent B（`medium-task`）**：Phase 3（`chat/prompt`、`ui/markdown_render/` 三路扫描器与 `diagram/mod.rs` + `diagram/tests.rs`）。
 3. **主 Agent 收口**：合并校验冲突点、更新 `docs/standards/tui-design-requirements.md`、检查行数红线并运行最终 `cargo fmt` / `cargo clippy` / `cargo test`。
+
+---
+
+## 补充需求实施阶段（Phase 5–7）
+
+### Phase 5：移除 WS Item 运行状态（保留 Git Worktree 连接符固定暗灰）
+
+- [ ] **5.1 回滚 WS 状态模型、流转与后台轮询扩展**
+  - 文件：`src/app/state/workspace.rs`、`src/app/state/compact.rs`、`src/app/state/compact/tests.rs`、`src/app/state.rs`、`src/app/update/pane/runtime.rs`、`src/app/update/pane/runtime_tests.rs`、`src/app/update/workspace.rs`、`src/app/update/worktree.rs`、`src/app/update/workspace_history/mod.rs`、`src/event/session.rs`、`src/event/tests/layout_persistence.rs`
+- [ ] **5.2 回滚侧栏 WS 状态图标渲染、样式/文案与 Tooltip 集成**
+  - 文件：`src/app/tooltip.rs`、`src/ui/tooltip.rs`、`src/ui/style.rs`、`src/ui/text/workspace.rs`、`src/ui/text/tooltip.rs`、`src/ui/left_panel/mod.rs`、`src/ui/left_panel/tests/mod.rs`、删除 `src/ui/left_panel/tests/workspace_status.rs`
+  - 保留：`src/ui/left_panel/mod.rs` 与 `src/ui/left_panel/history.rs` 的 `├─`/`└─` 固定暗灰连接符及 `git_worktrees.rs`/`history.rs` 测试。
+
+### Phase 6：`ask` 工具字符布局图表对齐 `lx` 消息列表规则
+
+- [ ] **6.1 复用 `diagram` 模块提供 `ask` 预览渲染入口**
+  - 文件：`src/ui/markdown_render/diagram/mod.rs`、`src/ui/markdown_render/diagram/tests.rs`
+  - 内容：新增 `pub fn render_preview_diagram(source: &str) -> Vec<MdLine>`（Tab 展开 + 围栏自动拆壳 + 两阶段边框闭合对齐 + 边框 `md_read_rule()` 弱化灰与正文 `text()`）。
+- [ ] **6.2 接入 `ask` 面板预览排版与同步 `ask` Schema 英文说明**
+  - 文件：`src/ui/main_content/lx/ask.rs`（严守 ≤ 1000 行）、`src/ui/main_content/lx/ask/tests.rs`、`src/chat/tools/schema.rs`
+  - 内容：`rows_model` 与 `draw_preview_line` 共用 `render_preview_diagram`；更新 `schema.rs` 中 `ask` 与 `preview` 说明；补齐 `ask/tests.rs` 对围栏拆壳、边框闭合对齐与弱化灰着色的单测。
+
+### Phase 7：修复 `malformed tool arguments` 整轮崩溃（`sess-18eadd7380ad75a8-0`，加固版方案 A）
+
+- [ ] **7.1 传输层无损归一与错误延迟至工具结算层**
+  - 文件：`src/chat/transport/tools/mod.rs`、`src/chat/transport/tools/tests.rs`、`src/chat/transport/{openai,anthropic,responses,google}/mod.rs` 及各自 `tests.rs`
+  - 内容：`ToolCallBuffer::push_delta` 兼容重复/累计快照重发；新增 `normalize_tool_arguments`（去空白/BOM、剥 ```` ```json ```` 围栏、解包双重编码 JSON 对象、去重串联相同对象）；四协议在正常闭合后畸形参数不再杀流，记录 `tracing::warn!` 并交由 `agent_loop` 结算；`openai` `finish_reason="length"` 后未闭合工具调用按超长截断语义结束。
+- [ ] **7.2 Agent Loop 工具级自纠、安全占位 `{}` 与 3 步熔断**
+  - 文件：`src/chat/agent_loop/mod.rs`（严守 ≤ 1000 行）、`src/chat/agent_loop/tests.rs`、`src/app/state/lx/chat/stream.rs`、`src/app/state/lx/chat/stream/tests.rs`
+  - 内容：畸形参数调用转为 `StepCall { call: ReadyToolCall { arguments_json: "{}" }, malformed_error: Some(...) }`，不执行任何 IO，走 `BeginTool -> FinishTool(Failed)` 回传简洁 `serde_json` 错因（不回显原始坏串），连续 3 步全畸形熔断；`stream.rs::settle_tool_result` 补齐早期 `Failed` 卡片的 `result_json` 与详细 `error`。
+- [ ] **7.3 同步规范文档与最终校验**
+  - 文件：`docs/standards/tui-design-requirements.md`、`task.md`
+  - 验证：行数红线、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、受影响模块精确测试与全量验证。
+
