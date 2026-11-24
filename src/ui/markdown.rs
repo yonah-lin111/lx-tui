@@ -47,9 +47,9 @@ pub enum TokenKind {
     ReferImage,
     /// `@ref/末两段` 短引用（文件 / 文件夹 / 图片由形状推断，统一一种样式）。
     ShortRef,
-    /// 模板块预设字段名（`- Requirements:` 中的 `Requirements`），按字段独立配前景色与深色背景。
+    /// 模板块预设字段名（`- Requirements:` 中的 `Requirements`），按字段独立配前景色、不铺背景。
     TemplateField(TemplateFieldKind),
-    /// 模板块预设字段结构符（`- ` 与 `:`/`：`），与字段名同前景色但不铺背景。
+    /// 模板块预设字段结构符（`- ` 与 `:`/`：`），与字段名同前景色、不铺背景。
     TemplateFieldMarker(TemplateFieldKind),
 }
 

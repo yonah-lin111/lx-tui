@@ -538,14 +538,14 @@ fn input_draw_renders_list_hanging_indent_and_hang_cursor() {
 }
 
 #[test]
-fn lx_input_renders_template_command_and_field_badges_without_bg_leak() {
-    let area = Rect::new(0, 0, 32, 16);
+fn lx_input_renders_template_command_and_field_without_bg() {
+    let area = Rect::new(0, 0, 32, 20);
     let mut lx = Lx::new();
     let probe = layout(area, &lx).input.expect("input rect");
     let content_w = probe.width - INPUT_PREFIX - INPUT_SCROLLBAR;
-    lx.resize(content_w, 10);
+    lx.resize(content_w, 12);
     lx.insert_str(
-        "&&& addTemplate --start\n- Requirements: alpha beta gamma\n&&& addTemplate --end",
+        "&&& addTemplate --start\n- Requirements: alpha beta gamma\n&&& addTemplate --end\n+++ supplement --start\n+++ supplement --end",
     );
 
     let input = layout(area, &lx).input.expect("input rect");
@@ -557,30 +557,46 @@ fn lx_input_renders_template_command_and_field_badges_without_bg_leak() {
     let field_y = input.y + 2;
     let wrap_y = input.y + 3;
     let end_y = input.y + 4;
+    let supple_start_y = input.y + 5;
+    let supple_end_y = input.y + 6;
 
-    // 起始行与结束行：`addTemplate` 使用高对比绿字深绿底加粗，`&&& ` 与 ` --start`/`--end` 及尾随空白保持透明。
+    // 起始行与结束行：`addTemplate` 保留亮绿前景并加粗，整行透明不铺底色。
     let cmd_x = content_x + 4;
     let cmd_len = "addTemplate".len() as u16;
     for y in [start_y, end_y] {
-        for x in content_x..cmd_x {
-            assert_eq!(buf[(x, y)].bg, Color::Reset, "标记 ({x},{y}) 透明");
-        }
         for x in cmd_x..cmd_x + cmd_len {
             let cell = &buf[(x, y)];
             assert_eq!(cell.fg, Color::Indexed(120), "命令前景 ({x},{y})");
-            assert_eq!(cell.bg, Color::Indexed(22), "命令背景 ({x},{y})");
+            assert_eq!(cell.bg, Color::Reset, "命令不铺背景 ({x},{y})");
             assert!(cell.modifier.contains(Modifier::BOLD), "命令加粗 ({x},{y})");
         }
-        for x in (cmd_x + cmd_len)..input.right() {
+        for x in input.x..input.right() {
+            assert_eq!(buf[(x, y)].bg, Color::Reset, "整行 ({x},{y}) 不得铺底色");
+        }
+    }
+
+    // 补充块起止行：`supplement` 保留柔品红前景并加粗，整行透明不铺底色。
+    let supple_len = "supplement".len() as u16;
+    for y in [supple_start_y, supple_end_y] {
+        for x in cmd_x..cmd_x + supple_len {
+            let cell = &buf[(x, y)];
+            assert_eq!(cell.fg, Color::Indexed(219), "补充命令前景 ({x},{y})");
+            assert_eq!(cell.bg, Color::Reset, "补充命令不铺背景 ({x},{y})");
+            assert!(
+                cell.modifier.contains(Modifier::BOLD),
+                "补充命令加粗 ({x},{y})"
+            );
+        }
+        for x in input.x..input.right() {
             assert_eq!(
                 buf[(x, y)].bg,
                 Color::Reset,
-                "尾随列 ({x},{y}) 不得泄漏底色"
+                "补充块整行 ({x},{y}) 不得铺底色"
             );
         }
     }
 
-    // 字段行：`- ` 与 `:` 同前景色但透明底，仅 `Requirements` 带深绿底（不加粗），冒号后正文、续行悬挂缩进与尾随空白均透明。
+    // 字段行：`- Requirements:` 全段保留预设前景色（不加粗），整行保持透明底。
     assert_eq!(buf[(content_x, field_y)].symbol(), "-");
     assert_eq!(buf[(content_x, field_y)].fg, Color::Indexed(114));
     assert_eq!(buf[(content_x, field_y)].bg, Color::Reset);
@@ -592,7 +608,7 @@ fn lx_input_renders_template_command_and_field_badges_without_bg_leak() {
     for x in name_x..name_x + name_len {
         let cell = &buf[(x, field_y)];
         assert_eq!(cell.fg, Color::Indexed(114), "字段名前景 ({x},{field_y})");
-        assert_eq!(cell.bg, Color::Indexed(22), "字段名背景 ({x},{field_y})");
+        assert_eq!(cell.bg, Color::Reset, "字段名不铺背景 ({x},{field_y})");
         assert!(!cell.modifier.contains(Modifier::BOLD), "字段名不加粗");
     }
     let colon_x = name_x + name_len;

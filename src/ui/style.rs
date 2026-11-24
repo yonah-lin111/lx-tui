@@ -652,26 +652,25 @@ pub fn template_marker() -> Style {
 }
 
 /// 模板块命令名（起止两行的 `addTemplate` / `bugTemplate` / 自定义模板名）：
-/// 使用固定高对比 ANSI-256 `(前景, 背景)` 配对并加粗（保证明暗终端均满足 WCAG >= 4.5:1，
-/// 且 `Refactor` / 自定义 `None` / `supple_command` 互不撞色）。
+/// 使用固定 ANSI-256 前景色并加粗、不铺背景色
+/// （`Refactor` / 自定义 `None` / `supple_command` 互不撞色）。
 pub fn template_command(id: Option<SlashCommandId>) -> Style {
-    let (fg, bg) = match id {
-        Some(SlashCommandId::Add) => (Color::Indexed(120), Color::Indexed(22)),
-        Some(SlashCommandId::Bug) => (Color::Indexed(210), Color::Indexed(52)),
-        Some(SlashCommandId::Refactor) => (Color::Indexed(213), Color::Indexed(53)),
-        Some(SlashCommandId::Common) => (Color::Indexed(75), Color::Indexed(17)),
-        Some(SlashCommandId::Style) => (Color::Indexed(183), Color::Indexed(54)),
-        None => (Color::Indexed(159), Color::Indexed(23)),
+    let fg = match id {
+        Some(SlashCommandId::Add) => Color::Indexed(120),
+        Some(SlashCommandId::Bug) => Color::Indexed(210),
+        Some(SlashCommandId::Refactor) => Color::Indexed(213),
+        Some(SlashCommandId::Common) => Color::Indexed(75),
+        Some(SlashCommandId::Style) => Color::Indexed(183),
+        None => Color::Indexed(159),
     };
-    Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
+    Style::default().fg(fg).add_modifier(Modifier::BOLD)
 }
 
 /// 补充块命令名（起止两行的 `supplement` / 自定义补充块名）：
-/// 固定高对比 ANSI-256 柔品红前景配深紫红底并加粗（不随父 `&&&` 状态变化）。
+/// 固定 ANSI-256 柔品红前景并加粗、不铺背景色（不随父 `&&&` 状态变化）。
 pub fn supple_command() -> Style {
     Style::default()
         .fg(Color::Indexed(219))
-        .bg(Color::Indexed(89))
         .add_modifier(Modifier::BOLD)
 }
 
@@ -713,38 +712,36 @@ pub fn markdown_refer_image() -> Style {
         .add_modifier(Modifier::UNDERLINED)
 }
 
-/// 模板块预设字段的 `(前景, 背景)` 256 色配对表（单一来源，全员满足 WCAG >= 4.5:1）。
-fn template_field_colors(kind: TemplateFieldKind) -> (Color, Color) {
+/// 模板块预设字段的 256 色前景表（单一来源）。
+fn template_field_color(kind: TemplateFieldKind) -> Color {
     match kind {
-        TemplateFieldKind::Reference => (Color::Indexed(116), Color::Indexed(23)),
-        TemplateFieldKind::Location => (Color::Indexed(215), Color::Indexed(88)),
-        TemplateFieldKind::Description => (Color::Indexed(111), Color::Indexed(17)),
-        TemplateFieldKind::Reproduction => (Color::Indexed(203), Color::Indexed(52)),
-        TemplateFieldKind::Requirements => (Color::Indexed(114), Color::Indexed(22)),
-        TemplateFieldKind::Expectations => (Color::Indexed(222), Color::Indexed(58)),
-        TemplateFieldKind::Goal => (Color::Indexed(175), Color::Indexed(53)),
-        TemplateFieldKind::Notes => (Color::Indexed(183), Color::Indexed(54)),
+        TemplateFieldKind::Reference => Color::Indexed(116),
+        TemplateFieldKind::Location => Color::Indexed(215),
+        TemplateFieldKind::Description => Color::Indexed(111),
+        TemplateFieldKind::Reproduction => Color::Indexed(203),
+        TemplateFieldKind::Requirements => Color::Indexed(114),
+        TemplateFieldKind::Expectations => Color::Indexed(222),
+        TemplateFieldKind::Goal => Color::Indexed(175),
+        TemplateFieldKind::Notes => Color::Indexed(183),
     }
 }
 
-/// 模板块预设字段名（`- Requirements:` 中的 `Requirements`）：编辑器侧按字段独立分色并铺同色系深底。
+/// 模板块预设字段名（`- Requirements:` 中的 `Requirements`）：编辑器侧按字段独立分色、不铺背景。
 ///
 /// 只用 ANSI/256 色的 `Indexed` 槽位且不加粗；不得改用阅读侧的 GitHub truecolor。
-/// 8 个字段按色相分离成一圈互不相同的浅色前景，并各自配以同色系深色 256 色背景（均满足 WCAG 2.1 >= 4.5:1）：
-/// Teal (116 on 23) / Apricot (215 on 88) / Periwinkle (111 on 17) / Coral (203 on 52) /
-/// Sage (114 on 22) / Pale Gold (222 on 58) / Dusty Rose (175 on 53) / Lilac (183 on 54)。
+/// 8 个字段按色相分离成一圈互不相同的浅色前景，不铺背景色：
+/// Teal (116) / Apricot (215) / Periwinkle (111) / Coral (203) /
+/// Sage (114) / Pale Gold (222) / Dusty Rose (175) / Lilac (183)。
 /// 同时刻意避开既有语义色——黄（`# Heading`、`@` 提及、列表符号）、青（`{title:}`、
 /// URL）、LightBlue 下划线（链接）、Indexed(208)（refer-folder）、Indexed(218)（`&&&` 边框）、
 /// Indexed(141)（`@ref/` 短引用）、LightGreen（refer-file）、LightMagenta（`+++` 边框）。
 pub fn template_field(kind: TemplateFieldKind) -> Style {
-    let (fg, bg) = template_field_colors(kind);
-    Style::default().fg(fg).bg(bg)
+    Style::default().fg(template_field_color(kind))
 }
 
 /// 模板块预设字段结构符（`- ` 与 `:`/`：`）：与字段名同前景色，不加粗、不铺背景。
 pub fn template_field_marker(kind: TemplateFieldKind) -> Style {
-    let (fg, _) = template_field_colors(kind);
-    Style::default().fg(fg)
+    Style::default().fg(template_field_color(kind))
 }
 
 /// 用户消息下方的文件引用树分支标签色（无下划线）。
