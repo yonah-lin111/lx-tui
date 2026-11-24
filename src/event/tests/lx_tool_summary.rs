@@ -128,6 +128,20 @@ impl Harness {
             &mut dirty,
         );
     }
+
+    fn content_rect(&mut self) -> Rect {
+        let area = self.state.pane_inner(self.geo.screen);
+        let lx = &self.state.pane_anywhere(self.pane).expect("pane").lx;
+        ui::main_content::lx::content_geom(area, lx, self.cache.pane(self.pane))
+            .expect("content geom")
+            .rect
+    }
+
+    fn copy_selection(&mut self, range: ((i32, u16), (i32, u16))) -> String {
+        let area = self.state.pane_inner(self.geo.screen);
+        let lx = &self.state.pane_anywhere(self.pane).expect("pane").lx;
+        ui::main_content::lx::copy_text(area, lx, range, self.cache.pane(self.pane))
+    }
 }
 
 fn row_text_with_cols(buf: &Buffer, area: Rect, y: u16) -> (String, Vec<(usize, u16)>) {
@@ -474,7 +488,12 @@ fn v03_mouse_drag_selection_on_summary_copies_without_toggling() {
 
     let sel = h.state.lx_selection.expect("selection kept after drag");
     assert!(!sel.is_dragging());
-    assert!(sel.range().is_some());
+    let range = sel.range().expect("selection range");
+    let copied = h.copy_selection(range);
+    assert!(
+        copied.contains("Called co"),
+        "copied text should contain dragged summary substring: {copied:?}"
+    );
     assert!(!h.chat().summary_is_expanded("m1", "c1"));
 }
 
@@ -692,6 +711,37 @@ fn v06_ctrl_o_keeps_existing_behavior_without_toggling_summary() {
     let after = h.render();
     assert!(find_row(&after, inner, "» Read 1 file").is_some());
     assert!(find_row(&after, inner, "new_value();").is_some());
+
+    // Also cover `[edit, search]` (collapsible tool AFTER `edit`): Ctrl+O skips hidden `search`
+    // and toggles the visible `edit` diff, and Alt+Up/Down never selects the hidden `search`.
+    let mut h2 = Harness::new(vec![
+        edit_step_with_diff(0, "c-edit"),
+        search_step(1, "c-search"),
+    ]);
+    let inner2 = h2.screen();
+    let before2 = h2.render();
+    assert!(find_row(&before2, inner2, "■ Edit").is_some());
+    assert!(find_row(&before2, inner2, "» Searched for 1 pattern").is_some());
+
+    h2.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+    assert_eq!(
+        h2.chat().selected_tool,
+        Some(("m1".into(), "c-edit".into()))
+    );
+    h2.key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
+    assert_eq!(
+        h2.chat().selected_tool,
+        Some(("m1".into(), "c-edit".into()))
+    );
+
+    h2.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    assert!(h2.chat().detail_is_expanded("m1", "c-edit"));
+    assert!(!h2.chat().detail_is_expanded("m1", "c-search"));
+    assert!(!h2.chat().summary_is_expanded("m1", "c-search"));
+
+    let after2 = h2.render();
+    assert!(find_row(&after2, inner2, "new_value();").is_some());
+    assert!(find_row(&after2, inner2, "» Searched for 1 pattern").is_some());
 }
 
 #[test]
@@ -887,4 +937,341 @@ fn v09_narrow_viewport_and_wide_cjk_mcp_server_truncate_and_click_cleanly() {
     let exp_buf = h.render();
     assert!(find_row(&exp_buf, inner, "« Called ").is_some());
     assert!(find_row(&exp_buf, inner, "■ MCP").is_some());
+}
+
+fn filler_messages(prefix: &str, count: usize) -> Vec<ChatMessageView> {
+    (0..count)
+        .map(|i| {
+            let mut m = assistant_msg(
+                &format!("{prefix}-{i}"),
+                "complete",
+                vec![text_step(
+                    0,
+                    &format!("{prefix} line A {i}\n{prefix} line B {i}"),
+                )],
+            );
+            m.role = if i % 2 == 0 { "user" } else { "assistant" }.into();
+            m
+        })
+        .collect()
+}
+
+fn multi_screen_messages(
+    prefix: &str,
+    mid_id: &str,
+    mid_steps: Vec<AssistantStepView>,
+) -> Vec<ChatMessageView> {
+    let mut msgs = filler_messages(&format!("{prefix}-pre"), 6);
+    msgs.push(assistant_msg(mid_id, "complete", mid_steps));
+    msgs.extend(filler_messages(&format!("{prefix}-post"), 6));
+    msgs
+}
+
+#[test]
+fn v10_multi_screen_non_follow_anchor_and_streaming_collapse_e2e() {
+    // Part A: Multi-screen non-follow anchor stability across Main, Agents, and BTW.
+    // 1. Main chat
+    let mut h = Harness::with_screen(Rect::new(0, 0, 100, 22), Vec::new());
+    let main_body = "Read 1 file, ran 1 shell command";
+    let main_col_hdr = format!("» {main_body}");
+    let main_exp_hdr = format!("« {main_body}");
+    h.state
+        .pane_mut_anywhere(h.pane)
+        .expect("pane")
+        .lx
+        .chat
+        .messages = multi_screen_messages(
+        "main",
+        "m-mid",
+        vec![
+            read_step(0, "mc1"),
+            cmd_step(1, "mc2", ToolStatus::Completed, Some(0), "a\nb\nc\nd\ne"),
+        ],
+    );
+    let inner = h.screen();
+    let mut buf = h.render();
+    let main_view = ui::main_content::lx::history_view(
+        h.state.pane_inner(inner),
+        &h.state.pane_anywhere(h.pane).expect("pane").lx,
+        h.cache.pane(h.pane),
+    )
+    .expect("main view");
+    assert!(main_view.total_rows > usize::from(main_view.body.height) + 1);
+
+    for _ in 0..20 {
+        h.mouse(MouseEventKind::ScrollUp, inner.x + 2, inner.y + 2);
+        buf = h.render();
+        if !h.chat().follow_bottom
+            && h.chat().history_scroll > 0
+            && find_row(&buf, inner, &main_col_hdr).is_some()
+        {
+            break;
+        }
+    }
+    assert!(!h.chat().follow_bottom && h.chat().history_scroll > 0);
+    let scroll_before = h.chat().history_scroll;
+    let (m_col, m_row) = find_text_pos(&buf, inner, &main_col_hdr).expect("main summary visible");
+
+    h.click(m_col + 1, m_row);
+    let m_exp_buf = h.render();
+    assert!(h.chat().summary_is_expanded("m-mid", "mc1"));
+    assert!(!h.chat().follow_bottom && h.chat().history_scroll > 0);
+    let (m_exp_col, m_exp_row) =
+        find_text_pos(&m_exp_buf, inner, &main_exp_hdr).expect("main expanded header");
+    assert_eq!(m_exp_row, m_row);
+
+    h.click(m_exp_col + 1, m_exp_row);
+    let m_col_buf = h.render();
+    assert!(!h.chat().summary_is_expanded("m-mid", "mc1"));
+    assert!(!h.chat().follow_bottom && h.chat().history_scroll == scroll_before);
+    assert_eq!(find_row(&m_col_buf, inner, &main_col_hdr), Some(m_row));
+
+    // 2. Subagent detail (TaskTab::Agents)
+    let mut run = SubagentRun::from_record(&SubagentRecord {
+        agent_id: "agent-ms".into(),
+        nickname: None,
+        agent_path: "/root/agent-ms".into(),
+        child_session_id: "child-ms".into(),
+        parent_session_id: "parent-ms".into(),
+        spawn_message_id: None,
+        role: AgentRole::Explorer,
+        model_provider: String::new(),
+        model_id: String::new(),
+        model_variant: None,
+        status: "completed".into(),
+        title: "multi-screen".into(),
+        created_at_ms: 0,
+        completed_at_ms: Some(100),
+        report_json: None,
+        report_delivered: false,
+    });
+    run.loaded = true;
+    run.chat.messages = multi_screen_messages(
+        "sub",
+        "sub-mid",
+        vec![read_step(0, "sc1"), search_step(1, "sc2")],
+    );
+    {
+        let p = h.state.pane_mut_anywhere(h.pane).expect("pane");
+        p.lx.agents.runs.push(run);
+        p.lx.task = Some(TaskPage {
+            tab: TaskTab::Agents,
+            ..Default::default()
+        });
+    }
+    let ag_body = "Read 1 file, searched for 1 pattern";
+    let ag_col_hdr = format!("» {ag_body}");
+    let ag_exp_hdr = format!("« {ag_body}");
+    let mut ag_buf = h.render();
+    let ag_out = h.content_rect();
+    {
+        let r = &h.state.pane_anywhere(h.pane).expect("pane").lx.agents.runs[0];
+        assert!(r.total_rows > r.visible + 1);
+    }
+    for _ in 0..20 {
+        h.mouse(MouseEventKind::ScrollUp, ag_out.x + 2, ag_out.y + 2);
+        ag_buf = h.render();
+        let r = &h.state.pane_anywhere(h.pane).expect("pane").lx.agents.runs[0];
+        if !r.follow && r.scroll > 0 && find_row(&ag_buf, ag_out, &ag_col_hdr).is_some() {
+            break;
+        }
+    }
+    let ag_scroll_before = {
+        let r = &h.state.pane_anywhere(h.pane).expect("pane").lx.agents.runs[0];
+        assert!(!r.follow && r.scroll > 0);
+        r.scroll
+    };
+    let (ag_col, ag_row) = find_text_pos(&ag_buf, ag_out, &ag_col_hdr).expect("agents summary");
+    h.click(ag_col + 1, ag_row);
+    let ag_exp_buf = h.render();
+    {
+        let r = &h.state.pane_anywhere(h.pane).expect("pane").lx.agents.runs[0];
+        assert!(r.chat.summary_is_expanded("sub-mid", "sc1"));
+        assert!(!r.follow && r.scroll > 0);
+    }
+    let (ag_exp_col, ag_exp_row) =
+        find_text_pos(&ag_exp_buf, ag_out, &ag_exp_hdr).expect("agents expanded");
+    assert_eq!(ag_exp_row, ag_row);
+    h.click(ag_exp_col + 1, ag_exp_row);
+    let ag_col_buf = h.render();
+    {
+        let r = &h.state.pane_anywhere(h.pane).expect("pane").lx.agents.runs[0];
+        assert!(!r.chat.summary_is_expanded("sub-mid", "sc1"));
+        assert!(!r.follow && r.scroll == ag_scroll_before);
+    }
+    assert_eq!(find_row(&ag_col_buf, ag_out, &ag_col_hdr), Some(ag_row));
+
+    // 3. BTW thread (TaskTab::Btw)
+    let btw_body = "Ran 1 shell command";
+    let btw_col_hdr = format!("» {btw_body}");
+    let btw_exp_hdr = format!("« {btw_body}");
+    {
+        let p = h.state.pane_mut_anywhere(h.pane).expect("pane");
+        let thread = p.lx.btw.ensure_thread("qa-ms");
+        thread.loaded = true;
+        thread.chat.messages = multi_screen_messages(
+            "btw",
+            "btw-mid",
+            vec![cmd_step(0, "bc1", ToolStatus::Completed, Some(0), "ok")],
+        );
+        p.lx.task = Some(TaskPage {
+            tab: TaskTab::Btw,
+            ..Default::default()
+        });
+    }
+    let mut btw_buf = h.render();
+    let btw_out = h.content_rect();
+    {
+        let t = h
+            .state
+            .pane_anywhere(h.pane)
+            .expect("pane")
+            .lx
+            .btw
+            .active_thread()
+            .expect("thread");
+        assert!(t.total_rows > t.visible + 1);
+    }
+    for _ in 0..20 {
+        h.mouse(MouseEventKind::ScrollUp, btw_out.x + 2, btw_out.y + 2);
+        btw_buf = h.render();
+        let t = h
+            .state
+            .pane_anywhere(h.pane)
+            .expect("pane")
+            .lx
+            .btw
+            .active_thread()
+            .expect("thread");
+        if !t.follow && t.scroll > 0 && find_row(&btw_buf, btw_out, &btw_col_hdr).is_some() {
+            break;
+        }
+    }
+    let btw_scroll_before = {
+        let t = h
+            .state
+            .pane_anywhere(h.pane)
+            .expect("pane")
+            .lx
+            .btw
+            .active_thread()
+            .expect("thread");
+        assert!(!t.follow && t.scroll > 0);
+        t.scroll
+    };
+    let (btw_col, btw_row) =
+        find_text_pos(&btw_buf, btw_out, &btw_col_hdr).expect("btw summary visible");
+    h.click(btw_col + 1, btw_row);
+    let btw_exp_buf = h.render();
+    {
+        let t = h
+            .state
+            .pane_anywhere(h.pane)
+            .expect("pane")
+            .lx
+            .btw
+            .active_thread()
+            .expect("thread");
+        assert!(t.chat.summary_is_expanded("btw-mid", "bc1"));
+        assert!(!t.follow && t.scroll > 0);
+    }
+    let (btw_exp_col, btw_exp_row) =
+        find_text_pos(&btw_exp_buf, btw_out, &btw_exp_hdr).expect("btw expanded");
+    assert_eq!(btw_exp_row, btw_row);
+    h.click(btw_exp_col + 1, btw_exp_row);
+    let btw_col_buf = h.render();
+    {
+        let t = h
+            .state
+            .pane_anywhere(h.pane)
+            .expect("pane")
+            .lx
+            .btw
+            .active_thread()
+            .expect("thread");
+        assert!(!t.chat.summary_is_expanded("btw-mid", "bc1"));
+        assert!(!t.follow && t.scroll == btw_scroll_before);
+    }
+    assert_eq!(find_row(&btw_col_buf, btw_out, &btw_col_hdr), Some(btw_row));
+
+    // Part B: Expand [Thought(0), Tool(1)], streaming-append Thought(2) (manually expanded) + Tool(3),
+    // then click `«` header to collapse -> BOTH Thought(0) and Thought(2) cleared and 1-row collapse.
+    let mut hs = Harness::new(Vec::new());
+    hs.state
+        .pane_mut_anywhere(hs.pane)
+        .expect("pane")
+        .lx
+        .chat
+        .messages
+        .push(assistant_msg(
+            "m-stream",
+            "streaming",
+            vec![
+                reasoning_step(0, "initial thought", Some(1_000), Some(1_300)),
+                read_step(1, "c1"),
+            ],
+        ));
+    let s_inner = hs.screen();
+    let s_buf0 = hs.render();
+    let (s_col, s_row) =
+        find_text_pos(&s_buf0, s_inner, "» Thought for 300ms, read 1 file").expect("init summary");
+    hs.click(s_col + 1, s_row);
+    assert!(hs.chat().summary_is_expanded("m-stream", "c1"));
+
+    let s_buf1 = hs.render();
+    let (t0_col, t0_row) = find_text_pos(&s_buf1, s_inner, "● Thought · 300ms").expect("thought 0");
+    hs.click(t0_col + 2, t0_row);
+    assert!(hs.chat().reasoning_expanded(0, 0));
+
+    {
+        let steps = &mut hs
+            .state
+            .pane_mut_anywhere(hs.pane)
+            .expect("pane")
+            .lx
+            .chat
+            .messages[0]
+            .steps;
+        steps.push(reasoning_step(
+            2,
+            "appended thought",
+            Some(2_000),
+            Some(2_400),
+        ));
+        steps.push(search_step(3, "c2"));
+    }
+    let s_buf2 = hs.render();
+    let (t2_col, t2_row) = find_text_pos(&s_buf2, s_inner, "● Thought · 400ms").expect("thought 2");
+    hs.click(t2_col + 2, t2_row);
+    assert!(hs.chat().reasoning_expanded(0, 2));
+
+    let s_buf3 = hs.render();
+    assert!(find_row(&s_buf3, s_inner, "initial thought").is_some());
+    assert!(find_row(&s_buf3, s_inner, "appended thought").is_some());
+    assert!(find_row(&s_buf3, s_inner, "■ Search").is_some());
+    let (hdr_col, hdr_row) = find_text_pos(
+        &s_buf3,
+        s_inner,
+        "« Thought for 700ms, read 1 file, searched for 1 pattern",
+    )
+    .expect("updated expanded header");
+
+    hs.click(hdr_col + 1, hdr_row);
+    assert!(!hs.chat().summary_is_expanded("m-stream", "c1"));
+    assert!(!hs.chat().reasoning_expanded(0, 0));
+    assert!(!hs.chat().reasoning_expanded(0, 2));
+
+    let s_final = hs.render();
+    assert!(
+        find_row(
+            &s_final,
+            s_inner,
+            "» Thought for 700ms, read 1 file, searched for 1 pattern"
+        )
+        .is_some()
+    );
+    assert!(find_row(&s_final, s_inner, "initial thought").is_none());
+    assert!(find_row(&s_final, s_inner, "appended thought").is_none());
+    assert!(find_row(&s_final, s_inner, "■ Read").is_none());
+    assert!(find_row(&s_final, s_inner, "■ Search").is_none());
 }

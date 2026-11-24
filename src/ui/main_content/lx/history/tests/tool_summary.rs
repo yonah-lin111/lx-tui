@@ -13,9 +13,9 @@ use crate::app::state::ToolStatus::{
     Cancelled as Can, Completed as Done, Failed as Fail, Interrupted as Int, Running as Run,
 };
 use crate::app::state::{
-    AppState, AssistantStepView, CardTarget, CommandView, McpDetailView, PaneView,
-    ProcessStateView, SearchDetailView, SubagentRun, TaskPage, TaskTab, ToolCallView,
-    ToolDetailView, ToolStatus, ToolSummary, WebSearchDetailView,
+    AppState, AssistantStepView, CardTarget, CommandView, InteractionAction, McpDetailView,
+    PaneView, ProcessInteractionView, ProcessStateView, SearchDetailView, SubagentRun, TaskPage,
+    TaskTab, ToolCallView, ToolDetailView, ToolStatus, ToolSummary, WebSearchDetailView,
 };
 use crate::app::update::{toggle_agent_card, toggle_btw_card, toggle_lx_card};
 use crate::chat::agent::AgentRole;
@@ -128,6 +128,39 @@ fn mcp(pos: i64, id: &str, qual: &str, srv: &str, st: ToolStatus) -> AssistantSt
 
 fn gen_tool(pos: i64, id: &str, name: &str) -> AssistantStepView {
     tool_step(pos, id, name, Done, Some(ToolSummary::default()), None)
+}
+
+fn bg_cmd(pos: i64, id: &str, state: ProcessStateView) -> AssistantStepView {
+    let mut step = cmd(pos, id, Done, None);
+    if let AssistantStepView::Tool { call, .. } = &mut step
+        && let Some(ToolDetailView::Command(view)) = call.detail.as_deref_mut()
+    {
+        view.state = state;
+        view.ended_at_ms = (!state.is_running()).then_some(1_250);
+        view.duration_ms = (!state.is_running()).then_some(250);
+    }
+    step
+}
+
+fn write_stdin_step(
+    pos: i64,
+    id: &str,
+    action: InteractionAction,
+    state: ProcessStateView,
+) -> AssistantStepView {
+    let d = ToolDetailView::Interaction(ProcessInteractionView {
+        action,
+        process_session_id: pos.unsigned_abs() + 1,
+        command: format!("cat --step {pos}"),
+        input_preview: (action == InteractionAction::SendInput).then(|| "hello\\n".into()),
+        output: "ok".into(),
+        state,
+        exit_code: state.exit_code(),
+        duration_ms: (!state.is_running()).then_some(120),
+        truncated: false,
+        dropped_bytes: 0,
+    });
+    tool_step(pos, id, "write_stdin", Done, None, Some(d))
 }
 
 fn msg(id: &str, status: &str, steps: Vec<AssistantStepView>) -> ChatMessageView {
@@ -972,4 +1005,370 @@ fn three_surface_click_routing_toggles_summary_groups() {
             anchor_call_id: "missing".into(),
         }
     ));
+}
+
+#[test]
+fn background_process_terminal_failure_and_interruption_surface_in_summary() {
+    let area = Rect::new(0, 0, 90, 6);
+    let ws = |act, st| write_stdin_step(0, "w1", act, st);
+    for (step, suffix, expected_fg) in [
+        (
+            bg_cmd(0, "c1", ProcessStateView::TimedOut),
+            "1 failed",
+            style::agent_fail().fg,
+        ),
+        (
+            bg_cmd(0, "c1", ProcessStateView::Failed),
+            "1 failed",
+            style::agent_fail().fg,
+        ),
+        (
+            bg_cmd(0, "c1", ProcessStateView::Interrupted),
+            "1 interrupted",
+            style::agent_warn().fg,
+        ),
+        (
+            ws(InteractionAction::SendInput, ProcessStateView::TimedOut),
+            "1 failed",
+            style::agent_fail().fg,
+        ),
+        (
+            ws(InteractionAction::ReadOutput, ProcessStateView::Failed),
+            "1 failed",
+            style::agent_fail().fg,
+        ),
+        (
+            ws(InteractionAction::SendInput, ProcessStateView::Interrupted),
+            "1 interrupted",
+            style::agent_warn().fg,
+        ),
+    ] {
+        let lx = lx_with(vec![msg("m1", "complete", vec![step])]);
+        let buf = render_buf(&lx, area);
+        let line0 = row_text(&buf, area, 0);
+        assert_eq!(line0, format!("» Ran 1 shell command · {suffix}"));
+        let col = line0.find(suffix).expect("status suffix") as u16;
+        assert_eq!(Some(buf[(col, 0)].fg), expected_fg);
+    }
+
+    for step in [
+        bg_cmd(0, "c1", ProcessStateView::Exited { code: Some(1) }),
+        bg_cmd(0, "c1", ProcessStateView::Stopped),
+        ws(
+            InteractionAction::ReadOutput,
+            ProcessStateView::Exited { code: Some(1) },
+        ),
+        ws(InteractionAction::StopCommand, ProcessStateView::Stopped),
+    ] {
+        let lx = lx_with(vec![msg("m2", "complete", vec![step])]);
+        assert_eq!(render_lines(&lx, area)[0], "» Ran 1 shell command");
+    }
+}
+
+#[test]
+fn anchor_stays_on_summary_header_when_absorbing_leading_expanded_thought() {
+    let mut lx = lx_with(vec![msg(
+        "m1",
+        "complete",
+        vec![
+            part(0, timed_reasoning_part("deep thought", 1_000, 1_300)),
+            rd(1, "c1", Done),
+            srch(2, "c2", Done),
+        ],
+    )]);
+    lx.chat.toggle_reasoning(0, 0);
+    let mut c = cache();
+    let width = 60u16;
+
+    let snap1 = c.snapshot(width, &lx);
+    let headers1 = summary_blocks(&snap1);
+    assert_eq!(headers1, vec![(3, 0, 1, false, 2)]);
+    let anchor = anchor_at(&snap1, headers1[0].0, width).expect("summary anchor");
+    assert_eq!(
+        anchor.source,
+        BlockSource::ToolSummaryHeader {
+            message_index: 0,
+            first_step: 1,
+            anchor_step: 1,
+            count: 2,
+            expanded: false,
+        }
+    );
+
+    assert!(lx.chat.toggle_summary_group("m1", "c1"));
+    let snap2 = c.snapshot(width, &lx);
+    assert_eq!(
+        anchor_row(&snap2, HistorySource::from(&lx), &anchor, width),
+        Some(0)
+    );
+    let block_at_resolved = snap2.entries[0]
+        .blocks
+        .iter()
+        .find(|b| b.start == 0)
+        .expect("block at resolved row");
+    assert_eq!(
+        block_at_resolved.source,
+        BlockSource::ToolSummaryHeader {
+            message_index: 0,
+            first_step: 0,
+            anchor_step: 1,
+            count: 3,
+            expanded: true,
+        }
+    );
+
+    assert!(lx.chat.toggle_summary_group("m1", "c1"));
+    let snap3 = c.snapshot(width, &lx);
+    assert_eq!(
+        anchor_row(&snap3, HistorySource::from(&lx), &anchor, width),
+        Some(0)
+    );
+}
+
+#[test]
+fn summary_header_signature_and_offscreen_roundtrip_invalidation() {
+    use super::super::cache::tool_summary_header_signature as header_sig;
+    let sig = |lx: &Lx, count| {
+        header_sig(
+            HistorySource::from(lx),
+            0,
+            &lx.chat.messages[0],
+            0,
+            count,
+            false,
+        )
+    };
+
+    // (a) background command Running -> TimedOut
+    let mut lx_cmd = lx_with(vec![msg(
+        "m1",
+        "complete",
+        vec![bg_cmd(0, "c1", ProcessStateView::Running)],
+    )]);
+    let sig_cmd_running = sig(&lx_cmd, 1);
+    lx_cmd.chat.messages[0].steps[0] = bg_cmd(0, "c1", ProcessStateView::TimedOut);
+    assert_ne!(sig_cmd_running, sig(&lx_cmd, 1));
+
+    // (b) MCP tool server name updates
+    let mut lx_mcp = lx_with(vec![msg(
+        "m2",
+        "complete",
+        vec![mcp(0, "c1", "mcp__codegraph__explore", "codegraph", Done)],
+    )]);
+    let sig_mcp_a = sig(&lx_mcp, 1);
+    lx_mcp.chat.messages[0].steps[0] = mcp(0, "c1", "mcp__context7__query", "context7", Done);
+    assert_ne!(sig_mcp_a, sig(&lx_mcp, 1));
+
+    // (c) reasoning streaming -> completed with duration
+    let mut streaming_reason = reasoning_part("thinking");
+    streaming_reason.started_at_ms = Some(1_000);
+    let mut lx_reason = lx_with(vec![msg(
+        "m3",
+        "streaming",
+        vec![part(0, streaming_reason), rd(1, "c1", Done)],
+    )]);
+    let sig_r_streaming = sig(&lx_reason, 2);
+    let mut done_reason = timed_reasoning_part("thinking", 1_000, 1_400);
+    done_reason.completed_at_ms = Some(1_400);
+    lx_reason.chat.messages[0].steps[0] = part(0, done_reason);
+    assert_ne!(sig_r_streaming, sig(&lx_reason, 2));
+
+    // (d) started_at_ms None -> Some(0) with ended_at_ms = Some(100)
+    let mut p_none = reasoning_part("edge");
+    p_none.ended_at_ms = Some(100);
+    p_none.completed_at_ms = Some(100);
+    let mut lx_ts = lx_with(vec![msg(
+        "m4",
+        "complete",
+        vec![part(0, p_none), rd(1, "c1", Done)],
+    )]);
+    let sig_ts_none = sig(&lx_ts, 2);
+    if let AssistantStepView::Part { part: p, .. } = &mut lx_ts.chat.messages[0].steps[0] {
+        p.started_at_ms = Some(0);
+    }
+    assert_ne!(sig_ts_none, sig(&lx_ts, 2));
+
+    // PaneCache with coalesce_offscreen = true invalidates on BOTH expand AND subsequent collapse
+    let mut msgs: Vec<ChatMessageView> = (0..10)
+        .map(|i| {
+            let mut m = message("user", "complete", vec![text_part(&format!("p{i}\nl2"))]);
+            m.id = format!("u-{i}");
+            m
+        })
+        .collect();
+    msgs.push(msg(
+        "tail",
+        "streaming",
+        vec![part(0, text_part("working")), cmd(1, "c-tail", Run, None)],
+    ));
+    let mut lx_s = lx_with(msgs);
+    lx_s.chat.follow_bottom = false;
+    lx_s.chat.history_scroll = 0;
+
+    let mut sc = cache();
+    sc.set_viewport_rows(4);
+    sc.set_offscreen_coalesce(Duration::from_secs(60));
+    assert!(sc.snapshot_source_fresh(60, HistorySource::from(&lx_s)).1);
+    let builds0 = sc.builds();
+
+    assert!(lx_s.chat.toggle_summary_group("tail", "c-tail"));
+    let (snap_exp, fresh_exp) = sc.snapshot_source_fresh(60, HistorySource::from(&lx_s));
+    assert!(fresh_exp);
+    assert_eq!(sc.builds(), builds0 + 1);
+    assert!(summary_blocks(&snap_exp).iter().any(|b| b.1 == 10 && b.3));
+
+    if let AssistantStepView::Part { part: p, .. } = &mut lx_s.chat.messages[10].steps[0] {
+        p.content.push_str(" delta");
+    }
+    assert!(!sc.snapshot_source_fresh(60, HistorySource::from(&lx_s)).1);
+
+    assert!(lx_s.chat.toggle_summary_group("tail", "c-tail"));
+    let (snap_col, fresh_col) = sc.snapshot_source_fresh(60, HistorySource::from(&lx_s));
+    assert!(fresh_col);
+    assert_eq!(sc.builds(), builds0 + 2);
+    assert!(summary_blocks(&snap_col).iter().any(|b| b.1 == 10 && !b.3));
+}
+
+#[test]
+fn write_stdin_and_mcp_resources_and_independent_groups() {
+    let area = Rect::new(0, 0, 80, 24);
+
+    let mut lx_ws = lx_with(vec![msg(
+        "m1",
+        "complete",
+        vec![
+            cmd(0, "c1", Done, Some(0)),
+            write_stdin_step(
+                1,
+                "w1",
+                InteractionAction::SendInput,
+                ProcessStateView::Exited { code: Some(0) },
+            ),
+            write_stdin_step(
+                2,
+                "w2",
+                InteractionAction::ReadOutput,
+                ProcessStateView::Exited { code: Some(0) },
+            ),
+        ],
+    )]);
+    assert_eq!(render_lines(&lx_ws, area)[0], "» Ran 3 shell commands");
+    assert!(lx_ws.chat.toggle_summary_group("m1", "c1"));
+    let expanded = render_lines(&lx_ws, area).join("\n");
+    assert!(expanded.contains("« Ran 3 shell commands"));
+    assert!(expanded.contains("■ Run command"));
+    assert!(expanded.contains("■ Send input"));
+    assert!(expanded.contains("■ Read command output"));
+
+    let mut lx_res = lx_with(vec![msg(
+        "m2",
+        "complete",
+        vec![
+            mcp(0, "r1", "list_resources", "docs", Done),
+            mcp(1, "r2", "read_resource", "docs", Done),
+        ],
+    )]);
+    assert_eq!(render_lines(&lx_res, area)[0], "» Called docs 2 times");
+    assert!(lx_res.chat.toggle_summary_group("m2", "r1"));
+    let res_expanded = render_lines(&lx_res, area).join("\n");
+    assert!(res_expanded.contains("« Called docs 2 times"));
+    assert!(res_expanded.contains("■ MCP · 2 calls"));
+
+    for sep in [part(1, text_part("divider")), gen_tool(1, "e1", "edit")] {
+        let mut lx_two = lx_with(vec![msg(
+            "m3",
+            "complete",
+            vec![rd(0, "g1", Done), sep, srch(2, "g2", Done)],
+        )]);
+        assert!(lx_two.chat.toggle_summary_group("m3", "g1"));
+        assert!(lx_two.chat.summary_is_expanded("m3", "g1"));
+        assert!(!lx_two.chat.summary_is_expanded("m3", "g2"));
+        let joined = render_lines(&lx_two, area).join("\n");
+        assert!(joined.contains("« Read 1 file") && joined.contains("» Searched for 1 pattern"));
+
+        assert!(lx_two.chat.toggle_summary_group("m3", "g2"));
+        assert!(
+            lx_two.chat.summary_is_expanded("m3", "g1")
+                && lx_two.chat.summary_is_expanded("m3", "g2")
+        );
+
+        assert!(lx_two.chat.toggle_summary_group("m3", "g1"));
+        assert!(
+            !lx_two.chat.summary_is_expanded("m3", "g1")
+                && lx_two.chat.summary_is_expanded("m3", "g2")
+        );
+    }
+}
+
+#[test]
+fn narrow_expanded_header_and_zwj_sanitized_server_name() {
+    use super::super::tool_summary::header_cols;
+
+    let narrow_area = Rect::new(0, 0, 17, 12);
+    assert_eq!(content_rect(narrow_area).width, 16);
+    let mut lx_narrow = lx_with(vec![msg(
+        "m1",
+        "complete",
+        vec![
+            mcp(
+                0,
+                "c1",
+                "mcp__codebase-memory-mcp__query",
+                "codebase-memory-mcp",
+                Done,
+            ),
+            cmd(1, "c2", Done, Some(0)),
+        ],
+    )]);
+    assert!(lx_narrow.chat.toggle_summary_group("m1", "c1"));
+    let lines = render_lines(&lx_narrow, narrow_area);
+    assert!(lines[0].starts_with("« ") && lines[0].ends_with('…') && lines[0].width() <= 16);
+    assert!(lines[1].starts_with("■ "));
+    assert_eq!(lines.iter().filter(|l| l.starts_with("« ")).count(), 1);
+
+    let mut lx_zwj = lx_with(vec![msg(
+        "m2",
+        "complete",
+        vec![mcp(
+            0,
+            "c1",
+            "mcp__team__explore",
+            "team\tdev\n👨\u{200d}👩\u{200d}👧\u{200d}👦",
+            Done,
+        )],
+    )]);
+    let mut c = cache();
+    for width in [40u16, 22, 17] {
+        let area = Rect::new(0, 0, width + SCROLLBAR_COLUMNS, 8);
+        assert_eq!(layout(area, &lx_zwj, &mut c).total_rows, 2);
+        let buf = render_buf(&lx_zwj, area);
+        let line0 = row_text(&buf, area, 0);
+        assert!(!line0.contains('\n') && !line0.contains('\t'));
+        assert!(line0.starts_with("» Called team "));
+        if width >= 20 {
+            assert!(line0.starts_with("» Called team dev"), "line0={line0:?}");
+        } else {
+            assert!(line0.ends_with('…'), "line0={line0:?}");
+        }
+        let cols = header_cols(HistorySource::from(&lx_zwj), 0, 0, 1, false, width)
+            .expect("cols")
+            .1;
+        let rendered_cells = (0..width)
+            .rev()
+            .find(|&x| {
+                let cell = &buf[(x, 0)];
+                cell.symbol() != " " || cell.diff_option == ratatui::buffer::CellDiffOption::Skip
+            })
+            .map_or(0, |x| x + 1);
+        assert_eq!(cols, rendered_cells, "width={width} line0={line0:?}");
+    }
+    assert!(lx_zwj.chat.toggle_summary_group("m2", "c1"));
+    assert_eq!(
+        header_cols(HistorySource::from(&lx_zwj), 0, 0, 1, true, 40)
+            .expect("expanded")
+            .1,
+        header_cols(HistorySource::from(&lx_zwj), 0, 0, 1, false, 40)
+            .expect("collapsed")
+            .1
+    );
 }
