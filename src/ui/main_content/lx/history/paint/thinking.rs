@@ -12,7 +12,7 @@ use super::super::{STEP_GUTTER, StepKind, StepMark, visible_row};
 use super::{BlockSource, step_of};
 
 /// thinking 块耗时（毫秒）：首个增量到最后一个增量的时间差；时间戳缺失或未正增长返回 None。
-fn thinking_duration(part: &crate::app::state::ChatPartView) -> Option<i64> {
+pub(crate) fn thinking_duration(part: &crate::app::state::ChatPartView) -> Option<i64> {
     let started = part.started_at_ms?;
     let ended = part.ended_at_ms?;
     let duration = ended.saturating_sub(started);

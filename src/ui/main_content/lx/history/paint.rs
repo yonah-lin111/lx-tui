@@ -25,7 +25,7 @@ use super::{CardCols, STEP_GUTTER, StepKind, StepMark, USER_INDENT, USER_PREFIX,
 mod legacy;
 mod thinking;
 use thinking::draw_thinking;
-pub(crate) use thinking::thinking_header_label;
+pub(crate) use thinking::{thinking_duration, thinking_header_label};
 
 /// 块在 `Lx` 里的定位（绘制动态样式与回退路径时用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
