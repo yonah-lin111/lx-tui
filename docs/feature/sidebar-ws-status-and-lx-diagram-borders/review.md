@@ -10,18 +10,18 @@
 
 | 编号 | 级别 | 域 | 关键点摘要 | 状态 |
 |---|---|---|---|---|
-| **P0-1** | **P0** | Transport | `ToolCallBuffer::push_delta` 流中途累计前缀覆盖误伤合法嵌套 JSON 参数 | 待修复 |
-| **P0-2** | **P0** | Transport / AgentLoop | `openai` `finish_reason="length"` 将空/截断调用补成 `{}` 并照常发 `ToolCalls`；`anthropic` `max_tokens` 与 `responses` `response.incomplete` 在有工具调用时发 `Final`/杀流 | 待修复 |
-| **P1-1** | **P1** | Markdown / Incremental | 裸框图含空左边框 `│`/`║` 时跨行前瞻导致流式增量与全量渲染永久分歧 | 待修复 |
-| **P1-2** | **P1** | Ask UI / 行数红线 | `ask.rs` 绘制阶段逐行全量重跑 `render_preview_diagram`（`O(H * N)`/帧）且 `ask.rs`（978 行）逼近 1000 行上限 | 待修复 |
-| **P1-3** | **P1** | Feature Docs | `design.md` 与 `task.md` 仍将已撤销的 WS Agent 状态作为现役方案/已完成项，且 §8.3 遗漏关键实现与语义偏差 | 待修复 |
-| **P2-1** | **P2** | Chat State / View | 畸形参数在取消、`accept_arguments` 非对象 JSON、`/resume` 重载 `wait_agent`/`list_agents`/`web_search` 时出现实时/落库状态分裂 | 待修复 |
-| **P2-2** | **P2** | Diagram | `is_diagram_block` 误拆带 `│` 隔行的 `tree` 目录树与含 `"├─>"` 字面量代码，同时漏判并行竖柱 `│  │` 与加长分支箭头 `├───>` | 待修复 |
-| **P2-3** | **P2** | Diagram / Sanitize | 聊天区拆壳图表与裸框图缺失 `\t` 制表位展开与控制字符净化；`expand_preview_tabs` 为固定 4 空格而非 4 列制表位 | 待修复 |
-| **P2-4** | **P2** | Diagram 结构 | Pass 1 内嵌子框对齐跳过左侧子框/并排子框；CommonMark `can_start_indented_code` 误放 `diagram/mod.rs` | 待修复 |
-| **P3-1** | **P3** | Transport 细节 | `normalize_tool_arguments` 串联去重先 `collect::<Vec<_>>()`（非 O(1) 早退）且空围栏 ```` ```json\n\n``` ```` 未归一 `{}`；`end_all_open` 未检 `name.is_none()` | 待修复 |
-| **P3-2** | **P3** | AgentLoop / Subagent | `malformed_error` 先于 `call_allowed` 判定（幻觉工具多绕一步）；`steer` 未重置 `consecutive_malformed_steps`；`finish_child_tool` 未回填影子 `handle.chat` | 待修复 |
-| **P3-3** | **P3** | 卫生与提示词 | `UnwrappedFence::closed` 为死字段；`diagram/mod.rs:148` 注释不实；`prompt.rs` 示例含宽窄歧义符 `≡`/`◀` 与前句自相矛盾 | 待修复 |
+| **P0-1** | **P0** | Transport | `ToolCallBuffer::push_delta` 流中途累计前缀覆盖误伤合法嵌套 JSON 参数 | ✅ 已修复（`da425e1`） |
+| **P0-2** | **P0** | Transport / AgentLoop | `openai` `finish_reason="length"` 将空/截断调用补成 `{}` 并照常发 `ToolCalls`；`anthropic` `max_tokens` 与 `responses` `response.incomplete` 在有工具调用时发 `Final`/杀流 | ✅ 已修复（`da425e1`） |
+| **P1-1** | **P1** | Markdown / Incremental | 裸框图含空左边框 `│`/`║` 时跨行前瞻导致流式增量与全量渲染永久分歧 | ✅ 已修复（`aef10a5`） |
+| **P1-2** | **P1** | Ask UI / 行数红线 | `ask.rs` 绘制阶段逐行全量重跑 `render_preview_diagram`（`O(H * N)`/帧）且 `ask.rs`（978 行）逼近 1000 行上限 | ✅ 已修复（`aef10a5`） |
+| **P1-3** | **P1** | Feature Docs | `design.md` 与 `task.md` 仍将已撤销的 WS Agent 状态作为现役方案/已完成项，且 §8.3 遗漏关键实现与语义偏差 | ✅ 已修复（本次文档提交） |
+| **P2-1** | **P2** | Chat State / View | 畸形参数在取消、`accept_arguments` 非对象 JSON、`/resume` 重载 `wait_agent`/`list_agents`/`web_search` 时出现实时/落库状态分裂 | ✅ 已修复（`da425e1`） |
+| **P2-2** | **P2** | Diagram | `is_diagram_block` 误拆带 `│` 隔行的 `tree` 目录树与含 `"├─>"` 字面量代码，同时漏判并行竖柱 `│  │` 与加长分支箭头 `├───>` | ✅ 已修复（`aef10a5`） |
+| **P2-3** | **P2** | Diagram / Sanitize | 聊天区拆壳图表与裸框图缺失 `\t` 制表位展开与控制字符净化；`expand_preview_tabs` 为固定 4 空格而非 4 列制表位 | ✅ 已修复（`aef10a5`） |
+| **P2-4** | **P2** | Diagram 结构 | Pass 1 内嵌子框对齐跳过左侧子框/并排子框；CommonMark `can_start_indented_code` 误放 `diagram/mod.rs` | ✅ 已修复（`aef10a5`） |
+| **P3-1** | **P3** | Transport 细节 | `normalize_tool_arguments` 串联去重先 `collect::<Vec<_>>()`（非 O(1) 早退）且空围栏 ```` ```json\n\n``` ```` 未归一 `{}`；`end_all_open` 未检 `name.is_none()` | ✅ 已修复（`da425e1`） |
+| **P3-2** | **P3** | AgentLoop / Subagent | `malformed_error` 先于 `call_allowed` 判定（幻觉工具多绕一步）；`steer` 未重置 `consecutive_malformed_steps`；`finish_child_tool` 未回填影子 `handle.chat` | ✅ 已修复（`da425e1`） |
+| **P3-3** | **P3** | 卫生与提示词 | `UnwrappedFence::closed` 为死字段；`diagram/mod.rs:148` 注释不实；`prompt.rs` 示例含宽窄歧义符 `≡`/`◀` 与前句自相矛盾 | ✅ 已修复（`aef10a5`） |
 
 ---
 
