@@ -955,24 +955,16 @@ fn template_command_and_title_and_mention_styles() {
     assert!(buf[(1, 1)].modifier.contains(Modifier::DIM), "&&& 为 dim");
     assert_eq!(buf[(1, 1)].bg, Color::Reset, "&&& 不铺背景");
     assert_eq!(buf[(5, 1)].symbol(), "a");
-    assert_eq!(buf[(5, 1)].fg, Color::Indexed(120), "add 命令为亮绿 120");
-    assert_eq!(
-        buf[(5, 1)].bg,
-        Color::Indexed(22),
-        "add 命令顶部带同色系深绿底"
-    );
+    assert_eq!(buf[(5, 1)].fg, Color::Indexed(71), "add 命令为暗绿 71");
+    assert_eq!(buf[(5, 1)].bg, Color::Reset, "add 命令顶部不铺背景");
     assert!(buf[(5, 1)].modifier.contains(Modifier::BOLD));
     assert_eq!(buf[(5, 2)].symbol(), "a");
     assert_eq!(
         buf[(5, 2)].fg,
-        Color::Indexed(120),
-        "add 命令底部同为亮绿 120"
+        Color::Indexed(71),
+        "add 命令底部同为暗绿 71"
     );
-    assert_eq!(
-        buf[(5, 2)].bg,
-        Color::Indexed(22),
-        "add 命令底部同样带同色系深绿底"
-    );
+    assert_eq!(buf[(5, 2)].bg, Color::Reset, "add 命令底部同样不铺背景");
     assert_eq!(buf[(17, 1)].symbol(), "-", "--start 为 dim 标记");
     assert_eq!(buf[(17, 1)].bg, Color::Reset, "--start 不铺背景");
     assert!(buf[(17, 1)].modifier.contains(Modifier::DIM));
@@ -1026,7 +1018,6 @@ fn template_block_draws_status_colored_bar() {
 #[test]
 fn template_block_keeps_transparent_background() {
     let area = Rect::new(0, 0, 60, 5);
-    let cmd_cols = 5u16..5 + "bugTemplate".len() as u16;
     for text in [
         "&&& bugTemplate --start {title: }\n# Fix\n&&& bugTemplate --end",
         "&&& bugTemplate --start {title: }\n# Fix\n&&& bugTemplate --end in_progress",
@@ -1037,12 +1028,7 @@ fn template_block_keeps_transparent_background() {
         render(area, &mut buf, &editor, None);
         for y in 0..5 {
             for x in 0..area.width {
-                let expected = if (y == 1 || y == 3) && cmd_cols.contains(&x) {
-                    Color::Indexed(52)
-                } else {
-                    Color::Reset
-                };
-                assert_eq!(buf[(x, y)].bg, expected, "{text:?} ({x},{y})");
+                assert_eq!(buf[(x, y)].bg, Color::Reset, "{text:?} ({x},{y})");
             }
         }
     }

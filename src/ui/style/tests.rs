@@ -491,7 +491,7 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
     assert_eq!(markdown_refer_image().fg, Some(Color::LightMagenta));
     assert_eq!(markdown_short_ref().fg, Some(Color::Indexed(141)));
 
-    // 模板块预设字段标签：8 个字段各一种 ANSI/256 前景与同色系深底，两两不同、无 truecolor、不加粗。
+    // 模板块预设字段标签：8 个字段各一种 ANSI/256 前景、不铺背景、两两不同、无 truecolor、不加粗。
     let field_styles: Vec<Style> = TemplateFieldKind::ALL
         .into_iter()
         .map(template_field)
@@ -515,11 +515,7 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
             "预设字段标签不得使用 truecolor：{:?}",
             style.fg
         );
-        assert!(
-            !matches!(style.bg, Some(Color::Rgb(..))),
-            "预设字段标签背景不得使用 truecolor：{:?}",
-            style.bg
-        );
+        assert_eq!(style.bg, None, "预设字段标签不得铺背景色");
         assert!(
             !style.add_modifier.contains(Modifier::BOLD),
             "预设字段标签不得加粗"
@@ -529,13 +525,7 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
             matches!(fg, Color::Indexed(_)),
             "预设字段标签必须使用 256 色槽位：{fg:?}"
         );
-        let bg = style.bg.expect("预设字段标签必须有背景色");
-        assert!(
-            matches!(bg, Color::Indexed(_)),
-            "预设字段标签背景必须使用 256 色槽位：{bg:?}"
-        );
-        assert_ne!(fg, bg, "预设字段标签前景与背景不得相同");
-        // 结构符（`- ` 与 `:`/`：`）与字段名共用前景色，但不得铺背景或加粗。
+        // 结构符（`- ` 与 `:`/`：`）与字段名共用前景色，不铺背景、不加粗。
         let marker = template_field_marker(kind);
         assert_eq!(marker.fg, Some(fg), "结构符与字段名同前景色");
         assert_eq!(marker.bg, None, "结构符不得铺背景色");
@@ -551,86 +541,61 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
                 style.fg, other.fg,
                 "预设字段配色必须两两不同（第 {index} 项撞色）"
             );
-            assert_ne!(
-                style.bg, other.bg,
-                "预设字段背景配色必须两两不同（第 {index} 项撞色）"
-            );
         }
     }
 
-    // 模板块与补充块命令名：全部使用固定高对比 256 色前景 + 同色系深暗 256 色背景 + 加粗，无 truecolor。
+    // 模板块与补充块命令名：全部使用固定 256 色前景 + 加粗、不铺背景色，无 truecolor。
     let command_cases = [
         (
             "Add",
             template_command(Some(SlashCommandId::Add)),
-            Color::Indexed(120),
-            Color::Indexed(22),
+            Color::Indexed(71),
         ),
         (
             "Bug",
             template_command(Some(SlashCommandId::Bug)),
             Color::Indexed(210),
-            Color::Indexed(52),
         ),
         (
             "Refactor",
             template_command(Some(SlashCommandId::Refactor)),
             Color::Indexed(213),
-            Color::Indexed(53),
         ),
         (
             "Common",
             template_command(Some(SlashCommandId::Common)),
             Color::Indexed(75),
-            Color::Indexed(17),
         ),
         (
             "Style",
             template_command(Some(SlashCommandId::Style)),
             Color::Indexed(183),
-            Color::Indexed(54),
         ),
-        (
-            "Custom",
-            template_command(None),
-            Color::Indexed(159),
-            Color::Indexed(23),
-        ),
-        (
-            "Supple",
-            supple_command(),
-            Color::Indexed(219),
-            Color::Indexed(89),
-        ),
+        ("Custom", template_command(None), Color::Indexed(159)),
+        ("Supple", supple_command(), Color::Indexed(219)),
     ];
-    for (label, style, expected_fg, expected_bg) in command_cases {
+    for (label, style, expected_fg) in command_cases {
         assert_eq!(style.fg, Some(expected_fg), "{label} 命令前景");
-        assert_eq!(style.bg, Some(expected_bg), "{label} 命令背景");
+        assert_eq!(style.bg, None, "{label} 命令不铺背景");
         assert!(
             style.add_modifier.contains(Modifier::BOLD),
             "{label} 命令加粗"
         );
     }
 
-    // Refactor / 自定义 None / supple_command 三者必须互不撞色（前景和背景均不可相同）。
+    // Refactor / 自定义 None / supple_command 三者前景色必须互不撞色。
     let refactor = template_command(Some(SlashCommandId::Refactor));
     let custom = template_command(None);
     let supple = supple_command();
-    assert_ne!((refactor.fg, refactor.bg), (custom.fg, custom.bg));
-    assert_ne!((refactor.fg, refactor.bg), (supple.fg, supple.bg));
-    assert_ne!((custom.fg, custom.bg), (supple.fg, supple.bg));
     assert_ne!(refactor.fg, custom.fg);
     assert_ne!(refactor.fg, supple.fg);
     assert_ne!(custom.fg, supple.fg);
-    assert_ne!(refactor.bg, custom.bg);
-    assert_ne!(refactor.bg, supple.bg);
-    assert_ne!(custom.bg, supple.bg);
 
     // 两边独立：编辑侧不得出现 GitHub Dark 的任意 truecolor（含 fg 与 bg）；阅读侧不得回到 ANSI 槽位。
     let field_marker_styles = TemplateFieldKind::ALL
         .into_iter()
         .map(template_field_marker);
-    let command_styles = command_cases.into_iter().map(|(_, style, _, _)| style);
+    let command_styles = command_cases.into_iter().map(|(_, style, _)| style);
     let editor = [
         markdown_heading(),
         markdown_strong(),
@@ -891,58 +856,24 @@ fn lx_input_rule_uses_explicit_fg_muted_gray_without_dim() {
     assert!(!rule.add_modifier.contains(Modifier::DIM));
 }
 
-/// 将 ANSI-256 槽位（`16..=255`）换算为 sRGB 元组。
-fn indexed_256_rgb(color: Color) -> (u8, u8, u8) {
-    let Color::Indexed(index) = color else {
-        panic!("必须使用 Color::Indexed(16..=255)，实际 {color:?}");
-    };
-    match index {
-        16..=231 => {
-            const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
-            let offset = index - 16;
-            (
-                LEVELS[usize::from(offset / 36)],
-                LEVELS[usize::from((offset % 36) / 6)],
-                LEVELS[usize::from(offset % 6)],
-            )
-        }
-        232..=255 => {
-            let v = 8 + (index - 232) * 10;
-            (v, v, v)
-        }
-        0..=15 => panic!("不得使用受终端主题影响的 0..=15 槽位：{index}"),
-    }
-}
-
-fn relative_luminance((r, g, b): (u8, u8, u8)) -> f64 {
-    fn channel(c: u8) -> f64 {
-        let s = f64::from(c) / 255.0;
-        if s <= 0.03928 {
-            s / 12.92
-        } else {
-            ((s + 0.055) / 1.055).powf(2.4)
-        }
-    }
-    0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
-}
-
-fn wcag_contrast_ratio(fg: Color, bg: Color) -> f64 {
-    let l1 = relative_luminance(indexed_256_rgb(fg));
-    let l2 = relative_luminance(indexed_256_rgb(bg));
-    let (bright, dark) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
-    (bright + 0.05) / (dark + 0.05)
-}
-
 #[test]
-fn template_badges_and_fields_meet_wcag_aa_contrast() {
+fn template_commands_and_fields_have_transparent_background_and_ansi_256_fg() {
     for kind in TemplateFieldKind::ALL {
         let style = template_field(kind);
-        let fg = style.fg.expect("template_field fg");
-        let bg = style.bg.expect("template_field bg");
-        let ratio = wcag_contrast_ratio(fg, bg);
         assert!(
-            ratio >= 4.5,
-            "template_field({kind:?}) 对比度必须 >= 4.5:1，实际 {ratio:.2} ({fg:?} on {bg:?})"
+            matches!(style.fg, Some(Color::Indexed(16..=255))),
+            "template_field({kind:?}) 必须保留 ANSI-256 前景，实际 {:?}",
+            style.fg
+        );
+        assert_eq!(
+            style.bg, None,
+            "template_field({kind:?}) 不得铺背景色，实际 {:?}",
+            style.bg
+        );
+        assert_eq!(
+            template_field_marker(kind),
+            style,
+            "template_field_marker({kind:?}) 与字段名共享纯前景样式"
         );
     }
 
@@ -956,12 +887,19 @@ fn template_badges_and_fields_meet_wcag_aa_contrast() {
         ("Supple", supple_command()),
     ];
     for (label, style) in commands {
-        let fg = style.fg.expect("command fg");
-        let bg = style.bg.expect("command bg");
-        let ratio = wcag_contrast_ratio(fg, bg);
         assert!(
-            ratio >= 4.5,
-            "command({label}) 对比度必须 >= 4.5:1，实际 {ratio:.2} ({fg:?} on {bg:?})"
+            matches!(style.fg, Some(Color::Indexed(16..=255))),
+            "command({label}) 必须保留 ANSI-256 前景，实际 {:?}",
+            style.fg
+        );
+        assert_eq!(
+            style.bg, None,
+            "command({label}) 不得铺背景色，实际 {:?}",
+            style.bg
+        );
+        assert!(
+            style.add_modifier.contains(Modifier::BOLD),
+            "command({label}) 必须保持加粗"
         );
     }
 }

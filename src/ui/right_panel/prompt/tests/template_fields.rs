@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::paste::{FoldedKind, encode_pasted_kind};
 
 fn find_text_in_buffer(buf: &Buffer, area: Rect, needle: &str) -> (u16, u16) {
     for y in 0..area.height {
@@ -11,7 +12,7 @@ fn find_text_in_buffer(buf: &Buffer, area: Rect, needle: &str) -> (u16, u16) {
 }
 
 #[test]
-fn template_preset_fields_render_distinct_colors_without_bold() {
+fn template_preset_fields_render_distinct_colors_without_bold_or_bg() {
     let area = Rect::new(0, 0, 32, 16);
     let editor = prompt(
         32,
@@ -32,19 +33,19 @@ fn template_preset_fields_render_distinct_colors_without_bold() {
     );
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &editor, None);
-    // 8 个预设字段各有独立前景色与同色系深底：仅字段名铺底色，`- ` 与 `:` 保持同前景色且透明底，全段不加粗；
+    // 8 个预设字段各有独立前景色且整段（`- `、字段名、`:`）均不铺背景、不加粗；
     // 冒号后的空格与正文保持透明背景。
-    let expected: [(&str, Color, Color); 8] = [
-        ("Reference", Color::Indexed(116), Color::Indexed(23)),
-        ("Location", Color::Indexed(215), Color::Indexed(88)),
-        ("Description", Color::Indexed(111), Color::Indexed(17)),
-        ("Reproduction", Color::Indexed(203), Color::Indexed(52)),
-        ("Requirements", Color::Indexed(114), Color::Indexed(22)),
-        ("Expectations", Color::Indexed(222), Color::Indexed(58)),
-        ("Goal", Color::Indexed(175), Color::Indexed(53)),
-        ("Notes", Color::Indexed(183), Color::Indexed(54)),
+    let expected: [(&str, Color); 8] = [
+        ("Reference", Color::Indexed(116)),
+        ("Location", Color::Indexed(215)),
+        ("Description", Color::Indexed(111)),
+        ("Reproduction", Color::Indexed(203)),
+        ("Requirements", Color::Indexed(114)),
+        ("Expectations", Color::Indexed(222)),
+        ("Goal", Color::Indexed(175)),
+        ("Notes", Color::Indexed(183)),
     ];
-    for (name, fg, bg) in expected {
+    for (name, fg) in expected {
         let label = format!("- {name}:");
         let (x, y) = find_text_in_buffer(&buf, area, &label);
         let name_len = name.chars().count() as u16;
@@ -58,11 +59,15 @@ fn template_preset_fields_render_distinct_colors_without_bold() {
             assert_eq!(c.bg, Color::Reset, "{name} `- ` 不得铺背景色（row={y}）");
             assert!(!c.modifier.contains(Modifier::BOLD), "{name} 前缀不得加粗");
         }
-        // 字段名本身：前景色 + 同色系深底、不加粗。
+        // 字段名本身：独立前景色、不铺背景、不加粗。
         for dx in 0..name_len {
             let c = &buf[(x + 2 + dx, y)];
             assert_eq!(c.fg, fg, "{name} 字段名 col+={dx} 前景色（row={y}）");
-            assert_eq!(c.bg, bg, "{name} 字段名 col+={dx} 背景色（row={y}）");
+            assert_eq!(
+                c.bg,
+                Color::Reset,
+                "{name} 字段名 col+={dx} 不得铺背景色（row={y}）"
+            );
             assert!(
                 !c.modifier.contains(Modifier::BOLD),
                 "{name} 字段名 col+={dx} 不得加粗"
@@ -109,7 +114,7 @@ fn template_preset_fields_render_distinct_colors_without_bold() {
 }
 
 #[test]
-fn indented_preset_field_leaves_leading_spaces_transparent() {
+fn indented_preset_field_leaves_leading_spaces_and_name_transparent() {
     let area = Rect::new(0, 0, 32, 8);
     let editor = prompt(
         32,
@@ -138,13 +143,13 @@ fn indented_preset_field_leaves_leading_spaces_transparent() {
     assert_eq!(buf[(x + 3, y)].fg, Color::Indexed(116));
     assert_eq!(buf[(x + 3, y)].bg, Color::Reset);
 
-    // 仅 `Reference` 字段名本身铺深色背景。
+    // `Reference` 字段名保留独立前景色且不铺背景。
     let name_start = x + 4;
     let name_len = "Reference".chars().count() as u16;
     for dx in 0..name_len {
         let cell = &buf[(name_start + dx, y)];
         assert_eq!(cell.fg, Color::Indexed(116), "dx={dx}");
-        assert_eq!(cell.bg, Color::Indexed(23), "dx={dx}");
+        assert_eq!(cell.bg, Color::Reset, "dx={dx}");
     }
     // `:` 同前景色且不铺背景，冒号后的空格与正文保持透明背景。
     let colon_x = name_start + name_len;
@@ -156,7 +161,7 @@ fn indented_preset_field_leaves_leading_spaces_transparent() {
 }
 
 #[test]
-fn full_width_colon_template_field_keeps_bullet_and_colon_transparent() {
+fn full_width_colon_template_field_keeps_entire_label_transparent() {
     let area = Rect::new(0, 0, 32, 8);
     let editor = prompt(
         32,
@@ -177,7 +182,7 @@ fn full_width_colon_template_field_keeps_bullet_and_colon_transparent() {
     for dx in 0.."Notes".len() as u16 {
         let cell = &buf[(x + 2 + dx, y)];
         assert_eq!(cell.fg, Color::Indexed(183), "dx={dx}");
-        assert_eq!(cell.bg, Color::Indexed(54), "dx={dx}");
+        assert_eq!(cell.bg, Color::Reset, "dx={dx}");
     }
     let colon_x = x + 2 + "Notes".len() as u16;
     assert_eq!(buf[(colon_x, y)].symbol(), "：");
@@ -218,7 +223,7 @@ fn non_preset_field_and_nested_item_keep_list_bullet_without_bg() {
 }
 
 #[test]
-fn selection_over_template_field_preserves_fg_and_bg_with_reversed() {
+fn selection_over_template_field_preserves_fg_with_transparent_bg_and_reversed() {
     let area = Rect::new(0, 0, 32, 8);
     let editor = prompt(
         32,
@@ -233,14 +238,13 @@ fn selection_over_template_field_preserves_fg_and_bg_with_reversed() {
     render(area, &mut probe, &editor, None);
     let (x, y) = find_text_in_buffer(&probe, area, "- Requirements:");
     let label_len = "- Requirements:".chars().count() as u16;
-    let name_len = "Requirements".chars().count() as u16;
 
     // 选区覆盖整段 `- Requirements:`（行坐标即视觉行 y）。
     let sel = selection(&editor, (y, x), (y, x + label_len - 1));
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &editor, Some(&sel));
 
-    // `- ` 与 `:` 叠加 REVERSED 且仍不铺背景色；字段名叠加 REVERSED 且保留 fg/bg。
+    // 整段 `- Requirements:` 叠加 REVERSED，保留前景色且背景保持透明。
     for dx in 0..label_len {
         let cell = &buf[(x + dx, y)];
         assert!(
@@ -248,12 +252,7 @@ fn selection_over_template_field_preserves_fg_and_bg_with_reversed() {
             "col+={dx} 应叠加 REVERSED"
         );
         assert_eq!(cell.fg, Color::Indexed(114), "col+={dx} 保留前景");
-        let expected_bg = if (2..2 + name_len).contains(&dx) {
-            Color::Indexed(22)
-        } else {
-            Color::Reset
-        };
-        assert_eq!(cell.bg, expected_bg, "col+={dx} 保留原背景");
+        assert_eq!(cell.bg, Color::Reset, "col+={dx} 保持透明背景");
     }
     assert!(
         !buf[(x + label_len, y)]
@@ -264,48 +263,18 @@ fn selection_over_template_field_preserves_fg_and_bg_with_reversed() {
 }
 
 #[test]
-fn template_and_supple_commands_render_bg_on_both_start_and_end_lines() {
-    let cases: [(&str, &str, Color, Color); 7] = [
-        (
-            "&&&",
-            "addTemplate",
-            Color::Indexed(120),
-            Color::Indexed(22),
-        ),
-        (
-            "&&&",
-            "bugTemplate",
-            Color::Indexed(210),
-            Color::Indexed(52),
-        ),
-        (
-            "&&&",
-            "refactorTemplate",
-            Color::Indexed(213),
-            Color::Indexed(53),
-        ),
-        (
-            "&&&",
-            "commonTemplate",
-            Color::Indexed(75),
-            Color::Indexed(17),
-        ),
-        (
-            "&&&",
-            "styleTemplate",
-            Color::Indexed(183),
-            Color::Indexed(54),
-        ),
-        (
-            "&&&",
-            "customTemplate",
-            Color::Indexed(159),
-            Color::Indexed(23),
-        ),
-        ("+++", "supplement", Color::Indexed(219), Color::Indexed(89)),
+fn template_and_supple_commands_render_without_bg_on_both_start_and_end_lines() {
+    let cases: [(&str, &str, Color); 7] = [
+        ("&&&", "addTemplate", Color::Indexed(71)),
+        ("&&&", "bugTemplate", Color::Indexed(210)),
+        ("&&&", "refactorTemplate", Color::Indexed(213)),
+        ("&&&", "commonTemplate", Color::Indexed(75)),
+        ("&&&", "styleTemplate", Color::Indexed(183)),
+        ("&&&", "customTemplate", Color::Indexed(159)),
+        ("+++", "supplement", Color::Indexed(219)),
     ];
     let area = Rect::new(0, 0, 60, 6);
-    for (fence, command, fg, bg) in cases {
+    for (fence, command, fg) in cases {
         let doc = format!("{fence} {command} --start\nbody\n{fence} {command} --end");
         let editor = prompt(60, 6, &doc);
         let mut buf = Buffer::empty(area);
@@ -321,13 +290,13 @@ fn template_and_supple_commands_render_bg_on_both_start_and_end_lines() {
                     "{fence} {command} {label} col={x} 标记不铺底"
                 );
             }
-            // 命令名整段铺同色系深底并加粗。
+            // 命令名保留 256 色前景并加粗，不铺背景色。
             let cmd_start = 5u16;
             let cmd_len = command.chars().count() as u16;
             for dx in 0..cmd_len {
                 let cell = &buf[(cmd_start + dx, y)];
                 assert_eq!(cell.fg, fg, "{command} {label} dx={dx} 前景色");
-                assert_eq!(cell.bg, bg, "{command} {label} dx={dx} 背景色");
+                assert_eq!(cell.bg, Color::Reset, "{command} {label} dx={dx} 不铺背景");
                 assert!(
                     cell.modifier.contains(Modifier::BOLD),
                     "{command} {label} dx={dx} 加粗"
@@ -349,20 +318,18 @@ fn template_and_supple_commands_render_bg_on_both_start_and_end_lines() {
 }
 
 #[test]
-fn selection_over_template_and_supple_commands_preserves_fg_and_bg_with_reversed() {
+fn selection_over_template_and_supple_commands_preserves_fg_with_transparent_bg_and_reversed() {
     let area = Rect::new(0, 0, 60, 5);
-    for (doc, cmd, expected_fg, expected_bg) in [
+    for (doc, cmd, expected_fg) in [
         (
             "&&& addTemplate --start\n&&& addTemplate --end",
             "addTemplate",
-            Color::Indexed(120),
-            Color::Indexed(22),
+            Color::Indexed(71),
         ),
         (
             "+++ supplement --start\n+++ supplement --end",
             "supplement",
             Color::Indexed(219),
-            Color::Indexed(89),
         ),
     ] {
         let editor = prompt(60, 5, doc);
@@ -380,18 +347,16 @@ fn selection_over_template_and_supple_commands_preserves_fg_and_bg_with_reversed
                 cell.modifier.contains(Modifier::REVERSED),
                 "{cmd} col={x} 应叠加 REVERSED"
             );
+            assert_eq!(cell.bg, Color::Reset, "{cmd} col={x} 保持透明背景");
             if (cmd_start..cmd_start + cmd_len).contains(&x) {
                 assert_eq!(cell.fg, expected_fg, "{cmd} col={x} 保留前景");
-                assert_eq!(cell.bg, expected_bg, "{cmd} col={x} 保留背景");
-            } else {
-                assert_eq!(cell.bg, Color::Reset, "{cmd} col={x} 标记仍保持透明底");
             }
         }
     }
 }
 
 #[test]
-fn wrapped_template_field_and_command_keep_bar_hang_and_padding_transparent() {
+fn wrapped_template_field_and_command_keep_entire_block_transparent() {
     let area = Rect::new(0, 0, 18, 12);
     let editor = prompt(
         18,
@@ -413,14 +378,15 @@ fn wrapped_template_field_and_command_keep_bar_hang_and_padding_transparent() {
         next_row.contains("alpha"),
         "字段正文应软换行到下一行：{next_row:?}"
     );
-    // 左侧色条 `▎`（x=0）、续行悬挂缩进（x=1..=2）以及正文行尾空白均不得铺背景。
+    // 左侧色条 `▎`（x=0）、字段名、续行悬挂缩进（x=1..=2）以及正文行尾空白均不得铺背景。
     assert_eq!(buf[(0, fy)].bg, Color::Reset);
     assert_eq!(buf[(0, fy + 1)].bg, Color::Reset);
     assert_eq!(buf[(1, fy + 1)].symbol(), " ");
     assert_eq!(buf[(1, fy + 1)].bg, Color::Reset);
     assert_eq!(buf[(2, fy + 1)].symbol(), " ");
     assert_eq!(buf[(2, fy + 1)].bg, Color::Reset);
-    for x in 3..area.width {
+    for x in 0..area.width {
+        assert_eq!(buf[(x, fy)].bg, Color::Reset, "字段行 col={x} 不得铺背景");
         assert_eq!(
             buf[(x, fy + 1)].bg,
             Color::Reset,
@@ -429,7 +395,7 @@ fn wrapped_template_field_and_command_keep_bar_hang_and_padding_transparent() {
     }
 
     // 结束行 `&&& refactorTemplate --end`（宽 18，扣除色条 17 列，命令名自身发生软换行）
-    // 保持跨行命令名底色且不污染色条、`--end` 和行尾空白。
+    // 保留跨行命令名前景与加粗，但全行透明不铺底色。
     let (_, end_y1) = find_text_in_buffer(&buf, area, "&&& refactorTempl");
     let end_y2 = end_y1 + 1;
     let end_row2: String = (0..area.width).map(|x| buf[(x, end_y2)].symbol()).collect();
@@ -437,22 +403,23 @@ fn wrapped_template_field_and_command_keep_bar_hang_and_padding_transparent() {
         end_row2.contains("ate --end"),
         "命令名软换行续行应含 ate --end：{end_row2:?}"
     );
-    assert_eq!(buf[(0, end_y1)].bg, Color::Reset, "首行色条透明");
-    assert_eq!(buf[(0, end_y2)].bg, Color::Reset, "续行色条透明");
-    // 续行 `"ate"`（x=1..=3）保持 refactorTemplate 底色，之后 `" --end"` 及尾空白全部透明。
+    // 续行 `"ate"`（x=1..=3）保留 refactorTemplate 前景与加粗，但不铺背景色。
     for x in 1..4u16 {
+        let cell = &buf[(x, end_y2)];
         assert_eq!(
-            buf[(x, end_y2)].bg,
-            Color::Indexed(53),
-            "续行命令名残留部分 col={x} 保持深紫底"
+            cell.fg,
+            Color::Indexed(213),
+            "续行命令名 col={x} 保持亮粉前景"
         );
+        assert!(
+            cell.modifier.contains(Modifier::BOLD),
+            "续行命令名 col={x} 保持加粗"
+        );
+        assert_eq!(cell.bg, Color::Reset, "续行命令名 col={x} 不铺背景");
     }
-    for x in 4..area.width {
-        assert_eq!(
-            buf[(x, end_y2)].bg,
-            Color::Reset,
-            "续行 --end 及行尾空白 col={x} 不得铺背景"
-        );
+    for x in 0..area.width {
+        assert_eq!(buf[(x, end_y1)].bg, Color::Reset, "首行 col={x} 不铺背景");
+        assert_eq!(buf[(x, end_y2)].bg, Color::Reset, "续行 col={x} 不铺背景");
     }
 }
 
@@ -488,7 +455,7 @@ fn narrow_start_line_ellipsize_keeps_ellipsis_and_buttons_transparent() {
 }
 
 #[test]
-fn custom_supple_command_renders_supple_style_on_both_lines() {
+fn custom_supple_command_renders_supple_style_without_bg_on_both_lines() {
     let area = Rect::new(0, 0, 60, 6);
     let editor = prompt(
         60,
@@ -499,6 +466,7 @@ fn custom_supple_command_renders_supple_style_on_both_lines() {
     render(area, &mut buf, &editor, None);
 
     let expected = style::supple_command();
+    assert_eq!(expected.bg, None, "supple_command 不应配置背景色");
     let cmd_start = 5u16;
     let cmd_len = "customSupple".chars().count() as u16;
     for (label, y) in [("start", 1u16), ("end", 3u16)] {
@@ -506,7 +474,7 @@ fn custom_supple_command_renders_supple_style_on_both_lines() {
         for dx in 0..cmd_len {
             let cell = &buf[(cmd_start + dx, y)];
             assert_eq!(Some(cell.fg), expected.fg, "{label} dx={dx} fg");
-            assert_eq!(Some(cell.bg), expected.bg, "{label} dx={dx} bg");
+            assert_eq!(cell.bg, Color::Reset, "{label} dx={dx} bg 透明");
             assert!(
                 cell.modifier.contains(Modifier::BOLD),
                 "{label} dx={dx} BOLD"
@@ -523,4 +491,58 @@ fn custom_supple_command_renders_supple_style_on_both_lines() {
             "{label} --start/--end 透明"
         );
     }
+}
+
+#[test]
+fn template_block_removes_syntax_bg_while_keeping_pasted_chip_bg() {
+    let chip = encode_pasted_kind(FoldedKind::Code, "fn main() {}\nfn helper() {}");
+    let doc = format!(
+        concat!(
+            "&&& addTemplate --start\n",
+            "- Location: src/ui/style.rs\n",
+            "- Notes: {chip}\n",
+            "&&& addTemplate --end\n",
+            "+++ supplement --start\n",
+            "- Goal: transparent template syntax\n",
+            "+++ supplement --end",
+        ),
+        chip = chip,
+    );
+    let area = Rect::new(0, 0, 60, 14);
+    let editor = prompt(60, 14, &doc);
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &editor, None);
+
+    // 模板块命令、补充块命令与预设字段均保持各自前景色且透明底。
+    let (add_x, add_y) = find_text_in_buffer(&buf, area, "addTemplate");
+    for dx in 0.."addTemplate".len() as u16 {
+        assert_eq!(buf[(add_x + dx, add_y)].fg, Color::Indexed(71));
+        assert_eq!(buf[(add_x + dx, add_y)].bg, Color::Reset);
+    }
+    let (loc_x, loc_y) = find_text_in_buffer(&buf, area, "- Location:");
+    for dx in 0.."- Location:".len() as u16 {
+        assert_eq!(buf[(loc_x + dx, loc_y)].fg, Color::Indexed(215));
+        assert_eq!(buf[(loc_x + dx, loc_y)].bg, Color::Reset);
+    }
+    let (sup_x, sup_y) = find_text_in_buffer(&buf, area, "supplement");
+    for dx in 0.."supplement".len() as u16 {
+        assert_eq!(buf[(sup_x + dx, sup_y)].fg, Color::Indexed(219));
+        assert_eq!(buf[(sup_x + dx, sup_y)].bg, Color::Reset);
+    }
+    let (goal_x, goal_y) = find_text_in_buffer(&buf, area, "- Goal:");
+    for dx in 0.."- Goal:".len() as u16 {
+        assert_eq!(buf[(goal_x + dx, goal_y)].fg, Color::Indexed(175));
+        assert_eq!(buf[(goal_x + dx, goal_y)].bg, Color::Reset);
+    }
+
+    // 同块内的 `- Notes:` 自身无背景，但紧随其后的折叠代码粘贴芯片仍保留深青蓝底。
+    let (notes_x, notes_y) = find_text_in_buffer(&buf, area, "- Notes:");
+    for dx in 0.."- Notes:".len() as u16 {
+        assert_eq!(buf[(notes_x + dx, notes_y)].fg, Color::Indexed(183));
+        assert_eq!(buf[(notes_x + dx, notes_y)].bg, Color::Reset);
+    }
+    let (chip_x, chip_y) = find_text_in_buffer(&buf, area, "[Pasted code 2 lines]");
+    assert_eq!(chip_y, notes_y);
+    assert_eq!(buf[(chip_x, chip_y)].fg, Color::Cyan);
+    assert_eq!(buf[(chip_x, chip_y)].bg, Color::Indexed(23));
 }
