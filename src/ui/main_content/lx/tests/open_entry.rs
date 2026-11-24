@@ -260,11 +260,20 @@ fn running_process_card_is_clickable_without_an_open_row() {
     // 进程仍在跑：整卡可点（打开后台任务面板），但卡片里没有 `open` 入口行，
     // 只有末行的引导文字。
     let area = Rect::new(0, 0, 60, 20);
-    let lx = lx_with_command("call-1", 42);
+    let mut lx = lx_with_command("call-1", 42);
+    assert!(lx.chat.toggle_summary_group("msg-call-1", "call-1", 0, 1));
     let view = history_view(area, &lx, &mut PaneCache::default()).expect("历史区");
-    let cards =
+    let cards: Vec<_> =
         crate::ui::main_content::lx::history::layout(view.body, &lx, &mut PaneCache::default())
-            .cards;
+            .cards
+            .into_iter()
+            .filter(|card| {
+                matches!(
+                    card.kind,
+                    crate::ui::main_content::lx::history::CardKind::Tool { .. }
+                )
+            })
+            .collect();
     // 整张卡片一个点击面：打开后台任务面板。
     assert_eq!(cards.len(), 1, "运行中的卡片必须可点");
     let mut buf = Buffer::empty(area);
@@ -285,6 +294,7 @@ fn long_process_command_wraps_and_is_clickable() {
     // 长命令折行后确实有更多内容：内容区可点，点它切换折叠。
     let area = Rect::new(0, 0, 60, 20);
     let mut lx = lx_with_command("call-1", 42);
+    assert!(lx.chat.toggle_summary_group("msg-call-1", "call-1", 0, 1));
     if let AssistantStepView::Tool { call, .. } = &mut lx.chat.messages[0].steps[0]
         && let Some(crate::app::state::ToolDetailView::Command(view)) = call.detail.as_deref_mut()
     {
@@ -296,7 +306,15 @@ fn long_process_command_wraps_and_is_clickable() {
     let cards =
         crate::ui::main_content::lx::history::layout(view.body, &lx, &mut PaneCache::default())
             .cards;
-    let card = cards.first().expect("折行命令可展开，应有卡片");
+    let card = cards
+        .iter()
+        .find(|card| {
+            matches!(
+                card.kind,
+                crate::ui::main_content::lx::history::CardKind::Tool { .. }
+            )
+        })
+        .expect("折行命令可展开，应有卡片");
     let top_y = card
         .card
         .y

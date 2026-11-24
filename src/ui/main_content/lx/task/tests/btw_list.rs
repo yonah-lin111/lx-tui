@@ -391,6 +391,7 @@ fn btw_streaming_tool_step_breathes_like_main_history() {
         decode_ms: None,
         turn_context: None,
     });
+    assert!(thread.chat.toggle_summary_group("btw-a1", "call-btw", 0, 1));
     thread.rows_dirty = true;
 
     let area = Rect::new(0, 0, 80, 24);

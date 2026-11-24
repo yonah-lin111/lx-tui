@@ -81,49 +81,54 @@ fn consecutive_tool_steps_share_one_group_header() {
         }
         message.steps.push(step);
     }
-    let lx = lx_with(vec![message]);
+    let mut lx = lx_with(vec![message]);
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1", 0, 3));
     let area = Rect::new(0, 0, 60, 14);
     let computed = layout(area, &lx, &mut cache());
     assert_eq!(
-        computed.total_rows, 7,
-        "合并组只用一个组头，非末调用各带一行分隔"
+        computed.total_rows, 8,
+        "摘要头 + 合并组只用一个组头，非末调用各带一行分隔"
     );
-    assert_eq!(render_rows(area, &lx, 0), 7);
+    assert_eq!(render_rows(area, &lx, 0), 8);
 
     let mut buf = Buffer::empty(area);
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
-    let rows: Vec<String> = (0..7).map(|row| row_text(&buf, area, row)).collect();
-    assert!(rows[0].contains("3 calls"), "组头写调用数：{rows:?}");
-    assert!(rows[0].contains("1 failed"), "组头聚合失败：{rows:?}");
-    assert!(rows[0].contains("1 running"), "组头聚合运行中：{rows:?}");
+    let rows: Vec<String> = (0..8).map(|row| row_text(&buf, area, row)).collect();
     assert!(
-        rows[1].starts_with(text::agent::TREE_BRANCH),
+        rows[0].starts_with(text::agent::SUMMARY_EXPANDED_PREFIX),
+        "第 0 行为展开态摘要头：{rows:?}"
+    );
+    assert!(rows[1].contains("3 calls"), "组头写调用数：{rows:?}");
+    assert!(rows[1].contains("1 failed"), "组头聚合失败：{rows:?}");
+    assert!(rows[1].contains("1 running"), "组头聚合运行中：{rows:?}");
+    assert!(
+        rows[2].starts_with(text::agent::TREE_BRANCH),
         "非末调用用 ├─：{rows:?}"
     );
     assert!(
-        rows[1].contains("src/ui/style.rs:12-40 · 29 lines"),
+        rows[2].contains("src/ui/style.rs:12-40 · 29 lines"),
         "组内 read 仍带结果体行数：{rows:?}"
     );
     assert!(
-        rows[2].trim_end() == text::agent::TREE_BAR.trim_end(),
+        rows[3].trim_end() == text::agent::TREE_BAR.trim_end(),
         "首个调用后有一行分隔：{rows:?}"
     );
-    assert!(rows[3].contains("boom"), "{rows:?}");
+    assert!(rows[4].contains("boom"), "{rows:?}");
     assert_eq!(
-        Some(buf[(2, 3)].fg),
+        Some(buf[(2, 4)].fg),
         style::agent_fail().fg,
         "失败调用连接符染红"
     );
     assert_eq!(
-        buf[(5, 3)].fg,
+        buf[(5, 4)].fg,
         ratatui::style::Color::Reset,
         "错误正文保持正常前景色"
     );
     assert!(
-        rows[5].starts_with(text::agent::TREE_LEAF),
+        rows[6].starts_with(text::agent::TREE_LEAF),
         "末调用用 └─：{rows:?}"
     );
-    assert!(rows[6].trim().is_empty(), "末尾呼吸行：{rows:?}");
+    assert!(rows[7].trim().is_empty(), "末尾呼吸行：{rows:?}");
 }
 
 /// 合并后的命令组保留每个调用的退出状态，组头只出现一次动词。
@@ -133,7 +138,11 @@ fn command_group_keeps_each_exit_status_on_its_body() {
     for (position, id, code) in [(1, 0, 0), (2, 1, 1)] {
         message.steps.push(command_step(position, id, code));
     }
-    let lx = lx_with(vec![message]);
+    let mut lx = lx_with(vec![message]);
+    assert!(
+        lx.chat
+            .toggle_summary_group("assistant-1", "call-cmd-1", 0, 2)
+    );
     let area = Rect::new(0, 0, 70, 12);
     let text = rendered_text(&lx, area);
     assert_eq!(
@@ -160,11 +169,16 @@ fn search_group_aggregates_matches_and_keeps_each_status() {
     for (position, matches) in [(1, 3), (2, 2)] {
         message.steps.push(search_step(position, matches));
     }
-    let lx = lx_with(vec![message]);
+    let mut lx = lx_with(vec![message]);
+    assert!(
+        lx.chat
+            .toggle_summary_group("assistant-1", "call-search-1", 0, 2)
+    );
     let area = Rect::new(0, 0, 80, 10);
     let text = rendered_text(&lx, area);
+    let body_text: String = text.lines().skip(1).collect::<Vec<_>>().join("\n");
     assert_eq!(
-        text.matches(text::agent::VERB_TOOL_SEARCH).count(),
+        body_text.matches(text::agent::VERB_TOOL_SEARCH).count(),
         1,
         "组头只出现一次 Search：{text}"
     );
@@ -295,7 +309,8 @@ fn narrow_single_root_group_keeps_tree_but_blank_separator() {
     let mut message = message("assistant", "complete", Vec::new());
     message.steps.push(read_step(1, ToolStatus::Completed));
     message.steps.push(read_step(2, ToolStatus::Completed));
-    let lx = lx_with(vec![message]);
+    let mut lx = lx_with(vec![message]);
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1", 0, 2));
     let area = Rect::new(0, 0, 7, 20);
     let mut pane_cache = cache();
     let snapshot = pane_cache.snapshot(super::content_rect(area).width, &lx);
@@ -351,7 +366,11 @@ fn write_stdin_groups_by_display_verb() {
         InteractionAction::SendInput,
         "cargo test",
     ));
-    let lx = lx_with(vec![message]);
+    let mut lx = lx_with(vec![message]);
+    assert!(
+        lx.chat
+            .toggle_summary_group("assistant-1", "call-stdin-1", 0, 3)
+    );
     let area = Rect::new(0, 0, 80, 16);
     let text = rendered_text(&lx, area);
     assert_eq!(
@@ -587,48 +606,56 @@ fn web_search_group_nests_results_under_each_query() {
         "crossterm",
         "https://crates.io/crates/crossterm",
     ));
-    let lx = lx_with(vec![message]);
+    let mut lx = lx_with(vec![message]);
+    assert!(
+        lx.chat
+            .toggle_summary_group("assistant-1", "call-ws-1", 0, 2)
+    );
     let area = Rect::new(0, 0, 80, 16);
     let text = rendered_text(&lx, area);
     let lines: Vec<&str> = text.lines().collect();
-    assert!(lines[0].contains("Web search") && lines[0].contains("2 calls"));
     assert!(
-        lines[1].starts_with(text::agent::TREE_BRANCH)
-            && lines[1].contains("\"ratatui rust tui\"")
-            && lines[1].contains("exa"),
+        lines[0].starts_with(text::agent::SUMMARY_EXPANDED_PREFIX),
+        "第 0 行为展开态摘要头：{lines:?}"
+    );
+    assert!(lines[1].contains("Web search") && lines[1].contains("2 calls"));
+    assert!(
+        lines[2].starts_with(text::agent::TREE_BRANCH)
+            && lines[2].contains("\"ratatui rust tui\"")
+            && lines[2].contains("exa"),
         "第一调用查询行用 ├─：{lines:?}"
     );
     assert!(
-        lines[2].starts_with(text::agent::TREE_NESTED_BRANCH_LEAF)
-            && lines[2].contains("Title: Ratatui"),
+        lines[3].starts_with(text::agent::TREE_NESTED_BRANCH_LEAF)
+            && lines[3].contains("Title: Ratatui"),
         "第一调用结果首行缩进为二级 └─：{lines:?}"
     );
     assert!(
-        lines[3].starts_with(text::agent::TREE_NESTED_BRANCH_PAD)
-            && lines[3].contains("https://ratatui.rs/"),
+        lines[4].starts_with(text::agent::TREE_NESTED_BRANCH_PAD)
+            && lines[4].contains("https://ratatui.rs/"),
         "第一调用结果续行保留外层竖线：{lines:?}"
     );
     assert!(
-        lines[5].starts_with(text::agent::TREE_NESTED_BRANCH_PAD) && lines[5].contains("more line"),
+        lines[6].starts_with(text::agent::TREE_NESTED_BRANCH_PAD) && lines[6].contains("more line"),
         "第一调用折叠提示保留外层竖线：{lines:?}"
     );
     assert!(
-        lines[6].trim_end() == text::agent::TREE_BAR.trim_end(),
+        lines[7].trim_end() == text::agent::TREE_BAR.trim_end(),
         "两调用之间有一行分隔：{lines:?}"
     );
     assert!(
-        lines[7].starts_with(text::agent::TREE_LEAF)
-            && lines[7].contains("\"crossterm rust terminal\""),
+        lines[8].starts_with(text::agent::TREE_LEAF)
+            && lines[8].contains("\"crossterm rust terminal\""),
         "第二调用查询行用 └─ 收口：{lines:?}"
     );
     assert!(
-        lines[8].starts_with(text::agent::TREE_NESTED_LEAF_LEAF)
-            && lines[8].contains("Title: crossterm"),
+        lines[9].starts_with(text::agent::TREE_NESTED_LEAF_LEAF)
+            && lines[9].contains("Title: crossterm"),
         "第二调用结果首行缩进为二级 └─：{lines:?}"
     );
     assert!(
-        lines[9].starts_with(text::agent::TREE_NESTED_LEAF_PAD)
-            && lines[9].contains("https://crates.io/crates/crossterm"),
+        lines[10].starts_with(text::agent::TREE_NESTED_LEAF_PAD)
+            && lines[10].contains("https://crates.io/crates/crossterm"),
         "第二调用结果续行外层留白：{lines:?}"
     );
     assert_eq!(
@@ -651,8 +678,12 @@ fn grouped_child_nodes_wrap_at_nested_width_without_clipping() {
     let mut message = message("assistant", "complete", Vec::new());
     message.steps.push(cmd1);
     message.steps.push(cmd2);
-    let lx = lx_with(vec![message]);
-    let area = Rect::new(0, 0, 22, 12);
+    let mut lx = lx_with(vec![message]);
+    assert!(
+        lx.chat
+            .toggle_summary_group("assistant-1", "call-cmd-1", 0, 2)
+    );
+    let area = Rect::new(0, 0, 22, 14);
     let text = rendered_text(&lx, area);
     assert!(
         text.contains("ABCDEFGHIJKLM") && text.contains("\n  │     N"),
@@ -721,38 +752,46 @@ fn adjacent_mcp_calls_merge_into_one_identity_group() {
         5,
         "{\"count\": 2}",
     ));
-    let lx = lx_with(vec![message]);
+    let mut lx = lx_with(vec![message]);
+    assert!(
+        lx.chat
+            .toggle_summary_group("assistant-1", "call-mcp-1", 0, 2)
+    );
     let area = Rect::new(0, 0, 70, 12);
     let text = rendered_text(&lx, area);
     let lines: Vec<&str> = text.lines().collect();
     assert!(
-        lines[0].contains(text::agent::VERB_MCP) && lines[0].contains("2 calls"),
+        lines[0].starts_with(text::agent::SUMMARY_EXPANDED_PREFIX),
+        "第 0 行为展开态摘要头：{lines:?}"
+    );
+    assert!(
+        lines[1].contains(text::agent::VERB_MCP) && lines[1].contains("2 calls"),
         "不同 MCP 工具也进同一个 MCP 组：{lines:?}"
     );
     assert!(
-        lines[1].starts_with(text::agent::TREE_BRANCH)
-            && lines[1].contains("codebase-memory-mcp")
-            && lines[1].contains("4ms"),
+        lines[2].starts_with(text::agent::TREE_BRANCH)
+            && lines[2].contains("codebase-memory-mcp")
+            && lines[2].contains("4ms"),
         "server 是一级分支并承载耗时：{lines:?}"
     );
     assert!(
-        lines[2].starts_with(text::agent::TREE_NESTED_BRANCH_LEAF)
-            && lines[2].contains("list_projects"),
+        lines[3].starts_with(text::agent::TREE_NESTED_BRANCH_LEAF)
+            && lines[3].contains("list_projects"),
         "tool 缩进为二级叶子：{lines:?}"
     );
     assert!(
-        lines[3].trim_end() == text::agent::TREE_BAR.trim_end(),
+        lines[4].trim_end() == text::agent::TREE_BAR.trim_end(),
         "调用体之间有一行 │ 分隔：{lines:?}"
     );
     assert!(
-        lines[4].starts_with(text::agent::TREE_LEAF)
-            && lines[4].contains("codegraph")
-            && lines[4].contains("5ms"),
+        lines[5].starts_with(text::agent::TREE_LEAF)
+            && lines[5].contains("codegraph")
+            && lines[5].contains("5ms"),
         "末调用 server 用一级 └─ 收口：{lines:?}"
     );
     assert!(
-        lines[5].starts_with(text::agent::TREE_NESTED_LEAF_LEAF)
-            && lines[5].contains("codegraph_explore"),
+        lines[6].starts_with(text::agent::TREE_NESTED_LEAF_LEAF)
+            && lines[6].contains("codegraph_explore"),
         "末调用 tool 缩进为二级叶子：{lines:?}"
     );
     assert!(
@@ -858,12 +897,13 @@ fn appending_same_tool_updates_previous_leaf_connector_to_branch() {
     message.steps.push(read_step(1, ToolStatus::Completed));
     message.steps.push(read_step(2, ToolStatus::Completed));
     let mut lx = lx_with(vec![message]);
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1", 0, 2));
     let mut cache = cache();
 
     let mut grid = Grid::new(area);
     let rows_two = render(&mut grid, area, &lx, 0, &mut cache);
-    assert_eq!(rows_two, 5);
-    let second_before: String = (0..area.width).map(|x| grid.cell(x, 3).ch).collect();
+    assert_eq!(rows_two, 6);
+    let second_before: String = (0..area.width).map(|x| grid.cell(x, 4).ch).collect();
     assert!(
         second_before.starts_with(text::agent::TREE_LEAF),
         "追加前第 2 个调用是 └─：{second_before:?}"
@@ -874,9 +914,9 @@ fn appending_same_tool_updates_previous_leaf_connector_to_branch() {
         .push(read_step(3, ToolStatus::Running));
     let mut grid = Grid::new(area);
     let rows_three = render(&mut grid, area, &lx, 0, &mut cache);
-    assert_eq!(rows_three, 7);
-    let second_after: String = (0..area.width).map(|x| grid.cell(x, 3).ch).collect();
-    let third_after: String = (0..area.width).map(|x| grid.cell(x, 5).ch).collect();
+    assert_eq!(rows_three, 8);
+    let second_after: String = (0..area.width).map(|x| grid.cell(x, 4).ch).collect();
+    let third_after: String = (0..area.width).map(|x| grid.cell(x, 6).ch).collect();
     assert!(
         second_after.starts_with(text::agent::TREE_BRANCH),
         "追加后原末项必须从 └─ 更新为 ├─：{second_after:?}"
