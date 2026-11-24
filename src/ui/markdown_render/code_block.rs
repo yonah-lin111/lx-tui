@@ -300,6 +300,44 @@ fn strip_indent_and_cr(line: &str) -> &str {
     body.strip_suffix('\r').unwrap_or(body)
 }
 
+/// 缩进代码块：收集连续 4 空格缩进行。
+pub(super) fn indented_code(
+    source: &[&str],
+    start: usize,
+    width: Option<usize>,
+    block_index: usize,
+    code_chrome: bool,
+    min_indent: usize,
+    lines: &mut Vec<MdLine>,
+) -> usize {
+    let mut index = start;
+    let mut body = Vec::new();
+    while index < source.len()
+        && (is_indented_code(source[index], min_indent) || source[index].trim().is_empty())
+    {
+        if source[index].trim().is_empty() {
+            // 段内空行保留，但行尾空行不追加。
+            if index + 1 < source.len() && is_indented_code(source[index + 1], min_indent) {
+                body.push("");
+                index += 1;
+                continue;
+            }
+            break;
+        }
+        // 去掉 4 空格缩进。
+        body.push(source[index].strip_prefix("    ").unwrap_or(source[index]));
+        index += 1;
+    }
+    if code_chrome {
+        lines.push(top_border_line(width));
+        lines.push(header_line("", block_index, width));
+    }
+    for line in &body {
+        render_code_line(line, None, code_chrome, lines);
+    }
+    index
+}
+
 /// 按与 [`super::render_blocks_stateful`] 相同的块扫描顺序，提取第 `target_index` 个
 /// 代码块（围栏或 4 空格缩进代码块）的原始未折行代码正文；与当前解析器口径一致，
 /// 反引号围栏按 opener 长度闭合，不额外支持 `~~~` 围栏。
@@ -348,6 +386,16 @@ pub fn extract_code_block(source: &str, target_index: usize) -> Option<String> {
         super::update_list_context(&mut list_state, item.as_ref(), line);
         let min_indent = super::list_code_min_indent(&list_state);
         if let Some(ticks) = super::fence_ticks(line) {
+            let lang = line.trim().trim_start_matches('`').trim();
+            if let Some(unwrapped) =
+                super::diagram::try_unwrap_fenced_diagram(&source_lines, index, ticks, lang)
+            {
+                super::clear_list_context(&mut list_state);
+                list_state.prev_block = Some(super::PrevBlock::Diagram);
+                list_state.saw_blank_line = false;
+                index = unwrapped.next_index;
+                continue;
+            }
             list_state.prev_block = Some(super::PrevBlock::CodeBlock);
             list_state.saw_blank_line = false;
             open_fence = true;
@@ -424,6 +472,16 @@ pub fn extract_code_block(source: &str, target_index: usize) -> Option<String> {
             list_state.saw_blank_line = false;
             index += 1;
             continue;
+        }
+        if super::diagram::starts_box_frame_block(&source_lines, index) {
+            let box_end = super::diagram::collect_box_frame_block(&source_lines, index);
+            if box_end.saturating_sub(index) >= 2 {
+                super::clear_list_context(&mut list_state);
+                list_state.prev_block = Some(super::PrevBlock::Diagram);
+                list_state.saw_blank_line = false;
+                index = box_end;
+                continue;
+            }
         }
         list_state.prev_block = Some(super::PrevBlock::Paragraph {
             in_list: !list_state.list_indents.is_empty(),

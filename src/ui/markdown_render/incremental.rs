@@ -155,6 +155,23 @@ fn safe_line_count(lines: &[&str], state: &ParserState) -> usize {
         update_list_context(&mut local_state, item.as_ref(), line);
         let min_indent = list_code_min_indent(&local_state);
         if let Some(ticks) = fence_ticks(line) {
+            let lang = line.trim().trim_start_matches('`').trim();
+            let has_closing = lines[index + 1..]
+                .iter()
+                .any(|next| fence_ticks(next).is_some_and(|t| t >= ticks));
+            if has_closing {
+                if let Some(unwrapped) =
+                    diagram::try_unwrap_fenced_diagram(lines, index, ticks, lang)
+                {
+                    clear_list_context(&mut local_state);
+                    local_state.prev_block = Some(PrevBlock::Diagram);
+                    local_state.saw_blank_line = false;
+                    index = unwrapped.next_index;
+                    continue;
+                }
+            } else if diagram::is_pending_diagram_fence(lines, index, lang) {
+                return index;
+            }
             in_fence = true;
             open_ticks = ticks;
             local_state.prev_block = Some(PrevBlock::CodeBlock);
@@ -219,6 +236,19 @@ fn safe_line_count(lines: &[&str], state: &ParserState) -> usize {
             local_state.saw_blank_line = false;
             index += 1;
             continue;
+        }
+        if diagram::starts_box_frame_block(lines, index) {
+            let end = diagram::collect_box_frame_block(lines, index);
+            if end == lines.len() {
+                return index;
+            }
+            if end.saturating_sub(index) >= 2 {
+                clear_list_context(&mut local_state);
+                local_state.prev_block = Some(PrevBlock::Diagram);
+                local_state.saw_blank_line = false;
+                index = end;
+                continue;
+            }
         }
         local_state.prev_block = Some(PrevBlock::Paragraph {
             in_list: !local_state.list_indents.is_empty(),

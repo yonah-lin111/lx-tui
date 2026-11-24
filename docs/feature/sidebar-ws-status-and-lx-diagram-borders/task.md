@@ -74,7 +74,7 @@
     - 强化 `### Logic chains and flow diagrams` 与 `### Layout sketches`：明确禁止任何 Markdown 代码围栏（含 ```` ``` ```` / ```` ```text ````），要求矩形精确闭合、禁用混用 ASCII `|`、避免在对齐框内使用宽窄不确定的特殊符号（优先 ASCII 令牌）。
     - 验证提示词大小（≤ 12 KiB / 首段 ≤ 2000 UTF-16）与全英文约束单测通过。
 
-- [ ] **3.2 重构 `diagram` 模块：围栏拆壳判定 + 两阶段边框闭合 + 边框弱化灰描边**
+- [x] **3.2 重构 `diagram` 模块：围栏拆壳判定 + 两阶段边框闭合 + 边框弱化灰描边**
   - 文件：`src/ui/markdown_render/diagram/mod.rs`（由 `diagram.rs` 迁为目录模块以容纳 `tests.rs`）
   - 内容：
     - 实现 `is_diagram_fence_lang`、`is_diagram_block`、`try_unwrap_fenced_diagram`。
@@ -86,14 +86,14 @@
       4. 框线字符使用 `style::md_read_rule()`（`#7d8590`）、框内正文保持 `style::text()` 且不做行内 Markdown 折叠。
     - 实现 `render_unwrapped_diagram` 与 `render_box_frame_block`。
 
-- [ ] **3.3 三路扫描器接入（渲染 + 复制序号 + 增量流式等价）**
+- [x] **3.3 三路扫描器接入（渲染 + 复制序号 + 增量流式等价）**
   - 文件：`src/ui/markdown_render.rs`、`src/ui/markdown_render/code_block.rs`、`src/ui/markdown_render/incremental.rs`
   - 内容：
     - `markdown_render.rs`：`PrevBlock` 新增 `Diagram`（与前后顶层块间隔 1 行空行）；围栏分支先走 `diagram::try_unwrap_fenced_diagram`；裸框图连续行批量走 `diagram::render_box_frame_block`（确认文件总行数 `< 1000`）。
     - `code_block.rs`：`extract_code_block` 同步调用 `diagram::try_unwrap_fenced_diagram` 跳过拆壳图表，不递增 `current_block`，保证 `[❐]` 按钮序号严格同步。
     - `incremental.rs`：`safe_line_count` 对未闭合候选图表围栏（前 4 行含图表特征或不足 4 行）与未闭合裸框图块暂留活跃尾部，长普通裸围栏（≥ 4 行无图表特征）正常固化，确保增量与全量逐行等价。
 
-- [ ] **3.4 Phase 3 单元测试与回归更新**
+- [x] **3.4 Phase 3 单元测试与回归更新**
   - 文件：`src/ui/markdown_render/diagram/tests.rs` [新增]、`src/ui/markdown_render/code_block/tests.rs`、`src/ui/markdown_render/incremental/tests.rs`
   - 内容：
     - 用 `sess-18ead8f4dab974f8-0` Turn 5 Layout A/B/C 真实内容做端到端回归测试（验证拆壳、58 列完全闭合、边框弱化灰 + 正文默认色）。

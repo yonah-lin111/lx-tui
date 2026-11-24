@@ -1,0 +1,352 @@
+//! 字符图表围栏自动拆壳、两阶段闭合对齐、边框着色与流式等价性单测。
+
+use crate::ui::markdown_render::{
+    CodeLineKind, IncrementalMarkdownState, MdLine, display_width, extract_code_block,
+    render_wrapped_code_blocks,
+};
+use crate::ui::style;
+
+use super::{is_box_border_char, is_diagram_fence_lang};
+
+fn assert_incremental_matches_full(source: &str, width: u16) {
+    let mut state = IncrementalMarkdownState::default();
+    let mut boundaries: Vec<usize> = source.char_indices().map(|(idx, _)| idx).collect();
+    boundaries.push(source.len());
+    for end in boundaries {
+        let piece = &source[..end];
+        let (prefix, _, tail) = state.update(piece, width);
+        let mut got: Vec<MdLine> = (*prefix).clone();
+        got.extend(tail);
+        assert_eq!(
+            got,
+            render_wrapped_code_blocks(piece, width),
+            "width={width} 前缀在第 {end} 字节处与全量渲染不一致"
+        );
+    }
+}
+
+fn assert_border_and_text_styles(line: &MdLine) {
+    for (text, span_style) in &line.spans {
+        let all_border = text.chars().all(is_box_border_char);
+        let none_border = text.chars().all(|ch| !is_box_border_char(ch));
+        assert!(
+            all_border || none_border,
+            "span 不应混杂框线与正文：{text:?}"
+        );
+        if all_border {
+            assert_eq!(
+                *span_style,
+                style::md_read_rule(),
+                "框线字符样式应为 md_read_rule：{text:?}"
+            );
+        } else {
+            assert_eq!(
+                *span_style,
+                style::text(),
+                "框内正文样式应为 text：{text:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn turn5_layout_a_fenced_regression_unwraps_and_closes_to_58_cols() {
+    // 真实会话 `sess-18ead8f4dab974f8-0` Turn 5 Layout A：
+    // 14 行外包裸 ``` 围栏，其中第 6 行与第 13 行为 57 列、其余 12 行为 58 列。
+    let layout_a = [
+        "```",
+        "┌────────────────────────────────────────────────────────┐",
+        "│  lx Admin                                 [⚙]  [User]  │",
+        "├────────────────────────────────────────────────────────┤",
+        "│  Dashboard   │  Users                  [Export] [+ New]│",
+        "│  Users     ◀ │  ┌──────────────────────────────────┐   │",
+        "│  Roles       │  │ [Search email     ] [All v] [⟳] │   │",
+        "│  Audit Logs  │  ├────────────┬─────────┬───────┬───┤   │",
+        "│  Settings    │  │ Name       │ Role    │ State │Op │   │",
+        "│              │  ├────────────┼─────────┼───────┼───┤   │",
+        "│              │  │ Ada        │ Admin   │ Active│[E]│   │",
+        "│              │  │ Bob        │ Viewer  │ Idle  │[E]│   │",
+        "│              │  └────────────┴─────────┴───────┴───┘   │",
+        "│              │  1–20 of 348                   [◀] [▶] │",
+        "└──────────────┴─────────────────────────────────────────┘",
+        "```",
+    ]
+    .join("\n");
+
+    let lines = render_wrapped_code_blocks(&layout_a, 80);
+    assert_eq!(lines.len(), 14, "拆壳后应恰好输出 14 行：{lines:?}");
+    assert!(
+        lines.iter().all(|line| line.code.is_none()),
+        "拆壳后不得带任何代码块 chrome：{lines:?}"
+    );
+    for (idx, line) in lines.iter().enumerate() {
+        assert_eq!(
+            line.width(),
+            58,
+            "第 {} 行列宽应闭合为 58：{:?}",
+            idx + 1,
+            line.text()
+        );
+        assert_border_and_text_styles(line);
+    }
+    assert_eq!(
+        lines[5].text(),
+        "│  Roles       │  │ [Search email     ] [All v] [⟳]  │   │",
+        "第 6 行内嵌子框缺失的 1 列应由 Pass 1 补在内框右竖线前，外框 58 列同步保持闭合"
+    );
+    assert_eq!(
+        lines[12].text(),
+        "│              │  1–20 of 348                   [◀] [▶]  │",
+        "第 13 行缺失的 1 列应由 Pass 2 补在外框右竖线前"
+    );
+    assert_eq!(extract_code_block(&layout_a, 0), None);
+}
+
+#[test]
+fn fenced_diagram_languages_unwrap_while_real_code_and_plain_logs_stay_code_blocks() {
+    for lang in [
+        "",
+        "text",
+        "TEXT",
+        "plaintext",
+        "plain",
+        "txt",
+        "ascii",
+        "diagram",
+        "box",
+        "wireframe",
+        "layout",
+        "flowchart",
+        "flow",
+        "art",
+    ] {
+        assert!(is_diagram_fence_lang(lang), "lang={lang}");
+        let src = format!("```{lang}\n┌────┐\n│ ok │\n└────┘\n```");
+        let lines = render_wrapped_code_blocks(&src, 60);
+        assert!(
+            lines.iter().all(|line| line.code.is_none()),
+            "lang={lang} 应自动拆壳：{lines:?}"
+        );
+        assert_eq!(extract_code_block(&src, 0), None);
+    }
+
+    // 真实编程语言即使内部字符串含框线字符，也绝不拆壳。
+    for lang in ["rust", "ts", "json", "python", "bash"] {
+        assert!(!is_diagram_fence_lang(lang), "lang={lang}");
+        let src = format!("```{lang}\nlet s = \"┌────┐\\n│ ok │\\n└────┘\";\n```");
+        let lines = render_wrapped_code_blocks(&src, 60);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.code == Some(CodeLineKind::Body)),
+            "真实语言 `{lang}` 不得被拆壳"
+        );
+        assert!(extract_code_block(&src, 0).is_some());
+    }
+
+    // 裸 ``` 或 ```text 中的普通日志/列表不得被误拆壳。
+    let plain_log = [
+        "```text",
+        "2026-11-24 INFO server started",
+        "2026-11-24 INFO retry -> fallback",
+        "2026-11-24 INFO ready",
+        "```",
+    ]
+    .join("\n");
+    let log_lines = render_wrapped_code_blocks(&plain_log, 60);
+    assert!(
+        log_lines
+            .iter()
+            .any(|line| matches!(line.code, Some(CodeLineKind::Header { block_index: 0, .. }))),
+        "普通日志必须保留代码块头部与复制按钮"
+    );
+    assert_eq!(
+        extract_code_block(&plain_log, 0).as_deref(),
+        Some(
+            "2026-11-24 INFO server started\n2026-11-24 INFO retry -> fallback\n2026-11-24 INFO ready"
+        )
+    );
+}
+
+#[test]
+fn unwrapped_diagram_before_real_rust_block_keeps_copy_button_index_zero() {
+    let src = [
+        "```",
+        "┌──────┐",
+        "│ View │",
+        "└──────┘",
+        "```",
+        "",
+        "```rust",
+        "fn main() {",
+        "    println!(\"hello\");",
+        "}",
+        "```",
+    ]
+    .join("\n");
+
+    let rendered = render_wrapped_code_blocks(&src, 60);
+    let headers: Vec<usize> = rendered
+        .iter()
+        .filter_map(|line| match line.code {
+            Some(CodeLineKind::Header { block_index, .. }) => Some(block_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(headers, vec![0], "拆壳图表后首个真实代码块序号应为 0");
+    assert_eq!(
+        extract_code_block(&src, 0).as_deref(),
+        Some("fn main() {\n    println!(\"hello\");\n}")
+    );
+    assert_eq!(extract_code_block(&src, 1), None);
+}
+
+#[test]
+fn box_normalization_fixes_missing_right_bar_ascii_pipe_nested_box_cjk_and_title() {
+    // 1. 缺失右侧 `│` + 误写 ASCII `|` + 标题顶边拉长。
+    let messy = [
+        "┌Panel──┐",
+        "│ alpha",
+        "│ beta  |",
+        "│ 中文宽字符 │",
+        "└───────┘",
+    ]
+    .join("\n");
+    let messy_lines = render_wrapped_code_blocks(&messy, 60);
+    let expected_w = display_width("│ 中文宽字符 │");
+    assert_eq!(expected_w, 14);
+    assert_eq!(
+        messy_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec![
+            "┌Panel───────┐",
+            "│ alpha      │",
+            "│ beta       │",
+            "│ 中文宽字符 │",
+            "└────────────┘",
+        ]
+    );
+    for line in &messy_lines {
+        assert_eq!(line.width(), expected_w);
+        assert_border_and_text_styles(line);
+    }
+
+    // 2. 嵌套子框某行短 2 列（即使外框已用尾部空格凑齐），Pass 1 优先闭合子框。
+    let nested = [
+        "┌──────────────────┐",
+        "│ ┌──────────┐     │",
+        "│ │ inner  │       │",
+        "│ └──────────┘     │",
+        "└──────────────────┘",
+    ]
+    .join("\n");
+    let nested_lines = render_wrapped_code_blocks(&nested, 60);
+    assert_eq!(
+        nested_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec![
+            "┌──────────────────┐",
+            "│ ┌──────────┐     │",
+            "│ │ inner    │     │",
+            "│ └──────────┘     │",
+            "└──────────────────┘",
+        ]
+    );
+    for line in &nested_lines {
+        assert_eq!(line.width(), 20);
+        assert_border_and_text_styles(line);
+    }
+
+    // 3. 双线框与圆角框同样正确补齐与分色。
+    let double_box = "╔══╗\n║ hello ║\n╚══╝";
+    let double_lines = render_wrapped_code_blocks(double_box, 60);
+    assert_eq!(
+        double_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec!["╔═══════╗", "║ hello ║", "╚═══════╝"]
+    );
+    for line in &double_lines {
+        assert_border_and_text_styles(line);
+    }
+}
+
+#[test]
+fn fenced_flow_diagram_unwraps_without_code_chrome_preserving_indents() {
+    let src = [
+        "```",
+        "Step 1: validate input -> write DB",
+        "  │",
+        "  ▼",
+        "Step 2 (choose one)",
+        "  ├─> [when valid] save state -> emit Saved",
+        "  └─> [when invalid] show error -> keep open",
+        "```",
+    ]
+    .join("\n");
+    let lines = render_wrapped_code_blocks(&src, 80);
+    assert!(
+        lines.iter().all(|line| line.code.is_none()),
+        "围栏流图应自动拆壳：{lines:?}"
+    );
+    assert_eq!(
+        lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec![
+            "Step 1: validate input -> write DB",
+            "  │",
+            "  ▼",
+            "Step 2 (choose one)",
+            "  ├─> [when valid] save state -> emit Saved",
+            "  └─> [when invalid] show error -> keep open",
+        ]
+    );
+    assert_eq!(extract_code_block(&src, 0), None);
+}
+
+#[test]
+fn streaming_incremental_matches_full_render_for_fenced_and_bare_diagrams() {
+    let mixed = [
+        "Intro paragraph.",
+        "",
+        "```",
+        "┌─────────┐",
+        "│ Header",
+        "│ body  |",
+        "└─────────┘",
+        "```",
+        "",
+        "```text",
+        "2026-11-24 line 1",
+        "2026-11-24 line 2",
+        "2026-11-24 line 3",
+        "2026-11-24 line 4",
+        "2026-11-24 line 5",
+        "```",
+        "",
+        "```",
+        "┌─────────┐",
+        "plain line 1",
+        "plain line 2",
+        "plain line 3",
+        "plain line 4",
+        "plain line 5",
+        "```",
+        "",
+        "┌Title┐",
+        "│ wide content row │",
+        "└─────┘",
+        "",
+        "```rust",
+        "let x = 1;",
+        "```",
+        "",
+        "Tail.",
+    ]
+    .join("\n");
+
+    for width in [80u16, 32] {
+        assert_incremental_matches_full(&mixed, width);
+    }
+
+    // 未闭合图表围栏与未闭合裸框图在流式末尾也必须逐字等价。
+    let open_fenced = "Intro\n\n```\n┌────┐\n│ hi\n";
+    let open_bare = "Intro\n\n┌────┐\n│ hi\n";
+    assert_incremental_matches_full(open_fenced, 40);
+    assert_incremental_matches_full(open_bare, 40);
+}
