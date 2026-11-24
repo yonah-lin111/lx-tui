@@ -23,6 +23,12 @@ pub use executable::find_executable;
 mod mcp_process;
 pub use mcp_process::mcp_command;
 
+mod process_group;
+pub use process_group::{configure_isolated_process_group, force_kill_process_group};
+pub use process_group::{
+    force_kill_process_group_pid, terminate_process_group as terminate_process_group_pid,
+};
+
 mod lock;
 pub use lock::{FileGuard, PathGuards, lock_paths, try_lock_named, try_lock_session};
 
