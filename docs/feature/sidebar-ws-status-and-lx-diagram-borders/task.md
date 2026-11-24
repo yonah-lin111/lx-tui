@@ -67,7 +67,7 @@
 
 ### Phase 3：`lx` 字符图表去围栏、边框自动闭合对齐、弱化灰描边与提示词强化
 
-- [ ] **3.1 系统提示词强化与版本递增**
+- [x] **3.1 系统提示词强化与版本递增**
   - 文件：`src/chat/prompt.rs`、`src/chat/prompt/tests.rs`
   - 内容：
     - `PROMPT_VERSION` 从 `"lx-19"` 递增为 `"lx-20"`。

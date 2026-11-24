@@ -22,7 +22,7 @@ fn facts() -> EnvironmentFacts {
 #[test]
 fn agent_name_is_wired_into_the_prompt() {
     assert_eq!(AGENT_NAME, "lx");
-    assert_eq!(PROMPT_VERSION, "lx-19");
+    assert_eq!(PROMPT_VERSION, "lx-20");
     assert!(
         LX_SYSTEM_PROMPT.starts_with(&format!("You are {AGENT_NAME},")),
         "提示首行必须由 AGENT_NAME 生成：{:.60}",
@@ -125,7 +125,12 @@ fn prompt_documents_arrow_chains_and_layout_sketches() {
         "### Logic chains and flow diagrams",
         "### Layout sketches",
         "`->` chains",
-        "never wrap them in Markdown fenced code blocks",
+        "NEVER wrap them in Markdown code fences (not even ``` or ```text)",
+        "NEVER wrap in ``` fences",
+        "Close every row cleanly to the exact same column width",
+        "never mix ASCII `|` with `│`",
+        "avoid ambiguous-width symbols",
+        "`[+]`, `[v]`, `[x]`, `[ ]`, `[R]`",
         "`├─>`, `└─>`",
         "never solid triangles",
         "2-space trunk indent",
@@ -146,11 +151,14 @@ fn prompt_documents_arrow_chains_and_layout_sketches() {
             "提示缺少表达格式规则 `{needle}`"
         );
     }
+    assert!(!LX_SYSTEM_PROMPT.contains('►'), "提示不得包含实心三角示例");
+    assert!(
+        !LX_SYSTEM_PROMPT
+            .lines()
+            .any(|line| line.trim_start().starts_with("```")),
+        "提示不得包含围栏代码块示例"
+    );
     for forbidden in ["►", "```"] {
-        assert!(
-            !LX_SYSTEM_PROMPT.contains(forbidden),
-            "提示不得包含实心三角或围栏代码块示例 `{forbidden}`"
-        );
         assert!(
             !BTW_SYSTEM_PROMPT.contains(forbidden),
             "BTW 提示不得包含实心三角或围栏代码块示例 `{forbidden}`"
