@@ -5,7 +5,7 @@
 - **设计文档**：`docs/feature/lx-tool-summary-collapse/design.md`
 - **任务文档**：`docs/feature/lx-tool-summary-collapse/task.md`
 - **验证日期**：2026-11-24
-- **端到端验证测试文件**（全新编写，不与 `history/tool_summary/tests.rs` 及 `history/tests/tool_summary.rs` 重复）：`src/event/tests/lx_tool_summary.rs`（872 行，共 9 个完整事件循环与数据库回放测试）
+- **端到端验证测试文件**（全新编写，不与 `history/tool_summary/tests.rs` 及 `history/tests/tool_summary.rs` 重复）：`src/event/tests/lx_tool_summary.rs`（1277 行，共 10 个完整事件循环与数据库回放测试）
 - **实机 CLI 会话验证**：使用新工作区编译产物 `./target/debug/lx-tui exec` + 默认模型 `provider-alq374/cbcn/deepseek-v4.1-flash#medium` 创建持久化会话 `sess-18eaf305c3196f30-1`
 
 ---
@@ -203,16 +203,32 @@
   3. 执行 `./target/debug/lx-tui session show sess-18eaf305c3196f30-1 --tools --thinking --json` 检查隔离开发库中落盘的会话消息、工具调用与结果 JSON 结构。
 - **期望结果**：
   1. 自动解析默认模型并创建新持久化会话（返回 `session id`），退出码为 0。
-  2. 助手在单条回复消息中依次调用 `read`、`search`、`exec_command` 并准确返回 `SUMMARY_GROUP_SLOT_BASE = (usize::MAX / 8) * 3`、`SUMMARY_EXPANDED_PREFIX = "« "` 及当前分支名 `feat/lx-tool-summary-collapse`。
+  2. 助手在单条回复消息中依次调用 `read`、`search`、`exec_command` 并准确返回 `SUMMARY_GROUP_SLOT_BASE = (usize::MAX / 8) * 3`、`SUMMARY_EXPANDED_PREFIX` 定义（执行该历史会话时为 `"▾ "`，后续按用户审阅在 `11614b2b` 更新为 `"« "`）及当前分支名 `feat/lx-tool-summary-collapse`。
   3. 持久化记录格式完整、兼容 `view_message_of` 回放（在 TUI 中打开 `/resume` 加载该会话 `sess-18eaf305c3196f30-1` 时，3 次相邻工具调用折叠为单行 `» Read 1 file, searched for 1 pattern, ran 1 shell command`）。
 - **实测结果**：**PASS**
   - 默认模型：`provider-alq374/cbcn/deepseek-v4.1-flash#medium`
   - 新建会话 ID：`sess-18eaf305c3196f30-1`（落盘于 worktree 隔离开发库，不影响主库）
   - 真实落盘工具序列（已由 `session show --tools --thinking --json` 核实）：
     1. `read`: `src/ui/main_content/lx/history/cache.rs` → `completed`（686 lines）
-    2. `search`: `SUMMARY_EXPANDED_PREFIX` in `src` → `completed`（7 matches）
+    2. `search`: `SUMMARY_EXPANDED_PREFIX` in `src` → `completed`（当时命中 7 matches）
     3. `exec_command`: `git rev-parse --abbrev-ref HEAD` → `completed`（exit 0，输出 `feat/lx-tool-summary-collapse`）
   - 消耗用量：`57,964 tokens`（in 57,609 · cached 30,976 · out 355），工作区 `git status` 保持干净。
+
+---
+
+### V-11：多屏非跟随态滚动锚点防跳动 + 展开期流式追加后收起清理内层 `Thought`（Review 修复后新增）
+
+- **对应验证用例**：`event::tests::lx_tool_summary::v10_multi_screen_non_follow_anchor_and_streaming_collapse_e2e`
+- **输入内容**：
+  - **Part A**：在 Main、`/tasks` Agents、`/tasks` BTW 三个视图均构造超出一屏的历史消息（`total_rows > visible + 1`），滚轮回滚至中部（`follow == false`、`scroll > 0`），视口内呈现可折叠摘要行。
+  - **Part B**：展开摘要组 `[Thought(0), Tool(1)]` 并手动展开 `Thought(0)` 后，模拟流式在尾部追加 `Thought(2)`（手动展开）+ `Tool(3)`。
+- **验证步骤**：
+  1. Part A：在三视图下通过真实鼠标 `Down` + `Up` 展开并再次收起可见摘要行，每步重绘后核查 `scroll` 与摘要头屏幕行号。
+  2. Part B：流式追加后点击顶行 `«` 收起整组，校验 `thinking_toggled` 与画面行数。
+- **期望结果**：
+  1. Part A：三视图下 `scroll` 均不跳回第 0 行，摘要头锚定在原屏幕行不抖动。
+  2. Part B：实时重算区间的 `toggle_summary_group` 同时清空 `Thought(0)` 与新增 `Thought(2)` 的 `thinking_toggled`，整组干净收起为 1 行。
+- **实测结果**：**PASS**（`v10_multi_screen_non_follow_anchor_and_streaming_collapse_e2e ... ok`）。
 
 ---
 
@@ -225,14 +241,17 @@
 
 ---
 
-## 4. Option I（`» ` 2 列折叠前缀）变更后复验记录
+## 4. Review 修复（P1–P3）与符号终版（`» ` / `« `）全项复验记录
 
-用户确认采用 **Option I**（折叠态行首 `» ` / 展开态行首 `« `，与 `● ` / `■ ` 保持 2 列左槽位对齐）后，对代码、单测、端到端测试及规范文档完成同步更新并全项复验：
+完成 `review.md` 全部 P1–P3 修复（提交 `12284f69`、`e099c749`、`0ac9a0ef`、`a1ee579f`）后，在 `.worktrees/lx-tool-summary-collapse` 执行完整校验：
 
 | 验证命令（`.worktrees/lx-tool-summary-collapse`） | 结果 |
 | --- | --- |
-| `cargo fmt && cargo fmt --check` | 通过（0 差异） |
+| `cargo fmt --check` | 通过（0 差异） |
 | `cargo clippy --all-targets -- -D warnings` | 通过（0 errors，0 clippy warnings） |
+| `cargo test --lib app::state::lx::chat` | **101 passed, 0 failed** |
+| `cargo test --lib app::update::chat` | **606 passed, 0 failed** |
 | `cargo test --lib ui::text::agent` | **11 passed, 0 failed** |
-| `cargo test --lib ui::main_content::lx` | **870 passed, 0 failed**（5 ignored） |
-| `cargo test --lib event::tests::lx_tool_summary` | **9 passed, 0 failed** |
+| `cargo test --lib ui::main_content::lx` | **875 passed, 0 failed**（5 ignored） |
+| `cargo test --lib event::tests::lx_tool_summary` | **10 passed, 0 failed** |
+| `cargo build --bin lx-tui` | 通过（0 errors，已用最新代码重编二进制） |
