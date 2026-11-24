@@ -255,3 +255,21 @@
 | `cargo test --lib ui::main_content::lx` | **875 passed, 0 failed**（5 ignored） |
 | `cargo test --lib event::tests::lx_tool_summary` | **10 passed, 0 failed** |
 | `cargo build --bin lx-tui` | 通过（0 errors，已用最新代码重编二进制） |
+
+---
+
+## 5. 合并后主工作区复验记录
+
+- **合并提交**：`add02069`（`--no-ff` 合并 `feat/lx-tool-summary-collapse` 至 `dev`，无冲突）。
+- **清理**：临时工作区 `.worktrees/lx-tool-summary-collapse`、特性分支及其隔离开发库 `~/.lx-t-dev/db/worktrees/lx-tool-summary-collapse-51ba8e7d/` 已删除；`git worktree list` 仅剩主 checkout。
+- **文档同步**：`design.md` / `task.md` 状态与合并记录更新提交为 `fed8324e`。
+
+| 验证命令（主工作区 `dev`） | 结果 |
+| --- | --- |
+| `cargo fmt --check` | 通过（0 差异） |
+| `cargo clippy --all-targets -- -D warnings` | 通过（0 errors；仅 `src/main.rs` 多 target 的既有 Cargo 警告） |
+| `cargo test`（全量） | **lib: 6929 passed, 0 failed, 6 ignored**；全部集成测试通过 |
+| `cargo build --bin lx-tui` | 通过（0 errors） |
+
+> 合并后全量测试发现 3 个 `event::tests::workspace_history::*` 用例因既有 active-workspace 持久化（`cd3d7938` 起 `Persistence::pump` 会把测试进程 cwd 写入 `workspace` 表）而失败，与本特性无关；已用 `dafdfe35` 将测试夹具初始工作区指向夹具自身的历史路径修复，全量测试恢复绿色。
+
