@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use super::{
-    MdLine, ParserState, PrevBlock, clear_list_context, diagram, fence_ticks, heading,
+    MdLine, ParserState, PrevBlock, clear_list_context, code_block, diagram, fence_ticks, heading,
     is_indented_code, is_rule, list_code_min_indent, list_depth, list_item, md_bytes,
     render_blocks_stateful, update_list_context, wrap_md_line,
 };
@@ -189,7 +189,7 @@ fn safe_line_count(lines: &[&str], state: &ParserState) -> usize {
             index += 1;
             continue;
         }
-        if diagram::can_start_indented_code(local_state.prev_block, local_state.saw_blank_line)
+        if code_block::can_start_indented_code(local_state.prev_block, local_state.saw_blank_line)
             && is_indented_code(line, min_indent)
         {
             match indented_block_end(lines, index, min_indent) {

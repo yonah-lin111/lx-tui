@@ -11,7 +11,7 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::ui::{style, text};
 
-use super::{MdLine, display_width, highlight, is_indented_code, list_item};
+use super::{MdLine, PrevBlock, display_width, highlight, is_indented_code, list_item};
 
 /// 无语言标记或 4 空格缩进代码块的默认语言标签。
 pub const DEFAULT_CODE_LANG: &str = "text";
@@ -151,7 +151,7 @@ const TAB_WIDTH: usize = 4;
 
 /// 把代码行中不能直接落格的字符转换为可见文本：`\t` 按 4 列制表位展开，
 /// 其余控制字符（`\r`、`\x1b` 等）替换为空格，避免 ratatui 的 cell_width panic。
-fn sanitize_code_line(line: &str) -> Cow<'_, str> {
+pub(super) fn sanitize_code_line(line: &str) -> Cow<'_, str> {
     if !line
         .chars()
         .any(|ch| ch == '\t' || ch.is_control() || ch.width().unwrap_or(0) == 0)
@@ -289,6 +289,11 @@ fn clip_width(text: &str, max_width: usize) -> String {
     out
 }
 
+/// CommonMark §4.4：缩进代码块不得在无空行间隔的情况下直接打断段落（`Paragraph`）。
+pub(super) fn can_start_indented_code(prev_block: Option<PrevBlock>, saw_blank_line: bool) -> bool {
+    saw_blank_line || !matches!(prev_block, Some(PrevBlock::Paragraph { .. }))
+}
+
 /// 收集复制用的原始代码行：去掉行尾 `\r`，避免 CRLF 源把 `\r` 带进剪贴板。
 fn push_code_line<'a>(lines: &mut Vec<&'a str>, line: &'a str) {
     lines.push(line.strip_suffix('\r').unwrap_or(line));
@@ -414,7 +419,7 @@ pub fn extract_code_block(source: &str, target_index: usize) -> Option<String> {
             index += 1;
             continue;
         }
-        if super::diagram::can_start_indented_code(list_state.prev_block, list_state.saw_blank_line)
+        if can_start_indented_code(list_state.prev_block, list_state.saw_blank_line)
             && is_indented_code(line, min_indent)
         {
             list_state.prev_block = Some(super::PrevBlock::CodeBlock);

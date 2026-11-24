@@ -1,9 +1,11 @@
 //! `ask` 面板几何与绘制：无边框、70% 高度上限与滚动、描述完整折行、预览置底、
 //! 原地 Other 输入与 Submit 汇总回顾。
 
+use super::super::grid::Grid;
 use super::*;
 use crate::app::state::RequestKey;
 use crate::chat::tools::ask::{AskOption, AskQuestion};
+use crate::ui::style;
 
 fn key() -> RequestKey {
     RequestKey {
@@ -762,10 +764,14 @@ fn cursor_cell_never_lands_on_footer_and_drag_cell_clamps_to_other_bounds() {
     // 手动设置显式视口，使 Other 只有 line: 0 落在列表底行，line: 1（光标所在行）在视口外。
     let lay = computed(&lx, area);
     let visible = usize::from(lay.options.height);
-    let other0_idx = rows_model(lx.ask.as_ref().expect("ask"), lay.row_width)
-        .iter()
-        .position(|kind| matches!(kind, RowKind::Other { line: 0 }))
-        .expect("other0");
+    let other0_idx = rows_model(
+        lx.ask.as_ref().expect("ask"),
+        lay.row_width,
+        lay.preview_lines.len(),
+    )
+    .iter()
+    .position(|kind| matches!(kind, RowKind::Other { line: 0 }))
+    .expect("other0");
     let start = (other0_idx + 1).saturating_sub(visible);
     lx.ask.as_mut().expect("ask").viewport = Some(start);
     let lay = computed(&lx, area);
@@ -903,5 +909,51 @@ fn preview_fenced_diagram_strips_fence_lines_in_rows_model_and_grid() {
         grid.cell(preview_rows[1].rect.x + 3, preview_rows[1].rect.y)
             .style,
         style::md_read_rule()
+    );
+}
+
+#[test]
+fn ask_layout_caches_preview_lines_once_and_skips_confirm_step() {
+    let mut lx = lx_with(vec![
+        question(
+            "layout",
+            false,
+            vec![
+                option("box", "preview", Some("┌──┐\n│\tx│\n└──┘")),
+                option("plain", "no preview", None),
+            ],
+        ),
+        question("theme", false, vec![option("dark", "d", None)]),
+    ]);
+    let area = surface(60, 24);
+    let lay = computed(&lx, area);
+    assert_eq!(
+        lay.preview_lines
+            .iter()
+            .map(MdLine::text)
+            .collect::<Vec<_>>(),
+        vec!["┌────┐", "│   x│", "└────┘"],
+        "AskLayout::compute 应在布局阶段一次性缓存渲染后的预览行"
+    );
+    let grid = paint(&lx, area);
+    let first_preview = lay
+        .rows
+        .iter()
+        .find(|row| matches!(row.kind, RowKind::PreviewLine(0)))
+        .expect("preview row 0");
+    assert!(
+        row_text(&grid, area, first_preview.rect.y).contains("┌────┐"),
+        "绘制阶段应直接消费缓存的 preview_lines"
+    );
+
+    {
+        let ask = lx.ask.as_mut().expect("ask");
+        assert!(ask.goto_tab(2));
+        assert!(ask.is_confirm());
+    }
+    let confirm_lay = computed(&lx, area);
+    assert!(
+        confirm_lay.preview_lines.is_empty(),
+        "Submit 汇总页不应缓存 preview_lines"
     );
 }

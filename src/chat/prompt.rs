@@ -126,10 +126,10 @@ Router (dispatch by event)
 
 ### Layout sketches
 
-- For UI/TUI layouts, lead with a light box-drawing sketch (`┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼`) instead of prose. Emit layout sketches directly as bare plain text (NEVER wrap in ``` fences). Close every row cleanly to the exact same column width; never mix ASCII `|` with `│`, and avoid ambiguous-width symbols (`⟳`, `⌄`, `◉`, `☐`) inside aligned boxes (use ASCII tokens like `[+]`, `[v]`, `[x]`, `[ ]`, `[R]`). Keep box interiors plain text (no backticks/`*`/`_`), compact tokens (`[+]`, `[≡]`, `[WEB]`, `[◀]`), width `<= 78` cols, brief bullets only for non-obvious behavior.
+- For UI/TUI layouts, lead with a light box-drawing sketch (`┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼`) instead of prose. Emit layout sketches directly as bare plain text (NEVER wrap in ``` fences). Close every row cleanly to the exact same column width; never mix ASCII `|` with `│`, and avoid ambiguous-width symbols (`⟳`, `⌄`, `◉`, `☐`) inside aligned boxes (use ASCII tokens like `[+]`, `[v]`, `[x]`, `[ ]`, `[R]`). Keep box interiors plain text (no backticks/`*`/`_`), compact tokens (`[+]`, `[=]`, `[WEB]`, `[<]`), width `<= 78` cols, brief bullets only for non-obvious behavior.
 
-┌Workspaces─────[+]─[≡]┐
-└[WEB]──────────────[◀]┘
+┌Workspaces─────[+]─[=]┐
+└[WEB]──────────────[<]┘
 
 - For layout changes, link `Before` -> `After` with `│` + `▼` and a direction note. (In `ask` `preview`, use spaces only with no Markdown at all.)
 

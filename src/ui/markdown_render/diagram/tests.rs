@@ -386,7 +386,7 @@ fn render_preview_diagram_expands_tabs_and_preserves_plain_lines_and_empty_input
     let inside_lines = render_preview_diagram(inside_tab);
     assert_eq!(
         inside_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
-        vec!["┌─────┐", "│    x│", "└─────┘"]
+        vec!["┌────┐", "│   x│", "└────┘"]
     );
     for line in &inside_lines {
         assert_border_and_text_styles(line);
@@ -418,4 +418,236 @@ fn render_preview_diagram_expands_tabs_and_preserves_plain_lines_and_empty_input
 
     assert_eq!(render_preview_diagram("").len(), 1);
     assert_eq!(render_preview_diagram("   \n  ").len(), 2);
+}
+
+#[test]
+fn bare_box_with_empty_vertical_bars_matches_full_render_incrementally() {
+    let cases = [
+        "┌──────┐\n│\nplain\n└──────┘\n",
+        "┌──────┐\n│ foo\n│\nplain\n└──────┘\n",
+        "┌──────┐\n│\n│\n└──────┘\n",
+        "┌──────┐\n│ foo\n\nplain\n└──────┘\n",
+        "┌──────┐\n│\n│ foo\nplain\n└──────┘\n",
+        "╔══════╗\n║\nplain\n╚══════╝\n",
+    ];
+    for case in cases {
+        for width in [80u16, 32, 16] {
+            assert_incremental_matches_full(case, width);
+        }
+    }
+
+    // `│` 后紧跟普通文本 `plain` 时不得跨行拉入后续 `└──────┘`。
+    let split_lines = render_wrapped_code_blocks("┌──────┐\n│\nplain\n└──────┘\n", 80);
+    assert_eq!(
+        split_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec!["┌──────┐", "│", "plain", "└──────┘"]
+    );
+
+    // 连续空竖线后紧跟底边时整体闭合为 8 列框图。
+    let closed_lines = render_wrapped_code_blocks("┌──────┐\n│\n│\n└──────┘\n", 80);
+    assert_eq!(
+        closed_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec!["┌──────┐", "│      │", "│      │", "└──────┘"]
+    );
+    for line in &closed_lines {
+        assert_border_and_text_styles(line);
+    }
+}
+
+#[test]
+fn tree_and_code_branch_literals_stay_code_blocks_while_parallel_and_elongated_flows_unwrap() {
+    // 1. 含 `│` 隔行的 `tree` 目录树必须保留完整代码块 chrome 与 `[❐]`。
+    let tree_src = ["```", "project/", "├─ src/", "│", "└─ Cargo.toml", "```"].join("\n");
+    let tree_lines = render_wrapped_code_blocks(&tree_src, 60);
+    assert!(
+        tree_lines
+            .iter()
+            .any(|line| matches!(line.code, Some(CodeLineKind::Header { block_index: 0, .. }))),
+        "`tree` 目录树不得被误拆壳：{tree_lines:?}"
+    );
+    assert!(extract_code_block(&tree_src, 0).is_some());
+
+    // 2. 无语言围栏中包含 `"├─>"` 字符串字面量的代码不得被误拆壳。
+    let code_src = [
+        "```",
+        "fn is_branch(s: &str) -> bool {",
+        "    s.contains(\"├─>\")",
+        "}",
+        "```",
+    ]
+    .join("\n");
+    let code_lines = render_wrapped_code_blocks(&code_src, 60);
+    assert!(
+        code_lines
+            .iter()
+            .any(|line| matches!(line.code, Some(CodeLineKind::Header { block_index: 0, .. }))),
+        "含 `\"├─>\"` 字面量的无语言代码不得被误拆壳：{code_lines:?}"
+    );
+    assert!(extract_code_block(&code_src, 0).is_some());
+
+    // 3. 以 `▼`/`▲` 开头的普通说明文本不得按流图拆壳。
+    let prose_src = [
+        "```text",
+        "▼ Details",
+        "Click to expand",
+        "▲ Collapse",
+        "```",
+    ]
+    .join("\n");
+    let prose_lines = render_wrapped_code_blocks(&prose_src, 60);
+    assert!(
+        prose_lines
+            .iter()
+            .any(|line| matches!(line.code, Some(CodeLineKind::Header { block_index: 0, .. }))),
+        "含 `▼`/`▲` 的普通说明不得被误拆壳：{prose_lines:?}"
+    );
+
+    // 4. 并行双竖柱 + 加长分支箭头流图必须正确拆壳。
+    let parallel_src = [
+        "```",
+        "A          B",
+        "│          │",
+        "├───> C    └───> D",
+        "```",
+    ]
+    .join("\n");
+    let parallel_lines = render_wrapped_code_blocks(&parallel_src, 60);
+    assert!(
+        parallel_lines.iter().all(|line| line.code.is_none()),
+        "并行竖柱与加长分支箭头流图应自动拆壳：{parallel_lines:?}"
+    );
+    assert_eq!(
+        parallel_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec!["A          B", "│          │", "├───> C    └───> D"]
+    );
+    assert_eq!(extract_code_block(&parallel_src, 0), None);
+
+    // 5. 常规顺序流图与分支流图继续正常拆壳。
+    for flow in [
+        "```\nStep A\n│\n▼\nStep B\n```",
+        "```\nStep A\n├─> Branch 1\n└─> Branch 2\n```",
+    ] {
+        let lines = render_wrapped_code_blocks(flow, 60);
+        assert!(
+            lines.iter().all(|line| line.code.is_none()),
+            "常规流图应正常拆壳：{flow} -> {lines:?}"
+        );
+        assert_eq!(extract_code_block(flow, 0), None);
+    }
+}
+
+#[test]
+fn chat_history_unwrapped_and_bare_diagrams_sanitize_tabs_and_control_chars() {
+    // 1. 拆壳围栏框图里的 `\t` 按 4 列制表位对齐，`\x1b` 转为空格。
+    let fenced = "```text\n┌──┐\n│\tx\x1b│\n└──┘\n```";
+    let fenced_lines = render_wrapped_code_blocks(fenced, 60);
+    assert_eq!(
+        fenced_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec!["┌─────┐", "│   x │", "└─────┘"]
+    );
+    for line in &fenced_lines {
+        assert!(!line.text().chars().any(|ch| ch == '\t' || ch.is_control()));
+        assert_border_and_text_styles(line);
+    }
+
+    // 2. 聊天区裸框图里的 `\t` 与 `\x1b` 同样净化与对齐。
+    let bare = "┌──┐\n│\tx\x1b│\n└──┘";
+    let bare_lines = render_wrapped_code_blocks(bare, 60);
+    assert_eq!(
+        bare_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec!["┌─────┐", "│   x │", "└─────┘"]
+    );
+    for line in &bare_lines {
+        assert!(!line.text().chars().any(|ch| ch == '\t' || ch.is_control()));
+        assert_border_and_text_styles(line);
+    }
+
+    // 3. 拆壳纯文本流图正文里的 `\t` 与 `\x1b` 同样展开并净化。
+    let flow = "```\nStep 1\t->\tStep 2\n  │\n  ▼\nDone\x1b!\n```";
+    let flow_lines = render_wrapped_code_blocks(flow, 60);
+    assert_eq!(
+        flow_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec!["Step 1  ->  Step 2", "  │", "  ▼", "Done !"]
+    );
+    for line in &flow_lines {
+        assert!(!line.text().chars().any(|ch| ch == '\t' || ch.is_control()));
+    }
+}
+
+#[test]
+fn pass1_aligns_left_column_and_side_by_side_inner_boxes() {
+    // 1. 左侧嵌套子框 + 右侧分栏 `│ side`。
+    let left_col = [
+        "┌─────────────────┐",
+        "│ ┌────┐ │ side   │",
+        "│ │ a │  │ side   │",
+        "│ └────┘ │ side   │",
+        "└─────────────────┘",
+    ]
+    .join("\n");
+    let left_lines = render_wrapped_code_blocks(&left_col, 60);
+    assert_eq!(
+        left_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec![
+            "┌─────────────────┐",
+            "│ ┌────┐ │ side   │",
+            "│ │ a  │ │ side   │",
+            "│ └────┘ │ side   │",
+            "└─────────────────┘",
+        ]
+    );
+    for line in &left_lines {
+        assert_eq!(line.width(), 19);
+        assert_border_and_text_styles(line);
+    }
+
+    // 2. 并排两个嵌套子框各自独立闭合对齐。
+    let side_by_side = [
+        "┌─────────────────────┐",
+        "│ ┌────┐   ┌──────┐   │",
+        "│ │ a │    │ b   │    │",
+        "│ └────┘   └──────┘   │",
+        "└─────────────────────┘",
+    ]
+    .join("\n");
+    let sbs_lines = render_wrapped_code_blocks(&side_by_side, 60);
+    assert_eq!(
+        sbs_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec![
+            "┌─────────────────────┐",
+            "│ ┌────┐   ┌──────┐   │",
+            "│ │ a  │   │ b    │   │",
+            "│ └────┘   └──────┘   │",
+            "└─────────────────────┘",
+        ]
+    );
+    for line in &sbs_lines {
+        assert_eq!(line.width(), 23);
+        assert_border_and_text_styles(line);
+    }
+
+    // 3. 左侧多列表格内嵌子框 + 右侧分栏 `│ side`。
+    let left_table = [
+        "┌──────────────────────┐",
+        "│ ┌───┬───┐ │ side     │",
+        "│ │ x │ y│  │ side     │",
+        "│ └───┴───┘ │ side     │",
+        "└──────────────────────┘",
+    ]
+    .join("\n");
+    let table_lines = render_wrapped_code_blocks(&left_table, 60);
+    assert_eq!(
+        table_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec![
+            "┌──────────────────────┐",
+            "│ ┌───┬───┐ │ side     │",
+            "│ │ x │ y │ │ side     │",
+            "│ └───┴───┘ │ side     │",
+            "└──────────────────────┘",
+        ]
+    );
+    for line in &table_lines {
+        assert_eq!(line.width(), 24);
+        assert_border_and_text_styles(line);
+    }
 }

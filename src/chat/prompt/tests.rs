@@ -140,8 +140,9 @@ fn prompt_documents_arrow_chains_and_layout_sketches() {
         "<= 78",
         "light box-drawing sketch",
         "no backticks/`*`/`_`",
-        "┌Workspaces─────[+]─[≡]┐",
-        "└[WEB]──────────────[◀]┘",
+        "compact tokens (`[+]`, `[=]`, `[WEB]`, `[<]`)",
+        "┌Workspaces─────[+]─[=]┐",
+        "└[WEB]──────────────[<]┘",
         "`Before` -> `After`",
         "Skip diagrams for simple one-line answers",
         "use spaces only with no Markdown at all",
@@ -152,6 +153,10 @@ fn prompt_documents_arrow_chains_and_layout_sketches() {
         );
     }
     assert!(!LX_SYSTEM_PROMPT.contains('►'), "提示不得包含实心三角示例");
+    assert!(
+        !LX_SYSTEM_PROMPT.contains('≡') && !LX_SYSTEM_PROMPT.contains('◀'),
+        "布局示例不得使用宽窄歧义符号 `≡`/`◀`"
+    );
     assert!(
         !LX_SYSTEM_PROMPT
             .lines()

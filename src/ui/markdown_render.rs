@@ -440,7 +440,7 @@ fn render_blocks_stateful(
             index += 1;
             continue;
         }
-        if diagram::can_start_indented_code(state.prev_block, state.saw_blank_line)
+        if code_block::can_start_indented_code(state.prev_block, state.saw_blank_line)
             && is_indented_code(line, min_indent)
         {
             transition_block(state, PrevBlock::CodeBlock, code_chrome, &mut lines);
