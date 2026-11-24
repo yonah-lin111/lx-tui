@@ -112,22 +112,23 @@ pub(crate) fn anchor_row(
 
 /// 判断两个块来源是否指代同一逻辑锚点。
 ///
-/// 工具折叠摘要组在展开/收起或流式追加步骤时，`expanded` 与 `count` 会变化，
-/// 但只要 `(message_index, first_step)` 不变仍视为同一个组头，避免视口跳动。
+/// 工具折叠摘要组在展开/收起、吸收/释放前导 `Thought` 或流式追加步骤时，
+/// `first_step`、`expanded` 与 `count` 会变化，但只要 `(message_index, anchor_step)`
+/// 不变仍视为同一个组头，避免视口跳动。
 fn same_anchor_source(left: BlockSource, right: BlockSource) -> bool {
     match (left, right) {
         (
             BlockSource::ToolSummaryHeader {
                 message_index: left_msg,
-                first_step: left_first,
+                anchor_step: left_anchor,
                 ..
             },
             BlockSource::ToolSummaryHeader {
                 message_index: right_msg,
-                first_step: right_first,
+                anchor_step: right_anchor,
                 ..
             },
-        ) => left_msg == right_msg && left_first == right_first,
+        ) => left_msg == right_msg && left_anchor == right_anchor,
         _ => left == right,
     }
 }

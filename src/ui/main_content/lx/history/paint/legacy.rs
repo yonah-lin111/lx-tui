@@ -55,6 +55,7 @@ pub(super) fn draw_legacy(
         BlockSource::ToolSummaryHeader {
             message_index,
             first_step,
+            anchor_step: _,
             count,
             expanded,
         } => {

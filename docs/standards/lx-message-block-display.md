@@ -1,6 +1,6 @@
 # lx 消息列表工具与非正文块显示规范
 
-> 状态：**已实现**（2026-11-11）。
+> 状态：**已实现**（2026-11-24）。
 > 本文件是 `tui-design-requirements.md` 的 lx 消息块分册，专门记录消息列表里每个工具、每个非正文块的单体显示与合并显示。
 > 合并与 `read` 单条路径的历史设计见 `docs/feature/lx-tool-call-grouping/`；
 > MCP 身份卡、`read` 行数与合并组分隔行的最新设计见 `docs/feature/mcp-identity-card-and-group-spacing/`；
@@ -130,7 +130,7 @@
 **摘要文案**
 
 - 行首固定 2 列压暗前缀（Option I，与 `● ` / `■ ` 左槽位对齐）：折叠态 `» `（`SUMMARY_COLLAPSED_PREFIX`），展开态 `« `（`SUMMARY_EXPANDED_PREFIX`）。
-- 组内按固定语义顺序拼接非零分句（`,` 连接，首分句首字母大写）：Thinking → Read → Search → WebSearch → MCP（按 server 首现保序）→ Shell → Other/Unknown。
+- 组内按固定语义顺序拼接非零分句（`, ` 连接，首分句首字母大写）：Thinking → Read → Search → WebSearch → MCP（按 server 首现保序）→ Shell → Other/Unknown。
 - 运行中为进行时并在句尾加 `…`（`» Running 1 shell command…`、`» Called codebase-memory-mcp, running 1 shell command…`）；全部完成后切过去时（`» Ran 1 shell command`）。
 - 异常绝不隐藏，句尾按语义色追加：`· N failed`（红 `style::agent_fail()`）、`· N interrupted`（黄 `style::agent_warn()`）、`· N cancelled`（`style::muted()`）；分隔符恒 `muted`。
 - 恒定 1 个物理行：超宽尾部补 `…` 省略，绝不软换行、不切半个宽字符；`width == 0` 占 0 行、不登记点击面。
@@ -149,7 +149,7 @@
 
 - 只有点击落在实际文字列才切换（行尾空白不可点），命中区间等于绘制出的显示列宽（含行首 2 列 `» ` / `« ` 前缀）；带选区拖拽释放只复制、不切换。
 - 展开态保留 1 行摘要头 `« ...`，**头与首个展开块之间不空行**，其下直接复用原有卡片与同名合并组（`■ Verb · N calls`）；组内块之间、组与组外块之间仍按 §2.4 空一行。
-- 再次点击 `▾` 收起，并同步清空该组区间内已置 `true` 的 `thinking_toggled`，整组干净收回 1 行。
+- 再次点击 `«` 收起，并同步清空该组区间内已置 `true` 的 `thinking_toggled`，整组干净收回 1 行。
 - 折叠态下用户已手动展开的 `Thought` 留在组外继续可读；组本身展开时，组内相邻 `Thought` 稳定保留在组内，不会因点开内部思考被弹出。
 - 主对话、Subagent 详情页、BTW 线程三处行为一致；展开状态只存内存，不落库、不改 `SCHEMA_VERSION`，切会话或 `/resume` 后默认全部折叠。
 - 既有 `Ctrl+O` 语义不变。

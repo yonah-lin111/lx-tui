@@ -36,6 +36,7 @@ impl super::Builder<'_> {
                     message_index,
                     message,
                     group.start,
+                    group.anchor_step,
                     count,
                     &group.anchor_call_id,
                     group.expanded,
@@ -75,6 +76,7 @@ impl super::Builder<'_> {
         message_index: usize,
         message: &crate::app::state::ChatMessageView,
         first_step: usize,
+        anchor_step: usize,
         count: usize,
         anchor_call_id: &str,
         expanded: bool,
@@ -99,6 +101,7 @@ impl super::Builder<'_> {
             BlockSource::ToolSummaryHeader {
                 message_index,
                 first_step,
+                anchor_step,
                 count,
                 expanded,
             },

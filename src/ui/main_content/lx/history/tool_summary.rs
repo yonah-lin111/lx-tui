@@ -13,7 +13,7 @@ use crate::ui::{style, text};
 
 use super::super::Grid;
 use super::paint::thinking_duration;
-use super::tool::{Segment, effective_status, put_segments, segments_cols};
+use super::tool::{Segment, TEXT_SAMPLE_CHARS, effective_status, put_segments, single_line};
 use super::{HistorySource, visible_row};
 
 /// 一段可折叠的工具摘要组（对应 `message.steps[start..end]`）。
@@ -23,6 +23,8 @@ pub(crate) struct SummaryGroup {
     pub(crate) start: usize,
     /// 组结束下标（不含；保证止于最后一个可折叠工具之后，不倒吸尾部思考块）。
     pub(crate) end: usize,
+    /// 组内首个可折叠工具的步骤下标（不随前导 `Reasoning` 进出而变化）。
+    pub(crate) anchor_step: usize,
     /// 组内首个可折叠工具的 `call_id`（全局稳定的展开状态锚点）。
     pub(crate) anchor_call_id: String,
     /// 当前是否处于用户展开态。
@@ -125,6 +127,7 @@ pub(crate) fn scan_group(
     Some(SummaryGroup {
         start,
         end: last_tool_end,
+        anchor_step: first_tool_index,
         anchor_call_id,
         expanded,
     })
@@ -133,15 +136,16 @@ pub(crate) fn scan_group(
 /// 从 MCP 工具调用中提取用于摘要展示的 server 名。
 pub(crate) fn mcp_server_name(call: &ToolCallView) -> String {
     if let Some(ToolDetailView::Mcp(view)) = call.detail.as_deref() {
-        let server = view.server.trim();
+        let server = single_line(&view.server, TEXT_SAMPLE_CHARS);
         if !server.is_empty() {
-            return server.to_string();
+            return server;
         }
     }
-    if let Some((server, _)) = crate::mcp::naming::split_qualified(&call.name)
-        && !server.is_empty()
-    {
-        return server.to_string();
+    if let Some((server, _)) = crate::mcp::naming::split_qualified(&call.name) {
+        let server = single_line(server, TEXT_SAMPLE_CHARS);
+        if !server.is_empty() {
+            return server;
+        }
     }
     "mcp".to_string()
 }
@@ -260,7 +264,8 @@ fn collect_stats(
                         stats.curr_time_running |= is_running;
                     }
                     _ => {
-                        push_named_bucket(&mut stats.other_tools, call.name.clone(), is_running);
+                        let name = single_line(&call.name, TEXT_SAMPLE_CHARS);
+                        push_named_bucket(&mut stats.other_tools, name, is_running);
                     }
                 }
             }
@@ -272,7 +277,7 @@ fn collect_stats(
 }
 
 /// 构造摘要行分段（未裁切宽度）：2 列折叠/展开前缀 + 压暗摘要正文 + 异常语义后缀。
-pub(crate) fn build_segments(
+fn build_segments(
     source: HistorySource<'_>,
     message_index: usize,
     first_step: usize,
@@ -369,13 +374,22 @@ pub(crate) fn build_segments(
     segments
 }
 
+/// 按逐字符 `ch.width()` 累计分段总列宽，与 `fit_single_line` 及 `Grid::put_clipped` 保持 1:1 一致。
+fn segments_char_cols(segments: &[Segment]) -> usize {
+    segments
+        .iter()
+        .flat_map(|seg| seg.text.chars())
+        .map(|ch| ch.width().unwrap_or(0))
+        .sum()
+}
+
 /// 严格单行宽裁切：超出 `width` 时按显示列边界保留前缀并补 `…`，绝不折行或切半个宽字符。
-pub(crate) fn fit_single_line(segments: Vec<Segment>, width: u16) -> Vec<Segment> {
+fn fit_single_line(segments: Vec<Segment>, width: u16) -> Vec<Segment> {
     let limit = usize::from(width);
     if limit == 0 {
         return Vec::new();
     }
-    if segments_cols(&segments) <= limit {
+    if segments_char_cols(&segments) <= limit {
         return segments;
     }
     if limit == 1 {
@@ -417,7 +431,7 @@ pub(crate) fn header_cols(
 ) -> Option<(u16, u16)> {
     let segments = build_segments(source, message_index, first_step, count, expanded);
     let fitted = fit_single_line(segments, width);
-    let cols = u16::try_from(segments_cols(&fitted))
+    let cols = u16::try_from(segments_char_cols(&fitted))
         .unwrap_or(u16::MAX)
         .min(width);
     (cols > 0).then_some((0, cols))

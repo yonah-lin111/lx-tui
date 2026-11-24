@@ -46,6 +46,7 @@ pub(crate) enum BlockSource {
     ToolSummaryHeader {
         message_index: usize,
         first_step: usize,
+        anchor_step: usize,
         count: usize,
         expanded: bool,
     },

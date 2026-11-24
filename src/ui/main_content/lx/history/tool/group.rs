@@ -5,7 +5,7 @@
 
 use ratatui::layout::Rect;
 
-use crate::app::state::{ToolCallView, ToolDetailView, ToolStatus};
+use crate::app::state::{ProcessStateView, ToolCallView, ToolDetailView, ToolStatus};
 use crate::ui::{style, text};
 
 use super::super::paint::GroupSlot;
@@ -357,8 +357,10 @@ pub(crate) fn effective_status(call: &ToolCallView) -> ToolStatus {
         return call.status;
     }
     match call.detail.as_deref() {
-        Some(ToolDetailView::Command(view)) if view.state.is_running() => ToolStatus::Running,
-        Some(ToolDetailView::Interaction(view)) if view.state.is_running() => ToolStatus::Running,
+        Some(ToolDetailView::Command(view)) => process_effective_status(view.state, call.status),
+        Some(ToolDetailView::Interaction(view)) => {
+            process_effective_status(view.state, call.status)
+        }
         Some(ToolDetailView::Subagent(view)) if call.name == "spawn_agent" => {
             match view.agent_status.as_deref() {
                 Some("failed") => ToolStatus::Failed,
@@ -368,6 +370,18 @@ pub(crate) fn effective_status(call: &ToolCallView) -> ToolStatus {
             }
         }
         _ => call.status,
+    }
+}
+
+fn process_effective_status(state: ProcessStateView, fallback: ToolStatus) -> ToolStatus {
+    if state.is_running() {
+        ToolStatus::Running
+    } else if matches!(state, ProcessStateView::TimedOut | ProcessStateView::Failed) {
+        ToolStatus::Failed
+    } else if matches!(state, ProcessStateView::Interrupted) {
+        ToolStatus::Interrupted
+    } else {
+        fallback
     }
 }
 

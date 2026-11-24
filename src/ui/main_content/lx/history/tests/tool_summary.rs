@@ -156,6 +156,7 @@ fn summary_blocks(snap: &HistorySnapshot) -> Vec<(usize, usize, usize, bool, usi
             BlockSource::ToolSummaryHeader {
                 message_index,
                 first_step,
+                anchor_step: _,
                 count,
                 expanded,
             } => Some((b.start, message_index, first_step, expanded, count)),
@@ -776,6 +777,7 @@ fn scroll_anchor_stays_on_summary_header_across_toggle_and_append() {
         BlockSource::ToolSummaryHeader {
             message_index: 1,
             first_step: 1,
+            anchor_step: 1,
             count: 1,
             expanded: false
         }

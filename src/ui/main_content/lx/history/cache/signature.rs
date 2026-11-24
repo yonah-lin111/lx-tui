@@ -420,8 +420,8 @@ pub(crate) fn tool_summary_header_signature(
                 let streaming = source.chat.reasoning_streaming(message_index, idx);
                 hash.write_u8(u8::from(streaming));
                 if !streaming {
-                    hash.write_i64(part.started_at_ms.unwrap_or(0));
-                    hash.write_i64(part.ended_at_ms.unwrap_or(0));
+                    hash.write_i64(part.started_at_ms.unwrap_or(-1));
+                    hash.write_i64(part.ended_at_ms.unwrap_or(-1));
                 }
             }
             AssistantStepView::Tool { call, .. } => {

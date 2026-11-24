@@ -248,6 +248,7 @@ fn scan_group_handles_single_mixed_leading_and_trailing_thoughts() {
         Some(SummaryGroup {
             start: 0,
             end: 1,
+            anchor_step: 0,
             anchor_call_id: "c1".into(),
             expanded: false,
         })
@@ -276,6 +277,7 @@ fn scan_group_handles_single_mixed_leading_and_trailing_thoughts() {
         Some(SummaryGroup {
             start: 0,
             end: 4,
+            anchor_step: 1,
             anchor_call_id: "c1".into(),
             expanded: false,
         })
@@ -330,6 +332,7 @@ fn scan_group_ignores_standalone_thoughts_and_breaks_on_non_collapsible_steps() 
             Some(SummaryGroup {
                 start: 0,
                 end: 1,
+                anchor_step: 0,
                 anchor_call_id: "c1".into(),
                 expanded: false,
             })
@@ -340,6 +343,7 @@ fn scan_group_ignores_standalone_thoughts_and_breaks_on_non_collapsible_steps() 
             Some(SummaryGroup {
                 start: 2,
                 end: 3,
+                anchor_step: 2,
                 anchor_call_id: "c2".into(),
                 expanded: false,
             })
@@ -373,6 +377,7 @@ fn scan_group_respects_manually_expanded_thought_unless_group_expanded() {
             Some(SummaryGroup {
                 start: 1,
                 end: 4,
+                anchor_step: 1,
                 anchor_call_id: "c1".into(),
                 expanded: false,
             })
@@ -389,6 +394,7 @@ fn scan_group_respects_manually_expanded_thought_unless_group_expanded() {
             Some(SummaryGroup {
                 start: 0,
                 end: 2,
+                anchor_step: 1,
                 anchor_call_id: "c1".into(),
                 expanded: false,
             })
@@ -405,6 +411,7 @@ fn scan_group_respects_manually_expanded_thought_unless_group_expanded() {
             Some(SummaryGroup {
                 start: 0,
                 end: 4,
+                anchor_step: 1,
                 anchor_call_id: "c1".into(),
                 expanded: true,
             })
