@@ -1,7 +1,7 @@
 # 任务清单：左侧栏 WS Agent 状态、Worktree 连接符固定色与 `lx` 字符图表边框优化
 
 > 关联设计文档：`docs/feature/sidebar-ws-status-and-lx-diagram-borders/design.md`
-> **状态：待用户审核确认设计后开始执行。**
+> **状态：全部 Phase 已在 `.worktrees/sidebar-ws-status-and-lx-diagram-borders` 实施并验证完成，待用户确认是否合并。**
 
 ---
 
@@ -104,11 +104,11 @@
 
 ### Phase 4：规范文档同步与精确校验
 
-- [ ] **4.1 同步项目设计规范文档**
+- [x] **4.1 同步项目设计规范文档**
   - 文件：`docs/standards/tui-design-requirements.md`
   - 内容：补充侧栏 WS Agent 四态标识与悬停 Tooltip 规范、git worktree 连接符固定暗灰规范、以及 `lx` 字符图表去围栏与边框自动闭合/弱化灰着色规范。
 
-- [ ] **4.2 代码格式化、Lint 与测试验证**
+- [x] **4.2 代码格式化、Lint 与测试验证**
   - 检查受修改文件行数（生产 ≤ 1000 行，测试 ≤ 1500 行）。
   - 执行：
     1. `cargo fmt`
