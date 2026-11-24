@@ -215,6 +215,130 @@ pub fn group_running_label(count: usize) -> String {
     format!("{count} {}", crate::ui::text::LX_CHAT_TOOL_RUNNING)
 }
 
+/// 合并组头取消调用计数：`2 cancelled`。
+pub fn group_cancelled_label(count: usize) -> String {
+    format!("{count} cancelled")
+}
+
+// ===== 工具折叠摘要（Claude Code 风格单行摘要）=====
+//
+// `ui/main_content/lx/history/tool_summary.rs` 用它拼装单行英文摘要：
+// 分句在 `ToolSummary` 聚合层按固定语义顺序拼接，这里只负责每个分句的时态与单复数。
+
+/// 展开态摘要行的行首箭头（点击该行文字区域收起，绘制时压暗）。
+pub const SUMMARY_EXPANDED_PREFIX: &str = "▾ ";
+/// 摘要分句之间的连接符。
+pub const SUMMARY_CLAUSE_SEP: &str = ", ";
+/// 运行中摘要句尾的省略号（U+2026）。
+pub const SUMMARY_ELLIPSIS: &str = "…";
+
+/// 思考分句：进行中 `thinking`；已完成 `thought for 1.2s`；无时间戳 `thought`。
+pub fn summary_thought_label(running: bool, duration_ms: i64) -> String {
+    if running {
+        return "thinking".to_string();
+    }
+    if duration_ms > 0 {
+        return format!("thought for {}", super::format_duration(duration_ms));
+    }
+    "thought".to_string()
+}
+
+/// 读取分句：`reading 2 files` / `read 2 files`。
+pub fn summary_read_label(count: usize, running: bool) -> String {
+    let suffix = if count == 1 { "file" } else { "files" };
+    let verb = if running { "reading" } else { "read" };
+    format!("{verb} {count} {suffix}")
+}
+
+/// 搜索分句：`searching for 2 patterns` / `searched for 2 patterns`。
+pub fn summary_search_label(count: usize, running: bool) -> String {
+    let suffix = if count == 1 { "pattern" } else { "patterns" };
+    let verb = if running {
+        "searching for"
+    } else {
+        "searched for"
+    };
+    format!("{verb} {count} {suffix}")
+}
+
+/// 联网搜索分句：`searching the web (2)` / `searched the web 2 times`。
+pub fn summary_web_search_label(count: usize, running: bool) -> String {
+    if running {
+        return if count == 1 {
+            "searching the web".to_string()
+        } else {
+            format!("searching the web ({count})")
+        };
+    }
+    if count == 1 {
+        "searched the web".to_string()
+    } else {
+        format!("searched the web {count} times")
+    }
+}
+
+/// shell 分句：`running 2 shell commands` / `ran 2 shell commands`。
+pub fn summary_shell_label(count: usize, running: bool) -> String {
+    let suffix = if count == 1 {
+        "shell command"
+    } else {
+        "shell commands"
+    };
+    let verb = if running { "running" } else { "ran" };
+    format!("{verb} {count} {suffix}")
+}
+
+/// MCP 分句（按 server 聚合）：`calling codegraph 2 times` / `called codegraph`。
+pub fn summary_mcp_label(server: &str, count: usize, running: bool) -> String {
+    let verb = if running { "calling" } else { "called" };
+    if count == 1 {
+        format!("{verb} {server}")
+    } else {
+        format!("{verb} {server} {count} times")
+    }
+}
+
+/// `curr_time` 分句：`checking time (2)` / `checked time 2 times`。
+pub fn summary_curr_time_label(count: usize, running: bool) -> String {
+    if running {
+        return if count == 1 {
+            "checking time".to_string()
+        } else {
+            format!("checking time ({count})")
+        };
+    }
+    if count == 1 {
+        "checked time".to_string()
+    } else {
+        format!("checked time {count} times")
+    }
+}
+
+/// 未知工具分句（按工具名聚合）：`calling my_tool 2 times` / `called my_tool`。
+pub fn summary_tool_label(name: &str, count: usize, running: bool) -> String {
+    let verb = if running { "calling" } else { "called" };
+    if count == 1 {
+        format!("{verb} {name}")
+    } else {
+        format!("{verb} {name} {count} times")
+    }
+}
+
+/// 把一句话的首个 ASCII 字母大写，其余字符原样保留。
+///
+/// 摘要分句按固定顺序拼接后，只有整句首字母需要大写
+/// （`called mcp, ran 1 shell command` → `Called mcp, ran 1 shell command`）。
+pub fn capitalize_ascii_sentence(text: &str) -> String {
+    let Some((index, ch)) = text.char_indices().find(|(_, ch)| ch.is_ascii_alphabetic()) else {
+        return text.to_string();
+    };
+    let mut out = String::with_capacity(text.len());
+    out.push_str(&text[..index]);
+    out.push(ch.to_ascii_uppercase());
+    out.push_str(&text[index + ch.len_utf8()..]);
+    out
+}
+
 /// 新增行数：`+12`。
 pub fn added_label(count: usize) -> String {
     format!("{TOOL_DIFF_ADD_PREFIX}{count}")
@@ -536,4 +660,118 @@ pub fn ask_question_prefix(index: usize) -> String {
 /// 问答对的答案前缀（1-based）：`A1: `。
 pub fn ask_answer_prefix(index: usize) -> String {
     format!("A{}: ", index.saturating_add(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_thought_label_covers_running_and_duration() {
+        assert_eq!(summary_thought_label(true, 0), "thinking");
+        assert_eq!(summary_thought_label(true, 4_200), "thinking");
+        assert_eq!(summary_thought_label(false, 0), "thought");
+        assert_eq!(summary_thought_label(false, 901), "thought for 901ms");
+        assert_eq!(summary_thought_label(false, 4_200), "thought for 4.2s");
+        assert_eq!(summary_thought_label(false, 65_000), "thought for 1m 5s");
+    }
+
+    #[test]
+    fn summary_read_label_distinguishes_tense_and_count() {
+        assert_eq!(summary_read_label(1, true), "reading 1 file");
+        assert_eq!(summary_read_label(3, true), "reading 3 files");
+        assert_eq!(summary_read_label(1, false), "read 1 file");
+        assert_eq!(summary_read_label(3, false), "read 3 files");
+    }
+
+    #[test]
+    fn summary_search_label_distinguishes_tense_and_count() {
+        assert_eq!(summary_search_label(1, true), "searching for 1 pattern");
+        assert_eq!(summary_search_label(2, true), "searching for 2 patterns");
+        assert_eq!(summary_search_label(1, false), "searched for 1 pattern");
+        assert_eq!(summary_search_label(2, false), "searched for 2 patterns");
+    }
+
+    #[test]
+    fn summary_web_search_label_uses_count_suffixes() {
+        assert_eq!(summary_web_search_label(1, true), "searching the web");
+        assert_eq!(summary_web_search_label(2, true), "searching the web (2)");
+        assert_eq!(summary_web_search_label(1, false), "searched the web");
+        assert_eq!(
+            summary_web_search_label(3, false),
+            "searched the web 3 times"
+        );
+    }
+
+    #[test]
+    fn summary_shell_label_distinguishes_tense_and_count() {
+        assert_eq!(summary_shell_label(1, true), "running 1 shell command");
+        assert_eq!(summary_shell_label(2, true), "running 2 shell commands");
+        assert_eq!(summary_shell_label(1, false), "ran 1 shell command");
+        assert_eq!(summary_shell_label(2, false), "ran 2 shell commands");
+    }
+
+    #[test]
+    fn summary_mcp_label_counts_per_server() {
+        assert_eq!(
+            summary_mcp_label("codebase-memory-mcp", 1, true),
+            "calling codebase-memory-mcp"
+        );
+        assert_eq!(
+            summary_mcp_label("codegraph", 2, true),
+            "calling codegraph 2 times"
+        );
+        assert_eq!(
+            summary_mcp_label("codebase-memory-mcp", 1, false),
+            "called codebase-memory-mcp"
+        );
+        assert_eq!(
+            summary_mcp_label("codegraph", 2, false),
+            "called codegraph 2 times"
+        );
+    }
+
+    #[test]
+    fn summary_curr_time_label_matches_both_tenses() {
+        assert_eq!(summary_curr_time_label(1, true), "checking time");
+        assert_eq!(summary_curr_time_label(2, true), "checking time (2)");
+        assert_eq!(summary_curr_time_label(1, false), "checked time");
+        assert_eq!(summary_curr_time_label(2, false), "checked time 2 times");
+    }
+
+    #[test]
+    fn summary_tool_label_falls_back_to_tool_name() {
+        assert_eq!(summary_tool_label("my_tool", 1, true), "calling my_tool");
+        assert_eq!(
+            summary_tool_label("my_tool", 2, true),
+            "calling my_tool 2 times"
+        );
+        assert_eq!(summary_tool_label("my_tool", 1, false), "called my_tool");
+        assert_eq!(
+            summary_tool_label("my_tool", 2, false),
+            "called my_tool 2 times"
+        );
+    }
+
+    #[test]
+    fn cancelled_label_matches_group_labels() {
+        assert_eq!(group_cancelled_label(0), "0 cancelled");
+        assert_eq!(group_cancelled_label(2), "2 cancelled");
+    }
+
+    #[test]
+    fn capitalize_ascii_sentence_upper_cases_first_letter_only() {
+        assert_eq!(
+            capitalize_ascii_sentence("called mcp, ran 1 shell command"),
+            "Called mcp, ran 1 shell command"
+        );
+        assert_eq!(
+            capitalize_ascii_sentence("ran 1 shell command"),
+            "Ran 1 shell command"
+        );
+        assert_eq!(capitalize_ascii_sentence("read 3 files"), "Read 3 files");
+        assert_eq!(capitalize_ascii_sentence("123 abc"), "123 Abc");
+        assert_eq!(capitalize_ascii_sentence("123"), "123");
+        assert_eq!(capitalize_ascii_sentence(""), "");
+    }
 }
