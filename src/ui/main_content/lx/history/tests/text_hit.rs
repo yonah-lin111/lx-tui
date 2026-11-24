@@ -200,7 +200,8 @@ fn command_params_and_output_hit_text_only() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    let lx = lx_with_command(finished_command(&command, &output));
+    let mut lx = lx_with_command(finished_command(&command, &output));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let area = Rect::new(0, 0, 80, 40);
     let mut cache = cache();
     let width = history_width(area, &lx, &mut cache);
@@ -365,7 +366,8 @@ fn running_command_card_keeps_whole_row_hit() {
         view.state = ProcessStateView::Running;
         view.duration_ms = None;
     }
-    let lx = lx_with_command(call);
+    let mut lx = lx_with_command(call);
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let area = Rect::new(0, 0, 80, 20);
     let mut cache = cache();
     let width = history_width(area, &lx, &mut cache);
@@ -637,7 +639,8 @@ fn row_text_extent(buf: &Buffer, x0: u16, y: u16, x1: u16) -> Option<(u16, u16)>
 
 #[test]
 fn merged_group_rows_match_rendered_text_columns() {
-    let lx = grouped_commands();
+    let mut lx = grouped_commands();
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let area = Rect::new(0, 0, 80, 60);
     let mut cache = cache();
     let width = history_width(area, &lx, &mut cache);
@@ -689,7 +692,8 @@ fn web_search_title_targets_the_only_expandable_block() {
             truncated: false,
         },
     )));
-    let lx = lx_with_command(call);
+    let mut lx = lx_with_command(call);
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let area = Rect::new(0, 0, 80, 30);
     let mut cache = cache();
     let width = history_width(area, &lx, &mut cache);
@@ -721,8 +725,8 @@ fn web_search_title_targets_the_only_expandable_block() {
 
 #[test]
 fn expanded_all_blank_output_still_can_collapse() {
-    let lx = lx_with_command(finished_command("$ blank", "│\n│\n│\n│\n│\n│"));
-    let mut lx = lx;
+    let mut lx = lx_with_command(finished_command("$ blank", "│\n│\n│\n│\n│\n│"));
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     assert!(
         lx.chat
             .toggle_section("assistant-1", "call-1", CardSection::Output)

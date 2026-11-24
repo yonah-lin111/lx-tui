@@ -608,7 +608,17 @@ pub fn open_task_for_selected_tool(state: &mut AppState, pane: PaneId) -> bool {
     let Some(target) = state.pane_anywhere(pane) else {
         return false;
     };
-    let selected = target.lx.chat.selected_tool.clone();
+    let selected = target
+        .lx
+        .chat
+        .selected_tool
+        .clone()
+        .filter(|(msg_id, call_id)| {
+            !target
+                .lx
+                .chat
+                .tool_hidden_by_collapsed_summary(msg_id, call_id)
+        });
     let target_key = selected.or_else(|| latest_expandable(&target.lx.chat));
     let Some((message_id, call_id)) = target_key else {
         // 没有可展开的工具卡片：`^o` 改为切换 compact 检查点（同一语义：
@@ -729,7 +739,7 @@ fn latest_compact_checkpoint(lx: &crate::app::state::Lx) -> Option<String> {
         .map(|checkpoint| checkpoint.id.clone())
 }
 
-/// 全部可展开的工具卡片（按时间线顺序）。
+/// 全部可展开的工具卡片（按时间线顺序，排除被未展开摘要组隐藏的工具）。
 pub fn expandable_cards(chat: &crate::app::state::LxChat) -> Vec<(String, String)> {
     chat.messages
         .iter()
@@ -737,7 +747,10 @@ pub fn expandable_cards(chat: &crate::app::state::LxChat) -> Vec<(String, String
         .flat_map(|message| {
             message
                 .tools()
-                .filter(|call| is_expandable(call))
+                .filter(|call| {
+                    is_expandable(call)
+                        && !chat.tool_hidden_by_collapsed_summary(&message.id, &call.call_id)
+                })
                 .map(move |call| (message.id.clone(), call.call_id.clone()))
         })
         .collect()

@@ -83,6 +83,8 @@ pub(crate) const PERMISSION_SWITCH_SLOT_BLOCK: usize = usize::MAX - 8;
 pub(crate) const ATTACHMENTS_SLOT_BLOCK: usize = usize::MAX / 2;
 /// 连续工具组的组头块：按 `base - first_step` 取槽，避开普通步骤下标。
 pub(crate) const GROUP_HEADER_SLOT_BASE: usize = usize::MAX / 4;
+/// 工具折叠摘要组的组头块：按 `base - first_step` 取槽，避开普通步骤与同名组头下标。
+pub(crate) const SUMMARY_GROUP_SLOT_BASE: usize = (usize::MAX / 8) * 3;
 /// 消息尾部 recap 卡。
 pub(crate) const RECAP_SLOT_BLOCK: usize = usize::MAX / 2 + 1;
 /// 消息尾部 recap 生成中占位。

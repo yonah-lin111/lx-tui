@@ -1,11 +1,254 @@
 //! `LxChat` 衍生查询、模型回退与流式消息定位。
 
 use crate::app::state::ModelsSnapshot;
+use crate::chat::events::PartKind;
 use crate::config::ai::ModelSelection;
 
-use super::{AssistantStepView, ChatMessageView, LxChat, RequestState};
+use super::{AssistantStepView, ChatMessageView, LxChat, RequestState, ToolCallView};
+
+/// 摘要组在 [`LxChat::detail_expanded`] 中的槽位前缀。
+pub const SUMMARY_SLOT_PREFIX: &str = "summary:";
+
+/// 判断工具名称是否纳入单行折叠摘要组。
+///
+/// 排除直接面向用户审阅或交互的步骤（代码编辑、提问、计划、子 agent 控制）；
+/// 探索、命令执行、MCP 及未知工具一律纳入。
+pub fn is_summary_collapsible_tool_name(name: &str) -> bool {
+    !matches!(
+        name,
+        "edit"
+            | "write"
+            | "ask"
+            | "update_plan"
+            | "spawn_agent"
+            | "send_input"
+            | "interrupt_agent"
+            | "resume_agent"
+            | "wait_agent"
+            | "close_agent"
+            | "list_agents"
+            | "cancel_agent_input"
+    )
+}
+
+/// 提取工具折叠摘要组的稳定锚点键：优先非空 `call_id`，缺失时回退时间线 `pos:<position>`。
+pub fn summary_anchor_key(call: &ToolCallView) -> String {
+    if !call.call_id.is_empty() {
+        call.call_id.clone()
+    } else {
+        format!("pos:{}", call.position)
+    }
+}
+
+/// 构造工具折叠摘要组在 [`LxChat::detail_expanded`] 中的稳定槽位键。
+pub fn summary_slot(anchor_call_id: &str) -> String {
+    format!("{SUMMARY_SLOT_PREFIX}{anchor_call_id}")
+}
+
+/// 一段可折叠的工具摘要组区间（对应 `message.steps[start..end]`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SummaryGroupSpan {
+    pub start: usize,
+    pub end: usize,
+    pub anchor_step: usize,
+    pub anchor_call_id: String,
+    pub expanded: bool,
+}
+
+fn find_summary_anchor_step(message: &ChatMessageView, anchor_key: &str) -> Option<usize> {
+    if message.role == "user" {
+        return None;
+    }
+    message.steps.iter().position(|step| {
+        matches!(
+            step,
+            AssistantStepView::Tool { call, .. }
+                if is_summary_collapsible_tool_name(&call.name)
+                    && summary_anchor_key(call) == anchor_key
+        )
+    })
+}
 
 impl LxChat {
+    /// 工具折叠摘要组当前是否处于展开态（按消息 ID 与组锚点键定位）。
+    pub fn summary_is_expanded(&self, message_id: &str, anchor_call_id: &str) -> bool {
+        self.detail_is_expanded(message_id, &summary_slot(anchor_call_id))
+    }
+
+    /// 校验消息内是否存在指定锚点键对应的有效可折叠工具。
+    pub fn has_summary_anchor(&self, message_id: &str, anchor_key: &str) -> bool {
+        self.messages
+            .iter()
+            .find(|m| m.id == message_id)
+            .and_then(|m| find_summary_anchor_step(m, anchor_key))
+            .is_some()
+    }
+
+    /// 从 `start` 位置扫描一段摘要组；若该位置不构成摘要组则返回 `None`。
+    pub fn scan_summary_group_in(
+        &self,
+        message_index: usize,
+        message: &ChatMessageView,
+        start: usize,
+    ) -> Option<SummaryGroupSpan> {
+        if message.role == "user" {
+            return None;
+        }
+        let steps = &message.steps;
+        let first_step = steps.get(start)?;
+
+        let first_tool_index = match first_step {
+            AssistantStepView::Tool { call, .. }
+                if is_summary_collapsible_tool_name(&call.name) =>
+            {
+                start
+            }
+            AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
+                let mut probe = start;
+                while let Some(AssistantStepView::Part { part, .. }) = steps.get(probe) {
+                    if part.kind != PartKind::Reasoning {
+                        break;
+                    }
+                    probe += 1;
+                }
+                match steps.get(probe) {
+                    Some(AssistantStepView::Tool { call, .. })
+                        if is_summary_collapsible_tool_name(&call.name) =>
+                    {
+                        probe
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+
+        let AssistantStepView::Tool {
+            call: anchor_call, ..
+        } = &steps[first_tool_index]
+        else {
+            return None;
+        };
+        let anchor_call_id = summary_anchor_key(anchor_call);
+        let expanded = self.summary_is_expanded(&message.id, &anchor_call_id);
+
+        if !expanded
+            && (start..first_tool_index).any(|idx| self.reasoning_expanded(message_index, idx))
+        {
+            return None;
+        }
+
+        let mut last_tool_end = first_tool_index + 1;
+        let mut cursor = last_tool_end;
+        while let Some(step) = steps.get(cursor) {
+            match step {
+                AssistantStepView::Tool { call, .. }
+                    if is_summary_collapsible_tool_name(&call.name) =>
+                {
+                    last_tool_end = cursor + 1;
+                    cursor += 1;
+                }
+                AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
+                    if !expanded && self.reasoning_expanded(message_index, cursor) {
+                        break;
+                    }
+                    cursor += 1;
+                }
+                _ => break,
+            }
+        }
+
+        Some(SummaryGroupSpan {
+            start,
+            end: last_tool_end,
+            anchor_step: first_tool_index,
+            anchor_call_id,
+            expanded,
+        })
+    }
+
+    /// 切换某个工具摘要组的展开状态；返回是否命中有效消息与可折叠锚点工具。
+    ///
+    /// 从展开态收起时，基于当前实时 `message.steps` 计算 `anchor_key` 所属最大连续
+    /// `(Reasoning | CollapsibleTool)` 区间（止于最后一个可折叠工具），并清理区间内
+    /// 手动切换过的思考块记录，防止组内曾手动展开的思考块被单独遗留在组外。
+    pub fn toggle_summary_group(&mut self, message_id: &str, anchor_key: &str) -> bool {
+        let Some(message_index) = self.messages.iter().position(|m| m.id == message_id) else {
+            return false;
+        };
+        let Some(anchor_step) = find_summary_anchor_step(&self.messages[message_index], anchor_key)
+        else {
+            return false;
+        };
+        let slot = summary_slot(anchor_key);
+        let now_expanded = self.toggle_detail(message_id, &slot);
+        if !now_expanded {
+            let steps = &self.messages[message_index].steps;
+            let mut start = anchor_step;
+            while start > 0 {
+                match &steps[start - 1] {
+                    AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
+                        start -= 1;
+                    }
+                    _ => break,
+                }
+            }
+            let mut last_tool_end = anchor_step + 1;
+            let mut cursor = last_tool_end;
+            while let Some(step) = steps.get(cursor) {
+                match step {
+                    AssistantStepView::Tool { call, .. }
+                        if is_summary_collapsible_tool_name(&call.name) =>
+                    {
+                        last_tool_end = cursor + 1;
+                        cursor += 1;
+                    }
+                    AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
+                        cursor += 1;
+                    }
+                    _ => break,
+                }
+            }
+            self.thinking_toggled.retain(|(msg_idx, step_idx, _)| {
+                !(*msg_idx == message_index && *step_idx >= start && *step_idx < last_tool_end)
+            });
+        }
+        true
+    }
+
+    /// 该工具当前是否正处于未展开折叠摘要组内（屏幕上不可见）。
+    pub fn tool_hidden_by_collapsed_summary(&self, message_id: &str, call_id: &str) -> bool {
+        let Some(message_index) = self.messages.iter().position(|m| m.id == message_id) else {
+            return false;
+        };
+        let message = &self.messages[message_index];
+        if message.role == "user" {
+            return false;
+        }
+        let Some(target_idx) = message.steps.iter().position(
+            |step| matches!(step, AssistantStepView::Tool { call, .. } if call.call_id == call_id),
+        ) else {
+            return false;
+        };
+        let AssistantStepView::Tool { call, .. } = &message.steps[target_idx] else {
+            return false;
+        };
+        if !is_summary_collapsible_tool_name(&call.name) {
+            return false;
+        }
+        let mut step_index = 0usize;
+        while step_index < message.steps.len() {
+            if let Some(group) = self.scan_summary_group_in(message_index, message, step_index) {
+                if target_idx >= group.start && target_idx < group.end {
+                    return !group.expanded;
+                }
+                step_index = group.end;
+            } else {
+                step_index += 1;
+            }
+        }
+        false
+    }
     /// 切换 thinking 块展开状态（记录显式选择，覆盖流中自动展开）。
     ///
     /// `step_index` 为时间线步骤下标（与 [`Self::reasoning_expanded`] 同口径）。
@@ -116,3 +359,6 @@ impl LxChat {
         results
     }
 }
+
+#[cfg(test)]
+mod tests;

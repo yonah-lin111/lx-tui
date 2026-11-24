@@ -215,6 +215,132 @@ pub fn group_running_label(count: usize) -> String {
     format!("{count} {}", crate::ui::text::LX_CHAT_TOOL_RUNNING)
 }
 
+/// 合并组头取消调用计数：`2 cancelled`。
+pub fn group_cancelled_label(count: usize) -> String {
+    format!("{count} cancelled")
+}
+
+// ===== 工具折叠摘要（Claude Code 风格单行摘要）=====
+//
+// `ui/main_content/lx/history/tool_summary.rs` 用它拼装单行英文摘要：
+// 分句在 `tool_summary` 聚合层按固定语义顺序拼接，这里只负责每个分句的时态与单复数。
+
+/// 折叠态摘要行的行首指示符（与 `● ` / `■ ` 同宽 2 列，点击该行文字区域展开，绘制时压暗）。
+pub const SUMMARY_COLLAPSED_PREFIX: &str = "» ";
+/// 展开态摘要行的行首指示符（与 `» ` 镜像配对、与 `● ` / `■ ` 同宽 2 列，点击该行文字区域收起，绘制时压暗）。
+pub const SUMMARY_EXPANDED_PREFIX: &str = "« ";
+/// 摘要分句之间的连接符。
+pub const SUMMARY_CLAUSE_SEP: &str = ", ";
+/// 运行中摘要句尾的省略号（U+2026）。
+pub const SUMMARY_ELLIPSIS: &str = "…";
+
+/// 思考分句：进行中 `thinking`；已完成 `thought for 1.2s`；无时间戳 `thought`。
+pub fn summary_thought_label(running: bool, duration_ms: i64) -> String {
+    if running {
+        return "thinking".to_string();
+    }
+    if duration_ms > 0 {
+        return format!("thought for {}", super::format_duration(duration_ms));
+    }
+    "thought".to_string()
+}
+
+/// 读取分句：`reading 2 files` / `read 2 files`。
+pub fn summary_read_label(count: usize, running: bool) -> String {
+    let suffix = if count == 1 { "file" } else { "files" };
+    let verb = if running { "reading" } else { "read" };
+    format!("{verb} {count} {suffix}")
+}
+
+/// 搜索分句：`searching for 2 patterns` / `searched for 2 patterns`。
+pub fn summary_search_label(count: usize, running: bool) -> String {
+    let suffix = if count == 1 { "pattern" } else { "patterns" };
+    let verb = if running {
+        "searching for"
+    } else {
+        "searched for"
+    };
+    format!("{verb} {count} {suffix}")
+}
+
+/// 联网搜索分句：`searching the web (2)` / `searched the web 2 times`。
+pub fn summary_web_search_label(count: usize, running: bool) -> String {
+    if running {
+        return if count == 1 {
+            "searching the web".to_string()
+        } else {
+            format!("searching the web ({count})")
+        };
+    }
+    if count == 1 {
+        "searched the web".to_string()
+    } else {
+        format!("searched the web {count} times")
+    }
+}
+
+/// shell 分句：`running 2 shell commands` / `ran 2 shell commands`。
+pub fn summary_shell_label(count: usize, running: bool) -> String {
+    let suffix = if count == 1 {
+        "shell command"
+    } else {
+        "shell commands"
+    };
+    let verb = if running { "running" } else { "ran" };
+    format!("{verb} {count} {suffix}")
+}
+
+/// MCP 分句（按 server 聚合）：`calling codegraph 2 times` / `called codegraph`。
+pub fn summary_mcp_label(server: &str, count: usize, running: bool) -> String {
+    let verb = if running { "calling" } else { "called" };
+    if count == 1 {
+        format!("{verb} {server}")
+    } else {
+        format!("{verb} {server} {count} times")
+    }
+}
+
+/// `curr_time` 分句：`checking time (2)` / `checked time 2 times`。
+pub fn summary_curr_time_label(count: usize, running: bool) -> String {
+    if running {
+        return if count == 1 {
+            "checking time".to_string()
+        } else {
+            format!("checking time ({count})")
+        };
+    }
+    if count == 1 {
+        "checked time".to_string()
+    } else {
+        format!("checked time {count} times")
+    }
+}
+
+/// 未知工具分句（按工具名聚合）：`calling my_tool 2 times` / `called my_tool`。
+pub fn summary_tool_label(name: &str, count: usize, running: bool) -> String {
+    let verb = if running { "calling" } else { "called" };
+    if count == 1 {
+        format!("{verb} {name}")
+    } else {
+        format!("{verb} {name} {count} times")
+    }
+}
+
+/// 把一句话的首个 ASCII 字母大写，其余字符原样保留。
+///
+/// 摘要分句按固定顺序拼接后，只有整句首字母需要大写
+/// （`called mcp, ran 1 shell command` → `Called mcp, ran 1 shell command`）。
+pub fn capitalize_ascii_sentence(text: &str) -> String {
+    let Some((index, ch)) = text.char_indices().find(|(_, ch)| ch.is_ascii_alphabetic()) else {
+        return text.to_string();
+    };
+    let mut out = String::with_capacity(text.len());
+    out.push_str(&text[..index]);
+    out.push(ch.to_ascii_uppercase());
+    out.push_str(&text[index + ch.len_utf8()..]);
+    out
+}
+
 /// 新增行数：`+12`。
 pub fn added_label(count: usize) -> String {
     format!("{TOOL_DIFF_ADD_PREFIX}{count}")
@@ -537,3 +663,6 @@ pub fn ask_question_prefix(index: usize) -> String {
 pub fn ask_answer_prefix(index: usize) -> String {
     format!("A{}: ", index.saturating_add(1))
 }
+
+#[cfg(test)]
+mod tests;

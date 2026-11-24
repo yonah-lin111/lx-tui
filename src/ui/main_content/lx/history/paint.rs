@@ -25,7 +25,7 @@ use super::{CardCols, STEP_GUTTER, StepKind, StepMark, USER_INDENT, USER_PREFIX,
 mod legacy;
 mod thinking;
 use thinking::draw_thinking;
-pub(crate) use thinking::thinking_header_label;
+pub(crate) use thinking::{thinking_duration, thinking_header_label};
 
 /// 块在 `Lx` 里的定位（绘制动态样式与回退路径时用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +41,14 @@ pub(crate) enum BlockSource {
         first_step: usize,
         count: usize,
         snapshot: bool,
+    },
+    /// 工具折叠摘要组的单行组头（可点击展开/收起整组）。
+    ToolSummaryHeader {
+        message_index: usize,
+        first_step: usize,
+        anchor_step: usize,
+        count: usize,
+        expanded: bool,
     },
     /// 合并组里的一个调用体（只画树体，不画标题）。
     ToolBody {

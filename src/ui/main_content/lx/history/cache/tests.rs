@@ -696,6 +696,7 @@ fn tool_card_geometry_is_cached_with_the_block() {
         call: command,
     });
     let mut lx = lx_with(vec![card]);
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let mut cache = PaneCache::default();
     let first = cache.snapshot(40, &lx);
     let spans: Vec<_> = first
@@ -1047,13 +1048,23 @@ fn tool_group_header_slot_and_append_invalidation_keep_blocks_consistent() {
     msg.steps.push(read_tool(1, "src/a.rs"));
     msg.steps.push(read_tool(2, "src/b.rs"));
     let mut lx = lx_with(vec![msg]);
+    assert!(lx.chat.toggle_summary_group("m1", "call-r-1"));
     let mut cache = PaneCache::default();
 
     let snap2 = cache.snapshot(60, &lx);
     let blocks2 = &snap2.entries[0].blocks;
-    assert_eq!(blocks2.len(), 3, "1 个组头块 + 2 个调用体块");
+    assert_eq!(blocks2.len(), 4, "1 个摘要组头 + 1 个组头块 + 2 个调用体块");
     assert!(matches!(
         blocks2[0].source,
+        BlockSource::ToolSummaryHeader {
+            first_step: 0,
+            count: 2,
+            expanded: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        blocks2[1].source,
         BlockSource::ToolGroupHeader {
             first_step: 0,
             count: 2,
@@ -1061,7 +1072,7 @@ fn tool_group_header_slot_and_append_invalidation_keep_blocks_consistent() {
         }
     ));
     assert!(matches!(
-        blocks2[2].source,
+        blocks2[3].source,
         BlockSource::ToolBody {
             step_index: 1,
             group,
@@ -1073,9 +1084,18 @@ fn tool_group_header_slot_and_append_invalidation_keep_blocks_consistent() {
     lx.chat.messages[0].steps.push(read_tool(3, "src/c.rs"));
     let snap3 = cache.snapshot(60, &lx);
     let blocks3 = &snap3.entries[0].blocks;
-    assert_eq!(blocks3.len(), 4, "1 个组头块 + 3 个调用体块");
+    assert_eq!(blocks3.len(), 5, "1 个摘要组头 + 1 个组头块 + 3 个调用体块");
     assert!(matches!(
         blocks3[0].source,
+        BlockSource::ToolSummaryHeader {
+            first_step: 0,
+            count: 3,
+            expanded: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        blocks3[1].source,
         BlockSource::ToolGroupHeader {
             first_step: 0,
             count: 3,
@@ -1083,7 +1103,7 @@ fn tool_group_header_slot_and_append_invalidation_keep_blocks_consistent() {
         }
     ));
     assert!(matches!(
-        blocks3[2].source,
+        blocks3[3].source,
         BlockSource::ToolBody {
             step_index: 1,
             group,
@@ -1091,7 +1111,7 @@ fn tool_group_header_slot_and_append_invalidation_keep_blocks_consistent() {
         } if !group.is_last()
     ));
     assert!(matches!(
-        blocks3[3].source,
+        blocks3[4].source,
         BlockSource::ToolBody {
             step_index: 2,
             group,

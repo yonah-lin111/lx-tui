@@ -47,7 +47,7 @@ mod web_search;
 
 pub(crate) use group::{
     GroupMode, body_agent_links, body_card_regions, body_rows, draw_body_animated,
-    draw_group_header, group_key, group_mode, is_groupable,
+    draw_group_header, effective_status, group_key, group_mode, is_groupable,
 };
 pub(crate) use header::Segment;
 pub(super) use header::{

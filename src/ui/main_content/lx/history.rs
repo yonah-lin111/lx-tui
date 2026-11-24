@@ -49,6 +49,7 @@ mod system_event;
 mod text_cols;
 mod timeline;
 pub(crate) mod tool;
+pub(crate) mod tool_summary;
 pub(crate) mod user_shell;
 
 pub(crate) use anchor::{HistoryAnchor, anchor_at, anchor_row};

@@ -52,6 +52,25 @@ pub(super) fn draw_legacy(
                 history.animating,
             );
         }
+        BlockSource::ToolSummaryHeader {
+            message_index,
+            first_step,
+            anchor_step: _,
+            count,
+            expanded,
+        } => {
+            super::super::tool_summary::draw_header(
+                grid,
+                rect,
+                scroll,
+                &mut row,
+                history,
+                message_index,
+                first_step,
+                count,
+                expanded,
+            );
+        }
         BlockSource::ToolBody {
             message_index,
             step_index,

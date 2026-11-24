@@ -672,78 +672,81 @@ pub fn toggle_btw_card(
     pane: PaneId,
     target: crate::app::state::CardTarget,
 ) -> bool {
-    let Some(target_pane) = state.pane_anywhere(pane) else {
-        return false;
-    };
-    let Some(thread) = target_pane.lx.btw.active_thread() else {
-        return false;
-    };
-    let tool_present = match &target {
-        crate::app::state::CardTarget::Tool {
-            message_id,
-            call_id,
-            ..
-        } => thread
-            .chat
-            .messages
-            .iter()
-            .any(|message| message.id == *message_id && message.tool(call_id).is_some()),
-        _ => true,
-    };
-    let Some(thread) = state
-        .pane_mut_anywhere(pane)
-        .and_then(|target| target.lx.btw.active_thread_mut())
-    else {
-        return false;
-    };
-    if thread.follow {
-        thread.scroll = thread.total_rows.saturating_sub(thread.visible);
-        thread.follow = false;
-    }
-    let changed = match target {
-        crate::app::state::CardTarget::Tool {
-            message_id,
-            call_id,
-            section,
-        } => tool_present && thread.chat.toggle_section(&message_id, &call_id, section),
-        crate::app::state::CardTarget::Thinking {
-            message_index,
-            step_index,
-        } => {
-            let is_reasoning = thread
-                .chat
-                .messages
-                .get(message_index)
-                .and_then(|message| message.step_at(step_index))
-                .is_some_and(|step| {
-                    matches!(
-                        step,
-                        crate::app::state::AssistantStepView::Part { part, .. }
-                            if part.kind == PartKind::Reasoning
-                    )
-                });
-            if is_reasoning {
-                thread.chat.toggle_reasoning(message_index, step_index);
+    let changed = {
+        let Some(thread) = state
+            .pane_mut_anywhere(pane)
+            .and_then(|target| target.lx.btw.active_thread_mut())
+        else {
+            return false;
+        };
+        let changed = match target {
+            crate::app::state::CardTarget::Tool {
+                message_id,
+                call_id,
+                section,
+            } => {
+                let exists =
+                    thread.chat.messages.iter().any(|message| {
+                        message.id == message_id && message.tool(&call_id).is_some()
+                    });
+                if exists {
+                    thread.chat.toggle_section(&message_id, &call_id, section);
+                }
+                exists
             }
-            is_reasoning
-        }
-        crate::app::state::CardTarget::UserMessage { message_id } => {
-            thread.chat.toggle_user_message_expanded(&message_id)
-        }
-        crate::app::state::CardTarget::UserPaste {
-            message_id,
-            paste_id,
-            occurrence,
-        } => {
-            thread
+            crate::app::state::CardTarget::ToolSummary {
+                message_id,
+                anchor_call_id,
+            } => thread
                 .chat
-                .toggle_user_paste(&message_id, paste_id, occurrence);
-            true
+                .toggle_summary_group(&message_id, &anchor_call_id),
+            crate::app::state::CardTarget::Thinking {
+                message_index,
+                step_index,
+            } => {
+                let is_reasoning = thread
+                    .chat
+                    .messages
+                    .get(message_index)
+                    .and_then(|message| message.step_at(step_index))
+                    .is_some_and(|step| {
+                        matches!(
+                            step,
+                            crate::app::state::AssistantStepView::Part { part, .. }
+                                if part.kind == PartKind::Reasoning
+                        )
+                    });
+                if is_reasoning {
+                    thread.chat.toggle_reasoning(message_index, step_index);
+                }
+                is_reasoning
+            }
+            crate::app::state::CardTarget::UserMessage { message_id } => {
+                thread.chat.toggle_user_message_expanded(&message_id)
+            }
+            crate::app::state::CardTarget::UserPaste {
+                message_id,
+                paste_id,
+                occurrence,
+            } => {
+                thread
+                    .chat
+                    .toggle_user_paste(&message_id, paste_id, occurrence);
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            if thread.follow && thread.visible > 0 && thread.total_rows > 0 {
+                thread.scroll = thread.total_rows.saturating_sub(thread.visible);
+                thread.follow = false;
+            }
+            thread.rows_dirty = true;
         }
-        _ => false,
+        changed
     };
     if changed {
-        thread.rows_dirty = true;
+        crate::app::update::clear_lx_selection_for(state, pane);
     }
     changed
 }

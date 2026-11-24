@@ -783,6 +783,14 @@ fn target_of(kind: &history::CardKind) -> CardTarget {
             paste_id: *paste_id,
             occurrence: *occurrence,
         },
+        history::CardKind::ToolSummary {
+            message_id,
+            anchor_call_id,
+            ..
+        } => CardTarget::ToolSummary {
+            message_id: message_id.clone(),
+            anchor_call_id: anchor_call_id.clone(),
+        },
     }
 }
 

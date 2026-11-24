@@ -60,6 +60,12 @@ pub enum CardKind {
         occurrence: usize,
         expanded: bool,
     },
+    /// 工具折叠摘要组头（单行压暗摘要 / 展开态 `«` 顶行）。
+    ToolSummary {
+        message_id: String,
+        anchor_call_id: String,
+        expanded: bool,
+    },
 }
 
 /// 一个点击面的列范围口径。

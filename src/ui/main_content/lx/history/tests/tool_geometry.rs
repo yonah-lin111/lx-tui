@@ -205,13 +205,14 @@ fn tool_steps_occupy_a_header_plus_one_or_two_detail_rows() {
     ] {
         let mut message = message("assistant", "complete", Vec::new());
         push_tool(&mut message, status);
-        let lx = lx_with(vec![message]);
+        let mut lx = lx_with(vec![message]);
+        assert!(lx.chat.toggle_summary_group("assistant-1", "call-0"));
         let area = Rect::new(0, 0, 40, 10);
         let computed = layout(area, &lx, &mut cache());
-        // `read`：标题 1 + 路径 1 +（错误/取消 0~1 行）+ 呼吸 1。
+        // 摘要组头 1 + `read`（标题 1 + 路径 1 + 错误/取消 0~1 行）+ 呼吸 1 = 4~5。
         assert!(
-            (3..=4).contains(&computed.total_rows),
-            "{status:?} 应为 3~4 行，实际 {}",
+            (4..=5).contains(&computed.total_rows),
+            "{status:?} 应为 4~5 行，实际 {}",
             computed.total_rows
         );
         assert_eq!(
@@ -227,12 +228,17 @@ fn tool_steps_occupy_a_header_plus_one_or_two_detail_rows() {
 fn tool_and_text_still_have_a_blank_line_between_them() {
     let mut message = message("assistant", "complete", vec![text_part("正文")]);
     message.steps.push(read_step(1, ToolStatus::Completed));
-    let lx = lx_with(vec![message]);
+    let mut lx = lx_with(vec![message]);
     let area = Rect::new(0, 0, 60, 12);
+    // 默认折叠态：正文 1 + 空行 1 + 摘要头 1 + 呼吸行 1 = 4。
+    assert_eq!(layout(area, &lx, &mut cache()).total_rows, 4);
+    assert_eq!(render_rows(area, &lx, 0), 4);
+
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
     let computed = layout(area, &lx, &mut cache());
-    // 正文 1 + 空行 1 + read 2（标题+路径）+ 呼吸行 1 = 5。
-    assert_eq!(computed.total_rows, 5, "异构块之间保留空行");
-    assert_eq!(render_rows(area, &lx, 0), 5);
+    // 展开态：正文 1 + 空行 1 + 摘要头 1 + read 2（标题+路径）+ 呼吸行 1 = 6。
+    assert_eq!(computed.total_rows, 6, "异构块之间保留空行");
+    assert_eq!(render_rows(area, &lx, 0), 6);
 }
 
 #[test]
@@ -246,6 +252,7 @@ fn completed_thinking_has_no_spinner_even_after_tool_steps() {
     let mut message = message("assistant", "streaming", vec![part, text_part("接着说话")]);
     push_tool(&mut message, ToolStatus::Running);
     let mut lx = lx_with(vec![message]);
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-2"));
     assert!(
         !lx.chat.reasoning_streaming(0, 0),
         "思考块已有完成时刻 → 不再进行中"
@@ -264,12 +271,15 @@ fn completed_thinking_has_no_spinner_even_after_tool_steps() {
             .any(|ch| ('\u{2800}'..='\u{28ff}').contains(&ch)),
         "思考完成态不得出现 braille 转轮：{header}"
     );
-    // 工具标题行按**动词**定位：状态词已搬到第 2 行（`  └─ running`），
+    // 工具标题行按**动词**定位（跳过 `« ` 摘要头行）：状态词已搬到第 2 行（`  └─ running`），
     // 标题行只剩 `■ Read`，方块呼吸只发生在这里。
     let tool_line = |buf: &Buffer| -> String {
         (0..8)
             .map(|row| row_text(buf, area, row))
-            .find(|line| line.contains(text::agent::VERB_TOOL_READ))
+            .find(|line| {
+                !line.starts_with(text::agent::SUMMARY_EXPANDED_PREFIX.trim())
+                    && line.contains(text::agent::VERB_TOOL_READ)
+            })
             .expect("工具标题行")
     };
     // 工具行自身仍在进行中 → 它自己的方块呼吸（帧 0 实心）。
@@ -314,12 +324,14 @@ fn terminal_tool_states_keep_a_filled_marker_in_every_frame() {
             let mut message = message("assistant", "complete", Vec::new());
             push_tool(&mut message, status);
             let mut lx = lx_with(vec![message]);
+            assert!(lx.chat.toggle_summary_group("assistant-1", "call-0"));
             lx.chat.loading_frame = frame;
             lx.chat.status.streaming = streaming;
             let area = Rect::new(0, 0, 40, 10);
             let mut buf = Buffer::empty(area);
             crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
-            let line = row_text(&buf, area, 0);
+            // 第 0 行是 `« ` 摘要头，第 1 行是工具标题行。
+            let line = row_text(&buf, area, 1);
             assert!(
                 line.starts_with(text::agent::STEP_MARK_FILLED),
                 "{status:?} frame={frame} streaming={streaming} 必须是实心方块：{line}"

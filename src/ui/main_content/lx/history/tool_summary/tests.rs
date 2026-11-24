@@ -1,0 +1,724 @@
+use super::*;
+use crate::app::state::{
+    ChatPartView, CommandView, LxChat, LxCompact, McpDetailView, ProcessStateView, ToolSummary,
+};
+use crate::ui::main_content::lx::grid::CONTINUATION;
+use unicode_width::UnicodeWidthStr;
+
+fn make_part(
+    kind: PartKind,
+    started_at_ms: Option<i64>,
+    ended_at_ms: Option<i64>,
+    completed_at_ms: Option<i64>,
+) -> AssistantStepView {
+    AssistantStepView::Part {
+        position: 0,
+        part: ChatPartView {
+            kind,
+            content: "step".into(),
+            provider_metadata_json: None,
+            started_at_ms,
+            ended_at_ms,
+            completed_at_ms,
+        },
+    }
+}
+
+fn thought_done(duration_ms: i64) -> AssistantStepView {
+    make_part(
+        PartKind::Reasoning,
+        Some(1_000),
+        Some(1_000 + duration_ms),
+        Some(1_000 + duration_ms),
+    )
+}
+
+fn thought_no_time() -> AssistantStepView {
+    make_part(PartKind::Reasoning, None, None, Some(1_000))
+}
+
+fn thought_streaming() -> AssistantStepView {
+    make_part(PartKind::Reasoning, Some(1_000), None, None)
+}
+
+fn text_step() -> AssistantStepView {
+    make_part(PartKind::Text, None, None, Some(1_000))
+}
+
+fn tool_step(call_id: &str, name: &str, status: ToolStatus) -> AssistantStepView {
+    AssistantStepView::Tool {
+        position: 0,
+        call: ToolCallView {
+            call_id: call_id.into(),
+            name: name.into(),
+            position: 0,
+            arguments_json: "{}".into(),
+            status,
+            summary: Some(Box::new(ToolSummary::default())),
+            error: None,
+            result_json: None,
+            detail: None,
+            model_output: None,
+        },
+    }
+}
+
+fn mcp_step(
+    call_id: &str,
+    qualified_name: &str,
+    server: &str,
+    status: ToolStatus,
+) -> AssistantStepView {
+    AssistantStepView::Tool {
+        position: 0,
+        call: ToolCallView {
+            call_id: call_id.into(),
+            name: qualified_name.into(),
+            position: 0,
+            arguments_json: "{}".into(),
+            status,
+            summary: None,
+            error: None,
+            result_json: None,
+            detail: Some(Box::new(ToolDetailView::Mcp(McpDetailView {
+                server: server.into(),
+                tool: "tool".into(),
+                summary: None,
+                arguments: Vec::new(),
+                arguments_more: 0,
+                result: Vec::new(),
+                result_more: 0,
+                images: Vec::new(),
+                images_omitted: 0,
+                duration_ms: None,
+            }))),
+            model_output: None,
+        },
+    }
+}
+
+fn running_bg_shell_step(call_id: &str) -> AssistantStepView {
+    AssistantStepView::Tool {
+        position: 0,
+        call: ToolCallView {
+            call_id: call_id.into(),
+            name: "exec_command".into(),
+            position: 0,
+            arguments_json: "{}".into(),
+            status: ToolStatus::Completed,
+            summary: None,
+            error: None,
+            result_json: None,
+            detail: Some(Box::new(ToolDetailView::Command(CommandView {
+                process_session_id: Some(7),
+                command: "sleep 10".into(),
+                cwd: "/tmp".into(),
+                tty: false,
+                state: ProcessStateView::Running,
+                duration_ms: None,
+                output_preview: Vec::new(),
+                truncated: false,
+                dropped_bytes: 0,
+                output_tail: String::new(),
+                started_at_ms: Some(1_000),
+                ended_at_ms: None,
+            }))),
+            model_output: None,
+        },
+    }
+}
+
+fn make_message(
+    id: &str,
+    role: &str,
+    status: &str,
+    steps: Vec<AssistantStepView>,
+) -> ChatMessageView {
+    ChatMessageView {
+        sequence: 0,
+        id: id.into(),
+        role: role.into(),
+        status: status.into(),
+        turn_index: 0,
+        kind: "chat".into(),
+        shell: None,
+        steps,
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    }
+}
+
+fn call_named(name: &str) -> ToolCallView {
+    ToolCallView {
+        call_id: "c1".into(),
+        name: name.into(),
+        position: 0,
+        arguments_json: "{}".into(),
+        status: ToolStatus::Completed,
+        summary: None,
+        error: None,
+        result_json: None,
+        detail: None,
+        model_output: None,
+    }
+}
+
+#[test]
+fn is_collapsible_tool_matches_inclusion_and_exclusion_lists() {
+    for collapsible in [
+        "read",
+        "search",
+        "web_search",
+        "curr_time",
+        "exec_command",
+        "write_stdin",
+        "mcp__codegraph__codegraph_explore",
+        "list_resources",
+        "list_resource_templates",
+        "read_resource",
+        "custom_unknown_tool",
+    ] {
+        assert!(
+            is_collapsible_tool(&call_named(collapsible)),
+            "{collapsible} should be collapsible"
+        );
+    }
+
+    for non_collapsible in [
+        "edit",
+        "write",
+        "ask",
+        "update_plan",
+        "spawn_agent",
+        "send_input",
+        "interrupt_agent",
+        "resume_agent",
+        "wait_agent",
+        "close_agent",
+        "list_agents",
+        "cancel_agent_input",
+    ] {
+        assert!(
+            !is_collapsible_tool(&call_named(non_collapsible)),
+            "{non_collapsible} should NOT be collapsible"
+        );
+    }
+}
+
+#[test]
+fn scan_group_handles_single_mixed_leading_and_trailing_thoughts() {
+    let mut chat = LxChat::new();
+    let compact = LxCompact::default();
+
+    // 用户消息不折叠
+    chat.messages = vec![make_message("u1", "user", "complete", vec![text_step()])];
+    assert_eq!(
+        scan_group(
+            HistorySource::from_chat(&chat, &compact),
+            0,
+            &chat.messages[0],
+            0
+        ),
+        None
+    );
+
+    // 单个可折叠工具
+    chat.messages = vec![make_message(
+        "m1",
+        "assistant",
+        "complete",
+        vec![tool_step("c1", "exec_command", ToolStatus::Completed)],
+    )];
+    assert_eq!(
+        scan_group(
+            HistorySource::from_chat(&chat, &compact),
+            0,
+            &chat.messages[0],
+            0
+        ),
+        Some(SummaryGroup {
+            start: 0,
+            end: 1,
+            anchor_step: 0,
+            anchor_call_id: "c1".into(),
+            expanded: false,
+        })
+    );
+
+    // 前导思考 + 混合工具 + 中间思考 + 尾部思考（尾部思考不倒吸）
+    chat.messages = vec![make_message(
+        "m2",
+        "assistant",
+        "complete",
+        vec![
+            thought_done(400),
+            tool_step("c1", "read", ToolStatus::Completed),
+            thought_done(200),
+            tool_step("c2", "exec_command", ToolStatus::Completed),
+            thought_done(500),
+        ],
+    )];
+    assert_eq!(
+        scan_group(
+            HistorySource::from_chat(&chat, &compact),
+            0,
+            &chat.messages[0],
+            0
+        ),
+        Some(SummaryGroup {
+            start: 0,
+            end: 4,
+            anchor_step: 1,
+            anchor_call_id: "c1".into(),
+            expanded: false,
+        })
+    );
+}
+
+#[test]
+fn scan_group_ignores_standalone_thoughts_and_breaks_on_non_collapsible_steps() {
+    let mut chat = LxChat::new();
+    let compact = LxCompact::default();
+
+    // 独立思考（后无工具 / 后接 edit / 后接 Text）
+    chat.messages = vec![make_message(
+        "m1",
+        "assistant",
+        "complete",
+        vec![
+            thought_done(300),
+            tool_step("e1", "edit", ToolStatus::Completed),
+            thought_done(300),
+            text_step(),
+            thought_done(300),
+        ],
+    )];
+    let source = HistorySource::from_chat(&chat, &compact);
+    for idx in 0..chat.messages[0].steps.len() {
+        assert_eq!(scan_group(source, 0, &chat.messages[0], idx), None);
+    }
+
+    // 在 edit / write / ask / update_plan / spawn_agent / Text 处断开
+    for breaker in [
+        tool_step("b1", "edit", ToolStatus::Completed),
+        tool_step("b2", "write", ToolStatus::Completed),
+        tool_step("b3", "ask", ToolStatus::Completed),
+        tool_step("b4", "update_plan", ToolStatus::Completed),
+        tool_step("b5", "spawn_agent", ToolStatus::Completed),
+        text_step(),
+    ] {
+        chat.messages = vec![make_message(
+            "m2",
+            "assistant",
+            "complete",
+            vec![
+                tool_step("c1", "read", ToolStatus::Completed),
+                breaker,
+                tool_step("c2", "search", ToolStatus::Completed),
+            ],
+        )];
+        let source = HistorySource::from_chat(&chat, &compact);
+        assert_eq!(
+            scan_group(source, 0, &chat.messages[0], 0),
+            Some(SummaryGroup {
+                start: 0,
+                end: 1,
+                anchor_step: 0,
+                anchor_call_id: "c1".into(),
+                expanded: false,
+            })
+        );
+        assert_eq!(scan_group(source, 0, &chat.messages[0], 1), None);
+        assert_eq!(
+            scan_group(source, 0, &chat.messages[0], 2),
+            Some(SummaryGroup {
+                start: 2,
+                end: 3,
+                anchor_step: 2,
+                anchor_call_id: "c2".into(),
+                expanded: false,
+            })
+        );
+    }
+}
+
+#[test]
+fn scan_group_respects_manually_expanded_thought_unless_group_expanded() {
+    let mut chat = LxChat::new();
+    let compact = LxCompact::default();
+    chat.messages = vec![make_message(
+        "m1",
+        "assistant",
+        "complete",
+        vec![
+            thought_done(300),
+            tool_step("c1", "exec_command", ToolStatus::Completed),
+            thought_done(400),
+            tool_step("c2", "read", ToolStatus::Completed),
+        ],
+    )];
+
+    // 折叠态下，手动展开的前导思考留在组外
+    chat.toggle_reasoning(0, 0);
+    {
+        let source = HistorySource::from_chat(&chat, &compact);
+        assert_eq!(scan_group(source, 0, &chat.messages[0], 0), None);
+        assert_eq!(
+            scan_group(source, 0, &chat.messages[0], 1),
+            Some(SummaryGroup {
+                start: 1,
+                end: 4,
+                anchor_step: 1,
+                anchor_call_id: "c1".into(),
+                expanded: false,
+            })
+        );
+    }
+
+    // 折叠态下，手动展开的中间思考也会阻断向右吸收
+    chat.toggle_reasoning(0, 0); // 还原 0
+    chat.toggle_reasoning(0, 2); // 展开中间 2
+    {
+        let source = HistorySource::from_chat(&chat, &compact);
+        assert_eq!(
+            scan_group(source, 0, &chat.messages[0], 0),
+            Some(SummaryGroup {
+                start: 0,
+                end: 2,
+                anchor_step: 1,
+                anchor_call_id: "c1".into(),
+                expanded: false,
+            })
+        );
+    }
+
+    // 摘要组本身展开时，前导与中间已展开思考稳定保留在组内
+    chat.toggle_reasoning(0, 0);
+    assert!(chat.toggle_summary_group("m1", "c1"));
+    {
+        let source = HistorySource::from_chat(&chat, &compact);
+        assert_eq!(
+            scan_group(source, 0, &chat.messages[0], 0),
+            Some(SummaryGroup {
+                start: 0,
+                end: 4,
+                anchor_step: 1,
+                anchor_call_id: "c1".into(),
+                expanded: true,
+            })
+        );
+    }
+}
+
+#[test]
+fn mcp_server_name_extracts_detail_then_qualified_name_then_fallback() {
+    let mut call = call_named("mcp__codegraph__codegraph_explore");
+    assert_eq!(mcp_server_name(&call), "codegraph");
+
+    call.detail = Some(Box::new(ToolDetailView::Mcp(McpDetailView {
+        server: "  codebase-memory-mcp  ".into(),
+        tool: "search".into(),
+        summary: None,
+        arguments: Vec::new(),
+        arguments_more: 0,
+        result: Vec::new(),
+        result_more: 0,
+        images: Vec::new(),
+        images_omitted: 0,
+        duration_ms: None,
+    })));
+    assert_eq!(mcp_server_name(&call), "codebase-memory-mcp");
+
+    // 空白 detail.server 回退 split_qualified
+    if let Some(ToolDetailView::Mcp(view)) = call.detail.as_deref_mut() {
+        view.server = "   ".into();
+    }
+    assert_eq!(mcp_server_name(&call), "codegraph");
+
+    // 无 detail 且无法 split_qualified 时兜底 "mcp"
+    let resource_call = call_named("list_resources");
+    assert_eq!(mcp_server_name(&resource_call), "mcp");
+}
+
+#[test]
+fn build_segments_matches_claude_code_examples_and_statuses() {
+    let mut chat = LxChat::new();
+    let compact = LxCompact::default();
+
+    // 1. Called codebase-memory-mcp, ran 1 shell command
+    chat.messages = vec![make_message(
+        "m1",
+        "assistant",
+        "complete",
+        vec![
+            mcp_step(
+                "c1",
+                "mcp__codebase-memory-mcp__search_graph",
+                "codebase-memory-mcp",
+                ToolStatus::Completed,
+            ),
+            tool_step("c2", "exec_command", ToolStatus::Completed),
+        ],
+    )];
+    let segs = build_segments(HistorySource::from_chat(&chat, &compact), 0, 0, 2, false);
+    assert_eq!(
+        segs,
+        vec![
+            Segment::new("» ", style::muted()),
+            Segment::new(
+                "Called codebase-memory-mcp, ran 1 shell command",
+                style::muted()
+            )
+        ]
+    );
+
+    // 2. Thought for 4.0s, ran 1 shell command
+    chat.messages = vec![make_message(
+        "m2",
+        "assistant",
+        "complete",
+        vec![
+            thought_done(4_000),
+            tool_step("c1", "exec_command", ToolStatus::Completed),
+        ],
+    )];
+    let segs = build_segments(HistorySource::from_chat(&chat, &compact), 0, 0, 2, false);
+    assert_eq!(
+        segs,
+        vec![
+            Segment::new("» ", style::muted()),
+            Segment::new("Thought for 4.0s, ran 1 shell command", style::muted())
+        ]
+    );
+
+    // 3. Thought for 901ms, ran 3 shell commands · 1 failed (红)
+    chat.messages = vec![make_message(
+        "m3",
+        "assistant",
+        "complete",
+        vec![
+            tool_step("c1", "exec_command", ToolStatus::Failed),
+            thought_done(320),
+            tool_step("c2", "exec_command", ToolStatus::Completed),
+            thought_done(581),
+            tool_step("c3", "exec_command", ToolStatus::Completed),
+        ],
+    )];
+    let segs = build_segments(HistorySource::from_chat(&chat, &compact), 0, 0, 5, false);
+    assert_eq!(
+        segs,
+        vec![
+            Segment::new("» ", style::muted()),
+            Segment::new("Thought for 901ms, ran 3 shell commands", style::muted()),
+            Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+            Segment::new("1 failed", style::agent_fail()),
+        ]
+    );
+
+    // 4. 进行时 + 省略号（含流式思考与后台仍在跑的 shell）
+    chat.messages = vec![make_message(
+        "m4",
+        "assistant",
+        "streaming",
+        vec![
+            thought_streaming(),
+            tool_step("c1", "read", ToolStatus::Running),
+            running_bg_shell_step("c2"),
+        ],
+    )];
+    let segs = build_segments(HistorySource::from_chat(&chat, &compact), 0, 0, 3, true);
+    assert_eq!(
+        segs,
+        vec![
+            Segment::new("« ", style::muted()),
+            Segment::new(
+                "Thinking, reading 1 file, running 1 shell command…",
+                style::muted()
+            ),
+        ]
+    );
+
+    // 5. 多 MCP 保序聚合 + 全部桶顺序 + interrupted / cancelled 后缀
+    chat.messages = vec![make_message(
+        "m5",
+        "assistant",
+        "complete",
+        vec![
+            thought_no_time(),
+            tool_step("c1", "read", ToolStatus::Completed),
+            tool_step("c2", "read", ToolStatus::Completed),
+            tool_step("c3", "search", ToolStatus::Completed),
+            tool_step("c4", "web_search", ToolStatus::Completed),
+            tool_step("c5", "web_search", ToolStatus::Completed),
+            mcp_step(
+                "c6",
+                "mcp__codegraph__explore",
+                "codegraph",
+                ToolStatus::Completed,
+            ),
+            mcp_step(
+                "c7",
+                "mcp__codebase-memory-mcp__query",
+                "codebase-memory-mcp",
+                ToolStatus::Interrupted,
+            ),
+            mcp_step(
+                "c8",
+                "mcp__codegraph__explore",
+                "codegraph",
+                ToolStatus::Completed,
+            ),
+            tool_step("c9", "write_stdin", ToolStatus::Cancelled),
+            tool_step("c10", "curr_time", ToolStatus::Completed),
+            tool_step("c11", "custom_tool", ToolStatus::Failed),
+        ],
+    )];
+    let segs = build_segments(HistorySource::from_chat(&chat, &compact), 0, 0, 12, false);
+    assert_eq!(
+        segs,
+        vec![
+            Segment::new("» ", style::muted()),
+            Segment::new(
+                "Thought, read 2 files, searched for 1 pattern, searched the web 2 times, called codegraph 2 times, called codebase-memory-mcp, ran 1 shell command, checked time, called custom_tool",
+                style::muted()
+            ),
+            Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+            Segment::new("1 failed", style::agent_fail()),
+            Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+            Segment::new("1 interrupted", style::agent_warn()),
+            Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+            Segment::new("1 cancelled", style::muted()),
+        ]
+    );
+}
+
+#[test]
+fn fit_single_line_and_header_cols_handle_narrow_widths_and_cjk() {
+    let segs = vec![
+        Segment::new("» ", style::muted()),
+        Segment::new("Called 中文服务", style::muted()),
+        Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+        Segment::new("1 failed", style::agent_fail()),
+    ];
+
+    // width == 0
+    assert!(fit_single_line(segs.clone(), 0).is_empty());
+
+    // width == 1
+    assert_eq!(
+        fit_single_line(segs.clone(), 1),
+        vec![Segment::new("…", style::muted())]
+    );
+
+    // 刚好落在宽字符中间：`"» Called 中文"`（2 + 7 + 4 = 13 列），width = 12 只能留 `"» Called 中"` (11) + `"…"` (1) = 12
+    let fitted = fit_single_line(segs.clone(), 12);
+    let text: String = fitted.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(text, "» Called 中…");
+    assert!(text.width() <= 12);
+
+    // width = 11（budget = 10），`"» Called "` 是 9 列，`'中'` 占 2 列放不下，不能切半个宽字符
+    let fitted_11 = fit_single_line(segs, 11);
+    let text_11: String = fitted_11.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(text_11, "» Called …");
+    assert!(text_11.width() <= 11);
+
+    // header_cols 校验（`"» Called 中文服务"` 共 2 + 7 + 8 = 17 列）
+    let mut chat = LxChat::new();
+    let compact = LxCompact::default();
+    chat.messages = vec![make_message(
+        "m1",
+        "assistant",
+        "complete",
+        vec![mcp_step(
+            "c1",
+            "mcp__zh__op",
+            "中文服务",
+            ToolStatus::Completed,
+        )],
+    )];
+    let source = HistorySource::from_chat(&chat, &compact);
+    assert_eq!(header_cols(source, 0, 0, 1, false, 0), None);
+    assert_eq!(header_cols(source, 0, 0, 1, false, 1), Some((0, 1)));
+    assert_eq!(header_cols(source, 0, 0, 1, false, 12), Some((0, 12)));
+    assert_eq!(header_cols(source, 0, 0, 1, false, 80), Some((0, 17)));
+}
+
+#[test]
+fn draw_header_renders_grid_cells_and_advances_row_index() {
+    let mut chat = LxChat::new();
+    let compact = LxCompact::default();
+    chat.messages = vec![make_message(
+        "m1",
+        "assistant",
+        "complete",
+        vec![tool_step("c1", "exec_command", ToolStatus::Failed)],
+    )];
+    let source = HistorySource::from_chat(&chat, &compact);
+    let rect = Rect::new(2, 3, 40, 4);
+
+    // 可见行绘制并推进 row_index
+    let mut grid = Grid::new(Rect::new(0, 0, 50, 10));
+    let mut row_index = 1;
+    draw_header(&mut grid, rect, 0, &mut row_index, source, 0, 0, 1, false);
+    assert_eq!(row_index, 2);
+
+    let y = 4; // rect.y(3) + (1 - 0)
+    let expected = "» Ran 1 shell command · 1 failed";
+    let mut actual = String::new();
+    for dx in 0..expected.width() as u16 {
+        let cell = grid.cell(rect.x + dx, y);
+        if cell.ch != CONTINUATION {
+            actual.push(cell.ch);
+        }
+    }
+    assert_eq!(actual, expected);
+    assert_eq!(grid.cell(rect.x, y).style, style::muted());
+    assert_eq!(
+        grid.cell(rect.x + "» Ran 1 shell command · ".width() as u16, y)
+            .style,
+        style::agent_fail()
+    );
+    // 行尾之后保持空白
+    assert_eq!(grid.cell(rect.x + expected.width() as u16, y).ch, ' ');
+
+    // 滚出视口时不写入但仍推进 row_index
+    let mut grid_scrolled = Grid::new(Rect::new(0, 0, 50, 10));
+    let mut row_index = 1;
+    draw_header(
+        &mut grid_scrolled,
+        rect,
+        5,
+        &mut row_index,
+        source,
+        0,
+        0,
+        1,
+        false,
+    );
+    assert_eq!(row_index, 2);
+    assert_eq!(grid_scrolled.cell(rect.x, rect.y).ch, ' ');
+
+    // width == 0 立即返回且不推进
+    let mut row_index = 1;
+    draw_header(
+        &mut grid_scrolled,
+        Rect::new(2, 3, 0, 4),
+        0,
+        &mut row_index,
+        source,
+        0,
+        0,
+        1,
+        false,
+    );
+    assert_eq!(row_index, 1);
+}

@@ -87,7 +87,7 @@ pub(crate) fn anchor_row(
     let block = entry
         .blocks
         .iter()
-        .find(|block| block.source == anchor.source)
+        .find(|block| same_anchor_source(block.source, anchor.source))
         .or_else(|| entry.blocks.get(anchor.block));
     let Some(block) = block else {
         // 块被折叠/撤销/压缩删除：消息还在就回退。正文块回退消息起始行；
@@ -108,6 +108,29 @@ pub(crate) fn anchor_row(
     };
     let offset = anchor.offset.min(block.rows.saturating_sub(1));
     Some(block.start.saturating_add(offset))
+}
+
+/// 判断两个块来源是否指代同一逻辑锚点。
+///
+/// 工具折叠摘要组在展开/收起、吸收/释放前导 `Thought` 或流式追加步骤时，
+/// `first_step`、`expanded` 与 `count` 会变化，但只要 `(message_index, anchor_step)`
+/// 不变仍视为同一个组头，避免视口跳动。
+fn same_anchor_source(left: BlockSource, right: BlockSource) -> bool {
+    match (left, right) {
+        (
+            BlockSource::ToolSummaryHeader {
+                message_index: left_msg,
+                anchor_step: left_anchor,
+                ..
+            },
+            BlockSource::ToolSummaryHeader {
+                message_index: right_msg,
+                anchor_step: right_anchor,
+                ..
+            },
+        ) => left_msg == right_msg && left_anchor == right_anchor,
+        _ => left == right,
+    }
 }
 
 /// 找包含 `scroll` 的条目；落在条目间空行时取下一个条目，末尾呼吸行取最后一条。
