@@ -131,10 +131,9 @@ fn slash_command_inserts_template_with_highlight_and_buttons() {
         "&&& 色条固定 lx 粉"
     );
     let command_x = cell_x(&row, "addTemplate");
-    let command_range = command_x..command_x + "addTemplate".len() as u16;
     let command = &terminal.backend().buffer()[(command_x, start_row)];
-    assert_eq!(command.fg, Color::Indexed(120), "row={row:?}");
-    assert_eq!(command.bg, Color::Indexed(22), "row={row:?}");
+    assert_eq!(command.fg, Color::Indexed(71), "row={row:?}");
+    assert_eq!(command.bg, Color::Reset, "row={row:?}");
     assert!(command.modifier.contains(Modifier::BOLD));
     assert!(!row.contains("{title:"), "标题不在起始行: {row}");
 
@@ -145,21 +144,16 @@ fn slash_command_inserts_template_with_highlight_and_buttons() {
     assert_eq!(title.fg, Color::Cyan);
     assert!(title.modifier.contains(Modifier::UNDERLINED));
 
-    // 模板块除命令名徽标外保持透明背景：起始行仅命令名带深绿底，标题行全透明。
+    // 模板块起始行与标题行均保持全透明背景（命令名仅保留前景色与加粗）。
     for y in [start_row, start_row + 1] {
         for x in area.x..area.right() {
             if wide_spacer(terminal.backend().buffer(), x, y) {
                 continue;
             }
-            let expected = if y == start_row && command_range.contains(&x) {
-                Color::Indexed(22)
-            } else {
-                Color::Reset
-            };
             assert_eq!(
                 terminal.backend().buffer()[(x, y)].bg,
-                expected,
-                "todo 保持透明底色（仅命令名带底色）({x},{y})"
+                Color::Reset,
+                "todo 保持全透明底色 ({x},{y})"
             );
         }
     }
@@ -173,7 +167,7 @@ fn slash_command_inserts_template_with_highlight_and_buttons() {
     assert!(row.contains(ui::text::TEMPLATE_BUTTON_CLEAN), "{row}");
     assert!(row.contains(ui::text::TEMPLATE_BUTTON_DEL), "{row}");
 
-    // 切换状态后色条颜色保持 lx 粉，背景仅命令名保留深绿底、其余透明。
+    // 切换状态后色条颜色保持 lx 粉，起始行整行保持透明背景。
     update::toggle_template_status(&mut state, 0);
     let terminal = draw(&state, &config);
     assert_eq!(
@@ -185,15 +179,10 @@ fn slash_command_inserts_template_with_highlight_and_buttons() {
         if wide_spacer(terminal.backend().buffer(), x, start_row) {
             continue;
         }
-        let expected = if command_range.contains(&x) {
-            Color::Indexed(22)
-        } else {
-            Color::Reset
-        };
         assert_eq!(
             terminal.backend().buffer()[(x, start_row)].bg,
-            expected,
-            "in_progress 保持透明底色（仅命令名带底色）({x})"
+            Color::Reset,
+            "in_progress 保持全透明底色 ({x})"
         );
     }
 }

@@ -1,6 +1,7 @@
 # Prompt 模板字段/命令背景与 Todo `/` 类型面板实施任务
 
 - 状态：**已随 `feat/prompt-field-bg-todo-slash` 合并入 `dev`（合并提交 `2ff7d61b`，特性提交 `39e11a65..c78fb0df`，2026-11-23），Review P0–P3 整改完成，合并后精准复验全绿，工作树与分支已移除**
+- 后续演进（2026-11-24，合并提交 `cf483a88`，特性提交 `0791e0ed..71e15c0d`）：Part A / Part B 中的模板命令名（`xxxTemplate` / `supplement`）与预设字段名（`- xxx:`）背景色已统一从 `src/ui/style.rs` 移除（保持透明底并保留各字段独立前景与命令名加粗，`addTemplate` 前景调暗为 `Indexed(71)`）；折叠粘贴芯片与选区反显保持不变。
 - 关联设计：`docs/feature/prompt-field-bg-todo-slash/design.md`
 - 审查报告：`docs/feature/prompt-field-bg-todo-slash/review.md`
 - 日期：2026-11-23

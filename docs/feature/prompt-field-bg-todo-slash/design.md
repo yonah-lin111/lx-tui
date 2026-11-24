@@ -1,6 +1,7 @@
 # Prompt 模板字段/命令背景与 Todo `/` 类型面板：设计文档
 
 - 状态：**已合并入 `dev`（合并提交 `2ff7d61b`，特性提交 `39e11a65..c78fb0df`，2026-11-23），Review P0–P3 全部清零，工作树与分支已移除**
+- 后续演进（2026-11-24，合并提交 `cf483a88`，特性提交 `0791e0ed..71e15c0d`）：已移除 Part A（8 个预设字段名）与 Part B（`template_command` / `supple_command` 命令名）的背景色，改为透明底仅保留各自 256 色前景与字重，并将 `addTemplate` 前景色由 `Indexed(120)` 调暗为 `Indexed(71)`（`docs/standards/tui-design-requirements.md` 与测试已同步）。
 - 关联任务：`docs/feature/prompt-field-bg-todo-slash/task.md`
 - 审查报告：`docs/feature/prompt-field-bg-todo-slash/review.md`
 - 日期：2026-11-23
