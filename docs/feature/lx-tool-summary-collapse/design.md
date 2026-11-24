@@ -1,6 +1,6 @@
 # lx 消息列表工具调用折叠摘要（Claude Code 风格）：设计
 
-> 状态：**待用户审核**（审核确认后进入实施）。
+> 状态：**已完成实现与自动化验证，待用户确认是否合并入 `dev`**（分支 `feat/lx-tool-summary-collapse` @ `.worktrees/lx-tool-summary-collapse`）。
 > 日期：2026-11-24。
 > 目标模块：`src/ui/main_content/lx/history/`、`src/app/state/lx/chat*`、`src/app/update/chat/`、`src/ui/text/agent.rs`。
 > 相关规范：`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`、`docs/standards/lx-message-block-display.md`。

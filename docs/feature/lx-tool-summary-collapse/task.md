@@ -1,6 +1,6 @@
 # lx 消息列表工具调用折叠摘要（Claude Code 风格）：实施任务清单
 
-> 状态：**待用户审核**（用户审核确认 `design.md` 与 `task.md` 后方可执行）。
+> 状态：**已完成 Phase 1–6 实施与验证，待用户确认是否合并入 `dev`**（分支 `feat/lx-tool-summary-collapse` @ `.worktrees/lx-tool-summary-collapse`）。
 > 对应设计：`docs/feature/lx-tool-summary-collapse/design.md`。
 
 ---
