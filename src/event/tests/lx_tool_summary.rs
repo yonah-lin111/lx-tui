@@ -400,7 +400,7 @@ fn v01_mouse_click_summary_toggles_expand_and_collapse_end_to_end() {
 
     let exp_buf = h.render();
     let (exp_col, exp_row) =
-        find_text_pos(&exp_buf, inner, &format!("▾ {body}")).expect("expanded header");
+        find_text_pos(&exp_buf, inner, &format!("« {body}")).expect("expanded header");
     let mcp_row = find_row(&exp_buf, inner, "■ MCP").expect("inner MCP card");
     assert_eq!(
         mcp_row,
@@ -414,7 +414,7 @@ fn v01_mouse_click_summary_toggles_expand_and_collapse_end_to_end() {
     assert!(!h.chat().summary_is_expanded("m1", "c1"));
     let col_buf = h.render();
     assert!(find_row(&col_buf, inner, &expected).is_some());
-    assert!(find_row(&col_buf, inner, "▾ ").is_none());
+    assert!(find_row(&col_buf, inner, "« ").is_none());
     assert!(find_row(&col_buf, inner, "■ MCP").is_none());
     assert!(find_row(&col_buf, inner, "■ Run command").is_none());
 }
@@ -497,7 +497,7 @@ fn v04_expanded_inner_thought_and_card_work_and_collapse_resets_inner_thought() 
 
     h.click(sum_col + 1, sum_row);
     let exp_buf = h.render();
-    assert!(find_row(&exp_buf, inner, "▾ Thought for 320ms, ran 2 shell commands").is_some());
+    assert!(find_row(&exp_buf, inner, "« Thought for 320ms, ran 2 shell commands").is_some());
     let (thought_col, thought_row) =
         find_text_pos(&exp_buf, inner, "● Thought · 320ms").expect("inner thought row");
     assert!(find_row(&exp_buf, inner, "■ Run command · 2 calls").is_some());
@@ -520,7 +520,7 @@ fn v04_expanded_inner_thought_and_card_work_and_collapse_resets_inner_thought() 
     let (top_col, top_row) = find_text_pos(
         &thought_buf,
         inner,
-        "▾ Thought for 320ms, ran 2 shell commands",
+        "« Thought for 320ms, ran 2 shell commands",
     )
     .expect("expanded summary header");
 
@@ -599,7 +599,7 @@ fn v05_subagent_and_btw_panels_toggle_summary_via_mouse_events() {
 
     let ag_exp_buf = h.render();
     let (ag_exp_col, ag_exp_row) =
-        find_text_pos(&ag_exp_buf, inner, &format!("▾ {ag_body}")).expect("agents expanded");
+        find_text_pos(&ag_exp_buf, inner, &format!("« {ag_body}")).expect("agents expanded");
     assert!(find_row(&ag_exp_buf, inner, "■ Read · 2 calls").is_some());
 
     h.click(ag_exp_col, ag_exp_row);
@@ -653,7 +653,7 @@ fn v05_subagent_and_btw_panels_toggle_summary_via_mouse_events() {
 
     let btw_exp_buf = h.render();
     let (btw_exp_col, btw_exp_row) =
-        find_text_pos(&btw_exp_buf, inner, &format!("▾ {btw_body}")).expect("btw expanded");
+        find_text_pos(&btw_exp_buf, inner, &format!("« {btw_body}")).expect("btw expanded");
     assert!(find_row(&btw_exp_buf, inner, "■ Run command").is_some());
 
     h.click(btw_exp_col, btw_exp_row);
@@ -785,7 +785,7 @@ fn v07_db_record_resume_replay_matches_live_collapse_and_preserves_edit() {
 
     h.click(sum_col + 1, sum_row);
     let exp_buf = h.render();
-    assert!(find_row(&exp_buf, inner, &format!("▾ {body}")).is_some());
+    assert!(find_row(&exp_buf, inner, &format!("« {body}")).is_some());
     assert!(find_row(&exp_buf, inner, "● Thought · 450ms").is_some());
     assert!(find_row(&exp_buf, inner, "■ Read").is_some());
     assert!(find_row(&exp_buf, inner, "■ Search").is_some());
@@ -885,6 +885,6 @@ fn v09_narrow_viewport_and_wide_cjk_mcp_server_truncate_and_click_cleanly() {
     h.click(sum_col + 2, sum_row);
     assert!(h.chat().summary_is_expanded("m1", "c1"));
     let exp_buf = h.render();
-    assert!(find_row(&exp_buf, inner, "▾ Called ").is_some());
+    assert!(find_row(&exp_buf, inner, "« Called ").is_some());
     assert!(find_row(&exp_buf, inner, "■ MCP").is_some());
 }

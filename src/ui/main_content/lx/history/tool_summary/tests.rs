@@ -532,7 +532,7 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
     assert_eq!(
         segs,
         vec![
-            Segment::new("▾ ", style::muted()),
+            Segment::new("« ", style::muted()),
             Segment::new(
                 "Thinking, reading 1 file, running 1 shell command…",
                 style::muted()

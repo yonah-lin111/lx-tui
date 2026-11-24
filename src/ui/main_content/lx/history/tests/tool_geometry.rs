@@ -271,7 +271,7 @@ fn completed_thinking_has_no_spinner_even_after_tool_steps() {
             .any(|ch| ('\u{2800}'..='\u{28ff}').contains(&ch)),
         "思考完成态不得出现 braille 转轮：{header}"
     );
-    // 工具标题行按**动词**定位（跳过 `▾ ` 摘要头行）：状态词已搬到第 2 行（`  └─ running`），
+    // 工具标题行按**动词**定位（跳过 `« ` 摘要头行）：状态词已搬到第 2 行（`  └─ running`），
     // 标题行只剩 `■ Read`，方块呼吸只发生在这里。
     let tool_line = |buf: &Buffer| -> String {
         (0..8)
@@ -330,7 +330,7 @@ fn terminal_tool_states_keep_a_filled_marker_in_every_frame() {
             let area = Rect::new(0, 0, 40, 10);
             let mut buf = Buffer::empty(area);
             crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
-            // 第 0 行是 `▾ ` 摘要头，第 1 行是工具标题行。
+            // 第 0 行是 `« ` 摘要头，第 1 行是工具标题行。
             let line = row_text(&buf, area, 1);
             assert!(
                 line.starts_with(text::agent::STEP_MARK_FILLED),

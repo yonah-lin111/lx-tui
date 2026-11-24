@@ -34,7 +34,7 @@
 
 - 运行中为实心/空心两帧呼吸；终态一律实心。
 - 字形只在 `ui::text::agent::STEP_MARK_*` 定义，渲染层不得写死字符。
-- **例外（工具折叠摘要组）**：折叠摘要行与展开态摘要头不是工具块也不是文字块，不取 `●`/`■`/`▲`/`◆` 等步骤字形——行首固定为 2 列压暗指示符（折叠态 `» `，展开态 `▾ `，与 `● ` / `■ ` 保持 2 列左对齐槽位，均用 `style::muted()`）。详见 §3.5。
+- **例外（工具折叠摘要组）**：折叠摘要行与展开态摘要头不是工具块也不是文字块，不取 `●`/`■`/`▲`/`◆` 等步骤字形——行首固定为 2 列压暗指示符（折叠态 `» `，展开态 `« `，与 `● ` / `■ ` 保持 2 列左对齐槽位，均用 `style::muted()`）。详见 §3.5。
 
 ### 2.2 颜色
 
@@ -129,7 +129,7 @@
 
 **摘要文案**
 
-- 行首固定 2 列压暗前缀（Option I，与 `● ` / `■ ` 左槽位对齐）：折叠态 `» `（`SUMMARY_COLLAPSED_PREFIX`），展开态 `▾ `（`SUMMARY_EXPANDED_PREFIX`）。
+- 行首固定 2 列压暗前缀（Option I，与 `● ` / `■ ` 左槽位对齐）：折叠态 `» `（`SUMMARY_COLLAPSED_PREFIX`），展开态 `« `（`SUMMARY_EXPANDED_PREFIX`）。
 - 组内按固定语义顺序拼接非零分句（`,` 连接，首分句首字母大写）：Thinking → Read → Search → WebSearch → MCP（按 server 首现保序）→ Shell → Other/Unknown。
 - 运行中为进行时并在句尾加 `…`（`» Running 1 shell command…`、`» Called codebase-memory-mcp, running 1 shell command…`）；全部完成后切过去时（`» Ran 1 shell command`）。
 - 异常绝不隐藏，句尾按语义色追加：`· N failed`（红 `style::agent_fail()`）、`· N interrupted`（黄 `style::agent_warn()`）、`· N cancelled`（`style::muted()`）；分隔符恒 `muted`。
@@ -139,7 +139,7 @@
 » Ran 3 shell commands
 » Thought for 901ms, read 3 files, searched for 2 patterns · 1 failed
 
-▾ Ran 1 shell command
+« Ran 1 shell command
 ■ Run command · Exited 0 · 241ms
   ├─ $ cargo check
   └─ Finished `dev` profile ...
@@ -147,8 +147,8 @@
 
 **展开与收起**
 
-- 只有点击落在实际文字列才切换（行尾空白不可点），命中区间等于绘制出的显示列宽（含行首 2 列 `» ` / `▾ ` 前缀）；带选区拖拽释放只复制、不切换。
-- 展开态保留 1 行摘要头 `▾ ...`，**头与首个展开块之间不空行**，其下直接复用原有卡片与同名合并组（`■ Verb · N calls`）；组内块之间、组与组外块之间仍按 §2.4 空一行。
+- 只有点击落在实际文字列才切换（行尾空白不可点），命中区间等于绘制出的显示列宽（含行首 2 列 `» ` / `« ` 前缀）；带选区拖拽释放只复制、不切换。
+- 展开态保留 1 行摘要头 `« ...`，**头与首个展开块之间不空行**，其下直接复用原有卡片与同名合并组（`■ Verb · N calls`）；组内块之间、组与组外块之间仍按 §2.4 空一行。
 - 再次点击 `▾` 收起，并同步清空该组区间内已置 `true` 的 `thinking_toggled`，整组干净收回 1 行。
 - 折叠态下用户已手动展开的 `Thought` 留在组外继续可读；组本身展开时，组内相邻 `Thought` 稳定保留在组内，不会因点开内部思考被弹出。
 - 主对话、Subagent 详情页、BTW 线程三处行为一致；展开状态只存内存，不落库、不改 `SCHEMA_VERSION`，切会话或 `/resume` 后默认全部折叠。

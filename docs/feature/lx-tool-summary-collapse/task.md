@@ -52,7 +52,7 @@
 - **目标文件**：`src/ui/text/agent.rs`
 - **具体工作**：
   1. 新增常量：
-     - `pub const SUMMARY_EXPANDED_PREFIX: &str = "▾ ";`
+     - `pub const SUMMARY_EXPANDED_PREFIX: &str = "« ";`
      - `pub const SUMMARY_CLAUSE_SEP: &str = ", ";`
      - `pub const SUMMARY_ELLIPSIS: &str = "…";`
   2. 新增格式化函数（均为纯英文、单复数严格区分）：
@@ -91,7 +91,7 @@
   4. `pub(crate) fn build_segments(source: HistorySource<'_>, message_index: usize, first_step: usize, count: usize, expanded: bool) -> Vec<Segment>`
      - 按固定桶顺序（Thinking → Read → Search → WebSearch → MCP(按首次出现保序) → Shell → curr_time → Other(按首次出现保序)）拼装英文句子，首字母大写；
      - 任一成员运行中追加 `…`；
-     - 展开态行首加 `▾ `（`style::muted()`）；
+     - 展开态行首加 `« `（`style::muted()`）；
      - 异常计数依次追加 ` · N failed`（红 `style::agent_fail()`）、` · N interrupted`（黄 `style::agent_warn()`）、` · N cancelled`（`style::muted()`）。
   5. `pub(crate) fn fit_single_line(segments: Vec<Segment>, width: u16) -> Vec<Segment>`
      - 严格单行不换行、按字符显示宽度截断并补 `…`，杜绝半个宽字符与越界。
@@ -192,8 +192,8 @@
      - 失败/中断/取消行尾分别追加 `· N failed`（红）、`· N interrupted`（黄）、`· N cancelled`（dim），且不误将命令非零退出码标成失败。
   4. **展开/收起对称性与嵌套复用**：
      - 点击摘要行文字命中 `CardTarget::ToolSummary`，行尾空白不命中；
-     - 展开后顶部显示 `▾ <summary>`，下方紧接原有 `Thought` / 单工具卡 / 连续同名 `■ Read · 3 calls` 合并组，内部卡片点击面仍完整可用；
-     - 展开后在组内点开某条 `Thought`，再点 `▾` 顶行收起，整组干净收起回 1 行且不再残留展开的 `Thought`。
+     - 展开后顶部显示 `« <summary>`，下方紧接原有 `Thought` / 单工具卡 / 连续同名 `■ Read · 3 calls` 合并组，内部卡片点击面仍完整可用；
+     - 展开后在组内点开某条 `Thought`，再点 `«` 顶行收起，整组干净收起回 1 行且不再残留展开的 `Thought`。
   5. **宽度、缓存、锚点与三视图一致**：
      - `width == 0`、`width == 1`、`width == 12` 及含宽字符 server 名时单行截断不越界不 panic；
      - 切换展开态使 `PaneCache` 快照失效并重建，而 `loading_frame` / `hover` 变化不使摘要块失效；
@@ -235,5 +235,5 @@ cargo test
 ### 6.3 人工验收清单（实施后由用户运行 `cargo run` 确认）
 1. 主对话里连续执行 `Thought` + `Run command` + `Read` + `MCP` 时，实时显示单行进行时摘要，完成后变为无方块压暗单行（如 `Thought for 1s, read 2 files, called codebase-memory-mcp, ran 2 shell commands`）。
 2. 中间穿插的 `Edit` / `Write` / `Ask` / `Plan` / 子 agent 卡片与助手正文正常直接展开，不被折叠。
-3. 失败/中断调用在摘要行尾部标红/标黄（`· 1 failed`），点击摘要行文字原地展开看到完整报错与原有卡片，再点顶行 `▾ ...` 收回 1 行。
+3. 失败/中断调用在摘要行尾部标红/标黄（`· 1 failed`），点击摘要行文字原地展开看到完整报错与原有卡片，再点顶行 `« ...` 收回 1 行。
 4. 在 `/tasks` 的 Subagent 详情页和 BTW 面板中效果一致，点击展开/收起不跳动视口，拖选复制文字不误触折叠，`Ctrl+O` 原有行为不变。

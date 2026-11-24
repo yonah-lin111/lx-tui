@@ -527,7 +527,7 @@ fn click_hit_testing_hits_text_only_for_collapsed_and_expanded_headers() {
 
     assert!(lx.chat.toggle_summary_group("m1", "c1", 0, 2));
     let _ = c.snapshot(width, &lx);
-    let exp_cols = "▾ Called codebase-memory-mcp, ran 1 shell command".width() as u16;
+    let exp_cols = "« Called codebase-memory-mcp, ran 1 shell command".width() as u16;
     assert_eq!(hit_at(area, &lx, &mut c, 0, 0), Some(expected.clone()));
     assert_eq!(hit_at(area, &lx, &mut c, 0, exp_cols - 1), Some(expected));
     assert_eq!(hit_at(area, &lx, &mut c, 0, exp_cols), None);
@@ -563,7 +563,7 @@ fn expand_collapse_symmetry_and_nested_cards_and_thinking_cleanup() {
     let lines = render_lines(&lx, area);
     assert_eq!(
         lines[0],
-        "▾ Thought for 400ms, read 3 files, ran 1 shell command"
+        "« Thought for 400ms, read 3 files, ran 1 shell command"
     );
     assert_eq!(lines[1], "● Thought · 400ms");
     assert_eq!(lines[2], "");

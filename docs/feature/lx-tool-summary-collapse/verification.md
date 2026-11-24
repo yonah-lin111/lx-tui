@@ -43,12 +43,12 @@
   2. 向事件循环 `handle_terminal_event` 发送真实鼠标左键按下事件 `MouseEventKind::Down(Left)`，坐标落在摘要行首字符列。
   3. 检查 `state.lx_card_press` 捕获目标。
   4. 在同一坐标发送 `MouseEventKind::Up(Left)`，重绘画面并读取展开后的逐行文本。
-  5. 再次向展开态顶行 `▾ ...` 文字区域发送 `Down(Left)` + `Up(Left)`，重绘画面检查收起状态。
+  5. 再次向展开态顶行 `« ...` 文字区域发送 `Down(Left)` + `Up(Left)`，重绘画面检查收起状态。
 - **期望结果**：
   1. 初始帧中两个工具折叠为 1 行无方块/圆点的压暗（`DIM`）文本 `» Called codebase-memory-mcp, ran 1 shell command`，与正文之间保留 1 个空行。
   2. 左键按下后 `state.lx_card_press` 精准记录 `CardTarget::ToolSummary`。
-  3. 左键松开后 `summary_is_expanded == true`，重绘显示顶行 `▾ Called codebase-memory-mcp, ran 1 shell command`，紧贴其下（0 空行）展示原有 `■ MCP` 身份卡与 `■ Run command` 卡片。
-  4. 二次点击顶行 `▾` 后 `summary_is_expanded == false`，画面完整收起回 1 行压暗摘要 `» Called codebase-memory-mcp, ran 1 shell command`。
+  3. 左键松开后 `summary_is_expanded == true`，重绘显示顶行 `« Called codebase-memory-mcp, ran 1 shell command`，紧贴其下（0 空行）展示原有 `■ MCP` 身份卡与 `■ Run command` 卡片。
+  4. 二次点击顶行 `«` 后 `summary_is_expanded == false`，画面完整收起回 1 行压暗摘要 `» Called codebase-memory-mcp, ran 1 shell command`。
 - **实测结果**：**PASS**（`v01_mouse_click_summary_toggles_expand_and_collapse_end_to_end ... ok`）。
 
 ---
@@ -95,11 +95,11 @@
   2. 验证展开后内部包含 `● Thought · 320ms` 以及自动复用的连续同名合并组 `■ Run command · 2 calls`。
   3. 用鼠标点击内部 `● Thought · 320ms` 展开思考正文，校验 `"secret reasoning"` 渲染可见且摘要组仍保持展开。
   4. 用鼠标点击内部某条命令的 `… N more lines` 折叠输出区，校验该单条命令输出可独立展开。
-  5. 最后点击组顶行 `▾ Thought for 320ms, ran 2 shell commands` 收起整组并重绘。
+  5. 最后点击组顶行 `« Thought for 320ms, ran 2 shell commands` 收起整组并重绘。
 - **期望结果**：
   1. 展开后完整复用原有思考块、同名合并组与单卡折叠区，互不冲突。
   2. 展开内部 `Thought` 不会把 `Thought` 弹出组外导致组键漂移。
-  3. 点击顶行 `▾` 收起整组后，`summary_is_expanded == false` 且组内 `reasoning_expanded` 被同步复位为 `false`，画面干净收回 1 行 `» Thought for 320ms, ran 2 shell commands`，不残留散落在外的思考块。
+  3. 点击顶行 `«` 收起整组后，`summary_is_expanded == false` 且组内 `reasoning_expanded` 被同步复位为 `false`，画面干净收回 1 行 `» Thought for 320ms, ran 2 shell commands`，不残留散落在外的思考块。
 - **实测结果**：**PASS**（`v04_expanded_inner_thought_and_card_work_and_collapse_resets_inner_thought ... ok`）。
 
 ---
@@ -114,7 +114,7 @@
   1. 分别渲染两个面板，核对初始折叠摘要行（Agents 页为 `» Read 2 files, searched for 1 pattern`；BTW 页为 `» Ran 1 shell command`）。
   2. 向两个面板的摘要行文字坐标通过 `handle_terminal_event` 发送真实左键 `Down` + `Up`。
   3. 检查 `summary_is_expanded`、`follow`、`rows_dirty` 及重绘结果（Agents 展开后内部保留 `■ Read · 2 calls` 合并组）。
-  4. 再次点击 `▾` 顶行验证收起。
+  4. 再次点击 `«` 顶行验证收起。
 - **期望结果**：
   1. 两处面板均与主对话一致，默认折叠为 1 行无方块压暗摘要（`» ` 2 列左对齐前缀）。
   2. 点击后均通过 `toggle_agent_card` / `toggle_btw_card` 正确展开并解除 `follow`、置 `rows_dirty = true`（确保后续帧经 `HistoryAnchor` 锚定补偿无跳动），再次点击对称收起。
@@ -203,7 +203,7 @@
   3. 执行 `./target/debug/lx-tui session show sess-18eaf305c3196f30-1 --tools --thinking --json` 检查隔离开发库中落盘的会话消息、工具调用与结果 JSON 结构。
 - **期望结果**：
   1. 自动解析默认模型并创建新持久化会话（返回 `session id`），退出码为 0。
-  2. 助手在单条回复消息中依次调用 `read`、`search`、`exec_command` 并准确返回 `SUMMARY_GROUP_SLOT_BASE = (usize::MAX / 8) * 3`、`SUMMARY_EXPANDED_PREFIX = "▾ "` 及当前分支名 `feat/lx-tool-summary-collapse`。
+  2. 助手在单条回复消息中依次调用 `read`、`search`、`exec_command` 并准确返回 `SUMMARY_GROUP_SLOT_BASE = (usize::MAX / 8) * 3`、`SUMMARY_EXPANDED_PREFIX = "« "` 及当前分支名 `feat/lx-tool-summary-collapse`。
   3. 持久化记录格式完整、兼容 `view_message_of` 回放（在 TUI 中打开 `/resume` 加载该会话 `sess-18eaf305c3196f30-1` 时，3 次相邻工具调用折叠为单行 `» Read 1 file, searched for 1 pattern, ran 1 shell command`）。
 - **实测结果**：**PASS**
   - 默认模型：`provider-alq374/cbcn/deepseek-v4.1-flash#medium`
@@ -220,14 +220,14 @@
 
 你可在 `.worktrees/lx-tool-summary-collapse` 运行 `cargo run`，执行 `/resume` 选中刚才 CLI 新建的真实会话 **`sess-18eaf305c3196f30-1`**，直接目视核对：
 - [ ] `I'll run the three read-only checks now.` 与最终总结之间，3 次工具调用折叠为 1 行无方块压暗摘要 `» Read 1 file, searched for 1 pattern, ran 1 shell command`（行首 `» ` 与 `● ` / `■ ` 同宽 2 列左对齐）。
-- [ ] 点击该摘要行原地展开为 `▾ Read 1 file, searched for 1 pattern, ran 1 shell command` + 原有 3 张工具卡片，再次点击 `▾` 收回 1 行。
+- [ ] 点击该摘要行原地展开为 `« Read 1 file, searched for 1 pattern, ran 1 shell command` + 原有 3 张工具卡片，再次点击 `«` 收回 1 行。
 - [ ] 点击摘要行右侧空白不触发折叠，拖选摘要文本复制不误触折叠。
 
 ---
 
 ## 4. Option I（`» ` 2 列折叠前缀）变更后复验记录
 
-用户确认采用 **Option I**（折叠态行首 `» ` / 展开态行首 `▾ `，与 `● ` / `■ ` 保持 2 列左槽位对齐）后，对代码、单测、端到端测试及规范文档完成同步更新并全项复验：
+用户确认采用 **Option I**（折叠态行首 `» ` / 展开态行首 `« `，与 `● ` / `■ ` 保持 2 列左槽位对齐）后，对代码、单测、端到端测试及规范文档完成同步更新并全项复验：
 
 | 验证命令（`.worktrees/lx-tool-summary-collapse`） | 结果 |
 | --- | --- |

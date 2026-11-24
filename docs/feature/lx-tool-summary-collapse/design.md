@@ -29,7 +29,7 @@
 | 触发门槛 | 满 1 次可折叠工具调用即折叠（如 `Ran 1 shell command`） | 对齐：组内至少含 1 次可折叠工具即折叠；纯单独 `Thought` 保持原样 |
 | 运行中展示 | 实时折叠为进行时摘要（`Reading…` / `Running…`），结束后切为过去时（`Read` / `Ran`） | 对齐：运行中即显示 1 行进行时摘要 + `…`，避免每条工具完成时视口剧烈跳动 |
 | 失败/中断处理 | 不允许失败/中断命令伪装成成功，摘要尾部显式标注 `· N failed` 等异常状态 | 对齐：保留在折叠组内，行尾以红/黄语义色追加 `· N failed` / `· N interrupted`（取消追加 `· N cancelled`） |
-| 视觉风格 | 无方块/圆点、顶格左对齐、压暗灰字单行（如 `Called codebase-memory-mcp, ran 1 shell command`） | 对齐（用户确认 **Option I**）：不画方块/圆点，改用 2 列压暗左槽位前缀（与 `● ` / `■ ` 对齐）：折叠态 `» `（`U+00BB` + 空格）、展开态 `▾ `（`U+25BE` + 空格），整句压暗单行 |
+| 视觉风格 | 无方块/圆点、顶格左对齐、压暗灰字单行（如 `Called codebase-memory-mcp, ran 1 shell command`） | 对齐（用户确认 **Option I**）：不画方块/圆点，改用 2 列压暗左槽位前缀（与 `● ` / `■ ` 对齐）：折叠态 `» `（`U+00BB` + 空格）、展开态 `« `（`U+00AB` + 空格），整句压暗单行 |
 | 展开与收起 | `Ctrl+O` 全局展开（带鼠标 UI 支持单组点击） | 适配 `lx-tui`：仅鼠标逐组点击展开/收起（不动现有 `Ctrl+O`），展开后直接复用 `lx-tui` 现有卡片与同名合并组 |
 
 ---
@@ -46,7 +46,7 @@
 | Q4 | 失败/中断处理 | 留在折叠组内，行尾按语义色标注异常计数：`· N failed`（红 `style::agent_fail()`）、`· N interrupted`（黄 `style::agent_warn()`）、`· N cancelled`（次要 `style::muted()`），绝不伪装成正常完成；点击展开可看完整报错卡片。 |
 | Q5 | 展开形态与收起 | 点击折叠摘要行原地展开：顶部保留 1 行可点击摘要头（用于再次点击收起），下方直接复用 `lx-tui` 现有步骤渲染（`● Thought`、单工具卡、连续同名工具的 `■ Verb · N calls` 合并组），内部各卡片原有点击展开/折叠、后台任务跳转等交互完全保留。 |
 | Q6 | 全局快捷键 | **仅支持鼠标逐组点击展开/收起**；现有 `Ctrl+O`（切换当前选中卡片/Compact 详情或打开任务面板）保持原样，不做改动。 |
-| Q7 | 视觉样式 | **Option I（用户已确认，与 `● ` / `■ ` 2 列左槽位对齐）**：<br>- **折叠态**：行首固定 `» `（`U+00BB` + 空格，2 显示列，`style::muted()`），无方块/圆点，正文 `style::muted()` 压暗单行（异常后缀带语义色）。<br>- **展开态顶行**：行首切换为 `▾ `（`U+25BE` + 空格，2 显示列，`style::muted()`），无方块无底色。点击命中严格遵循「仅命中实际文字列（含 2 列前缀），不命中行尾空白」。 |
+| Q7 | 视觉样式 | **Option I（用户已确认，与 `● ` / `■ ` 2 列左槽位对齐）**：<br>- **折叠态**：行首固定 `» `（`U+00BB` + 空格，2 显示列，`style::muted()`），无方块/圆点，正文 `style::muted()` 压暗单行（异常后缀带语义色）。<br>- **展开态顶行**：行首切换为 `« `（`U+00AB` + 空格，2 显示列，`style::muted()`），无方块无底色。点击命中严格遵循「仅命中实际文字列（含 2 列前缀），不命中行尾空白」。 |
 | Q8 | 适用视图与持久化 | **主对话 + Subagent 详情页 + BTW 面板**三处统一生效；展开状态仅存内存（不落库、不改 `SCHEMA_VERSION`），切会话与 `/resume` 后默认全部折叠。 |
 
 ---
@@ -100,13 +100,13 @@ pub fn summary_slot(first_tool_call_id: &str) -> String {
   3. `reset_session_view()`、`session.rs` 与 `rewind.rs` 已清空 `detail_expanded`，自动零泄漏重置；
   4. 主聊天、Subagent 详情页（`run.chat`）、BTW 线程（`thread.chat`）天然隔离且共用同一存储。
 
-#### 坑 2：用户在展开的摘要组内点击展开了某个 `Thought`，再点击顶行 `▾` 收起整组
+#### 坑 2：用户在展开的摘要组内点击展开了某个 `Thought`，再点击顶行 `«` 收起整组
 - 场景 A（组未展开，前导 `Thought` 原本就是独立的且被用户先手动展开）：
   - 当 `Thought(0)` 是独立思考块时用户点开阅读它（`reasoning_expanded(msg, 0) == true`），随后模型发起 `exec_command(1)`。
   - 此时 `summary:<call_1>` 处于**未展开**态，而 `Thought(0)` 是用户主动展开阅读中的。按照 Q1，未手动展开的 `Thought` 才被吸收——因此 `Thought(0)` 留在组外继续展示，下面紧跟 `» Running 1 shell command…`，不粗暴夺走用户正在读的思考文本。
-- 场景 B（组已展开，用户在组内点开 `Thought(0)`，随后点击 `▾` 顶行收起整组）：
+- 场景 B（组已展开，用户在组内点开 `Thought(0)`，随后点击 `«` 顶行收起整组）：
   - 当摘要组本身已展开（`summary_expanded == true`）时，扫描器应把组内所有相邻 `Thought`（无论其是否已点开）稳定保留在组内，避免点开内部 `Thought` 时把 `Thought` 突然“弹”出组外。
-  - 当用户点击 `▾` 顶行将摘要组从**展开 → 收起**时，update 层同步把该组范围 `[first_step..end_step)` 内已置 `true` 的 `thinking_toggled` 条目复位为 `false`（折叠），使整组干净收起为 1 行 `» Thought for Xs, ran ...`。
+  - 当用户点击 `«` 顶行将摘要组从**展开 → 收起**时，update 层同步把该组范围 `[first_step..end_step)` 内已置 `true` 的 `thinking_toggled` 条目复位为 `false`（折叠），使整组干净收起为 1 行 `» Thought for Xs, ran ...`。
 
 #### 3.3 扫描状态机（精确定义）
 
@@ -212,18 +212,18 @@ pub(crate) struct SummaryGroup {
     - `cancelled > 0` → ` · {cancelled} cancelled`（分隔符与文案 `style::muted()`）
 - **2 列左槽位前缀（Option I，与 `● ` / `■ ` 对齐）**：
   - 折叠态：行首增加 `Segment::new("» ", style::muted())`（常量 `text::agent::SUMMARY_COLLAPSED_PREFIX`，`U+00BB` + 空格，2 显示列）；
-  - 展开态：行首增加 `Segment::new("▾ ", style::muted())`（常量 `text::agent::SUMMARY_EXPANDED_PREFIX`，`U+25BE` + 空格，2 显示列）。
+  - 展开态：行首增加 `Segment::new("« ", style::muted())`（常量 `text::agent::SUMMARY_EXPANDED_PREFIX`，`U+00AB` + 空格，2 显示列）。
 
 ### 4.3 示例对照
 
 | 组内步骤序列 | 折叠态渲染 | 展开态顶行渲染 |
 | --- | --- | --- |
-| `[exec_command(running)]` | `» Running 1 shell command…` | `▾ Running 1 shell command…` |
-| `[exec_command(done)]` | `» Ran 1 shell command` | `▾ Ran 1 shell command` |
-| `[mcp(codebase-memory-mcp), exec_command(done)]` | `» Called codebase-memory-mcp, ran 1 shell command` | `▾ Called codebase-memory-mcp, ran 1 shell command` |
-| `[Thought(4s), exec_command(done)]` | `» Thought for 4s, ran 1 shell command` | `▾ Thought for 4s, ran 1 shell command` |
-| `[exec_command(failed), Thought(320ms), exec_command(done), Thought(581ms), exec_command(done)]` | `» Thought for 901ms, ran 3 shell commands · 1 failed`（`1 failed` 红） | `▾ Thought for 901ms, ran 3 shell commands · 1 failed` |
-| `[read x3, search x2, mcp(codegraph) x2]` | `» Read 3 files, searched for 2 patterns, called codegraph 2 times` | `▾ Read 3 files, searched for 2 patterns, called codegraph 2 times` |
+| `[exec_command(running)]` | `» Running 1 shell command…` | `« Running 1 shell command…` |
+| `[exec_command(done)]` | `» Ran 1 shell command` | `« Ran 1 shell command` |
+| `[mcp(codebase-memory-mcp), exec_command(done)]` | `» Called codebase-memory-mcp, ran 1 shell command` | `« Called codebase-memory-mcp, ran 1 shell command` |
+| `[Thought(4s), exec_command(done)]` | `» Thought for 4s, ran 1 shell command` | `« Thought for 4s, ran 1 shell command` |
+| `[exec_command(failed), Thought(320ms), exec_command(done), Thought(581ms), exec_command(done)]` | `» Thought for 901ms, ran 3 shell commands · 1 failed`（`1 failed` 红） | `« Thought for 901ms, ran 3 shell commands · 1 failed` |
+| `[read x3, search x2, mcp(codegraph) x2]` | `» Read 3 files, searched for 2 patterns, called codegraph 2 times` | `« Read 3 files, searched for 2 patterns, called codegraph 2 times` |
 
 ### 4.4 宽度裁切与单行不变量
 
@@ -465,7 +465,7 @@ struct SummaryStats {
 渲染分段构造（`build_segments`）与按列宽安全裁切（`fit_single_line`）：
 - 前缀段（Option I，2 列左槽位与 `● ` / `■ ` 对齐）：
   - 折叠态：先压入 `Segment::new(text::agent::SUMMARY_COLLAPSED_PREFIX, style::muted())`（`"» "`）；
-  - 展开态：先压入 `Segment::new(text::agent::SUMMARY_EXPANDED_PREFIX, style::muted())`（`"▾ "`）；
+  - 展开态：先压入 `Segment::new(text::agent::SUMMARY_EXPANDED_PREFIX, style::muted())`（`"« "`）；
 - 正文段：压入 `Segment::new(body_text, style::muted())`；
 - 异常后缀：
   - `failed > 0` → `Segment::new(" · ", style::muted())` + `Segment::new(text::agent::group_failed_label(failed), style::agent_fail())`
@@ -668,7 +668,7 @@ impl LxChat {
 | 宽字符工具名 / 中文 MCP server 名 | 按 `UnicodeWidthStr` 计算显示列宽，点击热区与绘制列宽完全对齐 |
 | 仅 1 条独立 `Thought`（前后无工具或前后都是正文/`Edit`） | 不折叠，保持 `● Thought · 320ms` 原样 |
 | 独立 `Thought` 先被用户手动展开，随后模型发出 `exec_command` | 已展开的 `Thought` 留在组外继续可读，下方 `exec_command` 折叠为 `» Running 1 shell command…` |
-| 摘要组展开后，用户点开内部 `Thought` 再点 `▾` 收起整组 | 收起时同步清除该组区间内的 `thinking_toggled`，整组干净收起为 1 行 |
+| 摘要组展开后，用户点开内部 `Thought` 再点 `«` 收起整组 | 收起时同步清除该组区间内的 `thinking_toggled`，整组干净收起为 1 行 |
 | `exec_command` 以非零退出码退出（如 `grep` 返回 1） | 遵循 `lx-tui` 既定 `effective_status` 语义（`Exited { code: Some(1) }` 不是进程级失败），不误报 `failed`；进程级超时/启动失败/工具报错才计入 `failed` |
 | `exec_command` 仍在后台运行 | `effective_status` 返回 `Running` → 摘要行保持进行时 `» Running N shell command…`；展开后仍可点击 `open task panel · live output` 打开任务面板 |
 | 多个 MCP 调用含不同 server（如 `codegraph` → `codebase-memory-mcp` → `codegraph`） | 按首次出现顺序聚合为 `» Called codegraph 2 times, called codebase-memory-mcp` |
@@ -694,7 +694,7 @@ impl LxChat {
 ## 7. 规范文档同步
 
 实施完成后，同步更新：
-1. `docs/standards/lx-message-block-display.md`：新增「工具折叠摘要组」章节，明确 Option I 2 列左槽位前缀（`» ` 折叠 / `▾ ` 展开）例外规则、纳入/排除清单与英文文案模板。
+1. `docs/standards/lx-message-block-display.md`：新增「工具折叠摘要组」章节，明确 Option I 2 列左槽位前缀（`» ` 折叠 / `« ` 展开）例外规则、纳入/排除清单与英文文案模板。
 2. `docs/standards/project-directory-structure.md`：若新增模块（`history/tool_summary.rs`、`app/state/lx/chat/cards.rs`）需要登记，同步补充说明。
 
 ---

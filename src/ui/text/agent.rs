@@ -227,8 +227,8 @@ pub fn group_cancelled_label(count: usize) -> String {
 
 /// 折叠态摘要行的行首指示符（与 `● ` / `■ ` 同宽 2 列，点击该行文字区域展开，绘制时压暗）。
 pub const SUMMARY_COLLAPSED_PREFIX: &str = "» ";
-/// 展开态摘要行的行首箭头（点击该行文字区域收起，绘制时压暗）。
-pub const SUMMARY_EXPANDED_PREFIX: &str = "▾ ";
+/// 展开态摘要行的行首指示符（与 `» ` 镜像配对、与 `● ` / `■ ` 同宽 2 列，点击该行文字区域收起，绘制时压暗）。
+pub const SUMMARY_EXPANDED_PREFIX: &str = "« ";
 /// 摘要分句之间的连接符。
 pub const SUMMARY_CLAUSE_SEP: &str = ", ";
 /// 运行中摘要句尾的省略号（U+2026）。
@@ -781,7 +781,7 @@ mod tests {
     fn summary_prefixes_align_to_two_column_gutter() {
         use unicode_width::UnicodeWidthStr;
         assert_eq!(SUMMARY_COLLAPSED_PREFIX, "» ");
-        assert_eq!(SUMMARY_EXPANDED_PREFIX, "▾ ");
+        assert_eq!(SUMMARY_EXPANDED_PREFIX, "« ");
         assert_eq!(SUMMARY_COLLAPSED_PREFIX.width(), 2);
         assert_eq!(SUMMARY_EXPANDED_PREFIX.width(), 2);
         assert_eq!(format!("{STEP_MARK_DOT_FILLED} ").width(), 2);
