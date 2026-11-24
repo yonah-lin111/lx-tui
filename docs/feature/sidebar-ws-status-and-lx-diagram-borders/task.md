@@ -1,7 +1,7 @@
 # 任务清单：左侧栏 WS Agent 状态、Worktree 连接符固定色与 `lx` 字符图表边框优化
 
 > 关联设计文档：`docs/feature/sidebar-ws-status-and-lx-diagram-borders/design.md`
-> **状态：正在 `.worktrees/sidebar-ws-status-and-lx-diagram-borders` 执行补充需求 Phase 5–7。**
+> **状态：全部任务（含补充需求 Phase 5–7）已在 `.worktrees/sidebar-ws-status-and-lx-diagram-borders` 完成并验证，待用户确认是否合并。**
 
 ---
 
@@ -153,7 +153,7 @@
 - [x] **7.2 Agent Loop 工具级自纠、安全占位 `{}` 与 3 步熔断**
   - 文件：`src/chat/agent_loop/mod.rs`（严守 ≤ 1000 行）、`src/chat/agent_loop/tests.rs`、`src/app/state/lx/chat/stream.rs`、`src/app/state/lx/chat/stream/tests.rs`
   - 内容：畸形参数调用转为 `StepCall { call: ReadyToolCall { arguments_json: "{}" }, malformed_error: Some(...) }`，不执行任何 IO，走 `BeginTool -> FinishTool(Failed)` 回传简洁 `serde_json` 错因（不回显原始坏串），连续 3 步全畸形熔断；`stream.rs::settle_tool_result` 补齐早期 `Failed` 卡片的 `result_json` 与详细 `error`。
-- [ ] **7.3 同步规范文档与最终校验**
+- [x] **7.3 同步规范文档与最终校验**
   - 文件：`docs/standards/tui-design-requirements.md`、`task.md`
   - 验证：行数红线、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、受影响模块精确测试与全量验证。
 
