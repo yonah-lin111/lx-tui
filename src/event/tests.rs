@@ -22,6 +22,7 @@ mod git_worktrees;
 mod layout_persistence;
 mod lx_ask_task;
 mod lx_toast;
+mod lx_tool_summary;
 mod lx_view;
 mod mouse_click;
 mod mouse_drag;
