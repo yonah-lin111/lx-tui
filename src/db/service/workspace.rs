@@ -206,6 +206,11 @@ impl Persistence {
                             session_id: summary.external_id.clone(),
                             agent_id: None,
                         });
+                        state.effects.push(Effect::CancelExternalAgents {
+                            pane: None,
+                            session_id: summary.external_id.clone(),
+                            agent_id: None,
+                        });
                         for &pane in &panes {
                             update::on_session_deleted(state, pane, &summary.external_id);
                             update::on_session_removed(state, pane, &summary.external_id);

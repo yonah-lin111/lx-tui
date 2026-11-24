@@ -1,0 +1,570 @@
+//! Hybrid 外部 ACP Agent 运行时端到端测试：共用夹具、快照注入与退出回收。
+
+mod lifecycle;
+mod permissions;
+mod wait;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use tokio::sync::{mpsc, oneshot};
+
+use super::snapshot::{external_reference_blocks, known_external_lines};
+use super::*;
+use crate::app::state::{AppState, LxEntry, RequestKey};
+use crate::chat::agent_loop::HostError;
+use crate::chat::hybrid::{
+    ExternalAgentCatalogEntry, ExternalAgentStatus, HybridOp, HybridOutcome,
+};
+use crate::db::Database;
+use crate::db::chat::ModelSnapshot;
+use crate::db::service::Persistence;
+use crate::event::AppEvent;
+use crate::event::chat::{ChatStreams, handle_agent_host_event};
+
+static TEST_SEQ: AtomicU64 = AtomicU64::new(1);
+
+pub(super) struct HybridFixture {
+    root: PathBuf,
+    workspace: PathBuf,
+    pub(super) script_path: PathBuf,
+    marker_path: PathBuf,
+}
+
+impl HybridFixture {
+    pub(super) fn new(label: &str) -> Self {
+        let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "lx-hybrid-event-test-{}-{label}-{seq}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(&workspace).expect("create workspace");
+        let marker_path = root.join("marker.log");
+        let py_path = root.join("mock_acp.py");
+        let sh_path = root.join("mock_opencode.sh");
+
+        let py_script = format!(
+            r#"import json, select, signal, subprocess, sys, time
+
+MARKER = {marker:?}
+
+def record(line):
+    with open(MARKER, "a") as f:
+        f.write(line + "\n")
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+def send_update(sid, update):
+    send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": update}}}})
+
+def ask_permission(sid, rpc_id, tc_id, title, kind, raw_input=None):
+    send({{
+        "jsonrpc": "2.0",
+        "id": rpc_id,
+        "method": "session/request_permission",
+        "params": {{
+            "sessionId": sid,
+            "toolCall": {{
+                "toolCallId": tc_id,
+                "title": title,
+                "kind": kind,
+                "rawInput": raw_input or {{}},
+            }},
+            "options": [
+                {{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"}},
+                {{"optionId": "allow_always", "name": "Allow always", "kind": "allow_always"}},
+                {{"optionId": "reject_once", "name": "Reject once", "kind": "reject_once"}},
+            ],
+        }},
+    }})
+    line = sys.stdin.readline()
+    if not line:
+        return "eof:none"
+    resp = json.loads(line.strip())
+    outcome = resp.get("result", {{}}).get("outcome", {{}})
+    return f"{{outcome.get('outcome', 'none')}}:{{outcome.get('optionId', 'none')}}"
+
+loaded_session = None
+session_counter = 0
+
+while True:
+    raw = sys.stdin.readline()
+    if not raw:
+        break
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    rpc_id = msg.get("id")
+    params = msg.get("params") or {{}}
+
+    if method == "initialize":
+        send({{
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {{
+                "protocolVersion": 1,
+                "agentCapabilities": {{
+                    "loadSession": True,
+                    "sessionCapabilities": {{"close": {{}}}},
+                }},
+                "agentInfo": {{"name": "MockOpenCode", "version": "2.2.7"}},
+            }},
+        }})
+    elif method == "session/new":
+        session_counter += 1
+        sid = f"ses_mock_{{session_counter}}"
+        record(f"new:{{sid}}")
+        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"sessionId": sid}}}})
+    elif method == "session/load":
+        sid = params.get("sessionId", "")
+        loaded_session = sid
+        record(f"load:{{sid}}")
+        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{}}}})
+    elif method == "session/set_config_option":
+        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{}}}})
+    elif method == "session/prompt":
+        sid = params.get("sessionId", "")
+        text = params.get("prompt", [{{}}])[0].get("text", "")
+        if text == "normal":
+            send_update(sid, {{"sessionUpdate": "agent_thought_chunk", "content": {{"type": "text", "text": "analyzing task"}}}})
+            send_update(sid, {{
+                "sessionUpdate": "tool_call",
+                "toolCallId": "tc_1",
+                "title": "Read Cargo.toml",
+                "kind": "read",
+                "status": "in_progress",
+            }})
+            send_update(sid, {{
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "tc_1",
+                "status": "completed",
+                "content": [{{"type": "content", "content": {{"type": "text", "text": "package ok"}}}}],
+            }})
+            send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": "report: task complete"}}}})
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
+        elif text.startswith("followup:"):
+            suffix = text[len("followup:"):]
+            prefix = f"loaded={{loaded_session}}:" if loaded_session else ""
+            send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": f"{{prefix}}ack={{suffix}}"}}}})
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
+        elif text == "hold":
+            send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": "partial before interrupt"}}}})
+            while True:
+                raw2 = sys.stdin.readline()
+                if not raw2:
+                    break
+                msg2 = json.loads(raw2.strip())
+                m2 = msg2.get("method")
+                if m2 == "session/cancel":
+                    record("cancel")
+                    send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "cancelled"}}}})
+                    break
+                elif m2 == "session/close":
+                    send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "cancelled"}}}})
+                    send({{"jsonrpc": "2.0", "id": msg2.get("id"), "result": {{}}}})
+                    sys.exit(0)
+        elif text.startswith("slow:"):
+            delay_s = float(text.split(":", 1)[1])
+            deadline = time.monotonic() + delay_s
+            cancelled = False
+            while time.monotonic() < deadline:
+                rem = max(0.01, deadline - time.monotonic())
+                ready, _, _ = select.select([sys.stdin], [], [], min(0.05, rem))
+                if ready:
+                    raw2 = sys.stdin.readline()
+                    if not raw2:
+                        cancelled = True
+                        break
+                    msg2 = json.loads(raw2.strip())
+                    if msg2.get("method") == "session/cancel":
+                        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "cancelled"}}}})
+                        cancelled = True
+                        break
+                    elif msg2.get("method") == "session/close":
+                        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "cancelled"}}}})
+                        send({{"jsonrpc": "2.0", "id": msg2.get("id"), "result": {{}}}})
+                        sys.exit(0)
+            if not cancelled:
+                send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": "slow finished"}}}})
+                send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
+        elif text == "perm_write":
+            res = ask_permission(sid, "perm_w1", "tc_w1", "Edit src/main.rs", "edit", {{"path": "src/main.rs"}})
+            send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": f"perm_write={{res}}"}}}})
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
+        elif text == "perm_read":
+            res = ask_permission(sid, "perm_r1", "tc_r1", "Read README.md", "read", {{"path": "README.md"}})
+            send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": f"perm_read={{res}}"}}}})
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
+        elif text == "perm_two_writes":
+            r1 = ask_permission(sid, "perm_tw1", "tc_tw1", "Edit a.rs", "edit", {{"path": "a.rs"}})
+            r2 = ask_permission(sid, "perm_tw2", "tc_tw2", "Edit b.rs", "edit", {{"path": "b.rs"}})
+            send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": f"perm1={{r1}};perm2={{r2}}"}}}})
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
+        elif text == "stubborn":
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            while True:
+                time.sleep(1)
+        else:
+            send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": f"echo:{{text}}"}}}})
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
+    elif method == "session/close":
+        record("close")
+        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{}}}})
+"#,
+            marker = marker_path.to_string_lossy()
+        );
+        std::fs::write(&py_path, py_script).expect("write mock_acp.py");
+
+        let sh_script = format!(
+            "#!/bin/sh\nexec python3 -u \"{}\" \"$@\"\n",
+            py_path.to_string_lossy()
+        );
+        std::fs::write(&sh_path, sh_script).expect("write mock_opencode.sh");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&sh_path, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod script");
+        }
+
+        Self {
+            root,
+            workspace,
+            script_path: sh_path,
+            marker_path,
+        }
+    }
+
+    pub(super) fn db_path(&self) -> PathBuf {
+        self.root.join("lx.db")
+    }
+
+    pub(super) fn workspace(&self) -> &Path {
+        &self.workspace
+    }
+
+    pub(super) fn database(&self) -> Database {
+        let db = Database::open(&self.db_path()).expect("open db");
+        db.trust_workspace(&self.workspace, "ws").expect("trust");
+        db
+    }
+
+    pub(super) fn reopen(&self) -> Database {
+        Database::open(&self.db_path()).expect("reopen db")
+    }
+
+    pub(super) fn mock_catalog(&self) -> Vec<ExternalAgentCatalogEntry> {
+        vec![ExternalAgentCatalogEntry {
+            id: "opencode".to_string(),
+            display_name: "OpenCode".to_string(),
+            description: "Mock OpenCode ACP agent".to_string(),
+            installed: true,
+            command: Some("opencode".to_string()),
+            binary_path: Some(self.script_path.clone()),
+        }]
+    }
+
+    pub(super) fn markers(&self) -> String {
+        std::fs::read_to_string(&self.marker_path).unwrap_or_default()
+    }
+}
+
+impl Drop for HybridFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+pub(super) fn setup_harness(
+    fixture: &HybridFixture,
+) -> (
+    AppState,
+    RequestKey,
+    Persistence,
+    ChatStreams,
+    mpsc::UnboundedSender<AppEvent>,
+    mpsc::UnboundedReceiver<AppEvent>,
+) {
+    let db = fixture.database();
+    let committed = db
+        .begin_turn(
+            fixture.workspace(),
+            None,
+            "hybrid parent turn",
+            &ModelSnapshot {
+                provider: "p".into(),
+                model: "m".into(),
+                variant: None,
+            },
+        )
+        .expect("begin parent turn");
+
+    let mut state = AppState::demo_lx();
+    state.active_workspace_mut().cwd = Some(fixture.workspace().to_path_buf());
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.entry = LxEntry::Hybrid;
+        target.lx.chat.session_id = Some(committed.session_id.clone());
+    }
+
+    let key = RequestKey {
+        pane,
+        session: committed.session_id,
+        generation: 1,
+    };
+
+    let (tx, rx) = mpsc::unbounded_channel::<AppEvent>();
+    let mut streams = ChatStreams::default();
+    streams.set_event_sender(tx.clone());
+    streams
+        .db_workspaces
+        .insert(key.clone(), fixture.workspace().to_path_buf());
+    streams.hybrid.catalog_override = Some(fixture.mock_catalog());
+    (state, key, Persistence::with_database(db), streams, tx, rx)
+}
+
+pub(super) async fn run_op(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    key: &RequestKey,
+    rx: &mut mpsc::UnboundedReceiver<AppEvent>,
+    op: HybridOp,
+) -> Result<HybridOutcome, HostError> {
+    let (reply_tx, mut reply_rx) = oneshot::channel();
+    handle_hybrid_op_with_call(
+        state,
+        streams,
+        persistence,
+        key.clone(),
+        "call-test",
+        op,
+        reply_tx,
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(res) = reply_rx.try_recv() {
+                return res;
+            }
+            tokio::select! {
+                res = &mut reply_rx => return res.expect("reply channel closed"),
+                Some(ev) = rx.recv() => {
+                    dispatch_test_event(state, streams, persistence, ev);
+                }
+            }
+        }
+    })
+    .await
+    .expect("hybrid op timed out")
+}
+
+pub(super) fn dispatch_test_event(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    ev: AppEvent,
+) {
+    match ev {
+        AppEvent::HybridAcp(acp_ev) => {
+            handle_acp_event(state, streams, persistence, acp_ev);
+        }
+        AppEvent::AgentHost(host_ev) => {
+            handle_agent_host_event(state, streams, persistence, host_ev);
+        }
+        _ => {}
+    }
+}
+
+pub(super) async fn drain_events_briefly(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    rx: &mut mpsc::UnboundedReceiver<AppEvent>,
+    ms: u64,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(ms);
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => break,
+            maybe = rx.recv() => match maybe {
+                Some(ev) => dispatch_test_event(state, streams, persistence, ev),
+                None => break,
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn shutdown_all_for_exit_kills_stubborn_process_groups() {
+    let fixture = HybridFixture::new("shutdown-stubborn");
+    let (mut state, key, persistence, mut streams, _tx, mut rx) = setup_harness(&fixture);
+
+    let spawned = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Stubborn worker".into(),
+            task: "stubborn".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn stubborn");
+    let agent_id = match spawned {
+        HybridOutcome::Spawned { agent_id, .. } => agent_id,
+        other => panic!("unexpected {other:?}"),
+    };
+
+    drain_events_briefly(&mut state, &mut streams, &persistence, &mut rx, 100).await;
+    let pid = streams
+        .hybrid
+        .runs
+        .get(&agent_id)
+        .and_then(|h| h.client.pid())
+        .expect("stubborn pid");
+    assert!(crate::platform::process_group_has_members(pid));
+
+    tokio::time::timeout(Duration::from_secs(4), shutdown_all_for_exit(&mut streams))
+        .await
+        .expect("shutdown_all_for_exit must honor bounded timeout");
+    assert!(streams.hybrid.runs.is_empty());
+
+    for _ in 0..30 {
+        if !crate::platform::process_group_has_members(pid) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        !crate::platform::process_group_has_members(pid),
+        "stubborn process group {pid} must be completely killed"
+    );
+}
+
+#[test]
+fn snapshot_generates_external_reference_blocks_and_summary() {
+    let catalog = vec![
+        ExternalAgentCatalogEntry {
+            id: "opencode".into(),
+            display_name: "OpenCode".into(),
+            description: "OpenCode ACP coding agent".into(),
+            installed: true,
+            command: Some("opencode".into()),
+            binary_path: Some(PathBuf::from("/usr/local/bin/opencode")),
+        },
+        ExternalAgentCatalogEntry {
+            id: "missing".into(),
+            display_name: "Missing".into(),
+            description: "Missing CLI".into(),
+            installed: false,
+            command: None,
+            binary_path: None,
+        },
+    ];
+    let runs = vec![
+        ExternalAgentRunView {
+            agent_id: "ext-live-1".into(),
+            provider: "opencode".into(),
+            acp_session_id: "ses_1".into(),
+            title: "Refactor parser".into(),
+            cwd: "/ws".into(),
+            model: None,
+            status: ExternalAgentStatus::Idle,
+            started_at_ms: 100,
+            completed_at_ms: None,
+            live_activity: None,
+            last_report: Some("Done parsing".into()),
+            error_message: None,
+            transcript: Vec::new(),
+        },
+        ExternalAgentRunView {
+            agent_id: "ext-done-2".into(),
+            provider: "opencode".into(),
+            acp_session_id: "ses_2".into(),
+            title: "Closed task".into(),
+            cwd: "/ws".into(),
+            model: None,
+            status: ExternalAgentStatus::Completed,
+            started_at_ms: 200,
+            completed_at_ms: Some(300),
+            live_activity: None,
+            last_report: Some("Finished".into()),
+            error_message: None,
+            transcript: Vec::new(),
+        },
+    ];
+
+    let draft = "Use @[refer-external](opencode) and follow up @[refer-external](ext-live-1:opencode) and @[refer-external](missing)";
+    let blocks = external_reference_blocks(draft, &catalog, &runs);
+    assert_eq!(blocks.len(), 3);
+    assert!(blocks[0].contains("<external_agent_reference>"));
+    assert!(blocks[0].contains("kind: provider"));
+    assert!(blocks[0].contains("action=\"spawn\""));
+    assert!(blocks[1].contains("kind: active_instance"));
+    assert!(blocks[1].contains("action=\"send\""));
+    assert!(blocks[1].contains("target=\"ext-live-1\""));
+    assert!(blocks[2].contains("installed: false"));
+
+    let fixture = HybridFixture::new("snapshot-summary");
+    let (mut state, key, persistence, mut streams, _tx, _rx) = setup_harness(&fixture);
+    let db = persistence.database().expect("db");
+    db.upsert_external_run(
+        fixture.workspace(),
+        &crate::db::chat::ExternalRunRecord {
+            agent_id: "ext-db-1".into(),
+            workspace_id: String::new(),
+            parent_session_id: key.session.clone(),
+            provider: "opencode".into(),
+            acp_session_id: "ses_db_1".into(),
+            title: "Audit tests".into(),
+            cwd: "/ws".into(),
+            model: None,
+            status: "idle".into(),
+            last_report: Some("All green".into()),
+            error_message: None,
+            transcript_json: "[]".into(),
+            created_at_ms: 100,
+            updated_at_ms: 100,
+            completed_at_ms: None,
+        },
+    )
+    .expect("seed db run");
+
+    let summary = known_external_lines(&streams, Some(db), Some(fixture.workspace()), &key.session)
+        .expect("summary present");
+    assert!(summary.contains("<external_agents>"));
+    assert!(summary.contains("id=ext-db-1 provider=opencode status=idle"));
+    assert!(summary.contains("Audit tests"));
+
+    assert!(handle_load_external_agents(
+        &mut state,
+        &mut streams,
+        &persistence,
+        key.pane,
+        &key.session,
+    ));
+    assert_eq!(
+        state
+            .pane_anywhere(key.pane)
+            .expect("pane")
+            .lx
+            .external_agents
+            .runs
+            .len(),
+        1
+    );
+}

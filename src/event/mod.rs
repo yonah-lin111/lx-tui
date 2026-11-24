@@ -219,6 +219,8 @@ pub enum AppEvent {
         pane: PaneId,
         message: String,
     },
+    /// Hybrid 外部 ACP Agent 异步事件（流式更新、等待就绪、轮次完成、启动/恢复就绪）。
+    HybridAcp(chat::hybrid::HybridAcpEvent),
 }
 
 /// 最小帧间隔；PTY 洪峰经此合并。
@@ -367,12 +369,16 @@ async fn run_loop(
     let mut agents_scopes = inventory::agents_md_scopes(state, persistence);
     inventory::refresh_agents_md(state, persistence);
     inventory::refresh_subagent_mentions(state, persistence);
+    chat::hybrid::sync_catalog_to_state(state);
     inventory::initialize_mcp(state, persistence, &mcp_roots);
     inventory::spawn_skills_preload(state, persistence, &sender);
 
     while !state.should_quit {
         // 先执行待恢复工作区布局，避免为临时空白工作区多起一次 shell PTY。
-        dirty |= persistence.pump_restore_layouts(state);
+        if persistence.pump_restore_layouts(state) {
+            chat::hybrid::sync_catalog_to_state(state);
+            dirty = true;
+        }
         // 会话按状态对齐：新建工作区的窗格在此启动，被移除工作区的会话在此终止。
         session::reconcile_sessions(state, &mut sessions, &sender);
         // 新建 Agent 标签等到 PTY 就绪且延时到点后再写入启动命令。
@@ -615,6 +621,7 @@ async fn run_loop(
             ui_cache.prepare_frame();
             // 同帧内的 delta 只做一次委派卡片对账；视觉延迟最多一帧。
             update::flush_subagent_cards(state);
+            update::flush_external_cards(state);
             // 双击 Esc 选中的最新用户消息：先按几何滚到视口居中，再算置顶/顶部行。
             update::resolve_lx_rewind_center(state, &geometry.rects, &mut ui_cache);
             // 视口顶部行与置顶抑制记忆：一次几何计算同时落两处状态（渲染层只读）。
@@ -789,6 +796,8 @@ async fn run_loop(
     for session in sessions.values_mut() {
         session.kill();
     }
+    // 退出 lx：先并行回收所有外部 ACP 子进程（2.5s 预算，防孤儿进程），再停止会话进程与 MCP。
+    chat::hybrid::shutdown_all_for_exit(&mut chat_streams).await;
     // 退出 lx：停止并 reap 全部会话进程（有界等待，未确认的保留 Interrupted 记录）。
     let runtimes: Vec<String> = chat_streams.runtimes.sessions();
     for session in runtimes {

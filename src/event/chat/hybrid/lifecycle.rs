@@ -1,0 +1,576 @@
+//! Hybrid 外部 ACP Agent 生命周期分发与存活句柄操作（`send` / `interrupt` / `close` / `list`）。
+//!
+//! 异步子进程启动与 `session/load` 恢复位于 [`super::spawn_resume`]；
+//! 流式事件与全路径回收位于 [`super::stream`]。
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use tokio::sync::{mpsc, oneshot};
+
+use crate::app::state::{AppState, RequestKey};
+use crate::chat::agent_loop::HostError;
+use crate::chat::hybrid::{
+    AcpClient, AcpEvent, ERR_BUSY, ERR_LIMIT_REACHED, ERR_NOT_ACTIVE, ERR_NOT_FOUND,
+    ERR_NOT_INSTALLED, ERR_UNAVAILABLE, ERR_UNKNOWN_PROVIDER, ExternalAgentCatalogEntry,
+    ExternalAgentItemView, ExternalAgentSpec, ExternalAgentStatus, ExternalTranscriptItem,
+    HybridOp, HybridOutcome, MAX_CONCURRENT_EXTERNAL_AGENTS, find_spec, truncate_report,
+};
+use crate::db::service::Persistence;
+use crate::event::AppEvent;
+use crate::tiling::PaneId;
+
+use super::super::ChatStreams;
+use super::{
+    HybridAcpEvent, permission, resolve_catalog, resolve_db_workspace, spawn_resume, stream, wait,
+};
+
+pub(crate) use spawn_resume::{handle_resume_ready, handle_spawn_ready};
+pub(crate) use stream::{
+    handle_cancel_external_agents, handle_load_external_agents, handle_stop_external_agents,
+    handle_stream_event, handle_turn_finished,
+};
+
+/// 分派 `hybrid_agent` 全部 7 个生命周期动作。
+pub(crate) fn handle_op(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    key: RequestKey,
+    call_id: &str,
+    op: HybridOp,
+    reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
+) -> bool {
+    match op {
+        HybridOp::Spawn {
+            provider,
+            title,
+            task,
+            model,
+            cwd,
+        } => {
+            spawn_resume::spawn(
+                state,
+                streams,
+                persistence,
+                key,
+                call_id,
+                provider,
+                title,
+                task,
+                model,
+                cwd,
+                reply,
+            );
+            false
+        }
+        HybridOp::Send { target, message } => {
+            send(state, streams, persistence, &key, &target, message, reply)
+        }
+        HybridOp::Wait {
+            targets,
+            mode,
+            timeout_ms,
+        } => {
+            wait::wait(
+                state,
+                streams,
+                persistence,
+                key,
+                targets,
+                mode,
+                timeout_ms,
+                reply,
+            );
+            false
+        }
+        HybridOp::Interrupt { target } => {
+            interrupt(state, streams, persistence, &key, &target, reply)
+        }
+        HybridOp::Resume { target } => {
+            spawn_resume::resume(state, streams, persistence, key, &target, reply);
+            false
+        }
+        HybridOp::Close { target } => close(state, streams, persistence, &key, &target, reply),
+        HybridOp::List => {
+            list(state, streams, persistence, &key, reply);
+            false
+        }
+    }
+}
+
+/// 向空闲存活实例发送后续提示，重新进入 `Running` 并启动新轮 `session/prompt`。
+fn send(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    key: &RequestKey,
+    target: &str,
+    message: String,
+    reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
+) -> bool {
+    let Some(app_sender) = streams.event_sender.clone() else {
+        let _ = reply.send(Err(HostError::Failed {
+            code: ERR_UNAVAILABLE.to_string(),
+        }));
+        return false;
+    };
+    let workspace = resolve_db_workspace(state, streams, key);
+
+    let Some(agent_id) = resolve_live_handle_id(streams, &key.session, target) else {
+        let code = missing_target_code(persistence, workspace.as_deref(), &key.session, target);
+        let _ = reply.send(Err(HostError::Failed {
+            code: code.to_string(),
+        }));
+        return false;
+    };
+
+    let Some(current_status) = streams.hybrid.runs.get(&agent_id).map(|h| h.status) else {
+        let _ = reply.send(Err(HostError::Failed {
+            code: ERR_NOT_FOUND.to_string(),
+        }));
+        return false;
+    };
+
+    if current_status == ExternalAgentStatus::Running {
+        let _ = reply.send(Err(HostError::Failed {
+            code: ERR_BUSY.to_string(),
+        }));
+        return false;
+    }
+    if !current_status.is_active() {
+        let _ = reply.send(Err(HostError::Failed {
+            code: ERR_NOT_ACTIVE.to_string(),
+        }));
+        return false;
+    }
+    if active_running_count(streams, &key.session) >= MAX_CONCURRENT_EXTERNAL_AGENTS {
+        let _ = reply.send(Err(HostError::Failed {
+            code: ERR_LIMIT_REACHED.to_string(),
+        }));
+        return false;
+    }
+
+    let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) else {
+        return false;
+    };
+    handle.transcript.push(ExternalTranscriptItem::User {
+        text: message.clone(),
+    });
+    handle.current_turn_text.clear();
+    handle.last_report = None;
+    handle.error_message = None;
+    handle.completed_at_ms = None;
+    handle.retry_count = 0;
+    handle.interrupted_by_user = false;
+    handle.live_activity = Some("Running...".to_string());
+    handle.status = ExternalAgentStatus::Running;
+    handle.turn_id = handle.turn_id.saturating_add(1);
+    let _ = handle.done.send_replace(false);
+
+    let turn_id = handle.turn_id;
+    let client = Arc::clone(&handle.client);
+    let turn_flush_tx = handle.turn_flush_tx.clone();
+    let acp_session_id = handle.acp_session_id.clone();
+    let provider = handle.provider.clone();
+    let pane = handle.parent_pane;
+    let parent_session = handle.parent_session.clone();
+    let db_ws = handle.workspace.clone();
+    let transcript_json =
+        serde_json::to_string(&handle.transcript).unwrap_or_else(|_| "[]".to_string());
+    let view = handle.to_run_view();
+
+    if let Some(database) = persistence.database()
+        && let Err(err) = database.update_external_run_state(
+            &db_ws,
+            &agent_id,
+            "running",
+            None,
+            None,
+            Some(&transcript_json),
+            None,
+        )
+    {
+        tracing::warn!(target: "lx::hybrid", agent_id = %agent_id, error = %err, "failed to persist external send state");
+    }
+
+    let _ = app_sender;
+    launch_prompt_turn(turn_id, client, acp_session_id, message, turn_flush_tx);
+
+    crate::app::update::apply_external_run_update(state, pane, &parent_session, view);
+    crate::app::update::request_external_cards_refresh(state, pane);
+
+    let _ = reply.send(Ok(HybridOutcome::InputSent {
+        agent_id,
+        provider,
+        status: ExternalAgentStatus::Running.as_str().to_string(),
+    }));
+    true
+}
+
+/// 打断进行中的外部 Agent 轮次：发 `session/cancel`、清理审批、转 `Idle`、保留半程输出并唤醒等待者。
+fn interrupt(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    key: &RequestKey,
+    target: &str,
+    reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
+) -> bool {
+    let workspace = resolve_db_workspace(state, streams, key);
+    let Some(agent_id) = resolve_live_handle_id(streams, &key.session, target) else {
+        let code = missing_target_code(persistence, workspace.as_deref(), &key.session, target);
+        let _ = reply.send(Err(HostError::Failed {
+            code: code.to_string(),
+        }));
+        return false;
+    };
+
+    let Some((previous_status, pane, acp_session_id, client)) =
+        streams.hybrid.runs.get(&agent_id).map(|h| {
+            (
+                h.status,
+                h.parent_pane,
+                h.acp_session_id.clone(),
+                Arc::clone(&h.client),
+            )
+        })
+    else {
+        return false;
+    };
+
+    if !previous_status.is_active() {
+        let _ = reply.send(Err(HostError::Failed {
+            code: ERR_NOT_ACTIVE.to_string(),
+        }));
+        return false;
+    }
+
+    if previous_status == ExternalAgentStatus::Running {
+        let _ = client.session_cancel(&acp_session_id);
+        permission::cancel_approvals_for_agent(state, streams, pane, &agent_id);
+    }
+
+    let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) else {
+        return false;
+    };
+    handle.interrupted_by_user = true;
+    handle.turn_id = handle.turn_id.saturating_add(1);
+    handle.status = ExternalAgentStatus::Idle;
+    handle.live_activity = None;
+    handle.completed_at_ms = None;
+    if !handle.current_turn_text.trim().is_empty() {
+        handle.last_report = Some(truncate_report(&handle.current_turn_text));
+    }
+    if previous_status == ExternalAgentStatus::Running {
+        handle.transcript.push(ExternalTranscriptItem::Notice {
+            text: "Turn interrupted; external agent is idle".to_string(),
+        });
+    }
+    let _ = handle.done.send_replace(true);
+
+    let provider = handle.provider.clone();
+    let parent_session = handle.parent_session.clone();
+    let db_ws = handle.workspace.clone();
+    let report = handle.last_report.clone();
+    let transcript_json =
+        serde_json::to_string(&handle.transcript).unwrap_or_else(|_| "[]".to_string());
+    let view = handle.to_run_view();
+
+    if let Some(database) = persistence.database()
+        && let Err(err) = database.update_external_run_state(
+            &db_ws,
+            &agent_id,
+            "idle",
+            report.as_deref(),
+            None,
+            Some(&transcript_json),
+            None,
+        )
+    {
+        tracing::warn!(target: "lx::hybrid", agent_id = %agent_id, error = %err, "failed to persist external interrupt state");
+    }
+
+    crate::app::update::apply_external_run_update(state, pane, &parent_session, view);
+    crate::app::update::request_external_cards_refresh(state, pane);
+
+    let _ = reply.send(Ok(HybridOutcome::Interrupted {
+        agent_id,
+        provider,
+        previous_status: previous_status.as_str().to_string(),
+        status: ExternalAgentStatus::Idle.as_str().to_string(),
+    }));
+    true
+}
+
+/// 关闭外部实例：摘除句柄、取消审批、异步关闭进程组、DB 记 `cancelled`、唤醒等待者。
+fn close(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    key: &RequestKey,
+    target: &str,
+    reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
+) -> bool {
+    let workspace = resolve_db_workspace(state, streams, key);
+    let Some(agent_id) = resolve_live_handle_id(streams, &key.session, target) else {
+        let code = missing_target_code(persistence, workspace.as_deref(), &key.session, target);
+        let _ = reply.send(Err(HostError::Failed {
+            code: code.to_string(),
+        }));
+        return false;
+    };
+
+    let Some(handle) = streams.hybrid.runs.remove(&agent_id) else {
+        return false;
+    };
+    let previous_status = handle.status.as_str().to_string();
+    let provider = handle.provider.clone();
+    let (view_pane, view_session, view) = stream::finalize_removed_handle(
+        state,
+        streams,
+        persistence,
+        handle,
+        ExternalAgentStatus::Cancelled,
+        None,
+    );
+    crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
+    crate::app::update::request_external_cards_refresh(state, view_pane);
+
+    let _ = reply.send(Ok(HybridOutcome::Closed {
+        agent_id,
+        provider,
+        previous_status,
+    }));
+    true
+}
+
+/// 列出当前会话所有外部 Agent 实例（内存存活态合并 DB 历史记录）。
+fn list(
+    state: &AppState,
+    streams: &ChatStreams,
+    persistence: &Persistence,
+    key: &RequestKey,
+    reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
+) {
+    let workspace = resolve_db_workspace(state, streams, key);
+    let mut items_by_id: HashMap<String, (i64, ExternalAgentItemView)> = HashMap::new();
+
+    if let Some((db, ws)) = persistence.database().zip(workspace.as_deref())
+        && let Ok(records) = db.list_external_runs(ws, &key.session)
+    {
+        for record in records {
+            let created = record.created_at_ms;
+            let id = record.agent_id.clone();
+            items_by_id.insert(id, (created, wait::item_view_from_record(&record)));
+        }
+    }
+
+    for handle in streams.hybrid.runs.values() {
+        if handle.parent_session == key.session {
+            items_by_id.insert(
+                handle.agent_id.clone(),
+                (handle.started_at_ms, handle.to_item_view()),
+            );
+        }
+    }
+
+    let mut ordered: Vec<(i64, ExternalAgentItemView)> = items_by_id.into_values().collect();
+    ordered.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.agent_id.cmp(&b.1.agent_id)));
+    let agents = ordered.into_iter().map(|(_, item)| item).collect();
+    let _ = reply.send(Ok(HybridOutcome::Listed { agents }));
+}
+
+pub(super) fn spawn_stream_forwarder(
+    pane: PaneId,
+    parent_session: String,
+    agent_id: String,
+    mut event_rx: mpsc::UnboundedReceiver<AcpEvent>,
+    app_sender: mpsc::UnboundedSender<AppEvent>,
+) -> mpsc::UnboundedSender<(u64, Result<String, String>)> {
+    let (turn_tx, mut turn_rx) = mpsc::unbounded_channel::<(u64, Result<String, String>)>();
+    tokio::spawn(async move {
+        let send_stream = |event: AcpEvent| -> bool {
+            app_sender
+                .send(AppEvent::HybridAcp(HybridAcpEvent::StreamEvent {
+                    pane,
+                    parent_session: parent_session.clone(),
+                    agent_id: agent_id.clone(),
+                    event,
+                }))
+                .is_ok()
+        };
+        loop {
+            tokio::select! {
+                biased;
+                maybe_ev = event_rx.recv() => {
+                    let Some(event) = maybe_ev else {
+                        while let Ok((turn_id, result)) = turn_rx.try_recv() {
+                            if app_sender
+                                .send(AppEvent::HybridAcp(HybridAcpEvent::TurnFinished {
+                                    pane,
+                                    parent_session: parent_session.clone(),
+                                    agent_id: agent_id.clone(),
+                                    turn_id,
+                                    result,
+                                }))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        break;
+                    };
+                    if !send_stream(event) {
+                        break;
+                    }
+                }
+                maybe_done = turn_rx.recv() => {
+                    let Some((turn_id, result)) = maybe_done else {
+                        continue;
+                    };
+                    // 同一单任务中先排空已入队的流事件，保证 `StreamEvent` 绝对早于 `TurnFinished` 到达事件循环。
+                    while let Ok(event) = event_rx.try_recv() {
+                        if !send_stream(event) {
+                            return;
+                        }
+                    }
+                    if app_sender
+                        .send(AppEvent::HybridAcp(HybridAcpEvent::TurnFinished {
+                            pane,
+                            parent_session: parent_session.clone(),
+                            agent_id: agent_id.clone(),
+                            turn_id,
+                            result,
+                        }))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    turn_tx
+}
+
+pub(super) fn launch_prompt_turn(
+    turn_id: u64,
+    client: Arc<AcpClient>,
+    acp_session_id: String,
+    prompt_text: String,
+    turn_flush_tx: mpsc::UnboundedSender<(u64, Result<String, String>)>,
+) {
+    tokio::spawn(async move {
+        let result = client.session_prompt(&acp_session_id, &prompt_text).await;
+        let _ = turn_flush_tx.send((turn_id, result));
+    });
+}
+
+pub(super) fn active_running_count(streams: &ChatStreams, parent_session: &str) -> usize {
+    let running_handles = streams
+        .hybrid
+        .runs
+        .values()
+        .filter(|h| h.parent_session == parent_session && h.status == ExternalAgentStatus::Running)
+        .count();
+    let pending_spawns = streams
+        .hybrid
+        .pending_spawns
+        .values()
+        .filter(|s| s.as_str() == parent_session)
+        .count();
+    running_handles + pending_spawns
+}
+
+pub(super) fn resolve_provider_launch(
+    streams: &ChatStreams,
+    provider: &str,
+) -> Result<(&'static ExternalAgentSpec, OsString), String> {
+    let spec = find_spec(provider).ok_or_else(|| ERR_UNKNOWN_PROVIDER.to_string())?;
+    let catalog: Vec<ExternalAgentCatalogEntry> = resolve_catalog(streams);
+    let entry = catalog
+        .into_iter()
+        .find(|item| item.id.eq_ignore_ascii_case(spec.id))
+        .ok_or_else(|| ERR_NOT_INSTALLED.to_string())?;
+    if !entry.installed {
+        return Err(ERR_NOT_INSTALLED.to_string());
+    }
+    let program = entry
+        .binary_path
+        .map(|p| p.into_os_string())
+        .or_else(|| entry.command.map(OsString::from))
+        .ok_or_else(|| ERR_NOT_INSTALLED.to_string())?;
+    Ok((spec, program))
+}
+
+pub(super) fn resolve_spawn_cwd(base_cwd: &Path, raw: Option<&str>) -> Result<PathBuf, String> {
+    let resolved = match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => base_cwd.to_path_buf(),
+        Some(custom) => {
+            let p = Path::new(custom);
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                base_cwd.join(p)
+            }
+        }
+    };
+    if !resolved.is_dir() {
+        return Err(format!(
+            "working directory does not exist: {}",
+            resolved.display()
+        ));
+    }
+    Ok(resolved)
+}
+
+pub(super) fn resolve_live_handle_id(
+    streams: &ChatStreams,
+    parent_session: &str,
+    target: &str,
+) -> Option<String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(exact) = streams
+        .hybrid
+        .runs
+        .get(trimmed)
+        .filter(|h| h.parent_session == parent_session)
+    {
+        return Some(exact.agent_id.clone());
+    }
+    let mut matches = streams
+        .hybrid
+        .runs
+        .values()
+        .filter(|h| h.parent_session == parent_session && h.agent_id.starts_with(trimmed));
+    let first = matches.next()?;
+    matches.next().is_none().then(|| first.agent_id.clone())
+}
+
+fn missing_target_code(
+    persistence: &Persistence,
+    workspace: Option<&Path>,
+    parent_session: &str,
+    target: &str,
+) -> &'static str {
+    let exists_in_db = persistence
+        .database()
+        .zip(workspace)
+        .and_then(|(db, ws)| {
+            db.get_external_run(ws, parent_session, target)
+                .ok()
+                .flatten()
+        })
+        .is_some();
+    if exists_in_db {
+        ERR_NOT_ACTIVE
+    } else {
+        ERR_NOT_FOUND
+    }
+}

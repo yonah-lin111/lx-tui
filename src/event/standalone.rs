@@ -124,6 +124,7 @@ async fn run_loop(
     let mut agents_scopes = inventory::agents_md_scopes(state, persistence);
     inventory::refresh_agents_md(state, persistence);
     inventory::refresh_subagent_mentions(state, persistence);
+    chat::hybrid::sync_catalog_to_state(state);
     inventory::initialize_mcp(state, persistence, &mcp_roots);
     inventory::spawn_skills_preload(state, persistence, &sender);
     // Git 元数据用于解析仓库根（linked worktree 与主 checkout 共用会话列表）。
@@ -296,6 +297,7 @@ async fn run_loop(
         if dirty && last_draw.elapsed() >= FRAME_INTERVAL {
             ui_cache.prepare_frame();
             update::flush_subagent_cards(state);
+            update::flush_external_cards(state);
             update::resolve_lx_rewind_center(state, &geometry.rects, &mut ui_cache);
             update::resolve_lx_history(state, &geometry.rects, &mut ui_cache);
             update::resolve_task_output_visible(state, &geometry.rects);
@@ -454,6 +456,8 @@ async fn run_loop(
 
     reset_title();
     reset_right_click_zone();
+    // 并行回收所有外部 ACP 子进程（2.5s 预算，防孤儿进程）。
+    chat::hybrid::shutdown_all_for_exit(&mut chat_streams).await;
     // 停止并 reap 全部会话进程；与工作区同一有界等待与终态落库口径。
     let runtimes: Vec<String> = chat_streams.runtimes.sessions();
     for session in runtimes {

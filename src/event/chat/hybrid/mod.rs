@@ -1,0 +1,404 @@
+//! Hybrid 外部 ACP Agent 事件层编排入口：状态存储、异步事件、生命周期与退出回收。
+//!
+//! 本模块维护独立于原生 `subagents` 与 `ChatStreams.approvals` 的运行时句柄池
+//! （[`HybridRuntimeStore`]），确保：
+//! - 外部子进程启动/恢复在后台任务完成，绝不阻塞主事件循环；
+//! - 审批请求按当前窗格 `SandboxMode` 桥接至 `pane.lx.approvals`；
+//! - 所有关闭与退出路径在有界超时内并行收割，绝不遗留孤儿进程。
+
+pub(crate) mod lifecycle;
+pub(crate) mod permission;
+pub(crate) mod snapshot;
+pub(crate) mod spawn_resume;
+pub(crate) mod stream;
+pub(crate) mod wait;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::{mpsc, oneshot, watch};
+
+use crate::app::state::{AppState, ExternalAgentRunView, RequestKey};
+use crate::chat::agent_loop::HostError;
+use crate::chat::hybrid::{
+    AcpClient, AcpEvent, ExternalAgentCatalogEntry, ExternalAgentItemView, ExternalAgentStatus,
+    ExternalTranscriptItem, HybridOp, HybridOutcome, discover_catalog,
+};
+use crate::db::service::Persistence;
+use crate::tiling::PaneId;
+
+use self::permission::PendingExternalApproval;
+use self::wait::PendingExternalWait;
+use super::ChatStreams;
+
+/// 应用退出时并行关闭所有外部 ACP 子进程的总超时预算（毫秒）。
+const EXIT_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(2_500);
+
+/// 后台 `spawn` / `resume` 握手就绪后的客户端包装（规避 `AcpClient` 无 `Debug` 实现）。
+pub struct PreparedAcpClient {
+    pub(crate) client: Arc<AcpClient>,
+    pub(crate) acp_session_id: String,
+    pub(crate) event_rx: mpsc::UnboundedReceiver<AcpEvent>,
+}
+
+impl fmt::Debug for PreparedAcpClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedAcpClient")
+            .field("acp_session_id", &self.acp_session_id)
+            .field("pid", &self.client.pid())
+            .finish()
+    }
+}
+
+/// 后台异步 `spawn` 就绪回投载荷。
+#[derive(Debug)]
+pub struct SpawnReadyPayload {
+    pub(crate) pane: PaneId,
+    pub(crate) parent_session: String,
+    pub(crate) workspace: PathBuf,
+    pub(crate) agent_id: String,
+    pub(crate) provider: String,
+    pub(crate) title: String,
+    pub(crate) task: String,
+    pub(crate) cwd: String,
+    pub(crate) model: Option<String>,
+    pub(crate) created_at_ms: i64,
+    pub(crate) outcome: Result<PreparedAcpClient, String>,
+    pub(crate) reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
+}
+
+/// 后台异步 `resume` 就绪回投载荷。
+#[derive(Debug)]
+pub struct ResumeReadyPayload {
+    pub(crate) pane: PaneId,
+    pub(crate) parent_session: String,
+    pub(crate) workspace: PathBuf,
+    pub(crate) record: crate::db::chat::ExternalRunRecord,
+    pub(crate) outcome: Result<PreparedAcpClient, String>,
+    pub(crate) reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
+}
+
+/// 经 [`crate::event::AppEvent::HybridAcp`] 投递回主事件循环的外部 Agent 异步事件。
+#[derive(Debug)]
+pub enum HybridAcpEvent {
+    /// 来自 ACP 子进程 stdout 的实时流式事件与退出通知。
+    StreamEvent {
+        pane: PaneId,
+        parent_session: String,
+        agent_id: String,
+        event: AcpEvent,
+    },
+    /// 单个 `session/prompt` 轮次结束（返回 `stopReason` 或协议错误）。
+    TurnFinished {
+        pane: PaneId,
+        parent_session: String,
+        agent_id: String,
+        turn_id: u64,
+        result: Result<String, String>,
+    },
+    /// `hybrid_agent(action="wait")` 后台等待就绪。
+    WaitReady { wait_id: u64 },
+    /// 后台 `AcpClient::spawn + session/new` 完成。
+    SpawnReady(Box<SpawnReadyPayload>),
+    /// 后台 `AcpClient::spawn + session/load` 完成。
+    ResumeReady(Box<ResumeReadyPayload>),
+}
+
+/// 单个活跃外部 ACP Agent 实例的运行时句柄（仅事件循环独占读写）。
+pub(crate) struct ExternalRunHandle {
+    pub(crate) parent_pane: PaneId,
+    pub(crate) parent_session: String,
+    pub(crate) workspace: PathBuf,
+    pub(crate) agent_id: String,
+    pub(crate) provider: String,
+    pub(crate) acp_session_id: String,
+    pub(crate) title: String,
+    pub(crate) cwd: String,
+    pub(crate) model: Option<String>,
+    pub(crate) status: ExternalAgentStatus,
+    pub(crate) started_at_ms: i64,
+    pub(crate) completed_at_ms: Option<i64>,
+    pub(crate) turn_id: u64,
+    pub(crate) client: Arc<AcpClient>,
+    pub(crate) turn_flush_tx: mpsc::UnboundedSender<(u64, Result<String, String>)>,
+    pub(crate) done: watch::Sender<bool>,
+    pub(crate) transcript: Vec<ExternalTranscriptItem>,
+    pub(crate) current_turn_text: String,
+    pub(crate) live_activity: Option<String>,
+    pub(crate) last_report: Option<String>,
+    pub(crate) error_message: Option<String>,
+    pub(crate) retry_count: u32,
+    pub(crate) session_allowed_kinds: HashSet<String>,
+    pub(crate) interrupted_by_user: bool,
+}
+
+impl ExternalRunHandle {
+    /// 投影为 App 层展示视图（`TaskPage::External` 与 `@` 列表共用）。
+    pub(crate) fn to_run_view(&self) -> ExternalAgentRunView {
+        ExternalAgentRunView {
+            agent_id: self.agent_id.clone(),
+            provider: self.provider.clone(),
+            acp_session_id: self.acp_session_id.clone(),
+            title: self.title.clone(),
+            cwd: self.cwd.clone(),
+            model: self.model.clone(),
+            status: self.status,
+            started_at_ms: self.started_at_ms,
+            completed_at_ms: self.completed_at_ms,
+            live_activity: self.live_activity.clone(),
+            last_report: self.last_report.clone(),
+            error_message: self.error_message.clone(),
+            transcript: self.transcript.clone(),
+        }
+    }
+
+    /// 投影为工具结果条目视图（`list` / `wait` 输出共用）。
+    pub(crate) fn to_item_view(&self) -> ExternalAgentItemView {
+        ExternalAgentItemView {
+            agent_id: self.agent_id.clone(),
+            provider: self.provider.clone(),
+            title: self.title.clone(),
+            status: self.status.as_str().to_string(),
+            acp_session_id: Some(self.acp_session_id.clone()),
+            cwd: self.cwd.clone(),
+            model: self.model.clone(),
+            live_activity: self.live_activity.clone(),
+            report: self.last_report.clone(),
+            error: self.error_message.clone(),
+        }
+    }
+}
+
+/// Hybrid 外部 Agent 运行时集中存储（挂载于 [`ChatStreams`]，完全隔离于原生子 agent）。
+#[derive(Default)]
+pub(crate) struct HybridRuntimeStore {
+    /// 存活中的外部 ACP 实例句柄（以 `agent_id` 为键）。
+    pub(crate) runs: HashMap<String, ExternalRunHandle>,
+    /// 挂起中的 `wait` 等待任务（以 `wait_id` 为键）。
+    pub(crate) pending_waits: HashMap<u64, PendingExternalWait>,
+    /// 挂起中的外部权限审批（以 `(PaneId, call_id)` 为键，与 `ChatStreams.approvals` 完全独立）。
+    pub(crate) approvals: HashMap<(PaneId, String), PendingExternalApproval>,
+    /// 正在后台异步 `spawn` 的占位记录（`agent_id -> parent_session`），用于并发额度检查与取消拦截。
+    pub(crate) pending_spawns: HashMap<String, String>,
+    /// 正在后台异步 `resume` 的占位记录（`agent_id -> parent_session`）。
+    pub(crate) pending_resumes: HashMap<String, String>,
+    /// 单调递增序列号（用于 `wait_id` 等）。
+    pub(crate) next_seq: u64,
+    /// 测试注入的 Mock 目录（`None` 时走 `adapters::discover_catalog()`）。
+    pub(crate) catalog_override: Option<Vec<ExternalAgentCatalogEntry>>,
+}
+
+impl HybridRuntimeStore {
+    /// 分配下一个单调递增的内部序列号（至少从 1 开始）。
+    pub(crate) fn alloc_seq(&mut self) -> u64 {
+        self.next_seq = self.next_seq.saturating_add(1).max(1);
+        self.next_seq
+    }
+}
+
+/// 处理来自 `AgentLoop` 的 `hybrid_agent` 控制工具请求；返回 `AppState` 是否有变更。
+pub(crate) fn handle_hybrid_op_with_call(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    key: RequestKey,
+    call_id: &str,
+    op: HybridOp,
+    reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
+) -> bool {
+    lifecycle::handle_op(state, streams, persistence, key, call_id, op, reply)
+}
+
+/// 处理由后台 ACP 客户端/等待器回投的 [`HybridAcpEvent`]；返回 `AppState` 是否有变更。
+pub(crate) fn handle_acp_event(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    event: HybridAcpEvent,
+) -> bool {
+    match event {
+        HybridAcpEvent::StreamEvent {
+            pane,
+            parent_session,
+            agent_id,
+            event,
+        } => lifecycle::handle_stream_event(
+            state,
+            streams,
+            persistence,
+            pane,
+            &parent_session,
+            &agent_id,
+            event,
+        ),
+        HybridAcpEvent::TurnFinished {
+            pane,
+            parent_session,
+            agent_id,
+            turn_id,
+            result,
+        } => lifecycle::handle_turn_finished(
+            state,
+            streams,
+            persistence,
+            pane,
+            &parent_session,
+            &agent_id,
+            turn_id,
+            result,
+        ),
+        HybridAcpEvent::WaitReady { wait_id } => {
+            wait::handle_wait_ready(state, streams, persistence, wait_id)
+        }
+        HybridAcpEvent::SpawnReady(payload) => {
+            lifecycle::handle_spawn_ready(state, streams, persistence, *payload)
+        }
+        HybridAcpEvent::ResumeReady(payload) => {
+            lifecycle::handle_resume_ready(state, streams, persistence, *payload)
+        }
+    }
+}
+
+/// 加载并合并某会话的外部 ACP Agent 记录（数据库持久化态 + 内存存活态）到窗格状态。
+pub(crate) fn handle_load_external_agents(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+) -> bool {
+    lifecycle::handle_load_external_agents(state, streams, persistence, pane, session_id)
+}
+
+/// 用户主动停止指定或全部运行中的外部 ACP Agent。
+pub(crate) fn handle_stop_external_agents(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+    agent_id: Option<&str>,
+) -> bool {
+    lifecycle::handle_stop_external_agents(state, streams, persistence, pane, session_id, agent_id)
+}
+
+/// 会话/窗格生命周期清理：取消并关闭指定会话下所有外部 ACP Agent 进程。
+pub(crate) fn handle_cancel_external_agents(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    pane: Option<PaneId>,
+    session_id: &str,
+    agent_id: Option<&str>,
+) -> bool {
+    lifecycle::handle_cancel_external_agents(
+        state,
+        streams,
+        persistence,
+        pane,
+        session_id,
+        agent_id,
+    )
+}
+
+/// 应用退出前并行收割所有存活外部 ACP 子进程（总超时 2.5s，超时即强制击杀进程组）。
+pub(crate) async fn shutdown_all_for_exit(streams: &mut ChatStreams) {
+    streams.hybrid.pending_spawns.clear();
+    streams.hybrid.pending_resumes.clear();
+
+    for (_, pending) in streams.hybrid.approvals.drain() {
+        let _ = pending
+            .reply
+            .send(crate::chat::hybrid::AcpPermissionDecision::Cancelled);
+    }
+    for (_, wait_entry) in streams.hybrid.pending_waits.drain() {
+        let _ = wait_entry.reply.send(Err(HostError::Cancelled));
+    }
+
+    let handles: Vec<ExternalRunHandle> = streams.hybrid.runs.drain().map(|(_, h)| h).collect();
+    if handles.is_empty() {
+        return;
+    }
+
+    let mut clients = Vec::with_capacity(handles.len());
+    for handle in handles {
+        let _ = handle.done.send_replace(true);
+        clients.push((handle.client, handle.acp_session_id));
+    }
+
+    let mut set = tokio::task::JoinSet::new();
+    let tracked: Vec<Arc<AcpClient>> = clients.iter().map(|(c, _)| Arc::clone(c)).collect();
+    for (client, acp_session_id) in clients {
+        set.spawn(async move {
+            client.shutdown(Some(&acp_session_id)).await;
+        });
+    }
+
+    if tokio::time::timeout(EXIT_SHUTDOWN_TIMEOUT, async {
+        while set.join_next().await.is_some() {}
+    })
+    .await
+    .is_err()
+    {
+        tracing::warn!(
+            target: "lx::hybrid",
+            remaining = tracked.iter().filter(|c| c.pid().is_some()).count(),
+            "external ACP shutdown exceeded 2.5s budget; force-killing remaining process groups"
+        );
+        set.abort_all();
+        for client in tracked {
+            if let Some(pid) = client.pid() {
+                crate::platform::force_kill_process_group_pid(pid);
+            }
+        }
+    }
+}
+
+/// 探测本机外部 Agent 目录并同步写入所有窗格的 `LxMention`（启动与布局恢复时调用）。
+pub(crate) fn sync_catalog_to_state(state: &mut AppState) {
+    let catalog = discover_catalog();
+    for pane_id in state.all_pane_ids() {
+        if let Some(pane) = state.pane_mut_anywhere(pane_id) {
+            pane.lx.set_mention_external_catalog(catalog.clone());
+        }
+    }
+}
+
+/// 获取生效外部 Agent 目录（测试优先读 `catalog_override`，否则实时探测 PATH）。
+pub(crate) fn resolve_catalog(streams: &ChatStreams) -> Vec<ExternalAgentCatalogEntry> {
+    match streams.hybrid.catalog_override.as_ref() {
+        Some(entries) => entries.clone(),
+        None => discover_catalog(),
+    }
+}
+
+/// 解析窗格所属的 DB 工作区键（优先主会话键，其次工作区 cwd）。
+pub(crate) fn resolve_db_workspace(
+    state: &AppState,
+    streams: &ChatStreams,
+    key: &RequestKey,
+) -> Option<PathBuf> {
+    streams
+        .db_workspaces
+        .get(key)
+        .cloned()
+        .or_else(|| state.chat_session_key_for_pane(key.pane))
+        .or_else(|| state.workspace_cwd_for_pane(key.pane))
+}
+
+/// 解析外部 Agent 工具轮次的基础执行 cwd（优先窗格真实 cwd，回退 DB 工作区键）。
+pub(crate) fn resolve_base_cwd(
+    state: &AppState,
+    streams: &ChatStreams,
+    key: &RequestKey,
+) -> Option<PathBuf> {
+    state
+        .workspace_cwd_for_pane(key.pane)
+        .or_else(|| resolve_db_workspace(state, streams, key))
+}

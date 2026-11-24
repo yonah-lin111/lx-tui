@@ -569,7 +569,13 @@ fn is_mutating_tool(name: Option<&str>, outcome: &ToolOutcome) -> bool {
         && name.is_some_and(|name| {
             matches!(
                 name,
-                "write" | "edit" | "exec_command" | "write_stdin" | "spawn_agent" | "wait_agent"
+                "write"
+                    | "edit"
+                    | "exec_command"
+                    | "write_stdin"
+                    | "spawn_agent"
+                    | "wait_agent"
+                    | "hybrid_agent"
             )
         })
 }

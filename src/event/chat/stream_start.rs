@@ -131,12 +131,30 @@ pub(super) fn start_stream(
             workspace_root.as_deref(),
             workspace_trusted,
         );
+        let is_hybrid = pane.lx.entry.is_hybrid();
+        let external_catalog = if is_hybrid {
+            let cached = pane.lx.mention_external_catalog();
+            if streams.hybrid.catalog_override.is_some() || cached.is_empty() {
+                hybrid::resolve_catalog(streams)
+            } else {
+                cached
+            }
+        } else {
+            Vec::new()
+        };
         if !synthetic_report {
             skill_blocks.extend(subagent::snapshot::subagent_reference_blocks(
                 &draft_text,
                 &effective_subagents,
                 &pane.lx.agents.runs,
             ));
+            if is_hybrid {
+                skill_blocks.extend(hybrid::snapshot::external_reference_blocks(
+                    &draft_text,
+                    &external_catalog,
+                    &pane.lx.external_agents.runs,
+                ));
+            }
         }
         let loaded_instructions = crate::chat::agent::load_instructions(
             crate::config::user_data_root().ok().as_deref(),
@@ -182,6 +200,16 @@ pub(super) fn start_stream(
         if !subagent_lines.is_empty() {
             append_summary(&mut summary, &subagent_lines.join("\n"));
         }
+        if is_hybrid
+            && let Some(ext_summary) = hybrid::snapshot::known_external_lines(
+                streams,
+                persistence.database(),
+                config_root.as_deref(),
+                &key.session,
+            )
+        {
+            append_summary(&mut summary, &ext_summary);
+        }
         let db_messages = timeline::chat_part_views_to_db(&pane.lx.chat.messages);
         let model_snapshot = crate::db::chat::ModelSnapshot {
             provider: frozen.provider.clone(),
@@ -208,11 +236,21 @@ pub(super) fn start_stream(
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,
         });
-        let tool_decls = crate::chat::tools::turn_tools_with_subagents(
-            crate::chat::agent::ToolSurface::Main,
-            &mcp_snapshot,
-            Some(&effective_subagents),
-        );
+        let tool_decls = if is_hybrid {
+            assembled.request.purpose = crate::chat::events::RequestPurpose::HybridChat;
+            crate::chat::tools::turn_tools_with_hybrid(
+                crate::chat::agent::ToolSurface::HybridMain,
+                &mcp_snapshot,
+                Some(&effective_subagents),
+                &external_catalog,
+            )
+        } else {
+            crate::chat::tools::turn_tools_with_subagents(
+                crate::chat::agent::ToolSurface::Main,
+                &mcp_snapshot,
+                Some(&effective_subagents),
+            )
+        };
         assembled.request.tools = std::sync::Arc::new(tool_decls);
         let policy = state.models.settings.prompt_cache_policy(
             &frozen.provider,

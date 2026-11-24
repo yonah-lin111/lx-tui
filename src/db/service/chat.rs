@@ -644,6 +644,11 @@ impl Persistence {
                         session_id: session_id.clone(),
                         agent_id: None,
                     });
+                    state.effects.push(Effect::CancelExternalAgents {
+                        pane: None,
+                        session_id: session_id.clone(),
+                        agent_id: None,
+                    });
                     let panes: Vec<crate::tiling::PaneId> = state.all_pane_ids();
                     for pane in panes {
                         changed |= update::on_session_deleted(state, pane, &session_id);

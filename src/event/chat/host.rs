@@ -90,6 +90,13 @@ pub enum AgentHostEvent {
         op: crate::chat::agent::SubagentOp,
         reply: oneshot::Sender<Result<crate::chat::agent::SubagentOutcome, HostError>>,
     },
+    /// Hybrid 外部 ACP agent 编排操作（spawn / send / wait / interrupt / resume / close / list）。
+    HybridAgent {
+        key: RequestKey,
+        call_id: String,
+        op: crate::chat::hybrid::HybridOp,
+        reply: oneshot::Sender<Result<crate::chat::hybrid::HybridOutcome, HostError>>,
+    },
 }
 
 /// [`AgentHost`] 的生产实现：把请求转投事件循环并等待回执。
@@ -178,13 +185,12 @@ impl AgentHost for EventHost {
                 op,
                 reply,
             },
-            // Phase 3 接入运行时之前临时返回不可用，避免阻塞编译或引入 dead_code。
-            AgentHostRequest::HybridAgent { reply, .. } => {
-                let _ = reply.send(Err(HostError::Failed {
-                    code: crate::chat::hybrid::ERR_UNAVAILABLE.into(),
-                }));
-                return;
-            }
+            AgentHostRequest::HybridAgent { call_id, op, reply } => AgentHostEvent::HybridAgent {
+                key: self.key.clone(),
+                call_id,
+                op,
+                reply,
+            },
         };
         // 发送失败（事件循环已退出）时 drop 回执通道：调用方按取消处理。
         let _ = self.sender.send(AppEvent::AgentHost(event));

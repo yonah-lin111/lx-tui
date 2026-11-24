@@ -134,6 +134,11 @@ fn purge_workspace_history_paths(state: &mut AppState, paths_to_delete: Vec<Path
                     session_id: sid.clone(),
                     agent_id: None,
                 });
+                state.effects.push(Effect::CancelExternalAgents {
+                    pane: Some(pane_id),
+                    session_id: sid.clone(),
+                    agent_id: None,
+                });
                 on_session_deleted(state, pane_id, &sid);
                 on_session_removed(state, pane_id, &sid);
             }
