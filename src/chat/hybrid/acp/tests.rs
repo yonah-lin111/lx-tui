@@ -722,3 +722,40 @@ while True:
     let recorded = std::fs::read_to_string(&outcome_file).expect("read recorded outcome");
     assert_eq!(recorded, "cancelled");
 }
+
+#[tokio::test]
+#[ignore = "真实外部二进制冒烟：依赖本机 PATH 中已安装 opencode（cargo test --lib real_opencode_acp_smoke -- --ignored）"]
+async fn real_opencode_acp_smoke_handshake_and_clean_shutdown() {
+    let catalog = crate::chat::hybrid::adapters::discover_catalog();
+    let opencode = catalog
+        .iter()
+        .find(|entry| entry.id == "opencode")
+        .expect("opencode adapter registered");
+    assert!(opencode.installed, "opencode must be installed in PATH");
+    let program = opencode
+        .binary_path
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned())
+        .or_else(|| opencode.command.clone())
+        .expect("opencode command");
+
+    let cwd = std::env::current_dir().expect("cwd");
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let client = AcpClient::spawn(&program, &["acp"], &cwd, tx)
+        .await
+        .expect("spawn real opencode acp");
+    assert!(
+        client.capabilities().load_session,
+        "opencode acp should advertise loadSession"
+    );
+
+    let sid = client
+        .session_new(&cwd)
+        .await
+        .expect("real opencode session/new");
+    assert!(!sid.trim().is_empty(), "sessionId must be non-empty");
+
+    tokio::time::timeout(Duration::from_secs(5), client.shutdown(Some(&sid)))
+        .await
+        .expect("real opencode acp shutdown within 5s");
+}
