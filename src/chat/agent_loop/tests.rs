@@ -13,9 +13,15 @@ use tokio::sync::watch;
 use super::*;
 use crate::chat::client::StreamOutcome;
 use crate::chat::events::{PartDelta, PartKind};
-use crate::chat::tools::{ToolContext, ToolErrorCode};
+use crate::chat::tools::{self, ToolContext, ToolErrorCode};
 
+mod ask_turn;
+mod context;
+mod limits;
+mod malformed_args;
+mod parallel;
 mod sandbox_rules;
+mod steer;
 
 /// 一次 host 往返的记录（可观测的执行顺序）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +62,10 @@ struct RecordingHost {
     finish_failures: Arc<Mutex<Vec<HostError>>>,
     /// 已发放的 ticket（验证 begin 的 ticket 被原样交给 finish）。
     issued: Arc<Mutex<Vec<ToolCallTicket>>>,
+    /// 每次 `BeginTool` 收到的调用快照（验证畸形参数规范化为 `{}`）。
+    begun_calls: Arc<Mutex<Vec<ReadyToolCall>>>,
+    /// 每次 `FinishTool` 收到的结局快照（验证跳过执行器后直接结算为 `InvalidArguments`）。
+    finished_outcomes: Arc<Mutex<Vec<(String, ToolOutcome)>>>,
     /// 提问回执脚本（默认空答案）。`HostError` 可 Clone，可重复消费。
     ask_result: Arc<Mutex<Result<AskAnswers, HostError>>>,
     /// 子 agent 控制操作回执（默认取消：模拟无事件层）。
@@ -81,6 +91,8 @@ impl Default for RecordingHost {
             begin_failures: Arc::new(Mutex::new(VecDeque::new())),
             finish_failures: Arc::new(Mutex::new(Vec::new())),
             issued: Arc::new(Mutex::new(Vec::new())),
+            begun_calls: Arc::new(Mutex::new(Vec::new())),
+            finished_outcomes: Arc::new(Mutex::new(Vec::new())),
             ask_result: Arc::new(Mutex::new(Ok(AskAnswers::new()))),
             subagent_result: Arc::new(Mutex::new(Err(HostError::Cancelled))),
             subagent_ops: Arc::new(Mutex::new(Vec::new())),
@@ -257,6 +269,7 @@ impl AgentHost for RecordingHost {
                 let _ = reply.send(result);
             }
             AgentHostRequest::BeginTool { call, reply } => {
+                self.begun_calls.lock().expect("lock").push(call.clone());
                 self.trace
                     .lock()
                     .expect("lock")
@@ -307,6 +320,10 @@ impl AgentHost for RecordingHost {
                 // ticket 必须来自 begin（同一 call ID）。
                 let issued = self.issued.lock().expect("lock").clone();
                 let known = issued.iter().any(|known| known.call_id == ticket.call_id);
+                self.finished_outcomes
+                    .lock()
+                    .expect("lock")
+                    .push((ticket.call_id.clone(), outcome.clone()));
                 self.trace.lock().expect("lock").push(HostTrace::Finish(
                     ticket.call_id.clone(),
                     outcome == ToolOutcome::Cancelled,
@@ -741,28 +758,30 @@ async fn finish_failure_does_not_retry_the_write() {
     assert_eq!(fixture.read("once.txt"), "v1", "文件已写入且不重复写");
 }
 
-/// 参数不是 JSON 对象：不进入 pending、不执行、整轮失败。
+/// 参数不是 JSON 对象：绝不进入执行器，经 `BeginTool`/`FinishTool` 结算为 `{}`，连续 3 步熔断。
 #[tokio::test]
-async fn invalid_arguments_never_reach_the_host() {
+async fn invalid_arguments_never_reach_executor_and_trip_circuit_breaker() {
     let fixture = Fixture::new("invalid-args");
-    let deltas = vec![
-        ChatDelta::ToolInputStarted {
-            call_id: "c1".into(),
-            name: "write".into(),
-            ordinal: 0,
-        },
-        ChatDelta::ToolInputEnded {
-            call_id: "c1".into(),
-            arguments_json: "[1,2,3]".into(),
-        },
-        ChatDelta::ResponseFinished {
-            stop: ModelStepStop::ToolCalls,
-        },
-        ChatDelta::Finished {
-            reason: StopReason::Complete,
-        },
-    ];
-    let script = Script::new(vec![deltas], StopReason::Complete);
+    let step = |call_id: &str| {
+        vec![
+            ChatDelta::ToolInputStarted {
+                call_id: call_id.into(),
+                name: "write".into(),
+                ordinal: 0,
+            },
+            ChatDelta::ToolInputEnded {
+                call_id: call_id.into(),
+                arguments_json: "[1,2,3]".into(),
+            },
+            ChatDelta::ResponseFinished {
+                stop: ModelStepStop::ToolCalls,
+            },
+        ]
+    };
+    let script = Script::new(
+        vec![step("c1"), step("c2"), step("c3")],
+        StopReason::Complete,
+    );
     let host = RecordingHost::new();
     let executor = RecordingExecutor::new();
     let executed = executor.executed.clone();
@@ -780,8 +799,27 @@ async fn invalid_arguments_never_reach_the_host() {
             code: TOOL_ARGUMENTS_INVALID_CODE.into()
         }
     );
-    assert!(host.trace().is_empty(), "非法参数不进入 pending");
-    assert!(executed.lock().expect("lock").is_empty());
+    assert!(executed.lock().expect("lock").is_empty(), "绝不进入执行器");
+    assert_eq!(
+        host.trace(),
+        vec![
+            HostTrace::Begin("c1".into()),
+            HostTrace::Finish("c1".into(), false),
+            HostTrace::Begin("c2".into()),
+            HostTrace::Finish("c2".into(), false),
+            HostTrace::Begin("c3".into()),
+            HostTrace::Finish("c3".into(), false),
+        ],
+        "每步均须完整走完 Begin/Finish，不留悬空调用"
+    );
+    assert!(
+        host.begun_calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .all(|call| call.arguments_json == "{}"),
+        "畸形参数在入库与历史中一律归一化为 {{}}"
+    );
 }
 
 /// 工具输入未闭合：整轮失败，不猜执行。
@@ -824,12 +862,6 @@ async fn unclosed_tool_input_fails_without_execution() {
     );
     assert!(host.trace().is_empty());
 }
-
-mod ask_turn;
-mod context;
-mod limits;
-mod parallel;
-mod steer;
 
 /// 子 agent 上下文里伪造控制工具：必须按工具级失败回给模型，且不触发 host。
 #[tokio::test]

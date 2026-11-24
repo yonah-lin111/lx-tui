@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::chat::events::{
     ChatDelta, ChatRequest, ChatTurn, MAX_TOOL_ARGUMENTS_BYTES, ModelItem, ModelStepStop, PartKind,
-    StopReason, TOOL_ARGUMENTS_INVALID_CODE, TOOL_ARGUMENTS_TOO_LARGE_CODE,
+    StopReason, TOOL_ARGUMENTS_TOO_LARGE_CODE,
 };
 use crate::chat::transport::tools::{TOOL_INPUT_TRUNCATED_CODE, TOOL_PROTOCOL_ERROR_CODE};
 
@@ -500,21 +500,42 @@ fn non_call_output_items_are_ignored() {
     }));
 }
 
-/// 非法 JSON 参数：done 时校验失败（不发 Ended）。
+/// 协议闭合时畸形 JSON：`arguments.done` 不杀流，发出 `ToolInputEnded` 交由 `agent_loop` 纠错；
+/// 围栏/重复拼接的合法 JSON 对象在发出前无损修复。
 #[test]
-fn malformed_arguments_fail_with_invalid_code() {
+fn malformed_arguments_defer_on_done_and_wrapped_json_normalizes() {
     let mut decoder = Decoder::default();
-    decoder
-        .decode_frame(
+    let deltas = decode_all(
+        &mut decoder,
+        &[
             r#"{"type":"response.output_item.added","output_index":0,"item":{"id":"item-1","type":"function_call","call_id":"call_a","name":"read","arguments":""}}"#,
-        )
-        .expect("added frame");
-    let error = decoder
-        .decode_frame(
             r#"{"type":"response.function_call_arguments.done","output_index":0,"arguments":"{\"path\":"}"#,
-        )
-        .expect_err("half json rejected");
-    assert!(error.contains(TOOL_ARGUMENTS_INVALID_CODE), "{error}");
+            r#"{"type":"response.completed","response":{}}"#,
+        ],
+    );
+    assert_eq!(
+        trace(&deltas),
+        vec![
+            "started:call_a:read:0".to_string(),
+            "ended:call_a:{\"path\":".to_string(),
+            "response:ToolCalls".to_string(),
+            "finished:complete".to_string(),
+        ]
+    );
+
+    let mut normalized = Decoder::default();
+    let deltas = decode_all(
+        &mut normalized,
+        &[
+            r#"{"type":"response.output_item.added","output_index":0,"item":{"id":"item-1","type":"function_call","call_id":"call_b","name":"read","arguments":""}}"#,
+            r#"{"type":"response.output_item.done","output_index":0,"item":{"id":"item-1","type":"function_call","call_id":"call_b","name":"read","arguments":"{\"path\":\"a.rs\"}{\"path\":\"a.rs\"}"}}"#,
+            r#"{"type":"response.completed","response":{}}"#,
+        ],
+    );
+    assert!(deltas.contains(&ChatDelta::ToolInputEnded {
+        call_id: "call_b".into(),
+        arguments_json: r#"{"path":"a.rs"}"#.into(),
+    }));
 }
 
 /// 参数超限：delta 累计超限立即失败。

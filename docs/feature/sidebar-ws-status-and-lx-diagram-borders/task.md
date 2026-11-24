@@ -147,10 +147,10 @@
 
 ### Phase 7：修复 `malformed tool arguments` 整轮崩溃（`sess-18eadd7380ad75a8-0`，加固版方案 A）
 
-- [ ] **7.1 传输层无损归一与错误延迟至工具结算层**
+- [x] **7.1 传输层无损归一与错误延迟至工具结算层**
   - 文件：`src/chat/transport/tools/mod.rs`、`src/chat/transport/tools/tests.rs`、`src/chat/transport/{openai,anthropic,responses,google}/mod.rs` 及各自 `tests.rs`
   - 内容：`ToolCallBuffer::push_delta` 兼容重复/累计快照重发；新增 `normalize_tool_arguments`（去空白/BOM、剥 ```` ```json ```` 围栏、解包双重编码 JSON 对象、去重串联相同对象）；四协议在正常闭合后畸形参数不再杀流，记录 `tracing::warn!` 并交由 `agent_loop` 结算；`openai` `finish_reason="length"` 后未闭合工具调用按超长截断语义结束。
-- [ ] **7.2 Agent Loop 工具级自纠、安全占位 `{}` 与 3 步熔断**
+- [x] **7.2 Agent Loop 工具级自纠、安全占位 `{}` 与 3 步熔断**
   - 文件：`src/chat/agent_loop/mod.rs`（严守 ≤ 1000 行）、`src/chat/agent_loop/tests.rs`、`src/app/state/lx/chat/stream.rs`、`src/app/state/lx/chat/stream/tests.rs`
   - 内容：畸形参数调用转为 `StepCall { call: ReadyToolCall { arguments_json: "{}" }, malformed_error: Some(...) }`，不执行任何 IO，走 `BeginTool -> FinishTool(Failed)` 回传简洁 `serde_json` 错因（不回显原始坏串），连续 3 步全畸形熔断；`stream.rs::settle_tool_result` 补齐早期 `Failed` 卡片的 `result_json` 与详细 `error`。
 - [ ] **7.3 同步规范文档与最终校验**

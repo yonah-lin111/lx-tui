@@ -293,7 +293,9 @@ impl LxChat {
     ///
     /// 摘要由 `chat::tools::to_summary` 生成、事件层做一次字段映射；摘要绝不含文件内容。
     /// `result_json` 是刚落库的规范化结果（上下文回放需要，UI 不铺开全文）。
-    /// 只接受从开放状态的转移，已终态时幂等返回 false（迟到结果不覆盖真实终态）。
+    /// 只接受从开放状态的转移，已终态时幂等返回 false（迟到结果不覆盖真实终态）；
+    /// 例外：对 `end_tool_input` 早期解析失败占位（`Failed` 且 `result_json` 为空）
+    /// 允许回填落库 `result_json`、详细 `error` 并将 `arguments_json` 对齐为 `"{}"`。
     pub fn settle_tool_result(
         &mut self,
         call_id: &str,
@@ -313,7 +315,21 @@ impl LxChat {
             return false;
         };
         if call.status.is_terminal() {
-            return false;
+            let early_parse_placeholder = call.status == ToolStatus::Failed
+                && status == ToolStatus::Failed
+                && call.result_json.is_none()
+                && (result_json.is_some() || error.is_some());
+            if !early_parse_placeholder {
+                return false;
+            }
+            call.arguments_json = "{}".to_string();
+        } else if status == ToolStatus::Failed
+            && !serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+                .is_ok_and(|value| value.is_object())
+        {
+            // 非对象 JSON（如 `[1,2,3]`）在 `end_tool_input` 未标 `Failed` 时，
+            // 结算失败同样把内存参数对齐为安全空对象 `"{}"`（与 DB 一致）。
+            call.arguments_json = "{}".to_string();
         }
         call.settle(status, error);
         if let Some(summary) = summary {

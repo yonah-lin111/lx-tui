@@ -21,14 +21,11 @@
 use serde_json::{Value, json};
 
 use super::super::transport::tools::{
-    HistoryBlock, ToolCallBuffer, arguments_string, history_blocks, openai_responses_tools,
-    protocol_error,
+    HistoryBlock, ToolCallBuffer, arguments_string, history_blocks, normalize_or_defer_arguments,
+    openai_responses_tools, protocol_error,
 };
 use super::{StreamDecoder, TransportRequest, join_url, json_i64, json_str, segments_to_deltas};
-use crate::chat::events::{
-    ChatDelta, ChatRequest, ModelStepStop, PartDelta, PartKind, StopReason,
-    TOOL_ARGUMENTS_INVALID_CODE,
-};
+use crate::chat::events::{ChatDelta, ChatRequest, ModelStepStop, PartDelta, PartKind, StopReason};
 use crate::chat::thinking::TagSplitter;
 
 /// 官方 Responses API 基础 URL。
@@ -345,7 +342,7 @@ impl StreamDecoder for Decoder {
                 }
                 self.flush_delta(ordinal, &mut out);
                 if let Some((call_id, arguments_json)) = self.calls.end(ordinal) {
-                    validate_arguments(&arguments_json)?;
+                    let arguments_json = normalize_or_defer_arguments(&call_id, arguments_json);
                     out.push(ChatDelta::ToolInputEnded {
                         call_id,
                         arguments_json,
@@ -362,7 +359,7 @@ impl StreamDecoder for Decoder {
                     }
                     self.flush_delta(ordinal, &mut out);
                     if let Some((call_id, arguments_json)) = self.calls.end(ordinal) {
-                        validate_arguments(&arguments_json)?;
+                        let arguments_json = normalize_or_defer_arguments(&call_id, arguments_json);
                         out.push(ChatDelta::ToolInputEnded {
                             call_id,
                             arguments_json,
@@ -490,7 +487,7 @@ impl Decoder {
         }
         // 先闭合所有未闭合调用，再宣告本次响应结束（顺序与设计一致）。
         for (call_id, arguments_json) in self.calls.end_all_open()? {
-            validate_arguments(&arguments_json)?;
+            let arguments_json = normalize_or_defer_arguments(&call_id, arguments_json);
             out.push(ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
@@ -509,13 +506,6 @@ impl Decoder {
         });
         Ok(out)
     }
-}
-
-/// 校验完整参数是合法 JSON。
-fn validate_arguments(arguments_json: &str) -> Result<(), String> {
-    serde_json::from_str::<Value>(arguments_json)
-        .map(|_| ())
-        .map_err(|_| format!("{TOOL_ARGUMENTS_INVALID_CODE}: malformed tool arguments"))
 }
 
 /// 截断稳定错误码。

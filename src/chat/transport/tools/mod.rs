@@ -394,6 +394,29 @@ impl ToolCallBuffer {
             // 参数已闭合后的迟到片段：不重复累计、不报错（幂等丢弃）。
             return Ok(());
         }
+        if !entry.arguments.is_empty()
+            && chunk == entry.arguments
+            && serde_json::from_str::<Value>(chunk).is_ok_and(|value| value.is_object())
+        {
+            // 兼容网关末帧重复回传完全相同的合法 JSON 对象：幂等忽略，避免拼成 `{...}{...}`。
+            return Ok(());
+        }
+        if !entry.arguments.is_empty()
+            && chunk.len() > entry.arguments.len()
+            && chunk.starts_with(&entry.arguments)
+            && serde_json::from_str::<Value>(chunk).is_ok_and(|value| value.is_object())
+        {
+            // 兼容网关重发完整累计前缀快照：替换现有缓冲并夹紧 `emitted`，避免重复拼接或切分越界。
+            if chunk.len() > MAX_TOOL_ARGUMENTS_BYTES {
+                return Err(TOOL_ARGUMENTS_TOO_LARGE_CODE.to_string());
+            }
+            entry.arguments = chunk.to_string();
+            entry.emitted = entry.emitted.min(entry.arguments.len());
+            if !entry.arguments.is_char_boundary(entry.emitted) {
+                entry.emitted = entry.arguments.len();
+            }
+            return Ok(());
+        }
         let projected = entry.arguments.len().saturating_add(chunk.len());
         if projected > MAX_TOOL_ARGUMENTS_BYTES {
             return Err(TOOL_ARGUMENTS_TOO_LARGE_CODE.to_string());
@@ -507,6 +530,96 @@ impl ToolCallBuffer {
     /// 已登记的调用槽位数（`output_index` 缺失时的兜底序号）。
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
+    }
+}
+
+/// 剥离参数首尾空白、UTF-8 BOM（`\u{feff}`）与 NUL 填充字符。
+fn trim_argument_padding(raw: &str) -> &str {
+    raw.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}' || ch == '\0')
+}
+
+/// 剥离模型偶发在外层误包的 Markdown 代码围栏（如 ```` ```json\n...\n``` ````）。
+fn strip_markdown_code_fence(raw: &str) -> &str {
+    if !raw.starts_with("```") {
+        return raw;
+    }
+    let Some(first_newline) = raw.find('\n') else {
+        return raw;
+    };
+    let open_line = raw[..first_newline].trim();
+    if !open_line.starts_with("```") {
+        return raw;
+    }
+    let rest = &raw[first_newline + 1..];
+    let Some(last_newline) = rest.rfind('\n') else {
+        return raw;
+    };
+    if rest[last_newline + 1..].trim() != "```" {
+        return raw;
+    }
+    trim_argument_padding(&rest[..last_newline])
+}
+
+/// 无损规范化已闭合的工具参数：仅接受或无损修复为单个合法 JSON 对象。
+///
+/// - 去除首尾空白/BOM/NUL，空串归一为 `{}`；
+/// - 剥离外层 Markdown 代码围栏；
+/// - 解包双重序列化的 JSON 对象（`"{...}"` → `{...}`）；
+/// - 去重串联的完全相同 JSON 对象（`{...}{...}` → `{...}`，不合并不同对象）；
+/// - 其余非对象或非法 JSON 返回简洁解析错因（不回显原始文本）。
+pub(crate) fn normalize_tool_arguments(raw: &str) -> Result<String, String> {
+    let trimmed = trim_argument_padding(raw);
+    if trimmed.is_empty() {
+        return Ok("{}".to_string());
+    }
+    let candidate = strip_markdown_code_fence(trimmed);
+    match serde_json::from_str::<Value>(candidate) {
+        Ok(Value::Object(_)) => Ok(candidate.to_string()),
+        Ok(Value::String(inner)) => {
+            let inner_trimmed = trim_argument_padding(&inner);
+            if serde_json::from_str::<Value>(inner_trimmed).is_ok_and(|value| value.is_object()) {
+                Ok(inner_trimmed.to_string())
+            } else {
+                Err("arguments must be a JSON object".to_string())
+            }
+        }
+        Ok(_) => Err("arguments must be a JSON object".to_string()),
+        Err(err) => {
+            let items: Vec<std::result::Result<Value, serde_json::Error>> =
+                serde_json::Deserializer::from_str(candidate)
+                    .into_iter::<Value>()
+                    .collect();
+            if items.len() >= 2
+                && items
+                    .iter()
+                    .all(|item| matches!(item, Ok(Value::Object(_))))
+            {
+                let mut objects = items.into_iter().filter_map(Result::ok);
+                if let Some(first) = objects.next()
+                    && objects.all(|value| value == first)
+                {
+                    return Ok(serde_json::to_string(&first).unwrap_or_else(|_| "{}".to_string()));
+                }
+            }
+            Err(err.to_string())
+        }
+    }
+}
+
+/// 协议闭合时规范化参数；若仍畸形则记录脱敏告警并原样透传给 `agent_loop` 结算工具级错误。
+pub(crate) fn normalize_or_defer_arguments(call_id: &str, arguments_json: String) -> String {
+    match normalize_tool_arguments(&arguments_json) {
+        Ok(normalized) => normalized,
+        Err(parse_err) => {
+            tracing::warn!(
+                target: "lx::agent::request",
+                call_id = %call_id,
+                args_bytes = arguments_json.len(),
+                parse_error = %parse_err,
+                "malformed tool arguments; deferring to tool error recovery"
+            );
+            arguments_json
+        }
     }
 }
 

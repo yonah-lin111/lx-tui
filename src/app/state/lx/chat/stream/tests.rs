@@ -478,3 +478,77 @@ fn settle_drops_an_empty_summary_like_the_reload_path() {
     ));
     assert!(tool(&chat, "c1").summary.is_none(), "空摘要不得挂到步骤上");
 }
+
+/// 畸形 JSON 早期在 `end_tool_input` 标为 `Failed`（`result_json` 为空）：
+/// `mark_tool_pending` / `mark_tool_running` 保持 `Failed` 不闪烁，随后 `FinishTool`
+/// 通过 `settle_tool_result` 回填 `result_json`、详细 `error` 并将 `arguments_json` 对齐为 `{}`。
+#[test]
+fn settle_tool_result_backfills_early_malformed_failure_and_normalizes_args() {
+    use crate::app::state::{ToolStatus, ToolSummary};
+
+    let mut chat = streaming_chat();
+    chat.start_tool_input("c1", "write", 0);
+    chat.append_tool_input("c1", "{半截");
+    assert!(chat.end_tool_input("c1", "{半截"));
+    assert_eq!(tool(&chat, "c1").status, ToolStatus::Failed);
+    assert!(tool(&chat, "c1").result_json.is_none());
+
+    // BeginTool 阶段不会把已经 Failed 的卡片闪回到 Pending 或 Running。
+    assert!(!chat.mark_tool_pending("c1"));
+    assert!(!chat.mark_tool_running("c1"));
+    assert_eq!(tool(&chat, "c1").status, ToolStatus::Failed);
+
+    let result_json =
+        r#"{"tool":"error","code":"invalid_arguments","message":"Malformed JSON","changes":[]}"#
+            .to_string();
+    let detailed = "Malformed JSON in tool arguments for `write`: EOF".to_string();
+    assert!(chat.settle_tool_result(
+        "c1",
+        ToolStatus::Failed,
+        Some(ToolSummary::default()),
+        Some(result_json.clone()),
+        Some(detailed.clone()),
+    ));
+    let call = tool(&chat, "c1");
+    assert_eq!(call.status, ToolStatus::Failed);
+    assert_eq!(call.arguments_json, "{}");
+    assert_eq!(call.result_json.as_deref(), Some(result_json.as_str()));
+    assert_eq!(call.error.as_deref(), Some(detailed.as_str()));
+    assert!(call.summary.is_none(), "空摘要不得挂到步骤上");
+
+    // 已经回填 `result_json` 的终态幂等保护：后续重复 settle 返回 false 不再覆盖。
+    assert!(!chat.settle_tool_result(
+        "c1",
+        ToolStatus::Failed,
+        None,
+        Some("{\"other\":true}".into()),
+        Some("other error".into()),
+    ));
+    assert_eq!(
+        tool(&chat, "c1").result_json.as_deref(),
+        Some(result_json.as_str())
+    );
+}
+
+/// 非对象 JSON（如 `[1,2,3]`）在 `end_tool_input` 尚未标 `Failed` 时，
+/// `settle_tool_result(Failed, ...)` 同样把内存 `arguments_json` 对齐为 `{}`。
+#[test]
+fn settle_tool_result_normalizes_non_object_arguments_on_failure() {
+    use crate::app::state::ToolStatus;
+
+    let mut chat = streaming_chat();
+    chat.start_tool_input("c1", "write", 0);
+    assert!(chat.end_tool_input("c1", "[1,2,3]"));
+    assert_eq!(tool(&chat, "c1").status, ToolStatus::Pending);
+    assert!(chat.mark_tool_running("c1"));
+    assert!(chat.settle_tool_result(
+        "c1",
+        ToolStatus::Failed,
+        None,
+        Some(r#"{"tool":"error"}"#.into()),
+        Some("Malformed JSON in tool arguments for `write`".into()),
+    ));
+    let call = tool(&chat, "c1");
+    assert_eq!(call.status, ToolStatus::Failed);
+    assert_eq!(call.arguments_json, "{}");
+}

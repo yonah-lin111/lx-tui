@@ -31,8 +31,9 @@ use crate::chat::events::{
     ChatDelta, ChatRequest, ModelStepStop, PartKind, StopReason, TOOL_ARGUMENTS_INVALID_CODE,
 };
 use crate::chat::tools::ask::{AskAnswers, AskQuestion};
-use crate::chat::tools::{self, ToolErrorCode, ToolExecutionResult, ToolFailure};
-use crate::chat::transport::tools::{TOOL_INPUT_TRUNCATED_CODE, TOOL_PROTOCOL_ERROR_CODE};
+use crate::chat::tools::{ToolErrorCode, ToolExecutionResult, ToolFailure};
+#[cfg(test)]
+use crate::chat::transport::tools::TOOL_INPUT_TRUNCATED_CODE;
 use crate::db::chat::{ToolCallTicket, Usage};
 
 mod auto_compact;
@@ -40,6 +41,7 @@ mod context;
 mod summary;
 pub use summary::{TurnSummary, TurnThroughput};
 mod executor;
+mod ready_calls;
 mod sandbox_decision;
 mod tool_executor;
 pub use tool_executor::{FileTools, ToolExecutor};
@@ -67,6 +69,9 @@ pub const UNEXPECTED_STOP_CODE: &str = "unexpected model stop";
 
 /// 工具执行任务异常终止（`spawn_blocking` 失败）时的稳定错误码。
 pub const TOOL_EXECUTION_ABORTED_CODE: &str = "tool execution aborted";
+
+/// 连续畸形工具参数步数熔断阈值：防止模型连续只产畸形 JSON 造成死循环。
+const MAX_CONSECUTIVE_MALFORMED_TOOL_STEPS: usize = 3;
 
 /// 参数完整、JSON 合法（且为对象）的待执行调用。
 ///
@@ -375,8 +380,10 @@ where
     let mut can_drain_steer = false;
     // 最终响应后因 pending steer 而继续；下一次 take 为空说明用户已撤回，直接收轮。
     let mut awaited_steer = false;
+    // 连续“全部调用均为畸形参数”的模型步数（防止死循环）。
+    let mut consecutive_malformed_steps: usize = 0;
     // 不设步数/调用数上限：子 agent 靠自动压缩控制上下文，主会话靠用户停止与
-    // `/compact`。这里只保留取消与协议错误两类终止条件。
+    // `/compact`。这里只保留取消、协议错误与连续畸形参数熔断三类终止条件。
     loop {
         if *cancel.borrow() {
             return TurnSummary::interrupted(usage)
@@ -468,8 +475,10 @@ where
             }
             StopReason::Complete => {}
         }
-        // 参数未闭合 / 非法 JSON / call ID 冲突：绝不执行文件 IO，本轮失败。
-        let calls = match ready_calls(&outcome.deltas) {
+        // 参数未闭合 / call ID 冲突：绝不执行文件 IO，本轮失败。
+        // 协议已闭合但参数畸形：在 `ready_calls` 中规范为 `{}` + `malformed_error`，
+        // 走工具级失败反馈给模型自纠。
+        let step_calls = match ready_calls::ready_calls(&outcome.deltas) {
             Ok(calls) => calls,
             Err(code) => {
                 return TurnSummary::failed(code, usage)
@@ -477,10 +486,13 @@ where
                     .with_throughput(throughput);
             }
         };
-        context.push_response(assistant_text(&outcome.deltas), &calls);
+        let ready_for_context: Vec<ReadyToolCall> =
+            step_calls.iter().map(|item| item.call.clone()).collect();
+        context.push_response(assistant_text(&outcome.deltas), &ready_for_context);
         let stop = model_stop(&outcome.deltas);
         can_drain_steer = true;
-        if calls.is_empty() {
+        if step_calls.is_empty() {
+            consecutive_malformed_steps = 0;
             return match stop {
                 // 无工具的 Final（以及没有 `ResponseFinished` 的旧式纯文本流）即整轮完成。
                 Some(ModelStepStop::Final) | None => {
@@ -507,28 +519,37 @@ where
                 .with_billing(billing)
                 .with_throughput(throughput);
         }
+        if step_calls.iter().all(|item| item.malformed_error.is_some()) {
+            consecutive_malformed_steps += 1;
+        } else {
+            consecutive_malformed_steps = 0;
+        }
         // 同一响应内的调用按供应商 ordinal 处理：
-        // - 相邻只读内置调用（最多 4 个）并发执行，但 Begin/Finish/上下文按 ordinal；
-        // - 其余调用仍是串行屏障，保证“前一结果对后一调用可见”。
-        let mut remaining = calls.into_iter().peekable();
-        while let Some(call) = remaining.next() {
+        // - 相邻只读内置调用（最多 4 个，且参数合法）并发执行，Begin/Finish/上下文按 ordinal；
+        // - 其余调用（含畸形参数调用）走串行分支，畸形调用跳过执行器直接结算工具级失败。
+        let mut remaining = step_calls.into_iter().peekable();
+        while let Some(step_call) = remaining.next() {
             if *cancel.borrow() {
                 // 未开始的调用：只在库里留下 `cancelled` 记录（pending → cancelled），
                 // **绝不执行**文件 IO，然后停止本轮。
-                cancel_unstarted(&mut host, std::iter::once(call).chain(remaining)).await;
+                cancel_unstarted(
+                    &mut host,
+                    std::iter::once(step_call.call).chain(remaining.map(|item| item.call)),
+                )
+                .await;
                 return TurnSummary::interrupted(usage)
                     .with_billing(billing)
                     .with_throughput(throughput);
             }
-            if tools::is_parallel_safe(&call.name) {
-                let mut batch = vec![call];
+            if step_call.can_parallel() {
+                let mut batch = vec![step_call.call];
                 while batch.len() < tool_batch::MAX_PARALLEL_TOOL_CALLS
                     && remaining
                         .peek()
-                        .is_some_and(|next| tools::is_parallel_safe(&next.name))
+                        .is_some_and(ready_calls::StepCall::can_parallel)
                 {
                     if let Some(next) = remaining.next() {
-                        batch.push(next);
+                        batch.push(next.call);
                     }
                 }
                 let batch = batch
@@ -543,7 +564,7 @@ where
                 {
                     tool_batch::BatchOutcome::Completed => {}
                     tool_batch::BatchOutcome::Interrupted => {
-                        cancel_unstarted(&mut host, remaining).await;
+                        cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                         return TurnSummary::interrupted(usage)
                             .with_billing(billing)
                             .with_throughput(throughput);
@@ -556,13 +577,15 @@ where
                 }
                 // 批次执行期间按了 Esc：已启动的已如实落库，未启动的全部退单。
                 if *cancel.borrow() {
-                    cancel_unstarted(&mut host, remaining).await;
+                    cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                     return TurnSummary::interrupted(usage)
                         .with_billing(billing)
                         .with_throughput(throughput);
                 }
                 continue;
             }
+            let call = step_call.call;
+            let malformed_error = step_call.malformed_error;
             // 门槛一：pending 已提交且可见 loading。ack 前不会有任何文件副作用。
             let ticket = match host.begin_tool(call.clone()).await {
                 Ok(ticket) => ticket,
@@ -580,135 +603,144 @@ where
             if *cancel.borrow() {
                 // 已入库 pending 但尚未执行：结算为 cancelled，绝不执行文件 IO。
                 let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
-                cancel_unstarted(&mut host, remaining).await;
+                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                 return TurnSummary::interrupted(usage)
                     .with_billing(billing)
                     .with_throughput(throughput);
             }
-            // 门槛二：running 已推进（事件层在 ack 内完成），此后才允许文件 IO。
+            // 门槛二：running 已推进（事件层在 ack 内完成），此后才允许进入执行或直接结算畸形错误。
             //
-            // 执行层不信任模型：即使供应商/模型幻觉出未声明工具，也不能越过本角色的
-            // 工具面执行文件、进程或递归控制工具。失败结果仍走 begin/finish 落库。
-            // 唯一权威是本轮冻结的工具声明：内置白名单 + MCP + resources 都已在里面。
-            let allowed = call_allowed(&context, &call.name);
-            let control = crate::chat::agent::parse_control(&call.name, &call.arguments_json);
-            // 深度守卫优先于工具面校验：子 agent 伪造/残留控制工具调用时，
-            // 派发工具给出稳定深度错误，其余控制工具按“不可用”拒绝。
-            let result = if control.is_some() && context.is_subagent() && !context.can_delegate() {
-                let code = if call.name == "spawn_agent"
-                    && matches!(
-                        context.request.purpose,
-                        crate::chat::events::RequestPurpose::Subagent(role)
-                            if role.base() == crate::chat::agent::BaseRole::Executor
-                    ) {
-                    crate::chat::agent::DEPTH_LIMIT_REACHED_CODE
-                } else {
-                    crate::chat::agent::UNAVAILABLE_CODE
-                };
-                ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
-            } else if !allowed {
-                ToolFailure::new(ToolErrorCode::Io, crate::chat::agent::UNAVAILABLE_CODE)
-                    .into_result(Vec::new())
-            } else if let Some(parsed) = control {
-                match parsed {
-                    Err(failure) => failure.into_result(Vec::new()),
-                    Ok(op) => match host
-                        .subagent_with_call(Some(call.call_id.clone()), op)
-                        .await
-                    {
-                        Ok(outcome) => outcome.into_result(),
-                        Err(HostError::Cancelled) => {
-                            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
-                            cancel_unstarted(&mut host, remaining).await;
-                            return TurnSummary::interrupted(usage)
-                                .with_billing(billing)
-                                .with_throughput(throughput);
-                        }
-                        // 并发超限 / 目标不存在：工具级失败，轮次继续。
-                        Err(HostError::Failed { code }) => {
-                            ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
-                        }
-                    },
-                }
-            } else if call.name == crate::chat::tools::ask::ASK_TOOL {
-                match crate::chat::tools::ask::parse_arguments(&call.arguments_json) {
-                    Err(failure) => failure.into_result(Vec::new()),
-                    Ok(questions) => {
-                        match host.ask_user(call.call_id.clone(), questions.clone()).await {
-                            Ok(answers) => {
-                                crate::chat::tools::ask::answered_result(&questions, &answers)
-                            }
+            // 畸形参数调用绝不进入 `ToolExecutor` / 沙箱 / 提问 / 子 agent，直接结算为
+            // `InvalidArguments` 并回传简洁英文提示，同时让同一步其它合法调用照常执行。
+            let result = if let Some(err_msg) = malformed_error {
+                ToolFailure::new(ToolErrorCode::InvalidArguments, err_msg).into_result(Vec::new())
+            } else {
+                // 执行层不信任模型：即使供应商/模型幻觉出未声明工具，也不能越过本角色的
+                // 工具面执行文件、进程或递归控制工具。失败结果仍走 begin/finish 落库。
+                // 唯一权威是本轮冻结的工具声明：内置白名单 + MCP + resources 都已在里面。
+                let allowed = call_allowed(&context, &call.name);
+                let control = crate::chat::agent::parse_control(&call.name, &call.arguments_json);
+                // 深度守卫优先于工具面校验：子 agent 伪造/残留控制工具调用时，
+                // 派发工具给出稳定深度错误，其余控制工具按“不可用”拒绝。
+                if control.is_some() && context.is_subagent() && !context.can_delegate() {
+                    let code = if call.name == "spawn_agent"
+                        && matches!(
+                            context.request.purpose,
+                            crate::chat::events::RequestPurpose::Subagent(role)
+                                if role.base() == crate::chat::agent::BaseRole::Executor
+                        ) {
+                        crate::chat::agent::DEPTH_LIMIT_REACHED_CODE
+                    } else {
+                        crate::chat::agent::UNAVAILABLE_CODE
+                    };
+                    ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
+                } else if !allowed {
+                    ToolFailure::new(ToolErrorCode::Io, crate::chat::agent::UNAVAILABLE_CODE)
+                        .into_result(Vec::new())
+                } else if let Some(parsed) = control {
+                    match parsed {
+                        Err(failure) => failure.into_result(Vec::new()),
+                        Ok(op) => match host
+                            .subagent_with_call(Some(call.call_id.clone()), op)
+                            .await
+                        {
+                            Ok(outcome) => outcome.into_result(),
                             Err(HostError::Cancelled) => {
-                                // 本轮被取消：只结算这一行，未开始的调用按 cancelled
-                                // 处理，不再采样。
                                 let _ =
                                     host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
-                                cancel_unstarted(&mut host, remaining).await;
+                                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                                 return TurnSummary::interrupted(usage)
                                     .with_billing(billing)
                                     .with_throughput(throughput);
                             }
+                            // 并发超限 / 目标不存在：工具级失败，轮次继续。
                             Err(HostError::Failed { code }) => {
-                                let failure = crate::chat::tools::ToolFailure::new(
-                                    ToolErrorCode::Io,
-                                    code.clone(),
-                                )
-                                .into_result(Vec::new());
-                                let _ = host
-                                    .finish_tool(ticket, ToolOutcome::Executed(failure), None)
-                                    .await;
-                                return TurnSummary::failed(code, usage)
-                                    .with_billing(billing)
-                                    .with_throughput(throughput);
+                                ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
+                            }
+                        },
+                    }
+                } else if call.name == crate::chat::tools::ask::ASK_TOOL {
+                    match crate::chat::tools::ask::parse_arguments(&call.arguments_json) {
+                        Err(failure) => failure.into_result(Vec::new()),
+                        Ok(questions) => {
+                            match host.ask_user(call.call_id.clone(), questions.clone()).await {
+                                Ok(answers) => {
+                                    crate::chat::tools::ask::answered_result(&questions, &answers)
+                                }
+                                Err(HostError::Cancelled) => {
+                                    // 本轮被取消：只结算这一行，未开始的调用按 cancelled
+                                    // 处理，不再采样。
+                                    let _ = host
+                                        .finish_tool(ticket, ToolOutcome::Cancelled, None)
+                                        .await;
+                                    cancel_unstarted(&mut host, remaining.map(|item| item.call))
+                                        .await;
+                                    return TurnSummary::interrupted(usage)
+                                        .with_billing(billing)
+                                        .with_throughput(throughput);
+                                }
+                                Err(HostError::Failed { code }) => {
+                                    let failure = crate::chat::tools::ToolFailure::new(
+                                        ToolErrorCode::Io,
+                                        code.clone(),
+                                    )
+                                    .into_result(Vec::new());
+                                    let _ = host
+                                        .finish_tool(ticket, ToolOutcome::Executed(failure), None)
+                                        .await;
+                                    return TurnSummary::failed(code, usage)
+                                        .with_billing(billing)
+                                        .with_throughput(throughput);
+                                }
                             }
                         }
                     }
-                }
-            } else if let Some(result) = executor
-                .execute_mcp_cancellable(context.cwd(), &call, cancel.clone())
-                .await
-            {
-                result
-            } else {
-                let exec_policy = crate::chat::exec_policy::current_policy();
-                let (result, applied_override) = match sandbox_decision::override_for(
-                    &mut host,
-                    &executor,
-                    &call,
-                    context.cwd(),
-                    &exec_policy,
-                )
-                .await
+                } else if let Some(result) = executor
+                    .execute_mcp_cancellable(context.cwd(), &call, cancel.clone())
+                    .await
                 {
-                    Ok(sandbox) => (
-                        executor
-                            .execute_tracked_sandboxed(
-                                context.cwd(),
-                                &call,
-                                &ticket,
-                                sandbox.clone(),
-                            )
-                            .await,
-                        Some(sandbox),
-                    ),
-                    Err(result) => (result, None),
-                };
-                // on-failure：沙箱拒绝后最多重试一次（design §8.5；已裸跑的命令不再二次询问）。
-                sandbox_decision::maybe_retry_on_denial(
-                    &mut host,
-                    &executor,
-                    &call,
-                    &ticket,
-                    context.cwd(),
-                    applied_override.as_ref(),
-                    result,
-                )
-                .await
+                    result
+                } else {
+                    let exec_policy = crate::chat::exec_policy::current_policy();
+                    let (result, applied_override) = match sandbox_decision::override_for(
+                        &mut host,
+                        &executor,
+                        &call,
+                        context.cwd(),
+                        &exec_policy,
+                    )
+                    .await
+                    {
+                        Ok(sandbox) => (
+                            executor
+                                .execute_tracked_sandboxed(
+                                    context.cwd(),
+                                    &call,
+                                    &ticket,
+                                    sandbox.clone(),
+                                )
+                                .await,
+                            Some(sandbox),
+                        ),
+                        Err(result) => (result, None),
+                    };
+                    // on-failure：沙箱拒绝后最多重试一次（design §8.5；已裸跑的命令不再二次询问）。
+                    sandbox_decision::maybe_retry_on_denial(
+                        &mut host,
+                        &executor,
+                        &call,
+                        &ticket,
+                        context.cwd(),
+                        applied_override.as_ref(),
+                        result,
+                    )
+                    .await
+                }
             };
             // MCP 取消不是工具结果：按用户取消结算，不再采样。
             if result.error_code() == Some(ToolErrorCode::Cancelled) {
                 let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
-                cancel_unstarted(&mut host, remaining).await;
+                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                 return TurnSummary::interrupted(usage)
                     .with_billing(billing)
                     .with_throughput(throughput);
@@ -732,6 +764,12 @@ where
                         .with_throughput(throughput),
                 };
             }
+        }
+        // 连续 3 步全部为畸形参数：在全部调用结算落库后熔断终止，避免死循环。
+        if consecutive_malformed_steps >= MAX_CONSECUTIVE_MALFORMED_TOOL_STEPS {
+            return TurnSummary::failed(TOOL_ARGUMENTS_INVALID_CODE, usage)
+                .with_billing(billing)
+                .with_throughput(throughput);
         }
         // 当前步的全部工具已结算：预算耗尽时在此熔断，保证 call/result 成对落库。
         if budget_exhausted {
@@ -777,81 +815,6 @@ where
         };
         let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
     }
-}
-
-/// 把一次响应的全部工具输入聚合成待执行调用（按 ordinal 排序）。
-///
-/// 任一调用未闭合、参数非 JSON 对象、或同响应内 call ID 重复都返回稳定错误码，
-/// 调用方据此结束本轮且不执行任何文件 IO。
-fn ready_calls(deltas: &[ChatDelta]) -> Result<Vec<ReadyToolCall>, String> {
-    struct Open {
-        ordinal: usize,
-        call_id: String,
-        name: String,
-        arguments: String,
-    }
-    let mut open: Vec<Open> = Vec::new();
-    let mut ready: Vec<ReadyToolCall> = Vec::new();
-    for delta in deltas {
-        match delta {
-            ChatDelta::ToolInputStarted {
-                call_id,
-                name,
-                ordinal,
-            } => {
-                let duplicated = open.iter().any(|call| call.call_id == *call_id)
-                    || ready.iter().any(|call| call.call_id == *call_id);
-                if duplicated {
-                    return Err(TOOL_PROTOCOL_ERROR_CODE.to_string());
-                }
-                open.push(Open {
-                    ordinal: *ordinal,
-                    call_id: call_id.clone(),
-                    name: name.clone(),
-                    arguments: String::new(),
-                });
-            }
-            ChatDelta::ToolInputDelta { call_id, chunk } => {
-                let Some(call) = open.iter_mut().find(|call| call.call_id == *call_id) else {
-                    return Err(TOOL_PROTOCOL_ERROR_CODE.to_string());
-                };
-                call.arguments.push_str(chunk);
-            }
-            ChatDelta::ToolInputEnded {
-                call_id,
-                arguments_json,
-            } => {
-                let Some(index) = open.iter().position(|call| call.call_id == *call_id) else {
-                    return Err(TOOL_PROTOCOL_ERROR_CODE.to_string());
-                };
-                let call = open.remove(index);
-                // 以 `ToolInputEnded` 携带的完整串为权威值（跨帧缓冲只用于展示）。
-                let arguments_json = if arguments_json.is_empty() {
-                    call.arguments
-                } else {
-                    arguments_json.clone()
-                };
-                let valid = serde_json::from_str::<serde_json::Value>(&arguments_json)
-                    .map(|value| value.is_object())
-                    .unwrap_or(false);
-                if !valid {
-                    return Err(TOOL_ARGUMENTS_INVALID_CODE.to_string());
-                }
-                ready.push(ReadyToolCall {
-                    call_id: call.call_id,
-                    name: call.name,
-                    arguments_json,
-                    ordinal: call.ordinal,
-                });
-            }
-            _ => {}
-        }
-    }
-    if !open.is_empty() {
-        return Err(TOOL_INPUT_TRUNCATED_CODE.to_string());
-    }
-    ready.sort_by_key(|call| call.ordinal);
-    Ok(ready)
 }
 
 /// 本次响应声明的结束原因（最后一次 `ResponseFinished`）。

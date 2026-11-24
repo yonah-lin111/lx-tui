@@ -21,16 +21,14 @@
 use serde_json::{Value, json};
 
 use super::super::transport::tools::{
-    HistoryBlock, ToolCallBuffer, anthropic_tools, arguments_string, history_blocks, protocol_error,
+    HistoryBlock, ToolCallBuffer, anthropic_tools, arguments_string, history_blocks,
+    normalize_or_defer_arguments, protocol_error,
 };
 use super::{
     StreamDecoder, TransportRequest, join_url, json_i64, json_str, reasoning_delta,
     segments_to_deltas,
 };
-use crate::chat::events::{
-    ChatDelta, ChatRequest, ModelStepStop, PartDelta, PartKind, StopReason,
-    TOOL_ARGUMENTS_INVALID_CODE,
-};
+use crate::chat::events::{ChatDelta, ChatRequest, ModelStepStop, PartDelta, PartKind, StopReason};
 use crate::chat::thinking::TagSplitter;
 
 /// Anthropic API 基础 URL。
@@ -734,7 +732,8 @@ impl StreamDecoder for Decoder {
                 match self.kind_at(index) {
                     Some(BlockKind::ToolUse) => {
                         if let Some((call_id, arguments_json)) = self.calls.end(index) {
-                            validate_arguments(&arguments_json)?;
+                            let arguments_json =
+                                normalize_or_defer_arguments(&call_id, arguments_json);
                             out.push(ChatDelta::ToolInputEnded {
                                 call_id,
                                 arguments_json,
@@ -848,13 +847,6 @@ impl Decoder {
         self.response_finished = true;
         Ok(out)
     }
-}
-
-/// 校验完整参数是合法 JSON 对象。
-fn validate_arguments(arguments_json: &str) -> Result<(), String> {
-    serde_json::from_str::<Value>(arguments_json)
-        .map(|_| ())
-        .map_err(|_| format!("{TOOL_ARGUMENTS_INVALID_CODE}: malformed tool arguments"))
 }
 
 /// 截断稳定错误码。

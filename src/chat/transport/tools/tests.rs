@@ -524,3 +524,86 @@ fn all_four_transports_preserve_interleaved_user_content_order() {
         );
     }
 }
+
+/// 兼容网关在末帧重复重发完全相同的 JSON 对象：幂等忽略，绝不拼成 `{...}{...}`。
+#[test]
+fn buffer_ignores_duplicate_complete_object_snapshot_resend() {
+    let mut buffer = ToolCallBuffer::default();
+    buffer.identify(0, "call_dup", "read").expect("identify");
+    buffer.take_start(0);
+    let snapshot = r#"{"path":"src/main.rs"}"#;
+    buffer.push_delta(0, snapshot).expect("first");
+    assert_eq!(buffer.take_emittable(0), snapshot);
+    // 末帧重发完全相同的对象：幂等忽略且不再补发重复 delta。
+    buffer.push_delta(0, snapshot).expect("duplicate ignored");
+    assert_eq!(buffer.take_emittable(0), "");
+    let (call_id, arguments) = buffer.end(0).expect("end");
+    assert_eq!(call_id, "call_dup");
+    assert_eq!(arguments, snapshot);
+}
+
+/// 兼容网关重发完整累计前缀快照（如 `{"a":` 后重发 `{"a":1}`）：替换并仅补发新增后缀。
+#[test]
+fn buffer_replaces_cumulative_prefix_snapshot_without_panic() {
+    let mut buffer = ToolCallBuffer::default();
+    buffer.identify(0, "call_cum", "read").expect("identify");
+    buffer.take_start(0);
+    buffer.push_delta(0, r#"{"a":"#).expect("prefix");
+    assert_eq!(buffer.take_emittable(0), r#"{"a":"#);
+    buffer.push_delta(0, r#"{"a":1}"#).expect("cumulative");
+    assert_eq!(buffer.take_emittable(0), "1}");
+    assert_eq!(buffer.take_emittable(0), "");
+    let (_, arguments) = buffer.end(0).expect("end");
+    assert_eq!(arguments, r#"{"a":1}"#);
+}
+
+#[test]
+fn normalize_tool_arguments_handles_padding_fences_double_string_and_identical_concat() {
+    assert_eq!(normalize_tool_arguments("").expect("empty"), "{}");
+    assert_eq!(
+        normalize_tool_arguments(" \u{feff}\n\0\t ").expect("bom/nul/ws"),
+        "{}"
+    );
+    assert_eq!(
+        normalize_tool_arguments("```json\n{\"path\":\"a.rs\"}\n```").expect("json fence"),
+        r#"{"path":"a.rs"}"#
+    );
+    assert_eq!(
+        normalize_tool_arguments("```\r\n{\"path\":\"b.rs\"}\r\n```").expect("bare fence crlf"),
+        r#"{"path":"b.rs"}"#
+    );
+    assert_eq!(
+        normalize_tool_arguments(r#""{\"path\":\"c.rs\"}""#).expect("double-stringified"),
+        r#"{"path":"c.rs"}"#
+    );
+    assert_eq!(
+        normalize_tool_arguments(r#"{"path":"d.rs"}{"path":"d.rs"}"#).expect("identical concat"),
+        r#"{"path":"d.rs"}"#
+    );
+}
+
+#[test]
+fn normalize_tool_arguments_rejects_distinct_concat_non_object_and_malformed_without_echo() {
+    // 不同 JSON 对象串联不得静默丢弃其中一个。
+    let distinct = normalize_tool_arguments(r#"{"path":"a.rs"}{"path":"b.rs"}"#)
+        .expect_err("distinct objects must not be merged");
+    assert!(!distinct.contains("a.rs"), "{distinct}");
+    assert!(!distinct.contains("b.rs"), "{distinct}");
+
+    for non_object in [
+        "[1,2,3]",
+        "42",
+        "true",
+        "null",
+        r#""[1,2,3]""#,
+        r#""hello""#,
+    ] {
+        let err = normalize_tool_arguments(non_object).expect_err(non_object);
+        assert_eq!(err, "arguments must be a JSON object");
+    }
+
+    let raw_secret = r#"{"secret_token":"SENSITIVE_PAYLOAD_123""#;
+    let err = normalize_tool_arguments(raw_secret).expect_err("malformed");
+    assert!(!err.contains("secret_token"), "{err}");
+    assert!(!err.contains("SENSITIVE_PAYLOAD_123"), "{err}");
+}

@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use super::*;
 use crate::chat::events::{
     ChatDelta, ChatRequest, ChatTurn, ModelItem, ModelStepStop, PartKind, StopReason,
-    TOOL_ARGUMENTS_INVALID_CODE,
 };
 use crate::chat::transport::tools::TOOL_PROTOCOL_ERROR_CODE;
 
@@ -649,16 +648,38 @@ fn null_function_call_placeholder_in_text_part_is_not_an_error() {
     );
 }
 
-/// 非对象类型的 args：序列化后校验失败（参数必须可被工具层解析）。
+/// 非对象类型的 `args`：序列化后透传给 `agent_loop` 纠错（不再杀流）；
+/// 若是双重序列化 JSON 对象字符串则无损解包。
 #[test]
-fn function_call_with_non_object_args_is_invalid() {
-    let mut decoder = decoder();
-    let error = decoder
-        .decode_frame(
-            r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"read","args":"not-an-object"}}],"role":"model"},"index":0}]}"#,
-        )
-        .expect_err("non-object args rejected");
-    assert!(error.contains(TOOL_ARGUMENTS_INVALID_CODE), "{error}");
+fn function_call_with_non_object_args_defers_and_double_string_unwraps() {
+    let mut dec = decoder();
+    let deltas = decode_all(
+        &mut dec,
+        &[
+            r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"read","args":"not-an-object"}}],"role":"model"},"finishReason":"STOP","index":0}]}"#,
+        ],
+    );
+    assert_eq!(
+        trace(&deltas),
+        vec![
+            "started:gemini-7-0-0-read:read:0".to_string(),
+            "ended:gemini-7-0-0-read:\"not-an-object\"".to_string(),
+            "response:ToolCalls".to_string(),
+            "finished:complete".to_string(),
+        ]
+    );
+
+    let mut unwrapped = decoder();
+    let deltas = decode_all(
+        &mut unwrapped,
+        &[
+            r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"read","args":"{\"path\":\"a.rs\"}"}}],"role":"model"},"finishReason":"STOP","index":0}]}"#,
+        ],
+    );
+    assert!(deltas.contains(&ChatDelta::ToolInputEnded {
+        call_id: "gemini-7-0-0-read".into(),
+        arguments_json: r#"{"path":"a.rs"}"#.into(),
+    }));
 }
 
 /// 真正未知的 finishReason 不产生终态，EOF 由 client 判失败。
