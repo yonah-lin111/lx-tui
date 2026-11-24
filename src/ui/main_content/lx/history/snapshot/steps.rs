@@ -3,15 +3,16 @@
 use crate::app::state::AssistantStepView;
 
 use super::super::cache::{
-    BlockKey, GROUP_HEADER_SLOT_BASE, tool_body_block_signature, tool_group_header_signature,
+    BlockKey, GROUP_HEADER_SLOT_BASE, SUMMARY_GROUP_SLOT_BASE, tool_body_block_signature,
+    tool_group_header_signature, tool_summary_header_signature,
 };
 use super::super::paint::{self, BlockPaint, BlockSource, GroupSlot};
 use super::super::source::HistorySource;
-use super::super::{CardCols, CardKind, folds_of, tool};
+use super::super::{CardCols, CardKind, folds_of, tool, tool_summary};
 use super::{CardRegion, SnapBlock, legacy};
 
 impl super::Builder<'_> {
-    /// assistant/用户消息的步骤时间线（含合并组、工具卡片与 thinking 头部）。
+    /// assistant/用户消息的步骤时间线（含折叠摘要组、同名合并组、工具卡片与 thinking 头部）。
     pub(super) fn steps(
         &mut self,
         source: HistorySource<'_>,
@@ -21,200 +22,332 @@ impl super::Builder<'_> {
     ) {
         let mut has_previous = false;
         let mut step_index = 0usize;
-        while let Some(step) = message.steps.get(step_index) {
-            // 连续同名工具：组头一行 + 每个调用一个仅树体的块。
-            if let AssistantStepView::Tool { call, .. } = step
-                && tool::is_groupable(call)
+        while step_index < message.steps.len() {
+            if let Some(group) =
+                tool_summary::scan_group(source, message_index, message, step_index)
             {
-                let (end, mode) = tool_group_range(message, step_index);
-                if end.saturating_sub(step_index) >= 2 {
-                    if has_previous {
-                        self.spacer();
-                    }
-                    has_previous = true;
-                    let first_step = step_index;
-                    let count = end - first_step;
-                    let header_start = self.rows;
-                    let header_key = BlockKey {
+                if has_previous {
+                    self.spacer();
+                }
+                has_previous = true;
+                let count = group.end - group.start;
+                self.emit_summary_header(
+                    source,
+                    message_index,
+                    message,
+                    group.start,
+                    count,
+                    group.expanded,
+                    blocks,
+                );
+                if group.expanded {
+                    self.emit_step_range(
+                        source,
                         message_index,
-                        step_index: GROUP_HEADER_SLOT_BASE.saturating_sub(first_step),
-                        width: self.width,
-                        sig: tool_group_header_signature(source, message, first_step, count),
-                    };
-                    let header = self.block(
-                        header_key,
-                        BlockSource::ToolGroupHeader {
-                            message_index,
-                            first_step,
-                            count,
-                            snapshot: mode == tool::GroupMode::Snapshot,
-                        },
-                        header_start,
-                        || BlockPaint::Legacy {
-                            rows: 1,
-                            spans: Vec::new(),
-                        },
+                        message,
+                        group.start,
+                        group.end,
+                        false,
+                        blocks,
                     );
-                    self.rows += header.rows;
-                    blocks.push(header);
+                }
+                step_index = group.end;
+                continue;
+            }
+            step_index = self.emit_one_or_same_tool_group(
+                source,
+                message_index,
+                message,
+                step_index,
+                message.steps.len(),
+                &mut has_previous,
+                blocks,
+            );
+        }
+    }
 
-                    let display: Vec<usize> = match mode {
-                        tool::GroupMode::List => (first_step..end).collect(),
-                        tool::GroupMode::Snapshot => {
-                            vec![latest_snapshot_step(message, first_step, end)]
-                        }
+    /// 发射折叠摘要组的单行组头块。
+    #[allow(clippy::too_many_arguments)]
+    fn emit_summary_header(
+        &mut self,
+        source: HistorySource<'_>,
+        message_index: usize,
+        message: &crate::app::state::ChatMessageView,
+        first_step: usize,
+        count: usize,
+        expanded: bool,
+        blocks: &mut Vec<SnapBlock>,
+    ) {
+        let header_start = self.rows;
+        let header_key = BlockKey {
+            message_index,
+            step_index: SUMMARY_GROUP_SLOT_BASE.saturating_sub(first_step),
+            width: self.width,
+            sig: tool_summary_header_signature(
+                source,
+                message_index,
+                message,
+                first_step,
+                count,
+                expanded,
+            ),
+        };
+        let header = self.block(
+            header_key,
+            BlockSource::ToolSummaryHeader {
+                message_index,
+                first_step,
+                count,
+                expanded,
+            },
+            header_start,
+            || BlockPaint::Legacy {
+                rows: 1,
+                spans: Vec::new(),
+            },
+        );
+        self.rows += header.rows;
+        blocks.push(header);
+    }
+
+    /// 发射指定区间 `[start..end)` 内的步骤（展开摘要组或顶层非摘要步骤共用）。
+    #[allow(clippy::too_many_arguments)]
+    fn emit_step_range(
+        &mut self,
+        source: HistorySource<'_>,
+        message_index: usize,
+        message: &crate::app::state::ChatMessageView,
+        start: usize,
+        end: usize,
+        spacer_before_first: bool,
+        blocks: &mut Vec<SnapBlock>,
+    ) {
+        let mut has_previous = spacer_before_first;
+        let mut step_index = start;
+        let range_end = end.min(message.steps.len());
+        while step_index < range_end {
+            step_index = self.emit_one_or_same_tool_group(
+                source,
+                message_index,
+                message,
+                step_index,
+                range_end,
+                &mut has_previous,
+                blocks,
+            );
+        }
+    }
+
+    /// 从 `step_index` 起发射一组连续同名工具或单个步骤，返回下一个未处理的步骤下标。
+    #[allow(clippy::too_many_arguments)]
+    fn emit_one_or_same_tool_group(
+        &mut self,
+        source: HistorySource<'_>,
+        message_index: usize,
+        message: &crate::app::state::ChatMessageView,
+        step_index: usize,
+        range_end: usize,
+        has_previous: &mut bool,
+        blocks: &mut Vec<SnapBlock>,
+    ) -> usize {
+        let Some(step) = message.steps.get(step_index) else {
+            return step_index.saturating_add(1);
+        };
+        // 连续同名工具：组头一行 + 每个调用一个仅树体的块。
+        if let AssistantStepView::Tool { call, .. } = step
+            && tool::is_groupable(call)
+        {
+            let (end, mode) = tool_group_range(message, step_index, range_end);
+            if end.saturating_sub(step_index) >= 2 {
+                if *has_previous {
+                    self.spacer();
+                }
+                *has_previous = true;
+                let first_step = step_index;
+                let count = end - first_step;
+                let header_start = self.rows;
+                let header_key = BlockKey {
+                    message_index,
+                    step_index: GROUP_HEADER_SLOT_BASE.saturating_sub(first_step),
+                    width: self.width,
+                    sig: tool_group_header_signature(source, message, first_step, count),
+                };
+                let header = self.block(
+                    header_key,
+                    BlockSource::ToolGroupHeader {
+                        message_index,
+                        first_step,
+                        count,
+                        snapshot: mode == tool::GroupMode::Snapshot,
+                    },
+                    header_start,
+                    || BlockPaint::Legacy {
+                        rows: 1,
+                        spans: Vec::new(),
+                    },
+                );
+                self.rows += header.rows;
+                blocks.push(header);
+
+                let display: Vec<usize> = match mode {
+                    tool::GroupMode::List => (first_step..end).collect(),
+                    tool::GroupMode::Snapshot => {
+                        vec![latest_snapshot_step(message, first_step, end)]
+                    }
+                };
+                let display_count = display.len();
+                for (group_index, call_index) in display.into_iter().enumerate() {
+                    let AssistantStepView::Tool { call, .. } = &message.steps[call_index] else {
+                        continue;
                     };
-                    let display_count = display.len();
-                    for (group_index, call_index) in display.into_iter().enumerate() {
-                        let AssistantStepView::Tool { call, .. } = &message.steps[call_index]
-                        else {
-                            continue;
-                        };
-                        let folds = folds_of(source, &message.id, call);
-                        let group = GroupSlot {
-                            index: group_index,
-                            count: display_count,
-                        };
-                        let key = BlockKey {
+                    let folds = folds_of(source, &message.id, call);
+                    let group = GroupSlot {
+                        index: group_index,
+                        count: display_count,
+                    };
+                    let key = BlockKey {
+                        message_index,
+                        step_index: call_index,
+                        width: self.width,
+                        sig: tool_body_block_signature(
+                            source,
+                            message,
+                            message_index,
+                            call_index,
+                            &message.steps[call_index],
+                            group,
+                        ),
+                    };
+                    let block_start = self.rows;
+                    let width = self.width;
+                    let block = self.block(
+                        key,
+                        BlockSource::ToolBody {
                             message_index,
                             step_index: call_index,
-                            width: self.width,
-                            sig: tool_body_block_signature(
-                                source,
-                                message,
-                                message_index,
-                                call_index,
-                                &message.steps[call_index],
-                                group,
-                            ),
-                        };
-                        let block_start = self.rows;
-                        let width = self.width;
-                        let block = self.block(
-                            key,
-                            BlockSource::ToolBody {
-                                message_index,
-                                step_index: call_index,
-                                group,
-                            },
-                            block_start,
-                            || {
-                                let rows = tool::body_rows(call, width, folds, group);
-                                // 分隔行是排版留白：点击面不能覆盖它，否则点空行会展开上一个调用。
-                                let click_rows = rows.saturating_sub(usize::from(!group.is_last()));
-                                let total_rows = click_rows.saturating_add(1);
-                                let regions = tool::body_card_regions(
-                                    call,
-                                    width,
-                                    folds,
-                                    total_rows,
-                                    group.is_last(),
-                                );
-                                legacy(rows, regions, folds)
-                            },
-                        );
-                        for (offset, agent_id) in tool::body_agent_links(call, self.width) {
-                            self.snapshot.cards.push(CardRegion {
-                                kind: CardKind::AgentLink { agent_id },
-                                card_start: block_start.saturating_add(offset.saturating_sub(1)),
-                                card_rows: 1,
-                                card_cols: CardCols::Full,
-                                clickable: true,
-                            });
-                        }
-                        self.tool_cards(
-                            message,
-                            call,
-                            block.paint.card_spans(),
-                            block.rows,
-                            block_start,
-                        );
-                        self.rows += block.rows;
-                        blocks.push(block);
+                            group,
+                        },
+                        block_start,
+                        || {
+                            let rows = tool::body_rows(call, width, folds, group);
+                            // 分隔行是排版留白：点击面不能覆盖它，否则点空行会展开上一个调用。
+                            let click_rows = rows.saturating_sub(usize::from(!group.is_last()));
+                            let total_rows = click_rows.saturating_add(1);
+                            let regions = tool::body_card_regions(
+                                call,
+                                width,
+                                folds,
+                                total_rows,
+                                group.is_last(),
+                            );
+                            legacy(rows, regions, folds)
+                        },
+                    );
+                    for (offset, agent_id) in tool::body_agent_links(call, self.width) {
+                        self.snapshot.cards.push(CardRegion {
+                            kind: CardKind::AgentLink { agent_id },
+                            card_start: block_start.saturating_add(offset.saturating_sub(1)),
+                            card_rows: 1,
+                            card_cols: CardCols::Full,
+                            clickable: true,
+                        });
                     }
-                    step_index = end;
-                    continue;
+                    self.tool_cards(
+                        message,
+                        call,
+                        block.paint.card_spans(),
+                        block.rows,
+                        block_start,
+                    );
+                    self.rows += block.rows;
+                    blocks.push(block);
                 }
+                return end;
             }
+        }
 
-            // 先取块（命中二级缓存时不再重排正文），行数**只**从 paint 取。
-            let mut block = self.build_step(source, message_index, step_index, message, step);
-            if block.rows == 0 {
-                step_index += 1;
-                continue; // 空正文块不占行，也不引入块间空行。
-            }
-            if has_previous {
-                self.spacer();
-            }
-            has_previous = true;
-            block.start = self.rows;
-            let block_start = self.rows;
-            if let AssistantStepView::Tool { call, .. } = step {
-                // 链接行必须**先于**整卡折叠面登记：命中取第一条重叠区域，整卡面
-                // 覆盖链接行会把打开 Agents 的点击永久吞掉。
-                for (offset, agent_id) in tool::agent_links(call, self.width) {
-                    self.snapshot.cards.push(CardRegion {
-                        kind: CardKind::AgentLink { agent_id },
-                        card_start: block_start.saturating_add(offset),
-                        card_rows: 1,
-                        card_cols: CardCols::Full,
-                        clickable: true,
-                    });
-                }
-                self.tool_cards(
-                    message,
-                    call,
-                    block.paint.card_spans(),
-                    block.rows,
-                    block_start,
-                );
-            }
-            if let AssistantStepView::Part { part, .. } = step
-                && part.kind == crate::chat::events::PartKind::Reasoning
-            {
-                let expanded = source.chat.reasoning_expanded(message_index, step_index);
-                let streaming = source.chat.reasoning_streaming(message_index, step_index);
-                self.snapshot
-                    .thinking
-                    .push((message_index, step_index, (block_start, 1)));
-                let mut cols = Vec::with_capacity(block.rows);
-                cols.push(paint::thinking_header_cols(part, streaming, self.width));
-                if let BlockPaint::Thinking { body } = block.paint.as_ref() {
-                    cols.extend(paint::thinking_body_cols(body, self.width));
-                }
+        // 先取块（命中二级缓存时不再重排正文），行数**只**从 paint 取。
+        let mut block = self.build_step(source, message_index, step_index, message, step);
+        if block.rows == 0 {
+            return step_index + 1; // 空正文块不占行，也不引入块间空行。
+        }
+        if *has_previous {
+            self.spacer();
+        }
+        *has_previous = true;
+        block.start = self.rows;
+        let block_start = self.rows;
+        if let AssistantStepView::Tool { call, .. } = step {
+            // 链接行必须**先于**整卡折叠面登记：命中取第一条重叠区域，整卡面
+            // 覆盖链接行会把打开 Agents 的点击永久吞掉。
+            for (offset, agent_id) in tool::agent_links(call, self.width) {
                 self.snapshot.cards.push(CardRegion {
-                    kind: CardKind::Thinking {
-                        message_index,
-                        step_index,
-                        expanded,
-                    },
-                    card_start: block_start,
-                    card_rows: block.rows,
-                    card_cols: CardCols::Text(cols),
+                    kind: CardKind::AgentLink { agent_id },
+                    card_start: block_start.saturating_add(offset),
+                    card_rows: 1,
+                    card_cols: CardCols::Full,
                     clickable: true,
                 });
             }
-            self.rows = block_start.saturating_add(block.rows);
-            blocks.push(block);
-            step_index += 1;
+            self.tool_cards(
+                message,
+                call,
+                block.paint.card_spans(),
+                block.rows,
+                block_start,
+            );
         }
+        if let AssistantStepView::Part { part, .. } = step
+            && part.kind == crate::chat::events::PartKind::Reasoning
+        {
+            let expanded = source.chat.reasoning_expanded(message_index, step_index);
+            let streaming = source.chat.reasoning_streaming(message_index, step_index);
+            self.snapshot
+                .thinking
+                .push((message_index, step_index, (block_start, 1)));
+            let mut cols = Vec::with_capacity(block.rows);
+            cols.push(paint::thinking_header_cols(part, streaming, self.width));
+            if let BlockPaint::Thinking { body } = block.paint.as_ref() {
+                cols.extend(paint::thinking_body_cols(body, self.width));
+            }
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::Thinking {
+                    message_index,
+                    step_index,
+                    expanded,
+                },
+                card_start: block_start,
+                card_rows: block.rows,
+                card_cols: CardCols::Text(cols),
+                clickable: true,
+            });
+        }
+        self.rows = block_start.saturating_add(block.rows);
+        blocks.push(block);
+        step_index + 1
     }
 }
-/// 从 `first` 开始扫描连续同名工具；返回组尾（不含）与合并形态。
+
+/// 从 `first` 开始在 `[first..range_end)` 内扫描连续同名工具；返回组尾（不含）与合并形态。
 fn tool_group_range(
     message: &crate::app::state::ChatMessageView,
     first: usize,
+    range_end: usize,
 ) -> (usize, tool::GroupMode) {
+    let limit = range_end.min(message.steps.len());
     let Some(AssistantStepView::Tool { call, .. }) = message.steps.get(first) else {
-        return (first.saturating_add(1), tool::GroupMode::List);
+        return (first.saturating_add(1).min(limit), tool::GroupMode::List);
     };
     if !tool::is_groupable(call) {
-        return (first.saturating_add(1), tool::GroupMode::List);
+        return (first.saturating_add(1).min(limit), tool::GroupMode::List);
     }
     let key = tool::group_key(call);
     let mode = tool::group_mode(call);
     let mut end = first.saturating_add(1);
-    while let Some(AssistantStepView::Tool { call, .. }) = message.steps.get(end) {
+    while end < limit {
+        let Some(AssistantStepView::Tool { call, .. }) = message.steps.get(end) else {
+            break;
+        };
         if tool::group_key(call) != key || tool::group_mode(call) != mode {
             break;
         }

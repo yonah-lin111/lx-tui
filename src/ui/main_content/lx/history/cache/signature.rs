@@ -107,10 +107,21 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
             && index + 1 == source.messages.len()
             && message.status == "streaming"
         {
-            // 末条流式消息：内容每帧都在变，但它整块位于视口下方时无需重排。
+            // 末条流式消息：内容每帧都在变，但它整块位于视口下方时无需重排；
+            // 仍需覆盖该消息内摘要组的展开位，避免流式期间点击摘要行被节流吞掉。
             hash.write_u8(u8::from(message.shell.is_some()));
             hash.write_usize(message.reports.len());
             hash.write_usize(message.steps.len());
+            for (msg, slot, _, expanded) in &source.chat.detail_expanded {
+                if msg == &message.id
+                    && *expanded
+                    && slot.starts_with(crate::app::state::lx::chat::SUMMARY_SLOT_PREFIX)
+                {
+                    hash.write_u8(1);
+                    hash.write_str(slot);
+                }
+            }
+            hash.write_u8(0);
             continue;
         }
         hash.write_str(message.model_label.as_deref().unwrap_or(""));
@@ -346,6 +357,11 @@ fn step_signature(
         AssistantStepView::Tool { call, .. } => {
             hash.write_u8(1);
             tool_signature(hash, source, message, call);
+            if super::super::tool_summary::is_collapsible_tool(call) {
+                hash.write_u8(u8::from(
+                    source.chat.summary_is_expanded(&message.id, &call.call_id),
+                ));
+            }
         }
     }
 }
@@ -375,6 +391,49 @@ pub(crate) fn tool_group_header_signature(
     for step in message.steps.iter().skip(first_step).take(count) {
         if let AssistantStepView::Tool { call, .. } = step {
             tool_signature(&mut hash, source, message, call);
+        }
+    }
+    hash.finish()
+}
+
+/// 工具折叠摘要组头的指纹：只覆盖影响单行摘要文本、状态色与展开态的字段，
+/// 不包含 `loading_frame` 与悬停态（避免动画和鼠标移动触发块缓存失效）。
+pub(crate) fn tool_summary_header_signature(
+    source: HistorySource<'_>,
+    message_index: usize,
+    message: &ChatMessageView,
+    first_step: usize,
+    count: usize,
+    expanded: bool,
+) -> u64 {
+    let mut hash = Fnv::new();
+    hash.write_usize(first_step);
+    hash.write_usize(count);
+    hash.write_u8(u8::from(expanded));
+    let end = first_step.saturating_add(count).min(message.steps.len());
+    for idx in first_step..end {
+        match &message.steps[idx] {
+            AssistantStepView::Part { part, .. }
+                if part.kind == crate::chat::events::PartKind::Reasoning =>
+            {
+                hash.write_u8(0);
+                let streaming = source.chat.reasoning_streaming(message_index, idx);
+                hash.write_u8(u8::from(streaming));
+                if !streaming {
+                    hash.write_i64(part.started_at_ms.unwrap_or(0));
+                    hash.write_i64(part.ended_at_ms.unwrap_or(0));
+                }
+            }
+            AssistantStepView::Tool { call, .. } => {
+                hash.write_u8(1);
+                hash.write_str(&call.call_id);
+                hash.write_str(&call.name);
+                hash.write_str(super::super::tool::effective_status(call).as_str());
+                if crate::mcp::is_mcp_or_resource_tool(&call.name) {
+                    hash.write_str(&super::super::tool_summary::mcp_server_name(call));
+                }
+            }
+            _ => {}
         }
     }
     hash.finish()

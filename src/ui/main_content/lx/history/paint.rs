@@ -42,6 +42,13 @@ pub(crate) enum BlockSource {
         count: usize,
         snapshot: bool,
     },
+    /// 工具折叠摘要组的单行组头（可点击展开/收起整组）。
+    ToolSummaryHeader {
+        message_index: usize,
+        first_step: usize,
+        count: usize,
+        expanded: bool,
+    },
     /// 合并组里的一个调用体（只画树体，不画标题）。
     ToolBody {
         message_index: usize,
