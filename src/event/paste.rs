@@ -62,6 +62,10 @@ pub(super) fn handle_lx_paste(state: &mut AppState, text: String) -> bool {
     if pane.view != PaneView::Lx {
         return false;
     }
+    // 任务面板非编辑态（Processes / External / Agents 列表 / BTW 列表）：绝不改写隐藏主草稿。
+    if pane.lx.task.is_some() && !pane.lx.btw_editing() && !pane.lx.agents_editing() {
+        return false;
+    }
     // 执行中吞掉输入：粘贴不能把 executing 清掉，否则重复确认会二次执行。
     if pane.lx.rewind.is_executing() || pane.lx.detail_rewind.is_executing() {
         return false;

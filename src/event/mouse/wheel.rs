@@ -96,6 +96,9 @@ fn wheel_lx_selection(
             Some(crate::app::state::TaskTab::Agents) => {
                 update::scroll_agents_detail(state, pane, step)
             }
+            Some(crate::app::state::TaskTab::External) => {
+                super::autoscroll::scroll_external_detail_clamped(state, pane, inner, step)
+            }
             Some(crate::app::state::TaskTab::Btw) => update::scroll_btw_detail(state, pane, step),
             _ => update::scroll_task_output(state, pane, step),
         }
@@ -732,6 +735,9 @@ pub(crate) fn handle_mouse_wheel(
                     Some(crate::app::state::TaskTab::Agents) => {
                         update::scroll_agents_detail(state, pane, delta)
                     }
+                    Some(crate::app::state::TaskTab::External) => {
+                        super::autoscroll::scroll_external_detail_clamped(state, pane, inner, delta)
+                    }
                     Some(crate::app::state::TaskTab::Btw) => {
                         update::scroll_btw_detail(state, pane, delta)
                     }
@@ -761,7 +767,11 @@ pub(crate) fn handle_mouse_wheel(
                             target.lx.btw_editing(),
                             target.lx.agents_editing(),
                             target.lx.task.as_ref().is_some_and(|page| {
-                                page.tab != crate::app::state::TaskTab::Processes
+                                matches!(
+                                    page.tab,
+                                    crate::app::state::TaskTab::Agents
+                                        | crate::app::state::TaskTab::Btw
+                                )
                             }),
                         )
                     })

@@ -105,25 +105,47 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         *dirty = true;
         return;
     }
-    // 输出容器的滚动条：thumb 开始拖拽，轨道点击跳转。
+    // 输出容器的滚动条：thumb 开始拖拽，轨道点击跳转（Processes 与 External 共用）。
     if let Some(rects) = state
         .pane_anywhere(pane)
         .and_then(|target| ui::main_content::lx::task_rects(inner, &target.lx))
-        && let Some(page) = state.pane_anywhere(pane).and_then(|t| t.lx.task.as_ref())
-        && page.tab == TaskTab::Processes
-        && let Some(bar) = ui::main_content::lx::task::output_scrollbar(rects.output, page)
-        && bar.track.contains((mouse.column, mouse.row).into())
+        && let Some(target) = state.pane_anywhere(pane)
+        && let Some(page) = target.lx.task.as_ref()
     {
-        match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-            Some(grab) => state.task_scroll_drag = Some(grab),
-            None => {
-                let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                update::set_task_output_scroll(state, pane, offset, bar.total, bar.visible);
+        if page.tab == TaskTab::Processes
+            && let Some(bar) = ui::main_content::lx::task::output_scrollbar(rects.output, page)
+            && bar.track.contains((mouse.column, mouse.row).into())
+        {
+            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
+                Some(grab) => state.task_scroll_drag = Some(grab),
+                None => {
+                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
+                    update::set_task_output_scroll(state, pane, offset, bar.total, bar.visible);
+                }
             }
+            update::focus_pane(state, pane);
+            *dirty = true;
+            return;
         }
-        update::focus_pane(state, pane);
-        *dirty = true;
-        return;
+        if page.tab == TaskTab::External
+            && let Some(bar) =
+                ui::main_content::lx::task::external::detail_scrollbar(rects.output, &target.lx)
+            && bar.track.contains((mouse.column, mouse.row).into())
+        {
+            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
+                Some(grab) => state.task_scroll_drag = Some(grab),
+                None => {
+                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
+                    let max = bar.total.saturating_sub(bar.visible);
+                    let target_scroll = offset.min(max);
+                    let delta = target_scroll as isize - page.external_scroll as isize;
+                    update::scroll_external_detail(state, pane, delta);
+                }
+            }
+            update::focus_pane(state, pane);
+            *dirty = true;
+            return;
+        }
     }
     // Agents 详情和 BTW 对话滚动条：与主历史同一套拖拽/轨道点击。
     if handle_task_agents_scrollbar_press(state, pane, inner, mouse.column, mouse.row, cache)
@@ -154,6 +176,10 @@ pub(super) fn handle_lx_pane_mouse_down_left(
             }
             ui::main_content::lx::task::TaskHit::Agent(index) => {
                 handle_task_row_click(state, pane, index, false);
+            }
+            ui::main_content::lx::task::TaskHit::External(index) => {
+                update::select_task_external(state, pane, index);
+                state.task_list_click = None;
             }
             ui::main_content::lx::task::TaskHit::Qa(index) => {
                 handle_task_row_click(state, pane, index, true);

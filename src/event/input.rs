@@ -332,6 +332,30 @@ pub(crate) fn handle_key_event(
                 if cut_lx_selection(state) {
                     *dirty = true;
                 }
+            } else if matches!(
+                command,
+                crate::app::actions::LxInput::PageUp | crate::app::actions::LxInput::PageDown
+            ) && state
+                .active_pane()
+                .is_some_and(|pane| pane.view == PaneView::Lx && pane.lx.is_external_tab())
+            {
+                let pane_id = state.active_tab().layout.focus();
+                let delta = if command == crate::app::actions::LxInput::PageUp {
+                    -10
+                } else {
+                    10
+                };
+                if let Some((_, rect)) = geometry.rects.iter().find(|(id, _)| *id == pane_id) {
+                    let inner = state.pane_inner(*rect);
+                    if super::mouse::autoscroll::scroll_external_detail_clamped(
+                        state, pane_id, inner, delta,
+                    ) {
+                        *dirty = true;
+                    }
+                } else {
+                    update::apply_lx_input(state, command);
+                    *dirty = true;
+                }
             } else {
                 update::apply_lx_input(state, command);
                 *dirty = true;

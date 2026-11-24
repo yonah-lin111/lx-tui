@@ -666,6 +666,16 @@ pub(crate) fn task_btw_scrollbar(
     history::scrollbar(view.body, view.total_rows, visible, top)
 }
 
+/// External 详情区的滚动条几何（贴右缘、拖拽/轨道点击共用）。
+#[allow(dead_code)]
+pub(crate) fn task_external_scrollbar(area: Rect, lx: &Lx) -> Option<scrollbar::ScrollbarLayout> {
+    if !lx.is_external_tab() {
+        return None;
+    }
+    let rect = task::task_output_rect(area, lx)?;
+    task::external::detail_scrollbar(rect, lx)
+}
+
 /// 任意数据源上的可折叠目标（子 agent 详情复用）。
 pub(crate) fn card_target_at_source(
     body: Rect,

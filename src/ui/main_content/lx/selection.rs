@@ -152,6 +152,21 @@ pub(crate) fn content_geom(area: Rect, lx: &Lx, cache: &mut PaneCache) -> Option
                 total_rows: view.total_rows,
             });
         }
+        if page.tab == TaskTab::External {
+            let width = task::output_content_width(output_rect);
+            let rect = Rect::new(output_rect.x, output_rect.y, width, output_rect.height);
+            if rect.width == 0 || rect.height == 0 {
+                return None;
+            }
+            let total_rows = task::external::measure_detail(rect.width, lx);
+            let visible = usize::from(rect.height);
+            let scroll = page.external_scroll.min(total_rows.saturating_sub(visible));
+            return Some(ContentGeom {
+                rect,
+                scroll,
+                total_rows,
+            });
+        }
         let width = task::output_content_width(output_rect);
         let rect = Rect::new(output_rect.x, output_rect.y, width, output_rect.height);
         if rect.width == 0 || rect.height == 0 {
@@ -727,6 +742,8 @@ fn render_chunk(
                 chunk_rect.height,
             );
             history::render_source(grid, body_rect, source, chunk_start, cache);
+        } else if page.tab == TaskTab::External {
+            task::external::draw_detail_rows(grid, chunk_rect, lx, chunk_start);
         } else {
             task::draw_output_rows(grid, chunk_rect, page, chunk_start);
         }

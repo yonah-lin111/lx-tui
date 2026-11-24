@@ -12,6 +12,7 @@ use ratatui::layout::Rect;
 mod agent_list;
 mod btw_list;
 mod detail_slash;
+mod external_list;
 mod history_takeover;
 mod perf;
 

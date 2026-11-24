@@ -494,8 +494,16 @@ fn lx_step(
             update::scroll_lx_history(state, pane, delta, total, visible)
         }
         LxScrollSurface::TaskOutput => {
-            update::resolve_task_output_visible(state, &geometry.rects);
-            update::scroll_task_output(state, pane, delta)
+            let is_external = state
+                .pane_anywhere(pane)
+                .and_then(|target| target.lx.task.as_ref())
+                .is_some_and(|page| page.tab == TaskTab::External);
+            if is_external {
+                scroll_external_detail_clamped(state, pane, inner, delta)
+            } else {
+                update::resolve_task_output_visible(state, &geometry.rects);
+                update::scroll_task_output(state, pane, delta)
+            }
         }
         LxScrollSurface::TaskAgents => {
             update::resolve_task_agents_visible(state, &geometry.rects, cache);
@@ -526,4 +534,72 @@ fn lx_step(
         update::drag_lx_selection_range(state, pane, start, end);
     }
     true
+}
+
+/// 钳制在 `[0, total - visible]` 范围内滚动 `TaskTab::External` 详情视口。
+pub(crate) fn scroll_external_detail_clamped(
+    state: &mut AppState,
+    pane: PaneId,
+    inner: Rect,
+    delta: isize,
+) -> bool {
+    let Some((current, max)) = state.pane_anywhere(pane).and_then(|target| {
+        let page = target.lx.task.as_ref()?;
+        if page.tab != TaskTab::External {
+            return None;
+        }
+        let rects = ui::main_content::lx::task_rects(inner, &target.lx)?;
+        let (visible, total) =
+            ui::main_content::lx::task::external::detail_rows(rects.output, &target.lx);
+        Some((page.external_scroll, total.saturating_sub(visible)))
+    }) else {
+        return false;
+    };
+    let clamped = current.min(max);
+    let target_scroll = (clamped as isize)
+        .saturating_add(delta)
+        .clamp(0, max as isize) as usize;
+    let step = target_scroll as isize - current as isize;
+    if step == 0 {
+        return false;
+    }
+    update::scroll_external_detail(state, pane, step)
+}
+
+/// 拖拽 `Processes` 或 `External` 上方输出区滚动条 thumb。
+pub(crate) fn drag_task_output_scrollbar(
+    state: &mut AppState,
+    rects: &[(PaneId, Rect)],
+    row: u16,
+    grab: u16,
+) -> bool {
+    for (pane, rect) in rects {
+        let inner = state.pane_inner(*rect);
+        let Some(target) = state.pane_anywhere(*pane) else {
+            continue;
+        };
+        let Some(t_rects) = ui::main_content::lx::task_rects(inner, &target.lx) else {
+            continue;
+        };
+        let Some(page) = target.lx.task.as_ref() else {
+            continue;
+        };
+        if page.tab == TaskTab::External {
+            let Some(bar) =
+                ui::main_content::lx::task::external::detail_scrollbar(t_rects.output, &target.lx)
+            else {
+                continue;
+            };
+            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, row, grab);
+            let delta = offset.min(bar.total.saturating_sub(bar.visible)) as isize
+                - page.external_scroll as isize;
+            return update::scroll_external_detail(state, *pane, delta);
+        }
+        let Some(bar) = ui::main_content::lx::task::output_scrollbar(t_rects.output, page) else {
+            continue;
+        };
+        let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, row, grab);
+        return update::set_task_output_scroll(state, *pane, offset, bar.total, bar.visible);
+    }
+    false
 }

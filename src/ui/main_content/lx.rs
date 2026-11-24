@@ -388,12 +388,19 @@ fn build_with_openclaw(
     // `apply_task_page_input` 吞掉，只剩一个死画面。
     if let Some(page) = lx.task.as_ref() {
         if let Some(rect) = lay.task_output {
-            if page.tab == crate::app::state::TaskTab::Agents {
-                task::draw_agents_detail(&mut grid, rect, lx, cache);
-            } else if page.tab == crate::app::state::TaskTab::Btw {
-                task::btw::draw_conversation(&mut grid, rect, lx, cache);
-            } else {
-                task::draw_output_container(&mut grid, rect, page);
+            match page.tab {
+                crate::app::state::TaskTab::Agents => {
+                    task::draw_agents_detail(&mut grid, rect, lx, cache);
+                }
+                crate::app::state::TaskTab::External => {
+                    task::external::draw_detail(&mut grid, rect, lx);
+                }
+                crate::app::state::TaskTab::Btw => {
+                    task::btw::draw_conversation(&mut grid, rect, lx, cache);
+                }
+                crate::app::state::TaskTab::Processes => {
+                    task::draw_output_container(&mut grid, rect, page);
+                }
             }
         }
         if let Some(rect) = lay.task_list {
@@ -492,12 +499,19 @@ fn build_chat(
     // 后台任务面板：输出容器占原消息列表位置，item 列表仍在原输入框位置。
     if let Some(page) = lx.task.as_ref() {
         if let Some(rect) = lay.task_output {
-            if page.tab == crate::app::state::TaskTab::Agents {
-                task::draw_agents_detail(&mut grid, rect, lx, cache);
-            } else if page.tab == crate::app::state::TaskTab::Btw {
-                task::btw::draw_conversation(&mut grid, rect, lx, cache);
-            } else {
-                task::draw_output_container(&mut grid, rect, page);
+            match page.tab {
+                crate::app::state::TaskTab::Agents => {
+                    task::draw_agents_detail(&mut grid, rect, lx, cache);
+                }
+                crate::app::state::TaskTab::External => {
+                    task::external::draw_detail(&mut grid, rect, lx);
+                }
+                crate::app::state::TaskTab::Btw => {
+                    task::btw::draw_conversation(&mut grid, rect, lx, cache);
+                }
+                crate::app::state::TaskTab::Processes => {
+                    task::draw_output_container(&mut grid, rect, page);
+                }
             }
         }
         if let Some(rect) = lay.task_list {
