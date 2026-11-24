@@ -29,6 +29,7 @@ use ratatui::style::Modifier;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::state::{AskHit, AskState, AskWheelZone, Lx};
+use crate::ui::markdown_render::diagram;
 use crate::ui::style;
 use crate::ui::text::agent as a;
 
@@ -634,23 +635,28 @@ fn draw_scrollbar(grid: &mut Grid, lay: &AskLayout) {
     }
 }
 
-/// 角色画预览：原样等宽渲染（保留前导空格、`\t`=4 列、宽字符占两列）。
+/// 角色画预览：复用图表渲染流水线（Tab 展开、围栏拆壳、边框闭合对齐与弱化灰描边）。
 ///
 /// 预览行是统一列表的一部分，滚动条由列表统一绘制：这里不再有独立视口。
 fn draw_preview_line(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize) {
     let Some(content) = ask.preview() else {
         return;
     };
-    let Some(line) = content.split('\n').nth(index) else {
+    let lines = diagram::render_preview_diagram(content);
+    let Some(line) = lines.get(index) else {
         return;
     };
-    grid.put_clipped(
-        rect.x,
-        rect.y,
-        &expand_tabs(line),
-        style::text(),
-        rect.width,
-    );
+    let mut x = rect.x.saturating_add(line.indent);
+    let right = rect.right();
+    for (text, span_style) in &line.spans {
+        let remaining = right.saturating_sub(x);
+        if remaining == 0 {
+            break;
+        }
+        grid.put_clipped(x, rect.y, text, *span_style, remaining);
+        let width = u16::try_from(text.width()).unwrap_or(u16::MAX);
+        x = x.saturating_add(width).min(right);
+    }
 }
 
 /// `Submit` 汇总里的一行问答回顾：`header: answers`，未作答时压暗显示 `(no answer)`。
@@ -777,7 +783,7 @@ fn rows_model(ask: &AskState, width: u16) -> Vec<RowKind> {
         out.push(RowKind::PreviewGap);
         match ask.preview() {
             Some(content) => {
-                for line in 0..content.split('\n').count() {
+                for line in 0..diagram::render_preview_diagram(content).len().max(1) {
                     out.push(RowKind::PreviewLine(line));
                 }
             }
@@ -942,19 +948,6 @@ fn question_rows(ask: &AskState, width: u16) -> u16 {
     u16::try_from(rows)
         .unwrap_or(MAX_QUESTION_ROWS)
         .clamp(1, MAX_QUESTION_ROWS)
-}
-
-/// `\t` 展开为 4 列（预览原样渲染，不做 Markdown）。
-fn expand_tabs(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    for ch in line.chars() {
-        if ch == '\t' {
-            out.push_str("    ");
-        } else {
-            out.push(ch);
-        }
-    }
-    out
 }
 
 /// 按显示列换行（宽字符按两列，保留原空格；`\n` 是硬换行）。

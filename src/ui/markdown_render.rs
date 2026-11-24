@@ -17,7 +17,7 @@ use ratatui::style::Style;
 use crate::ui::style;
 
 mod code_block;
-mod diagram;
+pub(crate) mod diagram;
 mod highlight;
 mod incremental;
 mod inline;

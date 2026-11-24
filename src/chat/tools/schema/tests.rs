@@ -304,6 +304,11 @@ fn ask_schema_is_strict_and_documents_limits() {
             .expect("description")
             .contains(&crate::chat::tools::ask::MAX_ASK_HEADER_CHARS.to_string())
     );
+    let preview_desc = option["properties"]["preview"]["description"]
+        .as_str()
+        .expect("preview description");
+    assert!(preview_desc.contains("78"));
+    assert!(preview_desc.contains("without Markdown code fences"));
 }
 
 #[test]

@@ -809,3 +809,99 @@ fn cursor_cell_never_lands_on_footer_and_drag_cell_clamps_to_other_bounds() {
         "拖到右下方越界时应钳制到末个可见 Other 行右缘"
     );
 }
+
+#[test]
+fn preview_box_diagram_aligns_misaligned_borders_and_mutes_border_cells() {
+    let lx = lx_with(vec![question(
+        "layout",
+        false,
+        vec![option(
+            "panel",
+            "box preview",
+            Some("┌Panel──┐\n│ alpha\n│ beta |\n└───────┘"),
+        )],
+    )]);
+    let area = surface(60, 24);
+    let lay = computed(&lx, area);
+    let preview_rows: Vec<&VisualRow> = lay
+        .rows
+        .iter()
+        .filter(|row| matches!(row.kind, RowKind::PreviewLine(_)))
+        .collect();
+    assert_eq!(preview_rows.len(), 4);
+
+    let grid = paint(&lx, area);
+    let expected = ["┌Panel──┐", "│ alpha │", "│ beta  │", "└───────┘"];
+    for (row, want) in preview_rows.iter().zip(expected) {
+        let rendered = row_text(&grid, row.rect, row.rect.y);
+        assert_eq!(rendered.trim_end(), want);
+        assert_eq!(
+            grid.cell(row.rect.x, row.rect.y).style,
+            style::md_read_rule()
+        );
+        assert_eq!(
+            grid.cell(row.rect.x + 8, row.rect.y).style,
+            style::md_read_rule()
+        );
+    }
+    // 框内正文保持 style::text()。
+    assert_eq!(
+        grid.cell(preview_rows[1].rect.x + 2, preview_rows[1].rect.y)
+            .ch,
+        'a'
+    );
+    assert_eq!(
+        grid.cell(preview_rows[1].rect.x + 2, preview_rows[1].rect.y)
+            .style,
+        style::text()
+    );
+}
+
+#[test]
+fn preview_fenced_diagram_strips_fence_lines_in_rows_model_and_grid() {
+    let fenced = "```text\n┌──┐\n│a│\n└──┘\n```";
+    let lx = lx_with(vec![question(
+        "layout",
+        false,
+        vec![option("fenced", "with fence", Some(fenced))],
+    )]);
+    let area = surface(60, 24);
+    let lay = computed(&lx, area);
+    let preview_rows: Vec<&VisualRow> = lay
+        .rows
+        .iter()
+        .filter(|row| matches!(row.kind, RowKind::PreviewLine(_)))
+        .collect();
+    assert_eq!(
+        preview_rows.len(),
+        3,
+        "围栏行必须从 rows_model 中剥离，仅剩 3 行框图"
+    );
+
+    let grid = paint(&lx, area);
+    let rendered: Vec<String> = preview_rows
+        .iter()
+        .map(|row| row_text(&grid, row.rect, row.rect.y).trim_end().to_string())
+        .collect();
+    assert_eq!(rendered, vec!["┌──┐", "│a │", "└──┘"]);
+    assert_eq!(
+        grid.cell(preview_rows[1].rect.x, preview_rows[1].rect.y)
+            .style,
+        style::md_read_rule()
+    );
+    assert_eq!(
+        grid.cell(preview_rows[1].rect.x + 1, preview_rows[1].rect.y)
+            .ch,
+        'a'
+    );
+    assert_eq!(
+        grid.cell(preview_rows[1].rect.x + 1, preview_rows[1].rect.y)
+            .style,
+        style::text()
+    );
+    assert_eq!(
+        grid.cell(preview_rows[1].rect.x + 3, preview_rows[1].rect.y)
+            .style,
+        style::md_read_rule()
+    );
+}

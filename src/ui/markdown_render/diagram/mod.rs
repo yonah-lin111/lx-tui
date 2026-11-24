@@ -357,6 +357,64 @@ pub(super) fn render_unwrapped_diagram(body: &[&str], lines: &mut Vec<MdLine>) {
     }
 }
 
+/// 面向 `ask` 等纯文本字符草图预览的共享入口：
+/// 先将 `\t` 按 4 列展开，再对被候选语言围栏误包的图表自动拆壳，
+/// 并复用两阶段边框闭合对齐与 `md_read_rule()` / `text()` 分色；
+/// 非框图普通文本行保留前导缩进与空行结构。
+pub fn render_preview_diagram(source: &str) -> Vec<MdLine> {
+    let expanded: Vec<String> = source
+        .split('\n')
+        .map(|line| expand_preview_tabs(line.strip_suffix('\r').unwrap_or(line)))
+        .collect();
+    let line_refs: Vec<&str> = expanded.iter().map(String::as_str).collect();
+    let mut out = Vec::with_capacity(line_refs.len());
+    let mut index = 0usize;
+    while index < line_refs.len() {
+        let line = line_refs[index];
+        if let Some(ticks) = fence_ticks(line) {
+            let lang = line.trim().trim_start_matches('`').trim();
+            if let Some(unwrapped) = try_unwrap_fenced_diagram(&line_refs, index, ticks, lang) {
+                render_unwrapped_diagram(
+                    &line_refs[unwrapped.body_start..unwrapped.body_end],
+                    &mut out,
+                );
+                index = unwrapped.next_index;
+                continue;
+            }
+        }
+        if line.trim().is_empty() {
+            out.push(MdLine::spans(0, Vec::new()));
+            index += 1;
+            continue;
+        }
+        if starts_box_frame_block(&line_refs, index) {
+            let block_end = collect_box_frame_block(&line_refs, index);
+            render_box_frame_block(&line_refs[index..block_end], &mut out);
+            index = block_end;
+            continue;
+        }
+        let clean = line.trim_end_matches(' ');
+        out.push(MdLine::plain(0, clean, style::text()));
+        index += 1;
+    }
+    out
+}
+
+fn expand_preview_tabs(line: &str) -> String {
+    if !line.contains('\t') {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    for ch in line.chars() {
+        if ch == '\t' {
+            out.push_str("    ");
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// 对连续字符框图块执行两阶段闭合对齐与边框弱化灰描边，并追加到 `lines`。
 pub(super) fn render_box_frame_block(raw_lines: &[&str], lines: &mut Vec<MdLine>) {
     if raw_lines.is_empty() {

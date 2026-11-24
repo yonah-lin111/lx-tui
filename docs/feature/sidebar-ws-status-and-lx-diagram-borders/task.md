@@ -138,10 +138,10 @@
 
 ### Phase 6：`ask` 工具字符布局图表对齐 `lx` 消息列表规则
 
-- [ ] **6.1 复用 `diagram` 模块提供 `ask` 预览渲染入口**
+- [x] **6.1 复用 `diagram` 模块提供 `ask` 预览渲染入口**
   - 文件：`src/ui/markdown_render/diagram/mod.rs`、`src/ui/markdown_render/diagram/tests.rs`
   - 内容：新增 `pub fn render_preview_diagram(source: &str) -> Vec<MdLine>`（Tab 展开 + 围栏自动拆壳 + 两阶段边框闭合对齐 + 边框 `md_read_rule()` 弱化灰与正文 `text()`）。
-- [ ] **6.2 接入 `ask` 面板预览排版与同步 `ask` Schema 英文说明**
+- [x] **6.2 接入 `ask` 面板预览排版与同步 `ask` Schema 英文说明**
   - 文件：`src/ui/main_content/lx/ask.rs`（严守 ≤ 1000 行）、`src/ui/main_content/lx/ask/tests.rs`、`src/chat/tools/schema.rs`
   - 内容：`rows_model` 与 `draw_preview_line` 共用 `render_preview_diagram`；更新 `schema.rs` 中 `ask` 与 `preview` 说明；补齐 `ask/tests.rs` 对围栏拆壳、边框闭合对齐与弱化灰着色的单测。
 

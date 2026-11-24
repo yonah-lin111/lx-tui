@@ -6,7 +6,7 @@ use crate::ui::markdown_render::{
 };
 use crate::ui::style;
 
-use super::{is_box_border_char, is_diagram_fence_lang};
+use super::{is_box_border_char, is_diagram_fence_lang, render_preview_diagram};
 
 fn assert_incremental_matches_full(source: &str, width: u16) {
     let mut state = IncrementalMarkdownState::default();
@@ -349,4 +349,73 @@ fn streaming_incremental_matches_full_render_for_fenced_and_bare_diagrams() {
     let open_bare = "Intro\n\n┌────┐\n│ hi\n";
     assert_incremental_matches_full(open_fenced, 40);
     assert_incremental_matches_full(open_bare, 40);
+}
+
+#[test]
+fn render_preview_diagram_unwraps_fenced_box_closes_borders_and_mutes_rules() {
+    let src = [
+        "```text",
+        "┌Panel──┐",
+        "│ `raw` *text*",
+        "│ ok    |",
+        "└───────┘",
+        "```",
+    ]
+    .join("\n");
+    let lines = render_preview_diagram(&src);
+    assert_eq!(lines.len(), 4);
+    assert_eq!(
+        lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec![
+            "┌Panel────────┐",
+            "│ `raw` *text*│",
+            "│ ok          │",
+            "└─────────────┘",
+        ]
+    );
+    for line in &lines {
+        assert!(line.code.is_none());
+        assert_eq!(line.width(), 15);
+        assert_border_and_text_styles(line);
+    }
+}
+
+#[test]
+fn render_preview_diagram_expands_tabs_and_preserves_plain_lines_and_empty_inputs() {
+    let inside_tab = "┌──┐\n│\tx│\n└──┘";
+    let inside_lines = render_preview_diagram(inside_tab);
+    assert_eq!(
+        inside_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec!["┌─────┐", "│    x│", "└─────┘"]
+    );
+    for line in &inside_lines {
+        assert_border_and_text_styles(line);
+    }
+
+    let indented_tab = "\t┌──┐\n\t│a│\n\t└──┘";
+    let indented_lines = render_preview_diagram(indented_tab);
+    assert_eq!(indented_lines.len(), 3);
+    for line in &indented_lines {
+        assert_eq!(line.indent, 4);
+        assert_border_and_text_styles(line);
+    }
+    assert_eq!(
+        indented_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec!["┌──┐", "│a │", "└──┘"]
+    );
+
+    let plain = "  Header\n\n    -> step 1\n  └─> step 2";
+    let plain_lines = render_preview_diagram(plain);
+    assert_eq!(
+        plain_lines.iter().map(MdLine::text).collect::<Vec<_>>(),
+        vec!["  Header", "", "    -> step 1", "  └─> step 2"]
+    );
+    for line in &plain_lines {
+        for (_, span_style) in &line.spans {
+            assert_eq!(*span_style, style::text());
+        }
+    }
+
+    assert_eq!(render_preview_diagram("").len(), 1);
+    assert_eq!(render_preview_diagram("   \n  ").len(), 2);
 }
