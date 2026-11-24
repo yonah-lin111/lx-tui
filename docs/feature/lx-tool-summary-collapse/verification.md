@@ -17,7 +17,7 @@
 | 格式检查 | `cargo fmt --check` | 通过（0 差异） |
 | 静态检查 | `cargo clippy --all-targets -- -D warnings` | 通过（0 errors，0 clippy warnings） |
 | 端到端事件循环 & DB 回放验证 | `cargo test --lib event::tests::lx_tool_summary` | **9 passed, 0 failed** |
-| 状态与文案回归 | `cargo test --lib app::state::lx::chat` / `ui::text::agent` / `app::update::chat` | **99 + 10 + 603 = 712 passed, 0 failed** |
+| 状态与文案回归 | `cargo test --lib ui::text::agent`（含 Option I `» ` 2 列对齐单测；前次全量基线含 `app::state::lx::chat` 99 + `app::update::chat` 603） | **11 passed, 0 failed**（`ui::text::agent`） |
 | 历史视图与工具卡回归 | `cargo test --lib ui::main_content::lx` | **870 passed, 0 failed**（5 ignored） |
 | 二进制构建 | `cargo build --bin lx-tui` | 通过（0 errors） |
 | CLI 默认模型真实会话 | `./target/debug/lx-tui exec "..."` + `session show sess-18eaf305c3196f30-1 --tools --thinking --json` | 通过（成功创建持久化会话并记录 3 类真实工具调用） |
@@ -45,10 +45,10 @@
   4. 在同一坐标发送 `MouseEventKind::Up(Left)`，重绘画面并读取展开后的逐行文本。
   5. 再次向展开态顶行 `▾ ...` 文字区域发送 `Down(Left)` + `Up(Left)`，重绘画面检查收起状态。
 - **期望结果**：
-  1. 初始帧中两个工具折叠为 1 行无方块/圆点的压暗（`DIM`）文本 `Called codebase-memory-mcp, ran 1 shell command`，与正文之间保留 1 个空行。
+  1. 初始帧中两个工具折叠为 1 行无方块/圆点的压暗（`DIM`）文本 `» Called codebase-memory-mcp, ran 1 shell command`，与正文之间保留 1 个空行。
   2. 左键按下后 `state.lx_card_press` 精准记录 `CardTarget::ToolSummary`。
   3. 左键松开后 `summary_is_expanded == true`，重绘显示顶行 `▾ Called codebase-memory-mcp, ran 1 shell command`，紧贴其下（0 空行）展示原有 `■ MCP` 身份卡与 `■ Run command` 卡片。
-  4. 二次点击顶行 `▾` 后 `summary_is_expanded == false`，画面完整收起回 1 行压暗摘要。
+  4. 二次点击顶行 `▾` 后 `summary_is_expanded == false`，画面完整收起回 1 行压暗摘要 `» Called codebase-memory-mcp, ran 1 shell command`。
 - **实测结果**：**PASS**（`v01_mouse_click_summary_toggles_expand_and_collapse_end_to_end ... ok`）。
 
 ---
@@ -57,7 +57,7 @@
 
 - **对应验证用例**：`event::tests::lx_tool_summary::v02_mouse_click_trailing_blank_space_does_not_toggle_summary`
 - **输入内容**：
-  - 与 V-01 相同的已折叠摘要行 `Called codebase-memory-mcp, ran 1 shell command`（宽度 120 列，实际文字远短于窗格宽度）。
+  - 与 V-01 相同的已折叠摘要行 `» Called codebase-memory-mcp, ran 1 shell command`（宽度 100 列，实际文字远短于窗格宽度）。
 - **验证步骤**：
   1. 渲染初始帧，定位摘要行所在屏幕纵坐标 `y`。
   2. 在同一行 `y` 上，选取超出摘要文本末列之后的空白列 `x`（仍位于窗格内容区内）。
@@ -73,7 +73,7 @@
 
 - **对应验证用例**：`event::tests::lx_tool_summary::v03_mouse_drag_selection_on_summary_copies_without_toggling`
 - **输入内容**：
-  - 处于折叠态的摘要行 `Called codebase-memory-mcp, ran 1 shell command`。
+  - 处于折叠态的摘要行 `» Called codebase-memory-mcp, ran 1 shell command`。
 - **验证步骤**：
   1. 渲染初始帧，获取摘要行首段文字坐标 `(col_start, y)`。
   2. 发送 `MouseEventKind::Down(Left)` 于 `(col_start, y)`，随后发送 `MouseEventKind::Drag(Left)` 拖过 10 列至 `(col_start + 10, y)`，最后发送 `MouseEventKind::Up(Left)`。
@@ -91,7 +91,7 @@
 - **输入内容**：
   - 助手消息步骤序列：`[Reasoning(320ms, "secret reasoning"), exec_command(多行输出), exec_command(多行输出)]`。
 - **验证步骤**：
-  1. 渲染并点击折叠摘要行 `Thought for 320ms, ran 2 shell commands` 展开整组。
+  1. 渲染并点击折叠摘要行 `» Thought for 320ms, ran 2 shell commands` 展开整组。
   2. 验证展开后内部包含 `● Thought · 320ms` 以及自动复用的连续同名合并组 `■ Run command · 2 calls`。
   3. 用鼠标点击内部 `● Thought · 320ms` 展开思考正文，校验 `"secret reasoning"` 渲染可见且摘要组仍保持展开。
   4. 用鼠标点击内部某条命令的 `… N more lines` 折叠输出区，校验该单条命令输出可独立展开。
@@ -99,7 +99,7 @@
 - **期望结果**：
   1. 展开后完整复用原有思考块、同名合并组与单卡折叠区，互不冲突。
   2. 展开内部 `Thought` 不会把 `Thought` 弹出组外导致组键漂移。
-  3. 点击顶行 `▾` 收起整组后，`summary_is_expanded == false` 且组内 `reasoning_expanded` 被同步复位为 `false`，画面干净收回 1 行，不残留散落在外的思考块。
+  3. 点击顶行 `▾` 收起整组后，`summary_is_expanded == false` 且组内 `reasoning_expanded` 被同步复位为 `false`，画面干净收回 1 行 `» Thought for 320ms, ran 2 shell commands`，不残留散落在外的思考块。
 - **实测结果**：**PASS**（`v04_expanded_inner_thought_and_card_work_and_collapse_resets_inner_thought ... ok`）。
 
 ---
@@ -111,12 +111,12 @@
   - **场景 A（Subagent 详情页）**：打开 `/tasks` 的 `TaskTab::Agents`，注入 1 个 `SubagentRun`，其助手消息含 `[read, read, search, Text]`，`run.follow = true`。
   - **场景 B（BTW 面板）**：打开 `/tasks` 的 `TaskTab::Btw`，注入 1 个活跃 `BtwThread`，其助手消息含 `[exec_command, Text]`，`thread.follow = true`。
 - **验证步骤**：
-  1. 分别渲染两个面板，核对初始折叠摘要行（Agents 页为 `Read 2 files, searched for 1 pattern`；BTW 页为 `Ran 1 shell command`）。
+  1. 分别渲染两个面板，核对初始折叠摘要行（Agents 页为 `» Read 2 files, searched for 1 pattern`；BTW 页为 `» Ran 1 shell command`）。
   2. 向两个面板的摘要行文字坐标通过 `handle_terminal_event` 发送真实左键 `Down` + `Up`。
   3. 检查 `summary_is_expanded`、`follow`、`rows_dirty` 及重绘结果（Agents 展开后内部保留 `■ Read · 2 calls` 合并组）。
   4. 再次点击 `▾` 顶行验证收起。
 - **期望结果**：
-  1. 两处面板均与主对话一致，默认折叠为 1 行无方块压暗摘要。
+  1. 两处面板均与主对话一致，默认折叠为 1 行无方块压暗摘要（`» ` 2 列左对齐前缀）。
   2. 点击后均通过 `toggle_agent_card` / `toggle_btw_card` 正确展开并解除 `follow`、置 `rows_dirty = true`（确保后续帧经 `HistoryAnchor` 锚定补偿无跳动），再次点击对称收起。
 - **实测结果**：**PASS**（`v05_subagent_and_btw_panels_toggle_summary_via_mouse_events ... ok`）。
 
@@ -126,7 +126,7 @@
 
 - **对应验证用例**：`event::tests::lx_tool_summary::v06_ctrl_o_keeps_existing_behavior_without_toggling_summary`
 - **输入内容**：
-  - 主对话窗格含 1 条助手消息：先有可折叠的 `read` 工具（默认折叠为 `Read 1 file`），其后紧跟 1 个带多行 diff 的 `edit` 卡片（不折叠，默认预览态）。
+  - 主对话窗格含 1 条助手消息：先有可折叠的 `read` 工具（默认折叠为 `» Read 1 file`），其后紧跟 1 个带多行 diff 的 `edit` 卡片（不折叠，默认预览态）。
 - **验证步骤**：
   1. 渲染初始帧，确认 `read` 处于摘要折叠态、`edit` 的 diff 主体处于折叠预览态。
   2. 向 `handle_terminal_event` 发送真实键盘事件 `KeyEvent(KeyCode::Char('o'), KeyModifiers::CONTROL)`。
@@ -149,7 +149,7 @@
   3. 验证渲染输出中 `edit` 前的全部步骤折叠为单行，而 `■ Edit` 与最终正文保持直接展开。
   4. 鼠标点击回放出的摘要行，验证其完整展开出各条回放工具卡片。
 - **期望结果**：
-  1. 回放后 `edit` 之前的步骤自动聚合为 1 行 `Thought for ..., read 1 file, searched for 1 pattern, called codegraph, ran 1 shell command`。
+  1. 回放后 `edit` 之前的步骤自动聚合为 1 行 `» Thought for 450ms, read 1 file, searched for 1 pattern, called codegraph, ran 1 shell command`。
   2. `■ Edit` 不被折叠、直接展示文件与 diff 预览；助手正文正常展示。
   3. 点击摘要行可正常展开查看每条历史工具详情，与实时会话 100% 一致，且零数据库 schema 改动。
 - **实测结果**：**PASS**（`v07_db_record_resume_replay_matches_live_collapse_and_preserves_edit ... ok`）。
@@ -166,8 +166,8 @@
   1. 阶段 1 渲染，检查进行时摘要行文本。
   2. 更新消息至阶段 2 并重新渲染，检查摘要行文本、`1 failed` 单元格前景色/样式，以及尾随 `Thought · 500ms` 的可见性。
 - **期望结果**：
-  1. 阶段 1 实时渲染单行进行时摘要 `Thinking, running 1 shell command…`。
-  2. 阶段 2 切换为过去时 `Thought for 4.0s, ran 2 shell commands · 1 failed`：其中仅有进程级失败的调用计入 `1 failed`（渲染为 `style::agent_fail()` 红粗），非零退出码 `Exited(1)` 的已完成命令不被误标为失败。
+  1. 阶段 1 实时渲染单行进行时摘要 `» Thinking, running 1 shell command…`。
+  2. 阶段 2 切换为过去时 `» Thought for 4.0s, ran 2 shell commands · 1 failed`：其中仅有进程级失败的调用计入 `1 failed`（渲染为 `style::agent_fail()` 红粗），非零退出码 `Exited(1)` 的已完成命令不被误标为失败。
   3. 位于末工具之后、正文之前的尾随思考块 `● Thought · 500ms` 保持独立显示，不被倒吸进前面的工具摘要组。
 - **实测结果**：**PASS**（`v08_streaming_tense_failure_nonzero_exit_and_trailing_thought_e2e ... ok`）。
 
@@ -204,7 +204,7 @@
 - **期望结果**：
   1. 自动解析默认模型并创建新持久化会话（返回 `session id`），退出码为 0。
   2. 助手在单条回复消息中依次调用 `read`、`search`、`exec_command` 并准确返回 `SUMMARY_GROUP_SLOT_BASE = (usize::MAX / 8) * 3`、`SUMMARY_EXPANDED_PREFIX = "▾ "` 及当前分支名 `feat/lx-tool-summary-collapse`。
-  3. 持久化记录格式完整、兼容 `view_message_of` 回放（在 TUI 中打开 `/resume` 加载该会话 `sess-18eaf305c3196f30-1` 时，3 次相邻工具调用折叠为单行 `Read 1 file, searched for 1 pattern, ran 1 shell command`）。
+  3. 持久化记录格式完整、兼容 `view_message_of` 回放（在 TUI 中打开 `/resume` 加载该会话 `sess-18eaf305c3196f30-1` 时，3 次相邻工具调用折叠为单行 `» Read 1 file, searched for 1 pattern, ran 1 shell command`）。
 - **实测结果**：**PASS**
   - 默认模型：`provider-alq374/cbcn/deepseek-v4.1-flash#medium`
   - 新建会话 ID：`sess-18eaf305c3196f30-1`（落盘于 worktree 隔离开发库，不影响主库）
@@ -219,6 +219,20 @@
 ## 3. 人工目视验收建议（可选）
 
 你可在 `.worktrees/lx-tool-summary-collapse` 运行 `cargo run`，执行 `/resume` 选中刚才 CLI 新建的真实会话 **`sess-18eaf305c3196f30-1`**，直接目视核对：
-- [ ] `I'll run the three read-only checks now.` 与最终总结之间，3 次工具调用折叠为 1 行无方块压暗摘要 `Read 1 file, searched for 1 pattern, ran 1 shell command`。
+- [ ] `I'll run the three read-only checks now.` 与最终总结之间，3 次工具调用折叠为 1 行无方块压暗摘要 `» Read 1 file, searched for 1 pattern, ran 1 shell command`（行首 `» ` 与 `● ` / `■ ` 同宽 2 列左对齐）。
 - [ ] 点击该摘要行原地展开为 `▾ Read 1 file, searched for 1 pattern, ran 1 shell command` + 原有 3 张工具卡片，再次点击 `▾` 收回 1 行。
 - [ ] 点击摘要行右侧空白不触发折叠，拖选摘要文本复制不误触折叠。
+
+---
+
+## 4. Option I（`» ` 2 列折叠前缀）变更后复验记录
+
+用户确认采用 **Option I**（折叠态行首 `» ` / 展开态行首 `▾ `，与 `● ` / `■ ` 保持 2 列左槽位对齐）后，对代码、单测、端到端测试及规范文档完成同步更新并全项复验：
+
+| 验证命令（`.worktrees/lx-tool-summary-collapse`） | 结果 |
+| --- | --- |
+| `cargo fmt && cargo fmt --check` | 通过（0 差异） |
+| `cargo clippy --all-targets -- -D warnings` | 通过（0 errors，0 clippy warnings） |
+| `cargo test --lib ui::text::agent` | **11 passed, 0 failed** |
+| `cargo test --lib ui::main_content::lx` | **870 passed, 0 failed**（5 ignored） |
+| `cargo test --lib event::tests::lx_tool_summary` | **9 passed, 0 failed** |

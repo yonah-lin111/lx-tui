@@ -465,10 +465,13 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
     let segs = build_segments(HistorySource::from_chat(&chat, &compact), 0, 0, 2, false);
     assert_eq!(
         segs,
-        vec![Segment::new(
-            "Called codebase-memory-mcp, ran 1 shell command",
-            style::muted()
-        )]
+        vec![
+            Segment::new("» ", style::muted()),
+            Segment::new(
+                "Called codebase-memory-mcp, ran 1 shell command",
+                style::muted()
+            )
+        ]
     );
 
     // 2. Thought for 4.0s, ran 1 shell command
@@ -484,10 +487,10 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
     let segs = build_segments(HistorySource::from_chat(&chat, &compact), 0, 0, 2, false);
     assert_eq!(
         segs,
-        vec![Segment::new(
-            "Thought for 4.0s, ran 1 shell command",
-            style::muted()
-        )]
+        vec![
+            Segment::new("» ", style::muted()),
+            Segment::new("Thought for 4.0s, ran 1 shell command", style::muted())
+        ]
     );
 
     // 3. Thought for 901ms, ran 3 shell commands · 1 failed (红)
@@ -507,6 +510,7 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
     assert_eq!(
         segs,
         vec![
+            Segment::new("» ", style::muted()),
             Segment::new("Thought for 901ms, ran 3 shell commands", style::muted()),
             Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
             Segment::new("1 failed", style::agent_fail()),
@@ -575,6 +579,7 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
     assert_eq!(
         segs,
         vec![
+            Segment::new("» ", style::muted()),
             Segment::new(
                 "Thought, read 2 files, searched for 1 pattern, searched the web 2 times, called codegraph 2 times, called codebase-memory-mcp, ran 1 shell command, checked time, called custom_tool",
                 style::muted()
@@ -592,7 +597,7 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
 #[test]
 fn fit_single_line_and_header_cols_handle_narrow_widths_and_cjk() {
     let segs = vec![
-        Segment::new("▾ ", style::muted()),
+        Segment::new("» ", style::muted()),
         Segment::new("Called 中文服务", style::muted()),
         Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
         Segment::new("1 failed", style::agent_fail()),
@@ -607,19 +612,19 @@ fn fit_single_line_and_header_cols_handle_narrow_widths_and_cjk() {
         vec![Segment::new("…", style::muted())]
     );
 
-    // 刚好落在宽字符中间：`"▾ Called 中文"`（2 + 7 + 4 = 13 列），width = 12 只能留 `"▾ Called 中"` (11) + `"…"` (1) = 12
+    // 刚好落在宽字符中间：`"» Called 中文"`（2 + 7 + 4 = 13 列），width = 12 只能留 `"» Called 中"` (11) + `"…"` (1) = 12
     let fitted = fit_single_line(segs.clone(), 12);
     let text: String = fitted.iter().map(|s| s.text.as_str()).collect();
-    assert_eq!(text, "▾ Called 中…");
+    assert_eq!(text, "» Called 中…");
     assert!(text.width() <= 12);
 
-    // width = 11（budget = 10），`"▾ Called "` 是 9 列，`'中'` 占 2 列放不下，不能切半个宽字符
+    // width = 11（budget = 10），`"» Called "` 是 9 列，`'中'` 占 2 列放不下，不能切半个宽字符
     let fitted_11 = fit_single_line(segs, 11);
     let text_11: String = fitted_11.iter().map(|s| s.text.as_str()).collect();
-    assert_eq!(text_11, "▾ Called …");
+    assert_eq!(text_11, "» Called …");
     assert!(text_11.width() <= 11);
 
-    // header_cols 校验
+    // header_cols 校验（`"» Called 中文服务"` 共 2 + 7 + 8 = 17 列）
     let mut chat = LxChat::new();
     let compact = LxCompact::default();
     chat.messages = vec![make_message(
@@ -637,7 +642,7 @@ fn fit_single_line_and_header_cols_handle_narrow_widths_and_cjk() {
     assert_eq!(header_cols(source, 0, 0, 1, false, 0), None);
     assert_eq!(header_cols(source, 0, 0, 1, false, 1), Some((0, 1)));
     assert_eq!(header_cols(source, 0, 0, 1, false, 12), Some((0, 12)));
-    assert_eq!(header_cols(source, 0, 0, 1, false, 80), Some((0, 15)));
+    assert_eq!(header_cols(source, 0, 0, 1, false, 80), Some((0, 17)));
 }
 
 #[test]
@@ -660,7 +665,7 @@ fn draw_header_renders_grid_cells_and_advances_row_index() {
     assert_eq!(row_index, 2);
 
     let y = 4; // rect.y(3) + (1 - 0)
-    let expected = "Ran 1 shell command · 1 failed";
+    let expected = "» Ran 1 shell command · 1 failed";
     let mut actual = String::new();
     for dx in 0..expected.width() as u16 {
         let cell = grid.cell(rect.x + dx, y);
@@ -671,7 +676,7 @@ fn draw_header_renders_grid_cells_and_advances_row_index() {
     assert_eq!(actual, expected);
     assert_eq!(grid.cell(rect.x, y).style, style::muted());
     assert_eq!(
-        grid.cell(rect.x + "Ran 1 shell command · ".width() as u16, y)
+        grid.cell(rect.x + "» Ran 1 shell command · ".width() as u16, y)
             .style,
         style::agent_fail()
     );

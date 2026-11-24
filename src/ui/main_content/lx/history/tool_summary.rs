@@ -271,7 +271,7 @@ fn collect_stats(
     stats
 }
 
-/// 构造摘要行分段（未裁切宽度）：展开前缀 + 压暗摘要正文 + 异常语义后缀。
+/// 构造摘要行分段（未裁切宽度）：2 列折叠/展开前缀 + 压暗摘要正文 + 异常语义后缀。
 pub(crate) fn build_segments(
     source: HistorySource<'_>,
     message_index: usize,
@@ -334,14 +334,15 @@ pub(crate) fn build_segments(
         body.push_str(text::agent::SUMMARY_ELLIPSIS);
     }
 
-    let mut segments = Vec::new();
-    if expanded {
-        segments.push(Segment::new(
-            text::agent::SUMMARY_EXPANDED_PREFIX,
-            style::muted(),
-        ));
-    }
-    segments.push(Segment::new(body, style::muted()));
+    let prefix = if expanded {
+        text::agent::SUMMARY_EXPANDED_PREFIX
+    } else {
+        text::agent::SUMMARY_COLLAPSED_PREFIX
+    };
+    let mut segments = vec![
+        Segment::new(prefix, style::muted()),
+        Segment::new(body, style::muted()),
+    ];
 
     if stats.failed > 0 {
         segments.push(Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()));

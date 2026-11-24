@@ -177,18 +177,18 @@ fn hit_at(area: Rect, lx: &Lx, c: &mut PaneCache, row_idx: usize, col: u16) -> O
 #[test]
 fn single_collapsible_tools_default_to_one_muted_row_without_markers() {
     let cases = [
-        (cmd(0, "c1", Done, Some(0)), "Ran 1 shell command"),
-        (rd(0, "c1", Done), "Read 1 file"),
-        (srch(0, "c1", Done), "Searched for 1 pattern"),
-        (web(0, "c1", Done), "Searched the web"),
+        (cmd(0, "c1", Done, Some(0)), "» Ran 1 shell command"),
+        (rd(0, "c1", Done), "» Read 1 file"),
+        (srch(0, "c1", Done), "» Searched for 1 pattern"),
+        (web(0, "c1", Done), "» Searched the web"),
         (
             mcp(0, "c1", "mcp__codegraph__explore", "codegraph", Done),
-            "Called codegraph",
+            "» Called codegraph",
         ),
-        (gen_tool(0, "c1", "curr_time"), "Checked time"),
+        (gen_tool(0, "c1", "curr_time"), "» Checked time"),
         (
             gen_tool(0, "c1", "custom_unknown_tool"),
-            "Called custom_unknown_tool",
+            "» Called custom_unknown_tool",
         ),
     ];
     let area = Rect::new(0, 0, 80, 8);
@@ -261,8 +261,8 @@ fn non_collapsible_tools_stay_expanded_and_split_groups() {
             }
         )));
         let joined = render_lines(&lx, area).join("\n");
-        assert!(joined.contains("Read 1 file") && joined.contains(verb));
-        assert!(joined.contains("Searched for 1 pattern"));
+        assert!(joined.contains("» Read 1 file") && joined.contains(verb));
+        assert!(joined.contains("» Searched for 1 pattern"));
     }
 }
 
@@ -285,11 +285,11 @@ fn assistant_text_splits_adjacent_summary_groups() {
     assert_eq!(
         &render_lines(&lx, area)[0..5],
         &[
-            "Read 1 file",
+            "» Read 1 file",
             "",
             "● middle reply",
             "",
-            "Searched for 1 pattern"
+            "» Searched for 1 pattern"
         ]
     );
 }
@@ -310,7 +310,7 @@ fn mixed_steps_and_intermediate_thoughts_aggregate_cleanly() {
     assert_eq!(layout(area, &lx, &mut cache()).total_rows, 2);
     assert_eq!(
         render_lines(&lx, area)[0],
-        "Thought for 901ms, ran 2 shell commands"
+        "» Thought for 901ms, ran 2 shell commands"
     );
 }
 
@@ -333,7 +333,7 @@ fn mcp_and_shell_and_multiple_mcp_servers_preserve_order() {
     )]);
     assert_eq!(
         render_lines(&lx, area)[0],
-        "Called codebase-memory-mcp, ran 1 shell command"
+        "» Called codebase-memory-mcp, ran 1 shell command"
     );
 
     let lx_multi = lx_with(vec![msg(
@@ -353,7 +353,7 @@ fn mcp_and_shell_and_multiple_mcp_servers_preserve_order() {
     )]);
     assert_eq!(
         render_lines(&lx_multi, area)[0],
-        "Called codegraph 2 times, called codebase-memory-mcp"
+        "» Called codegraph 2 times, called codebase-memory-mcp"
     );
 }
 
@@ -374,7 +374,7 @@ fn trailing_thought_is_not_absorbed_into_preceding_summary_group() {
     assert_eq!(
         &render_lines(&lx_txt, area)[0..5],
         &[
-            "Ran 1 shell command",
+            "» Ran 1 shell command",
             "",
             "● Thought · 300ms",
             "",
@@ -392,7 +392,7 @@ fn trailing_thought_is_not_absorbed_into_preceding_summary_group() {
     )]);
     assert_eq!(
         &render_lines(&lx_end, area)[0..3],
-        &["Ran 1 shell command", "", "● Thought · 300ms"]
+        &["» Ran 1 shell command", "", "● Thought · 300ms"]
     );
 }
 
@@ -416,7 +416,7 @@ fn manually_expanded_leading_thought_stays_outside_collapsed_group() {
             "● Thought · 300ms",
             "  └─ deep thought",
             "",
-            "Ran 1 shell command"
+            "» Ran 1 shell command"
         ]
     );
 }
@@ -425,11 +425,11 @@ fn manually_expanded_leading_thought_stays_outside_collapsed_group() {
 fn running_state_shows_present_tense_ellipsis_and_transitions_to_past() {
     let area = Rect::new(0, 0, 80, 6);
     let mut lx = lx_with(vec![msg("m1", "streaming", vec![cmd(0, "c1", Run, None)])]);
-    assert_eq!(render_lines(&lx, area)[0], "Running 1 shell command…");
+    assert_eq!(render_lines(&lx, area)[0], "» Running 1 shell command…");
 
     lx.chat.messages[0].status = "complete".into();
     lx.chat.messages[0].steps[0] = cmd(0, "c1", Done, Some(0));
-    assert_eq!(render_lines(&lx, area)[0], "Ran 1 shell command");
+    assert_eq!(render_lines(&lx, area)[0], "» Ran 1 shell command");
 
     let mut thinking = reasoning_part("pondering");
     thinking.started_at_ms = Some(1_000);
@@ -440,7 +440,7 @@ fn running_state_shows_present_tense_ellipsis_and_transitions_to_past() {
     )]);
     assert_eq!(
         render_lines(&lx_mixed, area)[0],
-        "Thinking, reading 2 files…"
+        "» Thinking, reading 2 files…"
     );
 
     lx_mixed.chat.messages[0].status = "complete".into();
@@ -451,7 +451,7 @@ fn running_state_shows_present_tense_ellipsis_and_transitions_to_past() {
     ];
     assert_eq!(
         render_lines(&lx_mixed, area)[0],
-        "Thought for 500ms, read 2 files"
+        "» Thought for 500ms, read 2 files"
     );
 }
 
@@ -471,7 +471,7 @@ fn failure_interrupted_cancelled_suffixes_and_nonzero_exit_code() {
     let line0 = row_text(&buf, area, 0);
     assert_eq!(
         line0,
-        "Ran 3 shell commands · 1 failed · 1 interrupted · 1 cancelled"
+        "» Ran 3 shell commands · 1 failed · 1 interrupted · 1 cancelled"
     );
     let fail_col = line0.find("1 failed").expect("failed") as u16;
     let int_col = line0.find("1 interrupted").expect("interrupted") as u16;
@@ -486,7 +486,7 @@ fn failure_interrupted_cancelled_suffixes_and_nonzero_exit_code() {
         "complete",
         vec![cmd(0, "c1", Done, Some(1))],
     )]);
-    assert_eq!(render_lines(&lx_exit1, area)[0], "Ran 1 shell command");
+    assert_eq!(render_lines(&lx_exit1, area)[0], "» Ran 1 shell command");
 }
 
 #[test]
@@ -516,7 +516,7 @@ fn click_hit_testing_hits_text_only_for_collapsed_and_expanded_headers() {
     };
 
     let _ = c.snapshot(width, &lx);
-    let cols = "Called codebase-memory-mcp, ran 1 shell command".width() as u16;
+    let cols = "» Called codebase-memory-mcp, ran 1 shell command".width() as u16;
     assert_eq!(hit_at(area, &lx, &mut c, 0, 0), Some(expected.clone()));
     assert_eq!(
         hit_at(area, &lx, &mut c, 0, cols - 1),
@@ -631,7 +631,7 @@ fn expand_collapse_symmetry_and_nested_cards_and_thinking_cleanup() {
     assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
     assert_eq!(
         render_lines(&lx, area)[0],
-        "Thought for 400ms, read 3 files, ran 1 shell command"
+        "» Thought for 400ms, read 3 files, ran 1 shell command"
     );
 }
 
@@ -661,10 +661,16 @@ fn width_safety_zero_narrow_and_cjk_truncates_to_single_row() {
     let line0 = render_lines(&lx, narrow_area)[0].clone();
     assert!(line0.ends_with('…') && line0.width() <= 12);
 
-    let cjk_area = Rect::new(0, 0, 12, 10);
+    // content_rect.width = 11 时（budget = 10），`"» Called "` 占 9 列，`'中'` 占 2 列放不下，退到 `"» Called …"`
+    let cjk_11_area = Rect::new(0, 0, 12, 10);
+    assert_eq!(layout(cjk_11_area, &lx, &mut c).total_rows, 2);
+    assert_eq!(render_lines(&lx, cjk_11_area)[0], "» Called …");
+
+    // content_rect.width = 12 时（budget = 11），可保留完整 `'中'`（9 + 2 = 11）→ `"» Called 中…"`
+    let cjk_area = Rect::new(0, 0, 13, 10);
     assert_eq!(layout(cjk_area, &lx, &mut c).total_rows, 2);
     let cjk_line = render_lines(&lx, cjk_area)[0].clone();
-    assert_eq!(cjk_line, "Called 中…");
+    assert_eq!(cjk_line, "» Called 中…");
     let w = cjk_line.width() as u16;
     assert!(matches!(
         hit_at(cjk_area, &lx, &mut c, 0, 0),

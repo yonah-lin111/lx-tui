@@ -225,6 +225,8 @@ pub fn group_cancelled_label(count: usize) -> String {
 // `ui/main_content/lx/history/tool_summary.rs` 用它拼装单行英文摘要：
 // 分句在 `ToolSummary` 聚合层按固定语义顺序拼接，这里只负责每个分句的时态与单复数。
 
+/// 折叠态摘要行的行首指示符（与 `● ` / `■ ` 同宽 2 列，点击该行文字区域展开，绘制时压暗）。
+pub const SUMMARY_COLLAPSED_PREFIX: &str = "» ";
 /// 展开态摘要行的行首箭头（点击该行文字区域收起，绘制时压暗）。
 pub const SUMMARY_EXPANDED_PREFIX: &str = "▾ ";
 /// 摘要分句之间的连接符。
@@ -773,5 +775,16 @@ mod tests {
         assert_eq!(capitalize_ascii_sentence("123 abc"), "123 Abc");
         assert_eq!(capitalize_ascii_sentence("123"), "123");
         assert_eq!(capitalize_ascii_sentence(""), "");
+    }
+
+    #[test]
+    fn summary_prefixes_align_to_two_column_gutter() {
+        use unicode_width::UnicodeWidthStr;
+        assert_eq!(SUMMARY_COLLAPSED_PREFIX, "» ");
+        assert_eq!(SUMMARY_EXPANDED_PREFIX, "▾ ");
+        assert_eq!(SUMMARY_COLLAPSED_PREFIX.width(), 2);
+        assert_eq!(SUMMARY_EXPANDED_PREFIX.width(), 2);
+        assert_eq!(format!("{STEP_MARK_DOT_FILLED} ").width(), 2);
+        assert_eq!(format!("{STEP_MARK_FILLED} ").width(), 2);
     }
 }
