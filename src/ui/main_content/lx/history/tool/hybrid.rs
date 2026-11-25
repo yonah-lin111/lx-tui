@@ -214,6 +214,48 @@ fn running_activity_text(call: &ToolCallView, view: &HybridToolDetailView) -> St
         .unwrap_or_else(|| text::tool_status_label(call.status).to_string())
 }
 
+/// 外部实例身份行：`ext... [provider] · model · status`（用于卡片链接）。
+fn identity_text(view: &HybridToolDetailView) -> Option<String> {
+    let agent_id = clean_opt(view.agent_id.as_deref())?;
+    let mut parts = vec![agent_id];
+    if let Some(provider) = clean_opt(view.provider.as_deref()) {
+        parts.push(format!("[{provider}]"));
+    }
+    if let Some(model) = clean_opt(view.model.as_deref()) {
+        parts.push(model);
+    }
+    Some(parts.join(" · "))
+}
+
+fn identity_node(view: &HybridToolDetailView) -> Option<Node> {
+    let agent_id = clean_opt(view.agent_id.as_deref())?;
+    let mut spans = vec![Segment::new(agent_id, style::text())];
+    if let Some(provider) = clean_opt(view.provider.as_deref()) {
+        spans.push(Segment::new(format!(" [{provider}]"), style::muted()));
+    }
+    if let Some(model) = clean_opt(view.model.as_deref()) {
+        spans.push(Segment::new(
+            format!("{}{model}", text::LX_CHAT_TOOL_STATUS_SEP),
+            style::muted(),
+        ));
+    }
+    if let Some(status) = clean_opt(view.status.as_deref()) {
+        spans.push(Segment::new(
+            text::LX_CHAT_TOOL_STATUS_SEP,
+            style::agent_step_detail(),
+        ));
+        spans.push(Segment::new(status.clone(), status_style(&status)));
+    }
+    Some(Node::new(spans))
+}
+
+fn links_identity_action(action: &str) -> bool {
+    matches!(
+        action,
+        "spawn" | "send" | "resume" | "interrupt" | "close" | "set_model"
+    )
+}
+
 fn error_node(call: &ToolCallView, view: &HybridToolDetailView, error_text: Option<&str>) -> Node {
     let interrupted =
         call.status == ToolStatus::Interrupted || view.status.as_deref() == Some("interrupted");
@@ -307,12 +349,17 @@ fn body_sections(
     let mut sections = Vec::new();
 
     if in_nested {
-        let root_label =
-            header_param(call, view).unwrap_or_else(|| verb_for_action(&view.action).to_string());
+        let root_label = identity_text(view)
+            .or_else(|| header_param(call, view))
+            .unwrap_or_else(|| verb_for_action(&view.action).to_string());
         sections.push(Section::fixed(vec![Node::text(
             root_label,
             style::chat_tool_param(),
         )]));
+    } else if links_identity_action(&view.action)
+        && let Some(node) = identity_node(view)
+    {
+        sections.push(Section::fixed(vec![node]));
     }
 
     let is_running_call = matches!(
@@ -484,6 +531,41 @@ pub(super) fn has_more_with_group(
         return false;
     }
     layout_with_group(call, view, width, false, in_group, false).hidden > 0
+}
+
+/// 卡片内外部实例链接的（相对卡片首行偏移, agent_id）。
+pub(super) fn external_agent_links_with_group(
+    call: &ToolCallView,
+    view: &HybridToolDetailView,
+    width: u16,
+    in_group: bool,
+) -> Vec<(usize, String)> {
+    if width == 0 {
+        return Vec::new();
+    }
+    let identity = clean_opt(view.agent_id.as_deref());
+    let mut links = Vec::new();
+    if matches!(view.action.as_str(), "wait" | "list") {
+        let layout = layout_with_group(call, view, width, false, in_group, false);
+        for (index, agent) in view.agents.iter().enumerate() {
+            if let Some(row) = layout.node_rows.get(index) {
+                links.push((
+                    row.saturating_add(super::HEADER_ROWS),
+                    agent.agent_id.clone(),
+                ));
+            }
+        }
+        return links;
+    }
+    if links_identity_action(&view.action)
+        && let Some(agent_id) = identity
+    {
+        let layout = layout_with_group(call, view, width, false, in_group, false);
+        if let Some(row) = layout.node_rows.first() {
+            links.push((row.saturating_add(super::HEADER_ROWS), agent_id));
+        }
+    }
+    links
 }
 
 /// 绘制独立 `hybrid_agent` 工具卡片；推进行数必须与 [`rows_with_group`] 严格相等。

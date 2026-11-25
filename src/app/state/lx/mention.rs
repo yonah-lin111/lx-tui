@@ -8,6 +8,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 mod external;
+mod filter;
+mod model;
 mod subagent;
 
 use crate::app::markdown::{
@@ -15,9 +17,13 @@ use crate::app::markdown::{
 };
 pub use crate::app::prompt::{McpMentionEntry, MentionTab};
 pub use external::{
-    ExternalMentionCandidate, filtered_external_candidates, format_external_insert,
+    ExternalMentionCandidate, ExternalModelPickerState, filtered_external_candidates,
+    format_external_insert,
 };
 pub use subagent::{SubagentMentionItem, SubagentRunMentionEntry};
+
+/// 二级模型确认结果：替换区间、插入引用与实时切换 `(agent_id, model)`。
+pub type ExternalModelConfirm = (Range<usize>, String, Option<(String, String)>);
 
 /// 提及面板可用视图：无触发/无根、扫描中、无匹配或候选列表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +89,8 @@ pub struct LxMention {
     ref_viewport: Option<usize>,
     /// 当前触发区间与查询词。
     trigger: Option<markdown::MentionTrigger>,
+    /// External Tab 的二级模型选择器；`Some` 时替代候选列表。
+    external_models: Option<ExternalModelPickerState>,
 }
 
 impl Default for LxMention {
@@ -112,6 +120,7 @@ impl Default for LxMention {
             ref_anchor: 0,
             ref_viewport: None,
             trigger: None,
+            external_models: None,
         }
     }
 }
@@ -164,100 +173,17 @@ impl LxMention {
             .unwrap_or("")
     }
 
-    /// 获取基于当前触发词过滤后的引用文件夹列表。
-    pub fn filtered_ref_folders(&self) -> Vec<&crate::app::referenced::ReferencedFolder> {
-        let query = self.current_query();
-        if query.is_empty() {
-            return self.referenced_folders.iter().collect();
-        }
-        let query_lower = query.to_lowercase();
-        self.referenced_folders
-            .iter()
-            .filter(|folder| {
-                folder.display_name().to_lowercase().contains(&query_lower)
-                    || folder
-                        .path
-                        .to_string_lossy()
-                        .to_lowercase()
-                        .contains(&query_lower)
-            })
-            .collect()
-    }
-
-    /// 获取基于当前触发词过滤后的已启用 skill 列表。
-    pub fn filtered_skills(&self) -> Vec<&crate::skills::SkillEntry> {
-        let query_lower = self.current_query().to_lowercase();
-        let skills = if self.openclaw_active {
-            &self.openclaw_skills
-        } else {
-            &self.skills
-        };
-        skills
-            .iter()
-            .filter(|skill| skill.enabled && skill.shadowed_by.is_none())
-            .filter(|skill| {
-                query_lower.is_empty()
-                    || skill.name.to_lowercase().contains(&query_lower)
-                    || skill.description.to_lowercase().contains(&query_lower)
-            })
-            .collect()
-    }
-
-    /// 获取基于当前触发词过滤后的 MCP server 列表。
-    pub fn filtered_mcp_servers(&self) -> Vec<&McpMentionEntry> {
-        let query_lower = self.current_query().to_lowercase();
-        if self.openclaw_active {
-            return self
-                .openclaw_mcp_servers
-                .iter()
-                .filter(|server| {
-                    query_lower.is_empty()
-                        || server.name.to_lowercase().contains(&query_lower)
-                        || server.detail.to_lowercase().contains(&query_lower)
-                })
-                .collect();
-        }
-        self.mcp_servers
-            .iter()
-            .filter(|server| !self.disabled_mcp_servers.contains(&server.name))
-            .filter(|server| {
-                query_lower.is_empty()
-                    || server.name.to_lowercase().contains(&query_lower)
-                    || server.detail.to_lowercase().contains(&query_lower)
-            })
-            .collect()
-    }
-
-    /// 获取基于当前触发词过滤后的 subagent 候选：Automation 下严格隔离返回空，
-    /// 原生模式下为存活实例 → 内置角色 → 项目级自定义角色 → 用户级自定义角色。
-    pub fn filtered_subagents(&self) -> Vec<SubagentMentionItem<'_>> {
-        if self.openclaw_active {
-            return Vec::new();
-        }
-        subagent::filtered_subagents(
-            &self.subagent_roles,
-            &self.subagent_runs,
-            self.current_query(),
-        )
-    }
-
-    /// 获取基于当前触发词过滤后的外部 ACP Agent 候选（活跃实例置顶 + 目录条目）。
-    pub fn filtered_external(&self) -> Vec<ExternalMentionCandidate> {
-        filtered_external_candidates(
-            &self.external_catalog,
-            &self.external_runs,
-            self.current_query(),
-        )
-    }
-
     /// 若当前 `External` Tab 高亮未安装的外部 Agent，返回其展示名供调用方弹告警。
     pub fn selected_unavailable_external_name(&self) -> Option<String> {
-        (self.tab == MentionTab::External)
+        (self.tab == MentionTab::External && self.external_models.is_none())
             .then(|| external::unavailable_name(&self.filtered_external(), self.ref_active))
             .flatten()
     }
 
     fn secondary_count(&self) -> usize {
+        if self.external_models.is_some() {
+            return self.external_model_len();
+        }
         match self.tab {
             MentionTab::Files => 0,
             MentionTab::RefDir => self.filtered_ref_folders().len(),
@@ -276,6 +202,9 @@ impl LxMention {
         cursor: usize,
         tabs: &[MentionTab],
     ) -> bool {
+        if self.external_models.is_some() {
+            return false;
+        }
         if tabs.len() < 2 || self.view(text, cursor) == LxMentionView::Hidden {
             return false;
         }
@@ -286,6 +215,7 @@ impl LxMention {
             return false;
         }
         self.tab = next;
+        self.external_models = None;
         self.ref_active = 0;
         self.ref_anchor = 0;
         self.ref_viewport = None;
@@ -300,6 +230,9 @@ impl LxMention {
         cursor: usize,
         tabs: &[MentionTab],
     ) -> bool {
+        if self.external_models.is_some() {
+            return false;
+        }
         if !tabs.contains(&tab)
             || self.view(text, cursor) == LxMentionView::Hidden
             || self.tab == tab
@@ -307,6 +240,7 @@ impl LxMention {
             return false;
         }
         self.tab = tab;
+        self.external_models = None;
         self.ref_active = 0;
         self.ref_anchor = 0;
         self.ref_viewport = None;
@@ -316,6 +250,7 @@ impl LxMention {
     /// 无视面板当前是否可见，强制重置活跃 Tab（用于切换至 AI Web 时归位到 `Files`）。
     pub fn force_tab(&mut self, tab: MentionTab) {
         self.tab = tab;
+        self.external_models = None;
         self.ref_active = 0;
         self.ref_anchor = 0;
         self.ref_viewport = None;
@@ -336,6 +271,7 @@ impl LxMention {
         self.cache_dirty = true;
         self.panel = None;
         self.trigger = None;
+        self.external_models = None;
         self.tab = MentionTab::Files;
         self.ref_active = 0;
         self.ref_anchor = 0;
@@ -344,6 +280,9 @@ impl LxMention {
 
     /// 候选面板是否可见（当前活跃 Tab 有可采纳条目）。
     pub fn is_open(&self) -> bool {
+        if self.external_models.is_some() {
+            return self.trigger.is_some() && !self.suppressed && self.external_model_len() > 0;
+        }
         match self.tab {
             MentionTab::Files => self.panel.is_some(),
             MentionTab::RefDir
@@ -390,6 +329,13 @@ impl LxMention {
             && self.tab == MentionTab::Files
         {
             return LxMentionView::Hidden;
+        }
+        if self.external_models.is_some() {
+            return if self.external_model_len() == 0 {
+                LxMentionView::Empty
+            } else {
+                LxMentionView::Items
+            };
         }
         match self.tab {
             MentionTab::Files => {
@@ -566,6 +512,7 @@ impl LxMention {
         if from_changed {
             // 进入新的 `@` 会话：先复用旧缓存渲染，同时后台重扫最新磁盘。
             self.cache_dirty = true;
+            self.external_models = None;
             self.tab = MentionTab::Files;
             self.ref_active = 0;
             self.ref_anchor = 0;
@@ -576,6 +523,23 @@ impl LxMention {
             self.ref_viewport = None;
         }
         self.trigger = Some(trigger.clone());
+        if self.external_models.is_some() {
+            if query_changed && let Some(picker) = self.external_models.as_mut() {
+                picker.reset_window();
+            }
+            let len = self.external_model_len();
+            if len == 0 {
+                if let Some(picker) = self.external_models.as_mut() {
+                    picker.window.active = 0;
+                    picker.window.anchor = 0;
+                    picker.window.viewport = None;
+                }
+            } else if let Some(picker) = self.external_models.as_mut() {
+                picker.window.clamp(len);
+            }
+            self.panel = None;
+            return;
+        }
         let filtered_count = self.secondary_count();
         if filtered_count == 0 {
             self.ref_active = 0;
@@ -615,6 +579,18 @@ impl LxMention {
 
     /// 键盘或悬停移动高亮；面板未打开返回 false。
     pub fn move_active(&mut self, delta: isize) -> bool {
+        if self.external_models.is_some() {
+            let len = self.external_model_len();
+            if len == 0 {
+                return false;
+            }
+            let Some(picker) = self.external_models.as_mut() else {
+                return false;
+            };
+            let before = picker.window.active;
+            picker.window.move_active(delta, len);
+            return picker.window.active != before;
+        }
         if self.tab != MentionTab::Files {
             let count = self.secondary_count();
             if count == 0 {
@@ -637,6 +613,22 @@ impl LxMention {
 
     /// 直接设置高亮索引；面板未打开、越界或未变化返回 false。
     pub fn set_active(&mut self, index: usize) -> bool {
+        if self.external_models.is_some() {
+            let len = self.external_model_len();
+            if index >= len {
+                return false;
+            }
+            let Some(picker) = self.external_models.as_mut() else {
+                return false;
+            };
+            if picker.window.active == index {
+                return false;
+            }
+            picker.window.active = index;
+            picker.window.anchor = index;
+            picker.window.viewport = None;
+            return true;
+        }
         if self.tab != MentionTab::Files {
             let count = self.secondary_count();
             if index >= count || self.ref_active == index {
@@ -657,6 +649,20 @@ impl LxMention {
 
     /// 滚轮滚动可见窗口：`base` 为当前窗口起点，高亮不动；返回是否移动。
     pub fn scroll_viewport(&mut self, delta: isize, base: usize) -> bool {
+        if self.external_models.is_some() {
+            let len = self.external_model_len();
+            if len == 0 {
+                return false;
+            }
+            let Some(picker) = self.external_models.as_mut() else {
+                return false;
+            };
+            let max = len.saturating_sub(1) as isize;
+            let clamped = (base.min(max as usize) as isize + delta).clamp(0, max) as usize;
+            let changed = clamped != base;
+            picker.window.viewport = Some(clamped);
+            return changed;
+        }
         if self.tab != MentionTab::Files {
             let count = self.secondary_count();
             if count == 0 {
@@ -727,8 +733,14 @@ impl LxMention {
                     subagent::format_subagent_ref(item, plain)
                 }
                 MentionTab::External => {
+                    if self.external_models.is_some() {
+                        return None;
+                    }
                     let candidates = self.filtered_external();
                     let candidate = candidates.get(self.ref_active)?;
+                    if self.open_external_models() {
+                        return None;
+                    }
                     let insertion = format_external_insert(candidate)?;
                     self.reset_session();
                     self.suppressed = true;
@@ -758,6 +770,9 @@ impl LxMention {
     ///
     /// 高亮非目录、目录无缓存后代或区间越界时返回 None。
     pub fn enter_folder(&self, text_len: usize) -> Option<(Range<usize>, String)> {
+        if self.external_models.is_some() {
+            return None;
+        }
         if self.tab != MentionTab::Files {
             return None;
         }
@@ -783,6 +798,9 @@ impl LxMention {
 
     /// 关闭面板且不改文本、进入压制；面板未打开返回 false。
     pub fn escape(&mut self) -> bool {
+        if self.close_external_models() {
+            return true;
+        }
         let has_catalog = if self.openclaw_active {
             !self.openclaw_skills.is_empty() || !self.openclaw_mcp_servers.is_empty()
         } else {

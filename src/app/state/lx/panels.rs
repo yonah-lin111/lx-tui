@@ -242,10 +242,15 @@ impl Lx {
         if self.mention_minimal || !self.entry.is_hybrid() || self.mention_runs_external {
             return false;
         }
-        let active_runs = self.external_agents.mention_entries();
+        // 目录条目的模型缓存来自本会话所有运行（含已结束）；候选列表仍只展示活跃实例。
+        let runs: Vec<_> = self
+            .external_agents
+            .runs
+            .iter()
+            .map(crate::app::state::ExternalAgentRunView::to_mention_entry)
+            .collect();
         let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
-        self.mention
-            .sync_external_runs(active_runs, &masked, self.cursor)
+        self.mention.sync_external_runs(runs, &masked, self.cursor)
     }
 
     /// 同步 `@` 提及扫描根；根变化时作废旧候选并重算面板；返回根是否变化。
@@ -405,6 +410,20 @@ impl Lx {
     ///
     /// 在 `AI Web` 模式下不允许发送文件夹，确认目录条目时自动转为进入该目录挑选文件。
     pub fn mention_confirm(&mut self) -> bool {
+        if self.mention.external_models_open() {
+            let Some((range, insertion, switch)) =
+                self.mention.confirm_external_model(self.input.len())
+            else {
+                return true;
+            };
+            self.snapshot();
+            self.input.replace_range(range.clone(), &insertion);
+            self.cursor = range.start + insertion.len();
+            self.pending_external_model = switch;
+            self.panel = None;
+            self.scroll_cursor_into_view();
+            return true;
+        }
         if self.entry == super::LxEntry::AiWeb && self.mention.active_is_directory() {
             return self.mention_enter_folder();
         }
@@ -418,8 +437,9 @@ impl Lx {
             return false;
         }
         let plain = self.mention_minimal;
+        let opened_models = !self.mention.external_models_open();
         let Some((range, insertion)) = self.mention.confirm(self.input.len(), plain) else {
-            return false;
+            return opened_models && self.mention.external_models_open();
         };
         self.snapshot();
         self.input.replace_range(range.clone(), &insertion);
@@ -459,6 +479,16 @@ impl Lx {
     }
 
     /// 提及面板当前活跃 Tab。
+    /// `@` External 二级模型面板：追加过滤字符；返回是否消费。
+    pub fn mention_model_insert_char(&mut self, ch: char) -> bool {
+        self.mention.external_model_insert_char(ch)
+    }
+
+    /// `@` External 二级模型面板：删除过滤词末尾字符；返回是否消费。
+    pub fn mention_model_backspace(&mut self) -> bool {
+        self.mention.external_model_backspace()
+    }
+
     pub fn mention_tab(&self) -> crate::app::prompt::MentionTab {
         self.mention.tab()
     }

@@ -238,6 +238,7 @@ pub fn select_lx_mention(state: &mut AppState, id: PaneId, index: usize) -> bool
             (confirmed, unavailable)
         })
     };
+    super::drain_pending_external_model(state);
     if !confirmed && let Some(name) = unavailable {
         crate::app::update::chat::show_lx_hint(
             state,

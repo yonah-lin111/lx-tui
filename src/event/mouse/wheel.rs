@@ -87,6 +87,7 @@ fn wheel_lx_selection(
     let moved = if has_task {
         update::resolve_task_output_visible(state, rects);
         update::resolve_task_agents_visible(state, rects, cache);
+        update::resolve_task_external_visible(state, rects, cache);
         update::resolve_task_btw_visible(state, rects, cache);
         let tab = state
             .pane_anywhere(pane)
@@ -97,7 +98,7 @@ fn wheel_lx_selection(
                 update::scroll_agents_detail(state, pane, step)
             }
             Some(crate::app::state::TaskTab::External) => {
-                super::autoscroll::scroll_external_detail_clamped(state, pane, inner, step)
+                super::autoscroll::scroll_external_detail_clamped(state, pane, inner, step, cache)
             }
             Some(crate::app::state::TaskTab::Btw) => update::scroll_btw_detail(state, pane, step),
             _ => update::scroll_task_output(state, pane, step),
@@ -725,6 +726,7 @@ pub(crate) fn handle_mouse_wheel(
             {
                 update::resolve_task_output_visible(state, rects);
                 update::resolve_task_agents_visible(state, rects, cache);
+                update::resolve_task_external_visible(state, rects, cache);
                 update::resolve_task_btw_visible(state, rects, cache);
                 let tab = state
                     .pane_anywhere(pane)
@@ -736,7 +738,9 @@ pub(crate) fn handle_mouse_wheel(
                         update::scroll_agents_detail(state, pane, delta)
                     }
                     Some(crate::app::state::TaskTab::External) => {
-                        super::autoscroll::scroll_external_detail_clamped(state, pane, inner, delta)
+                        super::autoscroll::scroll_external_detail_clamped(
+                            state, pane, inner, delta, cache,
+                        )
                     }
                     Some(crate::app::state::TaskTab::Btw) => {
                         update::scroll_btw_detail(state, pane, delta)
@@ -771,8 +775,7 @@ pub(crate) fn handle_mouse_wheel(
                                     page.tab,
                                     crate::app::state::TaskTab::Agents
                                         | crate::app::state::TaskTab::Btw
-                                ) || (page.tab == crate::app::state::TaskTab::External
-                                    && page.external_models.is_some())
+                                )
                             }),
                         )
                     })

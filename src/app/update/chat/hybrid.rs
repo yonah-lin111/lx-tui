@@ -12,6 +12,10 @@ use crate::chat::hybrid::ExternalAgentItemView;
 use crate::tiling::PaneId;
 use crate::ui::text;
 
+pub use super::hybrid_page::{
+    open_external_page, select_task_external_filter, toggle_external_card,
+};
+
 /// 标记本窗格 `hybrid_agent` 工具卡片待按最新外部运行态回填。
 pub fn request_external_cards_refresh(state: &mut AppState, pane: PaneId) {
     let Some(target) = state.pane_mut_anywhere(pane) else {
@@ -215,19 +219,8 @@ pub fn apply_external_run_update(
             target.lx.external_agents.selected_id = Some(agent_id.clone());
         }
         let external_snapshot = target.lx.external_agents.clone();
-        let updated_run = target.lx.external_agents.by_agent(&agent_id).cloned();
         if let Some(page) = target.lx.task.as_mut() {
             page.sync_external_window(&external_snapshot);
-            if let (Some(picker), Some(updated)) = (page.external_models.as_mut(), updated_run)
-                && picker.agent_id == updated.agent_id
-            {
-                picker.current = updated.model.clone();
-                if !updated.available_models.is_empty() {
-                    picker.options = updated.available_models;
-                }
-                let len = picker.filtered_indices().len();
-                picker.window.clamp(len);
-            }
         }
         target.lx.sync_mention_external_runs();
     }
@@ -414,100 +407,8 @@ pub fn scroll_external_detail(state: &mut AppState, pane: PaneId, delta: isize) 
     changed
 }
 
-/// 打开选中外部实例的模型选择器。
-pub fn open_external_model_picker(state: &mut AppState, pane: PaneId) -> bool {
-    let Some(target) = state.pane_anywhere(pane) else {
-        return false;
-    };
-    if !target.lx.is_external_tab() {
-        return false;
-    }
-    let Some(run) = target
-        .lx
-        .task
-        .as_ref()
-        .and_then(|page| page.selected_external(&target.lx.external_agents))
-        .cloned()
-    else {
-        return false;
-    };
-    if !run.is_active() {
-        crate::app::update::show_lx_toast(
-            state,
-            pane,
-            Toast::new(
-                ToastKind::Default,
-                text::LX_TASK_SELECTED_EXTERNAL_NOT_RUNNING,
-                Some(pane),
-                std::time::Instant::now(),
-            ),
-        );
-        return false;
-    }
-    if run.available_models.is_empty() {
-        crate::app::update::show_lx_toast(
-            state,
-            pane,
-            Toast::new(
-                ToastKind::Default,
-                text::LX_TASK_EXTERNAL_MODELS_UNAVAILABLE_HINT,
-                Some(pane),
-                std::time::Instant::now(),
-            ),
-        );
-        return false;
-    }
-    let opened = state
-        .pane_mut_anywhere(pane)
-        .and_then(|target| target.lx.task.as_mut())
-        .is_some_and(|page| page.open_external_models(&run));
-    if opened {
-        crate::app::update::clear_lx_selection_for(state, pane);
-    }
-    opened
-}
-
-/// 关闭外部实例模型选择器。
-pub fn close_external_model_picker(state: &mut AppState, pane: PaneId) -> bool {
-    state
-        .pane_mut_anywhere(pane)
-        .and_then(|target| target.lx.task.as_mut())
-        .is_some_and(|page| page.close_external_models())
-}
-
-/// 移动模型选择器高亮（不循环）。
-pub fn move_external_model_selection(state: &mut AppState, pane: PaneId, delta: isize) -> bool {
-    state
-        .pane_mut_anywhere(pane)
-        .and_then(|target| target.lx.task.as_mut())
-        .is_some_and(|page| page.move_external_model(delta))
-}
-
-/// 滚动模型选择器视口。
-pub fn scroll_external_model_list(state: &mut AppState, pane: PaneId, delta: isize) -> bool {
-    state
-        .pane_mut_anywhere(pane)
-        .and_then(|target| target.lx.task.as_mut())
-        .is_some_and(|page| {
-            page.scroll_external_models(delta, crate::ui::main_content::lx::task::LIST_MAX_SEARCH)
-        })
-}
-
-/// 直接设置模型选择器视口起点（滚动条拖拽/轨道点击）。
-pub fn set_external_model_scroll(state: &mut AppState, pane: PaneId, offset: usize) -> bool {
-    state
-        .pane_mut_anywhere(pane)
-        .and_then(|target| target.lx.task.as_mut())
-        .is_some_and(|page| {
-            page.set_external_models_scroll(
-                offset,
-                crate::ui::main_content::lx::task::LIST_MAX_SEARCH,
-            )
-        })
-}
-
-/// 过滤输入编辑；返回文本是否变化。
-fn edit_external_model_filter(
+/// External 列表搜索框编辑；文本变化后按稳定 ID 恢复高亮。
+fn edit_external_search(
     state: &mut AppState,
     pane: PaneId,
     command: crate::app::actions::LxInput,
@@ -519,220 +420,517 @@ fn edit_external_model_filter(
     let Some(page) = target.lx.task.as_mut() else {
         return false;
     };
-    let Some(picker) = page.external_models.as_mut() else {
+    if page.tab != TaskTab::External {
         return false;
-    };
+    }
     let before = (
-        picker.filter.text().to_string(),
-        picker.filter.cursor(),
-        picker.filter.selection(),
+        page.external_search.text().to_string(),
+        page.external_search.cursor(),
+        page.external_search.selection(),
     );
     match command {
-        LxInput::Char(ch) => picker.filter.insert_char(ch),
-        LxInput::Backspace => picker.filter.backspace(),
-        LxInput::Delete => picker.filter.delete(),
-        LxInput::Left => picker.filter.move_left(),
-        LxInput::Right => picker.filter.move_right(),
-        LxInput::Home | LxInput::LineStart => picker.filter.move_home(),
-        LxInput::End | LxInput::LineEnd => picker.filter.move_end(),
-        LxInput::WordLeft => picker.filter.move_word_left(),
-        LxInput::WordRight => picker.filter.move_word_right(),
-        LxInput::DeleteToLineStart => picker.filter.delete_to_line_start(),
-        LxInput::DeleteToLineEnd => picker.filter.delete_to_line_end(),
-        LxInput::DeleteWordBackward => picker.filter.delete_word_backward(),
-        LxInput::DeleteWordForward => picker.filter.delete_word_forward(),
-        LxInput::SelectAll => picker.filter.select_all(),
+        LxInput::Char(ch) => {
+            page.external_search.insert_char(ch);
+        }
+        LxInput::Backspace => {
+            page.external_search.backspace();
+        }
+        LxInput::Delete => {
+            page.external_search.delete();
+        }
+        LxInput::Left => {
+            page.external_search.move_left();
+        }
+        LxInput::Right => {
+            page.external_search.move_right();
+        }
+        LxInput::Home | LxInput::LineStart => {
+            page.external_search.move_home();
+        }
+        LxInput::End | LxInput::LineEnd => {
+            page.external_search.move_end();
+        }
+        LxInput::WordLeft => {
+            page.external_search.move_word_left();
+        }
+        LxInput::WordRight => {
+            page.external_search.move_word_right();
+        }
+        LxInput::DeleteToLineStart => {
+            page.external_search.delete_to_line_start();
+        }
+        LxInput::DeleteToLineEnd => {
+            page.external_search.delete_to_line_end();
+        }
+        LxInput::DeleteWordBackward => {
+            page.external_search.delete_word_backward();
+        }
+        LxInput::DeleteWordForward => {
+            page.external_search.delete_word_forward();
+        }
+        LxInput::SelectAll => {
+            page.external_search.select_all();
+        }
         LxInput::Undo => {
-            picker.filter.undo();
+            page.external_search.undo();
         }
         LxInput::Redo => {
-            picker.filter.redo();
+            page.external_search.redo();
         }
         _ => {}
     }
     let changed = before
         != (
-            picker.filter.text().to_string(),
-            picker.filter.cursor(),
-            picker.filter.selection(),
+            page.external_search.text().to_string(),
+            page.external_search.cursor(),
+            page.external_search.selection(),
         );
     if changed {
-        picker.reset_window();
+        sync_external_window_active(state, pane);
+        crate::app::update::clear_lx_selection_for(state, pane);
     }
     changed
 }
 
-/// 应用模型选择器当前高亮项（`Enter`）。
-pub fn apply_selected_external_model(state: &mut AppState, pane: PaneId) -> bool {
-    let position = state
-        .pane_anywhere(pane)
-        .and_then(|target| target.lx.task.as_ref())
-        .and_then(|page| page.external_models.as_ref())
-        .map(|picker| picker.window.active);
-    position.is_some_and(|position| apply_external_model_at(state, pane, position))
+/// 按筛选 + 搜索后的可见序列，把 `selected_id` 映射回稳定高亮位置。
+fn sync_external_window_active(state: &mut AppState, pane: PaneId) {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return;
+    };
+    let Some(page) = target.lx.task.as_mut() else {
+        return;
+    };
+    if page.tab != TaskTab::External {
+        return;
+    }
+    let visible = page.filtered_external_indices(&target.lx.external_agents);
+    let position = target
+        .lx
+        .external_agents
+        .selected_id
+        .as_deref()
+        .and_then(|selected| {
+            visible.iter().position(|index| {
+                target
+                    .lx
+                    .external_agents
+                    .runs
+                    .get(*index)
+                    .is_some_and(|run| run.agent_id == selected)
+            })
+        })
+        .unwrap_or(0);
+    page.external_window.active = position;
+    page.external_window.anchor = position;
+    page.external_window.viewport = None;
+    if let Some(real) = visible.get(position)
+        && let Some(run) = target.lx.external_agents.runs.get(*real)
+    {
+        target.lx.external_agents.selected_id = Some(run.agent_id.clone());
+    }
 }
 
-/// 应用模型选择器过滤后指定位置的模型（鼠标点击）。
-pub fn apply_external_model_at(state: &mut AppState, pane: PaneId, position: usize) -> bool {
-    let Some(target) = state.pane_anywhere(pane) else {
+/// 搜索文本被非编辑路径改写后，同步 External 高亮并清掉旧详情选区。
+pub fn sync_external_search_selection(state: &mut AppState, pane: PaneId) {
+    sync_external_window_active(state, pane);
+    crate::app::update::clear_lx_selection_for(state, pane);
+}
+
+/// 轮转 External 状态筛选（all → active → done）。
+fn cycle_external_filter(state: &mut AppState, pane: PaneId) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    let Some(session_id) = target.lx.chat.session_id.clone() else {
+    let Some(page) = target.lx.task.as_mut() else {
         return false;
     };
-    let Some(page) = target.lx.task.as_ref() else {
+    if page.tab != TaskTab::External {
         return false;
-    };
-    let Some(picker) = page.external_models.as_ref() else {
-        return false;
-    };
-    let Some(option) = picker
-        .filtered_indices()
-        .get(position)
-        .and_then(|index| picker.options.get(*index))
-        .cloned()
-    else {
-        return false;
-    };
-    let agent_id = picker.agent_id.clone();
-    let model = option.value;
-    state.effects.push(Effect::SetExternalAgentModel {
-        pane,
-        session_id,
-        agent_id,
-        model: model.clone(),
-    });
-    let _ = close_external_model_picker(state, pane);
-    crate::app::update::show_lx_toast(
-        state,
-        pane,
-        Toast::new(
-            ToastKind::Default,
-            format!("Switching model to {model}"),
-            Some(pane),
-            std::time::Instant::now(),
-        ),
-    );
+    }
+    page.external_filter = page.external_filter.next();
+    page.external_window = crate::app::state::lx::slash::PanelWindow::new(0);
+    state.task_list_scroll_drag = None;
+    sync_external_window_active(state, pane);
     true
 }
 
-/// `TaskTab::External` 模型选择器键盘路由。
-pub(crate) fn apply_external_model_input(
+/// 进入 External 追问编辑态；仅活跃实例可发送。
+pub fn enter_external_edit(state: &mut AppState, pane: PaneId) -> bool {
+    let agent_id = {
+        let Some(target) = state.pane_anywhere(pane) else {
+            return false;
+        };
+        let Some(run) = target
+            .lx
+            .task
+            .as_ref()
+            .and_then(|page| page.selected_external(&target.lx.external_agents))
+        else {
+            return false;
+        };
+        if !run.is_active() {
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Default,
+                    text::LX_TASK_SELECTED_EXTERNAL_NOT_RUNNING,
+                    Some(pane),
+                    std::time::Instant::now(),
+                ),
+            );
+            return false;
+        }
+        run.agent_id.clone()
+    };
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    target.lx.external_agents.selected_id = Some(agent_id.clone());
+    if target.lx.external_composer.is_none()
+        || target.lx.external_composer_agent.as_deref() != Some(agent_id.as_str())
+    {
+        target.lx.external_composer = Some(crate::app::state::lx::DetailComposer::new_agent());
+        target.lx.external_composer_agent = Some(agent_id.clone());
+    }
+    if let Some(page) = target.lx.task.as_mut() {
+        page.external_edit = Some(agent_id);
+    }
+    crate::app::update::clear_lx_selection_for(state, pane);
+    true
+}
+
+/// 退出 External 追问编辑态。
+pub fn leave_external_edit(state: &mut AppState, pane: PaneId) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    let left = target
+        .lx
+        .task
+        .as_mut()
+        .is_some_and(|page| page.external_edit.take().is_some());
+    if left && let Some(composer) = target.lx.external_composer.as_mut() {
+        composer.editor_mut().slash = None;
+    }
+    left
+}
+
+/// 提交 External 追问：成功后清空草稿但留在编辑态。
+pub fn submit_external_edit(state: &mut AppState, pane: PaneId) -> bool {
+    let (agent_id, text, running, active, session_id) = {
+        let Some(target) = state.pane_anywhere(pane) else {
+            return false;
+        };
+        let Some(page) = target.lx.task.as_ref() else {
+            return false;
+        };
+        let Some(agent_id) = page.external_edit.clone() else {
+            return false;
+        };
+        let text = target
+            .lx
+            .external_composer
+            .as_ref()
+            .map(|composer| composer.text().trim().to_string())
+            .unwrap_or_default();
+        let active = target
+            .lx
+            .external_agents
+            .by_agent(&agent_id)
+            .is_some_and(|run| run.is_active());
+        let running = target
+            .lx
+            .external_agents
+            .by_agent(&agent_id)
+            .is_some_and(|run| run.is_running());
+        (
+            agent_id,
+            text,
+            running,
+            active,
+            target.lx.chat.session_id.clone(),
+        )
+    };
+    if text.is_empty() {
+        return true;
+    }
+    if !active {
+        crate::app::update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Default,
+                text::LX_TASK_SELECTED_EXTERNAL_NOT_RUNNING,
+                Some(pane),
+                std::time::Instant::now(),
+            ),
+        );
+        return true;
+    }
+    if running {
+        crate::app::update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Default,
+                text::LX_TASK_EXTERNAL_BUSY,
+                Some(pane),
+                std::time::Instant::now(),
+            ),
+        );
+        return true;
+    }
+    let Some(session_id) = session_id else {
+        return false;
+    };
+    state.effects.push(Effect::SendExternalAgentPrompt {
+        pane,
+        session_id,
+        agent_id: agent_id.clone(),
+        text,
+    });
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        if let Some(composer) = target.lx.external_composer.as_mut() {
+            composer.clear();
+        }
+        if let Some(page) = target.lx.task.as_mut() {
+            page.external_follow = true;
+            page.external_scroll = 0;
+        }
+    }
+    true
+}
+
+/// External composer 的 `@` 面板路由（与 Agents 追问同款）。
+fn apply_external_mention_input(
     state: &mut AppState,
     pane: PaneId,
     command: crate::app::actions::LxInput,
-) {
+) -> bool {
     use crate::app::actions::LxInput;
-    let filter_command = matches!(
-        command,
-        LxInput::Char(_)
-            | LxInput::Backspace
-            | LxInput::Delete
-            | LxInput::Left
-            | LxInput::Right
-            | LxInput::Home
-            | LxInput::End
-            | LxInput::LineStart
-            | LxInput::LineEnd
-            | LxInput::WordLeft
-            | LxInput::WordRight
-            | LxInput::DeleteToLineStart
-            | LxInput::DeleteToLineEnd
-            | LxInput::DeleteWordBackward
-            | LxInput::DeleteWordForward
-            | LxInput::SelectAll
-            | LxInput::Undo
-            | LxInput::Redo
-    );
-    if filter_command {
-        if edit_external_model_filter(state, pane, command) {
-            crate::app::update::clear_lx_selection_for(state, pane);
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    let Some(composer) = target.lx.external_composer.as_mut() else {
+        return false;
+    };
+    let editor = composer.editor_mut();
+    if editor.mention_visible() {
+        match command {
+            LxInput::Left => {
+                editor.mention_switch_tab(-1);
+                return true;
+            }
+            LxInput::Right => {
+                editor.mention_switch_tab(1);
+                return true;
+            }
+            LxInput::Escape => {
+                editor.mention_escape();
+                return true;
+            }
+            LxInput::EnterFolder => {
+                let before = editor.revision();
+                if !editor.mention_enter_folder() {
+                    super::super::pane::apply_editor_edit(editor, command);
+                }
+                if editor.revision() != before {
+                    editor.end_history_browse();
+                }
+                return true;
+            }
+            _ => {}
         }
-        return;
     }
-    match command {
-        LxInput::Up | LxInput::Down => {
-            let delta = if command == LxInput::Up { -1 } else { 1 };
-            if move_external_model_selection(state, pane, delta) {
-                crate::app::update::clear_lx_selection_for(state, pane);
+    if editor.mention_open() {
+        match command {
+            LxInput::Up => {
+                editor.mention_move(-1);
+                return true;
+            }
+            LxInput::Down => {
+                editor.mention_move(1);
+                return true;
+            }
+            LxInput::Tab | LxInput::Enter => {
+                if editor.mention_confirm() {
+                    editor.end_history_browse();
+                }
+                return true;
+            }
+            _ => {}
+        }
+    }
+    if editor.mention_visible() {
+        match command {
+            LxInput::Enter | LxInput::Tab => return true,
+            _ => {
+                let before = editor.revision();
+                if super::super::pane::apply_editor_edit(editor, command) {
+                    if editor.revision() != before {
+                        editor.end_history_browse();
+                    }
+                    return true;
+                }
+                return false;
             }
         }
-        LxInput::PageUp => {
-            scroll_external_model_list(state, pane, -10);
-        }
-        LxInput::PageDown => {
-            scroll_external_model_list(state, pane, 10);
-        }
-        LxInput::Enter | LxInput::EnterFolder => {
-            apply_selected_external_model(state, pane);
-        }
+    }
+    false
+}
+
+/// `TaskTab::External` 编辑态键盘路由：`/` 面板优先，Enter 发送，Esc 返回列表。
+fn apply_external_edit_input(
+    state: &mut AppState,
+    pane: PaneId,
+    command: crate::app::actions::LxInput,
+) -> bool {
+    use crate::app::actions::LxInput;
+    if super::super::chat::composer::apply_slash_input(state, pane, command) {
+        return true;
+    }
+    if apply_external_mention_input(state, pane, command) {
+        return true;
+    }
+    match command {
         LxInput::Escape => {
-            close_external_model_picker(state, pane);
+            leave_external_edit(state, pane);
+            true
         }
-        _ => {}
+        LxInput::Enter => submit_external_edit(state, pane),
+        _ => {
+            let changed = {
+                let Some(target) = state.pane_mut_anywhere(pane) else {
+                    return false;
+                };
+                let Some(composer) = target.lx.external_composer.as_mut() else {
+                    return false;
+                };
+                let editor = composer.editor_mut();
+                let before = editor.revision();
+                let handled = super::super::pane::apply_editor_edit(editor, command);
+                if editor.revision() != before {
+                    editor.end_history_browse();
+                }
+                handled
+            };
+            if changed {
+                super::super::chat::refresh_slash_panel(state, pane);
+            }
+            changed
+        }
     }
 }
 
-/// `TaskTab::External` 键盘路由：上下选实例、左右切 Tab、PgUp/PgDn 滚动详情、`x` 停止选中实例、`Esc` 返回。
+/// `TaskTab::External` 键盘路由：搜索优先、`Tab` 切筛选、`⇧↵` 进入追问、`^d` 停止、`Esc` 清搜索/返回。
 pub(crate) fn apply_external_list_input(
     state: &mut AppState,
     pane: PaneId,
     command: crate::app::actions::LxInput,
 ) {
     use crate::app::actions::LxInput;
-    if state
+    let editing = state
         .pane_anywhere(pane)
-        .and_then(|target| target.lx.task.as_ref())
-        .is_some_and(|page| page.external_models.is_some())
-    {
-        apply_external_model_input(state, pane, command);
+        .is_some_and(|target| target.lx.external_editing());
+    if editing {
+        apply_external_edit_input(state, pane, command);
         return;
     }
     match command {
+        LxInput::Char(_)
+        | LxInput::Backspace
+        | LxInput::Delete
+        | LxInput::Home
+        | LxInput::End
+        | LxInput::LineStart
+        | LxInput::LineEnd
+        | LxInput::WordLeft
+        | LxInput::WordRight
+        | LxInput::DeleteToLineStart
+        | LxInput::DeleteToLineEnd
+        | LxInput::DeleteWordBackward
+        | LxInput::DeleteWordForward
+        | LxInput::SelectAll
+        | LxInput::Undo
+        | LxInput::Redo => {
+            edit_external_search(state, pane, command);
+        }
+        LxInput::Left | LxInput::Right => {
+            let empty = state
+                .pane_anywhere(pane)
+                .and_then(|target| target.lx.task.as_ref())
+                .is_some_and(|page| page.external_search.text().is_empty());
+            if empty {
+                let delta = if command == LxInput::Left { -1 } else { 1 };
+                crate::app::update::pane::cycle_task_tab(state, pane, delta);
+            } else {
+                edit_external_search(state, pane, command);
+            }
+        }
+        LxInput::Up | LxInput::Down => {
+            let delta = if command == LxInput::Up { -1 } else { 1 };
+            let len = state.pane_anywhere(pane).map_or(0, |target| {
+                target.lx.task.as_ref().map_or(0, |page| {
+                    page.filtered_external_indices(&target.lx.external_agents)
+                        .len()
+                })
+            });
+            let moved = state
+                .pane_mut_anywhere(pane)
+                .and_then(|target| target.lx.task.as_mut())
+                .is_some_and(|page| page.move_active_len(len, delta));
+            if moved {
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    if let Some(run) = target
+                        .lx
+                        .task
+                        .as_ref()
+                        .and_then(|page| page.selected_external(&target.lx.external_agents))
+                    {
+                        target.lx.external_agents.selected_id = Some(run.agent_id.clone());
+                    }
+                    if let Some(page) = target.lx.task.as_mut() {
+                        page.external_scroll = 0;
+                        page.external_follow = true;
+                    }
+                }
+                crate::app::update::clear_lx_selection_for(state, pane);
+            }
+        }
+        LxInput::EnterFolder => {
+            enter_external_edit(state, pane);
+        }
+        LxInput::Enter => {}
+        LxInput::Tab => {
+            cycle_external_filter(state, pane);
+        }
         LxInput::PageUp => {
             scroll_external_detail(state, pane, -10);
         }
         LxInput::PageDown => {
             scroll_external_detail(state, pane, 10);
         }
-        LxInput::Escape => {
-            super::close_task_page(state, pane);
-        }
-        LxInput::Up | LxInput::Down => {
-            let delta = if command == LxInput::Up { -1 } else { 1 };
-            let len = state
-                .pane_anywhere(pane)
-                .map_or(0, |target| target.lx.external_agents.runs.len());
-            let moved = state.pane_mut_anywhere(pane).is_some_and(|target| {
-                let moved = target
-                    .lx
-                    .task
-                    .as_mut()
-                    .is_some_and(|page| page.move_active_len(len, delta));
-                if moved && let Some(page) = target.lx.task.as_mut() {
-                    page.external_scroll = 0;
-                    page.external_follow = true;
-                    if let Some(run) = page.selected_external(&target.lx.external_agents) {
-                        target.lx.external_agents.selected_id = Some(run.agent_id.clone());
-                    }
-                }
-                moved
-            });
-            if moved {
-                crate::app::update::clear_lx_selection_for(state, pane);
-            }
-        }
-        LxInput::Left => {
-            crate::app::update::pane::cycle_task_tab(state, pane, -1);
-        }
-        LxInput::Right => {
-            crate::app::update::pane::cycle_task_tab(state, pane, 1);
-        }
-        LxInput::Char('m') | LxInput::Char('M') => {
-            open_external_model_picker(state, pane);
-        }
-        LxInput::Char('x') | LxInput::Char('X') | LxInput::StopProcess => {
+        LxInput::StopProcess => {
             stop_selected_external_agent(state, pane);
+        }
+        LxInput::Escape => {
+            let cleared = state
+                .pane_mut_anywhere(pane)
+                .and_then(|target| target.lx.task.as_mut())
+                .is_some_and(|page| {
+                    if page.external_search.text().is_empty() {
+                        false
+                    } else {
+                        page.external_search.clear();
+                        true
+                    }
+                });
+            if cleared {
+                sync_external_window_active(state, pane);
+            } else {
+                super::close_task_page(state, pane);
+            }
         }
         _ => {}
     }

@@ -93,6 +93,49 @@ pub fn set_lx_scroll(state: &mut AppState, id: PaneId, offset: usize) -> bool {
 /// 提及面板打开时 `↑`/`↓` 移动高亮、`Tab`/`Enter` 采纳、`Shift+Enter` 进入目录、`Esc` 关闭。
 /// 无面板时 `↑`/`↓` 先尝试历史切换（光标在文首/文末才接管），否则回落光标移动。
 pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
+    apply_lx_input_inner(state, command);
+    drain_pending_external_model(state);
+}
+
+/// 排空 `@` External 二级模型选择产生的实时切换请求。
+pub(crate) fn drain_pending_external_model(state: &mut AppState) {
+    let pane = state.active_tab().layout.focus();
+    let Some((agent_id, model)) = state
+        .pane_anywhere(pane)
+        .and_then(|pane| pane.lx.pending_external_model.clone())
+    else {
+        return;
+    };
+    let Some(session_id) = state
+        .pane_anywhere(pane)
+        .and_then(|pane| pane.lx.chat.session_id.clone())
+    else {
+        return;
+    };
+    if let Some(pane) = state.pane_mut_anywhere(pane) {
+        pane.lx.pending_external_model = None;
+    }
+    state
+        .effects
+        .push(crate::app::effects::Effect::SetExternalAgentModel {
+            pane,
+            session_id,
+            agent_id,
+            model: model.clone(),
+        });
+    crate::app::update::show_lx_toast(
+        state,
+        pane,
+        crate::app::toast::Toast::new(
+            crate::app::toast::ToastKind::Default,
+            format!("Switching model to {model}"),
+            Some(pane),
+            std::time::Instant::now(),
+        ),
+    );
+}
+
+fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
     if command == LxInput::Escape && super::escape_clear_selection(state) {
         return;
     }
@@ -268,6 +311,19 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
     // `@` 提及面板次优先：仅接管导航、左右切 Tab、采纳、进入目录与关闭；其它编辑键继续走编辑并重算触发。
     let mention_visible = lx.mention_visible();
     if mention_visible {
+        if lx.mention().external_models_open() {
+            match command {
+                LxInput::Char(ch) => {
+                    lx.mention_model_insert_char(ch);
+                    return;
+                }
+                LxInput::Backspace => {
+                    lx.mention_model_backspace();
+                    return;
+                }
+                _ => {}
+            }
+        }
         match command {
             LxInput::Left => {
                 lx.mention_switch_tab(-1);

@@ -499,7 +499,7 @@ fn lx_step(
                 .and_then(|target| target.lx.task.as_ref())
                 .is_some_and(|page| page.tab == TaskTab::External);
             if is_external {
-                scroll_external_detail_clamped(state, pane, inner, delta)
+                scroll_external_detail_clamped(state, pane, inner, delta, cache)
             } else {
                 update::resolve_task_output_visible(state, &geometry.rects);
                 update::scroll_task_output(state, pane, delta)
@@ -542,6 +542,7 @@ pub(crate) fn scroll_external_detail_clamped(
     pane: PaneId,
     inner: Rect,
     delta: isize,
+    cache: &mut crate::ui::RenderCache,
 ) -> bool {
     let Some((current, max)) = state.pane_anywhere(pane).and_then(|target| {
         let page = target.lx.task.as_ref()?;
@@ -549,8 +550,11 @@ pub(crate) fn scroll_external_detail_clamped(
             return None;
         }
         let rects = ui::main_content::lx::task_rects(inner, &target.lx)?;
-        let (visible, total) =
-            ui::main_content::lx::task::external::detail_rows(rects.output, &target.lx);
+        let (visible, total) = ui::main_content::lx::task::external::detail_rows(
+            rects.output,
+            &target.lx,
+            cache.pane(pane),
+        );
         Some((
             ui::main_content::lx::task::external::detail_top(page, total, visible),
             total.saturating_sub(visible),
@@ -570,6 +574,7 @@ pub(crate) fn drag_task_output_scrollbar(
     rects: &[(PaneId, Rect)],
     row: u16,
     grab: u16,
+    cache: &mut crate::ui::RenderCache,
 ) -> bool {
     for (pane, rect) in rects {
         let inner = state.pane_inner(*rect);
@@ -583,9 +588,11 @@ pub(crate) fn drag_task_output_scrollbar(
             continue;
         };
         if page.tab == TaskTab::External {
-            let Some(bar) =
-                ui::main_content::lx::task::external::detail_scrollbar(t_rects.output, &target.lx)
-            else {
+            let Some(bar) = ui::main_content::lx::task::external::detail_scrollbar(
+                t_rects.output,
+                &target.lx,
+                cache.pane(*pane),
+            ) else {
                 continue;
             };
             let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, row, grab);

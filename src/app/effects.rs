@@ -309,6 +309,13 @@ pub enum Effect {
         session_id: String,
         agent_id: Option<String>,
     },
+    /// External 面板追问：向指定外部实例发送用户输入（ACP `session/prompt`）。
+    SendExternalAgentPrompt {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        agent_id: String,
+        text: String,
+    },
     /// 模型选择器：切换指定外部实例的 ACP 会话模型（`session/set_config_option`）。
     SetExternalAgentModel {
         pane: crate::tiling::PaneId,

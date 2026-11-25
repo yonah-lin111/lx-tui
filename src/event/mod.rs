@@ -629,6 +629,7 @@ async fn run_loop(
             // 后台任务面板的输出/Agents 详情/ask/Todo 可见行数：供翻页与滚动条钳制。
             update::resolve_task_output_visible(state, &geometry.rects);
             update::resolve_task_agents_visible(state, &geometry.rects, &mut ui_cache);
+            update::resolve_task_external_visible(state, &geometry.rects, &mut ui_cache);
             update::resolve_task_btw_visible(state, &geometry.rects, &mut ui_cache);
             update::resolve_ask_list_window(state, &geometry.rects);
             if geometry.view.right_panel.width > crate::tiling::COLLAPSED_STRIP

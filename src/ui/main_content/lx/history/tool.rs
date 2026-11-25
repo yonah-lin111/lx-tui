@@ -34,6 +34,7 @@ use super::visible_row;
 
 mod ask;
 mod command;
+mod external;
 mod file_diff;
 mod file_summary;
 mod group;
@@ -137,6 +138,9 @@ pub(super) fn rows_with_group(
         }
         Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
             hybrid::rows_with_group(call, view, width, folds.body, in_group)
+        }
+        Some(crate::app::state::ToolDetailView::External(view)) => {
+            external::rows_with_group(call, view, width, folds.body, in_group)
         }
         Some(crate::app::state::ToolDetailView::Search(view)) => {
             search::rows_with_group(call, view, width, folds.body, in_group)
@@ -393,6 +397,20 @@ pub(super) fn draw_animated(
             );
             return;
         }
+        Some(crate::app::state::ToolDetailView::External(view)) => {
+            external::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                view,
+                loading_frame,
+                folds.body,
+                animating,
+            );
+            return;
+        }
         Some(crate::app::state::ToolDetailView::Search(view)) => {
             search::draw(
                 grid,
@@ -509,6 +527,9 @@ pub(super) fn has_expandable_content_with_group(
         Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
             hybrid::has_more_with_group(call, view, width, in_group)
         }
+        Some(crate::app::state::ToolDetailView::External(view)) => {
+            external::has_more_with_group(call, view, width, in_group)
+        }
         Some(crate::app::state::ToolDetailView::Subagent(_)) => {
             subagent::has_more_with_group(call, width, in_group)
         }
@@ -536,6 +557,20 @@ pub(super) fn agent_links(call: &ToolCallView, width: u16) -> Vec<(usize, String
     agent_links_with_group(call, width, false)
 }
 
+/// 外部 ACP Agent 卡片里的 agent 链接（相对步骤块首的行偏移）。
+pub(super) fn external_agent_links_with_group(
+    call: &ToolCallView,
+    width: u16,
+    in_group: bool,
+) -> Vec<(usize, String)> {
+    match call.detail.as_deref() {
+        Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
+            hybrid::external_agent_links_with_group(call, view, width, in_group)
+        }
+        _ => Vec::new(),
+    }
+}
+
 pub(super) fn agent_links_with_group(
     call: &ToolCallView,
     width: u16,
@@ -544,6 +579,9 @@ pub(super) fn agent_links_with_group(
     match call.detail.as_deref() {
         Some(crate::app::state::ToolDetailView::Subagent(_)) => {
             subagent::agent_links_with_group(call, width, in_group)
+        }
+        Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
+            hybrid::external_agent_links_with_group(call, view, width, in_group)
         }
         _ => Vec::new(),
     }
@@ -764,6 +802,22 @@ pub(super) fn card_regions_with_group(
                 hybrid::body_cols(call, view, width, folds.body, in_group, last),
                 step_rows,
             );
+            vec![CardRegion {
+                section: CardSection::Body,
+                card: RowSpan {
+                    offset: 0,
+                    rows: step_rows,
+                },
+                cols,
+                clickable: true,
+            }]
+        }
+        Some(crate::app::state::ToolDetailView::External(view)) => {
+            if !has_expandable_content_with_group(call, width, in_group) {
+                return Vec::new();
+            }
+            let cols =
+                external::card_cols(call, view, width, folds.body, in_group, last, step_rows);
             vec![CardRegion {
                 section: CardSection::Body,
                 card: RowSpan {

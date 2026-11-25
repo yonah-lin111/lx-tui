@@ -1,8 +1,9 @@
 //! `@` 面板 `External` Tab 的候选过滤、排序与引用插入格式化（从 `mention.rs` 拆分）。
 
-use crate::chat::hybrid::ExternalAgentCatalogEntry;
+use crate::chat::hybrid::{AcpModelOption, ExternalAgentCatalogEntry};
 
 use super::super::hybrid::ExternalAgentMentionEntry;
+use crate::app::state::lx::slash::PanelWindow;
 
 /// `@` 面板 `External` Tab 归一化候选（存活实例置顶，其余为已注册外部 Agent 目录）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,5 +101,64 @@ pub(super) fn unavailable_name(
             Some(entry.display_name.clone())
         }
         _ => None,
+    }
+}
+
+/// `@` 面板 `External` 二级模型选择器：选择当前实例或 provider 的默认模型。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalModelPickerState {
+    /// 存活实例 ID；目录条目为 None（只影响插入引用中的模型）。
+    pub agent_id: Option<String>,
+    pub provider: String,
+    pub current: Option<String>,
+    pub options: Vec<AcpModelOption>,
+    /// 二级面板自己的过滤词；不复用 `@` 查询词（它用于选 agent，不用于选模型）。
+    pub filter: String,
+    pub window: PanelWindow,
+}
+
+impl ExternalModelPickerState {
+    /// 按查询词过滤后的真实模型下标（大小写不敏感匹配 name/value/description）。
+    pub fn filtered_indices(&self) -> Vec<usize> {
+        let query = self.filter.trim().to_lowercase();
+        self.options
+            .iter()
+            .enumerate()
+            .filter(|(_, option)| {
+                query.is_empty()
+                    || option.value.to_lowercase().contains(&query)
+                    || option.name.to_lowercase().contains(&query)
+                    || option
+                        .description
+                        .as_deref()
+                        .is_some_and(|desc| desc.to_lowercase().contains(&query))
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// 当前高亮模型（过滤后位置）。
+    pub fn selected(&self) -> Option<&AcpModelOption> {
+        let filtered = self.filtered_indices();
+        filtered
+            .get(self.window.active)
+            .and_then(|index| self.options.get(*index))
+    }
+
+    /// 过滤文本变化后回到首项。
+    pub fn reset_window(&mut self) {
+        self.window = PanelWindow::new(0);
+    }
+
+    /// 追加过滤字符并回到首项。
+    pub fn insert_char(&mut self, ch: char) {
+        self.filter.push(ch);
+        self.reset_window();
+    }
+
+    /// 删除过滤词末尾一个字符。
+    pub fn backspace(&mut self) {
+        self.filter.pop();
+        self.reset_window();
     }
 }

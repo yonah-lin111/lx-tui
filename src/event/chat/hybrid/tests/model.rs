@@ -29,7 +29,7 @@ fn upsert_run_preserves_known_available_models() {
         live_activity: None,
         last_report: None,
         error_message: None,
-        transcript: Vec::new(),
+        chat: crate::app::state::LxChat::new(),
         available_models: vec![model],
     };
 

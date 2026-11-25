@@ -48,7 +48,11 @@ fn external_run(
         live_activity: None,
         last_report: None,
         error_message: None,
-        transcript: vec![ExternalTranscriptItem::User { text: title.into() }],
+        chat: crate::app::state::external_chat(
+            agent_id,
+            &[ExternalTranscriptItem::User { text: title.into() }],
+            status,
+        ),
         available_models: Vec::new(),
     }
 }
@@ -258,18 +262,24 @@ fn mention_external_candidate_sorting_insertion_and_atomic_backspace() {
             provider: "opencode".into(),
             title: "old run".into(),
             status: ExternalAgentStatus::Idle,
+            model: None,
+            available_models: Vec::new(),
         },
         ExternalAgentMentionEntry {
             agent_id: "ext_02".into(),
             provider: "opencode".into(),
             title: "new run".into(),
             status: ExternalAgentStatus::Running,
+            model: None,
+            available_models: Vec::new(),
         },
         ExternalAgentMentionEntry {
             agent_id: "ext_done".into(),
             provider: "opencode".into(),
             title: "finished".into(),
             status: ExternalAgentStatus::Completed,
+            model: None,
+            available_models: Vec::new(),
         },
     ];
 
@@ -644,126 +654,269 @@ fn hybrid_tool_detail_view_decodes_and_refreshes_from_runs() {
 }
 
 #[test]
-fn external_model_picker_opens_filters_selects_and_emits_effect() {
+fn mention_external_active_model_switch_opens_second_level_and_emits_effect() {
     let (mut state, pane) = hybrid_state("");
     let mut run = external_run(
         "ext_models",
         "opencode",
-        "Model switch",
-        ExternalAgentStatus::Running,
-        10,
+        "model switch",
+        ExternalAgentStatus::Idle,
+        100,
     );
     run.model = Some("provider/model-a".into());
     run.available_models = vec![
         AcpModelOption {
             value: "provider/model-a".into(),
             name: "Model A".into(),
-            description: Some("fast".into()),
+            description: None,
         },
         AcpModelOption {
             value: "provider/model-b".into(),
             name: "Model B".into(),
-            description: Some("smart".into()),
+            description: None,
         },
     ];
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .lx
-        .chat
-        .session_id = Some("sess-cards".into());
-    apply_external_runs_loaded(&mut state, pane, "sess-cards", vec![run]);
     {
-        let target = state.pane_mut_anywhere(pane).expect("pane");
-        assert_eq!(target.lx.chat.session_id.as_deref(), Some("sess-cards"));
-        assert_eq!(target.lx.external_agents.runs.len(), 1);
-        assert_eq!(target.lx.external_agents.runs[0].available_models.len(), 2);
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        target.lx.chat.session_id = Some("sess-models".into());
+        target.lx.external_agents.upsert_run(run);
+    }
+    apply_lx_input(&mut state, LxInput::Char('@'));
+    assert!(switch_lx_mention_tab(&mut state, pane, 5));
+    assert!(select_lx_mention(&mut state, pane, 0));
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert!(lx.mention().external_models_open(), "模型二级面板应打开");
+        assert_eq!(lx.input, "@");
+    }
+    // 过滤到 Model B 并确认：过滤词进入二级面板，不污染主草稿。
+    apply_lx_input(&mut state, LxInput::Char('B'));
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.input, "@");
+    apply_lx_input(&mut state, LxInput::Enter);
+    let target = state.pane_anywhere(pane).unwrap();
+    assert_eq!(target.lx.input, "@[refer-external](ext_models:opencode) ");
+    assert!(!target.lx.mention().external_models_open());
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::SetExternalAgentModel {
+            agent_id,
+            model,
+            ..
+        } if agent_id == "ext_models" && model == "provider/model-b"
+    )));
+}
+
+#[test]
+fn mention_external_catalog_model_writes_model_into_reference() {
+    let (mut state, pane) = hybrid_state("");
+    {
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        target
+            .lx
+            .set_mention_external_catalog(vec![catalog_entry("opencode", "OpenCode", true)]);
+        let mut run = external_run(
+            "ext_seed",
+            "opencode",
+            "seed",
+            ExternalAgentStatus::Completed,
+            10,
+        );
+        run.available_models = vec![AcpModelOption {
+            value: "provider/model-a".into(),
+            name: "Model A".into(),
+            description: None,
+        }];
+        target.lx.external_agents.upsert_run(run);
+    }
+    apply_lx_input(&mut state, LxInput::Char('@'));
+    assert!(switch_lx_mention_tab(&mut state, pane, 5));
+    // 已结束实例不进入 @ External；唯一候选是目录条目。
+    assert!(select_lx_mention(&mut state, pane, 0));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_models_open()
+    );
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.input,
+        "@[refer-external](opencode:provider/model-a) "
+    );
+    assert!(!state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::SetExternalAgentModel { .. }
+    )));
+}
+
+#[test]
+fn external_detail_tool_card_folds_from_click_target() {
+    let (mut state, pane) = hybrid_state("");
+    let mut run = external_run(
+        "ext_fold",
+        "opencode",
+        "fold test",
+        ExternalAgentStatus::Idle,
+        10,
+    );
+    run.set_transcript(&[
+        ExternalTranscriptItem::User {
+            text: "run the tool".into(),
+        },
+        ExternalTranscriptItem::ToolCall {
+            tool_call_id: "tc-fold".into(),
+            title: "read src/lib.rs".into(),
+            kind: Some("read".into()),
+            status: "completed".into(),
+            output: Some(
+                (0..20)
+                    .map(|index| format!("output line {index}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+        },
+    ]);
+    {
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        target.lx.external_agents.upsert_run(run);
+        target.lx.external_agents.selected_id = Some("ext_fold".into());
+        target.lx.task = Some(TaskPage {
+            tab: TaskTab::External,
+            external_follow: true,
+            external_total_rows: 30,
+            external_visible: 10,
+            ..TaskPage::default()
+        });
+    }
+    let target = crate::app::state::CardTarget::Tool {
+        message_id: "ext:ext_fold:a:0".into(),
+        call_id: "tc-fold".into(),
+        section: crate::app::state::CardSection::Body,
+    };
+    assert!(super::super::hybrid::toggle_external_card(
+        &mut state, pane, target
+    ));
+    let target_pane = state.pane_anywhere(pane).unwrap();
+    let run = target_pane.lx.external_agents.by_agent("ext_fold").unwrap();
+    assert!(run.chat.detail_is_expanded("ext:ext_fold:a:0", "tc-fold"));
+    let page = target_pane.lx.task.as_ref().unwrap();
+    assert!(!page.external_follow, "fold must pin the viewport");
+    assert_eq!(page.external_scroll, 20);
+}
+
+#[test]
+fn external_composer_submits_send_effect_and_keeps_edit_mode() {
+    let (mut state, pane) = hybrid_state("");
+    {
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        target.lx.chat.session_id = Some("sess-ext".into());
+        target.lx.external_agents.upsert_run(external_run(
+            "ext_send",
+            "opencode",
+            "send test",
+            ExternalAgentStatus::Idle,
+            10,
+        ));
+        target.lx.external_agents.selected_id = Some("ext_send".into());
         target.lx.task = Some(TaskPage {
             tab: TaskTab::External,
             ..TaskPage::default()
         });
-        target.lx.external_agents.selected_id = Some("ext_models".into());
         let snapshot = target.lx.external_agents.clone();
-        if let Some(page) = target.lx.task.as_mut() {
-            page.sync_external_window(&snapshot);
-        }
+        target
+            .lx
+            .task
+            .as_mut()
+            .unwrap()
+            .sync_external_window(&snapshot);
     }
-
-    // `m` opens the picker from the run list.
-    super::super::hybrid::apply_external_list_input(&mut state, pane, LxInput::Char('m'));
-    assert!(
-        state
-            .pane_anywhere(pane)
-            .and_then(|target| target.lx.task.as_ref())
-            .and_then(|page| page.external_models.as_ref())
-            .is_some(),
-        "model picker should open"
-    );
-
-    // Filter down to model B and select it.
-    super::super::hybrid::apply_external_list_input(&mut state, pane, LxInput::Char('B'));
+    assert!(super::super::hybrid::enter_external_edit(&mut state, pane));
     {
-        let page = state
-            .pane_anywhere(pane)
-            .and_then(|target| target.lx.task.as_ref())
-            .expect("task page");
-        assert_eq!(page.external_model_len(), 1);
-        assert_eq!(
-            page.selected_external_model()
-                .map(|option| option.value.as_str()),
-            Some("provider/model-b")
-        );
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        assert!(target.lx.external_editing());
+        target
+            .lx
+            .external_composer
+            .as_mut()
+            .unwrap()
+            .editor_mut()
+            .insert_str("continue with the fix");
     }
-    super::super::hybrid::apply_external_list_input(&mut state, pane, LxInput::Enter);
-    assert!(
-        state.effects.iter().any(|effect| matches!(
-            effect,
-            crate::app::effects::Effect::SetExternalAgentModel { pane: effect_pane, agent_id, model, .. }
-                if *effect_pane == pane && agent_id == "ext_models" && model == "provider/model-b"
-        )),
-        "Enter should emit SetExternalAgentModel"
-    );
+    assert!(super::super::hybrid::submit_external_edit(&mut state, pane));
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::SendExternalAgentPrompt {
+            agent_id,
+            text,
+            ..
+        } if agent_id == "ext_send" && text == "continue with the fix"
+    )));
+    assert!(state.pane_anywhere(pane).unwrap().lx.external_editing());
     assert!(
         state
             .pane_anywhere(pane)
-            .and_then(|target| target.lx.task.as_ref())
-            .is_some_and(|page| page.external_models.is_none()),
-        "picker should close after applying"
+            .unwrap()
+            .lx
+            .external_composer
+            .as_ref()
+            .unwrap()
+            .is_empty()
     );
 }
 
 #[test]
-fn external_model_picker_escape_closes_and_inactive_run_is_rejected() {
+fn external_list_shortcuts_filter_search_and_open_composer() {
     let (mut state, pane) = hybrid_state("");
-    let mut idle = external_run(
-        "ext_idle_models",
-        "opencode",
-        "Idle",
-        ExternalAgentStatus::Completed,
-        10,
-    );
-    idle.available_models = vec![AcpModelOption {
-        value: "provider/model-a".into(),
-        name: "Model A".into(),
-        description: None,
-    }];
-    apply_external_runs_loaded(&mut state, pane, "sess-cards", vec![idle]);
     {
-        let target = state.pane_mut_anywhere(pane).expect("pane");
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        target.lx.chat.session_id = Some("sess-keys".into());
+        target.lx.external_agents.upsert_run(external_run(
+            "ext_keys",
+            "opencode",
+            "keyboard test",
+            ExternalAgentStatus::Idle,
+            10,
+        ));
+        target.lx.external_agents.selected_id = Some("ext_keys".into());
         target.lx.task = Some(TaskPage {
             tab: TaskTab::External,
             ..TaskPage::default()
         });
-        target.lx.external_agents.selected_id = Some("ext_idle_models".into());
+        let snapshot = target.lx.external_agents.clone();
+        target
+            .lx
+            .task
+            .as_mut()
+            .unwrap()
+            .sync_external_window(&snapshot);
     }
-    assert!(
-        !super::super::hybrid::open_external_model_picker(&mut state, pane),
-        "inactive run must not open the picker"
-    );
-    assert!(
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert_eq!(
         state
             .pane_anywhere(pane)
-            .and_then(|target| target.lx.task.as_ref())
-            .is_some_and(|page| page.external_models.is_none())
+            .unwrap()
+            .lx
+            .task
+            .as_ref()
+            .unwrap()
+            .external_filter,
+        crate::app::state::AgentFilter::Active
     );
+    apply_lx_input(&mut state, LxInput::Char('k'));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .task
+            .as_ref()
+            .unwrap()
+            .external_search
+            .text(),
+        "k"
+    );
+    apply_lx_input(&mut state, LxInput::EnterFolder);
+    assert!(state.pane_anywhere(pane).unwrap().lx.external_editing());
 }

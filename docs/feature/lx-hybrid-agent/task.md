@@ -181,7 +181,7 @@
 ### T6.1 External 详情流对齐、follow-bottom 与列表固定列（`medium-task`）
 - **改动文件**：
   - `src/ui/main_content/lx/task/external.rs`（删除固定 header；正文 `●/○` + `STEP_GUTTER=2`；思考/工具输出统一 5 列 `  └─ `；`detail_top`；列表固定列）
-  - `src/ui/main_content/lx/task/list.rs`（从 `task.rs` 拆出列表几何/滚动指标，External 模型选择器额外让出一行过滤输入）
+  - `src/ui/main_content/lx/task/list.rs`（从 `task.rs` 拆出列表几何/滚动指标）
   - `src/app/state/lx/task.rs`（`external_follow`、`set_external_detail_scroll`、切换实例重置跟随）
   - `src/app/update/chat/hybrid.rs`、`src/app/update/chat/viewport.rs`、`src/event/mouse/{autoscroll,press/lx,wheel}.rs`、`src/ui/main_content/lx/selection.rs`
   - `src/ui/main_content/lx/task/tests/external_list.rs`
@@ -204,7 +204,7 @@
   - 未知模型在发 ACP 前以 `ERR_UNKNOWN_MODEL` 拒绝；成功后句柄、SQLite `model`、UI 三处一致；
   - `config_option_update` 通知能同步当前模型。
 
-### T6.3 External 模型选择器 UI 与键鼠路由（`medium-task`）
+### T6.3（已被 T7.1 取代）External 模型选择器 UI 与键鼠路由（`medium-task`）
 - **改动文件**：
   - `src/app/state/lx/task.rs`（`ExternalModelPicker`、`external_models`、过滤/高亮/滚动）
   - `src/ui/main_content/lx/task/external.rs`（模型列表渲染、当前模型圆点、过滤命中）
@@ -217,3 +217,48 @@
   - `TaskTab::External` 按 `m` 打开模型选择器；过滤、↑/↓、PgUp/PgDn、点击、Enter 应用、Esc 关闭全部工作；
   - 当前模型有圆点标记；无模型/非活跃实例给出 pane-local 英文 toast；
   - 模型列表打开时搜索行与滚动条几何正确，不穿透到实例列表。
+
+
+---
+
+## Phase 7：模型切换迁移到 `@`，External 列表/详情/工具卡片对齐（增补）
+
+> **背景**：验收复核要求模型切换不再放在后台面板；External 列表与详情需完全对齐 Agents/主历史；主 agent 的 `hybrid_agent` 卡片需对齐 subagent 的链接与身份展示。
+
+### T7.1 `@` External 二级模型面板（`medium-task`）
+- **改动文件**：
+  - `src/app/state/lx/mention.rs`、`src/app/state/lx/mention/model.rs`、`src/app/state/lx/mention/external.rs`
+  - `src/ui/main_content/lx/mention.rs`（二级 command panel、过滤、圆点、标题/底部提示）
+  - `src/app/state/lx/panels.rs`、`src/app/update/pane.rs`、`src/app/update/pane/popups.rs`
+  - `src/app/state/lx/hybrid.rs`、`src/app/state/lx/panels.rs`（`@` 候选携带 model/available_models）
+  - `src/event/chat/hybrid/snapshot.rs`（`provider:model` 引用解析）
+  - 删除 `TaskPage.external_models`、后台 `m` 模型选择器及对应 UI/键鼠路由。
+- **验收点**：
+  - `@ External` 高亮存活实例按 `Enter` 打开二级模型面板（同 `/model` 交互）；过滤、↑/↓、点击、Enter、Esc 全部工作；
+  - 活跃实例确认后立即切换并插入普通引用；目录条目确认后插入 `@[refer-external](provider:model)`；
+  - 后台面板不再出现 `[m] model`。
+
+### T7.2 External 列表 / composer / 详情对齐 Agents 与主历史（`complex-task`）
+- **改动文件**：
+  - `src/app/state/lx/task.rs`（`external_search`、`external_filter`、`external_edit`、`external_total_rows`、过滤映射）
+  - `src/app/state/lx/hybrid.rs`（transcript → `LxChat`、折叠状态迁移）
+  - `src/app/state/lx.rs`（`external_composer`、`pending_external_model`、编辑态）
+  - `src/ui/main_content/lx/task.rs`、`task/list.rs`、`task/external.rs`（搜索/筛选/固定列/composer/详情）
+  - `src/ui/main_content/lx/history/tool/external.rs`（外部工具卡）、`history/source.rs`、`selection.rs`、`history_hit.rs`
+  - `src/app/effects.rs`、`src/event/chat/hybrid/{lifecycle,mod}.rs`、`src/event/chat/mod.rs`（`SendExternalAgentPrompt`）
+  - `src/event/mouse/{press/lx,autoscroll,wheel,drag}.rs`、`src/app/update/{pane/task_page,chat/task_page,chat/hybrid,chat/hybrid_page,chat/viewport}.rs`
+- **验收点**：
+  - External 列表显示搜索行、筛选胶囊、状态文字与固定列；`Tab`/`⇧↵`/`^d`/`Esc` 与 Agents 一致；
+  - 详情流由主历史渲染器绘制，工具/思考可点击折叠；默认跟随底部；
+  - `⇧↵` composer 提交产生 `SendExternalAgentPrompt` 并走 ACP `session/prompt`。
+
+### T7.3 `hybrid_agent` 工具卡片对齐 subagent（`medium-task`）
+- **改动文件**：
+  - `src/ui/main_content/lx/history/tool/hybrid.rs`（身份行、model/status、agent links）
+  - `src/ui/main_content/lx/history/tool.rs`、`history/snapshot/steps.rs`、`history/cards.rs`、`history_hit.rs`
+  - `src/app/state/lx/chat/cards.rs`（`OpenExternalAgent`）
+  - `src/app/update/chat/{viewport,subagent_page,hybrid_page}.rs`
+- **验收点**：
+  - `spawn`/`send`/`resume`/`interrupt`/`close`/`set_model` 卡片显示 `agent_id [provider] · model · status`；
+  - 点击身份行打开 `TaskTab::External` 并定位；`wait`/`list` 的 agent 行同样可点；
+  - 汇报折叠/展开规则保持与 subagent 一致。

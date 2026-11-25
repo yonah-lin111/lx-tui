@@ -325,6 +325,7 @@ pub enum ToolDetailView {
     Ask(AskDetailView),
     Subagent(SubagentDetailView),
     Hybrid(HybridToolDetailView),
+    External(ExternalToolDetailView),
     Search(SearchDetailView),
     Mcp(McpDetailView),
     WebSearch(WebSearchDetailView),
@@ -386,6 +387,22 @@ impl SearchDetailView {
 }
 
 pub use super::hybrid_view::HybridToolDetailView;
+/// 外部 ACP Agent 自己发起的工具调用（`ToolCall` transcript item）的展示视图。
+///
+/// 外部 Agent 的工具名、参数与输出由 ACP 给出，不是 lx 的原生工具；这里只保留
+/// 标题、工具类别、状态与输出，渲染层按主历史的工具卡片规则排版。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalToolDetailView {
+    /// ACP `tool_call.title`（如 `Edit src/lib.rs`）。
+    pub title: String,
+    /// ACP `tool_call.kind`（`read` / `edit` / `execute` / `search` / ...）。
+    pub kind: Option<String>,
+    /// ACP `tool_call.status` 原文。
+    pub status: String,
+    /// 已累积的工具输出；None 表示尚未输出。
+    pub output: Option<String>,
+}
+
 pub use super::subagent_view::SubagentDetailView;
 
 impl ToolDetailView {

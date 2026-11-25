@@ -513,7 +513,7 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             live_activity: None,
             last_report: Some("Done parsing".into()),
             error_message: None,
-            transcript: Vec::new(),
+            chat: crate::app::state::LxChat::new(),
             available_models: Vec::new(),
         },
         ExternalAgentRunView {
@@ -529,21 +529,24 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             live_activity: None,
             last_report: Some("Finished".into()),
             error_message: None,
-            transcript: Vec::new(),
+            chat: crate::app::state::LxChat::new(),
             available_models: Vec::new(),
         },
     ];
 
-    let draft = "Use @[refer-external](opencode) and follow up @[refer-external](ext-live-1:opencode) and @[refer-external](missing)";
+    let draft = "Use @[refer-external](opencode) and follow up @[refer-external](ext-live-1:opencode) and @[refer-external](opencode:provider/model-a) and @[refer-external](missing)";
     let blocks = external_reference_blocks(draft, &catalog, &runs);
-    assert_eq!(blocks.len(), 3);
+    assert_eq!(blocks.len(), 4);
     assert!(blocks[0].contains("<external_agent_reference>"));
     assert!(blocks[0].contains("kind: provider"));
     assert!(blocks[0].contains("action=\"spawn\""));
     assert!(blocks[1].contains("kind: active_instance"));
     assert!(blocks[1].contains("action=\"send\""));
     assert!(blocks[1].contains("target=\"ext-live-1\""));
-    assert!(blocks[2].contains("installed: false"));
+    assert!(blocks[2].contains("kind: provider"));
+    assert!(blocks[2].contains("model: provider/model-a"));
+    assert!(blocks[2].contains("model=\"provider/model-a\""));
+    assert!(blocks[3].contains("installed: false"));
 
     let fixture = HybridFixture::new("snapshot-summary");
     let (mut state, key, persistence, mut streams, _tx, _rx) = setup_harness(&fixture);

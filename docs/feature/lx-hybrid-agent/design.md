@@ -80,7 +80,7 @@
 | **D3** | **Hybrid 专有工具封装形态** | 封装为**单个 Hybrid 专有全生命周期工具 `hybrid_agent`**（仅在 `ToolSurface::HybridMain` 暴露，`Native` 保持 18 工具不变）。通过 `action` 参数覆盖完整 7 动作闭环：`spawn` / `send` / `wait` / `interrupt` / `resume` / `close` / `list`。 |
 | **D4** | **权限审批与沙箱桥接** | ACP `session/request_permission` **跟随当前 `lx` 窗格沙箱模式桥接**：`DangerFullAccess` 或 `sandbox_allow_all` 自动批准；`ReadOnly` 自动放行只读、自动拒绝写/执行；`WorkspaceWrite` 复用 `pane.lx.approvals` 底部 FIFO 审批条（标注外部 Agent 来源如 `opencode`，支持 `Once / ForSession / AllowAll / Deny`，`escalation = never` 时自动拒绝）。 |
 | **D5** | **`@` 命令新 Tab 与引用语义** | 仅在 `LxEntry::Hybrid` 新增第 6 个 Tab **`External`**（位于 `Subagents` 之后：`Files \| refDir \| Skills \| MCP \| Subagents \| External`）。存活外部实例置顶，已注册外部 Agent 排下方（首期 `opencode` 带 PATH 就绪状态）。插入 `@[refer-external](opencode) ` 或 `@[refer-external](<name_or_id>:opencode) `（高亮 + 整块退格删除）；发送后由主 `lx` 自动注入英文 `<external_agent_reference>` 提示并经 `hybrid_agent` 编排。 |
-| **D6** | **UI 可观测性与手动停止** | 主聊天区渲染 `hybrid_agent` 专有可折叠工具卡片（运行态呼吸方块 `■`/`□` + 实时动作摘要 + 终态压暗 markdown 汇报）；接入底部状态栏运行计数与 `Esc` 停止面板（新增 External 停止项）；`TaskPage` 在 `Hybrid` 模式下新增第 4 个 **`External`** Tab，支持查看选中外部实例的完整流式执行记录（思考/工具/输出）并按 `x` 一键停止。 |
+| **D6** | **UI 可观测性与手动停止** | 主聊天区渲染 `hybrid_agent` 专有可折叠工具卡片（运行态呼吸方块 `■`/`□` + 实时动作摘要 + 终态压暗 markdown 汇报）；接入底部状态栏运行计数与 `Esc` 停止面板（新增 External 停止项）；`TaskPage` 在 `Hybrid` 模式下新增第 4 个 **`External`** Tab，支持查看选中外部实例的完整流式执行记录（思考/工具/输出），按 `^d` 一键停止。 |
 | **D7** | **进程隔离、回收与 DB 持久化** | **一实例一 ACP 子进程隔离**（独立 `cwd` 与进程组，单会话并发上限 `4`）；`close` / 关窗格 / `/new` / 切换入口 / 删除会话 / 应用退出 / Drop 时按序执行 `session/cancel` → `session/close` → 关 `stdin` → 1.5s 优雅等待 → 强杀进程组（零孤儿进程）。SQLite 升级 **`SCHEMA_VERSION = 39`**，新增独立表 `agent_external_run` 持久化元数据、`acp_session_id` 与汇报摘要，支持跨重启 `/resume` 后通过 `hybrid_agent(action="resume")` 走 ACP `session/load` 接续上下文。 |
 
 ---
@@ -810,7 +810,7 @@ pub struct AcpClient {
 - **`TaskPage::External` 界面布局**（完全对齐 `TaskPage::Agents` 上下双区结构）：
   - **上半区（选中外部实例的实时执行流）**：按时间线渲染 `ExternalRunView.transcript`（`User` 提示、`Thought` 思考块、`ToolCall` 状态与输出、`Text` 助手正文、`Notice` 权限/重试提示），支持滚轮/方向键滚动与文本选区；
   - **下半区（本会话外部 Agent 列表）**：列显示状态标记（运行中绿/呼吸、空闲青、完成灰、失败红）、`agent_id`、`[provider]`、`title`、已运行时长 `age_label`；底部提示行 `[↑/↓] select  [←/→] tab  [x] stop  [esc] back`；
-  - 按 `x` 触发 `Effect::StopExternalAgents { pane, session_id, agent_id: Some(id) }`，立即取消并关闭所选外部实例。
+  - 按 `^d` 触发 `Effect::StopExternalAgents { pane, session_id, agent_id: Some(id) }`，立即取消并关闭所选外部实例。
 
 #### 4.8.3 底部状态栏与 `Esc` 停止面板 (`src/app/state/lx/stop.rs`, `src/app/update/chat/stop.rs`, `src/ui/main_content/lx/chat_bar.rs`)
 
@@ -826,7 +826,7 @@ pub struct AcpClient {
 | 触发路径 | 涉及位置 | 清理动作 | 结果保证 |
 | :--- | :--- | :--- | :--- |
 | 模型调用 `hybrid_agent(action="close")` | `event/chat/hybrid/lifecycle.rs` | `cancel` → `close` → EOF → 1.5s 等退出 → 强杀进程组；DB 标记 `cancelled`；清理挂起审批 | 进程归零，DB 留档可查 |
-| 用户在 `Esc` 停止面板或 `TaskPage::External` 按 `x` | `app/update/chat/stop.rs` & `task_page.rs` → `Effect::StopExternalAgents` | 同上，DB 标记 `interrupted` / `cancelled`；唤醒挂起 `wait` | 立即响应，无残留进程 |
+| 用户在 `Esc` 停止面板或 `TaskPage::External` 按 `^d` | `app/update/chat/stop.rs` & `task_page.rs` → `Effect::StopExternalAgents` | 同上，DB 标记 `interrupted` / `cancelled`；唤醒挂起 `wait` | 立即响应，无残留进程 |
 | 执行 `/new` 新建会话 | `src/app/update/chat/session.rs::new_session` | 下发 `Effect::CancelExternalAgents { pane, session_id: old_session, agent_id: None }` + `target.lx.clear_external_agents()` | 旧会话外部进程全部回收 |
 | 关闭窗格 / 关闭 Tab / 关闭工作区 | `src/app/update/workspace.rs::close_pane` / `close_tab` / `close_workspace` | 下发 `Effect::CancelExternalAgents` 回收该窗格会话所有外部进程 | 无孤儿进程 |
 | 在首页/空态切换 `LxEntry` 离开 `Hybrid` | `src/app/update/pane/entry.rs::set_lx_entry` | 若 `mention.tab == External` 复位为 `Files`；若 `task.tab == External` 复位为 `Processes` | UI 状态自洽无越界 |
@@ -866,7 +866,16 @@ ACP v1 通过 Session Config Options 暴露模型：
 - `AcpClient::session_new_with_config` / `session_load_with_config` / `session_set_model` 返回模型配置；
 - `hybrid_agent` 新增 `set_model` 动作（`target` + `model`），未知模型在发 ACP 前以 `ERR_UNKNOWN_MODEL` 拒绝；
 - `Event::SetExternalAgentModel` 走后台 tokio 任务，`SetModelReady` 回事件循环更新句柄、`agent_external_run.model` 与 UI；
-- `TaskTab::External` 按 `m` 打开模型选择器：顶部过滤输入、圆点标记当前模型、↑/↓/PgUp/PgDn/点击选择、Enter 应用、Esc 关闭；无模型或非活跃实例给出 pane-local 英文 toast。
+- 模型切换入口放在 `@` 命令的 `External` Tab（后台面板不再提供 `m`）：选中存活实例后弹出二级模型面板（与 `/model` 同款 command panel），顶部过滤、圆点标记当前模型、↑/↓/PgUp/PgDn/点击选择、Enter 应用、Esc 返回；
+- 活跃实例确认模型后立即经 `SetExternalAgentModel` 切换，并插入普通 `@[refer-external](agent:provider)`；目录条目确认模型后插入 `@[refer-external](provider:model)`，供后续 `spawn` 使用；
+- `External` 引用解析改为优先匹配 `provider:model` 的 provider 前缀，并在注入的 `<external_agent_reference>` 中写入 `model` 与 `spawn` 的 `model` 参数指引。
+
+#### 4.11 验收复核：External 列表 / 详情 / 工具卡片对齐 Agents
+
+- **`TaskTab::External` 列表完全对齐 `Agents`**：新增搜索行、`all · active · done` 筛选胶囊、`Tab` 切筛选、`Esc` 清搜索；列固定为状态标记、身份（`short_id [provider]`）、状态文字、时长、标题，窄窗格从右往左整列丢弃；列表标记保持静态。
+- **追问 composer**：`⇧↵` 进入编辑态，`↵` 通过 `Effect::SendExternalAgentPrompt` 调 ACP `session/prompt`，`^d` 停止，`Esc` 返回列表；composer 复用 `DetailComposer` 与主输入框的 `@`/`/` 浮层锚点。
+- **详情流复用主历史渲染**：事件层把 `ExternalTranscriptItem` 合成 `LxChat` 消息时间线（用户消息、reasoning、text、外部工具卡），渲染走 `HistorySource::from_external` + `history::detail`；工具/思考卡片可点击折叠展开，正文 `●`/`STEP_GUTTER` 与 5 列树体全部由主历史规则统一决定。
+- **主 agent 的 `hybrid_agent` 卡片对齐 subagent**：`spawn`/`send`/`resume`/`interrupt`/`close`/`set_model` 增加 `agent_id [provider] · model · status` 身份行；点击身份行打开 `TaskTab::External` 并定位实例；`wait`/`list` 的每行 agent 也注册链接。链接先于整卡折叠面登记，避免被折叠点击吞掉。
 
 ---
 

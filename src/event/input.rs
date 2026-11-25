@@ -348,7 +348,7 @@ pub(crate) fn handle_key_event(
                 if let Some((_, rect)) = geometry.rects.iter().find(|(id, _)| *id == pane_id) {
                     let inner = state.pane_inner(*rect);
                     if super::mouse::autoscroll::scroll_external_detail_clamped(
-                        state, pane_id, inner, delta,
+                        state, pane_id, inner, delta, cache,
                     ) {
                         *dirty = true;
                     }
@@ -564,10 +564,7 @@ fn copy_lx_selection(
             match task.tab {
                 crate::app::state::TaskTab::Btw => target.lx.btw.search.selected_text(),
                 crate::app::state::TaskTab::Agents => task.agents_search.selected_text(),
-                crate::app::state::TaskTab::External => task
-                    .external_models
-                    .as_ref()
-                    .and_then(|picker| picker.filter.selected_text()),
+                crate::app::state::TaskTab::External => task.external_search.selected_text(),
                 crate::app::state::TaskTab::Processes => None,
             }
         } else if let Some(ask) = target.lx.ask.as_ref() {
@@ -654,16 +651,7 @@ fn cut_lx_selection(state: &mut AppState) -> bool {
             let text = match task.tab {
                 crate::app::state::TaskTab::Btw => target.lx.btw.search.cut_selected(),
                 crate::app::state::TaskTab::Agents => task.agents_search.cut_selected(),
-                crate::app::state::TaskTab::External => match task.external_models.as_mut() {
-                    Some(picker) => {
-                        let text = picker.filter.cut_selected();
-                        if text.is_some() {
-                            picker.reset_window();
-                        }
-                        text
-                    }
-                    None => None,
-                },
+                crate::app::state::TaskTab::External => task.external_search.cut_selected(),
                 crate::app::state::TaskTab::Processes => None,
             };
             (text, true)

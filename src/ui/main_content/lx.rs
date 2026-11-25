@@ -75,6 +75,7 @@ pub(crate) use history_hit::{
     LxChatHit, card_target_at, chat_hit, fold_target_at, history_anchor_before, history_anchor_row,
     history_center_target, history_rows, history_scrollbar, history_view, sticky_prompt_jump,
     task_agents_card_target_at, task_agents_scrollbar, task_btw_scrollbar,
+    task_external_card_target_at,
 };
 pub(crate) use slash::{item_at as slash_item_at, layout as slash_layout};
 
@@ -393,7 +394,7 @@ fn build_with_openclaw(
                     task::draw_agents_detail(&mut grid, rect, lx, cache);
                 }
                 crate::app::state::TaskTab::External => {
-                    task::external::draw_detail(&mut grid, rect, lx);
+                    task::external::draw_detail(&mut grid, rect, lx, cache);
                 }
                 crate::app::state::TaskTab::Btw => {
                     task::btw::draw_conversation(&mut grid, rect, lx, cache);
@@ -504,7 +505,7 @@ fn build_chat(
                     task::draw_agents_detail(&mut grid, rect, lx, cache);
                 }
                 crate::app::state::TaskTab::External => {
-                    task::external::draw_detail(&mut grid, rect, lx);
+                    task::external::draw_detail(&mut grid, rect, lx, cache);
                 }
                 crate::app::state::TaskTab::Btw => {
                     task::btw::draw_conversation(&mut grid, rect, lx, cache);
@@ -650,6 +651,14 @@ pub fn task_agent_composer_rect(area: Rect, lx: &Lx) -> Option<Rect> {
     layout(area, lx)
         .task_list
         .and_then(|rect| task::agents::composer_rect(rect, lx))
+        .filter(|rect| rect.height > 0)
+}
+
+/// External 页签的 composer 矩形（输入浮层锚点/宽度同步）；不在编辑态返回 None。
+pub fn task_external_composer_rect(area: Rect, lx: &Lx) -> Option<Rect> {
+    layout(area, lx)
+        .task_list
+        .and_then(|rect| task::external::composer_rect(rect, lx))
         .filter(|rect| rect.height > 0)
 }
 

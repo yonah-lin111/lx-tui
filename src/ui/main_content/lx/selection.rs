@@ -157,8 +157,8 @@ pub(crate) fn content_geom(area: Rect, lx: &Lx, cache: &mut PaneCache) -> Option
             if rect.width == 0 || rect.height == 0 {
                 return None;
             }
-            let total_rows = task::external::measure_detail(rect.width, lx);
-            let visible = usize::from(rect.height);
+            let (visible, total_rows) = task::external::detail_rows(output_rect, lx, cache);
+            let visible = usize::from(rect.height).min(visible.max(1));
             let scroll = task::external::detail_top(page, total_rows, visible);
             return Some(ContentGeom {
                 rect,
@@ -395,6 +395,8 @@ pub(crate) fn press_content_hit(
         None
     } else if lx.is_btw_tab() {
         super::history_hit::task_btw_card_target_at(area, lx, column, row, cache)
+    } else if lx.is_external_tab() {
+        super::task_external_card_target_at(area, lx, column, row, cache)
     } else if lx.task.is_some() {
         super::task_agents_card_target_at(area, lx, column, row, cache)
     } else {
@@ -742,7 +744,7 @@ fn render_chunk(
             );
             history::render_source(grid, body_rect, source, chunk_start, cache);
         } else if page.tab == TaskTab::External {
-            task::external::draw_detail_rows(grid, chunk_rect, lx, chunk_start);
+            task::external::draw_detail_rows(grid, chunk_rect, lx, chunk_start, cache);
         } else {
             task::draw_output_rows(grid, chunk_rect, page, chunk_start);
         }

@@ -128,8 +128,11 @@ pub(super) fn handle_lx_pane_mouse_down_left(
             return;
         }
         if page.tab == TaskTab::External
-            && let Some(bar) =
-                ui::main_content::lx::task::external::detail_scrollbar(rects.output, &target.lx)
+            && let Some(bar) = ui::main_content::lx::task::external::detail_scrollbar(
+                rects.output,
+                &target.lx,
+                cache.pane(pane),
+            )
             && bar.track.contains((mouse.column, mouse.row).into())
         {
             match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
@@ -176,18 +179,16 @@ pub(super) fn handle_lx_pane_mouse_down_left(
                 handle_task_row_click(state, pane, index, false);
             }
             ui::main_content::lx::task::TaskHit::External(index) => {
-                update::select_task_external(state, pane, index);
-                state.task_list_click = None;
-            }
-            ui::main_content::lx::task::TaskHit::ExternalModel(index) => {
-                update::apply_external_model_at(state, pane, index);
-                state.task_list_click = None;
+                handle_external_row_click(state, pane, index);
             }
             ui::main_content::lx::task::TaskHit::Qa(index) => {
                 handle_task_row_click(state, pane, index, true);
             }
             ui::main_content::lx::task::TaskHit::AgentFilter(filter) => {
                 update::select_task_agent_filter(state, pane, filter);
+            }
+            ui::main_content::lx::task::TaskHit::ExternalFilter(filter) => {
+                update::select_task_external_filter(state, pane, filter);
             }
             ui::main_content::lx::task::TaskHit::Search => {
                 handle_task_search_click(state, pane, inner, mouse.column, mouse.row);
@@ -614,14 +615,37 @@ fn is_immediate_open_card(card: &CardTarget) -> bool {
 }
 
 fn apply_immediate_lx_open_card(state: &mut AppState, pane: PaneId, card: CardTarget) {
-    let agents_tab = state
+    let tab = state
         .pane_anywhere(pane)
         .and_then(|target| target.lx.task.as_ref())
-        .is_some_and(|page| page.tab == TaskTab::Agents);
-    if agents_tab {
-        update::toggle_agent_card(state, pane, card);
-    } else {
-        update::toggle_lx_card(state, pane, card);
+        .map(|page| page.tab);
+    match tab {
+        Some(TaskTab::Agents) => {
+            update::toggle_agent_card(state, pane, card);
+        }
+        Some(TaskTab::External) => {
+            update::toggle_external_card(state, pane, card);
+        }
+        _ => {
+            update::toggle_lx_card(state, pane, card);
+        }
+    }
+}
+
+/// External 列表行单击选中；同一行 400ms 内再次单击进入追问编辑态。
+fn handle_external_row_click(state: &mut AppState, pane: PaneId, index: usize) {
+    let now = Instant::now();
+    let double = state
+        .task_list_click
+        .is_some_and(|(last_pane, last_index, at)| {
+            last_pane == pane
+                && last_index == index
+                && now.duration_since(at) <= std::time::Duration::from_millis(400)
+        });
+    state.task_list_click = Some((pane, index, now));
+    update::select_task_external(state, pane, index);
+    if double {
+        update::enter_external_edit(state, pane);
     }
 }
 
@@ -654,15 +678,9 @@ fn handle_task_row_click(state: &mut AppState, pane: PaneId, index: usize, btw: 
 
 /// 点击搜索行：按列定位文本光标。
 fn handle_task_search_click(state: &mut AppState, pane: PaneId, area: Rect, column: u16, row: u16) {
-    let Some((rects, btw, external_picker)) = state.pane_anywhere(pane).and_then(|target| {
+    let Some((rects, btw)) = state.pane_anywhere(pane).and_then(|target| {
         let rects = ui::main_content::lx::task_rects(area, &target.lx)?;
-        Some((
-            rects,
-            target.lx.is_btw_tab(),
-            target.lx.task.as_ref().is_some_and(|page| {
-                page.tab == TaskTab::External && page.external_models.is_some()
-            }),
-        ))
+        Some((rects, target.lx.is_btw_tab()))
     }) else {
         return;
     };
@@ -681,8 +699,8 @@ fn handle_task_search_click(state: &mut AppState, pane: PaneId, area: Rect, colu
             if btw {
                 let input = &target.lx.btw.search;
                 Some((input.text().to_string(), input.cursor()))
-            } else if external_picker {
-                let input = &target.lx.task.as_ref()?.external_models.as_ref()?.filter;
+            } else if target.lx.is_external_tab() {
+                let input = &target.lx.task.as_ref()?.external_search;
                 Some((input.text().to_string(), input.cursor()))
             } else {
                 let input = &target.lx.task.as_ref()?.agents_search;
@@ -699,17 +717,12 @@ fn handle_task_search_click(state: &mut AppState, pane: PaneId, area: Rect, colu
     if let Some(target) = state.pane_mut_anywhere(pane) {
         if btw {
             target.lx.btw.search.set_cursor(index);
-        } else if external_picker {
-            if let Some(picker) = target
-                .lx
-                .task
-                .as_mut()
-                .and_then(|page| page.external_models.as_mut())
-            {
-                picker.filter.set_cursor(index);
-            }
         } else if let Some(page) = target.lx.task.as_mut() {
-            page.agents_search.set_cursor(index);
+            if page.tab == TaskTab::External {
+                page.external_search.set_cursor(index);
+            } else {
+                page.agents_search.set_cursor(index);
+            }
         }
     }
     update::clear_selection(state);

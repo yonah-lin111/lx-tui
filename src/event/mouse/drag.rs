@@ -156,7 +156,7 @@ pub(crate) fn handle_mouse_drag(
         return;
     }
     if let Some(grab) = state.task_scroll_drag {
-        if super::autoscroll::drag_task_output_scrollbar(state, rects, mouse.row, grab) {
+        if super::autoscroll::drag_task_output_scrollbar(state, rects, mouse.row, grab, cache) {
             *dirty = true;
         }
         return;
@@ -954,7 +954,10 @@ pub(crate) fn handle_mouse_up_left(
             Some(crate::app::state::TaskTab::Btw) => {
                 update::toggle_btw_card(state, pane, card);
             }
-            Some(crate::app::state::TaskTab::Processes | crate::app::state::TaskTab::External) => {}
+            Some(crate::app::state::TaskTab::External) => {
+                update::toggle_external_card(state, pane, card);
+            }
+            Some(crate::app::state::TaskTab::Processes) => {}
         }
     }
     if ui::right_panel::prompt::frame::prompt_todo_copy_text(view.right_panel, state).is_some() {

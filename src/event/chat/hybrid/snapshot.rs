@@ -57,34 +57,31 @@ pub(crate) fn external_reference_blocks(
             continue;
         }
 
-        let (instance_key, provider_hint) = match raw_target.rsplit_once(':') {
-            Some((head, prov)) => (head.trim(), Some(prov.trim())),
+        let (head, tail) = match raw_target.split_once(':') {
+            Some((head, tail)) => (head.trim(), Some(tail.trim())),
             None => (raw_target, None),
         };
 
-        // 裸供应商 ID（不含 `:` 且命中目录）按 provider 引导 `spawn`。
-        if provider_hint.is_none()
-            && let Some(entry) = catalog
-                .iter()
-                .find(|entry| entry.id.eq_ignore_ascii_case(raw_target))
+        // `provider:model` 或裸供应商 ID：按 provider 引导 `spawn`，模型写入引用。
+        if let Some(entry) = catalog
+            .iter()
+            .find(|entry| entry.id.eq_ignore_ascii_case(head))
         {
-            blocks.push(provider_reference_block(raw_target, entry));
+            blocks.push(provider_reference_block(raw_target, entry, tail));
             continue;
         }
 
-        if let Some(run) = find_mentioned_run(runs, instance_key) {
+        if let Some(run) = find_mentioned_run(runs, head) {
             if seen_agents.insert(run.agent_id.to_ascii_lowercase()) {
                 blocks.push(instance_reference_block(raw_target, run));
             }
             continue;
         }
 
-        let fallback_provider = provider_hint.unwrap_or(raw_target);
-        if let Some(entry) = catalog
-            .iter()
-            .find(|entry| entry.id.eq_ignore_ascii_case(fallback_provider))
+        if let Some(run) = find_mentioned_run(runs, raw_target)
+            && seen_agents.insert(run.agent_id.to_ascii_lowercase())
         {
-            blocks.push(provider_reference_block(raw_target, entry));
+            blocks.push(instance_reference_block(raw_target, run));
         }
     }
 
@@ -202,15 +199,24 @@ fn find_mentioned_run<'a>(
         })
 }
 
-fn provider_reference_block(raw_target: &str, entry: &ExternalAgentCatalogEntry) -> String {
+fn provider_reference_block(
+    raw_target: &str,
+    entry: &ExternalAgentCatalogEntry,
+    model: Option<&str>,
+) -> String {
     let provider_id = sanitize_scalar(&entry.id);
     let display_name = sanitize_scalar(&entry.display_name);
     let description = sanitize_scalar(&entry.description);
+    let model = model.map(sanitize_scalar).filter(|value| !value.is_empty());
     let guidance = if entry.installed {
+        let model_hint = model
+            .as_deref()
+            .map(|model| format!(", `model=\"{model}\"`"))
+            .unwrap_or_default();
         format!(
             "The user explicitly referenced the `{provider_id}` external coding agent. \
              Delegate the requested task by calling `hybrid_agent` with `action=\"spawn\"`, \
-             `agent=\"{provider_id}\"`, a concise `title`, and `task`, then call \
+             `agent=\"{provider_id}\"`, a concise `title`, and `task`{model_hint}, then call \
              `hybrid_agent(action=\"wait\")` to collect its result."
         )
     } else {
@@ -227,11 +233,13 @@ fn provider_reference_block(raw_target: &str, entry: &ExternalAgentCatalogEntry)
          provider: {provider_id}\n\
          display_name: {display_name}\n\
          installed: {}\n\
+         model: {}\n\
          description: {description}\n\
          guidance: {guidance}\n\
          </external_agent_reference>",
         sanitize_scalar(raw_target),
         entry.installed,
+        model.as_deref().unwrap_or("default"),
     )
 }
 

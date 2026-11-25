@@ -570,6 +570,32 @@ pub fn card_at(
     )
 }
 
+/// External 详情区指针下的可折叠块（工具 / 思考 / 用户消息）。
+pub(crate) fn task_external_card_target_at(
+    area: Rect,
+    lx: &Lx,
+    column: u16,
+    row: u16,
+    cache: &mut PaneCache,
+) -> Option<CardTarget> {
+    let page = lx.task.as_ref()?;
+    if page.tab != crate::app::state::TaskTab::External {
+        return None;
+    }
+    let rect = task::task_output_rect(area, lx)?;
+    let run = task::external::selected_run(lx)?;
+    let source = history::HistorySource::from_external(run);
+    let view = history::view_source_plain_ready(rect, source, cache);
+    let visible = usize::from(view.body.height);
+    let max = view.total_rows.saturating_sub(visible);
+    let top = if page.external_follow {
+        max
+    } else {
+        page.external_scroll.min(max)
+    };
+    card_target_at_source(view.body, top, source, column, row, cache)
+}
+
 /// Agents 详情区指针下的可折叠块（工具 / 思考 / compact / 汇报）。
 ///
 /// 与绘制共用 `HistorySource` 与 `run.scroll` 口径；只在 Agents 页且高亮项存在时生效。
@@ -664,16 +690,6 @@ pub(crate) fn task_btw_scrollbar(
         thread.scroll.min(max)
     };
     history::scrollbar(view.body, view.total_rows, visible, top)
-}
-
-/// External 详情区的滚动条几何（贴右缘、拖拽/轨道点击共用）。
-#[allow(dead_code)]
-pub(crate) fn task_external_scrollbar(area: Rect, lx: &Lx) -> Option<scrollbar::ScrollbarLayout> {
-    if !lx.is_external_tab() {
-        return None;
-    }
-    let rect = task::task_output_rect(area, lx)?;
-    task::external::detail_scrollbar(rect, lx)
 }
 
 /// 任意数据源上的可折叠目标（子 agent 详情复用）。
@@ -778,6 +794,9 @@ fn target_of(kind: &history::CardKind) -> CardTarget {
             more: *more,
         },
         history::CardKind::AgentLink { agent_id } => CardTarget::OpenAgent {
+            agent_id: agent_id.clone(),
+        },
+        history::CardKind::ExternalAgentLink { agent_id } => CardTarget::OpenExternalAgent {
             agent_id: agent_id.clone(),
         },
         history::CardKind::UserMessage { message_id, .. } => CardTarget::UserMessage {

@@ -420,6 +420,7 @@ pub fn pump_chat_streams(
                         | Effect::LoadExternalAgents { .. }
                         | Effect::StopExternalAgents { .. }
                         | Effect::CancelExternalAgents { .. }
+                        | Effect::SendExternalAgentPrompt { .. }
                         | Effect::SetExternalAgentModel { .. }
                 )
         })
@@ -446,6 +447,7 @@ pub fn pump_chat_streams(
                         | Effect::LoadExternalAgents { .. }
                         | Effect::StopExternalAgents { .. }
                         | Effect::CancelExternalAgents { .. }
+                        | Effect::SendExternalAgentPrompt { .. }
                         | Effect::SetExternalAgentModel { .. }
                 );
             !consumed
@@ -518,6 +520,22 @@ pub fn pump_chat_streams(
                     pane,
                     &session_id,
                     agent_id.as_deref(),
+                );
+            }
+            Effect::SendExternalAgentPrompt {
+                pane,
+                session_id,
+                agent_id,
+                text,
+            } => {
+                changed |= hybrid::handle_send_external_agent_prompt(
+                    state,
+                    streams,
+                    persistence,
+                    pane,
+                    &session_id,
+                    &agent_id,
+                    &text,
                 );
             }
             Effect::SetExternalAgentModel {

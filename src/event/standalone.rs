@@ -302,6 +302,7 @@ async fn run_loop(
             update::resolve_lx_history(state, &geometry.rects, &mut ui_cache);
             update::resolve_task_output_visible(state, &geometry.rects);
             update::resolve_task_agents_visible(state, &geometry.rects, &mut ui_cache);
+            update::resolve_task_external_visible(state, &geometry.rects, &mut ui_cache);
             update::resolve_task_btw_visible(state, &geometry.rects, &mut ui_cache);
             update::resolve_ask_list_window(state, &geometry.rects);
             sync_right_click_zone(&mut last_rc_zone, state, screen);

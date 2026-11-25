@@ -299,31 +299,31 @@ fn report_collapse_expand_uses_dimmed_markdown_and_leaf_spaces_without_bar() {
     let (collapsed, collapsed_grid) = render_card(&call, 80, 0, false, false);
     let c_lines: Vec<&str> = collapsed.lines().collect();
     assert!(
-        c_lines[1].starts_with(text::agent::TREE_LEAF),
+        c_lines[2].starts_with(text::agent::TREE_LEAF),
         "{collapsed}"
     );
     assert!(
-        c_lines[2].starts_with(text::agent::TREE_PAD),
+        c_lines[3].starts_with(text::agent::TREE_PAD),
         "leaf continuation must have NO │: {collapsed}"
     );
-    assert!(c_lines[3].starts_with(text::agent::TREE_PAD), "{collapsed}");
     assert!(c_lines[4].starts_with(text::agent::TREE_PAD), "{collapsed}");
-    assert!(c_lines[4].contains("… 3 more lines"), "{collapsed}");
+    assert!(c_lines[5].starts_with(text::agent::TREE_PAD), "{collapsed}");
+    assert!(c_lines[5].contains("… 3 more lines"), "{collapsed}");
     assert!(!collapsed.contains("Line 4"), "{collapsed}");
     assert!(
-        !c_lines[2..].iter().any(|l| l.contains('│')),
+        !c_lines[3..].iter().any(|l| l.contains('│')),
         "no │ under └─: {collapsed}"
     );
 
     // Verify dimmed markdown styles in collapsed state.
     let c_layout = layout_with_group(&call, &view, 80, false, false, false);
-    let plain = c_layout.rows[0]
+    let plain = c_layout.rows[1]
         .segments
         .iter()
         .find(|s| s.text.contains("Line 1"))
         .expect("plain segment");
     assert_eq!(plain.style, style::muted());
-    let code = c_layout.rows[0]
+    let code = c_layout.rows[1]
         .segments
         .iter()
         .find(|s| s.text == "token_one")
@@ -336,8 +336,8 @@ fn report_collapse_expand_uses_dimmed_markdown_and_leaf_spaces_without_bar() {
 
     let (expanded, _) = render_card(&call, 80, 0, true, false);
     let e_lines: Vec<&str> = expanded.lines().collect();
-    assert!(e_lines[1].starts_with(text::agent::TREE_LEAF), "{expanded}");
-    for (idx, line) in e_lines.iter().enumerate().skip(2) {
+    assert!(e_lines[2].starts_with(text::agent::TREE_LEAF), "{expanded}");
+    for (idx, line) in e_lines.iter().enumerate().skip(3) {
         assert!(
             line.starts_with(text::agent::TREE_PAD),
             "expanded └─ continuation line {idx} must use equal-width spaces with NO │: {expanded}"
@@ -348,7 +348,7 @@ fn report_collapse_expand_uses_dimmed_markdown_and_leaf_spaces_without_bar() {
 
     // Verify dimmed markdown styles in expanded state as well.
     let e_layout = layout_with_group(&call, &view, 80, true, false, false);
-    let e_code = e_layout.rows[0]
+    let e_code = e_layout.rows[1]
         .segments
         .iter()
         .find(|s| s.text == "token_one")
@@ -533,4 +533,23 @@ fn rows_expandable_and_card_regions_consistency_standalone_and_grouped() {
     let short_call = hybrid_call(ToolStatus::Completed, Some(short_view), "{}");
     assert!(!has_expandable_content_with_group(&short_call, 80, false));
     assert!(card_regions_with_group(&short_call, 80, Folds::default(), 2, false, false).is_empty());
+}
+
+#[test]
+fn spawn_card_shows_external_identity_model_and_registers_agent_link() {
+    let mut view = empty_view("spawn");
+    view.agent_id = Some("ext_01".into());
+    view.provider = Some("opencode".into());
+    view.model = Some("provider/model-a".into());
+    view.status = Some("running".into());
+    view.title = Some("inspect auth".into());
+    let call = hybrid_call(ToolStatus::Completed, Some(view.clone()), "{}");
+    let (text, _) = render_card(&call, 80, 0, false, false);
+    assert!(text.contains("■ Spawn external"), "{text}");
+    assert!(
+        text.contains("ext_01 [opencode] · provider/model-a · running"),
+        "{text}"
+    );
+    let links = super::external_agent_links_with_group(&call, &view, 80, false);
+    assert_eq!(links, vec![(1, "ext_01".to_string())]);
 }

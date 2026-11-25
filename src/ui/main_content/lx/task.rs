@@ -82,6 +82,9 @@ pub(super) fn task_panel_height(lx: &crate::app::state::Lx) -> u16 {
                 .map(|composer| composer.editor()),
         );
     }
+    if lx.external_editing() {
+        return composer_height(lx.external_composer.as_ref().map(|c| c.editor()));
+    }
     list_height()
 }
 
@@ -287,6 +290,9 @@ pub(super) fn draw_list(
     if page.tab == TaskTab::Agents && page.agent_edit.is_some() {
         return agents::draw_edit(grid, rect, lx, focused);
     }
+    if page.tab == TaskTab::External && page.external_edit.is_some() {
+        return external::draw_edit(grid, rect, lx, focused);
+    }
     // 顶边框：一条横线把列表与上方内容分开。
     grid.put_clipped(
         rect.x,
@@ -335,25 +341,20 @@ pub(super) fn draw_list(
             rect.right(),
         );
     }
-    if page.tab == TaskTab::Agents {
+    if matches!(page.tab, TaskTab::Agents | TaskTab::External) {
         draw_filter_pills(grid, rect, page, lx.entry);
     }
 
     let mut cursor = None;
-    if matches!(page.tab, TaskTab::Agents | TaskTab::Btw)
-        || (page.tab == TaskTab::External && page.external_models.is_some())
-    {
+    if matches!(page.tab, TaskTab::Agents | TaskTab::External | TaskTab::Btw) {
         let search = search_rect(rect);
         let (input, placeholder) = match page.tab {
             TaskTab::Agents => (&page.agents_search, text::LX_TASK_AGENTS_SEARCH_PLACEHOLDER),
             TaskTab::Btw => (&lx.btw.search, text::LX_BTW_SEARCH_PLACEHOLDER),
-            TaskTab::External => match page.external_models.as_ref() {
-                Some(picker) => (
-                    &picker.filter,
-                    text::LX_TASK_EXTERNAL_MODEL_SEARCH_PLACEHOLDER,
-                ),
-                None => return cursor,
-            },
+            TaskTab::External => (
+                &page.external_search,
+                text::LX_TASK_EXTERNAL_SEARCH_PLACEHOLDER,
+            ),
             TaskTab::Processes => unreachable!(),
         };
         cursor = draw_search_row(grid, search, input, placeholder, focused);
@@ -371,16 +372,13 @@ pub(super) fn draw_list(
     match page.tab {
         TaskTab::Processes => draw_processes(grid, content, page),
         TaskTab::Agents => agents::draw_list(grid, content, page, agents),
-        TaskTab::External => match page.external_models.as_ref() {
-            Some(picker) => external::draw_model_picker(grid, content, picker),
-            None => external::draw_list(
-                grid,
-                content,
-                page,
-                &lx.external_agents,
-                lx.chat.loading_frame,
-            ),
-        },
+        TaskTab::External => external::draw_list(
+            grid,
+            content,
+            page,
+            &lx.external_agents,
+            lx.chat.loading_frame,
+        ),
         TaskTab::Btw => btw::draw_qa_list(grid, content, lx),
     }
     if let Some(bar) = bar {
@@ -436,9 +434,7 @@ pub(super) fn draw_footer(
         TaskTab::Processes => &text::LX_TASK_HINTS_PROCESSES,
         TaskTab::Agents if page.agent_edit.is_some() => &text::LX_TASK_HINTS_AGENTS_EDIT,
         TaskTab::Agents => &text::LX_TASK_HINTS_AGENTS,
-        TaskTab::External if page.external_models.is_some() => {
-            &text::LX_TASK_HINTS_EXTERNAL_MODEL_ITEMS
-        }
+        TaskTab::External if page.external_edit.is_some() => &text::LX_TASK_HINTS_EXTERNAL_EDIT,
         TaskTab::External => &text::LX_TASK_HINTS_EXTERNAL_ITEMS,
         TaskTab::Btw if lx.btw.editing => &text::LX_BTW_HINTS_EDIT,
         TaskTab::Btw => &text::LX_BTW_HINTS_LIST,
@@ -490,8 +486,8 @@ pub(crate) enum TaskHit {
     Agent(usize),
     /// External 页签的某个外部 agent 条目（`external_agents.runs` 的真实下标）。
     External(usize),
-    /// External 模型选择器的某一行（过滤后列表的位置）。
-    ExternalModel(usize),
+    /// External 列表筛选胶囊（`AgentFilter`）。
+    ExternalFilter(AgentFilter),
     /// Agents 页签的状态筛选胶囊。
     AgentFilter(AgentFilter),
     /// 搜索行：按下后按列定位文本光标。
@@ -562,7 +558,7 @@ fn filter_row_rects_for(
     page: &TaskPage,
     entry: crate::app::state::LxEntry,
 ) -> Vec<(AgentFilter, u16, u16)> {
-    if page.tab != TaskTab::Agents {
+    if !matches!(page.tab, TaskTab::Agents | TaskTab::External) {
         return Vec::new();
     }
     let (tabs, close) = tab_row_rects_for(rect, entry);
@@ -613,6 +609,11 @@ fn draw_filter_pills(
     entry: crate::app::state::LxEntry,
 ) {
     let y = rect.y.saturating_add(TOP_BORDER);
+    let active_filter = match page.tab {
+        TaskTab::Agents => page.agent_filter,
+        TaskTab::External => page.external_filter,
+        _ => return,
+    };
     let sep_w = u16::try_from(text::LX_TASK_TAB_SEP.width()).unwrap_or(0);
     for (index, (filter, x, width)) in filter_row_rects_for(rect, page, entry)
         .into_iter()
@@ -628,7 +629,7 @@ fn draw_filter_pills(
                 x,
             );
         }
-        let pill_style = if filter == page.agent_filter {
+        let pill_style = if filter == active_filter {
             style::text().add_modifier(Modifier::BOLD)
         } else {
             style::muted()
@@ -654,6 +655,7 @@ pub(crate) fn hit(
     // 编辑态隐藏 tab / 搜索 / 列表，只允许输入框自身的命中。
     if (page.tab == TaskTab::Btw && lx.btw.editing)
         || (page.tab == TaskTab::Agents && page.agent_edit.is_some())
+        || (page.tab == TaskTab::External && page.external_edit.is_some())
     {
         return None;
     }
@@ -669,16 +671,16 @@ pub(crate) fn hit(
     {
         return Some(TaskHit::Tab(index));
     }
-    if page.tab == TaskTab::Agents
-        && let Some((filter, _, _)) = filter_row_rects_for(rect, page, lx.entry)
-            .into_iter()
-            .find(|(_, x, width)| row == tab_y && column >= *x && column < x.saturating_add(*width))
+    if let Some((filter, _, _)) = filter_row_rects_for(rect, page, lx.entry)
+        .into_iter()
+        .find(|(_, x, width)| row == tab_y && column >= *x && column < x.saturating_add(*width))
     {
-        return Some(TaskHit::AgentFilter(filter));
+        return Some(match page.tab {
+            TaskTab::External => TaskHit::ExternalFilter(filter),
+            _ => TaskHit::AgentFilter(filter),
+        });
     }
-    if matches!(page.tab, TaskTab::Agents | TaskTab::Btw)
-        || (page.tab == TaskTab::External && page.external_models.is_some())
-    {
+    if matches!(page.tab, TaskTab::Agents | TaskTab::External | TaskTab::Btw) {
         let search = search_rect(rect);
         if search.contains((column, row).into()) {
             return Some(TaskHit::Search);
@@ -717,13 +719,9 @@ pub(crate) fn hit(
                 .copied()
                 .map(TaskHit::Qa)
         }
-        TaskTab::External => match page.external_models.as_ref() {
-            Some(picker) => {
-                external::model_row_at(rows, picker, column, row).map(TaskHit::ExternalModel)
-            }
-            None => external::row_at(rows, page, &lx.external_agents, column, row)
-                .map(TaskHit::External),
-        },
+        TaskTab::External => {
+            external::row_at(rows, page, &lx.external_agents, column, row).map(TaskHit::External)
+        }
         TaskTab::Processes => None,
     }
 }

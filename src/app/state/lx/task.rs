@@ -9,7 +9,6 @@
 //! 消息流（复用主历史渲染与折叠），下半区是列表（滚动/点击切换）。
 
 use crate::chat::agent::AgentStatus;
-use crate::chat::hybrid::AcpModelOption;
 use crate::ui::text;
 
 use super::Lx;
@@ -96,6 +95,19 @@ impl AgentFilter {
         }
     }
 
+    /// 外部实例是否满足当前筛选（状态语义与子 agent 一致）。
+    pub fn matches_external(self, status: crate::chat::hybrid::ExternalAgentStatus) -> bool {
+        use crate::chat::hybrid::ExternalAgentStatus as Status;
+        match self {
+            Self::All => true,
+            Self::Active => matches!(status, Status::Running | Status::Idle),
+            Self::Done => matches!(
+                status,
+                Status::Completed | Status::Failed | Status::Interrupted | Status::Cancelled
+            ),
+        }
+    }
+
     /// 该 run 是否满足当前筛选。
     pub fn matches(self, run: &SubagentRun) -> bool {
         let status = AgentStatus::parse(&run.status).unwrap_or(AgentStatus::Completed);
@@ -158,54 +170,6 @@ pub(crate) fn age_label(elapsed_ms: i64) -> String {
     }
 }
 
-/// `TaskPage::External` 的模型选择器：替换下方实例列表，输入过滤 + 键盘选择。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExternalModelPicker {
-    pub agent_id: String,
-    pub provider: String,
-    /// 当前模型值；列表里用圆点标记。
-    pub current: Option<String>,
-    /// 过滤输入；空串表示展示全部模型。
-    pub filter: crate::app::overlay::TextInput,
-    /// 高亮/视口；`active` 是过滤后列表的位置。
-    pub window: PanelWindow,
-    pub options: Vec<AcpModelOption>,
-}
-
-impl ExternalModelPicker {
-    /// 过滤后的真实模型下标（大小写不敏感匹配 name/value/description）。
-    pub fn filtered_indices(&self) -> Vec<usize> {
-        let query = self.filter.text().trim().to_lowercase();
-        self.options
-            .iter()
-            .enumerate()
-            .filter(|(_, option)| {
-                query.is_empty()
-                    || option.value.to_lowercase().contains(&query)
-                    || option.name.to_lowercase().contains(&query)
-                    || option
-                        .description
-                        .as_deref()
-                        .is_some_and(|desc| desc.to_lowercase().contains(&query))
-            })
-            .map(|(index, _)| index)
-            .collect()
-    }
-
-    /// 过滤后当前高亮对应的真实模型。
-    pub fn active_option(&self) -> Option<&AcpModelOption> {
-        let filtered = self.filtered_indices();
-        filtered
-            .get(self.window.active)
-            .and_then(|index| self.options.get(*index))
-    }
-
-    /// 过滤文本变化后回到首项并清除显式视口。
-    pub fn reset_window(&mut self) {
-        self.window = PanelWindow::new(0);
-    }
-}
-
 /// lx 窗格的第二个页面：后台任务管理。
 ///
 /// 数据由事件层按需回投（`app/` 不持有进程句柄）；页面自身只保存展示状态。
@@ -257,8 +221,14 @@ pub struct TaskPage {
     pub external_visible: usize,
     /// 一次性的外部 Agent 定位请求（`agent_id`）。
     pub external_focus: Option<String>,
-    /// External 页签的模型选择器；`Some` 时下方列表替换为模型列表。
-    pub external_models: Option<ExternalModelPicker>,
+    /// External 列表搜索框；列表态常驻焦点。
+    pub external_search: crate::app::overlay::TextInput,
+    /// External 列表状态筛选器。
+    pub external_filter: AgentFilter,
+    /// 正在编辑的外部实例 `agent_id`；None 为列表态。
+    pub external_edit: Option<String>,
+    /// External 详情区上一帧总行数（折叠补偿用）。
+    pub external_total_rows: usize,
 }
 
 impl Default for TaskPage {
@@ -283,7 +253,10 @@ impl Default for TaskPage {
             external_follow: true,
             external_visible: 0,
             external_focus: None,
-            external_models: None,
+            external_search: crate::app::overlay::TextInput::default(),
+            external_filter: AgentFilter::default(),
+            external_edit: None,
+            external_total_rows: 0,
         }
     }
 }
@@ -347,7 +320,7 @@ impl TaskPage {
                 lx.external_agents
                     .runs
                     .get(self.external_window.active)
-                    .is_none_or(|run| run.transcript.is_empty())
+                    .is_none_or(|run| run.chat.messages.is_empty())
                     || self.external_follow
             }
             TaskTab::Btw => lx.btw.active_thread().is_none_or(|thread| {
@@ -370,100 +343,6 @@ impl TaskPage {
         self.external_scroll = next;
         self.external_follow = follow;
         changed
-    }
-
-    /// 打开选中外部实例的模型选择器；无模型选项时返回 false。
-    pub fn open_external_models(&mut self, run: &super::hybrid::ExternalAgentRunView) -> bool {
-        if run.available_models.is_empty() {
-            return false;
-        }
-        let current = run.model.clone();
-        let active = current
-            .as_deref()
-            .and_then(|model| {
-                run.available_models
-                    .iter()
-                    .position(|option| option.value == model)
-            })
-            .unwrap_or(0);
-        self.external_models = Some(ExternalModelPicker {
-            agent_id: run.agent_id.clone(),
-            provider: run.provider.clone(),
-            current,
-            filter: crate::app::overlay::TextInput::default(),
-            window: PanelWindow::new(active),
-            options: run.available_models.clone(),
-        });
-        true
-    }
-
-    /// 关闭模型选择器；返回是否原本打开。
-    pub fn close_external_models(&mut self) -> bool {
-        self.external_models.take().is_some()
-    }
-
-    /// 过滤后的模型条数。
-    pub fn external_model_len(&self) -> usize {
-        self.external_models
-            .as_ref()
-            .map_or(0, |picker| picker.filtered_indices().len())
-    }
-
-    /// 当前高亮的模型值。
-    pub fn selected_external_model(&self) -> Option<&AcpModelOption> {
-        self.external_models
-            .as_ref()
-            .and_then(ExternalModelPicker::active_option)
-    }
-
-    /// 模型选择器高亮移动（不循环）；返回是否移动。
-    pub fn move_external_model(&mut self, delta: isize) -> bool {
-        let Some(picker) = self.external_models.as_mut() else {
-            return false;
-        };
-        let len = picker.filtered_indices().len();
-        if len == 0 {
-            return false;
-        }
-        let before = picker.window.active;
-        picker.window.move_active(delta, len);
-        picker.window.active != before
-    }
-
-    /// 模型选择器视口滚动；返回是否变化。
-    pub fn scroll_external_models(&mut self, delta: isize, visible: usize) -> bool {
-        let Some(picker) = self.external_models.as_mut() else {
-            return false;
-        };
-        let len = picker.filtered_indices().len();
-        if len == 0 {
-            return false;
-        }
-        let base = picker.window.viewport.unwrap_or_else(|| {
-            picker
-                .window
-                .active
-                .saturating_sub(visible.saturating_sub(1))
-        });
-        let before = picker.window.viewport;
-        picker.window.scroll(delta, base, len);
-        picker.window.viewport != before
-    }
-
-    /// 直接设置模型选择器视口起点（滚动条拖拽/轨道点击）；返回是否变化。
-    pub fn set_external_models_scroll(&mut self, offset: usize, visible: usize) -> bool {
-        let Some(picker) = self.external_models.as_mut() else {
-            return false;
-        };
-        let len = picker.filtered_indices().len();
-        if len == 0 {
-            return false;
-        }
-        let max = len.saturating_sub(visible);
-        let next = offset.min(max);
-        let before = picker.window.viewport;
-        picker.window.viewport = Some(next);
-        before != Some(next)
     }
 
     /// 高亮当前的进程条目（`Processes` tab 且索引有效时）。
@@ -505,14 +384,22 @@ impl TaskPage {
         })
     }
 
-    /// External tab 当前高亮索引（若越界则返回 None）。
+    /// External 列表筛选 + 搜索后的真实下标序列。
+    pub fn filtered_external_indices(
+        &self,
+        external: &super::hybrid::ExternalAgentsState,
+    ) -> Vec<usize> {
+        external.visible_indices(self.external_filter, self.external_search.text())
+    }
+
+    /// External tab 当前高亮索引（筛选位置映射回 `external.runs` 的真实下标）。
     pub fn selected_external_index(
         &self,
         external: &super::hybrid::ExternalAgentsState,
     ) -> Option<usize> {
         matches!(self.tab, TaskTab::External)
-            .then_some(self.external_window.active)
-            .filter(|index| *index < external.runs.len())
+            .then(|| self.filtered_external_indices(external))
+            .and_then(|visible| visible.get(self.external_window.active).copied())
     }
 
     /// External tab 当前高亮的外部 Agent 实例。
@@ -529,25 +416,31 @@ impl TaskPage {
     /// 高亮换了实例时详情区回到最新输出（`external_follow = true` 且偏移归零）；
     /// 同一实例的流式增量回投不会改高亮，用户上翻的阅读位置得以保留。
     pub fn sync_external_window(&mut self, external: &super::hybrid::ExternalAgentsState) {
+        let visible = self.filtered_external_indices(external);
         let position = external
             .selected_id
             .as_deref()
             .and_then(|selected| {
-                external
-                    .runs
-                    .iter()
-                    .position(|run| run.agent_id == selected)
+                visible.iter().position(|index| {
+                    external
+                        .runs
+                        .get(*index)
+                        .is_some_and(|run| run.agent_id == selected)
+                })
             })
             .unwrap_or(0);
         if position != self.external_window.active {
             self.external_scroll = 0;
             self.external_follow = true;
-            self.external_models = None;
         }
         self.external_window.active = position;
         self.external_window.anchor = position;
         self.external_window.viewport = None;
-        clamp_task_window(&mut self.external_window, external.runs.len());
+        clamp_task_window_visible(
+            &mut self.external_window,
+            visible.len(),
+            crate::ui::main_content::lx::task::LIST_MAX_SEARCH,
+        );
     }
 
     /// 按稳定 `selected_id` 恢复 Agents 列表高亮；无稳定项时落在首个可见项。
@@ -615,7 +508,12 @@ impl TaskPage {
         external: &super::hybrid::ExternalAgentsState,
     ) {
         self.clamp(agents);
-        clamp_task_window(&mut self.external_window, external.runs.len());
+        let external_len = self.filtered_external_indices(external).len();
+        clamp_task_window_visible(
+            &mut self.external_window,
+            external_len,
+            crate::ui::main_content::lx::task::LIST_MAX_SEARCH,
+        );
     }
 
     /// 按指定入口的 Tab 集合轮转（`Hybrid` 4 项，其余 3 项）。
@@ -641,7 +539,8 @@ impl TaskPage {
         self.agent_edit = None;
         self.agents_search.clear();
         self.agents_loading = false;
-        self.external_models = None;
+        self.external_search.clear();
+        self.external_edit = None;
         clamp_task_window(&mut self.window, self.processes.len());
         true
     }
@@ -661,8 +560,8 @@ impl TaskPage {
         if len == 0 {
             return false;
         }
-        let visible = if self.tab == TaskTab::Agents {
-            crate::ui::main_content::lx::task::LIST_MAX - 1
+        let visible = if matches!(self.tab, TaskTab::Agents | TaskTab::External) {
+            crate::ui::main_content::lx::task::LIST_MAX_SEARCH
         } else {
             crate::ui::main_content::lx::task::LIST_MAX
         };

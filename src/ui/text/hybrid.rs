@@ -21,7 +21,8 @@ pub fn mention_external_missing_detail(id: &str) -> String {
 pub const LX_TASK_TAB_EXTERNAL: &str = "External";
 pub const LX_TASK_EXTERNAL_EMPTY: &str = "no external agents in this session";
 pub const LX_TASK_EXTERNAL_NO_OUTPUT: &str = "Waiting for output...";
-pub const LX_TASK_HINTS_EXTERNAL: &str = "[↑/↓] select  [←/→] tab  [m] model  [x] stop  [esc] back";
+pub const LX_TASK_HINTS_EXTERNAL: &str =
+    "[↑/↓] select  [tab] filter  [⇧↵] enter  [^d] stop  [←/→] tabs  [esc] close";
 pub const LX_TASK_HINTS_EXTERNAL_ITEMS: [super::Hint; 5] = [
     super::hint("select", "↑/↓"),
     super::hint("tab", "←/→"),
@@ -29,19 +30,19 @@ pub const LX_TASK_HINTS_EXTERNAL_ITEMS: [super::Hint; 5] = [
     super::hint("stop", "x"),
     super::hint("back", "esc"),
 ];
-pub const LX_TASK_EXTERNAL_MODELS_EMPTY: &str = "no matching models";
-pub const LX_TASK_EXTERNAL_MODELS_UNAVAILABLE: &str = "model list unavailable";
-pub const LX_TASK_EXTERNAL_MODEL_SEARCH_PLACEHOLDER: &str = "filter models";
-pub const LX_TASK_HINTS_EXTERNAL_MODEL_ITEMS: [super::Hint; 3] = [
-    super::hint("select", "↑/↓"),
-    super::hint("apply", "enter"),
-    super::hint("cancel", "esc"),
+pub const LX_TASK_EXTERNAL_SEARCH_PLACEHOLDER: &str = "filter external agents";
+pub const LX_TASK_EXTERNAL_SEARCH_EMPTY: &str = "no matching external agents";
+pub const LX_TASK_EXTERNAL_FILTER_EMPTY: &str = "no external agents match this filter";
+pub const LX_TASK_EXTERNAL_INPUT_MARK: &str = "External";
+pub const LX_TASK_EXTERNAL_BUSY: &str = "External agent is still running";
+pub const LX_TASK_HINTS_EXTERNAL_EDIT: [super::Hint; 5] = [
+    super::hint("send", "↵"),
+    super::hint("newline", "⇧↵"),
+    super::hint("commands", "/"),
+    super::hint("stop", "^d"),
+    super::hint("back", "esc"),
 ];
 pub const LX_TASK_SELECTED_EXTERNAL_NOT_RUNNING: &str = "Selected external agent is not active";
-pub const LX_TASK_EXTERNAL_MODELS_UNAVAILABLE_HINT: &str =
-    "This external agent did not report model options";
-pub const LX_TASK_EXTERNAL_MODEL_APPLY_HINT: &str =
-    "Use hybrid_agent(action=\"set_model\") to switch models";
 
 /// Toast shown when stopping an external agent from `TaskPage::External`.
 pub fn stopping_external_agent(name: &str) -> String {
@@ -62,3 +63,4 @@ pub const VERB_TOOL_HYBRID_SET_MODEL: &str = "Set model";
 pub const VERB_TOOL_HYBRID_CLOSE: &str = "Close external";
 pub const VERB_TOOL_HYBRID_LIST: &str = "List external";
 pub const VERB_TOOL_HYBRID_GENERIC: &str = "External agent";
+pub const VERB_EXTERNAL_TOOL: &str = "External tool";

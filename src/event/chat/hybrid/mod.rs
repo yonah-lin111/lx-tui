@@ -14,6 +14,8 @@ pub(crate) mod spawn_resume;
 pub(crate) mod stream;
 pub(crate) mod wait;
 
+pub(crate) use lifecycle::handle_send_external_agent_prompt;
+
 #[cfg(test)]
 mod tests;
 
@@ -173,7 +175,7 @@ impl ExternalRunHandle {
             live_activity: self.live_activity.clone(),
             last_report: self.last_report.clone(),
             error_message: self.error_message.clone(),
-            transcript: self.transcript.clone(),
+            chat: crate::app::state::external_chat(&self.agent_id, &self.transcript, self.status),
             available_models: self.available_models.clone(),
         }
     }

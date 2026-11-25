@@ -49,9 +49,9 @@ pub use btw::{BtwTargetView, BtwThreadState, LxBtw};
 pub use chat::SHELL_SLOT;
 pub use chat::{
     AskAnsweredView, AskDetailView, AssistantStepView, CardSection, CardTarget, ChatMessageView,
-    ChatPartView, CommandView, DiffHunkView, DiffLineView, FileChangeView, FileDiffDetailView,
-    FileDiffView, FrozenModel, GeneratedImageOriginal, HybridToolDetailView, InputHintLevel,
-    InteractionAction, LxChat, McpDetailView, McpImageView, ModelsSnapshot,
+    ChatPartView, CommandView, DiffHunkView, DiffLineView, ExternalToolDetailView, FileChangeView,
+    FileDiffDetailView, FileDiffView, FrozenModel, GeneratedImageOriginal, HybridToolDetailView,
+    InputHintLevel, InteractionAction, LxChat, McpDetailView, McpImageView, ModelsSnapshot,
     OriginalImageDownloadState, PendingShell, PlanSnapshotView, PlanStepView,
     ProcessInteractionView, ProcessStateView, QueuedSubmission, RequestKey, RequestState,
     RetryStatus, SearchDetailView, SearchMatchView, SubagentDetailView, ToolCallView,
@@ -65,7 +65,9 @@ pub use connect::{
 pub use detail::{
     DetailRewindExecution, DetailRewindKind, DetailRewindPlan, DetailRewindState, DetailTarget,
 };
-pub use hybrid::{ExternalAgentMentionEntry, ExternalAgentRunView, ExternalAgentsState};
+pub use hybrid::{
+    ExternalAgentMentionEntry, ExternalAgentRunView, ExternalAgentsState, external_chat,
+};
 pub use mcp::{McpCatalogEntry, McpPanel, McpPanelEntry, McpRuntimeState, McpServerState};
 pub use mention::{
     ExternalMentionCandidate, LxMention, LxMentionView, SubagentMentionItem,
@@ -92,7 +94,7 @@ pub use slash::{
     permission_candidates,
 };
 pub use stop::{StopAction, StopAvailability, StopPanel};
-pub use task::{AgentFilter, ExternalModelPicker, ProcessEntry, TaskPage, TaskTab};
+pub use task::{AgentFilter, ProcessEntry, TaskPage, TaskTab};
 pub use web::{
     AI_WEB_DEEPSEEK_SESSION_PREFIX, AI_WEB_GEMINI_SESSION_PREFIX, AI_WEB_GROK_SESSION_PREFIX,
     AI_WEB_SESSION_PREFIX, AiWebConfig, AiWebSite, DeepseekThinkingMode, GeminiThinkingLevel,
@@ -205,6 +207,12 @@ pub struct Lx {
     pub agents: AgentsState,
     /// 本窗格会话管理的外部 ACP Agent 运行视图（仅 Hybrid 会话使用）。
     pub external_agents: ExternalAgentsState,
+    /// External 详情追问 composer（同一时间只编辑一个实例）。
+    pub external_composer: Option<DetailComposer>,
+    /// 当前 composer 对应的实例 ID；切换实例时清空旧草稿。
+    pub external_composer_agent: Option<String>,
+    /// `@` External 二级模型选择后待派发的实时切换 `(agent_id, model)`。
+    pub pending_external_model: Option<(String, String)>,
     /// 最新轮次撤销：待命、目标选择、动作面板与执行中。
     pub rewind: LxRewind,
     /// 详情（Agents / BTW）撤销的待确认计划与执行中状态。
@@ -372,6 +380,9 @@ impl Lx {
             chat: LxChat::new(),
             agents: AgentsState::default(),
             external_agents: ExternalAgentsState::default(),
+            external_composer: None,
+            external_composer_agent: None,
+            pending_external_model: None,
             rewind: LxRewind::default(),
             detail_rewind: DetailRewindState::default(),
             compact: LxCompact::default(),
@@ -441,6 +452,11 @@ impl Lx {
     /// 清空外部 ACP Agent 展示态（会话切换/新建/切入口时随会话一起复位）。
     pub fn clear_external_agents(&mut self) {
         self.external_agents.clear();
+        self.external_composer = None;
+        self.external_composer_agent = None;
+        if let Some(page) = self.task.as_mut() {
+            page.external_edit = None;
+        }
         self.sync_mention_external_runs();
     }
 
@@ -547,6 +563,11 @@ impl Lx {
         {
             return composer.editor();
         }
+        if self.external_editing()
+            && let Some(composer) = self.external_composer.as_ref()
+        {
+            return composer.editor();
+        }
         self
     }
 
@@ -585,6 +606,23 @@ impl Lx {
                 .is_some_and(|page| page.agent_edit.is_some())
     }
 
+    /// External 页签是否处于编辑态。
+    pub fn external_editing(&self) -> bool {
+        self.is_external_tab()
+            && self
+                .task
+                .as_ref()
+                .is_some_and(|page| page.external_edit.is_some())
+    }
+
+    /// 当前正在编辑的外部实例 `agent_id`。
+    pub fn external_edit_id(&self) -> Option<&str> {
+        self.task
+            .as_ref()
+            .filter(|page| page.tab == task::TaskTab::External)
+            .and_then(|page| page.external_edit.as_deref())
+    }
+
     /// 当前正在编辑的 agent_id。
     pub fn agent_edit_id(&self) -> Option<&str> {
         self.task
@@ -603,6 +641,11 @@ impl Lx {
         if self.agents_editing()
             && let Some(agent_id) = self.agent_edit_id().map(str::to_string)
             && let Some(composer) = self.agents.composer_mut(&agent_id)
+        {
+            return f(composer.editor_mut());
+        }
+        if self.external_editing()
+            && let Some(composer) = self.external_composer.as_mut()
         {
             return f(composer.editor_mut());
         }

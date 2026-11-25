@@ -1,5 +1,10 @@
 //! Hybrid 外部 ACP Agent 展示状态（纯内存，事件层投递更新，渲染层只读）。
 
+use crate::app::state::{
+    AssistantStepView, ChatMessageView, ChatPartView, ExternalToolDetailView, LxChat, ToolCallView,
+    ToolDetailView, ToolStatus,
+};
+use crate::chat::events::PartKind;
 use crate::chat::hybrid::{AcpModelOption, ExternalAgentStatus, ExternalTranscriptItem};
 use crate::db::chat::ExternalRunRecord;
 
@@ -18,7 +23,7 @@ pub(crate) fn short_agent_id(agent_id: &str) -> &str {
 }
 
 /// 单个外部 ACP Agent 实例的运行视图。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ExternalAgentRunView {
     pub agent_id: String,
     pub provider: String,
@@ -32,10 +37,37 @@ pub struct ExternalAgentRunView {
     pub live_activity: Option<String>,
     pub last_report: Option<String>,
     pub error_message: Option<String>,
-    pub transcript: Vec<ExternalTranscriptItem>,
+    /// 由 transcript 合成的历史视图：与主历史共用渲染、折叠与量行。
+    pub chat: LxChat,
     /// 外部 Agent 上报的可选模型列表（模型选择器数据源）。
     pub available_models: Vec<AcpModelOption>,
 }
+
+impl PartialEq for ExternalAgentRunView {
+    fn eq(&self, other: &Self) -> bool {
+        self.agent_id == other.agent_id
+            && self.provider == other.provider
+            && self.acp_session_id == other.acp_session_id
+            && self.title == other.title
+            && self.cwd == other.cwd
+            && self.model == other.model
+            && self.status == other.status
+            && self.started_at_ms == other.started_at_ms
+            && self.completed_at_ms == other.completed_at_ms
+            && self.live_activity == other.live_activity
+            && self.last_report == other.last_report
+            && self.error_message == other.error_message
+            && self.available_models == other.available_models
+            && self.chat.messages == other.chat.messages
+            && self.chat.detail_expanded == other.chat.detail_expanded
+            && self.chat.thinking_toggled == other.chat.thinking_toggled
+            && self.chat.expanded_user_messages == other.chat.expanded_user_messages
+            && self.chat.status.streaming == other.chat.status.streaming
+            && self.chat.loading_frame == other.chat.loading_frame
+    }
+}
+
+impl Eq for ExternalAgentRunView {}
 
 impl ExternalAgentRunView {
     /// 由 SQLite 持久化记录构建内存展示视图（启动恢复或历史加载时调用）。
@@ -58,9 +90,22 @@ impl ExternalAgentRunView {
             live_activity: None,
             last_report: record.last_report.clone(),
             error_message: record.error_message.clone(),
-            transcript,
+            chat: external_chat(&record.agent_id, &transcript, status),
             available_models: Vec::new(),
         }
+    }
+
+    /// 替换原始 ACP transcript 并重建历史视图；保留已有折叠状态。
+    pub fn set_transcript(&mut self, transcript: &[ExternalTranscriptItem]) {
+        let folds = (
+            std::mem::take(&mut self.chat.detail_expanded),
+            std::mem::take(&mut self.chat.thinking_toggled),
+            std::mem::take(&mut self.chat.expanded_user_messages),
+        );
+        self.chat = external_chat(&self.agent_id, transcript, self.status);
+        self.chat.detail_expanded = folds.0;
+        self.chat.thinking_toggled = folds.1;
+        self.chat.expanded_user_messages = folds.2;
     }
 
     /// 是否正在执行轮次。
@@ -96,8 +141,216 @@ impl ExternalAgentRunView {
             provider: self.provider.clone(),
             title: self.title.clone(),
             status: self.status,
+            model: self.model.clone(),
+            available_models: self.available_models.clone(),
         }
     }
+}
+
+/// 把 ACP transcript 合成为主历史可渲染的消息时间线。
+///
+/// 每个 `User` 项开启新一轮；其后的 `Thought` / `Text` / `ToolCall` / `Notice`
+/// 进入同一 assistant 消息。消息 ID 只依赖 `agent_id + turn`，transcript 追加时
+/// 折叠状态（按 message_id / call_id 记录）不会失效。
+pub fn external_chat(
+    agent_id: &str,
+    transcript: &[ExternalTranscriptItem],
+    status: ExternalAgentStatus,
+) -> LxChat {
+    let mut chat = LxChat::new();
+    let running = status.is_running();
+    let mut turn: i64 = 0;
+    let mut users: usize = 0;
+
+    for (item_index, item) in transcript.iter().enumerate() {
+        let is_last = item_index.saturating_add(1) == transcript.len();
+        match item {
+            ExternalTranscriptItem::User { text } => {
+                if users > 0 {
+                    turn = turn.saturating_add(1);
+                }
+                users = users.saturating_add(1);
+                let id = format!("ext:{agent_id}:u:{turn}");
+                chat.messages.push(external_message(
+                    id,
+                    "user",
+                    "complete",
+                    turn,
+                    vec![external_text_step(text)],
+                ));
+            }
+            ExternalTranscriptItem::Thought { text } => {
+                let index =
+                    ensure_external_assistant(&mut chat, agent_id, turn, !is_last || !running);
+                let completed = (!is_last || !running).then_some(0);
+                let mut part = external_text_step(text);
+                if let AssistantStepView::Part { part: view, .. } = &mut part {
+                    view.kind = PartKind::Reasoning;
+                    view.completed_at_ms = completed;
+                }
+                push_external_step(&mut chat, index, part);
+            }
+            ExternalTranscriptItem::Text { text } => {
+                let index = ensure_external_assistant(&mut chat, agent_id, turn, false);
+                push_external_step(&mut chat, index, external_text_step(text));
+            }
+            ExternalTranscriptItem::ToolCall {
+                tool_call_id,
+                title,
+                kind,
+                status,
+                output,
+            } => {
+                let index = ensure_external_assistant(&mut chat, agent_id, turn, false);
+                push_external_step(
+                    &mut chat,
+                    index,
+                    AssistantStepView::Tool {
+                        position: 0,
+                        call: external_tool_call(
+                            tool_call_id,
+                            title,
+                            kind.as_deref(),
+                            status,
+                            output.as_deref(),
+                        ),
+                    },
+                );
+            }
+            ExternalTranscriptItem::Notice { text } => {
+                let index = ensure_external_assistant(&mut chat, agent_id, turn, false);
+                push_external_step(&mut chat, index, external_text_step(text));
+            }
+        }
+    }
+
+    // 最后一条 assistant 仍在运行则保持 streaming，其余一律完成。
+    let last_assistant = chat
+        .messages
+        .iter()
+        .rposition(|message| message.role == "assistant");
+    for (index, message) in chat.messages.iter_mut().enumerate() {
+        if message.role == "assistant" {
+            message.status = if running && Some(index) == last_assistant {
+                "streaming".to_string()
+            } else {
+                "complete".to_string()
+            };
+        }
+    }
+    chat.status.streaming = running;
+    chat.follow_bottom = true;
+    chat
+}
+
+fn ensure_external_assistant(
+    chat: &mut LxChat,
+    agent_id: &str,
+    turn: i64,
+    _completed: bool,
+) -> usize {
+    if let Some(index) = chat
+        .messages
+        .iter()
+        .rposition(|message| message.role == "assistant")
+        .filter(|index| {
+            chat.messages
+                .get(*index)
+                .is_some_and(|m| m.turn_index == turn)
+        })
+    {
+        return index;
+    }
+    let id = format!("ext:{agent_id}:a:{turn}");
+    chat.messages.push(external_message(
+        id,
+        "assistant",
+        "complete",
+        turn,
+        Vec::new(),
+    ));
+    chat.messages.len().saturating_sub(1)
+}
+
+fn push_external_step(chat: &mut LxChat, message_index: usize, mut step: AssistantStepView) {
+    let Some(message) = chat.messages.get_mut(message_index) else {
+        return;
+    };
+    let position = message.next_position();
+    match &mut step {
+        AssistantStepView::Part { position: slot, .. }
+        | AssistantStepView::Tool { position: slot, .. } => *slot = position,
+    }
+    message.steps.push(step);
+}
+
+fn external_message(
+    id: String,
+    role: &str,
+    status: &str,
+    turn: i64,
+    steps: Vec<AssistantStepView>,
+) -> ChatMessageView {
+    ChatMessageView {
+        id,
+        sequence: turn.saturating_mul(2),
+        kind: "chat".to_string(),
+        role: role.to_string(),
+        status: status.to_string(),
+        turn_index: turn,
+        shell: None,
+        steps,
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        turn_output_tokens: None,
+        decode_ms: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_context: None,
+    }
+}
+
+fn external_text_step(text: &str) -> AssistantStepView {
+    AssistantStepView::Part {
+        position: 0,
+        part: ChatPartView {
+            kind: PartKind::Text,
+            content: text.to_string(),
+            provider_metadata_json: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        },
+    }
+}
+
+fn external_tool_call(
+    tool_call_id: &str,
+    title: &str,
+    kind: Option<&str>,
+    status: &str,
+    output: Option<&str>,
+) -> ToolCallView {
+    let mut call = ToolCallView::new(tool_call_id.to_string(), "external_tool", 0);
+    call.status = match status.trim() {
+        "pending" => ToolStatus::Pending,
+        "running" | "in_progress" => ToolStatus::Running,
+        "failed" => ToolStatus::Failed,
+        "cancelled" | "canceled" => ToolStatus::Cancelled,
+        "interrupted" => ToolStatus::Interrupted,
+        _ => ToolStatus::Completed,
+    };
+    call.detail = Some(Box::new(ToolDetailView::External(ExternalToolDetailView {
+        title: title.to_string(),
+        kind: kind.map(str::to_string),
+        status: status.to_string(),
+        output: output.map(str::to_string),
+    })));
+    call
 }
 
 /// `@` 面板 `External` Tab 使用的活跃外部实例轻量快照。
@@ -107,6 +360,10 @@ pub struct ExternalAgentMentionEntry {
     pub provider: String,
     pub title: String,
     pub status: ExternalAgentStatus,
+    /// 当前模型值（模型二级面板的圆点标记）。
+    pub model: Option<String>,
+    /// ACP 上报的模型列表（空表示未上报）。
+    pub available_models: Vec<AcpModelOption>,
 }
 
 impl ExternalAgentMentionEntry {
@@ -156,11 +413,45 @@ impl ExternalAgentsState {
             if run.available_models.is_empty() && !existing.available_models.is_empty() {
                 run.available_models = std::mem::take(&mut existing.available_models);
             }
+            // transcript 重建会生成全新的 LxChat；折叠状态按稳定 message_id/call_id
+            // 留在旧 chat 里，必须迁回，否则每次流式增量都会把用户展开的卡片收起。
+            run.chat.detail_expanded = std::mem::take(&mut existing.chat.detail_expanded);
+            run.chat.thinking_toggled = std::mem::take(&mut existing.chat.thinking_toggled);
+            run.chat.expanded_user_messages =
+                std::mem::take(&mut existing.chat.expanded_user_messages);
+            run.chat.report_expand_steps = std::mem::take(&mut existing.chat.report_expand_steps);
             *existing = run;
         } else {
             self.runs.push(run);
         }
         self.cards_dirty = true;
+    }
+
+    /// 按状态筛选与查询词过滤后的真实下标序列。
+    pub fn visible_indices(
+        &self,
+        filter: crate::app::state::AgentFilter,
+        query: &str,
+    ) -> Vec<usize> {
+        let query = query.trim().to_lowercase();
+        self.runs
+            .iter()
+            .enumerate()
+            .filter(|(_, run)| {
+                filter.matches_external(run.status)
+                    && (query.is_empty()
+                        || run.agent_id.to_lowercase().contains(&query)
+                        || run.short_id().to_lowercase().contains(&query)
+                        || run.provider.to_lowercase().contains(&query)
+                        || run.title.to_lowercase().contains(&query)
+                        || run.status.as_str().contains(&query)
+                        || run
+                            .model
+                            .as_deref()
+                            .is_some_and(|model| model.to_lowercase().contains(&query)))
+            })
+            .map(|(index, _)| index)
+            .collect()
     }
 
     /// 当前正在执行轮次的外部实例数量。

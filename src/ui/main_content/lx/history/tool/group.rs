@@ -55,6 +55,7 @@ pub(crate) fn group_mode(call: &ToolCallView) -> GroupMode {
 /// `ask` 是阻塞交互；`wait_agent` 每次等待的目标集合独立，合并会丢失“等了谁”的语义。
 pub(crate) fn is_groupable(call: &ToolCallView) -> bool {
     !(matches!(call.name.as_str(), "ask" | "wait_agent")
+        || matches!(call.detail.as_deref(), Some(ToolDetailView::External(_)))
         || (call.name == crate::chat::hybrid::HYBRID_TOOL_NAME
             && super::hybrid::action_of(call).as_deref() == Some("wait")))
 }
@@ -75,6 +76,7 @@ pub(crate) fn display_verb(call: &ToolCallView) -> String {
         Some(ToolDetailView::Search(_)) => text::agent::VERB_TOOL_SEARCH.to_string(),
         Some(ToolDetailView::Subagent(_)) => super::subagent::verb(&call.name).to_string(),
         Some(ToolDetailView::Hybrid(_)) => super::hybrid::verb_for_call(call).to_string(),
+        Some(ToolDetailView::External(_)) => text::VERB_EXTERNAL_TOOL.to_string(),
         Some(ToolDetailView::Mcp(_)) => text::agent::VERB_MCP.to_string(),
         Some(ToolDetailView::WebSearch(_)) => text::agent::VERB_TOOL_WEB_SEARCH.to_string(),
         Some(ToolDetailView::File(_)) if super::file_diff::is_card(call) => {
@@ -301,6 +303,20 @@ pub(crate) fn draw_body_animated(
         }
         Some(ToolDetailView::Search(view)) => {
             super::search::draw_body(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                view,
+                loading_frame,
+                folds.body,
+                animating,
+                last,
+            );
+        }
+        Some(ToolDetailView::External(view)) => {
+            super::external::draw_body(
                 grid,
                 rect,
                 scroll,

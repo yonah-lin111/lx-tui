@@ -6,7 +6,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::*;
 use crate::app::state::{ExternalAgentRunView, LxEntry, TaskPage, TaskTab};
-use crate::chat::hybrid::{AcpModelOption, ExternalAgentStatus, ExternalTranscriptItem};
+use crate::chat::hybrid::{ExternalAgentStatus, ExternalTranscriptItem};
 use crate::ui::main_content::lx::{Grid, history, history_hit, selection};
 use crate::ui::{style, text};
 
@@ -30,7 +30,7 @@ fn external_run(
         live_activity: None,
         last_report: None,
         error_message: None,
-        transcript: Vec::new(),
+        chat: crate::app::state::LxChat::new(),
         available_models: Vec::new(),
     }
 }
@@ -38,7 +38,8 @@ fn external_run(
 fn draw_detail_lines(width: u16, height: u16, lx: &Lx) -> Vec<String> {
     let rect = Rect::new(0, 0, width, height);
     let mut grid = Grid::new(rect);
-    super::external::draw_detail(&mut grid, rect, lx);
+    let mut cache = history::PaneCache::default();
+    super::external::draw_detail(&mut grid, rect, lx, &mut cache);
     (rect.y..rect.bottom())
         .map(|y| (rect.x..rect.right()).map(|x| grid.cell(x, y).ch).collect())
         .collect()
@@ -135,7 +136,7 @@ fn external_tab_renders_upper_transcript_items_and_lower_run_list() {
         ExternalAgentStatus::Running,
         10_000,
     );
-    run.transcript = vec![
+    run.set_transcript(&[
         ExternalTranscriptItem::User {
             text: "Please inspect src/auth.rs".into(),
         },
@@ -155,7 +156,7 @@ fn external_tab_renders_upper_transcript_items_and_lower_run_list() {
         ExternalTranscriptItem::Notice {
             text: "Waiting for workspace write approval".into(),
         },
-    ];
+    ]);
     lx.external_agents.runs.push(run);
     lx.external_agents.selected_id = Some("ext_abcdef1234567890".into());
     lx.task = Some(TaskPage {
@@ -174,14 +175,15 @@ fn external_tab_renders_upper_transcript_items_and_lower_run_list() {
     assert!(!detail_text.contains("[opencode]"));
     let thought = detail_lines
         .iter()
-        .position(|line| line.starts_with("● Thought"))
+        .position(|line| line.trim_end() == "● Thought")
         .expect("thought header");
+    // 已完成的思考块默认折叠，与主历史一致；展开态才显示 5 列树体正文。
     assert!(
-        detail_lines[thought + 1].starts_with("  └─ Checking token verification path"),
-        "thought body tree prefix: {:?}",
+        !detail_lines[thought + 1].contains("Checking token verification path"),
+        "completed thought must start collapsed: {:?}",
         detail_lines[thought + 1]
     );
-    assert!(detail_text.contains("■ read src/auth.rs (completed)"));
+    assert!(detail_text.contains("■ read src/auth.rs"));
     let tool_body = detail_lines
         .iter()
         .position(|line| line.contains("fn verify() -> bool { true }"))
@@ -235,6 +237,10 @@ fn external_tab_renders_upper_transcript_items_and_lower_run_list() {
     assert!(
         list_text.contains("32s"),
         "age_label missing in list: {list_text}"
+    );
+    assert!(
+        list_text.contains("running"),
+        "status label missing in list: {list_text}"
     );
 
     let footer = &page_lines[page_lines.len() - 2];
@@ -293,7 +299,7 @@ fn running_external_without_transcript_shows_waiting_for_output() {
     assert!(!detail_text.contains("[opencode]"));
     assert!(!detail_text.contains("ext_wait"));
     assert_eq!(
-        first_non_empty(&detail_lines).as_deref(),
+        first_non_empty(&detail_lines).as_deref().map(str::trim),
         Some(text::LX_TASK_EXTERNAL_NO_OUTPUT)
     );
 }
@@ -364,7 +370,7 @@ fn row_at_maps_clicked_row_accurately_with_scroll_offset() {
 
     let panel_rect = Rect::new(0, 10, 70, 8);
     let rows_rect = list_rows_rect(panel_rect, TaskTab::External);
-    assert_eq!(rows_rect.height, 6);
+    assert_eq!(rows_rect.height, LIST_MAX_SEARCH as u16);
 
     // Without scroll offset: row 0 -> index 0, row 3 -> index 3.
     let page = lx.task.as_ref().expect("task");
@@ -383,14 +389,14 @@ fn row_at_maps_clicked_row_accurately_with_scroll_offset() {
 
     // Scroll list viewport to offset 3: first visible row maps to index 3, row 5 maps to index 8.
     let page = lx.task.as_mut().expect("task");
-    assert!(page.scroll_external_window(3, LIST_MAX, lx.external_agents.runs.len()));
+    assert!(page.scroll_external_window(3, LIST_MAX_SEARCH, lx.external_agents.runs.len()));
     assert_eq!(
         super::external::row_at(rows_rect, page, &lx.external_agents, 5, rows_rect.y),
         Some(3)
     );
     assert_eq!(
-        super::external::row_at(rows_rect, page, &lx.external_agents, 5, rows_rect.y + 5),
-        Some(8)
+        super::external::row_at(rows_rect, page, &lx.external_agents, 5, rows_rect.y + 4),
+        Some(7)
     );
     assert_eq!(
         hit(panel_rect, &lx, 5, rows_rect.y + 1),
@@ -415,12 +421,12 @@ fn external_detail_scroll_and_scrollbar_handle_overflow() {
         ExternalAgentStatus::Idle,
         0,
     );
-    run.transcript.push(ExternalTranscriptItem::Text {
+    run.set_transcript(&[ExternalTranscriptItem::Text {
         text: (0..30)
             .map(|i| format!("Line {i:02} of output"))
             .collect::<Vec<_>>()
             .join("\n"),
-    });
+    }]);
     lx.external_agents.runs.push(run);
     lx.task = Some(TaskPage {
         tab: TaskTab::External,
@@ -430,7 +436,9 @@ fn external_detail_scroll_and_scrollbar_handle_overflow() {
     });
 
     let rect = Rect::new(0, 0, 60, 8);
-    let bar = super::external::detail_scrollbar(rect, &lx).expect("detail scrollbar on overflow");
+    let mut cache = history::PaneCache::default();
+    let bar = super::external::detail_scrollbar(rect, &lx, &mut cache)
+        .expect("detail scrollbar on overflow");
     assert!(bar.total > bar.visible);
 
     let lines = draw_detail_lines(60, 8, &lx);
@@ -497,9 +505,9 @@ fn external_selection_and_hit_do_not_panic() {
         ExternalAgentStatus::Completed,
         0,
     );
-    run.transcript.push(ExternalTranscriptItem::Text {
+    run.set_transcript(&[ExternalTranscriptItem::Text {
         text: "alpha beta gamma".into(),
-    });
+    }]);
     lx.external_agents.runs.push(run);
     lx.task = Some(TaskPage {
         tab: TaskTab::External,
@@ -521,78 +529,6 @@ fn external_selection_and_hit_do_not_panic() {
 }
 
 #[test]
-fn external_model_picker_renders_filter_and_rows_and_hit_maps_filtered_position() {
-    let mut lx = Lx::new();
-    lx.entry = LxEntry::Hybrid;
-    let mut run = external_run(
-        "ext_models",
-        "opencode",
-        "Model switch",
-        ExternalAgentStatus::Running,
-        10,
-    );
-    run.model = Some("provider/model-a".into());
-    run.available_models = vec![
-        AcpModelOption {
-            value: "provider/model-a".into(),
-            name: "Model A".into(),
-            description: Some("fast".into()),
-        },
-        AcpModelOption {
-            value: "provider/model-b".into(),
-            name: "Model B".into(),
-            description: Some("smart".into()),
-        },
-        AcpModelOption {
-            value: "provider/model-c".into(),
-            name: "Model C".into(),
-            description: None,
-        },
-    ];
-    let mut page = TaskPage {
-        tab: TaskTab::External,
-        ..TaskPage::default()
-    };
-    assert!(page.open_external_models(&run));
-    lx.external_agents.runs.push(run);
-    lx.external_agents.selected_id = Some("ext_models".into());
-    lx.task = Some(page);
-
-    let panel = Rect::new(0, 4, 80, 14);
-    let lines = render_lines(&lx, 80, 24);
-    let rendered = lines.join("\n");
-    assert!(rendered.contains("filter models"), "{rendered}");
-    assert!(rendered.contains("Model A"), "{rendered}");
-    assert!(rendered.contains("Model B"), "{rendered}");
-    assert!(rendered.contains("Model C"), "{rendered}");
-
-    let rows = list_rows_rect(panel, TaskTab::External);
-    let first_model_y = rows.y.saturating_add(1);
-    assert_eq!(
-        hit(panel, &lx, 8, first_model_y),
-        Some(TaskHit::ExternalModel(0))
-    );
-    assert_eq!(
-        hit(panel, &lx, 8, first_model_y.saturating_add(1)),
-        Some(TaskHit::ExternalModel(1))
-    );
-
-    // Filter to Model C: the single row still maps to filtered position 0.
-    let picker = lx
-        .task
-        .as_mut()
-        .and_then(|page| page.external_models.as_mut())
-        .expect("picker");
-    picker.filter.insert_char('C');
-    picker.reset_window();
-    assert_eq!(
-        hit(panel, &lx, 8, first_model_y),
-        Some(TaskHit::ExternalModel(0))
-    );
-    assert_eq!(hit(panel, &lx, 8, first_model_y.saturating_add(1)), None);
-}
-
-#[test]
 fn external_detail_follows_bottom_and_resets_when_switching_runs() {
     let mut lx = Lx::new();
     lx.entry = LxEntry::Hybrid;
@@ -603,12 +539,12 @@ fn external_detail_follows_bottom_and_resets_when_switching_runs() {
         ExternalAgentStatus::Idle,
         0,
     );
-    long.transcript.push(ExternalTranscriptItem::Text {
+    long.set_transcript(&[ExternalTranscriptItem::Text {
         text: (0..30)
             .map(|i| format!("Line {i:02} of output"))
             .collect::<Vec<_>>()
             .join("\n"),
-    });
+    }]);
     let other = external_run(
         "ext_other",
         "opencode",
@@ -642,7 +578,8 @@ fn external_detail_follows_bottom_and_resets_when_switching_runs() {
     assert!(!joined.contains("Line 29"));
 
     // 滚到底部：跟随自动恢复。
-    let total = super::external::measure_detail(59, &lx);
+    let mut cache = history::PaneCache::default();
+    let (_visible, total) = super::external::detail_rows(Rect::new(0, 0, 60, 8), &lx, &mut cache);
     let max = total.saturating_sub(8);
     let page = lx.task.as_mut().expect("task");
     assert!(page.set_external_detail_scroll(max, max));
@@ -700,12 +637,29 @@ fn external_list_uses_fixed_columns_and_right_aligned_age() {
     // 身份列固定在状态标记之后（0 列标记 + 2 列状态标记）。
     assert_eq!(char_col(&rows[0], "ext_a"), Some(4));
     assert_eq!(char_col(&rows[1], "ext_longer_i"), Some(4));
-    // provider 与标题在所有行同一起点。
-    let provider_cols: Vec<usize> = rows
+    // 状态、时长、标题在所有行同一起点（与 Agents 固定列同口径）。
+    let status_cols: Vec<usize> = rows
         .iter()
-        .map(|row| char_col(row, "[").unwrap_or_else(|| panic!("provider column missing: {row}")))
+        .map(|row| {
+            let needle = if row.contains("ext_a") {
+                "completed"
+            } else {
+                "running"
+            };
+            char_col(row, needle).unwrap_or_else(|| panic!("status column missing: {row}"))
+        })
         .collect();
-    assert_eq!(provider_cols[0], provider_cols[1]);
+    assert_eq!(status_cols[0], status_cols[1]);
+    let age_ends: Vec<usize> = rows
+        .iter()
+        .map(|row| {
+            let needle = if row.contains("ext_a") { "45s" } else { "2s" };
+            let start =
+                char_col(row, needle).unwrap_or_else(|| panic!("age column missing: {row}"));
+            start + needle.chars().count()
+        })
+        .collect();
+    assert_eq!(age_ends[0], age_ends[1]);
     let title_cols: Vec<usize> = rows
         .iter()
         .map(|row| {
@@ -718,17 +672,8 @@ fn external_list_uses_fixed_columns_and_right_aligned_age() {
         })
         .collect();
     assert_eq!(title_cols[0], title_cols[1]);
-    // 时长右对齐到行尾。
-    for (row, age) in rows.iter().zip(["45s", "2s"]) {
-        let start = char_col(row, age).unwrap_or_else(|| panic!("age missing: {row}"));
-        assert_eq!(
-            start + age.chars().count(),
-            70,
-            "age not right aligned: {row}"
-        );
-    }
 
-    // 窄窗格：先丢标题，再丢 provider，身份与状态始终保留。
+    // 窄窗格：标题、状态整列丢弃，身份按可用宽度省略。
     let narrow = Rect::new(0, 0, 14, 2);
     let mut grid = Grid::new(narrow);
     super::external::draw_list(&mut grid, narrow, page, &lx.external_agents, 0);
@@ -736,6 +681,54 @@ fn external_list_uses_fixed_columns_and_right_aligned_age() {
         .map(|y| (0..14).map(|x| grid.cell(x, y).ch).collect())
         .collect();
     assert!(rows[0].contains("ext_a") || rows[0].contains('…'));
-    assert!(!rows.iter().any(|row| row.contains('[')));
     assert!(!rows[0].contains("Alpha"));
+    assert!(!rows[0].contains("completed"));
+}
+
+#[test]
+fn external_detail_tool_header_exposes_a_click_target() {
+    let mut lx = Lx::new();
+    lx.entry = LxEntry::Hybrid;
+    let mut run = external_run(
+        "ext_click",
+        "opencode",
+        "Click fold",
+        ExternalAgentStatus::Idle,
+        0,
+    );
+    run.set_transcript(&[
+        ExternalTranscriptItem::User { text: "run".into() },
+        ExternalTranscriptItem::ToolCall {
+            tool_call_id: "tc-click".into(),
+            title: "read src/lib.rs".into(),
+            kind: Some("read".into()),
+            status: "completed".into(),
+            output: Some(
+                (0..20)
+                    .map(|index| format!("click output {index}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+        },
+    ]);
+    lx.external_agents.runs.push(run);
+    lx.external_agents.selected_id = Some("ext_click".into());
+    lx.task = Some(TaskPage {
+        tab: TaskTab::External,
+        ..TaskPage::default()
+    });
+
+    let area = Rect::new(0, 0, 80, 24);
+    let lines = render_lines(&lx, 80, 24);
+    let y = lines
+        .iter()
+        .position(|line| line.contains("read src/lib.rs"))
+        .expect("tool header row") as u16;
+    let mut cache = history::PaneCache::default();
+    let target = history_hit::task_external_card_target_at(area, &lx, 10, y, &mut cache)
+        .expect("tool card click target");
+    assert!(matches!(
+        target,
+        crate::app::state::CardTarget::Tool { call_id, .. } if call_id == "tc-click"
+    ));
 }

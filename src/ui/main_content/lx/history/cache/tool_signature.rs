@@ -82,6 +82,13 @@ pub(super) fn tool_signature(
             hash.write_usize(view.images.len());
             hash.write_usize(view.images_omitted);
         }
+        Some(ToolDetailView::External(view)) => {
+            hash.write_u8(9);
+            hash.write_str(&view.title);
+            hash.write_str(view.kind.as_deref().unwrap_or(""));
+            hash.write_str(&view.status);
+            hash.write_str(view.output.as_deref().unwrap_or(""));
+        }
         Some(ToolDetailView::Subagent(view)) => {
             hash.write_u8(7);
             hash.write_str(view.role.map_or("", |role| role.as_str()));

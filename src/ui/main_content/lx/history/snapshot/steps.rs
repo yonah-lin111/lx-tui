@@ -277,6 +277,17 @@ impl super::Builder<'_> {
                             clickable: true,
                         });
                     }
+                    for (offset, agent_id) in
+                        tool::external_agent_links_with_group(call, self.width, true)
+                    {
+                        self.snapshot.cards.push(CardRegion {
+                            kind: CardKind::ExternalAgentLink { agent_id },
+                            card_start: block_start.saturating_add(offset.saturating_sub(1)),
+                            card_rows: 1,
+                            card_cols: CardCols::Full,
+                            clickable: true,
+                        });
+                    }
                     self.tool_cards(
                         message,
                         call,
@@ -308,6 +319,16 @@ impl super::Builder<'_> {
             for (offset, agent_id) in tool::agent_links(call, self.width) {
                 self.snapshot.cards.push(CardRegion {
                     kind: CardKind::AgentLink { agent_id },
+                    card_start: block_start.saturating_add(offset),
+                    card_rows: 1,
+                    card_cols: CardCols::Full,
+                    clickable: true,
+                });
+            }
+            for (offset, agent_id) in tool::external_agent_links_with_group(call, self.width, false)
+            {
+                self.snapshot.cards.push(CardRegion {
+                    kind: CardKind::ExternalAgentLink { agent_id },
                     card_start: block_start.saturating_add(offset),
                     card_rows: 1,
                     card_cols: CardCols::Full,

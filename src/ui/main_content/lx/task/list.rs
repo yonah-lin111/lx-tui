@@ -12,7 +12,7 @@ use super::{LIST_MAX, LIST_MAX_SEARCH, SEARCH_ROW, TAB_ROW, TOP_BORDER};
 
 /// 列表正文矩形：Processes / External 为 6 行；BTW / Agents 扣掉搜索行后为 5 行。
 pub(crate) fn list_rows_rect(rect: Rect, tab: TaskTab) -> Rect {
-    let has_search = matches!(tab, TaskTab::Agents | TaskTab::Btw);
+    let has_search = matches!(tab, TaskTab::Agents | TaskTab::External | TaskTab::Btw);
     let search = if has_search { SEARCH_ROW } else { 0 };
     let rows = if has_search {
         LIST_MAX_SEARCH
@@ -29,18 +29,9 @@ pub(crate) fn list_rows_rect(rect: Rect, tab: TaskTab) -> Rect {
     Rect::new(rect.x, y, rect.width, height)
 }
 
-/// 当前页面的列表正文矩形：External 模型选择器打开时额外让出一行过滤输入。
+/// 当前页面的列表正文矩形。
 pub(super) fn list_rows_rect_for_page(rect: Rect, page: &TaskPage) -> Rect {
-    let rows = list_rows_rect(rect, page.tab);
-    if page.tab == TaskTab::External && page.external_models.is_some() {
-        Rect {
-            y: rows.y.saturating_add(SEARCH_ROW).min(rect.bottom()),
-            height: rows.height.saturating_sub(SEARCH_ROW),
-            ..rows
-        }
-    } else {
-        rows
-    }
+    list_rows_rect(rect, page.tab)
 }
 
 /// 滚动条槽矩形（最右一列）；宽度不足时 None。
@@ -72,15 +63,9 @@ fn list_metrics(rect: Rect, lx: &Lx) -> (usize, usize, usize) {
             (total, visible, start)
         }
         TaskTab::External => {
-            if let Some(picker) = page.external_models.as_ref() {
-                let filtered = picker.filtered_indices();
-                let start = window_start_at(&picker.window, filtered.len(), visible);
-                (filtered.len(), visible, start)
-            } else {
-                let total = lx.external_agents.runs.len();
-                let start = window_start_at(&page.external_window, total, visible);
-                (total, visible, start)
-            }
+            let total = page.filtered_external_indices(&lx.external_agents).len();
+            let start = window_start_at(&page.external_window, total, visible);
+            (total, visible, start)
         }
         TaskTab::Btw => {
             let total = lx.btw.filtered_qa_indices().len();
@@ -96,7 +81,7 @@ pub(crate) fn list_scrollbar(
     lx: &Lx,
 ) -> Option<crate::ui::widgets::scrollbar::ScrollbarLayout> {
     // 编辑态只画 composer，列表滚动条既不可见也不应参与命中/拖拽。
-    if lx.btw_editing() || lx.agents_editing() {
+    if lx.btw_editing() || lx.agents_editing() || lx.external_editing() {
         return None;
     }
     let page = lx.task.as_ref()?;

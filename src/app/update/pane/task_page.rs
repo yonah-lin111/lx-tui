@@ -23,13 +23,9 @@ fn task_active_len(state: &AppState, pane: PaneId) -> usize {
                 crate::app::state::TaskTab::Agents => {
                     page.agent_visible_indices(&target.lx.agents).len()
                 }
-                crate::app::state::TaskTab::External => {
-                    if page.external_models.is_some() {
-                        page.external_model_len()
-                    } else {
-                        target.lx.external_agents.runs.len()
-                    }
-                }
+                crate::app::state::TaskTab::External => page
+                    .filtered_external_indices(&target.lx.external_agents)
+                    .len(),
                 crate::app::state::TaskTab::Btw => 0,
             })
         })
@@ -494,6 +490,27 @@ pub fn apply_task_paste(state: &mut AppState, pane: PaneId, text: &str) -> bool 
             true
         }
         Some(crate::app::state::TaskTab::External) => {
+            let editing = state
+                .pane_anywhere(pane)
+                .and_then(|target| target.lx.task.as_ref())
+                .and_then(|page| page.external_edit.clone());
+            if editing.is_some() {
+                if text.is_empty() {
+                    return false;
+                }
+                let inserted = state
+                    .pane_mut_anywhere(pane)
+                    .and_then(|target| target.lx.external_composer.as_mut())
+                    .is_some_and(|composer| {
+                        composer.editor_mut().end_history_browse();
+                        composer.editor_mut().insert_str(text);
+                        true
+                    });
+                if inserted {
+                    chat::refresh_slash_panel(state, pane);
+                }
+                return inserted;
+            }
             let single_line: String = text
                 .chars()
                 .map(|ch| if matches!(ch, '\n' | '\r') { ' ' } else { ch })
@@ -507,13 +524,10 @@ pub fn apply_task_paste(state: &mut AppState, pane: PaneId, text: &str) -> bool 
             else {
                 return false;
             };
-            let Some(picker) = page.external_models.as_mut() else {
-                return false;
-            };
             for ch in single_line.chars() {
-                picker.filter.insert_char(ch);
+                page.external_search.insert_char(ch);
             }
-            picker.reset_window();
+            chat::hybrid::sync_external_search_selection(state, pane);
             true
         }
         _ => false,

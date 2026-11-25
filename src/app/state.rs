@@ -40,7 +40,7 @@ pub use lx::{
     ConnectProviderEntry, ConnectStage, DeepseekThinkingMode, DetailRewindExecution,
     DetailRewindKind, DetailRewindPlan, DetailTarget, DiffHunkView, DiffLineView,
     ExternalAgentMentionEntry, ExternalAgentRunView, ExternalAgentsState, ExternalMentionCandidate,
-    ExternalModelPicker, FileChangeView, FileDiffDetailView, FileDiffView, ForkEntry, ForkPanel,
+    ExternalToolDetailView, FileChangeView, FileDiffDetailView, FileDiffView, ForkEntry, ForkPanel,
     FrozenModel, GeminiThinkingLevel, GeminiWebModel, GeneratedImageOriginal, GrokWebModel,
     HistoryEntry, HistoryPanel, HybridToolDetailView, InputHintLevel, InteractionAction, Lx,
     LxChat, LxCompact, LxEntry, LxModelSwitch, LxOpenClawState, LxPermissionSwitch,
@@ -57,7 +57,7 @@ pub use lx::{
     SlashPanel, SnapshotState, StartupCount, StartupCounts, StopAction, StopAvailability,
     StopPanel, SubagentDetailView, SubagentMentionItem, SubagentReportView, SubagentRun,
     SubagentRunMentionEntry, TaskPage, TaskTab, ToolCallView, ToolDetailView, ToolStatus,
-    ToolSummary, UserShellView, WebSearchDetailView, ai_web_remote_session,
+    ToolSummary, UserShellView, WebSearchDetailView, ai_web_remote_session, external_chat,
     format_openclaw_session_id, is_ai_web_session, is_openclaw_session, is_protected_main_session,
     openclaw_session_key, permission_candidates,
 };

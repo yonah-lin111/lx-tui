@@ -236,11 +236,6 @@ pub fn scroll_task_list(state: &mut AppState, pane: PaneId, delta: isize) -> boo
     let Some(page) = target.lx.task.as_mut() else {
         return false;
     };
-    let picker_open =
-        page.tab == crate::app::state::TaskTab::External && page.external_models.is_some();
-    if picker_open {
-        return super::hybrid::scroll_external_model_list(state, pane, delta);
-    }
     match page.tab {
         crate::app::state::TaskTab::Processes => {
             let len = page.processes.len();
@@ -261,8 +256,10 @@ pub fn scroll_task_list(state: &mut AppState, pane: PaneId, delta: isize) -> boo
             crate::app::state::lx::task::scroll_window(&mut page.agents_window, len, delta, visible)
         }
         crate::app::state::TaskTab::External => {
-            let visible = crate::ui::main_content::lx::task::LIST_MAX;
-            let len = target.lx.external_agents.runs.len();
+            let visible = crate::ui::main_content::lx::task::LIST_MAX_SEARCH;
+            let len = page
+                .filtered_external_indices(&target.lx.external_agents)
+                .len();
             page.scroll_external_window(delta, visible, len)
         }
         crate::app::state::TaskTab::Btw => {
@@ -286,11 +283,6 @@ pub fn set_task_list_scroll(state: &mut AppState, pane: PaneId, offset: usize) -
     let Some(page) = target.lx.task.as_mut() else {
         return false;
     };
-    let picker_open =
-        page.tab == crate::app::state::TaskTab::External && page.external_models.is_some();
-    if picker_open {
-        return super::hybrid::set_external_model_scroll(state, pane, offset);
-    }
     match page.tab {
         crate::app::state::TaskTab::Processes => {
             page.set_window_scroll(offset, crate::ui::main_content::lx::task::LIST_MAX)
@@ -305,8 +297,10 @@ pub fn set_task_list_scroll(state: &mut AppState, pane: PaneId, offset: usize) -
             page.set_agents_window_scroll(offset, visible, len)
         }
         crate::app::state::TaskTab::External => {
-            let visible = crate::ui::main_content::lx::task::LIST_MAX;
-            let len = target.lx.external_agents.runs.len();
+            let visible = crate::ui::main_content::lx::task::LIST_MAX_SEARCH;
+            let len = page
+                .filtered_external_indices(&target.lx.external_agents)
+                .len();
             page.set_external_window_scroll(offset, visible, len)
         }
         crate::app::state::TaskTab::Btw => {

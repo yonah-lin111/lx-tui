@@ -26,6 +26,7 @@ mod detail_report;
 mod detail_rewind;
 mod fork;
 pub mod hybrid;
+mod hybrid_page;
 mod loading;
 pub mod mcp;
 pub mod model_switch;
@@ -184,7 +185,7 @@ pub use viewport::{
 };
 pub(crate) use viewport::{
     invalidate_task_agent_rows, resolve_lx_history, resolve_lx_rewind_center,
-    resolve_task_agents_visible, resolve_task_btw_visible,
+    resolve_task_agents_visible, resolve_task_btw_visible, resolve_task_external_visible,
 };
 pub use web::{
     AI_WEB_DEEPSEEK_SESSION_PREFIX, AI_WEB_GEMINI_SESSION_PREFIX, AI_WEB_GROK_SESSION_PREFIX,

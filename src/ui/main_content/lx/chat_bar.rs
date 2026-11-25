@@ -881,7 +881,7 @@ mod external_tests {
             live_activity: None,
             last_report: None,
             error_message: None,
-            transcript: Vec::new(),
+            chat: crate::app::state::LxChat::new(),
             available_models: Vec::new(),
         }
     }

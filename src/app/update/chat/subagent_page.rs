@@ -200,6 +200,10 @@ pub fn toggle_agent_card(state: &mut AppState, pane: PaneId, target: CardTarget)
         let agent_id = agent_id.clone();
         return open_agent_page(state, pane, &agent_id);
     }
+    if let CardTarget::OpenExternalAgent { agent_id } = &target {
+        let agent_id = agent_id.clone();
+        return super::hybrid::open_external_page(state, pane, &agent_id);
+    }
     if let CardTarget::OpenUrl { url } = target {
         if !url.is_empty() {
             state
@@ -273,7 +277,9 @@ pub fn toggle_agent_card(state: &mut AppState, pane: PaneId, target: CardTarget)
             }
         }
         // 已在函数入口处理；此处只为穷尽匹配。
-        CardTarget::OpenAgent { .. } | CardTarget::OpenUrl { .. } => false,
+        CardTarget::OpenAgent { .. }
+        | CardTarget::OpenExternalAgent { .. }
+        | CardTarget::OpenUrl { .. } => false,
         CardTarget::UserMessage { message_id } => {
             run.chat.toggle_user_message_expanded(&message_id)
         }

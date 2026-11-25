@@ -105,6 +105,33 @@ pub(crate) fn handle_op(
     }
 }
 
+/// External 面板追问：复用 `send`，UI 不等待 `hybrid_agent` 调用回复。
+pub(crate) fn handle_send_external_agent_prompt(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+    agent_id: &str,
+    text: &str,
+) -> bool {
+    let (reply, _rx) = oneshot::channel();
+    let key = RequestKey {
+        pane,
+        session: session_id.to_string(),
+        generation: 0,
+    };
+    send(
+        state,
+        streams,
+        persistence,
+        &key,
+        agent_id,
+        text.to_string(),
+        reply,
+    )
+}
+
 /// 向空闲存活实例发送后续提示，重新进入 `Running` 并启动新轮 `session/prompt`。
 fn send(
     state: &mut AppState,
