@@ -82,6 +82,15 @@ pub(crate) fn external_reference_blocks(
             && seen_agents.insert(run.agent_id.to_ascii_lowercase())
         {
             blocks.push(instance_reference_block(raw_target, run));
+            continue;
+        }
+        // 兼容旧的 `<unknown_instance>:<provider>`：实例已不存在时仍按 provider 引导。
+        if let Some(provider) = tail
+            && let Some(entry) = catalog
+                .iter()
+                .find(|entry| entry.id.eq_ignore_ascii_case(provider))
+        {
+            blocks.push(provider_reference_block(raw_target, entry, None));
         }
     }
 

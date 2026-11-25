@@ -69,7 +69,7 @@ pub fn toggle_external_card(
     if page.tab != TaskTab::External {
         return false;
     }
-    let Some(index) = page.selected_external_index(&target_pane.lx.external_agents) else {
+    let Some(index) = page.detail_external_index(&target_pane.lx.external_agents) else {
         return false;
     };
     let Some(run) = target_pane.lx.external_agents.runs.get_mut(index) else {

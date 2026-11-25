@@ -402,6 +402,25 @@ impl TaskPage {
             .and_then(|visible| visible.get(self.external_window.active).copied())
     }
 
+    /// 详情区使用的外部实例：可见选中项优先，筛选无命中时回退稳定 `selected_id`，最后回退首项。
+    pub fn detail_external_index(
+        &self,
+        external: &super::hybrid::ExternalAgentsState,
+    ) -> Option<usize> {
+        self.selected_external_index(external).or_else(|| {
+            external
+                .selected_id
+                .as_deref()
+                .and_then(|selected| {
+                    external
+                        .runs
+                        .iter()
+                        .position(|run| run.agent_id == selected)
+                })
+                .or_else(|| (!external.runs.is_empty()).then_some(0))
+        })
+    }
+
     /// External tab 当前高亮的外部 Agent 实例。
     pub fn selected_external<'a>(
         &self,

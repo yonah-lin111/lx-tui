@@ -27,14 +27,8 @@ const IDENTITY_MIN: u16 = 4;
 /// Active external run displayed in the upper detail pane.
 pub(crate) fn selected_run(lx: &Lx) -> Option<&ExternalAgentRunView> {
     let page = lx.task.as_ref()?;
-    page.selected_external(&lx.external_agents)
-        .or_else(|| {
-            lx.external_agents
-                .selected_id
-                .as_deref()
-                .and_then(|id| lx.external_agents.by_agent(id))
-        })
-        .or_else(|| lx.external_agents.runs.first())
+    page.detail_external_index(&lx.external_agents)
+        .and_then(|index| lx.external_agents.runs.get(index))
 }
 
 /// 详情流顶部行偏移：跟随底部时始终取 `max`，否则用用户偏移并钳制。
