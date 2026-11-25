@@ -6,7 +6,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::*;
 use crate::app::state::{ExternalAgentRunView, LxEntry, TaskPage, TaskTab};
-use crate::chat::hybrid::{ExternalAgentStatus, ExternalTranscriptItem};
+use crate::chat::hybrid::{AcpModelOption, ExternalAgentStatus, ExternalTranscriptItem};
 use crate::ui::main_content::lx::{Grid, history, history_hit, selection};
 use crate::ui::{style, text};
 
@@ -31,6 +31,7 @@ fn external_run(
         last_report: None,
         error_message: None,
         transcript: Vec::new(),
+        available_models: Vec::new(),
     }
 }
 
@@ -41,6 +42,18 @@ fn draw_detail_lines(width: u16, height: u16, lx: &Lx) -> Vec<String> {
     (rect.y..rect.bottom())
         .map(|y| (rect.x..rect.right()).map(|x| grid.cell(x, y).ch).collect())
         .collect()
+}
+
+fn first_non_empty(lines: &[String]) -> Option<String> {
+    lines
+        .iter()
+        .find(|line| !line.trim().is_empty())
+        .map(|line| line.trim_end().to_string())
+}
+
+/// needle 在行内的显示列（Grid 按字符写格，不能用字节偏移）。
+fn char_col(row: &str, needle: &str) -> Option<usize> {
+    row.find(needle).map(|byte| row[..byte].chars().count())
 }
 
 #[test]
@@ -151,19 +164,54 @@ fn external_tab_renders_upper_transcript_items_and_lower_run_list() {
         ..TaskPage::default()
     });
 
-    // Upper detail stream pane
+    // Upper detail stream pane：从第一条 transcript item 开始，没有元信息头/前置空行。
     let detail_lines = draw_detail_lines(80, 24, &lx);
     let detail_text = detail_lines.join("\n");
     assert!(
-        detail_text.contains("ext_abcdef12 [opencode] · running · Refactor auth module"),
-        "metadata header missing: {detail_text}"
+        detail_lines[0].starts_with("> Please inspect src/auth.rs"),
+        "detail must start at first transcript item: {detail_text}"
     );
-    assert!(detail_text.contains("Please inspect src/auth.rs"));
-    assert!(detail_text.contains("Checking token verification path"));
+    assert!(!detail_text.contains("[opencode]"));
+    let thought = detail_lines
+        .iter()
+        .position(|line| line.starts_with("● Thought"))
+        .expect("thought header");
+    assert!(
+        detail_lines[thought + 1].starts_with("  └─ Checking token verification path"),
+        "thought body tree prefix: {:?}",
+        detail_lines[thought + 1]
+    );
     assert!(detail_text.contains("■ read src/auth.rs (completed)"));
-    assert!(detail_text.contains("fn verify() -> bool { true }"));
-    assert!(detail_text.contains("Auth check looks solid."));
-    assert!(detail_text.contains("Waiting for workspace write approval"));
+    let tool_body = detail_lines
+        .iter()
+        .position(|line| line.contains("fn verify() -> bool { true }"))
+        .expect("tool output");
+    assert!(
+        detail_lines[tool_body].starts_with("  └─ fn verify"),
+        "tool output tree prefix: {:?}",
+        detail_lines[tool_body]
+    );
+    let body = detail_lines
+        .iter()
+        .position(|line| line.contains("Auth check looks solid."))
+        .expect("assistant body");
+    assert_eq!(
+        detail_lines[body].chars().next(),
+        Some('●'),
+        "body step mark at column 0: {:?}",
+        detail_lines[body]
+    );
+    assert!(
+        detail_lines[body].starts_with("● Auth check looks solid."),
+        "body content must start at column 2: {:?}",
+        detail_lines[body]
+    );
+    assert!(
+        detail_lines
+            .iter()
+            .any(|line| line.starts_with("● Waiting for workspace write approval")),
+        "notice body mark missing: {detail_text}"
+    );
 
     // Lower run list pane & footer hints via full page render
     let page_lines = render_lines(&lx, 80, 20);
@@ -240,9 +288,55 @@ fn running_external_without_transcript_shows_waiting_for_output() {
         ..TaskPage::default()
     });
 
-    let detail_text = draw_detail_lines(70, 10, &lx).join("\n");
-    assert!(detail_text.contains("ext_wait [opencode] · running · Pending task"));
-    assert!(detail_text.contains(text::LX_TASK_EXTERNAL_NO_OUTPUT));
+    let detail_lines = draw_detail_lines(70, 10, &lx);
+    let detail_text = detail_lines.join("\n");
+    assert!(!detail_text.contains("[opencode]"));
+    assert!(!detail_text.contains("ext_wait"));
+    assert_eq!(
+        first_non_empty(&detail_lines).as_deref(),
+        Some(text::LX_TASK_EXTERNAL_NO_OUTPUT)
+    );
+}
+
+/// 空 transcript：错误优先，其次最终汇报（压暗 Markdown），最后才是占位文案。
+#[test]
+fn empty_transcript_prefers_error_then_report_then_placeholder() {
+    let mut lx = Lx::new();
+    lx.entry = LxEntry::Hybrid;
+    let mut failed = external_run(
+        "ext_failed",
+        "opencode",
+        "Failed task",
+        ExternalAgentStatus::Failed,
+        0,
+    );
+    failed.error_message = Some("connection reset by peer".into());
+    failed.last_report = Some("- stale report".into());
+    lx.external_agents.runs.push(failed);
+    lx.external_agents.selected_id = Some("ext_failed".into());
+    lx.task = Some(TaskPage {
+        tab: TaskTab::External,
+        ..TaskPage::default()
+    });
+
+    let lines = draw_detail_lines(70, 10, &lx);
+    let joined = lines.join("\n");
+    assert!(!joined.contains("[opencode]"));
+    assert!(!joined.contains("stale report"));
+    assert_eq!(
+        first_non_empty(&lines).as_deref(),
+        Some("connection reset by peer")
+    );
+
+    let run = lx.external_agents.runs.first_mut().expect("run");
+    run.error_message = None;
+    let lines = draw_detail_lines(70, 10, &lx);
+    let joined = lines.join("\n");
+    assert!(!joined.contains("[opencode]"));
+    assert!(
+        joined.contains("stale report"),
+        "last_report fallback missing: {joined}"
+    );
 }
 
 #[test]
@@ -331,6 +425,7 @@ fn external_detail_scroll_and_scrollbar_handle_overflow() {
     lx.task = Some(TaskPage {
         tab: TaskTab::External,
         external_scroll: 8,
+        external_follow: false,
         ..TaskPage::default()
     });
 
@@ -340,8 +435,9 @@ fn external_detail_scroll_and_scrollbar_handle_overflow() {
 
     let lines = draw_detail_lines(60, 8, &lx);
     let joined = lines.join("\n");
-    assert!(!joined.contains("ext_scroll [opencode]"));
+    assert!(!joined.contains("[opencode]"));
     assert!(joined.contains("Line 08"));
+    assert!(!joined.contains("Line 29"));
     assert!(lines.iter().any(|l| l.ends_with('▐')));
 }
 
@@ -413,12 +509,233 @@ fn external_selection_and_hit_do_not_panic() {
     let area = Rect::new(0, 0, 70, 18);
     let mut cache = history::PaneCache::default();
     let geom = selection::content_geom(area, &lx, &mut cache).expect("external detail geom");
-    assert!(geom.total_rows >= 3);
+    assert!(geom.total_rows >= 1);
+    assert_eq!(geom.scroll, 0);
     let copied = selection::copy_text(area, &lx, ((0, 0), (2, 16)), &mut cache);
-    assert!(copied.contains("ext_sel [opencode]"));
+    assert!(!copied.contains("[opencode]"));
     assert!(copied.contains("alpha beta gamma"));
     assert_eq!(
         history_hit::chat_hit(area, &lx, area.x + 2, area.y + 1, &mut cache),
         None
     );
+}
+
+#[test]
+fn external_model_picker_renders_filter_and_rows_and_hit_maps_filtered_position() {
+    let mut lx = Lx::new();
+    lx.entry = LxEntry::Hybrid;
+    let mut run = external_run(
+        "ext_models",
+        "opencode",
+        "Model switch",
+        ExternalAgentStatus::Running,
+        10,
+    );
+    run.model = Some("provider/model-a".into());
+    run.available_models = vec![
+        AcpModelOption {
+            value: "provider/model-a".into(),
+            name: "Model A".into(),
+            description: Some("fast".into()),
+        },
+        AcpModelOption {
+            value: "provider/model-b".into(),
+            name: "Model B".into(),
+            description: Some("smart".into()),
+        },
+        AcpModelOption {
+            value: "provider/model-c".into(),
+            name: "Model C".into(),
+            description: None,
+        },
+    ];
+    let mut page = TaskPage {
+        tab: TaskTab::External,
+        ..TaskPage::default()
+    };
+    assert!(page.open_external_models(&run));
+    lx.external_agents.runs.push(run);
+    lx.external_agents.selected_id = Some("ext_models".into());
+    lx.task = Some(page);
+
+    let panel = Rect::new(0, 4, 80, 14);
+    let lines = render_lines(&lx, 80, 24);
+    let rendered = lines.join("\n");
+    assert!(rendered.contains("filter models"), "{rendered}");
+    assert!(rendered.contains("Model A"), "{rendered}");
+    assert!(rendered.contains("Model B"), "{rendered}");
+    assert!(rendered.contains("Model C"), "{rendered}");
+
+    let rows = list_rows_rect(panel, TaskTab::External);
+    let first_model_y = rows.y.saturating_add(1);
+    assert_eq!(
+        hit(panel, &lx, 8, first_model_y),
+        Some(TaskHit::ExternalModel(0))
+    );
+    assert_eq!(
+        hit(panel, &lx, 8, first_model_y.saturating_add(1)),
+        Some(TaskHit::ExternalModel(1))
+    );
+
+    // Filter to Model C: the single row still maps to filtered position 0.
+    let picker = lx
+        .task
+        .as_mut()
+        .and_then(|page| page.external_models.as_mut())
+        .expect("picker");
+    picker.filter.insert_char('C');
+    picker.reset_window();
+    assert_eq!(
+        hit(panel, &lx, 8, first_model_y),
+        Some(TaskHit::ExternalModel(0))
+    );
+    assert_eq!(hit(panel, &lx, 8, first_model_y.saturating_add(1)), None);
+}
+
+#[test]
+fn external_detail_follows_bottom_and_resets_when_switching_runs() {
+    let mut lx = Lx::new();
+    lx.entry = LxEntry::Hybrid;
+    let mut long = external_run(
+        "ext_long",
+        "opencode",
+        "Long transcript",
+        ExternalAgentStatus::Idle,
+        0,
+    );
+    long.transcript.push(ExternalTranscriptItem::Text {
+        text: (0..30)
+            .map(|i| format!("Line {i:02} of output"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    });
+    let other = external_run(
+        "ext_other",
+        "opencode",
+        "Other task",
+        ExternalAgentStatus::Completed,
+        0,
+    );
+    lx.external_agents.runs.push(long);
+    lx.external_agents.runs.push(other);
+    lx.external_agents.selected_id = Some("ext_long".into());
+    lx.task = Some(TaskPage {
+        tab: TaskTab::External,
+        now_ms: 42_000,
+        ..TaskPage::default()
+    });
+
+    // 默认跟随底部：首屏就是最后几行，并出现滚动条 thumb。
+    assert!(lx.task.as_ref().expect("task").external_follow);
+    let lines = draw_detail_lines(60, 8, &lx);
+    let joined = lines.join("\n");
+    assert!(joined.contains("Line 29"), "follow bottom: {joined}");
+    assert!(lines.iter().any(|line| line.ends_with('▐')));
+
+    // 手动上翻到顶部：展示第一段内容。
+    let page = lx.task.as_mut().expect("task");
+    page.external_follow = false;
+    page.external_scroll = 0;
+    let lines = draw_detail_lines(60, 8, &lx);
+    let joined = lines.join("\n");
+    assert!(joined.contains("Line 00"), "manual top: {joined}");
+    assert!(!joined.contains("Line 29"));
+
+    // 滚到底部：跟随自动恢复。
+    let total = super::external::measure_detail(59, &lx);
+    let max = total.saturating_sub(8);
+    let page = lx.task.as_mut().expect("task");
+    assert!(page.set_external_detail_scroll(max, max));
+    assert!(page.external_follow);
+    let lines = draw_detail_lines(60, 8, &lx);
+    assert!(lines.join("\n").contains("Line 29"));
+
+    // 选中另一个外部实例：偏移归零并恢复跟随。
+    let page = lx.task.as_mut().expect("task");
+    page.external_scroll = 3;
+    page.external_follow = false;
+    let mut external = lx.external_agents.clone();
+    external.selected_id = Some("ext_other".into());
+    page.sync_external_window(&external);
+    assert_eq!(page.external_scroll, 0);
+    assert!(page.external_follow);
+}
+
+#[test]
+fn external_list_uses_fixed_columns_and_right_aligned_age() {
+    let mut lx = Lx::new();
+    lx.entry = LxEntry::Hybrid;
+    lx.external_agents.runs = vec![
+        external_run(
+            "ext_a",
+            "opencode",
+            "Alpha",
+            ExternalAgentStatus::Completed,
+            0,
+        ),
+        external_run(
+            "ext_longer_id",
+            "codex",
+            "Beta",
+            ExternalAgentStatus::Running,
+            120_000,
+        ),
+    ];
+    lx.task = Some(TaskPage {
+        tab: TaskTab::External,
+        now_ms: 122_000,
+        ..TaskPage::default()
+    });
+
+    let list_rect = Rect::new(0, 0, 70, 2);
+    let mut grid = Grid::new(list_rect);
+    let page = lx.task.as_ref().expect("task");
+    super::external::draw_list(&mut grid, list_rect, page, &lx.external_agents, 0);
+    let rows: Vec<String> = (0..2)
+        .map(|y| (0..70).map(|x| grid.cell(x, y).ch).collect())
+        .collect();
+
+    assert_eq!(rows[0].chars().next(), Some('❯'));
+    assert_eq!(rows[1].chars().next(), Some(' '));
+    // 身份列固定在状态标记之后（0 列标记 + 2 列状态标记）。
+    assert_eq!(char_col(&rows[0], "ext_a"), Some(4));
+    assert_eq!(char_col(&rows[1], "ext_longer_i"), Some(4));
+    // provider 与标题在所有行同一起点。
+    let provider_cols: Vec<usize> = rows
+        .iter()
+        .map(|row| char_col(row, "[").unwrap_or_else(|| panic!("provider column missing: {row}")))
+        .collect();
+    assert_eq!(provider_cols[0], provider_cols[1]);
+    let title_cols: Vec<usize> = rows
+        .iter()
+        .map(|row| {
+            let needle = if row.contains("Alpha") {
+                "Alpha"
+            } else {
+                "Beta"
+            };
+            char_col(row, needle).unwrap_or_else(|| panic!("title column missing: {row}"))
+        })
+        .collect();
+    assert_eq!(title_cols[0], title_cols[1]);
+    // 时长右对齐到行尾。
+    for (row, age) in rows.iter().zip(["45s", "2s"]) {
+        let start = char_col(row, age).unwrap_or_else(|| panic!("age missing: {row}"));
+        assert_eq!(
+            start + age.chars().count(),
+            70,
+            "age not right aligned: {row}"
+        );
+    }
+
+    // 窄窗格：先丢标题，再丢 provider，身份与状态始终保留。
+    let narrow = Rect::new(0, 0, 14, 2);
+    let mut grid = Grid::new(narrow);
+    super::external::draw_list(&mut grid, narrow, page, &lx.external_agents, 0);
+    let rows: Vec<String> = (0..2)
+        .map(|y| (0..14).map(|x| grid.cell(x, y).ch).collect())
+        .collect();
+    assert!(rows[0].contains("ext_a") || rows[0].contains('…'));
+    assert!(!rows.iter().any(|row| row.contains('[')));
+    assert!(!rows[0].contains("Alpha"));
 }

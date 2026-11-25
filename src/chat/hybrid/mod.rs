@@ -17,8 +17,8 @@ mod tests;
 use crate::chat::agent::WaitMode;
 
 pub use acp::{
-    AcpCapabilities, AcpChildGuard, AcpClient, AcpEvent, AcpPermissionDecision,
-    AcpPermissionOption, AcpPermissionRequest,
+    AcpCapabilities, AcpChildGuard, AcpClient, AcpEvent, AcpModelConfig, AcpModelOption,
+    AcpPermissionDecision, AcpPermissionOption, AcpPermissionRequest,
 };
 pub use adapters::{
     EXTERNAL_AGENT_SPECS, ExternalAgentCatalogEntry, ExternalAgentSpec, discover_catalog,
@@ -64,6 +64,7 @@ pub const ERR_NOT_FOUND: &str = "external_agent_not_found";
 pub const ERR_NOT_ACTIVE: &str = "external_agent_not_active";
 pub const ERR_BUSY: &str = "external_agent_busy";
 pub const ERR_ACP_PROTOCOL: &str = "external_agent_protocol_error";
+pub const ERR_UNKNOWN_MODEL: &str = "unknown_external_model";
 
 /// 外部 Agent 生命周期状态（与原生 `AgentStatus` 语义对齐）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -141,6 +142,10 @@ pub enum HybridOp {
     },
     Close {
         target: String,
+    },
+    SetModel {
+        target: String,
+        model: String,
     },
     List,
 }

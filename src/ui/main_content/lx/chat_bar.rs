@@ -882,6 +882,7 @@ mod external_tests {
             last_report: None,
             error_message: None,
             transcript: Vec::new(),
+            available_models: Vec::new(),
         }
     }
 

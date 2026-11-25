@@ -236,6 +236,11 @@ pub fn scroll_task_list(state: &mut AppState, pane: PaneId, delta: isize) -> boo
     let Some(page) = target.lx.task.as_mut() else {
         return false;
     };
+    let picker_open =
+        page.tab == crate::app::state::TaskTab::External && page.external_models.is_some();
+    if picker_open {
+        return super::hybrid::scroll_external_model_list(state, pane, delta);
+    }
     match page.tab {
         crate::app::state::TaskTab::Processes => {
             let len = page.processes.len();
@@ -281,6 +286,11 @@ pub fn set_task_list_scroll(state: &mut AppState, pane: PaneId, offset: usize) -
     let Some(page) = target.lx.task.as_mut() else {
         return false;
     };
+    let picker_open =
+        page.tab == crate::app::state::TaskTab::External && page.external_models.is_some();
+    if picker_open {
+        return super::hybrid::set_external_model_scroll(state, pane, offset);
+    }
     match page.tab {
         crate::app::state::TaskTab::Processes => {
             page.set_window_scroll(offset, crate::ui::main_content::lx::task::LIST_MAX)

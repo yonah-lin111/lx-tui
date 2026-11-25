@@ -24,7 +24,7 @@ use self::io::{
     read_stderr_tail, run_stderr_reader, run_stdout_reader, run_writer,
 };
 use super::protocol::{self, encode_notification, encode_request};
-use super::{AcpCapabilities, AcpEvent};
+use super::{AcpCapabilities, AcpEvent, AcpModelConfig};
 
 /// `initialize` 握手超时（秒）。
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -237,40 +237,66 @@ impl AcpClient {
         self.guard.pid()
     }
 
-    /// 新建 ACP 会话并返回 `sessionId`。
+    /// 新建 ACP 会话并返回 `sessionId`（丢弃响应中的模型配置，供旧调用方使用）。
     pub async fn session_new(&self, cwd: impl AsRef<Path>) -> Result<String, String> {
+        self.session_new_with_config(cwd)
+            .await
+            .map(|(session_id, _)| session_id)
+    }
+
+    /// 新建 ACP 会话，同时返回 `session/new` 响应中的模型配置（如有）。
+    pub async fn session_new_with_config(
+        &self,
+        cwd: impl AsRef<Path>,
+    ) -> Result<(String, Option<AcpModelConfig>), String> {
         let cwd_text = cwd.as_ref().to_string_lossy().into_owned();
         let res = self
             .request("session/new", protocol::session_new_params(&cwd_text))
             .await?;
-        protocol::parse_session_id(&res)
+        let session_id = protocol::parse_session_id(&res)?;
+        Ok((session_id, protocol::parse_model_config(&res)))
     }
 
-    /// 通过 `session/load` 恢复既有 ACP 会话上下文。
+    /// 通过 `session/load` 恢复既有 ACP 会话上下文（丢弃响应中的模型配置）。
     pub async fn session_load(
         &self,
         session_id: &str,
         cwd: impl AsRef<Path>,
     ) -> Result<(), String> {
+        self.session_load_with_config(session_id, cwd)
+            .await
+            .map(|_| ())
+    }
+
+    /// 通过 `session/load` 恢复会话，同时返回响应中的模型配置（如有）。
+    pub async fn session_load_with_config(
+        &self,
+        session_id: &str,
+        cwd: impl AsRef<Path>,
+    ) -> Result<Option<AcpModelConfig>, String> {
         let cwd_text = cwd.as_ref().to_string_lossy().into_owned();
-        let _ = self
+        let res = self
             .request(
                 "session/load",
                 protocol::session_load_params(session_id, &cwd_text),
             )
             .await?;
-        Ok(())
+        Ok(protocol::parse_model_config(&res))
     }
 
-    /// 切换 ACP 会话模型（`session/set_config_option`）。
-    pub async fn session_set_model(&self, session_id: &str, model: &str) -> Result<(), String> {
-        let _ = self
+    /// 切换 ACP 会话模型（`session/set_config_option`），返回响应中的最新模型配置。
+    pub async fn session_set_model(
+        &self,
+        session_id: &str,
+        model: &str,
+    ) -> Result<Option<AcpModelConfig>, String> {
+        let res = self
             .request(
                 "session/set_config_option",
                 protocol::session_set_model_params(session_id, model),
             )
             .await?;
-        Ok(())
+        Ok(protocol::parse_model_config(&res))
     }
 
     /// 向 ACP 会话提交一轮用户输入并等待响应中的 `stopReason`。

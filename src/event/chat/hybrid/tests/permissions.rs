@@ -328,6 +328,7 @@ async fn permission_allow_all_and_denied_drain_and_relay_to_acp() {
             live_activity: None,
             last_report: None,
             error_message: None,
+            available_models: Vec::new(),
             retry_count: 0,
             session_allowed_kinds: std::collections::HashSet::new(),
             interrupted_by_user: false,

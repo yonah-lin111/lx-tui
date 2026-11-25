@@ -1,6 +1,7 @@
 //! Hybrid 外部 ACP Agent 运行时端到端测试：共用夹具、快照注入与退出回收。
 
 mod lifecycle;
+mod model;
 mod permissions;
 mod wait;
 
@@ -62,6 +63,19 @@ def send(obj):
 def send_update(sid, update):
     send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": update}}}})
 
+def model_config(current):
+    return {{
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": current,
+        "options": [
+            {{"value": "openai/gpt-5", "name": "GPT-5"}},
+            {{"value": "anthropic/claude-sonnet-4", "name": "Claude Sonnet 4"}},
+        ],
+    }}
+
 def ask_permission(sid, rpc_id, tc_id, title, kind, raw_input=None):
     send({{
         "jsonrpc": "2.0",
@@ -121,14 +135,16 @@ while True:
         session_counter += 1
         sid = f"ses_mock_{{session_counter}}"
         record(f"new:{{sid}}")
-        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"sessionId": sid}}}})
+        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"sessionId": sid, "configOptions": [model_config("")]}}}})
     elif method == "session/load":
         sid = params.get("sessionId", "")
         loaded_session = sid
         record(f"load:{{sid}}")
         send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{}}}})
     elif method == "session/set_config_option":
-        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{}}}})
+        value = params.get("value", "")
+        record(f"set_model:{{value}}")
+        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"configOptions": [model_config(value)]}}}})
     elif method == "session/prompt":
         sid = params.get("sessionId", "")
         text = params.get("prompt", [{{}}])[0].get("text", "")
@@ -148,6 +164,12 @@ while True:
                 "content": [{{"type": "content", "content": {{"type": "text", "text": "package ok"}}}}],
             }})
             send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": "report: task complete"}}}})
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
+        elif text == "config_update":
+            send_update(sid, {{
+                "sessionUpdate": "config_option_update",
+                "configOptions": [model_config("anthropic/claude-sonnet-4")],
+            }})
             send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
         elif text.startswith("followup:"):
             suffix = text[len("followup:"):]
@@ -350,7 +372,9 @@ pub(super) async fn run_op(
         op,
         reply_tx,
     );
-    tokio::time::timeout(Duration::from_secs(5), async {
+    // 重负载（并行测试 / 其他 cargo 构建）下 mock Python 进程启动可能超过 5s，
+    // 超时只用于兜底挂死，不参与语义断言。
+    tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             if let Ok(res) = reply_rx.try_recv() {
                 return res;
@@ -490,6 +514,7 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             last_report: Some("Done parsing".into()),
             error_message: None,
             transcript: Vec::new(),
+            available_models: Vec::new(),
         },
         ExternalAgentRunView {
             agent_id: "ext-done-2".into(),
@@ -505,6 +530,7 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             last_report: Some("Finished".into()),
             error_message: None,
             transcript: Vec::new(),
+            available_models: Vec::new(),
         },
     ];
 

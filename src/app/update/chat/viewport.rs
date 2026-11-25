@@ -621,7 +621,11 @@ pub fn jump_lx_history_bottom(state: &mut AppState, pane: PaneId) -> bool {
                     changed
                 })
             }
-            crate::app::state::TaskTab::External => false,
+            crate::app::state::TaskTab::External => {
+                let changed = !page.external_follow;
+                page.external_follow = true;
+                changed
+            }
         };
     }
     if target.lx.chat.messages.is_empty() {

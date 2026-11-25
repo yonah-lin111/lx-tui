@@ -1,6 +1,6 @@
 //! Hybrid 外部 ACP Agent 展示状态（纯内存，事件层投递更新，渲染层只读）。
 
-use crate::chat::hybrid::{ExternalAgentStatus, ExternalTranscriptItem};
+use crate::chat::hybrid::{AcpModelOption, ExternalAgentStatus, ExternalTranscriptItem};
 use crate::db::chat::ExternalRunRecord;
 
 use super::task::age_label;
@@ -33,6 +33,8 @@ pub struct ExternalAgentRunView {
     pub last_report: Option<String>,
     pub error_message: Option<String>,
     pub transcript: Vec<ExternalTranscriptItem>,
+    /// 外部 Agent 上报的可选模型列表（模型选择器数据源）。
+    pub available_models: Vec<AcpModelOption>,
 }
 
 impl ExternalAgentRunView {
@@ -57,6 +59,7 @@ impl ExternalAgentRunView {
             last_report: record.last_report.clone(),
             error_message: record.error_message.clone(),
             transcript,
+            available_models: Vec::new(),
         }
     }
 
@@ -145,8 +148,14 @@ impl ExternalAgentsState {
     }
 
     /// 插入或原地更新一条外部实例记录，并标记卡片待刷新。
-    pub fn upsert_run(&mut self, run: ExternalAgentRunView) {
+    ///
+    /// 流式更新与 DB 重载携带的空模型列表不得覆盖内存中已解析的非空列表
+    /// （否则模型选择器会在下一次增量刷新后失去选项）。
+    pub fn upsert_run(&mut self, mut run: ExternalAgentRunView) {
         if let Some(existing) = self.by_agent_mut(&run.agent_id) {
+            if run.available_models.is_empty() && !existing.available_models.is_empty() {
+                run.available_models = std::mem::take(&mut existing.available_models);
+            }
             *existing = run;
         } else {
             self.runs.push(run);

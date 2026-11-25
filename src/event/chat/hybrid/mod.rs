@@ -7,6 +7,7 @@
 //! - 所有关闭与退出路径在有界超时内并行收割，绝不遗留孤儿进程。
 
 pub(crate) mod lifecycle;
+pub(crate) mod model;
 pub(crate) mod permission;
 pub(crate) mod snapshot;
 pub(crate) mod spawn_resume;
@@ -27,8 +28,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::app::state::{AppState, ExternalAgentRunView, RequestKey};
 use crate::chat::agent_loop::HostError;
 use crate::chat::hybrid::{
-    AcpClient, AcpEvent, ExternalAgentCatalogEntry, ExternalAgentItemView, ExternalAgentStatus,
-    ExternalTranscriptItem, HybridOp, HybridOutcome, discover_catalog,
+    AcpClient, AcpEvent, AcpModelConfig, AcpModelOption, ExternalAgentCatalogEntry,
+    ExternalAgentItemView, ExternalAgentStatus, ExternalTranscriptItem, HybridOp, HybridOutcome,
+    discover_catalog,
 };
 use crate::db::service::Persistence;
 use crate::tiling::PaneId;
@@ -44,6 +46,8 @@ const EXIT_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(2_500);
 pub struct PreparedAcpClient {
     pub(crate) client: Arc<AcpClient>,
     pub(crate) acp_session_id: String,
+    /// `session/new` / `session/load`（及显式 `set_config_option`）返回的模型配置。
+    pub(crate) model_config: Option<AcpModelConfig>,
     pub(crate) event_rx: mpsc::UnboundedReceiver<AcpEvent>,
 }
 
@@ -52,6 +56,10 @@ impl fmt::Debug for PreparedAcpClient {
         f.debug_struct("PreparedAcpClient")
             .field("acp_session_id", &self.acp_session_id)
             .field("pid", &self.client.pid())
+            .field(
+                "model_options",
+                &self.model_config.as_ref().map(|c| c.options.len()),
+            )
             .finish()
     }
 }
@@ -108,6 +116,15 @@ pub enum HybridAcpEvent {
     SpawnReady(Box<SpawnReadyPayload>),
     /// 后台 `AcpClient::spawn + session/load` 完成。
     ResumeReady(Box<ResumeReadyPayload>),
+    /// 后台 `AcpClient::session_set_model` 完成（`hybrid_agent(action="set_model")` 与模型选择器共用）。
+    SetModelReady {
+        pane: PaneId,
+        parent_session: String,
+        agent_id: String,
+        model: String,
+        result: Result<Option<AcpModelConfig>, String>,
+        reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
+    },
 }
 
 /// 单个活跃外部 ACP Agent 实例的运行时句柄（仅事件循环独占读写）。
@@ -133,6 +150,8 @@ pub(crate) struct ExternalRunHandle {
     pub(crate) live_activity: Option<String>,
     pub(crate) last_report: Option<String>,
     pub(crate) error_message: Option<String>,
+    /// 外部 Agent 上报的可选模型列表（模型选择器数据源，空表示未上报）。
+    pub(crate) available_models: Vec<AcpModelOption>,
     pub(crate) retry_count: u32,
     pub(crate) session_allowed_kinds: HashSet<String>,
     pub(crate) interrupted_by_user: bool,
@@ -155,6 +174,7 @@ impl ExternalRunHandle {
             last_report: self.last_report.clone(),
             error_message: self.error_message.clone(),
             transcript: self.transcript.clone(),
+            available_models: self.available_models.clone(),
         }
     }
 
@@ -262,8 +282,29 @@ pub(crate) fn handle_acp_event(
         HybridAcpEvent::ResumeReady(payload) => {
             lifecycle::handle_resume_ready(state, streams, persistence, *payload)
         }
+        HybridAcpEvent::SetModelReady {
+            pane,
+            parent_session,
+            agent_id,
+            model,
+            result,
+            reply,
+        } => model::handle_set_model_ready(
+            state,
+            streams,
+            persistence,
+            pane,
+            &parent_session,
+            &agent_id,
+            &model,
+            result,
+            reply,
+        ),
     }
 }
+
+/// 模型选择器入口：切换指定外部实例的 ACP 会话模型（`Effect::SetExternalAgentModel`）。
+pub(crate) use model::handle_set_external_agent_model;
 
 /// 加载并合并某会话的外部 ACP Agent 记录（数据库持久化态 + 内存存活态）到窗格状态。
 pub(crate) fn handle_load_external_agents(

@@ -29,6 +29,7 @@ pub const fn hybrid_agent_spec() -> ToolSpec {
          `resume` (reattach a completed, failed, cancelled, or persisted instance via `target` \
          using ACP `session/load` so follow-up `send` continues its conversation), \
          `close` (stop and terminate an instance process cleanly via `target`), \
+         `set_model` (switch the model of an active external instance via `target` and `model`), \
          `list` (list all external agent instances in this conversation).",
         hybrid_agent_parameters,
     )
@@ -84,7 +85,16 @@ fn hybrid_agent_parameters() -> Value {
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["spawn", "send", "wait", "interrupt", "resume", "close", "list"],
+                "enum": [
+                    "spawn",
+                    "send",
+                    "wait",
+                    "interrupt",
+                    "resume",
+                    "close",
+                    "set_model",
+                    "list"
+                ],
                 "description": "Lifecycle action to perform on external agents."
             },
             "agent": {
@@ -95,7 +105,7 @@ fn hybrid_agent_parameters() -> Value {
             "target": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Target external `agent_id` (or short prefix/label) for `send`, `interrupt`, `resume`, or `close`."
+                "description": "Target external `agent_id` (or short prefix/label) for `send`, `interrupt`, `resume`, `close`, or `set_model`."
             },
             "targets": {
                 "type": "array",
@@ -125,7 +135,7 @@ fn hybrid_agent_parameters() -> Value {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128,
-                "description": "Optional external agent model override for `spawn` (e.g. `provider/model`)."
+                "description": "External agent model for `spawn` (e.g. `provider/model`) or the target model for `set_model`; for `set_model` it must match one of the instance's available models when the agent reports a list."
             },
             "cwd": {
                 "type": "string",

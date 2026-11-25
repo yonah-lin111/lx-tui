@@ -41,3 +41,29 @@
   3. 触发 `hybrid_agent` 调用后观察主聊天区工具卡片呼吸方块、实时摘要与折叠/展开压暗 markdown 汇报；
   4. 打开后台任务页切至 `External` Tab 查看实时执行流并按 `x` 停止，以及 `WorkspaceWrite` 模式下外部权限弹出底部审批条的交互；
   5. 确认是否将分支 `feat/lx-hybrid-agent` 合并回 `dev`（并在合并后清理 worktree 及对应隔离库 `~/.lx-t-dev/db/worktrees/`）。
+
+---
+
+## 4. 验收增补（External 对齐 + 运行时模型切换）
+
+### 4.1 External 详情对齐与 follow-bottom
+- 固定元信息头已删除，详情第一行直接是首条 transcript item；空态按 error / report / `Waiting for output...` 顺序回退。
+- 助手正文补齐 `●/○` 与 `STEP_GUTTER=2` 缩进；思考/工具输出树体统一 5 列 `  └─ `；下半实例列表改为固定列并右对齐 age。
+- `external_follow` 默认 true：流式输出自动贴底，上翻退出、触底恢复，切换实例回到最新。
+- 新增/更新测试：
+  - `ui::main_content::lx::task::tests::external_list` 12 项，覆盖无 header、正文列、树体前缀、follow、固定列与模型选择器渲染/命中；
+  - `app::update::chat::tests::hybrid` 10 项，覆盖模型选择器打开/过滤/Enter effect/非活跃拒绝。
+
+### 4.2 ACP 模型切换（工具 + UI）
+- ACP `configOptions` / `config_option_update` 解析、`session/set_config_option` 调用与 `set_model` 工具动作已落地；未知模型在发 ACP 前以 `ERR_UNKNOWN_MODEL` 拒绝。
+- `TaskTab::External` 按 `m` 打开模型选择器：顶部过滤输入、当前模型圆点、↑/↓/PgUp/PgDn/点击、Enter 应用、Esc 关闭；Web/窄窗格走 pane-local toast。
+- 真实 `opencode v2.2.7` 探针：
+  - `session/new` 返回 `model` select（当前 `opencode-go/hungerg-free`）；
+  - `session/set_config_option` 切换到 `9router/cbcn/deepseek-v4.1-flash` 后，响应 `configOptions.currentValue` 同步更新：`MODEL_SWITCH_OK`。
+
+### 4.3 全量门禁
+- `cargo fmt --check`：通过
+- `cargo clippy --all-targets -- -D warnings`：通过
+- `cargo test --lib`：**7,010 passed, 0 failed, 7 ignored**
+- `env -u LX_TUI_PANE cargo test --tests`：全部非忽略集成测试通过（0 failed）
+- 变更 `.rs` 文件行数：生产文件超 1000 行 **0** 个；测试文件超 1500 行 **0** 个。

@@ -246,6 +246,36 @@ fn upsert_update_list_and_get_exact_and_prefix_match() {
 }
 
 #[test]
+fn update_external_run_model_updates_row_and_missing_agent_errors() {
+    let (db, workspace, root) = open_test_db("model");
+    let parent = db
+        .begin_turn(&workspace, None, "model switch", &model_snapshot())
+        .expect("begin parent");
+    let run = sample_run("ext_model", &parent.session_id, "idle", 100);
+    db.upsert_external_run(&workspace, &run)
+        .expect("seed external run");
+
+    db.update_external_run_model(&workspace, "ext_model", "openai/gpt-5")
+        .expect("update model");
+    let fetched = db
+        .get_external_run(&workspace, &parent.session_id, "ext_model")
+        .expect("get run")
+        .expect("row exists");
+    assert_eq!(fetched.model.as_deref(), Some("openai/gpt-5"));
+    assert_eq!(fetched.status, "idle");
+    assert_eq!(fetched.created_at_ms, run.created_at_ms);
+    assert!(fetched.updated_at_ms > run.updated_at_ms);
+
+    let missing_err = db
+        .update_external_run_model(&workspace, "ext_missing", "openai/gpt-5")
+        .expect_err("missing agent_id");
+    assert!(matches!(missing_err, DbError::SessionMissing));
+
+    drop(db);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn recover_stale_external_runs_marks_only_running_interrupted() {
     let (db, workspace, root) = open_test_db("recover");
     let parent_a = db

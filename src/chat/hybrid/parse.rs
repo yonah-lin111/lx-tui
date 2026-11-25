@@ -52,9 +52,10 @@ pub fn parse_hybrid_op(args: &Value) -> Result<HybridOp, String> {
         }
         "resume" => parse_target_action(object, "resume").map(|target| HybridOp::Resume { target }),
         "close" => parse_target_action(object, "close").map(|target| HybridOp::Close { target }),
+        "set_model" => parse_set_model(object),
         "list" => parse_list(object),
         other => Err(format!(
-            "unknown `action` `{other}`; expected one of: spawn, send, wait, interrupt, resume, close, list"
+            "unknown `action` `{other}`; expected one of: spawn, send, wait, interrupt, resume, close, set_model, list"
         )),
     }
 }
@@ -119,6 +120,14 @@ fn parse_wait(object: &Map<String, Value>) -> Result<HybridOp, String> {
 fn parse_target_action(object: &Map<String, Value>, action: &str) -> Result<String, String> {
     reject_disallowed(object, action, &["action", "target"])?;
     required_trimmed_str(object, "target", 128)
+}
+
+/// `set_model`：必须同时提供存活实例 `target` 与目标 `model`，其余业务字段一律拒绝。
+fn parse_set_model(object: &Map<String, Value>) -> Result<HybridOp, String> {
+    reject_disallowed(object, "set_model", &["action", "target", "model"])?;
+    let target = required_trimmed_str(object, "target", 128)?;
+    let model = required_trimmed_str(object, "model", 128)?;
+    Ok(HybridOp::SetModel { target, model })
 }
 
 fn parse_list(object: &Map<String, Value>) -> Result<HybridOp, String> {

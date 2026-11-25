@@ -137,9 +137,7 @@ pub(super) fn handle_lx_pane_mouse_down_left(
                 None => {
                     let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
                     let max = bar.total.saturating_sub(bar.visible);
-                    let target_scroll = offset.min(max);
-                    let delta = target_scroll as isize - page.external_scroll as isize;
-                    update::scroll_external_detail(state, pane, delta);
+                    update::set_external_detail_scroll(state, pane, offset, max);
                 }
             }
             update::focus_pane(state, pane);
@@ -179,6 +177,10 @@ pub(super) fn handle_lx_pane_mouse_down_left(
             }
             ui::main_content::lx::task::TaskHit::External(index) => {
                 update::select_task_external(state, pane, index);
+                state.task_list_click = None;
+            }
+            ui::main_content::lx::task::TaskHit::ExternalModel(index) => {
+                update::apply_external_model_at(state, pane, index);
                 state.task_list_click = None;
             }
             ui::main_content::lx::task::TaskHit::Qa(index) => {
@@ -652,9 +654,15 @@ fn handle_task_row_click(state: &mut AppState, pane: PaneId, index: usize, btw: 
 
 /// 点击搜索行：按列定位文本光标。
 fn handle_task_search_click(state: &mut AppState, pane: PaneId, area: Rect, column: u16, row: u16) {
-    let Some((rects, btw)) = state.pane_anywhere(pane).and_then(|target| {
+    let Some((rects, btw, external_picker)) = state.pane_anywhere(pane).and_then(|target| {
         let rects = ui::main_content::lx::task_rects(area, &target.lx)?;
-        Some((rects, target.lx.is_btw_tab()))
+        Some((
+            rects,
+            target.lx.is_btw_tab(),
+            target.lx.task.as_ref().is_some_and(|page| {
+                page.tab == TaskTab::External && page.external_models.is_some()
+            }),
+        ))
     }) else {
         return;
     };
@@ -673,6 +681,9 @@ fn handle_task_search_click(state: &mut AppState, pane: PaneId, area: Rect, colu
             if btw {
                 let input = &target.lx.btw.search;
                 Some((input.text().to_string(), input.cursor()))
+            } else if external_picker {
+                let input = &target.lx.task.as_ref()?.external_models.as_ref()?.filter;
+                Some((input.text().to_string(), input.cursor()))
             } else {
                 let input = &target.lx.task.as_ref()?.agents_search;
                 Some((input.text().to_string(), input.cursor()))
@@ -688,6 +699,15 @@ fn handle_task_search_click(state: &mut AppState, pane: PaneId, area: Rect, colu
     if let Some(target) = state.pane_mut_anywhere(pane) {
         if btw {
             target.lx.btw.search.set_cursor(index);
+        } else if external_picker {
+            if let Some(picker) = target
+                .lx
+                .task
+                .as_mut()
+                .and_then(|page| page.external_models.as_mut())
+            {
+                picker.filter.set_cursor(index);
+            }
         } else if let Some(page) = target.lx.task.as_mut() {
             page.agents_search.set_cursor(index);
         }

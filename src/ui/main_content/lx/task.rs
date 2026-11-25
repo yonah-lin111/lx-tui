@@ -104,25 +104,6 @@ pub(crate) fn search_rect(rect: Rect) -> Rect {
     )
 }
 
-/// 列表正文矩形：Processes / External 为 6 行；BTW / Agents 扣掉搜索行后为 5 行。
-pub(super) fn list_rows_rect(rect: Rect, tab: TaskTab) -> Rect {
-    let has_search = matches!(tab, TaskTab::Agents | TaskTab::Btw);
-    let search = if has_search { SEARCH_ROW } else { 0 };
-    let rows = if has_search {
-        LIST_MAX_SEARCH
-    } else {
-        LIST_MAX
-    };
-    let y = rect
-        .y
-        .saturating_add(TOP_BORDER + TAB_ROW + search)
-        .min(rect.bottom());
-    let height = u16::try_from(rows)
-        .unwrap_or(u16::MAX)
-        .min(rect.bottom().saturating_sub(y));
-    Rect::new(rect.x, y, rect.width, height)
-}
-
 /// 绘制搜索行：`> ` 前缀 + 单行输入视口；返回硬件光标位置。
 pub(super) fn draw_search_row(
     grid: &mut super::grid::Grid,
@@ -359,17 +340,26 @@ pub(super) fn draw_list(
     }
 
     let mut cursor = None;
-    if matches!(page.tab, TaskTab::Agents | TaskTab::Btw) {
+    if matches!(page.tab, TaskTab::Agents | TaskTab::Btw)
+        || (page.tab == TaskTab::External && page.external_models.is_some())
+    {
         let search = search_rect(rect);
         let (input, placeholder) = match page.tab {
             TaskTab::Agents => (&page.agents_search, text::LX_TASK_AGENTS_SEARCH_PLACEHOLDER),
             TaskTab::Btw => (&lx.btw.search, text::LX_BTW_SEARCH_PLACEHOLDER),
-            TaskTab::Processes | TaskTab::External => unreachable!(),
+            TaskTab::External => match page.external_models.as_ref() {
+                Some(picker) => (
+                    &picker.filter,
+                    text::LX_TASK_EXTERNAL_MODEL_SEARCH_PLACEHOLDER,
+                ),
+                None => return cursor,
+            },
+            TaskTab::Processes => unreachable!(),
         };
         cursor = draw_search_row(grid, search, input, placeholder, focused);
     }
 
-    let rows = list_rows_rect(rect, page.tab);
+    let rows = list::list_rows_rect_for_page(rect, page);
     if rows.height == 0 {
         return cursor;
     }
@@ -381,13 +371,16 @@ pub(super) fn draw_list(
     match page.tab {
         TaskTab::Processes => draw_processes(grid, content, page),
         TaskTab::Agents => agents::draw_list(grid, content, page, agents),
-        TaskTab::External => external::draw_list(
-            grid,
-            content,
-            page,
-            &lx.external_agents,
-            lx.chat.loading_frame,
-        ),
+        TaskTab::External => match page.external_models.as_ref() {
+            Some(picker) => external::draw_model_picker(grid, content, picker),
+            None => external::draw_list(
+                grid,
+                content,
+                page,
+                &lx.external_agents,
+                lx.chat.loading_frame,
+            ),
+        },
         TaskTab::Btw => btw::draw_qa_list(grid, content, lx),
     }
     if let Some(bar) = bar {
@@ -396,63 +389,6 @@ pub(super) fn draw_list(
         }
     }
     cursor
-}
-
-/// item 列表正文区域（顶边框 + tab 行之下）。
-/// item 列表的滚动条槽矩形（最右一列）；宽度不足时 None。
-pub(super) fn list_scrollbar_rect(rect: Rect, tab: TaskTab) -> Option<Rect> {
-    let list = list_rows_rect(rect, tab);
-    (list.width >= 2 && list.height > 0)
-        .then(|| Rect::new(list.right() - 1, list.y, 1, list.height))
-}
-
-/// item 列表的条目总数、可见行数与视口起始偏移。
-pub(crate) fn list_metrics(rect: Rect, lx: &crate::app::state::Lx) -> (usize, usize, usize) {
-    let Some(page) = lx.task.as_ref() else {
-        return (0, 0, 0);
-    };
-    let list = list_rows_rect(rect, page.tab);
-    let visible = usize::from(list.height);
-    match page.tab {
-        TaskTab::Processes => {
-            let total = page.processes.len();
-            let start = window_start(page, visible);
-            (total, visible, start)
-        }
-        TaskTab::Agents => {
-            let total = lx
-                .agents
-                .visible_indices(page.agent_filter, page.agents_search.text())
-                .len();
-            let start = agents::window_start(page, &lx.agents, visible);
-            (total, visible, start)
-        }
-        TaskTab::External => {
-            let total = lx.external_agents.runs.len();
-            let start = window_start_at(&page.external_window, total, visible);
-            (total, visible, start)
-        }
-        TaskTab::Btw => {
-            let total = lx.btw.filtered_qa_indices().len();
-            let start = window_start_at(&lx.btw.qa_window, total, visible);
-            (total, visible, start)
-        }
-    }
-}
-
-/// item 列表的滚动条几何（命中与绘制用）：内容溢出时才有。
-pub(crate) fn list_scrollbar(
-    rect: Rect,
-    lx: &crate::app::state::Lx,
-) -> Option<crate::ui::widgets::scrollbar::ScrollbarLayout> {
-    // 编辑态只画 composer，列表滚动条既不可见也不应参与命中/拖拽。
-    if lx.btw_editing() || lx.agents_editing() {
-        return None;
-    }
-    let page = lx.task.as_ref()?;
-    let slot = list_scrollbar_rect(rect, page.tab)?;
-    let (total, visible, start) = list_metrics(rect, lx);
-    crate::ui::widgets::scrollbar::layout(slot, total, visible, start)
 }
 
 /// Agents 详情区：有高亮项时画子 agent 消息流，否则回退到进程输出容器。
@@ -500,6 +436,9 @@ pub(super) fn draw_footer(
         TaskTab::Processes => &text::LX_TASK_HINTS_PROCESSES,
         TaskTab::Agents if page.agent_edit.is_some() => &text::LX_TASK_HINTS_AGENTS_EDIT,
         TaskTab::Agents => &text::LX_TASK_HINTS_AGENTS,
+        TaskTab::External if page.external_models.is_some() => {
+            &text::LX_TASK_HINTS_EXTERNAL_MODEL_ITEMS
+        }
         TaskTab::External => &text::LX_TASK_HINTS_EXTERNAL_ITEMS,
         TaskTab::Btw if lx.btw.editing => &text::LX_BTW_HINTS_EDIT,
         TaskTab::Btw => &text::LX_BTW_HINTS_LIST,
@@ -551,6 +490,8 @@ pub(crate) enum TaskHit {
     Agent(usize),
     /// External 页签的某个外部 agent 条目（`external_agents.runs` 的真实下标）。
     External(usize),
+    /// External 模型选择器的某一行（过滤后列表的位置）。
+    ExternalModel(usize),
     /// Agents 页签的状态筛选胶囊。
     AgentFilter(AgentFilter),
     /// 搜索行：按下后按列定位文本光标。
@@ -735,13 +676,15 @@ pub(crate) fn hit(
     {
         return Some(TaskHit::AgentFilter(filter));
     }
-    if matches!(page.tab, TaskTab::Agents | TaskTab::Btw) {
+    if matches!(page.tab, TaskTab::Agents | TaskTab::Btw)
+        || (page.tab == TaskTab::External && page.external_models.is_some())
+    {
         let search = search_rect(rect);
         if search.contains((column, row).into()) {
             return Some(TaskHit::Search);
         }
     }
-    let rows = list_rows_rect(rect, page.tab);
+    let rows = list::list_rows_rect_for_page(rect, page);
     if !rows.contains((column, row).into()) || column < rect.x || column >= rect.right() {
         return None;
     }
@@ -774,9 +717,13 @@ pub(crate) fn hit(
                 .copied()
                 .map(TaskHit::Qa)
         }
-        TaskTab::External => {
-            external::row_at(rows, page, &lx.external_agents, column, row).map(TaskHit::External)
-        }
+        TaskTab::External => match page.external_models.as_ref() {
+            Some(picker) => {
+                external::model_row_at(rows, picker, column, row).map(TaskHit::ExternalModel)
+            }
+            None => external::row_at(rows, page, &lx.external_agents, column, row)
+                .map(TaskHit::External),
+        },
         TaskTab::Processes => None,
     }
 }
@@ -969,6 +916,11 @@ pub(super) mod agents;
 pub(crate) mod btw;
 pub(super) mod detail;
 pub(crate) mod external;
+mod list;
+
+#[cfg(test)]
+pub(super) use list::list_rows_rect;
+pub(crate) use list::list_scrollbar;
 
 pub(super) use detail::{
     agents_anchor_before, agents_anchor_row, agents_rows, btw_anchor_before, btw_anchor_row,

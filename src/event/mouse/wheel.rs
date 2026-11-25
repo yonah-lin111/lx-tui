@@ -771,7 +771,8 @@ pub(crate) fn handle_mouse_wheel(
                                     page.tab,
                                     crate::app::state::TaskTab::Agents
                                         | crate::app::state::TaskTab::Btw
-                                )
+                                ) || (page.tab == crate::app::state::TaskTab::External
+                                    && page.external_models.is_some())
                             }),
                         )
                     })

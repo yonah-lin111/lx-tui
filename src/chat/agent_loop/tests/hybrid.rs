@@ -88,6 +88,61 @@ async fn hybrid_chat_allows_and_dispatches_hybrid_agent_op() {
 }
 
 #[tokio::test]
+async fn hybrid_set_model_op_dispatches_and_returns_model_changed() {
+    let fixture = Fixture::new("hybrid-set-model");
+    let args = r#"{"action":"set_model","target":"ext_01","model":"openai/gpt-5"}"#;
+    let script = Script::new(
+        vec![
+            tool_calls(&[("call_set_model", HYBRID_TOOL_NAME, args, 0)], None),
+            final_response("model switched", None),
+        ],
+        StopReason::Complete,
+    );
+    let host = RecordingHost::hybrid_returning(HybridOutcome::ModelChanged {
+        agent_id: "ext_01".into(),
+        provider: "opencode".into(),
+        title: "Audit auth".into(),
+        model: "openai/gpt-5".into(),
+        previous_model: Some("anthropic/claude-sonnet-4".into()),
+    });
+
+    let summary = run_agent_turn(
+        hybrid_context(fixture.path()),
+        host.clone(),
+        RecordingExecutor::new(),
+        script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(
+        host.hybrid_ops(),
+        vec![(
+            "call_set_model".to_string(),
+            HybridOp::SetModel {
+                target: "ext_01".into(),
+                model: "openai/gpt-5".into(),
+            }
+        )]
+    );
+
+    let finished = host.finished_outcomes.lock().expect("lock").clone();
+    assert_eq!(finished.len(), 1);
+    assert!(matches!(
+        &finished[0].1,
+        ToolOutcome::Executed(ToolExecutionResult::Hybrid(outcome))
+            if matches!(
+                outcome.as_ref(),
+                HybridOutcome::ModelChanged { model, .. } if model == "openai/gpt-5"
+            )
+    ));
+
+    let items = format!("{:?}", script.items_of(1));
+    assert!(items.contains("openai/gpt-5"), "{items}");
+}
+
+#[tokio::test]
 async fn native_chat_rejects_hybrid_agent_without_invoking_host() {
     let fixture = Fixture::new("native-rejects-hybrid");
     let args = r#"{"action":"list"}"#;

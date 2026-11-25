@@ -82,6 +82,11 @@ impl HybridToolDetailView {
                 view.action = "close".to_string();
                 view.agent_id = Some(target);
             }
+            HybridOp::SetModel { target, model } => {
+                view.action = "set_model".to_string();
+                view.agent_id = Some(target);
+                view.model = Some(model);
+            }
             HybridOp::List => {
                 view.action = "list".to_string();
             }
@@ -153,6 +158,18 @@ impl HybridToolDetailView {
                 view.cwd = Some(cwd.clone());
                 view.model = model.clone();
                 view.status = Some(status.clone());
+            }
+            HybridOutcome::ModelChanged {
+                agent_id,
+                provider,
+                title,
+                model,
+                ..
+            } => {
+                view.agent_id = Some(agent_id.clone());
+                view.provider = Some(provider.clone());
+                view.title = Some(title.clone());
+                view.model = Some(model.clone());
             }
             HybridOutcome::Closed {
                 agent_id,

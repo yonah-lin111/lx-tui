@@ -23,7 +23,13 @@ fn task_active_len(state: &AppState, pane: PaneId) -> usize {
                 crate::app::state::TaskTab::Agents => {
                     page.agent_visible_indices(&target.lx.agents).len()
                 }
-                crate::app::state::TaskTab::External => target.lx.external_agents.runs.len(),
+                crate::app::state::TaskTab::External => {
+                    if page.external_models.is_some() {
+                        page.external_model_len()
+                    } else {
+                        target.lx.external_agents.runs.len()
+                    }
+                }
                 crate::app::state::TaskTab::Btw => 0,
             })
         })
@@ -485,6 +491,29 @@ pub fn apply_task_paste(state: &mut AppState, pane: PaneId, text: &str) -> bool 
                 // 否则 `!loaded` 占位会永久显示并在心跳里空转。
                 chat::btw::switch_qa(state, pane, &qa_id);
             }
+            true
+        }
+        Some(crate::app::state::TaskTab::External) => {
+            let single_line: String = text
+                .chars()
+                .map(|ch| if matches!(ch, '\n' | '\r') { ' ' } else { ch })
+                .collect();
+            if single_line.is_empty() {
+                return false;
+            }
+            let Some(page) = state
+                .pane_mut_anywhere(pane)
+                .and_then(|target| target.lx.task.as_mut())
+            else {
+                return false;
+            };
+            let Some(picker) = page.external_models.as_mut() else {
+                return false;
+            };
+            for ch in single_line.chars() {
+                picker.filter.insert_char(ch);
+            }
+            picker.reset_window();
             true
         }
         _ => false,

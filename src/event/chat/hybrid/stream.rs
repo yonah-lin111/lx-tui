@@ -183,6 +183,31 @@ pub(crate) fn handle_stream_event(
                 .transcript
                 .push(ExternalTranscriptItem::Notice { text });
         }
+        AcpEvent::ModelConfigUpdated { config, .. } => {
+            if !config.is_empty() {
+                handle.available_models = config.options;
+            }
+            let next = config.current.filter(|value| !value.trim().is_empty());
+            if let Some(next) = next
+                && handle.model.as_deref() != Some(next.as_str())
+            {
+                handle.model = Some(next.clone());
+                if let Some(database) = persistence.database()
+                    && let Err(err) = database.update_external_run_model(
+                        &handle.workspace,
+                        &handle.agent_id,
+                        &next,
+                    )
+                {
+                    tracing::warn!(
+                        target: "lx::hybrid",
+                        agent_id = %handle.agent_id,
+                        error = %err,
+                        "failed to persist external model update"
+                    );
+                }
+            }
+        }
         AcpEvent::PermissionAsked { .. } | AcpEvent::ProcessExited { .. } => {}
     }
 

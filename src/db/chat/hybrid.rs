@@ -159,6 +159,32 @@ impl Database {
         Ok(())
     }
 
+    /// 更新指定外部 Agent 的当前模型与更新时间（模型热切换后回写）。
+    pub fn update_external_run_model(
+        &self,
+        workspace: &Path,
+        agent_id: &str,
+        model: &str,
+    ) -> Result<()> {
+        let workspace_external = self
+            .workspace_external_id(workspace)?
+            .ok_or(DbError::WorkspaceMissing)?;
+        let now = now_ms();
+        let transaction = self.write_transaction()?;
+        let updated = transaction.execute(
+            r#"UPDATE agent_external_run
+               SET model = ?1,
+                   updated_at_ms = ?2
+               WHERE agent_id = ?3 AND workspace_id = ?4"#,
+            params![model, now, agent_id, workspace_external],
+        )?;
+        if updated == 0 {
+            return Err(DbError::SessionMissing);
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// 列出父会话下的全部外部 Agent 运行记录（按创建时间升序）。
     pub fn list_external_runs(
         &self,

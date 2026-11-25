@@ -49,6 +49,7 @@ fn constants_and_error_codes_are_stable() {
         ERR_NOT_ACTIVE,
         ERR_BUSY,
         ERR_ACP_PROTOCOL,
+        ERR_UNKNOWN_MODEL,
     ] {
         assert!(!code.is_empty());
         assert!(code.is_ascii(), "{code} must be ASCII");
@@ -162,6 +163,7 @@ fn hybrid_schema_is_strict_and_all_english() {
             "interrupt",
             "resume",
             "close",
+            "set_model",
             "list"
         ])
     );
@@ -256,7 +258,7 @@ fn adapters_discover_catalog_and_enrich_tool_decl() {
 }
 
 #[test]
-fn parse_hybrid_op_accepts_all_seven_actions() {
+fn parse_hybrid_op_accepts_all_actions() {
     assert_eq!(
         parse_hybrid_op(&json!({
             "action": "spawn",
@@ -371,6 +373,17 @@ fn parse_hybrid_op_accepts_all_seven_actions() {
         })
     );
     assert_eq!(
+        parse_hybrid_op(&json!({
+            "action": "set_model",
+            "target": " ext_1 ",
+            "model": " openai/gpt-5 "
+        })),
+        Ok(HybridOp::SetModel {
+            target: "ext_1".into(),
+            model: "openai/gpt-5".into(),
+        })
+    );
+    assert_eq!(
         parse_hybrid_op(&json!({ "action": "list", "target": null })),
         Ok(HybridOp::List)
     );
@@ -433,6 +446,18 @@ fn parse_hybrid_op_rejects_invalid_cases_with_english_errors() {
         json!({ "action": "resume", "target": "ext_1", "cwd": "/tmp" }),
         json!({ "action": "close" }),
         json!({ "action": "close", "target": "ext_1", "wait_for": "all" }),
+        // set_model errors
+        json!({ "action": "set_model" }),
+        json!({ "action": "set_model", "target": "ext_1" }),
+        json!({ "action": "set_model", "model": "openai/gpt-5" }),
+        json!({ "action": "set_model", "target": "  ", "model": "openai/gpt-5" }),
+        json!({ "action": "set_model", "target": "ext_1", "model": "   " }),
+        json!( {
+            "action": "set_model",
+            "target": "ext_1",
+            "model": "openai/gpt-5",
+            "message": "no"
+        }),
         json!({ "action": "list", "target": "ext_1" }),
         json!({ "action": "list", "agent": "opencode" }),
     ];
@@ -549,6 +574,26 @@ fn hybrid_outcome_json_roundtrip_and_formatting() {
                 status: "idle".into(),
             },
             "resume",
+        ),
+        (
+            HybridOutcome::ModelChanged {
+                agent_id: "ext_01".into(),
+                provider: "opencode".into(),
+                title: "Refactor parser".into(),
+                model: "openai/gpt-5".into(),
+                previous_model: Some("anthropic/claude-sonnet-4".into()),
+            },
+            "set_model",
+        ),
+        (
+            HybridOutcome::ModelChanged {
+                agent_id: "ext_02".into(),
+                provider: "opencode".into(),
+                title: "No previous model".into(),
+                model: "openai/gpt-5".into(),
+                previous_model: None,
+            },
+            "set_model",
         ),
         (
             HybridOutcome::Closed {

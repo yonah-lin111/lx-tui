@@ -420,6 +420,7 @@ pub fn pump_chat_streams(
                         | Effect::LoadExternalAgents { .. }
                         | Effect::StopExternalAgents { .. }
                         | Effect::CancelExternalAgents { .. }
+                        | Effect::SetExternalAgentModel { .. }
                 )
         })
         .cloned()
@@ -445,6 +446,7 @@ pub fn pump_chat_streams(
                         | Effect::LoadExternalAgents { .. }
                         | Effect::StopExternalAgents { .. }
                         | Effect::CancelExternalAgents { .. }
+                        | Effect::SetExternalAgentModel { .. }
                 );
             !consumed
         })
@@ -516,6 +518,22 @@ pub fn pump_chat_streams(
                     pane,
                     &session_id,
                     agent_id.as_deref(),
+                );
+            }
+            Effect::SetExternalAgentModel {
+                pane,
+                session_id,
+                agent_id,
+                model,
+            } => {
+                changed |= hybrid::handle_set_external_agent_model(
+                    state,
+                    streams,
+                    persistence,
+                    pane,
+                    &session_id,
+                    &agent_id,
+                    &model,
                 );
             }
             Effect::OpenOpenClawSettings => {

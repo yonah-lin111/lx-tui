@@ -171,3 +171,49 @@
 4. 检查本次新增与修改的全部生产文件行数（全部 ≤ 1000 行）与测试文件行数（≤ 1500 行）；
 5. 运行真实 `opencode acp` 端到端冒烟测试（验证 `spawn` → 流式 `session/update` → `wait` → `close` 后 `ps` 无 `opencode acp` 残留进程）；
 6. 补充 `docs/feature/lx-hybrid-agent/verification.md` 记录验证结果，并交由用户运行 `cargo run` 做 TUI 交互与外观终验。
+
+---
+
+## Phase 6：External 详情对齐与运行时模型切换（增补）
+
+> **背景**：用户验收发现 `TaskTab::External` 详情流与主历史/Agents 详情存在固定元信息头、正文列偏移、树体 3 列 vs 5 列、缺少 follow-bottom 等不一致；同时要求确认并落地外部 Agent 运行时模型切换。
+
+### T6.1 External 详情流对齐、follow-bottom 与列表固定列（`medium-task`）
+- **改动文件**：
+  - `src/ui/main_content/lx/task/external.rs`（删除固定 header；正文 `●/○` + `STEP_GUTTER=2`；思考/工具输出统一 5 列 `  └─ `；`detail_top`；列表固定列）
+  - `src/ui/main_content/lx/task/list.rs`（从 `task.rs` 拆出列表几何/滚动指标，External 模型选择器额外让出一行过滤输入）
+  - `src/app/state/lx/task.rs`（`external_follow`、`set_external_detail_scroll`、切换实例重置跟随）
+  - `src/app/update/chat/hybrid.rs`、`src/app/update/chat/viewport.rs`、`src/event/mouse/{autoscroll,press/lx,wheel}.rs`、`src/ui/main_content/lx/selection.rs`
+  - `src/ui/main_content/lx/task/tests/external_list.rs`
+- **验收点**：
+  - 详情第一行直接是首条消息，无 `short_id [provider] · status · title · cwd` 固定头；
+  - 正文标记/缩进与主历史一致；树体与历史同为 5 列；
+  - 默认跟随底部，上翻停止、触底恢复，切换实例回到最新；列表列起点固定、age 右对齐。
+
+### T6.2 ACP 模型配置解析、`set_model` 工具动作与 SQLite 持久化（`complex-task`）
+- **改动文件**：
+  - `src/chat/hybrid/acp/{mod,protocol,client}.rs`（`AcpModelOption`/`AcpModelConfig`、`configOptions` 与 `config_option_update` 解析、`session_new_with_config`/`session_load_with_config`）
+  - `src/chat/hybrid/{mod,schema,parse,outcome}.rs`（`set_model` action、严格解析、`ModelChanged`、`ERR_UNKNOWN_MODEL`）
+  - `src/event/chat/hybrid/model.rs`（后台 `session/set_config_option`、`SetModelReady`、未知模型拒绝、落库/UI 回投）
+  - `src/event/chat/hybrid/{mod,lifecycle,stream,spawn_resume}.rs`
+  - `src/db/chat/hybrid.rs`（`update_external_run_model`）
+  - `src/app/effects.rs`、`src/event/chat/mod.rs`
+  - 对应测试：`src/chat/hybrid/acp/tests.rs`、`src/chat/hybrid/tests.rs`、`src/chat/agent_loop/tests/hybrid.rs`、`src/db/chat/hybrid/tests.rs`、`src/event/chat/hybrid/tests/model.rs`
+- **验收点**：
+  - 真实 ACP `session/new` 的 `configOptions` 被解析为模型列表；`set_model` 在 `running`/`idle` 均可切换；
+  - 未知模型在发 ACP 前以 `ERR_UNKNOWN_MODEL` 拒绝；成功后句柄、SQLite `model`、UI 三处一致；
+  - `config_option_update` 通知能同步当前模型。
+
+### T6.3 External 模型选择器 UI 与键鼠路由（`medium-task`）
+- **改动文件**：
+  - `src/app/state/lx/task.rs`（`ExternalModelPicker`、`external_models`、过滤/高亮/滚动）
+  - `src/ui/main_content/lx/task/external.rs`（模型列表渲染、当前模型圆点、过滤命中）
+  - `src/ui/main_content/lx/task.rs`（搜索行、列表指标、`TaskHit::ExternalModel`、footer hints）
+  - `src/app/update/chat/hybrid.rs`（`m` 打开、过滤、Enter 应用、Esc 关闭、effect 下发）
+  - `src/app/update/pane/task_page.rs`、`src/app/update/chat/task_page.rs`、`src/event/{input,mouse}*`
+  - `src/ui/text/hybrid.rs`（英文文案）
+  - `src/app/update/chat/tests/hybrid.rs`、`src/ui/main_content/lx/task/tests/external_list.rs`
+- **验收点**：
+  - `TaskTab::External` 按 `m` 打开模型选择器；过滤、↑/↓、PgUp/PgDn、点击、Enter 应用、Esc 关闭全部工作；
+  - 当前模型有圆点标记；无模型/非活跃实例给出 pane-local 英文 toast；
+  - 模型列表打开时搜索行与滚动条几何正确，不穿透到实例列表。

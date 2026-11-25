@@ -43,6 +43,13 @@ pub enum HybridOutcome {
         model: Option<String>,
         status: String,
     },
+    ModelChanged {
+        agent_id: String,
+        provider: String,
+        title: String,
+        model: String,
+        previous_model: Option<String>,
+    },
     Closed {
         agent_id: String,
         provider: String,
@@ -62,6 +69,7 @@ impl HybridOutcome {
             Self::Waited { .. } => "wait",
             Self::Interrupted { .. } => "interrupt",
             Self::Resumed { .. } => "resume",
+            Self::ModelChanged { .. } => "set_model",
             Self::Closed { .. } => "close",
             Self::Listed { .. } => "list",
         }
@@ -149,6 +157,24 @@ impl HybridOutcome {
                 insert_opt_str(&mut obj, "model", model.as_deref());
                 obj
             }
+            Self::ModelChanged {
+                agent_id,
+                provider,
+                title,
+                model,
+                previous_model,
+            } => {
+                let mut obj = json!({
+                    "tool": HYBRID_TOOL_NAME,
+                    "action": "set_model",
+                    "agent_id": agent_id,
+                    "provider": provider,
+                    "title": title,
+                    "model": model,
+                });
+                insert_opt_str(&mut obj, "previous_model", previous_model.as_deref());
+                obj
+            }
             Self::Closed {
                 agent_id,
                 provider,
@@ -216,6 +242,13 @@ impl HybridOutcome {
                 cwd: str_or(value, "cwd", ""),
                 model: opt_str(value, "model"),
                 status: req_str(value, "status")?,
+            }),
+            "set_model" => Some(Self::ModelChanged {
+                agent_id: req_str(value, "agent_id")?,
+                provider: req_str(value, "provider")?,
+                title: str_or(value, "title", ""),
+                model: req_str(value, "model")?,
+                previous_model: opt_str(value, "previous_model"),
             }),
             "close" => Some(Self::Closed {
                 agent_id: req_str(value, "agent_id")?,
@@ -294,6 +327,21 @@ impl HybridOutcome {
                      titled `{title}`.\n"
                 )
             }
+            Self::ModelChanged {
+                agent_id,
+                provider,
+                model,
+                previous_model,
+                ..
+            } => {
+                let previous = previous_model
+                    .as_deref()
+                    .map(|prev| format!(" (was `{prev}`)"))
+                    .unwrap_or_default();
+                format!(
+                    "Switched external agent `{agent_id}` ({provider}) to model `{model}`{previous}.\n"
+                )
+            }
             Self::Closed {
                 agent_id,
                 provider,
@@ -334,6 +382,11 @@ impl HybridOutcome {
             Self::Resumed {
                 agent_id, provider, ..
             } => format!("Resumed {agent_id} ({provider})"),
+            Self::ModelChanged {
+                agent_id, model, ..
+            } => {
+                format!("Set {agent_id} model to {model}")
+            }
             Self::Closed { agent_id, .. } => format!("Closed {agent_id}"),
             Self::Listed { agents } => format!("Listed {} external agent(s)", agents.len()),
         }

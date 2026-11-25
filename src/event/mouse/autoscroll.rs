@@ -551,19 +551,17 @@ pub(crate) fn scroll_external_detail_clamped(
         let rects = ui::main_content::lx::task_rects(inner, &target.lx)?;
         let (visible, total) =
             ui::main_content::lx::task::external::detail_rows(rects.output, &target.lx);
-        Some((page.external_scroll, total.saturating_sub(visible)))
+        Some((
+            ui::main_content::lx::task::external::detail_top(page, total, visible),
+            total.saturating_sub(visible),
+        ))
     }) else {
         return false;
     };
-    let clamped = current.min(max);
-    let target_scroll = (clamped as isize)
+    let target_scroll = (current as isize)
         .saturating_add(delta)
         .clamp(0, max as isize) as usize;
-    let step = target_scroll as isize - current as isize;
-    if step == 0 {
-        return false;
-    }
-    update::scroll_external_detail(state, pane, step)
+    update::set_external_detail_scroll(state, pane, target_scroll, max)
 }
 
 /// 拖拽 `Processes` 或 `External` 上方输出区滚动条 thumb。
@@ -591,9 +589,8 @@ pub(crate) fn drag_task_output_scrollbar(
                 continue;
             };
             let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, row, grab);
-            let delta = offset.min(bar.total.saturating_sub(bar.visible)) as isize
-                - page.external_scroll as isize;
-            return update::scroll_external_detail(state, *pane, delta);
+            let max = bar.total.saturating_sub(bar.visible);
+            return update::set_external_detail_scroll(state, *pane, offset, max);
         }
         let Some(bar) = ui::main_content::lx::task::output_scrollbar(t_rects.output, page) else {
             continue;

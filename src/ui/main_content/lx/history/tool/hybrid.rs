@@ -31,6 +31,7 @@ pub(super) fn verb_for_action(action: &str) -> &'static str {
         "wait" => text::VERB_TOOL_HYBRID_WAIT,
         "interrupt" => text::VERB_TOOL_HYBRID_INTERRUPT,
         "resume" => text::VERB_TOOL_HYBRID_RESUME,
+        "set_model" => text::VERB_TOOL_HYBRID_SET_MODEL,
         "close" => text::VERB_TOOL_HYBRID_CLOSE,
         "list" => text::VERB_TOOL_HYBRID_LIST,
         _ => text::VERB_TOOL_HYBRID_GENERIC,

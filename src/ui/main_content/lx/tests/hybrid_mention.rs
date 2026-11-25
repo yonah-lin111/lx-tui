@@ -56,6 +56,7 @@ fn sample_external_run(
         last_report: None,
         error_message: None,
         transcript: Vec::new(),
+        available_models: Vec::new(),
     }
 }
 

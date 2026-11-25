@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 
 use super::protocol::{
     IncomingMessage, encode_permission_outcome, encode_request, parse_incoming_line,
-    parse_initialize_result, parse_permission_request, parse_session_update,
+    parse_initialize_result, parse_model_config, parse_permission_request, parse_session_update,
 };
 use super::{AcpClient, AcpEvent, AcpPermissionDecision};
 
@@ -231,6 +231,131 @@ fn protocol_parses_real_opencode_v2_2_7_wire_formats() {
         parse_incoming_line(err_resp).expect("parsed err"),
         IncomingMessage::Response { id: 4, result: Err(msg) } if msg.contains("-32601")
     ));
+}
+
+#[test]
+fn protocol_parses_model_config_flat_grouped_and_config_updates() {
+    let flat = json!({
+        "configOptions": [
+            {
+                "id": "mode",
+                "name": "Mode",
+                "type": "select",
+                "currentValue": "build",
+                "options": []
+            },
+            {
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": " openai/gpt-5 ",
+                "options": [
+                    { "value": " openai/gpt-5 ", "name": "GPT-5", "description": "flagship" },
+                    { "value": "openai/gpt-5-mini", "name": "GPT-5 mini" },
+                    { "value": "openai/gpt-5", "name": "Duplicate" },
+                    { "value": "   ", "name": "Blank" },
+                    { "name": "No value" },
+                    "not-an-object"
+                ]
+            }
+        ]
+    });
+    let config = parse_model_config(&flat).expect("flat model config");
+    assert_eq!(config.current.as_deref(), Some("openai/gpt-5"));
+    assert_eq!(config.options.len(), 2);
+    assert_eq!(config.options[0].value, "openai/gpt-5");
+    assert_eq!(config.options[0].name, "GPT-5");
+    assert_eq!(config.options[0].description.as_deref(), Some("flagship"));
+    assert_eq!(config.options[1].name, "GPT-5 mini");
+    assert_eq!(config.current_or_first(), Some("openai/gpt-5"));
+
+    let grouped = json!({
+        "configOptions": [{
+            "id": "model",
+            "name": "Model",
+            "type": "select",
+            "currentValue": "anthropic/claude-sonnet-4",
+            "options": [
+                {
+                    "group": "anthropic",
+                    "name": "Anthropic",
+                    "options": [
+                        { "value": "anthropic/claude-sonnet-4", "name": "Claude Sonnet 4" }
+                    ]
+                },
+                {
+                    "group": "openai",
+                    "name": "OpenAI",
+                    "options": [
+                        { "value": "openai/gpt-5", "name": "GPT-5" }
+                    ]
+                }
+            ]
+        }]
+    });
+    let grouped_config = parse_model_config(&grouped).expect("grouped model config");
+    assert_eq!(grouped_config.options.len(), 2);
+    assert_eq!(
+        grouped_config.current_or_first(),
+        Some("anthropic/claude-sonnet-4")
+    );
+
+    // 未找到模型项 / 非数组输入返回 None。
+    assert!(
+        parse_model_config(&json!({ "configOptions": [{ "id": "mode", "name": "Mode" }] }))
+            .is_none()
+    );
+    assert!(parse_model_config(&json!({ "sessionId": "ses_1" })).is_none());
+    assert!(parse_model_config(&json!({ "configOptions": "model" })).is_none());
+
+    // 空 options 的配置仍然解析，由调用方按 `is_empty` 决定是否覆盖既有列表。
+    let empty = parse_model_config(&json!({
+        "configOptions": [{
+            "id": "model",
+            "name": "Model",
+            "type": "select",
+            "currentValue": "",
+            "options": []
+        }]
+    }))
+    .expect("empty model config");
+    assert!(empty.is_empty());
+    assert_eq!(empty.current, None);
+    assert_eq!(empty.current_or_first(), None);
+
+    // `config_option_update` 会话更新解析为领域事件。
+    let event = parse_session_update(&json!({
+        "sessionId": "ses_1",
+        "update": {
+            "sessionUpdate": "config_option_update",
+            "configOptions": [{
+                "id": "model",
+                "name": "Model",
+                "type": "select",
+                "currentValue": "openai/gpt-5",
+                "options": [{ "value": "openai/gpt-5", "name": "GPT-5" }]
+            }]
+        }
+    }))
+    .expect("config option update");
+    match event {
+        AcpEvent::ModelConfigUpdated { session_id, config } => {
+            assert_eq!(session_id, "ses_1");
+            assert_eq!(config.current.as_deref(), Some("openai/gpt-5"));
+            assert_eq!(config.options.len(), 1);
+        }
+        other => panic!("unexpected event {other:?}"),
+    }
+
+    // 非模型更新或缺少 configOptions 的更新被忽略。
+    assert!(
+        parse_session_update(&json!({
+            "sessionId": "ses_1",
+            "update": { "sessionUpdate": "config_option_update" }
+        }))
+        .is_none()
+    );
 }
 
 #[tokio::test]
@@ -455,6 +580,7 @@ while True:
                                     texts.push(text);
                                 }
                                 AcpEvent::ProcessExited { .. } => {}
+                                AcpEvent::ModelConfigUpdated { .. } => {}
                             }
                         }
                     }
@@ -517,6 +643,118 @@ while True:
         .await
         .expect("lifecycle timeout")
         .expect("lifecycle task");
+}
+
+#[tokio::test]
+async fn session_config_options_expose_model_list_and_switched_model() {
+    let temp = TempDirGuard::new("config-options");
+    let script = temp.write_script(
+        "config_acp.py",
+        r#"import json, sys
+
+MODELS = [
+    {"value": "openai/gpt-5", "name": "GPT-5"},
+    {"value": "anthropic/claude-sonnet-4", "name": "Claude Sonnet 4"},
+]
+
+def model_config(current):
+    return {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": current,
+        "options": MODELS,
+    }
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+while True:
+    raw = sys.stdin.readline()
+    if not raw:
+        break
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    rpc_id = msg.get("id")
+    params = msg.get("params") or {}
+
+    if method == "initialize":
+        send({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {
+                    "loadSession": True,
+                    "sessionCapabilities": {"close": {}}
+                }
+            }
+        })
+    elif method == "session/new":
+        send({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {"sessionId": "ses_cfg_1", "configOptions": [model_config("")]}
+        })
+    elif method == "session/load":
+        send({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {"configOptions": [model_config("openai/gpt-5")]}
+        })
+    elif method == "session/set_config_option":
+        value = params.get("value", "")
+        send({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {"configOptions": [model_config(value)]}
+        })
+    elif method == "session/close":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+"#,
+    );
+
+    let script_str = script.to_string_lossy().into_owned();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let client = AcpClient::spawn("python3", &["-u", &script_str], &temp.dir, tx)
+        .await
+        .expect("spawn config mock");
+
+    let (sid, config) = client
+        .session_new_with_config(&temp.dir)
+        .await
+        .expect("session/new with config");
+    assert_eq!(sid, "ses_cfg_1");
+    let config = config.expect("session/new model config");
+    assert_eq!(config.options.len(), 2);
+    assert_eq!(config.current, None);
+
+    let updated = client
+        .session_set_model(&sid, "anthropic/claude-sonnet-4")
+        .await
+        .expect("set model")
+        .expect("updated model config");
+    assert_eq!(
+        updated.current.as_deref(),
+        Some("anthropic/claude-sonnet-4")
+    );
+    assert_eq!(updated.options.len(), 2);
+
+    let loaded = client
+        .session_load_with_config(&sid, &temp.dir)
+        .await
+        .expect("session/load with config")
+        .expect("loaded model config");
+    assert_eq!(loaded.current.as_deref(), Some("openai/gpt-5"));
+
+    tokio::time::timeout(Duration::from_secs(4), client.shutdown(Some(&sid)))
+        .await
+        .expect("shutdown config mock");
 }
 
 #[tokio::test]

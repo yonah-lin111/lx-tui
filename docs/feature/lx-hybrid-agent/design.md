@@ -836,6 +836,40 @@ pub struct AcpClient {
 
 ---
 
+### 4.10 验收增补：External 详情对齐与运行时模型切换
+
+#### 4.10.1 详情流对齐
+
+原实现的 `TaskTab::External` 上半区使用独立渲染器，存在三类与主历史/Agents 详情不一致的问题：
+
+1. `build_detail_lines` 每帧插入固定元信息头 `short_id [provider] · status · title · cwd`，占用消息流首行；
+2. 助手正文 `Text` 没有 `●/○` 步骤标记且正文从 0 列起，思考/工具输出树使用 3 列 `└─ `，而主历史使用 `STEP_GUTTER = 2` 与 5 列 `  └─ `；
+3. 详情视口没有 follow-bottom，流式输出不会自动滚到底，切换实例还会重置阅读位置。
+
+修复口径：
+
+- 删除固定元信息头，空 transcript 直接显示错误 / 最终汇报 / `Waiting for output...`；
+- 正文复用 `StepMark` + `STEP_GUTTER`，思考/工具输出复用 `thinking_tree` / `thinking_body_indent` 的 5 列树体；
+- `TaskPage` 新增 `external_follow`，`external::detail_top` 统一计算绘制/滚动条/选区顶部；上翻退出跟随、触底恢复、切换实例回到最新；
+- 下半区实例列表改为固定列（状态标记、身份、provider、标题、右对齐 age），窄窗格从右往左整列丢弃。
+
+#### 4.10.2 运行时模型切换
+
+ACP v1 通过 Session Config Options 暴露模型：
+
+- `session/new` / `session/load` 返回 `configOptions`，其中 `category: "model"`（或 `id: "model"`）的 `select` 项包含 `currentValue` 与 `options`；
+- 客户端调用 `session/set_config_option`（`configId: "model"`）切换，响应返回完整配置；Agent 也可通过 `session/update` 的 `config_option_update` 主动更新。
+
+实现：
+
+- `AcpModelOption` / `AcpModelConfig` + `parse_model_config` 解析扁平/分组 options；
+- `AcpClient::session_new_with_config` / `session_load_with_config` / `session_set_model` 返回模型配置；
+- `hybrid_agent` 新增 `set_model` 动作（`target` + `model`），未知模型在发 ACP 前以 `ERR_UNKNOWN_MODEL` 拒绝；
+- `Event::SetExternalAgentModel` 走后台 tokio 任务，`SetModelReady` 回事件循环更新句柄、`agent_external_run.model` 与 UI；
+- `TaskTab::External` 按 `m` 打开模型选择器：顶部过滤输入、圆点标记当前模型、↑/↓/PgUp/PgDn/点击选择、Enter 应用、Esc 关闭；无模型或非活跃实例给出 pane-local 英文 toast。
+
+---
+
 ## 5. 测试与验证策略
 
 严格遵循 `docs/standards/code-writing-standards.md` 的测试分层与文件行数规范（单测试文件 ≤ 1500 行，严格镜像生产模块目录）：

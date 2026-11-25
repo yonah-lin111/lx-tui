@@ -5,7 +5,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    AcpCapabilities, AcpEvent, AcpPermissionDecision, AcpPermissionOption, AcpPermissionRequest,
+    AcpCapabilities, AcpEvent, AcpModelConfig, AcpModelOption, AcpPermissionDecision,
+    AcpPermissionOption, AcpPermissionRequest,
 };
 
 /// 预览文本的最大字符数，防止过长参数污染权限弹窗。
@@ -207,6 +208,61 @@ pub fn parse_stop_reason(result: &Value) -> String {
     trimmed_str(result.get("stopReason")).unwrap_or_else(|| "end_turn".to_string())
 }
 
+/// 解析 `configOptions` 中的模型选择项（`category` 或 `id` 为 `model`）。
+///
+/// 兼容扁平与分组两种 `options` 形态；值去空白、跳过空值与重复项，
+/// 并优先采用字符串形态的 `currentValue`。未找到模型项时返回 `None`。
+pub fn parse_model_config(result: &Value) -> Option<AcpModelConfig> {
+    let entry = result
+        .get("configOptions")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|option| {
+            option.get("category").and_then(Value::as_str) == Some("model")
+                || option.get("id").and_then(Value::as_str) == Some("model")
+        })?;
+    let current =
+        trimmed_str(entry.get("currentValue")).or_else(|| trimmed_str(entry.get("current_value")));
+    Some(AcpModelConfig {
+        current,
+        options: parse_model_options(entry.get("options")),
+    })
+}
+
+/// 解析模型 `options`：扁平数组或分组数组（分组项自身携带 `options`）。
+fn parse_model_options(value: Option<&Value>) -> Vec<AcpModelOption> {
+    let Some(items) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        match item.get("options").and_then(Value::as_array) {
+            Some(nested) => {
+                for option in nested {
+                    push_model_option(&mut out, option);
+                }
+            }
+            None => push_model_option(&mut out, item),
+        }
+    }
+    out
+}
+
+fn push_model_option(out: &mut Vec<AcpModelOption>, item: &Value) {
+    let Some(value) = trimmed_str(item.get("value")) else {
+        return;
+    };
+    if out.iter().any(|existing| existing.value == value) {
+        return;
+    }
+    let name = trimmed_str(item.get("name")).unwrap_or_else(|| value.clone());
+    out.push(AcpModelOption {
+        value,
+        name,
+        description: trimmed_str(item.get("description")),
+    });
+}
+
 /// 解析来自外部 Agent stdout 的单行 JSON-RPC 2.0 消息。
 pub fn parse_incoming_line(line: &str) -> Result<IncomingMessage, String> {
     let value: Value =
@@ -298,6 +354,10 @@ pub fn parse_session_update(params: &Value) -> Option<AcpEvent> {
             output: extract_tool_call_output(update),
         }),
         "session_info_update" => parse_retry_notice(&session_id, params, update),
+        "config_option_update" => {
+            let config = parse_model_config(update)?;
+            Some(AcpEvent::ModelConfigUpdated { session_id, config })
+        }
         _ => None,
     }
 }

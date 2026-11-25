@@ -154,27 +154,35 @@ async fn prepare_new_acp_session(
             .await
             .map_err(|e| format!("{ERR_ACP_PROTOCOL}: {e}"))?,
     );
-    let acp_session_id = match client.session_new(cwd).await {
-        Ok(sid) => sid,
+    let (acp_session_id, mut model_config) = match client.session_new_with_config(cwd).await {
+        Ok(result) => result,
         Err(err) => {
             client.shutdown(None).await;
             return Err(format!("{ERR_ACP_PROTOCOL}: {err}"));
         }
     };
-    if let Some(model_name) = model.filter(|m| !m.trim().is_empty())
-        && let Err(err) = client.session_set_model(&acp_session_id, model_name).await
-    {
-        tracing::warn!(
-            target: "lx::hybrid",
-            acp_session_id = %acp_session_id,
-            model = model_name,
-            error = %err,
-            "external ACP session_set_model returned warning"
-        );
+    if let Some(model_name) = model.filter(|m| !m.trim().is_empty()) {
+        match client.session_set_model(&acp_session_id, model_name).await {
+            Ok(config) => {
+                if config.is_some() {
+                    model_config = config;
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    target: "lx::hybrid",
+                    acp_session_id = %acp_session_id,
+                    model = model_name,
+                    error = %err,
+                    "external ACP session_set_model returned warning"
+                );
+            }
+        }
     }
     Ok(PreparedAcpClient {
         client,
         acp_session_id,
+        model_config,
         event_rx: acp_rx,
     })
 }
@@ -226,6 +234,18 @@ pub(crate) fn handle_spawn_ready(
         text: payload.task.clone(),
     }];
     let transcript_json = serde_json::to_string(&transcript).unwrap_or_else(|_| "[]".to_string());
+    // 用户显式 `model` 优先于 ACP 上报的当前模型；`configOptions` 仅在没有显式模型时回填。
+    let effective_model = payload.model.clone().or_else(|| {
+        prepared
+            .model_config
+            .as_ref()
+            .and_then(|config| config.current.clone())
+    });
+    let available_models = prepared
+        .model_config
+        .as_ref()
+        .map(|config| config.options.clone())
+        .unwrap_or_default();
     let record = ExternalRunRecord {
         agent_id: payload.agent_id.clone(),
         workspace_id: String::new(),
@@ -234,7 +254,7 @@ pub(crate) fn handle_spawn_ready(
         acp_session_id: prepared.acp_session_id.clone(),
         title: payload.title.clone(),
         cwd: payload.cwd.clone(),
-        model: payload.model.clone(),
+        model: effective_model.clone(),
         status: ExternalAgentStatus::Running.as_str().to_string(),
         last_report: None,
         error_message: None,
@@ -268,7 +288,7 @@ pub(crate) fn handle_spawn_ready(
         acp_session_id: prepared.acp_session_id.clone(),
         title: payload.title.clone(),
         cwd: payload.cwd.clone(),
-        model: payload.model.clone(),
+        model: effective_model.clone(),
         status: ExternalAgentStatus::Running,
         started_at_ms: payload.created_at_ms,
         completed_at_ms: None,
@@ -281,6 +301,7 @@ pub(crate) fn handle_spawn_ready(
         live_activity: Some("Running...".to_string()),
         last_report: None,
         error_message: None,
+        available_models,
         retry_count: 0,
         session_allowed_kinds: HashSet::new(),
         interrupted_by_user: false,
@@ -311,7 +332,7 @@ pub(crate) fn handle_spawn_ready(
         title: payload.title,
         acp_session_id: prepared.acp_session_id,
         cwd: payload.cwd,
-        model: payload.model,
+        model: effective_model,
     }));
     true
 }
@@ -457,12 +478,30 @@ async fn prepare_resumed_acp_session(
             "{ERR_ACP_PROTOCOL}: external agent did not advertise loadSession capability"
         ));
     }
-    if let Err(err) = client.session_load(acp_session_id, cwd).await {
-        client.shutdown(None).await;
-        return Err(format!("{ERR_ACP_PROTOCOL}: {err}"));
-    }
+    let mut model_config = match client.session_load_with_config(acp_session_id, cwd).await {
+        Ok(config) => config,
+        Err(err) => {
+            client.shutdown(None).await;
+            return Err(format!("{ERR_ACP_PROTOCOL}: {err}"));
+        }
+    };
     if let Some(model_name) = model.filter(|m| !m.trim().is_empty()) {
-        let _ = client.session_set_model(acp_session_id, model_name).await;
+        match client.session_set_model(acp_session_id, model_name).await {
+            Ok(config) => {
+                if config.is_some() {
+                    model_config = config;
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    target: "lx::hybrid",
+                    acp_session_id = %acp_session_id,
+                    model = model_name,
+                    error = %err,
+                    "external ACP session_set_model returned warning"
+                );
+            }
+        }
     }
     // 丢弃 `session/load` 阶段可能重放的历史回放通知，避免与 DB 已持久化 transcript 重复。
     while let Ok(ev) = acp_rx.try_recv() {
@@ -476,6 +515,7 @@ async fn prepare_resumed_acp_session(
     Ok(PreparedAcpClient {
         client,
         acp_session_id: acp_session_id.to_string(),
+        model_config,
         event_rx: acp_rx,
     })
 }
@@ -541,6 +581,17 @@ pub(crate) fn handle_resume_ready(
         prepared.event_rx,
         app_sender,
     );
+    let effective_model = payload.record.model.clone().or_else(|| {
+        prepared
+            .model_config
+            .as_ref()
+            .and_then(|config| config.current.clone())
+    });
+    let available_models = prepared
+        .model_config
+        .as_ref()
+        .map(|config| config.options.clone())
+        .unwrap_or_default();
     let handle = ExternalRunHandle {
         parent_pane: payload.pane,
         parent_session: payload.parent_session.clone(),
@@ -550,7 +601,7 @@ pub(crate) fn handle_resume_ready(
         acp_session_id: prepared.acp_session_id.clone(),
         title: payload.record.title.clone(),
         cwd: payload.record.cwd.clone(),
-        model: payload.record.model.clone(),
+        model: effective_model.clone(),
         status: ExternalAgentStatus::Idle,
         started_at_ms: payload.record.created_at_ms,
         completed_at_ms: None,
@@ -563,6 +614,7 @@ pub(crate) fn handle_resume_ready(
         live_activity: None,
         last_report: payload.record.last_report.clone(),
         error_message: None,
+        available_models,
         retry_count: 0,
         session_allowed_kinds: HashSet::new(),
         interrupted_by_user: false,
@@ -602,7 +654,7 @@ pub(crate) fn handle_resume_ready(
         acp_session_id: prepared.acp_session_id,
         title: payload.record.title,
         cwd: payload.record.cwd,
-        model: payload.record.model,
+        model: effective_model,
         status: ExternalAgentStatus::Idle.as_str().to_string(),
     }));
     true

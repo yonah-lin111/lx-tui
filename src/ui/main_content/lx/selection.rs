@@ -153,14 +153,13 @@ pub(crate) fn content_geom(area: Rect, lx: &Lx, cache: &mut PaneCache) -> Option
             });
         }
         if page.tab == TaskTab::External {
-            let width = task::output_content_width(output_rect);
-            let rect = Rect::new(output_rect.x, output_rect.y, width, output_rect.height);
+            let rect = history::content_rect(output_rect);
             if rect.width == 0 || rect.height == 0 {
                 return None;
             }
             let total_rows = task::external::measure_detail(rect.width, lx);
             let visible = usize::from(rect.height);
-            let scroll = page.external_scroll.min(total_rows.saturating_sub(visible));
+            let scroll = task::external::detail_top(page, total_rows, visible);
             return Some(ContentGeom {
                 rect,
                 scroll,

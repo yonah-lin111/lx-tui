@@ -24,7 +24,8 @@ use crate::tiling::PaneId;
 
 use super::super::ChatStreams;
 use super::{
-    HybridAcpEvent, permission, resolve_catalog, resolve_db_workspace, spawn_resume, stream, wait,
+    HybridAcpEvent, model, permission, resolve_catalog, resolve_db_workspace, spawn_resume, stream,
+    wait,
 };
 
 pub(crate) use spawn_resume::{handle_resume_ready, handle_spawn_ready};
@@ -94,6 +95,9 @@ pub(crate) fn handle_op(
             false
         }
         HybridOp::Close { target } => close(state, streams, persistence, &key, &target, reply),
+        HybridOp::SetModel { target, model } => {
+            model::handle_set_model_op(state, streams, persistence, &key, &target, &model, reply)
+        }
         HybridOp::List => {
             list(state, streams, persistence, &key, reply);
             false
@@ -553,7 +557,7 @@ pub(super) fn resolve_live_handle_id(
     matches.next().is_none().then(|| first.agent_id.clone())
 }
 
-fn missing_target_code(
+pub(super) fn missing_target_code(
     persistence: &Persistence,
     workspace: Option<&Path>,
     parent_session: &str,

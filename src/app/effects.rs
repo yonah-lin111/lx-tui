@@ -309,6 +309,13 @@ pub enum Effect {
         session_id: String,
         agent_id: Option<String>,
     },
+    /// 模型选择器：切换指定外部实例的 ACP 会话模型（`session/set_config_option`）。
+    SetExternalAgentModel {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        agent_id: String,
+        model: String,
+    },
     /// 父轮次结束后尝试把未投递报告合并成自动轮；用户输入优先。
     DrainSubagentReports { pane: crate::tiling::PaneId },
     /// Agents 面板 `/report`：对空闲子 agent 做一次独立总结（不落消息），正文填入主输入框。
