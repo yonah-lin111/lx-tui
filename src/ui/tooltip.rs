@@ -217,6 +217,11 @@ pub(crate) fn targets(
         {
             targets.push((TooltipTarget::PromptTodoJump, rect));
         }
+        if let Some(rect) =
+            ui::right_panel::prompt::frame::prompt_todo_unbind_rect(view.right_panel, state)
+        {
+            targets.push((TooltipTarget::PromptTodoUnbind, rect));
+        }
         if mode == crate::app::prompt::PromptMode::Editor {
             if let Some(rect) =
                 ui::right_panel::prompt::frame::prompt_status_rect(view.right_panel, state)
