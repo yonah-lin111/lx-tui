@@ -342,8 +342,9 @@ fn state_json(state: &ServiceState) -> Response {
     Response::json(
         200,
         format!(
-            "{{\"config\":{},\"logging\":{},\"web_search\":{},\"commands\":[{}],\"project_available\":false}}",
+            "{{\"config\":{},\"paste_meta\":{},\"logging\":{},\"web_search\":{},\"commands\":[{}],\"project_available\":false}}",
             config_json(&config),
+            paste_meta_json(),
             super::logs::logging_json(),
             web_search_json(&web_search),
             commands
@@ -393,12 +394,15 @@ fn commands_json(state: &ServiceState) -> Response {
 /// 顺序不可交换：先解析布局配置、校验 `web_search` 字段并预合并 `ai.json`，
 /// 全部通过后才落盘；任何一步失败都不写 `settings.json`、不投递事件。
 fn put_config(request: &Request, state: &ServiceState) -> Response {
-    let config_entries = match json_object_field(&request.body, "config") {
-        Ok(Some(entries)) => entries,
-        _ => return Response::error(422, "body must contain a config object"),
+    let parsed_body: serde_json::Value = match serde_json::from_str(&request.body) {
+        Ok(value) => value,
+        Err(_) => return Response::error(422, "body must be valid JSON"),
+    };
+    let Some(config_map) = parsed_body.get("config").and_then(|v| v.as_object()) else {
+        return Response::error(422, "body must contain a config object");
     };
     let base = crate::config::load_or_default(state.config_path()).unwrap_or_default();
-    let config = match config_from_json(base, config_entries) {
+    let config = match config_from_serde_map(base, config_map) {
         Ok(config) => config,
         Err(message) => return Response::error(422, &message),
     };
@@ -492,65 +496,79 @@ fn merge_web_search(
 }
 
 /// 解析已知配置键；未提供的键沿用 `base`，未知键忽略，非法值报错。
-fn config_from_json(
+fn config_from_serde_map(
     mut config: Config,
-    entries: Vec<(String, JsonValue)>,
+    map: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Config, String> {
-    for (key, value) in entries {
-        if key == "log_level" {
-            match value {
-                JsonValue::String(level) => {
+    for (key, value) in map {
+        match key.as_str() {
+            "log_level" => match value {
+                serde_json::Value::String(level) => {
                     config.log_level = level.trim().to_ascii_lowercase();
-                    continue;
                 }
-                JsonValue::Null => continue,
+                serde_json::Value::Null => {}
                 _ => return Err("log_level must be a string".into()),
-            }
-        }
-        if key == "log_payload" {
-            config.log_payload = match value {
-                JsonValue::Bool(value) => value,
-                JsonValue::Number(0) => false,
-                JsonValue::Number(1) => true,
-                JsonValue::Null => continue,
+            },
+            "log_payload" => match value {
+                serde_json::Value::Bool(flag) => config.log_payload = *flag,
+                serde_json::Value::Number(n) if n.as_u64() == Some(0) => config.log_payload = false,
+                serde_json::Value::Number(n) if n.as_u64() == Some(1) => config.log_payload = true,
+                serde_json::Value::Null => {}
                 _ => return Err("log_payload must be a boolean".into()),
-            };
-            continue;
-        }
-        if key == "image_download_dir" {
-            match value {
-                JsonValue::String(text) => {
+            },
+            "image_download_dir" => match value {
+                serde_json::Value::String(text) => {
                     config.image_download_dir = text.trim().to_string();
-                    continue;
                 }
-                JsonValue::Null => continue,
+                serde_json::Value::Null => {}
                 _ => return Err("image_download_dir must be a string".into()),
-            }
-        }
-        if key == "web_theme" {
-            match value {
-                JsonValue::String(text) => {
+            },
+            "web_theme" => match value {
+                serde_json::Value::String(text) => {
                     config.web_theme = text.trim().to_ascii_lowercase();
+                }
+                serde_json::Value::Null => {}
+                _ => return Err("web_theme must be a string".into()),
+            },
+            "paste_line_threshold" => {
+                if value.is_null() {
                     continue;
                 }
-                JsonValue::Null => continue,
-                _ => return Err("web_theme must be a string".into()),
+                let threshold = value
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| "paste_line_threshold must be an integer 1..=99".to_string())?;
+                config.paste_line_threshold = threshold;
             }
+            "paste_custom_items" => {
+                if value.is_null() {
+                    continue;
+                }
+                let items: Vec<crate::config::paste::CustomPasteItem> =
+                    serde_json::from_value(value.clone())
+                        .map_err(|error| format!("paste_custom_items invalid: {error}"))?;
+                config.paste_custom_items =
+                    crate::config::paste::normalize_custom_paste_items(items);
+            }
+            "sidebar_width" | "sidebar_min_width" | "sidebar_max_width" | "min_width"
+            | "min_height" | "min_pane_width" | "min_pane_height" => {
+                let number = value
+                    .as_u64()
+                    .ok_or_else(|| format!("{key} must be an integer"))?;
+                let parsed = u16::try_from(number).map_err(|_| format!("{key} is out of range"))?;
+                match key.as_str() {
+                    "sidebar_width" => config.sidebar_width = parsed,
+                    "sidebar_min_width" => config.sidebar_min_width = parsed,
+                    "sidebar_max_width" => config.sidebar_max_width = parsed,
+                    "min_width" => config.min_width = parsed,
+                    "min_height" => config.min_height = parsed,
+                    "min_pane_width" => config.min_pane_width = parsed,
+                    "min_pane_height" => config.min_pane_height = parsed,
+                    _ => {}
+                }
+            }
+            _ => {}
         }
-        let slot = match key.as_str() {
-            "sidebar_width" => &mut config.sidebar_width,
-            "sidebar_min_width" => &mut config.sidebar_min_width,
-            "sidebar_max_width" => &mut config.sidebar_max_width,
-            "min_width" => &mut config.min_width,
-            "min_height" => &mut config.min_height,
-            "min_pane_width" => &mut config.min_pane_width,
-            "min_pane_height" => &mut config.min_pane_height,
-            _ => continue,
-        };
-        let number = value
-            .as_number()
-            .ok_or_else(|| format!("{key} must be an integer"))?;
-        *slot = u16::try_from(number).map_err(|_| format!("{key} is out of range"))?;
     }
     config.validate().map_err(|error| error.to_string())?;
     Ok(config)
@@ -754,8 +772,10 @@ fn command_view_json(view: &CommandView) -> String {
 
 /// 配置 → JSON（键序固定）。
 fn config_json(config: &Config) -> String {
+    let custom_items =
+        serde_json::to_string(&config.paste_custom_items).unwrap_or_else(|_| "[]".into());
     format!(
-        "{{\"sidebar_width\":{},\"sidebar_min_width\":{},\"sidebar_max_width\":{},\"min_width\":{},\"min_height\":{},\"min_pane_width\":{},\"min_pane_height\":{},\"image_download_dir\":{},\"log_level\":{},\"log_payload\":{},\"web_theme\":{}}}",
+        "{{\"sidebar_width\":{},\"sidebar_min_width\":{},\"sidebar_max_width\":{},\"min_width\":{},\"min_height\":{},\"min_pane_width\":{},\"min_pane_height\":{},\"image_download_dir\":{},\"log_level\":{},\"log_payload\":{},\"web_theme\":{},\"paste_line_threshold\":{},\"paste_custom_items\":{}}}",
         config.sidebar_width,
         config.sidebar_min_width,
         config.sidebar_max_width,
@@ -767,6 +787,43 @@ fn config_json(config: &Config) -> String {
         json_string(&config.log_level),
         config.log_payload,
         json_string(&config.web_theme),
+        config.paste_line_threshold,
+        custom_items,
+    )
+}
+
+/// 粘贴/选区右键菜单元数据（内置只读项、调色板与上下限）。
+fn paste_meta_json() -> String {
+    use crate::config::paste::{
+        BUILTIN_PASTE_ITEMS, MAX_CUSTOM_PASTE_ITEMS, MAX_PASTE_LINE_THRESHOLD,
+        MIN_PASTE_LINE_THRESHOLD, PasteItemColor,
+    };
+    let builtins: Vec<String> = BUILTIN_PASTE_ITEMS
+        .iter()
+        .map(|item| {
+            format!(
+                "{{\"name\":{},\"color\":{},\"hex\":{}}}",
+                json_string(item.name),
+                json_string(item.color.as_str()),
+                json_string(item.color.hex()),
+            )
+        })
+        .collect();
+    let palette: Vec<String> = PasteItemColor::ALL
+        .iter()
+        .map(|color| {
+            format!(
+                "{{\"key\":{},\"label\":{},\"hex\":{}}}",
+                json_string(color.as_str()),
+                json_string(color.label()),
+                json_string(color.hex()),
+            )
+        })
+        .collect();
+    format!(
+        "{{\"min_threshold\":{MIN_PASTE_LINE_THRESHOLD},\"max_threshold\":{MAX_PASTE_LINE_THRESHOLD},\"max_custom_items\":{MAX_CUSTOM_PASTE_ITEMS},\"builtins\":[{}],\"palette\":[{}]}}",
+        builtins.join(","),
+        palette.join(","),
     )
 }
 

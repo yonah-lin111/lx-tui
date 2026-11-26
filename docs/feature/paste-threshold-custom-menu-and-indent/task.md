@@ -124,22 +124,22 @@
 
 **目标**：在 `Settings → General` 提供可视化配置界面，支持保存后 TUI 热生效。
 
-- [ ] `src/settings/service/handlers.rs`：
+- [x] `src/settings/service/handlers.rs`：
   - `state_json` / `config_json` 输出 `paste_line_threshold`、`paste_custom_items` 及顶层 `paste_meta`（`builtins`、`palette`、阈值与数量上限）。
   - `put_config` / `config_from_json` 解析并校验 `paste_line_threshold` 与 `paste_custom_items`，落盘 `settings.json` 并发送 `SettingsEvent::ConfigChanged(config)`。
-- [ ] TUI 热重载接入：
+- [x] TUI 热重载接入：
   - `src/event/inventory.rs::drain_settings_events`：`ConfigChanged(updated)` 同步 `state.paste_config = updated.paste_config()`。
   - `src/event/config_reload/mod.rs::reload_settings`：磁盘重载后同步更新 `state.paste_config`。
   - `src/event/standalone.rs`：独立 `lx` 模式启动与 `ConfigChanged` 同步 `state.paste_config`。
-- [ ] `assets/web.html`：
+- [x] `assets/web.html`：
   - 在 `#view-general` 的 `Layout` 下方新增 `Paste & Selection Menu` `<fieldset>`（行数阈值数字框、Built-in 芯片、Custom 芯片、新增名称输入框 + 调色板 + `Add` 按钮 + 错误提示）。
-- [ ] `assets/settings.js`：
+- [x] `assets/settings.js`：
   - 读取 `data.paste_meta` 与 `data.config.paste_line_threshold` / `paste_custom_items`，渲染内置/自定义芯片与调色板。
   - 将 `paste_line_threshold` 与 `paste_custom_items` 接入 `generalValues()` / `generalDirty()` / `resetGeneral()` / `saveGeneral()`。
   - 实现 `addPasteItem()`（前端正则/重名/上限校验）与 `removePasteItem(name)`，增删后刷新芯片与 General 脏态动作条。
-- [ ] `assets/settings.css`：
+- [x] `assets/settings.css`：
   - 复用 `.todo-type-*` 样式类，补充 `.paste-menu-group` 等必要微调。
-- [ ] 补充 `src/settings/service/tests.rs` 单测：
+- [x] 补充 `src/settings/service/tests.rs` 单测：
   - `GET /api/state` 返回 `paste_line_threshold`、`paste_custom_items` 与 `paste_meta`；
   - `PUT /api/config` 合法保存与非法阈值/重名返回 `422`。
 

@@ -233,6 +233,33 @@
             </div>
           </fieldset>
           <fieldset>
+            <legend>Paste &amp; Selection Menu</legend>
+            <p class="todo-type-hint">Configure when pasted text opens the paste panel and manage custom fold tags for both the paste panel and selection context menu.</p>
+            <div class="grid">
+              <div>
+                <label for="paste_line_threshold">Paste panel line threshold</label>
+                <input id="paste_line_threshold" type="number" min="1" max="99">
+              </div>
+            </div>
+            <div class="todo-type-group paste-menu-group">
+              <span class="todo-type-group-label">Built-in</span>
+              <div id="paste-item-builtins" class="todo-type-chips" aria-label="Built-in paste items"></div>
+            </div>
+            <div class="todo-type-group">
+              <span class="todo-type-group-label">Custom</span>
+              <div id="paste-item-custom" class="todo-type-chips" aria-label="Custom paste items"></div>
+            </div>
+            <div class="todo-type-add">
+              <label for="paste-item-name">Add custom item</label>
+              <div class="todo-type-add-row">
+                <input id="paste-item-name" type="text" autocomplete="off" maxlength="24" placeholder="e.g. sql" spellcheck="false">
+                <button id="paste-item-add" type="button" class="ghost">Add</button>
+              </div>
+              <div id="paste-item-palette" class="todo-type-palette" role="group" aria-label="Paste item color"></div>
+              <p id="paste-item-error" class="status error" role="alert" hidden></p>
+            </div>
+          </fieldset>
+          <fieldset>
             <legend>Web Search</legend>
             <div class="field-grid">
               <div class="field-wide">

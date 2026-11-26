@@ -234,6 +234,7 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 /* ===== Right Panel: Todo Types ===== */
 .todo-type-hint { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
 .todo-type-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
+.paste-menu-group { margin-top: 12px; }
 .todo-type-group-label { flex: 0 0 64px; font-size: 11px; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
 .todo-type-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .todo-type-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--panel-raised); padding: 3px 8px; font-size: 12px; color: var(--text); }

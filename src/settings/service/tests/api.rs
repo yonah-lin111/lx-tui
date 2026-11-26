@@ -404,6 +404,69 @@ async fn shutdown_stops_listening() {
 }
 
 #[tokio::test]
+async fn paste_config_and_meta_roundtrip_and_validation() {
+    let (service, mut events, _dir) = start("paste-config").await;
+    let port = service.port();
+    let token = service.token().to_string();
+
+    // 1. GET /api/state 返回默认阈值 4、空自定义项与 paste_meta（内置 3 项 + 调色板）。
+    let initial = request(port, &get(&format!("/api/state?token={token}"))).await;
+    assert_eq!(status(&initial), 200, "{initial}");
+    let initial_body = body(&initial);
+    assert!(initial_body.contains("\"paste_line_threshold\":4"));
+    assert!(initial_body.contains("\"paste_custom_items\":[]"));
+    assert!(initial_body.contains("\"paste_meta\":{"));
+    assert!(initial_body.contains("\"builtins\":["));
+
+    // 2. PUT /api/config 保存新阈值与自定义项，触发 ConfigChanged 事件。
+    let valid_payload = r#"{"config":{"paste_line_threshold":6,"paste_custom_items":[{"name":"SQL","color":"purple"},{"name":"diff","color":"orange"}]}}"#;
+    let saved = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/config?token={token}"),
+            valid_payload,
+            Some(&format!("http://127.0.0.1:{port}")),
+        ),
+    )
+    .await;
+    assert_eq!(status(&saved), 200, "{saved}");
+    let event = events.try_recv().expect("ConfigChanged emitted");
+    let SettingsEvent::ConfigChanged(updated) = event else {
+        panic!("expected ConfigChanged");
+    };
+    assert_eq!(updated.paste_line_threshold, 6);
+    assert_eq!(updated.paste_config().custom_names(), vec!["sql", "diff"]);
+
+    // 3. 非法阈值与重名返回 422。
+    let bad_threshold = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/config?token={token}"),
+            r#"{"config":{"paste_line_threshold":0}}"#,
+            Some(&format!("http://127.0.0.1:{port}")),
+        ),
+    )
+    .await;
+    assert_eq!(status(&bad_threshold), 422, "{bad_threshold}");
+
+    let reserved_name = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/config?token={token}"),
+            r#"{"config":{"paste_custom_items":[{"name":"code","color":"cyan"}]}}"#,
+            Some(&format!("http://127.0.0.1:{port}")),
+        ),
+    )
+    .await;
+    assert_eq!(status(&reserved_name), 422, "{reserved_name}");
+
+    service.shutdown();
+}
+
+#[tokio::test]
 async fn agent_block_supple_type_round_trips_over_http() {
     let (service, _events, _dir) = start("commands-supple").await;
     let port = service.port();

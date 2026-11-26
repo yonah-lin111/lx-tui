@@ -291,6 +291,7 @@ async fn run_loop(
             provider_id: None,
         });
     state.subagents_config = crate::config::subagents::load_subagents_or_default();
+    state.paste_config = config.paste_config();
     state.sandbox = crate::config::sandbox::load_sandbox_or_default();
     // Todo 类型前缀：缺失文件回退内置类型，损坏文件只告警并回退默认，绝不阻断启动。
     state

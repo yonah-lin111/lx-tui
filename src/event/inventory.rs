@@ -65,6 +65,7 @@ pub(crate) fn drain_settings_events(
         match event {
             SettingsEvent::ConfigChanged(updated) => {
                 crate::logging::apply(&updated);
+                state.paste_config = updated.paste_config();
                 *config = updated;
             }
             SettingsEvent::CommandsChanged => *commands_reload = true,

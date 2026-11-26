@@ -194,7 +194,7 @@ impl DiskConfigWatcher {
         sender: &UnboundedSender<AppEvent>,
     ) -> ReloadReport {
         let roots = super::chat::mcp::project_roots(state);
-        let settings = self.reload_settings(config);
+        let settings = self.reload_settings(config, state);
         let models = self.reload_models(state, streams);
         let subagents = self.reload_subagents(state, persistence);
         let sandbox = self.reload_sandbox(state);
@@ -235,7 +235,7 @@ impl DiskConfigWatcher {
         let next_settings = stamp_opt(self.paths.settings.as_deref());
         if next_settings != self.settings {
             self.settings = next_settings;
-            report.settings = self.reload_settings(config);
+            report.settings = self.reload_settings(config, state);
         }
 
         let next_ai = stamp_opt(self.paths.ai.as_deref());
@@ -300,7 +300,7 @@ impl DiskConfigWatcher {
         self.project_mcps = collect_project_mcp_stamps(project_roots);
     }
 
-    fn reload_settings(&self, config: &mut Config) -> bool {
+    fn reload_settings(&self, config: &mut Config, state: &mut AppState) -> bool {
         let Some(path) = self.paths.settings.as_deref() else {
             return false;
         };
@@ -308,6 +308,7 @@ impl DiskConfigWatcher {
             Ok(updated) => {
                 crate::logging::apply(&updated);
                 let changed = *config != updated;
+                state.paste_config = updated.paste_config();
                 *config = updated;
                 changed
             }
