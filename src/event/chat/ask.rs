@@ -49,8 +49,9 @@ pub(crate) fn request(
         let _ = reply.send(Err(HostError::Cancelled));
         return false;
     };
-    // 每轮最多一个挂起提问（loop 串行）。已有面板时**不覆盖**用户正在看的题。
-    if pane.lx.ask.is_some() {
+    // 同一条流同一时刻只能有一个挂起提问（loop 串行）；不同来源（主 Agent / 外部实例）
+    // 允许并发，按 FIFO 排队，绝不覆盖用户正在看的题。
+    if streams.asks.contains_key(&key) {
         let _ = reply.send(Err(HostError::Failed {
             code: ASK_BUSY_CODE.to_string(),
         }));
@@ -71,7 +72,7 @@ pub(crate) fn request(
     if matches!(pane.lx.slash, Some(crate::app::state::SlashPanel::Stop(_))) {
         pane.lx.slash = None;
     }
-    pane.lx.ask = Some(ask);
+    pane.lx.push_ask(ask);
     streams.asks.insert(key, PendingAsk { call_id, reply });
     true
 }
@@ -97,7 +98,9 @@ pub(crate) fn clear(state: &mut AppState, key: &RequestKey) -> bool {
     if !mine {
         return false;
     }
-    if let Some(ask) = pane.lx.ask.take() {
+    if let Some(ask) = pane.lx.pop_active_ask()
+        && ask.source.is_none()
+    {
         ask.compensate_turn_clock(&mut pane.lx.chat);
     }
     true
@@ -153,19 +156,51 @@ pub(crate) fn answer(
 /// 防御 sweep（design §6.1）：面板还在但该轮已不在途时清除。
 ///
 /// 留下悬挂面板就是留下一个没人接收的 sender：用户还能作答，答案却无处可去。
+/// 排队项同样要有回执通道（`streams.asks` 里 key + call_id 都对得上），否则摘除。
 pub(crate) fn sweep_orphans(state: &mut AppState, streams: &mut ChatStreams) -> bool {
-    let orphaned: Vec<RequestKey> = state
-        .all_pane_ids()
-        .into_iter()
-        .filter_map(|pane| {
-            let target = state.pane_anywhere(pane)?;
-            let ask = target.lx.ask.as_ref()?;
-            (!target.lx.chat.request.is_busy()).then(|| ask.key.clone())
-        })
-        .collect();
+    let mut orphaned: Vec<RequestKey> = Vec::new();
+    let mut stale_queued: Vec<(crate::tiling::PaneId, RequestKey)> = Vec::new();
+    for pane in state.all_pane_ids() {
+        let Some(target) = state.pane_anywhere(pane) else {
+            continue;
+        };
+        if let Some(ask) = target.lx.ask.as_ref()
+            && !ask
+                .call_id
+                .starts_with(super::hybrid::elicitation::EXTERNAL_ASK_PREFIX)
+            && !target.lx.chat.request.is_busy()
+        {
+            orphaned.push(ask.key.clone());
+        }
+        for ask in &target.lx.ask_queue {
+            if ask
+                .call_id
+                .starts_with(super::hybrid::elicitation::EXTERNAL_ASK_PREFIX)
+            {
+                continue;
+            }
+            let live = streams
+                .asks
+                .get(&ask.key)
+                .is_some_and(|pending| pending.call_id == ask.call_id);
+            if !live {
+                stale_queued.push((pane, ask.key.clone()));
+            }
+        }
+    }
     let mut changed = false;
     for key in orphaned {
         changed |= cancel(state, streams, &key);
     }
-    changed
+    for (pane, key) in stale_queued {
+        let Some(target) = state.pane_mut_anywhere(pane) else {
+            continue;
+        };
+        if target.lx.ask_queue.iter().any(|ask| ask.key == key) {
+            target.lx.ask_queue.retain(|ask| ask.key != key);
+            streams.wake_ask(&key);
+            changed = true;
+        }
+    }
+    changed | super::hybrid::elicitation::sweep_orphan_elicitations(state, streams)
 }

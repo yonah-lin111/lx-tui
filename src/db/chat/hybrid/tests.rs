@@ -69,13 +69,13 @@ fn schema_version(db: &Database) -> i64 {
 
 #[test]
 fn v39_schema_created_upgraded_from_v38_and_idempotent() {
-    let (root, _workspace) = temp_db_path("v39-upgrade");
+    let (root, workspace) = temp_db_path("v39-upgrade");
     let db_path = root.join("lx.db");
 
     {
-        let db = Database::open(&db_path).expect("open fresh v39");
-        assert_eq!(SCHEMA_VERSION, 39);
-        assert_eq!(schema_version(&db), 39);
+        let db = Database::open(&db_path).expect("open fresh v40");
+        assert_eq!(SCHEMA_VERSION, 40);
+        assert_eq!(schema_version(&db), 40);
 
         let table_exists: i64 = db
             .conn
@@ -98,7 +98,7 @@ fn v39_schema_created_upgraded_from_v38_and_idempotent() {
         assert_eq!(index_exists, 1);
     }
 
-    // 模拟从 v38 升级到 v39。
+    // 模拟从 v38 升级到 v40。
     {
         let conn = Connection::open(&db_path).expect("open raw");
         conn.execute_batch(
@@ -110,18 +110,57 @@ fn v39_schema_created_upgraded_from_v38_and_idempotent() {
         .expect("downgrade to v38");
     }
 
-    let upgraded = Database::open(&db_path).expect("upgrade v38 -> v39");
-    assert_eq!(schema_version(&upgraded), 39);
+    let upgraded = Database::open(&db_path).expect("upgrade v38 -> v40");
+    assert_eq!(schema_version(&upgraded), 40);
     let integrity: String = upgraded
         .conn
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .expect("integrity_check");
     assert_eq!(integrity, "ok");
 
-    // 再次重开验证幂等性。
+    // 已有外部运行记录的旧会话在 v39 → v40 升级时自动回填为 hybrid。
+    let hybrid_turn = upgraded
+        .begin_turn(&workspace, None, "old hybrid", &model_snapshot())
+        .expect("seed old hybrid");
+    let native_turn = upgraded
+        .begin_turn(&workspace, None, "old native", &model_snapshot())
+        .expect("seed old native");
+    upgraded
+        .upsert_external_run(
+            &workspace,
+            &sample_run("ext_backfill", &hybrid_turn.session_id, "idle", 100),
+        )
+        .expect("seed external run");
     drop(upgraded);
+    {
+        let conn = Connection::open(&db_path).expect("open raw for v39");
+        conn.execute_batch(
+            "UPDATE agent_session SET entry_mode = 'native';
+             PRAGMA user_version = 39;",
+        )
+        .expect("reset to v39");
+    }
+    let backfilled = Database::open(&db_path).expect("upgrade v39 -> v40");
+    assert_eq!(schema_version(&backfilled), 40);
+    assert_eq!(
+        backfilled
+            .chat_session_entry_mode(&workspace, &hybrid_turn.session_id)
+            .expect("hybrid entry_mode")
+            .as_deref(),
+        Some("hybrid")
+    );
+    assert_eq!(
+        backfilled
+            .chat_session_entry_mode(&workspace, &native_turn.session_id)
+            .expect("native entry_mode")
+            .as_deref(),
+        Some("native")
+    );
+
+    // 再次重开验证幂等性。
+    drop(backfilled);
     let reopened = Database::open(&db_path).expect("reopen idempotent");
-    assert_eq!(schema_version(&reopened), 39);
+    assert_eq!(schema_version(&reopened), 40);
 
     drop(reopened);
     let _ = std::fs::remove_dir_all(&root);

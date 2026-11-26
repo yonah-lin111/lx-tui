@@ -13,6 +13,8 @@ use super::protocol::{
 };
 use super::{AcpClient, AcpEvent, AcpPermissionDecision};
 
+mod elicitation;
+
 static NEXT_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 struct TempDirGuard {
@@ -581,6 +583,8 @@ while True:
                                 }
                                 AcpEvent::ProcessExited { .. } => {}
                                 AcpEvent::ModelConfigUpdated { .. } => {}
+                                AcpEvent::ElicitationAsked { .. }
+                                | AcpEvent::ElicitationCompleted { .. } => {}
                             }
                         }
                     }

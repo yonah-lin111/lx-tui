@@ -101,6 +101,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.btw.clear();
     target.lx.clear_agents();
     target.lx.clear_external_agents();
+    target.lx.clear_all_asks();
     target.lx.compact.reset();
     target.lx.model_switch.reset();
     target.lx.recap.reset();
@@ -377,6 +378,7 @@ pub fn on_session_loaded_full(
         target.lx.btw.clear();
         target.lx.clear_agents();
         target.lx.clear_external_agents();
+        target.lx.clear_all_asks();
         target.lx.chat.main_stopped = false;
         target.lx.chat.stop_armed_at = None;
         target.lx.chat.session_title = None;
@@ -473,12 +475,6 @@ pub fn on_session_loaded_full(
             .push(crate::app::effects::Effect::ListSubagents {
                 pane,
                 parent_session: session_id.to_string(),
-            });
-        state
-            .effects
-            .push(crate::app::effects::Effect::LoadExternalAgents {
-                pane,
-                session_id: session_id.to_string(),
             });
     }
     crate::app::update::clear_lx_selection_for(state, pane);
@@ -580,6 +576,7 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         target.lx.btw.clear();
         target.lx.clear_agents();
         target.lx.clear_external_agents();
+        target.lx.clear_all_asks();
         target.lx.compact.reset();
         target.lx.model_switch.reset();
         target.lx.recap.reset();

@@ -101,6 +101,8 @@ fn transcript_items_serde_roundtrip() {
         },
         ExternalTranscriptItem::Thought {
             text: "checking exports".into(),
+            started_at_ms: Some(1_000),
+            ended_at_ms: Some(2_100),
         },
         ExternalTranscriptItem::Text {
             text: "Found all modules.".into(),
@@ -125,6 +127,19 @@ fn transcript_items_serde_roundtrip() {
     let decoded: Vec<ExternalTranscriptItem> =
         serde_json::from_value(json).expect("deserialize transcript");
     assert_eq!(decoded, items);
+
+    // 旧库 JSON 缺少 started_at_ms / ended_at_ms 时仍可反序列化。
+    let legacy = serde_json::json!({ "kind": "thought", "text": "legacy thought" });
+    let legacy_decoded: ExternalTranscriptItem =
+        serde_json::from_value(legacy).expect("deserialize legacy thought");
+    assert_eq!(
+        legacy_decoded,
+        ExternalTranscriptItem::Thought {
+            text: "legacy thought".into(),
+            started_at_ms: None,
+            ended_at_ms: None,
+        }
+    );
 }
 
 #[test]

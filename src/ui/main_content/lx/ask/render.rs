@@ -10,11 +10,12 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::app::state::{AskState, Lx};
 use crate::ui::style;
 use crate::ui::text::agent as a;
+use crate::ui::text::truncate_to_width;
 
 use super::super::grid::Grid;
 use super::{
-    AskLayout, ROW_PREFIX, RowKind, desc_width, other_text, other_window, review_lines, tab_label,
-    wrap,
+    AskChrome, AskLayout, ROW_PREFIX, RowKind, desc_width, other_text, other_window, review_lines,
+    tab_label, wrap,
 };
 
 /// 绘制面板；返回聚焦且编辑态时的光标绝对坐标（行, 列）。
@@ -26,8 +27,10 @@ pub(in super::super) fn draw(
     focused: bool,
 ) -> Option<(u16, u16)> {
     let ask = lx.ask.as_ref()?;
-    let lay = AskLayout::compute(rect, ask);
+    let chrome = AskChrome::of(lx);
+    let lay = AskLayout::compute(rect, ask, chrome);
     draw_rule(grid, rect);
+    draw_header(grid, &lay, chrome);
     draw_tabs(grid, &lay, ask);
     draw_question(grid, &lay, ask);
     draw_rows(grid, &lay, ask);
@@ -49,6 +52,44 @@ fn draw_rule(grid: &mut Grid, rect: Rect) {
         style::border_title(),
         rect.width,
     );
+}
+
+/// 来源头：左侧 `provider · title`（外部实例提问）、右侧排队计数 `1/N`。
+///
+/// 不参与命中：整行只做视觉指代，避免把点击从下方 tab / 题干上偷走。
+fn draw_header(grid: &mut Grid, lay: &AskLayout, chrome: AskChrome<'_>) {
+    let area = lay.header;
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    // 排队计数优先占位：先扣掉 `1/N` + 1 列间距再截断来源头，`1/N` 永不被挤掉。
+    let counter = (chrome.total > 1).then(|| format!("1/{}", chrome.total));
+    let counter_width = counter.as_ref().map_or(0, |counter| counter.width());
+    let reserve = if counter_width > 0 {
+        counter_width + 1
+    } else {
+        0
+    };
+    let source_budget = usize::from(area.width).saturating_sub(reserve);
+    let mut x = area.x;
+    if let Some(source) = chrome.source
+        && source_budget > 0
+    {
+        let clipped = truncate_to_width(source, source_budget);
+        let drawn = u16::try_from(clipped.width()).unwrap_or(u16::MAX);
+        grid.put_clipped(x, area.y, &clipped, style::strong(), area.width);
+        x = x.saturating_add(drawn).min(area.right());
+    }
+    if let Some(counter) = counter {
+        let width = u16::try_from(counter.width()).unwrap_or(u16::MAX);
+        // 窄到连计数都放不下时宁可省略，也不覆盖来源头。
+        if width <= area.width {
+            let count_x = area.right().saturating_sub(width);
+            if count_x >= x {
+                grid.put_clipped(count_x, area.y, &counter, style::muted(), width);
+            }
+        }
+    }
 }
 
 /// 题目 tab（最后一格是 `Submit` 汇总）：当前页反显。
@@ -198,7 +239,13 @@ fn draw_option_desc(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, l
 }
 
 /// 「其他」行：非编辑态一行占位/已写文本；编辑态原地展开 1~3 行软折行输入框。
+///
+/// 0 选项的纯自由文本题没有勾选项，只画编辑框：不画标记圆圈，占位文案改成
+/// `Type your answer…`（用户已自动进入编辑态，无需先命中 `Other...`）。
 fn draw_other(grid: &mut Grid, rect: Rect, ask: &AskState, line: usize) {
+    let free_text = ask
+        .question()
+        .is_some_and(|question| question.options.is_empty());
     let multi = ask.question().is_some_and(|question| question.multi_select);
     let text = other_text(ask);
     let custom_on = ask.custom_on.get(ask.current).copied().unwrap_or(false) && text.is_some();
@@ -207,18 +254,25 @@ fn draw_other(grid: &mut Grid, rect: Rect, ask: &AskState, line: usize) {
         if pointed {
             grid.put_clipped(rect.x, rect.y, a::ASK_CURSOR, style::accent(), 2);
         }
-        grid.put_clipped(
-            rect.x.saturating_add(2),
-            rect.y,
-            option_marker(multi, custom_on),
-            if custom_on {
-                style::accent()
-            } else {
-                style::muted()
-            },
-            rect.width,
-        );
+        if !free_text {
+            grid.put_clipped(
+                rect.x.saturating_add(2),
+                rect.y,
+                option_marker(multi, custom_on),
+                if custom_on {
+                    style::accent()
+                } else {
+                    style::muted()
+                },
+                rect.width,
+            );
+        }
     }
+    let placeholder = if free_text {
+        a::ASK_ANSWER_PLACEHOLDER
+    } else {
+        a::ASK_OTHER_LABEL
+    };
     let content_x = rect.x.saturating_add(ROW_PREFIX);
     let content_w = rect.width.saturating_sub(ROW_PREFIX);
     if content_w == 0 {
@@ -231,13 +285,7 @@ fn draw_other(grid: &mut Grid, rect: Rect, ask: &AskState, line: usize) {
         let text = editor.text();
         if text.is_empty() {
             if line == 0 {
-                grid.put_clipped(
-                    content_x,
-                    rect.y,
-                    a::ASK_OTHER_LABEL,
-                    style::muted(),
-                    content_w,
-                );
+                grid.put_clipped(content_x, rect.y, placeholder, style::muted(), content_w);
             }
             return;
         }
@@ -268,13 +316,7 @@ fn draw_other(grid: &mut Grid, rect: Rect, ask: &AskState, line: usize) {
             }
         }
         None if line == 0 => {
-            grid.put_clipped(
-                content_x,
-                rect.y,
-                a::ASK_OTHER_LABEL,
-                style::muted(),
-                content_w,
-            );
+            grid.put_clipped(content_x, rect.y, placeholder, style::muted(), content_w);
         }
         None => {}
     }
@@ -414,6 +456,7 @@ fn draw_footer(grid: &mut Grid, lay: &AskLayout, lx: &Lx) {
         a::ASK_FOOTER_CANCEL.to_string()
     };
     let keys = match lx.ask.as_ref() {
+        Some(ask) if ask.is_single_free_text() => a::ASK_FOOTER_KEYS_FREE_TEXT,
         Some(ask) if ask.is_single_select_only() => a::ASK_FOOTER_KEYS_SINGLE,
         Some(ask) if ask.is_confirm() => a::ASK_FOOTER_KEYS_CONFIRM,
         Some(ask) if ask.question().is_some_and(|q| q.multi_select) => a::ASK_FOOTER_KEYS_MULTI,

@@ -276,6 +276,26 @@ impl Database {
         transaction.commit()?;
         Ok(updated)
     }
+
+    /// 读取会话的入口模式（`native` / `hybrid`）；跨工作区或不存在返回 None。
+    pub fn chat_session_entry_mode(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+    ) -> Result<Option<String>> {
+        let Some(workspace_external) = self.workspace_external_id(workspace)? else {
+            return Ok(None);
+        };
+        let mode: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT entry_mode FROM agent_session WHERE external_id = ?1 AND workspace_id = ?2",
+                params![session_id, workspace_external],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(mode)
+    }
 }
 
 #[cfg(test)]

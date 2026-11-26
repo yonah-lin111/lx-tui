@@ -212,15 +212,21 @@ async fn permission_bridge_handles_danger_readonly_and_workspace_write_approvals
         .expect("front")
         .clone();
     assert!(front.call_id.starts_with("extperm:"));
+    assert_eq!(
+        front.request.source.as_deref(),
+        Some("opencode · Danger perm")
+    );
     assert!(
-        front
+        !front
             .request
             .source
             .as_deref()
-            .is_some_and(|s| s.starts_with("opencode ·"))
+            .unwrap_or("")
+            .contains(&agent_id)
     );
-    // 用户在 UI 选择 ForSession（按 'a'）→ 第二条同类 `edit` 请求应自动放行！
-    update::apply_lx_input(&mut state, LxInput::Char('a'));
+    // 用户在 UI 选中原生 `allow_always` 选项（第 2 项：Down + Enter）→ 第二条同类 `edit` 请求应自动放行！
+    update::apply_lx_input(&mut state, LxInput::Down);
+    update::apply_lx_input(&mut state, LxInput::Enter);
     pump_chat_streams(&mut state, &mut streams, &_tx, &persistence);
 
     let waited_ww = run_op(
@@ -332,6 +338,8 @@ async fn permission_allow_all_and_denied_drain_and_relay_to_acp() {
             retry_count: 0,
             session_allowed_kinds: std::collections::HashSet::new(),
             interrupted_by_user: false,
+            waiting_interaction: None,
+            interaction_paused: watch::channel(false).0,
         },
     );
 
@@ -341,7 +349,9 @@ async fn permission_allow_all_and_denied_drain_and_relay_to_acp() {
         tool_call_id: Some(format!("tc_{rpc_id}")),
         tool_title: format!("Tool {rpc_id}"),
         tool_kind: Some(kind.into()),
+        description: None,
         command_preview: Some(format!("cmd-{rpc_id}")),
+        diff_preview: None,
         raw_input: None,
         options: vec![
             AcpPermissionOption {
@@ -466,6 +476,113 @@ async fn permission_allow_all_and_denied_drain_and_relay_to_acp() {
         detail,
         Some(crate::app::state::ToolDetailView::Hybrid(ref v)) if v.action == "spawn" && v.provider.as_deref() == Some("opencode")
     ));
+
+    shutdown_all_for_exit(&mut streams).await;
+}
+
+#[tokio::test]
+async fn permission_asked_when_not_running_cancels_without_card_or_toast() {
+    let fixture = HybridFixture::new("perm-stale-non-running");
+    let (mut state, key, _persistence, mut streams, _tx, _rx) = setup_harness(&fixture);
+    let pane = key.pane;
+    state.sandbox.escalation = EscalationPolicy::Ask;
+    state.pane_mut_anywhere(pane).expect("pane").lx.sandbox_mode =
+        Some(SandboxMode::WorkspaceWrite);
+    state.pane_mut_anywhere(pane).expect("pane").lx.task = Some(crate::app::state::TaskPage {
+        tab: crate::app::state::TaskTab::Processes,
+        ..Default::default()
+    });
+
+    let (acp_tx, _acp_rx) = mpsc::unbounded_channel();
+    let script_str = fixture.script_path.to_string_lossy().into_owned();
+    let client = std::sync::Arc::new(
+        crate::chat::hybrid::AcpClient::spawn(&script_str, &["acp"], fixture.workspace(), acp_tx)
+            .await
+            .expect("spawn client"),
+    );
+
+    for (idx, status) in [ExternalAgentStatus::Idle, ExternalAgentStatus::Interrupted]
+        .into_iter()
+        .enumerate()
+    {
+        let agent_id = format!("ext-stale-perm-{idx}");
+        let (done_tx, _) = watch::channel(true);
+        let (turn_flush_tx, _) = mpsc::unbounded_channel();
+        streams.hybrid.runs.insert(
+            agent_id.clone(),
+            ExternalRunHandle {
+                parent_pane: pane,
+                parent_session: key.session.clone(),
+                workspace: fixture.workspace().to_path_buf(),
+                agent_id: agent_id.clone(),
+                provider: "opencode".into(),
+                acp_session_id: format!("ses_stale_{idx}"),
+                title: "Stale Perm".into(),
+                cwd: fixture.workspace().to_string_lossy().into_owned(),
+                model: None,
+                status,
+                started_at_ms: 100,
+                completed_at_ms: None,
+                turn_id: 1,
+                client: std::sync::Arc::clone(&client),
+                turn_flush_tx,
+                done: done_tx,
+                transcript: Vec::new(),
+                current_turn_text: String::new(),
+                live_activity: None,
+                last_report: None,
+                error_message: None,
+                available_models: Vec::new(),
+                retry_count: 0,
+                session_allowed_kinds: std::collections::HashSet::new(),
+                interrupted_by_user: false,
+                waiting_interaction: None,
+                interaction_paused: watch::channel(false).0,
+            },
+        );
+
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let changed = permission::handle_permission_asked(
+            &mut state,
+            &mut streams,
+            pane,
+            &agent_id,
+            AcpPermissionRequest {
+                rpc_id: serde_json::json!(idx + 1),
+                session_id: format!("ses_stale_{idx}"),
+                tool_call_id: None,
+                tool_title: "Edit file".into(),
+                tool_kind: Some("edit".into()),
+                description: None,
+                command_preview: None,
+                diff_preview: None,
+                raw_input: None,
+                options: vec![AcpPermissionOption {
+                    option_id: "allow_once".into(),
+                    name: "Allow once".into(),
+                    kind: "allow_once".into(),
+                }],
+            },
+            reply_tx,
+        );
+        assert!(!changed);
+        assert_eq!(
+            reply_rx.await.expect("stale reply"),
+            AcpPermissionDecision::Cancelled
+        );
+        let p = state.pane_anywhere(pane).expect("pane");
+        assert!(p.lx.approvals.is_empty());
+        assert!(p.lx.toast.is_none());
+        assert!(streams.hybrid.approvals.is_empty());
+        assert_eq!(
+            streams
+                .hybrid
+                .runs
+                .get(&agent_id)
+                .and_then(|h| h.waiting_interaction),
+            None
+        );
+    }
 
     shutdown_all_for_exit(&mut streams).await;
 }

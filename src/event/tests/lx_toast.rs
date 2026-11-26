@@ -379,6 +379,7 @@ fn lx_toast_hover_takes_priority_over_slash_panel_and_clears_on_overlay() {
             session_id: format!("sess-{idx}"),
             title: format!("Session {idx}"),
             status: "active".into(),
+            entry_mode: Some("native".into()),
             updated_at_ms: 1_000,
         })
         .collect();

@@ -100,7 +100,7 @@ pub(crate) fn spawn(
     streams
         .hybrid
         .pending_spawns
-        .insert(agent_id.clone(), key.session.clone());
+        .insert(agent_id.clone(), (key.pane, key.session.clone()));
 
     tracing::info!(
         target: "lx::hybrid",
@@ -272,6 +272,7 @@ pub(crate) fn handle_spawn_ready(
     }
 
     let (done_tx, _) = watch::channel(false);
+    let (interaction_paused_tx, _) = watch::channel(false);
     let turn_flush_tx = spawn_stream_forwarder(
         payload.pane,
         payload.parent_session.clone(),
@@ -305,6 +306,8 @@ pub(crate) fn handle_spawn_ready(
         retry_count: 0,
         session_allowed_kinds: HashSet::new(),
         interrupted_by_user: false,
+        waiting_interaction: None,
+        interaction_paused: interaction_paused_tx,
     };
 
     let view = handle.to_run_view();
@@ -435,7 +438,7 @@ pub(crate) fn resume(
     streams
         .hybrid
         .pending_resumes
-        .insert(record.agent_id.clone(), parent_session.clone());
+        .insert(record.agent_id.clone(), (pane, parent_session.clone()));
 
     tokio::spawn(async move {
         let outcome = prepare_resumed_acp_session(
@@ -574,6 +577,7 @@ pub(crate) fn handle_resume_ready(
     let transcript: Vec<ExternalTranscriptItem> =
         serde_json::from_str(&payload.record.transcript_json).unwrap_or_default();
     let (done_tx, _) = watch::channel(true);
+    let (interaction_paused_tx, _) = watch::channel(false);
     let turn_flush_tx = spawn_stream_forwarder(
         payload.pane,
         payload.parent_session.clone(),
@@ -618,6 +622,8 @@ pub(crate) fn handle_resume_ready(
         retry_count: 0,
         session_allowed_kinds: HashSet::new(),
         interrupted_by_user: false,
+        waiting_interaction: None,
+        interaction_paused: interaction_paused_tx,
     };
 
     if let Some(database) = persistence.database()

@@ -431,9 +431,15 @@ pub(crate) fn cancel(state: &mut AppState, streams: &mut ChatStreams, key: &Requ
         }
     }
     let before = pane.lx.approvals.len();
-    pane.lx
-        .approvals
-        .retain(|approval| &approval.key != key || approval.call_id.starts_with("extperm:"));
+    pane.lx.approvals.retain(|approval| {
+        &approval.key != key
+            || approval
+                .call_id
+                .starts_with(super::hybrid::permission::EXTERNAL_APPROVAL_PREFIX)
+            || approval
+                .call_id
+                .starts_with(super::hybrid::elicitation::EXTERNAL_URL_PREFIX)
+    });
     before != pane.lx.approvals.len() || had_pending
 }
 
@@ -467,7 +473,12 @@ pub(crate) fn sweep_orphans(state: &mut AppState, streams: &mut ChatStreams) -> 
             continue;
         };
         for approval in &target.lx.approvals {
-            if !approval.call_id.starts_with("extperm:")
+            if !approval
+                .call_id
+                .starts_with(super::hybrid::permission::EXTERNAL_APPROVAL_PREFIX)
+                && !approval
+                    .call_id
+                    .starts_with(super::hybrid::elicitation::EXTERNAL_URL_PREFIX)
                 && !is_approval_key_live(state, streams, &approval.key)
                 && !orphaned.contains(&approval.key)
             {
@@ -491,5 +502,7 @@ pub(crate) fn sweep_orphans(state: &mut AppState, streams: &mut ChatStreams) -> 
     for key in orphaned {
         changed |= cancel(state, streams, &key);
     }
-    changed | super::hybrid::permission::sweep_orphan_approvals(state, streams)
+    changed
+        | super::hybrid::permission::sweep_orphan_approvals(state, streams)
+        | super::hybrid::elicitation::sweep_orphan_elicitations(state, streams)
 }

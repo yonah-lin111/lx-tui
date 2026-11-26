@@ -21,7 +21,7 @@ use crate::app::update::{
     show_prompt_tree, show_workspace_history, take_lx_input_selection, terminal_selection_text,
     workspace_history_mode,
 };
-use crate::chat::tools::AskQuestion;
+use crate::chat::tools::{AskOption, AskQuestion};
 use crate::config::ai::connect::ConnectSettings;
 use crate::input::TodoKey;
 
@@ -159,7 +159,11 @@ fn ask_editor_clears_selection_before_exiting_edit_mode() {
                 id: "q1".into(),
                 question: "Pick one".into(),
                 header: "Q1".into(),
-                options: vec![],
+                options: vec![AskOption {
+                    label: "Opt A".into(),
+                    description: String::new(),
+                    preview: None,
+                }],
                 multi_select: false,
             }],
         );

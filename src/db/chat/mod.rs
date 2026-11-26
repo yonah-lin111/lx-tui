@@ -75,6 +75,8 @@ pub struct SessionSummary {
     pub variant: Option<String>,
     /// `active` / `closed`。
     pub status: String,
+    /// 会话入口模式：`native` / `hybrid`（仅主对话有效）。
+    pub entry_mode: String,
     pub updated_at_ms: i64,
     pub last_message_at_ms: i64,
     pub total_input_tokens: i64,
@@ -218,7 +220,7 @@ impl Database {
         let limit = limit.clamp(1, SESSION_PAGE_SIZE * 4) as i64;
         let mut statement = self.conn.prepare(
             r#"SELECT external_id, title, first_user_message, model_provider, model_id, variant,
-                      status, updated_at_ms, last_message_at_ms, total_input_tokens, total_output_tokens
+                      status, entry_mode, updated_at_ms, last_message_at_ms, total_input_tokens, total_output_tokens
                FROM agent_session
                WHERE workspace_id = ?1 AND source = 'native'
                ORDER BY updated_at_ms DESC, id DESC
@@ -233,10 +235,11 @@ impl Database {
                 model_id: row.get(4)?,
                 variant: row.get(5)?,
                 status: row.get(6)?,
-                updated_at_ms: row.get(7)?,
-                last_message_at_ms: row.get(8)?,
-                total_input_tokens: row.get(9)?,
-                total_output_tokens: row.get(10)?,
+                entry_mode: row.get(7)?,
+                updated_at_ms: row.get(8)?,
+                last_message_at_ms: row.get(9)?,
+                total_input_tokens: row.get(10)?,
+                total_output_tokens: row.get(11)?,
             })
         })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
@@ -413,8 +416,7 @@ impl Database {
         self.begin_turn_with_attachments(workspace, existing_session, user_text, &[], model)
     }
 
-    /// 开启一轮（支持附件）：同事务写入 user message、attachments、text part 与 streaming assistant；
-    /// 首轮先建 session；文本与附件均为空才拒绝，纯图片草稿正常建轮。
+    /// 开启一轮（支持附件，默认 `native` 模式）。
     pub fn begin_turn_with_attachments(
         &self,
         workspace: &Path,
@@ -423,6 +425,32 @@ impl Database {
         attachments: &[MessageAttachmentInput],
         model: &ModelSnapshot,
     ) -> Result<TurnCommitted> {
+        self.begin_turn_with_attachments_and_mode(
+            workspace,
+            existing_session,
+            user_text,
+            attachments,
+            model,
+            "native",
+        )
+    }
+
+    /// 开启一轮（支持附件与入口模式）：同事务写入 user message、attachments、text part 与 streaming assistant；
+    /// 首轮先建 session 并落盘 `entry_mode`（`native` / `hybrid`）；文本与附件均为空才拒绝。
+    pub fn begin_turn_with_attachments_and_mode(
+        &self,
+        workspace: &Path,
+        existing_session: Option<&str>,
+        user_text: &str,
+        attachments: &[MessageAttachmentInput],
+        model: &ModelSnapshot,
+        entry_mode: &str,
+    ) -> Result<TurnCommitted> {
+        let entry_mode = if entry_mode == "hybrid" {
+            "hybrid"
+        } else {
+            "native"
+        };
         if user_text.trim().is_empty() && attachments.is_empty() {
             return Err(DbError::InvalidDraft);
         }
@@ -486,14 +514,15 @@ impl Database {
                 );
                 transaction.execute(
                     r#"INSERT INTO agent_session
-                           (external_id, workspace_id, source, title, first_user_message,
+                           (external_id, workspace_id, source, entry_mode, title, first_user_message,
                             model_provider, model_id, variant, status, archived,
                             created_at_ms, updated_at_ms, last_message_at_ms)
-                       VALUES (?1, ?2, 'native', ?3, ?4, ?5, ?6, ?7, 'active', 0,
-                               ?8, ?8, ?8)"#,
+                       VALUES (?1, ?2, 'native', ?3, ?4, ?5, ?6, ?7, ?8, 'active', 0,
+                               ?9, ?9, ?9)"#,
                     params![
                         session_id,
                         workspace_external,
+                        entry_mode,
                         title,
                         preview,
                         model.provider,

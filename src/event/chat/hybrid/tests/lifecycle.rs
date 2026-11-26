@@ -414,3 +414,53 @@ async fn concurrency_limit_rejects_fifth_spawn_and_validates_providers() {
 
     shutdown_all_for_exit(&mut streams).await;
 }
+
+#[test]
+fn cancel_external_agents_filters_pending_spawns_and_resumes_by_pane() {
+    let fixture = HybridFixture::new("cancel-pane-scope");
+    let (mut state, key, persistence, mut streams, _tx, _rx) = setup_harness(&fixture);
+    let pane_a = key.pane;
+    let pane_b = crate::tiling::PaneId::alloc();
+
+    streams
+        .hybrid
+        .pending_spawns
+        .insert("ext-spawn-a".into(), (pane_a, key.session.clone()));
+    streams
+        .hybrid
+        .pending_spawns
+        .insert("ext-spawn-b".into(), (pane_b, key.session.clone()));
+    streams
+        .hybrid
+        .pending_resumes
+        .insert("ext-resume-a".into(), (pane_a, key.session.clone()));
+    streams
+        .hybrid
+        .pending_resumes
+        .insert("ext-resume-b".into(), (pane_b, key.session.clone()));
+
+    assert!(handle_cancel_external_agents(
+        &mut state,
+        &mut streams,
+        &persistence,
+        Some(pane_a),
+        &key.session,
+        None,
+    ));
+    assert!(!streams.hybrid.pending_spawns.contains_key("ext-spawn-a"));
+    assert!(streams.hybrid.pending_spawns.contains_key("ext-spawn-b"));
+    assert!(!streams.hybrid.pending_resumes.contains_key("ext-resume-a"));
+    assert!(streams.hybrid.pending_resumes.contains_key("ext-resume-b"));
+
+    // `pane = None` 清理会话全部残留。
+    assert!(handle_cancel_external_agents(
+        &mut state,
+        &mut streams,
+        &persistence,
+        None,
+        &key.session,
+        None,
+    ));
+    assert!(streams.hybrid.pending_spawns.is_empty());
+    assert!(streams.hybrid.pending_resumes.is_empty());
+}

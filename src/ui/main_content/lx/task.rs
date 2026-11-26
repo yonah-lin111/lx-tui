@@ -82,9 +82,6 @@ pub(super) fn task_panel_height(lx: &crate::app::state::Lx) -> u16 {
                 .map(|composer| composer.editor()),
         );
     }
-    if lx.external_editing() {
-        return composer_height(lx.external_composer.as_ref().map(|c| c.editor()));
-    }
     list_height()
 }
 
@@ -290,9 +287,6 @@ pub(super) fn draw_list(
     if page.tab == TaskTab::Agents && page.agent_edit.is_some() {
         return agents::draw_edit(grid, rect, lx, focused);
     }
-    if page.tab == TaskTab::External && page.external_edit.is_some() {
-        return external::draw_edit(grid, rect, lx, focused);
-    }
     // 顶边框：一条横线把列表与上方内容分开。
     grid.put_clipped(
         rect.x,
@@ -434,23 +428,32 @@ pub(super) fn draw_footer(
         TaskTab::Processes => &text::LX_TASK_HINTS_PROCESSES,
         TaskTab::Agents if page.agent_edit.is_some() => &text::LX_TASK_HINTS_AGENTS_EDIT,
         TaskTab::Agents => &text::LX_TASK_HINTS_AGENTS,
-        TaskTab::External if page.external_edit.is_some() => &text::LX_TASK_HINTS_EXTERNAL_EDIT,
         TaskTab::External => &text::LX_TASK_HINTS_EXTERNAL_ITEMS,
         TaskTab::Btw if lx.btw.editing => &text::LX_BTW_HINTS_EDIT,
         TaskTab::Btw => &text::LX_BTW_HINTS_LIST,
     };
     let room = usize::from(right.saturating_sub(left));
     let mut rendered = String::new();
-    for hint in hints {
-        let label = hint.label();
-        let sep = if rendered.is_empty() { 0 } else { HINT_GAP };
-        if rendered.width() + sep + label.width() > room {
-            break;
+    if let Some(hint) = super::approval::footer_hint(lx) {
+        // 审批面板就地接管输入：底行必须显示审批键位，不能残留列表键位。
+        // 窄窗格里按显示宽度截断，绝不越过窗格右边界。
+        if hint.width() <= room {
+            rendered.push_str(hint);
+        } else {
+            rendered.push_str(&text::truncate_to_width(hint, room));
         }
-        if sep > 0 {
-            rendered.push_str(&" ".repeat(sep));
+    } else {
+        for hint in hints {
+            let label = hint.label();
+            let sep = if rendered.is_empty() { 0 } else { HINT_GAP };
+            if rendered.width() + sep + label.width() > room {
+                break;
+            }
+            if sep > 0 {
+                rendered.push_str(&" ".repeat(sep));
+            }
+            rendered.push_str(&label);
         }
-        rendered.push_str(&label);
     }
     for x in left..right {
         if let Some(cell) = buf.cell_mut((x, y)) {
@@ -655,7 +658,6 @@ pub(crate) fn hit(
     // 编辑态隐藏 tab / 搜索 / 列表，只允许输入框自身的命中。
     if (page.tab == TaskTab::Btw && lx.btw.editing)
         || (page.tab == TaskTab::Agents && page.agent_edit.is_some())
-        || (page.tab == TaskTab::External && page.external_edit.is_some())
     {
         return None;
     }

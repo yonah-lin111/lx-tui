@@ -1,5 +1,7 @@
 //! 无边框命令面板的只读上下文摘要行（位于标题行之下、可选项之上）。
 
+use std::borrow::Cow;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -9,28 +11,30 @@ use unicode_width::UnicodeWidthStr;
 use crate::ui::{style, text};
 
 /// 面板顶部的单行只读上下文（标签 + 值；`emphasized` 时值用强调色加粗以突出来源）。
+///
+/// 值允许借用或持有净化后的 `String`：外部载荷来自任意 Agent 文本，必须先压成单行再渲染。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanelContextLine<'a> {
     pub label: &'a str,
-    pub value: &'a str,
+    pub value: Cow<'a, str>,
     pub emphasized: bool,
 }
 
 impl<'a> PanelContextLine<'a> {
     /// 普通只读上下文行。
-    pub const fn new(label: &'a str, value: &'a str) -> Self {
+    pub fn new(label: &'a str, value: impl Into<Cow<'a, str>>) -> Self {
         Self {
             label,
-            value,
+            value: value.into(),
             emphasized: false,
         }
     }
 
     /// 突出来源或关键警示的上下文行（值采用强调色加粗）。
-    pub const fn emphasized(label: &'a str, value: &'a str) -> Self {
+    pub fn emphasized(label: &'a str, value: impl Into<Cow<'a, str>>) -> Self {
         Self {
             label,
-            value,
+            value: value.into(),
             emphasized: true,
         }
     }
@@ -110,5 +114,5 @@ fn truncate_context_value(item: &PanelContextLine<'_>, max_w: usize) -> String {
         }
         return text::truncate_to_width(suffix, max_w);
     }
-    text::truncate_to_width(item.value, max_w)
+    text::truncate_to_width(&item.value, max_w)
 }

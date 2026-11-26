@@ -174,6 +174,7 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         return;
     }
     // 后台任务页是窗格内的第二个页面：整页接管按键，不回落到输入框。
+    // `TaskTab::External` 的就地弹窗（审批 > 提问）在 `task_page` 内优先路由。
     if state
         .pane_anywhere(pane_id)
         .is_some_and(|pane| pane.lx.task.is_some())
@@ -369,6 +370,9 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             }
             _ => {}
         }
+    }
+    if mention_visible && command == LxInput::Tab {
+        return;
     }
     // 快捷引用面板优先于斜杠面板：仅接管导航、采纳与关闭；其它编辑键继续走编辑并重算触发。
     if lx.refer_active() {
@@ -632,7 +636,20 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             super::chat::refresh_lx_status(state, pane_id);
         }
         LxInput::Tab => {
-            super::chat::queue_shell(state, pane_id);
+            let next_entry = state
+                .pane_anywhere(pane_id)
+                .filter(|target| {
+                    !target.lx.shell_mode()
+                        && target.lx.is_home()
+                        && !target.lx.mention_visible()
+                        && !target.lx.chat.request.is_busy()
+                })
+                .map(|target| target.lx.entry.next());
+            if let Some(next) = next_entry {
+                entry::set_lx_entry(state, pane_id, next);
+            } else {
+                super::chat::queue_shell(state, pane_id);
+            }
         }
         // 上面带守卫的编辑分支已覆盖全部编辑命令；这里只兜住剩余无动作的键。
         _ => {}
@@ -897,9 +914,12 @@ pub fn resize_standalone_lx(state: &mut AppState, area: Rect) {
         pane.terminal.resize(cols, rows);
         let (lx_cols, lx_rows) = crate::tiling::lx_input_size_inner(cols, rows);
         pane.lx.resize(lx_cols, lx_rows);
+        let (ask_width, ask_rows) = crate::tiling::lx_ask_editor_size_inner(cols);
         if let Some(ask) = pane.lx.ask.as_mut() {
-            let (width, rows) = crate::tiling::lx_ask_editor_size_inner(cols);
-            ask.resize_editor(width, rows);
+            ask.resize_editor(ask_width, ask_rows);
+        }
+        for queued in &mut pane.lx.ask_queue {
+            queued.resize_editor(ask_width, ask_rows);
         }
         (old_size.cols, old_size.rows) != (cols, rows)
     };
@@ -955,9 +975,12 @@ pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
             pane.terminal.resize(cols, rows);
             let (lx_cols, lx_rows) = tiling::lx_input_size(*rect);
             pane.lx.resize(lx_cols, lx_rows);
+            let (ask_width, ask_rows) = tiling::lx_ask_editor_size(*rect);
             if let Some(ask) = pane.lx.ask.as_mut() {
-                let (width, rows) = tiling::lx_ask_editor_size(*rect);
-                ask.resize_editor(width, rows);
+                ask.resize_editor(ask_width, ask_rows);
+            }
+            for queued in &mut pane.lx.ask_queue {
+                queued.resize_editor(ask_width, ask_rows);
             }
             if (old_size.cols, old_size.rows) != (cols, rows) {
                 for run in &mut pane.lx.agents.runs {

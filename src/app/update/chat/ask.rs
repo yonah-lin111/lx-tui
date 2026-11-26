@@ -83,11 +83,40 @@ pub fn apply_input(state: &mut AppState, pane: PaneId, command: LxInput) -> bool
         // 翻页统一滚动整块列表（选项 + 角色画预览）。
         LxInput::PageUp => ask.scroll_page(-1),
         LxInput::PageDown => ask.scroll_page(1),
-        // Esc：沿用双击确认（第一次只待命，第二次取消整轮）。
-        LxInput::Escape => escape_stop(state, pane),
+        // Esc：外部提问直接取消本次 elicitation（不打断主 Agent）；主提问沿用双击确认。
+        LxInput::Escape => cancel_or_escape(state, pane),
         // 其余键吞掉：绝不让它们漏进被隐藏的草稿。
         _ => false,
     }
+}
+
+/// `Esc` 动作：外部提问（`source.is_some()`）仅取消该外部 elicitation 并弹出下一条；
+/// 主 Agent 提问仍沿用双击取消整轮。
+fn cancel_or_escape(state: &mut AppState, pane: PaneId) -> bool {
+    let is_external = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.ask.as_ref())
+        .is_some_and(|ask| ask.source.is_some());
+    if is_external {
+        cancel_external_ask(state, pane)
+    } else {
+        escape_stop(state, pane)
+    }
+}
+
+/// 弹出当前外部提问并推入 `Effect::CancelExternalAsk`。
+fn cancel_external_ask(state: &mut AppState, pane: PaneId) -> bool {
+    let Some(ask) = state
+        .pane_mut_anywhere(pane)
+        .and_then(|target| target.lx.pop_active_ask())
+    else {
+        return false;
+    };
+    state.effects.push(Effect::CancelExternalAsk {
+        key: ask.key,
+        call_id: ask.call_id,
+    });
+    true
 }
 
 /// 列表态字符键：`Other` 行的即输即编 + `1..9` 数字快捷选择。
@@ -237,7 +266,8 @@ fn submit_or_warn(state: &mut AppState, pane: PaneId) -> bool {
     if ask.all_answered() {
         return submit_all(state, pane);
     }
-    let first_unanswered = (0..ask.questions.len()).find(|index| !ask.answered(*index));
+    let first_unanswered =
+        (0..ask.questions.len()).find(|index| ask.is_required(*index) && !ask.answered(*index));
     hint(state, pane, ASK_TOAST_ANSWER_REQUIRED);
     if let Some(index) = first_unanswered
         && let Some(ask) = state
@@ -283,15 +313,24 @@ fn apply_edit_input(state: &mut AppState, pane: PaneId, command: LxInput) -> boo
         // Tab / Shift+Tab：提交（或丢弃空文本）并切 tab。
         LxInput::Tab => leave_edit(state, pane) | step(state, pane, true),
         LxInput::PrevStep => leave_edit(state, pane) | step(state, pane, false),
-        // ↑ 在输入框首个视觉行：离开编辑框并上移高亮；否则交给编辑器移动光标。
+        // ↑ 在输入框首个视觉行：0 选项题留在编辑框；其余离开编辑框并上移高亮。
         LxInput::Up => {
-            let at_top = state
+            let (at_top, zero_options) = state
                 .pane_anywhere(pane)
                 .and_then(|target| target.lx.ask.as_ref())
-                .and_then(AskState::editor)
-                .is_some_and(|editor| editor.cursor_visual().0 == 0);
+                .map_or((false, false), |ask| {
+                    (
+                        ask.editor()
+                            .is_some_and(|editor| editor.cursor_visual().0 == 0),
+                        ask.question()
+                            .is_some_and(|question| question.options.is_empty()),
+                    )
+                });
             if !at_top {
                 return editor_edit(state, pane, command) || scrolled;
+            }
+            if zero_options {
+                return scrolled;
             }
             let left = leave_edit(state, pane);
             let moved = state
@@ -309,11 +348,21 @@ fn apply_edit_input(state: &mut AppState, pane: PaneId, command: LxInput) -> boo
                 editor.move_down();
                 true
             }),
-        // Esc：退出编辑，文本保留，不取消整轮。
-        LxInput::Escape => state
-            .pane_mut_anywhere(pane)
-            .and_then(|target| target.lx.ask.as_mut())
-            .is_some_and(AskState::cancel_edit),
+        // Esc：单题自由文本走取消/停止路由（外部取消 elicitation，原生沿用双击停止）；其余退出编辑保留文本。
+        LxInput::Escape => {
+            let single_free_text = state
+                .pane_anywhere(pane)
+                .and_then(|target| target.lx.ask.as_ref())
+                .is_some_and(AskState::is_single_free_text);
+            if single_free_text {
+                cancel_or_escape(state, pane)
+            } else {
+                state
+                    .pane_mut_anywhere(pane)
+                    .and_then(|target| target.lx.ask.as_mut())
+                    .is_some_and(AskState::cancel_edit)
+            }
+        }
         command => editor_edit(state, pane, command),
     };
     changed || scrolled
@@ -374,7 +423,8 @@ fn step(state: &mut AppState, pane: PaneId, forward: bool) -> bool {
         })
 }
 
-/// `Enter` 提交手写文本：多选留在本题，单选按 tab 规则前进或提交。
+/// `Enter` 提交手写文本：多选留在本题，单选按 tab 规则前进或提交，
+/// 单题纯自由文本（0 选项）直接提交；0 选项必填题空回车保留编辑态并提示。
 fn commit_edit(state: &mut AppState, pane: PaneId) -> bool {
     let Some(ask) = state
         .pane_anywhere(pane)
@@ -384,6 +434,11 @@ fn commit_edit(state: &mut AppState, pane: PaneId) -> bool {
     };
     let multi = ask.question().is_some_and(|question| question.multi_select);
     let single_only = ask.is_single_select_only();
+    let single_free_text = ask.is_single_free_text();
+    let zero_option_required = ask
+        .question()
+        .is_some_and(|question| question.options.is_empty())
+        && ask.is_required(ask.current);
     let committed = {
         let Some(ask) = state
             .pane_mut_anywhere(pane)
@@ -393,10 +448,17 @@ fn commit_edit(state: &mut AppState, pane: PaneId) -> bool {
         };
         ask.commit_edit()
     };
-    if !committed || multi {
-        return committed;
+    if !committed {
+        if zero_option_required {
+            hint(state, pane, ASK_TOAST_ANSWER_REQUIRED);
+            return true;
+        }
+        return false;
     }
-    if single_only {
+    if multi {
+        return true;
+    }
+    if single_only || single_free_text {
         return submit_all(state, pane) || committed;
     }
     step(state, pane, true) || committed
@@ -544,10 +606,13 @@ pub fn submit_all(state: &mut AppState, pane: PaneId) -> bool {
         None
     };
     let gateway_id = target.lx.openclaw.selected_gateway.clone();
-    let Some(ask) = target.lx.ask.take() else {
+    let Some(ask) = target.lx.pop_active_ask() else {
         return false;
     };
-    ask.compensate_turn_clock(&mut target.lx.chat);
+    // 只有主 Agent 的提问会计入主轮耗时；外部实例的等待不属于本轮。
+    if ask.source.is_none() {
+        ask.compensate_turn_clock(&mut target.lx.chat);
+    }
     if let Some(oc_id) = openclaw_id {
         super::openclaw::resolve_openclaw_question(state, &gateway_id, oc_id, &answers);
     } else {

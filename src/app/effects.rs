@@ -229,6 +229,25 @@ pub enum Effect {
         call_id: String,
         decision: crate::chat::sandbox::SandboxApprovalDecision,
     },
+    /// 提交一次外部 ACP 原生权限裁决：`option_id` 原样回传，`kind` 供事件层记账
+    /// （`allow_always` 写入会话白名单）。
+    AnswerExternalApproval {
+        key: crate::app::state::lx::RequestKey,
+        call_id: String,
+        option_id: String,
+        kind: String,
+    },
+    /// 提交一次外部 ACP `mode: "url"` 确认结果。
+    AnswerExternalUrl {
+        key: crate::app::state::lx::RequestKey,
+        call_id: String,
+        decision: crate::app::state::lx::ExternalUrlDecision,
+    },
+    /// 用户按 `Esc` 取消当前外部 ACP 提问（只取消该外部 elicitation，不打断主 Agent 轮次）。
+    CancelExternalAsk {
+        key: crate::app::state::lx::RequestKey,
+        call_id: String,
+    },
     /// Committing 阶段取消：等 DB ack 后直接落 interrupted、不发 HTTP。
     CancelChatCommit {
         pane: crate::tiling::PaneId,
@@ -296,7 +315,7 @@ pub enum Effect {
         pane: crate::tiling::PaneId,
         session_id: String,
     },
-    /// 用户主动停止外部 ACP Agent（停止面板 / `TaskTab::External` 按 `x`）。
+    /// 用户主动停止外部 ACP Agent（停止面板 / `TaskTab::External` 按 `^d`）。
     /// `agent_id` 为 `None` 时停止该会话全部运行中外部实例。
     StopExternalAgents {
         pane: crate::tiling::PaneId,
@@ -308,13 +327,6 @@ pub enum Effect {
         pane: Option<crate::tiling::PaneId>,
         session_id: String,
         agent_id: Option<String>,
-    },
-    /// External 面板追问：向指定外部实例发送用户输入（ACP `session/prompt`）。
-    SendExternalAgentPrompt {
-        pane: crate::tiling::PaneId,
-        session_id: String,
-        agent_id: String,
-        text: String,
     },
     /// 模型选择器：切换指定外部实例的 ACP 会话模型（`session/set_config_option`）。
     SetExternalAgentModel {

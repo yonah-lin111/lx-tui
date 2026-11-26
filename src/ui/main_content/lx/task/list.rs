@@ -81,7 +81,7 @@ pub(crate) fn list_scrollbar(
     lx: &Lx,
 ) -> Option<crate::ui::widgets::scrollbar::ScrollbarLayout> {
     // 编辑态只画 composer，列表滚动条既不可见也不应参与命中/拖拽。
-    if lx.btw_editing() || lx.agents_editing() || lx.external_editing() {
+    if lx.btw_editing() || lx.agents_editing() {
         return None;
     }
     let page = lx.task.as_ref()?;

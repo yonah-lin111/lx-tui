@@ -953,3 +953,312 @@ fn ask_custom_input_supports_keyboard_selection_and_delete() {
     press(&mut state, LxInput::Char('x'));
     assert_eq!(panel(&state, pane).custom[0].text(), "x");
 }
+
+#[test]
+fn zero_option_question_types_inline_and_submits_on_enter() {
+    let (mut state, pane, _key) = asking(vec![question("free", false, &[])]);
+    assert!(panel(&state, pane).editing, "0 选项题进入即编辑");
+
+    press(&mut state, LxInput::Char('h'));
+    press(&mut state, LxInput::Char('i'));
+    assert_eq!(panel(&state, pane).editor().expect("editor").text(), "hi");
+    assert!(ask_present(&state, pane), "键入过程不提交");
+
+    press(&mut state, LxInput::Enter);
+    assert!(!ask_present(&state, pane), "回车即提交并关闭面板");
+    let answers = answer_effect(&state).expect("AnswerAsk");
+    assert_eq!(answers.get("free").cloned(), Some(vec!["hi".to_string()]));
+}
+
+#[test]
+fn submitting_active_ask_promotes_the_queued_question() {
+    let (mut state, pane, _key) = asking(vec![question("q", false, &["A"])]);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.push_ask(AskState::new(
+            key_for(pane),
+            "call-2".into(),
+            vec![question("q2", false, &["B"])],
+        ));
+    }
+    assert_eq!(panel(&state, pane).call_id, "call-1");
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .ask_total_count(),
+        2
+    );
+
+    // 单选立即提交：活动项关闭，排队项自动补位。
+    press(&mut state, LxInput::Enter);
+    assert_eq!(panel(&state, pane).call_id, "call-2");
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.ask_queue.len(),
+        0
+    );
+}
+
+#[test]
+fn external_tab_routes_keys_to_ask_before_the_list() {
+    use crate::app::state::{TaskPage, TaskTab};
+
+    let (mut state, pane, _key) = asking(vec![question("q", false, &["A"])]);
+    let target = state.pane_mut_anywhere(pane).expect("pane");
+    target.lx.task = Some(TaskPage {
+        tab: TaskTab::External,
+        ..TaskPage::default()
+    });
+
+    // Enter 回答提问，而不是被 External 列表吞掉、更不会关闭页面。
+    press(&mut state, LxInput::Enter);
+    assert!(answer_effect(&state).is_some(), "Enter 必须作答");
+    assert!(!ask_present(&state, pane));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .task
+            .as_ref()
+            .is_some_and(|page| page.tab == TaskTab::External),
+        "作答后仍停留在 External 页"
+    );
+}
+
+#[test]
+fn external_tab_esc_shadows_the_list_close_and_only_cancels_the_ask() {
+    use crate::app::state::{TaskPage, TaskTab};
+
+    let (mut state, pane, _key) = asking(vec![question("q", false, &["A"])]);
+    let target = state.pane_mut_anywhere(pane).expect("pane");
+    target.lx.task = Some(TaskPage {
+        tab: TaskTab::External,
+        ..TaskPage::default()
+    });
+
+    press(&mut state, LxInput::Escape);
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.task.is_some(),
+        "Esc 不能关闭 External 页"
+    );
+    assert!(ask_present(&state, pane), "首次 Esc 只待命取消");
+}
+
+#[test]
+fn processes_tab_keeps_list_priority_and_does_not_answer_hidden_asks() {
+    use crate::app::state::{TaskPage, TaskTab};
+
+    let (mut state, pane, _key) = asking(vec![question("q", false, &["A"])]);
+    let target = state.pane_mut_anywhere(pane).expect("pane");
+    target.lx.task = Some(TaskPage {
+        tab: TaskTab::Processes,
+        ..TaskPage::default()
+    });
+
+    press(&mut state, LxInput::Enter);
+    assert!(answer_effect(&state).is_none(), "后台页不抢提问焦点");
+    assert!(ask_present(&state, pane), "隐藏的提问仍挂起");
+}
+
+#[test]
+fn esc_on_external_ask_cancels_only_the_external_elicitation_and_promotes_next() {
+    use crate::app::effects::Effect;
+
+    let (mut state, pane, _key) = asking(vec![question("q", false, &["A", "B"])]);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.ask = Some(
+            AskState::new(
+                key_for(pane),
+                "extask:ext1:1".into(),
+                vec![question("pick", false, &["A", "B"])],
+            )
+            .with_source("opencode · Worker"),
+        );
+        target.lx.push_ask(
+            AskState::new(
+                key_for(pane),
+                "extask:ext1:2".into(),
+                vec![question("free", false, &[])],
+            )
+            .with_source("opencode · Worker"),
+        );
+    }
+
+    // 列表态外部提问按 Esc：只发出 CancelExternalAsk 并弹出队列下一项，不取消主轮次。
+    press(&mut state, LxInput::Escape);
+    assert!(
+        state.effects.iter().any(|e| matches!(
+            e,
+            Effect::CancelExternalAsk { call_id, .. } if call_id == "extask:ext1:1"
+        )),
+        "应发出 CancelExternalAsk: {:?}",
+        state.effects
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::CancelChatStream { .. })),
+        "取消外部提问不得打断主 Agent 轮次"
+    );
+    assert_eq!(panel(&state, pane).call_id, "extask:ext1:2");
+    assert!(
+        panel(&state, pane).editing,
+        "队列下一项为 0 选项题自动进入编辑态"
+    );
+
+    // 0 选项自由文本外部提问按 Esc 也直接取消本次 elicitation。
+    state.effects.clear();
+    press(&mut state, LxInput::Escape);
+    assert!(
+        state.effects.iter().any(|e| matches!(
+            e,
+            Effect::CancelExternalAsk { call_id, .. } if call_id == "extask:ext1:2"
+        )),
+        "0 选项外部提问 Esc 应取消 elicitation: {:?}",
+        state.effects
+    );
+    assert!(!ask_present(&state, pane));
+}
+
+#[test]
+fn optional_question_allows_submit_and_warns_only_for_required_question() {
+    // q0 可选，q1 必填：只答 q1 即可提交；两题都跳过时应跳回 q1（首个未答必填题）。
+    let (mut state, pane, key) = asking(vec![
+        question("q0", false, &["A"]),
+        question("q1", false, &["B"]),
+    ]);
+    state.pane_mut_anywhere(pane).expect("pane").lx.ask = Some(
+        AskState::new(
+            key.clone(),
+            "call-opt".into(),
+            vec![question("q0", false, &["A"]), question("q1", false, &["B"])],
+        )
+        .with_required(vec![false, true]),
+    );
+    assert!(crate::app::update::apply_ask_click(
+        &mut state,
+        pane,
+        AskHit::Tab(2)
+    ));
+    press(&mut state, LxInput::Enter);
+    assert!(ask_present(&state, pane));
+    assert_eq!(
+        toast_message(&state, pane).as_deref(),
+        Some(crate::ui::text::agent::ASK_TOAST_ANSWER_REQUIRED)
+    );
+    assert_eq!(
+        panel(&state, pane).current,
+        1,
+        "提示后应跳到首个未答必填题 q1，而非可选题 q0"
+    );
+
+    press(&mut state, LxInput::Enter);
+    assert!(panel(&state, pane).is_confirm());
+    press(&mut state, LxInput::Enter);
+    assert!(!ask_present(&state, pane), "跳过可选题 q0 后允许提交");
+    let answers = answer_effect(&state).expect("AnswerAsk");
+    assert_eq!(answers.get("q0"), Some(&Vec::<String>::new()));
+    assert_eq!(answers.get("q1"), Some(&vec!["B".to_string()]));
+}
+
+#[test]
+fn zero_option_required_empty_enter_stays_editing_while_optional_submits_and_advances() {
+    // 1. 必填单题自由文本：空回车保持编辑态并弹出提示。
+    let (mut state, pane, _key) = asking(vec![question("free_req", false, &[])]);
+    press(&mut state, LxInput::Enter);
+    assert!(ask_present(&state, pane));
+    assert!(panel(&state, pane).editing, "必填 0 选项题空回车保持编辑态");
+    assert!(answer_effect(&state).is_none());
+    assert_eq!(
+        toast_message(&state, pane).as_deref(),
+        Some(crate::ui::text::agent::ASK_TOAST_ANSWER_REQUIRED)
+    );
+
+    // 2. 可选单题自由文本：空回车直接提交空答案。
+    let (mut state, pane, key) = asking(vec![question("free_opt", false, &[])]);
+    state.pane_mut_anywhere(pane).expect("pane").lx.ask = Some(
+        AskState::new(
+            key,
+            "call-opt-free".into(),
+            vec![question("free_opt", false, &[])],
+        )
+        .with_required(vec![false]),
+    );
+    press(&mut state, LxInput::Enter);
+    assert!(!ask_present(&state, pane), "可选单题空回车直接提交");
+    let answers = answer_effect(&state).expect("AnswerAsk");
+    assert_eq!(answers.get("free_opt"), Some(&Vec::<String>::new()));
+
+    // 3. 多题中可选 0 选项题：空回车直接前进到下一题。
+    let (mut state, pane, key) = asking(vec![
+        question("free_opt", false, &[]),
+        question("pick", false, &["X"]),
+    ]);
+    state.pane_mut_anywhere(pane).expect("pane").lx.ask = Some(
+        AskState::new(
+            key,
+            "call-multi-opt".into(),
+            vec![
+                question("free_opt", false, &[]),
+                question("pick", false, &["X"]),
+            ],
+        )
+        .with_required(vec![false, true]),
+    );
+    press(&mut state, LxInput::Enter);
+    let ask = panel(&state, pane);
+    assert_eq!(ask.current, 1, "可选 0 选项题空回车应前进到第 2 题");
+    assert!(!ask.editing);
+}
+
+#[test]
+fn zero_option_up_stays_in_edit_mode_and_native_esc_arms_then_cancels() {
+    let (mut state, pane, _key) = asking(vec![question("free", false, &[])]);
+    assert!(panel(&state, pane).editing);
+
+    // 首行按 Up 绝不退出编辑态。
+    press(&mut state, LxInput::Up);
+    assert!(panel(&state, pane).editing, "0 选项题首行 Up 保持编辑态");
+
+    // 多行文本先上移到首行，再按 Up 仍保持编辑态。
+    press(&mut state, LxInput::Char('a'));
+    press(&mut state, LxInput::EnterFolder);
+    press(&mut state, LxInput::Char('b'));
+    assert_eq!(
+        panel(&state, pane).editor().expect("ed").cursor_visual().0,
+        1
+    );
+    press(&mut state, LxInput::Up);
+    assert_eq!(
+        panel(&state, pane).editor().expect("ed").cursor_visual().0,
+        0
+    );
+    assert!(panel(&state, pane).editing);
+    press(&mut state, LxInput::Up);
+    assert!(panel(&state, pane).editing);
+
+    // 原生单题自由文本 Esc 走双击停止（不退化成无光标死态）。
+    press(&mut state, LxInput::Escape);
+    assert!(panel(&state, pane).editing, "首次 Esc 待命，不退回死列表态");
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .stop_armed_at
+            .is_some()
+    );
+    press(&mut state, LxInput::Escape);
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|e| matches!(e, crate::app::effects::Effect::CancelChatStream { .. })),
+        "第二次 Esc 取消主轮流"
+    );
+}

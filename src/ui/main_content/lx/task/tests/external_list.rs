@@ -1,7 +1,6 @@
 //! `External` tab rendering, `tab_at`/`row_at` hit-testing, scrolling, and selection tests.
 
 use ratatui::layout::Rect;
-use ratatui::style::Color;
 use unicode_width::UnicodeWidthStr;
 
 use super::*;
@@ -32,6 +31,7 @@ fn external_run(
         error_message: None,
         chat: crate::app::state::LxChat::new(),
         available_models: Vec::new(),
+        waiting_interaction: None,
     }
 }
 
@@ -142,13 +142,22 @@ fn external_tab_renders_upper_transcript_items_and_lower_run_list() {
         },
         ExternalTranscriptItem::Thought {
             text: "Checking token verification path".into(),
+            started_at_ms: Some(1_000),
+            ended_at_ms: Some(2_100),
         },
         ExternalTranscriptItem::ToolCall {
             tool_call_id: "tc-1".into(),
-            title: "read src/auth.rs".into(),
-            kind: Some("read".into()),
+            title: "bash cargo test".into(),
+            kind: Some("execute".into()),
             status: "completed".into(),
             output: Some("fn verify() -> bool { true }".into()),
+        },
+        ExternalTranscriptItem::ToolCall {
+            tool_call_id: "tc-edit".into(),
+            title: "edit src/auth.rs".into(),
+            kind: Some("edit".into()),
+            status: "completed".into(),
+            output: Some("updated src/auth.rs".into()),
         },
         ExternalTranscriptItem::Text {
             text: "Auth check **looks solid**.".into(),
@@ -173,25 +182,30 @@ fn external_tab_renders_upper_transcript_items_and_lower_run_list() {
         "detail must start at first transcript item: {detail_text}"
     );
     assert!(!detail_text.contains("[opencode]"));
-    let thought = detail_lines
-        .iter()
-        .position(|line| line.trim_end() == "● Thought")
-        .expect("thought header");
-    // 已完成的思考块默认折叠，与主历史一致；展开态才显示 5 列树体正文。
+    // 思考 + 非 edit/write 工具默认折叠为单行摘要（`» Thought for 1.1s, ran 1 shell command`）。
     assert!(
-        !detail_lines[thought + 1].contains("Checking token verification path"),
-        "completed thought must start collapsed: {:?}",
-        detail_lines[thought + 1]
+        detail_lines
+            .iter()
+            .any(|line| line.starts_with("» Thought for 1.1s, ran 1 shell command")),
+        "summary row missing: {detail_text}"
     );
-    assert!(detail_text.contains("■ read src/auth.rs"));
-    let tool_body = detail_lines
-        .iter()
-        .position(|line| line.contains("fn verify() -> bool { true }"))
-        .expect("tool output");
     assert!(
-        detail_lines[tool_body].starts_with("  └─ fn verify"),
+        !detail_text.contains("■ bash cargo test"),
+        "collapsed tool must stay hidden inside summary: {detail_text}"
+    );
+    // edit/write 工具保持在摘要之外直接展示（与主 agent 规则一致）。
+    assert!(
+        detail_text.contains("■ edit src/auth.rs"),
+        "edit tool must stay outside summary: {detail_text}"
+    );
+    let edit_body = detail_lines
+        .iter()
+        .position(|line| line.contains("updated src/auth.rs"))
+        .expect("edit tool output");
+    assert!(
+        detail_lines[edit_body].starts_with("  └─ updated src/auth.rs"),
         "tool output tree prefix: {:?}",
-        detail_lines[tool_body]
+        detail_lines[edit_body]
     );
     let body = detail_lines
         .iter()
@@ -213,6 +227,31 @@ fn external_tab_renders_upper_transcript_items_and_lower_run_list() {
             .iter()
             .any(|line| line.starts_with("● Waiting for workspace write approval")),
         "notice body mark missing: {detail_text}"
+    );
+
+    // 展开摘要组后，显示原思考头与工具卡片。
+    assert!(
+        lx.external_agents.runs[0]
+            .chat
+            .toggle_summary_group("ext:ext_abcdef1234567890:a:0", "tc-1")
+    );
+    let expanded_lines = draw_detail_lines(80, 24, &lx);
+    let expanded_text = expanded_lines.join("\n");
+    assert!(
+        expanded_lines
+            .iter()
+            .any(|line| line.starts_with("« Thought for 1.1s, ran 1 shell command")),
+        "expanded summary row missing: {expanded_text}"
+    );
+    assert!(
+        expanded_text.contains("■ bash cargo test"),
+        "expanded tool missing: {expanded_text}"
+    );
+    assert!(
+        expanded_lines
+            .iter()
+            .any(|line| line.starts_with("  └─ fn verify")),
+        "expanded tool output prefix missing: {expanded_text}"
     );
 
     // Lower run list pane & footer hints via full page render
@@ -482,16 +521,33 @@ fn external_list_highlights_active_row_and_colors_statuses() {
     let page = lx.task.as_ref().expect("task");
     super::external::draw_list(&mut grid, list_rect, page, &lx.external_agents, 0);
 
-    // Active row (y=1) has overlay_selection background and selection marker.
+    // Active row (y=1) matches Agents style: `❯` in accent, no grey bar background, bright text.
     assert_eq!(grid.cell(0, 1).ch, '❯');
-    assert_eq!(grid.cell(5, 1).style.bg, style::overlay_selection().bg);
-    // Inactive row (y=0) does not have overlay_selection background; running dot is green.
+    assert_eq!(grid.cell(0, 1).style, style::accent());
+    assert_eq!(grid.cell(5, 1).style.bg, None);
+    assert_eq!(grid.cell(5, 1).style, style::text());
+    // Inactive row (y=0) uses muted text and StepMark::Running square color.
     assert_eq!(grid.cell(5, 0).style.bg, None);
-    assert_eq!(grid.cell(2, 0).style.fg, Some(Color::Green));
-    // Idle dot on active row keeps Cyan foreground on top of selection background.
-    assert_eq!(grid.cell(2, 1).style.fg, Some(Color::Cyan));
-    // Failed dot (y=2) is red.
-    assert_eq!(grid.cell(2, 2).style.fg, Some(Color::Red));
+    assert_eq!(grid.cell(5, 0).style, style::muted());
+    assert_eq!(
+        grid.cell(2, 0).style,
+        history::StepMark::Running.style(history::StepKind::Tool, false)
+    );
+    // Idle/completed square uses StepMark::Done (green, matching Agents).
+    assert_eq!(
+        grid.cell(2, 1).style,
+        history::StepMark::Done.style(history::StepKind::Tool, false)
+    );
+    // Failed square (y=2) uses StepMark::Failed (red).
+    assert_eq!(
+        grid.cell(2, 2).style,
+        history::StepMark::Failed.style(history::StepKind::Tool, false)
+    );
+    // Search placeholder matches Agents (`search external…`).
+    assert_eq!(
+        text::LX_TASK_EXTERNAL_SEARCH_PLACEHOLDER,
+        "search external…"
+    );
 }
 
 #[test]
@@ -720,15 +776,167 @@ fn external_detail_tool_header_exposes_a_click_target() {
 
     let area = Rect::new(0, 0, 80, 24);
     let lines = render_lines(&lx, 80, 24);
-    let y = lines
+    let summary_y = lines
+        .iter()
+        .position(|line| line.contains("» Read 1 file"))
+        .expect("summary row") as u16;
+    let mut cache = history::PaneCache::default();
+    let summary_target =
+        history_hit::task_external_card_target_at(area, &lx, 5, summary_y, &mut cache)
+            .expect("summary click target");
+    assert!(matches!(
+        summary_target,
+        crate::app::state::CardTarget::ToolSummary { anchor_call_id, .. } if anchor_call_id == "tc-click"
+    ));
+
+    // 展开摘要组后，重绘刷新同一份缓存，再点击内部工具标题可命中该工具卡片。
+    assert!(
+        lx.external_agents.runs[0]
+            .chat
+            .toggle_summary_group("ext:ext_click:a:0", "tc-click")
+    );
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    let _ = crate::ui::main_content::lx::render(area, &mut buf, &lx, true, None, &mut cache);
+    let expanded: Vec<String> = (0..area.height)
+        .map(|row| {
+            (0..area.width)
+                .map(|col| buf[(col, row)].symbol().chars().next().unwrap_or(' '))
+                .collect()
+        })
+        .collect();
+    let y = expanded
         .iter()
         .position(|line| line.contains("read src/lib.rs"))
         .expect("tool header row") as u16;
-    let mut cache = history::PaneCache::default();
     let target = history_hit::task_external_card_target_at(area, &lx, 10, y, &mut cache)
         .expect("tool card click target");
     assert!(matches!(
         target,
         crate::app::state::CardTarget::Tool { call_id, .. } if call_id == "tc-click"
     ));
+}
+
+#[test]
+fn external_detail_folds_thought_and_shell_tools_while_keeping_edit_outside() {
+    let mut lx = Lx::new();
+    lx.entry = LxEntry::Hybrid;
+    let mut run = external_run(
+        "ext_fold_summary",
+        "opencode",
+        "Summary test",
+        ExternalAgentStatus::Idle,
+        0,
+    );
+    run.set_transcript(&[
+        ExternalTranscriptItem::User {
+            text: "run checks".into(),
+        },
+        ExternalTranscriptItem::Thought {
+            text: "planning checks".into(),
+            started_at_ms: Some(1_000),
+            ended_at_ms: Some(2_100),
+        },
+        ExternalTranscriptItem::ToolCall {
+            tool_call_id: "tc-sh-1".into(),
+            title: "bash cargo fmt --check".into(),
+            kind: Some("execute".into()),
+            status: "completed".into(),
+            output: Some("ok".into()),
+        },
+        ExternalTranscriptItem::ToolCall {
+            tool_call_id: "tc-sh-2".into(),
+            title: "bash cargo clippy".into(),
+            kind: Some("execute".into()),
+            status: "completed".into(),
+            output: Some("ok".into()),
+        },
+        ExternalTranscriptItem::ToolCall {
+            tool_call_id: "tc-sh-3".into(),
+            title: "bash cargo test".into(),
+            kind: Some("execute".into()),
+            status: "completed".into(),
+            output: Some("ok".into()),
+        },
+        ExternalTranscriptItem::ToolCall {
+            tool_call_id: "tc-edit-1".into(),
+            title: "edit src/lib.rs".into(),
+            kind: Some("edit".into()),
+            status: "completed".into(),
+            output: Some("patched".into()),
+        },
+    ]);
+    lx.external_agents.runs.push(run);
+    lx.external_agents.selected_id = Some("ext_fold_summary".into());
+    lx.task = Some(TaskPage {
+        tab: TaskTab::External,
+        ..TaskPage::default()
+    });
+
+    let detail = draw_detail_lines(80, 20, &lx).join("\n");
+    assert!(
+        detail.contains("» Thought for 1.1s, ran 3 shell commands"),
+        "expected Claude-style folded summary:\n{detail}"
+    );
+    assert!(
+        detail.contains("■ edit src/lib.rs"),
+        "edit tool must remain visible outside the summary:\n{detail}"
+    );
+    assert!(
+        !detail.contains("■ bash cargo test"),
+        "shell tool must stay collapsed inside the summary:\n{detail}"
+    );
+}
+
+#[test]
+fn waiting_run_renders_yellow_waiting_status_instead_of_running() {
+    let mut lx = Lx::new();
+    lx.entry = LxEntry::Hybrid;
+    let mut waiting = external_run(
+        "ext_wait",
+        "opencode",
+        "Needs approval",
+        ExternalAgentStatus::Running,
+        0,
+    );
+    waiting.waiting_interaction = Some(crate::app::state::ExternalWaitingKind::Permission);
+    let running = external_run(
+        "ext_run2",
+        "opencode",
+        "Still running",
+        ExternalAgentStatus::Running,
+        0,
+    );
+    lx.external_agents.runs = vec![waiting, running];
+
+    let list_rect = Rect::new(0, 0, 72, 2);
+    let mut grid = Grid::new(list_rect);
+    let page = TaskPage {
+        tab: TaskTab::External,
+        ..TaskPage::default()
+    };
+    super::external::draw_list(&mut grid, list_rect, &page, &lx.external_agents, 0);
+
+    let row = (list_rect.x..list_rect.right())
+        .map(|x| grid.cell(x, 0).ch)
+        .collect::<String>();
+    assert!(
+        row.contains(text::LX_EXTERNAL_WAITING),
+        "waiting instance must label `waiting`: {row}"
+    );
+
+    // 状态文字与状态方块都必须是黄色（agent_warn），且优先于 `running`。
+    let label_col = char_col(&row, text::LX_EXTERNAL_WAITING).expect("waiting label column");
+    let x = u16::try_from(label_col).unwrap_or(0);
+    assert_eq!(grid.cell(x, 0).style, style::agent_warn());
+    assert_eq!(
+        grid.cell(2, 0).style,
+        history::StepMark::Interrupted.style(history::StepKind::Tool, false)
+    );
+
+    // 同一列表里的普通运行行仍是绿色 `running`。
+    let second = (list_rect.x..list_rect.right())
+        .map(|x| grid.cell(x, 1).ch)
+        .collect::<String>();
+    assert!(second.contains(ExternalAgentStatus::Running.as_str()));
+    assert!(!second.contains(text::LX_EXTERNAL_WAITING));
 }

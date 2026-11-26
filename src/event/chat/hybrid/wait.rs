@@ -107,12 +107,14 @@ pub(crate) fn wait(
     }
 
     let mut receivers: Vec<(String, watch::Receiver<bool>)> = Vec::new();
+    let mut paused_rxs: Vec<watch::Receiver<bool>> = Vec::new();
     for id in &targets {
         if let Some(handle) = streams.hybrid.runs.get(id)
             && handle.parent_session == key.session
             && handle.status == ExternalAgentStatus::Running
         {
             receivers.push((id.clone(), handle.done.subscribe()));
+            paused_rxs.push(handle.interaction_paused.subscribe());
         }
     }
 
@@ -171,7 +173,7 @@ pub(crate) fn wait(
             });
         }
 
-        let sleep = tokio::time::sleep(timeout);
+        let sleep = sleep_with_pause(timeout, paused_rxs);
         tokio::pin!(sleep);
         loop {
             tokio::select! {
@@ -405,4 +407,51 @@ async fn wait_parent_cancel(cancel: &mut Option<watch::Receiver<bool>>) {
         },
         None => std::future::pending::<()>().await,
     }
+}
+
+/// 可暂停的 `wait` 超时等待：被等待实例处于挂起审批/提问态时冻结倒计时预算，无忙轮询。
+async fn sleep_with_pause(mut remaining: Duration, mut paused_rxs: Vec<watch::Receiver<bool>>) {
+    while remaining > Duration::ZERO {
+        if paused_rxs.is_empty() {
+            tokio::time::sleep(remaining).await;
+            return;
+        }
+        let mut is_paused = false;
+        for rx in &mut paused_rxs {
+            if *rx.borrow_and_update() {
+                is_paused = true;
+            }
+        }
+        if is_paused {
+            let _ = wait_any_pause_change(&mut paused_rxs).await;
+            continue;
+        }
+        let start = tokio::time::Instant::now();
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep(remaining) => return,
+            changed = wait_any_pause_change(&mut paused_rxs) => {
+                remaining = remaining.saturating_sub(start.elapsed());
+                if !changed && paused_rxs.is_empty() {
+                    tokio::time::sleep(remaining).await;
+                    return;
+                }
+            }
+        }
+    }
+}
+
+async fn wait_any_pause_change(paused_rxs: &mut Vec<watch::Receiver<bool>>) -> bool {
+    if paused_rxs.is_empty() {
+        return false;
+    }
+    let futures: Vec<_> = paused_rxs
+        .iter_mut()
+        .map(|rx| Box::pin(rx.changed()))
+        .collect();
+    let (res, idx, _) = futures::future::select_all(futures).await;
+    if res.is_err() {
+        paused_rxs.swap_remove(idx);
+    }
+    true
 }

@@ -225,8 +225,6 @@ pub struct TaskPage {
     pub external_search: crate::app::overlay::TextInput,
     /// External 列表状态筛选器。
     pub external_filter: AgentFilter,
-    /// 正在编辑的外部实例 `agent_id`；None 为列表态。
-    pub external_edit: Option<String>,
     /// External 详情区上一帧总行数（折叠补偿用）。
     pub external_total_rows: usize,
 }
@@ -255,7 +253,6 @@ impl Default for TaskPage {
             external_focus: None,
             external_search: crate::app::overlay::TextInput::default(),
             external_filter: AgentFilter::default(),
-            external_edit: None,
             external_total_rows: 0,
         }
     }
@@ -317,9 +314,8 @@ impl TaskPage {
                             && run.scroll >= run.total_rows.saturating_sub(run.visible))
                 }),
             TaskTab::External => {
-                lx.external_agents
-                    .runs
-                    .get(self.external_window.active)
+                self.detail_external_index(&lx.external_agents)
+                    .and_then(|index| lx.external_agents.runs.get(index))
                     .is_none_or(|run| run.chat.messages.is_empty())
                     || self.external_follow
             }
@@ -559,7 +555,6 @@ impl TaskPage {
         self.agents_search.clear();
         self.agents_loading = false;
         self.external_search.clear();
-        self.external_edit = None;
         clamp_task_window(&mut self.window, self.processes.len());
         true
     }

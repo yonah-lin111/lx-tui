@@ -2,6 +2,7 @@ use ratatui::layout::Rect;
 
 use super::*;
 use crate::app::state::{HybridToolDetailView, ToolCallView, ToolDetailView, ToolStatus};
+use crate::chat::agent::WaitMode;
 use crate::chat::hybrid::{ExternalAgentItemView, HYBRID_TOOL_NAME};
 use crate::ui::main_content::lx::history::paint::GroupSlot;
 use crate::ui::main_content::lx::history::tool::{
@@ -21,6 +22,9 @@ fn empty_view(action: &str) -> HybridToolDetailView {
         status: None,
         live_activity: None,
         targets: Vec::new(),
+        all: false,
+        mode: WaitMode::All,
+        timeout_ms: None,
         timed_out: false,
         agents: Vec::new(),
         report: None,
@@ -61,7 +65,7 @@ fn agent_item(
         acp_session_id: Some(format!("ses_{id}")),
         cwd: "/tmp/repo".into(),
         model: None,
-        live_activity: None,
+        live_activity: Some("Thinking...".into()),
         report: report.map(str::to_string),
         error: None,
     }
@@ -141,50 +145,79 @@ fn verb_for_call_maps_all_seven_actions_and_fallback() {
 }
 
 #[test]
-fn header_param_formats_single_line_for_all_actions() {
+fn header_and_body_align_with_subagent_cards() {
     let mut spawn = empty_view("spawn");
+    spawn.agent_id = Some("ext-18eb3e18a88511e8-bb4".into());
     spawn.provider = Some("opencode".into());
     spawn.title = Some("Fix\nauth\tbug".into());
+    spawn.model = Some("opencode-go/hungerg-free".into());
+    spawn.status = Some("running".into());
+    spawn.live_activity = Some("Thinking...".into());
     let call = hybrid_call(ToolStatus::Completed, Some(spawn), "{}");
-    let (rendered, _) = render_card(&call, 80, 0, false, false);
-    let header = rendered.lines().next().unwrap_or("");
+    let (rendered, grid) = render_card(&call, 80, text::agent::STEP_BREATH_TICKS, false, true);
+    let lines: Vec<&str> = rendered.lines().collect();
+    assert_eq!(
+        lines.len(),
+        2,
+        "collapsed spawn has header + 1 target line:\n{rendered}"
+    );
     assert!(
-        header.contains("Spawn external · opencode · Fix auth bug"),
-        "{header:?}"
+        lines[0].contains("■ Spawn external · running"),
+        "spawn header should show status: {:?}",
+        lines[0]
+    );
+    // Running background spawn keeps solid green mark like spawn_agent (never blinking orange).
+    assert_eq!(grid.cell(0, 0).ch, text::agent::STEP_MARK_FILLED);
+    assert_eq!(grid.cell(0, 0).style, style::chat_step_mark_done());
+    assert!(
+        lines[1].contains("└─ opencode · Fix auth bug · opencode-go/hungerg-free"),
+        "spawn target line must match subagent style without raw ext ID: {:?}",
+        lines[1]
+    );
+    assert!(
+        !rendered.contains("ext-18eb3e18"),
+        "must not leak raw ext ID: {rendered}"
+    );
+    assert!(
+        !rendered.contains("Thinking"),
+        "must not show live internal activity: {rendered}"
     );
 
-    for (action, verb) in [
-        ("send", text::VERB_TOOL_HYBRID_SEND),
-        ("interrupt", text::VERB_TOOL_HYBRID_INTERRUPT),
-        ("resume", text::VERB_TOOL_HYBRID_RESUME),
-        ("close", text::VERB_TOOL_HYBRID_CLOSE),
-    ] {
-        let mut view = empty_view(action);
-        view.agent_id = Some("ext_01".into());
-        let call = hybrid_call(ToolStatus::Completed, Some(view), "{}");
-        let (rendered, _) = render_card(&call, 80, 0, false, false);
-        let header = rendered.lines().next().unwrap_or("");
-        assert!(header.contains(&format!("{verb} · ext_01")), "{header:?}");
-    }
-
+    // Wait header uses wait_condition and never breathes; target uses static square color.
     let mut wait_targets = empty_view("wait");
     wait_targets.targets = vec!["ext_01".into(), "ext_02".into()];
-    let (rendered, _) = render_card(
-        &hybrid_call(ToolStatus::Completed, Some(wait_targets), "{}"),
-        80,
-        0,
-        false,
-        false,
+    wait_targets.agents = vec![
+        agent_item("ext_01", "opencode", "idle", None),
+        agent_item("ext_02", "opencode", "running", None),
+    ];
+    let wait_call = hybrid_call(ToolStatus::Running, Some(wait_targets), "{}");
+    let (w0, grid0) = render_card(&wait_call, 80, 0, false, true);
+    let (w1, _) = render_card(&wait_call, 80, text::agent::STEP_BREATH_TICKS, false, true);
+    assert!(w0.starts_with(text::agent::STEP_MARK_FILLED), "{w0}");
+    assert!(
+        w1.starts_with(text::agent::STEP_MARK_FILLED),
+        "wait header must not breathe: {w1}"
     );
     assert!(
-        rendered
-            .lines()
+        w0.lines()
             .next()
             .unwrap_or("")
-            .contains("Wait external · ext_01, ext_02")
+            .contains("Wait external · 2 targets · all · until done"),
+        "{w0}"
     );
+    assert!(w0.contains("  ├─ ■ opencode · Task for ext_01"), "{w0}");
+    assert!(w0.contains("  └─ ■ opencode · Task for ext_02"), "{w0}");
+    assert!(
+        !w0.contains("Thinking"),
+        "wait must not show live activity: {w0}"
+    );
+    // Idle/completed target square is green; running target square is yellow.
+    assert_eq!(grid0.cell(5, 1).style, style::chat_step_mark_done());
+    assert_eq!(grid0.cell(5, 2).style, style::agent_warn());
 
+    // Wait all + timed out
     let mut wait_all = empty_view("wait");
+    wait_all.all = true;
     wait_all.timed_out = true;
     let (rendered, _) = render_card(
         &hybrid_call(ToolStatus::Completed, Some(wait_all), "{}"),
@@ -198,157 +231,75 @@ fn header_param_formats_single_line_for_all_actions() {
             .lines()
             .next()
             .unwrap_or("")
-            .contains("Wait external · all · timed out")
+            .contains("Wait external · all · until done · timed out"),
+        "{rendered}"
     );
+    assert!(rendered.contains(text::agent::WAIT_ALL), "{rendered}");
 
+    // List renders clean header (no status) and static colored target rows.
     let mut list = empty_view("list");
     list.agents = vec![
         agent_item("ext_01", "opencode", "idle", None),
-        agent_item("ext_02", "opencode", "running", None),
+        agent_item("ext_02", "opencode", "failed", None),
     ];
-    let (rendered, _) = render_card(
+    let (rendered, list_grid) = render_card(
         &hybrid_call(ToolStatus::Completed, Some(list), "{}"),
         80,
         0,
         false,
         false,
     );
-    assert!(
-        rendered
-            .lines()
-            .next()
-            .unwrap_or("")
-            .contains("List external · 2 agents")
+    assert_eq!(
+        rendered.lines().next().unwrap_or("").trim_end(),
+        "■ List external"
     );
+    assert!(
+        rendered.contains("  ├─ ■ opencode · Task for ext_01"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("  └─ ■ opencode · Task for ext_02"),
+        "{rendered}"
+    );
+    assert_eq!(list_grid.cell(5, 1).style, style::chat_step_mark_done());
+    assert_eq!(list_grid.cell(5, 2).style, style::agent_fail());
 }
 
 #[test]
-fn running_breathing_square_vs_terminal_filled_square_and_live_activity() {
-    let mut running_view = empty_view("spawn");
-    running_view.provider = Some("opencode".into());
-    running_view.title = Some("Audit auth".into());
-    running_view.status = Some("running".into());
-    running_view.live_activity = Some("Edit src/auth.rs".into());
-    let running_call = hybrid_call(ToolStatus::Completed, Some(running_view.clone()), "{}");
-
-    // Frame 0 -> filled square, frame STEP_BREATH_TICKS -> hollow square when animating = true.
-    let (f0, _) = render_card(&running_call, 80, 0, false, true);
-    let (f1, _) = render_card(
-        &running_call,
-        80,
-        text::agent::STEP_BREATH_TICKS,
-        false,
-        true,
-    );
-    assert!(f0.starts_with(text::agent::STEP_MARK_FILLED), "{f0:?}");
-    assert!(f1.starts_with(text::agent::STEP_MARK_HOLLOW), "{f1:?}");
-    assert!(f0.contains("  └─ Edit src/auth.rs"), "{f0:?}");
-
-    // When animating = false, running mark stays filled.
-    let (stopped_anim, _) = render_card(
-        &running_call,
-        80,
-        text::agent::STEP_BREATH_TICKS,
-        false,
-        false,
-    );
-    assert!(
-        stopped_anim.starts_with(text::agent::STEP_MARK_FILLED),
-        "{stopped_anim:?}"
-    );
-
-    // Direct ToolStatus::Running also breathes and falls back to status when live_activity is None.
-    let mut wait_running = empty_view("wait");
-    wait_running.targets = vec!["ext_01".into()];
-    let wait_call = hybrid_call(ToolStatus::Running, Some(wait_running), "{}");
-    let (w0, _) = render_card(&wait_call, 80, 0, false, true);
-    let (w1, _) = render_card(&wait_call, 80, text::agent::STEP_BREATH_TICKS, false, true);
-    assert!(w0.starts_with(text::agent::STEP_MARK_FILLED), "{w0:?}");
-    assert!(w1.starts_with(text::agent::STEP_MARK_HOLLOW), "{w1:?}");
-    assert!(w0.contains("  └─ running"), "{w0:?}");
-
-    // Terminal state is always filled square across all loading frames.
-    for term_status in ["completed", "idle", "failed", "interrupted", "cancelled"] {
-        let mut done_view = running_view.clone();
-        done_view.status = Some(term_status.into());
-        done_view.live_activity = None;
-        let done_call = hybrid_call(ToolStatus::Completed, Some(done_view), "{}");
-        let (d0, _) = render_card(&done_call, 80, 0, false, true);
-        let (d1, _) = render_card(&done_call, 80, text::agent::STEP_BREATH_TICKS, false, true);
-        assert!(
-            d0.starts_with(text::agent::STEP_MARK_FILLED),
-            "{term_status}: {d0:?}"
-        );
-        assert!(
-            d1.starts_with(text::agent::STEP_MARK_FILLED),
-            "{term_status}: {d1:?}"
-        );
-    }
-}
-
-#[test]
-fn report_collapse_expand_uses_dimmed_markdown_and_leaf_spaces_without_bar() {
+fn report_hidden_when_collapsed_and_dimmed_markdown_when_expanded() {
     let mut view = empty_view("send");
     view.agent_id = Some("ext_01".into());
+    view.provider = Some("opencode".into());
+    view.title = Some("Audit".into());
     view.status = Some("idle".into());
-    view.report = Some("Line 1 with `token_one`\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6".into());
+    view.report = Some("Line 1 with `token_one`\nLine 2\nLine 3".into());
     let call = hybrid_call(ToolStatus::Completed, Some(view.clone()), "{}");
 
     assert!(has_expandable_content_with_group(&call, 80, false));
 
-    let (collapsed, collapsed_grid) = render_card(&call, 80, 0, false, false);
-    let c_lines: Vec<&str> = collapsed.lines().collect();
-    assert!(
-        c_lines[2].starts_with(text::agent::TREE_LEAF),
-        "{collapsed}"
-    );
-    assert!(
-        c_lines[3].starts_with(text::agent::TREE_PAD),
-        "leaf continuation must have NO │: {collapsed}"
-    );
-    assert!(c_lines[4].starts_with(text::agent::TREE_PAD), "{collapsed}");
-    assert!(c_lines[5].starts_with(text::agent::TREE_PAD), "{collapsed}");
-    assert!(c_lines[5].contains("… 3 more lines"), "{collapsed}");
-    assert!(!collapsed.contains("Line 4"), "{collapsed}");
-    assert!(
-        !c_lines[3..].iter().any(|l| l.contains('│')),
-        "no │ under └─: {collapsed}"
-    );
-
-    // Verify dimmed markdown styles in collapsed state.
-    let c_layout = layout_with_group(&call, &view, 80, false, false, false);
-    let plain = c_layout.rows[1]
-        .segments
-        .iter()
-        .find(|s| s.text.contains("Line 1"))
-        .expect("plain segment");
-    assert_eq!(plain.style, style::muted());
-    let code = c_layout.rows[1]
-        .segments
-        .iter()
-        .find(|s| s.text == "token_one")
-        .expect("inline code segment");
-    assert_eq!(
-        code.style,
-        style::md_read_inline_code().patch(style::muted())
-    );
-    let _ = collapsed_grid;
+    let (collapsed, _) = render_card(&call, 80, 0, false, false);
+    assert!(!collapsed.contains("Report:"), "{collapsed}");
+    assert!(!collapsed.contains("Line 1"), "{collapsed}");
 
     let (expanded, _) = render_card(&call, 80, 0, true, false);
     let e_lines: Vec<&str> = expanded.lines().collect();
+    assert!(
+        e_lines[1].starts_with(text::agent::TREE_BRANCH),
+        "{expanded}"
+    );
     assert!(e_lines[2].starts_with(text::agent::TREE_LEAF), "{expanded}");
+    assert!(e_lines[2].contains("Report:"), "{expanded}");
     for (idx, line) in e_lines.iter().enumerate().skip(3) {
         assert!(
             line.starts_with(text::agent::TREE_PAD),
             "expanded └─ continuation line {idx} must use equal-width spaces with NO │: {expanded}"
         );
     }
-    assert!(expanded.contains("Line 6"), "{expanded}");
-    assert!(!expanded.contains("more lines"), "{expanded}");
+    assert!(expanded.contains("Line 3"), "{expanded}");
 
-    // Verify dimmed markdown styles in expanded state as well.
-    let e_layout = layout_with_group(&call, &view, 80, true, false, false);
-    let e_code = e_layout.rows[1]
+    // Verify dimmed markdown styles in expanded state.
+    let (e_layout, _, _) = layout_with_group(&call, &view, 80, true, false, false);
+    let e_code = e_layout.rows[2]
         .segments
         .iter()
         .find(|s| s.text == "token_one")
@@ -360,7 +311,7 @@ fn report_collapse_expand_uses_dimmed_markdown_and_leaf_spaces_without_bar() {
 }
 
 #[test]
-fn wait_and_list_render_agent_rows_and_branch_continuations_keep_bar() {
+fn wait_multi_report_branch_continuations_keep_bar_and_empty_list_placeholder() {
     let mut wait = empty_view("wait");
     wait.targets = vec!["ext_01".into(), "ext_02".into()];
     wait.agents = vec![
@@ -368,9 +319,7 @@ fn wait_and_list_render_agent_rows_and_branch_continuations_keep_bar() {
             "ext_01",
             "opencode",
             "completed",
-            Some(
-                "First report line 1\nFirst report line 2\nFirst report line 3\nFirst report line 4",
-            ),
+            Some("First report line 1\nFirst report line 2"),
         ),
         agent_item(
             "ext_02",
@@ -379,41 +328,20 @@ fn wait_and_list_render_agent_rows_and_branch_continuations_keep_bar() {
             Some("Second report line 1\nSecond report line 2"),
         ),
     ];
-    let call = hybrid_call(ToolStatus::Completed, Some(wait.clone()), "{}");
+    let call = hybrid_call(ToolStatus::Completed, Some(wait), "{}");
 
-    // Narrow width forces agent rows (├─) to wrap; continuation lines under ├─ must keep │.
-    let (narrow, _) = render_card(&call, 22, 0, true, false);
-    let narrow_lines: Vec<&str> = narrow.lines().collect();
-    let has_bar_continuation = narrow_lines
-        .iter()
-        .any(|line| line.starts_with(text::agent::TREE_BAR));
-    assert!(
-        has_bar_continuation,
-        "├─ block continuations must keep │:\n{narrow}"
-    );
-
-    // Wide expanded multi-report: first report (├─) keeps │ on continuations, last report (└─) uses spaces (no │).
     let (wide, _) = render_card(&call, 80, 0, true, false);
-    assert!(
-        wide.contains("  ├─ ext_01 [opencode] · completed"),
-        "{wide}"
-    );
-    assert!(
-        wide.contains("  ├─ ext_02 [opencode] · completed"),
-        "{wide}"
-    );
-    assert!(wide.contains("  ├─ ext_01:"), "{wide}");
+    assert!(wide.contains("  ├─ ■ opencode · Task for ext_01"), "{wide}");
+    assert!(wide.contains("  ├─ ■ opencode · Task for ext_02"), "{wide}");
     assert!(
         wide.contains("  │  First report line 1"),
         "├─ report continuations keep │:\n{wide}"
     );
-    assert!(wide.contains("  └─ ext_02:"), "{wide}");
     assert!(
         wide.contains("     Second report line 1"),
         "└─ report continuations have NO │:\n{wide}"
     );
 
-    // List with empty agents shows empty state.
     let list_empty = hybrid_call(ToolStatus::Completed, Some(empty_view("list")), "{}");
     let (list_empty_text, _) = render_card(&list_empty, 80, 0, false, false);
     assert!(
@@ -435,8 +363,8 @@ fn error_state_renders_error_message_in_error_style() {
         rendered.contains("external_agent_not_installed: opencode missing"),
         "{rendered}"
     );
-    let layout = layout_with_group(&call, &spawn_err, 80, false, false, false);
-    assert_eq!(layout.rows[0].segments[0].style, style::agent_fail());
+    let (layout, _, _) = layout_with_group(&call, &spawn_err, 80, false, false, false);
+    assert_eq!(layout.rows[1].segments[0].style, style::agent_fail());
 }
 
 #[test]
@@ -454,7 +382,6 @@ fn rows_expandable_and_card_regions_consistency_standalone_and_grouped() {
                 body: expanded,
                 output: false,
             };
-            // Standalone
             let expected = rows_with_group(&call, width, folds, false);
             let expandable = has_expandable_content_with_group(&call, width, false);
             let regions = card_regions_with_group(&call, width, folds, expected, false, false);
@@ -479,7 +406,6 @@ fn rows_expandable_and_card_regions_consistency_standalone_and_grouped() {
                 );
             }
 
-            // Grouped (non-last and last)
             for last in [false, true] {
                 let slot = GroupSlot {
                     index: usize::from(last),
@@ -525,18 +451,18 @@ fn rows_expandable_and_card_regions_consistency_standalone_and_grouped() {
         }
     }
 
-    // Non-expandable short report produces no card regions.
-    let mut short_view = empty_view("send");
-    short_view.agent_id = Some("ext_01".into());
-    short_view.status = Some("idle".into());
-    short_view.report = Some("One line".into());
-    let short_call = hybrid_call(ToolStatus::Completed, Some(short_view), "{}");
-    assert!(!has_expandable_content_with_group(&short_call, 80, false));
-    assert!(card_regions_with_group(&short_call, 80, Folds::default(), 2, false, false).is_empty());
+    // Spawn without report has no expandable body.
+    let mut plain_view = empty_view("spawn");
+    plain_view.agent_id = Some("ext_01".into());
+    plain_view.provider = Some("opencode".into());
+    plain_view.status = Some("running".into());
+    let plain_call = hybrid_call(ToolStatus::Completed, Some(plain_view), "{}");
+    assert!(!has_expandable_content_with_group(&plain_call, 80, false));
+    assert!(card_regions_with_group(&plain_call, 80, Folds::default(), 2, false, false).is_empty());
 }
 
 #[test]
-fn spawn_card_shows_external_identity_model_and_registers_agent_link() {
+fn spawn_card_shows_clean_provider_title_model_and_registers_agent_link() {
     let mut view = empty_view("spawn");
     view.agent_id = Some("ext_01".into());
     view.provider = Some("opencode".into());
@@ -545,9 +471,9 @@ fn spawn_card_shows_external_identity_model_and_registers_agent_link() {
     view.title = Some("inspect auth".into());
     let call = hybrid_call(ToolStatus::Completed, Some(view.clone()), "{}");
     let (text, _) = render_card(&call, 80, 0, false, false);
-    assert!(text.contains("■ Spawn external"), "{text}");
+    assert!(text.contains("■ Spawn external · running"), "{text}");
     assert!(
-        text.contains("ext_01 [opencode] · provider/model-a · running"),
+        text.contains("opencode · inspect auth · provider/model-a"),
         "{text}"
     );
     let links = super::external_agent_links_with_group(&call, &view, 80, false);

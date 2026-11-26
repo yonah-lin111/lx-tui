@@ -11,6 +11,8 @@ use super::{
 
 /// 预览文本的最大字符数，防止过长参数污染权限弹窗。
 const MAX_PREVIEW_CHARS: usize = 240;
+/// `diff` 预览的最大字符数。
+const MAX_DIFF_PREVIEW_CHARS: usize = 400;
 
 /// 已解析的一条来自外部 Agent 的 NDJSON 行消息。
 #[derive(Debug, Clone, PartialEq)]
@@ -104,7 +106,11 @@ pub fn initialize_params() -> Value {
                 "readTextFile": false,
                 "writeTextFile": false
             },
-            "terminal": false
+            "terminal": false,
+            "elicitation": {
+                "form": {},
+                "url": {}
+            }
         },
         "clientInfo": {
             "name": "lx-tui",
@@ -362,20 +368,58 @@ pub fn parse_session_update(params: &Value) -> Option<AcpEvent> {
     }
 }
 
-/// 解析 `session/request_permission` 反向请求。
+/// 解析 `session/request_permission` 反向请求（兼容 ACP v1 `toolCall` 与 v2 `title`/`description`/`subject`）。
 pub fn parse_permission_request(rpc_id: Value, params: &Value) -> AcpPermissionRequest {
     let session_id = str_or(params.get("sessionId"), "");
-    let tool_call = params.get("toolCall");
-    let tool_call_id = opt_str(tool_call.and_then(|t| t.get("toolCallId")));
-    let tool_kind = opt_str(tool_call.and_then(|t| t.get("kind")));
-    let tool_title = trimmed_str(tool_call.and_then(|t| t.get("title")))
+    let subject = params.get("subject");
+    let subject_type = subject.and_then(|s| s.get("type")).and_then(Value::as_str);
+    let tool_call = params.get("toolCall").or_else(|| {
+        if subject_type == Some("tool_call") {
+            subject.and_then(|s| s.get("toolCall").or(Some(s)))
+        } else {
+            None
+        }
+    });
+
+    let tool_call_id =
+        opt_str(tool_call.and_then(|t| t.get("toolCallId").or_else(|| t.get("tool_call_id"))));
+    let tool_kind = opt_str(tool_call.and_then(|t| t.get("kind")))
+        .or_else(|| (subject_type == Some("command")).then(|| "execute".to_string()));
+    let tool_title = trimmed_str(params.get("title"))
+        .or_else(|| trimmed_str(tool_call.and_then(|t| t.get("title"))))
+        .or_else(|| trimmed_str(subject.and_then(|s| s.get("title"))))
         .or_else(|| tool_kind.clone())
         .unwrap_or_else(|| "Permission request".to_string());
+    let description = trimmed_str(params.get("description"))
+        .or_else(|| trimmed_str(subject.and_then(|s| s.get("description"))))
+        .or_else(|| trimmed_str(tool_call.and_then(|t| t.get("description"))))
+        .map(|d| clip_preview(&d));
     let raw_input = tool_call
-        .and_then(|t| t.get("rawInput"))
+        .and_then(|t| t.get("rawInput").or_else(|| t.get("raw_input")))
         .filter(|v| !v.is_null())
-        .cloned();
-    let command_preview = build_command_preview(raw_input.as_ref(), tool_call, &tool_title);
+        .cloned()
+        .or_else(|| {
+            (subject_type == Some("command"))
+                .then(|| subject.cloned())
+                .flatten()
+        });
+    let command_preview = if subject_type == Some("command") {
+        let cmd = subject.and_then(|s| trimmed_str(s.get("command").or_else(|| s.get("cmd"))));
+        let cwd = subject.and_then(|s| trimmed_str(s.get("cwd")));
+        match (cmd, cwd) {
+            (Some(c), Some(w)) => Some(clip_preview(&format!("{c} (cwd: {w})"))),
+            (Some(c), None) => Some(clip_preview(&c)),
+            (None, Some(w)) => Some(clip_preview(&format!("cwd: {w}"))),
+            (None, None) => build_command_preview(raw_input.as_ref(), tool_call, &tool_title),
+        }
+    } else {
+        build_command_preview(raw_input.as_ref(), tool_call, &tool_title)
+    };
+    let diff_preview = extract_diff_preview(
+        tool_call
+            .and_then(|t| t.get("content"))
+            .or_else(|| params.get("content")),
+    );
     let options = params
         .get("options")
         .and_then(Value::as_array)
@@ -388,7 +432,9 @@ pub fn parse_permission_request(rpc_id: Value, params: &Value) -> AcpPermissionR
         tool_call_id,
         tool_title,
         tool_kind,
+        description,
         command_preview,
+        diff_preview,
         raw_input,
         options,
     }
@@ -587,6 +633,77 @@ fn clip_preview(text: &str) -> String {
         .nth(MAX_PREVIEW_CHARS)
         .map_or(single_line.len(), |(idx, _)| idx);
     format!("{}...", &single_line[..end])
+}
+
+fn clip_multiline(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let end = text
+        .char_indices()
+        .nth(max_chars)
+        .map_or(text.len(), |(idx, _)| idx);
+    format!("{}...", &text[..end])
+}
+
+fn extract_diff_preview(content: Option<&Value>) -> Option<String> {
+    let content = content?;
+    let items: Vec<&Value> = match content {
+        Value::Array(arr) => arr.iter().collect(),
+        Value::Object(_) => vec![content],
+        _ => return None,
+    };
+
+    let mut previews = Vec::new();
+    for item in items {
+        if item.get("type").and_then(Value::as_str) != Some("diff") {
+            continue;
+        }
+        let path = trimmed_str(item.get("path"));
+        let diff_text = trimmed_str(item.get("diff"));
+        let old_text = item
+            .get("oldText")
+            .or_else(|| item.get("old_text"))
+            .and_then(Value::as_str);
+        let new_text = item
+            .get("newText")
+            .or_else(|| item.get("new_text"))
+            .and_then(Value::as_str);
+
+        let mut lines = Vec::new();
+        if let Some(p) = path {
+            lines.push(p);
+        }
+        if let Some(d) = diff_text {
+            for line in d.lines().take(4) {
+                let trimmed = line.trim_end();
+                if !trimmed.is_empty() {
+                    lines.push(trimmed.to_string());
+                }
+            }
+        } else {
+            if let Some(old) = old_text {
+                for line in old.lines().filter(|l| !l.trim().is_empty()).take(2) {
+                    lines.push(format!("- {}", line.trim_end()));
+                }
+            }
+            if let Some(new) = new_text {
+                for line in new.lines().filter(|l| !l.trim().is_empty()).take(2) {
+                    lines.push(format!("+ {}", line.trim_end()));
+                }
+            }
+        }
+
+        if !lines.is_empty() {
+            previews.push(lines.join("\n"));
+        }
+        if previews.len() >= 2 {
+            break;
+        }
+    }
+
+    (!previews.is_empty())
+        .then(|| clip_multiline(&previews.join("\n---\n"), MAX_DIFF_PREVIEW_CHARS))
 }
 
 fn extract_error_data(data: &Value) -> Option<String> {

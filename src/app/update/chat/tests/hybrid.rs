@@ -54,6 +54,7 @@ fn external_run(
             status,
         ),
         available_models: Vec::new(),
+        waiting_interaction: None,
     }
 }
 
@@ -635,9 +636,11 @@ fn hybrid_tool_detail_view_decodes_and_refreshes_from_runs() {
         "ext_42",
         "opencode",
         "Audit repo",
-        ExternalAgentStatus::Running,
+        ExternalAgentStatus::Idle,
         50,
     );
+    run.model = Some("provider/model-a".into());
+    run.last_report = Some("Audit complete".into());
     run.live_activity = Some("Editing src/lib.rs".into());
     apply_external_runs_loaded(&mut state, pane, "sess-cards", vec![run]);
 
@@ -649,8 +652,10 @@ fn hybrid_tool_detail_view_decodes_and_refreshes_from_runs() {
     let Some(ToolDetailView::Hybrid(detail)) = call.detail.as_deref() else {
         panic!("expected hybrid detail");
     };
-    assert_eq!(detail.live_activity.as_deref(), Some("Editing src/lib.rs"));
-    assert_eq!(detail.status.as_deref(), Some("running"));
+    assert_eq!(detail.status.as_deref(), Some("idle"));
+    assert_eq!(detail.model.as_deref(), Some("provider/model-a"));
+    assert_eq!(detail.report.as_deref(), Some("Audit complete"));
+    assert_eq!(detail.live_activity, None);
 }
 
 #[test]
@@ -807,67 +812,7 @@ fn external_detail_tool_card_folds_from_click_target() {
 }
 
 #[test]
-fn external_composer_submits_send_effect_and_keeps_edit_mode() {
-    let (mut state, pane) = hybrid_state("");
-    {
-        let target = state.pane_mut_anywhere(pane).unwrap();
-        target.lx.chat.session_id = Some("sess-ext".into());
-        target.lx.external_agents.upsert_run(external_run(
-            "ext_send",
-            "opencode",
-            "send test",
-            ExternalAgentStatus::Idle,
-            10,
-        ));
-        target.lx.external_agents.selected_id = Some("ext_send".into());
-        target.lx.task = Some(TaskPage {
-            tab: TaskTab::External,
-            ..TaskPage::default()
-        });
-        let snapshot = target.lx.external_agents.clone();
-        target
-            .lx
-            .task
-            .as_mut()
-            .unwrap()
-            .sync_external_window(&snapshot);
-    }
-    assert!(super::super::hybrid::enter_external_edit(&mut state, pane));
-    {
-        let target = state.pane_mut_anywhere(pane).unwrap();
-        assert!(target.lx.external_editing());
-        target
-            .lx
-            .external_composer
-            .as_mut()
-            .unwrap()
-            .editor_mut()
-            .insert_str("continue with the fix");
-    }
-    assert!(super::super::hybrid::submit_external_edit(&mut state, pane));
-    assert!(state.effects.iter().any(|effect| matches!(
-        effect,
-        crate::app::effects::Effect::SendExternalAgentPrompt {
-            agent_id,
-            text,
-            ..
-        } if agent_id == "ext_send" && text == "continue with the fix"
-    )));
-    assert!(state.pane_anywhere(pane).unwrap().lx.external_editing());
-    assert!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .lx
-            .external_composer
-            .as_ref()
-            .unwrap()
-            .is_empty()
-    );
-}
-
-#[test]
-fn external_list_shortcuts_filter_search_and_open_composer() {
+fn external_list_shortcuts_filter_search_and_ignore_shift_enter() {
     let (mut state, pane) = hybrid_state("");
     {
         let target = state.pane_mut_anywhere(pane).unwrap();
@@ -917,6 +862,172 @@ fn external_list_shortcuts_filter_search_and_open_composer() {
             .text(),
         "k"
     );
+    let effects_before = state.effects.len();
+    // External 后台不再允许 ⇧↵ 进入编辑态，也不发送追问效应。
     apply_lx_input(&mut state, LxInput::EnterFolder);
-    assert!(state.pane_anywhere(pane).unwrap().lx.external_editing());
+    assert_eq!(state.effects.len(), effects_before);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .task
+            .as_ref()
+            .unwrap()
+            .tab,
+        TaskTab::External
+    );
+}
+
+#[test]
+fn home_tab_cycles_all_four_entries_and_stops_once_chat_started() {
+    let mut state = ready_state("");
+    let pane = state.active_tab().layout.focus();
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // lx 首页按 Tab 依次循环切换 4 个模式。
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Hybrid);
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.entry,
+        LxEntry::Automation
+    );
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::AiWeb);
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // 绑定会话离开首页后，Tab 不再切换入口模式。
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.session_id = Some("sess-bound".into());
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+}
+
+#[test]
+fn home_tab_does_not_switch_entry_while_mention_visible_or_request_busy() {
+    let mut state = ready_state("");
+    let pane = state.active_tab().layout.focus();
+
+    // 1. `@` 无匹配时 mention_visible() 为 true 而 mention_open() 为 false：Tab 不得切模式。
+    for ch in "@zz_no_match".chars() {
+        apply_lx_input(&mut state, LxInput::Char(ch));
+    }
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert!(lx.mention_visible());
+        assert!(!lx.mention_open());
+    }
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // 2. Committing 请求在途时，即使仍未绑定 session_id，Tab 也不得切模式。
+    state.pane_mut_anywhere(pane).unwrap().lx.clear();
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Committing {
+        generation: 1,
+        draft: "hi".into(),
+    };
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+}
+
+#[test]
+fn external_task_is_at_bottom_uses_filtered_detail_index() {
+    let (mut state, pane) = hybrid_state("");
+    let mut empty_run = external_run(
+        "ext_empty",
+        "opencode",
+        "alpha",
+        ExternalAgentStatus::Running,
+        10,
+    );
+    empty_run.chat.messages.clear();
+
+    let non_empty_run = external_run(
+        "ext_non_empty",
+        "opencode",
+        "needle-target",
+        ExternalAgentStatus::Completed,
+        20,
+    );
+    assert!(!non_empty_run.chat.messages.is_empty());
+
+    let target = state.pane_mut_anywhere(pane).unwrap();
+    target.lx.external_agents.upsert_run(empty_run);
+    target.lx.external_agents.upsert_run(non_empty_run);
+    let mut page = TaskPage {
+        tab: TaskTab::External,
+        external_follow: false,
+        external_search: crate::app::overlay::TextInput::new("needle"),
+        ..TaskPage::default()
+    };
+    page.sync_external_window(&target.lx.external_agents);
+    assert_eq!(page.external_window.active, 0, "过滤列表下标为 0");
+    assert_eq!(
+        page.detail_external_index(&target.lx.external_agents),
+        Some(1),
+        "真实下标必须映射回 runs[1]"
+    );
+    assert!(
+        !page.is_at_bottom(&target.lx),
+        "filtered run[1] 有消息且未跟随底部，不得误用 runs[0] 判为触底"
+    );
+}
+
+#[test]
+fn resize_panes_and_standalone_sync_queued_ask_editors() {
+    use crate::app::state::AskState;
+    use crate::chat::tools::ask::AskQuestion;
+    use ratatui::layout::Rect;
+
+    let mut state = ready_state("");
+    let pane = focus_pane(&state);
+    let make_ask = |call_id: &str| {
+        AskState::new(
+            RequestKey {
+                pane,
+                session: "sess-r".into(),
+                generation: 1,
+            },
+            call_id.into(),
+            vec![AskQuestion {
+                id: "q".into(),
+                header: "Q".into(),
+                question: "Type?".into(),
+                multi_select: false,
+                options: Vec::new(),
+            }],
+        )
+    };
+    {
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        target.lx.push_ask(make_ask("ask-1"));
+        target.lx.push_ask(make_ask("ask-2"));
+    }
+
+    let rect = Rect::new(0, 0, 50, 20);
+    let (expected_w, _) = crate::tiling::lx_ask_editor_size(rect);
+    crate::app::update::resize_panes(&mut state, &[(pane, rect)]);
+    {
+        let target = state.pane_anywhere(pane).unwrap();
+        assert_eq!(
+            target.lx.ask.as_ref().unwrap().editor().unwrap().width(),
+            expected_w
+        );
+        assert_eq!(target.lx.ask_queue[0].editor().unwrap().width(), expected_w);
+    }
+
+    state.standalone_lx = true;
+    let standalone_area = Rect::new(0, 0, 42, 18);
+    let (expected_standalone_w, _) = crate::tiling::lx_ask_editor_size_inner(standalone_area.width);
+    crate::app::update::resize_standalone_lx(&mut state, standalone_area);
+    let target = state.pane_anywhere(pane).unwrap();
+    assert_eq!(
+        target.lx.ask.as_ref().unwrap().editor().unwrap().width(),
+        expected_standalone_w
+    );
+    assert_eq!(
+        target.lx.ask_queue[0].editor().unwrap().width(),
+        expected_standalone_w
+    );
 }

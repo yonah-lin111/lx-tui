@@ -6,12 +6,17 @@
 //! - `session/request_permission` 权限回调桥接与未知服务端方法 `-32601` 兜底。
 
 pub mod client;
+pub mod elicitation;
 pub mod protocol;
 
 #[cfg(test)]
 mod tests;
 
 pub use client::{AcpChildGuard, AcpClient};
+pub use elicitation::{
+    AcpElicitationDecision, AcpElicitationMode, AcpElicitationRequest, ElicitationFieldKind,
+    ElicitationFieldMapping, ElicitationOptionValue, ParsedElicitationForm,
+};
 
 /// `initialize` 握手协商后的外部 Agent 能力快照。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -77,7 +82,9 @@ pub struct AcpPermissionRequest {
     pub tool_call_id: Option<String>,
     pub tool_title: String,
     pub tool_kind: Option<String>,
+    pub description: Option<String>,
     pub command_preview: Option<String>,
+    pub diff_preview: Option<String>,
     pub raw_input: Option<serde_json::Value>,
     pub options: Vec<AcpPermissionOption>,
 }
@@ -129,6 +136,13 @@ pub enum AcpEvent {
     PermissionAsked {
         request: AcpPermissionRequest,
         reply: tokio::sync::oneshot::Sender<AcpPermissionDecision>,
+    },
+    ElicitationAsked {
+        request: AcpElicitationRequest,
+        reply: tokio::sync::oneshot::Sender<AcpElicitationDecision>,
+    },
+    ElicitationCompleted {
+        elicitation_id: String,
     },
     ProcessExited {
         exit_code: Option<i32>,

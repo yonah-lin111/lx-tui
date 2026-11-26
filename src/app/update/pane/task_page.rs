@@ -490,27 +490,6 @@ pub fn apply_task_paste(state: &mut AppState, pane: PaneId, text: &str) -> bool 
             true
         }
         Some(crate::app::state::TaskTab::External) => {
-            let editing = state
-                .pane_anywhere(pane)
-                .and_then(|target| target.lx.task.as_ref())
-                .and_then(|page| page.external_edit.clone());
-            if editing.is_some() {
-                if text.is_empty() {
-                    return false;
-                }
-                let inserted = state
-                    .pane_mut_anywhere(pane)
-                    .and_then(|target| target.lx.external_composer.as_mut())
-                    .is_some_and(|composer| {
-                        composer.editor_mut().end_history_browse();
-                        composer.editor_mut().insert_str(text);
-                        true
-                    });
-                if inserted {
-                    chat::refresh_slash_panel(state, pane);
-                }
-                return inserted;
-            }
             let single_line: String = text
                 .chars()
                 .map(|ch| if matches!(ch, '\n' | '\r') { ' ' } else { ch })
@@ -930,6 +909,22 @@ pub(super) fn apply_task_page_input(state: &mut AppState, pane: PaneId, command:
     else {
         return;
     };
+    // `TaskTab::External` 就地弹出审批 / 提问：弹窗优先接管按键（`Esc` 只关弹窗、
+    // 不关 External 页），作答/裁决完成后自动回到列表；`Processes` / `Agents` / `Btw`
+    // 保持列表优先，绝不抢焦点。
+    if tab == crate::app::state::TaskTab::External {
+        let (approvals, ask) = state.pane_anywhere(pane).map_or((false, false), |target| {
+            (!target.lx.approvals.is_empty(), target.lx.ask.is_some())
+        });
+        if approvals {
+            chat::apply_approval_input(state, pane, command);
+            return;
+        }
+        if ask {
+            chat::apply_ask_input(state, pane, command);
+            return;
+        }
+    }
     if tab == crate::app::state::TaskTab::Btw {
         crate::app::update::chat::btw::apply_input(state, pane, command);
         return;

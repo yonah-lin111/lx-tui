@@ -57,6 +57,7 @@ fn sample_external_run(
         error_message: None,
         chat: crate::app::state::LxChat::new(),
         available_models: Vec::new(),
+        waiting_interaction: None,
     }
 }
 

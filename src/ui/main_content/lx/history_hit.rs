@@ -367,7 +367,7 @@ pub(crate) fn code_copy_at_source(
     None
 }
 
-/// Agents 详情区指针下的代码块 `[❐]` 复制按钮。
+/// 后台详情区（Agents / Btw / External）指针下的代码块 `[❐]` 复制按钮。
 fn task_detail_code_copy_at(
     area: Rect,
     lx: &Lx,
@@ -395,6 +395,14 @@ fn task_detail_code_copy_at(
                 history::HistorySource::from_chat(&thread.chat, &thread.compact),
                 thread.scroll,
                 thread.follow,
+            )
+        }
+        crate::app::state::TaskTab::External => {
+            let run = task::external::selected_run(lx)?;
+            (
+                history::HistorySource::from_external(run),
+                page.external_scroll,
+                page.external_follow,
             )
         }
         _ => return None,

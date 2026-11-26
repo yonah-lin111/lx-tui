@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use crate::chat::agent::WaitMode;
 use crate::chat::hybrid::{
     ExternalAgentItemView, HYBRID_TOOL_NAME, HybridOp, HybridOutcome, parse_hybrid_op,
 };
@@ -18,6 +19,9 @@ pub struct HybridToolDetailView {
     pub status: Option<String>,
     pub live_activity: Option<String>,
     pub targets: Vec<String>,
+    pub all: bool,
+    pub mode: WaitMode,
+    pub timeout_ms: Option<u64>,
     pub timed_out: bool,
     pub agents: Vec<ExternalAgentItemView>,
     pub report: Option<String>,
@@ -36,6 +40,9 @@ impl HybridToolDetailView {
             status: None,
             live_activity: None,
             targets: Vec::new(),
+            all: false,
+            mode: WaitMode::All,
+            timeout_ms: None,
             timed_out: false,
             agents: Vec::new(),
             report: None,
@@ -66,9 +73,16 @@ impl HybridToolDetailView {
                 view.action = "send".to_string();
                 view.agent_id = Some(target);
             }
-            HybridOp::Wait { targets, .. } => {
+            HybridOp::Wait {
+                targets,
+                mode,
+                timeout_ms,
+            } => {
                 view.action = "wait".to_string();
+                view.all = targets.is_empty();
                 view.targets = targets;
+                view.mode = mode;
+                view.timeout_ms = Some(timeout_ms);
             }
             HybridOp::Interrupt { target } => {
                 view.action = "interrupt".to_string();
@@ -215,6 +229,10 @@ impl HybridToolDetailView {
             .get("timed_out")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        if let Some(mode) = val.get("mode").and_then(Value::as_str) {
+            view.mode = WaitMode::parse(mode);
+        }
+        view.timeout_ms = val.get("timeout_ms").and_then(Value::as_u64);
         if let Some(targets) = val.get("targets").and_then(Value::as_array) {
             view.targets = targets
                 .iter()
@@ -222,6 +240,10 @@ impl HybridToolDetailView {
                 .map(str::to_string)
                 .collect();
         }
+        view.all = val
+            .get("all")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| view.action == "wait" && view.targets.is_empty());
         if let Some(agents_val) = val.get("agents")
             && let Ok(agents) =
                 serde_json::from_value::<Vec<ExternalAgentItemView>>(agents_val.clone())
@@ -271,6 +293,11 @@ impl HybridToolDetailView {
         self.model = self.model.take().or(args.model);
         if self.targets.is_empty() {
             self.targets = args.targets;
+        }
+        if self.action == "wait" {
+            self.all = args.all;
+            self.mode = args.mode;
+            self.timeout_ms = self.timeout_ms.take().or(args.timeout_ms);
         }
     }
 }

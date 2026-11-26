@@ -1,5 +1,6 @@
 //! Hybrid 外部 ACP Agent 运行时端到端测试：共用夹具、快照注入与退出回收。
 
+mod elicitation;
 mod lifecycle;
 mod model;
 mod permissions;
@@ -102,6 +103,19 @@ def ask_permission(sid, rpc_id, tc_id, title, kind, raw_input=None):
     resp = json.loads(line.strip())
     outcome = resp.get("result", {{}}).get("outcome", {{}})
     return f"{{outcome.get('outcome', 'none')}}:{{outcome.get('optionId', 'none')}}"
+
+def ask_elicitation(sid, rpc_id, params):
+    send({{
+        "jsonrpc": "2.0",
+        "id": rpc_id,
+        "method": "elicitation/create",
+        "params": params,
+    }})
+    line = sys.stdin.readline()
+    if not line:
+        return {{"action": "eof"}}
+    resp = json.loads(line.strip())
+    return resp.get("result", {{}})
 
 loaded_session = None
 session_counter = 0
@@ -228,6 +242,43 @@ while True:
             r1 = ask_permission(sid, "perm_tw1", "tc_tw1", "Edit a.rs", "edit", {{"path": "a.rs"}})
             r2 = ask_permission(sid, "perm_tw2", "tc_tw2", "Edit b.rs", "edit", {{"path": "b.rs"}})
             send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": f"perm1={{r1}};perm2={{r2}}"}}}})
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
+        elif text == "elicit_form":
+            res = ask_elicitation(sid, "el_f1", {{
+                "sessionId": sid,
+                "mode": "form",
+                "message": "Choose target environment",
+                "requestedSchema": {{
+                    "type": "object",
+                    "properties": {{
+                        "env": {{
+                            "type": "string",
+                            "title": "Environment",
+                            "oneOf": [
+                                {{"const": "staging", "title": "Staging"}},
+                                {{"const": "prod", "title": "Production"}},
+                            ],
+                        }},
+                        "env_custom": {{"type": "string"}},
+                    }},
+                }},
+            }})
+            action = res.get("action", "none")
+            content = json.dumps(res.get("content", {{}}), sort_keys=True)
+            send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": f"elicit_form={{action}}:{{content}}"}}}})
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
+        elif text == "elicit_url":
+            res = ask_elicitation(sid, "el_u1", {{
+                "sessionId": sid,
+                "mode": "url",
+                "elicitationId": "oauth-login-1",
+                "url": "https://auth.example.com/authorize?code=123",
+                "message": "Authorize external tool access",
+            }})
+            action = res.get("action", "none")
+            if action == "accept":
+                send({{"jsonrpc": "2.0", "method": "elicitation/complete", "params": {{"elicitationId": "oauth-login-1"}}}})
+            send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": f"elicit_url={{action}}"}}}})
             send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
         elif text == "stubborn":
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -515,6 +566,7 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             error_message: None,
             chat: crate::app::state::LxChat::new(),
             available_models: Vec::new(),
+            waiting_interaction: None,
         },
         ExternalAgentRunView {
             agent_id: "ext-done-2".into(),
@@ -531,6 +583,7 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             error_message: None,
             chat: crate::app::state::LxChat::new(),
             available_models: Vec::new(),
+            waiting_interaction: None,
         },
     ];
 

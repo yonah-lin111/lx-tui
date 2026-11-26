@@ -10,7 +10,7 @@
   - `src/app/markdown/`、`src/app/prompt/mention.rs`、`src/app/effects.rs`、`src/app/state/lx/`、`src/app/update/`
   - `src/event/chat/hybrid/`（新建：外部 Agent 编排、等待、权限桥接、引用注入与全路径回收）、`src/event/chat/`、`src/event/mod.rs`、`src/event/standalone.rs`、`src/event/input.rs`、`src/event/mouse/`
   - `src/ui/text/hybrid.rs`（新建）、`src/ui/mention.rs`、`src/ui/markdown.rs`、`src/ui/main_content/lx/`（`mention.rs`、`history/tool/hybrid.rs`、`task/external.rs`、`chat_bar.rs`、`slash.rs` 等）
-- **当前状态**：**已实现并完成全部自动化与真实 `opencode acp` 冒烟验证（见 [`verification.md`](verification.md)，待用户确认合并）**
+- **当前状态**：**已实现 Phase 1–8 及评审修复（P0–P3），并通过针对性单测、`fmt`/`clippy` 与真实 `opencode acp` 冒烟验证（见 [`review.md`](review.md) 与 [`verification.md`](verification.md)，待用户终端实测确认后提交合并）**
 
 ---
 
@@ -77,11 +77,11 @@
 | :--- | :--- | :--- |
 | **D1** | **Hybrid 入口定位与 Native 边界** | **`Hybrid` = `Native` 的超集**。主大脑仍为 `lx` 自身（复用 Native 的模型选择、`Ctrl+T` Thinking 切换、`/compact`、`/rewind`、`/btw`、`/subagents`、`/model`、`/permission`、沙箱、Skills、MCP、本地 `!` Shell 与原生 18 工具），额外启用 Hybrid 外部 Agent 工具与 `@` 新 Tab。`Native` 模式保持纯净，零污染。 |
 | **D2** | **外部 Agent 底层协议** | **统一走 ACP（JSON-RPC 2.0 NDJSON over `stdio`）**，零新增重型外部 crate（复用现有 `tokio::process` + `serde_json`）。首期内置 `opencode` 适配器（`opencode acp`），架构采用适配器注册表以便后续快速扩展 Claude Code / Codex / Gemini / Cursor / Pi 等。 |
-| **D3** | **Hybrid 专有工具封装形态** | 封装为**单个 Hybrid 专有全生命周期工具 `hybrid_agent`**（仅在 `ToolSurface::HybridMain` 暴露，`Native` 保持 18 工具不变）。通过 `action` 参数覆盖完整 7 动作闭环：`spawn` / `send` / `wait` / `interrupt` / `resume` / `close` / `list`。 |
-| **D4** | **权限审批与沙箱桥接** | ACP `session/request_permission` **跟随当前 `lx` 窗格沙箱模式桥接**：`DangerFullAccess` 或 `sandbox_allow_all` 自动批准；`ReadOnly` 自动放行只读、自动拒绝写/执行；`WorkspaceWrite` 复用 `pane.lx.approvals` 底部 FIFO 审批条（标注外部 Agent 来源如 `opencode`，支持 `Once / ForSession / AllowAll / Deny`，`escalation = never` 时自动拒绝）。 |
-| **D5** | **`@` 命令新 Tab 与引用语义** | 仅在 `LxEntry::Hybrid` 新增第 6 个 Tab **`External`**（位于 `Subagents` 之后：`Files \| refDir \| Skills \| MCP \| Subagents \| External`）。存活外部实例置顶，已注册外部 Agent 排下方（首期 `opencode` 带 PATH 就绪状态）。插入 `@[refer-external](opencode) ` 或 `@[refer-external](<name_or_id>:opencode) `（高亮 + 整块退格删除）；发送后由主 `lx` 自动注入英文 `<external_agent_reference>` 提示并经 `hybrid_agent` 编排。 |
-| **D6** | **UI 可观测性与手动停止** | 主聊天区渲染 `hybrid_agent` 专有可折叠工具卡片（运行态呼吸方块 `■`/`□` + 实时动作摘要 + 终态压暗 markdown 汇报）；接入底部状态栏运行计数与 `Esc` 停止面板（新增 External 停止项）；`TaskPage` 在 `Hybrid` 模式下新增第 4 个 **`External`** Tab，支持查看选中外部实例的完整流式执行记录（思考/工具/输出），按 `^d` 一键停止。 |
-| **D7** | **进程隔离、回收与 DB 持久化** | **一实例一 ACP 子进程隔离**（独立 `cwd` 与进程组，单会话并发上限 `4`）；`close` / 关窗格 / `/new` / 切换入口 / 删除会话 / 应用退出 / Drop 时按序执行 `session/cancel` → `session/close` → 关 `stdin` → 1.5s 优雅等待 → 强杀进程组（零孤儿进程）。SQLite 升级 **`SCHEMA_VERSION = 39`**，新增独立表 `agent_external_run` 持久化元数据、`acp_session_id` 与汇报摘要，支持跨重启 `/resume` 后通过 `hybrid_agent(action="resume")` 走 ACP `session/load` 接续上下文。 |
+| **D3** | **Hybrid 专有工具封装形态** | 封装为**单个 Hybrid 专有全生命周期工具 `hybrid_agent`**（仅在 `ToolSurface::HybridMain` 暴露，`Native` 保持 18 工具不变）。通过 `action` 参数覆盖完整 8 动作闭环：`spawn` / `send` / `wait` / `interrupt` / `resume` / `close` / `list` / `set_model`。 |
+| **D4** | **权限审批与沙箱桥接** | ACP `session/request_permission` **跟随当前 `lx` 窗格沙箱模式桥接**：`DangerFullAccess` 或 `sandbox_allow_all` 自动批准；`ReadOnly` 自动放行只读、自动拒绝写/执行；`WorkspaceWrite` 复用 `pane.lx.approvals` 底部 FIFO 审批条（标注外部 Agent 来源 `provider · title`，原样呈现 ACP 原生选项并在拒绝项前附加 `Allow all for session`，`escalation = never` 时自动拒绝）。 |
+| **D5** | **`@` 命令新 Tab 与引用语义** | 仅在 `LxEntry::Hybrid` 新增第 6 个 Tab **`External`**（位于 `Subagents` 之后：`Files \| refDir \| Skills \| MCP \| Subagents \| External`）。存活外部实例置顶，已注册外部 Agent 排下方（首期 `opencode` 带 PATH 就绪状态）；支持在 `@ External` 展开二级模型面板切换活跃实例模型或插入 `provider:model` 预设引用；发送后由主 `lx` 自动注入英文 `<external_agent_reference>` 提示并经 `hybrid_agent` 编排。 |
+| **D6** | **UI 可观测性与手动停止** | 主聊天区渲染与 `subagent` 对齐的 `hybrid_agent` 专有可折叠工具卡片（静态状态方块 + 折叠汇报压暗 markdown）；接入底部状态栏运行计数与 `Esc` 停止面板（新增 External 停止项）；`TaskPage` 在 `Hybrid` 模式下新增第 4 个 **`External`** 只读 Tab，复刻主历史渲染与单行摘要折叠，支持就地弹出审批/提问面板，按 `^d` 一键停止。 |
+| **D7** | **进程隔离、回收与 DB 持久化** | **一实例一 ACP 子进程隔离**（独立 `cwd` 与进程组，单会话并发上限 `4`）；`close` / 关窗格 / `/new` / 切换入口 / 删除会话 / 应用退出 / Drop 时按序执行 `session/cancel` → `session/close` → 关 `stdin` → 1.5s 优雅等待 → 强杀进程组（零孤儿进程）。SQLite 升级至 **`SCHEMA_VERSION = 40`**（v39 新增独立表 `agent_external_run` 持久化元数据、`acp_session_id` 与汇报摘要，支持跨重启 `/resume` 后通过 `hybrid_agent(action="resume")` 走 ACP `session/load` 接续上下文；v40 新增 `agent_session.entry_mode` 区分 Native/Hybrid 并自动回填与切模式）。 |
 
 ---
 
@@ -100,7 +100,7 @@
 | `src/chat/agent/mod.rs` | 902 | 仅新增 `ToolSurface::HybridMain` 与 `HYBRID_MAIN_TOOLS`（+25 行）；Hybrid 领域全部独立在 `src/chat/hybrid/` |
 | `src/chat/agent_loop/mod.rs` | 920 | 仅新增 `AgentHostRequest::HybridAgent` 分派分支（+25 行） |
 | `src/event/chat/mod.rs` | 868 | 仅挂载 `pub(crate) hybrid: hybrid::HybridRuntimeStore` 字段与路由调用；全部逻辑放新建 `src/event/chat/hybrid/` |
-| `src/db/mod.rs` / `src/db/migration.rs` | 970 / 829 | `SCHEMA_VERSION` 38→39；DDL 独立放 `src/db/migration/schema/v39_hybrid_external.rs`，DAO 独立放 `src/db/chat/hybrid.rs` |
+| `src/db/mod.rs` / `src/db/migration.rs` | 970 / 829 | `SCHEMA_VERSION` 38→39→40；v39 DDL 独立放 `src/db/migration/schema/v39_hybrid_external.rs`，DAO 独立放 `src/db/chat/hybrid.rs`，v40 以无损 `ALTER TABLE` 增 `agent_session.entry_mode` |
 
 ---
 
@@ -259,6 +259,7 @@ pub const ERR_NOT_FOUND: &str = "external_agent_not_found";
 pub const ERR_NOT_ACTIVE: &str = "external_agent_not_active";
 pub const ERR_BUSY: &str = "external_agent_busy";
 pub const ERR_ACP_PROTOCOL: &str = "external_agent_protocol_error";
+pub const ERR_UNKNOWN_MODEL: &str = "unknown_external_agent_model";
 
 /// 外部 Agent 生命周期状态（与原生 `AgentStatus` 语义对齐）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -334,6 +335,10 @@ pub enum HybridOp {
         target: String,
     },
     List,
+    SetModel {
+        target: String,
+        model: String,
+    },
 }
 
 /// 外部 Agent 执行步骤快照（用于 `TaskPage::External` 详情流与 DB 持久化）。
@@ -472,7 +477,7 @@ fn hybrid_agent_parameters() -> Value {
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["spawn", "send", "wait", "interrupt", "resume", "close", "list"],
+                "enum": ["spawn", "send", "wait", "interrupt", "resume", "close", "list", "set_model"],
                 "description": "Lifecycle action to perform on external agents."
             },
             "agent": {
@@ -566,24 +571,27 @@ fn hybrid_agent_parameters() -> Value {
 
 - **双向 JSON-RPC 2.0 NDJSON 帧**（每条消息以 `\n` 结尾，stdout 仅承载 JSON-RPC，stderr 转发到 `tracing::debug!(target: "lx::hybrid::stderr", ...)`，绝不污染 TUI stdout）：
   - Client → Agent Request（`id: u64`, `method`, `params`）：
-    - `initialize`: `{ protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "lx-tui", version: env!("CARGO_PKG_VERSION") } }`
+    - `initialize`: `{ protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {}, url: {} } }, clientInfo: { name: "lx-tui", version: env!("CARGO_PKG_VERSION") } }`
     - `session/new`: `{ cwd, mcpServers: [] }`
     - `session/load`: `{ sessionId, cwd, mcpServers: [] }`
-    - `session/set_config_option`: `{ sessionId, configId: "model", value: model }`（当 `spawn` 指定 `model` 时调用）
+    - `session/set_config_option`: `{ sessionId, configId: "model", value: model }`（当 `spawn` 指定 `model` 或运行中 `set_model` 时调用）
     - `session/prompt`: `{ sessionId, prompt: [{ type: "text", text }] }`
     - `session/close`: `{ sessionId }`
   - Client → Agent Notification（无 `id`）：
     - `session/cancel`: `{ sessionId }`
-  - Agent → Client Notification（`method: "session/update"`）：
-    - 解析 `params.update.sessionUpdate`：
+  - Agent → Client Notification（`method: "session/update"` / `"elicitation/complete"`）：
+    - `session/update` 解析 `params.update.sessionUpdate`：
       - `"agent_thought_chunk"` → 提取 `content.text` → `AcpEvent::ThoughtChunk`
       - `"agent_message_chunk"` → 提取 `content.text` → `AcpEvent::TextChunk`
       - `"tool_call"` → 提取 `toolCallId`、`title`、`kind`、`status` → `AcpEvent::ToolCallStart`
       - `"tool_call_update"` → 提取 `toolCallId`、`status`、`title`、`content` → `AcpEvent::ToolCallUpdate`
+      - `"config_option_update"` → 解析模型配置变更 → `AcpEvent::ModelConfigUpdated`
       - `"session_info_update"` → 检测 `_meta["opencode/retry"]` 记录重试告警状态 → `AcpEvent::RetryNotice`
       - 其余未知 `sessionUpdate`（如 `available_commands_update`）静默忽略，确保向前兼容。
+    - `elicitation/complete`（及兼容别名 `session/complete_elicitation`）→ 解析 `elicitationId` → `AcpEvent::ElicitationCompleted`。
   - Agent → Client Request（有 `id` 且有 `method`）：
-    - `method == "session/request_permission"`：提取 `id`、`params.toolCall`（`title`、`kind`、`rawInput`）与 `params.options`（每个 option 含 `optionId`、`name`、`kind` 如 `allow_once` / `allow_always` / `reject_once` / `reject_always`）→ 发送 `AcpEvent::PermissionAsked { rpc_id, tool_title, tool_kind, command_preview, options, reply }`。
+    - `method == "session/request_permission"`：兼容 ACP v1（`params.toolCall` 含 `diff` 提取）与 v2（`title`/`description`/`subject`）与 `params.options` → 发送 `AcpEvent::PermissionAsked { request, reply }`。
+    - `method == "elicitation/create"`（及兼容别名 `session/create_elicitation`）：解析 `form`/`url` 两种模式（未知 mode 或非法/不安全 URL 立即回传 `-32602`）→ 发送 `AcpEvent::ElicitationAsked { request, reply }`。
     - 收到宿主裁决后由客户端写回 JSON-RPC Response：
       ```json
       {"jsonrpc":"2.0","id":<rpc_id>,"result":{"outcome":{"outcome":"selected","optionId":"<chosen_option_id>"}}}
@@ -594,7 +602,9 @@ fn hybrid_agent_parameters() -> Value {
       ```
     - 其他未知服务端反向请求立即回传标准 JSON-RPC `-32601 Method not found` 错误，避免对端死等。
 
-#### 4.3.2 进程托管与完整回收状态机 (`src/chat/hybrid/acp/client.rs`)
+#### 4.3.2 进程托管与完整回收状态机 (`src/chat/hybrid/acp/client.rs` & `client/io.rs`)
+
+实现按职责拆为 `client.rs`（`AcpClient` 公共 API、`AcpChildGuard` 与 5 步防孤儿 `shutdown()`）与 `client/io.rs`（读写异步任务、反向请求分发、shutdown 自动回 `cancelled`/`cancel`）：
 
 ```rust
 pub struct AcpClient {
@@ -602,8 +612,8 @@ pub struct AcpClient {
     child: Arc<tokio::sync::Mutex<Option<Child>>>,
     /// 出站 JSON-RPC 行写入通道（关闭即触发子进程 stdin EOF）。
     write_tx: mpsc::UnboundedSender<String>,
-    /// 待匹配的 Client→Agent 请求回执表（rpc_id → oneshot）。
-    pending: Arc<tokio::sync::Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>,
+    /// 待匹配的 Client→Agent 请求回执表（rpc_id → oneshot，同步短锁）。
+    pending: Arc<std::sync::Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>,
     /// 下一个单调递增的 JSON-RPC 请求 ID。
     next_id: AtomicU64,
     /// 后台读写与 stderr 收集任务句柄。
@@ -615,13 +625,13 @@ pub struct AcpClient {
 
 **生命周期防孤儿回收协议（5 步硬保证）**：
 1. **正常 `close` / 取消 / 切换会话 / 退出**：
-   - Step 1：若当前有在途 `session/prompt`，发 `session/cancel` 通知，并唤醒所有挂起的 `PermissionAsked`（回传 `cancelled`）；
+   - Step 1：若当前有在途 `session/prompt`，发 `session/cancel` 通知，并唤醒所有挂起的 `PermissionAsked`（回传 `cancelled`）与 `ElicitationAsked`（回传 `cancel`）；
    - Step 2：在 800ms 超时内尝试发送 `session/close` 请求（若支持）；
    - Step 3：关闭 `write_tx`（writer 任务立即 drop `ChildStdin` 触发 EOF）；
    - Step 4：等待子进程优雅退出（超时 `1500ms`）；
    - Step 5：若仍未退出 → `platform::terminate_process_group(pid)` 等 300ms → `platform::force_kill_process_group(&mut child)` + `wait().await` 彻底收割，防止僵尸进程与 PID 泄漏。
 2. **异常 `Drop` 兜底**：`AcpChildGuard` 包装 `Option<u32>`（PID），若对象未经 `shutdown()` 即被析构（如任务 panic 或异常提前退出），`Drop` 同步调用 `platform::terminate_process_group(pid)` + `SIGKILL` 兜底，彻底杜绝孤儿 `opencode acp` 进程。
-3. **卡死 / 无限 Retry 熔断**：如果 `session/update` 连续收到同一错误的 `opencode/retry` 超过 3 次（或超出单次重试等待阈值），发出告警日志与 `Notice`，并允许主模型通过 `interrupt`/`close` 或用户通过 `Esc`/`x` 随时终止。
+3. **卡死 / 无限 Retry 熔断**：如果 `session/update` 连续收到同一错误的 `opencode/retry` 超过 3 次（或超出单次重试等待阈值），发出告警日志与 `Notice`，并允许主模型通过 `interrupt`/`close` 或用户通过 `Esc`/`^d` 随时终止。
 
 ---
 
@@ -629,38 +639,36 @@ pub struct AcpClient {
 
 严格兑现 **D4**，并且解决审计中发现的关键架构风险——**绝不把外部 Agent 权限塞进单槽位的 `ChatStreams.approvals`（原生每 key 限 1 个）**：
 
-1. 在 `ChatStreams` 上新增独立映射：
+1. 在 `HybridRuntimeStore`（`streams.hybrid`）上维护独立映射，彻底与原生单槽位 `ChatStreams.approvals` 隔离：
    ```rust
    /// 挂起的外部 Agent ACP 权限请求回执表：`(pane, approval_call_id) -> PendingExternalApproval`。
-   pub(crate) external_approvals: HashMap<(PaneId, String), PendingExternalApproval>,
+   pub(crate) approvals: HashMap<(PaneId, String), PendingExternalApproval>,
    ```
-   其中 `approval_call_id` 格式为 `"extperm:<agent_id>:<rpc_id>"`，保证与原生工具 `call_id` 永不冲突。
+   其中 `approval_call_id` 格式为 `"extperm:<agent_id>:<rpc_id>"`，`url_elicitations` 格式为 `"exturl:<agent_id>:<rpc_id>"`，`elicitations` 格式为 `"extask:<agent_id>:<rpc_id>"`，保证与原生工具 `call_id` 永不冲突。
 2. 当 `AcpEvent::PermissionAsked` 到达事件循环时：
+   - 先校验目标句柄存在、归属该 `pane` 且处于 `ExternalAgentStatus::Running`（拦截 `interrupt` 后在途残余请求，直接回 `Cancelled`）；
    - 读取当前窗格的有效 `SandboxMode`、`escalation` 与 `sandbox_allow_all`；
    - **分支 1（全放行）**：`sandbox_allow_all == true` 或 `mode == SandboxMode::DangerFullAccess`
      → 自动选取首个 `allow_always`（回退 `allow_once`）立即回传，零打断；
    - **分支 2（只读模式）**：`mode == SandboxMode::ReadOnly`
      → 判断请求 `tool_kind` 是否为只读（`"read"` / `"search"` / `"fetch"` / `"think"`）；若是则选 `allow_once`，否则自动选 `reject_once`（并在 `ExternalTranscriptItem::Notice` 记录 `Blocked by ReadOnly sandbox mode`）；
    - **分支 3（工作区写模式 `WorkspaceWrite`）**：
-     - 若本会话已对该外部实例记录同类 `ForSession` 放行规则 → 自动选 `allow_always` / `allow_once`；
+     - 若本会话已对该外部实例记录同类 `session_allowed_kinds` 放行规则 → 自动选 `allow_always` / `allow_once`；
      - 若 `escalation == EscalationPolicy::Never` → 自动选 `reject_once`；
-     - 否则构造 `SandboxApprovalRequest`（`kind: SandboxApprovalKind::Escalation`、`command: preview`、`cwd`、`justification: "External agent permission request"`、`source: Some(format!("{} · {}", provider, short_id))`）推入现有 `pane.lx.approvals` FIFO 队列，并把 `reply` 存入 `streams.external_approvals`！
-3. 当用户在底部审批条做出选择（`Once` / `ForSession` / `AllowAllForSession` / `Denied`）时：
-   - `event/chat/approval.rs::answer` 先检查 `streams.external_approvals.remove(&(pane, call_id))`；
-   - 若命中：
-     - `Once` → 回传 `allow_once`（回退首个 allow option）；
-     - `ForSession` → 记录该实例的 session 允许列表并回传 `allow_always`（回退 `allow_once`）；
-     - `AllowAllForSession` → 沿用现有逻辑将 `pane.lx.sandbox_allow_all = true` 并排空队列（含后续外部权限全部放行）；
-     - `Denied` → 回传 `reject_once`（回退 `cancelled`）。
-4. 当外部实例被 `interrupt` / `close` / 用户停止 / 窗格关闭时：清理 `pane.lx.approvals` 中对应 `extperm:<agent_id>:*` 条目并向 `reply` 回传 `cancelled`，防止孤儿审批卡死 UI。
+     - 否则构造 `ApprovalState::new_external_permission(...)`（来源头为 `provider · title`，携带原生 ACP `options`、`description`、`diff_preview`）推入 `pane.lx.approvals` FIFO 队列，并把 `reply` 存入 `streams.hybrid.approvals`！
+3. 当用户在底部审批条做出选择时：
+   - 选中原生 ACP 选项（`Effect::AnswerExternalApproval`）→ `try_answer_external_approval_option` 原样回传 `optionId`，若 `kind == "allow_always"` 同步记录 `session_allowed_kinds`；
+   - 选中 `Allow all for session`（仅对标准权限开放）→ 开启 `sandbox_allow_all` 并排空当前窗格的 `extperm:` 队列（绝不自动放行 `exturl:` 外链确认项或无 `allow_*` 选项的权限项）；
+   - 按 `Esc` / 拒绝 → 优先回传首个 `reject_once`/`reject_always` 原生选项，否则回 `cancelled`；外部卡片屏蔽原生单字母快捷键 `y`/`r`/`a`。
+4. 当外部实例被 `interrupt` / `close` / 用户停止 / 窗格关闭时：清理 `pane.lx.approvals` 与 `pane.lx.ask`/`ask_queue` 中对应条目并向 `reply` 回传 `cancelled` / `cancel`，防止孤儿弹窗。
 
 ---
 
-### 4.5 SQLite Schema v38 → v39 持久化设计 (`src/db/`)
+### 4.5 SQLite Schema v38 → v39 → v40 持久化设计 (`src/db/`)
 
 严格遵守项目合并与迁移规范（`src/db/mod.rs`、`src/db/migration.rs`）：
 
-1. **`src/db/mod.rs`**：`pub const SCHEMA_VERSION: i64 = 39;`
+1. **`src/db/mod.rs`**：`pub const SCHEMA_VERSION: i64 = 40;`（v39 建外部运行表，v40 补会话入口模式列）
 2. **新建 `src/db/migration/schema/v39_hybrid_external.rs`**：
    ```sql
    CREATE TABLE IF NOT EXISTS agent_external_run (
@@ -688,7 +696,8 @@ pub struct AcpClient {
    ```
 3. **`src/db/migration.rs`**：
    - 在 `if version < 38` 后追加 `if version < 39 { self.migrate_v39_hybrid_external()?; }`；
-   - `migrate_v39_hybrid_external` 在事务内执行 `SCHEMA_V39_HYBRID_EXTERNAL`、`ensure_no_foreign_key_violation`、`pragma_update(user_version, 39)` 并提交（纯新增独立表，不触碰任何旧表，旧库升级零风险）。
+   - `migrate_v39_hybrid_external` 在事务内执行 `SCHEMA_V39_HYBRID_EXTERNAL`、`ensure_no_foreign_key_violation`、`pragma_update(user_version, 39)` 并提交（纯新增独立表，不触碰任何旧表，旧库升级零风险）；
+   - `migrate_v40_session_entry_mode` 在事务内以无损 `ALTER TABLE agent_session ADD COLUMN entry_mode TEXT NOT NULL DEFAULT 'native'` 新增入口模式列，并将已在 `agent_external_run` 中有记录的旧会话回填为 `'hybrid'`，写 `user_version = 40`（`BeginChatTurn`、`begin_user_shell`、`fork_chat_session` 均持久化并继承 `entry_mode`）。
 4. **新建 `src/db/chat/hybrid.rs`**：
    - `ExternalRunRecord` 结构体及方法：
      - `upsert_external_run(&self, workspace: &Path, record: &ExternalRunRecord) -> Result<()>`
@@ -721,15 +730,15 @@ pub struct AcpClient {
    }
    ```
 2. 将所有 `LxEntry::Native` 门控逐一升级为 `uses_local_chat()`：
-   - `src/app/update/chat/mod.rs:264`（`try_send`）
-   - `src/app/update/chat/steer.rs:27`（流中 steer）
-   - `src/app/update/chat/btw/mod.rs:43`（`/btw`）
-   - `src/app/update/chat/recap.rs:246`（自动/手动 recap）
-   - `src/app/update/chat/thinking.rs:64`（`Ctrl+T` 思考档位）
-   - `src/app/update/chat/rewind.rs:160, 195`（`/rewind` 与 `Esc` 撤销）
-   - `src/app/update/chat/session.rs:26`（会话懒加载）
-   - `src/app/update/chat/slash_model.rs:320, 323`（`/model` 面板与热更新）
-   - `src/ui/main_content/lx.rs:416, 523`（输入框底边沙箱权限标签渲染）
+   - `src/app/update/chat/mod.rs`（`try_send`）
+   - `src/app/update/chat/steer.rs`（流中 steer）
+   - `src/app/update/chat/btw/mod.rs`（`/btw`）
+   - `src/app/update/chat/recap.rs`（自动/手动 recap）
+   - `src/app/update/chat/thinking.rs`（`Ctrl+T` 思考档位）
+   - `src/app/update/chat/rewind.rs`（`/rewind` 与 `Esc` 撤销）
+   - `src/app/update/chat/session.rs`（会话懒加载）
+   - `src/app/update/chat/slash_model.rs`（`/model` 面板与热更新）
+   - `src/ui/main_content/lx.rs`（输入框底边沙箱权限标签渲染）
 3. `src/event/chat/stream_start.rs`：
    - 根据 `pane.lx.entry.is_hybrid()` 选择 `RequestPurpose::HybridChat`（→ `ToolSurface::HybridMain`，含 `hybrid_agent`）或 `RequestPurpose::Chat`（→ `ToolSurface::Main`，维持 18 工具）；
    - Hybrid 模式下在 `skill_blocks` 中追加 `hybrid::snapshot::external_reference_blocks(&draft_text, ...)`，并在 `runtime_summary` 中追加 `hybrid::snapshot::known_external_lines(...)` 与简短英文编排指引（保持系统提示首段 < 2000 UTF-16 码元，绝不触发代理截断）。
@@ -787,29 +796,22 @@ pub struct AcpClient {
 
 #### 4.8.1 `hybrid_agent` 专有工具卡片 (`src/app/state/lx/chat/hybrid_view.rs`, `src/ui/main_content/lx/history/tool/hybrid.rs`)
 
-- **数据模型**：在 `ToolDetailView` 新增 `Hybrid(HybridToolDetailView)`，字段包括：`action`、`provider`、`agent_id`、`title`、`status`、`live_activity`、`targets`、`timed_out`、`agents`（list/wait 摘要列表）、`report`（最终 markdown 汇报）、`error`。
-- **卡片标题与动词**（严格遵守 `StepMark::glyph` 规则——工具调用一律用方块 `■`/`□`，运行中呼吸、终态实心）：
-  - `spawn` → `Spawn external` + `<provider> · <title>`
-  - `send` → `Send external` + `<agent_id>`
-  - `wait` → `Wait external` + `<targets | all>`
-  - `interrupt` → `Interrupt external` + `<agent_id>`
-  - `resume` → `Resume external` + `<agent_id>`
-  - `close` → `Close external` + `<agent_id>`
-  - `list` → `List external`
-- **树体与折叠规范**（严格对齐 `AGENTS.md` 与 `docs/standards/tui-design-requirements.md`）：
+- **数据模型**：在 `ToolDetailView` 新增 `Hybrid(HybridToolDetailView)`，字段包括：`action`、`provider`、`agent_id`、`title`、`model`、`status`、`wait_for`、`targets`、`timed_out`、`agents`（list/wait 摘要列表）、`report`（最终 markdown 汇报）、`error`。
+- **卡片标题与视觉规范**（严格对齐 `subagent.rs` 与 `StepMark::glyph` 规则，详见 §4.11）：
+  - 工具调用一律用静态方块 `■`（不呼吸，不暴露长 `ext-...` ID 或 `Thinking...` 实时内部活动）；
+  - 动词覆盖 `Spawn external` / `Send external` / `Wait external` / `Interrupt external` / `Resume external` / `Close external` / `List external` / `Set external model`；
   - `├─` 展开续行保留 `│`，`└─` 展开续行用等宽空白不补 `│`；
-  - 运行中实时显示 `└─ <live_activity>`（如 `Running · Edit src/auth.rs`）；
-  - 完成后折叠态展示精简汇报前几行 + `… N more lines`，点击独立切换该块展开/折叠；展开与折叠态统一采用思考块同款压暗 markdown 渲染（`markdown_render::render_wrapped` + `span_style.patch(style::muted())`）。
-- **实时回填**：与原生 `subagent_cards::refresh_messages_with_runs` 对称，在 `ExternalAgentsState.cards_dirty` 置位时每帧最多对账一次，实时把运行中外部实例的 `live_activity` / 终态 `status` 同步到对应 `hybrid_agent` 工具卡片。
+  - 汇报正文默认折叠，点击展开后以 `Report:` + 压暗 markdown 渲染（`markdown_render::render_wrapped` + `span_style.patch(style::muted())`），各块独立切换；点击目标行直接跳转 `TaskTab::External` 对应实例。
+- **实时回填**：与原生 `subagent_cards::refresh_messages_with_runs` 对称，在 `ExternalAgentsState.cards_dirty` 置位时每帧最多对账一次，将外部实例最新状态同步到主聊天区 `hybrid_agent` 工具卡片。
 
 #### 4.8.2 `TaskPage` 新增 `External` Tab (`src/app/state/lx/task.rs`, `src/ui/main_content/lx/task/external.rs`)
 
 - `TaskTab` 新增 `External` 变体，提供 `TaskTab::tabs_for(entry: LxEntry) -> &'static [TaskTab]`：
   - `LxEntry::Hybrid` → `&[TaskTab::Processes, TaskTab::Agents, TaskTab::External, TaskTab::Btw]`（4 个 Tab）
   - 非 `Hybrid` → `&[TaskTab::Processes, TaskTab::Agents, TaskTab::Btw]`（保持原有 3 个 Tab 不变）
-- **`TaskPage::External` 界面布局**（完全对齐 `TaskPage::Agents` 上下双区结构）：
-  - **上半区（选中外部实例的实时执行流）**：按时间线渲染 `ExternalRunView.transcript`（`User` 提示、`Thought` 思考块、`ToolCall` 状态与输出、`Text` 助手正文、`Notice` 权限/重试提示），支持滚轮/方向键滚动与文本选区；
-  - **下半区（本会话外部 Agent 列表）**：列显示状态标记（运行中绿/呼吸、空闲青、完成灰、失败红）、`agent_id`、`[provider]`、`title`、已运行时长 `age_label`；底部提示行 `[↑/↓] select  [←/→] tab  [x] stop  [esc] back`；
+- **`TaskPage::External` 界面布局**（完全只读对齐 `TaskPage::Agents` 上下双区结构，详见 §4.11）：
+  - **上半区（选中外部实例的实时执行流）**：将 `ExternalAgentRunView.chat` 交由主历史渲染器 `HistorySource::from_external` 绘制，支持滚轮/方向键滚动、文本选区、摘要与工具块点击折叠，以及代码块 `[❐]` 复制按钮命中；
+  - **下半区（本会话外部 Agent 列表）**：保留搜索行、`all · active · done` 筛选胶囊与固定列（`❯` 焦点指示、静态 `StepMark` 方块：`Running` 黄、`Idle`/`Completed` 绿、`Failed` 红、`waiting_interaction` 黄色 `waiting`、身份、状态、时长、标题）；底部提示行 `[↑↓ select]  [tab filter]  [^d stop]  [←→ tabs]  [esc close]`；
   - 按 `^d` 触发 `Effect::StopExternalAgents { pane, session_id, agent_id: Some(id) }`，立即取消并关闭所选外部实例。
 
 #### 4.8.3 底部状态栏与 `Esc` 停止面板 (`src/app/state/lx/stop.rs`, `src/app/update/chat/stop.rs`, `src/ui/main_content/lx/chat_bar.rs`)
@@ -830,8 +832,8 @@ pub struct AcpClient {
 | 执行 `/new` 新建会话 | `src/app/update/chat/session.rs::new_session` | 下发 `Effect::CancelExternalAgents { pane, session_id: old_session, agent_id: None }` + `target.lx.clear_external_agents()` | 旧会话外部进程全部回收 |
 | 关闭窗格 / 关闭 Tab / 关闭工作区 | `src/app/update/workspace.rs::close_pane` / `close_tab` / `close_workspace` | 下发 `Effect::CancelExternalAgents` 回收该窗格会话所有外部进程 | 无孤儿进程 |
 | 在首页/空态切换 `LxEntry` 离开 `Hybrid` | `src/app/update/pane/entry.rs::set_lx_entry` | 若 `mention.tab == External` 复位为 `Files`；若 `task.tab == External` 复位为 `Processes` | UI 状态自洽无越界 |
-| 删除历史会话 / 删除工作区 | `src/db/service/chat.rs:643` / `workspace.rs:205` / `workspace_history/delete.rs:133` | 同步下发 `Effect::CancelExternalAgents`（SQLite `ON DELETE CASCADE` 自动清理 `agent_external_run` 行） | 进程与库行同步清空 |
-| 正常退出 TUI / 独立 `lx` 窗口 (`Ctrl+Q` / `/exit` / `Ctrl+D`) | `src/event/mod.rs:792` & `src/event/standalone.rs:456` | 并行调用 `hybrid::shutdown_all_for_exit(streams)`（总超时上限 2.5s，超时即全员强杀进程组） | 退出不卡顿，零僵尸进程 |
+| 删除历史会话 / 删除工作区 | `src/db/service/chat.rs` / `workspace.rs` / `workspace_history/delete.rs` | 同步下发 `Effect::CancelExternalAgents`（SQLite `ON DELETE CASCADE` 自动清理 `agent_external_run` 行）并清理 `ask_queue` | 进程、提问与库行同步清空 |
+| 正常退出 TUI / 独立 `lx` 窗口 (`Ctrl+Q` / `/exit` / `Ctrl+D`) | `src/event/mod.rs` & `src/event/standalone.rs` | 并行调用 `hybrid::shutdown_all_for_exit(streams)`（总超时上限 2.5s，超时即全员强杀进程组） | 退出不卡顿，零僵尸进程 |
 | 意外 Panic / 异步任务 Drop | `AcpChildGuard::drop` | 同步向独立进程组发 `SIGTERM` + `SIGKILL` | 极端崩溃亦不留孤儿 |
 
 ---
@@ -870,12 +872,76 @@ ACP v1 通过 Session Config Options 暴露模型：
 - 活跃实例确认模型后立即经 `SetExternalAgentModel` 切换，并插入普通 `@[refer-external](agent:provider)`；目录条目确认模型后插入 `@[refer-external](provider:model)`，供后续 `spawn` 使用；
 - `External` 引用解析改为优先匹配 `provider:model` 的 provider 前缀，并在注入的 `<external_agent_reference>` 中写入 `model` 与 `spawn` 的 `model` 参数指引。
 
-#### 4.11 验收复核：External 列表 / 详情 / 工具卡片对齐 Agents
+#### 4.11 验收复核：External 列表 / 详情 / 工具卡片对齐 Agents 与主历史
 
-- **`TaskTab::External` 列表完全对齐 `Agents`**：新增搜索行、`all · active · done` 筛选胶囊、`Tab` 切筛选、`Esc` 清搜索；列固定为状态标记、身份（`short_id [provider]`）、状态文字、时长、标题，窄窗格从右往左整列丢弃；列表标记保持静态。
-- **追问 composer**：`⇧↵` 进入编辑态，`↵` 通过 `Effect::SendExternalAgentPrompt` 调 ACP `session/prompt`，`^d` 停止，`Esc` 返回列表；composer 复用 `DetailComposer` 与主输入框的 `@`/`/` 浮层锚点。
-- **详情流复用主历史渲染**：事件层把 `ExternalTranscriptItem` 合成 `LxChat` 消息时间线（用户消息、reasoning、text、外部工具卡），渲染走 `HistorySource::from_external` + `history::detail`；工具/思考卡片可点击折叠展开，正文 `●`/`STEP_GUTTER` 与 5 列树体全部由主历史规则统一决定。
-- **主 agent 的 `hybrid_agent` 卡片对齐 subagent**：`spawn`/`send`/`resume`/`interrupt`/`close`/`set_model` 增加 `agent_id [provider] · model · status` 身份行；点击身份行打开 `TaskTab::External` 并定位实例；`wait`/`list` 的每行 agent 也注册链接。链接先于整卡折叠面登记，避免被折叠点击吞掉。
+- **`TaskTab::External` 列表只读对齐 `Agents`**：保留搜索行、`all · active · done` 筛选胶囊、`Tab` 切筛选、`Esc` 清搜索、`^d` 停止、`←→` 切 Tab；列固定为状态标记、身份（`short_id [provider]`）、状态文字、时长、标题，窄窗格从右往左整列丢弃；列表标记保持静态。移除 `⇧↵` / 双击追问编辑态与 `SendExternalAgentPrompt`，底部提示行为 `[↑↓ select]  [tab filter]  [^d stop]  [←→ tabs]  [esc close]`。
+- **详情流复用主历史渲染与单行摘要折叠**：
+  - `ExternalTranscriptItem::Thought` 新增可选 `started_at_ms` / `ended_at_ms`（`serde(default)` 兼容旧库），流式事件自动记录思考耗时；
+  - `external_tool_call` 将 ACP 工具的 `(kind, title)` 归一化为主历史摘要工具名：`edit`/`write` 留在摘要组外单独展示，其余探索/搜索/命令/抓取/工具统一纳入 `» Thought for 1.1s, ran 3 shell commands` 折叠摘要，点击摘要行展开/收起，展开后各工具卡仍可独立点击折叠输出。
+- **主 agent 的 `hybrid_agent` 卡片完全对齐 `subagent.rs`**：
+  - 不再渲染长 `ext-...` ID 与 `Thinking...` 等实时内部活动；
+  - `spawn` 标题为 `■ Spawn external · <status>`（运行/空闲/完成均绿实心，与 `spawn_agent` 一致），目标行为 `provider · title [· model]`；
+  - `wait` 标题为 `■ Wait external · <wait_condition>`（不呼吸），目标行为 `■ provider · title`（静态绿/黄/红状态方块）；
+  - 汇报正文默认折叠，点击展开后以 `Report:` + 压暗 markdown 显示；点击目标行打开 `TaskTab::External` 并定位实例。
+- **首页 `Tab` 切 4 模式与 `/resume` 双标签 + 自动切模式（T7.5，DB v40）**：
+  - lx 首页（`Lx::is_home()` 且非 `!` Shell、非 `@` 可见态 `!mention_visible()`、非 `chat.request.is_busy()`）按 `Tab` 依次循环切换 4 种入口：`Native → Hybrid → Automation → AiWeb → Native`，进入对话后不再切换；
+  - SQLite v40 为 `agent_session` 新增 `entry_mode` 列（默认 `'native'`，自动将存在 `agent_external_run` 记录的旧会话回填为 `'hybrid'`）；`BeginChatTurn`、`begin_user_shell`、`fork_chat_session` 均持久化并继承 `entry_mode`；
+  - `/resume` 列表右端通过 `command_panel` 双括号标签渲染为 `[Hybrid] [5m ago]` / `[Native] [5m ago]`（支持按 `hybrid`/`native` 过滤，远端 AI Web / Automation 保持单标签 `[5m ago]`；`CommandItem::Inline` 在窄窗格下保底至少 4 列标题，空间不足优先隐藏右侧标签避免空白行）；
+  - 通过 `/resume` 打开会话时按记录的 `entry_mode` 自动切换 `LxEntry::Hybrid` / `LxEntry::Native`，切入 Hybrid 时仅由 `chat_load.rs` 派发一次 `Effect::LoadExternalAgents`，切离旧 Hybrid 会话时回收旧外部进程并清空 `ask_queue`。
+
+---
+
+### 4.12 外部 Agent 提问（ACP Elicitation）与原生权限审批增强
+
+> **背景**：实测会话 `sess-18eb47c163678ae8-0` 中，`opencode acp` 调用 `question` 工具时因客户端未在 `initialize` 声明 `clientCapabilities.elicitation.form` 被直接自动取消；同时现有 `session/request_permission` 硬映射为 lx 固定 4 项沙箱按钮、未展示外部原生选项与 `diff`、在 `TaskTab::External` 页被隐藏，且人工等待审批/回答期间 `hybrid_agent(action="wait")` 的超时仍在倒计时。
+
+#### 4.12.1 协议层（`src/chat/hybrid/acp/`）
+
+1. **能力声明**：`initialize_params()` 显式声明：
+   ```json
+   "elicitation": { "form": {}, "url": {} }
+   ```
+2. **`elicitation/create` 反向请求与 `elicitation/complete` 通知**：
+   - `mode: "form"`：解析 `sessionId`、`toolCallId`、`message` 与受限 JSON Schema `requestedSchema`（兼容单字符串与 `["T", "null"]` 可空 `type` 数组），映射为 lx 的 `Vec<AskQuestion>` + `required: Vec<bool>`：
+     - 单选 `enum` / `oneOf` / `anyOf`（`const` + `title` + `description`）→ 单选题（重名 `label` 追加 `(2)` 后缀去重，绝不丢弃选项）；
+     - 多选 `type: "array"`（`items.enum` / `items.oneOf` / `items.anyOf`）→ 多选题；
+     - `type: "boolean"` → `Yes` / `No` 单选题；
+     - 纯自由文本 `type: "string"` / `number` / `integer`（无枚举）→ 0 选项题（面板默认进入 `Other...` 编辑态，必填空回车提示必填且保持编辑态，可选字段允许直接留空提交/跳过）；
+     - 空 `properties` 兜底生成 1 道 `required = false` 的自由文本题，允许直接回车确认回传 `{}`；
+     - 兼容 OpenCode 约定的 `<key>_custom` 可选字符串字段（含 `["string", "null"]`）：合并为对应题目的 `Other...` 手写入口，提交时按原字段名拆回 `{ "<key>": ..., "<key>_custom": ... }`；
+     - 提交回传 `{ "action": "accept", "content": { ... } }`，取消/断开/停实例回传 `{ "action": "cancel" }`。
+   - `mode: "url"`：严格校验 URL 仅允许 `http://` / `https://`、禁止 `@` userinfo 欺骗、对 `[...]` 强制 `Ipv6Addr` 解析、校验端口 `1..=65535`（非法或非安全 URL 与未知 `mode` 统一按 ACP 规范回传 JSON-RPC **`-32602` Invalid params**）；提取目标 `host` 与完整 URL，提交给用户确认后调用 `Effect::OpenBrowser { url }` 并回传 `{ "action": "accept" }`；显式拒绝回 `{ "action": "decline" }`，`Esc`/停实例回 `{ "action": "cancel" }`。
+   - 收到 `elicitation/complete` 通知时，在对应外部实例 transcript 记录完成提示，并同步清理同 `elicitation_id` 残余挂起的 `url_elicitations` 与 UI 卡片。
+3. **原生权限请求增强（`session/request_permission`）**：
+   - 兼容 ACP v1（`toolCall` 含 `diff` 提取）与 v2（`title` / `description` / `subject`）格式，提取精炼命令、`cwd` 与文件 `diff` 预览；渲染前统一将上下文字段净化为单行并清除控制字符。
+
+#### 4.12.2 权限策略与交互规则
+
+1. **宿主沙箱总闸门不变**：遵循 ACP 规范（外部 Agent 不得绕过宿主限制）：
+   - 入口校验句柄归属且处于 `ExternalAgentStatus::Running`，拦截 `interrupt` 后在途残余请求；
+   - `DangerFullAccess` 或本会话内存 `sandbox_allow_all` → 自动批准；
+   - `ReadOnly` → 仅自动放行只读工具种类，其余自动拒绝并记入外部 transcript；
+   - `WorkspaceWrite` → 命中 `handle.session_allowed_kinds` 自动放行；`EscalationPolicy::Never` 自动拒绝；其余入队 `pane.lx.approvals` 弹窗。
+2. **弹窗渲染 ACP 原生选项**：
+   - 来源头统一为 `provider · title`（不再暴露 hex 短 ID）；
+   - 选项列表直接渲染外部 Agent 提供的 `options`（`name` 展示，`optionId` 原样回传）；对标准权限请求（含 `allow_*` 选项，`allow_all_shortcut == true`）在拒绝项之前追加 lx 的 `Allow all for session` 快捷项；
+   - 外部卡片屏蔽原生单字母快捷键 `y`/`r`/`a`（防止绕过 ACP 选项或静默吞掉 `Url` 确认）；`A` 仅在本地沙箱或 `allow_all_shortcut == true` 时生效，`commit_allow_all` 仅放行具备放行项的权限，保留排队中的 `Url` 与 `allow_all_shortcut == false` 项；
+   - 用户选中 `kind == "allow_always"` 的原生选项时，同步把归一化工具类写入 `handle.session_allowed_kinds`；
+   - `mode: "url"` 确认项共用 `pane.lx.approvals` FIFO 队列，头部显式展示来源 `provider · title`、`Message`、强调 `Host` 与完整 `URL`，提供 `Open in browser` / `Decline` / `Cancel` 三项；高度紧张时按尾部优先级逐行裁剪（先弃 `cwd`，尽量保留 `Host` 与 `URL`）。
+3. **Ask FIFO 队列**：
+   - `AskState` 新增 `source: Option<String>`（外部实例为 `Some("provider · title")`，主 Agent 为 `None`）与 `required: Vec<bool>`（原生 `ask_user` 默认全 `true`）；
+   - `Lx` 新增 `ask_queue: VecDeque<AskState>`（`src/app/state/lx/ask/queue.rs`），主 Agent 与多个外部 Agent 并发提问时按 FIFO 排队，当前回答或取消后自动弹出下一条，窗格缩放时同步更新排队项编辑器宽度；队列长度 > 1 时头部为 `1/N` 预留右侧宽度避免被长来源头挤掉；极矮窗格下 `AskLayout::compute` 优先省略头部/标签以保底至少 1 行选项区；外部提问按 `Esc` 推 `Effect::CancelExternalAsk` 仅取消该外部 elicitation，不打断主 Agent 轮次。
+
+#### 4.12.3 后台页可见性与 `wait` 超时冻结
+
+1. **主对话页与 `TaskTab::External` 页就地弹出**：
+   - 在主对话页（`lx.task.is_none()`）底部直接弹出审批 / 提问面板（优先级保持 `approvals > ask`，两者并存时 `ask` 不渲染硬件光标）；
+   - 当用户停留在 `TaskTab::External` 观看外部详情时，审批 / 提问面板同样在底部就地接管渲染与全部键鼠/粘贴/剪贴板/`PageUp`/`PageDown`/`Esc` 选区清理路由（弹出 `approval` 时同步屏蔽底部列表滚轮），上方继续保留外部详情流与滚动上下文，作答完成后自动恢复 External 列表；
+   - 当用户停留在 `Processes` / `Agents` / `Btw` 等其它后台页签时，不抢占焦点与输入，仅发窗格内英文 toast 提醒（如 `opencode needs approval — press Esc or switch to External`）。
+2. **`wait` 超时暂停与状态标记**：
+   - 外部实例有挂起审批或提问时，在 `ExternalAgentRunView.waiting_interaction` 标记等待态（External 列表状态列显示黄色 `waiting` + 静态警告方块）；
+   - `PendingExternalWait` 监听 `interaction_paused: watch::Receiver<bool>`：只要被等待的任一外部实例处于等待人工审批/回答态，即暂停消耗 `timeout_ms` 倒计时预算，结算或发送端关闭后立即重算继续计时；
+   - 实例被 `^d` / `close` / `/new` / `/resume` / 切会话 / 关窗格中止时，立即对其所有挂起审批回复 `Cancelled`、所有挂起 elicitation 回复 `cancel` 并从 UI 队列（含 `ask_queue`）摘除，`pending_spawns`/`pending_resumes` 按 `(PaneId, session_id)` 隔离清理，绝不留孤儿弹窗。
 
 ---
 
@@ -884,17 +950,15 @@ ACP v1 通过 Session Config Options 暴露模型：
 严格遵循 `docs/standards/code-writing-standards.md` 的测试分层与文件行数规范（单测试文件 ≤ 1500 行，严格镜像生产模块目录）：
 
 1. **协议与工具单测（无外部二进制依赖，全内存/假子进程）**：
-   - `src/chat/hybrid/tests.rs`：`hybrid_agent` Schema 严格性（`additionalProperties: false`、`required`、全英文描述）、`parse_hybrid_op` 全 7 个 action 正反用例、适配器探测 `discover_catalog_with` 注入 mock PATH、`ToolSurface::Main` 仍精确保持 18 工具而 `ToolSurface::HybridMain` 为 19 工具；
-   - `src/chat/hybrid/acp/tests.rs`：用跨平台轻量 mock stdio 脚本/内存双向 pipe 验证 `initialize` → `session/new` → `session/prompt` 流式 `session/update`（thought/text/tool_call）→ `session/request_permission` 回传 → `session/cancel` → `session/close` → 异常卡死强杀进程组清理。
+   - `src/chat/hybrid/tests.rs`：`hybrid_agent` Schema 严格性（`additionalProperties: false`、`required`、全英文描述）、`parse_hybrid_op` 全 8 个 action 正反用例、适配器探测 `discover_catalog_with` 注入 mock PATH、`ToolSurface::Main` 仍精确保持 18 工具而 `ToolSurface::HybridMain` 为 19 工具；
+   - `src/chat/hybrid/acp/tests.rs` & `tests/elicitation.rs`：用跨平台轻量 mock stdio 脚本验证 `initialize`（含 `elicitation: { form, url }`）→ `session/new` → `session/prompt` 流式 `session/update` → `session/request_permission`（v1/v2）→ `elicitation/create`（Form 可空类型/可选字段/重名标签/`<key>_custom`、URL 安全校验含拒绝 `@` userinfo/非法 IPv6/越界端口）→ `elicitation/complete` → `session/cancel` → `session/close` → 异常卡死强杀进程组清理。
 2. **DB 迁移与持久化单测**：
-   - `src/db/chat/hybrid/tests.rs`：`SCHEMA_VERSION == 39`、v38→v39 升级幂等性、`agent_external_run` CRUD、`recover_stale_external_runs` 崩溃恢复、删除父会话 `ON DELETE CASCADE` 联级清理。
+   - `src/db/chat/hybrid/tests.rs` & `src/db/service/resume_tests.rs`：`SCHEMA_VERSION == 40`、v38→v39→v40 升级幂等性与旧库回填、`agent_external_run` CRUD、`recover_stale_external_runs` 崩溃恢复、删除父会话 `ON DELETE CASCADE` 联级清理、`/resume` `entry_mode` 持久化/继承与自动切换。
 3. **状态机与事件循环集成单测**：
-   - `src/app/state/lx/mention/tests.rs`（或拆分 `external_tests.rs`）：`Hybrid` 6 Tab 切换、`Native` 保持 5 Tab、`Prompt` 保持 4 Tab、存活实例置顶排序、`@[refer-external]` 插入与整块退格删除；
-   - `src/app/update/chat/tests/hybrid.rs`：`LxEntry::Hybrid` 发送/Thinking/Steer/BTW/Recap/Model 放行、`StopAvailability` 计入外部 Agent、`/new` 与 `close_pane` 触发清理效应；
-   - `src/event/chat/hybrid/tests.rs`：权限桥接三档模式（`DangerFullAccess` 自动放行、`ReadOnly` 拦截写操作、`WorkspaceWrite` 入队 `pane.lx.approvals` 审批回传）、并发上限 4 拦截、`wait(all/any)` 与超时、跨重启 `resume` 走 `session/load`。
+   - `src/app/state/lx/ask/tests.rs`、`src/app/update/chat/tests/{approval,ask,hybrid,session}.rs`、`src/app/update/selection/tests.rs`、`src/event/tests/focus_and_paste/lx_copy.rs`：外部权限/URL 快捷键守卫、Ask FIFO 队列与可选字段/0 选项自由文本、首页 `Tab` 守卫、`TaskPage::is_at_bottom` 过滤下标、`TaskTab::External` 粘贴/剪贴板/翻页/`Esc` 优先级、会话切换清理 `ask_queue`；
+   - `src/event/chat/hybrid/tests/`（`permissions.rs`、`elicitation.rs`、`model.rs`、`lifecycle.rs`）：权限三档模式与原生选项回传、非运行态在途请求拦截、Form/URL Elicitation 全链路、`elicitation/complete` 清理、窗格隔离取消、`wait` 超时冻结与跨重启 `resume`。
 4. **UI 渲染单测**：
-   - `src/ui/main_content/lx/history/tool/hybrid/tests.rs`：`hybrid_agent` 卡片标题动词、运行态呼吸方块、折叠/展开压暗 markdown 与树形连接符规则；
-   - `src/ui/main_content/lx/task/tests/external_list.rs`：`TaskTab::External` 仅 Hybrid 显示、上下分栏流渲染、列表高亮与 `x` 停止键位。
+   - `src/ui/main_content/lx/history/tool/hybrid/tests.rs`、`src/ui/main_content/lx/task/tests/external_list.rs`、`src/ui/main_content/lx/tests/external_popup.rs`、`src/ui/main_content/lx/history_hit/tests.rs`、`src/ui/widgets/command_panel/tests.rs`：`hybrid_agent` 卡片对齐 `subagent`、`TaskTab::External` 列表 `waiting` 态与 `^d` 停止、代码块 `[❐]` 复制命中、External 就地弹窗渲染/极矮高度/长来源头 `1/N`/控制字符净化与尾部裁剪、窄窗格 `Inline` 双标签让位。
 5. **真实 OpenCode ACP 端到端冒烟验证**：
-   - 编写 `#[ignore]` 真实集成测试（或在验收阶段手动运行）驱动本机 `opencode acp` 执行 `initialize` → `session/new` → `session/close` 与退出码 0 / 零残留进程校验；
-   - 全量门禁：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。
+   - 运行 `#[ignore]` 真实集成测试 `real_opencode_acp_smoke` 驱动本机 `opencode acp` 执行 `initialize`（含 `elicitation: { form, url }`）→ `session/new` → `session/close` 与退出码 0 / 零残留进程校验；
+   - 门禁：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、受影响测试套件与最终合并前全量 `cargo test`。

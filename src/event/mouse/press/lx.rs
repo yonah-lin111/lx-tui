@@ -56,11 +56,13 @@ pub(super) fn handle_lx_pane_mouse_down_left(
     }
     // `ask` 面板优先于其它一切：面板内点击一律吞掉，绝不穿透到历史/输入框。
     //
-    // 后台任务页或审批面板打开时 ask 面板**不可见**：此时绝不能命中隐藏面板，
-    // 否则会静默改写看不见的答案。
-    if let Some(target) = state.pane_anywhere(pane).filter(|target| {
-        target.lx.task.is_none() && !ui::main_content::lx::approval_visible(&target.lx)
-    }) && target.lx.ask.as_ref().is_some_and(|ask| ask.editing)
+    // 审批面板打开时 ask 面板**不可见**（审批优先）；`ask_editor_cell_at` 自己按
+    // `ask_rect` 判定本页是否真的渲染了面板，`Processes` / `Agents` / `Btw` 页
+    // 自然拿不到命中，绝不会静默改写看不见的答案。
+    if let Some(target) = state
+        .pane_anywhere(pane)
+        .filter(|target| !ui::main_content::lx::approval_visible(&target.lx))
+        && target.lx.ask.as_ref().is_some_and(|ask| ask.editing)
         && let Some((visual_row, col)) =
             ui::main_content::lx::ask_editor_cell_at(inner, &target.lx, mouse.column, mouse.row)
     {
@@ -83,9 +85,7 @@ pub(super) fn handle_lx_pane_mouse_down_left(
     }
     let ask_hit = state
         .pane_anywhere(pane)
-        .filter(|target| {
-            target.lx.task.is_none() && !ui::main_content::lx::approval_visible(&target.lx)
-        })
+        .filter(|target| !ui::main_content::lx::approval_visible(&target.lx))
         .and_then(|target| {
             let rect = ui::main_content::lx::ask_rect(inner, &target.lx)?;
             if !rect.contains((mouse.column, mouse.row).into()) {
@@ -156,17 +156,27 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         *dirty = true;
         return;
     }
-    if handle_task_list_scrollbar_press(state, pane, inner, mouse.column, mouse.row) {
+    // `TaskTab::External` 审批 / 提问就地弹出期间，底部列表（含滚动条与 tab 行）
+    // 不参与点击：弹窗独占焦点，避免在待裁决时误切页签或拖动看不见的列表。
+    let external_popup = state
+        .pane_anywhere(pane)
+        .is_some_and(|target| ui::main_content::lx::external_popup_active(&target.lx));
+    if !external_popup
+        && handle_task_list_scrollbar_press(state, pane, inner, mouse.column, mouse.row)
+    {
         update::focus_pane(state, pane);
         *dirty = true;
         return;
     }
     // 后台任务面板：左上角 tab、右上角 `[esc]`、筛选胶囊与 Agents 列表行点击（置于滚动条之后）。
-    let task_hit = state.pane_anywhere(pane).and_then(|target| {
-        target.lx.task.as_ref()?;
-        let rects = ui::main_content::lx::task_rects(inner, &target.lx)?;
-        ui::main_content::lx::task::hit(rects.list, &target.lx, mouse.column, mouse.row)
-    });
+    let task_hit = state
+        .pane_anywhere(pane)
+        .filter(|_| !external_popup)
+        .and_then(|target| {
+            target.lx.task.as_ref()?;
+            let rects = ui::main_content::lx::task_rects(inner, &target.lx)?;
+            ui::main_content::lx::task::hit(rects.list, &target.lx, mouse.column, mouse.row)
+        });
     if let Some(hit) = task_hit {
         match hit {
             ui::main_content::lx::task::TaskHit::Tab(index) => {
@@ -179,7 +189,8 @@ pub(super) fn handle_lx_pane_mouse_down_left(
                 handle_task_row_click(state, pane, index, false);
             }
             ui::main_content::lx::task::TaskHit::External(index) => {
-                handle_external_row_click(state, pane, index);
+                update::select_task_external(state, pane, index);
+                state.task_list_click = None;
             }
             ui::main_content::lx::task::TaskHit::Qa(index) => {
                 handle_task_row_click(state, pane, index, true);
@@ -540,8 +551,7 @@ pub(super) fn handle_lx_ctrl_right_click(
                 mouse.column,
                 mouse.row,
             );
-            let in_ask = target.lx.task.is_none()
-                && !ui::main_content::lx::approval_visible(&target.lx)
+            let in_ask = !ui::main_content::lx::approval_visible(&target.lx)
                 && ui::main_content::lx::ask_rect(inner, &target.lx)
                     .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()));
             !in_cmd && !in_ask
@@ -629,23 +639,6 @@ fn apply_immediate_lx_open_card(state: &mut AppState, pane: PaneId, card: CardTa
         _ => {
             update::toggle_lx_card(state, pane, card);
         }
-    }
-}
-
-/// External 列表行单击选中；同一行 400ms 内再次单击进入追问编辑态。
-fn handle_external_row_click(state: &mut AppState, pane: PaneId, index: usize) {
-    let now = Instant::now();
-    let double = state
-        .task_list_click
-        .is_some_and(|(last_pane, last_index, at)| {
-            last_pane == pane
-                && last_index == index
-                && now.duration_since(at) <= std::time::Duration::from_millis(400)
-        });
-    state.task_list_click = Some((pane, index, now));
-    update::select_task_external(state, pane, index);
-    if double {
-        update::enter_external_edit(state, pane);
     }
 }
 

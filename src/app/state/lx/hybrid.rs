@@ -22,6 +22,16 @@ pub(crate) fn short_agent_id(agent_id: &str) -> &str {
     }
 }
 
+/// 外部实例当前挂起的人工交互类型（权限审批 / 提问）。
+///
+/// 存在值即表示该实例正等待用户操作：列表与主卡片显示 `waiting`，
+/// `hybrid_agent(action="wait")` 的倒计时同时冻结。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalWaitingKind {
+    Permission,
+    Question,
+}
+
 /// 单个外部 ACP Agent 实例的运行视图。
 #[derive(Debug, Clone)]
 pub struct ExternalAgentRunView {
@@ -41,6 +51,8 @@ pub struct ExternalAgentRunView {
     pub chat: LxChat,
     /// 外部 Agent 上报的可选模型列表（模型选择器数据源）。
     pub available_models: Vec<AcpModelOption>,
+    /// 当前挂起的人工交互（有值即等待用户操作，`wait` 超时冻结）。
+    pub waiting_interaction: Option<ExternalWaitingKind>,
 }
 
 impl PartialEq for ExternalAgentRunView {
@@ -58,6 +70,7 @@ impl PartialEq for ExternalAgentRunView {
             && self.last_report == other.last_report
             && self.error_message == other.error_message
             && self.available_models == other.available_models
+            && self.waiting_interaction == other.waiting_interaction
             && self.chat.messages == other.chat.messages
             && self.chat.detail_expanded == other.chat.detail_expanded
             && self.chat.thinking_toggled == other.chat.thinking_toggled
@@ -92,6 +105,7 @@ impl ExternalAgentRunView {
             error_message: record.error_message.clone(),
             chat: external_chat(&record.agent_id, &transcript, status),
             available_models: Vec::new(),
+            waiting_interaction: None,
         }
     }
 
@@ -179,13 +193,20 @@ pub fn external_chat(
                     vec![external_text_step(text)],
                 ));
             }
-            ExternalTranscriptItem::Thought { text } => {
+            ExternalTranscriptItem::Thought {
+                text,
+                started_at_ms,
+                ended_at_ms,
+            } => {
                 let index =
                     ensure_external_assistant(&mut chat, agent_id, turn, !is_last || !running);
-                let completed = (!is_last || !running).then_some(0);
+                let completed =
+                    (!is_last || !running).then(|| (*ended_at_ms).or(*started_at_ms).unwrap_or(0));
                 let mut part = external_text_step(text);
                 if let AssistantStepView::Part { part: view, .. } = &mut part {
                     view.kind = PartKind::Reasoning;
+                    view.started_at_ms = *started_at_ms;
+                    view.ended_at_ms = *ended_at_ms;
                     view.completed_at_ms = completed;
                 }
                 push_external_step(&mut chat, index, part);
@@ -328,6 +349,49 @@ fn external_text_step(text: &str) -> AssistantStepView {
     }
 }
 
+/// 将外部 ACP 工具的 `(kind, title)` 归一化为主历史摘要组识别的工具名。
+///
+/// - `edit` / `write` 保留原生名字，按主 agent 规则不纳入 `» ...` 摘要组；
+/// - `read` / `search` / `execute` / `fetch` 映射到对应摘要桶（`read N files` /
+///   `searched for N patterns` / `ran N shell commands` / `searched the web`）；
+/// - 其余回退到可读短名，纳入 `called <name>` 摘要桶。
+fn external_summary_tool_name(kind: Option<&str>, title: &str) -> String {
+    let raw_kind = kind.map(str::trim).unwrap_or("").to_ascii_lowercase();
+    match raw_kind.as_str() {
+        "edit" | "delete" | "move" => return "edit".to_string(),
+        "write" => return "write".to_string(),
+        "read" => return "read".to_string(),
+        "search" => return "search".to_string(),
+        "execute" => return "exec_command".to_string(),
+        "fetch" => return "web_search".to_string(),
+        _ => {}
+    }
+    let lower_title = title.trim().to_ascii_lowercase();
+    let first_token = lower_title
+        .split(|ch: char| ch.is_whitespace() || matches!(ch, ':' | '/' | '('))
+        .find(|token| !token.is_empty())
+        .unwrap_or("");
+    match first_token {
+        "edit" | "apply_patch" | "patch" | "delete" | "move" => "edit".to_string(),
+        "write" | "create" => "write".to_string(),
+        "read" | "view" | "cat" => "read".to_string(),
+        "search" | "grep" | "glob" | "find" | "rg" | "list" | "ls" => "search".to_string(),
+        "bash" | "sh" | "zsh" | "shell" | "exec" | "execute" | "run" | "command" | "terminal" => {
+            "exec_command".to_string()
+        }
+        "web" | "fetch" | "webfetch" | "websearch" | "web_search" => "web_search".to_string(),
+        _ => {
+            if !raw_kind.is_empty() && raw_kind != "other" {
+                raw_kind
+            } else if !first_token.is_empty() {
+                first_token.to_string()
+            } else {
+                "external_tool".to_string()
+            }
+        }
+    }
+}
+
 fn external_tool_call(
     tool_call_id: &str,
     title: &str,
@@ -335,7 +399,8 @@ fn external_tool_call(
     status: &str,
     output: Option<&str>,
 ) -> ToolCallView {
-    let mut call = ToolCallView::new(tool_call_id.to_string(), "external_tool", 0);
+    let name = external_summary_tool_name(kind, title);
+    let mut call = ToolCallView::new(tool_call_id.to_string(), name, 0);
     call.status = match status.trim() {
         "pending" => ToolStatus::Pending,
         "running" | "in_progress" => ToolStatus::Running,

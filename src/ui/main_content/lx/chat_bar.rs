@@ -250,15 +250,9 @@ impl ActivityLabel<'_> {
                 .unwrap_or_else(|| text::chat::SEARCHING_WEB_LABEL.to_string()),
             Self::RunningTools => text::chat::RUNNING_TOOLS_LABEL.to_string(),
             Self::WaitingAgents => text::chat::WAITING_AGENTS_LABEL.to_string(),
-            Self::RunningExternal(count) => {
-                if *count <= 1 {
-                    "Running 1 external agent...".to_string()
-                } else {
-                    format!("Running {count} external agents...")
-                }
-            }
+            Self::RunningExternal(count) => text::hybrid::running_external_agents(*count),
             Self::WaitingAgentsWithExternal(count) => {
-                format!("{} ({count} external)", text::chat::WAITING_AGENTS_LABEL)
+                text::hybrid::waiting_agents_with_external(*count)
             }
             Self::Working => text::chat::LOADING_LABEL.to_string(),
         }
@@ -883,6 +877,7 @@ mod external_tests {
             error_message: None,
             chat: crate::app::state::LxChat::new(),
             available_models: Vec::new(),
+            waiting_interaction: None,
         }
     }
 

@@ -466,6 +466,89 @@ fn resume_missing_session_clears_loading_flag_without_sidebar_entry() {
     );
 }
 
+#[test]
+fn resume_distinguishes_native_and_hybrid_and_switches_entry_mode() {
+    let (mut service, mut state, cwd, _) = trusted_service("resume-entry-mode");
+    let db = service.db.as_ref().expect("db");
+    let native_id = seed_session(db, &cwd, "native question");
+    let hybrid_turn = db
+        .begin_turn_with_attachments_and_mode(
+            &cwd,
+            None,
+            "hybrid question",
+            &[],
+            &crate::db::chat::ModelSnapshot {
+                provider: "example".into(),
+                model: "example-chat".into(),
+                variant: None,
+            },
+            "hybrid",
+        )
+        .expect("begin hybrid turn");
+    let hybrid_id = hybrid_turn.session_id;
+
+    let count = open_history_list(&mut service, &mut state);
+    assert_eq!(count, 2);
+    let pane = focused_pane(&state);
+    let entries = match state.pane_anywhere(pane).unwrap().lx.slash.as_ref() {
+        Some(SlashPanel::History(panel)) => panel.entries.clone(),
+        other => panic!("unexpected slash panel: {other:?}"),
+    };
+    let native_entry = entries
+        .iter()
+        .find(|e| e.session_id == native_id)
+        .expect("native entry");
+    let hybrid_entry = entries
+        .iter()
+        .find(|e| e.session_id == hybrid_id)
+        .expect("hybrid entry");
+    assert_eq!(native_entry.entry_mode.as_deref(), Some("native"));
+    assert_eq!(hybrid_entry.entry_mode.as_deref(), Some("hybrid"));
+    assert!(
+        native_entry
+            .tag_label(native_entry.updated_at_ms)
+            .starts_with("[Native] [")
+    );
+    assert!(
+        hybrid_entry
+            .tag_label(hybrid_entry.updated_at_ms)
+            .starts_with("[Hybrid] [")
+    );
+
+    // 在 Native 窗格打开 Hybrid 会话：自动切换到 Hybrid 并请求加载外部实例。
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.entry,
+        crate::app::state::LxEntry::Native
+    );
+    assert!(crate::app::update::resume_session(
+        &mut state, pane, &hybrid_id
+    ));
+    service.pump(&mut state);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.entry,
+        crate::app::state::LxEntry::Hybrid
+    );
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::LoadExternalAgents { session_id, .. } if session_id == &hybrid_id
+    )));
+
+    // 再从 Hybrid 窗格打开 Native 会话：自动切回 Native 并触发清理旧 Hybrid 外部实例。
+    state.effects.clear();
+    assert!(crate::app::update::resume_session(
+        &mut state, pane, &native_id
+    ));
+    service.pump(&mut state);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.entry,
+        crate::app::state::LxEntry::Native
+    );
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::CancelExternalAgents { session_id, .. } if session_id == &hybrid_id
+    )));
+}
+
 /// 切换模型时持久化层必须用窗格真实 cwd 探测 `AGENTS.md`，补齐 `core/agents_md` 后
 /// 重新渲染权威 `injected_prompt`，并把时间线与模型选择同步到共享同一会话的所有窗格。
 #[test]

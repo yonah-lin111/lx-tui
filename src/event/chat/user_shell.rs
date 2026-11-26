@@ -226,11 +226,20 @@ fn begin(
     }
     let cwd_text = request.cwd.display().to_string();
     let record = UserShellRecord::starting(&request.command, &cwd_text, &request.shell);
+    let entry_mode = if state
+        .pane_anywhere(request.pane)
+        .is_some_and(|target| target.lx.entry.is_hybrid())
+    {
+        "hybrid"
+    } else {
+        "native"
+    };
     // 先落库预登记：失败绝不 spawn（不产生不可追踪副作用），草稿保留。
-    let committed = match persistence.begin_user_shell(
+    let committed = match persistence.begin_user_shell_with_mode(
         &request.workspace,
         request.session_id.as_deref(),
         &record,
+        entry_mode,
     ) {
         Ok(committed) => committed,
         Err(error) => {

@@ -159,6 +159,10 @@ pub enum ExternalTranscriptItem {
     },
     Thought {
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started_at_ms: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended_at_ms: Option<i64>,
     },
     Text {
         text: String,

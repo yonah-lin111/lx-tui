@@ -335,10 +335,12 @@ pub(crate) fn handle_key_event(
             } else if matches!(
                 command,
                 crate::app::actions::LxInput::PageUp | crate::app::actions::LxInput::PageDown
-            ) && state
-                .active_pane()
-                .is_some_and(|pane| pane.view == PaneView::Lx && pane.lx.is_external_tab())
-            {
+            ) && state.active_pane().is_some_and(|pane| {
+                pane.view == PaneView::Lx
+                    && pane.lx.is_external_tab()
+                    && pane.lx.approvals.is_empty()
+                    && pane.lx.ask.is_none()
+            }) {
                 let pane_id = state.active_tab().layout.focus();
                 let delta = if command == crate::app::actions::LxInput::PageUp {
                     -10
@@ -399,6 +401,11 @@ pub(crate) fn handle_key_event(
             }
         }
     }
+}
+
+/// 主对话或 `TaskTab::External` 允许就地弹出审批 / 提问面板。
+fn popup_active_on_lx(lx: &crate::app::state::Lx) -> bool {
+    lx.task.is_none() || lx.is_external_tab()
 }
 
 /// 是否为 `Ctrl+Q`。
@@ -465,25 +472,25 @@ pub(crate) fn handle_paste_event(
         }
         if state
             .pane_anywhere(id)
-            .is_some_and(|pane| pane.lx.task.is_some())
+            .is_some_and(|pane| popup_active_on_lx(&pane.lx) && !pane.lx.approvals.is_empty())
         {
-            if update::apply_task_paste(state, id, &text) {
+            // 沙箱审批打开期间吞掉粘贴（含 `TaskTab::External` 就地弹出），绝不改写底层草稿或隐藏列表/ask。
+            return;
+        }
+        if state
+            .pane_anywhere(id)
+            .is_some_and(|pane| popup_active_on_lx(&pane.lx) && pane.lx.ask.is_some())
+        {
+            if update::apply_ask_paste(state, id, &text) {
                 *dirty = true;
             }
             return;
         }
         if state
             .pane_anywhere(id)
-            .is_some_and(|pane| pane.lx.task.is_none() && !pane.lx.approvals.is_empty())
+            .is_some_and(|pane| pane.lx.task.is_some())
         {
-            // 沙箱审批打开期间吞掉粘贴，绝不改写底层草稿或隐藏的 `ask` 缓冲。
-            return;
-        }
-        if state
-            .pane_anywhere(id)
-            .is_some_and(|pane| pane.lx.ask.is_some())
-        {
-            if update::apply_ask_paste(state, id, &text) {
+            if update::apply_task_paste(state, id, &text) {
                 *dirty = true;
             }
             return;
@@ -553,6 +560,7 @@ fn copy_lx_selection(
     // 任务页打开时优先复制内联追问框选区；未打开时按 Ask 手写框 / 展开芯片预览 / 底部输入框顺序复制。
     // Ask 列表态没有可见输入框：仅跳过底层草稿，仍允许复制上方消息流 `state.lx_selection`。
     if let Some(text) = request.and_then(|target| {
+        let allow_popup = popup_active_on_lx(&target.lx);
         if target.lx.btw_editing() || target.lx.agents_editing() {
             let editor = target.lx.active_editor();
             if let Some((start, end)) = editor.preview_selection() {
@@ -560,18 +568,22 @@ fn copy_lx_selection(
             } else {
                 editor.selected_text()
             }
+        } else if allow_popup && !target.lx.approvals.is_empty() {
+            None
+        } else if allow_popup && target.lx.ask.is_some() {
+            target
+                .lx
+                .ask
+                .as_ref()
+                .filter(|ask| ask.editing)
+                .and_then(|ask| ask.editor())
+                .and_then(|ed| ed.selected_text())
         } else if let Some(task) = target.lx.task.as_ref() {
             match task.tab {
                 crate::app::state::TaskTab::Btw => target.lx.btw.search.selected_text(),
                 crate::app::state::TaskTab::Agents => task.agents_search.selected_text(),
                 crate::app::state::TaskTab::External => task.external_search.selected_text(),
                 crate::app::state::TaskTab::Processes => None,
-            }
-        } else if let Some(ask) = target.lx.ask.as_ref() {
-            if ask.editing {
-                ask.editor().and_then(|ed| ed.selected_text())
-            } else {
-                None
             }
         } else if let Some((start, end)) = target.lx.preview_selection() {
             Some(target.lx.projection().copy_display_range(start..end))
@@ -638,6 +650,7 @@ fn cut_lx_selection(state: &mut AppState) -> bool {
         let Some(target) = state.pane_mut_anywhere(pane) else {
             return false;
         };
+        let allow_popup = popup_active_on_lx(&target.lx);
         if target.lx.btw_editing() || target.lx.agents_editing() {
             let text = target.lx.with_active_editor(|editor| {
                 let text = editor.cut_selected();
@@ -647,6 +660,23 @@ fn cut_lx_selection(state: &mut AppState) -> bool {
                 text
             });
             (text, true)
+        } else if allow_popup && !target.lx.approvals.is_empty() {
+            // 审批打开期间：隐藏/被遮挡的列表或草稿不是用户当前操作对象，禁止剪切。
+            return false;
+        } else if allow_popup && target.lx.ask.is_some() {
+            if target.lx.ask.as_ref().is_some_and(|ask| ask.editing) {
+                (
+                    target
+                        .lx
+                        .ask
+                        .as_mut()
+                        .and_then(|ask| ask.editor_mut())
+                        .and_then(|editor| editor.cut_selected()),
+                    true,
+                )
+            } else {
+                return false;
+            }
         } else if let Some(task) = target.lx.task.as_mut() {
             let text = match task.tab {
                 crate::app::state::TaskTab::Btw => target.lx.btw.search.cut_selected(),
@@ -655,19 +685,6 @@ fn cut_lx_selection(state: &mut AppState) -> bool {
                 crate::app::state::TaskTab::Processes => None,
             };
             (text, true)
-        } else if target.lx.ask.as_ref().is_some_and(|ask| ask.editing) {
-            (
-                target
-                    .lx
-                    .ask
-                    .as_mut()
-                    .and_then(|ask| ask.editor_mut())
-                    .and_then(|editor| editor.cut_selected()),
-                true,
-            )
-        } else if target.lx.ask.is_some() || !target.lx.approvals.is_empty() {
-            // ask 面板非编辑态或审批打开期间：隐藏/被遮挡的草稿不是用户当前操作对象，禁止剪切。
-            return false;
         } else {
             let text = target.lx.cut_selected();
             if text.is_some() {
@@ -682,7 +699,7 @@ fn cut_lx_selection(state: &mut AppState) -> bool {
     if from_sub_editor {
         // 剪切直接改 TextInput，绕过列表搜索的 `edit_search`；这里补同步过滤窗口。
         let search_tab = state.pane_anywhere(pane).and_then(|target| {
-            (!target.lx.btw_editing() && !target.lx.agents_editing())
+            (!target.lx.btw_editing() && !target.lx.agents_editing() && target.lx.ask.is_none())
                 .then(|| target.lx.task.as_ref().map(|page| page.tab))
                 .flatten()
         });
@@ -692,6 +709,9 @@ fn cut_lx_selection(state: &mut AppState) -> bool {
             }
             Some(crate::app::state::TaskTab::Agents) => {
                 update::sync_agents_search_selection(state, pane);
+            }
+            Some(crate::app::state::TaskTab::External) => {
+                update::sync_external_search_selection(state, pane);
             }
             _ => {}
         }

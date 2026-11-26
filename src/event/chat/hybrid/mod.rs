@@ -6,6 +6,7 @@
 //! - 审批请求按当前窗格 `SandboxMode` 桥接至 `pane.lx.approvals`；
 //! - 所有关闭与退出路径在有界超时内并行收割，绝不遗留孤儿进程。
 
+pub(crate) mod elicitation;
 pub(crate) mod lifecycle;
 pub(crate) mod model;
 pub(crate) mod permission;
@@ -13,8 +14,6 @@ pub(crate) mod snapshot;
 pub(crate) mod spawn_resume;
 pub(crate) mod stream;
 pub(crate) mod wait;
-
-pub(crate) use lifecycle::handle_send_external_agent_prompt;
 
 #[cfg(test)]
 mod tests;
@@ -27,8 +26,9 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::app::state::{AppState, ExternalAgentRunView, RequestKey};
+use crate::app::state::{AppState, ExternalAgentRunView, ExternalWaitingKind, RequestKey};
 use crate::chat::agent_loop::HostError;
+use crate::chat::hybrid::acp::AcpElicitationDecision;
 use crate::chat::hybrid::{
     AcpClient, AcpEvent, AcpModelConfig, AcpModelOption, ExternalAgentCatalogEntry,
     ExternalAgentItemView, ExternalAgentStatus, ExternalTranscriptItem, HybridOp, HybridOutcome,
@@ -37,6 +37,7 @@ use crate::chat::hybrid::{
 use crate::db::service::Persistence;
 use crate::tiling::PaneId;
 
+use self::elicitation::{PendingExternalElicitation, PendingExternalUrl};
 use self::permission::PendingExternalApproval;
 use self::wait::PendingExternalWait;
 use super::ChatStreams;
@@ -157,6 +158,10 @@ pub(crate) struct ExternalRunHandle {
     pub(crate) retry_count: u32,
     pub(crate) session_allowed_kinds: HashSet<String>,
     pub(crate) interrupted_by_user: bool,
+    /// 当前挂起的人工交互类型（有值时暂停 `wait` 超时并在列表显示 `waiting`）。
+    pub(crate) waiting_interaction: Option<ExternalWaitingKind>,
+    /// 是否因等待用户审批/提问而暂停 `wait` 倒计时。
+    pub(crate) interaction_paused: watch::Sender<bool>,
 }
 
 impl ExternalRunHandle {
@@ -177,6 +182,7 @@ impl ExternalRunHandle {
             error_message: self.error_message.clone(),
             chat: crate::app::state::external_chat(&self.agent_id, &self.transcript, self.status),
             available_models: self.available_models.clone(),
+            waiting_interaction: self.waiting_interaction,
         }
     }
 
@@ -206,10 +212,14 @@ pub(crate) struct HybridRuntimeStore {
     pub(crate) pending_waits: HashMap<u64, PendingExternalWait>,
     /// 挂起中的外部权限审批（以 `(PaneId, call_id)` 为键，与 `ChatStreams.approvals` 完全独立）。
     pub(crate) approvals: HashMap<(PaneId, String), PendingExternalApproval>,
-    /// 正在后台异步 `spawn` 的占位记录（`agent_id -> parent_session`），用于并发额度检查与取消拦截。
-    pub(crate) pending_spawns: HashMap<String, String>,
-    /// 正在后台异步 `resume` 的占位记录（`agent_id -> parent_session`）。
-    pub(crate) pending_resumes: HashMap<String, String>,
+    /// 挂起中的外部 ACP `mode: "form"` 提问（以 `(PaneId, call_id)` 为键）。
+    pub(crate) elicitations: HashMap<(PaneId, String), PendingExternalElicitation>,
+    /// 挂起中的外部 ACP `mode: "url"` 确认（以 `(PaneId, call_id)` 为键）。
+    pub(crate) url_elicitations: HashMap<(PaneId, String), PendingExternalUrl>,
+    /// 正在后台异步 `spawn` 的占位记录（`agent_id -> (PaneId, parent_session)`），用于并发额度检查与按窗格取消拦截。
+    pub(crate) pending_spawns: HashMap<String, (PaneId, String)>,
+    /// 正在后台异步 `resume` 的占位记录（`agent_id -> (PaneId, parent_session)`）。
+    pub(crate) pending_resumes: HashMap<String, (PaneId, String)>,
     /// 单调递增序列号（用于 `wait_id` 等）。
     pub(crate) next_seq: u64,
     /// 测试注入的 Mock 目录（`None` 时走 `adapters::discover_catalog()`）。
@@ -360,6 +370,12 @@ pub(crate) async fn shutdown_all_for_exit(streams: &mut ChatStreams) {
             .reply
             .send(crate::chat::hybrid::AcpPermissionDecision::Cancelled);
     }
+    for (_, pending) in streams.hybrid.elicitations.drain() {
+        let _ = pending.reply.send(AcpElicitationDecision::Cancel);
+    }
+    for (_, pending) in streams.hybrid.url_elicitations.drain() {
+        let _ = pending.reply.send(AcpElicitationDecision::Cancel);
+    }
     for (_, wait_entry) in streams.hybrid.pending_waits.drain() {
         let _ = wait_entry.reply.send(Err(HostError::Cancelled));
     }
@@ -371,6 +387,7 @@ pub(crate) async fn shutdown_all_for_exit(streams: &mut ChatStreams) {
 
     let mut clients = Vec::with_capacity(handles.len());
     for handle in handles {
+        let _ = handle.interaction_paused.send_replace(false);
         let _ = handle.done.send_replace(true);
         clients.push((handle.client, handle.acp_session_id));
     }
@@ -444,4 +461,78 @@ pub(crate) fn resolve_base_cwd(
     state
         .workspace_cwd_for_pane(key.pane)
         .or_else(|| resolve_db_workspace(state, streams, key))
+}
+
+/// 格式化人类可读来源标签：`provider · title`（标题为空时仅返回 `provider`，不暴露 hex `agent_id`）。
+pub(crate) fn format_external_source(provider: &str, title: &str) -> String {
+    let provider = provider.trim();
+    let title = title.trim();
+    if title.is_empty() {
+        provider.to_string()
+    } else if provider.is_empty() {
+        title.to_string()
+    } else {
+        format!(
+            "{provider}{}{title}",
+            crate::ui::text::LX_EXTERNAL_SOURCE_SEPARATOR
+        )
+    }
+}
+
+/// 将 JSON-RPC `id` 编码为稳定后缀字符串（用于构造 `call_id`）。
+pub(crate) fn rpc_id_suffix(rpc_id: &serde_json::Value) -> String {
+    match rpc_id {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Number(n) => n.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// 同步指定外部实例的 `waiting_interaction` 状态与 `interaction_paused` 信号；若变化则回投 UI。
+pub(crate) fn sync_waiting_interaction(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    _pane: PaneId,
+    agent_id: &str,
+) -> bool {
+    let has_permission = streams
+        .hybrid
+        .approvals
+        .values()
+        .any(|pending| pending.agent_id == agent_id);
+    let has_question = streams
+        .hybrid
+        .elicitations
+        .values()
+        .any(|pending| pending.agent_id == agent_id)
+        || streams
+            .hybrid
+            .url_elicitations
+            .values()
+            .any(|pending| pending.agent_id == agent_id);
+
+    let next = if has_permission {
+        Some(ExternalWaitingKind::Permission)
+    } else if has_question {
+        Some(ExternalWaitingKind::Question)
+    } else {
+        None
+    };
+
+    let Some(handle) = streams.hybrid.runs.get_mut(agent_id) else {
+        return false;
+    };
+    let changed = handle.waiting_interaction != next;
+    handle.waiting_interaction = next;
+    let _ = handle.interaction_paused.send_replace(next.is_some());
+    if !changed {
+        return false;
+    }
+
+    let target_pane = handle.parent_pane;
+    let target_session = handle.parent_session.clone();
+    let view = handle.to_run_view();
+    crate::app::update::apply_external_run_update(state, target_pane, &target_session, view);
+    crate::app::update::request_external_cards_refresh(state, target_pane);
+    true
 }

@@ -10,12 +10,25 @@ use crate::db::service::Persistence;
 use crate::tiling::PaneId;
 
 use super::super::ChatStreams;
-use super::{ExternalRunHandle, permission};
+use super::{ExternalRunHandle, elicitation, permission};
 
 /// 连续重试告警触发阈值（达到时在日志与活动摘要突出提醒）。
 const RETRY_WARN_THRESHOLD: u32 = 3;
 /// 活动摘要最大字符数（单行）。
 const MAX_ACTIVITY_CHARS: usize = 120;
+
+/// 若尾部仍在思考且只有单块（`ended <= started`），在下一事件到达时封口耗时。
+fn close_trailing_thought(transcript: &mut [ExternalTranscriptItem], ts: i64) {
+    if let Some(ExternalTranscriptItem::Thought {
+        started_at_ms: Some(started),
+        ended_at_ms,
+        ..
+    }) = transcript.last_mut()
+        && ended_at_ms.is_none_or(|ended| ended <= *started)
+    {
+        *ended_at_ms = Some(ts);
+    }
+}
 
 /// 处理来自 ACP 子进程 stdout 的异步流式事件与进程退出。
 pub(crate) fn handle_stream_event(
@@ -29,6 +42,20 @@ pub(crate) fn handle_stream_event(
 ) -> bool {
     if let AcpEvent::PermissionAsked { request, reply } = event {
         return permission::handle_permission_asked(state, streams, pane, agent_id, request, reply);
+    }
+    if let AcpEvent::ElicitationAsked { request, reply } = event {
+        return elicitation::handle_elicitation_asked(
+            state, streams, pane, agent_id, request, reply,
+        );
+    }
+    if let AcpEvent::ElicitationCompleted { elicitation_id } = event {
+        return elicitation::handle_elicitation_completed(
+            state,
+            streams,
+            pane,
+            agent_id,
+            &elicitation_id,
+        );
     }
 
     if let AcpEvent::ProcessExited {
@@ -66,18 +93,29 @@ pub(crate) fn handle_stream_event(
 
     match event {
         AcpEvent::ThoughtChunk { text, .. } => {
-            if let Some(ExternalTranscriptItem::Thought { text: prev }) =
-                handle.transcript.last_mut()
+            let ts = now_ms();
+            if let Some(ExternalTranscriptItem::Thought {
+                text: prev,
+                started_at_ms,
+                ended_at_ms,
+            }) = handle.transcript.last_mut()
             {
                 prev.push_str(&text);
+                if started_at_ms.is_none() {
+                    *started_at_ms = Some(ts);
+                }
+                *ended_at_ms = Some(ts);
             } else {
-                handle
-                    .transcript
-                    .push(ExternalTranscriptItem::Thought { text });
+                handle.transcript.push(ExternalTranscriptItem::Thought {
+                    text,
+                    started_at_ms: Some(ts),
+                    ended_at_ms: Some(ts),
+                });
             }
             handle.live_activity = Some("Thinking...".to_string());
         }
         AcpEvent::TextChunk { text, .. } => {
+            close_trailing_thought(&mut handle.transcript, now_ms());
             handle.current_turn_text.push_str(&text);
             if let Some(ExternalTranscriptItem::Text { text: prev }) = handle.transcript.last_mut()
             {
@@ -96,6 +134,7 @@ pub(crate) fn handle_stream_event(
             status,
             ..
         } => {
+            close_trailing_thought(&mut handle.transcript, now_ms());
             handle.live_activity = Some(clip_activity(&format!("{title} · {status}")));
             handle.transcript.push(ExternalTranscriptItem::ToolCall {
                 tool_call_id,
@@ -113,6 +152,7 @@ pub(crate) fn handle_stream_event(
             output,
             ..
         } => {
+            close_trailing_thought(&mut handle.transcript, now_ms());
             if let Some(ExternalTranscriptItem::ToolCall {
                 title: cur_title,
                 kind: cur_kind,
@@ -208,7 +248,10 @@ pub(crate) fn handle_stream_event(
                 }
             }
         }
-        AcpEvent::PermissionAsked { .. } | AcpEvent::ProcessExited { .. } => {}
+        AcpEvent::PermissionAsked { .. }
+        | AcpEvent::ElicitationAsked { .. }
+        | AcpEvent::ElicitationCompleted { .. }
+        | AcpEvent::ProcessExited { .. } => {}
     }
 
     let view = handle.to_run_view();
@@ -243,14 +286,22 @@ pub(crate) fn handle_turn_finished(
 
     match result {
         Ok(_stop_reason) => {
+            let pane_id = handle.parent_pane;
+            if handle.waiting_interaction.is_some() {
+                permission::cancel_approvals_for_agent(state, streams, pane_id, agent_id);
+                elicitation::cancel_elicitations_for_agent(state, streams, pane_id, agent_id);
+            }
             let Some(handle) = streams.hybrid.runs.get_mut(agent_id) else {
                 return false;
             };
+            close_trailing_thought(&mut handle.transcript, now_ms());
             handle.status = ExternalAgentStatus::Idle;
             handle.live_activity = None;
             handle.retry_count = 0;
             handle.completed_at_ms = None;
             handle.error_message = None;
+            handle.waiting_interaction = None;
+            let _ = handle.interaction_paused.send_replace(false);
             if !handle.current_turn_text.trim().is_empty() {
                 handle.last_report = Some(truncate_report(&handle.current_turn_text));
             }
@@ -443,17 +494,32 @@ pub(crate) fn handle_cancel_external_agents(
 
     if agent_id.is_none() {
         let before_spawns = streams.hybrid.pending_spawns.len();
-        streams.hybrid.pending_spawns.retain(|_, s| s != session_id);
+        streams.hybrid.pending_spawns.retain(|_, (entry_pane, s)| {
+            !(s == session_id && pane.is_none_or(|p| p == *entry_pane))
+        });
         let before_resumes = streams.hybrid.pending_resumes.len();
-        streams
-            .hybrid
-            .pending_resumes
-            .retain(|_, s| s != session_id);
+        streams.hybrid.pending_resumes.retain(|_, (entry_pane, s)| {
+            !(s == session_id && pane.is_none_or(|p| p == *entry_pane))
+        });
         changed |= streams.hybrid.pending_spawns.len() != before_spawns
             || streams.hybrid.pending_resumes.len() != before_resumes;
     } else if let Some(id) = agent_id {
-        changed |= streams.hybrid.pending_spawns.remove(id).is_some();
-        changed |= streams.hybrid.pending_resumes.remove(id).is_some();
+        if streams
+            .hybrid
+            .pending_spawns
+            .get(id)
+            .is_some_and(|(entry_pane, s)| s == session_id && pane.is_none_or(|p| p == *entry_pane))
+        {
+            changed |= streams.hybrid.pending_spawns.remove(id).is_some();
+        }
+        if streams
+            .hybrid
+            .pending_resumes
+            .get(id)
+            .is_some_and(|(entry_pane, s)| s == session_id && pane.is_none_or(|p| p == *entry_pane))
+        {
+            changed |= streams.hybrid.pending_resumes.remove(id).is_some();
+        }
     }
 
     let target_ids: Vec<String> = streams
@@ -498,11 +564,19 @@ pub(crate) fn finalize_removed_handle(
     error_message: Option<String>,
 ) -> (PaneId, String, ExternalAgentRunView) {
     permission::cancel_approvals_for_agent(state, streams, handle.parent_pane, &handle.agent_id);
+    elicitation::cancel_elicitations_for_agent(
+        state,
+        streams,
+        handle.parent_pane,
+        &handle.agent_id,
+    );
     let completed_at = now_ms();
     handle.status = final_status;
     handle.live_activity = None;
     handle.completed_at_ms = Some(completed_at);
     handle.error_message = error_message.clone();
+    handle.waiting_interaction = None;
+    let _ = handle.interaction_paused.send_replace(false);
     let _ = handle.done.send_replace(true);
 
     let transcript_json =

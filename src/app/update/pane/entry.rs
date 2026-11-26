@@ -63,7 +63,7 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
         pane.lx.paste_cancel();
         if crossing {
             pane.lx.slash = None;
-            pane.lx.ask = None;
+            pane.lx.clear_all_asks();
             pane.lx.approvals.clear();
             pane.lx.chat.reset_session_view();
             pane.lx.clear_agents();
@@ -209,7 +209,7 @@ pub fn set_openclaw_target(state: &mut AppState, pane: PaneId, gateway_id: &str,
         target.lx.openclaw.active_run_id = None;
         target.lx.compact.reset();
         target.lx.clear_rewind();
-        target.lx.ask = None;
+        target.lx.clear_all_asks();
         target.lx.approvals.clear();
     }
     if state.openclaw.is_connected_for(&gw) {

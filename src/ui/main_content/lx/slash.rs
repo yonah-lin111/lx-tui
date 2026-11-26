@@ -549,7 +549,7 @@ pub(super) fn history_time_labels(panel: &crate::app::state::SlashPanel) -> Vec<
         crate::app::state::SlashPanel::History(history) => history
             .visible()
             .iter()
-            .map(|entry| entry.time_label(history.now_ms))
+            .map(|entry| entry.tag_label(history.now_ms))
             .collect(),
         crate::app::state::SlashPanel::Fork(fork) => fork
             .visible()

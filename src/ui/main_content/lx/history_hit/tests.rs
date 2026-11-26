@@ -2,9 +2,11 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use crate::app::state::{
-    AssistantStepView, ChatMessageView, ChatPartView, Lx, LxChat, SubagentRun, TaskPage, TaskTab,
+    AssistantStepView, ChatMessageView, ChatPartView, ExternalAgentRunView, Lx, LxChat,
+    SubagentRun, TaskPage, TaskTab,
 };
 use crate::chat::events::PartKind;
+use crate::chat::hybrid::ExternalAgentStatus;
 use crate::ui::PaneCache;
 use crate::ui::main_content::lx::{LxChatHit, chat_hit, render};
 
@@ -382,6 +384,48 @@ fn chat_hit_supports_code_copy_button_in_btw_view() {
     assert_eq!(
         chat_hit(area, &lx, btn_x, btn_y, &mut cache),
         Some(LxChatHit::CopyCode("print('from btw')".into()))
+    );
+}
+
+#[test]
+fn chat_hit_supports_code_copy_button_in_task_external_detail_view() {
+    let area = Rect::new(0, 0, 60, 24);
+    let mut lx = Lx::new();
+    lx.task = Some(TaskPage {
+        tab: TaskTab::External,
+        ..Default::default()
+    });
+    let mut chat = LxChat::new();
+    chat.messages.push(assistant_msg(
+        "ext-a-1",
+        "```python\nprint('from external')\n```",
+    ));
+    lx.external_agents.runs.push(ExternalAgentRunView {
+        agent_id: "ext-1".into(),
+        provider: "opencode".into(),
+        acp_session_id: "acp-ext-1".into(),
+        title: "Fix auth".into(),
+        cwd: "/workspace/demo".into(),
+        model: None,
+        status: ExternalAgentStatus::Idle,
+        started_at_ms: 0,
+        completed_at_ms: None,
+        live_activity: None,
+        last_report: None,
+        error_message: None,
+        chat,
+        available_models: Vec::new(),
+        waiting_interaction: None,
+    });
+
+    let mut cache = PaneCache::default();
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &lx, true, None, &mut cache);
+
+    let (btn_x, btn_y) = find_copy_button_pos(&buf, area).expect("external copy button in buffer");
+    assert_eq!(
+        chat_hit(area, &lx, btn_x, btn_y, &mut cache),
+        Some(LxChatHit::CopyCode("print('from external')".into()))
     );
 }
 

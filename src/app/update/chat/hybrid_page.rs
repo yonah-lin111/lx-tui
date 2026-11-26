@@ -22,7 +22,6 @@ pub fn open_external_page(state: &mut AppState, pane: PaneId, agent_id: &str) ->
         lx.chat.suppressed_prompt_header = None;
     }
     page.select_tab(TaskTab::External);
-    page.external_edit = None;
     page.external_search.clear();
     page.external_filter = crate::app::state::AgentFilter::All;
     target.lx.external_agents.selected_id = Some(agent_id.to_string());

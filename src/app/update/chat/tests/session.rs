@@ -313,3 +313,78 @@ fn session_switch_keeps_pane_agent_title_override() {
         "窗格级侧栏标题不随会话切换变化"
     );
 }
+
+#[test]
+fn session_reset_load_delete_and_openclaw_new_clear_ask_queue_without_duplicate_external_load() {
+    use crate::app::effects::Effect;
+    use crate::app::state::{AskState, LxEntry};
+    use crate::chat::tools::ask::AskQuestion;
+
+    let seed_asks = |state: &mut AppState, pane: PaneId, session: &str| {
+        let key = RequestKey {
+            pane,
+            session: session.into(),
+            generation: 1,
+        };
+        let make = |id: &str| {
+            AskState::new(
+                key.clone(),
+                id.into(),
+                vec![AskQuestion {
+                    id: "q".into(),
+                    header: "Q".into(),
+                    question: "Type?".into(),
+                    multi_select: false,
+                    options: Vec::new(),
+                }],
+            )
+        };
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(session.into());
+        target.lx.clear_all_asks();
+        target.lx.push_ask(make("ask-1"));
+        target.lx.push_ask(make("ask-2"));
+        assert_eq!(target.lx.ask_total_count(), 2);
+    };
+
+    // 1. new_session 清空 ask 与 ask_queue。
+    let mut state = ready_state("");
+    let pane = focus_pane(&state);
+    seed_asks(&mut state, pane, "sess-1");
+    assert!(new_session(&mut state, pane));
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.ask_total_count(), 0);
+
+    // 2. on_session_loaded_full(session_changed) 清空 ask_queue，且不重复派发 LoadExternalAgents。
+    seed_asks(&mut state, pane, "sess-1");
+    state.effects.clear();
+    assert!(on_session_loaded_full(
+        &mut state,
+        pane,
+        "sess-2",
+        &[],
+        &[],
+        0,
+        None
+    ));
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.ask_total_count(), 0);
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::LoadExternalAgents { .. })),
+        "LoadExternalAgents 统一由 chat_load.rs 按 entry_mode 派发，不在此重复入队"
+    );
+
+    // 3. on_session_deleted 清空 ask_queue。
+    seed_asks(&mut state, pane, "sess-2");
+    assert!(on_session_deleted(&mut state, pane, "sess-2"));
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.ask_total_count(), 0);
+
+    // 4. new_openclaw_session 清空 ask 与 ask_queue。
+    state.pane_mut_anywhere(pane).unwrap().lx.entry = LxEntry::Automation;
+    seed_asks(&mut state, pane, "openclaw:agent:main:1");
+    assert!(crate::app::update::chat::openclaw::new_openclaw_session(
+        &mut state, pane
+    ));
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.ask_total_count(), 0);
+}

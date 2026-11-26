@@ -10,6 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 
+use super::super::elicitation::{self, AcpElicitationDecision, encode_elicitation_decision};
 use super::super::protocol::{
     self, IncomingMessage, encode_permission_outcome, encode_response_error,
 };
@@ -84,10 +85,19 @@ pub(super) async fn run_stdout_reader(ctx: StdoutReaderCtx) {
                 }
             }
             Ok(IncomingMessage::Notification { method, params }) => {
-                if method == "session/update"
-                    && let Some(event) = protocol::parse_session_update(&params)
+                if method == "session/update" {
+                    if let Some(event) = protocol::parse_session_update(&params) {
+                        let _ = ctx.event_tx.send(event);
+                    }
+                } else if matches!(
+                    method.as_str(),
+                    "elicitation/complete" | "session/complete_elicitation"
+                ) && let Some(elicitation_id) =
+                    elicitation::parse_elicitation_complete(&params)
                 {
-                    let _ = ctx.event_tx.send(event);
+                    let _ = ctx
+                        .event_tx
+                        .send(AcpEvent::ElicitationCompleted { elicitation_id });
                 }
             }
             Ok(IncomingMessage::Request { id, method, params }) => {
@@ -178,41 +188,84 @@ fn handle_agent_request(
     method: &str,
     params: &Value,
 ) {
-    if method != "session/request_permission" {
-        if let Ok(err_line) =
-            encode_response_error(&id, -32601, &format!("Method not found: {method}"))
-        {
-            send_shared_line(write_tx, err_line);
-        }
-        return;
-    }
+    match method {
+        "session/request_permission" => {
+            let request = protocol::parse_permission_request(id.clone(), params);
+            let (reply_tx, reply_rx) = oneshot::channel();
+            if event_tx
+                .send(AcpEvent::PermissionAsked {
+                    request,
+                    reply: reply_tx,
+                })
+                .is_err()
+            {
+                if let Ok(line) = encode_permission_outcome(&id, &AcpPermissionDecision::Cancelled)
+                {
+                    send_shared_line(write_tx, line);
+                }
+                return;
+            }
 
-    let request = protocol::parse_permission_request(id.clone(), params);
-    let (reply_tx, reply_rx) = oneshot::channel();
-    if event_tx
-        .send(AcpEvent::PermissionAsked {
-            request,
-            reply: reply_tx,
-        })
-        .is_err()
-    {
-        if let Ok(line) = encode_permission_outcome(&id, &AcpPermissionDecision::Cancelled) {
-            send_shared_line(write_tx, line);
+            let write_tx = Arc::clone(write_tx);
+            let mut shutdown_rx = shutdown_rx.clone();
+            tokio::spawn(async move {
+                let decision = tokio::select! {
+                    res = reply_rx => res.unwrap_or(AcpPermissionDecision::Cancelled),
+                    _ = shutdown_rx.wait_for(|v| *v) => AcpPermissionDecision::Cancelled,
+                };
+                if let Ok(line) = encode_permission_outcome(&id, &decision) {
+                    send_shared_line(&write_tx, line);
+                }
+            });
         }
-        return;
-    }
+        "elicitation/create" | "session/create_elicitation" => {
+            let request = match elicitation::parse_elicitation_request(id.clone(), params) {
+                Ok(req) => req,
+                Err(msg) => {
+                    if let Ok(err_line) =
+                        encode_response_error(&id, -32602, &format!("Invalid params: {msg}"))
+                    {
+                        send_shared_line(write_tx, err_line);
+                    }
+                    return;
+                }
+            };
 
-    let write_tx = Arc::clone(write_tx);
-    let mut shutdown_rx = shutdown_rx.clone();
-    tokio::spawn(async move {
-        let decision = tokio::select! {
-            res = reply_rx => res.unwrap_or(AcpPermissionDecision::Cancelled),
-            _ = shutdown_rx.wait_for(|v| *v) => AcpPermissionDecision::Cancelled,
-        };
-        if let Ok(line) = encode_permission_outcome(&id, &decision) {
-            send_shared_line(&write_tx, line);
+            let (reply_tx, reply_rx) = oneshot::channel();
+            if event_tx
+                .send(AcpEvent::ElicitationAsked {
+                    request,
+                    reply: reply_tx,
+                })
+                .is_err()
+            {
+                if let Ok(line) = encode_elicitation_decision(&id, &AcpElicitationDecision::Cancel)
+                {
+                    send_shared_line(write_tx, line);
+                }
+                return;
+            }
+
+            let write_tx = Arc::clone(write_tx);
+            let mut shutdown_rx = shutdown_rx.clone();
+            tokio::spawn(async move {
+                let decision = tokio::select! {
+                    res = reply_rx => res.unwrap_or(AcpElicitationDecision::Cancel),
+                    _ = shutdown_rx.wait_for(|v| *v) => AcpElicitationDecision::Cancel,
+                };
+                if let Ok(line) = encode_elicitation_decision(&id, &decision) {
+                    send_shared_line(&write_tx, line);
+                }
+            });
         }
-    });
+        _ => {
+            if let Ok(err_line) =
+                encode_response_error(&id, -32601, &format!("Method not found: {method}"))
+            {
+                send_shared_line(write_tx, err_line);
+            }
+        }
+    }
 }
 
 fn send_shared_line(write_tx: &SharedWriteTx, line: String) {

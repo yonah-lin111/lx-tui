@@ -24,8 +24,8 @@ use crate::tiling::PaneId;
 
 use super::super::ChatStreams;
 use super::{
-    HybridAcpEvent, model, permission, resolve_catalog, resolve_db_workspace, spawn_resume, stream,
-    wait,
+    HybridAcpEvent, elicitation, model, permission, resolve_catalog, resolve_db_workspace,
+    spawn_resume, stream, wait,
 };
 
 pub(crate) use spawn_resume::{handle_resume_ready, handle_spawn_ready};
@@ -105,33 +105,6 @@ pub(crate) fn handle_op(
     }
 }
 
-/// External 面板追问：复用 `send`，UI 不等待 `hybrid_agent` 调用回复。
-pub(crate) fn handle_send_external_agent_prompt(
-    state: &mut AppState,
-    streams: &mut ChatStreams,
-    persistence: &Persistence,
-    pane: PaneId,
-    session_id: &str,
-    agent_id: &str,
-    text: &str,
-) -> bool {
-    let (reply, _rx) = oneshot::channel();
-    let key = RequestKey {
-        pane,
-        session: session_id.to_string(),
-        generation: 0,
-    };
-    send(
-        state,
-        streams,
-        persistence,
-        &key,
-        agent_id,
-        text.to_string(),
-        reply,
-    )
-}
-
 /// 向空闲存活实例发送后续提示，重新进入 `Running` 并启动新轮 `session/prompt`。
 fn send(
     state: &mut AppState,
@@ -198,6 +171,8 @@ fn send(
     handle.interrupted_by_user = false;
     handle.live_activity = Some("Running...".to_string());
     handle.status = ExternalAgentStatus::Running;
+    handle.waiting_interaction = None;
+    let _ = handle.interaction_paused.send_replace(false);
     handle.turn_id = handle.turn_id.saturating_add(1);
     let _ = handle.done.send_replace(false);
 
@@ -282,6 +257,7 @@ fn interrupt(
     if previous_status == ExternalAgentStatus::Running {
         let _ = client.session_cancel(&acp_session_id);
         permission::cancel_approvals_for_agent(state, streams, pane, &agent_id);
+        elicitation::cancel_elicitations_for_agent(state, streams, pane, &agent_id);
     }
 
     let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) else {
@@ -292,6 +268,8 @@ fn interrupt(
     handle.status = ExternalAgentStatus::Idle;
     handle.live_activity = None;
     handle.completed_at_ms = None;
+    handle.waiting_interaction = None;
+    let _ = handle.interaction_paused.send_replace(false);
     if !handle.current_turn_text.trim().is_empty() {
         handle.last_report = Some(truncate_report(&handle.current_turn_text));
     }
@@ -511,7 +489,7 @@ pub(super) fn active_running_count(streams: &ChatStreams, parent_session: &str) 
         .hybrid
         .pending_spawns
         .values()
-        .filter(|s| s.as_str() == parent_session)
+        .filter(|(_, s)| s.as_str() == parent_session)
         .count();
     running_handles + pending_spawns
 }

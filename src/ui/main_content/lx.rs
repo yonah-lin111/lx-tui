@@ -223,6 +223,14 @@ pub fn render_with_openclaw(
     })
 }
 
+/// `TaskTab::External` 页是否有就地弹出的审批 / 提问面板。
+///
+/// 有值时底部列表被就地接管（ask 直接替换列表，approval 压在列表上沿），
+/// 上方外部详情流保持可见可滚动。
+pub(crate) fn external_popup_active(lx: &Lx) -> bool {
+    lx.is_external_tab() && (!lx.approvals.is_empty() || lx.ask.is_some())
+}
+
 /// 本页 toast 盒矩形（绝对屏幕坐标）；无 toast 或空间不足返回 None。
 ///
 /// 绘制（[`render`] 内的 `toast::draw`）与命中（点击关闭 / hover 冻结计时）共用它，
@@ -387,30 +395,38 @@ fn build_with_openclaw(
     // 后台任务面板打开时输入框已被替换：与 `build_chat` 同一条路径，
     // 否则会画出上下两条`─`和一个空占位，而面板本身不画——按键却全被
     // `apply_task_page_input` 吞掉，只剩一个死画面。
-    if let Some(page) = lx.task.as_ref() {
-        if let Some(rect) = lay.task_output {
-            match page.tab {
-                crate::app::state::TaskTab::Agents => {
-                    task::draw_agents_detail(&mut grid, rect, lx, cache);
-                }
-                crate::app::state::TaskTab::External => {
-                    task::external::draw_detail(&mut grid, rect, lx, cache);
-                }
-                crate::app::state::TaskTab::Btw => {
-                    task::btw::draw_conversation(&mut grid, rect, lx, cache);
-                }
-                crate::app::state::TaskTab::Processes => {
-                    task::draw_output_container(&mut grid, rect, page);
-                }
+    if let Some(page) = lx.task.as_ref()
+        && let Some(rect) = lay.task_output
+    {
+        match page.tab {
+            crate::app::state::TaskTab::Agents => {
+                task::draw_agents_detail(&mut grid, rect, lx, cache);
+            }
+            crate::app::state::TaskTab::External => {
+                task::external::draw_detail(&mut grid, rect, lx, cache);
+            }
+            crate::app::state::TaskTab::Btw => {
+                task::btw::draw_conversation(&mut grid, rect, lx, cache);
+            }
+            crate::app::state::TaskTab::Processes => {
+                task::draw_output_container(&mut grid, rect, page);
             }
         }
+    }
+    if let Some(rect) = lay.ask {
+        cursor = ask::draw(
+            &mut grid,
+            rect,
+            area.height,
+            lx,
+            focused && !approval::visible(lx),
+        )
+        .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
+    } else if let Some(page) = lx.task.as_ref() {
         if let Some(rect) = lay.task_list {
             cursor = task::draw_list(&mut grid, rect, page, lx, focused)
                 .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         }
-    } else if let Some(rect) = lay.ask {
-        cursor = ask::draw(&mut grid, rect, area.height, lx, focused)
-            .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
     } else if let Some(input) = lay.input {
         cursor = input::draw(
             &mut grid,
@@ -498,30 +514,39 @@ fn build_chat(
     chat_bar::draw(&mut grid, lay.chat_bar, lx);
     let mut cursor = None;
     // 后台任务面板：输出容器占原消息列表位置，item 列表仍在原输入框位置。
-    if let Some(page) = lx.task.as_ref() {
-        if let Some(rect) = lay.task_output {
-            match page.tab {
-                crate::app::state::TaskTab::Agents => {
-                    task::draw_agents_detail(&mut grid, rect, lx, cache);
-                }
-                crate::app::state::TaskTab::External => {
-                    task::external::draw_detail(&mut grid, rect, lx, cache);
-                }
-                crate::app::state::TaskTab::Btw => {
-                    task::btw::draw_conversation(&mut grid, rect, lx, cache);
-                }
-                crate::app::state::TaskTab::Processes => {
-                    task::draw_output_container(&mut grid, rect, page);
-                }
+    // `TaskTab::External` 有挂起提问时，底部列表被 ask 面板就地替换，上方详情流保留。
+    if let Some(page) = lx.task.as_ref()
+        && let Some(rect) = lay.task_output
+    {
+        match page.tab {
+            crate::app::state::TaskTab::Agents => {
+                task::draw_agents_detail(&mut grid, rect, lx, cache);
+            }
+            crate::app::state::TaskTab::External => {
+                task::external::draw_detail(&mut grid, rect, lx, cache);
+            }
+            crate::app::state::TaskTab::Btw => {
+                task::btw::draw_conversation(&mut grid, rect, lx, cache);
+            }
+            crate::app::state::TaskTab::Processes => {
+                task::draw_output_container(&mut grid, rect, page);
             }
         }
+    }
+    if let Some(rect) = lay.ask {
+        cursor = ask::draw(
+            &mut grid,
+            rect,
+            area.height,
+            lx,
+            focused && !approval::visible(lx),
+        )
+        .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
+    } else if let Some(page) = lx.task.as_ref() {
         if let Some(rect) = lay.task_list {
             cursor = task::draw_list(&mut grid, rect, page, lx, focused)
                 .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         }
-    } else if let Some(rect) = lay.ask {
-        cursor = ask::draw(&mut grid, rect, area.height, lx, focused)
-            .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
     } else if let Some(input) = lay.input
         && lay.input_visible > 0
     {
@@ -651,14 +676,6 @@ pub fn task_agent_composer_rect(area: Rect, lx: &Lx) -> Option<Rect> {
     layout(area, lx)
         .task_list
         .and_then(|rect| task::agents::composer_rect(rect, lx))
-        .filter(|rect| rect.height > 0)
-}
-
-/// External 页签的 composer 矩形（输入浮层锚点/宽度同步）；不在编辑态返回 None。
-pub fn task_external_composer_rect(area: Rect, lx: &Lx) -> Option<Rect> {
-    layout(area, lx)
-        .task_list
-        .and_then(|rect| task::external::composer_rect(rect, lx))
         .filter(|rect| rect.height > 0)
 }
 

@@ -9,6 +9,7 @@ fn entry(session_id: &str, title: &str, updated_at_ms: i64) -> HistoryEntry {
         session_id: session_id.into(),
         title: title.into(),
         status: "active".into(),
+        entry_mode: Some("native".into()),
         updated_at_ms,
     }
 }

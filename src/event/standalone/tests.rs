@@ -198,6 +198,7 @@ fn ctrl_c_in_session_panel_copies_session_id_instead_of_arming_quit() {
                 session_id: "sess-copy-123".into(),
                 title: "Latest session".into(),
                 status: "active".into(),
+                entry_mode: Some("native".into()),
                 updated_at_ms: 1_000,
             }],
             loading: false,

@@ -1035,3 +1035,38 @@ fn disabled_stacked_row_renders_icon_label_and_tag_muted() {
     assert_eq!(buf[(tag_x, row0_y)].fg, muted_fg);
     assert!(buf[(tag_x, row0_y)].modifier.contains(Modifier::DIM));
 }
+
+#[test]
+fn inline_item_keeps_label_visible_when_double_tag_does_not_fit() {
+    // 窄窗格（18/20/22 列）：`[Hybrid] [5m ago]` 不能挤掉名称，宁可不画标签。
+    for width in [18u16, 20, 22] {
+        let area = Rect::new(0, 0, width, 6);
+        let mut buf = Buffer::empty(area);
+        let items = [CommandItem::Inline {
+            label: "Fix the auth flow",
+            preview: "",
+            tag: "[Hybrid] [5m ago]",
+        }];
+        let v = CommandPanelView {
+            items: &items,
+            active: 0,
+            anchor_row: 5,
+            width: Some(width),
+            borderless: true,
+            ..Default::default()
+        };
+        let lay = layout(area, &v).expect("panel layout");
+        render(area, &mut buf, &v).expect("panel renders");
+        let row = row_text(&buf, area, lay.content.y);
+        assert!(row.contains("Fix"), "width {width}: 名称必须可见：{row:?}");
+        assert!(
+            !row.contains("Hybrid"),
+            "width {width}: 放不下的标签必须隐藏：{row:?}"
+        );
+        assert_ne!(
+            row.trim(),
+            text::CURRENT_ITEM_MARKER,
+            "width {width}: 不能只剩一个 ❯：{row:?}"
+        );
+    }
+}

@@ -9,6 +9,8 @@ pub struct HistoryEntry {
     pub title: String,
     /// `active` / `closed`。
     pub status: String,
+    /// 本地会话入口模式（`native` / `hybrid`）；AI Web / Automation 远端会话为 None。
+    pub entry_mode: Option<String>,
     pub updated_at_ms: i64,
 }
 
@@ -22,6 +24,24 @@ impl HistoryEntry {
     /// 未来时间戳（时钟回拨）按 `just now` 处理，不显示负数。
     pub fn time_label(&self, now_ms: i64) -> String {
         relative_time_label(self.updated_at_ms, now_ms)
+    }
+
+    /// 本地会话模式标签（`Native` / `Hybrid`）；远端会话返回 None。
+    pub fn mode_label(&self) -> Option<&'static str> {
+        match self.entry_mode.as_deref() {
+            Some("hybrid") => Some(crate::ui::text::LX_ENTRY_HYBRID),
+            Some("native") => Some(crate::ui::text::LX_ENTRY_NATIVE),
+            _ => None,
+        }
+    }
+
+    /// `/resume` 右端标签：本地会话展示 `[Hybrid] [5m ago]` / `[Native] [5m ago]`，远端维持 `5m ago`（外层包 `[5m ago]`）。
+    pub fn tag_label(&self, now_ms: i64) -> String {
+        let time = self.time_label(now_ms);
+        match self.mode_label() {
+            Some(mode) => format!("[{mode}] [{time}]"),
+            None => time,
+        }
     }
 }
 
@@ -101,7 +121,9 @@ impl HistoryPanel {
             .iter()
             .enumerate()
             .filter_map(|(index, entry)| {
-                best_score(&[&entry.title, &entry.session_id], &query).map(|score| (score, index))
+                let mode = entry.mode_label().unwrap_or("");
+                best_score(&[&entry.title, &entry.session_id, mode], &query)
+                    .map(|score| (score, index))
             })
             .collect();
         scored.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));

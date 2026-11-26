@@ -734,6 +734,9 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::CancelChatStream { .. }
             | Effect::AnswerAsk { .. }
             | Effect::AnswerApproval { .. }
+            | Effect::AnswerExternalApproval { .. }
+            | Effect::AnswerExternalUrl { .. }
+            | Effect::CancelExternalAsk { .. }
             | Effect::Btw(_)
             // 进程效应与网络效应同一处置：持久化泵不碰，交给事件层。
             | Effect::ListSessionProcesses { .. }

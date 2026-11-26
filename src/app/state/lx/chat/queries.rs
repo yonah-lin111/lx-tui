@@ -29,7 +29,6 @@ pub fn is_summary_collapsible_tool_name(name: &str) -> bool {
             | "list_agents"
             | "cancel_agent_input"
             | "hybrid_agent"
-            | "external_tool"
     )
 }
 

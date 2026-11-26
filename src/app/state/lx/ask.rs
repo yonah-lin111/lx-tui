@@ -8,6 +8,8 @@
 
 use crate::chat::tools::ask::{AskQuestion, MAX_ASK_CUSTOM_BYTES};
 
+mod queue;
+
 use super::{Lx, LxRow, RequestKey};
 
 /// 鼠标在 ask 面板上的命中（几何由渲染层 `layout()` 提供，事件层不重算）。
@@ -37,7 +39,11 @@ pub struct AskState {
     /// 归属键（作答 Effect 与归属校验用）。
     pub key: RequestKey,
     pub call_id: String,
+    /// 提问来源头（外部实例为 `provider · title`，主 Agent 为 `None`）。
+    pub source: Option<String>,
     pub questions: Vec<AskQuestion>,
+    /// 每题是否必填（与 `questions` 等长；原生 `ask_user` 全 `true`，外部 Schema 按 `required` 映射）。
+    pub required: Vec<bool>,
     pub current: usize,
     /// 提问挂起开始的毫秒时间戳：结束时把用户作答耗时从本轮耗时里剔除。
     pub started_at_ms: i64,
@@ -77,19 +83,24 @@ impl AskState {
     pub const MAX_OTHER_EDIT_ROWS: usize = 3;
 
     /// 以题目列表构造面板；每题初始高亮第 0 行、无勾选、无手写。
+    ///
+    /// 单题 0 选项（纯自由文本）直接进入编辑态：用户无需先按 `Enter` 命中 `Other...`。
     pub fn new(key: RequestKey, call_id: String, questions: Vec<AskQuestion>) -> Self {
         let count = questions.len();
+        let editing = Self::starts_in_edit(&questions, 0);
         Self {
             key,
             call_id,
+            source: None,
             questions,
+            required: vec![true; count],
             current: 0,
             started_at_ms: crate::db::now_ms(),
             highlight: vec![0; count],
             selected: vec![Vec::new(); count],
             custom: (0..count).map(|_| AskEditor::new()).collect(),
             custom_on: vec![false; count],
-            editing: false,
+            editing,
             confirm: false,
             list_scroll: 0,
             list_total: 0,
@@ -99,19 +110,66 @@ impl AskState {
         }
     }
 
+    /// 附带来源头（外部实例 `provider · title`）。
+    pub fn with_source(mut self, source: impl Into<String>) -> Self {
+        self.source = Some(source.into());
+        self
+    }
+
+    /// 按 Schema `required` 设置每题是否必填（长度不足补 `true`，多余截断）。
+    pub fn with_required(mut self, mut required: Vec<bool>) -> Self {
+        required.resize(self.questions.len(), true);
+        self.required = required;
+        self
+    }
+
+    /// 指定题是否为必填（越界默认 `true`）。
+    pub fn is_required(&self, index: usize) -> bool {
+        self.required.get(index).copied().unwrap_or(true)
+    }
+
+    /// 该题是否为纯自由文本（0 选项）：进入即编辑，回车即提交。
+    fn starts_in_edit(questions: &[AskQuestion], index: usize) -> bool {
+        questions
+            .get(index)
+            .is_some_and(|question| question.options.is_empty())
+    }
+
     /// 当前题。
     pub fn question(&self) -> Option<&AskQuestion> {
         self.questions.get(self.current)
     }
 
-    /// 唯一一题且为单选：没有 tab 栏、没有 `Submit` 汇总，选中即提交。
-    pub fn is_single_select_only(&self) -> bool {
-        self.questions.len() == 1 && self.questions.first().is_some_and(|q| !q.multi_select)
+    /// 唯一一题且非多选：没有 tab 栏、没有 `Submit` 汇总。
+    fn single_question_without_tabs(&self) -> bool {
+        self.questions.len() == 1
+            && self
+                .questions
+                .first()
+                .is_some_and(|question| !question.multi_select)
     }
 
-    /// 是否停在 `Submit` 汇总 tab（单题单选永远不是）。
+    /// 唯一一题且为单选：选中即提交（0 选项的纯自由文本不算单选）。
+    pub fn is_single_select_only(&self) -> bool {
+        self.single_question_without_tabs()
+            && self
+                .questions
+                .first()
+                .is_some_and(|question| !question.options.is_empty())
+    }
+
+    /// 唯一一题且为纯自由文本（0 选项）：进入即编辑，回车提交。
+    pub fn is_single_free_text(&self) -> bool {
+        self.single_question_without_tabs()
+            && self
+                .questions
+                .first()
+                .is_some_and(|question| question.options.is_empty())
+    }
+
+    /// 是否停在 `Submit` 汇总 tab（单题无 tab，永远不是）。
     pub fn is_confirm(&self) -> bool {
-        !self.is_single_select_only() && self.confirm
+        !self.single_question_without_tabs() && self.confirm
     }
 
     /// 当前题可被 `↑`/`↓` 高亮的逻辑条目数：选项 + 「其他」。
@@ -260,23 +318,41 @@ impl AskState {
 
     /// 提交手写文本并退出编辑：非空即计入答案；空文本视为未作答。
     ///
+    /// 0 选项题按必填/可选区分：必填空确认保持编辑态并返回 `false`；可选空确认
+    /// 清空手写开关、退出编辑并返回 `true` 以便直接提交或前进。
     /// 单选下提交手写答案会清空该题勾选（保证「单选 = 一个答案」）。
     pub fn commit_edit(&mut self) -> bool {
         if !self.editing {
             return false;
         }
-        self.editing = false;
         let current = self.current;
-        if let Some(editor) = self.custom.get_mut(current) {
-            editor.clear_text_selection();
-        }
+        let zero_options = self
+            .question()
+            .is_some_and(|question| question.options.is_empty());
         let text = self
             .custom
             .get(current)
             .map(|editor| editor.text().trim().to_string())
             .unwrap_or_default();
+        if text.is_empty() && zero_options && self.is_required(current) {
+            self.custom_on[current] = false;
+            return false;
+        }
+        self.editing = false;
+        if let Some(editor) = self.custom.get_mut(current) {
+            editor.clear_text_selection();
+        }
         if text.is_empty() {
             self.custom_on[current] = false;
+            if zero_options && !self.is_required(current) {
+                if self
+                    .question()
+                    .is_some_and(|question| !question.multi_select)
+                {
+                    self.selected[current].clear();
+                }
+                return true;
+            }
             return false;
         }
         self.custom_on[current] = true;
@@ -297,9 +373,9 @@ impl AskState {
         std::mem::replace(&mut self.editing, false)
     }
 
-    /// tab 总数：单题单选没有 tab（恒 1），其余为「题目数 + Submit 汇总」。
+    /// tab 总数：单题无 tab（恒 1），其余为「题目数 + Submit 汇总」。
     pub fn tab_len(&self) -> usize {
-        if self.is_single_select_only() {
+        if self.single_question_without_tabs() {
             1
         } else {
             self.questions.len().saturating_add(1)
@@ -311,17 +387,18 @@ impl AskState {
         !self.answers_at(index).is_empty()
     }
 
-    /// 是否全部题目都已作答（提交汇总的放行条件）。
+    /// 是否全部必填题目都已作答（提交汇总的放行条件）。
     pub fn all_answered(&self) -> bool {
-        (0..self.questions.len()).all(|index| self.answered(index))
+        (0..self.questions.len()).all(|index| !self.is_required(index) || self.answered(index))
     }
 
     /// 切到指定 tab；题目越界钳到末题，`questions.len()` 是 `Submit` 汇总。
     ///
-    /// 与 `opencode` 的 `selectTab` 一致：切 tab 一律退出编辑、清滚动视口，
-    /// 并恢复该题的高亮（否则回车会默认选中第 1 项、悄悄覆盖用户之前的选择）。
+    /// 与 `opencode` 的 `selectTab` 一致：切 tab 一律清滚动视口，并恢复该题的高亮
+    /// （否则回车会默认选中第 1 项、悄悄覆盖用户之前的选择）。落在 0 选项的纯自由
+    /// 文本题上时自动进入编辑态，用户可直接键入。
     pub fn goto_tab(&mut self, index: usize) -> bool {
-        if !self.is_single_select_only() && index >= self.questions.len() {
+        if !self.single_question_without_tabs() && index >= self.questions.len() {
             if self.confirm {
                 return false;
             }
@@ -342,7 +419,7 @@ impl AskState {
         }
         self.current = index;
         self.confirm = false;
-        self.editing = false;
+        self.editing = Self::starts_in_edit(&self.questions, index);
         self.viewport = None;
         self.restore_highlight();
         true
@@ -367,9 +444,9 @@ impl AskState {
 
     /// 前进一个 tab：题目 → 下一题 → `Submit` 汇总 → 回到第 1 题（循环）。
     ///
-    /// 单题单选没有 tab 可切，返回 false。
+    /// 单题（单选 / 纯自由文本）没有 tab 可切，返回 false。
     pub fn next_step(&mut self) -> bool {
-        if self.is_single_select_only() {
+        if self.single_question_without_tabs() {
             return false;
         }
         if self.is_confirm() {
@@ -384,7 +461,7 @@ impl AskState {
 
     /// 后退一个 tab：`Submit` 汇总 → 末题 → 上一题 → `Submit` 汇总（循环）。
     pub fn prev_step(&mut self) -> bool {
-        if self.is_single_select_only() {
+        if self.single_question_without_tabs() {
             return false;
         }
         if self.is_confirm() {

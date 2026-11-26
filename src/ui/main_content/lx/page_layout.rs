@@ -117,8 +117,9 @@ pub(super) fn layout_with_openclaw(
     let content_x = area.x + margin;
     let content_w = area.width.saturating_sub(margin.saturating_mul(2));
 
-    let ask_active = lx.ask.is_some();
-    let hides_bottom_bar = ask_active && lx.task.is_none();
+    let external_ask = lx.is_external_tab() && lx.ask.is_some();
+    let ask_active = lx.ask.is_some() && (lx.task.is_none() || external_ask);
+    let hides_bottom_bar = ask_active;
     let min_height = if hides_bottom_bar {
         INPUT_MIN_BOX + 1
     } else {
@@ -139,7 +140,13 @@ pub(super) fn layout_with_openclaw(
     };
     let (box_h, visible, scroll) = if lx.task.is_some() {
         let max_task = bottom_anchor.saturating_sub(area.y);
-        (task::task_panel_height(lx).min(max_task), 0, 0)
+        // External 页有挂起提问时就地接管底部列表：高度按 ask 面板算，上方详情继续可见。
+        let desired = if external_ask {
+            ask::height(area.height, content_w, lx)
+        } else {
+            task::task_panel_height(lx)
+        };
+        (desired.min(max_task), 0, 0)
     } else if ask_active {
         (ask::height(area.height, content_w, lx), 0, 0)
     } else {
@@ -161,7 +168,7 @@ pub(super) fn layout_with_openclaw(
 
     let mut out = Layout::empty(false);
     out.bottom_bar = bottom_bar;
-    if lx.task.is_none() {
+    if lx.task.is_none() || external_ask {
         if ask_active {
             out.ask = Some(input);
         } else {

@@ -295,7 +295,7 @@ pub fn new_openclaw_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.openclaw.active_run_id = None;
     target.lx.compact.reset();
     target.lx.clear_rewind();
-    target.lx.ask = None;
+    target.lx.clear_all_asks();
     target.lx.approvals.clear();
     target.lx.slash = None;
     crate::app::update::clear_lx_selection_for(state, pane);

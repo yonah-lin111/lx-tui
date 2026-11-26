@@ -17,6 +17,29 @@ use super::{
 /// `Stacked` 条目在显示右侧 `[tag]` 时为名称保留的最小列宽，不足则隐藏标签保名称。
 const STACKED_MIN_NAME_WIDTH: usize = 4;
 
+/// `Inline` 条目在显示右侧 `[tag]` 时为名称保留的最小列宽，不足则隐藏标签保名称。
+const INLINE_MIN_LABEL_WIDTH: usize = 4;
+
+/// 格式化右端标签：已带方括号（含多标签如 `[Hybrid] [5m ago]`）原样输出，否则包裹一层 `[...]`。
+pub(super) fn format_tag(tag: &str) -> String {
+    if tag.starts_with('[') && tag.ends_with(']') {
+        tag.to_string()
+    } else {
+        format!("[{tag}]")
+    }
+}
+
+/// 右端标签显示列宽（空串为 0）。
+pub(super) fn tag_display_width(tag: &str) -> usize {
+    if tag.is_empty() {
+        0
+    } else if tag.starts_with('[') && tag.ends_with(']') {
+        tag.width()
+    } else {
+        tag.width() + 2
+    }
+}
+
 /// `TreeRow` 纵向卡片条目的内容显示宽度（不含外侧 `marker`）；非 `TreeRow` 返回 `None`。
 pub(super) fn tree_row_width(item: &CommandItem<'_>) -> Option<usize> {
     let CommandItem::TreeRow {
@@ -172,7 +195,11 @@ fn render_item(
             tag,
         } => {
             let available = usize::from(inner.width);
-            let tag_label = (!tag.is_empty()).then(|| format!("[{tag}]"));
+            // 标签只在前导 + 标记 + 最小名称列 + 间距 + 标签全部放得下时才显示：
+            // 窄窗格里宁可丢掉 `[Hybrid] [5m ago]`，也不能把名称截成空串、只剩一个 `❯`。
+            let tag_label = (!tag.is_empty()).then(|| format_tag(tag)).filter(|tag| {
+                available >= lead + marker + INLINE_MIN_LABEL_WIDTH + COLUMN_GAP + tag.width()
+            });
             let tag_width = tag_label.as_ref().map_or(0, |t| t.width());
             let max_label_width = if tag_width > 0 {
                 available.saturating_sub(lead + marker + tag_width + 1)
@@ -267,7 +294,7 @@ fn render_item(
                 let available = usize::from(inner.width);
                 let prefix_w: usize = spans.iter().map(|span| span.content.width()).sum();
                 let avail = available.saturating_sub(prefix_w);
-                let tag_label = format!("[{tag}]");
+                let tag_label = format_tag(tag);
                 let tag_w = tag_label.width();
                 if avail >= STACKED_MIN_NAME_WIDTH + 1 + tag_w {
                     let max_label_w = avail.saturating_sub(tag_w + 1);

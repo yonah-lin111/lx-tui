@@ -83,7 +83,7 @@ pub(super) fn tool_signature(
             hash.write_usize(view.images_omitted);
         }
         Some(ToolDetailView::External(view)) => {
-            hash.write_u8(9);
+            hash.write_u8(12);
             hash.write_str(&view.title);
             hash.write_str(view.kind.as_deref().unwrap_or(""));
             hash.write_str(&view.status);
@@ -226,11 +226,13 @@ pub(super) fn tool_signature(
             hash.write_str(view.cwd.as_deref().unwrap_or(""));
             hash.write_str(view.model.as_deref().unwrap_or(""));
             hash.write_str(view.status.as_deref().unwrap_or(""));
-            hash.write_str(view.live_activity.as_deref().unwrap_or(""));
             hash.write_usize(view.targets.len());
             for target in &view.targets {
                 hash.write_str(target);
             }
+            hash.write_u8(u8::from(view.all));
+            hash.write_str(view.mode.as_str());
+            hash.write_u64(view.timeout_ms.unwrap_or(0));
             hash.write_u8(u8::from(view.timed_out));
             hash.write_usize(view.agents.len());
             for agent in &view.agents {
@@ -238,7 +240,6 @@ pub(super) fn tool_signature(
                 hash.write_str(&agent.provider);
                 hash.write_str(&agent.title);
                 hash.write_str(&agent.status);
-                hash.write_str(agent.live_activity.as_deref().unwrap_or(""));
                 hash.write_str(agent.report.as_deref().unwrap_or(""));
                 hash.write_str(agent.error.as_deref().unwrap_or(""));
             }

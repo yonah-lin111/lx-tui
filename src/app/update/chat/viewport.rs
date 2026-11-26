@@ -257,7 +257,7 @@ pub fn resolve_task_output_visible(
     changed
 }
 
-/// 每轮把 External 详情总行数与 composer 尺寸落状态（绘制前写）。
+/// 每轮把 External 详情总行数与动画帧落状态（绘制前写）。
 pub(crate) fn resolve_task_external_visible(
     state: &mut AppState,
     rects: &[(PaneId, ratatui::layout::Rect)],
@@ -266,21 +266,6 @@ pub(crate) fn resolve_task_external_visible(
     let mut changed = false;
     for (pane, rect) in rects {
         let inner = state.pane_inner(*rect);
-        let composer = state
-            .pane_anywhere(*pane)
-            .filter(|target| target.view == crate::app::state::PaneView::Lx)
-            .filter(|target| target.lx.is_external_tab())
-            .and_then(|target| {
-                crate::ui::main_content::lx::task_external_composer_rect(inner, &target.lx)
-            });
-        if let Some(composer) = composer
-            && let Some(target) = state.pane_mut_anywhere(*pane)
-            && let Some(composer_state) = target.lx.external_composer.as_mut()
-        {
-            let width = composer.width.saturating_sub(3).max(1);
-            let rows = composer.height.saturating_sub(2).max(1);
-            composer_state.editor_mut().resize(width, rows);
-        }
         let frame = state
             .pane_anywhere(*pane)
             .map_or(0, |target| target.lx.chat.loading_frame);

@@ -43,7 +43,10 @@ pub(crate) use history::HistoryMove;
 pub use shell::LxInputMode;
 
 pub use agent::{AgentsState, MAX_RESIDENT_SUBAGENT_CHATS, SubagentReportView, SubagentRun};
-pub use approval::{ApprovalAction, ApprovalOption, ApprovalState};
+pub use approval::{
+    ApprovalAction, ApprovalOption, ApprovalState, ExternalApprovalKind, ExternalApprovalOption,
+    ExternalUrlDecision,
+};
 pub use ask::{AskEditor, AskHit, AskState, AskWheelZone};
 pub use btw::{BtwTargetView, BtwThreadState, LxBtw};
 pub use chat::SHELL_SLOT;
@@ -66,7 +69,8 @@ pub use detail::{
     DetailRewindExecution, DetailRewindKind, DetailRewindPlan, DetailRewindState, DetailTarget,
 };
 pub use hybrid::{
-    ExternalAgentMentionEntry, ExternalAgentRunView, ExternalAgentsState, external_chat,
+    ExternalAgentMentionEntry, ExternalAgentRunView, ExternalAgentsState, ExternalWaitingKind,
+    external_chat,
 };
 pub use mcp::{McpCatalogEntry, McpPanel, McpPanelEntry, McpRuntimeState, McpServerState};
 pub use mention::{
@@ -119,6 +123,16 @@ impl LxEntry {
         LxEntry::AiWeb,
     ];
 
+    /// 首页 `Tab` 循环切换到下一个模式（`Native → Hybrid → Automation → AiWeb → Native`）。
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Native => Self::Hybrid,
+            Self::Hybrid => Self::Automation,
+            Self::Automation => Self::AiWeb,
+            Self::AiWeb => Self::Native,
+        }
+    }
+
     /// 是否使用本地 `lx` 对话与工具管线（`Native` 与 `Hybrid`）。
     pub const fn uses_local_chat(self) -> bool {
         matches!(self, Self::Native | Self::Hybrid)
@@ -155,7 +169,7 @@ pub struct StartupCounts {
 /// lx 页交互状态：选中入口、多行输入缓冲与 markdown 块命令面板；每个 lx 窗格各持一份。
 #[derive(Debug)]
 pub struct Lx {
-    /// 当前选中入口；仅鼠标点击切换，重启复位为 Native。
+    /// 当前选中入口；首页可由鼠标或 `Tab` 切换，`/resume` 按会话模式自动切换，重启复位为 Native。
     pub entry: LxEntry,
     /// AI Web 入口当前选中的目标站点。
     pub ai_web_site: AiWebSite,
@@ -207,10 +221,6 @@ pub struct Lx {
     pub agents: AgentsState,
     /// 本窗格会话管理的外部 ACP Agent 运行视图（仅 Hybrid 会话使用）。
     pub external_agents: ExternalAgentsState,
-    /// External 详情追问 composer（同一时间只编辑一个实例）。
-    pub external_composer: Option<DetailComposer>,
-    /// 当前 composer 对应的实例 ID；切换实例时清空旧草稿。
-    pub external_composer_agent: Option<String>,
     /// `@` External 二级模型选择后待派发的实时切换 `(agent_id, model)`。
     pub pending_external_model: Option<(String, String)>,
     /// 最新轮次撤销：待命、目标选择、动作面板与执行中。
@@ -231,6 +241,8 @@ pub struct Lx {
     pub task: Option<TaskPage>,
     /// 当前挂起的 ask 面板；`None` 表示输入框正常显示。
     pub ask: Option<AskState>,
+    /// 并发提问的 FIFO 待答队列（主 Agent 与多个外部实例同时提问时排队）。
+    pub ask_queue: std::collections::VecDeque<AskState>,
     /// 待处理的沙箱审批（FIFO，队首展示）。
     pub approvals: std::collections::VecDeque<ApprovalState>,
     /// 本会话的沙箱模式覆盖（None = 跟随全局默认）。
@@ -380,8 +392,6 @@ impl Lx {
             chat: LxChat::new(),
             agents: AgentsState::default(),
             external_agents: ExternalAgentsState::default(),
-            external_composer: None,
-            external_composer_agent: None,
             pending_external_model: None,
             rewind: LxRewind::default(),
             detail_rewind: DetailRewindState::default(),
@@ -392,6 +402,7 @@ impl Lx {
             toast: None,
             task: None,
             ask: None,
+            ask_queue: std::collections::VecDeque::new(),
             approvals: std::collections::VecDeque::new(),
             sandbox_mode: None,
             sandbox_exact_rules: Vec::new(),
@@ -452,11 +463,6 @@ impl Lx {
     /// 清空外部 ACP Agent 展示态（会话切换/新建/切入口时随会话一起复位）。
     pub fn clear_external_agents(&mut self) {
         self.external_agents.clear();
-        self.external_composer = None;
-        self.external_composer_agent = None;
-        if let Some(page) = self.task.as_mut() {
-            page.external_edit = None;
-        }
         self.sync_mention_external_runs();
     }
 
@@ -563,11 +569,6 @@ impl Lx {
         {
             return composer.editor();
         }
-        if self.external_editing()
-            && let Some(composer) = self.external_composer.as_ref()
-        {
-            return composer.editor();
-        }
         self
     }
 
@@ -576,6 +577,19 @@ impl Lx {
         self.task
             .as_ref()
             .is_some_and(|page| page.tab == task::TaskTab::Btw)
+    }
+
+    /// 是否停留在 lx 首页（未绑定会话、无历史记录、非加载中且无任务/审批/ask 接管）。
+    pub fn is_home(&self) -> bool {
+        self.chat.session_id.is_none()
+            && self.chat.messages.is_empty()
+            && self.chat.notices.is_empty()
+            && self.compact.checkpoints.is_empty()
+            && !self.compact.is_running()
+            && !self.chat.loading_session
+            && self.task.is_none()
+            && self.approvals.is_empty()
+            && self.ask.is_none()
     }
 
     /// 后台面板当前是否停在 Agents 标签页。
@@ -606,23 +620,6 @@ impl Lx {
                 .is_some_and(|page| page.agent_edit.is_some())
     }
 
-    /// External 页签是否处于编辑态。
-    pub fn external_editing(&self) -> bool {
-        self.is_external_tab()
-            && self
-                .task
-                .as_ref()
-                .is_some_and(|page| page.external_edit.is_some())
-    }
-
-    /// 当前正在编辑的外部实例 `agent_id`。
-    pub fn external_edit_id(&self) -> Option<&str> {
-        self.task
-            .as_ref()
-            .filter(|page| page.tab == task::TaskTab::External)
-            .and_then(|page| page.external_edit.as_deref())
-    }
-
     /// 当前正在编辑的 agent_id。
     pub fn agent_edit_id(&self) -> Option<&str> {
         self.task
@@ -641,11 +638,6 @@ impl Lx {
         if self.agents_editing()
             && let Some(agent_id) = self.agent_edit_id().map(str::to_string)
             && let Some(composer) = self.agents.composer_mut(&agent_id)
-        {
-            return f(composer.editor_mut());
-        }
-        if self.external_editing()
-            && let Some(composer) = self.external_composer.as_mut()
         {
             return f(composer.editor_mut());
         }

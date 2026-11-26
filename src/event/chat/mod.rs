@@ -415,12 +415,14 @@ pub fn pump_chat_streams(
                         | Effect::CancelChatStream { .. }
                         | Effect::AnswerAsk { .. }
                         | Effect::AnswerApproval { .. }
+                        | Effect::AnswerExternalApproval { .. }
+                        | Effect::AnswerExternalUrl { .. }
+                        | Effect::CancelExternalAsk { .. }
                         | Effect::Btw(_)
                         | Effect::OpenOpenClawSettings
                         | Effect::LoadExternalAgents { .. }
                         | Effect::StopExternalAgents { .. }
                         | Effect::CancelExternalAgents { .. }
-                        | Effect::SendExternalAgentPrompt { .. }
                         | Effect::SetExternalAgentModel { .. }
                 )
         })
@@ -442,12 +444,14 @@ pub fn pump_chat_streams(
                         | Effect::CancelChatStream { .. }
                         | Effect::AnswerAsk { .. }
                         | Effect::AnswerApproval { .. }
+                        | Effect::AnswerExternalApproval { .. }
+                        | Effect::AnswerExternalUrl { .. }
+                        | Effect::CancelExternalAsk { .. }
                         | Effect::Btw(_)
                         | Effect::OpenOpenClawSettings
                         | Effect::LoadExternalAgents { .. }
                         | Effect::StopExternalAgents { .. }
                         | Effect::CancelExternalAgents { .. }
-                        | Effect::SendExternalAgentPrompt { .. }
                         | Effect::SetExternalAgentModel { .. }
                 );
             !consumed
@@ -473,7 +477,13 @@ pub fn pump_chat_streams(
                 call_id,
                 answers,
             } => {
-                changed |= ask::answer(state, streams, &key, &call_id, answers);
+                if call_id.starts_with(hybrid::elicitation::EXTERNAL_ASK_PREFIX) {
+                    changed |= hybrid::elicitation::try_answer_external_ask(
+                        state, streams, key.pane, &call_id, &answers,
+                    );
+                } else {
+                    changed |= ask::answer(state, streams, &key, &call_id, answers);
+                }
             }
             Effect::AnswerApproval {
                 key,
@@ -481,6 +491,30 @@ pub fn pump_chat_streams(
                 decision,
             } => {
                 changed |= approval::answer(state, streams, persistence, &key, &call_id, decision);
+            }
+            Effect::AnswerExternalApproval {
+                key,
+                call_id,
+                option_id,
+                kind,
+            } => {
+                changed |= hybrid::permission::try_answer_external_approval_option(
+                    state, streams, key.pane, &call_id, &option_id, &kind,
+                );
+            }
+            Effect::AnswerExternalUrl {
+                key,
+                call_id,
+                decision,
+            } => {
+                changed |= hybrid::elicitation::try_answer_external_url(
+                    state, streams, key.pane, &call_id, decision,
+                );
+            }
+            Effect::CancelExternalAsk { key, call_id } => {
+                changed |= hybrid::elicitation::try_cancel_external_ask(
+                    state, streams, key.pane, &call_id,
+                );
             }
             Effect::Btw(effect) => {
                 changed |= btw::apply_effect(state, streams, persistence, sender, effect);
@@ -520,22 +554,6 @@ pub fn pump_chat_streams(
                     pane,
                     &session_id,
                     agent_id.as_deref(),
-                );
-            }
-            Effect::SendExternalAgentPrompt {
-                pane,
-                session_id,
-                agent_id,
-                text,
-            } => {
-                changed |= hybrid::handle_send_external_agent_prompt(
-                    state,
-                    streams,
-                    persistence,
-                    pane,
-                    &session_id,
-                    &agent_id,
-                    &text,
                 );
             }
             Effect::SetExternalAgentModel {

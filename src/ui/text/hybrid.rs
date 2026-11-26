@@ -22,26 +22,17 @@ pub const LX_TASK_TAB_EXTERNAL: &str = "External";
 pub const LX_TASK_EXTERNAL_EMPTY: &str = "no external agents in this session";
 pub const LX_TASK_EXTERNAL_NO_OUTPUT: &str = "Waiting for output...";
 pub const LX_TASK_HINTS_EXTERNAL: &str =
-    "[↑/↓] select  [tab] filter  [⇧↵] enter  [^d] stop  [←/→] tabs  [esc] close";
+    "[↑↓ select]  [tab filter]  [^d stop]  [←→ tabs]  [esc close]";
 pub const LX_TASK_HINTS_EXTERNAL_ITEMS: [super::Hint; 5] = [
-    super::hint("select", "↑/↓"),
-    super::hint("tab", "←/→"),
-    super::hint("model", "m"),
-    super::hint("stop", "x"),
-    super::hint("back", "esc"),
+    super::hint("select", "↑↓"),
+    super::hint("filter", "tab"),
+    super::hint("stop", "^d"),
+    super::hint("tabs", "←→"),
+    super::hint("close", "esc"),
 ];
-pub const LX_TASK_EXTERNAL_SEARCH_PLACEHOLDER: &str = "filter external agents";
+pub const LX_TASK_EXTERNAL_SEARCH_PLACEHOLDER: &str = "search external…";
 pub const LX_TASK_EXTERNAL_SEARCH_EMPTY: &str = "no matching external agents";
 pub const LX_TASK_EXTERNAL_FILTER_EMPTY: &str = "no external agents match this filter";
-pub const LX_TASK_EXTERNAL_INPUT_MARK: &str = "External";
-pub const LX_TASK_EXTERNAL_BUSY: &str = "External agent is still running";
-pub const LX_TASK_HINTS_EXTERNAL_EDIT: [super::Hint; 5] = [
-    super::hint("send", "↵"),
-    super::hint("newline", "⇧↵"),
-    super::hint("commands", "/"),
-    super::hint("stop", "^d"),
-    super::hint("back", "esc"),
-];
 pub const LX_TASK_SELECTED_EXTERNAL_NOT_RUNNING: &str = "Selected external agent is not active";
 
 /// Toast shown when stopping an external agent from `TaskPage::External`.
@@ -64,3 +55,55 @@ pub const VERB_TOOL_HYBRID_CLOSE: &str = "Close external";
 pub const VERB_TOOL_HYBRID_LIST: &str = "List external";
 pub const VERB_TOOL_HYBRID_GENERIC: &str = "External agent";
 pub const VERB_EXTERNAL_TOOL: &str = "External tool";
+
+/// External ACP `mode: "url"` confirmation options (three-way).
+pub const LX_EXTERNAL_URL_OPT_OPEN: &str = "Open in browser";
+pub const LX_EXTERNAL_URL_OPT_DECLINE: &str = "Decline";
+pub const LX_EXTERNAL_URL_OPT_CANCEL: &str = "Cancel";
+
+/// External approval / question panel context labels.
+pub const LX_EXTERNAL_APPROVAL_TITLE: &str = "External permission request";
+pub const LX_EXTERNAL_URL_TITLE: &str = "External link confirmation";
+pub const LX_EXTERNAL_APPROVAL_SOURCE_LABEL: &str = "Source:";
+pub const LX_EXTERNAL_APPROVAL_HOST_LABEL: &str = "Host:";
+pub const LX_EXTERNAL_APPROVAL_URL_LABEL: &str = "URL:";
+pub const LX_EXTERNAL_APPROVAL_MESSAGE_LABEL: &str = "Message:";
+pub const LX_EXTERNAL_APPROVAL_DESCRIPTION_LABEL: &str = "Description:";
+pub const LX_EXTERNAL_APPROVAL_DIFF_LABEL: &str = "Diff:";
+
+/// External native permission / URL confirmation footer hints.
+pub const LX_EXTERNAL_APPROVAL_FOOTER: &str = "↑↓ select · ↵ confirm · esc decline";
+pub const LX_EXTERNAL_URL_FOOTER: &str = "↑↓ select · ↵ confirm · esc cancel";
+
+/// External run status column marker while waiting for the user.
+pub const LX_EXTERNAL_WAITING: &str = "waiting";
+
+/// Chat bar activity label while external ACP agents keep running in the background.
+pub fn running_external_agents(count: usize) -> String {
+    match count {
+        0 | 1 => "Running 1 external agent...".to_string(),
+        count => format!("Running {count} external agents..."),
+    }
+}
+
+/// Chat bar activity label while subagents and external ACP agents run together.
+pub fn waiting_agents_with_external(count: usize) -> String {
+    format!("{} ({count} external)", super::chat::WAITING_AGENTS_LABEL)
+}
+
+/// Ask panel source header separator (`provider · title`) and queue counter suffix.
+pub const LX_EXTERNAL_SOURCE_SEPARATOR: &str = " · ";
+pub fn lx_external_from_source(source: &str) -> String {
+    format!("from {source}")
+}
+pub fn lx_external_ask_queued(count: usize) -> String {
+    format!("+{count} queued")
+}
+
+/// In-pane toast when an external agent waits on a background TaskTab (not taking input focus).
+pub fn lx_external_needs_approval(name: &str) -> String {
+    format!("{name} needs approval — press Esc or switch to External")
+}
+pub fn lx_external_needs_answer(name: &str) -> String {
+    format!("{name} needs your answer — press Esc or switch to External")
+}

@@ -123,17 +123,12 @@ pub(crate) fn input_rect(area: Rect, lx: &Lx) -> Option<Rect> {
                     .is_some()
         });
     }
-    if lx.external_editing() {
-        return lay
-            .task_list
-            .filter(|rect| rect.height > 0 && lx.external_composer.is_some());
-    }
     lay.input
 }
 
 /// lx 输入框文本区几何；`area` 为窗格内容区。
 pub(crate) fn input_geom(area: Rect, lx: &Lx) -> Option<InputGeom> {
-    if lx.btw_editing() || lx.agents_editing() || lx.external_editing() {
+    if lx.btw_editing() || lx.agents_editing() {
         let input = input_rect(area, lx)?;
         let editor = lx.active_editor();
         let rows = editor.visual_rows().len().max(1);
@@ -169,7 +164,7 @@ pub(crate) fn input_geom(area: Rect, lx: &Lx) -> Option<InputGeom> {
 
 /// lx 输入框滚动条几何；内容未溢出时为 None。
 pub(crate) fn input_scrollbar(area: Rect, lx: &Lx) -> Option<scrollbar::ScrollbarLayout> {
-    if lx.btw_editing() || lx.agents_editing() || lx.external_editing() {
+    if lx.btw_editing() || lx.agents_editing() {
         let input = input_rect(area, lx)?;
         let editor = lx.active_editor();
         let rows = editor.visual_rows().len().max(1);

@@ -415,3 +415,140 @@ fn sync_list_window_adjusts_editor_width_for_scrollbar() {
     assert!(ask.sync_list_window(0, 6, 6));
     assert_eq!(ask.editor().expect("editor").width(), 50);
 }
+
+fn state_with(call_id: &str, questions: Vec<AskQuestion>) -> AskState {
+    AskState::new(key(), call_id.into(), questions)
+}
+
+#[test]
+fn zero_option_single_question_starts_in_edit_mode_and_commits_text() {
+    let mut ask = state(vec![question("free", false, &[])]);
+    assert!(ask.editing, "0 选项题进入即编辑，无需先命中 Other");
+    assert!(!ask.is_single_select_only(), "0 选项不算单选");
+    assert!(ask.is_single_free_text());
+    assert_eq!(ask.tab_len(), 1, "单题纯自由文本没有 tab");
+    assert_eq!(ask.row_count(), 1);
+    assert_eq!(ask.other_row(), 0);
+    assert_eq!(ask.highlight[0], 0);
+    assert!(ask.editor().expect("editor").text().is_empty());
+
+    ask.editor_mut().expect("editor").insert_str("自由回答");
+    assert!(ask.commit_edit());
+    assert!(!ask.editing);
+    assert_eq!(ask.answers_at(0), vec!["自由回答".to_string()]);
+    assert!(ask.all_answered());
+}
+
+#[test]
+fn zero_option_question_auto_edits_when_navigated_to() {
+    let mut ask = state(vec![
+        question("a", false, &["A1"]),
+        question("free", false, &[]),
+    ]);
+    assert!(!ask.editing);
+    assert!(ask.next_step());
+    assert_eq!(ask.current, 1);
+    assert!(ask.editing, "切到 0 选项题自动进入编辑态");
+    // 回到有选项的题必须退出编辑态。
+    assert!(ask.prev_step());
+    assert_eq!(ask.current, 0);
+    assert!(!ask.editing);
+}
+
+#[test]
+fn source_header_defaults_to_none_and_carries_external_label() {
+    let plain = state(vec![question("q", false, &["A"])]);
+    assert_eq!(plain.source, None, "主 Agent 提问没有来源头");
+    let external = state(vec![question("q", false, &["A"])]).with_source("opencode · fix parser");
+    assert_eq!(external.source.as_deref(), Some("opencode · fix parser"));
+}
+
+#[test]
+fn ask_queue_is_fifo_and_promotes_after_pop_and_removal() {
+    let mut lx = Lx::new();
+    assert_eq!(lx.ask_total_count(), 0);
+    lx.push_ask(state_with("c1", vec![question("a", false, &["A"])]));
+    assert_eq!(lx.ask.as_ref().map(|ask| ask.call_id.as_str()), Some("c1"));
+    lx.push_ask(state_with("c2", vec![question("b", false, &["B"])]));
+    lx.push_ask(state_with("c3", vec![question("c", false, &["C"])]));
+    assert_eq!(lx.ask_total_count(), 3, "活动 + 排队总数");
+    assert_eq!(lx.ask_queue.len(), 2);
+
+    // 取走活动项后队首自动补位。
+    let popped = lx.pop_active_ask().expect("活动项");
+    assert_eq!(popped.call_id, "c1");
+    assert_eq!(lx.ask.as_ref().map(|ask| ask.call_id.as_str()), Some("c2"));
+
+    // 按前缀摘除队尾项不影响活动项。
+    let removed = lx.remove_asks_by_prefix("c3");
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].call_id, "c3");
+    assert_eq!(lx.ask_total_count(), 1);
+    assert_eq!(lx.ask.as_ref().map(|ask| ask.call_id.as_str()), Some("c2"));
+
+    // 摘除活动项时提升队首；没有排队项则活动槽清空。
+    lx.push_ask(state_with("c4", vec![question("d", false, &["D"])]));
+    let removed = lx.remove_asks_by_prefix("c2");
+    assert_eq!(removed.len(), 1);
+    assert_eq!(lx.ask.as_ref().map(|ask| ask.call_id.as_str()), Some("c4"));
+    lx.remove_asks_by_prefix("c4");
+    assert!(lx.ask.is_none());
+    assert_eq!(lx.ask_total_count(), 0);
+
+    // promote 只在活动槽为空时补位。
+    lx.push_ask(state_with("c5", vec![question("e", false, &["E"])]));
+    lx.push_ask(state_with("c6", vec![question("f", false, &["F"])]));
+    assert!(!lx.promote_next_ask(), "已有活动项不提升");
+    lx.ask = None;
+    assert!(lx.promote_next_ask());
+    assert_eq!(lx.ask.as_ref().map(|ask| ask.call_id.as_str()), Some("c6"));
+    assert!(!lx.promote_next_ask(), "队列已空");
+
+    lx.push_ask(state_with("c7", vec![question("g", false, &["G"])]));
+    lx.clear_all_asks();
+    assert!(lx.ask.is_none());
+    assert_eq!(lx.ask_total_count(), 0);
+}
+
+#[test]
+fn with_required_normalizes_length_and_all_answered_skips_optional_fields() {
+    let mut ask = state(vec![
+        question("opt", false, &["A"]),
+        question("req1", false, &["B"]),
+        question("req2", false, &["C"]),
+    ])
+    .with_required(vec![false, true]);
+    assert!(!ask.is_required(0));
+    assert!(ask.is_required(1));
+    assert!(ask.is_required(2), "缺省补 true");
+
+    // 截断多余长度。
+    let truncated = state(vec![question("only", false, &["A"])]).with_required(vec![false, true]);
+    assert_eq!(truncated.required, vec![false]);
+
+    // 跳过可选第 0 题，仅作答必填第 1/2 题即可提交。
+    assert!(!ask.all_answered());
+    ask.goto_tab(1);
+    ask.choose(0);
+    assert!(!ask.all_answered());
+    ask.goto_tab(2);
+    ask.choose(0);
+    assert!(ask.all_answered());
+}
+
+#[test]
+fn zero_option_commit_edit_keeps_required_editing_and_accepts_optional_empty() {
+    let mut required_ask = state(vec![question("free_req", false, &[])]);
+    assert!(required_ask.editing);
+    assert!(!required_ask.commit_edit());
+    assert!(required_ask.editing, "必填 0 选项题空确认必须保持编辑态");
+    assert!(!required_ask.custom_on[0]);
+
+    let mut optional_ask = state(vec![question("free_opt", false, &[])]).with_required(vec![false]);
+    assert!(optional_ask.editing);
+    assert!(optional_ask.commit_edit(), "可选 0 选项题空确认直接放行");
+    assert!(!optional_ask.editing);
+    assert!(!optional_ask.custom_on[0]);
+    assert!(optional_ask.answers_at(0).is_empty());
+    assert!(optional_ask.all_answered());
+}

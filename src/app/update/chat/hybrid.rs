@@ -64,7 +64,7 @@ pub fn refresh_external_cards(lx: &mut Lx) -> bool {
             };
             if matches!(
                 view.action.as_str(),
-                "spawn" | "send" | "resume" | "interrupt" | "close"
+                "spawn" | "send" | "resume" | "interrupt" | "close" | "set_model"
             ) && let Some(target_id) = view.agent_id.as_deref()
                 && let Some(run) = runs
                     .iter()
@@ -75,12 +75,16 @@ pub fn refresh_external_cards(lx: &mut Lx) -> bool {
                     view.status = Some(next_status.to_string());
                     changed = true;
                 }
-                if view.live_activity != run.live_activity {
-                    view.live_activity = run.live_activity.clone();
+                if view.provider.as_deref().unwrap_or("").is_empty() && !run.provider.is_empty() {
+                    view.provider = Some(run.provider.clone());
                     changed = true;
                 }
                 if view.title.as_deref().unwrap_or("").is_empty() && !run.title.is_empty() {
                     view.title = Some(run.title.clone());
+                    changed = true;
+                }
+                if view.model.is_none() && run.model.is_some() {
+                    view.model = run.model.clone();
                     changed = true;
                 }
                 if run.last_report.is_some() && view.report != run.last_report {
@@ -96,16 +100,26 @@ pub fn refresh_external_cards(lx: &mut Lx) -> bool {
             if view.action == "wait"
                 && matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
             {
-                if view.agents.is_empty() && !view.targets.is_empty() {
-                    let mut items = Vec::new();
-                    for target_id in &view.targets {
-                        if let Some(run) = runs
+                if view.agents.is_empty() {
+                    let items: Vec<ExternalAgentItemView> = if !view.targets.is_empty() {
+                        view.targets
                             .iter()
-                            .find(|run| run.agent_id == *target_id || run.short_id() == *target_id)
-                        {
-                            items.push(item_view_from_run(run));
-                        }
-                    }
+                            .filter_map(|target_id| {
+                                runs.iter()
+                                    .find(|run| {
+                                        run.agent_id == *target_id || run.short_id() == *target_id
+                                    })
+                                    .map(item_view_from_run)
+                            })
+                            .collect()
+                    } else if view.all {
+                        runs.iter()
+                            .filter(|run| run.is_active())
+                            .map(item_view_from_run)
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                     if !items.is_empty() {
                         view.agents = items;
                         changed = true;
@@ -554,289 +568,13 @@ fn cycle_external_filter(state: &mut AppState, pane: PaneId) -> bool {
     true
 }
 
-/// 进入 External 追问编辑态；仅活跃实例可发送。
-pub fn enter_external_edit(state: &mut AppState, pane: PaneId) -> bool {
-    let agent_id = {
-        let Some(target) = state.pane_anywhere(pane) else {
-            return false;
-        };
-        let Some(run) = target
-            .lx
-            .task
-            .as_ref()
-            .and_then(|page| page.selected_external(&target.lx.external_agents))
-        else {
-            return false;
-        };
-        if !run.is_active() {
-            crate::app::update::show_lx_toast(
-                state,
-                pane,
-                Toast::new(
-                    ToastKind::Default,
-                    text::LX_TASK_SELECTED_EXTERNAL_NOT_RUNNING,
-                    Some(pane),
-                    std::time::Instant::now(),
-                ),
-            );
-            return false;
-        }
-        run.agent_id.clone()
-    };
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
-    };
-    target.lx.external_agents.selected_id = Some(agent_id.clone());
-    if target.lx.external_composer.is_none()
-        || target.lx.external_composer_agent.as_deref() != Some(agent_id.as_str())
-    {
-        target.lx.external_composer = Some(crate::app::state::lx::DetailComposer::new_agent());
-        target.lx.external_composer_agent = Some(agent_id.clone());
-    }
-    if let Some(page) = target.lx.task.as_mut() {
-        page.external_edit = Some(agent_id);
-    }
-    crate::app::update::clear_lx_selection_for(state, pane);
-    true
-}
-
-/// 退出 External 追问编辑态。
-pub fn leave_external_edit(state: &mut AppState, pane: PaneId) -> bool {
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
-    };
-    let left = target
-        .lx
-        .task
-        .as_mut()
-        .is_some_and(|page| page.external_edit.take().is_some());
-    if left && let Some(composer) = target.lx.external_composer.as_mut() {
-        composer.editor_mut().slash = None;
-    }
-    left
-}
-
-/// 提交 External 追问：成功后清空草稿但留在编辑态。
-pub fn submit_external_edit(state: &mut AppState, pane: PaneId) -> bool {
-    let (agent_id, text, running, active, session_id) = {
-        let Some(target) = state.pane_anywhere(pane) else {
-            return false;
-        };
-        let Some(page) = target.lx.task.as_ref() else {
-            return false;
-        };
-        let Some(agent_id) = page.external_edit.clone() else {
-            return false;
-        };
-        let text = target
-            .lx
-            .external_composer
-            .as_ref()
-            .map(|composer| composer.text().trim().to_string())
-            .unwrap_or_default();
-        let active = target
-            .lx
-            .external_agents
-            .by_agent(&agent_id)
-            .is_some_and(|run| run.is_active());
-        let running = target
-            .lx
-            .external_agents
-            .by_agent(&agent_id)
-            .is_some_and(|run| run.is_running());
-        (
-            agent_id,
-            text,
-            running,
-            active,
-            target.lx.chat.session_id.clone(),
-        )
-    };
-    if text.is_empty() {
-        return true;
-    }
-    if !active {
-        crate::app::update::show_lx_toast(
-            state,
-            pane,
-            Toast::new(
-                ToastKind::Default,
-                text::LX_TASK_SELECTED_EXTERNAL_NOT_RUNNING,
-                Some(pane),
-                std::time::Instant::now(),
-            ),
-        );
-        return true;
-    }
-    if running {
-        crate::app::update::show_lx_toast(
-            state,
-            pane,
-            Toast::new(
-                ToastKind::Default,
-                text::LX_TASK_EXTERNAL_BUSY,
-                Some(pane),
-                std::time::Instant::now(),
-            ),
-        );
-        return true;
-    }
-    let Some(session_id) = session_id else {
-        return false;
-    };
-    state.effects.push(Effect::SendExternalAgentPrompt {
-        pane,
-        session_id,
-        agent_id: agent_id.clone(),
-        text,
-    });
-    if let Some(target) = state.pane_mut_anywhere(pane) {
-        if let Some(composer) = target.lx.external_composer.as_mut() {
-            composer.clear();
-        }
-        if let Some(page) = target.lx.task.as_mut() {
-            page.external_follow = true;
-            page.external_scroll = 0;
-        }
-    }
-    true
-}
-
-/// External composer 的 `@` 面板路由（与 Agents 追问同款）。
-fn apply_external_mention_input(
-    state: &mut AppState,
-    pane: PaneId,
-    command: crate::app::actions::LxInput,
-) -> bool {
-    use crate::app::actions::LxInput;
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
-    };
-    let Some(composer) = target.lx.external_composer.as_mut() else {
-        return false;
-    };
-    let editor = composer.editor_mut();
-    if editor.mention_visible() {
-        match command {
-            LxInput::Left => {
-                editor.mention_switch_tab(-1);
-                return true;
-            }
-            LxInput::Right => {
-                editor.mention_switch_tab(1);
-                return true;
-            }
-            LxInput::Escape => {
-                editor.mention_escape();
-                return true;
-            }
-            LxInput::EnterFolder => {
-                let before = editor.revision();
-                if !editor.mention_enter_folder() {
-                    super::super::pane::apply_editor_edit(editor, command);
-                }
-                if editor.revision() != before {
-                    editor.end_history_browse();
-                }
-                return true;
-            }
-            _ => {}
-        }
-    }
-    if editor.mention_open() {
-        match command {
-            LxInput::Up => {
-                editor.mention_move(-1);
-                return true;
-            }
-            LxInput::Down => {
-                editor.mention_move(1);
-                return true;
-            }
-            LxInput::Tab | LxInput::Enter => {
-                if editor.mention_confirm() {
-                    editor.end_history_browse();
-                }
-                return true;
-            }
-            _ => {}
-        }
-    }
-    if editor.mention_visible() {
-        match command {
-            LxInput::Enter | LxInput::Tab => return true,
-            _ => {
-                let before = editor.revision();
-                if super::super::pane::apply_editor_edit(editor, command) {
-                    if editor.revision() != before {
-                        editor.end_history_browse();
-                    }
-                    return true;
-                }
-                return false;
-            }
-        }
-    }
-    false
-}
-
-/// `TaskTab::External` 编辑态键盘路由：`/` 面板优先，Enter 发送，Esc 返回列表。
-fn apply_external_edit_input(
-    state: &mut AppState,
-    pane: PaneId,
-    command: crate::app::actions::LxInput,
-) -> bool {
-    use crate::app::actions::LxInput;
-    if super::super::chat::composer::apply_slash_input(state, pane, command) {
-        return true;
-    }
-    if apply_external_mention_input(state, pane, command) {
-        return true;
-    }
-    match command {
-        LxInput::Escape => {
-            leave_external_edit(state, pane);
-            true
-        }
-        LxInput::Enter => submit_external_edit(state, pane),
-        _ => {
-            let changed = {
-                let Some(target) = state.pane_mut_anywhere(pane) else {
-                    return false;
-                };
-                let Some(composer) = target.lx.external_composer.as_mut() else {
-                    return false;
-                };
-                let editor = composer.editor_mut();
-                let before = editor.revision();
-                let handled = super::super::pane::apply_editor_edit(editor, command);
-                if editor.revision() != before {
-                    editor.end_history_browse();
-                }
-                handled
-            };
-            if changed {
-                super::super::chat::refresh_slash_panel(state, pane);
-            }
-            changed
-        }
-    }
-}
-
-/// `TaskTab::External` 键盘路由：搜索优先、`Tab` 切筛选、`⇧↵` 进入追问、`^d` 停止、`Esc` 清搜索/返回。
+/// `TaskTab::External` 键盘路由：搜索优先、`Tab` 切筛选、`^d` 停止、`Esc` 清搜索/返回。
 pub(crate) fn apply_external_list_input(
     state: &mut AppState,
     pane: PaneId,
     command: crate::app::actions::LxInput,
 ) {
     use crate::app::actions::LxInput;
-    let editing = state
-        .pane_anywhere(pane)
-        .is_some_and(|target| target.lx.external_editing());
-    if editing {
-        apply_external_edit_input(state, pane, command);
-        return;
-    }
     match command {
         LxInput::Char(_)
         | LxInput::Backspace
@@ -898,10 +636,7 @@ pub(crate) fn apply_external_list_input(
                 crate::app::update::clear_lx_selection_for(state, pane);
             }
         }
-        LxInput::EnterFolder => {
-            enter_external_edit(state, pane);
-        }
-        LxInput::Enter => {}
+        LxInput::EnterFolder | LxInput::Enter => {}
         LxInput::Tab => {
             cycle_external_filter(state, pane);
         }

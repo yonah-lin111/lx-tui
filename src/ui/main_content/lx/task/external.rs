@@ -5,7 +5,7 @@
 //! 显示错误 / 最终汇报 / 占位，不再有独立的元信息头。
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use unicode_width::UnicodeWidthChar;
 
 use crate::app::state::{ExternalAgentRunView, ExternalAgentsState, Lx, TaskPage};
@@ -21,6 +21,8 @@ use crate::chat::hybrid::ExternalAgentStatus;
 const CELL_GAP: u16 = 2;
 /// 状态标记（字形 + 空格）占用的列数。
 const STEP_MARK_COLS: u16 = 2;
+/// 状态列最小宽度（与 `agents.rs` 保持一致）。
+const STATUS_MIN: u16 = 6;
 /// 身份列的最小宽度。
 const IDENTITY_MIN: u16 = 4;
 
@@ -231,55 +233,7 @@ pub(crate) fn draw_detail_rows(
     );
 }
 
-/// External 追问 composer：与 Agents 编辑态同款输入框 + 右侧目标徽标。
-pub(super) fn draw_edit(grid: &mut Grid, rect: Rect, lx: &Lx, focused: bool) -> Option<(u16, u16)> {
-    if rect.width == 0 || rect.height < 3 {
-        return None;
-    }
-    let page = lx.task.as_ref()?;
-    let agent_id = page.external_edit.as_deref()?;
-    let editor = lx.external_composer.as_ref()?.editor();
-    let run = lx.external_agents.by_agent(agent_id)?;
-    let visible = usize::from(rect.height.saturating_sub(2)).max(1);
-    let total = editor.visual_rows().len().max(1);
-    let scroll = editor.scroll().min(total.saturating_sub(visible));
-    let dims = super::super::input::draw(grid, rect, editor, focused, scroll, visible);
-    let marker = text::LX_TASK_EXTERNAL_INPUT_MARK;
-    let marker_w = text_width(marker);
-    if rect.width >= marker_w.saturating_add(2) {
-        grid.put_clipped(
-            rect.x.saturating_add(1),
-            rect.y,
-            marker,
-            style::accent(),
-            marker_w,
-        );
-    }
-    let label = format!(
-        " {} [{}] · {} ",
-        run.short_id(),
-        run.provider,
-        run.status.as_str()
-    );
-    let width = text_width(&label);
-    if rect.width > width.saturating_add(marker_w).saturating_add(2) {
-        let x = rect.right().saturating_sub(width).saturating_sub(1);
-        if x > rect.x.saturating_add(marker_w) {
-            grid.put_clipped(x, rect.y, &label, style::btw_qa_badge(), width);
-        }
-    }
-    dims
-}
-
-/// composer 矩形：仅 External 编辑态且 composer 已创建时返回。
-pub(crate) fn composer_rect(rect: Rect, lx: &Lx) -> Option<Rect> {
-    if !lx.external_editing() || rect.height < 3 {
-        return None;
-    }
-    lx.external_composer.as_ref()?;
-    Some(rect)
-}
-
+/// External 追问编辑态已移除；保留外部列表几何与详情渲染。
 /// 固定列几何；所有 x 都是相对 `list.x` 的偏移。
 #[derive(Debug, Clone, Copy)]
 struct ListColumns {
@@ -297,7 +251,23 @@ fn identity_label(run: &ExternalAgentRunView) -> String {
 }
 
 fn status_label(run: &ExternalAgentRunView) -> &'static str {
-    run.status.as_str()
+    if run.waiting_interaction.is_some() {
+        text::LX_EXTERNAL_WAITING
+    } else {
+        run.status.as_str()
+    }
+}
+
+/// 状态列样式：等待人工审批/回答时一律黄色，先于实例自身状态被看到。
+fn status_style(run: &ExternalAgentRunView, label: &str) -> Style {
+    if run.waiting_interaction.is_some() {
+        return style::agent_warn();
+    }
+    match label {
+        "running" | "interrupted" => style::agent_warn(),
+        "failed" => style::agent_fail(),
+        _ => style::agent_step_detail(),
+    }
 }
 
 /// 按筛选后的完整运行集计算列宽（滚动时列不跳），与 Agents 列表同口径。
@@ -312,7 +282,8 @@ fn list_columns(runs: &[&ExternalAgentRunView], now_ms: i64) -> ListColumns {
         .iter()
         .map(|run| text_width(status_label(run)))
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .max(STATUS_MIN);
     let age_w = runs
         .iter()
         .map(|run| text_width(&run.age_label(now_ms)))
@@ -341,7 +312,7 @@ pub(super) fn draw_list(
     list: Rect,
     page: &TaskPage,
     external: &ExternalAgentsState,
-    loading_frame: usize,
+    _loading_frame: usize,
 ) {
     if list.width == 0 || list.height == 0 {
         return;
@@ -365,34 +336,35 @@ pub(super) fn draw_list(
     let visible = usize::from(list.height);
     let start = super::window_start_at(&page.external_window, visible_runs.len(), visible);
     let right = list.right();
-    let hl = style::overlay_selection();
     let columns = list_columns(&visible_runs, page.now_ms);
     for (offset, run) in visible_runs.iter().skip(start).take(visible).enumerate() {
         let y = list.y.saturating_add(u16::try_from(offset).unwrap_or(0));
         let selected = start + offset == page.external_window.active;
-        let patch = |st: Style| if selected { hl.patch(st) } else { st };
         if selected {
-            grid.background_row(list.x, y, list.width, hl);
             grid.put_clipped(
                 list.x,
                 y,
                 text::AGENT_SELECTED_MARKER,
-                patch(style::accent()),
+                style::accent(),
                 list.width,
             );
         }
+        let row_st = if selected {
+            style::text()
+        } else {
+            style::muted()
+        };
         let mark_x = list.x.saturating_add(super::MARKER_COLS);
         if mark_x.saturating_add(STEP_MARK_COLS) > right {
             continue;
         }
-        let row_st = if selected { hl } else { style::text() };
-        let muted_st = patch(style::muted());
-        let (glyph, dot_raw) = status_mark(run.status, loading_frame);
+        let mark = status_mark(run);
+        let mark_text = format!("{} ", mark.glyph(StepKind::Tool, 0, false));
         grid.put_clipped(
             mark_x,
             y,
-            &format!("{glyph} "),
-            patch(dot_raw),
+            &mark_text,
+            mark.style(StepKind::Tool, false),
             STEP_MARK_COLS,
         );
         let identity_x = list.x.saturating_add(columns.x_identity);
@@ -409,22 +381,18 @@ pub(super) fn draw_list(
             continue;
         }
         let status_x = list.x.saturating_add(columns.x_status);
-        if status_x.saturating_add(columns.status_w) <= right {
-            let status = status_label(run);
-            let status_style = match status {
-                "running" => style::agent_warn(),
-                "failed" => style::agent_fail(),
-                "interrupted" => style::agent_warn(),
-                _ => style::agent_step_detail(),
-            };
-            grid.put_clipped(status_x, y, status, patch(status_style), columns.status_w);
+        if status_x.saturating_add(columns.status_w) > right {
+            continue;
         }
+        let status = status_label(run);
+        let status_style = status_style(run, status);
+        grid.put_clipped(status_x, y, status, status_style, columns.status_w);
         let age_x = list.x.saturating_add(columns.x_age);
         if age_x.saturating_add(columns.age_w) <= right {
             let age = run.age_label(page.now_ms);
             let age_w = text_width(&age);
             let age_start = age_x.saturating_add(columns.age_w).saturating_sub(age_w);
-            grid.put_clipped(age_start, y, &age, muted_st, age_w);
+            grid.put_clipped(age_start, y, &age, style::agent_step_detail(), age_w);
         }
         let title_x = list.x.saturating_add(columns.x_title);
         let title_w = right.saturating_sub(title_x);
@@ -467,20 +435,18 @@ pub(crate) fn row_at(
     visible_indices.get(position).copied()
 }
 
-fn status_mark(status: ExternalAgentStatus, _loading_frame: usize) -> (char, Style) {
-    let (mark, st) = match status {
-        ExternalAgentStatus::Running => (StepMark::Running, style::agent_ok()),
-        ExternalAgentStatus::Idle => (StepMark::Done, Style::default().fg(Color::Cyan)),
-        ExternalAgentStatus::Completed => (StepMark::Done, style::muted()),
-        ExternalAgentStatus::Failed => (StepMark::Failed, style::agent_fail()),
-        ExternalAgentStatus::Interrupted => (StepMark::Interrupted, style::agent_warn()),
-        ExternalAgentStatus::Cancelled => (StepMark::Cancelled, style::muted()),
-    };
-    (
-        // 列表标记保持静态：运行状态由状态文字与颜色表达，闪烁只留给详情步骤。
-        mark.glyph(StepKind::Tool, 0, false),
-        st,
-    )
+fn status_mark(run: &ExternalAgentRunView) -> StepMark {
+    if run.waiting_interaction.is_some() {
+        // 等待人工交互：黄色实心方块（与 `Agents` 的中断态同款），优先于实例状态。
+        return StepMark::Interrupted;
+    }
+    match run.status {
+        ExternalAgentStatus::Running => StepMark::Running,
+        ExternalAgentStatus::Failed => StepMark::Failed,
+        ExternalAgentStatus::Interrupted => StepMark::Interrupted,
+        ExternalAgentStatus::Cancelled => StepMark::Cancelled,
+        ExternalAgentStatus::Idle | ExternalAgentStatus::Completed => StepMark::Done,
+    }
 }
 
 /// 显示宽度（列）；宽字符按 2 列计。

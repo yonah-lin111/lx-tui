@@ -3,9 +3,12 @@
 //! 独立存放在 `ChatStreams.hybrid.approvals`，与原生 `ChatStreams.approvals` 互不挤占槽位，
 //! 并使用 `extperm:<agent_id>:<rpc_id>` 前缀与专属 `RequestKey` 防止主轮结束误清空外部审批。
 
+use std::collections::HashSet;
+
 use tokio::sync::oneshot;
 
-use crate::app::state::{AppState, ApprovalState, RequestKey};
+use crate::app::state::{AppState, ApprovalState, ExternalApprovalOption, RequestKey, TaskTab};
+use crate::app::toast::{Toast, ToastKind};
 use crate::chat::hybrid::{
     AcpPermissionDecision, AcpPermissionOption, AcpPermissionRequest, ExternalAgentStatus,
     ExternalTranscriptItem,
@@ -15,6 +18,7 @@ use crate::config::sandbox::{EscalationPolicy, SandboxMode};
 use crate::tiling::PaneId;
 
 use super::super::ChatStreams;
+use super::{format_external_source, rpc_id_suffix, sync_waiting_interaction};
 
 /// `call_id` 固定前缀，确保与原生工具及 OpenClaw 审批永不冲突。
 pub(crate) const EXTERNAL_APPROVAL_PREFIX: &str = "extperm:";
@@ -37,18 +41,21 @@ pub(crate) fn handle_permission_asked(
     req: AcpPermissionRequest,
     reply: oneshot::Sender<AcpPermissionDecision>,
 ) -> bool {
-    let Some(pane_exists) = state.pane_anywhere(pane).map(|p| p.lx.sandbox_allow_all) else {
-        let _ = reply.send(AcpPermissionDecision::Cancelled);
-        return false;
-    };
-    let sandbox_allow_all = pane_exists;
-    let effective_sandbox = state.effective_sandbox_for_pane(pane);
-
     let Some(handle) = streams.hybrid.runs.get(agent_id) else {
         let _ = reply.send(AcpPermissionDecision::Cancelled);
         return false;
     };
+    if handle.parent_pane != pane || handle.status != ExternalAgentStatus::Running {
+        let _ = reply.send(AcpPermissionDecision::Cancelled);
+        return false;
+    }
+    let Some(sandbox_allow_all) = state.pane_anywhere(pane).map(|p| p.lx.sandbox_allow_all) else {
+        let _ = reply.send(AcpPermissionDecision::Cancelled);
+        return false;
+    };
+    let effective_sandbox = state.effective_sandbox_for_pane(pane);
     let provider = handle.provider.clone();
+    let handle_title = handle.title.clone();
     let handle_cwd = handle.cwd.clone();
     let parent_session = handle.parent_session.clone();
 
@@ -113,22 +120,49 @@ pub(crate) fn handle_permission_asked(
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| req.tool_title.clone());
-    let short = crate::app::state::lx::hybrid::short_agent_id(agent_id);
+    let source = format_external_source(&provider, &handle_title);
+    let justification = req
+        .description
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| crate::ui::text::LX_EXTERNAL_APPROVAL_TITLE.to_string());
     let request = SandboxApprovalRequest {
         kind: SandboxApprovalKind::Escalation,
         command,
         cwd: handle_cwd,
-        justification: "External agent permission request".to_string(),
+        justification,
         prefix_rule: Some(vec![normalized_kind.clone()]),
         additional: None,
         denial_excerpt: None,
-        source: Some(format!("{provider} · {short}")),
+        source: Some(source.clone()),
     };
     let approval_key = RequestKey {
         pane,
         session: format!("ext:{agent_id}"),
         generation: 0,
     };
+    let options: Vec<ExternalApprovalOption> = req
+        .options
+        .iter()
+        .map(|opt| ExternalApprovalOption {
+            option_id: opt.option_id.clone(),
+            name: opt.name.clone(),
+            kind: opt.kind.clone(),
+        })
+        .collect();
+    let allow_all_shortcut = req
+        .options
+        .iter()
+        .any(|opt| opt.kind.trim().to_ascii_lowercase().starts_with("allow"));
+    let approval = ApprovalState::new_external_permission(
+        approval_key,
+        call_id.clone(),
+        request,
+        options,
+        allow_all_shortcut,
+        req.description,
+        req.diff_preview,
+    );
 
     if let Some(old) = streams.hybrid.approvals.insert(
         (pane, call_id.clone()),
@@ -149,11 +183,83 @@ pub(crate) fn handle_permission_asked(
         }
         return false;
     };
-    target_pane.lx.approvals.retain(|a| a.call_id != call_id);
-    target_pane
+    let notify_bg = target_pane
         .lx
+        .task
+        .as_ref()
+        .is_some_and(|t| t.tab != TaskTab::External);
+    target_pane.lx.approvals.retain(|a| a.call_id != call_id);
+    target_pane.lx.approvals.push_back(approval);
+
+    sync_waiting_interaction(state, streams, pane, agent_id);
+    if notify_bg {
+        crate::app::update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Warning,
+                crate::ui::text::lx_external_needs_approval(&source),
+                Some(pane),
+                std::time::Instant::now(),
+            ),
+        );
+    }
+    true
+}
+
+/// 拦截并响应外部 ACP 原生权限选项（`Effect::AnswerExternalApproval`）；非外部权限返回 `false`。
+pub(crate) fn try_answer_external_approval_option(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    pane: PaneId,
+    call_id: &str,
+    option_id: &str,
+    kind: &str,
+) -> bool {
+    let Some(pending) = streams
+        .hybrid
         .approvals
-        .push_back(ApprovalState::new(approval_key, call_id, request));
+        .remove(&(pane, call_id.to_string()))
+    else {
+        return false;
+    };
+
+    if let Some(target_pane) = state.pane_mut_anywhere(pane) {
+        target_pane.lx.approvals.retain(|a| a.call_id != call_id);
+    }
+
+    if kind.trim().eq_ignore_ascii_case("allow_always")
+        && let Some(handle) = streams.hybrid.runs.get_mut(&pending.agent_id)
+    {
+        handle
+            .session_allowed_kinds
+            .insert(pending.tool_kind.clone());
+    }
+
+    tracing::info!(
+        target: "lx::hybrid::approval",
+        pane = pane.raw(),
+        agent_id = %pending.agent_id,
+        provider = %pending.provider,
+        tool_kind = %pending.tool_kind,
+        call_id = %call_id,
+        option_id = %option_id,
+        kind = %kind,
+        "external agent native permission option answered"
+    );
+    let _ = pending
+        .reply
+        .send(AcpPermissionDecision::Selected(option_id.to_string()));
+    sync_waiting_interaction(state, streams, pane, &pending.agent_id);
+
+    if !kind.trim().to_ascii_lowercase().starts_with("reject")
+        && state
+            .pane_anywhere(pane)
+            .is_some_and(|target| target.lx.sandbox_allow_all)
+    {
+        drain_allow_all_for_pane(state, streams, pane);
+    }
+
     true
 }
 
@@ -200,6 +306,7 @@ pub(crate) fn try_answer_external_approval(
         "external agent permission answered"
     );
     let _ = pending.reply.send(acp_decision);
+    sync_waiting_interaction(state, streams, pane, &pending.agent_id);
 
     // 若窗格已开启本会话内存全放行（AllowAllForSession），顺带放行队列中剩余外部审批。
     if decision != SandboxApprovalDecision::Denied
@@ -213,7 +320,7 @@ pub(crate) fn try_answer_external_approval(
     true
 }
 
-/// 放行指定窗格队列中剩余的所有 `extperm:*` 外部权限审批。
+/// 放行指定窗格队列中剩余的所有 `extperm:*` 外部权限审批（绝不触碰 `exturl:*`）。
 fn drain_allow_all_for_pane(state: &mut AppState, streams: &mut ChatStreams, pane: PaneId) {
     let remaining: Vec<String> = streams
         .hybrid
@@ -222,14 +329,19 @@ fn drain_allow_all_for_pane(state: &mut AppState, streams: &mut ChatStreams, pan
         .filter(|(p, cid)| *p == pane && cid.starts_with(EXTERNAL_APPROVAL_PREFIX))
         .map(|(_, cid)| cid.clone())
         .collect();
+    let mut affected_agents = HashSet::new();
     for cid in remaining {
         if let Some(pending) = streams.hybrid.approvals.remove(&(pane, cid.clone())) {
+            affected_agents.insert(pending.agent_id);
             let allow = pick_allow_decision(&pending.options, false);
             let _ = pending.reply.send(allow);
         }
         if let Some(target_pane) = state.pane_mut_anywhere(pane) {
             target_pane.lx.approvals.retain(|a| a.call_id != cid);
         }
+    }
+    for agent_id in affected_agents {
+        sync_waiting_interaction(state, streams, pane, &agent_id);
     }
 }
 
@@ -266,10 +378,16 @@ pub(crate) fn cancel_approvals_for_agent(
             .retain(|a| !a.call_id.starts_with(&prefix));
         changed |= target_pane.lx.approvals.len() != before;
     }
+    sync_waiting_interaction(state, streams, pane, agent_id);
     changed
 }
 
-fn is_approval_live(state: &AppState, streams: &ChatStreams, pane: PaneId, agent_id: &str) -> bool {
+pub(super) fn is_approval_live(
+    state: &AppState,
+    streams: &ChatStreams,
+    pane: PaneId,
+    agent_id: &str,
+) -> bool {
     let Some(target_pane) = state.pane_anywhere(pane) else {
         return false;
     };
@@ -291,8 +409,10 @@ pub(crate) fn sweep_orphan_approvals(state: &mut AppState, streams: &mut ChatStr
     }
 
     let mut changed = false;
+    let mut affected_agents: HashSet<(PaneId, String)> = HashSet::new();
     for key in orphaned_keys {
         if let Some(pending) = streams.hybrid.approvals.remove(&key) {
+            affected_agents.insert((key.0, pending.agent_id));
             let _ = pending.reply.send(AcpPermissionDecision::Cancelled);
             changed = true;
         }
@@ -334,6 +454,10 @@ pub(crate) fn sweep_orphan_approvals(state: &mut AppState, streams: &mut ChatStr
         }
     }
 
+    for (pane, agent_id) in affected_agents {
+        sync_waiting_interaction(state, streams, pane, &agent_id);
+    }
+
     changed
 }
 
@@ -361,14 +485,6 @@ fn normalize_permission_kind(tool_kind: Option<&str>, tool_title: &str) -> Strin
         "tool".to_string()
     } else {
         title
-    }
-}
-
-fn rpc_id_suffix(rpc_id: &serde_json::Value) -> String {
-    match rpc_id {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Number(n) => n.to_string(),
-        other => other.to_string(),
     }
 }
 

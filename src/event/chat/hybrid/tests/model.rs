@@ -31,6 +31,7 @@ fn upsert_run_preserves_known_available_models() {
         error_message: None,
         chat: crate::app::state::LxChat::new(),
         available_models: vec![model],
+        waiting_interaction: None,
     };
 
     let mut agents = ExternalAgentsState::default();

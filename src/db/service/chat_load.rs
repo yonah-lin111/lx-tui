@@ -132,9 +132,56 @@ impl Persistence {
         let session_title = self
             .with_db(|db| db.chat_session_title(workspace, session_id))
             .flatten();
+        let entry_mode = self
+            .with_db(|db| db.chat_session_entry_mode(workspace, session_id))
+            .flatten();
+        let target_entry = if entry_mode.as_deref() == Some("hybrid") {
+            crate::app::state::LxEntry::Hybrid
+        } else {
+            crate::app::state::LxEntry::Native
+        };
+        let old_hybrid_session = state.pane_anywhere(pane).and_then(|target| {
+            let old_id = target.lx.chat.session_id.as_deref()?;
+            (target.lx.entry.is_hybrid() && old_id != session_id).then(|| old_id.to_string())
+        });
+        let entry_changed = state
+            .pane_anywhere(pane)
+            .is_some_and(|target| target.lx.entry != target_entry);
         let changed = update::on_session_loaded_full(
             state, pane, session_id, &messages, &notices, revision, selection,
         );
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.entry = target_entry;
+            if !target_entry.is_hybrid() {
+                if target.lx.mention_tab() == crate::app::prompt::MentionTab::External {
+                    target
+                        .lx
+                        .mention_force_tab(crate::app::prompt::MentionTab::Files);
+                }
+                if let Some(task) = target.lx.task.as_mut()
+                    && task.tab == crate::app::state::TaskTab::External
+                {
+                    task.select_tab(crate::app::state::TaskTab::Processes);
+                }
+            }
+        }
+        if let Some(old_session) = old_hybrid_session {
+            state.effects.push(Effect::CancelExternalAgents {
+                pane: Some(pane),
+                session_id: old_session,
+                agent_id: None,
+            });
+        }
+        if target_entry.is_hybrid() {
+            state.effects.push(Effect::LoadExternalAgents {
+                pane,
+                session_id: session_id.to_string(),
+            });
+        }
+        if entry_changed {
+            update::refresh_lx_status(state, pane);
+            update::mark_pane_layout_dirty(state, pane);
+        }
         // 恢复会话的沙箱覆盖（NULL = 跟随全局默认）。
         let sandbox_mode = self
             .with_db(|db| db.session_sandbox_mode(workspace, session_id))
@@ -175,6 +222,7 @@ impl Persistence {
             | switches_changed
             | perm_switches_changed
             | recaps_changed
+            | entry_changed
             | drains
     }
 }

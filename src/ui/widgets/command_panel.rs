@@ -654,7 +654,7 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
     let inline_tag = items
         .iter()
         .filter_map(|item| match item {
-            CommandItem::Inline { tag, .. } => Some(tag.width()),
+            CommandItem::Inline { tag, .. } => Some(items::tag_display_width(tag)),
             CommandItem::Stacked { .. } | CommandItem::TreeRow { .. } => None,
         })
         .max()
@@ -662,7 +662,7 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
     let stacked_tag = items
         .iter()
         .filter_map(|item| match item {
-            CommandItem::Stacked { tag, .. } => Some(tag.width()),
+            CommandItem::Stacked { tag, .. } => Some(items::tag_display_width(tag)),
             CommandItem::Inline { .. } | CommandItem::TreeRow { .. } => None,
         })
         .max()
@@ -681,12 +681,12 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
     let tag = if inline_tag == 0 {
         0
     } else {
-        TAG_GAP + inline_tag + 2
+        TAG_GAP + inline_tag
     };
     let stacked_tag = if stacked_tag == 0 {
         0
     } else {
-        TAG_GAP + stacked_tag + 2
+        TAG_GAP + stacked_tag
     };
     let marker = marker_width(view);
     let content = match (has_inline, has_stacked) {
