@@ -759,6 +759,26 @@ pub fn user_ref_image() -> Style {
     Style::default().fg(Color::LightMagenta)
 }
 
+/// 用户消息下方的 Skill 引用树分支标签色（无下划线）。
+pub fn user_ref_skill() -> Style {
+    Style::default().fg(Color::Yellow)
+}
+
+/// 用户消息下方的 MCP 引用树分支标签色（无下划线）。
+pub fn user_ref_mcp() -> Style {
+    Style::default().fg(Color::Cyan)
+}
+
+/// 用户消息下方的 Subagent 引用树分支标签色（无下划线）。
+pub fn user_ref_subagent() -> Style {
+    Style::default().fg(Color::LightBlue)
+}
+
+/// 用户消息下方的 External Agent 引用树分支标签色（无下划线）。
+pub fn user_ref_external() -> Style {
+    Style::default().fg(Color::Indexed(141))
+}
+
 /// 助手生成图片右侧原图下载按钮的下载中状态色（黄色）。
 pub fn assistant_image_downloading() -> Style {
     Style::default().fg(Color::Yellow)

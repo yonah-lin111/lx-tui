@@ -170,33 +170,39 @@ fn user_message_renders_reference_tree_without_user_background() {
     let cell_line0 = grid.cell(0, 0);
     assert_eq!(cell_line0.style.bg, style::chat_user_bg().bg);
 
-    // 行 1 是非末项引用：`  ├─ @File: src/main.rs`
+    // 行 1 是非末项引用：`  ├─ @File: src/main.rs`（仅 `@File` 高亮，`: src/main.rs` 默认色）
     let cell_conn1 = grid.cell(2, 1);
     assert_eq!(cell_conn1.ch, '├');
     assert_eq!(cell_conn1.style.bg, None); // 无用户背景！
     assert_eq!(grid.cell(5, 1).ch, '@');
-    assert_eq!(grid.cell(5, 1).style.fg, None); // `@File: ` 用默认前景色
+    assert_eq!(grid.cell(5, 1).style.fg, Some(Color::LightGreen));
+    assert_eq!(grid.cell(10, 1).ch, ':');
+    assert_eq!(grid.cell(10, 1).style.fg, None);
     let label1_cell = grid.cell(12, 1);
     assert_eq!(label1_cell.ch, 's');
-    assert_eq!(label1_cell.style.fg, Some(Color::LightGreen));
+    assert_eq!(label1_cell.style.fg, None);
 
-    // 行 2 是文件夹引用：`  ├─ @Folder: src/ui/`
+    // 行 2 是文件夹引用：`  ├─ @Folder: src/ui/`（仅 `@Folder` 高亮橙色，内容默认色）
     assert_eq!(grid.cell(2, 2).ch, '├');
     assert_eq!(grid.cell(5, 2).ch, '@');
-    assert_eq!(grid.cell(5, 2).style.fg, None); // `@Folder: ` 用默认前景色
+    assert_eq!(grid.cell(5, 2).style.fg, Some(Color::Indexed(208)));
+    assert_eq!(grid.cell(12, 2).ch, ':');
+    assert_eq!(grid.cell(12, 2).style.fg, None);
     let label2_cell = grid.cell(14, 2);
     assert_eq!(label2_cell.ch, 's');
-    assert_eq!(label2_cell.style.fg, Some(Color::Indexed(208)));
+    assert_eq!(label2_cell.style.fg, None);
 
-    // 行 3 是末项粘贴图片引用：`  └─ Image: error.png`
+    // 行 3 是末项粘贴图片引用：`  └─ Image: error.png`（仅 `Image` 高亮亮品红，内容默认色）
     let cell_conn3 = grid.cell(2, 3);
     assert_eq!(cell_conn3.ch, '└');
     assert_eq!(cell_conn3.style.bg, None); // 无用户背景！
     assert_eq!(grid.cell(5, 3).ch, 'I');
-    assert_eq!(grid.cell(5, 3).style.fg, None); // `Image: ` 用默认前景色
+    assert_eq!(grid.cell(5, 3).style.fg, Some(Color::LightMagenta));
+    assert_eq!(grid.cell(10, 3).ch, ':');
+    assert_eq!(grid.cell(10, 3).style.fg, None);
     let label3_cell = grid.cell(12, 3);
     assert_eq!(label3_cell.ch, 'e');
-    assert_eq!(label3_cell.style.fg, Some(Color::LightMagenta));
+    assert_eq!(label3_cell.style.fg, None);
 }
 
 #[test]
@@ -593,6 +599,27 @@ fn user_message_renders_at_mention_tags_for_external_mcp_subagent_and_file() {
     assert_eq!(row_text(&buf, area, 2), "  ├─ @MCP: codegraph");
     assert_eq!(row_text(&buf, area, 3), "  ├─ @Subagents: explorer");
     assert_eq!(row_text(&buf, area, 4), "  └─ @File: src/main.rs");
+
+    // 仅 `@<Tab>` 各自高亮分色，冒号与后续内容保持默认色（Reset）。
+    assert_eq!(buf[(5, 1)].fg, Color::Indexed(141));
+    assert_eq!(buf[(14, 1)].symbol(), ":");
+    assert_eq!(buf[(14, 1)].fg, Color::Reset);
+    assert_eq!(buf[(16, 1)].fg, Color::Reset);
+
+    assert_eq!(buf[(5, 2)].fg, Color::Cyan);
+    assert_eq!(buf[(9, 2)].symbol(), ":");
+    assert_eq!(buf[(9, 2)].fg, Color::Reset);
+    assert_eq!(buf[(11, 2)].fg, Color::Reset);
+
+    assert_eq!(buf[(5, 3)].fg, Color::LightBlue);
+    assert_eq!(buf[(15, 3)].symbol(), ":");
+    assert_eq!(buf[(15, 3)].fg, Color::Reset);
+    assert_eq!(buf[(17, 3)].fg, Color::Reset);
+
+    assert_eq!(buf[(5, 4)].fg, Color::LightGreen);
+    assert_eq!(buf[(10, 4)].symbol(), ":");
+    assert_eq!(buf[(10, 4)].fg, Color::Reset);
+    assert_eq!(buf[(12, 4)].fg, Color::Reset);
 }
 
 #[test]
