@@ -578,6 +578,9 @@ pub const PROMPT_TODO_EXPAND_TOOLTIP: &str = "expand todo";
 /// 跳转到 Todo 面板按钮 `[↗]`：位于折叠钮左侧（失效绑定或窄宽时隐藏）。
 pub const PROMPT_TODO_JUMP_LABEL: &str = "[↗]";
 pub const PROMPT_TODO_JUMP_TOOLTIP: &str = "jump to todo";
+/// 取消绑定 Todo 按钮 `[✕]`：位于跳转钮左侧（失效绑定时位于折叠钮左侧，窄宽优先隐藏）。
+pub const PROMPT_TODO_UNBIND_LABEL: &str = TEMPLATE_BUTTON_DEL;
+pub const PROMPT_TODO_UNBIND_TOOLTIP: &str = "unbind todo";
 
 /// 侧栏底边框统一 Web 控制台入口按钮文案（纯 ASCII，宽度稳定、无 emoji 呈现）。
 pub const WEB_LABEL: &str = "[WEB]";
