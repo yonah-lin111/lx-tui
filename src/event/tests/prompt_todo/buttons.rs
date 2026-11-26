@@ -132,6 +132,19 @@ fn body_hover_has_no_tooltip_while_jump_and_collapse_do() {
         "jump to todo"
     );
 
+    let unbind =
+        ui::right_panel::prompt::frame::prompt_todo_unbind_rect(geo.view.right_panel, &state)
+            .expect("unbind rect");
+    send_mouse(&mut state, &geo, MouseEventKind::Moved, unbind.x, unbind.y);
+    assert_eq!(
+        ui::tooltip::target_at(&geo.view, &state, geo.screen, unbind.x, unbind.y),
+        Some(TooltipTarget::PromptTodoUnbind)
+    );
+    assert_eq!(
+        ui::text::tooltip_hint(TooltipTarget::PromptTodoUnbind, &state),
+        "unbind todo"
+    );
+
     let collapse =
         ui::right_panel::prompt::frame::prompt_todo_collapse_rect(geo.view.right_panel, &state)
             .expect("collapse rect");
@@ -147,13 +160,98 @@ fn body_hover_has_no_tooltip_while_jump_and_collapse_do() {
         Some(TooltipTarget::PromptTodoCollapse)
     );
 
-    // 两个按钮之间的 1 列横线属于分割线，不触发任何按钮 tooltip。
-    let gap_x = collapse.x - 1;
-    send_mouse(&mut state, &geo, MouseEventKind::Moved, gap_x, collapse.y);
+    // 按钮之间的 1 列横线属于分割线，不触发任何按钮 tooltip。
+    for gap_x in [unbind.right(), collapse.x - 1] {
+        send_mouse(&mut state, &geo, MouseEventKind::Moved, gap_x, collapse.y);
+        assert_eq!(
+            ui::tooltip::target_at(&geo.view, &state, geo.screen, gap_x, collapse.y),
+            None,
+            "按钮间隙不触发 tooltip"
+        );
+    }
+}
+
+#[test]
+fn unbind_button_clears_binding_immediately_for_valid_collapsed_and_missing_states() {
+    // 1. 正常展开态点击 `[✕]`：立即解绑、持久化 Effect、不切换右侧 Tab。
+    let (mut state, geo) = bound_prompt_state(
+        PromptTodoBinding::Item("todo-ship".into()),
+        vec![item_todo("todo-ship", "Ship feature", TodoStatus::Todo)],
+        Rect::new(0, 0, 120, 30),
+    );
+    let unbind =
+        ui::right_panel::prompt::frame::prompt_todo_unbind_rect(geo.view.right_panel, &state)
+            .expect("unbind rect");
+    click(&mut state, &geo, unbind.x, unbind.y);
     assert_eq!(
-        ui::tooltip::target_at(&geo.view, &state, geo.screen, gap_x, collapse.y),
+        update::current_editing_page_todo_binding(&state),
         None,
-        "按钮间隙不触发 tooltip"
+        "点击解绑钮后当前页绑定必须清空"
+    );
+    assert_eq!(state.right_tab, RightTab::Prompt, "解绑不切换右侧 Tab");
+    assert!(
+        state.effects.iter().any(|e| matches!(
+            e,
+            Effect::SetPromptPageTodoBinding { binding: None, .. }
+        )),
+        "已保存页解绑必须发出落库 Effect"
+    );
+    assert!(
+        ui::right_panel::prompt::frame::prompt_todo_unbind_rect(geo.view.right_panel, &state)
+            .is_none(),
+        "解绑后底部 Todo 栏消失"
+    );
+
+    // 2. 折叠态点击 `[✕]` 同样立即解绑。
+    let (mut collapsed_state, collapsed_geo) = bound_prompt_state(
+        PromptTodoBinding::Item("todo-ship".into()),
+        vec![item_todo("todo-ship", "Ship feature", TodoStatus::Todo)],
+        Rect::new(0, 0, 120, 30),
+    );
+    update::toggle_prompt_todo_collapsed(&mut collapsed_state);
+    let collapsed_unbind = ui::right_panel::prompt::frame::prompt_todo_unbind_rect(
+        collapsed_geo.view.right_panel,
+        &collapsed_state,
+    )
+    .expect("collapsed unbind rect");
+    click(
+        &mut collapsed_state,
+        &collapsed_geo,
+        collapsed_unbind.x,
+        collapsed_unbind.y,
+    );
+    assert_eq!(
+        update::current_editing_page_todo_binding(&collapsed_state),
+        None
+    );
+
+    // 3. 失效绑定态（Missing）隐藏 `[↗]`，但 `[✕]` 仍可点击解绑。
+    let (mut missing_state, missing_geo) = bound_prompt_state(
+        PromptTodoBinding::Item("todo-gone".into()),
+        vec![item_todo("todo-real", "Real", TodoStatus::Todo)],
+        Rect::new(0, 0, 120, 24),
+    );
+    assert!(
+        ui::right_panel::prompt::frame::prompt_todo_jump_rect(
+            missing_geo.view.right_panel,
+            &missing_state
+        )
+        .is_none()
+    );
+    let missing_unbind = ui::right_panel::prompt::frame::prompt_todo_unbind_rect(
+        missing_geo.view.right_panel,
+        &missing_state,
+    )
+    .expect("missing unbind rect");
+    click(
+        &mut missing_state,
+        &missing_geo,
+        missing_unbind.x,
+        missing_unbind.y,
+    );
+    assert_eq!(
+        update::current_editing_page_todo_binding(&missing_state),
+        None
     );
 }
 
