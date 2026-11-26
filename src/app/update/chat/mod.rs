@@ -379,6 +379,13 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
     true
 }
 
+/// 是否包含无法由纯文本草稿还原的非内联附件（仅剪贴板直接粘贴的图片，无正文标记区间）。
+pub fn has_non_inline_attachment(attachments: &[crate::db::chat::MessageAttachmentMeta]) -> bool {
+    attachments.iter().any(|att| {
+        att.kind == crate::db::chat::MessageAttachmentKind::Image && att.marker_start.is_none()
+    })
+}
+
 /// DB begin_turn 成功回执：绑定 session/message、清冻结草稿、启动网络流。
 /// 若期间用户继续编辑，新草稿不被清掉（只清与冻结草稿相同的输入）。
 pub fn on_turn_committed(
@@ -406,9 +413,11 @@ pub fn on_turn_committed(
     // 必须放在 generation 校验之后：迟到的旧回执不能取消新一次 recap。
     let _ = recap::cancel_pending_recap(state, pane);
     // 记录到全局 prompt 历史：DB ack 已确认这一轮真正入库，才值得留在历史里。
-    // 只有无附件的纯文本草稿才记录，带附件轮次不向纯文本历史记录（避免 ↑ 召回缺图草稿）。
-    // 内存先记录（`↑` 立即可用），持久化走独立效应；两者互不阻塞。
-    if committed.attachments.is_empty() && state.prompt_history.record(&frozen_draft) {
+    // 只有包含非内联粘贴图片（无正文标记区间）的轮次跳过记录，避免 ↑ 召回缺图草稿；
+    // 文本内 `@file` / `@folder` / `@[refer-*]` 均完整保留在草稿正文中，允许正常记录与上下键召回。
+    if !has_non_inline_attachment(&committed.attachments)
+        && state.prompt_history.record(&frozen_draft)
+    {
         state
             .effects
             .push(crate::app::effects::Effect::RecordPromptHistory {

@@ -210,7 +210,9 @@ pub(crate) fn deliver(
         key: key.clone(),
         assistant_id: committed.assistant_message_id.clone(),
     };
-    if committed.attachments.is_empty() && state.prompt_history.record(&text) {
+    if !crate::app::update::has_non_inline_attachment(&committed.attachments)
+        && state.prompt_history.record(&text)
+    {
         state
             .effects
             .push(crate::app::effects::Effect::RecordPromptHistory {
