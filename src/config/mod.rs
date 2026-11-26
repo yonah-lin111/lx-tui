@@ -6,6 +6,7 @@
 pub mod ai;
 pub mod mcp;
 pub mod openclaw;
+pub mod paste;
 pub mod sandbox;
 pub mod skills;
 pub mod subagents;
@@ -50,6 +51,10 @@ pub struct Config {
     pub log_payload: bool,
     /// Web 控制台主题：`default`（黑白灰）或 `glass`（iOS 液态玻璃）。
     pub web_theme: String,
+    /// 粘贴文本触发粘贴面板的最小逻辑行数（默认 4，范围 1..=99）。
+    pub paste_line_threshold: usize,
+    /// 自定义粘贴/选区右键折叠菜单项。
+    pub paste_custom_items: Vec<paste::CustomPasteItem>,
 }
 
 impl Default for Config {
@@ -67,6 +72,8 @@ impl Default for Config {
             log_level: "info".into(),
             log_payload: false,
             web_theme: "default".into(),
+            paste_line_threshold: paste::DEFAULT_PASTE_LINE_THRESHOLD,
+            paste_custom_items: Vec::new(),
         }
     }
 }
@@ -119,7 +126,17 @@ impl Config {
                 "web_theme must be one of default|glass".into(),
             ));
         }
+        paste::validate_paste_config(self.paste_line_threshold, &self.paste_custom_items)
+            .map_err(ConfigError::Invalid)?;
         Ok(())
+    }
+
+    /// 提取注入 `AppState` 的粘贴配置只读快照。
+    pub fn paste_config(&self) -> paste::PasteConfig {
+        paste::PasteConfig {
+            line_threshold: self.paste_line_threshold,
+            custom_items: self.paste_custom_items.clone(),
+        }
     }
 
     /// 解析原图下载保存目录：未配置（空串）时默认 `~/Desktop`，支持 `~`、`~/...`
@@ -139,6 +156,8 @@ impl Config {
 
     /// 序列化为 `settings.json` 文本（缩进两空格，键序固定）。
     pub fn to_json(&self) -> String {
+        let custom_items =
+            serde_json::to_string(&self.paste_custom_items).unwrap_or_else(|_| "[]".into());
         format!(
             concat!(
                 "{{\n",
@@ -152,7 +171,9 @@ impl Config {
                 "  \"image_download_dir\": {},\n",
                 "  \"log_level\": {},\n",
                 "  \"log_payload\": {},\n",
-                "  \"web_theme\": {}\n",
+                "  \"web_theme\": {},\n",
+                "  \"paste_line_threshold\": {},\n",
+                "  \"paste_custom_items\": {}\n",
                 "}}\n"
             ),
             self.sidebar_width,
@@ -166,77 +187,105 @@ impl Config {
             escape_json_string(&self.log_level),
             self.log_payload,
             escape_json_string(&self.web_theme),
+            self.paste_line_threshold,
+            custom_items,
         )
     }
 
     /// 从 `settings.json` 文本解析；缺失字段取默认，未知键忽略，非法值报错。
     pub fn from_json(text: &str) -> Result<Self, ConfigError> {
-        let value = parse_json_object(text)?;
+        let parsed: serde_json::Value = serde_json::from_str(text)
+            .map_err(|error| ConfigError::Invalid(format!("malformed json: {error}")))?;
+        let Some(map) = parsed.as_object() else {
+            return Err(ConfigError::Invalid(
+                "malformed json: expected top-level object".into(),
+            ));
+        };
         let mut config = Self::default();
-        for (key, value) in &value {
-            if key == "image_download_dir" {
-                match value {
-                    JsonValue::String(dir) => {
+        for (key, value) in map {
+            match key.as_str() {
+                "image_download_dir" => match value {
+                    serde_json::Value::String(dir) => {
                         config.image_download_dir = dir.trim().to_string();
-                        continue;
                     }
                     // 手写/旧版设置页可能写 `null`：按未配置处理（默认桌面）。
-                    JsonValue::Null => {
+                    serde_json::Value::Null => {
                         config.image_download_dir = String::new();
-                        continue;
                     }
                     _ => {
                         return Err(ConfigError::Invalid(
                             "image_download_dir must be a string".into(),
                         ));
                     }
-                }
-            }
-            if key == "log_level" {
-                match value {
-                    JsonValue::String(level) => {
+                },
+                "log_level" => match value {
+                    serde_json::Value::String(level) => {
                         config.log_level = level.trim().to_ascii_lowercase();
-                        continue;
                     }
-                    JsonValue::Null => continue,
+                    serde_json::Value::Null => {}
                     _ => {
                         return Err(ConfigError::Invalid("log_level must be a string".into()));
                     }
-                }
-            }
-            if key == "log_payload" {
-                if matches!(value, JsonValue::Null) {
-                    continue;
-                }
-                config.log_payload = json_bool(value)
-                    .ok_or_else(|| ConfigError::Invalid("log_payload must be a boolean".into()))?;
-                continue;
-            }
-            if key == "web_theme" {
-                match value {
-                    JsonValue::String(theme) => {
-                        config.web_theme = theme.trim().to_ascii_lowercase();
+                },
+                "log_payload" => {
+                    if value.is_null() {
                         continue;
                     }
-                    JsonValue::Null => continue,
+                    config.log_payload = json_bool(value).ok_or_else(|| {
+                        ConfigError::Invalid("log_payload must be a boolean".into())
+                    })?;
+                }
+                "web_theme" => match value {
+                    serde_json::Value::String(theme) => {
+                        config.web_theme = theme.trim().to_ascii_lowercase();
+                    }
+                    serde_json::Value::Null => {}
                     _ => {
                         return Err(ConfigError::Invalid("web_theme must be a string".into()));
                     }
+                },
+                "paste_line_threshold" => {
+                    if value.is_null() {
+                        continue;
+                    }
+                    let threshold = value
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or_else(|| {
+                            ConfigError::Invalid(
+                                "paste_line_threshold must be an integer 1..=99".into(),
+                            )
+                        })?;
+                    config.paste_line_threshold = threshold;
                 }
+                "paste_custom_items" => {
+                    if value.is_null() {
+                        continue;
+                    }
+                    let items: Vec<paste::CustomPasteItem> = serde_json::from_value(value.clone())
+                        .map_err(|error| {
+                            ConfigError::Invalid(format!("paste_custom_items invalid: {error}"))
+                        })?;
+                    config.paste_custom_items = paste::normalize_custom_paste_items(items);
+                }
+                "sidebar_width" | "sidebar_min_width" | "sidebar_max_width" | "min_width"
+                | "min_height" | "min_pane_width" | "min_pane_height" => {
+                    let parsed_u16 = json_u16(value).ok_or_else(|| {
+                        ConfigError::Invalid(format!("{key} must be an integer 0..65535"))
+                    })?;
+                    match key.as_str() {
+                        "sidebar_width" => config.sidebar_width = parsed_u16,
+                        "sidebar_min_width" => config.sidebar_min_width = parsed_u16,
+                        "sidebar_max_width" => config.sidebar_max_width = parsed_u16,
+                        "min_width" => config.min_width = parsed_u16,
+                        "min_height" => config.min_height = parsed_u16,
+                        "min_pane_width" => config.min_pane_width = parsed_u16,
+                        "min_pane_height" => config.min_pane_height = parsed_u16,
+                        _ => {}
+                    }
+                }
+                _ => {}
             }
-            let slot = match key.as_str() {
-                "sidebar_width" => &mut config.sidebar_width,
-                "sidebar_min_width" => &mut config.sidebar_min_width,
-                "sidebar_max_width" => &mut config.sidebar_max_width,
-                "min_width" => &mut config.min_width,
-                "min_height" => &mut config.min_height,
-                "min_pane_width" => &mut config.min_pane_width,
-                "min_pane_height" => &mut config.min_pane_height,
-                _ => continue,
-            };
-            *slot = json_u16(value).ok_or_else(|| {
-                ConfigError::Invalid(format!("{key} must be an integer 0..65535"))
-            })?;
         }
         config.validate()?;
         Ok(config)
@@ -335,257 +384,26 @@ fn temp_path(path: &Path) -> PathBuf {
     path.with_file_name(format!("{name}.tmp.{}", std::process::id()))
 }
 
-/// 极简 JSON 对象解析：只接受扁平 `string: u64|string` 键值对，键序无关。
-///
-/// 仅服务于本项目的 settings.json，不追求通用 JSON 兼容（嵌套值直接跳过）。
-fn parse_json_object(text: &str) -> Result<Vec<(String, JsonValue)>, ConfigError> {
-    let mut parser = JsonParser::new(text);
-    let entries = parser.object()?;
-    parser.finish()?;
-    Ok(entries)
-}
-
-/// 极简 JSON 值：数字（u64）、字符串、布尔、`null` 或其它。
-enum JsonValue {
-    Number(u64),
-    String(String),
-    Bool(bool),
-    Null,
-    Other,
-}
-
-/// `JsonValue` 到 u16 的严格转换；非数字或越界返回 None。
-fn json_u16(value: &JsonValue) -> Option<u16> {
-    match value {
-        JsonValue::Number(number) => u16::try_from(*number).ok(),
-        JsonValue::String(_) | JsonValue::Bool(_) | JsonValue::Null | JsonValue::Other => None,
-    }
+/// `serde_json::Value` 到 u16 的严格转换；非整数或越界返回 None。
+fn json_u16(value: &serde_json::Value) -> Option<u16> {
+    value.as_u64().and_then(|n| u16::try_from(n).ok())
 }
 
 /// 布尔解析：接受 JSON bool，也兼容手写的 0/1。
-fn json_bool(value: &JsonValue) -> Option<bool> {
+fn json_bool(value: &serde_json::Value) -> Option<bool> {
     match value {
-        JsonValue::Bool(value) => Some(*value),
-        JsonValue::Number(0) => Some(false),
-        JsonValue::Number(1) => Some(true),
+        serde_json::Value::Bool(value) => Some(*value),
+        serde_json::Value::Number(num) => match num.as_u64() {
+            Some(0) => Some(false),
+            Some(1) => Some(true),
+            _ => None,
+        },
         _ => None,
     }
 }
 
 fn escape_json_string(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            _ => out.push(ch),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// 极简 JSON 解析器：扁平对象、数字与字符串，负数与浮点按非法处理。
-struct JsonParser<'a> {
-    bytes: &'a [u8],
-    index: usize,
-}
-
-impl<'a> JsonParser<'a> {
-    fn new(text: &'a str) -> Self {
-        Self {
-            bytes: text.as_bytes(),
-            index: 0,
-        }
-    }
-
-    /// 解析顶层对象为键值列表。
-    fn object(&mut self) -> Result<Vec<(String, JsonValue)>, ConfigError> {
-        self.skip_whitespace();
-        self.expect(b'{')?;
-        let mut entries = Vec::new();
-        self.skip_whitespace();
-        if self.peek() == Some(b'}') {
-            self.index += 1;
-            return Ok(entries);
-        }
-        loop {
-            self.skip_whitespace();
-            let key = self.string()?;
-            self.skip_whitespace();
-            self.expect(b':')?;
-            self.skip_whitespace();
-            let value = self.value()?;
-            entries.push((key, value));
-            self.skip_whitespace();
-            match self.peek() {
-                Some(b',') => self.index += 1,
-                Some(b'}') => {
-                    self.index += 1;
-                    return Ok(entries);
-                }
-                _ => return Err(invalid("expected ',' or '}'")),
-            }
-        }
-    }
-
-    /// 解析一个值；数组与嵌套对象跳过内容后记为 `Other`，字符串与数字如实记录。
-    fn value(&mut self) -> Result<JsonValue, ConfigError> {
-        match self.peek() {
-            Some(b'"') => Ok(JsonValue::String(self.string()?)),
-            Some(b'{') | Some(b'[') => {
-                self.skip_compound()?;
-                Ok(JsonValue::Other)
-            }
-            Some(b'-') => Err(invalid("negative values are not supported")),
-            Some(byte) if byte.is_ascii_digit() => Ok(JsonValue::Number(self.number()?)),
-            Some(byte) if byte.is_ascii_alphabetic() => {
-                // `true` / `false` / `null` 等裸词：跳到分隔符；已知布尔与 null
-                // 单独成值，其余记为其它类型。
-                let start = self.index;
-                while self.peek().is_some_and(|byte| byte.is_ascii_alphanumeric()) {
-                    self.index += 1;
-                }
-                Ok(match &self.bytes[start..self.index] {
-                    b"true" => JsonValue::Bool(true),
-                    b"false" => JsonValue::Bool(false),
-                    b"null" => JsonValue::Null,
-                    _ => JsonValue::Other,
-                })
-            }
-            _ => Err(invalid("expected a value")),
-        }
-    }
-
-    /// 跳过嵌套对象/数组（含内部字符串与转义）。
-    fn skip_compound(&mut self) -> Result<(), ConfigError> {
-        let open = self.peek().ok_or_else(|| invalid("unexpected end"))?;
-        let close = match open {
-            b'{' => b'}',
-            b'[' => b']',
-            _ => return Err(invalid("expected compound value")),
-        };
-        let mut depth = 0_usize;
-        loop {
-            let byte = self.peek().ok_or_else(|| invalid("unexpected end"))?;
-            match byte {
-                b'"' => {
-                    self.string()?;
-                    continue;
-                }
-                _ if byte == open => depth += 1,
-                _ if byte == close => {
-                    depth -= 1;
-                    self.index += 1;
-                    if depth == 0 {
-                        return Ok(());
-                    }
-                    continue;
-                }
-                _ => {}
-            }
-            self.index += 1;
-        }
-    }
-
-    /// 解析字符串字面量并还原转义；不支持 `\u` 转义（键名限定 ASCII）。
-    fn string(&mut self) -> Result<String, ConfigError> {
-        self.expect(b'"')?;
-        let mut out = String::new();
-        loop {
-            let byte = self.peek().ok_or_else(|| invalid("unterminated string"))?;
-            match byte {
-                b'"' => {
-                    self.index += 1;
-                    return Ok(out);
-                }
-                b'\\' => {
-                    self.index += 1;
-                    let escaped = self.peek().ok_or_else(|| invalid("dangling escape"))?;
-                    let ch = match escaped {
-                        b'"' => '"',
-                        b'\\' => '\\',
-                        b'/' => '/',
-                        b'n' => '\n',
-                        b't' => '\t',
-                        b'r' => '\r',
-                        _ => return Err(invalid("unsupported escape")),
-                    };
-                    out.push(ch);
-                    self.index += 1;
-                }
-                _ if byte.is_ascii() => {
-                    out.push(byte as char);
-                    self.index += 1;
-                }
-                _ => {
-                    let rest = std::str::from_utf8(&self.bytes[self.index..])
-                        .map_err(|_| invalid("invalid utf-8"))?;
-                    let ch = rest
-                        .chars()
-                        .next()
-                        .ok_or_else(|| invalid("invalid utf-8"))?;
-                    out.push(ch);
-                    self.index += ch.len_utf8();
-                }
-            }
-        }
-    }
-
-    /// 解析非负整数；负数与小数点按非法拒绝。
-    fn number(&mut self) -> Result<u64, ConfigError> {
-        let start = self.index;
-        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-            self.index += 1;
-        }
-        let digits = &self.bytes[start..self.index];
-        if digits.is_empty() {
-            return Err(invalid("expected a number"));
-        }
-        let text = std::str::from_utf8(digits).map_err(|_| invalid("invalid number"))?;
-        text.parse::<u64>()
-            .map_err(|_| invalid("number out of range"))
-    }
-
-    /// 跳过空白字符。
-    fn skip_whitespace(&mut self) {
-        while self.peek().is_some_and(|byte| byte.is_ascii_whitespace()) {
-            self.index += 1;
-        }
-    }
-
-    /// 断言当前字节并消费。
-    fn expect(&mut self, expected: u8) -> Result<(), ConfigError> {
-        if self.peek() == Some(expected) {
-            self.index += 1;
-            return Ok(());
-        }
-        Err(invalid("unexpected token"))
-    }
-
-    /// 当前字节。
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.index).copied()
-    }
-
-    /// 顶层解析结束：剩余内容只能是空白。
-    fn finish(&mut self) -> Result<(), ConfigError> {
-        self.skip_whitespace();
-        if self.index == self.bytes.len() {
-            Ok(())
-        } else {
-            Err(invalid("trailing data"))
-        }
-    }
-}
-
-/// 构造非法 JSON 错误。
-fn invalid(message: &str) -> ConfigError {
-    ConfigError::Invalid(format!("malformed json: {message}"))
+    serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
 }
 
 #[cfg(test)]

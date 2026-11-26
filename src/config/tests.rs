@@ -213,3 +213,39 @@ fn settings_path_shares_user_data_root() {
         .and_then(|n| n.to_str());
     assert!(root == Some(".lx-t") || root == Some(".lx-t-dev"));
 }
+
+#[test]
+fn paste_config_roundtrip_and_legacy_json_fallback() {
+    // 1. 旧版 JSON 缺少 paste 字段时回退默认值（阈值 4，空自定义列表）。
+    let legacy = Config::from_json(r#"{"sidebar_width": 26}"#).expect("legacy json");
+    assert_eq!(legacy.paste_line_threshold, 4);
+    assert!(legacy.paste_custom_items.is_empty());
+
+    // 2. 自定义阈值与菜单项往返序列化一致。
+    let config = Config {
+        paste_line_threshold: 6,
+        paste_custom_items: vec![
+            paste::CustomPasteItem {
+                name: "sql".into(),
+                color: paste::PasteItemColor::Purple,
+            },
+            paste::CustomPasteItem {
+                name: "diff".into(),
+                color: paste::PasteItemColor::Orange,
+            },
+        ],
+        ..Config::default()
+    };
+    let parsed = Config::from_json(&config.to_json()).expect("roundtrip");
+    assert_eq!(parsed, config);
+    assert_eq!(parsed.paste_config().line_threshold, 6);
+    assert_eq!(parsed.paste_config().custom_names(), vec!["sql", "diff"]);
+
+    // 3. 非法阈值与重名被拒绝。
+    assert!(Config::from_json(r#"{"paste_line_threshold": 0}"#).is_err());
+    assert!(Config::from_json(r#"{"paste_line_threshold": 100}"#).is_err());
+    assert!(
+        Config::from_json(r#"{"paste_custom_items": [{"name": "code", "color": "cyan"}]}"#)
+            .is_err()
+    );
+}
