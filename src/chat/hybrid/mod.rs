@@ -28,8 +28,8 @@ pub use adapters::{
 pub use outcome::HybridOutcome;
 pub use parse::parse_hybrid_op;
 pub use probe::{
-    ExternalProviderProbe, detect_opencode_default_model, detect_provider_default_model,
-    probe_provider_models_async,
+    ExternalProviderProbe, detect_opencode_default_model, detect_opencode_model_variants,
+    detect_provider_default_model, detect_provider_model_variants, probe_provider_models_async,
 };
 pub use schema::{enrich_hybrid_tool_decl, hybrid_agent_spec};
 

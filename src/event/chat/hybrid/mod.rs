@@ -228,7 +228,9 @@ pub(crate) struct HybridRuntimeStore {
     pub(crate) catalog_override: Option<Vec<ExternalAgentCatalogEntry>>,
     /// 后台探测缓存的各外部 provider 可选模型列表（键为小写 provider ID）。
     pub(crate) probed_models: HashMap<String, Vec<AcpModelOption>>,
-    /// 后台/本地探测到的外部 Agent 自身配置默认模型（如 `opencode.json`）。
+    /// 后台/本地探测缓存的各外部 provider 模型思考等级表（`provider -> (model_id -> variants)`）。
+    pub(crate) probed_variants: HashMap<String, std::collections::BTreeMap<String, Vec<String>>>,
+    /// 后台/本地探测到的外部 Agent 自身配置默认模型（如 `opencode.json` / `model.json`）。
     pub(crate) detected_defaults: HashMap<String, String>,
     /// lx 侧 `hybrid.json` 覆盖的外部默认模型缓存（`None` 表示尚未加载）。
     pub(crate) configured_defaults: Option<HashMap<String, String>>,
@@ -387,7 +389,13 @@ fn handle_catalog_probed(
         streams
             .hybrid
             .probed_models
-            .insert(key, probe.available_models);
+            .insert(key.clone(), probe.available_models);
+    }
+    if !probe.model_variants.is_empty() {
+        streams
+            .hybrid
+            .probed_variants
+            .insert(key, probe.model_variants);
     }
     let catalog = build_enriched_catalog(Some(&streams.hybrid));
     apply_catalog_to_state(state, catalog);
@@ -568,6 +576,7 @@ fn build_enriched_catalog(store: Option<&HybridRuntimeStore>) -> Vec<ExternalAge
         let detected = store
             .and_then(|s| s.detected_defaults.get(&key).cloned())
             .or_else(|| crate::chat::hybrid::detect_provider_default_model(&entry.id, None));
+        entry.has_configured_default = configured.is_some();
         entry.default_model = configured
             .or(detected)
             .or_else(|| entry.default_model.clone());
@@ -575,6 +584,15 @@ fn build_enriched_catalog(store: Option<&HybridRuntimeStore>) -> Vec<ExternalAge
             && !models.is_empty()
         {
             entry.available_models = models.clone();
+        }
+        let variants = store
+            .and_then(|s| s.probed_variants.get(&key).cloned())
+            .filter(|map| !map.is_empty())
+            .unwrap_or_else(|| {
+                crate::chat::hybrid::detect_provider_model_variants(&entry.id, None)
+            });
+        if !variants.is_empty() {
+            entry.model_variants = variants;
         }
     }
     catalog

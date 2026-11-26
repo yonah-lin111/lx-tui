@@ -67,7 +67,9 @@ fn catalog_entry(id: &str, display_name: &str, installed: bool) -> ExternalAgent
         command: installed.then(|| id.into()),
         binary_path: installed.then(|| PathBuf::from(format!("/usr/local/bin/{id}"))),
         default_model: None,
+        has_configured_default: false,
         available_models: Vec::new(),
+        model_variants: std::collections::BTreeMap::new(),
     }
 }
 

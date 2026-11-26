@@ -305,7 +305,9 @@ async fn concurrency_limit_rejects_fifth_spawn_and_validates_providers() {
         command: None,
         binary_path: None,
         default_model: None,
+        has_configured_default: false,
         available_models: Vec::new(),
+        model_variants: std::collections::BTreeMap::new(),
     }]);
     let missing_err = run_op(
         &mut state,

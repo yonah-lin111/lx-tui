@@ -343,7 +343,9 @@ while True:
             command: Some("opencode".to_string()),
             binary_path: Some(self.script_path.clone()),
             default_model: None,
+            has_configured_default: false,
             available_models: Vec::new(),
+            model_variants: std::collections::BTreeMap::new(),
         }]
     }
 
@@ -543,7 +545,9 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             command: Some("opencode".into()),
             binary_path: Some(PathBuf::from("/usr/local/bin/opencode")),
             default_model: None,
+            has_configured_default: false,
             available_models: Vec::new(),
+            model_variants: std::collections::BTreeMap::new(),
         },
         ExternalAgentCatalogEntry {
             id: "missing".into(),
@@ -553,7 +557,9 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             command: None,
             binary_path: None,
             default_model: None,
+            has_configured_default: false,
             available_models: Vec::new(),
+            model_variants: std::collections::BTreeMap::new(),
         },
     ];
     let runs = vec![

@@ -25,7 +25,9 @@ fn sample_catalog() -> Vec<ExternalAgentCatalogEntry> {
             command: None,
             binary_path: None,
             default_model: None,
+            has_configured_default: false,
             available_models: Vec::new(),
+            model_variants: std::collections::BTreeMap::new(),
         },
         ExternalAgentCatalogEntry {
             id: "opencode".into(),
@@ -35,7 +37,9 @@ fn sample_catalog() -> Vec<ExternalAgentCatalogEntry> {
             command: Some("opencode".into()),
             binary_path: Some(PathBuf::from("/usr/local/bin/opencode")),
             default_model: None,
+            has_configured_default: false,
             available_models: Vec::new(),
+            model_variants: std::collections::BTreeMap::new(),
         },
     ]
 }
@@ -377,7 +381,9 @@ fn external_agent_row_truncates_unicode_width_safely() {
         command: Some("opencode".into()),
         binary_path: None,
         default_model: None,
+        has_configured_default: false,
         available_models: Vec::new(),
+        model_variants: std::collections::BTreeMap::new(),
     });
     let cat_row = external_agent_row(&cjk_catalog, 14);
     let CommandItem::Stacked { label, detail, .. } = cat_row.item() else {
