@@ -466,3 +466,56 @@ fn btw_user_message_uses_distinct_background() {
         "BTW 用户消息必须与主会话底色不同"
     );
 }
+
+#[test]
+fn btw_composer_and_conversation_propagate_custom_paste_items() {
+    use crate::app::paste::{FoldedKind, encode_pasted_kind};
+    use crate::config::paste::{CustomPasteItem, PasteItemColor};
+    use ratatui::style::Color;
+
+    let tok = encode_pasted_kind(FoldedKind::Custom("sql".into()), "SELECT 1");
+    let custom_items = vec![CustomPasteItem {
+        name: "sql".into(),
+        color: PasteItemColor::Purple,
+    }];
+    let mut lx = Lx::new();
+    lx.task = Some(TaskPage {
+        tab: TaskTab::Btw,
+        ..Default::default()
+    });
+    let thread = lx.btw.ensure_thread("qa-1");
+    thread.loaded = true;
+    thread
+        .chat
+        .messages
+        .push(text_message("u-btw", "user", &tok));
+    thread.composer.editor_mut().insert_str(&tok);
+    lx.btw.editing = true;
+
+    let area = Rect::new(0, 0, 60, 12);
+    let output = task_output_rect(area, &lx).expect("output");
+    let mut cache = crate::ui::main_content::lx::PaneCache::default();
+    let mut out_grid = super::super::super::grid::Grid::new(output);
+    super::btw::draw_conversation_with_paste_items(
+        &mut out_grid,
+        output,
+        &lx,
+        &mut cache,
+        &custom_items,
+    );
+    let hist_cell = out_grid.cell(output.x + 2, output.y);
+    assert_eq!(hist_cell.ch, '[');
+    assert_eq!(hist_cell.style.fg, Some(Color::LightMagenta));
+    assert_eq!(hist_cell.style.bg, Some(Color::Indexed(53)));
+
+    let composer = Rect::new(0, 0, 60, 3);
+    let mut ed_grid = super::super::super::grid::Grid::new(composer);
+    assert!(
+        super::btw::draw_edit_with_paste_items(&mut ed_grid, composer, &lx, true, &custom_items)
+            .is_some()
+    );
+    let ed_cell = ed_grid.cell(composer.x + 2, composer.y + 1);
+    assert_eq!(ed_cell.ch, '[');
+    assert_eq!(ed_cell.style.fg, Some(Color::LightMagenta));
+    assert_eq!(ed_cell.style.bg, Some(Color::Indexed(53)));
+}

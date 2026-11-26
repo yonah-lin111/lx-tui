@@ -1023,3 +1023,60 @@ fn detail_running_compact_shows_breathing_glyph_and_elapsed() {
         "呼吸另一相必须变空心：{hollow}"
     );
 }
+
+#[test]
+fn agents_composer_and_detail_propagate_custom_paste_items() {
+    use crate::app::paste::{FoldedKind, encode_pasted_kind};
+    use crate::config::paste::{CustomPasteItem, PasteItemColor};
+    use ratatui::style::Color;
+
+    let tok = encode_pasted_kind(FoldedKind::Custom("sql".into()), "SELECT 1");
+    let custom_items = vec![CustomPasteItem {
+        name: "sql".into(),
+        color: PasteItemColor::Purple,
+    }];
+    let mut lx = Lx::new();
+    let mut run = agent("a", "/root/turing", Some("Turing"), "running", "task");
+    run.chat.messages.push(text_message("u-ag", "user", &tok));
+    lx.agents.runs.push(run);
+    lx.task = Some(TaskPage {
+        tab: TaskTab::Agents,
+        agent_edit: Some("a".into()),
+        ..TaskPage::default()
+    });
+    lx.agents.ensure_composer("a").editor_mut().insert_str(&tok);
+
+    let detail_rect = Rect::new(0, 0, 60, 8);
+    let mut detail_grid = Grid::new(detail_rect);
+    let mut cache = PaneCache::default();
+    super::super::agents::draw_detail_with_paste_items(
+        &mut detail_grid,
+        detail_rect,
+        &lx.agents.runs[0],
+        0,
+        0,
+        &mut cache,
+        &custom_items,
+    );
+    let hist_cell = detail_grid.cell(2, 0);
+    assert_eq!(hist_cell.ch, '[');
+    assert_eq!(hist_cell.style.fg, Some(Color::LightMagenta));
+    assert_eq!(hist_cell.style.bg, Some(Color::Indexed(53)));
+
+    let composer_rect = Rect::new(0, 0, 60, 3);
+    let mut comp_grid = Grid::new(composer_rect);
+    assert!(
+        super::super::agents::draw_edit_with_paste_items(
+            &mut comp_grid,
+            composer_rect,
+            &lx,
+            true,
+            &custom_items,
+        )
+        .is_some()
+    );
+    let comp_cell = comp_grid.cell(2, 1);
+    assert_eq!(comp_cell.ch, '[');
+    assert_eq!(comp_cell.style.fg, Some(Color::LightMagenta));
+    assert_eq!(comp_cell.style.bg, Some(Color::Indexed(53)));
+}

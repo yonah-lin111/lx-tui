@@ -581,6 +581,7 @@ fn review_fixes_whitespace_selection_menu_exclusivity_and_background_tab_preserv
         commands: vec![MenuCommand::SelectAll],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     assert!(
         !has_visible_selection(&state),
@@ -611,6 +612,7 @@ fn review_fixes_whitespace_selection_menu_exclusivity_and_background_tab_preserv
         commands: vec![MenuCommand::SelectAll],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     activate_menu(&mut state);
     assert!(

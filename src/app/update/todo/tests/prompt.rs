@@ -400,6 +400,7 @@ fn unbind_todo_prompt_requires_inline_confirm_and_clears_all_pages() {
         commands: vec![MenuCommand::UnbindTodoPrompt],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     assert!(crate::app::update::activate_menu(&mut state).is_none());
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {

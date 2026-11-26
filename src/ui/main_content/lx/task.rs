@@ -269,6 +269,7 @@ pub(crate) fn output_scrollbar(
 }
 
 /// **item 列表**：仍在原输入框位置（顶边框 → tab 行 → 任务行）。
+#[cfg(test)]
 pub(super) fn draw_list(
     grid: &mut super::grid::Grid,
     rect: Rect,
@@ -276,16 +277,28 @@ pub(super) fn draw_list(
     lx: &crate::app::state::Lx,
     focused: bool,
 ) -> Option<(u16, u16)> {
+    draw_list_with_paste_items(grid, rect, page, lx, focused, &[])
+}
+
+/// 携带自定义粘贴项色板绘制后台任务面板（列表或 BTW/Agents composer）。
+pub(super) fn draw_list_with_paste_items(
+    grid: &mut super::grid::Grid,
+    rect: Rect,
+    page: &TaskPage,
+    lx: &crate::app::state::Lx,
+    focused: bool,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
+) -> Option<(u16, u16)> {
     let agents = &lx.agents;
     if rect.width == 0 || rect.height < TOP_BORDER + TAB_ROW {
         return None;
     }
     // 编辑态：面板矩形已经收缩成 composer 高度，只画输入框本身。
     if page.tab == TaskTab::Btw && lx.btw.editing {
-        return btw::draw_edit(grid, rect, lx, focused);
+        return btw::draw_edit_with_paste_items(grid, rect, lx, focused, custom_paste_items);
     }
     if page.tab == TaskTab::Agents && page.agent_edit.is_some() {
-        return agents::draw_edit(grid, rect, lx, focused);
+        return agents::draw_edit_with_paste_items(grid, rect, lx, focused, custom_paste_items);
     }
     // 顶边框：一条横线把列表与上方内容分开。
     grid.put_clipped(
@@ -384,11 +397,23 @@ pub(super) fn draw_list(
 }
 
 /// Agents 详情区：有高亮项时画子 agent 消息流，否则回退到进程输出容器。
+#[cfg(test)]
 pub(super) fn draw_agents_detail(
     grid: &mut super::grid::Grid,
     rect: Rect,
     lx: &crate::app::state::Lx,
     cache: &mut crate::ui::PaneCache,
+) {
+    draw_agents_detail_with_paste_items(grid, rect, lx, cache, &[]);
+}
+
+/// 携带自定义粘贴项色板绘制 Agents 详情区。
+pub(super) fn draw_agents_detail_with_paste_items(
+    grid: &mut super::grid::Grid,
+    rect: Rect,
+    lx: &crate::app::state::Lx,
+    cache: &mut crate::ui::PaneCache,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
 ) {
     let Some(page) = lx.task.as_ref() else {
         return;
@@ -398,7 +423,15 @@ pub(super) fn draw_agents_detail(
         .and_then(|index| lx.agents.runs.get(index))
     {
         Some(run) => {
-            let _ = agents::draw_detail(grid, rect, run, run.scroll, lx.chat.loading_frame, cache);
+            let _ = agents::draw_detail_with_paste_items(
+                grid,
+                rect,
+                run,
+                run.scroll,
+                lx.chat.loading_frame,
+                cache,
+                custom_paste_items,
+            );
         }
         None => {
             if rect.width > 0 && rect.height > 0 {

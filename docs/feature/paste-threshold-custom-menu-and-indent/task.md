@@ -1,9 +1,10 @@
 # lx 与 Prompt 输入框粘贴行数阈值、自定义粘贴/选区右键菜单及折叠首行缩进对齐：执行任务清单
 
-> 状态：**已完成自动化验证（位于独立 worktree 分支 `feat/paste-threshold-custom-menu-and-indent`），待用户确认是否合并**
+> 状态：**已完成自动化验证与代码评审修复（位于独立 worktree 分支 `feat/paste-threshold-custom-menu-and-indent`），待用户确认是否合并**
 >
 > 关联文档：
 > - 设计方案：`docs/feature/paste-threshold-custom-menu-and-indent/design.md`
+> - 代码评审：`docs/feature/paste-threshold-custom-menu-and-indent/review.md`
 > - 项目规范：`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`、`docs/standards/html-assets.md`
 
 ---
@@ -13,18 +14,18 @@
 **目标**：建立粘贴阈值与自定义粘贴/选区菜单项的数据结构、调色板、校验规则及 `settings.json` 读写。
 
 - [x] 新建 `src/config/paste.rs`：
-  - 定义 `DEFAULT_PASTE_LINE_THRESHOLD = 4`、`MIN_PASTE_LINE_THRESHOLD = 1`、`MAX_PASTE_LINE_THRESHOLD = 99`、`MAX_CUSTOM_PASTE_ITEM_NAME_LEN = 24`、`MAX_CUSTOM_PASTE_ITEMS = 30`、`RESERVED_PASTE_NAMES`。
+  - 定义 `DEFAULT_PASTE_LINE_THRESHOLD = 5`、`MIN_PASTE_LINE_THRESHOLD = 1`、`MAX_PASTE_LINE_THRESHOLD = 99`、`MAX_CUSTOM_PASTE_ITEM_NAME_LEN = 24`、`MAX_CUSTOM_PASTE_ITEMS = 30`、`RESERVED_PASTE_NAMES`。
   - 定义 `PasteItemColor`（10 色枚举，含 `ALL` / `as_str` / `label` / `hex` / `FromStr`）。
   - 定义 `BuiltinPasteItem` 与 `BUILTIN_PASTE_ITEMS`（`text/Yellow`、`code/Cyan`、`log/Green`）。
-  - 定义 `CustomPasteItem { name, color }` 与 `PasteConfig { line_threshold, custom_items }`。
+  - 定义 `CustomPasteItem { name, color }`（含 `#[serde(deny_unknown_fields)]`）与 `PasteConfig { line_threshold, custom_items }`。
   - 实现 `is_valid_paste_item_name`、`is_valid_custom_paste_item_name`、`validate_paste_config`、`normalize_custom_paste_items`。
 - [x] 在 `src/config/mod.rs` 注册 `pub mod paste;`：
-  - `Config` 新增 `paste_line_threshold: usize`（默认 `4`）与 `paste_custom_items: Vec<CustomPasteItem>`（默认 `[]`）。
+  - `Config` 新增 `paste_line_threshold: usize`（默认 `5`）与 `paste_custom_items: Vec<CustomPasteItem>`（默认 `[]`）。
   - 新增 `Config::paste_config(&self) -> PasteConfig`。
   - `Config::validate()` 接入 `validate_paste_config`。
   - 更新 `Config::to_json()` 与 `Config::from_json()`，支持读写新字段并兼容缺少新字段的旧 `settings.json`。
-- [x] 补齐 `src/config/paste/tests.rs`（或 `src/config/paste.rs` 内联测试）及 `src/config/mod.rs` 单测：
-  - 默认值（4 行、空自定义列表）、旧 JSON 兼容、非法阈值（0 / 100）、非法名称（大写/超长/含空格/与内置或报告重名/重复项）校验。
+- [x] 补齐 `src/config/paste.rs` 内联测试及 `src/config/tests.rs` 单测：
+  - 默认值（5 行、空自定义列表）、旧 JSON 兼容、非法阈值（0 / 100）、非法名称（大写/超长/含空格/与内置或报告重名/重复项）校验。
 
 **验收**：`cargo test config::` 全绿。
 
@@ -50,26 +51,23 @@
 
 ---
 
-## Task 3：粘贴行数阈值与动态粘贴面板（`src/app/paste/text.rs`、`src/event/paste.rs`、`src/ui/`）
+## Task 3：粘贴行数阈值、多行粘贴续行缩进与动态粘贴面板（`src/app/paste/text.rs`、`src/app/prompt/wrap.rs`、`src/event/paste.rs`、`src/ui/`）
 
-**目标**：接入行数阈值（默认 4 行）与动态自定义面板项。
+**目标**：接入行数阈值（默认 5 行）、多行纯文本/`Paste raw` 续行缩进对齐与动态自定义面板项（含溢出滚轮滚动）。
 
 - [x] `src/app/paste/text.rs`：
   - `text_paste_candidate(raw: &str, min_lines: usize) -> Option<TextPasteCandidate>`：当 `line_count < min_lines.max(1)` 时返回 `None`。
   - `TextPasteAction` 重构为 `Raw | Fold(FoldedKind)`，提供 `folded_kind(&self)` 与 `label(&self) -> Cow<'static, str>`。
-  - `TextPastePanel` 增加 `pub actions: Vec<TextPasteAction>`，`new` 接收 `custom_names: &[String]`；`disabled_mask(&self) -> Vec<bool>`；更新 `enabled` / `active_action` / `set_active` / `move_active` / `first_enabled`。
+  - `TextPastePanel` 增加 `pub actions: Vec<TextPasteAction>` 与 `viewport: Option<usize>`，`new` 接收 `custom_names: &[String]`；`disabled_mask(&self) -> Vec<bool>`；支持 `scroll(delta, base, visible)` 与键盘移动自动复位。
 - [x] `AppState` 接入 `PasteConfig`：
   - `src/app/state.rs`：`AppState` 新增 `pub paste_config: crate::config::paste::PasteConfig`，在初始化时由 `config.paste_config()` 填充。
-- [x] `src/app/prompt/folded.rs` 与 `src/app/state/lx/folded.rs`：
-  - `begin_text_paste` 接收 `custom_names: &[String]` 并透传给 `TextPastePanel::new`。
-  - `text_paste_confirm` 适配 `TextPasteAction::Raw | Fold(kind)`。
-- [x] `src/event/paste.rs`：
-  - `handle_terminal_paste` 与 `handle_lx_paste` 使用 `state.paste_config.line_threshold` 调用 `text_paste_candidate`，并用 `state.paste_config.custom_items` 构造 `custom_names` 传给 `begin_text_paste`。
-- [x] 粘贴面板渲染：
-  - `src/ui/main_content/lx/panels.rs::text_paste_panel_rows` 遍历 `panel.actions` 生成展示行与禁用掩码。
-  - `src/ui/right_panel/prompt/panels.rs::text_paste_panel_data` 遍历 `panel.actions` 生成展示行与禁用掩码。
-- [x] 更新并补充 `src/app/paste/text/tests.rs`、`src/event/paste.rs`、`src/app/prompt/tests/paste_folded.rs`、`src/app/state/lx/tests/paste_folded.rs` 单测：
-  - 1~3 行（默认阈值 4）直接原文插入、4 行弹出面板；自定义阈值（如 1 / 2 / 6）生效；自定义项在面板中排序、键盘上下移动、鼠标悬停与确认折叠。
+- [x] `src/app/prompt/wrap.rs`、`src/app/prompt/folded.rs`、`src/app/state/lx/folded.rs` 与 `src/event/paste.rs`：
+  - 新增 `paste_continuation_indent(raw_buffer, insert_at)`（基于折叠投影避免芯片 XML 产生幽灵空格，代码围栏内返回 `0`）与 `indent_pasted_lines(text, indent)`（第 2 行起非空行补齐缩进，保留相对缩进）。
+  - `handle_terminal_paste`、`handle_lx_paste`（含 `shell_mode() || is_plain()` 守卫与 `paste_anchor` 单格词/行选区兼容）及 `Prompt`/`Lx` 的 `text_paste_confirm(Raw)` 统一接入阈值、自定义项与多行粘贴续行缩进。
+- [x] 粘贴面板渲染与滚轮：
+  - `src/ui/main_content/lx/panels.rs::text_paste_panel_rows` 与 `src/ui/right_panel/prompt/panels.rs::text_paste_panel_data` 遍历 `panel.actions` 并透传 `window_start: panel.viewport()`；`src/event/mouse/wheel.rs` 接入滚轮滚动。
+- [x] 更新并补充 `src/app/paste/text/tests.rs`、`src/app/prompt/wrap/tests.rs`、`src/event/paste.rs`、`src/event/tests/{focus_and_paste,lx_ask_task,lx_view}.rs`、`src/app/prompt/tests/paste_folded.rs`、`src/app/state/lx/tests/paste_folded.rs` 单测：
+  - 1~4 行（默认阈值 5）直接原文插入、5 行弹出面板；自定义阈值生效；`- text\n  - ` 粘贴 `11111111\n  22222` 产出 `- text\n  - 11111111\n      22222`；折叠芯片后粘贴无幽灵空格；自定义项排序、键盘移动、鼠标滚轮与确认折叠。
 
 **验收**：`cargo test app::paste::text`、`cargo test event::paste` 通过。
 
@@ -133,23 +131,24 @@
   - `src/event/standalone.rs`：独立 `lx` 模式启动与 `ConfigChanged` 同步 `state.paste_config`。
 - [x] `assets/web.html`：
   - 在 `#view-general` 的 `Layout` 下方新增 `Paste & Selection Menu` `<fieldset>`（行数阈值数字框、Built-in 芯片、Custom 芯片、新增名称输入框 + 调色板 + `Add` 按钮 + 错误提示）。
-- [x] `assets/settings.js`：
-  - 读取 `data.paste_meta` 与 `data.config.paste_line_threshold` / `paste_custom_items`，渲染内置/自定义芯片与调色板。
-  - 将 `paste_line_threshold` 与 `paste_custom_items` 接入 `generalValues()` / `generalDirty()` / `resetGeneral()` / `saveGeneral()`。
-  - 实现 `addPasteItem()`（前端正则/重名/上限校验）与 `removePasteItem(name)`，增删后刷新芯片与 General 脏态动作条。
+- [x] `assets/settings_paste.js` & `assets/settings.js` & `src/settings/service/page.rs` & `tests/web_assets.rs`：
+  - 将 Paste & Selection Menu 前端逻辑抽离为独立脚本 `assets/settings_paste.js`（路由 `/settings_paste.js`），保持 `assets/settings.js` 行数 <= 1000。
+  - 将 `paste_line_threshold`（含提交前有限整数校验）与 `paste_custom_items` 接入 `generalValues()` / `generalDirty()` / `resetGeneral()`（同步清空草稿输入） / `saveGeneral()`。
 - [x] `assets/settings.css`：
   - 复用 `.todo-type-*` 样式类，补充 `.paste-menu-group` 等必要微调。
-- [x] 补充 `src/settings/service/tests.rs` 单测：
-  - `GET /api/state` 返回 `paste_line_threshold`、`paste_custom_items` 与 `paste_meta`；
-  - `PUT /api/config` 合法保存与非法阈值/重名返回 `422`。
+- [x] 补充 `src/settings/service/tests/api.rs`、`src/event/config_reload/tests.rs` 单测：
+  - `GET /api/state` 返回 `paste_line_threshold`（默认 5）、`paste_custom_items` 与 `paste_meta`；
+  - `PUT /api/config` 合法保存（含与 `web_search` 共存）、非法阈值/`null`/缺失 `color`/未知字段返回 `422`；
+  - 磁盘热重载同步 `state.paste_config` 且覆盖 `Paste` 与右键 `Mouse` 事件。
 
-**验收**：`cargo test settings::service` 全绿。
+**验收**：`cargo test settings::service`、`cargo test event::config_reload`、`cargo test --test web_assets` 全绿。
 
 ---
 
-## Task 7：最终全量校验
+## Task 7：最终全量校验与代码评审修复
 
 - [x] 运行 `cargo fmt --check`
 - [x] 运行 `cargo clippy --all-targets -- -D warnings`
-- [x] 运行受影响模块与完整 `cargo test`
-- [x] 核对单文件行数上限（生产代码 <= 1000 行，测试文件 <= 1500 行）与界面文案全英文约束。
+- [x] 完成 `review.md` 全量评审（P0–P3 共 19 项发现）并逐项修复
+- [x] 运行全量 `cargo test --lib` 与 `cargo test --test web_assets`
+- [x] 核对单文件行数上限（生产代码与前端脚本 <= 1000 行，测试文件 <= 1500 行）与界面文案全英文约束。

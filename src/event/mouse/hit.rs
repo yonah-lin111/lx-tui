@@ -457,10 +457,13 @@ pub(crate) fn mention_panel_layout(
     ui::right_panel::prompt::mention_layout(&state.prompt, area)
 }
 
-/// 粘贴面板矩形；用于滚轮防穿透拦截。
-pub(crate) fn paste_panel_rect(state: &AppState, view: &ui::layout::ViewLayout) -> Option<Rect> {
+/// 粘贴面板布局；用于滚轮命中与视口滚动。
+pub(crate) fn paste_panel_layout(
+    state: &AppState,
+    view: &ui::layout::ViewLayout,
+) -> Option<ui::widgets::command_panel::PanelLayout> {
     let area = ui::right_panel::prompt::frame::prompt_main_rect(view.right_panel, state);
-    ui::right_panel::prompt::paste_panel_rect(&state.prompt, area)
+    ui::right_panel::prompt::paste_layout(&state.prompt, area)
 }
 
 /// 字母快捷面板布局；用于滚轮命中与视口滚动。

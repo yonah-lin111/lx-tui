@@ -28,31 +28,6 @@ pub(super) fn json_object_pairs(text: &str) -> Option<Vec<(String, JsonValue)>> 
     Some(entries)
 }
 
-/// 取顶层对象的某个嵌套对象字段。
-///
-/// 字段缺失 → `Ok(None)`；是对象 → `Ok(Some(entries))`；其它类型 → `Err`。
-pub(super) fn json_object_field(
-    text: &str,
-    field: &str,
-) -> Result<Option<Vec<(String, JsonValue)>>, String> {
-    let mut parser = JsonParser::new(text);
-    let entries = parser
-        .object()
-        .map_err(|_| "invalid JSON body".to_string())?;
-    parser
-        .finish()
-        .map_err(|_| "invalid JSON body".to_string())?;
-    for (key, value) in entries {
-        if key == field {
-            return match value {
-                JsonValue::Object(entries) => Ok(Some(entries)),
-                _ => Err(format!("invalid JSON: expected object for field {field}")),
-            };
-        }
-    }
-    Ok(None)
-}
-
 /// 极简 JSON 解析器：支持对象、数组、字符串（含转义）、整数、布尔与 null。
 struct JsonParser<'a> {
     bytes: &'a [u8],

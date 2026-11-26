@@ -336,6 +336,7 @@ pub fn open_prompt_editor_menu(state: &mut AppState, anchor: (u16, u16)) -> bool
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     true
 }
@@ -373,6 +374,7 @@ pub fn open_page_menu(state: &mut AppState, page: PromptPageId, anchor: (u16, u1
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -392,6 +394,7 @@ pub fn open_pages_blank_menu(state: &mut AppState, anchor: (u16, u16)) {
         commands: vec![MenuCommand::NewPage],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 

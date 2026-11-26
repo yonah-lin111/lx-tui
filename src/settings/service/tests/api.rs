@@ -463,6 +463,61 @@ async fn paste_config_and_meta_roundtrip_and_validation() {
     .await;
     assert_eq!(status(&reserved_name), 422, "{reserved_name}");
 
+    for (label, payload) in [
+        (
+            "null threshold",
+            r#"{"config":{"paste_line_threshold":null}}"#,
+        ),
+        (
+            "float threshold",
+            r#"{"config":{"paste_line_threshold":3.5}}"#,
+        ),
+        (
+            "missing color",
+            r#"{"config":{"paste_custom_items":[{"name":"sql"}]}}"#,
+        ),
+        (
+            "unknown field colour",
+            r#"{"config":{"paste_custom_items":[{"name":"sql","color":"purple","colour":"red"}]}}"#,
+        ),
+    ] {
+        let resp = request(
+            port,
+            &write(
+                "PUT",
+                &format!("/api/config?token={token}"),
+                payload,
+                Some(&format!("http://127.0.0.1:{port}")),
+            ),
+        )
+        .await;
+        assert_eq!(status(&resp), 422, "{label}: {resp}");
+    }
+
+    // 4. PUT /api/config 同时携带 web_search 与含负数/浮点未知键的 config 应正常保存。
+    let mixed_payload = r#"{"config":{"paste_line_threshold":7,"unknown_neg":-1,"unknown_float":2.5},"web_search":{"exa_api_key":"exa-test-key"}}"#;
+    let mixed = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/config?token={token}"),
+            mixed_payload,
+            Some(&format!("http://127.0.0.1:{port}")),
+        ),
+    )
+    .await;
+    assert_eq!(status(&mixed), 200, "{mixed}");
+    match events.try_recv() {
+        Ok(SettingsEvent::ConfigChanged(cfg)) => assert_eq!(cfg.paste_line_threshold, 7),
+        other => panic!("expected ConfigChanged, got {other:?}"),
+    }
+    match events.try_recv() {
+        Ok(SettingsEvent::ModelsChanged(ai)) => {
+            assert_eq!(ai.web_search.exa_api_key, "exa-test-key");
+        }
+        other => panic!("expected ModelsChanged, got {other:?}"),
+    }
+
     service.shutdown();
 }
 

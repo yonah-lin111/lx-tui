@@ -1343,6 +1343,7 @@ fn close_workspace_refuses_last_workspace() {
         commands: vec![MenuCommand::CloseWorkspace],
         selected: 0,
         confirming: true,
+        scroll: None,
     }));
     apply_overlay_key(&mut state, OverlayKey::Enter);
     assert_eq!(state.workspaces.len(), 1);
@@ -2270,6 +2271,7 @@ fn close_tab_refuses_last_tab() {
         commands: vec![MenuCommand::CloseTab],
         selected: 0,
         confirming: true,
+        scroll: None,
     }));
     apply_overlay_key(&mut state, OverlayKey::Enter);
     assert_eq!(state.active_workspace().tabs.len(), 1);
@@ -2597,6 +2599,7 @@ fn close_pane_refuses_last_pane() {
         commands: vec![MenuCommand::ClosePane],
         selected: 0,
         confirming: true,
+        scroll: None,
     }));
     apply_overlay_key(&mut state, OverlayKey::Enter);
 
@@ -2819,6 +2822,7 @@ fn switch_cwd_confirm_with_missing_pane_returns_none() {
         commands: vec![MenuCommand::SwitchToWorkspaceCwd],
         selected: 0,
         confirming: true,
+        scroll: None,
     }));
 
     assert_eq!(apply_overlay_key(&mut state, OverlayKey::Enter), None);

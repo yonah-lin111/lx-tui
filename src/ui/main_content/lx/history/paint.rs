@@ -634,8 +634,12 @@ fn draw_user_text(
             }
             let span_style = match &span.kind {
                 UserSpanKind::Plain => bg,
-                UserSpanKind::CollapsedChip(kind) => style::pasted_chip(kind),
-                UserSpanKind::ExpandedChip(kind) => style::pasted_bg(kind),
+                UserSpanKind::CollapsedChip(kind) => {
+                    style::pasted_chip_with(kind, history.custom_paste_items)
+                }
+                UserSpanKind::ExpandedChip(kind) => {
+                    style::pasted_bg_with(kind, history.custom_paste_items)
+                }
             };
             grid.put_clipped(
                 cx,

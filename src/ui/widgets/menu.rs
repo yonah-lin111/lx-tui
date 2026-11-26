@@ -14,11 +14,12 @@ const MIN_WIDTH: u16 = 14;
 /// 菜单左右内边距合计（含边框）。
 const HORIZONTAL_PADDING: usize = 4;
 
-/// 菜单几何：整体区域与每项矩形。
+/// 菜单几何：整体区域、可见项矩形与当前滚动起点。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuLayout {
     pub area: Rect,
     pub item_rects: Vec<Rect>,
+    pub scroll: usize,
 }
 
 /// 按锚点与标签计算菜单几何；锚点与尺寸均夹取到屏幕内。
@@ -27,8 +28,20 @@ pub struct MenuLayout {
 pub fn layout<S: AsRef<str>>(
     screen: Rect,
     anchor: (u16, u16),
+    title: &str,
+    labels: &[S],
+) -> MenuLayout {
+    layout_scrolled(screen, anchor, title, labels, None, None)
+}
+
+/// 按锚点、标签、高亮项与显式滚动偏移计算可滚动菜单几何；仅对可见项生成内框 `item_rects`。
+pub fn layout_scrolled<S: AsRef<str>>(
+    screen: Rect,
+    anchor: (u16, u16),
     _title: &str,
     labels: &[S],
+    selected: Option<usize>,
+    scroll: Option<usize>,
 ) -> MenuLayout {
     let max_label = labels
         .iter()
@@ -49,26 +62,48 @@ pub fn layout<S: AsRef<str>>(
         .1
         .clamp(screen.y, screen.y + screen.height.saturating_sub(height));
     let area = Rect::new(x, y, width, height);
+    let visible = usize::from(height.saturating_sub(2)).min(labels.len());
+    let max_scroll = labels.len().saturating_sub(visible);
+    let effective_scroll = if visible == 0 || labels.is_empty() {
+        0
+    } else {
+        match scroll {
+            Some(offset) => offset.min(max_scroll),
+            None => selected.map_or(0, |sel| {
+                let sel = sel.min(labels.len() - 1);
+                sel.saturating_add(1)
+                    .saturating_sub(visible)
+                    .min(max_scroll)
+            }),
+        }
+    };
+    let shown = visible.min(labels.len().saturating_sub(effective_scroll));
     let item_top = area.y.saturating_add(1);
-    let item_rects = (0..labels.len() as u16)
+    let item_w = area.width.saturating_sub(2);
+    let item_rects = (0..shown)
         .map(|index| {
             Rect::new(
-                area.x + 1,
-                item_top + index,
-                area.width.saturating_sub(2),
+                area.x.saturating_add(1),
+                item_top.saturating_add(index as u16),
+                item_w,
                 1,
             )
         })
         .collect();
-    MenuLayout { area, item_rects }
+    MenuLayout {
+        area,
+        item_rects,
+        scroll: effective_scroll,
+    }
 }
 
-/// 命中菜单项索引；未命中返回 None。
+/// 命中菜单项索引；未命中返回 None（不会命中边框行，且自动叠加滚动偏移）。
 pub fn item_at(layout: &MenuLayout, column: u16, row: u16) -> Option<usize> {
     layout
         .item_rects
         .iter()
         .position(|rect| rect.contains((column, row).into()))
+        .map(|idx| layout.scroll + idx)
 }
 
 /// 渲染菜单：清底、强调色边框与顶栏标题框、逐项文本；选中项使用悬停高亮，待确认项使用危险红底高亮。
@@ -96,8 +131,9 @@ pub fn render_with_confirm<S: AsRef<str>>(
     frame.render_widget(block, layout.area);
     let width = usize::from(layout.area.width.saturating_sub(2));
     let text_budget = width.saturating_sub(1);
-    for (index, label) in labels.iter().enumerate() {
-        let Some(rect) = layout.item_rects.get(index) else {
+    for (local_idx, rect) in layout.item_rects.iter().enumerate() {
+        let index = layout.scroll + local_idx;
+        let Some(label) = labels.get(index) else {
             continue;
         };
         if rect.y >= layout.area.bottom().saturating_sub(1) {

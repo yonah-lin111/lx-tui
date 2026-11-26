@@ -54,6 +54,7 @@ pub(super) fn draw_permission_label(
 }
 
 /// 绘制输入框并返回光标绝对坐标（`(row, column)`）；未聚焦或空间不足（宽 0 / 高 < 3）时为 None。
+#[cfg(test)]
 pub(super) fn draw(
     grid: &mut Grid,
     rect: ratatui::layout::Rect,

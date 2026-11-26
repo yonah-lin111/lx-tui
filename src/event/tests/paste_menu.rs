@@ -619,3 +619,162 @@ fn custom_paste_items_appear_in_selection_wrap_menu_and_wrap_as_custom_tag() {
     assert_eq!(tokens[0].kind, FoldedKind::Custom("sql".into()));
     assert_eq!(tokens[0].body, "SELECT 1\nFROM users");
 }
+
+#[test]
+fn selection_wrap_menu_filters_invalid_and_reserved_custom_names() {
+    let config = desktop_config();
+    let mut state = AppState::demo_lx();
+    state.paste_config.custom_items = vec![
+        crate::config::paste::CustomPasteItem {
+            name: "subagent-report".into(),
+            color: crate::config::paste::PasteItemColor::Purple,
+        },
+        crate::config::paste::CustomPasteItem {
+            name: "bad name!".into(),
+            color: crate::config::paste::PasteItemColor::Red,
+        },
+        crate::config::paste::CustomPasteItem {
+            name: "sql".into(),
+            color: crate::config::paste::PasteItemColor::Cyan,
+        },
+    ];
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
+
+    // 1. Prompt 选区右键菜单只保留合法自定义名 `sql`。
+    state.set_focus(crate::app::state::FocusedContainer::Prompt);
+    let text_rect =
+        crate::ui::right_panel::prompt::geometry::prompt_text_rect(geo.view.right_panel);
+    state.prompt.resize(text_rect.width, text_rect.height);
+    state.prompt.set_text("hello world");
+    state.select_all_prompt();
+    right_click(&mut state, &geo, &config, text_rect.x + 2, text_rect.y);
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("prompt wrap menu expected");
+    };
+    assert_eq!(
+        menu.commands,
+        vec![
+            MenuCommand::WrapAsText,
+            MenuCommand::WrapAsCode,
+            MenuCommand::WrapAsLog,
+            MenuCommand::WrapAsCustom(0),
+        ]
+    );
+    assert_eq!(
+        ui::overlay::menu_labels(menu),
+        vec!["Fold as text", "Fold as code", "Fold as log", "Fold as sql"]
+    );
+    update::close_overlay(&mut state);
+
+    // 2. Lx 选区右键菜单同样只保留合法自定义名 `sql`。
+    let pane = state.active_tab().layout.focus();
+    let inner = pane_inner(&geo, pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.resize(inner.width.saturating_sub(4), 4);
+        target.lx.insert_str("hello world");
+        target.lx.select_all();
+    }
+    let geom = ui::main_content::lx::input_geom(inner, &state.pane_anywhere(pane).unwrap().lx)
+        .expect("lx input geom");
+    let (ox, oy) = geom.text_origin();
+    right_click(&mut state, &geo, &config, ox + 1, oy);
+    let Some(Overlay::Menu(lx_menu)) = state.overlay.as_ref() else {
+        panic!("lx wrap menu expected");
+    };
+    assert_eq!(
+        lx_menu.commands,
+        vec![
+            MenuCommand::WrapAsText,
+            MenuCommand::WrapAsCode,
+            MenuCommand::WrapAsLog,
+            MenuCommand::WrapAsCustom(0),
+        ]
+    );
+    assert_eq!(
+        ui::overlay::menu_labels(lx_menu),
+        vec!["Fold as text", "Fold as code", "Fold as log", "Fold as sql"]
+    );
+}
+
+#[test]
+fn text_paste_panel_wheel_scrolls_prompt_and_lx_without_moving_active() {
+    let config = desktop_config();
+    let mut state = AppState::demo_lx();
+    let custom_names: Vec<String> = (0..12).map(|i| format!("c{i}")).collect();
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
+
+    // 1. Prompt TextPastePanel 溢出时滚轮向下滚动视口、保持 active 不变。
+    let main = prompt_main_rect(geo.view.right_panel, &state);
+    state.prompt.resize(main.width, main.height);
+    assert!(state.prompt.begin_text_paste_with_custom(
+        "1\n2\n3\n4\n5".into(),
+        "1\n2\n3\n4\n5".into(),
+        crate::app::paste::PasteAnchor::at_cursor(0),
+        &custom_names,
+    ));
+    let panel_layout =
+        ui::right_panel::prompt::paste_layout(&state.prompt, main).expect("prompt paste layout");
+    assert!(panel_layout.visible < 16, "面板在 24 行屏幕下应溢出");
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::ScrollDown,
+            panel_layout.rect.x + 1,
+            panel_layout.rect.y + 1,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert!(dirty);
+    let prompt_panel = state.prompt.text_paste_panel().expect("panel");
+    assert_eq!(prompt_panel.active(), 0);
+    assert_eq!(prompt_panel.viewport(), Some(update::WHEEL_LINES as usize));
+
+    // 2. Lx TextPastePanel 溢出时滚轮向下滚动视口、保持 active 不变。
+    let pane = state.active_tab().layout.focus();
+    let inner = pane_inner(&geo, pane);
+    assert!(
+        state
+            .pane_mut_anywhere(pane)
+            .expect("pane")
+            .lx
+            .begin_text_paste_with_custom(
+                "1\n2\n3\n4\n5".into(),
+                "1\n2\n3\n4\n5".into(),
+                &custom_names,
+            )
+    );
+    let lx_layout =
+        ui::main_content::lx::paste_layout(inner, &state.pane_anywhere(pane).unwrap().lx)
+            .expect("lx paste layout");
+    assert!(lx_layout.visible < 16, "lx 面板在 24 行屏幕下应溢出");
+    dirty = false;
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::ScrollDown,
+            lx_layout.rect.x + 1,
+            lx_layout.rect.y + 1,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert!(dirty);
+    let lx_panel = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .text_paste_panel()
+        .expect("lx panel");
+    assert_eq!(lx_panel.active(), 0);
+    assert_eq!(lx_panel.viewport(), Some(update::WHEEL_LINES as usize));
+}

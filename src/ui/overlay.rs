@@ -71,7 +71,14 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
         Overlay::Menu(menu_state) => {
             let labels = menu::menu_labels(menu_state);
             let title = menu::menu_title(state, menu_state);
-            let layout = widgets::menu::layout(screen, menu_state.anchor, &title, &labels);
+            let layout = widgets::menu::layout_scrolled(
+                screen,
+                menu_state.anchor,
+                &title,
+                &labels,
+                Some(menu_state.selected),
+                menu_state.scroll,
+            );
             let selected = state.menu_hover.then_some(menu_state.selected);
             let confirming = menu_state.confirming.then_some(menu_state.selected);
             widgets::menu::render_with_confirm(

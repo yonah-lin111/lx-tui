@@ -675,7 +675,7 @@ async fn run_loop(
         tokio::select! {
             event = events.next() => match event {
                 Some(Ok(event)) => {
-                    if matches!(event, TerminalEvent::FocusGained) {
+                    if config_reload::should_sync_before_terminal_event(state, &event) {
                         dirty |= disk_config
                             .sync_if_changed(
                                 state,

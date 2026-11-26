@@ -613,6 +613,11 @@ pub fn hover_paste(state: &mut AppState, index: usize) -> bool {
     state.prompt.paste_set_active(index)
 }
 
+/// 滚轮在文本粘贴面板上滚动可见窗口：`base` 为当前窗口起点、`visible` 为可视行数；高亮不动。
+pub fn scroll_text_paste(state: &mut AppState, delta: isize, base: usize, visible: usize) -> bool {
+    state.prompt.text_paste_scroll(delta, base, visible)
+}
+
 /// 鼠标点选粘贴面板操作项：按该项执行。
 pub fn select_paste(state: &mut AppState, index: usize) {
     if let Some(action) = state

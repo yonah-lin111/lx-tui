@@ -13,6 +13,7 @@ use std::process::Command;
 
 const SCRIPTS: &[&str] = &[
     "web.js",
+    "settings_paste.js",
     "settings.js",
     "settings_todo_types.js",
     "settings_models_card.js",

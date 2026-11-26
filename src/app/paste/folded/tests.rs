@@ -294,3 +294,40 @@ fn custom_folded_kind_roundtrip_escape_fence_and_distinct_id() {
     assert!(tokens("<pasted-SQL lines=\"1\">a</pasted-SQL>").is_empty());
     assert!(tokens("<pasted-subagent-report lines=\"1\">a</pasted-subagent-report>").is_empty());
 }
+
+#[test]
+fn longer_prefix_custom_tag_inside_code_token_does_not_break_outer_parse() {
+    let inner = encode_kind(FoldedKind::Custom("code-diff".into()), "x");
+    let outer = encode_kind(FoldedKind::Code, &inner);
+    let parsed = tokens(&outer);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].kind, FoldedKind::Code);
+    assert_eq!(parsed[0].body, inner);
+    assert_eq!(expand_all(&outer), inner);
+}
+
+#[test]
+fn bounded_header_and_close_tag_scanners_handle_utf8_and_newlines_safely() {
+    let max_name = "a".repeat(crate::config::paste::MAX_CUSTOM_PASTE_ITEM_NAME_LEN);
+    let max_tok = encode_kind(FoldedKind::Custom(max_name.clone()), "ok");
+    assert_eq!(tokens(&max_tok).len(), 1);
+
+    let overlong = "a".repeat(crate::config::paste::MAX_CUSTOM_PASTE_ITEM_NAME_LEN + 1);
+    assert!(
+        tokens(&format!(
+            "<pasted-{overlong} lines=\"1\">x</pasted-{overlong}>"
+        ))
+        .is_empty()
+    );
+
+    // 多字节 UTF-8 紧贴扫描窗口边界时不得触发切片 panic。
+    let utf8_noise = "<pasted-你好世界你好世界你好世界你好世界 lines=\"1\">x</pasted-你好世界你好世界你好世界你好世界>";
+    assert!(tokens(utf8_noise).is_empty());
+    assert_eq!(escape_body(utf8_noise), utf8_noise);
+    assert_eq!(unescape_body(utf8_noise), utf8_noise);
+
+    // 报告头部 source 不跨行匹配。
+    let multiline_source =
+        "<pasted-subagent-report source=\"agent-1\n\" lines=\"1\">x</pasted-subagent-report>";
+    assert!(tokens(multiline_source).is_empty());
+}

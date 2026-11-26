@@ -569,9 +569,9 @@ impl Lx {
     /// 打开路径粘贴参照面板：在光标处插入纯路径占位文本并把高亮落在首个可用项。
     ///
     /// 占位插入与后续引用改写同属一步撤销；打开时关闭 md 块面板（互斥）。
-    /// 候选为空返回 false 且不改动缓冲区。
+    /// 候选为空、`plain` 或 Shell 模式下返回 false 且不改动缓冲区。
     pub fn paste_open(&mut self, candidates: Vec<PasteCandidate>) -> bool {
-        if candidates.is_empty() || self.input_mode == LxInputMode::Shell {
+        if candidates.is_empty() || self.plain || self.input_mode == LxInputMode::Shell {
             return false;
         }
         let plain: Vec<String> = candidates

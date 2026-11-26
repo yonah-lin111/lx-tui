@@ -66,7 +66,8 @@ impl Prompt {
                     .filter(|&(owner, _)| owner == seg_start)
                     .map_or(0, |(_, indent)| indent);
                 if line_end >= seg_end {
-                    active_chip_indent = None;
+                    active_chip_indent = continuing_expanded_chip(&proj, line_start, line_end)
+                        .map(|next_start| (next_start, indent));
                 }
                 super::wrap::wrap_indented_segment(line_start, segment, row_width, indent)
             } else {
@@ -83,16 +84,12 @@ impl Prompt {
                 if line_has_chip && meta.hang == 0 && !in_fence && !is_block_edge {
                     meta.hang = super::wrap::line_base_indent(segment, row_width, allow_list);
                 }
-                if line_end > line_start
-                    && let Some(end_seg) = proj.segment_at(line_end - 1)
-                    && matches!(
-                        end_seg.kind,
-                        crate::app::paste::SegmentKind::Chip { expanded: true, .. }
-                    )
-                    && end_seg.display.end > line_end
+                if !in_fence
+                    && !is_block_edge
+                    && let Some(chip_start) = continuing_expanded_chip(&proj, line_start, line_end)
                 {
                     let base = super::wrap::line_base_indent(segment, row_width, allow_list);
-                    active_chip_indent = Some((end_seg.display.start, base));
+                    active_chip_indent = Some((chip_start, base));
                 }
                 super::wrap::wrap_segment(line_start, segment, row_width, meta, word_wrap)
             };
@@ -598,4 +595,31 @@ fn column_offset_inclusive(slice: &str, column: u16) -> usize {
         cell += width;
     }
     slice.len()
+}
+
+/// 检测 `line_end` 处是否有仍需延续到后续显示行的已展开折叠芯片，并返回其显示起点字节偏移。
+fn continuing_expanded_chip(
+    proj: &crate::app::paste::Projection<'_>,
+    line_start: usize,
+    line_end: usize,
+) -> Option<usize> {
+    if line_end > line_start
+        && let Some(seg) = proj.segment_at(line_end - 1)
+        && matches!(
+            seg.kind,
+            crate::app::paste::SegmentKind::Chip { expanded: true, .. }
+        )
+        && seg.display.end > line_end
+    {
+        return Some(seg.display.start);
+    }
+    proj.segment_at(line_end)
+        .filter(|seg| {
+            matches!(
+                seg.kind,
+                crate::app::paste::SegmentKind::Chip { expanded: true, .. }
+            ) && seg.display.start == line_end
+                && seg.display.end > line_end
+        })
+        .map(|seg| seg.display.start)
 }

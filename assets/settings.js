@@ -232,143 +232,15 @@ document.addEventListener('change', refreshActionBars);
 
 const CONFIG_KEYS = ['sidebar_width','sidebar_min_width','sidebar_max_width','min_width','min_height','min_pane_width','min_pane_height','paste_line_threshold'];
 const WEB_SEARCH_KEYS = ['web_search_exa_api_key', 'web_search_tavily_api_key'];
-const RESERVED_PASTE_NAMES = ['text', 'code', 'log', 'subagent-report', 'btw-report'];
 let generalBaseline = null;
 let currentLogPath = '';
 let logLevelSelect = null;
 const LOG_LEVELS = ['trace','debug','info','warn','error','off'];
-let pasteMeta = { builtins: [], palette: [], max_custom_items: 30 };
-let pasteCustomItems = [];
-let pasteSelectedColor = 'purple';
-
-function pasteShowError(message) {
-  const host = document.getElementById('paste-item-error');
-  if (!host) { return; }
-  host.textContent = message || '';
-  host.hidden = !message;
-}
-
-function pasteColorHex(colorKey) {
-  const entry = (pasteMeta.palette || []).find((c) => c.key === colorKey);
-  return entry ? entry.hex : '';
-}
-
-function pasteSwatch(hex) {
-  const swatch = domEl('span', 'todo-type-swatch');
-  swatch.style.setProperty('--swatch-color', hex || '');
-  return swatch;
-}
-
-function renderPastePalette() {
-  const host = document.getElementById('paste-item-palette');
-  if (!host) { return; }
-  const palette = pasteMeta.palette || [];
-  if (!pasteSelectedColor && palette.length > 0) {
-    pasteSelectedColor = palette[0].key;
-  }
-  host.replaceChildren();
-  for (const color of palette) {
-    const button = domEl('button', 'todo-type-swatch-button');
-    button.type = 'button';
-    button.title = color.label;
-    button.setAttribute('aria-label', 'Color ' + color.label);
-    button.setAttribute('aria-pressed', color.key === pasteSelectedColor ? 'true' : 'false');
-    button.style.setProperty('--swatch-color', color.hex);
-    button.addEventListener('click', () => {
-      pasteSelectedColor = color.key;
-      renderPastePalette();
-    });
-    host.appendChild(button);
-  }
-}
-
-function renderPasteItems() {
-  const builtinsHost = document.getElementById('paste-item-builtins');
-  const customHost = document.getElementById('paste-item-custom');
-  if (!builtinsHost || !customHost) { return; }
-
-  builtinsHost.replaceChildren();
-  for (const item of pasteMeta.builtins || []) {
-    const chip = domEl('span', 'todo-type-chip');
-    chip.appendChild(pasteSwatch(item.hex || pasteColorHex(item.color)));
-    chip.appendChild(domEl('span', 'todo-type-name', item.name));
-    chip.appendChild(domEl('span', 'todo-type-tag', 'Built-in'));
-    builtinsHost.appendChild(chip);
-  }
-
-  customHost.replaceChildren();
-  if (pasteCustomItems.length === 0) {
-    customHost.appendChild(domEl('span', 'todo-type-empty', 'No custom items yet.'));
-  }
-  for (const item of pasteCustomItems) {
-    const chip = domEl('span', 'todo-type-chip');
-    chip.appendChild(pasteSwatch(pasteColorHex(item.color)));
-    chip.appendChild(domEl('span', 'todo-type-name', item.name));
-    const remove = domEl('button', 'todo-type-remove', '×');
-    remove.type = 'button';
-    remove.title = 'Remove ' + item.name;
-    remove.setAttribute('aria-label', 'Remove custom paste item ' + item.name);
-    remove.addEventListener('click', () => removePasteItem(item.name));
-    chip.appendChild(remove);
-    customHost.appendChild(chip);
-  }
-  renderPastePalette();
-}
-
-function addPasteItem() {
-  const input = document.getElementById('paste-item-name');
-  if (!input) { return; }
-  const name = input.value.trim().toLowerCase();
-  if (!/^[a-z][a-z0-9_-]{0,23}$/.test(name)) {
-    pasteShowError('Use 1-24 characters: start with a letter, then lowercase letters, digits, "-" or "_".');
-    return;
-  }
-  if (RESERVED_PASTE_NAMES.includes(name)) {
-    pasteShowError('Name "' + name + '" is reserved by a built-in type.');
-    return;
-  }
-  if (pasteCustomItems.some((item) => item.name === name)) {
-    pasteShowError('Item "' + name + '" already exists.');
-    return;
-  }
-  const maxItems = pasteMeta.max_custom_items || 30;
-  if (pasteCustomItems.length >= maxItems) {
-    pasteShowError('At most ' + maxItems + ' custom items are supported.');
-    return;
-  }
-  pasteShowError('');
-  pasteCustomItems = pasteCustomItems.concat([{ name, color: pasteSelectedColor || 'purple' }]);
-  input.value = '';
-  renderPasteItems();
-  refreshActionBars();
-  input.focus();
-}
-
-function removePasteItem(name) {
-  pasteShowError('');
-  pasteCustomItems = pasteCustomItems.filter((item) => item.name !== name);
-  renderPasteItems();
-  refreshActionBars();
-}
-
-(function initPasteItemControls() {
-  const addBtn = document.getElementById('paste-item-add');
-  const nameInput = document.getElementById('paste-item-name');
-  if (addBtn) { addBtn.addEventListener('click', addPasteItem); }
-  if (nameInput) {
-    nameInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        addPasteItem();
-      }
-    });
-  }
-})();
 
 function generalValues() {
   const values = {};
   for (const key of CONFIG_KEYS) { values[key] = document.getElementById(key).value; }
-  values.paste_custom_items = pasteCustomItems.map((item) => ({ name: item.name, color: item.color }));
+  values.paste_custom_items = getPasteCustomItems();
   const dlEl = document.getElementById('image_download_dir');
   values.image_download_dir = dlEl ? dlEl.value : '';
   values.log_level = logLevelSelect ? logLevelSelect.value() : 'info';
@@ -389,9 +261,8 @@ function resetGeneral() {
   resetWebSearchReveals();
   if (generalBaseline === null) { return; }
   for (const key of CONFIG_KEYS) { document.getElementById(key).value = generalBaseline[key]; }
-  pasteCustomItems = (generalBaseline.paste_custom_items || []).map((item) => ({ name: item.name, color: item.color }));
-  pasteShowError('');
-  renderPasteItems();
+  setPasteCustomItems(generalBaseline.paste_custom_items || []);
+  resetPasteDraft();
   const dlEl = document.getElementById('image_download_dir');
   if (dlEl) { dlEl.value = generalBaseline.image_download_dir || ''; }
   if (logLevelSelect) { logLevelSelect.setValue(generalBaseline.log_level || 'info'); }
@@ -405,8 +276,22 @@ function resetGeneral() {
 
 async function saveGeneral() {
   const config = {};
-  for (const key of CONFIG_KEYS) { config[key] = Number(document.getElementById(key).value); }
-  config.paste_custom_items = pasteCustomItems.map((item) => ({ name: item.name, color: item.color }));
+  for (const key of CONFIG_KEYS) {
+    const raw = (document.getElementById(key).value || '').trim();
+    const num = Number(raw);
+    if (
+      !raw ||
+      !Number.isInteger(num) ||
+      !Number.isFinite(num) ||
+      (key === 'paste_line_threshold' && (num < 1 || num > 99))
+    ) {
+      const message = 'Invalid ' + key.replace(/_/g, ' ') + ': expected an integer';
+      showToast(message, 'error');
+      throw new Error(message);
+    }
+    config[key] = num;
+  }
+  config.paste_custom_items = getPasteCustomItems();
   const dlEl = document.getElementById('image_download_dir');
   config.image_download_dir = ((dlEl && dlEl.value) || '').trim();
   config.log_level = logLevelSelect ? logLevelSelect.value() : 'info';
@@ -430,15 +315,7 @@ function applyGeneralData(data) {
   resetWebSearchReveals();
   const cfg = (data && data.config) || {};
   for (const key of CONFIG_KEYS) { document.getElementById(key).value = cfg[key]; }
-  pasteMeta = (data && data.paste_meta) || pasteMeta;
-  pasteCustomItems = Array.isArray(cfg.paste_custom_items)
-    ? cfg.paste_custom_items.map((item) => ({ name: item.name, color: item.color }))
-    : [];
-  if (pasteMeta.palette && pasteMeta.palette.length > 0 && !pasteMeta.palette.some((c) => c.key === pasteSelectedColor)) {
-    pasteSelectedColor = pasteMeta.palette[0].key;
-  }
-  pasteShowError('');
-  renderPasteItems();
+  applyPasteGeneralData(data);
   const dlEl = document.getElementById('image_download_dir');
   if (dlEl) { dlEl.value = cfg.image_download_dir || ''; }
   if (logLevelSelect) { logLevelSelect.setValue(cfg.log_level || 'info'); }

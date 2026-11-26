@@ -95,6 +95,9 @@ pub(crate) fn handle_mouse_moved(
         if let Some(Overlay::Menu(menu)) = state.overlay.as_ref() {
             let layout = ui::overlay::menu_layout(state, *screen, menu);
             if let Some(index) = ui::widgets::menu::item_at(&layout, mouse.column, mouse.row) {
+                if layout.scroll > 0 {
+                    update::pin_menu_scroll(state, layout.scroll);
+                }
                 if update::set_menu_selection(state, index) {
                     *dirty = true;
                 }

@@ -202,6 +202,7 @@ struct PastePanelData {
     area: Rect,
     rows: Vec<(String, String)>,
     active: usize,
+    viewport: Option<usize>,
     disabled: Option<Vec<bool>>,
 }
 
@@ -239,6 +240,7 @@ fn text_paste_panel_rows(area: Rect, lx: &Lx) -> Option<PastePanelData> {
         area: panel_area,
         rows,
         active: panel.active(),
+        viewport: panel.viewport(),
         disabled: Some(panel.disabled_mask()),
     })
 }
@@ -281,6 +283,7 @@ fn paste_panel_rows(area: Rect, lx: &Lx) -> Option<PastePanelData> {
         area: panel_area,
         rows,
         active: panel.active(),
+        viewport: None,
         disabled: None,
     })
 }
@@ -289,6 +292,7 @@ fn paste_panel_rows(area: Rect, lx: &Lx) -> Option<PastePanelData> {
 fn paste_view<'a>(
     items: &'a [CommandItem<'a>],
     active: usize,
+    window_start: Option<usize>,
     panel_area: Rect,
     disabled: Option<&'a [bool]>,
 ) -> CommandPanelView<'a> {
@@ -297,7 +301,7 @@ fn paste_view<'a>(
         active,
         current: None,
         window_anchor: Some(active),
-        window_start: None,
+        window_start,
         anchor_row: panel_area.height,
         max_height: None,
         title: Some(text::PASTE_PANEL_TITLE),
@@ -328,7 +332,13 @@ pub(crate) fn paste_layout(area: Rect, lx: &Lx) -> Option<command_panel::PanelLa
         .collect();
     command_panel::layout(
         data.area,
-        &paste_view(&items, data.active, data.area, data.disabled.as_deref()),
+        &paste_view(
+            &items,
+            data.active,
+            data.viewport,
+            data.area,
+            data.disabled.as_deref(),
+        ),
     )
 }
 
@@ -349,7 +359,13 @@ pub(crate) fn paste_item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Optio
         .collect();
     let layout = command_panel::layout(
         data.area,
-        &paste_view(&items, data.active, data.area, data.disabled.as_deref()),
+        &paste_view(
+            &items,
+            data.active,
+            data.viewport,
+            data.area,
+            data.disabled.as_deref(),
+        ),
     )?;
     command_panel::item_at(&layout, &items, column, row)
 }
@@ -388,7 +404,13 @@ pub(super) fn render_paste_panel(area: Rect, buf: &mut Buffer, lx: &Lx) {
     command_panel::render(
         data.area,
         buf,
-        &paste_view(&items, data.active, data.area, data.disabled.as_deref()),
+        &paste_view(
+            &items,
+            data.active,
+            data.viewport,
+            data.area,
+            data.disabled.as_deref(),
+        ),
     );
 }
 

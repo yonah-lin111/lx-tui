@@ -620,6 +620,7 @@ pub fn open_todo_item_menu(state: &mut AppState, id: impl Into<String>, anchor: 
             commands,
             selected: 0,
             confirming: false,
+            scroll: None,
         },
     ));
 }
@@ -640,6 +641,7 @@ pub fn open_todo_blank_menu(state: &mut AppState, anchor: (u16, u16)) {
             ],
             selected: 0,
             confirming: false,
+            scroll: None,
         },
     ));
 }

@@ -148,3 +148,40 @@ fn expanded_folded_chip_aligns_continuation_lines_to_first_line_indent() {
     assert_eq!(rows2[1].hang, 4);
     assert_eq!(rows2[2].hang, 4);
 }
+
+#[test]
+fn expanded_two_chips_on_same_indented_list_line_keep_continuation_indent() {
+    let area = Rect::new(0, 0, 30, 8);
+    let c1 = encode_pasted_kind(FoldedKind::Code, "a1\na2");
+    let c2 = encode_pasted_kind(FoldedKind::Log, "b1\nb2");
+    let mut p = prompt(area.width, area.height, &format!("  - {c1} {c2}"));
+    let toks = folded_tokens(p.text());
+    assert_eq!(toks.len(), 2);
+    assert!(p.toggle_paste(toks[0].id, 0));
+    assert!(p.toggle_paste(toks[1].id, 0));
+
+    let rows = p.visual_rows();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows[0].hang, 0);
+    assert_eq!(rows[1].hang, 4);
+    assert_eq!(rows[2].hang, 4);
+
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &p, None);
+    for col in 0..4 {
+        assert_eq!(buf[(col, 2)].symbol(), " ");
+        assert_eq!(buf[(col, 2)].bg, Color::Reset);
+    }
+    assert_eq!(buf[(4, 2)].symbol(), "b");
+    assert_eq!(buf[(4, 2)].bg, Color::Indexed(22));
+
+    // 正文以 `\n` 开头的展开芯片同样保持首行列表缩进。
+    let leading_nl = "<pasted-text lines=\"2\">\nsecond</pasted-text>";
+    let mut p_nl = prompt(area.width, area.height, &format!("  - {leading_nl}"));
+    let nl_tok = folded_tokens(p_nl.text()).remove(0);
+    assert!(p_nl.toggle_paste(nl_tok.id, 0));
+    let nl_rows = p_nl.visual_rows();
+    assert_eq!(nl_rows.len(), 2, "{nl_rows:?}");
+    assert_eq!(nl_rows[0].hang, 0);
+    assert_eq!(nl_rows[1].hang, 4);
+}

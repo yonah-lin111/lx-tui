@@ -541,6 +541,7 @@ fn item_menu_lists_commands_and_dispatches_copy_delete() {
         commands: vec![MenuCommand::CopyPromptContent],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     crate::app::update::activate_menu(&mut state);
     let prompt_id = state.prompt.id();
@@ -560,6 +561,7 @@ fn item_menu_lists_commands_and_dispatches_copy_delete() {
         commands: vec![MenuCommand::DeletePrompt],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     crate::app::update::activate_menu(&mut state);
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
@@ -606,6 +608,7 @@ fn background_and_folder_commands_queue_creation_effects() {
         commands: vec![MenuCommand::NewPrompt, MenuCommand::NewFolder],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     crate::app::update::activate_menu(&mut state);
     // 菜单打开命名浮层（提示词）：输入名称后回车登记创建效应。
@@ -634,6 +637,7 @@ fn background_and_folder_commands_queue_creation_effects() {
         commands: vec![MenuCommand::NewFolder],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     crate::app::update::activate_menu(&mut state);
     // 菜单打开命名浮层：输入名称后回车登记创建效应。
@@ -1207,6 +1211,7 @@ fn temp_menu_lists_commands_and_deletes_immediately() {
         commands: vec![MenuCommand::CopyPromptContent],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     crate::app::update::activate_menu(&mut state);
     let prompt_id = state.prompt.id();
@@ -1226,6 +1231,7 @@ fn temp_menu_lists_commands_and_deletes_immediately() {
         commands: vec![MenuCommand::DeleteTemp],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     crate::app::update::activate_menu(&mut state);
     assert!(state.overlay.is_none(), "删除不经确认浮层");

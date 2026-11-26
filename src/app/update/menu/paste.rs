@@ -26,6 +26,7 @@ pub fn open_prompt_paste_chip_menu(
         commands: vec![MenuCommand::UnwrapPasteTag],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -38,7 +39,12 @@ pub fn open_prompt_selection_wrap_menu(
     state.drag_autoscroll = None;
     state.selection_autoscroll = None;
     state.prompt_drag = None;
-    let custom_names = state.paste_config.custom_names();
+    let custom_names: Vec<String> = state
+        .paste_config
+        .custom_names()
+        .into_iter()
+        .filter(|name| FoldedKind::from_name(name).is_some())
+        .collect();
     let commands = wrap_menu_commands(custom_names.len());
     state.overlay = Some(Overlay::Menu(Menu {
         anchor,
@@ -49,6 +55,7 @@ pub fn open_prompt_selection_wrap_menu(
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -67,6 +74,7 @@ pub fn open_lx_paste_chip_menu(
         commands: vec![MenuCommand::UnwrapPasteTag],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -79,7 +87,12 @@ pub fn open_lx_selection_wrap_menu(
 ) {
     state.lx_input_drag = None;
     state.lx_selection_autoscroll = None;
-    let custom_names = state.paste_config.custom_names();
+    let custom_names: Vec<String> = state
+        .paste_config
+        .custom_names()
+        .into_iter()
+        .filter(|name| FoldedKind::from_name(name).is_some())
+        .collect();
     let commands = wrap_menu_commands(custom_names.len());
     state.overlay = Some(Overlay::Menu(Menu {
         anchor,
@@ -91,6 +104,7 @@ pub fn open_lx_selection_wrap_menu(
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 

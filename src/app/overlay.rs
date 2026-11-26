@@ -330,15 +330,16 @@ pub enum SaveDraftEntry {
     AddFolder,
 }
 
-/// 右键菜单：锚点、目标、命令列表、高亮项索引与当前项行内二次确认态。
+/// 右键菜单：锚点、目标、命令列表、高亮项索引、滚动偏移与当前项行内二次确认态。
 #[derive(Debug)]
 pub struct Menu {
     pub anchor: (u16, u16),
     pub target: OverlayTarget,
     pub commands: Vec<MenuCommand>,
     pub selected: usize,
-    /// 当前选中项（`selected`）是否已进入第一次点击/回车后的行内待确认状态。
     pub confirming: bool,
+    /// 滚轮/悬停固定的视口起点；`None` 表示自动跟随 `selected`。
+    pub scroll: Option<usize>,
 }
 
 /// 菜单与关闭确认作用目标：工作区、工作区内的标签或标签内的窗格，以及提示词树节点。

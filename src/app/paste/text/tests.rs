@@ -100,3 +100,44 @@ fn normal_panel_defaults_to_raw_and_cycles_across_builtin_and_custom_actions() {
     assert!(state.cancel());
     assert!(!state.cancel());
 }
+
+#[test]
+fn scroll_updates_viewport_within_bounds_and_move_active_resets_it() {
+    let custom: Vec<String> = (0..10).map(|i| format!("c{i}")).collect();
+    let mut panel = TextPastePanel::new(
+        "1\n2\n3".into(),
+        "1\n2\n3".into(),
+        PasteAnchor::at_cursor(0),
+        &custom,
+    );
+    assert_eq!(panel.actions.len(), 14);
+    assert_eq!(panel.viewport(), None);
+
+    // 向上越界钳制在 0，且不会修改 active。
+    assert!(!panel.scroll(-3, 0, 5));
+    assert_eq!(panel.active(), 0);
+
+    // 向下滚动并钳制到 max_start = 14 - 5 = 9。
+    assert!(panel.scroll(3, 0, 5));
+    assert_eq!(panel.viewport(), Some(3));
+    assert_eq!(panel.active(), 0);
+    assert!(panel.scroll(100, 3, 5));
+    assert_eq!(panel.viewport(), Some(9));
+    assert!(!panel.scroll(1, 9, 5));
+    assert_eq!(panel.viewport(), Some(9));
+
+    // 键盘移动高亮清除显式视口，恢复自动跟随。
+    assert!(panel.move_active(1));
+    assert_eq!(panel.active(), 1);
+    assert_eq!(panel.viewport(), None);
+
+    // 超限正文仅 Raw 可用时，滚轮滚动后再按方向键仍会复位 viewport。
+    let huge = "a".repeat(MAX_FOLDED_BYTES + 1);
+    let mut huge_panel =
+        TextPastePanel::new(huge.clone(), huge, PasteAnchor::at_cursor(0), &custom);
+    assert!(huge_panel.scroll(3, 0, 5));
+    assert_eq!(huge_panel.viewport(), Some(3));
+    assert!(huge_panel.move_active(1));
+    assert_eq!(huge_panel.viewport(), None);
+    assert!(!huge_panel.move_active(1));
+}

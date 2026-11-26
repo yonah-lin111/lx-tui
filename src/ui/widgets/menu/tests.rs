@@ -47,7 +47,9 @@ fn layout_shrinks_to_small_screen() {
     let menu = layout(screen, (9, 2), TITLE, &["Rename", "Close"]);
     assert_eq!(menu.area.width, 10);
     assert_eq!(menu.area.height, 3);
-    assert_eq!(menu.item_rects.len(), 2);
+    assert_eq!(menu.item_rects.len(), 1);
+    assert_eq!(item_at(&menu, 1, 1), Some(0));
+    assert_eq!(item_at(&menu, 1, 2), None);
     assert!(menu.area.bottom() <= screen.bottom());
 }
 
@@ -136,4 +138,48 @@ fn render_draws_border_title_labels_and_overlay_selection() {
         let cell = &buffer[(x, menu.item_rects[0].y)];
         assert!(!cell.modifier.contains(Modifier::REVERSED), "x={x}");
     }
+}
+
+#[test]
+fn overflowing_menu_clamps_item_rects_excludes_border_and_scrolls() {
+    let labels: Vec<String> = (0..35).map(|i| format!("Item {i:02}")).collect();
+
+    // 1. 35 项在 24 行屏幕内：可见 22 项，底边框行不命中。
+    let initial = layout_scrolled(SCREEN, (0, 0), TITLE, &labels, Some(0), None);
+    assert_eq!(initial.area.height, 24);
+    assert_eq!(initial.scroll, 0);
+    assert_eq!(initial.item_rects.len(), 22);
+    assert_eq!(item_at(&initial, 1, initial.area.y), None);
+    assert_eq!(item_at(&initial, 1, initial.area.y + 1), Some(0));
+    assert_eq!(item_at(&initial, 1, initial.area.bottom() - 2), Some(21));
+    assert_eq!(item_at(&initial, 1, initial.area.bottom() - 1), None);
+
+    // 2. selected = 30 时自动滚动窗口使该项落入视口底部。
+    let auto = layout_scrolled(SCREEN, (0, 0), TITLE, &labels, Some(30), None);
+    assert_eq!(auto.scroll, 9);
+    assert_eq!(auto.item_rects.len(), 22);
+    assert_eq!(item_at(&auto, 1, auto.area.y + 1), Some(9));
+    assert_eq!(item_at(&auto, 1, auto.area.bottom() - 2), Some(30));
+    assert_eq!(item_at(&auto, 1, auto.area.bottom() - 1), None);
+
+    // 3. 显式滚轮偏移：按偏移渲染对应区间与选中样式。
+    let scrolled = layout_scrolled(SCREEN, (0, 0), TITLE, &labels, Some(34), Some(13));
+    assert_eq!(scrolled.scroll, 13);
+    assert_eq!(item_at(&scrolled, 1, scrolled.area.y + 1), Some(13));
+    assert_eq!(item_at(&scrolled, 1, scrolled.area.bottom() - 2), Some(34));
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("test backend is infallible");
+    terminal
+        .draw(|frame| render(frame, &scrolled, TITLE, &labels, Some(34)))
+        .expect("draw succeeds");
+    let buffer = terminal.backend().buffer();
+    let first_row: String = (scrolled.item_rects[0].x..scrolled.item_rects[0].right())
+        .map(|x| buffer[(x, scrolled.item_rects[0].y)].symbol())
+        .collect();
+    let last_rect = scrolled.item_rects[21];
+    let last_row: String = (last_rect.x..last_rect.right())
+        .map(|x| buffer[(x, last_rect.y)].symbol())
+        .collect();
+    assert!(first_row.contains("Item 13"), "{first_row:?}");
+    assert!(last_row.contains("Item 34"), "{last_row:?}");
+    assert_eq!(buffer[(last_rect.x, last_rect.y)].bg, Color::Indexed(240));
 }

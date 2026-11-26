@@ -183,3 +183,26 @@ fn paste_continuation_indent_and_indent_pasted_lines_respect_list_spaces_and_fen
     let fenced_buf = "```rust\n  - ";
     assert_eq!(paste_continuation_indent(fenced_buf, fenced_buf.len()), 0);
 }
+
+#[test]
+fn paste_continuation_indent_ignores_folded_chip_xml_and_preserves_list_indent() {
+    use crate::app::paste::{FoldedKind, encode_pasted_kind, encode_pasted_text};
+
+    // 单行折叠芯片后粘贴：不把折叠标签长度算作幽灵前导空格。
+    let single_chip = format!("{} ", encode_pasted_text("hello"));
+    assert_eq!(
+        paste_continuation_indent(&single_chip, single_chip.len()),
+        0
+    );
+
+    // 多行折叠芯片后粘贴：不命中芯片内部换行后的缩进或闭合标签长度。
+    let multi_chip = format!("{} ", encode_pasted_text("    line1\n        line2"));
+    assert_eq!(paste_continuation_indent(&multi_chip, multi_chip.len()), 0);
+
+    // 列表项内的折叠芯片后粘贴：仅按 `"  - "` 的 4 列列表缩进对齐，不吞入遮蔽空格（原 bug 会算出 45）。
+    let list_chip = format!(
+        "  - {} ",
+        encode_pasted_kind(FoldedKind::Code, "fn main() {\n    println!(\"hi\");\n}")
+    );
+    assert_eq!(paste_continuation_indent(&list_chip, list_chip.len()), 4);
+}

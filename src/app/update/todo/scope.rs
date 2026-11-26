@@ -363,6 +363,7 @@ pub fn open_todo_scope_menu(
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     true
 }

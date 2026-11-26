@@ -62,6 +62,9 @@ pub(crate) fn handle_overlay_click(
             let layout = ui::overlay::menu_layout(state, screen, menu);
             match ui::widgets::menu::item_at(&layout, column, row) {
                 Some(index) => {
+                    if layout.scroll > 0 {
+                        update::pin_menu_scroll(state, layout.scroll);
+                    }
                     update::set_menu_selection(state, index);
                     return update::activate_menu(state);
                 }

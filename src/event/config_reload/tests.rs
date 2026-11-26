@@ -1187,3 +1187,87 @@ fn malformed_todo_json_keeps_previous_valid_types() {
         "previous valid custom types are preserved"
     );
 }
+
+#[test]
+fn sync_if_changed_reloads_paste_config_and_triggers_on_paste_or_right_click() {
+    use crate::config::paste::{CustomPasteItem, PasteItemColor};
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+    let dir = TempConfigDir::new("paste-config");
+    dir.write_settings("info");
+
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
+    let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
+    watcher.reload_all(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert_eq!(state.paste_config.line_threshold, 5);
+    assert!(state.paste_config.custom_items.is_empty());
+
+    let updated = Config {
+        paste_line_threshold: 8,
+        paste_custom_items: vec![
+            CustomPasteItem {
+                name: "sql".into(),
+                color: PasteItemColor::Purple,
+            },
+            CustomPasteItem {
+                name: "diff".into(),
+                color: PasteItemColor::Orange,
+            },
+        ],
+        ..Config::default()
+    };
+    crate::config::save(
+        dir.paths.settings.as_ref().expect("settings path"),
+        &updated,
+    )
+    .expect("write updated settings.json");
+
+    let report = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(report.settings);
+    assert_eq!(state.paste_config.line_threshold, 8);
+    assert_eq!(state.paste_config.custom_names(), vec!["sql", "diff"]);
+
+    assert!(should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Paste("line1\nline2".into())
+    ));
+    assert!(should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        })
+    ));
+    assert!(!should_sync_before_terminal_event(
+        &state,
+        &TerminalEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        })
+    ));
+}

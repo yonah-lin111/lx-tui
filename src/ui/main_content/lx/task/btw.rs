@@ -150,7 +150,19 @@ fn truncate_display_width(value: &str, max: usize) -> String {
 }
 
 /// 编辑态绘制：composer 占满传入矩形（高度由 `task_panel_height` 决定）。
+#[cfg(test)]
 pub(crate) fn draw_edit(grid: &mut Grid, rect: Rect, lx: &Lx, focused: bool) -> Option<(u16, u16)> {
+    draw_edit_with_paste_items(grid, rect, lx, focused, &[])
+}
+
+/// 携带自定义粘贴项色板绘制 BTW composer。
+pub(crate) fn draw_edit_with_paste_items(
+    grid: &mut Grid,
+    rect: Rect,
+    lx: &Lx,
+    focused: bool,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
+) -> Option<(u16, u16)> {
     if rect.width == 0 || rect.height < 3 {
         return None;
     }
@@ -160,7 +172,15 @@ pub(crate) fn draw_edit(grid: &mut Grid, rect: Rect, lx: &Lx, focused: bool) -> 
     let total = editor.visual_rows().len().max(1);
     let max_scroll = total.saturating_sub(visible);
     let scroll = editor.scroll().min(max_scroll);
-    let dims = super::super::input::draw(grid, rect, editor, focused, scroll, visible);
+    let dims = super::super::input::draw_with_paste_items(
+        grid,
+        rect,
+        editor,
+        focused,
+        scroll,
+        visible,
+        custom_paste_items,
+    );
     let marker = text::LX_BTW_INPUT_MARK;
     let marker_w = display_width(marker);
     if rect.width >= marker_w.saturating_add(2) {
@@ -261,11 +281,23 @@ pub(crate) fn detail_rows(
 }
 
 /// 上方对话区：与 Agents 详情共用同一套历史渲染、空态与滚动条。
+#[cfg(test)]
 pub(crate) fn draw_conversation(
     grid: &mut Grid,
     rect: Rect,
     lx: &Lx,
     cache: &mut crate::ui::PaneCache,
+) -> usize {
+    draw_conversation_with_paste_items(grid, rect, lx, cache, &[])
+}
+
+/// 携带自定义粘贴项色板绘制 BTW 上方对话区。
+pub(crate) fn draw_conversation_with_paste_items(
+    grid: &mut Grid,
+    rect: Rect,
+    lx: &Lx,
+    cache: &mut crate::ui::PaneCache,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
 ) -> usize {
     if rect.width == 0 || rect.height == 0 {
         return 0;
@@ -282,7 +314,9 @@ pub(crate) fn draw_conversation(
             frame: thread.chat.loading_frame,
         }
     };
-    detail::draw(grid, rect, detail_view(thread), empty, cache)
+    let mut view = detail_view(thread);
+    view.source = view.source.with_paste_items(custom_paste_items);
+    detail::draw(grid, rect, view, empty, cache)
 }
 
 fn detail_view(thread: &crate::app::state::lx::BtwThreadState) -> DetailView<'_> {

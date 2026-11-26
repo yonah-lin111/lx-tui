@@ -23,6 +23,7 @@ const STATUS_MIN: u16 = 6;
 const ROLE_MIN: u16 = 4;
 
 /// 详情区绘制：子 agent 的完整消息流（复用主历史渲染与滚动条）。
+#[cfg(test)]
 pub(crate) fn draw_detail(
     grid: &mut Grid,
     rect: Rect,
@@ -31,11 +32,26 @@ pub(crate) fn draw_detail(
     loading_frame: usize,
     cache: &mut crate::ui::PaneCache,
 ) -> usize {
+    draw_detail_with_paste_items(grid, rect, run, scroll, loading_frame, cache, &[])
+}
+
+/// 携带自定义粘贴项色板绘制子 agent 详情消息流。
+pub(crate) fn draw_detail_with_paste_items(
+    grid: &mut Grid,
+    rect: Rect,
+    run: &SubagentRun,
+    scroll: usize,
+    loading_frame: usize,
+    cache: &mut crate::ui::PaneCache,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
+) -> usize {
     let view = DetailView {
-        source: HistorySource::from_run(run).with_viewport(HistoryViewport {
-            scroll,
-            follow_bottom: run.follow,
-        }),
+        source: HistorySource::from_run(run)
+            .with_viewport(HistoryViewport {
+                scroll,
+                follow_bottom: run.follow,
+            })
+            .with_paste_items(custom_paste_items),
         scroll,
         follow: run.follow,
     };
@@ -226,11 +242,23 @@ fn list_columns(runs: &[&SubagentRun], prefixes: &[Option<String>], now_ms: i64)
 }
 
 /// 编辑态：只画追问 composer（高度由 `task_panel_height` 决定）。
+#[cfg(test)]
 pub(super) fn draw_edit(
     grid: &mut Grid,
     rect: Rect,
     lx: &crate::app::state::Lx,
     focused: bool,
+) -> Option<(u16, u16)> {
+    draw_edit_with_paste_items(grid, rect, lx, focused, &[])
+}
+
+/// 携带自定义粘贴项色板绘制 Agents 追问 composer。
+pub(super) fn draw_edit_with_paste_items(
+    grid: &mut Grid,
+    rect: Rect,
+    lx: &crate::app::state::Lx,
+    focused: bool,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
 ) -> Option<(u16, u16)> {
     if rect.width == 0 || rect.height < 3 {
         return None;
@@ -243,7 +271,15 @@ pub(super) fn draw_edit(
     let visible = usize::from(rect.height.saturating_sub(2)).max(1);
     let total = editor.visual_rows().len().max(1);
     let scroll = editor.scroll().min(total.saturating_sub(visible));
-    let dims = super::super::input::draw(grid, rect, editor, focused, scroll, visible);
+    let dims = super::super::input::draw_with_paste_items(
+        grid,
+        rect,
+        editor,
+        focused,
+        scroll,
+        visible,
+        custom_paste_items,
+    );
     let marker = text::LX_TASK_AGENT_INPUT_MARK;
     let marker_w = text_width(marker);
     // 标记要么完整显示（左侧保留 1 格 `─`），要么整块不画；绝不把 "Subagent" 截成半截。

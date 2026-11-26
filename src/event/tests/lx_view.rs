@@ -36,7 +36,8 @@ fn lx_view_edits_input_and_pastes_text() {
         "按键不得吸回隐藏终端的滚动位置"
     );
 
-    // 普通文本粘贴弹出 lx 文本粘贴面板，回车确认首项（Paste raw）进入 lx 输入框，不写入隐藏终端。
+    // 单行粘贴低于默认 5 行阈值，直接插入 lx 输入框而不弹出粘贴面板；
+    // 达到默认 5 行阈值才弹出文本粘贴面板，回车确认首项（Paste raw）进入 lx 输入框，均不写入隐藏终端。
     dirty = false;
     handle_terminal_event(
         TerminalEvent::Paste("bc".to_string()),
@@ -47,20 +48,65 @@ fn lx_view_edits_input_and_pastes_text() {
         &mut ui::RenderCache::default(),
         &mut dirty,
     );
-    assert!(dirty, "lx 视图粘贴产生重绘");
+    assert!(dirty, "lx 视图单行粘贴产生重绘");
     assert!(
         state
             .pane_anywhere(pane)
             .expect("pane")
             .lx
             .text_paste_panel()
-            .is_some()
+            .is_none(),
+        "单行粘贴不得弹出文本粘贴面板"
     );
-    update::apply_lx_input(&mut state, crate::app::actions::LxInput::Enter);
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").lx.input,
         "abc",
-        "粘贴进入 lx 输入框"
+        "单行粘贴直接进入 lx 输入框"
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal
+            .display_offset()
+            > 0,
+        "单行粘贴不得写入隐藏终端"
+    );
+
+    dirty = false;
+    handle_terminal_event(
+        TerminalEvent::Paste("l1\nl2\nl3\nl4\nl5".to_string()),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert!(dirty, "lx 视图 5 行粘贴产生重绘");
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .text_paste_panel()
+            .is_some(),
+        "达到默认 5 行阈值弹出 lx 文本粘贴面板"
+    );
+    update::apply_lx_input(&mut state, crate::app::actions::LxInput::Enter);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .text_paste_panel()
+            .is_none(),
+        "回车确认后关闭文本粘贴面板"
+    );
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.input,
+        "abcl1\nl2\nl3\nl4\nl5",
+        "确认 Paste raw 后进入 lx 输入框"
     );
     assert!(
         state

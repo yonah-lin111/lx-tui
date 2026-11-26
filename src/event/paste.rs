@@ -56,8 +56,8 @@ pub(super) fn handle_terminal_paste(state: &mut AppState, text: String) {
     // 普通文本：多行粘贴按目标行首缩进（前导空格/列表标记宽）对齐后续行，
     // 并压制补全面板避免紧跟的 Enter 把尾部当触发词替换成候选原文。
     let insert_at = paste_anchor(state).range().0;
-    let masked = crate::app::paste::mask_pasted_text(state.prompt.text());
-    let indent = crate::app::prompt::wrap::paste_continuation_indent(&masked, insert_at);
+    let indent =
+        crate::app::prompt::wrap::paste_continuation_indent(state.prompt.text(), insert_at);
     let aligned = crate::app::prompt::wrap::indent_pasted_lines(&text, indent);
     update::apply_pasted_text(state, aligned);
 }
@@ -100,8 +100,9 @@ pub(super) fn handle_lx_paste(state: &mut AppState, text: String) -> bool {
     }
     // 粘贴也是编辑：让双 Esc 的待命/选中失效（设计 4.2 / D8）。
     pane.lx.clear_rewind();
-    // Shell 模式：路径与长文本都是命令字面量，不弹参照/折叠面板。
-    if pane.lx.active_editor().shell_mode() {
+    // Shell 与纯文本模式：路径与长文本都按字面量直接插入，不弹参照/折叠面板，也不改写缩进。
+    let active = pane.lx.active_editor();
+    if active.shell_mode() || active.is_plain() {
         pane.lx.with_active_editor(|lx| {
             lx.end_history_browse();
             lx.insert_str(&text);
@@ -139,8 +140,7 @@ pub(super) fn handle_lx_paste(state: &mut AppState, text: String) -> bool {
         let insert_at = lx
             .text_selection_range()
             .map_or(lx.cursor, |(start, _)| start);
-        let masked = crate::app::paste::mask_pasted_text(&lx.input);
-        let indent = crate::app::prompt::wrap::paste_continuation_indent(&masked, insert_at);
+        let indent = crate::app::prompt::wrap::paste_continuation_indent(&lx.input, insert_at);
         let aligned = crate::app::prompt::wrap::indent_pasted_lines(&text, indent);
         lx.insert_str(&aligned);
     });
@@ -179,12 +179,16 @@ pub(super) fn paste_anchor(state: &AppState) -> PasteAnchor {
     let selection = state
         .selection
         .filter(|selection| selection.pane() == state.prompt.id())
-        .and_then(|selection| selection.range())
-        .and_then(|(start, end)| {
+        .and_then(|selection| {
+            let (start, end) = selection.range()?;
             let row = |row: i32| u16::try_from(row).ok();
-            Some(((row(start.0)?, start.1), (row(end.0)?, end.1)))
-        })
-        .and_then(|(start, end)| state.prompt.selection_bounds(start, end));
+            let bounds = ((row(start.0)?, start.1), (row(end.0)?, end.1));
+            let allow_single_cell =
+                selection.unit() != crate::app::selection::SelectionUnit::Character;
+            state
+                .prompt
+                .selection_bounds_with(bounds.0, bounds.1, allow_single_cell)
+        });
     PasteAnchor { selection, cursor }
 }
 
@@ -353,5 +357,51 @@ mod tests {
             state.pane_anywhere(pane).expect("pane").lx.input,
             "- text\n  - 11111111\n      22222"
         );
+    }
+
+    #[test]
+    fn paste_anchor_respects_single_cell_word_selection() {
+        let mut state = AppState::demo_lx();
+        state.prompt.resize(40, 10);
+        state.prompt.set_text("a x b");
+        state.selection = Some(crate::app::selection::Selection::programmatic_range(
+            state.prompt.id(),
+            (0, 2),
+            (0, 2),
+        ));
+        assert_eq!(paste_anchor(&state).selection, Some((2, 3)));
+
+        // Character 粒度下单点不构成选区，应回退为光标。
+        state.selection = Some(crate::app::selection::Selection::begin(
+            state.prompt.id(),
+            0,
+            2,
+        ));
+        assert_eq!(paste_anchor(&state).selection, None);
+    }
+
+    #[test]
+    fn handle_lx_paste_bypasses_panels_and_indentation_in_plain_mode() {
+        let mut state = AppState::demo_lx();
+        let pane = state.active_tab().layout.focus();
+        {
+            let target = state.pane_mut_anywhere(pane).expect("pane");
+            target.lx = crate::app::state::Lx::plain();
+            target.lx.insert_str("  - ");
+        }
+        assert!(handle_lx_paste(
+            &mut state,
+            "l1\nl2\nl3\nl4\nl5".to_string()
+        ));
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert!(lx.text_paste_panel().is_none());
+        assert!(lx.paste_panel().is_none());
+        assert_eq!(lx.input, "  - l1\nl2\nl3\nl4\nl5");
+
+        let dir = env!("CARGO_MANIFEST_DIR").to_string();
+        assert!(handle_lx_paste(&mut state, dir.clone()));
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert!(lx.paste_panel().is_none());
+        assert!(lx.input.ends_with(&dir));
     }
 }

@@ -2,7 +2,7 @@
 
 mod json;
 
-use json::{JsonValue, json_object_field, json_object_pairs};
+use json::json_object_pairs;
 
 use super::models;
 use super::{MAX_BODY_BYTES, MAX_HEADER_BYTES, ServiceState, SettingsEvent, ai_path, page};
@@ -407,12 +407,8 @@ fn put_config(request: &Request, state: &ServiceState) -> Response {
         Err(message) => return Response::error(422, &message),
     };
     // 字段缺失 = 不改 ai.json；对象 = 合并；其它类型 = 422。
-    let web_search_entries = match json_object_field(&request.body, "web_search") {
-        Ok(entries) => entries,
-        Err(message) => return Response::error(422, &message),
-    };
-    let ai_update = match web_search_entries {
-        Some(entries) => {
+    let ai_update = match parsed_body.get("web_search") {
+        Some(serde_json::Value::Object(map)) => {
             // `ai.json` 损坏时按空配置修复（与 `GET /api/state` 的降级一致），
             // 让用户能通过保存 Key 把文件重写为合法内容；IO/HOME 错误仍返回 500。
             let mut ai = match load_ai_settings(state) {
@@ -426,12 +422,15 @@ fn put_config(request: &Request, state: &ServiceState) -> Response {
                 }
                 Err(error) => return Response::error(500, &error.to_string()),
             };
-            let web_search = match merge_web_search(&entries, &ai.web_search) {
+            let web_search = match merge_web_search_map(map, &ai.web_search) {
                 Ok(web_search) => web_search,
                 Err(message) => return Response::error(422, &message),
             };
             ai.web_search = web_search;
             Some(ai)
+        }
+        Some(_) => {
+            return Response::error(422, "invalid JSON: expected object for field web_search");
         }
         None => None,
     };
@@ -466,20 +465,20 @@ fn put_config(request: &Request, state: &ServiceState) -> Response {
 /// `web_search` 字段合并：缺失的 Key 沿用当前值，存在的做 trim（空串保留）。
 ///
 /// 只接受字符串或 `null`（视同缺失）；trim 后含控制字符的 Key 直接拒绝。
-fn merge_web_search(
-    entries: &[(String, JsonValue)],
+fn merge_web_search_map(
+    map: &serde_json::Map<String, serde_json::Value>,
     current: &WebSearchConfig,
 ) -> Result<WebSearchConfig, String> {
     let mut config = current.normalized();
-    for (key, value) in entries {
+    for (key, value) in map {
         let slot = match key.as_str() {
             "exa_api_key" => &mut config.exa_api_key,
             "tavily_api_key" => &mut config.tavily_api_key,
             _ => continue,
         };
         match value {
-            JsonValue::String(text) => *slot = text.clone(),
-            JsonValue::Null => continue,
+            serde_json::Value::String(text) => *slot = text.clone(),
+            serde_json::Value::Null => continue,
             _ => return Err(format!("{key} must be a string")),
         }
     }
@@ -531,9 +530,6 @@ fn config_from_serde_map(
                 _ => return Err("web_theme must be a string".into()),
             },
             "paste_line_threshold" => {
-                if value.is_null() {
-                    continue;
-                }
                 let threshold = value
                     .as_u64()
                     .and_then(|n| usize::try_from(n).ok())
@@ -541,8 +537,18 @@ fn config_from_serde_map(
                 config.paste_line_threshold = threshold;
             }
             "paste_custom_items" => {
-                if value.is_null() {
-                    continue;
+                let array = value
+                    .as_array()
+                    .ok_or_else(|| "paste_custom_items must be an array".to_string())?;
+                for (idx, item) in array.iter().enumerate() {
+                    let obj = item
+                        .as_object()
+                        .ok_or_else(|| format!("paste_custom_items[{idx}] must be an object"))?;
+                    if obj.get("color").is_none_or(serde_json::Value::is_null) {
+                        return Err(format!(
+                            "paste_custom_items[{idx}] missing required field \"color\""
+                        ));
+                    }
                 }
                 let items: Vec<crate::config::paste::CustomPasteItem> =
                     serde_json::from_value(value.clone())

@@ -66,6 +66,7 @@ pub fn open_unopened_worktree_menu(
         ],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -115,6 +116,7 @@ pub fn open_workspace_menu(state: &mut AppState, target: usize, anchor: (u16, u1
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -139,6 +141,7 @@ pub fn open_workspace_list_menu(state: &mut AppState, anchor: (u16, u16)) {
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -172,6 +175,7 @@ pub fn open_workspace_history_menu(state: &mut AppState, visible_row: usize, anc
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -198,6 +202,7 @@ pub fn open_tab_menu(state: &mut AppState, tab: usize, anchor: (u16, u16)) {
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -259,6 +264,7 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -314,6 +320,7 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -329,6 +336,7 @@ pub fn open_agents_blank_menu(state: &mut AppState, workspace: usize, anchor: (u
         commands: vec![MenuCommand::NewAgent],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -396,8 +404,34 @@ pub fn move_menu_selection(state: &mut AppState, step: isize) {
         menu.confirming = false;
     }
     menu.selected = next;
+    menu.scroll = None;
     // 键盘移动同样显示高亮反馈。
     state.menu_hover = true;
+}
+
+/// 鼠标悬停/点击已滚动菜单时固定当前视口偏移，避免切换高亮导致列表跳回顶部。
+pub fn pin_menu_scroll(state: &mut AppState, scroll: usize) {
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut()
+        && menu.scroll.is_none()
+        && scroll > 0
+    {
+        menu.scroll = Some(scroll);
+    }
+}
+
+/// 右键菜单滚轮滚动视口：显式偏移从当前窗口起移动并钳制，高亮不动；返回视口是否变化。
+pub fn scroll_menu(state: &mut AppState, delta: isize, base: usize, visible: usize) -> bool {
+    let Some(Overlay::Menu(menu)) = state.overlay.as_mut() else {
+        return false;
+    };
+    let max_offset = menu.commands.len().saturating_sub(visible);
+    let current = menu.scroll.unwrap_or(base).min(max_offset);
+    let next = (current as isize + delta).clamp(0, max_offset as isize) as usize;
+    if next == current {
+        return false;
+    }
+    menu.scroll = Some(next);
+    true
 }
 
 /// 菜单悬停高亮；索引越界忽略；返回是否变化。

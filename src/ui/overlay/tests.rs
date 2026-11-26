@@ -51,6 +51,7 @@ fn menu_state(commands: Vec<MenuCommand>, selected: usize) -> AppState {
         commands,
         selected,
         confirming: false,
+        scroll: None,
     }));
     state
 }
@@ -83,6 +84,7 @@ fn agent_menu_state(title: crate::app::state::AgentTitleOverride) -> AppState {
         commands: vec![MenuCommand::RemoveAgentTitle],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     state
 }
@@ -137,6 +139,7 @@ fn menu_title_resolves_fallback_when_target_missing() {
         commands: vec![MenuCommand::CloseWorkspace],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("menu expected");
@@ -155,6 +158,7 @@ fn menu_workspace_list_shows_new_workspace_label() {
         commands: vec![MenuCommand::NewWorkspace],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
     let (lines, _) = draw_overlay(&state);
     assert!(
@@ -383,6 +387,7 @@ fn selection_and_chip_menus_use_fold_wording() {
         ],
         selected: 0,
         confirming: false,
+        scroll: None,
     };
     assert_eq!(menu_title(&state, &selection), "Fold");
     assert_eq!(
@@ -396,6 +401,7 @@ fn selection_and_chip_menus_use_fold_wording() {
         commands: vec![MenuCommand::UnwrapPasteTag],
         selected: 0,
         confirming: false,
+        scroll: None,
     };
     assert_eq!(menu_title(&state, &chip), "Folded");
     assert_eq!(menu_labels(&chip), vec!["Remove tag"]);
@@ -425,6 +431,7 @@ fn unopened_worktree_menu_title_strips_prefix_and_falls_back_to_dir_name() {
         commands: vec![MenuCommand::OpenWorktree],
         selected: 0,
         confirming: false,
+        scroll: None,
     };
     assert_eq!(menu_title(&state, &branch_menu), "feat-x");
 
@@ -439,6 +446,7 @@ fn unopened_worktree_menu_title_strips_prefix_and_falls_back_to_dir_name() {
         commands: vec![MenuCommand::OpenWorktree],
         selected: 0,
         confirming: false,
+        scroll: None,
     };
     assert_eq!(menu_title(&state, &detached_menu), "wt-detached");
 }
@@ -1338,4 +1346,85 @@ fn save_draft_empty_or_overflow_behavior() {
 
     let too_small = Rect::new(0, 0, 3, 2);
     assert!(save_draft_shell(too_small, 5).is_none());
+}
+
+#[test]
+fn overflowing_menu_scrolls_into_selection_and_updates_hit_indices() {
+    let mut commands = vec![
+        MenuCommand::WrapAsText,
+        MenuCommand::WrapAsCode,
+        MenuCommand::WrapAsLog,
+    ];
+    let custom_names: Vec<String> = (0..32).map(|i| format!("tag{i:02}")).collect();
+    for i in 0..custom_names.len() {
+        commands.push(MenuCommand::WrapAsCustom(i));
+    }
+    let mut state = AppState::demo();
+    state.menu_hover = true;
+    state.overlay = Some(Overlay::Menu(Menu {
+        anchor: (0, 0),
+        target: OverlayTarget::PromptSelectionWrap {
+            range: 0..1,
+            custom_names,
+        },
+        commands,
+        selected: 30,
+        confirming: false,
+        scroll: None,
+    }));
+
+    let layout = {
+        let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+            panic!("menu expected");
+        };
+        menu_layout(&state, SCREEN, menu)
+    };
+    assert_eq!(layout.item_rects.len(), 22);
+    assert_eq!(layout.scroll, 9);
+    assert_eq!(
+        widgets::menu::item_at(&layout, layout.area.x + 1, layout.area.bottom() - 1),
+        None
+    );
+    assert_eq!(
+        widgets::menu::item_at(&layout, layout.area.x + 1, layout.area.bottom() - 2),
+        Some(30)
+    );
+
+    assert!(crate::app::update::scroll_menu(
+        &mut state,
+        -4,
+        layout.scroll,
+        layout.item_rects.len()
+    ));
+    let scrolled_layout = {
+        let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+            panic!("menu expected");
+        };
+        assert_eq!(menu.scroll, Some(5));
+        menu_layout(&state, SCREEN, menu)
+    };
+    assert_eq!(
+        widgets::menu::item_at(
+            &scrolled_layout,
+            scrolled_layout.area.x + 1,
+            scrolled_layout.area.y + 1
+        ),
+        Some(5)
+    );
+    assert_eq!(
+        widgets::menu::item_at(
+            &scrolled_layout,
+            scrolled_layout.area.x + 1,
+            scrolled_layout.area.bottom() - 2
+        ),
+        Some(26)
+    );
+
+    // 键盘移动清除显式滚动偏移并重新跟随高亮。
+    crate::app::update::move_menu_selection(&mut state, -1);
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("menu expected");
+    };
+    assert_eq!(menu.selected, 29);
+    assert_eq!(menu.scroll, None);
 }

@@ -36,6 +36,7 @@ pub fn open_prompt_item_menu(state: &mut AppState, item_id: i64, anchor: (u16, u
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -63,6 +64,7 @@ pub fn open_prompt_temp_menu(state: &mut AppState, temp_id: u64, anchor: (u16, u
         ],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -93,6 +95,7 @@ pub fn open_prompt_folder_menu(state: &mut AppState, folder_id: i64, anchor: (u1
         commands,
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 
@@ -107,6 +110,7 @@ pub fn open_prompt_tree_menu(state: &mut AppState, anchor: (u16, u16)) {
         commands: vec![MenuCommand::NewPrompt, MenuCommand::NewFolder],
         selected: 0,
         confirming: false,
+        scroll: None,
     }));
 }
 

@@ -188,6 +188,20 @@ pub fn hover_lx_paste(state: &mut AppState, id: PaneId, index: usize) -> bool {
     })
 }
 
+/// 滚轮在 `lx` 文本粘贴面板上滚动可见窗口：`base` 为当前窗口起点、`visible` 为可视行数，高亮不动。
+pub fn scroll_lx_text_paste(
+    state: &mut AppState,
+    id: PaneId,
+    delta: isize,
+    base: usize,
+    visible: usize,
+) -> bool {
+    state.pane_mut_anywhere(id).is_some_and(|pane| {
+        pane.lx
+            .with_active_editor(|lx| lx.text_paste_scroll(delta, base, visible))
+    })
+}
+
 /// 鼠标点选 `lx` 粘贴面板操作项：按该项确认；返回是否消费。
 pub fn select_lx_paste(state: &mut AppState, id: PaneId, index: usize) -> bool {
     let Some(pane) = state.pane_mut_anywhere(id) else {

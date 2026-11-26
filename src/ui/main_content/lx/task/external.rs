@@ -82,11 +82,23 @@ pub(crate) fn detail_scrollbar(
 }
 
 /// 渲染详情区（transcript history + 滚动条 thumb）。
+#[cfg(test)]
 pub(crate) fn draw_detail(
     grid: &mut Grid,
     rect: Rect,
     lx: &Lx,
     cache: &mut crate::ui::PaneCache,
+) -> usize {
+    draw_detail_with_paste_items(grid, rect, lx, cache, &[])
+}
+
+/// 携带自定义粘贴项色板渲染 External 详情区。
+pub(crate) fn draw_detail_with_paste_items(
+    grid: &mut Grid,
+    rect: Rect,
+    lx: &Lx,
+    cache: &mut crate::ui::PaneCache,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
 ) -> usize {
     if rect.width == 0 || rect.height == 0 {
         return 0;
@@ -123,7 +135,7 @@ pub(crate) fn draw_detail(
         (page.external_scroll, page.external_follow)
     });
     let view = detail::DetailView {
-        source: history::HistorySource::from_external(run),
+        source: history::HistorySource::from_external(run).with_paste_items(custom_paste_items),
         scroll,
         follow,
     };

@@ -68,6 +68,8 @@ pub(crate) struct HistorySource<'a> {
     pub viewport: Option<HistoryViewport>,
     /// 面板类型：决定用户消息底色（主会话 / 子 agent / BTW）。
     pub surface: HistorySurface,
+    /// 自定义折叠粘贴项色板（用于用户消息内自定义芯片着色）。
+    pub custom_paste_items: &'a [crate::config::paste::CustomPasteItem],
     /// 稳定缓存身份：同一数据源跨帧不变；切会话/切 run 时改变。
     ///
     /// 主历史用 session id（无 id 的草稿退回 `LxChat` 地址）；子 agent 详情用
@@ -104,6 +106,7 @@ impl<'a> From<&'a Lx> for HistorySource<'a> {
                 follow_bottom: lx.chat.follow_bottom,
             }),
             surface: HistorySurface::Main,
+            custom_paste_items: &[],
             owner: lx
                 .chat
                 .session_id
@@ -165,6 +168,7 @@ impl<'a> HistorySource<'a> {
             coalesce_offscreen: false,
             viewport: None,
             surface: HistorySurface::Main,
+            custom_paste_items: &[],
             // 无 run 身份的调用方（测试/只读几何）退回地址；生产详情走 `from_run`。
             owner: chat as *const LxChat as usize,
         }
@@ -180,6 +184,12 @@ impl<'a> HistorySource<'a> {
     pub(crate) fn with_viewport(mut self, viewport: HistoryViewport) -> Self {
         self.viewport = Some(viewport);
         self.coalesce_offscreen = true;
+        self
+    }
+
+    /// 给数据源绑定自定义折叠粘贴项色板。
+    pub fn with_paste_items(mut self, items: &'a [crate::config::paste::CustomPasteItem]) -> Self {
+        self.custom_paste_items = items;
         self
     }
 

@@ -179,6 +179,7 @@ fn streaming_or_overlay_blocks_idle_quit() {
             commands: vec![crate::app::overlay::MenuCommand::NewAgent],
             selected: 0,
             confirming: false,
+            scroll: None,
         },
     ));
     assert!(!can_idle_quit(&state), "浮层打开时不得退出");
@@ -465,6 +466,7 @@ fn desired_right_click_zone_tracks_selection_chips_and_overlay() {
             commands: vec![crate::app::overlay::MenuCommand::NewAgent],
             selected: 0,
             confirming: false,
+            scroll: None,
         },
     ));
     assert_eq!(desired_right_click_zone(&state, screen), Some(screen));

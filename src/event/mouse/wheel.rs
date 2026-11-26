@@ -16,7 +16,7 @@ use alacritty_terminal::term::TermMode;
 
 use super::super::session::{Geometry, write_to_pane};
 use super::hit::{
-    block_panel_layout, mention_panel_layout, pane_at, pane_content_inner, paste_panel_rect,
+    block_panel_layout, mention_panel_layout, pane_at, pane_content_inner, paste_panel_layout,
     refer_panel_layout, slash_panel_layout,
 };
 
@@ -464,17 +464,33 @@ pub(crate) fn handle_mouse_wheel(
         }
         return;
     }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(crate::app::overlay::Overlay::Menu(menu)) = state.overlay.as_ref()
+    {
+        let layout = ui::overlay::menu_layout(state, geometry.screen, menu);
+        if layout.area.contains((mouse.column, mouse.row).into()) {
+            if update::scroll_menu(state, delta, layout.scroll, layout.item_rects.len()) {
+                *dirty = true;
+            }
+            return;
+        }
+    }
     if state.overlay.is_some() {
         return;
     }
     if state.resizing_prompt || state.resizing_pane.is_some() {
         return;
     }
-    // 粘贴面板打开且指针在其上：吞掉滚轮，不穿透到 prompt 与窗格。
-    if vertical_wheel_direction(mouse.kind).is_some()
-        && let Some(rect) = paste_panel_rect(state, view)
-        && rect.contains((mouse.column, mouse.row).into())
+    // 粘贴面板打开且指针在其上：文本粘贴面板滚动视口（高亮不动），路径参照面板吞掉滚轮，均不穿透到 prompt 与窗格。
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(panel) = paste_panel_layout(state, view)
+        && panel.rect.contains((mouse.column, mouse.row).into())
     {
+        if state.prompt.text_paste_panel().is_some()
+            && update::scroll_text_paste(state, delta, panel.start, panel.visible)
+        {
+            *dirty = true;
+        }
         return;
     }
     // @ 提及面板打开且指针在其上：滚轮滚动面板视口（高亮不动），不穿透到 prompt 与窗格。
@@ -660,13 +676,20 @@ pub(crate) fn handle_mouse_wheel(
             {
                 return;
             }
-            // lx 页：粘贴选择面板打开且指针在其上时吞掉滚轮，不穿透到历史区与输入框。
-            if vertical_wheel_direction(mouse.kind).is_some()
+            // lx 页：粘贴选择面板打开且指针在其上时，文本粘贴面板滚动视口（高亮不动），路径参照面板吞掉滚轮，均不穿透到历史区与输入框。
+            if let Some(delta) = vertical_wheel_delta(mouse.kind)
                 && let Some(bar) = state
                     .pane_anywhere(pane)
                     .and_then(|target| ui::main_content::lx::paste_layout(inner, &target.lx))
                 && bar.rect.contains((mouse.column, mouse.row).into())
             {
+                if state
+                    .pane_anywhere(pane)
+                    .is_some_and(|target| target.lx.active_editor().text_paste_panel().is_some())
+                    && update::scroll_lx_text_paste(state, pane, delta, bar.start, bar.visible)
+                {
+                    *dirty = true;
+                }
                 return;
             }
             // lx 页：提及面板候选视口优先于历史区与输入框滚动；面板内滚轮不穿透。

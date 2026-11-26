@@ -18,6 +18,7 @@ use super::content_rect;
 /// （body，不含置顶行；含右侧滚动条列）。
 ///
 /// 返回值仍是本次推进的内容行数，与 [`super::layout`] 的 `total_rows` **必须相等**。
+#[cfg(test)]
 pub(crate) fn render(
     grid: &mut super::Grid,
     rect: Rect,
@@ -25,7 +26,25 @@ pub(crate) fn render(
     scroll: usize,
     cache: &mut PaneCache,
 ) -> usize {
-    render_source(grid, rect, HistorySource::from(lx), scroll, cache)
+    render_with_paste_items(grid, rect, lx, scroll, cache, &[])
+}
+
+/// 携带自定义粘贴项色板渲染主会话历史内容。
+pub(crate) fn render_with_paste_items(
+    grid: &mut super::Grid,
+    rect: Rect,
+    lx: &Lx,
+    scroll: usize,
+    cache: &mut PaneCache,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
+) -> usize {
+    render_source(
+        grid,
+        rect,
+        HistorySource::from(lx).with_paste_items(custom_paste_items),
+        scroll,
+        cache,
+    )
 }
 
 /// 数据源版本（主窗格与子 agent 详情共用）。

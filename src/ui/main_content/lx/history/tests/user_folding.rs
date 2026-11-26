@@ -570,3 +570,36 @@ fn user_message_preserves_first_line_indentation_and_at_references() {
     assert_eq!(row_text(&buf, area, 2), "      }");
     assert_eq!(row_text(&buf, area, 3), "  └─ File: src/main.rs");
 }
+
+#[test]
+fn user_message_custom_paste_chip_uses_custom_colors_via_render_with_paste_items() {
+    use crate::config::paste::{CustomPasteItem, PasteItemColor};
+
+    let tok = crate::app::paste::encode_pasted_kind(
+        crate::app::paste::FoldedKind::Custom("sql".into()),
+        "SELECT 1\nFROM users",
+    );
+    let paste_id = crate::app::paste::folded_tokens(&tok)[0].id;
+    let msg = user_msg_with_text("u-custom", &tok);
+    let mut lx = lx_with(vec![msg]);
+    let custom_items = vec![CustomPasteItem {
+        name: "sql".into(),
+        color: PasteItemColor::Purple,
+    }];
+    let area = Rect::new(0, 0, 60, 6);
+    let mut cache = cache();
+
+    // 折叠态：Purple -> LightMagenta + Indexed(53)。
+    let mut grid = Grid::new(area);
+    let _ = render_with_paste_items(&mut grid, area, &lx, 0, &mut cache, &custom_items);
+    assert_eq!(grid.cell(2, 0).ch, '[');
+    assert_eq!(grid.cell(2, 0).style.fg, Some(Color::LightMagenta));
+    assert_eq!(grid.cell(2, 0).style.bg, Some(Color::Indexed(53)));
+
+    // 展开态：正文保持 Purple 背景 Indexed(53)。
+    assert!(lx.chat.toggle_user_paste("u-custom", paste_id, 0));
+    let mut grid_exp = Grid::new(area);
+    let _ = render_with_paste_items(&mut grid_exp, area, &lx, 0, &mut cache, &custom_items);
+    assert_eq!(grid_exp.cell(2, 0).ch, 'S');
+    assert_eq!(grid_exp.cell(2, 0).style.bg, Some(Color::Indexed(53)));
+}

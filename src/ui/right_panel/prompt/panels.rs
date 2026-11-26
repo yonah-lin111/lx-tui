@@ -17,10 +17,11 @@ pub use self::slash::{slash_item_at, slash_layout, slash_panel_rect, slash_tab_a
 #[cfg(test)]
 use self::slash::{slash_items, slash_panel_data};
 
-/// 粘贴面板渲染数据：操作行、高亮、禁用掩码与锚点行。
+/// 粘贴面板渲染数据：操作行、高亮、显式视口、禁用掩码与锚点行。
 struct PastePanelData {
     rows: Vec<(String, String)>,
     active: usize,
+    viewport: Option<usize>,
     anchor_row: u16,
     disabled: Option<Vec<bool>>,
 }
@@ -49,6 +50,7 @@ fn text_paste_panel_data(prompt: &Prompt) -> Option<PastePanelData> {
     Some(PastePanelData {
         rows,
         active: panel.active(),
+        viewport: panel.viewport(),
         anchor_row,
         disabled: Some(panel.disabled_mask()),
     })
@@ -79,6 +81,7 @@ fn paste_panel_data(prompt: &Prompt) -> Option<PastePanelData> {
     Some(PastePanelData {
         rows,
         active: panel.active(),
+        viewport: None,
         anchor_row,
         disabled: None,
     })
@@ -96,14 +99,14 @@ fn paste_items<'a>(data: &'a PastePanelData) -> Vec<CommandItem<'a>> {
         .collect()
 }
 
-/// 粘贴面板视图：锚定光标行，标题固定；不设高度上限。
+/// 粘贴面板视图：锚定光标行，显式视口优先，否则窗口跟随高亮；标题固定；不设高度上限。
 fn paste_view<'a>(items: &'a [CommandItem<'a>], data: &'a PastePanelData) -> CommandPanelView<'a> {
     CommandPanelView {
         current: None,
         items,
         active: data.active,
         window_anchor: Some(data.active),
-        window_start: None,
+        window_start: data.viewport,
         anchor_row: data.anchor_row,
         max_height: None,
         title: Some(text::PASTE_PANEL_TITLE),

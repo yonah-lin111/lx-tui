@@ -207,6 +207,7 @@ fn overlay_kind_reports_variant() {
         commands: vec![MenuCommand::RenameWorkspace],
         selected: 0,
         confirming: false,
+        scroll: None,
     });
     assert_eq!(menu.kind(), OverlayKind::Menu);
     let rename = Overlay::Rename(Rename {

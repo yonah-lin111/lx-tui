@@ -1,13 +1,14 @@
 # lx 与 Prompt 输入框粘贴行数阈值、自定义粘贴/选区右键菜单及折叠首行缩进对齐：设计方案
 
-> 状态：**已完成自动化验证（位于独立 worktree 分支 `feat/paste-threshold-custom-menu-and-indent`），待用户确认是否合并**
+> 状态：**已完成自动化验证与代码评审修复（位于独立 worktree 分支 `feat/paste-threshold-custom-menu-and-indent`），待用户确认是否合并**
 >
 > 关联文档：
 > - 任务清单：`docs/feature/paste-threshold-custom-menu-and-indent/task.md`
+> - 代码评审：`docs/feature/paste-threshold-custom-menu-and-indent/review.md`
 > - 项目规范：`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`、`docs/standards/html-assets.md`
 >
 > 适用范围：
-> - `src/config/`、`src/settings/service/`、`assets/web.html`、`assets/settings.js`、`assets/settings.css`（配置模型、Web 设置 API 与前端界面、TUI 热重载）
+> - `src/config/`、`src/settings/service/`、`assets/web.html`、`assets/settings.js`、`assets/settings_paste.js`、`assets/settings.css`（配置模型、Web 设置 API 与前端界面、TUI 热重载）
 > - `src/app/paste/`、`src/app/overlay.rs`、`src/app/update/menu/paste.rs`、`src/event/paste.rs`（粘贴阈值、动态自定义 `FoldedKind`、粘贴面板与选区右键菜单）
 > - `src/app/prompt/`、`src/app/state/lx/`、`src/ui/right_panel/prompt/`、`src/ui/main_content/lx/`、`src/ui/style.rs`（芯片渲染着色、展开折叠块首行缩进对齐）
 
@@ -53,7 +54,7 @@
 ```rust
 // src/config/paste.rs
 
-pub const DEFAULT_PASTE_LINE_THRESHOLD: usize = 4;
+pub const DEFAULT_PASTE_LINE_THRESHOLD: usize = 5;
 pub const MIN_PASTE_LINE_THRESHOLD: usize = 1;
 pub const MAX_PASTE_LINE_THRESHOLD: usize = 99;
 pub const MAX_CUSTOM_PASTE_ITEM_NAME_LEN: usize = 24;
@@ -103,11 +104,10 @@ impl PasteItemColor {
     pub const fn label(self) -> &'static str { /* ... */ }
     pub const fn hex(self) -> &'static str { /* ... */ }
 
-    /// 返回 `(chip_fg, chip_bg)` 对应 ANSI 256 / 基础色，保证暗色终端高对比度。
+    /// 终端前景/背景配色由 `src/ui/style.rs::paste_item_color_pair` 统一映射为 `ratatui::Color`：
     /// - Yellow: (Yellow, 236), Cyan: (Cyan, 23), Green: (LightGreen, 22)
     /// - Purple: (LightMagenta, 53), Blue: (LightBlue, 17), Orange: (214, 52)
     /// - Red: (LightRed, 52), Pink: (212, 89), Teal: (43, 23), Indigo: (147, 17)
-    pub const fn ansi_pair(self) -> (u8, u8) { /* 或在 ui/style.rs 映射为 ratatui::Color */ }
 }
 
 /// 内置只读项描述（供 Web 设置页展示）。
@@ -125,6 +125,7 @@ pub const BUILTIN_PASTE_ITEMS: [BuiltinPasteItem; 3] = [
 
 /// 用户自定义的折叠粘贴/选区右键菜单项。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CustomPasteItem {
     pub name: String,
     #[serde(default)]
@@ -175,7 +176,7 @@ pub fn is_valid_custom_paste_item_name(name: &str) -> bool {
 #### `Config`（`src/config/mod.rs`）扩展
 
 - 新增字段：
-  - `pub paste_line_threshold: usize`（默认 `DEFAULT_PASTE_LINE_THRESHOLD = 4`）
+  - `pub paste_line_threshold: usize`（默认 `DEFAULT_PASTE_LINE_THRESHOLD = 5`）
   - `pub paste_custom_items: Vec<CustomPasteItem>`（默认 `Vec::new()`）
 - 新增方法：`pub fn paste_config(&self) -> PasteConfig`
 - `Config::validate()`：校验 `paste_line_threshold` 在 `1..=99`，校验 `paste_custom_items` 数量不超过 `30`、每项 `is_valid_custom_paste_item_name` 且无重复。
@@ -275,9 +276,9 @@ fn try_parse_token(text: &str, start: usize) -> Option<FoldedToken> {
 }
 ```
 
-#### 通用闭合标签转义 `is_close_tag_suffix`
+#### 通用闭合标签转义 `starts_with_close_tag_suffix`
 
-把原先静态数组 `CLOSE_TAG_SUFFIXES` 替换为语法判定函数，自动覆盖所有内置与自定义标签（包括已被用户删除的历史自定义标签）：
+把原先静态数组 `CLOSE_TAG_SUFFIXES` 替换为语法判定函数，自动覆盖所有内置与自定义标签（包括已被用户删除的历史自定义标签），并将前瞻扫描窗口限定在 `MAX_CUSTOM_PASTE_ITEM_NAME_LEN + 1` 字节以内以避免畸形输入 $O(N^2)$ 退化：
 
 ```rust
 /// 判定 `rest` 是否以 `/pasted-<valid-name>>` 开头。
@@ -335,9 +336,10 @@ pub fn text_paste_candidate(raw: &str, min_lines: usize) -> Option<TextPasteCand
 ```
 
 调用点（`src/event/paste.rs`）：
-- `handle_terminal_paste`：传入 `state.paste_config.line_threshold` 与 `&state.paste_config.custom_items`。
-- `handle_lx_paste`：传入 `state.paste_config.line_threshold` 与 `&state.paste_config.custom_items`。
-- 当 `text_paste_candidate` 返回 `None`（例如粘贴了 1~3 行文本），自然落入下方的普通文本插入分支（Prompt 走 `update::apply_pasted_text`，lx 走 `lx.insert_str(&text)`）。
+- `handle_terminal_paste`：使用 `state.paste_config.line_threshold` 调用 `text_paste_candidate`，并通过 `begin_text_paste_with_custom` 透传 `custom_names`。
+- `handle_lx_paste`：在 `shell_mode() || is_plain()` 时直接原文插入，否则同样使用 `line_threshold` 与 `begin_text_paste_with_custom`。
+- 当 `text_paste_candidate` 返回 `None`（例如粘贴了 1~4 行文本），落入普通文本插入分支，先经 `wrap::paste_continuation_indent` 与 `wrap::indent_pasted_lines` 按目标行首缩进（前导空格或 Markdown 列表标记宽）为第 2 行起的非空行补齐空格（保留相对缩进；空行不补尾随空格；代码围栏内不改写），再交给 Prompt `update::apply_pasted_text` 或 `lx.insert_str`；同样，在粘贴面板选择 `Paste raw`（`Prompt::text_paste_confirm` / `Lx::text_paste_confirm`）时也复用同一缩进补齐逻辑。
+- `paste_continuation_indent(raw_buffer, insert_at)` 接收**原始缓冲区**：先用 `in_fence(&mask_pasted_text(raw_buffer), offset)` 判定代码围栏，再经折叠投影 `Projection::new(raw_buffer, &ExpandedPastes::default())` 将 `offset` 映射到显示行前缀，避免折叠芯片 XML 被 `mask_pasted_text` 替换成空格而产生幽灵缩进。
 
 #### 2. 动态 `TextPasteAction` 与 `TextPastePanel`
 
@@ -377,9 +379,9 @@ impl TextPasteAction {
   4. `TextPasteAction::Fold(FoldedKind::Log)`
   5. `custom_names` 依次追加 `TextPasteAction::Fold(FoldedKind::Custom(name.clone()))`
 - `disabled_mask(&self) -> Vec<bool>` 长度与 `self.actions` 对齐。
-- `move_active` / `set_active` / `active_action` / `first_enabled` 全部基于 `self.actions`。
+- `move_active` / `set_active` / `active_action` / `first_enabled` 全部基于 `self.actions`；并支持 `viewport: Option<usize>` 与 `scroll(delta, base, visible)`，使自定义项溢出可见高度时可用鼠标滚轮浏览（键盘 `move_active` 自动复位 `viewport = None`）。
 - 渲染侧：
-  - `src/ui/main_content/lx/panels.rs::text_paste_panel_rows` 与 `src/ui/right_panel/prompt/panels.rs::text_paste_panel_data` 改为遍历 `&panel.actions` 生成行，不再硬编码 4 项。
+  - `src/ui/main_content/lx/panels.rs::text_paste_panel_rows` 与 `src/ui/right_panel/prompt/panels.rs::text_paste_panel_data` 改为遍历 `&panel.actions` 生成行，并向 `CommandPanelView` 透传 `window_start: panel.viewport()`。
 
 ---
 
@@ -429,8 +431,9 @@ pub enum MenuCommand {
 - **菜单渲染（`src/ui/overlay/menu.rs`）**：
   - `menu_labels(menu: &Menu) -> Vec<Cow<'static, str>>`（从 `Vec<&'static str>` 升级为 `Cow<'static, str>`，现有静态常量零分配）：
   - `MenuCommand::WrapAsCustom(idx)` 从 `menu.target` 读取 `custom_names.get(idx)`，返回 `Cow::Owned(format!("Fold as {name}"))`。
-- **菜单执行（`src/app/update/menu/paste.rs::activate_paste_menu`）**：
-  - `wrap_kind(cmd, custom_names)` 把 `WrapAsCustom(idx)` 解析为 `FoldedKind::Custom(name.clone())`，调用 `wrap_range_as_pasted(range, kind)`。
+- **菜单滚动与底边框防误触（`src/app/overlay.rs`、`src/ui/widgets/menu.rs`、`src/event/mouse/wheel.rs`）**：
+  - `Menu` 新增 `scroll: Option<usize>`（`None` 自动跟随 `selected`，`Some(offset)` 为滚轮显式视口偏移，键盘移动时复位）。
+  - `widgets::menu::layout_scrolled` 仅对内框可见行生成 `item_rects` 并记录 `scroll`，`item_at` 返回 `scroll + local_idx`，保证 30 个自定义项溢出终端高度时可滚动且绝不穿透命中底边框。
 
 ---
 
@@ -462,25 +465,20 @@ pub fn pasted_bg_with(
     Style::default().bg(bg)
 }
 
-/// 已删除自定义项的默认回退配色：柔和浅灰字 + 深灰底。
-fn custom_paste_colors(
-    name: &str,
+/// 配色查询辅助：内置 5 种固定配色 + 自定义项查表；已删除自定义项回退柔和浅灰字 + 深灰底。
+fn pasted_color_pair(
+    kind: &crate::app::paste::FoldedKind,
     custom_items: &[crate::config::paste::CustomPasteItem],
 ) -> (Color, Color) {
-    custom_items
-        .iter()
-        .find(|item| item.name == name)
-        .map_or((Color::Indexed(250), Color::Indexed(238)), |item| {
-            paste_item_color_pair(item.color)
-        })
+    // ...
 }
 ```
 
 - 保留 `pasted_chip(kind)` / `pasted_bg(kind)` 作为空切片快捷包装（方便既有单元测试与无自定义项场景）。
-- 渲染调用链把 `&state.paste_config.custom_items` 传入：
+- 渲染调用链把 `&state.paste_config.custom_items` 全链路透传至：
   - `src/ui/right_panel/prompt/mod.rs::paint_row`
-  - `src/ui/main_content/lx/input.rs::paint_line`
-  - `src/ui/main_content/lx/history/paint.rs`（用户消息里的折叠芯片同样享受自定义配色与删除回退）
+  - `src/ui/main_content/lx/input.rs::paint_line`（主输入框及 BTW / Agents 追问编辑框）
+  - `src/ui/main_content/lx/history/paint.rs`（主会话 / BTW / Agents / External 聊天历史中的折叠芯片）
 
 ---
 
@@ -577,7 +575,7 @@ pub(crate) fn wrap_indented_segment(
 2. **展开芯片后续行（`proj.segment_at(line_start)` 是 `SegmentKind::Chip { expanded: true, .. }` 且 `line_start > seg.display.start`）**：
    - 取出对应的 `indent`（若 `active_chip_indent` 匹配当前 `seg.display.start` 则复用，否则按 `0` 处理）。
    - 调用 `wrap::wrap_indented_segment(line_start, segment, row_width, indent)` 生成视觉行（首片与所有软折续片全部带上 `hang = indent`）。
-   - 若 `line_end >= seg.display.end`，清空 `active_chip_indent`（芯片已结束）。
+   - 若 `line_end >= seg.display.end`，清空 `active_chip_indent` 后继续检查该行末尾（`line_end - 1` 或从 `line_end` 起始且正文以 `\n` 开头的展开芯片）是否进入下一个尚未结束的展开芯片，若有则延续同一 `indent`（确保同行双展开多行芯片与前导 `\n` 芯片不丢缩进）。
 
 #### 渲染、光标、命中与选区一致性核验
 
@@ -599,7 +597,7 @@ pub(crate) fn wrap_indented_segment(
 
 1. `GET /api/state`（`state_json`）：
    - `config` 对象新增：
-     - `"paste_line_threshold": 4`
+     - `"paste_line_threshold": 5`
      - `"paste_custom_items": [{"name": "sql", "color": "purple"}, ...]`
    - 顶层新增只读元数据 `"paste_meta"`：
      ```json
@@ -623,10 +621,10 @@ pub(crate) fn wrap_indented_segment(
    - 原子写入 `settings.json` 并发送 `SettingsEvent::ConfigChanged(config)`。
 3. **TUI 热重载**：
    - `src/event/inventory.rs::drain_settings_events`：收到 `SettingsEvent::ConfigChanged(updated)` 时，同步更新 `state.paste_config = updated.paste_config()`。
-   - `src/event/config_reload/mod.rs::reload_settings`：检测到磁盘 `settings.json` 变更并成功重载后，同步更新 `state.paste_config = config.paste_config()`。
-   - `src/event/standalone.rs`：独立 `lx` 窗口同样在启动与 `ConfigChanged` 时同步 `state.paste_config`。
+   - `src/event/config_reload/mod.rs::reload_settings` & `should_sync_before_terminal_event`：检测到磁盘 `settings.json` 变更并成功重载后，同步更新 `state.paste_config = config.paste_config()`；且在 `TerminalEvent::Paste(_)` 与右键按下事件前同样触发磁盘变更检查。
+   - `src/event/standalone.rs` & `src/event/mod.rs`：工作区模式与独立 `lx` 窗口均在启动、事件前热同步及 `ConfigChanged` 时同步 `state.paste_config`。
 
-#### 前端 UI（`assets/web.html`、`assets/settings.js`、`assets/settings.css`）
+#### 前端 UI（`assets/web.html`、`assets/settings.js`、`assets/settings_paste.js`、`assets/settings.css`）
 
 遵循 `docs/standards/html-assets.md`（HTML/CSS/JS 分文件、全英文用户可见文案、复用现有 CSS token 与 `.todo-type-*` 视觉体系）：
 
@@ -660,10 +658,9 @@ pub(crate) fn wrap_indented_segment(
     </div>
   </fieldset>
   ```
-- **`assets/settings.js`**：
-  - 维护 `pasteMeta`（`builtins` / `palette`）、`pasteCustomItems`（当前编辑态数组）、`pasteSelectedColor`。
-  - `generalValues()` 纳入 `paste_line_threshold` 与 `paste_custom_items`（深拷贝数组），自动融入现有 `generalDirty()` / `resetGeneral()` / `saveGeneral()` 与顶部 `Save / Reset` 动作条。
-  - 点击 `Add` 或 `×` 时，前端即时校验并更新 `pasteCustomItems`、重新渲染芯片列表，并触发 `refreshActionBars()` 标脏，等待用户点 `Save` 随 General 统一落盘（也可点 `Reset` 撤销未保存改动）。
+- **`assets/settings_paste.js` & `assets/settings.js`**（遵循 1000 行脚本拆分规范，独立路由 `/settings_paste.js`）：
+  - `assets/settings_paste.js` 维护 `pasteMeta`（`builtins` / `palette`）、`pasteCustomItems`（当前编辑态数组）、`pasteSelectedColor` 及内置/自定义芯片与调色板渲染、增删校验。
+  - `assets/settings.js` 的 `generalValues()` 纳入 `paste_line_threshold` 与 `getPasteCustomItems()`，自动融入现有 `generalDirty()` / `resetGeneral()`（同步清空 `#paste-item-name` 草稿） / `saveGeneral()`（提交前校验所有数值项为有限整数且 `paste_line_threshold` 在 `1..=99`）。
 - **`assets/settings.css`**：
   - 复用 `.todo-type-*` 样式，仅补充 `.paste-menu-group { margin-top: 12px; }` 与必要的间距微调。
 
@@ -671,10 +668,10 @@ pub(crate) fn wrap_indented_segment(
 
 ## 4. 风险与边界清单
 
-1. **旧 `settings.json` 兼容性**：老配置文件没有 `paste_line_threshold` 和 `paste_custom_items` 键，解析时必须优雅回退为 `4` 和 `[]`，不可报 `ConfigError`。
+1. **旧 `settings.json` 兼容性**：老配置文件没有 `paste_line_threshold` 和 `paste_custom_items` 键，解析时必须优雅回退为 `5` 和 `[]`，不可报 `ConfigError`。
 2. **展开芯片首行缩进与 Prompt 模板块左边框叠加**：模板块内 `row_width` 已扣除 `PROMPT_BLOCK_GUTTER_LEFT`，`line_base_indent` 基于 `row_width` 计算，`paint_row` 的 `start_x = area.x + block_gutter + row.hang`，不发生双重缩进也不越界。
 3. **已有单测适配**：
-   - `text_paste_candidate` 新增 `min_lines` 参数，现有单测需明确传入阈值（例如 `1` 或 `4`），并新增阈值边界测试（3 行不触发、4 行触发、自定义阈值触发）。
+   - `text_paste_candidate` 新增 `min_lines` 参数，现有单测需明确传入阈值（例如 `1` 或 `5`），并新增阈值边界测试（4 行不触发、5 行触发、自定义阈值触发）。
    - `FoldedKind` 移除 `Copy`（因含 `Custom(String)`），所有按值拷贝处改为引用或 `.clone()`。
    - `MenuCommand` 保持 `Copy`，不破坏现有右键菜单测试。
 4. **安全与注入防护**：

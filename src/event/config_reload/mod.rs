@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crossterm::event::{Event as TerminalEvent, KeyCode, KeyEventKind};
+use crossterm::event::{
+    Event as TerminalEvent, KeyCode, KeyEventKind, MouseButton, MouseEventKind,
+};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::effects::Effect;
@@ -558,11 +560,15 @@ pub(crate) fn is_connect_disk_write(event: &AppEvent) -> bool {
 
 /// 收到终端事件前是否应先做一次轻量 mtime 增量检测：
 /// - `FocusGained`：从浏览器设置页切回终端时立即刷新；
+/// - `Paste` / 右键按下：兼容不上报 `FocusGained` 的终端，在粘贴判定或弹出选区菜单前同步 `paste_config`；
 /// - 裸 `Enter`（非 `/new` / `/clear`）：在 `try_send` 冻结模型前捕获最新配置，同时避免 `/new` 双重重载；
 /// - 裸 `Tab` / `@` / `/`：兼容不上报 `FocusGained` 的终端（如 `Terminal.app`、`tmux`），打开面板前同步最新配置。
 pub(crate) fn should_sync_before_terminal_event(state: &AppState, event: &TerminalEvent) -> bool {
     match event {
-        TerminalEvent::FocusGained => true,
+        TerminalEvent::FocusGained | TerminalEvent::Paste(_) => true,
+        TerminalEvent::Mouse(mouse) => {
+            matches!(mouse.kind, MouseEventKind::Down(MouseButton::Right))
+        }
         TerminalEvent::Key(key)
             if key.kind != KeyEventKind::Release && key.modifiers.is_empty() =>
         {

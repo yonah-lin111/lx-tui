@@ -95,6 +95,8 @@ pub struct TextPastePanel {
     /// 面板条目列表：固定前 4 项（Raw / Text / Code / Log）+ 配置中的自定义项。
     pub actions: Vec<TextPasteAction>,
     active: usize,
+    /// 滚轮显式滚动的视口起点；键盘 `move_active` 后清空，窗口重新跟随高亮。
+    viewport: Option<usize>,
 }
 
 impl TextPastePanel {
@@ -125,6 +127,7 @@ impl TextPastePanel {
             too_large,
             actions,
             active: 0,
+            viewport: None,
         };
         panel.active = panel.first_enabled();
         panel
@@ -161,6 +164,24 @@ impl TextPastePanel {
         self.active
     }
 
+    /// 滚轮显式滚动的视口起点。
+    pub fn viewport(&self) -> Option<usize> {
+        self.viewport
+    }
+
+    /// 滚轮滚动可见窗口：显式视口从 `base` 起偏移并钳制（不循环），高亮不动。
+    pub fn scroll(&mut self, delta: isize, base: usize, visible: usize) -> bool {
+        let visible = visible.max(1);
+        let max_start = self.actions.len().saturating_sub(visible);
+        let current = self.viewport.unwrap_or(base).min(max_start);
+        let next = (current as isize + delta).clamp(0, max_start as isize) as usize;
+        if next == current && self.viewport.is_some() {
+            return false;
+        }
+        self.viewport = Some(next);
+        next != current
+    }
+
     /// 当前高亮操作（仅返回可用项）。
     pub fn active_action(&self) -> Option<TextPasteAction> {
         self.actions
@@ -181,7 +202,7 @@ impl TextPastePanel {
         true
     }
 
-    /// 键盘上下移动高亮：跳过禁用项；无可移动项返回 `false`。
+    /// 键盘上下移动高亮：跳过禁用项并清除显式滚轮视口；无可移动项返回 `false`。
     pub fn move_active(&mut self, delta: isize) -> bool {
         if self.actions.is_empty() {
             return false;
@@ -193,9 +214,10 @@ impl TextPastePanel {
             if self.enabled(&self.actions[index as usize]) {
                 let next = index as usize;
                 if next == self.active {
-                    return false;
+                    return self.viewport.take().is_some();
                 }
                 self.active = next;
+                self.viewport = None;
                 return true;
             }
         }

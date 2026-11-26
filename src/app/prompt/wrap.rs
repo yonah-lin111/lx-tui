@@ -195,19 +195,27 @@ pub(crate) fn wrap_indented_segment(
     slices
 }
 
-/// 计算向 `buffer` 的 `insert_at` 处粘贴多行纯文本时，后续行应补齐的首行缩进空格数：
+/// 计算向原始缓冲区 `raw_buffer` 的 `insert_at` 处粘贴多行纯文本时，后续行应补齐的首行缩进空格数：
 /// - 若 `insert_at` 位于代码围栏内，返回 `0`（代码块内不改写粘贴缩进）；
-/// - 取 `insert_at` 所在逻辑行行首至 `insert_at` 的前缀：
+/// - 构造全折叠投影后，取 `insert_at` 所在显示行行首至 `insert_at` 的前缀（避免折叠标签遮蔽空格产生幽灵缩进）：
 ///   - 若为 Markdown 列表项（如 `"  - "`、`"  1. "`、`"  - [ ] "`），取前导空白 + 列表标记宽度；
 ///   - 否则取行首前导空白宽度；
 /// - 钳制到 `insert_at` 所在显示列，避免在缩进中间粘贴时过度右移。
-pub(crate) fn paste_continuation_indent(buffer: &str, insert_at: usize) -> usize {
-    let offset = insert_at.min(buffer.len());
-    if !buffer.is_char_boundary(offset) || super::list::in_fence(buffer, offset) {
+pub(crate) fn paste_continuation_indent(raw_buffer: &str, insert_at: usize) -> usize {
+    let offset = insert_at.min(raw_buffer.len());
+    if !raw_buffer.is_char_boundary(offset)
+        || super::list::in_fence(&crate::app::paste::mask_pasted_text(raw_buffer), offset)
+    {
         return 0;
     }
-    let line_start = buffer[..offset].rfind('\n').map_or(0, |idx| idx + 1);
-    let prefix = &buffer[line_start..offset];
+    let proj = crate::app::paste::Projection::new(
+        raw_buffer,
+        &crate::app::paste::ExpandedPastes::default(),
+    );
+    let disp_offset = proj.raw_to_display(offset);
+    let disp = proj.text();
+    let line_start = disp[..disp_offset].rfind('\n').map_or(0, |idx| idx + 1);
+    let prefix = &disp[line_start..disp_offset];
     let cursor_col = display_width(prefix);
     let raw_indent = if let Some(item) = parse_list_item(prefix) {
         display_width(&prefix[..item.marker_end])

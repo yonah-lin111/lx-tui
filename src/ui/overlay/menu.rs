@@ -11,11 +11,13 @@ use crate::ui::widgets;
 
 /// 菜单几何与文案；渲染与鼠标命中共用。
 pub fn menu_layout(state: &AppState, screen: Rect, menu: &Menu) -> widgets::menu::MenuLayout {
-    widgets::menu::layout(
+    widgets::menu::layout_scrolled(
         screen,
         menu.anchor,
         &menu_title(state, menu),
         &menu_labels(menu),
+        Some(menu.selected),
+        menu.scroll,
     )
 }
 

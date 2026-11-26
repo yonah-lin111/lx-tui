@@ -19,9 +19,9 @@ pub use entry::{set_ai_web_site, set_lx_entry, set_openclaw_agent, set_openclaw_
 pub use popups::{
     MentionScanOwner, apply_lx_mention_entries, hover_lx_mention, hover_lx_paste, hover_lx_refer,
     hover_lx_slash, lx_mention_root_for_pane, mark_mention_caches_dirty, scroll_lx_mention,
-    scroll_lx_refer, scroll_lx_slash, select_lx_mention, select_lx_paste, select_lx_refer,
-    select_lx_slash, switch_lx_mention_tab, sync_all_lx_mention_roots, sync_lx_mention_root,
-    take_lx_mention_scan_requests,
+    scroll_lx_refer, scroll_lx_slash, scroll_lx_text_paste, select_lx_mention, select_lx_paste,
+    select_lx_refer, select_lx_slash, switch_lx_mention_tab, sync_all_lx_mention_roots,
+    sync_lx_mention_root, take_lx_mention_scan_requests,
 };
 pub use runtime::{
     feed_pane, focus_agent_pane, mark_pane_exited, restart_terminal_agent, set_terminal_scroll,

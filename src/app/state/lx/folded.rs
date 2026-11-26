@@ -66,6 +66,13 @@ impl Lx {
             .is_some_and(|paste| paste.panel.set_active(index))
     }
 
+    /// 滚轮滚动长文本粘贴面板视口：从 `base` 起偏移、越界钳制不循环；高亮不动。
+    pub fn text_paste_scroll(&mut self, delta: isize, base: usize, visible: usize) -> bool {
+        self.text_paste
+            .as_mut()
+            .is_some_and(|paste| paste.panel.scroll(delta, base, visible))
+    }
+
     /// 确认文本粘贴面板：折叠类（`Text` / `Code` / `Log`）插入对应折叠 token（补空格），`Raw` 插入原文；一步撤销。
     pub fn text_paste_confirm(&mut self, action: TextPasteAction) -> bool {
         let Some(paste) = self.text_paste.as_ref() else {
@@ -107,8 +114,7 @@ impl Lx {
                 (self.paste_insertion_at(range.start, &[token]), shift)
             }
             None => {
-                let masked = mask_pasted_text(&self.input);
-                let indent = wrap::paste_continuation_indent(&masked, range.start);
+                let indent = wrap::paste_continuation_indent(&self.input, range.start);
                 (wrap::indent_pasted_lines(&panel.full_text, indent), None)
             }
         };
@@ -339,7 +345,8 @@ impl Lx {
                     .filter(|&(owner, _)| owner == seg_start)
                     .map_or(0, |(_, indent)| indent);
                 if line_end >= seg_end {
-                    active_chip_indent = None;
+                    active_chip_indent = continuing_expanded_chip(&proj, line_start, line_end)
+                        .map(|next_start| (next_start, indent));
                 }
                 wrap::wrap_indented_segment(line_start, segment, width, indent)
             } else {
@@ -356,13 +363,11 @@ impl Lx {
                 if line_has_chip && meta.hang == 0 && !in_fence {
                     meta.hang = wrap::line_base_indent(segment, width, allow_list);
                 }
-                if line_end > line_start
-                    && let Some(end_seg) = proj.segment_at(line_end - 1)
-                    && matches!(end_seg.kind, SegmentKind::Chip { expanded: true, .. })
-                    && end_seg.display.end > line_end
+                if !in_fence
+                    && let Some(chip_start) = continuing_expanded_chip(&proj, line_start, line_end)
                 {
                     let base = wrap::line_base_indent(segment, width, allow_list);
-                    active_chip_indent = Some((end_seg.display.start, base));
+                    active_chip_indent = Some((chip_start, base));
                 }
                 wrap::wrap_segment(line_start, segment, width, meta, word_wrap)
             };
@@ -451,6 +456,9 @@ impl Lx {
         let proj = self.projection();
         let index = row.min(rows.len() - 1);
         let visual = rows[index];
+        if col < visual.hang {
+            return visual.start;
+        }
         let col = col.saturating_sub(visual.hang);
         let slice = &proj.text()[visual.start..visual.end];
         let mut cell = 0;
@@ -669,6 +677,28 @@ impl Lx {
         self.scroll_cursor_into_view();
         true
     }
+}
+
+/// 检测 `line_end` 处是否有仍需延续到后续显示行的已展开折叠芯片，并返回其显示起点字节偏移。
+fn continuing_expanded_chip(
+    proj: &Projection<'_>,
+    line_start: usize,
+    line_end: usize,
+) -> Option<usize> {
+    if line_end > line_start
+        && let Some(seg) = proj.segment_at(line_end - 1)
+        && matches!(seg.kind, SegmentKind::Chip { expanded: true, .. })
+        && seg.display.end > line_end
+    {
+        return Some(seg.display.start);
+    }
+    proj.segment_at(line_end)
+        .filter(|seg| {
+            matches!(seg.kind, SegmentKind::Chip { expanded: true, .. })
+                && seg.display.start == line_end
+                && seg.display.end > line_end
+        })
+        .map(|seg| seg.display.start)
 }
 
 /// 辅助：计算起止字节在被折叠 token 遮蔽后的合理行首偏移。

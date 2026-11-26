@@ -349,4 +349,50 @@ fn lx_expanded_folded_chip_aligns_continuation_lines_and_soft_wraps() {
     // 点击缩进留白（col 2）不命中芯片，点击缩进后正文（col 4）命中芯片。
     assert!(lx.paste_hit_at(1, 2).is_none());
     assert!(lx.paste_hit_at(1, 4).is_some());
+
+    // 缩进留白处（col < visual.hang）即使 after=true 也必须钳制到 visual.start，不能多选首字符。
+    assert_eq!(lx.display_offset_at_cell(1, 1, false), rows[1].start);
+    assert_eq!(lx.display_offset_at_cell(1, 1, true), rows[1].start);
+    assert_eq!(lx.display_offset_at_cell(1, 4, true), rows[1].start + 1);
+}
+
+#[test]
+fn lx_expanded_two_chips_on_same_indented_list_line_and_plain_paste_open() {
+    let mut lx = Lx::new();
+    lx.resize(30, 8);
+    let c1 = crate::app::paste::encode_pasted_kind(FoldedKind::Code, "a1\na2");
+    let c2 = crate::app::paste::encode_pasted_kind(FoldedKind::Log, "b1\nb2");
+    lx.insert_str(&format!("  - {c1} {c2}"));
+    let toks = folded_tokens(&lx.input);
+    assert_eq!(toks.len(), 2);
+    assert!(lx.toggle_paste(toks[0].id, 0));
+    assert!(lx.toggle_paste(toks[1].id, 0));
+
+    let rows = lx.visual_rows();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows[0].hang, 0);
+    assert_eq!(rows[1].hang, 4);
+    assert_eq!(rows[2].hang, 4);
+    assert_eq!(&lx.projection().text()[rows[2].start..rows[2].end], "b2");
+
+    // 正文以 `\n` 开头的展开芯片同样保持列表续行缩进。
+    let mut lx_nl = Lx::new();
+    lx_nl.resize(30, 8);
+    lx_nl.insert_str("  - <pasted-text lines=\"2\">\nsecond</pasted-text>");
+    let nl_tok = folded_tokens(&lx_nl.input).remove(0);
+    assert!(lx_nl.toggle_paste(nl_tok.id, 0));
+    let nl_rows = lx_nl.visual_rows();
+    assert_eq!(nl_rows.len(), 2, "{nl_rows:?}");
+    assert_eq!(nl_rows[0].hang, 0);
+    assert_eq!(nl_rows[1].hang, 4);
+
+    // plain 模式拒绝打开路径粘贴参照面板。
+    let mut plain = Lx::plain();
+    let candidate = crate::app::paste::PasteCandidate::external(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        crate::app::paste::PasteCandidateKind::Folder,
+    );
+    assert!(!plain.paste_open(vec![candidate]));
+    assert!(plain.paste_panel().is_none());
+    assert!(plain.input.is_empty());
 }

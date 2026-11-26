@@ -456,13 +456,31 @@ fn build_with_paste_items(
     {
         match page.tab {
             crate::app::state::TaskTab::Agents => {
-                task::draw_agents_detail(&mut grid, rect, lx, cache);
+                task::draw_agents_detail_with_paste_items(
+                    &mut grid,
+                    rect,
+                    lx,
+                    cache,
+                    custom_paste_items,
+                );
             }
             crate::app::state::TaskTab::External => {
-                task::external::draw_detail(&mut grid, rect, lx, cache);
+                task::external::draw_detail_with_paste_items(
+                    &mut grid,
+                    rect,
+                    lx,
+                    cache,
+                    custom_paste_items,
+                );
             }
             crate::app::state::TaskTab::Btw => {
-                task::btw::draw_conversation(&mut grid, rect, lx, cache);
+                task::btw::draw_conversation_with_paste_items(
+                    &mut grid,
+                    rect,
+                    lx,
+                    cache,
+                    custom_paste_items,
+                );
             }
             crate::app::state::TaskTab::Processes => {
                 task::draw_output_container(&mut grid, rect, page);
@@ -480,8 +498,15 @@ fn build_with_paste_items(
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
     } else if let Some(page) = lx.task.as_ref() {
         if let Some(rect) = lay.task_list {
-            cursor = task::draw_list(&mut grid, rect, page, lx, focused)
-                .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
+            cursor = task::draw_list_with_paste_items(
+                &mut grid,
+                rect,
+                page,
+                lx,
+                focused,
+                custom_paste_items,
+            )
+            .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         }
     } else if let Some(input) = lay.input {
         cursor = input::draw_with_paste_items(
@@ -552,7 +577,14 @@ fn build_chat(
         None
     } else {
         let history_view = history::view(history_rect, lx, cache);
-        history::render(&mut grid, history_view.body, lx, history_view.scroll, cache);
+        history::render_with_paste_items(
+            &mut grid,
+            history_view.body,
+            lx,
+            history_view.scroll,
+            cache,
+            custom_paste_items,
+        );
         // 历史滚动条贴右缘一列（内容溢出时；轨道只覆盖 body）。
         if let Some(bar) = history::scrollbar(
             history_view.body,
@@ -578,13 +610,31 @@ fn build_chat(
     {
         match page.tab {
             crate::app::state::TaskTab::Agents => {
-                task::draw_agents_detail(&mut grid, rect, lx, cache);
+                task::draw_agents_detail_with_paste_items(
+                    &mut grid,
+                    rect,
+                    lx,
+                    cache,
+                    custom_paste_items,
+                );
             }
             crate::app::state::TaskTab::External => {
-                task::external::draw_detail(&mut grid, rect, lx, cache);
+                task::external::draw_detail_with_paste_items(
+                    &mut grid,
+                    rect,
+                    lx,
+                    cache,
+                    custom_paste_items,
+                );
             }
             crate::app::state::TaskTab::Btw => {
-                task::btw::draw_conversation(&mut grid, rect, lx, cache);
+                task::btw::draw_conversation_with_paste_items(
+                    &mut grid,
+                    rect,
+                    lx,
+                    cache,
+                    custom_paste_items,
+                );
             }
             crate::app::state::TaskTab::Processes => {
                 task::draw_output_container(&mut grid, rect, page);
@@ -602,8 +652,15 @@ fn build_chat(
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
     } else if let Some(page) = lx.task.as_ref() {
         if let Some(rect) = lay.task_list {
-            cursor = task::draw_list(&mut grid, rect, page, lx, focused)
-                .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
+            cursor = task::draw_list_with_paste_items(
+                &mut grid,
+                rect,
+                page,
+                lx,
+                focused,
+                custom_paste_items,
+            )
+            .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         }
     } else if let Some(input) = lay.input
         && lay.input_visible > 0

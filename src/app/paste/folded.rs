@@ -453,7 +453,12 @@ fn starts_with_close_tag_suffix(rest: &str) -> bool {
     let Some(after) = rest.strip_prefix("/pasted-") else {
         return false;
     };
-    let Some(gt) = after.find('>') else {
+    let limit = after.floor_char_boundary(
+        after
+            .len()
+            .min(crate::config::paste::MAX_CUSTOM_PASTE_ITEM_NAME_LEN + 1),
+    );
+    let Some(gt) = after[..limit].find('>') else {
         return false;
     };
     crate::config::paste::is_valid_paste_item_name(&after[..gt])
@@ -774,7 +779,10 @@ fn try_parse_token(text: &str, start: usize) -> Option<FoldedToken> {
         } else {
             // 2. 普通/自定义芯片：`<pasted-<name> lines="N">`
             let after_prefix = &slice[TOKEN_COMMON_PREFIX.len()..];
-            let attr_pos = after_prefix.find(LINES_ATTR_PREFIX)?;
+            let limit = after_prefix.floor_char_boundary(after_prefix.len().min(
+                crate::config::paste::MAX_CUSTOM_PASTE_ITEM_NAME_LEN + LINES_ATTR_PREFIX.len(),
+            ));
+            let attr_pos = after_prefix[..limit].find(LINES_ATTR_PREFIX)?;
             let name = &after_prefix[..attr_pos];
             let kind = FoldedKind::from_name(name)?;
             let cursor = start
@@ -810,7 +818,11 @@ fn try_parse_token(text: &str, start: usize) -> Option<FoldedToken> {
     if raw_body.len() > MAX_FOLDED_BYTES.saturating_mul(2) {
         return None;
     }
-    let open_tag = format!("<{tag}");
+    let open_tag = if kind.is_report() {
+        format!("<{tag} source=\"")
+    } else {
+        format!("<{tag} lines=\"")
+    };
     if raw_body.contains(&open_tag) {
         let escaped_close = format!("<\\/{tag}>");
         if raw_body.matches(&open_tag).count() > raw_body.matches(&escaped_close).count() {
@@ -841,8 +853,9 @@ fn parse_report_header(
     rest: &str,
     kind: FoldedKind,
 ) -> Option<(FoldedKind, Option<String>, usize)> {
-    let quote = rest.find('"')?;
-    let source = rest.get(..quote)?;
+    let line = rest.split('\n').next().unwrap_or(rest);
+    let quote = line.find('"')?;
+    let source = line.get(..quote)?;
     if source.is_empty() {
         return None;
     }

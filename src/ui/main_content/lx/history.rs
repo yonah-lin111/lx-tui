@@ -57,7 +57,9 @@ pub(crate) use cache::{PaneCache, RenderCache};
 #[cfg(test)]
 pub(crate) use layout::layout;
 pub(super) use paint::{BlockPaint, BlockSource};
-pub(crate) use render::{render, render_source, render_source_ready};
+#[cfg(test)]
+pub(crate) use render::render;
+pub(crate) use render::{render_source, render_source_ready, render_with_paste_items};
 pub(super) use snapshot::{HistorySnapshot, SnapEntryKind};
 
 pub use timeline::has_history;

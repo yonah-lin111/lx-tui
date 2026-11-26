@@ -654,6 +654,11 @@ impl Lx {
         self.input_mode == LxInputMode::Shell
     }
 
+    /// 是否为纯文本缓冲（`ask` 手写答案用：不识别 shell 前缀、不弹面板、不做列表缩进）。
+    pub fn is_plain(&self) -> bool {
+        self.plain
+    }
+
     /// 退出 shell 模式（保留正文），返回是否确实退出。
     pub fn exit_shell(&mut self) -> bool {
         if self.input_mode != LxInputMode::Shell {

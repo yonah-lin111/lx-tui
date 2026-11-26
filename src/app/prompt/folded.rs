@@ -71,6 +71,13 @@ impl Prompt {
             .is_some_and(|panel| panel.set_active(index))
     }
 
+    /// 滚轮滚动长文本粘贴面板视口：从 `base` 起偏移、越界钳制不循环；高亮不动。
+    pub fn text_paste_scroll(&mut self, delta: isize, base: usize, visible: usize) -> bool {
+        self.text_paste
+            .panel_mut()
+            .is_some_and(|panel| panel.scroll(delta, base, visible))
+    }
+
     /// Esc 取消长文本粘贴面板：不修改缓冲区；返回是否消费。
     pub fn text_paste_escape(&mut self) -> bool {
         self.text_paste_cancel()
@@ -115,8 +122,7 @@ impl Prompt {
                 (self.paste_insertion(range.start, &[token]), shift)
             }
             None => {
-                let masked = mask_pasted_text(&self.text);
-                let indent = super::wrap::paste_continuation_indent(&masked, range.start);
+                let indent = super::wrap::paste_continuation_indent(&self.text, range.start);
                 (
                     super::wrap::indent_pasted_lines(&panel.full_text, indent),
                     None,
