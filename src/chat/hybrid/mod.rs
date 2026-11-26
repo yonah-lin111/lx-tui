@@ -9,6 +9,7 @@ pub mod acp;
 pub mod adapters;
 mod outcome;
 pub mod parse;
+pub mod probe;
 pub mod schema;
 
 #[cfg(test)]
@@ -26,6 +27,10 @@ pub use adapters::{
 };
 pub use outcome::HybridOutcome;
 pub use parse::parse_hybrid_op;
+pub use probe::{
+    ExternalProviderProbe, detect_opencode_default_model, detect_provider_default_model,
+    probe_provider_models_async,
+};
 pub use schema::{enrich_hybrid_tool_decl, hybrid_agent_spec};
 
 /// Hybrid 专有外部 Agent 编排工具名（稳定契约）。

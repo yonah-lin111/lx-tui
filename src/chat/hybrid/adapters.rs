@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use crate::detect::AgentKind;
 
+use super::AcpModelOption;
+
 /// 外部 ACP Agent 静态规格。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExternalAgentSpec {
@@ -43,6 +45,10 @@ pub struct ExternalAgentCatalogEntry {
     pub installed: bool,
     pub command: Option<String>,
     pub binary_path: Option<PathBuf>,
+    /// 生效默认模型：优先 lx 侧 `hybrid.json` 覆盖，其次外部 Agent 自身配置默认模型。
+    pub default_model: Option<String>,
+    /// 后台探测缓存的可用模型列表（如 `opencode models` 输出）。
+    pub available_models: Vec<AcpModelOption>,
 }
 
 /// 按 ID（ASCII 大小写不敏感）查找静态规格。
@@ -76,6 +82,8 @@ pub fn discover_catalog_with(
                 installed: found.is_some(),
                 command: found.as_ref().map(|(cmd, _)| cmd.clone()),
                 binary_path: found.map(|(_, path)| path),
+                default_model: None,
+                available_models: Vec::new(),
             }
         })
         .collect()

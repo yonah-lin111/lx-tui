@@ -342,6 +342,8 @@ while True:
             installed: true,
             command: Some("opencode".to_string()),
             binary_path: Some(self.script_path.clone()),
+            default_model: None,
+            available_models: Vec::new(),
         }]
     }
 
@@ -540,6 +542,8 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             installed: true,
             command: Some("opencode".into()),
             binary_path: Some(PathBuf::from("/usr/local/bin/opencode")),
+            default_model: None,
+            available_models: Vec::new(),
         },
         ExternalAgentCatalogEntry {
             id: "missing".into(),
@@ -548,6 +552,8 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             installed: false,
             command: None,
             binary_path: None,
+            default_model: None,
+            available_models: Vec::new(),
         },
     ];
     let runs = vec![

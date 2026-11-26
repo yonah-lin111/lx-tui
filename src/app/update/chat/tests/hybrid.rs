@@ -66,6 +66,8 @@ fn catalog_entry(id: &str, display_name: &str, installed: bool) -> ExternalAgent
         installed,
         command: installed.then(|| id.into()),
         binary_path: installed.then(|| PathBuf::from(format!("/usr/local/bin/{id}"))),
+        default_model: None,
+        available_models: Vec::new(),
     }
 }
 

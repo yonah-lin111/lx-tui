@@ -350,6 +350,30 @@ fn protocol_parses_model_config_flat_grouped_and_config_updates() {
         other => panic!("unexpected event {other:?}"),
     }
 
+    // 兼容 ACP `models` 对象形态（`currentModelId` + `availableModels`）。
+    let models_fallback = parse_model_config(&json!({
+        "sessionId": "ses_2",
+        "models": {
+            "currentModelId": "opencode-go/deepseek-v4.1-flash",
+            "availableModels": [
+                { "modelId": "opencode-go/deepseek-v4.1-flash", "name": "DeepSeek Flash" },
+                { "modelId": "openai/gpt-5", "name": "GPT-5", "description": "flagship" },
+                { "modelId": "openai/gpt-5", "name": "Duplicate ignored" }
+            ]
+        }
+    }))
+    .expect("models fallback");
+    assert_eq!(
+        models_fallback.current.as_deref(),
+        Some("opencode-go/deepseek-v4.1-flash")
+    );
+    assert_eq!(models_fallback.options.len(), 2);
+    assert_eq!(models_fallback.options[0].name, "DeepSeek Flash");
+    assert_eq!(
+        models_fallback.options[1].description.as_deref(),
+        Some("flagship")
+    );
+
     // 非模型更新或缺少 configOptions 的更新被忽略。
     assert!(
         parse_session_update(&json!({

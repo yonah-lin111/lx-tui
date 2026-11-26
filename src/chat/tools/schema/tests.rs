@@ -528,6 +528,8 @@ fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
         installed: true,
         command: Some("opencode".into()),
         binary_path: Some(std::path::PathBuf::from("/usr/local/bin/opencode")),
+        default_model: None,
+        available_models: Vec::new(),
     }];
     let snapshot = crate::mcp::McpToolSnapshot::default();
     let hybrid_decls = turn_tools_with_hybrid(ToolSurface::HybridMain, &snapshot, None, &catalog);

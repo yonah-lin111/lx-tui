@@ -24,6 +24,8 @@ fn sample_catalog() -> Vec<ExternalAgentCatalogEntry> {
             installed: false,
             command: None,
             binary_path: None,
+            default_model: None,
+            available_models: Vec::new(),
         },
         ExternalAgentCatalogEntry {
             id: "opencode".into(),
@@ -32,6 +34,8 @@ fn sample_catalog() -> Vec<ExternalAgentCatalogEntry> {
             installed: true,
             command: Some("opencode".into()),
             binary_path: Some(PathBuf::from("/usr/local/bin/opencode")),
+            default_model: None,
+            available_models: Vec::new(),
         },
     ]
 }
@@ -372,6 +376,8 @@ fn external_agent_row_truncates_unicode_width_safely() {
         installed: true,
         command: Some("opencode".into()),
         binary_path: None,
+        default_model: None,
+        available_models: Vec::new(),
     });
     let cat_row = external_agent_row(&cjk_catalog, 14);
     let CommandItem::Stacked { label, detail, .. } = cat_row.item() else {
