@@ -555,3 +555,32 @@ fn external_mention_second_level_model_panel_renders_and_filters() {
     assert!(text.contains("Model B"), "{text}");
     assert!(!text.contains("Model A"), "{text}");
 }
+
+#[test]
+fn external_agent_row_displays_default_model_for_catalog_and_current_model_for_active_run() {
+    let mut catalog = sample_catalog();
+    catalog[1].default_model = Some("opencode-go/deepseek-v4.1-flash#medium".into());
+    let row = external_agent_row(&ExternalMentionCandidate::Catalog(catalog[1].clone()), 120);
+    let CommandItem::Stacked { label, detail, .. } = row.item() else {
+        panic!("expected Stacked command item");
+    };
+    assert_eq!(label, "OpenCode (opencode)");
+    assert!(
+        detail.contains("default: opencode-go/deepseek-v4.1-flash#medium"),
+        "catalog row must show default model: {detail}"
+    );
+
+    let mut run = sample_external_run("ext_02", "opencode", "Fix bug", ExternalAgentStatus::Idle);
+    run.model = Some("openai/gpt-5".into());
+    let run_row = external_agent_row(
+        &ExternalMentionCandidate::ActiveRun(run.to_mention_entry()),
+        120,
+    );
+    let CommandItem::Stacked { detail, .. } = run_row.item() else {
+        panic!("expected Stacked command item");
+    };
+    assert!(
+        detail.contains("openai/gpt-5"),
+        "active run row must show current model: {detail}"
+    );
+}

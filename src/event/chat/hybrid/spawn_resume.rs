@@ -94,6 +94,20 @@ pub(crate) fn spawn(
         }
     };
 
+    let model = model.or_else(|| {
+        let key = spec.id.to_ascii_lowercase();
+        streams
+            .hybrid
+            .configured_defaults
+            .as_ref()
+            .and_then(|map| map.get(&key).cloned())
+            .or_else(|| {
+                crate::config::hybrid::load_hybrid()
+                    .ok()
+                    .and_then(|cfg| cfg.default_model(&key).map(str::to_string))
+            })
+    });
+
     let agent_id = new_external_id("ext");
     let created_at_ms = now_ms();
     let cwd_str = resolved_cwd.to_string_lossy().into_owned();
