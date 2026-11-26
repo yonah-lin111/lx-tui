@@ -254,7 +254,7 @@ fn scan_group_handles_single_mixed_leading_and_trailing_thoughts() {
         })
     );
 
-    // 前导思考 + 混合工具 + 中间思考 + 尾部思考（尾部思考不倒吸）
+    // 前导思考 + 混合工具 + 中间思考 + 尾部思考（尾部思考直接入组）
     chat.messages = vec![make_message(
         "m2",
         "assistant",
@@ -276,7 +276,7 @@ fn scan_group_handles_single_mixed_leading_and_trailing_thoughts() {
         ),
         Some(SummaryGroup {
             start: 0,
-            end: 4,
+            end: 5,
             anchor_step: 1,
             anchor_call_id: "c1".into(),
             expanded: false,
@@ -469,7 +469,14 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
             tool_step("c2", "exec_command", ToolStatus::Completed),
         ],
     )];
-    let segs = build_segments(HistorySource::from_chat(&chat, &compact), 0, 0, 2, false);
+    let segs = build_segments(
+        HistorySource::from_chat(&chat, &compact),
+        0,
+        0,
+        2,
+        false,
+        true,
+    );
     assert_eq!(
         segs,
         vec![
@@ -491,7 +498,14 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
             tool_step("c1", "exec_command", ToolStatus::Completed),
         ],
     )];
-    let segs = build_segments(HistorySource::from_chat(&chat, &compact), 0, 0, 2, false);
+    let segs = build_segments(
+        HistorySource::from_chat(&chat, &compact),
+        0,
+        0,
+        2,
+        false,
+        true,
+    );
     assert_eq!(
         segs,
         vec![
@@ -513,7 +527,14 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
             tool_step("c3", "exec_command", ToolStatus::Completed),
         ],
     )];
-    let segs = build_segments(HistorySource::from_chat(&chat, &compact), 0, 0, 5, false);
+    let segs = build_segments(
+        HistorySource::from_chat(&chat, &compact),
+        0,
+        0,
+        5,
+        false,
+        true,
+    );
     assert_eq!(
         segs,
         vec![
@@ -535,11 +556,37 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
             running_bg_shell_step("c2"),
         ],
     )];
-    let segs = build_segments(HistorySource::from_chat(&chat, &compact), 0, 0, 3, true);
+    // animated = false（如点击命中宽度计算）保持静态压暗前缀；animated = true 在帧 0 为亮粗前缀。
+    let segs_static = build_segments(
+        HistorySource::from_chat(&chat, &compact),
+        0,
+        0,
+        3,
+        true,
+        false,
+    );
     assert_eq!(
-        segs,
+        segs_static,
         vec![
             Segment::new("« ", style::muted()),
+            Segment::new(
+                "Thinking, reading 1 file, running 1 shell command…",
+                style::muted()
+            ),
+        ]
+    );
+    let segs_anim = build_segments(
+        HistorySource::from_chat(&chat, &compact),
+        0,
+        0,
+        3,
+        true,
+        true,
+    );
+    assert_eq!(
+        segs_anim,
+        vec![
+            Segment::new("« ", style::chat_step_mark_running_body()),
             Segment::new(
                 "Thinking, reading 1 file, running 1 shell command…",
                 style::muted()
@@ -582,7 +629,14 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
             tool_step("c11", "custom_tool", ToolStatus::Failed),
         ],
     )];
-    let segs = build_segments(HistorySource::from_chat(&chat, &compact), 0, 0, 12, false);
+    let segs = build_segments(
+        HistorySource::from_chat(&chat, &compact),
+        0,
+        0,
+        12,
+        false,
+        true,
+    );
     assert_eq!(
         segs,
         vec![
@@ -721,4 +775,167 @@ fn draw_header_renders_grid_cells_and_advances_row_index() {
         false,
     );
     assert_eq!(row_index, 1);
+}
+
+#[test]
+fn summary_prefix_and_header_animate_running_chevron_with_constant_two_cols() {
+    let ticks = text::agent::STEP_BREATH_TICKS;
+
+    // 1. 纯前缀状态机：运行且 animating 时按 STEP_BREATH_TICKS 交替亮/暗且恒占 2 列。
+    for frame in [0, ticks - 1, ticks * 2] {
+        let col_bright = summary_prefix(false, true, frame, true);
+        assert_eq!(col_bright, ("» ", style::chat_step_mark_running_body()));
+        assert_eq!(col_bright.0.width(), 2);
+
+        let exp_bright = summary_prefix(true, true, frame, true);
+        assert_eq!(exp_bright, ("« ", style::chat_step_mark_running_body()));
+        assert_eq!(exp_bright.0.width(), 2);
+    }
+    for frame in [ticks, ticks * 2 - 1] {
+        let col_dim = summary_prefix(false, true, frame, true);
+        assert_eq!(col_dim, ("› ", style::muted()));
+        assert_eq!(col_dim.0.width(), 2);
+
+        let exp_dim = summary_prefix(true, true, frame, true);
+        assert_eq!(exp_dim, ("‹ ", style::muted()));
+        assert_eq!(exp_dim.0.width(), 2);
+    }
+
+    // 动画冻结或完成后立即停在静态压暗 `» ` / `« `，绝不卡在单箭头。
+    for frame in [0, ticks] {
+        assert_eq!(
+            summary_prefix(false, true, frame, false),
+            ("» ", style::muted())
+        );
+        assert_eq!(
+            summary_prefix(true, true, frame, false),
+            ("« ", style::muted())
+        );
+        assert_eq!(
+            summary_prefix(false, false, frame, true),
+            ("» ", style::muted())
+        );
+        assert_eq!(
+            summary_prefix(true, false, frame, true),
+            ("« ", style::muted())
+        );
+    }
+
+    // 2. draw_header + header_cols 端到端校验列宽稳定与动画门控。
+    let mut chat = LxChat::new();
+    let compact = LxCompact::default();
+    chat.messages = vec![make_message(
+        "m1",
+        "assistant",
+        "streaming",
+        vec![tool_step("c1", "exec_command", ToolStatus::Running)],
+    )];
+    let rect = Rect::new(0, 0, 50, 4);
+
+    // 亮相（frame = 0）vs 暗相（frame = ticks）：折叠态 & 展开态正文起始列完全一致，hit 宽恒等。
+    chat.loading_frame = 0;
+    let src_bright = HistorySource::from_chat(&chat, &compact);
+    let cols_bright = header_cols(src_bright, 0, 0, 1, false, rect.width);
+
+    let mut grid_col_bright = Grid::new(rect);
+    let mut r = 0;
+    draw_header(
+        &mut grid_col_bright,
+        rect,
+        0,
+        &mut r,
+        src_bright,
+        0,
+        0,
+        1,
+        false,
+    );
+    assert_eq!(grid_col_bright.cell(0, 0).ch, '»');
+    assert_eq!(
+        grid_col_bright.cell(0, 0).style,
+        style::chat_step_mark_running_body()
+    );
+    assert_eq!(grid_col_bright.cell(2, 0).ch, 'R');
+
+    chat.loading_frame = ticks;
+    let src_dim = HistorySource::from_chat(&chat, &compact);
+    let cols_dim = header_cols(src_dim, 0, 0, 1, false, rect.width);
+    assert_eq!(cols_bright, cols_dim);
+
+    let mut grid_col_dim = Grid::new(rect);
+    let mut r = 0;
+    draw_header(&mut grid_col_dim, rect, 0, &mut r, src_dim, 0, 0, 1, false);
+    assert_eq!(grid_col_dim.cell(0, 0).ch, '›');
+    assert_eq!(grid_col_dim.cell(0, 0).style, style::muted());
+    assert_eq!(grid_col_dim.cell(2, 0).ch, 'R');
+
+    let mut grid_exp_dim = Grid::new(rect);
+    let mut r = 0;
+    draw_header(&mut grid_exp_dim, rect, 0, &mut r, src_dim, 0, 0, 1, true);
+    assert_eq!(grid_exp_dim.cell(0, 0).ch, '‹');
+    assert_eq!(grid_exp_dim.cell(0, 0).style, style::muted());
+    assert_eq!(grid_exp_dim.cell(2, 0).ch, 'R');
+
+    // 动画冻结（例如 ask 等待输入时 `source.animating = false`）在暗相帧下也必须回到静态压暗 `» ` / `« `。
+    let mut src_frozen = src_dim;
+    src_frozen.animating = false;
+    let mut grid_frozen = Grid::new(rect);
+    let mut r = 0;
+    draw_header(
+        &mut grid_frozen,
+        rect,
+        0,
+        &mut r,
+        src_frozen,
+        0,
+        0,
+        1,
+        false,
+    );
+    assert_eq!(grid_frozen.cell(0, 0).ch, '»');
+    assert_eq!(grid_frozen.cell(0, 0).style, style::muted());
+}
+
+#[test]
+fn scan_group_and_build_segments_bridge_whitespace_and_absorb_trailing_thought() {
+    let mut chat = LxChat::new();
+    let compact = LxCompact::default();
+    let blank = make_part(PartKind::Text, None, None, None);
+    let blank = match blank {
+        AssistantStepView::Part { position, mut part } => {
+            part.content = "\n   ".into();
+            AssistantStepView::Part { position, part }
+        }
+        other => other,
+    };
+
+    chat.messages = vec![make_message(
+        "m1",
+        "assistant",
+        "streaming",
+        vec![
+            tool_step("c1", "exec_command", ToolStatus::Completed),
+            blank,
+            thought_streaming(),
+        ],
+    )];
+    let source = HistorySource::from_chat(&chat, &compact);
+    assert_eq!(
+        scan_group(source, 0, &chat.messages[0], 0),
+        Some(SummaryGroup {
+            start: 0,
+            end: 3,
+            anchor_step: 0,
+            anchor_call_id: "c1".into(),
+            expanded: false,
+        })
+    );
+    let segs = build_segments(source, 0, 0, 3, false, true);
+    assert_eq!(
+        segs,
+        vec![
+            Segment::new("» ", style::chat_step_mark_running_body()),
+            Segment::new("Thinking, ran 1 shell command…", style::muted()),
+        ]
+    );
 }

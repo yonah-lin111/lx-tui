@@ -234,6 +234,10 @@ pub fn group_cancelled_label(count: usize) -> String {
 pub const SUMMARY_COLLAPSED_PREFIX: &str = "» ";
 /// 展开态摘要行的行首指示符（与 `» ` 镜像配对、与 `● ` / `■ ` 同宽 2 列，点击该行文字区域收起，绘制时压暗）。
 pub const SUMMARY_EXPANDED_PREFIX: &str = "« ";
+/// 工具折叠摘要行首脉冲暗相前缀（折叠态：单右尖括号 + 空格，恒占 2 显示列）。
+pub const SUMMARY_COLLAPSED_PULSE_PREFIX: &str = "› ";
+/// 工具折叠摘要行首脉冲暗相前缀（展开态：单左尖括号 + 空格，恒占 2 显示列）。
+pub const SUMMARY_EXPANDED_PULSE_PREFIX: &str = "‹ ";
 /// 摘要分句之间的连接符。
 pub const SUMMARY_CLAUSE_SEP: &str = ", ";
 /// 运行中摘要句尾的省略号（U+2026）。

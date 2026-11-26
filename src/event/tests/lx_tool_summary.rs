@@ -891,19 +891,35 @@ fn v08_streaming_tense_failure_nonzero_exit_and_trailing_thought_e2e() {
     );
 
     let done_buf = h.render();
-    let expected = "» Thought for 4.0s, ran 2 shell commands · 1 failed";
-    let sum_row = find_row(&done_buf, inner, expected).expect("settled summary with 1 failed");
+    let expected = "» Thought for 4.5s, ran 2 shell commands · 1 failed";
+    let (sum_col, sum_row) =
+        find_text_pos(&done_buf, inner, expected).expect("settled summary with 1 failed");
     let (fail_col, _) = find_text_pos(&done_buf, inner, "1 failed").expect("1 failed token");
     assert_eq!(
         done_buf[(fail_col, sum_row)].fg,
         ui::style::agent_fail().fg.expect("fail color")
     );
     assert!(find_row(&done_buf, inner, "2 failed").is_none());
+    assert!(find_row(&done_buf, inner, "● Thought").is_none());
 
-    let trailing_row =
-        find_row(&done_buf, inner, "● Thought · 500ms").expect("trailing thought stays outside");
     let text_row = find_row(&done_buf, inner, "● Here are the findings.").expect("final text");
-    assert!(sum_row < trailing_row && trailing_row < text_row);
+    assert!(sum_row < text_row);
+
+    // 展开后可见首尾两段思考，再点击收起干净合回 1 行。
+    h.click(sum_col + 1, sum_row);
+    let exp_buf = h.render();
+    assert!(find_row(&exp_buf, inner, "● Thought · 4.0s").is_some());
+    assert!(find_row(&exp_buf, inner, "● Thought · 500ms").is_some());
+    let (exp_col, exp_row) = find_text_pos(
+        &exp_buf,
+        inner,
+        "« Thought for 4.5s, ran 2 shell commands · 1 failed",
+    )
+    .expect("expanded header");
+    h.click(exp_col + 1, exp_row);
+    let col_buf = h.render();
+    assert!(find_row(&col_buf, inner, expected).is_some());
+    assert!(find_row(&col_buf, inner, "● Thought").is_none());
 }
 
 #[test]

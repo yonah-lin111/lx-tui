@@ -278,6 +278,7 @@ fn completed_thinking_has_no_spinner_even_after_tool_steps() {
             .map(|row| row_text(buf, area, row))
             .find(|line| {
                 !line.starts_with(text::agent::SUMMARY_EXPANDED_PREFIX.trim())
+                    && !line.starts_with(text::agent::SUMMARY_EXPANDED_PULSE_PREFIX.trim())
                     && line.contains(text::agent::VERB_TOOL_READ)
             })
             .expect("工具标题行")

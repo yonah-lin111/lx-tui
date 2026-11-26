@@ -392,7 +392,7 @@ fn mcp_and_shell_and_multiple_mcp_servers_preserve_order() {
 }
 
 #[test]
-fn trailing_thought_is_not_absorbed_into_preceding_summary_group() {
+fn trailing_thought_is_absorbed_into_preceding_summary_group() {
     let area = Rect::new(0, 0, 80, 10);
     let lx_txt = lx_with(vec![msg(
         "m1",
@@ -404,17 +404,12 @@ fn trailing_thought_is_not_absorbed_into_preceding_summary_group() {
         ],
     )]);
     let snap = cache().snapshot(content_rect(area).width, &lx_txt);
-    assert_eq!(summary_blocks(&snap)[0].4, 1);
+    assert_eq!(summary_blocks(&snap)[0].4, 2);
     assert_eq!(
-        &render_lines(&lx_txt, area)[0..5],
-        &[
-            "» Ran 1 shell command",
-            "",
-            "● Thought · 300ms",
-            "",
-            "● Done."
-        ]
+        &render_lines(&lx_txt, area)[0..3],
+        &["» Thought for 300ms, ran 1 shell command", "", "● Done."]
     );
+    assert!(find_lines_absent(&lx_txt, area, "● Thought"));
 
     let lx_end = lx_with(vec![msg(
         "m2",
@@ -424,9 +419,89 @@ fn trailing_thought_is_not_absorbed_into_preceding_summary_group() {
             part(1, timed_reasoning_part("final", 1_000, 1_300)),
         ],
     )]);
+    assert_eq!(layout(area, &lx_end, &mut cache()).total_rows, 2);
     assert_eq!(
-        &render_lines(&lx_end, area)[0..3],
-        &["» Ran 1 shell command", "", "● Thought · 300ms"]
+        render_lines(&lx_end, area)[0],
+        "» Thought for 300ms, ran 1 shell command"
+    );
+    assert!(find_lines_absent(&lx_end, area, "● Thought"));
+}
+
+fn find_lines_absent(lx: &Lx, area: Rect, needle: &str) -> bool {
+    !render_lines(lx, area).iter().any(|l| l.contains(needle))
+}
+
+#[test]
+fn streaming_tools_with_trailing_thinking_and_blank_text_keep_constant_rows() {
+    let area = Rect::new(0, 0, 80, 12);
+    let mut c = cache();
+    let mut streaming_reason = reasoning_part("still thinking");
+    streaming_reason.started_at_ms = Some(1_000);
+
+    // 1. Tool1(running) -> 2 行（摘要 1 + 呼吸 1）
+    let mut lx = lx_with(vec![msg("m1", "streaming", vec![cmd(0, "c1", Run, None)])]);
+    assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
+    assert_eq!(render_lines(&lx, area)[0], "» Running 1 shell command…");
+
+    // 2. Tool1(done) + Thinking(streaming) -> 仍然只有 2 行，绝不跳出独立 `● Thinking`
+    lx.chat.messages[0].steps = vec![
+        cmd(0, "c1", Done, Some(0)),
+        part(1, streaming_reason.clone()),
+    ];
+    assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
+    assert_eq!(
+        render_lines(&lx, area)[0],
+        "» Thinking, ran 1 shell command…"
+    );
+    assert!(find_lines_absent(&lx, area, "● Thinking"));
+
+    // 3. Tool1(done) + Thinking(streaming) + 空白 Text + Tool2(running) -> 保持 1 组 2 行，不裂组
+    lx.chat.messages[0].steps = vec![
+        cmd(0, "c1", Done, Some(0)),
+        part(1, streaming_reason.clone()),
+        part(2, text_part("\n   \t")),
+        cmd(3, "c2", Run, None),
+    ];
+    assert_eq!(
+        summary_blocks(&c.snapshot(content_rect(area).width, &lx)).len(),
+        1
+    );
+    assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
+    assert_eq!(
+        render_lines(&lx, area)[0],
+        "» Thinking, running 2 shell commands…"
+    );
+
+    // 4. Tool2 完成进入下一段 Thinking(streaming) -> 依然 2 行，呼吸帧切到 `› ` 也不改行高
+    lx.chat.messages[0].steps = vec![
+        cmd(0, "c1", Done, Some(0)),
+        part(1, timed_reasoning_part("t1", 1_000, 1_300)),
+        part(2, text_part("\n   ")),
+        cmd(3, "c2", Done, Some(0)),
+        part(4, streaming_reason),
+    ];
+    assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
+    lx.chat.loading_frame = text::agent::STEP_BREATH_TICKS;
+    assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
+    assert_eq!(
+        render_lines(&lx, area)[0],
+        "› Thinking, ran 2 shell commands…"
+    );
+
+    // 5. 思考完成并追加可见正文 -> 1 行摘要 + 空行 + 正文 + 呼吸行 = 4 行，全程无反弹
+    lx.chat.messages[0].status = "complete".into();
+    lx.chat.messages[0].steps[4] = part(4, timed_reasoning_part("t2", 2_000, 2_200));
+    lx.chat.messages[0]
+        .steps
+        .push(part(5, text_part("All done.")));
+    assert_eq!(layout(area, &lx, &mut c).total_rows, 4);
+    assert_eq!(
+        &render_lines(&lx, area)[0..3],
+        &[
+            "» Thought for 500ms, ran 2 shell commands",
+            "",
+            "● All done."
+        ]
     );
 }
 
