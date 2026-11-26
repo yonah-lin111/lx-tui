@@ -699,6 +699,7 @@ def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
 
+current_model = ""
 while True:
     raw = sys.stdin.readline()
     if not raw:
@@ -736,12 +737,34 @@ while True:
             "result": {"configOptions": [model_config("openai/gpt-5")]}
         })
     elif method == "session/set_config_option":
+        cid = params.get("configId", "")
         value = params.get("value", "")
-        send({
-            "jsonrpc": "2.0",
-            "id": rpc_id,
-            "result": {"configOptions": [model_config(value)]}
-        })
+        if cid == "model":
+            if chr(35) in value:
+                send({
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "error": {"code": -32602, "message": f"Invalid params: model not found: {value}"}
+                })
+            else:
+                current_model = value
+                send({
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {"configOptions": [model_config(current_model)]}
+                })
+        elif cid == "effort":
+            send({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "result": {"configOptions": [model_config(current_model)]}
+            })
+        else:
+            send({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "result": {"configOptions": [model_config(value)]}
+            })
     elif method == "session/close":
         send({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
 "#,
@@ -772,6 +795,17 @@ while True:
         Some("anthropic/claude-sonnet-4")
     );
     assert_eq!(updated.options.len(), 2);
+
+    // 带 `#effort` 后缀必须拆为 `configId="model"` 与 `configId="effort"` 两次请求，避免 `-32602`。
+    let with_effort = client
+        .session_set_model(&sid, "anthropic/claude-sonnet-4#high")
+        .await
+        .expect("set model + effort")
+        .expect("updated model config with effort");
+    assert_eq!(
+        with_effort.current.as_deref(),
+        Some("anthropic/claude-sonnet-4#high")
+    );
 
     let loaded = client
         .session_load_with_config(&sid, &temp.dir)

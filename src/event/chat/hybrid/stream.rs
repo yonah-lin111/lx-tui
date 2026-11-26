@@ -200,19 +200,19 @@ pub(crate) fn handle_stream_event(
             ..
         } => {
             handle.retry_count = handle.retry_count.saturating_add(1);
+            let display_attempt = attempt.unwrap_or(handle.retry_count);
             let prefix = if handle.retry_count >= RETRY_WARN_THRESHOLD {
                 tracing::warn!(
                     target: "lx::hybrid",
                     agent_id = %handle.agent_id,
                     retry_count = handle.retry_count,
+                    attempt = display_attempt,
                     message = %message,
                     "external ACP agent experiencing repeated retries"
                 );
-                format!("Repeated retry (#{}): ", handle.retry_count)
+                format!("Repeated retry (#{display_attempt}): ")
             } else {
-                attempt
-                    .map(|a| format!("Retry #{a}: "))
-                    .unwrap_or_else(|| "Retry: ".to_string())
+                format!("Retry #{display_attempt}: ")
             };
             let delay = next_ms
                 .map(|ms| format!(" (next in {ms}ms)"))

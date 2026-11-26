@@ -136,12 +136,38 @@ pub fn session_load_params(session_id: &str, cwd: &str) -> Value {
     })
 }
 
+/// 拆分 `provider/model#effort` 形式为 `(基础模型 ID, 可选思考等级)`。
+pub fn split_model_and_effort(model: &str) -> (&str, Option<&str>) {
+    let trimmed = model.trim();
+    match trimmed.split_once('#') {
+        Some((base, effort)) => {
+            let base = base.trim();
+            let effort = effort.trim();
+            if !base.is_empty() && !effort.is_empty() {
+                (base, Some(effort))
+            } else {
+                (trimmed, None)
+            }
+        }
+        None => (trimmed, None),
+    }
+}
+
 /// 构造 `session/set_config_option` 切模型参数。
 pub fn session_set_model_params(session_id: &str, model: &str) -> Value {
     json!({
         "sessionId": session_id,
         "configId": "model",
         "value": model
+    })
+}
+
+/// 构造 `session/set_config_option` 切思考等级参数（OpenCode ACP `configId = "effort"`）。
+pub fn session_set_effort_params(session_id: &str, effort: &str) -> Value {
+    json!({
+        "sessionId": session_id,
+        "configId": "effort",
+        "value": effort
     })
 }
 
