@@ -563,6 +563,16 @@ pub fn prompt_todo_jump_at(panel: Rect, state: &AppState, column: u16, row: u16)
     prompt_todo_jump_rect(panel, state).is_some_and(|area| area.contains((column, row).into()))
 }
 
+/// 底部固定 Todo 栏右上角 `[✕]` 取消绑定按钮矩形；窄宽放不下时为 None。
+pub fn prompt_todo_unbind_rect(panel: Rect, state: &AppState) -> Option<Rect> {
+    prompt_todo_buttons(panel, state)?.unbind
+}
+
+/// 命中底部固定 Todo 栏 `[✕]` 取消绑定按钮。
+pub fn prompt_todo_unbind_at(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
+    prompt_todo_unbind_rect(panel, state).is_some_and(|area| area.contains((column, row).into()))
+}
+
 /// 绑定 Todo 是否仍可跳转：失效绑定隐藏 `[↗]`。
 fn bound_todo_jumpable(state: &AppState) -> bool {
     crate::app::update::current_editing_page_todo_binding(state).is_some_and(|binding| {

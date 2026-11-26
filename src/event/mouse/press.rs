@@ -573,6 +573,16 @@ pub(crate) fn handle_mouse_down_left(
         // 底部固定 Todo 栏 `[↗]`：跳至 Todo 标签页并选中绑定条目。
         update::jump_to_current_page_bound_todo(state);
         *dirty = true;
+    } else if ui::right_panel::prompt::frame::prompt_todo_unbind_at(
+        view.right_panel,
+        state,
+        mouse.column,
+        mouse.row,
+    ) {
+        // 底部固定 Todo 栏 `[✕]`：立即解除当前页的 Todo 绑定（复用 `/removeTodo` 路径）。
+        if update::set_current_page_todo_binding(state, None) {
+            *dirty = true;
+        }
     } else if ui::right_panel::prompt::frame::prompt_todo_body_rect(view.right_panel, state)
         .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()))
     {

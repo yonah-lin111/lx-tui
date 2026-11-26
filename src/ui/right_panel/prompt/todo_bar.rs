@@ -1,5 +1,5 @@
-//! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线（`todo · [ ] · P(n)`）、`[↗]─[▼]`/`[↗]─[▲]`
-//! 折叠与跳转按钮、内容块水平居中单条/聚合组树形条目、正文拖选高亮与滚动条。
+//! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线（`todo · [ ] · P(n)`）、
+//! `[✕]─[↗]─[▼]`/`[✕]─[↗]─[▲]` 解绑/跳转/折叠按钮、内容块水平居中单条/聚合组树形条目、正文拖选高亮与滚动条。
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -36,21 +36,24 @@ pub struct TodoBarRender<'a> {
 /// 按钮之间保留的横线间隙列数（与左侧栏 Workspaces `[+]─[≡]` 一致）。
 const BUTTON_GAP: u16 = 1;
 
-/// 分割线右上角按钮组：折叠钮贴右缘，跳转钮位于其左侧并隔 1 列横线
-/// （`[↗]─[▼]` / `[↗]─[▲]`）。
+/// 分割线右上角按钮组：折叠钮贴右缘，跳转钮在其左侧，解绑钮位于最左侧，
+/// 按钮间各隔 1 列横线（`[✕]─[↗]─[▼]` / `[✕]─[↗]─[▲]`；失效绑定为 `[✕]─[▼]` / `[✕]─[▲]`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DividerButtons {
     pub collapse: Rect,
     pub jump: Option<Rect>,
+    pub unbind: Option<Rect>,
 }
 
 /// 计算分割线右上角按钮组。
 ///
-/// `show_jump` 为 false（失效绑定）或宽度放不下两个按钮时只保留折叠钮；
-/// 折叠钮也放不下时返回 None。折叠钮恒定贴右，跳转钮在其左侧隔 [`BUTTON_GAP`] 列横线。
+/// `show_jump` 为 false（失效绑定）时隐藏跳转钮，解绑钮仍显示在折叠钮左侧；
+/// 宽度不足时按从左到右顺序降级隐藏（先隐藏解绑钮，再隐藏跳转钮，最后隐藏折叠钮）。
+/// 折叠钮恒定贴右，相邻按钮间保留 [`BUTTON_GAP`] 列横线。
 pub fn divider_buttons(divider: Rect, show_jump: bool) -> Option<DividerButtons> {
     let collapse_width = u16::try_from(text::AGENTS_COLLAPSE_LABEL.width()).ok()?;
     let jump_width = u16::try_from(text::PROMPT_TODO_JUMP_LABEL.width()).unwrap_or(3);
+    let unbind_width = u16::try_from(text::PROMPT_TODO_UNBIND_LABEL.width()).unwrap_or(3);
     let min_label_right = divider
         .x
         .saturating_add(border_text::EDGE_DASHES)
@@ -65,9 +68,15 @@ pub fn divider_buttons(divider: Rect, show_jump: bool) -> Option<DividerButtons>
         .flatten()
         .filter(|jump_x| *jump_x > min_label_right)
         .map(|jump_x| Rect::new(jump_x, divider.y, jump_width, 1));
+    let left_anchor = jump.map_or(collapse_x, |rect| rect.x);
+    let unbind = left_anchor
+        .checked_sub(unbind_width.saturating_add(BUTTON_GAP))
+        .filter(|unbind_x| *unbind_x > min_label_right)
+        .map(|unbind_x| Rect::new(unbind_x, divider.y, unbind_width, 1));
     Some(DividerButtons {
         collapse: Rect::new(collapse_x, divider.y, collapse_width, 1),
         jump,
+        unbind,
     })
 }
 
@@ -98,7 +107,7 @@ fn binding_meta(resolved: &ResolvedTodoBinding) -> Option<(TodoStatus, TodoPrior
     }
 }
 
-/// 绘制 `├todo · [ ] · P(n)──[↗]─[▼]┤`（折叠态 `[↗]─[▲]`，失效绑定仅 `[▼]`/`[▲]`）分割线、
+/// 绘制 `├todo · [ ] · P(n)──[✕]─[↗]─[▼]┤`（折叠态 `[✕]─[↗]─[▲]`，失效绑定为 `[✕]─[▼]`/`[✕]─[▲]`）分割线、
 /// 绑定 Todo 内容（单条、聚合组树形或失效占位）与正文拖选高亮。
 pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     let TodoBarRender {
@@ -118,7 +127,10 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     super::render_rule(panel, divider.y, buf, focused);
     let buttons = divider_buttons(divider, !matches!(resolved, ResolvedTodoBinding::Missing));
     let limit_x = buttons.map_or(divider.right(), |buttons| {
-        buttons.jump.map_or(buttons.collapse.x, |jump| jump.x)
+        buttons
+            .unbind
+            .or(buttons.jump)
+            .map_or(buttons.collapse.x, |leftmost| leftmost.x)
     });
     render_divider_title(buf, divider, limit_x, binding_meta(resolved));
     if let Some(buttons) = buttons {
@@ -130,6 +142,9 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         paint_divider_button(buf, buttons.collapse, collapse_label);
         if let Some(jump) = buttons.jump {
             paint_divider_button(buf, jump, text::PROMPT_TODO_JUMP_LABEL);
+        }
+        if let Some(unbind) = buttons.unbind {
+            paint_divider_button(buf, unbind, text::PROMPT_TODO_UNBIND_LABEL);
         }
     }
 

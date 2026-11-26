@@ -141,38 +141,73 @@ fn divider_buttons_place_jump_left_of_collapse_with_gap() {
         "跳转钮位于折叠钮左侧，隔 1 列横线"
     );
     assert_eq!(
+        buttons.unbind,
+        Some(Rect::new(divider.right() - 11, 6, 3, 1)),
+        "解绑钮位于跳转钮左侧，隔 1 列横线"
+    );
+    assert_eq!(
+        buttons.unbind.expect("unbind").right() + 1,
+        buttons.jump.expect("jump").x,
+        "解绑钮与跳转钮之间恰好空出 1 列"
+    );
+    assert_eq!(
         buttons.jump.expect("jump").right() + 1,
         buttons.collapse.x,
-        "两个按钮之间恰好空出 1 列"
+        "跳转钮与折叠钮之间恰好空出 1 列"
     );
 
-    // 失效绑定只保留折叠钮，位置与双按钮态完全一致。
-    let missing = divider_buttons(divider, false).expect("collapse only");
+    // 失效绑定隐藏跳转钮，解绑钮左移到折叠钮左侧，折叠钮位置不变。
+    let missing = divider_buttons(divider, false).expect("unbind and collapse");
     assert_eq!(missing.jump, None);
+    assert_eq!(
+        missing.unbind,
+        Some(Rect::new(divider.right() - 7, 6, 3, 1))
+    );
     assert_eq!(missing.collapse, buttons.collapse);
 }
 
 #[test]
 fn divider_buttons_drop_jump_when_it_would_touch_section_label() {
-    // 宽 12：min_label_right = 5，jump_x = 6 > 5，两个按钮都在。
+    // 宽 16：min_label_right = 5，unbind_x = 6 > 5，三个按钮都在（[✕]─[↗]─[▼]）。
+    let full = Rect::new(1, 3, 16, 1);
+    let full_buttons = divider_buttons(full, true).expect("full buttons");
+    assert_eq!(full_buttons.unbind, Some(Rect::new(6, 3, 3, 1)));
+    assert_eq!(full_buttons.jump, Some(Rect::new(10, 3, 3, 1)));
+
+    // 宽 15：unbind_x 落在 `todo` 右缘（5），先隐藏解绑钮，保住跳转钮与折叠钮。
+    let two = Rect::new(1, 3, 15, 1);
+    let two_buttons = divider_buttons(two, true).expect("two buttons");
+    assert_eq!(two_buttons.unbind, None, "窄宽优先隐藏最左侧解绑钮");
+    assert_eq!(two_buttons.jump, Some(Rect::new(9, 3, 3, 1)));
+
+    // 宽 12：min_label_right = 5，jump_x = 6 > 5，保留跳转钮与折叠钮（失效态保留解绑钮与折叠钮）。
     let wide = Rect::new(1, 3, 12, 1);
     let wide_buttons = divider_buttons(wide, true).expect("buttons");
+    assert_eq!(wide_buttons.unbind, None);
     assert_eq!(wide_buttons.jump, Some(Rect::new(6, 3, 3, 1)));
+    let missing_wide = divider_buttons(wide, false).expect("missing buttons");
+    assert_eq!(missing_wide.jump, None);
+    assert_eq!(missing_wide.unbind, Some(Rect::new(6, 3, 3, 1)));
 
-    // 宽 11：jump_x 恰好落在 `todo` 标签右缘（5），必须优先保住折叠钮。
+    // 宽 11：jump_x / 失效态 unbind_x 恰好落在 `todo` 标签右缘（5），必须优先保住折叠钮。
     let tight = Rect::new(1, 3, 11, 1);
     let tight_buttons = divider_buttons(tight, true).expect("collapse only");
+    assert_eq!(tight_buttons.unbind, None);
     assert_eq!(tight_buttons.jump, None, "跳转钮不得与 todo 标签相撞");
     assert_eq!(tight_buttons.collapse.x, tight.right() - 3);
+    let missing_tight = divider_buttons(tight, false).expect("missing collapse only");
+    assert_eq!(missing_tight.unbind, None, "失效态窄宽先隐藏解绑钮");
+    assert_eq!(missing_tight.collapse.x, tight.right() - 3);
 }
 
 #[test]
 fn divider_buttons_degrade_to_collapse_then_nothing_on_narrow_width() {
-    // 宽度 10：容得下折叠钮（右缘 -3），容不下两个按钮。
+    // 宽度 10：容得下折叠钮（右缘 -3），容不下更多按钮。
     let narrow = Rect::new(1, 3, 10, 1);
     let buttons = divider_buttons(narrow, true).expect("collapse only");
     assert_eq!(buttons.collapse.x, narrow.right() - 3);
     assert_eq!(buttons.jump, None, "窄宽优先保住折叠钮、隐藏跳转钮");
+    assert_eq!(buttons.unbind, None, "窄宽隐藏解绑钮");
 
     // 宽度 4：连折叠钮都放不下（会压到 `todo` 标签）。
     assert_eq!(divider_buttons(Rect::new(1, 3, 4, 1), true), None);
@@ -202,17 +237,20 @@ fn divider_gap_between_jump_and_collapse_renders_border_rule() {
 
     let buttons = divider_buttons(divider, true).expect("buttons");
     let jump = buttons.jump.expect("jump");
-    let gap_x = buttons.collapse.x - 1;
-    assert_eq!(jump.right(), gap_x);
-    let gap = &buf[(gap_x, divider.y)];
-    assert_eq!(gap.symbol(), "─", "按钮之间必须是分割线横线");
-    assert_eq!(gap.fg, Color::Reset, "间隙保留边框色，不得被按钮强调色污染");
-    assert!(
-        gap.modifier.contains(Modifier::DIM),
-        "间隙沿用边框 muted 样式"
-    );
-    assert!(!gap.modifier.contains(Modifier::BOLD));
-    assert!(!gap.modifier.contains(Modifier::REVERSED));
+    let unbind = buttons.unbind.expect("unbind");
+    for gap_x in [unbind.right(), jump.right()] {
+        let gap = &buf[(gap_x, divider.y)];
+        assert_eq!(gap.symbol(), "─", "按钮之间必须是分割线横线");
+        assert_eq!(gap.fg, Color::Reset, "间隙保留边框色，不得被按钮强调色污染");
+        assert!(
+            gap.modifier.contains(Modifier::DIM),
+            "间隙沿用边框 muted 样式"
+        );
+        assert!(!gap.modifier.contains(Modifier::BOLD));
+        assert!(!gap.modifier.contains(Modifier::REVERSED));
+    }
+    assert_eq!(jump.right(), buttons.collapse.x - 1);
+    assert_eq!(unbind.right(), jump.x - 1);
 }
 
 #[test]
@@ -263,10 +301,12 @@ fn renders_group_tree_with_flush_right_collapse_and_jump_buttons() {
     );
     let jump = buttons.jump.expect("jump button");
     assert_eq!(line_string(&buf, jump, jump.y), "[↗]");
+    let unbind = buttons.unbind.expect("unbind button");
+    assert_eq!(line_string(&buf, unbind, unbind.y), "[✕]");
     assert_eq!(buttons.collapse.x, divider.right() - 3, "折叠钮贴右缘");
     assert!(
-        div_line.ends_with("─[↗]─[▼]┤"),
-        "按钮组必须以 [↗]─[▼] 形式贴右缘: {div_line}"
+        div_line.ends_with("─[✕]─[↗]─[▼]┤"),
+        "按钮组必须以 [✕]─[↗]─[▼] 形式贴右缘: {div_line}"
     );
     assert!(
         !div_line.contains("[▼][↗]"),
@@ -309,7 +349,9 @@ fn collapsed_divider_renders_expand_glyph_and_jump_button() {
     );
     let jump = buttons.jump.expect("jump button");
     assert_eq!(line_string(&buf, jump, jump.y), "[↗]");
-    assert!(div_line.ends_with("─[↗]─[▲]┤"), "{div_line}");
+    let unbind = buttons.unbind.expect("unbind button");
+    assert_eq!(line_string(&buf, unbind, unbind.y), "[✕]");
+    assert!(div_line.ends_with("─[✕]─[↗]─[▲]┤"), "{div_line}");
 }
 
 #[test]
@@ -338,10 +380,20 @@ fn missing_binding_hides_jump_button_and_keeps_collapse_flush_right() {
         "Missing 态分割线不含元信息: {div_line}"
     );
     assert!(!div_line.contains("[↗]"), "失效绑定隐藏跳转钮: {div_line}");
-    assert!(div_line.ends_with("────[▼]┤"), "{div_line}");
+    assert!(
+        div_line.ends_with("─[✕]─[▼]┤"),
+        "失效绑定保留解绑钮与折叠钮: {div_line}"
+    );
 
-    let collapse = divider_buttons(divider, false).expect("collapse").collapse;
-    assert_eq!(collapse.x, divider.right() - 3, "只有一个按钮时贴右缘");
+    let missing_buttons = divider_buttons(divider, false).expect("missing buttons");
+    let collapse = missing_buttons.collapse;
+    let unbind = missing_buttons.unbind.expect("unbind button");
+    assert_eq!(collapse.x, divider.right() - 3, "折叠钮贴右缘");
+    assert_eq!(
+        unbind.x,
+        divider.right() - 7,
+        "失效绑定下解绑钮紧邻折叠钮左侧"
+    );
     assert_eq!(
         collapse.x,
         divider_buttons(divider, true)
@@ -353,7 +405,7 @@ fn missing_binding_hides_jump_button_and_keeps_collapse_flush_right() {
     assert_eq!(
         buf[(collapse.x - 1, divider.y)].symbol(),
         "─",
-        "跳转钮隐藏后其占位恢复为分割线"
+        "解绑钮与折叠钮之间保持 1 列横线"
     );
     let row = line_string(&buf, area, area.y);
     assert!(row.contains(crate::ui::text::PROMPT_TODO_MISSING), "{row}");
@@ -363,14 +415,14 @@ fn missing_binding_hides_jump_button_and_keeps_collapse_flush_right() {
 fn narrow_divider_degrades_meta_and_hides_jump_before_collapse() {
     let resolved = item_resolved("n1", "Task", TodoStatus::InProgress, TodoPriority::P1);
 
-    // 1. 宽 24：两个按钮都在，元信息完整。
-    let wide_panel = Rect::new(0, 0, 26, 6);
-    let wide_divider = Rect::new(1, 3, 24, 1);
-    let wide_layout = bound_todo_layout(&resolved, 23);
+    // 1. 宽 28：三个按钮都在，元信息完整。
+    let wide_panel = Rect::new(0, 0, 30, 6);
+    let wide_divider = Rect::new(1, 3, 28, 1);
+    let wide_layout = bound_todo_layout(&resolved, 27);
     let wide_buf = render_with(
         wide_panel,
         wide_divider,
-        Some(Rect::new(1, 4, 23, 1)),
+        Some(Rect::new(1, 4, 27, 1)),
         &resolved,
         &wide_layout,
         0,
@@ -380,10 +432,10 @@ fn narrow_divider_degrades_meta_and_hides_jump_before_collapse() {
     );
     let wide_line = line_string(&wide_buf, wide_panel, wide_divider.y);
     assert!(wide_line.contains("├todo · [~] · P1"), "{wide_line}");
-    assert!(wide_line.ends_with("─[↗]─[▼]┤"), "{wide_line}");
+    assert!(wide_line.ends_with("─[✕]─[↗]─[▼]┤"), "{wide_line}");
     assert!(!wide_line.contains("[▼][↗]"), "{wide_line}");
 
-    // 2. 宽 10：降级为仅 `todo`，保住折叠钮并隐藏跳转钮。
+    // 2. 宽 10：降级为仅 `todo`，保住折叠钮并隐藏解绑钮与跳转钮。
     let narrow_panel = Rect::new(0, 0, 12, 6);
     let narrow_divider = Rect::new(1, 3, 10, 1);
     let narrow_layout = bound_todo_layout(&resolved, 9);
@@ -403,13 +455,14 @@ fn narrow_divider_degrades_meta_and_hides_jump_before_collapse() {
     assert!(!narrow_line.contains("[~]"), "{narrow_line}");
     assert!(narrow_line.ends_with("[▼]┤"), "{narrow_line}");
     assert!(!narrow_line.contains("[↗]"), "{narrow_line}");
+    assert!(!narrow_line.contains("[✕]"), "{narrow_line}");
     let narrow_collapse = divider_buttons(narrow_divider, true)
         .expect("collapse")
         .collapse;
     assert_eq!(
         narrow_collapse.x,
         narrow_divider.right() - 3,
-        "窄宽先丢跳转钮，折叠钮仍贴右缘"
+        "窄宽先丢解绑钮与跳转钮，折叠钮仍贴右缘"
     );
 
     // 3. 恰好 4 列可用（divider 宽 4，无任何按钮）：`avail == base_w` 仍必须渲染 `todo`。
@@ -435,14 +488,14 @@ fn narrow_divider_degrades_meta_and_hides_jump_before_collapse() {
 fn divider_title_degrades_before_leftmost_jump_button() {
     let resolved = item_resolved("t1", "Task", TodoStatus::InProgress, TodoPriority::P1);
 
-    // 宽 20：limit_x 取跳转钮左缘（14），13 列可用只够 `todo · [~]`。
-    let panel = Rect::new(0, 0, 22, 6);
-    let divider = Rect::new(1, 3, 20, 1);
-    let layout = bound_todo_layout(&resolved, 19);
+    // 宽 24：limit_x 取最左解绑钮左缘（14），13 列可用只够 `todo · [~]`。
+    let panel = Rect::new(0, 0, 26, 6);
+    let divider = Rect::new(1, 3, 24, 1);
+    let layout = bound_todo_layout(&resolved, 23);
     let buf = render_with(
         panel,
         divider,
-        Some(Rect::new(1, 4, 19, 1)),
+        Some(Rect::new(1, 4, 23, 1)),
         &resolved,
         &layout,
         0,
@@ -451,15 +504,17 @@ fn divider_title_degrades_before_leftmost_jump_button() {
         None,
     );
     let buttons = divider_buttons(divider, true).expect("buttons");
+    let unbind = buttons.unbind.expect("unbind");
     let jump = buttons.jump.expect("jump");
     let line = line_string(&buf, panel, divider.y);
     assert!(line.contains("├todo · [~]"), "{line}");
     assert!(!line.contains("P1"), "先压掉优先级: {line}");
+    assert_eq!(line_string(&buf, unbind, unbind.y), "[✕]");
     assert_eq!(line_string(&buf, jump, jump.y), "[↗]");
     assert_eq!(
-        buf[(jump.x - 1, divider.y)].symbol(),
+        buf[(unbind.x - 1, divider.y)].symbol(),
         "─",
-        "标题与跳转钮之间至少留 1 列横线"
+        "标题与最左按钮之间至少留 1 列横线"
     );
 }
 

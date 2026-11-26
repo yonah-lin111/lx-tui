@@ -289,40 +289,44 @@ pub fn clean_template_content(text: &str) -> String {
             remove[index] = true;
             continue;
         }
-        if !is_placeholder_label(item.body) {
+        // 仅顶层（无缩进）列表项参与模板占位字段检查；
+        // 缩进子项（indent > 0）一律视为用户填写的正文内容，即使以中英文冒号结尾也不删除。
+        if item.indent > 0 || !is_placeholder_label(item.body) {
             continue;
         }
+        // 扫描归属当前顶层占位标签的更深缩进内容：
+        // - 遇到子块起始行或非空且缩进 <= item.indent 的行时结束；
+        // - 空行不终止扫描也不计为已填写；
+        // - 更深缩进的非空子列表项或任意非列表缩进正文均视为已填写。
         let mut filled = false;
-        for child in lines.iter().skip(index + 1) {
+        let mut child_end = index + 1;
+        for (offset, child) in lines[index + 1..].iter().enumerate() {
             if subblock_start(child) {
                 break;
             }
-            let Some(child_item) = template_list_item(child) else {
-                break;
-            };
-            if child_item.indent <= item.indent {
+            if child.trim().is_empty() {
+                continue;
+            }
+            if line_indent(child) <= item.indent {
                 break;
             }
-            if !child_item.body.is_empty() && !is_placeholder_label(child_item.body) {
-                filled = true;
-                break;
+            child_end = index + 1 + offset + 1;
+            match template_list_item(child) {
+                Some(child_item) if child_item.body.is_empty() => {}
+                _ => {
+                    filled = true;
+                    break;
+                }
             }
         }
         if filled {
             continue;
         }
         remove[index] = true;
-        for (child_index, child) in lines.iter().enumerate().skip(index + 1) {
-            if subblock_start(child) {
-                break;
+        for (offset, child) in lines[index + 1..child_end].iter().enumerate() {
+            if template_list_item(child).is_some() {
+                remove[index + 1 + offset] = true;
             }
-            let Some(child_item) = template_list_item(child) else {
-                break;
-            };
-            if child_item.indent <= item.indent {
-                break;
-            }
-            remove[child_index] = true;
         }
     }
     let joined = lines
@@ -819,9 +823,14 @@ struct TemplateListItem<'a> {
     body: &'a str,
 }
 
+/// 行首空白缩进宽度（兼容空格与制表符）。
+fn line_indent(line: &str) -> usize {
+    line.len() - line.trim_start_matches([' ', '\t']).len()
+}
+
 /// 解析列表项（`-`/`*`/`+` 加可选任务框）；对齐 lx-agent 的 `isTemplateListItemLine`。
 fn template_list_item(line: &str) -> Option<TemplateListItem<'_>> {
-    let indent = line.len() - line.trim_start_matches(' ').len();
+    let indent = line_indent(line);
     let rest = &line[indent..];
     let marker = rest.chars().next()?;
     if !matches!(marker, '-' | '*' | '+') {
