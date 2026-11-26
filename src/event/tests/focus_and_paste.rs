@@ -14,15 +14,10 @@ fn terminal_paste_valid_paths_open_proposal_and_plain_text_inserts() {
     let panel = state.prompt.paste_panel().expect("proposal open");
     assert_eq!(panel.candidates.len(), 1);
     assert_eq!(panel.candidates[0].kind, PasteCandidateKind::File);
-    // 新粘贴先取消旧提案；非路径文本弹出文本粘贴面板，默认选中首项 `Paste raw`。
+    // 新粘贴先取消旧提案；单行非路径文本低于默认 4 行阈值，直接原文插入。
     paste::handle_terminal_paste(&mut state, "/api/users".to_string());
     assert!(state.prompt.paste_panel().is_none());
-    assert!(state.prompt.text_paste_panel().is_some());
-    assert!(
-        state
-            .prompt
-            .text_paste_confirm(crate::app::paste::TextPasteAction::Raw)
-    );
+    assert!(state.prompt.text_paste_panel().is_none());
     assert_eq!(state.prompt.text(), "/api/users");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -47,12 +42,7 @@ fn terminal_paste_missing_path_falls_back_to_text() {
     let _ = std::fs::remove_file(&missing);
     paste::handle_terminal_paste(&mut state, missing.display().to_string());
     assert!(state.prompt.paste_panel().is_none());
-    assert!(state.prompt.text_paste_panel().is_some());
-    assert!(
-        state
-            .prompt
-            .text_paste_confirm(crate::app::paste::TextPasteAction::Raw)
-    );
+    assert!(state.prompt.text_paste_panel().is_none());
     assert_eq!(state.prompt.text(), missing.display().to_string());
 }
 
@@ -63,14 +53,10 @@ fn terminal_paste_plain_text_does_not_arm_completion_panel() {
     state
         .prompt
         .insert_str("see @[refer-file](/tmp/template.md) then ");
-    // 不存在且带 shell 转义的路径：进入文本粘贴面板，确认原文插入后尾部 `a.md` 不触发补全面板。
+    // 不存在且带 shell 转义的单行路径：低于阈值直接原文插入，尾部 `a.md` 不触发补全面板。
     let pasted = "/missing/ai_agent_api\\(1\\).md a.md".to_string();
     paste::handle_terminal_paste(&mut state, pasted.clone());
-    assert!(
-        state
-            .prompt
-            .text_paste_confirm(crate::app::paste::TextPasteAction::Raw)
-    );
+    assert!(state.prompt.text_paste_panel().is_none());
     assert!(
         state.prompt.text().ends_with(&pasted),
         "原文插入：{:?}",
@@ -203,12 +189,7 @@ fn event_input_paste_overlay_and_prompt_routing() {
         &mut dirty,
     );
     assert!(dirty, "prompt 聚焦时粘贴使画面变脏");
-    assert!(state.prompt.text_paste_panel().is_some());
-    assert!(
-        state
-            .prompt
-            .text_paste_confirm(crate::app::paste::TextPasteAction::Raw)
-    );
+    assert!(state.prompt.text_paste_panel().is_none());
     assert!(state.prompt.text().contains("hello prompt"));
 }
 
@@ -550,14 +531,14 @@ fn long_text_paste_opens_panel_in_prompt_and_lx_and_up_key_does_not_trigger_hist
     // Seed prompt_history so we verify pressing Up in Lx paste panel never recalls history!
     state.prompt_history.record("previous history entry");
 
-    // 1. Prompt focus: pasting 3 lines opens text paste panel without modifying buffer yet.
+    // 1. Prompt focus: pasting 4 lines (default threshold) opens text paste panel without modifying buffer yet.
     state.set_focus(crate::app::state::FocusedContainer::Prompt);
-    let long_text = "first line\nsecond line\nthird line".to_string();
+    let long_text = "first line\nsecond line\nthird line\nfourth line".to_string();
     paste::handle_terminal_paste(&mut state, long_text.clone());
     assert!(state.prompt.text_paste_panel().is_some());
     assert_eq!(state.prompt.text(), "");
 
-    // Select second item (`Paste text`, index 1) and press Enter to insert `<pasted-text lines="3">...</pasted-text>`.
+    // Select second item (`Paste text`, index 1) and press Enter to insert `<pasted-text lines="4">...</pasted-text>`.
     let mut sessions = HashMap::new();
     let mut dirty = false;
     handle_terminal_event(
@@ -579,7 +560,7 @@ fn long_text_paste_opens_panel_in_prompt_and_lx_and_up_key_does_not_trigger_hist
         &mut dirty,
     );
     assert!(state.prompt.text_paste_panel().is_none());
-    assert!(state.prompt.text().starts_with("<pasted-text lines=\"3\">"));
+    assert!(state.prompt.text().starts_with("<pasted-text lines=\"4\">"));
 
     // 2. Lx focus: pasting 3 lines opens lx text paste panel (4 items: Raw, Text, Code, Log).
     // Pressing Up while panel is open MUST move panel highlight to index 3 (`Paste log`), NOT recall prompt_history!
@@ -607,14 +588,14 @@ fn long_text_paste_opens_panel_in_prompt_and_lx_and_up_key_does_not_trigger_hist
     update::apply_lx_input(&mut state, crate::app::actions::LxInput::Enter);
     let lx = &state.pane_anywhere(pane_id).unwrap().lx;
     assert!(lx.text_paste_panel().is_none());
-    assert!(lx.input.starts_with("<pasted-log lines=\"3\">"));
+    assert!(lx.input.starts_with("<pasted-log lines=\"4\">"));
 
     // 3. Selecting all in Prompt, pasting and confirming clears `AppState.selection`
     // so subsequent typing does not overwrite the newly inserted chip.
     state.set_focus(crate::app::state::FocusedContainer::Prompt);
     state.select_all_prompt();
     assert!(state.selection.is_some());
-    paste::handle_terminal_paste(&mut state, "replaced\nby\nchip".to_string());
+    paste::handle_terminal_paste(&mut state, "replaced\nby\na\nchip".to_string());
     update::select_paste(&mut state, 1); // Paste text
     assert!(
         state.selection.is_none(),
@@ -625,7 +606,7 @@ fn long_text_paste_opens_panel_in_prompt_and_lx_and_up_key_does_not_trigger_hist
         crate::app::actions::EditorCommand::InsertChar('Z'),
     );
     assert!(state.prompt.text().ends_with("Z"));
-    assert!(state.prompt.text().starts_with("<pasted-text lines=\"3\">"));
+    assert!(state.prompt.text().starts_with("<pasted-text lines=\"4\">"));
 }
 
 #[test]

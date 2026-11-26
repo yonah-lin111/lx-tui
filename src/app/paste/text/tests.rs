@@ -3,40 +3,47 @@ use crate::app::paste::PasteAnchor;
 use crate::app::paste::folded::MAX_FOLDED_BYTES;
 
 #[test]
-fn any_non_whitespace_paste_triggers_candidate() {
-    assert!(text_paste_candidate("").is_none());
-    assert!(text_paste_candidate("   \n\t  ").is_none());
+fn line_threshold_gates_candidate_detection() {
+    assert!(text_paste_candidate("", 1).is_none());
+    assert!(text_paste_candidate("   \n\t  ", 1).is_none());
 
-    // Short 1-line and 2-line pastes are also candidates (panel opens on every paste).
-    let short = text_paste_candidate("hello").expect("short paste should trigger");
-    assert_eq!(short.content, "hello");
-    assert_eq!(short.full_text, "hello");
-    assert_eq!(short.line_count, 1);
-    assert!(!short.too_large);
-
-    // 3 lines (after trim): candidate.
-    let three_lines = "\n  first\r\nsecond\rthird  \n";
-    let cand = text_paste_candidate(three_lines).expect("3 lines should trigger");
-    assert_eq!(cand.content, "first\nsecond\nthird");
-    assert_eq!(cand.full_text, "\n  first\nsecond\nthird  \n");
-    assert_eq!(cand.line_count, 3);
+    // 默认阈值 4：1~3 行不触发面板，4 行触发。
+    assert!(text_paste_candidate("hello", 4).is_none());
+    assert!(text_paste_candidate("a\nb\nc", 4).is_none());
+    let four_lines = "\n  first\r\nsecond\rthird\nfourth  \n";
+    let cand = text_paste_candidate(four_lines, 4).expect("4 lines should trigger");
+    assert_eq!(cand.content, "first\nsecond\nthird\nfourth");
+    assert_eq!(cand.full_text, "\n  first\nsecond\nthird\nfourth  \n");
+    assert_eq!(cand.line_count, 4);
     assert!(!cand.too_large);
+
+    // 阈值为 1 时，单行非空文本也触发。
+    let short = text_paste_candidate("hello", 1).expect("threshold=1 triggers on 1 line");
+    assert_eq!(short.content, "hello");
+    assert_eq!(short.line_count, 1);
 }
 
 #[test]
 fn oversize_candidate_disables_fold_actions_and_keeps_raw_active() {
     let huge = "a".repeat(MAX_FOLDED_BYTES + 1);
-    let cand = text_paste_candidate(&huge).expect("huge text should still open panel");
+    let cand = text_paste_candidate(&huge, 1).expect("huge text should still open panel");
     assert!(cand.too_large);
 
-    let mut panel = TextPastePanel::new(cand.content, cand.full_text, PasteAnchor::at_cursor(0));
+    let custom = vec!["sql".to_string()];
+    let mut panel = TextPastePanel::new(
+        cand.content,
+        cand.full_text,
+        PasteAnchor::at_cursor(0),
+        &custom,
+    );
     assert!(panel.too_large);
     assert!(!panel.collapse_enabled());
-    assert!(panel.enabled(TextPasteAction::Raw));
-    assert!(!panel.enabled(TextPasteAction::Text));
-    assert!(!panel.enabled(TextPasteAction::Code));
-    assert!(!panel.enabled(TextPasteAction::Log));
-    assert_eq!(panel.disabled_mask(), [false, true, true, true]);
+    assert!(panel.enabled(&TextPasteAction::Raw));
+    assert!(!panel.enabled(&TextPasteAction::text()));
+    assert!(!panel.enabled(&TextPasteAction::code()));
+    assert!(!panel.enabled(&TextPasteAction::log()));
+    assert!(!panel.enabled(&TextPasteAction::Fold(FoldedKind::Custom("sql".into()))));
+    assert_eq!(panel.disabled_mask(), vec![false, true, true, true, true]);
     assert_eq!(panel.active(), 0);
     assert_eq!(panel.active_action(), Some(TextPasteAction::Raw));
 
@@ -44,32 +51,42 @@ fn oversize_candidate_disables_fold_actions_and_keeps_raw_active() {
     assert!(!panel.move_active(-1));
     assert!(!panel.move_active(1));
     assert!(!panel.set_active(1));
-    assert!(!panel.set_active(2));
-    assert!(!panel.set_active(3));
+    assert!(!panel.set_active(4));
     assert_eq!(panel.active(), 0);
 }
 
 #[test]
-fn normal_panel_defaults_to_raw_and_cycles_across_four_actions() {
-    let content = "1\n2\n3".to_string();
-    let mut panel = TextPastePanel::new(content.clone(), content, PasteAnchor::at_cursor(4));
+fn normal_panel_defaults_to_raw_and_cycles_across_builtin_and_custom_actions() {
+    let content = "1\n2\n3\n4".to_string();
+    let custom = vec!["sql".to_string(), "diff".to_string()];
+    let mut panel =
+        TextPastePanel::new(content.clone(), content, PasteAnchor::at_cursor(4), &custom);
     assert!(!panel.too_large);
     assert_eq!(panel.active(), 0);
     assert_eq!(panel.active_action(), Some(TextPasteAction::Raw));
-    assert_eq!(panel.disabled_mask(), [false, false, false, false]);
+    assert_eq!(
+        panel.disabled_mask(),
+        vec![false, false, false, false, false, false]
+    );
+    assert_eq!(panel.actions[4].label(), "Paste sql");
+    assert_eq!(panel.actions[5].label(), "Paste diff");
 
     assert!(panel.move_active(1));
-    assert_eq!(panel.active(), 1);
-    assert_eq!(panel.active_action(), Some(TextPasteAction::Text));
-
+    assert_eq!(panel.active_action(), Some(TextPasteAction::text()));
     assert!(panel.move_active(1));
-    assert_eq!(panel.active(), 2);
-    assert_eq!(panel.active_action(), Some(TextPasteAction::Code));
-
+    assert_eq!(panel.active_action(), Some(TextPasteAction::code()));
     assert!(panel.move_active(1));
-    assert_eq!(panel.active(), 3);
-    assert_eq!(panel.active_action(), Some(TextPasteAction::Log));
-
+    assert_eq!(panel.active_action(), Some(TextPasteAction::log()));
+    assert!(panel.move_active(1));
+    assert_eq!(
+        panel.active_action(),
+        Some(TextPasteAction::Fold(FoldedKind::Custom("sql".into())))
+    );
+    assert!(panel.move_active(1));
+    assert_eq!(
+        panel.active_action(),
+        Some(TextPasteAction::Fold(FoldedKind::Custom("diff".into())))
+    );
     assert!(panel.move_active(1));
     assert_eq!(panel.active(), 0);
 

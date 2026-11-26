@@ -26,7 +26,7 @@ fn confirm_collapse_and_full_insert_as_single_undo_steps_and_cancel_leaves_buffe
         "line 1\nline 2\nline 3".into(),
         PasteAnchor::at_cursor(p.cursor()),
     ));
-    assert!(p.text_paste_confirm(TextPasteAction::Text));
+    assert!(p.text_paste_confirm(TextPasteAction::text()));
     assert!(p.text_paste_panel().is_none());
     let expected_token = encode_pasted_text("line 1\nline 2\nline 3");
     assert_eq!(p.text(), format!("prefix {expected_token} "));
@@ -350,7 +350,7 @@ fn wrap_range_and_text_paste_before_expanded_identical_chip_shift_occurrence() {
         "same\nbody".into(),
         PasteAnchor::at_cursor(0),
     ));
-    assert!(p.text_paste_confirm(TextPasteAction::Text));
+    assert!(p.text_paste_confirm(TextPasteAction::text()));
     let chips_after: Vec<(bool, usize)> = p
         .projection()
         .segments()

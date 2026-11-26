@@ -39,12 +39,17 @@ pub(super) fn handle_terminal_paste(state: &mut AppState, text: String) {
             return;
         }
     }
-    if let Some(candidate) = crate::app::paste::text_paste_candidate(&text) {
+    if let Some(candidate) =
+        crate::app::paste::text_paste_candidate(&text, state.paste_config.line_threshold)
+    {
         let anchor = paste_anchor(state);
-        if state
-            .prompt
-            .begin_text_paste(candidate.content, candidate.full_text, anchor)
-        {
+        let custom_names = state.paste_config.custom_names();
+        if state.prompt.begin_text_paste_with_custom(
+            candidate.content,
+            candidate.full_text,
+            anchor,
+            &custom_names,
+        ) {
             return;
         }
     }
@@ -56,6 +61,8 @@ pub(super) fn handle_terminal_paste(state: &mut AppState, text: String) {
 ///
 /// 返回是否产生状态变化；空文本或非 lx 视图返回 false。
 pub(super) fn handle_lx_paste(state: &mut AppState, text: String) -> bool {
+    let min_lines = state.paste_config.line_threshold;
+    let custom_names = state.paste_config.custom_names();
     let Some(pane) = state.active_pane_mut() else {
         return false;
     };
@@ -107,9 +114,13 @@ pub(super) fn handle_lx_paste(state: &mut AppState, text: String) -> bool {
             opened
         });
     }
-    if let Some(candidate) = crate::app::paste::text_paste_candidate(&text)
+    if let Some(candidate) = crate::app::paste::text_paste_candidate(&text, min_lines)
         && pane.lx.with_active_editor(|lx| {
-            let opened = lx.begin_text_paste(candidate.content, candidate.full_text);
+            let opened = lx.begin_text_paste_with_custom(
+                candidate.content,
+                candidate.full_text,
+                &custom_names,
+            );
             if opened || canceled_text || canceled_path {
                 lx.end_history_browse();
             }
@@ -214,7 +225,17 @@ mod tests {
             target.lx.btw.editing = true;
         }
 
+        // 1 行文本低于默认 4 行阈值：直接落入 BTW composer，不弹面板。
         assert!(handle_lx_paste(&mut state, "hello".to_string()));
+        {
+            let target = state.pane_anywhere(pane).expect("pane");
+            let composer = target.lx.btw.active_composer().expect("composer");
+            assert!(composer.text_paste_panel().is_none());
+            assert_eq!(composer.input, "hello");
+        }
+
+        // 达到默认 4 行阈值：粘贴提案必须打开在 BTW composer 上，而非主输入框。
+        assert!(handle_lx_paste(&mut state, "l1\nl2\nl3\nl4".to_string()));
         let target = state.pane_anywhere(pane).expect("pane");
         assert!(
             target
@@ -230,5 +251,52 @@ mod tests {
             target.lx.text_paste_panel().is_none(),
             "主输入框不能收到 BTW 的粘贴提案"
         );
+    }
+
+    #[test]
+    fn paste_threshold_and_custom_items_apply_to_both_prompt_and_lx() {
+        let mut state = AppState::demo_lx();
+        state.paste_config = crate::config::paste::PasteConfig {
+            line_threshold: 2,
+            custom_items: vec![crate::config::paste::CustomPasteItem {
+                name: "sql".into(),
+                color: crate::config::paste::PasteItemColor::Purple,
+            }],
+        };
+
+        // Prompt: 1 行直接插入，2 行弹出含自定义项 `Paste sql` 的面板。
+        state.set_focus(crate::app::state::FocusedContainer::Prompt);
+        handle_terminal_paste(&mut state, "single".into());
+        assert!(state.prompt.text_paste_panel().is_none());
+        assert_eq!(state.prompt.text(), "single");
+
+        handle_terminal_paste(&mut state, "SELECT 1\nFROM t".into());
+        let panel = state
+            .prompt
+            .text_paste_panel()
+            .expect("panel opens at 2 lines");
+        assert_eq!(panel.actions.len(), 5);
+        assert_eq!(panel.actions[4].label(), "Paste sql");
+        let custom_action = panel.actions[4].clone();
+        assert!(state.prompt.text_paste_confirm(custom_action));
+        assert!(state.prompt.text().contains("<pasted-sql lines=\"2\">"));
+
+        // Lx: 1 行直接插入，2 行弹出含自定义项 `Paste sql` 的面板。
+        state.set_focus(crate::app::state::FocusedContainer::Panes);
+        let pane = state.active_tab().layout.focus();
+        assert!(handle_lx_paste(&mut state, "one".into()));
+        assert_eq!(state.pane_anywhere(pane).expect("pane").lx.input, "one");
+
+        assert!(handle_lx_paste(&mut state, "SELECT 1\nFROM t".into()));
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        let lx_panel = target
+            .lx
+            .text_paste_panel()
+            .expect("lx panel opens at 2 lines");
+        assert_eq!(lx_panel.actions.len(), 5);
+        assert_eq!(lx_panel.actions[4].label(), "Paste sql");
+        let custom_action = lx_panel.actions[4].clone();
+        assert!(target.lx.text_paste_confirm(custom_action));
+        assert!(target.lx.input.contains("<pasted-sql lines=\"2\">"));
     }
 }

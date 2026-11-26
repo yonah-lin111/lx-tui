@@ -1,28 +1,47 @@
 //! 文本粘贴二级面板状态机与候选检测。
 
+use std::borrow::Cow;
+
 use super::PasteAnchor;
 use super::folded::{FoldedKind, MAX_FOLDED_BYTES};
 
-/// 文本粘贴面板操作；固定顺序：原文粘贴、文本粘贴、代码粘贴、日志粘贴。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 文本粘贴面板操作：原文粘贴，或按内置/自定义类型折叠粘贴。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextPasteAction {
     Raw,
-    Text,
-    Code,
-    Log,
+    Fold(FoldedKind),
 }
 
 impl TextPasteAction {
-    /// 面板固定顺序。
-    pub const ALL: [Self; 4] = [Self::Raw, Self::Text, Self::Code, Self::Log];
+    /// 内置折叠粘贴便捷构造器。
+    pub fn text() -> Self {
+        Self::Fold(FoldedKind::Text)
+    }
+
+    pub fn code() -> Self {
+        Self::Fold(FoldedKind::Code)
+    }
+
+    pub fn log() -> Self {
+        Self::Fold(FoldedKind::Log)
+    }
 
     /// 若为折叠粘贴动作，返回对应的折叠语义类型。
-    pub const fn folded_kind(self) -> Option<FoldedKind> {
+    pub fn folded_kind(&self) -> Option<&FoldedKind> {
         match self {
             Self::Raw => None,
-            Self::Text => Some(FoldedKind::Text),
-            Self::Code => Some(FoldedKind::Code),
-            Self::Log => Some(FoldedKind::Log),
+            Self::Fold(kind) => Some(kind),
+        }
+    }
+
+    /// 面板条目展示文案：`Paste raw` / `Paste text` / `Paste code` / `Paste log` / `Paste <name>`。
+    pub fn label(&self) -> Cow<'static, str> {
+        match self {
+            Self::Raw => Cow::Borrowed(crate::ui::text::TEXT_PASTE_ACTION_RAW),
+            Self::Fold(FoldedKind::Text) => Cow::Borrowed(crate::ui::text::TEXT_PASTE_ACTION_TEXT),
+            Self::Fold(FoldedKind::Code) => Cow::Borrowed(crate::ui::text::TEXT_PASTE_ACTION_CODE),
+            Self::Fold(FoldedKind::Log) => Cow::Borrowed(crate::ui::text::TEXT_PASTE_ACTION_LOG),
+            Self::Fold(kind) => Cow::Owned(format!("Paste {}", kind.chip_word())),
         }
     }
 }
@@ -40,14 +59,17 @@ pub struct TextPasteCandidate {
     pub too_large: bool,
 }
 
-/// 检测一段粘贴文本是否包含非空白有效内容（每次非空白文本粘贴均弹出面板）。
-pub fn text_paste_candidate(raw: &str) -> Option<TextPasteCandidate> {
+/// 检测一段粘贴文本是否满足行数阈值（`trim()` 后逻辑行数 `>= min_lines`）。
+pub fn text_paste_candidate(raw: &str, min_lines: usize) -> Option<TextPasteCandidate> {
     let full_text = crate::app::prompt::text::sanitize(raw);
     let trimmed = full_text.trim();
     if trimmed.is_empty() {
         return None;
     }
     let line_count = trimmed.split('\n').count();
+    if line_count < min_lines.max(1) {
+        return None;
+    }
     let too_large = trimmed.len() > MAX_FOLDED_BYTES;
     Some(TextPasteCandidate {
         content: trimmed.to_string(),
@@ -70,20 +92,38 @@ pub struct TextPastePanel {
     pub anchor: PasteAnchor,
     /// 是否超过单块折叠上限（256 KiB）。
     pub too_large: bool,
+    /// 面板条目列表：固定前 4 项（Raw / Text / Code / Log）+ 配置中的自定义项。
+    pub actions: Vec<TextPasteAction>,
     active: usize,
 }
 
 impl TextPastePanel {
     /// 组装文本粘贴面板并把高亮落在首个可用项（默认 `Paste raw`）。
-    pub fn new(content: String, full_text: String, anchor: PasteAnchor) -> Self {
+    pub fn new(
+        content: String,
+        full_text: String,
+        anchor: PasteAnchor,
+        custom_names: &[String],
+    ) -> Self {
         let line_count = content.split('\n').count().max(1);
         let too_large = content.len() > MAX_FOLDED_BYTES;
+        let mut actions = Vec::with_capacity(4 + custom_names.len());
+        actions.push(TextPasteAction::Raw);
+        actions.push(TextPasteAction::text());
+        actions.push(TextPasteAction::code());
+        actions.push(TextPasteAction::log());
+        for name in custom_names {
+            if let Some(kind) = FoldedKind::from_name(name) {
+                actions.push(TextPasteAction::Fold(kind));
+            }
+        }
         let mut panel = Self {
             content,
             full_text,
             line_count,
             anchor,
             too_large,
+            actions,
             active: 0,
         };
         panel.active = panel.first_enabled();
@@ -96,18 +136,24 @@ impl TextPastePanel {
     }
 
     /// 指定操作是否可用。
-    pub fn enabled(&self, action: TextPasteAction) -> bool {
+    pub fn enabled(&self, action: &TextPasteAction) -> bool {
         match action {
             TextPasteAction::Raw => !self.full_text.is_empty(),
-            TextPasteAction::Text | TextPasteAction::Code | TextPasteAction::Log => {
-                self.collapse_enabled()
-            }
+            TextPasteAction::Fold(_) => self.collapse_enabled(),
         }
     }
 
     /// 供 `CommandPanelView.disabled` 使用的禁用掩码。
-    pub fn disabled_mask(&self) -> [bool; 4] {
-        TextPasteAction::ALL.map(|action| !self.enabled(action))
+    pub fn disabled_mask(&self) -> Vec<bool> {
+        self.actions
+            .iter()
+            .map(|action| !self.enabled(action))
+            .collect()
+    }
+
+    /// 按下标获取对应动作。
+    pub fn action_at(&self, index: usize) -> Option<&TextPasteAction> {
+        self.actions.get(index)
     }
 
     /// 当前高亮索引。
@@ -117,15 +163,15 @@ impl TextPastePanel {
 
     /// 当前高亮操作（仅返回可用项）。
     pub fn active_action(&self) -> Option<TextPasteAction> {
-        TextPasteAction::ALL
+        self.actions
             .get(self.active)
-            .copied()
-            .filter(|&action| self.enabled(action))
+            .filter(|action| self.enabled(action))
+            .cloned()
     }
 
     /// 鼠标悬停：仅接受可用项。
     pub fn set_active(&mut self, index: usize) -> bool {
-        let Some(action) = TextPasteAction::ALL.get(index).copied() else {
+        let Some(action) = self.actions.get(index) else {
             return false;
         };
         if !self.enabled(action) || self.active == index {
@@ -137,11 +183,14 @@ impl TextPastePanel {
 
     /// 键盘上下移动高亮：跳过禁用项；无可移动项返回 `false`。
     pub fn move_active(&mut self, delta: isize) -> bool {
-        let len = TextPasteAction::ALL.len() as isize;
+        if self.actions.is_empty() {
+            return false;
+        }
+        let len = self.actions.len() as isize;
         let mut index = self.active as isize;
         for _ in 0..len {
             index = (index + delta.signum()).rem_euclid(len);
-            if self.enabled(TextPasteAction::ALL[index as usize]) {
+            if self.enabled(&self.actions[index as usize]) {
                 let next = index as usize;
                 if next == self.active {
                     return false;
@@ -155,9 +204,9 @@ impl TextPastePanel {
 
     /// 首个可用项索引；全禁用时为 0。
     fn first_enabled(&self) -> usize {
-        TextPasteAction::ALL
+        self.actions
             .iter()
-            .position(|action| self.enabled(*action))
+            .position(|action| self.enabled(action))
             .unwrap_or(0)
     }
 }

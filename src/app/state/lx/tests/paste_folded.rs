@@ -30,7 +30,7 @@ fn lx_text_paste_panel_respects_chat_mode_fences_and_plain_mode() {
     assert_eq!(lx.input, "check");
 
     assert!(lx.begin_text_paste("a\nb\nc".into(), "a\nb\nc".into()));
-    assert!(lx.text_paste_confirm(TextPasteAction::Text));
+    assert!(lx.text_paste_confirm(TextPasteAction::text()));
     let tok = encode_pasted_text("a\nb\nc");
     assert_eq!(lx.input, format!("check {tok} "));
     assert_eq!(lx.expanded_input(), "check a\nb\nc ");
@@ -279,7 +279,7 @@ fn lx_wrap_range_and_text_paste_before_expanded_identical_chip_shift_occurrence(
 
     lx.cursor = 0;
     assert!(lx.begin_text_paste("same\nbody".into(), "same\nbody".into()));
-    assert!(lx.text_paste_confirm(TextPasteAction::Text));
+    assert!(lx.text_paste_confirm(TextPasteAction::text()));
     let chips_after: Vec<(bool, usize)> = lx
         .projection()
         .segments()

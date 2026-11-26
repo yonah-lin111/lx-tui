@@ -22,7 +22,7 @@ struct PastePanelData {
     rows: Vec<(String, String)>,
     active: usize,
     anchor_row: u16,
-    disabled: Option<[bool; 4]>,
+    disabled: Option<Vec<bool>>,
 }
 
 /// 文本粘贴面板渲染数据；面板未打开或光标滚出视口返回 None。
@@ -35,13 +35,15 @@ fn text_paste_panel_data(prompt: &Prompt) -> Option<PastePanelData> {
     } else {
         text::TEXT_PASTE_TOO_LARGE.to_string()
     };
-    let rows = TextPasteAction::ALL
+    let rows = panel
+        .actions
         .iter()
-        .map(|action| match action {
-            TextPasteAction::Raw => (text::TEXT_PASTE_ACTION_RAW.to_string(), count.clone()),
-            TextPasteAction::Text => (text::TEXT_PASTE_ACTION_TEXT.to_string(), fold_hint.clone()),
-            TextPasteAction::Code => (text::TEXT_PASTE_ACTION_CODE.to_string(), fold_hint.clone()),
-            TextPasteAction::Log => (text::TEXT_PASTE_ACTION_LOG.to_string(), fold_hint.clone()),
+        .map(|action| {
+            let hint = match action {
+                TextPasteAction::Raw => count.clone(),
+                TextPasteAction::Fold(_) => fold_hint.clone(),
+            };
+            (action.label().into_owned(), hint)
         })
         .collect();
     Some(PastePanelData {

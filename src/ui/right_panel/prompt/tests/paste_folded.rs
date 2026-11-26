@@ -74,7 +74,7 @@ fn renders_text_paste_panel_and_hits_items() {
         paste_item_at(&p, area, layout.content.x + 2, item1_y),
         Some(1)
     );
-    assert!(p.text_paste_confirm(TextPasteAction::Text));
+    assert!(p.text_paste_confirm(TextPasteAction::text()));
 }
 
 #[test]

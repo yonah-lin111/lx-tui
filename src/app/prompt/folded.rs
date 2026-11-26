@@ -24,6 +24,17 @@ impl Prompt {
         full_text: String,
         anchor: PasteAnchor,
     ) -> bool {
+        self.begin_text_paste_with_custom(content, full_text, anchor, &[])
+    }
+
+    /// 发起长文本粘贴提案（附带用户自定义折叠项列表）；不修改缓冲区。
+    pub fn begin_text_paste_with_custom(
+        &mut self,
+        content: String,
+        full_text: String,
+        anchor: PasteAnchor,
+        custom_names: &[String],
+    ) -> bool {
         let (start, end) = anchor.range();
         let end = end.min(self.text.len());
         if start > end
@@ -41,7 +52,7 @@ impl Prompt {
             selection: (start < end).then_some((start, end)),
             cursor: start,
         };
-        let panel = TextPastePanel::new(content, full_text, normalized_anchor);
+        let panel = TextPastePanel::new(content, full_text, normalized_anchor, custom_names);
         self.text_paste.open(panel);
         true
     }
@@ -70,7 +81,7 @@ impl Prompt {
         let Some(panel) = self.text_paste.panel().cloned() else {
             return false;
         };
-        if !panel.enabled(action) {
+        if !panel.enabled(&action) {
             return false;
         }
         let (start, end) = panel.anchor.range();
@@ -91,7 +102,7 @@ impl Prompt {
         };
         let (insertion, new_token_shift) = match action.folded_kind() {
             Some(kind) => {
-                let token = encode_pasted_kind(kind, &panel.content);
+                let token = encode_pasted_kind(kind.clone(), &panel.content);
                 let shift = folded_tokens(&token).first().map(|tok| {
                     let occ = folded_tokens(&self.text)
                         .iter()

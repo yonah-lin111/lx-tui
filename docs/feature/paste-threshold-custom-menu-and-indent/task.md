@@ -54,21 +54,21 @@
 
 **目标**：接入行数阈值（默认 4 行）与动态自定义面板项。
 
-- [ ] `src/app/paste/text.rs`：
+- [x] `src/app/paste/text.rs`：
   - `text_paste_candidate(raw: &str, min_lines: usize) -> Option<TextPasteCandidate>`：当 `line_count < min_lines.max(1)` 时返回 `None`。
   - `TextPasteAction` 重构为 `Raw | Fold(FoldedKind)`，提供 `folded_kind(&self)` 与 `label(&self) -> Cow<'static, str>`。
   - `TextPastePanel` 增加 `pub actions: Vec<TextPasteAction>`，`new` 接收 `custom_names: &[String]`；`disabled_mask(&self) -> Vec<bool>`；更新 `enabled` / `active_action` / `set_active` / `move_active` / `first_enabled`。
-- [ ] `AppState` 接入 `PasteConfig`：
+- [x] `AppState` 接入 `PasteConfig`：
   - `src/app/state.rs`：`AppState` 新增 `pub paste_config: crate::config::paste::PasteConfig`，在初始化时由 `config.paste_config()` 填充。
-- [ ] `src/app/prompt/folded.rs` 与 `src/app/state/lx/folded.rs`：
+- [x] `src/app/prompt/folded.rs` 与 `src/app/state/lx/folded.rs`：
   - `begin_text_paste` 接收 `custom_names: &[String]` 并透传给 `TextPastePanel::new`。
   - `text_paste_confirm` 适配 `TextPasteAction::Raw | Fold(kind)`。
-- [ ] `src/event/paste.rs`：
+- [x] `src/event/paste.rs`：
   - `handle_terminal_paste` 与 `handle_lx_paste` 使用 `state.paste_config.line_threshold` 调用 `text_paste_candidate`，并用 `state.paste_config.custom_items` 构造 `custom_names` 传给 `begin_text_paste`。
-- [ ] 粘贴面板渲染：
+- [x] 粘贴面板渲染：
   - `src/ui/main_content/lx/panels.rs::text_paste_panel_rows` 遍历 `panel.actions` 生成展示行与禁用掩码。
   - `src/ui/right_panel/prompt/panels.rs::text_paste_panel_data` 遍历 `panel.actions` 生成展示行与禁用掩码。
-- [ ] 更新并补充 `src/app/paste/text/tests.rs`、`src/event/paste.rs`、`src/app/prompt/tests/paste_folded.rs`、`src/app/state/lx/tests/paste_folded.rs` 单测：
+- [x] 更新并补充 `src/app/paste/text/tests.rs`、`src/event/paste.rs`、`src/app/prompt/tests/paste_folded.rs`、`src/app/state/lx/tests/paste_folded.rs` 单测：
   - 1~3 行（默认阈值 4）直接原文插入、4 行弹出面板；自定义阈值（如 1 / 2 / 6）生效；自定义项在面板中排序、键盘上下移动、鼠标悬停与确认折叠。
 
 **验收**：`cargo test app::paste::text`、`cargo test event::paste` 通过。

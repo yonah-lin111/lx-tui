@@ -615,12 +615,17 @@ pub fn hover_paste(state: &mut AppState, index: usize) -> bool {
 
 /// 鼠标点选粘贴面板操作项：按该项执行。
 pub fn select_paste(state: &mut AppState, index: usize) {
-    if state.prompt.text_paste_panel().is_some() {
-        if let Some(action) = crate::app::prompt::TextPasteAction::ALL.get(index).copied()
-            && state.prompt.text_paste_confirm(action)
-        {
+    if let Some(action) = state
+        .prompt
+        .text_paste_panel()
+        .and_then(|panel| panel.action_at(index).cloned())
+    {
+        if state.prompt.text_paste_confirm(action) {
             clear_selection(state);
         }
+        return;
+    }
+    if state.prompt.text_paste_panel().is_some() {
         return;
     }
     if let Some(action) = crate::app::prompt::PasteAction::ALL.get(index).copied()

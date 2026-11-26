@@ -202,7 +202,7 @@ struct PastePanelData {
     area: Rect,
     rows: Vec<(String, String)>,
     active: usize,
-    disabled: Option<[bool; 4]>,
+    disabled: Option<Vec<bool>>,
 }
 
 /// 构造文本粘贴面板的条目列表与可用区域；面板未打开或空间不足返回 None。
@@ -223,21 +223,15 @@ fn text_paste_panel_rows(area: Rect, lx: &Lx) -> Option<PastePanelData> {
     } else {
         text::TEXT_PASTE_TOO_LARGE.to_string()
     };
-    let rows: Vec<(String, String)> = crate::app::paste::TextPasteAction::ALL
+    let rows: Vec<(String, String)> = panel
+        .actions
         .iter()
-        .map(|action| match action {
-            crate::app::paste::TextPasteAction::Raw => {
-                (text::TEXT_PASTE_ACTION_RAW.to_string(), count.clone())
-            }
-            crate::app::paste::TextPasteAction::Text => {
-                (text::TEXT_PASTE_ACTION_TEXT.to_string(), fold_hint.clone())
-            }
-            crate::app::paste::TextPasteAction::Code => {
-                (text::TEXT_PASTE_ACTION_CODE.to_string(), fold_hint.clone())
-            }
-            crate::app::paste::TextPasteAction::Log => {
-                (text::TEXT_PASTE_ACTION_LOG.to_string(), fold_hint.clone())
-            }
+        .map(|action| {
+            let hint = match action {
+                crate::app::paste::TextPasteAction::Raw => count.clone(),
+                crate::app::paste::TextPasteAction::Fold(_) => fold_hint.clone(),
+            };
+            (action.label().into_owned(), hint)
         })
         .collect();
     let panel_area = Rect::new(content_x, area.y, content_w, region_h);

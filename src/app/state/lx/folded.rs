@@ -20,6 +20,16 @@ impl Lx {
     ///
     /// 仅在非 plain 的 Chat 模式、且光标不在代码围栏内时生效。
     pub fn begin_text_paste(&mut self, content: String, full_text: String) -> bool {
+        self.begin_text_paste_with_custom(content, full_text, &[])
+    }
+
+    /// 发起长文本粘贴提案（附带用户自定义折叠项列表）；不修改缓冲区。
+    pub fn begin_text_paste_with_custom(
+        &mut self,
+        content: String,
+        full_text: String,
+        custom_names: &[String],
+    ) -> bool {
         if self.plain || self.input_mode == LxInputMode::Shell {
             return false;
         }
@@ -37,7 +47,7 @@ impl Lx {
         self.slash = None;
         self.refer = None;
         self.mention.suppress();
-        let panel = TextPastePanel::new(content, full_text, anchor);
+        let panel = TextPastePanel::new(content, full_text, anchor, custom_names);
         self.text_paste = Some(LxTextPaste { panel });
         true
     }
@@ -61,7 +71,7 @@ impl Lx {
         let Some(paste) = self.text_paste.as_ref() else {
             return false;
         };
-        if !paste.panel.enabled(action) {
+        if !paste.panel.enabled(&action) {
             return false;
         }
         let panel = paste.panel.clone();
@@ -84,7 +94,7 @@ impl Lx {
         };
         let (insertion, new_token_shift) = match action.folded_kind() {
             Some(kind) => {
-                let token = encode_pasted_kind(kind, &panel.content);
+                let token = encode_pasted_kind(kind.clone(), &panel.content);
                 let shift = folded_tokens(&token).first().map(|tok| {
                     let occ = folded_tokens(&self.input)
                         .iter()

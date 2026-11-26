@@ -194,8 +194,8 @@ pub fn select_lx_paste(state: &mut AppState, id: PaneId, index: usize) -> bool {
         return false;
     };
     pane.lx.with_active_editor(|lx| {
-        if lx.text_paste_panel().is_some() {
-            let Some(action) = crate::app::paste::TextPasteAction::ALL.get(index).copied() else {
+        if let Some(panel) = lx.text_paste_panel() {
+            let Some(action) = panel.action_at(index).cloned() else {
                 return false;
             };
             return lx.text_paste_confirm(action);

@@ -302,6 +302,8 @@ pub struct AppState {
     pub last_connect_provider: Option<String>,
     /// 子 agent 角色与并发配置快照（`config/subagents.json`）：设置页保存后由事件层热更新。
     pub subagents_config: crate::config::subagents::SubagentsSection,
+    /// 粘贴行数阈值与自定义粘贴/选区右键折叠菜单项配置快照（随 settings.json 热更新）。
+    pub paste_config: crate::config::paste::PasteConfig,
     /// 全局沙箱配置快照（`config/sandbox.json`）：启动加载、设置页保存后热更新；`ui/` 只读它。
     pub sandbox: crate::config::sandbox::SandboxSettings,
     /// OpenClaw 连接与通知配置快照（`config/openclaw.json`）。
@@ -519,6 +521,7 @@ impl AppState {
             connect_env: BTreeMap::new(),
             last_connect_provider: None,
             subagents_config: crate::config::subagents::SubagentsSection::default(),
+            paste_config: crate::config::paste::PasteConfig::default(),
             sandbox: crate::config::sandbox::SandboxSettings::default(),
             openclaw_config: crate::config::openclaw::OpenClawSettings::default(),
             openclaw: OpenClawRuntimeState::default(),
