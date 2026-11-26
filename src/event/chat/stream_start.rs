@@ -143,6 +143,11 @@ pub(super) fn start_stream(
             Vec::new()
         };
         if !synthetic_report {
+            if let Some(refs_block) =
+                crate::chat::prepare::render_user_references_block(&draft_attachments)
+            {
+                skill_blocks.push(refs_block);
+            }
             skill_blocks.extend(subagent::snapshot::subagent_reference_blocks(
                 &draft_text,
                 &effective_subagents,

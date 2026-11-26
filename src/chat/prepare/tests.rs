@@ -411,3 +411,46 @@ fn prepare_ai_web_rejects_subagent_reference() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn render_user_references_block_covers_file_folder_image_mcp_and_skips_specialized_blocks() {
+    use crate::db::chat::MessageAttachmentMeta;
+    let att = |kind: MessageAttachmentKind, label: &str, source_path: Option<&str>| {
+        MessageAttachmentMeta {
+            id: format!("id-{label}"),
+            position: 0,
+            kind,
+            label: label.into(),
+            marker_start: Some(0),
+            marker_end: Some(5),
+            source_path: source_path.map(str::to_string),
+            mime: None,
+            width: None,
+            height: None,
+        }
+    };
+    let only_specialized = vec![
+        att(MessageAttachmentKind::Skill, "grill-me", Some("/s/SKILL.md")),
+        att(MessageAttachmentKind::Subagent, "explorer", None),
+        att(MessageAttachmentKind::External, "opencode:gpt-5", None),
+    ];
+    assert!(render_user_references_block(&only_specialized).is_none());
+
+    let mixed = vec![
+        att(MessageAttachmentKind::File, "AGENTS.md", Some("AGENTS.md")),
+        att(MessageAttachmentKind::File, "AGENTS.md", Some("AGENTS.md")),
+        att(MessageAttachmentKind::Folder, "src/ui/", Some("src/ui/")),
+        att(MessageAttachmentKind::Image, "shot.png", Some("/tmp/shot.png")),
+        att(MessageAttachmentKind::Mcp, "codegraph", None),
+        att(MessageAttachmentKind::External, "opencode:gpt-5", None),
+    ];
+    let xml = render_user_references_block(&mixed).expect("xml block");
+    assert!(xml.starts_with("<user_references>\n"), "{xml}");
+    assert!(xml.ends_with("\n</user_references>"), "{xml}");
+    assert_eq!(xml.matches("target=\"AGENTS.md\"").count(), 1, "deduped");
+    assert!(xml.contains("kind=\"file\" target=\"AGENTS.md\""), "{xml}");
+    assert!(xml.contains("kind=\"folder\" target=\"src/ui/\""), "{xml}");
+    assert!(xml.contains("kind=\"image\" target=\"/tmp/shot.png\""), "{xml}");
+    assert!(xml.contains("kind=\"mcp\" target=\"codegraph\""), "{xml}");
+    assert!(!xml.contains("opencode:gpt-5"), "external has its own block");
+}

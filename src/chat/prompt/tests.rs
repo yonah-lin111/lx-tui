@@ -78,6 +78,26 @@ fn prompt_is_lx_specific_and_tool_scoped() {
     assert!(!LX_SYSTEM_PROMPT.contains("Anthropic"));
 }
 
+#[test]
+fn prompt_documents_all_seven_user_at_references_and_xml_summary() {
+    for needle in [
+        "# User @ references",
+        "@[refer-file]",
+        "@[refer-folder]",
+        "@[refer-image]",
+        "@[refer-skill]",
+        "@[refer-mcp]",
+        "@[refer-subagent]",
+        "@[refer-external]",
+        "<user_references>",
+    ] {
+        assert!(
+            LX_SYSTEM_PROMPT.contains(needle),
+            "系统提示词缺少引用说明 `{needle}`"
+        );
+    }
+}
+
 /// `ask` 的使用纪律必须写进提示：它阻塞整轮、只问偏好类问题、绝不要权限、
 /// 绝不用纯文本替代选择题，并说明 preview 是逐字渲染的等宽草图。
 #[test]
@@ -353,7 +373,7 @@ fn snapshot_reports_the_sandbox_mode_and_roots() {
 #[test]
 fn prompt_stays_small() {
     assert!(
-        LX_SYSTEM_PROMPT.len() < 12_288,
+        LX_SYSTEM_PROMPT.len() < 13_312,
         "系统提示过大：{} 字节",
         LX_SYSTEM_PROMPT.len()
     );

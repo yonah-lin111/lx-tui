@@ -385,6 +385,65 @@ pub fn prepare_user_message(
     })
 }
 
+/// 为当前轮用户的 `file` / `folder` / `image` / `mcp` 附件生成轻量英文 `<user_references>` XML 提示块。
+///
+/// `skill`、`subagent`、`external` 已有各自的专用 XML 注入块（`<skill>` / `<subagent_reference>` /
+/// `<external_agent_reference>`），此处刻意跳过，避免重复注入。
+pub fn render_user_references_block(
+    attachments: &[crate::db::chat::MessageAttachmentMeta],
+) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut lines = Vec::new();
+    for att in attachments {
+        let (kind, note) = match att.kind {
+            MessageAttachmentKind::File => ("file", "metadata only; use read to inspect"),
+            MessageAttachmentKind::Folder => {
+                ("folder", "metadata only; use search or read to inspect")
+            }
+            MessageAttachmentKind::Image => ("image", "attached as image input"),
+            MessageAttachmentKind::Mcp => ("mcp", "use configured mcp__<server>__* tools if enabled"),
+            MessageAttachmentKind::Skill
+            | MessageAttachmentKind::Subagent
+            | MessageAttachmentKind::External => continue,
+        };
+        let target = att
+            .source_path
+            .as_deref()
+            .filter(|path| !path.trim().is_empty())
+            .unwrap_or(&att.label)
+            .trim();
+        if target.is_empty() || !seen.insert((kind, target.to_string())) {
+            continue;
+        }
+        lines.push(format!(
+            "  <reference kind=\"{kind}\" target=\"{}\" note=\"{note}\" />",
+            escape_xml_attr(target),
+        ));
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "<user_references>\n{}\n</user_references>",
+        lines.join("\n")
+    ))
+}
+
+fn escape_xml_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\n' | '\r' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// 解析文本中全文的 @ 提及 token 区间（跳过代码围栏）。
 fn markdown_mention_token_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();

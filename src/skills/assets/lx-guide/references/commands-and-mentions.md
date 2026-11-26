@@ -4,7 +4,7 @@ This reference covers the `@` mention panel, the `/` slash command panel, the ri
 
 ## `@` mention panel
 
-Type `@` at the start of a line, after whitespace, or after `[` to open the mention panel in the `lx` composer. The panel has five tabs, in this order:
+Type `@` at the start of a line, after whitespace, or after `[` to open the mention panel in the `lx` composer. The panel has up to six tabs, in this order (`External` is shown in Hybrid mode):
 
 | Tab | Contents | Inserted reference |
 | --- | --- | --- |
@@ -13,24 +13,27 @@ Type `@` at the start of a line, after whitespace, or after `[` to open the ment
 | `Skills` | Available project, user, and built-in system skills. | `@[refer-skill](<SKILL.md absolute path>)` |
 | `MCP` | Configured MCP servers. | `@[refer-mcp](<server_name>)` |
 | `Subagents` | Active session subagents, built-in roles, and custom roles. | `@[refer-subagent](<role>)` or `@[refer-subagent](<nickname_or_id>:<role>)` |
+| `External` | Hybrid mode only: installed external ACP coding agents (e.g. `opencode`) and active external instances. Pressing `Enter` opens a searchable model picker (supports fuzzy filtering and custom model IDs). | `@[refer-external](<provider>:<model>)` or `@[refer-external](<agent_id>:<provider>)` |
 
 Navigation and selection:
 
 - `←` / `→` cycle the tabs.
 - `↑` / `↓` move the highlight; the mouse wheel scrolls the candidate viewport.
 - `Enter`, `Tab`, or a left click confirms the highlighted entry.
-- `Esc` closes the panel.
+- `Esc` closes the panel (or exits the `External` model picker back to the `External` tab).
 - In the `Files` tab, `Shift+Enter` opens the highlighted directory and the editor undo key (`Ctrl+Z` / `Cmd+Z`) goes back one level.
 - A trailing space is inserted after the reference. Pressing `Backspace` immediately after that space deletes the whole `@` token or `@[refer-*](...)` block in one step.
 
 What each reference does when the message is sent:
 
-- File, folder, and image tokens become message attachments. Images are loaded and resized as image input.
-- `@[refer-skill](...)` injects the referenced `SKILL.md` body into the current turn (truncated to 8,000 bytes).
-- `@[refer-mcp](...)` marks an MCP server by name so the main agent knows which server the question targets. It does not enable a disabled server; MCP tools come from the pane's active MCP configuration, and the reference is carried as plain text.
-- `@[refer-subagent](...)` injects a `<subagent_reference>` block describing the role or instance; see `references/subagents.md`.
+- `@path` / `@[refer-file](path)` and `@[refer-folder](path)` become message attachments (metadata + bottom `@File:` / `@Folder:` tags) and inject a turn-scoped `<user_references>` XML hint block. File and folder contents are **not** inlined in local Native/Hybrid turns — use `read` or `search` when you need their contents.
+- `@[refer-image](path)` becomes an `Image` attachment, is loaded and resized as image input for the model, and is listed in `<user_references>`.
+- `@[refer-skill](...)` becomes a `Skill` attachment and injects the referenced `SKILL.md` body into the current turn as a `<skill>` block (truncated to 8,000 bytes; later turns replay a one-line summary).
+- `@[refer-mcp](...)` becomes an `Mcp` attachment (`@MCP:` tag) and is listed in `<user_references>` so the main agent knows which server to use via its `mcp__<server>__*` tools. It does not enable a disabled server.
+- `@[refer-subagent](...)` becomes a `Subagent` attachment (`@Subagents:` tag) and injects a `<subagent_reference>` block describing the role or instance; see `references/subagents.md`.
+- `@[refer-external](...)` (Hybrid mode) becomes an `External` attachment (`@External:` tag) and injects an `<external_agent_reference>` block instructing the main agent to delegate or follow up via `hybrid_agent` (and applies the chosen model on `spawn`).
 
-The right-hand Prompt panel keeps the original four tabs (`Files`, `refDir`, `Skills`, `MCP`); it does not show `Subagents`. The `AiWeb` entry shows only the `Files` tab: sending a folder reference is rejected as folder-unsupported, and `refer-skill`, `refer-mcp`, or `refer-subagent` references are rejected as local-reference-unsupported.
+The right-hand Prompt panel keeps the original four tabs (`Files`, `refDir`, `Skills`, `MCP`); it does not show `Subagents` or `External`. The `AiWeb` entry shows only the `Files` tab: sending a folder reference is rejected as folder-unsupported, and `refer-skill`, `refer-mcp`, `refer-subagent`, or `refer-external` references are rejected as local-reference-unsupported.
 
 ## Slash commands (`/`)
 

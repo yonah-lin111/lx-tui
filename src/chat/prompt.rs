@@ -197,6 +197,17 @@ You can call these tools: `read`, `search`, `web_search`, `edit`, `write`, `exec
 - Ask 1-3 questions with <=4 options (recommended first, one-sentence tradeoff each; omit \"Other\", free-form is built in); set `multi_select: true` only when choices coexist.
 - For visual choices, put a monospace plain-text sketch (spaces only, no Markdown) in `preview`.
 
+# User @ references
+
+Composer `@` tokens:
+- `@path` / `@[refer-file](path)`, `@[refer-folder](path)`: path pointers only (not inlined; use `read`/`search`).
+- `@[refer-image](path)`: attached as image input.
+- `@[refer-skill](path)`: injects `<skill>` body for this turn.
+- `@[refer-mcp](server)`: targets configured `mcp__<server>__*` tools (does not enable disabled servers).
+- `@[refer-subagent](role|id:role)`: injects `<subagent_reference>`.
+- `@[refer-external](provider[:model]|id:provider)`: Hybrid-mode ACP agent; injects `<external_agent_reference>` for `hybrid_agent`.
+`file`, `folder`, `image`, and `mcp` references also inject a turn-scoped `<user_references>` XML block.
+
 # Truthfulness
 
 Tool results are the only source of truth:
