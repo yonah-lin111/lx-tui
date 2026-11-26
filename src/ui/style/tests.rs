@@ -24,10 +24,10 @@ fn styles_stay_palette_native() {
 fn pasted_chip_colors_are_distinct_for_reports() {
     use crate::app::paste::FoldedKind;
 
-    let subagent = pasted_chip(FoldedKind::SubagentReport);
+    let subagent = pasted_chip(&FoldedKind::SubagentReport);
     assert_eq!(subagent.fg, Some(Color::LightMagenta));
     assert_eq!(subagent.bg, Some(Color::Indexed(53)));
-    let btw = pasted_chip(FoldedKind::BtwReport);
+    let btw = pasted_chip(&FoldedKind::BtwReport);
     assert_eq!(btw.fg, Some(Color::LightBlue));
     assert_eq!(btw.bg, Some(Color::Indexed(17)));
 
@@ -38,7 +38,7 @@ fn pasted_chip_colors_are_distinct_for_reports() {
         FoldedKind::SubagentReport,
         FoldedKind::BtwReport,
     ];
-    let bgs: Vec<_> = kinds.iter().map(|kind| pasted_bg(*kind).bg).collect();
+    let bgs: Vec<_> = kinds.iter().map(|kind| pasted_bg(kind).bg).collect();
     for left in 0..bgs.len() {
         for right in left + 1..bgs.len() {
             assert_ne!(bgs[left], bgs[right], "五种芯片背景不得重叠");
@@ -829,23 +829,23 @@ fn tab_ask_marker_preserves_tab_background_and_uses_distinct_foreground() {
 fn pasted_chip_and_bg_provide_distinct_foreground_and_background_per_kind() {
     use crate::app::paste::FoldedKind;
 
-    let text_chip = pasted_chip(FoldedKind::Text);
+    let text_chip = pasted_chip(&FoldedKind::Text);
     assert_eq!(text_chip.fg, Some(Color::Yellow));
     assert_eq!(text_chip.bg, Some(Color::Indexed(236)));
     assert!(text_chip.add_modifier.contains(Modifier::BOLD));
-    assert_eq!(pasted_bg(FoldedKind::Text).bg, Some(Color::Indexed(236)));
+    assert_eq!(pasted_bg(&FoldedKind::Text).bg, Some(Color::Indexed(236)));
 
-    let code_chip = pasted_chip(FoldedKind::Code);
+    let code_chip = pasted_chip(&FoldedKind::Code);
     assert_eq!(code_chip.fg, Some(Color::Cyan));
     assert_eq!(code_chip.bg, Some(Color::Indexed(23)));
     assert!(code_chip.add_modifier.contains(Modifier::BOLD));
-    assert_eq!(pasted_bg(FoldedKind::Code).bg, Some(Color::Indexed(23)));
+    assert_eq!(pasted_bg(&FoldedKind::Code).bg, Some(Color::Indexed(23)));
 
-    let log_chip = pasted_chip(FoldedKind::Log);
+    let log_chip = pasted_chip(&FoldedKind::Log);
     assert_eq!(log_chip.fg, Some(Color::LightGreen));
     assert_eq!(log_chip.bg, Some(Color::Indexed(22)));
     assert!(log_chip.add_modifier.contains(Modifier::BOLD));
-    assert_eq!(pasted_bg(FoldedKind::Log).bg, Some(Color::Indexed(22)));
+    assert_eq!(pasted_bg(&FoldedKind::Log).bg, Some(Color::Indexed(22)));
 }
 
 #[test]

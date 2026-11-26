@@ -602,7 +602,7 @@ pub fn markdown_code_block() -> Style {
 ///
 /// Text 黄字深灰底、Code 青字深蓝底、Log 亮绿字深绿底；
 /// subagent 报告亮品红字深紫底、BTW 报告亮蓝字深蓝底。
-pub fn pasted_chip(kind: crate::app::paste::FoldedKind) -> Style {
+pub fn pasted_chip(kind: &crate::app::paste::FoldedKind) -> Style {
     use crate::app::paste::FoldedKind;
     let (fg, bg) = match kind {
         FoldedKind::Text => (Color::Yellow, Color::Indexed(236)),
@@ -610,12 +610,13 @@ pub fn pasted_chip(kind: crate::app::paste::FoldedKind) -> Style {
         FoldedKind::Log => (Color::LightGreen, Color::Indexed(22)),
         FoldedKind::SubagentReport => (Color::LightMagenta, Color::Indexed(53)),
         FoldedKind::BtwReport => (Color::LightBlue, Color::Indexed(17)),
+        FoldedKind::Custom(_) => (Color::Indexed(250), Color::Indexed(238)),
     };
     Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
 }
 
 /// 折叠粘贴展开区：与对应类型芯片共用同一深色背景，正常前景。
-pub fn pasted_bg(kind: crate::app::paste::FoldedKind) -> Style {
+pub fn pasted_bg(kind: &crate::app::paste::FoldedKind) -> Style {
     use crate::app::paste::FoldedKind;
     let bg = match kind {
         FoldedKind::Text => Color::Indexed(236),
@@ -623,6 +624,7 @@ pub fn pasted_bg(kind: crate::app::paste::FoldedKind) -> Style {
         FoldedKind::Log => Color::Indexed(22),
         FoldedKind::SubagentReport => Color::Indexed(53),
         FoldedKind::BtwReport => Color::Indexed(17),
+        FoldedKind::Custom(_) => Color::Indexed(238),
     };
     Style::default().bg(bg)
 }

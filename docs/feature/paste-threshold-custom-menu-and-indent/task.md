@@ -12,18 +12,18 @@
 
 **目标**：建立粘贴阈值与自定义粘贴/选区菜单项的数据结构、调色板、校验规则及 `settings.json` 读写。
 
-- [ ] 新建 `src/config/paste.rs`：
+- [x] 新建 `src/config/paste.rs`：
   - 定义 `DEFAULT_PASTE_LINE_THRESHOLD = 4`、`MIN_PASTE_LINE_THRESHOLD = 1`、`MAX_PASTE_LINE_THRESHOLD = 99`、`MAX_CUSTOM_PASTE_ITEM_NAME_LEN = 24`、`MAX_CUSTOM_PASTE_ITEMS = 30`、`RESERVED_PASTE_NAMES`。
   - 定义 `PasteItemColor`（10 色枚举，含 `ALL` / `as_str` / `label` / `hex` / `FromStr`）。
   - 定义 `BuiltinPasteItem` 与 `BUILTIN_PASTE_ITEMS`（`text/Yellow`、`code/Cyan`、`log/Green`）。
   - 定义 `CustomPasteItem { name, color }` 与 `PasteConfig { line_threshold, custom_items }`。
   - 实现 `is_valid_paste_item_name`、`is_valid_custom_paste_item_name`、`validate_paste_config`、`normalize_custom_paste_items`。
-- [ ] 在 `src/config/mod.rs` 注册 `pub mod paste;`：
+- [x] 在 `src/config/mod.rs` 注册 `pub mod paste;`：
   - `Config` 新增 `paste_line_threshold: usize`（默认 `4`）与 `paste_custom_items: Vec<CustomPasteItem>`（默认 `[]`）。
   - 新增 `Config::paste_config(&self) -> PasteConfig`。
   - `Config::validate()` 接入 `validate_paste_config`。
   - 更新 `Config::to_json()` 与 `Config::from_json()`，支持读写新字段并兼容缺少新字段的旧 `settings.json`。
-- [ ] 补齐 `src/config/paste/tests.rs`（或 `src/config/paste.rs` 内联测试）及 `src/config/mod.rs` 单测：
+- [x] 补齐 `src/config/paste/tests.rs`（或 `src/config/paste.rs` 内联测试）及 `src/config/mod.rs` 单测：
   - 默认值（4 行、空自定义列表）、旧 JSON 兼容、非法阈值（0 / 100）、非法名称（大写/超长/含空格/与内置或报告重名/重复项）校验。
 
 **验收**：`cargo test config::` 全绿。
@@ -34,7 +34,7 @@
 
 **目标**：让折叠 token 编解码、转义、投影与稳定哈希原生支持自定义名称，且已删除自定义项仍可安全解析。
 
-- [ ] `src/app/paste/folded.rs`：
+- [x] `src/app/paste/folded.rs`：
   - `FoldedKind` 新增 `Custom(String)`（移除 `Copy`，保留 `Clone, PartialEq, Eq, Hash`）。
   - 更新 `tag_name(&self) -> Cow<'static, str>`、`chip_word(&self) -> &str`、`is_report(&self)`，新增 `FoldedKind::from_name(&str) -> Option<Self>`。
   - 更新 `encode_kind(&FoldedKind, &str)` 与 `encode_report(&FoldedKind, &str, &str)`。
@@ -42,8 +42,8 @@
   - 更新 `escape_body` / `unescape_body`：改用 `starts_with_close_tag_suffix` 语法匹配 `/pasted-<valid-name>>`。
   - 更新 `compute_id`：内置 0..=4 保持原哈希字节序不变，`Custom(name)` 写入判别字节 `5` + `name` 字节。
   - 适配 `SegmentKind::Chip`、`ChipHit` 及 `Projection` 中因 `FoldedKind` 去掉 `Copy` 引起的借用/克隆。
-- [ ] 适配全库 `FoldedKind` 既有调用点（`src/app/prompt/folded.rs`、`src/app/state/lx/folded.rs`、`src/app/update/chat/`、`src/ui/main_content/lx/history/`）。
-- [ ] 补充 `src/app/paste/folded/tests.rs` 单测：
+- [x] 适配全库 `FoldedKind` 既有调用点（`src/app/prompt/folded.rs`、`src/app/state/lx/folded.rs`、`src/app/update/chat/`、`src/ui/main_content/lx/history/`）。
+- [x] 补充 `src/app/paste/folded/tests.rs` 单测：
   - 自定义类型（如 `sql`、`my-tag_1`）编解码往返、围栏内忽略、正文含闭合标签转义/反转义、未闭合拒绝、FNV-1a 稳定性、内置类型哈希回归。
 
 **验收**：`cargo test app::paste::folded` 全绿。

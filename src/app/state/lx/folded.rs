@@ -147,7 +147,7 @@ impl Lx {
         self.slash = None;
         self.refer = None;
         self.mention.suppress();
-        let token = encode_report(kind, source, body);
+        let token = encode_report(kind.clone(), source, body);
         let existing = folded_tokens(&self.input)
             .into_iter()
             .find(|tok| tok.kind == kind && tok.source.as_deref() == Some(source));

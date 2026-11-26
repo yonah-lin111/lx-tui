@@ -14,29 +14,14 @@ const TOKEN_COMMON_PREFIX: &str = "<pasted-";
 /// 折叠 token 起始标签结尾。
 const TOKEN_OPEN_END: &str = "\">";
 
-/// 闭合标签在 `<` 之后的后缀集合（用于转义/反转义判定）。
-const CLOSE_TAG_SUFFIXES: [&str; 5] = [
-    "/pasted-text>",
-    "/pasted-code>",
-    "/pasted-log>",
-    "/pasted-subagent-report>",
-    "/pasted-btw-report>",
-];
-
-/// 全部折叠类型（解析顺序固定：先普通粘贴，后报告）。
-const ALL_KINDS: [FoldedKind; 5] = [
-    FoldedKind::Text,
-    FoldedKind::Code,
-    FoldedKind::Log,
-    FoldedKind::SubagentReport,
-    FoldedKind::BtwReport,
-];
+/// 普通/自定义 token 的 lines 属性前缀。
+const LINES_ATTR_PREFIX: &str = " lines=\"";
 
 /// 报告类 token 的 source 属性分隔符。
 const SOURCE_ATTR_END: &str = "\" lines=\"";
 
 /// 折叠粘贴块的语义类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FoldedKind {
     Text,
     Code,
@@ -45,55 +30,51 @@ pub enum FoldedKind {
     SubagentReport,
     /// BTW 面板 `/report` 生成的报告。
     BtwReport,
+    /// 用户自定义的折叠粘贴类型（如 `sql`、`diff`）；即使配置删除后仍可解析并渲染。
+    Custom(String),
 }
 
 impl FoldedKind {
     /// 底层 XML 标签名。
-    pub const fn tag_name(self) -> &'static str {
+    pub fn tag_name(&self) -> Cow<'static, str> {
         match self {
-            Self::Text => "pasted-text",
-            Self::Code => "pasted-code",
-            Self::Log => "pasted-log",
-            Self::SubagentReport => "pasted-subagent-report",
-            Self::BtwReport => "pasted-btw-report",
+            Self::Text => Cow::Borrowed("pasted-text"),
+            Self::Code => Cow::Borrowed("pasted-code"),
+            Self::Log => Cow::Borrowed("pasted-log"),
+            Self::SubagentReport => Cow::Borrowed("pasted-subagent-report"),
+            Self::BtwReport => Cow::Borrowed("pasted-btw-report"),
+            Self::Custom(name) => Cow::Owned(format!("pasted-{name}")),
         }
     }
 
     /// 折叠芯片中展示的类型短词。
-    pub const fn chip_word(self) -> &'static str {
+    pub fn chip_word(&self) -> &str {
         match self {
             Self::Text => "text",
             Self::Code => "code",
             Self::Log => "log",
             Self::SubagentReport => "subagent report",
             Self::BtwReport => "btw report",
+            Self::Custom(name) => name.as_str(),
         }
     }
 
     /// 是否为带来源的报告类芯片。
-    pub const fn is_report(self) -> bool {
+    pub fn is_report(&self) -> bool {
         matches!(self, Self::SubagentReport | Self::BtwReport)
     }
 
-    /// 起始标签前缀；报告类只到 `source="`，来源值由解析器继续读取。
-    const fn open_prefix(self) -> &'static str {
-        match self {
-            Self::Text => "<pasted-text lines=\"",
-            Self::Code => "<pasted-code lines=\"",
-            Self::Log => "<pasted-log lines=\"",
-            Self::SubagentReport => "<pasted-subagent-report source=\"",
-            Self::BtwReport => "<pasted-btw-report source=\"",
-        }
-    }
-
-    /// 闭合标签。
-    const fn close_tag(self) -> &'static str {
-        match self {
-            Self::Text => "</pasted-text>",
-            Self::Code => "</pasted-code>",
-            Self::Log => "</pasted-log>",
-            Self::SubagentReport => "</pasted-subagent-report>",
-            Self::BtwReport => "</pasted-btw-report>",
+    /// 从 `<pasted-<name>>` 中的 `<name>` 解析非报告类折叠类型；报告保留名返回 `None`。
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "text" => Some(Self::Text),
+            "code" => Some(Self::Code),
+            "log" => Some(Self::Log),
+            "subagent-report" | "btw-report" => None,
+            other if crate::config::paste::is_valid_paste_item_name(other) => {
+                Some(Self::Custom(other.to_string()))
+            }
+            _ => None,
         }
     }
 }
@@ -205,7 +186,7 @@ pub struct Segment {
 }
 
 /// 投影段种类。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SegmentKind {
     Plain,
     Chip {
@@ -272,7 +253,7 @@ impl<'a> Projection<'a> {
                 raw: tok.range.clone(),
                 kind: SegmentKind::Chip {
                     token: index,
-                    kind: tok.kind,
+                    kind: tok.kind.clone(),
                     expanded: is_expanded,
                     occurrence,
                 },
@@ -396,7 +377,7 @@ impl<'a> Projection<'a> {
     /// 显示字节偏移命中的芯片（折叠或展开）。
     pub fn chip_at(&self, display: usize) -> Option<ChipHit> {
         let seg = self.segment_at(display)?;
-        match seg.kind {
+        match &seg.kind {
             SegmentKind::Plain => None,
             SegmentKind::Chip {
                 token,
@@ -404,13 +385,13 @@ impl<'a> Projection<'a> {
                 expanded,
                 occurrence,
             } => {
-                let tok = self.tokens.get(token)?;
+                let tok = self.tokens.get(*token)?;
                 Some(ChipHit {
-                    token_index: token,
-                    kind,
+                    token_index: *token,
+                    kind: kind.clone(),
                     id: tok.id,
-                    occurrence,
-                    expanded,
+                    occurrence: *occurrence,
+                    expanded: *expanded,
                     display_range: seg.display.clone(),
                     raw_range: seg.raw.clone(),
                 })
@@ -467,10 +448,21 @@ impl<'a> Projection<'a> {
     }
 }
 
-/// 原文 → token 正文：仅转义闭合标签序列 `</pasted-text>` / `</pasted-code>` / `</pasted-log>`，
+/// 判定 `rest` 是否以合法折叠闭合标签后缀 `/pasted-<valid-name>>` 开头。
+fn starts_with_close_tag_suffix(rest: &str) -> bool {
+    let Some(after) = rest.strip_prefix("/pasted-") else {
+        return false;
+    };
+    let Some(gt) = after.find('>') else {
+        return false;
+    };
+    crate::config::paste::is_valid_paste_item_name(&after[..gt])
+}
+
+/// 原文 → token 正文：仅转义闭合标签序列 `</pasted-<name>>`，
 /// 普通反斜杠与括号保持原样，确保发送给 LLM 时正文无转义噪音。
 pub fn escape_body(text: &str) -> String {
-    if !CLOSE_TAG_SUFFIXES.iter().any(|s| text.contains(s)) {
+    if !text.contains("/pasted-") {
         return text.to_string();
     }
     let mut out = String::with_capacity(text.len() + 8);
@@ -482,10 +474,7 @@ pub fn escape_body(text: &str) -> String {
         if ch == '<' {
             let after_lt = &text[pos + 1..];
             let slashes = after_lt.bytes().take_while(|&b| b == b'\\').count();
-            if CLOSE_TAG_SUFFIXES
-                .iter()
-                .any(|s| after_lt[slashes..].starts_with(s))
-            {
+            if starts_with_close_tag_suffix(&after_lt[slashes..]) {
                 out.push_str("<\\");
                 pos += 1;
                 continue;
@@ -497,9 +486,9 @@ pub fn escape_body(text: &str) -> String {
     out
 }
 
-/// token 正文 → 原文：反转义 `<\/pasted-text>` / `<\/pasted-code>` / `<\/pasted-log>`，其余原样保留。
+/// token 正文 → 原文：反转义 `<\/pasted-<name>>`，其余原样保留。
 pub fn unescape_body(body: &str) -> String {
-    if !CLOSE_TAG_SUFFIXES.iter().any(|s| body.contains(s)) {
+    if !body.contains("/pasted-") {
         return body.to_string();
     }
     let mut out = String::with_capacity(body.len());
@@ -511,11 +500,7 @@ pub fn unescape_body(body: &str) -> String {
         if ch == '<' {
             let after_lt = &body[pos + 1..];
             let slashes = after_lt.bytes().take_while(|&b| b == b'\\').count();
-            if slashes >= 1
-                && CLOSE_TAG_SUFFIXES
-                    .iter()
-                    .any(|s| after_lt[slashes..].starts_with(s))
-            {
+            if slashes >= 1 && starts_with_close_tag_suffix(&after_lt[slashes..]) {
                 out.push('<');
                 // 跳过紧跟在 `<` 后面的那一个转义反斜杠。
                 pos += 2;
@@ -762,33 +747,45 @@ pub fn next_boundary(text: &str, offset: usize) -> usize {
 
 /// 尝试在 `start` 处解析一个折叠 token。
 ///
-/// - 普通粘贴：`<pasted-{text|code|log} lines="N">...</pasted-...>`；
+/// - 普通/自定义粘贴：`<pasted-<name> lines="N">...</pasted-<name>>`；
 /// - 报告芯片：`<pasted-{subagent|btw}-report source="..." lines="N">...</pasted-...>`。
 fn try_parse_token(text: &str, start: usize) -> Option<FoldedToken> {
     let slice = text.get(start..)?;
-    let kind = ALL_KINDS
-        .into_iter()
-        .find(|k| slice.starts_with(k.open_prefix()))?;
-    let prefix = kind.open_prefix();
-    let close_tag = kind.close_tag();
-    let mut body_cursor = start.checked_add(prefix.len())?;
-    let source = if kind.is_report() {
-        let rest = text.get(body_cursor..)?;
-        let quote = rest.find('"')?;
-        let source = rest.get(..quote)?;
-        if source.is_empty() {
-            return None;
-        }
-        body_cursor = body_cursor.checked_add(quote)?;
-        let after_source = text.get(body_cursor..)?;
-        if !after_source.starts_with(SOURCE_ATTR_END) {
-            return None;
-        }
-        body_cursor = body_cursor.checked_add(SOURCE_ATTR_END.len())?;
-        Some(source.to_string())
-    } else {
-        None
-    };
+    if !slice.starts_with(TOKEN_COMMON_PREFIX) {
+        return None;
+    }
+
+    // 1. 报告类芯片：带 `source="..."` 属性。
+    let (kind, source, body_cursor) =
+        if let Some(rest_after) = slice.strip_prefix("<pasted-subagent-report source=\"") {
+            parse_report_header(
+                text,
+                start + "<pasted-subagent-report source=\"".len(),
+                rest_after,
+                FoldedKind::SubagentReport,
+            )?
+        } else if let Some(rest_after) = slice.strip_prefix("<pasted-btw-report source=\"") {
+            parse_report_header(
+                text,
+                start + "<pasted-btw-report source=\"".len(),
+                rest_after,
+                FoldedKind::BtwReport,
+            )?
+        } else {
+            // 2. 普通/自定义芯片：`<pasted-<name> lines="N">`
+            let after_prefix = &slice[TOKEN_COMMON_PREFIX.len()..];
+            let attr_pos = after_prefix.find(LINES_ATTR_PREFIX)?;
+            let name = &after_prefix[..attr_pos];
+            let kind = FoldedKind::from_name(name)?;
+            let cursor = start
+                .checked_add(TOKEN_COMMON_PREFIX.len())?
+                .checked_add(attr_pos)?
+                .checked_add(LINES_ATTR_PREFIX.len())?;
+            (kind, None, cursor)
+        };
+
+    let tag = kind.tag_name();
+    let close_tag = format!("</{tag}>");
     let rest = text.get(body_cursor..)?;
     let digit_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
     if digit_len == 0 {
@@ -804,7 +801,7 @@ fn try_parse_token(text: &str, start: usize) -> Option<FoldedToken> {
     }
     let body_start = body_cursor + digit_len + TOKEN_OPEN_END.len();
     let body_rest = text.get(body_start..)?;
-    let rel_end = body_rest.find(close_tag)?;
+    let rel_end = body_rest.find(&close_tag)?;
     let body_end = body_start + rel_end;
     if body_end <= body_start {
         return None;
@@ -813,9 +810,9 @@ fn try_parse_token(text: &str, start: usize) -> Option<FoldedToken> {
     if raw_body.len() > MAX_FOLDED_BYTES.saturating_mul(2) {
         return None;
     }
-    let open_tag = format!("<{}", kind.tag_name());
+    let open_tag = format!("<{tag}");
     if raw_body.contains(&open_tag) {
-        let escaped_close = format!("<\\/{}>", kind.tag_name());
+        let escaped_close = format!("<\\/{tag}>");
         if raw_body.matches(&open_tag).count() > raw_body.matches(&escaped_close).count() {
             return None;
         }
@@ -825,7 +822,7 @@ fn try_parse_token(text: &str, start: usize) -> Option<FoldedToken> {
     if body.is_empty() {
         return None;
     }
-    let id = compute_id(kind, source.as_deref(), line_count, &body);
+    let id = compute_id(&kind, source.as_deref(), line_count, &body);
 
     Some(FoldedToken {
         range: start..token_end,
@@ -837,11 +834,48 @@ fn try_parse_token(text: &str, start: usize) -> Option<FoldedToken> {
     })
 }
 
+/// 解析报告类芯片头部的 `source="..." lines="` 段，返回 `(kind, Some(source), digits_start)`。
+fn parse_report_header(
+    text: &str,
+    source_start: usize,
+    rest: &str,
+    kind: FoldedKind,
+) -> Option<(FoldedKind, Option<String>, usize)> {
+    let quote = rest.find('"')?;
+    let source = rest.get(..quote)?;
+    if source.is_empty() {
+        return None;
+    }
+    let after_quote = source_start.checked_add(quote)?;
+    let after_source = text.get(after_quote..)?;
+    if !after_source.starts_with(SOURCE_ATTR_END) {
+        return None;
+    }
+    let digits_start = after_quote.checked_add(SOURCE_ATTR_END.len())?;
+    Some((kind, Some(source.to_string()), digits_start))
+}
+
 /// 稳定 FNV-1a 64 位哈希：相同 `(kind, source, line_count, body)` 恒产出相同 `id`。
-fn compute_id(kind: FoldedKind, source: Option<&str>, line_count: usize, body: &str) -> u64 {
+fn compute_id(kind: &FoldedKind, source: Option<&str>, line_count: usize, body: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    hash ^= kind as u64;
+    let kind_discriminant: u64 = match kind {
+        FoldedKind::Text => 0,
+        FoldedKind::Code => 1,
+        FoldedKind::Log => 2,
+        FoldedKind::SubagentReport => 3,
+        FoldedKind::BtwReport => 4,
+        FoldedKind::Custom(_) => 5,
+    };
+    hash ^= kind_discriminant;
     hash = hash.wrapping_mul(0x0100_0000_01b3);
+    if let FoldedKind::Custom(name) = kind {
+        for &b in name.as_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
     if let Some(source) = source {
         for &b in source.as_bytes() {
             hash ^= u64::from(b);

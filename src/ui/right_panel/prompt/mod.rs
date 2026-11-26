@@ -629,7 +629,7 @@ fn paint_row(
             continue;
         }
         let disp_pos = row.start + offset;
-        let mut style = match proj.segment_at(disp_pos).map(|seg| seg.kind) {
+        let mut style = match proj.segment_at(disp_pos).map(|seg| &seg.kind) {
             Some(SegmentKind::Chip {
                 kind,
                 expanded: false,

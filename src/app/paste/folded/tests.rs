@@ -266,3 +266,31 @@ fn display_to_raw_directed_and_unclosed_literal_opening_tag_guard() {
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].body, "1\n2\n3");
 }
+
+#[test]
+fn custom_folded_kind_roundtrip_escape_fence_and_distinct_id() {
+    let body = "SELECT * FROM users\nWHERE tag = '</pasted-sql>'\nLIMIT 10;";
+    let encoded = encode_kind(FoldedKind::Custom("sql".into()), body);
+    assert!(encoded.starts_with("<pasted-sql lines=\"3\">"));
+    assert!(encoded.ends_with("</pasted-sql>"));
+
+    let parsed = tokens(&encoded);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].kind, FoldedKind::Custom("sql".into()));
+    assert_eq!(parsed[0].line_count, 3);
+    assert_eq!(parsed[0].body, body);
+    assert_eq!(parsed[0].label(), "[Pasted sql 3 lines]");
+    assert_eq!(expand_all(&encoded), body);
+
+    // 不同自定义名称对相同正文必须产出不同稳定 id。
+    let other = tokens(&encode_kind(FoldedKind::Custom("diff".into()), body));
+    assert_ne!(parsed[0].id, other[0].id);
+
+    // 代码围栏内的自定义标签保持字面量不解析。
+    let fenced = format!("```xml\n{encoded}\n```");
+    assert!(tokens(&fenced).is_empty());
+
+    // 非法自定义标签名（大写或含空格）不会被解析为折叠 token。
+    assert!(tokens("<pasted-SQL lines=\"1\">a</pasted-SQL>").is_empty());
+    assert!(tokens("<pasted-subagent-report lines=\"1\">a</pasted-subagent-report>").is_empty());
+}

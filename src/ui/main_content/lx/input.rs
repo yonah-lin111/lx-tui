@@ -260,7 +260,7 @@ fn paint_line(
         }
         let disp_pos = row.start + offset;
         let seg = proj.segment_at(disp_pos);
-        let mut cell_style = match seg.map(|s| s.kind) {
+        let mut cell_style = match seg.map(|s| &s.kind) {
             Some(SegmentKind::Chip {
                 kind,
                 expanded: false,

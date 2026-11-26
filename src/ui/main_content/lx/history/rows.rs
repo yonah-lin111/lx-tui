@@ -11,7 +11,7 @@ use crate::app::paste::{ExpandedPastes, FoldedKind, Projection, SegmentKind};
 use super::{SCROLLBAR_COLUMNS, tool};
 
 /// 用户消息行内片段样式种类。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UserSpanKind {
     Plain,
     CollapsedChip(FoldedKind),
@@ -174,17 +174,17 @@ pub(crate) fn wrap_user_projection(
         let mut spans: Vec<UserTextSpan> = Vec::new();
         for (offset, ch) in proj_text[row_start..row_end].char_indices() {
             let disp_pos = row_start + offset;
-            let kind = match proj.segment_at(disp_pos).map(|s| s.kind) {
+            let kind = match proj.segment_at(disp_pos).map(|s| &s.kind) {
                 Some(SegmentKind::Chip {
                     kind,
                     expanded: false,
                     ..
-                }) => UserSpanKind::CollapsedChip(kind),
+                }) => UserSpanKind::CollapsedChip(kind.clone()),
                 Some(SegmentKind::Chip {
                     kind,
                     expanded: true,
                     ..
-                }) => UserSpanKind::ExpandedChip(kind),
+                }) => UserSpanKind::ExpandedChip(kind.clone()),
                 _ => UserSpanKind::Plain,
             };
             if let Some(last) = spans.last_mut().filter(|s| s.kind == kind) {

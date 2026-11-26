@@ -632,7 +632,7 @@ fn draw_user_text(
             if cx >= right_limit {
                 break;
             }
-            let span_style = match span.kind {
+            let span_style = match &span.kind {
                 UserSpanKind::Plain => bg,
                 UserSpanKind::CollapsedChip(kind) => style::pasted_chip(kind),
                 UserSpanKind::ExpandedChip(kind) => style::pasted_bg(kind),
