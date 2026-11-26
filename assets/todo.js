@@ -17,7 +17,11 @@ const todoState = {
   overview: null,
   itemPage: null,
   initialRendered: false,
-  lastFilterKey: ''
+  lastFilterKey: '',
+  statusKind: 'loading',
+  updatedAt: null,
+  lastError: '',
+  langBound: false
 };
 
 const todoSelects = {};
@@ -86,7 +90,37 @@ function setTodoStatus(stateName, text) {
   if (dot && !(loading && hasData)) { dot.className = 'status-dot ' + stateName; }
   if (spinner) { spinner.classList.toggle('on', loading); }
   if (loading && hasData) { return; }
-  if (label) { label.textContent = loading ? 'Loading…' : text; }
+  todoState.statusKind = stateName;
+  if (label) { label.textContent = loading ? t('Loading…') : text; }
+}
+
+function todoRefreshStatusText() {
+  const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+  if (todoState.statusKind === 'clean' && todoState.updatedAt) {
+    setTodoStatus('clean', tf('Updated {time}', {
+      time: todoState.updatedAt.toLocaleTimeString(locale, {hour12: false})
+    }));
+  } else if (todoState.statusKind === 'error') {
+    setTodoStatus('error', t('Load failed'));
+    if (todoState.lastError) {
+      setTodoError(tf('Failed to load todos: {msg}', {msg: todoState.lastError}));
+    }
+  } else if (!todoState.overview) {
+    setTodoStatus('loading');
+  }
+}
+
+function todoRefreshLoadingPlaceholders() {
+  const subtitle = document.getElementById('todo-trend-subtitle');
+  const todosBtn = document.getElementById('tab-btn-todos');
+  const dailyBtn = document.getElementById('tab-btn-daily');
+  const groupsBtn = document.getElementById('tab-btn-groups');
+  const pageInfo = document.getElementById('todo-pagination-info');
+  if (subtitle) { subtitle.textContent = t('Planned vs done'); }
+  if (todosBtn) { todosBtn.textContent = tf('Todos ({count})', {count: 0}); }
+  if (dailyBtn) { dailyBtn.textContent = tf('Daily ({count})', {count: 0}); }
+  if (groupsBtn) { groupsBtn.textContent = tf('Groups ({count})', {count: 0}); }
+  if (pageInfo) { pageInfo.textContent = tf('Page {page} of {total} · {count} todos', {page: 1, total: 1, count: 0}); }
 }
 
 function setTodoError(message) {
@@ -147,9 +181,12 @@ async function loadTodoDashboard() {
       todoState.initialRendered = true;
       todoFadeInInitial();
     }
+    todoState.lastError = '';
     setTodoError('');
-    const nowText = new Date().toLocaleTimeString('en-US', {hour12: false});
-    setTodoStatus('clean', 'Updated ' + nowText);
+    const now = new Date();
+    todoState.updatedAt = now;
+    const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+    setTodoStatus('clean', tf('Updated {time}', {time: now.toLocaleTimeString(locale, {hour12: false})}));
   } catch (error) {
     if (reqId !== todoState.requestSeq) { return; }
     // 首次请求失败时把骨架换成真正的空态，避免一直闪“加载中”而只有 banner 说明失败。
@@ -158,8 +195,9 @@ async function loadTodoDashboard() {
       renderTodoCharts({}, range);
       renderTodoTableSection();
     }
-    setTodoStatus('error', 'Load failed');
-    setTodoError('Failed to load todos: ' + error.message);
+    todoState.lastError = error.message;
+    setTodoStatus('error', t('Load failed'));
+    setTodoError(tf('Failed to load todos: {msg}', {msg: error.message}));
     if (isTodoViewActive()) { showToast(error.message, 'error'); }
   } finally {
     if (reqId === todoState.requestSeq) {
@@ -191,13 +229,17 @@ async function loadTodoItemsPage(nextPage) {
     }
     renderTodoTableSection();
     todoScrollToTop();
+    todoState.lastError = '';
     setTodoError('');
-    const nowText = new Date().toLocaleTimeString('en-US', {hour12: false});
-    setTodoStatus('clean', 'Updated ' + nowText);
+    const now = new Date();
+    todoState.updatedAt = now;
+    const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+    setTodoStatus('clean', tf('Updated {time}', {time: now.toLocaleTimeString(locale, {hour12: false})}));
   } catch (error) {
     if (reqId !== todoState.requestSeq) { return; }
-    setTodoStatus('error', 'Load failed');
-    setTodoError('Failed to load todos: ' + error.message);
+    todoState.lastError = error.message;
+    setTodoStatus('error', t('Load failed'));
+    setTodoError(tf('Failed to load todos: {msg}', {msg: error.message}));
     if (isTodoViewActive()) { showToast(error.message, 'error'); }
   } finally {
     if (reqId === todoState.requestSeq) {
@@ -256,6 +298,7 @@ function renderTodoSkeleton() {
   }
   const table = document.getElementById('todo-table-container');
   if (table) { table.replaceChildren(todoSkeletonTable()); }
+  todoRefreshLoadingPlaceholders();
 }
 
 // 首次骨架切换为真实数据时统一淡入一次；后续刷新保留旧数据，不再触发。
@@ -274,7 +317,8 @@ function todoFadeInInitial() {
 }
 
 function todoFormatNumber(value) {
-  return Number(value || 0).toLocaleString('en-US');
+  const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+  return Number(value || 0).toLocaleString(locale);
 }
 
 function todoFormatPercent(value, digits) {
@@ -298,34 +342,34 @@ function renderTodoSummary(summary) {
 
   const cards = [
     {
-      label: 'Total',
+      label: t('Total'),
       value: todoFormatNumber(total),
-      sub: 'in selected range'
+      sub: t('in selected range')
     },
     {
-      label: 'Open',
+      label: t('Open'),
       value: todoFormatNumber(open),
-      sub: 'not started'
+      sub: t('not started')
     },
     {
-      label: 'In Progress',
+      label: t('In Progress'),
       value: todoFormatNumber(inProgress),
-      sub: 'being worked on'
+      sub: t('being worked on')
     },
     {
-      label: 'Done',
+      label: t('Done'),
       value: todoFormatNumber(done),
-      sub: total > 0 ? todoFormatPercent((done / total) * 100, 1) + ' of total' : '-- of total'
+      sub: total > 0 ? tf('{rate} of total', {rate: todoFormatPercent((done / total) * 100, 1)}) : t('-- of total')
     },
     {
-      label: 'Completion',
+      label: t('Completion'),
       value: completion === null ? '--' : todoFormatPercent(completion, 1),
-      sub: todoFormatNumber(done) + ' of ' + todoFormatNumber(total)
+      sub: tf('{done} of {total}', {done: todoFormatNumber(done), total: todoFormatNumber(total)})
     },
     {
-      label: 'Overdue',
+      label: t('Overdue'),
       value: todoFormatNumber(overdue),
-      sub: 'before today, still open'
+      sub: t('before today, still open')
     }
   ];
 
@@ -360,16 +404,16 @@ function todoBuildTable(headers) {
 
 function todoAppendEmptyRow(tbody, colSpan, message) {
   const tr = domEl('tr');
-  const td = domEl('td', 'table-empty', message || 'No todos in the selected range.');
+  const td = domEl('td', 'table-empty', message || t('No todos in the selected range.'));
   td.colSpan = colSpan;
   tr.appendChild(td);
   tbody.appendChild(tr);
 }
 
 function todoStatusLabel(status) {
-  if (status === 'in_progress') { return 'in progress'; }
-  if (status === 'done') { return 'done'; }
-  return 'todo';
+  if (status === 'in_progress') { return t('in progress'); }
+  if (status === 'done') { return t('done'); }
+  return t('todo');
 }
 
 function todoPriorityClass(priority) {
@@ -379,12 +423,12 @@ function todoPriorityClass(priority) {
 function renderTodosTable(container, itemPage) {
   container.replaceChildren();
   const headers = [
-    {label: 'Date'},
-    {label: 'Status'},
-    {label: 'Priority'},
-    {label: 'Text'},
-    {label: 'Group'},
-    {label: 'Completed'}
+    {label: t('Date')},
+    {label: t('Status')},
+    {label: t('Priority')},
+    {label: t('Text')},
+    {label: t('Group')},
+    {label: t('Completed')}
   ];
   const {table, tbody} = todoBuildTable(headers);
   const rows = (itemPage && Array.isArray(itemPage.rows)) ? itemPage.rows : [];
@@ -425,11 +469,11 @@ function renderTodosTable(container, itemPage) {
 function renderDailyTable(container, daily) {
   container.replaceChildren();
   const headers = [
-    {label: 'Date'},
-    {label: 'Planned', numeric: true},
-    {label: 'Done', numeric: true},
-    {label: 'Completion', numeric: true},
-    {label: 'Remaining', numeric: true}
+    {label: t('Date')},
+    {label: t('Planned'), numeric: true},
+    {label: t('Done'), numeric: true},
+    {label: t('Completion'), numeric: true},
+    {label: t('Remaining'), numeric: true}
   ];
   const {table, tbody} = todoBuildTable(headers);
   if (!daily.length) {
@@ -458,17 +502,17 @@ function renderDailyTable(container, daily) {
 function renderGroupsTable(container, groups) {
   container.replaceChildren();
   const headers = [
-    {label: 'Date'},
-    {label: 'Group'},
-    {label: 'Items', numeric: true},
-    {label: 'Top Priority'},
-    {label: 'Open', numeric: true},
-    {label: 'Doing', numeric: true},
-    {label: 'Done', numeric: true}
+    {label: t('Date')},
+    {label: t('Group')},
+    {label: t('Items'), numeric: true},
+    {label: t('Top Priority')},
+    {label: t('Open'), numeric: true},
+    {label: t('Doing'), numeric: true},
+    {label: t('Done'), numeric: true}
   ];
   const {table, tbody} = todoBuildTable(headers);
   if (!groups.length) {
-    todoAppendEmptyRow(tbody, headers.length, 'No grouped todos in the selected range.');
+    todoAppendEmptyRow(tbody, headers.length, t('No grouped todos in the selected range.'));
     container.appendChild(table);
     return;
   }
@@ -520,7 +564,11 @@ function renderTodoPagination(itemPage) {
   const prev = document.getElementById('todo-page-prev');
   const next = document.getElementById('todo-page-next');
   if (info) {
-    info.textContent = 'Page ' + page + ' of ' + totalPages + ' · ' + todoFormatNumber(total) + ' todos';
+    info.textContent = tf('Page {page} of {total} · {count} todos', {
+      page: page,
+      total: totalPages,
+      count: todoFormatNumber(total)
+    });
   }
   if (prev) { prev.disabled = page <= 1; }
   if (next) { next.disabled = page >= totalPages; }
@@ -535,9 +583,9 @@ function renderTodoTableSection() {
   const todosBtn = document.getElementById('tab-btn-todos');
   const dailyBtn = document.getElementById('tab-btn-daily');
   const groupsBtn = document.getElementById('tab-btn-groups');
-  if (todosBtn) { todosBtn.textContent = 'Todos (' + todoFormatNumber(itemPage.total || 0) + ')'; }
-  if (dailyBtn) { dailyBtn.textContent = 'Daily (' + todoFormatNumber(daily.length) + ')'; }
-  if (groupsBtn) { groupsBtn.textContent = 'Groups (' + todoFormatNumber(groups.length) + ')'; }
+  if (todosBtn) { todosBtn.textContent = tf('Todos ({count})', {count: todoFormatNumber(itemPage.total || 0)}); }
+  if (dailyBtn) { dailyBtn.textContent = tf('Daily ({count})', {count: todoFormatNumber(daily.length)}); }
+  if (groupsBtn) { groupsBtn.textContent = tf('Groups ({count})', {count: todoFormatNumber(groups.length)}); }
 
   for (const [tabKey, btn] of [['todos', todosBtn], ['daily', dailyBtn], ['groups', groupsBtn]]) {
     if (!btn) { continue; }
@@ -599,6 +647,25 @@ function todoFocusFromHome(text) {
   }
 }
 
+function todoStatusSelectOptions() {
+  return [
+    {value: '', label: t('All statuses')},
+    {value: 'todo', label: t('Todo')},
+    {value: 'in_progress', label: t('In Progress')},
+    {value: 'done', label: t('Done')}
+  ];
+}
+
+function todoPrioritySelectOptions() {
+  return [
+    {value: '', label: t('All priorities')},
+    {value: 'P0', label: 'P0'},
+    {value: 'P1', label: 'P1'},
+    {value: 'P2', label: 'P2'},
+    {value: 'P3', label: 'P3'}
+  ];
+}
+
 function initTodoDashboard() {
   const now = new Date();
   todoState.customStart = todoShiftDate(todoDateKey(now), -6);
@@ -642,14 +709,9 @@ function initTodoDashboard() {
   }
 
   todoSelects.status = createSelect(document.getElementById('todo-filter-status'), {
-    ariaLabel: 'Filter by status',
+    ariaLabel: t('Filter by status'),
     value: '',
-    options: [
-      {value: '', label: 'All statuses'},
-      {value: 'todo', label: 'Todo'},
-      {value: 'in_progress', label: 'In Progress'},
-      {value: 'done', label: 'Done'}
-    ],
+    options: todoStatusSelectOptions(),
     onChange: (value) => {
       todoState.status = value;
       todoState.page = 1;
@@ -657,15 +719,9 @@ function initTodoDashboard() {
     }
   });
   todoSelects.priority = createSelect(document.getElementById('todo-filter-priority'), {
-    ariaLabel: 'Filter by priority',
+    ariaLabel: t('Filter by priority'),
     value: '',
-    options: [
-      {value: '', label: 'All priorities'},
-      {value: 'P0', label: 'P0'},
-      {value: 'P1', label: 'P1'},
-      {value: 'P2', label: 'P2'},
-      {value: 'P3', label: 'P3'}
-    ],
+    options: todoPrioritySelectOptions(),
     onChange: (value) => {
       todoState.priority = value;
       todoState.page = 1;
@@ -722,5 +778,31 @@ function initTodoDashboard() {
 }
 
 function initTodoView() {
+  if (!todoState.langBound) {
+    todoState.langBound = true;
+    onWebLangChange(() => {
+      if (todoSelects.status) {
+        todoSelects.status.setAriaLabel(t('Filter by status'));
+        todoSelects.status.setOptions(todoStatusSelectOptions(), todoState.status);
+      }
+      if (todoSelects.priority) {
+        todoSelects.priority.setAriaLabel(t('Filter by priority'));
+        todoSelects.priority.setOptions(todoPrioritySelectOptions(), todoState.priority);
+      }
+      const range = resolveTodoRange(todoState.rangePreset, todoState.customStart, todoState.customEnd);
+      if (todoState.overview) {
+        renderTodoSummary(todoState.overview.summary || null);
+        renderTodoCharts(todoState.overview || {}, range);
+        renderTodoTableSection();
+      } else if (todoState.statusKind === 'error') {
+        renderTodoSummary(null);
+        renderTodoCharts({}, range);
+        renderTodoTableSection();
+      } else {
+        todoRefreshLoadingPlaceholders();
+      }
+      todoRefreshStatusText();
+    });
+  }
   return initTodoDashboard();
 }

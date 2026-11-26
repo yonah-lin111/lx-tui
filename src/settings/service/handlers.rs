@@ -244,11 +244,14 @@ pub async fn route(request: &Request, state: &Arc<ServiceState>) -> Response {
     }
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/") | ("GET", "/settings") | ("GET", "/usage") | ("GET", "/todo") => {
-            // 首屏直接按持久化主题渲染，避免默认主题先闪一帧再切到玻璃主题。
-            let theme = crate::config::load_or_default(state.config_path())
-                .map(|config| config.web_theme)
-                .unwrap_or_else(|_| "default".into());
-            Response::ok("text/html; charset=utf-8", page::html_for_theme(&theme))
+            // 首屏直接按持久化主题与语言渲染，避免首屏闪烁。
+            let (theme, lang) = crate::config::load_or_default(state.config_path())
+                .map(|config| (config.web_theme, config.web_language))
+                .unwrap_or_else(|_| ("default".into(), "en".into()));
+            Response::ok(
+                "text/html; charset=utf-8",
+                page::html_for_page(&theme, &lang),
+            )
         }
         ("GET", "/api/state") => state_json(state),
         ("PUT", "/api/config") => {
@@ -529,6 +532,13 @@ fn config_from_serde_map(
                 serde_json::Value::Null => {}
                 _ => return Err("web_theme must be a string".into()),
             },
+            "web_language" => match value {
+                serde_json::Value::String(text) => {
+                    config.web_language = text.trim().to_ascii_lowercase();
+                }
+                serde_json::Value::Null => {}
+                _ => return Err("web_language must be a string".into()),
+            },
             "paste_line_threshold" => {
                 let threshold = value
                     .as_u64()
@@ -781,7 +791,7 @@ fn config_json(config: &Config) -> String {
     let custom_items =
         serde_json::to_string(&config.paste_custom_items).unwrap_or_else(|_| "[]".into());
     format!(
-        "{{\"sidebar_width\":{},\"sidebar_min_width\":{},\"sidebar_max_width\":{},\"min_width\":{},\"min_height\":{},\"min_pane_width\":{},\"min_pane_height\":{},\"image_download_dir\":{},\"log_level\":{},\"log_payload\":{},\"web_theme\":{},\"paste_line_threshold\":{},\"paste_custom_items\":{}}}",
+        "{{\"sidebar_width\":{},\"sidebar_min_width\":{},\"sidebar_max_width\":{},\"min_width\":{},\"min_height\":{},\"min_pane_width\":{},\"min_pane_height\":{},\"image_download_dir\":{},\"log_level\":{},\"log_payload\":{},\"web_theme\":{},\"web_language\":{},\"paste_line_threshold\":{},\"paste_custom_items\":{}}}",
         config.sidebar_width,
         config.sidebar_min_width,
         config.sidebar_max_width,
@@ -793,6 +803,7 @@ fn config_json(config: &Config) -> String {
         json_string(&config.log_level),
         config.log_payload,
         json_string(&config.web_theme),
+        json_string(&config.web_language),
         config.paste_line_threshold,
         custom_items,
     )

@@ -18,7 +18,11 @@ const usageState = {
   requestSeq: 0,
   overview: null,
   logPage: null,
-  initialRendered: false
+  initialRendered: false,
+  statusKind: 'loading',
+  updatedAt: null,
+  lastError: '',
+  langBound: false
 };
 
 const selects = {};
@@ -112,7 +116,41 @@ function setStatusIndicator(stateName, text) {
   if (dot && !(loading && hasData)) { dot.className = 'status-dot ' + stateName; }
   if (spinner) { spinner.classList.toggle('on', loading); }
   if (loading && hasData) { return; }
-  if (label) { label.textContent = loading ? 'Loading…' : text; }
+  usageState.statusKind = stateName;
+  if (label) { label.textContent = loading ? t('Loading…') : text; }
+}
+
+function usageRefreshStatusText() {
+  const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+  if (usageState.statusKind === 'clean' && usageState.updatedAt) {
+    setStatusIndicator('clean', tf('Updated {time}', {
+      time: usageState.updatedAt.toLocaleTimeString(locale, {hour12: false})
+    }));
+  } else if (usageState.statusKind === 'error') {
+    setStatusIndicator('error', t('Load failed'));
+    if (usageState.lastError) {
+      setErrorBanner(tf('Failed to load usage analytics: {msg}', {msg: usageState.lastError}));
+    }
+  } else if (!usageState.overview) {
+    setStatusIndicator('loading');
+  }
+}
+
+function usageRefreshLoadingPlaceholders() {
+  const trendSub = document.getElementById('chart-trend-subtitle');
+  const modelsSub = document.getElementById('chart-models-subtitle');
+  const providersSub = document.getElementById('chart-providers-subtitle');
+  const logsBtn = document.getElementById('tab-btn-logs');
+  const modelsBtn = document.getElementById('tab-btn-models');
+  const providersBtn = document.getElementById('tab-btn-providers');
+  const pageInfo = document.getElementById('pagination-info');
+  if (trendSub) { trendSub.textContent = t('Stacked token volume and USD cost over time'); }
+  if (modelsSub) { modelsSub.textContent = t('Top 8 by cost'); }
+  if (providersSub) { providersSub.textContent = t('Top 8 by cost (USD)'); }
+  if (logsBtn) { logsBtn.textContent = tf('Request Logs ({count})', {count: 0}); }
+  if (modelsBtn) { modelsBtn.textContent = tf('Model Stats ({count})', {count: 0}); }
+  if (providersBtn) { providersBtn.textContent = tf('Provider Stats ({count})', {count: 0}); }
+  if (pageInfo) { pageInfo.textContent = tf('Page {page} of {total} · {count} requests', {page: 1, total: 1, count: 0}); }
 }
 
 function setErrorBanner(message) {
@@ -168,9 +206,12 @@ async function loadUsageDashboard() {
       usageState.initialRendered = true;
       usageFadeInInitial();
     }
+    usageState.lastError = '';
     setErrorBanner('');
-    const nowText = new Date().toLocaleTimeString('en-US', {hour12: false});
-    setStatusIndicator('clean', 'Updated ' + nowText);
+    const now = new Date();
+    usageState.updatedAt = now;
+    const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+    setStatusIndicator('clean', tf('Updated {time}', {time: now.toLocaleTimeString(locale, {hour12: false})}));
   } catch (error) {
     if (reqId !== usageState.requestSeq) { return; }
     // 首次请求失败时把骨架换成真正的空态，避免一直闪“加载中”而只有 banner 说明失败。
@@ -179,8 +220,9 @@ async function loadUsageDashboard() {
       renderCharts({}, range);
       renderTableSection();
     }
-    setStatusIndicator('error', 'Load failed');
-    setErrorBanner('Failed to load usage analytics: ' + error.message);
+    usageState.lastError = error.message;
+    setStatusIndicator('error', t('Load failed'));
+    setErrorBanner(tf('Failed to load usage analytics: {msg}', {msg: error.message}));
     if (isUsageViewActive()) { showToast(error.message, 'error'); }
   } finally {
     if (reqId === usageState.requestSeq) {
@@ -211,11 +253,15 @@ async function loadUsageLogsPage(nextPage) {
       return loadUsageLogsPage(totalPages);
     }
     renderTableSection();
-    const nowText = new Date().toLocaleTimeString('en-US', {hour12: false});
-    setStatusIndicator('clean', 'Updated ' + nowText);
+    usageState.lastError = '';
+    const now = new Date();
+    usageState.updatedAt = now;
+    const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+    setStatusIndicator('clean', tf('Updated {time}', {time: now.toLocaleTimeString(locale, {hour12: false})}));
   } catch (error) {
     if (reqId !== usageState.requestSeq) { return; }
-    setStatusIndicator('error', 'Load failed');
+    usageState.lastError = error.message;
+    setStatusIndicator('error', t('Load failed'));
     if (isUsageViewActive()) { showToast(error.message, 'error'); }
   } finally {
     if (reqId === usageState.requestSeq) {
@@ -251,19 +297,19 @@ function syncFilterOptions(filters) {
   }
 
   selects.provider.setOptions(
-    [{value: '', label: 'All providers'}].concat(providers.map((p) => ({value: p, label: p}))),
+    [{value: '', label: t('All providers')}].concat(providers.map((p) => ({value: p, label: p}))),
     usageState.provider
   );
   selects.model.setOptions(
-    [{value: '', label: 'All models'}].concat(models.map((m) => ({value: m, label: m}))),
+    [{value: '', label: t('All models')}].concat(models.map((m) => ({value: m, label: m}))),
     usageState.model
   );
   selects.workspace.setOptions(
-    [{value: '', label: 'All workspaces'}].concat(workspaces.map((w) => ({value: w.id, label: w.name || w.id}))),
+    [{value: '', label: t('All workspaces')}].concat(workspaces.map((w) => ({value: w.id, label: w.name || w.id}))),
     usageState.workspaceId
   );
   selects.session.setOptions(
-    [{value: '', label: 'All sessions'}].concat(sessions.map((s) => ({value: s.id, label: s.name || s.id}))),
+    [{value: '', label: t('All sessions')}].concat(sessions.map((s) => ({value: s.id, label: s.name || s.id}))),
     usageState.sessionId
   );
   return resetAny;
@@ -311,6 +357,7 @@ function renderUsageSkeleton() {
   }
   const table = document.getElementById('table-container');
   if (table) { table.replaceChildren(usageSkeletonTable()); }
+  usageRefreshLoadingPlaceholders();
 }
 
 // 首次骨架切换为真实数据时统一淡入一次；后续刷新保留旧数据，不再触发。
@@ -348,51 +395,69 @@ function renderSummaryCards(summary) {
   const pricedCount = Number(s.pricedRequestCount || 0);
   const cacheHitRate = calcCacheHitRate(inputTokens, cacheReadTokens);
 
-  const shareOfInput = (part) => (inputTokens > 0 ? formatPercent((part / inputTokens) * 100, 1) + ' of input' : '-- of input');
+  const shareOfInput = (part) => (
+    inputTokens > 0
+      ? tf('{rate} of input', {rate: formatPercent((part / inputTokens) * 100, 1)})
+      : t('-- of input')
+  );
   const avgOut = requestCount > 0 ? formatCompact(Math.round(outputTokens / requestCount)) : '--';
 
   const cards = [
     {
-      label: 'Tokens Processed',
+      label: t('Tokens Processed'),
       value: formatCompact(totalTokens),
-      sub: 'in: ' + formatCompact(inputTokens) + ' · out: ' + formatCompact(outputTokens)
+      sub: tf('in: {input} · out: {output}', {input: formatCompact(inputTokens), output: formatCompact(outputTokens)})
     },
     {
-      label: 'Fresh Input',
+      label: t('Fresh Input'),
       value: formatCompact(freshInputTokens),
       sub: shareOfInput(freshInputTokens)
     },
     {
-      label: 'Output Tokens',
+      label: t('Output Tokens'),
       value: formatCompact(outputTokens),
-      sub: 'avg ' + avgOut + ' / req'
+      sub: tf('avg {avg} / req', {avg: avgOut})
     },
     {
-      label: 'Cache Read',
+      label: t('Cache Read'),
       value: formatCompact(cacheReadTokens),
       sub: shareOfInput(cacheReadTokens)
     },
     {
-      label: 'Cache Write',
+      label: t('Cache Write'),
       value: formatCompact(cacheWriteTokens),
       sub: shareOfInput(cacheWriteTokens)
     },
     {
-      label: 'Cache Hit Rate',
+      label: t('Cache Hit Rate'),
       value: cacheHitRate === null ? '--' : formatPercent(cacheHitRate, 1),
       meter: cacheHitRate,
-      sub: 'read ' + formatCompact(cacheReadTokens) + ' · write ' + formatCompact(cacheWriteTokens)
+      sub: tf('read {read} · write {write}', {
+        read: formatCompact(cacheReadTokens),
+        write: formatCompact(cacheWriteTokens)
+      })
     },
     {
-      label: 'Requests',
+      label: t('Requests'),
       value: formatNumber(requestCount),
-      sub: 'success ' + (requestCount > 0 ? formatPercent(s.successRate !== undefined ? s.successRate : (successCount / requestCount) * 100, 1) : '--') + ' · avg ' + formatDuration(s.avgDurationMs),
-      subTitle: 'ok ' + formatNumber(successCount) + ' · err ' + formatNumber(errorCount) + ' · abort ' + formatNumber(abortedCount) + ' · avg ' + formatDuration(s.avgDurationMs)
+      sub: tf('success {rate} · avg {duration}', {
+        rate: requestCount > 0 ? formatPercent(s.successRate !== undefined ? s.successRate : (successCount / requestCount) * 100, 1) : '--',
+        duration: formatDuration(s.avgDurationMs)
+      }),
+      subTitle: tf('ok {ok} · err {err} · abort {abort} · avg {duration}', {
+        ok: formatNumber(successCount),
+        err: formatNumber(errorCount),
+        abort: formatNumber(abortedCount),
+        duration: formatDuration(s.avgDurationMs)
+      })
     },
     {
-      label: 'Total Cost',
+      label: t('Total Cost'),
       value: formatUsd(s.totalCostUsd),
-      sub: 'priced ' + formatNumber(pricedCount) + ' / ' + formatNumber(requestCount) + ' reqs'
+      sub: tf('priced {priced} / {total} reqs', {
+        priced: formatNumber(pricedCount),
+        total: formatNumber(requestCount)
+      })
     }
   ];
 
@@ -429,8 +494,8 @@ function renderCharts(overview, range) {
   const trendSub = document.getElementById('chart-trend-subtitle');
   if (trendSub) {
     trendSub.textContent = range.granularity === 'hour'
-      ? 'Hourly stacked token volume and USD cost'
-      : 'Daily stacked token volume and USD cost';
+      ? t('Hourly stacked token volume and USD cost')
+      : t('Daily stacked token volume and USD cost');
   }
   renderTrendChart(document.getElementById('chart-trend'), filledSeries, range.granularity);
   renderRequestsChart(document.getElementById('chart-requests'), filledSeries, range.granularity);
@@ -478,9 +543,9 @@ function renderTableSection() {
   const logsBtn = document.getElementById('tab-btn-logs');
   const modelsBtn = document.getElementById('tab-btn-models');
   const providersBtn = document.getElementById('tab-btn-providers');
-  if (logsBtn) { logsBtn.textContent = 'Request Logs (' + formatNumber(logPage.total || 0) + ')'; }
-  if (modelsBtn) { modelsBtn.textContent = 'Model Stats (' + formatNumber(models.length) + ')'; }
-  if (providersBtn) { providersBtn.textContent = 'Provider Stats (' + formatNumber(providers.length) + ')'; }
+  if (logsBtn) { logsBtn.textContent = tf('Request Logs ({count})', {count: formatNumber(logPage.total || 0)}); }
+  if (modelsBtn) { modelsBtn.textContent = tf('Model Stats ({count})', {count: formatNumber(models.length)}); }
+  if (providersBtn) { providersBtn.textContent = tf('Provider Stats ({count})', {count: formatNumber(providers.length)}); }
 
   syncUsageTableTabState();
 
@@ -514,7 +579,7 @@ function buildTable(headers) {
 
 function appendEmptyRow(tbody, colSpan, message) {
   const tr = domEl('tr');
-  const td = domEl('td', 'table-empty', message || 'No usage records in the selected range.');
+  const td = domEl('td', 'table-empty', message || t('No usage records in the selected range.'));
   td.colSpan = colSpan;
   tr.appendChild(td);
   tbody.appendChild(tr);
@@ -523,17 +588,17 @@ function appendEmptyRow(tbody, colSpan, message) {
 function renderLogsTable(container, logPage) {
   container.replaceChildren();
   const headers = [
-    {label: 'Time'},
-    {label: 'Purpose'},
-    {label: 'Provider'},
-    {label: 'Model'},
-    {label: 'Input', numeric: true},
-    {label: 'Output', numeric: true},
-    {label: 'Cache Read', numeric: true},
-    {label: 'Cache Write', numeric: true},
-    {label: 'Cost', numeric: true},
-    {label: 'Duration', numeric: true},
-    {label: 'Status', numeric: true}
+    {label: t('Time')},
+    {label: t('Purpose')},
+    {label: t('Provider')},
+    {label: t('Model')},
+    {label: t('Input'), numeric: true},
+    {label: t('Output'), numeric: true},
+    {label: t('Cache Read'), numeric: true},
+    {label: t('Cache Write'), numeric: true},
+    {label: t('Cost'), numeric: true},
+    {label: t('Duration'), numeric: true},
+    {label: t('Status'), numeric: true}
   ];
   const {table, tbody} = buildTable(headers);
   const rows = (logPage && Array.isArray(logPage.rows)) ? logPage.rows : [];
@@ -559,7 +624,7 @@ function renderLogsTable(container, logPage) {
     tr.appendChild(domEl('td', 'cell-muted', formatTimestamp(createdAt)));
 
     const purposeTd = domEl('td');
-    purposeTd.appendChild(domEl('span', 'purpose-badge purpose-' + purpose, purpose));
+    purposeTd.appendChild(domEl('span', 'purpose-badge purpose-' + purpose, t(purpose)));
     tr.appendChild(purposeTd);
 
     const provTd = domEl('td', 'cell-truncate', row.provider || '--');
@@ -576,7 +641,7 @@ function renderLogsTable(container, logPage) {
     tr.appendChild(domEl('td', 'num', formatDuration(row.durationMs)));
 
     const statusTd = domEl('td', 'num');
-    const badge = domEl('span', 'status-badge ' + status, status);
+    const badge = domEl('span', 'status-badge ' + status, t(status));
     if (row.errorMessage) {
       badge.title = String(row.errorMessage);
     }
@@ -590,15 +655,15 @@ function renderLogsTable(container, logPage) {
 function renderModelsTable(container, models) {
   container.replaceChildren();
   const headers = [
-    {label: 'Model'},
-    {label: 'Requests', numeric: true},
-    {label: 'Input', numeric: true},
-    {label: 'Output', numeric: true},
-    {label: 'Cache Read', numeric: true},
-    {label: 'Cache Write', numeric: true},
-    {label: 'Total Tokens', numeric: true},
-    {label: 'Cost', numeric: true},
-    {label: 'Avg Cost', numeric: true}
+    {label: t('Model')},
+    {label: t('Requests'), numeric: true},
+    {label: t('Input'), numeric: true},
+    {label: t('Output'), numeric: true},
+    {label: t('Cache Read'), numeric: true},
+    {label: t('Cache Write'), numeric: true},
+    {label: t('Total Tokens'), numeric: true},
+    {label: t('Cost'), numeric: true},
+    {label: t('Avg Cost'), numeric: true}
   ];
   const {table, tbody} = buildTable(headers);
   if (!models.length) {
@@ -627,12 +692,12 @@ function renderModelsTable(container, models) {
 function renderProvidersTable(container, providers) {
   container.replaceChildren();
   const headers = [
-    {label: 'Provider'},
-    {label: 'Requests', numeric: true},
-    {label: 'Total Tokens', numeric: true},
-    {label: 'Cost', numeric: true},
-    {label: 'Success Rate', numeric: true},
-    {label: 'Avg Duration', numeric: true}
+    {label: t('Provider')},
+    {label: t('Requests'), numeric: true},
+    {label: t('Total Tokens'), numeric: true},
+    {label: t('Cost'), numeric: true},
+    {label: t('Success Rate'), numeric: true},
+    {label: t('Avg Duration'), numeric: true}
   ];
   const {table, tbody} = buildTable(headers);
   if (!providers.length) {
@@ -664,7 +729,11 @@ function renderPaginationBar(logPage) {
   const prev = document.getElementById('page-prev');
   const next = document.getElementById('page-next');
   if (info) {
-    info.textContent = 'Page ' + page + ' of ' + totalPages + ' · ' + formatNumber(total) + ' requests';
+    info.textContent = tf('Page {page} of {total} · {count} requests', {
+      page: page,
+      total: totalPages,
+      count: formatNumber(total)
+    });
   }
   if (prev) { prev.disabled = page <= 1; }
   if (next) { next.disabled = page >= totalPages; }
@@ -726,6 +795,15 @@ function usageFocusDateFromHome(dateKey) {
   }
 }
 
+function usageAutoRefreshOptions() {
+  return [
+    {value: '0', label: t('Off')},
+    {value: '5000', label: t('5s')},
+    {value: '10000', label: t('10s')},
+    {value: '30000', label: t('30s')}
+  ];
+}
+
 function initUsageDashboard() {
   const now = Date.now();
   if (!usageState.customStart) {
@@ -766,9 +844,9 @@ function initUsageDashboard() {
   syncUsageRangeControls();
 
   selects.provider = createSelect(document.getElementById('filter-provider'), {
-    ariaLabel: 'Filter by provider',
+    ariaLabel: t('Filter by provider'),
     value: '',
-    options: [{value: '', label: 'All providers'}],
+    options: [{value: '', label: t('All providers')}],
     onChange: (value) => {
       usageState.provider = value;
       usageState.model = '';
@@ -777,9 +855,9 @@ function initUsageDashboard() {
     }
   });
   selects.model = createSelect(document.getElementById('filter-model'), {
-    ariaLabel: 'Filter by model',
+    ariaLabel: t('Filter by model'),
     value: '',
-    options: [{value: '', label: 'All models'}],
+    options: [{value: '', label: t('All models')}],
     onChange: (value) => {
       usageState.model = value;
       usageState.page = 1;
@@ -787,9 +865,9 @@ function initUsageDashboard() {
     }
   });
   selects.workspace = createSelect(document.getElementById('filter-workspace'), {
-    ariaLabel: 'Filter by workspace',
+    ariaLabel: t('Filter by workspace'),
     value: '',
-    options: [{value: '', label: 'All workspaces'}],
+    options: [{value: '', label: t('All workspaces')}],
     onChange: (value) => {
       usageState.workspaceId = value;
       usageState.sessionId = '';
@@ -798,9 +876,9 @@ function initUsageDashboard() {
     }
   });
   selects.session = createSelect(document.getElementById('filter-session'), {
-    ariaLabel: 'Filter by session',
+    ariaLabel: t('Filter by session'),
     value: '',
-    options: [{value: '', label: 'All sessions'}],
+    options: [{value: '', label: t('All sessions')}],
     onChange: (value) => {
       usageState.sessionId = value;
       usageState.page = 1;
@@ -808,14 +886,9 @@ function initUsageDashboard() {
     }
   });
   selects.autoRefresh = createSelect(document.getElementById('auto-refresh-filter'), {
-    ariaLabel: 'Auto refresh interval',
+    ariaLabel: t('Auto refresh interval'),
     value: '0',
-    options: [
-      {value: '0', label: 'Off'},
-      {value: '5000', label: '5s'},
-      {value: '10000', label: '10s'},
-      {value: '30000', label: '30s'}
-    ],
+    options: usageAutoRefreshOptions(),
     onChange: (value) => updateAutoRefresh(Number(value))
   });
 
@@ -855,5 +928,38 @@ function initUsageDashboard() {
 }
 
 function initUsageView() {
+  if (!usageState.langBound) {
+    usageState.langBound = true;
+    onWebLangChange(() => {
+      if (selects.provider) { selects.provider.setAriaLabel(t('Filter by provider')); }
+      if (selects.model) { selects.model.setAriaLabel(t('Filter by model')); }
+      if (selects.workspace) { selects.workspace.setAriaLabel(t('Filter by workspace')); }
+      if (selects.session) { selects.session.setAriaLabel(t('Filter by session')); }
+      if (selects.autoRefresh) {
+        selects.autoRefresh.setAriaLabel(t('Auto refresh interval'));
+        selects.autoRefresh.setOptions(usageAutoRefreshOptions(), selects.autoRefresh.value());
+      }
+      const range = resolveTimeRange(usageState.rangePreset, usageState.customStart, usageState.customEnd);
+      if (usageState.overview) {
+        syncFilterOptions(usageState.overview.filters || {});
+        renderSummaryCards(usageState.overview.summary || null);
+        renderCharts(usageState.overview, range);
+        renderTableSection();
+      } else {
+        if (selects.provider) { selects.provider.setOptions([{value: '', label: t('All providers')}], ''); }
+        if (selects.model) { selects.model.setOptions([{value: '', label: t('All models')}], ''); }
+        if (selects.workspace) { selects.workspace.setOptions([{value: '', label: t('All workspaces')}], ''); }
+        if (selects.session) { selects.session.setOptions([{value: '', label: t('All sessions')}], ''); }
+        if (usageState.statusKind === 'error') {
+          renderSummaryCards(null);
+          renderCharts({}, range);
+          renderTableSection();
+        } else {
+          usageRefreshLoadingPlaceholders();
+        }
+      }
+      usageRefreshStatusText();
+    });
+  }
   return initUsageDashboard();
 }

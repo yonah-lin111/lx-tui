@@ -10,7 +10,11 @@ const homeState = {
   heatmapMetric: 'tokens',
   initialRendered: false,
   requestSeq: 0,
-  data: null
+  data: null,
+  statusKind: 'loading',
+  updatedAt: null,
+  lastError: '',
+  langBound: false
 };
 
 const HOME_TODO_LIMIT = 6;
@@ -23,14 +27,15 @@ function homeIsActive() {
 function homeFormatDate(value) {
   const date = homeParseDateKey(value);
   if (!date) { return value || ''; }
-  return date.toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric'});
+  const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+  return date.toLocaleDateString(locale, {weekday: 'short', month: 'short', day: 'numeric'});
 }
 
 function homeFormatSandboxMode(mode) {
-  if (mode === 'read-only') { return 'Read Only'; }
-  if (mode === 'workspace-write') { return 'Workspace Write'; }
-  if (mode === 'danger-full-access') { return 'Full Access'; }
-  return mode || 'Unknown';
+  if (mode === 'read-only') { return t('Read Only'); }
+  if (mode === 'workspace-write') { return t('Workspace Write'); }
+  if (mode === 'danger-full-access') { return t('Full Access'); }
+  return mode || t('Unknown');
 }
 
 function homeSetStatus(stateName, text) {
@@ -42,7 +47,25 @@ function homeSetStatus(stateName, text) {
   if (dot && !(loading && hasData)) { dot.className = 'home-status-dot ' + stateName; }
   if (spinner) { spinner.classList.toggle('on', loading); }
   if (loading && hasData) { return; }
-  if (label) { label.textContent = loading ? 'Loading…' : text; }
+  homeState.statusKind = stateName;
+  if (label) { label.textContent = loading ? t('Loading…') : text; }
+}
+
+function homeRefreshStatusText() {
+  const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+  if (homeState.statusKind === 'clean' && homeState.updatedAt) {
+    homeSetStatus('clean', tf('Updated {time}', {
+      time: homeState.updatedAt.toLocaleTimeString(locale, {hour12: false})
+    }));
+  } else if (homeState.statusKind === 'error') {
+    homeSetStatus('error', t('Load failed'));
+    if (homeState.lastError) {
+      homeSetError(tf('Failed to load overview: {msg}', {msg: homeState.lastError}));
+    }
+  } else if (!homeState.data) {
+    homeSetStatus('loading');
+    homeSetText('home-hero-health-text', t('Loading…'));
+  }
 }
 
 function homeSetError(message) {
@@ -53,6 +76,7 @@ function homeSetError(message) {
 }
 
 function homeRenderSkeleton() {
+  homeSetText('home-hero-health-text', t('Loading…'));
   const heatmapWrap = document.getElementById('home-heatmap-wrap');
   if (heatmapWrap) {
     heatmapWrap.replaceChildren(domEl('div', 'skeleton home-skeleton-heatmap'));
@@ -98,27 +122,30 @@ function homeRenderActivity(heatmap) {
 
   if (!ok) {
     homeSetText('home-activity-days', '--');
-    homeSetText('home-activity-streak', 'Activity unavailable');
+    homeSetText('home-activity-streak', t('Activity unavailable'));
     if (meta) { meta.textContent = ''; }
     if (note) {
-      note.textContent = (heatmap && heatmap.error) || 'Activity unavailable.';
+      note.textContent = (heatmap && heatmap.error) || t('Activity unavailable.');
       note.classList.add('error');
     }
   } else {
     homeSetText('home-activity-days', formatNumber(heatmap.activeDays || 0));
     homeSetText(
       'home-activity-streak',
-      Number(heatmap.currentStreak || 0) + 'd streak · best ' + Number(heatmap.longestStreak || 0) + 'd'
+      tf('{current}d streak · best {best}d', {
+        current: Number(heatmap.currentStreak || 0),
+        best: Number(heatmap.longestStreak || 0)
+      })
     );
     if (meta) {
       const cost = heatmap.totalCostUsd != null ? ' · ' + formatUsd(heatmap.totalCostUsd, 2) : '';
       const metricText = homeState.heatmapMetric === 'requests'
-        ? formatNumber(heatmap.totalRequests || 0) + ' requests'
-        : formatCompact(heatmap.totalTokens || 0) + ' tokens';
-      meta.textContent = metricText + cost + ' in 365d';
+        ? tf('{count} requests', {count: formatNumber(heatmap.totalRequests || 0)})
+        : tf('{count} tokens', {count: formatCompact(heatmap.totalTokens || 0)});
+      meta.textContent = tf('{metric}{cost} in 365d', {metric: metricText, cost: cost});
     }
     if (note) {
-      note.textContent = 'Click any active day to inspect in Usage';
+      note.textContent = t('Click any active day to inspect in Usage');
       note.classList.remove('error');
     }
   }
@@ -132,7 +159,7 @@ function homeRenderActivity(heatmap) {
 }
 
 function homeRenderUsage(usage) {
-  homeSetText('home-usage-tokens-label', 'Tokens (' + homeState.usageRange + ')');
+  homeSetText('home-usage-tokens-label', tf('Tokens ({range})', {range: t(homeState.usageRange)}));
   if (usage && usage.error) {
     homeSetText('home-usage-cost', '--');
     homeSetText('home-usage-tokens', '--');
@@ -147,8 +174,8 @@ function homeRenderUsage(usage) {
   const summary = (usage && usage.summary) || {};
   const models = (usage && usage.topModels) || [];
   const hitRate = calcCacheHitRate(Number(summary.inputTokens || 0), Number(summary.cacheReadTokens || 0));
-  const requests = formatNumber(summary.requestCount || 0) + ' req'
-    + (hitRate != null ? ' · ' + formatPercent(hitRate, 0) + ' cache' : '');
+  const requests = tf('{count} req', {count: formatNumber(summary.requestCount || 0)})
+    + (hitRate != null ? ' · ' + tf('{rate} cache', {rate: formatPercent(hitRate, 0)}) : '');
 
   homeSetText('home-usage-cost', summary.totalCostUsd != null ? formatUsd(summary.totalCostUsd, 2) : '--');
   homeSetText('home-usage-tokens', formatCompact(summary.totalTokens || 0));
@@ -170,16 +197,19 @@ function homeRenderTodoItem(item, today) {
   row.appendChild(domEl('span', 'home-todo-priority ' + priority.toLowerCase(), priority));
   row.appendChild(domEl('span', 'home-todo-text', item.text || ''));
   const overdue = !!item.date && item.date < today;
-  const when = overdue ? 'overdue' : 'today';
+  const when = overdue ? t('overdue') : t('today');
   row.appendChild(domEl('span', 'home-todo-when' + (overdue ? ' overdue' : ''), when));
   row.addEventListener('click', () => homeOpenTodo(item));
   return row;
 }
 
 function homeRenderTodo(todo, fallbackDate) {
+  const rangeDays = todo && todo.rangeDays ? Number(todo.rangeDays) : 7;
+  const rangeKey = rangeDays + 'd';
+  const rangeText = t(rangeKey) !== rangeKey ? t(rangeKey) : tf('{days}d', {days: rangeDays});
   homeSetText(
     'home-todo-completion-label',
-    todo && todo.rangeDays ? 'Todo Completion (' + Number(todo.rangeDays) + 'd)' : 'Todo Completion (7d)'
+    tf('Todo Completion ({range})', {range: rangeText})
   );
   const meta = document.getElementById('home-todo-meta');
   const list = document.getElementById('home-todo-list');
@@ -211,7 +241,10 @@ function homeRenderTodo(todo, fallbackDate) {
   homeSetText('home-todo-pct', rate + '%');
   if (progress) { progress.style.width = rate + '%'; }
   if (meta) {
-    meta.textContent = Number(summary.todayOpen || 0) + ' today · ' + overdue + ' overdue';
+    meta.textContent = tf('{today} today · {overdue} overdue', {
+      today: Number(summary.todayOpen || 0),
+      overdue: overdue
+    });
   }
 
   if (list) {
@@ -219,8 +252,8 @@ function homeRenderTodo(todo, fallbackDate) {
     const items = (todo && Array.isArray(todo.items) ? todo.items : []).slice(0, HOME_TODO_LIMIT);
     if (!items.length) {
       const empty = domEl('li', 'home-todo-empty');
-      empty.appendChild(domEl('span', 'home-card-note', 'All clear — no open todos'));
-      empty.appendChild(domEl('span', 'home-todo-empty-hint home-mono', 'Add tasks in the TUI Todo panel'));
+      empty.appendChild(domEl('span', 'home-card-note', t('All clear — no open todos')));
+      empty.appendChild(domEl('span', 'home-todo-empty-hint home-mono', t('Add tasks in the TUI Todo panel')));
       list.appendChild(empty);
     } else {
       for (const item of items) {
@@ -255,26 +288,29 @@ function homeRenderSettings(settings) {
   }
   homeSetText(
     'home-hero-health-text',
-    tone === 'ok' ? 'Operational' : (tone === 'warn' ? 'Degraded' : 'Attention')
+    tone === 'ok' ? t('Operational') : (tone === 'warn' ? t('Degraded') : t('Attention'))
   );
 
   const badge = document.getElementById('home-settings-health');
   if (badge) {
     badge.className = 'home-health-badge' + (tone === 'ok' ? '' : ' ' + tone);
-    badge.textContent = tone === 'ok' ? 'Healthy' : (tone === 'warn' ? 'Warning' : 'Attention');
+    badge.textContent = tone === 'ok' ? t('Healthy') : (tone === 'warn' ? t('Warning') : t('Attention'));
   }
 
   const model = s.defaultModel || null;
   const modelEl = document.getElementById('home-settings-model');
   if (modelEl) {
-    modelEl.textContent = model ? model.model : 'Not configured';
+    modelEl.textContent = model ? model.model : t('Not configured');
     modelEl.title = model ? model.model : '';
   }
 
   homeSetText(
     'home-settings-providers',
-    Number(providers.enabled || 0) + ' / ' + Number(providers.total || 0)
-      + ' · ' + Number(providers.totalModels || 0) + ' models'
+    tf('{enabled} / {total} · {models} models', {
+      enabled: Number(providers.enabled || 0),
+      total: Number(providers.total || 0),
+      models: Number(providers.totalModels || 0)
+    })
   );
 
   const dot = document.getElementById('home-settings-mcp-dot');
@@ -293,19 +329,19 @@ function homeRenderSettings(settings) {
   if (mcpText) {
     const total = Number(mcp.total || 0);
     if (total === 0) {
-      mcpText.textContent = 'Not configured';
+      mcpText.textContent = t('Not configured');
     } else {
-      const parts = [Number(mcp.ready || 0) + ' ready'];
-      if (Number(mcp.failed || 0) > 0) { parts.push(Number(mcp.failed) + ' failed'); }
-      else if (Number(mcp.needsLogin || 0) > 0) { parts.push(Number(mcp.needsLogin) + ' login'); }
-      else if (Number(mcp.starting || 0) > 0) { parts.push(Number(mcp.starting) + ' starting'); }
+      const parts = [tf('{count} ready', {count: Number(mcp.ready || 0)})];
+      if (Number(mcp.failed || 0) > 0) { parts.push(tf('{count} failed', {count: Number(mcp.failed)})); }
+      else if (Number(mcp.needsLogin || 0) > 0) { parts.push(tf('{count} login', {count: Number(mcp.needsLogin)})); }
+      else if (Number(mcp.starting || 0) > 0) { parts.push(tf('{count} starting', {count: Number(mcp.starting)})); }
       mcpText.textContent = parts.join(' · ');
     }
   }
 
   let sandboxText = homeFormatSandboxMode(sandbox.mode);
-  if (Number(skills.enabled || 0) > 0) { sandboxText += ' · ' + Number(skills.enabled) + ' skills'; }
-  if (sandbox.warning) { sandboxText += ' · config warning'; }
+  if (Number(skills.enabled || 0) > 0) { sandboxText += ' · ' + tf('{count} skills', {count: Number(skills.enabled)}); }
+  if (sandbox.warning) { sandboxText += ' · ' + t('config warning'); }
   homeSetText('home-settings-sandbox', sandboxText);
 }
 
@@ -321,20 +357,20 @@ function homeRenderDashboard(data) {
 function homeRenderLoadError() {
   const heroPill = document.getElementById('home-hero-health');
   if (heroPill) { heroPill.className = 'home-pill-status error'; }
-  homeSetText('home-hero-health-text', 'Unavailable');
+  homeSetText('home-hero-health-text', t('Unavailable'));
   const badge = document.getElementById('home-settings-health');
   if (badge) {
     badge.className = 'home-health-badge error';
-    badge.textContent = 'Unavailable';
+    badge.textContent = t('Unavailable');
   }
   const heatmapWrap = document.getElementById('home-heatmap-wrap');
   if (heatmapWrap) {
-    heatmapWrap.replaceChildren(domEl('div', 'home-card-note error', 'Failed to load activity.'));
+    heatmapWrap.replaceChildren(domEl('div', 'home-card-note error', t('Failed to load activity.')));
   }
   const list = document.getElementById('home-todo-list');
   if (list) {
     const empty = domEl('li', 'home-todo-empty');
-    empty.appendChild(domEl('span', 'home-card-note error', 'Failed to load todos.'));
+    empty.appendChild(domEl('span', 'home-card-note error', t('Failed to load todos.')));
     list.replaceChildren(empty);
   }
   homeSetText('home-activity-days', '--');
@@ -356,14 +392,18 @@ async function loadHomeDashboard() {
       homeState.initialRendered = true;
       homeFadeInInitial();
     }
+    homeState.lastError = '';
     homeSetError('');
-    const nowText = new Date().toLocaleTimeString('en-US', {hour12: false});
-    homeSetStatus('clean', 'Updated ' + nowText);
+    const now = new Date();
+    homeState.updatedAt = now;
+    const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+    homeSetStatus('clean', tf('Updated {time}', {time: now.toLocaleTimeString(locale, {hour12: false})}));
   } catch (error) {
     if (reqId !== homeState.requestSeq) { return; }
     if (!homeState.data) { homeRenderLoadError(); }
-    homeSetStatus('error', 'Load failed');
-    homeSetError('Failed to load overview: ' + error.message);
+    homeState.lastError = error.message;
+    homeSetStatus('error', t('Load failed'));
+    homeSetError(tf('Failed to load overview: {msg}', {msg: error.message}));
     if (homeIsActive()) { showToast(error.message, 'error'); }
   }
 }
@@ -399,6 +439,18 @@ function initHomeView() {
       homeState.usageRange = next;
       homeToggleSegment('#view-home [data-home-usage-range]', btn);
       loadHomeDashboard();
+    });
+  }
+
+  if (!homeState.langBound) {
+    homeState.langBound = true;
+    onWebLangChange(() => {
+      if (homeState.data) {
+        homeRenderDashboard(homeState.data);
+      } else if (homeState.statusKind === 'error') {
+        homeRenderLoadError();
+      }
+      homeRefreshStatusText();
     });
   }
 

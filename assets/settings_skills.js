@@ -1,5 +1,9 @@
 // Skills 设置页：目录列表 + 详情编辑；.agents 来源只读。
 
+if (typeof t !== 'function') { globalThis.t = (s) => (s == null ? '' : String(s)); }
+if (typeof tf !== 'function') { globalThis.tf = (s, v) => Object.keys(v || {}).reduce((a, k) => a.split('{' + k + '}').join(v[k] == null ? '' : String(v[k])), t(s)); }
+if (typeof onWebLangChange !== 'function') { globalThis.onWebLangChange = () => () => {}; }
+
 const SKILL_NEW_DEFAULT = {
   name: '',
   scope: 'user',
@@ -11,6 +15,7 @@ let skillsState = null;
 let skillsSelected = null;
 let selectedSkillPath = null;
 let skillsNew = false;
+let skillsLoadError = '';
 let skillScopeSelect = null;
 const skillBaselines = new Map();
 const skillDrafts = new Map();
@@ -74,21 +79,24 @@ function syncSkillBaselines(entries, discardDrafts) {
 
 function loadSkills(discardDrafts) {
   const status = document.getElementById('skills-status');
-  if (status) { status.textContent = 'Loading…'; }
+  skillsLoadError = '';
+  if (status) { status.textContent = t('Loading…'); }
   return api('/api/skills').then((data) => {
     skillsState = data;
+    skillsLoadError = '';
     syncSkillBaselines(data.entries || [], !!discardDrafts);
     renderSkillList();
-    if (status) { status.textContent = data.entries.length + ' skill(s)'; }
+    if (status) { status.textContent = tf('{n} skill(s)', {n: data.entries.length}); }
     refreshActionBars();
   }).catch((error) => {
+    skillsLoadError = error.message;
     if (status) { status.textContent = error.message; }
     showToast(error.message, 'error');
   });
 }
 
 function skillScopeLabel(scope) {
-  if (scope === 'user') { return 'User'; }
+  if (scope === 'user') { return t('User'); }
   const project = (skillsState.projects || []).find((item) => item.scope === scope);
   return project ? project.name : scope;
 }
@@ -111,8 +119,8 @@ function renderSkillList() {
   const groups = new Map();
   for (const entry of skillsState.entries) {
     const sourceLabel = entry.source === 'agents'
-      ? '.agents (read-only)'
-      : (entry.source === 'system' ? 'system (built-in)' : 'lx');
+      ? t('.agents (read-only)')
+      : (entry.source === 'system' ? t('system (built-in)') : 'lx');
     const key = skillScopeLabel(entry.scope) + ' · ' + sourceLabel;
     if (!groups.has(key)) { groups.set(key, []); }
     groups.get(key).push(entry);
@@ -153,7 +161,7 @@ function renderSkillList() {
   if (skillsState.errors.length > 0) {
     const header = document.createElement('div');
     header.className = 'field-hint';
-    header.textContent = 'Errors';
+    header.textContent = t('Errors');
     list.appendChild(header);
     for (const error of skillsState.errors) {
       const row = document.createElement('div');
@@ -188,7 +196,7 @@ function updateSkillDirtyDots() {
 
 function skillScopeOptions() {
   const projects = (skillsState && skillsState.projects) || [];
-  return [{value: 'user', label: 'User'}].concat(projects.filter((project) => project.trusted).map((project) => ({value: project.scope, label: project.name})));
+  return [{value: 'user', label: t('User')}].concat(projects.filter((project) => project.trusted).map((project) => ({value: project.scope, label: project.name})));
 }
 
 function selectSkill(entry) {
@@ -263,12 +271,15 @@ function showSkillEditor(entry) {
 function applySkillRecordToEditor(record, isNew) {
   document.getElementById('skill-empty').classList.add('hidden');
   document.getElementById('skill-editor').classList.remove('hidden');
-  document.getElementById('skill-legend').textContent = isNew ? 'New skill' : ('Edit ' + record.name);
+  document.getElementById('skill-legend').textContent = isNew ? t('New skill') : tf('Edit {name}', {name: record.name});
   const scopeHost = document.getElementById('skill-scope-host');
   const scopeValue = record.scope || 'user';
-  scopeHost.innerHTML = '';
+  if (scopeHost._selectInstance && typeof scopeHost._selectInstance.destroy === 'function') {
+    scopeHost._selectInstance.destroy();
+  }
+  scopeHost.replaceChildren();
   skillScopeSelect = createSelect(scopeHost, {
-    ariaLabel: 'Scope',
+    ariaLabel: t('Scope'),
     options: skillScopeOptions(),
     value: scopeValue,
     disabled: !isNew,
@@ -400,12 +411,12 @@ async function saveSkill() {
       const scope = skillNewDraft.scope || 'user';
       if (!name) {
         newSkill();
-        throw new Error('skill name is required');
+        throw new Error(t('skill name is required'));
       }
       const duplicate = Array.from(skillBaselines.values()).some((item) => item.editable && item.scope === scope && item.name === name);
       if (duplicate) {
         newSkill();
-        throw new Error('Skill "' + name + '" already exists');
+        throw new Error(tf('Skill "{name}" already exists', {name}));
       }
       try {
         await api(skillPath(name, scope), {
@@ -420,7 +431,7 @@ async function saveSkill() {
       skillNewDraft = null;
     }
 
-    showToast('skill saved', 'ok');
+    showToast(t('skill saved'), 'ok');
     await loadSkills(false);
     if (createdTarget && skillsState && Array.isArray(skillsState.entries)) {
       const saved = skillsState.entries.find((entry) => entry.name === createdTarget.name && entry.scope === createdTarget.scope);
@@ -450,14 +461,14 @@ function deleteSkill() {
     return;
   }
   if (!skillsSelected) { return; }
-  if (!window.confirm('Delete skill "' + skillsSelected.name + '"?')) { return; }
+  if (!window.confirm(tf('Delete skill "{name}"?', {name: skillsSelected.name}))) { return; }
   const deletingPath = selectedSkillPath;
   api(skillPath(skillsSelected.dir || skillsSelected.name, skillsSelected.scope), {method: 'DELETE'}).then(() => {
     if (deletingPath) {
       skillDrafts.delete(deletingPath);
       skillBaselines.delete(deletingPath);
     }
-    showToast('skill deleted', 'ok');
+    showToast(t('skill deleted'), 'ok');
     hideSkillEditor();
     return loadSkills(false);
   }).catch((error) => showToast(error.message, 'error'));
@@ -505,6 +516,25 @@ function toggleSkillEnabled() {
   const enabled = document.getElementById('skill-enabled').checked;
   setSkillEnabled(skillsSelected, enabled);
 }
+
+onWebLangChange(() => {
+  const status = document.getElementById('skills-status');
+  if (!skillsState) {
+    if (status && !skillsLoadError) { status.textContent = t('Loading…'); }
+    return;
+  }
+  if (status && !skillsLoadError) {
+    status.textContent = tf('{n} skill(s)', {n: (skillsState.entries || []).length});
+  }
+  renderSkillList();
+  const editor = document.getElementById('skill-editor');
+  if (editor && !editor.classList.contains('hidden')) {
+    const rec = skillsNew
+      ? (skillNewDraft || Object.assign({}, SKILL_NEW_DEFAULT))
+      : (skillDrafts.get(selectedSkillPath) || skillBaselines.get(selectedSkillPath) || (skillsSelected ? entryToSkillRecord(skillsSelected, null) : null));
+    if (rec) { applySkillRecordToEditor(rec, skillsNew); }
+  }
+});
 
 actionBars.skills = createActionBar('actions-skills', {
   isDirty: skillDirty,

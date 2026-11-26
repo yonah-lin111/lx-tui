@@ -14,11 +14,16 @@ const TITLE_LANGUAGE_OPTIONS = [
   {value: 'ko', label: 'Korean'}
 ];
 
+function titleLanguageOptions() {
+  return TITLE_LANGUAGE_OPTIONS.map((opt) => ({value: opt.value, label: t(opt.label)}));
+}
+
 let modelsDraft = null;      // 全局编辑草稿
 let modelsBaseline = null;   // 最近一次加载/保存的快照（Reset 回填基准）
 let selectedProviderKey = null;
 let activeProviderTab = null; // 'quick' | 'custom'，由 settings_connect.js 初始化
 let selectedPresetId = null;
+let modelsLoadError = null;
 const modelSelects = {};
 
 function suffix() {
@@ -95,7 +100,7 @@ function markModelsDirty() {
 
 function updateModelsStatus() {
   const count = ((modelsDraft && modelsDraft.providers) || []).length;
-  const text = count + ' provider(s)';
+  const text = tf('{count} provider(s)', {count});
   const statusEl = document.getElementById('models-status');
   if (statusEl) {
     statusEl.textContent = text;
@@ -124,6 +129,7 @@ function resetModels() {
 
 function loadModels() {
   return api('/api/models/settings').then((data) => {
+    modelsLoadError = null;
     modelsDraft = snapshotToDraft(data);
     modelsBaseline = JSON.parse(JSON.stringify(modelsDraft));
     // 默认不选中任何 provider：直接显示空状态。
@@ -139,10 +145,11 @@ function loadModels() {
     }
     renderModelsView();
     const revEl = document.getElementById('models-revision');
-    if (revEl) { revEl.textContent = 'revision ' + String(data.revision || '').slice(0, 8); }
+    if (revEl) { revEl.textContent = tf('revision {rev}', {rev: String(data.revision || '').slice(0, 8)}); }
     refreshActionBars();
   }).catch((error) => {
-    const msg = 'Failed to load: ' + error.message;
+    modelsLoadError = error.message;
+    const msg = tf('Failed to load: {msg}', {msg: error.message});
     const statusEl = document.getElementById('models-status');
     if (statusEl) { statusEl.textContent = msg; statusEl.className = 'status error'; }
     const modelStatusEl = document.getElementById('model-settings-status');
@@ -155,7 +162,7 @@ function refreshRevision() {
   return api('/api/models/settings').then((data) => {
     if (modelsDraft) { modelsDraft.revision = data.revision || ''; }
     const revEl = document.getElementById('models-revision');
-    if (revEl) { revEl.textContent = 'revision ' + String(data.revision || '').slice(0, 8); }
+    if (revEl) { revEl.textContent = tf('revision {rev}', {rev: String(data.revision || '').slice(0, 8)}); }
   }).catch((error) => {
     showToast(error.message, 'error');
   });
@@ -205,7 +212,7 @@ function renderProviders() {
       || String(provider.id || '').toLowerCase().includes(query);
   });
   if (providers.length === 0) {
-    list.appendChild(domEl('p', 'nav-empty', query ? 'No matching providers.' : 'No providers configured.'));
+    list.appendChild(domEl('p', 'nav-empty', t(query ? 'No matching providers.' : 'No providers configured.')));
   }
   for (const provider of providers) {
     const dirty = isProviderDirty(provider);
@@ -213,7 +220,11 @@ function renderProviders() {
     row.type = 'button';
     row.dataset.key = provider.key;
     const name = domEl('span', 'nav-name', provider.name || provider.id);
-    const tag = domEl('span', 'tag', provider.type + (provider.apiKey ? '' : ' · no key') + (provider.enabled ? '' : ' · off'));
+    const tag = domEl(
+      'span',
+      'tag',
+      provider.type + (provider.apiKey ? '' : ' · ' + t('no key')) + (provider.enabled ? '' : ' · ' + t('off'))
+    );
     row.appendChild(name);
     row.appendChild(tag);
     row.onclick = () => selectProvider(provider.key);
@@ -231,7 +242,7 @@ function renderEditor() {
   document.getElementById('provider-empty').classList.toggle('hidden', !!provider);
   document.getElementById('provider-editor').classList.toggle('hidden', !provider);
   if (!provider) { return; }
-  document.getElementById('provider-legend').textContent = 'Edit ' + (provider.name || provider.id);
+  document.getElementById('provider-legend').textContent = tf('Edit {name}', {name: provider.name || provider.id});
   document.getElementById('prov-id').value = provider.id;
   document.getElementById('prov-name').value = provider.name;
   document.getElementById('prov-base-url').value = provider.baseUrl;
@@ -241,7 +252,7 @@ function renderEditor() {
   document.getElementById('prov-api-key').type = 'password';
   document.getElementById('prov-key-reveal').classList.remove('revealed');
   document.getElementById('prov-key-reveal').setAttribute('aria-pressed', 'false');
-  document.getElementById('prov-key-reveal').setAttribute('aria-label', 'Show API key');
+  document.getElementById('prov-key-reveal').setAttribute('aria-label', t('Show API key'));
   modelSelects.provType.setValue(provider.type);
   renderModelList();
 }
@@ -260,7 +271,7 @@ function newProvider() {
   hideFetchCandidates();
   const id = 'provider-' + suffix();
   modelsDraft.providers.push({
-    key: id, id: id, type: 'openai-compatible', name: 'New Provider', baseUrl: '',
+    key: id, id: id, type: 'openai-compatible', name: t('New Provider'), baseUrl: '',
     enabled: true, apiKey: '', models: []
   });
   selectedProviderKey = id;
@@ -276,7 +287,7 @@ function duplicateProvider() {
   const copy = JSON.parse(JSON.stringify(provider));
   copy.key = id;
   copy.id = id;
-  copy.name = (provider.name || provider.id) + ' copy';
+  copy.name = tf('{name} copy', {name: provider.name || provider.id});
   copy.apiKey = ''; // 复制项默认需重新输入 Key
   modelsDraft.providers.push(copy);
   selectedProviderKey = id;
@@ -309,15 +320,15 @@ function deleteProvider() {
   modelsDraft.providers = modelsDraft.providers.filter((item) => item.key !== provider.key);
   if (modelsDraft.defaultModel && modelsDraft.defaultModel.provider === provider.id) {
     modelsDraft.defaultModel = null;
-    showToast('Default model cleared', 'info');
+    showToast(t('Default model cleared'), 'info');
   }
   if (modelsDraft.titleSummary && modelsDraft.titleSummary.provider === provider.id) {
     modelsDraft.titleSummary = null;
-    showToast('Title model cleared', 'info');
+    showToast(t('Title model cleared'), 'info');
   }
   if (modelsDraft.recapSummary && modelsDraft.recapSummary.provider === provider.id) {
     modelsDraft.recapSummary = null;
-    showToast('Recap model cleared', 'info');
+    showToast(t('Recap model cleared'), 'info');
   }
   selectedProviderKey = null;
   markModelsDirty();
@@ -327,12 +338,12 @@ function deleteProvider() {
 function renderDefaultModel() {
   if (!modelsDraft) { return; }
   // Custom 与快捷连接共用同一份选项；快捷连接附 `(Quick Connect)` 标识。
-  const options = [{value: '', label: '(none)'}].concat(defaultModelOptions());
+  const options = [{value: '', label: t('(none)')}].concat(defaultModelOptions());
   let value = modelsDraft.defaultModel ? modelsDraft.defaultModel.provider + '\u0000' + modelsDraft.defaultModel.model : '';
   if (value && !options.some((option) => option.value === value)) {
     modelsDraft.defaultModel = null;
     value = '';
-    showToast('Default model cleared (its model was renamed or removed)', 'info');
+    showToast(t('Default model cleared (its model was renamed or removed)'), 'info');
   }
   if (modelSelects.defaultModel) {
     modelSelects.defaultModel.setOptions(options, value);
@@ -341,7 +352,7 @@ function renderDefaultModel() {
   if (titleValue && !options.some((option) => option.value === titleValue)) {
     modelsDraft.titleSummary = null;
     titleValue = '';
-    showToast('Title model cleared (its model was renamed or removed)', 'info');
+    showToast(t('Title model cleared (its model was renamed or removed)'), 'info');
   }
   if (modelSelects.titleModel) {
     modelSelects.titleModel.setOptions(options, titleValue);
@@ -350,7 +361,7 @@ function renderDefaultModel() {
   if (recapValue && !options.some((option) => option.value === recapValue)) {
     modelsDraft.recapSummary = null;
     recapValue = '';
-    showToast('Recap model cleared (its model was renamed or removed)', 'info');
+    showToast(t('Recap model cleared (its model was renamed or removed)'), 'info');
   }
   if (modelSelects.recapModel) {
     modelSelects.recapModel.setOptions(options, recapValue);
@@ -361,7 +372,7 @@ function renderDefaultModel() {
   }
   if (modelSelects.titleLanguage) {
     const lang = modelsDraft.titleLanguage || 'auto';
-    modelSelects.titleLanguage.setOptions(TITLE_LANGUAGE_OPTIONS, lang);
+    modelSelects.titleLanguage.setOptions(titleLanguageOptions(), lang);
   }
 }
 
@@ -371,22 +382,22 @@ function buildPayload() {
   for (const provider of modelsDraft.providers) {
     try {
       const id = (provider.id || '').trim();
-      if (!id) { throw new Error('Provider ID is required'); }
-      if (seenProviders.has(id)) { throw new Error('Duplicate provider ID: ' + id); }
+      if (!id) { throw new Error(t('Provider ID is required')); }
+      if (seenProviders.has(id)) { throw new Error(tf('Duplicate provider ID: {id}', {id})); }
       seenProviders.add(id);
       const baseUrl = (provider.baseUrl || '').trim();
-      if (!baseUrl) { throw new Error('Base URL is required for provider ' + id); }
+      if (!baseUrl) { throw new Error(tf('Base URL is required for provider {id}', {id})); }
       const seenModels = new Set();
       const models = [];
       for (const model of provider.models) {
         const modelId = (model.id || '').trim();
         if (!modelId) { continue; }
-        if (seenModels.has(modelId)) { throw new Error('Duplicate model ID ' + modelId + ' on provider ' + id); }
+        if (seenModels.has(modelId)) { throw new Error(tf('Duplicate model ID {model} on provider {provider}', {model: modelId, provider: id})); }
         seenModels.add(modelId);
         const variants = buildVariants(model);
         const variant = model.variant || null;
         if (variant && !Object.prototype.hasOwnProperty.call(variants, variant)) {
-          throw new Error('Default thinking variant ' + variant + ' is missing on model ' + modelId);
+          throw new Error(tf('Default thinking variant {variant} is missing on model {model}', {variant, model: modelId}));
         }
         models.push({
           id: modelId,
@@ -467,12 +478,12 @@ async function saveModels() {
       }
       await api('/api/models/settings', {method: 'PUT', body: JSON.stringify(payload)});
     }
-    showToast('Saved', 'ok');
+    showToast(t('Saved'), 'ok');
     await loadModels();
   } catch (error) {
     // 409：磁盘配置已被别处改动。只刷新 revision，保留草稿，再点一次即覆盖。
     if (error.status === 409) {
-      showToast('Configuration changed elsewhere; revision refreshed — click Save again', 'error');
+      showToast(t('Configuration changed elsewhere; revision refreshed — click Save again'), 'error');
       await refreshRevision();
       throw error;
     }
@@ -493,7 +504,7 @@ function fetchModels() {
   // 快捷连接预设总是带 providerId：OAuth 连接的 Key 不在页面上，需由后端物化。
   if (activeProviderTab === 'quick' || provider.apiKey) { body.providerId = provider.key; }
   api('/api/models/fetch', {method: 'POST', body: JSON.stringify(body)}).then((result) => {
-    showToast(result.models.length + ' model(s) found', 'ok');
+    showToast(tf('{count} model(s) found', {count: result.models.length}), 'ok');
     renderFetchCandidates(result.models);
   }).catch((error) => {
     showToast(error.message, 'error');
@@ -503,7 +514,7 @@ function fetchModels() {
 
 function initModelsView() {
   modelSelects.provType = createSelect(document.getElementById('prov-type-host'), {
-    ariaLabel: 'Provider transport type',
+    ariaLabel: t('Provider transport type'),
     value: 'openai-compatible',
     options: [
       {value: 'openai', label: 'openai'},
@@ -519,10 +530,10 @@ function initModelsView() {
     }
   });
   modelSelects.defaultModel = createSelect(document.getElementById('default-model-host'), {
-    ariaLabel: 'Default model',
-    placeholder: '(none)',
+    ariaLabel: t('Default model'),
+    placeholder: t('(none)'),
     value: '',
-    options: [{value: '', label: '(none)'}],
+    options: [{value: '', label: t('(none)')}],
     onChange: (value) => {
       if (!modelsDraft) { return; }
       if (!value) {
@@ -536,10 +547,10 @@ function initModelsView() {
     }
   });
   modelSelects.titleModel = createSelect(document.getElementById('title-model-host'), {
-    ariaLabel: 'Title model',
-    placeholder: '(none)',
+    ariaLabel: t('Title model'),
+    placeholder: t('(none)'),
     value: '',
-    options: [{value: '', label: '(none)'}],
+    options: [{value: '', label: t('(none)')}],
     onChange: (value) => {
       if (!modelsDraft) { return; }
       if (!value) {
@@ -553,10 +564,10 @@ function initModelsView() {
     }
   });
   modelSelects.recapModel = createSelect(document.getElementById('recap-model-host'), {
-    ariaLabel: 'Recap model',
-    placeholder: '(none)',
+    ariaLabel: t('Recap model'),
+    placeholder: t('(none)'),
     value: '',
-    options: [{value: '', label: '(none)'}],
+    options: [{value: '', label: t('(none)')}],
     onChange: (value) => {
       if (!modelsDraft) { return; }
       if (!value) {
@@ -578,15 +589,53 @@ function initModelsView() {
     };
   }
   modelSelects.titleLanguage = createSelect(document.getElementById('title-language-host'), {
-    ariaLabel: 'Title language',
+    ariaLabel: t('Title language'),
     value: 'auto',
-    options: TITLE_LANGUAGE_OPTIONS,
+    options: titleLanguageOptions(),
     onChange: (value) => {
       if (!modelsDraft) { return; }
       modelsDraft.titleLanguage = value || 'auto';
       markModelsDirty();
     }
   });
+}
+
+function refreshModelI18n() {
+  if (modelSelects.provType) { modelSelects.provType.setAriaLabel(t('Provider transport type')); }
+  if (modelSelects.defaultModel) { modelSelects.defaultModel.setAriaLabel(t('Default model')); }
+  if (modelSelects.titleModel) { modelSelects.titleModel.setAriaLabel(t('Title model')); }
+  if (modelSelects.recapModel) { modelSelects.recapModel.setAriaLabel(t('Recap model')); }
+  if (modelSelects.titleLanguage) {
+    modelSelects.titleLanguage.setAriaLabel(t('Title language'));
+    modelSelects.titleLanguage.setOptions(
+      titleLanguageOptions(),
+      modelsDraft ? (modelsDraft.titleLanguage || 'auto') : 'auto'
+    );
+  }
+  if (!modelsDraft) {
+    const emptyOpt = [{value: '', label: t('(none)')}];
+    if (modelSelects.defaultModel) { modelSelects.defaultModel.setOptions(emptyOpt, ''); }
+    if (modelSelects.titleModel) { modelSelects.titleModel.setOptions(emptyOpt, ''); }
+    if (modelSelects.recapModel) { modelSelects.recapModel.setOptions(emptyOpt, ''); }
+    const msg = modelsLoadError !== null
+      ? tf('Failed to load: {msg}', {msg: modelsLoadError})
+      : t('Loading…');
+    const statusEl = document.getElementById('models-status');
+    if (statusEl) { statusEl.textContent = msg; }
+    const modelStatusEl = document.getElementById('model-settings-status');
+    if (modelStatusEl) { modelStatusEl.textContent = msg; }
+    if (typeof renderProviders === 'function') { renderProviders(); }
+  } else {
+    renderModelsView();
+    const revEl = document.getElementById('models-revision');
+    if (revEl && revEl.textContent) {
+      revEl.textContent = tf('revision {rev}', {rev: String(modelsDraft.revision || '').slice(0, 8)});
+    }
+    if (typeof refreshFetchCandidatesI18n === 'function') { refreshFetchCandidatesI18n(); }
+  }
+  if (typeof presetOAuth !== 'undefined' && presetOAuth && typeof renderPresetOAuthPending === 'function') {
+    renderPresetOAuthPending();
+  }
 }
 
 // 顶部操作条复用 settings.js 的 createActionBar（脏状态显示 "Unsaved changes"）。

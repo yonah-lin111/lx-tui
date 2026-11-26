@@ -40,7 +40,8 @@ function svgEl(tag, attrs, text) {
 function formatNumber(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) { return '0'; }
-  return Math.round(num).toLocaleString('en-US');
+  const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+  return Math.round(num).toLocaleString(locale);
 }
 
 function formatCompact(value) {
@@ -267,7 +268,7 @@ function hideChartTooltip() {
 function renderEmptyChart(host, message) {
   hideChartTooltip();
   host.replaceChildren();
-  host.appendChild(domEl('div', 'chart-empty', message || 'No usage data in the selected range.'));
+  host.appendChild(domEl('div', 'chart-empty', message || t('No usage data in the selected range.')));
 }
 
 // ===== Chart 1: Token & Cost Trend (双 Y 轴 4 层堆叠面积 + Cost 虚线折线) =====
@@ -442,12 +443,12 @@ function renderTrendChart(host, series, granularity) {
       crosshair.setAttribute('x2', String(cx));
       crosshair.setAttribute('visibility', 'visible');
       showChartTooltip(evt, d.raw.date, [
-        {label: 'Fresh Input', value: formatNumber(d.fresh), color: CHART_COLORS.freshInput},
-        {label: 'Cache Read', value: formatNumber(d.cacheRead), color: CHART_COLORS.cacheRead},
-        {label: 'Cache Write', value: formatNumber(d.cacheWrite), color: CHART_COLORS.cacheWrite},
-        {label: 'Output', value: formatNumber(d.output), color: CHART_COLORS.output},
-        {label: 'Total Tokens', value: formatNumber(d.totalTokens)},
-        {label: 'Cost', value: formatUsd(d.cost), color: CHART_COLORS.cost}
+        {label: t('Fresh Input'), value: formatNumber(d.fresh), color: CHART_COLORS.freshInput},
+        {label: t('Cache Read'), value: formatNumber(d.cacheRead), color: CHART_COLORS.cacheRead},
+        {label: t('Cache Write'), value: formatNumber(d.cacheWrite), color: CHART_COLORS.cacheWrite},
+        {label: t('Output'), value: formatNumber(d.output), color: CHART_COLORS.output},
+        {label: t('Total Tokens'), value: formatNumber(d.totalTokens)},
+        {label: t('Cost'), value: formatUsd(d.cost), color: CHART_COLORS.cost}
       ]);
     });
     hit.addEventListener('mouseleave', () => {
@@ -534,8 +535,8 @@ function renderRequestsChart(host, series, granularity) {
     hit.addEventListener('mousemove', (evt) => {
       bar.setAttribute('opacity', '0.82');
       showChartTooltip(evt, p.date, [
-        {label: 'Requests', value: formatNumber(reqs), color: CHART_COLORS.requests},
-        {label: 'Tokens', value: formatNumber((p.inputTokens || 0) + (p.outputTokens || 0))}
+        {label: t('Requests'), value: formatNumber(reqs), color: CHART_COLORS.requests},
+        {label: t('Tokens'), value: formatNumber((p.inputTokens || 0) + (p.outputTokens || 0))}
       ]);
     });
     hit.addEventListener('mouseleave', () => {
@@ -559,7 +560,7 @@ function renderModelDistributionChart(host, models, subtitleEl) {
   );
   const hasPricing = visible.some((m) => m.totalCostUsd !== null && m.totalCostUsd !== undefined && Number(m.totalCostUsd) > 0);
   if (subEl) {
-    subEl.textContent = hasPricing ? 'Top 8 by cost (USD)' : 'No pricing configured — showing token volume';
+    subEl.textContent = hasPricing ? t('Top 8 by cost (USD)') : t('No pricing configured — showing token volume');
   }
   if (!visible.length) {
     renderEmptyChart(host);
@@ -595,7 +596,7 @@ function renderModelDistributionChart(host, models, subtitleEl) {
     const val = hasPricing ? Number(m.totalCostUsd || 0) : Number(m.totalTokens || 0);
     const cy = padT + (idx + 0.5) * rowH;
     const bw = Math.max(2, (val / maxVal) * plotW);
-    const nameText = String(m.model || 'unknown');
+    const nameText = m.model ? String(m.model) : t('unknown');
     const shortName = nameText.length > 17 ? nameText.slice(0, 16) + '…' : nameText;
 
     svg.appendChild(svgEl('text', {
@@ -622,10 +623,10 @@ function renderModelDistributionChart(host, models, subtitleEl) {
     hit.addEventListener('mousemove', (evt) => {
       bar.setAttribute('opacity', '0.82');
       showChartTooltip(evt, nameText, [
-        {label: 'Requests', value: formatNumber(m.requestCount)},
-        {label: 'Total Tokens', value: formatNumber(m.totalTokens), color: CHART_COLORS.freshInput},
-        {label: 'Cost', value: formatUsd(m.totalCostUsd), color: CHART_COLORS.cost},
-        {label: 'Avg Cost / Req', value: formatUsd(m.avgCostPerRequestUsd)}
+        {label: t('Requests'), value: formatNumber(m.requestCount)},
+        {label: t('Total Tokens'), value: formatNumber(m.totalTokens), color: CHART_COLORS.freshInput},
+        {label: t('Cost'), value: formatUsd(m.totalCostUsd), color: CHART_COLORS.cost},
+        {label: t('Avg Cost / Req'), value: formatUsd(m.avgCostPerRequestUsd)}
       ]);
     });
     hit.addEventListener('mouseleave', () => {
@@ -732,14 +733,14 @@ function renderProviderDistributionChart(host, providers, subtitleEl) {
   const subEl = subtitleEl || document.getElementById('chart-providers-subtitle');
   const list = (Array.isArray(providers) ? providers : []).filter((p) => Number(p.requestCount || 0) > 0);
   if (!list.length) {
-    if (subEl) { subEl.textContent = 'Top 8 by cost (USD)'; }
+    if (subEl) { subEl.textContent = t('Top 8 by cost (USD)'); }
     renderEmptyChart(host);
     return;
   }
 
   const hasPricing = list.some((p) => p.totalCostUsd !== null && p.totalCostUsd !== undefined && Number(p.totalCostUsd) > 0);
   if (subEl) {
-    subEl.textContent = hasPricing ? 'Top 8 by cost (USD)' : 'No pricing configured — showing token volume';
+    subEl.textContent = hasPricing ? t('Top 8 by cost (USD)') : t('No pricing configured — showing token volume');
   }
 
   const sorted = list.slice().sort((a, b) => {
@@ -760,16 +761,16 @@ function renderProviderDistributionChart(host, providers, subtitleEl) {
     const share = (metricVal / totalMetric) * 100;
     const color = PROVIDER_PALETTE[idx % PROVIDER_PALETTE.length];
     return {
-      name: String(p.provider || 'unknown'),
+      name: p.provider ? String(p.provider) : t('unknown'),
       value: metricVal,
       color: color,
       legendRight: (hasPricing ? formatUsd(metricVal) : formatCompact(metricVal)) + ' (' + formatPercent(share, 1) + ')',
       tooltipRows: [
-        {label: 'Cost', value: formatUsd(p.totalCostUsd), color: color},
-        {label: 'Total Tokens', value: formatNumber(p.totalTokens)},
-        {label: 'Requests', value: formatNumber(p.requestCount)},
-        {label: 'Success Rate', value: formatPercent(p.successRate)},
-        {label: 'Avg Duration', value: formatDuration(p.avgDurationMs)}
+        {label: t('Cost'), value: formatUsd(p.totalCostUsd), color: color},
+        {label: t('Total Tokens'), value: formatNumber(p.totalTokens)},
+        {label: t('Requests'), value: formatNumber(p.requestCount)},
+        {label: t('Success Rate'), value: formatPercent(p.successRate)},
+        {label: t('Avg Duration'), value: formatDuration(p.avgDurationMs)}
       ]
     };
   });
@@ -778,7 +779,7 @@ function renderProviderDistributionChart(host, providers, subtitleEl) {
     host,
     slices,
     hasPricing ? formatUsd(totalMetric) : formatCompact(totalMetric),
-    hasPricing ? 'total cost' : 'tokens'
+    hasPricing ? t('total cost') : t('tokens')
   );
 }
 
@@ -801,10 +802,10 @@ function renderTokenCompositionChart(host, summary) {
   }
 
   const rawItems = [
-    {name: 'Fresh Input', value: fresh, color: CHART_COLORS.freshInput},
-    {name: 'Output', value: output, color: CHART_COLORS.output},
-    {name: 'Cache Read', value: cacheRead, color: CHART_COLORS.cacheRead},
-    {name: 'Cache Write', value: cacheWrite, color: CHART_COLORS.cacheWrite}
+    {name: t('Fresh Input'), value: fresh, color: CHART_COLORS.freshInput},
+    {name: t('Output'), value: output, color: CHART_COLORS.output},
+    {name: t('Cache Read'), value: cacheRead, color: CHART_COLORS.cacheRead},
+    {name: t('Cache Write'), value: cacheWrite, color: CHART_COLORS.cacheWrite}
   ];
   const slices = rawItems.map((item) => {
     const share = (item.value / total) * 100;
@@ -814,11 +815,11 @@ function renderTokenCompositionChart(host, summary) {
       color: item.color,
       legendRight: formatCompact(item.value) + ' (' + formatPercent(share, 1) + ')',
       tooltipRows: [
-        {label: 'Tokens', value: formatNumber(item.value), color: item.color},
-        {label: 'Share', value: formatPercent(share, 1)}
+        {label: t('Tokens'), value: formatNumber(item.value), color: item.color},
+        {label: t('Share'), value: formatPercent(share, 1)}
       ]
     };
   });
 
-  renderDonutWithLegend(host, slices, formatCompact(total), 'tokens');
+  renderDonutWithLegend(host, slices, formatCompact(total), t('tokens'));
 }

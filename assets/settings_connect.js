@@ -40,6 +40,23 @@ function draftPresetSnapshot(preset) {
   };
 }
 
+function formatConnectionLabel(label) {
+  if (!label || label === 'Not connected') { return t('Not connected'); }
+  if (label === 'Connected · API key' || label === 'Connected · OAuth') { return t(label); }
+  if (label.startsWith('Connected · $')) {
+    return tf('Connected · {env}', {env: label.slice('Connected · '.length)});
+  }
+  return t(label);
+}
+
+function formatOAuthInstructions(text) {
+  if (!text) { return t('Continue in your browser.'); }
+  if (text.startsWith('Enter code: ')) {
+    return tf('Enter code: {code}', {code: text.slice('Enter code: '.length)});
+  }
+  return t(text);
+}
+
 // 只刷新 quickConnect 快照（不重放 Custom 草稿）：Disconnect / OAuth / 预设保存
 // 完成后调用，避免全量 loadModels() 冲掉用户在 Custom Tab 未保存的修改。
 async function refreshQuickConnectState(targetIds) {
@@ -71,7 +88,7 @@ async function refreshQuickConnectState(targetIds) {
     }
   }
   const revEl = document.getElementById('models-revision');
-  if (revEl) { revEl.textContent = 'revision ' + String(data.revision || '').slice(0, 8); }
+  if (revEl) { revEl.textContent = tf('revision {rev}', {rev: String(data.revision || '').slice(0, 8)}); }
   renderProviders();
   renderEditor();
   renderDefaultModel();
@@ -125,7 +142,7 @@ function renderPresetList() {
     return String(left.name || left.id).localeCompare(String(right.name || right.id), undefined, {sensitivity: 'base'});
   });
   if (items.length === 0) {
-    list.appendChild(domEl('p', 'nav-empty', 'No matching providers.'));
+    list.appendChild(domEl('p', 'nav-empty', t('No matching providers.')));
     return;
   }
   for (const preset of items) {
@@ -133,7 +150,7 @@ function renderPresetList() {
     row.type = 'button';
     row.dataset.key = preset.id;
     row.appendChild(domEl('span', 'nav-name', preset.name || preset.id));
-    const status = domEl('span', 'nav-status' + (preset.connected ? ' connected' : ''), preset.connectionLabel || 'Not connected');
+    const status = domEl('span', 'nav-status' + (preset.connected ? ' connected' : ''), formatConnectionLabel(preset.connectionLabel));
     row.appendChild(status);
     row.onclick = () => selectPreset(preset.id);
     list.appendChild(row);
@@ -161,13 +178,13 @@ function presetMethodsSummary(preset) {
   const labels = [];
   const oauth = presetMethods(preset, 'oauth');
   if (oauth.length) {
-    labels.push('Sign-in: ' + oauth.map((method) => method.label).join(', '));
+    labels.push(tf('Sign-in: {methods}', {methods: oauth.map((method) => t(method.label)).join(', ')}));
   }
-  if (presetMethods(preset, 'apiKey').length) { labels.push('API key'); }
+  if (presetMethods(preset, 'apiKey').length) { labels.push(t('API key')); }
   if ((preset.envVars || []).length) {
-    labels.push('Env: ' + preset.envVars.map((name) => '$' + name).join(', '));
+    labels.push(tf('Env: {vars}', {vars: preset.envVars.map((name) => '$' + name).join(', ')}));
   }
-  return labels.join(' · ') || 'API key';
+  return labels.join(' · ') || t('API key');
 }
 
 function presetHasForm(preset) {
@@ -195,17 +212,18 @@ function renderPresetFormFields(preset) {
 
 function presetField(preset, field, answers) {
   const wrap = domEl('div');
-  wrap.appendChild(domEl('label', null, field.label + (field.required ? ' *' : '')));
+  const labelText = t(field.label);
+  wrap.appendChild(domEl('label', null, labelText + (field.required ? ' *' : '')));
   const options = Array.isArray(field.options) ? field.options : [];
   if (options.length) {
     const selectHost = domEl('div', 'select-host');
     wrap.appendChild(selectHost);
     createSelect(selectHost, {
-      ariaLabel: field.label,
+      ariaLabel: labelText,
       value: answers[field.key] || '',
-      options: [{value: '', label: field.placeholder || '(select)'}].concat(options.map((option) => ({
+      options: [{value: '', label: field.placeholder ? t(field.placeholder) : t('(select)')}].concat(options.map((option) => ({
         value: option.value,
-        label: option.label + (option.description ? ' — ' + option.description : '')
+        label: t(option.label) + (option.description ? ' — ' + t(option.description) : '')
       }))),
       onChange: (value) => {
         answers[field.key] = value;
@@ -218,7 +236,7 @@ function presetField(preset, field, answers) {
   const input = document.createElement('input');
   input.type = 'text';
   input.value = answers[field.key] || '';
-  input.placeholder = field.placeholder || '';
+  input.placeholder = field.placeholder ? t(field.placeholder) : '';
   input.oninput = () => { answers[field.key] = input.value; markModelsDirty(); };
   wrap.appendChild(input);
   return wrap;
@@ -237,9 +255,9 @@ function renderPresetEditor() {
   if (!preset) { return; }
   document.getElementById('provider-legend').textContent = preset.name || preset.id;
   const status = document.getElementById('preset-status-badge');
-  status.textContent = preset.connectionLabel || 'Not connected';
+  status.textContent = formatConnectionLabel(preset.connectionLabel);
   status.classList.toggle('connected', !!preset.connected);
-  document.getElementById('preset-banner-desc').textContent = preset.note || 'Built-in quick connect preset.';
+  document.getElementById('preset-banner-desc').textContent = preset.note ? t(preset.note) : t('Built-in quick connect preset.');
   document.getElementById('preset-banner-methods').textContent = presetMethodsSummary(preset);
   const nameInput = document.getElementById('prov-name');
   nameInput.value = preset.name;
@@ -251,7 +269,7 @@ function renderPresetEditor() {
   document.getElementById('prov-api-key').type = 'password';
   document.getElementById('prov-key-reveal').classList.remove('revealed');
   document.getElementById('prov-key-reveal').setAttribute('aria-pressed', 'false');
-  document.getElementById('prov-key-reveal').setAttribute('aria-label', 'Show API key');
+  document.getElementById('prov-key-reveal').setAttribute('aria-label', t('Show API key'));
   const typeButton = document.querySelector('#prov-type-host .select-button');
   if (typeButton) { typeButton.disabled = true; }
   modelSelects.provType.setValue(preset.type);
@@ -277,7 +295,7 @@ function renderPresetOAuth(preset) {
   const host = document.getElementById('preset-oauth-methods');
   while (host.firstChild) { host.removeChild(host.firstChild); }
   for (const method of presetMethods(preset, 'oauth')) {
-    const button = domEl('button', 'primary', 'Sign in with ' + (method.label || 'OAuth'));
+    const button = domEl('button', 'primary', tf('Sign in with {name}', {name: method.label ? t(method.label) : 'OAuth'}));
     button.type = 'button';
     button.onclick = () => startPresetOAuth(method.id);
     host.appendChild(button);
@@ -287,15 +305,17 @@ function renderPresetOAuth(preset) {
 
 function renderPresetOAuthPending() {
   const box = document.getElementById('preset-oauth-pending');
+  const prevInput = box.querySelector('.preset-oauth-inline input');
+  const prevCode = prevInput ? prevInput.value : '';
   while (box.firstChild) { box.removeChild(box.firstChild); }
   if (!presetOAuth) {
     box.classList.add('hidden');
     return;
   }
   box.classList.remove('hidden');
-  box.appendChild(domEl('div', null, presetOAuth.instructions || 'Continue in your browser.'));
+  box.appendChild(domEl('div', null, formatOAuthInstructions(presetOAuth.instructions)));
   const row = domEl('div', 'preset-oauth-row');
-  const open = domEl('button', 'ghost', 'Open Browser');
+  const open = domEl('button', 'ghost', t('Open Browser'));
   open.type = 'button';
   open.onclick = () => {
     if (presetOAuth && presetOAuth.url) {
@@ -305,16 +325,16 @@ function renderPresetOAuthPending() {
   row.appendChild(open);
   if (presetOAuth.userCode) {
     row.appendChild(domEl('span', 'preset-oauth-code', presetOAuth.userCode));
-    const copyCode = domEl('button', 'ghost', 'Copy Code');
+    const copyCode = domEl('button', 'ghost', t('Copy Code'));
     copyCode.type = 'button';
     copyCode.onclick = () => copyPresetOAuth(presetOAuth.userCode);
     row.appendChild(copyCode);
   }
-  const copyLink = domEl('button', 'ghost', 'Copy Link');
+  const copyLink = domEl('button', 'ghost', t('Copy Link'));
   copyLink.type = 'button';
   copyLink.onclick = () => copyPresetOAuth(presetOAuth.url);
   row.appendChild(copyLink);
-  const cancel = domEl('button', 'danger', 'Cancel');
+  const cancel = domEl('button', 'danger', t('Cancel'));
   cancel.type = 'button';
   cancel.onclick = () => cancelPresetOAuth();
   row.appendChild(cancel);
@@ -323,9 +343,10 @@ function renderPresetOAuthPending() {
     const inline = domEl('div', 'preset-oauth-inline');
     const input = document.createElement('input');
     input.type = 'text';
-    input.placeholder = 'Paste authorization code';
+    input.placeholder = t('Paste authorization code');
+    input.value = prevCode;
     inline.appendChild(input);
-    const submit = domEl('button', 'primary', 'Submit Code');
+    const submit = domEl('button', 'primary', t('Submit Code'));
     submit.type = 'button';
     submit.onclick = () => submitPresetOAuthCode(input.value);
     inline.appendChild(submit);
@@ -381,17 +402,17 @@ function pollPresetOAuth() {
     if (data.status === 'complete') {
       const preset = currentPreset();
       const targetId = preset ? preset.id : null;
-      const name = preset ? (preset.name || preset.id) : 'provider';
+      const name = preset ? (preset.name || preset.id) : t('provider');
       stopPresetOAuthPolling();
       presetOAuth = null;
       renderPresetOAuthPending();
-      showToast('Connected ' + name, 'ok');
+      showToast(tf('Connected {name}', {name}), 'ok');
       refreshQuickConnectState(targetId).catch((error) => showToast(error.message, 'error'));
     } else if (data.status === 'failed') {
       stopPresetOAuthPolling();
       presetOAuth = null;
       renderPresetOAuthPending();
-      showToast(data.error || 'OAuth sign-in failed', 'error');
+      showToast(data.error || t('OAuth sign-in failed'), 'error');
     }
   }).catch((err) => {
     if (!presetOAuth || presetOAuth.attemptId !== attemptId) { return; }
@@ -401,7 +422,7 @@ function pollPresetOAuth() {
       stopPresetOAuthPolling();
       presetOAuth = null;
       renderPresetOAuthPending();
-      showToast((err && err.message) || 'Authorization session expired', 'error');
+      showToast((err && err.message) || t('Authorization session expired'), 'error');
     }
   });
 }
@@ -413,7 +434,7 @@ function dismissPresetOAuth(notify) {
   presetOAuth = null;
   renderPresetOAuthPending();
   api('/api/models/connect/oauth?attemptId=' + encodeURIComponent(attemptId), {method: 'DELETE'}).catch(() => {});
-  if (notify) { showToast('Sign-in cancelled', 'info'); }
+  if (notify) { showToast(t('Sign-in cancelled'), 'info'); }
 }
 
 function cancelPresetOAuth() {
@@ -424,12 +445,12 @@ function submitPresetOAuthCode(value) {
   if (!presetOAuth) { return; }
   const code = String(value || '').trim();
   if (!code) {
-    showToast('Authorization code is required', 'error');
+    showToast(t('Authorization code is required'), 'error');
     return;
   }
   const body = {attemptId: presetOAuth.attemptId, code: code};
   api('/api/models/connect/oauth/complete', {method: 'POST', body: JSON.stringify(body)})
-    .then(() => showToast('Code submitted', 'ok'))
+    .then(() => showToast(t('Code submitted'), 'ok'))
     .catch((error) => showToast(error.message, 'error'));
 }
 
@@ -437,10 +458,10 @@ function copyPresetOAuth(text) {
   if (!text) { return; }
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text)
-      .then(() => showToast('Copied', 'ok'))
-      .catch(() => showToast('Copy failed', 'error'));
+      .then(() => showToast(t('Copied'), 'ok'))
+      .catch(() => showToast(t('Copy failed'), 'error'));
   } else {
-    showToast('Clipboard unavailable', 'error');
+    showToast(t('Clipboard unavailable'), 'error');
   }
 }
 
@@ -454,7 +475,7 @@ function resetPresetProvider() {
   preset.models = JSON.parse(JSON.stringify(preset.defaultModels || []));
   markModelsDirty();
   renderModelsView();
-  showToast('Reset to preset defaults (save to apply)', 'info');
+  showToast(t('Reset to preset defaults (save to apply)'), 'info');
 }
 
 function disconnectPresetProvider() {
@@ -465,7 +486,7 @@ function disconnectPresetProvider() {
     method: 'POST',
     body: JSON.stringify({providerId: preset.id})
   }).then(() => {
-    showToast('Disconnected ' + (preset.name || preset.id), 'ok');
+    showToast(tf('Disconnected {name}', {name: preset.name || preset.id}), 'ok');
     return refreshQuickConnectState(preset.id);
   }).catch((error) => showToast(error.message, 'error'));
 }
@@ -490,12 +511,12 @@ function buildPresetModels(preset) {
   for (const model of preset.models) {
     const id = (model.id || '').trim();
     if (!id) { continue; }
-    if (seen.has(id)) { throw new Error('Duplicate model ID ' + id + ' on preset ' + preset.id); }
+    if (seen.has(id)) { throw new Error(tf('Duplicate model ID {model} on preset {preset}', {model: id, preset: preset.id})); }
     seen.add(id);
     const variants = buildVariants(model);
     const variant = model.variant || null;
     if (variant && !Object.prototype.hasOwnProperty.call(variants, variant)) {
-      throw new Error('Default thinking variant ' + variant + ' is missing on model ' + id);
+      throw new Error(tf('Default thinking variant {variant} is missing on model {model}', {variant, model: id}));
     }
     models.push({
       id: id,
@@ -549,7 +570,7 @@ function defaultModelOptions() {
     for (const model of preset.models) {
       options.push({
         value: preset.id + '\u0000' + model.id,
-        label: (preset.name || preset.id) + ' / ' + (model.name || model.id) + ' (Quick Connect)'
+        label: (preset.name || preset.id) + ' / ' + (model.name || model.id) + ' ' + t('(Quick Connect)')
       });
     }
   }
@@ -579,7 +600,7 @@ function initProviderFields() {
     keyInput.type = show ? 'text' : 'password';
     reveal.classList.toggle('revealed', show);
     reveal.setAttribute('aria-pressed', show ? 'true' : 'false');
-    reveal.setAttribute('aria-label', show ? 'Hide API key' : 'Show API key');
+    reveal.setAttribute('aria-label', t(show ? 'Hide API key' : 'Show API key'));
     keyInput.focus();
   });
   document.getElementById('prov-name').addEventListener('input', (event) => {
@@ -612,15 +633,15 @@ function initProviderFields() {
     // 关掉默认模型或标题模型所属 provider 时清空对应选择，避免后端校验 422。
     if (!provider.enabled && modelsDraft.defaultModel && modelsDraft.defaultModel.provider === provider.id) {
       modelsDraft.defaultModel = null;
-      showToast('Default model cleared (its provider was turned off)', 'info');
+      showToast(t('Default model cleared (its provider was turned off)'), 'info');
     }
     if (!provider.enabled && modelsDraft.titleSummary && modelsDraft.titleSummary.provider === provider.id) {
       modelsDraft.titleSummary = null;
-      showToast('Title model cleared (its provider was turned off)', 'info');
+      showToast(t('Title model cleared (its provider was turned off)'), 'info');
     }
     if (!provider.enabled && modelsDraft.recapSummary && modelsDraft.recapSummary.provider === provider.id) {
       modelsDraft.recapSummary = null;
-      showToast('Recap model cleared (its provider was turned off)', 'info');
+      showToast(t('Recap model cleared (its provider was turned off)'), 'info');
     }
     markModelsDirty();
     renderProviders();

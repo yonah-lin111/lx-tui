@@ -49,7 +49,8 @@ function todoSvgEl(tag, attrs, text) {
 function todoChartNumber(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) { return '0'; }
-  return Math.round(num).toLocaleString('en-US');
+  const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+  return Math.round(num).toLocaleString(locale);
 }
 
 function todoChartPercent(value, digits) {
@@ -109,27 +110,36 @@ function todoChartMonday(date) {
 // ===== 桶标签与粒度 =====
 
 function todoChartMonthDay(date) {
+  if (getWebLang() === 'zh') {
+    return date.toLocaleDateString('zh-CN', {month: 'short', day: 'numeric'});
+  }
   return TODO_CHART_MONTHS[date.getMonth()] + ' ' + date.getDate();
 }
 
 function todoChartLongDate(date) {
+  if (getWebLang() === 'zh') {
+    return date.toLocaleDateString('zh-CN', {year: 'numeric', month: 'short', day: 'numeric'});
+  }
   return TODO_CHART_MONTHS[date.getMonth()] + ' ' + date.getDate() + ', ' + date.getFullYear();
 }
 
 function todoChartBucketLabel(bucketStart, granularity) {
+  const isZh = getWebLang() === 'zh';
   if (granularity === 'monthly') {
+    if (isZh) {
+      return bucketStart.toLocaleDateString('zh-CN', {year: 'numeric', month: 'short'});
+    }
     return TODO_CHART_MONTHS[bucketStart.getMonth()] + ' ' + bucketStart.getFullYear();
   }
   if (granularity === 'weekly') {
     const bucketEnd = todoChartAddDays(bucketStart, 6);
     if (bucketStart.getFullYear() !== bucketEnd.getFullYear()) {
-      return todoChartMonthDay(bucketStart) + ', ' + bucketStart.getFullYear() +
-        ' – ' + todoChartMonthDay(bucketEnd) + ', ' + bucketEnd.getFullYear();
+      return todoChartLongDate(bucketStart) + ' – ' + todoChartLongDate(bucketEnd);
     }
     if (bucketStart.getMonth() !== bucketEnd.getMonth()) {
       return todoChartMonthDay(bucketStart) + ' – ' + todoChartMonthDay(bucketEnd);
     }
-    return todoChartMonthDay(bucketStart) + ' – ' + bucketEnd.getDate();
+    return todoChartMonthDay(bucketStart) + ' – ' + bucketEnd.getDate() + (isZh ? '日' : '');
   }
   return todoChartMonthDay(bucketStart);
 }
@@ -267,7 +277,7 @@ function todoChartHideTooltip() {
 function todoChartRenderEmpty(host, message) {
   todoChartHideTooltip();
   host.replaceChildren();
-  host.appendChild(domEl('div', 'chart-empty', message || 'No todos in the selected range.'));
+  host.appendChild(domEl('div', 'chart-empty', message || t('No todos in the selected range.')));
 }
 
 // ===== 趋势柱状图：Planned vs Done =====
@@ -275,7 +285,7 @@ function todoChartRenderEmpty(host, message) {
 function todoChartRenderTrend(host, buckets, granularity, startDate, endDate) {
   const list = Array.isArray(buckets) ? buckets : [];
   if (!list.length) {
-    todoChartRenderEmpty(host, 'No todos in the selected range.');
+    todoChartRenderEmpty(host, t('No todos in the selected range.'));
     return;
   }
   host.replaceChildren();
@@ -300,8 +310,11 @@ function todoChartRenderTrend(host, buckets, granularity, startDate, endDate) {
     viewBox: '0 0 ' + W + ' ' + H,
     class: 'chart-svg',
     role: 'img',
-    'aria-label': 'Planned vs done todos per ' + noun + ' from ' +
-      todoChartLongDate(startDate) + ' to ' + todoChartLongDate(endDate)
+    'aria-label': tf('Planned vs done todos per {unit} from {start} to {end}', {
+      unit: t(noun),
+      start: todoChartLongDate(startDate),
+      end: todoChartLongDate(endDate)
+    })
   });
 
   const ticks = 4;
@@ -374,9 +387,9 @@ function todoChartRenderTrend(host, buckets, granularity, startDate, endDate) {
       plannedBar.setAttribute('opacity', '0.82');
       doneBar.setAttribute('opacity', '0.82');
       todoChartShowTooltip(evt, bucket.label, [
-        {label: 'Planned', value: todoChartNumber(bucket.planned), color: TODO_CHART_COLORS.planned},
-        {label: 'Done', value: todoChartNumber(bucket.done), color: TODO_CHART_COLORS.done},
-        {label: 'Remaining', value: todoChartNumber(bucket.planned - bucket.done)}
+        {label: t('Planned'), value: todoChartNumber(bucket.planned), color: TODO_CHART_COLORS.planned},
+        {label: t('Done'), value: todoChartNumber(bucket.done), color: TODO_CHART_COLORS.done},
+        {label: t('Remaining'), value: todoChartNumber(bucket.planned - bucket.done)}
       ]);
     });
     hit.addEventListener('mouseleave', () => {
@@ -431,15 +444,15 @@ function todoChartRenderStatus(summary) {
   if (legendHost) { legendHost.replaceChildren(); }
 
   if (total <= 0) {
-    todoChartRenderEmpty(host, 'No todos in the selected range.');
+    todoChartRenderEmpty(host, t('No todos in the selected range.'));
     return;
   }
 
   host.replaceChildren();
   const slices = [
-    {name: 'Open', value: open, color: TODO_CHART_COLORS.open},
-    {name: 'In Progress', value: inProgress, color: TODO_CHART_COLORS.inProgress},
-    {name: 'Done', value: done, color: TODO_CHART_COLORS.done}
+    {name: t('Open'), value: open, color: TODO_CHART_COLORS.open},
+    {name: t('In Progress'), value: inProgress, color: TODO_CHART_COLORS.inProgress},
+    {name: t('Done'), value: done, color: TODO_CHART_COLORS.done}
   ];
   const completion = (done / total) * 100;
 
@@ -452,10 +465,11 @@ function todoChartRenderStatus(summary) {
     viewBox: '0 0 ' + size + ' ' + size,
     class: 'chart-svg',
     role: 'img',
-    'aria-label': 'Status distribution: ' +
-      todoChartNumber(open) + ' open, ' +
-      todoChartNumber(inProgress) + ' in progress, ' +
-      todoChartNumber(done) + ' done'
+    'aria-label': tf('Status distribution: {open} open, {inProgress} in progress, {done} done', {
+      open: todoChartNumber(open),
+      inProgress: todoChartNumber(inProgress),
+      done: todoChartNumber(done)
+    })
   });
 
   let angle = -Math.PI / 2;
@@ -470,8 +484,8 @@ function todoChartRenderStatus(summary) {
     path.addEventListener('mousemove', (evt) => {
       path.setAttribute('opacity', '0.82');
       todoChartShowTooltip(evt, slice.name, [
-        {label: 'Todos', value: todoChartNumber(slice.value), color: slice.color},
-        {label: 'Share', value: todoChartPercent((slice.value / total) * 100, 1)}
+        {label: t('Todos'), value: todoChartNumber(slice.value), color: slice.color},
+        {label: t('Share'), value: todoChartPercent((slice.value / total) * 100, 1)}
       ]);
     });
     path.addEventListener('mouseleave', () => {
@@ -496,7 +510,7 @@ function todoChartRenderStatus(summary) {
     fill: TODO_CHART_COLORS.axis,
     'font-size': '10',
     'text-anchor': 'middle'
-  }, 'complete'));
+  }, t('complete')));
 
   const wrap = domEl('div', 'todo-donut-svg-wrap');
   wrap.appendChild(svg);
@@ -508,7 +522,11 @@ function todoChartRenderStatus(summary) {
     const row = domEl('div', 'donut-legend-row');
     row.setAttribute(
       'aria-label',
-      slice.name + ': ' + todoChartNumber(slice.value) + ' todos, ' + todoChartPercent(share, 1)
+      tf('{name}: {count} todos, {share}', {
+        name: slice.name,
+        count: todoChartNumber(slice.value),
+        share: todoChartPercent(share, 1)
+      })
     );
     const swatch = domEl('span', 'legend-swatch');
     swatch.style.background = slice.color;
@@ -524,8 +542,8 @@ function todoChartRenderStatus(summary) {
     row.appendChild(value);
     row.addEventListener('mousemove', (evt) => {
       todoChartShowTooltip(evt, slice.name, [
-        {label: 'Todos', value: todoChartNumber(slice.value), color: slice.color},
-        {label: 'Share', value: todoChartPercent(share, 1)}
+        {label: t('Todos'), value: todoChartNumber(slice.value), color: slice.color},
+        {label: t('Share'), value: todoChartPercent(share, 1)}
       ]);
     });
     row.addEventListener('mouseleave', todoChartHideTooltip);
@@ -555,7 +573,11 @@ function todoChartRenderPriority(priority) {
     const item = domEl('div', 'todo-priority-row');
     item.setAttribute(
       'aria-label',
-      row.label + ': ' + todoChartNumber(row.value) + ' todos, ' + todoChartPercent(share, 1)
+      tf('{name}: {count} todos, {share}', {
+        name: row.label,
+        count: todoChartNumber(row.value),
+        share: todoChartPercent(share, 1)
+      })
     );
     const label = domEl('span', 'todo-priority-label', row.label);
     label.style.color = row.color;
@@ -574,8 +596,8 @@ function todoChartRenderPriority(priority) {
     item.appendChild(value);
     item.addEventListener('mousemove', (evt) => {
       todoChartShowTooltip(evt, row.label, [
-        {label: 'Todos', value: todoChartNumber(row.value), color: row.color},
-        {label: 'Share', value: todoChartPercent(share, 1)}
+        {label: t('Todos'), value: todoChartNumber(row.value), color: row.color},
+        {label: t('Share'), value: todoChartPercent(share, 1)}
       ]);
     });
     item.addEventListener('mouseleave', todoChartHideTooltip);
@@ -618,13 +640,13 @@ function renderTodoCharts(overview, range) {
 
   const subtitle = document.getElementById('todo-trend-subtitle');
   if (subtitle) {
-    subtitle.textContent = 'Planned vs done · ' + granularity;
+    subtitle.textContent = tf('Planned vs done · {granularity}', {granularity: t(granularity)});
   }
 
   const trendHost = document.getElementById('todo-chart-trend');
   if (trendHost) {
     if (!dailyRows.length || !startDate || !endDate) {
-      todoChartRenderEmpty(trendHost, 'No todos in the selected range.');
+      todoChartRenderEmpty(trendHost, t('No todos in the selected range.'));
     } else {
       const buckets = todoChartBuildBuckets(dailyRows, startDate, endDate, granularity);
       todoChartRenderTrend(trendHost, buckets, granularity, startDate, endDate);

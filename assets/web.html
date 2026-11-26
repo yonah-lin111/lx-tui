@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="default">
+<html lang="en" data-theme="default" data-lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -30,33 +30,36 @@
 
 <header class="web-topbar">
   <div class="web-topbar-left">
-    <a class="web-brand" href="#/" aria-label="lx-tui home">
+    <a class="web-brand" href="#/" aria-label="lx-tui home" data-i18n-aria>
       <svg class="web-brand-logo" viewBox="0 0 20 14" aria-hidden="true"><use href="#lx-logo-art"/></svg>
     </a>
-    <nav class="web-tabs" aria-label="Web console">
+    <nav class="web-tabs" aria-label="Web console" data-i18n-aria>
       <span class="web-tab-pill" aria-hidden="true"></span>
-      <a class="web-tab active" data-view="home" href="#/">Home</a>
-      <a class="web-tab" data-view="settings" href="#/settings">Settings</a>
-      <a class="web-tab" data-view="usage" href="#/usage">Usage</a>
-      <a class="web-tab" data-view="todo" href="#/todo">Todo</a>
+      <a class="web-tab active" data-view="home" href="#/" data-i18n>Home</a>
+      <a class="web-tab" data-view="settings" href="#/settings" data-i18n>Settings</a>
+      <a class="web-tab" data-view="usage" href="#/usage" data-i18n>Usage</a>
+      <a class="web-tab" data-view="todo" href="#/todo" data-i18n>Todo</a>
     </nav>
   </div>
-  <div id="web-theme-select" class="web-theme-select"></div>
+  <div class="web-topbar-right">
+    <div id="web-lang-select" class="web-lang-select"></div>
+    <div id="web-theme-select" class="web-theme-select"></div>
+  </div>
 </header>
 
 <div id="web-app">
   <div id="page-loading" class="page-loading hidden" role="status" aria-live="polite">
-    <span id="page-loading-label" class="sr-only">Loading…</span>
+    <span id="page-loading-label" class="sr-only" data-i18n>Loading…</span>
     <span class="page-loading-bar" aria-hidden="true"></span>
   </div>
-  <section id="view-home" class="web-view active" aria-label="Home">
+  <section id="view-home" class="web-view active" aria-label="Home" data-i18n-aria>
     <div class="home-shell">
       <div id="home-error" class="home-error hidden" role="alert"></div>
       <div class="home-wrap">
         <header class="home-hero">
           <div class="home-hero-left">
             <div class="home-logo-box">
-              <svg class="home-logo" viewBox="0 0 20 14" role="img" aria-label="lx-tui logo"><use href="#lx-logo-art"/></svg>
+              <svg class="home-logo" viewBox="0 0 20 14" role="img" aria-label="lx-tui logo" data-i18n-aria><use href="#lx-logo-art"/></svg>
             </div>
             <div>
               <div class="home-title-row">
@@ -66,7 +69,7 @@
                   <span id="home-hero-health-text">Loading…</span>
                 </span>
               </div>
-              <p class="home-brand-sub">Local Agent Console · <span id="home-today-date" class="home-mono"></span></p>
+              <p class="home-brand-sub"><span data-i18n>Local Agent Console</span> · <span id="home-today-date" class="home-mono"></span></p>
             </div>
           </div>
           <div class="home-hero-right">
@@ -74,17 +77,17 @@
               <span id="home-last-updated">Loading…</span>
               <span id="home-status-spinner" class="status-spinner" aria-hidden="true"></span>
             </span>
-            <button id="home-refresh" type="button" class="home-refresh">Refresh</button>
+            <button id="home-refresh" type="button" class="home-refresh" data-i18n>Refresh</button>
           </div>
         </header>
 
-        <section class="home-kpis" aria-label="Key metrics">
+        <section class="home-kpis" aria-label="Key metrics" data-i18n-aria>
           <article class="home-card home-kpi">
             <div class="home-kpi-top">
-              <span class="home-eyebrow">Spend</span>
-              <div class="range-group" role="group" aria-label="Usage window">
-                <button type="button" class="range-btn active" data-home-usage-range="7d" aria-pressed="true">7d</button>
-                <button type="button" class="range-btn" data-home-usage-range="30d" aria-pressed="false">30d</button>
+              <span class="home-eyebrow" data-i18n>Spend</span>
+              <div class="range-group" role="group" aria-label="Usage window" data-i18n-aria>
+                <button type="button" class="range-btn active" data-home-usage-range="7d" aria-pressed="true" data-i18n>7d</button>
+                <button type="button" class="range-btn" data-home-usage-range="30d" aria-pressed="false" data-i18n>30d</button>
               </div>
             </div>
             <div id="home-usage-cost" class="home-kpi-val home-mono">--</div>
@@ -101,10 +104,10 @@
 
           <article class="home-card home-kpi">
             <div class="home-kpi-top">
-              <span class="home-eyebrow">365d Activity</span>
+              <span class="home-eyebrow" data-i18n>365d Activity</span>
             </div>
             <div class="home-kpi-val home-mono">
-              <span id="home-activity-days">--</span><span class="home-kpi-unit"> days</span>
+              <span id="home-activity-days">--</span><span class="home-kpi-unit"> <span data-i18n>days</span></span>
             </div>
             <div id="home-activity-streak" class="home-kpi-sub home-mono">--</div>
           </article>
@@ -126,25 +129,25 @@
         <section class="home-card home-heat-card" aria-labelledby="home-heatmap-title">
           <header class="home-card-head">
             <div class="home-card-heading">
-              <h2 id="home-heatmap-title" class="home-card-title">Activity</h2>
+              <h2 id="home-heatmap-title" class="home-card-title" data-i18n>Activity</h2>
               <span id="home-heatmap-meta" class="home-card-meta home-mono" aria-live="polite"></span>
             </div>
-            <div class="range-group" role="group" aria-label="Heatmap metric">
-              <button type="button" class="range-btn active" data-home-metric="tokens" aria-pressed="true">Tokens</button>
-              <button type="button" class="range-btn" data-home-metric="requests" aria-pressed="false">Requests</button>
+            <div class="range-group" role="group" aria-label="Heatmap metric" data-i18n-aria>
+              <button type="button" class="range-btn active" data-home-metric="tokens" aria-pressed="true" data-i18n>Tokens</button>
+              <button type="button" class="range-btn" data-home-metric="requests" aria-pressed="false" data-i18n>Requests</button>
             </div>
           </header>
           <div id="home-heatmap-wrap" class="home-heatmap-wrap"></div>
           <footer class="home-card-foot">
             <span id="home-heatmap-note" class="home-card-note">Click any active day to inspect in Usage</span>
-            <div class="home-heatmap-legend" aria-label="Activity intensity legend">
-              <span>Less</span>
+            <div class="home-heatmap-legend" aria-label="Activity intensity legend" data-i18n-aria>
+              <span data-i18n>Less</span>
               <span class="home-heat-swatch lv-0" aria-hidden="true"></span>
               <span class="home-heat-swatch lv-1" aria-hidden="true"></span>
               <span class="home-heat-swatch lv-2" aria-hidden="true"></span>
               <span class="home-heat-swatch lv-3" aria-hidden="true"></span>
               <span class="home-heat-swatch lv-4" aria-hidden="true"></span>
-              <span>More</span>
+              <span data-i18n>More</span>
             </div>
           </footer>
         </section>
@@ -153,7 +156,7 @@
           <section class="home-card home-panel" aria-labelledby="home-todo-title">
             <header class="home-card-head">
               <div class="home-card-heading">
-                <h2 id="home-todo-title" class="home-card-title">Focus Todos</h2>
+                <h2 id="home-todo-title" class="home-card-title" data-i18n>Focus Todos</h2>
                 <span id="home-todo-meta" class="home-card-meta home-mono" aria-live="polite"></span>
               </div>
             </header>
@@ -162,27 +165,27 @@
 
           <section class="home-card home-panel" aria-labelledby="home-settings-title">
             <header class="home-card-head">
-              <h2 id="home-settings-title" class="home-card-title">Runtime &amp; Settings</h2>
+              <h2 id="home-settings-title" class="home-card-title" data-i18n>Runtime &amp; Settings</h2>
               <span id="home-settings-health" class="home-health-badge">--</span>
             </header>
             <div class="home-sys-grid">
               <div class="home-sys-cell">
-                <span class="home-sys-label">Default Model</span>
+                <span class="home-sys-label" data-i18n>Default Model</span>
                 <span id="home-settings-model" class="home-sys-val home-mono" title="">--</span>
               </div>
               <div class="home-sys-cell">
-                <span class="home-sys-label">Providers</span>
+                <span class="home-sys-label" data-i18n>Providers</span>
                 <span id="home-settings-providers" class="home-sys-val home-mono">--</span>
               </div>
               <div class="home-sys-cell">
-                <span class="home-sys-label">MCP Servers</span>
+                <span class="home-sys-label" data-i18n>MCP Servers</span>
                 <span id="home-settings-mcp" class="home-sys-val home-mono">
                   <span id="home-settings-mcp-dot" class="home-kv-dot"></span>
                   <span id="home-settings-mcp-text">--</span>
                 </span>
               </div>
               <div class="home-sys-cell">
-                <span class="home-sys-label">Sandbox &amp; Skills</span>
+                <span class="home-sys-label" data-i18n>Sandbox &amp; Skills</span>
                 <span id="home-settings-sandbox" class="home-sys-val home-mono">--</span>
               </div>
             </div>
@@ -192,90 +195,90 @@
     </div>
   </section>
 
-  <section id="view-settings" class="web-view" aria-label="Settings">
+  <section id="view-settings" class="web-view" aria-label="Settings" data-i18n-aria>
     <div class="settings-shell">
       <nav class="side">
-        <button id="tab-general" class="active" onclick="showTab('general')">General</button>
-        <button id="tab-sandbox" onclick="showTab('sandbox')">Sandbox</button>
-        <button id="tab-openclaw" onclick="showTab('openclaw')">OpenClaw</button>
+        <button id="tab-general" class="active" onclick="showTab('general')" data-i18n>General</button>
+        <button id="tab-sandbox" onclick="showTab('sandbox')" data-i18n>Sandbox</button>
+        <button id="tab-openclaw" onclick="showTab('openclaw')" data-i18n>OpenClaw</button>
         <button id="tab-group-right-panel" type="button" class="side-group-toggle" aria-expanded="false" aria-controls="side-group-right-panel-children" onclick="toggleSideGroup('right-panel')">
-          Right Panel
+          <span data-i18n>Right Panel</span>
           <svg class="side-group-chevron" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>
         </button>
         <div id="side-group-right-panel-children" class="side-group-children" hidden>
-          <button id="tab-prompt" type="button" class="side-sub-tab" onclick="showTab('prompt')">Prompt</button>
-          <button id="tab-todo" type="button" class="side-sub-tab" onclick="showTab('todo')">Todo</button>
+          <button id="tab-prompt" type="button" class="side-sub-tab" onclick="showTab('prompt')" data-i18n>Prompt</button>
+          <button id="tab-todo" type="button" class="side-sub-tab" onclick="showTab('todo')" data-i18n>Todo</button>
         </div>
-        <button id="tab-model" onclick="showTab('model')">Model</button>
-        <button id="tab-provider" onclick="showTab('provider')">Provider</button>
-        <button id="tab-mcp" onclick="showTab('mcp')">MCP</button>
-        <button id="tab-skills" onclick="showTab('skills')">Skills</button>
-        <button id="tab-subagents" onclick="showTab('subagents')">Subagents</button>
+        <button id="tab-model" onclick="showTab('model')" data-i18n>Model</button>
+        <button id="tab-provider" onclick="showTab('provider')" data-i18n>Provider</button>
+        <button id="tab-mcp" onclick="showTab('mcp')" data-i18n>MCP</button>
+        <button id="tab-skills" onclick="showTab('skills')" data-i18n>Skills</button>
+        <button id="tab-subagents" onclick="showTab('subagents')" data-i18n>Subagents</button>
       </nav>
-      <div class="side-resizer" id="side-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>
+      <div class="side-resizer" id="side-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" data-i18n-aria></div>
       <main class="settings-main">
         <section id="view-general" class="view">
           <div class="view-head">
-            <h2>General</h2>
+            <h2 data-i18n>General</h2>
             <div id="actions-general" class="view-actions"></div>
           </div>
           <p class="status" id="general-status">Loading…</p>
           <fieldset>
-            <legend>Layout</legend>
+            <legend data-i18n>Layout</legend>
             <div class="grid">
-              <div><label for="sidebar_width">Sidebar width</label><input id="sidebar_width" type="number" min="1" max="200"></div>
-              <div><label for="sidebar_min_width">Sidebar min width</label><input id="sidebar_min_width" type="number" min="1" max="200"></div>
-              <div><label for="sidebar_max_width">Sidebar max width</label><input id="sidebar_max_width" type="number" min="1" max="200"></div>
-              <div><label for="min_width">Min screen width</label><input id="min_width" type="number" min="1" max="500"></div>
-              <div><label for="min_height">Min screen height</label><input id="min_height" type="number" min="1" max="500"></div>
-              <div><label for="min_pane_width">Min pane width</label><input id="min_pane_width" type="number" min="1" max="500"></div>
-              <div><label for="min_pane_height">Min pane height</label><input id="min_pane_height" type="number" min="1" max="500"></div>
+              <div><label for="sidebar_width" data-i18n>Sidebar width</label><input id="sidebar_width" type="number" min="1" max="200"></div>
+              <div><label for="sidebar_min_width" data-i18n>Sidebar min width</label><input id="sidebar_min_width" type="number" min="1" max="200"></div>
+              <div><label for="sidebar_max_width" data-i18n>Sidebar max width</label><input id="sidebar_max_width" type="number" min="1" max="200"></div>
+              <div><label for="min_width" data-i18n>Min screen width</label><input id="min_width" type="number" min="1" max="500"></div>
+              <div><label for="min_height" data-i18n>Min screen height</label><input id="min_height" type="number" min="1" max="500"></div>
+              <div><label for="min_pane_width" data-i18n>Min pane width</label><input id="min_pane_width" type="number" min="1" max="500"></div>
+              <div><label for="min_pane_height" data-i18n>Min pane height</label><input id="min_pane_height" type="number" min="1" max="500"></div>
             </div>
           </fieldset>
           <fieldset>
-            <legend>Paste &amp; Selection Menu</legend>
-            <p class="todo-type-hint">Configure when pasted text opens the paste panel and manage custom fold tags for both the paste panel and selection context menu.</p>
+            <legend data-i18n>Paste &amp; Selection Menu</legend>
+            <p class="todo-type-hint" data-i18n>Configure when pasted text opens the paste panel and manage custom fold tags for both the paste panel and selection context menu.</p>
             <div class="grid">
               <div>
-                <label for="paste_line_threshold">Paste panel line threshold</label>
+                <label for="paste_line_threshold" data-i18n>Paste panel line threshold</label>
                 <input id="paste_line_threshold" type="number" min="1" max="99">
               </div>
             </div>
             <div class="todo-type-group paste-menu-group">
-              <span class="todo-type-group-label">Built-in</span>
-              <div id="paste-item-builtins" class="todo-type-chips" aria-label="Built-in paste items"></div>
+              <span class="todo-type-group-label" data-i18n>Built-in</span>
+              <div id="paste-item-builtins" class="todo-type-chips" aria-label="Built-in paste items" data-i18n-aria></div>
             </div>
             <div class="todo-type-group">
-              <span class="todo-type-group-label">Custom</span>
-              <div id="paste-item-custom" class="todo-type-chips" aria-label="Custom paste items"></div>
+              <span class="todo-type-group-label" data-i18n>Custom</span>
+              <div id="paste-item-custom" class="todo-type-chips" aria-label="Custom paste items" data-i18n-aria></div>
             </div>
             <div class="todo-type-add">
-              <label for="paste-item-name">Add custom item</label>
+              <label for="paste-item-name" data-i18n>Add custom item</label>
               <div class="todo-type-add-row">
-                <input id="paste-item-name" type="text" autocomplete="off" maxlength="24" placeholder="e.g. sql" spellcheck="false">
-                <button id="paste-item-add" type="button" class="ghost">Add</button>
+                <input id="paste-item-name" type="text" autocomplete="off" maxlength="24" placeholder="e.g. sql" spellcheck="false" data-i18n-placeholder>
+                <button id="paste-item-add" type="button" class="ghost" data-i18n>Add</button>
               </div>
-              <div id="paste-item-palette" class="todo-type-palette" role="group" aria-label="Paste item color"></div>
+              <div id="paste-item-palette" class="todo-type-palette" role="group" aria-label="Paste item color" data-i18n-aria></div>
               <p id="paste-item-error" class="status error" role="alert" hidden></p>
             </div>
           </fieldset>
           <fieldset>
-            <legend>Web Search</legend>
+            <legend data-i18n>Web Search</legend>
             <div class="field-grid">
               <div class="field-wide">
-                <label for="web_search_exa_api_key">Exa API key</label>
+                <label for="web_search_exa_api_key" data-i18n>Exa API key</label>
                 <div class="input-with-action">
-                  <input id="web_search_exa_api_key" type="password" autocomplete="off" placeholder="Exa API key (optional, falls back to anonymous or Tavily)">
-                  <button id="exa-key-reveal" type="button" class="input-action" aria-label="Show API key" aria-pressed="false">
+                  <input id="web_search_exa_api_key" type="password" autocomplete="off" placeholder="Exa API key (optional, falls back to anonymous or Tavily)" data-i18n-placeholder>
+                  <button id="exa-key-reveal" type="button" class="input-action" aria-label="Show API key" aria-pressed="false" data-i18n-aria>
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2C4.7 3.2 2.2 5.7 1.3 8c.9 2.3 3.4 4.8 6.7 4.8s5.8-2.5 6.7-4.8C13.8 5.7 11.3 3.2 8 3.2Z"/><circle cx="8" cy="8" r="2.1"/></svg>
                   </button>
                 </div>
               </div>
               <div class="field-wide">
-                <label for="web_search_tavily_api_key">Tavily API key</label>
+                <label for="web_search_tavily_api_key" data-i18n>Tavily API key</label>
                 <div class="input-with-action">
-                  <input id="web_search_tavily_api_key" type="password" autocomplete="off" placeholder="Tavily API key (fallback search provider)">
-                  <button id="tavily-key-reveal" type="button" class="input-action" aria-label="Show API key" aria-pressed="false">
+                  <input id="web_search_tavily_api_key" type="password" autocomplete="off" placeholder="Tavily API key (fallback search provider)" data-i18n-placeholder>
+                  <button id="tavily-key-reveal" type="button" class="input-action" aria-label="Show API key" aria-pressed="false" data-i18n-aria>
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2C4.7 3.2 2.2 5.7 1.3 8c.9 2.3 3.4 4.8 6.7 4.8s5.8-2.5 6.7-4.8C13.8 5.7 11.3 3.2 8 3.2Z"/><circle cx="8" cy="8" r="2.1"/></svg>
                   </button>
                 </div>
@@ -283,164 +286,164 @@
             </div>
           </fieldset>
           <fieldset>
-            <legend>Downloads</legend>
+            <legend data-i18n>Downloads</legend>
             <div class="field-grid">
               <div class="field-wide">
-                <label for="image_download_dir">Image download directory</label>
-                <input id="image_download_dir" type="text" autocomplete="off" placeholder="~/Desktop (default)">
+                <label for="image_download_dir" data-i18n>Image download directory</label>
+                <input id="image_download_dir" type="text" autocomplete="off" placeholder="~/Desktop (default)" data-i18n-placeholder>
               </div>
             </div>
           </fieldset>
           <fieldset>
-            <legend>Logging</legend>
+            <legend data-i18n>Logging</legend>
             <div class="field-grid">
               <div>
-                <label>Log level</label>
+                <label data-i18n>Log level</label>
                 <div id="log-level-host" class="select-host"></div>
               </div>
               <div class="field-wide">
                 <label class="field-hint">
                   <input id="log_payload" type="checkbox">
-                  Log request/response payloads (may contain prompts and code)
+                  <span data-i18n>Log request/response payloads (may contain prompts and code)</span>
                 </label>
               </div>
               <div class="field-wide">
-                <label>Log files</label>
+                <label data-i18n>Log files</label>
                 <code id="log_path">-</code>
                 <div class="actions">
-                  <button type="button" class="ghost" onclick="copyLogPath()">Copy path</button>
-                  <button type="button" class="ghost" onclick="openLogFolder()">Open folder</button>
+                  <button type="button" class="ghost" onclick="copyLogPath()" data-i18n>Copy path</button>
+                  <button type="button" class="ghost" onclick="openLogFolder()" data-i18n>Open folder</button>
                 </div>
               </div>
             </div>
           </fieldset>
           <div class="actions">
-            <button class="ghost" onclick="loadGeneral()">Reload</button>
+            <button class="ghost" onclick="loadGeneral()" data-i18n>Reload</button>
           </div>
         </section>
 
         <section id="view-sandbox" class="view hidden">
           <div class="view-head">
-            <h2>Sandbox</h2>
+            <h2 data-i18n>Sandbox</h2>
             <div id="actions-sandbox" class="view-actions"></div>
           </div>
           <p class="status" id="sandbox-status">Loading…</p>
           <fieldset>
-            <legend>Defaults</legend>
+            <legend data-i18n>Defaults</legend>
             <div class="field-grid">
               <div>
-                <label>Default mode</label>
+                <label data-i18n>Default mode</label>
                 <div id="sandbox-mode-host" class="select-host"></div>
               </div>
               <div>
-                <label>Escalation requests</label>
+                <label data-i18n>Escalation requests</label>
                 <div id="sandbox-escalation-host" class="select-host"></div>
               </div>
               <div class="field-wide">
-                <label class="check-item"><input id="sandbox-network" type="checkbox"> Allow network (Read Only and Workspace Write)</label>
+                <label class="check-item"><input id="sandbox-network" type="checkbox"> <span data-i18n>Allow network (Read Only and Workspace Write)</span></label>
               </div>
               <div class="field-wide">
-                <label for="sandbox-roots">Additional writable roots (one absolute path per line, ~ supported)</label>
-                <textarea id="sandbox-roots" rows="5" placeholder="/path/to/another/repo"></textarea>
+                <label for="sandbox-roots" data-i18n>Additional writable roots (one absolute path per line, ~ supported)</label>
+                <textarea id="sandbox-roots" rows="5" placeholder="/path/to/another/repo" data-i18n-placeholder></textarea>
               </div>
             </div>
           </fieldset>
           <fieldset>
-            <legend>Command rules</legend>
+            <legend data-i18n>Command rules</legend>
             <p class="status" id="sandbox-rules">Loading…</p>
-            <p class="status"><code>rules/*.rules</code> are Starlark files. <code>allow</code> skips the sandbox for matching commands; <code>prompt</code> asks; <code>forbidden</code> blocks. Invalid files are skipped with a warning.</p>
-            <button type="button" class="ghost" onclick="openSandboxRules()">Open folder</button>
+            <p class="status"><code>rules/*.rules</code> <span data-i18n>are Starlark files.</span> <code>allow</code> <span data-i18n>skips the sandbox for matching commands;</span> <code>prompt</code> <span data-i18n>asks;</span> <code>forbidden</code> <span data-i18n>blocks.</span> <span data-i18n>Invalid files are skipped with a warning.</span></p>
+            <button type="button" class="ghost" onclick="openSandboxRules()" data-i18n>Open folder</button>
           </fieldset>
-          <p class="status">Built-in write tools follow the same mode. User `!` commands, MCP servers, and terminal panes are not sandboxed.</p>
+          <p class="status" data-i18n>Built-in write tools follow the same mode. User `!` commands, MCP servers, and terminal panes are not sandboxed.</p>
         </section>
 
         <section id="view-openclaw" class="view hidden">
           <div class="view-head">
-            <h2>OpenClaw</h2>
+            <h2 data-i18n>OpenClaw</h2>
             <div id="actions-openclaw" class="view-actions"></div>
           </div>
           <p id="openclaw-guide" class="preset-banner">Loading OpenClaw settings…</p>
           <fieldset>
-            <legend>Global &amp; Device</legend>
+            <legend data-i18n>Global &amp; Device</legend>
             <div class="field-grid">
               <div class="field-wide">
-                <label class="check-item"><input id="openclaw-enabled" type="checkbox"> Enable OpenClaw integration (Automation mode)</label>
+                <label class="check-item"><input id="openclaw-enabled" type="checkbox"> <span data-i18n>Enable OpenClaw integration (Automation mode)</span></label>
               </div>
               <div class="field-wide">
-                <label class="check-item"><input id="openclaw-bg-connect" type="checkbox"> Keep background gateway connections active on startup</label>
+                <label class="check-item"><input id="openclaw-bg-connect" type="checkbox"> <span data-i18n>Keep background gateway connections active on startup</span></label>
               </div>
               <div class="field-wide">
-                <label class="check-item"><input id="openclaw-in-app-alerts" type="checkbox"> Collect background cron &amp; task reminders in Notice center</label>
+                <label class="check-item"><input id="openclaw-in-app-alerts" type="checkbox"> <span data-i18n>Collect background cron &amp; task reminders in Notice center</span></label>
               </div>
               <div class="field-wide">
-                <label class="check-item"><input id="openclaw-desktop-notify" type="checkbox"> Send desktop notifications when terminal is unfocused</label>
+                <label class="check-item"><input id="openclaw-desktop-notify" type="checkbox"> <span data-i18n>Send desktop notifications when terminal is unfocused</span></label>
               </div>
               <div class="field-wide">
-                <p class="field-hint">Background delivery while Automation is closed requires Background connect.</p>
+                <p class="field-hint" data-i18n>Background delivery while Automation is closed requires Background connect.</p>
               </div>
               <div class="field-wide">
-                <label>Device ID</label>
+                <label data-i18n>Device ID</label>
                 <div class="openclaw-device-row">
                   <code id="openclaw-device-id">—</code>
-                  <button id="openclaw-copy-device-btn" type="button" class="ghost">Copy Device ID</button>
+                  <button id="openclaw-copy-device-btn" type="button" class="ghost" data-i18n>Copy Device ID</button>
                 </div>
               </div>
             </div>
           </fieldset>
           <fieldset>
-            <legend>Gateway Hosts</legend>
+            <legend data-i18n>Gateway Hosts</legend>
             <div class="openclaw-section-bar">
               <span id="openclaw-hosts-summary" class="status">0 host(s)</span>
-              <button id="openclaw-add-host-btn" type="button" class="ghost">Add Host Manually</button>
+              <button id="openclaw-add-host-btn" type="button" class="ghost" data-i18n>Add Host Manually</button>
             </div>
             <div id="openclaw-hosts-list" class="openclaw-hosts-list"></div>
             <div id="openclaw-host-editor" class="card openclaw-host-editor hidden">
               <div class="editor-head">
                 <h3 id="openclaw-editor-title">Edit Host</h3>
                 <div class="actions">
-                  <button id="openclaw-editor-close-btn" type="button" class="ghost">Done</button>
+                  <button id="openclaw-editor-close-btn" type="button" class="ghost" data-i18n>Done</button>
                 </div>
               </div>
               <div class="field-grid">
                 <div>
-                  <label for="openclaw-host-name">Display Name</label>
-                  <input id="openclaw-host-name" type="text" autocomplete="off" placeholder="Local">
+                  <label for="openclaw-host-name" data-i18n>Display Name</label>
+                  <input id="openclaw-host-name" type="text" autocomplete="off" placeholder="Local" data-i18n-placeholder>
                 </div>
                 <div>
-                  <label>Default Agent</label>
+                  <label data-i18n>Default Agent</label>
                   <div id="openclaw-agent-host" class="select-host"></div>
                 </div>
                 <div class="field-wide">
-                  <label for="openclaw-host-url">Gateway WebSocket URL</label>
+                  <label for="openclaw-host-url" data-i18n>Gateway WebSocket URL</label>
                   <input id="openclaw-host-url" type="text" autocomplete="off" placeholder="ws://127.0.0.1:18789">
                 </div>
                 <div class="field-wide">
-                  <label for="openclaw-host-token">Gateway Auth Token</label>
+                  <label for="openclaw-host-token" data-i18n>Gateway Auth Token</label>
                   <div class="input-with-action">
                     <input id="openclaw-host-token" type="password" autocomplete="off" placeholder="Leave empty to keep saved token">
-                    <button id="openclaw-host-token-toggle" type="button" class="input-action" aria-label="Show token" aria-pressed="false">
+                    <button id="openclaw-host-token-toggle" type="button" class="input-action" aria-label="Show token" aria-pressed="false" data-i18n-aria>
                       <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2C4.7 3.2 2.2 5.7 1.3 8c.9 2.3 3.4 4.8 6.7 4.8s5.8-2.5 6.7-4.8C13.8 5.7 11.3 3.2 8 3.2Z"/><circle cx="8" cy="8" r="2.1"/></svg>
                     </button>
                   </div>
                 </div>
                 <div class="field-wide check-row">
-                  <label class="check-item"><input id="openclaw-host-enabled" type="checkbox"> Enabled</label>
-                  <label class="check-item"><input id="openclaw-host-allow-empty" type="checkbox"> Allow empty token (no auth)</label>
+                  <label class="check-item"><input id="openclaw-host-enabled" type="checkbox"> <span data-i18n>Enabled</span></label>
+                  <label class="check-item"><input id="openclaw-host-allow-empty" type="checkbox"> <span data-i18n>Allow empty token (no auth)</span></label>
                 </div>
                 <div class="field-wide">
                   <div class="actions">
-                    <button id="openclaw-detect-btn" type="button" class="ghost">Auto-detect from ~/.openclaw</button>
-                    <button id="openclaw-test-btn" type="button" class="ghost">Test Connection</button>
-                    <button id="openclaw-clear-token-btn" type="button" class="ghost hidden">Clear Saved Token</button>
+                    <button id="openclaw-detect-btn" type="button" class="ghost" data-i18n>Auto-detect from ~/.openclaw</button>
+                    <button id="openclaw-test-btn" type="button" class="ghost" data-i18n>Test Connection</button>
+                    <button id="openclaw-clear-token-btn" type="button" class="ghost hidden" data-i18n>Clear Saved Token</button>
                   </div>
                   <p id="openclaw-test-result" class="status" aria-live="polite"></p>
                   <div id="openclaw-editor-pairing" class="openclaw-pairing-banner hidden">
-                    <div class="openclaw-pairing-title">Device pairing required on this host</div>
-                    <div class="openclaw-pairing-meta">Request ID: <code id="openclaw-editor-pairing-req">—</code></div>
+                    <div class="openclaw-pairing-title" data-i18n>Device pairing required on this host</div>
+                    <div class="openclaw-pairing-meta"><span data-i18n>Request ID:</span> <code id="openclaw-editor-pairing-req">—</code></div>
                     <div class="openclaw-pairing-cmd-row">
                       <code id="openclaw-editor-pairing-cmd">—</code>
-                      <button id="openclaw-editor-copy-cmd-btn" type="button" class="ghost">Copy Approve Command</button>
-                      <button id="openclaw-editor-recheck-btn" type="button" class="ghost">Re-check</button>
+                      <button id="openclaw-editor-copy-cmd-btn" type="button" class="ghost" data-i18n>Copy Approve Command</button>
+                      <button id="openclaw-editor-recheck-btn" type="button" class="ghost" data-i18n>Re-check</button>
                     </div>
                   </div>
                 </div>
@@ -448,58 +451,58 @@
             </div>
           </fieldset>
           <fieldset id="openclaw-import-card">
-            <legend>Quick Import Remote Host</legend>
+            <legend data-i18n>Quick Import Remote Host</legend>
             <div class="field-grid">
               <div class="field-wide">
-                <label for="openclaw-import-paste">Smart Paste (URL, host:port, or ~/.openclaw/openclaw.json snippet)</label>
-                <textarea id="openclaw-import-paste" class="openclaw-paste-input" rows="2" placeholder="Paste ws://192.168.1.50:18789, 192.168.1.50:18789, or openclaw.json snippet…"></textarea>
+                <label for="openclaw-import-paste" data-i18n>Smart Paste (URL, host:port, or ~/.openclaw/openclaw.json snippet)</label>
+                <textarea id="openclaw-import-paste" class="openclaw-paste-input" rows="2" placeholder="Paste ws://192.168.1.50:18789, 192.168.1.50:18789, or openclaw.json snippet…" data-i18n-placeholder></textarea>
                 <p id="openclaw-import-paste-hint" class="status"></p>
               </div>
               <div>
-                <label for="openclaw-import-host">Host / IP</label>
-                <input id="openclaw-import-host" type="text" autocomplete="off" placeholder="192.168.1.50 or mac-mini.local">
+                <label for="openclaw-import-host" data-i18n>Host / IP</label>
+                <input id="openclaw-import-host" type="text" autocomplete="off" placeholder="192.168.1.50 or mac-mini.local" data-i18n-placeholder>
               </div>
               <div>
-                <label for="openclaw-import-port">Port</label>
+                <label for="openclaw-import-port" data-i18n>Port</label>
                 <input id="openclaw-import-port" type="number" min="1" max="65535" value="18789">
               </div>
               <div>
-                <label>Scheme</label>
+                <label data-i18n>Scheme</label>
                 <div id="openclaw-import-scheme-host" class="select-host"></div>
               </div>
               <div>
-                <label for="openclaw-import-name">Display Name (optional)</label>
-                <input id="openclaw-import-name" type="text" autocomplete="off" placeholder="Lab Mac mini">
+                <label for="openclaw-import-name" data-i18n>Display Name (optional)</label>
+                <input id="openclaw-import-name" type="text" autocomplete="off" placeholder="Lab Mac mini" data-i18n-placeholder>
               </div>
               <div class="field-wide">
-                <label for="openclaw-import-token">Gateway Auth Token</label>
+                <label for="openclaw-import-token" data-i18n>Gateway Auth Token</label>
                 <div class="input-with-action">
-                  <input id="openclaw-import-token" type="password" autocomplete="off" placeholder="Paste remote gateway token">
-                  <button id="openclaw-import-token-toggle" type="button" class="input-action" aria-label="Show token" aria-pressed="false">
+                  <input id="openclaw-import-token" type="password" autocomplete="off" placeholder="Paste remote gateway token" data-i18n-placeholder>
+                  <button id="openclaw-import-token-toggle" type="button" class="input-action" aria-label="Show token" aria-pressed="false" data-i18n-aria>
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2C4.7 3.2 2.2 5.7 1.3 8c.9 2.3 3.4 4.8 6.7 4.8s5.8-2.5 6.7-4.8C13.8 5.7 11.3 3.2 8 3.2Z"/><circle cx="8" cy="8" r="2.1"/></svg>
                   </button>
                 </div>
               </div>
               <div class="field-wide check-row">
-                <label class="check-item"><input id="openclaw-import-allow-empty" type="checkbox"> No auth (none)</label>
-                <label class="check-item"><input id="openclaw-import-auto-save" type="checkbox" checked> Save automatically when paired</label>
+                <label class="check-item"><input id="openclaw-import-allow-empty" type="checkbox"> <span data-i18n>No auth (none)</span></label>
+                <label class="check-item"><input id="openclaw-import-auto-save" type="checkbox" checked> <span data-i18n>Save automatically when paired</span></label>
               </div>
               <div class="field-wide">
                 <div class="actions">
-                  <button id="openclaw-import-btn" type="button" class="primary">Import &amp; Check</button>
-                  <button id="openclaw-import-clear-btn" type="button" class="ghost">Clear</button>
+                  <button id="openclaw-import-btn" type="button" class="primary" data-i18n>Import &amp; Check</button>
+                  <button id="openclaw-import-clear-btn" type="button" class="ghost" data-i18n>Clear</button>
                 </div>
                 <p id="openclaw-import-result" class="status" aria-live="polite"></p>
                 <div id="openclaw-import-add-wrap" class="actions hidden">
-                  <button id="openclaw-import-add-draft-btn" type="button" class="ghost">Add to Hosts</button>
+                  <button id="openclaw-import-add-draft-btn" type="button" class="ghost" data-i18n>Add to Hosts</button>
                 </div>
                 <div id="openclaw-import-pairing" class="openclaw-pairing-banner hidden">
-                  <div class="openclaw-pairing-title">Approve this device on the remote computer, then click Re-check &amp; Finish Import</div>
-                  <div class="openclaw-pairing-meta">Device ID: <code id="openclaw-import-device-id">—</code> · Request ID: <code id="openclaw-import-request-id">—</code></div>
+                  <div class="openclaw-pairing-title" data-i18n>Approve this device on the remote computer, then click Re-check &amp; Finish Import</div>
+                  <div class="openclaw-pairing-meta"><span data-i18n>Device ID:</span> <code id="openclaw-import-device-id">—</code> · <span data-i18n>Request ID:</span> <code id="openclaw-import-request-id">—</code></div>
                   <div class="openclaw-pairing-cmd-row">
                     <code id="openclaw-import-approve-cmd">—</code>
-                    <button id="openclaw-import-copy-cmd-btn" type="button" class="ghost">Copy Command</button>
-                    <button id="openclaw-import-recheck-btn" type="button" class="primary">Re-check &amp; Finish Import</button>
+                    <button id="openclaw-import-copy-cmd-btn" type="button" class="ghost" data-i18n>Copy Command</button>
+                    <button id="openclaw-import-recheck-btn" type="button" class="primary" data-i18n>Re-check &amp; Finish Import</button>
                   </div>
                 </div>
               </div>
@@ -509,75 +512,75 @@
 
         <section id="view-prompt" class="view hidden">
           <div class="view-head">
-            <h2>Prompt</h2>
+            <h2 data-i18n>Prompt</h2>
             <div id="actions-prompt" class="view-actions"></div>
           </div>
           <div class="commands-toolbar">
-            <h3 class="view-section-title">Custom Commands</h3>
-            <label for="cmd-filter-select">Type</label>
+            <h3 class="view-section-title" data-i18n>Custom Commands</h3>
+            <label for="cmd-filter-select" data-i18n>Type</label>
             <div id="cmd-filter-select" class="select-host toolbar-select"></div>
-            <button class="ghost" onclick="reloadCommands(true)">Reload</button>
+            <button class="ghost" onclick="reloadCommands(true)" data-i18n>Reload</button>
             <span class="status" id="commands-status">Loading…</span>
           </div>
           <div class="commands-grid">
-            <nav class="commands-nav" aria-label="Custom commands">
+            <nav class="commands-nav" aria-label="Custom commands" data-i18n-aria>
               <div id="command-list" class="command-list"></div>
               <button id="new-command-row" type="button" class="nav-item new" onclick="newCommand()">
                 <span class="nav-slash">+</span>
-                <span class="nav-name">New command</span>
+                <span class="nav-name" data-i18n>New command</span>
               </button>
             </nav>
-            <div class="cmd-resizer" id="cmd-resizer" role="separator" aria-orientation="vertical" aria-label="Resize command list"></div>
+            <div class="cmd-resizer" id="cmd-resizer" role="separator" aria-orientation="vertical" aria-label="Resize command list" data-i18n-aria></div>
 
             <section class="editor-card">
               <div id="editor-empty" class="editor-empty">
                 <p id="editor-empty-text">Select a command to edit.</p>
-                <button class="primary" onclick="newCommand()">New command</button>
+                <button class="primary" onclick="newCommand()" data-i18n>New command</button>
               </div>
 
               <div id="editor" class="hidden">
                 <div class="editor-head">
                   <h3 id="editor-legend">Edit command</h3>
                   <div class="actions">
-                    <button class="ghost" onclick="hideEditor()">Cancel</button>
-                    <button class="danger" onclick="deleteCommand()">Delete</button>
+                    <button class="ghost" onclick="hideEditor()" data-i18n>Cancel</button>
+                    <button class="danger" onclick="deleteCommand()" data-i18n>Delete</button>
                   </div>
                 </div>
                 <div class="editor-body">
                   <fieldset>
                     <div class="field-grid">
                       <div>
-                        <label for="cmd-name">Name</label>
+                        <label for="cmd-name" data-i18n>Name</label>
                         <input id="cmd-name" type="text" placeholder="my-command">
                       </div>
                       <div>
-                        <label>Scope</label>
+                        <label data-i18n>Scope</label>
                         <div id="cmd-scope-select" class="select-host"></div>
                       </div>
                       <div>
-                        <label>Type</label>
+                        <label data-i18n>Type</label>
                         <div id="cmd-kind-select" class="select-host"></div>
                       </div>
                       <div>
-                        <label>Visibility</label>
+                        <label data-i18n>Visibility</label>
                         <div id="cmd-md-scope-select" class="select-host"></div>
                       </div>
                       <div>
-                        <label>Block type (agent block only)</label>
+                        <label data-i18n>Block type (agent block only)</label>
                         <div id="cmd-block-type-select" class="select-host"></div>
                       </div>
                       <div>
-                        <label for="cmd-title">Block title (agent block only)</label>
-                        <input id="cmd-title" type="text" placeholder="title">
+                        <label for="cmd-title" data-i18n>Block title (agent block only)</label>
+                        <input id="cmd-title" type="text" placeholder="title" data-i18n-placeholder>
                       </div>
                       <div>
-                        <label for="cmd-description">Description</label>
+                        <label for="cmd-description" data-i18n>Description</label>
                         <input id="cmd-description" type="text">
                       </div>
                     </div>
                   </fieldset>
                   <fieldset class="editor-markdown">
-                    <legend>Markdown body</legend>
+                    <legend data-i18n>Markdown body</legend>
                     <textarea id="cmd-body"></textarea>
                   </fieldset>
                 </div>
@@ -588,26 +591,26 @@
 
         <section id="view-todo" class="view hidden">
           <div class="view-head">
-            <h2>Todo</h2>
+            <h2 data-i18n>Todo</h2>
           </div>
-          <fieldset>
+          <fieldset data-i18n-legend>
             <legend>Todo Types</legend>
-            <p class="todo-type-hint">Type prefixes triggered by "/" at the start of a Todo item (saved to config/todo.json).</p>
+            <p class="todo-type-hint" data-i18n>Type prefixes triggered by "/" at the start of a Todo item (saved to config/todo.json).</p>
             <div class="todo-type-group">
-              <span class="todo-type-group-label">Built-in</span>
-              <div id="todo-type-builtins" class="todo-type-chips" aria-label="Built-in todo types"></div>
+              <span class="todo-type-group-label" data-i18n>Built-in</span>
+              <div id="todo-type-builtins" class="todo-type-chips" aria-label="Built-in todo types" data-i18n-aria></div>
             </div>
             <div class="todo-type-group">
-              <span class="todo-type-group-label">Custom</span>
-              <div id="todo-type-custom" class="todo-type-chips" aria-label="Custom todo types"></div>
+              <span class="todo-type-group-label" data-i18n>Custom</span>
+              <div id="todo-type-custom" class="todo-type-chips" aria-label="Custom todo types" data-i18n-aria></div>
             </div>
             <div class="todo-type-add">
-              <label for="todo-type-name">Add custom type</label>
+              <label for="todo-type-name" data-i18n>Add custom type</label>
               <div class="todo-type-add-row">
-                <input id="todo-type-name" type="text" autocomplete="off" maxlength="24" placeholder="e.g. perf" spellcheck="false">
-                <button id="todo-type-add" type="button" class="ghost">Add</button>
+                <input id="todo-type-name" type="text" autocomplete="off" maxlength="24" placeholder="e.g. perf" spellcheck="false" data-i18n-placeholder>
+                <button id="todo-type-add" type="button" class="ghost" data-i18n>Add</button>
               </div>
-              <div id="todo-type-palette" class="todo-type-palette" role="group" aria-label="Todo type color"></div>
+              <div id="todo-type-palette" class="todo-type-palette" role="group" aria-label="Todo type color" data-i18n-aria></div>
               <p id="todo-type-error" class="status error" role="alert" hidden></p>
             </div>
           </fieldset>
@@ -615,46 +618,46 @@
 
         <section id="view-model" class="view hidden">
           <div class="view-head">
-            <h2>Model</h2>
+            <h2 data-i18n>Model</h2>
             <div id="actions-model" class="view-actions"></div>
           </div>
           <div class="models-toolbar">
-            <button class="ghost" onclick="loadModels()">Reload</button>
+            <button class="ghost" onclick="loadModels()" data-i18n>Reload</button>
             <span class="status" id="model-settings-status">Loading…</span>
           </div>
-          <fieldset>
+          <fieldset data-i18n-legend>
             <legend>Default Model</legend>
             <div class="field-grid">
               <div class="field-wide">
-                <label>Default model</label>
+                <label data-i18n>Default model</label>
                 <div id="default-model-host" class="select-host"></div>
               </div>
             </div>
           </fieldset>
-          <fieldset>
+          <fieldset data-i18n-legend>
             <legend>Title Generation</legend>
             <div class="field-grid">
               <div class="field-wide">
-                <label>Title model</label>
+                <label data-i18n>Title model</label>
                 <div id="title-model-host" class="select-host"></div>
               </div>
               <div class="field-wide">
-                <label>Title language</label>
+                <label data-i18n>Title language</label>
                 <div id="title-language-host" class="select-host"></div>
               </div>
             </div>
           </fieldset>
-          <fieldset>
+          <fieldset data-i18n-legend>
             <legend>Recap</legend>
             <div class="field-grid">
               <div class="field-wide">
                 <label class="field-hint">
                   <input id="recap-enabled" type="checkbox">
-                  Automatically generate a recap after 30 minutes away
+                  <span data-i18n>Automatically generate a recap after 30 minutes away</span>
                 </label>
               </div>
               <div class="field-wide">
-                <label>Recap model</label>
+                <label data-i18n>Recap model</label>
                 <div id="recap-model-host" class="select-host"></div>
               </div>
             </div>
@@ -663,40 +666,40 @@
 
         <section id="view-provider" class="view hidden">
           <div class="view-head">
-            <h2>Provider</h2>
+            <h2 data-i18n>Provider</h2>
             <div id="actions-provider" class="view-actions"></div>
           </div>
           <div class="models-toolbar">
-            <button class="ghost" onclick="loadModels()">Reload</button>
+            <button class="ghost" onclick="loadModels()" data-i18n>Reload</button>
             <span class="status" id="models-status">Loading…</span>
             <span class="status" id="models-revision"></span>
           </div>
           <div class="models-grid">
-            <nav class="models-nav" aria-label="Model providers">
-              <div class="provider-tabs" role="tablist" aria-label="Provider source">
-                <button class="provider-tab active" id="prov-tab-quick" type="button" role="tab" aria-selected="true" onclick="switchProviderTab('quick')">Quick Connect</button>
-                <button class="provider-tab" id="prov-tab-custom" type="button" role="tab" aria-selected="false" onclick="switchProviderTab('custom')">Custom</button>
+            <nav class="models-nav" aria-label="Model providers" data-i18n-aria>
+              <div class="provider-tabs" role="tablist" aria-label="Provider source" data-i18n-aria>
+                <button class="provider-tab active" id="prov-tab-quick" type="button" role="tab" aria-selected="true" onclick="switchProviderTab('quick')" data-i18n>Quick Connect</button>
+                <button class="provider-tab" id="prov-tab-custom" type="button" role="tab" aria-selected="false" onclick="switchProviderTab('custom')" data-i18n>Custom</button>
               </div>
               <div class="provider-search-wrap" id="provider-search-wrap">
-                <input class="input input-sm" id="provider-search" type="search" placeholder="Filter providers…">
+                <input class="input input-sm" id="provider-search" type="search" placeholder="Filter providers…" data-i18n-placeholder>
               </div>
               <div id="provider-list" class="provider-list"></div>
               <button id="new-provider-row" type="button" class="nav-item new" onclick="newProvider()">
                 <span class="nav-slash">+</span>
-                <span class="nav-name">New provider</span>
+                <span class="nav-name" data-i18n>New provider</span>
               </button>
             </nav>
-            <div class="models-resizer" id="models-resizer" role="separator" aria-orientation="vertical" aria-label="Resize provider list"></div>
+            <div class="models-resizer" id="models-resizer" role="separator" aria-orientation="vertical" aria-label="Resize provider list" data-i18n-aria></div>
             <section class="editor-card">
               <div id="provider-empty" class="editor-empty">
-                <p id="provider-empty-text">Select a provider to edit.</p>
-                <button class="primary" onclick="newProvider()">New provider</button>
+                <p id="provider-empty-text" data-i18n>Select a provider to edit.</p>
+                <button class="primary" onclick="newProvider()" data-i18n>New provider</button>
               </div>
               <div id="provider-editor" class="hidden">
                 <div class="preset-banner hidden" id="preset-banner">
                   <div class="preset-banner-main">
                     <div class="preset-banner-title-row">
-                      <span class="preset-badge">Quick Connect Preset</span>
+                      <span class="preset-badge" data-i18n>Quick Connect Preset</span>
                       <span class="preset-status-badge" id="preset-status-badge">Not connected</span>
                     </div>
                     <p class="preset-banner-desc" id="preset-banner-desc"></p>
@@ -706,53 +709,53 @@
                 <div class="editor-head">
                   <h3 id="provider-legend">Edit provider</h3>
                   <div class="actions" id="custom-editor-actions">
-                    <button class="ghost" type="button" onclick="cancelProvider()">Cancel</button>
-                    <button class="ghost" type="button" onclick="duplicateProvider()">Duplicate</button>
-                    <button class="danger" type="button" onclick="deleteProvider()">Delete</button>
+                    <button class="ghost" type="button" onclick="cancelProvider()" data-i18n>Cancel</button>
+                    <button class="ghost" type="button" onclick="duplicateProvider()" data-i18n>Duplicate</button>
+                    <button class="danger" type="button" onclick="deleteProvider()" data-i18n>Delete</button>
                   </div>
                   <div class="actions hidden" id="preset-editor-actions">
-                    <button class="ghost" id="cancel-preset-btn" type="button" onclick="cancelPresetProvider()">Cancel</button>
-                    <button class="ghost" id="reset-preset-btn" type="button" onclick="resetPresetProvider()">Reset to Preset</button>
-                    <button class="danger" id="disconnect-preset-btn" type="button" onclick="disconnectPresetProvider()">Disconnect</button>
+                    <button class="ghost" id="cancel-preset-btn" type="button" onclick="cancelPresetProvider()" data-i18n>Cancel</button>
+                    <button class="ghost" id="reset-preset-btn" type="button" onclick="resetPresetProvider()" data-i18n>Reset to Preset</button>
+                    <button class="danger" id="disconnect-preset-btn" type="button" onclick="disconnectPresetProvider()" data-i18n>Disconnect</button>
                   </div>
                 </div>
                 <div class="editor-body" id="provider-editor-body">
                   <div class="card hidden" id="preset-oauth-card">
-                    <div class="card-head"><h3 class="card-title">Quick Sign-in (OAuth / URL)</h3></div>
+                    <div class="card-head"><h3 class="card-title" data-i18n>Quick Sign-in (OAuth / URL)</h3></div>
                     <div id="preset-oauth-methods" class="preset-oauth-methods"></div>
                     <div id="preset-oauth-pending" class="preset-oauth-pending hidden"></div>
                   </div>
                   <div class="card hidden" id="preset-fields-card">
-                    <div class="card-head"><h3 class="card-title">Preset Settings</h3></div>
+                    <div class="card-head"><h3 class="card-title" data-i18n>Preset Settings</h3></div>
                     <div id="preset-form-fields" class="field-grid"></div>
                   </div>
                   <div class="card">
-                    <div class="card-head"><h3 class="card-title">Provider</h3></div>
+                    <div class="card-head"><h3 class="card-title" data-i18n>Provider</h3></div>
                     <div class="field-grid">
                       <div>
-                        <label for="prov-id">ID (stable key)</label>
+                        <label for="prov-id" data-i18n>ID (stable key)</label>
                         <input id="prov-id" type="text" readonly>
                       </div>
                       <div>
-                        <label for="prov-name">Display name</label>
+                        <label for="prov-name" data-i18n>Display name</label>
                         <input id="prov-name" type="text">
                       </div>
                       <div class="field-wide">
-                        <label>Transport type</label>
+                        <label data-i18n>Transport type</label>
                         <div id="prov-type-host" class="select-host"></div>
                       </div>
                       <div class="field-wide">
-                        <label class="field-hint"><input id="prov-enabled" type="checkbox"> Enabled</label>
+                        <label class="field-hint"><input id="prov-enabled" type="checkbox"> <span data-i18n>Enabled</span></label>
                       </div>
                       <div class="field-wide">
-                        <label for="prov-base-url">Base URL</label>
-                        <input id="prov-base-url" type="text" placeholder="api.host/v1 (scheme required on save)">
+                        <label for="prov-base-url" data-i18n>Base URL</label>
+                        <input id="prov-base-url" type="text" placeholder="api.host/v1 (scheme required on save)" data-i18n-placeholder>
                       </div>
                       <div class="field-wide">
-                        <label for="prov-api-key">API key</label>
+                        <label for="prov-api-key" data-i18n>API key</label>
                         <div class="input-with-action">
-                          <input id="prov-api-key" type="password" autocomplete="off" placeholder="paste the provider key">
-                          <button id="prov-key-reveal" type="button" class="input-action" aria-label="Show API key" aria-pressed="false">
+                          <input id="prov-api-key" type="password" autocomplete="off" placeholder="paste the provider key" data-i18n-placeholder>
+                          <button id="prov-key-reveal" type="button" class="input-action" aria-label="Show API key" aria-pressed="false" data-i18n-aria>
                             <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2C4.7 3.2 2.2 5.7 1.3 8c.9 2.3 3.4 4.8 6.7 4.8s5.8-2.5 6.7-4.8C13.8 5.7 11.3 3.2 8 3.2Z"/><circle cx="8" cy="8" r="2.1"/></svg>
                           </button>
                         </div>
@@ -761,10 +764,10 @@
                   </div>
                   <div class="card">
                     <div class="card-head">
-                      <h3 class="card-title">Models</h3>
+                      <h3 class="card-title" data-i18n>Models</h3>
                       <div class="card-tools">
-                        <button class="ghost" onclick="addModel()">Add model</button>
-                        <button class="ghost" onclick="fetchModels()">Fetch models</button>
+                        <button class="ghost" onclick="addModel()" data-i18n>Add model</button>
+                        <button class="ghost" onclick="fetchModels()" data-i18n>Fetch models</button>
                       </div>
                     </div>
                     <div id="fetch-candidates" class="fetch-candidates hidden"></div>
@@ -778,52 +781,52 @@
 
         <section id="view-mcp" class="view hidden">
           <div class="view-head">
-            <h2>MCP</h2>
+            <h2 data-i18n>MCP</h2>
             <div id="actions-mcp" class="view-actions"></div>
           </div>
           <div class="models-toolbar">
-            <button class="ghost" onclick="loadMcp(true)">Reload</button>
+            <button class="ghost" onclick="loadMcp(true)" data-i18n>Reload</button>
             <span class="status" id="mcp-status">Loading…</span>
           </div>
           <div class="models-grid">
-            <nav class="models-nav" aria-label="MCP servers">
+            <nav class="models-nav" aria-label="MCP servers" data-i18n-aria>
               <div id="mcp-list" class="provider-list"></div>
               <button id="new-mcp-row" type="button" class="nav-item new" onclick="newMcpServer()">
                 <span class="nav-slash">+</span>
-                <span class="nav-name">New server</span>
+                <span class="nav-name" data-i18n>New server</span>
               </button>
             </nav>
-            <div class="models-resizer" id="mcp-resizer" role="separator" aria-orientation="vertical" aria-label="Resize MCP server list"></div>
+            <div class="models-resizer" id="mcp-resizer" role="separator" aria-orientation="vertical" aria-label="Resize MCP server list" data-i18n-aria></div>
             <section class="editor-card">
               <div id="mcp-empty" class="editor-empty">
-                <p>Select a server to edit.</p>
-                <button class="primary" onclick="newMcpServer()">New server</button>
+                <p data-i18n>Select a server to edit.</p>
+                <button class="primary" onclick="newMcpServer()" data-i18n>New server</button>
               </div>
               <div id="mcp-editor" class="hidden">
                 <div class="editor-head">
                   <h3 id="mcp-legend">Edit server</h3>
                   <div class="actions">
-                    <button class="ghost" onclick="hideMcpEditor()">Cancel</button>
-                    <button class="danger" onclick="deleteMcpServer()">Delete</button>
+                    <button class="ghost" onclick="hideMcpEditor()" data-i18n>Cancel</button>
+                    <button class="danger" onclick="deleteMcpServer()" data-i18n>Delete</button>
                   </div>
                 </div>
                 <div class="editor-body">
                   <fieldset>
                     <div class="field-grid">
                       <div>
-                        <label for="mcp-name">Name</label>
+                        <label for="mcp-name" data-i18n>Name</label>
                         <input id="mcp-name" type="text" placeholder="github">
                       </div>
                       <div>
-                        <label>Scope</label>
+                        <label data-i18n>Scope</label>
                         <div id="mcp-scope-host" class="select-host"></div>
                       </div>
                       <div>
-                        <label>Transport</label>
+                        <label data-i18n>Transport</label>
                         <div id="mcp-transport-host" class="select-host"></div>
                       </div>
                       <div class="field-wide">
-                        <label class="field-hint"><input id="mcp-enabled" type="checkbox"> Enabled</label>
+                        <label class="field-hint"><input id="mcp-enabled" type="checkbox"> <span data-i18n>Enabled</span></label>
                       </div>
                     </div>
                   </fieldset>
@@ -831,23 +834,23 @@
                     <legend>stdio</legend>
                     <div class="field-grid">
                       <div class="field-wide">
-                        <label for="mcp-command">Command</label>
+                        <label for="mcp-command" data-i18n>Command</label>
                         <input id="mcp-command" type="text" placeholder="npx">
                       </div>
                       <div class="field-wide">
-                        <label for="mcp-args">Args (one per line)</label>
+                        <label for="mcp-args" data-i18n>Args (one per line)</label>
                         <textarea id="mcp-args" rows="3"></textarea>
                       </div>
                       <div class="field-wide">
-                        <label for="mcp-cwd">Cwd (optional, relative to project)</label>
+                        <label for="mcp-cwd" data-i18n>Cwd (optional, relative to project)</label>
                         <input id="mcp-cwd" type="text">
                       </div>
                       <div class="field-wide">
-                        <label for="mcp-env-vars">Env vars to pass through (one per line)</label>
+                        <label for="mcp-env-vars" data-i18n>Env vars to pass through (one per line)</label>
                         <textarea id="mcp-env-vars" rows="2"></textarea>
                       </div>
                       <div class="field-wide">
-                        <label for="mcp-env">Env overrides (KEY=VALUE per line)</label>
+                        <label for="mcp-env" data-i18n>Env overrides (KEY=VALUE per line)</label>
                         <textarea id="mcp-env" rows="2"></textarea>
                       </div>
                     </div>
@@ -856,50 +859,50 @@
                     <legend>http</legend>
                     <div class="field-grid">
                       <div class="field-wide">
-                        <label for="mcp-url">URL</label>
+                        <label for="mcp-url" data-i18n>URL</label>
                         <input id="mcp-url" type="text" placeholder="mcp.example.com/mcp">
                       </div>
                       <div>
-                        <label>Auth</label>
+                        <label data-i18n>Auth</label>
                         <div id="mcp-auth-host" class="select-host"></div>
                       </div>
                       <div class="field-wide" id="mcp-bearer-token-row">
-                        <label for="mcp-bearer-token">Bearer token</label>
+                        <label for="mcp-bearer-token" data-i18n>Bearer token</label>
                         <input id="mcp-bearer-token" type="password" autocomplete="off" placeholder="leave empty to keep the current value">
                       </div>
                       <div class="field-wide hidden" id="mcp-bearer-env-row">
-                        <label for="mcp-bearer-env">Bearer token env var</label>
+                        <label for="mcp-bearer-env" data-i18n>Bearer token env var</label>
                         <input id="mcp-bearer-env" type="text" placeholder="GITHUB_TOKEN">
                       </div>
                       <div class="field-wide">
-                        <label for="mcp-headers">Headers (Name=Value per line)</label>
+                        <label for="mcp-headers" data-i18n>Headers (Name=Value per line)</label>
                         <textarea id="mcp-headers" rows="2"></textarea>
                       </div>
                       <div class="field-wide">
-                        <label for="mcp-env-headers">Env headers (Name=ENV_VAR per line)</label>
+                        <label for="mcp-env-headers" data-i18n>Env headers (Name=ENV_VAR per line)</label>
                         <textarea id="mcp-env-headers" rows="2"></textarea>
                       </div>
                       <div class="field-wide hidden" id="mcp-oauth-fields">
-                        <label for="mcp-scopes">Scopes (space separated)</label>
+                        <label for="mcp-scopes" data-i18n>Scopes (space separated)</label>
                         <input id="mcp-scopes" type="text">
-                        <label for="mcp-client-id">Client ID (optional)</label>
+                        <label for="mcp-client-id" data-i18n>Client ID (optional)</label>
                         <input id="mcp-client-id" type="text">
-                        <label for="mcp-client-secret">Client secret (optional)</label>
+                        <label for="mcp-client-secret" data-i18n>Client secret (optional)</label>
                         <input id="mcp-client-secret" type="password" autocomplete="off" placeholder="leave empty to keep the current value">
                         <div class="actions">
-                          <button class="ghost" onclick="mcpLogin()">Login</button>
-                          <button class="ghost" onclick="mcpLogout()">Logout</button>
+                          <button class="ghost" onclick="mcpLogin()" data-i18n>Login</button>
+                          <button class="ghost" onclick="mcpLogout()" data-i18n>Logout</button>
                         </div>
                       </div>
                     </div>
                   </fieldset>
                   <fieldset>
-                    <legend>Tools</legend>
-                    <div id="mcp-tools" class="model-list"><p class="field-hint">Test the connection to list tools.</p></div>
+                    <legend data-i18n>Tools</legend>
+                    <div id="mcp-tools" class="model-list"><p class="field-hint" data-i18n>Test the connection to list tools.</p></div>
                   </fieldset>
                   <div class="actions">
-                    <button class="ghost" onclick="mcpProbe()">Test connection</button>
-                    <button class="ghost" onclick="mcpRestart()">Restart</button>
+                    <button class="ghost" onclick="mcpProbe()" data-i18n>Test connection</button>
+                    <button class="ghost" onclick="mcpRestart()" data-i18n>Restart</button>
                   </div>
                 </div>
               </div>
@@ -909,61 +912,61 @@
 
         <section id="view-skills" class="view hidden">
           <div class="view-head">
-            <h2>Skills</h2>
+            <h2 data-i18n>Skills</h2>
             <div id="actions-skills" class="view-actions"></div>
           </div>
           <div class="models-toolbar">
-            <button class="ghost" onclick="loadSkills(true)">Reload</button>
+            <button class="ghost" onclick="loadSkills(true)" data-i18n>Reload</button>
             <span class="status" id="skills-status">Loading…</span>
           </div>
           <div class="models-grid">
-            <nav class="models-nav" aria-label="Skills">
+            <nav class="models-nav" aria-label="Skills" data-i18n-aria>
               <div id="skill-list" class="provider-list"></div>
               <button id="new-skill-row" type="button" class="nav-item new" onclick="newSkill()">
                 <span class="nav-slash">+</span>
-                <span class="nav-name">New skill</span>
+                <span class="nav-name" data-i18n>New skill</span>
               </button>
             </nav>
-            <div class="models-resizer" id="skill-resizer" role="separator" aria-orientation="vertical" aria-label="Resize skill list"></div>
+            <div class="models-resizer" id="skill-resizer" role="separator" aria-orientation="vertical" aria-label="Resize skill list" data-i18n-aria></div>
             <section class="editor-card">
               <div id="skill-empty" class="editor-empty">
-                <p>Select a skill to edit.</p>
-                <button class="primary" onclick="newSkill()">New skill</button>
+                <p data-i18n>Select a skill to edit.</p>
+                <button class="primary" onclick="newSkill()" data-i18n>New skill</button>
               </div>
               <div id="skill-editor" class="hidden">
                 <div class="editor-head">
                   <h3 id="skill-legend">Edit skill</h3>
                   <div class="actions">
-                    <button class="ghost" onclick="hideSkillEditor()">Cancel</button>
-                    <button class="danger" onclick="deleteSkill()">Delete</button>
+                    <button class="ghost" onclick="hideSkillEditor()" data-i18n>Cancel</button>
+                    <button class="danger" onclick="deleteSkill()" data-i18n>Delete</button>
                   </div>
                 </div>
                 <div class="editor-body">
                   <fieldset>
                     <div class="field-grid">
                       <div>
-                        <label for="skill-name">Name</label>
+                        <label for="skill-name" data-i18n>Name</label>
                         <input id="skill-name" type="text" placeholder="release-checklist">
                       </div>
                       <div>
-                        <label>Scope</label>
+                        <label data-i18n>Scope</label>
                         <div id="skill-scope-host" class="select-host"></div>
                       </div>
                       <div class="field-wide">
-                        <label for="skill-path">Path</label>
+                        <label for="skill-path" data-i18n>Path</label>
                         <input id="skill-path" type="text" readonly>
                       </div>
                       <div class="field-wide">
-                        <label class="field-hint"><input id="skill-enabled" type="checkbox" onchange="toggleSkillEnabled()"> Enabled</label>
+                        <label class="field-hint"><input id="skill-enabled" type="checkbox" onchange="toggleSkillEnabled()"> <span data-i18n>Enabled</span></label>
                       </div>
                       <div class="field-wide">
-                        <label for="skill-description">Description</label>
+                        <label for="skill-description" data-i18n>Description</label>
                         <input id="skill-description" type="text">
                       </div>
                     </div>
                   </fieldset>
                   <fieldset>
-                    <legend>Body</legend>
+                    <legend data-i18n>Body</legend>
                     <textarea id="skill-body" rows="22"></textarea>
                   </fieldset>
                 </div>
@@ -974,96 +977,96 @@
 
         <section id="view-subagents" class="view hidden">
           <div class="view-head">
-            <h2>Subagents</h2>
+            <h2 data-i18n>Subagents</h2>
             <div id="actions-subagents" class="view-actions"></div>
           </div>
           <div class="models-toolbar">
-            <button class="ghost" onclick="loadSubagents(true)">Reload</button>
+            <button class="ghost" onclick="loadSubagents(true)" data-i18n>Reload</button>
             <span class="status" id="subagents-status">Loading…</span>
           </div>
           <fieldset>
-            <legend>General</legend>
+            <legend data-i18n>General</legend>
             <div class="field-grid">
               <div>
-                <label for="subagents-max-concurrent">Max concurrent subagents per session (1–12)</label>
+                <label for="subagents-max-concurrent" data-i18n>Max concurrent subagents per session (1–12)</label>
                 <input id="subagents-max-concurrent" type="number" min="1" max="12" value="4">
               </div>
               <div>
-                <label for="subagents-max-depth">Max delegation depth (1–3)</label>
+                <label for="subagents-max-depth" data-i18n>Max delegation depth (1–3)</label>
                 <input id="subagents-max-depth" type="number" min="1" max="3" value="2">
               </div>
               <div>
-                <label for="subagents-default-max-tokens">Default token budget per turn (optional, min 1000)</label>
-                <input id="subagents-default-max-tokens" type="number" min="1000" step="1000" placeholder="Unlimited">
+                <label for="subagents-default-max-tokens" data-i18n>Default token budget per turn (optional, min 1000)</label>
+                <input id="subagents-default-max-tokens" type="number" min="1000" step="1000" placeholder="Unlimited" data-i18n-placeholder>
               </div>
               <div>
-                <label>Delegation mode</label>
+                <label data-i18n>Delegation mode</label>
                 <div id="subagents-delegation-mode" class="select-host"></div>
               </div>
             </div>
           </fieldset>
           <div class="models-grid">
-            <nav class="models-nav" aria-label="Subagent roles">
+            <nav class="models-nav" aria-label="Subagent roles" data-i18n-aria>
               <div id="subagent-role-list" class="provider-list"></div>
               <button id="new-subagent-role-row" type="button" class="nav-item new" onclick="newSubagentRole()">
                 <span class="nav-slash">+</span>
-                <span class="nav-name">New role</span>
+                <span class="nav-name" data-i18n>New role</span>
               </button>
             </nav>
-            <div class="models-resizer" id="subagent-resizer" role="separator" aria-orientation="vertical" aria-label="Resize subagent role list"></div>
+            <div class="models-resizer" id="subagent-resizer" role="separator" aria-orientation="vertical" aria-label="Resize subagent role list" data-i18n-aria></div>
             <section class="editor-card">
               <div id="subagent-empty" class="editor-empty">
-                <p>Select a subagent role to configure or create a custom role.</p>
-                <button class="primary" onclick="newSubagentRole()">New role</button>
+                <p data-i18n>Select a subagent role to configure or create a custom role.</p>
+                <button class="primary" onclick="newSubagentRole()" data-i18n>New role</button>
               </div>
               <div id="subagent-editor" class="hidden">
                 <div class="editor-head">
                   <h3 id="subagent-legend">Edit role</h3>
                   <div class="actions">
-                    <button class="ghost" onclick="hideSubagentEditor()">Cancel</button>
-                    <button id="subagent-reset-default" class="ghost hidden" onclick="resetBuiltinRoleToDefault()">Reset to default</button>
-                    <button id="subagent-delete-role" class="danger hidden" onclick="deleteSubagentRole()">Delete</button>
+                    <button class="ghost" onclick="hideSubagentEditor()" data-i18n>Cancel</button>
+                    <button id="subagent-reset-default" class="ghost hidden" onclick="resetBuiltinRoleToDefault()" data-i18n>Reset to default</button>
+                    <button id="subagent-delete-role" class="danger hidden" onclick="deleteSubagentRole()" data-i18n>Delete</button>
                   </div>
                 </div>
                 <div class="editor-body">
                   <fieldset>
                     <div class="field-grid">
                       <div>
-                        <label for="subagent-name">Role name (lowercase a-z, 0-9, _)</label>
+                        <label for="subagent-name" data-i18n>Role name (lowercase a-z, 0-9, _)</label>
                         <input id="subagent-name" type="text" placeholder="reviewer">
                       </div>
                       <div>
-                        <label>Base permission</label>
+                        <label data-i18n>Base permission</label>
                         <div id="subagent-base-role-host" class="select-host"></div>
                       </div>
                       <div>
-                        <label>Default model</label>
+                        <label data-i18n>Default model</label>
                         <div id="subagent-model-host" class="select-host"></div>
                       </div>
                       <div>
-                        <label>Default reasoning effort</label>
+                        <label data-i18n>Default reasoning effort</label>
                         <div id="subagent-effort-host" class="select-host"></div>
                       </div>
                       <div class="field-wide">
-                        <label for="subagent-nicknames">Nickname candidates (comma separated, optional)</label>
+                        <label for="subagent-nicknames" data-i18n>Nickname candidates (comma separated, optional)</label>
                         <input id="subagent-nicknames" type="text" placeholder="Turing, Curie, Euler, Noether">
                       </div>
                       <div class="field-wide">
-                        <label for="subagent-description">Description (shown to main agent in spawn_agent)</label>
-                        <input id="subagent-description" type="text" placeholder="Short description of when to delegate to this role">
+                        <label for="subagent-description" data-i18n>Description (shown to main agent in spawn_agent)</label>
+                        <input id="subagent-description" type="text" placeholder="Short description of when to delegate to this role" data-i18n-placeholder>
                       </div>
                       <div class="field-wide">
-                        <label class="field-hint"><input id="subagent-lock-model" type="checkbox"> Lock model &amp; reasoning effort (ignore caller overrides)</label>
+                        <label class="field-hint"><input id="subagent-lock-model" type="checkbox"> <span data-i18n>Lock model &amp; reasoning effort (ignore caller overrides)</span></label>
                       </div>
                       <div class="field-wide check-row">
-                        <label class="check-item"><input id="subagent-allow-web-search" type="checkbox"> Allow web_search</label>
-                        <label class="check-item"><input id="subagent-allow-mcp" type="checkbox"> Allow MCP tools</label>
-                        <label class="check-item"><input id="subagent-allow-skills" type="checkbox"> Allow skills</label>
+                        <label class="check-item"><input id="subagent-allow-web-search" type="checkbox"> <span data-i18n>Allow web_search</span></label>
+                        <label class="check-item"><input id="subagent-allow-mcp" type="checkbox"> <span data-i18n>Allow MCP tools</span></label>
+                        <label class="check-item"><input id="subagent-allow-skills" type="checkbox"> <span data-i18n>Allow skills</span></label>
                       </div>
                     </div>
                   </fieldset>
                   <fieldset>
-                    <legend>System prompt</legend>
+                    <legend data-i18n>System prompt</legend>
                     <textarea id="subagent-prompt" rows="18"></textarea>
                   </fieldset>
                 </div>
@@ -1075,20 +1078,20 @@
     </div>
   </section>
 
-  <section id="view-usage" class="web-view" aria-label="Usage">
+  <section id="view-usage" class="web-view" aria-label="Usage" data-i18n-aria>
     <div class="usage-shell">
-      <section class="usage-controls" aria-label="Usage controls">
-        <div class="range-group" role="group" aria-label="Time range">
-          <button type="button" class="range-btn" data-range="today" aria-pressed="false">Today</button>
-          <button type="button" class="range-btn active" data-range="7d" aria-pressed="true">7d</button>
-          <button type="button" class="range-btn" data-range="30d" aria-pressed="false">30d</button>
-          <button type="button" class="range-btn" data-range="all" aria-pressed="false">All</button>
-          <button type="button" class="range-btn" data-range="custom" aria-pressed="false">Custom</button>
+      <section class="usage-controls" aria-label="Usage controls" data-i18n-aria>
+        <div class="range-group" role="group" aria-label="Time range" data-i18n-aria>
+          <button type="button" class="range-btn" data-range="today" aria-pressed="false" data-i18n>Today</button>
+          <button type="button" class="range-btn active" data-range="7d" aria-pressed="true" data-i18n>7d</button>
+          <button type="button" class="range-btn" data-range="30d" aria-pressed="false" data-i18n>30d</button>
+          <button type="button" class="range-btn" data-range="all" aria-pressed="false" data-i18n>All</button>
+          <button type="button" class="range-btn" data-range="custom" aria-pressed="false" data-i18n>Custom</button>
         </div>
         <div id="custom-range-wrap" class="custom-range-wrap hidden">
-          <input type="date" id="custom-start" aria-label="Start date">
-          <span class="range-sep">to</span>
-          <input type="date" id="custom-end" aria-label="End date">
+          <input type="date" id="custom-start" aria-label="Start date" data-i18n-aria>
+          <span class="range-sep" data-i18n>to</span>
+          <input type="date" id="custom-end" aria-label="End date" data-i18n-aria>
         </div>
 
         <div class="filter-selects">
@@ -1113,31 +1116,31 @@
             <span id="usage-status-spinner" class="status-spinner" aria-hidden="true"></span>
           </span>
           <div class="auto-refresh-wrap">
-            <span class="filter-inline-label">Auto</span>
+            <span class="filter-inline-label" data-i18n>Auto</span>
             <div id="auto-refresh-filter" class="select-host auto-refresh-select"></div>
           </div>
-          <button id="refresh-btn" type="button" class="ghost">Refresh</button>
+          <button id="refresh-btn" type="button" class="ghost" data-i18n>Refresh</button>
         </div>
       </section>
       <main class="usage-main">
         <div class="usage-content">
           <div id="usage-error" class="usage-error hidden" role="alert"></div>
 
-          <section id="summary-cards" class="summary-grid" aria-label="Usage summary"></section>
+          <section id="summary-cards" class="summary-grid" aria-label="Usage summary" data-i18n-aria></section>
 
-      <section class="charts-grid" aria-label="Usage charts">
+      <section class="charts-grid" aria-label="Usage charts" data-i18n-aria>
         <article class="chart-card chart-wide">
           <div class="chart-head">
             <div>
-              <h2 class="chart-title">Token &amp; Cost Trend</h2>
+              <h2 class="chart-title" data-i18n>Token &amp; Cost Trend</h2>
               <p class="chart-subtitle" id="chart-trend-subtitle">Stacked token volume and USD cost over time</p>
             </div>
             <div class="chart-legend">
-              <span class="legend-item"><span class="legend-swatch swatch-fresh-input"></span>Fresh Input</span>
-              <span class="legend-item"><span class="legend-swatch swatch-cache-read"></span>Cache Read</span>
-              <span class="legend-item"><span class="legend-swatch swatch-cache-write"></span>Cache Write</span>
-              <span class="legend-item"><span class="legend-swatch swatch-output"></span>Output</span>
-              <span class="legend-item"><span class="legend-line swatch-cost"></span>Cost (USD)</span>
+              <span class="legend-item"><span class="legend-swatch swatch-fresh-input"></span><span data-i18n>Fresh Input</span></span>
+              <span class="legend-item"><span class="legend-swatch swatch-cache-read"></span><span data-i18n>Cache Read</span></span>
+              <span class="legend-item"><span class="legend-swatch swatch-cache-write"></span><span data-i18n>Cache Write</span></span>
+              <span class="legend-item"><span class="legend-swatch swatch-output"></span><span data-i18n>Output</span></span>
+              <span class="legend-item"><span class="legend-line swatch-cost"></span><span data-i18n>Cost (USD)</span></span>
             </div>
           </div>
           <div id="chart-trend" class="chart-body chart-body-wide"></div>
@@ -1146,8 +1149,8 @@
         <article class="chart-card">
           <div class="chart-head">
             <div>
-              <h2 class="chart-title">Requests</h2>
-              <p class="chart-subtitle">Requests per time bucket</p>
+              <h2 class="chart-title" data-i18n>Requests</h2>
+              <p class="chart-subtitle" data-i18n>Requests per time bucket</p>
             </div>
           </div>
           <div id="chart-requests" class="chart-body"></div>
@@ -1156,7 +1159,7 @@
         <article class="chart-card">
           <div class="chart-head">
             <div>
-              <h2 class="chart-title">Model Distribution</h2>
+              <h2 class="chart-title" data-i18n>Model Distribution</h2>
               <p id="chart-models-subtitle" class="chart-subtitle">Top 8 by cost</p>
             </div>
           </div>
@@ -1166,7 +1169,7 @@
         <article class="chart-card">
           <div class="chart-head">
             <div>
-              <h2 class="chart-title">Provider Distribution</h2>
+              <h2 class="chart-title" data-i18n>Provider Distribution</h2>
               <p id="chart-providers-subtitle" class="chart-subtitle">Top 8 by cost (USD)</p>
             </div>
           </div>
@@ -1176,16 +1179,16 @@
         <article class="chart-card">
           <div class="chart-head">
             <div>
-              <h2 class="chart-title">Token Composition</h2>
-              <p class="chart-subtitle">Share of fresh input, output, and cache tokens</p>
+              <h2 class="chart-title" data-i18n>Token Composition</h2>
+              <p class="chart-subtitle" data-i18n>Share of fresh input, output, and cache tokens</p>
             </div>
           </div>
           <div id="chart-composition" class="chart-body"></div>
         </article>
       </section>
 
-      <section class="table-section card" aria-label="Usage breakdown tables">
-        <div class="provider-tabs usage-tabs" role="tablist" aria-label="Usage tables">
+      <section class="table-section card" aria-label="Usage breakdown tables" data-i18n-aria>
+        <div class="provider-tabs usage-tabs" role="tablist" aria-label="Usage tables" data-i18n-aria>
           <button type="button" class="provider-tab active" data-tab="logs" id="tab-btn-logs" role="tab" aria-selected="true">Request Logs (0)</button>
           <button type="button" class="provider-tab" data-tab="models" id="tab-btn-models" role="tab" aria-selected="false">Model Stats (0)</button>
           <button type="button" class="provider-tab" data-tab="providers" id="tab-btn-providers" role="tab" aria-selected="false">Provider Stats (0)</button>
@@ -1196,8 +1199,8 @@
         <div id="logs-pagination" class="pagination-bar">
           <span id="pagination-info" class="pagination-info">Page 1 of 1 · 0 requests</span>
           <div class="pagination-actions">
-            <button type="button" id="page-prev" class="ghost" disabled>Prev</button>
-            <button type="button" id="page-next" class="ghost" disabled>Next</button>
+            <button type="button" id="page-prev" class="ghost" disabled data-i18n>Prev</button>
+            <button type="button" id="page-next" class="ghost" disabled data-i18n>Next</button>
           </div>
         </div>
       </section>
@@ -1206,20 +1209,20 @@
     </div>
   </section>
 
-  <section id="view-todo-page" class="web-view" aria-label="Todo">
+  <section id="view-todo-page" class="web-view" aria-label="Todo" data-i18n-aria>
     <div class="todo-shell">
-      <section class="todo-controls" aria-label="Todo controls">
-        <div class="range-group" role="group" aria-label="Date range">
-          <button type="button" class="range-btn" data-range="today" aria-pressed="false">Today</button>
-          <button type="button" class="range-btn active" data-range="7d" aria-pressed="true">7d</button>
-          <button type="button" class="range-btn" data-range="30d" aria-pressed="false">30d</button>
-          <button type="button" class="range-btn" data-range="all" aria-pressed="false">All</button>
-          <button type="button" class="range-btn" data-range="custom" aria-pressed="false">Custom</button>
+      <section class="todo-controls" aria-label="Todo controls" data-i18n-aria>
+        <div class="range-group" role="group" aria-label="Date range" data-i18n-aria>
+          <button type="button" class="range-btn" data-range="today" aria-pressed="false" data-i18n>Today</button>
+          <button type="button" class="range-btn active" data-range="7d" aria-pressed="true" data-i18n>7d</button>
+          <button type="button" class="range-btn" data-range="30d" aria-pressed="false" data-i18n>30d</button>
+          <button type="button" class="range-btn" data-range="all" aria-pressed="false" data-i18n>All</button>
+          <button type="button" class="range-btn" data-range="custom" aria-pressed="false" data-i18n>Custom</button>
         </div>
         <div id="todo-custom-range" class="custom-range-wrap hidden">
-          <input type="date" id="todo-custom-start" aria-label="Start date">
-          <span class="range-sep">to</span>
-          <input type="date" id="todo-custom-end" aria-label="End date">
+          <input type="date" id="todo-custom-start" aria-label="Start date" data-i18n-aria>
+          <span class="range-sep" data-i18n>to</span>
+          <input type="date" id="todo-custom-end" aria-label="End date" data-i18n-aria>
         </div>
 
         <div class="filter-selects todo-filter-selects">
@@ -1230,7 +1233,7 @@
             <div id="todo-filter-priority" class="select-host"></div>
           </div>
           <div class="filter-field todo-search-field">
-            <input id="todo-search" type="search" placeholder="Search todo text…" aria-label="Search todo text">
+            <input id="todo-search" type="search" placeholder="Search todo text…" aria-label="Search todo text" data-i18n-placeholder data-i18n-aria>
           </div>
         </div>
 
@@ -1240,26 +1243,26 @@
             <span id="todo-last-updated">Loading…</span>
             <span id="todo-status-spinner" class="status-spinner" aria-hidden="true"></span>
           </span>
-          <button id="todo-refresh" type="button" class="ghost">Refresh</button>
+          <button id="todo-refresh" type="button" class="ghost" data-i18n>Refresh</button>
         </div>
       </section>
       <main class="todo-main">
         <div class="todo-content">
           <div id="todo-error" class="todo-error hidden" role="alert"></div>
 
-          <section id="todo-summary-cards" class="summary-grid todo-summary-grid" aria-label="Todo summary"></section>
+          <section id="todo-summary-cards" class="summary-grid todo-summary-grid" aria-label="Todo summary" data-i18n-aria></section>
 
-          <section class="todo-charts" aria-label="Todo charts">
+          <section class="todo-charts" aria-label="Todo charts" data-i18n-aria>
             <div class="todo-charts-grid">
               <article class="chart-card chart-wide">
                 <div class="chart-head">
                   <div>
-                    <h2 class="chart-title">Daily activity</h2>
+                    <h2 class="chart-title" data-i18n>Daily activity</h2>
                     <p class="chart-subtitle" id="todo-trend-subtitle">Planned vs done</p>
                   </div>
                   <div class="chart-legend">
-                    <span class="legend-item"><span class="legend-swatch todo-swatch-planned"></span>Planned</span>
-                    <span class="legend-item"><span class="legend-swatch todo-swatch-done"></span>Done</span>
+                    <span class="legend-item"><span class="legend-swatch todo-swatch-planned"></span><span data-i18n>Planned</span></span>
+                    <span class="legend-item"><span class="legend-swatch todo-swatch-done"></span><span data-i18n>Done</span></span>
                   </div>
                 </div>
                 <div id="todo-chart-trend" class="chart-body chart-body-wide"></div>
@@ -1268,8 +1271,8 @@
               <article class="chart-card">
                 <div class="chart-head">
                   <div>
-                    <h2 class="chart-title">Status distribution</h2>
-                    <p class="chart-subtitle">Open, in progress, and done</p>
+                    <h2 class="chart-title" data-i18n>Status distribution</h2>
+                    <p class="chart-subtitle" data-i18n>Open, in progress, and done</p>
                   </div>
                   <div id="todo-status-legend" class="donut-legend"></div>
                 </div>
@@ -1279,8 +1282,8 @@
               <article class="chart-card">
                 <div class="chart-head">
                   <div>
-                    <h2 class="chart-title">Priority distribution</h2>
-                    <p class="chart-subtitle">P0–P3 in selected range</p>
+                    <h2 class="chart-title" data-i18n>Priority distribution</h2>
+                    <p class="chart-subtitle" data-i18n>P0–P3 in selected range</p>
                   </div>
                 </div>
                 <div id="todo-chart-priority" class="chart-body"></div>
@@ -1288,8 +1291,8 @@
             </div>
           </section>
 
-          <section class="todo-table-section" aria-label="Todo tables">
-            <div class="provider-tabs todo-tabs" role="tablist" aria-label="Todo tables">
+          <section class="todo-table-section" aria-label="Todo tables" data-i18n-aria>
+            <div class="provider-tabs todo-tabs" role="tablist" aria-label="Todo tables" data-i18n-aria>
               <button type="button" class="provider-tab active" data-tab="todos" id="tab-btn-todos" role="tab" aria-selected="true">Todos (0)</button>
               <button type="button" class="provider-tab" data-tab="daily" id="tab-btn-daily" role="tab" aria-selected="false">Daily (0)</button>
               <button type="button" class="provider-tab" data-tab="groups" id="tab-btn-groups" role="tab" aria-selected="false">Groups (0)</button>
@@ -1300,8 +1303,8 @@
             <div id="todo-pagination" class="pagination-bar">
               <span id="todo-pagination-info" class="pagination-info">Page 1 of 1 · 0 todos</span>
               <div class="pagination-actions">
-                <button type="button" id="todo-page-prev" class="ghost" disabled>Prev</button>
-                <button type="button" id="todo-page-next" class="ghost" disabled>Next</button>
+                <button type="button" id="todo-page-prev" class="ghost" disabled data-i18n>Prev</button>
+                <button type="button" id="todo-page-next" class="ghost" disabled data-i18n>Next</button>
               </div>
             </div>
           </section>
@@ -1312,6 +1315,8 @@
 </div>
 
 <script src="/web.js"></script>
+<script src="/i18n_dict.js"></script>
+<script src="/i18n.js"></script>
 <script src="/settings_paste.js"></script>
 <script src="/settings.js"></script>
 <script src="/settings_todo_types.js"></script>

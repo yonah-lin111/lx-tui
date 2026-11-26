@@ -69,8 +69,9 @@ body.resizing { cursor: col-resize; user-select: none; }
   background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
-/* 顶栏左侧只留 logo 与紧邻的 tab；右侧由主题 select 收口。 */
+/* 顶栏左侧只留 logo 与紧邻的 tab；右侧由语言与主题 select 收口。 */
 .web-topbar-left { display: flex; align-items: stretch; gap: 10px; min-width: 0; height: 100%; }
+.web-topbar-right { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
 .web-brand {
   display: inline-flex;
   align-items: center;
@@ -79,9 +80,11 @@ body.resizing { cursor: col-resize; user-select: none; }
   text-decoration: none;
 }
 .web-brand-logo { width: 26px; height: auto; }
+.web-lang-select { flex: 0 0 auto; width: 88px; }
 .web-theme-select { flex: 0 0 auto; width: 152px; }
-/* 顶栏主题 select 自包含样式：Home 视图下三张视图样式表都处于挂起状态，
+/* 顶栏语言与主题 select 自包含样式：Home 视图下三张视图样式表都处于挂起状态，
    不能依赖 settings.css / usage.css / todo.css 里的 .select-* 基础规则。 */
+.web-lang-select .select-button,
 .web-theme-select .select-button {
   display: flex;
   width: 100%;
@@ -98,11 +101,17 @@ body.resizing { cursor: col-resize; user-select: none; }
   text-align: left;
   cursor: pointer;
 }
+.web-lang-select .select-button:hover,
 .web-theme-select .select-button:hover { border-color: var(--border-overlay); background: var(--field-hover); }
+.web-lang-select .select-button:focus-visible,
 .web-theme-select .select-button:focus-visible { outline: 1px solid var(--accent); border-color: var(--accent); }
+.web-lang-select .select-button[aria-expanded="true"],
 .web-theme-select .select-button[aria-expanded="true"] { border-color: var(--accent); background: var(--field-hover); }
+.web-lang-select .select-label,
 .web-theme-select .select-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.web-lang-select .select-caret,
 .web-theme-select .select-caret { flex-shrink: 0; color: var(--muted); font-size: 10px; }
+.web-lang-menu,
 .web-theme-menu {
   position: fixed;
   z-index: var(--z-menu);
@@ -117,6 +126,7 @@ body.resizing { cursor: col-resize; user-select: none; }
   font: inherit;
   box-shadow: var(--shadow-overlay);
 }
+.web-lang-menu .select-option,
 .web-theme-menu .select-option {
   display: block;
   width: 100%;
@@ -134,10 +144,15 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 /* Default 用底色标 hover/选中；Glass 统一交给 .seg-pill，避免选中项叠加旧底色。 */
 html:not([data-theme="glass"]) .web-theme-menu .select-option:hover,
-html:not([data-theme="glass"]) .web-theme-menu .select-option.active { background: var(--option-hover); color: #fff; }
-html:not([data-theme="glass"]) .web-theme-menu .select-option.selected { background: var(--option-selected); color: #fff; font-weight: 600; }
+html:not([data-theme="glass"]) .web-theme-menu .select-option.active,
+html:not([data-theme="glass"]) .web-lang-menu .select-option:hover,
+html:not([data-theme="glass"]) .web-lang-menu .select-option.active { background: var(--option-hover); color: #fff; }
+html:not([data-theme="glass"]) .web-theme-menu .select-option.selected,
+html:not([data-theme="glass"]) .web-lang-menu .select-option.selected { background: var(--option-selected); color: #fff; font-weight: 600; }
 html:not([data-theme="glass"]) .web-theme-menu .select-option.selected:hover,
-html:not([data-theme="glass"]) .web-theme-menu .select-option.selected.active { background: var(--option-selected); }
+html:not([data-theme="glass"]) .web-theme-menu .select-option.selected.active,
+html:not([data-theme="glass"]) .web-lang-menu .select-option.selected:hover,
+html:not([data-theme="glass"]) .web-lang-menu .select-option.selected.active { background: var(--option-selected); }
 .web-tabs { display: flex; align-items: stretch; gap: 4px; height: 100%; }
 /* 玻璃主题的滑动指示块：Default 不参与布局，也不影响普通 tab 的背景。 */
 .web-tab-pill,
@@ -299,6 +314,11 @@ html:not([data-theme="glass"]) .web-theme-menu .select-option.selected.active { 
 }
 
 /* ===== 窄屏 ===== */
+@media (max-width: 680px) {
+  .web-topbar-right { gap: 6px; }
+  .web-lang-select { width: 52px; }
+  .web-lang-select .select-button { padding: 4px 6px; gap: 4px; }
+}
 @media (max-width: 640px) {
   .web-topbar { padding: 0 12px; gap: 8px; }
   /* tab 可横向滚动；主题 select 收成箭头按钮，避免右侧被挤出视口。 */

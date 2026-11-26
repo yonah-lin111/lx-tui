@@ -13,6 +13,7 @@ async fn state_returns_config_defaults_and_logging_info() {
     assert!(json.contains("\"log_level\":\"info\""), "{json}");
     assert!(json.contains("\"log_payload\":false"), "{json}");
     assert!(json.contains("\"web_theme\":\"default\""), "{json}");
+    assert!(json.contains("\"web_language\":\"en\""), "{json}");
     assert!(json.contains("\"logging\":{\"dir\":"), "{json}");
     assert!(json.contains("\"env_locked\":"), "{json}");
     assert!(json.contains("\"payload_env_locked\":"), "{json}");
@@ -87,6 +88,82 @@ async fn web_theme_persists_and_is_injected_into_the_page() {
     assert_eq!(status(&partial), 200);
     let text = std::fs::read_to_string(dir.join("settings.json")).expect("settings written");
     assert!(text.contains("\"web_theme\": \"glass\""), "{text}");
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn web_language_persists_and_is_injected_into_the_page() {
+    let (service, mut events, dir) = start("web-language").await;
+    let port = service.port();
+    let token = service.token().to_string();
+    let url = format!("/api/config?token={token}");
+    let origin = format!("http://127.0.0.1:{port}");
+
+    let default_page = body(&request(port, &get(&format!("/?token={token}"))).await).to_string();
+    assert!(
+        default_page.contains("lang=\"en\" data-theme=\"default\" data-lang=\"en\""),
+        "page defaults to English"
+    );
+
+    for bad_payload in [
+        "{\"config\":{\"web_language\":\"fr\"}}",
+        "{\"config\":{\"web_language\":123}}",
+    ] {
+        let invalid = request(port, &write("PUT", &url, bad_payload, Some(&origin))).await;
+        assert_eq!(status(&invalid), 422, "{bad_payload}");
+        assert!(
+            !dir.join("settings.json").exists(),
+            "invalid language not written"
+        );
+    }
+
+    let saved = request(
+        port,
+        &write(
+            "PUT",
+            &url,
+            "{\"config\":{\"web_language\":\" ZH \"}}",
+            Some(&origin),
+        ),
+    )
+    .await;
+    assert_eq!(status(&saved), 200);
+    let text = std::fs::read_to_string(dir.join("settings.json")).expect("settings written");
+    assert!(text.contains("\"web_language\": \"zh\""), "{text}");
+    match events.try_recv().expect("language event") {
+        SettingsEvent::ConfigChanged(config) => assert_eq!(config.web_language, "zh"),
+        other => panic!("unexpected event: {other:?}"),
+    }
+    for path in ["/", "/settings", "/usage", "/todo"] {
+        let zh_page =
+            body(&request(port, &get(&format!("{path}?token={token}"))).await).to_string();
+        assert!(
+            zh_page.contains("lang=\"zh-CN\" data-theme=\"default\" data-lang=\"zh\""),
+            "saved language is injected before first paint on {path}"
+        );
+    }
+    let state = body(&request(port, &get(&format!("/api/state?token={token}"))).await).to_string();
+    assert!(state.contains("\"web_language\":\"zh\""), "{state}");
+
+    // 局部更新其它配置时不得把已保存的语言覆盖回默认值。
+    let partial = request(
+        port,
+        &write(
+            "PUT",
+            &url,
+            "{\"config\":{\"sidebar_width\":30,\"web_theme\":\"glass\"}}",
+            Some(&origin),
+        ),
+    )
+    .await;
+    assert_eq!(status(&partial), 200);
+    let text = std::fs::read_to_string(dir.join("settings.json")).expect("settings written");
+    assert!(text.contains("\"web_language\": \"zh\""), "{text}");
+    let combined_page = body(&request(port, &get(&format!("/?token={token}"))).await).to_string();
+    assert!(
+        combined_page.contains("lang=\"zh-CN\" data-theme=\"glass\" data-lang=\"zh\""),
+        "saved theme and language combine cleanly"
+    );
     service.shutdown();
 }
 

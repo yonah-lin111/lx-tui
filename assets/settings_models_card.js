@@ -50,7 +50,10 @@ function serializePricing(pricing, modelId) {
     if (!raw) { continue; }
     const num = Number(raw);
     if (!Number.isFinite(num) || num < 0) {
-      throw new Error(label + ' must be a non-negative number for model ' + (modelId || 'model'));
+      throw new Error(tf('{field} must be a non-negative number for model {model}', {
+        field: t(label),
+        model: modelId || t('model')
+      }));
     }
     out[key] = num;
     hasAny = true;
@@ -88,7 +91,7 @@ function addModel() {
   const id = 'model-' + suffix();
   provider.models.push({
     id: id,
-    name: 'New Model',
+    name: t('New Model'),
     transport: null,
     context: '',
     output: '',
@@ -105,7 +108,7 @@ function addModel() {
 function duplicateModel(provider, model) {
   const copy = JSON.parse(JSON.stringify(model));
   copy.id = (model.id || 'model') + '-copy-' + suffix();
-  copy.name = (model.name || model.id) + ' copy';
+  copy.name = tf('{name} copy', {name: model.name || model.id});
   copy.pricing = normalizePricing(copy.pricing);
   const index = provider.models.indexOf(model);
   provider.models.splice(index + 1, 0, copy);
@@ -119,15 +122,15 @@ function removeModel(provider, model) {
   if (index >= 0) { provider.models.splice(index, 1); }
   if (modelsDraft.defaultModel && modelsDraft.defaultModel.provider === provider.id && modelsDraft.defaultModel.model === model.id) {
     modelsDraft.defaultModel = null;
-    showToast('Default model cleared', 'info');
+    showToast(t('Default model cleared'), 'info');
   }
   if (modelsDraft.titleSummary && modelsDraft.titleSummary.provider === provider.id && modelsDraft.titleSummary.model === model.id) {
     modelsDraft.titleSummary = null;
-    showToast('Title model cleared', 'info');
+    showToast(t('Title model cleared'), 'info');
   }
   if (modelsDraft.recapSummary && modelsDraft.recapSummary.provider === provider.id && modelsDraft.recapSummary.model === model.id) {
     modelsDraft.recapSummary = null;
-    showToast('Recap model cleared', 'info');
+    showToast(t('Recap model cleared'), 'info');
   }
   markModelsDirty();
   renderModelList();
@@ -146,12 +149,21 @@ function labeledInput(captionText, value, onInput, placeholder) {
   return {wrap: wrap, input: input};
 }
 
+// select 菜单挂在 document.body 上，重绘或清空卡片容器前必须先销毁实例。
+function destroySelectsAndClear(container) {
+  if (!container) { return; }
+  for (const selectHost of container.querySelectorAll('.select-host')) {
+    if (selectHost._selectInstance) { selectHost._selectInstance.destroy(); }
+  }
+  container.replaceChildren();
+}
+
 function renderModelList() {
   const list = document.getElementById('model-list');
-  while (list.firstChild) { list.removeChild(list.firstChild); }
+  destroySelectsAndClear(list);
   const provider = currentProvider();
   if (!provider || provider.models.length === 0) {
-    list.appendChild(domEl('p', 'nav-empty', 'No models yet.'));
+    list.appendChild(domEl('p', 'nav-empty', t('No models yet.')));
     return;
   }
   for (const model of provider.models) {
@@ -166,7 +178,7 @@ function modelCard(provider, model) {
   let key = provider.key + '\u0000' + model.id;
   const card = domEl('div', 'model-card');
   const head = domEl('div', 'model-head');
-  const idField = labeledInput('Model ID', model.id, (value) => {
+  const idField = labeledInput(t('Model ID'), model.id, (value) => {
     const nextKey = provider.key + '\u0000' + value;
     if (expandedModels.has(key)) {
       expandedModels.delete(key);
@@ -177,23 +189,23 @@ function modelCard(provider, model) {
     markModelsDirty();
   });
   idField.input.addEventListener('change', () => { renderDefaultModel(); });
-  const nameField = labeledInput('Display name', model.name, (value) => { model.name = value; markModelsDirty(); });
+  const nameField = labeledInput(t('Display name'), model.name, (value) => { model.name = value; markModelsDirty(); });
   nameField.input.addEventListener('change', () => { renderProviders(); renderDefaultModel(); });
   const tools = domEl('div', 'model-tools');
   const expanded = expandedModels.has(key);
-  const advanced = domEl('button', 'ghost', expanded ? 'Hide' : 'Advanced');
+  const advanced = domEl('button', 'ghost', t(expanded ? 'Hide' : 'Advanced'));
   advanced.type = 'button';
   const more = domEl('div', 'model-more' + (expanded ? '' : ' hidden'));
   advanced.onclick = () => {
     if (expandedModels.has(key)) { expandedModels.delete(key); } else { expandedModels.add(key); }
     const isOpen = expandedModels.has(key);
-    advanced.textContent = isOpen ? 'Hide' : 'Advanced';
+    advanced.textContent = t(isOpen ? 'Hide' : 'Advanced');
     more.classList.toggle('hidden', !isOpen);
   };
-  const dup = domEl('button', 'ghost', 'Duplicate');
+  const dup = domEl('button', 'ghost', t('Duplicate'));
   dup.type = 'button';
   dup.onclick = () => duplicateModel(provider, model);
-  const remove = domEl('button', 'danger', 'Remove');
+  const remove = domEl('button', 'danger', t('Remove'));
   remove.type = 'button';
   remove.onclick = () => removeModel(provider, model);
   tools.appendChild(advanced);
@@ -205,10 +217,10 @@ function modelCard(provider, model) {
   card.appendChild(head);
 
   const grid = domEl('div', 'model-grid-3');
-  const contextField = labeledInput('Context', model.context, (value) => { model.context = value; markModelsDirty(); });
-  const outputField = labeledInput('Output', model.output, (value) => { model.output = value; markModelsDirty(); });
+  const contextField = labeledInput(t('Context'), model.context, (value) => { model.context = value; markModelsDirty(); });
+  const outputField = labeledInput(t('Output'), model.output, (value) => { model.output = value; markModelsDirty(); });
   const transportWrap = domEl('div');
-  transportWrap.appendChild(domEl('label', null, 'Transport'));
+  transportWrap.appendChild(domEl('label', null, t('Transport')));
   const transportHost = domEl('div', 'select-host');
   transportWrap.appendChild(transportHost);
   grid.appendChild(contextField.wrap);
@@ -216,10 +228,10 @@ function modelCard(provider, model) {
   grid.appendChild(transportWrap);
   more.appendChild(grid);
   createSelect(transportHost, {
-    ariaLabel: 'Model transport',
+    ariaLabel: t('Model transport'),
     value: model.transport || '',
     options: [
-      {value: '', label: '(inherit)'},
+      {value: '', label: t('(inherit)')},
       {value: 'openai', label: 'openai'},
       {value: 'openai-compatible', label: 'openai-compatible'},
       {value: 'openai-responses', label: 'openai-responses'},
@@ -240,26 +252,26 @@ function pricingSection(model) {
     model.pricing = normalizePricing(null);
   }
   const section = domEl('div', 'model-sub');
-  section.appendChild(domEl('div', 'sub-title', 'Pricing (USD / 1M tokens)'));
+  section.appendChild(domEl('div', 'sub-title', t('Pricing (USD / 1M tokens)')));
   const grid = domEl('div', 'field-grid model-pricing-grid');
   grid.style.gridTemplateColumns = 'repeat(auto-fit, minmax(120px, 1fr))';
   grid.style.gap = '8px';
-  const inputField = labeledInput('Input ($/1M)', model.pricing.input, (value) => {
+  const inputField = labeledInput(t('Input ($/1M)'), model.pricing.input, (value) => {
     model.pricing.input = value;
     markModelsDirty();
-  }, 'e.g. 3.00');
-  const outputField = labeledInput('Output ($/1M)', model.pricing.output, (value) => {
+  }, t('e.g. 3.00'));
+  const outputField = labeledInput(t('Output ($/1M)'), model.pricing.output, (value) => {
     model.pricing.output = value;
     markModelsDirty();
-  }, 'e.g. 15.00');
-  const cacheReadField = labeledInput('Cache read ($/1M)', model.pricing.cacheRead, (value) => {
+  }, t('e.g. 15.00'));
+  const cacheReadField = labeledInput(t('Cache read ($/1M)'), model.pricing.cacheRead, (value) => {
     model.pricing.cacheRead = value;
     markModelsDirty();
-  }, 'e.g. 0.30');
-  const cacheWriteField = labeledInput('Cache write ($/1M)', model.pricing.cacheWrite, (value) => {
+  }, t('e.g. 0.30'));
+  const cacheWriteField = labeledInput(t('Cache write ($/1M)'), model.pricing.cacheWrite, (value) => {
     model.pricing.cacheWrite = value;
     markModelsDirty();
-  }, 'e.g. 3.75');
+  }, t('e.g. 3.75'));
   grid.appendChild(inputField.wrap);
   grid.appendChild(outputField.wrap);
   grid.appendChild(cacheReadField.wrap);
@@ -270,10 +282,10 @@ function pricingSection(model) {
 
 function modalitySection(model) {
   const section = domEl('div', 'model-sub');
-  section.appendChild(domEl('div', 'sub-title', 'Modalities'));
+  section.appendChild(domEl('div', 'sub-title', t('Modalities')));
   const grid = domEl('div', 'check-grid');
-  grid.appendChild(modalityGroup('Input', 'input', INPUT_MODALITIES, model));
-  grid.appendChild(modalityGroup('Output', 'output', OUTPUT_MODALITIES, model));
+  grid.appendChild(modalityGroup(t('Input'), 'input', INPUT_MODALITIES, model));
+  grid.appendChild(modalityGroup(t('Output'), 'output', OUTPUT_MODALITIES, model));
   section.appendChild(grid);
   return section;
 }
@@ -295,7 +307,7 @@ function modalityGroup(title, key, values, model) {
       markModelsDirty();
     };
     item.appendChild(box);
-    item.appendChild(document.createTextNode(' ' + value));
+    item.appendChild(document.createTextNode(' ' + t(value)));
     row.appendChild(item);
   }
   wrap.appendChild(row);
@@ -305,22 +317,22 @@ function modalityGroup(title, key, values, model) {
 function thinkingSection(model) {
   const section = domEl('div', 'model-sub');
   const head = domEl('div', 'sub-head');
-  head.appendChild(domEl('div', 'sub-title', 'Thinking variants'));
+  head.appendChild(domEl('div', 'sub-title', t('Thinking variants')));
   const presetHost = domEl('div', 'select-host preset-host');
   head.appendChild(presetHost);
   section.appendChild(head);
   const body = domEl('div', 'variant-body');
   section.appendChild(body);
   const presetSelect = createSelect(presetHost, {
-    ariaLabel: 'Add thinking preset',
-    placeholder: 'Add preset…',
+    ariaLabel: t('Add thinking preset'),
+    placeholder: t('Add preset…'),
     value: '',
     options: [
-      {value: 'openai', label: 'OpenAI reasoning effort'},
-      {value: 'openrouter', label: 'OpenRouter reasoning'},
-      {value: 'anthropic', label: 'Anthropic thinking budget'},
+      {value: 'openai', label: t('OpenAI reasoning effort')},
+      {value: 'openrouter', label: t('OpenRouter reasoning')},
+      {value: 'anthropic', label: t('Anthropic thinking budget')},
       {value: 'reasoning_effort', label: 'reasoning_effort'},
-      {value: 'custom', label: 'Custom variant'}
+      {value: 'custom', label: t('Custom variant')}
     ],
     onChange: (value) => {
       applyVariantPreset(model, value);
@@ -334,24 +346,24 @@ function thinkingSection(model) {
 }
 
 function defaultVariantOptions(model) {
-  return [{value: '', label: '(none)'}].concat(
+  return [{value: '', label: t('(none)')}].concat(
     (model.variantRows || []).map((row) => ({value: row.key, label: row.key}))
   );
 }
 
 function renderVariants(body, model) {
-  while (body.firstChild) { body.removeChild(body.firstChild); }
+  destroySelectsAndClear(body);
   if (model.variantRows.length === 0) {
-    body.appendChild(domEl('div', 'nav-empty', 'No thinking variants configured.'));
+    body.appendChild(domEl('div', 'nav-empty', t('No thinking variants configured.')));
     return;
   }
   const defaultRow = domEl('div', 'variant-default');
-  defaultRow.appendChild(domEl('div', 'check-title', 'Default variant'));
+  defaultRow.appendChild(domEl('div', 'check-title', t('Default variant')));
   const defaultHost = domEl('div', 'select-host');
   defaultRow.appendChild(defaultHost);
   body.appendChild(defaultRow);
   createSelect(defaultHost, {
-    ariaLabel: 'Default thinking variant',
+    ariaLabel: t('Default thinking variant'),
     value: model.variant || '',
     options: defaultVariantOptions(model),
     onChange: (value) => { model.variant = value || null; markModelsDirty(); }
@@ -366,13 +378,13 @@ function variantRow(model, row, body) {
   const keyInput = document.createElement('input');
   keyInput.type = 'text';
   keyInput.value = row.key;
-  keyInput.setAttribute('aria-label', 'Variant name');
+  keyInput.setAttribute('aria-label', t('Variant name'));
   keyInput.oninput = () => { row.key = keyInput.value; markModelsDirty(); };
   keyInput.onchange = () => {
     const key = keyInput.value.trim();
     const duplicate = model.variantRows.some((other) => other !== row && other.key === key);
     if (!key || duplicate) {
-      showToast(duplicate ? ('Duplicate variant name ' + key) : 'Variant name is required', 'error');
+      showToast(duplicate ? tf('Duplicate variant name {name}', {name: key}) : t('Variant name is required'), 'error');
       keyInput.value = row.key;
       return;
     }
@@ -386,9 +398,9 @@ function variantRow(model, row, body) {
   jsonInput.type = 'text';
   jsonInput.className = 'variant-json';
   jsonInput.value = row.text;
-  jsonInput.setAttribute('aria-label', 'Variant JSON');
+  jsonInput.setAttribute('aria-label', t('Variant JSON'));
   jsonInput.oninput = () => { row.text = jsonInput.value; markModelsDirty(); };
-  const remove = domEl('button', 'danger', 'Remove');
+  const remove = domEl('button', 'danger', t('Remove'));
   remove.type = 'button';
   remove.onclick = () => {
     const index = model.variantRows.indexOf(row);
@@ -428,18 +440,22 @@ function buildVariants(model) {
   const variants = {};
   for (const row of model.variantRows) {
     const key = (row.key || '').trim();
-    if (!key) { throw new Error('Thinking variant name is required for model ' + (model.id || 'model')); }
+    if (!key) { throw new Error(tf('Thinking variant name is required for model {model}', {model: model.id || t('model')})); }
     if (Object.prototype.hasOwnProperty.call(variants, key)) {
-      throw new Error('Duplicate thinking variant ' + key + ' for model ' + (model.id || 'model'));
+      throw new Error(tf('Duplicate thinking variant {variant} for model {model}', {variant: key, model: model.id || t('model')}));
     }
     let parsed;
     try {
       parsed = JSON.parse((row.text || '').trim() || '{}');
     } catch (error) {
-      throw new Error('Invalid variants JSON for ' + (model.id || 'model') + ' / ' + key + ': ' + error.message);
+      throw new Error(tf('Invalid variants JSON for {model} / {variant}: {msg}', {
+        model: model.id || t('model'),
+        variant: key,
+        msg: error.message
+      }));
     }
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('Variant ' + key + ' must be a JSON object');
+      throw new Error(tf('Variant {variant} must be a JSON object', {variant: key}));
     }
     variants[key] = parsed;
   }
@@ -451,12 +467,12 @@ function limitOf(model, modelId) {
   const output = (model.output || '').trim();
   if (context === '' && output === '') { return null; }
   if (context === '' || output === '') {
-    throw new Error('Context and Output must both be set for model ' + modelId);
+    throw new Error(tf('Context and Output must both be set for model {model}', {model: modelId}));
   }
   const contextValue = Number(context);
   const outputValue = Number(output);
   if (!Number.isInteger(contextValue) || contextValue <= 0 || !Number.isInteger(outputValue) || outputValue <= 0) {
-    throw new Error('Context/Output must be positive integers for model ' + modelId);
+    throw new Error(tf('Context/Output must be positive integers for model {model}', {model: modelId}));
   }
   return {context: contextValue, output: outputValue};
 }
@@ -483,13 +499,13 @@ function renderFetchCandidates(models) {
   box.classList.remove('hidden');
   const provider = currentProvider();
   if (!provider || models.length === 0) {
-    box.appendChild(domEl('p', 'nav-empty', 'No models returned.'));
+    box.appendChild(domEl('p', 'nav-empty', t('No models returned.')));
     return;
   }
   for (const candidate of models) {
     const row = domEl('div', 'fetch-row');
     const label = domEl('span', null, candidate.id + (candidate.ownedBy ? ' · ' + candidate.ownedBy : ''));
-    const add = domEl('button', 'ghost', 'Add');
+    const add = domEl('button', 'ghost', t('Add'));
     add.type = 'button';
     add.onclick = () => {
       if (!provider.models.some((model) => model.id === candidate.id)) {
@@ -508,11 +524,22 @@ function renderFetchCandidates(models) {
         renderModelList();
         renderDefaultModel();
       }
-      add.textContent = 'Added';
+      add.dataset.added = '1';
+      add.textContent = t('Added');
     };
     row.appendChild(label);
     row.appendChild(add);
     box.appendChild(row);
+  }
+}
+
+function refreshFetchCandidatesI18n() {
+  const box = document.getElementById('fetch-candidates');
+  if (!box || box.classList.contains('hidden')) { return; }
+  const empty = box.querySelector('.nav-empty');
+  if (empty) { empty.textContent = t('No models returned.'); }
+  for (const btn of box.querySelectorAll('.fetch-row button')) {
+    btn.textContent = t(btn.dataset.added === '1' ? 'Added' : 'Add');
   }
 }
 

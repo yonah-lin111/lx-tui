@@ -115,11 +115,13 @@ html[data-theme="glass"] .web-tab.active:hover {
   color: var(--text);
   box-shadow: none;
 }
+html[data-theme="glass"] .web-lang-select .select-button,
 html[data-theme="glass"] .web-theme-select .select-button {
   border-radius: 999px;
   border-color: rgba(255, 255, 255, .16);
   background: rgba(118, 118, 128, .24);
 }
+html[data-theme="glass"] .web-lang-select .select-button:hover,
 html[data-theme="glass"] .web-theme-select .select-button:hover { background: rgba(118, 118, 128, .34); }
 
 /* ===== 视图切换：旧视图立即隐藏，只让新视图快速淡入 =====

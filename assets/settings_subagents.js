@@ -1,8 +1,13 @@
 // ===== Subagents 视图：并发上限、内置角色覆写/重置与自定义角色 CRUD =====
 
+if (typeof t !== 'function') { globalThis.t = (s) => (s == null ? '' : String(s)); }
+if (typeof tf !== 'function') { globalThis.tf = (s, v) => Object.keys(v || {}).reduce((a, k) => a.split('{' + k + '}').join(v[k] == null ? '' : String(v[k])), t(s)); }
+if (typeof onWebLangChange !== 'function') { globalThis.onWebLangChange = () => () => {}; }
+
 let subagentsState = null;
 let subagentsSelectedName = null;
 let subagentsNew = false;
+let subagentsLoadError = '';
 let subagentBaseRoleSelect = null;
 let subagentModelSelect = null;
 let subagentEffortSelect = null;
@@ -148,15 +153,31 @@ function currentDelegationModeValue() {
 
 function validateSubagentsGeneral(maxConcurrent, maxDepth, defaultMaxTokens) {
   if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > 12) {
-    return 'Max concurrent subagents must be an integer between 1 and 12';
+    return t('Max concurrent subagents must be an integer between 1 and 12');
   }
   if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > 3) {
-    return 'Max delegation depth must be an integer between 1 and 3';
+    return t('Max delegation depth must be an integer between 1 and 3');
   }
   if (defaultMaxTokens !== null && (!Number.isInteger(defaultMaxTokens) || defaultMaxTokens < 1000)) {
-    return 'Default token budget must be empty or an integer of at least 1000';
+    return t('Default token budget must be empty or an integer of at least 1000');
   }
   return null;
+}
+
+function subagentDelegationOptions() {
+  return [
+    {value: 'auto', label: t('Auto (proactive on high effort)')},
+    {value: 'proactive', label: t('Proactive (parallelize eagerly)')},
+    {value: 'explicit', label: t('Explicit (only when requested)')}
+  ];
+}
+
+function subagentBaseRoleOptions() {
+  return [
+    {value: 'explorer', label: t('explorer (read-only)')},
+    {value: 'executor', label: t('executor (read & write)')},
+    {value: 'monitor', label: t('monitor (command & process watcher)')}
+  ];
 }
 
 function ensureSubagentsGeneralInputs() {
@@ -177,11 +198,8 @@ function ensureSubagentsGeneralInputs() {
     const host = document.getElementById('subagents-delegation-mode');
     if (host) {
       subagentDelegationModeSelect = createSelect(host, {
-        options: [
-          {value: 'auto', label: 'Auto (proactive on high effort)'},
-          {value: 'proactive', label: 'Proactive (parallelize eagerly)'},
-          {value: 'explicit', label: 'Explicit (only when requested)'}
-        ],
+        ariaLabel: t('Delegation mode'),
+        options: subagentDelegationOptions(),
         value: subagentsBaselineDelegationMode,
         onChange: () => { refreshActionBars(); }
       });
@@ -205,18 +223,16 @@ function subagentsDirty() {
 function ensureSubagentSelects() {
   if (!subagentBaseRoleSelect) {
     subagentBaseRoleSelect = createSelect(document.getElementById('subagent-base-role-host'), {
-      options: [
-        {value: 'explorer', label: 'explorer (read-only)'},
-        {value: 'executor', label: 'executor (read & write)'},
-        {value: 'monitor', label: 'monitor (command & process watcher)'}
-      ],
+      ariaLabel: t('Base permission'),
+      options: subagentBaseRoleOptions(),
       value: 'explorer',
       onChange: () => { refreshActionBars(); }
     });
   }
   if (!subagentModelSelect) {
     subagentModelSelect = createSelect(document.getElementById('subagent-model-host'), {
-      options: [{value: '', label: 'Inherit parent model'}],
+      ariaLabel: t('Default model'),
+      options: [{value: '', label: t('Inherit parent model')}],
       value: '',
       onChange: (newKey) => {
         rebuildEffortOptions(newKey, '');
@@ -226,7 +242,8 @@ function ensureSubagentSelects() {
   }
   if (!subagentEffortSelect) {
     subagentEffortSelect = createSelect(document.getElementById('subagent-effort-host'), {
-      options: [{value: '', label: 'Inherit / model default'}],
+      ariaLabel: t('Default reasoning effort'),
+      options: [{value: '', label: t('Inherit / model default')}],
       value: '',
       onChange: () => { refreshActionBars(); }
     });
@@ -235,7 +252,7 @@ function ensureSubagentSelects() {
 
 function rebuildModelOptions(selectedKey, selectedVariant) {
   ensureSubagentSelects();
-  const opts = [{value: '', label: 'Inherit parent model'}];
+  const opts = [{value: '', label: t('Inherit parent model')}];
   const models = (subagentsState && Array.isArray(subagentsState.models)) ? subagentsState.models : [];
   for (const m of models) {
     const k = m.provider + '::' + m.model;
@@ -251,7 +268,7 @@ function rebuildModelOptions(selectedKey, selectedVariant) {
 
 function rebuildEffortOptions(modelKey, selectedVariant) {
   ensureSubagentSelects();
-  const opts = [{value: '', label: 'Inherit / model default'}];
+  const opts = [{value: '', label: t('Inherit / model default')}];
   const models = (subagentsState && Array.isArray(subagentsState.models)) ? subagentsState.models : [];
   const matched = models.find((m) => (m.provider + '::' + m.model) === modelKey);
   const variants = (matched && Array.isArray(matched.variants)) ? matched.variants : [];
@@ -307,10 +324,12 @@ function syncSubagentEditorToDraft() {
 
 async function loadSubagents(showReloadToast) {
   const statusEl = document.getElementById('subagents-status');
-  statusEl.textContent = 'Loading…';
+  subagentsLoadError = '';
+  if (statusEl) { statusEl.textContent = t('Loading…'); }
   try {
     const data = await api('/api/subagents');
     subagentsState = data;
+    subagentsLoadError = '';
     ensureSubagentsGeneralInputs();
     subagentsBaselineMaxConcurrent = Number(data.maxConcurrent || 4);
     subagentsBaselineMaxDepth = Number(data.maxDepth || 2);
@@ -347,16 +366,17 @@ async function loadSubagents(showReloadToast) {
     }
 
     const totalCustom = (data.roles || []).length;
-    statusEl.textContent = '3 built-in + ' + totalCustom + ' custom role(s)';
+    if (statusEl) { statusEl.textContent = tf('3 built-in + {n} custom role(s)', {n: totalCustom}); }
 
     const keepName = (previousName && subagentBaselines.has(previousName)) ? previousName : 'explorer';
     subagentsNew = false;
     subagentsSelectedName = null;
     selectSubagentRole(keepName, {skipSync: true});
     renderSubagentList();
-    if (showReloadToast) { showToast('Subagents reloaded', 'info'); }
+    if (showReloadToast) { showToast(t('Subagents reloaded'), 'info'); }
   } catch (error) {
-    statusEl.textContent = 'Failed: ' + error.message;
+    subagentsLoadError = error.message;
+    if (statusEl) { statusEl.textContent = tf('Failed: {msg}', {msg: error.message}); }
     showToast(error.message, 'error');
   }
 }
@@ -370,7 +390,7 @@ function renderSubagentList() {
     row.dataset.name = name;
     row.classList.toggle('dirty', isSubagentRoleDirty(name));
     const title = domEl('span', 'nav-name', name);
-    const tag = domEl('span', 'tag', base.isBuiltin ? 'built-in · ' + base.baseRole : 'custom · ' + base.baseRole);
+    const tag = domEl('span', 'tag', (base.isBuiltin ? t('built-in') : t('custom')) + ' · ' + base.baseRole);
     row.appendChild(title);
     row.appendChild(tag);
     row.onclick = () => selectSubagentRole(name);
@@ -429,8 +449,8 @@ function showSubagentEditor(rec) {
   document.getElementById('subagent-empty').classList.add('hidden');
   document.getElementById('subagent-editor').classList.remove('hidden');
   document.getElementById('subagent-legend').textContent = subagentsNew
-    ? 'New custom role'
-    : (rec.isBuiltin ? ('Built-in role: ' + rec.name) : ('Custom role: ' + rec.name));
+    ? t('New custom role')
+    : (rec.isBuiltin ? tf('Built-in role: {name}', {name: rec.name}) : tf('Custom role: {name}', {name: rec.name}));
 
   const nameInput = document.getElementById('subagent-name');
   nameInput.value = rec.name || '';
@@ -472,7 +492,7 @@ async function resetBuiltinRoleToDefault() {
   }
   try {
     await api('/api/subagents/builtins/' + encodeURIComponent(subagentsSelectedName), {method: 'DELETE'});
-    showToast('Reset ' + subagentsSelectedName + ' to built-in defaults', 'ok');
+    showToast(tf('Reset {name} to built-in defaults', {name: subagentsSelectedName}), 'ok');
     hideSubagentEditor();
     await loadSubagents(false);
   } catch (error) {
@@ -489,7 +509,7 @@ async function deleteSubagentRole() {
   if (!base || base.isBuiltin) { return; }
   try {
     await api('/api/subagents/roles/' + encodeURIComponent(subagentsSelectedName), {method: 'DELETE'});
-    showToast('Deleted custom role "' + subagentsSelectedName + '"', 'ok');
+    showToast(tf('Deleted custom role "{name}"', {name: subagentsSelectedName}), 'ok');
     hideSubagentEditor();
     await loadSubagents(false);
   } catch (error) {
@@ -604,13 +624,49 @@ async function saveSubagents() {
       subagentNewDraft = null;
       subagentsSelectedName = createdRoleName;
     }
-    showToast('Subagent settings saved', 'ok');
+    showToast(t('Subagent settings saved'), 'ok');
     await loadSubagents(false);
   } catch (error) {
     showToast(error.message, 'error');
     throw error;
   }
 }
+
+onWebLangChange(() => {
+  const statusEl = document.getElementById('subagents-status');
+  if (!subagentsState) {
+    if (statusEl) {
+      statusEl.textContent = subagentsLoadError ? tf('Failed: {msg}', {msg: subagentsLoadError}) : t('Loading…');
+    }
+    return;
+  }
+  syncSubagentEditorToDraft();
+  if (statusEl) {
+    statusEl.textContent = subagentsLoadError
+      ? tf('Failed: {msg}', {msg: subagentsLoadError})
+      : tf('3 built-in + {n} custom role(s)', {n: (subagentsState.roles || []).length});
+  }
+  if (subagentDelegationModeSelect) {
+    subagentDelegationModeSelect.setOptions(subagentDelegationOptions(), subagentDelegationModeSelect.value());
+    subagentDelegationModeSelect.setAriaLabel(t('Delegation mode'));
+  }
+  if (subagentBaseRoleSelect) {
+    subagentBaseRoleSelect.setOptions(subagentBaseRoleOptions(), subagentBaseRoleSelect.value());
+    subagentBaseRoleSelect.setAriaLabel(t('Base permission'));
+  }
+  if (subagentModelSelect) { subagentModelSelect.setAriaLabel(t('Default model')); }
+  if (subagentEffortSelect) { subagentEffortSelect.setAriaLabel(t('Default reasoning effort')); }
+  renderSubagentList();
+  const editor = document.getElementById('subagent-editor');
+  if (editor && !editor.classList.contains('hidden')) {
+    const rec = subagentsNew
+      ? (subagentNewDraft || Object.assign({}, NEW_SUBAGENT_ROLE_DEFAULT))
+      : (subagentDrafts.get(subagentsSelectedName) || subagentBaselines.get(subagentsSelectedName));
+    if (rec) { showSubagentEditor(rec); }
+  } else if (subagentModelSelect) {
+    rebuildModelOptions(subagentModelSelect.value(), subagentEffortSelect ? subagentEffortSelect.value() : '');
+  }
+});
 
 actionBars.subagents = createActionBar('actions-subagents', {
   isDirty: subagentsDirty,
