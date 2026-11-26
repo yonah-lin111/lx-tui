@@ -22,6 +22,7 @@ impl Prompt {
         let mut rows = Vec::new();
         let mut line_start = 0;
         let mut prev_raw_line = None;
+        let mut active_chip_indent: Option<(usize, u16)> = None;
         for segment in &lines {
             let line_end = line_start + segment.len();
             let line = proj.raw_line_of_display(line_start);
@@ -44,22 +45,57 @@ impl Prompt {
                 width
             };
             let in_fence = fences.get(line).copied().unwrap_or(false);
-            let in_expanded_chip = proj.segment_at(line_start).is_some_and(|seg| {
+            let start_expanded_seg = proj.segment_at(line_start).filter(|seg| {
                 matches!(
                     seg.kind,
                     crate::app::paste::SegmentKind::Chip { expanded: true, .. }
                 )
             });
+            let is_expanded_continuation =
+                start_expanded_seg.is_some_and(|seg| line_start > seg.display.start);
             let is_block_edge = info.is_some_and(|info| {
                 matches!(
                     info.role,
                     markdown::BlockRole::Start | markdown::BlockRole::End
                 )
             });
-            let allow_list = !in_fence && !in_expanded_chip && !is_block_edge;
-            let word_wrap = !in_fence && !in_expanded_chip && !is_block_edge;
-            let meta = super::wrap::list_wrap_meta(segment, row_width, allow_list);
-            let slices = super::wrap::wrap_segment(line_start, segment, row_width, meta, word_wrap);
+            let slices = if is_expanded_continuation {
+                let seg_start = start_expanded_seg.map_or(0, |seg| seg.display.start);
+                let seg_end = start_expanded_seg.map_or(0, |seg| seg.display.end);
+                let indent = active_chip_indent
+                    .filter(|&(owner, _)| owner == seg_start)
+                    .map_or(0, |(_, indent)| indent);
+                if line_end >= seg_end {
+                    active_chip_indent = None;
+                }
+                super::wrap::wrap_indented_segment(line_start, segment, row_width, indent)
+            } else {
+                active_chip_indent = None;
+                let in_expanded_chip = start_expanded_seg.is_some();
+                let allow_list = !in_fence && !in_expanded_chip && !is_block_edge;
+                let word_wrap = !in_fence && !in_expanded_chip && !is_block_edge;
+                let mut meta = super::wrap::list_wrap_meta(segment, row_width, allow_list);
+                let line_has_chip = proj.segments().iter().any(|seg| {
+                    matches!(seg.kind, crate::app::paste::SegmentKind::Chip { .. })
+                        && seg.display.start < line_end
+                        && seg.display.end > line_start
+                });
+                if line_has_chip && meta.hang == 0 && !in_fence && !is_block_edge {
+                    meta.hang = super::wrap::line_base_indent(segment, row_width, allow_list);
+                }
+                if line_end > line_start
+                    && let Some(end_seg) = proj.segment_at(line_end - 1)
+                    && matches!(
+                        end_seg.kind,
+                        crate::app::paste::SegmentKind::Chip { expanded: true, .. }
+                    )
+                    && end_seg.display.end > line_end
+                {
+                    let base = super::wrap::line_base_indent(segment, row_width, allow_list);
+                    active_chip_indent = Some((end_seg.display.start, base));
+                }
+                super::wrap::wrap_segment(line_start, segment, row_width, meta, word_wrap)
+            };
             for slice in slices {
                 rows.push(VisualRow {
                     line,

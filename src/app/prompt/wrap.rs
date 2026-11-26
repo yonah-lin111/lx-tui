@@ -113,6 +113,88 @@ pub(crate) fn list_wrap_meta(segment: &str, row_width: usize, allow_list: bool) 
     }
 }
 
+/// 统计行首前导空白字符（空格/制表符）的显示列宽。
+pub(crate) fn leading_space_width(segment: &str) -> usize {
+    let mut width = 0usize;
+    for ch in segment.chars() {
+        if ch == ' ' || ch == '\t' {
+            width = width.saturating_add(char_width(ch));
+        } else {
+            break;
+        }
+    }
+    width
+}
+
+/// 计算逻辑行首行的有效缩进列数（用于展开折叠块后续行及带芯片缩进行软折对齐）：
+/// - 若 `allow_list` 且首行为 Markdown 列表项，取前导空白 + 列表标记宽度（如 `"  - "` -> 4）；
+/// - 否则取行首前导空白显示宽度（如 `"    "` -> 4）；
+/// - 窄窗降级：若缩进超过 `row_width / 2` 或剩余宽不足 `MIN_CONT_WIDTH`，降级为 `0`。
+pub(crate) fn line_base_indent(segment: &str, row_width: usize, allow_list: bool) -> u16 {
+    let raw = if allow_list {
+        let meta = list_wrap_meta(segment, row_width, true);
+        if meta.marker_end > 0 {
+            display_width(&segment[..meta.marker_end])
+        } else {
+            leading_space_width(segment)
+        }
+    } else {
+        leading_space_width(segment)
+    };
+    if raw > 0 && raw <= row_width / 2 && raw.saturating_add(MIN_CONT_WIDTH) <= row_width {
+        u16::try_from(raw).unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+/// 把带有统一左侧缩进 `indent` 的单条逻辑行按 `row_width` 软折为若干连续切片：
+/// - 首片与所有软折续片统一携带 `hang = indent`；
+/// - 每片可用列宽为 `row_width.saturating_sub(indent).max(1)`；
+/// - 空行产出单片 `start == end, hang = indent`；
+/// - 所有切片字节区间严格连续，不丢字节。
+pub(crate) fn wrap_indented_segment(
+    line_start: usize,
+    segment: &str,
+    row_width: usize,
+    indent: u16,
+) -> Vec<WrappedSlice> {
+    if segment.is_empty() {
+        return vec![WrappedSlice {
+            start: line_start,
+            end: line_start,
+            hang: indent,
+        }];
+    }
+    let avail = row_width.saturating_sub(usize::from(indent)).max(1);
+    let mut slices = Vec::new();
+    let mut pos = 0usize;
+    while pos < segment.len() {
+        let mut col = 0usize;
+        let mut end = pos;
+        for (rel, ch) in segment[pos..].char_indices() {
+            let cell = char_width(ch);
+            if col > 0 && col + cell > avail {
+                break;
+            }
+            col += cell;
+            end = pos + rel + ch.len_utf8();
+        }
+        if end == pos
+            && let Some(ch) = segment[pos..].chars().next()
+        {
+            end = pos + ch.len_utf8();
+        }
+        slices.push(WrappedSlice {
+            start: line_start + pos,
+            end: line_start + end,
+            hang: indent,
+        });
+        pos = end;
+    }
+    slices
+}
+
 /// 把单条逻辑行按 `row_width` 软折为若干连续切片。
 ///
 /// - 续行自动应用 `meta.hang` 悬挂缩进并相应扣减可用宽；

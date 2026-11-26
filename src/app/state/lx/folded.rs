@@ -318,17 +318,50 @@ impl Lx {
         }
         let masked = mask_pasted_text(&self.input);
         let fences = wrap::fence_lines(&masked);
+        let mut active_chip_indent: Option<(usize, u16)> = None;
         for segment in proj_text.split('\n') {
             let line_end = line_start + segment.len();
             let raw_line = proj.raw_line_of_display(line_start);
             let in_fence = fences.get(raw_line).copied().unwrap_or(false);
-            let in_expanded_chip = proj
+            let start_expanded_seg = proj
                 .segment_at(line_start)
-                .is_some_and(|seg| matches!(seg.kind, SegmentKind::Chip { expanded: true, .. }));
-            let allow_list = !in_fence && !in_expanded_chip;
-            let word_wrap = !in_fence && !in_expanded_chip;
-            let meta = wrap::list_wrap_meta(segment, width, allow_list);
-            let slices = wrap::wrap_segment(line_start, segment, width, meta, word_wrap);
+                .filter(|seg| matches!(seg.kind, SegmentKind::Chip { expanded: true, .. }));
+            let is_expanded_continuation =
+                start_expanded_seg.is_some_and(|seg| line_start > seg.display.start);
+            let slices = if is_expanded_continuation {
+                let seg_start = start_expanded_seg.map_or(0, |seg| seg.display.start);
+                let seg_end = start_expanded_seg.map_or(0, |seg| seg.display.end);
+                let indent = active_chip_indent
+                    .filter(|&(owner, _)| owner == seg_start)
+                    .map_or(0, |(_, indent)| indent);
+                if line_end >= seg_end {
+                    active_chip_indent = None;
+                }
+                wrap::wrap_indented_segment(line_start, segment, width, indent)
+            } else {
+                active_chip_indent = None;
+                let in_expanded_chip = start_expanded_seg.is_some();
+                let allow_list = !in_fence && !in_expanded_chip;
+                let word_wrap = !in_fence && !in_expanded_chip;
+                let mut meta = wrap::list_wrap_meta(segment, width, allow_list);
+                let line_has_chip = proj.segments().iter().any(|seg| {
+                    matches!(seg.kind, SegmentKind::Chip { .. })
+                        && seg.display.start < line_end
+                        && seg.display.end > line_start
+                });
+                if line_has_chip && meta.hang == 0 && !in_fence {
+                    meta.hang = wrap::line_base_indent(segment, width, allow_list);
+                }
+                if line_end > line_start
+                    && let Some(end_seg) = proj.segment_at(line_end - 1)
+                    && matches!(end_seg.kind, SegmentKind::Chip { expanded: true, .. })
+                    && end_seg.display.end > line_end
+                {
+                    let base = wrap::line_base_indent(segment, width, allow_list);
+                    active_chip_indent = Some((end_seg.display.start, base));
+                }
+                wrap::wrap_segment(line_start, segment, width, meta, word_wrap)
+            };
             for slice in slices {
                 rows.push(LxRow {
                     start: slice.start,

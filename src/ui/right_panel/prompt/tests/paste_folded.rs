@@ -108,3 +108,43 @@ fn renders_text_code_and_log_chips_with_distinct_colors_and_labels() {
     assert_eq!(buf[(0, 2)].fg, Color::LightGreen);
     assert_eq!(buf[(0, 2)].bg, Color::Indexed(22));
 }
+
+#[test]
+fn expanded_folded_chip_aligns_continuation_lines_to_first_line_indent() {
+    // 1. 列表项内展开：首行 `"  - "` 占 4 列，后续行对齐到列 4，左侧 0..4 为默认底色空白。
+    let area = Rect::new(0, 0, 24, 6);
+    let tok = encode_pasted_kind(FoldedKind::Log, "line1\nline2\nline3");
+    let mut p = prompt(24, 6, &format!("  - {tok}"));
+    let hit = p.paste_hit_at(0, 5).expect("collapsed chip hit");
+    assert!(p.toggle_paste(hit.id, hit.occurrence));
+
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &p, None);
+    // Row 0: "  - line1"
+    assert_eq!(buf[(2, 0)].symbol(), "-");
+    assert_eq!(buf[(4, 0)].symbol(), "l");
+    assert_eq!(buf[(4, 0)].bg, Color::Indexed(22));
+    // Row 1: col 0..4 空白默认底色，col 4 起绘制 "line2" 且带展开芯片底色
+    for col in 0..4 {
+        assert_eq!(buf[(col, 1)].symbol(), " ");
+        assert_eq!(buf[(col, 1)].bg, Color::Reset);
+    }
+    assert_eq!(buf[(4, 1)].symbol(), "l");
+    assert_eq!(buf[(4, 1)].bg, Color::Indexed(22));
+    // Row 2: col 4 起绘制 "line3"
+    assert_eq!(buf[(4, 2)].symbol(), "l");
+    assert_eq!(buf[(4, 2)].bg, Color::Indexed(22));
+
+    // 点击缩进留白（col 1）不命中芯片，点击正文（col 4）命中芯片。
+    assert!(p.paste_hit_at(1, 1).is_none());
+    assert!(p.paste_hit_at(1, 4).is_some());
+
+    // 2. 纯空格缩进行内展开：`"    "` 占 4 列，后续行同样对齐到列 4。
+    let mut p2 = prompt(24, 6, &format!("    {tok}"));
+    let hit2 = p2.paste_hit_at(0, 5).expect("space-indented chip hit");
+    assert!(p2.toggle_paste(hit2.id, hit2.occurrence));
+    let rows2 = p2.visual_rows();
+    assert_eq!(rows2[0].hang, 0);
+    assert_eq!(rows2[1].hang, 4);
+    assert_eq!(rows2[2].hang, 4);
+}

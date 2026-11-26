@@ -101,17 +101,17 @@
 
 **目标**：展开折叠块的多行内容及软折续行在 Prompt 与 lx 输入框中统一对齐首行缩进（前导空格 + 列表标记宽度），窄窗自动降级。
 
-- [ ] `src/app/prompt/wrap.rs`：
+- [x] `src/app/prompt/wrap.rs`：
   - 新增 `leading_space_width(segment: &str) -> usize`。
   - 新增 `line_base_indent(segment: &str, row_width: usize, allow_list: bool) -> u16`（列表标记优先，否则前导空格；超过 `row_width / 2` 或剩余不足 `MIN_CONT_WIDTH` 降级为 `0`）。
   - 新增 `wrap_indented_segment(line_start, segment, row_width, indent) -> Vec<WrappedSlice>`（首片与所有软折续片统一带 `hang = indent`）。
-- [ ] `src/app/prompt/viewport.rs::visual_rows`：
+- [x] `src/app/prompt/viewport.rs::visual_rows`：
   - 跟踪当前展开芯片的 `active_chip_indent`（基于首行 `line_base_indent`）。
   - 展开芯片后续行调用 `wrap_indented_segment`。
   - 首行若包含芯片且有纯空格缩进（非列表、非围栏、非块边行），其软折续行同样应用 `line_base_indent`。
-- [ ] `src/app/state/lx/folded.rs::visual_rows`：
+- [x] `src/app/state/lx/folded.rs::visual_rows`：
   - 在 `rich_wrap` 分支应用完全相同的 `active_chip_indent` 与 `wrap_indented_segment` 逻辑。
-- [ ] 核查并补充边界测试：
+- [x] 核查并补充边界测试：
   - `src/app/prompt/wrap/tests.rs`：`line_base_indent`（列表、纯空格、无缩进、窄窗降级）与 `wrap_indented_segment`（多行、超宽软折、空行、CJK 宽字符）。
   - `src/ui/right_panel/prompt/tests/paste_folded.rs`：列表项内与纯空格缩进行内展开折叠块，验证后续行绘制起始列、`pasted_bg` 边界、光标定位、点击收起命中（缩进留白不命中、文字区命中）及模板块内缩进叠加。
   - `src/ui/main_content/lx/input/tests.rs` & `src/app/state/lx/tests/paste_folded.rs`：lx 输入框同等验证（绘制列、点击命中、预览选区、上下移动光标）。

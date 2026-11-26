@@ -324,3 +324,29 @@ fn lx_selection_contains_cell_ignores_trailing_blank_on_soft_wrapped_row() {
     assert!(!lx.selection_contains_cell(0, 15, 10..14));
     assert!(lx.selection_contains_cell(1, 0, 10..14));
 }
+
+#[test]
+fn lx_expanded_folded_chip_aligns_continuation_lines_and_soft_wraps() {
+    let mut lx = Lx::new();
+    lx.resize(16, 8);
+    let tok =
+        crate::app::paste::encode_pasted_kind(FoldedKind::Code, "first\nsecond_line_wraps\nthird");
+    lx.insert_str(&format!("  - {tok}"));
+    let hit = lx.paste_hit_at(0, 5).expect("collapsed chip");
+    assert!(lx.toggle_paste(hit.id, hit.occurrence));
+
+    let rows = lx.visual_rows();
+    // Row 0: "  - first" (hang 0)
+    // Row 1: "second_line_" (hang 4, avail 12)
+    // Row 2: "wraps" (hang 4)
+    // Row 3: "third" (hang 4)
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert_eq!(rows[0].hang, 0);
+    assert_eq!(rows[1].hang, 4);
+    assert_eq!(rows[2].hang, 4);
+    assert_eq!(rows[3].hang, 4);
+
+    // 点击缩进留白（col 2）不命中芯片，点击缩进后正文（col 4）命中芯片。
+    assert!(lx.paste_hit_at(1, 2).is_none());
+    assert!(lx.paste_hit_at(1, 4).is_some());
+}

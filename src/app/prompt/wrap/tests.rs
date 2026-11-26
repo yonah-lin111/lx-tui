@@ -125,3 +125,43 @@ fn trimmed_subrange_strips_outer_whitespace_and_rejects_empty_or_whitespace() {
     assert_eq!(trimmed_subrange(text, 5..6), None);
     assert_eq!(trimmed_subrange("   \n  ", 0..6), None);
 }
+
+#[test]
+fn line_base_indent_and_wrap_indented_segment_align_and_degrade_on_narrow_width() {
+    // 列表项优先取前导空格 + 列表标记宽。
+    assert_eq!(line_base_indent("  - hello", 20, true), 4);
+    assert_eq!(line_base_indent("  - [x] task", 24, true), 8);
+    // 非列表缩进行取前导空格宽。
+    assert_eq!(line_base_indent("    code", 20, true), 4);
+    assert_eq!(line_base_indent("prefix code", 20, true), 0);
+    // 窄窗（超过可用宽度的 1/2）自动降级为 0。
+    assert_eq!(line_base_indent("    code", 7, true), 0);
+    assert_eq!(line_base_indent("  - hello", 7, true), 0);
+
+    // 统一缩进软换行：首片与所有续片均带相同 hang，空行也保留 hang。
+    let slices = wrap_indented_segment(10, "abcdefghij", 10, 4);
+    assert_eq!(
+        slices,
+        vec![
+            WrappedSlice {
+                start: 10,
+                end: 16,
+                hang: 4,
+            },
+            WrappedSlice {
+                start: 16,
+                end: 20,
+                hang: 4,
+            },
+        ]
+    );
+    let empty = wrap_indented_segment(20, "", 10, 4);
+    assert_eq!(
+        empty,
+        vec![WrappedSlice {
+            start: 20,
+            end: 20,
+            hang: 4,
+        }]
+    );
+}
