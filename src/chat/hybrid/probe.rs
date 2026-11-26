@@ -383,6 +383,88 @@ pub fn parse_opencode_models_output(stdout: &str) -> Vec<AcpModelOption> {
     out
 }
 
+/// 解析 `opencode api GET /api/model` 的 JSON 输出，同时提取可用模型列表与各模型的思考等级列表。
+pub fn parse_opencode_api_models_json(
+    stdout: &str,
+) -> (Vec<AcpModelOption>, BTreeMap<String, Vec<String>>) {
+    let mut models = Vec::new();
+    let mut variants_map = BTreeMap::new();
+    let Ok(root) = serde_json::from_str::<Value>(stdout) else {
+        return (models, variants_map);
+    };
+    let Some(items) = root
+        .get("data")
+        .and_then(Value::as_array)
+        .or_else(|| root.as_array())
+    else {
+        return (models, variants_map);
+    };
+    for item in items {
+        let Some(provider_id) = item
+            .get("providerID")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(model_id) = item
+            .get("id")
+            .or_else(|| item.get("modelID"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let full_id = format!("{provider_id}/{model_id}");
+        if !models
+            .iter()
+            .any(|existing: &AcpModelOption| existing.value == full_id)
+        {
+            let name = item
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| full_id.clone(), str::to_string);
+            models.push(AcpModelOption {
+                value: full_id.clone(),
+                name,
+                description: None,
+            });
+        }
+        let mut variants = Vec::new();
+        if let Some(arr) = item.get("variants").and_then(Value::as_array) {
+            for entry in arr {
+                if let Some(id) = entry
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .or_else(|| entry.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && !variants.iter().any(|v: &String| v.eq_ignore_ascii_case(id))
+                {
+                    variants.push(id.to_string());
+                }
+            }
+        } else if let Some(obj) = item.get("variants").and_then(Value::as_object) {
+            for key in obj.keys() {
+                let id = key.trim();
+                if !id.is_empty() && !variants.iter().any(|v: &String| v.eq_ignore_ascii_case(id)) {
+                    variants.push(id.to_string());
+                }
+            }
+        }
+        if !variants.is_empty() {
+            sort_reasoning_variants(&mut variants);
+            variants_map.insert(full_id, variants);
+        }
+    }
+    models.sort_by(|a, b| a.value.cmp(&b.value));
+    (models, variants_map)
+}
+
 /// 异步探测外部 provider 的模型列表、默认模型与思考等级配置（带超时，绝不阻塞事件循环）。
 pub async fn probe_provider_models_async(
     provider: String,
@@ -390,9 +472,18 @@ pub async fn probe_provider_models_async(
     cwd: Option<PathBuf>,
 ) -> ExternalProviderProbe {
     let detected_default_model = detect_provider_default_model(&provider, cwd.as_deref());
-    let model_variants = detect_provider_model_variants(&provider, cwd.as_deref());
+    let mut model_variants = detect_provider_model_variants(&provider, cwd.as_deref());
     let mut available_models = if provider.eq_ignore_ascii_case("opencode") {
-        run_opencode_models_cli(&binary_path, cwd.as_deref()).await
+        let (api_models, api_variants) =
+            run_opencode_api_models(&binary_path, cwd.as_deref()).await;
+        for (model_id, variants) in api_variants {
+            model_variants.entry(model_id).or_insert(variants);
+        }
+        if !api_models.is_empty() {
+            api_models
+        } else {
+            run_opencode_models_cli(&binary_path, cwd.as_deref()).await
+        }
     } else {
         Vec::new()
     };
@@ -420,6 +511,34 @@ pub async fn probe_provider_models_async(
         available_models,
         model_variants,
     }
+}
+
+async fn run_opencode_api_models(
+    binary_path: &Path,
+    cwd: Option<&Path>,
+) -> (Vec<AcpModelOption>, BTreeMap<String, Vec<String>>) {
+    let mut command = tokio::process::Command::new(binary_path);
+    command
+        .args(["api", "GET", "/api/model"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(dir) = cwd {
+        command.current_dir(dir);
+    }
+    let Ok(output) = tokio::time::timeout(PROBE_TIMEOUT, command.output()).await else {
+        tracing::warn!(target: "lx::hybrid", "opencode api GET /api/model probe timed out");
+        return (Vec::new(), BTreeMap::new());
+    };
+    let Ok(output) = output else {
+        return (Vec::new(), BTreeMap::new());
+    };
+    if !output.status.success() {
+        return (Vec::new(), BTreeMap::new());
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_opencode_api_models_json(&stdout)
 }
 
 async fn run_opencode_models_cli(binary_path: &Path, cwd: Option<&Path>) -> Vec<AcpModelOption> {
@@ -539,5 +658,44 @@ mod tests {
                 "max".to_string(),
             ])
         );
+    }
+
+    #[test]
+    fn parse_opencode_api_models_json_extracts_builtin_models_and_variants() {
+        let raw = r#"{
+            "data": [
+                {
+                    "providerID": "google",
+                    "id": "gemini-4-neon",
+                    "name": "Gemini 4 Neon",
+                    "variants": [
+                        {"id": "xhigh", "settings": {}},
+                        {"id": "low", "settings": {}},
+                        {"id": "high", "settings": {}},
+                        {"id": "medium", "settings": {}}
+                    ]
+                },
+                {
+                    "providerID": "opencode-go",
+                    "id": "hungerg-free",
+                    "name": "HungerG Free",
+                    "variants": []
+                }
+            ]
+        }"#;
+        let (models, variants) = parse_opencode_api_models_json(raw);
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].value, "google/gemini-4-neon");
+        assert_eq!(models[0].name, "Gemini 4 Neon");
+        assert_eq!(
+            variants.get("google/gemini-4-neon"),
+            Some(&vec![
+                "low".to_string(),
+                "medium".to_string(),
+                "high".to_string(),
+                "xhigh".to_string(),
+            ])
+        );
+        assert!(!variants.contains_key("opencode-go/hungerg-free"));
     }
 }
