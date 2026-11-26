@@ -258,6 +258,11 @@ fn answer_with_store(
         call_id,
         decision,
     } = target;
+    if super::hybrid::permission::try_answer_external_approval(
+        state, streams, key.pane, call_id, decision,
+    ) {
+        return true;
+    }
     let Some(pending) = streams.approvals.get(key) else {
         tracing::debug!(
             target: "lx::agent::approval",
@@ -426,7 +431,15 @@ pub(crate) fn cancel(state: &mut AppState, streams: &mut ChatStreams, key: &Requ
         }
     }
     let before = pane.lx.approvals.len();
-    pane.lx.approvals.retain(|approval| &approval.key != key);
+    pane.lx.approvals.retain(|approval| {
+        &approval.key != key
+            || approval
+                .call_id
+                .starts_with(super::hybrid::permission::EXTERNAL_APPROVAL_PREFIX)
+            || approval
+                .call_id
+                .starts_with(super::hybrid::elicitation::EXTERNAL_URL_PREFIX)
+    });
     before != pane.lx.approvals.len() || had_pending
 }
 
@@ -460,7 +473,13 @@ pub(crate) fn sweep_orphans(state: &mut AppState, streams: &mut ChatStreams) -> 
             continue;
         };
         for approval in &target.lx.approvals {
-            if !is_approval_key_live(state, streams, &approval.key)
+            if !approval
+                .call_id
+                .starts_with(super::hybrid::permission::EXTERNAL_APPROVAL_PREFIX)
+                && !approval
+                    .call_id
+                    .starts_with(super::hybrid::elicitation::EXTERNAL_URL_PREFIX)
+                && !is_approval_key_live(state, streams, &approval.key)
                 && !orphaned.contains(&approval.key)
             {
                 orphaned.push(approval.key.clone());
@@ -484,4 +503,6 @@ pub(crate) fn sweep_orphans(state: &mut AppState, streams: &mut ChatStreams) -> 
         changed |= cancel(state, streams, &key);
     }
     changed
+        | super::hybrid::permission::sweep_orphan_approvals(state, streams)
+        | super::hybrid::elicitation::sweep_orphan_elicitations(state, streams)
 }

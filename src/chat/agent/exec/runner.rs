@@ -286,6 +286,11 @@ impl ExecRunner<'_> {
             AgentHostRequest::Subagent { reply, .. } => {
                 let _ = reply.send(Err(HostError::Cancelled));
             }
+            AgentHostRequest::HybridAgent { reply, .. } => {
+                let _ = reply.send(Err(HostError::Failed {
+                    code: crate::chat::hybrid::ERR_UNAVAILABLE.into(),
+                }));
+            }
         }
     }
 

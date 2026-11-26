@@ -24,7 +24,7 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
             return false;
         };
         if target.view != crate::app::state::PaneView::Lx
-            || target.lx.entry != crate::app::state::LxEntry::Native
+            || !target.lx.entry.uses_local_chat()
             || target.lx.shell_mode()
             || target.lx.compact.is_running()
             || target.lx.chat.has_running_shell()

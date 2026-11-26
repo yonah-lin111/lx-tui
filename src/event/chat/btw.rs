@@ -759,6 +759,12 @@ pub(crate) fn reject_host_request(event: AgentHostEvent) -> bool {
             }));
             true
         }
+        AgentHostEvent::HybridAgent { reply, .. } => {
+            let _ = reply.send(Err(HostError::Failed {
+                code: crate::chat::hybrid::ERR_UNAVAILABLE.to_string(),
+            }));
+            true
+        }
         AgentHostEvent::UserShellUpdates { reply, .. } => {
             let _ = reply.send(Vec::new());
             true

@@ -310,6 +310,45 @@ impl Database {
         if version < 38 {
             self.migrate_v38_todo_workspace()?;
         }
+        if version < 39 {
+            self.migrate_v39_hybrid_external()?;
+        }
+        if version < 40 {
+            self.migrate_v40_session_entry_mode()?;
+        }
+        Ok(())
+    }
+
+    /// v40：为 `agent_session` 增量增加 `entry_mode` 列（`native` / `hybrid`），
+    /// 并把已有 `agent_external_run` 记录的旧会话自动回填为 `hybrid`（幂等安全）。
+    fn migrate_v40_session_entry_mode(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        if !column_exists(&transaction, "agent_session", "entry_mode")? {
+            transaction.execute_batch(
+                "ALTER TABLE agent_session
+                 ADD COLUMN entry_mode TEXT NOT NULL DEFAULT 'native'
+                 CHECK (entry_mode IN ('native', 'hybrid'));",
+            )?;
+        }
+        transaction.execute_batch(
+            "UPDATE agent_session
+             SET entry_mode = 'hybrid'
+             WHERE source = 'native'
+               AND external_id IN (SELECT DISTINCT parent_session_id FROM agent_external_run);",
+        )?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 40)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// v39：新增 Hybrid 外部 Agent 运行实例表 `agent_external_run`（只增表，幂等安全）。
+    fn migrate_v39_hybrid_external(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(SCHEMA_V39_HYBRID_EXTERNAL)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 39)?;
+        transaction.commit()?;
         Ok(())
     }
 

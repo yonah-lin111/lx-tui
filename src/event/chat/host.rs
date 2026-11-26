@@ -90,6 +90,13 @@ pub enum AgentHostEvent {
         op: crate::chat::agent::SubagentOp,
         reply: oneshot::Sender<Result<crate::chat::agent::SubagentOutcome, HostError>>,
     },
+    /// Hybrid 外部 ACP agent 编排操作（spawn / send / wait / interrupt / resume / close / list）。
+    HybridAgent {
+        key: RequestKey,
+        call_id: String,
+        op: crate::chat::hybrid::HybridOp,
+        reply: oneshot::Sender<Result<crate::chat::hybrid::HybridOutcome, HostError>>,
+    },
 }
 
 /// [`AgentHost`] 的生产实现：把请求转投事件循环并等待回执。
@@ -173,6 +180,12 @@ impl AgentHost for EventHost {
                 reply,
             },
             AgentHostRequest::Subagent { call_id, op, reply } => AgentHostEvent::Subagent {
+                key: self.key.clone(),
+                call_id,
+                op,
+                reply,
+            },
+            AgentHostRequest::HybridAgent { call_id, op, reply } => AgentHostEvent::HybridAgent {
                 key: self.key.clone(),
                 call_id,
                 op,

@@ -267,10 +267,13 @@ pub fn stop_active_selection_drags(state: &mut AppState) {
                     {
                         editor.clear_text_selection();
                     }
-                    if let Some(task) = target.lx.task.as_mut()
-                        && !task.agents_search.has_selection()
-                    {
-                        task.agents_search.clear_selection();
+                    if let Some(task) = target.lx.task.as_mut() {
+                        if !task.agents_search.has_selection() {
+                            task.agents_search.clear_selection();
+                        }
+                        if !task.external_search.has_selection() {
+                            task.external_search.clear_selection();
+                        }
                     }
                     if !target.lx.btw.search.has_selection() {
                         target.lx.btw.search.clear_selection();
@@ -309,6 +312,7 @@ pub fn clear_selection(state: &mut AppState) {
                     }
                     if let Some(task) = target.lx.task.as_mut() {
                         task.agents_search.clear_selection();
+                        task.external_search.clear_selection();
                     }
                     target.lx.btw.search.clear_selection();
                 }
@@ -414,22 +418,27 @@ pub fn has_visible_selection(state: &AppState) -> bool {
                     {
                         return true;
                     }
+                    let allow_popup = pane.lx.task.is_none() || pane.lx.is_external_tab();
                     if pane.lx.btw_editing() || pane.lx.agents_editing() {
                         if pane.lx.active_editor().text_selection_range().is_some()
                             || pane.lx.active_editor().preview_selection().is_some()
                         {
                             return true;
                         }
-                    } else if let Some(task) = pane.lx.task.as_ref() {
-                        if task.agents_search.has_selection() || pane.lx.btw.search.has_selection()
-                        {
-                            return true;
-                        }
-                    } else if let Some(ask) = pane.lx.ask.as_ref() {
+                    } else if allow_popup && !pane.lx.approvals.is_empty() {
+                        // 审批打开期间遮挡底层提问、任务列表与主输入框；仅上方流选区已在前面检查。
+                    } else if allow_popup && let Some(ask) = pane.lx.ask.as_ref() {
                         if ask.editing
                             && ask
                                 .editor()
                                 .is_some_and(|ed| ed.text_selection_range().is_some())
+                        {
+                            return true;
+                        }
+                    } else if let Some(task) = pane.lx.task.as_ref() {
+                        if task.agents_search.has_selection()
+                            || task.external_search.has_selection()
+                            || pane.lx.btw.search.has_selection()
                         {
                             return true;
                         }

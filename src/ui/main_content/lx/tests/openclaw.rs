@@ -1009,6 +1009,7 @@ fn resume_host_selector_renders_address_status_and_stage2_uses_esc_back() {
             session_id: "openclaw:yonah-deploy:agent:atlas:s1".into(),
             title: "atlas: Remote check".into(),
             status: "idle".into(),
+            entry_mode: None,
             updated_at_ms: NOW_MS - 60_000,
         }],
         loading: false,

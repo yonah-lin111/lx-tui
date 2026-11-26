@@ -195,6 +195,67 @@ pub fn subagent_item_text(item: &crate::app::state::SubagentMentionItem) -> (Str
     }
 }
 
+/// 构造外部 ACP Agent 候选条目展示（活跃实例 / 已安装目录 / 未安装目录）。
+pub fn external_agent_row(
+    item: &crate::app::state::ExternalMentionCandidate,
+    detail_width: usize,
+) -> MentionRow {
+    let sep = text::LX_CHAT_TOOL_STATUS_SEP;
+    let (label, detail, style) = match item {
+        crate::app::state::ExternalMentionCandidate::ActiveRun(run) => {
+            let label = run.display_label();
+            let title: String = run.title.split_whitespace().collect::<Vec<_>>().join(" ");
+            let detail = if title.is_empty() {
+                format!(
+                    "{}{sep}{}",
+                    text::hybrid::MENTION_EXTERNAL_ACTIVE_PREFIX,
+                    run.status.as_str()
+                )
+            } else {
+                format!(
+                    "{}{sep}{}{sep}{title}",
+                    text::hybrid::MENTION_EXTERNAL_ACTIVE_PREFIX,
+                    run.status.as_str()
+                )
+            };
+            let style = crate::ui::style::mention_subagent_active(run.status.as_str());
+            (label, detail, style)
+        }
+        crate::app::state::ExternalMentionCandidate::Catalog(entry) => {
+            let label = format!("{} ({})", entry.display_name, entry.id);
+            if entry.installed {
+                let description: String = entry
+                    .description
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let detail = if description.is_empty() {
+                    text::hybrid::MENTION_EXTERNAL_READY_PREFIX.to_string()
+                } else {
+                    format!(
+                        "{}{sep}{description}",
+                        text::hybrid::MENTION_EXTERNAL_READY_PREFIX,
+                    )
+                };
+                (label, detail, crate::ui::style::chat_tool_param())
+            } else {
+                (
+                    label,
+                    text::hybrid::mention_external_missing_detail(&entry.id),
+                    crate::ui::style::muted(),
+                )
+            }
+        }
+    };
+    MentionRow {
+        icon: text::MENTION_SKILL_ICON,
+        icon_style: style,
+        label_style: style,
+        label: text::truncate_to_width(&label, detail_width),
+        detail: text::truncate_to_width(&detail, detail_width),
+    }
+}
+
 /// 构造引用文件夹条目展示：第一行目录图标 + 目录名 `/`，第二行 `└─ 绝对路径`。
 pub fn folder_row(name: &str, path: &str, detail_width: usize) -> MentionRow {
     let label = format!("{name}/");

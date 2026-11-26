@@ -1338,3 +1338,27 @@ fn process_text_includes_sandbox_approval_summaries() {
         "{retry_session}"
     );
 }
+
+#[test]
+fn hybrid_outcome_delegates_model_text_summary_and_json() {
+    use crate::chat::hybrid::HybridOutcome;
+
+    let outcome = HybridOutcome::Spawned {
+        agent_id: "ext_01".into(),
+        provider: "opencode".into(),
+        title: "Audit auth".into(),
+        acp_session_id: "ses_1".into(),
+        cwd: "/ws".into(),
+        model: None,
+    };
+    let result = ToolExecutionResult::Hybrid(Box::new(outcome.clone()));
+    assert!(!result.is_failure());
+    assert_eq!(format_for_model(&result), outcome.format_for_model());
+    assert_eq!(
+        to_summary(&result).path.as_deref(),
+        Some(outcome.summary().as_str())
+    );
+    let json_text = to_result_json(&result).expect("json");
+    let parsed: serde_json::Value = serde_json::from_str(&json_text).expect("parse");
+    assert_eq!(parsed, outcome.to_json());
+}

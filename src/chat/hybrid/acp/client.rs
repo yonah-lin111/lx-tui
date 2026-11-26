@@ -1,0 +1,491 @@
+//! ACP 子进程托管与 5 步防孤儿回收状态机。
+//!
+//! 每个外部 Agent 实例独占一个 ACP 子进程与进程组：
+//! - `stdin` / `stdout` / `stderr` 后台循环在 [`io`] 子模块运行；
+//! - `shutdown()` 按 5 步顺序清理进程并收割，[`AcpChildGuard`] 在未收割被 Drop 时兜底强杀进程组。
+
+mod io;
+
+use std::collections::{HashMap, VecDeque};
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
+
+use serde_json::Value;
+use tokio::process::{Child, Command};
+use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+
+use self::io::{
+    PendingMap, SharedStderrTail, SharedWriteTx, StdoutReaderCtx, fail_all_pending,
+    read_stderr_tail, run_stderr_reader, run_stdout_reader, run_writer,
+};
+use super::protocol::{self, encode_notification, encode_request};
+use super::{AcpCapabilities, AcpEvent, AcpModelConfig};
+
+/// `initialize` 握手超时（秒）。
+const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(15);
+/// `shutdown` Step 2：`session/close` 最长等待时间。
+const SHUTDOWN_CLOSE_TIMEOUT: Duration = Duration::from_millis(800);
+/// `shutdown` Step 3：等待 writer 任务关闭 stdin 的上限。
+const WRITER_DRAIN_TIMEOUT: Duration = Duration::from_millis(200);
+/// `shutdown` Step 4：关闭 stdin 后等待子进程优雅退出的时间。
+const GRACEFUL_EXIT_TIMEOUT: Duration = Duration::from_millis(1500);
+/// `shutdown` Step 5：发送 SIGTERM 后等待进程组退出的时间。
+const SIGTERM_WAIT_TIMEOUT: Duration = Duration::from_millis(300);
+/// `shutdown` Step 5：发送 SIGKILL 后等待收割僵尸的兜底时间。
+const SIGKILL_REAP_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Drop 安全网：若子进程未经正常收割便析构，同步强杀其独立进程组防止孤儿进程。
+#[derive(Debug)]
+pub struct AcpChildGuard {
+    /// 隔离进程组组长 PID；`0` 表示已收割或已解除警戒。
+    pid: Arc<AtomicU32>,
+}
+
+impl AcpChildGuard {
+    /// 构造守卫（`None` 表示尚未取得 PID，不触发信号）。
+    pub fn new(pid: Option<u32>) -> Self {
+        Self {
+            pid: Arc::new(AtomicU32::new(pid.unwrap_or(0))),
+        }
+    }
+
+    /// 供后台收割逻辑共享的 PID 原子句柄（收割后写 `0` 解除警戒）。
+    fn shared_pid(&self) -> Arc<AtomicU32> {
+        Arc::clone(&self.pid)
+    }
+
+    /// 进程已被正常收割后解除警戒，避免 OS PID 复用后误杀。
+    pub fn disarm(&self) {
+        self.pid.store(0, Ordering::Release);
+    }
+
+    /// 读取当前受保护的 PID（已解除返回 `None`）。
+    pub fn pid(&self) -> Option<u32> {
+        let raw = self.pid.load(Ordering::Acquire);
+        (raw != 0).then_some(raw)
+    }
+}
+
+impl Drop for AcpChildGuard {
+    fn drop(&mut self) {
+        let pid = self.pid.swap(0, Ordering::AcqRel);
+        if pid != 0 {
+            crate::platform::force_kill_process_group_pid(pid);
+        }
+    }
+}
+
+/// 清除超时的 pending RPC 条目，避免被 `timeout` 取消后泄漏表项。
+struct PendingRequestGuard {
+    id: u64,
+    pending: PendingMap,
+}
+
+impl Drop for PendingRequestGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.pending.lock() {
+            map.remove(&self.id);
+        }
+    }
+}
+
+/// 面向单个外部 Coding Agent 实例的 ACP 客户端句柄。
+pub struct AcpClient {
+    child: Arc<AsyncMutex<Option<Child>>>,
+    write_tx: SharedWriteTx,
+    writer_task: StdMutex<Option<JoinHandle<()>>>,
+    reader_tasks: StdMutex<Vec<JoinHandle<()>>>,
+    pending: PendingMap,
+    next_id: AtomicU64,
+    capabilities: AcpCapabilities,
+    event_tx: mpsc::UnboundedSender<AcpEvent>,
+    shutdown_tx: watch::Sender<bool>,
+    exit_emitted: Arc<AtomicBool>,
+    reaped_exit_code: Arc<StdMutex<Option<Option<i32>>>>,
+    stderr_tail: SharedStderrTail,
+    guard: AcpChildGuard,
+}
+
+impl Drop for AcpClient {
+    fn drop(&mut self) {
+        let _ = self.shutdown_tx.send(true);
+        if let Ok(mut tx) = self.write_tx.lock() {
+            *tx = None;
+        }
+        if let Ok(mut slot) = self.writer_task.lock()
+            && let Some(handle) = slot.take()
+        {
+            handle.abort();
+        }
+        if let Ok(mut list) = self.reader_tasks.lock() {
+            for handle in list.drain(..) {
+                handle.abort();
+            }
+        }
+    }
+}
+
+impl AcpClient {
+    /// 启动隔离进程组中的 ACP 子进程，拉起读写后台任务并完成 `initialize` 握手。
+    pub async fn spawn(
+        program: impl AsRef<OsStr>,
+        args: &[&str],
+        cwd: impl AsRef<Path>,
+        event_tx: mpsc::UnboundedSender<AcpEvent>,
+    ) -> Result<Self, String> {
+        let mut cmd = Command::new(program);
+        cmd.args(args)
+            .current_dir(cwd.as_ref())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        crate::platform::configure_isolated_process_group(&mut cmd);
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|err| format!("failed to spawn ACP process: {err}"))?;
+        let guard = AcpChildGuard::new(child.id());
+
+        let (Some(stdin), Some(stdout), Some(stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            reap_before_init(&mut child, &guard).await;
+            return Err("ACP child missing piped stdio".to_string());
+        };
+
+        let child_arc = Arc::new(AsyncMutex::new(Some(child)));
+        let (tx, rx) = mpsc::unbounded_channel::<String>();
+        let write_tx: SharedWriteTx = Arc::new(StdMutex::new(Some(tx)));
+        let pending: PendingMap = Arc::new(StdMutex::new(HashMap::new()));
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let exit_emitted = Arc::new(AtomicBool::new(false));
+        let reaped_exit_code = Arc::new(StdMutex::new(None));
+        let stderr_tail: SharedStderrTail = Arc::new(StdMutex::new(VecDeque::new()));
+
+        let writer_handle = tokio::spawn(run_writer(stdin, rx));
+        let stderr_handle = tokio::spawn(run_stderr_reader(stderr, Arc::clone(&stderr_tail)));
+        let stdout_handle = tokio::spawn(run_stdout_reader(StdoutReaderCtx {
+            stdout,
+            write_tx: Arc::clone(&write_tx),
+            pending: Arc::clone(&pending),
+            event_tx: event_tx.clone(),
+            shutdown_rx,
+            child: Arc::clone(&child_arc),
+            guard_pid: guard.shared_pid(),
+            exit_emitted: Arc::clone(&exit_emitted),
+            reaped_exit_code: Arc::clone(&reaped_exit_code),
+            stderr_tail: Arc::clone(&stderr_tail),
+        }));
+
+        let mut client = Self {
+            child: child_arc,
+            write_tx,
+            writer_task: StdMutex::new(Some(writer_handle)),
+            reader_tasks: StdMutex::new(vec![stdout_handle, stderr_handle]),
+            pending,
+            next_id: AtomicU64::new(0),
+            capabilities: AcpCapabilities::default(),
+            event_tx,
+            shutdown_tx,
+            exit_emitted,
+            reaped_exit_code,
+            stderr_tail,
+            guard,
+        };
+
+        let init_result = match tokio::time::timeout(
+            INITIALIZE_TIMEOUT,
+            client.request("initialize", protocol::initialize_params()),
+        )
+        .await
+        {
+            Ok(Ok(val)) => protocol::parse_initialize_result(&val),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err("ACP `initialize` timed out".to_string()),
+        };
+
+        match init_result {
+            Ok(caps) => {
+                client.capabilities = caps;
+                Ok(client)
+            }
+            Err(err) => {
+                let tail = read_stderr_tail(&client.stderr_tail);
+                client.shutdown(None).await;
+                if let Some(tail) = tail {
+                    Err(format!("ACP initialize failed: {err} (stderr: {tail})"))
+                } else {
+                    Err(format!("ACP initialize failed: {err}"))
+                }
+            }
+        }
+    }
+
+    /// 协商后的 ACP 能力。
+    pub fn capabilities(&self) -> &AcpCapabilities {
+        &self.capabilities
+    }
+
+    /// 当前托管子进程组 PID（已收割则返回 `None`）。
+    pub fn pid(&self) -> Option<u32> {
+        self.guard.pid()
+    }
+
+    /// 新建 ACP 会话并返回 `sessionId`（丢弃响应中的模型配置，供旧调用方使用）。
+    pub async fn session_new(&self, cwd: impl AsRef<Path>) -> Result<String, String> {
+        self.session_new_with_config(cwd)
+            .await
+            .map(|(session_id, _)| session_id)
+    }
+
+    /// 新建 ACP 会话，同时返回 `session/new` 响应中的模型配置（如有）。
+    pub async fn session_new_with_config(
+        &self,
+        cwd: impl AsRef<Path>,
+    ) -> Result<(String, Option<AcpModelConfig>), String> {
+        let cwd_text = cwd.as_ref().to_string_lossy().into_owned();
+        let res = self
+            .request("session/new", protocol::session_new_params(&cwd_text))
+            .await?;
+        let session_id = protocol::parse_session_id(&res)?;
+        Ok((session_id, protocol::parse_model_config(&res)))
+    }
+
+    /// 通过 `session/load` 恢复既有 ACP 会话上下文（丢弃响应中的模型配置）。
+    pub async fn session_load(
+        &self,
+        session_id: &str,
+        cwd: impl AsRef<Path>,
+    ) -> Result<(), String> {
+        self.session_load_with_config(session_id, cwd)
+            .await
+            .map(|_| ())
+    }
+
+    /// 通过 `session/load` 恢复会话，同时返回响应中的模型配置（如有）。
+    pub async fn session_load_with_config(
+        &self,
+        session_id: &str,
+        cwd: impl AsRef<Path>,
+    ) -> Result<Option<AcpModelConfig>, String> {
+        let cwd_text = cwd.as_ref().to_string_lossy().into_owned();
+        let res = self
+            .request(
+                "session/load",
+                protocol::session_load_params(session_id, &cwd_text),
+            )
+            .await?;
+        Ok(protocol::parse_model_config(&res))
+    }
+
+    /// 切换 ACP 会话模型（`session/set_config_option`），返回响应中的最新模型配置。
+    pub async fn session_set_model(
+        &self,
+        session_id: &str,
+        model: &str,
+    ) -> Result<Option<AcpModelConfig>, String> {
+        let res = self
+            .request(
+                "session/set_config_option",
+                protocol::session_set_model_params(session_id, model),
+            )
+            .await?;
+        Ok(protocol::parse_model_config(&res))
+    }
+
+    /// 向 ACP 会话提交一轮用户输入并等待响应中的 `stopReason`。
+    pub async fn session_prompt(&self, session_id: &str, text: &str) -> Result<String, String> {
+        let res = self
+            .request(
+                "session/prompt",
+                protocol::session_prompt_params(session_id, text),
+            )
+            .await?;
+        Ok(protocol::parse_stop_reason(&res))
+    }
+
+    /// 发送 `session/cancel` 通知打断当前进行中的轮次。
+    pub fn session_cancel(&self, session_id: &str) -> Result<(), String> {
+        let line = encode_notification(
+            "session/cancel",
+            protocol::session_cancel_params(session_id),
+        )?;
+        self.send_line(line)
+    }
+
+    /// 请求关闭指定 ACP 会话。
+    pub async fn session_close(&self, session_id: &str) -> Result<(), String> {
+        let _ = self
+            .request("session/close", protocol::session_close_params(session_id))
+            .await?;
+        Ok(())
+    }
+
+    /// 5 步防孤儿关闭：
+    /// 1. 若有活跃会话先发 `session/cancel` 并唤醒挂起权限回传 `cancelled`；
+    /// 2. 800ms 超时内尝试 `session/close`；
+    /// 3. 关闭 stdin 写通道并等待 EOF 送达；
+    /// 4. 最长等待 1500ms 优雅退出；
+    /// 5. 超时则向进程组发 SIGTERM 等 300ms，仍未退出则 SIGKILL 进程组并收割。
+    pub async fn shutdown(&self, active_session_id: Option<&str>) {
+        let _ = self.shutdown_tx.send(true);
+        // 让出一次调度，确保挂起的权限协程有机会先发出 `cancelled` 回执。
+        tokio::task::yield_now().await;
+
+        if let Some(session_id) = active_session_id.filter(|s| !s.trim().is_empty()) {
+            // Step 1：通知远端取消当前进行中的轮次。
+            let _ = self.session_cancel(session_id);
+            // Step 2：尽力优雅关闭 ACP 会话，超时或方法不支持时直接进入下一步。
+            let _ =
+                tokio::time::timeout(SHUTDOWN_CLOSE_TIMEOUT, self.session_close(session_id)).await;
+        }
+
+        // Step 3：置空写通道触发 writer 退出并关闭 ChildStdin（EOF）。
+        if let Ok(mut tx) = self.write_tx.lock() {
+            *tx = None;
+        }
+        let writer = self
+            .writer_task
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        if let Some(handle) = writer {
+            let _ = tokio::time::timeout(WRITER_DRAIN_TIMEOUT, handle).await;
+        }
+
+        // Step 4 & 5：等待子进程退出，否则按进程组 SIGTERM → SIGKILL 升级清理。
+        let mut guard = self.child.lock().await;
+        let mut final_exit_code = None;
+        if let Some(child) = guard.as_mut() {
+            final_exit_code = self.wait_or_escalate_child(child).await;
+            if let Some(code) = final_exit_code
+                && let Ok(mut slot) = self.reaped_exit_code.lock()
+            {
+                *slot = Some(code);
+            }
+            *guard = None;
+        }
+        drop(guard);
+
+        fail_all_pending(&self.pending, "ACP client shut down");
+
+        // 等待读写任务自然收尾；超时仅中止残余任务。
+        let readers = self
+            .reader_tasks
+            .lock()
+            .ok()
+            .map(|mut list| std::mem::take(&mut *list))
+            .unwrap_or_default();
+        for handle in readers {
+            let mut handle = handle;
+            if tokio::time::timeout(Duration::from_millis(200), &mut handle)
+                .await
+                .is_err()
+            {
+                handle.abort();
+            }
+        }
+
+        if !self.exit_emitted.swap(true, Ordering::AcqRel) {
+            let exit_code = final_exit_code.flatten().or_else(|| {
+                self.reaped_exit_code
+                    .lock()
+                    .ok()
+                    .and_then(|slot| *slot)
+                    .flatten()
+            });
+            let stderr_tail = read_stderr_tail(&self.stderr_tail);
+            let _ = self.event_tx.send(AcpEvent::ProcessExited {
+                exit_code,
+                stderr_tail,
+            });
+        }
+    }
+
+    async fn wait_or_escalate_child(&self, child: &mut Child) -> Option<Option<i32>> {
+        if let Ok(Some(status)) = child.try_wait() {
+            self.guard.disarm();
+            return Some(status.code());
+        }
+
+        // Step 4：等待 stdin EOF 后自然退出。
+        if let Ok(Ok(status)) = tokio::time::timeout(GRACEFUL_EXIT_TIMEOUT, child.wait()).await {
+            self.guard.disarm();
+            return Some(status.code());
+        }
+
+        // Step 5a：SIGTERM 进程组，留出 300ms 清理时间。
+        if let Some(pid) = child.id() {
+            crate::platform::terminate_process_group(pid, false);
+            if let Ok(Ok(status)) = tokio::time::timeout(SIGTERM_WAIT_TIMEOUT, child.wait()).await {
+                self.guard.disarm();
+                return Some(status.code());
+            }
+        }
+
+        // Step 5b：SIGKILL 强制击杀整棵进程树并收割僵尸进程。
+        crate::platform::force_kill_process_group(child);
+        match tokio::time::timeout(SIGKILL_REAP_TIMEOUT, child.wait()).await {
+            Ok(Ok(status)) => {
+                self.guard.disarm();
+                Some(status.code())
+            }
+            _ => {
+                if let Ok(Some(status)) = child.try_wait() {
+                    self.guard.disarm();
+                    Some(status.code())
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let line = encode_request(id, method, params)?;
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut map = self
+                .pending
+                .lock()
+                .map_err(|_| "ACP pending lock poisoned".to_string())?;
+            map.insert(id, tx);
+        }
+        let _pending_guard = PendingRequestGuard {
+            id,
+            pending: Arc::clone(&self.pending),
+        };
+        self.send_line(line)?;
+        match rx.await {
+            Ok(result) => result,
+            Err(_) => Err(format!("ACP connection closed before `{method}` replied")),
+        }
+    }
+
+    fn send_line(&self, line: String) -> Result<(), String> {
+        let sender = self
+            .write_tx
+            .lock()
+            .map_err(|_| "ACP writer lock poisoned".to_string())?
+            .clone();
+        let Some(sender) = sender else {
+            return Err("ACP stdin is closed".to_string());
+        };
+        sender
+            .send(line)
+            .map_err(|_| "ACP writer task stopped".to_string())
+    }
+}
+
+async fn reap_before_init(child: &mut Child, guard: &AcpChildGuard) {
+    crate::platform::force_kill_process_group(child);
+    let _ = tokio::time::timeout(SIGKILL_REAP_TIMEOUT, child.wait()).await;
+    guard.disarm();
+}

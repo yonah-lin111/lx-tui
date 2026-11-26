@@ -72,13 +72,39 @@ struct VisualRow {
     rect: Rect,
 }
 
+/// 面板顶部来源头与排队计数。
+///
+/// 外部实例提问带 `source`（`provider · title`），主 Agent 为 `None`；队列里有
+/// 多条挂起提问时右侧显示 `1/N`。几何层只关心「是否多占一行」，文案由渲染层取。
+#[derive(Clone, Copy, Default)]
+pub(super) struct AskChrome<'a> {
+    source: Option<&'a str>,
+    total: usize,
+}
+
+impl<'a> AskChrome<'a> {
+    pub(super) fn of(lx: &'a Lx) -> Self {
+        Self {
+            source: lx.ask.as_ref().and_then(|ask| ask.source.as_deref()),
+            total: lx.ask_total_count(),
+        }
+    }
+
+    /// 是否占用顶部一行。
+    fn visible(&self) -> bool {
+        self.source.is_some() || self.total > 1
+    }
+}
+
 /// 一次布局的全部矩形（绝对屏幕坐标）。
 pub(super) struct AskLayout {
+    /// 来源头（分隔线下方一行）；无来源且无排队时高度为 0。
+    pub(super) header: Rect,
     /// 顶部可选中的题目 tab：`(题目下标, 矩形)`；`questions.len()` 是 `Submit` 汇总。
-    tabs: Vec<(usize, Rect)>,
+    pub(super) tabs: Vec<(usize, Rect)>,
     question: Rect,
     /// 统一可滚列表（选项 / Other / 预览 / 回顾），恒占满全宽。
-    options: Rect,
+    pub(super) options: Rect,
     /// 列表行实际宽度（溢出出现滚动条时已扣减 1 列）。
     row_width: u16,
     /// 列表区可视行（已按滚动窗口裁剪）。
@@ -87,14 +113,14 @@ pub(super) struct AskLayout {
     content_rows: usize,
     /// 列表滚动起点（行）。
     scroll: usize,
-    footer: Rect,
+    pub(super) footer: Rect,
     /// 当前选项字符画预览的已渲染行（布局计算期只解析一次，供行模型取长度与绘制 O(1) 读取）。
     preview_lines: Vec<MdLine>,
 }
 
 impl AskLayout {
-    /// 按面板外框与状态计算内部几何。
-    fn compute(rect: Rect, ask: &AskState) -> Self {
+    /// 按面板外框、状态与顶部来源头计算内部几何。
+    pub(super) fn compute(rect: Rect, ask: &AskState, chrome: AskChrome<'_>) -> Self {
         // 顶部一条分隔线占第一行，其余从下一行开始（与后台任务面板同款）。
         let inner = Rect::new(
             rect.x,
@@ -103,6 +129,7 @@ impl AskLayout {
             rect.height.saturating_sub(1),
         );
         let mut lay = Self {
+            header: Rect::new(inner.x, inner.y, inner.width, 0),
             tabs: Vec::new(),
             question: Rect::new(inner.x, inner.y, inner.width, 0),
             options: Rect::new(inner.x, inner.y, inner.width, 0),
@@ -116,14 +143,21 @@ impl AskLayout {
         if inner.width == 0 || inner.height < 2 {
             return lay;
         }
+        let footer_y = inner.bottom().saturating_sub(1);
+        let tabs_need = u16::from(ask.tab_len() > 1);
         let mut y = inner.y;
-        // tab 只在可切 tab 时出现（多题 / 单题多选，含 `Submit` 汇总）；高度再小也保留这一行。
-        if ask.tab_len() > 1 {
+        // 极矮窗格里 header/tab 必须为「选项至少 1 行 + 底栏」让路：先放 header
+        // 要求剩余行够 header +（可能的）tabs + 1 行选项，否则整段省略。
+        if chrome.visible() && footer_y.saturating_sub(y) > 1 + tabs_need {
+            lay.header = Rect::new(inner.x, y, inner.width, 1);
+            y = y.saturating_add(1);
+        }
+        // tab 只在可切 tab 时出现（多题 / 单题多选，含 `Submit` 汇总）；仍保证至少 1 行选项。
+        if tabs_need > 0 && footer_y.saturating_sub(y) >= 2 {
             lay.tabs = place_tabs(ask, inner.x, y, inner.width);
             y = y.saturating_add(1);
         }
 
-        let footer_y = inner.bottom().saturating_sub(1);
         if y > footer_y {
             return lay;
         }
@@ -166,6 +200,7 @@ pub(super) fn height(area_h: u16, width: u16, lx: &Lx) -> u16 {
         return 0;
     };
     let max_h = area_h.saturating_mul(HEIGHT_PERCENT) / 100;
+    let header = u16::from(AskChrome::of(lx).visible());
     let tabs = u16::from(ask.tab_len() > 1);
     let preview_lines = if !ask.is_confirm()
         && ask.question_has_preview()
@@ -177,12 +212,13 @@ pub(super) fn height(area_h: u16, width: u16, lx: &Lx) -> u16 {
     };
     let rows = u16::try_from(rows_model(ask, width, preview_lines).len()).unwrap_or(u16::MAX);
     let need = 1u16
+        .saturating_add(header)
         .saturating_add(tabs)
         .saturating_add(question_rows(ask, width))
         .saturating_add(rows)
         .saturating_add(1);
-    // 1 分隔线 + tabs + 1 行可选行 + 1 底栏。
-    let viable = MIN_PANEL_ROWS.saturating_add(tabs);
+    // 1 分隔线 + 来源头 + tabs + 1 行可选行 + 1 底栏。
+    let viable = MIN_PANEL_ROWS.saturating_add(header).saturating_add(tabs);
     need.min(max_h).max(viable.min(area_h)).min(area_h).max(1)
 }
 
@@ -195,7 +231,7 @@ pub(crate) fn rect(area: Rect, lx: &Lx) -> Option<Rect> {
 pub(super) fn hit(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<AskHit> {
     let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;
-    let lay = AskLayout::compute(rect, ask);
+    let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
     let point = (column, row).into();
     lay.rows
         .iter()
@@ -220,7 +256,7 @@ pub(crate) fn ask_editor_cell_at(
         return None;
     }
     let rect = rect(area, lx)?;
-    let lay = AskLayout::compute(rect, ask);
+    let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
     let point = (column, row).into();
     let target = lay
         .rows
@@ -247,7 +283,7 @@ pub fn ask_editor_drag_cell_at(
         return None;
     }
     let rect = rect(area, lx)?;
-    let lay = AskLayout::compute(rect, ask);
+    let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
     let first = lay
         .rows
         .iter()
@@ -281,7 +317,7 @@ pub fn ask_editor_drag_cell_at(
 pub fn editor_content_width(area: Rect, lx: &Lx) -> Option<u16> {
     let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;
-    let lay = AskLayout::compute(rect, ask);
+    let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
     Some(lay.row_width.saturating_sub(ROW_PREFIX).max(1))
 }
 
@@ -292,7 +328,7 @@ pub(super) fn list_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize)> 
     let _ = editor_content_width(area, lx)?;
     let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;
-    let lay = AskLayout::compute(rect, ask);
+    let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
     Some((
         lay.scroll,
         lay.content_rows,

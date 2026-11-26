@@ -138,6 +138,16 @@ fn tool_view_of(tool: &ToolCallRecord) -> ToolCallView {
                 .map(ToolDetailView::Subagent)
             })
             .flatten()
+    } else if tool.name == crate::chat::hybrid::HYBRID_TOOL_NAME {
+        (!is_error_result)
+            .then(|| {
+                crate::app::state::HybridToolDetailView::from_tool(
+                    tool.result_json.as_deref(),
+                    &tool.arguments_json,
+                )
+                .map(ToolDetailView::Hybrid)
+            })
+            .flatten()
     } else if crate::mcp::is_mcp_or_resource_tool(&tool.name) {
         crate::app::state::McpDetailView::from_tool(
             &tool.name,

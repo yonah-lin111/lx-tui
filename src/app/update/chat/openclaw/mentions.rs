@@ -124,7 +124,11 @@ pub(crate) fn rewrite_openclaw_outgoing_mentions(
         let replacement = match reference.kind {
             ReferKind::Skill => Some(format_openclaw_skill_mention(&reference.path, skills)),
             ReferKind::Mcp => Some(format!("MCP server \"{}\"", reference.path)),
-            ReferKind::File | ReferKind::Image | ReferKind::Folder | ReferKind::Subagent => None,
+            ReferKind::File
+            | ReferKind::Image
+            | ReferKind::Folder
+            | ReferKind::Subagent
+            | ReferKind::External => None,
         };
         if let Some(repl) = replacement {
             out.push_str(&raw[cursor..reference.range.start]);

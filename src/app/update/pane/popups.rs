@@ -209,29 +209,46 @@ pub fn select_lx_paste(state: &mut AppState, id: PaneId, index: usize) -> bool {
 
 /// 鼠标点击 `@` 提及面板顶部 Tab：切换当前 Tab；返回是否变化。
 pub fn switch_lx_mention_tab(state: &mut AppState, id: PaneId, tab: usize) -> bool {
-    let Some(tab) = crate::app::prompt::MentionTab::from_index(tab) else {
-        return false;
-    };
     let referenced = state.referenced.folders.clone();
     state.pane_mut_anywhere(id).is_some_and(|pane| {
         pane.lx.sync_referenced_folders(&referenced);
-        pane.lx.with_active_editor(|lx| lx.mention_set_tab(tab))
+        pane.lx.with_active_editor(|lx| {
+            let Some(tab) = lx.mention_tabs().get(tab).copied() else {
+                return false;
+            };
+            lx.mention_set_tab(tab)
+        })
     })
 }
 
 /// 鼠标点选 `@` 提及候选：设置高亮并按 `Enter` 规则采纳；返回是否消费。
 pub fn select_lx_mention(state: &mut AppState, id: PaneId, index: usize) -> bool {
     let referenced = state.referenced.folders.clone();
-    let Some(pane) = state.pane_mut_anywhere(id) else {
-        return false;
-    };
-    pane.lx.sync_referenced_folders(&referenced);
-    pane.lx.with_active_editor(|lx| {
-        if !lx.mention_set_active(index) && !lx.mention_open() {
+    let (confirmed, unavailable) = {
+        let Some(pane) = state.pane_mut_anywhere(id) else {
             return false;
-        }
-        lx.mention_confirm()
-    })
+        };
+        pane.lx.sync_referenced_folders(&referenced);
+        pane.lx.with_active_editor(|lx| {
+            if !lx.mention_set_active(index) && !lx.mention_open() {
+                return (false, None);
+            }
+            let unavailable = lx.mention().selected_unavailable_external_name();
+            let confirmed = lx.mention_confirm();
+            (confirmed, unavailable)
+        })
+    };
+    super::drain_pending_external_model(state);
+    if !confirmed && let Some(name) = unavailable {
+        crate::app::update::chat::show_lx_hint(
+            state,
+            id,
+            crate::app::state::InputHintLevel::Warning,
+            crate::ui::text::lx_external_not_installed_hint(&name),
+        );
+        return true;
+    }
+    confirmed
 }
 
 /// 滚轮在 `@` 提及面板上滚动候选视口；`base` 为当前窗口起点，高亮不动。

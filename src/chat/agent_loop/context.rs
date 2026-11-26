@@ -93,6 +93,7 @@ impl ModelContext {
     pub fn can_delegate(&self) -> bool {
         match self.request.purpose {
             crate::chat::events::RequestPurpose::Chat
+            | crate::chat::events::RequestPurpose::HybridChat
             | crate::chat::events::RequestPurpose::ExecTurn => true,
             crate::chat::events::RequestPurpose::Subagent(role) => {
                 role.base() == crate::chat::agent::BaseRole::Executor

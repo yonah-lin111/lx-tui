@@ -93,6 +93,49 @@ pub fn set_lx_scroll(state: &mut AppState, id: PaneId, offset: usize) -> bool {
 /// 提及面板打开时 `↑`/`↓` 移动高亮、`Tab`/`Enter` 采纳、`Shift+Enter` 进入目录、`Esc` 关闭。
 /// 无面板时 `↑`/`↓` 先尝试历史切换（光标在文首/文末才接管），否则回落光标移动。
 pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
+    apply_lx_input_inner(state, command);
+    drain_pending_external_model(state);
+}
+
+/// 排空 `@` External 二级模型选择产生的实时切换请求。
+pub(crate) fn drain_pending_external_model(state: &mut AppState) {
+    let pane = state.active_tab().layout.focus();
+    let Some((agent_id, model)) = state
+        .pane_anywhere(pane)
+        .and_then(|pane| pane.lx.pending_external_model.clone())
+    else {
+        return;
+    };
+    let Some(session_id) = state
+        .pane_anywhere(pane)
+        .and_then(|pane| pane.lx.chat.session_id.clone())
+    else {
+        return;
+    };
+    if let Some(pane) = state.pane_mut_anywhere(pane) {
+        pane.lx.pending_external_model = None;
+    }
+    state
+        .effects
+        .push(crate::app::effects::Effect::SetExternalAgentModel {
+            pane,
+            session_id,
+            agent_id,
+            model: model.clone(),
+        });
+    crate::app::update::show_lx_toast(
+        state,
+        pane,
+        crate::app::toast::Toast::new(
+            crate::app::toast::ToastKind::Default,
+            format!("Switching model to {model}"),
+            Some(pane),
+            std::time::Instant::now(),
+        ),
+    );
+}
+
+fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
     if command == LxInput::Escape && super::escape_clear_selection(state) {
         return;
     }
@@ -131,6 +174,7 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
         return;
     }
     // 后台任务页是窗格内的第二个页面：整页接管按键，不回落到输入框。
+    // `TaskTab::External` 的就地弹窗（审批 > 提问）在 `task_page` 内优先路由。
     if state
         .pane_anywhere(pane_id)
         .is_some_and(|pane| pane.lx.task.is_some())
@@ -268,6 +312,19 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
     // `@` 提及面板次优先：仅接管导航、左右切 Tab、采纳、进入目录与关闭；其它编辑键继续走编辑并重算触发。
     let mention_visible = lx.mention_visible();
     if mention_visible {
+        if lx.mention().external_models_open() {
+            match command {
+                LxInput::Char(ch) => {
+                    lx.mention_model_insert_char(ch);
+                    return;
+                }
+                LxInput::Backspace => {
+                    lx.mention_model_backspace();
+                    return;
+                }
+                _ => {}
+            }
+        }
         match command {
             LxInput::Left => {
                 lx.mention_switch_tab(-1);
@@ -299,11 +356,23 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
                 return;
             }
             LxInput::Tab | LxInput::Enter => {
-                lx.mention_confirm();
+                if !lx.mention_confirm()
+                    && let Some(name) = lx.mention().selected_unavailable_external_name()
+                {
+                    super::chat::show_lx_hint(
+                        state,
+                        pane_id,
+                        crate::app::state::InputHintLevel::Warning,
+                        crate::ui::text::lx_external_not_installed_hint(&name),
+                    );
+                }
                 return;
             }
             _ => {}
         }
+    }
+    if mention_visible && command == LxInput::Tab {
+        return;
     }
     // 快捷引用面板优先于斜杠面板：仅接管导航、采纳与关闭；其它编辑键继续走编辑并重算触发。
     if lx.refer_active() {
@@ -567,7 +636,20 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
             super::chat::refresh_lx_status(state, pane_id);
         }
         LxInput::Tab => {
-            super::chat::queue_shell(state, pane_id);
+            let next_entry = state
+                .pane_anywhere(pane_id)
+                .filter(|target| {
+                    !target.lx.shell_mode()
+                        && target.lx.is_home()
+                        && !target.lx.mention_visible()
+                        && !target.lx.chat.request.is_busy()
+                })
+                .map(|target| target.lx.entry.next());
+            if let Some(next) = next_entry {
+                entry::set_lx_entry(state, pane_id, next);
+            } else {
+                super::chat::queue_shell(state, pane_id);
+            }
         }
         // 上面带守卫的编辑分支已覆盖全部编辑命令；这里只兜住剩余无动作的键。
         _ => {}
@@ -832,9 +914,12 @@ pub fn resize_standalone_lx(state: &mut AppState, area: Rect) {
         pane.terminal.resize(cols, rows);
         let (lx_cols, lx_rows) = crate::tiling::lx_input_size_inner(cols, rows);
         pane.lx.resize(lx_cols, lx_rows);
+        let (ask_width, ask_rows) = crate::tiling::lx_ask_editor_size_inner(cols);
         if let Some(ask) = pane.lx.ask.as_mut() {
-            let (width, rows) = crate::tiling::lx_ask_editor_size_inner(cols);
-            ask.resize_editor(width, rows);
+            ask.resize_editor(ask_width, ask_rows);
+        }
+        for queued in &mut pane.lx.ask_queue {
+            queued.resize_editor(ask_width, ask_rows);
         }
         (old_size.cols, old_size.rows) != (cols, rows)
     };
@@ -890,9 +975,12 @@ pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
             pane.terminal.resize(cols, rows);
             let (lx_cols, lx_rows) = tiling::lx_input_size(*rect);
             pane.lx.resize(lx_cols, lx_rows);
+            let (ask_width, ask_rows) = tiling::lx_ask_editor_size(*rect);
             if let Some(ask) = pane.lx.ask.as_mut() {
-                let (width, rows) = tiling::lx_ask_editor_size(*rect);
-                ask.resize_editor(width, rows);
+                ask.resize_editor(ask_width, ask_rows);
+            }
+            for queued in &mut pane.lx.ask_queue {
+                queued.resize_editor(ask_width, ask_rows);
             }
             if (old_size.cols, old_size.rows) != (cols, rows) {
                 for run in &mut pane.lx.agents.runs {

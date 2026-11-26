@@ -24,6 +24,7 @@ pub(super) const PANEL_FOOTER_ROWS: u16 = 2;
 /// 提及面板条目文本：候选文件/目录/skill/MCP/subagent（双行）或状态行（单行）。
 enum PanelRow {
     File(mention::MentionRow),
+    Inline { label: String, preview: String },
     Status(&'static str),
 }
 
@@ -32,6 +33,11 @@ impl PanelRow {
     fn item(&self) -> CommandItem<'_> {
         match self {
             Self::File(row) => row.item(),
+            Self::Inline { label, preview } => CommandItem::Inline {
+                label,
+                preview,
+                tag: "",
+            },
             Self::Status(label) => CommandItem::Inline {
                 label,
                 preview: "",
@@ -42,6 +48,7 @@ impl PanelRow {
 }
 
 /// 提及面板渲染数据：条目、高亮、上方可用行预算、顶栏 Tab 与标题右侧目录名。
+#[derive(Default)]
 struct PanelData {
     rows: Vec<PanelRow>,
     active: usize,
@@ -52,6 +59,10 @@ struct PanelData {
     /// 是否为交互候选（可点击采纳）；状态行时为 false。
     interactive: bool,
     tabs: Vec<PanelTab<'static>>,
+    /// 面板标题；None 用默认 `Mention`。
+    title: Option<&'static str>,
+    /// 面板底部快捷键提示；None 用默认提及提示。
+    footer: Option<&'static str>,
 }
 
 impl PanelData {
@@ -81,7 +92,7 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
 
 /// 提及面板顶部 Tab 命中：返回被点中的 Tab 索引；面板未打开或未命中返回 None。
 pub(crate) fn tab_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usize> {
-    if super::approval::visible(lx) {
+    if super::approval::visible(lx) || lx.mention().external_models_open() {
         return None;
     }
     let layout = layout(area, lx)?;
@@ -144,6 +155,7 @@ fn tab_label(tab: MentionTab) -> &'static str {
         MentionTab::Skills => text::MENTION_TAB_SKILLS,
         MentionTab::Mcp => text::MENTION_TAB_MCP,
         MentionTab::Subagents => text::MENTION_TAB_SUBAGENTS,
+        MentionTab::External => text::hybrid::MENTION_TAB_EXTERNAL,
     }
 }
 
@@ -166,7 +178,47 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
         scope: None,
         interactive: false,
         tabs: tabs.clone(),
+        ..PanelData::default()
     };
+    if let Some(picker) = lx.mention().external_model_picker() {
+        let filtered = picker.filtered_indices();
+        let rows = if filtered.is_empty() {
+            vec![PanelRow::Status(text::LX_SLASH_NO_MATCHES)]
+        } else {
+            filtered
+                .iter()
+                .filter_map(|index| picker.options.get(*index))
+                .map(|option| {
+                    let current = picker.current.as_deref() == Some(option.value.as_str());
+                    let label = format!(
+                        "{} {}",
+                        if current { "●" } else { "○" },
+                        text::chat::single_line_label(&option.name)
+                    );
+                    PanelRow::Inline {
+                        label,
+                        preview: option.value.clone(),
+                    }
+                })
+                .collect()
+        };
+        let interactive = !filtered.is_empty();
+        return Some(PanelData {
+            rows,
+            active: picker.window.active,
+            anchor: Some(picker.window.anchor),
+            viewport: picker.window.viewport,
+            scope: Some(if picker.filter.is_empty() {
+                picker.provider.clone()
+            } else {
+                format!("{} · {}", picker.provider, picker.filter)
+            }),
+            interactive,
+            tabs: Vec::new(),
+            title: Some(text::LX_MODEL_PANEL_TITLE),
+            footer: Some(text::LX_SLASH_PANEL_FOOTER),
+        });
+    }
     let detail_width = usize::from(width).saturating_sub(MENTION_DETAIL_MARGIN);
     match (tab, lx.mention().view(&lx.input, lx.cursor)) {
         (_, LxMentionView::Hidden) => None,
@@ -186,6 +238,7 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
                 scope: panel.scope_name().map(str::to_string),
                 interactive: true,
                 tabs,
+                ..PanelData::default()
             })
         }
         (MentionTab::RefDir, LxMentionView::Empty | LxMentionView::Loading) => {
@@ -211,6 +264,7 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
                 scope: None,
                 interactive: true,
                 tabs,
+                ..PanelData::default()
             })
         }
         (MentionTab::Skills, LxMentionView::Empty | LxMentionView::Loading) => {
@@ -238,6 +292,7 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
                 scope: None,
                 interactive: true,
                 tabs,
+                ..PanelData::default()
             })
         }
         (MentionTab::Mcp, LxMentionView::Empty | LxMentionView::Loading) => {
@@ -261,6 +316,7 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
                 scope: None,
                 interactive: true,
                 tabs,
+                ..PanelData::default()
             })
         }
         (MentionTab::Subagents, LxMentionView::Empty | LxMentionView::Loading) => {
@@ -282,6 +338,29 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
                 scope: None,
                 interactive: true,
                 tabs,
+                ..PanelData::default()
+            })
+        }
+        (MentionTab::External, LxMentionView::Empty | LxMentionView::Loading) => {
+            Some(status(text::hybrid::MENTION_EXTERNAL_EMPTY))
+        }
+        (MentionTab::External, LxMentionView::Items) => {
+            let filtered = lx.mention().filtered_external();
+            if filtered.is_empty() {
+                return Some(status(text::hybrid::MENTION_EXTERNAL_EMPTY));
+            }
+            Some(PanelData {
+                rows: filtered
+                    .iter()
+                    .map(|item| PanelRow::File(mention::external_agent_row(item, detail_width)))
+                    .collect(),
+                active: lx.mention().ref_active(),
+                anchor: Some(lx.mention().ref_anchor()),
+                viewport: lx.mention().ref_viewport(),
+                scope: None,
+                interactive: true,
+                tabs,
+                ..PanelData::default()
             })
         }
     }
@@ -313,14 +392,14 @@ fn view<'a>(
         anchor_row: above,
         max_height: Some(cap),
         fixed_height: false,
-        title: Some(text::MENTION_PANEL_TITLE),
+        title: Some(data.title.unwrap_or(text::MENTION_PANEL_TITLE)),
         tabs: Some(&data.tabs),
         right_title: data.scope.as_deref(),
-        footer: Some(if is_files {
+        footer: Some(data.footer.unwrap_or(if is_files {
             text::LX_MENTION_FOOTER_FILES
         } else {
             text::LX_MENTION_FOOTER_REF_DIR
-        }),
+        })),
         width: Some(input.width),
         placement: PanelPlacement::Above,
         borderless: true,

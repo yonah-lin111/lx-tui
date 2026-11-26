@@ -7,10 +7,10 @@ use super::*;
 use crate::chat::events::{ModelItem, TOOL_ARGUMENTS_TOO_LARGE_CODE};
 use crate::chat::tools::available_tools;
 
-/// 四种 wire 形状都必须与 `available_tools()` 一一对应，且 schema 逐字一致。
+/// 四种 wire 形状都必须与 `available_tools()`（`ToolSurface::HybridMain`）一一对应，且 schema 逐字一致。
 #[test]
 fn chat_tools_wrap_function_and_match_schema() {
-    let tools = openai_chat_tools(&crate::chat::tools::builtin_tools(ToolSurface::Main));
+    let tools = openai_chat_tools(&crate::chat::tools::builtin_tools(ToolSurface::HybridMain));
     let tools = tools.as_array().expect("array");
     assert_eq!(tools.len(), available_tools().len());
     for (wire, spec) in tools.iter().zip(available_tools()) {
@@ -23,13 +23,10 @@ fn chat_tools_wrap_function_and_match_schema() {
 
 #[test]
 fn responses_tools_are_flat() {
-    for (wire, spec) in
-        openai_responses_tools(&crate::chat::tools::builtin_tools(ToolSurface::Main))
-            .as_array()
-            .expect("array")
-            .iter()
-            .zip(available_tools())
-    {
+    let tools = openai_responses_tools(&crate::chat::tools::builtin_tools(ToolSurface::HybridMain));
+    let tools = tools.as_array().expect("array");
+    assert_eq!(tools.len(), available_tools().len());
+    for (wire, spec) in tools.iter().zip(available_tools()) {
         assert_eq!(wire["type"], "function");
         // Responses 是扁平形状：name/description 在顶层，没有 function 包装。
         assert!(wire.get("function").is_none());
@@ -40,12 +37,10 @@ fn responses_tools_are_flat() {
 
 #[test]
 fn anthropic_tools_use_input_schema() {
-    for (wire, spec) in anthropic_tools(&crate::chat::tools::builtin_tools(ToolSurface::Main))
-        .as_array()
-        .expect("array")
-        .iter()
-        .zip(available_tools())
-    {
+    let tools = anthropic_tools(&crate::chat::tools::builtin_tools(ToolSurface::HybridMain));
+    let tools = tools.as_array().expect("array");
+    assert_eq!(tools.len(), available_tools().len());
+    for (wire, spec) in tools.iter().zip(available_tools()) {
         assert_eq!(wire["name"], spec.name);
         assert_eq!(wire["input_schema"], spec.parameters());
         assert!(wire.get("parameters").is_none());
@@ -54,7 +49,7 @@ fn anthropic_tools_use_input_schema() {
 
 #[test]
 fn google_tools_use_function_declarations() {
-    let tools = google_tools(&crate::chat::tools::builtin_tools(ToolSurface::Main));
+    let tools = google_tools(&crate::chat::tools::builtin_tools(ToolSurface::HybridMain));
     let declarations = tools[0]["functionDeclarations"]
         .as_array()
         .expect("declarations");
@@ -263,16 +258,17 @@ fn history_blocks_reject_non_object_arguments() {
     assert!(error.contains("not a JSON object"), "{error}");
 }
 
-/// 四种 wire 形状的名称集合必须等于四工具（防止漏发或错名）。
+/// 四种 wire 形状的名称集合必须等于工具面（`Main` 18 项，`HybridMain` 19 项 = `available_tools()`）。
 #[test]
 fn all_wire_shapes_expose_the_tool_names() {
     let expected: Vec<&str> = ToolSurface::Main.names().to_vec();
     assert_eq!(
-        expected,
+        ToolSurface::HybridMain.names(),
         available_tools()
             .iter()
             .map(|spec| spec.name)
             .collect::<Vec<_>>()
+            .as_slice()
     );
 
     let chat: Vec<String> =

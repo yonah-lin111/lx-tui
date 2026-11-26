@@ -489,6 +489,7 @@ fn stop_action_label(action: crate::app::state::StopAction) -> &'static str {
         StopAction::All => text::LX_STOP_ACTION_ALL,
         StopAction::Main => text::LX_STOP_ACTION_MAIN,
         StopAction::Subagents => text::LX_STOP_ACTION_SUBAGENTS,
+        StopAction::ExternalAgents => text::LX_STOP_EXTERNAL_AGENTS,
         StopAction::Shells => text::LX_STOP_ACTION_SHELLS,
         StopAction::Cancel => text::LX_STOP_ACTION_CANCEL,
     }
@@ -518,6 +519,12 @@ fn stop_tags(panel: &crate::app::state::StopPanel) -> Vec<String> {
                 text::LX_STOP_UNAVAILABLE_SUBAGENTS.to_string()
             }
             StopAction::Subagents => format!("{} running", panel.availability.subagents),
+            StopAction::ExternalAgents if !panel.enabled(*action) => {
+                text::LX_STOP_UNAVAILABLE_EXTERNAL_AGENTS.to_string()
+            }
+            StopAction::ExternalAgents => {
+                format!("{} running", panel.availability.external_agents)
+            }
             StopAction::Shells if !panel.enabled(*action) => {
                 text::LX_STOP_UNAVAILABLE_SHELLS.to_string()
             }
@@ -542,7 +549,7 @@ pub(super) fn history_time_labels(panel: &crate::app::state::SlashPanel) -> Vec<
         crate::app::state::SlashPanel::History(history) => history
             .visible()
             .iter()
-            .map(|entry| entry.time_label(history.now_ms))
+            .map(|entry| entry.tag_label(history.now_ms))
             .collect(),
         crate::app::state::SlashPanel::Fork(fork) => fork
             .visible()

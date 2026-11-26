@@ -118,24 +118,25 @@ impl Database {
         let workspace_external = self
             .workspace_external_id(workspace)?
             .ok_or(DbError::WorkspaceMissing)?;
-        let Some((parent_title, model_provider, model_id, variant, sandbox_mode)) = self
-            .conn
-            .query_row(
-                r#"SELECT title, model_provider, model_id, variant, sandbox_mode
-                   FROM agent_session
-                   WHERE external_id = ?1 AND workspace_id = ?2 AND source = 'native'"#,
-                params![session_id, workspace_external],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                    ))
-                },
-            )
-            .optional()?
+        let Some((parent_title, model_provider, model_id, variant, sandbox_mode, entry_mode)) =
+            self.conn
+                .query_row(
+                    r#"SELECT title, model_provider, model_id, variant, sandbox_mode, entry_mode
+                       FROM agent_session
+                       WHERE external_id = ?1 AND workspace_id = ?2 AND source = 'native'"#,
+                    params![session_id, workspace_external],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                            row.get::<_, Option<String>>(3)?,
+                            row.get::<_, Option<String>>(4)?,
+                            row.get::<_, String>(5)?,
+                        ))
+                    },
+                )
+                .optional()?
         else {
             return Err(DbError::SessionMissing);
         };
@@ -191,6 +192,7 @@ impl Database {
             model_id,
             variant,
             sandbox_mode,
+            &entry_mode,
             boundary,
             &image_rewrite,
         );
@@ -217,6 +219,7 @@ impl Database {
         model_id: Option<String>,
         variant: Option<String>,
         sandbox_mode: Option<String>,
+        entry_mode: &str,
         boundary: i64,
         image_rewrite: &Option<(String, String)>,
     ) -> Result<()> {
@@ -297,15 +300,16 @@ impl Database {
         };
         transaction.execute(
             r#"INSERT INTO agent_session
-                   (external_id, workspace_id, source, title, first_user_message,
+                   (external_id, workspace_id, source, entry_mode, title, first_user_message,
                     model_provider, model_id, variant, sandbox_mode, status, archived,
                     created_at_ms, updated_at_ms, last_message_at_ms,
                     total_input_tokens, total_output_tokens, revision)
-               VALUES (?1, ?2, 'native', ?3, ?4, ?5, ?6, ?7, ?8, 'active', 0,
-                       ?9, ?9, ?10, ?11, ?12, 0)"#,
+               VALUES (?1, ?2, 'native', ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', 0,
+                       ?10, ?10, ?11, ?12, ?13, 0)"#,
             params![
                 new_session_id,
                 workspace_external,
+                entry_mode,
                 title,
                 first_user_message,
                 model_provider,

@@ -458,6 +458,12 @@ pub(crate) fn detail_of(
             arguments_json.unwrap_or("{}"),
         )
         .map(crate::app::state::ToolDetailView::WebSearch),
+        ToolExecutionResult::Hybrid(outcome) => Some(crate::app::state::ToolDetailView::Hybrid(
+            crate::app::state::HybridToolDetailView::from_outcome_with_arguments(
+                outcome,
+                arguments_json.unwrap_or("{}"),
+            ),
+        )),
         _ => None,
     }
 }
@@ -563,7 +569,13 @@ fn is_mutating_tool(name: Option<&str>, outcome: &ToolOutcome) -> bool {
         && name.is_some_and(|name| {
             matches!(
                 name,
-                "write" | "edit" | "exec_command" | "write_stdin" | "spawn_agent" | "wait_agent"
+                "write"
+                    | "edit"
+                    | "exec_command"
+                    | "write_stdin"
+                    | "spawn_agent"
+                    | "wait_agent"
+                    | "hybrid_agent"
             )
         })
 }

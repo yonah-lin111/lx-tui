@@ -575,3 +575,484 @@ fn allow_all_inherits_on_multi_pane_resume_and_clears_on_same_mode_reselect_or_s
             .sandbox_allow_all
     );
 }
+
+// ===== 外部 ACP 原生选项 / URL 确认 =====
+
+use crate::app::state::{ExternalApprovalOption, ExternalUrlDecision};
+
+fn external_options() -> Vec<ExternalApprovalOption> {
+    vec![
+        ExternalApprovalOption {
+            option_id: "opt-allow-once".into(),
+            name: "Allow once".into(),
+            kind: "allow_once".into(),
+        },
+        ExternalApprovalOption {
+            option_id: "opt-allow-always".into(),
+            name: "Always allow".into(),
+            kind: "allow_always".into(),
+        },
+        ExternalApprovalOption {
+            option_id: "opt-reject-once".into(),
+            name: "Reject".into(),
+            kind: "reject_once".into(),
+        },
+    ]
+}
+
+fn pending_external(
+    options: Vec<ExternalApprovalOption>,
+    allow_all_shortcut: bool,
+) -> (AppState, PaneId) {
+    let mut state = ready_state("draft");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .approvals
+        .push_back(ApprovalState::new_external_permission(
+            key,
+            "extperm:agent-1:7".into(),
+            approval(SandboxApprovalKind::Escalation, None),
+            options,
+            allow_all_shortcut,
+            Some("write file".into()),
+            None,
+        ));
+    (state, pane)
+}
+
+fn pending_external_url() -> (AppState, PaneId) {
+    let mut state = ready_state("draft");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .approvals
+        .push_back(ApprovalState::new_external_url(
+            key,
+            "extelicit:agent-1:url".into(),
+            approval(SandboxApprovalKind::Escalation, None),
+            "elic-1".into(),
+            "auth.example.com".into(),
+            "https://auth.example.com/device".into(),
+            "Sign in to continue".into(),
+        ));
+    (state, pane)
+}
+
+fn external_option_effect(state: &AppState) -> Option<(String, String)> {
+    state.effects.iter().find_map(|effect| match effect {
+        Effect::AnswerExternalApproval {
+            option_id, kind, ..
+        } => Some((option_id.clone(), kind.clone())),
+        _ => None,
+    })
+}
+
+fn external_url_effect(state: &AppState) -> Option<ExternalUrlDecision> {
+    state.effects.iter().find_map(|effect| match effect {
+        Effect::AnswerExternalUrl { decision, .. } => Some(*decision),
+        _ => None,
+    })
+}
+
+#[test]
+fn external_permission_options_keep_native_ids_and_insert_allow_all_before_reject() {
+    use crate::app::state::ApprovalAction;
+    use crate::ui::text;
+
+    let item = external_permission_state(external_options(), true);
+    let opts = item.options();
+    let labels: Vec<&str> = opts.iter().map(|opt| opt.label.as_ref()).collect();
+    assert_eq!(
+        labels,
+        vec![
+            "Allow once",
+            "Always allow",
+            text::LX_APPROVAL_OPT_ALLOW_ALL,
+            "Reject",
+        ],
+        "原生选项顺序不变，Allow all 插在首个拒绝项之前"
+    );
+    assert_eq!(
+        opts[0].action,
+        ApprovalAction::ExternalOption {
+            option_id: "opt-allow-once".into(),
+            kind: "allow_once".into(),
+        }
+    );
+    assert_eq!(opts[2].action, ApprovalAction::AllowAllForSession);
+    assert_eq!(
+        opts[3].action,
+        ApprovalAction::ExternalOption {
+            option_id: "opt-reject-once".into(),
+            kind: "reject_once".into(),
+        }
+    );
+
+    // 无拒绝项时 Allow all 落在末尾。
+    let allow_only = external_permission_state(external_options()[..2].to_vec(), true);
+    let opts = allow_only.options();
+    assert_eq!(opts.len(), 3);
+    assert_eq!(opts[2].action, ApprovalAction::AllowAllForSession);
+
+    // 不开快捷项时只保留原生选项。
+    let native_only = external_permission_state(external_options(), false);
+    assert_eq!(native_only.options().len(), 3);
+}
+
+#[test]
+fn external_url_options_are_open_decline_cancel() {
+    use crate::app::state::ApprovalAction;
+    use crate::ui::text;
+
+    let (state, pane) = pending_external_url();
+    let item = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.approvals.front())
+        .expect("front");
+    let opts = item.options();
+    let labels: Vec<&str> = opts.iter().map(|opt| opt.label.as_ref()).collect();
+    assert_eq!(
+        labels,
+        vec![
+            text::LX_EXTERNAL_URL_OPT_OPEN,
+            text::LX_EXTERNAL_URL_OPT_DECLINE,
+            text::LX_EXTERNAL_URL_OPT_CANCEL,
+        ]
+    );
+    assert_eq!(opts[0].preview, "auth.example.com");
+    assert_eq!(
+        opts[0].action,
+        ApprovalAction::ExternalUrl(ExternalUrlDecision::Accept)
+    );
+    assert_eq!(
+        opts[1].action,
+        ApprovalAction::ExternalUrl(ExternalUrlDecision::Decline)
+    );
+    assert_eq!(
+        opts[2].action,
+        ApprovalAction::ExternalUrl(ExternalUrlDecision::Cancel)
+    );
+}
+
+fn external_permission_state(
+    options: Vec<ExternalApprovalOption>,
+    allow_all_shortcut: bool,
+) -> ApprovalState {
+    let pane = PaneId::alloc();
+    ApprovalState::new_external_permission(
+        key_for(pane),
+        "extperm:agent-1:7".into(),
+        approval(SandboxApprovalKind::Escalation, None),
+        options,
+        allow_all_shortcut,
+        None,
+        None,
+    )
+}
+
+#[test]
+fn enter_commits_the_highlighted_native_option() {
+    let (mut state, pane) = pending_external(external_options(), true);
+    assert!(pressed(&mut state, LxInput::Enter));
+    assert_eq!(
+        external_option_effect(&state),
+        Some(("opt-allow-once".into(), "allow_once".into()))
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .approvals
+            .is_empty()
+    );
+}
+
+#[test]
+fn escape_rejects_with_the_native_reject_option() {
+    let (mut state, pane) = pending_external(external_options(), false);
+    assert!(pressed(&mut state, LxInput::Escape));
+    assert_eq!(
+        external_option_effect(&state),
+        Some(("opt-reject-once".into(), "reject_once".into())),
+        "Esc 必须回传原生拒绝选项而非凭空造裁决"
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .approvals
+            .is_empty()
+    );
+}
+
+#[test]
+fn escape_without_reject_option_falls_back_to_denied() {
+    let (mut state, _pane) = pending_external(external_options()[..2].to_vec(), false);
+    assert!(pressed(&mut state, LxInput::Escape));
+    assert!(external_option_effect(&state).is_none());
+    assert_eq!(decision(&state), Some(SandboxApprovalDecision::Denied));
+}
+
+#[test]
+fn escape_cancels_external_url_confirmation() {
+    let (mut state, pane) = pending_external_url();
+    assert!(pressed(&mut state, LxInput::Escape));
+    assert_eq!(
+        external_url_effect(&state),
+        Some(ExternalUrlDecision::Cancel)
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .approvals
+            .is_empty()
+    );
+
+    // 鼠标点第一项 = Open in browser。
+    let (mut state, pane) = pending_external_url();
+    assert!(crate::app::update::select_lx_approval(&mut state, pane, 0));
+    assert_eq!(
+        external_url_effect(&state),
+        Some(ExternalUrlDecision::Accept)
+    );
+}
+
+#[test]
+fn external_tab_enter_answers_the_approval_before_the_list() {
+    use crate::app::state::{TaskPage, TaskTab};
+
+    let (mut state, pane, _) = pending(SandboxApprovalKind::Escalation, None);
+    state.pane_mut_anywhere(pane).expect("pane").lx.task = Some(TaskPage {
+        tab: TaskTab::External,
+        ..TaskPage::default()
+    });
+
+    assert!(pressed(&mut state, LxInput::Enter));
+    assert_eq!(decision(&state), Some(SandboxApprovalDecision::Once));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .task
+            .as_ref()
+            .is_some_and(|page| page.tab == TaskTab::External),
+        "裁决后仍停留在 External 页"
+    );
+}
+
+#[test]
+fn external_tab_esc_denies_without_closing_the_page() {
+    use crate::app::state::{TaskPage, TaskTab};
+
+    let (mut state, pane, _) = pending(SandboxApprovalKind::Escalation, None);
+    state.pane_mut_anywhere(pane).expect("pane").lx.task = Some(TaskPage {
+        tab: TaskTab::External,
+        ..TaskPage::default()
+    });
+
+    assert!(pressed(&mut state, LxInput::Escape));
+    assert_eq!(decision(&state), Some(SandboxApprovalDecision::Denied));
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.task.is_some(),
+        "Esc 只拒绝审批，不能关闭 External 页"
+    );
+}
+
+#[test]
+fn external_tab_routes_native_options_to_external_answer_effect() {
+    use crate::app::state::{ApprovalState, ExternalApprovalOption, TaskPage, TaskTab};
+
+    let mut state = ready_state("draft");
+    let pane = focus_pane(&state);
+    let target = state.pane_mut_anywhere(pane).expect("pane");
+    target.lx.task = Some(TaskPage {
+        tab: TaskTab::External,
+        ..TaskPage::default()
+    });
+    target
+        .lx
+        .approvals
+        .push_back(ApprovalState::new_external_permission(
+            key_for(pane),
+            "extperm:call".into(),
+            approval(SandboxApprovalKind::Escalation, None),
+            vec![ExternalApprovalOption {
+                option_id: "allow_later".into(),
+                name: "Allow later".into(),
+                kind: "allow_once".into(),
+            }],
+            false,
+            None,
+            None,
+        ));
+
+    assert!(pressed(&mut state, LxInput::Enter));
+    let answered = state.effects.iter().find_map(|effect| match effect {
+        Effect::AnswerExternalApproval {
+            option_id, kind, ..
+        } => Some((option_id.clone(), kind.clone())),
+        _ => None,
+    });
+    assert_eq!(answered, Some(("allow_later".into(), "allow_once".into())));
+}
+
+#[test]
+fn processes_tab_keeps_list_priority_and_does_not_answer_background_approvals() {
+    use crate::app::state::{TaskPage, TaskTab};
+
+    let (mut state, pane, _) = pending(SandboxApprovalKind::Escalation, None);
+    state.pane_mut_anywhere(pane).expect("pane").lx.task = Some(TaskPage {
+        tab: TaskTab::Processes,
+        ..TaskPage::default()
+    });
+
+    crate::app::update::apply_lx_input(&mut state, LxInput::Enter);
+    assert!(decision(&state).is_none(), "后台页不抢审批焦点");
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.approvals.len(),
+        1,
+        "审批仍挂起，等待用户切回 External"
+    );
+}
+
+#[test]
+fn allow_all_preserves_pending_external_url_confirmations_in_queue() {
+    use crate::app::state::ApprovalState;
+
+    let mut state = ready_state("draft");
+    let pane = focus_pane(&state);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target
+            .lx
+            .approvals
+            .push_back(external_permission_state(external_options(), true));
+        target
+            .lx
+            .approvals
+            .push_back(ApprovalState::new_external_url(
+                key_for(pane),
+                "exturl:1".into(),
+                approval(SandboxApprovalKind::Escalation, None),
+                "oauth-1".into(),
+                "auth.example.com".into(),
+                "https://auth.example.com/login".into(),
+                "Authorize account".into(),
+            ));
+    }
+
+    // 选中第 3 项（Allow all for session）并确认。
+    crate::app::update::apply_lx_input(&mut state, LxInput::Down);
+    crate::app::update::apply_lx_input(&mut state, LxInput::Down);
+    assert!(pressed(&mut state, LxInput::Enter));
+
+    let remaining = &state.pane_anywhere(pane).expect("pane").lx.approvals;
+    assert_eq!(remaining.len(), 1, "AllowAll 绝不能丢弃排队的 URL 确认项");
+    assert_eq!(remaining[0].call_id, "exturl:1");
+    assert!(
+        external_url_effect(&state).is_none(),
+        "AllowAll 不得自动批准外链确认"
+    );
+}
+
+#[test]
+fn url_confirmation_ignores_y_a_and_shift_a_shortcuts() {
+    for key in [LxInput::Char('y'), LxInput::Char('a'), LxInput::Char('A')] {
+        let (mut state, pane) = pending_external_url();
+        assert!(
+            !pressed(&mut state, key),
+            "URL 确认卡按 {key:?} 不得弹出卡片"
+        );
+        let target = state.pane_anywhere(pane).expect("pane");
+        assert_eq!(target.lx.approvals.len(), 1);
+        assert!(!target.lx.sandbox_allow_all);
+        assert!(state.effects.is_empty(), "按 {key:?} 不得产生任何裁决效应");
+    }
+}
+
+#[test]
+fn external_permission_ignores_y_a_and_disallowed_shift_a_and_preserves_queue() {
+    // 1. 外部权限项无视 y / a 快捷键，且 allow_all_shortcut == false 时无视 Shift+A。
+    for (allow_all, keys) in [
+        (true, vec![LxInput::Char('y'), LxInput::Char('a')]),
+        (
+            false,
+            vec![LxInput::Char('y'), LxInput::Char('a'), LxInput::Char('A')],
+        ),
+    ] {
+        for key in keys {
+            let (mut state, pane) = pending_external(external_options(), allow_all);
+            assert!(!pressed(&mut state, key), "{key:?} 不得绕过外部原生选项");
+            let target = state.pane_anywhere(pane).expect("pane");
+            assert_eq!(target.lx.approvals.len(), 1);
+            assert!(!target.lx.sandbox_allow_all);
+            assert!(state.effects.is_empty());
+        }
+    }
+
+    // 2. 队列为 [Url, Permission(allow_all=true)] 时在前端 URL 弹窗按 Shift+A 不得放行后续权限。
+    let (mut state, pane) = pending_external_url();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .approvals
+        .push_back(external_permission_state(external_options(), true));
+    assert!(!pressed(&mut state, LxInput::Char('A')));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.approvals.len(), 2);
+    assert!(!target.lx.sandbox_allow_all);
+    assert!(state.effects.is_empty());
+
+    // 3. commit_allow_all 必须同时保留排队中的 Url 与 Permission(allow_all_shortcut=false)。
+    let (mut state, pane) = pending_external(external_options(), true);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        let mut restricted = external_permission_state(external_options(), false);
+        restricted.call_id = "extperm:restricted".into();
+        target.lx.approvals.push_back(restricted);
+        target
+            .lx
+            .approvals
+            .push_back(ApprovalState::new_external_url(
+                key_for(pane),
+                "exturl:queued".into(),
+                approval(SandboxApprovalKind::Escalation, None),
+                "oauth-2".into(),
+                "auth.example.com".into(),
+                "https://auth.example.com/login".into(),
+                "Authorize account".into(),
+            ));
+    }
+    assert!(pressed(&mut state, LxInput::Char('A')));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.sandbox_allow_all);
+    let remaining_ids: Vec<&str> = target
+        .lx
+        .approvals
+        .iter()
+        .map(|item| item.call_id.as_str())
+        .collect();
+    assert_eq!(
+        remaining_ids,
+        vec!["extperm:restricted", "exturl:queued"],
+        "allow_all_shortcut=false 的外部权限与 URL 确认都必须保留在队列中"
+    );
+    assert_eq!(
+        external_option_effect(&state),
+        Some(("opt-allow-once".into(), "allow_once".into()))
+    );
+    assert!(external_url_effect(&state).is_none());
+}

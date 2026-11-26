@@ -49,12 +49,14 @@ fn history_panel_lx() -> Lx {
                 session_id: "sess-a".into(),
                 title: "Alpha".into(),
                 status: "active".into(),
+                entry_mode: Some("native".into()),
                 updated_at_ms: 1_000,
             },
             HistoryEntry {
                 session_id: "sess-b".into(),
                 title: "Beta".into(),
                 status: "active".into(),
+                entry_mode: Some("hybrid".into()),
                 updated_at_ms: 2_000,
             },
         ],
@@ -207,7 +209,14 @@ fn history_panel_shows_relative_time_instead_of_session_id() {
     let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
     let lines = buffer_lines(&buf, area);
     let all = lines.join("\n");
-    assert!(all.contains("5m ago"), "显示相对时间: {all}");
+    assert!(
+        all.contains("[Native] [5m ago]"),
+        "Native 标签与相对时间: {all}"
+    );
+    assert!(
+        all.contains("[Hybrid] [5m ago]"),
+        "Hybrid 标签与相对时间: {all}"
+    );
     assert!(!all.contains("sess-a"), "不再显示会话 id: {all}");
     assert!(
         all.contains(text::CURRENT_ITEM_MARKER),
@@ -841,6 +850,7 @@ fn stop_panel_renders_actions_counts_and_disabled_reasons() {
         StopAvailability {
             main: false,
             subagents: 3,
+            external_agents: 2,
             shells: 1,
             processes: 2,
         },
@@ -853,9 +863,11 @@ fn stop_panel_renders_actions_counts_and_disabled_reasons() {
         text::LX_STOP_ACTION_ALL,
         text::LX_STOP_ACTION_MAIN,
         text::LX_STOP_ACTION_SUBAGENTS,
+        text::LX_STOP_EXTERNAL_AGENTS,
         text::LX_STOP_ACTION_SHELLS,
         text::LX_STOP_ACTION_CANCEL,
         "3 running",
+        "2 running",
         "1 shells",
         text::LX_STOP_UNAVAILABLE_MAIN,
     ] {

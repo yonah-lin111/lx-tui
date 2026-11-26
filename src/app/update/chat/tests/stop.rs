@@ -161,6 +161,7 @@ fn stop_all_emits_main_subagent_and_shell_effects() {
         StopAvailability {
             main: true,
             subagents: 1,
+            external_agents: 0,
             shells: 1,
             processes: 0,
         },
@@ -199,6 +200,7 @@ fn stop_all_without_subagents_skips_the_subagent_effect() {
         StopAvailability {
             main: true,
             subagents: 0,
+            external_agents: 0,
             shells: 0,
             processes: 0,
         },
@@ -254,7 +256,7 @@ fn stop_shells_keeps_chat_queue() {
     );
     if let Some(SlashPanel::Stop(panel)) = state.pane_mut_anywhere(pane).unwrap().lx.slash.as_mut()
     {
-        panel.window.active = 3;
+        panel.window.active = 4;
     }
     state.effects.clear();
     assert!(stop_panel::apply_enter(&mut state, pane));
@@ -282,7 +284,7 @@ fn stop_shells_stops_managed_processes_when_no_user_shell() {
     );
     if let Some(SlashPanel::Stop(panel)) = state.pane_mut_anywhere(pane).unwrap().lx.slash.as_mut()
     {
-        panel.window.active = 3;
+        panel.window.active = 4;
     }
     state.effects.clear();
     assert!(stop_panel::apply_enter(&mut state, pane));

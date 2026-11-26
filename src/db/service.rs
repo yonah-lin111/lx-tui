@@ -316,7 +316,10 @@ impl Persistence {
             Effect::ListSubagents { .. }
             | Effect::LoadSubagentSession { .. }
             | Effect::CancelSubagents { .. }
-            | Effect::DrainSubagentReports { .. } => {
+            | Effect::DrainSubagentReports { .. }
+            | Effect::LoadExternalAgents { .. }
+            | Effect::StopExternalAgents { .. }
+            | Effect::CancelExternalAgents { .. } => {
                 tracing::warn!(target: "lx::event", "subagent effect reached the persistence pump");
                 false
             }
@@ -731,6 +734,9 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::CancelChatStream { .. }
             | Effect::AnswerAsk { .. }
             | Effect::AnswerApproval { .. }
+            | Effect::AnswerExternalApproval { .. }
+            | Effect::AnswerExternalUrl { .. }
+            | Effect::CancelExternalAsk { .. }
             | Effect::Btw(_)
             // 进程效应与网络效应同一处置：持久化泵不碰，交给事件层。
             | Effect::ListSessionProcesses { .. }
@@ -740,6 +746,9 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::CancelSubagents { .. }
             | Effect::StopSubagentsByUser { .. }
             | Effect::DrainSubagentReports { .. }
+            | Effect::LoadExternalAgents { .. }
+            | Effect::StopExternalAgents { .. }
+            | Effect::CancelExternalAgents { .. }
             // 面板追问/steer/报告要由 `apply_subagent_effects` 做 resume + 入队，持久化泵不能吞掉。
             | Effect::SendSubagentUserInput { .. }
             | Effect::SteerSubagent { .. }

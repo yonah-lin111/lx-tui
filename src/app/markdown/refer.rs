@@ -15,6 +15,8 @@ pub enum ReferKind {
     Mcp,
     /// 用户显式点名的 subagent 角色或存活实例（`@[refer-subagent](<role | nickname:role>)`）。
     Subagent,
+    /// 用户显式点名的外部 ACP Agent（`@[refer-external](<provider | agent_id:provider>)`）。
+    External,
 }
 
 impl ReferKind {
@@ -27,6 +29,7 @@ impl ReferKind {
             Self::Skill => "skill",
             Self::Mcp => "mcp",
             Self::Subagent => "subagent",
+            Self::External => "external",
         }
     }
 
@@ -39,6 +42,7 @@ impl ReferKind {
             "skill" => Some(Self::Skill),
             "mcp" => Some(Self::Mcp),
             "subagent" => Some(Self::Subagent),
+            "external" => Some(Self::External),
             _ => None,
         }
     }

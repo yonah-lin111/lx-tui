@@ -10,6 +10,7 @@ use crate::db::chat::Usage;
 
 mod cards;
 pub mod file_diff;
+pub mod hybrid_view;
 mod image;
 pub mod private;
 mod queries;
@@ -35,9 +36,10 @@ pub use steps::{
     relativize_project_path,
 };
 pub use tool_view::{
-    AskAnsweredView, AskDetailView, CommandView, InteractionAction, McpDetailView, McpImageView,
-    PlanSnapshotView, PlanStepView, ProcessInteractionView, ProcessStateView, SearchDetailView,
-    SearchMatchView, SubagentDetailView, ToolDetailView, WebSearchDetailView,
+    AskAnsweredView, AskDetailView, CommandView, ExternalToolDetailView, HybridToolDetailView,
+    InteractionAction, McpDetailView, McpImageView, PlanSnapshotView, PlanStepView,
+    ProcessInteractionView, ProcessStateView, SearchDetailView, SearchMatchView,
+    SubagentDetailView, ToolDetailView, WebSearchDetailView,
 };
 
 /// 最近使用模型的保留条数（对齐 opencode `recentModels` 的 10 条上限）。
@@ -472,7 +474,7 @@ pub enum InputHintLevel {
 }
 
 /// 单窗格的聊天状态：会话引用、历史视图与请求状态机。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LxChat {
     /// 绑定的会话 external id；None 为尚未发送的空白草稿（不写库）。
     pub session_id: Option<String>,

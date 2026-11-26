@@ -257,6 +257,66 @@ pub fn resolve_task_output_visible(
     changed
 }
 
+/// 每轮把 External 详情总行数与动画帧落状态（绘制前写）。
+pub(crate) fn resolve_task_external_visible(
+    state: &mut AppState,
+    rects: &[(PaneId, ratatui::layout::Rect)],
+    cache: &mut crate::ui::RenderCache,
+) -> bool {
+    let mut changed = false;
+    for (pane, rect) in rects {
+        let inner = state.pane_inner(*rect);
+        let frame = state
+            .pane_anywhere(*pane)
+            .map_or(0, |target| target.lx.chat.loading_frame);
+        if let Some(target) = state.pane_mut_anywhere(*pane)
+            && let Some(page) = target.lx.task.as_ref()
+            && let Some(index) = page.selected_external_index(&target.lx.external_agents)
+            && let Some(run) = target.lx.external_agents.runs.get_mut(index)
+            && run.is_running()
+        {
+            run.chat.loading_frame = frame;
+        }
+        let Some((visible, total)) = state
+            .pane_anywhere(*pane)
+            .filter(|target| target.view == crate::app::state::PaneView::Lx)
+            .filter(|target| target.lx.is_external_tab())
+            .and_then(|target| {
+                let output = crate::ui::main_content::lx::task_output_inner(inner, &target.lx)?;
+                let (visible, total) = crate::ui::main_content::lx::task::external::detail_rows(
+                    output,
+                    &target.lx,
+                    cache.pane(*pane),
+                );
+                Some((visible, total))
+            })
+        else {
+            continue;
+        };
+        let Some(page) = state
+            .pane_mut_anywhere(*pane)
+            .and_then(|target| target.lx.task.as_mut())
+        else {
+            continue;
+        };
+        if page.external_visible != visible || page.external_total_rows != total {
+            page.external_visible = visible;
+            page.external_total_rows = total;
+            changed = true;
+        }
+        let max = total.saturating_sub(visible);
+        if page.external_scroll > max {
+            page.external_scroll = max;
+            changed = true;
+        }
+        if page.external_follow && page.external_scroll != max {
+            page.external_scroll = max;
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// 每轮把 BTW 对话可见行数与 composer 尺寸落状态（绘制前写）。
 pub(crate) fn resolve_task_btw_visible(
     state: &mut AppState,
@@ -621,6 +681,11 @@ pub fn jump_lx_history_bottom(state: &mut AppState, pane: PaneId) -> bool {
                     changed
                 })
             }
+            crate::app::state::TaskTab::External => {
+                let changed = !page.external_follow;
+                page.external_follow = true;
+                changed
+            }
         };
     }
     if target.lx.chat.messages.is_empty() {
@@ -755,6 +820,9 @@ pub fn toggle_lx_card(state: &mut AppState, pane: PaneId, target: CardTarget) ->
             more,
         } => toggle_report_card(state, pane, &message_id, &agent_id, more),
         CardTarget::OpenAgent { agent_id } => super::open_agent_page(state, pane, &agent_id),
+        CardTarget::OpenExternalAgent { agent_id } => {
+            super::hybrid::open_external_page(state, pane, &agent_id)
+        }
         CardTarget::UserMessage { message_id } => {
             let exists = state.pane_anywhere(pane).is_some_and(|target| {
                 target

@@ -104,28 +104,6 @@ pub(crate) fn search_rect(rect: Rect) -> Rect {
     )
 }
 
-/// 列表正文矩形：Processes 为 6 行；BTW / Agents 扣掉搜索行后为 5 行。
-pub(super) fn list_rows_rect(rect: Rect, tab: TaskTab) -> Rect {
-    let search = if tab == TaskTab::Processes {
-        0
-    } else {
-        SEARCH_ROW
-    };
-    let rows = if tab == TaskTab::Processes {
-        LIST_MAX
-    } else {
-        LIST_MAX_SEARCH
-    };
-    let y = rect
-        .y
-        .saturating_add(TOP_BORDER + TAB_ROW + search)
-        .min(rect.bottom());
-    let height = u16::try_from(rows)
-        .unwrap_or(u16::MAX)
-        .min(rect.bottom().saturating_sub(y));
-    Rect::new(rect.x, y, rect.width, height)
-}
-
 /// 绘制搜索行：`> ` 前缀 + 单行输入视口；返回硬件光标位置。
 pub(super) fn draw_search_row(
     grid: &mut super::grid::Grid,
@@ -320,8 +298,9 @@ pub(super) fn draw_list(
 
     // tab 行：当前 tab 用与顶部 tab 栏同一套激活样式。
     let tab_y = rect.y.saturating_add(TOP_BORDER);
-    let (tabs, close) = tab_row_rects(rect);
-    for (index, tab) in TaskTab::ALL.iter().enumerate() {
+    let available_tabs = TaskTab::tabs_for(lx.entry);
+    let (tabs, close) = tab_row_rects_for(rect, lx.entry);
+    for (index, tab) in available_tabs.iter().enumerate() {
         if index > 0 {
             let sep_w = u16::try_from(text::LX_TASK_TAB_SEP.width()).unwrap_or(0);
             let sep_x = tabs
@@ -356,22 +335,26 @@ pub(super) fn draw_list(
             rect.right(),
         );
     }
-    if page.tab == TaskTab::Agents {
-        draw_filter_pills(grid, rect, page);
+    if matches!(page.tab, TaskTab::Agents | TaskTab::External) {
+        draw_filter_pills(grid, rect, page, lx.entry);
     }
 
     let mut cursor = None;
-    if page.tab != TaskTab::Processes {
+    if matches!(page.tab, TaskTab::Agents | TaskTab::External | TaskTab::Btw) {
         let search = search_rect(rect);
         let (input, placeholder) = match page.tab {
             TaskTab::Agents => (&page.agents_search, text::LX_TASK_AGENTS_SEARCH_PLACEHOLDER),
             TaskTab::Btw => (&lx.btw.search, text::LX_BTW_SEARCH_PLACEHOLDER),
+            TaskTab::External => (
+                &page.external_search,
+                text::LX_TASK_EXTERNAL_SEARCH_PLACEHOLDER,
+            ),
             TaskTab::Processes => unreachable!(),
         };
         cursor = draw_search_row(grid, search, input, placeholder, focused);
     }
 
-    let rows = list_rows_rect(rect, page.tab);
+    let rows = list::list_rows_rect_for_page(rect, page);
     if rows.height == 0 {
         return cursor;
     }
@@ -383,6 +366,13 @@ pub(super) fn draw_list(
     match page.tab {
         TaskTab::Processes => draw_processes(grid, content, page),
         TaskTab::Agents => agents::draw_list(grid, content, page, agents),
+        TaskTab::External => external::draw_list(
+            grid,
+            content,
+            page,
+            &lx.external_agents,
+            lx.chat.loading_frame,
+        ),
         TaskTab::Btw => btw::draw_qa_list(grid, content, lx),
     }
     if let Some(bar) = bar {
@@ -391,58 +381,6 @@ pub(super) fn draw_list(
         }
     }
     cursor
-}
-
-/// item 列表正文区域（顶边框 + tab 行之下）。
-/// item 列表的滚动条槽矩形（最右一列）；宽度不足时 None。
-pub(super) fn list_scrollbar_rect(rect: Rect, tab: TaskTab) -> Option<Rect> {
-    let list = list_rows_rect(rect, tab);
-    (list.width >= 2 && list.height > 0)
-        .then(|| Rect::new(list.right() - 1, list.y, 1, list.height))
-}
-
-/// item 列表的条目总数、可见行数与视口起始偏移。
-pub(crate) fn list_metrics(rect: Rect, lx: &crate::app::state::Lx) -> (usize, usize, usize) {
-    let Some(page) = lx.task.as_ref() else {
-        return (0, 0, 0);
-    };
-    let list = list_rows_rect(rect, page.tab);
-    let visible = usize::from(list.height);
-    match page.tab {
-        TaskTab::Processes => {
-            let total = page.processes.len();
-            let start = window_start(page, visible);
-            (total, visible, start)
-        }
-        TaskTab::Agents => {
-            let total = lx
-                .agents
-                .visible_indices(page.agent_filter, page.agents_search.text())
-                .len();
-            let start = agents::window_start(page, &lx.agents, visible);
-            (total, visible, start)
-        }
-        TaskTab::Btw => {
-            let total = lx.btw.filtered_qa_indices().len();
-            let start = window_start_at(&lx.btw.qa_window, total, visible);
-            (total, visible, start)
-        }
-    }
-}
-
-/// item 列表的滚动条几何（命中与绘制用）：内容溢出时才有。
-pub(crate) fn list_scrollbar(
-    rect: Rect,
-    lx: &crate::app::state::Lx,
-) -> Option<crate::ui::widgets::scrollbar::ScrollbarLayout> {
-    // 编辑态只画 composer，列表滚动条既不可见也不应参与命中/拖拽。
-    if lx.btw_editing() || lx.agents_editing() {
-        return None;
-    }
-    let page = lx.task.as_ref()?;
-    let slot = list_scrollbar_rect(rect, page.tab)?;
-    let (total, visible, start) = list_metrics(rect, lx);
-    crate::ui::widgets::scrollbar::layout(slot, total, visible, start)
 }
 
 /// Agents 详情区：有高亮项时画子 agent 消息流，否则回退到进程输出容器。
@@ -490,21 +428,32 @@ pub(super) fn draw_footer(
         TaskTab::Processes => &text::LX_TASK_HINTS_PROCESSES,
         TaskTab::Agents if page.agent_edit.is_some() => &text::LX_TASK_HINTS_AGENTS_EDIT,
         TaskTab::Agents => &text::LX_TASK_HINTS_AGENTS,
+        TaskTab::External => &text::LX_TASK_HINTS_EXTERNAL_ITEMS,
         TaskTab::Btw if lx.btw.editing => &text::LX_BTW_HINTS_EDIT,
         TaskTab::Btw => &text::LX_BTW_HINTS_LIST,
     };
     let room = usize::from(right.saturating_sub(left));
     let mut rendered = String::new();
-    for hint in hints {
-        let label = hint.label();
-        let sep = if rendered.is_empty() { 0 } else { HINT_GAP };
-        if rendered.width() + sep + label.width() > room {
-            break;
+    if let Some(hint) = super::approval::footer_hint(lx) {
+        // 审批面板就地接管输入：底行必须显示审批键位，不能残留列表键位。
+        // 窄窗格里按显示宽度截断，绝不越过窗格右边界。
+        if hint.width() <= room {
+            rendered.push_str(hint);
+        } else {
+            rendered.push_str(&text::truncate_to_width(hint, room));
         }
-        if sep > 0 {
-            rendered.push_str(&" ".repeat(sep));
+    } else {
+        for hint in hints {
+            let label = hint.label();
+            let sep = if rendered.is_empty() { 0 } else { HINT_GAP };
+            if rendered.width() + sep + label.width() > room {
+                break;
+            }
+            if sep > 0 {
+                rendered.push_str(&" ".repeat(sep));
+            }
+            rendered.push_str(&label);
         }
-        rendered.push_str(&label);
     }
     for x in left..right {
         if let Some(cell) = buf.cell_mut((x, y)) {
@@ -538,20 +487,52 @@ pub(crate) enum TaskHit {
     Qa(usize),
     /// Agents 页签的某个子 agent 条目（`agents.runs` 的真实下标）。
     Agent(usize),
+    /// External 页签的某个外部 agent 条目（`external_agents.runs` 的真实下标）。
+    External(usize),
+    /// External 列表筛选胶囊（`AgentFilter`）。
+    ExternalFilter(AgentFilter),
     /// Agents 页签的状态筛选胶囊。
     AgentFilter(AgentFilter),
     /// 搜索行：按下后按列定位文本光标。
     Search,
 }
 
+#[cfg(test)]
+fn tab_row_rects(rect: Rect) -> (Vec<(usize, u16, u16)>, Option<Rect>) {
+    tab_row_rects_for(rect, crate::app::state::LxEntry::Native)
+}
+
+/// 给定面板矩形、入口模式与坐标，命中顶部 tab 行对应的 [`TaskTab`]；未命中返回 None。
+pub(crate) fn tab_at(
+    rect: Rect,
+    entry: crate::app::state::LxEntry,
+    column: u16,
+    row: u16,
+) -> Option<TaskTab> {
+    if rect.width == 0 || rect.height < TOP_BORDER + TAB_ROW {
+        return None;
+    }
+    let (tabs, _) = tab_row_rects_for(rect, entry);
+    let tab_y = rect.y.saturating_add(TOP_BORDER);
+    let (index, _, _) = tabs.iter().find(|(_, x, width)| {
+        let right = x.saturating_add(*width);
+        row == tab_y && column >= *x && column < right
+    })?;
+    TaskTab::tabs_for(entry).get(*index).copied()
+}
+
 /// tab 行各段几何：`(tab 索引/标签的起始列, 宽度)` + `[esc]` 矩形。
 ///
 /// 渲染与命中共用同一份计算，避免"画在这、点在那"。
-fn tab_row_rects(rect: Rect) -> (Vec<(usize, u16, u16)>, Option<Rect>) {
+fn tab_row_rects_for(
+    rect: Rect,
+    entry: crate::app::state::LxEntry,
+) -> (Vec<(usize, u16, u16)>, Option<Rect>) {
     let tab_y = rect.y.saturating_add(TOP_BORDER);
+    let available = TaskTab::tabs_for(entry);
     let mut x = rect.x;
-    let mut tabs = Vec::with_capacity(TaskTab::ALL.len());
-    for (index, tab) in TaskTab::ALL.iter().enumerate() {
+    let mut tabs = Vec::with_capacity(available.len());
+    for (index, tab) in available.iter().enumerate() {
         if index > 0 {
             let sep_w = u16::try_from(text::LX_TASK_TAB_SEP.width()).unwrap_or(0);
             x = x.saturating_add(sep_w);
@@ -570,11 +551,20 @@ fn tab_row_rects(rect: Rect) -> (Vec<(usize, u16, u16)>, Option<Rect>) {
 /// tab 行右侧筛选胶囊几何：`(筛选器, 起始列, 宽度)`。
 ///
 /// 从右向左排布（紧邻 `[close esc]`），空间不足时整体不画也不命中。
+#[cfg(test)]
 fn filter_row_rects(rect: Rect, page: &TaskPage) -> Vec<(AgentFilter, u16, u16)> {
-    if page.tab != TaskTab::Agents {
+    filter_row_rects_for(rect, page, crate::app::state::LxEntry::Native)
+}
+
+fn filter_row_rects_for(
+    rect: Rect,
+    page: &TaskPage,
+    entry: crate::app::state::LxEntry,
+) -> Vec<(AgentFilter, u16, u16)> {
+    if !matches!(page.tab, TaskTab::Agents | TaskTab::External) {
         return Vec::new();
     }
-    let (tabs, close) = tab_row_rects(rect);
+    let (tabs, close) = tab_row_rects_for(rect, entry);
     let Some((_, last_x, last_w)) = tabs.last().copied() else {
         return Vec::new();
     };
@@ -615,10 +605,23 @@ fn filter_row_rects(rect: Rect, page: &TaskPage) -> Vec<(AgentFilter, u16, u16)>
 }
 
 /// 绘制 `all · active · done` 筛选胶囊。
-fn draw_filter_pills(grid: &mut super::grid::Grid, rect: Rect, page: &TaskPage) {
+fn draw_filter_pills(
+    grid: &mut super::grid::Grid,
+    rect: Rect,
+    page: &TaskPage,
+    entry: crate::app::state::LxEntry,
+) {
     let y = rect.y.saturating_add(TOP_BORDER);
+    let active_filter = match page.tab {
+        TaskTab::Agents => page.agent_filter,
+        TaskTab::External => page.external_filter,
+        _ => return,
+    };
     let sep_w = u16::try_from(text::LX_TASK_TAB_SEP.width()).unwrap_or(0);
-    for (index, (filter, x, width)) in filter_row_rects(rect, page).into_iter().enumerate() {
+    for (index, (filter, x, width)) in filter_row_rects_for(rect, page, entry)
+        .into_iter()
+        .enumerate()
+    {
         if index > 0 {
             put_grid(
                 grid,
@@ -629,7 +632,7 @@ fn draw_filter_pills(grid: &mut super::grid::Grid, rect: Rect, page: &TaskPage) 
                 x,
             );
         }
-        let pill_style = if filter == page.agent_filter {
+        let pill_style = if filter == active_filter {
             style::text().add_modifier(Modifier::BOLD)
         } else {
             style::muted()
@@ -658,33 +661,34 @@ pub(crate) fn hit(
     {
         return None;
     }
-    let (tabs, close) = tab_row_rects(rect);
+    let (_, close) = tab_row_rects_for(rect, lx.entry);
     if let Some(close) = close
         && close.contains((column, row).into())
     {
         return Some(TaskHit::Close);
     }
     let tab_y = rect.y.saturating_add(TOP_BORDER);
-    if let Some((index, _, _)) = tabs.iter().find(|(_, x, width)| {
-        let right = x.saturating_add(*width);
-        row == tab_y && column >= *x && column < right
-    }) {
-        return Some(TaskHit::Tab(*index));
-    }
-    if page.tab == TaskTab::Agents
-        && let Some((filter, _, _)) = filter_row_rects(rect, page)
-            .into_iter()
-            .find(|(_, x, width)| row == tab_y && column >= *x && column < x.saturating_add(*width))
+    if let Some(tab) = tab_at(rect, lx.entry, column, row)
+        && let Some(index) = TaskTab::tabs_for(lx.entry).iter().position(|t| *t == tab)
     {
-        return Some(TaskHit::AgentFilter(filter));
+        return Some(TaskHit::Tab(index));
     }
-    if page.tab != TaskTab::Processes {
+    if let Some((filter, _, _)) = filter_row_rects_for(rect, page, lx.entry)
+        .into_iter()
+        .find(|(_, x, width)| row == tab_y && column >= *x && column < x.saturating_add(*width))
+    {
+        return Some(match page.tab {
+            TaskTab::External => TaskHit::ExternalFilter(filter),
+            _ => TaskHit::AgentFilter(filter),
+        });
+    }
+    if matches!(page.tab, TaskTab::Agents | TaskTab::External | TaskTab::Btw) {
         let search = search_rect(rect);
         if search.contains((column, row).into()) {
             return Some(TaskHit::Search);
         }
     }
-    let rows = list_rows_rect(rect, page.tab);
+    let rows = list::list_rows_rect_for_page(rect, page);
     if !rows.contains((column, row).into()) || column < rect.x || column >= rect.right() {
         return None;
     }
@@ -716,6 +720,9 @@ pub(crate) fn hit(
                 .get(start.saturating_add(offset))
                 .copied()
                 .map(TaskHit::Qa)
+        }
+        TaskTab::External => {
+            external::row_at(rows, page, &lx.external_agents, column, row).map(TaskHit::External)
         }
         TaskTab::Processes => None,
     }
@@ -908,90 +915,28 @@ fn clip(value: &str, max: u16) -> String {
 pub(super) mod agents;
 pub(crate) mod btw;
 pub(super) mod detail;
+pub(crate) mod external;
+mod list;
+
+#[cfg(test)]
+pub(super) use list::list_rows_rect;
+pub(crate) use list::list_scrollbar;
+
+pub(super) use detail::{
+    agents_anchor_before, agents_anchor_row, agents_rows, btw_anchor_before, btw_anchor_row,
+    btw_rows,
+};
 
 #[cfg(test)]
 mod tests;
 
 /// 详情区（原历史矩形）的实际绘制区域；不在带详情页的 tab 返回 None。
 ///
-/// BTW 与 Agents 共用上方输出区：折叠命中、量行与绘制必须拿同一份几何。
+/// BTW、Agents 与 External 共用上方输出区：折叠命中、量行与绘制必须拿同一份几何。
 pub(super) fn task_output_rect(area: Rect, lx: &crate::app::state::Lx) -> Option<Rect> {
     let page = lx.task.as_ref()?;
-    if !matches!(page.tab, TaskTab::Agents | TaskTab::Btw) {
+    if !matches!(page.tab, TaskTab::Agents | TaskTab::External | TaskTab::Btw) {
         return None;
     }
     super::layout(area, lx).task_output
-}
-
-/// Agents 详情区的 `(可见行数, 总行数)`；不在该页或无高亮项返回 None。
-pub(super) fn agents_rows(
-    area: Rect,
-    lx: &crate::app::state::Lx,
-    cache: &mut crate::ui::PaneCache,
-) -> Option<(usize, usize, bool)> {
-    let page = lx.task.as_ref()?;
-    if page.tab != TaskTab::Agents {
-        return None;
-    }
-    let rect = super::layout(area, lx).task_output?;
-    let run = page
-        .detail_agent_index(&lx.agents)
-        .and_then(|index| lx.agents.runs.get(index))?;
-    let (total, fresh) = agents::detail_rows(rect, run, cache);
-    Some((usize::from(rect.height), total, fresh))
-}
-
-/// 详情区变化前的阅读锚点（事件循环在重建快照前调用）。
-pub(super) fn agents_anchor_before(
-    area: Rect,
-    lx: &crate::app::state::Lx,
-    cache: &mut crate::ui::PaneCache,
-    scroll: usize,
-) -> Option<super::history::HistoryAnchor> {
-    agents::anchor_before(area, lx, cache, scroll)
-}
-
-/// 详情区变化后的锚点行（事件循环在重建快照后调用）。
-pub(super) fn agents_anchor_row(
-    area: Rect,
-    lx: &crate::app::state::Lx,
-    cache: &mut crate::ui::PaneCache,
-    anchor: &super::history::HistoryAnchor,
-) -> Option<usize> {
-    agents::anchor_row(area, lx, cache, anchor)
-}
-
-/// BTW 详情区变化前的阅读锚点。
-pub(super) fn btw_anchor_before(
-    area: Rect,
-    lx: &crate::app::state::Lx,
-    cache: &mut crate::ui::PaneCache,
-    scroll: usize,
-) -> Option<super::history::HistoryAnchor> {
-    btw::anchor_before(area, lx, cache, scroll)
-}
-
-/// BTW 详情区变化后的锚点行。
-pub(super) fn btw_anchor_row(
-    area: Rect,
-    lx: &crate::app::state::Lx,
-    cache: &mut crate::ui::PaneCache,
-    anchor: &super::history::HistoryAnchor,
-) -> Option<usize> {
-    btw::anchor_row(area, lx, cache, anchor)
-}
-
-/// BTW 对话区的 `(可见行数, 总行数, 快照是否最新)`。
-pub(super) fn btw_rows(
-    area: Rect,
-    lx: &crate::app::state::Lx,
-    cache: &mut crate::ui::PaneCache,
-) -> Option<(usize, usize, bool)> {
-    if !lx.is_btw_tab() {
-        return None;
-    }
-    let rect = super::layout(area, lx).task_output?;
-    let thread = lx.btw.active_thread()?;
-    let (total, fresh) = btw::detail_rows(rect, thread, cache);
-    Some((usize::from(rect.height), total, fresh))
 }

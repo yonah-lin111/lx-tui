@@ -443,7 +443,7 @@ pub(super) fn draw_list(grid: &mut Grid, list: Rect, page: &TaskPage, agents: &A
 }
 
 /// 按显示宽度裁剪并用单字符 `…` 收尾；宽字符不会写半格。
-fn clip_ellipsis(text: &str, max: u16) -> String {
+pub(super) fn clip_ellipsis(text: &str, max: u16) -> String {
     if max == 0 {
         return String::new();
     }

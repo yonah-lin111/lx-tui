@@ -496,6 +496,9 @@ fn pump(
                 AgentHostEvent::Subagent { .. } => {
                     // 子 agent 不在这些用例的覆盖范围（需要真实 DB 与运行时）。
                 }
+                AgentHostEvent::HybridAgent { .. } => {
+                    // 外部 ACP Agent 由 `hybrid::tests` 独立覆盖。
+                }
                 // steer 的 event 层处理由独立测试覆盖；这里不消费 pending。
                 AgentHostEvent::SteerInputs { .. } | AgentHostEvent::HasPendingSteers { .. } => {}
                 AgentHostEvent::BeginTool { call, .. } => trace

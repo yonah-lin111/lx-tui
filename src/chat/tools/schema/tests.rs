@@ -1,4 +1,4 @@
-//! Schema 测试：十七工具名、工具面过滤、严格对象与字段白名单。
+//! Schema 测试：十九个工具名（18 原生 + `hybrid_agent`）、工具面过滤、严格对象与字段白名单。
 
 use super::*;
 
@@ -26,25 +26,38 @@ fn tool_order_and_names_are_fixed() {
             "close_agent",
             "list_agents",
             "cancel_agent_input",
+            "hybrid_agent",
         ]
     );
 }
 
-/// 主工具面顺序 == `TOOL_NAMES` + 控制工具；子角色只拿到各自白名单。
+/// 主工具面顺序 == `TOOL_NAMES` + 控制工具；`HybridMain` 追加 `hybrid_agent`；子角色只拿到各自白名单。
 #[test]
 fn tools_for_filters_by_surface() {
     use crate::chat::agent::ToolSurface;
+    use crate::chat::hybrid::HYBRID_TOOL_NAME;
     use crate::chat::tools::{SUBAGENT_TOOL_NAMES, TOOL_NAMES};
     let main: Vec<&str> = tools_for(ToolSurface::Main)
         .iter()
         .map(|s| s.name)
         .collect();
-    let expected: Vec<&str> = TOOL_NAMES
+    let expected_main: Vec<&str> = TOOL_NAMES
         .iter()
         .chain(SUBAGENT_TOOL_NAMES.iter())
         .copied()
         .collect();
-    assert_eq!(main, expected);
+    assert_eq!(main, expected_main);
+    assert_eq!(main.len(), 18);
+    assert!(!main.contains(&HYBRID_TOOL_NAME));
+
+    let hybrid_main: Vec<&str> = tools_for(ToolSurface::HybridMain)
+        .iter()
+        .map(|s| s.name)
+        .collect();
+    let mut expected_hybrid = expected_main;
+    expected_hybrid.push(HYBRID_TOOL_NAME);
+    assert_eq!(hybrid_main, expected_hybrid);
+    assert_eq!(hybrid_main.len(), 19);
     let explorer: Vec<&str> = tools_for(ToolSurface::Explorer)
         .iter()
         .map(|s| s.name)
@@ -491,5 +504,50 @@ fn spawn_agent_spec_explains_subagent_sandbox_escalation() {
         spawn
             .description
             .contains("can request `exec_command` approval")
+    );
+}
+
+#[test]
+fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
+    use crate::chat::agent::ToolSurface;
+    use crate::chat::hybrid::{ExternalAgentCatalogEntry, HYBRID_TOOL_NAME};
+
+    let spec = available_tools()
+        .iter()
+        .find(|spec| spec.name == HYBRID_TOOL_NAME)
+        .expect("hybrid_agent spec");
+    let params = spec.parameters();
+    assert_eq!(params["type"], "object");
+    assert_eq!(params["additionalProperties"], false);
+    assert_eq!(params["required"], serde_json::json!(["action"]));
+
+    let catalog = vec![ExternalAgentCatalogEntry {
+        id: "opencode".into(),
+        display_name: "OpenCode".into(),
+        description: "OpenCode coding agent via ACP".into(),
+        installed: true,
+        command: Some("opencode".into()),
+        binary_path: Some(std::path::PathBuf::from("/usr/local/bin/opencode")),
+    }];
+    let snapshot = crate::mcp::McpToolSnapshot::default();
+    let hybrid_decls = turn_tools_with_hybrid(ToolSurface::HybridMain, &snapshot, None, &catalog);
+    assert_eq!(hybrid_decls.len(), 19);
+    let hybrid_decl = hybrid_decls
+        .iter()
+        .find(|decl| decl.name == HYBRID_TOOL_NAME)
+        .expect("hybrid_agent decl");
+    assert!(
+        hybrid_decl
+            .description
+            .contains("`opencode` (OpenCode, ready)")
+    );
+
+    let native_decls = turn_tools_with_hybrid(ToolSurface::Main, &snapshot, None, &catalog);
+    assert_eq!(native_decls.len(), 18);
+    assert!(
+        !native_decls
+            .iter()
+            .any(|decl| decl.name == HYBRID_TOOL_NAME),
+        "Native Main surface must not expose hybrid_agent"
     );
 }

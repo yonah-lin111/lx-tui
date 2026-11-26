@@ -156,26 +156,8 @@ pub(crate) fn handle_mouse_drag(
         return;
     }
     if let Some(grab) = state.task_scroll_drag {
-        // 后台任务输出容器：按拖拽行换算目标偏移（与轨道点击同一套几何）。
-        for (pane, rect) in rects {
-            let inner = state.pane_inner(*rect);
-            let Some(target) = state.pane_anywhere(*pane) else {
-                continue;
-            };
-            let Some(rects) = ui::main_content::lx::task_rects(inner, &target.lx) else {
-                continue;
-            };
-            let Some(page) = target.lx.task.as_ref() else {
-                continue;
-            };
-            let Some(bar) = ui::main_content::lx::task::output_scrollbar(rects.output, page) else {
-                continue;
-            };
-            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
-            if update::set_task_output_scroll(state, *pane, offset, bar.total, bar.visible) {
-                *dirty = true;
-            }
-            return;
+        if super::autoscroll::drag_task_output_scrollbar(state, rects, mouse.row, grab, cache) {
+            *dirty = true;
         }
         return;
     }
@@ -963,15 +945,19 @@ pub(crate) fn handle_mouse_up_left(
             .and_then(|target| target.lx.task.as_ref())
             .map(|page| page.tab);
         match tab {
+            None => {
+                update::toggle_lx_card(state, pane, card);
+            }
             Some(crate::app::state::TaskTab::Agents) => {
                 update::toggle_agent_card(state, pane, card);
             }
             Some(crate::app::state::TaskTab::Btw) => {
                 update::toggle_btw_card(state, pane, card);
             }
-            _ => {
-                update::toggle_lx_card(state, pane, card);
+            Some(crate::app::state::TaskTab::External) => {
+                update::toggle_external_card(state, pane, card);
             }
+            Some(crate::app::state::TaskTab::Processes) => {}
         }
     }
     if ui::right_panel::prompt::frame::prompt_todo_copy_text(view.right_panel, state).is_some() {

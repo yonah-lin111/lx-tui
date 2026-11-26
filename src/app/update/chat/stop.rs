@@ -49,7 +49,7 @@ pub fn apply_enter(state: &mut AppState, pane: PaneId) -> bool {
     match action {
         StopAction::Cancel => {}
         StopAction::All => {
-            // 先停主轮，避免继续派生；再停 subagent；最后停 shell/进程。
+            // 先停主轮，避免继续派生；再停 subagent 与外部 ACP agent；最后停 shell/进程。
             if availability.main {
                 super::stop_stream(state, pane);
             }
@@ -58,6 +58,9 @@ pub fn apply_enter(state: &mut AppState, pane: PaneId) -> bool {
             if availability.subagents > 0 {
                 push_stop_all_subagents_by_user(state, pane);
             }
+            if availability.external_agents > 0 {
+                push_stop_external_agents(state, pane, None);
+            }
             stop_shells(state, pane, UserShellStopScope::All);
         }
         StopAction::Main => {
@@ -65,6 +68,9 @@ pub fn apply_enter(state: &mut AppState, pane: PaneId) -> bool {
         }
         StopAction::Subagents => {
             push_stop_all_subagents_by_user(state, pane);
+        }
+        StopAction::ExternalAgents => {
+            push_stop_external_agents(state, pane, None);
         }
         StopAction::Shells => {
             stop_shells(state, pane, UserShellStopScope::ShellsOnly);
@@ -84,6 +90,21 @@ fn push_stop_all_subagents_by_user(state: &mut AppState, pane: PaneId) {
     state.effects.push(Effect::StopSubagentsByUser {
         session_id,
         agent_id: None,
+    });
+}
+
+/// 入队“停止当前会话外部 ACP agent”效应（真正的取消/进程组回收在事件层）。
+fn push_stop_external_agents(state: &mut AppState, pane: PaneId, agent_id: Option<String>) {
+    let Some(session_id) = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.chat.session_id.clone())
+    else {
+        return;
+    };
+    state.effects.push(Effect::StopExternalAgents {
+        pane,
+        session_id,
+        agent_id,
     });
 }
 

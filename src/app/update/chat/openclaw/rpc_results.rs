@@ -162,6 +162,7 @@ pub(super) fn on_rpc_result(
                         } else {
                             "idle".to_string()
                         },
+                        entry_mode: None,
                         updated_at_ms: row.updated_at_ms.unwrap_or(0),
                     }
                 })

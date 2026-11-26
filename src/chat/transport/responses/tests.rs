@@ -173,7 +173,7 @@ fn system_rule_prefix(body: &Value) -> usize {
 fn tools_are_flat_function_items() {
     let body = body_of(&request());
     let tools = body["tools"].as_array().expect("tools array");
-    let specs = crate::chat::tools::available_tools();
+    let specs = crate::chat::tools::tools_for(crate::chat::agent::ToolSurface::Main);
     assert_eq!(tools.len(), specs.len());
     for (wire, spec) in tools.iter().zip(specs) {
         assert_eq!(wire["type"], "function");

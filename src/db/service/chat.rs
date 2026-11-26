@@ -313,6 +313,18 @@ impl Persistence {
         db.begin_user_shell(workspace, session_id, record)
     }
 
+    /// 预登记一条本地命令（指定新建会话的入口模式：`native` / `hybrid`）。
+    pub fn begin_user_shell_with_mode(
+        &self,
+        workspace: &Path,
+        session_id: Option<&str>,
+        record: &crate::db::chat::UserShellRecord,
+        entry_mode: &str,
+    ) -> crate::db::Result<crate::db::chat::UserShellCommitted> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.begin_user_shell_with_mode(workspace, session_id, record, entry_mode)
+    }
+
     /// 写入命令 checkpoint / 终态（幂等，revision 单调）。
     pub fn update_user_shell(
         &self,
@@ -464,13 +476,22 @@ impl Persistence {
                     );
                     return true;
                 }
+                let entry_mode = if state
+                    .pane_anywhere(pane)
+                    .is_some_and(|target| target.lx.entry.is_hybrid())
+                {
+                    "hybrid"
+                } else {
+                    "native"
+                };
                 let committed = self.with_db(|db| {
-                    db.begin_turn_with_attachments(
+                    db.begin_turn_with_attachments_and_mode(
                         &workspace,
                         session_id.as_deref(),
                         &draft,
                         &attachments,
                         &model,
+                        entry_mode,
                     )
                 });
                 match committed {
@@ -552,6 +573,7 @@ impl Persistence {
                         session_id: summary.external_id,
                         title: summary.title,
                         status: summary.status,
+                        entry_mode: Some(summary.entry_mode),
                         updated_at_ms: summary.updated_at_ms,
                     })
                     .collect();
@@ -641,6 +663,11 @@ impl Persistence {
                     let mut changed = false;
                     // 子树 turn 仍在跑：取消它们，否则会把结果写进已删除的子会话。
                     state.effects.push(Effect::CancelSubagents {
+                        session_id: session_id.clone(),
+                        agent_id: None,
+                    });
+                    state.effects.push(Effect::CancelExternalAgents {
+                        pane: None,
                         session_id: session_id.clone(),
                         agent_id: None,
                     });

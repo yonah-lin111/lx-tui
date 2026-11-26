@@ -84,3 +84,45 @@ impl SubagentMentionItem<'_> {
         }
     }
 }
+
+/// 过滤并排序 `Subagents` Tab 候选（存活实例 → 内置角色 → 项目自定义 → 用户自定义）。
+pub(super) fn filtered_subagents<'a>(
+    roles: &'a [crate::config::subagents::ResolvedRoleSpec],
+    runs: &'a [SubagentRunMentionEntry],
+    query: &str,
+) -> Vec<SubagentMentionItem<'a>> {
+    let query_lower = query.to_lowercase();
+    let active_iter = runs.iter().map(SubagentMentionItem::Active);
+    let builtin_iter = roles
+        .iter()
+        .filter(|role| role.is_builtin)
+        .map(SubagentMentionItem::Role);
+    let project_custom_iter = roles
+        .iter()
+        .filter(|role| !role.is_builtin && role.is_project_scoped)
+        .map(SubagentMentionItem::Role);
+    let user_custom_iter = roles
+        .iter()
+        .filter(|role| !role.is_builtin && !role.is_project_scoped)
+        .map(SubagentMentionItem::Role);
+    active_iter
+        .chain(builtin_iter)
+        .chain(project_custom_iter)
+        .chain(user_custom_iter)
+        .filter(|item| item.matches_query(&query_lower))
+        .collect()
+}
+
+/// 格式化 `Subagents` Tab 选中项的插入引用串（不含尾随空格）。
+pub(super) fn format_subagent_ref(item: SubagentMentionItem<'_>, plain: bool) -> String {
+    let target = item.reference_target();
+    if plain {
+        format!("@{target}")
+    } else {
+        crate::app::markdown::format_reference(
+            crate::app::markdown::ReferKind::Subagent,
+            std::path::Path::new(&target),
+        )
+        .unwrap_or_else(|| format!("@[refer-subagent]({target})"))
+    }
+}

@@ -365,6 +365,7 @@ fn list_sessions(sender: mpsc::UnboundedSender<AppEvent>, pane: PaneId, site: Ai
                                     session_id: site.format_remote_session_id(&item.id),
                                     title: item.title,
                                     status: "completed".into(),
+                                    entry_mode: None,
                                     updated_at_ms: item.updated_at_ms,
                                 })
                                 .collect();

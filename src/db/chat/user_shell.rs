@@ -115,6 +115,22 @@ impl super::Database {
         existing_session: Option<&str>,
         record: &UserShellRecord,
     ) -> Result<UserShellCommitted> {
+        self.begin_user_shell_with_mode(workspace, existing_session, record, "native")
+    }
+
+    /// 预登记一条本地命令（指定新建会话的 `entry_mode`：`native` / `hybrid`）。
+    pub fn begin_user_shell_with_mode(
+        &self,
+        workspace: &Path,
+        existing_session: Option<&str>,
+        record: &UserShellRecord,
+        entry_mode: &str,
+    ) -> Result<UserShellCommitted> {
+        let entry_mode = if entry_mode == "hybrid" {
+            "hybrid"
+        } else {
+            "native"
+        };
         if record.command.trim().is_empty() {
             return Err(DbError::InvalidDraft);
         }
@@ -155,14 +171,15 @@ impl super::Database {
                 // 本地命令不要求模型或 API Key：模型三列保持 NULL（不是空串）。
                 transaction.execute(
                     r#"INSERT INTO agent_session
-                           (external_id, workspace_id, source, title, first_user_message,
+                           (external_id, workspace_id, source, entry_mode, title, first_user_message,
                             model_provider, model_id, variant, status, archived,
                             created_at_ms, updated_at_ms, last_message_at_ms)
-                       VALUES (?1, ?2, 'native', ?3, ?4, NULL, NULL, NULL, 'active', 0,
-                               ?5, ?5, ?5)"#,
+                       VALUES (?1, ?2, 'native', ?3, ?4, ?5, NULL, NULL, NULL, 'active', 0,
+                               ?6, ?6, ?6)"#,
                     params![
                         session_id,
                         workspace_external,
+                        entry_mode,
                         title,
                         single_line_preview(&record.command, super::PREVIEW_CHARS),
                         now,

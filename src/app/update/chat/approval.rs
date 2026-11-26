@@ -7,7 +7,9 @@
 
 use crate::app::actions::LxInput;
 use crate::app::effects::Effect;
-use crate::app::state::{AppState, ApprovalAction, RequestKey};
+use crate::app::state::{
+    AppState, ApprovalAction, ApprovalState, ExternalApprovalKind, ExternalUrlDecision, RequestKey,
+};
 use crate::chat::sandbox::{SandboxApprovalDecision, SandboxApprovalKind};
 use crate::tiling::PaneId;
 
@@ -30,11 +32,9 @@ pub fn apply_input(state: &mut AppState, pane: PaneId, command: LxInput) -> bool
             .and_then(|target| target.lx.approvals.front_mut())
             .is_some_and(|item| item.move_active(1)),
         LxInput::Enter | LxInput::Tab => commit_action(state, pane, front.active_action()),
-        LxInput::Escape | LxInput::Char('n') => {
-            commit_decision(state, pane, SandboxApprovalDecision::Denied)
-        }
+        LxInput::Escape | LxInput::Char('n') => commit_action(state, pane, front.deny_action()),
         LxInput::Clear => {
-            if !commit_decision(state, pane, SandboxApprovalDecision::Denied) {
+            if !commit_action(state, pane, front.deny_action()) {
                 return false;
             }
             let matches_active_stream = state.pane_anywhere(pane).is_some_and(|target| {
@@ -49,20 +49,36 @@ pub fn apply_input(state: &mut AppState, pane: PaneId, command: LxInput) -> bool
             true
         }
         LxInput::Char('y')
-            if matches!(
-                front.request.kind,
-                SandboxApprovalKind::Escalation | SandboxApprovalKind::Rule
-            ) =>
+            if front.external.is_none()
+                && matches!(
+                    front.request.kind,
+                    SandboxApprovalKind::Escalation | SandboxApprovalKind::Rule
+                ) =>
         {
             commit_decision(state, pane, SandboxApprovalDecision::Once)
         }
-        LxInput::Char('r') if front.request.kind == SandboxApprovalKind::Retry => {
+        LxInput::Char('r')
+            if front.external.is_none() && front.request.kind == SandboxApprovalKind::Retry =>
+        {
             commit_decision(state, pane, SandboxApprovalDecision::Once)
         }
-        LxInput::Char('a') if front.request.can_approve_for_session() => {
+        LxInput::Char('a')
+            if front.external.is_none() && front.request.can_approve_for_session() =>
+        {
             commit_decision(state, pane, SandboxApprovalDecision::ForSession)
         }
-        LxInput::Char('A') => commit_allow_all(state, pane),
+        LxInput::Char('A')
+            if front.external.is_none()
+                || matches!(
+                    front.external,
+                    Some(ExternalApprovalKind::Permission {
+                        allow_all_shortcut: true,
+                        ..
+                    })
+                ) =>
+        {
+            commit_allow_all(state, pane)
+        }
         _ => false,
     }
 }
@@ -91,7 +107,50 @@ fn commit_action(state: &mut AppState, pane: PaneId, action: ApprovalAction) -> 
     match action {
         ApprovalAction::Decision(decision) => commit_decision(state, pane, decision),
         ApprovalAction::AllowAllForSession => commit_allow_all(state, pane),
+        ApprovalAction::ExternalOption { option_id, kind } => {
+            commit_external_option(state, pane, option_id, kind)
+        }
+        ApprovalAction::ExternalUrl(decision) => commit_external_url(state, pane, decision),
     }
+}
+
+/// 外部 ACP 原生权限选项：原样回传 `option_id`，具体记账（`allow_always` 白名单、
+/// 内存态全放行连坐）由事件层在收到效应后完成。
+fn commit_external_option(
+    state: &mut AppState,
+    pane: PaneId,
+    option_id: String,
+    kind: String,
+) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    let Some(front) = target.lx.approvals.pop_front() else {
+        return false;
+    };
+    state.effects.push(Effect::AnswerExternalApproval {
+        key: front.key,
+        call_id: front.call_id,
+        option_id,
+        kind,
+    });
+    true
+}
+
+/// 外部 ACP `mode: "url"` 确认结果回传。
+fn commit_external_url(state: &mut AppState, pane: PaneId, decision: ExternalUrlDecision) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    let Some(front) = target.lx.approvals.pop_front() else {
+        return false;
+    };
+    state.effects.push(Effect::AnswerExternalUrl {
+        key: front.key,
+        call_id: front.call_id,
+        decision,
+    });
+    true
 }
 
 fn commit_decision(state: &mut AppState, pane: PaneId, decision: SandboxApprovalDecision) -> bool {
@@ -115,8 +174,33 @@ fn commit_decision(state: &mut AppState, pane: PaneId, decision: SandboxApproval
     true
 }
 
+/// 单条审批的「放行一次」回执：外部原生项选其自带的 `allow_*` 选项，本地面板回 `Once`。
+fn push_allow_once(state: &mut AppState, item: ApprovalState) {
+    if let Some(ExternalApprovalKind::Permission { options, .. }) = &item.external
+        && let Some(option) = options
+            .iter()
+            .find(|option| option.kind.trim().to_ascii_lowercase().starts_with("allow"))
+    {
+        state.effects.push(Effect::AnswerExternalApproval {
+            key: item.key,
+            call_id: item.call_id,
+            option_id: option.option_id.clone(),
+            kind: option.kind.clone(),
+        });
+        return;
+    }
+    state.effects.push(Effect::AnswerApproval {
+        key: item.key,
+        call_id: item.call_id,
+        decision: SandboxApprovalDecision::Once,
+    });
+}
+
 /// 启用本会话纯内存态自动放行：清空当前队列并全部以 `Once` 回执（绝不落库/写规则文件），
 /// 同步同会话其他 `lx` 窗格开关并在当前窗格内弹出轻提示。
+///
+/// 外部 ACP 原生权限项改用其自带的 `allow_*` 选项回执；`mode: "url"` 确认项与
+/// 未开启 `allow_all_shortcut` 的外部权限项需要用户逐个明确同意，保留在队列里不被连坐。
 fn commit_allow_all(state: &mut AppState, pane: PaneId) -> bool {
     let (drained, session_id, gateway_id, openclaw_ids) = {
         let Some(target) = state.pane_mut_anywhere(pane) else {
@@ -125,8 +209,27 @@ fn commit_allow_all(state: &mut AppState, pane: PaneId) -> bool {
         if target.lx.approvals.is_empty() {
             return false;
         }
+        let all = std::mem::take(&mut target.lx.approvals);
+        let mut drained = Vec::new();
+        for item in all {
+            let keep = matches!(
+                item.external,
+                Some(ExternalApprovalKind::Url { .. })
+                    | Some(ExternalApprovalKind::Permission {
+                        allow_all_shortcut: false,
+                        ..
+                    })
+            );
+            if keep {
+                target.lx.approvals.push_back(item);
+            } else {
+                drained.push(item);
+            }
+        }
+        if drained.is_empty() {
+            return false;
+        }
         target.lx.sandbox_allow_all = true;
-        let drained: Vec<_> = target.lx.approvals.drain(..).collect();
         let mut oc_ids = Vec::with_capacity(drained.len());
         for item in &drained {
             oc_ids.push(
@@ -150,11 +253,7 @@ fn commit_allow_all(state: &mut AppState, pane: PaneId) -> bool {
                 SandboxApprovalDecision::Once,
             );
         } else {
-            state.effects.push(Effect::AnswerApproval {
-                key: item.key,
-                call_id: item.call_id,
-                decision: SandboxApprovalDecision::Once,
-            });
+            push_allow_once(state, item);
         }
     }
     if let Some(sid) = session_id.as_deref() {

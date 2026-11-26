@@ -22,12 +22,14 @@ fn seed_history(state: &mut AppState, pane: PaneId, current: &str) {
             session_id: "sess-a".into(),
             title: "Alpha".into(),
             status: "active".into(),
+            entry_mode: Some("native".into()),
             updated_at_ms: 1_000,
         },
         HistoryEntry {
             session_id: "sess-b".into(),
             title: "Beta".into(),
             status: "active".into(),
+            entry_mode: Some("hybrid".into()),
             updated_at_ms: 2_000,
         },
     ];

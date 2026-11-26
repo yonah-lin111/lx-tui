@@ -3,7 +3,7 @@
 use super::test_support::*;
 use super::*;
 
-/// 工具名字固定且英文（内置工具 + 子 agent 控制工具）。
+/// 工具名字固定且英文（内置工具 + 子 agent 控制工具 + Hybrid 外部 agent 工具）。
 #[test]
 fn available_tools_are_the_seventeen_stable_names() {
     let names: Vec<&str> = available_tools().iter().map(|spec| spec.name).collect();
@@ -11,6 +11,7 @@ fn available_tools_are_the_seventeen_stable_names() {
         .iter()
         .chain(crate::chat::tools::SUBAGENT_TOOL_NAMES.iter())
         .copied()
+        .chain(std::iter::once(crate::chat::hybrid::HYBRID_TOOL_NAME))
         .collect();
     assert_eq!(names, expected);
     for spec in available_tools() {
@@ -515,4 +516,17 @@ fn mcp_qualified_names_are_not_parallel_safe() {
             "{name} must not run in a parallel batch"
         );
     }
+}
+
+/// `hybrid_agent` 必须通过 agent loop host 执行，文件执行器直接拒绝且无副作用。
+#[test]
+fn hybrid_agent_is_rejected_by_file_executor() {
+    let fixture = Fixture::new("hybrid-file-exec");
+    let result = execute(
+        &fixture.ctx(),
+        crate::chat::hybrid::HYBRID_TOOL_NAME,
+        r#"{"action":"list"}"#,
+    );
+    assert_eq!(expect_failure(&result), ToolErrorCode::UnknownTool);
+    assert!(!is_parallel_safe(crate::chat::hybrid::HYBRID_TOOL_NAME));
 }

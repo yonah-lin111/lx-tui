@@ -23,6 +23,9 @@ fn task_active_len(state: &AppState, pane: PaneId) -> usize {
                 crate::app::state::TaskTab::Agents => {
                     page.agent_visible_indices(&target.lx.agents).len()
                 }
+                crate::app::state::TaskTab::External => page
+                    .filtered_external_indices(&target.lx.external_agents)
+                    .len(),
                 crate::app::state::TaskTab::Btw => 0,
             })
         })
@@ -486,6 +489,26 @@ pub fn apply_task_paste(state: &mut AppState, pane: PaneId, text: &str) -> bool 
             }
             true
         }
+        Some(crate::app::state::TaskTab::External) => {
+            let single_line: String = text
+                .chars()
+                .map(|ch| if matches!(ch, '\n' | '\r') { ' ' } else { ch })
+                .collect();
+            if single_line.is_empty() {
+                return false;
+            }
+            let Some(page) = state
+                .pane_mut_anywhere(pane)
+                .and_then(|target| target.lx.task.as_mut())
+            else {
+                return false;
+            };
+            for ch in single_line.chars() {
+                page.external_search.insert_char(ch);
+            }
+            chat::hybrid::sync_external_search_selection(state, pane);
+            true
+        }
         _ => false,
     }
 }
@@ -597,10 +620,14 @@ pub fn select_task_agent_filter(
 
 /// 轮转底部 tab 并清理上一页的拖拽/高亮状态；返回是否切换。
 pub fn cycle_task_tab(state: &mut AppState, pane: PaneId, delta: isize) -> bool {
-    let cycled = state
-        .pane_mut_anywhere(pane)
-        .and_then(|target| target.lx.task.as_mut())
-        .is_some_and(|page| page.cycle_tab(delta));
+    let cycled = state.pane_mut_anywhere(pane).is_some_and(|target| {
+        let entry = target.lx.entry;
+        target
+            .lx
+            .task
+            .as_mut()
+            .is_some_and(|page| page.cycle_tab_for(entry, delta))
+    });
     if cycled {
         state.task_scroll_drag = None;
         state.task_list_scroll_drag = None;
@@ -622,6 +649,7 @@ pub fn cycle_task_tab(state: &mut AppState, pane: PaneId, delta: isize) -> bool 
         ensure_agents_loaded(state, pane);
         ensure_agent_selection(state, pane);
         sync_agent_window(state, pane);
+        chat::hybrid::ensure_external_loaded(state, pane);
     }
     cycled
 }
@@ -881,6 +909,22 @@ pub(super) fn apply_task_page_input(state: &mut AppState, pane: PaneId, command:
     else {
         return;
     };
+    // `TaskTab::External` 就地弹出审批 / 提问：弹窗优先接管按键（`Esc` 只关弹窗、
+    // 不关 External 页），作答/裁决完成后自动回到列表；`Processes` / `Agents` / `Btw`
+    // 保持列表优先，绝不抢焦点。
+    if tab == crate::app::state::TaskTab::External {
+        let (approvals, ask) = state.pane_anywhere(pane).map_or((false, false), |target| {
+            (!target.lx.approvals.is_empty(), target.lx.ask.is_some())
+        });
+        if approvals {
+            chat::apply_approval_input(state, pane, command);
+            return;
+        }
+        if ask {
+            chat::apply_ask_input(state, pane, command);
+            return;
+        }
+    }
     if tab == crate::app::state::TaskTab::Btw {
         crate::app::update::chat::btw::apply_input(state, pane, command);
         return;
@@ -895,6 +939,10 @@ pub(super) fn apply_task_page_input(state: &mut AppState, pane: PaneId, command:
         } else {
             apply_agents_list_input(state, pane, command);
         }
+        return;
+    }
+    if tab == crate::app::state::TaskTab::External {
+        chat::hybrid::apply_external_list_input(state, pane, command);
         return;
     }
     // Processes：保留原有行为。

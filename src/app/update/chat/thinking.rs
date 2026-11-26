@@ -62,8 +62,8 @@ pub fn cycle_thinking_variant(state: &mut AppState, pane: PaneId) -> bool {
     }
     let selection = match target.lx.entry {
         LxEntry::AiWeb => ai_web_current_selection(&target.lx),
-        LxEntry::Native => target.lx.chat.effective_selection(&state.models),
-        _ => return false,
+        LxEntry::Native | LxEntry::Hybrid => target.lx.chat.effective_selection(&state.models),
+        LxEntry::Automation => return false,
     };
     let Some(selection) = selection else {
         return false;

@@ -282,9 +282,19 @@ fn non_main_modes_and_panels_block_ctrl_t() {
     );
     assert!(close_task_page(&mut state, pane));
 
-    // Hybrid / Automation 入口不触发。
+    // Hybrid 已启用本地模型思考切换；Automation 入口保持禁止。
     state.pane_mut_anywhere(pane).expect("pane").lx.entry = LxEntry::Hybrid;
-    assert!(!cycle_thinking_variant(&mut state, pane));
+    assert!(cycle_thinking_variant(&mut state, pane));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .effective_selection(&state.models)
+            .and_then(|s| s.variant),
+        Some("high".to_string())
+    );
     state.pane_mut_anywhere(pane).expect("pane").lx.entry = LxEntry::Automation;
     assert!(!cycle_thinking_variant(&mut state, pane));
 

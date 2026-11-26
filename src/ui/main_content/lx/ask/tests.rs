@@ -60,7 +60,7 @@ fn surface(width: u16, height: u16) -> Rect {
 
 fn computed(lx: &Lx, area: Rect) -> AskLayout {
     let rect = rect(area, lx).expect("ask rect");
-    AskLayout::compute(rect, lx.ask.as_ref().expect("ask"))
+    AskLayout::compute(rect, lx.ask.as_ref().expect("ask"), AskChrome::of(lx))
 }
 
 fn row_text(grid: &Grid, area: Rect, y: u16) -> String {

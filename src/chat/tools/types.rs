@@ -367,6 +367,10 @@ pub enum ToolExecutionResult {
     ///
     /// 装箱：报告正文最大 8 KiB，内联会把每个 `ToolExecutionResult` 都撑大。
     Subagent(Box<crate::chat::agent::SubagentOutcome>),
+    /// Hybrid 外部 agent 编排工具（`hybrid_agent`）的结果。
+    ///
+    /// 装箱：汇报正文最大 24 KiB，内联会把每个 `ToolExecutionResult` 都撑大。
+    Hybrid(Box<crate::chat::hybrid::HybridOutcome>),
     /// 实时 UTC 时钟读取结果（`YYYY-MM-DD HH:MM:SS UTC`）。
     CurrentTime { current_time: String },
     /// MCP 工具或 resources 工具的结果（文本 + 已归档图片）。

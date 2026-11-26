@@ -219,6 +219,9 @@ pub(crate) fn handle_app_event(
         AppEvent::OpenClawRemoteAttachmentNote { pane, message } => {
             update::on_openclaw_remote_attachment_note(state, pane, message);
         }
+        AppEvent::HybridAcp(event) => {
+            chat::hybrid::handle_acp_event(state, chat_streams, persistence, event);
+        }
         AppEvent::ProcessesReaped {
             workspace,
             epoch,

@@ -75,6 +75,7 @@ pub(crate) use history_hit::{
     LxChatHit, card_target_at, chat_hit, fold_target_at, history_anchor_before, history_anchor_row,
     history_center_target, history_rows, history_scrollbar, history_view, sticky_prompt_jump,
     task_agents_card_target_at, task_agents_scrollbar, task_btw_scrollbar,
+    task_external_card_target_at,
 };
 pub(crate) use slash::{item_at as slash_item_at, layout as slash_layout};
 
@@ -220,6 +221,14 @@ pub fn render_with_openclaw(
         let abs = (area.x.saturating_add(*col), area.y.saturating_add(*row)).into();
         !toast_box.is_some_and(|box_area| box_area.contains(abs))
     })
+}
+
+/// `TaskTab::External` 页是否有就地弹出的审批 / 提问面板。
+///
+/// 有值时底部列表被就地接管（ask 直接替换列表，approval 压在列表上沿），
+/// 上方外部详情流保持可见可滚动。
+pub(crate) fn external_popup_active(lx: &Lx) -> bool {
+    lx.is_external_tab() && (!lx.approvals.is_empty() || lx.ask.is_some())
 }
 
 /// 本页 toast 盒矩形（绝对屏幕坐标）；无 toast 或空间不足返回 None。
@@ -386,23 +395,38 @@ fn build_with_openclaw(
     // 后台任务面板打开时输入框已被替换：与 `build_chat` 同一条路径，
     // 否则会画出上下两条`─`和一个空占位，而面板本身不画——按键却全被
     // `apply_task_page_input` 吞掉，只剩一个死画面。
-    if let Some(page) = lx.task.as_ref() {
-        if let Some(rect) = lay.task_output {
-            if page.tab == crate::app::state::TaskTab::Agents {
+    if let Some(page) = lx.task.as_ref()
+        && let Some(rect) = lay.task_output
+    {
+        match page.tab {
+            crate::app::state::TaskTab::Agents => {
                 task::draw_agents_detail(&mut grid, rect, lx, cache);
-            } else if page.tab == crate::app::state::TaskTab::Btw {
+            }
+            crate::app::state::TaskTab::External => {
+                task::external::draw_detail(&mut grid, rect, lx, cache);
+            }
+            crate::app::state::TaskTab::Btw => {
                 task::btw::draw_conversation(&mut grid, rect, lx, cache);
-            } else {
+            }
+            crate::app::state::TaskTab::Processes => {
                 task::draw_output_container(&mut grid, rect, page);
             }
         }
+    }
+    if let Some(rect) = lay.ask {
+        cursor = ask::draw(
+            &mut grid,
+            rect,
+            area.height,
+            lx,
+            focused && !approval::visible(lx),
+        )
+        .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
+    } else if let Some(page) = lx.task.as_ref() {
         if let Some(rect) = lay.task_list {
             cursor = task::draw_list(&mut grid, rect, page, lx, focused)
                 .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         }
-    } else if let Some(rect) = lay.ask {
-        cursor = ask::draw(&mut grid, rect, area.height, lx, focused)
-            .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
     } else if let Some(input) = lay.input {
         cursor = input::draw(
             &mut grid,
@@ -413,7 +437,7 @@ fn build_with_openclaw(
             lay.input_visible,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
-        if lx.entry == LxEntry::Native {
+        if lx.entry.uses_local_chat() {
             input::draw_permission_label(&mut grid, input, sandbox_mode, lx.sandbox_allow_all);
         }
     }
@@ -490,23 +514,39 @@ fn build_chat(
     chat_bar::draw(&mut grid, lay.chat_bar, lx);
     let mut cursor = None;
     // 后台任务面板：输出容器占原消息列表位置，item 列表仍在原输入框位置。
-    if let Some(page) = lx.task.as_ref() {
-        if let Some(rect) = lay.task_output {
-            if page.tab == crate::app::state::TaskTab::Agents {
+    // `TaskTab::External` 有挂起提问时，底部列表被 ask 面板就地替换，上方详情流保留。
+    if let Some(page) = lx.task.as_ref()
+        && let Some(rect) = lay.task_output
+    {
+        match page.tab {
+            crate::app::state::TaskTab::Agents => {
                 task::draw_agents_detail(&mut grid, rect, lx, cache);
-            } else if page.tab == crate::app::state::TaskTab::Btw {
+            }
+            crate::app::state::TaskTab::External => {
+                task::external::draw_detail(&mut grid, rect, lx, cache);
+            }
+            crate::app::state::TaskTab::Btw => {
                 task::btw::draw_conversation(&mut grid, rect, lx, cache);
-            } else {
+            }
+            crate::app::state::TaskTab::Processes => {
                 task::draw_output_container(&mut grid, rect, page);
             }
         }
+    }
+    if let Some(rect) = lay.ask {
+        cursor = ask::draw(
+            &mut grid,
+            rect,
+            area.height,
+            lx,
+            focused && !approval::visible(lx),
+        )
+        .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
+    } else if let Some(page) = lx.task.as_ref() {
         if let Some(rect) = lay.task_list {
             cursor = task::draw_list(&mut grid, rect, page, lx, focused)
                 .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         }
-    } else if let Some(rect) = lay.ask {
-        cursor = ask::draw(&mut grid, rect, area.height, lx, focused)
-            .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
     } else if let Some(input) = lay.input
         && lay.input_visible > 0
     {
@@ -520,7 +560,7 @@ fn build_chat(
             lay.input_visible,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
-        if lx.entry == LxEntry::Native {
+        if lx.entry.uses_local_chat() {
             input::draw_permission_label(&mut grid, input, sandbox_mode, lx.sandbox_allow_all);
         }
     }

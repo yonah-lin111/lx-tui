@@ -13,6 +13,7 @@ pub(crate) mod detail_report;
 pub(crate) mod detail_rewind;
 mod file_snapshots;
 mod host;
+pub(crate) mod hybrid;
 pub mod mcp;
 pub(crate) mod openclaw;
 mod process_events;
@@ -135,6 +136,8 @@ pub struct ChatStreams {
     pub(crate) subagents: HashMap<String, subagent::SubagentHandle>,
     /// 旁路问答（`/btw`）的独立运行状态与队列。
     pub(crate) btw: btw::BtwStreams,
+    /// Hybrid 外部 ACP Agent 运行时句柄、等待器与审批桥接。
+    pub(crate) hybrid: hybrid::HybridRuntimeStore,
     /// 已显式恢复（或刚 spawn 处于活动生命周期）的子 agent ID 集合（`agent_id`）。
     pub(crate) resumed_subagents: std::collections::HashSet<String>,
     /// 因 `send_input(interrupt=true)` 正在中断当前轮、封口后需立即消费新输入的 `agent_id` 集合。
@@ -330,6 +333,7 @@ impl ChatStreams {
         // 轮次结束不应还有提问/审批在等；有就是没人再来回执了，一律按取消唤醒。
         self.wake_ask(key);
         self.wake_approval(key);
+        hybrid::wait::cancel_waits_for_key(self, key);
         self.cancels.remove(key);
         self.checkpoints.remove(key);
         self.db_workspaces.remove(key);
@@ -411,8 +415,15 @@ pub fn pump_chat_streams(
                         | Effect::CancelChatStream { .. }
                         | Effect::AnswerAsk { .. }
                         | Effect::AnswerApproval { .. }
+                        | Effect::AnswerExternalApproval { .. }
+                        | Effect::AnswerExternalUrl { .. }
+                        | Effect::CancelExternalAsk { .. }
                         | Effect::Btw(_)
                         | Effect::OpenOpenClawSettings
+                        | Effect::LoadExternalAgents { .. }
+                        | Effect::StopExternalAgents { .. }
+                        | Effect::CancelExternalAgents { .. }
+                        | Effect::SetExternalAgentModel { .. }
                 )
         })
         .cloned()
@@ -433,8 +444,15 @@ pub fn pump_chat_streams(
                         | Effect::CancelChatStream { .. }
                         | Effect::AnswerAsk { .. }
                         | Effect::AnswerApproval { .. }
+                        | Effect::AnswerExternalApproval { .. }
+                        | Effect::AnswerExternalUrl { .. }
+                        | Effect::CancelExternalAsk { .. }
                         | Effect::Btw(_)
                         | Effect::OpenOpenClawSettings
+                        | Effect::LoadExternalAgents { .. }
+                        | Effect::StopExternalAgents { .. }
+                        | Effect::CancelExternalAgents { .. }
+                        | Effect::SetExternalAgentModel { .. }
                 );
             !consumed
         })
@@ -449,6 +467,7 @@ pub fn pump_chat_streams(
                 changed |= streams.cancel(&key);
                 changed |= ask::cancel(state, streams, &key);
                 changed |= approval::cancel(state, streams, &key);
+                hybrid::wait::cancel_waits_for_key(streams, &key);
                 // D9：同时停止本轮新建的进程与当前正在等待/交互的进程
                 // （此前启动、本轮未操作的旧服务保持运行）。
                 stop_turn_processes(streams, &key);
@@ -458,7 +477,13 @@ pub fn pump_chat_streams(
                 call_id,
                 answers,
             } => {
-                changed |= ask::answer(state, streams, &key, &call_id, answers);
+                if call_id.starts_with(hybrid::elicitation::EXTERNAL_ASK_PREFIX) {
+                    changed |= hybrid::elicitation::try_answer_external_ask(
+                        state, streams, key.pane, &call_id, &answers,
+                    );
+                } else {
+                    changed |= ask::answer(state, streams, &key, &call_id, answers);
+                }
             }
             Effect::AnswerApproval {
                 key,
@@ -467,8 +492,85 @@ pub fn pump_chat_streams(
             } => {
                 changed |= approval::answer(state, streams, persistence, &key, &call_id, decision);
             }
+            Effect::AnswerExternalApproval {
+                key,
+                call_id,
+                option_id,
+                kind,
+            } => {
+                changed |= hybrid::permission::try_answer_external_approval_option(
+                    state, streams, key.pane, &call_id, &option_id, &kind,
+                );
+            }
+            Effect::AnswerExternalUrl {
+                key,
+                call_id,
+                decision,
+            } => {
+                changed |= hybrid::elicitation::try_answer_external_url(
+                    state, streams, key.pane, &call_id, decision,
+                );
+            }
+            Effect::CancelExternalAsk { key, call_id } => {
+                changed |= hybrid::elicitation::try_cancel_external_ask(
+                    state, streams, key.pane, &call_id,
+                );
+            }
             Effect::Btw(effect) => {
                 changed |= btw::apply_effect(state, streams, persistence, sender, effect);
+            }
+            Effect::LoadExternalAgents { pane, session_id } => {
+                changed |= hybrid::handle_load_external_agents(
+                    state,
+                    streams,
+                    persistence,
+                    pane,
+                    &session_id,
+                );
+            }
+            Effect::StopExternalAgents {
+                pane,
+                session_id,
+                agent_id,
+            } => {
+                changed |= hybrid::handle_stop_external_agents(
+                    state,
+                    streams,
+                    persistence,
+                    pane,
+                    &session_id,
+                    agent_id.as_deref(),
+                );
+            }
+            Effect::CancelExternalAgents {
+                pane,
+                session_id,
+                agent_id,
+            } => {
+                changed |= hybrid::handle_cancel_external_agents(
+                    state,
+                    streams,
+                    persistence,
+                    pane,
+                    &session_id,
+                    agent_id.as_deref(),
+                );
+            }
+            Effect::SetExternalAgentModel {
+                pane,
+                session_id,
+                agent_id,
+                model,
+            } => {
+                changed |= hybrid::handle_set_external_agent_model(
+                    state,
+                    streams,
+                    persistence,
+                    pane,
+                    &session_id,
+                    &agent_id,
+                    &model,
+                );
             }
             Effect::OpenOpenClawSettings => {
                 changed |= openclaw::open_openclaw_settings_browser(
@@ -602,6 +704,7 @@ fn reap_stale_streams(
     for key in stale {
         // 取消通道与挂起提问/审批一并唤醒（`cancel` 内部会取走回执并回 Cancelled）。
         streams.cancel(&key);
+        hybrid::wait::cancel_waits_for_key(streams, &key);
         // 归属已失效：面板也必须跟着消失，否则用户会对一个已无人接收的提问/审批作答。
         changed |= ask::clear(state, &key);
         changed |= approval::cancel(state, streams, &key);
@@ -775,7 +878,8 @@ pub fn handle_agent_host_event(
         | AgentHostEvent::UserShellUpdates { key, .. }
         | AgentHostEvent::SteerInputs { key, .. }
         | AgentHostEvent::HasPendingSteers { key, .. }
-        | AgentHostEvent::Subagent { key, .. } => Some(key.clone()),
+        | AgentHostEvent::Subagent { key, .. }
+        | AgentHostEvent::HybridAgent { key, .. } => Some(key.clone()),
         AgentHostEvent::Mutation(_) => None,
     };
     if let Some(key) = btw_key
@@ -861,6 +965,20 @@ pub fn handle_agent_host_event(
             persistence,
             key,
             call_id.as_deref(),
+            op,
+            reply,
+        ),
+        AgentHostEvent::HybridAgent {
+            key,
+            call_id,
+            op,
+            reply,
+        } => hybrid::handle_hybrid_op_with_call(
+            state,
+            streams,
+            persistence,
+            key,
+            &call_id,
             op,
             reply,
         ),

@@ -139,11 +139,15 @@ pub(super) fn task_loading(lx: &Lx) -> Option<TaskLoading> {
 ///
 /// **后台任务 / 子 agent 单独运行**时，只要主 agent 不是被用户显式停止，
 /// 就继续显示等待 loading；用户按 Esc 停止主 agent 后不再显示（它们仍在底部状态行计数）。
+/// 外部 ACP agent 仍在跑时始终保留 loading 与 Esc 停止提示。
 fn loading_visible(lx: &Lx) -> bool {
     if lx.ask.is_some() || lx.task.is_some() {
         return false;
     }
     if lx.compact.is_running() {
+        return true;
+    }
+    if lx.external_agents.running_count() > 0 {
         return true;
     }
     if lx.chat.main_stopped {
@@ -225,6 +229,10 @@ enum ActivityLabel<'a> {
     RunningTools,
     /// 子 agent 仍在后台运行（主轮次可能已经 idle）。
     WaitingAgents,
+    /// 外部 ACP agent 仍在后台运行（含运行数）。
+    RunningExternal(usize),
+    /// 子 agent 与外部 ACP agent 同时运行（主轮次已 idle）。
+    WaitingAgentsWithExternal(usize),
     /// 阶段不明确或尚未开始。
     Working,
 }
@@ -242,6 +250,10 @@ impl ActivityLabel<'_> {
                 .unwrap_or_else(|| text::chat::SEARCHING_WEB_LABEL.to_string()),
             Self::RunningTools => text::chat::RUNNING_TOOLS_LABEL.to_string(),
             Self::WaitingAgents => text::chat::WAITING_AGENTS_LABEL.to_string(),
+            Self::RunningExternal(count) => text::hybrid::running_external_agents(*count),
+            Self::WaitingAgentsWithExternal(count) => {
+                text::hybrid::waiting_agents_with_external(*count)
+            }
             Self::Working => text::chat::LOADING_LABEL.to_string(),
         }
     }
@@ -258,7 +270,12 @@ fn activity_label<'a>(lx: &'a Lx, plan_text: Option<&'a str>) -> ActivityLabel<'
     if lx.compact.is_running() {
         return ActivityLabel::Compacting;
     }
-    activity_label_from_chat(&lx.chat, plan_text, has_running_agents(lx))
+    activity_label_from_chat(
+        &lx.chat,
+        plan_text,
+        has_running_agents(lx),
+        lx.external_agents.running_count(),
+    )
 }
 
 /// 从任意 `LxChat` 派生阶段文案；主聊天与详情目标共用同一套判定。
@@ -266,6 +283,7 @@ fn activity_label_from_chat<'a>(
     chat: &'a LxChat,
     plan_text: Option<&'a str>,
     running_agents: bool,
+    running_external: usize,
 ) -> ActivityLabel<'a> {
     if let Some(retry) = &chat.retry {
         return ActivityLabel::Reconnecting(text::chat::reconnecting_label(
@@ -279,10 +297,11 @@ fn activity_label_from_chat<'a>(
         return ActivityLabel::Todo(todo);
     }
     let Some(message) = current_streaming_message(chat) else {
-        return if running_agents {
-            ActivityLabel::WaitingAgents
-        } else {
-            ActivityLabel::Working
+        return match (running_agents, running_external) {
+            (true, 0) => ActivityLabel::WaitingAgents,
+            (true, ext) => ActivityLabel::WaitingAgentsWithExternal(ext),
+            (false, ext) if ext > 0 => ActivityLabel::RunningExternal(ext),
+            (false, _) => ActivityLabel::Working,
         };
     };
     if message.tools().any(|call| {
@@ -290,6 +309,17 @@ fn activity_label_from_chat<'a>(
             && call.name == "wait_agent"
     }) {
         return ActivityLabel::WaitingAgents;
+    }
+    if running_external > 0
+        && message.tools().any(|call| {
+            matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
+                && matches!(
+                    call.detail.as_deref(),
+                    Some(ToolDetailView::Hybrid(view)) if view.action == "wait"
+                )
+        })
+    {
+        return ActivityLabel::RunningExternal(running_external);
     }
     // 联网搜索在跑时先报「在搜什么」：泛化的 Running tools 会丢掉这条最有用的信息。
     if let Some(call) = message.tools().find(|call| {
@@ -305,8 +335,14 @@ fn activity_label_from_chat<'a>(
     {
         return ActivityLabel::RunningTools;
     }
+    if running_agents && running_external > 0 {
+        return ActivityLabel::WaitingAgentsWithExternal(running_external);
+    }
     if running_agents {
         return ActivityLabel::WaitingAgents;
+    }
+    if running_external > 0 {
+        return ActivityLabel::RunningExternal(running_external);
     }
     match message.steps.last() {
         Some(AssistantStepView::Part { part, .. }) if part.reasoning_open() => {
@@ -318,7 +354,7 @@ fn activity_label_from_chat<'a>(
 
 /// 目标详情 loading 的文案：不读主聊天的计划/子 agent，只看目标自身的消息流。
 fn activity_label_for_chat(chat: &LxChat) -> ActivityLabel<'_> {
-    activity_label_from_chat(chat, None, false)
+    activity_label_from_chat(chat, None, false, 0)
 }
 
 /// 联网搜索阶段的文案：取第一条查询词（净化后），其余条数折算成 `(+N more)`。
@@ -816,6 +852,70 @@ mod web_search_tests {
             text::chat::LOADING_LABEL,
             "工具已结算：不再显示联网搜索文案"
         );
+    }
+}
+
+#[cfg(test)]
+mod external_tests {
+    use super::*;
+    use crate::app::state::ExternalAgentRunView;
+    use crate::chat::hybrid::ExternalAgentStatus;
+
+    fn external_run(id: &str, status: ExternalAgentStatus) -> ExternalAgentRunView {
+        ExternalAgentRunView {
+            agent_id: id.into(),
+            provider: "opencode".into(),
+            acp_session_id: format!("ses_{id}"),
+            title: "Task".into(),
+            cwd: "/tmp".into(),
+            model: None,
+            status,
+            started_at_ms: 0,
+            completed_at_ms: None,
+            live_activity: None,
+            last_report: None,
+            error_message: None,
+            chat: crate::app::state::LxChat::new(),
+            available_models: Vec::new(),
+            waiting_interaction: None,
+        }
+    }
+
+    #[test]
+    fn idle_main_with_running_external_agents_shows_count_and_esc_stop_hint() {
+        let mut lx = Lx::new();
+        lx.external_agents
+            .runs
+            .push(external_run("ext_1", ExternalAgentStatus::Running));
+        assert!(loading_visible(&lx));
+
+        let bar = Rect::new(0, 0, 60, HEIGHT);
+        let mut grid = Grid::new(bar);
+        draw(&mut grid, Some(bar), &lx);
+        let row: String = (bar.x..bar.right())
+            .map(|x| grid.cell(x, bar.y).ch)
+            .collect();
+        assert!(row.contains("Running 1 external agent..."), "{row:?}");
+
+        lx.external_agents
+            .runs
+            .push(external_run("ext_2", ExternalAgentStatus::Running));
+        let mut grid = Grid::new(bar);
+        draw(&mut grid, Some(bar), &lx);
+        let row: String = (bar.x..bar.right())
+            .map(|x| grid.cell(x, bar.y).ch)
+            .collect();
+        assert!(row.contains("Running 2 external agents..."), "{row:?}");
+
+        lx.chat.main_stopped = true;
+        lx.chat.stop_armed_at = Some(std::time::Instant::now());
+        assert!(loading_visible(&lx));
+        let mut grid = Grid::new(bar);
+        draw(&mut grid, Some(bar), &lx);
+        let row: String = (bar.x..bar.right())
+            .map(|x| grid.cell(x, bar.y).ch)
+            .collect();
+        assert!(row.contains(text::LX_CHAT_STOP_PHRASES[0]), "{row:?}");
     }
 }
 

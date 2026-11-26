@@ -6,8 +6,8 @@
 use crate::app::state::RewindNoticeView;
 use crate::app::state::lx::LxRecap;
 use crate::app::state::{
-    ChatMessageView, CompactNoticeView, Lx, LxChat, LxCompact, LxModelSwitch, LxPermissionSwitch,
-    ModelSwitchNoticeView, PermissionSwitchNoticeView, SubagentRun,
+    ChatMessageView, CompactNoticeView, ExternalAgentRunView, Lx, LxChat, LxCompact, LxModelSwitch,
+    LxPermissionSwitch, ModelSwitchNoticeView, PermissionSwitchNoticeView, SubagentRun,
 };
 
 /// 离屏流式合并判定用的视口锚点。
@@ -128,6 +128,16 @@ impl<'a> HistorySource<'a> {
         let mut source = Self::from_chat(&run.chat, &run.compact);
         source.owner = stable_owner("subagent", &run.agent_id, &run.child_session_id);
         source.surface = HistorySurface::Subagent;
+        source
+    }
+
+    /// 外部 ACP Agent 详情：transcript 由事件层合成 `LxChat`，与主历史共用渲染。
+    pub(crate) fn from_external(run: &'a ExternalAgentRunView) -> Self {
+        static EMPTY_COMPACT: std::sync::OnceLock<LxCompact> = std::sync::OnceLock::new();
+        let compact = EMPTY_COMPACT.get_or_init(LxCompact::default);
+        let mut source = Self::from_chat(&run.chat, compact);
+        source.owner = stable_owner("external", &run.agent_id, &run.acp_session_id);
+        source.animating = run.is_running() || run.chat.is_animating();
         source
     }
 

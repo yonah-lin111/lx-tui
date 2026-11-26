@@ -28,6 +28,12 @@ pub(crate) fn group_key(call: &ToolCallView) -> String {
         MCP_GROUP_KEY.to_string()
     } else if call.name == "write_stdin" {
         format!("write_stdin:{}", display_verb(call))
+    } else if call.name == crate::chat::hybrid::HYBRID_TOOL_NAME {
+        format!(
+            "{}:{}",
+            crate::chat::hybrid::HYBRID_TOOL_NAME,
+            display_verb(call)
+        )
     } else {
         call.name.clone()
     }
@@ -37,13 +43,21 @@ pub(crate) fn group_key(call: &ToolCallView) -> String {
 pub(crate) fn group_mode(call: &ToolCallView) -> GroupMode {
     match call.name.as_str() {
         "update_plan" | "list_agents" => GroupMode::Snapshot,
+        crate::chat::hybrid::HYBRID_TOOL_NAME
+            if super::hybrid::action_of(call).as_deref() == Some("list") =>
+        {
+            GroupMode::Snapshot
+        }
         _ => GroupMode::List,
     }
 }
 
 /// `ask` 是阻塞交互；`wait_agent` 每次等待的目标集合独立，合并会丢失“等了谁”的语义。
 pub(crate) fn is_groupable(call: &ToolCallView) -> bool {
-    !matches!(call.name.as_str(), "ask" | "wait_agent")
+    !(matches!(call.name.as_str(), "ask" | "wait_agent")
+        || matches!(call.detail.as_deref(), Some(ToolDetailView::External(_)))
+        || (call.name == crate::chat::hybrid::HYBRID_TOOL_NAME
+            && super::hybrid::action_of(call).as_deref() == Some("wait")))
 }
 
 /// 工具标题动词：各模块的标题动词集中在这里，组头与单卡共用同一来源。
@@ -61,6 +75,8 @@ pub(crate) fn display_verb(call: &ToolCallView) -> String {
         Some(ToolDetailView::Ask(_)) => text::agent::VERB_TOOL_ASK.to_string(),
         Some(ToolDetailView::Search(_)) => text::agent::VERB_TOOL_SEARCH.to_string(),
         Some(ToolDetailView::Subagent(_)) => super::subagent::verb(&call.name).to_string(),
+        Some(ToolDetailView::Hybrid(_)) => super::hybrid::verb_for_call(call).to_string(),
+        Some(ToolDetailView::External(_)) => text::VERB_EXTERNAL_TOOL.to_string(),
         Some(ToolDetailView::Mcp(_)) => text::agent::VERB_MCP.to_string(),
         Some(ToolDetailView::WebSearch(_)) => text::agent::VERB_TOOL_WEB_SEARCH.to_string(),
         Some(ToolDetailView::File(_)) if super::file_diff::is_card(call) => {
@@ -271,8 +287,36 @@ pub(crate) fn draw_body_animated(
                 last,
             );
         }
+        Some(ToolDetailView::Hybrid(view)) => {
+            super::hybrid::draw_body(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                view,
+                loading_frame,
+                folds.body,
+                animating,
+                last,
+            );
+        }
         Some(ToolDetailView::Search(view)) => {
             super::search::draw_body(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                view,
+                loading_frame,
+                folds.body,
+                animating,
+                last,
+            );
+        }
+        Some(ToolDetailView::External(view)) => {
+            super::external::draw_body(
                 grid,
                 rect,
                 scroll,
@@ -365,6 +409,16 @@ pub(crate) fn effective_status(call: &ToolCallView) -> ToolStatus {
             match view.agent_status.as_deref() {
                 Some("failed") => ToolStatus::Failed,
                 Some("blocked" | "interrupted") => ToolStatus::Interrupted,
+                Some("cancelled") => ToolStatus::Cancelled,
+                _ => call.status,
+            }
+        }
+        Some(ToolDetailView::Hybrid(view))
+            if matches!(view.action.as_str(), "spawn" | "send" | "resume") =>
+        {
+            match view.status.as_deref() {
+                Some("failed") => ToolStatus::Failed,
+                Some("interrupted") => ToolStatus::Interrupted,
                 Some("cancelled") => ToolStatus::Cancelled,
                 _ => call.status,
             }

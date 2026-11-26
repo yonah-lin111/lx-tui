@@ -367,7 +367,7 @@ pub(crate) fn code_copy_at_source(
     None
 }
 
-/// Agents 详情区指针下的代码块 `[❐]` 复制按钮。
+/// 后台详情区（Agents / Btw / External）指针下的代码块 `[❐]` 复制按钮。
 fn task_detail_code_copy_at(
     area: Rect,
     lx: &Lx,
@@ -395,6 +395,14 @@ fn task_detail_code_copy_at(
                 history::HistorySource::from_chat(&thread.chat, &thread.compact),
                 thread.scroll,
                 thread.follow,
+            )
+        }
+        crate::app::state::TaskTab::External => {
+            let run = task::external::selected_run(lx)?;
+            (
+                history::HistorySource::from_external(run),
+                page.external_scroll,
+                page.external_follow,
             )
         }
         _ => return None,
@@ -568,6 +576,32 @@ pub fn card_at(
         row,
         cache,
     )
+}
+
+/// External 详情区指针下的可折叠块（工具 / 思考 / 用户消息）。
+pub(crate) fn task_external_card_target_at(
+    area: Rect,
+    lx: &Lx,
+    column: u16,
+    row: u16,
+    cache: &mut PaneCache,
+) -> Option<CardTarget> {
+    let page = lx.task.as_ref()?;
+    if page.tab != crate::app::state::TaskTab::External {
+        return None;
+    }
+    let rect = task::task_output_rect(area, lx)?;
+    let run = task::external::selected_run(lx)?;
+    let source = history::HistorySource::from_external(run);
+    let view = history::view_source_plain_ready(rect, source, cache);
+    let visible = usize::from(view.body.height);
+    let max = view.total_rows.saturating_sub(visible);
+    let top = if page.external_follow {
+        max
+    } else {
+        page.external_scroll.min(max)
+    };
+    card_target_at_source(view.body, top, source, column, row, cache)
 }
 
 /// Agents 详情区指针下的可折叠块（工具 / 思考 / compact / 汇报）。
@@ -768,6 +802,9 @@ fn target_of(kind: &history::CardKind) -> CardTarget {
             more: *more,
         },
         history::CardKind::AgentLink { agent_id } => CardTarget::OpenAgent {
+            agent_id: agent_id.clone(),
+        },
+        history::CardKind::ExternalAgentLink { agent_id } => CardTarget::OpenExternalAgent {
             agent_id: agent_id.clone(),
         },
         history::CardKind::UserMessage { message_id, .. } => CardTarget::UserMessage {

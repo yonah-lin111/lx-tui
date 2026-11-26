@@ -1,0 +1,625 @@
+//! Hybrid 外部 ACP Agent 流式事件、轮次结算与全路径停机/加载清理。
+
+use std::collections::HashMap;
+
+use crate::app::state::{AppState, ExternalAgentRunView};
+use crate::app::toast::{Toast, ToastKind};
+use crate::chat::hybrid::{AcpEvent, ExternalAgentStatus, ExternalTranscriptItem, truncate_report};
+use crate::db::now_ms;
+use crate::db::service::Persistence;
+use crate::tiling::PaneId;
+
+use super::super::ChatStreams;
+use super::{ExternalRunHandle, elicitation, permission};
+
+/// 连续重试告警触发阈值（达到时在日志与活动摘要突出提醒）。
+const RETRY_WARN_THRESHOLD: u32 = 3;
+/// 活动摘要最大字符数（单行）。
+const MAX_ACTIVITY_CHARS: usize = 120;
+
+/// 若尾部仍在思考且只有单块（`ended <= started`），在下一事件到达时封口耗时。
+fn close_trailing_thought(transcript: &mut [ExternalTranscriptItem], ts: i64) {
+    if let Some(ExternalTranscriptItem::Thought {
+        started_at_ms: Some(started),
+        ended_at_ms,
+        ..
+    }) = transcript.last_mut()
+        && ended_at_ms.is_none_or(|ended| ended <= *started)
+    {
+        *ended_at_ms = Some(ts);
+    }
+}
+
+/// 处理来自 ACP 子进程 stdout 的异步流式事件与进程退出。
+pub(crate) fn handle_stream_event(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    pane: PaneId,
+    parent_session: &str,
+    agent_id: &str,
+    event: AcpEvent,
+) -> bool {
+    if let AcpEvent::PermissionAsked { request, reply } = event {
+        return permission::handle_permission_asked(state, streams, pane, agent_id, request, reply);
+    }
+    if let AcpEvent::ElicitationAsked { request, reply } = event {
+        return elicitation::handle_elicitation_asked(
+            state, streams, pane, agent_id, request, reply,
+        );
+    }
+    if let AcpEvent::ElicitationCompleted { elicitation_id } = event {
+        return elicitation::handle_elicitation_completed(
+            state,
+            streams,
+            pane,
+            agent_id,
+            &elicitation_id,
+        );
+    }
+
+    if let AcpEvent::ProcessExited {
+        exit_code,
+        stderr_tail,
+    } = event
+    {
+        let Some(handle) = streams.hybrid.runs.remove(agent_id) else {
+            return false;
+        };
+        let (final_status, error_msg) =
+            if handle.status == ExternalAgentStatus::Idle && exit_code == Some(0) {
+                (ExternalAgentStatus::Completed, None)
+            } else if handle.interrupted_by_user {
+                (ExternalAgentStatus::Interrupted, None)
+            } else {
+                (
+                    ExternalAgentStatus::Failed,
+                    Some(format_process_exit_error(exit_code, stderr_tail.as_deref())),
+                )
+            };
+        let (view_pane, view_session, view) =
+            finalize_removed_handle(state, streams, persistence, handle, final_status, error_msg);
+        crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
+        crate::app::update::request_external_cards_refresh(state, view_pane);
+        return true;
+    }
+
+    let Some(handle) = streams.hybrid.runs.get_mut(agent_id) else {
+        return false;
+    };
+    if handle.parent_session != parent_session {
+        return false;
+    }
+
+    match event {
+        AcpEvent::ThoughtChunk { text, .. } => {
+            let ts = now_ms();
+            if let Some(ExternalTranscriptItem::Thought {
+                text: prev,
+                started_at_ms,
+                ended_at_ms,
+            }) = handle.transcript.last_mut()
+            {
+                prev.push_str(&text);
+                if started_at_ms.is_none() {
+                    *started_at_ms = Some(ts);
+                }
+                *ended_at_ms = Some(ts);
+            } else {
+                handle.transcript.push(ExternalTranscriptItem::Thought {
+                    text,
+                    started_at_ms: Some(ts),
+                    ended_at_ms: Some(ts),
+                });
+            }
+            handle.live_activity = Some("Thinking...".to_string());
+        }
+        AcpEvent::TextChunk { text, .. } => {
+            close_trailing_thought(&mut handle.transcript, now_ms());
+            handle.current_turn_text.push_str(&text);
+            if let Some(ExternalTranscriptItem::Text { text: prev }) = handle.transcript.last_mut()
+            {
+                prev.push_str(&text);
+            } else {
+                handle
+                    .transcript
+                    .push(ExternalTranscriptItem::Text { text });
+            }
+            handle.live_activity = Some("Responding...".to_string());
+        }
+        AcpEvent::ToolCallStart {
+            tool_call_id,
+            title,
+            kind,
+            status,
+            ..
+        } => {
+            close_trailing_thought(&mut handle.transcript, now_ms());
+            handle.live_activity = Some(clip_activity(&format!("{title} · {status}")));
+            handle.transcript.push(ExternalTranscriptItem::ToolCall {
+                tool_call_id,
+                title,
+                kind,
+                status,
+                output: None,
+            });
+        }
+        AcpEvent::ToolCallUpdate {
+            tool_call_id,
+            title,
+            kind,
+            status,
+            output,
+            ..
+        } => {
+            close_trailing_thought(&mut handle.transcript, now_ms());
+            if let Some(ExternalTranscriptItem::ToolCall {
+                title: cur_title,
+                kind: cur_kind,
+                status: cur_status,
+                output: cur_output,
+                ..
+            }) = handle.transcript.iter_mut().rev().find(|item| {
+                matches!(
+                    item,
+                    ExternalTranscriptItem::ToolCall { tool_call_id: id, .. } if id == &tool_call_id
+                )
+            }) {
+                if let Some(t) = title {
+                    *cur_title = t;
+                }
+                if let Some(k) = kind {
+                    *cur_kind = Some(k);
+                }
+                if let Some(s) = status {
+                    *cur_status = s;
+                }
+                if let Some(out) = output {
+                    *cur_output = Some(out);
+                }
+                handle.live_activity = Some(clip_activity(&format!("{cur_title} · {cur_status}")));
+            } else {
+                let fallback_title = title.unwrap_or_else(|| "Tool".to_string());
+                let fallback_status = status.unwrap_or_else(|| "running".to_string());
+                handle.live_activity = Some(clip_activity(&format!(
+                    "{fallback_title} · {fallback_status}"
+                )));
+                handle.transcript.push(ExternalTranscriptItem::ToolCall {
+                    tool_call_id,
+                    title: fallback_title,
+                    kind,
+                    status: fallback_status,
+                    output,
+                });
+            }
+        }
+        AcpEvent::RetryNotice {
+            message,
+            attempt,
+            next_ms,
+            ..
+        } => {
+            handle.retry_count = handle.retry_count.saturating_add(1);
+            let prefix = if handle.retry_count >= RETRY_WARN_THRESHOLD {
+                tracing::warn!(
+                    target: "lx::hybrid",
+                    agent_id = %handle.agent_id,
+                    retry_count = handle.retry_count,
+                    message = %message,
+                    "external ACP agent experiencing repeated retries"
+                );
+                format!("Repeated retry (#{}): ", handle.retry_count)
+            } else {
+                attempt
+                    .map(|a| format!("Retry #{a}: "))
+                    .unwrap_or_else(|| "Retry: ".to_string())
+            };
+            let delay = next_ms
+                .map(|ms| format!(" (next in {ms}ms)"))
+                .unwrap_or_default();
+            let text = format!("{prefix}{message}{delay}");
+            handle.live_activity = Some(clip_activity(&text));
+            handle
+                .transcript
+                .push(ExternalTranscriptItem::Notice { text });
+        }
+        AcpEvent::ModelConfigUpdated { config, .. } => {
+            if !config.is_empty() {
+                handle.available_models = config.options;
+            }
+            let next = config.current.filter(|value| !value.trim().is_empty());
+            if let Some(next) = next
+                && handle.model.as_deref() != Some(next.as_str())
+            {
+                handle.model = Some(next.clone());
+                if let Some(database) = persistence.database()
+                    && let Err(err) = database.update_external_run_model(
+                        &handle.workspace,
+                        &handle.agent_id,
+                        &next,
+                    )
+                {
+                    tracing::warn!(
+                        target: "lx::hybrid",
+                        agent_id = %handle.agent_id,
+                        error = %err,
+                        "failed to persist external model update"
+                    );
+                }
+            }
+        }
+        AcpEvent::PermissionAsked { .. }
+        | AcpEvent::ElicitationAsked { .. }
+        | AcpEvent::ElicitationCompleted { .. }
+        | AcpEvent::ProcessExited { .. } => {}
+    }
+
+    let view = handle.to_run_view();
+    let target_pane = handle.parent_pane;
+    let target_session = handle.parent_session.clone();
+    crate::app::update::apply_external_run_update(state, target_pane, &target_session, view);
+    crate::app::update::request_external_cards_refresh(state, target_pane);
+    true
+}
+
+/// 处理 `session/prompt` 轮次结束事件。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn handle_turn_finished(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    _pane: PaneId,
+    parent_session: &str,
+    agent_id: &str,
+    turn_id: u64,
+    result: Result<String, String>,
+) -> bool {
+    let Some(handle) = streams.hybrid.runs.get(agent_id) else {
+        return false;
+    };
+    if handle.parent_session != parent_session
+        || handle.turn_id != turn_id
+        || handle.status != ExternalAgentStatus::Running
+    {
+        return false;
+    }
+
+    match result {
+        Ok(_stop_reason) => {
+            let pane_id = handle.parent_pane;
+            if handle.waiting_interaction.is_some() {
+                permission::cancel_approvals_for_agent(state, streams, pane_id, agent_id);
+                elicitation::cancel_elicitations_for_agent(state, streams, pane_id, agent_id);
+            }
+            let Some(handle) = streams.hybrid.runs.get_mut(agent_id) else {
+                return false;
+            };
+            close_trailing_thought(&mut handle.transcript, now_ms());
+            handle.status = ExternalAgentStatus::Idle;
+            handle.live_activity = None;
+            handle.retry_count = 0;
+            handle.completed_at_ms = None;
+            handle.error_message = None;
+            handle.waiting_interaction = None;
+            let _ = handle.interaction_paused.send_replace(false);
+            if !handle.current_turn_text.trim().is_empty() {
+                handle.last_report = Some(truncate_report(&handle.current_turn_text));
+            }
+            let _ = handle.done.send_replace(true);
+
+            let db_ws = handle.workspace.clone();
+            let report = handle.last_report.clone();
+            let transcript_json =
+                serde_json::to_string(&handle.transcript).unwrap_or_else(|_| "[]".to_string());
+            let view_pane = handle.parent_pane;
+            let view_session = handle.parent_session.clone();
+            let view = handle.to_run_view();
+
+            if let Some(database) = persistence.database()
+                && let Err(err) = database.update_external_run_state(
+                    &db_ws,
+                    agent_id,
+                    "idle",
+                    report.as_deref(),
+                    None,
+                    Some(&transcript_json),
+                    None,
+                )
+            {
+                tracing::warn!(target: "lx::hybrid", agent_id = %agent_id, error = %err, "failed to persist external turn completion");
+            }
+
+            crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
+            crate::app::update::request_external_cards_refresh(state, view_pane);
+            true
+        }
+        Err(err) => {
+            let Some(mut handle) = streams.hybrid.runs.remove(agent_id) else {
+                return false;
+            };
+            if !handle.current_turn_text.trim().is_empty() {
+                handle.last_report = Some(truncate_report(&handle.current_turn_text));
+            }
+            let (view_pane, view_session, view) = finalize_removed_handle(
+                state,
+                streams,
+                persistence,
+                handle,
+                ExternalAgentStatus::Failed,
+                Some(err),
+            );
+            crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
+            crate::app::update::request_external_cards_refresh(state, view_pane);
+            true
+        }
+    }
+}
+
+/// 加载并同步某会话全部外部实例记录（DB 持久化记录 + 内存存活状态）到窗格。
+pub(crate) fn handle_load_external_agents(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+) -> bool {
+    let matches_session = state
+        .pane_anywhere(pane)
+        .is_some_and(|p| p.lx.chat.session_id.as_deref() == Some(session_id));
+    if !matches_session {
+        return false;
+    }
+
+    let workspace = state
+        .chat_session_key_for_pane(pane)
+        .or_else(|| state.workspace_cwd_for_pane(pane));
+    let mut by_id: HashMap<String, ExternalAgentRunView> = HashMap::new();
+
+    if let Some((db, ws)) = persistence.database().zip(workspace.as_deref()) {
+        // 仅在内存不存在该会话在跑实例时批量清理崩溃遗留 `running` 行，避免误伤活进程。
+        let has_live_running =
+            streams.hybrid.runs.values().any(|h| {
+                h.parent_session == session_id && h.status == ExternalAgentStatus::Running
+            });
+        if !has_live_running {
+            let _ = db.recover_stale_external_runs(ws, session_id);
+        }
+        if let Ok(records) = db.list_external_runs(ws, session_id) {
+            for record in records {
+                let mut view = ExternalAgentRunView::from_record(&record);
+                if view.status == ExternalAgentStatus::Running
+                    && !streams.hybrid.runs.contains_key(&view.agent_id)
+                {
+                    let now = now_ms();
+                    let _ = db.update_external_run_state(
+                        ws,
+                        &view.agent_id,
+                        "interrupted",
+                        None,
+                        None,
+                        None,
+                        Some(now),
+                    );
+                    view.status = ExternalAgentStatus::Interrupted;
+                    view.completed_at_ms = Some(now);
+                }
+                by_id.insert(view.agent_id.clone(), view);
+            }
+        }
+    }
+
+    for handle in streams.hybrid.runs.values() {
+        if handle.parent_session == session_id {
+            by_id.insert(handle.agent_id.clone(), handle.to_run_view());
+        }
+    }
+
+    let mut runs: Vec<ExternalAgentRunView> = by_id.into_values().collect();
+    runs.sort_by(|a, b| {
+        a.started_at_ms
+            .cmp(&b.started_at_ms)
+            .then_with(|| a.agent_id.cmp(&b.agent_id))
+    });
+    crate::app::update::apply_external_runs_loaded(state, pane, session_id, runs)
+}
+
+/// 用户主动停止外部 ACP 实例（停止面板或 `TaskTab::External` 按 `x`）。
+pub(crate) fn handle_stop_external_agents(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+    agent_id: Option<&str>,
+) -> bool {
+    let target_ids: Vec<String> = streams
+        .hybrid
+        .runs
+        .values()
+        .filter(|h| {
+            h.parent_session == session_id
+                && match agent_id {
+                    Some(id) => h.agent_id == id,
+                    None => h.status == ExternalAgentStatus::Running,
+                }
+        })
+        .map(|h| h.agent_id.clone())
+        .collect();
+
+    let mut stopped = 0usize;
+    for id in target_ids {
+        let Some(mut handle) = streams.hybrid.runs.remove(&id) else {
+            continue;
+        };
+        handle.interrupted_by_user = true;
+        let (view_pane, view_session, view) = finalize_removed_handle(
+            state,
+            streams,
+            persistence,
+            handle,
+            ExternalAgentStatus::Interrupted,
+            None,
+        );
+        crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
+        crate::app::update::request_external_cards_refresh(state, view_pane);
+        stopped += 1;
+    }
+
+    if agent_id.is_none() && stopped > 0 {
+        crate::app::update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Default,
+                format!("Stopped {stopped} external agent(s)"),
+                Some(pane),
+                std::time::Instant::now(),
+            ),
+        );
+    }
+
+    stopped > 0
+}
+
+/// 会话/窗格生命周期清理：回收全部匹配的存活实例并同步取消在途 `spawn`/`resume`。
+pub(crate) fn handle_cancel_external_agents(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    pane: Option<PaneId>,
+    session_id: &str,
+    agent_id: Option<&str>,
+) -> bool {
+    let mut changed = false;
+
+    if agent_id.is_none() {
+        let before_spawns = streams.hybrid.pending_spawns.len();
+        streams.hybrid.pending_spawns.retain(|_, (entry_pane, s)| {
+            !(s == session_id && pane.is_none_or(|p| p == *entry_pane))
+        });
+        let before_resumes = streams.hybrid.pending_resumes.len();
+        streams.hybrid.pending_resumes.retain(|_, (entry_pane, s)| {
+            !(s == session_id && pane.is_none_or(|p| p == *entry_pane))
+        });
+        changed |= streams.hybrid.pending_spawns.len() != before_spawns
+            || streams.hybrid.pending_resumes.len() != before_resumes;
+    } else if let Some(id) = agent_id {
+        if streams
+            .hybrid
+            .pending_spawns
+            .get(id)
+            .is_some_and(|(entry_pane, s)| s == session_id && pane.is_none_or(|p| p == *entry_pane))
+        {
+            changed |= streams.hybrid.pending_spawns.remove(id).is_some();
+        }
+        if streams
+            .hybrid
+            .pending_resumes
+            .get(id)
+            .is_some_and(|(entry_pane, s)| s == session_id && pane.is_none_or(|p| p == *entry_pane))
+        {
+            changed |= streams.hybrid.pending_resumes.remove(id).is_some();
+        }
+    }
+
+    let target_ids: Vec<String> = streams
+        .hybrid
+        .runs
+        .values()
+        .filter(|h| {
+            h.parent_session == session_id
+                && pane.is_none_or(|p| h.parent_pane == p)
+                && agent_id.is_none_or(|id| h.agent_id == id)
+        })
+        .map(|h| h.agent_id.clone())
+        .collect();
+
+    for id in target_ids {
+        let Some(handle) = streams.hybrid.runs.remove(&id) else {
+            continue;
+        };
+        let (view_pane, view_session, view) = finalize_removed_handle(
+            state,
+            streams,
+            persistence,
+            handle,
+            ExternalAgentStatus::Cancelled,
+            None,
+        );
+        crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
+        crate::app::update::request_external_cards_refresh(state, view_pane);
+        changed = true;
+    }
+
+    changed
+}
+
+/// 结算并回收已摘除的外部运行句柄：取消审批、唤醒等待器、落库终态、后台关进程组。
+pub(crate) fn finalize_removed_handle(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    mut handle: ExternalRunHandle,
+    final_status: ExternalAgentStatus,
+    error_message: Option<String>,
+) -> (PaneId, String, ExternalAgentRunView) {
+    permission::cancel_approvals_for_agent(state, streams, handle.parent_pane, &handle.agent_id);
+    elicitation::cancel_elicitations_for_agent(
+        state,
+        streams,
+        handle.parent_pane,
+        &handle.agent_id,
+    );
+    let completed_at = now_ms();
+    handle.status = final_status;
+    handle.live_activity = None;
+    handle.completed_at_ms = Some(completed_at);
+    handle.error_message = error_message.clone();
+    handle.waiting_interaction = None;
+    let _ = handle.interaction_paused.send_replace(false);
+    let _ = handle.done.send_replace(true);
+
+    let transcript_json =
+        serde_json::to_string(&handle.transcript).unwrap_or_else(|_| "[]".to_string());
+    if let Some(database) = persistence.database() {
+        let _ = database.update_external_run_state(
+            &handle.workspace,
+            &handle.agent_id,
+            final_status.as_str(),
+            handle.last_report.as_deref(),
+            error_message.as_deref(),
+            Some(&transcript_json),
+            Some(completed_at),
+        );
+    }
+
+    let view = handle.to_run_view();
+    let pane = handle.parent_pane;
+    let parent_session = handle.parent_session;
+    let client = handle.client;
+    let acp_session_id = handle.acp_session_id;
+    tokio::spawn(async move {
+        client.shutdown(Some(&acp_session_id)).await;
+    });
+
+    (pane, parent_session, view)
+}
+
+fn format_process_exit_error(exit_code: Option<i32>, stderr_tail: Option<&str>) -> String {
+    let code_text = exit_code
+        .map(|c| format!("exited with status {c}"))
+        .unwrap_or_else(|| "terminated unexpectedly".to_string());
+    match stderr_tail.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(tail) => format!("external ACP process {code_text}: {tail}"),
+        None => format!("external ACP process {code_text}"),
+    }
+}
+
+fn clip_activity(text: &str) -> String {
+    let line = text.lines().next().unwrap_or(text).trim();
+    if line.chars().count() <= MAX_ACTIVITY_CHARS {
+        return line.to_string();
+    }
+    let clipped: String = line.chars().take(MAX_ACTIVITY_CHARS).collect();
+    format!("{clipped}...")
+}

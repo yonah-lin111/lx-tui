@@ -229,6 +229,25 @@ pub enum Effect {
         call_id: String,
         decision: crate::chat::sandbox::SandboxApprovalDecision,
     },
+    /// 提交一次外部 ACP 原生权限裁决：`option_id` 原样回传，`kind` 供事件层记账
+    /// （`allow_always` 写入会话白名单）。
+    AnswerExternalApproval {
+        key: crate::app::state::lx::RequestKey,
+        call_id: String,
+        option_id: String,
+        kind: String,
+    },
+    /// 提交一次外部 ACP `mode: "url"` 确认结果。
+    AnswerExternalUrl {
+        key: crate::app::state::lx::RequestKey,
+        call_id: String,
+        decision: crate::app::state::lx::ExternalUrlDecision,
+    },
+    /// 用户按 `Esc` 取消当前外部 ACP 提问（只取消该外部 elicitation，不打断主 Agent 轮次）。
+    CancelExternalAsk {
+        key: crate::app::state::lx::RequestKey,
+        call_id: String,
+    },
     /// Committing 阶段取消：等 DB ack 后直接落 interrupted、不发 HTTP。
     CancelChatCommit {
         pane: crate::tiling::PaneId,
@@ -291,6 +310,31 @@ pub enum Effect {
     },
     /// 停止当前会话全部受管后台进程（停止面板的 `Stop all shells`）。
     StopAllSessionProcesses { pane: crate::tiling::PaneId },
+    /// 加载父会话的外部 ACP Agent 记录（打开 `TaskTab::External` / 会话恢复）。
+    LoadExternalAgents {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+    },
+    /// 用户主动停止外部 ACP Agent（停止面板 / `TaskTab::External` 按 `^d`）。
+    /// `agent_id` 为 `None` 时停止该会话全部运行中外部实例。
+    StopExternalAgents {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        agent_id: Option<String>,
+    },
+    /// 会话/窗格生命周期清理：取消并终止外部 ACP Agent 进程组（`/new`、关窗格、切入口、删会话）。
+    CancelExternalAgents {
+        pane: Option<crate::tiling::PaneId>,
+        session_id: String,
+        agent_id: Option<String>,
+    },
+    /// 模型选择器：切换指定外部实例的 ACP 会话模型（`session/set_config_option`）。
+    SetExternalAgentModel {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        agent_id: String,
+        model: String,
+    },
     /// 父轮次结束后尝试把未投递报告合并成自动轮；用户输入优先。
     DrainSubagentReports { pane: crate::tiling::PaneId },
     /// Agents 面板 `/report`：对空闲子 agent 做一次独立总结（不落消息），正文填入主输入框。

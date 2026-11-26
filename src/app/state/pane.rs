@@ -288,6 +288,8 @@ impl Pane {
             .set_mention_mcp_servers(source.lx.mention_mcp_servers().to_vec());
         self.lx
             .set_mention_subagent_roles(source.lx.mention_subagent_roles().to_vec());
+        self.lx
+            .set_mention_external_catalog(source.lx.mention_external_catalog());
     }
 }
 

@@ -9,6 +9,7 @@ mod detail_commands;
 mod detail_history;
 mod fork;
 mod history;
+mod hybrid;
 mod model_switch;
 mod permission;
 mod process_cards;
@@ -513,23 +514,45 @@ fn interrupted_partial_stays_visible_but_new_turn_can_start() {
 
 #[test]
 fn non_native_entry_rejects_send_with_feedback() {
-    let mut state = ready_state("问");
-    let pane = focus_pane(&state);
-    state.pane_mut_anywhere(pane).unwrap().lx.entry = crate::app::state::LxEntry::Hybrid;
-    assert!(try_send(&mut state, pane), "有反馈");
+    use crate::app::effects::Effect;
+    use crate::app::state::LxEntry;
+
+    // Hybrid 允许本地发送；Automation（未连接）与 AiWeb 不走本地 BeginChatTurn。
+    let mut hybrid_state = ready_state("问");
+    let hybrid_pane = focus_pane(&hybrid_state);
+    hybrid_state
+        .pane_mut_anywhere(hybrid_pane)
+        .unwrap()
+        .lx
+        .entry = LxEntry::Hybrid;
+    assert!(try_send(&mut hybrid_state, hybrid_pane));
     assert!(
-        state
-            .pane_anywhere(pane)
-            .is_some_and(|target| target.lx.toast.is_some()),
-        "显示不可用提示（lx 窗格内）"
-    );
-    assert!(state.toast.is_none(), "lx 反馈不得占用全局 toast");
-    assert!(
-        state
+        hybrid_state
             .effects
             .iter()
-            .all(|effect| !matches!(effect, crate::app::effects::Effect::BeginChatTurn { .. }))
+            .any(|e| matches!(e, Effect::BeginChatTurn { .. }))
     );
+
+    for entry in [LxEntry::Automation, LxEntry::AiWeb] {
+        let mut state = ready_state("问");
+        let pane = focus_pane(&state);
+        state.pane_mut_anywhere(pane).unwrap().lx.entry = entry;
+        assert!(try_send(&mut state, pane), "有反馈");
+        if entry == LxEntry::Automation {
+            assert!(
+                state
+                    .pane_anywhere(pane)
+                    .is_some_and(|t| t.lx.toast.is_some())
+            );
+            assert!(state.toast.is_none());
+        }
+        assert!(
+            state
+                .effects
+                .iter()
+                .all(|e| !matches!(e, Effect::BeginChatTurn { .. }))
+        );
+    }
 }
 
 #[test]

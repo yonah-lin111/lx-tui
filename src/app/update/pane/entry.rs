@@ -9,6 +9,12 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
     let crossing = state
         .pane_anywhere(id)
         .is_some_and(|pane| pane.lx.entry != entry);
+    let was_hybrid = state
+        .pane_anywhere(id)
+        .is_some_and(|pane| pane.lx.entry.is_hybrid());
+    let old_session = state
+        .pane_anywhere(id)
+        .and_then(|pane| pane.lx.chat.session_id.clone());
     let was_remote = state.pane_anywhere(id).is_some_and(|pane| {
         matches!(
             pane.lx.entry,
@@ -57,10 +63,11 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
         pane.lx.paste_cancel();
         if crossing {
             pane.lx.slash = None;
-            pane.lx.ask = None;
+            pane.lx.clear_all_asks();
             pane.lx.approvals.clear();
             pane.lx.chat.reset_session_view();
             pane.lx.clear_agents();
+            pane.lx.clear_external_agents();
             pane.lx.compact.reset();
             pane.lx.model_switch.reset();
             pane.lx.reset_session_sandbox_state();
@@ -77,6 +84,17 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
             }
         }
         pane.lx.entry = entry;
+        if !entry.is_hybrid() {
+            if pane.lx.mention_tab() == crate::app::prompt::MentionTab::External {
+                pane.lx
+                    .mention_force_tab(crate::app::prompt::MentionTab::Files);
+            }
+            if let Some(task) = pane.lx.task.as_mut()
+                && task.tab == crate::app::state::TaskTab::External
+            {
+                task.select_tab(crate::app::state::TaskTab::Processes);
+            }
+        }
         match entry {
             crate::app::state::LxEntry::AiWeb => {
                 pane.lx
@@ -100,6 +118,18 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
             }
             _ => {}
         }
+    }
+    if crossing
+        && was_hybrid
+        && let Some(session_id) = old_session
+    {
+        state
+            .effects
+            .push(crate::app::effects::Effect::CancelExternalAgents {
+                pane: Some(id),
+                session_id,
+                agent_id: None,
+            });
     }
     if entry == crate::app::state::LxEntry::Automation && state.openclaw_config.enabled {
         // 关闭 background_connect 时主机此前停在未初始化(NotConfigured)或休眠(Disabled)，
@@ -179,7 +209,7 @@ pub fn set_openclaw_target(state: &mut AppState, pane: PaneId, gateway_id: &str,
         target.lx.openclaw.active_run_id = None;
         target.lx.compact.reset();
         target.lx.clear_rewind();
-        target.lx.ask = None;
+        target.lx.clear_all_asks();
         target.lx.approvals.clear();
     }
     if state.openclaw.is_connected_for(&gw) {
@@ -223,6 +253,7 @@ pub fn set_ai_web_site(state: &mut AppState, id: PaneId, site: crate::app::state
         pane.lx.ai_web_site = site;
         pane.lx.chat.reset_session_view();
         pane.lx.clear_agents();
+        pane.lx.clear_external_agents();
         pane.lx.compact.reset();
         pane.lx.model_switch.reset();
         pane.lx.reset_session_sandbox_state();

@@ -72,6 +72,7 @@ impl Lx {
             return;
         }
         self.sync_mention_subagent_runs();
+        self.sync_mention_external_runs();
         let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
         if edited {
             self.mention.unsuppress();
@@ -170,6 +171,21 @@ impl Lx {
         self.mention.set_subagent_roles(roles, &masked, self.cursor);
     }
 
+    /// 当前外部 ACP Agent 目录快照；分割窗格时复制给新窗格。
+    pub fn mention_external_catalog(&self) -> Vec<crate::chat::hybrid::ExternalAgentCatalogEntry> {
+        self.mention.external_catalog().to_vec()
+    }
+
+    /// 写入外部 ACP Agent 目录快照；由事件层调用以保持 `app/` 无 IO。
+    pub fn set_mention_external_catalog(
+        &mut self,
+        catalog: Vec<crate::chat::hybrid::ExternalAgentCatalogEntry>,
+    ) {
+        let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
+        self.mention
+            .set_external_catalog(catalog, &masked, self.cursor);
+    }
+
     /// 切换 `@` 面板是否使用 OpenClaw 隔离目录（`Automation` 入口专用）。
     pub fn set_openclaw_mention_active(&mut self, active: bool) {
         let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
@@ -218,6 +234,23 @@ impl Lx {
         let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
         self.mention
             .sync_subagent_runs(active_runs, &masked, self.cursor)
+    }
+
+    /// 从 `self.external_agents.runs` 提取当前会话活跃（`running` / `idle`）的外部 Agent，
+    /// 同步至 `@` 提及面板；内容变化时自动重算面板。
+    pub fn sync_mention_external_runs(&mut self) -> bool {
+        if self.mention_minimal || !self.entry.is_hybrid() || self.mention_runs_external {
+            return false;
+        }
+        // 目录条目的模型缓存来自本会话所有运行（含已结束）；候选列表仍只展示活跃实例。
+        let runs: Vec<_> = self
+            .external_agents
+            .runs
+            .iter()
+            .map(crate::app::state::ExternalAgentRunView::to_mention_entry)
+            .collect();
+        let masked = crate::app::paste::mask_pasted_text(&self.input).into_owned();
+        self.mention.sync_external_runs(runs, &masked, self.cursor)
     }
 
     /// 同步 `@` 提及扫描根；根变化时作废旧候选并重算面板；返回根是否变化。
@@ -377,12 +410,36 @@ impl Lx {
     ///
     /// 在 `AI Web` 模式下不允许发送文件夹，确认目录条目时自动转为进入该目录挑选文件。
     pub fn mention_confirm(&mut self) -> bool {
+        if self.mention.external_models_open() {
+            let Some((range, insertion, switch)) =
+                self.mention.confirm_external_model(self.input.len())
+            else {
+                return true;
+            };
+            self.snapshot();
+            self.input.replace_range(range.clone(), &insertion);
+            self.cursor = range.start + insertion.len();
+            self.pending_external_model = switch;
+            self.panel = None;
+            self.scroll_cursor_into_view();
+            return true;
+        }
         if self.entry == super::LxEntry::AiWeb && self.mention.active_is_directory() {
             return self.mention_enter_folder();
         }
-        let plain = self.mention_minimal;
-        let Some((range, insertion)) = self.mention.confirm(self.input.len(), plain) else {
+        if let Some(name) = self.mention.selected_unavailable_external_name() {
+            self.toast = Some(crate::app::toast::Toast::new(
+                crate::app::toast::ToastKind::Warning,
+                crate::ui::text::lx_external_not_installed_hint(&name),
+                None,
+                std::time::Instant::now(),
+            ));
             return false;
+        }
+        let plain = self.mention_minimal;
+        let opened_models = !self.mention.external_models_open();
+        let Some((range, insertion)) = self.mention.confirm(self.input.len(), plain) else {
+            return opened_models && self.mention.external_models_open();
         };
         self.snapshot();
         self.input.replace_range(range.clone(), &insertion);
@@ -422,17 +479,29 @@ impl Lx {
     }
 
     /// 提及面板当前活跃 Tab。
+    /// `@` External 二级模型面板：追加过滤字符；返回是否消费。
+    pub fn mention_model_insert_char(&mut self, ch: char) -> bool {
+        self.mention.external_model_insert_char(ch)
+    }
+
+    /// `@` External 二级模型面板：删除过滤词末尾字符；返回是否消费。
+    pub fn mention_model_backspace(&mut self) -> bool {
+        self.mention.external_model_backspace()
+    }
+
     pub fn mention_tab(&self) -> crate::app::prompt::MentionTab {
         self.mention.tab()
     }
 
-    /// `@` 面板可用 Tab 集合：AI Web 仅 Files；Agents 追问与 Automation 不含 Subagents（4 项）；Native/Hybrid 5 项。
+    /// `@` 面板可用 Tab 集合：AI Web 仅 Files；Agents 追问与 Automation 4 项；Native 5 项；Hybrid 6 项。
     pub fn mention_tabs(&self) -> &'static [crate::app::prompt::MentionTab] {
         use crate::app::prompt::MentionTab;
         if self.entry == super::LxEntry::AiWeb {
             &[MentionTab::Files]
         } else if self.mention_minimal || self.entry == super::LxEntry::Automation {
             &MentionTab::PROMPT_ALL
+        } else if self.entry.is_hybrid() {
+            &MentionTab::HYBRID_ALL
         } else {
             &MentionTab::ALL
         }
@@ -441,6 +510,7 @@ impl Lx {
     /// 提及面板切换 Tab：在可用集合内循环；面板不可见返回 false。
     pub fn mention_switch_tab(&mut self, delta: isize) -> bool {
         self.sync_mention_subagent_runs();
+        self.sync_mention_external_runs();
         let tabs = self.mention_tabs();
         self.mention
             .switch_tab(delta, &self.input, self.cursor, tabs)
@@ -449,6 +519,7 @@ impl Lx {
     /// 提及面板直接设置 Tab；不在可用集合内返回 false。
     pub fn mention_set_tab(&mut self, tab: crate::app::prompt::MentionTab) -> bool {
         self.sync_mention_subagent_runs();
+        self.sync_mention_external_runs();
         let tabs = self.mention_tabs();
         self.mention.set_tab(tab, &self.input, self.cursor, tabs)
     }
@@ -456,6 +527,7 @@ impl Lx {
     /// 无视可见性守卫，强制将提及面板 Tab 归位。
     pub fn mention_force_tab(&mut self, tab: crate::app::prompt::MentionTab) {
         self.sync_mention_subagent_runs();
+        self.sync_mention_external_runs();
         self.mention.force_tab(tab);
     }
 

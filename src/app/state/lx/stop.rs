@@ -7,12 +7,14 @@ use super::slash::PanelWindow;
 /// 停止面板的动作（顺序固定，默认第一项）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopAction {
-    /// 主轮 + 全部 subagent + 全部 shell/后台进程。
+    /// 主轮 + 全部 subagent + 全部外部 ACP agent + 全部 shell/后台进程。
     All,
     /// 只停主轮。
     Main,
     /// 只停当前会话树全部 subagent。
     Subagents,
+    /// 只停当前会话全部外部 ACP agent。
+    ExternalAgents,
     /// 只停用户 shell 与受管后台进程。
     Shells,
     Cancel,
@@ -20,10 +22,11 @@ pub enum StopAction {
 
 impl StopAction {
     /// 面板顺序：`Stop all` 默认高亮。
-    pub const ALL: [StopAction; 5] = [
+    pub const ALL: [StopAction; 6] = [
         StopAction::All,
         StopAction::Main,
         StopAction::Subagents,
+        StopAction::ExternalAgents,
         StopAction::Shells,
         StopAction::Cancel,
     ];
@@ -36,6 +39,8 @@ pub struct StopAvailability {
     pub main: bool,
     /// 可停止 subagent 数（运行中或有排队输入）。
     pub subagents: usize,
+    /// 运行中的外部 ACP agent 数。
+    pub external_agents: usize,
     /// 是否有用户 `!` shell 在跑（含尚未拿到进程 ID 的 pending）。
     pub shells: usize,
     /// 受管后台进程数（`exec_command` 等的运行实例）。
@@ -53,6 +58,7 @@ impl StopAvailability {
                     | super::chat::RequestState::Committing { .. }
             ),
             subagents: lx.agents.stoppable_count(),
+            external_agents: lx.external_agents.running_count(),
             shells: usize::from(lx.chat.has_running_shell()),
             processes: lx.background_tasks,
         }
@@ -60,7 +66,11 @@ impl StopAvailability {
 
     /// 是否存在任何可停止工作。
     pub fn any(&self) -> bool {
-        self.main || self.subagents > 0 || self.shells > 0 || self.processes > 0
+        self.main
+            || self.subagents > 0
+            || self.external_agents > 0
+            || self.shells > 0
+            || self.processes > 0
     }
 
     /// 动作当前是否可选。
@@ -69,6 +79,7 @@ impl StopAvailability {
             StopAction::All => self.any(),
             StopAction::Main => self.main,
             StopAction::Subagents => self.subagents > 0,
+            StopAction::ExternalAgents => self.external_agents > 0,
             StopAction::Shells => self.shells > 0 || self.processes > 0,
             StopAction::Cancel => true,
         }

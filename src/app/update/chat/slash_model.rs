@@ -317,10 +317,10 @@ pub fn apply_models_changed(
         for pane in state.all_pane_ids() {
             let current = state
                 .pane_anywhere(pane)
-                .filter(|target| target.lx.entry == LxEntry::Native)
+                .filter(|target| target.lx.entry.uses_local_chat())
                 .and_then(|target| target.lx.chat.effective_selection(&state.models));
             if let Some(target) = state.pane_mut_anywhere(pane)
-                && target.lx.entry == LxEntry::Native
+                && target.lx.entry.uses_local_chat()
                 && let Some(SlashPanel::Model(picker)) = target.lx.slash.as_mut()
             {
                 cleaned |= picker.sync_models(settings, current.as_ref());

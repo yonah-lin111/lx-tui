@@ -87,6 +87,7 @@ fn wheel_lx_selection(
     let moved = if has_task {
         update::resolve_task_output_visible(state, rects);
         update::resolve_task_agents_visible(state, rects, cache);
+        update::resolve_task_external_visible(state, rects, cache);
         update::resolve_task_btw_visible(state, rects, cache);
         let tab = state
             .pane_anywhere(pane)
@@ -95,6 +96,9 @@ fn wheel_lx_selection(
         match tab {
             Some(crate::app::state::TaskTab::Agents) => {
                 update::scroll_agents_detail(state, pane, step)
+            }
+            Some(crate::app::state::TaskTab::External) => {
+                super::autoscroll::scroll_external_detail_clamped(state, pane, inner, step, cache)
             }
             Some(crate::app::state::TaskTab::Btw) => update::scroll_btw_detail(state, pane, step),
             _ => update::scroll_task_output(state, pane, step),
@@ -722,6 +726,7 @@ pub(crate) fn handle_mouse_wheel(
             {
                 update::resolve_task_output_visible(state, rects);
                 update::resolve_task_agents_visible(state, rects, cache);
+                update::resolve_task_external_visible(state, rects, cache);
                 update::resolve_task_btw_visible(state, rects, cache);
                 let tab = state
                     .pane_anywhere(pane)
@@ -731,6 +736,11 @@ pub(crate) fn handle_mouse_wheel(
                 let changed = match tab {
                     Some(crate::app::state::TaskTab::Agents) => {
                         update::scroll_agents_detail(state, pane, delta)
+                    }
+                    Some(crate::app::state::TaskTab::External) => {
+                        super::autoscroll::scroll_external_detail_clamped(
+                            state, pane, inner, delta, cache,
+                        )
                     }
                     Some(crate::app::state::TaskTab::Btw) => {
                         update::scroll_btw_detail(state, pane, delta)
@@ -749,6 +759,9 @@ pub(crate) fn handle_mouse_wheel(
             if let Some(delta) = vertical_wheel_delta(mouse.kind)
                 && let Some(rects) = state
                     .pane_anywhere(pane)
+                    // `TaskTab::External` 有挂起审批或提问时底部列表已被就地接管：
+                    // 滚轮不得滚动看不见的后台列表（由下方弹窗分支或兜底消费）。
+                    .filter(|target| !ui::main_content::lx::external_popup_active(&target.lx))
                     .and_then(|target| ui::main_content::lx::task_rects(inner, &target.lx))
                 && (rects.list.y..rects.list.bottom()).contains(&mouse.row)
                 && (inner.x..inner.right()).contains(&mouse.column)
@@ -761,7 +774,11 @@ pub(crate) fn handle_mouse_wheel(
                             target.lx.btw_editing(),
                             target.lx.agents_editing(),
                             target.lx.task.as_ref().is_some_and(|page| {
-                                page.tab != crate::app::state::TaskTab::Processes
+                                matches!(
+                                    page.tab,
+                                    crate::app::state::TaskTab::Agents
+                                        | crate::app::state::TaskTab::Btw
+                                )
                             }),
                         )
                     })
@@ -785,14 +802,12 @@ pub(crate) fn handle_mouse_wheel(
                 return;
             }
             // `ask` 面板：预览区只滚预览、选项区只滚列表视口（**不动高亮**）。
-            // 后台任务页可见时面板不可见，滚轮必须留给任务列表。
+            // 面板在主对话页与 `TaskTab::External` 页均就地渲染；`ask_wheel_zone`
+            // 按 `ask_rect` 判定，`Processes` / `Agents` / `Btw` 页自然拿不到分区。
             if let Some(direction) = vertical_wheel_direction(mouse.kind)
                 && let Some((zone, window)) = state
                     .pane_anywhere(pane)
-                    .filter(|target| {
-                        target.lx.task.is_none()
-                            && !ui::main_content::lx::approval_visible(&target.lx)
-                    })
+                    .filter(|target| !ui::main_content::lx::approval_visible(&target.lx))
                     .and_then(|target| {
                         let zone = ui::main_content::lx::ask_wheel_zone(
                             inner,
