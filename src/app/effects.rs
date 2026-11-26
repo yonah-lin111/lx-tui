@@ -335,6 +335,12 @@ pub enum Effect {
         agent_id: String,
         model: String,
     },
+    /// 模型选择器：更新并持久化指定外部 provider 在 lx 侧的默认模型（`config/hybrid.json`）。
+    SetExternalDefaultModel {
+        pane: crate::tiling::PaneId,
+        provider: String,
+        model: String,
+    },
     /// 父轮次结束后尝试把未投递报告合并成自动轮；用户输入优先。
     DrainSubagentReports { pane: crate::tiling::PaneId },
     /// Agents 面板 `/report`：对空闲子 agent 做一次独立总结（不落消息），正文填入主输入框。

@@ -97,42 +97,62 @@ pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
     drain_pending_external_model(state);
 }
 
-/// 排空 `@` External 二级模型选择产生的实时切换请求。
+/// 排空 `@` External 二级模型选择产生的切换或默认模型保存请求。
 pub(crate) fn drain_pending_external_model(state: &mut AppState) {
     let pane = state.active_tab().layout.focus();
-    let Some((agent_id, model)) = state
-        .pane_anywhere(pane)
-        .and_then(|pane| pane.lx.pending_external_model.clone())
+    let Some(action) = state
+        .pane_mut_anywhere(pane)
+        .and_then(|pane| pane.lx.pending_external_model.take())
     else {
         return;
     };
-    let Some(session_id) = state
-        .pane_anywhere(pane)
-        .and_then(|pane| pane.lx.chat.session_id.clone())
-    else {
-        return;
-    };
-    if let Some(pane) = state.pane_mut_anywhere(pane) {
-        pane.lx.pending_external_model = None;
+    match action {
+        crate::app::state::ExternalModelAction::SwitchActiveRun { agent_id, model } => {
+            let Some(session_id) = state
+                .pane_anywhere(pane)
+                .and_then(|pane| pane.lx.chat.session_id.clone())
+            else {
+                return;
+            };
+            state
+                .effects
+                .push(crate::app::effects::Effect::SetExternalAgentModel {
+                    pane,
+                    session_id,
+                    agent_id,
+                    model: model.clone(),
+                });
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                crate::app::toast::Toast::new(
+                    crate::app::toast::ToastKind::Default,
+                    format!("Switching model to {model}"),
+                    Some(pane),
+                    std::time::Instant::now(),
+                ),
+            );
+        }
+        crate::app::state::ExternalModelAction::SetCatalogDefault { provider, model } => {
+            state
+                .effects
+                .push(crate::app::effects::Effect::SetExternalDefaultModel {
+                    pane,
+                    provider: provider.clone(),
+                    model: model.clone(),
+                });
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                crate::app::toast::Toast::new(
+                    crate::app::toast::ToastKind::Default,
+                    format!("Default model for {provider}: {model}"),
+                    Some(pane),
+                    std::time::Instant::now(),
+                ),
+            );
+        }
     }
-    state
-        .effects
-        .push(crate::app::effects::Effect::SetExternalAgentModel {
-            pane,
-            session_id,
-            agent_id,
-            model: model.clone(),
-        });
-    crate::app::update::show_lx_toast(
-        state,
-        pane,
-        crate::app::toast::Toast::new(
-            crate::app::toast::ToastKind::Default,
-            format!("Switching model to {model}"),
-            Some(pane),
-            std::time::Instant::now(),
-        ),
-    );
 }
 
 fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {

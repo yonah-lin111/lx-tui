@@ -74,7 +74,7 @@ pub use hybrid::{
 };
 pub use mcp::{McpCatalogEntry, McpPanel, McpPanelEntry, McpRuntimeState, McpServerState};
 pub use mention::{
-    ExternalMentionCandidate, LxMention, LxMentionView, SubagentMentionItem,
+    ExternalMentionCandidate, ExternalModelAction, LxMention, LxMentionView, SubagentMentionItem,
     SubagentRunMentionEntry,
 };
 pub use model_switch::{LxModelSwitch, ModelSwitchNoticeView};
@@ -231,8 +231,8 @@ pub struct Lx {
     pub agents: AgentsState,
     /// 本窗格会话管理的外部 ACP Agent 运行视图（仅 Hybrid 会话使用）。
     pub external_agents: ExternalAgentsState,
-    /// `@` External 二级模型选择后待派发的实时切换 `(agent_id, model)`。
-    pub pending_external_model: Option<(String, String)>,
+    /// `@` External 二级模型选择后待派发的动作（实时切换实例模型或保存目录默认模型）。
+    pub pending_external_model: Option<ExternalModelAction>,
     /// 最新轮次撤销：待命、目标选择、动作面板与执行中。
     pub rewind: LxRewind,
     /// 详情（Agents / BTW）撤销的待确认计划与执行中状态。

@@ -22,8 +22,17 @@ pub use external::{
 };
 pub use subagent::{SubagentMentionItem, SubagentRunMentionEntry};
 
-/// 二级模型确认结果：替换区间、插入引用与实时切换 `(agent_id, model)`。
-pub type ExternalModelConfirm = (Range<usize>, String, Option<(String, String)>);
+/// `@` External 二级模型选择确认后的副作用动作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExternalModelAction {
+    /// 活跃外部实例实时切换模型（发送 ACP `session/set_config_option`）。
+    SwitchActiveRun { agent_id: String, model: String },
+    /// 目录条目更新 lx 侧默认模型（持久化到 `hybrid.json` 并同步所有窗格目录）。
+    SetCatalogDefault { provider: String, model: String },
+}
+
+/// 二级模型确认结果：替换区间、插入引用与后续动作。
+pub type ExternalModelConfirm = (Range<usize>, String, Option<ExternalModelAction>);
 
 /// 提及面板可用视图：无触发/无根、扫描中、无匹配或候选列表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -5,7 +5,7 @@ use crate::app::state::lx::slash::PanelWindow;
 use crate::chat::hybrid::AcpModelOption;
 
 use super::super::mention::ExternalModelPickerState;
-use super::{ExternalMentionCandidate, ExternalModelConfirm, LxMention};
+use super::{ExternalMentionCandidate, ExternalModelAction, ExternalModelConfirm, LxMention};
 
 impl LxMention {
     /// 二级模型选择器是否打开。
@@ -42,18 +42,49 @@ impl LxMention {
             return false;
         };
         let (agent_id, provider, current, options) = match candidate {
-            ExternalMentionCandidate::ActiveRun(run) => (
-                Some(run.agent_id.clone()),
-                run.provider.clone(),
-                run.model.clone(),
-                run.available_models.clone(),
-            ),
+            ExternalMentionCandidate::ActiveRun(run) => {
+                let catalog_entry = self
+                    .external_catalog
+                    .iter()
+                    .find(|entry| entry.id.eq_ignore_ascii_case(&run.provider));
+                let mut options = run.available_models.clone();
+                if options.is_empty()
+                    && let Some(entry) = catalog_entry
+                {
+                    options = entry.available_models.clone();
+                }
+                let current = run
+                    .model
+                    .clone()
+                    .or_else(|| catalog_entry.and_then(|entry| entry.default_model.clone()));
+                if let Some(cur) = current.as_deref()
+                    && !options.iter().any(|option| option.value == cur)
+                {
+                    options.insert(
+                        0,
+                        AcpModelOption {
+                            value: cur.to_string(),
+                            name: cur.to_string(),
+                            description: Some("default".to_string()),
+                        },
+                    );
+                }
+                (
+                    Some(run.agent_id.clone()),
+                    run.provider.clone(),
+                    current,
+                    options,
+                )
+            }
             ExternalMentionCandidate::Catalog(entry) => {
-                let mut options: Vec<AcpModelOption> = Vec::new();
+                if !entry.installed {
+                    return false;
+                }
+                let mut options = entry.available_models.clone();
                 for run in self
                     .external_runs
                     .iter()
-                    .filter(|run| run.provider == entry.id)
+                    .filter(|run| run.provider.eq_ignore_ascii_case(&entry.id))
                 {
                     for option in &run.available_models {
                         if !options
@@ -64,7 +95,19 @@ impl LxMention {
                         }
                     }
                 }
-                (None, entry.id.clone(), None, options)
+                if let Some(default_model) = entry.default_model.as_deref()
+                    && !options.iter().any(|option| option.value == default_model)
+                {
+                    options.insert(
+                        0,
+                        AcpModelOption {
+                            value: default_model.to_string(),
+                            name: default_model.to_string(),
+                            description: Some("default".to_string()),
+                        },
+                    );
+                }
+                (None, entry.id.clone(), entry.default_model.clone(), options)
             }
         };
         if options.is_empty() {
@@ -117,18 +160,34 @@ impl LxMention {
         let picker = self.external_models.as_ref()?;
         let option = picker.selected()?;
         let range = trigger.from..trigger.to;
-        let (insertion, switch) = match &picker.agent_id {
+        let (insertion, action, catalog_update) = match &picker.agent_id {
             Some(agent_id) => (
                 format!("@[refer-external]({}:{}) ", agent_id, picker.provider),
-                Some((agent_id.clone(), option.value.clone())),
+                Some(ExternalModelAction::SwitchActiveRun {
+                    agent_id: agent_id.clone(),
+                    model: option.value.clone(),
+                }),
+                None,
             ),
             None => (
                 format!("@[refer-external]({}:{}) ", picker.provider, option.value),
-                None,
+                Some(ExternalModelAction::SetCatalogDefault {
+                    provider: picker.provider.clone(),
+                    model: option.value.clone(),
+                }),
+                Some((picker.provider.clone(), option.value.clone())),
             ),
         };
+        if let Some((provider, model)) = catalog_update
+            && let Some(entry) = self
+                .external_catalog
+                .iter_mut()
+                .find(|entry| entry.id.eq_ignore_ascii_case(&provider))
+        {
+            entry.default_model = Some(model);
+        }
         self.reset_session();
         self.suppressed = true;
-        Some((range, insertion, switch))
+        Some((range, insertion, action))
     }
 }

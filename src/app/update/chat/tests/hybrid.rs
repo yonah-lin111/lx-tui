@@ -756,6 +756,81 @@ fn mention_external_catalog_model_writes_model_into_reference() {
         effect,
         crate::app::effects::Effect::SetExternalAgentModel { .. }
     )));
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::SetExternalDefaultModel { provider, model, .. }
+            if provider == "opencode" && model == "provider/model-a"
+    )));
+}
+
+#[test]
+fn mention_external_catalog_without_active_runs_opens_picker_highlights_default_and_saves_on_home() {
+    let (mut state, pane) = hybrid_state("");
+    {
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        let mut entry = catalog_entry("opencode", "OpenCode", true);
+        entry.default_model = Some("opencode-go/deepseek-v4.1-flash#medium".into());
+        entry.available_models = vec![
+            crate::chat::hybrid::AcpModelOption {
+                value: "openai/gpt-5".into(),
+                name: "openai/gpt-5".into(),
+                description: None,
+            },
+            crate::chat::hybrid::AcpModelOption {
+                value: "opencode-go/deepseek-v4.1-flash#medium".into(),
+                name: "opencode-go/deepseek-v4.1-flash#medium".into(),
+                description: None,
+            },
+        ];
+        target.lx.set_mention_external_catalog(vec![entry]);
+        // 确认处于首页（无 session_id、无活跃外部实例）。
+        assert!(target.lx.chat.session_id.is_none());
+        assert!(target.lx.external_agents.runs.is_empty());
+    }
+
+    apply_lx_input(&mut state, LxInput::Char('@'));
+    // Files -> refDir -> Skills -> MCP -> Subagents -> External（向左 1 步直达 External）。
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.mention_tab(),
+        crate::app::prompt::MentionTab::External
+    );
+
+    // 零活跃实例下按 Enter 仍应正常展开二级模型面板，并默认高亮 default_model。
+    apply_lx_input(&mut state, LxInput::Enter);
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        let picker = lx
+            .mention()
+            .external_model_picker()
+            .expect("catalog picker must open without active runs");
+        assert_eq!(
+            picker.current.as_deref(),
+            Some("opencode-go/deepseek-v4.1-flash#medium")
+        );
+        assert_eq!(
+            picker.selected().map(|opt| opt.value.as_str()),
+            Some("opencode-go/deepseek-v4.1-flash#medium")
+        );
+    }
+
+    // 过滤并选择 openai/gpt-5：写回引用、更新内存目录默认模型、派发持久化 Effect。
+    for ch in "gpt-5".chars() {
+        apply_lx_input(&mut state, LxInput::Char(ch));
+    }
+    apply_lx_input(&mut state, LxInput::Enter);
+
+    let lx = &state.pane_anywhere(pane).unwrap().lx;
+    assert_eq!(lx.input, "@[refer-external](opencode:openai/gpt-5) ");
+    assert_eq!(
+        lx.mention_external_catalog()[0].default_model.as_deref(),
+        Some("openai/gpt-5")
+    );
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::SetExternalDefaultModel { provider, model, .. }
+            if provider == "opencode" && model == "openai/gpt-5"
+    )));
 }
 
 #[test]
