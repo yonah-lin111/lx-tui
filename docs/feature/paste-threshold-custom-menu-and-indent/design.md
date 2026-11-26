@@ -1,6 +1,6 @@
 # lx 与 Prompt 输入框粘贴行数阈值、自定义粘贴/选区右键菜单及折叠首行缩进对齐：设计方案
 
-> 状态：**已完成自动化验证与代码评审修复（位于独立 worktree 分支 `feat/paste-threshold-custom-menu-and-indent`），待用户确认是否合并**
+> 状态：**已完成并合并到 `dev`**（原开发分支 `feat/paste-threshold-custom-menu-and-indent` 与对应 worktree 已删除）
 >
 > 关联文档：
 > - 任务清单：`docs/feature/paste-threshold-custom-menu-and-indent/task.md`

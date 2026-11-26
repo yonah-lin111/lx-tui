@@ -1,6 +1,6 @@
 # lx 与 Prompt 输入框粘贴行数阈值、自定义粘贴/选区右键菜单及折叠首行缩进对齐：执行任务清单
 
-> 状态：**已完成自动化验证与代码评审修复（位于独立 worktree 分支 `feat/paste-threshold-custom-menu-and-indent`），待用户确认是否合并**
+> 状态：**已完成并合并到 `dev`**（原开发分支 `feat/paste-threshold-custom-menu-and-indent` 与对应 worktree 已删除）
 >
 > 关联文档：
 > - 设计方案：`docs/feature/paste-threshold-custom-menu-and-indent/design.md`
@@ -152,3 +152,4 @@
 - [x] 完成 `review.md` 全量评审（P0–P3 共 19 项发现）并逐项修复
 - [x] 运行全量 `cargo test --lib` 与 `cargo test --test web_assets`
 - [x] 核对单文件行数上限（生产代码与前端脚本 <= 1000 行，测试文件 <= 1500 行）与界面文案全英文约束。
+- [x] 合并到 `dev`（快进合并、无冲突），并删除开发分支与 worktree 及其隔离开发库。

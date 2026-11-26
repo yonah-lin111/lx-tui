@@ -1,6 +1,7 @@
 # 代码评审报告：粘贴行数阈值、自定义粘贴/选区右键菜单与缩进对齐
 
 > 评审范围：工作区分支 `feat/paste-threshold-custom-menu-and-indent`（对比基线 `dev`）
+> 结论：**全部 19 项发现均已修复，已合并到 `dev`（快进合并、无冲突）**
 > 关联文档：
 > - 设计方案：`docs/feature/paste-threshold-custom-menu-and-indent/design.md`
 > - 任务清单：`docs/feature/paste-threshold-custom-menu-and-indent/task.md`
