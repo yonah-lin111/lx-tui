@@ -531,14 +531,14 @@ fn long_text_paste_opens_panel_in_prompt_and_lx_and_up_key_does_not_trigger_hist
     // Seed prompt_history so we verify pressing Up in Lx paste panel never recalls history!
     state.prompt_history.record("previous history entry");
 
-    // 1. Prompt focus: pasting 4 lines (default threshold) opens text paste panel without modifying buffer yet.
+    // 1. Prompt focus: pasting 5 lines (default threshold) opens text paste panel without modifying buffer yet.
     state.set_focus(crate::app::state::FocusedContainer::Prompt);
-    let long_text = "first line\nsecond line\nthird line\nfourth line".to_string();
+    let long_text = "first line\nsecond line\nthird line\nfourth line\nfifth line".to_string();
     paste::handle_terminal_paste(&mut state, long_text.clone());
     assert!(state.prompt.text_paste_panel().is_some());
     assert_eq!(state.prompt.text(), "");
 
-    // Select second item (`Paste text`, index 1) and press Enter to insert `<pasted-text lines="4">...</pasted-text>`.
+    // Select second item (`Paste text`, index 1) and press Enter to insert `<pasted-text lines="5">...</pasted-text>`.
     let mut sessions = HashMap::new();
     let mut dirty = false;
     handle_terminal_event(
@@ -560,7 +560,7 @@ fn long_text_paste_opens_panel_in_prompt_and_lx_and_up_key_does_not_trigger_hist
         &mut dirty,
     );
     assert!(state.prompt.text_paste_panel().is_none());
-    assert!(state.prompt.text().starts_with("<pasted-text lines=\"4\">"));
+    assert!(state.prompt.text().starts_with("<pasted-text lines=\"5\">"));
 
     // 2. Lx focus: pasting 3 lines opens lx text paste panel (4 items: Raw, Text, Code, Log).
     // Pressing Up while panel is open MUST move panel highlight to index 3 (`Paste log`), NOT recall prompt_history!
@@ -588,14 +588,14 @@ fn long_text_paste_opens_panel_in_prompt_and_lx_and_up_key_does_not_trigger_hist
     update::apply_lx_input(&mut state, crate::app::actions::LxInput::Enter);
     let lx = &state.pane_anywhere(pane_id).unwrap().lx;
     assert!(lx.text_paste_panel().is_none());
-    assert!(lx.input.starts_with("<pasted-log lines=\"4\">"));
+    assert!(lx.input.starts_with("<pasted-log lines=\"5\">"));
 
     // 3. Selecting all in Prompt, pasting and confirming clears `AppState.selection`
     // so subsequent typing does not overwrite the newly inserted chip.
     state.set_focus(crate::app::state::FocusedContainer::Prompt);
     state.select_all_prompt();
     assert!(state.selection.is_some());
-    paste::handle_terminal_paste(&mut state, "replaced\nby\na\nchip".to_string());
+    paste::handle_terminal_paste(&mut state, "replaced\nby\na\nnew\nchip".to_string());
     update::select_paste(&mut state, 1); // Paste text
     assert!(
         state.selection.is_none(),
@@ -606,7 +606,7 @@ fn long_text_paste_opens_panel_in_prompt_and_lx_and_up_key_does_not_trigger_hist
         crate::app::actions::EditorCommand::InsertChar('Z'),
     );
     assert!(state.prompt.text().ends_with("Z"));
-    assert!(state.prompt.text().starts_with("<pasted-text lines=\"4\">"));
+    assert!(state.prompt.text().starts_with("<pasted-text lines=\"5\">"));
 }
 
 #[test]

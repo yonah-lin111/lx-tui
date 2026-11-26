@@ -5,8 +5,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-/// 触发文本粘贴面板的默认最小逻辑行数（1~3 行直接原文粘贴，4 行及以上弹出面板）。
-pub const DEFAULT_PASTE_LINE_THRESHOLD: usize = 4;
+/// 触发文本粘贴面板的默认最小逻辑行数（1~4 行直接原文粘贴，5 行及以上弹出面板）。
+pub const DEFAULT_PASTE_LINE_THRESHOLD: usize = 5;
 /// 粘贴行数阈值允许下限（1 表示任意非空文本粘贴均弹出面板）。
 pub const MIN_PASTE_LINE_THRESHOLD: usize = 1;
 /// 粘贴行数阈值允许上限。

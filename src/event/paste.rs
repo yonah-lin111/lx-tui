@@ -53,8 +53,13 @@ pub(super) fn handle_terminal_paste(state: &mut AppState, text: String) {
             return;
         }
     }
-    // 普通文本：粘贴后压制补全面板，避免紧跟的 Enter 把尾部当触发词替换成候选原文。
-    update::apply_pasted_text(state, text);
+    // 普通文本：多行粘贴按目标行首缩进（前导空格/列表标记宽）对齐后续行，
+    // 并压制补全面板避免紧跟的 Enter 把尾部当触发词替换成候选原文。
+    let insert_at = paste_anchor(state).range().0;
+    let masked = crate::app::paste::mask_pasted_text(state.prompt.text());
+    let indent = crate::app::prompt::wrap::paste_continuation_indent(&masked, insert_at);
+    let aligned = crate::app::prompt::wrap::indent_pasted_lines(&text, indent);
+    update::apply_pasted_text(state, aligned);
 }
 
 /// lx 输入框粘贴：整段是存在的路径集合时打开参照面板，长文本打开折叠粘贴面板，否则按普通文本插入。
@@ -131,7 +136,13 @@ pub(super) fn handle_lx_paste(state: &mut AppState, text: String) -> bool {
     }
     pane.lx.with_active_editor(|lx| {
         lx.end_history_browse();
-        lx.insert_str(&text);
+        let insert_at = lx
+            .text_selection_range()
+            .map_or(lx.cursor, |(start, _)| start);
+        let masked = crate::app::paste::mask_pasted_text(&lx.input);
+        let indent = crate::app::prompt::wrap::paste_continuation_indent(&masked, insert_at);
+        let aligned = crate::app::prompt::wrap::indent_pasted_lines(&text, indent);
+        lx.insert_str(&aligned);
     });
     true
 }
@@ -234,8 +245,11 @@ mod tests {
             assert_eq!(composer.input, "hello");
         }
 
-        // 达到默认 4 行阈值：粘贴提案必须打开在 BTW composer 上，而非主输入框。
-        assert!(handle_lx_paste(&mut state, "l1\nl2\nl3\nl4".to_string()));
+        // 达到默认 5 行阈值：粘贴提案必须打开在 BTW composer 上，而非主输入框。
+        assert!(handle_lx_paste(
+            &mut state,
+            "l1\nl2\nl3\nl4\nl5".to_string()
+        ));
         let target = state.pane_anywhere(pane).expect("pane");
         assert!(
             target
@@ -298,5 +312,46 @@ mod tests {
         let custom_action = lx_panel.actions[4].clone();
         assert!(target.lx.text_paste_confirm(custom_action));
         assert!(target.lx.input.contains("<pasted-sql lines=\"2\">"));
+    }
+
+    #[test]
+    fn multiline_paste_aligns_continuation_lines_to_list_and_space_indent() {
+        let mut state = AppState::demo_lx();
+
+        // 1. Prompt：在 `- text\n  - ` 后粘贴 `11111111\n  22222`（低于 5 行直接粘贴），
+        // 后续行自动补齐列表首行缩进（4 空格），保留原有 2 空格相对缩进 → 共 6 空格。
+        state.set_focus(crate::app::state::FocusedContainer::Prompt);
+        state.prompt.set_text("- text\n  - ");
+        handle_terminal_paste(&mut state, "11111111\n  22222".into());
+        assert!(state.prompt.text_paste_panel().is_none());
+        assert_eq!(state.prompt.text(), "- text\n  - 11111111\n      22222");
+
+        // 2. Prompt：达到 5 行弹出粘贴面板，选择 `Paste raw` 同样对齐列表缩进。
+        state.prompt.set_text("- text\n  - ");
+        handle_terminal_paste(&mut state, "l1\n  l2\nl3\n\nl5".into());
+        assert!(state.prompt.text_paste_panel().is_some());
+        assert!(
+            state
+                .prompt
+                .text_paste_confirm(crate::app::paste::TextPasteAction::Raw)
+        );
+        assert_eq!(
+            state.prompt.text(),
+            "- text\n  - l1\n      l2\n    l3\n\n    l5"
+        );
+
+        // 3. Lx：在 `- text\n  - ` 后直接粘贴 `11111111\n  22222`，效果完全一致。
+        state.set_focus(crate::app::state::FocusedContainer::Panes);
+        let pane = state.active_tab().layout.focus();
+        state
+            .pane_mut_anywhere(pane)
+            .expect("pane")
+            .lx
+            .insert_str("- text\n  - ");
+        assert!(handle_lx_paste(&mut state, "11111111\n  22222".into()));
+        assert_eq!(
+            state.pane_anywhere(pane).expect("pane").lx.input,
+            "- text\n  - 11111111\n      22222"
+        );
     }
 }

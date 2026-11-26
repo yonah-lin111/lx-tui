@@ -7,14 +7,17 @@ fn line_threshold_gates_candidate_detection() {
     assert!(text_paste_candidate("", 1).is_none());
     assert!(text_paste_candidate("   \n\t  ", 1).is_none());
 
-    // 默认阈值 4：1~3 行不触发面板，4 行触发。
-    assert!(text_paste_candidate("hello", 4).is_none());
-    assert!(text_paste_candidate("a\nb\nc", 4).is_none());
-    let four_lines = "\n  first\r\nsecond\rthird\nfourth  \n";
-    let cand = text_paste_candidate(four_lines, 4).expect("4 lines should trigger");
-    assert_eq!(cand.content, "first\nsecond\nthird\nfourth");
-    assert_eq!(cand.full_text, "\n  first\nsecond\nthird\nfourth  \n");
-    assert_eq!(cand.line_count, 4);
+    // 默认阈值 5：1~4 行不触发面板，5 行触发。
+    assert!(text_paste_candidate("hello", 5).is_none());
+    assert!(text_paste_candidate("a\nb\nc\nd", 5).is_none());
+    let five_lines = "\n  first\r\nsecond\rthird\nfourth\nfifth  \n";
+    let cand = text_paste_candidate(five_lines, 5).expect("5 lines should trigger");
+    assert_eq!(cand.content, "first\nsecond\nthird\nfourth\nfifth");
+    assert_eq!(
+        cand.full_text,
+        "\n  first\nsecond\nthird\nfourth\nfifth  \n"
+    );
+    assert_eq!(cand.line_count, 5);
     assert!(!cand.too_large);
 
     // 阈值为 1 时，单行非空文本也触发。

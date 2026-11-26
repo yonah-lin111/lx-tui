@@ -409,11 +409,11 @@ async fn paste_config_and_meta_roundtrip_and_validation() {
     let port = service.port();
     let token = service.token().to_string();
 
-    // 1. GET /api/state 返回默认阈值 4、空自定义项与 paste_meta（内置 3 项 + 调色板）。
+    // 1. GET /api/state 返回默认阈值 5、空自定义项与 paste_meta（内置 3 项 + 调色板）。
     let initial = request(port, &get(&format!("/api/state?token={token}"))).await;
     assert_eq!(status(&initial), 200, "{initial}");
     let initial_body = body(&initial);
-    assert!(initial_body.contains("\"paste_line_threshold\":4"));
+    assert!(initial_body.contains("\"paste_line_threshold\":5"));
     assert!(initial_body.contains("\"paste_custom_items\":[]"));
     assert!(initial_body.contains("\"paste_meta\":{"));
     assert!(initial_body.contains("\"builtins\":["));

@@ -165,3 +165,21 @@ fn line_base_indent_and_wrap_indented_segment_align_and_degrade_on_narrow_width(
         }]
     );
 }
+
+#[test]
+fn paste_continuation_indent_and_indent_pasted_lines_respect_list_spaces_and_fences() {
+    let list_buf = "- text\n  - ";
+    assert_eq!(paste_continuation_indent(list_buf, list_buf.len()), 4);
+    assert_eq!(
+        indent_pasted_lines("11111111\n  22222", 4),
+        "11111111\n      22222"
+    );
+    // 空行不补尾随空格。
+    assert_eq!(indent_pasted_lines("a\n\nb", 4), "a\n\n    b");
+    // 纯空格缩进行取前导空格宽。
+    let space_buf = "    ";
+    assert_eq!(paste_continuation_indent(space_buf, space_buf.len()), 4);
+    // 代码围栏内不改写缩进。
+    let fenced_buf = "```rust\n  - ";
+    assert_eq!(paste_continuation_indent(fenced_buf, fenced_buf.len()), 0);
+}

@@ -114,7 +114,14 @@ impl Prompt {
                 });
                 (self.paste_insertion(range.start, &[token]), shift)
             }
-            None => (panel.full_text, None),
+            None => {
+                let masked = mask_pasted_text(&self.text);
+                let indent = super::wrap::paste_continuation_indent(&masked, range.start);
+                (
+                    super::wrap::indent_pasted_lines(&panel.full_text, indent),
+                    None,
+                )
+            }
         };
         if !self.replace_at(range.start, range.end, &insertion) {
             return false;

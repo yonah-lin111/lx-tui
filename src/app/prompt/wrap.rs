@@ -195,6 +195,49 @@ pub(crate) fn wrap_indented_segment(
     slices
 }
 
+/// 计算向 `buffer` 的 `insert_at` 处粘贴多行纯文本时，后续行应补齐的首行缩进空格数：
+/// - 若 `insert_at` 位于代码围栏内，返回 `0`（代码块内不改写粘贴缩进）；
+/// - 取 `insert_at` 所在逻辑行行首至 `insert_at` 的前缀：
+///   - 若为 Markdown 列表项（如 `"  - "`、`"  1. "`、`"  - [ ] "`），取前导空白 + 列表标记宽度；
+///   - 否则取行首前导空白宽度；
+/// - 钳制到 `insert_at` 所在显示列，避免在缩进中间粘贴时过度右移。
+pub(crate) fn paste_continuation_indent(buffer: &str, insert_at: usize) -> usize {
+    let offset = insert_at.min(buffer.len());
+    if !buffer.is_char_boundary(offset) || super::list::in_fence(buffer, offset) {
+        return 0;
+    }
+    let line_start = buffer[..offset].rfind('\n').map_or(0, |idx| idx + 1);
+    let prefix = &buffer[line_start..offset];
+    let cursor_col = display_width(prefix);
+    let raw_indent = if let Some(item) = parse_list_item(prefix) {
+        display_width(&prefix[..item.marker_end])
+    } else {
+        leading_space_width(prefix)
+    };
+    raw_indent.min(cursor_col)
+}
+
+/// 为粘贴的多行纯文本（先做 `sanitize` 归一化换行）给第 2 行起的非空行补齐 `indent` 个空格。
+/// 单行文本或 `indent == 0` 时原样返回。
+pub(crate) fn indent_pasted_lines(text: &str, indent: usize) -> String {
+    let sanitized = super::text::sanitize(text);
+    if indent == 0 || !sanitized.contains('\n') {
+        return sanitized;
+    }
+    let pad = " ".repeat(indent);
+    let mut out = String::with_capacity(sanitized.len() + indent * 4);
+    for (idx, line) in sanitized.split('\n').enumerate() {
+        if idx > 0 {
+            out.push('\n');
+            if !line.is_empty() {
+                out.push_str(&pad);
+            }
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 /// 把单条逻辑行按 `row_width` 软折为若干连续切片。
 ///
 /// - 续行自动应用 `meta.hang` 悬挂缩进并相应扣减可用宽；

@@ -106,7 +106,11 @@ impl Lx {
                 });
                 (self.paste_insertion_at(range.start, &[token]), shift)
             }
-            None => (panel.full_text, None),
+            None => {
+                let masked = mask_pasted_text(&self.input);
+                let indent = wrap::paste_continuation_indent(&masked, range.start);
+                (wrap::indent_pasted_lines(&panel.full_text, indent), None)
+            }
         };
         self.snapshot();
         self.input.replace_range(range.clone(), &insertion);

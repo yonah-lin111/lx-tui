@@ -216,9 +216,9 @@ fn settings_path_shares_user_data_root() {
 
 #[test]
 fn paste_config_roundtrip_and_legacy_json_fallback() {
-    // 1. 旧版 JSON 缺少 paste 字段时回退默认值（阈值 4，空自定义列表）。
+    // 1. 旧版 JSON 缺少 paste 字段时回退默认值（阈值 5，空自定义列表）。
     let legacy = Config::from_json(r#"{"sidebar_width": 26}"#).expect("legacy json");
-    assert_eq!(legacy.paste_line_threshold, 4);
+    assert_eq!(legacy.paste_line_threshold, 5);
     assert!(legacy.paste_custom_items.is_empty());
 
     // 2. 自定义阈值与菜单项往返序列化一致。

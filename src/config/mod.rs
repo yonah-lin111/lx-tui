@@ -51,7 +51,7 @@ pub struct Config {
     pub log_payload: bool,
     /// Web 控制台主题：`default`（黑白灰）或 `glass`（iOS 液态玻璃）。
     pub web_theme: String,
-    /// 粘贴文本触发粘贴面板的最小逻辑行数（默认 4，范围 1..=99）。
+    /// 粘贴文本触发粘贴面板的最小逻辑行数（默认 5，范围 1..=99）。
     pub paste_line_threshold: usize,
     /// 自定义粘贴/选区右键折叠菜单项。
     pub paste_custom_items: Vec<paste::CustomPasteItem>,
