@@ -430,7 +430,11 @@ fn render_user_references_block_covers_file_folder_image_mcp_and_skips_specializ
         }
     };
     let only_specialized = vec![
-        att(MessageAttachmentKind::Skill, "grill-me", Some("/s/SKILL.md")),
+        att(
+            MessageAttachmentKind::Skill,
+            "grill-me",
+            Some("/s/SKILL.md"),
+        ),
         att(MessageAttachmentKind::Subagent, "explorer", None),
         att(MessageAttachmentKind::External, "opencode:gpt-5", None),
     ];
@@ -440,7 +444,11 @@ fn render_user_references_block_covers_file_folder_image_mcp_and_skips_specializ
         att(MessageAttachmentKind::File, "AGENTS.md", Some("AGENTS.md")),
         att(MessageAttachmentKind::File, "AGENTS.md", Some("AGENTS.md")),
         att(MessageAttachmentKind::Folder, "src/ui/", Some("src/ui/")),
-        att(MessageAttachmentKind::Image, "shot.png", Some("/tmp/shot.png")),
+        att(
+            MessageAttachmentKind::Image,
+            "shot.png",
+            Some("/tmp/shot.png"),
+        ),
         att(MessageAttachmentKind::Mcp, "codegraph", None),
         att(MessageAttachmentKind::External, "opencode:gpt-5", None),
     ];
@@ -450,7 +458,13 @@ fn render_user_references_block_covers_file_folder_image_mcp_and_skips_specializ
     assert_eq!(xml.matches("target=\"AGENTS.md\"").count(), 1, "deduped");
     assert!(xml.contains("kind=\"file\" target=\"AGENTS.md\""), "{xml}");
     assert!(xml.contains("kind=\"folder\" target=\"src/ui/\""), "{xml}");
-    assert!(xml.contains("kind=\"image\" target=\"/tmp/shot.png\""), "{xml}");
+    assert!(
+        xml.contains("kind=\"image\" target=\"/tmp/shot.png\""),
+        "{xml}"
+    );
     assert!(xml.contains("kind=\"mcp\" target=\"codegraph\""), "{xml}");
-    assert!(!xml.contains("opencode:gpt-5"), "external has its own block");
+    assert!(
+        !xml.contains("opencode:gpt-5"),
+        "external has its own block"
+    );
 }

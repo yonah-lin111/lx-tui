@@ -401,7 +401,9 @@ pub fn render_user_references_block(
                 ("folder", "metadata only; use search or read to inspect")
             }
             MessageAttachmentKind::Image => ("image", "attached as image input"),
-            MessageAttachmentKind::Mcp => ("mcp", "use configured mcp__<server>__* tools if enabled"),
+            MessageAttachmentKind::Mcp => {
+                ("mcp", "use configured mcp__<server>__* tools if enabled")
+            }
             MessageAttachmentKind::Skill
             | MessageAttachmentKind::Subagent
             | MessageAttachmentKind::External => continue,

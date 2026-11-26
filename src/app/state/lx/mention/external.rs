@@ -227,10 +227,9 @@ impl ExternalModelPickerState {
 fn model_option_score(option: &AcpModelOption, query: &str) -> u32 {
     let value_score = field_fuzzy_score(&option.value.to_lowercase(), query, 3000);
     let name_score = field_fuzzy_score(&option.name.to_lowercase(), query, 2400);
-    let desc_score = option
-        .description
-        .as_deref()
-        .map_or(0, |desc| field_fuzzy_score(&desc.to_lowercase(), query, 1200));
+    let desc_score = option.description.as_deref().map_or(0, |desc| {
+        field_fuzzy_score(&desc.to_lowercase(), query, 1200)
+    });
     value_score.max(name_score).max(desc_score)
 }
 
