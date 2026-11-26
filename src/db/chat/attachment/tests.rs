@@ -249,3 +249,59 @@ fn skill_attachments_are_accepted_and_loaded() {
     assert_eq!(meta[0].kind, MessageAttachmentKind::Skill);
     assert_eq!(meta[0].label, "release-checklist");
 }
+
+#[test]
+fn mcp_subagent_and_external_attachments_are_accepted_and_loaded() {
+    let (db, workspace) = temp_db("mention_kinds");
+    let attachments = vec![
+        MessageAttachmentInput {
+            kind: MessageAttachmentKind::External,
+            label: "opencode:gpt-5".into(),
+            marker_start: Some(0),
+            marker_end: Some(33),
+            source_path: None,
+            mime: None,
+            width: None,
+            height: None,
+        },
+        MessageAttachmentInput {
+            kind: MessageAttachmentKind::Mcp,
+            label: "codegraph".into(),
+            marker_start: Some(34),
+            marker_end: Some(57),
+            source_path: None,
+            mime: None,
+            width: None,
+            height: None,
+        },
+        MessageAttachmentInput {
+            kind: MessageAttachmentKind::Subagent,
+            label: "explorer".into(),
+            marker_start: Some(58),
+            marker_end: Some(85),
+            source_path: None,
+            mime: None,
+            width: None,
+            height: None,
+        },
+    ];
+    let committed = db
+        .begin_turn_with_attachments(
+            &workspace,
+            None,
+            "run with mentions",
+            &attachments,
+            &test_model(),
+        )
+        .expect("mention attachments accepted");
+    let meta = db
+        .load_message_attachments(&committed.user_message_id)
+        .expect("attachments");
+    assert_eq!(meta.len(), 3);
+    assert_eq!(meta[0].kind, MessageAttachmentKind::External);
+    assert_eq!(meta[0].label, "opencode:gpt-5");
+    assert_eq!(meta[1].kind, MessageAttachmentKind::Mcp);
+    assert_eq!(meta[1].label, "codegraph");
+    assert_eq!(meta[2].kind, MessageAttachmentKind::Subagent);
+    assert_eq!(meta[2].label, "explorer");
+}

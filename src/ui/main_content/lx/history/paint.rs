@@ -712,6 +712,11 @@ fn draw_ref_lines(
                 crate::ui::text::agent::USER_REF_SKILL_PREFIX,
                 style::user_ref_file(),
             ),
+            crate::db::chat::MessageAttachmentKind::Mcp => ("@MCP: ", style::chat_tool_param()),
+            crate::db::chat::MessageAttachmentKind::Subagent => ("@Subagents: ", style::accent()),
+            crate::db::chat::MessageAttachmentKind::External => {
+                ("@External: ", style::chat_tool_param())
+            }
         };
         let conn_cols = USER_INDENT + 3;
         let prefix_cols = conn_cols + kind_prefix.len() as u16;

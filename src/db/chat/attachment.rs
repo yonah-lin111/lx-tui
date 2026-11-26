@@ -13,6 +13,12 @@ pub enum MessageAttachmentKind {
     Image,
     /// 用户显式点名的 skill（正文只在当轮注入，历史只回放摘要行）。
     Skill,
+    /// 用户通过 `@` 提及的 MCP server。
+    Mcp,
+    /// 用户通过 `@` 提及的子 agent（角色或活跃实例）。
+    Subagent,
+    /// 用户通过 `@` 提及的外部 ACP agent（目录/模型或活跃实例）。
+    External,
 }
 
 impl MessageAttachmentKind {
@@ -22,6 +28,9 @@ impl MessageAttachmentKind {
             Self::Folder => "folder",
             Self::Image => "image",
             Self::Skill => "skill",
+            Self::Mcp => "mcp",
+            Self::Subagent => "subagent",
+            Self::External => "external",
         }
     }
 
@@ -31,6 +40,9 @@ impl MessageAttachmentKind {
             "folder" => Some(Self::Folder),
             "image" => Some(Self::Image),
             "skill" => Some(Self::Skill),
+            "mcp" => Some(Self::Mcp),
+            "subagent" => Some(Self::Subagent),
+            "external" => Some(Self::External),
             _ => None,
         }
     }
