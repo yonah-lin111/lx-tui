@@ -570,7 +570,12 @@ fn refer_external_passes_local_prepare_and_is_rejected_by_ai_web() {
     assert_eq!(parsed[0].path, "opencode");
 
     let prepared = prepare_user_message(&PathBuf::from("."), raw, &[]).expect("local prepare ok");
-    assert!(prepared.attachments.is_empty());
+    assert_eq!(prepared.attachments.len(), 1);
+    assert_eq!(
+        prepared.attachments[0].kind,
+        crate::db::chat::MessageAttachmentKind::External
+    );
+    assert_eq!(prepared.attachments[0].label, "opencode");
 
     let web_err = prepare_ai_web_message(&PathBuf::from("."), "u-1", raw, &[])
         .expect_err("ai web rejects local external reference");
