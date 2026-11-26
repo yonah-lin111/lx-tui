@@ -291,6 +291,49 @@ fn copy_template_content_keeps_legacy_log_blocks() {
 }
 
 #[test]
+fn copy_and_clean_keep_indented_list_items_ending_with_colon() {
+    let content = concat!(
+        "{title: }\n",
+        "## Supplementary Requirements\n\n",
+        "- Reference:\n",
+        "- Requirements:\n",
+        "  - 主agent的external的显示和进行中状态对齐一下subagent工具\n",
+        "  - 在external后台消息列表中，工具调用使用折叠逻辑，如下：\n",
+        "  » Thought for 1.1s, ran 3 shell commands\n",
+        "- Notes:\n",
+        "  -\n",
+    );
+    let expected = concat!(
+        "## Supplementary Requirements\n\n",
+        "- Requirements:\n",
+        "  - 主agent的external的显示和进行中状态对齐一下subagent工具\n",
+        "  - 在external后台消息列表中，工具调用使用折叠逻辑，如下：\n",
+        "  » Thought for 1.1s, ran 3 shell commands",
+    );
+    assert_eq!(copy_template_content(content), expected);
+
+    let without_title = content.trim_start_matches("{title: }\n");
+    assert_eq!(clean_template_content(without_title), expected);
+}
+
+#[test]
+fn clean_template_content_keeps_parent_when_only_child_ends_with_colon_or_non_list_body() {
+    // 1. 唯一缩进子项以英文冒号结尾：父子均视为有效内容保留。
+    let colon_child = "- Requirements:\n  - detail:\n- Notes:\n  - ";
+    assert_eq!(
+        clean_template_content(colon_child),
+        "- Requirements:\n  - detail:"
+    );
+
+    // 2. 顶层占位字段下紧跟非列表缩进正文（含中间空行）：视为已填写而保留。
+    let non_list_body = "- Reference:\n- Example:\n\n  » Thought for 1.1s\n- Notes:\n  - \n  - kept";
+    assert_eq!(
+        clean_template_content(non_list_body),
+        "- Example:\n\n  » Thought for 1.1s\n- Notes:\n  - kept"
+    );
+}
+
+#[test]
 fn template_title_source_excludes_nested_supple_and_logs() {
     let body = "{title: Old}\n# Execute Task\n\n- Description: build auth\n- Requirements:\n  - keep me\n\n+++ supplement --start {title: }\n- Notes: hidden supple\n+++ supplement --end\n\n%%% logTemplate --start\n- Time: 10:00\n%%% logTemplate --end\n\n+++ log --start\n- Output: hidden log\n+++ log --end\n\n// hidden comment\n{wt:main}\n- Location: src/auth.rs";
     let source = template_title_source(body);
