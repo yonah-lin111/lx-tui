@@ -489,6 +489,16 @@ impl Lx {
         self.mention.external_model_backspace()
     }
 
+    /// `@` External 二级模型面板：清空过滤词（`Ctrl+U`）；返回是否消费。
+    pub fn mention_model_clear_filter(&mut self) -> bool {
+        self.mention.external_model_clear_filter()
+    }
+
+    /// `@` External 二级模型面板：向前删词（`Ctrl+W`）；返回是否消费。
+    pub fn mention_model_delete_word_backward(&mut self) -> bool {
+        self.mention.external_model_delete_word_backward()
+    }
+
     pub fn mention_tab(&self) -> crate::app::prompt::MentionTab {
         self.mention.tab()
     }

@@ -11,7 +11,7 @@ use crate::app::state::lx::LxMentionView;
 use crate::ui::mention::{self, MENTION_DETAIL_MARGIN};
 use crate::ui::text;
 use crate::ui::widgets::command_panel::{
-    self, CommandItem, CommandPanelView, PanelLayout, PanelPlacement, PanelTab,
+    self, CommandItem, CommandPanelView, PanelContextLine, PanelLayout, PanelPlacement, PanelTab,
 };
 
 /// 面板最多显示的内容行数；对齐 codex `MAX_POPUP_ROWS`（8），保证浮层观感统一。
@@ -63,6 +63,8 @@ struct PanelData {
     title: Option<&'static str>,
     /// 面板底部快捷键提示；None 用默认提及提示。
     footer: Option<&'static str>,
+    /// 面板顶栏下方的固定上下文/输入行（如 `@External` 模型面板的 `Model:` 搜索输入框）。
+    context_lines: Vec<PanelContextLine<'static>>,
 }
 
 impl PanelData {
@@ -182,10 +184,9 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
     };
     if let Some(picker) = lx.mention().external_model_picker() {
         let filtered = picker.filtered_indices();
-        let rows = if filtered.is_empty() {
-            vec![PanelRow::Status(text::LX_SLASH_NO_MATCHES)]
-        } else {
-            filtered
+        let custom = picker.custom_model();
+        let (rows, interactive) = if !filtered.is_empty() {
+            let rows = filtered
                 .iter()
                 .filter_map(|index| picker.options.get(*index))
                 .map(|option| {
@@ -200,23 +201,40 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
                         preview: option.value.clone(),
                     }
                 })
-                .collect()
+                .collect();
+            (rows, true)
+        } else if let Some(custom_id) = custom {
+            (
+                vec![PanelRow::Inline {
+                    label: format!("Use custom model: {custom_id}"),
+                    preview: "custom".to_string(),
+                }],
+                true,
+            )
+        } else {
+            let hint = if picker.options.is_empty() {
+                "Type a model id and press Enter"
+            } else {
+                text::LX_SLASH_NO_MATCHES
+            };
+            (vec![PanelRow::Status(hint)], false)
         };
-        let interactive = !filtered.is_empty();
+        let input_line = if picker.filter.is_empty() {
+            PanelContextLine::new("Model:", "█ Type to filter or enter model id...")
+        } else {
+            PanelContextLine::emphasized("Model:", format!("{}█", picker.filter))
+        };
         return Some(PanelData {
             rows,
             active: picker.window.active,
             anchor: Some(picker.window.anchor),
             viewport: picker.window.viewport,
-            scope: Some(if picker.filter.is_empty() {
-                picker.provider.clone()
-            } else {
-                format!("{} · {}", picker.provider, picker.filter)
-            }),
+            scope: Some(picker.provider.clone()),
             interactive,
             tabs: Vec::new(),
             title: Some(text::LX_MODEL_PANEL_TITLE),
             footer: Some(text::LX_SLASH_PANEL_FOOTER),
+            context_lines: vec![input_line],
         });
     }
     let detail_width = usize::from(width).saturating_sub(MENTION_DETAIL_MARGIN);
@@ -377,10 +395,12 @@ fn view<'a>(
     lx: &Lx,
 ) -> CommandPanelView<'a> {
     let above = input.y.saturating_sub(area.y);
+    let extra_context = u16::try_from(data.context_lines.len()).unwrap_or(0);
     let cap = above.min(
         MAX_POPUP_ROWS
             .saturating_add(PANEL_BORDER_ROWS)
-            .saturating_add(PANEL_FOOTER_ROWS),
+            .saturating_add(PANEL_FOOTER_ROWS)
+            .saturating_add(extra_context),
     );
     let is_files = lx.mention_tab() == MentionTab::Files;
     CommandPanelView {
@@ -405,6 +425,6 @@ fn view<'a>(
         borderless: true,
         hide_active_marker: !data.interactive,
         disabled: None,
-        context_lines: &[],
+        context_lines: &data.context_lines,
     }
 }

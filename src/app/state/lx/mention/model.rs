@@ -17,7 +17,7 @@ impl LxMention {
     pub fn external_model_len(&self) -> usize {
         self.external_models
             .as_ref()
-            .map_or(0, |picker| picker.filtered_indices().len())
+            .map_or(0, ExternalModelPickerState::display_len)
     }
 
     /// 当前高亮的模型。
@@ -110,9 +110,6 @@ impl LxMention {
                 (None, entry.id.clone(), entry.default_model.clone(), options)
             }
         };
-        if options.is_empty() {
-            return false;
-        }
         let active = current
             .as_deref()
             .and_then(|model| options.iter().position(|option| option.value == model))
@@ -151,6 +148,24 @@ impl LxMention {
         true
     }
 
+    /// 二级模型面板清空过滤词（`Ctrl+U`）；返回是否消费。
+    pub fn external_model_clear_filter(&mut self) -> bool {
+        let Some(picker) = self.external_models.as_mut() else {
+            return false;
+        };
+        picker.clear_filter();
+        true
+    }
+
+    /// 二级模型面板向前删词（`Ctrl+W`）；返回是否消费。
+    pub fn external_model_delete_word_backward(&mut self) -> bool {
+        let Some(picker) = self.external_models.as_mut() else {
+            return false;
+        };
+        picker.delete_word_backward();
+        true
+    }
+
     /// 确认二级模型选择：返回替换区间、插入引用与需要实时切换的实例/模型。
     pub fn confirm_external_model(&mut self, text_len: usize) -> Option<ExternalModelConfirm> {
         let trigger = self.trigger.as_ref()?;
@@ -158,24 +173,24 @@ impl LxMention {
             return None;
         }
         let picker = self.external_models.as_ref()?;
-        let option = picker.selected()?;
+        let model_value = picker.selected_model_value()?;
         let range = trigger.from..trigger.to;
         let (insertion, action, catalog_update) = match &picker.agent_id {
             Some(agent_id) => (
                 format!("@[refer-external]({}:{}) ", agent_id, picker.provider),
                 Some(ExternalModelAction::SwitchActiveRun {
                     agent_id: agent_id.clone(),
-                    model: option.value.clone(),
+                    model: model_value,
                 }),
                 None,
             ),
             None => (
-                format!("@[refer-external]({}:{}) ", picker.provider, option.value),
+                format!("@[refer-external]({}:{}) ", picker.provider, model_value),
                 Some(ExternalModelAction::SetCatalogDefault {
                     provider: picker.provider.clone(),
-                    model: option.value.clone(),
+                    model: model_value.clone(),
                 }),
-                Some((picker.provider.clone(), option.value.clone())),
+                Some((picker.provider.clone(), model_value)),
             ),
         };
         if let Some((provider, model)) = catalog_update

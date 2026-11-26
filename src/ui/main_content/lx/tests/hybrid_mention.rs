@@ -552,8 +552,27 @@ fn external_mention_second_level_model_panel_renders_and_filters() {
     let mut buf = Buffer::empty(area);
     let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
     let text = buffer_text(&buf);
+    assert!(text.contains("Model:"), "input bar label missing: {text}");
+    assert!(text.contains("B█"), "typed filter cursor missing: {text}");
     assert!(text.contains("Model B"), "{text}");
     assert!(!text.contains("Model A"), "{text}");
+
+    // 输入不存在的模型名时，展示 `Use custom model: <input>` 行供直接确认。
+    lx.mention_model_clear_filter();
+    for ch in "custom/new-model".chars() {
+        lx.mention_model_insert_char(ch);
+    }
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let text = buffer_text(&buf);
+    assert!(
+        text.contains("Model: custom/new-model█"),
+        "custom filter input missing: {text}"
+    );
+    assert!(
+        text.contains("Use custom model: custom/new-model"),
+        "custom model row missing: {text}"
+    );
 }
 
 #[test]

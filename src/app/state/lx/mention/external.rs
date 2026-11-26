@@ -118,23 +118,45 @@ pub struct ExternalModelPickerState {
 }
 
 impl ExternalModelPickerState {
-    /// 按查询词过滤后的真实模型下标（大小写不敏感匹配 name/value/description）。
+    /// 按查询词做模糊匹配（前缀/子串优先，其次有序子序列按紧密度评分）并返回模型下标。
     pub fn filtered_indices(&self) -> Vec<usize> {
         let query = self.filter.trim().to_lowercase();
-        self.options
+        if query.is_empty() {
+            return (0..self.options.len()).collect();
+        }
+        let mut scored: Vec<(u32, usize)> = self
+            .options
             .iter()
             .enumerate()
-            .filter(|(_, option)| {
-                query.is_empty()
-                    || option.value.to_lowercase().contains(&query)
-                    || option.name.to_lowercase().contains(&query)
-                    || option
-                        .description
-                        .as_deref()
-                        .is_some_and(|desc| desc.to_lowercase().contains(&query))
+            .filter_map(|(index, option)| {
+                let score = model_option_score(option, &query);
+                (score > 0).then_some((score, index))
             })
-            .map(|(index, _)| index)
-            .collect()
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        scored.into_iter().map(|(_, index)| index).collect()
+    }
+
+    /// 无探测模型匹配但输入了非空模型 ID 时，返回可作为自定义模型提交的值。
+    pub fn custom_model(&self) -> Option<&str> {
+        let trimmed = self.filter.trim();
+        if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+            return None;
+        }
+        if !self.filtered_indices().is_empty() {
+            return None;
+        }
+        Some(trimmed)
+    }
+
+    /// 当前可见可选项总数（匹配项，或无匹配时的单条自定义模型提交项）。
+    pub fn display_len(&self) -> usize {
+        let count = self.filtered_indices().len();
+        if count > 0 {
+            count
+        } else {
+            usize::from(self.custom_model().is_some())
+        }
     }
 
     /// 当前高亮模型（过滤后位置）。
@@ -143,6 +165,13 @@ impl ExternalModelPickerState {
         filtered
             .get(self.window.active)
             .and_then(|index| self.options.get(*index))
+    }
+
+    /// 当前确认应提交的模型 ID：优先选中的探测模型，其次无匹配时的自定义输入。
+    pub fn selected_model_value(&self) -> Option<String> {
+        self.selected()
+            .map(|option| option.value.clone())
+            .or_else(|| self.custom_model().map(str::to_string))
     }
 
     /// 过滤文本变化后回到首项。
@@ -161,4 +190,81 @@ impl ExternalModelPickerState {
         self.filter.pop();
         self.reset_window();
     }
+
+    /// 清空过滤词（`Ctrl+U`）。
+    pub fn clear_filter(&mut self) {
+        if !self.filter.is_empty() {
+            self.filter.clear();
+            self.reset_window();
+        }
+    }
+
+    /// 向前删除一个词段（`Ctrl+W`）：跳过尾随空白与分隔符，再删掉一段连续字母数字。
+    pub fn delete_word_backward(&mut self) {
+        if self.filter.is_empty() {
+            return;
+        }
+        while self.filter.ends_with(char::is_whitespace) {
+            self.filter.pop();
+        }
+        let mut removed_word = false;
+        while let Some(ch) = self.filter.chars().next_back() {
+            if ch.is_whitespace() || matches!(ch, '/' | ':' | '-' | '_' | '.') {
+                if removed_word {
+                    break;
+                }
+                self.filter.pop();
+                break;
+            }
+            self.filter.pop();
+            removed_word = true;
+        }
+        self.reset_window();
+    }
+}
+
+/// 单个模型候选的模糊匹配分（0 表示不匹配）：精确 > 前缀 > 子串 > 有序子序列。
+fn model_option_score(option: &AcpModelOption, query: &str) -> u32 {
+    let value_score = field_fuzzy_score(&option.value.to_lowercase(), query, 3000);
+    let name_score = field_fuzzy_score(&option.name.to_lowercase(), query, 2400);
+    let desc_score = option
+        .description
+        .as_deref()
+        .map_or(0, |desc| field_fuzzy_score(&desc.to_lowercase(), query, 1200));
+    value_score.max(name_score).max(desc_score)
+}
+
+fn field_fuzzy_score(haystack: &str, needle: &str, base: u32) -> u32 {
+    if haystack == needle {
+        return base + 1000;
+    }
+    if haystack.starts_with(needle) {
+        return base + 800;
+    }
+    if haystack.contains(needle) {
+        return base + 500;
+    }
+    if let Some(span) = subsequence_span(haystack, needle) {
+        return base.saturating_sub(span.min(base.saturating_sub(1)));
+    }
+    0
+}
+
+/// 子序列匹配的字符跨度（首末距离 + 1）；未命中返回 None。
+fn subsequence_span(haystack: &str, needle: &str) -> Option<u32> {
+    let mut expected = needle.chars();
+    let mut current = expected.next()?;
+    let mut first: Option<u32> = None;
+    for (position, ch) in haystack.chars().enumerate() {
+        if ch != current {
+            continue;
+        }
+        let position = u32::try_from(position).ok()?;
+        let start = *first.get_or_insert(position);
+        match expected.next() {
+            Some(next) => current = next,
+            None => return Some(position - start + 1),
+        }
+    }
+    None
 }

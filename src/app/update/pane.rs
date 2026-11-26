@@ -342,6 +342,14 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                     lx.mention_model_backspace();
                     return;
                 }
+                LxInput::DeleteToLineStart => {
+                    lx.mention_model_clear_filter();
+                    return;
+                }
+                LxInput::DeleteWordBackward => {
+                    lx.mention_model_delete_word_backward();
+                    return;
+                }
                 _ => {}
             }
         }
