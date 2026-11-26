@@ -4,15 +4,16 @@
 
 ## 任务总览
 
-- **阶段 1**：Prompt 底部 Todo 栏新增 `[✕]` 解绑按钮（文案、Tooltip、布局渲染、命中与事件分发）
-- **阶段 2**：修复 `clean_template_content` 误删 `- 内容:` / `- 内容：` Bug
-- **阶段 3**：补充与更新单元测试、事件测试并执行定向校验
+- [x] **阶段 1**：Prompt 底部 Todo 栏新增 `[✕]` 解绑按钮（文案、Tooltip、布局渲染、命中与事件分发）
+- [x] **阶段 2**：修复 `clean_template_content` 误删 `- 内容:` / `- 内容：` Bug
+- [x] **阶段 3**：补充与更新单元测试、事件测试并执行定向校验
+- [x] **阶段 4**：Review、文档更新、合并入 `dev` 并清理 worktree
 
 ---
 
 ## 阶段 1：Prompt 底部 Todo 栏 `[✕]` 解绑按钮
 
-### Task 1.1：新增按钮标签、Tooltip 目标与文案映射
+### [x] Task 1.1：新增按钮标签、Tooltip 目标与文案映射
 - **涉及文件**：
   - `src/ui/text/workspace.rs`
   - `src/app/tooltip.rs`
@@ -25,7 +26,7 @@
   3. 在 `src/ui/text/tooltip.rs` 的 `tooltip_hint` 匹配分支中返回 `PROMPT_TODO_UNBIND_TOOLTIP`。
 - **验收标准**：编译通过，所有 TUI 可见文案均为英文。
 
-### Task 1.2：更新 `todo_bar.rs` 分割线按钮几何与渲染
+### [x] Task 1.2：更新 `todo_bar.rs` 分割线按钮几何与渲染
 - **涉及文件**：
   - `src/ui/right_panel/prompt/todo_bar.rs`
 - **关键改动**：
@@ -39,7 +40,7 @@
   - 失效绑定态显示 `[✕]─[▼]`（折叠态 `[✕]─[▲]`）。
   - 窄宽下按钮与 `todo` 标题永不重叠。
 
-### Task 1.3：导出命中函数、注册 Tooltip 与接入左键点击事件
+### [x] Task 1.3：导出命中函数、注册 Tooltip 与接入左键点击事件
 - **涉及文件**：
   - `src/ui/right_panel/prompt/frame.rs`
   - `src/ui/tooltip.rs`
@@ -56,7 +57,7 @@
 
 ## 阶段 2：修复模板块复制 `- 内容:` 消失 Bug
 
-### Task 2.1：修正 `clean_template_content` 的占位标签与子内容判定
+### [x] Task 2.1：修正 `clean_template_content` 的占位标签与子内容判定
 - **涉及文件**：
   - `src/app/markdown/template.rs`
 - **关键改动**：
@@ -77,7 +78,7 @@
 
 ## 阶段 3：测试与精确校验
 
-### Task 3.1：更新与新增 Todo 栏渲染及交互测试
+### [x] Task 3.1：更新与新增 Todo 栏渲染及交互测试
 - **涉及文件**：
   - `src/ui/right_panel/prompt/todo_bar/tests/mod.rs`
   - `src/event/tests/prompt_todo/buttons.rs`
@@ -88,7 +89,7 @@
   4. 点击 `[✕]` 解绑（正常 Saved 页、失效绑定页、折叠态）立即清除绑定并产生 `Effect::SetPromptPageTodoBinding { binding: None, .. }`，不切换右侧 Tab。
   5. 悬停 `[✕]` 命中 `TooltipTarget::PromptTodoUnbind` 且提示文本为 `"unbind todo"`。
 
-### Task 3.2：新增模板块清理与复制回归测试
+### [x] Task 3.2：新增模板块清理与复制回归测试
 - **涉及文件**：
   - `src/app/markdown/template/tests.rs`
 - **测试点**：
@@ -97,7 +98,7 @@
   3. 顶层占位字段下紧跟非列表缩进内容（含中间夹空行）时保留。
   4. 现有 `clean_template_content_*`、`copy_template_content_*`、`template_title_source_*` 用例全部保持通过。
 
-### Task 3.3：执行验证
+### [x] Task 3.3：执行验证
 - 运行格式化与静态检查：
   - `cargo fmt --check`
   - `cargo clippy --all-targets -- -D warnings`
