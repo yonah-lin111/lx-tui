@@ -146,7 +146,8 @@ pub fn render_with_sandbox(
     render_with_openclaw(area, buf, lx, focused, selection, cache, sandbox_mode, None)
 }
 
-/// 携带 OpenClaw 运行态上下文渲染 lx 页（`Automation` 模式欢迎页、底栏心跳指示器与 `/tasks` 面板）。
+/// 携带 OpenClaw 运行态上下文渲染 lx 页（测试便捷入口；生产调用方经 [`render_with_paste_items`]）。
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn render_with_openclaw(
     area: Rect,

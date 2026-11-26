@@ -109,7 +109,7 @@ fn paste_view<'a>(items: &'a [CommandItem<'a>], data: &'a PastePanelData) -> Com
         title: Some(text::PASTE_PANEL_TITLE),
         right_title: None,
         footer: Some(text::LX_PASTE_PANEL_FOOTER),
-        disabled: data.disabled.as_ref().map(|d| d.as_slice()),
+        disabled: data.disabled.as_deref(),
         ..Default::default()
     }
 }

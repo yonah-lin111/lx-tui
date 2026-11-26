@@ -1,6 +1,6 @@
 # lx 与 Prompt 输入框粘贴行数阈值、自定义粘贴/选区右键菜单及折叠首行缩进对齐：执行任务清单
 
-> 状态：**待用户审核确认（未开始编码）**
+> 状态：**已完成自动化验证（位于独立 worktree 分支 `feat/paste-threshold-custom-menu-and-indent`），待用户确认是否合并**
 >
 > 关联文档：
 > - 设计方案：`docs/feature/paste-threshold-custom-menu-and-indent/design.md`
@@ -149,7 +149,7 @@
 
 ## Task 7：最终全量校验
 
-- [ ] 运行 `cargo fmt --check`
-- [ ] 运行 `cargo clippy --all-targets -- -D warnings`
-- [ ] 运行受影响模块与完整 `cargo test`
-- [ ] 核对单文件行数上限（生产代码 <= 1000 行，测试文件 <= 1500 行）与界面文案全英文约束。
+- [x] 运行 `cargo fmt --check`
+- [x] 运行 `cargo clippy --all-targets -- -D warnings`
+- [x] 运行受影响模块与完整 `cargo test`
+- [x] 核对单文件行数上限（生产代码 <= 1000 行，测试文件 <= 1500 行）与界面文案全英文约束。

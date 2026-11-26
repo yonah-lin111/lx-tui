@@ -328,12 +328,7 @@ pub(crate) fn paste_layout(area: Rect, lx: &Lx) -> Option<command_panel::PanelLa
         .collect();
     command_panel::layout(
         data.area,
-        &paste_view(
-            &items,
-            data.active,
-            data.area,
-            data.disabled.as_ref().map(|d| d.as_slice()),
-        ),
+        &paste_view(&items, data.active, data.area, data.disabled.as_deref()),
     )
 }
 
@@ -354,12 +349,7 @@ pub(crate) fn paste_item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Optio
         .collect();
     let layout = command_panel::layout(
         data.area,
-        &paste_view(
-            &items,
-            data.active,
-            data.area,
-            data.disabled.as_ref().map(|d| d.as_slice()),
-        ),
+        &paste_view(&items, data.active, data.area, data.disabled.as_deref()),
     )?;
     command_panel::item_at(&layout, &items, column, row)
 }
@@ -398,12 +388,7 @@ pub(super) fn render_paste_panel(area: Rect, buf: &mut Buffer, lx: &Lx) {
     command_panel::render(
         data.area,
         buf,
-        &paste_view(
-            &items,
-            data.active,
-            data.area,
-            data.disabled.as_ref().map(|d| d.as_slice()),
-        ),
+        &paste_view(&items, data.active, data.area, data.disabled.as_deref()),
     );
 }
 

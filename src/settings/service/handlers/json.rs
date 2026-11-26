@@ -12,13 +12,6 @@ pub(super) enum JsonValue {
 }
 
 impl JsonValue {
-    pub(super) fn as_number(&self) -> Option<u64> {
-        match self {
-            Self::Number(number) => Some(*number),
-            _ => None,
-        }
-    }
-
     pub(super) fn as_string(&self) -> Option<String> {
         match self {
             Self::String(text) => Some(text.clone()),
