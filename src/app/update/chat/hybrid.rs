@@ -163,6 +163,7 @@ fn item_view_from_run(run: &ExternalAgentRunView) -> ExternalAgentItemView {
         live_activity: run.live_activity.clone(),
         report: run.last_report.clone(),
         error: run.error_message.clone(),
+        stopped_by_user: false,
     }
 }
 

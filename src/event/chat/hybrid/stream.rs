@@ -447,11 +447,42 @@ pub(crate) fn handle_stop_external_agents(
         .collect();
 
     let mut stopped = 0usize;
+    // 同步拦截在途 `spawn`/`resume` 并标记为用户主动停止，防止后台启动完后继续执行或被重试。
+    let pending_spawn_ids: Vec<String> = streams
+        .hybrid
+        .pending_spawns
+        .iter()
+        .filter(|(id, (_, s))| {
+            s == session_id && agent_id.is_none_or(|target| target == id.as_str())
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in pending_spawn_ids {
+        streams.hybrid.pending_spawns.remove(&id);
+        streams.hybrid.user_stopped.insert(id);
+        stopped += 1;
+    }
+    let pending_resume_ids: Vec<String> = streams
+        .hybrid
+        .pending_resumes
+        .iter()
+        .filter(|(id, (_, s))| {
+            s == session_id && agent_id.is_none_or(|target| target == id.as_str())
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in pending_resume_ids {
+        streams.hybrid.pending_resumes.remove(&id);
+        streams.hybrid.user_stopped.insert(id);
+        stopped += 1;
+    }
+
     for id in target_ids {
         let Some(mut handle) = streams.hybrid.runs.remove(&id) else {
             continue;
         };
         handle.interrupted_by_user = true;
+        streams.hybrid.user_stopped.insert(id.clone());
         let (view_pane, view_session, view) = finalize_removed_handle(
             state,
             streams,

@@ -371,27 +371,41 @@ fn collect_agent_items(
     let db_records = load_session_records(persistence, workspace, parent_session);
     let mut items = Vec::with_capacity(targets.len());
     for id in targets {
+        let user_stopped = streams.hybrid.user_stopped.contains(id);
         if let Some(handle) = streams.hybrid.runs.get(id) {
-            items.push(handle.to_item_view());
+            let mut item = handle.to_item_view();
+            if user_stopped {
+                item.status = "stopped".to_string();
+                item.stopped_by_user = true;
+            }
+            items.push(item);
         } else if let Some(record) = db_records.iter().find(|r| &r.agent_id == id) {
-            items.push(item_view_from_record(record));
+            items.push(item_view_from_record(record, user_stopped));
         }
     }
     items
 }
 
-pub(crate) fn item_view_from_record(record: &ExternalRunRecord) -> ExternalAgentItemView {
+pub(crate) fn item_view_from_record(
+    record: &ExternalRunRecord,
+    stopped_by_user: bool,
+) -> ExternalAgentItemView {
     ExternalAgentItemView {
         agent_id: record.agent_id.clone(),
         provider: record.provider.clone(),
         title: record.title.clone(),
-        status: record.status.clone(),
+        status: if stopped_by_user {
+            "stopped".to_string()
+        } else {
+            record.status.clone()
+        },
         acp_session_id: Some(record.acp_session_id.clone()),
         cwd: record.cwd.clone(),
         model: record.model.clone(),
         live_activity: None,
         report: record.last_report.clone(),
         error: record.error_message.clone(),
+        stopped_by_user,
     }
 }
 

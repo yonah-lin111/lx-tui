@@ -506,6 +506,7 @@ fn hybrid_outcome_json_roundtrip_and_formatting() {
         live_activity: Some("Edit src/main.rs".into()),
         report: Some("All checks passed.".into()),
         error: None,
+        stopped_by_user: false,
     };
     let sample_minimal = ExternalAgentItemView {
         agent_id: "ext_02".into(),
@@ -518,6 +519,7 @@ fn hybrid_outcome_json_roundtrip_and_formatting() {
         live_activity: None,
         report: None,
         error: Some("process crashed".into()),
+        stopped_by_user: false,
     };
 
     let cases = [
@@ -656,9 +658,46 @@ fn hybrid_outcome_json_roundtrip_and_formatting() {
             live_activity: None,
             report: Some("x".repeat(MAX_EXTERNAL_REPORT_CHARS + 500)),
             error: None,
+            stopped_by_user: false,
         }],
     };
     assert!(huge_wait.format_for_model().contains("[truncated]"));
+
+    let user_stopped_wait = HybridOutcome::Waited {
+        timed_out: false,
+        all: false,
+        mode: WaitMode::All,
+        agents: vec![ExternalAgentItemView {
+            agent_id: "ext_stopped".into(),
+            provider: "opencode".into(),
+            title: "Stopped task".into(),
+            status: "stopped".into(),
+            acp_session_id: Some("ses_stopped".into()),
+            cwd: "/repo".into(),
+            model: None,
+            live_activity: None,
+            report: None,
+            error: None,
+            stopped_by_user: true,
+        }],
+    };
+    let stopped_json = user_stopped_wait.to_json();
+    assert_eq!(stopped_json["agents"][0]["stopped_by_user"], json!(true));
+    assert_eq!(
+        HybridOutcome::from_json(&stopped_json),
+        Some(user_stopped_wait.clone())
+    );
+    let stopped_text = user_stopped_wait.format_for_model();
+    assert!(
+        stopped_text.contains("status=stopped stopped_by_user=true"),
+        "{stopped_text}"
+    );
+    assert!(
+        hybrid_agent_spec()
+            .description
+            .contains("stopped_by_user: true"),
+        "hybrid_agent tool description must forbid auto-retry on user-stopped external agents"
+    );
 
     assert_eq!(HybridOutcome::from_json(&json!({"tool": "read"})), None);
     assert_eq!(

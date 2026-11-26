@@ -590,6 +590,7 @@ pub(crate) fn handle_resume_ready(
 
     let transcript: Vec<ExternalTranscriptItem> =
         serde_json::from_str(&payload.record.transcript_json).unwrap_or_default();
+    streams.hybrid.user_stopped.remove(&payload.record.agent_id);
     let (done_tx, _) = watch::channel(true);
     let (interaction_paused_tx, _) = watch::channel(false);
     let turn_flush_tx = spawn_stream_forwarder(

@@ -204,6 +204,9 @@ pub struct ExternalAgentItemView {
     pub report: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// 该外部实例是否被用户主动停止（同子 agent 的 `stopped_by_user`：终态，禁止模型自动重试/恢复）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped_by_user: bool,
 }
 
 /// 按字符数安全截断外部 Agent 汇报正文至 [`MAX_EXTERNAL_REPORT_CHARS`] 以内（严禁切破 UTF-8）。

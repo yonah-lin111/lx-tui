@@ -468,3 +468,77 @@ fn cancel_external_agents_filters_pending_spawns_and_resumes_by_pane() {
     assert!(streams.hybrid.pending_spawns.is_empty());
     assert!(streams.hybrid.pending_resumes.is_empty());
 }
+
+#[tokio::test]
+async fn stop_external_agents_by_user_marks_stopped_by_user_in_list_and_snapshot() {
+    let fixture = HybridFixture::new("user-stop-final");
+    let (mut state, key, persistence, mut streams, _tx, mut rx) = setup_harness(&fixture);
+
+    // 1. 启动一个外部实例并等待进入运行态（或完成一轮）。
+    let spawned = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Long external task".into(),
+            task: "do work".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn ok");
+    let agent_id = match spawned {
+        HybridOutcome::Spawned { agent_id, .. } => agent_id,
+        other => panic!("unexpected outcome: {other:?}"),
+    };
+
+    // 2. 用户手动停止该外部实例：必须记入 `user_stopped` 并终止句柄。
+    assert!(handle_stop_external_agents(
+        &mut state,
+        &mut streams,
+        &persistence,
+        key.pane,
+        &key.session,
+        Some(&agent_id),
+    ));
+    assert!(streams.hybrid.user_stopped.contains(&agent_id));
+    assert!(!streams.hybrid.runs.contains_key(&agent_id));
+
+    // 3. `list` 与 `<external_agents>` 上下文快照必须呈现 `status=stopped` + `stopped_by_user=true`，
+    // 与原生子 agent 的手动停止契约完全一致，防止模型自动重试。
+    let listed = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::List,
+    )
+    .await
+    .expect("list ok");
+    let HybridOutcome::Listed { agents } = listed else {
+        panic!("expected Listed");
+    };
+    let item = agents
+        .iter()
+        .find(|item| item.agent_id == agent_id)
+        .expect("stopped agent present in list");
+    assert_eq!(item.status, "stopped");
+    assert!(item.stopped_by_user);
+
+    let snapshot = super::snapshot::known_external_lines(
+        &streams,
+        persistence.database(),
+        Some(fixture.workspace()),
+        &key.session,
+    )
+    .expect("snapshot line");
+    assert!(
+        snapshot.contains("status=stopped stopped_by_user=true"),
+        "{snapshot}"
+    );
+}

@@ -201,6 +201,7 @@ impl ExternalRunHandle {
             live_activity: self.live_activity.clone(),
             report: self.last_report.clone(),
             error: self.error_message.clone(),
+            stopped_by_user: self.interrupted_by_user,
         }
     }
 }
@@ -210,6 +211,8 @@ impl ExternalRunHandle {
 pub(crate) struct HybridRuntimeStore {
     /// 存活中的外部 ACP 实例句柄（以 `agent_id` 为键）。
     pub(crate) runs: HashMap<String, ExternalRunHandle>,
+    /// 用户主动停止过的外部实例 ID（同原生 `streams.user_stopped`：对模型投影为 `status=stopped` + `stopped_by_user=true`）。
+    pub(crate) user_stopped: std::collections::HashSet<String>,
     /// 挂起中的 `wait` 等待任务（以 `wait_id` 为键）。
     pub(crate) pending_waits: HashMap<u64, PendingExternalWait>,
     /// 挂起中的外部权限审批（以 `(PaneId, call_id)` 为键，与 `ChatStreams.approvals` 完全独立）。

@@ -373,7 +373,14 @@ fn list(
         for record in records {
             let created = record.created_at_ms;
             let id = record.agent_id.clone();
-            items_by_id.insert(id, (created, wait::item_view_from_record(&record)));
+            let stopped_by_user = streams.hybrid.user_stopped.contains(&id);
+            items_by_id.insert(
+                id,
+                (
+                    created,
+                    wait::item_view_from_record(&record, stopped_by_user),
+                ),
+            );
         }
     }
 
