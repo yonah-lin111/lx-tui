@@ -10,7 +10,7 @@
   - `src/app/markdown/`、`src/app/prompt/mention.rs`、`src/app/effects.rs`、`src/app/state/lx/`、`src/app/update/`
   - `src/event/chat/hybrid/`（新建：外部 Agent 编排、等待、权限桥接、引用注入与全路径回收）、`src/event/chat/`、`src/event/mod.rs`、`src/event/standalone.rs`、`src/event/input.rs`、`src/event/mouse/`
   - `src/ui/text/hybrid.rs`（新建）、`src/ui/mention.rs`、`src/ui/markdown.rs`、`src/ui/main_content/lx/`（`mention.rs`、`history/tool/hybrid.rs`、`task/external.rs`、`chat_bar.rs`、`slash.rs` 等）
-- **当前状态**：**已实现 Phase 1–8 及评审修复（P0–P3），并通过针对性单测、`fmt`/`clippy` 与真实 `opencode acp` 冒烟验证（见 [`review.md`](review.md) 与 [`verification.md`](verification.md)，待用户终端实测确认后提交合并）**
+- **当前状态**：**已实现并合并至 `dev`**（Phase 1–8 与 P0–P3 评审修复全部完成；合并提交 `332bbb24`，`cargo fmt`/`clippy`/全量 `cargo test` 通过，临时工作区与特性分支已清理）。详见 [`review.md`](review.md) 与 [`verification.md`](verification.md)。
 
 ---
 

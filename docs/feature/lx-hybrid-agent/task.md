@@ -1,7 +1,7 @@
 # lx Hybrid Agent — 详细执行任务拆解 (`task.md`)
 
 - **关联设计**：[`design.md`](design.md) · [`review.md`](review.md) · [`verification.md`](verification.md)
-- **执行状态**：**Phase 1–8 与评审修复（T8.6）均已完成并通过针对性单测与 `fmt`/`clippy` 验证，待用户终端 `cargo run` 验收后提交合并**
+- **执行状态**：**Phase 1–8 与评审修复（T8.6）全部完成，并已合并至 `dev`**（合并提交 `332bbb24`；临时工作区 `.worktrees/lx-hybrid-agent`、分支 `feat/lx-hybrid-agent` 及隔离开发库已清理）。
 - **并行与委派策略**：按依赖分层推进，可并行子任务最多同时委派 **3** 个 subagent（按难度分配 `simple-task` / `medium-task` / `complex-task`），避免编辑同一文件冲突；每个阶段完成后执行局部精确验证，收尾执行全量 `cargo fmt` + `cargo clippy --all-targets -- -D warnings` + `cargo test`。
 
 ---

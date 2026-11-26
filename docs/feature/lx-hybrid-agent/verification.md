@@ -179,3 +179,20 @@
 - `git diff --check`：通过
 - 针对性单测全绿（15 套件 282 passed）：`chat::hybrid::acp`（15）、`event::chat::hybrid`（20）、`app::state::lx::ask`（23）、`app::update::chat::tests::approval`（26）、`app::update::chat::tests::ask`（47）、`app::update::chat::tests::hybrid`（16）、`app::update::chat::tests::session`（8）、`app::update::selection`（14）、`event::tests::focus_and_paste`（27）、`external_popup`（13）、`external_list`（16）、`ui::main_content::lx::history_hit`（12）、`ui::widgets::command_panel`（32）、`resume_tests`（12）、`real_opencode_acp_smoke`（1, 3.28s）
 - 规范核查：102 个变更 `.rs` 文件中生产文件 > 1000 行 **0** 个（最高 998 行），测试文件 > 1500 行 **0** 个。
+
+---
+
+## 10. 合并至 `dev` 复验记录
+
+- **合并提交**：`332bbb24`（`--no-ff` 合并 `feat/lx-hybrid-agent` 至 `dev`，无冲突；`dev` 原 HEAD `d4be40c8` 已是特性分支的祖先）。
+- **数据库**：`SCHEMA_VERSION` 由 `38` 推进至 `40`（v39 `agent_external_run` + v40 `agent_session.entry_mode`），`dev` 侧无并行迁移占用版本号；迁移前已备份主开发库为 `~/.lx-t-dev/db/lx.db.v38.bak-*`。
+- **清理**：临时工作区 `.worktrees/lx-hybrid-agent`、分支 `feat/lx-hybrid-agent` 及其隔离开发库 `~/.lx-t-dev/db/worktrees/lx-hybrid-agent-5bfdfbf2/` 已删除；`git worktree list` 仅剩主 checkout。
+- **文档同步**：`design.md` / `task.md` 状态、`review.md` 修复状态与本节合并记录一并提交。
+
+| 验证命令（主工作区 `dev`） | 结果 |
+| --- | --- |
+| `cargo fmt --check` | 通过（0 差异） |
+| `cargo clippy --all-targets -- -D warnings` | 通过（0 errors） |
+| `cargo test --lib` | **7083 passed, 7 ignored, 0 failed** |
+| `cargo test --tests` | **7154 passed, 12 ignored, 0 failed**（20 suites） |
+| `cargo test --lib real_opencode_acp_smoke -- --ignored` | **1 passed**（真实 `opencode acp` 握手、`elicitation: { form, url }` 声明与回收） |
