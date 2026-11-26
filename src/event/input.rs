@@ -283,14 +283,10 @@ pub(crate) fn handle_key_event(
                 {
                     copy_with_toast(state, &text, anchor);
                 }
-            } else if let Some((start, end)) = update::prompt_selection_bounds(state)
-                && let Some(text) = state.prompt.text().get(start..end).map(str::to_string)
-                && state.prompt.replace_range(start, end, "")
+            } else if let Some(text) = update::cut_prompt_selection(state)
+                && !text.is_empty()
             {
-                update::clear_selection(state);
-                if !text.is_empty() {
-                    copy_with_toast(state, &text, anchor);
-                }
+                copy_with_toast(state, &text, anchor);
             }
             *dirty = true;
         }

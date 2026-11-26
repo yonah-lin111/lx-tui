@@ -224,6 +224,7 @@ pub fn apply_prompt_tree(
         todo_bind::sync_prompt_todo_bound_flag(state);
     }
     todo_bind::sync_all_bound_pages_from_todos(state);
+    super::agent_title::sync_all_bound_agent_titles(state, workspace);
     true
 }
 

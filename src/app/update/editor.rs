@@ -75,15 +75,11 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
     }
     sync_mention_root(state);
     super::prompt::sync_prompt_todo_bound_flag(state);
-    let before_target = current_editing_page_key(state);
-    let before_blank = state.prompt.text().trim().is_empty();
-    let recent_target = super::prompt::current_recent_target(state);
-    let prev_status = state.prompt.first_template_status();
-    if route_panel(state, &command) {
-        if before_target.is_some() && before_target == current_editing_page_key(state) {
-            super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
-            sync_recent_after_live_edit(state, before_blank, recent_target);
-        }
+    let snap = capture_live_edit(state);
+    let mut paste_confirmed = false;
+    if route_panel(state, &command, &mut paste_confirmed) {
+        let edited = state.prompt.revision() != snap.before_revision || paste_confirmed;
+        finish_prompt_live_edit(state, snap, edited);
         return;
     }
     if let Some((start, end)) = prompt_selection_bounds(state) {
@@ -101,11 +97,8 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
             if state.prompt.replace_range(start, end, &insert) {
                 clear_selection(state);
             }
-            crate::app::update::flush_prompt_todo_action(state);
-            if before_target.is_some() && before_target == current_editing_page_key(state) {
-                super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
-                sync_recent_after_live_edit(state, before_blank, recent_target);
-            }
+            let edited = state.prompt.revision() != snap.before_revision;
+            finish_prompt_live_edit(state, snap, edited);
             return;
         }
         clear_selection(state);
@@ -171,13 +164,14 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
         | EditorCommand::ToggleRecentPages => {}
     }
     crate::app::update::flush_prompt_todo_action(state);
-    if before_target.is_some() && before_target == current_editing_page_key(state) {
+    if snap.target.is_some() && snap.target == current_editing_page_key(state) {
         if is_undo_redo {
             super::prompt::sync_bound_todo_for_undo(state);
         } else {
-            super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
+            super::prompt::sync_bound_todo_after_prompt_edit(state, snap.prev_status);
         }
-        sync_recent_after_live_edit(state, before_blank, recent_target);
+        let edited = state.prompt.revision() != snap.before_revision;
+        sync_after_live_edit(state, snap.before_blank, snap.recent_target, edited);
     }
 }
 
@@ -202,8 +196,8 @@ fn current_editing_page_key(
 ///
 /// 优先级：粘贴选择 > 文件提及 > 字母快捷 > 斜杠命令 > 块命令；互斥面板同一时刻只可能
 /// 打开一个；粘贴面板打开时其余按键按面板策略吞掉。
-fn route_panel(state: &mut AppState, command: &EditorCommand) -> bool {
-    if route_paste_panel(state, command) {
+fn route_panel(state: &mut AppState, command: &EditorCommand, paste_confirmed: &mut bool) -> bool {
+    if route_paste_panel(state, command, paste_confirmed) {
         return true;
     }
     if route_mention_panel(state, command) {
@@ -227,7 +221,11 @@ fn route_panel(state: &mut AppState, command: &EditorCommand) -> bool {
 /// 粘贴二级面板按键：上下移动、回车确认、Esc 取消；面板打开时其余命令吞掉。
 ///
 /// 长文本粘贴面板优先于路径粘贴面板；取消时不留下多余撤销步。
-fn route_paste_panel(state: &mut AppState, command: &EditorCommand) -> bool {
+fn route_paste_panel(
+    state: &mut AppState,
+    command: &EditorCommand,
+    paste_confirmed: &mut bool,
+) -> bool {
     if state.prompt.text_paste_panel().is_some() {
         match command {
             EditorCommand::Up => {
@@ -244,6 +242,7 @@ fn route_paste_panel(state: &mut AppState, command: &EditorCommand) -> bool {
                 {
                     if state.prompt.text_paste_confirm(action) {
                         clear_selection(state);
+                        *paste_confirmed = true;
                     }
                 } else {
                     state.prompt.text_paste_cancel();
@@ -274,6 +273,7 @@ fn route_paste_panel(state: &mut AppState, command: &EditorCommand) -> bool {
             {
                 if state.prompt.paste_confirm(action) {
                     clear_selection(state);
+                    *paste_confirmed = true;
                 }
             } else {
                 state.prompt.paste_cancel();
@@ -596,8 +596,12 @@ pub fn hover_refer(state: &mut AppState, index: usize) -> bool {
 
 /// 鼠标点选字母快捷候选：确认插入完整原文。
 pub fn select_refer(state: &mut AppState, index: usize) {
+    let snap = capture_live_edit(state);
     state.prompt.refer_set_active(index);
-    state.prompt.refer_confirm();
+    if state.prompt.refer_confirm() {
+        let edited = state.prompt.revision() != snap.before_revision;
+        finish_prompt_live_edit(state, snap, edited);
+    }
 }
 
 /// 滚轮在字母快捷面板上滚动可见窗口：`base` 为当前窗口起点；高亮不动。
@@ -620,6 +624,7 @@ pub fn scroll_text_paste(state: &mut AppState, delta: isize, base: usize, visibl
 
 /// 鼠标点选粘贴面板操作项：按该项执行。
 pub fn select_paste(state: &mut AppState, index: usize) {
+    let snap = capture_live_edit(state);
     if let Some(action) = state
         .prompt
         .text_paste_panel()
@@ -627,6 +632,7 @@ pub fn select_paste(state: &mut AppState, index: usize) {
     {
         if state.prompt.text_paste_confirm(action) {
             clear_selection(state);
+            finish_prompt_live_edit(state, snap, true);
         }
         return;
     }
@@ -637,6 +643,7 @@ pub fn select_paste(state: &mut AppState, index: usize) {
         && state.prompt.paste_confirm(action)
     {
         clear_selection(state);
+        finish_prompt_live_edit(state, snap, true);
     }
 }
 
@@ -649,7 +656,11 @@ pub fn switch_mention_tab(state: &mut AppState, tab: usize) {
 
 /// 鼠标点选提及条目：确认插入。
 pub fn select_mention(state: &mut AppState, index: usize) {
-    state.prompt.mention_confirm_at(index);
+    let snap = capture_live_edit(state);
+    if state.prompt.mention_confirm_at(index) {
+        let edited = state.prompt.revision() != snap.before_revision;
+        finish_prompt_live_edit(state, snap, edited);
+    }
 }
 
 /// 滚轮在提及面板上滚动可见窗口：`base` 为当前窗口起点；高亮不动。
@@ -664,7 +675,11 @@ pub fn hover_panel(state: &mut AppState, index: usize) -> bool {
 
 /// 鼠标点选块命令条目：确认插入。
 pub fn select_panel(state: &mut AppState, index: usize) {
-    state.prompt.panel_confirm_at(index);
+    let snap = capture_live_edit(state);
+    if state.prompt.panel_confirm_at(index) {
+        let edited = state.prompt.revision() != snap.before_revision;
+        finish_prompt_live_edit(state, snap, edited);
+    }
 }
 
 /// 滚轮在块命令面板上滚动可见窗口：`base` 为当前窗口起点；高亮不动。
@@ -680,17 +695,11 @@ pub fn hover_slash(state: &mut AppState, index: usize) -> bool {
 /// 鼠标点选斜杠命令条目：确认插入模板。
 pub fn select_slash(state: &mut AppState, index: usize) {
     super::prompt::sync_prompt_todo_bound_flag(state);
-    let before_target = current_editing_page_key(state);
-    let before_blank = state.prompt.text().trim().is_empty();
-    let recent_target = super::prompt::current_recent_target(state);
-    let prev_status = state.prompt.first_template_status();
+    let snap = capture_live_edit(state);
     state.prompt.slash_confirm_at(index);
     crate::app::update::flush_prompt_title_action(state);
-    crate::app::update::flush_prompt_todo_action(state);
-    if before_target.is_some() && before_target == current_editing_page_key(state) {
-        super::prompt::sync_bound_todo_after_prompt_edit(state, prev_status);
-        sync_recent_after_live_edit(state, before_blank, recent_target);
-    }
+    let edited = state.prompt.revision() != snap.before_revision;
+    finish_prompt_live_edit(state, snap, edited);
 }
 
 /// 鼠标点击 `/addTodo` 二级选择器顶部 Tab：切换当前 Tab 并保留过滤词重算候选。
@@ -731,12 +740,23 @@ pub fn copy_template_block_at_cursor(state: &mut AppState) -> Option<String> {
     state.prompt.copy_text_at_cursor()
 }
 
-/// 编辑器实时正文变化后，若当前页在空 ↔ 非空之间切换且 recent 抽屉已展开，
-/// 立即同步抽屉选中/滚动并请求按新条数重算抽屉高度。
+/// 编辑器实时正文变化后，调度绑定 Agent 的 300ms 标题防抖，并在空 ↔ 非空切换时
+/// 同步 recent 抽屉选中/滚动与高度重算请求。
 pub(super) fn sync_recent_after_live_edit(
     state: &mut AppState,
     before_blank: bool,
     recent_target: Option<(i64, crate::app::prompt::PromptPageId)>,
+) {
+    sync_after_live_edit(state, before_blank, recent_target, true);
+}
+
+/// 编辑器命令处理后统一收口：仅当实际改写缓冲时调度 300ms 标题同步，
+/// 并在空 ↔ 非空切换且 recent 抽屉已展开时刷新抽屉选中与高度。
+fn sync_after_live_edit(
+    state: &mut AppState,
+    before_blank: bool,
+    recent_target: Option<(i64, crate::app::prompt::PromptPageId)>,
+    edited: bool,
 ) {
     if !matches!(
         current_editing_page_key(state),
@@ -748,12 +768,55 @@ pub(super) fn sync_recent_after_live_edit(
     ) {
         return;
     }
+    if edited {
+        super::agent_title::schedule_agent_title_sync(state, std::time::Instant::now());
+    }
     let after_blank = state.prompt.text().trim().is_empty();
     if before_blank == after_blank || !super::prompt::prompt_recent_open(state) {
         return;
     }
     super::prompt::sync_prompt_recent_selection(state, recent_target);
     state.prompt_resize_pending = true;
+}
+
+struct PromptEditSnapshot {
+    target: Option<(usize, PromptEditing, crate::app::prompt::PromptPageId)>,
+    before_blank: bool,
+    recent_target: Option<(i64, crate::app::prompt::PromptPageId)>,
+    prev_status: Option<crate::app::markdown::TemplateStatus>,
+    before_revision: u64,
+}
+
+fn capture_live_edit(state: &AppState) -> PromptEditSnapshot {
+    PromptEditSnapshot {
+        target: current_editing_page_key(state),
+        before_blank: state.prompt.text().trim().is_empty(),
+        recent_target: super::prompt::current_recent_target(state),
+        prev_status: state.prompt.first_template_status(),
+        before_revision: state.prompt.revision(),
+    }
+}
+
+/// 统一处理实时编辑收口（Todo 绑定动作刷写、状态同步、recent 与标题防抖）。
+fn finish_prompt_live_edit(state: &mut AppState, snap: PromptEditSnapshot, edited: bool) {
+    crate::app::update::flush_prompt_todo_action(state);
+    if snap.target.is_some() && snap.target == current_editing_page_key(state) {
+        super::prompt::sync_bound_todo_after_prompt_edit(state, snap.prev_status);
+        sync_after_live_edit(state, snap.before_blank, snap.recent_target, edited);
+    }
+}
+
+/// 剪切 prompt 选区正文：删除选区、清除高亮并触发 Todo/Recent 与 300ms 标题同步。
+pub fn cut_prompt_selection(state: &mut AppState) -> Option<String> {
+    let (start, end) = prompt_selection_bounds(state)?;
+    let text = state.prompt.text().get(start..end)?.to_string();
+    let snap = capture_live_edit(state);
+    if !state.prompt.replace_range(start, end, "") {
+        return None;
+    }
+    clear_selection(state);
+    finish_prompt_live_edit(state, snap, true);
+    Some(text)
 }
 
 /// 包装单步编辑区修改并在空 ↔ 非空切换时同步 recent 抽屉。

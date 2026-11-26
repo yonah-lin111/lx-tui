@@ -571,6 +571,11 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
         Some(pending) if pending.workspace > target => pending.workspace -= 1,
         _ => {}
     }
+    match state.agent_title_sync.as_mut() {
+        Some(pending) if pending.workspace == target => state.agent_title_sync = None,
+        Some(pending) if pending.workspace > target => pending.workspace -= 1,
+        _ => {}
+    }
     if display_removed {
         load_displayed_draft(state);
     }

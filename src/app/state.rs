@@ -160,6 +160,7 @@ pub struct AppState {
     pub drag_autoscroll: Option<DragAutoscroll>,
     /// 终端失焦后自动 recap 的到期时刻；None 表示未计时/已取消。
     pub recap_due_at: Option<Instant>,
+    pub agent_title_sync: Option<AgentTitleSyncPending>,
     pub resizing_prompt: bool,
     pub prompt_hover: bool,
     pub prompt_collapsed: bool,
@@ -435,6 +436,7 @@ impl AppState {
             lx_selection_autoscroll: None,
             drag_autoscroll: None,
             recap_due_at: None,
+            agent_title_sync: None,
             resizing_prompt: false,
             prompt_hover: false,
             prompt_collapsed: false,

@@ -306,6 +306,20 @@ pub fn on_prompt_block_title_generated(
         );
     }
 
+    if applied
+        && let PromptEditing::Item(item_id) = editing
+        && page_id.saved().is_some()
+    {
+        let bound_prompt = crate::app::state::AgentPromptRef { item_id, page_id };
+        super::super::agent_title::clear_pending_agent_title_sync(state, resolved_ws, bound_prompt);
+        super::super::agent_title::sync_agent_title_for_prompt(
+            state,
+            resolved_ws,
+            bound_prompt,
+            None,
+        );
+    }
+
     if applied && generated_title.is_none() {
         let anchor = Some(state.prompt.id());
         crate::app::update::show_toast_at(

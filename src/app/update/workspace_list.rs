@@ -155,6 +155,9 @@ pub fn drag_workspace_to(state: &mut AppState, target: usize) -> bool {
     if let Some(pinned) = state.prompt_pinned {
         state.prompt_pinned = Some(new_index(pinned));
     }
+    if let Some(pending) = state.agent_title_sync.as_mut() {
+        pending.workspace = new_index(pending.workspace);
+    }
     state.workspace_drag = Some(new_index(from));
     let mut slots: Vec<Option<Workspace>> = state.workspaces.drain(..).map(Some).collect();
     state.workspaces = order

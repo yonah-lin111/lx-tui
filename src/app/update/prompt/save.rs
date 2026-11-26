@@ -51,19 +51,34 @@ pub fn commit_prompt_buffer(state: &mut AppState, workspace: usize) {
             }
         }
         PromptEditing::Item(id) => {
-            let Some(cwd) = state
-                .workspaces
-                .get(workspace)
-                .and_then(|workspace| workspace.cwd.clone())
-            else {
-                return;
-            };
             let Some(page_id) = state
                 .workspaces
                 .get(workspace)
                 .and_then(|workspace| workspace.prompt_panel.tree.item(id))
                 .map(|item| item.active_page)
                 .and_then(PromptPageId::saved)
+            else {
+                return;
+            };
+            let bound_prompt = crate::app::state::AgentPromptRef {
+                item_id: id,
+                page_id: PromptPageId::Saved(page_id),
+            };
+            super::super::agent_title::clear_pending_agent_title_sync(
+                state,
+                workspace,
+                bound_prompt,
+            );
+            super::super::agent_title::sync_agent_title_for_prompt(
+                state,
+                workspace,
+                bound_prompt,
+                Some(&content),
+            );
+            let Some(cwd) = state
+                .workspaces
+                .get(workspace)
+                .and_then(|workspace| workspace.cwd.clone())
             else {
                 return;
             };
@@ -141,7 +156,8 @@ pub fn mark_prompt_page_persisted(
         .or_else(|| state.workspaces.get(state.prompt_workspace()))
         .and_then(|workspace| workspace.repo_key().map(Path::to_path_buf));
     let mut found = false;
-    for workspace in &mut state.workspaces {
+    let mut updated_workspaces = Vec::new();
+    for (ws_index, workspace) in state.workspaces.iter_mut().enumerate() {
         if let Some(page) = workspace
             .prompt_panel
             .tree
@@ -150,6 +166,7 @@ pub fn mark_prompt_page_persisted(
         {
             page.content = content.to_string();
             found = true;
+            updated_workspaces.push(ws_index);
         }
         workspace.prompt_panel.clear_page_pending(id, page_id);
         let sharing = workspace.repo_key() == source_key.as_deref()
@@ -194,6 +211,13 @@ pub fn mark_prompt_page_persisted(
                 draft.editor.confirm_saved(revision);
             }
         }
+    }
+    let bound_prompt = crate::app::state::AgentPromptRef {
+        item_id: id,
+        page_id: PromptPageId::Saved(page_id),
+    };
+    for ws_index in updated_workspaces {
+        super::super::agent_title::sync_agent_title_for_prompt(state, ws_index, bound_prompt, None);
     }
     found
 }

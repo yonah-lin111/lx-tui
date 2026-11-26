@@ -1,17 +1,23 @@
-//! 侧栏 Agents 标题编辑与 `Open prompt` 行为。
+//! 侧栏 Agents 标题编辑、1:1 绑定维护、双向跳转与 Prompt 标题 300ms 防抖同步。
 //!
-//! 标题只接受 Recent 页选择或自定义输入：不再跟随 lx 会话标题或终端 OSC 标题，
-//! 绑定页也只在打开时保存页标题快照，后续改名不自动跟随。
+//! 标题只接受 Recent 页绑定或自定义输入：不再跟随 lx 会话标题或终端 OSC 标题；
+//! 绑定到已保存 Prompt 页后，右侧编辑区修改标题会经 300ms 尾沿防抖自动同步到对应 Agent，
+//! 并在切页、保存、`/title` 回填与树重载时立即刷新。
+
+use std::time::{Duration, Instant};
 
 use crate::app::actions::OverlayKey;
 use crate::app::overlay::{AgentTitleDialog, Overlay, OverlayTarget, TextInput};
-use crate::app::prompt::{PromptEditing, PromptPageId};
-use crate::app::state::{AgentPromptRef, AgentTitleOverride, AppState};
+use crate::app::prompt::{PromptEditing, PromptMode, PromptPageId};
+use crate::app::state::{AgentPromptRef, AgentTitleOverride, AgentTitleSyncPending, AppState};
 use crate::detect::AgentKind;
 use crate::tiling::PaneId;
 
 use super::menu::close_overlay;
 use super::prompt::prompt_recent_rows_for_workspace;
+
+/// 防抖时长：右侧 Prompt 标题编辑停止 300ms 后同步到左侧绑定 Agent。
+pub const AGENT_TITLE_SYNC_DELAY: Duration = Duration::from_millis(300);
 
 /// 会话身份变化后关闭指向该窗格的 Agent 菜单/标题弹窗，避免动作落到新会话。
 pub fn close_agent_overlays_for_pane(state: &mut AppState, pane: PaneId) {
@@ -90,18 +96,29 @@ pub fn remove_agent_title(
     pane: PaneId,
     kind: AgentKind,
 ) {
-    let Some(pane_state) = state
-        .workspaces
-        .get_mut(workspace)
-        .and_then(|workspace_state| workspace_state.tabs.get_mut(tab))
-        .and_then(|tab_state| tab_state.pane_mut(pane))
-    else {
-        return;
+    let prev_prompt = {
+        let Some(pane_state) = state
+            .workspaces
+            .get_mut(workspace)
+            .and_then(|workspace_state| workspace_state.tabs.get_mut(tab))
+            .and_then(|tab_state| tab_state.pane_mut(pane))
+        else {
+            return;
+        };
+        let prev_prompt = pane_state
+            .agent_title_override(kind)
+            .and_then(|ov| ov.prompt);
+        pane_state.set_agent_title_override(kind, None);
+        if pane_state.agent.is_none() && pane_state.terminal_agent_exited {
+            pane_state.terminal_agent_exited = false;
+            pane_state.terminal_agent_command = None;
+        }
+        prev_prompt
     };
-    pane_state.set_agent_title_override(kind, None);
-    if pane_state.agent.is_none() && pane_state.terminal_agent_exited {
-        pane_state.terminal_agent_exited = false;
-        pane_state.terminal_agent_command = None;
+    if let Some(prompt) = prev_prompt
+        && find_agent_bound_to_prompt(state, workspace, prompt).is_none()
+    {
+        clear_pending_agent_title_sync(state, workspace, prompt);
     }
     super::workspace::mark_workspace_layout_dirty(state, workspace);
 }
@@ -209,12 +226,15 @@ pub fn commit_agent_title(state: &mut AppState) {
         text,
         prompt: binding,
     });
-    let committed_binding = if let Some(pane_state) = state
+    let (prev_prompt, committed_binding) = if let Some(pane_state) = state
         .workspaces
         .get_mut(workspace)
         .and_then(|workspace_state| workspace_state.tabs.get_mut(tab))
         .and_then(|tab_state| tab_state.pane_mut(pane))
     {
+        let prev_prompt = pane_state
+            .agent_title_override(kind)
+            .and_then(|ov| ov.prompt);
         let clearing = title.is_none();
         pane_state.set_agent_title_override(kind, title);
         if clearing && pane_state.agent.is_none() && pane_state.terminal_agent_exited {
@@ -225,12 +245,18 @@ pub fn commit_agent_title(state: &mut AppState) {
             .agent_title_override(kind)
             .and_then(|ov| ov.prompt);
         super::workspace::mark_workspace_layout_dirty(state, workspace);
-        prompt_ref
+        (prev_prompt, prompt_ref)
     } else {
-        None
+        (None, None)
     };
     if let Some(prompt_ref) = committed_binding {
         unbind_other_agents_for_prompt(state, workspace, prompt_ref, Some(pane));
+    }
+    if let Some(old_prompt) = prev_prompt
+        && committed_binding != Some(old_prompt)
+        && find_agent_bound_to_prompt(state, workspace, old_prompt).is_none()
+    {
+        clear_pending_agent_title_sync(state, workspace, old_prompt);
     }
 }
 
@@ -369,7 +395,166 @@ pub fn unbind_agent_for_prompt(
         item_id,
         page_id: page,
     };
-    unbind_other_agents_for_prompt(state, workspace, prompt, None)
+    let cleared = unbind_other_agents_for_prompt(state, workspace, prompt, None);
+    clear_pending_agent_title_sync(state, workspace, prompt);
+    cleared
+}
+
+/// 若挂起的 300ms 标题同步防抖指向 `(workspace, prompt)`，立即清除。
+pub(crate) fn clear_pending_agent_title_sync(
+    state: &mut AppState,
+    workspace: usize,
+    prompt: AgentPromptRef,
+) {
+    if state
+        .agent_title_sync
+        .is_some_and(|pending| pending.workspace == workspace && pending.prompt == prompt)
+    {
+        state.agent_title_sync = None;
+    }
+}
+
+/// 计算工作区内某已保存 Prompt 页的权威显示标题（与 Prompt `Recent` 抽屉同口径）：
+/// 优先使用 `live_override`；否则若该页正是当前编辑器打开的实时页（且无未收束粘贴提案），
+/// 则读 `state.prompt.text()`，其余读 `page.content`。
+/// 回退顺序与 `page_display_title` 一致：块标题 → 模板命令名 → 页名 → `Page N`。
+fn resolve_bound_prompt_title(
+    state: &AppState,
+    workspace: usize,
+    prompt: AgentPromptRef,
+    live_override: Option<&str>,
+) -> Option<String> {
+    let panel = &state.workspaces.get(workspace)?.prompt_panel;
+    let item = panel.tree.item(prompt.item_id)?;
+    let (index, page) = item
+        .pages
+        .iter()
+        .enumerate()
+        .find(|(_, candidate)| candidate.id == prompt.page_id)?;
+    let content = match live_override {
+        Some(text) => text,
+        None => {
+            let is_live = state.prompt_workspace() == workspace
+                && panel.mode != PromptMode::Tree
+                && panel.editing == Some(PromptEditing::Item(prompt.item_id))
+                && item.active_page == prompt.page_id
+                && !state.prompt.paste_proposal_open();
+            if is_live {
+                state.prompt.text()
+            } else {
+                page.content.as_str()
+            }
+        }
+    };
+    Some(crate::app::prompt::page_display_title(page, index, content))
+}
+
+/// 实时编辑右侧 Prompt 后调度 300ms 尾沿防抖。
+///
+/// 仅在当前正编辑的已保存页确实存在绑定 Agent 时才置位定时器，避免无绑定页产生任何唤醒。
+pub fn schedule_agent_title_sync(state: &mut AppState, now: Instant) {
+    if state.prompt.paste_proposal_open() {
+        return;
+    }
+    let workspace = state.prompt_workspace();
+    let Some((item_id, page_id)) = state.workspaces.get(workspace).and_then(|ws| {
+        if ws.prompt_panel.mode == PromptMode::Tree {
+            return None;
+        }
+        let PromptEditing::Item(item_id) = ws.prompt_panel.editing? else {
+            return None;
+        };
+        let active = ws.prompt_panel.tree.item(item_id)?.active_page;
+        active.saved()?;
+        Some((item_id, active))
+    }) else {
+        state.agent_title_sync = None;
+        return;
+    };
+    let prompt = AgentPromptRef { item_id, page_id };
+    if find_agent_bound_to_prompt(state, workspace, prompt).is_none() {
+        clear_pending_agent_title_sync(state, workspace, prompt);
+        return;
+    }
+    state.agent_title_sync = Some(AgentTitleSyncPending {
+        workspace,
+        prompt,
+        due_at: now + AGENT_TITLE_SYNC_DELAY,
+    });
+}
+
+/// 定时轮询：到期且无未收束粘贴提案时，把最新标题同步到左侧绑定 Agent；返回是否发生变更。
+pub fn tick_agent_title_sync(state: &mut AppState, now: Instant) -> bool {
+    let Some(pending) = state.agent_title_sync else {
+        return false;
+    };
+    if now < pending.due_at || state.prompt.paste_proposal_open() {
+        return false;
+    }
+    state.agent_title_sync = None;
+    sync_agent_title_for_prompt(state, pending.workspace, pending.prompt, None)
+}
+
+/// 将指定 Prompt 页的最新显示标题同步到该工作区绑定的 Agent（内容未变时为纯 no-op）。
+pub fn sync_agent_title_for_prompt(
+    state: &mut AppState,
+    workspace: usize,
+    prompt: AgentPromptRef,
+    live_override: Option<&str>,
+) -> bool {
+    let Some(next_title) = resolve_bound_prompt_title(state, workspace, prompt, live_override)
+    else {
+        return false;
+    };
+    let next_trimmed = next_title.trim();
+    if next_trimmed.is_empty() {
+        return false;
+    }
+    let Some(ws) = state.workspaces.get_mut(workspace) else {
+        return false;
+    };
+    let mut changed = false;
+    for tab in &mut ws.tabs {
+        for pane_id in tab.layout.pane_ids() {
+            let Some(pane) = tab.pane_mut(pane_id) else {
+                continue;
+            };
+            if let Some((_, ov)) = pane.terminal_agent_title.as_mut()
+                && ov.prompt == Some(prompt)
+                && ov.text != next_trimmed
+            {
+                ov.text = next_trimmed.to_string();
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        super::workspace::mark_workspace_layout_dirty(state, workspace);
+    }
+    changed
+}
+
+/// 工作区 Prompt 树整体重载后，刷新该工作区内所有已绑定 Agent 的标题。
+pub fn sync_all_bound_agent_titles(state: &mut AppState, workspace: usize) -> bool {
+    let Some(ws) = state.workspaces.get(workspace) else {
+        return false;
+    };
+    let bindings: Vec<AgentPromptRef> = ws
+        .tabs
+        .iter()
+        .flat_map(|tab| {
+            tab.layout
+                .pane_ids()
+                .into_iter()
+                .filter_map(|pid| tab.pane(pid))
+        })
+        .filter_map(|pane| pane.terminal_agent_title.as_ref()?.1.prompt)
+        .collect();
+    let mut changed = false;
+    for prompt in bindings {
+        changed |= sync_agent_title_for_prompt(state, workspace, prompt, None);
+    }
+    changed
 }
 
 #[cfg(test)]

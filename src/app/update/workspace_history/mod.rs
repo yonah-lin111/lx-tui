@@ -300,6 +300,11 @@ pub fn sync_active_order_to_history(state: &mut AppState) -> bool {
     let pinned = state.prompt_pinned;
     let new_active = order.iter().position(|&old| old == active);
     let new_pinned = pinned.and_then(|pinned| order.iter().position(|&old| old == pinned));
+    if let Some(pending) = state.agent_title_sync.as_mut()
+        && let Some(new_idx) = order.iter().position(|&old| old == pending.workspace)
+    {
+        pending.workspace = new_idx;
+    }
     let mut slots: Vec<Option<Workspace>> = state.workspaces.drain(..).map(Some).collect();
     state.workspaces = order
         .into_iter()

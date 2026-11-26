@@ -136,11 +136,18 @@ pub(super) fn activate_paste_menu(
         ) => {
             if let Some(kind) = wrap_kind(cmd, custom_names) {
                 let prev_status = state.prompt.first_template_status();
+                let before_blank = state.prompt.text().trim().is_empty();
+                let recent_target = super::super::prompt::current_recent_target(state);
                 if state.prompt.wrap_range_as_pasted(range.clone(), kind) {
                     clear_selection(state);
                     focus_prompt(state);
                     crate::app::update::flush_prompt_todo_action(state);
                     sync_bound_todo_after_prompt_edit(state, prev_status);
+                    super::super::editor::sync_recent_after_live_edit(
+                        state,
+                        before_blank,
+                        recent_target,
+                    );
                 }
             }
             true

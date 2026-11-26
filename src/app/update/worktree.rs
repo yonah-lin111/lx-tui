@@ -242,6 +242,11 @@ pub fn ensure_main_workspace(state: &mut AppState, index: usize) -> Option<usize
     {
         state.prompt_pinned = Some(pinned + 1);
     }
+    if let Some(pending) = state.agent_title_sync.as_mut()
+        && pending.workspace >= insert_at
+    {
+        pending.workspace += 1;
+    }
     Some(insert_at)
 }
 
@@ -349,6 +354,11 @@ pub(super) fn open_worktree_checkout(
         && pinned >= insert_at
     {
         state.prompt_pinned = Some(pinned + 1);
+    }
+    if let Some(pending) = state.agent_title_sync.as_mut()
+        && pending.workspace >= insert_at
+    {
+        pending.workspace += 1;
     }
     state.effects.push(Effect::RecordWorkspace {
         path: path.clone(),
