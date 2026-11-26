@@ -1,12 +1,95 @@
-//! 双击 Esc 停止面板的执行：动作分派、作用域校验与数量反馈。
+//! 双击 Esc 停止待命/流停止入口与停止面板动作分派。
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::app::effects::{Effect, UserShellStopScope};
-use crate::app::state::{AppState, SlashPanel, StopAction, StopAvailability};
+use crate::app::state::{
+    AppState, InputHintLevel, LxEntry, RequestState, SlashPanel, StopAction, StopAvailability,
+    StopPanel,
+};
 use crate::app::toast::{Toast, ToastKind};
 use crate::tiling::PaneId;
 use crate::ui::text;
+
+/// Esc 停止的待命窗口：窗口内再按一次才真正停止（与撤销待命统一为 3 秒）。
+pub const STOP_ARM_WINDOW: Duration = Duration::from_secs(3);
+
+/// 有可停止工作时按 `Esc`：若存在待生效的 pending steer，单次 `Esc` 优先按 LIFO
+/// 弹出最近一条并回显输入框；否则首次只**待命**并显示统一提示，窗口内再按一次
+/// **打开停止面板**（不立即执行停止）。
+pub fn escape_stop(state: &mut AppState, pane: PaneId) -> bool {
+    if state
+        .pane_anywhere(pane)
+        .is_some_and(|target| target.lx.ask.is_none())
+        && super::steer::recall_last(state, pane)
+    {
+        return true;
+    }
+    let Some(target) = state.pane_anywhere(pane) else {
+        return false;
+    };
+    let availability = StopAvailability::from_lx(&target.lx);
+    if !availability.any() {
+        return false;
+    }
+    // ask 面板整块接管按键且不渲染 slash 浮层：此时打开停止面板既看不见也操作不了，
+    // 还会在 ask 结束后突然变成可执行的全局面板。保持 ask 自己的双击 Esc 直接取消整轮。
+    let ask_pending = target.lx.ask.is_some();
+    let now = Instant::now();
+    let armed = target
+        .lx
+        .chat
+        .stop_armed_at
+        .is_some_and(|at| now.saturating_duration_since(at) <= STOP_ARM_WINDOW);
+    if !armed {
+        let Some(target) = state.pane_mut_anywhere(pane) else {
+            return false;
+        };
+        target.lx.chat.stop_armed_at = Some(now);
+        target.lx.rewind.armed_at = None;
+        super::session::show_lx_hint(state, pane, InputHintLevel::Warning, text::LX_STOP_ARMED);
+        return true;
+    }
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    target.lx.chat.stop_armed_at = None;
+    if ask_pending {
+        return stop_stream(state, pane);
+    }
+    target.lx.slash = Some(SlashPanel::Stop(Box::new(StopPanel::new(availability))));
+    true
+}
+
+/// 停止生成：Esc 双击确认后触发；流取消后走正常 Finishing 收尾。
+pub fn stop_stream(state: &mut AppState, pane: PaneId) -> bool {
+    if state
+        .pane_anywhere(pane)
+        .is_some_and(|target| target.lx.entry == LxEntry::Automation)
+    {
+        return super::openclaw::stop_openclaw_run(state, pane);
+    }
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    target.lx.chat.stop_armed_at = None;
+    match target.lx.chat.request.clone() {
+        RequestState::Streaming { key, .. } => {
+            target.lx.chat.main_stopped = true;
+            state.effects.push(Effect::CancelChatStream { key });
+            true
+        }
+        RequestState::Committing { generation, .. } => {
+            // 等 DB ack 后直接落 interrupted（不发 HTTP）：标记待取消。
+            target.lx.chat.main_stopped = true;
+            state
+                .effects
+                .push(Effect::CancelChatCommit { pane, generation });
+            true
+        }
+        _ => false,
+    }
+}
 
 /// 执行停止面板当前高亮动作；面板未打开或动作失效时只关闭面板。
 pub fn apply_enter(state: &mut AppState, pane: PaneId) -> bool {
@@ -51,7 +134,7 @@ pub fn apply_enter(state: &mut AppState, pane: PaneId) -> bool {
         StopAction::All => {
             // 先停主轮，避免继续派生；再停 subagent 与外部 ACP agent；最后停 shell/进程。
             if availability.main {
-                super::stop_stream(state, pane);
+                stop_stream(state, pane);
             }
             // 没有可停 subagent 时不要入队：事件层会对空集合回 `Nothing to stop`，
             // 覆盖主轮/shell 已经成功的反馈。
@@ -64,7 +147,7 @@ pub fn apply_enter(state: &mut AppState, pane: PaneId) -> bool {
             stop_shells(state, pane, UserShellStopScope::All);
         }
         StopAction::Main => {
-            super::stop_stream(state, pane);
+            stop_stream(state, pane);
         }
         StopAction::Subagents => {
             push_stop_all_subagents_by_user(state, pane);

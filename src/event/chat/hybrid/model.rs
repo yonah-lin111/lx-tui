@@ -248,9 +248,12 @@ pub(crate) fn handle_set_model_ready(
     true
 }
 
-/// 请求模型是否在实例可选列表中（按 ACP `value` 精确匹配）。
+/// 请求模型是否在实例可选列表中（精确匹配或剥离 `#effort` 后按基础模型匹配）。
 fn model_matches(available: &[AcpModelOption], requested: &str) -> bool {
-    available.iter().any(|option| option.value == requested)
+    let base = crate::chat::hybrid::acp::protocol::split_model_and_effort(requested).0;
+    available
+        .iter()
+        .any(|option| option.value == requested || option.value == base)
 }
 
 /// 后台发起模型切换并回投 [`HybridAcpEvent::SetModelReady`]（不阻塞事件循环）。

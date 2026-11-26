@@ -447,7 +447,7 @@ fn render_user_references_block_covers_file_folder_image_mcp_and_skips_specializ
         att(
             MessageAttachmentKind::Image,
             "shot.png",
-            Some("/tmp/shot.png"),
+            Some("/Users/dev/.lx-t-dev/session/s1/image/deadbeef.png"),
         ),
         att(MessageAttachmentKind::Mcp, "codegraph", None),
         att(MessageAttachmentKind::External, "opencode:gpt-5", None),
@@ -458,13 +458,103 @@ fn render_user_references_block_covers_file_folder_image_mcp_and_skips_specializ
     assert_eq!(xml.matches("target=\"AGENTS.md\"").count(), 1, "deduped");
     assert!(xml.contains("kind=\"file\" target=\"AGENTS.md\""), "{xml}");
     assert!(xml.contains("kind=\"folder\" target=\"src/ui/\""), "{xml}");
+    assert!(xml.contains("kind=\"image\" target=\"shot.png\""), "{xml}");
     assert!(
-        xml.contains("kind=\"image\" target=\"/tmp/shot.png\""),
-        "{xml}"
+        !xml.contains("deadbeef") && !xml.contains(".lx-t-dev/session/"),
+        "internal archive path must never leak: {xml}"
     );
     assert!(xml.contains("kind=\"mcp\" target=\"codegraph\""), "{xml}");
     assert!(
         !xml.contains("opencode:gpt-5"),
         "external has its own block"
     );
+}
+
+#[test]
+fn render_user_references_block_uses_image_label_never_archive_source_path() {
+    use crate::db::chat::MessageAttachmentMeta;
+    let img = MessageAttachmentMeta {
+        id: "img-1".into(),
+        position: 0,
+        kind: MessageAttachmentKind::Image,
+        label: "assets/diagram.png".into(),
+        marker_start: Some(0),
+        marker_end: Some(32),
+        source_path: Some("/home/u/.lx-t/session/sess-9/image/0123abcd.png".into()),
+        mime: Some("image/png".into()),
+        width: Some(128),
+        height: Some(64),
+    };
+    let xml = render_user_references_block(&[img]).expect("xml block");
+    assert!(
+        xml.contains("kind=\"image\" target=\"assets/diagram.png\""),
+        "{xml}"
+    );
+    assert!(
+        !xml.contains("0123abcd") && !xml.contains("/image/"),
+        "archive path leaked: {xml}"
+    );
+}
+
+#[test]
+fn render_user_references_block_deduplicates_folders_ignoring_trailing_slash() {
+    use crate::db::chat::MessageAttachmentMeta;
+    let folder = |pos: i64, path: &str| MessageAttachmentMeta {
+        id: format!("f-{pos}"),
+        position: pos,
+        kind: MessageAttachmentKind::Folder,
+        label: path.into(),
+        marker_start: Some(0),
+        marker_end: Some(5),
+        source_path: Some(path.into()),
+        mime: None,
+        width: None,
+        height: None,
+    };
+    let xml = render_user_references_block(&[
+        folder(0, "src/ui"),
+        folder(1, "src/ui/"),
+        folder(2, "src/chat/"),
+        folder(3, "src/chat"),
+    ])
+    .expect("xml block");
+    assert_eq!(xml.matches("kind=\"folder\"").count(), 2, "{xml}");
+    assert!(xml.contains("target=\"src/ui\""), "{xml}");
+    assert!(xml.contains("target=\"src/chat/\""), "{xml}");
+}
+
+#[test]
+fn prepare_skips_empty_mcp_subagent_and_external_references() {
+    let dir = temp_dir("empty-mention-refs");
+    let text = "Ignore @[refer-mcp]() and @[refer-subagent]( ) and @[refer-external](   )";
+    let prepared = prepare_user_message(&dir, text, &[]).expect("prepare");
+    assert!(
+        prepared.attachments.is_empty(),
+        "empty explicit mention tags must not create attachments: {:?}",
+        prepared.attachments
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn escape_xml_attr_sanitizes_tabs_newlines_and_control_chars() {
+    let sanitized = escape_xml_attr("a\tb\nc\rd\x00e\x1b[31mf\"<&>");
+    assert_eq!(sanitized, "a b c d e [31mf&quot;&lt;&amp;&gt;");
+    assert!(!sanitized.chars().any(char::is_control));
+
+    let att = crate::db::chat::MessageAttachmentMeta {
+        id: "f-ctrl".into(),
+        position: 0,
+        kind: MessageAttachmentKind::File,
+        label: "dir\tname\x07.txt".into(),
+        marker_start: Some(0),
+        marker_end: Some(5),
+        source_path: Some("dir\tname\x07.txt".into()),
+        mime: None,
+        width: None,
+        height: None,
+    };
+    let xml = render_user_references_block(&[att]).expect("xml");
+    assert!(xml.contains("target=\"dir name .txt\""), "{xml}");
 }

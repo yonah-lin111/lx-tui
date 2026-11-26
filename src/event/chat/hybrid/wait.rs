@@ -189,19 +189,22 @@ pub(crate) fn wait(
                     return;
                 }
                 joined = watchers.join_next() => {
-                    let Some(Ok(target)) = joined else {
-                        continue;
-                    };
-                    if !active.remove(&target) {
-                        continue;
-                    }
-                    if mode == WaitMode::Any || active.is_empty() {
-                        let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
-                        return;
+                    match joined {
+                        None | Some(Err(_)) => break,
+                        Some(Ok(target)) => {
+                            if !active.remove(&target) {
+                                continue;
+                            }
+                            if mode == WaitMode::Any || active.is_empty() {
+                                let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
+                                return;
+                            }
+                        }
                     }
                 }
             }
         }
+        let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
     });
 }
 
@@ -292,7 +295,17 @@ fn collect_all_session_targets(
         .collect();
     if !live.is_empty() {
         live.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        return live.into_iter().map(|(_, id)| id).collect();
+        let mut targets: Vec<String> = live.into_iter().map(|(_, id)| id).collect();
+        for record in db_records {
+            if streams.hybrid.user_stopped.contains(&record.agent_id)
+                && ExternalAgentStatus::parse(&record.status)
+                    != Some(ExternalAgentStatus::Cancelled)
+                && !targets.contains(&record.agent_id)
+            {
+                targets.push(record.agent_id.clone());
+            }
+        }
+        return targets;
     }
     db_records
         .iter()
@@ -373,12 +386,7 @@ fn collect_agent_items(
     for id in targets {
         let user_stopped = streams.hybrid.user_stopped.contains(id);
         if let Some(handle) = streams.hybrid.runs.get(id) {
-            let mut item = handle.to_item_view();
-            if user_stopped {
-                item.status = "stopped".to_string();
-                item.stopped_by_user = true;
-            }
-            items.push(item);
+            items.push(handle.to_item_view(user_stopped));
         } else if let Some(record) = db_records.iter().find(|r| &r.agent_id == id) {
             items.push(item_view_from_record(record, user_stopped));
         }

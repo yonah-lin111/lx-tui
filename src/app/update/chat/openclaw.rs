@@ -347,12 +347,13 @@ fn dispatch_openclaw_message(
         return true;
     }
 
+    // `attachment_paths` 仅由 `extract_openclaw_attachment_paths` 从正文内联 `@` 引用提取；
+    // `Lx` 不承载非内联剪贴板图片附件，所有已发送/排队的草稿均可通过纯文本完整召回。
+    state.prompt_history.record(&draft);
+
     if busy {
         match send_mode {
             OpenClawSendMode::Queue => {
-                if attachment_paths.is_empty() {
-                    state.prompt_history.record(&draft);
-                }
                 let Some(target) = state.pane_mut_anywhere(pane) else {
                     return false;
                 };
@@ -388,9 +389,6 @@ fn dispatch_openclaw_message(
                     super::refresh_lx_status(state, pane);
                     return true;
                 };
-                if attachment_paths.is_empty() {
-                    state.prompt_history.record(&draft);
-                }
                 return send_to_bound_session(
                     state,
                     pane,
@@ -405,10 +403,6 @@ fn dispatch_openclaw_message(
                 );
             }
         }
-    }
-
-    if attachment_paths.is_empty() {
-        state.prompt_history.record(&draft);
     }
 
     if let Some(sk) = session_key {

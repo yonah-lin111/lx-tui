@@ -183,9 +183,13 @@ impl ExternalModelPickerState {
     pub fn enter_variants(&mut self, model: String, variants: Vec<String>) {
         self.saved_models_window = Some(self.window);
         let active = if self.current_model_base() == Some(model.as_str()) {
-            self.current_variant()
-                .and_then(|cur| variants.iter().position(|v| v.eq_ignore_ascii_case(cur)))
-                .unwrap_or(0)
+            match self.current_variant() {
+                Some(cur) => variants.iter().position(|v| v.eq_ignore_ascii_case(cur)),
+                None => variants
+                    .iter()
+                    .position(|v| v.eq_ignore_ascii_case("default")),
+            }
+            .unwrap_or(0)
         } else {
             0
         };
@@ -228,7 +232,14 @@ impl ExternalModelPickerState {
             return None;
         }
         let trimmed = self.filter.text().trim();
-        if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        if trimmed.is_empty()
+            || trimmed
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || c == '(' || c == ')')
+            || trimmed
+                .split_once('#')
+                .is_some_and(|(base, _)| base.is_empty())
+        {
             return None;
         }
         if !self.filtered_indices().is_empty() {
@@ -285,6 +296,16 @@ impl ExternalModelPickerState {
         self.window = PanelWindow::new(0);
     }
 
+    /// 候选目录更新后重新钳制窗口边界（保留过滤文本、光标与当前合法选择）。
+    pub fn refilter(&mut self) {
+        let len = self.display_len();
+        if len == 0 {
+            self.window = PanelWindow::new(0);
+        } else {
+            self.window.clamp(len);
+        }
+    }
+
     /// 追加过滤字符并回到首项（思考等级阶段忽略）。
     pub fn insert_char(&mut self, ch: char) {
         if self.in_variants() {
@@ -292,6 +313,23 @@ impl ExternalModelPickerState {
         }
         self.filter.insert_char(ch);
         self.reset_window();
+    }
+
+    /// 粘贴单行过滤文本并回到首项（思考等级阶段忽略）。
+    pub fn insert_str(&mut self, text: &str) -> bool {
+        if self.in_variants() {
+            return false;
+        }
+        let cleaned = clean_single_line_paste(text);
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let inserted = self.filter.insert_str(trimmed);
+        if inserted {
+            self.reset_window();
+        }
+        inserted
     }
 
     /// 删除光标前字符（思考等级阶段忽略）。
@@ -318,13 +356,13 @@ impl ExternalModelPickerState {
         }
     }
 
-    /// 清空过滤词（`Ctrl+U`，思考等级阶段忽略）。
+    /// 清空过滤词（`Ctrl+C`，思考等级阶段忽略）。
     pub fn clear_filter(&mut self) {
         if self.in_variants() {
             return;
         }
         if !self.filter.text().is_empty() {
-            self.filter.delete_to_line_start();
+            self.filter.clear();
             self.reset_window();
         }
     }
@@ -340,6 +378,28 @@ impl ExternalModelPickerState {
             self.reset_window();
         }
     }
+}
+
+/// 清洗单行粘贴文本：合并 `\r`/`\n` 为单空格，制表符转为空格，过滤其余控制字符。
+fn clean_single_line_paste(text: &str) -> String {
+    let mut cleaned = String::with_capacity(text.len());
+    let mut prev_newline = false;
+    for ch in text.chars() {
+        if matches!(ch, '\r' | '\n') {
+            if !prev_newline {
+                cleaned.push(' ');
+                prev_newline = true;
+            }
+        } else {
+            prev_newline = false;
+            if ch == '\t' {
+                cleaned.push(' ');
+            } else if !ch.is_control() {
+                cleaned.push(ch);
+            }
+        }
+    }
+    cleaned
 }
 
 /// 单个模型候选的模糊匹配分（0 表示不匹配）：精确 > 前缀 > 子串 > 有序子序列。

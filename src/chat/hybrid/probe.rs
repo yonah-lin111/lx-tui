@@ -153,17 +153,12 @@ pub fn parse_opencode_state_model_json(raw: &str) -> Option<String> {
     })
 }
 
-/// 从 JSON/JSONC 文本中解析顶层 `"model"` 或 `agents[default_agent].model`。
+/// 从 JSON/JSONC 文本中解析顶层 `"model"` 或 `agent(s)[default_agent].model`（兼容字符串与 OpenCode v2 对象）。
 pub fn parse_opencode_default_model_jsonc(raw: &str) -> Option<String> {
     let cleaned = strip_jsonc(raw);
     let value: Value = serde_json::from_str(&cleaned).ok()?;
-    if let Some(model) = value
-        .get("model")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-    {
-        return Some(model.to_string());
+    if let Some(model) = value.get("model").and_then(parse_opencode_model_value) {
+        return Some(model);
     }
     let default_agent = value
         .get("default_agent")
@@ -171,48 +166,105 @@ pub fn parse_opencode_default_model_jsonc(raw: &str) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("build");
-    value
-        .get("agents")
-        .and_then(Value::as_object)
-        .and_then(|agents| agents.get(default_agent))
-        .and_then(|agent| agent.get("model"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_string)
+    ["agents", "agent"].into_iter().find_map(|section| {
+        value
+            .get(section)
+            .and_then(Value::as_object)
+            .and_then(|agents| agents.get(default_agent))
+            .and_then(|agent| agent.get("model"))
+            .and_then(parse_opencode_model_value)
+    })
 }
 
-/// 从 `opencode.json[c]` 解析 `provider.<p>.models.<m>.variants` 映射表。
+/// 解析 OpenCode `model` 字段：支持 `"provider/model"` 字符串或 `{ providerID, model, variant }` 对象。
+fn parse_opencode_model_value(value: &Value) -> Option<String> {
+    if let Some(model) = value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        return Some(model.to_string());
+    }
+    let obj = value.as_object()?;
+    let provider_id = obj
+        .get("providerID")
+        .or_else(|| obj.get("providerId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let model_id = obj
+        .get("model")
+        .or_else(|| obj.get("modelID"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let base = format!("{provider_id}/{model_id}");
+    let variant = obj
+        .get("variant")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && !v.eq_ignore_ascii_case("default"));
+    Some(match variant {
+        Some(v) => format!("{base}#{v}"),
+        None => base,
+    })
+}
+
+/// 从 `opencode.json[c]` 解析 `provider(s).<p>.models.<m>.variants` 映射表（兼容对象与数组形态）。
 pub fn parse_opencode_model_variants_jsonc(raw: &str) -> BTreeMap<String, Vec<String>> {
     let mut out = BTreeMap::new();
     let cleaned = strip_jsonc(raw);
     let Ok(value) = serde_json::from_str::<Value>(&cleaned) else {
         return out;
     };
-    let Some(providers) = value.get("provider").and_then(Value::as_object) else {
-        return out;
-    };
-    for (provider_id, provider_val) in providers {
-        let Some(models) = provider_val.get("models").and_then(Value::as_object) else {
+    for key in ["provider", "providers"] {
+        let Some(providers) = value.get(key).and_then(Value::as_object) else {
             continue;
         };
-        for (model_id, model_val) in models {
-            let Some(variants_obj) = model_val.get("variants").and_then(Value::as_object) else {
+        for (provider_id, provider_val) in providers {
+            let Some(models) = provider_val.get("models").and_then(Value::as_object) else {
                 continue;
             };
-            let mut variants: Vec<String> = variants_obj
-                .keys()
-                .map(|k| k.trim().to_string())
-                .filter(|k| !k.is_empty())
-                .collect();
-            if variants.is_empty() {
-                continue;
+            for (model_id, model_val) in models {
+                let mut variants = extract_model_variants(model_val.get("variants"));
+                if variants.is_empty() {
+                    continue;
+                }
+                sort_reasoning_variants(&mut variants);
+                out.insert(format!("{provider_id}/{model_id}"), variants);
             }
-            sort_reasoning_variants(&mut variants);
-            out.insert(format!("{provider_id}/{model_id}"), variants);
         }
     }
     out
+}
+
+fn extract_model_variants(value: Option<&Value>) -> Vec<String> {
+    let mut variants = Vec::new();
+    let Some(value) = value else {
+        return variants;
+    };
+    if let Some(obj) = value.as_object() {
+        for key in obj.keys() {
+            let id = key.trim();
+            if !id.is_empty() && !variants.iter().any(|v: &String| v.eq_ignore_ascii_case(id)) {
+                variants.push(id.to_string());
+            }
+        }
+    } else if let Some(arr) = value.as_array() {
+        for entry in arr {
+            if let Some(id) = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .or_else(|| entry.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                && !variants.iter().any(|v: &String| v.eq_ignore_ascii_case(id))
+            {
+                variants.push(id.to_string());
+            }
+        }
+    }
+    variants
 }
 
 /// 按常规思考等级由低到高排序（`minimal` < `low` < `medium` < `high` < `xhigh` < `max`，其余按字典序）。
@@ -400,6 +452,9 @@ pub fn parse_opencode_api_models_json(
         return (models, variants_map);
     };
     for item in items {
+        if item.get("enabled").and_then(Value::as_bool) == Some(false) {
+            continue;
+        }
         let Some(provider_id) = item
             .get("providerID")
             .and_then(Value::as_str)
@@ -434,28 +489,7 @@ pub fn parse_opencode_api_models_json(
                 description: None,
             });
         }
-        let mut variants = Vec::new();
-        if let Some(arr) = item.get("variants").and_then(Value::as_array) {
-            for entry in arr {
-                if let Some(id) = entry
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .or_else(|| entry.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    && !variants.iter().any(|v: &String| v.eq_ignore_ascii_case(id))
-                {
-                    variants.push(id.to_string());
-                }
-            }
-        } else if let Some(obj) = item.get("variants").and_then(Value::as_object) {
-            for key in obj.keys() {
-                let id = key.trim();
-                if !id.is_empty() && !variants.iter().any(|v: &String| v.eq_ignore_ascii_case(id)) {
-                    variants.push(id.to_string());
-                }
-            }
-        }
+        let mut variants = extract_model_variants(item.get("variants"));
         if !variants.is_empty() {
             sort_reasoning_variants(&mut variants);
             variants_map.insert(full_id, variants);
@@ -517,34 +551,50 @@ async fn run_opencode_api_models(
     binary_path: &Path,
     cwd: Option<&Path>,
 ) -> (Vec<AcpModelOption>, BTreeMap<String, Vec<String>>) {
-    let mut command = tokio::process::Command::new(binary_path);
-    command
-        .args(["api", "GET", "/api/model"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    if let Some(dir) = cwd {
-        command.current_dir(dir);
-    }
-    let Ok(output) = tokio::time::timeout(PROBE_TIMEOUT, command.output()).await else {
-        tracing::warn!(target: "lx::hybrid", "opencode api GET /api/model probe timed out");
+    let Some(bytes) = run_probe_command(
+        binary_path,
+        &["api", "GET", "/api/model"],
+        cwd,
+        PROBE_TIMEOUT,
+        "opencode api GET /api/model",
+    )
+    .await
+    else {
         return (Vec::new(), BTreeMap::new());
     };
-    let Ok(output) = output else {
-        return (Vec::new(), BTreeMap::new());
-    };
-    if !output.status.success() {
-        return (Vec::new(), BTreeMap::new());
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&bytes);
     parse_opencode_api_models_json(&stdout)
 }
 
 async fn run_opencode_models_cli(binary_path: &Path, cwd: Option<&Path>) -> Vec<AcpModelOption> {
+    let Some(bytes) = run_probe_command(
+        binary_path,
+        &["models"],
+        cwd,
+        PROBE_TIMEOUT,
+        "opencode models",
+    )
+    .await
+    else {
+        return Vec::new();
+    };
+    let stdout = String::from_utf8_lossy(&bytes);
+    parse_opencode_models_output(&stdout)
+}
+
+/// 在独立进程组中执行只读探测子进程；超时后先 SIGTERM 再升级 SIGKILL 清理整组并收割。
+async fn run_probe_command(
+    binary_path: &Path,
+    args: &[&str],
+    cwd: Option<&Path>,
+    timeout: Duration,
+    label: &str,
+) -> Option<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+
     let mut command = tokio::process::Command::new(binary_path);
     command
-        .arg("models")
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -552,150 +602,53 @@ async fn run_opencode_models_cli(binary_path: &Path, cwd: Option<&Path>) -> Vec<
     if let Some(dir) = cwd {
         command.current_dir(dir);
     }
-    let Ok(output) = tokio::time::timeout(PROBE_TIMEOUT, command.output()).await else {
-        tracing::warn!(target: "lx::hybrid", "opencode models probe timed out");
-        return Vec::new();
+    crate::platform::configure_isolated_process_group(&mut command);
+
+    let mut child = command.spawn().ok()?;
+    let child_pid = child.id();
+    let Some(mut stdout_pipe) = child.stdout.take() else {
+        if let Some(pid) = child_pid {
+            crate::platform::terminate_process_group(pid, true);
+        }
+        let _ = child.wait().await;
+        return None;
     };
-    let Ok(output) = output else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
+
+    let mut stdout = Vec::new();
+    let timed = tokio::time::timeout(timeout, async {
+        tokio::join!(stdout_pipe.read_to_end(&mut stdout), child.wait())
+    })
+    .await;
+
+    match timed {
+        Ok((read_res, wait_res)) => {
+            let status = wait_res.ok()?;
+            if !status.success() {
+                return None;
+            }
+            read_res.ok()?;
+            Some(stdout)
+        }
+        Err(_) => {
+            tracing::warn!(target: "lx::hybrid", "{label} probe timed out");
+            drop(stdout_pipe);
+            if let Some(pid) = child_pid {
+                crate::platform::terminate_process_group(pid, false);
+                if !matches!(
+                    tokio::time::timeout(Duration::from_millis(200), child.wait()).await,
+                    Ok(Ok(_))
+                ) {
+                    crate::platform::terminate_process_group(pid, true);
+                    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+                }
+            } else {
+                let _ = child.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            }
+            None
+        }
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    parse_opencode_models_output(&stdout)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strip_jsonc_handles_comments_urls_and_trailing_commas() {
-        let raw = r#"{
-            // "model": "commented/model",
-            "baseUrl": "https://api.example.com/v1", /* inline block */
-            "model": "opencode-go/deepseek-v4.1-flash#medium",
-            "nested": [
-                "a",
-                "b",
-            ],
-        }"#;
-        let model = parse_opencode_default_model_jsonc(raw);
-        assert_eq!(
-            model.as_deref(),
-            Some("opencode-go/deepseek-v4.1-flash#medium")
-        );
-    }
-
-    #[test]
-    fn parse_opencode_models_output_dedupes_and_filters_noise() {
-        let stdout = "\n# header\nopenai/gpt-5\nanthropic/claude-sonnet-4\nopenai/gpt-5\nnot a model line\n9router/gemini/gemini-4-argon\n";
-        let options = parse_opencode_models_output(stdout);
-        let values: Vec<&str> = options.iter().map(|opt| opt.value.as_str()).collect();
-        assert_eq!(
-            values,
-            vec![
-                "openai/gpt-5",
-                "anthropic/claude-sonnet-4",
-                "9router/gemini/gemini-4-argon",
-            ]
-        );
-    }
-
-    #[test]
-    fn parse_opencode_state_model_json_reads_recent_and_non_default_variant() {
-        let raw = r#"{
-            "recent": [
-                {"providerID": "google", "modelID": "gemini-4-neon"},
-                {"providerID": "openai", "modelID": "gpt-5"}
-            ],
-            "variant": {
-                "google/gemini-4-neon": "medium"
-            }
-        }"#;
-        assert_eq!(
-            parse_opencode_state_model_json(raw).as_deref(),
-            Some("google/gemini-4-neon#medium")
-        );
-
-        let default_variant = r#"{
-            "recent": [{"providerID": "openai", "modelID": "gpt-5"}],
-            "variant": {"openai/gpt-5": "default"}
-        }"#;
-        assert_eq!(
-            parse_opencode_state_model_json(default_variant).as_deref(),
-            Some("openai/gpt-5")
-        );
-    }
-
-    #[test]
-    fn parse_opencode_model_variants_jsonc_extracts_and_sorts_reasoning_levels() {
-        let raw = r#"{
-            // provider config
-            "provider": {
-                "9router": {
-                    "models": {
-                        "beyondpower/ds": {
-                            "variants": {
-                                "max": {"reasoningEffort": "max"},
-                                "low": {"reasoningEffort": "low"},
-                                "high": {"reasoningEffort": "high"},
-                                "medium": {"reasoningEffort": "medium"},
-                            }
-                        }
-                    }
-                }
-            }
-        }"#;
-        let map = parse_opencode_model_variants_jsonc(raw);
-        assert_eq!(
-            map.get("9router/beyondpower/ds"),
-            Some(&vec![
-                "low".to_string(),
-                "medium".to_string(),
-                "high".to_string(),
-                "max".to_string(),
-            ])
-        );
-    }
-
-    #[test]
-    fn parse_opencode_api_models_json_extracts_builtin_models_and_variants() {
-        let raw = r#"{
-            "data": [
-                {
-                    "providerID": "google",
-                    "id": "gemini-4-neon",
-                    "name": "Gemini 4 Neon",
-                    "variants": [
-                        {"id": "xhigh", "settings": {}},
-                        {"id": "low", "settings": {}},
-                        {"id": "high", "settings": {}},
-                        {"id": "medium", "settings": {}}
-                    ]
-                },
-                {
-                    "providerID": "opencode-go",
-                    "id": "hungerg-free",
-                    "name": "HungerG Free",
-                    "variants": []
-                }
-            ]
-        }"#;
-        let (models, variants) = parse_opencode_api_models_json(raw);
-        assert_eq!(models.len(), 2);
-        assert_eq!(models[0].value, "google/gemini-4-neon");
-        assert_eq!(models[0].name, "Gemini 4 Neon");
-        assert_eq!(
-            variants.get("google/gemini-4-neon"),
-            Some(&vec![
-                "low".to_string(),
-                "medium".to_string(),
-                "high".to_string(),
-                "xhigh".to_string(),
-            ])
-        );
-        assert!(!variants.contains_key("opencode-go/hungerg-free"));
-    }
-}
+mod tests;

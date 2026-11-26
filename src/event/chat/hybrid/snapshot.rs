@@ -313,6 +313,9 @@ fn instance_reference_block(raw_target: &str, run: &ExternalAgentRunView) -> Str
 }
 
 fn status_priority(status: &str) -> u8 {
+    if status.trim() == "stopped" {
+        return 2;
+    }
     match ExternalAgentStatus::parse(status) {
         Some(ExternalAgentStatus::Running) => 0,
         Some(ExternalAgentStatus::Idle) => 1,

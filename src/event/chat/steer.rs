@@ -242,6 +242,11 @@ pub(crate) fn deliver(
             &pane.lx.agents.runs,
         ));
     }
+    if let Some(refs_block) =
+        crate::chat::prepare::render_user_references_block(&committed.attachments)
+    {
+        skill_blocks.push(refs_block);
+    }
     let _ = reply.send(Ok(vec![SteerInput {
         text,
         images: batch.model_images,

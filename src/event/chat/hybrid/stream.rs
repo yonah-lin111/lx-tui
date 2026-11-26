@@ -93,6 +93,7 @@ pub(crate) fn handle_stream_event(
 
     match event {
         AcpEvent::ThoughtChunk { text, .. } => {
+            handle.retry_count = 0;
             let ts = now_ms();
             if let Some(ExternalTranscriptItem::Thought {
                 text: prev,
@@ -115,6 +116,7 @@ pub(crate) fn handle_stream_event(
             handle.live_activity = Some("Thinking...".to_string());
         }
         AcpEvent::TextChunk { text, .. } => {
+            handle.retry_count = 0;
             close_trailing_thought(&mut handle.transcript, now_ms());
             handle.current_turn_text.push_str(&text);
             if let Some(ExternalTranscriptItem::Text { text: prev }) = handle.transcript.last_mut()
@@ -134,6 +136,7 @@ pub(crate) fn handle_stream_event(
             status,
             ..
         } => {
+            handle.retry_count = 0;
             close_trailing_thought(&mut handle.transcript, now_ms());
             handle.live_activity = Some(clip_activity(&format!("{title} · {status}")));
             handle.transcript.push(ExternalTranscriptItem::ToolCall {
@@ -152,6 +155,7 @@ pub(crate) fn handle_stream_event(
             output,
             ..
         } => {
+            handle.retry_count = 0;
             close_trailing_thought(&mut handle.transcript, now_ms());
             if let Some(ExternalTranscriptItem::ToolCall {
                 title: cur_title,
@@ -447,7 +451,8 @@ pub(crate) fn handle_stop_external_agents(
         .collect();
 
     let mut stopped = 0usize;
-    // 同步拦截在途 `spawn`/`resume` 并标记为用户主动停止，防止后台启动完后继续执行或被重试。
+    // 同步拦截在途 `spawn`/`resume`；仅已落库的实例（`runs` 与 `pending_resumes`）写入 `user_stopped`，
+    // 未落库的 `pending_spawns` 摘除占位即可，避免泄漏幽灵 ID。
     let pending_spawn_ids: Vec<String> = streams
         .hybrid
         .pending_spawns
@@ -459,7 +464,6 @@ pub(crate) fn handle_stop_external_agents(
         .collect();
     for id in pending_spawn_ids {
         streams.hybrid.pending_spawns.remove(&id);
-        streams.hybrid.user_stopped.insert(id);
         stopped += 1;
     }
     let pending_resume_ids: Vec<String> = streams

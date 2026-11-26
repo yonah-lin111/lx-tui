@@ -191,7 +191,7 @@ fn draw_external_model_search_row(
         buf.set_stringn(
             x,
             rect.y,
-            "Filter or enter model id...",
+            text::agent::EXTERNAL_MODEL_SEARCH_PLACEHOLDER,
             width,
             style::muted(),
         );
@@ -266,7 +266,8 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
     if let Some(picker) = lx.mention().external_model_picker() {
         match &picker.stage {
             ExternalModelStage::Variants { model, variants } => {
-                let cur_variant = if picker.current_model_base() == Some(model.as_str()) {
+                let is_current_model = picker.current_model_base() == Some(model.as_str());
+                let cur_variant = if is_current_model {
                     picker.current_variant()
                 } else {
                     None
@@ -274,10 +275,21 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
                 let rows = variants
                     .iter()
                     .map(|variant| {
-                        let current =
-                            cur_variant.is_some_and(|cur| cur.eq_ignore_ascii_case(variant));
+                        let current = is_current_model
+                            && match cur_variant {
+                                Some(cur) => cur.eq_ignore_ascii_case(variant),
+                                None => variant.eq_ignore_ascii_case("default"),
+                            };
                         PanelRow::Inline {
-                            label: format!("{} {}", if current { "●" } else { "○" }, variant),
+                            label: format!(
+                                "{} {}",
+                                if current {
+                                    text::agent::STEP_MARK_DOT_FILLED
+                                } else {
+                                    text::agent::STEP_MARK_DOT_HOLLOW
+                                },
+                                variant
+                            ),
                             preview: String::new(),
                         }
                     })
@@ -308,7 +320,11 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
                                 || current_base == Some(option.value.as_str());
                             let label = format!(
                                 "{} {}",
-                                if current { "●" } else { "○" },
+                                if current {
+                                    text::agent::STEP_MARK_DOT_FILLED
+                                } else {
+                                    text::agent::STEP_MARK_DOT_HOLLOW
+                                },
                                 text::chat::single_line_label(&option.name)
                             );
                             PanelRow::Inline {
@@ -321,14 +337,14 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
                 } else if let Some(custom_id) = custom {
                     (
                         vec![PanelRow::Inline {
-                            label: format!("Use custom model: {custom_id}"),
-                            preview: "custom".to_string(),
+                            label: text::agent::external_model_custom_label(custom_id),
+                            preview: text::agent::EXTERNAL_MODEL_CUSTOM_TAG.to_string(),
                         }],
                         true,
                     )
                 } else {
                     let hint = if picker.options.is_empty() {
-                        "Type a model id and press Enter"
+                        text::agent::EXTERNAL_MODEL_EMPTY_HINT
                     } else {
                         text::LX_SLASH_NO_MATCHES
                     };
@@ -491,7 +507,7 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
                 scope: None,
                 interactive: true,
                 tabs,
-                footer: Some("↑↓ select · Shift+Enter models · Enter insert · ←→ tab · Esc close"),
+                footer: Some(text::agent::LX_MENTION_FOOTER_EXTERNAL),
                 ..PanelData::default()
             })
         }
@@ -509,7 +525,13 @@ fn view<'a>(
     lx: &Lx,
 ) -> CommandPanelView<'a> {
     let above = input.y.saturating_sub(area.y);
-    let extra_context = u16::try_from(data.context_lines.len()).unwrap_or(0);
+    let extra_context = if data.context_lines.is_empty() {
+        0
+    } else {
+        u16::try_from(data.context_lines.len())
+            .unwrap_or(u16::MAX)
+            .saturating_add(1)
+    };
     let cap = above.min(
         MAX_POPUP_ROWS
             .saturating_add(PANEL_BORDER_ROWS)

@@ -264,6 +264,7 @@ fn interrupt(
         return false;
     };
     handle.interrupted_by_user = true;
+    handle.retry_count = 0;
     handle.turn_id = handle.turn_id.saturating_add(1);
     handle.status = ExternalAgentStatus::Idle;
     handle.live_activity = None;
@@ -386,9 +387,10 @@ fn list(
 
     for handle in streams.hybrid.runs.values() {
         if handle.parent_session == key.session {
+            let stopped_by_user = streams.hybrid.user_stopped.contains(&handle.agent_id);
             items_by_id.insert(
                 handle.agent_id.clone(),
-                (handle.started_at_ms, handle.to_item_view()),
+                (handle.started_at_ms, handle.to_item_view(stopped_by_user)),
             );
         }
     }

@@ -175,14 +175,24 @@ async fn prepare_new_acp_session(
             return Err(format!("{ERR_ACP_PROTOCOL}: {err}"));
         }
     };
+    let mut model_applied = true;
     if let Some(model_name) = model.filter(|m| !m.trim().is_empty()) {
         match client.session_set_model(&acp_session_id, model_name).await {
-            Ok(config) => {
-                if config.is_some() {
-                    model_config = config;
+            Ok(Some(mut config)) => {
+                if config.options.is_empty()
+                    && let Some(existing) = model_config.as_ref()
+                {
+                    config.options = existing.options.clone();
+                }
+                model_config = Some(config);
+            }
+            Ok(None) => {
+                if let Some(cfg) = model_config.as_mut() {
+                    cfg.current = None;
                 }
             }
             Err(err) => {
+                model_applied = false;
                 tracing::warn!(
                     target: "lx::hybrid",
                     acp_session_id = %acp_session_id,
@@ -197,6 +207,7 @@ async fn prepare_new_acp_session(
         client,
         acp_session_id,
         model_config,
+        model_applied,
         event_rx: acp_rx,
     })
 }
@@ -214,6 +225,14 @@ pub(crate) fn handle_spawn_ready(
         .remove(&payload.agent_id)
         .is_some();
 
+    if !still_pending || payload.reply.is_closed() {
+        if let Ok(prepared) = payload.outcome {
+            shutdown_prepared_quietly(prepared);
+        }
+        let _ = payload.reply.send(Err(HostError::Cancelled));
+        return false;
+    }
+
     let prepared = match payload.outcome {
         Ok(prepared) => prepared,
         Err(err) => {
@@ -221,12 +240,6 @@ pub(crate) fn handle_spawn_ready(
             return false;
         }
     };
-
-    if !still_pending || payload.reply.is_closed() {
-        shutdown_prepared_quietly(prepared);
-        let _ = payload.reply.send(Err(HostError::Cancelled));
-        return false;
-    }
 
     let Some(app_sender) = streams.event_sender.clone() else {
         shutdown_prepared_quietly(prepared);
@@ -248,13 +261,17 @@ pub(crate) fn handle_spawn_ready(
         text: payload.task.clone(),
     }];
     let transcript_json = serde_json::to_string(&transcript).unwrap_or_else(|_| "[]".to_string());
-    // 用户显式 `model` 优先于 ACP 上报的当前模型；`configOptions` 仅在没有显式模型时回填。
-    let effective_model = payload.model.clone().or_else(|| {
-        prepared
-            .model_config
-            .as_ref()
-            .and_then(|config| config.current.clone())
-    });
+    // 仅在 `session_set_model` 成功（或远端未返回 `current`）时回退使用 `payload.model`；失败则以远端实际运行模型为准。
+    let effective_model = prepared
+        .model_config
+        .as_ref()
+        .and_then(|config| config.current.clone())
+        .or_else(|| {
+            prepared
+                .model_applied
+                .then(|| payload.model.clone())
+                .flatten()
+        });
     let available_models = prepared
         .model_config
         .as_ref()
@@ -502,14 +519,24 @@ async fn prepare_resumed_acp_session(
             return Err(format!("{ERR_ACP_PROTOCOL}: {err}"));
         }
     };
+    let mut model_applied = true;
     if let Some(model_name) = model.filter(|m| !m.trim().is_empty()) {
         match client.session_set_model(acp_session_id, model_name).await {
-            Ok(config) => {
-                if config.is_some() {
-                    model_config = config;
+            Ok(Some(mut config)) => {
+                if config.options.is_empty()
+                    && let Some(existing) = model_config.as_ref()
+                {
+                    config.options = existing.options.clone();
+                }
+                model_config = Some(config);
+            }
+            Ok(None) => {
+                if let Some(cfg) = model_config.as_mut() {
+                    cfg.current = None;
                 }
             }
             Err(err) => {
+                model_applied = false;
                 tracing::warn!(
                     target: "lx::hybrid",
                     acp_session_id = %acp_session_id,
@@ -533,6 +560,7 @@ async fn prepare_resumed_acp_session(
         client,
         acp_session_id: acp_session_id.to_string(),
         model_config,
+        model_applied,
         event_rx: acp_rx,
     })
 }
@@ -550,6 +578,14 @@ pub(crate) fn handle_resume_ready(
         .remove(&payload.record.agent_id)
         .is_some();
 
+    if !still_pending || payload.reply.is_closed() {
+        if let Ok(prepared) = payload.outcome {
+            shutdown_prepared_quietly(prepared);
+        }
+        let _ = payload.reply.send(Err(HostError::Cancelled));
+        return false;
+    }
+
     let prepared = match payload.outcome {
         Ok(prepared) => prepared,
         Err(err) => {
@@ -557,12 +593,6 @@ pub(crate) fn handle_resume_ready(
             return false;
         }
     };
-
-    if !still_pending || payload.reply.is_closed() {
-        shutdown_prepared_quietly(prepared);
-        let _ = payload.reply.send(Err(HostError::Cancelled));
-        return false;
-    }
 
     if let Some(existing) = streams.hybrid.runs.get(&payload.record.agent_id)
         && existing.status.is_active()
@@ -600,12 +630,16 @@ pub(crate) fn handle_resume_ready(
         prepared.event_rx,
         app_sender,
     );
-    let effective_model = payload.record.model.clone().or_else(|| {
-        prepared
-            .model_config
-            .as_ref()
-            .and_then(|config| config.current.clone())
-    });
+    let effective_model = prepared
+        .model_config
+        .as_ref()
+        .and_then(|config| config.current.clone())
+        .or_else(|| {
+            prepared
+                .model_applied
+                .then(|| payload.record.model.clone())
+                .flatten()
+        });
     let available_models = prepared
         .model_config
         .as_ref()
@@ -641,8 +675,8 @@ pub(crate) fn handle_resume_ready(
         interaction_paused: interaction_paused_tx,
     };
 
-    if let Some(database) = persistence.database()
-        && let Err(err) = database.update_external_run_state(
+    if let Some(database) = persistence.database() {
+        if let Err(err) = database.update_external_run_state(
             &payload.workspace,
             &payload.record.agent_id,
             "idle",
@@ -650,9 +684,19 @@ pub(crate) fn handle_resume_ready(
             None,
             None,
             None,
-        )
-    {
-        tracing::warn!(target: "lx::hybrid", agent_id = %payload.record.agent_id, error = %err, "failed to persist resumed external run");
+        ) {
+            tracing::warn!(target: "lx::hybrid", agent_id = %payload.record.agent_id, error = %err, "failed to persist resumed external run");
+        }
+        if effective_model != payload.record.model
+            && let Some(active_model) = effective_model.as_deref()
+            && let Err(err) = database.update_external_run_model(
+                &payload.workspace,
+                &payload.record.agent_id,
+                active_model,
+            )
+        {
+            tracing::warn!(target: "lx::hybrid", agent_id = %payload.record.agent_id, error = %err, "failed to persist resumed external model");
+        }
     }
 
     let view = handle.to_run_view();

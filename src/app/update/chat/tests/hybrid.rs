@@ -784,44 +784,47 @@ fn mention_external_catalog_model_writes_model_into_reference() {
     )));
 }
 
+fn model_opt(value: &str) -> AcpModelOption {
+    AcpModelOption {
+        value: value.into(),
+        name: value.into(),
+        description: None,
+    }
+}
+
+fn type_lx(state: &mut AppState, text: &str) {
+    for ch in text.chars() {
+        apply_lx_input(state, LxInput::Char(ch));
+    }
+}
+
+fn open_external_picker(catalog: Vec<ExternalAgentCatalogEntry>) -> (AppState, PaneId) {
+    let (mut state, pane) = hybrid_state("");
+    state
+        .pane_mut_anywhere(pane)
+        .unwrap()
+        .lx
+        .set_mention_external_catalog(catalog);
+    apply_lx_input(&mut state, LxInput::Char('@'));
+    apply_lx_input(&mut state, LxInput::Left);
+    apply_lx_input(&mut state, LxInput::Enter);
+    (state, pane)
+}
+
 #[test]
 fn mention_external_catalog_without_active_runs_opens_picker_highlights_default_and_saves_on_home()
 {
-    let (mut state, pane) = hybrid_state("");
-    {
-        let target = state.pane_mut_anywhere(pane).unwrap();
-        let mut entry = catalog_entry("opencode", "OpenCode", true);
-        entry.default_model = Some("opencode-go/deepseek-v4.1-flash#medium".into());
-        entry.available_models = vec![
-            crate::chat::hybrid::AcpModelOption {
-                value: "openai/gpt-5".into(),
-                name: "openai/gpt-5".into(),
-                description: None,
-            },
-            crate::chat::hybrid::AcpModelOption {
-                value: "opencode-go/deepseek-v4.1-flash#medium".into(),
-                name: "opencode-go/deepseek-v4.1-flash#medium".into(),
-                description: None,
-            },
-        ];
-        target.lx.set_mention_external_catalog(vec![entry]);
-        // 确认处于首页（无 session_id、无活跃外部实例）。
-        assert!(target.lx.chat.session_id.is_none());
-        assert!(target.lx.external_agents.runs.is_empty());
-    }
-
-    apply_lx_input(&mut state, LxInput::Char('@'));
-    // Files -> refDir -> Skills -> MCP -> Subagents -> External（向左 1 步直达 External）。
-    apply_lx_input(&mut state, LxInput::Left);
-    assert_eq!(
-        state.pane_anywhere(pane).unwrap().lx.mention_tab(),
-        crate::app::prompt::MentionTab::External
-    );
-
-    // 零活跃实例下按 Enter 仍应正常展开二级模型面板，并默认高亮 default_model。
-    apply_lx_input(&mut state, LxInput::Enter);
+    let mut entry = catalog_entry("opencode", "OpenCode", true);
+    entry.default_model = Some("opencode-go/deepseek-v4.1-flash#medium".into());
+    entry.available_models = vec![
+        model_opt("openai/gpt-5"),
+        model_opt("opencode-go/deepseek-v4.1-flash#medium"),
+    ];
+    let (mut state, pane) = open_external_picker(vec![entry]);
+    // 确认处于首页（无 session_id、无活跃外部实例）且高亮 default_model。
     {
         let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert!(lx.chat.session_id.is_none() && lx.external_agents.runs.is_empty());
         let picker = lx
             .mention()
             .external_model_picker()
@@ -837,9 +840,7 @@ fn mention_external_catalog_without_active_runs_opens_picker_highlights_default_
     }
 
     // 过滤并选择 openai/gpt-5：写回引用、更新内存目录默认模型、派发持久化 Effect。
-    for ch in "gpt-5".chars() {
-        apply_lx_input(&mut state, LxInput::Char(ch));
-    }
+    type_lx(&mut state, "gpt-5");
     apply_lx_input(&mut state, LxInput::Enter);
 
     let lx = &state.pane_anywhere(pane).unwrap().lx;
@@ -857,33 +858,15 @@ fn mention_external_catalog_without_active_runs_opens_picker_highlights_default_
 
 #[test]
 fn mention_external_model_picker_fuzzy_matches_edits_and_submits_custom_model() {
-    let (mut state, pane) = hybrid_state("");
-    {
-        let target = state.pane_mut_anywhere(pane).unwrap();
-        let mut entry = catalog_entry("opencode", "OpenCode", true);
-        entry.available_models = vec![
-            crate::chat::hybrid::AcpModelOption {
-                value: "openai/gpt-5".into(),
-                name: "openai/gpt-5".into(),
-                description: None,
-            },
-            crate::chat::hybrid::AcpModelOption {
-                value: "opencode-go/deepseek-v4.1-flash".into(),
-                name: "opencode-go/deepseek-v4.1-flash".into(),
-                description: None,
-            },
-        ];
-        target.lx.set_mention_external_catalog(vec![entry]);
-    }
-
-    apply_lx_input(&mut state, LxInput::Char('@'));
-    apply_lx_input(&mut state, LxInput::Left);
-    apply_lx_input(&mut state, LxInput::Enter);
+    let mut entry = catalog_entry("opencode", "OpenCode", true);
+    entry.available_models = vec![
+        model_opt("openai/gpt-5"),
+        model_opt("opencode-go/deepseek-v4.1-flash"),
+    ];
+    let (mut state, pane) = open_external_picker(vec![entry]);
 
     // 模糊子序列 `dsv4f` 命中 `opencode-go/deepseek-v4.1-flash`。
-    for ch in "dsv4f".chars() {
-        apply_lx_input(&mut state, LxInput::Char(ch));
-    }
+    type_lx(&mut state, "dsv4f");
     {
         let picker = state
             .pane_anywhere(pane)
@@ -912,13 +895,9 @@ fn mention_external_model_picker_fuzzy_matches_edits_and_submits_custom_model() 
             .text(),
         ""
     );
-    for ch in "custom/my-model-old".chars() {
-        apply_lx_input(&mut state, LxInput::Char(ch));
-    }
+    type_lx(&mut state, "custom/my-model-old");
     apply_lx_input(&mut state, LxInput::DeleteWordBackward);
-    for ch in "v2".chars() {
-        apply_lx_input(&mut state, LxInput::Char(ch));
-    }
+    type_lx(&mut state, "v2");
     assert_eq!(
         state
             .pane_anywhere(pane)
@@ -943,17 +922,7 @@ fn mention_external_model_picker_fuzzy_matches_edits_and_submits_custom_model() 
 
 #[test]
 fn mention_external_catalog_with_empty_probed_models_still_opens_for_custom_input() {
-    let (mut state, pane) = hybrid_state("");
-    {
-        let target = state.pane_mut_anywhere(pane).unwrap();
-        target
-            .lx
-            .set_mention_external_catalog(vec![catalog_entry("opencode", "OpenCode", true)]);
-    }
-
-    apply_lx_input(&mut state, LxInput::Char('@'));
-    apply_lx_input(&mut state, LxInput::Left);
-    apply_lx_input(&mut state, LxInput::Enter);
+    let (mut state, pane) = open_external_picker(vec![catalog_entry("opencode", "OpenCode", true)]);
     assert!(
         state
             .pane_anywhere(pane)
@@ -964,9 +933,7 @@ fn mention_external_catalog_with_empty_probed_models_still_opens_for_custom_inpu
         "empty catalog model list should still open picker for custom model entry"
     );
 
-    for ch in "anthropic/claude-opus-4".chars() {
-        apply_lx_input(&mut state, LxInput::Char(ch));
-    }
+    type_lx(&mut state, "anthropic/claude-opus-4");
     apply_lx_input(&mut state, LxInput::Enter);
     assert_eq!(
         state.pane_anywhere(pane).unwrap().lx.input,
@@ -976,28 +943,15 @@ fn mention_external_catalog_with_empty_probed_models_still_opens_for_custom_inpu
 
 #[test]
 fn mention_external_first_time_picks_model_and_variant_then_enter_reuses_and_shift_enter_reopens() {
-    let (mut state, pane) = hybrid_state("");
-    {
-        let target = state.pane_mut_anywhere(pane).unwrap();
-        let mut entry = catalog_entry("opencode", "OpenCode", true);
-        entry.default_model = Some("google/gemini-4-neon#medium".into());
-        entry.has_configured_default = false;
-        entry.available_models = vec![crate::chat::hybrid::AcpModelOption {
-            value: "google/gemini-4-neon".into(),
-            name: "google/gemini-4-neon".into(),
-            description: None,
-        }];
-        entry.model_variants.insert(
-            "google/gemini-4-neon".into(),
-            vec!["low".into(), "medium".into(), "high".into()],
-        );
-        target.lx.set_mention_external_catalog(vec![entry]);
-    }
-
-    // 1. 初次使用（has_configured_default == false）：按 Enter 自动打开模型面板。
-    apply_lx_input(&mut state, LxInput::Char('@'));
-    apply_lx_input(&mut state, LxInput::Left);
-    apply_lx_input(&mut state, LxInput::Enter);
+    let mut entry = catalog_entry("opencode", "OpenCode", true);
+    entry.default_model = Some("google/gemini-4-neon#medium".into());
+    entry.has_configured_default = false;
+    entry.available_models = vec![model_opt("google/gemini-4-neon")];
+    entry.model_variants.insert(
+        "google/gemini-4-neon".into(),
+        vec!["low".into(), "medium".into(), "high".into()],
+    );
+    let (mut state, pane) = open_external_picker(vec![entry]);
     assert!(
         state
             .pane_anywhere(pane)
@@ -1325,6 +1279,28 @@ fn home_left_right_cycles_entries_only_when_input_empty_and_on_home() {
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
     state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Idle;
 
+    state
+        .pane_mut_anywhere(pane)
+        .unwrap()
+        .lx
+        .chat
+        .pending_shells
+        .push(crate::app::state::PendingShell {
+            generation: 1,
+            revision: 0,
+            command: "sleep 1".into(),
+            session: None,
+        });
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    state
+        .pane_mut_anywhere(pane)
+        .unwrap()
+        .lx
+        .chat
+        .pending_shells
+        .clear();
+
     state.pane_mut_anywhere(pane).unwrap().lx.chat.session_id = Some("sess-bound".into());
     apply_lx_input(&mut state, LxInput::Left);
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
@@ -1429,4 +1405,89 @@ fn resize_panes_and_standalone_sync_queued_ask_editors() {
         target.lx.ask_queue[0].editor().unwrap().width(),
         expected_standalone_w
     );
+}
+
+#[test]
+fn empty_external_model_picker_swallows_keys_without_send_or_leak() {
+    let (mut state, pane) = open_external_picker(vec![catalog_entry("opencode", "OpenCode", true)]);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_models_open()
+    );
+    for cmd in [
+        LxInput::Enter,
+        LxInput::Tab,
+        LxInput::EnterFolder,
+        LxInput::Up,
+        LxInput::Down,
+        LxInput::Newline,
+        LxInput::SelectAll,
+        LxInput::Undo,
+        LxInput::Redo,
+        LxInput::Clear,
+    ] {
+        apply_lx_input(&mut state, cmd);
+    }
+    let lx = &state.pane_anywhere(pane).unwrap().lx;
+    assert!(lx.mention().external_models_open());
+    assert!(lx.task.is_none() && lx.chat.request.can_send());
+    assert_eq!(lx.input, "@");
+}
+
+#[test]
+fn external_model_picker_default_variant_and_custom_suffix() {
+    let mut entry = catalog_entry("opencode", "OpenCode", true);
+    entry.available_models = vec![model_opt("co/ds")];
+    entry
+        .model_variants
+        .insert("co/ds".into(), vec!["default".into(), "high".into()]);
+    let (mut state, pane) = open_external_picker(vec![entry]);
+    apply_lx_input(&mut state, LxInput::Enter);
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.input,
+        "@[refer-external](opencode:co/ds) "
+    );
+
+    apply_lx_input(&mut state, LxInput::Clear);
+    apply_lx_input(&mut state, LxInput::Char('@'));
+    apply_lx_input(&mut state, LxInput::Left);
+    apply_lx_input(&mut state, LxInput::EnterFolder);
+    type_lx(&mut state, "co/ds#high");
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.input,
+        "@[refer-external](opencode:co/ds#high) "
+    );
+}
+
+#[test]
+fn external_custom_model_rejects_spaces_and_parens() {
+    let (mut state, pane) = open_external_picker(vec![catalog_entry("opencode", "OpenCode", true)]);
+    for bad in ["bad model", "bad(model)", "bad)model", "#"] {
+        apply_lx_input(&mut state, LxInput::Clear);
+        type_lx(&mut state, bad);
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert_eq!(
+            lx.mention().external_model_picker().unwrap().custom_model(),
+            None,
+            "{bad}"
+        );
+        assert_eq!(lx.mention().external_model_len(), 0);
+    }
+}
+
+#[test]
+fn hovering_external_model_picker_preserves_viewport() {
+    let mut entry = catalog_entry("opencode", "OpenCode", true);
+    entry.available_models = (0..12).map(|i| model_opt(&format!("p/m{i}"))).collect();
+    let (mut state, pane) = open_external_picker(vec![entry]);
+    let lx = &mut state.pane_mut_anywhere(pane).unwrap().lx;
+    assert!(lx.mention_scroll(4, 0) && lx.mention_set_active(6));
+    let win = lx.mention().external_model_picker().unwrap().window;
+    assert_eq!((win.active, win.anchor, win.viewport), (6, 0, Some(4)));
 }

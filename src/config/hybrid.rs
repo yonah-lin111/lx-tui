@@ -4,16 +4,12 @@
 //! 缺失文件返回默认值，保存采用临时文件原子替换。
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
 use super::{ConfigError, user_data_root};
 
-/// 进程内临时文件序号，避免并发保存互相覆盖。
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 /// 进程级 `hybrid.json` 读改写互斥锁。
 static HYBRID_CONFIG_IO_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> =
     std::sync::OnceLock::new();
@@ -72,7 +68,9 @@ pub fn load_hybrid_from(path: &Path) -> Result<HybridSettings, ConfigError> {
     };
     let parsed: HybridSettings = serde_json::from_str(&content)
         .map_err(|error| ConfigError::Invalid(format!("malformed hybrid.json: {error}")))?;
-    Ok(parsed.normalize())
+    let normalized = parsed.normalize();
+    validate(&normalized)?;
+    Ok(normalized)
 }
 
 /// 保存到默认路径。
@@ -87,7 +85,13 @@ pub fn save_hybrid_to(path: &Path, settings: &HybridSettings) -> Result<(), Conf
     let normalized = settings.clone().normalize();
     let body = serde_json::to_string_pretty(&normalized)
         .map_err(|error| ConfigError::Invalid(format!("serialize hybrid.json failed: {error}")))?;
-    write_file_atomic(path, &format!("{body}\n"))
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    crate::platform::write_file_atomic(path, format!("{body}\n").as_bytes())?;
+    Ok(())
 }
 
 /// 更新并持久化单个外部 provider 的默认模型（加锁读改写）。
@@ -118,7 +122,7 @@ pub fn set_default_model_in(
         .get_or_init(|| std::sync::Mutex::new(()))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut settings = load_hybrid_from(path).unwrap_or_default();
+    let mut settings = load_hybrid_from(path)?;
     settings.default_models.insert(key, value);
     save_hybrid_to(path, &settings)?;
     Ok(settings)
@@ -141,79 +145,5 @@ pub fn validate(settings: &HybridSettings) -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// 临时文件写入并原子替换目标路径。
-fn write_file_atomic(path: &Path, content: &str) -> Result<(), ConfigError> {
-    let Some(parent) = path.parent() else {
-        return Err(ConfigError::Invalid(
-            "hybrid config path missing parent directory".into(),
-        ));
-    };
-    std::fs::create_dir_all(parent)?;
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let temp = parent.join(format!(".hybrid.{}.{seq}.tmp", std::process::id()));
-    let mut file = std::fs::File::create(&temp)?;
-    if let Err(error) = file
-        .write_all(content.as_bytes())
-        .and_then(|()| file.sync_all())
-    {
-        let _ = std::fs::remove_file(&temp);
-        return Err(ConfigError::Io(error));
-    }
-    drop(file);
-    if let Err(error) = std::fs::rename(&temp, path) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(ConfigError::Io(error));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_path(label: &str) -> PathBuf {
-        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir()
-            .join(format!(
-                "lx-hybrid-cfg-{}-{label}-{seq}",
-                std::process::id()
-            ))
-            .join("hybrid.json")
-    }
-
-    #[test]
-    fn missing_file_returns_empty_defaults() {
-        let path = temp_path("missing");
-        let loaded = load_hybrid_from(&path).expect("missing file defaults");
-        assert!(loaded.default_models.is_empty());
-        assert_eq!(loaded.default_model("opencode"), None);
-    }
-
-    #[test]
-    fn set_default_model_persists_normalizes_and_overwrites() {
-        let path = temp_path("roundtrip");
-        let saved = set_default_model_in(&path, "OpenCode", "  provider/gpt-5  ")
-            .expect("save first model");
-        assert_eq!(saved.default_model("opencode"), Some("provider/gpt-5"));
-
-        let reloaded = load_hybrid_from(&path).expect("reload");
-        assert_eq!(reloaded.default_model("OPENCODE"), Some("provider/gpt-5"));
-
-        let updated =
-            set_default_model_in(&path, "opencode", "google/gemini-4").expect("overwrite model");
-        assert_eq!(updated.default_model("opencode"), Some("google/gemini-4"));
-
-        let reloaded2 = load_hybrid_from(&path).expect("reload2");
-        assert_eq!(reloaded2.default_model("opencode"), Some("google/gemini-4"));
-
-        let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
-    }
-
-    #[test]
-    fn blank_or_control_model_is_rejected() {
-        let path = temp_path("invalid");
-        assert!(set_default_model_in(&path, "opencode", "   ").is_err());
-        assert!(set_default_model_in(&path, "   ", "provider/model").is_err());
-        assert!(set_default_model_in(&path, "opencode", "bad\nmodel").is_err());
-    }
-}
+mod tests;

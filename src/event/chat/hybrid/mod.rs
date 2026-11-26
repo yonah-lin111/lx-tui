@@ -51,6 +51,8 @@ pub struct PreparedAcpClient {
     pub(crate) acp_session_id: String,
     /// `session/new` / `session/load`（及显式 `set_config_option`）返回的模型配置。
     pub(crate) model_config: Option<AcpModelConfig>,
+    /// 若请求了预设/恢复模型，远端 `session_set_model` 是否执行成功（未请求时为 `true`）。
+    pub(crate) model_applied: bool,
     pub(crate) event_rx: mpsc::UnboundedReceiver<AcpEvent>,
 }
 
@@ -63,6 +65,7 @@ impl fmt::Debug for PreparedAcpClient {
                 "model_options",
                 &self.model_config.as_ref().map(|c| c.options.len()),
             )
+            .field("model_applied", &self.model_applied)
             .finish()
     }
 }
@@ -188,20 +191,24 @@ impl ExternalRunHandle {
         }
     }
 
-    /// 投影为工具结果条目视图（`list` / `wait` 输出共用）。
-    pub(crate) fn to_item_view(&self) -> ExternalAgentItemView {
+    /// 投影为工具结果条目视图（`list` / `wait` 输出共用；`stopped_by_user` 必须来自 `user_stopped` 集合）。
+    pub(crate) fn to_item_view(&self, stopped_by_user: bool) -> ExternalAgentItemView {
         ExternalAgentItemView {
             agent_id: self.agent_id.clone(),
             provider: self.provider.clone(),
             title: self.title.clone(),
-            status: self.status.as_str().to_string(),
+            status: if stopped_by_user {
+                "stopped".to_string()
+            } else {
+                self.status.as_str().to_string()
+            },
             acp_session_id: Some(self.acp_session_id.clone()),
             cwd: self.cwd.clone(),
             model: self.model.clone(),
             live_activity: self.live_activity.clone(),
             report: self.last_report.clone(),
             error: self.error_message.clone(),
-            stopped_by_user: self.interrupted_by_user,
+            stopped_by_user,
         }
     }
 }
@@ -367,9 +374,18 @@ pub(crate) fn handle_set_external_default_model(
                     std::time::Instant::now(),
                 ),
             );
+            let catalog = build_enriched_catalog(Some(&streams.hybrid));
+            apply_catalog_to_state(state, catalog);
             true
         }
     }
+}
+
+/// 清空 `hybrid.json` 默认模型缓存并重新同步外部 Agent 目录到所有窗格（配置热重载时调用）。
+pub(crate) fn reload_configured_defaults(state: &mut AppState, streams: &mut ChatStreams) {
+    streams.hybrid.configured_defaults = None;
+    let catalog = build_enriched_catalog(Some(&streams.hybrid));
+    apply_catalog_to_state(state, catalog);
 }
 
 /// 后台目录模型探测回投：写入运行时缓存并广播到所有窗格的 `LxMention`。

@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 use super::protocol::{
     IncomingMessage, encode_permission_outcome, encode_request, parse_incoming_line,
     parse_initialize_result, parse_model_config, parse_permission_request, parse_session_update,
+    split_model_and_effort,
 };
 use super::{AcpClient, AcpEvent, AcpPermissionDecision};
 
@@ -382,6 +383,93 @@ fn protocol_parses_model_config_flat_grouped_and_config_updates() {
         }))
         .is_none()
     );
+}
+
+#[test]
+fn protocol_split_model_and_effort_and_parse_effort_config_options() {
+    assert_eq!(
+        split_model_and_effort("openai/gpt-5"),
+        ("openai/gpt-5", None)
+    );
+    assert_eq!(
+        split_model_and_effort(" openai/gpt-5 # high "),
+        ("openai/gpt-5", Some("high"))
+    );
+    assert_eq!(
+        split_model_and_effort("openai/gpt-5#"),
+        ("openai/gpt-5", None)
+    );
+    assert_eq!(
+        split_model_and_effort("openai/gpt-5#default"),
+        ("openai/gpt-5", None)
+    );
+    assert_eq!(
+        split_model_and_effort("openai/gpt-5#DEFAULT"),
+        ("openai/gpt-5", None)
+    );
+    assert_eq!(split_model_and_effort("#high"), ("#high", None));
+
+    // `configOptions` 同时上报 `model` 与 `effort`（或 `category == "thought_level"`）时合并 `#effort`。
+    let with_effort = parse_model_config(&json!({
+        "configOptions": [
+            {
+                "id": "model",
+                "category": "model",
+                "currentValue": "openai/gpt-5",
+                "options": [{ "value": "openai/gpt-5", "name": "GPT-5" }]
+            },
+            {
+                "id": "effort",
+                "category": "thought_level",
+                "currentValue": "high",
+                "options": []
+            }
+        ]
+    }))
+    .expect("model + effort config");
+    assert_eq!(with_effort.current.as_deref(), Some("openai/gpt-5#high"));
+
+    // 仅通过 `category == "thought_level"` 识别时也必须合并。
+    let by_category = parse_model_config(&json!({
+        "configOptions": [
+            {
+                "id": "model",
+                "currentValue": "google/gemini-4",
+                "options": []
+            },
+            {
+                "id": "reasoning",
+                "category": "thought_level",
+                "currentValue": "medium",
+                "options": []
+            }
+        ]
+    }))
+    .expect("thought_level category config");
+    assert_eq!(
+        by_category.current.as_deref(),
+        Some("google/gemini-4#medium")
+    );
+
+    // `effort` 为 `"default"`（不区分大小写）或空串时保持裸模型 ID。
+    let default_effort = parse_model_config(&json!({
+        "configOptions": [
+            { "id": "model", "currentValue": "openai/gpt-5", "options": [] },
+            { "id": "effort", "currentValue": "Default", "options": [] }
+        ]
+    }))
+    .expect("default effort ignored");
+    assert_eq!(default_effort.current.as_deref(), Some("openai/gpt-5"));
+
+    // `model` 自身已带 `#` 时不重复拼接。
+    let already_tagged = parse_model_config(&json!({
+        "configOptions": [
+            { "id": "model", "currentValue": "openai/gpt-5#low", "options": [] },
+            { "id": "effort", "currentValue": "high", "options": [] }
+        ]
+    }))
+    .expect("already tagged");
+    assert_eq!(already_tagged.current.as_deref(), Some("openai/gpt-5#low"));
 }
 
 #[tokio::test]
@@ -817,6 +905,140 @@ while True:
     tokio::time::timeout(Duration::from_secs(4), client.shutdown(Some(&sid)))
         .await
         .expect("shutdown config mock");
+}
+
+#[tokio::test]
+async fn session_set_model_resets_stale_effort_when_switching_to_bare_or_default() {
+    let temp = TempDirGuard::new("reset-effort");
+    let log_file = temp.dir.join("effort_calls.log");
+    let script = temp.write_script(
+        "effort_acp.py",
+        r#"import json, sys
+
+log_file = sys.argv[1]
+current_model = "openai/gpt-5"
+current_effort = "default"
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+def config_options():
+    return [
+        {
+            "id": "model",
+            "category": "model",
+            "type": "select",
+            "currentValue": current_model,
+            "options": [
+                {"value": "openai/gpt-5", "name": "GPT-5"},
+                {"value": "anthropic/claude-sonnet-4", "name": "Claude Sonnet 4"},
+            ],
+        },
+        {
+            "id": "effort",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": current_effort,
+            "options": [],
+        },
+    ]
+
+while True:
+    raw = sys.stdin.readline()
+    if not raw:
+        break
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    rpc_id = msg.get("id")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"close": {}}}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {"sessionId": "ses_eff", "configOptions": config_options()}})
+    elif method == "session/set_config_option":
+        cid = params.get("configId", "")
+        val = params.get("value", "")
+        with open(log_file, "a") as f:
+            f.write(f"{cid}={val}\n")
+        if cid == "model":
+            current_model = val
+        elif cid == "effort":
+            current_effort = val
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {"configOptions": config_options()}})
+    elif method == "session/close":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+"#,
+    );
+
+    let script_str = script.to_string_lossy().into_owned();
+    let log_str = log_file.to_string_lossy().into_owned();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let client = AcpClient::spawn("python3", &["-u", &script_str, &log_str], &temp.dir, tx)
+        .await
+        .expect("spawn effort mock");
+    let (sid, _) = client
+        .session_new_with_config(&temp.dir)
+        .await
+        .expect("session/new");
+
+    // 1. 设带 `#high` 模型 -> 远端上报合并后的 `anthropic/claude-sonnet-4#high`。
+    let high = client
+        .session_set_model(&sid, "anthropic/claude-sonnet-4#high")
+        .await
+        .expect("set high")
+        .expect("config");
+    assert_eq!(
+        high.current.as_deref(),
+        Some("anthropic/claude-sonnet-4#high")
+    );
+
+    // 2. 切回无后缀裸模型 -> 客户端检测到旧 effort 残留，必须自动补发 `effort=default` 复位。
+    let bare = client
+        .session_set_model(&sid, "openai/gpt-5")
+        .await
+        .expect("set bare")
+        .expect("config");
+    assert_eq!(bare.current.as_deref(), Some("openai/gpt-5"));
+
+    // 3. 设 `#medium` 后再用 `#default` 切回，同样复位为裸模型。
+    let med = client
+        .session_set_model(&sid, "anthropic/claude-sonnet-4#medium")
+        .await
+        .expect("set med")
+        .expect("config");
+    assert_eq!(
+        med.current.as_deref(),
+        Some("anthropic/claude-sonnet-4#medium")
+    );
+    let reset = client
+        .session_set_model(&sid, "anthropic/claude-sonnet-4#default")
+        .await
+        .expect("set #default")
+        .expect("config");
+    assert_eq!(reset.current.as_deref(), Some("anthropic/claude-sonnet-4"));
+
+    let calls = std::fs::read_to_string(&log_file).expect("read call log");
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        vec![
+            "model=anthropic/claude-sonnet-4",
+            "effort=high",
+            "model=openai/gpt-5",
+            "effort=default",
+            "model=anthropic/claude-sonnet-4",
+            "effort=medium",
+            "model=anthropic/claude-sonnet-4",
+            "effort=default",
+        ]
+    );
+
+    tokio::time::timeout(Duration::from_secs(4), client.shutdown(Some(&sid)))
+        .await
+        .expect("shutdown effort mock");
 }
 
 #[tokio::test]

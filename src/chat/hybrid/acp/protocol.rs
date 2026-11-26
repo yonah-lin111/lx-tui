@@ -137,16 +137,20 @@ pub fn session_load_params(session_id: &str, cwd: &str) -> Value {
 }
 
 /// 拆分 `provider/model#effort` 形式为 `(基础模型 ID, 可选思考等级)`。
+///
+/// 尾部空 `#`（如 `provider/model#`）或 `#default`（大小写不敏感）均归一为 `(基础模型, None)`。
 pub fn split_model_and_effort(model: &str) -> (&str, Option<&str>) {
     let trimmed = model.trim();
     match trimmed.split_once('#') {
         Some((base, effort)) => {
             let base = base.trim();
             let effort = effort.trim();
-            if !base.is_empty() && !effort.is_empty() {
-                (base, Some(effort))
-            } else {
+            if base.is_empty() {
                 (trimmed, None)
+            } else if effort.is_empty() || effort.eq_ignore_ascii_case("default") {
+                (base, None)
+            } else {
+                (base, Some(effort))
             }
         }
         None => (trimmed, None),
@@ -245,18 +249,30 @@ pub fn parse_stop_reason(result: &Value) -> String {
 /// 优先解析标准 `configOptions`（`category` 或 `id` 为 `model`，兼容扁平与分组 `options`）；
 /// 若未提供，回退解析 ACP `models`（`currentModelId` + `availableModels`）。
 pub fn parse_model_config(result: &Value) -> Option<AcpModelConfig> {
-    if let Some(entry) = result
-        .get("configOptions")
-        .and_then(Value::as_array)
-        .and_then(|items| {
-            items.iter().find(|option| {
-                option.get("category").and_then(Value::as_str) == Some("model")
-                    || option.get("id").and_then(Value::as_str) == Some("model")
-            })
+    if let Some(items) = result.get("configOptions").and_then(Value::as_array)
+        && let Some(entry) = items.iter().find(|option| {
+            option.get("category").and_then(Value::as_str) == Some("model")
+                || option.get("id").and_then(Value::as_str) == Some("model")
         })
     {
-        let current = trimmed_str(entry.get("currentValue"))
+        let mut current = trimmed_str(entry.get("currentValue"))
             .or_else(|| trimmed_str(entry.get("current_value")));
+        let effort = items
+            .iter()
+            .find(|option| {
+                option.get("id").and_then(Value::as_str) == Some("effort")
+                    || option.get("category").and_then(Value::as_str) == Some("thought_level")
+            })
+            .and_then(|option| {
+                trimmed_str(option.get("currentValue"))
+                    .or_else(|| trimmed_str(option.get("current_value")))
+            })
+            .filter(|val| !val.eq_ignore_ascii_case("default"));
+        if let (Some(base), Some(eff)) = (&current, effort)
+            && !base.contains('#')
+        {
+            current = Some(format!("{base}#{eff}"));
+        }
         return Some(AcpModelConfig {
             current,
             options: parse_model_options(entry.get("options")),

@@ -201,6 +201,9 @@ pub fn prepare_user_message(
                 });
             }
             ReferKind::Mcp => {
+                if reference.path.trim().is_empty() {
+                    continue;
+                }
                 attachments.push(MessageAttachmentInput {
                     kind: MessageAttachmentKind::Mcp,
                     label: reference.path.clone(),
@@ -213,6 +216,9 @@ pub fn prepare_user_message(
                 });
             }
             ReferKind::Subagent => {
+                if reference.path.trim().is_empty() {
+                    continue;
+                }
                 attachments.push(MessageAttachmentInput {
                     kind: MessageAttachmentKind::Subagent,
                     label: reference.path.clone(),
@@ -225,6 +231,9 @@ pub fn prepare_user_message(
                 });
             }
             ReferKind::External => {
+                if reference.path.trim().is_empty() {
+                    continue;
+                }
                 attachments.push(MessageAttachmentInput {
                     kind: MessageAttachmentKind::External,
                     label: reference.path.clone(),
@@ -408,13 +417,25 @@ pub fn render_user_references_block(
             | MessageAttachmentKind::Subagent
             | MessageAttachmentKind::External => continue,
         };
-        let target = att
-            .source_path
-            .as_deref()
-            .filter(|path| !path.trim().is_empty())
-            .unwrap_or(&att.label)
-            .trim();
-        if target.is_empty() || !seen.insert((kind, target.to_string())) {
+        let target = match att.kind {
+            // 图片的 `source_path` 可能是 `~/.lx-t[-dev]/session/.../image/<hash>.png` 归档副本；
+            // 与渲染层 `paint.rs` 保持一致，始终暴露用户可见 `label`。
+            MessageAttachmentKind::Image => att.label.trim(),
+            _ => att
+                .source_path
+                .as_deref()
+                .filter(|path| !path.trim().is_empty())
+                .unwrap_or(&att.label)
+                .trim(),
+        };
+        if target.is_empty() {
+            continue;
+        }
+        let dedup_target = {
+            let trimmed = target.trim_end_matches('/');
+            if trimmed.is_empty() { "/" } else { trimmed }
+        };
+        if !seen.insert((kind, dedup_target.to_string())) {
             continue;
         }
         lines.push(format!(
@@ -439,7 +460,8 @@ fn escape_xml_attr(value: &str) -> String {
             '"' => out.push_str("&quot;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
-            '\n' | '\r' => out.push(' '),
+            '\n' | '\r' | '\t' => out.push(' '),
+            ch if ch.is_control() => out.push(' '),
             other => out.push(other),
         }
     }

@@ -240,7 +240,7 @@ pub fn external_agent_row(
                     .map(str::trim)
                     .filter(|m| !m.is_empty())
                 {
-                    parts.push(format!("default: {default_model}"));
+                    parts.push(text::agent::external_default_model_detail(default_model));
                 }
                 if !description.is_empty() {
                     parts.push(description);

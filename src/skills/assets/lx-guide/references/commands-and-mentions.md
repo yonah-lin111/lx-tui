@@ -13,15 +13,15 @@ Type `@` at the start of a line, after whitespace, or after `[` to open the ment
 | `Skills` | Available project, user, and built-in system skills. | `@[refer-skill](<SKILL.md absolute path>)` |
 | `MCP` | Configured MCP servers. | `@[refer-mcp](<server_name>)` |
 | `Subagents` | Active session subagents, built-in roles, and custom roles. | `@[refer-subagent](<role>)` or `@[refer-subagent](<nickname_or_id>:<role>)` |
-| `External` | Hybrid mode only: installed external ACP coding agents (e.g. `opencode`) and active external instances. Pressing `Enter` opens a searchable model picker (supports fuzzy filtering and custom model IDs). | `@[refer-external](<provider>:<model>)` or `@[refer-external](<agent_id>:<provider>)` |
+| `External` | Hybrid mode only: active external ACP instances and registered external ACP coding agents (e.g. `opencode`). On first use (when no default model is saved in `config/hybrid.json`), `Enter` opens a searchable model picker (with fuzzy filtering, custom model IDs, and a `Variants` thinking-level stage if the chosen model has variants), saves the default model, and inserts the reference. Once a default model is saved (or on an active run), `Enter` inserts directly and `Shift+Enter` opens the model/variant picker (updating the saved default for a catalog entry or switching the active run's model). | `@[refer-external](<provider>:<model>)`, `@[refer-external](<provider>:<model>#<variant>)`, `@[refer-external](<provider>)`, or `@[refer-external](<agent_id>:<provider>)` |
 
 Navigation and selection:
 
 - `←` / `→` cycle the tabs.
 - `↑` / `↓` move the highlight; the mouse wheel scrolls the candidate viewport.
-- `Enter`, `Tab`, or a left click confirms the highlighted entry.
-- `Esc` closes the panel (or exits the `External` model picker back to the `External` tab).
-- In the `Files` tab, `Shift+Enter` opens the highlighted directory and the editor undo key (`Ctrl+Z` / `Cmd+Z`) goes back one level.
+- `Enter`, `Tab`, or a left click confirms the highlighted entry (or, on an unconfigured `External` catalog entry, opens the model picker).
+- `Esc` steps back level by level: from `Variants` to `Models`, from `Models` back to the `External` tab, or from a top-level mention tab to close the panel.
+- In the `Files` tab, `Shift+Enter` opens the highlighted directory and the editor undo key (`Ctrl+Z` / `Cmd+Z`) goes back one level. In the `External` tab, `Shift+Enter` opens the searchable model/variant picker even when a default model is already saved or an active run is highlighted.
 - A trailing space is inserted after the reference. Pressing `Backspace` immediately after that space deletes the whole `@` token or `@[refer-*](...)` block in one step.
 
 What each reference does when the message is sent:
@@ -33,7 +33,7 @@ What each reference does when the message is sent:
 - `@[refer-subagent](...)` becomes a `Subagent` attachment (`@Subagents:` tag) and injects a `<subagent_reference>` block describing the role or instance; see `references/subagents.md`.
 - `@[refer-external](...)` (Hybrid mode) becomes an `External` attachment (`@External:` tag) and injects an `<external_agent_reference>` block instructing the main agent to delegate or follow up via `hybrid_agent` (and applies the chosen model on `spawn`).
 
-The right-hand Prompt panel keeps the original four tabs (`Files`, `refDir`, `Skills`, `MCP`); it does not show `Subagents` or `External`. The `AiWeb` entry shows only the `Files` tab: sending a folder reference is rejected as folder-unsupported, and `refer-skill`, `refer-mcp`, `refer-subagent`, or `refer-external` references are rejected as local-reference-unsupported.
+Tab availability depends on the mode and editor: `Native` shows 5 tabs (`Files`, `refDir`, `Skills`, `MCP`, `Subagents`); `Hybrid` shows all 6 (adding `External`); `Automation` and the right-hand Prompt panel keep 4 tabs (`Files`, `refDir`, `Skills`, `MCP`) and do not show `Subagents` or `External`; and `AiWeb` shows 1 tab (`Files`), where sending a folder reference is rejected as folder-unsupported and `refer-skill`, `refer-mcp`, `refer-subagent`, or `refer-external` references are rejected as local-reference-unsupported.
 
 ## Slash commands (`/`)
 

@@ -77,6 +77,12 @@ pub(super) fn handle_lx_paste(state: &mut AppState, text: String) -> bool {
     ) {
         return false;
     }
+    // `@External` 二级模型选择面板打开时：第一级写入过滤输入框，第二级（思考等级）忽略粘贴。
+    if pane.lx.active_editor().mention().external_models_open() {
+        return pane
+            .lx
+            .with_active_editor(|lx| lx.mention_model_insert_str(&text));
+    }
     let canceled_text = pane.lx.with_active_editor(|lx| lx.text_paste_cancel());
     let canceled_path = pane.lx.with_active_editor(|lx| lx.paste_cancel());
     if text.is_empty() {
@@ -229,6 +235,76 @@ mod tests {
         assert!(
             target.lx.text_paste_panel().is_none(),
             "主输入框不能收到 BTW 的粘贴提案"
+        );
+    }
+
+    #[test]
+    fn lx_paste_routes_to_external_model_filter_and_ignores_variants() {
+        use crate::app::actions::LxInput;
+        use crate::app::state::LxEntry;
+        use crate::app::update::apply_lx_input;
+        use crate::chat::hybrid::{AcpModelOption, ExternalAgentCatalogEntry};
+
+        let mut state = AppState::demo();
+        let pane = state.active_tab().layout.focus();
+        {
+            let target = state.pane_mut_anywhere(pane).expect("pane");
+            target.view = PaneView::Lx;
+            target.lx.entry = LxEntry::Hybrid;
+            let mut variants = std::collections::BTreeMap::new();
+            variants.insert("co/ds".into(), vec!["default".into(), "high".into()]);
+            target
+                .lx
+                .set_mention_external_catalog(vec![ExternalAgentCatalogEntry {
+                    id: "opencode".into(),
+                    display_name: "OpenCode".into(),
+                    description: "OpenCode".into(),
+                    installed: true,
+                    command: Some("opencode".into()),
+                    binary_path: None,
+                    default_model: None,
+                    has_configured_default: false,
+                    available_models: vec![AcpModelOption {
+                        value: "co/ds".into(),
+                        name: "co/ds".into(),
+                        description: None,
+                    }],
+                    model_variants: variants,
+                }]);
+        }
+        apply_lx_input(&mut state, LxInput::Char('@'));
+        apply_lx_input(&mut state, LxInput::Left);
+        apply_lx_input(&mut state, LxInput::Enter);
+
+        // 第一级粘贴写入过滤框，剥离换行且不改写主草稿。
+        assert!(handle_lx_paste(&mut state, "co/ds\r\n".to_string()));
+        {
+            let lx = &state.pane_anywhere(pane).expect("pane").lx;
+            assert_eq!(lx.input, "@");
+            assert_eq!(
+                lx.mention().external_model_picker().unwrap().filter.text(),
+                "co/ds"
+            );
+        }
+
+        // 进入第二级 Variants 后，粘贴被忽略且不污染过滤框或主草稿。
+        apply_lx_input(&mut state, LxInput::Enter);
+        assert!(
+            state
+                .pane_anywhere(pane)
+                .unwrap()
+                .lx
+                .mention()
+                .external_model_picker()
+                .unwrap()
+                .in_variants()
+        );
+        assert!(!handle_lx_paste(&mut state, "ignored-paste".to_string()));
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert_eq!(lx.input, "@");
+        assert_eq!(
+            lx.mention().external_model_picker().unwrap().filter.text(),
+            "co/ds"
         );
     }
 }
