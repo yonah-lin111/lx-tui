@@ -372,13 +372,31 @@ fn prepare_ai_web_keeps_duplicate_cloud_reference_without_error() {
 }
 
 #[test]
-fn prepare_keeps_subagent_references_as_plain_text() {
-    let dir = temp_dir("subagent-ref");
-    let text = "Ask @[refer-subagent](explorer) and @[refer-subagent](Turing:explorer) to help";
+fn prepare_records_mcp_subagent_and_external_references_as_attachments() {
+    let dir = temp_dir("mention-refs");
+    let file_path = dir.join("main.rs");
+    std::fs::write(&file_path, "fn main() {}\n").expect("write file");
+    let text = "Use @[refer-external](opencode:gpt-5) with @[refer-mcp](codegraph) and @[refer-subagent](Turing:explorer) on @main.rs";
     let prepared = prepare_user_message(&dir, text, &[]).expect("prepare");
     assert_eq!(prepared.raw_text, text);
-    assert!(prepared.attachments.is_empty());
     assert!(prepared.model_images.is_empty());
+    let summary: Vec<(MessageAttachmentKind, &str)> = prepared
+        .attachments
+        .iter()
+        .map(|att| (att.kind, att.label.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (MessageAttachmentKind::External, "opencode:gpt-5"),
+            (MessageAttachmentKind::Mcp, "codegraph"),
+            (MessageAttachmentKind::Subagent, "Turing:explorer"),
+            (MessageAttachmentKind::File, "main.rs"),
+        ]
+    );
+    assert!(prepared.attachments[0].source_path.is_none());
+    assert!(prepared.attachments[1].source_path.is_none());
+    assert!(prepared.attachments[2].source_path.is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -200,8 +200,41 @@ pub fn prepare_user_message(
                     height: None,
                 });
             }
-            ReferKind::Mcp | ReferKind::Subagent | ReferKind::External => {
-                // MCP、Subagent 与外部 Agent 引用为编辑器纯文本语法糖（已记入 claimed_ranges），随正文原样发送。
+            ReferKind::Mcp => {
+                attachments.push(MessageAttachmentInput {
+                    kind: MessageAttachmentKind::Mcp,
+                    label: reference.path.clone(),
+                    marker_start: Some(range_start),
+                    marker_end: Some(range_end),
+                    source_path: None,
+                    mime: None,
+                    width: None,
+                    height: None,
+                });
+            }
+            ReferKind::Subagent => {
+                attachments.push(MessageAttachmentInput {
+                    kind: MessageAttachmentKind::Subagent,
+                    label: reference.path.clone(),
+                    marker_start: Some(range_start),
+                    marker_end: Some(range_end),
+                    source_path: None,
+                    mime: None,
+                    width: None,
+                    height: None,
+                });
+            }
+            ReferKind::External => {
+                attachments.push(MessageAttachmentInput {
+                    kind: MessageAttachmentKind::External,
+                    label: reference.path.clone(),
+                    marker_start: Some(range_start),
+                    marker_end: Some(range_end),
+                    source_path: None,
+                    mime: None,
+                    width: None,
+                    height: None,
+                });
             }
             ReferKind::Image => {
                 let resolved = resolve_reference_path(workspace_root, &reference.path);
