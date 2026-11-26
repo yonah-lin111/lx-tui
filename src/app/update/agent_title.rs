@@ -5,6 +5,7 @@
 
 use crate::app::actions::OverlayKey;
 use crate::app::overlay::{AgentTitleDialog, Overlay, OverlayTarget, TextInput};
+use crate::app::prompt::{PromptEditing, PromptPageId};
 use crate::app::state::{AgentPromptRef, AgentTitleOverride, AppState};
 use crate::detect::AgentKind;
 use crate::tiling::PaneId;
@@ -208,7 +209,7 @@ pub fn commit_agent_title(state: &mut AppState) {
         text,
         prompt: binding,
     });
-    if let Some(pane_state) = state
+    let committed_binding = if let Some(pane_state) = state
         .workspaces
         .get_mut(workspace)
         .and_then(|workspace_state| workspace_state.tabs.get_mut(tab))
@@ -220,8 +221,78 @@ pub fn commit_agent_title(state: &mut AppState) {
             pane_state.terminal_agent_exited = false;
             pane_state.terminal_agent_command = None;
         }
+        let prompt_ref = pane_state
+            .agent_title_override(kind)
+            .and_then(|ov| ov.prompt);
+        super::workspace::mark_workspace_layout_dirty(state, workspace);
+        prompt_ref
+    } else {
+        None
+    };
+    if let Some(prompt_ref) = committed_binding {
+        unbind_other_agents_for_prompt(state, workspace, prompt_ref, Some(pane));
+    }
+}
+
+/// 定位指定工作区内绑定到某 Prompt 页的 Agent（按标签与窗格树序返回首个命中）。
+pub fn find_agent_bound_to_prompt(
+    state: &AppState,
+    workspace: usize,
+    prompt: AgentPromptRef,
+) -> Option<(usize, PaneId, AgentKind)> {
+    let ws = state.workspaces.get(workspace)?;
+    for (tab_index, tab) in ws.tabs.iter().enumerate() {
+        for pane_id in tab.layout.pane_ids() {
+            let Some(pane) = tab.pane(pane_id) else {
+                continue;
+            };
+            if let Some((kind, ov)) = pane.terminal_agent_title.as_ref()
+                && ov.prompt == Some(prompt)
+            {
+                return Some((tab_index, pane_id, *kind));
+            }
+        }
+    }
+    None
+}
+
+/// 清除工作区内除 `except_pane` 外所有绑定到 `prompt` 的 Agent 标题覆盖（维护 1:1 绑定）。
+pub(crate) fn unbind_other_agents_for_prompt(
+    state: &mut AppState,
+    workspace: usize,
+    prompt: AgentPromptRef,
+    except_pane: Option<PaneId>,
+) -> bool {
+    let Some(ws) = state.workspaces.get_mut(workspace) else {
+        return false;
+    };
+    let mut changed = false;
+    for tab in &mut ws.tabs {
+        for pane_id in tab.layout.pane_ids() {
+            if except_pane == Some(pane_id) {
+                continue;
+            }
+            let Some(pane) = tab.pane_mut(pane_id) else {
+                continue;
+            };
+            let matched = pane
+                .terminal_agent_title
+                .as_ref()
+                .and_then(|(kind, ov)| (ov.prompt == Some(prompt)).then_some(*kind));
+            if let Some(kind) = matched {
+                pane.set_agent_title_override(kind, None);
+                if pane.agent.is_none() && pane.terminal_agent_exited {
+                    pane.terminal_agent_exited = false;
+                    pane.terminal_agent_command = None;
+                }
+                changed = true;
+            }
+        }
+    }
+    if changed {
         super::workspace::mark_workspace_layout_dirty(state, workspace);
     }
+    changed
 }
 
 /// 在 Prompt 面板中打开当前 Agents 标题绑定的页并聚焦。
@@ -247,3 +318,59 @@ pub fn open_agent_prompt(
     // 存在且已入库，因此这里可以直接打开。
     super::open_prompt_page(state, prompt.item_id, prompt.page_id)
 }
+
+/// 从 Prompt 编辑区打开当前页绑定的 Agent 窗格并聚焦主区。
+///
+/// 若当前活动工作区与目标工作区不一致，先切回目标工作区；主区折叠时先展开。
+pub fn open_bound_agent_for_prompt(
+    state: &mut AppState,
+    workspace: usize,
+    owner: PromptEditing,
+    page: PromptPageId,
+) -> bool {
+    let PromptEditing::Item(item_id) = owner else {
+        return false;
+    };
+    if page.saved().is_none() {
+        return false;
+    }
+    let prompt = AgentPromptRef {
+        item_id,
+        page_id: page,
+    };
+    let Some((_, pane_id, _)) = find_agent_bound_to_prompt(state, workspace, prompt) else {
+        return false;
+    };
+    // 若右侧 Prompt 钉在非当前激活工作区，先切回该工作区，否则 `focus_agent_pane` 会拒绝跨区窗格。
+    if state.active_workspace != workspace {
+        super::workspace::switch_workspace(state, workspace);
+    }
+    // 桌面态 prompt 在左且主区折叠时先展开主区，保证跳过去后窗格真正可见。
+    if state.panes_collapsed {
+        state.panes_collapsed = false;
+    }
+    super::pane::focus_agent_pane(state, pane_id)
+}
+
+/// 从 Prompt 编辑区解除当前页与 Agent 的绑定，并清空该 Agent 的侧栏标题覆盖。
+pub fn unbind_agent_for_prompt(
+    state: &mut AppState,
+    workspace: usize,
+    owner: PromptEditing,
+    page: PromptPageId,
+) -> bool {
+    let PromptEditing::Item(item_id) = owner else {
+        return false;
+    };
+    if page.saved().is_none() {
+        return false;
+    }
+    let prompt = AgentPromptRef {
+        item_id,
+        page_id: page,
+    };
+    unbind_other_agents_for_prompt(state, workspace, prompt, None)
+}
+
+#[cfg(test)]
+mod tests;
