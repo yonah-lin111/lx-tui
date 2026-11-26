@@ -114,3 +114,85 @@ fn oversized_prompt_is_sent_but_not_recorded() {
         "超长 prompt 仍可发送，但不写入历史"
     );
 }
+
+#[test]
+fn at_mention_attachments_are_recorded_and_recallable_while_pasted_images_are_skipped() {
+    use crate::db::chat::{MessageAttachmentKind, MessageAttachmentMeta};
+
+    let mut state = ready_state("");
+    let pane = focus_pane(&state);
+
+    // 1. 包含 `@[refer-external]` / `@AGENTS.md` 等正文内联引用附件的消息应正常写入 prompt_history。
+    let mention_draft = "@[refer-external](opencode:google/gemini-4-neon#high) inspect @AGENTS.md";
+    state.pane_mut_anywhere(pane).unwrap().lx.input = mention_draft.into();
+    assert!(try_send(&mut state, pane));
+    let generation = match &state.pane_anywhere(pane).unwrap().lx.chat.request {
+        RequestState::Committing { generation, .. } => *generation,
+        other => panic!("expected committing, got {other:?}"),
+    };
+    let mut ack = committed("sess-mention");
+    ack.attachments = vec![
+        MessageAttachmentMeta {
+            id: "att-ext".into(),
+            position: 0,
+            kind: MessageAttachmentKind::External,
+            label: "opencode:google/gemini-4-neon#high".into(),
+            marker_start: Some(0),
+            marker_end: Some(53),
+            source_path: None,
+            mime: None,
+            width: None,
+            height: None,
+        },
+        MessageAttachmentMeta {
+            id: "att-file".into(),
+            position: 1,
+            kind: MessageAttachmentKind::File,
+            label: "AGENTS.md".into(),
+            marker_start: Some(62),
+            marker_end: Some(72),
+            source_path: Some("AGENTS.md".into()),
+            mime: None,
+            width: None,
+            height: None,
+        },
+    ];
+    assert!(on_turn_committed(&mut state, pane, generation, &ack));
+    assert_eq!(state.prompt_history.entries(), &[mention_draft.to_string()]);
+
+    // 空输入框按 `↑` 召回刚才带 `@` 提及的提示词，再按 `↓` 恢复空草稿。
+    crate::app::update::pane::apply_lx_input(&mut state, crate::app::actions::LxInput::Up);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.input, mention_draft);
+    // 先把光标移至文末再按 `↓` 退回空草稿（对齐 opencode 文首↑/文末↓规则）。
+    crate::app::update::pane::apply_lx_input(&mut state, crate::app::actions::LxInput::End);
+    crate::app::update::pane::apply_lx_input(&mut state, crate::app::actions::LxInput::Down);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.input, "");
+
+    // 2. 剪贴板直接粘贴的图片（marker_start == None）仍不写入纯文本 prompt_history。
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Idle;
+    state.pane_mut_anywhere(pane).unwrap().lx.input = "看这张图".into();
+    assert!(try_send(&mut state, pane));
+    let gen2 = match &state.pane_anywhere(pane).unwrap().lx.chat.request {
+        RequestState::Committing { generation, .. } => *generation,
+        other => panic!("expected committing, got {other:?}"),
+    };
+    let mut pasted_ack = committed("sess-mention");
+    pasted_ack.attachments = vec![MessageAttachmentMeta {
+        id: "att-img".into(),
+        position: 0,
+        kind: MessageAttachmentKind::Image,
+        label: "paste.png".into(),
+        marker_start: None,
+        marker_end: None,
+        source_path: Some("/tmp/paste.png".into()),
+        mime: Some("image/png".into()),
+        width: Some(100),
+        height: Some(100),
+    }];
+    assert!(on_turn_committed(&mut state, pane, gen2, &pasted_ack));
+    assert_eq!(
+        state.prompt_history.entries(),
+        &[mention_draft.to_string()],
+        "剪贴板粘贴图片轮次不得写入纯文本历史"
+    );
+}

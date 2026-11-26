@@ -30,7 +30,9 @@ pub const fn hybrid_agent_spec() -> ToolSpec {
          using ACP `session/load` so follow-up `send` continues its conversation), \
          `close` (stop and terminate an instance process cleanly via `target`), \
          `set_model` (switch the model of an active external instance via `target` and `model`), \
-         `list` (list all external agent instances in this conversation).",
+         `list` (list all external agent instances in this conversation). \
+         A user-stopped external agent is final (`stopped_by_user: true`, `status=stopped`): \
+         do not resume it, respawn a replacement, send more work, or wait again unless the user explicitly asks.",
         hybrid_agent_parameters,
     )
 }

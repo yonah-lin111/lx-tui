@@ -402,6 +402,8 @@ pub fn pump_chat_streams(
     changed |= btw::pump(state, streams, persistence, sender);
     // 已不再被任何窗格绑定的会话运行实例：停止其全部进程、释放句柄，并把终态回投落库。
     changed |= process_page::reap_orphan_runtimes(state, streams, sender);
+    // Hybrid 外部目录模型后台探测（仅触发一次，非阻塞）。
+    hybrid::ensure_catalog_probed(streams, sender);
     let handle_openclaw = streams.openclaw.is_some();
     let effects: Vec<Effect> = state
         .effects
@@ -424,6 +426,7 @@ pub fn pump_chat_streams(
                         | Effect::StopExternalAgents { .. }
                         | Effect::CancelExternalAgents { .. }
                         | Effect::SetExternalAgentModel { .. }
+                        | Effect::SetExternalDefaultModel { .. }
                 )
         })
         .cloned()
@@ -453,6 +456,7 @@ pub fn pump_chat_streams(
                         | Effect::StopExternalAgents { .. }
                         | Effect::CancelExternalAgents { .. }
                         | Effect::SetExternalAgentModel { .. }
+                        | Effect::SetExternalDefaultModel { .. }
                 );
             !consumed
         })
@@ -570,6 +574,15 @@ pub fn pump_chat_streams(
                     &session_id,
                     &agent_id,
                     &model,
+                );
+            }
+            Effect::SetExternalDefaultModel {
+                pane,
+                provider,
+                model,
+            } => {
+                changed |= hybrid::handle_set_external_default_model(
+                    state, streams, pane, &provider, &model,
                 );
             }
             Effect::OpenOpenClawSettings => {

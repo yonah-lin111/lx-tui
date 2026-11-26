@@ -372,13 +372,31 @@ fn prepare_ai_web_keeps_duplicate_cloud_reference_without_error() {
 }
 
 #[test]
-fn prepare_keeps_subagent_references_as_plain_text() {
-    let dir = temp_dir("subagent-ref");
-    let text = "Ask @[refer-subagent](explorer) and @[refer-subagent](Turing:explorer) to help";
+fn prepare_records_mcp_subagent_and_external_references_as_attachments() {
+    let dir = temp_dir("mention-refs");
+    let file_path = dir.join("main.rs");
+    std::fs::write(&file_path, "fn main() {}\n").expect("write file");
+    let text = "Use @[refer-external](opencode:gpt-5) with @[refer-mcp](codegraph) and @[refer-subagent](Turing:explorer) on @main.rs";
     let prepared = prepare_user_message(&dir, text, &[]).expect("prepare");
     assert_eq!(prepared.raw_text, text);
-    assert!(prepared.attachments.is_empty());
     assert!(prepared.model_images.is_empty());
+    let summary: Vec<(MessageAttachmentKind, &str)> = prepared
+        .attachments
+        .iter()
+        .map(|att| (att.kind, att.label.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (MessageAttachmentKind::External, "opencode:gpt-5"),
+            (MessageAttachmentKind::Mcp, "codegraph"),
+            (MessageAttachmentKind::Subagent, "Turing:explorer"),
+            (MessageAttachmentKind::File, "main.rs"),
+        ]
+    );
+    assert!(prepared.attachments[0].source_path.is_none());
+    assert!(prepared.attachments[1].source_path.is_none());
+    assert!(prepared.attachments[2].source_path.is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -392,4 +410,151 @@ fn prepare_ai_web_rejects_subagent_reference() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn render_user_references_block_covers_file_folder_image_mcp_and_skips_specialized_blocks() {
+    use crate::db::chat::MessageAttachmentMeta;
+    let att = |kind: MessageAttachmentKind, label: &str, source_path: Option<&str>| {
+        MessageAttachmentMeta {
+            id: format!("id-{label}"),
+            position: 0,
+            kind,
+            label: label.into(),
+            marker_start: Some(0),
+            marker_end: Some(5),
+            source_path: source_path.map(str::to_string),
+            mime: None,
+            width: None,
+            height: None,
+        }
+    };
+    let only_specialized = vec![
+        att(
+            MessageAttachmentKind::Skill,
+            "grill-me",
+            Some("/s/SKILL.md"),
+        ),
+        att(MessageAttachmentKind::Subagent, "explorer", None),
+        att(MessageAttachmentKind::External, "opencode:gpt-5", None),
+    ];
+    assert!(render_user_references_block(&only_specialized).is_none());
+
+    let mixed = vec![
+        att(MessageAttachmentKind::File, "AGENTS.md", Some("AGENTS.md")),
+        att(MessageAttachmentKind::File, "AGENTS.md", Some("AGENTS.md")),
+        att(MessageAttachmentKind::Folder, "src/ui/", Some("src/ui/")),
+        att(
+            MessageAttachmentKind::Image,
+            "shot.png",
+            Some("/Users/dev/.lx-t-dev/session/s1/image/deadbeef.png"),
+        ),
+        att(MessageAttachmentKind::Mcp, "codegraph", None),
+        att(MessageAttachmentKind::External, "opencode:gpt-5", None),
+    ];
+    let xml = render_user_references_block(&mixed).expect("xml block");
+    assert!(xml.starts_with("<user_references>\n"), "{xml}");
+    assert!(xml.ends_with("\n</user_references>"), "{xml}");
+    assert_eq!(xml.matches("target=\"AGENTS.md\"").count(), 1, "deduped");
+    assert!(xml.contains("kind=\"file\" target=\"AGENTS.md\""), "{xml}");
+    assert!(xml.contains("kind=\"folder\" target=\"src/ui/\""), "{xml}");
+    assert!(xml.contains("kind=\"image\" target=\"shot.png\""), "{xml}");
+    assert!(
+        !xml.contains("deadbeef") && !xml.contains(".lx-t-dev/session/"),
+        "internal archive path must never leak: {xml}"
+    );
+    assert!(xml.contains("kind=\"mcp\" target=\"codegraph\""), "{xml}");
+    assert!(
+        !xml.contains("opencode:gpt-5"),
+        "external has its own block"
+    );
+}
+
+#[test]
+fn render_user_references_block_uses_image_label_never_archive_source_path() {
+    use crate::db::chat::MessageAttachmentMeta;
+    let img = MessageAttachmentMeta {
+        id: "img-1".into(),
+        position: 0,
+        kind: MessageAttachmentKind::Image,
+        label: "assets/diagram.png".into(),
+        marker_start: Some(0),
+        marker_end: Some(32),
+        source_path: Some("/home/u/.lx-t/session/sess-9/image/0123abcd.png".into()),
+        mime: Some("image/png".into()),
+        width: Some(128),
+        height: Some(64),
+    };
+    let xml = render_user_references_block(&[img]).expect("xml block");
+    assert!(
+        xml.contains("kind=\"image\" target=\"assets/diagram.png\""),
+        "{xml}"
+    );
+    assert!(
+        !xml.contains("0123abcd") && !xml.contains("/image/"),
+        "archive path leaked: {xml}"
+    );
+}
+
+#[test]
+fn render_user_references_block_deduplicates_folders_ignoring_trailing_slash() {
+    use crate::db::chat::MessageAttachmentMeta;
+    let folder = |pos: i64, path: &str| MessageAttachmentMeta {
+        id: format!("f-{pos}"),
+        position: pos,
+        kind: MessageAttachmentKind::Folder,
+        label: path.into(),
+        marker_start: Some(0),
+        marker_end: Some(5),
+        source_path: Some(path.into()),
+        mime: None,
+        width: None,
+        height: None,
+    };
+    let xml = render_user_references_block(&[
+        folder(0, "src/ui"),
+        folder(1, "src/ui/"),
+        folder(2, "src/chat/"),
+        folder(3, "src/chat"),
+    ])
+    .expect("xml block");
+    assert_eq!(xml.matches("kind=\"folder\"").count(), 2, "{xml}");
+    assert!(xml.contains("target=\"src/ui\""), "{xml}");
+    assert!(xml.contains("target=\"src/chat/\""), "{xml}");
+}
+
+#[test]
+fn prepare_skips_empty_mcp_subagent_and_external_references() {
+    let dir = temp_dir("empty-mention-refs");
+    let text = "Ignore @[refer-mcp]() and @[refer-subagent]( ) and @[refer-external](   )";
+    let prepared = prepare_user_message(&dir, text, &[]).expect("prepare");
+    assert!(
+        prepared.attachments.is_empty(),
+        "empty explicit mention tags must not create attachments: {:?}",
+        prepared.attachments
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn escape_xml_attr_sanitizes_tabs_newlines_and_control_chars() {
+    let sanitized = escape_xml_attr("a\tb\nc\rd\x00e\x1b[31mf\"<&>");
+    assert_eq!(sanitized, "a b c d e [31mf&quot;&lt;&amp;&gt;");
+    assert!(!sanitized.chars().any(char::is_control));
+
+    let att = crate::db::chat::MessageAttachmentMeta {
+        id: "f-ctrl".into(),
+        position: 0,
+        kind: MessageAttachmentKind::File,
+        label: "dir\tname\x07.txt".into(),
+        marker_start: Some(0),
+        marker_end: Some(5),
+        source_path: Some("dir\tname\x07.txt".into()),
+        mime: None,
+        width: None,
+        height: None,
+    };
+    let xml = render_user_references_block(&[att]).expect("xml");
+    assert!(xml.contains("target=\"dir name .txt\""), "{xml}");
 }

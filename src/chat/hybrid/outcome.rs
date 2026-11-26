@@ -403,11 +403,17 @@ fn append_agent_item(out: &mut String, agent: &ExternalAgentItemView, include_re
         .filter(|s| !s.is_empty())
         .map(|a| format!(" live_activity={a:?}"))
         .unwrap_or_default();
+    let stopped_part = if agent.stopped_by_user {
+        " stopped_by_user=true"
+    } else {
+        ""
+    };
     out.push_str(&format!(
-        "- agent_id={} provider={} status={} cwd={}{}{}{} title={:?}\n",
+        "- agent_id={} provider={} status={}{} cwd={}{}{}{} title={:?}\n",
         agent.agent_id,
         agent.provider,
         agent.status,
+        stopped_part,
         agent.cwd,
         sid_part,
         model_part,

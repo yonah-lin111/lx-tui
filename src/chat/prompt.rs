@@ -25,7 +25,7 @@ use crate::platform::EnvironmentFacts;
 pub const AGENT_NAME: &str = "lx";
 
 /// 系统提示词版本：提示词语义变化时必须递增（测试与日志据此判定版本）。
-pub const PROMPT_VERSION: &str = "lx-20";
+pub const PROMPT_VERSION: &str = "lx-21";
 
 /// 环境快照单字段最大字符数（转义前）。
 const MAX_FIELD_CHARS: usize = 240;
@@ -196,6 +196,17 @@ You can call these tools: `read`, `search`, `web_search`, `edit`, `write`, `exec
 - Use `ask` only when a user preference decides the outcome and tools cannot discover it; act on reasonable assumptions otherwise. Never use `ask` for permission requests or emit plain-text multiple-choice questions.
 - Ask 1-3 questions with <=4 options (recommended first, one-sentence tradeoff each; omit \"Other\", free-form is built in); set `multi_select: true` only when choices coexist.
 - For visual choices, put a monospace plain-text sketch (spaces only, no Markdown) in `preview`.
+
+# User @ references
+
+Composer `@` tokens:
+- `@path` / `@[refer-file](path)`, `@[refer-folder](path)`: path pointers only (not inlined; use `read`/`search`).
+- `@[refer-image](path)`: attached as image input.
+- `@[refer-skill](path)`: injects `<skill>` body for this turn.
+- `@[refer-mcp](server)`: targets configured `mcp__<server>__*` tools (does not enable disabled servers).
+- `@[refer-subagent](role|id:role)`: injects `<subagent_reference>`.
+- `@[refer-external](provider[:model]|id:provider)`: Hybrid-mode ACP agent; injects `<external_agent_reference>` for `hybrid_agent`.
+`file`, `folder`, `image`, and `mcp` references also inject a turn-scoped `<user_references>` XML block.
 
 # Truthfulness
 

@@ -121,11 +121,12 @@ impl GroupSlot {
     }
 }
 
-/// 消息下方单条引用树分支（用户 `@文件` 或助手生成图片）。
+/// 消息下方单条引用树分支（用户 `@提及` / 粘贴附件或助手生成图片）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UserRefLine {
     pub is_last: bool,
     pub kind: crate::db::chat::MessageAttachmentKind,
+    pub from_at_mention: bool,
     pub label: String,
 }
 
@@ -156,6 +157,7 @@ impl UserRefLine {
             .map(|(i, att)| Self {
                 is_last: i + 1 == len,
                 kind: att.kind,
+                from_at_mention: att.marker_start.is_some(),
                 label: display_label(att).to_string(),
             })
             .collect()
@@ -699,7 +701,7 @@ fn draw_ref_lines(
         } else {
             crate::ui::text::agent::TREE_BRANCH
         };
-        let (kind_prefix, label_style) = match ref_line.kind {
+        let (kind_prefix, tag_style) = match ref_line.kind {
             crate::db::chat::MessageAttachmentKind::File => (
                 crate::ui::text::agent::USER_REF_FILE_PREFIX,
                 style::user_ref_file(),
@@ -709,30 +711,59 @@ fn draw_ref_lines(
                 style::user_ref_folder(),
             ),
             crate::db::chat::MessageAttachmentKind::Image => (
-                crate::ui::text::agent::USER_REF_IMAGE_PREFIX,
+                if ref_line.from_at_mention {
+                    crate::ui::text::agent::USER_REF_AT_IMAGE_PREFIX
+                } else {
+                    crate::ui::text::agent::USER_REF_IMAGE_PREFIX
+                },
                 style::user_ref_image(),
             ),
             crate::db::chat::MessageAttachmentKind::Skill => (
                 crate::ui::text::agent::USER_REF_SKILL_PREFIX,
-                style::user_ref_file(),
+                style::user_ref_skill(),
+            ),
+            crate::db::chat::MessageAttachmentKind::Mcp => (
+                crate::ui::text::agent::USER_REF_MCP_PREFIX,
+                style::user_ref_mcp(),
+            ),
+            crate::db::chat::MessageAttachmentKind::Subagent => (
+                crate::ui::text::agent::USER_REF_SUBAGENT_PREFIX,
+                style::user_ref_subagent(),
+            ),
+            crate::db::chat::MessageAttachmentKind::External => (
+                crate::ui::text::agent::USER_REF_EXTERNAL_PREFIX,
+                style::user_ref_external(),
             ),
         };
+        let (tag_text, sep_text) = kind_prefix
+            .strip_suffix(": ")
+            .map_or((kind_prefix, ""), |tag| (tag, ": "));
         let conn_cols = USER_INDENT + 3;
-        let prefix_cols = conn_cols + kind_prefix.len() as u16;
+        let tag_cols = conn_cols + tag_text.len() as u16;
+        let label_cols = tag_cols + sep_text.len() as u16;
         grid.put_clipped(rect.x, y, connector, Style::default(), rect.width);
         grid.put_clipped(
             rect.x.saturating_add(conn_cols),
             y,
-            kind_prefix,
-            Style::default(),
+            tag_text,
+            tag_style,
             rect.width.saturating_sub(conn_cols),
         );
+        if !sep_text.is_empty() {
+            grid.put_clipped(
+                rect.x.saturating_add(tag_cols),
+                y,
+                sep_text,
+                Style::default(),
+                rect.width.saturating_sub(tag_cols),
+            );
+        }
         grid.put_clipped(
-            rect.x.saturating_add(prefix_cols),
+            rect.x.saturating_add(label_cols),
             y,
             &ref_line.label,
-            label_style,
-            rect.width.saturating_sub(prefix_cols),
+            Style::default(),
+            rect.width.saturating_sub(label_cols),
         );
     }
 }

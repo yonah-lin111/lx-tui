@@ -285,18 +285,92 @@ impl AcpClient {
     }
 
     /// 切换 ACP 会话模型（`session/set_config_option`），返回响应中的最新模型配置。
+    ///
+    /// 若 `model` 携带 `#<effort>` 后缀（如 `company/ds#high`），按 OpenCode ACP 协议拆成两步：
+    /// 先设 `configId = "model"`（基础模型），再设 `configId = "effort"`（思考等级）。
+    /// 若切回无思考等级的模型（或 `#default`）且远端仍携带旧 `#effort`，补发 `"default"` 复位。
     pub async fn session_set_model(
         &self,
         session_id: &str,
         model: &str,
     ) -> Result<Option<AcpModelConfig>, String> {
+        let (base_model, effort) = protocol::split_model_and_effort(model);
         let res = self
             .request(
                 "session/set_config_option",
-                protocol::session_set_model_params(session_id, model),
+                protocol::session_set_model_params(session_id, base_model),
             )
             .await?;
-        Ok(protocol::parse_model_config(&res))
+        let mut config = protocol::parse_model_config(&res);
+        if let Some(effort) = effort {
+            match self
+                .request(
+                    "session/set_config_option",
+                    protocol::session_set_effort_params(session_id, effort),
+                )
+                .await
+            {
+                Ok(effort_res) => {
+                    if let Some(updated) = protocol::parse_model_config(&effort_res) {
+                        config = Some(updated);
+                        if let Some(cfg) = config.as_mut()
+                            && let Some(cur) = cfg.current.as_deref()
+                            && !cur.contains('#')
+                        {
+                            cfg.current = Some(format!("{cur}#{effort}"));
+                        }
+                    } else if let Some(cfg) = config.as_mut()
+                        && cfg.current.is_some()
+                    {
+                        cfg.current = Some(format!("{base_model}#{effort}"));
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        target: "lx::hybrid",
+                        acp_session_id = %session_id,
+                        model = %base_model,
+                        effort = %effort,
+                        error = %err,
+                        "external ACP session_set_effort returned warning"
+                    );
+                }
+            }
+        } else if config
+            .as_ref()
+            .and_then(|c| c.current.as_deref())
+            .is_some_and(|cur| cur.contains('#'))
+        {
+            match self
+                .request(
+                    "session/set_config_option",
+                    protocol::session_set_effort_params(session_id, "default"),
+                )
+                .await
+            {
+                Ok(effort_res) => {
+                    if let Some(updated) = protocol::parse_model_config(&effort_res) {
+                        config = Some(updated);
+                    } else if let Some(cfg) = config.as_mut()
+                        && let Some(cur) = cfg.current.as_deref()
+                        && let Some((base, _)) = cur.split_once('#')
+                    {
+                        cfg.current = Some(base.to_string());
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        target: "lx::hybrid",
+                        acp_session_id = %session_id,
+                        model = %base_model,
+                        effort = "default",
+                        error = %err,
+                        "external ACP session_set_effort reset returned warning"
+                    );
+                }
+            }
+        }
+        Ok(config)
     }
 
     /// 向 ACP 会话提交一轮用户输入并等待响应中的 `stopReason`。

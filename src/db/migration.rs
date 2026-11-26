@@ -316,7 +316,40 @@ impl Database {
         if version < 40 {
             self.migrate_v40_session_entry_mode()?;
         }
+        if version < 41 {
+            self.rebuild_attachment_with_mention_kinds()?;
+        }
         Ok(())
+    }
+
+    /// v41：重建消息附件表，加入 `mcp` / `subagent` / `external` kind。
+    ///
+    /// 关闭外键后重建（同 v20），行数与外键一致性在事务内校验，失败不推进版本。
+    fn rebuild_attachment_with_mention_kinds(&mut self) -> Result<()> {
+        self.conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+        let result = (|| -> Result<()> {
+            let transaction = self.write_transaction()?;
+            let before: i64 = transaction.query_row(
+                "SELECT COUNT(*) FROM agent_message_attachment",
+                [],
+                |row| row.get(0),
+            )?;
+            transaction.execute_batch(SCHEMA_V41_ATTACHMENT)?;
+            let after: i64 = transaction.query_row(
+                "SELECT COUNT(*) FROM agent_message_attachment",
+                [],
+                |row| row.get(0),
+            )?;
+            if before != after {
+                return Err(DbError::ForeignKeyViolation);
+            }
+            ensure_no_foreign_key_violation(&transaction)?;
+            transaction.pragma_update(None, "user_version", 41)?;
+            transaction.commit()?;
+            Ok(())
+        })();
+        self.conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        result
     }
 
     /// v40：为 `agent_session` 增量增加 `entry_mode` 列（`native` / `hybrid`），

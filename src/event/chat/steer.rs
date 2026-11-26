@@ -210,7 +210,9 @@ pub(crate) fn deliver(
         key: key.clone(),
         assistant_id: committed.assistant_message_id.clone(),
     };
-    if committed.attachments.is_empty() && state.prompt_history.record(&text) {
+    if !crate::app::update::has_non_inline_attachment(&committed.attachments)
+        && state.prompt_history.record(&text)
+    {
         state
             .effects
             .push(crate::app::effects::Effect::RecordPromptHistory {
@@ -239,6 +241,11 @@ pub(crate) fn deliver(
             &effective_subagents,
             &pane.lx.agents.runs,
         ));
+    }
+    if let Some(refs_block) =
+        crate::chat::prepare::render_user_references_block(&committed.attachments)
+    {
+        skill_blocks.push(refs_block);
     }
     let _ = reply.send(Ok(vec![SteerInput {
         text,

@@ -136,12 +136,42 @@ pub fn session_load_params(session_id: &str, cwd: &str) -> Value {
     })
 }
 
+/// 拆分 `provider/model#effort` 形式为 `(基础模型 ID, 可选思考等级)`。
+///
+/// 尾部空 `#`（如 `provider/model#`）或 `#default`（大小写不敏感）均归一为 `(基础模型, None)`。
+pub fn split_model_and_effort(model: &str) -> (&str, Option<&str>) {
+    let trimmed = model.trim();
+    match trimmed.split_once('#') {
+        Some((base, effort)) => {
+            let base = base.trim();
+            let effort = effort.trim();
+            if base.is_empty() {
+                (trimmed, None)
+            } else if effort.is_empty() || effort.eq_ignore_ascii_case("default") {
+                (base, None)
+            } else {
+                (base, Some(effort))
+            }
+        }
+        None => (trimmed, None),
+    }
+}
+
 /// 构造 `session/set_config_option` 切模型参数。
 pub fn session_set_model_params(session_id: &str, model: &str) -> Value {
     json!({
         "sessionId": session_id,
         "configId": "model",
         "value": model
+    })
+}
+
+/// 构造 `session/set_config_option` 切思考等级参数（OpenCode ACP `configId = "effort"`）。
+pub fn session_set_effort_params(session_id: &str, effort: &str) -> Value {
+    json!({
+        "sessionId": session_id,
+        "configId": "effort",
+        "value": effort
     })
 }
 
@@ -214,25 +244,71 @@ pub fn parse_stop_reason(result: &Value) -> String {
     trimmed_str(result.get("stopReason")).unwrap_or_else(|| "end_turn".to_string())
 }
 
-/// 解析 `configOptions` 中的模型选择项（`category` 或 `id` 为 `model`）。
+/// 解析 `configOptions` 或 ACP `models` 中的模型选择项。
 ///
-/// 兼容扁平与分组两种 `options` 形态；值去空白、跳过空值与重复项，
-/// 并优先采用字符串形态的 `currentValue`。未找到模型项时返回 `None`。
+/// 优先解析标准 `configOptions`（`category` 或 `id` 为 `model`，兼容扁平与分组 `options`）；
+/// 若未提供，回退解析 ACP `models`（`currentModelId` + `availableModels`）。
 pub fn parse_model_config(result: &Value) -> Option<AcpModelConfig> {
-    let entry = result
-        .get("configOptions")
-        .and_then(Value::as_array)?
-        .iter()
-        .find(|option| {
+    if let Some(items) = result.get("configOptions").and_then(Value::as_array)
+        && let Some(entry) = items.iter().find(|option| {
             option.get("category").and_then(Value::as_str) == Some("model")
                 || option.get("id").and_then(Value::as_str) == Some("model")
-        })?;
-    let current =
-        trimmed_str(entry.get("currentValue")).or_else(|| trimmed_str(entry.get("current_value")));
-    Some(AcpModelConfig {
-        current,
-        options: parse_model_options(entry.get("options")),
-    })
+        })
+    {
+        let mut current = trimmed_str(entry.get("currentValue"))
+            .or_else(|| trimmed_str(entry.get("current_value")));
+        let effort = items
+            .iter()
+            .find(|option| {
+                option.get("id").and_then(Value::as_str) == Some("effort")
+                    || option.get("category").and_then(Value::as_str) == Some("thought_level")
+            })
+            .and_then(|option| {
+                trimmed_str(option.get("currentValue"))
+                    .or_else(|| trimmed_str(option.get("current_value")))
+            })
+            .filter(|val| !val.eq_ignore_ascii_case("default"));
+        if let (Some(base), Some(eff)) = (&current, effort)
+            && !base.contains('#')
+        {
+            current = Some(format!("{base}#{eff}"));
+        }
+        return Some(AcpModelConfig {
+            current,
+            options: parse_model_options(entry.get("options")),
+        });
+    }
+    let models = result.get("models").and_then(Value::as_object)?;
+    let current = trimmed_str(models.get("currentModelId"))
+        .or_else(|| trimmed_str(models.get("current_model_id")));
+    let mut options = Vec::new();
+    if let Some(available) = models
+        .get("availableModels")
+        .or_else(|| models.get("available_models"))
+        .and_then(Value::as_array)
+    {
+        for item in available {
+            let Some(value) = trimmed_str(item.get("modelId"))
+                .or_else(|| trimmed_str(item.get("model_id")))
+                .or_else(|| trimmed_str(item.get("value")))
+            else {
+                continue;
+            };
+            if options
+                .iter()
+                .any(|existing: &AcpModelOption| existing.value == value)
+            {
+                continue;
+            }
+            let name = trimmed_str(item.get("name")).unwrap_or_else(|| value.clone());
+            options.push(AcpModelOption {
+                value,
+                name,
+                description: trimmed_str(item.get("description")),
+            });
+        }
+    }
+    Some(AcpModelConfig { current, options })
 }
 
 /// 解析模型 `options`：扁平数组或分组数组（分组项自身携带 `options`）。

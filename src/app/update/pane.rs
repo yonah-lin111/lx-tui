@@ -9,6 +9,8 @@ use crate::tiling::{self, PaneId};
 use super::selection::{WHEEL_LINES, clear_selection};
 
 mod entry;
+mod external_model;
+mod history;
 mod popups;
 mod runtime;
 mod task_page;
@@ -16,6 +18,9 @@ mod task_page;
 #[cfg(test)]
 pub use super::chat::accept_slash_command;
 pub use entry::{set_ai_web_site, set_lx_entry, set_openclaw_agent, set_openclaw_target};
+pub(crate) use external_model::drain_pending_external_model;
+use history::lx_history_route;
+pub(crate) use history::{LxHistoryRoute, edits_text, history_route_for};
 pub use popups::{
     MentionScanOwner, apply_lx_mention_entries, hover_lx_mention, hover_lx_paste, hover_lx_refer,
     hover_lx_slash, lx_mention_root_for_pane, mark_mention_caches_dirty, scroll_lx_mention,
@@ -95,44 +100,6 @@ pub fn set_lx_scroll(state: &mut AppState, id: PaneId, offset: usize) -> bool {
 pub fn apply_lx_input(state: &mut AppState, command: LxInput) {
     apply_lx_input_inner(state, command);
     drain_pending_external_model(state);
-}
-
-/// 排空 `@` External 二级模型选择产生的实时切换请求。
-pub(crate) fn drain_pending_external_model(state: &mut AppState) {
-    let pane = state.active_tab().layout.focus();
-    let Some((agent_id, model)) = state
-        .pane_anywhere(pane)
-        .and_then(|pane| pane.lx.pending_external_model.clone())
-    else {
-        return;
-    };
-    let Some(session_id) = state
-        .pane_anywhere(pane)
-        .and_then(|pane| pane.lx.chat.session_id.clone())
-    else {
-        return;
-    };
-    if let Some(pane) = state.pane_mut_anywhere(pane) {
-        pane.lx.pending_external_model = None;
-    }
-    state
-        .effects
-        .push(crate::app::effects::Effect::SetExternalAgentModel {
-            pane,
-            session_id,
-            agent_id,
-            model: model.clone(),
-        });
-    crate::app::update::show_lx_toast(
-        state,
-        pane,
-        crate::app::toast::Toast::new(
-            crate::app::toast::ToastKind::Default,
-            format!("Switching model to {model}"),
-            Some(pane),
-            std::time::Instant::now(),
-        ),
-    );
 }
 
 fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
@@ -309,22 +276,15 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         }
         return;
     }
+    // `@External` 二级模型/思考等级面板打开时：整套按键在此闭环处理（含空列表），
+    // 绝不透传至主草稿、`try_send` 或任务页。
+    if lx.mention().external_models_open() {
+        external_model::apply_external_model_input(lx, command);
+        return;
+    }
     // `@` 提及面板次优先：仅接管导航、左右切 Tab、采纳、进入目录与关闭；其它编辑键继续走编辑并重算触发。
     let mention_visible = lx.mention_visible();
     if mention_visible {
-        if lx.mention().external_models_open() {
-            match command {
-                LxInput::Char(ch) => {
-                    lx.mention_model_insert_char(ch);
-                    return;
-                }
-                LxInput::Backspace => {
-                    lx.mention_model_backspace();
-                    return;
-                }
-                _ => {}
-            }
-        }
         match command {
             LxInput::Left => {
                 lx.mention_switch_tab(-1);
@@ -339,7 +299,11 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 return;
             }
             LxInput::EnterFolder => {
-                lx.mention_enter_folder();
+                if lx.mention_tab() == crate::app::prompt::MentionTab::External {
+                    lx.mention_open_external_models();
+                } else {
+                    lx.mention_enter_folder();
+                }
                 return;
             }
             _ => {}
@@ -571,6 +535,26 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             if let Some(target) = state.pane_mut_anywhere(pane_id) {
                 apply_editor_edit(&mut target.lx, command);
             }
+        }
+        // 首页空输入框无任何浮层面板时，`←`/`→` 双向首尾循环切换 4 个 Agent 入口。
+        LxInput::Left | LxInput::Right
+            if !panel_open
+                && lx.is_home()
+                && lx.input.is_empty()
+                && !lx.shell_mode()
+                && !lx.mention_visible()
+                && !lx.refer_active()
+                && lx.slash.is_none()
+                && !lx.chat.request.is_busy()
+                && lx.chat.pending_shells.is_empty()
+                && !lx.chat.has_running_shell() =>
+        {
+            let next = if command == LxInput::Left {
+                lx.entry.prev()
+            } else {
+                lx.entry.next()
+            };
+            entry::set_lx_entry(state, pane_id, next);
         }
         // 纯文本编辑（ask 面板的编辑态复用同一套逻辑）；未改写的命令落到下面专用分支。
         _ if apply_editor_edit(lx, command) => {
@@ -808,95 +792,6 @@ pub(crate) fn is_select_command(command: LxInput) -> bool {
             | LxInput::SelectAll
             | LxInput::SelectDocStart
             | LxInput::SelectDocEnd
-    )
-}
-
-/// 历史 prompt 与当前按键的路由结果。
-pub(crate) enum LxHistoryRoute {
-    /// 由历史接管：应用这次切换。
-    Move(crate::app::state::lx::HistoryMove),
-    /// 浏览态 `Esc`：退出浏览并吞掉该键。
-    EndBrowse,
-    /// 编辑类命令：先退出浏览，再按原语义继续。
-    ClearBrowse,
-    /// 与历史无关；按原语义继续。
-    None,
-}
-
-/// 通用只读历史路由：供主 `Lx` 与后台详情 `DetailComposer` 共用。
-///
-/// 面板（粘贴参照 / `@` 提及 / `/` 命令 / md 块）任一打开时历史一律不接管；
-/// `Up` 仅文首触发、`Down` 仅文末且浏览态触发；`Esc` 仅在浏览态且允许时先退浏览态。
-pub(crate) fn history_route_for(
-    lx: &Lx,
-    entries: &[String],
-    command: LxInput,
-    escape_allowed: bool,
-) -> LxHistoryRoute {
-    let panel_busy = lx.paste_panel().is_some()
-        || lx.text_paste_panel().is_some()
-        || lx.refer_active()
-        || lx.mention_open()
-        || lx.mention_visible()
-        || lx.slash.is_some()
-        || lx.panel.is_some();
-    if panel_busy {
-        return LxHistoryRoute::None;
-    }
-    match command {
-        LxInput::Up => match lx.pending_history_move(entries, -1) {
-            Some(next) => LxHistoryRoute::Move(next),
-            None => LxHistoryRoute::None,
-        },
-        LxInput::Down => match lx.pending_history_move(entries, 1) {
-            Some(next) => LxHistoryRoute::Move(next),
-            None => LxHistoryRoute::None,
-        },
-        LxInput::Escape if escape_allowed && lx.history_browsing() => LxHistoryRoute::EndBrowse,
-        // 其余编辑类命令离开浏览态；导航类（Left/Right/Home/End/词移动）只移动光标，
-        // 不改变文本，因此保留浏览态（继续 `↑`/`↓` 仍沿同一条历史前后翻）。
-        command if edits_text(command) => LxHistoryRoute::ClearBrowse,
-        _ => LxHistoryRoute::None,
-    }
-}
-
-/// 只读判定主 `Lx` 历史路由：面板优先级高于历史，且 `↑`/`↓` 只在光标位于文首/文末时接管。
-fn lx_history_route(state: &AppState, pane: PaneId, command: LxInput) -> LxHistoryRoute {
-    let Some(pane_state) = state.pane_anywhere(pane) else {
-        return LxHistoryRoute::None;
-    };
-    if !state.is_lx_pane(pane) {
-        return LxHistoryRoute::None;
-    }
-    let lx = &pane_state.lx;
-    let escape_allowed = lx.chat.pending_steers.is_empty()
-        || !matches!(
-            lx.chat.request,
-            crate::app::state::RequestState::Streaming { .. }
-        );
-    history_route_for(lx, state.prompt_history.entries(), command, escape_allowed)
-}
-
-/// 该命令是否会改写输入框文本；改写即视为"离开浏览态"。
-///
-/// 纯光标导航（`Left`/`Right`/`Home`/`End`/词移动）、`Tab`（无面板时无动作）与
-/// `Enter`（发送）都不改写文本，因此不在此列：浏览游标保留。
-fn edits_text(command: LxInput) -> bool {
-    matches!(
-        command,
-        LxInput::Char(_)
-            | LxInput::Newline
-            | LxInput::EnterFolder
-            | LxInput::Backspace
-            | LxInput::Delete
-            | LxInput::DeleteToLineStart
-            | LxInput::DeleteToLineEnd
-            | LxInput::DeleteWordBackward
-            | LxInput::DeleteWordForward
-            | LxInput::Undo
-            | LxInput::Redo
-            | LxInput::Clear
-            | LxInput::Cut
     )
 }
 

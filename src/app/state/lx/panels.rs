@@ -484,9 +484,49 @@ impl Lx {
         self.mention.external_model_insert_char(ch)
     }
 
+    /// `@` External Tab 按 `Shift+Enter` 主动打开二级模型面板（未安装条目弹告警）。
+    pub fn mention_open_external_models(&mut self) -> bool {
+        if self.mention.external_models_open() {
+            return true;
+        }
+        if let Some(name) = self.mention.selected_unavailable_external_name() {
+            self.toast = Some(crate::app::toast::Toast::new(
+                crate::app::toast::ToastKind::Warning,
+                crate::ui::text::lx_external_not_installed_hint(&name),
+                None,
+                std::time::Instant::now(),
+            ));
+            return false;
+        }
+        self.mention.open_external_models()
+    }
+
     /// `@` External 二级模型面板：删除过滤词末尾字符；返回是否消费。
     pub fn mention_model_backspace(&mut self) -> bool {
         self.mention.external_model_backspace()
+    }
+
+    /// `@` External 二级模型面板：删除光标后字符；返回是否消费。
+    pub fn mention_model_delete(&mut self) -> bool {
+        self.mention.external_model_delete()
+    }
+
+    /// `@` External 二级模型面板：清空过滤词（`Ctrl+U`）；返回是否消费。
+    pub fn mention_model_clear_filter(&mut self) -> bool {
+        self.mention.external_model_clear_filter()
+    }
+
+    /// `@` External 二级模型面板：向前删词（`Ctrl+W`）；返回是否消费。
+    pub fn mention_model_delete_word_backward(&mut self) -> bool {
+        self.mention.external_model_delete_word_backward()
+    }
+
+    /// `@` External 二级模型面板：直接编辑过滤输入框（光标移动/删除等）。
+    pub fn mention_model_edit_filter(
+        &mut self,
+        f: impl FnOnce(&mut crate::app::overlay::TextInput),
+    ) -> bool {
+        self.mention.external_model_edit_filter(f)
     }
 
     pub fn mention_tab(&self) -> crate::app::prompt::MentionTab {

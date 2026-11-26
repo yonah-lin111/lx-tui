@@ -22,7 +22,7 @@ fn facts() -> EnvironmentFacts {
 #[test]
 fn agent_name_is_wired_into_the_prompt() {
     assert_eq!(AGENT_NAME, "lx");
-    assert_eq!(PROMPT_VERSION, "lx-20");
+    assert_eq!(PROMPT_VERSION, "lx-21");
     assert!(
         LX_SYSTEM_PROMPT.starts_with(&format!("You are {AGENT_NAME},")),
         "提示首行必须由 AGENT_NAME 生成：{:.60}",
@@ -76,6 +76,26 @@ fn prompt_is_lx_specific_and_tool_scoped() {
     assert!(!LX_SYSTEM_PROMPT.contains("Codex"));
     assert!(!LX_SYSTEM_PROMPT.contains("OpenAI"));
     assert!(!LX_SYSTEM_PROMPT.contains("Anthropic"));
+}
+
+#[test]
+fn prompt_documents_all_seven_user_at_references_and_xml_summary() {
+    for needle in [
+        "# User @ references",
+        "@[refer-file]",
+        "@[refer-folder]",
+        "@[refer-image]",
+        "@[refer-skill]",
+        "@[refer-mcp]",
+        "@[refer-subagent]",
+        "@[refer-external]",
+        "<user_references>",
+    ] {
+        assert!(
+            LX_SYSTEM_PROMPT.contains(needle),
+            "系统提示词缺少引用说明 `{needle}`"
+        );
+    }
 }
 
 /// `ask` 的使用纪律必须写进提示：它阻塞整轮、只问偏好类问题、绝不要权限、
@@ -353,7 +373,7 @@ fn snapshot_reports_the_sandbox_mode_and_roots() {
 #[test]
 fn prompt_stays_small() {
     assert!(
-        LX_SYSTEM_PROMPT.len() < 12_288,
+        LX_SYSTEM_PROMPT.len() < 13_312,
         "系统提示过大：{} 字节",
         LX_SYSTEM_PROMPT.len()
     );

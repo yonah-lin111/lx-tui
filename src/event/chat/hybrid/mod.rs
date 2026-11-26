@@ -51,6 +51,8 @@ pub struct PreparedAcpClient {
     pub(crate) acp_session_id: String,
     /// `session/new` / `session/load`（及显式 `set_config_option`）返回的模型配置。
     pub(crate) model_config: Option<AcpModelConfig>,
+    /// 若请求了预设/恢复模型，远端 `session_set_model` 是否执行成功（未请求时为 `true`）。
+    pub(crate) model_applied: bool,
     pub(crate) event_rx: mpsc::UnboundedReceiver<AcpEvent>,
 }
 
@@ -63,6 +65,7 @@ impl fmt::Debug for PreparedAcpClient {
                 "model_options",
                 &self.model_config.as_ref().map(|c| c.options.len()),
             )
+            .field("model_applied", &self.model_applied)
             .finish()
     }
 }
@@ -128,6 +131,8 @@ pub enum HybridAcpEvent {
         result: Result<Option<AcpModelConfig>, String>,
         reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
     },
+    /// 后台只读探测外部 provider 可选模型与默认模型完成（如 `opencode models`）。
+    CatalogProbed(crate::chat::hybrid::ExternalProviderProbe),
 }
 
 /// 单个活跃外部 ACP Agent 实例的运行时句柄（仅事件循环独占读写）。
@@ -186,19 +191,24 @@ impl ExternalRunHandle {
         }
     }
 
-    /// 投影为工具结果条目视图（`list` / `wait` 输出共用）。
-    pub(crate) fn to_item_view(&self) -> ExternalAgentItemView {
+    /// 投影为工具结果条目视图（`list` / `wait` 输出共用；`stopped_by_user` 必须来自 `user_stopped` 集合）。
+    pub(crate) fn to_item_view(&self, stopped_by_user: bool) -> ExternalAgentItemView {
         ExternalAgentItemView {
             agent_id: self.agent_id.clone(),
             provider: self.provider.clone(),
             title: self.title.clone(),
-            status: self.status.as_str().to_string(),
+            status: if stopped_by_user {
+                "stopped".to_string()
+            } else {
+                self.status.as_str().to_string()
+            },
             acp_session_id: Some(self.acp_session_id.clone()),
             cwd: self.cwd.clone(),
             model: self.model.clone(),
             live_activity: self.live_activity.clone(),
             report: self.last_report.clone(),
             error: self.error_message.clone(),
+            stopped_by_user,
         }
     }
 }
@@ -208,6 +218,8 @@ impl ExternalRunHandle {
 pub(crate) struct HybridRuntimeStore {
     /// 存活中的外部 ACP 实例句柄（以 `agent_id` 为键）。
     pub(crate) runs: HashMap<String, ExternalRunHandle>,
+    /// 用户主动停止过的外部实例 ID（同原生 `streams.user_stopped`：对模型投影为 `status=stopped` + `stopped_by_user=true`）。
+    pub(crate) user_stopped: std::collections::HashSet<String>,
     /// 挂起中的 `wait` 等待任务（以 `wait_id` 为键）。
     pub(crate) pending_waits: HashMap<u64, PendingExternalWait>,
     /// 挂起中的外部权限审批（以 `(PaneId, call_id)` 为键，与 `ChatStreams.approvals` 完全独立）。
@@ -224,6 +236,16 @@ pub(crate) struct HybridRuntimeStore {
     pub(crate) next_seq: u64,
     /// 测试注入的 Mock 目录（`None` 时走 `adapters::discover_catalog()`）。
     pub(crate) catalog_override: Option<Vec<ExternalAgentCatalogEntry>>,
+    /// 后台探测缓存的各外部 provider 可选模型列表（键为小写 provider ID）。
+    pub(crate) probed_models: HashMap<String, Vec<AcpModelOption>>,
+    /// 后台/本地探测缓存的各外部 provider 模型思考等级表（`provider -> (model_id -> variants)`）。
+    pub(crate) probed_variants: HashMap<String, std::collections::BTreeMap<String, Vec<String>>>,
+    /// 后台/本地探测到的外部 Agent 自身配置默认模型（如 `opencode.json` / `model.json`）。
+    pub(crate) detected_defaults: HashMap<String, String>,
+    /// lx 侧 `hybrid.json` 覆盖的外部默认模型缓存（`None` 表示尚未加载）。
+    pub(crate) configured_defaults: Option<HashMap<String, String>>,
+    /// 是否已发起过后台目录模型探测（避免每帧重复 spawn 子进程）。
+    pub(crate) catalog_probe_started: bool,
 }
 
 impl HybridRuntimeStore {
@@ -312,11 +334,124 @@ pub(crate) fn handle_acp_event(
             result,
             reply,
         ),
+        HybridAcpEvent::CatalogProbed(probe) => handle_catalog_probed(state, streams, probe),
     }
 }
 
 /// 模型选择器入口：切换指定外部实例的 ACP 会话模型（`Effect::SetExternalAgentModel`）。
 pub(crate) use model::handle_set_external_agent_model;
+
+/// 更新并持久化外部 provider 在 lx 侧的默认模型，同时同步到全部窗格的 `@` 目录。
+pub(crate) fn handle_set_external_default_model(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    pane: PaneId,
+    provider: &str,
+    model: &str,
+) -> bool {
+    let key = provider.trim().to_ascii_lowercase();
+    let value = model.trim().to_string();
+    if key.is_empty() || value.is_empty() {
+        return false;
+    }
+    match crate::config::hybrid::set_default_model(&key, &value) {
+        Ok(settings) => {
+            let map: HashMap<String, String> = settings.default_models.into_iter().collect();
+            streams.hybrid.configured_defaults = Some(map);
+            let catalog = build_enriched_catalog(Some(&streams.hybrid));
+            apply_catalog_to_state(state, catalog);
+            true
+        }
+        Err(error) => {
+            tracing::warn!(target: "lx::hybrid", %error, provider = %key, "save hybrid default model failed");
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                crate::app::toast::Toast::new(
+                    crate::app::toast::ToastKind::Warning,
+                    format!("Failed to save default model for {provider}: {error}"),
+                    Some(pane),
+                    std::time::Instant::now(),
+                ),
+            );
+            let catalog = build_enriched_catalog(Some(&streams.hybrid));
+            apply_catalog_to_state(state, catalog);
+            true
+        }
+    }
+}
+
+/// 清空 `hybrid.json` 默认模型缓存并重新同步外部 Agent 目录到所有窗格（配置热重载时调用）。
+pub(crate) fn reload_configured_defaults(state: &mut AppState, streams: &mut ChatStreams) {
+    streams.hybrid.configured_defaults = None;
+    let catalog = build_enriched_catalog(Some(&streams.hybrid));
+    apply_catalog_to_state(state, catalog);
+}
+
+/// 后台目录模型探测回投：写入运行时缓存并广播到所有窗格的 `LxMention`。
+fn handle_catalog_probed(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    probe: crate::chat::hybrid::ExternalProviderProbe,
+) -> bool {
+    let key = probe.provider.trim().to_ascii_lowercase();
+    if key.is_empty() {
+        return false;
+    }
+    if let Some(default_model) = probe.detected_default_model {
+        streams
+            .hybrid
+            .detected_defaults
+            .insert(key.clone(), default_model);
+    }
+    if !probe.available_models.is_empty() {
+        streams
+            .hybrid
+            .probed_models
+            .insert(key.clone(), probe.available_models);
+    }
+    if !probe.model_variants.is_empty() {
+        streams
+            .hybrid
+            .probed_variants
+            .insert(key, probe.model_variants);
+    }
+    let catalog = build_enriched_catalog(Some(&streams.hybrid));
+    apply_catalog_to_state(state, catalog);
+    true
+}
+
+/// 首次事件循环泵送时在后台非阻塞探测已安装外部 Agent 的模型列表与默认模型。
+pub(crate) fn ensure_catalog_probed(
+    streams: &mut ChatStreams,
+    sender: &mpsc::UnboundedSender<crate::event::AppEvent>,
+) {
+    if streams.hybrid.catalog_probe_started || streams.hybrid.catalog_override.is_some() {
+        return;
+    }
+    // 同步单测等无 Tokio 运行时的场景直接跳过：不标记已启动，等真实事件循环首轮再探测。
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    streams.hybrid.catalog_probe_started = true;
+    for entry in discover_catalog() {
+        if !entry.installed {
+            continue;
+        }
+        let Some(binary_path) = entry.binary_path else {
+            continue;
+        };
+        let provider = entry.id;
+        let tx = sender.clone();
+        runtime.spawn(async move {
+            let probe =
+                crate::chat::hybrid::probe_provider_models_async(provider, binary_path, None).await;
+            let _ = tx.send(crate::event::AppEvent::HybridAcp(
+                HybridAcpEvent::CatalogProbed(probe),
+            ));
+        });
+    }
+}
 
 /// 加载并合并某会话的外部 ACP Agent 记录（数据库持久化态 + 内存存活态）到窗格状态。
 pub(crate) fn handle_load_external_agents(
@@ -422,12 +557,68 @@ pub(crate) async fn shutdown_all_for_exit(streams: &mut ChatStreams) {
 
 /// 探测本机外部 Agent 目录并同步写入所有窗格的 `LxMention`（启动与布局恢复时调用）。
 pub(crate) fn sync_catalog_to_state(state: &mut AppState) {
-    let catalog = discover_catalog();
+    let catalog = build_enriched_catalog(None);
+    apply_catalog_to_state(state, catalog);
+}
+
+/// 将已构造的外部目录同步写入所有窗格的 `LxMention`。
+fn apply_catalog_to_state(state: &mut AppState, catalog: Vec<ExternalAgentCatalogEntry>) {
     for pane_id in state.all_pane_ids() {
         if let Some(pane) = state.pane_mut_anywhere(pane_id) {
             pane.lx.set_mention_external_catalog(catalog.clone());
         }
     }
+}
+
+/// 组装带默认模型与探测模型缓存的外部目录。
+///
+/// 默认模型优先级：`config/hybrid.json`（lx 侧用户覆盖） > 运行时探测缓存 > 外部自身配置只读探测。
+fn build_enriched_catalog(store: Option<&HybridRuntimeStore>) -> Vec<ExternalAgentCatalogEntry> {
+    let mut catalog = match store.and_then(|s| s.catalog_override.as_ref()) {
+        Some(entries) => entries.clone(),
+        None => discover_catalog(),
+    };
+    let configured_from_disk = if store.and_then(|s| s.configured_defaults.as_ref()).is_none() {
+        crate::config::hybrid::load_hybrid().ok()
+    } else {
+        None
+    };
+    for entry in &mut catalog {
+        if !entry.installed {
+            continue;
+        }
+        let key = entry.id.to_ascii_lowercase();
+        let configured = store
+            .and_then(|s| s.configured_defaults.as_ref())
+            .and_then(|map| map.get(&key).cloned())
+            .or_else(|| {
+                configured_from_disk
+                    .as_ref()
+                    .and_then(|cfg| cfg.default_model(&key).map(str::to_string))
+            });
+        let detected = store
+            .and_then(|s| s.detected_defaults.get(&key).cloned())
+            .or_else(|| crate::chat::hybrid::detect_provider_default_model(&entry.id, None));
+        entry.has_configured_default = configured.is_some();
+        entry.default_model = configured
+            .or(detected)
+            .or_else(|| entry.default_model.clone());
+        if let Some(models) = store.and_then(|s| s.probed_models.get(&key))
+            && !models.is_empty()
+        {
+            entry.available_models = models.clone();
+        }
+        let variants = store
+            .and_then(|s| s.probed_variants.get(&key).cloned())
+            .filter(|map| !map.is_empty())
+            .unwrap_or_else(|| {
+                crate::chat::hybrid::detect_provider_model_variants(&entry.id, None)
+            });
+        if !variants.is_empty() {
+            entry.model_variants = variants;
+        }
+    }
+    catalog
 }
 
 /// 获取生效外部 Agent 目录（测试优先读 `catalog_override`，否则实时探测 PATH）。

@@ -189,19 +189,22 @@ pub(crate) fn wait(
                     return;
                 }
                 joined = watchers.join_next() => {
-                    let Some(Ok(target)) = joined else {
-                        continue;
-                    };
-                    if !active.remove(&target) {
-                        continue;
-                    }
-                    if mode == WaitMode::Any || active.is_empty() {
-                        let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
-                        return;
+                    match joined {
+                        None | Some(Err(_)) => break,
+                        Some(Ok(target)) => {
+                            if !active.remove(&target) {
+                                continue;
+                            }
+                            if mode == WaitMode::Any || active.is_empty() {
+                                let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
+                                return;
+                            }
+                        }
                     }
                 }
             }
         }
+        let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
     });
 }
 
@@ -292,7 +295,17 @@ fn collect_all_session_targets(
         .collect();
     if !live.is_empty() {
         live.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        return live.into_iter().map(|(_, id)| id).collect();
+        let mut targets: Vec<String> = live.into_iter().map(|(_, id)| id).collect();
+        for record in db_records {
+            if streams.hybrid.user_stopped.contains(&record.agent_id)
+                && ExternalAgentStatus::parse(&record.status)
+                    != Some(ExternalAgentStatus::Cancelled)
+                && !targets.contains(&record.agent_id)
+            {
+                targets.push(record.agent_id.clone());
+            }
+        }
+        return targets;
     }
     db_records
         .iter()
@@ -371,27 +384,36 @@ fn collect_agent_items(
     let db_records = load_session_records(persistence, workspace, parent_session);
     let mut items = Vec::with_capacity(targets.len());
     for id in targets {
+        let user_stopped = streams.hybrid.user_stopped.contains(id);
         if let Some(handle) = streams.hybrid.runs.get(id) {
-            items.push(handle.to_item_view());
+            items.push(handle.to_item_view(user_stopped));
         } else if let Some(record) = db_records.iter().find(|r| &r.agent_id == id) {
-            items.push(item_view_from_record(record));
+            items.push(item_view_from_record(record, user_stopped));
         }
     }
     items
 }
 
-pub(crate) fn item_view_from_record(record: &ExternalRunRecord) -> ExternalAgentItemView {
+pub(crate) fn item_view_from_record(
+    record: &ExternalRunRecord,
+    stopped_by_user: bool,
+) -> ExternalAgentItemView {
     ExternalAgentItemView {
         agent_id: record.agent_id.clone(),
         provider: record.provider.clone(),
         title: record.title.clone(),
-        status: record.status.clone(),
+        status: if stopped_by_user {
+            "stopped".to_string()
+        } else {
+            record.status.clone()
+        },
         acp_session_id: Some(record.acp_session_id.clone()),
         cwd: record.cwd.clone(),
         model: record.model.clone(),
         live_activity: None,
         report: record.last_report.clone(),
         error: record.error_message.clone(),
+        stopped_by_user,
     }
 }
 

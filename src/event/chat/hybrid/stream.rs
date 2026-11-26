@@ -93,6 +93,7 @@ pub(crate) fn handle_stream_event(
 
     match event {
         AcpEvent::ThoughtChunk { text, .. } => {
+            handle.retry_count = 0;
             let ts = now_ms();
             if let Some(ExternalTranscriptItem::Thought {
                 text: prev,
@@ -115,6 +116,7 @@ pub(crate) fn handle_stream_event(
             handle.live_activity = Some("Thinking...".to_string());
         }
         AcpEvent::TextChunk { text, .. } => {
+            handle.retry_count = 0;
             close_trailing_thought(&mut handle.transcript, now_ms());
             handle.current_turn_text.push_str(&text);
             if let Some(ExternalTranscriptItem::Text { text: prev }) = handle.transcript.last_mut()
@@ -134,6 +136,7 @@ pub(crate) fn handle_stream_event(
             status,
             ..
         } => {
+            handle.retry_count = 0;
             close_trailing_thought(&mut handle.transcript, now_ms());
             handle.live_activity = Some(clip_activity(&format!("{title} · {status}")));
             handle.transcript.push(ExternalTranscriptItem::ToolCall {
@@ -152,6 +155,7 @@ pub(crate) fn handle_stream_event(
             output,
             ..
         } => {
+            handle.retry_count = 0;
             close_trailing_thought(&mut handle.transcript, now_ms());
             if let Some(ExternalTranscriptItem::ToolCall {
                 title: cur_title,
@@ -200,19 +204,19 @@ pub(crate) fn handle_stream_event(
             ..
         } => {
             handle.retry_count = handle.retry_count.saturating_add(1);
+            let display_attempt = attempt.unwrap_or(handle.retry_count);
             let prefix = if handle.retry_count >= RETRY_WARN_THRESHOLD {
                 tracing::warn!(
                     target: "lx::hybrid",
                     agent_id = %handle.agent_id,
                     retry_count = handle.retry_count,
+                    attempt = display_attempt,
                     message = %message,
                     "external ACP agent experiencing repeated retries"
                 );
-                format!("Repeated retry (#{}): ", handle.retry_count)
+                format!("Repeated retry (#{display_attempt}): ")
             } else {
-                attempt
-                    .map(|a| format!("Retry #{a}: "))
-                    .unwrap_or_else(|| "Retry: ".to_string())
+                format!("Retry #{display_attempt}: ")
             };
             let delay = next_ms
                 .map(|ms| format!(" (next in {ms}ms)"))
@@ -447,11 +451,42 @@ pub(crate) fn handle_stop_external_agents(
         .collect();
 
     let mut stopped = 0usize;
+    // 同步拦截在途 `spawn`/`resume`；仅已落库的实例（`runs` 与 `pending_resumes`）写入 `user_stopped`，
+    // 未落库的 `pending_spawns` 摘除占位即可，避免泄漏幽灵 ID。
+    let pending_spawn_ids: Vec<String> = streams
+        .hybrid
+        .pending_spawns
+        .iter()
+        .filter(|(id, (_, s))| {
+            s == session_id && agent_id.is_none_or(|target| target == id.as_str())
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in pending_spawn_ids {
+        streams.hybrid.pending_spawns.remove(&id);
+        stopped += 1;
+    }
+    let pending_resume_ids: Vec<String> = streams
+        .hybrid
+        .pending_resumes
+        .iter()
+        .filter(|(id, (_, s))| {
+            s == session_id && agent_id.is_none_or(|target| target == id.as_str())
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in pending_resume_ids {
+        streams.hybrid.pending_resumes.remove(&id);
+        streams.hybrid.user_stopped.insert(id);
+        stopped += 1;
+    }
+
     for id in target_ids {
         let Some(mut handle) = streams.hybrid.runs.remove(&id) else {
             continue;
         };
         handle.interrupted_by_user = true;
+        streams.hybrid.user_stopped.insert(id.clone());
         let (view_pane, view_session, view) = finalize_removed_handle(
             state,
             streams,

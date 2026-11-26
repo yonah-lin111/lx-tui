@@ -73,9 +73,9 @@ fn v39_schema_created_upgraded_from_v38_and_idempotent() {
     let db_path = root.join("lx.db");
 
     {
-        let db = Database::open(&db_path).expect("open fresh v40");
-        assert_eq!(SCHEMA_VERSION, 40);
-        assert_eq!(schema_version(&db), 40);
+        let db = Database::open(&db_path).expect("open fresh");
+        assert_eq!(SCHEMA_VERSION, 41);
+        assert_eq!(schema_version(&db), SCHEMA_VERSION);
 
         let table_exists: i64 = db
             .conn
@@ -110,8 +110,8 @@ fn v39_schema_created_upgraded_from_v38_and_idempotent() {
         .expect("downgrade to v38");
     }
 
-    let upgraded = Database::open(&db_path).expect("upgrade v38 -> v40");
-    assert_eq!(schema_version(&upgraded), 40);
+    let upgraded = Database::open(&db_path).expect("upgrade v38 -> latest");
+    assert_eq!(schema_version(&upgraded), SCHEMA_VERSION);
     let integrity: String = upgraded
         .conn
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
@@ -140,8 +140,8 @@ fn v39_schema_created_upgraded_from_v38_and_idempotent() {
         )
         .expect("reset to v39");
     }
-    let backfilled = Database::open(&db_path).expect("upgrade v39 -> v40");
-    assert_eq!(schema_version(&backfilled), 40);
+    let backfilled = Database::open(&db_path).expect("upgrade v39 -> latest");
+    assert_eq!(schema_version(&backfilled), SCHEMA_VERSION);
     assert_eq!(
         backfilled
             .chat_session_entry_mode(&workspace, &hybrid_turn.session_id)
@@ -160,7 +160,7 @@ fn v39_schema_created_upgraded_from_v38_and_idempotent() {
     // 再次重开验证幂等性。
     drop(backfilled);
     let reopened = Database::open(&db_path).expect("reopen idempotent");
-    assert_eq!(schema_version(&reopened), 40);
+    assert_eq!(schema_version(&reopened), SCHEMA_VERSION);
 
     drop(reopened);
     let _ = std::fs::remove_dir_all(&root);

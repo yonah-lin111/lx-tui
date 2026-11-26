@@ -512,3 +512,41 @@ CREATE TABLE IF NOT EXISTS workspace_git_group_state (
     collapsed INTEGER NOT NULL DEFAULT 0 CHECK (collapsed IN (0, 1))
 );
 "#;
+
+/// v41：附件表扩展 `mcp` / `subagent` / `external` kind（CHECK 约束无法 ALTER，整表重建）。
+pub(in crate::db::migration) const SCHEMA_V41_ATTACHMENT: &str = r#"
+CREATE TABLE agent_message_attachment_v41 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    external_id TEXT NOT NULL UNIQUE,
+    message_id TEXT NOT NULL REFERENCES agent_message(external_id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    kind TEXT NOT NULL CHECK (kind IN ('file', 'folder', 'image', 'skill', 'mcp', 'subagent', 'external')),
+    label TEXT NOT NULL,
+    marker_start INTEGER,
+    marker_end INTEGER,
+    source_path TEXT,
+    mime TEXT,
+    width INTEGER,
+    height INTEGER,
+    UNIQUE(message_id, position),
+    CHECK ((marker_start IS NULL AND marker_end IS NULL) OR
+           (marker_start >= 0 AND marker_end > marker_start)),
+    CHECK (kind <> 'image' OR
+           (mime IN ('image/png', 'image/jpeg') AND source_path IS NOT NULL
+            AND width > 0 AND height > 0))
+);
+
+INSERT INTO agent_message_attachment_v41
+    (id, external_id, message_id, position, kind, label, marker_start, marker_end,
+     source_path, mime, width, height)
+    SELECT id, external_id, message_id, position, kind, label, marker_start, marker_end,
+           source_path, mime, width, height
+    FROM agent_message_attachment;
+
+DROP TABLE agent_message_attachment;
+
+ALTER TABLE agent_message_attachment_v41 RENAME TO agent_message_attachment;
+
+CREATE INDEX IF NOT EXISTS idx_agent_message_attachment_message
+    ON agent_message_attachment(message_id, position);
+"#;

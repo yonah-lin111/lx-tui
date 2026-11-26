@@ -66,6 +66,10 @@ fn catalog_entry(id: &str, display_name: &str, installed: bool) -> ExternalAgent
         installed,
         command: installed.then(|| id.into()),
         binary_path: installed.then(|| PathBuf::from(format!("/usr/local/bin/{id}"))),
+        default_model: None,
+        has_configured_default: false,
+        available_models: Vec::new(),
+        model_variants: std::collections::BTreeMap::new(),
     }
 }
 
@@ -318,6 +322,7 @@ fn mention_external_candidate_sorting_insertion_and_atomic_backspace() {
     }
     apply_lx_input(&mut state, LxInput::Char('@'));
     assert!(switch_lx_mention_tab(&mut state, pane, 5));
+    // 活跃外部实例按 Enter 直接插入引用（Shift+Enter 才打开模型面板）。
     assert!(select_lx_mention(&mut state, pane, 0));
     let target = state.pane_anywhere(pane).unwrap();
     assert_eq!(target.lx.input, "@[refer-external](ext_01:opencode) ");
@@ -327,13 +332,25 @@ fn mention_external_candidate_sorting_insertion_and_atomic_backspace() {
     apply_lx_input(&mut state, LxInput::Backspace);
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.input, "");
 
-    // 再次打开并选中已安装目录条目
+    // 初次使用目录条目（尚未在 hybrid.json 配置默认模型）：Enter 自动打开二级模型面板，输入模型确认后插入引用。
     apply_lx_input(&mut state, LxInput::Char('@'));
     assert!(switch_lx_mention_tab(&mut state, pane, 5));
     assert!(select_lx_mention(&mut state, pane, 1));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_models_open()
+    );
+    for ch in "openai/gpt-5".chars() {
+        apply_lx_input(&mut state, LxInput::Char(ch));
+    }
+    apply_lx_input(&mut state, LxInput::Enter);
     assert_eq!(
         state.pane_anywhere(pane).unwrap().lx.input,
-        "@[refer-external](opencode) "
+        "@[refer-external](opencode:openai/gpt-5) "
     );
 
     // 选中未安装条目：不插入并弹 Warning Toast
@@ -568,7 +585,12 @@ fn refer_external_passes_local_prepare_and_is_rejected_by_ai_web() {
     assert_eq!(parsed[0].path, "opencode");
 
     let prepared = prepare_user_message(&PathBuf::from("."), raw, &[]).expect("local prepare ok");
-    assert!(prepared.attachments.is_empty());
+    assert_eq!(prepared.attachments.len(), 1);
+    assert_eq!(
+        prepared.attachments[0].kind,
+        crate::db::chat::MessageAttachmentKind::External
+    );
+    assert_eq!(prepared.attachments[0].label, "opencode");
 
     let web_err = prepare_ai_web_message(&PathBuf::from("."), "u-1", raw, &[])
         .expect_err("ai web rejects local external reference");
@@ -688,7 +710,8 @@ fn mention_external_active_model_switch_opens_second_level_and_emits_effect() {
     }
     apply_lx_input(&mut state, LxInput::Char('@'));
     assert!(switch_lx_mention_tab(&mut state, pane, 5));
-    assert!(select_lx_mention(&mut state, pane, 0));
+    // 活跃实例通过 Shift+Enter（EnterFolder）打开二级模型切换面板。
+    apply_lx_input(&mut state, LxInput::EnterFolder);
     {
         let lx = &state.pane_anywhere(pane).unwrap().lx;
         assert!(lx.mention().external_models_open(), "模型二级面板应打开");
@@ -754,6 +777,272 @@ fn mention_external_catalog_model_writes_model_into_reference() {
         effect,
         crate::app::effects::Effect::SetExternalAgentModel { .. }
     )));
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::SetExternalDefaultModel { provider, model, .. }
+            if provider == "opencode" && model == "provider/model-a"
+    )));
+}
+
+fn model_opt(value: &str) -> AcpModelOption {
+    AcpModelOption {
+        value: value.into(),
+        name: value.into(),
+        description: None,
+    }
+}
+
+fn type_lx(state: &mut AppState, text: &str) {
+    for ch in text.chars() {
+        apply_lx_input(state, LxInput::Char(ch));
+    }
+}
+
+fn open_external_picker(catalog: Vec<ExternalAgentCatalogEntry>) -> (AppState, PaneId) {
+    let (mut state, pane) = hybrid_state("");
+    state
+        .pane_mut_anywhere(pane)
+        .unwrap()
+        .lx
+        .set_mention_external_catalog(catalog);
+    apply_lx_input(&mut state, LxInput::Char('@'));
+    apply_lx_input(&mut state, LxInput::Left);
+    apply_lx_input(&mut state, LxInput::Enter);
+    (state, pane)
+}
+
+#[test]
+fn mention_external_catalog_without_active_runs_opens_picker_highlights_default_and_saves_on_home()
+{
+    let mut entry = catalog_entry("opencode", "OpenCode", true);
+    entry.default_model = Some("opencode-go/deepseek-v4.1-flash#medium".into());
+    entry.available_models = vec![
+        model_opt("openai/gpt-5"),
+        model_opt("opencode-go/deepseek-v4.1-flash#medium"),
+    ];
+    let (mut state, pane) = open_external_picker(vec![entry]);
+    // 确认处于首页（无 session_id、无活跃外部实例）且高亮 default_model。
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert!(lx.chat.session_id.is_none() && lx.external_agents.runs.is_empty());
+        let picker = lx
+            .mention()
+            .external_model_picker()
+            .expect("catalog picker must open without active runs");
+        assert_eq!(
+            picker.current.as_deref(),
+            Some("opencode-go/deepseek-v4.1-flash#medium")
+        );
+        assert_eq!(
+            picker.selected().map(|opt| opt.value.as_str()),
+            Some("opencode-go/deepseek-v4.1-flash#medium")
+        );
+    }
+
+    // 过滤并选择 openai/gpt-5：写回引用、更新内存目录默认模型、派发持久化 Effect。
+    type_lx(&mut state, "gpt-5");
+    apply_lx_input(&mut state, LxInput::Enter);
+
+    let lx = &state.pane_anywhere(pane).unwrap().lx;
+    assert_eq!(lx.input, "@[refer-external](opencode:openai/gpt-5) ");
+    assert_eq!(
+        lx.mention_external_catalog()[0].default_model.as_deref(),
+        Some("openai/gpt-5")
+    );
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::SetExternalDefaultModel { provider, model, .. }
+            if provider == "opencode" && model == "openai/gpt-5"
+    )));
+}
+
+#[test]
+fn mention_external_model_picker_fuzzy_matches_edits_and_submits_custom_model() {
+    let mut entry = catalog_entry("opencode", "OpenCode", true);
+    entry.available_models = vec![
+        model_opt("openai/gpt-5"),
+        model_opt("opencode-go/deepseek-v4.1-flash"),
+    ];
+    let (mut state, pane) = open_external_picker(vec![entry]);
+
+    // 模糊子序列 `dsv4f` 命中 `opencode-go/deepseek-v4.1-flash`。
+    type_lx(&mut state, "dsv4f");
+    {
+        let picker = state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_model_picker()
+            .expect("picker open");
+        assert_eq!(
+            picker.selected().map(|opt| opt.value.as_str()),
+            Some("opencode-go/deepseek-v4.1-flash")
+        );
+    }
+
+    // Ctrl+U 清空输入框后输入自定义模型 ID，再 Ctrl+W 删末尾词段并补全提交。
+    apply_lx_input(&mut state, LxInput::DeleteToLineStart);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_model_picker()
+            .unwrap()
+            .filter
+            .text(),
+        ""
+    );
+    type_lx(&mut state, "custom/my-model-old");
+    apply_lx_input(&mut state, LxInput::DeleteWordBackward);
+    type_lx(&mut state, "v2");
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_model_picker()
+            .unwrap()
+            .custom_model(),
+        Some("custom/my-model-v2")
+    );
+
+    apply_lx_input(&mut state, LxInput::Enter);
+    let lx = &state.pane_anywhere(pane).unwrap().lx;
+    assert_eq!(lx.input, "@[refer-external](opencode:custom/my-model-v2) ");
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::SetExternalDefaultModel { provider, model, .. }
+            if provider == "opencode" && model == "custom/my-model-v2"
+    )));
+}
+
+#[test]
+fn mention_external_catalog_with_empty_probed_models_still_opens_for_custom_input() {
+    let (mut state, pane) = open_external_picker(vec![catalog_entry("opencode", "OpenCode", true)]);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_models_open(),
+        "empty catalog model list should still open picker for custom model entry"
+    );
+
+    type_lx(&mut state, "anthropic/claude-opus-4");
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.input,
+        "@[refer-external](opencode:anthropic/claude-opus-4) "
+    );
+}
+
+#[test]
+fn mention_external_first_time_picks_model_and_variant_then_enter_reuses_and_shift_enter_reopens() {
+    let mut entry = catalog_entry("opencode", "OpenCode", true);
+    entry.default_model = Some("google/gemini-4-neon#medium".into());
+    entry.has_configured_default = false;
+    entry.available_models = vec![model_opt("google/gemini-4-neon")];
+    entry.model_variants.insert(
+        "google/gemini-4-neon".into(),
+        vec!["low".into(), "medium".into(), "high".into()],
+    );
+    let (mut state, pane) = open_external_picker(vec![entry]);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_models_open()
+    );
+
+    // 2. 选中配置了 variants 的模型：按 Enter 进入思考等级选择（默认高亮 medium）。
+    apply_lx_input(&mut state, LxInput::Enter);
+    {
+        let picker = state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_model_picker()
+            .expect("picker stays open in variants stage");
+        assert!(picker.in_variants());
+        assert_eq!(picker.selected_variant(), Some("medium"));
+    }
+
+    // 按 Esc 退回第一级模型列表，再按 Enter 回到思考等级并选 high 确认。
+    apply_lx_input(&mut state, LxInput::Escape);
+    assert!(
+        !state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_model_picker()
+            .unwrap()
+            .in_variants()
+    );
+    apply_lx_input(&mut state, LxInput::Enter);
+    apply_lx_input(&mut state, LxInput::Down);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_model_picker()
+            .unwrap()
+            .selected_variant(),
+        Some("high")
+    );
+    apply_lx_input(&mut state, LxInput::Enter);
+
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert_eq!(
+            lx.input,
+            "@[refer-external](opencode:google/gemini-4-neon#high) "
+        );
+        assert!(lx.mention_external_catalog()[0].has_configured_default);
+        assert_eq!(
+            lx.mention_external_catalog()[0].default_model.as_deref(),
+            Some("google/gemini-4-neon#high")
+        );
+    }
+
+    // 3. 再次触发 `@External`：直接按 Enter 立即插入已保存的默认模型，不弹模型面板！
+    state.pane_mut_anywhere(pane).unwrap().lx.clear();
+    apply_lx_input(&mut state, LxInput::Char('@'));
+    apply_lx_input(&mut state, LxInput::Left);
+    apply_lx_input(&mut state, LxInput::Enter);
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert!(!lx.mention().external_models_open());
+        assert_eq!(
+            lx.input,
+            "@[refer-external](opencode:google/gemini-4-neon#high) "
+        );
+    }
+
+    // 4. 再次触发 `@External` 并按 Shift+Enter（EnterFolder）：主动重新打开模型面板。
+    state.pane_mut_anywhere(pane).unwrap().lx.clear();
+    apply_lx_input(&mut state, LxInput::Char('@'));
+    apply_lx_input(&mut state, LxInput::Left);
+    apply_lx_input(&mut state, LxInput::EnterFolder);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_models_open(),
+        "Shift+Enter must reopen external model picker"
+    );
 }
 
 #[test]
@@ -932,6 +1221,92 @@ fn home_tab_does_not_switch_entry_while_mention_visible_or_request_busy() {
 }
 
 #[test]
+fn home_left_right_cycles_entries_only_when_input_empty_and_on_home() {
+    let mut state = ready_state("");
+    let pane = state.active_tab().layout.focus();
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // 首页空输入框按 → 正向循环切换 4 个入口。
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Hybrid);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.entry,
+        LxEntry::Automation
+    );
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::AiWeb);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // 首页空输入框按 ← 反向首尾循环切换。
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::AiWeb);
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.entry,
+        LxEntry::Automation
+    );
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Hybrid);
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // 输入任意字符后，←/→ 恢复为普通光标移动，不再切换 Agent。
+    apply_lx_input(&mut state, LxInput::Char('a'));
+    apply_lx_input(&mut state, LxInput::Char('b'));
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.cursor, 2);
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.cursor, 1);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.cursor, 2);
+
+    // 清空输入框后，若处于 Shell 模式或已离开首页或请求在途，←/→ 均不得切换。
+    state.pane_mut_anywhere(pane).unwrap().lx.clear();
+    apply_lx_input(&mut state, LxInput::Char('!'));
+    assert!(state.pane_anywhere(pane).unwrap().lx.shell_mode());
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    state.pane_mut_anywhere(pane).unwrap().lx.exit_shell();
+
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Committing {
+        generation: 1,
+        draft: "hi".into(),
+    };
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Idle;
+
+    state
+        .pane_mut_anywhere(pane)
+        .unwrap()
+        .lx
+        .chat
+        .pending_shells
+        .push(crate::app::state::PendingShell {
+            generation: 1,
+            revision: 0,
+            command: "sleep 1".into(),
+            session: None,
+        });
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    state
+        .pane_mut_anywhere(pane)
+        .unwrap()
+        .lx
+        .chat
+        .pending_shells
+        .clear();
+
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.session_id = Some("sess-bound".into());
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+}
+
+#[test]
 fn external_task_is_at_bottom_uses_filtered_detail_index() {
     let (mut state, pane) = hybrid_state("");
     let mut empty_run = external_run(
@@ -1030,4 +1405,89 @@ fn resize_panes_and_standalone_sync_queued_ask_editors() {
         target.lx.ask_queue[0].editor().unwrap().width(),
         expected_standalone_w
     );
+}
+
+#[test]
+fn empty_external_model_picker_swallows_keys_without_send_or_leak() {
+    let (mut state, pane) = open_external_picker(vec![catalog_entry("opencode", "OpenCode", true)]);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_models_open()
+    );
+    for cmd in [
+        LxInput::Enter,
+        LxInput::Tab,
+        LxInput::EnterFolder,
+        LxInput::Up,
+        LxInput::Down,
+        LxInput::Newline,
+        LxInput::SelectAll,
+        LxInput::Undo,
+        LxInput::Redo,
+        LxInput::Clear,
+    ] {
+        apply_lx_input(&mut state, cmd);
+    }
+    let lx = &state.pane_anywhere(pane).unwrap().lx;
+    assert!(lx.mention().external_models_open());
+    assert!(lx.task.is_none() && lx.chat.request.can_send());
+    assert_eq!(lx.input, "@");
+}
+
+#[test]
+fn external_model_picker_default_variant_and_custom_suffix() {
+    let mut entry = catalog_entry("opencode", "OpenCode", true);
+    entry.available_models = vec![model_opt("co/ds")];
+    entry
+        .model_variants
+        .insert("co/ds".into(), vec!["default".into(), "high".into()]);
+    let (mut state, pane) = open_external_picker(vec![entry]);
+    apply_lx_input(&mut state, LxInput::Enter);
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.input,
+        "@[refer-external](opencode:co/ds) "
+    );
+
+    apply_lx_input(&mut state, LxInput::Clear);
+    apply_lx_input(&mut state, LxInput::Char('@'));
+    apply_lx_input(&mut state, LxInput::Left);
+    apply_lx_input(&mut state, LxInput::EnterFolder);
+    type_lx(&mut state, "co/ds#high");
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.input,
+        "@[refer-external](opencode:co/ds#high) "
+    );
+}
+
+#[test]
+fn external_custom_model_rejects_spaces_and_parens() {
+    let (mut state, pane) = open_external_picker(vec![catalog_entry("opencode", "OpenCode", true)]);
+    for bad in ["bad model", "bad(model)", "bad)model", "#"] {
+        apply_lx_input(&mut state, LxInput::Clear);
+        type_lx(&mut state, bad);
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert_eq!(
+            lx.mention().external_model_picker().unwrap().custom_model(),
+            None,
+            "{bad}"
+        );
+        assert_eq!(lx.mention().external_model_len(), 0);
+    }
+}
+
+#[test]
+fn hovering_external_model_picker_preserves_viewport() {
+    let mut entry = catalog_entry("opencode", "OpenCode", true);
+    entry.available_models = (0..12).map(|i| model_opt(&format!("p/m{i}"))).collect();
+    let (mut state, pane) = open_external_picker(vec![entry]);
+    let lx = &mut state.pane_mut_anywhere(pane).unwrap().lx;
+    assert!(lx.mention_scroll(4, 0) && lx.mention_set_active(6));
+    let win = lx.mention().external_model_picker().unwrap().window;
+    assert_eq!((win.active, win.anchor, win.viewport), (6, 0, Some(4)));
 }

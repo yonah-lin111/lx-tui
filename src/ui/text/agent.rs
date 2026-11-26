@@ -145,10 +145,15 @@ pub const READ_KIND_DIR: &str = "folder";
 pub const READ_KIND_IMAGE: &str = "image";
 
 /// 用户消息下方引用树分支的类型前缀（冒号后跟引用名）。
-pub const USER_REF_FILE_PREFIX: &str = "File: ";
-pub const USER_REF_FOLDER_PREFIX: &str = "Folder: ";
+/// 用户消息下方附件引用树前缀（`@` 提及统一带 `@<Tab>: `，剪贴板粘贴图片保持 `Image: `）。
+pub const USER_REF_FILE_PREFIX: &str = "@File: ";
+pub const USER_REF_FOLDER_PREFIX: &str = "@Folder: ";
 pub const USER_REF_IMAGE_PREFIX: &str = "Image: ";
-pub const USER_REF_SKILL_PREFIX: &str = "Skill: ";
+pub const USER_REF_AT_IMAGE_PREFIX: &str = "@Image: ";
+pub const USER_REF_SKILL_PREFIX: &str = "@Skills: ";
+pub const USER_REF_MCP_PREFIX: &str = "@MCP: ";
+pub const USER_REF_SUBAGENT_PREFIX: &str = "@Subagents: ";
+pub const USER_REF_EXTERNAL_PREFIX: &str = "@External: ";
 
 /// 助手消息下方生成图片的预览类型前缀（冒号后跟带下划线的预览图文件名）。
 pub const ASSISTANT_REF_IMAGE_PREVIEW_PREFIX: &str = "Image (preview): ";
@@ -666,6 +671,45 @@ pub fn ask_question_prefix(index: usize) -> String {
 /// 问答对的答案前缀（1-based）：`A1: `。
 pub fn ask_answer_prefix(index: usize) -> String {
     format!("A{}: ", index.saturating_add(1))
+}
+
+// ===== `@External` 提及与二级模型选择面板文案 =====
+
+/// `@External` Tab 底部快捷键提示。
+pub const LX_MENTION_FOOTER_EXTERNAL: &str =
+    "↑↓ select · Shift+Enter models · Enter insert · ←→ tab · Esc close";
+/// `@External` 模型搜索框空态占位符。
+pub const EXTERNAL_MODEL_SEARCH_PLACEHOLDER: &str = "Filter or enter model id...";
+/// `@External` 自定义模型候选行前缀与右侧标签。
+pub const EXTERNAL_MODEL_CUSTOM_PREFIX: &str = "Use custom model: ";
+pub const EXTERNAL_MODEL_CUSTOM_TAG: &str = "custom";
+/// `@External` 模型列表为空时的操作提示。
+pub const EXTERNAL_MODEL_EMPTY_HINT: &str = "Type a model id and press Enter";
+/// `@External` 目录项详情中的默认模型标签前缀。
+pub const EXTERNAL_DEFAULT_MODEL_PREFIX: &str = "default: ";
+/// 切换外部实例模型时的窗格 toast 前缀。
+pub const EXTERNAL_MODEL_SWITCHING_PREFIX: &str = "Switching model to ";
+/// 保存目录默认模型时的窗格 toast 前缀。
+pub const EXTERNAL_MODEL_DEFAULT_PREFIX: &str = "Default model for ";
+
+/// `@External` 自定义模型候选行文案：`Use custom model: <id>`。
+pub fn external_model_custom_label(model_id: &str) -> String {
+    format!("{EXTERNAL_MODEL_CUSTOM_PREFIX}{model_id}")
+}
+
+/// `@External` 目录项详情的默认模型片段：`default: <model>`。
+pub fn external_default_model_detail(model: &str) -> String {
+    format!("{EXTERNAL_DEFAULT_MODEL_PREFIX}{model}")
+}
+
+/// 切换外部实例模型 toast 文案：`Switching model to <model>`。
+pub fn external_model_switching_toast(model: &str) -> String {
+    format!("{EXTERNAL_MODEL_SWITCHING_PREFIX}{model}")
+}
+
+/// 保存目录默认模型 toast 文案：`Default model for <provider>: <model>`。
+pub fn external_model_default_toast(provider: &str, model: &str) -> String {
+    format!("{EXTERNAL_MODEL_DEFAULT_PREFIX}{provider}: {model}")
 }
 
 #[cfg(test)]

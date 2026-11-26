@@ -4,7 +4,7 @@
 //! 按 `(pane, session, generation)` 过滤过期结果；`Finishing` 期间不允许新一轮。
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::app::state::{
     AppState, AssistantStepView, ChatMessageView, ChatPartView, FrozenModel, InputHintLevel,
@@ -153,6 +153,7 @@ pub use slash::{
     open_history, open_model_picker, persist_default_model, remember_model_used,
 };
 pub use steer::on_finish_ack;
+pub use stop::{STOP_ARM_WINDOW, escape_stop, stop_stream};
 pub use subagent::{
     apply_deltas as apply_subagent_deltas, flush_subagent_cards, on_report_batch_committed,
     on_subagent_auto_compact, on_subagent_delta, on_subagent_finished, on_subagent_loaded,
@@ -379,6 +380,13 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
     true
 }
 
+/// 是否包含无法由纯文本草稿还原的非内联附件（仅剪贴板直接粘贴的图片，无正文标记区间）。
+pub fn has_non_inline_attachment(attachments: &[crate::db::chat::MessageAttachmentMeta]) -> bool {
+    attachments.iter().any(|att| {
+        att.kind == crate::db::chat::MessageAttachmentKind::Image && att.marker_start.is_none()
+    })
+}
+
 /// DB begin_turn 成功回执：绑定 session/message、清冻结草稿、启动网络流。
 /// 若期间用户继续编辑，新草稿不被清掉（只清与冻结草稿相同的输入）。
 pub fn on_turn_committed(
@@ -406,9 +414,11 @@ pub fn on_turn_committed(
     // 必须放在 generation 校验之后：迟到的旧回执不能取消新一次 recap。
     let _ = recap::cancel_pending_recap(state, pane);
     // 记录到全局 prompt 历史：DB ack 已确认这一轮真正入库，才值得留在历史里。
-    // 只有无附件的纯文本草稿才记录，带附件轮次不向纯文本历史记录（避免 ↑ 召回缺图草稿）。
-    // 内存先记录（`↑` 立即可用），持久化走独立效应；两者互不阻塞。
-    if committed.attachments.is_empty() && state.prompt_history.record(&frozen_draft) {
+    // 只有包含非内联粘贴图片（无正文标记区间）的轮次跳过记录，避免 ↑ 召回缺图草稿；
+    // 文本内 `@file` / `@folder` / `@[refer-*]` 均完整保留在草稿正文中，允许正常记录与上下键召回。
+    if !has_non_inline_attachment(&committed.attachments)
+        && state.prompt_history.record(&frozen_draft)
+    {
         state
             .effects
             .push(crate::app::effects::Effect::RecordPromptHistory {
@@ -802,90 +812,6 @@ pub(crate) fn request_report_drain_if_idle(state: &mut AppState, pane: PaneId) -
         .effects
         .push(crate::app::effects::Effect::DrainSubagentReports { pane });
     true
-}
-
-/// Esc 停止的待命窗口：窗口内再按一次才真正停止（与撤销待命统一为 3 秒）。
-pub const STOP_ARM_WINDOW: Duration = Duration::from_secs(3);
-
-/// 有可停止工作时按 `Esc`：若存在待生效的 pending steer，单次 `Esc` 优先按 LIFO
-/// 弹出最近一条并回显输入框；否则首次只**待命**并显示统一提示，窗口内再按一次
-/// **打开停止面板**（不立即执行停止）。
-pub fn escape_stop(state: &mut AppState, pane: PaneId) -> bool {
-    if state
-        .pane_anywhere(pane)
-        .is_some_and(|target| target.lx.ask.is_none())
-        && steer::recall_last(state, pane)
-    {
-        return true;
-    }
-    let Some(target) = state.pane_anywhere(pane) else {
-        return false;
-    };
-    let availability = crate::app::state::StopAvailability::from_lx(&target.lx);
-    if !availability.any() {
-        return false;
-    }
-    // ask 面板整块接管按键且不渲染 slash 浮层：此时打开停止面板既看不见也操作不了，
-    // 还会在 ask 结束后突然变成可执行的全局面板。保持 ask 自己的双击 Esc 直接取消整轮。
-    let ask_pending = target.lx.ask.is_some();
-    let now = Instant::now();
-    let armed = target
-        .lx
-        .chat
-        .stop_armed_at
-        .is_some_and(|at| now.saturating_duration_since(at) <= STOP_ARM_WINDOW);
-    if !armed {
-        let Some(target) = state.pane_mut_anywhere(pane) else {
-            return false;
-        };
-        target.lx.chat.stop_armed_at = Some(now);
-        target.lx.rewind.armed_at = None;
-        show_lx_hint(state, pane, InputHintLevel::Warning, text::LX_STOP_ARMED);
-        return true;
-    }
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
-    };
-    target.lx.chat.stop_armed_at = None;
-    if ask_pending {
-        return stop_stream(state, pane);
-    }
-    target.lx.slash = Some(crate::app::state::SlashPanel::Stop(Box::new(
-        crate::app::state::StopPanel::new(availability),
-    )));
-    true
-}
-
-/// 停止生成：Esc 双击确认后触发；流取消后走正常 Finishing 收尾。
-pub fn stop_stream(state: &mut AppState, pane: PaneId) -> bool {
-    if state
-        .pane_anywhere(pane)
-        .is_some_and(|target| target.lx.entry == crate::app::state::LxEntry::Automation)
-    {
-        return openclaw::stop_openclaw_run(state, pane);
-    }
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
-    };
-    target.lx.chat.stop_armed_at = None;
-    match target.lx.chat.request.clone() {
-        RequestState::Streaming { key, .. } => {
-            target.lx.chat.main_stopped = true;
-            state
-                .effects
-                .push(crate::app::effects::Effect::CancelChatStream { key });
-            true
-        }
-        RequestState::Committing { generation, .. } => {
-            // 等 DB ack 后直接落 interrupted（不发 HTTP）：标记待取消。
-            target.lx.chat.main_stopped = true;
-            state
-                .effects
-                .push(crate::app::effects::Effect::CancelChatCommit { pane, generation });
-            true
-        }
-        _ => false,
-    }
 }
 
 /// agent loop 的 BeginTool ack 第 ② 步：把该工具步骤推进到 `Pending`（DB 已提交）。

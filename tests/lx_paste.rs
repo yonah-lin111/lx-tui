@@ -142,10 +142,11 @@ fn bracketed_paste(text: &str) -> Vec<u8> {
 #[test]
 fn bracketed_paste_inserts_text_into_lx_input() {
     let app = App::spawn();
-    app.send(&bracketed_paste("LXMARKERPASTE"));
+    // 默认 5 行阈值：达到阈值才弹出粘贴面板，1 行文本直接插入。
+    app.send(&bracketed_paste("LXMARKERPASTE\nl2\nl3\nl4\nl5"));
     assert!(
         app.wait_for("Paste raw"),
-        "每次粘贴必须弹出四项粘贴面板:\n{}",
+        "达到阈值必须弹出四项粘贴面板:\n{}",
         screen_text(&app.emulator.lock().unwrap())
     );
     app.send(b"\r");
@@ -171,7 +172,8 @@ fn bracketed_paste_of_path_opens_reference_panel() {
 #[test]
 fn long_paste_wraps_and_shows_input_scrollbar() {
     let app = App::spawn();
-    let long = "L".repeat(20000);
+    // 默认 5 行阈值：5 行超长文本触发粘贴面板并产生溢出。
+    let long = vec!["L".repeat(4000); 5].join("\n");
     app.send(&bracketed_paste(&long));
     assert!(
         app.wait_for("Paste raw"),
@@ -204,7 +206,7 @@ fn slash_exit_quits_the_standalone_window() {
 #[test]
 fn wheel_scrolls_lx_input_viewport() {
     let app = App::spawn();
-    let body = format!("HEADMARK{}", "L".repeat(20000));
+    let body = format!("HEADMARK\nl2\nl3\nl4\n{}", "L".repeat(20000));
     app.send(&bracketed_paste(&body));
     assert!(app.wait_for("Paste raw"), "文本粘贴必须先弹出粘贴选择面板");
     app.send(b"\r");

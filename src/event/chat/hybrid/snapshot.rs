@@ -133,10 +133,15 @@ pub(crate) fn known_external_lines(
                 continue;
             }
             seen_ids.insert(record.agent_id.clone());
+            let status = if streams.hybrid.user_stopped.contains(&record.agent_id) {
+                "stopped".to_string()
+            } else {
+                record.status
+            };
             entries.push(ExternalSnapshotRow {
                 agent_id: record.agent_id,
                 provider: record.provider,
-                status: record.status,
+                status,
                 cwd: record.cwd,
                 title: record.title,
                 created_at_ms: record.created_at_ms,
@@ -161,15 +166,20 @@ pub(crate) fn known_external_lines(
 
     for entry in entries.into_iter().take(MAX_SNAPSHOT_EXTERNALS) {
         let title = first_line(&entry.title);
+        let stopped_part = if streams.hybrid.user_stopped.contains(&entry.agent_id) {
+            " stopped_by_user=true"
+        } else {
+            ""
+        };
         let line = if title.is_empty() {
             format!(
-                "- id={} provider={} status={} cwd={}",
-                entry.agent_id, entry.provider, entry.status, entry.cwd
+                "- id={} provider={} status={}{} cwd={}",
+                entry.agent_id, entry.provider, entry.status, stopped_part, entry.cwd
             )
         } else {
             format!(
-                "- id={} provider={} status={} cwd={} · {}",
-                entry.agent_id, entry.provider, entry.status, entry.cwd, title
+                "- id={} provider={} status={}{} cwd={} · {}",
+                entry.agent_id, entry.provider, entry.status, stopped_part, entry.cwd, title
             )
         };
         let extra = line.len() + 1;
@@ -303,6 +313,9 @@ fn instance_reference_block(raw_target: &str, run: &ExternalAgentRunView) -> Str
 }
 
 fn status_priority(status: &str) -> u8 {
+    if status.trim() == "stopped" {
+        return 2;
+    }
     match ExternalAgentStatus::parse(status) {
         Some(ExternalAgentStatus::Running) => 0,
         Some(ExternalAgentStatus::Idle) => 1,

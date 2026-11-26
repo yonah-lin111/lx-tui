@@ -24,6 +24,10 @@ fn sample_catalog() -> Vec<ExternalAgentCatalogEntry> {
             installed: false,
             command: None,
             binary_path: None,
+            default_model: None,
+            has_configured_default: false,
+            available_models: Vec::new(),
+            model_variants: std::collections::BTreeMap::new(),
         },
         ExternalAgentCatalogEntry {
             id: "opencode".into(),
@@ -32,6 +36,10 @@ fn sample_catalog() -> Vec<ExternalAgentCatalogEntry> {
             installed: true,
             command: Some("opencode".into()),
             binary_path: Some(PathBuf::from("/usr/local/bin/opencode")),
+            default_model: None,
+            has_configured_default: false,
+            available_models: Vec::new(),
+            model_variants: std::collections::BTreeMap::new(),
         },
     ]
 }
@@ -372,6 +380,10 @@ fn external_agent_row_truncates_unicode_width_safely() {
         installed: true,
         command: Some("opencode".into()),
         binary_path: None,
+        default_model: None,
+        has_configured_default: false,
+        available_models: Vec::new(),
+        model_variants: std::collections::BTreeMap::new(),
     });
     let cat_row = external_agent_row(&cjk_catalog, 14);
     let CommandItem::Stacked { label, detail, .. } = cat_row.item() else {
@@ -526,15 +538,20 @@ fn external_mention_second_level_model_panel_renders_and_filters() {
     lx.sync_mention_external_runs();
     assert!(lx.mention_set_tab(MentionTab::External));
     assert!(
-        lx.mention_confirm(),
-        "Enter on an active agent opens models"
+        lx.mention_open_external_models(),
+        "Shift+Enter on an active agent opens models"
     );
     assert!(lx.mention().external_models_open());
 
     let mut buf = Buffer::empty(area);
-    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let cursor = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
     let text = buffer_text(&buf);
+    assert!(cursor.is_some(), "search row must return hardware cursor");
     assert!(text.contains("Model"), "{text}");
+    assert!(
+        text.contains("Filter or enter model id..."),
+        "subagent-style search placeholder missing: {text}"
+    );
     assert!(text.contains("Model A"), "{text}");
     assert!(text.contains("Model B"), "{text}");
     assert!(text.contains("●"), "current model dot missing: {text}");
@@ -544,8 +561,129 @@ fn external_mention_second_level_model_panel_renders_and_filters() {
         lx.mention_model_insert_char(ch);
     }
     let mut buf = Buffer::empty(area);
-    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let cursor_after = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
     let text = buffer_text(&buf);
+    assert!(
+        cursor_after.is_some() && cursor_after != cursor,
+        "hardware cursor must advance with typed query"
+    );
+    assert!(
+        text.contains("> B"),
+        "subagent-style `> ` search row missing: {text}"
+    );
     assert!(text.contains("Model B"), "{text}");
     assert!(!text.contains("Model A"), "{text}");
+
+    // 输入不存在的模型名时，展示 `Use custom model: <input>` 行供直接确认。
+    lx.mention_model_clear_filter();
+    for ch in "custom/new-model".chars() {
+        lx.mention_model_insert_char(ch);
+    }
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let text = buffer_text(&buf);
+    assert!(
+        text.contains("> custom/new-model"),
+        "custom filter input missing: {text}"
+    );
+    assert!(
+        text.contains("Use custom model: custom/new-model"),
+        "custom model row missing: {text}"
+    );
+}
+
+#[test]
+fn external_agent_row_displays_default_model_for_catalog_and_current_model_for_active_run() {
+    let mut catalog = sample_catalog();
+    catalog[1].default_model = Some("opencode-go/deepseek-v4.1-flash#medium".into());
+    let row = external_agent_row(&ExternalMentionCandidate::Catalog(catalog[1].clone()), 120);
+    let CommandItem::Stacked { label, detail, .. } = row.item() else {
+        panic!("expected Stacked command item");
+    };
+    assert_eq!(label, "OpenCode (opencode)");
+    assert!(
+        detail.contains("default: opencode-go/deepseek-v4.1-flash#medium"),
+        "catalog row must show default model: {detail}"
+    );
+
+    let mut run = sample_external_run("ext_02", "opencode", "Fix bug", ExternalAgentStatus::Idle);
+    run.model = Some("openai/gpt-5".into());
+    let run_row = external_agent_row(
+        &ExternalMentionCandidate::ActiveRun(run.to_mention_entry()),
+        120,
+    );
+    let CommandItem::Stacked { detail, .. } = run_row.item() else {
+        panic!("expected Stacked command item");
+    };
+    assert!(
+        detail.contains("openai/gpt-5"),
+        "active run row must show current model: {detail}"
+    );
+}
+
+#[test]
+fn external_model_variants_marks_default_for_bare_current_and_keeps_eight_row_cap() {
+    use crate::chat::hybrid::AcpModelOption;
+
+    let area = Rect::new(0, 0, 100, 28);
+    let mut lx = hybrid_mention_lx("");
+    let mut catalog = sample_catalog();
+    catalog[1].default_model = Some("co/ds".into());
+    catalog[1].available_models = (0..10)
+        .map(|i| AcpModelOption {
+            value: if i == 0 {
+                "co/ds".into()
+            } else {
+                format!("co/model-{i}")
+            },
+            name: if i == 0 {
+                "co/ds".into()
+            } else {
+                format!("Model {i}")
+            },
+            description: None,
+        })
+        .collect();
+    catalog[1]
+        .model_variants
+        .insert("co/ds".into(), vec!["default".into(), "high".into()]);
+    lx.set_mention_external_catalog(catalog);
+    assert!(lx.mention_set_tab(MentionTab::External));
+    assert!(lx.mention_open_external_models());
+
+    // `context_lines` 分隔空行计入后，第一级列表可见条数应达到 MAX_POPUP_ROWS（8）。
+    let model_panel = mention::layout(area, &lx).expect("model picker layout");
+    assert_eq!(model_panel.visible, usize::from(mention::MAX_POPUP_ROWS));
+
+    // `CatalogProbed` 到达时：合并新模型与变体并保留用户过滤输入与光标。
+    lx.mention_model_insert_char('d');
+    lx.mention_model_insert_char('s');
+    let mut refreshed = lx.mention_external_catalog();
+    refreshed[1].available_models.push(AcpModelOption {
+        value: "co/ds-pro".into(),
+        name: "DS Pro".into(),
+        description: None,
+    });
+    lx.set_mention_external_catalog(refreshed);
+    let picker = lx
+        .mention()
+        .external_model_picker()
+        .expect("picker stays open");
+    assert_eq!(picker.filter.text(), "ds");
+    assert_eq!(picker.filter.cursor(), 2);
+    assert!(picker.options.iter().any(|o| o.value == "co/ds-pro"));
+
+    // 确认 `co/ds` 进入 Variants：当前为裸模型时 `"default"` 应带 `●` 标记。
+    lx.mention_model_clear_filter();
+    assert!(lx.mention_confirm());
+    assert!(
+        lx.mention()
+            .external_model_picker()
+            .is_some_and(|p| p.in_variants())
+    );
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let text = buffer_text(&buf);
+    assert!(text.contains("● default"), "{text}");
+    assert!(text.contains("○ high"), "{text}");
 }

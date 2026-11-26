@@ -9,6 +9,7 @@ pub mod acp;
 pub mod adapters;
 mod outcome;
 pub mod parse;
+pub mod probe;
 pub mod schema;
 
 #[cfg(test)]
@@ -26,6 +27,10 @@ pub use adapters::{
 };
 pub use outcome::HybridOutcome;
 pub use parse::parse_hybrid_op;
+pub use probe::{
+    ExternalProviderProbe, detect_opencode_default_model, detect_opencode_model_variants,
+    detect_provider_default_model, detect_provider_model_variants, probe_provider_models_async,
+};
 pub use schema::{enrich_hybrid_tool_decl, hybrid_agent_spec};
 
 /// Hybrid 专有外部 Agent 编排工具名（稳定契约）。
@@ -199,6 +204,9 @@ pub struct ExternalAgentItemView {
     pub report: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// 该外部实例是否被用户主动停止（同子 agent 的 `stopped_by_user`：终态，禁止模型自动重试/恢复）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped_by_user: bool,
 }
 
 /// 按字符数安全截断外部 Agent 汇报正文至 [`MAX_EXTERNAL_REPORT_CHARS`] 以内（严禁切破 UTF-8）。

@@ -204,6 +204,7 @@ impl DiskConfigWatcher {
         let mcp = self.reload_mcp(state, persistence, &roots, mcp_statuses);
         let openclaw = self.reload_openclaw(state, streams);
         let todo = self.reload_todo(state);
+        super::chat::hybrid::reload_configured_defaults(state, streams);
         inventory::refresh_agents_md(state, persistence);
         self.snapshot_stamps(&roots);
         ReloadReport {

@@ -205,19 +205,22 @@ pub fn external_agent_row(
         crate::app::state::ExternalMentionCandidate::ActiveRun(run) => {
             let label = run.display_label();
             let title: String = run.title.split_whitespace().collect::<Vec<_>>().join(" ");
-            let detail = if title.is_empty() {
-                format!(
-                    "{}{sep}{}",
-                    text::hybrid::MENTION_EXTERNAL_ACTIVE_PREFIX,
-                    run.status.as_str()
-                )
-            } else {
-                format!(
-                    "{}{sep}{}{sep}{title}",
-                    text::hybrid::MENTION_EXTERNAL_ACTIVE_PREFIX,
-                    run.status.as_str()
-                )
-            };
+            let mut parts: Vec<String> = vec![
+                text::hybrid::MENTION_EXTERNAL_ACTIVE_PREFIX.to_string(),
+                run.status.as_str().to_string(),
+            ];
+            if let Some(model) = run
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+            {
+                parts.push(model.to_string());
+            }
+            if !title.is_empty() {
+                parts.push(title);
+            }
+            let detail = parts.join(sep);
             let style = crate::ui::style::mention_subagent_active(run.status.as_str());
             (label, detail, style)
         }
@@ -229,14 +232,20 @@ pub fn external_agent_row(
                     .split_whitespace()
                     .collect::<Vec<_>>()
                     .join(" ");
-                let detail = if description.is_empty() {
-                    text::hybrid::MENTION_EXTERNAL_READY_PREFIX.to_string()
-                } else {
-                    format!(
-                        "{}{sep}{description}",
-                        text::hybrid::MENTION_EXTERNAL_READY_PREFIX,
-                    )
-                };
+                let mut parts: Vec<String> =
+                    vec![text::hybrid::MENTION_EXTERNAL_READY_PREFIX.to_string()];
+                if let Some(default_model) = entry
+                    .default_model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|m| !m.is_empty())
+                {
+                    parts.push(text::agent::external_default_model_detail(default_model));
+                }
+                if !description.is_empty() {
+                    parts.push(description);
+                }
+                let detail = parts.join(sep);
                 (label, detail, crate::ui::style::chat_tool_param())
             } else {
                 (

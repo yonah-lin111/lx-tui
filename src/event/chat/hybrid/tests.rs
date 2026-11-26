@@ -32,6 +32,7 @@ pub(super) struct HybridFixture {
     workspace: PathBuf,
     pub(super) script_path: PathBuf,
     marker_path: PathBuf,
+    remote_default_path: PathBuf,
 }
 
 impl HybridFixture {
@@ -45,13 +46,15 @@ impl HybridFixture {
         let workspace = root.join("ws");
         std::fs::create_dir_all(&workspace).expect("create workspace");
         let marker_path = root.join("marker.log");
+        let remote_default_path = root.join("remote_default.txt");
         let py_path = root.join("mock_acp.py");
         let sh_path = root.join("mock_opencode.sh");
 
         let py_script = format!(
-            r#"import json, select, signal, subprocess, sys, time
+            r#"import json, os, select, signal, subprocess, sys, time
 
 MARKER = {marker:?}
+REMOTE_DEFAULT_FILE = {remote_default:?}
 
 def record(line):
     with open(MARKER, "a") as f:
@@ -76,6 +79,22 @@ def model_config(current):
             {{"value": "anthropic/claude-sonnet-4", "name": "Claude Sonnet 4"}},
         ],
     }}
+
+def effort_config(current):
+    return {{
+        "id": "effort",
+        "name": "Thinking",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": current,
+        "options": [],
+    }}
+
+def read_remote_default():
+    if os.path.exists(REMOTE_DEFAULT_FILE):
+        with open(REMOTE_DEFAULT_FILE, "r") as f:
+            return f.read().strip()
+    return ""
 
 def ask_permission(sid, rpc_id, tc_id, title, kind, raw_input=None):
     send({{
@@ -119,6 +138,8 @@ def ask_elicitation(sid, rpc_id, params):
 
 loaded_session = None
 session_counter = 0
+current_model = ""
+current_effort = "default"
 
 while True:
     raw = sys.stdin.readline()
@@ -148,17 +169,40 @@ while True:
     elif method == "session/new":
         session_counter += 1
         sid = f"ses_mock_{{session_counter}}"
+        current_model = read_remote_default()
+        current_effort = "default"
         record(f"new:{{sid}}")
-        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"sessionId": sid, "configOptions": [model_config("")]}}}})
+        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"sessionId": sid, "configOptions": [model_config(current_model)]}}}})
     elif method == "session/load":
         sid = params.get("sessionId", "")
         loaded_session = sid
+        current_model = read_remote_default()
+        current_effort = "default"
         record(f"load:{{sid}}")
-        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{}}}})
+        if current_model:
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"configOptions": [model_config(current_model)]}}}})
+        else:
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{}}}})
     elif method == "session/set_config_option":
+        cid = params.get("configId", "model")
         value = params.get("value", "")
-        record(f"set_model:{{value}}")
-        send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"configOptions": [model_config(value)]}}}})
+        if cid == "model":
+            if value == "reject/model" or chr(35) in value:
+                send({{
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "error": {{"code": -32602, "message": f"Invalid params: model not found: {{value}}"}},
+                }})
+            else:
+                current_model = value
+                record(f"set_model:{{value}}")
+                send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"configOptions": [model_config(current_model), effort_config(current_effort)]}}}})
+        elif cid == "effort":
+            current_effort = value
+            record(f"set_effort:{{value}}")
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"configOptions": [model_config(current_model), effort_config(current_effort)]}}}})
+        else:
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"configOptions": [model_config(current_model)]}}}})
     elif method == "session/prompt":
         sid = params.get("sessionId", "")
         text = params.get("prompt", [{{}}])[0].get("text", "")
@@ -183,6 +227,12 @@ while True:
             send_update(sid, {{
                 "sessionUpdate": "config_option_update",
                 "configOptions": [model_config("anthropic/claude-sonnet-4")],
+            }})
+            send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
+        elif text == "config_update_effort":
+            send_update(sid, {{
+                "sessionUpdate": "config_option_update",
+                "configOptions": [model_config("anthropic/claude-sonnet-4"), effort_config("high")],
             }})
             send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
         elif text.startswith("followup:"):
@@ -292,7 +342,8 @@ while True:
         record("close")
         send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{}}}})
 "#,
-            marker = marker_path.to_string_lossy()
+            marker = marker_path.to_string_lossy(),
+            remote_default = remote_default_path.to_string_lossy()
         );
         std::fs::write(&py_path, py_script).expect("write mock_acp.py");
 
@@ -313,7 +364,12 @@ while True:
             workspace,
             script_path: sh_path,
             marker_path,
+            remote_default_path,
         }
+    }
+
+    pub(super) fn set_remote_default_model(&self, model: &str) {
+        std::fs::write(&self.remote_default_path, model).expect("write remote default");
     }
 
     pub(super) fn db_path(&self) -> PathBuf {
@@ -342,6 +398,10 @@ while True:
             installed: true,
             command: Some("opencode".to_string()),
             binary_path: Some(self.script_path.clone()),
+            default_model: None,
+            has_configured_default: false,
+            available_models: Vec::new(),
+            model_variants: std::collections::BTreeMap::new(),
         }]
     }
 
@@ -540,6 +600,10 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             installed: true,
             command: Some("opencode".into()),
             binary_path: Some(PathBuf::from("/usr/local/bin/opencode")),
+            default_model: None,
+            has_configured_default: false,
+            available_models: Vec::new(),
+            model_variants: std::collections::BTreeMap::new(),
         },
         ExternalAgentCatalogEntry {
             id: "missing".into(),
@@ -548,6 +612,10 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             installed: false,
             command: None,
             binary_path: None,
+            default_model: None,
+            has_configured_default: false,
+            available_models: Vec::new(),
+            model_variants: std::collections::BTreeMap::new(),
         },
     ];
     let runs = vec![
@@ -649,4 +717,45 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             .len(),
         1
     );
+}
+
+#[test]
+fn set_external_default_model_rolls_back_optimistic_catalog_on_error_and_reloads() {
+    let fixture = HybridFixture::new("p2-4-rollback-reload");
+    let (mut state, key, _persistence, mut streams, _tx, _rx) = setup_harness(&fixture);
+
+    let mut defaults = HashMap::new();
+    defaults.insert("opencode".to_string(), "openai/gpt-5".to_string());
+    streams.hybrid.configured_defaults = Some(defaults);
+
+    // 模拟 UI 层已乐观把默认模型改成非法含控制字符的值。
+    let mut optimistic = fixture.mock_catalog();
+    optimistic[0].default_model = Some("bad\nmodel".to_string());
+    optimistic[0].has_configured_default = true;
+    state
+        .pane_mut_anywhere(key.pane)
+        .expect("pane")
+        .lx
+        .set_mention_external_catalog(optimistic);
+
+    assert!(handle_set_external_default_model(
+        &mut state,
+        &mut streams,
+        key.pane,
+        "opencode",
+        "bad\nmodel",
+    ));
+
+    let pane = state.pane_anywhere(key.pane).expect("pane");
+    assert_eq!(
+        pane.lx.mention_external_catalog()[0]
+            .default_model
+            .as_deref(),
+        Some("openai/gpt-5"),
+        "failed save must roll back optimistic catalog mutation"
+    );
+    assert!(pane.lx.toast.is_some());
+
+    reload_configured_defaults(&mut state, &mut streams);
+    assert!(streams.hybrid.configured_defaults.is_none());
 }

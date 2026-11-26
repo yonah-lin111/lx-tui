@@ -68,6 +68,7 @@ fn agent_item(
         live_activity: Some("Thinking...".into()),
         report: report.map(str::to_string),
         error: None,
+        stopped_by_user: false,
     }
 }
 
