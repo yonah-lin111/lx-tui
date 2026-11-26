@@ -209,7 +209,12 @@ pub fn external_agent_row(
                 text::hybrid::MENTION_EXTERNAL_ACTIVE_PREFIX.to_string(),
                 run.status.as_str().to_string(),
             ];
-            if let Some(model) = run.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+            if let Some(model) = run
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+            {
                 parts.push(model.to_string());
             }
             if !title.is_empty() {

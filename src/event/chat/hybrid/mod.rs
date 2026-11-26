@@ -322,9 +322,7 @@ pub(crate) fn handle_acp_event(
             result,
             reply,
         ),
-        HybridAcpEvent::CatalogProbed(probe) => {
-            handle_catalog_probed(state, streams, probe)
-        }
+        HybridAcpEvent::CatalogProbed(probe) => handle_catalog_probed(state, streams, probe),
     }
 }
 
@@ -380,10 +378,16 @@ fn handle_catalog_probed(
         return false;
     }
     if let Some(default_model) = probe.detected_default_model {
-        streams.hybrid.detected_defaults.insert(key.clone(), default_model);
+        streams
+            .hybrid
+            .detected_defaults
+            .insert(key.clone(), default_model);
     }
     if !probe.available_models.is_empty() {
-        streams.hybrid.probed_models.insert(key, probe.available_models);
+        streams
+            .hybrid
+            .probed_models
+            .insert(key, probe.available_models);
     }
     let catalog = build_enriched_catalog(Some(&streams.hybrid));
     apply_catalog_to_state(state, catalog);
@@ -538,9 +542,7 @@ fn apply_catalog_to_state(state: &mut AppState, catalog: Vec<ExternalAgentCatalo
 /// 组装带默认模型与探测模型缓存的外部目录。
 ///
 /// 默认模型优先级：`config/hybrid.json`（lx 侧用户覆盖） > 运行时探测缓存 > 外部自身配置只读探测。
-fn build_enriched_catalog(
-    store: Option<&HybridRuntimeStore>,
-) -> Vec<ExternalAgentCatalogEntry> {
+fn build_enriched_catalog(store: Option<&HybridRuntimeStore>) -> Vec<ExternalAgentCatalogEntry> {
     let mut catalog = match store.and_then(|s| s.catalog_override.as_ref()) {
         Some(entries) => entries.clone(),
         None => discover_catalog(),
@@ -566,7 +568,9 @@ fn build_enriched_catalog(
         let detected = store
             .and_then(|s| s.detected_defaults.get(&key).cloned())
             .or_else(|| crate::chat::hybrid::detect_provider_default_model(&entry.id, None));
-        entry.default_model = configured.or(detected).or_else(|| entry.default_model.clone());
+        entry.default_model = configured
+            .or(detected)
+            .or_else(|| entry.default_model.clone());
         if let Some(models) = store.and_then(|s| s.probed_models.get(&key))
             && !models.is_empty()
         {

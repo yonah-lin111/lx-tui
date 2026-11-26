@@ -152,7 +152,10 @@ fn write_file_atomic(path: &Path, content: &str) -> Result<(), ConfigError> {
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let temp = parent.join(format!(".hybrid.{}.{seq}.tmp", std::process::id()));
     let mut file = std::fs::File::create(&temp)?;
-    if let Err(error) = file.write_all(content.as_bytes()).and_then(|()| file.sync_all()) {
+    if let Err(error) = file
+        .write_all(content.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
         let _ = std::fs::remove_file(&temp);
         return Err(ConfigError::Io(error));
     }
@@ -171,7 +174,10 @@ mod tests {
     fn temp_path(label: &str) -> PathBuf {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         std::env::temp_dir()
-            .join(format!("lx-hybrid-cfg-{}-{label}-{seq}", std::process::id()))
+            .join(format!(
+                "lx-hybrid-cfg-{}-{label}-{seq}",
+                std::process::id()
+            ))
             .join("hybrid.json")
     }
 
@@ -193,8 +199,8 @@ mod tests {
         let reloaded = load_hybrid_from(&path).expect("reload");
         assert_eq!(reloaded.default_model("OPENCODE"), Some("provider/gpt-5"));
 
-        let updated = set_default_model_in(&path, "opencode", "google/gemini-4")
-            .expect("overwrite model");
+        let updated =
+            set_default_model_in(&path, "opencode", "google/gemini-4").expect("overwrite model");
         assert_eq!(updated.default_model("opencode"), Some("google/gemini-4"));
 
         let reloaded2 = load_hybrid_from(&path).expect("reload2");

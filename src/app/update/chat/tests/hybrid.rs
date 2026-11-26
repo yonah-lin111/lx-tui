@@ -764,7 +764,8 @@ fn mention_external_catalog_model_writes_model_into_reference() {
 }
 
 #[test]
-fn mention_external_catalog_without_active_runs_opens_picker_highlights_default_and_saves_on_home() {
+fn mention_external_catalog_without_active_runs_opens_picker_highlights_default_and_saves_on_home()
+{
     let (mut state, pane) = hybrid_state("");
     {
         let target = state.pane_mut_anywhere(pane).unwrap();
