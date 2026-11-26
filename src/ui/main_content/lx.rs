@@ -158,6 +158,32 @@ pub fn render_with_openclaw(
     sandbox_mode: crate::config::sandbox::SandboxMode,
     openclaw: Option<OpenClawUiContext<'_>>,
 ) -> Option<(u16, u16)> {
+    render_with_paste_items(
+        area,
+        buf,
+        lx,
+        focused,
+        selection,
+        cache,
+        sandbox_mode,
+        openclaw,
+        &[],
+    )
+}
+
+/// 携带 OpenClaw 上下文与自定义粘贴项色板渲染 lx 页（生产主入口）。
+#[allow(clippy::too_many_arguments)]
+pub fn render_with_paste_items(
+    area: Rect,
+    buf: &mut Buffer,
+    lx: &Lx,
+    focused: bool,
+    selection: Option<&Selection>,
+    cache: &mut PaneCache,
+    sandbox_mode: crate::config::sandbox::SandboxMode,
+    openclaw: Option<OpenClawUiContext<'_>>,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
+) -> Option<(u16, u16)> {
     if area.width == 0 || area.height == 0 {
         return None;
     }
@@ -166,7 +192,15 @@ pub fn render_with_openclaw(
         cursor,
         sticky,
         bottom_bar,
-    } = build_with_openclaw(area, lx, focused, cache, sandbox_mode, openclaw);
+    } = build_with_paste_items(
+        area,
+        lx,
+        focused,
+        cache,
+        sandbox_mode,
+        openclaw,
+        custom_paste_items,
+    );
     for dy in 0..area.height {
         for dx in 0..area.width {
             let glyph = grid.cell(area.x + dx, area.y + dy);
@@ -318,6 +352,7 @@ struct BuiltPage {
 }
 
 /// 构建整页网格；返回网格、聚焦时的输入光标相对坐标、置顶行与底部状态/提示栏矩形。
+#[cfg(test)]
 fn build_with_openclaw(
     area: Rect,
     lx: &Lx,
@@ -325,6 +360,18 @@ fn build_with_openclaw(
     cache: &mut PaneCache,
     sandbox_mode: crate::config::sandbox::SandboxMode,
     openclaw: Option<OpenClawUiContext<'_>>,
+) -> BuiltPage {
+    build_with_paste_items(area, lx, focused, cache, sandbox_mode, openclaw, &[])
+}
+
+fn build_with_paste_items(
+    area: Rect,
+    lx: &Lx,
+    focused: bool,
+    cache: &mut PaneCache,
+    sandbox_mode: crate::config::sandbox::SandboxMode,
+    openclaw: Option<OpenClawUiContext<'_>>,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
 ) -> BuiltPage {
     let lay = page_layout::layout_with_openclaw(area, lx, openclaw);
     if lay.fallback {
@@ -340,7 +387,15 @@ fn build_with_openclaw(
     }
     let bottom_bar = lay.bottom_bar;
     if history::has_history(lx) || lx.chat.loading_session {
-        let (grid, cursor, sticky) = build_chat(area, lx, focused, &lay, cache, sandbox_mode);
+        let (grid, cursor, sticky) = build_chat(
+            area,
+            lx,
+            focused,
+            &lay,
+            cache,
+            sandbox_mode,
+            custom_paste_items,
+        );
         return BuiltPage {
             grid,
             cursor,
@@ -428,13 +483,14 @@ fn build_with_openclaw(
                 .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         }
     } else if let Some(input) = lay.input {
-        cursor = input::draw(
+        cursor = input::draw_with_paste_items(
             &mut grid,
             input,
             lx,
             focused,
             lay.input_scroll,
             lay.input_visible,
+            custom_paste_items,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         if lx.entry.uses_local_chat() {
@@ -460,6 +516,7 @@ fn build_chat(
     lay: &Layout,
     cache: &mut PaneCache,
     sandbox_mode: crate::config::sandbox::SandboxMode,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
 ) -> (Grid, Option<(u16, u16)>, Option<history::StickyRow>) {
     let mut grid = Grid::new(area);
     // 输入框、ask 面板与后台任务列表占据同一矩形：历史区上沿与宽度都跟它走。
@@ -551,13 +608,14 @@ fn build_chat(
         && lay.input_visible > 0
     {
         // 输入框容器（面板未打开时）。
-        cursor = input::draw(
+        cursor = input::draw_with_paste_items(
             &mut grid,
             input,
             lx,
             focused,
             lay.input_scroll,
             lay.input_visible,
+            custom_paste_items,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         if lx.entry.uses_local_chat() {

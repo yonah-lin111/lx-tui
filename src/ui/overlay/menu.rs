@@ -1,5 +1,7 @@
 //! 菜单几何、标题解析与文案映射。
 
+use std::borrow::Cow;
+
 use ratatui::layout::Rect;
 
 use crate::app::overlay::{Menu, MenuCommand, OverlayTarget};
@@ -121,13 +123,26 @@ pub(crate) fn menu_title(state: &AppState, menu: &Menu) -> String {
 }
 
 /// 菜单命令到文案的映射；当选中项处于 `confirming` 状态时切换为行内确认文案。
-pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
+pub(crate) fn menu_labels(menu: &Menu) -> Vec<Cow<'static, str>> {
     menu.commands
         .iter()
         .enumerate()
         .map(|(index, command)| {
             let confirming = menu.confirming && menu.selected == index;
-            match command {
+            if let MenuCommand::WrapAsCustom(custom_idx) = command {
+                let name = match &menu.target {
+                    OverlayTarget::PromptSelectionWrap { custom_names, .. }
+                    | OverlayTarget::LxSelectionWrap { custom_names, .. } => {
+                        custom_names.get(*custom_idx).map(String::as_str)
+                    }
+                    _ => None,
+                };
+                return match name {
+                    Some(name) => Cow::Owned(format!("Fold as {name}")),
+                    None => Cow::Borrowed(text::MENU_FOLD_AS_TEXT),
+                };
+            }
+            let static_label: &'static str = match command {
                 MenuCommand::NewTab => text::MENU_NEW_TAB,
                 MenuCommand::NewTerminal => text::MENU_NEW_TERMINAL,
                 MenuCommand::NewWorkspace => text::MENU_NEW_WORKSPACE,
@@ -280,8 +295,10 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<&'static str> {
                 MenuCommand::WrapAsText => text::MENU_FOLD_AS_TEXT,
                 MenuCommand::WrapAsCode => text::MENU_FOLD_AS_CODE,
                 MenuCommand::WrapAsLog => text::MENU_FOLD_AS_LOG,
+                MenuCommand::WrapAsCustom(_) => text::MENU_FOLD_AS_TEXT,
                 MenuCommand::UnwrapPasteTag => text::MENU_UNWRAP_PASTE_TAG,
-            }
+            };
+            Cow::Borrowed(static_label)
         })
         .collect()
 }

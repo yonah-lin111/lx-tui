@@ -79,18 +79,18 @@
 
 **目标**：自定义项同步出现在 Prompt 与 lx 输入框的选中文字右键菜单，并按配置色板渲染芯片与展开底色（已删除项优雅回退灰底）。
 
-- [ ] `src/app/overlay.rs`：
+- [x] `src/app/overlay.rs`：
   - `OverlayTarget::PromptSelectionWrap` 与 `LxSelectionWrap` 新增 `custom_names: Vec<String>`。
   - `MenuCommand` 新增 `WrapAsCustom(usize)`（保持 `MenuCommand: Copy`）。
-- [ ] `src/app/update/menu/paste.rs`：
+- [x] `src/app/update/menu/paste.rs`：
   - `open_prompt_selection_wrap_menu` / `open_lx_selection_wrap_menu` 从 `state.paste_config.custom_items` 填充 `custom_names` 与 `WrapAsCustom(idx)` 命令。
   - `activate_paste_menu` / `wrap_kind` 解析 `WrapAsCustom(idx)` 并包裹为 `FoldedKind::Custom(name)`。
-- [ ] `src/ui/overlay/menu.rs`：
+- [x] `src/ui/overlay/menu.rs`：
   - `menu_labels` 返回 `Vec<Cow<'static, str>>`，为 `WrapAsCustom(idx)` 输出 `Fold as <name>`。
-- [ ] `src/ui/style.rs` 与渲染链路：
+- [x] `src/ui/style.rs` 与渲染链路：
   - 新增 `pasted_chip_with(kind, custom_items)` 与 `pasted_bg_with(kind, custom_items)`，保留 `pasted_chip` / `pasted_bg` 兼容入口；未命中的自定义项回退 `(Color::Indexed(250), Color::Indexed(238))`。
   - `src/ui/right_panel/prompt/mod.rs`、`src/ui/main_content/lx/input.rs`、`src/ui/main_content/lx/history/paint.rs` 透传 `&state.paste_config.custom_items`。
-- [ ] 补充 `src/event/tests/paste_menu.rs`、`src/ui/overlay/tests.rs`、`src/ui/style/tests.rs` 单测：
+- [x] 补充 `src/event/tests/paste_menu.rs`、`src/ui/overlay/tests.rs`、`src/ui/style/tests.rs` 单测：
   - 选区右键菜单包含内置 + 自定义项；点击自定义项正确生成 `<pasted-<name> lines="N">...</pasted-<name>>`；自定义色板着色与删除后默认灰底回退。
 
 **验收**：`cargo test event::tests::paste_menu`、`cargo test ui::style`、`cargo test ui::overlay` 通过。

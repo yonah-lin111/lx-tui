@@ -371,11 +371,15 @@ fn selection_and_chip_menus_use_fold_wording() {
     let state = AppState::demo();
     let selection = Menu {
         anchor: (0, 0),
-        target: OverlayTarget::PromptSelectionWrap { range: 0..5 },
+        target: OverlayTarget::PromptSelectionWrap {
+            range: 0..5,
+            custom_names: vec!["sql".into()],
+        },
         commands: vec![
             MenuCommand::WrapAsText,
             MenuCommand::WrapAsCode,
             MenuCommand::WrapAsLog,
+            MenuCommand::WrapAsCustom(0),
         ],
         selected: 0,
         confirming: false,
@@ -383,7 +387,7 @@ fn selection_and_chip_menus_use_fold_wording() {
     assert_eq!(menu_title(&state, &selection), "Fold");
     assert_eq!(
         menu_labels(&selection),
-        vec!["Fold as text", "Fold as code", "Fold as log"]
+        vec!["Fold as text", "Fold as code", "Fold as log", "Fold as sql"]
     );
 
     let chip = Menu {
@@ -397,8 +401,8 @@ fn selection_and_chip_menus_use_fold_wording() {
     assert_eq!(menu_labels(&chip), vec!["Remove tag"]);
 
     let mut all = vec![menu_title(&state, &selection), menu_title(&state, &chip)];
-    all.extend(menu_labels(&selection).into_iter().map(str::to_string));
-    all.extend(menu_labels(&chip).into_iter().map(str::to_string));
+    all.extend(menu_labels(&selection).into_iter().map(|s| s.into_owned()));
+    all.extend(menu_labels(&chip).into_iter().map(|s| s.into_owned()));
     for label in all {
         assert!(
             !label.to_ascii_lowercase().contains("paste"),

@@ -582,3 +582,40 @@ fn exited_terminal_pane_with_stale_lx_zone_opens_outer_pane_menu_instead_of_forw
         OverlayTarget::Pane { pane: p, .. } if p == pane
     ));
 }
+
+#[test]
+fn custom_paste_items_appear_in_selection_wrap_menu_and_wrap_as_custom_tag() {
+    let config = desktop_config();
+    let mut state = AppState::demo_lx();
+    state.paste_config.custom_items = vec![crate::config::paste::CustomPasteItem {
+        name: "sql".into(),
+        color: crate::config::paste::PasteItemColor::Purple,
+    }];
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
+
+    // Prompt 选区右键菜单应包含内置 3 项 + 自定义项 `WrapAsCustom(0)`，点击后包裹为 `<pasted-sql>`。
+    state.set_focus(crate::app::state::FocusedContainer::Prompt);
+    let text_rect =
+        crate::ui::right_panel::prompt::geometry::prompt_text_rect(geo.view.right_panel);
+    state.prompt.resize(text_rect.width, text_rect.height);
+    state.prompt.set_text("SELECT 1\nFROM users");
+    state.select_all_prompt();
+    right_click(&mut state, &geo, &config, text_rect.x + 2, text_rect.y);
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("prompt wrap menu expected");
+    };
+    assert_eq!(
+        menu.commands,
+        vec![
+            MenuCommand::WrapAsText,
+            MenuCommand::WrapAsCode,
+            MenuCommand::WrapAsLog,
+            MenuCommand::WrapAsCustom(0),
+        ]
+    );
+    click_menu_command(&mut state, &geo, MenuCommand::WrapAsCustom(0));
+    let tokens = folded_tokens(state.prompt.text());
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].kind, FoldedKind::Custom("sql".into()));
+    assert_eq!(tokens[0].body, "SELECT 1\nFROM users");
+}

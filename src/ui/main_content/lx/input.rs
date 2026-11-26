@@ -62,6 +62,19 @@ pub(super) fn draw(
     scroll: usize,
     visible: usize,
 ) -> Option<(u16, u16)> {
+    draw_with_paste_items(grid, rect, lx, focused, scroll, visible, &[])
+}
+
+/// 携带自定义粘贴项色板绘制输入框。
+pub(super) fn draw_with_paste_items(
+    grid: &mut Grid,
+    rect: ratatui::layout::Rect,
+    lx: &Lx,
+    focused: bool,
+    scroll: usize,
+    visible: usize,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
+) -> Option<(u16, u16)> {
     if rect.width == 0 || rect.height < 3 {
         return None;
     }
@@ -189,6 +202,7 @@ pub(super) fn draw(
             content_w,
             selection,
             preview_sel,
+            custom_paste_items,
         );
         if row_index == cursor_row && focused && content_w > 0 {
             let disp_cursor = proj.raw_to_display(lx.cursor).clamp(row.start, row.end);
@@ -249,6 +263,7 @@ fn paint_line(
     max_w: u16,
     selection: Option<(usize, usize)>,
     preview_selection: Option<(usize, usize)>,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
 ) {
     let right_limit = x.saturating_add(max_w);
     let mut cx = x.saturating_add(row.hang);
@@ -265,12 +280,12 @@ fn paint_line(
                 kind,
                 expanded: false,
                 ..
-            }) => style::pasted_chip(kind),
+            }) => style::pasted_chip_with(kind, custom_paste_items),
             Some(SegmentKind::Chip {
                 kind,
                 expanded: true,
                 ..
-            }) => style::pasted_bg(kind),
+            }) => style::pasted_bg_with(kind, custom_paste_items),
             _ => {
                 let raw_pos = proj.display_to_raw(disp_pos);
                 let raw_line = raw_line_starts

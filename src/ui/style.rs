@@ -603,30 +603,66 @@ pub fn markdown_code_block() -> Style {
 /// Text 黄字深灰底、Code 青字深蓝底、Log 亮绿字深绿底；
 /// subagent 报告亮品红字深紫底、BTW 报告亮蓝字深蓝底。
 pub fn pasted_chip(kind: &crate::app::paste::FoldedKind) -> Style {
-    use crate::app::paste::FoldedKind;
-    let (fg, bg) = match kind {
-        FoldedKind::Text => (Color::Yellow, Color::Indexed(236)),
-        FoldedKind::Code => (Color::Cyan, Color::Indexed(23)),
-        FoldedKind::Log => (Color::LightGreen, Color::Indexed(22)),
-        FoldedKind::SubagentReport => (Color::LightMagenta, Color::Indexed(53)),
-        FoldedKind::BtwReport => (Color::LightBlue, Color::Indexed(17)),
-        FoldedKind::Custom(_) => (Color::Indexed(250), Color::Indexed(238)),
-    };
+    pasted_chip_with(kind, &[])
+}
+
+/// 折叠粘贴芯片着色（支持查表自定义项色板；已删除自定义项回退中性灰底）。
+pub fn pasted_chip_with(
+    kind: &crate::app::paste::FoldedKind,
+    custom_items: &[crate::config::paste::CustomPasteItem],
+) -> Style {
+    let (fg, bg) = pasted_color_pair(kind, custom_items);
     Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
 }
 
 /// 折叠粘贴展开区：与对应类型芯片共用同一深色背景，正常前景。
 pub fn pasted_bg(kind: &crate::app::paste::FoldedKind) -> Style {
-    use crate::app::paste::FoldedKind;
-    let bg = match kind {
-        FoldedKind::Text => Color::Indexed(236),
-        FoldedKind::Code => Color::Indexed(23),
-        FoldedKind::Log => Color::Indexed(22),
-        FoldedKind::SubagentReport => Color::Indexed(53),
-        FoldedKind::BtwReport => Color::Indexed(17),
-        FoldedKind::Custom(_) => Color::Indexed(238),
-    };
+    pasted_bg_with(kind, &[])
+}
+
+/// 折叠粘贴展开区着色（支持查表自定义项色板；已删除自定义项回退中性灰底）。
+pub fn pasted_bg_with(
+    kind: &crate::app::paste::FoldedKind,
+    custom_items: &[crate::config::paste::CustomPasteItem],
+) -> Style {
+    let (_, bg) = pasted_color_pair(kind, custom_items);
     Style::default().bg(bg)
+}
+
+fn pasted_color_pair(
+    kind: &crate::app::paste::FoldedKind,
+    custom_items: &[crate::config::paste::CustomPasteItem],
+) -> (Color, Color) {
+    use crate::app::paste::FoldedKind;
+    match kind {
+        FoldedKind::Text => (Color::Yellow, Color::Indexed(236)),
+        FoldedKind::Code => (Color::Cyan, Color::Indexed(23)),
+        FoldedKind::Log => (Color::LightGreen, Color::Indexed(22)),
+        FoldedKind::SubagentReport => (Color::LightMagenta, Color::Indexed(53)),
+        FoldedKind::BtwReport => (Color::LightBlue, Color::Indexed(17)),
+        FoldedKind::Custom(name) => custom_items
+            .iter()
+            .find(|item| item.name == *name)
+            .map_or((Color::Indexed(250), Color::Indexed(238)), |item| {
+                paste_item_color_pair(item.color)
+            }),
+    }
+}
+
+fn paste_item_color_pair(color: crate::config::paste::PasteItemColor) -> (Color, Color) {
+    use crate::config::paste::PasteItemColor;
+    match color {
+        PasteItemColor::Yellow => (Color::Yellow, Color::Indexed(236)),
+        PasteItemColor::Cyan => (Color::Cyan, Color::Indexed(23)),
+        PasteItemColor::Green => (Color::LightGreen, Color::Indexed(22)),
+        PasteItemColor::Purple => (Color::LightMagenta, Color::Indexed(53)),
+        PasteItemColor::Blue => (Color::LightBlue, Color::Indexed(17)),
+        PasteItemColor::Orange => (Color::Indexed(214), Color::Indexed(52)),
+        PasteItemColor::Red => (Color::LightRed, Color::Indexed(52)),
+        PasteItemColor::Pink => (Color::Indexed(212), Color::Indexed(89)),
+        PasteItemColor::Teal => (Color::Indexed(43), Color::Indexed(23)),
+        PasteItemColor::Indigo => (Color::Indexed(147), Color::Indexed(17)),
+    }
 }
 
 /// markdown 引用内容：亮品红斜体。

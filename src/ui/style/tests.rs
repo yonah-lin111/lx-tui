@@ -846,6 +846,29 @@ fn pasted_chip_and_bg_provide_distinct_foreground_and_background_per_kind() {
     assert_eq!(log_chip.bg, Some(Color::Indexed(22)));
     assert!(log_chip.add_modifier.contains(Modifier::BOLD));
     assert_eq!(pasted_bg(&FoldedKind::Log).bg, Some(Color::Indexed(22)));
+
+    // 自定义项按配置色板着色；已删除自定义项回退中性灰底。
+    let custom = vec![crate::config::paste::CustomPasteItem {
+        name: "sql".into(),
+        color: crate::config::paste::PasteItemColor::Purple,
+    }];
+    let sql_kind = FoldedKind::Custom("sql".into());
+    let sql_chip = pasted_chip_with(&sql_kind, &custom);
+    assert_eq!(sql_chip.fg, Some(Color::LightMagenta));
+    assert_eq!(sql_chip.bg, Some(Color::Indexed(53)));
+    assert_eq!(
+        pasted_bg_with(&sql_kind, &custom).bg,
+        Some(Color::Indexed(53))
+    );
+
+    let deleted_kind = FoldedKind::Custom("deleted".into());
+    let deleted_chip = pasted_chip_with(&deleted_kind, &custom);
+    assert_eq!(deleted_chip.fg, Some(Color::Indexed(250)));
+    assert_eq!(deleted_chip.bg, Some(Color::Indexed(238)));
+    assert_eq!(
+        pasted_bg_with(&deleted_kind, &custom).bg,
+        Some(Color::Indexed(238))
+    );
 }
 
 #[test]

@@ -24,10 +24,15 @@ pub struct MenuLayout {
 /// 按锚点与标签计算菜单几何；锚点与尺寸均夹取到屏幕内。
 ///
 /// 对齐 herdr 右键菜单：无标题行与内部横线，仅上下直角边框包裹列表项（高 = 项数 + 2）。
-pub fn layout(screen: Rect, anchor: (u16, u16), _title: &str, labels: &[&str]) -> MenuLayout {
+pub fn layout<S: AsRef<str>>(
+    screen: Rect,
+    anchor: (u16, u16),
+    _title: &str,
+    labels: &[S],
+) -> MenuLayout {
     let max_label = labels
         .iter()
-        .map(|label| label.width())
+        .map(|label| label.as_ref().width())
         .max()
         .unwrap_or_default();
     let width = u16::try_from(max_label.saturating_add(HORIZONTAL_PADDING))
@@ -67,22 +72,22 @@ pub fn item_at(layout: &MenuLayout, column: u16, row: u16) -> Option<usize> {
 }
 
 /// 渲染菜单：清底、强调色边框与顶栏标题框、逐项文本；选中项使用悬停高亮，待确认项使用危险红底高亮。
-pub fn render(
+pub fn render<S: AsRef<str>>(
     frame: &mut Frame<'_>,
     layout: &MenuLayout,
     title: &str,
-    labels: &[&str],
+    labels: &[S],
     selected: Option<usize>,
 ) {
     render_with_confirm(frame, layout, title, labels, selected, None);
 }
 
 /// 渲染菜单（支持指定某一项处于行内二次确认态；对齐 herdr 右键菜单：无标题栏、左侧 1 列内边距）。
-pub fn render_with_confirm(
+pub fn render_with_confirm<S: AsRef<str>>(
     frame: &mut Frame<'_>,
     layout: &MenuLayout,
     _title: &str,
-    labels: &[&str],
+    labels: &[S],
     selected: Option<usize>,
     confirming: Option<usize>,
 ) {
@@ -105,10 +110,11 @@ pub fn render_with_confirm(
         } else {
             style::text()
         };
-        let fitted = if label.width() <= text_budget {
-            (*label).to_string()
+        let label_text = label.as_ref();
+        let fitted = if label_text.width() <= text_budget {
+            label_text.to_string()
         } else {
-            text::ellipsize(label, text_budget)
+            text::ellipsize(label_text, text_budget)
         };
         let rendered = if width > 0 {
             format!(" {fitted}")

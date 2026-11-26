@@ -58,7 +58,7 @@ pub(crate) fn render(
         notice_count: state.openclaw_notices.len(),
         notice_has_failure: state.openclaw_notices.iter().any(|n| n.kind.is_failure()),
     };
-    let lx_cursor = main_content::lx::render_with_openclaw(
+    let lx_cursor = main_content::lx::render_with_paste_items(
         area,
         frame.buffer_mut(),
         &pane.lx,
@@ -67,6 +67,7 @@ pub(crate) fn render(
         cache.pane(pane_id),
         state.effective_sandbox_for_pane(pane_id).mode,
         Some(oc_ctx),
+        &state.paste_config.custom_items,
     )
     .map(|(row, col)| (area.x.saturating_add(col), area.y.saturating_add(row)));
 

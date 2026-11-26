@@ -29,7 +29,7 @@ pub fn open_prompt_paste_chip_menu(
     }));
 }
 
-/// 打开 Prompt 选区右键包裹菜单（`Paste text` / `Paste code` / `Paste log`）。
+/// 打开 Prompt 选区右键包裹菜单（内置 `text` / `code` / `log` + 自定义项）。
 pub fn open_prompt_selection_wrap_menu(
     state: &mut AppState,
     range: Range<usize>,
@@ -38,14 +38,15 @@ pub fn open_prompt_selection_wrap_menu(
     state.drag_autoscroll = None;
     state.selection_autoscroll = None;
     state.prompt_drag = None;
+    let custom_names = state.paste_config.custom_names();
+    let commands = wrap_menu_commands(custom_names.len());
     state.overlay = Some(Overlay::Menu(Menu {
         anchor,
-        target: OverlayTarget::PromptSelectionWrap { range },
-        commands: vec![
-            MenuCommand::WrapAsText,
-            MenuCommand::WrapAsCode,
-            MenuCommand::WrapAsLog,
-        ],
+        target: OverlayTarget::PromptSelectionWrap {
+            range,
+            custom_names,
+        },
+        commands,
         selected: 0,
         confirming: false,
     }));
@@ -69,7 +70,7 @@ pub fn open_lx_paste_chip_menu(
     }));
 }
 
-/// 打开 `lx` 输入框选区右键包裹菜单（`Paste text` / `Paste code` / `Paste log`）。
+/// 打开 `lx` 输入框选区右键包裹菜单（内置 `text` / `code` / `log` + 自定义项）。
 pub fn open_lx_selection_wrap_menu(
     state: &mut AppState,
     pane: PaneId,
@@ -78,17 +79,31 @@ pub fn open_lx_selection_wrap_menu(
 ) {
     state.lx_input_drag = None;
     state.lx_selection_autoscroll = None;
+    let custom_names = state.paste_config.custom_names();
+    let commands = wrap_menu_commands(custom_names.len());
     state.overlay = Some(Overlay::Menu(Menu {
         anchor,
-        target: OverlayTarget::LxSelectionWrap { pane, range },
-        commands: vec![
-            MenuCommand::WrapAsText,
-            MenuCommand::WrapAsCode,
-            MenuCommand::WrapAsLog,
-        ],
+        target: OverlayTarget::LxSelectionWrap {
+            pane,
+            range,
+            custom_names,
+        },
+        commands,
         selected: 0,
         confirming: false,
     }));
+}
+
+/// 组装选区包裹右键菜单命令列表（内置 3 项 + N 个自定义项）。
+fn wrap_menu_commands(custom_count: usize) -> Vec<MenuCommand> {
+    let mut commands = Vec::with_capacity(3 + custom_count);
+    commands.push(MenuCommand::WrapAsText);
+    commands.push(MenuCommand::WrapAsCode);
+    commands.push(MenuCommand::WrapAsLog);
+    for idx in 0..custom_count {
+        commands.push(MenuCommand::WrapAsCustom(idx));
+    }
+    commands
 }
 
 /// 执行选区包裹与芯片解包菜单命令；命中对应目标即返回 `true`。
@@ -98,8 +113,14 @@ pub(super) fn activate_paste_menu(
     target: &OverlayTarget,
 ) -> bool {
     match (command, target) {
-        (Some(cmd), OverlayTarget::PromptSelectionWrap { range }) => {
-            if let Some(kind) = wrap_kind(cmd) {
+        (
+            Some(cmd),
+            OverlayTarget::PromptSelectionWrap {
+                range,
+                custom_names,
+            },
+        ) => {
+            if let Some(kind) = wrap_kind(cmd, custom_names) {
                 let prev_status = state.prompt.first_template_status();
                 if state.prompt.wrap_range_as_pasted(range.clone(), kind) {
                     clear_selection(state);
@@ -127,8 +148,15 @@ pub(super) fn activate_paste_menu(
             }
             true
         }
-        (Some(cmd), OverlayTarget::LxSelectionWrap { pane, range }) => {
-            if let Some(kind) = wrap_kind(cmd)
+        (
+            Some(cmd),
+            OverlayTarget::LxSelectionWrap {
+                pane,
+                range,
+                custom_names,
+            },
+        ) => {
+            if let Some(kind) = wrap_kind(cmd, custom_names)
                 && state.pane_mut_anywhere(*pane).is_some_and(|p| {
                     p.lx.with_active_editor(|ed| ed.wrap_range_as_pasted(range.clone(), kind))
                 })
@@ -149,11 +177,14 @@ pub(super) fn activate_paste_menu(
     }
 }
 
-fn wrap_kind(command: MenuCommand) -> Option<FoldedKind> {
+fn wrap_kind(command: MenuCommand, custom_names: &[String]) -> Option<FoldedKind> {
     match command {
         MenuCommand::WrapAsText => Some(FoldedKind::Text),
         MenuCommand::WrapAsCode => Some(FoldedKind::Code),
         MenuCommand::WrapAsLog => Some(FoldedKind::Log),
+        MenuCommand::WrapAsCustom(idx) => custom_names
+            .get(idx)
+            .and_then(|name| FoldedKind::from_name(name)),
         _ => None,
     }
 }

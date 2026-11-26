@@ -190,6 +190,17 @@ pub(crate) fn paint_recent_button(
 /// 块行按类型渲染：`&&&` 状态色、`+++` 固定品红；起始行顶边右端
 /// 常显该类型的操作按钮，文本超宽以省略号截断。
 pub fn render(area: Rect, buf: &mut Buffer, prompt: &Prompt, selection: Option<&Selection>) {
+    render_with_paste_items(area, buf, prompt, selection, &[]);
+}
+
+/// 携带自定义粘贴项色板渲染 prompt 文本区（生产主路径）。
+pub fn render_with_paste_items(
+    area: Rect,
+    buf: &mut Buffer,
+    prompt: &Prompt,
+    selection: Option<&Selection>,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
+) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -249,6 +260,7 @@ pub fn render(area: Rect, buf: &mut Buffer, prompt: &Prompt, selection: Option<&
             &raw_line_starts,
             preview_sel,
             geometry,
+            custom_paste_items,
         );
         if let Some(selection) = selection {
             paint_selection(buf, area, y, index as u16, selection);
@@ -614,6 +626,7 @@ fn paint_row(
     raw_line_starts: &[usize],
     preview_selection: Option<(usize, usize)>,
     geometry: RowGeometry,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
 ) -> u16 {
     let RowGeometry {
         start_x,
@@ -634,12 +647,12 @@ fn paint_row(
                 kind,
                 expanded: false,
                 ..
-            }) => style::pasted_chip(kind),
+            }) => style::pasted_chip_with(kind, custom_paste_items),
             Some(SegmentKind::Chip {
                 kind,
                 expanded: true,
                 ..
-            }) => style::pasted_bg(kind),
+            }) => style::pasted_bg_with(kind, custom_paste_items),
             _ => {
                 let raw_pos = proj.display_to_raw(disp_pos);
                 let raw_line = raw_line_starts

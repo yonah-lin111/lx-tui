@@ -419,6 +419,7 @@ pub enum OverlayTarget {
     /// Prompt 编辑器选区右键包裹目标。
     PromptSelectionWrap {
         range: std::ops::Range<usize>,
+        custom_names: Vec<String>,
     },
     /// Prompt 编辑器 `[Pasted ...]` 芯片右键解包目标。
     PromptPasteChip {
@@ -428,6 +429,7 @@ pub enum OverlayTarget {
     LxSelectionWrap {
         pane: PaneId,
         range: std::ops::Range<usize>,
+        custom_names: Vec<String>,
     },
     /// `lx` 输入框 `[Pasted ...]` 芯片右键解包目标（作用于当前激活编辑器）。
     LxPasteChip {
@@ -523,6 +525,8 @@ pub enum MenuCommand {
     WrapAsCode,
     /// 选区右键：包裹为折叠日志芯片。
     WrapAsLog,
+    /// 选区右键：包裹为自定义折叠芯片（索引指向 `OverlayTarget::*SelectionWrap.custom_names`）。
+    WrapAsCustom(usize),
     /// `[Pasted ...]` 芯片右键：移除包裹标签，还原原始正文。
     UnwrapPasteTag,
 }
