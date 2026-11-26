@@ -190,10 +190,10 @@ fn unbind_button_clears_binding_immediately_for_valid_collapsed_and_missing_stat
     );
     assert_eq!(state.right_tab, RightTab::Prompt, "解绑不切换右侧 Tab");
     assert!(
-        state.effects.iter().any(|e| matches!(
-            e,
-            Effect::SetPromptPageTodoBinding { binding: None, .. }
-        )),
+        state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SetPromptPageTodoBinding { binding: None, .. })),
         "已保存页解绑必须发出落库 Effect"
     );
     assert!(

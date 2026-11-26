@@ -159,7 +159,10 @@ fn divider_buttons_place_jump_left_of_collapse_with_gap() {
     // 失效绑定隐藏跳转钮，解绑钮左移到折叠钮左侧，折叠钮位置不变。
     let missing = divider_buttons(divider, false).expect("unbind and collapse");
     assert_eq!(missing.jump, None);
-    assert_eq!(missing.unbind, Some(Rect::new(divider.right() - 7, 6, 3, 1)));
+    assert_eq!(
+        missing.unbind,
+        Some(Rect::new(divider.right() - 7, 6, 3, 1))
+    );
     assert_eq!(missing.collapse, buttons.collapse);
 }
 
@@ -386,7 +389,11 @@ fn missing_binding_hides_jump_button_and_keeps_collapse_flush_right() {
     let collapse = missing_buttons.collapse;
     let unbind = missing_buttons.unbind.expect("unbind button");
     assert_eq!(collapse.x, divider.right() - 3, "折叠钮贴右缘");
-    assert_eq!(unbind.x, divider.right() - 7, "失效绑定下解绑钮紧邻折叠钮左侧");
+    assert_eq!(
+        unbind.x,
+        divider.right() - 7,
+        "失效绑定下解绑钮紧邻折叠钮左侧"
+    );
     assert_eq!(
         collapse.x,
         divider_buttons(divider, true)

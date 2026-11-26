@@ -326,7 +326,8 @@ fn clean_template_content_keeps_parent_when_only_child_ends_with_colon_or_non_li
     );
 
     // 2. 顶层占位字段下紧跟非列表缩进正文（含中间空行）：视为已填写而保留。
-    let non_list_body = "- Reference:\n- Example:\n\n  » Thought for 1.1s\n- Notes:\n  - \n  - kept";
+    let non_list_body =
+        "- Reference:\n- Example:\n\n  » Thought for 1.1s\n- Notes:\n  - \n  - kept";
     assert_eq!(
         clean_template_content(non_list_body),
         "- Example:\n\n  » Thought for 1.1s\n- Notes:\n  - kept"
