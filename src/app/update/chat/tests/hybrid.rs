@@ -932,6 +932,70 @@ fn home_tab_does_not_switch_entry_while_mention_visible_or_request_busy() {
 }
 
 #[test]
+fn home_left_right_cycles_entries_only_when_input_empty_and_on_home() {
+    let mut state = ready_state("");
+    let pane = state.active_tab().layout.focus();
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // 首页空输入框按 → 正向循环切换 4 个入口。
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Hybrid);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.entry,
+        LxEntry::Automation
+    );
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::AiWeb);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // 首页空输入框按 ← 反向首尾循环切换。
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::AiWeb);
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.entry,
+        LxEntry::Automation
+    );
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Hybrid);
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // 输入任意字符后，←/→ 恢复为普通光标移动，不再切换 Agent。
+    apply_lx_input(&mut state, LxInput::Char('a'));
+    apply_lx_input(&mut state, LxInput::Char('b'));
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.cursor, 2);
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.cursor, 1);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.cursor, 2);
+
+    // 清空输入框后，若处于 Shell 模式或已离开首页或请求在途，←/→ 均不得切换。
+    state.pane_mut_anywhere(pane).unwrap().lx.clear();
+    apply_lx_input(&mut state, LxInput::Char('!'));
+    assert!(state.pane_anywhere(pane).unwrap().lx.shell_mode());
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    state.pane_mut_anywhere(pane).unwrap().lx.exit_shell();
+
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Committing {
+        generation: 1,
+        draft: "hi".into(),
+    };
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Idle;
+
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.session_id = Some("sess-bound".into());
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+}
+
+#[test]
 fn external_task_is_at_bottom_uses_filtered_detail_index() {
     let (mut state, pane) = hybrid_state("");
     let mut empty_run = external_run(

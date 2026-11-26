@@ -123,13 +123,23 @@ impl LxEntry {
         LxEntry::AiWeb,
     ];
 
-    /// 首页 `Tab` 循环切换到下一个模式（`Native → Hybrid → Automation → AiWeb → Native`）。
+    /// 首页 `Tab` / `→` 循环切换到下一个模式（`Native → Hybrid → Automation → AiWeb → Native`）。
     pub const fn next(self) -> Self {
         match self {
             Self::Native => Self::Hybrid,
             Self::Hybrid => Self::Automation,
             Self::Automation => Self::AiWeb,
             Self::AiWeb => Self::Native,
+        }
+    }
+
+    /// 首页 `←` 循环切换到上一个模式（`Native → AiWeb → Automation → Hybrid → Native`）。
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::Native => Self::AiWeb,
+            Self::Hybrid => Self::Native,
+            Self::Automation => Self::Hybrid,
+            Self::AiWeb => Self::Automation,
         }
     }
 

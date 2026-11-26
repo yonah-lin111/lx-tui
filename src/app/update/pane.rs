@@ -572,6 +572,24 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 apply_editor_edit(&mut target.lx, command);
             }
         }
+        // 首页空输入框无任何浮层面板时，`←`/`→` 双向首尾循环切换 4 个 Agent 入口。
+        LxInput::Left | LxInput::Right
+            if !panel_open
+                && lx.is_home()
+                && lx.input.is_empty()
+                && !lx.shell_mode()
+                && !lx.mention_visible()
+                && !lx.refer_active()
+                && lx.slash.is_none()
+                && !lx.chat.request.is_busy() =>
+        {
+            let next = if command == LxInput::Left {
+                lx.entry.prev()
+            } else {
+                lx.entry.next()
+            };
+            entry::set_lx_entry(state, pane_id, next);
+        }
         // 纯文本编辑（ask 面板的编辑态复用同一套逻辑）；未改写的命令落到下面专用分支。
         _ if apply_editor_edit(lx, command) => {
             after_editor_edit(state, pane_id, command);
