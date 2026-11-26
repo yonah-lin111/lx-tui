@@ -163,7 +163,7 @@ pub fn render_with_openclaw(
     }
     let BuiltPage {
         grid,
-        cursor,
+        mut cursor,
         sticky,
         bottom_bar,
     } = build_with_openclaw(area, lx, focused, cache, sandbox_mode, openclaw);
@@ -206,7 +206,9 @@ pub fn render_with_openclaw(
         }
     }
     // 提及面板浮于基础内容之上、贴输入框上沿；与粘贴面板互斥。
-    mention::render(area, buf, lx);
+    if let Some(mention_cursor) = mention::render(area, buf, lx, focused) {
+        cursor = Some(mention_cursor);
+    }
     render_paste_panel(area, buf, lx);
     refer::render(area, buf, lx);
     render_slash_panel_with_openclaw(area, buf, lx, openclaw);

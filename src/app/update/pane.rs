@@ -342,12 +342,52 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                     lx.mention_model_backspace();
                     return;
                 }
+                LxInput::Delete => {
+                    lx.mention_model_delete();
+                    return;
+                }
+                LxInput::Left => {
+                    lx.mention_model_edit_filter(crate::app::overlay::TextInput::move_left);
+                    return;
+                }
+                LxInput::Right => {
+                    lx.mention_model_edit_filter(crate::app::overlay::TextInput::move_right);
+                    return;
+                }
+                LxInput::Home => {
+                    lx.mention_model_edit_filter(crate::app::overlay::TextInput::move_home);
+                    return;
+                }
+                LxInput::End => {
+                    lx.mention_model_edit_filter(crate::app::overlay::TextInput::move_end);
+                    return;
+                }
+                LxInput::WordLeft => {
+                    lx.mention_model_edit_filter(crate::app::overlay::TextInput::move_word_left);
+                    return;
+                }
+                LxInput::WordRight => {
+                    lx.mention_model_edit_filter(crate::app::overlay::TextInput::move_word_right);
+                    return;
+                }
                 LxInput::DeleteToLineStart => {
                     lx.mention_model_clear_filter();
                     return;
                 }
+                LxInput::DeleteToLineEnd => {
+                    lx.mention_model_edit_filter(
+                        crate::app::overlay::TextInput::delete_to_line_end,
+                    );
+                    return;
+                }
                 LxInput::DeleteWordBackward => {
                     lx.mention_model_delete_word_backward();
+                    return;
+                }
+                LxInput::DeleteWordForward => {
+                    lx.mention_model_edit_filter(
+                        crate::app::overlay::TextInput::delete_word_forward,
+                    );
                     return;
                 }
                 _ => {}
@@ -367,7 +407,13 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 return;
             }
             LxInput::EnterFolder => {
-                lx.mention_enter_folder();
+                if lx.mention_tab() == crate::app::prompt::MentionTab::External
+                    && !lx.mention().external_models_open()
+                {
+                    lx.mention_open_external_models();
+                } else {
+                    lx.mention_enter_folder();
+                }
                 return;
             }
             _ => {}

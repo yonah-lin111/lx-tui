@@ -1,10 +1,11 @@
 //! `@` `External` Tab 的二级模型选择器状态与确认逻辑（从 `mention.rs` 拆分）。
 
+use crate::app::overlay::TextInput;
 use crate::app::prompt::MentionTab;
 use crate::app::state::lx::slash::PanelWindow;
 use crate::chat::hybrid::AcpModelOption;
 
-use super::super::mention::ExternalModelPickerState;
+use super::super::mention::{ExternalModelPickerState, ExternalModelStage};
 use super::{ExternalMentionCandidate, ExternalModelAction, ExternalModelConfirm, LxMention};
 
 impl LxMention {
@@ -41,7 +42,7 @@ impl LxMention {
         let Some(candidate) = candidates.get(self.ref_active) else {
             return false;
         };
-        let (agent_id, provider, current, options) = match candidate {
+        let (agent_id, provider, current, options, variants_by_model) = match candidate {
             ExternalMentionCandidate::ActiveRun(run) => {
                 let catalog_entry = self
                     .external_catalog
@@ -57,23 +58,31 @@ impl LxMention {
                     .model
                     .clone()
                     .or_else(|| catalog_entry.and_then(|entry| entry.default_model.clone()));
-                if let Some(cur) = current.as_deref()
-                    && !options.iter().any(|option| option.value == cur)
-                {
-                    options.insert(
-                        0,
-                        AcpModelOption {
-                            value: cur.to_string(),
-                            name: cur.to_string(),
-                            description: Some("default".to_string()),
-                        },
-                    );
+                if let Some(cur) = current.as_deref() {
+                    let base = cur.split_once('#').map_or(cur, |(b, _)| b);
+                    if !options
+                        .iter()
+                        .any(|option| option.value == base || option.value == cur)
+                    {
+                        options.insert(
+                            0,
+                            AcpModelOption {
+                                value: base.to_string(),
+                                name: base.to_string(),
+                                description: Some("default".to_string()),
+                            },
+                        );
+                    }
                 }
+                let variants_by_model = catalog_entry
+                    .map(|entry| entry.model_variants.clone())
+                    .unwrap_or_default();
                 (
                     Some(run.agent_id.clone()),
                     run.provider.clone(),
                     current,
                     options,
+                    variants_by_model,
                 )
             }
             ExternalMentionCandidate::Catalog(entry) => {
@@ -95,38 +104,63 @@ impl LxMention {
                         }
                     }
                 }
-                if let Some(default_model) = entry.default_model.as_deref()
-                    && !options.iter().any(|option| option.value == default_model)
-                {
-                    options.insert(
-                        0,
-                        AcpModelOption {
-                            value: default_model.to_string(),
-                            name: default_model.to_string(),
-                            description: Some("default".to_string()),
-                        },
-                    );
+                if let Some(default_model) = entry.default_model.as_deref() {
+                    let base = default_model
+                        .split_once('#')
+                        .map_or(default_model, |(b, _)| b);
+                    if !options
+                        .iter()
+                        .any(|option| option.value == base || option.value == default_model)
+                    {
+                        options.insert(
+                            0,
+                            AcpModelOption {
+                                value: base.to_string(),
+                                name: base.to_string(),
+                                description: Some("default".to_string()),
+                            },
+                        );
+                    }
                 }
-                (None, entry.id.clone(), entry.default_model.clone(), options)
+                (
+                    None,
+                    entry.id.clone(),
+                    entry.default_model.clone(),
+                    options,
+                    entry.model_variants.clone(),
+                )
             }
         };
         let active = current
             .as_deref()
-            .and_then(|model| options.iter().position(|option| option.value == model))
+            .and_then(|model| {
+                let base = model.split_once('#').map_or(model, |(b, _)| b);
+                options
+                    .iter()
+                    .position(|option| option.value == model || option.value == base)
+            })
             .unwrap_or(0);
         self.external_models = Some(ExternalModelPickerState {
             agent_id,
             provider,
             current,
             options,
-            filter: String::new(),
+            variants_by_model,
+            stage: ExternalModelStage::Models,
+            filter: TextInput::default(),
             window: PanelWindow::new(active),
+            saved_models_window: None,
         });
         true
     }
 
-    /// 关闭二级模型选择器；返回是否原本打开。
+    /// 关闭二级模型选择器：若当前处于思考等级阶段则先退回模型列表（与 `/model` 一致）。
     pub fn close_external_models(&mut self) -> bool {
+        if let Some(picker) = self.external_models.as_mut()
+            && picker.exit_variants()
+        {
+            return true;
+        }
         self.external_models.take().is_some()
     }
 
@@ -148,6 +182,15 @@ impl LxMention {
         true
     }
 
+    /// 二级模型面板删除光标后字符；返回是否消费。
+    pub fn external_model_delete(&mut self) -> bool {
+        let Some(picker) = self.external_models.as_mut() else {
+            return false;
+        };
+        picker.delete();
+        true
+    }
+
     /// 二级模型面板清空过滤词（`Ctrl+U`）；返回是否消费。
     pub fn external_model_clear_filter(&mut self) -> bool {
         let Some(picker) = self.external_models.as_mut() else {
@@ -166,15 +209,47 @@ impl LxMention {
         true
     }
 
-    /// 确认二级模型选择：返回替换区间、插入引用与需要实时切换的实例/模型。
+    /// 二级模型面板直接编辑过滤输入框（光标移动/删行尾/删后词等）；思考等级阶段静默消费。
+    pub fn external_model_edit_filter(&mut self, f: impl FnOnce(&mut TextInput)) -> bool {
+        let Some(picker) = self.external_models.as_mut() else {
+            return false;
+        };
+        if picker.in_variants() {
+            return true;
+        }
+        let prev = picker.filter.text().to_string();
+        f(&mut picker.filter);
+        if picker.filter.text() != prev {
+            picker.reset_window();
+        }
+        true
+    }
+
+    /// 确认二级模型选择：
+    /// - 第一级选中配置了思考等级的模型时，转入思考等级阶段并返回 `None`（保持面板打开）；
+    /// - 否则返回替换区间、插入引用与后续动作。
     pub fn confirm_external_model(&mut self, text_len: usize) -> Option<ExternalModelConfirm> {
         let trigger = self.trigger.as_ref()?;
         if trigger.from > trigger.to || trigger.to > text_len {
             return None;
         }
-        let picker = self.external_models.as_ref()?;
-        let model_value = picker.selected_model_value()?;
         let range = trigger.from..trigger.to;
+        let picker = self.external_models.as_mut()?;
+        let model_value = match &picker.stage {
+            ExternalModelStage::Models => {
+                let chosen = picker.selected_model_value()?;
+                if let Some(variants) = picker.variants_for(&chosen) {
+                    let variants = variants.to_vec();
+                    picker.enter_variants(chosen, variants);
+                    return None;
+                }
+                chosen
+            }
+            ExternalModelStage::Variants { model, .. } => {
+                let variant = picker.selected_variant()?;
+                format!("{model}#{variant}")
+            }
+        };
         let (insertion, action, catalog_update) = match &picker.agent_id {
             Some(agent_id) => (
                 format!("@[refer-external]({}:{}) ", agent_id, picker.provider),
@@ -200,6 +275,7 @@ impl LxMention {
                 .find(|entry| entry.id.eq_ignore_ascii_case(&provider))
         {
             entry.default_model = Some(model);
+            entry.has_configured_default = true;
         }
         self.reset_session();
         self.suppressed = true;

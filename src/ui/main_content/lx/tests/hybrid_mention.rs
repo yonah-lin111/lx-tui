@@ -538,15 +538,20 @@ fn external_mention_second_level_model_panel_renders_and_filters() {
     lx.sync_mention_external_runs();
     assert!(lx.mention_set_tab(MentionTab::External));
     assert!(
-        lx.mention_confirm(),
-        "Enter on an active agent opens models"
+        lx.mention_open_external_models(),
+        "Shift+Enter on an active agent opens models"
     );
     assert!(lx.mention().external_models_open());
 
     let mut buf = Buffer::empty(area);
-    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let cursor = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
     let text = buffer_text(&buf);
+    assert!(cursor.is_some(), "search row must return hardware cursor");
     assert!(text.contains("Model"), "{text}");
+    assert!(
+        text.contains("Filter or enter model id..."),
+        "subagent-style search placeholder missing: {text}"
+    );
     assert!(text.contains("Model A"), "{text}");
     assert!(text.contains("Model B"), "{text}");
     assert!(text.contains("●"), "current model dot missing: {text}");
@@ -556,10 +561,16 @@ fn external_mention_second_level_model_panel_renders_and_filters() {
         lx.mention_model_insert_char(ch);
     }
     let mut buf = Buffer::empty(area);
-    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let cursor_after = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
     let text = buffer_text(&buf);
-    assert!(text.contains("Model:"), "input bar label missing: {text}");
-    assert!(text.contains("B█"), "typed filter cursor missing: {text}");
+    assert!(
+        cursor_after.is_some() && cursor_after != cursor,
+        "hardware cursor must advance with typed query"
+    );
+    assert!(
+        text.contains("> B"),
+        "subagent-style `> ` search row missing: {text}"
+    );
     assert!(text.contains("Model B"), "{text}");
     assert!(!text.contains("Model A"), "{text}");
 
@@ -572,7 +583,7 @@ fn external_mention_second_level_model_panel_renders_and_filters() {
     let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
     let text = buffer_text(&buf);
     assert!(
-        text.contains("Model: custom/new-model█"),
+        text.contains("> custom/new-model"),
         "custom filter input missing: {text}"
     );
     assert!(

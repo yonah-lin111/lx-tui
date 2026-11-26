@@ -17,8 +17,8 @@ use crate::app::markdown::{
 };
 pub use crate::app::prompt::{McpMentionEntry, MentionTab};
 pub use external::{
-    ExternalMentionCandidate, ExternalModelPickerState, filtered_external_candidates,
-    format_external_insert,
+    ExternalMentionCandidate, ExternalModelPickerState, ExternalModelStage,
+    filtered_external_candidates, format_external_insert,
 };
 pub use subagent::{SubagentMentionItem, SubagentRunMentionEntry};
 
@@ -747,7 +747,14 @@ impl LxMention {
                     }
                     let candidates = self.filtered_external();
                     let candidate = candidates.get(self.ref_active)?;
-                    if self.open_external_models() {
+                    // 仅当目录条目尚未在 lx 侧保存默认模型（初次使用）时，按 Enter 自动展开模型面板；
+                    // 已有默认模型或活跃实例直接按 Enter 立即插入引用，按 Shift+Enter 才展开模型面板。
+                    if matches!(
+                        candidate,
+                        ExternalMentionCandidate::Catalog(entry)
+                            if entry.installed && !entry.has_configured_default
+                    ) && self.open_external_models()
+                    {
                         return None;
                     }
                     let insertion = format_external_insert(candidate)?;

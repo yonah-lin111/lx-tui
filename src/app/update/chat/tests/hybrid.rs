@@ -322,20 +322,8 @@ fn mention_external_candidate_sorting_insertion_and_atomic_backspace() {
     }
     apply_lx_input(&mut state, LxInput::Char('@'));
     assert!(switch_lx_mention_tab(&mut state, pane, 5));
-    // 选中已安装外部实例后先打开二级模型面板，输入自定义模型确认后插入引用。
+    // 活跃外部实例按 Enter 直接插入引用（Shift+Enter 才打开模型面板）。
     assert!(select_lx_mention(&mut state, pane, 0));
-    assert!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .lx
-            .mention()
-            .external_models_open()
-    );
-    for ch in "openai/gpt-5".chars() {
-        apply_lx_input(&mut state, LxInput::Char(ch));
-    }
-    apply_lx_input(&mut state, LxInput::Enter);
     let target = state.pane_anywhere(pane).unwrap();
     assert_eq!(target.lx.input, "@[refer-external](ext_01:opencode) ");
     assert_eq!(target.lx.cursor, target.lx.input.len());
@@ -344,7 +332,7 @@ fn mention_external_candidate_sorting_insertion_and_atomic_backspace() {
     apply_lx_input(&mut state, LxInput::Backspace);
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.input, "");
 
-    // 再次打开并选中已安装目录条目：打开二级模型面板并输入模型确认。
+    // 初次使用目录条目（尚未在 hybrid.json 配置默认模型）：Enter 自动打开二级模型面板，输入模型确认后插入引用。
     apply_lx_input(&mut state, LxInput::Char('@'));
     assert!(switch_lx_mention_tab(&mut state, pane, 5));
     assert!(select_lx_mention(&mut state, pane, 1));
@@ -722,7 +710,8 @@ fn mention_external_active_model_switch_opens_second_level_and_emits_effect() {
     }
     apply_lx_input(&mut state, LxInput::Char('@'));
     assert!(switch_lx_mention_tab(&mut state, pane, 5));
-    assert!(select_lx_mention(&mut state, pane, 0));
+    // 活跃实例通过 Shift+Enter（EnterFolder）打开二级模型切换面板。
+    apply_lx_input(&mut state, LxInput::EnterFolder);
     {
         let lx = &state.pane_anywhere(pane).unwrap().lx;
         assert!(lx.mention().external_models_open(), "模型二级面板应打开");
@@ -919,7 +908,8 @@ fn mention_external_model_picker_fuzzy_matches_edits_and_submits_custom_model() 
             .mention()
             .external_model_picker()
             .unwrap()
-            .filter,
+            .filter
+            .text(),
         ""
     );
     for ch in "custom/my-model-old".chars() {
@@ -981,6 +971,123 @@ fn mention_external_catalog_with_empty_probed_models_still_opens_for_custom_inpu
     assert_eq!(
         state.pane_anywhere(pane).unwrap().lx.input,
         "@[refer-external](opencode:anthropic/claude-opus-4) "
+    );
+}
+
+#[test]
+fn mention_external_first_time_picks_model_and_variant_then_enter_reuses_and_shift_enter_reopens() {
+    let (mut state, pane) = hybrid_state("");
+    {
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        let mut entry = catalog_entry("opencode", "OpenCode", true);
+        entry.default_model = Some("google/gemini-4-neon#medium".into());
+        entry.has_configured_default = false;
+        entry.available_models = vec![crate::chat::hybrid::AcpModelOption {
+            value: "google/gemini-4-neon".into(),
+            name: "google/gemini-4-neon".into(),
+            description: None,
+        }];
+        entry.model_variants.insert(
+            "google/gemini-4-neon".into(),
+            vec!["low".into(), "medium".into(), "high".into()],
+        );
+        target.lx.set_mention_external_catalog(vec![entry]);
+    }
+
+    // 1. 初次使用（has_configured_default == false）：按 Enter 自动打开模型面板。
+    apply_lx_input(&mut state, LxInput::Char('@'));
+    apply_lx_input(&mut state, LxInput::Left);
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_models_open()
+    );
+
+    // 2. 选中配置了 variants 的模型：按 Enter 进入思考等级选择（默认高亮 medium）。
+    apply_lx_input(&mut state, LxInput::Enter);
+    {
+        let picker = state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_model_picker()
+            .expect("picker stays open in variants stage");
+        assert!(picker.in_variants());
+        assert_eq!(picker.selected_variant(), Some("medium"));
+    }
+
+    // 按 Esc 退回第一级模型列表，再按 Enter 回到思考等级并选 high 确认。
+    apply_lx_input(&mut state, LxInput::Escape);
+    assert!(
+        !state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_model_picker()
+            .unwrap()
+            .in_variants()
+    );
+    apply_lx_input(&mut state, LxInput::Enter);
+    apply_lx_input(&mut state, LxInput::Down);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_model_picker()
+            .unwrap()
+            .selected_variant(),
+        Some("high")
+    );
+    apply_lx_input(&mut state, LxInput::Enter);
+
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert_eq!(
+            lx.input,
+            "@[refer-external](opencode:google/gemini-4-neon#high) "
+        );
+        assert!(lx.mention_external_catalog()[0].has_configured_default);
+        assert_eq!(
+            lx.mention_external_catalog()[0].default_model.as_deref(),
+            Some("google/gemini-4-neon#high")
+        );
+    }
+
+    // 3. 再次触发 `@External`：直接按 Enter 立即插入已保存的默认模型，不弹模型面板！
+    state.pane_mut_anywhere(pane).unwrap().lx.clear();
+    apply_lx_input(&mut state, LxInput::Char('@'));
+    apply_lx_input(&mut state, LxInput::Left);
+    apply_lx_input(&mut state, LxInput::Enter);
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert!(!lx.mention().external_models_open());
+        assert_eq!(
+            lx.input,
+            "@[refer-external](opencode:google/gemini-4-neon#high) "
+        );
+    }
+
+    // 4. 再次触发 `@External` 并按 Shift+Enter（EnterFolder）：主动重新打开模型面板。
+    state.pane_mut_anywhere(pane).unwrap().lx.clear();
+    apply_lx_input(&mut state, LxInput::Char('@'));
+    apply_lx_input(&mut state, LxInput::Left);
+    apply_lx_input(&mut state, LxInput::EnterFolder);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention()
+            .external_models_open(),
+        "Shift+Enter must reopen external model picker"
     );
 }
 

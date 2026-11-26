@@ -1,5 +1,8 @@
 //! `@` 面板 `External` Tab 的候选过滤、排序与引用插入格式化（从 `mention.rs` 拆分）。
 
+use std::collections::BTreeMap;
+
+use crate::app::overlay::TextInput;
 use crate::chat::hybrid::{AcpModelOption, ExternalAgentCatalogEntry};
 
 use super::super::hybrid::ExternalAgentMentionEntry;
@@ -85,9 +88,20 @@ pub fn format_external_insert(candidate: &ExternalMentionCandidate) -> Option<St
             "@[refer-external]({}:{}) ",
             run.agent_id, run.provider
         )),
-        ExternalMentionCandidate::Catalog(entry) => entry
-            .installed
-            .then(|| format!("@[refer-external]({}) ", entry.id)),
+        ExternalMentionCandidate::Catalog(entry) => {
+            if !entry.installed {
+                return None;
+            }
+            match entry
+                .default_model
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+            {
+                Some(model) => Some(format!("@[refer-external]({}:{model}) ", entry.id)),
+                None => Some(format!("@[refer-external]({}) ", entry.id)),
+            }
+        }
     }
 }
 
@@ -104,7 +118,19 @@ pub(super) fn unavailable_name(
     }
 }
 
-/// `@` 面板 `External` 二级模型选择器：选择当前实例或 provider 的默认模型。
+/// `@` 面板 `External` 模型选择器的阶段（对齐 `/model` 的两级交互）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExternalModelStage {
+    /// 第一级：模糊搜索或手输模型 ID。
+    Models,
+    /// 第二级：选择该模型配置的思考等级（不显示过滤输入框，`Esc` 退回第一级）。
+    Variants {
+        model: String,
+        variants: Vec<String>,
+    },
+}
+
+/// `@` 面板 `External` 二级模型选择器：选择当前实例或 provider 的默认模型（含思考等级）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExternalModelPickerState {
     /// 存活实例 ID；目录条目为 None（只影响插入引用中的模型）。
@@ -112,15 +138,74 @@ pub struct ExternalModelPickerState {
     pub provider: String,
     pub current: Option<String>,
     pub options: Vec<AcpModelOption>,
-    /// 二级面板自己的过滤词；不复用 `@` 查询词（它用于选 agent，不用于选模型）。
-    pub filter: String,
+    /// 按模型 ID（`provider/model`）记录的可选思考等级列表。
+    pub variants_by_model: BTreeMap<String, Vec<String>>,
+    /// 当前阶段（选模型 / 选思考等级）。
+    pub stage: ExternalModelStage,
+    /// 第一级模型过滤输入框（复用 `TextInput`，与 Subagent 后台搜索框一致）。
+    pub filter: TextInput,
     pub window: PanelWindow,
+    /// 进入 `Variants` 前保存的第一级窗口位置，按 `Esc` 退回时恢复。
+    pub saved_models_window: Option<PanelWindow>,
 }
 
 impl ExternalModelPickerState {
+    /// 当前是否处于第二级思考等级选择阶段。
+    pub fn in_variants(&self) -> bool {
+        matches!(self.stage, ExternalModelStage::Variants { .. })
+    }
+
+    /// 拆分 `current` 中的基础模型 ID（去掉 `#variant` 后缀）。
+    pub fn current_model_base(&self) -> Option<&str> {
+        self.current
+            .as_deref()
+            .map(|c| c.split_once('#').map_or(c, |(base, _)| base))
+    }
+
+    /// 拆分 `current` 中的思考等级（`#variant` 之后部分）。
+    pub fn current_variant(&self) -> Option<&str> {
+        self.current
+            .as_deref()
+            .and_then(|c| c.split_once('#').map(|(_, v)| v))
+            .filter(|v| !v.is_empty())
+    }
+
+    /// 查询指定模型是否配置了可选思考等级。
+    pub fn variants_for(&self, model: &str) -> Option<&[String]> {
+        let base = model.split_once('#').map_or(model, |(b, _)| b);
+        self.variants_by_model
+            .get(base)
+            .filter(|list| !list.is_empty())
+            .map(Vec::as_slice)
+    }
+
+    /// 进入思考等级选择阶段，默认高亮当前生效等级。
+    pub fn enter_variants(&mut self, model: String, variants: Vec<String>) {
+        self.saved_models_window = Some(self.window);
+        let active = if self.current_model_base() == Some(model.as_str()) {
+            self.current_variant()
+                .and_then(|cur| variants.iter().position(|v| v.eq_ignore_ascii_case(cur)))
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        self.stage = ExternalModelStage::Variants { model, variants };
+        self.window = PanelWindow::new(active);
+    }
+
+    /// 从思考等级阶段退回第一级模型列表；本就在第一级时返回 false。
+    pub fn exit_variants(&mut self) -> bool {
+        if !self.in_variants() {
+            return false;
+        }
+        self.stage = ExternalModelStage::Models;
+        self.window = self.saved_models_window.take().unwrap_or_default();
+        true
+    }
+
     /// 按查询词做模糊匹配（前缀/子串优先，其次有序子序列按紧密度评分）并返回模型下标。
     pub fn filtered_indices(&self) -> Vec<usize> {
-        let query = self.filter.trim().to_lowercase();
+        let query = self.filter.text().trim().to_lowercase();
         if query.is_empty() {
             return (0..self.options.len()).collect();
         }
@@ -139,7 +224,10 @@ impl ExternalModelPickerState {
 
     /// 无探测模型匹配但输入了非空模型 ID 时，返回可作为自定义模型提交的值。
     pub fn custom_model(&self) -> Option<&str> {
-        let trimmed = self.filter.trim();
+        if self.in_variants() {
+            return None;
+        }
+        let trimmed = self.filter.text().trim();
         if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
             return None;
         }
@@ -149,25 +237,43 @@ impl ExternalModelPickerState {
         Some(trimmed)
     }
 
-    /// 当前可见可选项总数（匹配项，或无匹配时的单条自定义模型提交项）。
+    /// 当前阶段可见可选项总数（第一级含无匹配时的自定义模型行；第二级为思考等级数）。
     pub fn display_len(&self) -> usize {
-        let count = self.filtered_indices().len();
-        if count > 0 {
-            count
-        } else {
-            usize::from(self.custom_model().is_some())
+        match &self.stage {
+            ExternalModelStage::Models => {
+                let count = self.filtered_indices().len();
+                if count > 0 {
+                    count
+                } else {
+                    usize::from(self.custom_model().is_some())
+                }
+            }
+            ExternalModelStage::Variants { variants, .. } => variants.len(),
         }
     }
 
-    /// 当前高亮模型（过滤后位置）。
+    /// 第一级当前高亮模型（过滤后位置）。
     pub fn selected(&self) -> Option<&AcpModelOption> {
+        if self.in_variants() {
+            return None;
+        }
         let filtered = self.filtered_indices();
         filtered
             .get(self.window.active)
             .and_then(|index| self.options.get(*index))
     }
 
-    /// 当前确认应提交的模型 ID：优先选中的探测模型，其次无匹配时的自定义输入。
+    /// 第二级当前高亮思考等级。
+    pub fn selected_variant(&self) -> Option<&str> {
+        match &self.stage {
+            ExternalModelStage::Variants { variants, .. } => {
+                variants.get(self.window.active).map(String::as_str)
+            }
+            ExternalModelStage::Models => None,
+        }
+    }
+
+    /// 第一级当前确认应提交的模型 ID：优先选中的探测模型，其次无匹配时的自定义输入。
     pub fn selected_model_value(&self) -> Option<String> {
         self.selected()
             .map(|option| option.value.clone())
@@ -179,47 +285,60 @@ impl ExternalModelPickerState {
         self.window = PanelWindow::new(0);
     }
 
-    /// 追加过滤字符并回到首项。
+    /// 追加过滤字符并回到首项（思考等级阶段忽略）。
     pub fn insert_char(&mut self, ch: char) {
-        self.filter.push(ch);
+        if self.in_variants() {
+            return;
+        }
+        self.filter.insert_char(ch);
         self.reset_window();
     }
 
-    /// 删除过滤词末尾一个字符。
+    /// 删除光标前字符（思考等级阶段忽略）。
     pub fn backspace(&mut self) {
-        self.filter.pop();
-        self.reset_window();
-    }
-
-    /// 清空过滤词（`Ctrl+U`）。
-    pub fn clear_filter(&mut self) {
-        if !self.filter.is_empty() {
-            self.filter.clear();
+        if self.in_variants() {
+            return;
+        }
+        let before = self.filter.text().len();
+        self.filter.backspace();
+        if self.filter.text().len() != before {
             self.reset_window();
         }
     }
 
-    /// 向前删除一个词段（`Ctrl+W`）：跳过尾随空白与分隔符，再删掉一段连续字母数字。
-    pub fn delete_word_backward(&mut self) {
-        if self.filter.is_empty() {
+    /// 删除光标后字符（思考等级阶段忽略）。
+    pub fn delete(&mut self) {
+        if self.in_variants() {
             return;
         }
-        while self.filter.ends_with(char::is_whitespace) {
-            self.filter.pop();
+        let before = self.filter.text().len();
+        self.filter.delete();
+        if self.filter.text().len() != before {
+            self.reset_window();
         }
-        let mut removed_word = false;
-        while let Some(ch) = self.filter.chars().next_back() {
-            if ch.is_whitespace() || matches!(ch, '/' | ':' | '-' | '_' | '.') {
-                if removed_word {
-                    break;
-                }
-                self.filter.pop();
-                break;
-            }
-            self.filter.pop();
-            removed_word = true;
+    }
+
+    /// 清空过滤词（`Ctrl+U`，思考等级阶段忽略）。
+    pub fn clear_filter(&mut self) {
+        if self.in_variants() {
+            return;
         }
-        self.reset_window();
+        if !self.filter.text().is_empty() {
+            self.filter.delete_to_line_start();
+            self.reset_window();
+        }
+    }
+
+    /// 向前删除一个词段（`Ctrl+W`，思考等级阶段忽略）。
+    pub fn delete_word_backward(&mut self) {
+        if self.in_variants() {
+            return;
+        }
+        let before = self.filter.text().len();
+        self.filter.delete_word_backward();
+        if self.filter.text().len() != before {
+            self.reset_window();
+        }
     }
 }
 
