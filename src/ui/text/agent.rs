@@ -145,10 +145,15 @@ pub const READ_KIND_DIR: &str = "folder";
 pub const READ_KIND_IMAGE: &str = "image";
 
 /// 用户消息下方引用树分支的类型前缀（冒号后跟引用名）。
-pub const USER_REF_FILE_PREFIX: &str = "File: ";
-pub const USER_REF_FOLDER_PREFIX: &str = "Folder: ";
+/// 用户消息下方附件引用树前缀（`@` 提及统一带 `@<Tab>: `，剪贴板粘贴图片保持 `Image: `）。
+pub const USER_REF_FILE_PREFIX: &str = "@File: ";
+pub const USER_REF_FOLDER_PREFIX: &str = "@Folder: ";
 pub const USER_REF_IMAGE_PREFIX: &str = "Image: ";
-pub const USER_REF_SKILL_PREFIX: &str = "Skill: ";
+pub const USER_REF_AT_IMAGE_PREFIX: &str = "@Image: ";
+pub const USER_REF_SKILL_PREFIX: &str = "@Skills: ";
+pub const USER_REF_MCP_PREFIX: &str = "@MCP: ";
+pub const USER_REF_SUBAGENT_PREFIX: &str = "@Subagents: ";
+pub const USER_REF_EXTERNAL_PREFIX: &str = "@External: ";
 
 /// 助手消息下方生成图片的预览类型前缀（冒号后跟带下划线的预览图文件名）。
 pub const ASSISTANT_REF_IMAGE_PREVIEW_PREFIX: &str = "Image (preview): ";

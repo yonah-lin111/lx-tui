@@ -170,25 +170,25 @@ fn user_message_renders_reference_tree_without_user_background() {
     let cell_line0 = grid.cell(0, 0);
     assert_eq!(cell_line0.style.bg, style::chat_user_bg().bg);
 
-    // 行 1 是非末项引用：`  ├─ File: src/main.rs`
+    // 行 1 是非末项引用：`  ├─ @File: src/main.rs`
     let cell_conn1 = grid.cell(2, 1);
     assert_eq!(cell_conn1.ch, '├');
     assert_eq!(cell_conn1.style.bg, None); // 无用户背景！
-    assert_eq!(grid.cell(5, 1).ch, 'F');
-    assert_eq!(grid.cell(5, 1).style.fg, None); // `File: ` 用默认前景色
-    let label1_cell = grid.cell(11, 1);
+    assert_eq!(grid.cell(5, 1).ch, '@');
+    assert_eq!(grid.cell(5, 1).style.fg, None); // `@File: ` 用默认前景色
+    let label1_cell = grid.cell(12, 1);
     assert_eq!(label1_cell.ch, 's');
     assert_eq!(label1_cell.style.fg, Some(Color::LightGreen));
 
-    // 行 2 是文件夹引用：`  ├─ Folder: src/ui/`
+    // 行 2 是文件夹引用：`  ├─ @Folder: src/ui/`
     assert_eq!(grid.cell(2, 2).ch, '├');
-    assert_eq!(grid.cell(5, 2).ch, 'F');
-    assert_eq!(grid.cell(5, 2).style.fg, None); // `Folder: ` 用默认前景色
-    let label2_cell = grid.cell(13, 2);
+    assert_eq!(grid.cell(5, 2).ch, '@');
+    assert_eq!(grid.cell(5, 2).style.fg, None); // `@Folder: ` 用默认前景色
+    let label2_cell = grid.cell(14, 2);
     assert_eq!(label2_cell.ch, 's');
     assert_eq!(label2_cell.style.fg, Some(Color::Indexed(208)));
 
-    // 行 3 是末项图片引用：`  └─ Image: error.png`
+    // 行 3 是末项粘贴图片引用：`  └─ Image: error.png`
     let cell_conn3 = grid.cell(2, 3);
     assert_eq!(cell_conn3.ch, '└');
     assert_eq!(cell_conn3.style.bg, None); // 无用户背景！
@@ -511,8 +511,88 @@ fn user_message_keeps_at_references_in_body_text_and_renders_attachment_tree_bel
     let row2 = row_text(&buf, area, 2);
 
     assert_eq!(row0, format!("> {raw}"));
-    assert_eq!(row1, "  ├─ Folder: src/ui/main_content/lx/");
-    assert_eq!(row2, "  └─ File: src/main.rs");
+    assert_eq!(row1, "  ├─ @Folder: src/ui/main_content/lx/");
+    assert_eq!(row2, "  └─ @File: src/main.rs");
+}
+
+#[test]
+fn user_message_renders_at_mention_tags_for_external_mcp_subagent_and_file() {
+    let raw = "Use @[refer-external](opencode:gpt-5) with @[refer-mcp](codegraph) and @[refer-subagent](explorer) on @src/main.rs";
+    let mut msg = user_msg_with_text("u-tags", raw);
+    msg.attachments = vec![
+        MessageAttachmentMeta {
+            id: "att-1".into(),
+            position: 0,
+            kind: MessageAttachmentKind::External,
+            label: "opencode:gpt-5".into(),
+            marker_start: Some(4),
+            marker_end: Some(38),
+            source_path: None,
+            mime: None,
+            width: None,
+            height: None,
+        },
+        MessageAttachmentMeta {
+            id: "att-2".into(),
+            position: 1,
+            kind: MessageAttachmentKind::Mcp,
+            label: "codegraph".into(),
+            marker_start: Some(43),
+            marker_end: Some(67),
+            source_path: None,
+            mime: None,
+            width: None,
+            height: None,
+        },
+        MessageAttachmentMeta {
+            id: "att-3".into(),
+            position: 2,
+            kind: MessageAttachmentKind::Subagent,
+            label: "explorer".into(),
+            marker_start: Some(71),
+            marker_end: Some(99),
+            source_path: None,
+            mime: None,
+            width: None,
+            height: None,
+        },
+        MessageAttachmentMeta {
+            id: "att-4".into(),
+            position: 3,
+            kind: MessageAttachmentKind::File,
+            label: "src/main.rs".into(),
+            marker_start: Some(103),
+            marker_end: Some(115),
+            source_path: Some("src/main.rs".into()),
+            mime: None,
+            width: None,
+            height: None,
+        },
+        // 重复的 @MCP 引用应被去重。
+        MessageAttachmentMeta {
+            id: "att-5".into(),
+            position: 4,
+            kind: MessageAttachmentKind::Mcp,
+            label: "codegraph".into(),
+            marker_start: Some(116),
+            marker_end: Some(139),
+            source_path: None,
+            mime: None,
+            width: None,
+            height: None,
+        },
+    ];
+
+    let lx = lx_with(vec![msg]);
+    let area = Rect::new(0, 0, 130, 8);
+    let mut buf = Buffer::empty(area);
+    crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
+
+    assert_eq!(row_text(&buf, area, 0), format!("> {raw}"));
+    assert_eq!(row_text(&buf, area, 1), "  ├─ @External: opencode:gpt-5");
+    assert_eq!(row_text(&buf, area, 2), "  ├─ @MCP: codegraph");
+    assert_eq!(row_text(&buf, area, 3), "  ├─ @Subagents: explorer");
+    assert_eq!(row_text(&buf, area, 4), "  └─ @File: src/main.rs");
 }
 
 #[test]
@@ -538,7 +618,7 @@ fn user_message_with_only_at_reference_keeps_raw_at_text_instead_of_generic_plac
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
 
     assert_eq!(row_text(&buf, area, 0), "> @src/main.rs");
-    assert_eq!(row_text(&buf, area, 1), "  └─ File: src/main.rs");
+    assert_eq!(row_text(&buf, area, 1), "  └─ @File: src/main.rs");
 }
 
 #[test]
@@ -568,5 +648,5 @@ fn user_message_preserves_first_line_indentation_and_at_references() {
     assert_eq!(row_text(&buf, area, 0), ">     fn main() {");
     assert_eq!(row_text(&buf, area, 1), "          check(@src/main.rs);");
     assert_eq!(row_text(&buf, area, 2), "      }");
-    assert_eq!(row_text(&buf, area, 3), "  └─ File: src/main.rs");
+    assert_eq!(row_text(&buf, area, 3), "  └─ @File: src/main.rs");
 }
