@@ -569,6 +569,8 @@ pub fn on_report_batch_committed(
             .join("\n\n")
     );
     target.lx.chat.turn_started_at_ms = Some(committed.created_at_ms);
+    target.lx.chat.turn_elapsed_ms = None;
+    target.lx.chat.reset_loading_display();
     target.lx.chat.revision = u64::try_from(committed.revision).unwrap_or(0);
     target.lx.chat.messages.push(ChatMessageView {
         id: committed.user_message_id.clone(),

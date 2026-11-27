@@ -201,6 +201,7 @@ pub fn on_openclaw_history_loaded(
         target.lx.openclaw.phase_status = None;
         target.lx.chat.turn_started_at_ms = None;
         target.lx.chat.turn_elapsed_ms = None;
+        target.lx.chat.reset_loading_display();
         target.lx.chat.stop_armed_at = None;
         target.lx.chat.main_stopped = false;
     } else if let Some(ref m) = page.model {

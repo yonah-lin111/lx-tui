@@ -446,6 +446,8 @@ pub fn on_turn_committed(
     target.lx.chat.session_id = Some(committed.session_id.clone());
     target.lx.chat.pending_lazy_load = false;
     target.lx.chat.turn_started_at_ms = Some(committed.created_at_ms);
+    target.lx.chat.turn_elapsed_ms = None;
+    target.lx.chat.reset_loading_display();
     target.lx.chat.main_stopped = false;
     target.lx.chat.clear_retry();
     // 本轮模型展示名：发送时冻结的选择（设置页缺失时回退 provider/model）。
@@ -699,6 +701,7 @@ pub fn on_stream_finished(
         .unwrap_or_default();
     // 视图先行进入终态（DB ack 后确认；失败时保留内存 partial）。
     target.lx.chat.stop_armed_at = None;
+    target.lx.chat.reset_loading_display();
     let duration_ms = target
         .lx
         .chat

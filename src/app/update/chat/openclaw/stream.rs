@@ -482,6 +482,7 @@ pub(super) fn on_chat_terminal(
                 .take()
                 .map(|started| crate::db::now_ms().saturating_sub(started).max(0));
             target.lx.chat.turn_elapsed_ms = None;
+            target.lx.chat.reset_loading_display();
             if let Some(aid) = assistant_id
                 && let Some(msg) = target.lx.chat.messages.iter_mut().find(|m| m.id == aid)
             {

@@ -333,10 +333,8 @@ fn answer_with_store(
         if let Some(run) = pane.lx.agents.by_session_mut(&key.session) {
             run.started_at_ms = run.started_at_ms.saturating_add(wait_i64);
         }
-    } else if pane.lx.chat.session_id.as_deref() == Some(key.session.as_str())
-        && let Some(started) = pane.lx.chat.turn_started_at_ms.as_mut()
-    {
-        *started = started.saturating_add(wait_i64);
+    } else if pane.lx.chat.session_id.as_deref() == Some(key.session.as_str()) {
+        pane.lx.chat.compensate_turn_clock(wait_i64);
     }
     let target_session = rule_session.or_else(|| pane.lx.chat.session_id.clone());
     let same_main_session =
@@ -424,10 +422,8 @@ pub(crate) fn cancel(state: &mut AppState, streams: &mut ChatStreams, key: &Requ
     if cancelled_wait_i64 > 0 {
         if let Some(run) = pane.lx.agents.by_session_mut(&key.session) {
             run.started_at_ms = run.started_at_ms.saturating_add(cancelled_wait_i64);
-        } else if pane.lx.chat.session_id.as_deref() == Some(key.session.as_str())
-            && let Some(started) = pane.lx.chat.turn_started_at_ms.as_mut()
-        {
-            *started = started.saturating_add(cancelled_wait_i64);
+        } else if pane.lx.chat.session_id.as_deref() == Some(key.session.as_str()) {
+            pane.lx.chat.compensate_turn_clock(cancelled_wait_i64);
         }
     }
     let before = pane.lx.approvals.len();

@@ -202,6 +202,7 @@ pub(crate) fn deliver(
         .set_message_time(&committed.assistant_message_id, committed.created_at_ms);
     target.lx.chat.turn_started_at_ms = Some(committed.created_at_ms);
     target.lx.chat.turn_elapsed_ms = Some(0);
+    target.lx.chat.reset_loading_display();
     target.lx.chat.stop_armed_at = None;
     target.lx.chat.main_stopped = false;
     target.lx.chat.follow_bottom = true;
@@ -471,6 +472,7 @@ fn apply_steer_segment(
     chat.set_message_time(&committed.assistant_message_id, committed.created_at_ms);
     chat.turn_started_at_ms = Some(committed.created_at_ms);
     chat.turn_elapsed_ms = Some(0);
+    chat.reset_loading_display();
     chat.stop_armed_at = None;
     chat.main_stopped = false;
     chat.follow_bottom = true;

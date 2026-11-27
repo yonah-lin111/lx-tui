@@ -189,10 +189,14 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
             && !btw_running
             && !detail_animating
         {
+            if target.lx.chat.loading_display.is_active() {
+                target.lx.chat.reset_loading_display();
+            }
             continue;
         }
         // ask 等待用户作答：主会话本轮耗时与扫描帧冻结，子 agent 与外部 ACP agent 动画不受影响。
         let paused = target.lx.ask.is_some();
+        let now_ms = crate::db::now_ms();
         let mut advanced = false;
         // 压缩耗时：摘要请求没有任何流式输出，这一行只有计时能证明它还在跑。
         if compacting {
@@ -200,11 +204,11 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
                 .lx
                 .compact
                 .started_at_ms
-                .map(|started| crate::db::now_ms().saturating_sub(started).max(0));
+                .map(|started| now_ms.saturating_sub(started).max(0));
             advanced = true;
         }
         if detail_animating {
-            target.lx.tick_detail_compacting(crate::db::now_ms());
+            target.lx.tick_detail_compacting(now_ms);
             advanced = true;
         }
         if streaming {
@@ -224,7 +228,19 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
                     .lx
                     .chat
                     .turn_started_at_ms
-                    .map(|started| crate::db::now_ms().saturating_sub(started).max(0));
+                    .map(|started| now_ms.saturating_sub(started).max(0));
+                advanced = true;
+            }
+        }
+        if !paused && (streaming || agents_running || external_running) {
+            let external_count = target.lx.external_agents.running_count();
+            let sample_tokens = target.lx.chat.status.streaming;
+            if target.lx.chat.tick_loading_display(
+                now_ms,
+                agents_running,
+                external_count,
+                sample_tokens,
+            ) {
                 advanced = true;
             }
         }
@@ -236,6 +252,7 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
                 for run in &mut target.lx.agents.runs {
                     if run.is_running() {
                         run.chat.loading_frame = frame;
+                        run.chat.tick_loading_display(now_ms, false, 0, false);
                     }
                 }
             }
@@ -252,6 +269,11 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
         // BTW 的帧独立推进：主轮次空闲时工具卡片/loading 扫描仍要动。
         if btw_running {
             target.lx.btw.advance_loading_frames();
+            if let Some(thread) = target.lx.btw.active_thread_mut()
+                && thread.is_loading()
+            {
+                thread.chat.tick_loading_display(now_ms, false, 0, false);
+            }
             advanced = true;
         }
         changed |= advanced;
