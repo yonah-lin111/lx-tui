@@ -147,7 +147,7 @@ fn loading_visible(lx: &Lx) -> bool {
     if lx.ask.is_some() || lx.task.is_some() {
         return false;
     }
-    if lx.compact.is_running() {
+    if lx.compact.is_running() || lx.web_report.is_some() {
         return true;
     }
     if lx.external_agents.running_count() > 0 {
@@ -220,6 +220,8 @@ fn jump_rect(bar: Rect) -> Option<Rect> {
 enum ActivityLabel<'a> {
     /// `/compact` 正在执行：摘要请求没有流式输出，优先级最高（此时聊天必然空闲）。
     Compacting,
+    /// AI Web `/report` 正在生成一次性报告。
+    WebReporting,
     /// 当前流式请求正在退避重试（优先级高于 Todo/Thinking/Working）。
     Reconnecting(String),
     /// 当前计划里第一个 `in_progress` 步骤的（已净化的）原文。
@@ -245,6 +247,7 @@ impl ActivityLabel<'_> {
     fn text(&self) -> String {
         match self {
             Self::Compacting => text::chat::COMPACTING_LABEL.to_string(),
+            Self::WebReporting => text::detail::LX_REPORT_GENERATING.to_string(),
             Self::Reconnecting(label) => label.clone(),
             Self::Todo(todo) => (*todo).to_string(),
             Self::Thinking => text::chat::THINKING_LABEL.to_string(),
@@ -272,6 +275,9 @@ impl ActivityLabel<'_> {
 fn activity_label<'a>(lx: &'a Lx, plan_text: Option<&'a str>) -> ActivityLabel<'a> {
     if lx.compact.is_running() {
         return ActivityLabel::Compacting;
+    }
+    if lx.web_report.is_some() {
+        return ActivityLabel::WebReporting;
     }
     activity_label_from_chat(
         &lx.chat,
@@ -393,6 +399,8 @@ pub(super) fn draw(grid: &mut Grid, bar: Option<Rect>, lx: &Lx) {
         // 输出 token 都是上一轮的陈旧值，必须整段不显示（`None`）。
         let stats = if lx.compact.is_running() {
             text::chat::stream_stats_label(lx.compact.elapsed_ms, None)
+        } else if let Some(report) = lx.web_report.as_ref() {
+            text::chat::stream_stats_label(report.elapsed_ms, None)
         } else if lx.chat.status.streaming {
             text::chat::stream_stats_label(
                 lx.chat.turn_elapsed_ms,
@@ -402,8 +410,9 @@ pub(super) fn draw(grid: &mut Grid, bar: Option<Rect>, lx: &Lx) {
             // 主轮次 idle、只剩子 agent 在跑：上一轮的耗时/token 不能冒充本轮等待。
             None
         };
-        // 压缩不能被 Esc 打断（关掉当前轮次也一样）：待命提示只在真正的流中出现。
-        let stop_armed = !lx.compact.is_running() && lx.chat.stop_armed_at.is_some();
+        // 压缩与 Web 报告生成不能被 Esc 打断：待命提示只在真正的流中出现。
+        let stop_armed =
+            !lx.compact.is_running() && lx.web_report.is_none() && lx.chat.stop_armed_at.is_some();
         Some(draw_loading(
             grid,
             bar,

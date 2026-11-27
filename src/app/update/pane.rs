@@ -415,6 +415,7 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                     // 停止 / 报告 / 排队面板 Esc：只关面板，不清输入框。
                     super::super::state::SlashPanel::Stop(_)
                     | super::super::state::SlashPanel::Report(_)
+                    | super::super::state::SlashPanel::WebReport(_)
                     | super::super::state::SlashPanel::OpenClawQueue(_) => {
                         lx.slash = None;
                     }
@@ -489,8 +490,13 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 super::chat::openclaw::remove_queued_at(state, pane_id, idx);
                 return;
             }
-            // 排队浮层仅接受导航/Enter/Esc/Delete，不向输入框写过滤字符。
-            _ if matches!(slash, super::super::state::SlashPanel::OpenClawQueue(_)) => {
+            // 排队浮层与 Web `/report` 目标面板仅接受导航/Enter/Esc，不向输入框写过滤字符。
+            _ if matches!(
+                slash,
+                super::super::state::SlashPanel::OpenClawQueue(_)
+                    | super::super::state::SlashPanel::WebReport(_)
+            ) =>
+            {
                 return;
             }
             // `/model`、`/resume`、`/mcp` 二级面板：其余编辑键与选区键放行，编辑后重算过滤

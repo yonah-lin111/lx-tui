@@ -180,6 +180,7 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
             || target.lx.chat.request.is_busy()
             || target.lx.chat.has_running_shell();
         let compacting = target.lx.compact.is_running();
+        let web_reporting = target.lx.web_report.is_some();
         let recapping = target.lx.recap.pending.is_some();
         // 仍有子 agent 在跑：推进同一套 loading 帧（Agents 详情动画与等待行）。
         let agents_running = target.lx.agents.runs.iter().any(|run| run.is_running());
@@ -197,6 +198,7 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
                 .is_some_and(|thread| thread.is_loading() || !thread.loaded);
         if !streaming
             && !compacting
+            && !web_reporting
             && !recapping
             && !agents_running
             && !external_running
@@ -236,6 +238,10 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
                 .map(|started| now_ms.saturating_sub(started).max(0));
             advanced = true;
         }
+        if let Some(report) = target.lx.web_report.as_mut() {
+            report.elapsed_ms = Some(now_ms.saturating_sub(report.started_at_ms).max(0));
+            advanced = true;
+        }
         if detail_animating {
             target.lx.tick_detail_compacting(now_ms);
             advanced = true;
@@ -273,8 +279,9 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
                 advanced = true;
             }
         }
-        // 扫描帧两种场景共用；ask 暂停期间只有压缩、总结、子 agent 或外部 ACP agent 在跑才继续推进。
-        if !paused || compacting || recapping || agents_running || external_running {
+        // 扫描帧两种场景共用；ask 暂停期间只有压缩、Web 报告、总结、子 agent 或外部 ACP agent 在跑才继续推进。
+        if !paused || compacting || web_reporting || recapping || agents_running || external_running
+        {
             target.lx.chat.loading_frame = target.lx.chat.loading_frame.wrapping_add(1);
             if agents_running {
                 let frame = target.lx.chat.loading_frame;

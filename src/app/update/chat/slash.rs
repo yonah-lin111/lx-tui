@@ -264,8 +264,8 @@ pub fn apply_slash_enter(state: &mut AppState, pane: PaneId) -> bool {
         SlashPanel::Stop(_) => super::stop::apply_enter(state, pane),
         // 报告面板只出现在详情 composer，由 composer 路由接管。
         SlashPanel::Report(_) => false,
-        // Web `/report` 目标选择面板（T7 完整接线）。
-        SlashPanel::WebReport(_) => false,
+        // Web `/report` 目标选择面板：确认后生成纯内存报告并在完成后切目标入口。
+        SlashPanel::WebReport(_) => super::web_report::apply_enter(state, pane),
         // `/mcp` 面板：Enter 原地切换当前高亮项启用/禁用或触发失败重连（保持面板打开）。
         SlashPanel::Mcp(_) => super::mcp::toggle_mcp_entry(state, pane),
         SlashPanel::OpenClawAgent(panel) => {

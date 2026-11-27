@@ -135,7 +135,11 @@ pub fn handle_event(state: &mut AppState, event: AiWebEvent) -> bool {
             );
             true
         }
-        AiWebEvent::ReportFinished { .. } => false,
+        AiWebEvent::ReportFinished {
+            pane,
+            operation_id,
+            result,
+        } => crate::app::update::on_web_report_finished(state, pane, &operation_id, result),
     }
 }
 

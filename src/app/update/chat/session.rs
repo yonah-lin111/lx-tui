@@ -92,6 +92,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
             .as_deref()
             .is_some_and(super::web::is_ai_web_session);
     let ai_web_site = target.lx.ai_web_site;
+    target.lx.web_report = None;
     target.lx.ai_web_edit_user_index = None;
     target.lx.ai_web_edit_cloud_files.clear();
     target.lx.chat.reset_session_view();

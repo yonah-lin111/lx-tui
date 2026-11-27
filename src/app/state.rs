@@ -876,6 +876,7 @@ impl AppState {
                     && (target.lx.chat.status.streaming
                         || target.lx.chat.has_running_shell()
                         || target.lx.compact.is_running()
+                        || target.lx.web_report.is_some()
                         || target.lx.recap.pending.is_some()
                         // 详情会话（子 agent / BTW 线程）的手动压缩同样是静默等待，
                         // 必须驱动计时与呼吸帧，否则界面整段冻结。

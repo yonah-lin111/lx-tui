@@ -53,6 +53,7 @@ pub mod user_shell;
 mod view;
 mod viewport;
 pub mod web;
+pub mod web_report;
 
 pub use approval::{
     apply_input as apply_approval_input, hover_approval as hover_lx_approval,
@@ -195,6 +196,7 @@ pub use web::{
     on_ai_web_session_bound, on_ai_web_session_loaded, rewind_ai_web,
     trigger_ai_web_original_image_download, try_send_ai_web,
 };
+pub use web_report::on_web_report_finished;
 
 /// 尝试发送：校验 Native 入口、非空草稿、请求空闲与有效模型后冻结快照并入队效应。
 ///
