@@ -60,6 +60,12 @@ pub enum AiWebEvent {
     },
     /// 后台会话动作失败提示。
     ActionFailed { pane: PaneId, message: String },
+    /// AI Web `/report` 纯内存一次性总结完成（成功返回定型报告正文，失败返回原因）。
+    ReportFinished {
+        pane: PaneId,
+        operation_id: String,
+        result: Result<String, String>,
+    },
 }
 
 /// 处理 `AppEvent::AiWeb` 回投事件。
@@ -129,6 +135,7 @@ pub fn handle_event(state: &mut AppState, event: AiWebEvent) -> bool {
             );
             true
         }
+        AiWebEvent::ReportFinished { .. } => false,
     }
 }
 
@@ -137,6 +144,7 @@ pub fn is_ai_web_effect(state: &AppState, effect: &Effect) -> bool {
     match effect {
         Effect::StartAiWebStream { .. }
         | Effect::ResetAiWebSession { .. }
+        | Effect::GenerateWebReport { .. }
         | Effect::RevealInFileManager { .. }
         | Effect::DownloadAiWebOriginalImage { .. } => true,
         Effect::ListChatSessions { pane } => state
@@ -183,6 +191,23 @@ pub fn apply_effect(
             reset_session(site);
             true
         }
+        Effect::GenerateWebReport {
+            pane,
+            operation_id,
+            site,
+            session_title,
+            note,
+            transcript,
+        } => report::start(
+            state,
+            sender,
+            pane,
+            operation_id,
+            site,
+            session_title,
+            note,
+            transcript,
+        ),
         Effect::RevealInFileManager { path } => {
             tokio::task::spawn_blocking(move || {
                 if let Err(error) = crate::platform::reveal_in_file_manager(&path) {
@@ -906,6 +931,7 @@ fn failed(code: &str) -> StopReason {
     }
 }
 
+mod report;
 mod runner;
 pub(crate) use runner::{run_query, spawn_stream_listener};
 use runner::{spawn_action, spawn_stop_action, wait_pending_stop};

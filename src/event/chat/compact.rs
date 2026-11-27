@@ -174,41 +174,34 @@ pub(super) fn execute_compact(
     });
 }
 
-/// 后台：执行摘要请求并提交检查点。
-async fn run_compact(
-    persistence_path: Option<PathBuf>,
-    request: CompactRequest,
-    input: CompactInput,
+/// 共享一次性文本总结/报告流（不依赖 SQLite）：供 `/compact`、详情 `/report` 与 Web `/report` 共用。
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run_one_shot_text_stream(
+    transport: &str,
+    base_url: &str,
+    api_key: Option<&str>,
+    idle_timeout_ms: u64,
     chat_request: crate::chat::events::ChatRequest,
-) -> CompactOutcome {
-    // 摘要请求必须完整成功：任何增量丢弃、工具调用或非 Complete 都是失败。
+    stream_log: &crate::chat::client::StreamLog,
+    is_report: bool,
+) -> Result<String, String> {
+    // 摘要/报告请求必须完整成功：任何增量丢弃、工具调用或非 Complete 都是失败。
     //
-    // 这里没有 Esc 取消入口（`/compact` 只在空闲时发起、整段摘要是一锤子请求），
-    // 因此用「不可取消」通道。**必须同时持有 sender**：只留 receiver 会让
-    // `watch::Receiver::changed()` 立刻返回，请求在发出前就被当成用户取消
-    // （历史 bug：`summary request failed: cancelled`）。
+    // 这里没有 Esc 取消入口，因此用「不可取消」通道。**必须同时持有 sender**：只留 receiver
+    // 会让 `watch::Receiver::changed()` 立刻返回，请求在发出前就被当成用户取消。
     let (cancel_sender, cancel) = crate::chat::client::uncancellable();
-    let stream_log = crate::chat::client::StreamLog {
-        kind: if request.kind.is_report() {
-            "report"
-        } else {
-            "compact"
-        },
-        pane: Some(request.pane.raw()),
-        session_id: Some(request.session_id.clone()),
-        ..crate::chat::client::StreamLog::default()
-    };
-    let idle_timeout = std::time::Duration::from_millis(request.idle_timeout_ms);
+    let idle_timeout = std::time::Duration::from_millis(idle_timeout_ms);
     let total_timeout = idle_timeout
         .max(std::time::Duration::from_secs(300))
         .saturating_mul(2);
+    let what = if is_report { "report" } else { "summary" };
     let stream_fut = crate::chat::client::run_stream_with_log(
-        &request.transport,
-        &request.base_url,
-        Some(request.api_key.as_str()),
+        transport,
+        base_url,
+        api_key,
         idle_timeout,
         chat_request,
-        &stream_log,
+        stream_log,
         cancel,
         |_| {},
     );
@@ -219,32 +212,18 @@ async fn run_compact(
         _ = tokio::time::sleep(total_timeout) => {
             let _ = cancel_sender.send(true);
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), &mut stream_fut).await;
-            let what = if request.kind.is_report() {
-                "report"
-            } else {
-                "summary"
-            };
             tracing::warn!(
                 target: "lx::agent::request",
-                session = %request.session_id,
+                session = stream_log.session_id.as_deref().unwrap_or(""),
                 kind = stream_log.kind,
                 timeout_ms = total_timeout.as_millis() as u64,
-                "compact stream exceeded total timeout budget"
+                "one-shot stream exceeded total timeout budget"
             );
-            return CompactOutcome::Failed {
-                message: format!("{what} request failed: timeout"),
-            };
+            return Err(format!("{what} request failed: timeout"));
         }
     };
     if outcome.stop != crate::chat::events::StopReason::Complete {
-        let what = if request.kind.is_report() {
-            "report"
-        } else {
-            "summary"
-        };
-        return CompactOutcome::Failed {
-            message: format!("{what} request failed: {}", outcome.stop.as_str()),
-        };
+        return Err(format!("{what} request failed: {}", outcome.stop.as_str()));
     }
     // 只接受纯文本：出现工具调用说明请求形状被误读，直接失败（不执行任何调用）。
     let mut text = String::new();
@@ -259,41 +238,71 @@ async fn run_compact(
             crate::chat::events::ChatDelta::ToolInputStarted { .. }
             | crate::chat::events::ChatDelta::ToolInputDelta { .. }
             | crate::chat::events::ChatDelta::ToolInputEnded { .. } => {
-                let what = if request.kind.is_report() {
-                    "report"
-                } else {
-                    "summary"
-                };
-                return CompactOutcome::Failed {
-                    message: format!("{what} request returned tool calls"),
-                };
+                return Err(format!("{what} request returned tool calls"));
             }
             _ => {}
         }
     }
-    let summary = match if request.kind.is_report() {
-        compact::validate_report(&text)
+    if is_report {
+        compact::validate_report(&text).map_err(str::to_string)
     } else {
-        compact::validate_summary(&text)
-    } {
+        compact::validate_summary(&text).map_err(str::to_string)
+    }
+}
+
+/// 报告正文定型：拼装来源头 + 变更文件，再执行控制字符净化与 8 KiB 截断。
+pub(super) fn finalize_report_body(
+    header: &str,
+    summary: &str,
+    changed_paths: &[String],
+    changed_total: usize,
+) -> String {
+    let body =
+        crate::app::update::format_report_body(header, summary, changed_paths, changed_total);
+    let body = crate::chat::agent::sanitize_report_text(&body);
+    crate::chat::agent::truncate_report_body(&body)
+}
+
+/// 后台：执行摘要请求并提交检查点。
+async fn run_compact(
+    persistence_path: Option<PathBuf>,
+    request: CompactRequest,
+    input: CompactInput,
+    chat_request: crate::chat::events::ChatRequest,
+) -> CompactOutcome {
+    let stream_log = crate::chat::client::StreamLog {
+        kind: if request.kind.is_report() {
+            "report"
+        } else {
+            "compact"
+        },
+        pane: Some(request.pane.raw()),
+        session_id: Some(request.session_id.clone()),
+        ..crate::chat::client::StreamLog::default()
+    };
+    let summary = match run_one_shot_text_stream(
+        &request.transport,
+        &request.base_url,
+        Some(request.api_key.as_str()),
+        request.idle_timeout_ms,
+        chat_request,
+        &stream_log,
+        request.kind.is_report(),
+    )
+    .await
+    {
         Ok(summary) => summary,
-        Err(message) => {
-            return CompactOutcome::Failed {
-                message: message.to_string(),
-            };
-        }
+        Err(message) => return CompactOutcome::Failed { message },
     };
     // 报告正文在提交前定型：来源头与变更文件写进检查点，卡片、芯片与 Resend
     // 读取同一份文本；同时剥离控制字符并执行报告专用 8 KiB 上限。
     let summary = if request.kind.is_report() {
-        let body = crate::app::update::format_report_body(
+        finalize_report_body(
             request.report_header.as_deref().unwrap_or_default(),
             &summary,
             &request.report_changed_paths,
             request.report_changed_total,
-        );
-        let body = crate::chat::agent::sanitize_report_text(&body);
-        crate::chat::agent::truncate_report_body(&body)
+        )
     } else {
         summary
     };

@@ -187,6 +187,15 @@ pub enum Effect {
     ResetAiWebSession {
         site: crate::app::state::lx::AiWebSite,
     },
+    /// AI Web `/report`：用本地 API 模型对纯内存对话转写执行一次性报告总结。
+    GenerateWebReport {
+        pane: crate::tiling::PaneId,
+        operation_id: String,
+        site: crate::app::state::lx::AiWebSite,
+        session_title: Option<String>,
+        note: String,
+        transcript: crate::chat::compact::WebReportTranscript,
+    },
     /// `/new` 时从磁盘全量重读最新配置（对齐 Codex `prepare_fresh_session`：
     /// `ai.json` / `connect.json` / `subagents.json` / `sandbox.json` / `settings.json` /
     /// `skills.json` / `mcp.json`），让跨进程修改的设置在新建会话立即生效。

@@ -187,3 +187,47 @@ fn all_web_drivers_ensure_idle_before_submit() {
     );
     assert!(grok_src.contains("await ensureGrokIdle()"));
 }
+
+#[tokio::test]
+async fn web_report_without_local_model_emits_no_model_error() {
+    use crate::app::effects::Effect;
+    use crate::app::state::{AiWebSite, AppState};
+    use crate::chat::compact::WebReportTranscript;
+    use crate::event::AppEvent;
+
+    let mut state = AppState::demo();
+    state.models = crate::app::state::ModelsSnapshot::default();
+    let pane = state.active_pane_ids()[0];
+    let mut streams = crate::event::chat::ChatStreams::default();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    let effect = Effect::GenerateWebReport {
+        pane,
+        operation_id: "web-report-1".into(),
+        site: AiWebSite::Deepseek,
+        session_title: Some("News".into()),
+        note: String::new(),
+        transcript: WebReportTranscript {
+            transcript: "User:\nhi\n\nAssistant:\nhello\n\n".into(),
+            start_sequence: 0,
+            end_sequence: 1,
+            message_count: 2,
+            omitted_turns: 0,
+        },
+    };
+    assert!(super::is_ai_web_effect(&state, &effect));
+    assert!(super::apply_effect(&mut state, &mut streams, &tx, effect));
+
+    match rx.recv().await {
+        Some(AppEvent::AiWeb(super::AiWebEvent::ReportFinished {
+            pane: got_pane,
+            operation_id,
+            result: Err(message),
+        })) => {
+            assert_eq!(got_pane, pane);
+            assert_eq!(operation_id, "web-report-1");
+            assert_eq!(message, crate::ui::text::LX_CHAT_NO_MODEL);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+}
