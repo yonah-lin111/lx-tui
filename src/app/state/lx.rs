@@ -123,7 +123,7 @@ impl LxEntry {
         LxEntry::AiWeb,
     ];
 
-    /// 首页 `Tab` / `→` 循环切换到下一个模式（`Native → Hybrid → Automation → AiWeb → Native`）。
+    /// 首页 `→` 循环切换到下一个模式（`Native → Hybrid → Automation → AiWeb → Native`）。
     pub const fn next(self) -> Self {
         match self {
             Self::Native => Self::Hybrid,
@@ -179,10 +179,15 @@ pub struct StartupCounts {
 /// lx 页交互状态：选中入口、多行输入缓冲与 markdown 块命令面板；每个 lx 窗格各持一份。
 #[derive(Debug)]
 pub struct Lx {
-    /// 当前选中入口；首页可由鼠标或 `Tab` 切换，`/resume` 按会话模式自动切换，重启复位为 Native。
+    /// 当前选中入口；首页可由鼠标或空输入 `←`/`→` 切换，`/resume` 按会话模式自动切换，重启复位为 Native。
     pub entry: LxEntry,
     /// AI Web 入口当前选中的目标站点。
     pub ai_web_site: AiWebSite,
+    /// 欢迎页选中 `Web` 时，焦点是否位于二级站点行（`DeepSeek / Gemini / Grok`）。
+    ///
+    /// `false`（默认）：下划线在 `Web` 下方，`←`/`→` 切换一级入口；
+    /// `true`：`Web` 下划线消失、下划线落在当前站点下方，`←`/`→` 切换站点。
+    pub ai_web_site_focus: bool,
     /// AI Web 各站点的模型与思考等级配置（纯内存态，不写库）。
     pub ai_web_config: AiWebConfig,
     /// AI Web 撤回（`/rewind`）后待下一轮在网页端原地编辑的用户消息下标（0 基）。
@@ -380,6 +385,7 @@ impl Lx {
         Self {
             entry: LxEntry::Native,
             ai_web_site: AiWebSite::Deepseek,
+            ai_web_site_focus: false,
             ai_web_config: AiWebConfig::default(),
             ai_web_edit_user_index: None,
             ai_web_edit_cloud_files: Vec::new(),

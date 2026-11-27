@@ -542,7 +542,9 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 apply_editor_edit(&mut target.lx, command);
             }
         }
-        // 首页空输入框无任何浮层面板时，`←`/`→` 双向首尾循环切换 4 个 Agent 入口。
+        // 首页空输入框无任何浮层面板时，`←`/`→` 按当前焦点层循环切换：
+        // - `Web` 二级态（`ai_web_site_focus == true`）：循环切换 `DeepSeek / Gemini / Grok`；
+        // - 一级态：双向首尾循环切换 4 个 Agent 入口。
         LxInput::Left | LxInput::Right
             if !panel_open
                 && lx.is_home()
@@ -555,12 +557,21 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 && lx.chat.pending_shells.is_empty()
                 && !lx.chat.has_running_shell() =>
         {
-            let next = if command == LxInput::Left {
-                lx.entry.prev()
+            if lx.entry == super::super::state::LxEntry::AiWeb && lx.ai_web_site_focus {
+                let next_site = if command == LxInput::Left {
+                    lx.ai_web_site.prev()
+                } else {
+                    lx.ai_web_site.next()
+                };
+                entry::set_ai_web_site(state, pane_id, next_site);
             } else {
-                lx.entry.next()
-            };
-            entry::set_lx_entry(state, pane_id, next);
+                let next = if command == LxInput::Left {
+                    lx.entry.prev()
+                } else {
+                    lx.entry.next()
+                };
+                entry::set_lx_entry(state, pane_id, next);
+            }
         }
         // 纯文本编辑（ask 面板的编辑态复用同一套逻辑）；未改写的命令落到下面专用分支。
         _ if apply_editor_edit(lx, command) => {
@@ -570,9 +581,16 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         LxInput::Enter => {
             super::chat::try_send(state, pane_id);
         }
-        // 无面板：先清理展开芯片选区或收起全部展开芯片；再判空 Shell 退出或停止待命。
+        // 无面板：先清理展开芯片选区或收起全部展开芯片；再退回 Web 一级态；再判空 Shell 退出或停止待命。
         LxInput::Escape => {
             if lx.clear_preview_selection() || lx.clear_expanded_pastes() {
+                return;
+            }
+            if lx.is_home()
+                && lx.entry == super::super::state::LxEntry::AiWeb
+                && lx.ai_web_site_focus
+            {
+                lx.ai_web_site_focus = false;
                 return;
             }
             let idle_shell = state.pane_anywhere(pane_id).is_some_and(|target| {
@@ -626,17 +644,19 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             super::chat::refresh_lx_status(state, pane_id);
         }
         LxInput::Tab => {
-            let next_entry = state
-                .pane_anywhere(pane_id)
-                .filter(|target| {
-                    !target.lx.shell_mode()
-                        && target.lx.is_home()
-                        && !target.lx.mention_visible()
-                        && !target.lx.chat.request.is_busy()
-                })
-                .map(|target| target.lx.entry.next());
-            if let Some(next) = next_entry {
-                entry::set_lx_entry(state, pane_id, next);
+            let home_nav_ready = !panel_open
+                && lx.is_home()
+                && !lx.shell_mode()
+                && !lx.mention_visible()
+                && !lx.refer_active()
+                && lx.slash.is_none()
+                && !lx.chat.request.is_busy()
+                && lx.chat.pending_shells.is_empty()
+                && !lx.chat.has_running_shell();
+            if home_nav_ready {
+                if lx.entry == super::super::state::LxEntry::AiWeb {
+                    lx.ai_web_site_focus = !lx.ai_web_site_focus;
+                }
             } else {
                 super::chat::queue_shell(state, pane_id);
             }

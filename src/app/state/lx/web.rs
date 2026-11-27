@@ -30,6 +30,24 @@ impl AiWebSite {
     /// 全部 AI Web 站点的显示顺序。
     pub const ALL: [AiWebSite; 3] = [AiWebSite::Deepseek, AiWebSite::Gemini, AiWebSite::Grok];
 
+    /// 二级焦点下 `→` 循环切换站点（`DeepSeek → Gemini → Grok → DeepSeek`）。
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Deepseek => Self::Gemini,
+            Self::Gemini => Self::Grok,
+            Self::Grok => Self::Deepseek,
+        }
+    }
+
+    /// 二级焦点下 `←` 循环切换站点（`DeepSeek → Grok → Gemini → DeepSeek`）。
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::Deepseek => Self::Grok,
+            Self::Gemini => Self::Deepseek,
+            Self::Grok => Self::Gemini,
+        }
+    }
+
     /// 该站点关联云端真实会话时的本地 ID 前缀。
     pub fn remote_session_prefix(self) -> &'static str {
         match self {

@@ -85,6 +85,8 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
             }
         }
         pane.lx.entry = entry;
+        // 点击或切到任何一级入口（含重复点击 `Web`）均回到一级下划线态。
+        pane.lx.ai_web_site_focus = false;
         if !entry.is_hybrid() {
             if pane.lx.mention_tab() == crate::app::prompt::MentionTab::External {
                 pane.lx

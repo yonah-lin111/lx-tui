@@ -224,6 +224,7 @@ pub fn try_send_ai_web(
     let assistant_id = format!("{session_id}-a-{generation}");
     let now_ms = crate::db::now_ms();
     target.lx.web_report = None;
+    target.lx.ai_web_site_focus = false;
     target.lx.chat.messages.push(ChatMessageView {
         sequence: base_seq + 1,
         id: user_id.clone(),
@@ -641,6 +642,7 @@ pub fn on_ai_web_session_loaded(
     target.lx.recap.reset();
     target.lx.clear_rewind();
     target.lx.web_report = None;
+    target.lx.ai_web_site_focus = false;
     target.lx.ai_web_edit_user_index = None;
     target.lx.ai_web_edit_cloud_files.clear();
     target.lx.chat.session_id = Some(session_id.clone());

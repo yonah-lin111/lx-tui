@@ -1169,28 +1169,78 @@ fn external_list_shortcuts_filter_search_and_ignore_shift_enter() {
 }
 
 #[test]
-fn home_tab_cycles_all_four_entries_and_stops_once_chat_started() {
+fn home_tab_does_not_switch_primary_entries_and_toggles_web_site_focus() {
+    use crate::app::state::AiWebSite;
+
     let mut state = ready_state("");
     let pane = state.active_tab().layout.focus();
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
 
-    // lx 首页按 Tab 依次循环切换 4 个模式。
-    apply_lx_input(&mut state, LxInput::Tab);
-    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Hybrid);
-    apply_lx_input(&mut state, LxInput::Tab);
+    // Native / Hybrid / Automation 首页按 Tab 不再切换一级 Agent。
+    for entry in [LxEntry::Native, LxEntry::Hybrid, LxEntry::Automation] {
+        set_lx_entry(&mut state, pane, entry);
+        apply_lx_input(&mut state, LxInput::Tab);
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert_eq!(lx.entry, entry, "非 Web 首页按 Tab 不得切换一级入口");
+        assert!(!lx.ai_web_site_focus);
+    }
+
+    // 切到 Web 首页：默认一级态（ai_web_site_focus == false），按 Tab 切到二级站点行。
+    set_lx_entry(&mut state, pane, LxEntry::AiWeb);
+    assert!(!state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
     assert_eq!(
-        state.pane_anywhere(pane).unwrap().lx.entry,
-        LxEntry::Automation
+        state.pane_anywhere(pane).unwrap().lx.ai_web_site,
+        AiWebSite::Deepseek
     );
+
     apply_lx_input(&mut state, LxInput::Tab);
+    assert!(state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::AiWeb);
+
+    // 二级态下空输入框 ←/→ 循环切换 DeepSeek ↔ Gemini ↔ Grok，且保持二级态。
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.ai_web_site,
+        AiWebSite::Gemini
+    );
+    assert!(state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.ai_web_site,
+        AiWebSite::Grok
+    );
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.ai_web_site,
+        AiWebSite::Deepseek
+    );
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.ai_web_site,
+        AiWebSite::Grok
+    );
+
+    // 再按 Tab 回到一级态，此时 → 切回一级入口（Native）。
     apply_lx_input(&mut state, LxInput::Tab);
+    assert!(!state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    apply_lx_input(&mut state, LxInput::Right);
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
 
-    // 绑定会话离开首页后，Tab 不再切换入口模式。
-    state.pane_mut_anywhere(pane).unwrap().lx.chat.session_id = Some("sess-bound".into());
+    // Esc 也能从二级态退回一级态；重复点击一级 Web 也退回一级态。
+    set_lx_entry(&mut state, pane, LxEntry::AiWeb);
     apply_lx_input(&mut state, LxInput::Tab);
-    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    assert!(state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    apply_lx_input(&mut state, LxInput::Escape);
+    assert!(!state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert!(state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    set_lx_entry(&mut state, pane, LxEntry::AiWeb);
+    assert!(!state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+
+    // 绑定会话离开首页后，Tab 不再切换二级焦点。
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.session_id = Some("ai-web-ds-1".into());
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert!(!state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
 }
 
 #[test]

@@ -349,6 +349,11 @@ pub(super) fn handle_lx_pane_mouse_down_left(
     update::clear_selection(state);
     if let Some(site) = site {
         update::set_ai_web_site(state, pane, site);
+        if let Some(target) = state.pane_mut_anywhere(pane)
+            && target.lx.entry == crate::app::state::LxEntry::AiWeb
+        {
+            target.lx.ai_web_site_focus = true;
+        }
         update::clear_lx_selection(state);
     } else if let Some(entry) = entry {
         update::set_lx_entry(state, pane, entry);
