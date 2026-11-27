@@ -15,7 +15,10 @@ pub use composer::{DetailCommand, DetailContext};
 use history::format_date;
 pub use history::{ForkEntry, ForkPanel, HistoryEntry, HistoryPanel};
 pub use openclaw::{AUTOMATION_COMMANDS, openclaw_command_entries};
-pub use parse::{active_argument_hint, parse_btw_command, parse_rename_command, slash_trigger};
+pub use parse::{
+    active_argument_hint, active_argument_hint_for, parse_btw_command, parse_rename_command,
+    parse_report_command, slash_trigger,
+};
 pub(crate) use parse::{alias_prefix_score, command_score};
 pub use permission::{PermissionPicker, permission_candidates};
 
@@ -126,6 +129,8 @@ pub enum SlashCommand {
     Tasks,
     /// `/stop`：中止当前 OpenClaw 运行。
     Stop,
+    /// `/report [note]`：AI Web 总结当前对话并投递到 Native / Hybrid。
+    Report,
     /// `/exit`（别名 `/quit`）：退出独立 `lx` 窗口回到 shell。
     Exit,
 }
@@ -149,6 +154,17 @@ impl SlashCommand {
         SlashCommand::Exit,
     ];
 
+    /// AI Web 开放命令（固定顺序）。
+    pub const AI_WEB_ALL: [SlashCommand; 7] = [
+        SlashCommand::Model,
+        SlashCommand::Resume,
+        SlashCommand::New,
+        SlashCommand::Rewind,
+        SlashCommand::Rename,
+        SlashCommand::Report,
+        SlashCommand::Exit,
+    ];
+
     /// 命令名（不含 `/`）。
     pub fn name(self) -> &'static str {
         match self {
@@ -169,6 +185,7 @@ impl SlashCommand {
             Self::Reset => "reset",
             Self::Tasks => "tasks",
             Self::Stop => "stop",
+            Self::Report => "report",
             Self::Exit => "exit",
         }
     }
@@ -193,6 +210,7 @@ impl SlashCommand {
             Self::Reset => &[],
             Self::Tasks => &["cron"],
             Self::Stop => &[],
+            Self::Report => &[],
             Self::Exit => &["quit"],
         }
     }
@@ -217,6 +235,7 @@ impl SlashCommand {
             Self::Reset => "/reset",
             Self::Tasks => "/tasks",
             Self::Stop => "/stop",
+            Self::Report => "/report",
             Self::Exit => "/exit",
         }
     }
@@ -241,6 +260,7 @@ impl SlashCommand {
             Self::Reset => crate::ui::text::LX_RESET_COMMAND_DESC,
             Self::Tasks => crate::ui::text::LX_TASKS_COMMAND_DESC,
             Self::Stop => crate::ui::text::LX_STOP_COMMAND_DESC,
+            Self::Report => crate::ui::text::detail::LX_WEB_REPORT_COMMAND_DESC,
             Self::Exit => crate::ui::text::LX_EXIT_COMMAND_DESC,
         }
     }
@@ -255,6 +275,7 @@ impl SlashCommand {
         match self {
             Self::Rename => Some("/rename "),
             Self::Btw => Some("/btw "),
+            Self::Report => Some("/report "),
             _ => None,
         }
     }
@@ -264,6 +285,7 @@ impl SlashCommand {
         match self {
             Self::Rename => Some(crate::ui::text::LX_RENAME_ARG_HINT),
             Self::Btw => Some(crate::ui::text::LX_BTW_ARG_HINT),
+            Self::Report => Some(crate::ui::text::detail::LX_REPORT_ARG_HINT),
             _ => None,
         }
     }
@@ -504,6 +526,8 @@ pub enum SlashPanel {
     Stop(Box<crate::app::state::lx::stop::StopPanel>),
     /// 详情 composer `/report` 的重发/重新生成面板。
     Report(Box<crate::app::state::lx::report::ReportPanel>),
+    /// AI Web `/report` 的目标 Agent 选择面板（Native / Hybrid / Cancel）。
+    WebReport(Box<crate::app::state::lx::report::WebReportPanel>),
     /// `/mcp` 窗格级 MCP 管理面板。
     Mcp(Box<crate::app::state::lx::mcp::McpPanel>),
     /// `/permission` 沙箱模式选择。
@@ -530,23 +554,12 @@ impl SlashPanel {
             .collect()
     }
 
-    /// 按 lx 入口裁剪命令候选：AI Web 开放 `/model`、`/new`、`/resume`、`/rewind`、`/rename`；
+    /// 按 lx 入口裁剪命令候选：AI Web 开放 `/model`、`/resume`、`/new`、`/rewind`、`/rename`、`/report`、`/exit`；
     /// Automation 开放 OpenClaw TUI 交互命令集合。
     pub fn command_entries_for(entry: super::LxEntry, query: &str) -> Vec<SlashEntry> {
         if entry == super::LxEntry::AiWeb {
-            Self::commands_matching(query)
+            Self::commands_matching_in(&SlashCommand::AI_WEB_ALL, query)
                 .into_iter()
-                .filter(|command| {
-                    matches!(
-                        *command,
-                        SlashCommand::Model
-                            | SlashCommand::New
-                            | SlashCommand::Resume
-                            | SlashCommand::Rewind
-                            | SlashCommand::Rename
-                            | SlashCommand::Exit
-                    )
-                })
                 .map(SlashEntry::Command)
                 .collect()
         } else if entry == super::LxEntry::Automation {
@@ -565,9 +578,14 @@ impl SlashPanel {
     }
 
     pub fn commands_matching(query: &str) -> Vec<SlashCommand> {
+        Self::commands_matching_in(&SlashCommand::ALL, query)
+    }
+
+    fn commands_matching_in(pool: &[SlashCommand], query: &str) -> Vec<SlashCommand> {
         let query = query.trim_start_matches('/').to_lowercase();
-        let mut scored: Vec<(u32, usize, SlashCommand)> = SlashCommand::ALL
-            .into_iter()
+        let mut scored: Vec<(u32, usize, SlashCommand)> = pool
+            .iter()
+            .copied()
             .enumerate()
             .filter_map(|(index, command)| {
                 let name_score = command_score(command.name(), &query);
@@ -600,6 +618,7 @@ impl SlashPanel {
             Self::Rewind(panel) => panel.len(),
             Self::Stop(panel) => panel.len(),
             Self::Report(panel) => panel.len(),
+            Self::WebReport(panel) => panel.len(),
             Self::Mcp(panel) => panel.filtered.len(),
             Self::Permission(picker) => picker.candidate_count(),
             Self::OpenClawAgent(panel) => panel.filtered.len(),
@@ -618,6 +637,7 @@ impl SlashPanel {
             Self::Rewind(panel) => panel.window,
             Self::Stop(panel) => panel.window,
             Self::Report(panel) => panel.window,
+            Self::WebReport(panel) => panel.window,
             Self::Mcp(panel) => panel.window,
             Self::Permission(picker) => picker.window,
             Self::OpenClawAgent(panel) => panel.window,
@@ -648,6 +668,7 @@ impl SlashPanel {
             Self::Rewind(_) => None,
             Self::Stop(_) => None,
             Self::Report(_) => None,
+            Self::WebReport(_) => None,
             Self::Mcp(_) => None,
             Self::Permission(picker) => picker.current_index(),
             Self::OpenClawAgent(panel) => panel.current_filtered_index(),
@@ -668,6 +689,7 @@ impl SlashPanel {
             Self::Rewind(panel) => panel.window = window,
             Self::Stop(panel) => panel.window = window,
             Self::Report(panel) => panel.window = window,
+            Self::WebReport(panel) => panel.window = window,
             Self::Mcp(panel) => panel.window = window,
             Self::Permission(picker) => picker.window = window,
             Self::OpenClawAgent(panel) => panel.sync_window(window),
@@ -693,6 +715,7 @@ impl SlashPanel {
         match self {
             Self::Stop(panel) => return panel.move_active(delta),
             Self::Report(panel) => return panel.move_active(delta),
+            Self::WebReport(panel) => return panel.move_active(delta),
             _ => {}
         }
         let mut window = self.window();
@@ -710,6 +733,7 @@ impl SlashPanel {
         match self {
             Self::Stop(panel) => return panel.set_active(index),
             Self::Report(panel) => return panel.set_active(index),
+            Self::WebReport(panel) => return panel.set_active(index),
             _ => {}
         }
         let mut window = self.window();

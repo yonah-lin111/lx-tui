@@ -87,7 +87,7 @@ pub use openclaw::{
 };
 pub use permission_switch::{LxPermissionSwitch, PermissionSwitchNoticeView};
 pub use recap::{LxRecap, MessageRecapView, RecapPending};
-pub use report::{ReportAction, ReportPanel};
+pub use report::{ReportAction, ReportPanel, WebReportPanel, WebReportTarget};
 pub use rewind::{
     LxRewind, RewindAction, RewindExecution, RewindNoticeView, RewindPanel, RewindScope,
     RewindTarget, RewindTargetKind, SnapshotState,
@@ -102,7 +102,7 @@ pub use task::{AgentFilter, ProcessEntry, TaskPage, TaskTab};
 pub use web::{
     AI_WEB_DEEPSEEK_SESSION_PREFIX, AI_WEB_GEMINI_SESSION_PREFIX, AI_WEB_GROK_SESSION_PREFIX,
     AI_WEB_SESSION_PREFIX, AiWebConfig, AiWebSite, DeepseekThinkingMode, GeminiThinkingLevel,
-    GeminiWebModel, GrokWebModel, ai_web_remote_session, is_ai_web_session,
+    GeminiWebModel, GrokWebModel, WebReportRunning, ai_web_remote_session, is_ai_web_session,
 };
 
 /// lx 页四个入口：原生 agent、混合 agent、自动化 agent、AI Web。
@@ -123,7 +123,7 @@ impl LxEntry {
         LxEntry::AiWeb,
     ];
 
-    /// 首页 `Tab` / `→` 循环切换到下一个模式（`Native → Hybrid → Automation → AiWeb → Native`）。
+    /// 首页 `→` 循环切换到下一个模式（`Native → Hybrid → Automation → AiWeb → Native`）。
     pub const fn next(self) -> Self {
         match self {
             Self::Native => Self::Hybrid,
@@ -179,10 +179,15 @@ pub struct StartupCounts {
 /// lx 页交互状态：选中入口、多行输入缓冲与 markdown 块命令面板；每个 lx 窗格各持一份。
 #[derive(Debug)]
 pub struct Lx {
-    /// 当前选中入口；首页可由鼠标或 `Tab` 切换，`/resume` 按会话模式自动切换，重启复位为 Native。
+    /// 当前选中入口；首页可由鼠标或空输入 `←`/`→` 切换，`/resume` 按会话模式自动切换，重启复位为 Native。
     pub entry: LxEntry,
     /// AI Web 入口当前选中的目标站点。
     pub ai_web_site: AiWebSite,
+    /// 欢迎页选中 `Web` 时，焦点是否位于二级站点行（`DeepSeek / Gemini / Grok`）。
+    ///
+    /// `false`（默认）：下划线在 `Web` 下方，`←`/`→` 切换一级入口；
+    /// `true`：`Web` 下划线消失、下划线落在当前站点下方，`←`/`→` 切换站点。
+    pub ai_web_site_focus: bool,
     /// AI Web 各站点的模型与思考等级配置（纯内存态，不写库）。
     pub ai_web_config: AiWebConfig,
     /// AI Web 撤回（`/rewind`）后待下一轮在网页端原地编辑的用户消息下标（0 基）。
@@ -267,6 +272,8 @@ pub struct Lx {
     pub btw: LxBtw,
     /// `Automation`（OpenClaw）窗格级状态、发送策略与待发队列。
     pub openclaw: LxOpenClawState,
+    /// AI Web `/report` 报告生成在途状态。
+    pub web_report: Option<WebReportRunning>,
     /// 纯文本缓冲：不识别 shell 前缀、不弹 markdown/提及/斜杠面板。
     plain: bool,
     /// 旁路输入缓冲：不识别 shell 前缀（其余编辑/提及/markdown 面板保持）。
@@ -378,6 +385,7 @@ impl Lx {
         Self {
             entry: LxEntry::Native,
             ai_web_site: AiWebSite::Deepseek,
+            ai_web_site_focus: false,
             ai_web_config: AiWebConfig::default(),
             ai_web_edit_user_index: None,
             ai_web_edit_cloud_files: Vec::new(),
@@ -420,6 +428,7 @@ impl Lx {
             sandbox_allow_all: false,
             btw: LxBtw::default(),
             openclaw: LxOpenClawState::default(),
+            web_report: None,
             plain,
             no_shell: false,
             mention_runs_external: false,
@@ -737,11 +746,23 @@ impl Lx {
     }
 
     /// 退出 Shell 输入模式回到普通对话模式（切换至不支持本地 Shell 的入口时使用）。
+    /// 同步将撤销/重做栈中的 Shell 快照归一化为 Chat，避免切入无 Shell 入口后按撤销恢复 Shell 模式。
     pub fn exit_shell_mode(&mut self) {
+        for snap in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            if snap.mode == LxInputMode::Shell {
+                snap.mode = LxInputMode::Chat;
+            }
+        }
         if self.input_mode == LxInputMode::Shell {
             self.input_mode = LxInputMode::Chat;
             self.touch();
         }
+    }
+
+    /// 当前编辑器上下文允许的灰色参数提示（`/report ` 仅在 AI Web 主输入框或详情 composer 生效）。
+    pub fn active_argument_hint(&self) -> Option<&'static str> {
+        let allow_report = self.entry == LxEntry::AiWeb || self.no_shell;
+        slash::active_argument_hint_for(&self.input, allow_report)
     }
 
     /// 滚轮滚动输入框视口（正数向下）；返回视口是否移动。

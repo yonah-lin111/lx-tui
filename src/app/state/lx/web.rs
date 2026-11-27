@@ -18,7 +18,7 @@ pub const AI_WEB_GEMINI_SESSION_PREFIX: &str = "ai-web-gm-";
 pub const AI_WEB_GROK_SESSION_PREFIX: &str = "ai-web-grok-";
 
 /// AI Web 支持的目标站点。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum AiWebSite {
     #[default]
     Deepseek,
@@ -29,6 +29,24 @@ pub enum AiWebSite {
 impl AiWebSite {
     /// 全部 AI Web 站点的显示顺序。
     pub const ALL: [AiWebSite; 3] = [AiWebSite::Deepseek, AiWebSite::Gemini, AiWebSite::Grok];
+
+    /// 二级焦点下 `→` 循环切换站点（`DeepSeek → Gemini → Grok → DeepSeek`）。
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Deepseek => Self::Gemini,
+            Self::Gemini => Self::Grok,
+            Self::Grok => Self::Deepseek,
+        }
+    }
+
+    /// 二级焦点下 `←` 循环切换站点（`DeepSeek → Grok → Gemini → DeepSeek`）。
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::Deepseek => Self::Grok,
+            Self::Gemini => Self::Deepseek,
+            Self::Grok => Self::Gemini,
+        }
+    }
 
     /// 该站点关联云端真实会话时的本地 ID 前缀。
     pub fn remote_session_prefix(self) -> &'static str {
@@ -275,4 +293,15 @@ impl ModelPicker {
             filtered: (0..len).collect(),
         }
     }
+}
+
+/// Web `/report` 纯内存报告生成在途状态。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebReportRunning {
+    pub operation_id: String,
+    pub source_session_id: Option<String>,
+    pub site: AiWebSite,
+    pub target_entry: super::LxEntry,
+    pub started_at_ms: i64,
+    pub elapsed_ms: Option<i64>,
 }

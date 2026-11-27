@@ -1,0 +1,427 @@
+//! AI Web `/report [note]` 状态机测试：预检、目标选择、切页填芯片、失败留原页与过期丢弃。
+
+use crate::app::actions::LxInput;
+use crate::app::effects::Effect;
+use crate::app::paste::{FoldedKind, folded_tokens};
+use crate::app::state::lx::slash::{SlashCommand, SlashPanel};
+use crate::app::state::{
+    AiWebSite, AppState, AssistantStepView, ChatMessageView, ChatPartView, LxEntry, PaneView,
+    WebReportTarget,
+};
+use crate::app::update::{
+    advance_lx_loading, apply_lx_input, apply_slash_command, on_web_report_finished,
+    set_ai_web_site, set_lx_entry, try_send,
+};
+use crate::chat::events::PartKind;
+use crate::tiling::PaneId;
+use crate::ui::text;
+
+fn web_pane_with_turn() -> (AppState, PaneId) {
+    let mut state = AppState::demo();
+    let pane = state.active_pane_ids()[0];
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.view = PaneView::Lx;
+        target.lx.entry = LxEntry::AiWeb;
+        target.lx.ai_web_site = AiWebSite::Deepseek;
+        target.lx.chat.session_id = Some("ai-web-ds-abc".into());
+        target
+            .lx
+            .chat
+            .set_session_title(Some("Release Check".into()));
+        target.lx.chat.messages = vec![
+            ChatMessageView {
+                id: "m1".into(),
+                sequence: 1,
+                kind: "chat".into(),
+                role: "user".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: "What changed?".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                turn_output_tokens: None,
+                decode_ms: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_context: None,
+            },
+            ChatMessageView {
+                id: "m2".into(),
+                sequence: 2,
+                kind: "chat".into(),
+                role: "assistant".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: "Fixed DeepSeek rewind.".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: Some("DeepSeek".into()),
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                turn_output_tokens: None,
+                decode_ms: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_context: None,
+            },
+        ];
+    }
+    state.effects.clear();
+    (state, pane)
+}
+
+#[test]
+fn web_report_accept_echoes_prefix_with_note_hint() {
+    let (mut state, pane) = web_pane_with_turn();
+    assert!(apply_slash_command(&mut state, pane, SlashCommand::Report));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.input, "/report ");
+    assert!(lx.slash.is_none());
+    assert_eq!(
+        crate::app::state::lx::slash::active_argument_hint(&lx.input),
+        Some(text::detail::LX_REPORT_ARG_HINT)
+    );
+}
+
+#[test]
+fn web_report_rejects_empty_history_busy_and_reentry() {
+    let (mut state, pane) = web_pane_with_turn();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .messages
+        .clear();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.slash.is_none());
+    assert_eq!(
+        target.lx.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::detail::LX_WEB_REPORT_EMPTY)
+    );
+
+    // 会话加载中拦截。
+    let (mut state, pane) = web_pane_with_turn();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .loading_session = true;
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| t.message.as_str()),
+        Some(text::LX_CHAT_SESSION_BUSY)
+    );
+
+    // 生成中（request busy）拦截。
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.chat.request =
+        crate::app::state::RequestState::Committing {
+            generation: 1,
+            draft: String::new(),
+        };
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| t.message.as_str()),
+        Some(text::detail::LX_WEB_REPORT_BUSY)
+    );
+}
+
+#[test]
+fn web_report_opens_target_picker_and_cancel_closes_without_effect() {
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report keep key metrics".into();
+    assert!(try_send(&mut state, pane));
+
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(lx.input.is_empty());
+    let Some(SlashPanel::WebReport(panel)) = lx.slash.as_ref() else {
+        panic!("expected WebReport target picker");
+    };
+    assert_eq!(panel.note, "keep key metrics");
+    assert_eq!(panel.active_target(), WebReportTarget::Native);
+
+    // 移到 Cancel 后回车：关闭面板且不入队效应。
+    apply_lx_input(&mut state, LxInput::Down);
+    apply_lx_input(&mut state, LxInput::Down);
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert!(state.pane_anywhere(pane).expect("pane").lx.slash.is_none());
+    assert!(state.effects.is_empty());
+}
+
+#[test]
+fn web_report_confirm_native_and_hybrid_emits_effect_and_switches_on_ok() {
+    for (downs, expected_entry) in [(0, LxEntry::Native), (1, LxEntry::Hybrid)] {
+        let (mut state, pane) = web_pane_with_turn();
+        state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report focus\nnext line".into();
+        assert!(try_send(&mut state, pane));
+        for _ in 0..downs {
+            apply_lx_input(&mut state, LxInput::Down);
+        }
+        apply_lx_input(&mut state, LxInput::Enter);
+
+        // 生成期间留在 Web 页面并驱动心跳。
+        assert_eq!(
+            state.pane_anywhere(pane).expect("pane").lx.entry,
+            LxEntry::AiWeb
+        );
+        assert!(state.has_streaming_lx());
+        assert!(advance_lx_loading(&mut state));
+
+        // 生成中再次 `/report` 被重入拦截。
+        state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+        assert!(try_send(&mut state, pane));
+        assert_eq!(
+            state
+                .pane_anywhere(pane)
+                .expect("pane")
+                .lx
+                .toast
+                .as_ref()
+                .map(|t| t.message.as_str()),
+            Some(text::detail::LX_WEB_REPORT_RUNNING)
+        );
+
+        let op_id = match state.effects.pop() {
+            Some(Effect::GenerateWebReport {
+                operation_id,
+                note,
+                site,
+                session_title,
+                ..
+            }) => {
+                assert_eq!(note, "focus\nnext line");
+                assert_eq!(site, AiWebSite::Deepseek);
+                assert_eq!(session_title.as_deref(), Some("Release Check"));
+                operation_id
+            }
+            other => panic!("expected GenerateWebReport, got {other:?}"),
+        };
+
+        assert!(on_web_report_finished(
+            &mut state,
+            pane,
+            &op_id,
+            Ok("[Web report] DeepSeek · Release Check\nSummary line".into()),
+        ));
+
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert_eq!(lx.entry, expected_entry);
+        assert!(lx.web_report.is_none());
+        let chips = folded_tokens(&lx.input);
+        assert_eq!(chips.len(), 1);
+        assert_eq!(chips[0].kind, FoldedKind::WebReport);
+        assert_eq!(chips[0].label(), "[Pasted web report 2 lines]");
+        assert_eq!(
+            lx.toast.as_ref().map(|t| t.message.as_str()),
+            Some(text::detail::LX_REPORT_FILLED)
+        );
+    }
+}
+
+#[test]
+fn web_report_finished_error_stays_on_web_and_stale_after_switch_is_dropped() {
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    let op_id = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .web_report
+        .as_ref()
+        .expect("running")
+        .operation_id
+        .clone();
+
+    assert!(on_web_report_finished(
+        &mut state,
+        pane,
+        &op_id,
+        Err(text::LX_CHAT_NO_MODEL.to_string()),
+    ));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.entry, LxEntry::AiWeb);
+    assert_eq!(lx.chat.messages.len(), 2, "失败必须保留原 Web 对话");
+    assert_eq!(
+        lx.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::LX_CHAT_NO_MODEL)
+    );
+
+    // 切站点或切入口后，迟到的回执必须被静默丢弃。
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    let op_id = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .web_report
+        .as_ref()
+        .expect("running")
+        .operation_id
+        .clone();
+
+    set_ai_web_site(&mut state, pane, AiWebSite::Gemini);
+    assert!(!on_web_report_finished(
+        &mut state,
+        pane,
+        &op_id,
+        Ok("stale".into()),
+    ));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.entry,
+        LxEntry::AiWeb
+    );
+
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    let op_id = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .web_report
+        .as_ref()
+        .expect("running")
+        .operation_id
+        .clone();
+    set_lx_entry(&mut state, pane, LxEntry::Hybrid);
+    assert!(!on_web_report_finished(
+        &mut state,
+        pane,
+        &op_id,
+        Ok("stale".into()),
+    ));
+    assert!(state.pane_anywhere(pane).expect("pane").lx.input.is_empty());
+}
+
+#[test]
+fn web_report_blocks_rewind_and_clears_on_resume_delete_and_paste() {
+    use crate::app::state::Lx;
+    use crate::app::update::{on_session_deleted, resume_session, rewind_ai_web};
+
+    // 1. 生成报告期间 `/rewind` 被拦截，不截断历史也不被迟到回执劫持。
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert!(rewind_ai_web(&mut state, pane));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.chat.messages.len(), 2);
+    assert_eq!(
+        lx.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::detail::LX_WEB_REPORT_RUNNING)
+    );
+
+    // 2. `/resume` 切换会话与删除当前会话均会清理 `web_report`，防止心跳空转或竞态抢占。
+    assert!(resume_session(&mut state, pane, "ai-web-ds-other"));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .web_report
+            .is_none()
+    );
+
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert!(on_session_deleted(&mut state, pane, "ai-web-ds-abc"));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .web_report
+            .is_none()
+    );
+
+    // 3. `/report ` 灰色参数提示只对 AI Web 主输入框与详情 composer 生效，不泄漏到 Native/Hybrid/Automation。
+    for entry in [LxEntry::Native, LxEntry::Hybrid, LxEntry::Automation] {
+        let mut lx = Lx::new();
+        lx.entry = entry;
+        lx.input = "/report ".into();
+        assert_eq!(
+            lx.active_argument_hint(),
+            None,
+            "{entry:?} 不得显示 /report 提示"
+        );
+    }
+    let mut web_lx = Lx::new();
+    web_lx.entry = LxEntry::AiWeb;
+    web_lx.input = "/REPORT ".into();
+    assert_eq!(
+        web_lx.active_argument_hint(),
+        Some(text::detail::LX_REPORT_ARG_HINT)
+    );
+    let mut composer = Lx::composer();
+    composer.input = "/report ".into();
+    assert_eq!(
+        composer.active_argument_hint(),
+        Some(text::detail::LX_REPORT_ARG_HINT)
+    );
+
+    // 5. `"web-report"` 必须在配置保留名中，禁止同名自定义折叠项。
+    assert!(!crate::config::paste::is_valid_custom_paste_item_name(
+        "web-report"
+    ));
+
+    // 6. 切入无 Shell 入口时撤销栈中的 Shell 模式快照被归一化，防止 Ctrl+Z 恢复 Shell 模式阻止报告芯片写入。
+    let mut lx = Lx::new();
+    lx.insert_str("!ls");
+    assert!(lx.shell_mode());
+    lx.clear();
+    lx.exit_shell_mode();
+    lx.undo();
+    assert!(!lx.shell_mode());
+}

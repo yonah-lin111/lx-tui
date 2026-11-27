@@ -264,6 +264,8 @@ pub(super) fn layout_with_openclaw(
     };
     let desired_below = if guide_h > 0 {
         1u16.saturating_add(guide_h)
+    } else if lx.entry == LxEntry::AiWeb {
+        1u16.saturating_add(1).saturating_add(brand::UNDERLINE_ROWS)
     } else {
         0
     };

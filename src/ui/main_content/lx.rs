@@ -419,10 +419,22 @@ fn build_with_paste_items(
         );
     }
 
-    brand::draw_entries(&mut grid, lx.entry, &lay.entries, lay.horizontal);
+    let can_sub_underline = lay
+        .inventory
+        .is_some_and(|rect| rect.height > brand::UNDERLINE_ROWS);
+    let web_sub_focus = lx.entry == LxEntry::AiWeb && lx.ai_web_site_focus && can_sub_underline;
+    brand::draw_entries(
+        &mut grid,
+        lx.entry,
+        &lay.entries,
+        lay.horizontal,
+        !web_sub_focus,
+    );
     if let Some(rect) = lay.inventory {
         match lx.entry {
-            LxEntry::AiWeb => brand::draw_ai_web_sites(&mut grid, rect, lx.ai_web_site),
+            LxEntry::AiWeb => {
+                brand::draw_ai_web_sites(&mut grid, rect, lx.ai_web_site, web_sub_focus)
+            }
             LxEntry::Automation => {
                 let default_runtime = crate::app::state::OpenClawRuntimeState::default();
                 let default_config = crate::config::openclaw::OpenClawSettings::default();

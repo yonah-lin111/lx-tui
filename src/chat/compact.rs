@@ -480,6 +480,159 @@ pub fn validate_report(text: &str) -> Result<String, &'static str> {
     Ok(trimmed.to_string())
 }
 
+/// Web `/report` 的纯内存对话转写（不落 SQLite）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebReportTranscript {
+    pub transcript: String,
+    pub start_sequence: i64,
+    pub end_sequence: i64,
+    pub message_count: usize,
+    pub omitted_turns: usize,
+}
+
+/// 从 Web 内存消息视图构建有界报告转写：只含完整 user/assistant 轮次，超限时丢最老完整轮。
+pub fn web_report_transcript(
+    messages: &[crate::app::state::ChatMessageView],
+) -> Option<WebReportTranscript> {
+    struct TurnBlock {
+        start_seq: i64,
+        end_seq: i64,
+        message_count: usize,
+        rendered: String,
+    }
+
+    // 按出现顺序按 turn_index 归组，仅保留完整问答轮次（忽略失败、取消、流中与空轮）。
+    let mut turn_order: Vec<i64> = Vec::new();
+    let mut by_turn: std::collections::HashMap<i64, Vec<&crate::app::state::ChatMessageView>> =
+        std::collections::HashMap::new();
+    for message in messages {
+        if message.is_user_shell() {
+            continue;
+        }
+        let bucket = by_turn.entry(message.turn_index).or_insert_with(|| {
+            turn_order.push(message.turn_index);
+            Vec::new()
+        });
+        bucket.push(message);
+    }
+
+    let mut blocks: Vec<TurnBlock> = Vec::new();
+    for turn_index in turn_order {
+        let Some(group) = by_turn.get(&turn_index) else {
+            continue;
+        };
+        let user = group
+            .iter()
+            .copied()
+            .find(|m| m.role == "user" && m.status == "complete");
+        let assistant = group
+            .iter()
+            .copied()
+            .find(|m| m.role == "assistant" && m.status == "complete");
+        let (Some(user), Some(assistant)) = (user, assistant) else {
+            continue;
+        };
+        let user_text: String = user
+            .text_parts()
+            .map(|part| part.content.as_str())
+            .collect::<String>();
+        let assistant_text_raw: String = assistant
+            .text_parts()
+            .map(|part| part.content.as_str())
+            .collect::<String>();
+        let assistant_text = if !assistant_text_raw.trim().is_empty() {
+            assistant_text_raw.trim().to_string()
+        } else if !assistant.attachments.is_empty() {
+            crate::ui::text::ai_web_generated_images_label(assistant.attachments.len())
+        } else {
+            continue;
+        };
+        if user_text.trim().is_empty() && user.attachments.is_empty() {
+            continue;
+        }
+        let mut rendered = String::new();
+        rendered.push_str("User:\n");
+        if !user_text.trim().is_empty() {
+            rendered.push_str(user_text.trim());
+            rendered.push('\n');
+        }
+        if !user.attachments.is_empty() {
+            let names: Vec<&str> = user
+                .attachments
+                .iter()
+                .map(|att| att.label.as_str())
+                .filter(|name| !name.is_empty())
+                .collect();
+            if !names.is_empty() {
+                rendered.push_str("[Attachments: ");
+                rendered.push_str(&names.join(", "));
+                rendered.push_str("]\n");
+            }
+        }
+        rendered.push_str("\nAssistant:\n");
+        rendered.push_str(&assistant_text);
+        rendered.push_str("\n\n");
+
+        blocks.push(TurnBlock {
+            start_seq: user.sequence.min(assistant.sequence),
+            end_seq: user.sequence.max(assistant.sequence),
+            message_count: 2,
+            rendered,
+        });
+    }
+
+    if blocks.is_empty() {
+        return None;
+    }
+
+    let total = blocks.len();
+    // 为顶部省略提示头预留 80 字符预算，避免刚好逼近上限时截断最新一轮助手回答尾部。
+    const OMISSION_HEADER_RESERVE: usize = 80;
+    let budget = MAX_TRANSCRIPT_CHARS.saturating_sub(OMISSION_HEADER_RESERVE);
+    let mut kept: Vec<&TurnBlock> = Vec::new();
+    let mut used_chars = 0usize;
+    for block in blocks.iter().rev() {
+        let len = block.rendered.chars().count();
+        if !kept.is_empty() && used_chars + len > budget {
+            break;
+        }
+        used_chars += len;
+        kept.push(block);
+    }
+    kept.reverse();
+
+    let omitted_turns = total.saturating_sub(kept.len());
+    let start_sequence = kept.first().map_or(0, |b| b.start_seq);
+    let end_sequence = kept.last().map_or(start_sequence, |b| b.end_seq);
+    let message_count = kept.iter().map(|b| b.message_count).sum();
+
+    let mut transcript = String::new();
+    if omitted_turns > 0 {
+        transcript.push_str(&format!(
+            "[... {omitted_turns} older turn(s) omitted due to input limit ...]\n\n"
+        ));
+    }
+    for block in kept {
+        transcript.push_str(&block.rendered);
+    }
+    if transcript.chars().count() > MAX_TRANSCRIPT_CHARS {
+        let cut = transcript
+            .char_indices()
+            .nth(MAX_TRANSCRIPT_CHARS)
+            .map_or(transcript.len(), |(idx, _)| idx);
+        transcript.truncate(cut);
+        transcript.push_str("\n[... truncated ...]\n");
+    }
+
+    Some(WebReportTranscript {
+        transcript,
+        start_sequence,
+        end_sequence,
+        message_count,
+        omitted_turns,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -754,5 +907,84 @@ Be concise, structured, and focused on helping the next LLM seamlessly continue 
         assert_eq!(playable.len(), 4);
         assert!(!playable.iter().any(|m| m.external_id == "u2"));
         assert!(!playable.iter().any(|m| m.external_id == "a2"));
+    }
+
+    #[test]
+    fn web_report_transcript_filters_incomplete_and_truncates_oldest_turns() {
+        use crate::app::state::{AssistantStepView, ChatMessageView, ChatPartView};
+        use crate::chat::events::PartKind;
+
+        let msg =
+            |id: &str, seq: i64, turn: i64, role: &str, status: &str, text: &str| ChatMessageView {
+                id: id.into(),
+                sequence: seq,
+                kind: "chat".into(),
+                role: role.into(),
+                status: status.into(),
+                turn_index: turn,
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: text.into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                turn_output_tokens: None,
+                decode_ms: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_context: None,
+            };
+
+        // 仅失败/中断轮次 → 返回 None。
+        let incomplete = vec![
+            msg("u0", 0, 0, "user", "complete", "hi"),
+            msg("a0", 1, 0, "assistant", "interrupted", "partial"),
+        ];
+        assert!(web_report_transcript(&incomplete).is_none());
+
+        // 过滤不完整轮次并保留完整轮次。
+        let mixed = vec![
+            msg("u0", 0, 0, "user", "complete", "first q"),
+            msg("a0", 1, 0, "assistant", "complete", "first a"),
+            msg("u1", 2, 1, "user", "complete", "cancelled q"),
+            msg("a1", 3, 1, "assistant", "failed", "err"),
+            msg("u2", 4, 2, "user", "complete", "second q"),
+            msg("a2", 5, 2, "assistant", "complete", "second a"),
+        ];
+        let out = web_report_transcript(&mixed).expect("transcript");
+        assert_eq!(out.start_sequence, 0);
+        assert_eq!(out.end_sequence, 5);
+        assert_eq!(out.message_count, 4);
+        assert_eq!(out.omitted_turns, 0);
+        assert!(out.transcript.contains("first q"));
+        assert!(out.transcript.contains("second a"));
+        assert!(!out.transcript.contains("cancelled q"));
+
+        // 超出 MAX_TRANSCRIPT_CHARS 时丢最老完整轮并记录 omitted_turns。
+        let huge = "x".repeat(MAX_TRANSCRIPT_CHARS - 50);
+        let over = vec![
+            msg("u0", 0, 0, "user", "complete", "oldest"),
+            msg("a0", 1, 0, "assistant", "complete", &huge),
+            msg("u1", 2, 1, "user", "complete", "newest"),
+            msg("a1", 3, 1, "assistant", "complete", "latest answer"),
+        ];
+        let trimmed = web_report_transcript(&over).expect("trimmed transcript");
+        assert_eq!(trimmed.omitted_turns, 1);
+        assert_eq!(trimmed.start_sequence, 2);
+        assert_eq!(trimmed.end_sequence, 3);
+        assert!(trimmed.transcript.contains("newest"));
+        assert!(!trimmed.transcript.contains("oldest"));
     }
 }

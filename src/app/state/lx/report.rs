@@ -109,5 +109,70 @@ impl ReportPanel {
     }
 }
 
+/// Web `/report` 目标选择动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebReportTarget {
+    Native,
+    Hybrid,
+    Cancel,
+}
+
+impl WebReportTarget {
+    /// 目标选择面板条目顺序。
+    pub const ALL: [WebReportTarget; 3] = [
+        WebReportTarget::Native,
+        WebReportTarget::Hybrid,
+        WebReportTarget::Cancel,
+    ];
+}
+
+/// Web `/report` 目标选择面板（挂载于主输入框 `SlashPanel::WebReport`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebReportPanel {
+    pub window: PanelWindow,
+    pub actions: Vec<WebReportTarget>,
+    /// `/report [note]` 的已 trim 备注。
+    pub note: String,
+}
+
+impl WebReportPanel {
+    pub fn new(note: String) -> Self {
+        Self {
+            window: PanelWindow::new(0),
+            actions: WebReportTarget::ALL.to_vec(),
+            note,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.actions.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.actions.is_empty()
+    }
+
+    pub fn active_target(&self) -> WebReportTarget {
+        self.actions
+            .get(self.window.active)
+            .copied()
+            .unwrap_or(WebReportTarget::Cancel)
+    }
+
+    pub fn move_active(&mut self, delta: isize) -> bool {
+        let before = self.window.active;
+        self.window.move_active(delta, self.actions.len());
+        self.window.active != before
+    }
+
+    pub fn set_active(&mut self, index: usize) -> bool {
+        if index >= self.actions.len() || self.window.active == index {
+            return false;
+        }
+        self.window.set_active(index);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests;

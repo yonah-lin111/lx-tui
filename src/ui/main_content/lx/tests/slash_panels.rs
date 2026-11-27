@@ -939,6 +939,30 @@ fn detail_rewind_panels_render_scope_and_actions() {
 }
 
 #[test]
+fn web_report_panel_renders_native_hybrid_cancel() {
+    use crate::app::state::{LxEntry, WebReportPanel};
+
+    let area = Rect::new(0, 0, 100, 24);
+    let mut lx = Lx::new();
+    lx.entry = LxEntry::AiWeb;
+    lx.slash = Some(SlashPanel::WebReport(Box::new(WebReportPanel::new(
+        String::new(),
+    ))));
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
+    let lines = buffer_lines(&buf, area).join("\n");
+    for needle in [
+        text::detail::LX_REPORT_PANEL_TITLE,
+        text::detail::LX_WEB_REPORT_TARGET_NATIVE,
+        text::detail::LX_WEB_REPORT_TARGET_HYBRID,
+        text::detail::LX_REPORT_ACTION_CANCEL,
+        text::detail::LX_WEB_REPORT_SCOPE,
+    ] {
+        assert!(lines.contains(needle), "缺少 {needle}: {lines}");
+    }
+}
+
+#[test]
 fn approval_command_panel_renders_context_options_and_hit_tests() {
     use crate::app::state::{ApprovalState, RequestKey};
     use crate::chat::sandbox::{

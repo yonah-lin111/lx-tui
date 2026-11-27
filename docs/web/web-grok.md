@@ -239,6 +239,8 @@ Grok 的会话列表、加载、重命名与删除全部在页面上下文中通
 - **TUI 侧一致化设计（`src/app/update/chat/web.rs` 的 `rewind_ai_web`）**：
   - 若最后一条用户消息包含附件：显式拒绝并弹出 Warning Toast `Grok /rewind cannot restore attachments; use /new or send without files`；
   - 若为纯文本用户消息：**不截断已有 `messages`**，将最后一条用户消息的文本回填到底部输入框，`ai_web_edit_user_index` 保持 `None`，并提示 `Grok /rewind appends a retry turn; use /new for a clean chat`；用户修改后按 `Enter` 直接作为新轮次追加发送，保证本地消息树与云端线性历史严格一致。
+- **暂停后立刻重发保护**：事件层 `run_chat` 通过 `wait_pending_stop(site, cancel)` 串行等待前一次 `stop` 收尾，且 `grok_script.js` 在设置模型与提交前调用 `ensureGrokIdle()` 检测并点停残留的 `GROK_STOP_SELECTOR`，避免 `chat-submit` 被停止按钮顶替导致发送失败。
+- **Web `/report [note]`**：与 DeepSeek / Gemini 共用同一套本地 API 模型纯内存总结与 `Native / Hybrid` 目标选择流程（不污染云端会话）。
 
 ---
 

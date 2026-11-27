@@ -64,6 +64,38 @@ async function grokActiveStop() {
   `).catch(() => false);
 }
 
+async function stopGrokGeneration(waitMs = 2500) {
+  const clicked = await js(`
+    (() => {
+      const btn = Array.from(document.querySelectorAll(${JSON.stringify(GROK_STOP_SELECTOR)}))
+        .find((el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()
+  `).catch(() => false);
+  if (!clicked) {
+    return !(await grokActiveStop());
+  }
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    if (!(await grokActiveStop())) {
+      await new Promise((r) => setTimeout(r, 150));
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  return !(await grokActiveStop());
+}
+
+async function ensureGrokIdle() {
+  if (!(await grokActiveStop())) return;
+  const settled = await stopGrokGeneration(4000);
+  if (!settled) {
+    throw new Error('Grok is still generating; wait a moment and retry');
+  }
+}
+
 async function waitGrokSubmitted(before) {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
@@ -171,6 +203,8 @@ async function main() {
     return;
   }
 
+  await ensureGrokIdle();
+
   if (FIRST_TURN && EDIT_INDEX < 0) {
     await ensureFreshChat();
     if (!(await ensureGrokComposer())) {
@@ -185,6 +219,7 @@ async function main() {
         return;
       }
     }
+    await ensureGrokIdle();
     await waitGrokHistoryReady();
   }
 

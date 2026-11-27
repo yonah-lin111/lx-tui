@@ -79,6 +79,9 @@ pub fn try_send_ai_web(
     busy: bool,
     generation: u64,
 ) -> bool {
+    if super::web_report::try_submit(state, pane, &draft) {
+        return true;
+    }
     if draft.is_empty() || busy {
         return false;
     }
@@ -220,6 +223,8 @@ pub fn try_send_ai_web(
         .map_or(0, |m| m.turn_index.saturating_add(1));
     let assistant_id = format!("{session_id}-a-{generation}");
     let now_ms = crate::db::now_ms();
+    target.lx.web_report = None;
+    target.lx.ai_web_site_focus = false;
     target.lx.chat.messages.push(ChatMessageView {
         sequence: base_seq + 1,
         id: user_id.clone(),
@@ -310,6 +315,15 @@ pub fn rewind_ai_web(state: &mut AppState, pane: PaneId) -> bool {
         || target.lx.chat.loading_session
     {
         super::session::show_lx_hint(state, pane, InputHintLevel::Warning, text::LX_REWIND_FAILED);
+        return true;
+    }
+    if target.lx.web_report.is_some() {
+        super::session::show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Warning,
+            text::detail::LX_WEB_REPORT_RUNNING,
+        );
         return true;
     }
     let Some(last_user_idx) = target
@@ -636,6 +650,8 @@ pub fn on_ai_web_session_loaded(
     target.lx.model_switch.reset();
     target.lx.recap.reset();
     target.lx.clear_rewind();
+    target.lx.web_report = None;
+    target.lx.ai_web_site_focus = false;
     target.lx.ai_web_edit_user_index = None;
     target.lx.ai_web_edit_cloud_files.clear();
     target.lx.chat.session_id = Some(session_id.clone());

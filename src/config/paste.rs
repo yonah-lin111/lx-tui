@@ -17,8 +17,14 @@ pub const MAX_CUSTOM_PASTE_ITEM_NAME_LEN: usize = 24;
 pub const MAX_CUSTOM_PASTE_ITEMS: usize = 30;
 
 /// 保留名称：内置折叠类型与报告类型，禁止自定义项重名。
-pub const RESERVED_PASTE_NAMES: [&str; 5] =
-    ["text", "code", "log", "subagent-report", "btw-report"];
+pub const RESERVED_PASTE_NAMES: [&str; 6] = [
+    "text",
+    "code",
+    "log",
+    "subagent-report",
+    "btw-report",
+    "web-report",
+];
 
 /// 自定义粘贴/折叠芯片调色板（同时定义 TUI 前景/背景色与 Web 色值）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]

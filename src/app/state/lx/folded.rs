@@ -201,12 +201,7 @@ impl Lx {
     pub(crate) fn strip_report_chips(&mut self) -> bool {
         let ranges: Vec<std::ops::Range<usize>> = folded_tokens(&self.input)
             .into_iter()
-            .filter(|token| {
-                matches!(
-                    token.kind,
-                    FoldedKind::SubagentReport | FoldedKind::BtwReport
-                )
-            })
+            .filter(|token| token.kind.is_report())
             .map(|token| token.range.clone())
             .collect();
         if ranges.is_empty() {

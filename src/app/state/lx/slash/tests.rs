@@ -668,3 +668,33 @@ fn connect_panel_refresh_entries_updates_tags_and_count() {
     );
     assert!(entry.tag.contains("API key"));
 }
+
+#[test]
+fn web_slash_commands_include_report_and_local_entries_exclude_it() {
+    use crate::app::state::LxEntry;
+
+    let web_entries = SlashPanel::command_entries_for(LxEntry::AiWeb, "");
+    assert!(
+        web_entries.contains(&SlashEntry::Command(SlashCommand::Report)),
+        "AI Web 必须露出 /report"
+    );
+
+    for entry in [LxEntry::Native, LxEntry::Hybrid, LxEntry::Automation] {
+        let items = SlashPanel::command_entries_for(entry, "");
+        assert!(
+            !items.contains(&SlashEntry::Command(SlashCommand::Report)),
+            "{entry:?} 主列表不得露出 /report"
+        );
+    }
+
+    assert_eq!(SlashCommand::Report.echo_prefix(), Some("/report "));
+    assert_eq!(SlashCommand::Report.argument_hint(), Some("[note]"));
+    assert_eq!(active_argument_hint("/report "), Some("[note]"));
+    assert_eq!(parse_report_command("/report"), Some(""));
+    assert_eq!(
+        parse_report_command("/report   focus\nline2  "),
+        Some("focus\nline2")
+    );
+    assert_eq!(parse_report_command("/reported"), None);
+    assert_eq!(parse_report_command("hello /report"), None);
+}

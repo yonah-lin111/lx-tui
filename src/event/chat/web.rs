@@ -60,6 +60,12 @@ pub enum AiWebEvent {
     },
     /// 后台会话动作失败提示。
     ActionFailed { pane: PaneId, message: String },
+    /// AI Web `/report` 纯内存一次性总结完成（成功返回定型报告正文，失败返回原因）。
+    ReportFinished {
+        pane: PaneId,
+        operation_id: String,
+        result: Result<String, String>,
+    },
 }
 
 /// 处理 `AppEvent::AiWeb` 回投事件。
@@ -129,6 +135,11 @@ pub fn handle_event(state: &mut AppState, event: AiWebEvent) -> bool {
             );
             true
         }
+        AiWebEvent::ReportFinished {
+            pane,
+            operation_id,
+            result,
+        } => crate::app::update::on_web_report_finished(state, pane, &operation_id, result),
     }
 }
 
@@ -137,6 +148,7 @@ pub fn is_ai_web_effect(state: &AppState, effect: &Effect) -> bool {
     match effect {
         Effect::StartAiWebStream { .. }
         | Effect::ResetAiWebSession { .. }
+        | Effect::GenerateWebReport { .. }
         | Effect::RevealInFileManager { .. }
         | Effect::DownloadAiWebOriginalImage { .. } => true,
         Effect::ListChatSessions { pane } => state
@@ -183,6 +195,23 @@ pub fn apply_effect(
             reset_session(site);
             true
         }
+        Effect::GenerateWebReport {
+            pane,
+            operation_id,
+            site,
+            session_title,
+            note,
+            transcript,
+        } => report::start(
+            state,
+            sender,
+            pane,
+            operation_id,
+            site,
+            session_title,
+            note,
+            transcript,
+        ),
         Effect::RevealInFileManager { path } => {
             tokio::task::spawn_blocking(move || {
                 if let Err(error) = crate::platform::reveal_in_file_manager(&path) {
@@ -311,7 +340,11 @@ pub fn start_stream(
             .pane_anywhere(key.pane)
             .is_some_and(|pane| pane.lx.chat.messages.len() <= 2);
     let (cancel_tx, mut cancel_rx) = watch::channel(false);
+    let stop_slot: WebStopSlot = std::sync::Arc::new(std::sync::Mutex::new(None));
     streams.cancels.insert(key.clone(), cancel_tx);
+    streams
+        .web_stop_slots
+        .insert(key.clone(), (site, stop_slot.clone()));
     let sender = sender.clone();
     tokio::spawn(async move {
         run_chat(
@@ -326,6 +359,7 @@ pub fn start_stream(
             first_turn,
             edit_user_index,
             &mut cancel_rx,
+            stop_slot,
         )
         .await;
     });
@@ -659,8 +693,17 @@ async fn run_chat(
     first_turn: bool,
     edit_user_index: Option<usize>,
     cancel: &mut watch::Receiver<bool>,
+    stop_slot: WebStopSlot,
 ) {
     tracing::debug!(?site, session = %key.session, "ai web stream started");
+    if !wait_site_idle(site, cancel).await {
+        // 等待期间本轮尚未启动浏览器子进程，直接释放同步预占的 stop 槽位并回 Cancelled。
+        if let Ok(mut slot) = stop_slot.lock() {
+            let _ = slot.take();
+        }
+        finished(&sender, key, StopReason::Cancelled);
+        return;
+    }
     let mut child = match Command::new(resolve_ego_browser_bin())
         .arg("nodejs")
         .stdin(Stdio::piped())
@@ -784,13 +827,12 @@ async fn run_chat(
                     abort.abort();
                 }
                 let _ = child.kill().await;
-                spawn_action(
-                    site,
-                    ScriptParams {
-                        action: "stop",
-                        ..Default::default()
-                    },
-                );
+                let guard = stop_slot
+                    .lock()
+                    .ok()
+                    .and_then(|mut slot| slot.take())
+                    .unwrap_or_else(|| reserve_site_op(site));
+                spawn_stop_action(site, guard);
                 finished(&sender, key, StopReason::Cancelled);
                 return;
             }
@@ -908,9 +950,10 @@ fn failed(code: &str) -> StopReason {
     }
 }
 
+mod report;
 mod runner;
-use runner::spawn_action;
-pub(crate) use runner::{run_query, spawn_stream_listener};
+pub(crate) use runner::{WebStopSlot, reserve_site_op, run_query, spawn_stream_listener};
+use runner::{spawn_action, spawn_stop_action, wait_site_idle};
 
 #[cfg(test)]
 mod tests;

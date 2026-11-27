@@ -718,16 +718,7 @@ async function runNonChatAction(currentUrl) {
   }
 
   if (ACTION === 'stop') {
-    await js(`
-      (() => {
-        const stopBtn = Array.from(
-          document.querySelectorAll(${JSON.stringify(GROK_STOP_SELECTOR)})
-        ).find((el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true');
-        if (!stopBtn) return false;
-        stopBtn.click();
-        return true;
-      })()
-    `).catch(() => false);
+    await stopGrokGeneration(2500);
     await emit({ event: 'done' });
     return;
   }

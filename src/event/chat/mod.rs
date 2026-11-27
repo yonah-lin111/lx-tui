@@ -100,6 +100,9 @@ const CHECKPOINT_BYTES: usize = 4 * 1024;
 pub struct ChatStreams {
     /// 取消信号发送端。
     cancels: HashMap<RequestKey, watch::Sender<bool>>,
+    /// AI Web 在途流对应的 `(site, stop_guard_slot)`：同步取消时立即占位，消除 `child.kill().await` 前竞态空窗。
+    pub(super) web_stop_slots:
+        HashMap<RequestKey, (crate::app::state::AiWebSite, web::WebStopSlot)>,
     /// checkpoint 合并状态：最近一次落盘时刻 + 累计字节。
     checkpoints: HashMap<RequestKey, (std::time::Instant, usize)>,
     /// 会话的 **DB 工作区键**（`/resume` 共享键，通常是仓库主 checkout），不是工具执行
@@ -286,7 +289,14 @@ impl ChatStreams {
         // 而 loop 其实早就不在了（任务 panic 等），界面就永久卡在 streaming。
         if cancel.send(true).is_err() {
             self.cancels.remove(key);
+            self.web_stop_slots.remove(key);
             return woke;
+        }
+        if let Some((site, slot)) = self.web_stop_slots.remove(key)
+            && let Ok(mut guard_slot) = slot.lock()
+            && guard_slot.is_none()
+        {
+            *guard_slot = Some(web::reserve_site_op(site));
         }
         tracing::debug!(
             target: "lx::agent",
@@ -335,6 +345,7 @@ impl ChatStreams {
         self.wake_approval(key);
         hybrid::wait::cancel_waits_for_key(self, key);
         self.cancels.remove(key);
+        self.web_stop_slots.remove(key);
         self.checkpoints.remove(key);
         self.db_workspaces.remove(key);
         self.mutation_users.remove(key);

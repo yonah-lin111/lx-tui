@@ -82,10 +82,16 @@ pub(super) fn handle_lx_paste(state: &mut AppState, text: String) -> bool {
     if pane.lx.rewind.is_executing() || pane.lx.detail_rewind.is_executing() {
         return false;
     }
-    // 撤销确认是模态面板：背后的草稿不能被粘贴/剪切悄悄改掉。
+    // 撤销/停止/报告/排队确认均是非过滤模态面板：粘贴不得穿透改写背后草稿或顶掉面板。
     if matches!(
         pane.lx.active_editor().slash,
-        Some(crate::app::state::SlashPanel::Rewind(_))
+        Some(
+            crate::app::state::SlashPanel::Rewind(_)
+                | crate::app::state::SlashPanel::Stop(_)
+                | crate::app::state::SlashPanel::Report(_)
+                | crate::app::state::SlashPanel::WebReport(_)
+                | crate::app::state::SlashPanel::OpenClawQueue(_)
+        )
     ) {
         return false;
     }
@@ -479,5 +485,24 @@ mod tests {
             lx.mention().external_model_picker().unwrap().filter.text(),
             "co/ds"
         );
+    }
+
+    #[test]
+    fn handle_lx_paste_ignores_paste_while_web_report_panel_is_open() {
+        let mut state = AppState::standalone_lx();
+        let pane = state.standalone_pane_id().expect("standalone lx pane");
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.entry = crate::app::state::LxEntry::AiWeb;
+            target.lx.slash = Some(crate::app::state::SlashPanel::WebReport(Box::new(
+                crate::app::state::WebReportPanel::new(String::new()),
+            )));
+        }
+        assert!(!handle_lx_paste(&mut state, "pasted text".into()));
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert!(lx.input.is_empty());
+        assert!(matches!(
+            lx.slash,
+            Some(crate::app::state::SlashPanel::WebReport(_))
+        ));
     }
 }

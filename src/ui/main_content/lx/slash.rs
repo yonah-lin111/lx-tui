@@ -230,6 +230,15 @@ fn items_with_extra<'a>(
                 },
             })
             .collect(),
+        SlashPanel::WebReport(panel) => panel
+            .actions
+            .iter()
+            .map(|target| CommandItem::Inline {
+                label: web_report_target_label(*target),
+                preview: "",
+                tag: "",
+            })
+            .collect(),
         SlashPanel::Mcp(panel) => {
             if panel.entries.is_empty() {
                 return vec![CommandItem::Inline {
@@ -505,6 +514,16 @@ fn report_action_label(action: crate::app::state::ReportAction) -> &'static str 
     }
 }
 
+/// Web `/report` 目标动作文案。
+fn web_report_target_label(target: crate::app::state::WebReportTarget) -> &'static str {
+    use crate::app::state::WebReportTarget;
+    match target {
+        WebReportTarget::Native => text::detail::LX_WEB_REPORT_TARGET_NATIVE,
+        WebReportTarget::Hybrid => text::detail::LX_WEB_REPORT_TARGET_HYBRID,
+        WebReportTarget::Cancel => text::detail::LX_REPORT_ACTION_CANCEL,
+    }
+}
+
 /// 停止面板每行的右端标签：可用时给计数，禁用时给原因。
 fn stop_tags(panel: &crate::app::state::StopPanel) -> Vec<String> {
     use crate::app::state::StopAction;
@@ -572,6 +591,7 @@ fn is_placeholder(panel: &crate::app::state::SlashPanel) -> bool {
         crate::app::state::SlashPanel::Rewind(_) => false,
         crate::app::state::SlashPanel::Stop(_) => false,
         crate::app::state::SlashPanel::Report(_) => false,
+        crate::app::state::SlashPanel::WebReport(_) => false,
         crate::app::state::SlashPanel::Mcp(p) => p.entries.is_empty() || p.is_filter_empty(),
         crate::app::state::SlashPanel::Permission(p) => p.is_filter_empty(),
         crate::app::state::SlashPanel::OpenClawAgent(p) => {
@@ -686,6 +706,11 @@ fn view<'a>(
             panel.window,
             text::detail::LX_REPORT_PANEL_FOOTER,
         ),
+        SlashPanel::WebReport(panel) => (
+            text::detail::LX_REPORT_PANEL_TITLE,
+            panel.window,
+            text::detail::LX_WEB_REPORT_PANEL_FOOTER,
+        ),
         SlashPanel::Mcp(panel) => (
             text::LX_MCP_PANEL_TITLE,
             panel.window,
@@ -714,6 +739,7 @@ fn view<'a>(
             crate::app::state::DetailTarget::Agent(_) => text::detail::LX_REPORT_SCOPE_AGENT,
             crate::app::state::DetailTarget::Btw(_) => text::detail::LX_REPORT_SCOPE_BTW,
         }),
+        SlashPanel::WebReport(_) => Some(text::detail::LX_WEB_REPORT_SCOPE),
         SlashPanel::Rewind(panel) => Some(match panel.scope() {
             crate::app::state::RewindScope::Turn => text::LX_REWIND_SCOPE,
             crate::app::state::RewindScope::Compact => text::LX_COMPACT_SCOPE,

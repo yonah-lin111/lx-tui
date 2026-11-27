@@ -286,11 +286,12 @@ pub(super) fn place_ai_web_sites(rect: Rect) -> Vec<(crate::app::state::AiWebSit
     out
 }
 
-/// 绘制 AI Web 站点选择行：采用各站点品牌渐变色，选中项加粗并在下方绘制同色渐变下划线。
+/// 绘制 AI Web 站点选择行：采用各站点品牌渐变色，选中项加粗，并在处于二级焦点时绘制下划线。
 pub(super) fn draw_ai_web_sites(
     grid: &mut Grid,
     rect: Rect,
     selected: crate::app::state::AiWebSite,
+    show_underline: bool,
 ) {
     let placed = place_ai_web_sites(rect);
     let can_underline = rect.height > UNDERLINE_ROWS;
@@ -307,7 +308,7 @@ pub(super) fn draw_ai_web_sites(
                 cell_style,
             );
         }
-        if is_selected && can_underline {
+        if show_underline && is_selected && can_underline {
             for position in 0..length {
                 let cell_style = style::ai_web_site_label_style(*site, position, length, false);
                 grid.set(
@@ -355,6 +356,7 @@ pub(super) fn draw_entries(
     selected: LxEntry,
     entries: &[(LxEntry, Rect)],
     horizontal: bool,
+    show_underline: bool,
 ) {
     for (index, (entry, rect)) in entries.iter().enumerate() {
         let label = text::lx_entry_label(*entry);
@@ -369,7 +371,7 @@ pub(super) fn draw_entries(
                 cell_style,
             );
         }
-        if *entry == selected {
+        if show_underline && *entry == selected {
             for position in 0..length {
                 let cell_style = style::lx_entry_label_style(*entry, position, length, false);
                 grid.set(

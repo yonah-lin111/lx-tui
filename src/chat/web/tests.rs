@@ -121,7 +121,7 @@ fn scripts_for_site_returns_deepseek_gemini_and_grok_driver_bundles() {
     assert!(ds_helpers.contains("lx-tui-ai-web-deepseek"));
     assert!(ds_helpers.contains("takeOverTaskSpace"));
     assert!(ds_helpers.contains("claimTaskSpace"));
-    assert!(ds_main.contains("ds-toggle-button"));
+    assert!(ds_helpers.contains("ds-toggle-button"));
     assert!(ds_main.contains("ds-markdown.ds-assistant-message-main-content"));
     assert!(ds_main.contains("readMarkdownText"));
     assert!(ds_main.contains("readFiberMarkdown"));
@@ -707,8 +707,8 @@ fn assembled_web_driver_scripts_for_all_sites_pass_js_syntax_validation() {
 #[test]
 fn deepseek_stream_collector_survives_non_sse_xhr_and_preserves_markdown_fences() {
     let (_ds_helpers, ds_main) = scripts_for_site(crate::app::state::AiWebSite::Deepseek);
-    // Extract the `const runId = await js(String.raw`...`);` payload from deepseek_script.js
-    let start_marker = "const runId = await js(String.raw`";
+    // Extract the `return await js(String.raw`...`);` payload from deepseek_script.js
+    let start_marker = "return await js(String.raw`";
     let start = ds_main
         .find(start_marker)
         .expect("deepseek stream setup start")

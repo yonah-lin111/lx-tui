@@ -331,3 +331,24 @@ fn bounded_header_and_close_tag_scanners_handle_utf8_and_newlines_safely() {
         "<pasted-subagent-report source=\"agent-1\n\" lines=\"1\">x</pasted-subagent-report>";
     assert!(tokens(multiline_source).is_empty());
 }
+
+#[test]
+fn web_report_token_roundtrip_label_and_reserved_name() {
+    let body = "[Web report] DeepSeek · News\nLine two";
+    let encoded = encode_report(FoldedKind::WebReport, "deepseek:session-1", body);
+    assert!(encoded.starts_with("<pasted-web-report source=\"deepseek:session-1\" lines=\"2\">"));
+    assert!(encoded.ends_with("</pasted-web-report>"));
+
+    let parsed = tokens(&encoded);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].kind, FoldedKind::WebReport);
+    assert!(parsed[0].kind.is_report());
+    assert_eq!(parsed[0].source.as_deref(), Some("deepseek:session-1"));
+    assert_eq!(parsed[0].label(), "[Pasted web report 2 lines]");
+    assert_eq!(parsed[0].body, body);
+    assert_eq!(expand_all(&encoded), body);
+
+    // 保留名不经普通自定义标签解析。
+    assert_eq!(FoldedKind::from_name("web-report"), None);
+    assert!(tokens("<pasted-web-report lines=\"1\">a</pasted-web-report>").is_empty());
+}
