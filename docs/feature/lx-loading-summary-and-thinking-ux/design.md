@@ -1,14 +1,14 @@
 # lx Loading 栏、大折叠摘要与思考块 Markdown 隔行优化：设计方案
 
-> 状态：**已完成（全部任务 T1～T6 已在 worktree 分支 `feat/lx-loading-summary-and-thinking-ux` 实施并验证，待用户确认是否合并）**
+> 状态：**已合并至 `dev`（T1～T6 全部实施并通过 P0–P3 代码评审修复与验证，worktree 与特性分支已清理）**
 > 日期：2026-11-27
 > 项目：`/Users/yonah/projects/agent/lx-tui`
 > 作用域：
-> - `src/app/state/lx/chat/loading.rs`（新增）、`src/app/state/lx/chat.rs`
-> - `src/app/update/chat/loading.rs`、`src/app/update/chat/mod.rs`、`src/app/update/chat/session.rs`、`src/app/update/chat/rewind.rs`、`src/app/update/chat/subagent.rs`、`src/app/update/chat/openclaw/*`、`src/event/chat/steer.rs`
+> - `src/app/state/lx/chat/loading.rs`（新增）、`src/app/state/lx/chat.rs`、`src/app/state/lx/ask.rs`
+> - `src/app/update/chat/loading.rs`、`src/app/update/chat/mod.rs`、`src/app/update/chat/session.rs`、`src/app/update/chat/rewind.rs`、`src/app/update/chat/steer.rs`、`src/app/update/chat/subagent.rs`、`src/app/update/chat/btw/events.rs`、`src/app/update/chat/detail_rewind.rs`、`src/app/update/chat/web.rs`、`src/app/update/chat/openclaw/*`、`src/event/chat/approval.rs`、`src/event/chat/steer.rs`
 > - `src/ui/main_content/lx/chat_bar.rs`、`src/ui/main_content/lx/chat_bar/tests/*`、`src/ui/main_content/lx/tests/chat_bar_and_history.rs`
-> - `src/ui/main_content/lx/history/tool_summary.rs`、`src/ui/main_content/lx/history/snapshot/steps.rs`、`src/ui/main_content/lx/history/tool_summary/tests.rs`、`src/ui/main_content/lx/history/tests/tool_summary/*`
-> - `src/ui/markdown_render.rs`、`src/ui/markdown_render/incremental.rs`、`src/ui/main_content/lx/history/snapshot.rs`、`src/ui/markdown_render/code_block/tests.rs`
+> - `src/ui/main_content/lx/grid.rs`、`src/ui/main_content/lx/ask/render.rs`、`src/ui/main_content/lx/history/tool/header.rs`、`src/ui/main_content/lx/history/tool_summary.rs`、`src/ui/main_content/lx/history/snapshot/steps.rs`、`src/ui/main_content/lx/history/tool_summary/tests.rs`、`src/ui/main_content/lx/history/tests/tool_summary/*`、`src/event/tests/lx_tool_summary.rs`
+> - `src/ui/markdown_render.rs`、`src/ui/markdown_render/wrap.rs`（新增）、`src/ui/markdown_render/incremental.rs`、`src/ui/main_content/lx/history/snapshot.rs`、`src/ui/markdown_render/code_block/tests.rs`、`src/ui/markdown_render/thinking_spacing_tests.rs`（新增）、`src/ui/main_content/lx/history/tests/text_hit.rs`
 > - `docs/standards/tui-design-requirements.md`
 > 配套文档：[task.md](./task.md)
 

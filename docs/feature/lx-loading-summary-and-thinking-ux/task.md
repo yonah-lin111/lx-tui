@@ -1,6 +1,6 @@
 # lx Loading 栏、大折叠摘要与思考块 Markdown 隔行优化：任务清单
 
-> 状态：**已完成（全部任务 T1～T6 已实施并通过验证，待用户确认是否合并）**
+> 状态：**已合并至 `dev`（T1～T6 与 P0–P3 评审修复全部完成并验证）**
 > 日期：2026-11-27
 > 设计依据：[design.md](./design.md)
 
@@ -160,3 +160,17 @@
   3. 流式输出时秒数每秒递增，token 数首满 2 秒出现并每 2 秒更新一次；
   4. 含大量工具调用且有失败项的大折叠能自然折至最多 3 行，2 列缩进对齐，红色 `· N failed` 始终完整留在末尾不被省略，点击任意一行文字均可展开/收起；
   5. 展开多段带列表与代码的思考块，段间/标题/列表/代码上下均有清晰 1 行空行，压暗无边框风格保持不变。
+
+---
+
+## T7：代码评审（P0–P3）修复与合并收尾
+
+- **已修复项**：
+  - [x] **P0-1**：`advance_lx_loading` 仅对主会话 `ask` / 主会话沙箱审批冻结，与 `compensate_turn_clock` 保持严格对称，避免外部 ACP `ask` 误冻主轮或审批补偿把时间戳推至未来（`d8f32322`）。
+  - [x] **P0-2**：`Grid::put_clipped` 返回实际写入列宽并由 `put_segments` 精确推进 `cx`，修复 ZWJ / VS16 emoji + 失败状态后缀的覆写与点击区错位（`95a3e2bc`）。
+  - [x] **P1-1**：`refresh_lx_status` 增加单窗格空闲兜底清理，`advance_lx_loading` 跳过 `Finishing` 态复活，补全 Native / Steer / BTW / Subagent / DetailRewind / OpenClaw / AI Web 的 `loading_display` 与计时重置（`d8f32322`）。
+  - [x] **P1-2**：统一 `wrap_summary` 窄宽多状态保底逻辑，保留首行正文前缀 + `…` 并支持紧凑流保底三态后缀（`95a3e2bc`）。
+  - [x] **P1-3 / P2-3**：拆出 `src/ui/markdown_render/wrap.rs`（`markdown_render.rs` 降至 901 行）；无边框围栏代码块延迟 `transition_block` 至首个非空代码行并剥离首尾空行，消除空/未闭合空围栏伪空行与 `└─` 首行错位（`6b660838`）。
+  - [x] **P2-1 / P3-1**：支持外部 agent 并发数实时更新、`SearchingWeb(None -> Some)` 即时细化与慢 TTFT 首字即显（`d8f32322`）。
+  - [x] **P2-2 / P3-2**：`width <= 3` 安全单行降级、加固 `push_oversized_segments` 与 `truncate_text_with_ellipsis`（防吞双宽字符、防悬空 ZWJ 与防误加 `…`）（`95a3e2bc`）。
+  - [x] **P3-3**：同步注释并补齐三域回归测试，文档更新并合并至 `dev`。
