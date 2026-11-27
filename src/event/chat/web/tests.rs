@@ -74,3 +74,46 @@ async fn stream_listener_closes_oversized_body_without_emitting() {
     );
     assert!(rx.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn pending_stop_blocks_wait_until_released_and_honors_cancel() {
+    use crate::app::state::AiWebSite;
+    use std::time::Duration;
+    use tokio::sync::watch;
+
+    // 1. 登记 DeepSeek 在途 stop 后，同站点等待会阻塞，其它站点立即放行。
+    let stop_tx = super::runner::register_pending_stop_for_test(AiWebSite::Deepseek);
+    let (_other_cancel_tx, mut other_cancel_rx) = watch::channel(false);
+    assert!(
+        super::runner::wait_pending_stop(AiWebSite::Gemini, &mut other_cancel_rx).await,
+        "不同站点的 stop 不应阻塞 Gemini"
+    );
+
+    let (_cancel_tx, mut cancel_rx) = watch::channel(false);
+    let waiter = tokio::spawn(async move {
+        super::runner::wait_pending_stop(AiWebSite::Deepseek, &mut cancel_rx).await
+    });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(!waiter.is_finished(), "stop 完成前应持续等待");
+    let _ = stop_tx.send(true);
+    let waited = tokio::time::timeout(Duration::from_secs(1), waiter)
+        .await
+        .expect("release timeout")
+        .expect("join waiter");
+    assert!(waited, "stop 完成后应返回 true 继续发送");
+
+    // 2. 等待期间如果本轮请求被取消，必须立刻中断并返回 false。
+    let _stop_tx2 = super::runner::register_pending_stop_for_test(AiWebSite::Grok);
+    let (cancel_tx2, mut cancel_rx2) = watch::channel(false);
+    let waiter2 = tokio::spawn(async move {
+        super::runner::wait_pending_stop(AiWebSite::Grok, &mut cancel_rx2).await
+    });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(!waiter2.is_finished());
+    let _ = cancel_tx2.send(true);
+    let cancelled = tokio::time::timeout(Duration::from_secs(1), waiter2)
+        .await
+        .expect("cancel timeout")
+        .expect("join waiter2");
+    assert!(!cancelled, "等待期间取消必须立即返回 false");
+}

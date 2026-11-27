@@ -1,12 +1,15 @@
 //! `ego-browser nodejs` 子进程启动、带协议行查询与本地回环流监听器。
 
+use std::collections::HashMap;
 use std::process::Stdio;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::process::Command;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::app::state::AiWebSite;
 use crate::chat::web::{
@@ -14,32 +17,114 @@ use crate::chat::web::{
     should_record_diag_line,
 };
 
-/// 后台执行 `new` / `stop` 这类一次性无返回值脚本动作（带 30 秒超时保护）。
-pub(super) fn spawn_action(site: AiWebSite, params: ScriptParams<'static>) {
+/// 每个 AI Web 站点最近一次后台 `stop` 动作的完成通知通道。
+fn pending_stops() -> &'static Mutex<HashMap<AiWebSite, watch::Receiver<bool>>> {
+    static STOPS: OnceLock<Mutex<HashMap<AiWebSite, watch::Receiver<bool>>>> = OnceLock::new();
+    STOPS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 执行一次性无返回值脚本动作，并受调用方指定的总超时约束。
+async fn run_action_with_timeout(
+    site: AiWebSite,
+    params: ScriptParams<'static>,
+    timeout: Duration,
+) {
     let source = script_source(site, params);
-    tokio::spawn(async move {
-        let Ok(mut child) = Command::new(resolve_ego_browser_bin())
-            .arg("nodejs")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-        else {
+    let Ok(mut child) = Command::new(resolve_ego_browser_bin())
+        .arg("nodejs")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+    else {
+        return;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let write_result = tokio::time::timeout(timeout, async {
+            stdin.write_all(source.as_bytes()).await?;
+            stdin.shutdown().await
+        })
+        .await;
+        if !matches!(write_result, Ok(Ok(()))) {
             return;
-        };
-        if let Some(mut stdin) = child.stdin.take() {
-            let write_result = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-                stdin.write_all(source.as_bytes()).await?;
-                stdin.shutdown().await
-            })
-            .await;
-            if !matches!(write_result, Ok(Ok(()))) {
-                return;
+        }
+    }
+    let _ = tokio::time::timeout(timeout, child.wait()).await;
+}
+
+/// 后台执行 `new` 这类一次性无返回值脚本动作（带 30 秒超时保护）。
+pub(super) fn spawn_action(site: AiWebSite, params: ScriptParams<'static>) {
+    tokio::spawn(async move {
+        run_action_with_timeout(site, params, Duration::from_secs(30)).await;
+    });
+}
+
+/// 触发后台 `stop` 动作并登记站点级完成屏障，避免下一轮 `run_chat` 与旧 `stop` 并发踩踏。
+pub(super) fn spawn_stop_action(site: AiWebSite) {
+    let (tx, rx) = watch::channel(false);
+    if let Ok(mut map) = pending_stops().lock() {
+        map.insert(site, rx);
+    }
+    tokio::spawn(async move {
+        run_action_with_timeout(
+            site,
+            ScriptParams {
+                action: "stop",
+                ..Default::default()
+            },
+            Duration::from_secs(8),
+        )
+        .await;
+        let _ = tx.send(true);
+    });
+}
+
+/// 若该站点仍有在途后台 `stop`，在启动新一轮 `run_chat` 前先等其收尾（最多 6s，可被取消打断）。
+/// 返回 `false` 表示等待期间本轮请求已被取消。
+pub(super) async fn wait_pending_stop(site: AiWebSite, cancel: &mut watch::Receiver<bool>) -> bool {
+    if *cancel.borrow() {
+        return false;
+    }
+    let rx = pending_stops()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&site).cloned());
+    let Some(mut rx) = rx else {
+        return true;
+    };
+    if *rx.borrow_and_update() {
+        return true;
+    }
+    let deadline = tokio::time::sleep(Duration::from_secs(6));
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            changed = cancel.changed() => {
+                if changed.is_err() || *cancel.borrow() {
+                    return false;
+                }
+            }
+            res = rx.changed() => {
+                if res.is_err() || *rx.borrow_and_update() {
+                    return true;
+                }
+            }
+            () = &mut deadline => {
+                tracing::debug!(?site, "ai web: timed out waiting for prior stop action; continuing");
+                return true;
             }
         }
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(30), child.wait()).await;
-    });
+    }
+}
+
+#[cfg(test)]
+pub(super) fn register_pending_stop_for_test(site: AiWebSite) -> watch::Sender<bool> {
+    let (tx, rx) = watch::channel(false);
+    if let Ok(mut map) = pending_stops().lock() {
+        map.insert(site, rx);
+    }
+    tx
 }
 
 /// 执行带返回协议行的脚本动作（`list_sessions` / `load_session` / `rename_session` / `delete_session` / `download_image`）。

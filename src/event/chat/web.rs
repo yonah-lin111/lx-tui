@@ -661,6 +661,10 @@ async fn run_chat(
     cancel: &mut watch::Receiver<bool>,
 ) {
     tracing::debug!(?site, session = %key.session, "ai web stream started");
+    if !wait_pending_stop(site, cancel).await {
+        finished(&sender, key, StopReason::Cancelled);
+        return;
+    }
     let mut child = match Command::new(resolve_ego_browser_bin())
         .arg("nodejs")
         .stdin(Stdio::piped())
@@ -784,13 +788,7 @@ async fn run_chat(
                     abort.abort();
                 }
                 let _ = child.kill().await;
-                spawn_action(
-                    site,
-                    ScriptParams {
-                        action: "stop",
-                        ..Default::default()
-                    },
-                );
+                spawn_stop_action(site);
                 finished(&sender, key, StopReason::Cancelled);
                 return;
             }
@@ -909,8 +907,8 @@ fn failed(code: &str) -> StopReason {
 }
 
 mod runner;
-use runner::spawn_action;
 pub(crate) use runner::{run_query, spawn_stream_listener};
+use runner::{spawn_action, spawn_stop_action, wait_pending_stop};
 
 #[cfg(test)]
 mod tests;

@@ -18,7 +18,7 @@ pub const AI_WEB_GEMINI_SESSION_PREFIX: &str = "ai-web-gm-";
 pub const AI_WEB_GROK_SESSION_PREFIX: &str = "ai-web-grok-";
 
 /// AI Web 支持的目标站点。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum AiWebSite {
     #[default]
     Deepseek,
