@@ -286,6 +286,97 @@ async function syncContainerAttachments(inEditBox) {
   throw new Error('Timed out waiting for DeepSeek file upload');
 }
 
+async function stopDeepSeekGeneration(waitMs = 2500) {
+  const clicked = await js(String.raw`
+    (() => {
+      const clickReact = (el) => {
+        if (!el) return false;
+        const pk = Object.keys(el).find((k) => k.startsWith('__reactProps'));
+        if (pk && el[pk] && typeof el[pk].onClick === 'function') {
+          el[pk].onClick({ stopPropagation() {}, preventDefault() {} });
+        } else {
+          el.click();
+        }
+        return true;
+      };
+      const labelled = Array.from(document.querySelectorAll('button, [role="button"], .ds-button')).find((el) => {
+        const text = (el.getAttribute('aria-label') || '') + ' ' + (el.title || '');
+        return text.toLowerCase().includes('stop') || text.includes('停止');
+      });
+      const button =
+        document.querySelector('.ds-button--primary .ds-icon-stop')?.closest('button, [role="button"], .ds-button')
+        || document.querySelector('.ds-icon-stop')?.closest('button, [role="button"], .ds-button')
+        || labelled;
+      return clickReact(button);
+    })()
+  `).catch(() => false);
+  if (!clicked) return false;
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    const stillGenerating = await js(`Boolean(document.querySelector('.ds-icon-stop'))`).catch(() => false);
+    if (!stillGenerating) return true;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  return true;
+}
+
+async function ensureDeepSeekIdle() {
+  const busy = await js(`Boolean(document.querySelector('.ds-icon-stop'))`).catch(() => false);
+  if (!busy) return;
+  await stopDeepSeekGeneration(4000);
+  await new Promise((r) => setTimeout(r, 150));
+}
+
+async function waitDeepSeekHistoryReady(minUserTurns) {
+  const deadline = Date.now() + 3500;
+  let prevTotal = -1;
+  let stable = 0;
+  while (Date.now() < deadline) {
+    const counts = await js(String.raw`
+      (() => {
+        const items = Array.from(document.querySelectorAll('[data-virtual-list-item-key]'));
+        const users = items.filter((el) => !el.querySelector('.ds-markdown, .ds-think-content, .ds-message-feedback, .ds-icon-regenerate')).length;
+        return { total: items.length, users };
+      })()
+    `).catch(() => null);
+    if (counts && counts.users >= minUserTurns) {
+      return;
+    }
+    const total = counts ? counts.total : -1;
+    if (total > 0 && total === prevTotal) {
+      stable += 1;
+      if (stable >= 3) return;
+    } else {
+      stable = 0;
+      prevTotal = total;
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+
+async function tryOpenDeepSeekEdit(editIndex) {
+  return await js(`
+    (() => {
+      const items = Array.from(document.querySelectorAll('[data-virtual-list-item-key]'));
+      const userItems = items.filter(
+        (el) => !el.querySelector('.ds-markdown, .ds-think-content, .ds-message-feedback, .ds-icon-regenerate'),
+      );
+      const target = userItems[${editIndex}];
+      if (!target) return { status: 'missing_turn' };
+      const btns = Array.from(target.querySelectorAll('.ds-button, button, [role="button"]'));
+      const editBtn = btns[1] || btns[btns.length - 1];
+      if (!editBtn) return { status: 'no_button' };
+      const propKey = Object.keys(editBtn).find((k) => k.startsWith('__reactProps'));
+      if (propKey && editBtn[propKey] && typeof editBtn[propKey].onClick === 'function') {
+        editBtn[propKey].onClick({ stopPropagation() {}, preventDefault() {} });
+      } else {
+        editBtn.click();
+      }
+      return { status: 'clicked' };
+    })()
+  `).catch(() => ({ status: 'error' }));
+}
+
 async function runNonChatAction(currentUrl) {
   if (ACTION === 'new') {
     await ensureFreshChat();
@@ -294,21 +385,7 @@ async function runNonChatAction(currentUrl) {
   }
 
   if (ACTION === 'stop') {
-    await js(String.raw`
-      (() => {
-        const labelled = Array.from(document.querySelectorAll('button, [role="button"], .ds-button')).find((el) => {
-          const text = (el.getAttribute('aria-label') || '') + ' ' + (el.title || '');
-          return text.toLowerCase().includes('stop') || text.includes('停止');
-        });
-        const button = document.querySelector('.ds-button--primary .ds-icon-stop')?.closest('button, [role="button"], .ds-button')
-          || labelled
-          || document.querySelector('.ds-icon-stop')?.closest('button, [role="button"], .ds-button')
-          || document.querySelector('.ds-button--primary:not(.ds-button--disabled)');
-        if (!button) return false;
-        button.click();
-        return true;
-      })()
-    `);
+    await stopDeepSeekGeneration(2500);
     await emit({ event: 'done' });
     return;
   }

@@ -35,6 +35,11 @@ async function main() {
     throw new Error('DeepSeek composer not found');
   }
 
+  await ensureDeepSeekIdle();
+  if (EDIT_INDEX >= 0) {
+    await waitDeepSeekHistoryReady(EDIT_INDEX + 1);
+  }
+
   // Sync DeepThink ("深度思考") toggle state with THINKING ('deepthink' vs 'off').
   const toggledDeepThink = await js(`
     (() => {
@@ -748,62 +753,64 @@ async function main() {
 
   let submittedViaEdit = false;
   if (EDIT_INDEX >= 0) {
-    const openedEdit = await js(`
-      (() => {
-        const items = Array.from(document.querySelectorAll('[data-virtual-list-item-key]'));
-        const userItems = items.filter((el) => !el.querySelector('.ds-markdown, .ds-think-content'));
-        const target = userItems[${EDIT_INDEX}];
-        if (!target) return { status: 'missing_turn' };
-        const btns = Array.from(target.querySelectorAll('.ds-button, button, [role="button"]'));
-        const editBtn = btns[1] || btns[btns.length - 1];
-        if (!editBtn) return { status: 'no_button' };
-        const propKey = Object.keys(editBtn).find((k) => k.startsWith('__reactProps'));
-        if (propKey && editBtn[propKey] && typeof editBtn[propKey].onClick === 'function') {
-          editBtn[propKey].onClick({ stopPropagation() {}, preventDefault() {} });
-        } else {
-          editBtn.click();
-        }
-        return { status: 'clicked' };
-      })()
-    `).catch(() => ({ status: 'error' }));
-    if (openedEdit && openedEdit.status === 'missing_turn') {
-      await emit({ event: 'error', message: 'DeepSeek /rewind target turn not found' });
-      return;
+    let openedEdit = await tryOpenDeepSeekEdit(EDIT_INDEX);
+    if (openedEdit && openedEdit.status === 'no_button') {
+      await ensureDeepSeekIdle();
+      await new Promise((r) => setTimeout(r, 300));
+      openedEdit = await tryOpenDeepSeekEdit(EDIT_INDEX);
     }
-    if (!openedEdit || openedEdit.status !== 'clicked') {
+    if (
+      openedEdit
+      && (openedEdit.status === 'missing_turn'
+        || (openedEdit.status === 'no_button' && EDIT_INDEX === 0))
+    ) {
+      if (EDIT_INDEX === 0) {
+        await ensureFreshChat();
+      }
+      await js(String.raw`
+        (() => {
+          const stream = window.__lxDeepSeekStream;
+          if (!stream) return;
+          const keys = Array.from(document.querySelectorAll('[data-virtual-list-item-key]'))
+            .map((el) => el.getAttribute('data-virtual-list-item-key') || '');
+          stream.seenKeys = new Set(keys);
+        })()
+      `).catch(() => {});
+    } else if (!openedEdit || openedEdit.status !== 'clicked') {
       await emit({ event: 'error', message: 'DeepSeek edit button not found for /rewind' });
       return;
-    }
-    await new Promise((r) => setTimeout(r, 120));
-    await syncContainerAttachments(true);
-    submittedViaEdit = await js(`
-      (() => {
-        const editArea = document.querySelector('textarea[name="user query"]');
-        if (!editArea) return false;
-        editArea.focus();
-        const descriptor = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
-        if (descriptor && descriptor.set) descriptor.set.call(editArea, ${JSON.stringify(PROMPT)});
-        else editArea.value = ${JSON.stringify(PROMPT)};
-        editArea.dispatchEvent(new Event('input', { bubbles: true }));
-        editArea.dispatchEvent(new Event('change', { bubbles: true }));
-        const container = editArea.closest('[data-virtual-list-item-key]') || document;
-        const sendBtn = Array.from(container.querySelectorAll('.ds-button, button, [role="button"]'))
-          .find((b) => {
-            const label = (b.innerText || '').trim();
-            return label === '发送' || label === 'Send';
-          });
-        if (!sendBtn) return false;
-        const sendKey = Object.keys(sendBtn).find((k) => k.startsWith('__reactProps'));
-        if (sendKey && sendBtn[sendKey] && typeof sendBtn[sendKey].onClick === 'function') {
-          sendBtn[sendKey].onClick({ stopPropagation() {}, preventDefault() {} });
-        } else {
-          sendBtn.click();
-        }
-        return true;
-      })()
-    `).catch(() => false);
-    if (!submittedViaEdit) {
-      throw new Error('Failed to edit message in DeepSeek Web');
+    } else {
+      await new Promise((r) => setTimeout(r, 120));
+      await syncContainerAttachments(true);
+      submittedViaEdit = await js(`
+        (() => {
+          const editArea = document.querySelector('textarea[name="user query"]');
+          if (!editArea) return false;
+          editArea.focus();
+          const descriptor = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
+          if (descriptor && descriptor.set) descriptor.set.call(editArea, ${JSON.stringify(PROMPT)});
+          else editArea.value = ${JSON.stringify(PROMPT)};
+          editArea.dispatchEvent(new Event('input', { bubbles: true }));
+          editArea.dispatchEvent(new Event('change', { bubbles: true }));
+          const container = editArea.closest('[data-virtual-list-item-key]') || document;
+          const sendBtn = Array.from(container.querySelectorAll('.ds-button, button, [role="button"]'))
+            .find((b) => {
+              const label = (b.innerText || '').trim();
+              return label === '发送' || label === 'Send';
+            });
+          if (!sendBtn) return false;
+          const sendKey = Object.keys(sendBtn).find((k) => k.startsWith('__reactProps'));
+          if (sendKey && sendBtn[sendKey] && typeof sendBtn[sendKey].onClick === 'function') {
+            sendBtn[sendKey].onClick({ stopPropagation() {}, preventDefault() {} });
+          } else {
+            sendBtn.click();
+          }
+          return true;
+        })()
+      `).catch(() => false);
+      if (!submittedViaEdit) {
+        throw new Error('Failed to edit message in DeepSeek Web');
+      }
     }
   }
 

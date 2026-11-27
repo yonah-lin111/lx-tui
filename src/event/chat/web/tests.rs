@@ -117,3 +117,45 @@ async fn pending_stop_blocks_wait_until_released_and_honors_cancel() {
         .expect("join waiter2");
     assert!(!cancelled, "等待期间取消必须立即返回 false");
 }
+
+#[test]
+fn deepseek_stop_and_rewind_driver_contracts() {
+    use crate::app::state::AiWebSite;
+    use crate::chat::web::{ScriptParams, script_source};
+
+    let stop_src = script_source(
+        AiWebSite::Deepseek,
+        ScriptParams {
+            action: "stop",
+            ..Default::default()
+        },
+    );
+    let stop_fn_start = stop_src
+        .find("async function stopDeepSeekGeneration")
+        .expect("stopDeepSeekGeneration helper");
+    let stop_fn_end = stop_src[stop_fn_start..]
+        .find("async function ensureDeepSeekIdle")
+        .expect("end of stopDeepSeekGeneration");
+    let stop_fn_body = &stop_src[stop_fn_start..stop_fn_start + stop_fn_end];
+    assert!(
+        !stop_fn_body.contains(".ds-button--primary:not(.ds-button--disabled)"),
+        "DeepSeek stop 不得回退点击空闲态发送按钮"
+    );
+    assert!(stop_fn_body.contains("__reactProps"));
+
+    let chat_src = script_source(
+        AiWebSite::Deepseek,
+        ScriptParams {
+            action: "chat",
+            prompt: Some("retry"),
+            edit_user_index: Some(1),
+            ..Default::default()
+        },
+    );
+    assert!(chat_src.contains("await ensureDeepSeekIdle()"));
+    assert!(chat_src.contains("await waitDeepSeekHistoryReady(EDIT_INDEX + 1)"));
+    assert!(
+        !chat_src.contains("DeepSeek /rewind target turn not found"),
+        "DeepSeek missing_turn 必须回退普通发送，不再直接报错卡死"
+    );
+}
