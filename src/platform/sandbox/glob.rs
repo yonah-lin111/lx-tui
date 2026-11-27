@@ -181,11 +181,15 @@ pub fn canonical_glob_alias(pattern: &str) -> Option<String> {
     if slash_idx == 0 {
         return None;
     }
-    let static_dir = Path::new(&normalized[..slash_idx]);
+    let static_dir_str = &normalized[..slash_idx];
+    #[cfg(windows)]
+    let static_dir_path = PathBuf::from(static_dir_str.replace('/', "\\"));
+    #[cfg(not(windows))]
+    let static_dir_path = PathBuf::from(static_dir_str);
     let tail = &normalized[slash_idx..];
-    let canonical_dir = super::roots::resolve_write_target(static_dir)
-        .or_else(|| super::roots::canonical_parent_or_ancestor(static_dir))?;
-    if super::roots::paths_equal(&canonical_dir, static_dir) {
+    let canonical_dir = super::roots::resolve_write_target(&static_dir_path)
+        .or_else(|| super::roots::canonical_parent_or_ancestor(&static_dir_path))?;
+    if super::roots::paths_equal(&canonical_dir, &static_dir_path) {
         return None;
     }
     let dir_str = normalize_glob_pattern(&canonical_dir.to_string_lossy());
