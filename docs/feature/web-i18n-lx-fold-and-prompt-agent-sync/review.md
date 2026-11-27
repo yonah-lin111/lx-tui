@@ -1,6 +1,6 @@
 # Web 控制台多语言、lx 大折叠优化与 Prompt-Agent 双向联动：代码评审报告（Review）
 
-> 评审范围：`dev..HEAD`（分支 `feat/web-i18n-lx-fold-and-prompt-agent-sync`，基线提交 `90c6f973..4a00a026`）
+> 评审范围：`dev..HEAD`（原分支 `feat/web-i18n-lx-fold-and-prompt-agent-sync`，基线提交 `90c6f973..4a00a026`，修复提交 `7d913dc2`，**已合并至 `dev`**）
 > 评审日期：2026-11-27
 > 对应文档：`design.md`、`task.md`
 > 评审方法：按模块分 3 路对抗式只读静态审计（Rust 核心逻辑 + 前端 VM/正则覆盖校验 + 规范与文档一致性核对）

@@ -1,6 +1,6 @@
 # Web 控制台多语言、lx 大折叠优化与 Prompt-Agent 双向联动：详细设计
 
-> 状态：**已实现并通过评审修复（P0–P3 全部收口）**
+> 状态：**已合并至 `dev`（P0–P3 评审修复全部收口）**
 > 日期：2026-11-27
 > 任务目录：`docs/feature/web-i18n-lx-fold-and-prompt-agent-sync/`（含 `design.md`、`task.md`、`review.md`）
 > 数据库变更：**无**（不修改 SQLite schema，不递增 `SCHEMA_VERSION`；仅 `settings.json` 新增 `web_language` 字段，缺失自动回退 `"en"`）

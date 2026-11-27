@@ -1,6 +1,6 @@
 # Web 控制台多语言、lx 大折叠优化与 Prompt-Agent 双向联动：任务拆解与执行清单
 
-> 状态：**全部任务及 Review（P0–P3）修复均已完成并通过校验**
+> 状态：**已合并至 `dev`（全部任务及 Review P0–P3 修复已完成并通过校验）**
 > 对应设计：`docs/feature/web-i18n-lx-fold-and-prompt-agent-sync/design.md`
 > 对应评审：`docs/feature/web-i18n-lx-fold-and-prompt-agent-sync/review.md`
 > 执行原则：按模块并行/分批推进，委派 subagent 最大并行不超过 3 个；每完成一个模块立即针对受影响范围运行精准测试，全部完成后跑 `cargo fmt` + `cargo clippy --all-targets -- -D warnings` + 相关测试套件。
