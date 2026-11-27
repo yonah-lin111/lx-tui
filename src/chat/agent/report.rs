@@ -37,6 +37,17 @@ pub fn btw_report_header(title: &str) -> String {
     format!("[BTW report] {}", title.trim())
 }
 
+/// Web `/report` 来源头：`[Web report] <site>[ · <title>]`。
+pub fn web_report_header(site_label: &str, title: Option<&str>) -> String {
+    let site = site_label.trim();
+    let mut header = format!("[Web report] {site}");
+    if let Some(title) = title.map(str::trim).filter(|t| !t.is_empty()) {
+        header.push_str(" · ");
+        header.push_str(title);
+    }
+    header
+}
+
 /// 人类在详情面板显式要求汇报时注入的用户消息。
 ///
 /// 指令只约束“写什么”，不把闲聊原文转发；报告正文仍由本轮 assistant 输出生成。

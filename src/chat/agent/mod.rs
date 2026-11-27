@@ -42,7 +42,7 @@ pub use report::{
     MAX_REPORT_CHANGED_PATHS, PANEL_REPORT_MARKER, REPORT_REQUEST_MARKER, SubagentReportView,
     btw_report_header, format_report_envelope, is_report_request, report_request_message,
     reports_from_json, reports_to_json, sanitize_report_text, subagent_report_header,
-    synthesize_partial_report_body, truncate_report_body,
+    synthesize_partial_report_body, truncate_report_body, web_report_header,
 };
 pub use role::{AgentRole, BaseRole, MAX_ROLE_NAME_LEN, is_valid_role_name};
 pub use status::*;

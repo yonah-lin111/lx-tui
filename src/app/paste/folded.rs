@@ -30,6 +30,8 @@ pub enum FoldedKind {
     SubagentReport,
     /// BTW 面板 `/report` 生成的报告。
     BtwReport,
+    /// Web 对话 `/report` 生成的报告。
+    WebReport,
     /// 用户自定义的折叠粘贴类型（如 `sql`、`diff`）；即使配置删除后仍可解析并渲染。
     Custom(String),
 }
@@ -43,6 +45,7 @@ impl FoldedKind {
             Self::Log => Cow::Borrowed("pasted-log"),
             Self::SubagentReport => Cow::Borrowed("pasted-subagent-report"),
             Self::BtwReport => Cow::Borrowed("pasted-btw-report"),
+            Self::WebReport => Cow::Borrowed("pasted-web-report"),
             Self::Custom(name) => Cow::Owned(format!("pasted-{name}")),
         }
     }
@@ -55,13 +58,17 @@ impl FoldedKind {
             Self::Log => "log",
             Self::SubagentReport => "subagent report",
             Self::BtwReport => "btw report",
+            Self::WebReport => "web report",
             Self::Custom(name) => name.as_str(),
         }
     }
 
     /// 是否为带来源的报告类芯片。
     pub fn is_report(&self) -> bool {
-        matches!(self, Self::SubagentReport | Self::BtwReport)
+        matches!(
+            self,
+            Self::SubagentReport | Self::BtwReport | Self::WebReport
+        )
     }
 
     /// 从 `<pasted-<name>>` 中的 `<name>` 解析非报告类折叠类型；报告保留名返回 `None`。
@@ -70,7 +77,7 @@ impl FoldedKind {
             "text" => Some(Self::Text),
             "code" => Some(Self::Code),
             "log" => Some(Self::Log),
-            "subagent-report" | "btw-report" => None,
+            "subagent-report" | "btw-report" | "web-report" => None,
             other if crate::config::paste::is_valid_paste_item_name(other) => {
                 Some(Self::Custom(other.to_string()))
             }
@@ -776,6 +783,13 @@ fn try_parse_token(text: &str, start: usize) -> Option<FoldedToken> {
                 rest_after,
                 FoldedKind::BtwReport,
             )?
+        } else if let Some(rest_after) = slice.strip_prefix("<pasted-web-report source=\"") {
+            parse_report_header(
+                text,
+                start + "<pasted-web-report source=\"".len(),
+                rest_after,
+                FoldedKind::WebReport,
+            )?
         } else {
             // 2. 普通/自定义芯片：`<pasted-<name> lines="N">`
             let after_prefix = &slice[TOKEN_COMMON_PREFIX.len()..];
@@ -878,6 +892,7 @@ fn compute_id(kind: &FoldedKind, source: Option<&str>, line_count: usize, body: 
         FoldedKind::SubagentReport => 3,
         FoldedKind::BtwReport => 4,
         FoldedKind::Custom(_) => 5,
+        FoldedKind::WebReport => 6,
     };
     hash ^= kind_discriminant;
     hash = hash.wrapping_mul(0x0100_0000_01b3);

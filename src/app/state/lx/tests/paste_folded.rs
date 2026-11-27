@@ -129,6 +129,33 @@ fn report_chip_expands_for_model_and_can_be_deleted_atomically() {
 }
 
 #[test]
+fn strip_report_chips_removes_web_report_and_header_formats_cleanly() {
+    let mut lx = Lx::new();
+    assert!(lx.insert_report_chip(
+        FoldedKind::WebReport,
+        "deepseek:s1",
+        "[Web report] DeepSeek\nsummary"
+    ));
+    assert!(lx.strip_report_chips());
+    assert!(lx.input.is_empty());
+
+    assert_eq!(
+        crate::chat::agent::web_report_header("DeepSeek", Some("API overview")),
+        "[Web report] DeepSeek · API overview"
+    );
+    assert_eq!(
+        crate::chat::agent::web_report_header("Gemini", Some("   ")),
+        "[Web report] Gemini"
+    );
+    assert_eq!(
+        crate::chat::agent::web_report_header("Grok", None),
+        "[Web report] Grok"
+    );
+    let style = crate::ui::style::pasted_chip(&FoldedKind::WebReport);
+    assert_eq!(style.fg, Some(ratatui::style::Color::LightCyan));
+}
+
+#[test]
 fn lx_atomic_cursor_and_deletion_and_independent_multiple_expansions() {
     let mut lx = Lx::new();
     lx.resize(40, 8);

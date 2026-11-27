@@ -640,6 +640,7 @@ fn pasted_color_pair(
         FoldedKind::Log => (Color::LightGreen, Color::Indexed(22)),
         FoldedKind::SubagentReport => (Color::LightMagenta, Color::Indexed(53)),
         FoldedKind::BtwReport => (Color::LightBlue, Color::Indexed(17)),
+        FoldedKind::WebReport => (Color::LightCyan, Color::Indexed(23)),
         FoldedKind::Custom(name) => custom_items
             .iter()
             .find(|item| item.name == *name)
