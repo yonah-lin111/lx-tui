@@ -16,6 +16,8 @@ pub fn writable_roots(cwd: &Path, extra: &[PathBuf]) -> Vec<PathBuf> {
     }
     #[cfg(unix)]
     push_unique(&mut roots, canonical_or_absolute(Path::new("/tmp")));
+    #[cfg(windows)]
+    push_unique(&mut roots, canonical_or_absolute(&std::env::temp_dir()));
     for root in extra {
         let absolute = canonical_or_absolute(root);
         if !absolute.exists() {
@@ -64,7 +66,7 @@ pub fn resolve_write_target(path: &Path) -> Option<PathBuf> {
         return None;
     }
     if path.exists() {
-        return std::fs::canonicalize(path).ok();
+        return std::fs::canonicalize(path).ok().map(|p| normalize_path(&p));
     }
     let mut remaining = Vec::new();
     let mut cursor = path;
@@ -73,7 +75,7 @@ pub fn resolve_write_target(path: &Path) -> Option<PathBuf> {
         let name = cursor.file_name()?;
         remaining.push(name.to_os_string());
         if parent.exists() {
-            let mut resolved = std::fs::canonicalize(parent).ok()?;
+            let mut resolved = normalize_path(&std::fs::canonicalize(parent).ok()?);
             for component in remaining.iter().rev() {
                 let as_path = Path::new(component);
                 if as_path
@@ -102,13 +104,41 @@ pub fn canonical_parent_or_ancestor(path: &Path) -> Option<PathBuf> {
         return None;
     }
     let Some(parent) = path.parent() else {
-        return Some(PathBuf::from("/"));
+        return Some(normalize_path(path));
     };
     let Some(name) = path.file_name() else {
-        return Some(PathBuf::from("/"));
+        return Some(normalize_path(path));
     };
     let resolved_parent = resolve_write_target(parent)?;
     Some(resolved_parent.join(name))
+}
+
+/// 规范化路径表示：去除 Windows `canonicalize` 产出的 `\\?\` / `\\?\UNC\` 逐字前缀。
+pub fn normalize_path(path: &Path) -> PathBuf {
+    super::windows::spec::strip_verbatim_prefix(path)
+}
+
+/// 按平台语义判断两条路径是否指向同一位置（Windows 忽略大小写与 `\\?\` 前缀）。
+pub fn paths_equal(left: &Path, right: &Path) -> bool {
+    let l = normalize_path(left);
+    let r = normalize_path(right);
+    crate::platform::path_key(&l) == crate::platform::path_key(&r)
+}
+
+/// 按组件边界判断 `path` 是否位于 `prefix` 之下（Windows 忽略大小写与 `\\?\` 前缀）。
+pub fn path_starts_with(path: &Path, prefix: &Path) -> bool {
+    let p = normalize_path(path);
+    let pre = normalize_path(prefix);
+    #[cfg(windows)]
+    {
+        let p_norm = PathBuf::from(crate::platform::path_key(&p));
+        let pre_norm = PathBuf::from(crate::platform::path_key(&pre));
+        p_norm.starts_with(&pre_norm)
+    }
+    #[cfg(not(windows))]
+    {
+        p.starts_with(&pre)
+    }
 }
 
 /// 读取 `.git` 指针文件的 `gitdir:` 目标（相对路径以工作区根为基准）。
@@ -124,21 +154,21 @@ pub fn gitdir_target(git_file: &Path) -> Option<PathBuf> {
 
 fn canonical_or_absolute(path: &Path) -> PathBuf {
     match std::fs::canonicalize(path) {
-        Ok(path) => path,
+        Ok(path) => normalize_path(&path),
         Err(_) => {
             if path.is_absolute() {
-                path.to_path_buf()
+                normalize_path(path)
             } else {
                 std::env::current_dir()
-                    .map(|cwd| cwd.join(path))
-                    .unwrap_or_else(|_| path.to_path_buf())
+                    .map(|cwd| normalize_path(&cwd.join(path)))
+                    .unwrap_or_else(|_| normalize_path(path))
             }
         }
     }
 }
 
 fn push_unique(list: &mut Vec<PathBuf>, value: PathBuf) {
-    if !list.contains(&value) {
+    if !list.iter().any(|existing| paths_equal(existing, &value)) {
         list.push(value);
     }
 }

@@ -375,13 +375,23 @@ impl SandboxPlan {
         self.ephemeral_writable_roots = self
             .writable_roots
             .iter()
-            .filter(|root| !self.baseline_writable_roots.contains(root))
+            .filter(|root| {
+                !self
+                    .baseline_writable_roots
+                    .iter()
+                    .any(|base| sandbox::roots::paths_equal(base, root))
+            })
             .cloned()
             .collect();
         self.ephemeral_protected = self
             .protected
             .iter()
-            .filter(|path| !self.baseline_protected.contains(path))
+            .filter(|path| {
+                !self
+                    .baseline_protected
+                    .iter()
+                    .any(|base| sandbox::roots::paths_equal(base, path))
+            })
             .cloned()
             .collect();
         self.deny_paths = self.policy.deny_paths();

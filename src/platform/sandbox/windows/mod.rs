@@ -50,15 +50,42 @@ pub(super) fn wrap(
         ));
     }
     let request = spec::build_request(spec, program, args)?;
-    let exe = std::env::current_exe().map_err(|error| {
-        SandboxError::Unavailable(format!("cannot locate current executable: {error}"))
-    })?;
+    let exe = resolve_wrapper_exe()?;
     let wrapper_args = spec::encode_wrapper_args(&request)?;
     Ok(Wrapped {
         program: exe,
         args: wrapper_args,
         synthetic_targets: Vec::new(),
     })
+}
+
+/// 定位包含 `__windows-sandbox` 入口的 `lx-tui.exe`：
+/// - 生产环境直接使用 `current_exe()`；
+/// - `cargo test` 下 `current_exe()` 位于 `target/.../deps/`（libtest 入口），自动回退到同级 `../lx-tui.exe`。
+#[cfg(target_os = "windows")]
+fn resolve_wrapper_exe() -> Result<PathBuf, SandboxError> {
+    if let Some(override_exe) = std::env::var_os("LX_WINDOWS_SANDBOX_HELPER") {
+        let path = PathBuf::from(override_exe);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    let exe = std::env::current_exe().map_err(|error| {
+        SandboxError::Unavailable(format!("cannot locate current executable: {error}"))
+    })?;
+    let in_cargo_deps = exe
+        .parent()
+        .and_then(|dir| dir.file_name())
+        .is_some_and(|name| name.eq_ignore_ascii_case("deps"));
+    if in_cargo_deps && let Some(target_dir) = exe.parent().and_then(|dir| dir.parent()) {
+        for candidate in ["lx-tui.exe", "lx.exe"] {
+            let path = target_dir.join(candidate);
+            if path.is_file() {
+                return Ok(path);
+            }
+        }
+    }
+    Ok(exe)
 }
 
 /// 隐藏子命令 `__windows-sandbox` 执行入口。

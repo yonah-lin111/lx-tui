@@ -14,20 +14,31 @@ fn temp_dir(label: &str) -> PathBuf {
             .unwrap_or_default()
     ));
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    std::fs::canonicalize(&dir).expect("canonical temp dir")
+    normalize_path(&std::fs::canonicalize(&dir).expect("canonical temp dir"))
 }
 
 #[test]
 fn roots_are_deduped_and_include_tmp() {
     let cwd = temp_dir("dedupe");
     let roots = writable_roots(&cwd, &[cwd.clone(), cwd.clone()]);
-    assert_eq!(roots.iter().filter(|root| **root == cwd).count(), 1);
+    assert_eq!(
+        roots.iter().filter(|root| paths_equal(root, &cwd)).count(),
+        1
+    );
     #[cfg(unix)]
     assert!(
         roots
             .iter()
             .any(|root| root == Path::new("/tmp") || root == Path::new("/private/tmp"))
     );
+    #[cfg(windows)]
+    {
+        let expected_tmp = canonical_or_absolute(&std::env::temp_dir());
+        assert!(
+            roots.iter().any(|root| paths_equal(root, &expected_tmp)),
+            "Windows workspace-write must include %TEMP%: {roots:?}"
+        );
+    }
     let _ = std::fs::remove_dir_all(cwd);
 }
 
@@ -58,11 +69,13 @@ fn git_file_pointer_protects_target_directory() {
     let target = cwd.join("real-git-dir");
     std::fs::create_dir_all(&target).expect("target");
     std::fs::write(cwd.join(".git"), format!("gitdir: {}\n", target.display())).expect("git file");
-    let git_file = std::fs::canonicalize(cwd.join(".git")).expect("canonical git file");
-    let resolved_target = std::fs::canonicalize(&target).expect("canonical target");
+    let git_file =
+        normalize_path(&std::fs::canonicalize(cwd.join(".git")).expect("canonical git file"));
+    let resolved_target =
+        normalize_path(&std::fs::canonicalize(&target).expect("canonical target"));
     let protected = protected_paths(std::slice::from_ref(&cwd));
-    assert!(protected.contains(&git_file));
-    assert!(protected.contains(&resolved_target));
+    assert!(protected.iter().any(|p| paths_equal(p, &git_file)));
+    assert!(protected.iter().any(|p| paths_equal(p, &resolved_target)));
     let _ = std::fs::remove_dir_all(cwd);
 }
 
@@ -74,4 +87,16 @@ fn write_target_rejects_parent_escape_and_resolves_missing_children() {
     let escape = cwd.join("..").join("outside");
     assert_eq!(resolve_write_target(&escape), None);
     let _ = std::fs::remove_dir_all(cwd);
+}
+
+#[test]
+fn path_starts_with_and_equal_respect_component_boundaries() {
+    let base = temp_dir("boundary");
+    assert!(path_starts_with(&base.join("sub").join("a.txt"), &base));
+    let sibling = base.with_file_name(format!(
+        "{}-sibling",
+        base.file_name().expect("file_name").to_string_lossy()
+    ));
+    assert!(!path_starts_with(&sibling, &base));
+    let _ = std::fs::remove_dir_all(base);
 }

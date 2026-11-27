@@ -774,7 +774,9 @@ async fn exec_observed_with_sandbox_uses_resolved_workdir_and_cleans_synthetic_g
         return;
     }
     let dir = TempDir::new("sandbox-workdir");
-    let root = std::fs::canonicalize(&dir.path).expect("canonical root");
+    let root = crate::platform::sandbox::roots::normalize_path(
+        &std::fs::canonicalize(&dir.path).expect("canonical root"),
+    );
     let sub = root.join("sub");
     std::fs::create_dir_all(&sub).expect("sub");
     let missing_git = root.join(".git");
@@ -790,7 +792,7 @@ async fn exec_observed_with_sandbox_uses_resolved_workdir_and_cleans_synthetic_g
         network_access: false,
     };
     let manager = manager(&dir);
-    let mut args = exec("pwd", 5_000);
+    let mut args = exec(if cfg!(windows) { "cd" } else { "pwd" }, 5_000);
     args.workdir = Some("sub".to_string());
     let result = manager
         .exec_observed(args, &root, "call-sandbox-workdir", Some(&spec), &|_| {})
@@ -798,13 +800,72 @@ async fn exec_observed_with_sandbox_uses_resolved_workdir_and_cleans_synthetic_g
         .expect("exec");
     assert_eq!(result.exit_code, Some(0));
     assert!(
-        result.output.trim().ends_with("sub"),
+        result.output.trim().to_ascii_lowercase().ends_with("sub"),
         "沙箱内工作目录必须切换到 workdir=sub: {:?}",
         result.output
     );
-    assert!(result.cwd.ends_with("sub"));
+    assert!(result.cwd.to_ascii_lowercase().ends_with("sub"));
     assert!(
         std::fs::symlink_metadata(&missing_git).is_err(),
         "进程退出后工作区不得残留 0 字节 .git 占位文件"
     );
+}
+
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn exec_observed_wraps_commands_in_windows_restricted_token_pipe_and_pty() {
+    let dir = TempDir::new("win-sandbox-exec");
+    let outside_dir = TempDir::new("win-sandbox-outside");
+    let root = crate::platform::sandbox::roots::normalize_path(
+        &std::fs::canonicalize(&dir.path).expect("canonical workspace"),
+    );
+    let outside_file = crate::platform::sandbox::roots::normalize_path(
+        &std::fs::canonicalize(&outside_dir.path).expect("canonical outside"),
+    )
+    .join("escape.txt");
+
+    let spec = crate::platform::sandbox::SandboxSpec {
+        cwd: &root,
+        writable_roots: std::slice::from_ref(&root),
+        ephemeral_writable_roots: &[],
+        read_only_paths: &[],
+        ephemeral_read_only_paths: &[],
+        deny_paths: &[],
+        deny_globs: &[],
+        glob_scan_max_depth: 16,
+        network_access: false,
+    };
+    let manager = manager(&dir);
+
+    // 管道模式：工作区内可写，工作区外被拒。
+    let pipe_script = format!(
+        "echo ok > inside.txt && echo bad > \"{}\"",
+        outside_file.display()
+    );
+    let pipe_res = manager
+        .exec_observed(
+            exec(&pipe_script, 10_000),
+            &root,
+            "call-win-pipe",
+            Some(&spec),
+            &|_| {},
+        )
+        .await
+        .expect("pipe exec");
+    assert!(root.join("inside.txt").exists());
+    assert!(!outside_file.exists());
+    assert_ne!(pipe_res.exit_code, Some(0));
+
+    // ConPTY 模式：同样经包装器受限令牌隔离。
+    let mut pty_args = exec(
+        &format!("echo bad > \"{}\"", outside_file.display()),
+        10_000,
+    );
+    pty_args.tty = true;
+    let pty_res = manager
+        .exec_observed(pty_args, &root, "call-win-pty", Some(&spec), &|_| {})
+        .await
+        .expect("pty exec");
+    assert!(!outside_file.exists());
+    assert_ne!(pty_res.exit_code, Some(0));
 }

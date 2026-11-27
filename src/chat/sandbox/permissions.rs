@@ -69,7 +69,7 @@ impl FileSystemPath {
     /// 路径匹配时的具体度；不匹配返回 None。
     fn match_specificity(&self, path: &Path, matcher: Option<&GlobMatcher>) -> Option<usize> {
         match self {
-            Self::Path(entry) => path.starts_with(entry).then(|| self.specificity()),
+            Self::Path(entry) => roots::path_starts_with(path, entry).then(|| self.specificity()),
             Self::Glob(_) => matcher
                 .filter(|matcher| matcher.is_match(path))
                 .map(|_| self.specificity()),
@@ -388,9 +388,9 @@ impl FileSystemPolicy {
             .filter(|entry| entry.access == FileSystemAccessMode::Read)
             .filter_map(|entry| match &entry.path {
                 FileSystemPath::Path(path)
-                    if roots
-                        .iter()
-                        .any(|root| path != root && path.starts_with(root)) =>
+                    if roots.iter().any(|root| {
+                        !roots::paths_equal(path, root) && roots::path_starts_with(path, root)
+                    }) =>
                 {
                     Some(path.clone())
                 }
