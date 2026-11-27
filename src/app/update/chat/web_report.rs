@@ -180,6 +180,8 @@ pub fn on_web_report_finished(
                 && target.lx.entry == LxEntry::AiWeb
                 && target.lx.ai_web_site == running.site
                 && target.lx.chat.session_id == running.source_session_id
+                && !target.lx.chat.loading_session
+                && !target.lx.chat.request.is_busy()
         });
         if !matches {
             return false;
@@ -216,17 +218,27 @@ pub fn on_web_report_finished(
                 pending.source_session_id.as_deref().unwrap_or("session")
             );
             crate::app::update::set_lx_entry(state, pane, pending.target_entry);
-            if let Some(target) = state.pane_mut_anywhere(pane) {
+            let inserted = state.pane_mut_anywhere(pane).is_some_and(|target| {
+                target.lx.exit_shell_mode();
                 target
                     .lx
-                    .insert_report_chip(FoldedKind::WebReport, &source, &body);
+                    .insert_report_chip(FoldedKind::WebReport, &source, &body)
+            });
+            if inserted {
+                show_toast(
+                    state,
+                    pane,
+                    ToastKind::Default,
+                    text::detail::LX_REPORT_FILLED,
+                );
+            } else {
+                show_toast(
+                    state,
+                    pane,
+                    ToastKind::Warning,
+                    text::detail::LX_REPORT_UNAVAILABLE,
+                );
             }
-            show_toast(
-                state,
-                pane,
-                ToastKind::Default,
-                text::detail::LX_REPORT_FILLED,
-            );
             crate::app::update::mark_pane_layout_dirty(state, pane);
             true
         }

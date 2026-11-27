@@ -158,7 +158,11 @@ pub fn parse(input: &str, context: DetailContext) -> Option<ParsedDetailCommand<
 pub fn argument_hint(input: &str) -> Option<&'static str> {
     let trimmed = input.trim_start_matches([' ', '\t']);
     let line = trimmed.strip_prefix('/')?;
-    let rest = line.strip_prefix(DetailCommand::Report.name())?;
+    let name = DetailCommand::Report.name();
+    let (word, rest) = line.split_at_checked(name.len())?;
+    if !word.eq_ignore_ascii_case(name) {
+        return None;
+    }
     (rest.starts_with(' ') && rest.trim().is_empty())
         .then(|| DetailCommand::Report.argument_hint())
         .flatten()

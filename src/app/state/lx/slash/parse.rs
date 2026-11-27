@@ -70,6 +70,11 @@ pub fn slash_trigger(input: &str, cursor: usize) -> Option<String> {
 ///
 /// 兼容主名（`/rename `）与别名（`/title `）。
 pub fn active_argument_hint(input: &str) -> Option<&'static str> {
+    active_argument_hint_for(input, true)
+}
+
+/// 按当前编辑器是否允许 `/report` 返回参数说明文案（Native/Hybrid/Automation 主输入框不提示 `/report `）。
+pub fn active_argument_hint_for(input: &str, allow_report: bool) -> Option<&'static str> {
     if input.contains('\n') || input.contains('\r') {
         return None;
     }
@@ -86,8 +91,11 @@ pub fn active_argument_hint(input: &str) -> Option<&'static str> {
             return command.argument_hint();
         }
     }
-    // 详情 composer 的 `/report `：主输入框不会命中 `/report` 命令，提示只是灰色文本。
-    composer::argument_hint(input)
+    if allow_report {
+        composer::argument_hint(input)
+    } else {
+        None
+    }
 }
 
 /// 解析 `/btw [prompt]`：返回 `(prompt, 是否为裸命令)`。

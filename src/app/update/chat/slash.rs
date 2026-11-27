@@ -641,11 +641,16 @@ pub fn accept_slash_command(state: &mut AppState, pane: PaneId) -> bool {
             && !line.contains(char::is_whitespace)
             && line.starts_with('/');
         if !standalone {
+            let hint = if command == crate::app::state::SlashCommand::Rename {
+                crate::ui::text::LX_RENAME_STANDALONE_FAILED
+            } else {
+                crate::ui::text::detail::LX_DETAIL_COMMAND_STANDALONE
+            };
             super::show_lx_hint(
                 state,
                 pane,
                 crate::app::state::InputHintLevel::Warning,
-                crate::ui::text::LX_RENAME_STANDALONE_FAILED,
+                hint,
             );
             return true;
         }

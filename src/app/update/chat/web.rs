@@ -317,6 +317,15 @@ pub fn rewind_ai_web(state: &mut AppState, pane: PaneId) -> bool {
         super::session::show_lx_hint(state, pane, InputHintLevel::Warning, text::LX_REWIND_FAILED);
         return true;
     }
+    if target.lx.web_report.is_some() {
+        super::session::show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Warning,
+            text::detail::LX_WEB_REPORT_RUNNING,
+        );
+        return true;
+    }
     let Some(last_user_idx) = target
         .lx
         .chat

@@ -162,6 +162,7 @@ fn arm(state: &mut AppState, pane: PaneId) -> Option<()> {
         || target.lx.shell_mode()
         || target.lx.chat.has_running_shell()
         || target.lx.compact.is_running()
+        || target.lx.web_report.is_some()
         || !target.lx.input.trim().is_empty()
         || target.lx.chat.session_id.is_none()
         || (!target

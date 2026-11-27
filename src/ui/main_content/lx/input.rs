@@ -229,7 +229,7 @@ pub(super) fn draw_with_paste_items(
         && !shell
         && scroll == 0
         && rows.len() == 1
-        && let Some(hint) = crate::app::state::lx::slash::active_argument_hint(&lx.input)
+        && let Some(hint) = lx.active_argument_hint()
     {
         let cmd_width = display_width(lx.input.trim());
         let min_offset = cmd_width.saturating_add(2);

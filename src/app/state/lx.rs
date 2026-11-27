@@ -746,11 +746,23 @@ impl Lx {
     }
 
     /// 退出 Shell 输入模式回到普通对话模式（切换至不支持本地 Shell 的入口时使用）。
+    /// 同步将撤销/重做栈中的 Shell 快照归一化为 Chat，避免切入无 Shell 入口后按撤销恢复 Shell 模式。
     pub fn exit_shell_mode(&mut self) {
+        for snap in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            if snap.mode == LxInputMode::Shell {
+                snap.mode = LxInputMode::Chat;
+            }
+        }
         if self.input_mode == LxInputMode::Shell {
             self.input_mode = LxInputMode::Chat;
             self.touch();
         }
+    }
+
+    /// 当前编辑器上下文允许的灰色参数提示（`/report ` 仅在 AI Web 主输入框或详情 composer 生效）。
+    pub fn active_argument_hint(&self) -> Option<&'static str> {
+        let allow_report = self.entry == LxEntry::AiWeb || self.no_shell;
+        slash::active_argument_hint_for(&self.input, allow_report)
     }
 
     /// 滚轮滚动输入框视口（正数向下）；返回视口是否移动。

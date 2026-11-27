@@ -536,13 +536,17 @@ pub fn web_report_transcript(
             .text_parts()
             .map(|part| part.content.as_str())
             .collect::<String>();
-        let assistant_text: String = assistant
+        let assistant_text_raw: String = assistant
             .text_parts()
             .map(|part| part.content.as_str())
             .collect::<String>();
-        if assistant_text.trim().is_empty() {
+        let assistant_text = if !assistant_text_raw.trim().is_empty() {
+            assistant_text_raw.trim().to_string()
+        } else if !assistant.attachments.is_empty() {
+            crate::ui::text::ai_web_generated_images_label(assistant.attachments.len())
+        } else {
             continue;
-        }
+        };
         if user_text.trim().is_empty() && user.attachments.is_empty() {
             continue;
         }
@@ -566,7 +570,7 @@ pub fn web_report_transcript(
             }
         }
         rendered.push_str("\nAssistant:\n");
-        rendered.push_str(assistant_text.trim());
+        rendered.push_str(&assistant_text);
         rendered.push_str("\n\n");
 
         blocks.push(TurnBlock {
@@ -582,11 +586,14 @@ pub fn web_report_transcript(
     }
 
     let total = blocks.len();
+    // 为顶部省略提示头预留 80 字符预算，避免刚好逼近上限时截断最新一轮助手回答尾部。
+    const OMISSION_HEADER_RESERVE: usize = 80;
+    let budget = MAX_TRANSCRIPT_CHARS.saturating_sub(OMISSION_HEADER_RESERVE);
     let mut kept: Vec<&TurnBlock> = Vec::new();
     let mut used_chars = 0usize;
     for block in blocks.iter().rev() {
         let len = block.rendered.chars().count();
-        if !kept.is_empty() && used_chars + len > MAX_TRANSCRIPT_CHARS {
+        if !kept.is_empty() && used_chars + len > budget {
             break;
         }
         used_chars += len;

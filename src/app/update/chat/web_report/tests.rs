@@ -342,3 +342,86 @@ fn web_report_finished_error_stays_on_web_and_stale_after_switch_is_dropped() {
     ));
     assert!(state.pane_anywhere(pane).expect("pane").lx.input.is_empty());
 }
+
+#[test]
+fn web_report_blocks_rewind_and_clears_on_resume_delete_and_paste() {
+    use crate::app::state::Lx;
+    use crate::app::update::{on_session_deleted, resume_session, rewind_ai_web};
+
+    // 1. 生成报告期间 `/rewind` 被拦截，不截断历史也不被迟到回执劫持。
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert!(rewind_ai_web(&mut state, pane));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.chat.messages.len(), 2);
+    assert_eq!(
+        lx.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::detail::LX_WEB_REPORT_RUNNING)
+    );
+
+    // 2. `/resume` 切换会话与删除当前会话均会清理 `web_report`，防止心跳空转或竞态抢占。
+    assert!(resume_session(&mut state, pane, "ai-web-ds-other"));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .web_report
+            .is_none()
+    );
+
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert!(on_session_deleted(&mut state, pane, "ai-web-ds-abc"));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .web_report
+            .is_none()
+    );
+
+    // 3. `/report ` 灰色参数提示只对 AI Web 主输入框与详情 composer 生效，不泄漏到 Native/Hybrid/Automation。
+    for entry in [LxEntry::Native, LxEntry::Hybrid, LxEntry::Automation] {
+        let mut lx = Lx::new();
+        lx.entry = entry;
+        lx.input = "/report ".into();
+        assert_eq!(
+            lx.active_argument_hint(),
+            None,
+            "{entry:?} 不得显示 /report 提示"
+        );
+    }
+    let mut web_lx = Lx::new();
+    web_lx.entry = LxEntry::AiWeb;
+    web_lx.input = "/REPORT ".into();
+    assert_eq!(
+        web_lx.active_argument_hint(),
+        Some(text::detail::LX_REPORT_ARG_HINT)
+    );
+    let mut composer = Lx::composer();
+    composer.input = "/report ".into();
+    assert_eq!(
+        composer.active_argument_hint(),
+        Some(text::detail::LX_REPORT_ARG_HINT)
+    );
+
+    // 5. `"web-report"` 必须在配置保留名中，禁止同名自定义折叠项。
+    assert!(!crate::config::paste::is_valid_custom_paste_item_name(
+        "web-report"
+    ));
+
+    // 6. 切入无 Shell 入口时撤销栈中的 Shell 模式快照被归一化，防止 Ctrl+Z 恢复 Shell 模式阻止报告芯片写入。
+    let mut lx = Lx::new();
+    lx.insert_str("!ls");
+    assert!(lx.shell_mode());
+    lx.clear();
+    lx.exit_shell_mode();
+    lx.undo();
+    assert!(!lx.shell_mode());
+}

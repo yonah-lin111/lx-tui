@@ -312,6 +312,8 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
     // 面板先行关闭并进入历史加载态；列表数据到达后填充。
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.slash = None;
+        target.lx.web_report = None;
+        target.lx.ai_web_site_focus = false;
         target.lx.chat.loading_session = true;
     }
     true
@@ -397,6 +399,8 @@ pub fn on_session_loaded_full(
     target.lx.permission_switch.reset();
     target.lx.recap.reset();
     target.lx.clear_rewind();
+    target.lx.web_report = None;
+    target.lx.ai_web_site_focus = false;
     target.lx.strip_report_chips();
     target.lx.text_paste_cancel();
     target.lx.clear_expanded_pastes();
@@ -584,6 +588,8 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         target.lx.model_switch.reset();
         target.lx.recap.reset();
         target.lx.clear_rewind();
+        target.lx.web_report = None;
+        target.lx.ai_web_site_focus = false;
         target.lx.ai_web_edit_user_index = None;
         target.lx.ai_web_edit_cloud_files.clear();
         crate::app::update::clear_lx_selection_for(state, pane);
