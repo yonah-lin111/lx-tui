@@ -295,3 +295,44 @@ fn wide_reconnecting_label_does_not_leave_jump_bottom_residue() {
         "must not leave partial jump-to-bottom residue at width 52: {mid_row:?}"
     );
 }
+
+/// 高优状态（Compacting / Reconnecting / Todo / Esc 待命）立即打破普通阶段驻留；清除后回到驻留阶段。
+#[test]
+fn high_priority_states_bypass_held_loading_phase() {
+    let mut lx = streaming_lx("a1", vec![tool_step(0, ToolStatus::Running)]);
+    // 模拟当前驻留在 Thinking（即使瞬时已是 RunningTools）。
+    lx.chat.loading_display.phase = Some(crate::app::state::lx::chat::LoadingPhase::Thinking);
+    let (grid, bar) = draw_bar(&lx, 60);
+    assert!(
+        row_text(&grid, bar).contains(text::chat::THINKING_LABEL),
+        "无高优状态时渲染驻留中的阶段文案"
+    );
+
+    // 1. Todo 立即覆盖。
+    lx.chat.plan = Some(plan(&[("高优计划步骤", PlanStepView::InProgress)]));
+    let (grid, bar) = draw_bar(&lx, 60);
+    assert!(row_text(&grid, bar).contains("高优计划步骤"));
+
+    // 2. Reconnecting 立即覆盖 Todo 与驻留。
+    lx.chat.set_retrying(1, 3, "timeout", 500);
+    let (grid, bar) = draw_bar(&lx, 60);
+    assert!(row_text(&grid, bar).contains("Reconnecting... 1/3"));
+
+    // 3. Compacting 立即覆盖 Reconnecting 与驻留。
+    lx.compact.running = Some("op-1".into());
+    let (grid, bar) = draw_bar(&lx, 60);
+    assert!(row_text(&grid, bar).contains(text::chat::COMPACTING_LABEL));
+    lx.compact.running = None;
+
+    // 4. Esc 待命立即覆盖 Reconnecting / Todo / 驻留。
+    lx.chat.stop_armed_at = Some(std::time::Instant::now());
+    let (grid, bar) = draw_bar(&lx, 60);
+    assert!(row_text(&grid, bar).contains(text::LX_CHAT_STOP_PHRASES[0]));
+
+    // 全部清除后回到驻留中的 Thinking。
+    lx.chat.stop_armed_at = None;
+    lx.chat.clear_retry();
+    lx.chat.plan = None;
+    let (grid, bar) = draw_bar(&lx, 60);
+    assert!(row_text(&grid, bar).contains(text::chat::THINKING_LABEL));
+}

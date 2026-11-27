@@ -29,7 +29,10 @@ fn esc_armed_keeps_stop_hint_when_stats_cannot_fit() {
     lx.chat.stop_armed_at = Some(std::time::Instant::now());
     let shortest = text::LX_CHAT_STOP_PHRASES[text::LX_CHAT_STOP_PHRASES.len() - 1];
     let shortest_w = u16::try_from(shortest.width()).unwrap_or(0);
-    let width = shortest_w + 2;
+    // 取 3/4 上限刚好容纳最短停止提示、但仍放不下完整统计的栏宽。
+    let width = (shortest_w.saturating_mul(4))
+        .div_ceil(3)
+        .max(shortest_w + 2);
     let (grid, bar) = draw_bar(&lx, width);
     let row = row_text(&grid, bar);
     assert!(row.contains(shortest), "停止提示优先：{row:?}");
