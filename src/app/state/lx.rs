@@ -87,7 +87,7 @@ pub use openclaw::{
 };
 pub use permission_switch::{LxPermissionSwitch, PermissionSwitchNoticeView};
 pub use recap::{LxRecap, MessageRecapView, RecapPending};
-pub use report::{ReportAction, ReportPanel};
+pub use report::{ReportAction, ReportPanel, WebReportPanel, WebReportTarget};
 pub use rewind::{
     LxRewind, RewindAction, RewindExecution, RewindNoticeView, RewindPanel, RewindScope,
     RewindTarget, RewindTargetKind, SnapshotState,
@@ -102,7 +102,7 @@ pub use task::{AgentFilter, ProcessEntry, TaskPage, TaskTab};
 pub use web::{
     AI_WEB_DEEPSEEK_SESSION_PREFIX, AI_WEB_GEMINI_SESSION_PREFIX, AI_WEB_GROK_SESSION_PREFIX,
     AI_WEB_SESSION_PREFIX, AiWebConfig, AiWebSite, DeepseekThinkingMode, GeminiThinkingLevel,
-    GeminiWebModel, GrokWebModel, ai_web_remote_session, is_ai_web_session,
+    GeminiWebModel, GrokWebModel, WebReportRunning, ai_web_remote_session, is_ai_web_session,
 };
 
 /// lx 页四个入口：原生 agent、混合 agent、自动化 agent、AI Web。
@@ -267,6 +267,8 @@ pub struct Lx {
     pub btw: LxBtw,
     /// `Automation`（OpenClaw）窗格级状态、发送策略与待发队列。
     pub openclaw: LxOpenClawState,
+    /// AI Web `/report` 报告生成在途状态。
+    pub web_report: Option<WebReportRunning>,
     /// 纯文本缓冲：不识别 shell 前缀、不弹 markdown/提及/斜杠面板。
     plain: bool,
     /// 旁路输入缓冲：不识别 shell 前缀（其余编辑/提及/markdown 面板保持）。
@@ -420,6 +422,7 @@ impl Lx {
             sandbox_allow_all: false,
             btw: LxBtw::default(),
             openclaw: LxOpenClawState::default(),
+            web_report: None,
             plain,
             no_shell: false,
             mention_runs_external: false,

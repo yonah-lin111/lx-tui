@@ -274,7 +274,7 @@ pub const LX_AI_WEB_GROK_REWIND_RETRY: &str =
     "Grok /rewind appends a retry turn; use /new for a clean chat";
 pub const LX_AI_WEB_EGO_UNAVAILABLE: &str = "ego-browser is not installed or unavailable";
 pub const LX_WEB_ALLOWED_CMDS: &str =
-    "Only /model, /new, /resume, /rename, and /rewind are available in Web";
+    "Only /model, /new, /resume, /rename, /rewind, and /report are available in Web";
 
 /// 按 AI Web 站点返回未登录提示文案。
 pub fn lx_ai_web_login_required_for(site: AiWebSite) -> &'static str {

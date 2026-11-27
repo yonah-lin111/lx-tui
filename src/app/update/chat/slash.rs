@@ -264,6 +264,8 @@ pub fn apply_slash_enter(state: &mut AppState, pane: PaneId) -> bool {
         SlashPanel::Stop(_) => super::stop::apply_enter(state, pane),
         // 报告面板只出现在详情 composer，由 composer 路由接管。
         SlashPanel::Report(_) => false,
+        // Web `/report` 目标选择面板（T7 完整接线）。
+        SlashPanel::WebReport(_) => false,
         // `/mcp` 面板：Enter 原地切换当前高亮项启用/禁用或触发失败重连（保持面板打开）。
         SlashPanel::Mcp(_) => super::mcp::toggle_mcp_entry(state, pane),
         SlashPanel::OpenClawAgent(panel) => {
@@ -335,7 +337,7 @@ pub(crate) fn clear_lx_input(state: &mut AppState, pane: PaneId) {
 
 /// 命令采纳：`/model`、`/resume`、`/new` 的命令文本不被发送。
 pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCommand) -> bool {
-    // AI Web 开放 `/model`、`/new`、`/resume`、`/rewind`、`/rename`：其余本地 Agent/DB 命令给出统一提示。
+    // AI Web 开放 `/model`、`/new`、`/resume`、`/rewind`、`/rename`、`/report`、`/exit`：其余本地 Agent/DB 命令给出统一提示。
     if !matches!(
         command,
         SlashCommand::Model
@@ -343,6 +345,7 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
             | SlashCommand::Resume
             | SlashCommand::Rewind
             | SlashCommand::Rename
+            | SlashCommand::Report
             | SlashCommand::Exit
     ) && state
         .pane_anywhere(pane)
@@ -415,8 +418,8 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
             }
             false
         }
-        // `/btw` 采纳后回显为带参命令，参数由用户继续输入。
-        SlashCommand::Btw => {
+        // `/btw` 与 AI Web `/report` 采纳后回显为带参命令，参数由用户继续输入。
+        SlashCommand::Btw | SlashCommand::Report => {
             if let Some(target) = state.pane_mut_anywhere(pane)
                 && let Some(prefix) = command.echo_prefix()
             {

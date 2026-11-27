@@ -276,3 +276,14 @@ impl ModelPicker {
         }
     }
 }
+
+/// Web `/report` 纯内存报告生成在途状态。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebReportRunning {
+    pub operation_id: String,
+    pub source_session_id: Option<String>,
+    pub site: AiWebSite,
+    pub target_entry: super::LxEntry,
+    pub started_at_ms: i64,
+    pub elapsed_ms: Option<i64>,
+}

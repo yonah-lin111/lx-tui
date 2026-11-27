@@ -59,9 +59,10 @@ pub use lx::{
     SnapshotState, StartupCount, StartupCounts, StopAction, StopAvailability, StopPanel,
     SubagentDetailView, SubagentMentionItem, SubagentReportView, SubagentRun,
     SubagentRunMentionEntry, TaskPage, TaskTab, ToolCallView, ToolDetailView, ToolStatus,
-    ToolSummary, UserShellView, WebSearchDetailView, ai_web_remote_session, external_chat,
-    format_openclaw_session_id, is_ai_web_session, is_openclaw_session, is_protected_main_session,
-    openclaw_session_key, permission_candidates,
+    ToolSummary, UserShellView, WebReportPanel, WebReportRunning, WebReportTarget,
+    WebSearchDetailView, ai_web_remote_session, external_chat, format_openclaw_session_id,
+    is_ai_web_session, is_openclaw_session, is_protected_main_session, openclaw_session_key,
+    permission_candidates,
 };
 pub use openclaw::OpenClawRuntimeState;
 pub use openclaw_notice::{MAX_OPENCLAW_NOTICES, OpenClawNotice, OpenClawNoticeKind};

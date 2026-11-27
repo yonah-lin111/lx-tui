@@ -123,3 +123,16 @@ pub fn parse_rename_command(input: &str) -> Option<&str> {
     }
     None
 }
+
+/// 解析 Web 主输入框的 `/report [note]` 命令；支持多行备注，与详情 composer 保持一致。
+pub fn parse_report_command(input: &str) -> Option<&str> {
+    let trimmed = input.trim_start_matches([' ', '\t']);
+    let line = trimmed.strip_prefix('/')?;
+    let (word, rest) = line
+        .split_once(char::is_whitespace)
+        .map_or((line, ""), |(word, rest)| (word, rest));
+    if !word.eq_ignore_ascii_case(SlashCommand::Report.name()) {
+        return None;
+    }
+    Some(rest.trim())
+}

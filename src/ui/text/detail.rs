@@ -69,3 +69,24 @@ pub const LX_REPORT_FILLED: &str = "Report added to the main input";
 pub const LX_REPORT_GENERATING: &str = "Generating report...";
 /// BTW 合并报告全部失败。
 pub const LX_BTW_REPORT_UNAVAILABLE: &str = "BTW report unavailable";
+
+// ===== Web `/report` =====
+
+/// `/report ` 参数提示。
+pub const LX_REPORT_ARG_HINT: &str = "[note]";
+/// Web `/report` 命令描述。
+pub const LX_WEB_REPORT_COMMAND_DESC: &str = "Summarize this chat and send to Native or Hybrid";
+/// Web 报告面板右端来源标识。
+pub const LX_WEB_REPORT_SCOPE: &str = "web";
+/// Web 报告目标选择面板底边快捷键提示。
+pub const LX_WEB_REPORT_PANEL_FOOTER: &str = "↑↓ select · ↵ generate · esc close";
+/// Web 报告目标：Native Agent。
+pub const LX_WEB_REPORT_TARGET_NATIVE: &str = "Native Agent";
+/// Web 报告目标：Hybrid Agent。
+pub const LX_WEB_REPORT_TARGET_HYBRID: &str = "Hybrid Agent";
+/// Web 尚无完整对话可生成报告。
+pub const LX_WEB_REPORT_EMPTY: &str = "No completed conversation to report yet";
+/// Web 当前轮次在途时暂不允许发起 `/report`。
+pub const LX_WEB_REPORT_BUSY: &str = "Wait for the current turn to finish";
+/// Web 报告已在生成中（禁止重入）。
+pub const LX_WEB_REPORT_RUNNING: &str = "A report is already generating";

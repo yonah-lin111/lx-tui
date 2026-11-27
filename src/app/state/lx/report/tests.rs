@@ -34,3 +34,24 @@ fn moves_skip_disabled_resend_and_keep_note() {
     assert_eq!(panel.active_action(), ReportAction::Regenerate);
     assert_eq!(panel.note, "keep me");
 }
+
+#[test]
+fn web_report_panel_cycles_native_hybrid_cancel_and_tracks_note() {
+    let mut panel = WebReportPanel::new("focus on APIs".into());
+    assert_eq!(panel.len(), 3);
+    assert!(!panel.is_empty());
+    assert_eq!(panel.active_target(), WebReportTarget::Native);
+    assert_eq!(panel.note, "focus on APIs");
+
+    assert!(panel.move_active(1));
+    assert_eq!(panel.active_target(), WebReportTarget::Hybrid);
+    assert!(panel.move_active(1));
+    assert_eq!(panel.active_target(), WebReportTarget::Cancel);
+    assert!(panel.move_active(1));
+    assert_eq!(panel.active_target(), WebReportTarget::Native);
+
+    assert!(panel.set_active(1));
+    assert_eq!(panel.active_target(), WebReportTarget::Hybrid);
+    assert!(!panel.set_active(1));
+    assert!(!panel.set_active(9));
+}
