@@ -695,7 +695,7 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
     if tail_inline_w <= body_width {
         let body_lines = wrap_atoms(&body_atoms, body_width);
         let mut out_lines = Vec::with_capacity(MAX_SUMMARY_LINES);
-        if body_width >= tail_with_space_w + 1 {
+        if body_width > tail_with_space_w {
             // 第 3 行可同时放下截断正文（至少 1 列 `…`）+ 单空格 + 完整异常后缀。
             let line3_budget = body_width - tail_with_space_w;
             if let Some(first) = body_lines.first() {

@@ -1,6 +1,6 @@
 # lx Loading 栏、大折叠摘要与思考块 Markdown 隔行优化：设计方案
 
-> 状态：**待审核（Grill Me 边界已全部确认，等待用户审阅确认后进入实施）**
+> 状态：**已完成（全部任务 T1～T6 已在 worktree 分支 `feat/lx-loading-summary-and-thinking-ux` 实施并验证，待用户确认是否合并）**
 > 日期：2026-11-27
 > 项目：`/Users/yonah/projects/agent/lx-tui`
 > 作用域：
