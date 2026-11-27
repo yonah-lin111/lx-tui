@@ -352,6 +352,7 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.chat.generation_counter = generation;
     target.lx.chat.main_stopped = false;
     target.lx.chat.clear_retry();
+    target.lx.chat.clear_turn_loading_state();
     target.lx.chat.request = RequestState::Committing {
         generation,
         draft: draft.clone(),
@@ -567,6 +568,7 @@ pub fn on_turn_failed(state: &mut AppState, pane: PaneId, generation: u64) -> bo
     target.lx.chat.request = RequestState::Idle;
     target.lx.chat.promoting_steers = 0;
     target.lx.chat.clear_retry();
+    target.lx.chat.clear_turn_loading_state();
     show_lx_hint(
         state,
         pane,
@@ -701,12 +703,12 @@ pub fn on_stream_finished(
         .unwrap_or_default();
     // 视图先行进入终态（DB ack 后确认；失败时保留内存 partial）。
     target.lx.chat.stop_armed_at = None;
-    target.lx.chat.reset_loading_display();
     let duration_ms = target
         .lx
         .chat
         .turn_started_at_ms
         .map(|started| crate::db::now_ms().saturating_sub(started).max(0));
+    target.lx.chat.clear_turn_loading_state();
     let completed_turn_index = target
         .lx
         .chat

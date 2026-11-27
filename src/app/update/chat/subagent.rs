@@ -495,6 +495,7 @@ pub fn on_subagent_finished(
     // 终态必须归还请求状态机：`is_animating()` 会把残留的 Streaming 当成在跑，
     // 让已完成的历史永远按动画帧取相位。
     run.chat.request = crate::app::state::RequestState::Idle;
+    run.chat.reset_loading_display();
     run.rows_dirty = true;
     run.status = status.to_string();
     run.completed_at_ms = Some(crate::db::now_ms());

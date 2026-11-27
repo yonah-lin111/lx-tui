@@ -375,3 +375,28 @@ fn task_loading_respects_three_quarters_width_cap() {
     );
     assert!(row.contains('…'), "超长任务文案应截断：{row:?}");
 }
+
+#[test]
+fn task_loading_with_compact_elapsed_is_safe_on_narrow_widths_and_cjk() {
+    let mut lx = Lx::new();
+    lx.task = Some(crate::app::state::TaskPage {
+        tab: crate::app::state::TaskTab::Btw,
+        ..Default::default()
+    });
+    lx.btw.ensure_thread("qa-1");
+    lx.btw.editing = true;
+    let thread = lx.btw.active_thread_mut().expect("thread");
+    thread.compact.running = Some("cmp-1".into());
+    thread.compact.elapsed_ms = Some(12_400);
+
+    for width in 0u16..=40 {
+        let (grid, bar) = draw_bar(&lx, width);
+        let row = row_text(&grid, bar);
+        assert!(row.width() <= usize::from(width), "width={width}: {row:?}");
+        let end = row.trim_end().width();
+        assert!(
+            end <= usize::from(1 + loading_max_width(width)),
+            "width={width} 超过 3/4 上限：{row:?} (end={end})"
+        );
+    }
+}

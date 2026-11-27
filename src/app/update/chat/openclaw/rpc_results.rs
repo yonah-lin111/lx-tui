@@ -123,6 +123,7 @@ pub(super) fn on_rpc_result(
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     target.lx.chat.request = RequestState::Idle;
                     target.lx.chat.status.streaming = false;
+                    target.lx.chat.clear_turn_loading_state();
                 }
                 crate::app::update::chat::refresh_lx_status(state, pane);
             }
@@ -563,6 +564,7 @@ pub(super) fn on_rpc_result(
                 {
                     target.lx.chat.request = RequestState::Idle;
                     target.lx.chat.status.streaming = false;
+                    target.lx.chat.clear_turn_loading_state();
                 }
             }
             true
@@ -779,6 +781,7 @@ fn on_rpc_failed(
                 }
                 target.lx.chat.request = RequestState::Idle;
                 target.lx.chat.status.streaming = false;
+                target.lx.chat.clear_turn_loading_state();
             } else if op == "chat.send" {
                 if let Some(aid) = target.lx.chat.streaming_message().map(|m| m.id.clone())
                     && let Some(msg) = target.lx.chat.messages.iter_mut().find(|m| m.id == aid)
@@ -788,6 +791,7 @@ fn on_rpc_failed(
                 }
                 target.lx.chat.request = RequestState::Idle;
                 target.lx.chat.status.streaming = false;
+                target.lx.chat.clear_turn_loading_state();
             } else if op == "sessions.compact" {
                 target.lx.compact.finish();
             } else if op == "sessions.rewind" {

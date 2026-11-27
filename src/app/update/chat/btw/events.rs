@@ -469,6 +469,9 @@ pub fn on_finished(
             message.duration_ms = Some(duration_ms);
         }
         thread.chat.stream_assistant = None;
+        if !thread.is_loading() {
+            thread.chat.reset_loading_display();
+        }
         thread.rows_dirty = true;
         return true;
     }
@@ -485,6 +488,9 @@ pub fn on_failed(state: &mut AppState, pane: PaneId, qa_id: Option<&str>, messag
         if let Some(thread) = qa.as_deref().and_then(|qa| target.lx.btw.thread_mut(qa)) {
             thread.pending_submit = None;
             thread.pending_recipients = 0;
+            if !thread.is_loading() {
+                thread.chat.reset_loading_display();
+            }
         }
     }
     show_lx_hint(state, pane, InputHintLevel::Error, message);
@@ -500,6 +506,9 @@ pub fn on_recipient_failed(state: &mut AppState, pane: PaneId, qa_id: &str, mess
     if let Some(target) = state.pane_mut_anywhere(pane) {
         if let Some(thread) = target.lx.btw.thread_mut(qa_id) {
             thread.pending_recipients = thread.pending_recipients.saturating_sub(1);
+            if !thread.is_loading() {
+                thread.chat.reset_loading_display();
+            }
             changed = true;
         }
         if let Some(session) = target.lx.chat.session_id.clone() {

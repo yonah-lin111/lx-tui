@@ -33,6 +33,28 @@ impl LoadingPhase {
     pub fn is_fallback(&self) -> bool {
         matches!(self, Self::Working)
     }
+
+    /// 是否为同一阶段的实时计数变更（如并发外部 ACP agent 数量变化）。
+    ///
+    /// 同类计数更新立即生效，同时保留原驻留起点，避免频繁计数变更无限延长驻留。
+    fn is_same_phase_count_update(&self, next: &Self) -> bool {
+        matches!(
+            (self, next),
+            (Self::RunningExternal(_), Self::RunningExternal(_))
+                | (
+                    Self::WaitingAgentsWithExternal(_),
+                    Self::WaitingAgentsWithExternal(_)
+                )
+        )
+    }
+
+    /// 是否为同类阶段的参数细化（无查询词的联网搜索补全出具体查询词）。
+    fn is_query_refinement(&self, next: &Self) -> bool {
+        matches!(
+            (self, next),
+            (Self::SearchingWeb(None), Self::SearchingWeb(Some(_)))
+        )
+    }
 }
 
 /// 挂在 `LxChat` 上的 loading 展示稳定化状态（由 `advance_lx_loading` 按时钟推进，渲染层只读）。
@@ -86,10 +108,11 @@ impl LoadingDisplayState {
     /// 规则：
     /// 1. 首次进入（`phase == None`）：立即锁定 `observed`；
     /// 2. `observed == current`：保持不变；
-    /// 3. `current` 为兜底 `Working` 而 `observed` 为具体阶段（如开局很快进入 `Thinking`/`RunningTools`）：
-    ///    立即切入具体阶段（避免开局卡 1.5s `Working...`），并从此刻开始计 1.5s 驻留；
-    /// 4. `current` 为具体阶段且尚未满 `LOADING_LABEL_MIN_DWELL_MS`：保持 `current` 不变；
-    /// 5. 满 `LOADING_LABEL_MIN_DWELL_MS` 后：切换到当前瞬时 `observed`。
+    /// 3. `current` 为兜底 `Working` 而 `observed` 为具体阶段（或 `SearchingWeb(None)` 细化为具体查询词）：
+    ///    立即切入具体阶段并从此刻重新计 1.5s 驻留；
+    /// 4. 同一阶段内的外部 agent 实时计数更新（`RunningExternal(n)` / `WaitingAgentsWithExternal(n)`）：
+    ///    立即更新数量并保留原驻留起点；
+    /// 5. 其余阶段切换需满 `LOADING_LABEL_MIN_DWELL_MS` 后才切换到当前瞬时 `observed`。
     pub fn update_phase(&mut self, observed: LoadingPhase, now_ms: i64) -> bool {
         match &self.phase {
             None => {
@@ -98,11 +121,16 @@ impl LoadingDisplayState {
                 true
             }
             Some(current) if *current == observed => false,
+            Some(current) if current.is_same_phase_count_update(&observed) => {
+                self.phase = Some(observed);
+                true
+            }
             Some(current) => {
                 let elapsed = self
                     .phase_shown_at_ms
                     .map_or(LOADING_LABEL_MIN_DWELL_MS, |at| now_ms.saturating_sub(at));
                 let can_switch = (current.is_fallback() && !observed.is_fallback())
+                    || current.is_query_refinement(&observed)
                     || elapsed >= LOADING_LABEL_MIN_DWELL_MS;
                 if can_switch {
                     self.phase = Some(observed);
@@ -162,7 +190,11 @@ impl LoadingDisplayState {
             return false;
         }
         let next = sample();
-        self.tokens_sampled_at_ms = Some(now_ms);
+        // 慢首字（TTFT > 2s）在首个 2s 仍无任何输出时，不提前锁死采样时刻，
+        // 以便首个输出落地后立即展示，再进入每 2s 定时刷新节奏。
+        if next.is_some() || self.sampled_output_tokens.is_some() {
+            self.tokens_sampled_at_ms = Some(now_ms);
+        }
         if self.sampled_output_tokens != next {
             self.sampled_output_tokens = next;
             true
@@ -175,6 +207,13 @@ impl LoadingDisplayState {
 impl LxChat {
     /// 清空 loading 阶段驻留与 token 采样缓存。
     pub fn reset_loading_display(&mut self) {
+        self.loading_display.reset();
+    }
+
+    /// 清空本轮计时与 loading 展示缓存（轮次起止、失败回退或会话重置时调用）。
+    pub fn clear_turn_loading_state(&mut self) {
+        self.turn_started_at_ms = None;
+        self.turn_elapsed_ms = None;
         self.loading_display.reset();
     }
 

@@ -453,6 +453,7 @@ pub fn on_openclaw_history_loaded(
     } else {
         target.lx.chat.request = RequestState::Idle;
         target.lx.chat.status.streaming = false;
+        target.lx.chat.clear_turn_loading_state();
         target.lx.openclaw.active_run_id = None;
         target.lx.openclaw.phase_status = None;
     }

@@ -830,6 +830,8 @@ pub fn stop_openclaw_run(state: &mut AppState, pane: PaneId) -> bool {
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.chat.request = RequestState::Idle;
             target.lx.chat.status.streaming = false;
+            target.lx.chat.stop_armed_at = None;
+            target.lx.chat.clear_turn_loading_state();
             target.lx.chat.main_stopped = true;
             target.lx.openclaw.pending_create_prompt = None;
             target.lx.openclaw.pending_create_session = false;
