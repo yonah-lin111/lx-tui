@@ -111,8 +111,8 @@ function effectiveSkillEnabled(entry) {
   return !!entry.enabled;
 }
 
-function renderSkillList() {
-  syncSkillEditorToDraft();
+function renderSkillList(syncDraft = true) {
+  if (syncDraft) { syncSkillEditorToDraft(); }
   const list = document.getElementById('skill-list');
   if (!list || !skillsState) { return; }
   clearSegmentList(list);
@@ -268,24 +268,29 @@ function showSkillEditor(entry) {
   }
 }
 
-function applySkillRecordToEditor(record, isNew) {
-  document.getElementById('skill-empty').classList.add('hidden');
-  document.getElementById('skill-editor').classList.remove('hidden');
-  document.getElementById('skill-legend').textContent = isNew ? t('New skill') : tf('Edit {name}', {name: record.name});
+function fillSkillScopeSelect(value, disabled) {
   const scopeHost = document.getElementById('skill-scope-host');
-  const scopeValue = record.scope || 'user';
+  if (!scopeHost) { return; }
+  const scopeValue = value || 'user';
   if (scopeHost._selectInstance && typeof scopeHost._selectInstance.destroy === 'function') {
     scopeHost._selectInstance.destroy();
   }
-  scopeHost.replaceChildren();
+  if (typeof scopeHost.replaceChildren === 'function') { scopeHost.replaceChildren(); }
   skillScopeSelect = createSelect(scopeHost, {
     ariaLabel: t('Scope'),
     options: skillScopeOptions(),
     value: scopeValue,
-    disabled: !isNew,
+    disabled: !!disabled,
     onChange: (next) => { scopeHost.dataset.value = next; }
   });
   scopeHost.dataset.value = scopeValue;
+}
+
+function applySkillRecordToEditor(record, isNew) {
+  document.getElementById('skill-empty').classList.add('hidden');
+  document.getElementById('skill-editor').classList.remove('hidden');
+  document.getElementById('skill-legend').textContent = isNew ? t('New skill') : tf('Edit {name}', {name: record.name});
+  fillSkillScopeSelect(record.scope || 'user', !isNew);
 
   const name = document.getElementById('skill-name');
   name.value = record.name || '';
@@ -526,13 +531,20 @@ onWebLangChange(() => {
   if (status && !skillsLoadError) {
     status.textContent = tf('{n} skill(s)', {n: (skillsState.entries || []).length});
   }
-  renderSkillList();
+  renderSkillList(false);
   const editor = document.getElementById('skill-editor');
   if (editor && !editor.classList.contains('hidden')) {
-    const rec = skillsNew
-      ? (skillNewDraft || Object.assign({}, SKILL_NEW_DEFAULT))
-      : (skillDrafts.get(selectedSkillPath) || skillBaselines.get(selectedSkillPath) || (skillsSelected ? entryToSkillRecord(skillsSelected, null) : null));
-    if (rec) { applySkillRecordToEditor(rec, skillsNew); }
+    const legend = document.getElementById('skill-legend');
+    if (legend) {
+      const nameInput = document.getElementById('skill-name');
+      const name = (skillsSelected && skillsSelected.name) || (nameInput ? nameInput.value.trim() : '');
+      legend.textContent = skillsNew ? t('New skill') : tf('Edit {name}', {name});
+    }
+    const scopeHost = document.getElementById('skill-scope-host');
+    const currentScope = (scopeHost && scopeHost._selectInstance && typeof scopeHost._selectInstance.value === 'function'
+      ? scopeHost._selectInstance.value()
+      : '') || (scopeHost && scopeHost.dataset ? scopeHost.dataset.value : '') || 'user';
+    fillSkillScopeSelect(currentScope, !skillsNew);
   }
 });
 

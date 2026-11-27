@@ -252,7 +252,7 @@ function renderPresetEditor() {
   document.getElementById('preset-editor-actions').classList.toggle('hidden', !preset);
   document.getElementById('preset-oauth-card').classList.toggle('hidden', !preset || !presetMethods(preset, 'oauth').length);
   document.getElementById('preset-fields-card').classList.toggle('hidden', !preset || !presetHasForm(preset));
-  if (!preset) { return; }
+  if (!preset) { renderedProviderEditorKey = null; return; }
   document.getElementById('provider-legend').textContent = preset.name || preset.id;
   const status = document.getElementById('preset-status-badge');
   status.textContent = formatConnectionLabel(preset.connectionLabel);
@@ -266,10 +266,7 @@ function renderPresetEditor() {
   document.getElementById('prov-base-url').value = preset.baseUrl;
   document.getElementById('prov-api-key').value = preset.apiKey;
   document.getElementById('prov-enabled').checked = !!preset.enabled;
-  document.getElementById('prov-api-key').type = 'password';
-  document.getElementById('prov-key-reveal').classList.remove('revealed');
-  document.getElementById('prov-key-reveal').setAttribute('aria-pressed', 'false');
-  document.getElementById('prov-key-reveal').setAttribute('aria-label', t('Show API key'));
+  syncProviderKeyReveal('quick:' + preset.id);
   const typeButton = document.querySelector('#prov-type-host .select-button');
   if (typeButton) { typeButton.disabled = true; }
   modelSelects.provType.setValue(preset.type);

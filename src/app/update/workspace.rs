@@ -500,6 +500,10 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     let removed_active = target == state.active_workspace;
     let display_removed = target == state.prompt_workspace();
     let removed_git = state.workspaces[target].git.clone();
+    // 被关闭工作区若在显示态，其编辑缓冲先提交落库再快照布局，避免丢失防抖期内的 Agent 标题更新。
+    if display_removed {
+        commit_prompt_buffer(state, target);
+    }
     // 关闭工作区前若为该 canonical 目录首个打开实例，抢救其当前布局快照落库（副本不覆盖主记录）。
     if let Some(cwd) = state.workspaces[target].cwd.clone() {
         let canon = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
@@ -517,10 +521,6 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
                     layout,
                 });
         }
-    }
-    // 被关闭工作区若在显示态，其编辑缓冲先提交落库再销毁。
-    if display_removed {
-        commit_prompt_buffer(state, target);
     }
     let removed = state.workspaces.remove(target);
     for tab in &removed.tabs {
@@ -575,6 +575,9 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
         Some(pending) if pending.workspace == target => state.agent_title_sync = None,
         Some(pending) if pending.workspace > target => pending.workspace -= 1,
         _ => {}
+    }
+    if let Some(pending) = state.agent_title_sync {
+        super::agent_title::clear_pending_agent_title_sync_if_unbound(state, pending.workspace);
     }
     if display_removed {
         load_displayed_draft(state);
@@ -672,6 +675,7 @@ pub(crate) fn close_tab(state: &mut AppState, workspace: usize, tab: usize) {
         state.agent_scroll_drag = None;
     }
     mark_workspace_layout_dirty(state, workspace);
+    super::agent_title::clear_pending_agent_title_sync_if_unbound(state, workspace);
     clear_selection(state);
 }
 
@@ -729,4 +733,5 @@ pub(crate) fn close_pane(state: &mut AppState, workspace: usize, tab: usize, pan
         state.lx_selection_autoscroll = None;
     }
     mark_workspace_layout_dirty(state, workspace);
+    super::agent_title::clear_pending_agent_title_sync_if_unbound(state, workspace);
 }

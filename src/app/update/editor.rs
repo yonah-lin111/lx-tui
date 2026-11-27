@@ -76,9 +76,15 @@ pub fn apply_editor(state: &mut AppState, command: EditorCommand) {
     sync_mention_root(state);
     super::prompt::sync_prompt_todo_bound_flag(state);
     let snap = capture_live_edit(state);
-    let mut paste_confirmed = false;
-    if route_panel(state, &command, &mut paste_confirmed) {
-        let edited = state.prompt.revision() != snap.before_revision || paste_confirmed;
+    let route = route_panel(state, &command);
+    if route != PanelRoute::Unhandled {
+        let edited = match route {
+            PanelRoute::PasteConfirmed => true,
+            PanelRoute::PasteCanceled => false,
+            PanelRoute::Handled | PanelRoute::Unhandled => {
+                state.prompt.revision() != snap.before_revision
+            }
+        };
         finish_prompt_live_edit(state, snap, edited);
         return;
     }
@@ -192,47 +198,53 @@ fn current_editing_page_key(
     Some((ws, editing, active_page))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanelRoute {
+    Unhandled,
+    Handled,
+    PasteConfirmed,
+    PasteCanceled,
+}
+
 /// 块命令面板打开时的按键优先：上下选择、回车确认、Esc 关闭；返回是否消费。
 ///
 /// 优先级：粘贴选择 > 文件提及 > 字母快捷 > 斜杠命令 > 块命令；互斥面板同一时刻只可能
 /// 打开一个；粘贴面板打开时其余按键按面板策略吞掉。
-fn route_panel(state: &mut AppState, command: &EditorCommand, paste_confirmed: &mut bool) -> bool {
-    if route_paste_panel(state, command, paste_confirmed) {
-        return true;
+fn route_panel(state: &mut AppState, command: &EditorCommand) -> PanelRoute {
+    let paste = route_paste_panel(state, command);
+    if paste != PanelRoute::Unhandled {
+        return paste;
     }
-    if route_mention_panel(state, command) {
-        return true;
-    }
-    if route_refer_panel(state, command) {
-        return true;
-    }
-    if route_slash_panel(state, command) {
-        return true;
-    }
-    match command {
-        EditorCommand::Up => state.prompt.panel_move(-1),
-        EditorCommand::Down => state.prompt.panel_move(1),
-        EditorCommand::Newline => state.prompt.panel_confirm(),
-        EditorCommand::Escape => state.prompt.panel_escape(),
-        _ => false,
+    let handled = route_mention_panel(state, command)
+        || route_refer_panel(state, command)
+        || route_slash_panel(state, command)
+        || match command {
+            EditorCommand::Up => state.prompt.panel_move(-1),
+            EditorCommand::Down => state.prompt.panel_move(1),
+            EditorCommand::Newline => state.prompt.panel_confirm(),
+            EditorCommand::Escape => state.prompt.panel_escape(),
+            _ => false,
+        };
+    if handled {
+        PanelRoute::Handled
+    } else {
+        PanelRoute::Unhandled
     }
 }
 
 /// 粘贴二级面板按键：上下移动、回车确认、Esc 取消；面板打开时其余命令吞掉。
 ///
-/// 长文本粘贴面板优先于路径粘贴面板；取消时不留下多余撤销步。
-fn route_paste_panel(
-    state: &mut AppState,
-    command: &EditorCommand,
-    paste_confirmed: &mut bool,
-) -> bool {
+/// 长文本粘贴面板优先于路径粘贴面板；取消时不留下多余撤销步，且不得被视为正向编辑。
+fn route_paste_panel(state: &mut AppState, command: &EditorCommand) -> PanelRoute {
     if state.prompt.text_paste_panel().is_some() {
-        match command {
+        return match command {
             EditorCommand::Up => {
                 state.prompt.text_paste_move(-1);
+                PanelRoute::Handled
             }
             EditorCommand::Down => {
                 state.prompt.text_paste_move(1);
+                PanelRoute::Handled
             }
             EditorCommand::Newline => {
                 if let Some(action) = state
@@ -242,28 +254,33 @@ fn route_paste_panel(
                 {
                     if state.prompt.text_paste_confirm(action) {
                         clear_selection(state);
-                        *paste_confirmed = true;
+                        PanelRoute::PasteConfirmed
+                    } else {
+                        PanelRoute::Handled
                     }
                 } else {
                     state.prompt.text_paste_cancel();
+                    PanelRoute::PasteCanceled
                 }
             }
             EditorCommand::Escape => {
                 state.prompt.text_paste_cancel();
+                PanelRoute::PasteCanceled
             }
-            _ => {}
-        }
-        return true;
+            _ => PanelRoute::Handled,
+        };
     }
     if state.prompt.paste_panel().is_none() {
-        return false;
+        return PanelRoute::Unhandled;
     }
     match command {
         EditorCommand::Up => {
             state.prompt.paste_move(-1);
+            PanelRoute::Handled
         }
         EditorCommand::Down => {
             state.prompt.paste_move(1);
+            PanelRoute::Handled
         }
         EditorCommand::Newline => {
             if let Some(action) = state
@@ -273,18 +290,21 @@ fn route_paste_panel(
             {
                 if state.prompt.paste_confirm(action) {
                     clear_selection(state);
-                    *paste_confirmed = true;
+                    PanelRoute::PasteConfirmed
+                } else {
+                    PanelRoute::Handled
                 }
             } else {
                 state.prompt.paste_cancel();
+                PanelRoute::PasteCanceled
             }
         }
         EditorCommand::Escape => {
             state.prompt.paste_cancel();
+            PanelRoute::PasteCanceled
         }
-        _ => {}
+        _ => PanelRoute::Handled,
     }
-    true
 }
 
 /// 字母快捷面板按键：上下移动、回车确认、Esc 关闭；返回是否消费。

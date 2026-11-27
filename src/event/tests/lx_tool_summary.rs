@@ -1291,3 +1291,136 @@ fn v10_multi_screen_non_follow_anchor_and_streaming_collapse_e2e() {
     assert!(find_row(&s_final, s_inner, "■ Read").is_none());
     assert!(find_row(&s_final, s_inner, "■ Search").is_none());
 }
+
+#[test]
+fn v11_trailing_streaming_thought_blinks_chevron_freezes_on_ask_and_toggles_e2e() {
+    use crate::app::state::RequestKey;
+    use crate::app::state::lx::AskState;
+    use crate::chat::tools::ask::{AskOption, AskQuestion};
+    use ratatui::style::Color;
+
+    let mut h = Harness::new(Vec::new());
+    {
+        let chat = &mut h.state.pane_mut_anywhere(h.pane).expect("pane").lx.chat;
+        chat.status.streaming = true;
+        chat.loading_frame = 0;
+        chat.messages.push(assistant_msg(
+            "m1",
+            "streaming",
+            vec![
+                cmd_step(0, "c1", ToolStatus::Completed, Some(0), "ok"),
+                text_step(1, "\n "),
+                reasoning_step(2, "trailing streaming thought", Some(1_000), None),
+            ],
+        ));
+    }
+
+    let inner = h.screen();
+    let body = "Thinking, ran 1 shell command…";
+    let collapsed = format!("» {body}");
+
+    // 1. Bright phase (loading_frame = 0): glyph stays `»` with running body style.
+    let buf0 = h.render();
+    let (sum_col, sum_row) = find_text_pos(&buf0, inner, &collapsed).expect("summary visible");
+    assert_eq!(buf0[(sum_col, sum_row)].symbol(), "»");
+    assert_eq!(buf0[(sum_col, sum_row)].fg, Color::Reset);
+    assert_eq!(
+        buf0[(sum_col, sum_row)].modifier,
+        ui::style::chat_step_mark_running_body().add_modifier
+    );
+    assert!(
+        buf0[(sum_col + 2, sum_row)]
+            .modifier
+            .contains(Modifier::DIM)
+    );
+    assert!(find_row(&buf0, inner, "● Thinking").is_none());
+
+    // 2. Dim phase (loading_frame = STEP_BREATH_TICKS): glyph stays `»` and blinks to muted.
+    h.state
+        .pane_mut_anywhere(h.pane)
+        .expect("pane")
+        .lx
+        .chat
+        .loading_frame = ui::text::agent::STEP_BREATH_TICKS;
+    let buf1 = h.render();
+    let (dim_col, dim_row) = find_text_pos(&buf1, inner, &collapsed).expect("dim phase summary");
+    assert_eq!((dim_col, dim_row), (sum_col, sum_row));
+    assert_eq!(buf1[(dim_col, dim_row)].symbol(), "»");
+    assert_eq!(buf1[(dim_col, dim_row)].fg, Color::Reset);
+    assert_eq!(
+        buf1[(dim_col, dim_row)].modifier,
+        ui::style::muted().add_modifier
+    );
+
+    // 3. When ask is active, even at loading_frame = 0 the chevron freezes to muted.
+    {
+        let pane = h.pane;
+        let lx = &mut h.state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.chat.loading_frame = 0;
+        lx.ask = Some(AskState::new(
+            RequestKey {
+                pane,
+                session: "s1".into(),
+                generation: 1,
+            },
+            "call-ask".into(),
+            vec![AskQuestion {
+                id: "q1".into(),
+                header: "Choice".into(),
+                question: "Continue?".into(),
+                multi_select: false,
+                options: vec![AskOption {
+                    label: "Yes".into(),
+                    description: "Proceed".into(),
+                    preview: None,
+                }],
+            }],
+        ));
+    }
+    let ask_buf = h.render();
+    let (ask_col, ask_row) = find_text_pos(&ask_buf, inner, &collapsed).expect("ask summary");
+    assert_eq!(ask_buf[(ask_col, ask_row)].symbol(), "»");
+    assert_eq!(ask_buf[(ask_col, ask_row)].fg, Color::Reset);
+    assert_eq!(
+        ask_buf[(ask_col, ask_row)].modifier,
+        ui::style::muted().add_modifier
+    );
+
+    // 4. Clear ask and click `»` while reasoning is still streaming -> expands to show `● Thinking`,
+    //    then click `«` -> collapses cleanly back to 1 summary row.
+    h.state.pane_mut_anywhere(h.pane).expect("pane").lx.ask = None;
+    let live_buf = h.render();
+    let (live_col, live_row) = find_text_pos(&live_buf, inner, &collapsed).expect("live summary");
+    assert_eq!(
+        live_buf[(live_col, live_row)].modifier,
+        ui::style::chat_step_mark_running_body().add_modifier
+    );
+
+    h.click(live_col, live_row);
+    assert!(h.chat().summary_is_expanded("m1", "c1"));
+    let exp_buf = h.render();
+    let (exp_col, exp_row) =
+        find_text_pos(&exp_buf, inner, &format!("« {body}")).expect("expanded summary header");
+    let run_row = find_row(&exp_buf, inner, "■ Run command").expect("inner tool card");
+    let think_row = find_row(&exp_buf, inner, "● Thinking").expect("inner streaming thinking");
+    assert_eq!(run_row, exp_row + 1);
+    assert!(think_row > run_row);
+
+    h.click(exp_col, exp_row);
+    assert!(!h.chat().summary_is_expanded("m1", "c1"));
+    let col_buf = h.render();
+    assert!(find_row(&col_buf, inner, &collapsed).is_some());
+    assert!(find_row(&col_buf, inner, "« ").is_none());
+    assert!(find_row(&col_buf, inner, "■ Run command").is_none());
+    assert!(find_row(&col_buf, inner, "● Thinking").is_none());
+    let view = ui::main_content::lx::history_view(
+        h.state.pane_inner(inner),
+        &h.state.pane_anywhere(h.pane).expect("pane").lx,
+        h.cache.pane(h.pane),
+    )
+    .expect("collapsed history view");
+    assert_eq!(
+        view.total_rows, 2,
+        "1 summary row + 1 trailing breathing row"
+    );
+}

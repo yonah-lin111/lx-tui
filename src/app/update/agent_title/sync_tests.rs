@@ -1,409 +1,14 @@
-//! Agent 标题 1:1 绑定、反查、跳转与解绑单元测试。
+//! Prompt 标题 300ms 防抖同步、即时刷新、跨 worktree 共享同步与生命周期清理测试。
 
+use super::binding_tests::{
+    agent_title, bind_pane, bound_override, seed_bound_live_editor, seed_saved_page_content, snap,
+    test_title_models,
+};
 use super::*;
-use crate::app::overlay::{AgentTitleDialog, Overlay, TextInput};
-use crate::app::prompt::{PromptItem, PromptPage, PromptPanel, PromptTree};
-use crate::app::state::{FocusedContainer, Workspace};
-use crate::detect::{AgentState, PaneAgentSnapshot};
-
-fn snap(kind: AgentKind) -> PaneAgentSnapshot {
-    PaneAgentSnapshot {
-        kind,
-        state: AgentState::Idle,
-        title: None,
-    }
-}
-
-fn bound_override(text: &str, item_id: i64, page_id: i64) -> AgentTitleOverride {
-    AgentTitleOverride {
-        text: text.to_string(),
-        prompt: Some(AgentPromptRef {
-            item_id,
-            page_id: PromptPageId::Saved(page_id),
-        }),
-    }
-}
-
-fn seed_saved_page(panel: &mut PromptPanel, item_id: i64, page_id: i64, title: &str) {
-    let page = PromptPage::saved_at(page_id, title, format!("{{title: {title}}}"), 100);
-    let item = PromptItem {
-        id: item_id,
-        folder_id: None,
-        name: "Prompt".to_string(),
-        active_page: page.id,
-        pages: vec![page],
-    };
-    panel.tree = PromptTree::new();
-    panel.tree.replace(Vec::new(), vec![item]);
-}
-
-fn open_and_commit_binding(
-    state: &mut AppState,
-    workspace: usize,
-    tab: usize,
-    pane: PaneId,
-    kind: AgentKind,
-    item_id: i64,
-    page_id: i64,
-    title: &str,
-) {
-    state.overlay = Some(Overlay::AgentTitle(AgentTitleDialog::new(
-        workspace,
-        tab,
-        pane,
-        kind,
-        TextInput::new(title),
-        Some(AgentPromptRef {
-            item_id,
-            page_id: PromptPageId::Saved(page_id),
-        }),
-        Vec::new(),
-    )));
-    commit_agent_title(state);
-    assert!(state.overlay.is_none());
-}
-
-#[test]
-fn commit_agent_title_enforces_workspace_one_to_one_and_clears_exited_retained_agent() {
-    let mut state = AppState::demo();
-    seed_saved_page(&mut state.workspaces[0].prompt_panel, 7, 9, "Auth Flow");
-
-    // 工作区 0：Tab 0 的 Pane A 处于已退出保留态且绑定 (7, 9)；Tab 1 的 Pane B 为运行中 Agent。
-    let pane_a = state.workspaces[0].tabs[0].layout.focus();
-    {
-        let target = state.workspaces[0].tabs[0]
-            .pane_mut(pane_a)
-            .expect("pane_a");
-        target.agent = Some(snap(AgentKind::Claude));
-        target.terminal_agent_command = Some("claude".into());
-        target.set_agent_title_override(AgentKind::Claude, Some(bound_override("Auth Flow", 7, 9)));
-        target.agent = None;
-        target.terminal_agent_exited = true;
-    }
-    let pane_b = crate::app::update::create_agent_tab(&mut state, 0, "codex").expect("pane_b");
-    state.workspaces[0].tabs[1]
-        .pane_mut(pane_b)
-        .expect("pane_b")
-        .agent = Some(snap(AgentKind::Codex));
-
-    // 工作区 1：Pane C 也绑定 (7, 9)，验证 1:1 约束严格限定在工作区内。
-    state
-        .workspaces
-        .push(Workspace::single_terminal("ws-1".into(), None));
-    seed_saved_page(&mut state.workspaces[1].prompt_panel, 7, 9, "Auth Flow");
-    let pane_c = state.workspaces[1].tabs[0].layout.focus();
-    {
-        let target = state.workspaces[1].tabs[0]
-            .pane_mut(pane_c)
-            .expect("pane_c");
-        target.agent = Some(snap(AgentKind::Lx));
-        target.set_agent_title_override(AgentKind::Lx, Some(bound_override("Auth Flow", 7, 9)));
-    }
-    state.workspaces[0].layout_dirty = false;
-    state.workspaces[1].layout_dirty = false;
-
-    // 在工作区 0 把 Pane B 绑定到同一页 (7, 9)。
-    open_and_commit_binding(
-        &mut state,
-        0,
-        1,
-        pane_b,
-        AgentKind::Codex,
-        7,
-        9,
-        "Auth Flow",
-    );
-
-    // Pane B 写入绑定；Pane A 的标题覆盖与退出保留态一并清空；工作区 0 标脏。
-    let pane_b_ref = state.pane_anywhere(pane_b).expect("pane_b");
-    assert_eq!(
-        pane_b_ref.terminal_agent_title,
-        Some((AgentKind::Codex, bound_override("Auth Flow", 7, 9)))
-    );
-    let pane_a_ref = state.pane_anywhere(pane_a).expect("pane_a");
-    assert_eq!(pane_a_ref.terminal_agent_title, None);
-    assert!(!pane_a_ref.terminal_agent_exited);
-    assert_eq!(pane_a_ref.terminal_agent_command, None);
-    assert!(state.workspaces[0].layout_dirty);
-
-    // 工作区 1 的 Pane C 绑定保持不受影响。
-    let pane_c_ref = state.pane_anywhere(pane_c).expect("pane_c");
-    assert_eq!(
-        pane_c_ref.terminal_agent_title,
-        Some((AgentKind::Lx, bound_override("Auth Flow", 7, 9)))
-    );
-    assert!(!state.workspaces[1].layout_dirty);
-}
-
-#[test]
-fn commit_agent_title_clears_other_running_agent_override_and_keeps_same_pane_rebind() {
-    let mut state = AppState::demo();
-    seed_saved_page(&mut state.workspaces[0].prompt_panel, 7, 9, "Auth Flow");
-
-    let pane_a = state.workspaces[0].tabs[0].layout.focus();
-    let pane_b = state.workspaces[0].tabs[0]
-        .split_pane(pane_a, crate::app::state::Direction::Horizontal)
-        .expect("split");
-    {
-        let target = state.workspaces[0].tabs[0]
-            .pane_mut(pane_a)
-            .expect("pane_a");
-        target.agent = Some(snap(AgentKind::Claude));
-        target.set_agent_title_override(AgentKind::Claude, Some(bound_override("Auth Flow", 7, 9)));
-    }
-    state.workspaces[0].tabs[0]
-        .pane_mut(pane_b)
-        .expect("pane_b")
-        .agent = Some(snap(AgentKind::Pi));
-    state.workspaces[0].layout_dirty = false;
-
-    // 绑定正在运行的 Pane B 到 (7, 9)：清除运行中 Pane A 的标题覆盖，但不改动其 agent 快照。
-    open_and_commit_binding(&mut state, 0, 0, pane_b, AgentKind::Pi, 7, 9, "Auth Flow");
-    let pane_a_ref = state.pane_anywhere(pane_a).expect("pane_a");
-    assert_eq!(pane_a_ref.terminal_agent_title, None);
-    assert_eq!(pane_a_ref.agent, Some(snap(AgentKind::Claude)));
-    assert!(state.workspaces[0].layout_dirty);
-
-    // 对同一个窗格 Pane B 再次提交相同绑定，必须保留自身绑定。
-    state.workspaces[0].layout_dirty = false;
-    open_and_commit_binding(&mut state, 0, 0, pane_b, AgentKind::Pi, 7, 9, "Auth Flow");
-    assert_eq!(
-        state
-            .pane_anywhere(pane_b)
-            .expect("pane_b")
-            .terminal_agent_title,
-        Some((AgentKind::Pi, bound_override("Auth Flow", 7, 9)))
-    );
-    assert!(state.workspaces[0].layout_dirty);
-}
-
-#[test]
-fn find_agent_bound_to_prompt_scans_tabs_and_panes_in_order() {
-    let mut state = AppState::demo();
-    let pane0 = state.workspaces[0].tabs[0].layout.focus();
-    state.workspaces[0].tabs[0]
-        .pane_mut(pane0)
-        .expect("pane0")
-        .agent = Some(snap(AgentKind::Lx));
-
-    crate::app::update::create_tab(&mut state);
-    let left = state.workspaces[0].tabs[1].layout.focus();
-    let right = state.workspaces[0].tabs[1]
-        .split_pane(left, crate::app::state::Direction::Horizontal)
-        .expect("split");
-    {
-        let right_pane = state.workspaces[0].tabs[1].pane_mut(right).expect("right");
-        right_pane.agent = Some(snap(AgentKind::Gemini));
-        right_pane.set_agent_title_override(
-            AgentKind::Gemini,
-            Some(bound_override("Deploy Plan", 7, 10)),
-        );
-    }
-
-    assert_eq!(
-        find_agent_bound_to_prompt(
-            &state,
-            0,
-            AgentPromptRef {
-                item_id: 7,
-                page_id: PromptPageId::Saved(10),
-            }
-        ),
-        Some((1, right, AgentKind::Gemini))
-    );
-    assert_eq!(
-        find_agent_bound_to_prompt(
-            &state,
-            0,
-            AgentPromptRef {
-                item_id: 7,
-                page_id: PromptPageId::Saved(99),
-            }
-        ),
-        None
-    );
-    assert_eq!(
-        find_agent_bound_to_prompt(
-            &state,
-            99,
-            AgentPromptRef {
-                item_id: 7,
-                page_id: PromptPageId::Saved(10),
-            }
-        ),
-        None
-    );
-}
-
-#[test]
-fn unbind_agent_for_prompt_clears_all_matching_panes_and_ignores_temp_or_unsaved() {
-    let mut state = AppState::demo();
-    let prompt = AgentPromptRef {
-        item_id: 7,
-        page_id: PromptPageId::Saved(9),
-    };
-    let pane_a = state.workspaces[0].tabs[0].layout.focus();
-    {
-        let p = state.workspaces[0].tabs[0]
-            .pane_mut(pane_a)
-            .expect("pane_a");
-        p.agent = Some(snap(AgentKind::Claude));
-        p.set_agent_title_override(AgentKind::Claude, Some(bound_override("Auth Flow", 7, 9)));
-    }
-    let pane_b = crate::app::update::create_agent_tab(&mut state, 0, "codex").expect("pane_b");
-    {
-        let p = state.workspaces[0].tabs[1]
-            .pane_mut(pane_b)
-            .expect("pane_b");
-        p.agent = Some(snap(AgentKind::Codex));
-        p.terminal_agent_command = Some("codex".into());
-        p.set_agent_title_override(AgentKind::Codex, Some(bound_override("Auth Flow", 7, 9)));
-        p.agent = None;
-        p.terminal_agent_exited = true;
-    }
-    state.workspaces[0].layout_dirty = false;
-
-    assert!(!unbind_agent_for_prompt(
-        &mut state,
-        0,
-        PromptEditing::Temp(1),
-        PromptPageId::Saved(9)
-    ));
-    assert!(!unbind_agent_for_prompt(
-        &mut state,
-        0,
-        PromptEditing::Item(7),
-        PromptPageId::Temp(9)
-    ));
-    assert!(!state.workspaces[0].layout_dirty);
-
-    assert!(unbind_agent_for_prompt(
-        &mut state,
-        0,
-        PromptEditing::Item(7),
-        prompt.page_id
-    ));
-    assert!(state.workspaces[0].layout_dirty);
-    assert_eq!(
-        state.pane_anywhere(pane_a).unwrap().terminal_agent_title,
-        None
-    );
-    let pane_b_ref = state.pane_anywhere(pane_b).unwrap();
-    assert_eq!(pane_b_ref.terminal_agent_title, None);
-    assert!(!pane_b_ref.terminal_agent_exited);
-    assert_eq!(pane_b_ref.terminal_agent_command, None);
-
-    // 再次调用为纯 no-op。
-    state.workspaces[0].layout_dirty = false;
-    assert!(!unbind_agent_for_prompt(
-        &mut state,
-        0,
-        PromptEditing::Item(7),
-        prompt.page_id
-    ));
-    assert!(!state.workspaces[0].layout_dirty);
-}
-
-#[test]
-fn open_bound_agent_for_prompt_handles_invalid_and_exited_targets() {
-    let mut state = AppState::demo();
-    let pane = state.workspaces[0].tabs[0].layout.focus();
-    {
-        let p = state.workspaces[0].tabs[0].pane_mut(pane).expect("pane");
-        p.agent = Some(snap(AgentKind::Claude));
-        p.terminal_agent_command = Some("claude".into());
-        p.set_agent_title_override(AgentKind::Claude, Some(bound_override("Auth Flow", 7, 9)));
-        p.agent = None;
-        p.terminal_agent_exited = true;
-    }
-    crate::app::update::create_tab(&mut state);
-    crate::app::update::create_workspace(&mut state);
-    state.panes_collapsed = true;
-    state.set_focus(FocusedContainer::Prompt);
-
-    assert!(!open_bound_agent_for_prompt(
-        &mut state,
-        0,
-        PromptEditing::Temp(1),
-        PromptPageId::Saved(9)
-    ));
-    assert!(!open_bound_agent_for_prompt(
-        &mut state,
-        0,
-        PromptEditing::Item(7),
-        PromptPageId::Temp(9)
-    ));
-    assert!(!open_bound_agent_for_prompt(
-        &mut state,
-        0,
-        PromptEditing::Item(7),
-        PromptPageId::Saved(99)
-    ));
-
-    assert!(open_bound_agent_for_prompt(
-        &mut state,
-        0,
-        PromptEditing::Item(7),
-        PromptPageId::Saved(9)
-    ));
-    assert_eq!(state.active_workspace, 0);
-    assert_eq!(state.workspaces[0].active_tab, 0);
-    assert_eq!(state.workspaces[0].tabs[0].layout.focus(), pane);
-    assert!(!state.panes_collapsed);
-    assert_eq!(state.focused, FocusedContainer::Panes);
-}
-
-fn seed_bound_live_editor(
-    content: &str,
-    osc_title: Option<&str>,
-) -> (AppState, PaneId, AgentPromptRef) {
-    let mut state = AppState::demo();
-    let page = PromptPage::saved_at(9, "Custom Page", content, 100);
-    let item = PromptItem {
-        id: 7,
-        folder_id: None,
-        name: "Prompt".to_string(),
-        active_page: page.id,
-        pages: vec![page],
-    };
-    state.workspaces[0].prompt_panel.tree = PromptTree::new();
-    state.workspaces[0]
-        .prompt_panel
-        .tree
-        .replace(Vec::new(), vec![item]);
-    let prompt = AgentPromptRef {
-        item_id: 7,
-        page_id: PromptPageId::Saved(9),
-    };
-    let initial = crate::app::prompt::page_display_title(
-        state.workspaces[0]
-            .prompt_panel
-            .tree
-            .item(7)
-            .unwrap()
-            .page(prompt.page_id)
-            .unwrap(),
-        0,
-        content,
-    );
-    let pane = state.workspaces[0].tabs[0].layout.focus();
-    {
-        let p = state.workspaces[0].tabs[0].pane_mut(pane).expect("pane");
-        p.agent = Some(PaneAgentSnapshot {
-            kind: AgentKind::Claude,
-            state: AgentState::Idle,
-            title: osc_title.map(str::to_string),
-        });
-        p.set_agent_title_override(
-            AgentKind::Claude,
-            Some(bound_override(&initial, prompt.item_id, 9)),
-        );
-    }
-    assert!(crate::app::update::edit_prompt_item(&mut state, 0, 7));
-    state.effects.clear();
-    state.workspaces[0].layout_dirty = false;
-    (state, pane, prompt)
-}
+use crate::app::actions::EditorCommand;
+use crate::app::effects::Effect;
+use crate::app::prompt::{PromptItem, PromptPage};
+use crate::app::state::{Workspace, WorkspaceGit, WorkspaceHistoryEntry};
 
 #[test]
 fn live_edit_debounces_300ms_and_syncs_without_touching_osc_or_effects() {
@@ -415,10 +20,7 @@ fn live_edit_debounces_300ms_and_syncs_without_touching_osc_or_effects() {
     // 把光标放到 `{title: Alpha}` 的 `Alpha` 末尾。
     let pos = state.prompt.text().find("Alpha").unwrap() + "Alpha".len();
     state.prompt.set_cursor_offset_for_test(pos);
-    crate::app::update::apply_editor(
-        &mut state,
-        crate::app::actions::EditorCommand::InsertChar('2'),
-    );
+    crate::app::update::apply_editor(&mut state, EditorCommand::InsertChar('2'));
     let pending = state
         .agent_title_sync
         .expect("live edit must schedule debounce");
@@ -431,7 +33,7 @@ fn live_edit_debounces_300ms_and_syncs_without_touching_osc_or_effects() {
 
     // 光标移动不得新设或重置已到期的防抖。
     let saved_due = pending.due_at;
-    crate::app::update::apply_editor(&mut state, crate::app::actions::EditorCommand::Left);
+    crate::app::update::apply_editor(&mut state, EditorCommand::Left);
     assert_eq!(state.agent_title_sync.map(|p| p.due_at), Some(saved_due));
 
     // 使用确定性基准时刻验证 299ms 前不触发、300ms 到期触发。
@@ -444,13 +46,7 @@ fn live_edit_debounces_300ms_and_syncs_without_touching_osc_or_effects() {
         &mut state,
         t0 + Duration::from_millis(299)
     ));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
-        Some("Alpha")
-    );
+    assert_eq!(agent_title(&state, pane, AgentKind::Claude), Some("Alpha"));
     assert!(!state.workspaces[0].layout_dirty);
 
     state.effects.clear();
@@ -494,13 +90,7 @@ fn continuous_typing_resets_300ms_trailing_edge_deadline() {
         &mut state,
         t0 + Duration::from_millis(300)
     ));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
-        Some("V1")
-    );
+    assert_eq!(agent_title(&state, pane, AgentKind::Claude), Some("V1"));
     assert!(!crate::app::update::tick(
         &mut state,
         t0 + Duration::from_millis(499)
@@ -509,13 +99,7 @@ fn continuous_typing_resets_300ms_trailing_edge_deadline() {
         &mut state,
         t0 + Duration::from_millis(500)
     ));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
-        Some("V3")
-    );
+    assert_eq!(agent_title(&state, pane, AgentKind::Claude), Some("V3"));
 }
 
 #[test]
@@ -536,10 +120,7 @@ fn clearing_title_falls_back_through_command_page_name_and_page_n() {
         t0 + AGENT_TITLE_SYNC_DELAY
     ));
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
+        agent_title(&state, pane, AgentKind::Claude),
         Some("deploy_plan")
     );
 
@@ -551,10 +132,7 @@ fn clearing_title_falls_back_through_command_page_name_and_page_n() {
         t0 + AGENT_TITLE_SYNC_DELAY
     ));
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
+        agent_title(&state, pane, AgentKind::Claude),
         Some("Custom Page")
     );
 
@@ -573,10 +151,6 @@ fn clearing_title_falls_back_through_command_page_name_and_page_n() {
         .tree
         .replace(Vec::new(), vec![item]);
     state.prompt.set_text("plain body");
-    let p2_ref = AgentPromptRef {
-        item_id: 7,
-        page_id: PromptPageId::Saved(10),
-    };
     state.workspaces[0].tabs[0]
         .pane_mut(pane)
         .unwrap()
@@ -589,14 +163,7 @@ fn clearing_title_falls_back_through_command_page_name_and_page_n() {
         &mut state,
         t0 + AGENT_TITLE_SYNC_DELAY
     ));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
-        Some("Page 2")
-    );
-    let _ = p2_ref;
+    assert_eq!(agent_title(&state, pane, AgentKind::Claude), Some("Page 2"));
 }
 
 #[test]
@@ -618,13 +185,7 @@ fn body_only_edit_does_not_mark_layout_dirty_or_redraw_on_tick() {
     assert_eq!(state.agent_title_sync, None);
     assert!(!state.workspaces[0].layout_dirty);
     assert!(state.effects.is_empty());
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
-        Some("Stable")
-    );
+    assert_eq!(agent_title(&state, pane, AgentKind::Claude), Some("Stable"));
 }
 
 #[test]
@@ -645,11 +206,7 @@ fn page_switch_manual_save_and_commit_flush_title_before_300ms() {
         .tree
         .replace(Vec::new(), vec![item]);
     let pane = state.workspaces[0].tabs[0].layout.focus();
-    {
-        let p = state.workspaces[0].tabs[0].pane_mut(pane).unwrap();
-        p.agent = Some(snap(AgentKind::Claude));
-        p.set_agent_title_override(AgentKind::Claude, Some(bound_override("Before", 7, 9)));
-    }
+    bind_pane(&mut state, 0, 0, pane, AgentKind::Claude, "Before", 7, 9);
     assert!(crate::app::update::edit_prompt_item(&mut state, 0, 7));
     state
         .prompt
@@ -663,10 +220,7 @@ fn page_switch_manual_save_and_commit_flush_title_before_300ms() {
     ));
     assert_eq!(state.agent_title_sync, None);
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
+        agent_title(&state, pane, AgentKind::Claude),
         Some("FlushedOnSwitch")
     );
 
@@ -675,18 +229,12 @@ fn page_switch_manual_save_and_commit_flush_title_before_300ms() {
         seed_bound_live_editor("&&& plan\n{title: Initial}\n&&& plan --end", None);
     let pos = state.prompt.text().find("Initial").unwrap();
     state.prompt.set_cursor_offset_for_test(pos);
-    crate::app::update::apply_editor(
-        &mut state,
-        crate::app::actions::EditorCommand::InsertText("New".into()),
-    );
+    crate::app::update::apply_editor(&mut state, EditorCommand::InsertText("New".into()));
     assert!(state.agent_title_sync.is_some());
     crate::app::update::save_prompt_now(&mut state);
     assert_eq!(state.agent_title_sync, None);
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
+        agent_title(&state, pane, AgentKind::Claude),
         Some("NewInitial")
     );
 
@@ -701,10 +249,7 @@ fn page_switch_manual_save_and_commit_flush_title_before_300ms() {
     crate::app::update::commit_editing_prompt(&mut state);
     assert_eq!(state.agent_title_sync, None);
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
+        agent_title(&state, pane, AgentKind::Claude),
         Some("AlreadyInPage")
     );
 }
@@ -734,13 +279,7 @@ fn cut_and_undo_redo_schedule_300ms_title_sync() {
         .expect("cut must schedule sync")
         .due_at;
     assert!(crate::app::update::tick(&mut state, due));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
-        Some("plan")
-    );
+    assert_eq!(agent_title(&state, pane, AgentKind::Claude), Some("plan"));
 
     // 工具栏撤销还原 `{title: CutMe}` 后再次调度并同步。
     assert!(crate::app::update::undo_prompt_editor(&mut state));
@@ -749,13 +288,7 @@ fn cut_and_undo_redo_schedule_300ms_title_sync() {
         .expect("undo must schedule sync")
         .due_at;
     assert!(crate::app::update::tick(&mut state, due));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
-        Some("CutMe")
-    );
+    assert_eq!(agent_title(&state, pane, AgentKind::Claude), Some("CutMe"));
 }
 
 #[test]
@@ -781,10 +314,7 @@ fn ai_title_completion_on_displayed_and_background_page_syncs_immediately() {
     ));
     assert_eq!(state.agent_title_sync, None);
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
+        agent_title(&state, pane, AgentKind::Claude),
         Some("AI Display Title")
     );
 
@@ -812,10 +342,7 @@ fn ai_title_completion_on_displayed_and_background_page_syncs_immediately() {
     ));
     assert!(state.workspaces[0].layout_dirty);
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
+        agent_title(&state, pane, AgentKind::Claude),
         Some("AI Background Title")
     );
 
@@ -832,10 +359,7 @@ fn ai_title_completion_on_displayed_and_background_page_syncs_immediately() {
         None,
     ));
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
+        agent_title(&state, pane, AgentKind::Claude),
         Some("Restored Title")
     );
 }
@@ -865,11 +389,7 @@ fn apply_prompt_tree_syncs_all_bound_agent_titles_in_workspace() {
     let mut state = AppState::demo();
     let pane_a = state.workspaces[0].tabs[0].layout.focus();
     let pane_b = crate::app::update::create_agent_tab(&mut state, 0, "codex").expect("pane_b");
-    {
-        let p = state.workspaces[0].tabs[0].pane_mut(pane_a).unwrap();
-        p.agent = Some(snap(AgentKind::Claude));
-        p.set_agent_title_override(AgentKind::Claude, Some(bound_override("Old A", 7, 9)));
-    }
+    bind_pane(&mut state, 0, 0, pane_a, AgentKind::Claude, "Old A", 7, 9);
     {
         let p = state.workspaces[0].tabs[1].pane_mut(pane_b).unwrap();
         p.agent = Some(snap(AgentKind::Codex));
@@ -908,17 +428,11 @@ fn apply_prompt_tree_syncs_all_bound_agent_titles_in_workspace() {
     ));
     assert!(state.workspaces[0].layout_dirty);
     assert_eq!(
-        state
-            .pane_anywhere(pane_a)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
+        agent_title(&state, pane_a, AgentKind::Claude),
         Some("Reloaded Title")
     );
     assert_eq!(
-        state
-            .pane_anywhere(pane_b)
-            .unwrap()
-            .agent_display_title(AgentKind::Codex),
+        agent_title(&state, pane_b, AgentKind::Codex),
         Some("Custom B")
     );
 }
@@ -947,13 +461,7 @@ fn paste_proposal_suppresses_scheduling_and_firing_until_resolved() {
         &mut state,
         t0 + AGENT_TITLE_SYNC_DELAY
     ));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
-        Some("Alpha")
-    );
+    assert_eq!(agent_title(&state, pane, AgentKind::Claude), Some("Alpha"));
 
     // 确认路径粘贴后恢复调度。
     crate::app::update::select_paste(&mut state, 1);
@@ -964,10 +472,7 @@ fn paste_proposal_suppresses_scheduling_and_firing_until_resolved() {
         .due_at;
     assert!(crate::app::update::tick(&mut state, due));
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
+        agent_title(&state, pane, AgentKind::Claude),
         Some("PendingEdit")
     );
 
@@ -985,7 +490,6 @@ fn paste_proposal_suppresses_scheduling_and_firing_until_resolved() {
     assert_eq!(state.agent_title_sync, None);
     assert!(crate::app::update::next_deadline(&state).is_none());
 
-    // TextPastePanel index 3 is `Raw` (0=Text, 1=Code, 2=Log, 3=Raw).
     let raw_idx = state
         .prompt
         .text_paste_panel()
@@ -1001,10 +505,7 @@ fn paste_proposal_suppresses_scheduling_and_firing_until_resolved() {
         .due_at;
     assert!(crate::app::update::tick(&mut state, due));
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
+        agent_title(&state, pane, AgentKind::Claude),
         Some("PastedTitle")
     );
 }
@@ -1049,7 +550,6 @@ fn workspace_close_and_reorder_keep_pending_agent_title_sync_index_valid() {
         .push(Workspace::single_terminal("ws-1".into(), None));
     state.active_workspace = 1;
     state.prompt_pinned = Some(0);
-    // 在被钉住的工作区 0 实时缓冲中更新标题并调度待同步。
     let t0 = Instant::now();
     state
         .prompt
@@ -1074,10 +574,312 @@ fn workspace_close_and_reorder_keep_pending_agent_title_sync_index_valid() {
         t0 + AGENT_TITLE_SYNC_DELAY
     ));
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .agent_display_title(AgentKind::Claude),
+        agent_title(&state, pane, AgentKind::Claude),
         Some("MovedTitle")
     );
+}
+
+#[test]
+fn close_workspace_within_debounce_persists_new_agent_title_in_layout_snapshot() {
+    let (mut state, _, _) =
+        seed_bound_live_editor("&&& plan\n{title: OldTitle}\nbody\n&&& plan --end", None);
+    let ws0_path = std::path::PathBuf::from("/repo/p21-ws0");
+    state.workspaces[0].cwd = Some(ws0_path.clone());
+    state
+        .workspaces
+        .push(Workspace::single_terminal("ws-1".into(), None));
+
+    let pos = state.prompt.text().find("OldTitle").unwrap() + "OldTitle".len();
+    state.prompt.set_cursor_offset_for_test(pos);
+    crate::app::update::apply_editor(&mut state, EditorCommand::InsertText("_V2".into()));
+    assert!(state.agent_title_sync.is_some());
+    state.effects.clear();
+
+    crate::app::update::close_workspace(&mut state, 0);
+    assert_eq!(state.agent_title_sync, None);
+
+    let snapshot = state
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::SaveWorkspaceLayoutSnapshot { path, layout } if *path == ws0_path => {
+                Some(layout)
+            }
+            _ => None,
+        })
+        .expect("close_workspace must emit SaveWorkspaceLayoutSnapshot");
+    assert_eq!(snapshot.agents.len(), 1);
+    assert_eq!(snapshot.agents[0].title.as_deref(), Some("OldTitle_V2"));
+}
+
+#[test]
+fn peer_repo_workspace_edit_syncs_bound_agent_at_300ms_and_on_commit_and_isolates_none_cwd() {
+    let content = "&&& plan\n{title: Alpha}\nbody\n&&& plan --end";
+    let (mut state, pane, prompt) = seed_bound_live_editor(content, None);
+    let repo = std::path::PathBuf::from("/repo-p22");
+    let wt = std::path::PathBuf::from("/repo-p22/.worktrees/wt1");
+    let make_git = |checkout: std::path::PathBuf, linked: bool, branch: &str| WorkspaceGit {
+        repo_root: repo.clone(),
+        checkout_path: checkout,
+        is_linked: linked,
+        branch: Some(branch.into()),
+        main_branch: Some("main".into()),
+    };
+    state.workspaces[0].cwd = Some(repo.clone());
+    state.workspaces[0].git = Some(make_git(repo.clone(), false, "main"));
+
+    let mut peer = Workspace::single_terminal("wt1".into(), Some(wt.clone()));
+    peer.git = Some(make_git(wt, true, "feat"));
+    seed_saved_page_content(&mut peer.prompt_panel, 7, 9, "Custom Page", content);
+    state.workspaces.push(peer);
+
+    // `cwd == None` 的工作区必须与其它工作区完全隔离。
+    let isolated = Workspace::single_terminal("iso".into(), None);
+    let iso_pane = isolated.tabs[0].layout.focus();
+    state.workspaces.push(isolated);
+    bind_pane(
+        &mut state,
+        2,
+        0,
+        iso_pane,
+        AgentKind::Codex,
+        "Isolated",
+        7,
+        9,
+    );
+
+    crate::app::update::switch_workspace(&mut state, 1);
+    assert!(crate::app::update::edit_prompt_item(&mut state, 1, 7));
+    for ws in &mut state.workspaces {
+        ws.layout_dirty = false;
+    }
+
+    let pos = state.prompt.text().find("Alpha").unwrap() + "Alpha".len();
+    state.prompt.set_cursor_offset_for_test(pos);
+    crate::app::update::apply_editor(&mut state, EditorCommand::InsertText("Peer".into()));
+    let pending = state.agent_title_sync.expect("peer edit schedules sync");
+    assert_eq!(pending.workspace, 1);
+    assert!(crate::app::update::tick(&mut state, pending.due_at));
+    assert_eq!(
+        agent_title(&state, pane, AgentKind::Claude),
+        Some("AlphaPeer")
+    );
+    assert!(state.workspaces[0].layout_dirty);
+    assert!(!state.workspaces[1].layout_dirty);
+    assert_eq!(
+        agent_title(&state, iso_pane, AgentKind::Codex),
+        Some("Isolated")
+    );
+    assert!(!state.workspaces[2].layout_dirty);
+
+    // 提交缓冲同样即时同步到同仓库主工作区，且隔离 `cwd == None` 工作区。
+    let pos = state.prompt.text().find("AlphaPeer").unwrap() + "AlphaPeer".len();
+    state.prompt.set_cursor_offset_for_test(pos);
+    crate::app::update::apply_editor(&mut state, EditorCommand::InsertChar('2'));
+    assert!(state.agent_title_sync.is_some());
+    crate::app::update::commit_prompt_buffer(&mut state, 1);
+    assert_eq!(state.agent_title_sync, None);
+    assert_eq!(
+        agent_title(&state, pane, AgentKind::Claude),
+        Some("AlphaPeer2")
+    );
+    assert_eq!(
+        agent_title(&state, iso_pane, AgentKind::Codex),
+        Some("Isolated")
+    );
+
+    let mut isolated_peer = Workspace::single_terminal("iso2".into(), None);
+    seed_saved_page_content(
+        &mut isolated_peer.prompt_panel,
+        7,
+        9,
+        "Iso",
+        "&&& plan\n{title: Leak}\n&&& plan --end",
+    );
+    state.workspaces.push(isolated_peer);
+    assert!(!sync_agent_title_for_prompt(&mut state, 3, prompt, None));
+    assert_eq!(
+        agent_title(&state, iso_pane, AgentKind::Codex),
+        Some("Isolated")
+    );
+}
+
+#[test]
+fn pending_slash_title_placeholder_does_not_overwrite_agent_until_generated() {
+    let (mut state, pane, prompt) = seed_bound_live_editor(
+        "&&& plan\n{title: Alpha}\n- Description: Build feature\n\n&&& plan --end",
+        None,
+    );
+    state.models = test_title_models();
+    let line_pos = state.prompt.text().find("\n\n&&&").unwrap() + 1;
+    state.prompt.set_cursor_offset_for_test(line_pos);
+    for ch in "/title".chars() {
+        crate::app::update::apply_editor(&mut state, EditorCommand::InsertChar(ch));
+    }
+    crate::app::update::apply_editor(&mut state, EditorCommand::Newline);
+    assert!(
+        state
+            .prompt
+            .text()
+            .contains(crate::ui::text::PROMPT_TITLE_GENERATING)
+    );
+    assert_eq!(state.pending_prompt_titles.len(), 1);
+    let due = state.agent_title_sync.expect("scheduled").due_at;
+    state.workspaces[0].layout_dirty = false;
+
+    // 300ms 到期也不能用占位符 `Generating title...` 覆盖 Agent 标题或标脏布局。
+    assert!(!crate::app::update::tick(&mut state, due));
+    assert_eq!(agent_title(&state, pane, AgentKind::Claude), Some("Alpha"));
+    assert!(!state.workspaces[0].layout_dirty);
+
+    let request_id = state.prompt_title_request_counter;
+    assert!(crate::app::update::on_prompt_block_title_generated(
+        &mut state,
+        request_id,
+        0,
+        PromptEditing::Item(prompt.item_id),
+        prompt.page_id,
+        0,
+        Some("Alpha"),
+        Some("Smart AI Title"),
+    ));
+    assert!(state.pending_prompt_titles.is_empty());
+    assert_eq!(
+        agent_title(&state, pane, AgentKind::Claude),
+        Some("Smart AI Title")
+    );
+    assert!(state.workspaces[0].layout_dirty);
+}
+
+#[test]
+fn canceling_path_paste_panel_with_esc_does_not_schedule_or_extend_agent_title_sync() {
+    let (mut state, _, _) =
+        seed_bound_live_editor("&&& plan\n{title: Alpha}\nbody\n&&& plan --end", None);
+    let stage = |state: &mut AppState| {
+        let body_pos = state.prompt.text().find("body").unwrap();
+        state.prompt.set_cursor_offset_for_test(body_pos);
+        let req = state
+            .prompt
+            .begin_paste_read(crate::app::prompt::PasteAnchor::at_cursor(body_pos));
+        let cand = crate::app::prompt::PasteCandidate::external(
+            std::path::PathBuf::from("/tmp/example.txt"),
+            crate::app::prompt::PasteCandidateKind::File,
+        );
+        assert!(state.prompt.paste_stage(req, vec![cand]));
+    };
+
+    stage(&mut state);
+    assert!(state.prompt.paste_proposal_open());
+    crate::app::update::apply_editor(&mut state, EditorCommand::Escape);
+    assert!(!state.prompt.paste_proposal_open());
+    assert_eq!(state.agent_title_sync, None);
+    assert_eq!(crate::app::update::next_deadline(&state), None);
+
+    // 已有挂起防抖时取消路径粘贴，也不得顺延原到期时刻。
+    let pos = state.prompt.text().find("Alpha").unwrap() + "Alpha".len();
+    state.prompt.set_cursor_offset_for_test(pos);
+    crate::app::update::apply_editor(&mut state, EditorCommand::InsertChar('2'));
+    let original_due = state.agent_title_sync.expect("scheduled").due_at;
+    stage(&mut state);
+    crate::app::update::apply_editor(&mut state, EditorCommand::Escape);
+    assert_eq!(state.agent_title_sync.map(|p| p.due_at), Some(original_due));
+}
+
+#[test]
+fn deleting_bound_page_or_closing_bound_pane_clears_pending_agent_title_sync() {
+    // 1. 删除正在等待 300ms 同步的页时清除防抖。
+    let mut state = AppState::demo();
+    state.workspaces[0].cwd = Some(std::path::PathBuf::from("/repo-p32"));
+    let p1 = PromptPage::saved_at(9, "P1", "&&& plan\n{title: Alpha}\n&&& plan --end", 100);
+    let p2 = PromptPage::saved_at(10, "P2", "second", 101);
+    let item = PromptItem {
+        id: 7,
+        folder_id: None,
+        name: "Prompt".into(),
+        active_page: p1.id,
+        pages: vec![p1, p2],
+    };
+    state.workspaces[0]
+        .prompt_panel
+        .tree
+        .replace(Vec::new(), vec![item]);
+    let pane = state.workspaces[0].tabs[0].layout.focus();
+    bind_pane(&mut state, 0, 0, pane, AgentKind::Claude, "Alpha", 7, 9);
+    assert!(crate::app::update::edit_prompt_item(&mut state, 0, 7));
+    state
+        .prompt
+        .set_text("&&& plan\n{title: Edited}\n&&& plan --end");
+    schedule_agent_title_sync(&mut state, Instant::now());
+    assert!(state.agent_title_sync.is_some());
+    assert!(crate::app::update::perform_delete_page(
+        &mut state,
+        0,
+        PromptEditing::Item(7),
+        PromptPageId::Saved(9),
+    ));
+    assert_eq!(state.agent_title_sync, None);
+
+    // 2. 关闭绑定窗格时清除防抖。
+    let (mut state, pane_a, _) =
+        seed_bound_live_editor("&&& plan\n{title: Alpha}\n&&& plan --end", None);
+    let _pane_b = state.workspaces[0].tabs[0]
+        .split_pane(pane_a, crate::app::state::Direction::Horizontal)
+        .expect("split");
+    state
+        .prompt
+        .set_text("&&& plan\n{title: Beta}\n&&& plan --end");
+    schedule_agent_title_sync(&mut state, Instant::now());
+    crate::app::update::close_pane(&mut state, 0, 0, pane_a);
+    assert_eq!(state.agent_title_sync, None);
+
+    // 3. 关闭绑定标签、删除条目、清理最后一个工作区提示词树均清除防抖。
+    let (mut state, pane_a, _) =
+        seed_bound_live_editor("&&& plan\n{title: Alpha}\n&&& plan --end", None);
+    let pane_b = crate::app::update::create_agent_tab(&mut state, 0, "codex").expect("pane_b");
+    state.workspaces[0].tabs[0]
+        .pane_mut(pane_a)
+        .unwrap()
+        .set_agent_title_override(AgentKind::Claude, None);
+    bind_pane(&mut state, 0, 1, pane_b, AgentKind::Codex, "Alpha", 7, 9);
+    state
+        .prompt
+        .set_text("&&& plan\n{title: TabClosed}\n&&& plan --end");
+    schedule_agent_title_sync(&mut state, Instant::now());
+    crate::app::update::close_tab(&mut state, 0, 1);
+    assert_eq!(state.agent_title_sync, None);
+
+    let (mut state, _, _) =
+        seed_bound_live_editor("&&& plan\n{title: Alpha}\n&&& plan --end", None);
+    let cwd = std::path::PathBuf::from("/repo-p32-del");
+    state.workspaces[0].cwd = Some(cwd.clone());
+    state
+        .prompt
+        .set_text("&&& plan\n{title: Beta}\n&&& plan --end");
+    schedule_agent_title_sync(&mut state, Instant::now());
+    crate::app::update::delete_prompt_item(&mut state, 0, 7);
+    assert_eq!(state.agent_title_sync, None);
+
+    let (mut state, _, _) =
+        seed_bound_live_editor("&&& plan\n{title: Alpha}\n&&& plan --end", None);
+    state.workspaces[0].cwd = Some(cwd.clone());
+    crate::app::update::apply_workspace_history(
+        &mut state,
+        vec![WorkspaceHistoryEntry {
+            name: "ws".into(),
+            path: cwd,
+            exists: false,
+            name_is_manual: true,
+            position: 0,
+            trusted: true,
+            git: None,
+        }],
+    );
+    state
+        .prompt
+        .set_text("&&& plan\n{title: Beta}\n&&& plan --end");
+    schedule_agent_title_sync(&mut state, Instant::now());
+    assert!(crate::app::update::delete_workspace_history_entry(
+        &mut state, 0
+    ));
+    assert_eq!(state.agent_title_sync, None);
 }

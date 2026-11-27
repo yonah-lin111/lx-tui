@@ -169,6 +169,8 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
         let recapping = target.lx.recap.pending.is_some();
         // 仍有子 agent 在跑：推进同一套 loading 帧（Agents 详情动画与等待行）。
         let agents_running = target.lx.agents.runs.iter().any(|run| run.is_running());
+        // 仍有外部 ACP agent 在跑：推进同一套 loading 帧（主等待行与 External 详情动画）。
+        let external_running = target.lx.external_agents.running_count() > 0;
         // 详情会话（子 agent / BTW 线程）的手动压缩同样没有流式输出，不能依赖
         // 子 agent 自身在跑；否则压缩期间整段界面冻结。
         let detail_animating = target.lx.any_detail_compacting();
@@ -183,12 +185,13 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
             && !compacting
             && !recapping
             && !agents_running
+            && !external_running
             && !btw_running
             && !detail_animating
         {
             continue;
         }
-        // ask 等待用户作答：主会话本轮耗时与扫描帧冻结，子 agent 动画不受影响。
+        // ask 等待用户作答：主会话本轮耗时与扫描帧冻结，子 agent 与外部 ACP agent 动画不受影响。
         let paused = target.lx.ask.is_some();
         let mut advanced = false;
         // 压缩耗时：摘要请求没有任何流式输出，这一行只有计时能证明它还在跑。
@@ -225,12 +228,20 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
                 advanced = true;
             }
         }
-        // 扫描帧两种场景共用；ask 暂停期间只有压缩或子 agent 在跑才继续推进。
-        if !paused || compacting || recapping || agents_running {
+        // 扫描帧两种场景共用；ask 暂停期间只有压缩、总结、子 agent 或外部 ACP agent 在跑才继续推进。
+        if !paused || compacting || recapping || agents_running || external_running {
             target.lx.chat.loading_frame = target.lx.chat.loading_frame.wrapping_add(1);
             if agents_running {
                 let frame = target.lx.chat.loading_frame;
                 for run in &mut target.lx.agents.runs {
+                    if run.is_running() {
+                        run.chat.loading_frame = frame;
+                    }
+                }
+            }
+            if external_running {
+                let frame = target.lx.chat.loading_frame;
+                for run in &mut target.lx.external_agents.runs {
                     if run.is_running() {
                         run.chat.loading_frame = frame;
                     }
@@ -247,3 +258,6 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
     }
     changed
 }
+
+#[cfg(test)]
+mod tests;

@@ -406,6 +406,7 @@ pub fn delete_prompt_item(state: &mut AppState, workspace: usize, item_id: i64) 
         workspace_state.prompt_panel.mode = PromptMode::Tree;
     }
     workspace_state.prompt_panel.clamp_selection(visible);
+    super::super::agent_title::clear_pending_agent_title_sync_for_item(state, workspace, item_id);
     if workspace == state.prompt_workspace() {
         state.prompt.clear_panel();
         recent::sync_prompt_recent_selection(state, recent_target);
@@ -479,6 +480,9 @@ pub fn delete_prompt_folder(state: &mut AppState, workspace: usize, folder_id: i
     workspace_state.prompt_panel.clamp_selection(visible);
     for prompt_id in removed_prompts {
         state.todo.remove_saved_prompt(prompt_id);
+        super::super::agent_title::clear_pending_agent_title_sync_for_item(
+            state, workspace, prompt_id,
+        );
     }
     if editing_removed {
         state.prompt_todo_selection = None;

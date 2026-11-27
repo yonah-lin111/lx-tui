@@ -4,6 +4,7 @@
 //! 绑定到已保存 Prompt 页后，右侧编辑区修改标题会经 300ms 尾沿防抖自动同步到对应 Agent，
 //! 并在切页、保存、`/title` 回填与树重载时立即刷新。
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::app::actions::OverlayKey;
@@ -115,10 +116,8 @@ pub fn remove_agent_title(
         }
         prev_prompt
     };
-    if let Some(prompt) = prev_prompt
-        && find_agent_bound_to_prompt(state, workspace, prompt).is_none()
-    {
-        clear_pending_agent_title_sync(state, workspace, prompt);
+    if prev_prompt.is_some() {
+        clear_pending_agent_title_sync_if_unbound(state, workspace);
     }
     super::workspace::mark_workspace_layout_dirty(state, workspace);
 }
@@ -254,9 +253,8 @@ pub fn commit_agent_title(state: &mut AppState) {
     }
     if let Some(old_prompt) = prev_prompt
         && committed_binding != Some(old_prompt)
-        && find_agent_bound_to_prompt(state, workspace, old_prompt).is_none()
     {
-        clear_pending_agent_title_sync(state, workspace, old_prompt);
+        clear_pending_agent_title_sync_if_unbound(state, workspace);
     }
 }
 
@@ -396,19 +394,146 @@ pub fn unbind_agent_for_prompt(
         page_id: page,
     };
     let cleared = unbind_other_agents_for_prompt(state, workspace, prompt, None);
-    clear_pending_agent_title_sync(state, workspace, prompt);
+    clear_pending_agent_title_sync_if_unbound(state, workspace);
     cleared
 }
 
-/// 若挂起的 300ms 标题同步防抖指向 `(workspace, prompt)`，立即清除。
+/// 两个工作区是否共享同一套 Prompt 树作用域：同索引，或同属同一非空 `repo_key`（`cwd == None` 严格隔离）。
+fn workspaces_share_prompt_scope(state: &AppState, a: usize, b: usize) -> bool {
+    if a == b {
+        return a < state.workspaces.len();
+    }
+    let Some(key_a) = state.workspaces.get(a).and_then(|ws| ws.repo_key()) else {
+        return false;
+    };
+    state
+        .workspaces
+        .get(b)
+        .and_then(|ws| ws.repo_key())
+        .is_some_and(|key_b| key_b == key_a)
+}
+
+/// 收集标题同步的目标工作区索引：始终包含 `workspace` 本身；若存在 `Some(repo_key)`，
+/// 一并包含同仓库的所有 peer 工作区（`cwd == None` 的工作区保持严格隔离）。
+fn sync_target_workspaces(state: &AppState, workspace: usize) -> Vec<usize> {
+    let Some(ws) = state.workspaces.get(workspace) else {
+        return Vec::new();
+    };
+    let mut targets = vec![workspace];
+    if let Some(repo_key) = ws.repo_key().map(Path::to_path_buf) {
+        for (idx, candidate) in state.workspaces.iter().enumerate() {
+            if idx != workspace && candidate.repo_key() == Some(repo_key.as_path()) {
+                targets.push(idx);
+            }
+        }
+    }
+    targets
+}
+
+/// 工作区或同仓库 peer 工作区内是否存在绑定到 `prompt` 的 Agent。
+fn has_bound_agent_in_sync_scope(
+    state: &AppState,
+    workspace: usize,
+    prompt: AgentPromptRef,
+) -> bool {
+    sync_target_workspaces(state, workspace)
+        .into_iter()
+        .any(|ws_idx| find_agent_bound_to_prompt(state, ws_idx, prompt).is_some())
+}
+
+/// 判断当前解析出的标题是否为 `/title` 后台生成中的占位符，避免将 `Generating title...` 同步到侧栏 Agent。
+fn is_pending_generated_placeholder(
+    state: &AppState,
+    workspace: usize,
+    prompt: AgentPromptRef,
+    next_trimmed: &str,
+) -> bool {
+    if next_trimmed != crate::ui::text::PROMPT_TITLE_GENERATING {
+        return false;
+    }
+    state.pending_prompt_titles.values().any(|pending| {
+        if pending.editing != PromptEditing::Item(prompt.item_id)
+            || pending.page_id != prompt.page_id
+        {
+            return false;
+        }
+        let pending_ws = match pending.workspace_cwd.as_ref() {
+            Some(expected_cwd) => state
+                .workspaces
+                .get(pending.workspace_index)
+                .is_some_and(|ws| ws.cwd.as_ref() == Some(expected_cwd))
+                .then_some(pending.workspace_index)
+                .or_else(|| {
+                    state
+                        .workspaces
+                        .iter()
+                        .position(|ws| ws.cwd.as_ref() == Some(expected_cwd))
+                }),
+            None => (pending.workspace_index < state.workspaces.len())
+                .then_some(pending.workspace_index),
+        };
+        pending_ws.is_some_and(|ws_idx| workspaces_share_prompt_scope(state, workspace, ws_idx))
+    })
+}
+
+/// 若挂起的 300ms 标题同步防抖指向 `(workspace, prompt)`（含同仓库 peer），立即清除。
 pub(crate) fn clear_pending_agent_title_sync(
     state: &mut AppState,
     workspace: usize,
     prompt: AgentPromptRef,
 ) {
+    if state.agent_title_sync.is_some_and(|pending| {
+        pending.prompt == prompt
+            && workspaces_share_prompt_scope(state, workspace, pending.workspace)
+    }) {
+        state.agent_title_sync = None;
+    }
+}
+
+/// 删除指定 Prompt 页时清除指向该页的挂起标题同步防抖。
+pub(crate) fn clear_pending_agent_title_sync_for_page(
+    state: &mut AppState,
+    workspace: usize,
+    item_id: i64,
+    page_id: PromptPageId,
+) {
+    clear_pending_agent_title_sync(state, workspace, AgentPromptRef { item_id, page_id });
+}
+
+/// 删除指定 Prompt 条目时清除指向该条目的挂起标题同步防抖。
+pub(crate) fn clear_pending_agent_title_sync_for_item(
+    state: &mut AppState,
+    workspace: usize,
+    item_id: i64,
+) {
+    if state.agent_title_sync.is_some_and(|pending| {
+        pending.prompt.item_id == item_id
+            && workspaces_share_prompt_scope(state, workspace, pending.workspace)
+    }) {
+        state.agent_title_sync = None;
+    }
+}
+
+/// 清空指定工作区提示词树后，清除指向该工作区的挂起标题同步防抖。
+pub(crate) fn clear_pending_agent_title_sync_for_workspace(state: &mut AppState, workspace: usize) {
     if state
         .agent_title_sync
-        .is_some_and(|pending| pending.workspace == workspace && pending.prompt == prompt)
+        .is_some_and(|pending| pending.workspace == workspace)
+    {
+        state.agent_title_sync = None;
+    }
+}
+
+/// 若挂起防抖对应的页已失效，或在所属工作区（含同仓库 peer）内已无绑定 Agent，则清除防抖。
+pub(crate) fn clear_pending_agent_title_sync_if_unbound(state: &mut AppState, workspace: usize) {
+    let Some(pending) = state.agent_title_sync else {
+        return;
+    };
+    if !workspaces_share_prompt_scope(state, workspace, pending.workspace) {
+        return;
+    }
+    if !prompt_page_exists(state, pending.workspace, pending.prompt)
+        || !has_bound_agent_in_sync_scope(state, pending.workspace, pending.prompt)
     {
         state.agent_title_sync = None;
     }
@@ -434,10 +559,17 @@ fn resolve_bound_prompt_title(
     let content = match live_override {
         Some(text) => text,
         None => {
-            let is_live = state.prompt_workspace() == workspace
-                && panel.mode != PromptMode::Tree
-                && panel.editing == Some(PromptEditing::Item(prompt.item_id))
-                && item.active_page == prompt.page_id
+            let live_ws = state.prompt_workspace();
+            let is_live = workspaces_share_prompt_scope(state, workspace, live_ws)
+                && state.workspaces.get(live_ws).is_some_and(|ws| {
+                    let live_panel = &ws.prompt_panel;
+                    live_panel.mode != PromptMode::Tree
+                        && live_panel.editing == Some(PromptEditing::Item(prompt.item_id))
+                        && live_panel
+                            .tree
+                            .item(prompt.item_id)
+                            .is_some_and(|it| it.active_page == prompt.page_id)
+                })
                 && !state.prompt.paste_proposal_open();
             if is_live {
                 state.prompt.text()
@@ -451,7 +583,7 @@ fn resolve_bound_prompt_title(
 
 /// 实时编辑右侧 Prompt 后调度 300ms 尾沿防抖。
 ///
-/// 仅在当前正编辑的已保存页确实存在绑定 Agent 时才置位定时器，避免无绑定页产生任何唤醒。
+/// 仅在当前正编辑的已保存页于当前或同仓库 peer 工作区存在绑定 Agent 时才置位定时器。
 pub fn schedule_agent_title_sync(state: &mut AppState, now: Instant) {
     if state.prompt.paste_proposal_open() {
         return;
@@ -472,7 +604,7 @@ pub fn schedule_agent_title_sync(state: &mut AppState, now: Instant) {
         return;
     };
     let prompt = AgentPromptRef { item_id, page_id };
-    if find_agent_bound_to_prompt(state, workspace, prompt).is_none() {
+    if !has_bound_agent_in_sync_scope(state, workspace, prompt) {
         clear_pending_agent_title_sync(state, workspace, prompt);
         return;
     }
@@ -495,7 +627,7 @@ pub fn tick_agent_title_sync(state: &mut AppState, now: Instant) -> bool {
     sync_agent_title_for_prompt(state, pending.workspace, pending.prompt, None)
 }
 
-/// 将指定 Prompt 页的最新显示标题同步到该工作区绑定的 Agent（内容未变时为纯 no-op）。
+/// 将指定 Prompt 页的最新显示标题同步到本工作区及同仓库 peer 工作区中绑定的 Agent（内容未变时为纯 no-op）。
 pub fn sync_agent_title_for_prompt(
     state: &mut AppState,
     workspace: usize,
@@ -507,29 +639,36 @@ pub fn sync_agent_title_for_prompt(
         return false;
     };
     let next_trimmed = next_title.trim();
-    if next_trimmed.is_empty() {
+    if next_trimmed.is_empty()
+        || is_pending_generated_placeholder(state, workspace, prompt, next_trimmed)
+    {
         return false;
     }
-    let Some(ws) = state.workspaces.get_mut(workspace) else {
-        return false;
-    };
+    let targets = sync_target_workspaces(state, workspace);
     let mut changed = false;
-    for tab in &mut ws.tabs {
-        for pane_id in tab.layout.pane_ids() {
-            let Some(pane) = tab.pane_mut(pane_id) else {
-                continue;
-            };
-            if let Some((_, ov)) = pane.terminal_agent_title.as_mut()
-                && ov.prompt == Some(prompt)
-                && ov.text != next_trimmed
-            {
-                ov.text = next_trimmed.to_string();
-                changed = true;
+    for ws_idx in targets {
+        let Some(ws) = state.workspaces.get_mut(ws_idx) else {
+            continue;
+        };
+        let mut ws_changed = false;
+        for tab in &mut ws.tabs {
+            for pane_id in tab.layout.pane_ids() {
+                let Some(pane) = tab.pane_mut(pane_id) else {
+                    continue;
+                };
+                if let Some((_, ov)) = pane.terminal_agent_title.as_mut()
+                    && ov.prompt == Some(prompt)
+                    && ov.text != next_trimmed
+                {
+                    ov.text = next_trimmed.to_string();
+                    ws_changed = true;
+                }
             }
         }
-    }
-    if changed {
-        super::workspace::mark_workspace_layout_dirty(state, workspace);
+        if ws_changed {
+            super::workspace::mark_workspace_layout_dirty(state, ws_idx);
+            changed = true;
+        }
     }
     changed
 }
@@ -554,8 +693,11 @@ pub fn sync_all_bound_agent_titles(state: &mut AppState, workspace: usize) -> bo
     for prompt in bindings {
         changed |= sync_agent_title_for_prompt(state, workspace, prompt, None);
     }
+    clear_pending_agent_title_sync_if_unbound(state, workspace);
     changed
 }
 
 #[cfg(test)]
-mod tests;
+mod binding_tests;
+#[cfg(test)]
+mod sync_tests;

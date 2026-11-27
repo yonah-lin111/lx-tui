@@ -316,7 +316,7 @@ html:not([data-theme="glass"]) .web-lang-menu .select-option.selected.active { b
 /* ===== 窄屏 ===== */
 @media (max-width: 680px) {
   .web-topbar-right { gap: 6px; }
-  .web-lang-select { width: 52px; }
+  .web-lang-select { width: 64px; }
   .web-lang-select .select-button { padding: 4px 6px; gap: 4px; }
 }
 @media (max-width: 640px) {

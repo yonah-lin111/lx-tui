@@ -408,3 +408,108 @@ fn toggle_summary_group_clears_trailing_expanded_reasoning_across_whitespace_bri
         })
     );
 }
+
+#[test]
+fn toggle_summary_group_cleans_stale_inner_summary_slots_on_expand_and_collapse() {
+    use crate::app::state::CardSection;
+
+    let mut chat = LxChat::new();
+    chat.messages.push(assistant_message(
+        "m1",
+        0,
+        vec![
+            tool_step(0, "c0", "read"),
+            thought_step(1),
+            tool_step(2, "c2", "search"),
+        ],
+    ));
+    chat.toggle_reasoning(0, 1);
+
+    // 先独立展开右侧分组 c2，以及 c2 自身的输出折叠区。
+    assert!(chat.toggle_summary_group("m1", "c2"));
+    assert!(chat.summary_is_expanded("m1", "c2"));
+    assert!(chat.toggle_section("m1", "c2", CardSection::Output));
+
+    // 再展开 c0：c0 吞并中间思考与 c2，必须清理残留的 `summary:c2` 槽位，同时保留 c2 自身卡片展开态。
+    assert!(chat.toggle_summary_group("m1", "c0"));
+    assert!(chat.summary_is_expanded("m1", "c0"));
+    assert!(!chat.summary_is_expanded("m1", "c2"));
+    assert!(
+        !chat
+            .detail_expanded
+            .iter()
+            .any(|(msg, key, _, _)| msg == "m1" && key == "summary:c2"),
+        "合并吸收 c2 后不得在 detail_expanded 残留孤儿 summary:c2 槽位"
+    );
+    assert!(chat.section_is_expanded("m1", "c2", CardSection::Output));
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 3,
+            anchor_step: 0,
+            anchor_call_id: "c0".into(),
+            expanded: true,
+        })
+    );
+
+    // 即使在收起路径遇到区间内遗留的其它 summary 槽位，收起时同样清理干净。
+    chat.detail_expanded
+        .push(("m1".into(), summary_slot("c2"), CardSection::Body, true));
+    assert!(chat.toggle_summary_group("m1", "c0"));
+    assert!(!chat.summary_is_expanded("m1", "c0"));
+    assert!(!chat.reasoning_expanded(0, 1));
+    assert!(
+        !chat
+            .detail_expanded
+            .iter()
+            .any(|(msg, key, _, _)| msg == "m1" && key == "summary:c2")
+    );
+    assert!(chat.section_is_expanded("m1", "c2", CardSection::Output));
+}
+
+#[test]
+fn scan_summary_group_rejects_leading_manual_thought_and_bridges_newline_whitespace() {
+    let mut chat = LxChat::new();
+    chat.messages.push(assistant_message(
+        "m1",
+        0,
+        vec![
+            thought_step(0),
+            text_step(1, " "),
+            thought_step(2),
+            tool_step(3, "c3", "read"),
+        ],
+    ));
+    chat.toggle_reasoning(0, 2);
+
+    assert_eq!(chat.scan_summary_group_in(0, &chat.messages[0], 0), None);
+    assert_eq!(chat.scan_summary_group_in(0, &chat.messages[0], 2), None);
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 3),
+        Some(SummaryGroupSpan {
+            start: 3,
+            end: 4,
+            anchor_step: 3,
+            anchor_call_id: "c3".into(),
+            expanded: false,
+        })
+    );
+    assert!(chat.tool_hidden_by_collapsed_summary("m1", "c3"));
+
+    // 跨 `Text("\n ")` 桥接两个可折叠工具：`tool_hidden_by_collapsed_summary` 随组展开/收起精确切换。
+    chat.messages.push(assistant_message(
+        "m2",
+        1,
+        vec![
+            tool_step(0, "c0", "read"),
+            text_step(1, "\n "),
+            tool_step(2, "c2", "search"),
+        ],
+    ));
+    assert!(chat.tool_hidden_by_collapsed_summary("m2", "c0"));
+    assert!(chat.tool_hidden_by_collapsed_summary("m2", "c2"));
+    assert!(chat.toggle_summary_group("m2", "c0"));
+    assert!(!chat.tool_hidden_by_collapsed_summary("m2", "c0"));
+    assert!(!chat.tool_hidden_by_collapsed_summary("m2", "c2"));
+}

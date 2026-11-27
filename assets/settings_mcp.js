@@ -154,8 +154,8 @@ function loadMcp(discardDrafts) {
   });
 }
 
-function renderMcpList() {
-  syncMcpEditorToDraft();
+function renderMcpList(syncDraft = true) {
+  if (syncDraft) { syncMcpEditorToDraft(); }
   const list = document.getElementById('mcp-list');
   if (!list || !mcpState) { return; }
   clearSegmentList(list);
@@ -274,7 +274,42 @@ function resetMcpSelectHost(host) {
   if (host._selectInstance && typeof host._selectInstance.destroy === 'function') {
     host._selectInstance.destroy();
   }
-  host.replaceChildren();
+  if (typeof host.replaceChildren === 'function') { host.replaceChildren(); }
+}
+
+function fillScopeSelect(value, disabled) {
+  const scopeHost = document.getElementById('mcp-scope-host');
+  if (!scopeHost) { return; }
+  resetMcpSelectHost(scopeHost);
+  const scopeOptions = [{value: 'user', label: t('User')}].concat(mcpProjects().map((project) => ({value: project.scope, label: project.name})));
+  const scopeValue = value || 'user';
+  createSelect(scopeHost, {
+    ariaLabel: t('Scope'),
+    options: scopeOptions,
+    value: scopeValue,
+    disabled: !!disabled,
+    onChange: (next) => { scopeHost.dataset.value = next; }
+  });
+  scopeHost.dataset.value = scopeValue;
+}
+
+function currentMcpSecretFlags() {
+  if (mcpNew) { return {}; }
+  const base = mcpSelectedKey ? mcpBaselines.get(mcpSelectedKey) : null;
+  if (base && base.secret_flags) { return base.secret_flags; }
+  return (mcpSelected && mcpSelected.secret_flags) ? mcpSelected.secret_flags : {};
+}
+
+function updateMcpSecretPlaceholders(flags) {
+  const secretFlags = flags || currentMcpSecretFlags();
+  const bearerEl = document.getElementById('mcp-bearer-token');
+  if (bearerEl) {
+    bearerEl.placeholder = secretFlags.bearer_token ? t('already set; leave empty to keep') : t('paste the token');
+  }
+  const secretEl = document.getElementById('mcp-client-secret');
+  if (secretEl) {
+    secretEl.placeholder = secretFlags.client_secret ? t('already set; leave empty to keep') : t('optional');
+  }
 }
 
 function applyMcpRecordToEditor(record, isNew) {
@@ -286,18 +321,7 @@ function applyMcpRecordToEditor(record, isNew) {
   const remove = document.querySelector('#mcp-editor .danger');
   if (remove) { remove.disabled = !!isNew; }
 
-  const scopeHost = document.getElementById('mcp-scope-host');
-  resetMcpSelectHost(scopeHost);
-  const scopeOptions = [{value: 'user', label: t('User')}].concat(mcpProjects().map((project) => ({value: project.scope, label: project.name})));
-  const scopeValue = record.scope || 'user';
-  createSelect(scopeHost, {
-    ariaLabel: t('Scope'),
-    options: scopeOptions,
-    value: scopeValue,
-    disabled: !isNew,
-    onChange: (next) => { scopeHost.dataset.value = next; }
-  });
-  scopeHost.dataset.value = scopeValue;
+  fillScopeSelect(record.scope || 'user', !isNew);
 
   const nameInput = document.getElementById('mcp-name');
   nameInput.value = record.name || '';
@@ -316,17 +340,14 @@ function applyMcpRecordToEditor(record, isNew) {
   document.getElementById('mcp-env').value = mapToLines(config.env || {});
 
   document.getElementById('mcp-url').value = config.url || '';
-  const hasBearer = !!(record.secret_flags && record.secret_flags.bearer_token);
-  const hasSecret = !!(record.secret_flags && record.secret_flags.client_secret);
   document.getElementById('mcp-bearer-token').value = record.bearer_token || '';
-  document.getElementById('mcp-bearer-token').placeholder = hasBearer ? t('already set; leave empty to keep') : t('paste the token');
   document.getElementById('mcp-bearer-env').value = config.bearer_token_env_var || '';
   document.getElementById('mcp-headers').value = mapToLines(config.http_headers || {});
   document.getElementById('mcp-env-headers').value = mapToLines(config.env_http_headers || {});
   document.getElementById('mcp-scopes').value = (config.scopes || []).join(' ');
   document.getElementById('mcp-client-id').value = config.client_id || '';
   document.getElementById('mcp-client-secret').value = record.client_secret || '';
-  document.getElementById('mcp-client-secret').placeholder = hasSecret ? t('already set; leave empty to keep') : t('optional');
+  updateMcpSecretPlaceholders(record.secret_flags || {});
 
   mcpDisabled = new Set(config.disabled_tools || []);
   const knownTools = Array.isArray(record.toolNames) ? record.toolNames : [];
@@ -365,7 +386,12 @@ function fillAuthSelect(value) {
 
 function selectValue(id) {
   const host = document.getElementById(id);
-  return host ? host.dataset.value : '';
+  if (!host) { return ''; }
+  if (host._selectInstance && typeof host._selectInstance.value === 'function') {
+    const val = host._selectInstance.value();
+    if (val) { return val; }
+  }
+  return (host.dataset && host.dataset.value) || '';
 }
 
 function updateMcpVisibility() {
@@ -744,16 +770,21 @@ onWebLangChange(() => {
   if (status && !mcpLoadError) {
     status.textContent = tf('{n} server(s)', {n: (mcpState.servers || []).length});
   }
-  renderMcpList();
+  renderMcpList(false);
   const editor = document.getElementById('mcp-editor');
   if (editor && !editor.classList.contains('hidden')) {
-    const record = mcpNew
-      ? (mcpNewDraft || serverToMcpRecord(null))
-      : (mcpDrafts.get(mcpSelectedKey) || mcpBaselines.get(mcpSelectedKey) || (mcpSelected ? serverToMcpRecord(mcpSelected) : null));
-    if (record) { applyMcpRecordToEditor(record, mcpNew); }
-  } else {
-    renderMcpTools();
+    const legend = document.getElementById('mcp-legend');
+    if (legend) {
+      const nameInput = document.getElementById('mcp-name');
+      const name = (mcpSelected && mcpSelected.name) || (nameInput ? nameInput.value.trim() : '');
+      legend.textContent = mcpNew ? t('New server') : tf('Edit {name}', {name});
+    }
+    fillScopeSelect(selectValue('mcp-scope-host') || 'user', !mcpNew);
+    fillTransportSelect(selectValue('mcp-transport-host') || 'stdio');
+    fillAuthSelect(selectValue('mcp-auth-host') || 'none');
+    updateMcpSecretPlaceholders();
   }
+  renderMcpTools();
 });
 
 actionBars.mcp = createActionBar('actions-mcp', {

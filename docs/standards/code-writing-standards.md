@@ -7,14 +7,14 @@
 - 代码以 `cargo fmt` 输出为准，不允许未格式化提交。
 - Clippy 必须全绿：`cargo clippy --all-targets -- -D warnings`；`#[allow]` 必须附注释说明原因，禁止用整文件 `#![allow]` 压制。
 - 命名遵循 Rust 规范：类型与枚举 `UpperCamelCase`，函数、变量与模块 `snake_case`，常量 `SCREAMING_SNAKE_CASE`。
-- 标识符、配置键与状态值使用英文稳定值；中文只用于代码注释与日志；TUI 和浏览器设置页的用户可见文案一律英文；禁止写入 Unicode 替换字符 `U+FFFD`。
+- 标识符、配置键与状态值使用英文稳定值；中文只用于代码注释与日志；TUI 用户可见文案一律英文，浏览器 Web 控制台默认英文且支持 EN / 简体中文切换（详见 `docs/standards/html-assets.md`）；禁止写入 Unicode 替换字符 `U+FFFD`。
 - 公共项使用 `///` 文档注释说明职责与错误条件；内部逻辑使用简体中文单行注释，保持简洁。
 - 所有用户可见文案集中在 `src/ui/text.rs`，禁止在组件或逻辑中硬编码字符串。
 - 居中模态弹窗（`Overlay` 非 `Menu`）触发的 Toast 统一经 `app::update::show_toast_at(state, source_anchor, toast)` 分派：若触发时仍有模态弹窗在屏（含关闭二级弹窗/二级视图后退回一级弹窗），必须走全局 `AppState.toast`（`anchor: None`）；若点击/确认后已关闭全部模态弹窗（`state.overlay == None`），则落回打开该弹窗的源容器（`lx` 窗格落 `pane.lx.toast`、终端窗格落 `Some(pane_id)`、右侧面板落 `Some(state.prompt.id())`、左侧栏维持 `None`）。
 
 ## 模型提示词（模型可见文本）
 
-- `lx` 的所有模型可见文本**一律用英文编写**，包括系统提示、工具描述与参数 description、工具错误消息、环境快照、压缩提示与注入的上下文包裹文本。中文只用于代码注释与日志；TUI 和浏览器设置页的用户可见文案同样使用英文。
+- `lx` 的所有模型可见文本**一律用英文编写**，包括系统提示、工具描述与参数 description、工具错误消息、环境快照、压缩提示与注入的上下文包裹文本。中文只用于代码注释与日志；TUI 用户可见文案同样使用英文，浏览器 Web 控制台默认英文并支持 EN / 简体中文切换。
 - 模型可见文本的唯一来源：系统提示在 `src/chat/prompt.rs`，工具规格在 `src/chat/tools/schema.rs`，压缩提示在 `src/chat/compact.rs`。禁止在请求装配处另行拼一段同义指令。
 - 不提第三方品牌（`Codex`/`OpenAI`/`Anthropic` 等），不承诺项目没有的能力（沙箱、审批、MCP、图片）。
 - **agent 身份名固定为 `lx`，不可变、不可配置**（`chat::prompt::AGENT_NAME` 是唯一来源）；禁止通过环境变量、命令行参数、设置项或模型输出去改名。提示首行必须与 `AGENT_NAME` 一致（有测试锁定）；确实要改名等于换 agent，必须同时递增 `PROMPT_VERSION`、更新提示正文/测试/文档。

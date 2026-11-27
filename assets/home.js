@@ -75,8 +75,20 @@ function homeSetError(message) {
   el.classList.toggle('hidden', !message);
 }
 
+function homeRefreshStaticLabels() {
+  const rangeKey = homeState.usageRange || '7d';
+  homeSetText('home-usage-tokens-label', tf('Tokens ({range})', {range: t(rangeKey)}));
+  homeSetText('home-todo-completion-label', tf('Todo Completion ({range})', {range: t('7d')}));
+  const note = document.getElementById('home-heatmap-note');
+  if (note) {
+    note.textContent = t('Click any active day to inspect in Usage');
+    note.classList.remove('error');
+  }
+}
+
 function homeRenderSkeleton() {
   homeSetText('home-hero-health-text', t('Loading…'));
+  homeRefreshStaticLabels();
   const heatmapWrap = document.getElementById('home-heatmap-wrap');
   if (heatmapWrap) {
     heatmapWrap.replaceChildren(domEl('div', 'skeleton home-skeleton-heatmap'));
@@ -355,6 +367,7 @@ function homeRenderDashboard(data) {
 }
 
 function homeRenderLoadError() {
+  homeRefreshStaticLabels();
   const heroPill = document.getElementById('home-hero-health');
   if (heroPill) { heroPill.className = 'home-pill-status error'; }
   homeSetText('home-hero-health-text', t('Unavailable'));
@@ -447,8 +460,11 @@ function initHomeView() {
     onWebLangChange(() => {
       if (homeState.data) {
         homeRenderDashboard(homeState.data);
-      } else if (homeState.statusKind === 'error') {
-        homeRenderLoadError();
+      } else {
+        homeRefreshStaticLabels();
+        if (homeState.statusKind === 'error') {
+          homeRenderLoadError();
+        }
       }
       homeRefreshStatusText();
     });

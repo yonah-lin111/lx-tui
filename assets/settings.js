@@ -538,6 +538,7 @@ function refreshCommandSelects() {
 }
 
 function renderCommands() {
+  if (!state) { return; }
   syncCommandEditorToDraft();
   const list = document.getElementById('command-list');
   clearSegmentList(list);

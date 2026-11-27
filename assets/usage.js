@@ -22,6 +22,7 @@ const usageState = {
   statusKind: 'loading',
   updatedAt: null,
   lastError: '',
+  bannerError: '',
   langBound: false
 };
 
@@ -128,8 +129,8 @@ function usageRefreshStatusText() {
     }));
   } else if (usageState.statusKind === 'error') {
     setStatusIndicator('error', t('Load failed'));
-    if (usageState.lastError) {
-      setErrorBanner(tf('Failed to load usage analytics: {msg}', {msg: usageState.lastError}));
+    if (usageState.bannerError) {
+      setErrorBanner(tf('Failed to load usage analytics: {msg}', {msg: usageState.bannerError}));
     }
   } else if (!usageState.overview) {
     setStatusIndicator('loading');
@@ -207,6 +208,7 @@ async function loadUsageDashboard() {
       usageFadeInInitial();
     }
     usageState.lastError = '';
+    usageState.bannerError = '';
     setErrorBanner('');
     const now = new Date();
     usageState.updatedAt = now;
@@ -221,6 +223,7 @@ async function loadUsageDashboard() {
       renderTableSection();
     }
     usageState.lastError = error.message;
+    usageState.bannerError = error.message;
     setStatusIndicator('error', t('Load failed'));
     setErrorBanner(tf('Failed to load usage analytics: {msg}', {msg: error.message}));
     if (isUsageViewActive()) { showToast(error.message, 'error'); }

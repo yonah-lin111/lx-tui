@@ -24,6 +24,7 @@ let selectedProviderKey = null;
 let activeProviderTab = null; // 'quick' | 'custom'，由 settings_connect.js 初始化
 let selectedPresetId = null;
 let modelsLoadError = null;
+let renderedProviderEditorKey = null;
 const modelSelects = {};
 
 function suffix() {
@@ -99,24 +100,45 @@ function markModelsDirty() {
 }
 
 function updateModelsStatus() {
+  const hasError = modelsLoadError !== null;
   const count = ((modelsDraft && modelsDraft.providers) || []).length;
-  const text = tf('{count} provider(s)', {count});
-  const statusEl = document.getElementById('models-status');
-  if (statusEl) {
-    statusEl.textContent = text;
-    statusEl.className = 'status ok';
+  const text = hasError
+    ? tf('Failed to load: {msg}', {msg: modelsLoadError})
+    : tf('{count} provider(s)', {count});
+  const cls = hasError ? 'status error' : 'status ok';
+  for (const id of ['models-status', 'model-settings-status']) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.textContent = text;
+      el.className = cls;
+    }
   }
-  const modelStatusEl = document.getElementById('model-settings-status');
-  if (modelStatusEl) {
-    modelStatusEl.textContent = text;
-    modelStatusEl.className = 'status ok';
+}
+
+function syncProviderKeyReveal(identity) {
+  const keyInput = document.getElementById('prov-api-key');
+  const revealBtn = document.getElementById('prov-key-reveal');
+  if (!keyInput || !revealBtn) { return; }
+  const sameTarget = !!identity && identity === renderedProviderEditorKey;
+  renderedProviderEditorKey = identity || null;
+  if (!sameTarget) {
+    keyInput.type = 'password';
+    revealBtn.classList.remove('revealed');
+    revealBtn.setAttribute('aria-pressed', 'false');
+    revealBtn.setAttribute('aria-label', t('Show API key'));
+    return;
   }
+  const shown = keyInput.type === 'text';
+  revealBtn.classList.toggle('revealed', shown);
+  revealBtn.setAttribute('aria-pressed', shown ? 'true' : 'false');
+  revealBtn.setAttribute('aria-label', t(shown ? 'Hide API key' : 'Show API key'));
 }
 
 // Reset：把草稿回填为最近一次加载/保存的快照。
 function resetModels() {
   if (modelsBaseline === null) { return; }
   hideFetchCandidates();
+  renderedProviderEditorKey = null;
   modelsDraft = JSON.parse(JSON.stringify(modelsBaseline));
   if (!modelsDraft.providers.some((provider) => provider.key === selectedProviderKey)) {
     selectedProviderKey = null;
@@ -130,6 +152,7 @@ function resetModels() {
 function loadModels() {
   return api('/api/models/settings').then((data) => {
     modelsLoadError = null;
+    renderedProviderEditorKey = null;
     modelsDraft = snapshotToDraft(data);
     modelsBaseline = JSON.parse(JSON.stringify(modelsDraft));
     // 默认不选中任何 provider：直接显示空状态。
@@ -149,11 +172,7 @@ function loadModels() {
     refreshActionBars();
   }).catch((error) => {
     modelsLoadError = error.message;
-    const msg = tf('Failed to load: {msg}', {msg: error.message});
-    const statusEl = document.getElementById('models-status');
-    if (statusEl) { statusEl.textContent = msg; statusEl.className = 'status error'; }
-    const modelStatusEl = document.getElementById('model-settings-status');
-    if (modelStatusEl) { modelStatusEl.textContent = msg; modelStatusEl.className = 'status error'; }
+    updateModelsStatus();
   });
 }
 
@@ -241,18 +260,15 @@ function renderEditor() {
   const provider = currentProvider();
   document.getElementById('provider-empty').classList.toggle('hidden', !!provider);
   document.getElementById('provider-editor').classList.toggle('hidden', !provider);
-  if (!provider) { return; }
+  if (!provider) { renderedProviderEditorKey = null; return; }
   document.getElementById('provider-legend').textContent = tf('Edit {name}', {name: provider.name || provider.id});
   document.getElementById('prov-id').value = provider.id;
   document.getElementById('prov-name').value = provider.name;
   document.getElementById('prov-base-url').value = provider.baseUrl;
   document.getElementById('prov-api-key').value = provider.apiKey;
   document.getElementById('prov-enabled').checked = provider.enabled;
-  // 每次切换 provider 都收回明文显示，避免上一条的可见状态带到下一条。
-  document.getElementById('prov-api-key').type = 'password';
-  document.getElementById('prov-key-reveal').classList.remove('revealed');
-  document.getElementById('prov-key-reveal').setAttribute('aria-pressed', 'false');
-  document.getElementById('prov-key-reveal').setAttribute('aria-label', t('Show API key'));
+  // 切换 provider 时收回明文显示；同一条重绘（如切换语言）保持当前显露态并更新按钮文案。
+  syncProviderKeyReveal('custom:' + provider.key);
   modelSelects.provType.setValue(provider.type);
   renderModelList();
 }
@@ -617,13 +633,15 @@ function refreshModelI18n() {
     if (modelSelects.defaultModel) { modelSelects.defaultModel.setOptions(emptyOpt, ''); }
     if (modelSelects.titleModel) { modelSelects.titleModel.setOptions(emptyOpt, ''); }
     if (modelSelects.recapModel) { modelSelects.recapModel.setOptions(emptyOpt, ''); }
-    const msg = modelsLoadError !== null
-      ? tf('Failed to load: {msg}', {msg: modelsLoadError})
-      : t('Loading…');
-    const statusEl = document.getElementById('models-status');
-    if (statusEl) { statusEl.textContent = msg; }
-    const modelStatusEl = document.getElementById('model-settings-status');
-    if (modelStatusEl) { modelStatusEl.textContent = msg; }
+    if (modelsLoadError !== null) {
+      updateModelsStatus();
+    } else {
+      const msg = t('Loading…');
+      const statusEl = document.getElementById('models-status');
+      if (statusEl) { statusEl.textContent = msg; }
+      const modelStatusEl = document.getElementById('model-settings-status');
+      if (modelStatusEl) { modelStatusEl.textContent = msg; }
+    }
     if (typeof renderProviders === 'function') { renderProviders(); }
   } else {
     renderModelsView();

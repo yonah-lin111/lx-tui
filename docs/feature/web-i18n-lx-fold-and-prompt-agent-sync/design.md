@@ -1,8 +1,8 @@
 # Web 控制台多语言、lx 大折叠优化与 Prompt-Agent 双向联动：详细设计
 
-> 状态：**设计完成，待用户审核确认后实施**
-> 日期：2026-11-26
-> 任务目录：`docs/feature/web-i18n-lx-fold-and-prompt-agent-sync/`
+> 状态：**已实现并通过评审修复（P0–P3 全部收口）**
+> 日期：2026-11-27
+> 任务目录：`docs/feature/web-i18n-lx-fold-and-prompt-agent-sync/`（含 `design.md`、`task.md`、`review.md`）
 > 数据库变更：**无**（不修改 SQLite schema，不递增 `SCHEMA_VERSION`；仅 `settings.json` 新增 `web_language` 字段，缺失自动回退 `"en"`）
 > 相关规范：`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`、`docs/standards/html-assets.md`、`docs/feature/lx-tool-summary-collapse/design.md`
 
@@ -39,47 +39,38 @@
 
 严格遵守 `AGENTS.md`：生产代码单文件 ≤ 1000 行，测试文件 ≤ 1500 行。以下列出所有触及文件的当前行数与预期增量：
 
-| 模块 | 文件路径 | 当前行数 | 变更类型 | 预期行数 | 红线状态 / 应对策略 |
-| --- | --- | ---: | --- | ---: | --- |
-| 需求 1 | `src/config/mod.rs` | 411 | 修改 | ~440 | 安全 |
-| 需求 1 | `src/config/tests.rs` | ~220 | 修改 | ~240 | 安全 |
-| 需求 1 | `src/settings/service/page.rs` | 125 | 修改 | ~145 | 安全 |
-| 需求 1 | `src/settings/service/handlers.rs` | 853 | 修改 | ~875 | 安全 |
-| 需求 1 | `assets/web.html` | 1333 | 修改 | ~1340 | HTML 静态资源（按 `html-assets.md` 单文档约定） |
-| 需求 1 | `assets/web.css` | 311 | 修改 | ~340 | 安全 |
-| 需求 1 | `assets/theme.css` | 674 | 修改 | ~685 | 安全 |
-| 需求 1 | `assets/i18n_dict.js` | 0 | **新增** | ~650 | **拆分字典为独立文件**，保证 `i18n.js` 与 `web.js` 均远低于 1000 行 |
-| 需求 1 | `assets/i18n.js` | 0 | **新增** | ~280 | i18n 运行时、DOM 静态翻译、顶部语言选择器、持久化与视图重绘注册表 |
-| 需求 1 | `assets/web.js` | 695 | 修改 | ~730 | 安全（接入 `initWebLang()`、`VIEW_TITLES` 与 `WEB_THEME_OPTIONS` 动态翻译） |
-| 需求 1 | `assets/home.js` / `home_charts.js` | 407 / 220 | 修改 | ~425 / ~230 | 安全 |
-| 需求 1 | `assets/settings.js` / `settings_*.js`（10 个） | 149–995 | 修改 | 均 ≤ 998 | **重点红线：`assets/settings_openclaw.js` 当前 995 行**！用短函数 `t('...')` 原地包装不增行数；若接近 995 行将静态提示表抽入 `i18n_dict.js` 或压缩重复模板，严控 ≤ 995 行 |
-| 需求 1 | `assets/usage.js` / `usage_charts.js` | 859 / 824 | 修改 | ~875 / ~835 | 安全 |
-| 需求 1 | `assets/todo.js` / `todo_charts.js` | 726 / 636 | 修改 | ~740 / ~645 | 安全 |
-| 需求 1 | `docs/standards/html-assets.md` | 125 | 修改 | ~145 | 更新资源清单与语言持久化规范 |
-| 需求 1 | `tests/web_assets.rs` | 1410 | 修改 | ~1460 | ≤ 1500 测试红线（若逼近则拆辅助测试） |
-| 需求 1 | `src/settings/service/tests/page.rs` | 997 | 修改 | ~1015 | 测试文件 ≤ 1500 安全 |
-| 需求 1 | `src/settings/service/logs/tests.rs` | 246 | 修改 | ~310 | 安全 |
-| 需求 2 | `src/app/state/lx/chat/queries.rs` | 365 | 修改 | ~400 | 安全 |
-| 需求 2 | `src/ui/text/agent.rs` | 716 | 修改 | ~722 | 安全 |
-| 需求 2 | `src/ui/main_content/lx/history/tool_summary.rs` | 387 | 修改 | ~425 | 安全 |
-| 需求 2 | `src/app/state/lx/chat/queries/tests.rs` | 194 | 修改 | ~290 | 安全 |
-| 需求 2 | `src/ui/main_content/lx/history/tool_summary/tests.rs` | 724 | 修改 | ~820 | 安全 |
-| 需求 2 | `src/ui/main_content/lx/history/tests/tool_summary.rs` | 1374 | 修改 | ~1410 | ≤ 1500 安全 |
-| 需求 2 | `src/event/tests/lx_tool_summary.rs` | 1277 | 修改 | ~1300 | ≤ 1500 安全 |
-| 需求 3/4 | `src/app/overlay.rs` | 977 | 修改 | ~986 | **红线预警**：仅加 2 个枚举变体与 `requires_confirm` 1 行，严控 ≤ 990 |
-| 需求 3 | `src/ui/overlay/menu.rs` | 356 | 修改 | ~368 | 安全 |
-| 需求 3 | `src/ui/text/workspace.rs` | 754 | 修改 | ~760 | 安全 |
-| 需求 3 | `src/app/update/menu.rs` | 974 | 修改 | ~994 | **红线预警**：`activate_menu` 仅放两段薄分派（共 ~18 行），实际逻辑全部放 `agent_title.rs` |
-| 需求 3 | `src/app/update/prompt/pages_view.rs` | 469 | 修改 | ~485 | 安全 |
-| 需求 3/4 | `src/app/update/agent_title.rs` | 249 | 修改 | ~440 | 承接 1:1 绑定、反查、打开/解绑 Agent、防抖调度与标题同步核心逻辑 |
-| 需求 4 | `src/app/state/interaction.rs` | ~110 | 修改 | ~125 | 新增 `AgentTitleSyncPending` 瞬态结构体 |
-| 需求 4 | `src/app/state.rs` | 996 | 修改 | ~999 | **红线预警**：只新增 1 个字段 + 1 行初始化（+2 行 = 998，或同时清理 2 行空行保底 ≤ 998） |
-| 需求 4 | `src/app/state/pane.rs` | 297 | 修改 | ~299 | 更新 `AgentTitleOverride` 注释与语义说明 |
-| 需求 4 | `src/app/update/interaction.rs` | 505 | 修改 | ~535 | 注册 `tick_agent_title_sync` 与 `next_deadline` |
-| 需求 4 | `src/app/update/editor.rs` | 883 | 修改 | ~892 | 实时编辑后触发 `schedule_agent_title_sync` |
-| 需求 4 | `src/app/update/prompt/save.rs` | 240 | 修改 | ~252 | `commit_prompt_buffer` 早退前立即 flush 标题同步 |
-| 需求 4 | `src/app/update/chat/title.rs` | 454 | 修改 | ~465 | `/title` 回填（前台+后台页）后立即同步 |
-| 需求 4 | `src/app/update/prompt/mod.rs` | 408 | 修改 | ~418 | `apply_prompt_tree` 树替换后全量重算当前工作区绑定标题 |
+| 模块 | 文件路径 | 变更类型 | 实际行数 | 红线状态 / 说明 |
+| --- | --- | --- | ---: | --- |
+| 需求 1 | `src/config/mod.rs` / `src/config/tests.rs` | 修改 | 431 / 252 | 安全（`web_language` 默认 `"en"` + 校验） |
+| 需求 1 | `src/settings/service/page.rs` / `handlers.rs` | 修改 | 141 / 864 | 安全（`html_for_page` + `/i18n_dict.js` + `/i18n.js`） |
+| 需求 1 | `assets/web.html` | 修改 | 1338 | HTML 静态资源（按 `html-assets.md` 单文档约定） |
+| 需求 1 | `assets/web.css` / `assets/theme.css` | 修改 | 331 / 676 | 安全（顶栏双主题 + 窄屏 64px） |
+| 需求 1 | `assets/i18n_dict.js` / `assets/i18n.js` | **新增** | 884 / 175 | 安全（847 键全量映射、零重复、100% 占位符一致） |
+| 需求 1 | `assets/web.js` | 修改 | 755 | 安全（接入 `initWebLang()` 与 `refreshWebShellLabels()`） |
+| 需求 1 | `assets/home.js` / `home_charts.js` | 修改 | 475 / 223 | 安全（含骨架与错误态动态标签刷新） |
+| 需求 1 | `assets/settings.js` + `assets/settings_*.js`（共 11 个） | 修改 | 173–986 | 全部 ≤ 1000（`settings_openclaw.js` 986 行，`settings.js` 970 行） |
+| 需求 1 | `assets/usage.js` / `usage_charts.js` | 修改 | 968 / 825 | 安全 |
+| 需求 1 | `assets/todo.js` / `todo_charts.js` | 修改 | 808 / 658 | 安全 |
+| 需求 1 | `docs/standards/{html-assets,code-writing-standards}.md` | 修改 | — | 同步资源清单与 Web 多语言口径 |
+| 需求 1 | `tests/web_assets.rs` / `tests/web_i18n.rs`（新增） | 修改 / 新增 | 1497 / 427 | ≤ 1500（契约与 VM 回归拆入 `tests/web_i18n.rs`） |
+| 需求 1 | `src/settings/service/tests/page.rs` / `logs/tests.rs` | 修改 | 1058 / 323 | ≤ 1500 安全 |
+| 需求 2 | `src/app/state/lx/chat/queries.rs` / `queries/tests.rs` | 修改 | 420 / 515 | 安全（吸收尾随思考与空白文本 + 清理孤儿 `summary` 槽位） |
+| 需求 2 | `src/app/update/chat/loading.rs` / `loading/tests.rs`（新增） | 修改 / 新增 | 263 / 103 | 安全（纳入 `external_agents.running_count() > 0`） |
+| 需求 2 | `src/ui/main_content/lx/history/tool_summary.rs` / `tests.rs` | 修改 | 418 / 941 | 安全（恒定 `» `/`« ` 字形纯颜色闪烁，零改动 `ui/text/agent.rs`） |
+| 需求 2 | `src/ui/main_content/lx/history/tests/tool_summary/{mod,streaming}.rs` | **拆分** | 844 / 815 | 从原 1449 行单体拆为双模块，均 ≤ 1000 |
+| 需求 2 | `src/event/tests/lx_tool_summary.rs` | 修改 | 1419 | ≤ 1500 安全（含 v11 流式尾随思考 E2E） |
+| 需求 3/4 | `src/app/overlay.rs` / `overlay/tests.rs` | 修改 | 982 / 499 | ≤ 1000 安全 |
+| 需求 3 | `src/ui/overlay/menu.rs` / `src/ui/text/workspace.rs` | 修改 | 364 / 756 | 安全 |
+| 需求 3 | `src/app/update/menu.rs` / `src/app/update/menu/paste.rs` | 修改 | 990 / 486 | ≤ 1000 安全（`menu.rs` 薄分派；`paste.rs` 芯片操作触发防抖） |
+| 需求 3 | `src/app/update/prompt/pages_view.rs` / `tests.rs` | 修改 | 487 / 1113 | 生产 ≤ 1000，测试 ≤ 1500 |
+| 需求 3/4 | `src/app/update/agent_title.rs` | 修改 | 705 | 1:1 绑定、双向动作、跨同 `repo_key` 300ms 防抖与占位抑制 |
+| 需求 3/4 | `src/app/update/agent_title/{binding_tests,sync_tests}.rs` | **新增拆分** | 490 / 861 | 按绑定与同步职责拆分为双单测文件，均 ≤ 1000 |
+| 需求 4 | `src/app/state/interaction.rs` / `src/app/state.rs` / `pane.rs` | 修改 | 181 / 998 / 298 | 严格守住 `state.rs` ≤ 1000 红线 |
+| 需求 4 | `src/app/update/interaction.rs` | 修改 | 510 | 接入 `tick_agent_title_sync` 与 `next_deadline`（含粘贴提案门控） |
+| 需求 4 | `src/app/update/editor.rs` / `src/event/input.rs` | 修改 | 966 / — | 统一 `PromptEditSnapshot` 实时编辑与剪切，`PastePanel` `Esc` 不误延防抖 |
+| 需求 4 | `src/app/update/prompt/{save,mod,pages,items}.rs` | 修改 | 254 / 409 / 770 / 523 | 提交前 flush、持久化回执同步、重载全刷、删页/条目清防抖 |
+| 需求 4 | `src/app/update/chat/title.rs` | 修改 | 468 | `/title` 前后台回填立即同步 |
+| 需求 4 | `src/app/update/{workspace,workspace_list,worktree}.rs` & `workspace_history/{mod,delete}.rs` | 修改 | 737 / — | `close_workspace` 先提交再快照 + 全量维护 `agent_title_sync.workspace` 索引 |
 
 ---
 
@@ -184,9 +175,9 @@
 #### 4.2.2 `assets/web.css` & `assets/theme.css`
 - `assets/web.css`：
   - 新增 `.web-topbar-right { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }`。
-  - 新增 `.web-lang-select { flex: 0 0 auto; width: 112px; }`，与 `.web-theme-select` 共用一套自包含按钮样式（因为 Home 视图下 `settings.css`/`usage.css`/`todo.css` 均 `media="not all"` 挂起）。
+  - 新增 `.web-lang-select { flex: 0 0 auto; width: 88px; }`，与 `.web-theme-select` 共用一套自包含按钮样式（因为 Home 视图下 `settings.css`/`usage.css`/`todo.css` 均 `media="not all"` 挂起）。
   - **保留**原有 `html:not([data-theme="glass"]) .web-theme-menu .select-option.selected` 与 `.selected.active` 精确选择器（确保 `src/settings/service/tests/page.rs:429-436` 断言零破坏），同时为 `.web-lang-menu` 补充完全一致的菜单与选项规则。
-  - 窄屏 `@media (max-width: 680px)`：`.web-lang-select` 保持紧凑宽度（如 `width: 56px` 显示 `EN` / `中` 或隐藏长前缀），避免在 680px 下挤压 4 个导航 Tab。
+  - 窄屏 `@media (max-width: 680px)`：`.web-lang-select` 使用 `width: 64px` 完整容纳 `EN` / `中文`，避免截断为 `中…` 且不挤压 4 个导航 Tab。
 - `assets/theme.css`：
   - 在 `html[data-theme="glass"] .web-theme-select .select-button` 旁补充 `, html[data-theme="glass"] .web-lang-select .select-button`（以及 `:hover` 规则），让语言切换按钮在 Glass 主题下与 Theme 按钮完全同款液态玻璃胶囊外观；下拉菜单 `.select-menu` 规则已是通用选择器，自动生效。
 
@@ -273,6 +264,13 @@ function translateStaticDom(root) {
     const key = node.getAttribute('data-i18n-aria') || node.dataset.i18nAriaEn;
     node.setAttribute('aria-label', webLangCurrent === 'zh' ? t(key) : node.dataset.i18nAriaEn);
   });
+  scope.querySelectorAll('[data-i18n-legend]').forEach((node) => {
+    if (node.dataset.i18nLegendEn === undefined) {
+      node.dataset.i18nLegendEn = node.textContent;
+    }
+    const key = node.getAttribute('data-i18n-legend') || node.dataset.i18nLegendEn;
+    node.textContent = webLangCurrent === 'zh' ? t(key) : node.dataset.i18nLegendEn;
+  });
   scope.querySelectorAll('[data-i18n-title]').forEach((node) => {
     if (node.dataset.i18nTitleEn === undefined) {
       node.dataset.i18nTitleEn = node.getAttribute('title') || '';
@@ -307,20 +305,20 @@ function applyWebLanguage(lang) {
 
 #### 4.3.4 4 个视图的动态重绘挂钩清单
 每个已初始化视图通过 `onWebLangChange(...)` 注册轻量级本地重绘（**不重新发 HTTP 请求**，直接用已有内存数据重渲 DOM + SVG 图表 + 自绘 Select 选项）：
-1. **外壳 `web.js`**：`refreshWebShellLabels()` 重建 `#web-theme-select` 选项（`Theme: Default` / `主题：默认`，`Theme: Glass` / `主题：液态玻璃`）、更新 `document.title`（`VIEW_TITLES` 走 `t()`）和 `#page-loading-label`。
-2. **`home.js` + `home_charts.js`**：若 `homeState.data` 已加载，重调 `homeRender(homeState.data)` 重绘 Hero 健康状态、KPI 副文案、热力图与 Focus Todos 相对日期/空态；悬停 tooltip 实时调用 `t()`。
-3. **`settings.js` 及 10 个子视图脚本**：
-   - 更新静态下拉框（`log-level`、`sandbox-mode`、`sandbox-escalation`、`cmd-filter`、`cmd-scope`、`cmd-kind`、`cmd-md-scope`、`cmd-block-type`、`title-language`、`recap-language`、`openclaw-import-scheme` 等）的选项文案（调用 `selectInstance.setOptions(localizedOptions, selectInstance.value())`）；
+1. **外壳 `web.js`**：`refreshWebShellLabels()` 重建 `#web-theme-select` 选项（`Theme: Default` / `主题：默认`，`Theme: Glass` / `主题：液态玻璃`）、刷新 `#web-lang-select` / `#web-theme-select` 的 `aria-label`、更新 `document.title`（`VIEW_TITLES` 走 `t()`）和 `#page-loading-label`。
+2. **`home.js` + `home_charts.js`**：若 `homeState.data` 已加载，重调 `homeRenderDashboard(homeState.data)` 重绘 Hero 健康状态、KPI 副文案、热力图与 Focus Todos 相对日期/空态；未加载或加载失败态同步刷新 `#home-usage-tokens-label`、`#home-todo-completion-label`、`#home-heatmap-note`；悬停 tooltip 实时调用 `t()`。
+3. **`settings.js` 及 10 个子视图脚本（共 11 个）**：
+   - 更新静态下拉框（`sandbox-mode`、`sandbox-escalation`、`cmd-filter`、`cmd-scope`、`cmd-kind`、`cmd-md-scope`、`cmd-block-type`、`title-language`、`openclaw-import-scheme` 等）的选项文案（调用 `selectInstance.setOptions(localizedOptions, selectInstance.value())`），并刷新 `log-level` 等纯技术值下拉框的 `aria-label`；
    - 调用 `refreshActionBars()` 更新顶部操作条（`Save` / `Reset` / `Saved` / `Unsaved changes`）；
-   - 重绘已加载的动态列表卡片（Paste 芯片、Todo 类型芯片、Prompt 命令列表、Model/Provider 卡片、Quick Connect 卡片、MCP 服务器卡片、Skills 卡片、Subagents 角色卡片、OpenClaw 主机卡片）。
-   - **特别注意 `assets/settings_openclaw.js`（995 行）**：仅将面向用户的英文字符串替换为 `t(...)` / `tf(...)` 并注册 1 个 `onWebLangChange` 重绘调用，必要时将超长重复提示收敛为字典键，确保总行数严格 **≤ 1000**。
-4. **`usage.js` + `usage_charts.js`**：更新筛选下拉项（`All providers` / `全部供应商` 等）、汇总卡、表头、分页文案并重绘 SVG 图表（均基于内存中已拉取的 `usageState.data`）。
-5. **`todo.js` + `todo_charts.js`**：更新范围/状态/优先级标签、汇总卡、空态、分页文案并重绘 SVG 图表（基于 `todoState.data`）。
+   - 重绘已加载的动态列表卡片（Paste 芯片、Todo 类型芯片、Prompt 命令列表、Model/Provider 卡片、Quick Connect 卡片、MCP 服务器卡片、Skills 卡片、Subagents 角色卡片、OpenClaw 主机卡片与 Quick Import 提示/结果横幅），且在 MCP / Skills 编辑器打开时绝不回写 `<input>` / `<textarea>` 的原始未完成草稿，在 Models / Connect / OpenClaw 保持已显露密码框的可见态；
+   - **严控 `assets/settings_openclaw.js` ≤ 1000 行**（实际 986 行）。
+4. **`usage.js` + `usage_charts.js`**：更新筛选下拉项（`All providers` / `全部供应商` 等）、汇总卡、表头、分页文案并重绘 SVG 图表（基于内存 `usageState.overview` / `logPage`，并区分横幅错误与仅分页 toast 错误）。
+5. **`todo.js` + `todo_charts.js`**：更新范围/状态/优先级标签（Todo 状态 `Done` 统一译为 `已完成`，OpenClaw 按钮经 `data-i18n="Done (action)"` 译为 `完成`）、汇总卡、空态、分页文案并重绘 SVG 图表（基于 `todoState.overview` / `itemPage`）。
 
 #### 4.3.5 持久化并发与失败回滚
 完全复用 `web_theme` 经验证的串行化模式：
 - `webLangSaveChain` 串行执行 `PUT /api/config`（body: `{ config: { web_language: next } }`）；
-- 启动时 `loadWebLanguage()` 从 `/api/state` 兜底同步，若用户已手动切换（`webLangTouched === true`）则忽略迟到响应；
+- 启动时 `loadWebLanguage()` 从 `/api/state` 兜底同步，若用户已手动切换（`webLangTouched === true`）则忽略迟到响应；仅当磁盘语言与当前 SSR 语言不一致（`lang !== webLangCurrent`）时才调用 `applyWebLanguage(lang)`，避免首屏重复全量重绘；
 - 保存失败时仅当 `seq === webLangSaveSeq` 才回滚到 `webLangPersisted` 并 `showToast(tf('Failed to save language: {msg}', { msg: error.message }), 'error')`。
 
 ---
@@ -329,7 +327,7 @@ function applyWebLanguage(lang) {
 
 ### 5.1 根因分析（为何滚动条忽大忽小）
 
-回顾 `src/app/state/lx/chat/queries.rs:89-169` 的现有扫描逻辑：
+回顾 `src/app/state/lx/chat/queries.rs` 的原有扫描逻辑：
 1. **尾随 `Reasoning` 被刻意排除**：`scan_summary_group_in` 只在遇到可折叠 `Tool` 时更新 `last_tool_end = cursor + 1`，遇到 `PartKind::Reasoning` 时只推进 `cursor` 却不推进 `last_tool_end`，最终返回 `end: last_tool_end`。
    - 后果：每次工具完成 → 模型进入下一轮思考时，渲染出 `» Thought..., ran N ...`（1 行）+ 空行（1 行）+ `● Thinking`（1 行）= **+2 行**；紧接着下一个工具一到，`Reasoning` 又被吸回组内 = **-2 行**。在 18 次工具调用的轮次中，历史总行数来回增减 30+ 次，滚动条剧烈抖动。
 2. **工具间不可见空白 `PartKind::Text` 意外断组**：某些模型在两次工具调用之间会输出只含换行/空格的 `PartKind::Text`（`part.content.trim().is_empty()`）。`snapshot/steps.rs:307` 会因 `block.rows == 0` 跳过它，但 `scan_summary_group_in` 遇到任意 `PartKind::Text` 直接 `break`，把原本连续的一段大折叠硬生生撕成两段甚至多段。
@@ -412,54 +410,43 @@ fn is_invisible_text_step(step: &AssistantStepView) -> bool {
 - **场景 5：仅思考无工具 `[Thinking(streaming)]` → 随后 `[Thought, Text]`**：
   - 无可折叠工具，返回 `None`，维持独立 `● Thinking`（1 行）→ `● Thought` + 正文。若随后出现可折叠工具，1 行 `● Thinking` 原地变为 1 行 `» Thought..., running 1...`，**行数 1 → 1，依然零跳动**。
 
-### 5.3 左侧箭头 Loading 脉冲动效
+### 5.3 左侧箭头 Loading 颜色闪烁动效
 
-#### 5.3.1 常量定义（`src/ui/text/agent.rs`）
-遵循 `AGENTS.md`（字形只在 `ui::text::agent` 定义，渲染层不得写死字符）：
+#### 5.3.1 字形常量（复用 `src/ui/text/agent.rs` 既有定义）
+遵循 `AGENTS.md`（字形只在 `ui::text::agent` 定义，渲染层不得写死字符），直接复用既有双尖括号常量，**不新增单尖括号变体**：
 ```rust
-/// 工具折叠摘要行首前缀（折叠态：双右尖括号 + 空格，2 显示列）。
+/// 折叠态摘要行的行首指示符（与 `● ` / `■ ` 同宽 2 列，点击该行文字区域展开，绘制时压暗）。
 pub const SUMMARY_COLLAPSED_PREFIX: &str = "» ";
-/// 工具折叠摘要行首前缀（展开态：双左尖括号 + 空格，2 显示列）。
+/// 展开态摘要行的行首指示符（与 `» ` 镜像配对、与 `● ` / `■ ` 同宽 2 列，点击该行文字区域收起，绘制时压暗）。
 pub const SUMMARY_EXPANDED_PREFIX: &str = "« ";
-/// 工具折叠摘要行首脉冲暗相前缀（折叠态：单右尖括号 + 空格，恒占 2 显示列）。
-pub const SUMMARY_COLLAPSED_PULSE_PREFIX: &str = "› ";
-/// 工具折叠摘要行首脉冲暗相前缀（展开态：单左尖括号 + 空格，恒占 2 显示列）。
-pub const SUMMARY_EXPANDED_PULSE_PREFIX: &str = "‹ ";
 ```
 
 #### 5.3.2 渲染逻辑（`src/ui/main_content/lx/history/tool_summary.rs`）
 ```rust
 /// 计算大折叠左侧箭头前缀与样式：
-/// - 静态/完成/动画冻结：压暗 `» ` / `« `（与历史设计一致）；
-/// - 运行中且动画推进中：复用 `STEP_BREATH_TICKS` 节拍，在亮粗 `» `/`« ` 与压暗 `› `/`‹ ` 之间呼吸。
-/// 两种形态均严格占用 2 显示列，绝不引起同行后续文字左右偏移。
+/// - 字形恒定为 `» `（折叠态）或 `« `（展开态），永不切换为单尖括号；
+/// - 静态 / 完成 / 动画冻结：压暗 `style::muted()`；
+/// - 运行中且动画推进中：复用 `STEP_BREATH_TICKS` 节拍，仅在亮粗与压暗间颜色闪烁。
 fn summary_prefix(
     expanded: bool,
     running: bool,
     loading_frame: usize,
     animating: bool,
 ) -> (&'static str, Style) {
-    if !running || !animating {
-        let glyph = if expanded {
-            text::agent::SUMMARY_EXPANDED_PREFIX
-        } else {
-            text::agent::SUMMARY_COLLAPSED_PREFIX
-        };
-        return (glyph, style::muted());
-    }
-    let bright = (loading_frame / text::agent::STEP_BREATH_TICKS).is_multiple_of(2);
-    match (expanded, bright) {
-        (false, true) => (
-            text::agent::SUMMARY_COLLAPSED_PREFIX,
-            style::chat_step_mark_running_body(),
-        ),
-        (false, false) => (text::agent::SUMMARY_COLLAPSED_PULSE_PREFIX, style::muted()),
-        (true, true) => (
-            text::agent::SUMMARY_EXPANDED_PREFIX,
-            style::chat_step_mark_running_body(),
-        ),
-        (true, false) => (text::agent::SUMMARY_EXPANDED_PULSE_PREFIX, style::muted()),
-    }
+    let glyph = if expanded {
+        text::agent::SUMMARY_EXPANDED_PREFIX
+    } else {
+        text::agent::SUMMARY_COLLAPSED_PREFIX
+    };
+    let style = if running
+        && animating
+        && (loading_frame / text::agent::STEP_BREATH_TICKS).is_multiple_of(2)
+    {
+        style::chat_step_mark_running_body()
+    } else {
+        style::muted()
+    };
+    (glyph, style)
 }
 ```
 - `build_segments(source, message_index, first_step, count, expanded, animated: bool)`：
@@ -467,10 +454,12 @@ fn summary_prefix(
   - `draw_header`（逐帧绘制期）传 `animated = true`，读取 `source.chat.loading_frame` 与 `source.animating`。
 - **缓存零抖动不变量**：
   - `tool_summary_header_signature`（`src/ui/main_content/lx/history/cache/signature.rs`）**保持不含 `loading_frame`**！
-  - 因为 `BlockSource::ToolSummaryHeader` 使用 `BlockPaint::Legacy`，每帧绘制都通过 `paint/legacy.rs` 直接调用 `tool_summary::draw_header`，所以箭头动画在快照缓存 100% 命中的前提下平滑呼吸，零额外重排。
+  - 因为 `BlockSource::ToolSummaryHeader` 使用 `BlockPaint::Legacy`，每帧绘制都通过 `paint/legacy.rs` 直接调用 `tool_summary::draw_header`，所以箭头动画在快照缓存 100% 命中的前提下平滑闪烁，零额外重排。
   - 同时，当尾随 `Reasoning` 加入组内时，`count` 和组内步骤列表自动改变 `tool_summary_header_signature`（以及 `list_signature`），快照自动失效并更新文案（如 `Thought for ...` ↔ `Thinking`）。
-- **动画门控一致性**：
-  - `source.animating` 已在 `HistorySource` 中统一覆盖主对话（含 `ask` 等待输入时自动冻结）、Subagent 详情、BTW 与 External Agent 视图；冻结时 `animating == false`，箭头立刻回到静态压暗 `» ` / `« `，绝不卡在单箭头 `› ` 上。
+- **动画门控与帧推进一致性**：
+  - `source.animating` 已在 `HistorySource` 中统一覆盖主对话（含 `ask` 等待输入时自动冻结）、Subagent 详情、BTW 与 External Agent 视图；冻结时 `animating == false`，箭头立刻回到静态压暗 `» ` / `« `。
+  - `src/app/update/chat/loading.rs::advance_lx_loading` 同步纳入 `external_agents.running_count() > 0`，确保主聊天空闲仅外部 ACP Agent 运行时 `TaskTab::External` 详情页的大折叠箭头与步骤方块同样正常推进，避免 10Hz 空转。
+  - `toggle_summary_group` 展开/收起计算覆盖区间时，同步清理区间内除当前 `anchor_call_id` 以外其它可折叠工具的孤儿 `summary:<other_key>` 槽位。
 
 ---
 
@@ -720,10 +709,10 @@ if page_count > 1 {
    - 在 `AppState` 新增 1 行：`pub agent_title_sync: Option<AgentTitleSyncPending>,`
    - 在 `AppState::demo()` 新增 1 行：`agent_title_sync: None,`
    - 总行数 `996 + 2 = 998`（严格 ≤ 1000）。
-3. **`src/app/update/interaction.rs`**（当前 505 行）：
-   - 常量：`const AGENT_TITLE_SYNC_DELAY: Duration = Duration::from_millis(300);`
+3. **`src/app/update/interaction.rs`**：
    - `tick(state, now)` 新增：`let title_synced = super::agent_title::tick_agent_title_sync(state, now);` 并并入返回值（返回 `true` 立即触发 UI 重绘）。
-   - `next_deadline(state)` 把 `state.agent_title_sync.map(|pending| pending.due_at)` 并入 `.min()` 集合——**完全事件驱动，零空转轮询**！
+   - `next_deadline(state)` 在 `!state.prompt.paste_proposal_open()` 条件下把 `state.agent_title_sync.map(|pending| pending.due_at)` 并入 `.min()` 集合——**完全事件驱动，零空转轮询且粘贴提案打开超 300ms 时绝不忙转**。
+   - 防抖常量 `AGENT_TITLE_SYNC_DELAY = Duration::from_millis(300)` 唯一定义于 `src/app/update/agent_title.rs`。
 
 ### 7.2 同步核心算法（`src/app/update/agent_title.rs`）
 
@@ -878,61 +867,47 @@ pub fn sync_all_bound_agent_titles(state: &mut AppState, workspace: usize) -> bo
 
 | 触发场景 | 接入位置 | 行为 |
 | --- | --- | --- |
-| 实时打字、退格、粘贴确认、撤销/重做、模板块操作 | `src/app/update/editor.rs::sync_recent_after_live_edit`（所有实时编辑的公共收口） | 调用 `schedule_agent_title_sync(state, Instant::now())`（300ms 尾沿防抖） |
-| 防抖到期 | `src/app/update/interaction.rs::tick` + `next_deadline` | `tick_agent_title_sync(state, now)`，仅在标题实际变化时修改并标脏布局、返回 `true` 触发重绘 |
-| 切页 / 切 Prompt / 切工作区 / 钉住切换 / 手动保存 / 退出 / 自动保存 | `src/app/update/prompt/save.rs::commit_prompt_buffer`（**早退分支 `page.content == content && !pending` 之前**） | 清除挂起的 `agent_title_sync` 并立刻调用 `sync_agent_title_for_prompt(state, workspace, prompt, Some(&content))` |
-| `/title` AI 自动标题生成回填 | `src/app/update/chat/title.rs::on_prompt_block_title_generated` | 无论前台显示页还是后台停泊页，回填 `applied == true` 后立即 `sync_agent_title_for_prompt` |
-| 外部/DB 重载 Prompt 树 | `src/app/update/prompt/mod.rs::apply_prompt_tree`（树替换及同步收口处） | 调用 `sync_all_bound_agent_titles(state, workspace)` |
+| 实时打字、退格、粘贴确认、选区替换、剪切、芯片操作、撤销/重做、模板块操作 | `src/app/update/editor.rs`（`PromptEditSnapshot` + `finish_prompt_live_edit` + `cut_prompt_selection`）、`src/event/input.rs`、`src/app/update/menu/paste.rs` | 仅真实编辑触发 `schedule_agent_title_sync`（300ms 尾沿防抖）；`PastePanel` 按 `Esc` 取消回滚不计作有效编辑 |
+| 防抖到期 | `src/app/update/interaction.rs::tick` + `next_deadline` | `tick_agent_title_sync(state, now)`，同步当前工作区及同 `repo_key` 对等工作区绑定 Agent，仅标题实际变化时标脏布局并重绘；跳过 `/title` 生成中的 `Generating title...` 占位文案 |
+| 切页 / 切 Prompt / 切工作区 / 钉住切换 / 手动保存 / 关闭工作区 / 退出 / 自动保存 | `src/app/update/prompt/save.rs::commit_prompt_buffer`（早退分支前）与 `mark_prompt_page_persisted`；`src/app/update/workspace.rs::close_workspace`（布局快照前提交缓冲） | 清除挂起防抖并立刻同步当前及同 `repo_key` 对等工作区，确保关闭工作区前新标题先落入 `workspace_layout` 快照 |
+| `/title` AI 自动标题生成回填 | `src/app/update/chat/title.rs::on_prompt_block_title_generated` | 无论前台显示页还是后台停泊页，回填完成后立即 `sync_agent_title_for_prompt` |
+| 外部/DB 重载 Prompt 树 | `src/app/update/prompt/mod.rs::apply_prompt_tree` | 调用 `sync_all_bound_agent_titles(state, workspace)`，同时保留前台未保存编辑优先权 |
+| 解绑 / 删除页或条目 / 关闭窗格或工作区 / 工作区顺序变动 | `agent_title.rs`（`clear_pending_agent_title_sync*`）、`prompt/{pages,items}.rs`、`workspace.rs`、`workspace_list.rs`、`worktree.rs`、`workspace_history/{mod,delete}.rs` | 主动清理失效防抖计划并同步迁移 `agent_title_sync.workspace` 下标 |
 
 ### 7.4 不变量与防坑点
 1. **绝不修改 `pane.agent.title`（OSC 快照），绝不产生额外 `Effect`**：仅更新 `pane.terminal_agent_title.text` 并调用 `mark_workspace_layout_dirty`，保持现有测试 `terminal_agent_edit_title_commits_without_effects_or_snapshot_changes` 100% 通过。
 2. **编辑正文未动标题时零重绘、零写盘**：`ov.text != next_trimmed` 守卫保证修改正文段落不会把 `layout_dirty` 置位，也不产生无意义重绘。
-3. **粘贴提案期间不同步占位符**：`state.prompt.paste_proposal_open()` 为真时不调度、不到期触发，待粘贴收束后再走正常同步。
-4. **文档注释同步更新**：同步修正 `src/app/state/pane.rs:61-62` 和 `src/app/update/agent_title.rs:3-4` 中旧的“后续改名不自动跟随”注释，避免代码与注释漂移。
+3. **粘贴提案与 `/title` 生成中均不同步占位符**：`state.prompt.paste_proposal_open()` 为真时不调度、不到期触发；`next_trimmed == PROMPT_TITLE_GENERATING` 且 `pending_prompt_titles` 存在同作用域在途请求时跳过占位同步。
+4. **同仓库共享 Prompt 树隔离与联动**：同 `Some(repo_key)` 的主仓库与 linked worktree 联动同步；`cwd == None`（`repo_key() == None`）工作区严格隔离。
+5. **文档注释同步更新**：已同步更新 `src/app/state/pane.rs` 与 `src/app/update/agent_title.rs` 注释，消除旧“静态快照”描述。
 
 ---
 
 ## 8. 测试与验证策略
 
 ### 8.1 需求 1（Web i18n）
-- `src/config/tests.rs`：新增 `web_language_round_trips_and_rejects_unknown_values`（默认 `"en"`、`"zh"` 往返、大小写/空格规范化、`null` 回退、非法值报错）。
-- `src/settings/service/logs/tests.rs`：新增 `web_language_persists_and_is_injected_into_the_page`（默认 `lang="en" data-lang="en"`、非法值 422 不落盘、`PUT {"web_language":"zh"}` 200 + 磁盘落盘 + `ConfigChanged` 事件 + 服务端注入 `lang="zh-CN" data-lang="zh"` + 局部更新不覆盖语言）。
+- `src/config/tests.rs`：`web_language_round_trips_and_rejects_unknown_values`（默认 `"en"`、`"zh"` 往返、大小写/空格规范化、`null` 回退、非法值报错）。
+- `src/settings/service/logs/tests.rs`：`web_language_persists_and_is_injected_into_the_page`（默认 `lang="en" data-lang="en"`、非法值 422 不落盘、`PUT {"web_language":"zh"}` 200 + 磁盘落盘 + `ConfigChanged` 事件 + 服务端注入 `lang="zh-CN" data-lang="zh"` + 局部更新不覆盖语言）。
 - `src/settings/service/tests/page.rs`：校验 `web.html` 含 `id="web-lang-select"`、`/i18n_dict.js`、`/i18n.js` 静态路由放行、无外部 URL 扫描涵盖新脚本、保留全部既有 `.web-theme-*` 与无原生 `<select>` 断言。
-- `tests/web_assets.rs`：更新 `SCRIPTS` 列表（Node `--check` 逐文件+拼接语法校验、无重复顶层声明、无 `.innerHTML`、无 `element(`、全部 `getElementById` 存在、且校验 `web.html` 所有 `[data-i18n]` 静态文案与动态字典键在 `I18N_ZH` 中有映射）。
+- `tests/web_assets.rs`：更新 `SCRIPTS` 顺序（Node `--check` 逐文件+拼接语法校验、无重复顶层声明、无 `.innerHTML`、无 `element(`、全部 `getElementById` 存在、且校验 `web.html` 所有 `data-i18n*` 静态文案在 `I18N_ZH` 中有映射）。
+- `tests/web_i18n.rs`（新增）：校验 `I18N_ZH` 零重复键、100% JS 字面量覆盖、100% `{placeholder}` 一致，以及 Node VM 运行时回归（`loadWebLanguage` 去重、MCP/Skills 多行未完成输入保留、Home 骨架/错误态标签、Sandbox `Rules: unavailable`、OpenClaw 导入横幅与密码显隐保持）。
 
-### 8.2 需求 2（lx 大折叠优化 + 箭头 loading）
-- **更新既有断言**：
-  - `src/ui/main_content/lx/history/tool_summary/tests.rs`：`scan_group_handles_single_mixed_leading_and_trailing_thoughts`（`end: 4 -> 5`）与 `build_segments_matches_claude_code_examples_and_statuses`；
-  - `src/ui/main_content/lx/history/tests/tool_summary.rs`：重写 `trailing_thought_is_not_absorbed_into_preceding_summary_group` 为 `trailing_thought_is_absorbed_into_preceding_summary_group`；
-  - `src/event/tests/lx_tool_summary.rs`：更新 `v08_streaming_tense_failure_nonzero_exit_and_trailing_thought_e2e`（时长含尾随 500ms、`● Thought · 500ms` 不再出现在折叠行下方）。
-- **新增回归测试**：
-  - `queries/tests.rs`：工具后流式 `Thinking` 直接入组、工具间空白 `PartKind::Text` 透明桥接、手动展开的尾随 `Reasoning` 仍阻断、`toggle_summary_group` 收起时连同尾随 `Reasoning` 一并清理 `thinking_toggled`；
-  - `tool_summary/tests.rs`：运行中且 `animating == true` 时按 `STEP_BREATH_TICKS` 在亮粗 `» `/`« ` 与压暗 `› `/`‹ ` 间呼吸、两相宽度恒为 2 列、完成或 `animating == false` 时静止在压暗 `» `/`« `；
-  - `history/tests/tool_summary.rs`：模拟 `Tool1 → Thinking(streaming) → Tool2 → Thinking(streaming) → Text` 全过程验证大折叠行数恒定为 1（总行数不回弹抖动）。
+### 8.2 需求 2（lx 大折叠优化 + 箭头颜色闪烁）
+- `src/app/update/chat/loading/tests.rs`（新增）：主聊天空闲仅外部 ACP Agent 运行（含 `ask` 挂起）时 `advance_lx_loading` 正常推进 `loading_frame`。
+- `src/app/state/lx/chat/queries/tests.rs`：工具后流式 `Thinking` 直接入组、工具间空白 `PartKind::Text` 透明桥接、手动展开的尾随 `Reasoning` 阻断、`toggle_summary_group` 清理尾随 `thinking_toggled` 与吞并区间内孤儿 `summary:<other>` 槽位。
+- `src/ui/main_content/lx/history/tool_summary/tests.rs`：运行中且 `animating == true` 时字形恒为 `» `/`« ` 并按 `STEP_BREATH_TICKS` 在亮粗与压暗间闪烁、完成或 `animating == false` 时静止在压暗 `» `/`« `。
+- `src/ui/main_content/lx/history/tests/tool_summary/{mod,streaming}.rs`（由单体拆分）：验证 `Tool1 → Thinking(streaming) → Tool2 → Thinking(streaming) → Text` 全过程行数无回弹、`[Tool1(Done), Text("\n "), Reasoning(streaming)]` 展开态无多余空行与 `CardRegion` 命中宽刷新。
+- `src/event/tests/lx_tool_summary.rs`：更新 `v08` 并新增 `v11`（仅尾随流式思考时颜色闪烁、`ask` 冻结与点击展开/收起 E2E）。
 
-### 8.3 需求 3（Prompt 菜单 + 1:1 绑定）
-- `src/app/overlay/tests.rs`：`UnbindBoundAgent` 纳入 `requires_confirm` 断言；`OpenBoundAgent` 纳入免确认集。
-- `src/app/update/prompt/pages_view/tests.rs`：
-  - 未绑定页右键菜单不出现 `OpenBoundAgent` / `UnbindBoundAgent`；
-  - 已绑定页右键菜单在 `DeletePage` 之前出现 `OpenBoundAgent`、`UnbindBoundAgent`；
-  - 点 `OpenBoundAgent` 跳转至绑定 Agent（含同工作区跨 Tab、钉住跨工作区自动 `switch_workspace`、展开 `panes_collapsed` 并聚焦 `FocusedContainer::Panes`）；
-  - 点 `UnbindBoundAgent` 首次仅进入 `confirming = true`（标签切为 `Confirm unbind`），二次确认后清空 Agent 侧栏标题并使菜单不再出现这两项。
-- `src/app/update/menu/tests.rs`：新增 1:1 绑定回归——Agent B 绑定到 Agent A 已绑定的 Prompt 页后，Agent A 自动解绑清空标题、Agent B 成为唯一绑定者。
+### 8.3 需求 3 & 4（Prompt 菜单 + 1:1 绑定 + 300ms 防抖同步）
+- `src/app/overlay/tests.rs`：`UnbindBoundAgent` 纳入 `requires_confirm`、`OpenBoundAgent` 纳入免确认集。
+- `src/app/update/prompt/pages_view/tests.rs`：未绑定隐藏 / 已绑定显示两项、`OpenBoundAgent` 跨 Tab/跨工作区跳转、`UnbindBoundAgent` 二次确认。
+- `src/app/update/agent_title/binding_tests.rs`（拆分子模块）：1:1 绑定驱逐旧 Agent、打开/解绑 Agent 与退出态清理。
+- `src/app/update/agent_title/sync_tests.rs`（拆分子模块）：300ms 尾沿防抖、`next_deadline`、正文无改动不标脏、删空回退、切页/保存/关闭工作区先提交再快照、`repo_key` 同仓库对等工作区同步、`/title` 占位抑制与完成回填、`apply_prompt_tree` 重载、粘贴提案与 `Esc` 取消不误延、删页/关窗格清理挂起计划。
 
-### 8.4 需求 4（Prompt 标题同步左侧 Agents + 300ms 防抖）
-- `src/app/update/menu/tests.rs`（或新建 `src/app/update/agent_title/tests.rs` 避免超 1500 行测试上限！`menu/tests.rs` 当前已 1299 行，**强烈建议新建独立子模块测试 `src/app/update/agent_title/tests.rs`**）：
-  - 实时修改 `{title: ...}`：300ms 之前左侧 Agent 标题不变，`next_deadline` 返回 `due_at`；
-  - 连续输入不断重置 300ms 倒计时（尾沿防抖）；
-  - 达到 300ms 后 `interaction::tick` 返回 `true`，左侧 Agent 标题更新且 `workspace.layout_dirty == true`；
-  - 删空 `{title:}` 后按 `page_display_title` 回退（模板命令名 → 页名 → `Page N`）；
-  - 未满 300ms 时切页 / 手动保存 / 退出立刻 flush 同步；
-  - AI `/title` 回填（前台与后台页）以及 `apply_prompt_tree` 重载均立即同步；
-  - 编辑与标题无关的正文段落时，300ms 到期后不触发多余 `layout_dirty` 与重绘；
-  - 粘贴提案打开期间不把占位文本同步到左侧 Agent。
-
-### 8.5 最终校验命令
+### 8.4 最终校验命令
 - `cargo fmt --check`
 - `cargo clippy --all-targets -- -D warnings`
-- `cargo test --test web_assets`
-- `cargo test`（针对受影响测试套件与全量回归）
+- `cargo test --test web_assets --test web_i18n`
+- 针对受影响模块运行全部 `cargo test` 套件（全部通过）
 - TUI 视觉与 Web 控制台交互效果由用户运行 `cargo run` 在终端与浏览器中最终确认。

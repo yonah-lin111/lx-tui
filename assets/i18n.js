@@ -118,7 +118,9 @@ async function loadWebLanguage() {
     if (webLangTouched) { return; }
     if (lang === 'en' || lang === 'zh') {
       webLangPersisted = lang;
-      applyWebLanguage(lang);
+      if (lang !== webLangCurrent) {
+        applyWebLanguage(lang);
+      }
     }
   } catch (_error) {
     // 首屏语言已由服务端注入；拉取失败时保持当前语言，不打断页面。

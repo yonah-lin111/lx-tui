@@ -143,6 +143,7 @@ async function loadSandbox(force) {
   } catch (error) {
     sandboxLoadError = error.message;
     if (host) { host.textContent = error.message; }
+    if (rulesHost) { rulesHost.textContent = t('Rules: unavailable'); }
     showToast(error.message, 'error');
   }
 }
@@ -183,9 +184,11 @@ onWebLangChange(() => {
     sandboxEscalationSelect.setAriaLabel(t('Escalation requests'));
   }
   if (!sandboxState) {
-    if (!sandboxLoadError) {
-      const host = document.getElementById('sandbox-status');
-      const rules = document.getElementById('sandbox-rules');
+    const host = document.getElementById('sandbox-status');
+    const rules = document.getElementById('sandbox-rules');
+    if (sandboxLoadError) {
+      if (rules) { rules.textContent = t('Rules: unavailable'); }
+    } else {
       if (host) { host.textContent = t('Loading…'); }
       if (rules) { rules.textContent = t('Loading…'); }
     }

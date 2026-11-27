@@ -150,6 +150,9 @@ fn purge_workspace_history_paths(state: &mut AppState, paths_to_delete: Vec<Path
             // 以“已信任 + 隐藏”方式重建，避免后续保存把历史条目以未信任状态复活。
             ws.prompt_panel.tree.replace(Vec::new(), Vec::new());
             state.referenced.reset(None);
+            crate::app::update::agent_title::clear_pending_agent_title_sync_for_workspace(
+                state, ws_idx,
+            );
         }
     }
 

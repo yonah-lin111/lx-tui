@@ -670,6 +670,11 @@ pub fn perform_delete_page(
     if !deleted {
         return false;
     }
+    if let PromptEditing::Item(item_id) = owner {
+        super::super::agent_title::clear_pending_agent_title_sync_for_page(
+            state, workspace, item_id, page,
+        );
+    }
     if let (Some(item_id), Some(page_id), Some(cwd)) = (
         item_id(owner),
         page.saved(),
