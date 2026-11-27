@@ -4,7 +4,16 @@ use super::*;
 
 // ===== 统计优先布局（A12–A14）=====
 
-/// A12：长中文 todo + 完整统计 → 文字截断、统计完整、行高不变。
+/// 换算让 `available == target`（3/4 上限生效时）所需的最小栏宽。
+fn bar_width_for_available(target: u16) -> u16 {
+    let mut width = target.saturating_add(2);
+    while width.saturating_sub(2).min(loading_max_width(width)) < target {
+        width = width.saturating_add(1);
+    }
+    width
+}
+
+/// A12：长中文 todo + 完整统计 → 文字截断、统计完整、整块不超过容器 3/4、行高不变。
 #[test]
 fn long_todo_keeps_the_full_stats() {
     let mut lx = streaming_lx("a1", vec![text_step("答")]);
@@ -22,11 +31,20 @@ fn long_todo_keeps_the_full_stats() {
     assert_eq!(char_before(&row, STATS), Some(' '), "{row:?}");
     let text_end = stats_col - 1;
     assert!(text_end > 1, "应保留可见文字：{row:?}");
-    // 文字预算 = 可用宽度（栏宽 − 左右空档）− 完整统计 − 一格间隔。
-    assert_eq!(
-        text_end,
-        bar.width - 2 - u16::try_from(STATS.width()).unwrap_or(0) - STATS_GAP,
-        "文字不得吃掉统计预算：{row:?}"
+    let available = bar
+        .width
+        .saturating_sub(2)
+        .min(loading_max_width(bar.width));
+    let max_text_end = 1 + available - u16::try_from(STATS.width()).unwrap_or(0) - STATS_GAP;
+    // 文字预算 = 3/4 可用宽度 − 完整统计 − 一格间隔；末尾遇 2 列宽字符时至多少占 1 列。
+    assert!(
+        text_end <= max_text_end && text_end + 1 >= max_text_end,
+        "文字不得吃掉统计预算且整块不得超过 3/4：text_end={text_end}, max={max_text_end}, row={row:?}"
+    );
+    let stats_end = stats_col + u16::try_from(STATS.width()).unwrap_or(0);
+    assert!(
+        stats_end <= 1 + loading_max_width(bar.width),
+        "整块 loading 宽度不得超过容器 3/4：{row:?}"
     );
 }
 
@@ -69,10 +87,11 @@ fn width_for_stats_only_hides_the_text() {
     lx.chat.plan = Some(plan(&[("很长的中文任务描述", PlanStepView::InProgress)]));
     with_stats(&mut lx);
     let stats_w = u16::try_from(STATS.width()).unwrap_or(0);
-    // bar 宽 = 1(左空档) + S + 1(右空档)。
-    let (grid, bar) = draw_bar(&lx, stats_w + 2);
+    // 可用宽度（3/4 上限后）恰好等于 S。
+    let (grid, bar) = draw_bar(&lx, bar_width_for_available(stats_w));
     let row = row_text(&grid, bar);
-    assert_eq!(row, format!(" {STATS} "), "只画统计：{row:?}");
+    assert!(row.starts_with(&format!(" {STATS}")), "只画统计：{row:?}");
+    assert_eq!(row.trim(), STATS, "右侧留白，不出现其他文案：{row:?}");
     assert!(!row.contains('…'), "文字整体隐藏时不留省略号：{row:?}");
 }
 
@@ -82,8 +101,9 @@ fn hidden_text_leaves_no_leading_gap() {
     let mut lx = streaming_lx("a1", vec![text_step("答")]);
     lx.chat.plan = Some(plan(&[("任务", PlanStepView::InProgress)]));
     lx.chat.turn_elapsed_ms = Some(0);
-    // 只有 ↑token 时统计更窄：`(↓1 tok)` = 9 列。
-    let (grid, bar) = draw_bar(&lx, 11);
+    lx.chat.loading_display.sampled_output_tokens = Some(1);
+    // 只有 ↓token 时统计为 `(↓1 tok)` = 9 列，取 available == 9 的栏宽。
+    let (grid, bar) = draw_bar(&lx, bar_width_for_available(9));
     let row = row_text(&grid, bar);
     assert!(row.starts_with(" (↓1 tok)"), "{row:?}");
 }
@@ -94,7 +114,7 @@ fn narrower_than_stats_clips_stats_safely() {
     let mut lx = streaming_lx("a1", vec![text_step("答")]);
     lx.chat.plan = Some(plan(&[("任务", PlanStepView::InProgress)]));
     with_stats(&mut lx);
-    for width in 0u16..=16 {
+    for width in 0u16..=19 {
         let (grid, bar) = draw_bar(&lx, width);
         let row = row_text(&grid, bar);
         assert!(row.width() <= usize::from(width), "width={width}: {row:?}");
@@ -109,14 +129,14 @@ fn narrower_than_stats_clips_stats_safely() {
     }
 }
 
-/// A14 续：W 恰好等于 S 时统计完整、文字整体隐藏。
+/// A14 续：W 恰好等于 S（或 S+1，仍放不下间隔+文字）时统计完整、文字整体隐藏。
 #[test]
 fn width_equal_to_stats_shows_full_stats_only() {
     let mut lx = streaming_lx("a1", vec![text_step("答")]);
     with_stats(&mut lx);
     let stats_w = u16::try_from(STATS.width()).unwrap_or(0);
     for extra in [0u16, 1] {
-        let (grid, bar) = draw_bar(&lx, stats_w + 2 + extra);
+        let (grid, bar) = draw_bar(&lx, bar_width_for_available(stats_w + extra));
         let row = row_text(&grid, bar);
         assert!(row.contains(STATS), "extra={extra}: {row:?}");
         assert!(row.trim().starts_with('('), "extra={extra}: {row:?}");
@@ -132,7 +152,9 @@ fn wide_character_never_splits_at_the_stats_boundary() {
     // 偶数 + 奇数宽度都试：文字预算可能是 1 列（只能画 `…`）。
     lx.chat.plan = Some(plan(&[("汉字汉字汉字", PlanStepView::InProgress)]));
     with_stats(&mut lx);
-    for width in 18u16..=30 {
+    let stats_w = u16::try_from(STATS.width()).unwrap_or(0);
+    let start_w = bar_width_for_available(stats_w + STATS_GAP + 1);
+    for width in start_w..=(start_w + 12) {
         let (grid, bar) = draw_bar(&lx, width);
         let row = row_text(&grid, bar);
         let stats_col = col_of(&row, STATS);
@@ -160,10 +182,34 @@ fn single_column_budget_draws_only_the_ellipsis() {
     with_stats(&mut lx);
     let stats_w = u16::try_from(STATS.width()).unwrap_or(0);
     // 可用宽度 = 1 + S + 1（G=1）→ 文字预算 1 列。
-    let (grid, bar) = draw_bar(&lx, stats_w + 2 + 1 + 1);
+    let (grid, bar) = draw_bar(&lx, bar_width_for_available(stats_w + STATS_GAP + 1));
     let row = row_text(&grid, bar);
     assert!(row.trim_start().starts_with('…'), "{row:?}");
     assert!(row.contains(STATS), "{row:?}");
+}
+
+/// 3/4 上限回归：80 列宽窗格下长 todo + 统计总宽 <= 60 列，右侧 `↓ jump to bottom` 保持可见。
+#[test]
+fn loading_capped_at_three_quarters_preserves_right_quarter_and_jump_bottom() {
+    let mut lx = streaming_lx("a1", vec![text_step("答")]);
+    lx.chat.follow_bottom = false;
+    lx.chat.plan = Some(plan(&[(
+        "Refactor loading bar width budget and debounce phase transitions across panes",
+        PlanStepView::InProgress,
+    )]));
+    with_stats(&mut lx);
+    let (grid, bar) = draw_bar(&lx, 80);
+    let row = row_text(&grid, bar);
+    assert!(row.contains(STATS), "统计完整保留：{row:?}");
+    assert!(
+        row.contains(text::LX_JUMP_BOTTOM_HINT),
+        "右侧 1/4 留白足以容纳回到底部控件：{row:?}"
+    );
+    let stats_end = col_of(&row, STATS) + u16::try_from(STATS.width()).unwrap_or(0);
+    assert!(
+        stats_end <= 1 + loading_max_width(80),
+        "loading 右边界 {stats_end} 超过 3/4 上限：{row:?}"
+    );
 }
 
 /// A16：todo 含换行 / Tab / CR / ESC / 控制字符时始终单行、无终端转义。

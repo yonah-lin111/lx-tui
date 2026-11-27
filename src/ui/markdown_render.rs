@@ -22,6 +22,7 @@ mod highlight;
 mod incremental;
 mod inline;
 mod table;
+mod wrap;
 
 pub use code_block::{CodeLineKind, DEFAULT_CODE_LANG, extract_code_block};
 /// 轻量词法高亮一行代码（文件差异卡片复用同一套分色，避免第二份实现）。
@@ -35,6 +36,9 @@ use inline::{heading_spans_and_links, marker_spans_and_links, spans_and_links};
 pub use table::{
     TableCellSlice, TableColumnSpan, TableLayoutMeta, TableLineKind, TableLineRef, TableLogicalRow,
 };
+pub use wrap::display_width;
+pub(crate) use wrap::md_bytes;
+use wrap::{char_width, wrap_md_line};
 
 /// 渲染出的一行：左缩进列 + 多色分段（拼接即该行纯文本）。
 #[derive(Debug, Clone, PartialEq)]
@@ -136,11 +140,34 @@ impl MdLine {
     }
 }
 
+/// 块级渲染选项：将代码块边框装饰与块级垂直间距解耦。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RenderOptions {
+    pub(super) expand_rules: bool,
+    pub(super) code_chrome: bool,
+    pub(super) block_spacing: bool,
+}
+
+impl RenderOptions {
+    pub(super) const ASSISTANT: Self = Self::new(true, true, true);
+    const THINKING: Self = Self::new(true, false, true);
+    const COMPACT: Self = Self::new(true, false, false);
+    const LITERAL_RULES: Self = Self::new(false, false, false);
+
+    const fn new(expand_rules: bool, code_chrome: bool, block_spacing: bool) -> Self {
+        Self {
+            expand_rules,
+            code_chrome,
+            block_spacing,
+        }
+    }
+}
+
 /// 把 markdown 源码渲染成带样式的行（任意来源；不附加 token 页脚）。
 ///
 /// 调用方负责换行与宽度裁剪；本函数只做块级结构还原与行内标记折叠。
 pub fn render(source: &str) -> Vec<MdLine> {
-    render_blocks(source, None, true, false)
+    render_blocks(source, None, RenderOptions::COMPACT)
 }
 
 /// 把 markdown 源码渲染成**恰好不超过 `width` 列**的行（块级：表格自适应宽度、其余软换行）。
@@ -149,53 +176,45 @@ pub fn render(source: &str) -> Vec<MdLine> {
 /// （对齐 opencode 的 markdown 表格），避免窄宽度下把方框网格硬折断成「变形」；
 /// 其余块（段落/列表/引用/代码）按词优先软换行，超长不可断的内容按字符切分。
 pub fn render_wrapped(source: &str, width: u16) -> Vec<MdLine> {
-    render_wrapped_with_options(source, width, true, false)
+    render_wrapped_with_options(source, width, RenderOptions::COMPACT)
+}
+
+/// 与 [`render_wrapped`] 相同，但启用与助手正文一致的块级/列表垂直空行规则（不绘制代码块边框）。
+///
+/// 供 `lx` 聊天历史的思考块（`PartKind::Reasoning`，含主对话与子 Agent / BTW 详情页）使用；
+/// 因思考块代码块无 `▂` 顶边留白，代码块上下两侧均与相邻块隔 1 行空行。
+pub fn render_wrapped_spaced(source: &str, width: u16) -> Vec<MdLine> {
+    render_wrapped_with_options(source, width, RenderOptions::THINKING)
 }
 
 /// 与 [`render_wrapped`] 相同，但为代码块启用内部第一行 `▎ ... <lang> [❐]` 头部与左侧 `▎` 单栏。
 ///
 /// 供 `lx` 聊天历史的 AI 助手正文块（主对话与子 Agent 详情页）使用；
-/// 思考块与工具/汇报卡片内的压暗 Markdown 仍用 [`render_wrapped`] 或 [`render_wrapped_literal_rules`]。
+/// 思考块用 [`render_wrapped_spaced`]，工具/汇报卡片内的压暗 Markdown 用 [`render_wrapped_literal_rules`]。
 pub fn render_wrapped_code_blocks(source: &str, width: u16) -> Vec<MdLine> {
-    render_wrapped_with_options(source, width, true, true)
+    render_wrapped_with_options(source, width, RenderOptions::ASSISTANT)
 }
 
 /// 与 [`render_wrapped`] 相同，但水平分割线（`---` / `***` / `___`）保持原始文本而不拉满整行 `─` 横线。
 ///
 /// 供工具卡片展开内容、子 agent 汇报与 compact 摘要使用：输出中的 `---` 保持原样，不画成整行边框线；
-/// 思考块仍用 [`render_wrapped`]，主回答正文用 [`render_wrapped_code_blocks`]。
+/// 思考块用 [`render_wrapped_spaced`]，主回答正文用 [`render_wrapped_code_blocks`]。
 pub fn render_wrapped_literal_rules(source: &str, width: u16) -> Vec<MdLine> {
-    render_wrapped_with_options(source, width, false, false)
+    render_wrapped_with_options(source, width, RenderOptions::LITERAL_RULES)
 }
 
-fn render_wrapped_with_options(
-    source: &str,
-    width: u16,
-    expand_rules: bool,
-    code_chrome: bool,
-) -> Vec<MdLine> {
+fn render_wrapped_with_options(source: &str, width: u16, opts: RenderOptions) -> Vec<MdLine> {
     let width = usize::from(width.max(1));
     let mut out = Vec::new();
-    for line in render_blocks(source, Some(width), expand_rules, code_chrome) {
+    for line in render_blocks(source, Some(width), opts) {
         wrap_md_line(&line, width, &mut out);
     }
     out
 }
 
 /// 块级解析：`width` 为 Some 时表格按可用宽度收缩（其余块仍按自然宽度产出，由调用方换行）。
-fn render_blocks(
-    source: &str,
-    width: Option<usize>,
-    expand_rules: bool,
-    code_chrome: bool,
-) -> Vec<MdLine> {
-    render_blocks_stateful(
-        source,
-        width,
-        expand_rules,
-        code_chrome,
-        &mut ParserState::default(),
-    )
+fn render_blocks(source: &str, width: Option<usize>, opts: RenderOptions) -> Vec<MdLine> {
+    render_blocks_stateful(source, width, opts, &mut ParserState::default())
 }
 
 /// 列表项种类：用于区分无序、有序与任务列表，同级切换列表类型时视作新列表。
@@ -206,7 +225,7 @@ pub(super) enum ListKind {
     Task,
 }
 
-/// 上一个已产出块的种类（供 `code_chrome == true` 的块间距状态机与缩进代码块判定使用）。
+/// 上一个已产出块的种类（供 `block_spacing == true` 的块间距状态机与缩进代码块判定使用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PrevBlock {
     /// 普通段落或图片行；`in_list` 表示该行是否作为列表项内的缩进续段，`depth` 为其所属列表层级，
@@ -250,6 +269,10 @@ struct ParserState {
     open_fence_lang: Option<String>,
     /// 当前未闭合围栏 opener 的反引号数量；关闭行必须不少于该数量。
     open_fence_ticks: usize,
+    /// 当前未闭合围栏是否已产出过可见代码行（`!code_chrome` 下用于延迟块间空行与过滤空围栏）。
+    open_fence_emitted: bool,
+    /// `!code_chrome` 围栏内暂存的连续空行计数：首尾空行自然剥离，块内空行随下一非空代码行补回。
+    open_fence_pending_blanks: usize,
     /// 下一个代码块的 0-based 序号（围栏与 4 空格缩进代码块统一递增）。
     next_code_block_index: usize,
     /// 上一个已产出的块种类（跨增量分块保留；`None` 表示尚未产出任何块）。
@@ -275,10 +298,17 @@ fn split_source_lines(source: &str) -> Vec<&str> {
 fn transition_block(
     state: &mut ParserState,
     curr: PrevBlock,
-    code_chrome: bool,
+    opts: RenderOptions,
     lines: &mut Vec<MdLine>,
 ) {
-    if code_chrome && should_insert_blank_line(state.prev_block, state.saw_blank_line, curr) {
+    if opts.block_spacing
+        && should_insert_blank_line(
+            state.prev_block,
+            state.saw_blank_line,
+            curr,
+            opts.code_chrome,
+        )
+    {
         lines.push(MdLine::spans(0, Vec::new()));
     }
     state.prev_block = Some(curr);
@@ -290,13 +320,15 @@ fn should_insert_blank_line(
     prev: Option<PrevBlock>,
     saw_blank_line: bool,
     curr: PrevBlock,
+    code_chrome: bool,
 ) -> bool {
     let Some(prev) = prev else {
         return false;
     };
     match curr {
-        // 代码块自带 `▂` 顶边（上半截 7/8 留白），仅在连续两个代码块之间补 1 行空行。
-        PrevBlock::CodeBlock => prev == PrevBlock::CodeBlock,
+        // 助手正文代码块自带 `▂` 顶边（上半截 7/8 留白），仅连续双代码块补空行；
+        // 无边框代码块（思考块）上方无 `▂` 留白，与任意前驱块统一隔 1 行空行。
+        PrevBlock::CodeBlock => !code_chrome || prev == PrevBlock::CodeBlock,
         // 标题、表格、图表、分割线作为独立顶层块，上方恒隔 1 行。
         PrevBlock::Heading | PrevBlock::Table | PrevBlock::Diagram | PrevBlock::Rule => true,
         // 引用块：连续 `>` 行（无空行分隔）同属一个引用块，其余情况上方隔 1 行。
@@ -357,8 +389,7 @@ fn clear_list_context(state: &mut ParserState) {
 fn render_blocks_stateful(
     source: &str,
     width: Option<usize>,
-    expand_rules: bool,
-    code_chrome: bool,
+    opts: RenderOptions,
     state: &mut ParserState,
 ) -> Vec<MdLine> {
     let mut lines = Vec::new();
@@ -369,18 +400,42 @@ fn render_blocks_stateful(
         // 未闭合围栏内部：每行都是独立代码行（闭合行只推进状态）。
         if let Some(lang) = state.open_fence_lang.take() {
             if fence_ticks(line).is_some_and(|ticks| ticks >= state.open_fence_ticks) {
-                state.prev_block = Some(PrevBlock::CodeBlock);
-                state.saw_blank_line = false;
+                if opts.code_chrome || state.open_fence_emitted {
+                    state.prev_block = Some(PrevBlock::CodeBlock);
+                    state.saw_blank_line = false;
+                }
                 state.open_fence_ticks = 0;
+                state.open_fence_emitted = false;
+                state.open_fence_pending_blanks = 0;
                 index += 1;
                 continue;
             }
-            code_block::render_code_line(
-                line,
-                (!lang.is_empty()).then_some(lang.as_str()),
-                code_chrome,
-                &mut lines,
-            );
+            if opts.code_chrome {
+                code_block::render_code_line(
+                    line,
+                    (!lang.is_empty()).then_some(lang.as_str()),
+                    true,
+                    &mut lines,
+                );
+            } else if line.trim().is_empty() {
+                if state.open_fence_emitted {
+                    state.open_fence_pending_blanks += 1;
+                }
+            } else {
+                if !state.open_fence_emitted {
+                    transition_block(state, PrevBlock::CodeBlock, opts, &mut lines);
+                    state.open_fence_emitted = true;
+                }
+                for _ in 0..std::mem::take(&mut state.open_fence_pending_blanks) {
+                    lines.push(MdLine::spans(0, Vec::new()));
+                }
+                code_block::render_code_line(
+                    line,
+                    (!lang.is_empty()).then_some(lang.as_str()),
+                    false,
+                    &mut lines,
+                );
+            }
             state.open_fence_lang = Some(lang);
             index += 1;
             continue;
@@ -402,7 +457,7 @@ fn render_blocks_stateful(
                 diagram::try_unwrap_fenced_diagram(&source_lines, index, ticks, lang)
             {
                 clear_list_context(state);
-                transition_block(state, PrevBlock::Diagram, code_chrome, &mut lines);
+                transition_block(state, PrevBlock::Diagram, opts, &mut lines);
                 diagram::render_unwrapped_diagram(
                     &source_lines[unwrapped.body_start..unwrapped.body_end],
                     &mut lines,
@@ -410,13 +465,18 @@ fn render_blocks_stateful(
                 index = unwrapped.next_index;
                 continue;
             }
-            transition_block(state, PrevBlock::CodeBlock, code_chrome, &mut lines);
             let block_index = state.next_code_block_index;
             state.next_code_block_index += 1;
-            if code_chrome {
+            if opts.code_chrome {
+                transition_block(state, PrevBlock::CodeBlock, opts, &mut lines);
                 lines.push(code_block::top_border_line(width));
                 lines.push(code_block::header_line(lang, block_index, width));
+                state.open_fence_emitted = true;
+            } else {
+                // 无边框模式下延迟到首条非空代码行再推进块间距，避免空/纯空白/未闭合空围栏产生伪空行。
+                state.open_fence_emitted = false;
             }
+            state.open_fence_pending_blanks = 0;
             state.open_fence_lang = Some(lang.to_string());
             state.open_fence_ticks = ticks;
             index += 1;
@@ -433,7 +493,7 @@ fn render_blocks_stateful(
                     depth,
                     kind: item.kind(),
                 },
-                code_chrome,
+                opts,
                 &mut lines,
             );
             lines.push(item.render(depth));
@@ -443,7 +503,7 @@ fn render_blocks_stateful(
         if code_block::can_start_indented_code(state.prev_block, state.saw_blank_line)
             && is_indented_code(line, min_indent)
         {
-            transition_block(state, PrevBlock::CodeBlock, code_chrome, &mut lines);
+            transition_block(state, PrevBlock::CodeBlock, opts, &mut lines);
             let block_index = state.next_code_block_index;
             state.next_code_block_index += 1;
             index = code_block::indented_code(
@@ -451,7 +511,7 @@ fn render_blocks_stateful(
                 index,
                 width,
                 block_index,
-                code_chrome,
+                opts.code_chrome,
                 min_indent,
                 &mut lines,
             );
@@ -459,15 +519,15 @@ fn render_blocks_stateful(
         }
         if let Some((level, body)) = heading(trimmed) {
             clear_list_context(state);
-            transition_block(state, PrevBlock::Heading, code_chrome, &mut lines);
+            transition_block(state, PrevBlock::Heading, opts, &mut lines);
             lines.push(heading_line(level, body));
             index += 1;
             continue;
         }
         if is_rule(trimmed) {
             clear_list_context(state);
-            transition_block(state, PrevBlock::Rule, code_chrome, &mut lines);
-            if expand_rules {
+            transition_block(state, PrevBlock::Rule, opts, &mut lines);
+            if opts.expand_rules {
                 let rule_width = width.unwrap_or(40).max(1);
                 lines.push(MdLine::plain(
                     0,
@@ -482,13 +542,13 @@ fn render_blocks_stateful(
         }
         if trimmed.trim_start().starts_with('|') {
             clear_list_context(state);
-            transition_block(state, PrevBlock::Table, code_chrome, &mut lines);
+            transition_block(state, PrevBlock::Table, opts, &mut lines);
             index = table::table(&source_lines, index, &mut lines, width);
             continue;
         }
         if trimmed.trim_start().starts_with('>') {
             clear_list_context(state);
-            transition_block(state, PrevBlock::Quote, code_chrome, &mut lines);
+            transition_block(state, PrevBlock::Quote, opts, &mut lines);
             lines.push(blockquote_line(trimmed));
             index += 1;
             continue;
@@ -497,7 +557,7 @@ fn render_blocks_stateful(
             let box_end = diagram::collect_box_frame_block(&source_lines, index);
             if box_end.saturating_sub(index) >= 2 {
                 clear_list_context(state);
-                transition_block(state, PrevBlock::Diagram, code_chrome, &mut lines);
+                transition_block(state, PrevBlock::Diagram, opts, &mut lines);
                 diagram::render_box_frame_block(&source_lines[index..box_end], &mut lines);
                 index = box_end;
                 continue;
@@ -522,7 +582,7 @@ fn render_blocks_stateful(
                 depth,
                 loose,
             },
-            code_chrome,
+            opts,
             &mut lines,
         );
         // 普通段落、纯文本流图/框图或图片行：列表续段保留流图相对树形缩进，闭合框线行直出原样文本。
@@ -835,139 +895,7 @@ fn list_item(line: &str) -> Option<ListItem<'_>> {
     None
 }
 
-/// 字符串的显示宽度（按字符宽度求和）。
-pub fn display_width(value: &str) -> usize {
-    value.chars().map(|ch| char_width(ch) as usize).sum()
-}
-
-/// 渲染行的近似字节数（二级缓存 LRU 记账用）。
-pub(crate) fn md_bytes(lines: &[MdLine]) -> usize {
-    lines
-        .iter()
-        .map(|line| {
-            std::mem::size_of::<MdLine>()
-                + line
-                    .spans
-                    .iter()
-                    .map(|(text, _)| text.len() + 24)
-                    .sum::<usize>()
-        })
-        .sum()
-}
-
-/// 把一条渲染行按可用宽度软换行（保留缩进；续行缩进到内容起始列）。
-///
-/// 优先在空白/汉字边界断行（对齐 opencode/主流 agent 的 word wrap），
-/// 单个超宽字符单独成行；供表格外的段落/列表/引用/代码使用。
-fn wrap_md_line(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
-    if matches!(
-        line.code,
-        Some(CodeLineKind::TopBorder | CodeLineKind::Header { .. })
-    ) {
-        out.push(line.clone());
-        return;
-    }
-    if line.code == Some(CodeLineKind::Body) {
-        // 宽度 1：只能显示左栏，禁止按字符拆成大量 `▎` 行。
-        if width <= 1 {
-            out.push(MdLine {
-                indent: 0,
-                hang: 0,
-                spans: code_block::prepend_body_bar(Vec::new(), width),
-                links: Vec::new(),
-                table: None,
-                code: Some(CodeLineKind::Body),
-            });
-            return;
-        }
-        // 扣掉左侧 `▎` 的 1 列。
-        let body_width = width.saturating_sub(1).max(1);
-        let start_len = out.len();
-        wrap_md_line_inner(line, body_width, out);
-        for wrapped in &mut out[start_len..] {
-            let spans = std::mem::take(&mut wrapped.spans);
-            wrapped.spans = code_block::prepend_body_bar(spans, width);
-            wrapped.code = Some(CodeLineKind::Body);
-        }
-        return;
-    }
-    wrap_md_line_inner(line, width, out);
-}
-
-fn wrap_md_line_inner(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
-    let first_indent = usize::from(line.indent);
-    let hang = usize::from(line.hang);
-    let cont_indent = first_indent.saturating_add(hang);
-    let cells = inline::cell_links_for_line(&line.spans, &line.links);
-    if cells.is_empty() {
-        // 代码块里的空行也是内容：软换行不能把它吞掉（否则代码上下文断开）。
-        out.push(MdLine::spans(line.indent, Vec::new()));
-        return;
-    }
-    let mut index = 0usize;
-    let mut first = true;
-    while index < cells.len() {
-        // 首行含标记（`• ` / `1. ` / `> `），续行用悬挂缩进对齐正文起始列。
-        let indent = if first { first_indent } else { cont_indent };
-        let avail = width.saturating_sub(indent).max(1);
-        // 适应 `avail` 列的最大结束下标。
-        let mut col = 0usize;
-        let mut end = index;
-        while end < cells.len() {
-            let cell = char_width(cells[end].0) as usize;
-            if col + cell > avail {
-                break;
-            }
-            col += cell;
-            end += 1;
-        }
-        if end == index {
-            end = index + 1; // 单字符超宽：单独成行。
-        }
-        // 未到行尾时，回退到最近一个空白之后断行（词优先）。
-        let mut break_at = end;
-        if end < cells.len() {
-            for probe in (index..end).rev() {
-                if cells[probe].0.is_whitespace() {
-                    break_at = probe + 1;
-                    break;
-                }
-            }
-        }
-        // 首行不能断在标记内部（否则出现 `•` 独占一行的孤儿标记）：
-        // 断点没越过标记宽度时改为按列硬切。
-        if first && break_at <= index.saturating_add(hang) {
-            break_at = end;
-        }
-        let (spans, links) = inline::slice_spans_and_links(&cells[index..break_at]);
-        let indent_u16 = u16::try_from(indent).unwrap_or(u16::MAX);
-        if first
-            && break_at == cells.len()
-            && let Some(ref table) = line.table
-        {
-            out.push(MdLine::with_table_and_links(
-                indent_u16,
-                spans,
-                links,
-                table.clone(),
-            ));
-        } else {
-            out.push(MdLine::spans_with_links(indent_u16, spans, links));
-        }
-        index = break_at;
-        first = false;
-        // 跳过下一物理行的行首空白。
-        while index < cells.len() && cells[index].0 == ' ' {
-            index += 1;
-        }
-    }
-}
-
-/// 单个字符的显示宽度。
-fn char_width(symbol: char) -> u16 {
-    use unicode_width::UnicodeWidthChar;
-    symbol.width().unwrap_or(1).min(2) as u16
-}
-
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thinking_spacing_tests;

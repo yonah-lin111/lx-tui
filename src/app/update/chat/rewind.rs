@@ -793,6 +793,7 @@ pub fn on_session_reloaded(
     target.lx.chat.suppressed_prompt_header = None;
     target.lx.chat.turn_started_at_ms = None;
     target.lx.chat.turn_elapsed_ms = None;
+    target.lx.chat.reset_loading_display();
     // 其他 pane 的旧选择/面板随被删轮次作废；发起 pane 的 executing 必须保留到回填。
     if target.lx.rewind.executing.is_none() {
         target.lx.clear_rewind();

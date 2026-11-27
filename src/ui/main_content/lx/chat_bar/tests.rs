@@ -134,7 +134,7 @@ fn plan(steps: &[(&str, PlanStepView)]) -> PlanSnapshotView {
     }
 }
 
-/// 让统计稳定为 [`STATS`]：2.7s 耗时 + 1280 个 ASCII 字符 ≈ 320 输出 token。
+/// 让统计稳定为 [`STATS`]：2.7s 耗时 + 定时采样缓存 320 输出 token。
 fn with_stats(lx: &mut Lx) {
     lx.chat.turn_elapsed_ms = Some(2_700);
     if let Some(message) = lx.chat.messages.last_mut()
@@ -142,6 +142,7 @@ fn with_stats(lx: &mut Lx) {
     {
         part.content = "a".repeat(1_280);
     }
+    lx.chat.loading_display.sampled_output_tokens = lx.chat.stream_output_tokens();
 }
 
 /// 只画聊天栏（不渲染整页，也不经过页面布局）：返回网格与栏矩形。

@@ -923,35 +923,43 @@ fn v08_streaming_tense_failure_nonzero_exit_and_trailing_thought_e2e() {
 }
 
 #[test]
-fn v09_narrow_viewport_and_wide_cjk_mcp_server_truncate_and_click_cleanly() {
+fn v09_narrow_viewport_and_wide_cjk_mcp_server_wrap_up_to_three_lines_and_click_cleanly() {
     let mut h = Harness::with_screen(
         Rect::new(0, 0, 28, 16),
         vec![
             mcp_step(0, "c1", "mcp__cjk__explore", "代码知识图谱服务"),
-            cmd_step(1, "c2", ToolStatus::Completed, Some(0), "ok"),
+            cmd_step(1, "c2", ToolStatus::Failed, Some(1), "boom"),
         ],
     );
 
     let inner = h.screen();
     let buf = h.render();
-    let (sum_col, sum_row) = find_text_pos(&buf, inner, "» Called ").expect("truncated summary");
+    let (sum_col, sum_row) = find_text_pos(&buf, inner, "» Called").expect("summary header");
     let (line_text, _) = row_text_with_cols(&buf, inner, sum_row);
-    assert!(line_text.trim().ends_with('…'));
     assert!(line_text.width() <= usize::from(inner.width));
     let matching_rows: Vec<String> = area_lines(&buf, inner)
         .into_iter()
-        .filter(|l| l.contains("代码") || l.contains("Called") || l.contains("shell"))
+        .filter(|l| {
+            l.contains("代码")
+                || l.contains("Called")
+                || l.contains("shell")
+                || l.contains("failed")
+        })
         .collect();
-    assert_eq!(
-        matching_rows.len(),
-        1,
-        "must stay on a single line without wrapping"
+    assert!(
+        (2..=3).contains(&matching_rows.len()),
+        "narrow summary wraps into at most 3 lines: {matching_rows:?}"
+    );
+    assert!(
+        matching_rows.iter().any(|l| l.contains("1 failed")),
+        "trailing fail status must stay visible: {matching_rows:?}"
     );
 
-    h.click(sum_col + 2, sum_row);
+    // 点击第 2 行续行文字同样触发展开。
+    h.click(sum_col + 2, sum_row + 1);
     assert!(h.chat().summary_is_expanded("m1", "c1"));
     let exp_buf = h.render();
-    assert!(find_row(&exp_buf, inner, "« Called ").is_some());
+    assert!(find_row(&exp_buf, inner, "« Called").is_some());
     assert!(find_row(&exp_buf, inner, "■ MCP").is_some());
 }
 

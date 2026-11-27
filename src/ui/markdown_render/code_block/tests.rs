@@ -2,7 +2,7 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::ui::markdown_render::{
     CodeLineKind, DEFAULT_CODE_LANG, MdLine, extract_code_block, render_wrapped,
-    render_wrapped_code_blocks, render_wrapped_literal_rules,
+    render_wrapped_code_blocks, render_wrapped_literal_rules, render_wrapped_spaced,
 };
 use crate::ui::{style, text};
 
@@ -489,7 +489,7 @@ fn code_lines_expand_tabs_and_replace_control_chars() {
 }
 
 #[test]
-fn plain_render_wrapped_keeps_code_blocks_without_chrome_for_thinking_and_tools() {
+fn plain_render_wrapped_keeps_code_blocks_without_chrome_for_compact_and_tools() {
     let src = "```rust\nlet x = 1;\n```";
     for lines in [
         render_wrapped(src, 30),
@@ -761,16 +761,23 @@ fn assistant_report_layout_separates_sections_lists_and_paragraphs_while_non_ass
         ]
     );
 
-    // 思考块与工具/汇报卡片（code_chrome == false）保持紧凑无空行。
+    // 紧凑模式（render_wrapped 与工具/汇报卡片 render_wrapped_literal_rules）继续保持无空行。
     for compact_lines in [
         render_wrapped(&src, 80),
         render_wrapped_literal_rules(&src, 80),
     ] {
         assert!(
             compact_lines.iter().all(|line| !line.text().is_empty()),
-            "非助手正文不得插入块间空行：{compact_lines:?}"
+            "紧凑模式不得插入块间空行：{compact_lines:?}"
         );
     }
+
+    // 思考块模式（render_wrapped_spaced）与正文产出完全一致的块间空行（不含代码块边框）。
+    let thinking_texts: Vec<String> = render_wrapped_spaced(&src, 80)
+        .iter()
+        .map(MdLine::text)
+        .collect();
+    assert_eq!(thinking_texts, assistant_texts);
 
     // P1-3：列表项含松散续段（`\n\n` 引导）后进入下一条同级列表项，续段上下均空 1 行。
     let loose_cont = "1. step\n\n    explanation\n2. next";
@@ -787,6 +794,50 @@ fn assistant_report_layout_separates_sections_lists_and_paragraphs_while_non_ass
             String::new(),
             "2. next".to_string(),
         ]
+    );
+}
+
+#[test]
+fn thinking_render_wrapped_spaced_separates_code_blocks_without_chrome_and_keeps_edges_tight() {
+    let src = [
+        "",
+        "先检查宽度限制。",
+        "",
+        "需要确认两点：",
+        "- 主对话与面板是否统一",
+        "- 极窄屏幕如何降级",
+        "```rust",
+        "let limit = width * 3 / 4;",
+        "```",
+        "结论是按整块 loading 限制。",
+        "",
+    ]
+    .join("\n");
+
+    let lines = render_wrapped_spaced(&src, 80);
+    let texts: Vec<String> = lines.iter().map(MdLine::text).collect();
+    assert_eq!(
+        texts,
+        vec![
+            "先检查宽度限制。".to_string(),
+            String::new(),
+            "需要确认两点：".to_string(),
+            String::new(),
+            "• 主对话与面板是否统一".to_string(),
+            "• 极窄屏幕如何降级".to_string(),
+            String::new(),
+            "let limit = width * 3 / 4;".to_string(),
+            String::new(),
+            "结论是按整块 loading 限制。".to_string(),
+        ]
+    );
+    assert!(
+        lines.iter().all(|line| line.code.is_none()),
+        "思考块不得启用代码块边框或复制按钮：{lines:?}"
+    );
+    assert!(
+        !texts.first().is_some_and(String::is_empty) && !texts.last().is_some_and(String::is_empty),
+        "首尾不得产出多余空行：{texts:?}"
     );
 }
 

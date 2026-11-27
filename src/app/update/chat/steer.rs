@@ -276,6 +276,7 @@ pub fn promote_after_finish(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.chat.promoting_steers = batch.consumed;
     target.lx.chat.main_stopped = false;
     target.lx.chat.stop_armed_at = None;
+    target.lx.chat.clear_turn_loading_state();
     target.lx.chat.request = RequestState::Committing {
         generation,
         draft: batch.text.clone(),
@@ -347,6 +348,7 @@ pub fn on_finish_ack(
     if success {
         if let Some(target) = state.pane_mut_anywhere(key.pane) {
             target.lx.chat.request = RequestState::Idle;
+            target.lx.chat.clear_turn_loading_state();
         }
         let promoted = matches!(reason, crate::chat::events::StopReason::Complete)
             && promote_after_finish(state, key.pane);

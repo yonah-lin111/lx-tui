@@ -202,6 +202,7 @@ pub fn try_send_ai_web(
     target.lx.chat.loading_session = false;
     target.lx.chat.generation_counter = generation;
     target.lx.chat.stop_armed_at = None;
+    target.lx.chat.clear_turn_loading_state();
     target.lx.chat.main_stopped = false;
     let session_id = match target.lx.chat.session_id.as_deref() {
         Some(session) if is_ai_web_session(session) => session.to_string(),

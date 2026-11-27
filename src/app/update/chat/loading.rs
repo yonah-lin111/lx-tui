@@ -5,6 +5,18 @@ use crate::tiling::PaneId;
 
 use super::{STOP_ARM_WINDOW, web};
 
+/// 当窗格既无主轮流式/本地命令、也无后台子 agent / 外部 ACP agent 在跑时，
+/// 立即清空残留的 `loading_display`（单窗格进入空闲后事件循环不再触发 `advance_lx_loading`）。
+fn clear_idle_loading_display(lx: &mut crate::app::state::Lx) {
+    let streaming =
+        lx.chat.status.streaming || lx.chat.request.is_busy() || lx.chat.has_running_shell();
+    let agents_running = lx.agents.runs.iter().any(|run| run.is_running());
+    let external_running = lx.external_agents.running_count() > 0;
+    if !streaming && !agents_running && !external_running && lx.chat.loading_display.is_active() {
+        lx.chat.reset_loading_display();
+    }
+}
+
 /// 刷新单窗格状态行展示数据（设置页保存、选择变更、usage 到达后调用）。
 pub fn refresh_lx_status(state: &mut AppState, pane: PaneId) {
     let is_automation = state
@@ -15,6 +27,7 @@ pub fn refresh_lx_status(state: &mut AppState, pane: PaneId) {
         let config = state.openclaw_config.clone();
         if let Some(target) = state.pane_mut_anywhere(pane) {
             super::openclaw::apply_openclaw_status(&openclaw, &config, &mut target.lx);
+            clear_idle_loading_display(&mut target.lx);
         }
         return;
     }
@@ -31,6 +44,7 @@ pub fn refresh_lx_status(state: &mut AppState, pane: PaneId) {
         {
             web::apply_ai_web_status(&mut target.lx);
         }
+        clear_idle_loading_display(&mut target.lx);
     }
 }
 
@@ -189,10 +203,29 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
             && !btw_running
             && !detail_animating
         {
+            if target.lx.chat.loading_display.is_active() {
+                target.lx.chat.reset_loading_display();
+            }
             continue;
         }
-        // ask 等待用户作答：主会话本轮耗时与扫描帧冻结，子 agent 与外部 ACP agent 动画不受影响。
-        let paused = target.lx.ask.is_some();
+        // 仅主会话自身挂起等待（主 ask 或主会话沙箱审批）时冻结本轮耗时与 loading 采样，
+        // 与回答/审批后的 `compensate_turn_clock` 保持严格对称；外部 ACP 实例的 ask/审批不冻结主轮。
+        let main_ask_paused = target
+            .lx
+            .ask
+            .as_ref()
+            .is_some_and(|ask| ask.source.is_none());
+        let main_approval_paused = target.lx.approvals.iter().any(|approval| {
+            approval.external.is_none()
+                && approval.request.source.is_none()
+                && target.lx.chat.session_id.as_deref() == Some(approval.key.session.as_str())
+        });
+        let paused = main_ask_paused || main_approval_paused;
+        let finishing = matches!(
+            target.lx.chat.request,
+            crate::app::state::RequestState::Finishing { .. }
+        );
+        let now_ms = crate::db::now_ms();
         let mut advanced = false;
         // 压缩耗时：摘要请求没有任何流式输出，这一行只有计时能证明它还在跑。
         if compacting {
@@ -200,11 +233,11 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
                 .lx
                 .compact
                 .started_at_ms
-                .map(|started| crate::db::now_ms().saturating_sub(started).max(0));
+                .map(|started| now_ms.saturating_sub(started).max(0));
             advanced = true;
         }
         if detail_animating {
-            target.lx.tick_detail_compacting(crate::db::now_ms());
+            target.lx.tick_detail_compacting(now_ms);
             advanced = true;
         }
         if streaming {
@@ -218,13 +251,25 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
                 target.lx.chat.stop_armed_at = None;
                 advanced = true;
             }
-            if !paused {
+            if !paused && !finishing {
                 // 本轮耗时：时钟只在这里读（渲染层纯只读），随同一帧刷新。
                 target.lx.chat.turn_elapsed_ms = target
                     .lx
                     .chat
                     .turn_started_at_ms
-                    .map(|started| crate::db::now_ms().saturating_sub(started).max(0));
+                    .map(|started| now_ms.saturating_sub(started).max(0));
+                advanced = true;
+            }
+        }
+        if !paused && ((!finishing && streaming) || agents_running || external_running) {
+            let external_count = target.lx.external_agents.running_count();
+            let sample_tokens = !finishing && target.lx.chat.status.streaming;
+            if target.lx.chat.tick_loading_display(
+                now_ms,
+                agents_running,
+                external_count,
+                sample_tokens,
+            ) {
                 advanced = true;
             }
         }
@@ -236,6 +281,7 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
                 for run in &mut target.lx.agents.runs {
                     if run.is_running() {
                         run.chat.loading_frame = frame;
+                        run.chat.tick_loading_display(now_ms, false, 0, false);
                     }
                 }
             }
@@ -252,6 +298,11 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
         // BTW 的帧独立推进：主轮次空闲时工具卡片/loading 扫描仍要动。
         if btw_running {
             target.lx.btw.advance_loading_frames();
+            if let Some(thread) = target.lx.btw.active_thread_mut()
+                && thread.is_loading()
+            {
+                thread.chat.tick_loading_display(now_ms, false, 0, false);
+            }
             advanced = true;
         }
         changed |= advanced;

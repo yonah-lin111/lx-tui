@@ -12,6 +12,7 @@ mod cards;
 pub mod file_diff;
 pub mod hybrid_view;
 mod image;
+mod loading;
 pub mod private;
 mod queries;
 pub mod shell;
@@ -25,6 +26,9 @@ mod usage;
 pub use cards::{CardSection, CardTarget, SHELL_SLOT};
 pub use file_diff::{DiffHunkView, DiffLineView, FileChangeView, FileDiffDetailView, FileDiffView};
 pub use image::{GeneratedImageOriginal, OriginalImageDownloadState};
+pub use loading::{
+    LOADING_LABEL_MIN_DWELL_MS, LOADING_TOKEN_SAMPLE_INTERVAL_MS, LoadingDisplayState, LoadingPhase,
+};
 pub use queries::{
     SUMMARY_SLOT_PREFIX, SummaryGroupSpan, is_summary_collapsible_tool_name, summary_anchor_key,
     summary_slot,
@@ -527,6 +531,8 @@ pub struct LxChat {
     /// 本轮已耗时（毫秒），由事件循环在流中每帧刷新：渲染层不取时钟（纯渲染），
     /// 时钟只在 `advance_lx_loading` 里读一次；loading 行据此显示 `(2.7s · ↑1.6k ↓320 tok)`。
     pub turn_elapsed_ms: Option<i64>,
+    /// loading 栏阶段文案防抖与输出 token 定时采样缓存（由 `advance_lx_loading` 维护，渲染层只读）。
+    pub loading_display: LoadingDisplayState,
     /// 鼠标是否悬停在「回到底部」按钮上（决定其高亮）。
     pub jump_bottom_hover: bool,
     /// Esc 停止待命时刻：流中首次按 Esc 只待命并显示提示，窗口内再按一次才真正停止
@@ -667,6 +673,7 @@ impl LxChat {
             loading_frame: 0,
             hover: None,
             turn_elapsed_ms: None,
+            loading_display: LoadingDisplayState::default(),
             jump_bottom_hover: false,
             stop_armed_at: None,
             main_stopped: false,
@@ -756,6 +763,7 @@ impl LxChat {
         self.thinking_toggled.clear();
         self.turn_started_at_ms = None;
         self.turn_elapsed_ms = None;
+        self.reset_loading_display();
         self.main_stopped = false;
         self.history_scroll = 0;
         self.viewport_top = None;

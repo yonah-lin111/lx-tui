@@ -352,6 +352,7 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.chat.generation_counter = generation;
     target.lx.chat.main_stopped = false;
     target.lx.chat.clear_retry();
+    target.lx.chat.clear_turn_loading_state();
     target.lx.chat.request = RequestState::Committing {
         generation,
         draft: draft.clone(),
@@ -446,6 +447,8 @@ pub fn on_turn_committed(
     target.lx.chat.session_id = Some(committed.session_id.clone());
     target.lx.chat.pending_lazy_load = false;
     target.lx.chat.turn_started_at_ms = Some(committed.created_at_ms);
+    target.lx.chat.turn_elapsed_ms = None;
+    target.lx.chat.reset_loading_display();
     target.lx.chat.main_stopped = false;
     target.lx.chat.clear_retry();
     // 本轮模型展示名：发送时冻结的选择（设置页缺失时回退 provider/model）。
@@ -565,6 +568,7 @@ pub fn on_turn_failed(state: &mut AppState, pane: PaneId, generation: u64) -> bo
     target.lx.chat.request = RequestState::Idle;
     target.lx.chat.promoting_steers = 0;
     target.lx.chat.clear_retry();
+    target.lx.chat.clear_turn_loading_state();
     show_lx_hint(
         state,
         pane,
@@ -704,6 +708,7 @@ pub fn on_stream_finished(
         .chat
         .turn_started_at_ms
         .map(|started| crate::db::now_ms().saturating_sub(started).max(0));
+    target.lx.chat.clear_turn_loading_state();
     let completed_turn_index = target
         .lx
         .chat

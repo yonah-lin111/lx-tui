@@ -433,6 +433,8 @@ fn dispatch_openclaw_message(
     target.lx.chat.generation_counter = generation;
     target.lx.chat.main_stopped = false;
     target.lx.chat.turn_started_at_ms = Some(crate::db::now_ms());
+    target.lx.chat.turn_elapsed_ms = None;
+    target.lx.chat.reset_loading_display();
     target.lx.chat.status.streaming = true;
     target.lx.chat.request = RequestState::Committing {
         generation,
@@ -521,6 +523,8 @@ pub(crate) fn send_to_bound_session(
     target.lx.chat.stop_armed_at = None;
     target.lx.chat.main_stopped = false;
     target.lx.chat.turn_started_at_ms = Some(crate::db::now_ms());
+    target.lx.chat.turn_elapsed_ms = None;
+    target.lx.chat.reset_loading_display();
     target.lx.chat.follow_bottom = true;
     target.lx.chat.reset_step_usage();
 
@@ -664,6 +668,7 @@ pub fn on_openclaw_remote_attachment_rejected(
             target.lx.chat.status.streaming = false;
             target.lx.chat.turn_started_at_ms = None;
             target.lx.chat.turn_elapsed_ms = None;
+            target.lx.chat.reset_loading_display();
             target.lx.openclaw.active_run_id = None;
             target.lx.openclaw.phase_status = None;
         }
@@ -825,6 +830,8 @@ pub fn stop_openclaw_run(state: &mut AppState, pane: PaneId) -> bool {
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.chat.request = RequestState::Idle;
             target.lx.chat.status.streaming = false;
+            target.lx.chat.stop_armed_at = None;
+            target.lx.chat.clear_turn_loading_state();
             target.lx.chat.main_stopped = true;
             target.lx.openclaw.pending_create_prompt = None;
             target.lx.openclaw.pending_create_session = false;

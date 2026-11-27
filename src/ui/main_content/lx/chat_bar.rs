@@ -22,10 +22,8 @@
 use ratatui::layout::Rect;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::state::{
-    AssistantStepView, ChatMessageView, Lx, LxChat, PlanStepView, RequestState, ToolDetailView,
-    ToolStatus,
-};
+use crate::app::state::lx::chat::LoadingPhase;
+use crate::app::state::{Lx, LxChat, PlanStepView};
 use crate::ui::{style, text};
 
 use super::Grid;
@@ -40,6 +38,11 @@ const HINT_GAP: u16 = 1;
 const SCAN_WINDOW: usize = 3;
 /// loading 文案与括号统计之间的空档（列）。
 const STATS_GAP: u16 = 1;
+
+/// loading 整块（动画文案 + 括号统计）允许占用的最大列宽：不超过容器宽度的 3/4。
+fn loading_max_width(bar_width: u16) -> u16 {
+    u16::try_from(usize::from(bar_width).saturating_mul(3) / 4).unwrap_or(u16::MAX)
+}
 
 /// 是否显示聊天栏：流中/压缩中（loading）、上滚未跟随底部，或后台任务面板的内容区
 /// 未处于底部（回到底部控件）。
@@ -279,6 +282,10 @@ fn activity_label<'a>(lx: &'a Lx, plan_text: Option<&'a str>) -> ActivityLabel<'
 }
 
 /// 从任意 `LxChat` 派生阶段文案；主聊天与详情目标共用同一套判定。
+///
+/// 高优态（`Reconnecting` / `Todo`）直出不受防抖冷却限制；
+/// 普通阶段优先读取事件循环按最小驻留时长更新的 `loading_display.phase`，
+/// 未经过首次 tick 时回退瞬时派生。
 fn activity_label_from_chat<'a>(
     chat: &'a LxChat,
     plan_text: Option<&'a str>,
@@ -296,107 +303,36 @@ fn activity_label_from_chat<'a>(
     if let Some(todo) = plan_text {
         return ActivityLabel::Todo(todo);
     }
-    let Some(message) = current_streaming_message(chat) else {
-        return match (running_agents, running_external) {
-            (true, 0) => ActivityLabel::WaitingAgents,
-            (true, ext) => ActivityLabel::WaitingAgentsWithExternal(ext),
-            (false, ext) if ext > 0 => ActivityLabel::RunningExternal(ext),
-            (false, _) => ActivityLabel::Working,
-        };
-    };
-    if message.tools().any(|call| {
-        matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
-            && call.name == "wait_agent"
-    }) {
-        return ActivityLabel::WaitingAgents;
-    }
-    if running_external > 0
-        && message.tools().any(|call| {
-            matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
-                && matches!(
-                    call.detail.as_deref(),
-                    Some(ToolDetailView::Hybrid(view)) if view.action == "wait"
-                )
-        })
-    {
-        return ActivityLabel::RunningExternal(running_external);
-    }
-    // 联网搜索在跑时先报「在搜什么」：泛化的 Running tools 会丢掉这条最有用的信息。
-    if let Some(call) = message.tools().find(|call| {
-        matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
-            && call.name == crate::chat::tools::web_search::WEB_SEARCH_TOOL
-    }) {
-        let label = web_search_label(call);
-        return ActivityLabel::SearchingWeb(label);
-    }
-    if message
-        .tools()
-        .any(|call| matches!(call.status, ToolStatus::Pending | ToolStatus::Running))
-    {
-        return ActivityLabel::RunningTools;
-    }
-    if running_agents && running_external > 0 {
-        return ActivityLabel::WaitingAgentsWithExternal(running_external);
-    }
-    if running_agents {
-        return ActivityLabel::WaitingAgents;
-    }
-    if running_external > 0 {
-        return ActivityLabel::RunningExternal(running_external);
-    }
-    match message.steps.last() {
-        Some(AssistantStepView::Part { part, .. }) if part.reasoning_open() => {
-            ActivityLabel::Thinking
+    let phase = chat
+        .loading_display
+        .phase
+        .clone()
+        .unwrap_or_else(|| chat.derive_loading_phase(running_agents, running_external));
+    phase_to_activity_label(phase)
+}
+
+/// 将领域层 `LoadingPhase` 映射为渲染层 `ActivityLabel`（联网搜索文案在此统一净化拼接）。
+fn phase_to_activity_label(phase: LoadingPhase) -> ActivityLabel<'static> {
+    match phase {
+        LoadingPhase::Thinking => ActivityLabel::Thinking,
+        LoadingPhase::SearchingWeb(query) => {
+            ActivityLabel::SearchingWeb(query.map(|(first, extra)| {
+                text::chat::searching_web_query_label(&text::chat::single_line_label(&first), extra)
+            }))
         }
-        _ => ActivityLabel::Working,
+        LoadingPhase::RunningTools => ActivityLabel::RunningTools,
+        LoadingPhase::WaitingAgents => ActivityLabel::WaitingAgents,
+        LoadingPhase::RunningExternal(count) => ActivityLabel::RunningExternal(count),
+        LoadingPhase::WaitingAgentsWithExternal(count) => {
+            ActivityLabel::WaitingAgentsWithExternal(count)
+        }
+        LoadingPhase::Working => ActivityLabel::Working,
     }
 }
 
 /// 目标详情 loading 的文案：不读主聊天的计划/子 agent，只看目标自身的消息流。
 fn activity_label_for_chat(chat: &LxChat) -> ActivityLabel<'_> {
     activity_label_from_chat(chat, None, false, 0)
-}
-
-/// 联网搜索阶段的文案：取第一条查询词（净化后），其余条数折算成 `(+N more)`。
-fn web_search_label(call: &crate::app::state::ToolCallView) -> Option<String> {
-    let Some(ToolDetailView::WebSearch(view)) = call.detail.as_deref() else {
-        return None;
-    };
-    let query = view.queries.first()?;
-    Some(text::chat::searching_web_query_label(
-        &text::chat::single_line_label(query),
-        view.queries.len().saturating_sub(1),
-    ))
-}
-
-/// 当前仍在流转的 assistant 消息。
-///
-/// 主聊天用 `request` 定位；BTW 线程与部分子 agent 只维护 `stream_assistant` /
-/// 消息状态，没有 `RequestState::Streaming`，因此必须回退到这两处。
-fn current_streaming_message(chat: &crate::app::state::LxChat) -> Option<&ChatMessageView> {
-    let assistant_id = match &chat.request {
-        RequestState::Streaming { assistant_id, .. } => Some(assistant_id.as_str()),
-        // BTW 线程没有 request；Idle 时按 stream_assistant / 消息状态回退。
-        RequestState::Idle => chat.stream_assistant.as_deref(),
-        // Committing / Finishing 是本地收尾，不得回放上一轮 assistant 的阶段。
-        RequestState::Committing { .. } | RequestState::Finishing { .. } => return None,
-    };
-    if let Some(assistant_id) = assistant_id
-        && let Some(message) = chat
-            .messages
-            .iter()
-            .find(|message| message.id == assistant_id && message.role == "assistant")
-    {
-        return Some(message);
-    }
-    if matches!(chat.request, RequestState::Idle) {
-        return chat
-            .messages
-            .iter()
-            .rev()
-            .find(|message| message.role == "assistant" && message.status == "streaming");
-    }
-    None
 }
 
 /// 计划里第一个 `in_progress` 步骤的原文（会话级快照，跨轮保留）。
@@ -458,7 +394,10 @@ pub(super) fn draw(grid: &mut Grid, bar: Option<Rect>, lx: &Lx) {
         let stats = if lx.compact.is_running() {
             text::chat::stream_stats_label(lx.compact.elapsed_ms, None)
         } else if lx.chat.status.streaming {
-            text::chat::stream_stats_label(lx.chat.turn_elapsed_ms, lx.chat.stream_output_tokens())
+            text::chat::stream_stats_label(
+                lx.chat.turn_elapsed_ms,
+                lx.chat.loading_display.sampled_output_tokens,
+            )
         } else {
             // 主轮次 idle、只剩子 agent 在跑：上一轮的耗时/token 不能冒充本轮等待。
             None
@@ -516,13 +455,19 @@ fn draw_loading(
     activity: &str,
     stats: Option<&str>,
 ) -> u16 {
-    // 左右各留 1 列空档（既有口径：左侧起点、右侧不贴边）。
+    // 左侧留 1 列空档，且整块 loading（动画文字 + 括号统计）总宽不得超过容器宽度的 3/4。
     let x = bar.x.saturating_add(1);
-    let limit = bar.right().saturating_sub(1);
-    if x >= limit {
+    let bar_limit = bar.right().saturating_sub(1);
+    if x >= bar_limit {
         return x;
     }
-    let available = limit.saturating_sub(x);
+    let available = bar_limit
+        .saturating_sub(x)
+        .min(loading_max_width(bar.width));
+    if available == 0 {
+        return x;
+    }
+    let limit = x.saturating_add(available);
     let stats_width = stats.map(|stats| u16::try_from(stats.width()).unwrap_or(u16::MAX));
     let budget = title_budget(available, stats_width, stop_armed);
     // Esc 待命：提示「再按一次停止」（按文字预算取第一条放得下的短语，对齐 opencode）；
@@ -604,10 +549,17 @@ fn draw_scanned_label(
 /// 返回实际绘制结束列（独占）。
 fn draw_task_loading(grid: &mut Grid, bar: Rect, loading: &TaskLoading) -> u16 {
     let x = bar.x.saturating_add(1);
-    let limit = bar.right().saturating_sub(1);
-    if x >= limit {
+    let bar_limit = bar.right().saturating_sub(1);
+    if x >= bar_limit {
         return x;
     }
+    let available = bar_limit
+        .saturating_sub(x)
+        .min(loading_max_width(bar.width));
+    if available == 0 {
+        return x;
+    }
+    let limit = x.saturating_add(available);
     // 压缩耗时与主聊天 `/compact` 同款括号统计：静态 dim，不参与扫描。
     let stats = loading
         .elapsed_ms
@@ -615,20 +567,21 @@ fn draw_task_loading(grid: &mut Grid, bar: Rect, loading: &TaskLoading) -> u16 {
     let stats_width = stats
         .as_ref()
         .map(|stats| u16::try_from(stats.width()).unwrap_or(u16::MAX));
-    let text_limit = match stats_width {
-        Some(width) => limit.saturating_sub(width).saturating_sub(STATS_GAP),
-        None => limit,
+    let budget = title_budget(available, stats_width, false);
+    let text_end = if budget > 0 {
+        draw_scanned_label_styled(
+            grid,
+            x,
+            bar.y,
+            x.saturating_add(budget),
+            &loading.label,
+            loading.frame,
+            style::task_loading_base(),
+            style::task_loading_scan(),
+        )
+    } else {
+        x
     };
-    let text_end = draw_scanned_label_styled(
-        grid,
-        x,
-        bar.y,
-        text_limit.max(x),
-        &loading.label,
-        loading.frame,
-        style::task_loading_base(),
-        style::task_loading_scan(),
-    );
     let Some(stats) = stats else {
         return text_end;
     };
@@ -736,7 +689,8 @@ pub fn jump_bottom_hit(
 mod web_search_tests {
     use super::*;
     use crate::app::state::{
-        ChatPartView, RequestKey, ToolCallView, ToolSummary, WebSearchDetailView,
+        AssistantStepView, ChatMessageView, ChatPartView, RequestKey, RequestState, ToolCallView,
+        ToolDetailView, ToolStatus, ToolSummary, WebSearchDetailView,
     };
     use crate::chat::events::PartKind;
     use crate::tiling::PaneId;

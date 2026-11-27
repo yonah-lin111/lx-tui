@@ -598,9 +598,7 @@ impl AskState {
         let paused_ms = crate::db::now_ms()
             .saturating_sub(self.started_at_ms)
             .max(0);
-        if let Some(started) = chat.turn_started_at_ms.as_mut() {
-            *started = started.saturating_add(paused_ms);
-        }
+        chat.compensate_turn_clock(paused_ms);
     }
 
     /// 清空某题手写答案（文本 + 计入标记）。

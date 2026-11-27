@@ -790,6 +790,95 @@ fn folded_thinking_card_is_header_only() {
     );
 }
 
+#[test]
+fn expanded_thinking_inserts_block_spacing_and_blank_rows_are_not_clickable() {
+    let content = "First paragraph.\n\nSecond paragraph.\n- item a\n- item b\n```rust\nlet x = 1;\n```\nConclusion.";
+    let mut lx = lx_with(vec![message(
+        "assistant",
+        "complete",
+        vec![reasoning_part(content)],
+    )]);
+    lx.chat.toggle_reasoning(0, 0);
+
+    let area = Rect::new(0, 0, 80, 24);
+    let mut cache = cache();
+    let width = history_width(area, &lx, &mut cache);
+    let snapshot = cache.snapshot(width, &lx);
+    let card = snapshot
+        .cards
+        .iter()
+        .find(|card| matches!(card.kind, CardKind::Thinking { .. }))
+        .expect("expanded thinking card");
+    let CardCols::Text(ref row_cols) = card.card_cols else {
+        panic!("thinking card must use per-row text cols");
+    };
+    // 头部(1) + 正文(10行，含4个段/列表/代码间空行) = 11 行。
+    assert_eq!(row_cols.len(), 11, "row_cols={row_cols:?}");
+    // 行 0 头部、行 1 首段（含 └─）可命中；行 2 为段间空行，必须为 None 且点击不折叠。
+    assert!(row_cols[0].is_some());
+    assert!(row_cols[1].is_some());
+    assert_eq!(row_cols[2], None, "段间空行不登记点击列区间");
+    assert_eq!(
+        hit_at(area, &lx, &mut cache, card.card_start + 2, 6),
+        None,
+        "点击思考块内的空行不得误触折叠"
+    );
+    assert_eq!(
+        hit_at(area, &lx, &mut cache, card.card_start + 1, 2),
+        Some(CardTarget::Thinking {
+            message_index: 0,
+            step_index: 0,
+        }),
+        "首行 └─ 与首段文字保持可点击"
+    );
+    assert_eq!(
+        hit_at(area, &lx, &mut cache, card.card_start + 3, 6),
+        Some(CardTarget::Thinking {
+            message_index: 0,
+            step_index: 0,
+        }),
+        "空行后的第二段文字保持可点击"
+    );
+
+    // 空围栏开头 + 尾随未闭合空围栏：首行 `└─` 必须紧接真实正文（不落空行），且末尾不产生多余空行。
+    let edge_content = "```\n```\nFirst line.\n\nSecond line.\n```rust\n";
+    let mut lx_edge = lx_with(vec![message(
+        "assistant",
+        "complete",
+        vec![reasoning_part(edge_content)],
+    )]);
+    lx_edge.chat.toggle_reasoning(0, 0);
+    let mut edge_cache = PaneCache::default();
+    let edge_width = history_width(area, &lx_edge, &mut edge_cache);
+    let edge_snap = edge_cache.snapshot(edge_width, &lx_edge);
+    let edge_card = edge_snap
+        .cards
+        .iter()
+        .find(|card| matches!(card.kind, CardKind::Thinking { .. }))
+        .expect("edge thinking card");
+    // 头部(1) + 正文(3行: "First line.", "", "Second line.") = 4 行。
+    assert_eq!(edge_card.card_rows, 4, "空围栏不得引入首尾伪空行");
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    let _ =
+        crate::ui::main_content::lx::render(area, &mut buf, &lx_edge, false, None, &mut edge_cache);
+    let rendered: Vec<String> = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(rendered[0], " ● Thought", "{rendered:?}");
+    assert_eq!(
+        rendered[1], "   └─ First line.",
+        "首行 └─ 必须直接落在 First line. 上：{rendered:?}"
+    );
+    assert_eq!(rendered[2], "", "两段之间应空 1 行：{rendered:?}");
+    assert_eq!(rendered[3], "      Second line.", "{rendered:?}");
+}
+
 fn shell_message(command: &str, output: &str) -> ChatMessageView {
     let mut message = message("user", "complete", Vec::new());
     message.kind = "user_shell".into();

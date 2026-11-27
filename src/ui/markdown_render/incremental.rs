@@ -8,14 +8,14 @@
 //!   未闭合时整块留在尾部重排。
 //!
 //! 尾部用与全量渲染完全相同的块级状态机继续解析，因此 `prefix + tail`
-//! 与 `render_wrapped` 的结果逐行相等。
+//! 与 `render_wrapped_code_blocks` 的结果逐行相等。
 
 use std::sync::Arc;
 
 use super::{
-    MdLine, ParserState, PrevBlock, clear_list_context, code_block, diagram, fence_ticks, heading,
-    is_indented_code, is_rule, list_code_min_indent, list_depth, list_item, md_bytes,
-    render_blocks_stateful, update_list_context, wrap_md_line,
+    MdLine, ParserState, PrevBlock, RenderOptions, clear_list_context, code_block, diagram,
+    fence_ticks, heading, is_indented_code, is_rule, list_code_min_indent, list_depth, list_item,
+    md_bytes, render_blocks_stateful, update_list_context, wrap_md_line,
 };
 
 /// 单个流式 Markdown 块的增量解析状态。
@@ -59,8 +59,12 @@ impl IncrementalMarkdownState {
             // 末尾换行交给 `source_lines` 按“行终止符”处理：既不会把末尾换行
             // 误当成空代码行，也不会丢掉围栏内真正的空行（`\n\n`）。
             let committed = &rest[..boundary];
-            let produced =
-                render_blocks_stateful(committed, Some(wrap_width), true, true, &mut self.parser);
+            let produced = render_blocks_stateful(
+                committed,
+                Some(wrap_width),
+                RenderOptions::ASSISTANT,
+                &mut self.parser,
+            );
             let mut wrapped = Vec::new();
             for line in &produced {
                 wrap_md_line(line, wrap_width, &mut wrapped);
@@ -75,8 +79,7 @@ impl IncrementalMarkdownState {
         let produced = render_blocks_stateful(
             &source[self.committed_bytes..],
             Some(wrap_width),
-            true,
-            true,
+            RenderOptions::ASSISTANT,
             &mut parser,
         );
         let mut tail = Vec::new();

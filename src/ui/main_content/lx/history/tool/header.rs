@@ -283,12 +283,17 @@ pub(in crate::ui::main_content::lx::history) fn put_segments(
         if let Some(ref line_ref) = segment.table {
             grid.set_table_row(cx, y, line_ref.clone());
         }
-        let cols = u16::try_from(segment.cols()).unwrap_or(u16::MAX);
-        if let Some(ref url) = segment.link {
-            grid.set_link_span(cx, y, cols.min(remaining), url);
+        let char_cols: usize = segment.text.chars().map(|ch| ch.width().unwrap_or(0)).sum();
+        let written = grid.put_clipped(cx, y, &segment.text, segment.style, remaining);
+        if let Some(ref url) = segment.link
+            && written > 0
+        {
+            grid.set_link_span(cx, y, written, url);
         }
-        grid.put_clipped(cx, y, &segment.text, segment.style, remaining);
-        cx = cx.saturating_add(cols);
+        cx = cx.saturating_add(written);
+        if usize::from(written) < char_cols {
+            return;
+        }
     }
 }
 

@@ -64,6 +64,8 @@ fn ensure_streaming_assistant(
     target.lx.chat.generation_counter = generation;
     if target.lx.chat.turn_started_at_ms.is_none() {
         target.lx.chat.turn_started_at_ms = Some(now_ms);
+        target.lx.chat.turn_elapsed_ms = None;
+        target.lx.chat.reset_loading_display();
     }
     target.lx.chat.messages.push(ChatMessageView {
         sequence: base_seq + 1,
@@ -482,6 +484,7 @@ pub(super) fn on_chat_terminal(
                 .take()
                 .map(|started| crate::db::now_ms().saturating_sub(started).max(0));
             target.lx.chat.turn_elapsed_ms = None;
+            target.lx.chat.reset_loading_display();
             if let Some(aid) = assistant_id
                 && let Some(msg) = target.lx.chat.messages.iter_mut().find(|m| m.id == aid)
             {

@@ -414,10 +414,10 @@ fn esc_armed_replaces_loading_label_with_stop_hint() {
 
 #[test]
 fn esc_hint_shortens_on_narrow_bar() {
-    // 窄栏：停止反馈优先取得文字预算，短停止短语仍按宽度降级显示；
-    // 统计不再整段让位——空间够时保留（设计 §6.4），极窄才被裁切。
-    let area = Rect::new(0, 0, 22, 16);
+    // 窄栏（含 3/4 宽度上限）：长待命短语放不下时自动降级短短语，同时保留定时采样统计。
+    let area = Rect::new(0, 0, 30, 16);
     let mut lx = streaming_lx(true, true);
+    lx.chat.loading_display.sampled_output_tokens = lx.chat.stream_output_tokens();
     lx.chat.stop_armed_at = Some(std::time::Instant::now());
     let mut buf = Buffer::empty(area);
     let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
@@ -699,6 +699,7 @@ fn streaming_loading_shows_estimated_output_tokens() {
     {
         part.content = "a".repeat(4_800);
     }
+    lx.chat.loading_display.sampled_output_tokens = lx.chat.stream_output_tokens();
     let mut buf = Buffer::empty(area);
     let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
     let text = buffer_text(&buf);
@@ -757,6 +758,29 @@ fn loading_stats_follow_the_label_with_seconds_and_output_tokens() {
     {
         part.content = "a".repeat(4_800);
     }
+    // 未到达首个采样周期时仅展示耗时秒数，不每帧直读 stream_output_tokens。
+    let mut buf_unsampled = Buffer::empty(area);
+    let _ = render(
+        area,
+        &mut buf_unsampled,
+        &lx,
+        false,
+        None,
+        &mut PaneCache::default(),
+    );
+    let row_unsampled = buffer_text(&buf_unsampled)
+        .lines()
+        .find(|line| line.contains(text::chat::LOADING_LABEL))
+        .expect("loading 行")
+        .to_string();
+    assert!(row_unsampled.contains("(3s)"), "{row_unsampled}");
+    assert!(
+        !row_unsampled.contains("tok"),
+        "未采样前不显示 token：{row_unsampled}"
+    );
+
+    // 定时采样写入缓存后，统计显示秒数 + 采样 token。
+    lx.chat.loading_display.sampled_output_tokens = lx.chat.stream_output_tokens();
     let mut buf = Buffer::empty(area);
     let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
     let row = buffer_text(&buf)

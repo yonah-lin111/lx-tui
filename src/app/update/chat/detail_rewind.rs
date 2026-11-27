@@ -207,6 +207,7 @@ pub fn on_succeeded(
                     .collect();
                 run.chat.rebuild_steered_user_messages(messages);
                 run.chat.set_project_root(project_root);
+                run.chat.reset_loading_display();
                 run.loaded = true;
                 run.compact.replace(notices);
                 run.rows_dirty = true;
@@ -232,6 +233,7 @@ pub fn on_succeeded(
                     .collect();
                 thread.chat.rebuild_steered_user_messages(messages);
                 thread.chat.set_project_root(project_root);
+                thread.chat.reset_loading_display();
                 thread.loaded = true;
                 thread.compact.replace(notices);
                 thread.rows_dirty = true;
