@@ -243,7 +243,7 @@ fn cap_sid_store_persists_deterministic_root_sids_and_ephemeral_sids_are_unique(
 #[cfg(target_os = "windows")]
 mod win_integration {
     use super::*;
-    use crate::platform::sandbox::windows::{acl, env, process, sid, spec, token};
+    use crate::platform::sandbox::windows::spec;
 
     fn unique_dir(label: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -376,6 +376,52 @@ mod win_integration {
         assert_eq!(code, 0);
         let recorded = std::fs::read_to_string(&out_file).expect("read proxy");
         assert_eq!(recorded.trim(), DEAD_PROXY_URL);
+
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn ephemeral_read_carveout_blocks_during_run_and_revokes_on_exit() {
+        let ws = unique_dir("carveout");
+        let sealed = ws.join("sealed");
+        std::fs::create_dir_all(&sealed).expect("mkdir sealed");
+        let data = sealed.join("data.txt");
+        std::fs::write(&data, "orig").expect("write orig");
+
+        let writable = vec![ws.clone()];
+        let ro = vec![sealed.clone()];
+        let eph_ro = vec![sealed.clone()];
+        let spec = base_spec(&ws, &writable, &[], &ro, &eph_ro, &[], &[], false);
+
+        // 只读 carveout 允许读、禁止写。
+        let read_code = run_sandboxed(&spec, r"type sealed\data.txt > NUL");
+        assert_eq!(read_code, 0, "read carveout 必须允许读取");
+        let write_code = run_sandboxed(&spec, r"echo hacked > sealed\data.txt");
+        assert_ne!(write_code, 0, "read carveout 必须拒绝写入");
+        assert_eq!(std::fs::read_to_string(&data).expect("read orig"), "orig");
+
+        // 退出后临时 carveout 的拒绝写 ACE 已回收，普通 workspace-write 恢复可写。
+        let normal = base_spec(&ws, &writable, &[], &[], &[], &[], &[], false);
+        let after_code = run_sandboxed(&normal, r"echo updated > sealed\data.txt");
+        assert_eq!(after_code, 0, "临时 carveout 撤销后应恢复可写");
+
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn missing_git_placeholder_blocks_creation_and_leaves_no_residue() {
+        let ws = unique_dir("missing-git");
+        let missing_git = ws.join(".git");
+        let writable = vec![ws.clone()];
+        let ro = vec![missing_git.clone()];
+        let spec = base_spec(&ws, &writable, &[], &ro, &[], &[], &[], false);
+
+        let code = run_sandboxed(&spec, r"mkdir .git");
+        assert_ne!(code, 0, "缺失的 .git 不得在沙箱内被创建");
+        assert!(
+            std::fs::symlink_metadata(&missing_git).is_err(),
+            "沙箱退出后不得残留 .git 占位文件"
+        );
 
         let _ = std::fs::remove_dir_all(&ws);
     }

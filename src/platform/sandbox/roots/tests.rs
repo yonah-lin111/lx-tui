@@ -1,6 +1,8 @@
 //! `platform::sandbox::roots` 单元测试：根去重、`.git` 两种形态与路径边界。
 
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 use super::*;
 
