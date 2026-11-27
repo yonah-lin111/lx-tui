@@ -136,11 +136,34 @@ impl MdLine {
     }
 }
 
+/// 块级渲染选项：将代码块边框装饰与块级垂直间距解耦。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RenderOptions {
+    pub(super) expand_rules: bool,
+    pub(super) code_chrome: bool,
+    pub(super) block_spacing: bool,
+}
+
+impl RenderOptions {
+    pub(super) const ASSISTANT: Self = Self::new(true, true, true);
+    const THINKING: Self = Self::new(true, false, true);
+    const COMPACT: Self = Self::new(true, false, false);
+    const LITERAL_RULES: Self = Self::new(false, false, false);
+
+    const fn new(expand_rules: bool, code_chrome: bool, block_spacing: bool) -> Self {
+        Self {
+            expand_rules,
+            code_chrome,
+            block_spacing,
+        }
+    }
+}
+
 /// 把 markdown 源码渲染成带样式的行（任意来源；不附加 token 页脚）。
 ///
 /// 调用方负责换行与宽度裁剪；本函数只做块级结构还原与行内标记折叠。
 pub fn render(source: &str) -> Vec<MdLine> {
-    render_blocks(source, None, true, false)
+    render_blocks(source, None, RenderOptions::COMPACT)
 }
 
 /// 把 markdown 源码渲染成**恰好不超过 `width` 列**的行（块级：表格自适应宽度、其余软换行）。
@@ -149,53 +172,45 @@ pub fn render(source: &str) -> Vec<MdLine> {
 /// （对齐 opencode 的 markdown 表格），避免窄宽度下把方框网格硬折断成「变形」；
 /// 其余块（段落/列表/引用/代码）按词优先软换行，超长不可断的内容按字符切分。
 pub fn render_wrapped(source: &str, width: u16) -> Vec<MdLine> {
-    render_wrapped_with_options(source, width, true, false)
+    render_wrapped_with_options(source, width, RenderOptions::COMPACT)
+}
+
+/// 与 [`render_wrapped`] 相同，但启用与助手正文一致的块级/列表垂直空行规则（不绘制代码块边框）。
+///
+/// 供 `lx` 聊天历史的思考块（`PartKind::Reasoning`，含主对话与子 Agent / BTW 详情页）使用；
+/// 因思考块代码块无 `▂` 顶边留白，代码块上下两侧均与相邻块隔 1 行空行。
+pub fn render_wrapped_spaced(source: &str, width: u16) -> Vec<MdLine> {
+    render_wrapped_with_options(source, width, RenderOptions::THINKING)
 }
 
 /// 与 [`render_wrapped`] 相同，但为代码块启用内部第一行 `▎ ... <lang> [❐]` 头部与左侧 `▎` 单栏。
 ///
 /// 供 `lx` 聊天历史的 AI 助手正文块（主对话与子 Agent 详情页）使用；
-/// 思考块与工具/汇报卡片内的压暗 Markdown 仍用 [`render_wrapped`] 或 [`render_wrapped_literal_rules`]。
+/// 思考块用 [`render_wrapped_spaced`]，工具/汇报卡片内的压暗 Markdown 用 [`render_wrapped_literal_rules`]。
 pub fn render_wrapped_code_blocks(source: &str, width: u16) -> Vec<MdLine> {
-    render_wrapped_with_options(source, width, true, true)
+    render_wrapped_with_options(source, width, RenderOptions::ASSISTANT)
 }
 
 /// 与 [`render_wrapped`] 相同，但水平分割线（`---` / `***` / `___`）保持原始文本而不拉满整行 `─` 横线。
 ///
 /// 供工具卡片展开内容、子 agent 汇报与 compact 摘要使用：输出中的 `---` 保持原样，不画成整行边框线；
-/// 思考块仍用 [`render_wrapped`]，主回答正文用 [`render_wrapped_code_blocks`]。
+/// 思考块用 [`render_wrapped_spaced`]，主回答正文用 [`render_wrapped_code_blocks`]。
 pub fn render_wrapped_literal_rules(source: &str, width: u16) -> Vec<MdLine> {
-    render_wrapped_with_options(source, width, false, false)
+    render_wrapped_with_options(source, width, RenderOptions::LITERAL_RULES)
 }
 
-fn render_wrapped_with_options(
-    source: &str,
-    width: u16,
-    expand_rules: bool,
-    code_chrome: bool,
-) -> Vec<MdLine> {
+fn render_wrapped_with_options(source: &str, width: u16, opts: RenderOptions) -> Vec<MdLine> {
     let width = usize::from(width.max(1));
     let mut out = Vec::new();
-    for line in render_blocks(source, Some(width), expand_rules, code_chrome) {
+    for line in render_blocks(source, Some(width), opts) {
         wrap_md_line(&line, width, &mut out);
     }
     out
 }
 
 /// 块级解析：`width` 为 Some 时表格按可用宽度收缩（其余块仍按自然宽度产出，由调用方换行）。
-fn render_blocks(
-    source: &str,
-    width: Option<usize>,
-    expand_rules: bool,
-    code_chrome: bool,
-) -> Vec<MdLine> {
-    render_blocks_stateful(
-        source,
-        width,
-        expand_rules,
-        code_chrome,
-        &mut ParserState::default(),
-    )
+fn render_blocks(source: &str, width: Option<usize>, opts: RenderOptions) -> Vec<MdLine> {
+    render_blocks_stateful(source, width, opts, &mut ParserState::default())
 }
 
 /// 列表项种类：用于区分无序、有序与任务列表，同级切换列表类型时视作新列表。
@@ -275,10 +290,17 @@ fn split_source_lines(source: &str) -> Vec<&str> {
 fn transition_block(
     state: &mut ParserState,
     curr: PrevBlock,
-    code_chrome: bool,
+    opts: RenderOptions,
     lines: &mut Vec<MdLine>,
 ) {
-    if code_chrome && should_insert_blank_line(state.prev_block, state.saw_blank_line, curr) {
+    if opts.block_spacing
+        && should_insert_blank_line(
+            state.prev_block,
+            state.saw_blank_line,
+            curr,
+            opts.code_chrome,
+        )
+    {
         lines.push(MdLine::spans(0, Vec::new()));
     }
     state.prev_block = Some(curr);
@@ -290,13 +312,15 @@ fn should_insert_blank_line(
     prev: Option<PrevBlock>,
     saw_blank_line: bool,
     curr: PrevBlock,
+    code_chrome: bool,
 ) -> bool {
     let Some(prev) = prev else {
         return false;
     };
     match curr {
-        // 代码块自带 `▂` 顶边（上半截 7/8 留白），仅在连续两个代码块之间补 1 行空行。
-        PrevBlock::CodeBlock => prev == PrevBlock::CodeBlock,
+        // 助手正文代码块自带 `▂` 顶边（上半截 7/8 留白），仅连续双代码块补空行；
+        // 无边框代码块（思考块）上方无 `▂` 留白，与任意前驱块统一隔 1 行空行。
+        PrevBlock::CodeBlock => !code_chrome || prev == PrevBlock::CodeBlock,
         // 标题、表格、图表、分割线作为独立顶层块，上方恒隔 1 行。
         PrevBlock::Heading | PrevBlock::Table | PrevBlock::Diagram | PrevBlock::Rule => true,
         // 引用块：连续 `>` 行（无空行分隔）同属一个引用块，其余情况上方隔 1 行。
@@ -357,8 +381,7 @@ fn clear_list_context(state: &mut ParserState) {
 fn render_blocks_stateful(
     source: &str,
     width: Option<usize>,
-    expand_rules: bool,
-    code_chrome: bool,
+    opts: RenderOptions,
     state: &mut ParserState,
 ) -> Vec<MdLine> {
     let mut lines = Vec::new();
@@ -378,7 +401,7 @@ fn render_blocks_stateful(
             code_block::render_code_line(
                 line,
                 (!lang.is_empty()).then_some(lang.as_str()),
-                code_chrome,
+                opts.code_chrome,
                 &mut lines,
             );
             state.open_fence_lang = Some(lang);
@@ -402,7 +425,7 @@ fn render_blocks_stateful(
                 diagram::try_unwrap_fenced_diagram(&source_lines, index, ticks, lang)
             {
                 clear_list_context(state);
-                transition_block(state, PrevBlock::Diagram, code_chrome, &mut lines);
+                transition_block(state, PrevBlock::Diagram, opts, &mut lines);
                 diagram::render_unwrapped_diagram(
                     &source_lines[unwrapped.body_start..unwrapped.body_end],
                     &mut lines,
@@ -410,10 +433,10 @@ fn render_blocks_stateful(
                 index = unwrapped.next_index;
                 continue;
             }
-            transition_block(state, PrevBlock::CodeBlock, code_chrome, &mut lines);
+            transition_block(state, PrevBlock::CodeBlock, opts, &mut lines);
             let block_index = state.next_code_block_index;
             state.next_code_block_index += 1;
-            if code_chrome {
+            if opts.code_chrome {
                 lines.push(code_block::top_border_line(width));
                 lines.push(code_block::header_line(lang, block_index, width));
             }
@@ -433,7 +456,7 @@ fn render_blocks_stateful(
                     depth,
                     kind: item.kind(),
                 },
-                code_chrome,
+                opts,
                 &mut lines,
             );
             lines.push(item.render(depth));
@@ -443,7 +466,7 @@ fn render_blocks_stateful(
         if code_block::can_start_indented_code(state.prev_block, state.saw_blank_line)
             && is_indented_code(line, min_indent)
         {
-            transition_block(state, PrevBlock::CodeBlock, code_chrome, &mut lines);
+            transition_block(state, PrevBlock::CodeBlock, opts, &mut lines);
             let block_index = state.next_code_block_index;
             state.next_code_block_index += 1;
             index = code_block::indented_code(
@@ -451,7 +474,7 @@ fn render_blocks_stateful(
                 index,
                 width,
                 block_index,
-                code_chrome,
+                opts.code_chrome,
                 min_indent,
                 &mut lines,
             );
@@ -459,15 +482,15 @@ fn render_blocks_stateful(
         }
         if let Some((level, body)) = heading(trimmed) {
             clear_list_context(state);
-            transition_block(state, PrevBlock::Heading, code_chrome, &mut lines);
+            transition_block(state, PrevBlock::Heading, opts, &mut lines);
             lines.push(heading_line(level, body));
             index += 1;
             continue;
         }
         if is_rule(trimmed) {
             clear_list_context(state);
-            transition_block(state, PrevBlock::Rule, code_chrome, &mut lines);
-            if expand_rules {
+            transition_block(state, PrevBlock::Rule, opts, &mut lines);
+            if opts.expand_rules {
                 let rule_width = width.unwrap_or(40).max(1);
                 lines.push(MdLine::plain(
                     0,
@@ -482,13 +505,13 @@ fn render_blocks_stateful(
         }
         if trimmed.trim_start().starts_with('|') {
             clear_list_context(state);
-            transition_block(state, PrevBlock::Table, code_chrome, &mut lines);
+            transition_block(state, PrevBlock::Table, opts, &mut lines);
             index = table::table(&source_lines, index, &mut lines, width);
             continue;
         }
         if trimmed.trim_start().starts_with('>') {
             clear_list_context(state);
-            transition_block(state, PrevBlock::Quote, code_chrome, &mut lines);
+            transition_block(state, PrevBlock::Quote, opts, &mut lines);
             lines.push(blockquote_line(trimmed));
             index += 1;
             continue;
@@ -497,7 +520,7 @@ fn render_blocks_stateful(
             let box_end = diagram::collect_box_frame_block(&source_lines, index);
             if box_end.saturating_sub(index) >= 2 {
                 clear_list_context(state);
-                transition_block(state, PrevBlock::Diagram, code_chrome, &mut lines);
+                transition_block(state, PrevBlock::Diagram, opts, &mut lines);
                 diagram::render_box_frame_block(&source_lines[index..box_end], &mut lines);
                 index = box_end;
                 continue;
@@ -522,7 +545,7 @@ fn render_blocks_stateful(
                 depth,
                 loose,
             },
-            code_chrome,
+            opts,
             &mut lines,
         );
         // 普通段落、纯文本流图/框图或图片行：列表续段保留流图相对树形缩进，闭合框线行直出原样文本。

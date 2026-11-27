@@ -636,7 +636,7 @@ impl Builder<'_> {
                             message_index,
                             step_index,
                         ) {
-                            markdown_render::render_wrapped(
+                            markdown_render::render_wrapped_spaced(
                                 &part.content,
                                 width.saturating_sub(super::thinking_body_indent(width)),
                             )

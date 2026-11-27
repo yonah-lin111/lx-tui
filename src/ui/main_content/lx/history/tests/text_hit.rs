@@ -790,6 +790,57 @@ fn folded_thinking_card_is_header_only() {
     );
 }
 
+#[test]
+fn expanded_thinking_inserts_block_spacing_and_blank_rows_are_not_clickable() {
+    let content = "First paragraph.\n\nSecond paragraph.\n- item a\n- item b\n```rust\nlet x = 1;\n```\nConclusion.";
+    let mut lx = lx_with(vec![message(
+        "assistant",
+        "complete",
+        vec![reasoning_part(content)],
+    )]);
+    lx.chat.toggle_reasoning(0, 0);
+
+    let area = Rect::new(0, 0, 80, 24);
+    let mut cache = cache();
+    let width = history_width(area, &lx, &mut cache);
+    let snapshot = cache.snapshot(width, &lx);
+    let card = snapshot
+        .cards
+        .iter()
+        .find(|card| matches!(card.kind, CardKind::Thinking { .. }))
+        .expect("expanded thinking card");
+    let CardCols::Text(ref row_cols) = card.card_cols else {
+        panic!("thinking card must use per-row text cols");
+    };
+    // 头部(1) + 正文(10行，含4个段/列表/代码间空行) = 11 行。
+    assert_eq!(row_cols.len(), 11, "row_cols={row_cols:?}");
+    // 行 0 头部、行 1 首段（含 └─）可命中；行 2 为段间空行，必须为 None 且点击不折叠。
+    assert!(row_cols[0].is_some());
+    assert!(row_cols[1].is_some());
+    assert_eq!(row_cols[2], None, "段间空行不登记点击列区间");
+    assert_eq!(
+        hit_at(area, &lx, &mut cache, card.card_start + 2, 6),
+        None,
+        "点击思考块内的空行不得误触折叠"
+    );
+    assert_eq!(
+        hit_at(area, &lx, &mut cache, card.card_start + 1, 2),
+        Some(CardTarget::Thinking {
+            message_index: 0,
+            step_index: 0,
+        }),
+        "首行 └─ 与首段文字保持可点击"
+    );
+    assert_eq!(
+        hit_at(area, &lx, &mut cache, card.card_start + 3, 6),
+        Some(CardTarget::Thinking {
+            message_index: 0,
+            step_index: 0,
+        }),
+        "空行后的第二段文字保持可点击"
+    );
+}
+
 fn shell_message(command: &str, output: &str) -> ChatMessageView {
     let mut message = message("user", "complete", Vec::new());
     message.kind = "user_shell".into();
