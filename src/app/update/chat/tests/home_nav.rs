@@ -1,0 +1,208 @@
+//! lx 欢迎页键盘与点击导航测试：`Tab` 一/二级焦点、`←`/`→` 切换、`Esc` 退回与伪首页守卫。
+
+use crate::app::actions::LxInput;
+use crate::app::state::{AiWebSite, LxEntry, RequestState};
+use crate::app::update::{apply_lx_input, select_ai_web_site_from_click, set_lx_entry};
+
+use super::ready_state;
+
+#[test]
+fn home_tab_does_not_switch_primary_entries_and_toggles_web_site_focus() {
+    let mut state = ready_state("");
+    let pane = state.active_tab().layout.focus();
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // Native / Hybrid / Automation 首页按 Tab 不再切换一级 Agent。
+    for entry in [LxEntry::Native, LxEntry::Hybrid, LxEntry::Automation] {
+        set_lx_entry(&mut state, pane, entry);
+        apply_lx_input(&mut state, LxInput::Tab);
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert_eq!(lx.entry, entry, "非 Web 首页按 Tab 不得切换一级入口");
+        assert!(!lx.ai_web_site_focus);
+    }
+
+    // 切到 Web 首页：默认一级态（ai_web_site_focus == false），按 Tab 切到二级站点行。
+    set_lx_entry(&mut state, pane, LxEntry::AiWeb);
+    assert!(!state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.ai_web_site,
+        AiWebSite::Deepseek
+    );
+
+    // 输入框非空时，Tab 不得切换到二级站点焦点（与 ←/→ 判空条件一致）。
+    apply_lx_input(&mut state, LxInput::Char('x'));
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert!(
+        !state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus,
+        "非空输入时按 Tab 不得进入二级焦点"
+    );
+    state.pane_mut_anywhere(pane).unwrap().lx.clear();
+
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert!(state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::AiWeb);
+
+    // 二级态下空输入框 ←/→ 循环切换 DeepSeek ↔ Gemini ↔ Grok，且保持二级态。
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.ai_web_site,
+        AiWebSite::Gemini
+    );
+    assert!(state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.ai_web_site,
+        AiWebSite::Grok
+    );
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.ai_web_site,
+        AiWebSite::Deepseek
+    );
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.ai_web_site,
+        AiWebSite::Grok
+    );
+
+    // 再按 Tab 回到一级态，此时 → 切回一级入口（Native）。
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert!(!state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // Esc 也能从二级态退回一级态；重复点击一级 Web 也退回一级态。
+    set_lx_entry(&mut state, pane, LxEntry::AiWeb);
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert!(state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    apply_lx_input(&mut state, LxInput::Escape);
+    assert!(!state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert!(state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    set_lx_entry(&mut state, pane, LxEntry::AiWeb);
+    assert!(!state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+
+    // 绑定会话离开首页（含首轮 /rewind 伪首页）后：Tab 与点击当前站点均不得锁死二级焦点。
+    let current_site = state.pane_anywhere(pane).unwrap().lx.ai_web_site;
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.session_id = Some("ai-web-ds-1".into());
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert!(!state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+    select_ai_web_site_from_click(&mut state, pane, current_site);
+    assert!(
+        !state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus,
+        "非真首页（已绑定 session_id）点击当前站点不得锁死二级焦点"
+    );
+}
+
+#[test]
+fn home_tab_does_not_switch_entry_while_mention_visible_or_request_busy() {
+    let mut state = ready_state("");
+    let pane = state.active_tab().layout.focus();
+
+    // 1. `@` 无匹配时 mention_visible() 为 true 而 mention_open() 为 false：Tab 不得切模式。
+    for ch in "@zz_no_match".chars() {
+        apply_lx_input(&mut state, LxInput::Char(ch));
+    }
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert!(lx.mention_visible());
+        assert!(!lx.mention_open());
+    }
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // 2. Committing 请求在途时，即使仍未绑定 session_id，Tab 也不得切模式。
+    state.pane_mut_anywhere(pane).unwrap().lx.clear();
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Committing {
+        generation: 1,
+        draft: "hi".into(),
+    };
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+}
+
+#[test]
+fn home_left_right_cycles_entries_only_when_input_empty_and_on_home() {
+    let mut state = ready_state("");
+    let pane = state.active_tab().layout.focus();
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // 首页空输入框按 → 正向循环切换 4 个入口。
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Hybrid);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.entry,
+        LxEntry::Automation
+    );
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::AiWeb);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // 首页空输入框按 ← 反向首尾循环切换。
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::AiWeb);
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.entry,
+        LxEntry::Automation
+    );
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Hybrid);
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+
+    // 输入任意字符后，←/→ 恢复为普通光标移动，不再切换 Agent。
+    apply_lx_input(&mut state, LxInput::Char('a'));
+    apply_lx_input(&mut state, LxInput::Char('b'));
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.cursor, 2);
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.cursor, 1);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.cursor, 2);
+
+    // 清空输入框后，若处于 Shell 模式或已离开首页或请求在途，←/→ 均不得切换。
+    state.pane_mut_anywhere(pane).unwrap().lx.clear();
+    apply_lx_input(&mut state, LxInput::Char('!'));
+    assert!(state.pane_anywhere(pane).unwrap().lx.shell_mode());
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    state.pane_mut_anywhere(pane).unwrap().lx.exit_shell();
+
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Committing {
+        generation: 1,
+        draft: "hi".into(),
+    };
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Idle;
+
+    state
+        .pane_mut_anywhere(pane)
+        .unwrap()
+        .lx
+        .chat
+        .pending_shells
+        .push(crate::app::state::PendingShell {
+            generation: 1,
+            revision: 0,
+            command: "sleep 1".into(),
+            session: None,
+        });
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+    state
+        .pane_mut_anywhere(pane)
+        .unwrap()
+        .lx
+        .chat
+        .pending_shells
+        .clear();
+
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.session_id = Some("sess-bound".into());
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
+}

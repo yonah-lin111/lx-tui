@@ -389,6 +389,39 @@ fn ai_web_entry_replaces_inventory_with_three_sites_and_brand_gradients() {
 }
 
 #[test]
+fn short_pane_web_home_never_loses_both_underlines() {
+    for (width, height) in [(80u16, 15u16), (80, 14), (80, 12), (24, 27)] {
+        let area = Rect::new(0, 0, width, height);
+        let mut lx = Lx::new();
+        lx.entry = LxEntry::AiWeb;
+        lx.ai_web_site_focus = true;
+        let lay = layout(area, &lx);
+        let mut buf = Buffer::empty(area);
+        let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+        let Some((_, web_rect)) = lay
+            .entries
+            .iter()
+            .find(|(entry, _)| *entry == LxEntry::AiWeb)
+            .copied()
+        else {
+            continue;
+        };
+        let web_has_underline = buf[(web_rect.x, web_rect.y + 1)].symbol() == "─";
+        let sub_has_underline = lay.inventory.is_some_and(|inv| {
+            inv.height > 1
+                && brand::place_ai_web_sites(inv)
+                    .into_iter()
+                    .find(|(site, _)| *site == AiWebSite::Deepseek)
+                    .is_some_and(|(_, r)| buf[(r.x, r.y + 1)].symbol() == "─")
+        });
+        assert!(
+            web_has_underline ^ sub_has_underline,
+            "{width}x{height} 必须且仅有一处下划线 (web={web_has_underline}, sub={sub_has_underline})"
+        );
+    }
+}
+
+#[test]
 fn narrow_ai_web_site_row_keeps_three_sites_visible_and_hittable() {
     // 窄窗格把站点间隔降为 1：8 列即可放下 3 个 2 字符标签。
     for width in [8, 9, 10, 12, 16] {

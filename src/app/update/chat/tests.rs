@@ -9,6 +9,7 @@ mod detail_commands;
 mod detail_history;
 mod fork;
 mod history;
+mod home_nav;
 mod hybrid;
 mod model_switch;
 mod permission;

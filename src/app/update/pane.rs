@@ -17,7 +17,10 @@ mod task_page;
 
 #[cfg(test)]
 pub use super::chat::accept_slash_command;
-pub use entry::{set_ai_web_site, set_lx_entry, set_openclaw_agent, set_openclaw_target};
+pub use entry::{
+    select_ai_web_site_from_click, set_ai_web_site, set_lx_entry, set_openclaw_agent,
+    set_openclaw_target,
+};
 pub(crate) use external_model::drain_pending_external_model;
 use history::lx_history_route;
 pub(crate) use history::{LxHistoryRoute, edits_text, history_route_for};
@@ -586,10 +589,7 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             if lx.clear_preview_selection() || lx.clear_expanded_pastes() {
                 return;
             }
-            if lx.is_home()
-                && lx.entry == super::super::state::LxEntry::AiWeb
-                && lx.ai_web_site_focus
-            {
+            if lx.entry == super::super::state::LxEntry::AiWeb && lx.ai_web_site_focus {
                 lx.ai_web_site_focus = false;
                 return;
             }
@@ -646,6 +646,7 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         LxInput::Tab => {
             let home_nav_ready = !panel_open
                 && lx.is_home()
+                && lx.input.is_empty()
                 && !lx.shell_mode()
                 && !lx.mention_visible()
                 && !lx.refer_active()

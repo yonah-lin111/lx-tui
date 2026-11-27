@@ -419,7 +419,10 @@ fn build_with_paste_items(
         );
     }
 
-    let web_sub_focus = lx.entry == LxEntry::AiWeb && lx.ai_web_site_focus;
+    let can_sub_underline = lay
+        .inventory
+        .is_some_and(|rect| rect.height > brand::UNDERLINE_ROWS);
+    let web_sub_focus = lx.entry == LxEntry::AiWeb && lx.ai_web_site_focus && can_sub_underline;
     brand::draw_entries(
         &mut grid,
         lx.entry,

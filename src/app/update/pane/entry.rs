@@ -272,3 +272,24 @@ pub fn set_ai_web_site(state: &mut AppState, id: PaneId, site: crate::app::state
     super::super::chat::refresh_lx_status(state, id);
     super::super::workspace::mark_pane_layout_dirty(state, id);
 }
+
+/// 鼠标点击 Web 二级站点：始终收起残留 `/` 面板、切换目标站点，并仅在真首页态进入二级下划线焦点。
+///
+/// 首轮 `/rewind` 后处于“无消息但已绑定云端 session_id”的编辑态（`is_home() == false`），
+/// 此时禁止进入二级焦点，避免键盘 `Tab`/`←`/`→` 无法切站而锁死焦点状态。
+pub fn select_ai_web_site_from_click(
+    state: &mut AppState,
+    id: PaneId,
+    site: crate::app::state::AiWebSite,
+) {
+    if let Some(pane) = state.pane_mut_anywhere(id) {
+        pane.lx.slash = None;
+    }
+    set_ai_web_site(state, id, site);
+    if let Some(pane) = state.pane_mut_anywhere(id)
+        && pane.lx.entry == crate::app::state::LxEntry::AiWeb
+        && pane.lx.is_home()
+    {
+        pane.lx.ai_web_site_focus = true;
+    }
+}

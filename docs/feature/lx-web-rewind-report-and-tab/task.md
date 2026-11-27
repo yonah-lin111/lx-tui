@@ -1,6 +1,6 @@
 # 任务清单：Web DeepSeek 暂停 Rewind 修复、Web `/report` 与欢迎页 Tab 二级切换 (`task.md`)
 
-- **状态**：**T1–T11 已完成；2026-11-27 完成代码 Review（见 [`review.md`](review.md)），正在执行 T12（P0–P3 全部 18 项修复与回归测试）**
+- **状态**：**T1–T12 已全部完成（含 [`review.md`](review.md) 全部 18 项 P0–P3 修复与回归测试），通过 `cargo fmt` / `cargo clippy --all-targets -- -D warnings` / `cargo test`，待用户确认合并与实机 `cargo run` 验收**
 - **设计文档**：[`design.md`](design.md)
 - **数据库**：**无迁移**（纯内存会话与纯内存报告）
 - **文件行数约束**：所有修改后的生产文件必须 `< 1000` 行（详见 `design.md` §7）
