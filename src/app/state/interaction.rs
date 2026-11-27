@@ -171,3 +171,11 @@ pub struct PendingPromptTitle {
     pub block_start_line: usize,
     pub original_title: Option<String>,
 }
+
+/// 右侧 Prompt 标题编辑同步到左侧绑定 Agents 的防抖计划。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentTitleSyncPending {
+    pub workspace: usize,
+    pub prompt: super::AgentPromptRef,
+    pub due_at: Instant,
+}

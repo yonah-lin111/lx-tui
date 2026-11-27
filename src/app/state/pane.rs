@@ -57,9 +57,10 @@ pub struct AgentPromptRef {
     pub page_id: PromptPageId,
 }
 
-/// 侧栏 Agents 第二行标题：只来自 Recent 页选择或自定义输入。
+/// 侧栏 Agents 第二行标题：只来自 Recent 页绑定或自定义输入。
 ///
-/// `text` 是选中时的显示快照；绑定页后续改名不自动跟随。
+/// 绑定到已保存 Prompt 页时，右侧编辑区更新标题后经 300ms 防抖自动同步，
+/// 切页、保存、`/title` 回填或树重载时立即刷新。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentTitleOverride {
     pub text: String,

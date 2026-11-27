@@ -210,6 +210,10 @@ function createSelect(host, config) {
     setDisabled: (disabled) => {
       button.disabled = !!disabled;
       if (disabled && opened) { close(); }
+    },
+    setAriaLabel: (text) => {
+      if (text) { button.setAttribute('aria-label', text); }
+      else { button.removeAttribute('aria-label'); }
     }
   };
   host._selectMenu = menu;
@@ -240,12 +244,32 @@ document.addEventListener('keydown', (evt) => {
   }
 });
 
+// 延迟委托给 i18n.js（web.js 先于 i18n.js 加载，运行时由 bootWeb 保证顺序）。
+function webTranslate(text) {
+  return typeof t === 'function' ? t(text) : (text === null || text === undefined ? '' : String(text));
+}
+
+function webTranslateFormat(template, vars) {
+  if (typeof tf === 'function') { return tf(template, vars); }
+  let out = webTranslate(template);
+  if (!vars) { return out; }
+  for (const key of Object.keys(vars)) {
+    const val = vars[key] === null || vars[key] === undefined ? '' : String(vars[key]);
+    out = out.split('{' + key + '}').join(val);
+  }
+  return out;
+}
+
 // ===== 主题切换：顶部 select 修改外观并持久化到 settings.json =====
 // 服务端已在首屏按持久化值注入 <html data-theme>，这里只负责后续切换与跨浏览器同步。
 const WEB_THEME_OPTIONS = [
   {value: 'default', label: 'Theme: Default'},
   {value: 'glass', label: 'Theme: Glass'}
 ];
+
+function webThemeOptions() {
+  return WEB_THEME_OPTIONS.map((opt) => ({value: opt.value, label: webTranslate(opt.label)}));
+}
 let webThemeSelect = null;
 let webThemeCurrent = document.documentElement.dataset.theme === 'glass' ? 'glass' : 'default';
 let webThemeTouched = false;
@@ -312,9 +336,9 @@ function initWebTheme() {
   const host = document.getElementById('web-theme-select');
   if (!host) { return; }
   webThemeSelect = createSelect(host, {
-    ariaLabel: 'Theme',
+    ariaLabel: webTranslate('Theme'),
     value: webThemeCurrent,
-    options: WEB_THEME_OPTIONS,
+    options: webThemeOptions(),
     menuClass: 'web-theme-menu',
     onChange: (value) => {
       const seq = ++webThemeSaveSeq;
@@ -327,7 +351,7 @@ function initWebTheme() {
           // 已有更新的选择在排队时不要回滚，交给最后一次保存决定最终状态。
           if (seq !== webThemeSaveSeq) { return; }
           applyWebTheme(webThemePersisted);
-          showToast('Failed to save theme: ' + error.message, 'error');
+          showToast(webTranslateFormat('Failed to save theme: {msg}', {msg: error.message}), 'error');
         });
     }
   });
@@ -348,7 +372,34 @@ const VIEW_TITLES = {
   usage: 'lx-tui · Usage',
   todo: 'lx-tui · Todo'
 };
+const VIEW_TAB_LABELS = {
+  home: 'Home',
+  settings: 'Settings',
+  usage: 'Usage',
+  todo: 'Todo'
+};
 const VIEW_CSS = { home: 'css-home', settings: 'css-settings', usage: 'css-usage', todo: 'css-todo' };
+
+function refreshWebShellLabels() {
+  if (typeof webLangSelect !== 'undefined' && webLangSelect && typeof webLangSelect.setAriaLabel === 'function') {
+    webLangSelect.setAriaLabel(webTranslate('Language'));
+  }
+  if (webThemeSelect) {
+    if (typeof webThemeSelect.setAriaLabel === 'function') {
+      webThemeSelect.setAriaLabel(webTranslate('Theme'));
+    }
+    webThemeSelect.setOptions(webThemeOptions(), webThemeCurrent);
+  }
+  const activeView = VIEWS.find((name) => {
+    const section = viewSection(name);
+    return section && section.classList.contains('active');
+  }) || viewFromLocation();
+  document.title = webTranslate(VIEW_TITLES[activeView] || VIEW_TITLES.home);
+  const labelNode = document.getElementById('page-loading-label');
+  if (labelNode) {
+    labelNode.textContent = webTranslate(pageLoadingState.labelKey || 'Loading…');
+  }
+}
 
 // ===== 分段指示块：顶栏、视图内小 tab、侧栏、列表与下拉菜单共用选中态滑动逻辑 =====
 // 顶栏的 pill 已在 HTML 中；其余分组在启动时注入 .seg-pill，只锁定当前选中项，不随 hover/focus 漂移。
@@ -507,10 +558,11 @@ function settleViewTransitions() {
 }
 
 // ===== 全局加载遮罩：只盖内容区，顶部导航始终可点 =====
-const pageLoadingState = { seq: 0, startedAt: 0, hideTimer: null };
+const pageLoadingState = { seq: 0, startedAt: 0, hideTimer: null, labelKey: 'Loading…' };
 
 function resetPageLoading() {
   pageLoadingState.seq += 1;
+  pageLoadingState.labelKey = 'Loading…';
   if (pageLoadingState.hideTimer) {
     clearTimeout(pageLoadingState.hideTimer);
     pageLoadingState.hideTimer = null;
@@ -529,8 +581,9 @@ function showPageLoading(label) {
     clearTimeout(pageLoadingState.hideTimer);
     pageLoadingState.hideTimer = null;
   }
+  pageLoadingState.labelKey = label || 'Loading…';
   const labelNode = document.getElementById('page-loading-label');
-  if (labelNode) { labelNode.textContent = label || 'Loading…'; }
+  if (labelNode) { labelNode.textContent = webTranslate(pageLoadingState.labelKey); }
   node.classList.remove('hidden', 'leaving');
   pageLoadingState.seq += 1;
   pageLoadingState.startedAt = Date.now();
@@ -644,7 +697,7 @@ function showView(view) {
       initOnce('home', 'Loading overview…', window.initHomeView);
     }
   }
-  document.title = VIEW_TITLES[view];
+  document.title = webTranslate(VIEW_TITLES[view] || VIEW_TITLES.home);
 }
 
 // 首次进入才初始化；失败后允许下次重试，避免一次异常把视图永久卡死。
@@ -659,7 +712,13 @@ function initOnce(key, label, fn) {
     result = fn();
   } catch (error) {
     window.__webInit[key] = 'failed';
-    showToast('Failed to initialise ' + key, 'error');
+    showToast(
+      webTranslateFormat('Failed to initialise {view}: {msg}', {
+        view: webTranslate(VIEW_TAB_LABELS[key] || key),
+        msg: (error && error.message) || String(error || 'error')
+      }),
+      'error'
+    );
     return;
   }
   if (result && typeof result.then === 'function') {
@@ -676,6 +735,7 @@ function initOnce(key, label, fn) {
 function bootWeb() {
   const initial = viewFromLocation();
   initSegmentPills();
+  if (typeof initWebLang === 'function') { initWebLang(); }
   initWebTheme();
   const path = location.pathname.replace(/\/+$/, '') || '/';
   // 旧地址统一重写为 /?token=...#/<view>，之后切换只改 hash。

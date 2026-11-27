@@ -149,15 +149,15 @@ function createActionBar(hostId, controller) {
   const host = document.getElementById(hostId);
   const status = domEl('span', 'action-status');
   const dot = domEl('span', 'status-dot clean');
-  const text = domEl('span', null, 'Saved');
+  const text = domEl('span', null, t('Saved'));
   const spinner = domEl('span', 'status-spinner');
   spinner.setAttribute('aria-hidden', 'true');
   status.appendChild(dot);
   status.appendChild(text);
   status.appendChild(spinner);
-  const reset = domEl('button', 'ghost', 'Reset');
+  const reset = domEl('button', 'ghost', t('Reset'));
   reset.type = 'button';
-  const save = domEl('button', 'primary', 'Save');
+  const save = domEl('button', 'primary', t('Save'));
   save.type = 'button';
   host.appendChild(status);
   host.appendChild(reset);
@@ -172,7 +172,9 @@ function createActionBar(hostId, controller) {
         : anyDirty ? ['dirty', 'Unsaved changes'] : ['clean', 'Saved'];
     dot.className = 'status-dot ' + (saving ? (anyDirty ? 'dirty' : 'clean') : state[0]);
     spinner.classList.toggle('on', saving);
-    if (state[1] !== null) { text.textContent = state[1]; }
+    if (state[1] !== null) { text.textContent = t(state[1]); }
+    reset.textContent = t('Reset');
+    save.textContent = t('Save');
     save.disabled = settingsSaving || !anyDirty;
     reset.disabled = settingsSaving || !dirty;
   };
@@ -185,7 +187,7 @@ function createActionBar(hostId, controller) {
     controller.reset();
     settingsFailed = false;
     refreshActionBars();
-    showToast('Reset to last saved state', 'info');
+    showToast(t('Reset to last saved state'), 'info');
   };
   refresh();
   return {
@@ -231,8 +233,12 @@ document.addEventListener('change', refreshActionBars);
 // ===== General view =====
 
 const CONFIG_KEYS = ['sidebar_width','sidebar_min_width','sidebar_max_width','min_width','min_height','min_pane_width','min_pane_height','paste_line_threshold'];
+const CONFIG_FIELD_LABELS = {sidebar_width: 'Sidebar width', sidebar_min_width: 'Sidebar min width', sidebar_max_width: 'Sidebar max width', min_width: 'Min screen width', min_height: 'Min screen height', min_pane_width: 'Min pane width', min_pane_height: 'Min pane height', paste_line_threshold: 'Paste panel line threshold'};
 const WEB_SEARCH_KEYS = ['web_search_exa_api_key', 'web_search_tavily_api_key'];
+const REVEAL_TARGETS = [['web_search_exa_api_key', 'exa-key-reveal'], ['web_search_tavily_api_key', 'tavily-key-reveal'], ['prov-api-key', 'prov-key-reveal']];
 let generalBaseline = null;
+let generalLoadError = null;
+let commandsLoadError = null;
 let currentLogPath = '';
 let logLevelSelect = null;
 const LOG_LEVELS = ['trace','debug','info','warn','error','off'];
@@ -285,7 +291,8 @@ async function saveGeneral() {
       !Number.isFinite(num) ||
       (key === 'paste_line_threshold' && (num < 1 || num > 99))
     ) {
-      const message = 'Invalid ' + key.replace(/_/g, ' ') + ': expected an integer';
+      const field = t(CONFIG_FIELD_LABELS[key] || key.replace(/_/g, ' '));
+      const message = tf('Invalid {field}: expected an integer', {field});
       showToast(message, 'error');
       throw new Error(message);
     }
@@ -303,7 +310,7 @@ async function saveGeneral() {
   };
   try {
     await api('/api/config', {method: 'PUT', body: JSON.stringify({config, web_search})});
-    showToast('Settings saved', 'ok');
+    showToast(t('Settings saved'), 'ok');
     await loadGeneral();
   } catch (error) {
     showToast(error.message, 'error');
@@ -313,6 +320,7 @@ async function saveGeneral() {
 
 function applyGeneralData(data) {
   resetWebSearchReveals();
+  generalLoadError = null;
   const cfg = (data && data.config) || {};
   for (const key of CONFIG_KEYS) { document.getElementById(key).value = cfg[key]; }
   applyPasteGeneralData(data);
@@ -329,24 +337,24 @@ function applyGeneralData(data) {
   document.getElementById('web_search_exa_api_key').value = webSearch.exa_api_key || '';
   document.getElementById('web_search_tavily_api_key').value = webSearch.tavily_api_key || '';
   generalBaseline = generalValues();
-  document.getElementById('general-status').textContent = 'Settings loaded';
+  document.getElementById('general-status').textContent = t('Settings loaded');
   document.getElementById('general-status').className = 'status ok';
 }
 
 async function copyLogPath() {
-  if (!currentLogPath) { showToast('Log path unavailable', 'error'); return; }
+  if (!currentLogPath) { showToast(t('Log path unavailable'), 'error'); return; }
   try {
     await navigator.clipboard.writeText(currentLogPath);
-    showToast('Log path copied', 'ok');
+    showToast(t('Log path copied'), 'ok');
   } catch (error) {
-    showToast('Copy failed: ' + error.message, 'error');
+    showToast(tf('Copy failed: {msg}', {msg: error.message}), 'error');
   }
 }
 
 async function openLogFolder() {
   try {
     await api('/api/logs/open', {method: 'POST', body: '{}'});
-    showToast('Log folder opened', 'ok');
+    showToast(t('Log folder opened'), 'ok');
   } catch (error) {
     showToast(error.message, 'error');
   }
@@ -362,25 +370,28 @@ function bindPasswordReveal(inputId, buttonId) {
     input.type = show ? 'text' : 'password';
     button.classList.toggle('revealed', show);
     button.setAttribute('aria-pressed', show ? 'true' : 'false');
-    button.setAttribute('aria-label', show ? 'Hide API key' : 'Show API key');
+    button.setAttribute('aria-label', t(show ? 'Hide API key' : 'Show API key'));
     input.focus();
   });
 }
 // 收起明文：数据重填、Reset 与切换 Tab 时强制回到 password，避免明文残留。
 function resetWebSearchReveals() {
-  for (const [inputId, buttonId] of [
-    ['web_search_exa_api_key', 'exa-key-reveal'],
-    ['web_search_tavily_api_key', 'tavily-key-reveal'],
-    ['prov-api-key', 'prov-key-reveal']
-  ]) {
+  for (const [inputId, buttonId] of REVEAL_TARGETS) {
     const input = document.getElementById(inputId);
     const button = document.getElementById(buttonId);
     if (input) { input.type = 'password'; }
     if (button) {
       button.classList.remove('revealed');
       button.setAttribute('aria-pressed', 'false');
-      button.setAttribute('aria-label', 'Show API key');
+      button.setAttribute('aria-label', t('Show API key'));
     }
+  }
+}
+function refreshRevealAriaLabels() {
+  for (const [inputId, buttonId] of REVEAL_TARGETS) {
+    const input = document.getElementById(inputId);
+    const button = document.getElementById(buttonId);
+    if (button) { button.setAttribute('aria-label', t(input && input.type === 'text' ? 'Hide API key' : 'Show API key')); }
   }
 }
 bindPasswordReveal('web_search_exa_api_key', 'exa-key-reveal');
@@ -390,21 +401,26 @@ function loadGeneral() {
     applyGeneralData(data);
     refreshActionBars();
   }).catch((error) => {
-    document.getElementById('general-status').textContent = 'Failed to load: ' + error.message;
+    generalLoadError = error.message;
+    document.getElementById('general-status').textContent = tf('Failed to load: {msg}', {msg: error.message});
     document.getElementById('general-status').className = 'status error';
   });
 }
 function loadState() {
   return api('/api/state').then((data) => {
     state = data;
+    commandsLoadError = null;
     applyGeneralData(data);
     syncCommandBaselines(data.commands || [], true);
     renderCommands();
   }).catch((error) => {
+    generalLoadError = error.message;
+    commandsLoadError = error.message;
     renderCommands();
-    document.getElementById('general-status').textContent = 'Failed to load: ' + error.message;
+    const errText = tf('Failed to load: {msg}', {msg: error.message});
+    document.getElementById('general-status').textContent = errText;
     document.getElementById('general-status').className = 'status error';
-    document.getElementById('commands-status').textContent = 'Failed to load: ' + error.message;
+    document.getElementById('commands-status').textContent = errText;
     document.getElementById('commands-status').className = 'status error';
   });
 }
@@ -465,7 +481,7 @@ function syncCommandBaselines(commands, discardDrafts) {
       document.getElementById('editor-empty').classList.remove('hidden');
     } else if (discardDrafts || !commandDrafts.has(selectedCommandKey)) {
       applyEditorValues(commandBaselines.get(selectedCommandKey));
-      document.getElementById('editor-legend').textContent = 'Edit ' + selected.name;
+      document.getElementById('editor-legend').textContent = tf('Edit {name}', {name: selected.name});
     }
   } else if (draft && discardDrafts) {
     draft = false;
@@ -480,73 +496,61 @@ function initLoggingSelect() {
   const host = document.getElementById('log-level-host');
   if (!host) { return; }
   logLevelSelect = createSelect(host, {
-    ariaLabel: 'Log level',
+    ariaLabel: t('Log level'),
     value: 'info',
     options: LOG_LEVELS.map((level) => ({value: level, label: level})),
   });
 }
 
+function commandSelectSpecs() {
+  const kindOpts = [{value: 'agentMD', label: t('Markdown insertion')}, {value: 'agentBlock', label: t('Template block')}];
+  return {
+    filter: {ariaLabel: t('Command type filter'), options: [{value: 'all', label: t('All')}].concat(kindOpts)},
+    scope: {ariaLabel: t('Command scope'), options: [{value: 'user', label: t('User')}]},
+    kind: {ariaLabel: t('Command type'), options: kindOpts},
+    mdScope: {ariaLabel: t('Command visibility'), options: [{value: 'global', label: t('Global (everywhere)')}, {value: 'template', label: t('Inside blocks (&&& / +++)')}]},
+    blockType: {ariaLabel: t('Block type'), options: [{value: 'template', label: t('Task block (&&&)')}, {value: 'supple', label: t('Supplement block (+++)')}]}
+  };
+}
+
 function initCommandSelects() {
-  commandSelects.filter = createSelect(document.getElementById('cmd-filter-select'), {
-    ariaLabel: 'Command type filter',
-    value: 'all',
-    options: [
-      {value: 'all', label: 'All'},
-      {value: 'agentMD', label: 'Markdown insertion'},
-      {value: 'agentBlock', label: 'Template block'}
-    ],
-    onChange: () => renderCommands()
-  });
-  commandSelects.scope = createSelect(document.getElementById('cmd-scope-select'), {
-    ariaLabel: 'Command scope',
-    value: 'user',
-    options: [{value: 'user', label: 'User'}]
-  });
-  commandSelects.kind = createSelect(document.getElementById('cmd-kind-select'), {
-    ariaLabel: 'Command type',
+  const specs = commandSelectSpecs();
+  commandSelects.filter = createSelect(document.getElementById('cmd-filter-select'), Object.assign({value: 'all', onChange: () => renderCommands()}, specs.filter));
+  commandSelects.scope = createSelect(document.getElementById('cmd-scope-select'), Object.assign({value: 'user'}, specs.scope));
+  commandSelects.kind = createSelect(document.getElementById('cmd-kind-select'), Object.assign({
     value: 'agentMD',
-    options: [
-      {value: 'agentMD', label: 'Markdown insertion'},
-      {value: 'agentBlock', label: 'Template block'}
-    ],
     onChange: (kind) => {
-      if (kind === 'agentBlock') {
-        commandSelects.mdScope.setValue('template');
-      }
+      if (kind === 'agentBlock') { commandSelects.mdScope.setValue('template'); }
       commandSelects.mdScope.setDisabled(kind === 'agentBlock');
     }
-  });
-  commandSelects.mdScope = createSelect(document.getElementById('cmd-md-scope-select'), {
-    ariaLabel: 'Command visibility',
-    value: 'global',
-    options: [
-      {value: 'global', label: 'Global (everywhere)'},
-      {value: 'template', label: 'Inside blocks (&&& / +++)'}
-    ]
-  });
-  commandSelects.blockType = createSelect(document.getElementById('cmd-block-type-select'), {
-    ariaLabel: 'Block type',
-    value: 'template',
-    options: [
-      {value: 'template', label: 'Task block (&&&)'},
-      {value: 'supple', label: 'Supplement block (+++)'}
-    ]
-  });
+  }, specs.kind));
+  commandSelects.mdScope = createSelect(document.getElementById('cmd-md-scope-select'), Object.assign({value: 'global'}, specs.mdScope));
+  commandSelects.blockType = createSelect(document.getElementById('cmd-block-type-select'), Object.assign({value: 'template'}, specs.blockType));
+}
+
+function refreshCommandSelects() {
+  for (const [key, spec] of Object.entries(commandSelectSpecs())) {
+    const sel = commandSelects[key];
+    if (!sel) { continue; }
+    sel.setAriaLabel(spec.ariaLabel);
+    sel.setOptions(spec.options, sel.value());
+  }
 }
 
 function renderCommands() {
+  if (!state) { return; }
   syncCommandEditorToDraft();
   const list = document.getElementById('command-list');
   clearSegmentList(list);
   const filter = commandSelects.filter.value();
   const all = (state && state.commands) || [];
   const commands = all.filter((command) => filter === 'all' || command.kind === filter);
-  document.getElementById('commands-status').textContent = all.length + ' command(s)';
+  document.getElementById('commands-status').textContent = tf('{count} command(s)', {count: all.length});
   document.getElementById('commands-status').className = 'status';
   document.getElementById('editor-empty-text').textContent =
-    all.length === 0 ? 'No custom commands yet.' : 'Select a command to edit.';
+    t(all.length === 0 ? 'No custom commands yet.' : 'Select a command to edit.');
   if (commands.length === 0) {
-    list.appendChild(domEl('p', 'nav-empty', all.length === 0 ? 'No custom commands yet.' : 'No commands match this filter.'));
+    list.appendChild(domEl('p', 'nav-empty', t(all.length === 0 ? 'No custom commands yet.' : 'No commands match this filter.')));
   }
   for (const command of commands) {
     const key = commandKey(command);
@@ -559,7 +563,9 @@ function renderCommands() {
     if (isSelected) { row.setAttribute('aria-current', 'true'); }
     const slash = domEl('span', 'nav-slash', '/');
     const name = domEl('span', 'nav-name', command.name);
-    const tag = domEl('span', 'tag', (command.scope === 'project' ? 'Project' : 'User') + ' · ' + (KIND_LABELS[command.kind] || command.kind));
+    const scopeLabel = t(command.scope === 'project' ? 'Project' : 'User');
+    const kindLabel = t(KIND_LABELS[command.kind] || command.kind);
+    const tag = domEl('span', 'tag', scopeLabel + ' · ' + kindLabel);
     row.appendChild(slash);
     row.appendChild(name);
     row.appendChild(tag);
@@ -693,7 +699,7 @@ function showEditor(command, originalName) {
   document.getElementById('editor-empty').classList.add('hidden');
   document.getElementById('editor').classList.remove('hidden');
   const titleName = originalName !== undefined ? originalName : command.name;
-  document.getElementById('editor-legend').textContent = titleName ? ('Edit ' + titleName) : 'New command';
+  document.getElementById('editor-legend').textContent = titleName ? tf('Edit {name}', {name: titleName}) : t('New command');
   const remove = document.querySelector('#editor .danger');
   if (remove) { remove.disabled = !!draft; }
   const values = normalizeCommandValues(command);
@@ -719,11 +725,22 @@ function reloadCommands(discardDrafts) {
   return api('/api/commands').then((commands) => {
     if (!state) { state = {}; }
     state.commands = commands;
+    commandsLoadError = null;
     syncCommandBaselines(commands || [], !!discardDrafts);
     renderCommands();
   }).catch((error) => {
     showToast(error.message, 'error');
   });
+}
+
+function commandPayload(values) {
+  return {
+    description: values.description,
+    md_scope: values.kind === 'agentBlock' ? 'template' : values.md_scope,
+    block_type: values.block_type,
+    title: values.title,
+    body: values.body
+  };
 }
 
 async function saveCommand() {
@@ -739,20 +756,14 @@ async function saveCommand() {
       const name = values.name.trim();
       if (!name) {
         selectCommandByKey(key);
-        throw new Error('Command name is required');
+        throw new Error(t('Command name is required'));
       }
       const nextKey = commandKey({kind: values.kind, name});
       if (nextKey !== key && commandBaselines.has(nextKey)) {
         selectCommandByKey(key);
-        throw new Error('Command "' + name + '" already exists');
+        throw new Error(tf('Command "{name}" already exists', {name}));
       }
-      const payload = {
-        description: values.description,
-        md_scope: values.kind === 'agentBlock' ? 'template' : values.md_scope,
-        block_type: values.block_type,
-        title: values.title,
-        body: values.body
-      };
+      const payload = commandPayload(values);
       try {
         // 已存在的命令改名：先 rename（失败即中止，不动内容），再 PUT 新路径。
         if (base.kind === values.kind && name !== base.name) {
@@ -781,7 +792,7 @@ async function saveCommand() {
       if (selectedCommandKey === key) {
         selectedCommandKey = nextKey;
         selected = savedItem;
-        document.getElementById('editor-legend').textContent = 'Edit ' + name;
+        document.getElementById('editor-legend').textContent = tf('Edit {name}', {name});
       }
     }
 
@@ -790,24 +801,17 @@ async function saveCommand() {
       const name = values.name.trim();
       if (!name) {
         newCommand();
-        throw new Error('Command name is required');
+        throw new Error(t('Command name is required'));
       }
       const createdKey = commandKey({kind: values.kind, name});
       if (commandBaselines.has(createdKey)) {
         newCommand();
-        throw new Error('Command "' + name + '" already exists');
+        throw new Error(tf('Command "{name}" already exists', {name}));
       }
-      const payload = {
-        description: values.description,
-        md_scope: values.kind === 'agentBlock' ? 'template' : values.md_scope,
-        block_type: values.block_type,
-        title: values.title,
-        body: values.body
-      };
       try {
         await api('/api/commands/user/' + encodeURIComponent(values.kind) + '/' + encodeURIComponent(name), {
           method: 'PUT',
-          body: JSON.stringify(payload)
+          body: JSON.stringify(commandPayload(values))
         });
       } catch (err) {
         newCommand();
@@ -824,7 +828,7 @@ async function saveCommand() {
       }
     }
 
-    showToast('Saved', 'ok');
+    showToast(t('Saved'), 'ok');
     await reloadCommands(false);
   } catch (error) {
     await reloadCommands(false);
@@ -846,11 +850,40 @@ function deleteCommand() {
       commandBaselines.delete(deletingKey);
     }
     hideEditor();
-    showToast('Deleted', 'ok');
+    showToast(t('Deleted'), 'ok');
     reloadCommands(false);
   }).catch((error) => {
     showToast(error.message, 'error');
   });
+}
+
+let settingsLangRegistered = false;
+function refreshSettingsI18n() {
+  if (logLevelSelect) { logLevelSelect.setAriaLabel(t('Log level')); }
+  const generalStatus = document.getElementById('general-status');
+  if (generalStatus) {
+    generalStatus.textContent = generalLoadError !== null
+      ? tf('Failed to load: {msg}', {msg: generalLoadError})
+      : (generalBaseline !== null ? t('Settings loaded') : t('Loading…'));
+  }
+  refreshRevealAriaLabels();
+  refreshCommandSelects();
+  renderCommands();
+  if (!state) {
+    const cmdStatus = document.getElementById('commands-status');
+    if (cmdStatus) {
+      cmdStatus.textContent = commandsLoadError !== null ? tf('Failed to load: {msg}', {msg: commandsLoadError}) : t('Loading…');
+    }
+  }
+  const editorEl = document.getElementById('editor');
+  if (editorEl && !editorEl.classList.contains('hidden')) {
+    document.getElementById('editor-legend').textContent =
+      draft ? t('New command') : (selected ? tf('Edit {name}', {name: selected.name}) : t('Edit command'));
+  }
+  if (typeof renderPasteItems === 'function') { renderPasteItems(); }
+  if (typeof renderTodoTypes === 'function') { renderTodoTypes(); }
+  if (typeof refreshModelI18n === 'function') { refreshModelI18n(); }
+  refreshActionBars();
 }
 
 function initSettingsView() {
@@ -928,5 +961,10 @@ function initSettingsView() {
   initCommandSelects();
   if (typeof initTodoTypes === 'function') { initTodoTypes(); }
   syncSideGroupState('right-panel');
+  if (!settingsLangRegistered && typeof onWebLangChange === 'function') {
+    settingsLangRegistered = true;
+    onWebLangChange(refreshSettingsI18n);
+  }
+  refreshSettingsI18n();
   return loadState();
 }

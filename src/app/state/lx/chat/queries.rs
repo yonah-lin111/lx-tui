@@ -56,6 +56,16 @@ pub struct SummaryGroupSpan {
     pub expanded: bool,
 }
 
+/// 仅含空白字符的助手正文块（`markdown_render` 渲染占 0 行）：
+/// 这类不可见步骤既不展示也不应打断摘要折叠组。
+fn is_invisible_text_step(step: &AssistantStepView) -> bool {
+    matches!(
+        step,
+        AssistantStepView::Part { part, .. }
+            if part.kind == PartKind::Text && part.content.trim().is_empty()
+    )
+}
+
 fn find_summary_anchor_step(message: &ChatMessageView, anchor_key: &str) -> Option<usize> {
     if message.role == "user" {
         return None;
@@ -106,11 +116,18 @@ impl LxChat {
             }
             AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
                 let mut probe = start;
-                while let Some(AssistantStepView::Part { part, .. }) = steps.get(probe) {
-                    if part.kind != PartKind::Reasoning {
-                        break;
+                while let Some(step) = steps.get(probe) {
+                    match step {
+                        AssistantStepView::Part { part, .. }
+                            if part.kind == PartKind::Reasoning =>
+                        {
+                            probe += 1;
+                        }
+                        _ if is_invisible_text_step(step) => {
+                            probe += 1;
+                        }
+                        _ => break,
                     }
-                    probe += 1;
                 }
                 match steps.get(probe) {
                     Some(AssistantStepView::Tool { call, .. })
@@ -139,20 +156,27 @@ impl LxChat {
             return None;
         }
 
-        let mut last_tool_end = first_tool_index + 1;
-        let mut cursor = last_tool_end;
+        let mut last_absorbed_end = first_tool_index + 1;
+        let mut cursor = last_absorbed_end;
         while let Some(step) = steps.get(cursor) {
             match step {
                 AssistantStepView::Tool { call, .. }
                     if is_summary_collapsible_tool_name(&call.name) =>
                 {
-                    last_tool_end = cursor + 1;
+                    last_absorbed_end = cursor + 1;
                     cursor += 1;
                 }
                 AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
                     if !expanded && self.reasoning_expanded(message_index, cursor) {
                         break;
                     }
+                    // 一旦进入大折叠，后续未手动展开的思考（流式中或已完成）立即纳入组尾，
+                    // 避免先在折叠行下方跳出再被下一工具吸回导致滚动条抖动。
+                    last_absorbed_end = cursor + 1;
+                    cursor += 1;
+                }
+                _ if is_invisible_text_step(step) => {
+                    // 仅透传桥接，不把末尾孤立空白文本强行算进组尾。
                     cursor += 1;
                 }
                 _ => break,
@@ -161,7 +185,7 @@ impl LxChat {
 
         Some(SummaryGroupSpan {
             start,
-            end: last_tool_end,
+            end: last_absorbed_end,
             anchor_step: first_tool_index,
             anchor_call_id,
             expanded,
@@ -170,9 +194,11 @@ impl LxChat {
 
     /// 切换某个工具摘要组的展开状态；返回是否命中有效消息与可折叠锚点工具。
     ///
-    /// 从展开态收起时，基于当前实时 `message.steps` 计算 `anchor_key` 所属最大连续
-    /// `(Reasoning | CollapsibleTool)` 区间（止于最后一个可折叠工具），并清理区间内
-    /// 手动切换过的思考块记录，防止组内曾手动展开的思考块被单独遗留在组外。
+    /// 无论展开或收起，均基于当前实时 `message.steps` 计算 `anchor_key` 所属最大连续
+    /// `(Reasoning | CollapsibleTool)` 区间（含中间桥接的不可见空白正文，并吸收尾部思考块），
+    /// 清理区间内其它可折叠工具残留的 `summary:<other_key>` 槽位（防止并组后在
+    /// `detail_expanded` 留下孤儿条目）；收起时额外清理区间内手动切换过的思考块记录，
+    /// 防止组内曾手动展开的思考块被单独遗留在组外。
     pub fn toggle_summary_group(&mut self, message_id: &str, anchor_key: &str) -> bool {
         let Some(message_index) = self.messages.iter().position(|m| m.id == message_id) else {
             return false;
@@ -183,35 +209,64 @@ impl LxChat {
         };
         let slot = summary_slot(anchor_key);
         let now_expanded = self.toggle_detail(message_id, &slot);
+
+        let steps = &self.messages[message_index].steps;
+        let mut start = anchor_step;
+        let mut probe = anchor_step;
+        while probe > 0 {
+            match &steps[probe - 1] {
+                AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
+                    probe -= 1;
+                    start = probe;
+                }
+                step if is_invisible_text_step(step) => {
+                    probe -= 1;
+                }
+                _ => break,
+            }
+        }
+        let mut last_absorbed_end = anchor_step + 1;
+        let mut cursor = last_absorbed_end;
+        while let Some(step) = steps.get(cursor) {
+            match step {
+                AssistantStepView::Tool { call, .. }
+                    if is_summary_collapsible_tool_name(&call.name) =>
+                {
+                    last_absorbed_end = cursor + 1;
+                    cursor += 1;
+                }
+                AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
+                    last_absorbed_end = cursor + 1;
+                    cursor += 1;
+                }
+                _ if is_invisible_text_step(step) => {
+                    cursor += 1;
+                }
+                _ => break,
+            }
+        }
+
+        let stale_slots: Vec<String> = steps[start..last_absorbed_end]
+            .iter()
+            .filter_map(|step| match step {
+                AssistantStepView::Tool { call, .. }
+                    if is_summary_collapsible_tool_name(&call.name) =>
+                {
+                    let other_slot = summary_slot(&summary_anchor_key(call));
+                    (other_slot != slot).then_some(other_slot)
+                }
+                _ => None,
+            })
+            .collect();
+        if !stale_slots.is_empty() {
+            self.detail_expanded.retain(|(msg_id, key, _, _)| {
+                !(msg_id == message_id && stale_slots.iter().any(|stale| stale == key))
+            });
+        }
+
         if !now_expanded {
-            let steps = &self.messages[message_index].steps;
-            let mut start = anchor_step;
-            while start > 0 {
-                match &steps[start - 1] {
-                    AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
-                        start -= 1;
-                    }
-                    _ => break,
-                }
-            }
-            let mut last_tool_end = anchor_step + 1;
-            let mut cursor = last_tool_end;
-            while let Some(step) = steps.get(cursor) {
-                match step {
-                    AssistantStepView::Tool { call, .. }
-                        if is_summary_collapsible_tool_name(&call.name) =>
-                    {
-                        last_tool_end = cursor + 1;
-                        cursor += 1;
-                    }
-                    AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
-                        cursor += 1;
-                    }
-                    _ => break,
-                }
-            }
             self.thinking_toggled.retain(|(msg_idx, step_idx, _)| {
-                !(*msg_idx == message_index && *step_idx >= start && *step_idx < last_tool_end)
+                !(*msg_idx == message_index && *step_idx >= start && *step_idx < last_absorbed_end)
             });
         }
         true

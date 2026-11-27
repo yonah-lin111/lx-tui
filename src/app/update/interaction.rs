@@ -333,12 +333,13 @@ pub fn tick(state: &mut AppState, now: Instant) -> bool {
         .tooltip
         .as_mut()
         .is_some_and(|tooltip| tooltip.reveal(now));
+    let title_synced = super::agent_title::tick_agent_title_sync(state, now);
     let saved = tick_prompt_autosave(state, now);
     let scrolled = tick_selection_autoscroll(state, now);
     // `/resume` 面板停留期间刷新"现在"，相对时间随之自然推进。
     let retimed = tick_slash_panel_clock(state);
     let recapped = super::chat::recap::tick_recap(state, now);
-    expired || lx_expired || revealed || saved || scrolled || retimed || recapped
+    expired || lx_expired || revealed || title_synced || saved || scrolled || retimed || recapped
 }
 
 /// 刷新打开中的 `/resume` / `/fork` 面板时间戳；返回是否有面板需要重绘。
@@ -405,6 +406,9 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
     let drag_autoscroll = state.drag_autoscroll.map(|autoscroll| autoscroll.next_at);
     let autosave = prompt_item_editing(state)
         .then(|| state.prompt.autosave_deadline(PROMPT_AUTOSAVE_DELAY))
+        .flatten();
+    let title_sync = (!state.prompt.paste_proposal_open())
+        .then(|| state.agent_title_sync.map(|pending| pending.due_at))
         .flatten();
     let slash_clock = state
         .all_pane_ids()
@@ -491,6 +495,7 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         lx_autoscroll,
         drag_autoscroll,
         autosave,
+        title_sync,
         slash_clock,
         recap,
         recap_elapsed,

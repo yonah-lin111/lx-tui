@@ -1,41 +1,23 @@
 // ===== OpenClaw view: 多主机配置管理与局域网一键导入 =====
 
+if (typeof t !== 'function') { globalThis.t = (s) => (s == null ? '' : String(s)); }
+if (typeof tf !== 'function') { globalThis.tf = (s, v) => Object.keys(v || {}).reduce((a, k) => a.split('{' + k + '}').join(v[k] == null ? '' : String(v[k])), t(s)); }
+if (typeof onWebLangChange !== 'function') { globalThis.onWebLangChange = () => () => {}; }
+
 const OPENCLAW_LOCAL_ID = 'local';
 const OPENCLAW_DEFAULT_URL = 'ws://127.0.0.1:18789';
 const OPENCLAW_DEFAULT_PORT = 18789;
 
-let openclawState = null;
-let openclawSavedConfig = null;
-let openclawDraft = null;
-let openclawBaseline = null;
-let openclawDetected = null;
-let openclawDeviceId = null;
-let openclawRuntime = null;
-let openclawRuntimeGateways = [];
-let openclawWarning = null;
-let openclawEditingId = null;
-let openclawDeleteConfirmId = null;
-let openclawAgentSelect = null;
-let openclawImportSchemeSelect = null;
-let openclawHostTestResults = new Map();
-let openclawPendingImport = null;
+let openclawState = null, openclawSavedConfig = null, openclawDraft = null, openclawBaseline = null;
+let openclawDetected = null, openclawDeviceId = null, openclawRuntime = null, openclawRuntimeGateways = [];
+let openclawWarning = null, openclawLoadError = '', openclawEditingId = null, openclawDeleteConfirmId = null;
+let openclawRenderedEditingId = null, openclawImportPasteState = null, openclawImportResultState = null;
+let openclawAgentSelect = null, openclawImportSchemeSelect = null;
+let openclawHostTestResults = new Map(), openclawPendingImport = null;
 
-function ocSetHidden(node, hidden) {
-  if (node && node.classList) { node.classList.toggle('hidden', !!hidden); }
-}
-
-function ocSetStatus(node, cls, text) {
-  if (!node) { return; }
-  node.className = cls ? ('status ' + cls) : 'status';
-  node.textContent = text || '';
-}
-
-function ocBtn(cls, label, onClick) {
-  const btn = domEl('button', cls, label);
-  btn.type = 'button';
-  btn.onclick = onClick;
-  return btn;
-}
+function ocSetHidden(node, hidden) { if (node && node.classList) { node.classList.toggle('hidden', !!hidden); } }
+function ocSetStatus(node, cls, text) { if (!node) { return; } node.className = cls ? ('status ' + cls) : 'status'; node.textContent = text || ''; }
+function ocBtn(cls, label, onClick) { const btn = domEl('button', cls, label); btn.type = 'button'; btn.onclick = onClick; return btn; }
 
 function ocNotifyActionBars() { if (typeof refreshActionBars === 'function') { refreshActionBars(); } }
 function ocRefreshViews() { renderOpenClawHostsList(); renderOpenClawHostEditor(); updateOpenClawGuide(); ocNotifyActionBars(); }
@@ -164,29 +146,31 @@ function collectedAgentsForGateway(gw) {
   return merged;
 }
 
+function openclawSchemeOptions() {
+  return [{value: 'ws', label: t('ws:// (LAN / plaintext)')}, {value: 'wss', label: t('wss:// (TLS)')}];
+}
+
 function initOpenClawSelects() {
   const agentHost = document.getElementById('openclaw-agent-host');
   if (agentHost) {
     openclawAgentSelect = createSelect(agentHost, {
-      ariaLabel: 'Default agent',
+      ariaLabel: t('Default Agent'),
       value: '',
-      options: [{value: '', label: 'Auto (OpenClaw default)'}],
+      options: [{value: '', label: t('Auto (OpenClaw default)')}],
       onChange: (val) => {
         const gw = findOpenClawGateway(openclawEditingId);
         if (!gw) { return; }
         gw.default_agent = String(val || '').trim();
-        renderOpenClawHostsList();
-        updateOpenClawGuide();
-        ocNotifyActionBars();
+        renderOpenClawHostsList(); updateOpenClawGuide(); ocNotifyActionBars();
       }
     });
   }
   const schemeHost = document.getElementById('openclaw-import-scheme-host');
   if (schemeHost) {
     openclawImportSchemeSelect = createSelect(schemeHost, {
-      ariaLabel: 'WebSocket scheme',
+      ariaLabel: t('WebSocket scheme'),
       value: 'ws',
-      options: [{value: 'ws', label: 'ws:// (LAN / plaintext)'}, {value: 'wss', label: 'wss:// (TLS)'}]
+      options: openclawSchemeOptions()
     });
   }
 }
@@ -194,7 +178,7 @@ function initOpenClawSelects() {
 function rebuildOpenClawAgentSelect(agents, selectedValue) {
   if (!openclawAgentSelect) { return; }
   const seen = new Set();
-  const options = [{value: '', label: 'Auto (OpenClaw default)'}];
+  const options = [{value: '', label: t('Auto (OpenClaw default)')}];
   if (Array.isArray(agents)) {
     for (const id of agents) {
       const trimmed = typeof id === 'string' ? id.trim() : '';
@@ -206,61 +190,63 @@ function rebuildOpenClawAgentSelect(agents, selectedValue) {
   openclawAgentSelect.setOptions(options, current);
 }
 
-function togglePasswordInputReveal(inputId, buttonId, labelNoun) {
+function syncTokenRevealUi(inputId, buttonId, preserveType, labelNoun) {
   const input = document.getElementById(inputId);
   const button = document.getElementById(buttonId);
-  if (!input || !button) { return; }
-  const show = input.type === 'password';
-  input.type = show ? 'text' : 'password';
-  if (button.classList) { button.classList.toggle('revealed', show); }
-  if (typeof button.setAttribute === 'function') {
-    button.setAttribute('aria-pressed', show ? 'true' : 'false');
-    button.setAttribute('aria-label', (show ? 'Hide ' : 'Show ') + labelNoun);
-  }
-  if (typeof input.focus === 'function') { input.focus(); }
-}
-
-function resetSingleTokenReveal(inputId, buttonId) {
-  const input = document.getElementById(inputId);
-  const button = document.getElementById(buttonId);
-  if (input) { input.type = 'password'; }
+  if (input && !preserveType) { input.type = 'password'; }
+  const shown = preserveType && input && input.type === 'text';
   if (button) {
-    if (button.classList) { button.classList.remove('revealed'); }
+    if (button.classList) { button.classList.toggle('revealed', !!shown); }
     if (typeof button.setAttribute === 'function') {
-      button.setAttribute('aria-pressed', 'false');
-      button.setAttribute('aria-label', 'Show token');
+      button.setAttribute('aria-pressed', shown ? 'true' : 'false');
+      const aria = (!labelNoun || labelNoun === 'token') ? t(shown ? 'Hide token' : 'Show token') : tf(shown ? 'Hide {item}' : 'Show {item}', {item: labelNoun});
+      button.setAttribute('aria-label', aria);
     }
   }
 }
 
+function togglePasswordInputReveal(inputId, buttonId, labelNoun) {
+  const input = document.getElementById(inputId);
+  if (!input || !document.getElementById(buttonId)) { return; }
+  input.type = input.type === 'password' ? 'text' : 'password';
+  syncTokenRevealUi(inputId, buttonId, true, labelNoun);
+  if (typeof input.focus === 'function') { input.focus(); }
+}
+
+function resetSingleTokenReveal(inputId, buttonId) { syncTokenRevealUi(inputId, buttonId, false); }
+function refreshOpenClawTokenRevealAria() {
+  syncTokenRevealUi('openclaw-host-token', 'openclaw-host-token-toggle', true);
+  syncTokenRevealUi('openclaw-import-token', 'openclaw-import-token-toggle', true);
+}
 function resetOpenClawTokenReveal() {
+  openclawRenderedEditingId = null;
   resetSingleTokenReveal('openclaw-host-token', 'openclaw-host-token-toggle');
   resetSingleTokenReveal('openclaw-import-token', 'openclaw-import-token-toggle');
 }
 
 async function copyOpenClawText(text, successMsg) {
   const value = String(text || '').trim();
-  if (!value || value === '—') { showToast('Nothing to copy', 'error'); return; }
+  if (!value || value === '—') { showToast(t('Nothing to copy'), 'error'); return; }
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       await navigator.clipboard.writeText(value);
-      showToast(successMsg || 'Copied to clipboard', 'ok');
+      showToast(successMsg || t('Copied to clipboard'), 'ok');
     } else {
-      showToast('Clipboard unavailable in this browser', 'error');
+      showToast(t('Clipboard unavailable in this browser'), 'error');
     }
   } catch (error) {
-    showToast('Copy failed: ' + error.message, 'error');
+    showToast(tf('Copy failed: {msg}', {msg: error.message}), 'error');
   }
 }
 
 function connectedAgentBadge(agents) {
   const n = Array.isArray(agents) ? agents.length : 0;
-  return n > 0 ? ('Connected (' + n + (n === 1 ? ' agent)' : ' agents)')) : 'Connected';
+  return n === 0 ? t('Connected') : (n === 1 ? tf('Connected ({n} agent)', {n}) : tf('Connected ({n} agents)', {n}));
 }
 
 function resolveOpenClawHostStatus(gw) {
   if (!openclawDraft || !openclawDraft.enabled || !gw.enabled) {
-    return { dot: '', badge: 'Disabled', badgeClass: '', detail: 'Disabled in configuration', pairing: null };
+    return { dot: '', badge: t('Disabled'), badgeClass: '', detail: t('Disabled in configuration'), pairing: null };
   }
   const testRes = openclawHostTestResults.get(gw.id);
   if (testRes && (!testRes.tested_url || testRes.tested_url === gw.gateway_url)) {
@@ -270,24 +256,20 @@ function resolveOpenClawHostStatus(gw) {
       if (typeof testRes.latency_ms === 'number') { parts.push(testRes.latency_ms + 'ms'); }
       return {
         dot: 'clean', badge: connectedAgentBadge(testRes.agents), badgeClass: 'ok',
-        detail: parts.length > 0 ? ('Verified · ' + parts.join(' · ')) : 'Verified', pairing: null
+        detail: parts.length > 0 ? tf('Verified · {info}', {info: parts.join(' · ')}) : t('Verified'), pairing: null
       };
     }
     if (testRes.status === 'pairing_required') {
       return {
-        dot: 'warn', badge: 'Pairing Required', badgeClass: 'warn',
-        detail: testRes.message || 'Approve this device on the remote host',
-        pairing: {
-          device_id: testRes.device_id || openclawDeviceId || '',
-          request_id: testRes.request_id || '',
-          approve_command: testRes.approve_command || 'openclaw devices list'
-        }
+        dot: 'warn', badge: t('Pairing Required'), badgeClass: 'warn',
+        detail: testRes.message || t('Approve this device on the remote host'),
+        pairing: { device_id: testRes.device_id || openclawDeviceId || '', request_id: testRes.request_id || '', approve_command: testRes.approve_command || 'openclaw devices list' }
       };
     }
     if (testRes.status === 'auth_failed') {
-      return { dot: 'error', badge: 'Auth Failed', badgeClass: 'err', detail: testRes.message || testRes.error || 'Authentication failed', pairing: null };
+      return { dot: 'error', badge: t('Auth Failed'), badgeClass: 'err', detail: testRes.message || testRes.error || t('Authentication failed'), pairing: null };
     }
-    return { dot: 'error', badge: 'Offline', badgeClass: 'err', detail: testRes.message || testRes.error || 'Gateway unreachable', pairing: null };
+    return { dot: 'error', badge: t('Offline'), badgeClass: 'err', detail: testRes.message || testRes.error || t('Gateway unreachable'), pairing: null };
   }
   const rt = findOpenClawRuntimeGateway(gw.id);
   if (rt) {
@@ -299,8 +281,8 @@ function resolveOpenClawHostStatus(gw) {
     }
     if (rt.pairing_required) {
       return {
-        dot: 'warn', badge: 'Pairing Required', badgeClass: 'warn',
-        detail: rt.detail || 'Approve this device on the remote host',
+        dot: 'warn', badge: t('Pairing Required'), badgeClass: 'warn',
+        detail: rt.detail || t('Approve this device on the remote host'),
         pairing: {
           device_id: rt.device_id || openclawDeviceId || '',
           request_id: rt.pairing_request_id || '',
@@ -309,50 +291,49 @@ function resolveOpenClawHostStatus(gw) {
       };
     }
     if (String(rt.status_label || '').toLowerCase() === 'idle') {
-      return { dot: '', badge: 'Idle (on demand)', badgeClass: '', detail: rt.detail || '', pairing: null };
+      return { dot: '', badge: t('Idle (on demand)'), badgeClass: '', detail: rt.detail ? t(rt.detail) : '', pairing: null };
     }
     const label = String(rt.status_label || 'Offline');
     const lower = (label + ' ' + (rt.detail || '')).toLowerCase();
     if (lower.includes('auth') || lower.includes('token')) {
-      return { dot: 'error', badge: 'Auth Failed', badgeClass: 'err', detail: rt.detail || label, pairing: null };
+      return { dot: 'error', badge: t('Auth Failed'), badgeClass: 'err', detail: rt.detail || t(label), pairing: null };
     }
     if (lower.includes('connect') || lower.includes('reconnect')) {
-      return { dot: 'saving', badge: label, badgeClass: '', detail: rt.detail || '', pairing: null };
+      return { dot: 'saving', badge: t(label), badgeClass: '', detail: rt.detail || '', pairing: null };
     }
-    return { dot: 'error', badge: label === 'Gateway unreachable' ? 'Offline' : label, badgeClass: 'err', detail: rt.detail || '', pairing: null };
+    return { dot: 'error', badge: label === 'Gateway unreachable' ? t('Offline') : t(label), badgeClass: 'err', detail: rt.detail || '', pairing: null };
   }
-  return { dot: '', badge: 'Offline', badgeClass: '', detail: 'Not connected yet — click Test to probe', pairing: null };
+  return { dot: '', badge: t('Offline'), badgeClass: '', detail: t('Not connected yet — click Test to probe'), pairing: null };
 }
 
 function hostTokenSummary(gw) {
-  if (gw.clear_token) { return 'Token will be cleared on Save'; }
-  if (gw.auth_token && gw.auth_token.trim()) { return 'New token staged (unsaved)'; }
-  if (gw.has_token) { return 'Token saved (' + (gw.token_preview || '••••') + ')'; }
-  if (gw.allow_empty_token) { return 'Auth: none (empty token allowed)'; }
+  if (gw.clear_token) { return t('Token will be cleared on Save'); }
+  if (gw.auth_token && gw.auth_token.trim()) { return t('New token staged (unsaved)'); }
+  if (gw.has_token) { return tf('Token saved ({preview})', {preview: gw.token_preview || '••••'}); }
+  if (gw.allow_empty_token) { return t('Auth: none (empty token allowed)'); }
   if (gw.id === OPENCLAW_LOCAL_ID && openclawDetected && openclawDetected.installed) {
-    return openclawDetected.auth_mode === 'none' ? 'Local auto-detect (auth: none)' : 'Local ~/.openclaw token available';
+    return openclawDetected.auth_mode === 'none' ? t('Local auto-detect (auth: none)') : t('Local ~/.openclaw token available');
   }
-  return 'No auth token';
+  return t('No auth token');
 }
 
 function appendOpenClawActionButtons(cardActions, gw) {
   if (!openclawDraft || openclawDraft.default_gateway !== gw.id) {
-    cardActions.appendChild(ocBtn('ghost', 'Set Default', () => setDefaultOpenClawGateway(gw.id)));
+    cardActions.appendChild(ocBtn('ghost', t('Set Default'), () => setDefaultOpenClawGateway(gw.id)));
   }
-  cardActions.appendChild(ocBtn('ghost', 'Test', () => testOpenClawHost(gw.id)));
+  cardActions.appendChild(ocBtn('ghost', t('Test'), () => testOpenClawHost(gw.id)));
   const isEditing = openclawEditingId === gw.id;
-  cardActions.appendChild(ocBtn('ghost', isEditing ? 'Close' : 'Edit', () => {
+  cardActions.appendChild(ocBtn('ghost', isEditing ? t('Close') : t('Edit'), () => {
     openclawEditingId = isEditing ? null : gw.id;
     openclawDeleteConfirmId = null;
-    renderOpenClawHostsList();
-    renderOpenClawHostEditor();
+    renderOpenClawHostsList(); renderOpenClawHostEditor();
   }));
   if (gw.id !== OPENCLAW_LOCAL_ID) {
     if (openclawDeleteConfirmId === gw.id) {
-      cardActions.appendChild(ocBtn('danger', 'Confirm Delete', () => removeOpenClawGateway(gw.id)));
-      cardActions.appendChild(ocBtn('ghost', 'Cancel', () => { openclawDeleteConfirmId = null; renderOpenClawHostsList(); }));
+      cardActions.appendChild(ocBtn('danger', t('Confirm Delete'), () => removeOpenClawGateway(gw.id)));
+      cardActions.appendChild(ocBtn('ghost', t('Cancel'), () => { openclawDeleteConfirmId = null; renderOpenClawHostsList(); }));
     } else {
-      cardActions.appendChild(ocBtn('danger', 'Delete', () => { openclawDeleteConfirmId = gw.id; renderOpenClawHostsList(); }));
+      cardActions.appendChild(ocBtn('danger', t('Delete'), () => { openclawDeleteConfirmId = gw.id; renderOpenClawHostsList(); }));
     }
   }
 }
@@ -362,7 +343,7 @@ function renderOpenClawHostsList() {
   const summaryEl = document.getElementById('openclaw-hosts-summary');
   if (!openclawDraft) { return; }
   const gateways = Array.isArray(openclawDraft.gateways) ? openclawDraft.gateways : [];
-  if (summaryEl) { summaryEl.textContent = gateways.length + (gateways.length === 1 ? ' host' : ' hosts'); }
+  if (summaryEl) { summaryEl.textContent = gateways.length === 1 ? tf('{n} host', {n: 1}) : tf('{n} hosts', {n: gateways.length}); }
   if (!list || typeof document.createElement !== 'function') { return; }
   while (list.firstChild) { list.removeChild(list.firstChild); }
 
@@ -375,8 +356,8 @@ function renderOpenClawHostsList() {
     const title = domEl('div', 'openclaw-host-title');
     title.appendChild(domEl('span', 'status-dot' + (info.dot ? ' ' + info.dot : '')));
     title.appendChild(domEl('span', 'openclaw-host-name', gw.name || gw.id));
-    title.appendChild(domEl('span', 'openclaw-badge', (gw.id === OPENCLAW_LOCAL_ID || isLoopbackGatewayUrl(gw.gateway_url)) ? 'Local' : 'Remote'));
-    if (openclawDraft.default_gateway === gw.id) { title.appendChild(domEl('span', 'openclaw-badge default-tag', 'Default')); }
+    title.appendChild(domEl('span', 'openclaw-badge', (gw.id === OPENCLAW_LOCAL_ID || isLoopbackGatewayUrl(gw.gateway_url)) ? t('Local') : t('Remote')));
+    if (openclawDraft.default_gateway === gw.id) { title.appendChild(domEl('span', 'openclaw-badge default-tag', t('Default'))); }
     title.appendChild(domEl('span', 'openclaw-badge' + (info.badgeClass ? ' ' + info.badgeClass : ''), info.badge));
     const actions = domEl('div', 'openclaw-host-actions');
     appendOpenClawActionButtons(actions, gw);
@@ -386,9 +367,9 @@ function renderOpenClawHostsList() {
 
     const meta = domEl('div', 'openclaw-host-meta');
     meta.appendChild(domEl('code', null, gw.gateway_url || '—'));
-    meta.appendChild(domEl('span', null, 'Agent: ' + (gw.default_agent || 'Auto')));
+    meta.appendChild(domEl('span', null, gw.default_agent ? tf('Agent: {agent}', {agent: gw.default_agent}) : t('Agent: Auto')));
     meta.appendChild(domEl('span', null, hostTokenSummary(gw)));
-    if (gw.has_device_token) { meta.appendChild(domEl('span', null, 'Device paired')); }
+    if (gw.has_device_token) { meta.appendChild(domEl('span', null, t('Device paired'))); }
     card.appendChild(meta);
 
     if (info.detail) {
@@ -397,12 +378,15 @@ function renderOpenClawHostsList() {
     }
     if (info.pairing) {
       const banner = domEl('div', 'openclaw-pairing-banner');
-      banner.appendChild(domEl('div', 'openclaw-pairing-title', 'Pairing approval required on remote host'));
-      banner.appendChild(domEl('div', 'openclaw-pairing-meta', 'Request ID: ' + (info.pairing.request_id || 'pending') + (info.pairing.device_id ? (' · Device: ' + info.pairing.device_id) : '')));
+      banner.appendChild(domEl('div', 'openclaw-pairing-title', t('Pairing approval required on remote host')));
+      const reqMeta = info.pairing.device_id
+        ? tf('Request ID: {req} · Device: {dev}', {req: info.pairing.request_id || t('pending'), dev: info.pairing.device_id})
+        : tf('Request ID: {req}', {req: info.pairing.request_id || t('pending')});
+      banner.appendChild(domEl('div', 'openclaw-pairing-meta', reqMeta));
       const cmdRow = domEl('div', 'openclaw-pairing-cmd-row');
       cmdRow.appendChild(domEl('code', null, info.pairing.approve_command));
-      cmdRow.appendChild(ocBtn('ghost', 'Copy Approve Command', () => copyOpenClawText(info.pairing.approve_command, 'Approve command copied')));
-      cmdRow.appendChild(ocBtn('ghost', 'Re-check', () => testOpenClawHost(gw.id)));
+      cmdRow.appendChild(ocBtn('ghost', t('Copy Approve Command'), () => copyOpenClawText(info.pairing.approve_command, t('Approve command copied'))));
+      cmdRow.appendChild(ocBtn('ghost', t('Re-check'), () => testOpenClawHost(gw.id)));
       banner.appendChild(cmdRow);
       card.appendChild(banner);
     }
@@ -416,9 +400,9 @@ function renderOpenClawEditorTokenUi(gw) {
   if (!gw) { return; }
   const willKeepSaved = !!gw.has_token && !gw.clear_token;
   if (input) {
-    if (gw.clear_token) { input.placeholder = 'Saved token will be cleared on Save (or enter a new token)'; }
-    else if (willKeepSaved) { input.placeholder = 'Saved token (' + (gw.token_preview || '••••') + ') — leave empty to keep'; }
-    else { input.placeholder = gw.id === OPENCLAW_LOCAL_ID ? 'Leave empty to auto-detect from ~/.openclaw/openclaw.json' : 'Enter remote Gateway Auth Token'; }
+    if (gw.clear_token) { input.placeholder = t('Saved token will be cleared on Save (or enter a new token)'); }
+    else if (willKeepSaved) { input.placeholder = tf('Saved token ({preview}) — leave empty to keep', {preview: gw.token_preview || '••••'}); }
+    else { input.placeholder = gw.id === OPENCLAW_LOCAL_ID ? t('Leave empty to auto-detect from ~/.openclaw/openclaw.json') : t('Enter remote Gateway Auth Token'); }
   }
   if (clearBtn) { ocSetHidden(clearBtn, !willKeepSaved); clearBtn.disabled = !willKeepSaved; }
 }
@@ -426,11 +410,17 @@ function renderOpenClawEditorTokenUi(gw) {
 function renderOpenClawHostEditor() {
   const editor = document.getElementById('openclaw-host-editor');
   const gw = openclawEditingId ? findOpenClawGateway(openclawEditingId) : null;
-  if (!gw) { ocSetHidden(editor, true); return; }
+  if (!gw) { openclawRenderedEditingId = null; ocSetHidden(editor, true); return; }
   ocSetHidden(editor, false);
+  if (gw.id !== openclawRenderedEditingId) {
+    resetSingleTokenReveal('openclaw-host-token', 'openclaw-host-token-toggle');
+    openclawRenderedEditingId = gw.id;
+  } else {
+    syncTokenRevealUi('openclaw-host-token', 'openclaw-host-token-toggle', true);
+  }
 
   const titleEl = document.getElementById('openclaw-editor-title');
-  if (titleEl) { titleEl.textContent = 'Edit Host · ' + (gw.name || gw.id); }
+  if (titleEl) { titleEl.textContent = tf('Edit Host · {name}', {name: gw.name || gw.id}); }
   const setVal = (id, val) => { const el = document.getElementById(id); if (el) { el.value = val; } };
   const setChk = (id, val) => { const el = document.getElementById(id); if (el) { el.checked = val; } };
   setVal('openclaw-host-name', gw.name || '');
@@ -448,11 +438,11 @@ function renderOpenClawHostEditor() {
   const validTest = testRes && (!testRes.tested_url || testRes.tested_url === gw.gateway_url) ? testRes : null;
   if (!validTest) { ocSetStatus(testResultEl, '', ''); }
   else if (validTest.status === 'paired' || validTest.ok) {
-    ocSetStatus(testResultEl, 'ok', 'Connected · OpenClaw ' + (validTest.server_version || validTest.version || 'unknown'));
+    ocSetStatus(testResultEl, 'ok', tf('Connected · OpenClaw {ver}', {ver: validTest.server_version || validTest.version || t('unknown')}));
   } else if (validTest.status === 'pairing_required') {
-    ocSetStatus(testResultEl, 'warn', validTest.hint || validTest.error || 'Pairing required');
+    ocSetStatus(testResultEl, 'warn', validTest.hint || validTest.error || t('Pairing required'));
   } else {
-    ocSetStatus(testResultEl, 'error', (validTest.error || validTest.message || 'Connection failed') + (validTest.hint ? ' — ' + validTest.hint : ''));
+    ocSetStatus(testResultEl, 'error', (validTest.error || validTest.message || t('Connection failed')) + (validTest.hint ? ' — ' + validTest.hint : ''));
   }
 
   const pairBox = document.getElementById('openclaw-editor-pairing');
@@ -461,27 +451,24 @@ function renderOpenClawHostEditor() {
   if (info.pairing) {
     const reqEl = document.getElementById('openclaw-editor-pairing-req');
     const cmdEl = document.getElementById('openclaw-editor-pairing-cmd');
-    if (reqEl) { reqEl.textContent = info.pairing.request_id || 'pending'; }
+    if (reqEl) { reqEl.textContent = info.pairing.request_id || t('pending'); }
     if (cmdEl) { cmdEl.textContent = info.pairing.approve_command || 'openclaw devices list'; }
   }
 }
 
 function renderOpenClawGlobals() {
   if (!openclawDraft) { return; }
-  for (const [id, val] of [
-    ['openclaw-enabled', openclawDraft.enabled !== false],
-    ['openclaw-bg-connect', !!openclawDraft.background_connect],
-    ['openclaw-in-app-alerts', openclawDraft.in_app_alerts !== false],
-    ['openclaw-desktop-notify', openclawDraft.desktop_notifications !== false]
-  ]) { const el = document.getElementById(id); if (el) { el.checked = val; } }
+  for (const [id, val] of [['openclaw-enabled', openclawDraft.enabled !== false], ['openclaw-bg-connect', !!openclawDraft.background_connect], ['openclaw-in-app-alerts', openclawDraft.in_app_alerts !== false], ['openclaw-desktop-notify', openclawDraft.desktop_notifications !== false]]) {
+    const el = document.getElementById(id); if (el) { el.checked = val; }
+  }
   ocSetText('openclaw-device-id', openclawDeviceId || '—');
 }
 
 function updateOpenClawGuide() {
   const guide = document.getElementById('openclaw-guide');
   if (!guide || !openclawDraft) { return; }
-  if (openclawWarning) { guide.textContent = 'Warning: ' + openclawWarning + ' — fell back to defaults. Save to repair openclaw.json.'; return; }
-  if (!openclawDraft.enabled) { guide.textContent = 'OpenClaw integration is disabled. Enable it below and Save to connect your gateways.'; return; }
+  if (openclawWarning) { guide.textContent = tf('Warning: {msg} — fell back to defaults. Save to repair openclaw.json.', {msg: openclawWarning}); return; }
+  if (!openclawDraft.enabled) { guide.textContent = t('OpenClaw integration is disabled. Enable it below and Save to connect your gateways.'); return; }
   const gateways = Array.isArray(openclawDraft.gateways) ? openclawDraft.gateways : [];
   let connectedCount = 0;
   let pairingCount = 0;
@@ -491,21 +478,24 @@ function updateOpenClawGuide() {
     if (info.badgeClass === 'ok') { connectedCount += 1; } else if (info.badgeClass === 'warn') { pairingCount += 1; }
   }
   if (pairingCount > 0) {
-    guide.textContent = pairingCount + ' host(s) require device pairing approval. Copy the approve command below, run it on the remote machine, then click Re-check.';
+    guide.textContent = tf('{n} host(s) require device pairing approval. Copy the approve command below, run it on the remote machine, then click Re-check.', {n: pairingCount});
   } else if (connectedCount > 0) {
-    guide.textContent = connectedCount + ' of ' + gateways.length + ' OpenClaw host(s) connected. Automation mode is ready.';
+    guide.textContent = tf('{connected} of {total} OpenClaw host(s) connected. Automation mode is ready.', {connected: connectedCount, total: gateways.length});
   } else if (openclawDetected && openclawDetected.installed) {
     const localGw = findOpenClawGateway(OPENCLAW_LOCAL_ID);
     const hasLocalTok = localGw && (!!localGw.auth_token || (localGw.has_token && !localGw.clear_token));
-    guide.textContent = (!hasLocalTok && openclawDetected.auth_mode !== 'none') ? 'Local ~/.openclaw/openclaw.json detected. Edit Local and click Auto-detect, or use Quick Import to add a LAN computer.' : 'Manage your Local and LAN OpenClaw gateways below, or use Quick Import Remote Host to connect another computer.';
+    guide.textContent = (!hasLocalTok && openclawDetected.auth_mode !== 'none')
+      ? t('Local ~/.openclaw/openclaw.json detected. Edit Local and click Auto-detect, or use Quick Import to add a LAN computer.')
+      : t('Manage your Local and LAN OpenClaw gateways below, or use Quick Import Remote Host to connect another computer.');
   } else {
-    guide.textContent = 'Manage your Local and LAN OpenClaw gateways below, or use Quick Import Remote Host to connect another computer.';
+    guide.textContent = t('Manage your Local and LAN OpenClaw gateways below, or use Quick Import Remote Host to connect another computer.');
   }
 }
 
-function renderOpenClaw() {
+function renderOpenClaw(preserveReveal) {
   if (!openclawDraft) { return; }
-  resetOpenClawTokenReveal(); renderOpenClawGlobals(); renderOpenClawHostsList(); renderOpenClawHostEditor(); updateOpenClawGuide();
+  if (preserveReveal) { refreshOpenClawTokenRevealAria(); } else { resetOpenClawTokenReveal(); }
+  renderOpenClawGlobals(); renderOpenClawHostsList(); renderOpenClawHostEditor(); updateOpenClawGuide();
 }
 
 function setDefaultOpenClawGateway(gatewayId) {
@@ -526,9 +516,8 @@ function allocateDraftGatewaySlug(seed) {
 function addManualOpenClawHost() {
   if (!openclawDraft) { return; }
   const id = allocateDraftGatewaySlug('remote');
-  openclawDraft.gateways.push(normalizeOpenClawGatewayDraft({ id: id, name: 'Remote Host', gateway_url: 'ws://' }, id));
-  openclawEditingId = id; openclawDeleteConfirmId = null;
-  ocRefreshViews();
+  openclawDraft.gateways.push(normalizeOpenClawGatewayDraft({ id, name: t('Remote Host'), gateway_url: 'ws://' }, id));
+  openclawEditingId = id; openclawDeleteConfirmId = null; ocRefreshViews();
   const nameInput = document.getElementById('openclaw-host-name');
   if (nameInput && typeof nameInput.focus === 'function') { nameInput.focus(); }
 }
@@ -539,19 +528,15 @@ function removeOpenClawGateway(gatewayId) {
   if (openclawDraft.gateways.length === 0) { openclawDraft.gateways.push(normalizeOpenClawGatewayDraft({ id: OPENCLAW_LOCAL_ID }, OPENCLAW_LOCAL_ID)); }
   if (!findOpenClawGateway(openclawDraft.default_gateway)) { openclawDraft.default_gateway = openclawDraft.gateways[0].id; }
   if (openclawEditingId === gatewayId) { openclawEditingId = null; }
-  openclawDeleteConfirmId = null;
-  openclawHostTestResults.delete(gatewayId);
-  ocRefreshViews();
+  openclawDeleteConfirmId = null; openclawHostTestResults.delete(gatewayId); ocRefreshViews();
 }
 
 function clearOpenClawToken() {
   const gw = findOpenClawGateway(openclawEditingId);
   if (!gw) { return; }
   gw.auth_token = ''; gw.clear_token = true;
-  const input = document.getElementById('openclaw-host-token');
-  if (input) { input.value = ''; }
-  renderOpenClawEditorTokenUi(gw);
-  renderOpenClawHostsList(); updateOpenClawGuide(); ocNotifyActionBars();
+  const input = document.getElementById('openclaw-host-token'); if (input) { input.value = ''; }
+  renderOpenClawEditorTokenUi(gw); renderOpenClawHostsList(); updateOpenClawGuide(); ocNotifyActionBars();
 }
 
 function resetOpenClaw() {
@@ -560,8 +545,7 @@ function resetOpenClaw() {
   openclawDraft = normalizeOpenClawConfig(JSON.parse(JSON.stringify(source)));
   openclawDeleteConfirmId = null;
   if (openclawEditingId && !findOpenClawGateway(openclawEditingId)) { openclawEditingId = null; }
-  renderOpenClaw();
-  ocNotifyActionBars();
+  renderOpenClaw(); ocNotifyActionBars();
 }
 
 function applyOpenClawServerPayload(payload, preserveDirtyEdits, updatedGatewayId) {
@@ -602,18 +586,17 @@ function applyOpenClawServerPayload(payload, preserveDirtyEdits, updatedGatewayI
 async function loadOpenClaw(force) {
   if (openclawState && !force) { return; }
   const guide = document.getElementById('openclaw-guide');
-  if (guide) { guide.textContent = 'Loading OpenClaw settings…'; }
+  openclawLoadError = '';
+  if (guide) { guide.textContent = t('Loading OpenClaw settings…'); }
   try {
     const payload = await api('/api/openclaw');
-    openclawHostTestResults.clear();
-    openclawDeleteConfirmId = null;
-    applyOpenClawServerPayload(payload, false);
-    renderOpenClaw();
-    openclawBaseline = openclawComparableState(openclawDraft);
-    ocNotifyActionBars();
+    openclawHostTestResults.clear(); openclawDeleteConfirmId = null; openclawLoadError = '';
+    applyOpenClawServerPayload(payload, false); renderOpenClaw();
+    openclawBaseline = openclawComparableState(openclawDraft); ocNotifyActionBars();
     if (openclawWarning) { showToast(openclawWarning, 'error'); }
   } catch (error) {
-    if (guide) { guide.textContent = 'Failed to load OpenClaw settings: ' + error.message; }
+    openclawLoadError = error.message;
+    if (guide) { guide.textContent = tf('Failed to load OpenClaw settings: {msg}', {msg: error.message}); }
     showToast(error.message, 'error');
   }
 }
@@ -622,16 +605,12 @@ async function saveOpenClaw() {
   if (!openclawDraft) { return; }
   try {
     const payload = await api('/api/openclaw', { method: 'PUT', body: JSON.stringify(openclawComparableState(openclawDraft)) });
-    openclawHostTestResults.clear();
-    openclawDeleteConfirmId = null;
-    applyOpenClawServerPayload(payload, false);
-    renderOpenClaw();
-    openclawBaseline = openclawComparableState(openclawDraft);
-    ocNotifyActionBars();
-    showToast('OpenClaw settings saved', 'ok');
+    openclawHostTestResults.clear(); openclawDeleteConfirmId = null;
+    applyOpenClawServerPayload(payload, false); renderOpenClaw();
+    openclawBaseline = openclawComparableState(openclawDraft); ocNotifyActionBars();
+    showToast(t('OpenClaw settings saved'), 'ok');
   } catch (error) {
-    showToast(error.message, 'error');
-    throw error;
+    showToast(error.message, 'error'); throw error;
   }
 }
 
@@ -640,57 +619,42 @@ async function detectLocalOpenClaw() {
   try {
     const res = await api('/api/openclaw/detect', {method: 'POST', body: '{}'});
     if (!res.installed) {
-      if (guide) { guide.textContent = res.hint || 'Local ~/.openclaw/openclaw.json was not found. Install OpenClaw and run `openclaw onboard` first.'; }
-      showToast('Local OpenClaw config not found', 'error');
-      return;
+      if (guide) { guide.textContent = res.hint || t('Local ~/.openclaw/openclaw.json was not found. Install OpenClaw and run `openclaw onboard` first.'); }
+      showToast(t('Local OpenClaw config not found'), 'error'); return;
     }
     openclawDetected = {
-      installed: true, config_path: res.config_path || null,
-      gateway_url: res.gateway_url || OPENCLAW_DEFAULT_URL, auth_mode: res.auth_mode || null,
-      has_token: !!res.auth_token, default_agent: res.default_agent || null,
+      installed: true, config_path: res.config_path || null, gateway_url: res.gateway_url || OPENCLAW_DEFAULT_URL,
+      auth_mode: res.auth_mode || null, has_token: !!res.auth_token, default_agent: res.default_agent || null,
       configured_agents: Array.isArray(res.configured_agents) ? res.configured_agents : []
     };
     if (!openclawDraft) { openclawDraft = normalizeOpenClawConfig({}); }
     let localGw = findOpenClawGateway(OPENCLAW_LOCAL_ID);
-    if (!localGw) {
-      localGw = normalizeOpenClawGatewayDraft({ id: OPENCLAW_LOCAL_ID, name: 'Local' }, OPENCLAW_LOCAL_ID);
-      openclawDraft.gateways.unshift(localGw);
-    }
+    if (!localGw) { localGw = normalizeOpenClawGatewayDraft({ id: OPENCLAW_LOCAL_ID, name: 'Local' }, OPENCLAW_LOCAL_ID); openclawDraft.gateways.unshift(localGw); }
     localGw.gateway_url = res.gateway_url || OPENCLAW_DEFAULT_URL;
     if (res.auth_token) { localGw.auth_token = res.auth_token; localGw.clear_token = false; }
     if (res.auth_mode === 'none') { localGw.allow_empty_token = true; }
     if (res.default_agent) { localGw.default_agent = res.default_agent; }
-    openclawEditingId = OPENCLAW_LOCAL_ID;
-    ocRefreshViews();
-    showToast('Detected local OpenClaw settings', 'ok');
-  } catch (error) {
-    showToast(error.message, 'error');
-  }
+    openclawEditingId = OPENCLAW_LOCAL_ID; ocRefreshViews(); showToast(t('Detected local OpenClaw settings'), 'ok');
+  } catch (error) { showToast(error.message, 'error'); }
 }
 
 async function testOpenClawHost(gatewayId) {
   const gw = findOpenClawGateway(gatewayId || openclawEditingId);
   if (!gw) { return; }
-  const testResultEl = document.getElementById('openclaw-test-result');
-  const testBtn = document.getElementById('openclaw-test-btn');
+  const testResultEl = document.getElementById('openclaw-test-result'), testBtn = document.getElementById('openclaw-test-btn');
   const isEditingTarget = openclawEditingId === gw.id;
-  if (isEditingTarget) { ocSetStatus(testResultEl, '', 'Testing connection…'); }
+  if (isEditingTarget) { ocSetStatus(testResultEl, '', t('Testing connection…')); }
   if (isEditingTarget && testBtn) { testBtn.disabled = true; }
-
   try {
     const res = await api('/api/openclaw/test', {
       method: 'POST',
-      body: JSON.stringify({
-        gateway_id: gw.id, gateway_url: gw.gateway_url,
-        auth_token: gw.clear_token ? '' : gw.auth_token, allow_empty_token: !!gw.allow_empty_token
-      })
+      body: JSON.stringify({ gateway_id: gw.id, gateway_url: gw.gateway_url, auth_token: gw.clear_token ? '' : gw.auth_token, allow_empty_token: !!gw.allow_empty_token })
     });
-    res.tested_url = gw.gateway_url;
-    openclawHostTestResults.set(gw.id, res);
+    res.tested_url = gw.gateway_url; openclawHostTestResults.set(gw.id, res);
     renderOpenClawHostsList(); if (isEditingTarget) { renderOpenClawHostEditor(); } updateOpenClawGuide();
-    if (res.status === 'paired' || res.ok) { showToast('Connected to ' + (gw.name || gw.id), 'ok'); }
-    else if (res.status === 'pairing_required') { showToast('Device pairing required for ' + (gw.name || gw.id), 'info'); }
-    else { showToast(res.error || res.message || 'Connection failed', 'error'); }
+    if (res.status === 'paired' || res.ok) { showToast(tf('Connected to {name}', {name: gw.name || gw.id}), 'ok'); }
+    else if (res.status === 'pairing_required') { showToast(tf('Device pairing required for {name}', {name: gw.name || gw.id}), 'info'); }
+    else { showToast(res.error || res.message || t('Connection failed'), 'error'); }
   } catch (error) {
     openclawHostTestResults.set(gw.id, { ok: false, status: 'unreachable', error: error.message, message: error.message, tested_url: gw.gateway_url });
     renderOpenClawHostsList(); if (isEditingTarget) { renderOpenClawHostEditor(); } updateOpenClawGuide();
@@ -802,46 +766,47 @@ function parseOpenClawSmartPaste(rawText) {
   return null;
 }
 
+function renderOpenClawImportPasteHint() {
+  const hintEl = document.getElementById('openclaw-import-paste-hint');
+  if (!openclawImportPasteState) { ocSetStatus(hintEl, '', ''); return; }
+  if (openclawImportPasteState.kind === 'unparsed') {
+    ocSetStatus(hintEl, 'error', t('Could not parse snippet — enter Host / IP and Token manually below.'));
+    return;
+  }
+  ocSetStatus(hintEl, 'ok', tf('Parsed {fields}.', {fields: (openclawImportPasteState.fields || []).map((f) => t(f)).join(', ')}));
+}
+
 function applySmartPasteToImportForm() {
   const pasteEl = document.getElementById('openclaw-import-paste');
-  const hintEl = document.getElementById('openclaw-import-paste-hint');
   if (!pasteEl) { return; }
   const raw = pasteEl.value;
-  if (!raw || !raw.trim()) { ocSetStatus(hintEl, '', ''); return; }
+  if (!raw || !raw.trim()) { openclawImportPasteState = null; renderOpenClawImportPasteHint(); return; }
   const parsed = parseOpenClawSmartPaste(raw);
-  if (!parsed) { ocSetStatus(hintEl, 'error', 'Could not parse snippet — enter Host / IP and Token manually below.'); return; }
-  const filled = [];
-  const setVal = (id, val, label) => {
-    const el = document.getElementById(id);
-    if (el) { el.value = String(val); }
-    filled.push(label);
-  };
-  if (parsed.scheme && openclawImportSchemeSelect) { openclawImportSchemeSelect.setValue(parsed.scheme); filled.push('scheme'); }
+  if (!parsed) { openclawImportPasteState = {kind: 'unparsed'}; renderOpenClawImportPasteHint(); return; }
+  const fields = [];
+  const setVal = (id, val, key) => { const el = document.getElementById(id); if (el) { el.value = String(val); } fields.push(key); };
+  if (parsed.scheme && openclawImportSchemeSelect) { openclawImportSchemeSelect.setValue(parsed.scheme); fields.push('scheme'); }
   if (parsed.host) { setVal('openclaw-import-host', parsed.host, 'host'); }
   if (parsed.port) { setVal('openclaw-import-port', parsed.port, 'port'); }
   if (parsed.token) { setVal('openclaw-import-token', parsed.token, 'token'); }
-  if (parsed.allowEmpty) {
-    const allowEl = document.getElementById('openclaw-import-allow-empty'); if (allowEl) { allowEl.checked = true; }
-    filled.push('auth mode');
-  }
+  if (parsed.allowEmpty) { const el = document.getElementById('openclaw-import-allow-empty'); if (el) { el.checked = true; } fields.push('auth mode'); }
   if (parsed.name) { setVal('openclaw-import-name', parsed.name, 'name'); }
-  ocSetStatus(hintEl, 'ok', 'Parsed ' + filled.join(', ') + '.');
+  openclawImportPasteState = {kind: 'parsed', fields};
+  renderOpenClawImportPasteHint();
 }
 
 function clearImportForm() {
-  openclawPendingImport = null;
+  openclawPendingImport = null; openclawImportPasteState = null; openclawImportResultState = null;
   for (const [id, val] of [
     ['openclaw-import-paste', ''], ['openclaw-import-host', ''],
     ['openclaw-import-port', String(OPENCLAW_DEFAULT_PORT)], ['openclaw-import-name', ''], ['openclaw-import-token', '']
   ]) { const el = document.getElementById(id); if (el) { el.value = val; } }
-  const allowEl = document.getElementById('openclaw-import-allow-empty');
+  const allowEl = document.getElementById('openclaw-import-allow-empty'), autoSaveEl = document.getElementById('openclaw-import-auto-save');
   if (allowEl) { allowEl.checked = false; }
-  const autoSaveEl = document.getElementById('openclaw-import-auto-save');
   if (autoSaveEl) { autoSaveEl.checked = true; }
   if (openclawImportSchemeSelect) { openclawImportSchemeSelect.setValue('ws'); }
   resetSingleTokenReveal('openclaw-import-token', 'openclaw-import-token-toggle');
-  ocSetStatus(document.getElementById('openclaw-import-paste-hint'), '', '');
-  ocSetStatus(document.getElementById('openclaw-import-result'), '', '');
+  renderOpenClawImportPasteHint(); renderOpenClawImportResult();
   ocSetHidden(document.getElementById('openclaw-import-pairing'), true);
   ocSetHidden(document.getElementById('openclaw-import-add-wrap'), true);
 }
@@ -885,57 +850,73 @@ function addPendingImportToDraft() {
   openclawPendingImport = null;
   ocSetHidden(document.getElementById('openclaw-import-add-wrap'), true);
   ocRefreshViews();
-  showToast('Added host to draft — click Save to apply', 'info');
+  showToast(t('Added host to draft — click Save to apply'), 'info');
+}
+
+function renderOpenClawImportResult() {
+  const resEl = document.getElementById('openclaw-import-result');
+  const st = openclawImportResultState;
+  if (!st) { ocSetStatus(resEl, '', ''); return; }
+  if (st.kind === 'missing_host') { ocSetStatus(resEl, 'error', t('Enter a remote Host / IP or paste a URL above.')); return; }
+  if (st.kind === 'probing') { ocSetStatus(resEl, '', t('Probing remote gateway…')); return; }
+  if (st.kind === 'paired') {
+    const agents = Array.isArray(st.agents) ? st.agents : [];
+    const agentSummary = agents.length === 0 ? t('0 agents')
+      : (agents.length === 1 ? tf('1 agent ({list})', {list: agents[0]}) : tf('{n} agents ({list})', {n: agents.length, list: agents.slice(0, 4).join(', ') + (agents.length > 4 ? ', …' : '')}));
+    ocSetStatus(resEl, 'ok', tf('Paired & ready · {oc} · {agents}', {oc: st.serverVersion ? ('OpenClaw ' + st.serverVersion) : 'OpenClaw', agents: agentSummary}));
+    return;
+  }
+  if (st.kind === 'pairing_required') {
+    ocSetText('openclaw-import-request-id', st.requestId || t('pending'));
+    ocSetStatus(resEl, 'warn', t('Reachable, waiting for device pairing approval.'));
+    return;
+  }
+  ocSetStatus(resEl, 'error', st.message || t('Import check failed'));
 }
 
 async function runImportOpenClawProbe(forceAutoSave) {
   const reqBody = readImportFormPayload(forceAutoSave);
-  const resEl = document.getElementById('openclaw-import-result');
   const pairingBox = document.getElementById('openclaw-import-pairing');
   const addWrap = document.getElementById('openclaw-import-add-wrap');
   const importBtn = document.getElementById('openclaw-import-btn');
   const recheckBtn = document.getElementById('openclaw-import-recheck-btn');
-  if (!reqBody.host) { ocSetStatus(resEl, 'error', 'Enter a remote Host / IP or paste a URL above.'); showToast('Host / IP is required', 'error'); return; }
-  ocSetHidden(addWrap, true); ocSetStatus(resEl, '', 'Probing remote gateway…');
+  if (!reqBody.host) { openclawImportResultState = {kind: 'missing_host'}; renderOpenClawImportResult(); showToast(t('Host / IP is required'), 'error'); return; }
+  ocSetHidden(addWrap, true); openclawImportResultState = {kind: 'probing'}; renderOpenClawImportResult();
   if (importBtn) { importBtn.disabled = true; }
   if (recheckBtn) { recheckBtn.disabled = true; }
-
   try {
     const res = await api('/api/openclaw/import-probe', { method: 'POST', body: JSON.stringify(reqBody) });
     if (res.status === 'paired') {
       ocSetHidden(pairingBox, true);
-      const agents = Array.isArray(res.agents) ? res.agents : [];
-      const agentSummary = agents.length > 0
-        ? (agents.length + (agents.length === 1 ? ' agent (' : ' agents (') + agents.slice(0, 4).join(', ') + (agents.length > 4 ? ', …)' : ')'))
-        : '0 agents';
-      ocSetStatus(resEl, 'ok', 'Paired & ready · ' + (res.server_version ? ('OpenClaw ' + res.server_version) : 'OpenClaw') + ' · ' + agentSummary);
+      openclawImportResultState = {kind: 'paired', serverVersion: res.server_version || '', agents: Array.isArray(res.agents) ? res.agents : []};
+      renderOpenClawImportResult();
       if (res.saved && res.state) {
         openclawPendingImport = null;
         if (res.gateway_id) { openclawHostTestResults.set(res.gateway_id, Object.assign({}, res, { ok: true, tested_url: res.gateway_url })); }
         applyOpenClawServerPayload(res.state, true, res.gateway_id || null);
         renderOpenClaw(); ocNotifyActionBars();
-        showToast('Imported ' + (res.gateway_name || res.gateway_url), 'ok');
+        showToast(tf('Imported {name}', {name: res.gateway_name || res.gateway_url}), 'ok');
       } else {
         openclawPendingImport = Object.assign({}, res, { auth_token: reqBody.auth_token, allow_empty_token: reqBody.allow_empty_token });
-        ocSetHidden(addWrap, false);
-        showToast('Remote gateway paired and verified', 'ok');
+        ocSetHidden(addWrap, false); showToast(t('Remote gateway paired and verified'), 'ok');
       }
       return;
     }
     if (res.status === 'pairing_required') {
       openclawPendingImport = null;
       ocSetText('openclaw-import-device-id', res.device_id || openclawDeviceId || '—');
-      ocSetText('openclaw-import-request-id', res.request_id || 'pending');
       ocSetText('openclaw-import-approve-cmd', res.approve_command || 'openclaw devices list');
-      ocSetHidden(pairingBox, false); ocSetStatus(resEl, 'warn', 'Reachable, waiting for device pairing approval.');
-      showToast('Device pairing approval required', 'info');
+      openclawImportResultState = {kind: 'pairing_required', requestId: res.request_id || ''};
+      renderOpenClawImportResult(); ocSetHidden(pairingBox, false); showToast(t('Device pairing approval required'), 'info');
       return;
     }
     ocSetHidden(pairingBox, true); openclawPendingImport = null;
-    ocSetStatus(resEl, 'error', res.message || 'Import check failed');
-    showToast(res.message || 'Import check failed', 'error');
+    openclawImportResultState = {kind: 'error', message: res.message || ''};
+    renderOpenClawImportResult(); showToast(res.message || t('Import check failed'), 'error');
   } catch (error) {
-    ocSetHidden(pairingBox, true); ocSetStatus(resEl, 'error', error.message); showToast(error.message, 'error');
+    ocSetHidden(pairingBox, true);
+    openclawImportResultState = {kind: 'error', message: error.message || ''};
+    renderOpenClawImportResult(); showToast(error.message, 'error');
   } finally {
     if (importBtn) { importBtn.disabled = false; }
     if (recheckBtn) { recheckBtn.disabled = false; }
@@ -950,15 +931,12 @@ function bindOpenClawEvents() {
   bind('openclaw-bg-connect', 'change', (e) => { if (openclawDraft) { openclawDraft.background_connect = !!e.target.checked; } });
   bind('openclaw-in-app-alerts', 'change', (e) => { if (openclawDraft) { openclawDraft.in_app_alerts = !!e.target.checked; } });
   bind('openclaw-desktop-notify', 'change', (e) => { if (openclawDraft) { openclawDraft.desktop_notifications = !!e.target.checked; } });
-  bind('openclaw-copy-device-btn', 'click', () => copyOpenClawText(openclawDeviceId || '', 'Device ID copied'));
+  bind('openclaw-copy-device-btn', 'click', () => copyOpenClawText(openclawDeviceId || '', t('Device ID copied')));
   bind('openclaw-add-host-btn', 'click', addManualOpenClawHost);
   bind('openclaw-editor-close-btn', 'click', () => { openclawEditingId = null; renderOpenClawHostsList(); renderOpenClawHostEditor(); });
 
   bind('openclaw-host-name', 'input', (e) => editHost((gw) => {
-    gw.name = e.target.value;
-    const titleEl = document.getElementById('openclaw-editor-title');
-    if (titleEl) { titleEl.textContent = 'Edit Host · ' + (gw.name || gw.id); }
-    renderOpenClawHostsList();
+    gw.name = e.target.value; ocSetText('openclaw-editor-title', tf('Edit Host · {name}', {name: gw.name || gw.id})); renderOpenClawHostsList();
   }));
   bind('openclaw-host-url', 'input', (e) => editHost((gw) => { gw.gateway_url = e.target.value; renderOpenClawHostsList(); updateOpenClawGuide(); }));
   bind('openclaw-host-token', 'input', (e) => editHost((gw) => {
@@ -974,22 +952,35 @@ function bindOpenClawEvents() {
   bind('openclaw-detect-btn', 'click', detectLocalOpenClaw);
   bind('openclaw-test-btn', 'click', testOpenClawConnection);
   bind('openclaw-clear-token-btn', 'click', clearOpenClawToken);
-  bind('openclaw-editor-copy-cmd-btn', 'click', () => { const el = document.getElementById('openclaw-editor-pairing-cmd'); copyOpenClawText(el ? el.textContent : '', 'Approve command copied'); });
+  bind('openclaw-editor-copy-cmd-btn', 'click', () => { const el = document.getElementById('openclaw-editor-pairing-cmd'); copyOpenClawText(el ? el.textContent : '', t('Approve command copied')); });
   bind('openclaw-editor-recheck-btn', 'click', () => testOpenClawHost(openclawEditingId));
 
   bind('openclaw-import-paste', 'input', applySmartPasteToImportForm);
   bind('openclaw-import-btn', 'click', () => runImportOpenClawProbe());
   bind('openclaw-import-clear-btn', 'click', clearImportForm);
   bind('openclaw-import-add-draft-btn', 'click', addPendingImportToDraft);
-  bind('openclaw-import-copy-cmd-btn', 'click', () => { const el = document.getElementById('openclaw-import-approve-cmd'); copyOpenClawText(el ? el.textContent : '', 'Approve command copied'); });
+  bind('openclaw-import-copy-cmd-btn', 'click', () => { const el = document.getElementById('openclaw-import-approve-cmd'); copyOpenClawText(el ? el.textContent : '', t('Approve command copied')); });
   bind('openclaw-import-recheck-btn', 'click', () => { const el = document.getElementById('openclaw-import-auto-save'); runImportOpenClawProbe(el ? !!el.checked : true); });
 }
 
 initOpenClawSelects();
 bindOpenClawEvents();
 
-actionBars.openclaw = createActionBar('actions-openclaw', {
-  isDirty: openclawDirty,
-  save: saveOpenClaw,
-  reset: resetOpenClaw
+onWebLangChange(() => {
+  if (openclawImportSchemeSelect) {
+    if (typeof openclawImportSchemeSelect.setOptions === 'function') { openclawImportSchemeSelect.setOptions(openclawSchemeOptions(), openclawImportSchemeSelect.value()); }
+    if (typeof openclawImportSchemeSelect.setAriaLabel === 'function') { openclawImportSchemeSelect.setAriaLabel(t('WebSocket scheme')); }
+  }
+  if (openclawAgentSelect && typeof openclawAgentSelect.setAriaLabel === 'function') { openclawAgentSelect.setAriaLabel(t('Default Agent')); }
+  renderOpenClawImportPasteHint(); renderOpenClawImportResult();
+  if (!openclawDraft) {
+    refreshOpenClawTokenRevealAria();
+    if (openclawAgentSelect && typeof openclawAgentSelect.setOptions === 'function') { openclawAgentSelect.setOptions([{value: '', label: t('Auto (OpenClaw default)')}], openclawAgentSelect.value()); }
+    ocSetText('openclaw-guide', openclawLoadError ? tf('Failed to load OpenClaw settings: {msg}', {msg: openclawLoadError}) : t('Loading OpenClaw settings…'));
+    ocSetText('openclaw-hosts-summary', t('0 host(s)'));
+    return;
+  }
+  renderOpenClaw(true);
 });
+
+actionBars.openclaw = createActionBar('actions-openclaw', { isDirty: openclawDirty, save: saveOpenClaw, reset: resetOpenClaw });

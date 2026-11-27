@@ -18,7 +18,8 @@ use crate::app::trust::{TrustTrigger, WorktreeOpenAction};
 use crate::tiling::PaneId;
 
 use super::agent_title::{
-    agent_title_prompt, open_agent_prompt, open_agent_title_dialog, remove_agent_title,
+    agent_title_prompt, open_agent_prompt, open_agent_title_dialog, open_bound_agent_for_prompt,
+    remove_agent_title, unbind_agent_for_prompt,
 };
 use super::focus_prompt;
 use super::new_agent::open_new_agent_dialog;
@@ -835,6 +836,21 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
         ) => {
             fork_prompt_page(state, workspace, owner, page);
             focus_prompt_when_editor(state);
+        }
+        (
+            Some(cmd @ (MenuCommand::OpenBoundAgent | MenuCommand::UnbindBoundAgent)),
+            OverlayTarget::PromptPage {
+                workspace,
+                owner,
+                page,
+            },
+        ) => {
+            if *cmd == MenuCommand::OpenBoundAgent {
+                open_bound_agent_for_prompt(state, workspace, owner, page);
+            } else {
+                unbind_agent_for_prompt(state, workspace, owner, page);
+                focus_prompt_when_editor(state);
+            }
         }
         (
             Some(MenuCommand::NewPage),

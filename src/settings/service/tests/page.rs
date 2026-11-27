@@ -106,12 +106,21 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         "todo dashboard view present"
     );
     assert!(
-        html.contains("/web.css") && html.contains("/web.js"),
-        "web shell assets linked"
+        html.contains("/web.css")
+            && html.contains("/web.js")
+            && html.contains("/i18n_dict.js")
+            && html.contains("/i18n.js"),
+        "web shell and i18n assets linked"
     );
     assert!(
-        html.contains("id=\"web-theme-select\"") && html.contains("href=\"/theme.css\""),
-        "topbar theme selector and its stylesheet are linked"
+        html.contains("lang=\"en\" data-theme=\"default\" data-lang=\"en\""),
+        "page html declares default theme and language hooks"
+    );
+    assert!(
+        html.contains("id=\"web-lang-select\"")
+            && html.contains("id=\"web-theme-select\"")
+            && html.contains("href=\"/theme.css\""),
+        "topbar language/theme selectors and theme stylesheet are linked"
     );
     assert!(
         html.contains("class=\"web-tab-pill\""),
@@ -155,6 +164,12 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     let web_js_pos = html
         .find("<script src=\"/web.js\">")
         .expect("web.js linked");
+    let i18n_dict_pos = html
+        .find("<script src=\"/i18n_dict.js\">")
+        .expect("i18n_dict.js linked");
+    let i18n_js_pos = html
+        .find("<script src=\"/i18n.js\">")
+        .expect("i18n.js linked");
     let settings_js_pos = html
         .find("<script src=\"/settings.js\">")
         .expect("settings.js linked");
@@ -171,11 +186,13 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         .find("<script src=\"/todo.js\">")
         .expect("todo.js linked");
     assert!(
-        web_js_pos < settings_js_pos
+        web_js_pos < i18n_dict_pos
+            && i18n_dict_pos < i18n_js_pos
+            && i18n_js_pos < settings_js_pos
             && usage_charts_pos < usage_js_pos
             && usage_js_pos < todo_charts_pos
             && todo_charts_pos < todo_js_pos,
-        "shared core loads before the view scripts"
+        "shared core and i18n runtime load before the view scripts"
     );
 
     // 静态资源以裸路径提供（浏览器 link/script 不携带 token），且带正确 MIME。
@@ -435,6 +452,12 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         "theme select keeps its Default-only option backgrounds out of Glass"
     );
     assert!(
+        web_css_body.contains(".web-topbar-right")
+            && web_css_body.contains(".web-lang-select")
+            && web_css_body.contains(".web-lang-menu"),
+        "topbar language selector styles present"
+    );
+    assert!(
         web_css_body.contains("prefers-reduced-motion"),
         "loading animations respect reduced motion"
     );
@@ -543,6 +566,42 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(
         !web_js_body.contains(".innerHTML"),
         "no innerHTML in web js"
+    );
+    assert!(
+        web_js_body.contains("initWebLang")
+            && web_js_body.contains("function refreshWebShellLabels"),
+        "web js initializes language selector and refreshes shell labels"
+    );
+
+    let i18n_dict_js = request(port, &get("/i18n_dict.js")).await;
+    assert_eq!(status(&i18n_dict_js), 200);
+    assert!(
+        i18n_dict_js.contains("javascript"),
+        "i18n dict js content type"
+    );
+    let i18n_dict_js_body = body(&i18n_dict_js);
+    assert!(
+        i18n_dict_js_body.contains("I18N_ZH") && !i18n_dict_js_body.contains(".innerHTML"),
+        "i18n dict exposes I18N_ZH without innerHTML"
+    );
+
+    let i18n_js = request(port, &get("/i18n.js")).await;
+    assert_eq!(status(&i18n_js), 200);
+    assert!(i18n_js.contains("javascript"), "i18n js content type");
+    let i18n_js_body = body(&i18n_js);
+    for entry in [
+        "function t(",
+        "function tf(",
+        "function translateStaticDom(",
+        "function applyWebLanguage(",
+        "function initWebLang(",
+        "web_language",
+    ] {
+        assert!(i18n_js_body.contains(entry), "i18n js entry: {entry}");
+    }
+    assert!(
+        !i18n_js_body.contains(".innerHTML"),
+        "no innerHTML in i18n js"
     );
 
     let home_css = request(port, &get("/home.css")).await;
@@ -710,6 +769,8 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         ("web_css", web_css_body),
         ("theme_css", theme_css_body),
         ("web_js", web_js_body),
+        ("i18n_dict_js", i18n_dict_js_body),
+        ("i18n_js", i18n_js_body),
         ("usage_css", usage_css_body),
         ("usage_js", usage_js_body),
         ("usage_charts_js", usage_charts_js_body),

@@ -3,6 +3,7 @@
 //! 聚合统计、英文摘要构造与单行安全绘制。
 
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use unicode_width::UnicodeWidthChar;
 
 use crate::app::state::{
@@ -21,7 +22,8 @@ use super::{HistorySource, visible_row};
 pub(crate) struct SummaryGroup {
     /// 组内首个步骤下标（可能是被吸收的前导 `Reasoning`，也可能是首个可折叠工具）。
     pub(crate) start: usize,
-    /// 组结束下标（不含；保证止于最后一个可折叠工具之后，不倒吸尾部思考块）。
+    /// 组结束下标（不含；止于最后一个被吸收的可折叠工具或未手动展开的 `Reasoning` 之后，
+    /// 不把末尾孤立不可见空白正文强行算入组尾）。
     pub(crate) end: usize,
     /// 组内首个可折叠工具的步骤下标（不随前导 `Reasoning` 进出而变化）。
     pub(crate) anchor_step: usize,
@@ -198,13 +200,40 @@ fn collect_stats(
     stats
 }
 
-/// 构造摘要行分段（未裁切宽度）：2 列折叠/展开前缀 + 压暗摘要正文 + 异常语义后缀。
+/// 计算大折叠左侧箭头前缀与样式：
+/// - 字形恒定为 `» `（折叠态）或 `« `（展开态），永不切换为单尖括号；
+/// - 静态 / 完成 / 动画冻结：压暗 `style::muted()`；
+/// - 运行中且动画推进中：复用 `STEP_BREATH_TICKS` 节拍，仅在亮粗与压暗间颜色闪烁。
+fn summary_prefix(
+    expanded: bool,
+    running: bool,
+    loading_frame: usize,
+    animating: bool,
+) -> (&'static str, Style) {
+    let glyph = if expanded {
+        text::agent::SUMMARY_EXPANDED_PREFIX
+    } else {
+        text::agent::SUMMARY_COLLAPSED_PREFIX
+    };
+    let style = if running
+        && animating
+        && (loading_frame / text::agent::STEP_BREATH_TICKS).is_multiple_of(2)
+    {
+        style::chat_step_mark_running_body()
+    } else {
+        style::muted()
+    };
+    (glyph, style)
+}
+
+/// 构造摘要行分段（未裁切宽度）：2 列折叠/展开前缀（运行且动画推进中呼吸脉冲）+ 压暗摘要正文 + 异常语义后缀。
 fn build_segments(
     source: HistorySource<'_>,
     message_index: usize,
     first_step: usize,
     count: usize,
     expanded: bool,
+    animated: bool,
 ) -> Vec<Segment> {
     let stats = collect_stats(source, message_index, first_step, count);
     let mut clauses = Vec::new();
@@ -255,19 +284,21 @@ fn build_segments(
         return Vec::new();
     }
 
+    let running = stats.any_running();
     let mut body =
         text::agent::capitalize_ascii_sentence(&clauses.join(text::agent::SUMMARY_CLAUSE_SEP));
-    if stats.any_running() {
+    if running {
         body.push_str(text::agent::SUMMARY_ELLIPSIS);
     }
 
-    let prefix = if expanded {
-        text::agent::SUMMARY_EXPANDED_PREFIX
-    } else {
-        text::agent::SUMMARY_COLLAPSED_PREFIX
-    };
+    let (prefix, prefix_style) = summary_prefix(
+        expanded,
+        running,
+        source.chat.loading_frame,
+        animated && source.animating,
+    );
     let mut segments = vec![
-        Segment::new(prefix, style::muted()),
+        Segment::new(prefix, prefix_style),
         Segment::new(body, style::muted()),
     ];
 
@@ -351,7 +382,7 @@ pub(crate) fn header_cols(
     expanded: bool,
     width: u16,
 ) -> Option<(u16, u16)> {
-    let segments = build_segments(source, message_index, first_step, count, expanded);
+    let segments = build_segments(source, message_index, first_step, count, expanded, false);
     let fitted = fit_single_line(segments, width);
     let cols = u16::try_from(segments_char_cols(&fitted))
         .unwrap_or(u16::MAX)
@@ -376,7 +407,7 @@ pub(crate) fn draw_header(
         return;
     }
     if let Some(y) = visible_row(rect, scroll, *row_index) {
-        let segments = build_segments(source, message_index, first_step, count, expanded);
+        let segments = build_segments(source, message_index, first_step, count, expanded, true);
         let fitted = fit_single_line(segments, rect.width);
         put_segments(grid, rect.x, y, rect.width, &fitted);
     }

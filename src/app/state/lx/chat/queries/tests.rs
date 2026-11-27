@@ -40,6 +40,34 @@ fn thought_step(position: i64) -> AssistantStepView {
     }
 }
 
+fn text_step(position: i64, content: &str) -> AssistantStepView {
+    AssistantStepView::Part {
+        position,
+        part: ChatPartView {
+            kind: PartKind::Text,
+            content: content.into(),
+            provider_metadata_json: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        },
+    }
+}
+
+fn streaming_thought_step(position: i64) -> AssistantStepView {
+    AssistantStepView::Part {
+        position,
+        part: ChatPartView {
+            kind: PartKind::Reasoning,
+            content: "streaming thinking".into(),
+            provider_metadata_json: None,
+            started_at_ms: Some(100),
+            ended_at_ms: None,
+            completed_at_ms: None,
+        },
+    }
+}
+
 fn tool_step(position: i64, call_id: &str, name: &str) -> AssistantStepView {
     AssistantStepView::Tool {
         position,
@@ -102,8 +130,8 @@ fn collapsing_summary_group_clears_inner_thinking_toggled_only() {
         0,
         vec![thought_step(0), tool_step(1, "call_m0", "read")],
     ));
-    // m1（下标 1）中 step 1 为非折叠工具 edit，摘要组实时区间为 [2..6)，
-    // step 0（edit 之前）与 step 6（最后一个可折叠工具之后）在组外。
+    // m1（下标 1）中 step 1 为非折叠工具 edit，step 7 为可见正文，
+    // 摘要组实时区间覆盖前导与尾随思考 [2..7)；step 0（edit 之前）与 step 8（可见正文之后）在组外。
     chat.messages.push(assistant_message(
         "m1",
         1,
@@ -115,6 +143,8 @@ fn collapsing_summary_group_clears_inner_thinking_toggled_only() {
             thought_step(4),
             tool_step(5, "call_read", "read"),
             thought_step(6),
+            text_step(7, "visible reply"),
+            thought_step(8),
         ],
     ));
 
@@ -124,20 +154,23 @@ fn collapsing_summary_group_clears_inner_thinking_toggled_only() {
     chat.toggle_reasoning(1, 2);
     chat.toggle_reasoning(1, 4);
     chat.toggle_reasoning(1, 6);
+    chat.toggle_reasoning(1, 8);
 
     // 首次切换：从折叠 -> 展开，不清理内部 thinking_toggled。
     assert!(chat.toggle_summary_group("m1", "call_anchor"));
     assert!(chat.summary_is_expanded("m1", "call_anchor"));
     assert!(chat.reasoning_expanded(1, 2));
     assert!(chat.reasoning_expanded(1, 4));
+    assert!(chat.reasoning_expanded(1, 6));
 
-    // 再次切换：从展开 -> 折叠，清理 m1 在 [2..6) 内的 thinking_toggled，保留组外与其它消息。
+    // 再次切换：从展开 -> 折叠，清理 m1 在 [2..7) 内的 thinking_toggled（含尾随思考 6），保留组外 0 / 8 与其它消息。
     assert!(chat.toggle_summary_group("m1", "call_anchor"));
     assert!(!chat.summary_is_expanded("m1", "call_anchor"));
     assert!(!chat.reasoning_expanded(1, 2));
     assert!(!chat.reasoning_expanded(1, 4));
+    assert!(!chat.reasoning_expanded(1, 6));
     assert!(chat.reasoning_expanded(1, 0));
-    assert!(chat.reasoning_expanded(1, 6));
+    assert!(chat.reasoning_expanded(1, 8));
     assert!(chat.reasoning_expanded(0, 2));
 }
 
@@ -191,4 +224,292 @@ fn tool_hidden_by_collapsed_summary_tracks_group_state() {
     assert!(chat.toggle_summary_group("m1", "c1"));
     assert!(!chat.tool_hidden_by_collapsed_summary("m1", "c1"));
     assert!(!chat.tool_hidden_by_collapsed_summary("m1", "c2"));
+}
+
+#[test]
+fn scan_summary_group_absorbs_trailing_streaming_and_finished_reasoning() {
+    let mut chat = LxChat::new();
+
+    // 1. 流式尾随 Thinking 直接被吸收进组（0..2），独立 Thinking 不成组。
+    let mut m_stream = assistant_message(
+        "m_stream",
+        0,
+        vec![tool_step(0, "c1", "read"), streaming_thought_step(1)],
+    );
+    m_stream.status = "streaming".into();
+    chat.messages.push(m_stream);
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 2,
+            anchor_step: 0,
+            anchor_call_id: "c1".into(),
+            expanded: false,
+        })
+    );
+
+    // 2. 已完成尾随 Thought 同样被吸收；其后出现可见 Text 才打断。
+    chat.messages.push(assistant_message(
+        "m_done",
+        1,
+        vec![
+            tool_step(0, "c2", "exec_command"),
+            thought_step(1),
+            text_step(2, "final answer"),
+        ],
+    ));
+    assert_eq!(
+        chat.scan_summary_group_in(1, &chat.messages[1], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 2,
+            anchor_step: 0,
+            anchor_call_id: "c2".into(),
+            expanded: false,
+        })
+    );
+
+    // 3. 无工具的独立思考不成组。
+    chat.messages.push(assistant_message(
+        "m_solo",
+        2,
+        vec![streaming_thought_step(0), text_step(1, "done")],
+    ));
+    assert_eq!(chat.scan_summary_group_in(2, &chat.messages[2], 0), None);
+}
+
+#[test]
+fn scan_summary_group_bridges_invisible_whitespace_text_without_splitting() {
+    let mut chat = LxChat::new();
+
+    // 工具间纯空白文本透明桥接为单组（0..3），末尾孤立空白文本（3）不强行纳入组尾。
+    chat.messages.push(assistant_message(
+        "m_ws",
+        0,
+        vec![
+            tool_step(0, "c1", "read"),
+            text_step(1, "\n  \t "),
+            tool_step(2, "c2", "search"),
+            text_step(3, "   \n"),
+        ],
+    ));
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 3,
+            anchor_step: 0,
+            anchor_call_id: "c1".into(),
+            expanded: false,
+        })
+    );
+
+    // 前导思考 + 空白文本 + 工具 + 空白文本 + 尾随思考全部合并，且组外前导孤立空白不触发扫描。
+    chat.messages.push(assistant_message(
+        "m_lead",
+        1,
+        vec![
+            text_step(0, "  "),
+            thought_step(1),
+            text_step(2, "\n "),
+            tool_step(3, "c3", "exec_command"),
+            text_step(4, "\n"),
+            streaming_thought_step(5),
+        ],
+    ));
+    assert_eq!(chat.scan_summary_group_in(1, &chat.messages[1], 0), None);
+    assert_eq!(
+        chat.scan_summary_group_in(1, &chat.messages[1], 1),
+        Some(SummaryGroupSpan {
+            start: 1,
+            end: 6,
+            anchor_step: 3,
+            anchor_call_id: "c3".into(),
+            expanded: false,
+        })
+    );
+}
+
+#[test]
+fn scan_summary_group_stops_before_manually_expanded_trailing_reasoning_when_collapsed() {
+    let mut chat = LxChat::new();
+    chat.messages.push(assistant_message(
+        "m1",
+        0,
+        vec![
+            tool_step(0, "c1", "read"),
+            text_step(1, " \n "),
+            thought_step(2),
+            tool_step(3, "c2", "search"),
+        ],
+    ));
+    // 折叠态下，手动展开的思考 2 保持在组外（且中间空白 1 不被强纳入组尾）。
+    chat.toggle_reasoning(0, 2);
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 1,
+            anchor_step: 0,
+            anchor_call_id: "c1".into(),
+            expanded: false,
+        })
+    );
+    assert_eq!(chat.scan_summary_group_in(0, &chat.messages[0], 2), None);
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 3),
+        Some(SummaryGroupSpan {
+            start: 3,
+            end: 4,
+            anchor_step: 3,
+            anchor_call_id: "c2".into(),
+            expanded: false,
+        })
+    );
+}
+
+#[test]
+fn toggle_summary_group_clears_trailing_expanded_reasoning_across_whitespace_bridge() {
+    let mut chat = LxChat::new();
+    chat.messages.push(assistant_message(
+        "m1",
+        0,
+        vec![
+            thought_step(0),
+            text_step(1, " "),
+            tool_step(2, "c1", "read"),
+            text_step(3, "\n  "),
+            thought_step(4),
+            text_step(5, "done"),
+            thought_step(6),
+        ],
+    ));
+
+    assert!(chat.toggle_summary_group("m1", "c1"));
+    chat.toggle_reasoning(0, 0);
+    chat.toggle_reasoning(0, 4);
+    chat.toggle_reasoning(0, 6);
+
+    // 收起摘要组：桥接空白内的前导思考 0 与尾随思考 4 全部清除，可见正文之后的思考 6 保留。
+    assert!(chat.toggle_summary_group("m1", "c1"));
+    assert!(!chat.summary_is_expanded("m1", "c1"));
+    assert!(!chat.reasoning_expanded(0, 0));
+    assert!(!chat.reasoning_expanded(0, 4));
+    assert!(chat.reasoning_expanded(0, 6));
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 5,
+            anchor_step: 2,
+            anchor_call_id: "c1".into(),
+            expanded: false,
+        })
+    );
+}
+
+#[test]
+fn toggle_summary_group_cleans_stale_inner_summary_slots_on_expand_and_collapse() {
+    use crate::app::state::CardSection;
+
+    let mut chat = LxChat::new();
+    chat.messages.push(assistant_message(
+        "m1",
+        0,
+        vec![
+            tool_step(0, "c0", "read"),
+            thought_step(1),
+            tool_step(2, "c2", "search"),
+        ],
+    ));
+    chat.toggle_reasoning(0, 1);
+
+    // 先独立展开右侧分组 c2，以及 c2 自身的输出折叠区。
+    assert!(chat.toggle_summary_group("m1", "c2"));
+    assert!(chat.summary_is_expanded("m1", "c2"));
+    assert!(chat.toggle_section("m1", "c2", CardSection::Output));
+
+    // 再展开 c0：c0 吞并中间思考与 c2，必须清理残留的 `summary:c2` 槽位，同时保留 c2 自身卡片展开态。
+    assert!(chat.toggle_summary_group("m1", "c0"));
+    assert!(chat.summary_is_expanded("m1", "c0"));
+    assert!(!chat.summary_is_expanded("m1", "c2"));
+    assert!(
+        !chat
+            .detail_expanded
+            .iter()
+            .any(|(msg, key, _, _)| msg == "m1" && key == "summary:c2"),
+        "合并吸收 c2 后不得在 detail_expanded 残留孤儿 summary:c2 槽位"
+    );
+    assert!(chat.section_is_expanded("m1", "c2", CardSection::Output));
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 3,
+            anchor_step: 0,
+            anchor_call_id: "c0".into(),
+            expanded: true,
+        })
+    );
+
+    // 即使在收起路径遇到区间内遗留的其它 summary 槽位，收起时同样清理干净。
+    chat.detail_expanded
+        .push(("m1".into(), summary_slot("c2"), CardSection::Body, true));
+    assert!(chat.toggle_summary_group("m1", "c0"));
+    assert!(!chat.summary_is_expanded("m1", "c0"));
+    assert!(!chat.reasoning_expanded(0, 1));
+    assert!(
+        !chat
+            .detail_expanded
+            .iter()
+            .any(|(msg, key, _, _)| msg == "m1" && key == "summary:c2")
+    );
+    assert!(chat.section_is_expanded("m1", "c2", CardSection::Output));
+}
+
+#[test]
+fn scan_summary_group_rejects_leading_manual_thought_and_bridges_newline_whitespace() {
+    let mut chat = LxChat::new();
+    chat.messages.push(assistant_message(
+        "m1",
+        0,
+        vec![
+            thought_step(0),
+            text_step(1, " "),
+            thought_step(2),
+            tool_step(3, "c3", "read"),
+        ],
+    ));
+    chat.toggle_reasoning(0, 2);
+
+    assert_eq!(chat.scan_summary_group_in(0, &chat.messages[0], 0), None);
+    assert_eq!(chat.scan_summary_group_in(0, &chat.messages[0], 2), None);
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 3),
+        Some(SummaryGroupSpan {
+            start: 3,
+            end: 4,
+            anchor_step: 3,
+            anchor_call_id: "c3".into(),
+            expanded: false,
+        })
+    );
+    assert!(chat.tool_hidden_by_collapsed_summary("m1", "c3"));
+
+    // 跨 `Text("\n ")` 桥接两个可折叠工具：`tool_hidden_by_collapsed_summary` 随组展开/收起精确切换。
+    chat.messages.push(assistant_message(
+        "m2",
+        1,
+        vec![
+            tool_step(0, "c0", "read"),
+            text_step(1, "\n "),
+            tool_step(2, "c2", "search"),
+        ],
+    ));
+    assert!(chat.tool_hidden_by_collapsed_summary("m2", "c0"));
+    assert!(chat.tool_hidden_by_collapsed_summary("m2", "c2"));
+    assert!(chat.toggle_summary_group("m2", "c0"));
+    assert!(!chat.tool_hidden_by_collapsed_summary("m2", "c0"));
+    assert!(!chat.tool_hidden_by_collapsed_summary("m2", "c2"));
 }

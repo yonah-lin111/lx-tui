@@ -116,6 +116,26 @@ fn web_theme_round_trips_and_rejects_unknown_values() {
 }
 
 #[test]
+fn web_language_round_trips_and_rejects_unknown_values() {
+    assert_eq!(Config::default().web_language, "en");
+
+    let config = Config {
+        web_language: "zh".into(),
+        ..Config::default()
+    };
+    let loaded = Config::from_json(&config.to_json()).expect("round trip");
+    assert_eq!(loaded.web_language, "zh");
+
+    let trimmed = Config::from_json(r#"{"web_language":" ZH "}"#).expect("trim language");
+    assert_eq!(trimmed.web_language, "zh");
+    let null_lang = Config::from_json(r#"{"web_language":null}"#).expect("null language");
+    assert_eq!(null_lang.web_language, "en");
+    assert!(Config::from_json(r#"{"web_language":"fr"}"#).is_err());
+    assert!(Config::from_json(r#"{"web_language":""}"#).is_err());
+    assert!(Config::from_json(r#"{"web_language":true}"#).is_err());
+}
+
+#[test]
 fn validate_enforces_width_relationships() {
     assert!(
         Config {

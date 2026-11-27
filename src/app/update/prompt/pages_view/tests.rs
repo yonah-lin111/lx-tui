@@ -846,3 +846,268 @@ fn workspace_switch_preserves_target_pages_scroll() {
         "恢复页视图只钳制，不 reveal 选中页"
     );
 }
+
+fn bind_agent_to_page(
+    state: &mut AppState,
+    workspace: usize,
+    tab: usize,
+    pane: crate::tiling::PaneId,
+    kind: crate::detect::AgentKind,
+    item_id: i64,
+    page_id: i64,
+    title: &str,
+) {
+    let pane_state = state.workspaces[workspace].tabs[tab]
+        .pane_mut(pane)
+        .expect("pane");
+    pane_state.agent = Some(crate::detect::PaneAgentSnapshot {
+        kind,
+        state: crate::detect::AgentState::Idle,
+        title: None,
+    });
+    pane_state.set_agent_title_override(
+        kind,
+        Some(crate::app::state::AgentTitleOverride {
+            text: title.to_string(),
+            prompt: Some(crate::app::state::AgentPromptRef {
+                item_id,
+                page_id: PromptPageId::Saved(page_id),
+            }),
+        }),
+    );
+}
+
+#[test]
+fn editor_context_menu_includes_bound_agent_commands_before_delete_and_omits_for_unbound_or_temp() {
+    let mut state = state_with_three_pages();
+    let pane = state.workspaces[0].tabs[0].layout.focus();
+    bind_agent_to_page(
+        &mut state,
+        0,
+        0,
+        pane,
+        crate::detect::AgentKind::Claude,
+        10,
+        11,
+        "Second",
+    );
+
+    assert!(open_prompt_editor_menu(&mut state, (12, 8)));
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("expected editor menu");
+    };
+    assert_eq!(
+        menu.commands,
+        vec![
+            MenuCommand::SelectAll,
+            MenuCommand::CopyPageContent,
+            MenuCommand::RenamePage,
+            MenuCommand::NewPage,
+            MenuCommand::ForkPage,
+            MenuCommand::OpenBoundAgent,
+            MenuCommand::UnbindBoundAgent,
+            MenuCommand::DeletePage,
+        ]
+    );
+    let labels = crate::ui::overlay::menu_labels(menu);
+    assert_eq!(labels[5], text::MENU_PAGE_OPEN_AGENT);
+    assert_eq!(labels[6], text::MENU_PAGE_UNBIND_AGENT);
+
+    // 同一条目下未绑定的其它页不展示 Open agent / Unbind agent。
+    assert!(select_prompt_page(&mut state, PromptPageId::Saved(10)));
+    assert!(open_prompt_editor_menu(&mut state, (12, 8)));
+    let Some(Overlay::Menu(unbound_menu)) = state.overlay.as_ref() else {
+        panic!("expected editor menu");
+    };
+    assert!(!unbound_menu.commands.contains(&MenuCommand::OpenBoundAgent));
+    assert!(
+        !unbound_menu
+            .commands
+            .contains(&MenuCommand::UnbindBoundAgent)
+    );
+
+    // 单页正式条目已绑定时：位于 ForkPage 之后且无 DeletePage。
+    let mut single_saved = AppState::demo();
+    let single_item = PromptItem::single(20, None, "Single", "{title: Solo}");
+    single_saved.workspaces[0]
+        .prompt_panel
+        .tree
+        .replace(vec![], vec![single_item]);
+    single_saved.workspaces[0].prompt_panel.editing = Some(PromptEditing::Item(20));
+    single_saved.workspaces[0].prompt_panel.mode = PromptMode::Editor;
+    let single_pane = single_saved.workspaces[0].tabs[0].layout.focus();
+    bind_agent_to_page(
+        &mut single_saved,
+        0,
+        0,
+        single_pane,
+        crate::detect::AgentKind::Codex,
+        20,
+        20,
+        "Solo",
+    );
+    assert!(open_prompt_editor_menu(&mut single_saved, (12, 8)));
+    let Some(Overlay::Menu(single_menu)) = single_saved.overlay.as_ref() else {
+        panic!("expected editor menu");
+    };
+    assert_eq!(
+        single_menu.commands,
+        vec![
+            MenuCommand::SelectAll,
+            MenuCommand::CopyPageContent,
+            MenuCommand::RenamePage,
+            MenuCommand::NewPage,
+            MenuCommand::ForkPage,
+            MenuCommand::OpenBoundAgent,
+            MenuCommand::UnbindBoundAgent,
+        ]
+    );
+
+    // Temp prompt 永不显示绑定菜单项。
+    let mut temp = AppState::demo();
+    let temp_pane = temp.workspaces[0].tabs[0].layout.focus();
+    temp.workspaces[0].tabs[0]
+        .pane_mut(temp_pane)
+        .expect("pane")
+        .agent = Some(crate::detect::PaneAgentSnapshot {
+        kind: crate::detect::AgentKind::Lx,
+        state: crate::detect::AgentState::Idle,
+        title: None,
+    });
+    assert!(open_prompt_editor_menu(&mut temp, (12, 8)));
+    let Some(Overlay::Menu(temp_menu)) = temp.overlay.as_ref() else {
+        panic!("expected temp editor menu");
+    };
+    assert!(!temp_menu.commands.contains(&MenuCommand::OpenBoundAgent));
+    assert!(!temp_menu.commands.contains(&MenuCommand::UnbindBoundAgent));
+}
+
+#[test]
+fn editor_menu_open_bound_agent_switches_workspace_tab_uncollapses_and_focuses_pane() {
+    let mut state = state_with_three_pages();
+    let first_pane = state.workspaces[0].tabs[0].layout.focus();
+    let bound_pane = state.workspaces[0].tabs[0]
+        .split_pane(first_pane, crate::app::state::Direction::Horizontal)
+        .expect("split pane");
+    bind_agent_to_page(
+        &mut state,
+        0,
+        0,
+        bound_pane,
+        crate::detect::AgentKind::Codex,
+        10,
+        11,
+        "Second",
+    );
+    // 让 Tab 0 当前聚焦在另一个窗格上，并切换到新建的 Tab 1。
+    assert!(state.workspaces[0].tabs[0].layout.focus_pane(first_pane));
+    crate::app::update::create_tab(&mut state);
+    assert_eq!(state.workspaces[0].active_tab, 1);
+
+    // 切到工作区 1 并把工作区 0 的 Prompt 钉在左侧、折叠主区。
+    crate::app::update::create_workspace(&mut state);
+    assert_eq!(state.active_workspace, 1);
+    state.prompt_pinned = Some(0);
+    state.prompt_left = true;
+    state.panes_collapsed = true;
+    state.set_focus(crate::app::state::FocusedContainer::Prompt);
+
+    assert!(open_prompt_editor_menu(&mut state, (10, 10)));
+    let selected = match state.overlay.as_ref() {
+        Some(Overlay::Menu(menu)) => menu
+            .commands
+            .iter()
+            .position(|cmd| *cmd == MenuCommand::OpenBoundAgent)
+            .expect("OpenBoundAgent"),
+        _ => panic!("expected editor menu"),
+    };
+    assert!(crate::app::update::set_menu_selection(&mut state, selected));
+    assert_eq!(activate_menu(&mut state), None);
+
+    assert!(state.overlay.is_none());
+    assert_eq!(
+        state.active_workspace, 0,
+        "跨工作区切回绑定 Agent 所属工作区"
+    );
+    assert_eq!(state.workspaces[0].active_tab, 0, "切到绑定 Agent 所在标签");
+    assert_eq!(
+        state.workspaces[0].tabs[0].layout.focus(),
+        bound_pane,
+        "聚焦绑定 Agent 窗格"
+    );
+    assert!(!state.panes_collapsed, "主区折叠时自动展开");
+    assert_eq!(
+        state.focused,
+        crate::app::state::FocusedContainer::Panes,
+        "Open agent 后焦点落在主区窗格"
+    );
+}
+
+#[test]
+fn editor_menu_unbind_bound_agent_requires_confirm_clears_override_and_hides_items() {
+    let mut state = state_with_three_pages();
+    let pane = state.workspaces[0].tabs[0].layout.focus();
+    bind_agent_to_page(
+        &mut state,
+        0,
+        0,
+        pane,
+        crate::detect::AgentKind::Claude,
+        10,
+        11,
+        "Second",
+    );
+    state.workspaces[0].layout_dirty = false;
+    state.set_focus(crate::app::state::FocusedContainer::Panes);
+
+    assert!(open_prompt_editor_menu(&mut state, (10, 10)));
+    let unbind_idx = match state.overlay.as_ref() {
+        Some(Overlay::Menu(menu)) => menu
+            .commands
+            .iter()
+            .position(|cmd| *cmd == MenuCommand::UnbindBoundAgent)
+            .expect("UnbindBoundAgent"),
+        _ => panic!("expected editor menu"),
+    };
+    assert!(crate::app::update::set_menu_selection(
+        &mut state, unbind_idx
+    ));
+
+    // 首次激活只进入行内二次确认，不得解绑。
+    assert_eq!(activate_menu(&mut state), None);
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("menu must remain open for inline confirmation");
+    };
+    assert!(menu.confirming);
+    assert_eq!(
+        crate::ui::overlay::menu_labels(menu)[unbind_idx],
+        text::MENU_CONFIRM_UNBIND
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal_agent_title
+            .is_some()
+    );
+
+    // 二次激活真正解绑、清空侧栏标题并保持焦点在编辑器。
+    assert_eq!(activate_menu(&mut state), None);
+    assert!(state.overlay.is_none());
+    let pane_ref = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(pane_ref.terminal_agent_title, None);
+    assert_eq!(
+        pane_ref.agent_display_title(crate::detect::AgentKind::Claude),
+        None
+    );
+    assert!(state.workspaces[0].layout_dirty);
+    assert_eq!(state.focused, crate::app::state::FocusedContainer::Prompt);
+
+    // 再次打开菜单不再显示 Open agent 与 Unbind agent。
+    assert!(open_prompt_editor_menu(&mut state, (10, 10)));
+    let Some(Overlay::Menu(reopened)) = state.overlay.as_ref() else {
+        panic!("expected editor menu");
+    };
+    assert!(!reopened.commands.contains(&MenuCommand::OpenBoundAgent));
+    assert!(!reopened.commands.contains(&MenuCommand::UnbindBoundAgent));
+}

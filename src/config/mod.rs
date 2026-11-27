@@ -52,6 +52,8 @@ pub struct Config {
     pub log_payload: bool,
     /// Web 控制台主题：`default`（黑白灰）或 `glass`（iOS 液态玻璃）。
     pub web_theme: String,
+    /// Web 控制台界面语言：`en`（英文，默认）或 `zh`（简体中文）。
+    pub web_language: String,
     /// 粘贴文本触发粘贴面板的最小逻辑行数（默认 5，范围 1..=99）。
     pub paste_line_threshold: usize,
     /// 自定义粘贴/选区右键折叠菜单项。
@@ -73,6 +75,7 @@ impl Default for Config {
             log_level: "info".into(),
             log_payload: false,
             web_theme: "default".into(),
+            web_language: "en".into(),
             paste_line_threshold: paste::DEFAULT_PASTE_LINE_THRESHOLD,
             paste_custom_items: Vec::new(),
         }
@@ -127,6 +130,12 @@ impl Config {
                 "web_theme must be one of default|glass".into(),
             ));
         }
+        if !matches!(self.web_language.as_str(), "en" | "zh") {
+            return Err(ConfigError::Invalid(format!(
+                "invalid web_language {:?}: expected \"en\" or \"zh\"",
+                self.web_language
+            )));
+        }
         paste::validate_paste_config(self.paste_line_threshold, &self.paste_custom_items)
             .map_err(ConfigError::Invalid)?;
         Ok(())
@@ -173,6 +182,7 @@ impl Config {
                 "  \"log_level\": {},\n",
                 "  \"log_payload\": {},\n",
                 "  \"web_theme\": {},\n",
+                "  \"web_language\": {},\n",
                 "  \"paste_line_threshold\": {},\n",
                 "  \"paste_custom_items\": {}\n",
                 "}}\n"
@@ -188,6 +198,7 @@ impl Config {
             escape_json_string(&self.log_level),
             self.log_payload,
             escape_json_string(&self.web_theme),
+            escape_json_string(&self.web_language),
             self.paste_line_threshold,
             custom_items,
         )
@@ -243,6 +254,15 @@ impl Config {
                     serde_json::Value::Null => {}
                     _ => {
                         return Err(ConfigError::Invalid("web_theme must be a string".into()));
+                    }
+                },
+                "web_language" => match value {
+                    serde_json::Value::String(text) => {
+                        config.web_language = text.trim().to_ascii_lowercase();
+                    }
+                    serde_json::Value::Null => {}
+                    _ => {
+                        return Err(ConfigError::Invalid("web_language must be a string".into()));
                     }
                 },
                 "paste_line_threshold" => {

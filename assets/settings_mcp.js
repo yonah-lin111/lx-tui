@@ -1,10 +1,15 @@
 // MCP 设置页：左列表右表单，配置/测试/重启/登录/登出。
 // 复用 settings.js 的 api / toast / createSelect；所有写请求由服务端做 token 与同源校验。
 
+if (typeof t !== 'function') { globalThis.t = (s) => (s == null ? '' : String(s)); }
+if (typeof tf !== 'function') { globalThis.tf = (s, v) => Object.keys(v || {}).reduce((a, k) => a.split('{' + k + '}').join(v[k] == null ? '' : String(v[k])), t(s)); }
+if (typeof onWebLangChange !== 'function') { globalThis.onWebLangChange = () => () => {}; }
+
 let mcpState = null;
 let mcpSelected = null;
 let mcpSelectedKey = null;
 let mcpNew = false;
+let mcpLoadError = '';
 let mcpToolNames = [];
 let mcpDisabled = new Set();
 const mcpBaselines = new Map();
@@ -133,34 +138,37 @@ function syncMcpBaselines(servers, discardDrafts) {
 
 function loadMcp(discardDrafts) {
   const status = document.getElementById('mcp-status');
-  if (status) { status.textContent = 'Loading…'; }
+  mcpLoadError = '';
+  if (status) { status.textContent = t('Loading…'); }
   return api('/api/mcp').then((data) => {
     mcpState = data;
+    mcpLoadError = '';
     syncMcpBaselines(data.servers || [], !!discardDrafts);
     renderMcpList();
-    if (status) { status.textContent = data.servers.length + ' server(s)'; }
+    if (status) { status.textContent = tf('{n} server(s)', {n: data.servers.length}); }
     refreshActionBars();
   }).catch((error) => {
+    mcpLoadError = error.message;
     if (status) { status.textContent = error.message; }
     showToast(error.message, 'error');
   });
 }
 
-function renderMcpList() {
-  syncMcpEditorToDraft();
+function renderMcpList(syncDraft = true) {
+  if (syncDraft) { syncMcpEditorToDraft(); }
   const list = document.getElementById('mcp-list');
   if (!list || !mcpState) { return; }
   clearSegmentList(list);
   const groups = new Map();
   for (const server of mcpState.servers) {
-    const key = server.scope === 'user' ? 'User' : ('Project · ' + server.project_root);
+    const key = server.scope === 'user' ? t('User') : tf('Project · {root}', {root: server.project_root});
     if (!groups.has(key)) { groups.set(key, []); }
     groups.get(key).push(server);
   }
   if (groups.size === 0) {
     const empty = document.createElement('p');
     empty.className = 'field-hint';
-    empty.textContent = 'No MCP servers configured.';
+    empty.textContent = t('No MCP servers configured.');
     list.appendChild(empty);
   }
   for (const [label, servers] of groups) {
@@ -189,7 +197,7 @@ function renderMcpList() {
       if (server.overrides_user) {
         const tag = document.createElement('span');
         tag.className = 'tag';
-        tag.textContent = 'overrides user';
+        tag.textContent = t('overrides user');
         row.appendChild(tag);
       }
       row.onclick = () => selectMcpServer(server);
@@ -261,27 +269,59 @@ function showMcpEditor(server) {
   applyMcpRecordToEditor(record, !server);
 }
 
+function resetMcpSelectHost(host) {
+  if (!host) { return; }
+  if (host._selectInstance && typeof host._selectInstance.destroy === 'function') {
+    host._selectInstance.destroy();
+  }
+  if (typeof host.replaceChildren === 'function') { host.replaceChildren(); }
+}
+
+function fillScopeSelect(value, disabled) {
+  const scopeHost = document.getElementById('mcp-scope-host');
+  if (!scopeHost) { return; }
+  resetMcpSelectHost(scopeHost);
+  const scopeOptions = [{value: 'user', label: t('User')}].concat(mcpProjects().map((project) => ({value: project.scope, label: project.name})));
+  const scopeValue = value || 'user';
+  createSelect(scopeHost, {
+    ariaLabel: t('Scope'),
+    options: scopeOptions,
+    value: scopeValue,
+    disabled: !!disabled,
+    onChange: (next) => { scopeHost.dataset.value = next; }
+  });
+  scopeHost.dataset.value = scopeValue;
+}
+
+function currentMcpSecretFlags() {
+  if (mcpNew) { return {}; }
+  const base = mcpSelectedKey ? mcpBaselines.get(mcpSelectedKey) : null;
+  if (base && base.secret_flags) { return base.secret_flags; }
+  return (mcpSelected && mcpSelected.secret_flags) ? mcpSelected.secret_flags : {};
+}
+
+function updateMcpSecretPlaceholders(flags) {
+  const secretFlags = flags || currentMcpSecretFlags();
+  const bearerEl = document.getElementById('mcp-bearer-token');
+  if (bearerEl) {
+    bearerEl.placeholder = secretFlags.bearer_token ? t('already set; leave empty to keep') : t('paste the token');
+  }
+  const secretEl = document.getElementById('mcp-client-secret');
+  if (secretEl) {
+    secretEl.placeholder = secretFlags.client_secret ? t('already set; leave empty to keep') : t('optional');
+  }
+}
+
 function applyMcpRecordToEditor(record, isNew) {
   const empty = document.getElementById('mcp-empty');
   const editor = document.getElementById('mcp-editor');
   empty.classList.add('hidden');
   editor.classList.remove('hidden');
-  document.getElementById('mcp-legend').textContent = isNew ? 'New server' : ('Edit ' + record.name);
+  document.getElementById('mcp-legend').textContent = isNew ? t('New server') : tf('Edit {name}', {name: record.name});
   const remove = document.querySelector('#mcp-editor .danger');
   if (remove) { remove.disabled = !!isNew; }
 
-  const scopeHost = document.getElementById('mcp-scope-host');
-  scopeHost.innerHTML = '';
-  const scopeOptions = [{value: 'user', label: 'user'}].concat(mcpProjects().map((project) => ({value: project.scope, label: project.name})));
-  const scopeValue = record.scope || 'user';
-  createSelect(scopeHost, {
-    ariaLabel: 'Scope',
-    options: scopeOptions,
-    value: scopeValue,
-    disabled: !isNew,
-    onChange: (next) => { scopeHost.dataset.value = next; }
-  });
-  scopeHost.dataset.value = scopeValue;
+  fillScopeSelect(record.scope || 'user', !isNew);
 
   const nameInput = document.getElementById('mcp-name');
   nameInput.value = record.name || '';
@@ -300,17 +340,14 @@ function applyMcpRecordToEditor(record, isNew) {
   document.getElementById('mcp-env').value = mapToLines(config.env || {});
 
   document.getElementById('mcp-url').value = config.url || '';
-  const hasBearer = !!(record.secret_flags && record.secret_flags.bearer_token);
-  const hasSecret = !!(record.secret_flags && record.secret_flags.client_secret);
   document.getElementById('mcp-bearer-token').value = record.bearer_token || '';
-  document.getElementById('mcp-bearer-token').placeholder = hasBearer ? 'already set; leave empty to keep' : 'paste the token';
   document.getElementById('mcp-bearer-env').value = config.bearer_token_env_var || '';
   document.getElementById('mcp-headers').value = mapToLines(config.http_headers || {});
   document.getElementById('mcp-env-headers').value = mapToLines(config.env_http_headers || {});
   document.getElementById('mcp-scopes').value = (config.scopes || []).join(' ');
   document.getElementById('mcp-client-id').value = config.client_id || '';
   document.getElementById('mcp-client-secret').value = record.client_secret || '';
-  document.getElementById('mcp-client-secret').placeholder = hasSecret ? 'already set; leave empty to keep' : 'optional';
+  updateMcpSecretPlaceholders(record.secret_flags || {});
 
   mcpDisabled = new Set(config.disabled_tools || []);
   const knownTools = Array.isArray(record.toolNames) ? record.toolNames : [];
@@ -321,9 +358,9 @@ function applyMcpRecordToEditor(record, isNew) {
 
 function fillTransportSelect(value) {
   const host = document.getElementById('mcp-transport-host');
-  host.innerHTML = '';
+  resetMcpSelectHost(host);
   createSelect(host, {
-    ariaLabel: 'Transport',
+    ariaLabel: t('Transport'),
     options: [{value: 'stdio', label: 'stdio'}, {value: 'http', label: 'http'}],
     value,
     onChange: (next) => { host.dataset.value = next; updateMcpVisibility(); }
@@ -333,13 +370,13 @@ function fillTransportSelect(value) {
 
 function fillAuthSelect(value) {
   const host = document.getElementById('mcp-auth-host');
-  host.innerHTML = '';
+  resetMcpSelectHost(host);
   createSelect(host, {
-    ariaLabel: 'Auth',
+    ariaLabel: t('Auth'),
     options: [
-      {value: 'none', label: 'none'},
-      {value: 'bearer', label: 'bearer'},
-      {value: 'oauth', label: 'oauth'}
+      {value: 'none', label: t('none')},
+      {value: 'bearer', label: t('bearer')},
+      {value: 'oauth', label: t('oauth')}
     ],
     value,
     onChange: (next) => { host.dataset.value = next; updateMcpVisibility(); }
@@ -349,7 +386,12 @@ function fillAuthSelect(value) {
 
 function selectValue(id) {
   const host = document.getElementById(id);
-  return host ? host.dataset.value : '';
+  if (!host) { return ''; }
+  if (host._selectInstance && typeof host._selectInstance.value === 'function') {
+    const val = host._selectInstance.value();
+    if (val) { return val; }
+  }
+  return (host.dataset && host.dataset.value) || '';
 }
 
 function updateMcpVisibility() {
@@ -386,7 +428,7 @@ function renderMcpTools() {
   if (mcpToolNames.length === 0) {
     const hint = document.createElement('p');
     hint.className = 'field-hint';
-    hint.textContent = 'Test the connection to list tools.';
+    hint.textContent = t('Test the connection to list tools.');
     host.appendChild(hint);
     return;
   }
@@ -529,7 +571,7 @@ async function saveMcpServer() {
       const scope = record.scope || 'user';
       if (!name) {
         selectMcpServerByKey(key);
-        throw new Error('server name is required');
+        throw new Error(t('server name is required'));
       }
       try {
         await api('/api/mcp/' + encodeURIComponent(scope) + '/' + encodeURIComponent(name), {
@@ -564,12 +606,12 @@ async function saveMcpServer() {
       const scope = record.scope || 'user';
       if (!name) {
         newMcpServer();
-        throw new Error('server name is required');
+        throw new Error(t('server name is required'));
       }
       const createdKey = mcpServerKey(scope, name);
       if (mcpBaselines.has(createdKey)) {
         newMcpServer();
-        throw new Error('MCP server "' + name + '" already exists');
+        throw new Error(tf('MCP server "{name}" already exists', {name}));
       }
       try {
         await api('/api/mcp/' + encodeURIComponent(scope) + '/' + encodeURIComponent(name), {
@@ -602,7 +644,7 @@ async function saveMcpServer() {
       }
     }
 
-    showToast('MCP server saved', 'ok');
+    showToast(t('MCP server saved'), 'ok');
     await loadMcp(false);
   } catch (error) {
     await loadMcp(false);
@@ -617,7 +659,7 @@ function deleteMcpServer() {
     return;
   }
   if (!mcpSelected) { return; }
-  if (!window.confirm('Delete MCP server "' + mcpSelected.name + '"?')) { return; }
+  if (!window.confirm(tf('Delete MCP server "{name}"?', {name: mcpSelected.name}))) { return; }
   const deletingKey = mcpSelectedKey;
   api('/api/mcp/' + encodeURIComponent(mcpSelected.scope) + '/' + encodeURIComponent(mcpSelected.name), {
     method: 'DELETE'
@@ -626,7 +668,7 @@ function deleteMcpServer() {
       mcpDrafts.delete(deletingKey);
       mcpBaselines.delete(deletingKey);
     }
-    showToast('MCP server deleted', 'ok');
+    showToast(t('MCP server deleted'), 'ok');
     hideMcpEditor();
     return loadMcp(false);
   }).catch((error) => showToast(error.message, 'error'));
@@ -655,7 +697,7 @@ function mcpServerPath(suffix) {
 
 function mcpProbe() {
   if (mcpNew || !mcpSelectedKey) {
-    showToast('Save the server before testing connection', 'info');
+    showToast(t('Save the server before testing connection'), 'info');
     return;
   }
   const targetKey = mcpSelectedKey;
@@ -671,31 +713,31 @@ function mcpProbe() {
       mcpToolNames = tools;
       renderMcpTools();
     }
-    showToast('connection ok: ' + tools.length + ' tool(s)', 'ok');
+    showToast(tf('connection ok: {n} tool(s)', {n: tools.length}), 'ok');
   }).catch((error) => showToast(error.message, 'error'));
 }
 
 function mcpRestart() {
   if (mcpNew || !mcpSelectedKey) {
-    showToast('Save the server before restarting', 'info');
+    showToast(t('Save the server before restarting'), 'info');
     return;
   }
   api(mcpServerPath('/restart'), {method: 'POST', body: '{}'}).then(() => {
-    showToast('restart requested', 'ok');
+    showToast(t('restart requested'), 'ok');
     setTimeout(() => loadMcp(false), 800);
   }).catch((error) => showToast(error.message, 'error'));
 }
 
 function mcpLogin() {
   if (mcpNew || !mcpSelectedKey) {
-    showToast('Save the server before logging in', 'info');
+    showToast(t('Save the server before logging in'), 'info');
     return;
   }
   // 先同步打开空白页，避免 fetch 回调里的 window.open 被浏览器拦截。
   const popup = window.open('', '_blank');
   api(mcpServerPath('/oauth/start'), {method: 'POST', body: '{}'}).then((data) => {
     if (popup) { popup.location = data.authorize_url; } else { window.open(data.authorize_url, '_blank', 'noopener'); }
-    showToast('complete the login in the new tab', 'ok');
+    showToast(t('complete the login in the new tab'), 'ok');
     let attempts = 0;
     const timer = setInterval(() => {
       attempts += 1;
@@ -710,14 +752,40 @@ function mcpLogin() {
 
 function mcpLogout() {
   if (mcpNew || !mcpSelectedKey) {
-    showToast('Save the server before logging out', 'info');
+    showToast(t('Save the server before logging out'), 'info');
     return;
   }
   api(mcpServerPath('/oauth/logout'), {method: 'POST', body: '{}'}).then(() => {
-    showToast('logged out', 'ok');
+    showToast(t('logged out'), 'ok');
     return loadMcp(false);
   }).catch((error) => showToast(error.message, 'error'));
 }
+
+onWebLangChange(() => {
+  const status = document.getElementById('mcp-status');
+  if (!mcpState) {
+    if (status && !mcpLoadError) { status.textContent = t('Loading…'); }
+    return;
+  }
+  if (status && !mcpLoadError) {
+    status.textContent = tf('{n} server(s)', {n: (mcpState.servers || []).length});
+  }
+  renderMcpList(false);
+  const editor = document.getElementById('mcp-editor');
+  if (editor && !editor.classList.contains('hidden')) {
+    const legend = document.getElementById('mcp-legend');
+    if (legend) {
+      const nameInput = document.getElementById('mcp-name');
+      const name = (mcpSelected && mcpSelected.name) || (nameInput ? nameInput.value.trim() : '');
+      legend.textContent = mcpNew ? t('New server') : tf('Edit {name}', {name});
+    }
+    fillScopeSelect(selectValue('mcp-scope-host') || 'user', !mcpNew);
+    fillTransportSelect(selectValue('mcp-transport-host') || 'stdio');
+    fillAuthSelect(selectValue('mcp-auth-host') || 'none');
+    updateMcpSecretPlaceholders();
+  }
+  renderMcpTools();
+});
 
 actionBars.mcp = createActionBar('actions-mcp', {
   isDirty: mcpDirty,

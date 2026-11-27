@@ -41,7 +41,8 @@ function homeAddDays(date, delta) {
 function homeFormatLongDate(key) {
   const date = homeParseDateKey(key);
   if (!date) { return key || ''; }
-  return date.toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'});
+  const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
+  return date.toLocaleDateString(locale, {weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'});
 }
 
 // 分位数 5 级分档：活跃天不足 4 天时退化为按最大值均分，避免整图同色。
@@ -86,7 +87,7 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
   if (typeof hideChartTooltip === 'function') { hideChartTooltip(); }
   host.replaceChildren();
   if (!heatmap || heatmap.error) {
-    host.appendChild(domEl('div', 'home-card-note error', (heatmap && heatmap.error) || 'Heatmap unavailable.'));
+    host.appendChild(domEl('div', 'home-card-note error', (heatmap && heatmap.error) || t('Heatmap unavailable.')));
     return;
   }
 
@@ -129,7 +130,7 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
     class: 'home-heatmap-svg',
     viewBox: '0 0 ' + width + ' ' + height,
     role: 'img',
-    'aria-label': 'Activity heatmap for the last 365 days'
+    'aria-label': t('Activity heatmap for the last 365 days')
   });
 
   for (const label of HOME_WEEKDAY_LABELS) {
@@ -139,7 +140,7 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
       'text-anchor': 'end',
       class: 'home-heat-axis',
       'font-size': 11
-    }, label.text));
+    }, t(label.text)));
   }
 
   let lastMonthCol = -4;
@@ -157,7 +158,7 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
             y: 13,
             class: 'home-heat-axis',
             'font-size': 11
-          }, HOME_MONTH_LABELS[date.getMonth()]));
+          }, t(HOME_MONTH_LABELS[date.getMonth()])));
           lastMonthCol = col;
           monthShown = true;
         }
@@ -180,19 +181,21 @@ function homeRenderHeatmap(host, heatmap, metric, onSelectDay) {
       if (active) {
         attrs.tabindex = '0';
         attrs.role = 'button';
-        attrs['aria-label'] = homeFormatLongDate(key)
-          + ': ' + formatCompact(day.totalTokens) + ' tokens, '
-          + formatNumber(day.requestCount) + ' requests';
+        attrs['aria-label'] = tf('{date}: {tokens} tokens, {requests} requests', {
+          date: homeFormatLongDate(key),
+          tokens: formatCompact(day.totalTokens),
+          requests: formatNumber(day.requestCount)
+        });
       }
       const rect = svgEl('rect', attrs);
 
       const showTip = (evt) => {
         const rows = [
-          {label: 'Tokens', value: formatNumber(day.totalTokens || 0), color: 'var(--home-heat-4)'},
-          {label: 'Requests', value: formatNumber(day.requestCount || 0), color: CHART_COLORS.requests},
-          {label: 'Cost', value: day.totalCostUsd != null ? formatUsd(day.totalCostUsd) : '--', color: CHART_COLORS.cost}
+          {label: t('Tokens'), value: formatNumber(day.totalTokens || 0), color: 'var(--home-heat-4)'},
+          {label: t('Requests'), value: formatNumber(day.requestCount || 0), color: CHART_COLORS.requests},
+          {label: t('Cost'), value: day.totalCostUsd != null ? formatUsd(day.totalCostUsd) : '--', color: CHART_COLORS.cost}
         ];
-        if (active) { rows.push({label: 'Action', value: 'Click to inspect'}); }
+        if (active) { rows.push({label: t('Action'), value: t('Click to inspect')}); }
         showChartTooltip(evt, homeFormatLongDate(key), rows);
       };
       rect.addEventListener('mouseenter', showTip);

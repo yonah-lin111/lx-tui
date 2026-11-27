@@ -11,12 +11,20 @@ pub fn html() -> &'static str {
     include_str!("../../../assets/web.html")
 }
 
-/// 页面按已持久化的主题注入 `data-theme`，避免首屏先画默认主题再闪成玻璃主题。
+/// 页面按已持久化的主题与语言注入 `<html lang data-theme data-lang>`，避免首屏闪烁。
 ///
-/// 只接受 `default` / `glass`；其它值回退 `default`，与配置校验保持一致。
-pub fn html_for_theme(theme: &str) -> String {
+/// 仅接受白名单值，其它值分别回退 `default` / `en`。
+pub fn html_for_page(theme: &str, lang: &str) -> String {
     let theme = if theme == "glass" { "glass" } else { "default" };
-    html().replace("data-theme=\"default\"", &format!("data-theme=\"{theme}\""))
+    let (html_lang, data_lang) = if lang == "zh" {
+        ("zh-CN", "zh")
+    } else {
+        ("en", "en")
+    };
+    html().replace(
+        "lang=\"en\" data-theme=\"default\" data-lang=\"en\"",
+        &format!("lang=\"{html_lang}\" data-theme=\"{theme}\" data-lang=\"{data_lang}\""),
+    )
 }
 
 /// 静态资源：返回 `(content_type, body)`；未知路径返回 None（交由路由回 404）。
@@ -31,6 +39,14 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/web.js" => Some((
             "text/javascript; charset=utf-8",
             include_str!("../../../assets/web.js"),
+        )),
+        "/i18n_dict.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_str!("../../../assets/i18n_dict.js"),
+        )),
+        "/i18n.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_str!("../../../assets/i18n.js"),
         )),
         "/home.css" => Some((
             "text/css; charset=utf-8",

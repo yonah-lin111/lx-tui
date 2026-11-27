@@ -303,7 +303,7 @@ pub fn page_row_double_click(state: &mut AppState, row: usize, now: Instant) -> 
     double
 }
 
-/// 编辑视图正文区右键菜单：全选、复制全文、重命名页、新建页、Fork 页、删除页（仅多页时）。
+/// 编辑视图正文区右键菜单：全选、复制全文、重命名页、新建页、Fork 页、打开/解绑已绑定 Agent（仅已绑定时）、删除页（仅多页时）。
 ///
 /// 返回是否成功打开；无编辑目标或当前页缺失时不弹菜单。
 pub fn open_prompt_editor_menu(state: &mut AppState, anchor: (u16, u16)) -> bool {
@@ -316,6 +316,20 @@ pub fn open_prompt_editor_menu(state: &mut AppState, anchor: (u16, u16)) -> bool
     }) else {
         return false;
     };
+    let bound_agent = match owner {
+        PromptEditing::Item(item_id) if page.saved().is_some() => {
+            super::super::agent_title::find_agent_bound_to_prompt(
+                state,
+                workspace,
+                crate::app::state::AgentPromptRef {
+                    item_id,
+                    page_id: page,
+                },
+            )
+            .is_some()
+        }
+        _ => false,
+    };
     let mut commands = vec![
         MenuCommand::SelectAll,
         MenuCommand::CopyPageContent,
@@ -323,6 +337,10 @@ pub fn open_prompt_editor_menu(state: &mut AppState, anchor: (u16, u16)) -> bool
         MenuCommand::NewPage,
         MenuCommand::ForkPage,
     ];
+    if bound_agent {
+        commands.push(MenuCommand::OpenBoundAgent);
+        commands.push(MenuCommand::UnbindBoundAgent);
+    }
     if page_count > 1 {
         commands.push(MenuCommand::DeletePage);
     }

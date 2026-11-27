@@ -3,8 +3,10 @@ const RESERVED_PASTE_NAMES = ['text', 'code', 'log', 'subagent-report', 'btw-rep
 let pasteMeta = { builtins: [], palette: [], max_custom_items: 30 };
 let pasteCustomItems = [];
 let pasteSelectedColor = 'purple';
+let pasteErrorSpec = null;
 
-function pasteShowError(message) {
+function pasteShowError(message, key, vars) {
+  pasteErrorSpec = message && key ? { key: key, vars: vars || null } : null;
   const host = document.getElementById('paste-item-error');
   if (!host) { return; }
   host.textContent = message || '';
@@ -31,10 +33,11 @@ function renderPastePalette() {
   }
   host.replaceChildren();
   for (const color of palette) {
+    const colorLabel = t(color.label);
     const button = domEl('button', 'todo-type-swatch-button');
     button.type = 'button';
-    button.title = color.label;
-    button.setAttribute('aria-label', 'Color ' + color.label);
+    button.title = colorLabel;
+    button.setAttribute('aria-label', tf('Color {label}', { label: colorLabel }));
     button.setAttribute('aria-pressed', color.key === pasteSelectedColor ? 'true' : 'false');
     button.style.setProperty('--swatch-color', color.hex);
     button.addEventListener('click', () => {
@@ -55,13 +58,13 @@ function renderPasteItems() {
     const chip = domEl('span', 'todo-type-chip');
     chip.appendChild(pasteSwatch(item.hex || pasteColorHex(item.color)));
     chip.appendChild(domEl('span', 'todo-type-name', item.name));
-    chip.appendChild(domEl('span', 'todo-type-tag', 'Built-in'));
+    chip.appendChild(domEl('span', 'todo-type-tag', t('Built-in')));
     builtinsHost.appendChild(chip);
   }
 
   customHost.replaceChildren();
   if (pasteCustomItems.length === 0) {
-    customHost.appendChild(domEl('span', 'todo-type-empty', 'No custom items yet.'));
+    customHost.appendChild(domEl('span', 'todo-type-empty', t('No custom items yet.')));
   }
   for (const item of pasteCustomItems) {
     const chip = domEl('span', 'todo-type-chip');
@@ -69,13 +72,19 @@ function renderPasteItems() {
     chip.appendChild(domEl('span', 'todo-type-name', item.name));
     const remove = domEl('button', 'todo-type-remove', '×');
     remove.type = 'button';
-    remove.title = 'Remove ' + item.name;
-    remove.setAttribute('aria-label', 'Remove custom paste item ' + item.name);
+    remove.title = tf('Remove {name}', { name: item.name });
+    remove.setAttribute('aria-label', tf('Remove custom paste item {name}', { name: item.name }));
     remove.addEventListener('click', () => removePasteItem(item.name));
     chip.appendChild(remove);
     customHost.appendChild(chip);
   }
   renderPastePalette();
+  const errorHost = document.getElementById('paste-item-error');
+  if (errorHost && !errorHost.hidden && pasteErrorSpec) {
+    errorHost.textContent = pasteErrorSpec.vars
+      ? tf(pasteErrorSpec.key, pasteErrorSpec.vars)
+      : t(pasteErrorSpec.key);
+  }
 }
 
 function addPasteItem() {
@@ -83,20 +92,24 @@ function addPasteItem() {
   if (!input) { return; }
   const name = input.value.trim().toLowerCase();
   if (!/^[a-z][a-z0-9_-]{0,23}$/.test(name)) {
-    pasteShowError('Use 1-24 characters: start with a letter, then lowercase letters, digits, "-" or "_".');
+    const key = 'Use 1-24 characters: start with a letter, then lowercase letters, digits, "-" or "_".';
+    pasteShowError(t(key), key);
     return;
   }
   if (RESERVED_PASTE_NAMES.includes(name)) {
-    pasteShowError('Name "' + name + '" is reserved by a built-in type.');
+    const key = 'Name "{name}" is reserved by a built-in type.';
+    pasteShowError(tf(key, { name }), key, { name });
     return;
   }
   if (pasteCustomItems.some((item) => item.name === name)) {
-    pasteShowError('Item "' + name + '" already exists.');
+    const key = 'Item "{name}" already exists.';
+    pasteShowError(tf(key, { name }), key, { name });
     return;
   }
   const maxItems = pasteMeta.max_custom_items || 30;
   if (pasteCustomItems.length >= maxItems) {
-    pasteShowError('At most ' + maxItems + ' custom items are supported.');
+    const key = 'At most {count} custom items are supported.';
+    pasteShowError(tf(key, { count: maxItems }), key, { count: maxItems });
     return;
   }
   pasteShowError('');
