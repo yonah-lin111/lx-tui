@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 pub mod glob;
 pub mod roots;
+pub mod windows;
 
 #[cfg(target_os = "linux")]
 pub mod bwrap;
@@ -18,8 +19,12 @@ pub struct SandboxSpec<'a> {
     pub cwd: &'a Path,
     /// 可写根（已规范化）。
     pub writable_roots: &'a [PathBuf],
+    /// 本次提权临时追加的可写根（子集，用于 Windows 退出后回收一次性 SID 的 ACE）。
+    pub ephemeral_writable_roots: &'a [PathBuf],
     /// 写根内的只读保护路径（`.git` 等 + `read` carveout）。
     pub read_only_paths: &'a [PathBuf],
+    /// 本次提权临时追加的只读 carveout（子集，用于 Windows 退出后回收新增拒绝写 ACE）。
+    pub ephemeral_read_only_paths: &'a [PathBuf],
     /// 显式拒绝的字面路径（读写都禁止）。
     pub deny_paths: &'a [PathBuf],
     /// 显式拒绝的 glob（读写都禁止）。
@@ -75,12 +80,38 @@ pub fn wrap(
     {
         bwrap::wrap(spec, program, args)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows::wrap(spec, program, args)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         let _ = (spec, program, args);
         Err(SandboxError::Unavailable(
             "process sandbox is not implemented on this platform".into(),
         ))
+    }
+}
+
+/// 进程启动最早期检查是否以内部沙箱包装子命令（`__windows-sandbox`）启动。
+///
+/// 命中时直接执行并返回子进程退出码，完全跳过 TUI/DB/配置与 git worktree 探测。
+pub fn maybe_run_internal_sandbox_helper() -> Option<i32> {
+    let args: Vec<OsString> = std::env::args_os().collect();
+    if args.get(1).and_then(|arg| arg.to_str()) != Some(windows::spec::WINDOWS_SANDBOX_SUBCOMMAND) {
+        return None;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Some(windows::run_wrapper(&args[2..]))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        eprintln!(
+            "{} helper subcommand is only supported on Windows",
+            windows::spec::LAUNCHER_ERROR_PREFIX
+        );
+        Some(1)
     }
 }
 
@@ -91,7 +122,9 @@ pub enum SandboxSupport {
     Seatbelt,
     /// Linux bubblewrap。
     Bubblewrap,
-    /// 仅内置文件工具受模式约束，shell 直通（Windows）。
+    /// Windows 受限令牌 + Job Object（文件系统与进程树隔离，网络为代理级尽力阻断）。
+    RestrictedToken,
+    /// 仅内置文件工具受模式约束，shell 直通（降级/回退语义）。
     FileToolsOnly,
     /// 受限档不可用（缺失后端），执行期 fail-closed。
     Unavailable,
@@ -103,6 +136,7 @@ impl SandboxSupport {
         match self {
             Self::Seatbelt => "seatbelt",
             Self::Bubblewrap => "bubblewrap",
+            Self::RestrictedToken => "restricted-token",
             Self::FileToolsOnly => "file-tools-only",
             Self::Unavailable => "unavailable",
         }
@@ -110,11 +144,14 @@ impl SandboxSupport {
 
     /// 该平台是否支持进程级沙箱。
     pub const fn supports_process_sandbox(self) -> bool {
-        matches!(self, Self::Seatbelt | Self::Bubblewrap)
+        matches!(
+            self,
+            Self::Seatbelt | Self::Bubblewrap | Self::RestrictedToken
+        )
     }
 }
 
-/// 探测当前平台的沙箱能力（Linux 首次调用经 `bwrap` `OnceLock` 缓存真实能力探测）。
+/// 探测当前平台的沙箱能力（Linux/Windows 首次调用缓存真实能力探测）。
 pub fn support() -> SandboxSupport {
     #[cfg(target_os = "macos")]
     {
@@ -134,7 +171,11 @@ pub fn support() -> SandboxSupport {
     }
     #[cfg(target_os = "windows")]
     {
-        SandboxSupport::FileToolsOnly
+        if windows::is_available() {
+            SandboxSupport::RestrictedToken
+        } else {
+            SandboxSupport::Unavailable
+        }
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
@@ -173,13 +214,20 @@ mod tests {
             SandboxSupport::Bubblewrap | SandboxSupport::Unavailable
         ));
         #[cfg(target_os = "windows")]
-        assert_eq!(support, SandboxSupport::FileToolsOnly);
+        assert!(matches!(
+            support,
+            SandboxSupport::RestrictedToken | SandboxSupport::Unavailable
+        ));
         assert_eq!(
             support.supports_process_sandbox(),
             matches!(
                 support,
-                SandboxSupport::Seatbelt | SandboxSupport::Bubblewrap
+                SandboxSupport::Seatbelt
+                    | SandboxSupport::Bubblewrap
+                    | SandboxSupport::RestrictedToken
             )
         );
+        assert_eq!(SandboxSupport::RestrictedToken.as_str(), "restricted-token");
+        assert!(SandboxSupport::RestrictedToken.supports_process_sandbox());
     }
 }

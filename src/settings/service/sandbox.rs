@@ -162,6 +162,9 @@ fn body(
                 crate::platform::sandbox::SandboxSupport::FileToolsOnly => {
                     "process sandbox is not implemented on Windows yet"
                 }
+                crate::platform::sandbox::SandboxSupport::RestrictedToken => {
+                    "filesystem and process-tree isolation via restricted token; network blocking is best-effort proxy-based (non-kernel)"
+                }
                 _ => "",
             },
         },

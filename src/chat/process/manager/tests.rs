@@ -120,7 +120,9 @@ async fn exec_observed_wraps_commands_in_seatbelt() {
     let spec = crate::platform::sandbox::SandboxSpec {
         cwd: &root,
         writable_roots: std::slice::from_ref(&root),
+        ephemeral_writable_roots: &[],
         read_only_paths: &[],
+        ephemeral_read_only_paths: &[],
         deny_paths: &[],
         deny_globs: &[],
         glob_scan_max_depth: 16,
@@ -159,7 +161,9 @@ async fn pty_commands_are_also_sandboxed() {
     let spec = crate::platform::sandbox::SandboxSpec {
         cwd: &root,
         writable_roots: std::slice::from_ref(&root),
+        ephemeral_writable_roots: &[],
         read_only_paths: &[],
+        ephemeral_read_only_paths: &[],
         deny_paths: &[],
         deny_globs: &[],
         glob_scan_max_depth: 16,
@@ -777,7 +781,9 @@ async fn exec_observed_with_sandbox_uses_resolved_workdir_and_cleans_synthetic_g
     let spec = crate::platform::sandbox::SandboxSpec {
         cwd: &root,
         writable_roots: std::slice::from_ref(&root),
+        ephemeral_writable_roots: &[],
         read_only_paths: std::slice::from_ref(&missing_git),
+        ephemeral_read_only_paths: &[],
         deny_paths: &[],
         deny_globs: &[],
         glob_scan_max_depth: 16,

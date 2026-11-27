@@ -6,7 +6,7 @@
 use crate::chat::process::{ProcessResult, ProcessState};
 
 /// 输出中出现任一关键词才可能是沙箱拒绝（小写比较）。
-const DENIAL_KEYWORDS: [&str; 7] = [
+const DENIAL_KEYWORDS: [&str; 13] = [
     "operation not permitted",
     "permission denied",
     "read-only file system",
@@ -14,14 +14,21 @@ const DENIAL_KEYWORDS: [&str; 7] = [
     "seccomp",
     "landlock",
     "failed to write file",
+    "access is denied",
+    "access denied",
+    "error_access_denied",
+    "0x80070005",
+    "unauthorizedaccessexception",
+    "拒绝访问",
 ];
 
 /// 沙箱启动器自身报错（并非沙箱拦截了命令行为），绝不能误判成可无沙箱重试的拒绝。
-const LAUNCHER_ERROR_PATTERNS: [&str; 4] = [
+const LAUNCHER_ERROR_PATTERNS: [&str; 5] = [
     "bwrap:",
     "creating new namespace failed",
     "setting up uid map",
     "no permissions to create a new namespace",
+    "lx-windows-sandbox:",
 ];
 
 /// 本次命令是否很可能被沙箱拒绝。

@@ -41,7 +41,9 @@ fn wrap_for_with_caps(
     let spec = SandboxSpec {
         cwd,
         writable_roots: &specs.roots,
+        ephemeral_writable_roots: &[],
         read_only_paths: &specs.read_only,
+        ephemeral_read_only_paths: &[],
         deny_paths: &specs.deny,
         deny_globs: &specs.globs,
         glob_scan_max_depth: 16,
@@ -448,7 +450,9 @@ fn real_bwrap_leaves_no_tmp_git_residue_when_available() {
         &SandboxSpec {
             cwd: &cwd,
             writable_roots: &specs.roots,
+            ephemeral_writable_roots: &[],
             read_only_paths: &specs.read_only,
+            ephemeral_read_only_paths: &[],
             deny_paths: &specs.deny,
             deny_globs: &specs.globs,
             glob_scan_max_depth: 16,

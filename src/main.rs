@@ -35,6 +35,10 @@ fn run() -> (
     Result<i32, Box<dyn std::error::Error>>,
     Option<lx_tui::logging::LogGuard>,
 ) {
+    // 内部沙箱包装子命令必须最早拦截，绕开配置、日志与 git worktree 探测开销。
+    if let Some(code) = lx_tui::platform::sandbox::maybe_run_internal_sandbox_helper() {
+        return (Ok(code), None);
+    }
     let nested_pane = std::env::var_os(lx_tui::pty::LX_TUI_PANE_ENV)
         .is_some_and(|val| !val.is_empty() && val != "0");
     let action = match parse_cli_with_nested(std::env::args_os(), nested_pane) {
