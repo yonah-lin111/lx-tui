@@ -201,37 +201,29 @@ fn collect_stats(
 }
 
 /// 计算大折叠左侧箭头前缀与样式：
-/// - 静态 / 完成 / 动画冻结：压暗 `» ` / `« `；
-/// - 运行中且动画推进中：复用 `STEP_BREATH_TICKS` 节拍，在亮粗 `» ` / `« ` 与压暗 `› ` / `‹ ` 间呼吸。
-///
-/// 两种形态严格占用 2 显示列，保证后续文案零左右偏移。
+/// - 字形恒定为 `» `（折叠态）或 `« `（展开态），永不切换为单尖括号；
+/// - 静态 / 完成 / 动画冻结：压暗 `style::muted()`；
+/// - 运行中且动画推进中：复用 `STEP_BREATH_TICKS` 节拍，仅在亮粗与压暗间颜色闪烁。
 fn summary_prefix(
     expanded: bool,
     running: bool,
     loading_frame: usize,
     animating: bool,
 ) -> (&'static str, Style) {
-    if !running || !animating {
-        let glyph = if expanded {
-            text::agent::SUMMARY_EXPANDED_PREFIX
-        } else {
-            text::agent::SUMMARY_COLLAPSED_PREFIX
-        };
-        return (glyph, style::muted());
-    }
-    let bright = (loading_frame / text::agent::STEP_BREATH_TICKS).is_multiple_of(2);
-    match (expanded, bright) {
-        (false, true) => (
-            text::agent::SUMMARY_COLLAPSED_PREFIX,
-            style::chat_step_mark_running_body(),
-        ),
-        (false, false) => (text::agent::SUMMARY_COLLAPSED_PULSE_PREFIX, style::muted()),
-        (true, true) => (
-            text::agent::SUMMARY_EXPANDED_PREFIX,
-            style::chat_step_mark_running_body(),
-        ),
-        (true, false) => (text::agent::SUMMARY_EXPANDED_PULSE_PREFIX, style::muted()),
-    }
+    let glyph = if expanded {
+        text::agent::SUMMARY_EXPANDED_PREFIX
+    } else {
+        text::agent::SUMMARY_COLLAPSED_PREFIX
+    };
+    let style = if running
+        && animating
+        && (loading_frame / text::agent::STEP_BREATH_TICKS).is_multiple_of(2)
+    {
+        style::chat_step_mark_running_body()
+    } else {
+        style::muted()
+    };
+    (glyph, style)
 }
 
 /// 构造摘要行分段（未裁切宽度）：2 列折叠/展开前缀（运行且动画推进中呼吸脉冲）+ 压暗摘要正文 + 异常语义后缀。

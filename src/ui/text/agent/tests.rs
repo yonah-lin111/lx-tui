@@ -116,12 +116,8 @@ fn summary_prefixes_align_to_two_column_gutter() {
     use unicode_width::UnicodeWidthStr;
     assert_eq!(SUMMARY_COLLAPSED_PREFIX, "» ");
     assert_eq!(SUMMARY_EXPANDED_PREFIX, "« ");
-    assert_eq!(SUMMARY_COLLAPSED_PULSE_PREFIX, "› ");
-    assert_eq!(SUMMARY_EXPANDED_PULSE_PREFIX, "‹ ");
     assert_eq!(SUMMARY_COLLAPSED_PREFIX.width(), 2);
     assert_eq!(SUMMARY_EXPANDED_PREFIX.width(), 2);
-    assert_eq!(SUMMARY_COLLAPSED_PULSE_PREFIX.width(), 2);
-    assert_eq!(SUMMARY_EXPANDED_PULSE_PREFIX.width(), 2);
     assert_eq!(format!("{STEP_MARK_DOT_FILLED} ").width(), 2);
     assert_eq!(format!("{STEP_MARK_FILLED} ").width(), 2);
 }

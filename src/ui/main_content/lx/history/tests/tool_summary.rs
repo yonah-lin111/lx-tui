@@ -472,7 +472,7 @@ fn streaming_tools_with_trailing_thinking_and_blank_text_keep_constant_rows() {
         "» Thinking, running 2 shell commands…"
     );
 
-    // 4. Tool2 完成进入下一段 Thinking(streaming) -> 依然 2 行，呼吸帧切到 `› ` 也不改行高
+    // 4. Tool2 完成进入下一段 Thinking(streaming) -> 依然 2 行，暗相帧保持 `» ` 字形仅闪烁颜色、不改行高
     lx.chat.messages[0].steps = vec![
         cmd(0, "c1", Done, Some(0)),
         part(1, timed_reasoning_part("t1", 1_000, 1_300)),
@@ -485,7 +485,7 @@ fn streaming_tools_with_trailing_thinking_and_blank_text_keep_constant_rows() {
     assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
     assert_eq!(
         render_lines(&lx, area)[0],
-        "› Thinking, ran 2 shell commands…"
+        "» Thinking, ran 2 shell commands…"
     );
 
     // 5. 思考完成并追加可见正文 -> 1 行摘要 + 空行 + 正文 + 呼吸行 = 4 行，全程无反弹

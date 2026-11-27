@@ -793,15 +793,15 @@ fn summary_prefix_and_header_animate_running_chevron_with_constant_two_cols() {
     }
     for frame in [ticks, ticks * 2 - 1] {
         let col_dim = summary_prefix(false, true, frame, true);
-        assert_eq!(col_dim, ("› ", style::muted()));
+        assert_eq!(col_dim, ("» ", style::muted()));
         assert_eq!(col_dim.0.width(), 2);
 
         let exp_dim = summary_prefix(true, true, frame, true);
-        assert_eq!(exp_dim, ("‹ ", style::muted()));
+        assert_eq!(exp_dim, ("« ", style::muted()));
         assert_eq!(exp_dim.0.width(), 2);
     }
 
-    // 动画冻结或完成后立即停在静态压暗 `» ` / `« `，绝不卡在单箭头。
+    // 动画冻结或完成后立即停在静态压暗 `» ` / `« `。
     for frame in [0, ticks] {
         assert_eq!(
             summary_prefix(false, true, frame, false),
@@ -865,14 +865,14 @@ fn summary_prefix_and_header_animate_running_chevron_with_constant_two_cols() {
     let mut grid_col_dim = Grid::new(rect);
     let mut r = 0;
     draw_header(&mut grid_col_dim, rect, 0, &mut r, src_dim, 0, 0, 1, false);
-    assert_eq!(grid_col_dim.cell(0, 0).ch, '›');
+    assert_eq!(grid_col_dim.cell(0, 0).ch, '»');
     assert_eq!(grid_col_dim.cell(0, 0).style, style::muted());
     assert_eq!(grid_col_dim.cell(2, 0).ch, 'R');
 
     let mut grid_exp_dim = Grid::new(rect);
     let mut r = 0;
     draw_header(&mut grid_exp_dim, rect, 0, &mut r, src_dim, 0, 0, 1, true);
-    assert_eq!(grid_exp_dim.cell(0, 0).ch, '‹');
+    assert_eq!(grid_exp_dim.cell(0, 0).ch, '«');
     assert_eq!(grid_exp_dim.cell(0, 0).style, style::muted());
     assert_eq!(grid_exp_dim.cell(2, 0).ch, 'R');
 
