@@ -821,3 +821,28 @@ fn entry_tabs_are_not_hittable_once_history_exists() {
         "有历史时入口不得参与命中"
     );
 }
+
+#[test]
+fn web_reporting_shows_generating_label_and_elapsed_stats() {
+    use crate::app::state::{AiWebSite, LxEntry, WebReportRunning};
+
+    let area = Rect::new(0, 0, 80, 16);
+    let mut lx = streaming_lx(false, true);
+    lx.entry = LxEntry::AiWeb;
+    lx.web_report = Some(WebReportRunning {
+        operation_id: "web-report-1".into(),
+        source_session_id: Some("ai-web-ds-1".into()),
+        site: AiWebSite::Deepseek,
+        target_entry: LxEntry::Native,
+        started_at_ms: 1_000,
+        elapsed_ms: Some(4_200),
+    });
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
+    let text = buffer_text(&buf);
+    assert!(
+        text.contains(text::detail::LX_REPORT_GENERATING),
+        "chat_bar 应显示生成中标签：{text}"
+    );
+    assert!(text.contains("(4s)"), "chat_bar 应显示生成耗时：{text}");
+}

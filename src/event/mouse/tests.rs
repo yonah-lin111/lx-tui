@@ -1162,3 +1162,64 @@ fn openclaw_tasks_scrollbar_thumb_drags_viewport_and_releases_cleanly() {
         Some(Overlay::OpenClawTasks(dialog)) if dialog.scroll_drag.is_none()
     ));
 }
+
+#[test]
+fn clicking_web_site_enters_secondary_focus_and_primary_click_exits() {
+    use crate::app::state::AiWebSite;
+
+    let screen = Rect::new(0, 0, 120, 40);
+    let config = desktop_config();
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("standalone lx pane");
+    update::set_lx_entry(&mut state, pane, LxEntry::AiWeb);
+    assert!(!state.pane_anywhere(pane).unwrap().lx.ai_web_site_focus);
+
+    let geo = geometry(&state, &config, screen);
+    let inner = pane_inner(&state, &geo, pane);
+    let (web_pos, gemini_pos) = {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        let mut web_pos = None;
+        let mut gemini_pos = None;
+        for row in inner.y..inner.bottom() {
+            for col in inner.x..inner.right() {
+                if web_pos.is_none()
+                    && ui::main_content::lx::entry_hit(inner, lx, col, row) == Some(LxEntry::AiWeb)
+                {
+                    web_pos = Some((col, row));
+                }
+                if gemini_pos.is_none()
+                    && ui::main_content::lx::ai_web_site_hit(inner, lx, col, row)
+                        == Some(AiWebSite::Gemini)
+                {
+                    gemini_pos = Some((col, row));
+                }
+            }
+        }
+        (
+            web_pos.expect("web entry hit"),
+            gemini_pos.expect("gemini site hit"),
+        )
+    };
+
+    // 点击二级站点 Gemini：切换到 Gemini 且进入二级下划线态。
+    assert!(click_at(
+        &mut state,
+        &geo,
+        &config,
+        gemini_pos.0,
+        gemini_pos.1
+    ));
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert_eq!(lx.ai_web_site, AiWebSite::Gemini);
+        assert!(lx.ai_web_site_focus);
+    }
+
+    // 再次点击一级入口 Web：留在 Web，但下划线退回一级。
+    assert!(click_at(&mut state, &geo, &config, web_pos.0, web_pos.1));
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert_eq!(lx.entry, LxEntry::AiWeb);
+        assert!(!lx.ai_web_site_focus);
+    }
+}

@@ -1,6 +1,6 @@
 # 任务清单：Web DeepSeek 暂停 Rewind 修复、Web `/report` 与欢迎页 Tab 二级切换 (`task.md`)
 
-- **状态**：**待用户审核确认（审核通过后按 T1 → T11 顺序执行）**
+- **状态**：**T1–T11 已全部完成并通过 `cargo fmt` / `cargo clippy --all-targets -- -D warnings` / `cargo test` 校验，待用户确认合并与实机 `cargo run` 验收**
 - **设计文档**：[`design.md`](design.md)
 - **数据库**：**无迁移**（纯内存会话与纯内存报告）
 - **文件行数约束**：所有修改后的生产文件必须 `< 1000` 行（详见 `design.md` §7）
