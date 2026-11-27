@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use crate::platform::sandbox::{SandboxError, SandboxSpec};
 
 use super::env::{DEAD_PROXY_URL, build_child_env, encode_utf16_env_block};
+use super::sid::{
+    CapSidStore, derive_deterministic_sid, generate_ephemeral_sid, is_valid_synthetic_sid,
+};
 use super::spec::{
     LAUNCHER_ERROR_PREFIX, SPEC_B64_FLAG, SPEC_FILE_FLAG, WINDOWS_SANDBOX_SUBCOMMAND,
     build_command_line, build_request, decode_wrapper_args, encode_wrapper_args, quote_windows_arg,
@@ -206,4 +209,174 @@ fn no_network_env_overrides_proxies_and_encodes_utf16_block() {
         block.ends_with(&[0, 0]),
         "env block must be double-NUL terminated"
     );
+}
+
+#[test]
+fn cap_sid_store_persists_deterministic_root_sids_and_ephemeral_sids_are_unique() {
+    let dir = std::env::temp_dir().join(format!("lx-win-cap-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store_path = dir.join("win_caps.json");
+
+    let mut store = CapSidStore::load_or_init(&store_path);
+    assert!(is_valid_synthetic_sid(&store.readonly));
+    assert_eq!(store.readonly, derive_deterministic_sid(b"readonly"));
+
+    let root = Path::new(r"C:\Users\Lenovo\Repo");
+    let sid1 = store.sid_for_root(root);
+    let sid2 = store.sid_for_root(Path::new(r"\\?\c:\users\lenovo\repo"));
+    assert_eq!(sid1, sid2, "大小写与 verbatim 前缀应命中同一持久化 SID");
+    assert!(is_valid_synthetic_sid(&sid1));
+
+    store.save_if_dirty(&store_path).expect("save store");
+    let reloaded = CapSidStore::load_or_init(&store_path);
+    assert_eq!(reloaded.readonly, store.readonly);
+    assert_eq!(reloaded.roots, store.roots);
+
+    let eph1 = generate_ephemeral_sid().expect("ephemeral 1");
+    let eph2 = generate_ephemeral_sid().expect("ephemeral 2");
+    assert!(is_valid_synthetic_sid(&eph1));
+    assert_ne!(eph1, eph2);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "windows")]
+mod win_integration {
+    use super::*;
+    use crate::platform::sandbox::windows::{acl, env, process, sid, spec, token};
+
+    fn unique_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let dir =
+            std::env::temp_dir().join(format!("lx-win-sbx-{label}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        spec::strip_verbatim_prefix(&std::fs::canonicalize(&dir).expect("canonicalize"))
+    }
+
+    fn run_sandboxed(spec: &SandboxSpec<'_>, script: &str) -> i32 {
+        let request = spec::build_request(
+            spec,
+            OsStr::new("cmd.exe"),
+            &[OsString::from("/C"), OsString::from(script)],
+        )
+        .expect("build request");
+        let encoded = spec::encode_wrapper_args(&request).expect("encode");
+        crate::platform::sandbox::windows::run_wrapper(&encoded[1..])
+    }
+
+    #[test]
+    fn windows_probe_reports_restricted_token_available() {
+        assert!(crate::platform::sandbox::windows::is_available());
+        assert_eq!(
+            crate::platform::sandbox::support(),
+            crate::platform::sandbox::SandboxSupport::RestrictedToken
+        );
+    }
+
+    #[test]
+    fn read_only_mode_blocks_workspace_writes_but_allows_read_and_nul() {
+        let root = unique_dir("ro");
+        let seed = root.join("readme.txt");
+        std::fs::write(&seed, "hello").expect("write seed");
+        let target = root.join("blocked.txt");
+
+        let spec = base_spec(&root, &[], &[], &[], &[], &[], &[], false);
+        let read_code = run_sandboxed(&spec, "type readme.txt > NUL");
+        assert_eq!(read_code, 0, "read-only 必须允许读文件并重定向到 NUL");
+
+        let write_code = run_sandboxed(&spec, "echo bad > blocked.txt");
+        assert_ne!(write_code, 0, "read-only 必须拒绝写入工作区");
+        assert!(!target.exists(), "blocked.txt 不得被创建");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn workspace_write_allows_workspace_and_blocks_outside_and_git() {
+        let ws = unique_dir("ws");
+        let outside_dir = unique_dir("outside");
+        let git_dir = ws.join(".git");
+        std::fs::create_dir_all(&git_dir).expect("mkdir .git");
+        let git_cfg = git_dir.join("config");
+        std::fs::write(&git_cfg, "[core]\n").expect("write .git/config");
+
+        let writable = vec![ws.clone()];
+        let ro = vec![git_dir.clone()];
+        let spec = base_spec(&ws, &writable, &[], &ro, &[], &[], &[], false);
+
+        let inside_code = run_sandboxed(&spec, "echo ok > inside.txt");
+        assert_eq!(inside_code, 0, "工作区内写入应成功");
+        assert!(ws.join("inside.txt").exists());
+
+        let outside_file = outside_dir.join("escape.txt");
+        let outside_cmd = format!("echo bad > \"{}\"", outside_file.display());
+        let outside_code = run_sandboxed(&spec, &outside_cmd);
+        assert_ne!(outside_code, 0, "工作区外写入必须被受限令牌拒绝");
+        assert!(!outside_file.exists());
+
+        let git_cmd = format!("echo pwn > \"{}\"", git_cfg.display());
+        let git_code = run_sandboxed(&spec, &git_cmd);
+        assert_ne!(git_code, 0, ".git 保护目录必须禁止写入");
+        assert_eq!(
+            std::fs::read_to_string(&git_cfg).expect("read .git/config"),
+            "[core]\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&ws);
+        let _ = std::fs::remove_dir_all(&outside_dir);
+    }
+
+    #[test]
+    fn ephemeral_writable_root_is_allowed_during_run_and_revoked_on_exit() {
+        let ws = unique_dir("eph-ws");
+        let extra = unique_dir("eph-extra");
+
+        let writable = vec![ws.clone(), extra.clone()];
+        let ephemeral = vec![extra.clone()];
+        let spec = base_spec(&ws, &writable, &ephemeral, &[], &[], &[], &[], false);
+
+        let target = extra.join("granted.txt");
+        let cmd = format!("echo yes > \"{}\"", target.display());
+        let code = run_sandboxed(&spec, &cmd);
+        assert_eq!(code, 0, "临时附加写根在本次命令内应允许写入");
+        assert!(target.exists());
+
+        // 再次不带 extra 运行时，extra 不可写（证明临时 SID 不会持久化泄漏到普通运行）。
+        let baseline_spec = base_spec(
+            &ws,
+            std::slice::from_ref(&ws),
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            false,
+        );
+        let second = extra.join("denied-after.txt");
+        let cmd2 = format!("echo no > \"{}\"", second.display());
+        let code2 = run_sandboxed(&baseline_spec, &cmd2);
+        assert_ne!(code2, 0, "退出后临时写根不得保持可写");
+        assert!(!second.exists());
+
+        let _ = std::fs::remove_dir_all(&ws);
+        let _ = std::fs::remove_dir_all(&extra);
+    }
+
+    #[test]
+    fn offline_mode_injects_dead_proxy_env_into_child() {
+        let ws = unique_dir("net");
+        let writable = vec![ws.clone()];
+        let spec = base_spec(&ws, &writable, &[], &[], &[], &[], &[], false);
+        let out_file = ws.join("proxy.txt");
+        let cmd = format!("echo %HTTP_PROXY% > \"{}\"", out_file.display());
+        let code = run_sandboxed(&spec, &cmd);
+        assert_eq!(code, 0);
+        let recorded = std::fs::read_to_string(&out_file).expect("read proxy");
+        assert_eq!(recorded.trim(), DEAD_PROXY_URL);
+
+        let _ = std::fs::remove_dir_all(&ws);
+    }
 }
