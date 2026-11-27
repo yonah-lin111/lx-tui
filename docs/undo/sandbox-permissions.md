@@ -32,14 +32,19 @@
 
 ---
 
-## 2. Windows 进程级沙箱与端到端验证（v1 明确延后）
+## 2. Windows 进程级沙箱与端到端验证（已完成）
 
-- **现状**：
-  - v1 仅实现了纯 Rust 的文件工具闸门（`src/chat/tools/sandbox_gate.rs` 约束 `write`/`edit`/`apply_patch`）；
-  - `SandboxSupport::FileToolsOnly` 下 `exec_command` 直通执行，`sandbox_decision.rs` 已屏蔽无意义的 `require_escalated` 弹窗，设置页与 `<sandbox>` 快照标注 `file-tools-only`。
-- **待做项**（`design.md` §7、§19）：
-  1. 在 `src/platform/sandbox/` 下实现 Windows 进程级沙箱（受限令牌 + Job Object，或对齐 `codex-rs/windows-sandbox-rs` 落地工作区读写与网络限制）。
-  2. 在真实 Windows 环境完成文件工具闸门与进程沙箱的端到端集成测试（写入越界、符号链接、`.git` 保护、断网、设置页提示条），并补录 `verification.md`。
+- **已完成实现（分支 `feature/windows-sandbox`）**：
+  - `src/platform/sandbox/windows/{mod,spec,env,sid,token,acl,process}.rs` 实现非提权 Restricted Token（`DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED`）+ 原子 `PROC_THREAD_ATTRIBUTE_JOB_LIST` Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）+ `lx-tui __windows-sandbox` 最早期隐藏包装子命令。
+  - 能力枚举新增 `SandboxSupport::RestrictedToken`（`restricted-token`，`supports_process_sandbox() == true`），`GET /api/sandbox` 与 `<sandbox>` 诚实标注“文件系统与进程树隔离，网络为代理级尽力阻断（非内核级断网）”。
+  - ACL 生命周期采用混合策略：基线写根与 `read-only` 持久化能力 SID（`<user_data_root>/sandbox/win_caps.json`），`additional_permissions` 临时写根与临时 `read` carveout 退出时 RAII 回收（手工重建 ACL 同时撤销 ALLOW/DENY 显式 ACE）；`deny_paths` / `deny_globs` 严格 fail-closed 返回 `SandboxError::Unavailable`。
+  - 修复 Windows `\\?\` 逐字前缀、`%TEMP%` 可写根、大小写不敏感组件边界与 `globset` 反斜杠转义问题，补齐 `denial.rs` Windows 拒绝访问关键词与 `lx-windows-sandbox:` 启动器错误排除。
+- **已完成实机验证（Windows 11 `10.0.26300.0` / `192.168.0.224`，Rust `1.95.0` + MSVC `14.44`）**：
+  - `platform::sandbox`（27/27）、`chat::sandbox`（23/23）、`chat::tools::sandbox_gate`（9/9）、`chat::process::manager::tests::exec_observed`（2/2，覆盖 pipe 与 ConPTY）、`settings::service::sandbox`（4/4）、`chat::agent_loop::tests::sandbox_rules`（17/17）共 **82/82 全绿**；
+  - 实机 E2E：`curl.exe https://example.com` 经不可达代理 `127.0.0.1:9` 失败（exit 7）、强杀包装器时 Job Object 立即清理全部孙进程 `ping.exe`（2 → 0）、`GET /api/sandbox` 返回 `platform=windows` + `process_sandbox=restricted-token`。
+- **已知边界（按确认设计保留）**：
+  - `network_access = false` 为代理环境变量尽力阻断（非 Windows Firewall/WFP 内核断网）；
+  - `additional_permissions.file_system.deny` 在非提权 `WRITE_RESTRICTED` 模型下严格 fail-closed（如需内核级禁读或内核级断网，后续单独立项做提权/AppContainer 后端）。
 
 ---
 

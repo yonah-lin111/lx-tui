@@ -114,7 +114,7 @@
 | P-2 | `/permission` 面板与左上角 `lx-Native [<Mode>]` | TUI 输入 `/permission` 切换三档并观察左上角及对话卡片 | 初始高亮当前项；左上角同步变更为带绿/黄/红三色的 `[Read-only]`/`[Workspace]`/`[Full]`；时间线出现 `Permission switched` 卡片 | 待人工 |
 | P-3 | 设置页 Sandbox tab 与 `Open folder` | `cargo run` → 设置页修改默认模式 | 保存后 `lx` 左上角默认标签实时刷新；`Open folder` 弹出规则目录 | 待人工 |
 | P-4 | Linux 云主机 `8.138.213.110` | 已安装 setuid `bwrap 0.3.0` 并探明 `userns=0`/无 `--perms`；`bwrap.rs` 能力探测与参数修复已合入代码 | 与 macOS 同等阻断；无 bwrap/userns 时 fail-closed | 延后实测（已转 `docs/undo/sandbox-permissions.md`） |
-| P-5 | Windows | 文件工具写入工作区外；`FileToolsOnly` 跳过 `require_escalated` 弹窗 | 文件工具被闸门拒绝；进程沙箱后续实现 | 延后实测（已转 `docs/undo/sandbox-permissions.md`） |
+| P-5 | Windows (`192.168.0.224`, NT `10.0.26300.0`) | 受限令牌 + Job Object + 文件工具闸门 + 管道/ConPTY + 离线代理 + `/api/sandbox` | 82/82 沙箱单测与集成测试通过；`read-only`/`workspace-write`/`.git`/临时写根与 carveout 回收/`deny` fail-closed/离线 `curl` 失败/Job Object 清理孙进程均实测通过 | 通过（`feature/windows-sandbox`） |
 | P-6 | 子 agent 提权端到端交互 | 主 agent 派生 `executor` 触发工作区外写命令 | 审批面板显示子 agent 来源；批准后子 agent 继续完成 | 单测通过；端到端待人工 |
 
 ## 7.5 Review 修复回归覆盖（`review.md` P0–P3）
