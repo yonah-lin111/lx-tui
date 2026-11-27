@@ -255,6 +255,10 @@ Gemini 的网络层 `StreamGenerate` 采用多层嵌套的 Google Batch RPC 数�
    - 为防止采集器把旧回答误当成新生成的增量吐出，`window.__lxGeminiStream` 在初始化时记录旧回答快照 `initialThinkText` 与 `initialTargetText`，并将 `editResetSeen` 置为 `false`。
    - 在 `pollDom()` 中，只要 `!this.editResetSeen`：
      - 一旦检测到原节点被卸载（`!mr`），或 `isGenerating` 变为 `true`，或当前提取的 `curBody !== this.initialTargetText` / `curThink !== this.initialThinkText`，立即将 `this.editResetSeen = true` 并清空 `domThink = ''`、`domText = ''`、`started = false`，从下一帧起正式采集新回答。
+3. **暂停后立刻 `/rewind` 的停稳与挂载保护**：
+   - 事件层在启动新一轮 `run_chat` 前通过按站点隔离的 `wait_pending_stop(site, cancel)` 等待上一次后台 `stop` 收尾；
+   - `gemini_helpers.js` 的 `stopGeminiGeneration()` / `ensureGeminiIdle()` 在 `stop` 与发前均等待停止按钮与 `[aria-busy="true"]` 消失；`EDIT_INDEX >= 0` 时先调用 `waitGeminiHistoryReady(EDIT_INDEX + 1)` 等待 `<user-query>` 挂载，缺失目标轮次仍保持回退普通发送（`EDIT_INDEX === 0` 先 `ensureFreshChat()`）。
+4. **Web `/report [note]`**：与 DeepSeek / Grok 共用同一套本地 API 模型纯内存总结与 `Native / Hybrid` 目标选择流程（不污染云端会话）。
 
 ---
 

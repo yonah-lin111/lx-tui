@@ -300,8 +300,16 @@ DeepSeek Web 基于 React 构建，部分组件（如开启新对话、编辑按
    - 计算剩余用户消息条数 `remaining_users`，设置 `pane.lx.ai_web_edit_user_index = Some(remaining_users)`；
    - 将原用户消息全文（含附件芯片标记）回填至底部输入框。
 2. 用户修改文本或增删附件芯片后再次按 `Enter` 发送：
-   - `try_send_ai_web` 消费 `ai_web_edit_user_index` 与 `ai_web_edit_cloud_files`，将其作为 `editIndex`、`keepFiles` 与新上传 `files` 传给 `deepseek_script.js`；
-   - 网页端定位第 `EDIT_INDEX` 条用户消息，点击编辑按钮打开 `textarea[name="user query"]`，调用 `syncContainerAttachments(true)` 同步增删芯片，填入新文本并点击 `'发送'`/`'Send'`，触发 `/api/v0/chat/edit_message` SSE 流实时回传新回答。
+   - 事件层 `run_chat` 先调用按站点隔离的 `wait_pending_stop(site, cancel)` 等待上一次取消触发的后台 `stop` 脚本收尾（最多 6s，可被新取消打断），避免旧 `stop` 与新 `chat` 并发抢占同一标签页；
+   - `ACTION = 'stop'` 由 `stopDeepSeekGeneration()` 执行：仅匹配真实停止按钮（严禁回退 `.ds-button--primary:not(.ds-button--disabled)`），优先触发 `__reactProps*.onClick` 并轮询等待 `.ds-icon-stop` 消失；
+   - `deepseek_script.js` 在编辑或发送前调用 `ensureDeepSeekIdle()` 与 `waitDeepSeekHistoryReady(EDIT_INDEX + 1)`；
+   - 若目标轮次因提前停止未上屏/被云端回滚而命中 `missing_turn`（或 `EDIT_INDEX === 0` 且无编辑按钮）：对齐 Gemini 自动回退普通发送（`EDIT_INDEX === 0` 先 `ensureFreshChat()`），刷新 `window.__lxDeepSeekStream.seenKeys` 后经底部输入框提交，不再报 `DeepSeek /rewind target turn not found` 卡死；
+   - 否则点击编辑按钮打开 `textarea[name="user query"]`，调用 `syncContainerAttachments(true)` 同步增删芯片，填入新文本并点击 `'发送'`/`'Send'`，触发 `/api/v0/chat/edit_message` SSE 流实时回传新回答。
+
+### 7.4 Web `/report [note]` 汇报到 Native / Hybrid
+
+- 在 Web（DeepSeek / Gemini / Grok）存在至少一轮完整问答时，可执行 `/report [note]`（菜单采纳回显 `/report ` + `[note]`，回车弹出 `Native Agent / Hybrid Agent / Cancel` 目标选择面板）。
+- 报告由本地 API 模型基于当前内存消息构建的有界转写一次性生成（不向网页端发送消息、不落 SQLite）；生成期间停留在原 Web 页面并在 `chat_bar` 展示 `Generating report... (Ns)`；完成后自动切换至所选 `Native` / `Hybrid` 空白会话，并以 `[Pasted web report N lines]` 折叠芯片填入主输入框顶部（不自动发送）。
 
 ---
 
@@ -318,7 +326,7 @@ DeepSeek Web 基于 React 构建，部分组件（如开启新对话、编辑按
    - 检查 SSE 帧中 `response/fragments` 的字段名是否变更；
    - 检查页面上的「深度思考」按钮类名是否仍为 `.ds-toggle-button` / `.ds-toggle-button--selected`；
    - 检查助手气泡 DOM 类名是否仍为 `.ds-think-content` 与 `.ds-markdown.ds-assistant-message-main-content`，以及代码块语言标签类名是否仍为 `.md-code-block-infostring`。
-3. **`/rewind` 后重发报错 `DeepSeek /rewind target turn not found` 或 `Failed to edit message in DeepSeek Web`**：
+3. **报错 `DeepSeek edit button not found for /rewind` 或 `Failed to edit message in DeepSeek Web`**：
    - 检查消息列表项属性是否仍为 `[data-virtual-list-item-key]`；
    - 检查用户消息下方操作栏中「编辑」按钮的位置（当前为 `btns[1]`）与点开后编辑框的选择器（当前为 `textarea[name="user query"]`）及发送按钮文本（`'发送'` / `'Send'`）。
 4. **文件/图片上传超时或删不掉旧附件**：
