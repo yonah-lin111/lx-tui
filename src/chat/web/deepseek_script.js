@@ -41,30 +41,12 @@ async function main() {
   }
 
   // Sync DeepThink ("深度思考") toggle state with THINKING ('deepthink' vs 'off').
-  const toggledDeepThink = await js(`
-    (() => {
-      const wantDeepThink = ${JSON.stringify(THINKING)} !== 'off';
-      const btn = Array.from(document.querySelectorAll('.ds-toggle-button')).find((el) => {
-        const label = (el.innerText || '').trim();
-        return label === '深度思考' || label === 'DeepThink';
-      });
-      if (!btn) return false;
-      const isSelected = btn.className.includes('ds-toggle-button--selected');
-      if (isSelected !== wantDeepThink) {
-        btn.click();
-        return true;
-      }
-      return false;
-    })()
-  `).catch(() => false);
-  if (toggledDeepThink) {
-    await new Promise((r) => setTimeout(r, 300));
-  }
-
-  await installDomMarkdown();
+  await syncDeepSeekThinking();
 
   // Channel A: intercept /api/v0/chat/completion over XMLHttpRequest & fetch.
-  const runId = await js(String.raw`
+  async function installDeepSeekStreamCollector() {
+    await installDomMarkdown();
+    return await js(String.raw`
     (() => {
       const existingKeys = Array.from(
         document.querySelectorAll('[data-virtual-list-item-key]'),
@@ -750,6 +732,9 @@ async function main() {
       return stream.runId;
     })()
   `);
+  }
+
+  let runId = await installDeepSeekStreamCollector();
 
   let submittedViaEdit = false;
   if (EDIT_INDEX >= 0) {
@@ -764,18 +749,32 @@ async function main() {
       && (openedEdit.status === 'missing_turn'
         || (openedEdit.status === 'no_button' && EDIT_INDEX === 0))
     ) {
+      if (KEEP_FILES.length > 0) {
+        await emit({
+          event: 'error',
+          message:
+            'DeepSeek /rewind cannot keep previous cloud attachments when starting a new turn; re-attach local files or use /new',
+        });
+        return;
+      }
       if (EDIT_INDEX === 0) {
         await ensureFreshChat();
+        if (!(await ensureDeepSeekComposer())) {
+          throw new Error('DeepSeek composer not found');
+        }
+        await syncDeepSeekThinking();
+        runId = await installDeepSeekStreamCollector();
+      } else {
+        await js(String.raw`
+          (() => {
+            const stream = window.__lxDeepSeekStream;
+            if (!stream) return;
+            const keys = Array.from(document.querySelectorAll('[data-virtual-list-item-key]'))
+              .map((el) => el.getAttribute('data-virtual-list-item-key') || '');
+            stream.seenKeys = new Set(keys);
+          })()
+        `).catch(() => {});
       }
-      await js(String.raw`
-        (() => {
-          const stream = window.__lxDeepSeekStream;
-          if (!stream) return;
-          const keys = Array.from(document.querySelectorAll('[data-virtual-list-item-key]'))
-            .map((el) => el.getAttribute('data-virtual-list-item-key') || '');
-          stream.seenKeys = new Set(keys);
-        })()
-      `).catch(() => {});
     } else if (!openedEdit || openedEdit.status !== 'clicked') {
       await emit({ event: 'error', message: 'DeepSeek edit button not found for /rewind' });
       return;

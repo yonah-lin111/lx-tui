@@ -286,9 +286,36 @@ async function syncContainerAttachments(inEditBox) {
   throw new Error('Timed out waiting for DeepSeek file upload');
 }
 
+async function syncDeepSeekThinking() {
+  const toggledDeepThink = await js(`
+    (() => {
+      const wantDeepThink = ${JSON.stringify(THINKING)} !== 'off';
+      const btn = Array.from(document.querySelectorAll('.ds-toggle-button')).find((el) => {
+        const label = (el.innerText || '').trim();
+        return label === '深度思考' || label === 'DeepThink';
+      });
+      if (!btn) return false;
+      const isSelected = btn.className.includes('ds-toggle-button--selected');
+      if (isSelected !== wantDeepThink) {
+        btn.click();
+        return true;
+      }
+      return false;
+    })()
+  `).catch(() => false);
+  if (toggledDeepThink) {
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
+
 async function stopDeepSeekGeneration(waitMs = 2500) {
   const clicked = await js(String.raw`
     (() => {
+      const isVisible = (el) => {
+        if (!el) return false;
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+        return el.getClientRects && el.getClientRects().length > 0;
+      };
       const clickReact = (el) => {
         if (!el) return false;
         const pk = Object.keys(el).find((k) => k.startsWith('__reactProps'));
@@ -299,31 +326,41 @@ async function stopDeepSeekGeneration(waitMs = 2500) {
         }
         return true;
       };
-      const labelled = Array.from(document.querySelectorAll('button, [role="button"], .ds-button')).find((el) => {
-        const text = (el.getAttribute('aria-label') || '') + ' ' + (el.title || '');
-        return text.toLowerCase().includes('stop') || text.includes('停止');
-      });
-      const button =
+      const stopIconBtn =
         document.querySelector('.ds-button--primary .ds-icon-stop')?.closest('button, [role="button"], .ds-button')
-        || document.querySelector('.ds-icon-stop')?.closest('button, [role="button"], .ds-button')
-        || labelled;
+        || document.querySelector('.ds-icon-stop')?.closest('button, [role="button"], .ds-button');
+      const labelled = Array.from(document.querySelectorAll('button, [role="button"], .ds-button')).find((el) => {
+        if (!isVisible(el)) return false;
+        const text = ((el.getAttribute('aria-label') || '') + ' ' + (el.title || '')).trim();
+        if (!text) return false;
+        if (/speaking|listening|audio|playback|朗读|语音/i.test(text)) return false;
+        return /\bstop\b/i.test(text) || text.includes('停止');
+      });
+      const button = (isVisible(stopIconBtn) ? stopIconBtn : null) || labelled;
       return clickReact(button);
     })()
   `).catch(() => false);
-  if (!clicked) return false;
+  if (!clicked) {
+    const stillGenerating = await js(`Boolean(document.querySelector('.ds-icon-stop'))`).catch(() => false);
+    return !stillGenerating;
+  }
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     const stillGenerating = await js(`Boolean(document.querySelector('.ds-icon-stop'))`).catch(() => false);
     if (!stillGenerating) return true;
     await new Promise((r) => setTimeout(r, 120));
   }
-  return true;
+  const stillGenerating = await js(`Boolean(document.querySelector('.ds-icon-stop'))`).catch(() => false);
+  return !stillGenerating;
 }
 
 async function ensureDeepSeekIdle() {
   const busy = await js(`Boolean(document.querySelector('.ds-icon-stop'))`).catch(() => false);
   if (!busy) return;
-  await stopDeepSeekGeneration(4000);
+  const settled = await stopDeepSeekGeneration(4000);
+  if (!settled) {
+    throw new Error('DeepSeek is still generating; wait a moment and retry');
+  }
   await new Promise((r) => setTimeout(r, 150));
 }
 
@@ -335,7 +372,15 @@ async function waitDeepSeekHistoryReady(minUserTurns) {
     const counts = await js(String.raw`
       (() => {
         const items = Array.from(document.querySelectorAll('[data-virtual-list-item-key]'));
-        const users = items.filter((el) => !el.querySelector('.ds-markdown, .ds-think-content, .ds-message-feedback, .ds-icon-regenerate')).length;
+        const isUserItem = (el) => {
+          if (el.querySelector('.ds-markdown, .ds-think-content, .ds-message-feedback, .ds-icon-regenerate, .ds-loading, [class*="assistant"]')) {
+            return false;
+          }
+          const hasText = Boolean((el.innerText || '').trim());
+          const hasMedia = Boolean(el.querySelector('img, .ds-animated-size-item'));
+          return hasText || hasMedia;
+        };
+        const users = items.filter(isUserItem).length;
         return { total: items.length, users };
       })()
     `).catch(() => null);
@@ -358,13 +403,23 @@ async function tryOpenDeepSeekEdit(editIndex) {
   return await js(`
     (() => {
       const items = Array.from(document.querySelectorAll('[data-virtual-list-item-key]'));
-      const userItems = items.filter(
-        (el) => !el.querySelector('.ds-markdown, .ds-think-content, .ds-message-feedback, .ds-icon-regenerate'),
-      );
+      const isUserItem = (el) => {
+        if (el.querySelector('.ds-markdown, .ds-think-content, .ds-message-feedback, .ds-icon-regenerate, .ds-loading, [class*="assistant"]')) {
+          return false;
+        }
+        const hasText = Boolean((el.innerText || '').trim());
+        const hasMedia = Boolean(el.querySelector('img, .ds-animated-size-item'));
+        return hasText || hasMedia;
+      };
+      const userItems = items.filter(isUserItem);
       const target = userItems[${editIndex}];
       if (!target) return { status: 'missing_turn' };
       const btns = Array.from(target.querySelectorAll('.ds-button, button, [role="button"]'));
-      const editBtn = btns[1] || btns[btns.length - 1];
+      const labelledEdit = btns.find((el) => {
+        const label = ((el.getAttribute('aria-label') || '') + ' ' + (el.title || '') + ' ' + (el.innerText || '')).trim();
+        return /\bedit\b/i.test(label) || label.includes('编辑') || label.includes('修改');
+      });
+      const editBtn = labelledEdit || (btns.length >= 2 ? btns[1] : null);
       if (!editBtn) return { status: 'no_button' };
       const propKey = Object.keys(editBtn).find((k) => k.startsWith('__reactProps'));
       if (propKey && editBtn[propKey] && typeof editBtn[propKey].onClick === 'function') {

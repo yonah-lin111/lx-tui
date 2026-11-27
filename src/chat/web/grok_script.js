@@ -64,9 +64,8 @@ async function grokActiveStop() {
   `).catch(() => false);
 }
 
-async function ensureGrokIdle() {
-  if (!(await grokActiveStop())) return;
-  await js(`
+async function stopGrokGeneration(waitMs = 2500) {
+  const clicked = await js(`
     (() => {
       const btn = Array.from(document.querySelectorAll(${JSON.stringify(GROK_STOP_SELECTOR)}))
         .find((el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true');
@@ -75,13 +74,25 @@ async function ensureGrokIdle() {
       return true;
     })()
   `).catch(() => false);
-  const deadline = Date.now() + 4000;
+  if (!clicked) {
+    return !(await grokActiveStop());
+  }
+  const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     if (!(await grokActiveStop())) {
       await new Promise((r) => setTimeout(r, 150));
-      return;
+      return true;
     }
     await new Promise((r) => setTimeout(r, 120));
+  }
+  return !(await grokActiveStop());
+}
+
+async function ensureGrokIdle() {
+  if (!(await grokActiveStop())) return;
+  const settled = await stopGrokGeneration(4000);
+  if (!settled) {
+    throw new Error('Grok is still generating; wait a moment and retry');
   }
 }
 
@@ -192,6 +203,8 @@ async function main() {
     return;
   }
 
+  await ensureGrokIdle();
+
   if (FIRST_TURN && EDIT_INDEX < 0) {
     await ensureFreshChat();
     if (!(await ensureGrokComposer())) {
@@ -206,10 +219,9 @@ async function main() {
         return;
       }
     }
+    await ensureGrokIdle();
     await waitGrokHistoryReady();
   }
-
-  await ensureGrokIdle();
 
   // 发送前同步网页端的模型档位；失败直接报错，不静默沿用旧模型。
   try {

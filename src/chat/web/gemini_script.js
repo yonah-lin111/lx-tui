@@ -75,25 +75,28 @@ async function main() {
   }
 
   // Set up DOM stream collector on window.__lxGeminiStream.
-  await installDomMarkdown();
-  const runId = String(Date.now()) + '-' + String(Math.random());
-  await js(`
+  async function installGeminiStreamCollector(isEdit, targetIndexOverride) {
+    await installDomMarkdown();
+    const id = String(Date.now()) + '-' + String(Math.random());
+    await js(`
     (() => {
       const existingResponses = Array.from(document.querySelectorAll('model-response'));
       const targetIndex = ${
-        EDIT_INDEX >= 0
-          ? EDIT_INDEX
-          : FIRST_TURN
-            ? 0
-            : 'existingResponses.length'
+        typeof targetIndexOverride === 'number'
+          ? targetIndexOverride
+          : isEdit
+            ? EDIT_INDEX
+            : FIRST_TURN
+              ? 0
+              : 'existingResponses.length'
       };
-      const initialMr = ${EDIT_INDEX >= 0 ? 'existingResponses[targetIndex]' : 'null'};
+      const initialMr = ${isEdit ? 'existingResponses[targetIndex]' : 'null'};
       window.__lxGeminiStream = {
-        runId: ${JSON.stringify(runId)},
+        runId: ${JSON.stringify(id)},
         queue: [],
         done: false,
         started: false,
-        isEdit: ${EDIT_INDEX >= 0 ? 'true' : 'false'},
+        isEdit: ${isEdit ? 'true' : 'false'},
         editResetSeen: false,
         initialThinkText: '',
         initialTargetText: '',
@@ -342,6 +345,10 @@ async function main() {
       return true;
     })()
   `);
+    return id;
+  }
+
+  let runId = await installGeminiStreamCollector(EDIT_INDEX >= 0, null);
 
   // Submit either via inline edit (/rewind) or normal composer input.
   await ensureTaskSpaceControl();
@@ -445,16 +452,18 @@ async function main() {
       }
     } else if (editCheck && editCheck.status === 'attachments_changed') {
       if (EDIT_INDEX === 0) {
-        // 第 0 轮允许以“新云端会话”承载新的附件集合。
+        if (KEEP_FILES.length > 0) {
+          await emit({
+            event: 'error',
+            message:
+              'Gemini /rewind cannot keep previous cloud attachments in a fresh turn; re-attach local files or use /new',
+          });
+          return;
+        }
+        // 第 0 轮允许以“新云端会话”承载新的本地附件集合；重载后需重同步模型并重挂采集器。
         await ensureFreshChat();
-        await js(`
-          (() => {
-            if (window.__lxGeminiStream) {
-              window.__lxGeminiStream.isEdit = false;
-              window.__lxGeminiStream.targetIndex = 0;
-            }
-          })()
-        `).catch(() => {});
+        await ensureGeminiModelAndThinking();
+        runId = await installGeminiStreamCollector(false, 0);
       } else {
         // Gemini 的原地编辑只改文本，不能增删历史轮次附件；显式拒绝，避免本地与云端分叉。
         await emit({
@@ -465,18 +474,29 @@ async function main() {
         return;
       }
     } else if (editCheck && editCheck.status === 'missing_turn') {
+      if (KEEP_FILES.length > 0) {
+        await emit({
+          event: 'error',
+          message:
+            'Gemini /rewind cannot keep previous cloud attachments when starting a new turn; re-attach local files or use /new',
+        });
+        return;
+      }
       if (EDIT_INDEX === 0) {
         await ensureFreshChat();
+        await ensureGeminiModelAndThinking();
+        runId = await installGeminiStreamCollector(false, 0);
+      } else {
+        await js(`
+          (() => {
+            if (window.__lxGeminiStream) {
+              const existing = document.querySelectorAll('model-response').length;
+              window.__lxGeminiStream.isEdit = false;
+              window.__lxGeminiStream.targetIndex = existing;
+            }
+          })()
+        `).catch(() => {});
       }
-      await js(`
-        (() => {
-          if (window.__lxGeminiStream) {
-            const existing = document.querySelectorAll('model-response').length;
-            window.__lxGeminiStream.isEdit = false;
-            window.__lxGeminiStream.targetIndex = ${EDIT_INDEX === 0 ? 0 : 'existing'};
-          }
-        })()
-      `).catch(() => {});
     } else {
       await emit({ event: 'error', message: 'Gemini edit button not found for /rewind' });
       return;

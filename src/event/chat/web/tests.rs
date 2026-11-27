@@ -81,32 +81,39 @@ async fn pending_stop_blocks_wait_until_released_and_honors_cancel() {
     use std::time::Duration;
     use tokio::sync::watch;
 
-    // 1. 登记 DeepSeek 在途 stop 后，同站点等待会阻塞，其它站点立即放行。
-    let stop_tx = super::runner::register_pending_stop_for_test(AiWebSite::Deepseek);
+    // 1. 连续登记两次同站点动作凭据（不互相覆盖）：不同站点立即放行，同站点须等全部凭据释放。
+    let guard1 = super::reserve_site_op(AiWebSite::Deepseek);
+    let guard2 = super::reserve_site_op(AiWebSite::Deepseek);
     let (_other_cancel_tx, mut other_cancel_rx) = watch::channel(false);
     assert!(
-        super::runner::wait_pending_stop(AiWebSite::Gemini, &mut other_cancel_rx).await,
-        "不同站点的 stop 不应阻塞 Gemini"
+        super::runner::wait_site_idle(AiWebSite::Gemini, &mut other_cancel_rx).await,
+        "不同站点的动作不应阻塞 Gemini"
     );
 
     let (_cancel_tx, mut cancel_rx) = watch::channel(false);
     let waiter = tokio::spawn(async move {
-        super::runner::wait_pending_stop(AiWebSite::Deepseek, &mut cancel_rx).await
+        super::runner::wait_site_idle(AiWebSite::Deepseek, &mut cancel_rx).await
     });
     tokio::time::sleep(Duration::from_millis(30)).await;
-    assert!(!waiter.is_finished(), "stop 完成前应持续等待");
-    let _ = stop_tx.send(true);
+    assert!(!waiter.is_finished(), "仍有在途动作时应持续等待");
+    drop(guard1);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(
+        !waiter.is_finished(),
+        "第一个凭据释放后第二个仍在途，不得提前放行"
+    );
+    drop(guard2);
     let waited = tokio::time::timeout(Duration::from_secs(1), waiter)
         .await
         .expect("release timeout")
         .expect("join waiter");
-    assert!(waited, "stop 完成后应返回 true 继续发送");
+    assert!(waited, "全部凭据释放后应返回 true 继续发送");
 
     // 2. 等待期间如果本轮请求被取消，必须立刻中断并返回 false。
-    let _stop_tx2 = super::runner::register_pending_stop_for_test(AiWebSite::Grok);
+    let _guard3 = super::reserve_site_op(AiWebSite::Grok);
     let (cancel_tx2, mut cancel_rx2) = watch::channel(false);
     let waiter2 = tokio::spawn(async move {
-        super::runner::wait_pending_stop(AiWebSite::Grok, &mut cancel_rx2).await
+        super::runner::wait_site_idle(AiWebSite::Grok, &mut cancel_rx2).await
     });
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert!(!waiter2.is_finished());
@@ -158,6 +165,12 @@ fn deepseek_stop_and_rewind_driver_contracts() {
         !chat_src.contains("DeepSeek /rewind target turn not found"),
         "DeepSeek missing_turn 必须回退普通发送，不再直接报错卡死"
     );
+    assert!(
+        !chat_src.contains("btns[1] || btns[btns.length - 1]"),
+        "单按钮时不得误点 Copy 按钮"
+    );
+    assert!(chat_src.contains("if (KEEP_FILES.length > 0)"));
+    assert!(chat_src.contains("runId = await installDeepSeekStreamCollector()"));
 }
 
 #[test]
@@ -176,6 +189,8 @@ fn all_web_drivers_ensure_idle_before_submit() {
     );
     assert!(gemini_src.contains("await ensureGeminiIdle()"));
     assert!(gemini_src.contains("await waitGeminiHistoryReady(EDIT_INDEX + 1)"));
+    assert!(gemini_src.contains("runId = await installGeminiStreamCollector(false, 0)"));
+    assert!(gemini_src.contains("if (KEEP_FILES.length > 0)"));
 
     let grok_src = script_source(
         AiWebSite::Grok,
@@ -185,7 +200,17 @@ fn all_web_drivers_ensure_idle_before_submit() {
             ..Default::default()
         },
     );
-    assert!(grok_src.contains("await ensureGrokIdle()"));
+    assert!(grok_src.contains("await stopGrokGeneration(2500)"));
+    let idle_pos = grok_src
+        .find("await ensureGrokIdle();")
+        .expect("ensureGrokIdle");
+    let history_pos = grok_src
+        .find("await waitGrokHistoryReady();")
+        .expect("waitGrokHistoryReady");
+    assert!(
+        idle_pos < history_pos,
+        "Grok 必须在 waitGrokHistoryReady 之前先停稳"
+    );
 }
 
 #[tokio::test]
