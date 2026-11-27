@@ -48,12 +48,16 @@ fn manager(dir: &TempDir) -> Arc<ProcessManager> {
     ))
 }
 
-/// 命令行参数（默认 shell = /bin/sh，保证测试可移植到 POSIX 环境）。
+/// 命令行参数（Unix 用 `/bin/sh`，Windows 走默认 shell `cmd.exe`）。
 fn exec(cmd: &str, yield_ms: u64) -> ExecArgs {
     ExecArgs {
         cmd: cmd.to_string(),
         workdir: None,
-        shell: Some("/bin/sh".to_string()),
+        shell: if cfg!(windows) {
+            None
+        } else {
+            Some("/bin/sh".to_string())
+        },
         login: false,
         tty: false,
         yield_time_ms: yield_ms,

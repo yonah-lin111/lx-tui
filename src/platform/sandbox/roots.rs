@@ -59,17 +59,21 @@ pub fn protected_paths(roots: &[PathBuf]) -> Vec<PathBuf> {
 ///
 /// 剩余组件含 `..` 时返回 None（禁止逃逸），调用方按拒绝处理。
 pub fn resolve_write_target(path: &Path) -> Option<PathBuf> {
-    if path
+    // 必须先去 `\\?\` 逐字前缀，否则 Windows std::path 会把 `..` 当普通分量放过。
+    let normalized = normalize_path(path);
+    if normalized
         .components()
         .any(|part| matches!(part, Component::ParentDir))
     {
         return None;
     }
-    if path.exists() {
-        return std::fs::canonicalize(path).ok().map(|p| normalize_path(&p));
+    if normalized.exists() {
+        return std::fs::canonicalize(&normalized)
+            .ok()
+            .map(|p| normalize_path(&p));
     }
     let mut remaining = Vec::new();
-    let mut cursor = path;
+    let mut cursor: &Path = &normalized;
     loop {
         let parent = cursor.parent()?;
         let name = cursor.file_name()?;
@@ -96,18 +100,19 @@ pub fn resolve_write_target(path: &Path) -> Option<PathBuf> {
 ///
 /// 非绝对路径或含 `..` 时返回 None。
 pub fn canonical_parent_or_ancestor(path: &Path) -> Option<PathBuf> {
-    if !path.is_absolute()
-        || path
+    let normalized = normalize_path(path);
+    if !normalized.is_absolute()
+        || normalized
             .components()
             .any(|part| matches!(part, Component::ParentDir))
     {
         return None;
     }
-    let Some(parent) = path.parent() else {
-        return Some(normalize_path(path));
+    let Some(parent) = normalized.parent() else {
+        return Some(normalized);
     };
-    let Some(name) = path.file_name() else {
-        return Some(normalize_path(path));
+    let Some(name) = normalized.file_name() else {
+        return Some(normalized);
     };
     let resolved_parent = resolve_write_target(parent)?;
     Some(resolved_parent.join(name))

@@ -71,7 +71,16 @@ impl FileSystemPath {
         match self {
             Self::Path(entry) => roots::path_starts_with(path, entry).then(|| self.specificity()),
             Self::Glob(_) => matcher
-                .filter(|matcher| matcher.is_match(path))
+                .filter(|matcher| {
+                    if cfg!(windows) {
+                        let normalized = crate::platform::sandbox::glob::normalize_glob_pattern(
+                            &roots::normalize_path(path).to_string_lossy(),
+                        );
+                        matcher.is_match(normalized)
+                    } else {
+                        matcher.is_match(path)
+                    }
+                })
                 .map(|_| self.specificity()),
         }
     }
@@ -448,40 +457,45 @@ fn entry(path: FileSystemPath, access: FileSystemAccessMode) -> FileSystemEntry 
 
 /// 解析并校验一条请求条目：绝对路径或绝对路径开头的 glob，禁止 `~` 与控制字符。
 pub fn parse_entry(raw: &str) -> Result<FileSystemPath, PermissionError> {
-    let text = raw.trim();
-    if text.is_empty() {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
         return Err(PermissionError::Invalid(
             "path entries must not be empty".into(),
         ));
     }
-    if text.chars().any(char::is_control) {
+    if trimmed.chars().any(char::is_control) {
         return Err(PermissionError::Invalid(
             "path entries must not contain control characters".into(),
         ));
     }
-    if text == "~" || text.starts_with("~/") || text.starts_with("~\\") {
+    if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
         return Err(PermissionError::Invalid(
             "path entries must be absolute; `~` is not allowed".into(),
         ));
     }
-    if !Path::new(text).is_absolute() {
+    // 去除 Windows `\\?\` 逐字前缀，防止其中的 `?` 被误判为 glob 通配符。
+    let normalized = roots::normalize_path(Path::new(trimmed));
+    let text = normalized.to_string_lossy();
+    if !Path::new(text.as_ref()).is_absolute() {
         return Err(PermissionError::Invalid(format!(
             "path entry '{text}' must be absolute"
         )));
     }
-    if is_glob(text) {
-        compile_glob(text)?;
-        Ok(FileSystemPath::Glob(text.to_string()))
+    if is_glob(&text) {
+        compile_glob(&text)?;
+        Ok(FileSystemPath::Glob(text.into_owned()))
     } else {
-        Ok(FileSystemPath::Path(PathBuf::from(text)))
+        Ok(FileSystemPath::Path(normalized))
     }
 }
 
 /// 编译 glob（`literal_separator(true)`：`*` 不跨目录）。
 pub fn compile_glob(pattern: &str) -> Result<GlobMatcher, PermissionError> {
-    GlobBuilder::new(pattern)
+    let normalized = crate::platform::sandbox::glob::normalize_glob_pattern(pattern);
+    GlobBuilder::new(&normalized)
         .literal_separator(true)
-        .backslash_escape(true)
+        .backslash_escape(!cfg!(windows))
+        .case_insensitive(cfg!(windows))
         .build()
         .map(|glob| glob.compile_matcher())
         .map_err(|error| PermissionError::Invalid(format!("invalid glob '{pattern}': {error}")))
@@ -498,7 +512,9 @@ fn static_prefix_len(pattern: &str) -> usize {
     pattern
         .char_indices()
         .find_map(|(index, ch)| {
-            matches!(ch, '*' | '?' | '[' | ']' | '{' | '}' | '\\').then_some(index)
+            let is_meta =
+                matches!(ch, '*' | '?' | '[' | ']' | '{' | '}') || (!cfg!(windows) && ch == '\\');
+            is_meta.then_some(index)
         })
         .unwrap_or(pattern.len())
 }

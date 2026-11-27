@@ -33,16 +33,19 @@ async fn sandbox_api_round_trips_and_validates_absolute_roots() {
     .await;
     assert_eq!(status(&invalid), 422, "{invalid}");
 
-    let saved = request(
-        port,
-        &write(
-            "PUT",
-            &url,
-            r#"{"mode":"read-only","network_access":true,"escalation":"never","writable_roots":["/tmp/out"]}"#,
-            Some(&origin),
-        ),
-    )
-    .await;
+    let valid_root = if cfg!(windows) {
+        r"C:\tmp\out"
+    } else {
+        "/tmp/out"
+    };
+    let valid_body = serde_json::json!({
+        "mode": "read-only",
+        "network_access": true,
+        "escalation": "never",
+        "writable_roots": [valid_root],
+    })
+    .to_string();
+    let saved = request(port, &write("PUT", &url, &valid_body, Some(&origin))).await;
     assert_eq!(status(&saved), 200, "{saved}");
     assert!(body(&saved).contains("\"read-only\""));
     match events.try_recv() {
