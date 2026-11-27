@@ -1,6 +1,6 @@
 # 任务清单：Web DeepSeek 暂停 Rewind 修复、Web `/report` 与欢迎页 Tab 二级切换 (`task.md`)
 
-- **状态**：**T1–T11 已全部完成并通过 `cargo fmt` / `cargo clippy --all-targets -- -D warnings` / `cargo test` 校验，待用户确认合并与实机 `cargo run` 验收**
+- **状态**：**T1–T11 已完成；2026-11-27 完成代码 Review（见 [`review.md`](review.md)），正在执行 T12（P0–P3 全部 18 项修复与回归测试）**
 - **设计文档**：[`design.md`](design.md)
 - **数据库**：**无迁移**（纯内存会话与纯内存报告）
 - **文件行数约束**：所有修改后的生产文件必须 `< 1000` 行（详见 `design.md` §7）
@@ -22,6 +22,7 @@
 | **T9** | 欢迎页 Tab 二级切换 | 下划线互斥渲染：`draw_entries` 与 `draw_ai_web_sites` 按 `show_underline` 互斥绘制 | `src/ui/main_content/lx/brand.rs`、`src/ui/main_content/lx.rs` | Web 一级态仅 `Web` 有下划线；按 `Tab` 后 `Web` 下划线消失、仅选中站点有下划线；再按 `Tab` 还原且无布局抖动 |
 | **T10** | 文档同步 | 更新三站点 Web 规范文档中 `/rewind`、停止保护与 `/report` 契约 | `docs/web/web-deepseek.md`、`docs/web/web-gemini.md`、`docs/web/web-grok.md` | 文档与实现 100% 一致 |
 | **T11** | 测试与精确校验 | 补齐单元测试、同步更新受影响的既有测试、执行 `cargo fmt` / `clippy` / `test` | 见 §测试清单 | 全部新增与既有测试全绿，零 clippy warning，无生产文件超 1000 行 |
+| **T12** | Review 修复 | 落实 [`review.md`](review.md) 全部 P0–P3 共 18 项修复（站点引用计数屏障、`ensureFreshChat` 重挂采集器、编辑按钮防误点、`KEEP_FILES` 拦截、`web_report` 生命周期与粘贴拦截、矮屏/伪首页下划线修复、`RESERVED_PASTE_NAMES` 与行数拆分） | 见 [`review.md`](review.md) | P0–P3 全量修复并补齐回归测试，`cargo fmt` / `clippy` / `test` 全绿，所有生产文件 < 1000 行、测试文件 < 1500 行 |
 
 ---
 

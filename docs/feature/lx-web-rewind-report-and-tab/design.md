@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/lx-web-rewind-report-and-tab/`
 - **关联任务**：[`task.md`](task.md)
-- **当前状态**：**T1–T11 已在 worktree `feature/lx-web-rewind-report-and-tab` 全部实现并通过自动化校验，待用户审核合并与实机 TUI 验收**
+- **当前状态**：**T1–T11 已在 worktree `feature/lx-web-rewind-report-and-tab` 落地；2026-11-27 完成对抗性代码 Review（见 [`review.md`](review.md)，共 18 项 P0–P3），按 T12 执行修复中**
 - **涉及模块**：
   - Web 驱动与事件层：`src/chat/web/{deepseek_helpers.js,deepseek_script.js,gemini_helpers.js,gemini_script.js,grok_script.js}`、`src/event/chat/web.rs`、`src/event/chat/web/runner.rs`、`src/event/chat/web/report.rs`（新增）、`src/event/chat/compact.rs`
   - 状态与纯逻辑层：`src/app/state/lx.rs`、`src/app/state/lx/web.rs`、`src/app/state/lx/slash.rs`、`src/app/state/lx/slash/parse.rs`、`src/app/state/lx/report.rs`、`src/app/paste/folded.rs`、`src/app/state/lx/folded.rs`、`src/app/effects.rs`、`src/chat/compact.rs`、`src/chat/agent/report.rs`
@@ -660,8 +660,9 @@ let home_nav_ready = !panel_open
 | **E5** | Web `/report` 选完目标后，用户尚未配置任何本地 API 模型 | 事件层立即回投 `Err(LX_CHAT_NO_MODEL)` → 留在原 Web 页面并弹 Warning Toast，不清空 Web 对话。 |
 | **E6** | Web `/report` 生成中用户又敲 `/report` 或主动切到 Native / 切到 Gemini / 点 `/new` | 重复 `/report` 被 `lx.web_report.is_some()` 拦住并提示 `A report is already generating`；主动切走/切站/新会话会清空 `web_report`，迟到的 `ReportFinished` 按 `operation_id` 校验不通过并静默丢弃。 |
 | **E7** | Web `/report` 成功后切到 Native/Hybrid，输入框里原本有旧草稿 | `set_lx_entry` 切入空白目标会话，`insert_report_chip` 写入 `[Pasted web report N lines]` 芯片（光标落在芯片后），不自动发送；之后用户若在 Native/Hybrid 执行 `/new` 或 `/resume`，`strip_report_chips` 自动清理该芯片。 |
-| **E8** | 在 Web 欢迎页输入框已输入文字（非空），按 `Tab` 或 `←`/`→` | `←`/`→` 正常移动输入光标（不切站点也不切一级入口）；`Tab` 在非浮层状态下仅当 `Web` 欢迎页可切换一/二级下划线，不修改草稿也不切一级 Agent；`@`/`/`/`#` 面板打开时 `Tab` 仍由面板优先消费。 |
-| **E9** | Web 欢迎页处于二级态（下划线在 `Gemini` 下），用户鼠标点一级 `Web` | `set_lx_entry(state, pane, LxEntry::AiWeb)` 虽然 `crossing == false`，仍必须把 `ai_web_site_focus = false`，使下划线回到 `Web` 下方。 |
+| **E8** | 在 Web 欢迎页输入框已输入文字（非空），按 `Tab` 或 `←`/`→` | `←`/`→` 正常移动输入光标（不切站点也不切一级入口）；`Tab` 在非空输入时同样不切换 `ai_web_site_focus`（与 `←`/`→` 判空口径严格一致，避免出现焦点下划线跳到站点却无法用方向键切站的假死陷阱）；`@`/`/`/`#` 面板打开时 `Tab` 仍由面板优先消费。 |
+| **E9** | Web 欢迎页处于二级态（下划线在 `Gemini` 下），用户鼠标点一级 `Web` | `set_lx_entry(state, pane, LxEntry::AiWeb)` 虽然 `crossing == false`，仍必须把 `ai_web_site_focus = false`，使下划线回到 `Web` 下方；反之点击二级站点仅在 `is_home()` 为真时才进入二级态，且矮屏/多行输入无二级下划线空间时自动保留一级下划线不双灭。 |
+| **E10** | DeepSeek / Gemini `EDIT_INDEX === 0` 触发 `ensureFreshChat()` 回退，或 `KEEP_FILES` 非空 | 触发 `ensureFreshChat()` 后必须重新校验 composer、重新同步模型/思考档位并重新挂载流采集器与 `runId`（防整页跳转销毁 `window.__lx*Stream`）；若 `KEEP_FILES.length > 0` 则禁止静默回退底部输入框并显式报错提示。 |
 
 ---
 
