@@ -1,6 +1,6 @@
 # 任务清单：Web DeepSeek 暂停 Rewind 修复、Web `/report` 与欢迎页 Tab 二级切换 (`task.md`)
 
-- **状态**：**T1–T12 已全部完成（含 [`review.md`](review.md) 全部 18 项 P0–P3 修复与回归测试），通过 `cargo fmt` / `cargo clippy --all-targets -- -D warnings` / `cargo test`，待用户确认合并与实机 `cargo run` 验收**
+- **状态**：**T1–T12 已完成并合并至 `dev`（2026-11-27，merge `881ec987`），包含 [`review.md`](review.md) 全部 18 项 P0–P3 修复与回归测试；`cargo fmt --check` / `cargo clippy --all-targets -- -D warnings` / `cargo test --lib`（7,237 passed）全绿；worktree 与特性分支已清理，TUI 交互/外观待用户实机 `cargo run` 验收**
 - **设计文档**：[`design.md`](design.md)
 - **数据库**：**无迁移**（纯内存会话与纯内存报告）
 - **文件行数约束**：所有修改后的生产文件必须 `< 1000` 行（详见 `design.md` §7）
@@ -184,3 +184,12 @@ cargo test
 1. **DeepSeek 暂停 + `/rewind`**：在 Web → DeepSeek 聊完第 1 轮后发第 2 轮，立刻双击 `Esc` 停止，马上 `/rewind` 改词重发；验证不再报 `DeepSeek /rewind target turn not found` 且能正常收到新回答（同时复测第 1 轮直接暂停 + `/rewind`、以及 Gemini / Grok 暂停后立刻 `/rewind` 重发）。
 2. **Web `/report`**：在 DeepSeek / Gemini / Grok 聊完 ≥1 轮后输入 `/`，确认命令列表含 `/report`；选中回显 `/report ` + `[note]`；回车弹出 `Native Agent / Hybrid Agent / Cancel`；选中 `Native` 或 `Hybrid` 后原页显示 `Generating report...`；完成后自动切到对应入口空白页、输入框顶部出现 `[Pasted web report N lines]`（可展开查看，按回车正常发送给 Native/Hybrid Agent）。
 3. **欢迎页 `Tab` 与下划线**：在 `Native / Hybrid / Automation` 首页按 `Tab` 无切换；切到 `Web` 后仅 `Web` 有下划线；按 `Tab` 后 `Web` 下划线消失、下划线移到 `DeepSeek` 底部，按 `←`/`→` 顺滑切换 `DeepSeek ↔ Gemini ↔ Grok`；再按 `Tab` 或 `Esc` 下划线回到 `Web` 底部，此时 `←`/`→` 切回其他一级 Agent；鼠标直接点 `Gemini` 下划线移至 `Gemini` 底部。
+
+---
+
+## T13：合并与收尾
+
+- **合并**：`2026-11-27` 以 `--no-ff` 合并 `feature/lx-web-rewind-report-and-tab` 至 `dev`（merge `881ec987`），无冲突（分支基线即 `dev` `c86a29ea`）。
+- **清理**：删除 worktree `.worktrees/lx-web-rewind-report-and-tab`、分支 `feature/lx-web-rewind-report-and-tab`，并同步删除隔离开发库 `~/.lx-t-dev/db/worktrees/lx-web-rewind-report-and-tab-caf0e209/`；删除前已停止该目录下运行的 `lx` 进程。
+- **校验**：合并后 `dev` 与特性分支代码树一致，沿用分支上的 `cargo fmt --check` / `cargo clippy --all-targets -- -D warnings` / `cargo test --lib`（7,237 passed）结果。
+- **遗留**：真实浏览器内三站点暂停 + `/rewind` DOM 行为与 TUI 下划线交互仍需用户 `cargo run` 实机确认。

@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/lx-web-rewind-report-and-tab/`
 - **关联任务**：[`task.md`](task.md)
-- **当前状态**：**T1–T12（含代码 Review 18 项 P0–P3 修复）已全部完成并通过自动化校验，待用户审核合并与实机 TUI 验收**
+- **当前状态**：**已合并至 `dev`（2026-11-27，merge `881ec987`）；T1–T12 与 [`review.md`](review.md) 全部 18 项 P0–P3 修复已完成并通过自动化校验，worktree 与特性分支已清理；TUI 交互/外观仍需用户实机 `cargo run` 确认**
 - **涉及模块**：
   - Web 驱动与事件层：`src/chat/web/{deepseek_helpers.js,deepseek_script.js,gemini_helpers.js,gemini_script.js,grok_script.js}`、`src/event/chat/web.rs`、`src/event/chat/web/runner.rs`、`src/event/chat/web/report.rs`（新增）、`src/event/chat/compact.rs`
   - 状态与纯逻辑层：`src/app/state/lx.rs`、`src/app/state/lx/web.rs`、`src/app/state/lx/slash.rs`、`src/app/state/lx/slash/parse.rs`、`src/app/state/lx/report.rs`、`src/app/paste/folded.rs`、`src/app/state/lx/folded.rs`、`src/app/effects.rs`、`src/chat/compact.rs`、`src/chat/agent/report.rs`

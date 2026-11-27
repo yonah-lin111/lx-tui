@@ -3,7 +3,7 @@
 - **Review 日期**：2026-11-27
 - **范围**：工作区分支 `feature/lx-web-rewind-report-and-tab` 相对 `dev` 的全部改动（T1–T11：三站点暂停 + `/rewind` 加固、Web `/report [note]` 与 `Native / Hybrid` 目标选择、欢迎页 `Tab` 与 Web 一/二级下划线切换）。
 - **方法**：3 路并发对抗性静态代码审查（模块一驱动与事件层 / 模块二 Web `/report` 全链路 / 模块三欢迎页焦点与布局几何）+ 调用链核验 + 行数/规范审计。
-- **结论**：共核实 **18 项问题**（**4 项 P0**、**3 项 P1**、**7 项 P2**、**4 项 P3**），**已全部修复并补齐回归测试**，通过 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 与全量 `cargo test --lib`。
+- **结论**：共核实 **18 项问题**（**4 项 P0**、**3 项 P1**、**7 项 P2**、**4 项 P3**），**已全部修复并补齐回归测试**，通过 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 与全量 `cargo test --lib`；2026-11-27 已合并至 `dev`（merge `881ec987`），worktree 与特性分支已清理。
 
 ---
 
