@@ -291,7 +291,16 @@ fn ai_web_entry_replaces_inventory_with_three_sites_and_brand_gradients() {
         Some(AiWebSite::Grok)
     );
 
-    // 默认选中 DeepSeek：DeepSeek 加粗且 y+1 有 `─` 下划线，其它站点保持品牌渐变但无下划线。
+    let lay = layout(area, &lx);
+    let (_, web_rect) = lay
+        .entries
+        .iter()
+        .find(|(entry, _)| *entry == LxEntry::AiWeb)
+        .copied()
+        .expect("web entry");
+
+    // 默认一级态（ai_web_site_focus == false）：下划线在 Web 下方，DeepSeek 仅加粗无下划线。
+    assert_eq!(buf[(web_rect.x, web_rect.y + 1)].symbol(), "─");
     assert_eq!(buf[(ds_rect.x, ds_rect.y)].fg, Color::Indexed(63));
     assert_eq!(
         buf[(ds_rect.x + ds_rect.width - 1, ds_rect.y)].fg,
@@ -303,12 +312,7 @@ fn ai_web_entry_replaces_inventory_with_three_sites_and_brand_gradients() {
             .modifier
             .contains(ratatui::style::Modifier::BOLD)
     );
-    assert_eq!(buf[(ds_rect.x, ds_rect.y + 1)].symbol(), "─");
-    assert_eq!(
-        buf[(ds_rect.x + ds_rect.width - 1, ds_rect.y + 1)].fg,
-        Color::Indexed(39),
-        "下划线沿用同一逐字渐变"
-    );
+    assert_eq!(buf[(ds_rect.x, ds_rect.y + 1)].symbol(), " ");
     assert_eq!(buf[(gm_rect.x, gm_rect.y)].fg, Color::Indexed(69));
     assert_eq!(
         buf[(gm_rect.x + gm_rect.width - 1, gm_rect.y)].fg,
@@ -344,10 +348,30 @@ fn ai_web_entry_replaces_inventory_with_three_sites_and_brand_gradients() {
     );
     assert_eq!(buf[(gk_rect.x, gk_rect.y + 1)].symbol(), " ");
 
-    // 切换到 Grok：Grok 加粗且 y+1 出现同品牌渐变下划线。
+    // Tab 切到二级态：Web 下划线消失，DeepSeek 下方出现同品牌渐变下划线。
+    lx.ai_web_site_focus = true;
+    let mut buf_sub = Buffer::empty(area);
+    let _ = render(
+        area,
+        &mut buf_sub,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    assert_eq!(buf_sub[(web_rect.x, web_rect.y + 1)].symbol(), " ");
+    assert_eq!(buf_sub[(ds_rect.x, ds_rect.y + 1)].symbol(), "─");
+    assert_eq!(
+        buf_sub[(ds_rect.x + ds_rect.width - 1, ds_rect.y + 1)].fg,
+        Color::Indexed(39),
+        "下划线沿用同一逐字渐变"
+    );
+
+    // 二级态切换到 Grok：Grok 加粗且 y+1 出现同品牌渐变下划线，Web 依然无下划线。
     lx.ai_web_site = AiWebSite::Grok;
     let mut buf2 = Buffer::empty(area);
     let _ = render(area, &mut buf2, &lx, true, None, &mut PaneCache::default());
+    assert_eq!(buf2[(web_rect.x, web_rect.y + 1)].symbol(), " ");
     assert!(
         buf2[(gk_rect.x, gk_rect.y)]
             .modifier
