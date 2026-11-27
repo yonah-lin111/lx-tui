@@ -731,6 +731,38 @@ fn narrow_expanded_header_and_zwj_sanitized_server_name() {
         header_row_cols(HistorySource::from(&lx_zwj), 0, 0, 1, true, 40),
         header_row_cols(HistorySource::from(&lx_zwj), 0, 0, 1, false, 40)
     );
+
+    // 回归 P0-2：ZWJ 与 VS16 emoji 后紧跟不同样式的 `· 1 failed` 时，
+    // `put_segments` 必须按 `Grid::put_clipped` 实际写入列宽推进，不覆写宽字符且与 `header_row_cols` 1:1 对齐。
+    for server in ["👨\u{200d}👩\u{200d}👧\u{200d}👦", "❤️"] {
+        let lx_fail = lx_with(vec![msg(
+            "m3",
+            "complete",
+            vec![mcp(0, "c1", "mcp__team__explore", server, Fail)],
+        )]);
+        let width = 40u16;
+        let area = Rect::new(0, 0, width + SCROLLBAR_COLUMNS, 6);
+        let row_cols = header_row_cols(HistorySource::from(&lx_fail), 0, 0, 1, false, width);
+        assert_eq!(row_cols.len(), 1);
+        let expected_end = row_cols[0].expect("row 0").1;
+        let buf = render_buf(&lx_fail, area);
+        let line0 = row_text(&buf, area, 0);
+        assert!(
+            line0.ends_with(" · 1 failed"),
+            "server={server:?} 失败后缀必须完整紧跟且无多余空隙或覆写：{line0:?}"
+        );
+        let rendered_cells = (0..width)
+            .rev()
+            .find(|&x| {
+                let cell = &buf[(x, 0)];
+                cell.symbol() != " " || cell.diff_option == ratatui::buffer::CellDiffOption::Skip
+            })
+            .map_or(0, |x| x + 1);
+        assert_eq!(
+            expected_end, rendered_cells,
+            "server={server:?} 渲染右边界必须与点击命中右边界完全一致：{line0:?}"
+        );
+    }
 }
 
 #[test]

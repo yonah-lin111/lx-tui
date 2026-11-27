@@ -836,8 +836,83 @@ fn wrap_summary_allows_up_to_three_lines_and_always_preserves_tail_statuses() {
         for line in &lines {
             let cols = usize::from(line.indent) + segments_char_cols(&line.segments);
             assert!(cols <= usize::from(width), "width={width} line={line:?}");
+            assert!(line.cols(width).is_some(), "width={width} 不得出现空白行");
         }
     }
+}
+
+#[test]
+fn wrap_summary_narrow_three_statuses_keeps_body_prefix_and_all_statuses() {
+    let prefix = Segment::new("» ", style::muted());
+    let body = "Thought for 4.0s, read 5 files, ran 2 shell commands";
+    let tail_all = vec![
+        Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+        Segment::new("1 failed", style::agent_fail()),
+        Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+        Segment::new("1 interrupted", style::agent_warn()),
+        Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+        Segment::new("1 cancelled", style::muted()),
+    ];
+
+    // 窄分屏 width=27：3 个状态分占 3 行，但第 1 行左侧仍有 14 列空间，必须保留截断正文 + `…` + 全部 3 状态。
+    let lines_27 = wrap_summary(prefix.clone(), body, tail_all.clone(), 27);
+    assert_eq!(lines_27.len(), MAX_SUMMARY_LINES);
+    let rendered_27: Vec<String> = lines_27
+        .iter()
+        .map(|l| {
+            format!(
+                "{}{}",
+                " ".repeat(usize::from(l.indent)),
+                l.segments
+                    .iter()
+                    .map(|s| s.text.as_str())
+                    .collect::<String>()
+            )
+        })
+        .collect();
+    assert!(
+        rendered_27[0].contains("Thought") && rendered_27[0].contains("… · 1 failed"),
+        "第 1 行不得丢弃正文与省略号：{rendered_27:?}"
+    );
+    assert_eq!(rendered_27[1], "  · 1 interrupted");
+    assert_eq!(rendered_27[2], "  · 1 cancelled");
+
+    // 极窄 width=16（body_width=14，3*14=42 >= 40）：紧凑字符流保底保留全部三态后缀不静默丢失。
+    let lines_16 = wrap_summary(prefix.clone(), body, tail_all, 16);
+    assert_eq!(lines_16.len(), MAX_SUMMARY_LINES);
+    let joined_16: String = lines_16
+        .iter()
+        .flat_map(|l| l.segments.iter().map(|s| s.text.as_str()))
+        .collect();
+    assert!(
+        joined_16.contains("1 failed")
+            && joined_16.contains("1 interrupted")
+            && joined_16.contains("1 cancelled"),
+        "width=16 紧凑保底应保留全部三态后缀：{joined_16:?}"
+    );
+}
+
+#[test]
+fn wrap_summary_width_three_with_cjk_and_combining_and_truncate_zwj_safety() {
+    let prefix = Segment::new("» ", style::muted());
+    // width=3 退化安全单行，不丢双宽字符也不产出纯零宽空行。
+    let lines = wrap_summary(prefix, "a 中\u{0301}", Vec::new(), 3);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].cols(3), Some((0, 3)));
+    let text: String = lines[0].segments.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(text, "» …");
+
+    // 已放下时不强行追加 `…`，ZWJ 处截断不残留悬空 U+200D。
+    assert_eq!(
+        truncate_text_with_ellipsis("Read 1 file", 20),
+        "Read 1 file"
+    );
+    let zwj_trunc = truncate_text_with_ellipsis("👨\u{200d}👩\u{200d}👧", 4);
+    assert!(
+        !zwj_trunc.contains('\u{200d}'),
+        "截断后不得残留悬空 ZWJ：{zwj_trunc:?}"
+    );
+    assert_eq!(zwj_trunc, "👨…");
 }
 
 #[test]

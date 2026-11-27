@@ -154,13 +154,15 @@ fn draw_rows(grid: &mut Grid, lay: &AskLayout, ask: &AskState) {
             RowKind::Other { line } => draw_other(grid, row.rect, ask, line),
             RowKind::PreviewGap => {}
             RowKind::PreviewLine(index) => draw_preview_line(grid, row.rect, lay, index),
-            RowKind::PreviewPlaceholder => grid.put_clipped(
-                row.rect.x,
-                row.rect.y,
-                a::ASK_NO_PREVIEW,
-                style::muted(),
-                row.rect.width,
-            ),
+            RowKind::PreviewPlaceholder => {
+                grid.put_clipped(
+                    row.rect.x,
+                    row.rect.y,
+                    a::ASK_NO_PREVIEW,
+                    style::muted(),
+                    row.rect.width,
+                );
+            }
             RowKind::Review { index, line } => draw_review(grid, row.rect, ask, index, line),
         }
     }

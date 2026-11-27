@@ -187,8 +187,15 @@ impl Grid {
         }
     }
 
-    /// 裁剪写入：超过 `width` 列的内容截断（宽字符不跨列半写）。
-    pub(super) fn put_clipped(&mut self, x: u16, y: u16, content: &str, style: Style, width: u16) {
+    /// 裁剪写入：超过 `width` 列的内容截断（宽字符不跨列半写）；返回实际写入列宽。
+    pub(super) fn put_clipped(
+        &mut self,
+        x: u16,
+        y: u16,
+        content: &str,
+        style: Style,
+        width: u16,
+    ) -> u16 {
         let right = x.saturating_add(width);
         let mut cx = x;
         for ch in content.chars() {
@@ -205,6 +212,7 @@ impl Grid {
             }
             cx = cx.saturating_add(cell);
         }
+        cx.saturating_sub(x)
     }
 
     /// 单字符写入（越界忽略）。

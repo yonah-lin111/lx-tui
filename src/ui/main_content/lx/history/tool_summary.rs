@@ -483,7 +483,7 @@ fn flatten_atoms(atoms: &[WrapAtom]) -> Vec<Segment> {
     coalesce_segments(out)
 }
 
-/// 按字符显示宽度将超宽单原子硬切到多行，绝不半写宽字符或死循环。
+/// 按字符显示宽度将超宽单原子硬切到多行，绝不半写宽字符、不丢弃双宽字符或死循环。
 fn push_oversized_segments(
     lines: &mut Vec<Vec<Segment>>,
     curr: &mut Vec<Segment>,
@@ -491,11 +491,30 @@ fn push_oversized_segments(
     segments: &[Segment],
     line_width: usize,
 ) {
+    if line_width == 0 {
+        return;
+    }
     for seg in segments {
         let mut buf = String::new();
         for ch in seg.text.chars() {
             let ch_w = ch.width().unwrap_or(0);
+            if ch_w == 0 {
+                // 不在空行开头孤立收集零宽字符，防止产生无可见列的空行。
+                if *used > 0 || !buf.is_empty() {
+                    buf.push(ch);
+                }
+                continue;
+            }
             if ch_w > line_width {
+                if *used > 0 {
+                    if !buf.is_empty() {
+                        curr.push(Segment::new(std::mem::take(&mut buf), seg.style));
+                    }
+                    lines.push(coalesce_segments(std::mem::take(curr)));
+                    *used = 0;
+                }
+                curr.push(Segment::new(text::agent::SUMMARY_ELLIPSIS, seg.style));
+                *used = 1;
                 continue;
             }
             if *used + ch_w > line_width && *used > 0 {
@@ -559,7 +578,7 @@ fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<Vec<Segment>> {
             }
         }
     }
-    if !curr.is_empty() {
+    if segments_char_cols(&curr) > 0 {
         lines.push(coalesce_segments(curr));
     }
     lines
@@ -579,10 +598,14 @@ fn join_lines_text(lines: &[Vec<Segment>]) -> String {
     out
 }
 
-/// 在 `max_cols` 列内截断正文并补尾部 `…`（去尾随空格与悬空逗号，避免重复 `……` 与切半宽字符）。
+/// 在 `max_cols` 列内截断正文并补尾部 `…`（已放下时原样返回；去尾随空格/逗号/ZWJ，避免重复 `……` 与切半宽字符）。
 fn truncate_text_with_ellipsis(text: &str, max_cols: usize) -> String {
     if max_cols == 0 {
         return String::new();
+    }
+    let text_cols: usize = text.chars().map(|ch| ch.width().unwrap_or(0)).sum();
+    if text_cols <= max_cols {
+        return text.to_string();
     }
     if max_cols == 1 {
         return text::agent::SUMMARY_ELLIPSIS.to_string();
@@ -598,7 +621,7 @@ fn truncate_text_with_ellipsis(text: &str, max_cols: usize) -> String {
         buf.push(ch);
         used = used.saturating_add(ch_w);
     }
-    let trimmed = buf.trim_end_matches([' ', ',']);
+    let trimmed = buf.trim_end_matches([' ', ',', '\u{200d}']);
     if trimmed.ends_with(text::agent::SUMMARY_ELLIPSIS) {
         trimmed.to_string()
     } else {
@@ -638,7 +661,7 @@ fn assemble_summary_lines(prefix: Segment, body_lines: Vec<Vec<Segment>>) -> Vec
 
 /// 将大折叠摘要排版为 1..=3 行：
 /// - 3 行以内完整显示，绝不省略；
-/// - 超过 3 行时，若有异常状态后缀（`failed`/`interrupted`/`cancelled`），保底完整保留在第 3 行末尾，
+/// - 超过 3 行时，若有异常状态后缀（`failed`/`interrupted`/`cancelled`），保底完整保留在末尾，
 ///   仅截断前置正文并补 `…`；
 /// - 第 2、3 行采用 2 列悬挂缩进，对齐第 1 行正文起点。
 fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> Vec<SummaryLine> {
@@ -647,7 +670,8 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
         return Vec::new();
     }
     let indent = usize::from(CONTINUATION_INDENT);
-    if total_width <= indent {
+    // width <= 3 时扣除 2 列悬挂缩进后正文区不足 2 列（放不下任何双宽字符），退化为安全单行裁切。
+    if total_width <= indent + 1 {
         let mut all = Vec::with_capacity(2 + tail.len());
         all.push(prefix);
         all.push(Segment::new(body, style::muted()));
@@ -687,78 +711,81 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
         return assemble_summary_lines(prefix, out_lines);
     }
 
-    // 3. 超过 3 行且存在异常后缀：末尾状态保底完整展示，仅裁切前置正文。
-    let tail_inline = flatten_atoms(&tail_atoms);
-    let tail_inline_w = segments_char_cols(&tail_inline);
-    let tail_with_space_w = tail_inline_w.saturating_add(1);
-
-    if tail_inline_w <= body_width {
-        let body_lines = wrap_atoms(&body_atoms, body_width);
-        let mut out_lines = Vec::with_capacity(MAX_SUMMARY_LINES);
-        if body_width > tail_with_space_w {
-            // 第 3 行可同时放下截断正文（至少 1 列 `…`）+ 单空格 + 完整异常后缀。
-            let line3_budget = body_width - tail_with_space_w;
-            if let Some(first) = body_lines.first() {
-                out_lines.push(first.clone());
-            }
-            if let Some(second) = body_lines.get(1) {
-                out_lines.push(second.clone());
-            }
-            let rest = if body_lines.len() > 2 {
-                join_lines_text(&body_lines[2..])
-            } else {
-                String::new()
-            };
-            let mut line3 = Vec::new();
-            if !rest.is_empty() {
-                let truncated = truncate_text_with_ellipsis(&rest, line3_budget);
-                line3.push(Segment::new(truncated, style::muted()));
-                line3.push(Segment::new(" ", style::muted()));
-            }
-            line3.extend(tail_inline);
-            out_lines.push(coalesce_segments(line3));
+    // 3. 超过 3 行且存在异常后缀：先确保全部异常后缀落入 1..=3 行（窄宽时启用紧凑字符流保底），
+    //    再将剩余前置空间尽可能分配给正文与 `…`。
+    let mut tail_lines = wrap_atoms(&tail_atoms, body_width);
+    if tail_lines.len() > MAX_SUMMARY_LINES {
+        let tail_inline = flatten_atoms(&tail_atoms);
+        let mut compact = Vec::new();
+        let mut curr = Vec::new();
+        let mut used = 0usize;
+        push_oversized_segments(&mut compact, &mut curr, &mut used, &tail_inline, body_width);
+        if segments_char_cols(&curr) > 0 {
+            compact.push(coalesce_segments(curr));
+        }
+        if compact.len() <= MAX_SUMMARY_LINES {
+            tail_lines = compact;
         } else {
-            // 第 3 行刚好只够完整异常后缀：第 2 行截断补 `…`，第 3 行顶齐放完整后缀。
-            if let Some(first) = body_lines.first() {
-                out_lines.push(first.clone());
+            // 物理上 3 * body_width 也装不下全部后缀：前 2 行保留，第 3 行安全截断补 `…`。
+            let mut fitted = Vec::with_capacity(MAX_SUMMARY_LINES);
+            fitted.extend(compact.iter().take(MAX_SUMMARY_LINES - 1).cloned());
+            let mut rest_segs = Vec::new();
+            for segs in &compact[MAX_SUMMARY_LINES - 1..] {
+                rest_segs.extend(segs.iter().cloned());
             }
-            let rest = if body_lines.len() > 1 {
-                join_lines_text(&body_lines[1..])
-            } else {
-                String::new()
-            };
-            if !rest.is_empty() {
+            fitted.push(fit_single_line(
+                coalesce_segments(rest_segs),
+                u16::try_from(body_width).unwrap_or(u16::MAX),
+            ));
+            return assemble_summary_lines(prefix, fitted);
+        }
+    }
+
+    let body_lines = wrap_atoms(&body_atoms, body_width);
+    let first_tail = &tail_lines[0];
+    let first_tail_w = segments_char_cols(first_tail);
+    let tail_rest = &tail_lines[1..];
+    let head_slots = MAX_SUMMARY_LINES - tail_rest.len();
+    let mut out_lines = Vec::with_capacity(MAX_SUMMARY_LINES);
+
+    if body_width > first_tail_w.saturating_add(1) {
+        // `first_tail` 所在行左侧可容纳截断正文（至少 1 列 `…`）+ 单空格。
+        let inline_budget = body_width - first_tail_w - 1;
+        let full_body_rows = head_slots.saturating_sub(1);
+        for line in body_lines.iter().take(full_body_rows) {
+            out_lines.push(line.clone());
+        }
+        let rest = if body_lines.len() > full_body_rows {
+            join_lines_text(&body_lines[full_body_rows..])
+        } else {
+            String::new()
+        };
+        let mut shared = Vec::new();
+        if !rest.is_empty() {
+            let truncated = truncate_text_with_ellipsis(&rest, inline_budget);
+            shared.push(Segment::new(truncated, style::muted()));
+            shared.push(Segment::new(" ", style::muted()));
+        }
+        shared.extend(first_tail.iter().cloned());
+        out_lines.push(coalesce_segments(shared));
+        out_lines.extend(tail_rest.iter().cloned());
+    } else {
+        // `first_tail` 几乎占满整行：后缀独占底部行，上方剩余槽位给截断正文。
+        let body_slots = MAX_SUMMARY_LINES.saturating_sub(tail_lines.len());
+        if body_slots > 0 && !body_lines.is_empty() {
+            let full_body_rows = body_slots.saturating_sub(1);
+            for line in body_lines.iter().take(full_body_rows) {
+                out_lines.push(line.clone());
+            }
+            if full_body_rows < body_lines.len() {
+                let rest = join_lines_text(&body_lines[full_body_rows..]);
                 let truncated = truncate_text_with_ellipsis(&rest, body_width);
                 out_lines.push(vec![Segment::new(truncated, style::muted())]);
             }
-            out_lines.push(tail_inline);
         }
-        return assemble_summary_lines(prefix, out_lines);
+        out_lines.extend(tail_lines);
     }
 
-    // 4. 极端窄宽（异常后缀自身超过单行正文宽）：优先保证后缀跨行完整，剩余行给正文前缀。
-    let tail_lines = wrap_atoms(&tail_atoms, body_width);
-    if tail_lines.len() >= MAX_SUMMARY_LINES {
-        return assemble_summary_lines(
-            prefix,
-            tail_lines.into_iter().take(MAX_SUMMARY_LINES).collect(),
-        );
-    }
-    let body_slots = MAX_SUMMARY_LINES - tail_lines.len();
-    let body_lines = wrap_atoms(&body_atoms, body_width);
-    let mut out_lines = Vec::with_capacity(MAX_SUMMARY_LINES);
-    if !body_lines.is_empty() {
-        for line in body_lines.iter().take(body_slots.saturating_sub(1)) {
-            out_lines.push(line.clone());
-        }
-        let rest_start = body_slots.saturating_sub(1);
-        if rest_start < body_lines.len() {
-            let rest = join_lines_text(&body_lines[rest_start..]);
-            let truncated = truncate_text_with_ellipsis(&rest, body_width);
-            out_lines.push(vec![Segment::new(truncated, style::muted())]);
-        }
-    }
-    out_lines.extend(tail_lines);
     assemble_summary_lines(prefix, out_lines)
 }
 
