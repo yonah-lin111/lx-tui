@@ -489,7 +489,7 @@ fn code_lines_expand_tabs_and_replace_control_chars() {
 }
 
 #[test]
-fn plain_render_wrapped_keeps_code_blocks_without_chrome_for_thinking_and_tools() {
+fn plain_render_wrapped_keeps_code_blocks_without_chrome_for_compact_and_tools() {
     let src = "```rust\nlet x = 1;\n```";
     for lines in [
         render_wrapped(src, 30),

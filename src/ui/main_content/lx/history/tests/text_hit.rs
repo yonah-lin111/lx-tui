@@ -839,6 +839,44 @@ fn expanded_thinking_inserts_block_spacing_and_blank_rows_are_not_clickable() {
         }),
         "空行后的第二段文字保持可点击"
     );
+
+    // 空围栏开头 + 尾随未闭合空围栏：首行 `└─` 必须紧接真实正文（不落空行），且末尾不产生多余空行。
+    let edge_content = "```\n```\nFirst line.\n\nSecond line.\n```rust\n";
+    let mut lx_edge = lx_with(vec![message(
+        "assistant",
+        "complete",
+        vec![reasoning_part(edge_content)],
+    )]);
+    lx_edge.chat.toggle_reasoning(0, 0);
+    let mut edge_cache = PaneCache::default();
+    let edge_width = history_width(area, &lx_edge, &mut edge_cache);
+    let edge_snap = edge_cache.snapshot(edge_width, &lx_edge);
+    let edge_card = edge_snap
+        .cards
+        .iter()
+        .find(|card| matches!(card.kind, CardKind::Thinking { .. }))
+        .expect("edge thinking card");
+    // 头部(1) + 正文(3行: "First line.", "", "Second line.") = 4 行。
+    assert_eq!(edge_card.card_rows, 4, "空围栏不得引入首尾伪空行");
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    let _ =
+        crate::ui::main_content::lx::render(area, &mut buf, &lx_edge, false, None, &mut edge_cache);
+    let rendered: Vec<String> = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(rendered[0], " ● Thought", "{rendered:?}");
+    assert_eq!(
+        rendered[1], "   └─ First line.",
+        "首行 └─ 必须直接落在 First line. 上：{rendered:?}"
+    );
+    assert_eq!(rendered[2], "", "两段之间应空 1 行：{rendered:?}");
+    assert_eq!(rendered[3], "      Second line.", "{rendered:?}");
 }
 
 fn shell_message(command: &str, output: &str) -> ChatMessageView {

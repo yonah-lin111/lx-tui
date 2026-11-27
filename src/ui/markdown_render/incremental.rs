@@ -8,7 +8,7 @@
 //!   未闭合时整块留在尾部重排。
 //!
 //! 尾部用与全量渲染完全相同的块级状态机继续解析，因此 `prefix + tail`
-//! 与 `render_wrapped` 的结果逐行相等。
+//! 与 `render_wrapped_code_blocks` 的结果逐行相等。
 
 use std::sync::Arc;
 
