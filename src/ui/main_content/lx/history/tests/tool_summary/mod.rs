@@ -554,13 +554,13 @@ fn write_stdin_and_mcp_resources_and_independent_groups() {
 }
 
 #[test]
-fn width_safety_zero_narrow_and_cjk_truncates_to_single_row() {
+fn width_safety_zero_narrow_and_cjk_wraps_up_to_three_rows_and_preserves_fail() {
     let lx = lx_with(vec![msg(
         "m1",
         "complete",
         vec![
             mcp(0, "c1", "mcp__zh__op", "中文服务名测试", Done),
-            cmd(1, "c2", Done, Some(0)),
+            cmd(1, "c2", Fail, Some(1)),
         ],
     )]);
 
@@ -574,36 +574,87 @@ fn width_safety_zero_narrow_and_cjk_truncates_to_single_row() {
     assert_eq!(layout(one_area, &lx, &mut c).total_rows, 2);
     assert_eq!(render_lines(&lx, one_area)[0], "…");
 
-    let narrow_area = Rect::new(0, 0, 13, 10);
-    assert_eq!(layout(narrow_area, &lx, &mut c).total_rows, 2);
-    let line0 = render_lines(&lx, narrow_area)[0].clone();
-    assert!(line0.ends_with('…') && line0.width() <= 12);
+    // content_rect.width = 24：折叠头自然折至最多 3 行，完整保留末尾 `· 1 failed` 且不切半宽字符。
+    let narrow_area = Rect::new(0, 0, 25, 10);
+    let lay = layout(narrow_area, &lx, &mut c);
+    let header_rows = lay.total_rows - 1; // 扣掉底部呼吸空行
+    assert!(
+        (2..=3).contains(&header_rows),
+        "应折为 2..=3 行：total_rows={}",
+        lay.total_rows
+    );
+    let lines = render_lines(&lx, narrow_area);
+    let header_lines = &lines[..header_rows];
+    for line in header_lines {
+        assert!(line.width() <= 24, "超宽: {line:?}");
+    }
+    assert!(header_lines[0].starts_with("» "), "{header_lines:?}");
+    assert!(
+        header_lines[1].starts_with("  "),
+        "续行应有 2 列缩进: {header_lines:?}"
+    );
+    assert!(
+        header_lines.last().is_some_and(|l| l.contains("1 failed")),
+        "末尾必须保留 1 failed: {header_lines:?}"
+    );
 
-    // content_rect.width = 11 时（budget = 10），`"» Called "` 占 9 列，`'中'` 占 2 列放不下，退到 `"» Called …"`
-    let cjk_11_area = Rect::new(0, 0, 12, 10);
-    assert_eq!(layout(cjk_11_area, &lx, &mut c).total_rows, 2);
-    assert_eq!(render_lines(&lx, cjk_11_area)[0], "» Called …");
-
-    // content_rect.width = 12 时（budget = 11），可保留完整 `'中'`（9 + 2 = 11）→ `"» Called 中…"`
-    let cjk_area = Rect::new(0, 0, 13, 10);
-    assert_eq!(layout(cjk_area, &lx, &mut c).total_rows, 2);
-    let cjk_line = render_lines(&lx, cjk_area)[0].clone();
-    assert_eq!(cjk_line, "» Called 中…");
-    let w = cjk_line.width() as u16;
+    // 多行点击命中：对齐完整 lx 页面内 `view.body.width` 的逐行文字区间，
+    // 验证第 1 行与续行文字均可点击，而续行左侧 2 列缩进空白与行尾空白不命中。
+    let hit_area = Rect::new(0, 0, 28, 12);
+    let view = lx_ui::history_view(hit_area, &lx, &mut c).expect("history view");
+    let hit_cols = super::super::tool_summary::header_row_cols(
+        HistorySource::from(&lx),
+        0,
+        0,
+        2,
+        false,
+        view.body.width,
+    );
+    assert!(
+        (2..=3).contains(&hit_cols.len()),
+        "hit_area 下应折为 2..=3 行：{hit_cols:?}"
+    );
+    let (s0, e0) = hit_cols[0].expect("row 0 cols");
+    assert_eq!(s0, 0);
     assert!(matches!(
-        hit_at(cjk_area, &lx, &mut c, 0, 0),
+        hit_at(hit_area, &lx, &mut c, 0, 0),
         Some(CardTarget::ToolSummary { .. })
     ));
     assert!(matches!(
-        hit_at(cjk_area, &lx, &mut c, 0, w - 1),
+        hit_at(hit_area, &lx, &mut c, 0, e0 - 1),
         Some(CardTarget::ToolSummary { .. })
     ));
-    assert_eq!(hit_at(cjk_area, &lx, &mut c, 0, w), None);
+    if e0 < view.body.width {
+        assert_eq!(hit_at(hit_area, &lx, &mut c, 0, e0), None);
+    }
+    let (s1, e1) = hit_cols[1].expect("row 1 cols");
+    assert_eq!(s1, 2, "续行从第 2 列开始（左侧 2 列悬挂缩进）");
+    assert_eq!(
+        hit_at(hit_area, &lx, &mut c, 1, 0),
+        None,
+        "第 2 行左侧缩进空白不命中"
+    );
+    assert_eq!(
+        hit_at(hit_area, &lx, &mut c, 1, 1),
+        None,
+        "第 2 行左侧缩进空白不命中"
+    );
+    assert!(matches!(
+        hit_at(hit_area, &lx, &mut c, 1, s1),
+        Some(CardTarget::ToolSummary { .. })
+    ));
+    assert!(matches!(
+        hit_at(hit_area, &lx, &mut c, 1, e1 - 1),
+        Some(CardTarget::ToolSummary { .. })
+    ));
+    if e1 < view.body.width {
+        assert_eq!(hit_at(hit_area, &lx, &mut c, 1, e1), None);
+    }
 }
 
 #[test]
 fn narrow_expanded_header_and_zwj_sanitized_server_name() {
-    use super::super::tool_summary::header_cols;
+    use super::super::tool_summary::header_row_cols;
 
     let narrow_area = Rect::new(0, 0, 17, 12);
     assert_eq!(content_rect(narrow_area).width, 16);
@@ -623,8 +674,16 @@ fn narrow_expanded_header_and_zwj_sanitized_server_name() {
     )]);
     assert!(lx_narrow.chat.toggle_summary_group("m1", "c1"));
     let lines = render_lines(&lx_narrow, narrow_area);
-    assert!(lines[0].starts_with("« ") && lines[0].ends_with('…') && lines[0].width() <= 16);
-    assert!(lines[1].starts_with("■ "));
+    let h_cols = header_row_cols(HistorySource::from(&lx_narrow), 0, 0, 2, true, 16);
+    assert!(
+        (1..=3).contains(&h_cols.len()),
+        "展开头最多 3 行：{h_cols:?}"
+    );
+    assert!(lines[0].starts_with("« ") && lines[0].width() <= 16);
+    assert!(
+        lines[h_cols.len()].starts_with("■ "),
+        "展开内容紧跟摘要头最后一行：{lines:?}"
+    );
     assert_eq!(lines.iter().filter(|l| l.starts_with("« ")).count(), 1);
 
     let mut lx_zwj = lx_with(vec![msg(
@@ -641,36 +700,36 @@ fn narrow_expanded_header_and_zwj_sanitized_server_name() {
     let mut c = cache();
     for width in [40u16, 22, 17] {
         let area = Rect::new(0, 0, width + SCROLLBAR_COLUMNS, 8);
-        assert_eq!(layout(area, &lx_zwj, &mut c).total_rows, 2);
+        let row_cols = header_row_cols(HistorySource::from(&lx_zwj), 0, 0, 1, false, width);
+        assert_eq!(
+            layout(area, &lx_zwj, &mut c).total_rows,
+            row_cols.len() + 1,
+            "width={width}"
+        );
         let buf = render_buf(&lx_zwj, area);
         let line0 = row_text(&buf, area, 0);
         assert!(!line0.contains('\n') && !line0.contains('\t'));
         assert!(line0.starts_with("» Called team "));
-        if width >= 20 {
-            assert!(line0.starts_with("» Called team dev"), "line0={line0:?}");
-        } else {
-            assert!(line0.ends_with('…'), "line0={line0:?}");
+        for (row_idx, expected_cols) in row_cols.iter().enumerate() {
+            let rendered_cells = (0..width)
+                .rev()
+                .find(|&x| {
+                    let cell = &buf[(x, row_idx as u16)];
+                    cell.symbol() != " "
+                        || cell.diff_option == ratatui::buffer::CellDiffOption::Skip
+                })
+                .map_or(0, |x| x + 1);
+            assert_eq!(
+                expected_cols.map(|(_, end)| end).unwrap_or(0),
+                rendered_cells,
+                "width={width} row={row_idx}"
+            );
         }
-        let cols = header_cols(HistorySource::from(&lx_zwj), 0, 0, 1, false, width)
-            .expect("cols")
-            .1;
-        let rendered_cells = (0..width)
-            .rev()
-            .find(|&x| {
-                let cell = &buf[(x, 0)];
-                cell.symbol() != " " || cell.diff_option == ratatui::buffer::CellDiffOption::Skip
-            })
-            .map_or(0, |x| x + 1);
-        assert_eq!(cols, rendered_cells, "width={width} line0={line0:?}");
     }
     assert!(lx_zwj.chat.toggle_summary_group("m2", "c1"));
     assert_eq!(
-        header_cols(HistorySource::from(&lx_zwj), 0, 0, 1, true, 40)
-            .expect("expanded")
-            .1,
-        header_cols(HistorySource::from(&lx_zwj), 0, 0, 1, false, 40)
-            .expect("collapsed")
-            .1
+        header_row_cols(HistorySource::from(&lx_zwj), 0, 0, 1, true, 40),
+        header_row_cols(HistorySource::from(&lx_zwj), 0, 0, 1, false, 40)
     );
 }
 

@@ -68,7 +68,7 @@ impl super::Builder<'_> {
         }
     }
 
-    /// 发射折叠摘要组的单行组头块。
+    /// 发射折叠摘要组的组头块（1..=3 行，与绘制同源）。
     #[allow(clippy::too_many_arguments)]
     fn emit_summary_header(
         &mut self,
@@ -83,6 +83,15 @@ impl super::Builder<'_> {
         blocks: &mut Vec<SnapBlock>,
     ) {
         let header_start = self.rows;
+        let row_cols = tool_summary::header_row_cols(
+            source,
+            message_index,
+            first_step,
+            count,
+            expanded,
+            self.width,
+        );
+        let header_rows = row_cols.len();
         let header_key = BlockKey {
             message_index,
             step_index: SUMMARY_GROUP_SLOT_BASE.saturating_sub(first_step),
@@ -107,18 +116,11 @@ impl super::Builder<'_> {
             },
             header_start,
             || BlockPaint::Legacy {
-                rows: 1,
+                rows: header_rows,
                 spans: Vec::new(),
             },
         );
-        if let Some(cols) = tool_summary::header_cols(
-            source,
-            message_index,
-            first_step,
-            count,
-            expanded,
-            self.width,
-        ) {
+        if row_cols.iter().any(Option::is_some) {
             self.snapshot.cards.push(CardRegion {
                 kind: CardKind::ToolSummary {
                     message_id: message.id.clone(),
@@ -126,8 +128,8 @@ impl super::Builder<'_> {
                     expanded,
                 },
                 card_start: header_start,
-                card_rows: 1,
-                card_cols: CardCols::Text(vec![Some(cols)]),
+                card_rows: header.rows,
+                card_cols: CardCols::Text(row_cols),
                 clickable: true,
             });
         }

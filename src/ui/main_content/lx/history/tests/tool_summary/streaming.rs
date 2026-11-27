@@ -620,7 +620,7 @@ fn summary_header_signature_and_offscreen_roundtrip_invalidation() {
 #[test]
 fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_blanks_and_refreshes_hit_width()
  {
-    use super::super::super::tool_summary::header_cols;
+    use super::super::super::tool_summary::header_row_cols;
 
     let area = Rect::new(0, 0, 80, 14);
     let width = content_rect(area).width;
@@ -657,8 +657,8 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
 
     let streaming_cols = "« Thinking, ran 1 shell command…".width() as u16;
     assert_eq!(
-        header_cols(HistorySource::from(&lx), 0, 0, 3, true, width),
-        Some((0, streaming_cols))
+        header_row_cols(HistorySource::from(&lx), 0, 0, 3, true, width),
+        vec![Some((0, streaming_cols))]
     );
     let snap1 = c.snapshot(width, &lx);
     let summary_card_1 = snap1
@@ -685,8 +685,8 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
     let done_cols = "« Thought for 450ms, ran 1 shell command".width() as u16;
     assert_ne!(done_cols, streaming_cols);
     assert_eq!(
-        header_cols(HistorySource::from(&lx), 0, 0, 3, true, width),
-        Some((0, done_cols))
+        header_row_cols(HistorySource::from(&lx), 0, 0, 3, true, width),
+        vec![Some((0, done_cols))]
     );
     let snap2 = c.snapshot(width, &lx);
     let summary_card_2 = snap2
@@ -752,7 +752,7 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
 
 #[test]
 fn collapsed_tool_with_blank_text_and_streaming_thought_refreshes_hit_width_on_completion() {
-    use super::super::super::tool_summary::header_cols;
+    use super::super::super::tool_summary::header_row_cols;
 
     let area = Rect::new(0, 0, 80, 10);
     let width = content_rect(area).width;
@@ -790,8 +790,8 @@ fn collapsed_tool_with_blank_text_and_streaming_thought_refreshes_hit_width_on_c
 
     let cols2 = "» Thought for 450ms, ran 1 shell command".width() as u16;
     assert_eq!(
-        header_cols(HistorySource::from(&lx), 0, 0, 3, false, width),
-        Some((0, cols2))
+        header_row_cols(HistorySource::from(&lx), 0, 0, 3, false, width),
+        vec![Some((0, cols2))]
     );
     let snap2 = c.snapshot(width, &lx);
     let card2 = snap2

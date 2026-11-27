@@ -656,7 +656,7 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
 }
 
 #[test]
-fn fit_single_line_and_header_cols_handle_narrow_widths_and_cjk() {
+fn fit_single_line_and_header_row_cols_handle_narrow_widths_and_cjk() {
     let segs = vec![
         Segment::new("» ", style::muted()),
         Segment::new("Called 中文服务", style::muted()),
@@ -673,19 +673,20 @@ fn fit_single_line_and_header_cols_handle_narrow_widths_and_cjk() {
         vec![Segment::new("…", style::muted())]
     );
 
-    // 刚好落在宽字符中间：`"» Called 中文"`（2 + 7 + 4 = 13 列），width = 12 只能留 `"» Called 中"` (11) + `"…"` (1) = 12
+    // 单行退化裁切宽字符安全：`"» Called 中文"`（13 列），width = 12 只能留 `"» Called 中…"` (12)
     let fitted = fit_single_line(segs.clone(), 12);
     let text: String = fitted.iter().map(|s| s.text.as_str()).collect();
     assert_eq!(text, "» Called 中…");
     assert!(text.width() <= 12);
 
-    // width = 11（budget = 10），`"» Called "` 是 9 列，`'中'` 占 2 列放不下，不能切半个宽字符
+    // width = 11（budget = 10），不切半个宽字符
     let fitted_11 = fit_single_line(segs, 11);
     let text_11: String = fitted_11.iter().map(|s| s.text.as_str()).collect();
     assert_eq!(text_11, "» Called …");
     assert!(text_11.width() <= 11);
 
-    // header_cols 校验（`"» Called 中文服务"` 共 2 + 7 + 8 = 17 列）
+    // header_row_cols 校验（`"» Called 中文服务"` 共 17 列）：
+    // width=0 为空，width=1 退化单行 `…`，width=12 自动折 2 行（不省略），width=80 单行 17 列。
     let mut chat = LxChat::new();
     let compact = LxCompact::default();
     chat.messages = vec![make_message(
@@ -700,10 +701,143 @@ fn fit_single_line_and_header_cols_handle_narrow_widths_and_cjk() {
         )],
     )];
     let source = HistorySource::from_chat(&chat, &compact);
-    assert_eq!(header_cols(source, 0, 0, 1, false, 0), None);
-    assert_eq!(header_cols(source, 0, 0, 1, false, 1), Some((0, 1)));
-    assert_eq!(header_cols(source, 0, 0, 1, false, 12), Some((0, 12)));
-    assert_eq!(header_cols(source, 0, 0, 1, false, 80), Some((0, 17)));
+    assert_eq!(header_row_cols(source, 0, 0, 1, false, 0), Vec::new());
+    assert_eq!(
+        header_row_cols(source, 0, 0, 1, false, 1),
+        vec![Some((0, 1))]
+    );
+    assert_eq!(
+        header_row_cols(source, 0, 0, 1, false, 12),
+        vec![Some((0, 8)), Some((2, 10))]
+    );
+    assert_eq!(
+        header_row_cols(source, 0, 0, 1, false, 80),
+        vec![Some((0, 17))]
+    );
+}
+
+#[test]
+fn wrap_summary_allows_up_to_three_lines_and_always_preserves_tail_statuses() {
+    let prefix = Segment::new("» ", style::muted());
+
+    // 1. 恰好 3 行以内：完整显示、无省略、第 2/3 行带 2 列悬挂缩进。
+    let body_3 =
+        "Thought for 4.0s, read 5 files, searched for 3 patterns, called codegraph 2 times";
+    let tail_fail = vec![
+        Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+        Segment::new("2 failed", style::agent_fail()),
+    ];
+    let lines_3 = wrap_summary(prefix.clone(), body_3, tail_fail.clone(), 44);
+    let rendered_3: Vec<String> = lines_3
+        .iter()
+        .map(|l| {
+            format!(
+                "{}{}",
+                " ".repeat(usize::from(l.indent)),
+                l.segments
+                    .iter()
+                    .map(|s| s.text.as_str())
+                    .collect::<String>()
+            )
+        })
+        .collect();
+    assert_eq!(
+        rendered_3,
+        vec![
+            "» Thought for 4.0s, read 5 files, searched",
+            "  for 3 patterns, called codegraph 2 times",
+            "  · 2 failed",
+        ]
+    );
+    assert!(
+        !rendered_3.join("\n").contains('…'),
+        "3 行内放得下时不得省略"
+    );
+
+    // 2. 超过 3 行且带 `2 failed`：严格 3 行，正文尾部截断补 `…`，`· 2 failed` 红色完整保留在末尾。
+    let body_long = "Thought for 4.0s, read 5 files, searched for 3 patterns, called codegraph 2 times, called codebase-memory-mcp 4 times, ran 2 shell commands";
+    let lines_long = wrap_summary(prefix.clone(), body_long, tail_fail, 44);
+    assert_eq!(lines_long.len(), MAX_SUMMARY_LINES);
+    for line in &lines_long {
+        let cols = usize::from(line.indent) + segments_char_cols(&line.segments);
+        assert!(cols <= 44, "单行超宽: {line:?}");
+    }
+    assert_eq!(lines_long[0].indent, 0);
+    assert_eq!(lines_long[1].indent, 2);
+    assert_eq!(lines_long[2].indent, 2);
+    let last_text: String = lines_long[2]
+        .segments
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect();
+    assert!(
+        last_text.ends_with("… · 2 failed"),
+        "第 3 行必须以截断正文+完整失败后缀收尾：{last_text:?}"
+    );
+    assert_eq!(
+        lines_long[2]
+            .segments
+            .last()
+            .map(|s| (s.text.as_str(), s.style)),
+        Some(("2 failed", style::agent_fail())),
+        "失败后缀保持红色语义"
+    );
+
+    // 3. 超 3 行且同时存在 failed + interrupted + cancelled：全部异常后缀均完整保底在末尾。
+    let tail_all = vec![
+        Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+        Segment::new("1 failed", style::agent_fail()),
+        Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+        Segment::new("2 interrupted", style::agent_warn()),
+        Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+        Segment::new("1 cancelled", style::muted()),
+    ];
+    let lines_all = wrap_summary(prefix.clone(), body_long, tail_all, 56);
+    assert_eq!(lines_all.len(), MAX_SUMMARY_LINES);
+    let joined_all: String = lines_all
+        .iter()
+        .map(|l| {
+            l.segments
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        joined_all.ends_with("· 1 failed · 2 interrupted · 1 cancelled"),
+        "全部异常后缀必须完整保底在末尾：{joined_all:?}"
+    );
+
+    // 4. 超过 3 行且无异常后缀：严格 3 行，末行以 `…` 收尾且运行中不出现 `……`。
+    let body_running = format!("{body_long}…");
+    let lines_no_tail = wrap_summary(prefix.clone(), &body_running, Vec::new(), 36);
+    assert_eq!(lines_no_tail.len(), MAX_SUMMARY_LINES);
+    let last_no_tail: String = lines_no_tail[2]
+        .segments
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect();
+    assert!(last_no_tail.ends_with('…'), "{last_no_tail:?}");
+    assert!(
+        !last_no_tail.ends_with("……"),
+        "不得叠加双省略号：{last_no_tail:?}"
+    );
+
+    // 5. 极窄宽度（width = 0..=20）含多状态后缀与中文不越界、不 panic。
+    let cjk_body = "Called 代码知识图谱服务 3 times, ran 2 shell commands";
+    let fail_tail = vec![
+        Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+        Segment::new("1 failed", style::agent_fail()),
+    ];
+    for width in 0u16..=20 {
+        let lines = wrap_summary(prefix.clone(), cjk_body, fail_tail.clone(), width);
+        assert!(lines.len() <= MAX_SUMMARY_LINES, "width={width}");
+        for line in &lines {
+            let cols = usize::from(line.indent) + segments_char_cols(&line.segments);
+            assert!(cols <= usize::from(width), "width={width} line={line:?}");
+        }
+    }
 }
 
 #[test]
@@ -835,7 +969,7 @@ fn summary_prefix_and_header_animate_running_chevron_with_constant_two_cols() {
     // 亮相（frame = 0）vs 暗相（frame = ticks）：折叠态 & 展开态正文起始列完全一致，hit 宽恒等。
     chat.loading_frame = 0;
     let src_bright = HistorySource::from_chat(&chat, &compact);
-    let cols_bright = header_cols(src_bright, 0, 0, 1, false, rect.width);
+    let cols_bright = header_row_cols(src_bright, 0, 0, 1, false, rect.width);
 
     let mut grid_col_bright = Grid::new(rect);
     let mut r = 0;
@@ -859,7 +993,7 @@ fn summary_prefix_and_header_animate_running_chevron_with_constant_two_cols() {
 
     chat.loading_frame = ticks;
     let src_dim = HistorySource::from_chat(&chat, &compact);
-    let cols_dim = header_cols(src_dim, 0, 0, 1, false, rect.width);
+    let cols_dim = header_row_cols(src_dim, 0, 0, 1, false, rect.width);
     assert_eq!(cols_bright, cols_dim);
 
     let mut grid_col_dim = Grid::new(rect);
