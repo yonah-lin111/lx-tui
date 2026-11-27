@@ -159,3 +159,31 @@ fn deepseek_stop_and_rewind_driver_contracts() {
         "DeepSeek missing_turn 必须回退普通发送，不再直接报错卡死"
     );
 }
+
+#[test]
+fn all_web_drivers_ensure_idle_before_submit() {
+    use crate::app::state::AiWebSite;
+    use crate::chat::web::{ScriptParams, script_source};
+
+    let gemini_src = script_source(
+        AiWebSite::Gemini,
+        ScriptParams {
+            action: "chat",
+            prompt: Some("retry"),
+            edit_user_index: Some(0),
+            ..Default::default()
+        },
+    );
+    assert!(gemini_src.contains("await ensureGeminiIdle()"));
+    assert!(gemini_src.contains("await waitGeminiHistoryReady(EDIT_INDEX + 1)"));
+
+    let grok_src = script_source(
+        AiWebSite::Grok,
+        ScriptParams {
+            action: "chat",
+            prompt: Some("retry"),
+            ..Default::default()
+        },
+    );
+    assert!(grok_src.contains("await ensureGrokIdle()"));
+}

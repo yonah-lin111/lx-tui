@@ -58,6 +58,11 @@ async function main() {
     await installPermissionGuard();
   }
 
+  await ensureGeminiIdle();
+  if (EDIT_INDEX >= 0) {
+    await waitGeminiHistoryReady(EDIT_INDEX + 1);
+  }
+
   // Synchronize selected Gemini model and thinking level in the web UI.
   try {
     await ensureGeminiModelAndThinking();

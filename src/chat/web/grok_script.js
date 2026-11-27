@@ -64,6 +64,27 @@ async function grokActiveStop() {
   `).catch(() => false);
 }
 
+async function ensureGrokIdle() {
+  if (!(await grokActiveStop())) return;
+  await js(`
+    (() => {
+      const btn = Array.from(document.querySelectorAll(${JSON.stringify(GROK_STOP_SELECTOR)}))
+        .find((el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()
+  `).catch(() => false);
+  const deadline = Date.now() + 4000;
+  while (Date.now() < deadline) {
+    if (!(await grokActiveStop())) {
+      await new Promise((r) => setTimeout(r, 150));
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+}
+
 async function waitGrokSubmitted(before) {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
@@ -187,6 +208,8 @@ async function main() {
     }
     await waitGrokHistoryReady();
   }
+
+  await ensureGrokIdle();
 
   // 发送前同步网页端的模型档位；失败直接报错，不静默沿用旧模型。
   try {

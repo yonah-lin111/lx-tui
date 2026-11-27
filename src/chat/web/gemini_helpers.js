@@ -484,6 +484,75 @@ async function ensureSidebarExpanded() {
   await new Promise((r) => setTimeout(r, 300));
 }
 
+async function stopGeminiGeneration(waitMs = 2500) {
+  const clicked = await js(String.raw`
+    (() => {
+      const stopBtn = Array.from(
+        document.querySelectorAll('button[aria-label*="停止"], button[aria-label*="Stop"], button.stop-button, .blue-circle.stop-icon')
+      ).find((el) => !el.disabled);
+      if (!stopBtn) return false;
+      const clickable = stopBtn.closest('button') || stopBtn;
+      clickable.click();
+      return true;
+    })()
+  `).catch(() => false);
+  if (!clicked) return false;
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    const busy = await js(String.raw`
+      (() => {
+        const stopBtn = Array.from(
+          document.querySelectorAll('button[aria-label*="停止"], button[aria-label*="Stop"], button.stop-button, .blue-circle.stop-icon')
+        ).some((el) => !el.disabled);
+        const busyResp = Boolean(document.querySelector('model-response [aria-busy="true"], [aria-busy="true"].pending'));
+        return stopBtn || busyResp;
+      })()
+    `).catch(() => false);
+    if (!busy) return true;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  return true;
+}
+
+async function ensureGeminiIdle() {
+  const busy = await js(String.raw`
+    (() => {
+      const stopBtn = Array.from(
+        document.querySelectorAll('button[aria-label*="停止"], button[aria-label*="Stop"], button.stop-button, .blue-circle.stop-icon')
+      ).some((el) => !el.disabled);
+      const busyResp = Boolean(document.querySelector('model-response [aria-busy="true"], [aria-busy="true"].pending'));
+      return stopBtn || busyResp;
+    })()
+  `).catch(() => false);
+  if (!busy) return;
+  await stopGeminiGeneration(4000);
+  await new Promise((r) => setTimeout(r, 150));
+}
+
+async function waitGeminiHistoryReady(minUserTurns) {
+  const deadline = Date.now() + 3000;
+  let prevTotal = -1;
+  let stable = 0;
+  while (Date.now() < deadline) {
+    const counts = await js(String.raw`
+      (() => ({
+        users: document.querySelectorAll('user-query').length,
+        total: document.querySelectorAll('user-query, model-response').length,
+      }))()
+    `).catch(() => null);
+    if (counts && counts.users >= minUserTurns) return;
+    const total = counts ? counts.total : -1;
+    if (total > 0 && total === prevTotal) {
+      stable += 1;
+      if (stable >= 3) return;
+    } else {
+      stable = 0;
+      prevTotal = total;
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+
 async function runNonChatAction(currentUrl) {
   if (ACTION === 'download_image') {
     await runGeminiImageDownload(currentUrl);
@@ -497,17 +566,7 @@ async function runNonChatAction(currentUrl) {
   }
 
   if (ACTION === 'stop') {
-    await js(String.raw`
-      (() => {
-        const stopBtn = Array.from(
-          document.querySelectorAll('button[aria-label*="停止"], button[aria-label*="Stop"], button.stop-button, .blue-circle.stop-icon')
-        ).find((el) => !el.disabled);
-        if (!stopBtn) return false;
-        const clickable = stopBtn.closest('button') || stopBtn;
-        clickable.click();
-        return true;
-      })()
-    `).catch(() => false);
+    await stopGeminiGeneration(2500);
     await emit({ event: 'done' });
     return;
   }
