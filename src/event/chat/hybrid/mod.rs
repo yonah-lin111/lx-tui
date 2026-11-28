@@ -650,7 +650,7 @@ pub(crate) fn resolve_base_cwd(
     key: &RequestKey,
 ) -> Option<PathBuf> {
     state
-        .workspace_cwd_for_pane(key.pane)
+        .session_cwd_for_pane(key.pane)
         .or_else(|| resolve_db_workspace(state, streams, key))
 }
 

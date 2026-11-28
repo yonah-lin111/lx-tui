@@ -21,6 +21,7 @@ mod focus_and_paste;
 mod git_worktrees;
 mod layout_persistence;
 mod lx_ask_task;
+mod lx_cwd_switch;
 mod lx_toast;
 mod lx_tool_summary;
 mod lx_view;
