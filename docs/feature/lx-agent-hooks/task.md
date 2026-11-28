@@ -8,7 +8,7 @@
 
 ## 阶段 A：平台进程助手与配置发现层（`platform` + `config/hooks`）
 
-- [ ] **A1. 平台 Hook 进程生命周期助手（`src/platform/hook_process.rs`）**
+- [x] **A1. 平台 Hook 进程生命周期助手（`src/platform/hook_process.rs`）**
   - 封装跨平台 shell 命令构造（Unix `$SHELL -lc` / 回退 `/bin/sh -lc`；Windows `commandWindows` 优先、`%COMSPEC% /C` 与 PowerShell 退出码保真包装）。
   - 封装 `HookChildGuard`：Unix 创建独立进程组（`setsid`/`setpgid`）并在 Drop 时整组强杀；Windows 绑定 Job Object 并在 Drop 时 `TerminateJobObject`（正常退出后可释放）。
   - 导出至 `src/platform/mod.rs`，确保核心代码零 `#[cfg(target_os)]`。
