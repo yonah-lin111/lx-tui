@@ -46,6 +46,7 @@ fn focus_right_tab(state: &mut AppState, tab: RightTab) -> bool {
     state.set_focus(match tab {
         RightTab::Prompt => FocusedContainer::Prompt,
         RightTab::Todo => FocusedContainer::Todo,
+        RightTab::Web => FocusedContainer::Web,
     })
 }
 

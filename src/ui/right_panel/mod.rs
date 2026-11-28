@@ -25,6 +25,7 @@ fn tab_label(tab: RightTab) -> &'static str {
     match tab {
         RightTab::Prompt => text::RIGHT_TAB_PROMPT_LABEL,
         RightTab::Todo => text::RIGHT_TAB_TODO_LABEL,
+        RightTab::Web => "Web",
     }
 }
 
@@ -89,6 +90,7 @@ pub(crate) fn render(
     let focused = match state.right_tab {
         RightTab::Prompt => state.prompt_focused(),
         RightTab::Todo => state.todo_focused(),
+        RightTab::Web => state.web_focused(),
     };
     let border = Block::bordered().border_style(style::border(focused));
     let inner = border.inner(area);
@@ -108,6 +110,8 @@ pub(crate) fn render(
         RightTab::Prompt => frame::render_body(frame, area, state),
         // Todo：工具栏按钮 + 三态列表 + 行内编辑 + 滚动条
         RightTab::Todo => todo::render(frame, area, state),
+        // Web：T4 接入面板体渲染
+        RightTab::Web => None,
     }
 }
 

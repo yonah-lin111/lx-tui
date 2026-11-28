@@ -9,11 +9,11 @@
 
 **目标**：建立 `RightTab::Web`、`FocusedContainer::Web` 与全局 `AppState.right_web_id` / `AppState.right_web`，统一 `all_lx_pane_ids()` / `active_lx_pane_id()` / `web_reference_root_for_pane()`。
 
-- [ ] `src/app/state/interaction.rs`：`RightTab` 新增 `Web`；`FocusedContainer` 新增 `Web`。
-- [ ] `src/app/state/lx.rs`：`Lx` 结构体新增 `pub web_only: bool`（`Lx::build` 默认 `false`）。
-- [ ] `src/app/state/lx/web.rs`：新增 `Lx::web_only()` 与 `Lx::clear_transient_popups()`。
-- [ ] `src/app/state/pane.rs`：新增 `Pane::right_web()`（`PaneKind::Placeholder` + `PaneView::Lx` + `Lx::web_only()`）。
-- [ ] `src/app/state.rs`：
+- [x] `src/app/state/interaction.rs`：`RightTab` 新增 `Web`；`FocusedContainer` 新增 `Web`。
+- [x] `src/app/state/lx.rs`：`Lx` 结构体新增 `pub web_only: bool`（`Lx::build` 默认 `false`）。
+- [x] `src/app/state/lx/web.rs`：新增 `Lx::web_only()` 与 `Lx::clear_transient_popups()`。
+- [x] `src/app/state/pane.rs`：新增 `Pane::right_web()`（`PaneKind::Placeholder` + `PaneView::Lx` + `Lx::web_only()`）。
+- [x] `src/app/state.rs`：
   - 新增字段 `pub right_web_id: PaneId`、`pub right_web: Pane`（`demo()` 中初始化并写入默认 `DeepSeek` 状态行）；
   - 新增 `web_focused()`、`is_right_web_pane(id)`、`active_lx_pane_id()`、`all_lx_pane_ids()`、`web_reference_root_for_pane(id)`；
   - `pane_anywhere` / `pane_mut_anywhere` 优先匹配 `is_right_web_pane(id)`；

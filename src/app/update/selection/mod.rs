@@ -402,6 +402,7 @@ pub fn has_visible_selection(state: &AppState) -> bool {
                     return true;
                 }
             }
+            crate::app::state::RightTab::Web => {}
         }
     }
 
