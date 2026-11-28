@@ -150,7 +150,7 @@
   4. `src/main.rs::apply_standalone_chat_cli` 限制从 `handoff.entry` 解析的入口仅接受 `LxEntry::Native | LxEntry::Hybrid`。
   5. 补齐 `right_web_report_targets_source_workspace_even_after_workspace_switch`、`main_web_report_skips_entry_switch_when_pane_is_plain`、`stale_operation_id_does_not_clear_active_web_report`、`drifted_error_clears_loading_without_error_toast`、`right_web_report_migrates_source_session_id_on_late_session_bound`，并移除 `web_report_finished_clears_loading_when_same_op_context_drifted` 中手动清 Toast 的语句。
 
-### [ ] Task 5.3：剥离 `RevealInFileManager` 出 `is_ai_web`、重排 `execute()` 防御顺序与收敛 `pump_chat_streams`（P2-2、P3-2 局部）
+### [x] Task 5.3：剥离 `RevealInFileManager` 出 `is_ai_web`、重排 `execute()` 防御顺序与收敛 `pump_chat_streams`（P2-2、P3-2 局部）
 - **涉及文件**：
   - `src/app/state/lx/web.rs`
   - `src/app/effects.rs`

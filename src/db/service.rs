@@ -275,6 +275,14 @@ impl Persistence {
 
     /// 执行单条效应；返回状态是否有变化。
     fn execute(&mut self, state: &mut AppState, effect: Effect) -> bool {
+        if effect.is_openclaw() {
+            tracing::warn!("openclaw effect reached persistence pump");
+            return false;
+        }
+        if effect.is_ai_web(state) {
+            tracing::warn!("ai web effect reached persistence pump");
+            return false;
+        }
         if chat::handles(&effect) {
             return self.execute_chat_effect(state, effect);
         }
@@ -628,6 +636,7 @@ impl Persistence {
             // 进程句柄只存在于事件层的运行实例里，持久化层既读不到也停不了。
             Effect::StartChatStream { .. }
             | Effect::ReloadDiskConfig { .. }
+            | Effect::RevealInFileManager { .. }
             | Effect::CancelChatStream { .. }
             | Effect::AnswerAsk { .. }
             | Effect::AnswerApproval { .. } => {
@@ -657,14 +666,6 @@ impl Persistence {
             | Effect::RestartMcpServer { .. }
             | Effect::RestartPanePty { .. } => {
                 tracing::warn!("user shell/mcp/pty effect reached persistence pump");
-                false
-            }
-            effect if effect.is_openclaw() => {
-                tracing::warn!("openclaw effect reached persistence pump");
-                false
-            }
-            effect if effect.is_ai_web(state) => {
-                tracing::warn!("ai web effect reached persistence pump");
                 false
             }
             // 聊天类效应已在入口由 `chat::handles` 分流到 `execute_chat_effect`。
@@ -710,6 +711,7 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
         effect,
         Effect::StartChatStream { .. }
             | Effect::ReloadDiskConfig { .. }
+            | Effect::RevealInFileManager { .. }
             | Effect::CancelChatStream { .. }
             | Effect::AnswerAsk { .. }
             | Effect::AnswerApproval { .. }

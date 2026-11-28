@@ -206,14 +206,6 @@ pub fn apply_effect(
             source,
             body,
         } => report::launch_report_tab(state, pane, workspace, target_entry, source, body),
-        Effect::RevealInFileManager { path } => {
-            tokio::task::spawn_blocking(move || {
-                if let Err(error) = crate::platform::reveal_in_file_manager(&path) {
-                    tracing::warn!(%error, path = %path.display(), "revealing file in file manager failed");
-                }
-            });
-            true
-        }
         Effect::DownloadAiWebOriginalImage {
             pane,
             session_id,

@@ -777,6 +777,7 @@ pub enum Effect {
     SendDesktopNotification { title: String, body: String },
 }
 
+// AI Web 效应唯一分类方法 `Effect::is_ai_web(&self, state)` 紧邻会话定义，位于 `src/app/state/lx/web.rs`。
 impl Effect {
     /// 是否属于 OpenClaw / Automation 网络与通知效应（由事件层分流执行，绝不入 SQLite 泵）。
     pub fn is_openclaw(&self) -> bool {
