@@ -187,10 +187,6 @@ impl<'a> Tail<'a> {
         needles.iter().any(|needle| self.has(needle))
     }
 
-    fn has_all(&self, needles: &[&str]) -> bool {
-        needles.iter().all(|needle| self.has(needle))
-    }
-
     /// 阻塞卡点提示。
     fn blocked(&self, kind: AgentKind) -> bool {
         match kind {

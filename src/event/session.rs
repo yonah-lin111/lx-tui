@@ -173,6 +173,7 @@ pub(crate) fn poll_process_cwds(
 /// 扫描当前激活工作区各终端窗格：前台进程定 Agent 身份、终端尾部行定状态；
 /// 未识别或非终端窗格清空快照；处于启动恢复宽限窗内且尚未探测到前景进程时暂保快照。
 /// 返回是否有变化。
+#[cfg(test)]
 pub(crate) fn poll_active_agents(
     state: &mut AppState,
     sessions: &HashMap<PaneId, PtySession>,

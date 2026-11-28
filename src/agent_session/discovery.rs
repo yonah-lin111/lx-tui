@@ -157,7 +157,7 @@ pub fn discover_codex_sessions_at(
 
     let mut files: Vec<(i64, PathBuf)> = Vec::new();
     collect_jsonl_files(sessions_dir, 0, 4, &mut files);
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|item| std::cmp::Reverse(item.0));
     files.truncate(MAX_CODEX_SCAN_FILES);
 
     let mut by_id: HashMap<String, AgentSessionSummary> = HashMap::new();
@@ -230,7 +230,7 @@ pub fn discover_claude_sessions_at(
                 Some((file_mtime_ms(&path), path))
             })
             .collect();
-        files.sort_by(|a, b| b.0.cmp(&a.0));
+        files.sort_by_key(|item| std::cmp::Reverse(item.0));
         files.truncate(limit * 2);
 
         for (mtime_ms, path) in files {

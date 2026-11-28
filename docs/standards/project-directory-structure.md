@@ -41,7 +41,7 @@ lx-tui/
     app/                        应用状态与更新逻辑，纯数据、无 IO、可测试
       mod.rs
       state.rs                  唯一应用状态定义（含窗格种类与终端仿真状态）
-      overlay.rs                浮层模型（右键菜单、重命名输入与关闭确认）
+      overlay/                  浮层模型（mod.rs：右键菜单、重命名输入与关闭确认；bind_session.rs：BindSessionDialog；move_todo.rs：MoveTodoDialog；text_input.rs；openclaw_notice/tasks）
       selection.rs              选区模型（终端窗格内文本选择）
       actions.rs                行为枚举
       state/lx/                 lx 页状态：编辑器、聊天会话（chat.rs 会话/请求状态机）、
@@ -104,7 +104,9 @@ lx-tui/
       mod.rs                    键盘路由（Ctrl+Q 请求退出二次确认，其余进焦点窗格）
       encode.rs                 按键到终端字节序列
     event/                      唯一事件循环：tokio select、PTY 消息与渲染调度
-      standalone.rs             独立 lx 单窗口事件循环：聊天泵复用、OSC 0 标题、/exit 与空闲退出
+      agent_session.rs          侧栏 Agents 历史会话异步列表与运行中切会话后台同步
+      overlay/                  浮层点击路由与鼠标命中（mod.rs / bind_session.rs）
+      standalone.rs             独立 lx 单窗口事件循环：聊天泵复用、OSC 0 标题、OSC 777;lx-session 上报、/exit 与空闲退出
       config_reload/            跨进程磁盘配置重读（mod.rs + tests.rs）：`/new` 全量重读与聚焦/面板键/轮次边界纯本地 `mtime+len` 增量同步
       chat/mod.rs               聊天轮次编排：取走网络效应、装配上下文、启动 agent turn、
                                 工具调用 BeginTool/FinishTool 的 DB→状态→回执握手与按 key 过滤
@@ -119,11 +121,13 @@ lx-tui/
                                 内置输出过滤（builtin.rs）；agent 与本地命令共用
       mouse/                    鼠标事件路由：按下分派（press.rs）、lx 窗格选区/卡片/超链接/生图分派（press/lx.rs）、
                                 拖拽与释放（drag.rs）、悬停与指针样式（hover.rs）、滚轮（wheel.rs）、几何命中辅助（hit.rs）
-    terminal/                   终端仿真：alacritty_terminal 封装，纯内存、无 IO
-    pty/                        PTY 会话：spawn / 读写 / 尺寸 / 终止
-    git/                        git 查询：worktree 列表的执行与解析（唯一执行 git 命令的模块）
+    terminal/                   终端仿真：alacritty_terminal 封装，纯内存、无 IO（含 OSC 777;lx-rc 与 OSC 777;lx-session 旁观解析）
+    pty/                        PTY 会话：spawn / 读写 / 尺寸 / 终止（注入 `LX_TUI_PANE` / `LX_TUI_HOST_EXE` / `LX_TUI_HOST_DB`）
+    agent_session/              Agent 会话命令拼装、本地只读会话发现（lx/opencode/codex/claude/agy）与动态切会话匹配器（不依赖 app/ui/event）
+    git/                        git 查询：worktree 列表的执行与解析（唯一执行 git 命令的模块；含编译期 `CARGO_MANIFEST_DIR` 优先的开发库隔离根解析）
     db/                         SQLite 持久层：工作区信任、提示词/文件夹、聊天会话 CRUD（唯一使用 rusqlite 的模块）
-      migration.rs              Schema 迁移（v4~v18）：建表、表重建、数据回填与 `user_version` 推进
+      migration.rs              Schema 迁移（v4~v42）：建表、表重建、数据回填与 `user_version` 推进
+      external_agents.rs        外部 Agent 本地 SQLite 会话库的非阻塞只读查询（opencode / agy / lx）
       chat.rs                   聊天会话/消息/内容块读写与按序加载
       chat/attachment.rs        消息附件（文件/文件夹/图片引用元数据与会话归档图片路径）读写与按需加载
       chat/tools.rs             工具调用 CRUD、时间线位置分配、按会话加载与启动恢复
@@ -199,7 +203,7 @@ lx-tui/
                                 `/api/models/connect/*` 预设保存/断开与 OAuth 授权流（connect.rs）
       service/usage.rs          模型用量统计看板 API：GET `/api/usage/overview` 与 GET `/api/usage/logs`
       service/todo.rs           Todo 看板 API：GET `/api/todo/overview`（含优先级分布）、GET `/api/todo/items` 与 GET `/api/todo/home`（Home 摘要）
-    platform/                   OS 专属实现（剪贴板、会话图片归档与 30 天 GC、日志目录推导 log.rs、鼠标捕获与指针形状、默认 shell、进程 cwd、打开浏览器、文件/目录权限、随机数填充、原子文件替换）
+    platform/                   OS 专属实现（剪贴板、会话图片归档与 30 天 GC、日志目录推导 log.rs、鼠标捕获与指针形状、默认 shell、进程目录/argv 探测 process.rs、打开浏览器、文件/目录权限、随机数填充、原子文件替换）
   tests/                        集成测试（web_assets.rs：脚本语法、加载顺序与 DOM id 契约）
   scripts/                      开发与维护脚本，按需创建
   assets/                       浏览器前端资源（HTML/CSS/JS），经 include_str! 嵌入二进制
