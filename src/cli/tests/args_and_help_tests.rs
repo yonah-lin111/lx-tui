@@ -76,6 +76,7 @@ fn chat_routes_to_standalone_window_only_when_requested_or_nested() {
         parse_cli(["lx-tui", "agent", "--cd", "/tmp/demo"]).expect("agent alias"),
         CliAction::Chat(ChatCli {
             cwd: Some(PathBuf::from("/tmp/demo")),
+            ..ChatCli::default()
         })
     );
     // 纯解析默认进工作区；只有显式嵌套标记才切到独立窗口。
@@ -472,4 +473,46 @@ fn web_cli_parses_subcommands_models_thinking_and_session_prefixes() {
         web_help.contains("Grok supports --model Fast|Build"),
         "{web_help}"
     );
+}
+
+#[test]
+fn parse_chat_supports_entry_and_report_file_and_rejects_invalid_values() {
+    use crate::app::state::LxEntry;
+
+    let act = parse_cli([
+        "lx-tui",
+        "chat",
+        "-C",
+        "/tmp/demo",
+        "--entry",
+        "Hybrid",
+        "--report-file",
+        "/tmp/web-report.json",
+    ])
+    .expect("chat cli with entry and report-file");
+    assert_eq!(
+        act,
+        CliAction::Chat(ChatCli {
+            cwd: Some(PathBuf::from("/tmp/demo")),
+            entry: Some(LxEntry::Hybrid),
+            report_file: Some(PathBuf::from("/tmp/web-report.json")),
+        })
+    );
+
+    assert!(parse_cli(["lx-tui", "chat", "--entry", "bogus"]).is_err());
+    assert!(parse_cli(["lx-tui", "chat", "--entry", "native", "--entry", "hybrid"]).is_err());
+    assert!(
+        parse_cli([
+            "lx-tui",
+            "chat",
+            "--report-file",
+            "/tmp/a.json",
+            "--report-file",
+            "/tmp/b.json"
+        ])
+        .is_err()
+    );
+    let chat_help = help_text(HelpTopic::Chat);
+    assert!(chat_help.contains("--entry"), "{chat_help}");
+    assert!(chat_help.contains("--report-file"), "{chat_help}");
 }

@@ -147,12 +147,7 @@ impl Lx {
     ///
     /// 报告芯片是用户可见草稿的一部分：写入即记一次撤销快照，光标按插入/替换
     /// 长度平移（落在被替换块内时夹到块起点）。
-    pub(crate) fn insert_report_chip(
-        &mut self,
-        kind: FoldedKind,
-        source: &str,
-        body: &str,
-    ) -> bool {
+    pub fn insert_report_chip(&mut self, kind: FoldedKind, source: &str, body: &str) -> bool {
         if body.trim().is_empty() {
             return false;
         }

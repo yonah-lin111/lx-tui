@@ -363,3 +363,26 @@ impl super::Lx {
         self.clear_text_selection();
     }
 }
+
+impl super::LxEntry {
+    /// CLI 参数稳定名（用于 `lx chat --entry` 与 Web `/report` handoff）。
+    pub const fn cli_name(self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::Hybrid => "hybrid",
+            Self::Automation => "automation",
+            Self::AiWeb => "web",
+        }
+    }
+
+    /// 从 CLI / handoff 字符串解析入口（大小写不敏感）。
+    pub fn from_cli_name(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "native" => Some(Self::Native),
+            "hybrid" => Some(Self::Hybrid),
+            "automation" => Some(Self::Automation),
+            "web" => Some(Self::AiWeb),
+            _ => None,
+        }
+    }
+}

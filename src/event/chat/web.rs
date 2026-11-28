@@ -149,6 +149,7 @@ pub fn is_ai_web_effect(state: &AppState, effect: &Effect) -> bool {
         Effect::StartAiWebStream { .. }
         | Effect::ResetAiWebSession { .. }
         | Effect::GenerateWebReport { .. }
+        | Effect::LaunchWebReportTab { .. }
         | Effect::RevealInFileManager { .. }
         | Effect::DownloadAiWebOriginalImage { .. } => true,
         Effect::ListChatSessions { pane } => state
@@ -212,6 +213,13 @@ pub fn apply_effect(
             note,
             transcript,
         ),
+        Effect::LaunchWebReportTab {
+            pane,
+            workspace,
+            target_entry,
+            source,
+            body,
+        } => report::launch_report_tab(state, pane, workspace, target_entry, source, body),
         Effect::RevealInFileManager { path } => {
             tokio::task::spawn_blocking(move || {
                 if let Err(error) = crate::platform::reveal_in_file_manager(&path) {
@@ -950,7 +958,7 @@ fn failed(code: &str) -> StopReason {
     }
 }
 
-mod report;
+pub(crate) mod report;
 mod runner;
 pub(crate) use runner::{WebStopSlot, reserve_site_op, run_query, spawn_stream_listener};
 use runner::{spawn_action, spawn_stop_action, wait_site_idle};

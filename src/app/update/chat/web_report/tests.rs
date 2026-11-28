@@ -425,3 +425,127 @@ fn web_report_blocks_rewind_and_clears_on_resume_delete_and_paste() {
     lx.undo();
     assert!(!lx.shell_mode());
 }
+
+#[test]
+fn right_web_report_emits_launch_tab_effect_and_keeps_web_chat_untouched() {
+    use crate::app::state::{FocusedContainer, RightTab};
+    use crate::app::update::select_right_tab;
+
+    let mut state = AppState::demo();
+    let web_id = state.right_web_id;
+    select_right_tab(&mut state, RightTab::Web);
+    {
+        let lx = &mut state.right_web.lx;
+        lx.ai_web_site = AiWebSite::Deepseek;
+        lx.chat.session_id = Some("ai-web-ds-right".into());
+        lx.chat.session_title = Some("Right Panel Chat".into());
+        lx.chat.messages = vec![
+            ChatMessageView {
+                sequence: 0,
+                id: "u1".into(),
+                role: "user".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                kind: "chat".into(),
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: "inspect right web".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
+                turn_context: None,
+            },
+            ChatMessageView {
+                sequence: 1,
+                id: "a1".into(),
+                role: "assistant".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                kind: "chat".into(),
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: "findings".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
+                turn_context: None,
+            },
+        ];
+        lx.input = "/report check auth".into();
+    }
+
+    assert!(try_send(&mut state, web_id));
+    apply_lx_input(&mut state, LxInput::Down); // Hybrid Agent
+    apply_lx_input(&mut state, LxInput::Enter);
+
+    let op_id = match state.effects.pop() {
+        Some(Effect::GenerateWebReport { operation_id, .. }) => operation_id,
+        other => panic!("expected GenerateWebReport, got {other:?}"),
+    };
+
+    // 即使生成期间用户临时切去 Prompt Tab，完成后依然触发跨容器交接而不误丢弃
+    select_right_tab(&mut state, RightTab::Prompt);
+    assert_eq!(state.focus(), FocusedContainer::Prompt);
+
+    assert!(on_web_report_finished(
+        &mut state,
+        web_id,
+        &op_id,
+        Ok("Summary line 1\nSummary line 2".into()),
+    ));
+
+    // 原右侧 Web 对话必须原样保留、不写入芯片、不改 entry
+    assert_eq!(state.right_web.lx.entry, LxEntry::AiWeb);
+    assert_eq!(state.right_web.lx.chat.messages.len(), 2);
+    assert!(state.right_web.lx.input.is_empty());
+    assert!(state.right_web.lx.web_report.is_none());
+
+    match state.effects.pop() {
+        Some(Effect::LaunchWebReportTab {
+            pane,
+            workspace,
+            target_entry,
+            source,
+            body,
+        }) => {
+            assert_eq!(pane, web_id);
+            assert_eq!(workspace, state.active_workspace);
+            assert_eq!(target_entry, LxEntry::Hybrid);
+            assert_eq!(source, "deepseek:ai-web-ds-right");
+            assert_eq!(body, "Summary line 1\nSummary line 2");
+        }
+        other => panic!("expected LaunchWebReportTab, got {other:?}"),
+    }
+}

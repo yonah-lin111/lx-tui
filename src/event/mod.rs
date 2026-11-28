@@ -15,6 +15,7 @@ pub(crate) mod session;
 mod standalone;
 mod trust;
 
+pub use chat::web::report::{WebReportHandoff, consume_web_report_handoff};
 pub(crate) use dispatch::handle_app_event;
 pub use standalone::run_standalone;
 pub use trust::startup_trust;

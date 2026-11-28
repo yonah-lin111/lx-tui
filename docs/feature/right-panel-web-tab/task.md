@@ -132,16 +132,16 @@
 
 **目标**：保留 `/report [note]`，生成总结后自动在当前激活工作区新建终端 Tab 启动独立 `lx`（直接进入 `Native`/`Hybrid` 填入 `[Pasted web report N lines]`），右侧 Web 对话保持不动。
 
-- [ ] `src/app/effects.rs`：新增 `Effect::LaunchWebReportTab { pane, workspace, target_entry, source, body }`。
-- [ ] `src/app/update/workspace.rs`：拆分 `create_agent_tab_with_launch_command(state, workspace, persisted_cmd, launch_cmd)`。
-- [ ] `src/app/update/chat/web_report.rs`：`on_web_report_finished` 在 `state.is_right_web_pane(pane)` 时不清空/切走原对话，改为入队 `Effect::LaunchWebReportTab`（同时允许用户生成期间切去其他右栏 Tab 而不误丢弃结果）。
-- [ ] `src/event/chat/web.rs` & `src/event/chat/web/report.rs`：
+- [x] `src/app/effects.rs`：新增 `Effect::LaunchWebReportTab { pane, workspace, target_entry, source, body }`。
+- [x] `src/app/update/workspace.rs`：拆分 `create_agent_tab_with_launch_command(state, workspace, persisted_cmd, launch_cmd)`。
+- [x] `src/app/update/chat/web_report.rs`：`on_web_report_finished` 在 `state.is_right_web_pane(pane)` 时不清空/切走原对话，改为入队 `Effect::LaunchWebReportTab`（同时允许用户生成期间切去其他右栏 Tab 而不误丢弃结果）。
+- [x] `src/event/chat/web.rs` & `src/event/chat/web/report.rs`：
   - 消费 `Effect::LaunchWebReportTab`；
   - 清理 `~/.lx-t[-dev]/tmp/web-report-*.json`（>1h 过期文件），以 `0o600` 原子写入临时 handoff JSON；
   - 拼接 `persisted_cmd`（`<exe> chat`）与 `launch_cmd`（`<exe> chat --entry native|hybrid --report-file <path>`）；
   - 调用 `create_agent_tab_with_launch_command`，成功在右侧 Web 弹 `Report opened in new tab`，失败弹 Danger Toast。
-- [ ] `src/cli/mod.rs` & `src/cli/help.rs`：`ChatCli` 新增 `entry: Option<LxEntry>` 与 `report_file: Option<PathBuf>`，解析 `--entry` 与 `--report-file`。
-- [ ] `src/main.rs`：`run_standalone_lx` 应用 `--entry`，读取并删除 `--report-file` 写入 `FoldedKind::WebReport` 芯片与成功 Toast。
+- [x] `src/cli/mod.rs` & `src/cli/help.rs`：`ChatCli` 新增 `entry: Option<LxEntry>` 与 `report_file: Option<PathBuf>`，解析 `--entry` 与 `--report-file`。
+- [x] `src/main.rs`：`run_standalone_lx` 应用 `--entry`，读取并删除 `--report-file` 写入 `FoldedKind::WebReport` 芯片与成功 Toast。
 
 **验收**：CLI 参数解析单测、handoff 文件读写/删除单测、右侧 Web `/report` 完成产生 `LaunchWebReportTab` 且保留原 Web 对话单测全绿。
 

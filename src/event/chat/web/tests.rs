@@ -256,3 +256,102 @@ async fn web_report_without_local_model_emits_no_model_error() {
         other => panic!("unexpected event: {other:?}"),
     }
 }
+
+#[test]
+fn handoff_file_round_trip_removes_consumed_file_and_cleans_stale_files() {
+    use std::time::Duration;
+
+    let dir = std::env::temp_dir().join(format!("lx-handoff-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+
+    let stale = dir.join("web-report-stale.json");
+    std::fs::write(&stale, "{}").expect("write stale");
+    super::report::cleanup_stale_handoffs_in_dir(&dir, Duration::ZERO);
+    assert!(!stale.exists(), "过期临时文件应被清理");
+
+    let handoff = super::report::WebReportHandoff {
+        entry: "hybrid".into(),
+        source: "deepseek:ai-web-ds-1".into(),
+        body: "Line 1\nLine 2".into(),
+    };
+    let written = super::report::write_handoff_file_in_dir(&dir, &handoff).expect("write handoff");
+    assert!(written.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&written)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "handoff 临时文件必须收紧为 0600");
+    }
+
+    let consumed = super::report::consume_web_report_handoff(&written).expect("consume");
+    assert_eq!(consumed, handoff);
+    assert!(!written.exists(), "消费后必须立即删除临时文件");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn launch_web_report_tab_creates_focused_tab_and_preserves_right_web_tab() {
+    use crate::app::effects::Effect;
+    use crate::app::state::{AppState, FocusedContainer, LxEntry, RightTab};
+
+    let mut state = AppState::demo();
+    crate::app::update::select_right_tab(&mut state, RightTab::Web);
+    let initial_tabs = state.active_workspace().tabs.len();
+    let web_id = state.right_web_id;
+
+    let effect = Effect::LaunchWebReportTab {
+        pane: web_id,
+        workspace: 0,
+        target_entry: LxEntry::Native,
+        source: "gemini:ai-web-gm-9".into(),
+        body: "Report body".into(),
+    };
+    assert!(super::is_ai_web_effect(&state, &effect));
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut streams = crate::event::chat::ChatStreams::default();
+    assert!(super::apply_effect(&mut state, &mut streams, &tx, effect));
+
+    assert_eq!(state.active_workspace().tabs.len(), initial_tabs + 1);
+    assert_eq!(state.focus(), FocusedContainer::Panes);
+    assert_eq!(state.right_tab, RightTab::Web);
+    let new_pane_id = state.active_tab().layout.focus();
+    let new_pane = state.pane_anywhere(new_pane_id).expect("new pane");
+    let persisted = new_pane
+        .terminal_agent_command
+        .as_deref()
+        .expect("persisted cmd");
+    assert!(persisted.ends_with(" chat"), "{persisted}");
+    assert!(!persisted.contains("--report-file"), "{persisted}");
+
+    let launch = new_pane
+        .pending_launch
+        .as_ref()
+        .expect("pending launch")
+        .command
+        .as_str();
+    assert!(launch.contains("--entry native"), "{launch}");
+    assert!(launch.contains("--report-file "), "{launch}");
+
+    // 清理测试写出的临时 handoff 文件
+    if let Some((_, file_arg)) = launch.split_once("--report-file ") {
+        let trimmed = file_arg.trim().trim_matches('\'').trim_matches('"');
+        let _ = std::fs::remove_file(trimmed);
+    }
+
+    assert_eq!(
+        state
+            .right_web
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| t.message.as_str()),
+        Some(crate::ui::text::detail::LX_REPORT_OPENED_TAB)
+    );
+}

@@ -31,6 +31,10 @@ pub use help::{HelpTopic, help_text};
 pub struct ChatCli {
     /// `-C, --cd <DIR>`：切换工作目录后再启动。
     pub cwd: Option<PathBuf>,
+    /// `--entry <native|hybrid|automation|web>`：覆盖独立窗口初始入口。
+    pub entry: Option<crate::app::state::LxEntry>,
+    /// `--report-file <PATH>`：启动后读取并删除的一次性 Web `/report` handoff JSON。
+    pub report_file: Option<PathBuf>,
 }
 
 /// 顶层 CLI 动作枚举：进程启动时一次性解析。
@@ -132,12 +136,15 @@ where
 }
 
 /// 解析 `lx chat [--cd <DIR>]`：仅接受目标工作目录与帮助，拒绝仅用于无头子命令的 `--json`/`--color`。
+/// 解析 `lx chat [-C, --cd <DIR>] [--entry <MODE>] [--report-file <PATH>]`。
 fn parse_chat(tail: &[OsString]) -> Result<CliAction, String> {
     let mut strings = Vec::with_capacity(tail.len());
     for raw in tail {
         strings.push(args::utf8(raw)?.to_string());
     }
     let mut cwd: Option<PathBuf> = None;
+    let mut entry: Option<crate::app::state::LxEntry> = None;
+    let mut report_file: Option<PathBuf> = None;
     let mut i = 0;
     while i < strings.len() {
         let arg = &strings[i];
@@ -149,12 +156,41 @@ fn parse_chat(tail: &[OsString]) -> Result<CliAction, String> {
             i += 1;
             continue;
         }
+        if let Some(val) = args::take_opt(&strings, &mut i, "", "--entry")? {
+            if entry.is_some() {
+                return Err("option '--entry' cannot be specified more than once".into());
+            }
+            let raw = args::required_non_empty(&val, "--entry")?;
+            let parsed = crate::app::state::LxEntry::from_cli_name(&raw).ok_or_else(|| {
+                format!(
+                    "invalid '--entry' value '{raw}'; expected one of: native, hybrid, automation, web"
+                )
+            })?;
+            entry = Some(parsed);
+            i += 1;
+            continue;
+        }
+        if let Some(val) = args::take_opt(&strings, &mut i, "", "--report-file")? {
+            if report_file.is_some() {
+                return Err("option '--report-file' cannot be specified more than once".into());
+            }
+            report_file = Some(PathBuf::from(args::required_non_empty(
+                &val,
+                "--report-file",
+            )?));
+            i += 1;
+            continue;
+        }
         args::reject_unknown_flag(arg, "lx chat")?;
         return Err(format!(
             "unexpected argument '{arg}'; run 'lx chat --help' for usage"
         ));
     }
-    Ok(CliAction::Chat(ChatCli { cwd }))
+    Ok(CliAction::Chat(ChatCli {
+        cwd,
+        entry,
+        report_file,
+    }))
 }
 
 /// 执行除 `CliAction::Tui` 外的全部 CLI 动作。
