@@ -86,7 +86,7 @@ fn spawn_falls_back_to_process_cwd_when_none() {
 }
 
 #[test]
-fn resolve_host_lx_exe_prefers_sibling_lx_and_falls_back_to_current_exe() {
+fn resolve_host_lx_exe_prefers_fresh_executable_sibling_and_falls_back_to_current_exe() {
     let dir = temp_dir("host-exe");
     let lx_tui_bin = dir.join("lx-tui");
     std::fs::write(&lx_tui_bin, b"tui").expect("write lx-tui");
@@ -98,7 +98,31 @@ fn resolve_host_lx_exe_prefers_sibling_lx_and_falls_back_to_current_exe() {
     let sibling_name = if cfg!(windows) { "lx.exe" } else { "lx" };
     let lx_bin = dir.join(sibling_name);
     std::fs::write(&lx_bin, b"lx").expect("write lx");
-    assert_eq!(resolve_host_lx_exe(Some(lx_tui_bin)), Some(lx_bin));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // 1. 无可执行权限的 sibling `lx` 必须回退 current_exe
+        std::fs::set_permissions(&lx_bin, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        assert_eq!(
+            resolve_host_lx_exe(Some(lx_tui_bin.clone())),
+            Some(lx_tui_bin.clone())
+        );
+        std::fs::set_permissions(&lx_bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    // 2. 可执行且不早于 lx-tui 时优先同目录 `lx`
+    assert_eq!(
+        resolve_host_lx_exe(Some(lx_tui_bin.clone())),
+        Some(lx_bin.clone())
+    );
+
+    // 3. 若 lx-tui 比同目录残留 `lx` 更新（例如 `cargo run` 只重编了 lx-tui），回退 lx-tui
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&lx_tui_bin, b"tui-newer").expect("rewrite lx-tui");
+    assert_eq!(
+        resolve_host_lx_exe(Some(lx_tui_bin.clone())),
+        Some(lx_tui_bin)
+    );
+    let _ = lx_bin;
     assert_eq!(resolve_host_lx_exe(None), None);
     let empty_dir = temp_dir("host-exe-empty");
     assert_eq!(resolve_host_lx_exe(Some(empty_dir.join("missing"))), None);

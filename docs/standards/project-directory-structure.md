@@ -126,6 +126,7 @@ lx-tui/
     agent_session/              Agent 会话命令拼装、本地只读会话发现（lx/opencode/codex/claude/agy）与动态切会话匹配器（不依赖 app/ui/event）
     git/                        git 查询：worktree 列表的执行与解析（唯一执行 git 命令的模块；含编译期 `CARGO_MANIFEST_DIR` 优先的开发库隔离根解析）
     db/                         SQLite 持久层：工作区信任、提示词/文件夹、聊天会话 CRUD（唯一使用 rusqlite 的模块）
+      paths.rs                  数据库目录/路径解析、linked worktree 隔离与同源宿主 `LX_TUI_HOST_DB` 继承
       migration.rs              Schema 迁移（v4~v42）：建表、表重建、数据回填与 `user_version` 推进
       external_agents.rs        外部 Agent 本地 SQLite 会话库的非阻塞只读查询（opencode / agy / lx）
       chat.rs                   聊天会话/消息/内容块读写与按序加载
@@ -242,7 +243,7 @@ lx-tui/
 6. `terminal/`：终端仿真状态机（alacritty_terminal 封装）；字节进、画面出，不触碰 IO、不依赖其他模块状态。
 7. `pty/`：真实进程会话；唯一允许持有 `portable-pty` 句柄与读线程的模块；窗格 shell 按所属工作区 cwd 启动。
 8. `git/`：唯一执行 git 命令的模块（`git worktree list --porcelain` 的查询与解析）；由事件层在后台线程调用，app 只接收转换后的纯数据。
-9. `db/`：唯一使用 rusqlite 的模块：SQLite 初始化与 `PRAGMA user_version` 迁移（`migration.rs`，含 v4~v13：v9 为 part 完成时刻与工具调用表重建、v11 为会话进程元数据表、v12 为撤销 journal 与文件快照表、v13 为会话模型列可空与消息 `kind`/`user_shell_json`）；路径生产 `~/.lx-t/db/lx.db`、开发 `~/.lx-t-dev/db/lx.db`，开发环境在 linked worktree 内隔离为 `db/worktrees/<目录名>-<路径哈希>/lx.db`（worktree 根由入口解析，db 层不依赖 git）；工作区信任读写、提示词与文件夹 CRUD（含 2 层嵌套约束与级联删除）、聊天会话/消息/内容块 CRUD 与按序加载（`chat/mod.rs`）、工具调用状态机与时间线位置分配（`chat/tools.rs`）、会话进程元数据（`chat/process.rs`，工具结果体保持不可变）、本地命令消息事务与 revision 单调校验（`chat/user_shell.rs`）；`service.rs` 是事件循环持有的同步受控服务，执行 app 层 `Effect` 出箱并惰性载入提示词树，启动恢复由事件层按 session guard 执行；app 层保持纯内存，禁止直接触碰 rusqlite。
+9. `db/`：唯一使用 rusqlite 的模块：SQLite 初始化与 `PRAGMA user_version` 迁移（`migration.rs`，含 v4~v42：涵盖早期结构演进、v35 工作区布局表、v41 消息附件表扩展与 v42 `workspace_agent` 终端会话绑定列）；路径解析（`paths.rs`）生产 `~/.lx-t/db/lx.db`、开发 `~/.lx-t-dev/db/lx.db`，开发环境在 linked worktree 内隔离为 `db/worktrees/<目录名>-<路径哈希>/lx.db`（worktree 根由入口结合 `CARGO_MANIFEST_DIR` 解析，db 层不依赖 git；同源嵌套窗格继承 `LX_TUI_HOST_DB`）；工作区信任读写、提示词与文件夹 CRUD（含 2 层嵌套约束与级联删除）、聊天会话/消息/内容块 CRUD 与按序加载（`chat/mod.rs`）、工具调用状态机与时间线位置分配（`chat/tools.rs`）、会话进程元数据（`chat/process.rs`，工具结果体保持不可变）、本地命令消息事务与 revision 单调校验（`chat/user_shell.rs`）以及外部 Agent 本地 SQLite 只读查询（`external_agents.rs`）；`service.rs` 是事件循环持有的同步受控服务，执行 app 层 `Effect` 出箱并惰性载入提示词树，启动恢复由事件层按 session guard 执行；app 层保持纯内存，禁止直接触碰 rusqlite。
 10. `tui/`：终端生命周期（原始模式、备用屏幕、括号粘贴、恢复与 panic 保护）与光标去重后端（`QuietCursor`：按物理状态去重下发 Hide/Show/MoveTo）；退出、panic 与终止信号时必须恢复终端状态。
 11. `config/`：配置结构、默认值与校验；`ai.rs` 承载模型配置（`config/ai.json`）的类型、校验与原子保存；配置只读写本项目数据根（`~/.lx-t[-dev]/config/ai.json`），不读取 lx-agent 的 `~/.lx`；配置变更不直接改运行时状态，交由 `app` 行为处理。
 12. `settings/`：设置与命令文件持久化（`settings.json`、自定义命令 Markdown 文件）及本地回环设置 Web 服务；`service.rs` 只监听 `127.0.0.1` 并带每次运行随机 token，静态资源（`page.rs` 以 `include_str!` 加载 `assets/`，经独立路由提供）与 JSON API 共用一套存储函数；`service/models.rs` 提供模型设置的脱敏 GET、原子 PUT 与远端发现 POST，状态变更经事件投递回 `event` 循环。
@@ -258,13 +259,14 @@ lx-tui/
 main -> 所有模块（只装配，不写业务）
 cli -> app, chat, config, db, event, git, tiling, mcp, platform, settings, skills
        （event 仅复用 event::chat::rewind 的纯同步回滚入口）
-event -> input, app, ui, tui, pty, terminal, git, db, settings, chat
-ui -> app（只读状态）, tiling（窗格几何）, terminal（只读网格）
+event -> input, app, ui, tui, pty, terminal, git, db, settings, chat, agent_session
+ui -> app（只读状态）, tiling（窗格几何）, terminal（只读网格）, agent_session（仅摘要只读类型）
 input -> app（行为定义）, tiling（方向导航）
-app -> tiling（平铺模型）, terminal（仿真状态）, config, db（仅记录类型转换，无 IO）, chat（事件类型）
+app -> tiling（平铺模型）, terminal（仿真状态）, config, db（仅记录类型转换，无 IO）, chat（事件类型）, agent_session（纯命令拼接/摘要类型，无 IO）
+agent_session -> detect（AgentKind）, tiling（PaneId）, db::external_agents（只读 SQLite 查询）与标准库/serde_json/shlex（不依赖 app/ui/event）
 pty -> tiling（PaneId）
 git -> 仅标准库
-db -> 仅 rusqlite 与标准库
+db -> 仅 rusqlite、git（仅 paths::active_or_default_db_path 兜底）与标准库
 chat -> db（仅记录类型转换）, config（模型快照）, platform（原子写）, serde/reqwest 与标准库
 settings -> config, commands 存储与标准库 / tokio（不含 app、ui、event 实现）
 terminal -> 仅 alacritty_terminal / vte 与标准库（纯，无 IO）

@@ -387,7 +387,7 @@ fn render_session_entry(
             " ".repeat(pad2),
             Style::default().patch(highlight),
         ));
-        line2_spans.push(Span::styled(tag, style::accent().patch(highlight)));
+        line2_spans.push(Span::styled(tag, highlight.patch(style::accent())));
     }
     frame.render_widget(
         Paragraph::new(Line::from(line2_spans)),

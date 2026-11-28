@@ -110,10 +110,8 @@ pub(crate) fn handle_mouse_down_left(
             update::reset_pane_scroll(state, pane);
         }
         let menu_stays_open = matches!(state.overlay, Some(Overlay::Menu(_)));
-        if (menu_item_clicked && !menu_stays_open) || was_new_ws {
+        if (menu_item_clicked && !menu_stays_open) || was_new_ws || !was_menu {
             ensure_workspace_visible(state, view);
-            reveal_active_tab(state, view);
-        } else if !was_menu {
             reveal_active_tab(state, view);
         }
         *dirty = true;

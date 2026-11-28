@@ -137,7 +137,11 @@ pub fn discover_opencode_sessions_at(
     workspace_cwd: &Path,
     limit: usize,
 ) -> Vec<AgentSessionSummary> {
-    from_db_rows(list_opencode_sessions_at(db_path, workspace_cwd, limit))
+    let mut by_id = HashMap::new();
+    for item in from_db_rows(list_opencode_sessions_at(db_path, workspace_cwd, limit)) {
+        upsert_summary(&mut by_id, item);
+    }
+    finalize_summaries(by_id, limit)
 }
 
 /// Codex 会话发现：`sessions/YYYY/MM/DD/rollout-*.jsonl` + `history.jsonl` 标题补充。

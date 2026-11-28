@@ -130,7 +130,7 @@ pub fn list_opencode_sessions_at(
         "SELECT id, directory, title, time_updated, time_viewed
          FROM session_v2
          WHERE parent_id IS NULL AND time_archived IS NULL
-         ORDER BY time_updated DESC"
+         ORDER BY MAX(time_updated, COALESCE(time_viewed, 0)) DESC"
     } else {
         "SELECT id, directory, title, time_updated, NULL
          FROM session
@@ -244,9 +244,17 @@ fn table_exists(conn: &Connection, table: &str) -> bool {
 }
 
 fn non_empty_trimmed(raw: Option<&str>) -> Option<String> {
-    raw.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+    let raw = raw?;
+    let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    for ch in trimmed.chars().take(120) {
+        out.push(ch);
+    }
+    Some(out)
 }
 
 fn agy_uris_match_workspace(workspace_uris_json: &str, normalized_target: &str) -> bool {
@@ -260,9 +268,19 @@ fn agy_uris_match_workspace(workspace_uris_json: &str, normalized_target: &str) 
 
 fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
     let raw = uri.strip_prefix("file://")?;
+    let has_localhost = raw.starts_with("localhost/");
+    let raw = raw.strip_prefix("localhost/").unwrap_or(raw);
     let decoded = percent_decode(raw);
     #[cfg(windows)]
     let decoded = decoded.trim_start_matches('/').to_string();
+    #[cfg(not(windows))]
+    let decoded = if has_localhost && !decoded.starts_with('/') {
+        format!("/{decoded}")
+    } else {
+        decoded
+    };
+    #[cfg(windows)]
+    let _ = has_localhost;
     Some(PathBuf::from(decoded))
 }
 
@@ -294,7 +312,7 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-/// 解析 UTC 日期时间字符串（`2026-10-14 09:51:52.782448+00:00` 或 `2026-10-14T09:51:52Z`）为 Unix 毫秒。
+/// 解析带时区后缀的日期时间字符串（`2026-10-14 09:51:52.782448+00:00` / `+08:00` / `Z`）为 UTC Unix 毫秒。
 pub fn parse_utc_datetime_ms(raw: &str) -> Option<i64> {
     let s = raw.trim();
     if s.len() < 19 {
@@ -310,24 +328,53 @@ pub fn parse_utc_datetime_ms(raw: &str) -> Option<i64> {
         return None;
     }
     let rest = &s[19..];
-    let millis: i64 = if let Some(after_dot) = rest.strip_prefix('.') {
-        let digits: String = after_dot
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .take(3)
-            .collect();
-        match digits.len() {
+    let (millis, tz_tail) = if let Some(after_dot) = rest.strip_prefix('.') {
+        let digit_len = after_dot.bytes().take_while(|b| b.is_ascii_digit()).count();
+        let digits = &after_dot[..digit_len.min(3)];
+        let ms = match digits.len() {
             0 => 0,
             1 => digits.parse::<i64>().ok()? * 100,
             2 => digits.parse::<i64>().ok()? * 10,
             _ => digits.parse::<i64>().ok()?,
-        }
+        };
+        (ms, &after_dot[digit_len..])
     } else {
-        0
+        (0, rest)
     };
+    let offset_secs = parse_tz_offset_secs(tz_tail.trim())?;
     let days = days_from_civil(year, month, day);
-    let secs = days * 86_400 + hour * 3_600 + min * 60 + sec;
+    let secs = days * 86_400 + hour * 3_600 + min * 60 + sec - offset_secs;
     Some(secs * 1_000 + millis)
+}
+
+fn parse_tz_offset_secs(tz: &str) -> Option<i64> {
+    if tz.is_empty() || tz.eq_ignore_ascii_case("z") {
+        return Some(0);
+    }
+    let sign = if tz.starts_with('+') {
+        1i64
+    } else if tz.starts_with('-') {
+        -1i64
+    } else {
+        return None;
+    };
+    let rest = &tz[1..];
+    let (hh, mm) = if let Some((h, m)) = rest.split_once(':') {
+        (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?)
+    } else if rest.len() == 4 {
+        (
+            rest[0..2].parse::<i64>().ok()?,
+            rest[2..4].parse::<i64>().ok()?,
+        )
+    } else if rest.len() == 2 {
+        (rest.parse::<i64>().ok()?, 0)
+    } else {
+        return None;
+    };
+    if hh > 23 || mm > 59 {
+        return None;
+    }
+    Some(sign * (hh * 3_600 + mm * 60))
 }
 
 /// Howard Hinnant 算法：公历 `(y, m, d)` → 自 1970-01-01 起的 UTC 天数。

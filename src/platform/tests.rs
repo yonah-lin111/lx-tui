@@ -170,6 +170,18 @@ fn resolve_process_name_falls_back_for_shells_and_eval_flags() {
         resolve_process_name("vim", &["vim".to_string()]).as_deref(),
         Some("vim")
     );
+
+    // `-r dotenv/config` 仅跳过 1 个参数，后面的脚本 `codex.js` 仍应识别。
+    let require_argv = vec![
+        "node".to_string(),
+        "-r".to_string(),
+        "dotenv/config".to_string(),
+        "/usr/local/bin/codex.js".to_string(),
+    ];
+    assert_eq!(
+        resolve_process_name("node", &require_argv).as_deref(),
+        Some("codex")
+    );
 }
 
 #[cfg(target_os = "macos")]

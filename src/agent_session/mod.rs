@@ -231,10 +231,10 @@ pub fn parse_session_from_argv(kind: AgentKind, argv: &[String]) -> Option<Strin
         let tok = args[i].as_str();
         match kind {
             AgentKind::Lx | AgentKind::OpenCode => {
-                if matches!(tok, "-s" | "--session") {
-                    if let Some(val) = args.get(i + 1).filter(|v| !v.starts_with('-')) {
-                        return sanitize_session_id(val);
-                    }
+                if matches!(tok, "-s" | "--session")
+                    && let Some(val) = args.get(i + 1).filter(|v| !v.starts_with('-'))
+                {
+                    return sanitize_session_id(val);
                 }
                 if let Some(val) = tok
                     .strip_prefix("--session=")
@@ -252,10 +252,10 @@ pub fn parse_session_from_argv(kind: AgentKind, argv: &[String]) -> Option<Strin
                 }
             }
             AgentKind::Claude => {
-                if matches!(tok, "-r" | "--resume") {
-                    if let Some(val) = args.get(i + 1).filter(|v| !v.starts_with('-')) {
-                        return sanitize_session_id(val);
-                    }
+                if matches!(tok, "-r" | "--resume")
+                    && let Some(val) = args.get(i + 1).filter(|v| !v.starts_with('-'))
+                {
+                    return sanitize_session_id(val);
                 }
                 if let Some(val) = tok
                     .strip_prefix("--resume=")
@@ -265,10 +265,10 @@ pub fn parse_session_from_argv(kind: AgentKind, argv: &[String]) -> Option<Strin
                 }
             }
             AgentKind::Antigravity => {
-                if tok == "--conversation" {
-                    if let Some(val) = args.get(i + 1).filter(|v| !v.starts_with('-')) {
-                        return sanitize_session_id(val);
-                    }
+                if tok == "--conversation"
+                    && let Some(val) = args.get(i + 1).filter(|v| !v.starts_with('-'))
+                {
+                    return sanitize_session_id(val);
                 }
                 if let Some(val) = tok.strip_prefix("--conversation=") {
                     return sanitize_session_id(val);

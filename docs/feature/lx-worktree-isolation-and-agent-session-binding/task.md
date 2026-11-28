@@ -1,6 +1,6 @@
 # 内部 `lx` 跨工作区隔离与侧栏 Agents 会话绑定：实施任务清单
 
-> 状态：**Phase 1–6 已完成，正在按 `review.md` 执行 Phase 7（P0–P3 审查修复）**
+> 状态：**已完成（Phase 1–7 全部执行完毕并通过验证）**
 > 对应设计：`docs/feature/lx-worktree-isolation-and-agent-session-binding/design.md`。
 > 审查报告：`docs/feature/lx-worktree-isolation-and-agent-session-binding/review.md`。
 

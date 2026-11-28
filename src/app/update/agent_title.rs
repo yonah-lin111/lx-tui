@@ -33,6 +33,9 @@ pub fn close_agent_overlays_for_pane(state: &mut AppState, pane: PaneId) {
     };
     if targeted {
         state.overlay = None;
+        state.overlay_input_drag = false;
+        state.bind_session_click = None;
+        state.bind_session_scroll_drag = None;
     }
 }
 

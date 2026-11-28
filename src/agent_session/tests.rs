@@ -190,7 +190,7 @@ fn discovery_reads_opencode_v2_and_v1_fallback() {
     std::fs::create_dir_all(&ws).expect("ws");
     let ws_canon = std::fs::canonicalize(&ws).expect("canon");
 
-    // 1. session_v2 表
+    // 1. session_v2 表：校验按 MAX(time_updated, time_viewed) 排序及单行标题折叠
     let db_v2 = dir.join("opencode_v2.db");
     {
         let conn = Connection::open(&db_v2).expect("open");
@@ -207,10 +207,15 @@ fn discovery_reads_opencode_v2_and_v1_fallback() {
         )
         .expect("ddl");
         conn.execute(
-            "INSERT INTO session_v2 VALUES ('ses_a', ?1, 'Alpha', NULL, 1000, NULL, 2000)",
+            "INSERT INTO session_v2 VALUES ('ses_a', ?1, 'Alpha\nline2', NULL, 1000, NULL, 9000)",
             params![ws_canon.to_string_lossy().as_ref()],
         )
         .expect("row a");
+        conn.execute(
+            "INSERT INTO session_v2 VALUES ('ses_b', ?1, 'Beta', NULL, 3000, NULL, NULL)",
+            params![ws_canon.to_string_lossy().as_ref()],
+        )
+        .expect("row b");
         // 子会话 / 归档 / 其他目录均应过滤掉
         conn.execute(
             "INSERT INTO session_v2 VALUES ('ses_child', ?1, 'Sub', 'ses_a', 5000, NULL, NULL)",
@@ -223,11 +228,14 @@ fn discovery_reads_opencode_v2_and_v1_fallback() {
         )
         .expect("other");
     }
-    let found = discover_opencode_sessions_at(&db_v2, &ws, 10);
+    let found = discover_opencode_sessions_at(&db_v2, &ws, 1);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].id, "ses_a");
-    assert_eq!(found[0].title.as_deref(), Some("Alpha"));
-    assert_eq!(found[0].viewed_at_ms, Some(2000));
+    assert_eq!(
+        found[0].id, "ses_a",
+        "time_viewed 更大的历史会话优先于 limit=1 截断"
+    );
+    assert_eq!(found[0].title.as_deref(), Some("Alpha line2"));
+    assert_eq!(found[0].viewed_at_ms, Some(9000));
 
     // 2. 回退 session 表
     let db_v1 = dir.join("opencode_v1.db");
@@ -344,9 +352,10 @@ fn discovery_reads_codex_claude_and_agy_fixtures() {
             );",
         )
         .expect("ddl");
-        let uri_json = serde_json::to_string(&vec![format!("file://{ws_str}")]).expect("json");
+        let uri_json =
+            serde_json::to_string(&vec![format!("file://localhost{ws_str}")]).expect("json");
         conn.execute(
-            "INSERT INTO conversation_summaries VALUES ('agy-1', 'Plan migration', '', '2026-11-28 10:00:00+00:00', ?1, '')",
+            "INSERT INTO conversation_summaries VALUES ('agy-1', 'Plan\nmigration', '', '2026-11-28 18:00:00+08:00', ?1, '')",
             params![uri_json],
         )
         .expect("agy row");
@@ -355,6 +364,11 @@ fn discovery_reads_codex_claude_and_agy_fixtures() {
     assert_eq!(agy.len(), 1);
     assert_eq!(agy[0].id, "agy-1");
     assert_eq!(agy[0].title.as_deref(), Some("Plan migration"));
+    assert_eq!(
+        agy[0].updated_at_ms,
+        crate::db::external_agents::parse_utc_datetime_ms("2026-11-28 10:00:00+00:00")
+            .expect("utc")
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

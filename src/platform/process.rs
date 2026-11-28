@@ -193,22 +193,29 @@ fn argv0_name(argv: &[String]) -> Option<String> {
     (!name.is_empty() && !is_generic_runtime(&name)).then_some(name)
 }
 
-/// 通用运行时的脚本参数：跳过选项；`-e`/`-c`/`-m` 等求值参数不是脚本文件，返回 None。
+/// 通用运行时的脚本参数：跳过选项与单值选项参数；`-e`/`-c`/`-p` 等求值标志无脚本文件，返回 None。
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn script_arg(argv: &[String]) -> Option<&String> {
-    let mut eval = false;
+    let mut skip_next = false;
     for arg in argv.iter().skip(1) {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if matches!(arg.as_str(), "-e" | "--eval" | "-p" | "--print" | "-c") {
+            return None;
+        }
         if matches!(
             arg.as_str(),
-            "-e" | "--eval" | "-p" | "--print" | "-c" | "-m" | "-r" | "--require"
+            "-r" | "--require" | "-m" | "--import" | "--loader" | "-W"
         ) {
-            eval = true;
+            skip_next = true;
             continue;
         }
         if arg.starts_with('-') {
             continue;
         }
-        return (!eval).then_some(arg);
+        return Some(arg);
     }
     None
 }
@@ -450,14 +457,18 @@ pub(crate) mod linux {
             .filter(|name| !name.is_empty())
     }
 
-    /// `/proc/<pid>/cmdline`：NUL 分隔的 argv；读取失败返回空表。
+    /// `/proc/<pid>/cmdline`：NUL 分隔的 argv；保留中间合法空串，仅裁去末尾 NUL 产生的空尾项。
     fn process_argv(pid: u32) -> Vec<String> {
         let Ok(raw) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
             return Vec::new();
         };
-        raw.split(|byte| *byte == 0)
-            .filter(|part| !part.is_empty())
+        let mut parts: Vec<String> = raw
+            .split(|byte| *byte == 0)
             .map(|part| String::from_utf8_lossy(part).into_owned())
-            .collect()
+            .collect();
+        while parts.last().is_some_and(String::is_empty) {
+            parts.pop();
+        }
+        parts
     }
 }

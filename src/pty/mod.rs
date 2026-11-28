@@ -1,7 +1,7 @@
 //! PTY 会话：spawn 子进程、读写与尺寸同步；每个窗格一个会话。
 
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
@@ -36,18 +36,49 @@ impl PtyHostContext {
     }
 }
 
-/// 推导宿主内部 `lx` 可执行文件：若当前可执行文件同目录下存在 `lx`（Windows 为 `lx.exe`），
-/// 优先使用它以保持进程 `comm = lx`；否则回退 `current_exe()`（`detect` 同时识别 `lx` 与 `lx-tui`）。
+/// 推导宿主内部 `lx` 可执行文件：若当前可执行文件同目录下存在可执行 `lx`（Windows 为 `lx.exe`）
+/// 且修改时间不早于 `current_exe`（避免 `cargo run` 命中残留旧 `lx`），优先使用它以保持进程 `comm = lx`；
+/// 否则回退 `current_exe()`（`detect` 同时识别 `lx` 与 `lx-tui`）。
 pub fn resolve_host_lx_exe(current_exe: Option<PathBuf>) -> Option<PathBuf> {
     let exe = current_exe?;
     let sibling_name = if cfg!(windows) { "lx.exe" } else { "lx" };
     if let Some(dir) = exe.parent() {
         let sibling = dir.join(sibling_name);
-        if sibling.is_file() {
+        if is_executable_file(&sibling) && !is_older_than(&sibling, &exe) {
             return Some(sibling);
         }
     }
     exe.is_file().then_some(exe)
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .map(|meta| meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn is_older_than(candidate: &Path, reference: &Path) -> bool {
+    if candidate == reference {
+        return false;
+    }
+    let Ok(cand_mtime) = std::fs::metadata(candidate).and_then(|m| m.modified()) else {
+        return false;
+    };
+    let Ok(ref_mtime) = std::fs::metadata(reference).and_then(|m| m.modified()) else {
+        return false;
+    };
+    cand_mtime < ref_mtime
 }
 
 /// PTY 侧事件：读线程经回调交给事件循环。

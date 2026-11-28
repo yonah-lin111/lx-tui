@@ -87,9 +87,9 @@ impl WorkspaceContext {
             .map_err(|e| format!("failed to open database: {}", e.code()))
     }
 
-    /// 返回当前生效的默认数据库文件路径。
+    /// 返回当前生效的默认数据库文件路径（尊重测试覆盖、`LX_TUI_DB_PATH` 与同源宿主继承）。
     pub fn db_path(&self) -> Result<PathBuf, String> {
-        db::database_path(db::is_dev_environment(), self.effective_worktree.as_deref())
+        db::default_db_path(self.effective_worktree.as_deref())
             .map_err(|e| format!("failed to resolve database path: {}", e.code()))
     }
 }

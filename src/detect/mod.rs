@@ -78,7 +78,6 @@ pub fn installed_agents_with_builtin_lx() -> Vec<InstalledAgent> {
     )
 }
 
-/// 兜底逻辑的纯函数骨架：`exe` 为 None（无法读取当前可执行文件）时不追加。
 fn with_builtin_lx(
     mut agents: Vec<InstalledAgent>,
     exe: Option<std::path::PathBuf>,
