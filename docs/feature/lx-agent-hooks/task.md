@@ -44,7 +44,7 @@
   - `mcp_runner.rs`：递归 `${a.b}` 占位展开（保留标量/对象类型与字符串插值，缺失键报错）+ 调用 `McpManager::call_tool` + 文本块聚合。
   - `llm_runner.rs`：定义 `HookLlmRunner` trait 与 `LlmHookVerdict { ok, reason }` 解析器；定义 `prompt` 与 `agent` 专用英文提示词模板；提供基于 `chat::client::run_stream_with_log`（无工具单轮）与只读 `ToolSurface::Explorer`（`max_steps` 默认 10、`timeout` 默认 60s、`hooks: None` 严禁递归）的默认生产实现。
 
-- [ ] **B4. 并发调度器与 14 事件折叠器（`dispatcher.rs`、`events/*.rs`）**
+- [x] **B4. 并发调度器与 14 事件折叠器（`dispatcher.rs`、`events/*.rs`）**
   - `dispatcher.rs`：按事件+matcher 选出唯一去重 handler 列表；异步 handler 投入 `Semaphore(8)` + `JoinSet` 后台池并在完成后发往 `AsyncHookCompletion` 通道（丢弃 `Stop`/`Feedback`，保留 `Context`/`Warning`/`Error`）；同步 handler 以 `FuturesUnordered` 并发执行并按 `configured_order` 排序输出、保留 `completion_order`；提供 `shutdown()` 硬取消所有在途异步任务。
   - `events/{session,user_prompt,tool,compact,stop,model_request}.rs`：实现全部 14 事件的请求构造、结果解析、多 handler 折叠（`PreToolUse` 最后完成 `updatedInput` 胜出、`PermissionRequest` 任意 `Deny` 胜出、`Stop` 合并 `continuation_fragments`）与 `onFailure: "block"` 折算。
   - 单测：`src/chat/hooks/tests/{matcher,parser,spill,command,mcp,llm,events}.rs`（全路径覆盖，含超时、BrokenPipe、模板缺失、非递归防套娃）。
