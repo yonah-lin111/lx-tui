@@ -634,3 +634,227 @@ fn lx_input_renders_template_command_and_field_without_bg() {
         );
     }
 }
+
+#[test]
+fn top_rule_renders_abbreviated_cwd_in_muted_or_accent_on_welcome_and_chat() {
+    use crate::app::state::{AssistantStepView, ChatMessageView, ChatPartView};
+
+    let Some(home) = crate::platform::home_dir() else {
+        return;
+    };
+    let startup = home.join("projects/alpha");
+    let switched = home.join("projects/beta");
+
+    let area = Rect::new(0, 0, 80, 16);
+    let mut lx = Lx::new();
+    lx.set_mention_root(Some(startup));
+
+    // 1. 启动工作区未切换：左侧 `~` 缩写路径用 `muted`（DIM + 默认前景）。
+    let input = layout(area, &lx).input.expect("input rect");
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let top_row: String = (input.x..input.right())
+        .map(|x| buf[(x, input.y)].symbol())
+        .collect();
+    assert!(
+        top_row.starts_with("─~/projects/alpha──"),
+        "未切换时左侧应绘制 ~ 缩写路径并保留前导 ─: {top_row:?}"
+    );
+    assert!(top_row.ends_with("─Workspace Write─"), "{top_row:?}");
+    let label_start = input.x + 1;
+    let label_w = display_width("~/projects/alpha") as u16;
+    for x in label_start..label_start + label_w {
+        let cell = &buf[(x, input.y)];
+        assert_eq!(cell.fg, Color::Reset, "未切换 cwd 使用默认前景 at col {x}");
+        assert_eq!(cell.bg, Color::Reset);
+        assert!(cell.modifier.contains(Modifier::DIM));
+        assert!(!cell.modifier.contains(Modifier::BOLD));
+    }
+
+    // 2. 已切换工作目录（且在聊天历史态 `build_chat` 下）：使用 `lx_cwd_switched`（accent）。
+    lx.cwd_switch.active_cwd = Some(switched);
+    lx.chat.messages.push(ChatMessageView {
+        sequence: 0,
+        id: "u0".into(),
+        role: "user".into(),
+        status: "complete".into(),
+        turn_index: 0,
+        kind: "chat".into(),
+        shell: None,
+        steps: vec![AssistantStepView::Part {
+            position: 0,
+            part: ChatPartView {
+                kind: crate::chat::events::PartKind::Text,
+                content: "hello".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            },
+        }],
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    });
+    let chat_input = layout(area, &lx).input.expect("chat input rect");
+    let mut chat_buf = Buffer::empty(area);
+    let _ = render(
+        area,
+        &mut chat_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let chat_top: String = (chat_input.x..chat_input.right())
+        .map(|x| chat_buf[(x, chat_input.y)].symbol())
+        .collect();
+    assert!(
+        chat_top.starts_with("─~/projects/beta──"),
+        "切换后聊天态左侧应绘制新 cwd: {chat_top:?}"
+    );
+    let switched_w = display_width("~/projects/beta") as u16;
+    let expected_style = crate::ui::style::lx_cwd_switched();
+    for x in (chat_input.x + 1)..(chat_input.x + 1 + switched_w) {
+        let cell = &chat_buf[(x, chat_input.y)];
+        assert_eq!(cell.fg, expected_style.fg.unwrap_or(Color::Reset));
+        assert!(cell.modifier.contains(Modifier::BOLD));
+        assert!(!cell.modifier.contains(Modifier::DIM));
+    }
+}
+
+#[test]
+fn top_rule_middle_truncates_and_hides_cwd_on_narrow_widths() {
+    use std::path::PathBuf;
+
+    let mut lx = Lx::new();
+    lx.cwd_switch.active_cwd = Some(PathBuf::from(
+        "/var/tmp/very-long-workspace-directory-name/subproject",
+    ));
+
+    // 1. 较窄宽度（总宽 32 → input 宽 28）：中间截断 cwd 且右侧权限标签前至少留 2 个 `─`。
+    let narrow = Rect::new(0, 0, 32, 14);
+    let narrow_input = layout(narrow, &lx).input.expect("narrow input rect");
+    let mut narrow_buf = Buffer::empty(narrow);
+    let _ = render(
+        narrow,
+        &mut narrow_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let narrow_top: String = (narrow_input.x..narrow_input.right())
+        .map(|x| narrow_buf[(x, narrow_input.y)].symbol())
+        .collect();
+    assert!(narrow_top.starts_with('─'), "{narrow_top:?}");
+    assert!(
+        narrow_top.ends_with("──Workspace Write─"),
+        "cwd 与 Workspace Write 之间必须保留至少 2 个 ─: {narrow_top:?}"
+    );
+    let cwd_part = narrow_top
+        .strip_prefix('─')
+        .and_then(|s| s.strip_suffix("──Workspace Write─"))
+        .expect("cwd segment");
+    assert!(
+        cwd_part.contains('…'),
+        "超宽 cwd 必须中间省略: {cwd_part:?}"
+    );
+
+    // 2. 极窄宽度（总宽 22 → input 宽 22，max_w = 3 < 4）：隐藏 cwd，绝不覆盖 Workspace Write。
+    let ultra_narrow = Rect::new(0, 0, 22, 14);
+    let ultra_input = layout(ultra_narrow, &lx).input.expect("ultra input rect");
+    let mut ultra_buf = Buffer::empty(ultra_narrow);
+    let _ = render(
+        ultra_narrow,
+        &mut ultra_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let ultra_top: String = (ultra_input.x..ultra_input.right())
+        .map(|x| ultra_buf[(x, ultra_input.y)].symbol())
+        .collect();
+    assert_eq!(
+        ultra_top, "──────Workspace Write─",
+        "可用宽度 < 4 时必须隐藏 cwd 而保留完整权限标签: {ultra_top:?}"
+    );
+}
+
+#[test]
+fn cd_commands_render_muted_path_argument_hint_until_argument_typed() {
+    let area = Rect::new(0, 0, 80, 16);
+    for prefix in ["/cd ", "/dir ", "/cwd "] {
+        let mut lx = Lx::new();
+        lx.insert_str(prefix);
+
+        let input = layout(area, &lx).input.expect("input rect");
+        let mut buf = Buffer::empty(area);
+        let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+
+        let text_y = input.y + 1;
+        let row: String = (input.x..input.right())
+            .map(|x| buf[(x, text_y)].symbol())
+            .collect();
+        let trimmed_cmd = prefix.trim();
+        assert!(
+            row.contains(&format!("{trimmed_cmd}  [path]")),
+            "{prefix:?} 后应渲染 `[path]` 参数提示: {row:?}"
+        );
+        let bracket_x = (input.x..input.right())
+            .find(|&x| buf[(x, text_y)].symbol() == "[")
+            .expect("`[path]` start");
+        assert!(
+            buf[(bracket_x, text_y)].modifier.contains(Modifier::DIM),
+            "`[path]` 必须为 muted 样式"
+        );
+    }
+
+    // 输入路径参数后，`[path]` 提示立即消失。
+    let mut typed = Lx::new();
+    typed.insert_str("/cd ../other");
+    let input = layout(area, &typed).input.expect("input rect");
+    let mut buf = Buffer::empty(area);
+    let _ = render(
+        area,
+        &mut buf,
+        &typed,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let row: String = (input.x..input.right())
+        .map(|x| buf[(x, input.y + 1)].symbol())
+        .collect();
+    assert!(
+        !row.contains("[path]"),
+        "输入路径参数后不应再显示 `[path]`: {row:?}"
+    );
+
+    // 兼容辅助 `draw_permission_label` 仅绘制右侧权限标签、不写左侧 cwd。
+    let rect = Rect::new(0, 0, 40, 3);
+    let mut grid = Grid::new(rect);
+    for x in rect.x..rect.right() {
+        grid.set(x, rect.y, RULE, crate::ui::style::lx_input_rule());
+    }
+    draw_permission_label(
+        &mut grid,
+        rect,
+        crate::config::sandbox::SandboxMode::ReadOnly,
+        false,
+    );
+    let top: String = (rect.x..rect.right())
+        .map(|x| grid.cell(x, rect.y).ch)
+        .collect();
+    assert!(top.ends_with("─Read Only─"), "{top:?}");
+    assert!(top.starts_with("──"), "{top:?}");
+}

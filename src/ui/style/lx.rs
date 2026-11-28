@@ -389,6 +389,11 @@ pub fn lx_input_rule() -> Style {
     Style::default().fg(LX_INPUT_RULE_GRAY)
 }
 
+/// lx 输入框顶边框左侧 cwd 标签（已切换离开启动工作区时）：使用强调色高亮。
+pub fn lx_cwd_switched() -> Style {
+    super::accent()
+}
+
 /// 按会话配色槽位生成标题胶囊样式：使用柔和暗底 + 柔和亮字。
 #[cfg(test)]
 pub fn session_title_badge(palette_index: u8) -> Style {
