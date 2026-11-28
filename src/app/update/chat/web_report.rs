@@ -137,10 +137,12 @@ pub(super) fn apply_enter(state: &mut AppState, pane: PaneId) -> bool {
     let (site, source_session_id, session_title, transcript) = snapshot;
     let operation_id = crate::db::new_external_id("web-report");
     let started_at_ms = crate::db::now_ms();
+    let source_workspace = state.active_workspace;
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.web_report = Some(WebReportRunning {
             operation_id: operation_id.clone(),
             source_session_id,
+            source_workspace,
             site,
             target_entry,
             started_at_ms,
@@ -192,6 +194,15 @@ pub fn on_web_report_finished(
             && target.lx.chat.session_id == pending.source_session_id
             && !target.lx.chat.loading_session
             && !target.lx.chat.request.is_busy();
+        if !context_valid
+            && target
+                .lx
+                .toast
+                .as_ref()
+                .is_some_and(|toast| toast.message == text::detail::LX_REPORT_GENERATING)
+        {
+            target.lx.toast = None;
+        }
         (pending, context_valid)
     };
     if !context_valid {
@@ -226,11 +237,23 @@ pub fn on_web_report_finished(
             if state.is_right_web_pane(pane) {
                 state.effects.push(Effect::LaunchWebReportTab {
                     pane,
-                    workspace: state.active_workspace,
+                    workspace: pending.source_workspace,
                     target_entry: pending.target_entry,
                     source,
                     body,
                 });
+                return true;
+            }
+            let can_insert = state
+                .pane_anywhere(pane)
+                .is_some_and(|target| !target.lx.is_plain());
+            if !can_insert {
+                show_toast(
+                    state,
+                    pane,
+                    ToastKind::Warning,
+                    text::detail::LX_REPORT_UNAVAILABLE,
+                );
                 return true;
             }
             crate::app::update::set_lx_entry(state, pane, pending.target_entry);

@@ -832,6 +832,7 @@ fn web_reporting_shows_generating_label_and_elapsed_stats() {
     lx.web_report = Some(WebReportRunning {
         operation_id: "web-report-1".into(),
         source_session_id: Some("ai-web-ds-1".into()),
+        source_workspace: 0,
         site: AiWebSite::Deepseek,
         target_entry: LxEntry::Native,
         started_at_ms: 1_000,

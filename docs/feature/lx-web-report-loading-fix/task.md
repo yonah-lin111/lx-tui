@@ -136,7 +136,7 @@
   2. `on_ai_web_session_bound` 同步迁移 `web_report.source_session_id` 时置 `changed = true`。
   3. 新增回归测试 `sending_message_while_web_report_running_is_blocked_and_preserves_report`。
 
-### [ ] Task 5.2：冻结 `source_workspace`、前置切入口校验、清理残余 Toast 与限制手写/损坏 handoff 入口（P1-2、P2-1、P3-1）
+### [x] Task 5.2：冻结 `source_workspace`、前置切入口校验、清理残余 Toast 与限制手写/损坏 handoff 入口（P1-2、P2-1、P3-1）
 - **涉及文件**：
   - `src/app/state/lx/web.rs`
   - `src/app/update/chat/web_report.rs`

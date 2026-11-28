@@ -157,6 +157,10 @@ fn apply_standalone_chat_cli(state: &mut AppState, cli: &lx_tui::cli::ChatCli) {
         Ok(handoff) => {
             if cli.entry.is_none()
                 && let Some(entry) = lx_tui::app::state::LxEntry::from_cli_name(&handoff.entry)
+                && matches!(
+                    entry,
+                    lx_tui::app::state::LxEntry::Native | lx_tui::app::state::LxEntry::Hybrid
+                )
             {
                 lx_tui::app::update::set_lx_entry(state, pane, entry);
             }

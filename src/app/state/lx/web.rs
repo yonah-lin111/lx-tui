@@ -300,6 +300,8 @@ impl ModelPicker {
 pub struct WebReportRunning {
     pub operation_id: String,
     pub source_session_id: Option<String>,
+    /// 发起 `/report` 时所在的工作区索引：右侧 `Web` 完成交接时必须回到原工作区开标签页。
+    pub source_workspace: usize,
     pub site: AiWebSite,
     pub target_entry: super::LxEntry,
     pub started_at_ms: i64,
