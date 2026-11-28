@@ -35,7 +35,7 @@ pub fn sync_compact_layout(state: &mut AppState, width: u16, config: &Config) {
             // 焦点仍在全屏右栏时保留展开，避免把正在编辑的面板重新折叠。
             if !matches!(
                 state.focused,
-                FocusedContainer::Prompt | FocusedContainer::Todo
+                FocusedContainer::Prompt | FocusedContainer::Todo | FocusedContainer::Web
             ) {
                 state.prompt_collapsed = restore.prompt_collapsed;
             }
@@ -68,6 +68,7 @@ pub fn sync_compact_layout(state: &mut AppState, width: u16, config: &Config) {
         match state.focused {
             FocusedContainer::Prompt => state.right_tab = RightTab::Prompt,
             FocusedContainer::Todo => state.right_tab = RightTab::Todo,
+            FocusedContainer::Web => state.right_tab = RightTab::Web,
             _ => {}
         }
     }
@@ -122,7 +123,7 @@ pub fn toggle_compact_left(state: &mut AppState) {
 
 /// 右栏按钮：未打开时聚焦当前右栏页，已打开时返回 Chat。
 pub fn toggle_compact_right(state: &mut AppState) {
-    if state.prompt_focused() || state.todo_focused() {
+    if state.prompt_focused() || state.todo_focused() || state.web_focused() {
         back_to_compact_chat(state);
     } else {
         super::selection::clear_selection(state);

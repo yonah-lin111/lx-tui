@@ -227,7 +227,7 @@ pub fn show_toast_at(state: &mut AppState, anchor: Option<PaneId>, toast: Toast)
 /// 返回是否确实投递到了至少一个窗格；没有 lx 窗格绑定时调用方应回退到全局 toast。
 pub fn show_lx_toast_for_session(state: &mut AppState, session_id: &str, toast: Toast) -> bool {
     let panes: Vec<PaneId> = state
-        .all_pane_ids()
+        .all_lx_pane_ids()
         .into_iter()
         .filter(|pane| {
             state.is_lx_pane(*pane)
@@ -270,7 +270,7 @@ pub fn set_lx_toast_hover(state: &mut AppState, pane: PaneId, hovered: bool) -> 
 /// 清除已过期的 lx 窗格 toast；返回是否发生变化。
 fn expire_lx_toasts(state: &mut AppState, now: Instant) -> bool {
     let mut changed = false;
-    for pane in state.all_pane_ids() {
+    for pane in state.all_lx_pane_ids() {
         if let Some(target) = state.pane_mut_anywhere(pane)
             && target
                 .lx
@@ -347,7 +347,7 @@ pub fn tick(state: &mut AppState, now: Instant) -> bool {
 /// 只改面板自身的时间快照，不触碰列表内容与窗口状态——渲染层据此得到新的相对时间。
 fn tick_slash_panel_clock(state: &mut AppState) -> bool {
     let now_ms = crate::db::now_ms();
-    let ids = state.all_pane_ids();
+    let ids = state.all_lx_pane_ids();
     let mut changed = false;
     for id in ids {
         let Some(pane) = state.pane_mut_anywhere(id) else {
@@ -390,7 +390,7 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
     let toast = state.toast.as_ref().and_then(Toast::next_deadline);
     // 窗格内的 lx 反馈同样需要唤醒：否则没人 tick，提示会一直挂在屏幕上。
     let lx_toast = state
-        .all_pane_ids()
+        .all_lx_pane_ids()
         .into_iter()
         .filter_map(|pane| state.pane_anywhere(pane))
         .filter_map(|target| target.lx.toast.as_ref())
@@ -411,7 +411,7 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         .then(|| state.agent_title_sync.map(|pending| pending.due_at))
         .flatten();
     let slash_clock = state
-        .all_pane_ids()
+        .all_lx_pane_ids()
         .into_iter()
         .filter_map(|pane| state.pane_anywhere(pane))
         .any(|target| {
@@ -457,6 +457,10 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         .layout
         .pane_ids()
         .into_iter()
+        .chain(
+            (!state.standalone_lx && state.right_tab == crate::app::state::RightTab::Web)
+                .then_some(state.right_web_id),
+        )
         .filter(|pane| state.is_lx_pane(*pane))
         .filter_map(|pane| state.pane_anywhere(pane))
         .flat_map(|target| {

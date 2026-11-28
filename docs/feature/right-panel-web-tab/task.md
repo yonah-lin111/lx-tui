@@ -29,21 +29,21 @@
 
 **目标**：打通 `Prompt`/`Todo`/`Web` 三态切换、焦点迁移、紧凑模式与选区生命周期。
 
-- [ ] `src/app/update/right_panel.rs`：
+- [x] `src/app/update/right_panel.rs`：
   - `focus_right_tab` 新增 `RightTab::Web => FocusedContainer::Web`；
   - `select_right_tab` 支持切入/切离 `RightTab::Web`（切离时仅调 `clear_right_web_transient_state`，保留消息/草稿/站点/在途流；切入时置 `prompt_resize_pending = true` 并同步 `apply_ai_web_status`）；
   - 新增 `web_panel_active(state)`。
-- [ ] `src/app/update/focus.rs`：新增 `focus_right_web(state)` 与 `focus_lx_pane(state, id)`。
-- [ ] `src/app/update/compact_layout.rs`：同步 `FocusedContainer::Web` 与 `RightTab::Web` 的展开保持、回写及 `toggle_compact_right`。
-- [ ] `src/app/update/selection/mod.rs`：
+- [x] `src/app/update/focus.rs`：新增 `focus_right_web(state)` 与 `focus_lx_pane(state, id)`。
+- [x] `src/app/update/compact_layout.rs`：同步 `FocusedContainer::Web` 与 `RightTab::Web` 的展开保持、回写及 `toggle_compact_right`。
+- [x] `src/app/update/selection/mod.rs`：
   - `clear_selection` 清理 `right_web_id` 的选区；
   - `has_visible_selection` 新增 `RightTab::Web` 分支（覆盖 `lx_selection` 与 `right_web.lx.has_input_selection()`）。
-- [ ] `src/app/update/resume_edit.rs`：`discard_stale_resume_edit` 放行 `right_web_id && right_tab == Web`；窗格广播改用 `all_lx_pane_ids()`。
-- [ ] `src/app/update/interaction.rs`、`src/app/update/chat/{loading.rs,session.rs,viewport.rs}`、`src/app/update/pane/popups.rs`：
+- [x] `src/app/update/resume_edit.rs`：`discard_stale_resume_edit` 放行 `right_web_id && right_tab == Web`；窗格广播改用 `all_lx_pane_ids()`。
+- [x] `src/app/update/interaction.rs`、`src/app/update/chat/{loading.rs,session.rs,viewport.rs}`、`src/app/update/pane/popups.rs`：
   - lx 窗格级遍历统一切换为 `all_lx_pane_ids()`；
   - `lx_mention_root_for_pane` 委托 `web_reference_root_for_pane`；
   - `take_lx_mention_scan_requests` 支持在 `right_tab == RightTab::Web` 时拉取 `right_web_id` 的扫描请求。
-- [ ] `src/app/update/chat/web.rs`：`try_send_ai_web` 的 `reference_root` 改用 `state.web_reference_root_for_pane(pane)`。
+- [x] `src/app/update/chat/web.rs`：`try_send_ai_web` 的 `reference_root` 改用 `state.web_reference_root_for_pane(pane)`。
 
 **验收**：右栏切换/焦点/选区/resume_edit 单元测试全绿。
 

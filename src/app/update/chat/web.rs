@@ -24,35 +24,7 @@ pub fn ai_web_remote_session_id(session_id: &str) -> Option<&str> {
 
 /// 状态行展示站点/模型名、思考等级（variant）与流状态，隐藏 API 供应商与上下文占用。
 pub fn apply_ai_web_status(lx: &mut Lx) {
-    match lx.ai_web_site {
-        crate::app::state::AiWebSite::Deepseek => {
-            lx.chat.status.model_name = Some(text::AI_WEB_SITE_DEEPSEEK.to_string());
-            lx.chat.status.variant = match lx.ai_web_config.deepseek_thinking {
-                crate::app::state::DeepseekThinkingMode::DeepThink => {
-                    Some(text::DEEPSEEK_THINKING_ON.to_string())
-                }
-                crate::app::state::DeepseekThinkingMode::Off => None,
-            };
-        }
-        crate::app::state::AiWebSite::Gemini => {
-            lx.chat.status.model_name = Some(text::ai_web_model_label(
-                crate::app::state::AiWebSite::Gemini,
-                lx.ai_web_config.gemini_model.id(),
-            ));
-            lx.chat.status.variant = Some(lx.ai_web_config.gemini_thinking.id().to_string());
-        }
-        crate::app::state::AiWebSite::Grok => {
-            lx.chat.status.model_name = Some(text::ai_web_model_label(
-                crate::app::state::AiWebSite::Grok,
-                lx.ai_web_config.grok_model.id(),
-            ));
-            lx.chat.status.variant = None;
-        }
-    }
-    lx.chat.status.provider_name = None;
-    lx.chat.status.context_limit = None;
-    lx.chat.status.input_tokens = None;
-    lx.chat.status.streaming = lx.chat.request.is_busy();
+    lx.sync_ai_web_status();
 }
 
 /// AI Web 助手消息气泡顶部的模型显示标签。
@@ -150,9 +122,7 @@ pub fn try_send_ai_web(
         }
     }
     let reference_root = state
-        .pane_anywhere(pane)
-        .and_then(|p| p.cwd.clone())
-        .or_else(|| state.workspace_cwd_for_pane(pane))
+        .web_reference_root_for_pane(pane)
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let session_preview = state
         .pane_anywhere(pane)

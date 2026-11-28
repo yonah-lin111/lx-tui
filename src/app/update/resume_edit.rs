@@ -207,7 +207,7 @@ fn delete_target(state: &mut AppState) -> bool {
 /// 该会话是否正被**其它**窗格占用（生成中）；本窗格自己的会话按既有语义先停流再删。
 fn session_busy_elsewhere(state: &AppState, pane: PaneId, session_id: &str) -> bool {
     state
-        .all_pane_ids()
+        .all_lx_pane_ids()
         .into_iter()
         .filter(|other| *other != pane)
         .any(|other| {
@@ -356,17 +356,21 @@ pub fn discard_stale_resume_edit(state: &mut AppState) -> bool {
     let Some(Overlay::ResumeSessionEdit(edit)) = state.overlay.as_ref() else {
         return false;
     };
-    let focused = state.active_tab().layout.focus();
-    let stale = if crate::app::update::is_ai_web_session(&edit.session_id)
-        || crate::app::state::is_openclaw_session(&edit.session_id)
-    {
-        let workspace = state
-            .chat_session_key_for_pane(edit.pane)
-            .unwrap_or_default();
-        focused != edit.pane || workspace.as_path() != edit.workspace.as_path()
+    let stale = if state.is_right_web_pane(edit.pane) {
+        state.right_tab != crate::app::state::RightTab::Web
     } else {
-        let workspace = state.chat_session_key_for_pane(edit.pane);
-        focused != edit.pane || workspace.as_deref() != Some(edit.workspace.as_path())
+        let focused = state.active_tab().layout.focus();
+        if crate::app::update::is_ai_web_session(&edit.session_id)
+            || crate::app::state::is_openclaw_session(&edit.session_id)
+        {
+            let workspace = state
+                .chat_session_key_for_pane(edit.pane)
+                .unwrap_or_default();
+            focused != edit.pane || workspace.as_path() != edit.workspace.as_path()
+        } else {
+            let workspace = state.chat_session_key_for_pane(edit.pane);
+            focused != edit.pane || workspace.as_deref() != Some(edit.workspace.as_path())
+        }
     };
     if !stale {
         return false;
