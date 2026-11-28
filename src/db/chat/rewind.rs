@@ -819,6 +819,12 @@ impl Database {
                     params![commit.session_id],
                 )?;
             }
+            crate::db::cwd_switch::rollback_cwd_switch_in_tx(
+                &transaction,
+                &commit.session_id,
+                target_sequence,
+                commit.delete_conversation,
+            )?;
         }
         let now = now_ms();
         transaction.execute(

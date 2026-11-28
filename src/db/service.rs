@@ -30,13 +30,15 @@ use workspace::{move_reject_message, prompt_key_for, workspace_index};
 /// 单次泵送内效应执行的轮数上限（效应可级联产生新效应，如信任授予后的续作）。
 const MAX_EFFECT_ROUNDS: usize = 16;
 
-/// 撤销成功后的视图重载结果：消息、独立提示、compact 检查点、模型切换与会话 revision。
+/// 撤销成功后的视图重载结果：消息、独立提示、compact 检查点、模型/权限/目录切换与会话 revision。
 pub struct RewindView {
     pub messages: Vec<crate::db::chat::ChatMessage>,
     pub notices: Vec<crate::db::chat::NoticeRecord>,
     pub checkpoints: Vec<crate::db::chat::CompactCheckpoint>,
     pub switches: Vec<crate::db::chat::ModelSwitchRecord>,
     pub permission_switches: Vec<crate::db::chat::PermissionSwitchRecord>,
+    pub cwd: Option<PathBuf>,
+    pub cwd_switches: Vec<crate::db::chat::CwdSwitchRecord>,
     pub recaps: Vec<crate::db::chat::MessageRecap>,
     pub revision: i64,
 }

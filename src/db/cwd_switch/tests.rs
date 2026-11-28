@@ -737,3 +737,640 @@ fn resolve_effective_cwd_and_copy_cwd_switches_for_fork_cover_all_boundaries() {
     assert_eq!(copied_t2[0].sequence, sw1.sequence);
     assert_eq!(copied_t2[0].to_cwd, "/dir-b");
 }
+
+fn run_rewind(
+    db: &Database,
+    workspace: &Path,
+    session_id: &str,
+    target_user_message_id: &str,
+    operation_id: &str,
+    delete_conversation: bool,
+) -> crate::db::chat::RewindCommitted {
+    use crate::db::chat::RewindCommit;
+    let rev = db.session_revision(session_id).expect("rev");
+    let kind = if delete_conversation {
+        "delete_only"
+    } else {
+        "revert_only"
+    };
+    db.begin_operation(
+        workspace,
+        operation_id,
+        session_id,
+        target_user_message_id,
+        rev,
+        kind,
+        "rewind",
+    )
+    .expect("begin op");
+    db.commit_rewind(
+        workspace,
+        &RewindCommit {
+            operation_id: operation_id.into(),
+            session_id: session_id.into(),
+            target_user_message_id: target_user_message_id.into(),
+            expected_revision: rev,
+            kind: kind.into(),
+            delete_conversation,
+            revert_files: !delete_conversation,
+            restored_file_count: 0,
+            files_already_restored: false,
+        },
+    )
+    .expect("commit rewind")
+}
+
+#[test]
+fn commit_rewind_rolls_back_cwd_and_switches_across_turns_and_full_delete() {
+    let fixture = Fixture::new("e2e-rewind");
+
+    // 会话 1：t1 -> sw1(User, /ws -> /dir-b) -> t2 -> sw2(Tool, /dir-b -> /dir-c) -> t3
+    let t1 = fixture.start_turn(None, "turn 1");
+    let sw1 = fixture
+        .db
+        .record_cwd_switch(
+            fixture.workspace(),
+            &CwdSwitchCommit {
+                session_id: t1.session_id.clone(),
+                from_cwd: "/ws".into(),
+                to_cwd: "/dir-b".into(),
+                source: CwdSwitchSource::User,
+                injected_prompt: "to b".into(),
+            },
+        )
+        .expect("sw1")
+        .expect("sw1 rec");
+    let t2 = fixture.start_turn(Some(&t1.session_id), "turn 2");
+    let sw2 = fixture
+        .db
+        .record_cwd_switch(
+            fixture.workspace(),
+            &CwdSwitchCommit {
+                session_id: t1.session_id.clone(),
+                from_cwd: "/dir-b".into(),
+                to_cwd: "/dir-c".into(),
+                source: CwdSwitchSource::Tool,
+                injected_prompt: String::new(),
+            },
+        )
+        .expect("sw2")
+        .expect("sw2 rec");
+    let t3 = fixture.start_turn(Some(&t1.session_id), "turn 3");
+
+    // 1) delete_conversation = false：仅恢复文件不动切换记录与 cwd。
+    let noop = run_rewind(
+        &fixture.db,
+        fixture.workspace(),
+        &t1.session_id,
+        &t3.user_message_id,
+        "op-cwd-revert-only",
+        false,
+    );
+    assert!(!noop.session_deleted);
+    assert_eq!(
+        fixture
+            .db
+            .cwd_switches(fixture.workspace(), &t1.session_id)
+            .expect("switches after revert_only"),
+        vec![sw1.clone(), sw2.clone()]
+    );
+    assert_eq!(
+        fixture
+            .db
+            .session_cwd(fixture.workspace(), &t1.session_id)
+            .expect("cwd after revert_only"),
+        Some(PathBuf::from("/dir-c"))
+    );
+
+    // 2) 部分撤销 t3（sw2 在 t3 之前）：两条切换仍保留，cwd 维持 /dir-c。
+    let rw_t3 = run_rewind(
+        &fixture.db,
+        fixture.workspace(),
+        &t1.session_id,
+        &t3.user_message_id,
+        "op-cwd-t3",
+        true,
+    );
+    assert!(!rw_t3.session_deleted);
+    assert_eq!(
+        fixture
+            .db
+            .cwd_switches(fixture.workspace(), &t1.session_id)
+            .expect("switches after t3"),
+        vec![sw1.clone(), sw2]
+    );
+    assert_eq!(
+        fixture
+            .db
+            .session_cwd(fixture.workspace(), &t1.session_id)
+            .expect("cwd after t3"),
+        Some(PathBuf::from("/dir-c"))
+    );
+
+    // 3) 部分撤销 t2（连同在 t2 之后的 sw2）：删除 sw2，cwd 回滚到存活 sw1 的 /dir-b。
+    let rw_t2 = run_rewind(
+        &fixture.db,
+        fixture.workspace(),
+        &t1.session_id,
+        &t2.user_message_id,
+        "op-cwd-t2",
+        true,
+    );
+    assert!(!rw_t2.session_deleted);
+    assert_eq!(
+        fixture
+            .db
+            .cwd_switches(fixture.workspace(), &t1.session_id)
+            .expect("switches after t2"),
+        vec![sw1]
+    );
+    assert_eq!(
+        fixture
+            .db
+            .session_cwd(fixture.workspace(), &t1.session_id)
+            .expect("cwd after t2"),
+        Some(PathBuf::from("/dir-b"))
+    );
+
+    // 会话 2：b1 -> b2（第 2 轮内调用工具切目录 /ws -> /dir-only），撤销 b2 后全部切换被删，
+    // 会话仍存活且 cwd 必须恢复为被删首条切换的 from_cwd (/ws)。
+    let b1 = fixture.start_turn(None, "base 1");
+    let b2 = fixture
+        .db
+        .begin_turn(
+            fixture.workspace(),
+            Some(&b1.session_id),
+            "base 2",
+            &Fixture::model(),
+        )
+        .expect("begin b2");
+    fixture
+        .db
+        .record_cwd_switch(
+            fixture.workspace(),
+            &CwdSwitchCommit {
+                session_id: b1.session_id.clone(),
+                from_cwd: "/ws".into(),
+                to_cwd: "/dir-only".into(),
+                source: CwdSwitchSource::Tool,
+                injected_prompt: String::new(),
+            },
+        )
+        .expect("sw_b");
+    fixture
+        .db
+        .finish(
+            fixture.workspace(),
+            &b2.assistant_message_id,
+            &[],
+            &TurnOutcome::Complete {
+                stop_reason: Some("stop".into()),
+            },
+            Usage::default(),
+        )
+        .expect("finish b2");
+    let rw_b2 = run_rewind(
+        &fixture.db,
+        fixture.workspace(),
+        &b1.session_id,
+        &b2.user_message_id,
+        "op-cwd-b2",
+        true,
+    );
+    assert!(!rw_b2.session_deleted);
+    assert!(
+        fixture
+            .db
+            .cwd_switches(fixture.workspace(), &b1.session_id)
+            .expect("b switches empty")
+            .is_empty()
+    );
+    assert_eq!(
+        fixture
+            .db
+            .session_cwd(fixture.workspace(), &b1.session_id)
+            .expect("b cwd restored to from_cwd"),
+        Some(PathBuf::from("/ws"))
+    );
+
+    // 会话 3：唯一一轮内发生目录切换，整轮撤销删空会话时 ON DELETE CASCADE 清理切换行。
+    let c1 = fixture
+        .db
+        .begin_turn(fixture.workspace(), None, "only turn", &Fixture::model())
+        .expect("begin c1");
+    fixture
+        .db
+        .record_cwd_switch(
+            fixture.workspace(),
+            &CwdSwitchCommit {
+                session_id: c1.session_id.clone(),
+                from_cwd: "/ws".into(),
+                to_cwd: "/dir-gone".into(),
+                source: CwdSwitchSource::Tool,
+                injected_prompt: String::new(),
+            },
+        )
+        .expect("sw_c");
+    fixture
+        .db
+        .finish(
+            fixture.workspace(),
+            &c1.assistant_message_id,
+            &[],
+            &TurnOutcome::Complete {
+                stop_reason: Some("stop".into()),
+            },
+            Usage::default(),
+        )
+        .expect("finish c1");
+    let rw_c1 = run_rewind(
+        &fixture.db,
+        fixture.workspace(),
+        &c1.session_id,
+        &c1.user_message_id,
+        "op-cwd-c1",
+        true,
+    );
+    assert!(rw_c1.session_deleted);
+    assert_eq!(
+        fixture
+            .db
+            .session_cwd(fixture.workspace(), &c1.session_id)
+            .expect("deleted session cwd"),
+        None
+    );
+    assert!(matches!(
+        fixture.db.cwd_switches(fixture.workspace(), &c1.session_id),
+        Err(DbError::SessionMissing)
+    ));
+    let remaining_rows: i64 = fixture
+        .db
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM agent_cwd_switch WHERE session_id = ?1",
+            params![c1.session_id],
+            |row| row.get(0),
+        )
+        .expect("count cascaded rows");
+    assert_eq!(remaining_rows, 0);
+}
+
+#[test]
+fn fork_chat_session_resolves_cwd_and_copies_switches_by_boundary_and_subagent_skips() {
+    use crate::chat::agent::AgentRole;
+    let fixture = Fixture::new("e2e-fork");
+
+    // t1 -> sw1(User, /ws -> /dir-b) -> t2 -> sw2(Tool, /dir-b -> /dir-c) -> t3
+    let t1 = fixture.start_turn(None, "turn 1");
+    let sw1 = fixture
+        .db
+        .record_cwd_switch(
+            fixture.workspace(),
+            &CwdSwitchCommit {
+                session_id: t1.session_id.clone(),
+                from_cwd: "/ws".into(),
+                to_cwd: "/dir-b".into(),
+                source: CwdSwitchSource::User,
+                injected_prompt: "to b".into(),
+            },
+        )
+        .expect("sw1")
+        .expect("sw1 rec");
+    let t2 = fixture.start_turn(Some(&t1.session_id), "turn 2");
+    let sw2 = fixture
+        .db
+        .record_cwd_switch(
+            fixture.workspace(),
+            &CwdSwitchCommit {
+                session_id: t1.session_id.clone(),
+                from_cwd: "/dir-b".into(),
+                to_cwd: "/dir-c".into(),
+                source: CwdSwitchSource::Tool,
+                injected_prompt: String::new(),
+            },
+        )
+        .expect("sw2")
+        .expect("sw2 rec");
+    let t3 = fixture.start_turn(Some(&t1.session_id), "turn 3");
+
+    // 1) 在 t1（首个切换之前）分叉：取 sw1.from_cwd = /ws，切换记录为空。
+    let before_t1 = fixture
+        .db
+        .fork_chat_session(
+            fixture.workspace(),
+            &t1.session_id,
+            Some(&t1.user_message_id),
+        )
+        .expect("fork before t1");
+    assert_eq!(
+        fixture
+            .db
+            .session_cwd(fixture.workspace(), &before_t1.session_id)
+            .expect("before t1 cwd"),
+        Some(PathBuf::from("/ws"))
+    );
+    assert!(
+        fixture
+            .db
+            .cwd_switches(fixture.workspace(), &before_t1.session_id)
+            .expect("before t1 switches")
+            .is_empty()
+    );
+
+    // 2) 在 t2（sw1 之后、sw2 之前）分叉：取 sw1.to_cwd = /dir-b，仅复制 sw1。
+    let before_t2 = fixture
+        .db
+        .fork_chat_session(
+            fixture.workspace(),
+            &t1.session_id,
+            Some(&t2.user_message_id),
+        )
+        .expect("fork before t2");
+    assert_eq!(
+        fixture
+            .db
+            .session_cwd(fixture.workspace(), &before_t2.session_id)
+            .expect("before t2 cwd"),
+        Some(PathBuf::from("/dir-b"))
+    );
+    let sw_t2 = fixture
+        .db
+        .cwd_switches(fixture.workspace(), &before_t2.session_id)
+        .expect("before t2 switches");
+    assert_eq!(sw_t2.len(), 1);
+    assert_ne!(sw_t2[0].id, sw1.id);
+    assert!(sw_t2[0].id.starts_with("csw-"));
+    assert_eq!(sw_t2[0].sequence, sw1.sequence);
+    assert_eq!(sw_t2[0].from_cwd, sw1.from_cwd);
+    assert_eq!(sw_t2[0].to_cwd, sw1.to_cwd);
+    assert_eq!(sw_t2[0].source, sw1.source);
+    assert_eq!(sw_t2[0].injected_prompt, sw1.injected_prompt);
+
+    // 3) 在 t3（sw2 之后）分叉：取 sw2.to_cwd = /dir-c，复制 sw1 与 sw2。
+    let before_t3 = fixture
+        .db
+        .fork_chat_session(
+            fixture.workspace(),
+            &t1.session_id,
+            Some(&t3.user_message_id),
+        )
+        .expect("fork before t3");
+    assert_eq!(
+        fixture
+            .db
+            .session_cwd(fixture.workspace(), &before_t3.session_id)
+            .expect("before t3 cwd"),
+        Some(PathBuf::from("/dir-c"))
+    );
+    let sw_t3 = fixture
+        .db
+        .cwd_switches(fixture.workspace(), &before_t3.session_id)
+        .expect("before t3 switches");
+    assert_eq!(sw_t3.len(), 2);
+    assert_eq!(sw_t3[0].sequence, sw1.sequence);
+    assert_ne!(sw_t3[1].id, sw2.id);
+    assert_eq!(sw_t3[1].sequence, sw2.sequence);
+    assert_eq!(sw_t3[1].to_cwd, "/dir-c");
+    assert_eq!(sw_t3[1].source, CwdSwitchSource::Tool);
+
+    // 4) 整会话分叉（None）：沿用源会话 cwd (/dir-c) 并复制全部切换。
+    let full = fixture
+        .db
+        .fork_chat_session(fixture.workspace(), &t1.session_id, None)
+        .expect("fork full");
+    assert_eq!(
+        fixture
+            .db
+            .session_cwd(fixture.workspace(), &full.session_id)
+            .expect("full cwd"),
+        Some(PathBuf::from("/dir-c"))
+    );
+    assert_eq!(
+        fixture
+            .db
+            .cwd_switches(fixture.workspace(), &full.session_id)
+            .expect("full switches")
+            .len(),
+        2
+    );
+
+    // 5) 无切换记录但已有 cwd 覆盖（如 0 消息 `/cd` 后开轮）与无 cwd 覆盖的分支。
+    let preset_t1 = fixture.start_turn(None, "preset 1");
+    fixture
+        .db
+        .set_session_cwd(
+            fixture.workspace(),
+            &preset_t1.session_id,
+            Some(Path::new("/preset")),
+        )
+        .expect("set preset");
+    let preset_t2 = fixture.start_turn(Some(&preset_t1.session_id), "preset 2");
+    let preset_fork_partial = fixture
+        .db
+        .fork_chat_session(
+            fixture.workspace(),
+            &preset_t1.session_id,
+            Some(&preset_t2.user_message_id),
+        )
+        .expect("preset partial");
+    let preset_fork_full = fixture
+        .db
+        .fork_chat_session(fixture.workspace(), &preset_t1.session_id, None)
+        .expect("preset full");
+    assert_eq!(
+        fixture
+            .db
+            .session_cwd(fixture.workspace(), &preset_fork_partial.session_id)
+            .expect("preset partial cwd"),
+        Some(PathBuf::from("/preset"))
+    );
+    assert_eq!(
+        fixture
+            .db
+            .session_cwd(fixture.workspace(), &preset_fork_full.session_id)
+            .expect("preset full cwd"),
+        Some(PathBuf::from("/preset"))
+    );
+
+    let plain = fixture.start_turn(None, "plain");
+    let plain_fork = fixture
+        .db
+        .fork_chat_session(fixture.workspace(), &plain.session_id, None)
+        .expect("plain fork");
+    assert_eq!(
+        fixture
+            .db
+            .session_cwd(fixture.workspace(), &plain_fork.session_id)
+            .expect("plain cwd"),
+        None
+    );
+
+    // 6) 子 agent fork_context=true 不得复制父会话的 agent_cwd_switch 行。
+    let child = fixture
+        .db
+        .begin_subagent_turn_with_full_options(
+            fixture.workspace(),
+            &t1.session_id,
+            None,
+            Some("Child"),
+            AgentRole::Explorer,
+            "Forked child",
+            "inspect",
+            &[],
+            &Fixture::model(),
+            None,
+            None,
+            None,
+            true,
+            None,
+            None,
+            &None,
+        )
+        .expect("spawn child");
+    assert!(
+        fixture
+            .db
+            .cwd_switches(fixture.workspace(), &child.child_session_id)
+            .expect("child cwd switches")
+            .is_empty()
+    );
+}
+
+#[test]
+fn persistence_cwd_helpers_and_load_rewind_view_reflect_switches_and_rewind() {
+    use crate::db::service::Persistence;
+    let fixture = Fixture::new("persistence-cwd");
+    let svc_db = Database::open(&fixture.root.join("svc.db")).expect("open svc db");
+    svc_db
+        .trust_workspace(fixture.workspace(), "ws")
+        .expect("trust ws");
+    let t1 = svc_db
+        .begin_turn(fixture.workspace(), None, "turn 1", &Fixture::model())
+        .expect("t1");
+    svc_db
+        .finish(
+            fixture.workspace(),
+            &t1.assistant_message_id,
+            &[],
+            &TurnOutcome::Complete {
+                stop_reason: Some("stop".into()),
+            },
+            Usage::default(),
+        )
+        .expect("f1");
+    let t2_turn_id = t1.session_id.clone();
+
+    let persistence = Persistence::with_database(svc_db);
+    assert_eq!(
+        persistence.session_cwd(fixture.workspace(), &t2_turn_id),
+        None
+    );
+
+    persistence
+        .set_session_cwd(fixture.workspace(), &t2_turn_id, Some(Path::new("/dir-a")))
+        .expect("set via persistence");
+    assert_eq!(
+        persistence.session_cwd(fixture.workspace(), &t2_turn_id),
+        Some(PathBuf::from("/dir-a"))
+    );
+
+    let sw1 = persistence
+        .record_cwd_switch(
+            fixture.workspace(),
+            &CwdSwitchCommit {
+                session_id: t2_turn_id.clone(),
+                from_cwd: "/dir-a".into(),
+                to_cwd: "/dir-b".into(),
+                source: CwdSwitchSource::User,
+                injected_prompt: "to b".into(),
+            },
+        )
+        .expect("record via persistence")
+        .expect("sw1");
+    let db = persistence.database().expect("db");
+    let t2 = db
+        .begin_turn(
+            fixture.workspace(),
+            Some(&t2_turn_id),
+            "turn 2",
+            &Fixture::model(),
+        )
+        .expect("t2");
+    db.finish(
+        fixture.workspace(),
+        &t2.assistant_message_id,
+        &[],
+        &TurnOutcome::Complete {
+            stop_reason: Some("stop".into()),
+        },
+        Usage::default(),
+    )
+    .expect("f2");
+    let sw2 = persistence
+        .record_cwd_switch(
+            fixture.workspace(),
+            &CwdSwitchCommit {
+                session_id: t2_turn_id.clone(),
+                from_cwd: "/dir-b".into(),
+                to_cwd: "/dir-c".into(),
+                source: CwdSwitchSource::Tool,
+                injected_prompt: String::new(),
+            },
+        )
+        .expect("record sw2")
+        .expect("sw2");
+
+    assert_eq!(
+        persistence.cwd_switches(fixture.workspace(), &t2_turn_id),
+        vec![sw1.clone(), sw2.clone()]
+    );
+    let view_before = persistence
+        .load_rewind_view(fixture.workspace(), &t2_turn_id)
+        .expect("load view before");
+    assert_eq!(view_before.cwd, Some(PathBuf::from("/dir-c")));
+    assert_eq!(view_before.cwd_switches, vec![sw1.clone(), sw2]);
+
+    run_rewind(
+        db,
+        fixture.workspace(),
+        &t2_turn_id,
+        &t2.user_message_id,
+        "op-svc-rw",
+        true,
+    );
+    let view_after = persistence
+        .load_rewind_view(fixture.workspace(), &t2_turn_id)
+        .expect("load view after");
+    assert_eq!(view_after.cwd, Some(PathBuf::from("/dir-b")));
+    assert_eq!(view_after.cwd_switches, vec![sw1]);
+
+    // 无持久化模式降级行为校验。
+    let disabled = Persistence::without_database();
+    assert_eq!(disabled.session_cwd(fixture.workspace(), &t2_turn_id), None);
+    assert!(
+        disabled
+            .cwd_switches(fixture.workspace(), &t2_turn_id)
+            .is_empty()
+    );
+    assert!(matches!(
+        disabled.set_session_cwd(fixture.workspace(), &t2_turn_id, None),
+        Err(DbError::Unavailable)
+    ));
+    assert!(matches!(
+        disabled.record_cwd_switch(
+            fixture.workspace(),
+            &CwdSwitchCommit {
+                session_id: t2_turn_id.clone(),
+                from_cwd: "/a".into(),
+                to_cwd: "/b".into(),
+                source: CwdSwitchSource::User,
+                injected_prompt: String::new(),
+            },
+        ),
+        Err(DbError::Unavailable)
+    ));
+    assert!(matches!(
+        disabled.load_rewind_view(fixture.workspace(), &t2_turn_id),
+        Err(DbError::Unavailable)
+    ));
+}

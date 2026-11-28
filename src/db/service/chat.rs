@@ -2,7 +2,7 @@
 //!
 //! 从 `service.rs` 按职责拆出：这里只做 DB 读写与状态层回投，不做网络或文件 IO。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::app::effects::Effect;
@@ -178,7 +178,7 @@ impl Persistence {
         db.prune_orphan_images(session_id)
     }
 
-    /// 撤销成功后的视图重载：消息、独立提示、compact 检查点与会话 revision。
+    /// 撤销成功后的视图重载：消息、独立提示、compact 检查点、模型/权限/目录切换与会话 revision。
     pub fn load_rewind_view(
         &self,
         workspace: &Path,
@@ -192,6 +192,8 @@ impl Persistence {
         let checkpoints = db.compact_checkpoints(workspace, session_id)?;
         let switches = db.model_switches(workspace, session_id)?;
         let permission_switches = db.permission_switches(workspace, session_id)?;
+        let cwd = db.session_cwd(workspace, session_id)?;
+        let cwd_switches = db.cwd_switches(workspace, session_id)?;
         let recaps = db.load_recaps(workspace, session_id)?;
         let revision = db.session_revision(session_id)?;
         Ok(super::RewindView {
@@ -200,9 +202,48 @@ impl Persistence {
             checkpoints,
             switches,
             permission_switches,
+            cwd,
+            cwd_switches,
             recaps,
             revision,
         })
+    }
+
+    /// 读取会话当前生效的工作目录覆盖（未设置、会话不存在或库不可用返回 None）。
+    pub fn session_cwd(&self, workspace: &Path, session_id: &str) -> Option<PathBuf> {
+        self.with_db(|db| db.session_cwd(workspace, session_id))
+            .flatten()
+    }
+
+    /// 更新会话当前工作目录覆盖（`None` = 跟随启动工作区）。
+    pub fn set_session_cwd(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        cwd: Option<&Path>,
+    ) -> crate::db::Result<()> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.set_session_cwd(workspace, session_id, cwd)
+    }
+
+    /// 同事务更新会话生效工作目录，并在满足记录条件时追加目录切换时间线记录。
+    pub fn record_cwd_switch(
+        &self,
+        workspace: &Path,
+        commit: &crate::db::chat::CwdSwitchCommit,
+    ) -> crate::db::Result<Option<crate::db::chat::CwdSwitchRecord>> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.record_cwd_switch(workspace, commit)
+    }
+
+    /// 按 `sequence` 升序加载会话的目录切换记录（库不可用或读取失败时返回空表）。
+    pub fn cwd_switches(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+    ) -> Vec<crate::db::chat::CwdSwitchRecord> {
+        self.with_db(|db| db.cwd_switches(workspace, session_id))
+            .unwrap_or_default()
     }
 
     /// 读取某会话中指定附件的图片 BLOB。

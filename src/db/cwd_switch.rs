@@ -228,7 +228,6 @@ impl Database {
 /// 当 `delete_conversation == false`（仅恢复文件）时不作改动；否则删除
 /// `sequence >= target_sequence` 的记录，并在会话仍存活时把 `cwd` 恢复为
 /// 剩余最后一条切换的 `to_cwd`（若全部切换均被删则回退为被删首条切换的 `from_cwd`）。
-#[cfg_attr(not(test), allow(dead_code))] // 供 T1.3 接入 src/db/chat/rewind.rs 使用
 pub(super) fn rollback_cwd_switch_in_tx(
     transaction: &Connection,
     session_id: &str,
@@ -286,7 +285,6 @@ pub(super) fn rollback_cwd_switch_in_tx(
 /// 分叉会话时按边界推算该节点生效的 `cwd`：
 /// `boundary == i64::MAX` 时沿用源会话当前 `source_cwd`；否则优先取边界前最后一条切换的
 /// `to_cwd`，其次取边界及之后首条切换的 `from_cwd`，均无记录再沿用 `source_cwd`。
-#[cfg_attr(not(test), allow(dead_code))] // 供 T1.3 接入 src/db/chat/fork.rs 使用
 pub(super) fn resolve_effective_cwd_for_fork(
     conn: &Connection,
     source_session: &str,
@@ -325,7 +323,6 @@ pub(super) fn resolve_effective_cwd_for_fork(
 }
 
 /// 分叉会话时复制 `[start_seq, boundary)` 区间内的目录切换记录（重新生成 `csw-...` 外部 ID）。
-#[cfg_attr(not(test), allow(dead_code))] // 供 T1.3 接入 src/db/chat/fork.rs 使用
 pub(super) fn copy_cwd_switches_for_fork(
     transaction: &Connection,
     source_session: &str,
