@@ -500,8 +500,6 @@ pub enum MenuCommand {
     NewPage,
     /// 编辑视图/页列表：基于目标页克隆新页并切入。
     ForkPage,
-    /// Prompt 编辑区：跳转并聚焦当前页绑定的 Agent 窗格。
-    OpenBoundAgent,
     /// Prompt 编辑区：解除当前页与 Agent 的绑定并清空该 Agent 侧栏标题。
     UnbindBoundAgent,
     /// 页列表：删除该页（行内二次确认）。

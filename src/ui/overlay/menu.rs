@@ -256,7 +256,6 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<Cow<'static, str>> {
                 MenuCommand::RenamePage => text::MENU_PAGE_RENAME,
                 MenuCommand::NewPage => text::MENU_PAGE_NEW,
                 MenuCommand::ForkPage => text::MENU_PAGE_FORK,
-                MenuCommand::OpenBoundAgent => text::MENU_PAGE_OPEN_AGENT,
                 MenuCommand::UnbindBoundAgent => {
                     if confirming {
                         text::MENU_CONFIRM_UNBIND

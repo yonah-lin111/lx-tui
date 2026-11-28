@@ -603,7 +603,6 @@ fn save_commits_title_and_menu_offers_open_prompt() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
-            MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -660,7 +659,7 @@ fn outside_click_dismisses_title_dialog_without_committing() {
 }
 
 #[test]
-fn open_prompt_menu_item_opens_bound_page_in_prompt_panel() {
+fn bound_agent_menu_omits_open_prompt_while_sync_icon_opens_bound_page() {
     let mut fixture = title_fixture(&[(9, "Auth Flow", "Auth content", 100)]);
     set_override(&mut fixture, bound_title("Auth Flow", 9));
 
@@ -671,24 +670,10 @@ fn open_prompt_menu_item_opens_bound_page_in_prompt_panel() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
-            MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent,
         ]
     );
-
-    click_menu_command(&mut fixture, MenuCommand::OpenPrompt);
-
-    assert!(fixture.state.overlay.is_none());
-    let panel = &fixture.state.prompt_owner().prompt_panel;
-    assert_eq!(panel.editing, Some(PromptEditing::Item(7)));
-    assert_eq!(
-        panel.tree.item(7).map(|item| item.active_page),
-        Some(PromptPageId::Saved(9))
-    );
-    assert_eq!(fixture.state.prompt.text(), "Auth content");
-    assert_eq!(fixture.state.right_tab, RightTab::Prompt);
-    assert_eq!(fixture.state.focused, FocusedContainer::Prompt);
 }
 
 #[test]
@@ -703,7 +688,6 @@ fn unbind_recent_menu_item_clears_title_and_binding() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
-            MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent,
         ]

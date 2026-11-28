@@ -318,7 +318,7 @@ pub fn open_prompt_editor_menu(state: &mut AppState, anchor: (u16, u16)) -> bool
     };
     let bound_agent = match owner {
         PromptEditing::Item(item_id) if page.saved().is_some() => {
-            super::super::agent_title::find_agent_bound_to_prompt(
+            super::super::agent_title::find_agent_bound_to_prompt_in_scope(
                 state,
                 workspace,
                 crate::app::state::AgentPromptRef {
@@ -338,7 +338,6 @@ pub fn open_prompt_editor_menu(state: &mut AppState, anchor: (u16, u16)) -> bool
         MenuCommand::ForkPage,
     ];
     if bound_agent {
-        commands.push(MenuCommand::OpenBoundAgent);
         commands.push(MenuCommand::UnbindBoundAgent);
     }
     if page_count > 1 {

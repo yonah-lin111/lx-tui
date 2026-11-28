@@ -721,6 +721,21 @@ pub(crate) fn handle_mouse_down_left(
         }
         *dirty = true;
     } else if !state.prompt_collapsed
+        && ui::right_panel::prompt::frame::prompt_sync_at(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+        )
+        .is_some()
+    {
+        // 标题行最右侧 `⇄` 是即时同步控件：切换到绑定的 Agent 窗格并聚焦主区。
+        if update::sync_prompt_with_agent(state) {
+            ensure_workspace_visible(state, view);
+            reveal_active_tab(state, view);
+            *dirty = true;
+        }
+    } else if !state.prompt_collapsed
         && ui::right_panel::prompt::frame::prompt_status_at(
             view.right_panel,
             state,

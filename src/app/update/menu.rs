@@ -18,8 +18,7 @@ use crate::app::trust::{TrustTrigger, WorktreeOpenAction};
 use crate::tiling::PaneId;
 
 use super::agent_title::{
-    agent_title_prompt, open_agent_prompt, open_agent_title_dialog, open_bound_agent_for_prompt,
-    remove_agent_title, unbind_agent_for_prompt,
+    agent_title_prompt, open_agent_title_dialog, remove_agent_title, unbind_agent_for_prompt,
 };
 use super::focus_prompt;
 use super::new_agent::open_new_agent_dialog;
@@ -299,9 +298,6 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
         MenuCommand::RestartAgent,
         MenuCommand::EditAgentTitle,
     ];
-    if prompt_target.is_some() {
-        commands.push(MenuCommand::OpenPrompt);
-    }
     if state
         .agent_title_override(entry.pane_id, entry.kind)
         .is_some()
@@ -838,19 +834,15 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             focus_prompt_when_editor(state);
         }
         (
-            Some(cmd @ (MenuCommand::OpenBoundAgent | MenuCommand::UnbindBoundAgent)),
+            Some(MenuCommand::UnbindBoundAgent),
             OverlayTarget::PromptPage {
                 workspace,
                 owner,
                 page,
             },
         ) => {
-            if *cmd == MenuCommand::OpenBoundAgent {
-                open_bound_agent_for_prompt(state, workspace, owner, page);
-            } else {
-                unbind_agent_for_prompt(state, workspace, owner, page);
-                focus_prompt_when_editor(state);
-            }
+            unbind_agent_for_prompt(state, workspace, owner, page);
+            focus_prompt_when_editor(state);
         }
         (
             Some(MenuCommand::NewPage),
@@ -887,18 +879,6 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             },
         ) => {
             super::pane::restart_terminal_agent(state, workspace, tab, pane, kind);
-        }
-        (
-            Some(MenuCommand::OpenPrompt),
-            OverlayTarget::Agent {
-                workspace,
-                tab,
-                pane,
-                kind,
-                ..
-            },
-        ) => {
-            open_agent_prompt(state, workspace, tab, pane, kind);
         }
         (
             Some(MenuCommand::RemoveAgentTitle),

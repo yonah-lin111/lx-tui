@@ -292,7 +292,6 @@ fn menu_command_requires_confirm_for_destructive_and_cwd_actions() {
         MenuCommand::DeleteTemp,
         MenuCommand::EditPrompt,
         MenuCommand::CopyPromptContent,
-        MenuCommand::OpenBoundAgent,
         MenuCommand::CopyPath,
         MenuCommand::MoveTodo,
     ] {

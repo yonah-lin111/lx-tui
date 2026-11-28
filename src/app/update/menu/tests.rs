@@ -245,7 +245,6 @@ fn bound_title_adds_open_prompt_after_edit_title() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
-            MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent
         ]
@@ -253,7 +252,7 @@ fn bound_title_adds_open_prompt_after_edit_title() {
 }
 
 #[test]
-fn terminal_bound_title_adds_open_prompt_and_opens_page() {
+fn terminal_bound_title_omits_open_prompt_and_syncs_via_pair_action() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     update_pane_agent(
@@ -288,15 +287,13 @@ fn terminal_bound_title_adds_open_prompt_and_opens_page() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
-            MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent
         ],
-        "唯一窗格的终端 Agent 也提供 Close，绑定后同时提供 Open prompt 与解绑"
+        "唯一窗格的终端 Agent 提供 Close 与解绑，不再提供 Open prompt"
     );
-    select_command(&mut state, MenuCommand::OpenPrompt);
-
-    assert_eq!(activate_menu(&mut state), None);
+    state.overlay = None;
+    assert!(crate::app::update::sync_agent_with_prompt(&mut state, index));
 
     let panel = &state.prompt_owner().prompt_panel;
     assert_eq!(
@@ -591,7 +588,6 @@ fn enter_commits_recent_binding_and_enables_open_prompt() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
-            MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent
         ]
@@ -680,10 +676,12 @@ fn empty_title_clears_override_without_falling_back_to_session_title() {
 }
 
 #[test]
-fn open_prompt_opens_bound_page_in_prompt_panel() {
+fn sync_agent_with_prompt_opens_bound_page_and_focuses_prompt() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     set_lx_agent(&mut state, pane, "session-1");
+    state.prompt_collapsed = true;
+    state.right_tab = crate::app::state::RightTab::Todo;
     seed_recent_page(
         &mut state,
         7,
@@ -693,12 +691,9 @@ fn open_prompt_opens_bound_page_in_prompt_panel() {
         "Auth content",
     );
     set_override(&mut state, pane, lx_kind(), bound("Auth Flow", 7, 9));
-    open_agent_menu(&mut state, 0, (0, 0));
-    select_command(&mut state, MenuCommand::OpenPrompt);
 
-    assert_eq!(activate_menu(&mut state), None);
+    assert!(crate::app::update::sync_agent_with_prompt(&mut state, 0));
 
-    assert!(state.overlay.is_none());
     let panel = &state.prompt_owner().prompt_panel;
     assert_eq!(
         panel.editing,
@@ -714,7 +709,7 @@ fn open_prompt_opens_bound_page_in_prompt_panel() {
 }
 
 #[test]
-fn open_prompt_is_noop_when_page_disappeared_after_menu_opened() {
+fn sync_agent_with_prompt_is_noop_when_page_disappeared() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     set_lx_agent(&mut state, pane, "session-1");
@@ -727,13 +722,10 @@ fn open_prompt_is_noop_when_page_disappeared_after_menu_opened() {
         "Auth content",
     );
     set_override(&mut state, pane, lx_kind(), bound("Auth Flow", 7, 9));
-    open_agent_menu(&mut state, 0, (0, 0));
-    select_command(&mut state, MenuCommand::OpenPrompt);
     state.active_workspace_mut().prompt_panel.tree = PromptTree::new();
 
-    assert_eq!(activate_menu(&mut state), None);
+    assert!(!crate::app::update::sync_agent_with_prompt(&mut state, 0));
 
-    assert!(state.overlay.is_none());
     let panel = &state.prompt_owner().prompt_panel;
     assert_ne!(
         panel.editing,
