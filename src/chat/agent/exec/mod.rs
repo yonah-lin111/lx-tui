@@ -260,6 +260,7 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         mcp: mcp_prompt.as_deref(),
         model_switches: &model_switches,
         permission_switches: &permission_switches,
+        cwd_switches: &[],
         skill_blocks: &skill_blocks,
         runtime_summary: runtime_summary.as_deref(),
         supports_image_input: model.supports_image_input,

@@ -22,7 +22,7 @@ fn facts() -> EnvironmentFacts {
 #[test]
 fn agent_name_is_wired_into_the_prompt() {
     assert_eq!(AGENT_NAME, "lx");
-    assert_eq!(PROMPT_VERSION, "lx-21");
+    assert_eq!(PROMPT_VERSION, "lx-22");
     assert!(
         LX_SYSTEM_PROMPT.starts_with(&format!("You are {AGENT_NAME},")),
         "提示首行必须由 AGENT_NAME 生成：{:.60}",
@@ -73,6 +73,9 @@ fn prompt_is_lx_specific_and_tool_scoped() {
         assert!(LX_SYSTEM_PROMPT.contains(tool), "提示必须提到工具 {tool}");
     }
     assert!(LX_SYSTEM_PROMPT.contains("workspace root"));
+    assert!(LX_SYSTEM_PROMPT.contains("`change_directory`"));
+    assert!(LX_SYSTEM_PROMPT.contains("current session working directory"));
+    assert!(LX_SYSTEM_PROMPT.contains("in `workspace-write` mode, switch before modifying files"));
     assert!(!LX_SYSTEM_PROMPT.contains("Codex"));
     assert!(!LX_SYSTEM_PROMPT.contains("OpenAI"));
     assert!(!LX_SYSTEM_PROMPT.contains("Anthropic"));

@@ -475,6 +475,15 @@ fn summarize_result(result: &ToolExecutionResult) -> String {
         ToolExecutionResult::Subagent(outcome) => collab_summary(outcome),
         ToolExecutionResult::Hybrid(outcome) => outcome.summary(),
         ToolExecutionResult::CurrentTime { current_time } => current_time.clone(),
+        ToolExecutionResult::ChangeDirectory {
+            from, to, changed, ..
+        } => {
+            if *changed {
+                format!("{} -> {}", from.display(), to.display())
+            } else {
+                to.display().to_string()
+            }
+        }
         ToolExecutionResult::Mcp(details) => {
             format!("{} · {} completed", details.server, details.tool)
         }

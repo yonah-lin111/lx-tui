@@ -52,6 +52,7 @@ fn model_switch_injects_system_update_in_sequence_order_before_draft() {
         mcp: None,
         model_switches: &switches,
         permission_switches: &[],
+        cwd_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -130,6 +131,7 @@ fn trimmed_history_retains_latest_prior_model_switch_and_accounts_for_system_pro
         mcp: None,
         model_switches: &switches,
         permission_switches: &[],
+        cwd_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -190,6 +192,7 @@ fn compact_checkpoint_filters_earlier_model_switches() {
         mcp: None,
         model_switches: &switches,
         permission_switches: &[],
+        cwd_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -231,6 +234,7 @@ fn permission_switches_interleave_with_model_switches_in_sequence_order() {
         mcp: None,
         model_switches: &model_switches,
         permission_switches: &perm_switches,
+        cwd_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -299,6 +303,7 @@ fn narrow_budget_with_empty_kept_retains_only_latest_switches() {
         mcp: None,
         model_switches: &model_switches,
         permission_switches: &perm_switches,
+        cwd_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -343,6 +348,7 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
         mcp: None,
         model_switches: &[],
         permission_switches: &[],
+        cwd_switches: &[],
         skill_blocks: &skill_blocks,
         supports_image_input: true,
         runtime_summary: None,
@@ -369,6 +375,7 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
         mcp: None,
         model_switches: &[],
         permission_switches: &[],
+        cwd_switches: &[],
         skill_blocks: &skill_blocks,
         supports_image_input: true,
         runtime_summary: None,
@@ -410,6 +417,7 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
         mcp: None,
         model_switches: &[],
         permission_switches: &perm_switches,
+        cwd_switches: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -422,4 +430,152 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
     assert!(!serialized.contains(&turn_text));
     assert!(serialized.contains(&"n".repeat(1_600)));
     assert!(serialized.contains(&"p".repeat(1_600)));
+}
+
+fn cwd_switch_record(sequence: i64, to: &str, prompt: &str) -> crate::db::chat::CwdSwitchRecord {
+    crate::db::chat::CwdSwitchRecord {
+        id: format!("csw-{sequence}"),
+        sequence,
+        from_cwd: "/work".into(),
+        to_cwd: to.into(),
+        source: crate::db::chat::CwdSwitchSource::User,
+        injected_prompt: prompt.into(),
+        created_at_ms: 1_700_000_000_000,
+    }
+}
+
+#[test]
+fn cwd_switches_interleave_with_model_and_permission_switches_and_skip_empty() {
+    let messages = vec![
+        message("u0", 0, 0, "user", "complete", "turn 1"),
+        message("a0", 1, 0, "assistant", "complete", "ans 1"),
+    ];
+    let model_switches = vec![switch_record(2, "GPT-5", "Model switched at 2")];
+    let perm_switches = vec![crate::db::chat::PermissionSwitchRecord {
+        id: "psw-2".into(),
+        sequence: 2,
+        from_mode: "workspace-write".into(),
+        to_mode: "read-only".into(),
+        injected_prompt: "Permission switched at 2".into(),
+        created_at_ms: 0,
+    }];
+    let cwd_switches = vec![
+        cwd_switch_record(2, "/work/sub", "Cwd switched at 2"),
+        cwd_switch_record(3, "/work/empty", "   "),
+        cwd_switch_record(4, "/work/other", "Cwd switched at 4"),
+    ];
+    let assembly = assemble(&AssemblyInput {
+        messages: &messages,
+        draft: "next",
+        draft_attachments: &[],
+        model: &model(),
+        context_limit: None,
+        output_limit: None,
+        variant_params: None,
+        compact: None,
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &model_switches,
+        permission_switches: &perm_switches,
+        cwd_switches: &cwd_switches,
+        skill_blocks: &[],
+        supports_image_input: true,
+        runtime_summary: None,
+    });
+    assert_eq!(
+        assembly.request.items,
+        vec![
+            ModelItem::UserText("turn 1".into()),
+            ModelItem::AssistantText("ans 1".into()),
+            ModelItem::UserText("<system-update>\nModel switched at 2\n</system-update>".into()),
+            ModelItem::UserText(
+                "<system-update>\nPermission switched at 2\n</system-update>".into()
+            ),
+            ModelItem::UserText("<system-update>\nCwd switched at 2\n</system-update>".into()),
+            ModelItem::UserText("<system-update>\nCwd switched at 4\n</system-update>".into()),
+            ModelItem::UserText("next".into()),
+        ],
+        "同 sequence 下必须按 model(0) -> permission(1) -> cwd(2) 排序，且跳过空白 injected_prompt"
+    );
+}
+
+#[test]
+fn trimmed_history_retains_latest_prior_and_narrow_cwd_switch_and_counts_tokens() {
+    let base_reserve =
+        super::super::ENVELOPE_RESERVE_TOKENS + super::super::USER_SHELL_INJECTION_RESERVE_TOKENS;
+    let turn_text = "t".repeat(1_600);
+    let messages = vec![
+        message("u0", 0, 0, "user", "complete", &turn_text),
+        message("a0", 1, 0, "assistant", "complete", "ok"),
+        message("u1", 4, 1, "user", "complete", &"n".repeat(1_600)),
+        message("a1", 5, 1, "assistant", "complete", "ok"),
+    ];
+    let cwd_switches = vec![
+        cwd_switch_record(2, "/work/early", "Early cwd switch"),
+        cwd_switch_record(3, "/work/big", &"c".repeat(1_600)),
+        cwd_switch_record(6, "/work/empty", ""),
+    ];
+    let assembly = assemble(&AssemblyInput {
+        messages: &messages,
+        draft: "go",
+        draft_attachments: &[],
+        model: &model(),
+        context_limit: Some(base_reserve + 900),
+        output_limit: Some(0),
+        variant_params: None,
+        compact: None,
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[],
+        permission_switches: &[],
+        cwd_switches: &cwd_switches,
+        skill_blocks: &[],
+        supports_image_input: true,
+        runtime_summary: None,
+    });
+    assert_eq!(assembly.omitted_turns, 1);
+    let serialized = format!("{:?}", assembly.request.items);
+    assert!(!serialized.contains("Early cwd switch"));
+    assert!(serialized.contains(&"c".repeat(1_600)));
+
+    // 极窄预算裁剪掉全部历史轮时，仅保留最后一条非空切换。
+    let narrow_cwd = vec![
+        cwd_switch_record(2, "/work/first", "First cwd"),
+        cwd_switch_record(6, "/work/latest", "Latest cwd"),
+    ];
+    let narrow = assemble(&AssemblyInput {
+        messages: &messages,
+        draft: "go",
+        draft_attachments: &[],
+        model: &model(),
+        context_limit: Some(base_reserve + 200),
+        output_limit: Some(0),
+        variant_params: None,
+        compact: None,
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[],
+        permission_switches: &[],
+        cwd_switches: &narrow_cwd,
+        skill_blocks: &[],
+        supports_image_input: true,
+        runtime_summary: None,
+    });
+    assert_eq!(narrow.omitted_turns, 2);
+    assert_eq!(
+        narrow.request.items,
+        vec![
+            ModelItem::UserText("<system-update>\nLatest cwd\n</system-update>".into()),
+            ModelItem::UserText("go".into()),
+        ]
+    );
 }

@@ -237,6 +237,7 @@ pub(super) fn start_stream(
             mcp: mcp_prompt.as_deref(),
             model_switches: &model_switches,
             permission_switches: &permission_switches,
+            cwd_switches: &[],
             skill_blocks: &skill_blocks,
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,

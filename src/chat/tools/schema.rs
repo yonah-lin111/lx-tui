@@ -22,7 +22,7 @@ use crate::chat::process::{
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 19] = [
+static TOOLS: [ToolSpec; 20] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
@@ -144,6 +144,16 @@ static TOOLS: [ToolSpec; 19] = [
          Takes an empty JSON object `{}`.",
         curr_time_parameters,
     ),
+    ToolSpec::new(
+        "change_directory",
+        "Switch the active session working directory for subsequent file and command tools. \
+         After switching, relative paths in `read`, `search`, `edit`, `write`, and `exec_command` \
+         resolve against the new directory. In `workspace-write` sandbox mode, the active \
+         working directory (rather than the previous one) becomes the writable workspace root. \
+         Switching outside the startup workspace or configured writable roots may ask the user \
+         for approval.",
+        change_directory_parameters,
+    ),
     super::subagent::spawn_agent_spec(),
     super::subagent::send_input_spec(),
     super::subagent::interrupt_agent_spec(),
@@ -155,7 +165,7 @@ static TOOLS: [ToolSpec; 19] = [
     crate::chat::hybrid::schema::hybrid_agent_spec(),
 ];
 
-/// 全部可用工具规格（固定十九个：18 项原生工具 + `hybrid_agent`）。
+/// 全部可用工具规格（固定二十个：19 项原生工具 + `hybrid_agent`）。
 pub fn available_tools() -> &'static [ToolSpec] {
     &TOOLS
 }
@@ -713,6 +723,26 @@ fn curr_time_parameters() -> Value {
         "type": "object",
         "properties": {},
         "required": [],
+        "additionalProperties": false
+    })
+}
+
+/// `change_directory` 参数 schema。
+fn change_directory_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "directory": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Target working directory path (absolute, relative to current directory, or `~`)."
+            },
+            "reason": {
+                "type": "string",
+                "description": "Optional short reason for switching directories (shown if approval is required)."
+            }
+        },
+        "required": ["directory"],
         "additionalProperties": false
     })
 }

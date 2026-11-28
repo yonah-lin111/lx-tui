@@ -52,7 +52,17 @@ fn workspace_write_allows_inside_and_rejects_outside() {
     // `$HOME` 通常不在 cwd/TMPDIR//tmp 之内。
     if let Some(home) = std::env::var_os("HOME") {
         let outside = PathBuf::from(home).join("lx-sandbox-gate-outside.txt");
-        assert!(ensure_writable(&ctx, &[&outside]).is_err());
+        let failure = ensure_writable(&ctx, &[&outside]).expect_err("outside rejected");
+        assert_eq!(
+            failure.code,
+            crate::chat::tools::ToolErrorCode::SandboxDenied
+        );
+        assert!(
+            failure.message.contains("outside the writable roots")
+                && failure.message.contains("change_directory"),
+            "unexpected outside error message: {}",
+            failure.message
+        );
     }
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -258,7 +258,7 @@ fn history_blocks_reject_non_object_arguments() {
     assert!(error.contains("not a JSON object"), "{error}");
 }
 
-/// 四种 wire 形状的名称集合必须等于工具面（`Main` 18 项，`HybridMain` 19 项 = `available_tools()`）。
+/// 四种 wire 形状的名称集合必须等于工具面（`Main` 19 项，`HybridMain` 20 项 = `available_tools()`）。
 #[test]
 fn all_wire_shapes_expose_the_tool_names() {
     let expected: Vec<&str> = ToolSurface::Main.names().to_vec();
@@ -385,7 +385,7 @@ fn every_wire_shape_respects_tool_surface() {
     }
 }
 
-/// exec 轮次：工具面为 17 项主工具（无交互式 `ask`），四协议一致。
+/// exec 轮次：工具面为 18 项主工具（无交互式 `ask`），四协议一致。
 #[test]
 fn exec_turn_declares_main_tools_without_ask() {
     use crate::chat::events::RequestPurpose;
@@ -394,7 +394,7 @@ fn exec_turn_declares_main_tools_without_ask() {
         Some(ToolSurface::ExecMain)
     );
     let tools = crate::chat::tools::builtin_tools(ToolSurface::ExecMain);
-    assert_eq!(tools.len(), 17);
+    assert_eq!(tools.len(), 18);
     let names = |tools: &Value| -> Vec<String> {
         tools
             .as_array()
@@ -416,13 +416,14 @@ fn exec_turn_declares_main_tools_without_ask() {
         .map(|name| (*name).to_string())
         .collect();
     assert!(!expected.iter().any(|name| name == "ask"));
+    assert!(expected.iter().any(|name| name == "change_directory"));
     for names in [
         names(&openai_chat_tools(&tools)),
         names(&openai_responses_tools(&tools)),
         names(&anthropic_tools(&tools)),
         names(&google_tools(&tools)[0]["functionDeclarations"]),
     ] {
-        assert_eq!(names.len(), 17);
+        assert_eq!(names.len(), 18);
         assert_eq!(names, expected);
     }
 }
@@ -437,6 +438,7 @@ fn explorer_surface_has_no_mutating_tools() {
         "\"write\"",
         "\"exec_command\"",
         "\"write_stdin\"",
+        "\"change_directory\"",
     ] {
         assert!(!json.contains(forbidden), "{forbidden}");
     }

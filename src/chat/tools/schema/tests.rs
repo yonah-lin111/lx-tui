@@ -1,4 +1,4 @@
-//! Schema 测试：十九个工具名（18 原生 + `hybrid_agent`）、工具面过滤、严格对象与字段白名单。
+//! Schema 测试：二十个工具名（19 原生 + `hybrid_agent`）、工具面过滤、严格对象与字段白名单。
 
 use super::*;
 
@@ -18,6 +18,7 @@ fn tool_order_and_names_are_fixed() {
             "update_plan",
             "ask",
             "curr_time",
+            "change_directory",
             "spawn_agent",
             "send_input",
             "interrupt_agent",
@@ -47,8 +48,9 @@ fn tools_for_filters_by_surface() {
         .copied()
         .collect();
     assert_eq!(main, expected_main);
-    assert_eq!(main.len(), 18);
+    assert_eq!(main.len(), 19);
     assert!(!main.contains(&HYBRID_TOOL_NAME));
+    assert!(main.contains(&"change_directory"));
 
     let hybrid_main: Vec<&str> = tools_for(ToolSurface::HybridMain)
         .iter()
@@ -57,7 +59,7 @@ fn tools_for_filters_by_surface() {
     let mut expected_hybrid = expected_main;
     expected_hybrid.push(HYBRID_TOOL_NAME);
     assert_eq!(hybrid_main, expected_hybrid);
-    assert_eq!(hybrid_main.len(), 19);
+    assert_eq!(hybrid_main.len(), 20);
     let explorer: Vec<&str> = tools_for(ToolSurface::Explorer)
         .iter()
         .map(|s| s.name)
@@ -79,7 +81,7 @@ fn tools_for_filters_by_surface() {
             "write_stdin"
         ]
     );
-    for absent in ["ask", "update_plan", "spawn_agent"] {
+    for absent in ["ask", "update_plan", "spawn_agent", "change_directory"] {
         assert!(!executor.contains(&absent), "{absent}");
     }
 }
@@ -484,6 +486,7 @@ fn btw_tool_surface_is_read_only() {
         "list_agents",
         "cancel_agent_input",
         "web_search",
+        "change_directory",
     ] {
         assert!(
             !names.contains(&forbidden),
@@ -535,7 +538,7 @@ fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
     }];
     let snapshot = crate::mcp::McpToolSnapshot::default();
     let hybrid_decls = turn_tools_with_hybrid(ToolSurface::HybridMain, &snapshot, None, &catalog);
-    assert_eq!(hybrid_decls.len(), 19);
+    assert_eq!(hybrid_decls.len(), 20);
     let hybrid_decl = hybrid_decls
         .iter()
         .find(|decl| decl.name == HYBRID_TOOL_NAME)
@@ -547,11 +550,29 @@ fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
     );
 
     let native_decls = turn_tools_with_hybrid(ToolSurface::Main, &snapshot, None, &catalog);
-    assert_eq!(native_decls.len(), 18);
+    assert_eq!(native_decls.len(), 19);
     assert!(
         !native_decls
             .iter()
             .any(|decl| decl.name == HYBRID_TOOL_NAME),
         "Native Main surface must not expose hybrid_agent"
     );
+}
+
+#[test]
+fn change_directory_schema_is_strict_and_requires_non_empty_directory() {
+    let spec = available_tools()
+        .iter()
+        .find(|spec| spec.name == "change_directory")
+        .expect("change_directory spec");
+    assert!(!spec.description.is_empty());
+    let params = spec.parameters();
+    assert_eq!(params["type"], "object");
+    assert_eq!(params["additionalProperties"], false);
+    assert_eq!(params["required"], serde_json::json!(["directory"]));
+    let props = params["properties"].as_object().expect("properties");
+    assert_eq!(props.len(), 2);
+    assert_eq!(params["properties"]["directory"]["type"], "string");
+    assert_eq!(params["properties"]["directory"]["minLength"], 1);
+    assert_eq!(params["properties"]["reason"]["type"], "string");
 }

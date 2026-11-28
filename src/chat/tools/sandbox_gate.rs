@@ -91,7 +91,7 @@ fn outside(path: &Path) -> ToolFailure {
     ToolFailure::new(
         ToolErrorCode::SandboxDenied,
         format!(
-            "path \"{}\" is outside the writable roots of the current sandbox mode.",
+            "path \"{}\" is outside the writable roots of the current sandbox mode. Call change_directory to switch the working directory before modifying files there.",
             path.display()
         ),
     )

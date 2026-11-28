@@ -179,6 +179,7 @@ pub fn execute_with(
         | "update_plan"
         | ASK_TOOL
         | web_search::WEB_SEARCH_TOOL
+        | "change_directory"
         | crate::chat::hybrid::HYBRID_TOOL_NAME => ToolFailure::new(
             ToolErrorCode::UnknownTool,
             format!("tool '{name}' must be executed by the agent loop, not the file executor"),

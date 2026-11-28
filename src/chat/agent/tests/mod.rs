@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::*;
 
+mod cwd_switch;
 mod instructions;
 mod model_switch;
 
@@ -57,6 +58,7 @@ fn tool_surfaces_are_exact() {
             "update_plan",
             "ask",
             "curr_time",
+            "change_directory",
             "spawn_agent",
             "send_input",
             "interrupt_agent",
@@ -66,6 +68,12 @@ fn tool_surfaces_are_exact() {
             "list_agents",
             "cancel_agent_input",
         ]
+    );
+    assert_eq!(ToolSurface::HybridMain.names().len(), 20);
+    assert!(
+        ToolSurface::HybridMain
+            .names()
+            .contains(&"change_directory")
     );
     assert_eq!(
         ToolSurface::Explorer.names(),
@@ -99,6 +107,19 @@ fn tool_surfaces_are_exact() {
         ToolSurface::from_role(AgentRole::Monitor),
         ToolSurface::Monitor
     );
+    assert_eq!(ToolSurface::Btw.names(), &["read", "search", "curr_time"]);
+    for surface in [
+        ToolSurface::Explorer,
+        ToolSurface::Executor,
+        ToolSurface::ExecutorCoordinator,
+        ToolSurface::Monitor,
+        ToolSurface::Btw,
+    ] {
+        assert!(
+            !surface.names().contains(&"change_directory"),
+            "{surface:?} must not expose change_directory"
+        );
+    }
     assert_eq!(AgentRole::Explorer.tools(), ToolSurface::Explorer.names());
 }
 
@@ -124,8 +145,9 @@ fn monitor_role_is_a_leaf_at_every_depth() {
 #[test]
 fn exec_main_surface_drops_only_ask() {
     let names = ToolSurface::ExecMain.names();
-    assert_eq!(names.len(), 17);
+    assert_eq!(names.len(), 18);
     assert!(!names.contains(&"ask"));
+    assert!(names.contains(&"change_directory"));
     let expected: Vec<&str> = ToolSurface::Main
         .names()
         .iter()
