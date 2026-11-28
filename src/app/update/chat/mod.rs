@@ -198,6 +198,15 @@ pub use web::{
 };
 pub use web_report::on_web_report_finished;
 
+/// 将数据库加载的 Hook 事件投影到指定 `lx` 窗格（阶段 E1 接入 `LxHooksState`）。
+pub(crate) fn set_hook_events(
+    _state: &mut crate::app::state::AppState,
+    _pane: crate::tiling::PaneId,
+    _records: &[crate::db::chat::HookEventRecord],
+) -> bool {
+    false
+}
+
 /// 尝试发送：校验 Native 入口、非空草稿、请求空闲与有效模型后冻结快照并入队效应。
 ///
 /// 返回是否产生状态变化。DB ack 成功后才清草稿；失败保留草稿可重试。

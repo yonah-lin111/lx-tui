@@ -8,6 +8,7 @@ pub mod btw;
 mod compact;
 mod finish;
 mod fork;
+mod hooks;
 mod hybrid;
 mod model_switch;
 mod process;
@@ -32,6 +33,7 @@ pub use compact::{
     CompactKind, CompactRevert,
 };
 pub use fork::{ForkedChatSession, copy_session_images};
+pub use hooks::{HookContextRecord, HookEventInsert, HookEventRecord};
 pub use hybrid::ExternalRunRecord;
 pub use model_switch::{ModelSwitchCommit, ModelSwitchRecord};
 pub use process::{NewProcess, OutputSnapshot, ProcessFinish, ProcessRecord};
@@ -979,7 +981,8 @@ pub(crate) fn next_session_sequence(transaction: &Connection, session_id: &str) 
         SELECT sequence FROM agent_session_notice WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_compact_checkpoint WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_model_switch WHERE session_id = ?1 UNION ALL \
-        SELECT sequence FROM agent_permission_switch WHERE session_id = ?1)";
+        SELECT sequence FROM agent_permission_switch WHERE session_id = ?1 UNION ALL \
+        SELECT sequence FROM agent_hook_event WHERE session_id = ?1)";
     transaction
         .query_row(SQL, params![session_id], |row| row.get(0))
         .map_err(DbError::from)

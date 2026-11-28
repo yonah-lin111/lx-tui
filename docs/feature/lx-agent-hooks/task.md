@@ -57,7 +57,7 @@
   - 将 `SCHEMA_VERSION` 从 `41` 推进至 `42`。
   - 新增 `SCHEMA_V42_HOOK_EVENT` 与 `migrate_v42_hook_event()`（增量建表 `agent_hook_event` 与索引，推进 `user_version = 42`）。
 
-- [ ] **C2. `agent_hook_event` 持久层与 Rewind/Reload 联动（`src/db/chat/hooks.rs`、`mod.rs`、`rewind.rs`、`src/db/service/chat.rs`、`chat_load.rs`）**
+- [x] **C2. `agent_hook_event` 持久层与 Rewind/Reload 联动（`src/db/chat/hooks.rs`、`mod.rs`、`rewind.rs`、`src/db/service/chat.rs`、`chat_load.rs`）**
   - 实现 `HookEventRecord`、`insert_hook_event`、`load_hook_events`（含全量与仅可见/仅上下文查询）。
   - 将 `agent_hook_event` 并入 `next_session_sequence()`（保证与 `agent_message` / `compact` / `model_switch` / `permission_switch` / `notice` 共享单调 sequence）。
   - 在 `commit_rewind()` 同事务删除 `sequence >= target` 的 `agent_hook_event`。

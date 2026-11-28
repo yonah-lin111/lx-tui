@@ -38,6 +38,7 @@ pub struct RewindView {
     pub switches: Vec<crate::db::chat::ModelSwitchRecord>,
     pub permission_switches: Vec<crate::db::chat::PermissionSwitchRecord>,
     pub recaps: Vec<crate::db::chat::MessageRecap>,
+    pub hook_events: Vec<crate::db::chat::HookEventRecord>,
     pub revision: i64,
 }
 

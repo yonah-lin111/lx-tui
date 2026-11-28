@@ -471,6 +471,7 @@ pub fn handle_rewind_finished(
                                 other,
                                 &view.permission_switches,
                             );
+                            crate::app::update::set_hook_events(state, other, &view.hook_events);
                             if let Some((_, rules)) = &restored_sandbox {
                                 crate::app::update::set_sandbox_rules(state, other, rules);
                             }
