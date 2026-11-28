@@ -355,3 +355,214 @@ fn launch_web_report_tab_creates_focused_tab_and_preserves_right_web_tab() {
         Some(crate::ui::text::detail::LX_REPORT_OPENED_TAB)
     );
 }
+
+#[tokio::test]
+async fn web_report_effects_survive_persistence_pump_and_reach_chat_stream_pump() {
+    use crate::app::actions::LxInput;
+    use crate::app::effects::Effect;
+    use crate::app::state::{
+        AiWebSite, AppState, AssistantStepView, ChatMessageView, ChatPartView, FocusedContainer,
+        LxEntry, PaneView, RightTab,
+    };
+    use crate::app::update::{apply_lx_input, on_web_report_finished, select_right_tab, try_send};
+    use crate::chat::events::PartKind;
+    use crate::db::service::Persistence;
+    use crate::event::AppEvent;
+
+    let sample_messages = |prefix: &str| {
+        vec![
+            ChatMessageView {
+                id: format!("{prefix}-u1"),
+                sequence: 0,
+                kind: "chat".into(),
+                role: "user".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: "inspect issue".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
+                turn_context: None,
+            },
+            ChatMessageView {
+                id: format!("{prefix}-a1"),
+                sequence: 1,
+                kind: "chat".into(),
+                role: "assistant".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: "root cause found".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: Some("DeepSeek".into()),
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
+                turn_context: None,
+            },
+        ]
+    };
+
+    // 场景 A：主区 lx AI Web — 模拟真实事件循环先 persistence.pump 再 pump_chat_streams。
+    let mut state = AppState::demo();
+    state.models = crate::app::state::ModelsSnapshot::default();
+    let pane = state.active_pane_ids()[0];
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.view = PaneView::Lx;
+        target.lx.entry = LxEntry::AiWeb;
+        target.lx.ai_web_site = AiWebSite::Deepseek;
+        target.lx.chat.session_id = Some("ai-web-ds-e2e".into());
+        target.lx.chat.messages = sample_messages("main");
+        target.lx.input = "/report".into();
+    }
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .web_report
+            .is_some()
+    );
+
+    let mut persistence = Persistence::without_database();
+    let mut streams = crate::event::chat::ChatStreams::default();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    persistence.pump(&mut state);
+    crate::event::chat::pump_chat_streams(&mut state, &mut streams, &tx, &persistence);
+
+    let report_event = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        loop {
+            match rx.recv().await {
+                Some(AppEvent::AiWeb(event)) => break event,
+                Some(_) => continue,
+                None => panic!("channel closed before AiWeb::ReportFinished"),
+            }
+        }
+    })
+    .await
+    .expect("GenerateWebReport 被持久化泵吞掉或未触发 ReportFinished");
+    assert!(super::handle_event(&mut state, report_event));
+    let main_lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(main_lx.web_report.is_none(), "回投后必须解除 loading");
+    assert_eq!(
+        main_lx.toast.as_ref().map(|t| t.message.as_str()),
+        Some(crate::ui::text::LX_CHAT_NO_MODEL)
+    );
+
+    // 场景 B：右侧 Web Tab — LaunchWebReportTab 同样必须穿过 persistence.pump 到达 pump_chat_streams。
+    let mut state = AppState::demo();
+    let web_id = state.right_web_id;
+    select_right_tab(&mut state, RightTab::Web);
+    {
+        let lx = &mut state.right_web.lx;
+        lx.ai_web_site = AiWebSite::Gemini;
+        lx.chat.session_id = Some("ai-web-gm-e2e".into());
+        lx.chat.messages = sample_messages("right");
+        lx.input = "/report handoff".into();
+    }
+    assert!(try_send(&mut state, web_id));
+    apply_lx_input(&mut state, LxInput::Down); // Hybrid Agent
+    apply_lx_input(&mut state, LxInput::Enter);
+    let op_id = state
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::GenerateWebReport { operation_id, .. } => Some(operation_id.clone()),
+            _ => None,
+        })
+        .expect("GenerateWebReport");
+    state.effects.clear();
+    assert!(on_web_report_finished(
+        &mut state,
+        web_id,
+        &op_id,
+        Ok("Summary for hybrid".into()),
+    ));
+    let initial_tabs = state.active_workspace().tabs.len();
+
+    persistence.pump(&mut state);
+    crate::event::chat::pump_chat_streams(&mut state, &mut streams, &tx, &persistence);
+
+    struct HandoffCleanupGuard(Option<std::path::PathBuf>);
+    impl Drop for HandoffCleanupGuard {
+        fn drop(&mut self) {
+            if let Some(path) = self.0.take() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    assert_eq!(
+        state.active_workspace().tabs.len(),
+        initial_tabs + 1,
+        "LaunchWebReportTab 必须穿过 persistence.pump 并新开目标终端 Tab"
+    );
+    assert_eq!(state.focus(), FocusedContainer::Panes);
+    let new_pane_id = state.active_tab().layout.focus();
+    let launch = state
+        .pane_anywhere(new_pane_id)
+        .expect("new pane")
+        .pending_launch
+        .as_ref()
+        .expect("pending launch")
+        .command
+        .as_str();
+    let _cleanup = HandoffCleanupGuard(launch.split_once("--report-file ").map(|(_, file_arg)| {
+        std::path::PathBuf::from(file_arg.trim().trim_matches('\'').trim_matches('"'))
+    }));
+    assert!(launch.contains("--entry hybrid"), "{launch}");
+    assert!(launch.contains("--report-file "), "{launch}");
+    assert_eq!(state.right_web.lx.entry, LxEntry::AiWeb);
+    assert_eq!(
+        state.right_web.lx.chat.session_id.as_deref(),
+        Some("ai-web-gm-e2e")
+    );
+    assert_eq!(state.right_web.lx.chat.messages.len(), 2);
+    assert!(state.right_web.lx.input.is_empty());
+    assert!(state.right_web.lx.web_report.is_none());
+    assert_eq!(
+        state
+            .right_web
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| t.message.as_str()),
+        Some(crate::ui::text::detail::LX_REPORT_OPENED_TAB)
+    );
+}

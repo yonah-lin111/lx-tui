@@ -300,6 +300,8 @@ impl ModelPicker {
 pub struct WebReportRunning {
     pub operation_id: String,
     pub source_session_id: Option<String>,
+    /// 发起 `/report` 时所在的工作区索引：右侧 `Web` 完成交接时必须回到原工作区开标签页。
+    pub source_workspace: usize,
     pub site: AiWebSite,
     pub target_entry: super::LxEntry,
     pub started_at_ms: i64,
@@ -383,6 +385,31 @@ impl super::LxEntry {
             "automation" => Some(Self::Automation),
             "web" => Some(Self::AiWeb),
             _ => None,
+        }
+    }
+}
+
+impl crate::app::effects::Effect {
+    /// 是否属于 AI Web 效应（流、重置、`/report` 生成与跨容器交接、图片下载，
+    /// 或 AI Web 窗格/会话下的历史读写）。
+    ///
+    /// 持久化泵（`db::service::is_network_effect`）与事件层（`event::chat::web::is_ai_web_effect`）
+    /// 共用此唯一来源，避免新增 AI Web 效应时两边白名单漂移导致效应被持久化层静默丢弃。
+    pub fn is_ai_web(&self, state: &crate::app::state::AppState) -> bool {
+        use crate::app::effects::Effect;
+        match self {
+            Effect::StartAiWebStream { .. }
+            | Effect::ResetAiWebSession { .. }
+            | Effect::GenerateWebReport { .. }
+            | Effect::LaunchWebReportTab { .. }
+            | Effect::DownloadAiWebOriginalImage { .. } => true,
+            Effect::ListChatSessions { pane } => state
+                .pane_anywhere(*pane)
+                .is_some_and(|p| p.lx.entry == super::LxEntry::AiWeb),
+            Effect::LoadChatSession { session_id, .. }
+            | Effect::RenameChatSession { session_id, .. }
+            | Effect::DeleteChatSession { session_id, .. } => is_ai_web_session(session_id),
+            _ => false,
         }
     }
 }

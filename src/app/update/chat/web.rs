@@ -132,6 +132,18 @@ pub fn try_send_ai_web(
             return true;
         }
     }
+    if state
+        .pane_anywhere(pane)
+        .is_some_and(|t| t.lx.web_report.is_some())
+    {
+        super::session::show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Warning,
+            text::detail::LX_WEB_REPORT_RUNNING,
+        );
+        return true;
+    }
     let reference_root = state
         .web_reference_root_for_pane(pane)
         .unwrap_or_else(|| std::path::PathBuf::from("."));
@@ -204,7 +216,6 @@ pub fn try_send_ai_web(
         .map_or(0, |m| m.turn_index.saturating_add(1));
     let assistant_id = format!("{session_id}-a-{generation}");
     let now_ms = crate::db::now_ms();
-    target.lx.web_report = None;
     target.lx.ai_web_site_focus = false;
     target.lx.chat.messages.push(ChatMessageView {
         sequence: base_seq + 1,
@@ -589,6 +600,12 @@ pub fn on_ai_web_session_bound(
     }
     let mut changed = target.lx.chat.session_id.as_deref() != Some(session_id.as_str());
     target.lx.chat.session_id = Some(session_id.clone());
+    if let Some(report) = target.lx.web_report.as_mut()
+        && report.source_session_id.as_deref() == Some(from_session_id)
+    {
+        report.source_session_id = Some(session_id.clone());
+        changed = true;
+    }
     for orig in target.lx.chat.image_originals.values_mut() {
         if orig.session_id == from_session_id {
             orig.session_id.clone_from(&session_id);
