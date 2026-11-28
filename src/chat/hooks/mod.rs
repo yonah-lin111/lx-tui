@@ -1,9 +1,13 @@
 //! Agent 运行时 Hook 引擎：配置匹配、协议编解码、四种执行器与并发调度。
 
 pub mod matcher;
+pub mod output_parser;
+pub mod output_spill;
+pub mod protocol;
 pub mod types;
 
 pub use matcher::{HookMatcher, tool_matcher_candidates};
+pub use output_spill::HookOutputSpiller;
 pub use types::{
     AsyncHookCompletion, HookContextCommon, HookContextPayload, HookDispatchRequest,
     HookDispatchResponse, HookExecutionMode, HookHandlerType, HookOutputEntry, HookOutputEntryKind,

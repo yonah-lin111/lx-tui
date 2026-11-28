@@ -34,7 +34,7 @@
   - 定义 `HooksEngine`、`HookRunSummary`、`HookRunStatus`、`HookOutputEntry`、`HookOutputEntryKind`、`HookHandlerType`、`HookExecutionMode`、`HookScope`、`HookContextPayload`、`AsyncHookCompletion`。
   - 实现 `HookMatcher`（`All`/`Exact`/`Regex`）与 `tool_matcher_candidates()`（lx 真实工具名 + Claude/Codex 别名 `Bash`/`Edit`/`Write`/`Read`/`Grep`/`WebSearch`/`Agent`/`TodoWrite`）。
 
-- [ ] **B2. 14 事件输入/输出协议、解析器与超长输出落盘（`protocol.rs`、`output_parser.rs`、`output_spill.rs`）**
+- [x] **B2. 14 事件输入/输出协议、解析器与超长输出落盘（`protocol.rs`、`output_parser.rs`、`output_spill.rs`）**
   - 定义全部 14 事件的 `#[serde(deny_unknown_fields)]` stdin 输入结构与 stdout 输出 wire 结构（camelCase）。
   - 实现退出码语义（`0` / `2` / 其它非零 / 无退出码）、JSON 严格校验（`looks_like_json` 解析失败记 `Failed`）、纯文本回退（`SessionStart`/`SubagentStart`/`UserPromptSubmit` 当 `additionalContext`，`Interrupt` 非 JSON 报错）。
   - 实现 `spill_if_needed()`（按 `additionalContextLimit` 阈值写 `<temp_dir>/lx-hook-outputs/<session_id>/<id>.txt` 并返回 head/tail 截断预览 + 文件路径）。
