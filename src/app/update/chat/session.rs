@@ -345,7 +345,7 @@ pub fn on_session_loaded_full(
     selection: Option<ModelSelection>,
 ) -> bool {
     let models = state.models.clone();
-    let project_root = state.project_root_for_pane(pane);
+    let project_root = state.chat_project_root_for_pane(pane);
     let session_changed = state
         .pane_anywhere(pane)
         .is_some_and(|target| target.lx.chat.session_id.as_deref() != Some(session_id));

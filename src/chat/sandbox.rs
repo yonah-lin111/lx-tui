@@ -36,6 +36,8 @@ pub enum SandboxApprovalKind {
     Retry,
     /// 规则文件命中的 `prompt`（C 批 §18.3）。
     Rule,
+    /// 模型请求将工作目录切换到外部目录（D3）。
+    ChangeDirectory,
 }
 
 impl SandboxApprovalKind {
@@ -45,6 +47,7 @@ impl SandboxApprovalKind {
             Self::Escalation => "escalation",
             Self::Retry => "retry",
             Self::Rule => "rule",
+            Self::ChangeDirectory => "change_directory",
         }
     }
 }
@@ -56,7 +59,9 @@ pub struct SandboxApprovalRequest {
     pub kind: SandboxApprovalKind,
     /// 命令原文（已截断）。
     pub command: String,
-    /// 实际工作目录。
+    /// 切换前工作目录（仅 `ChangeDirectory` 填充，`cwd` 放目标目录）。
+    pub from_cwd: Option<String>,
+    /// 实际工作目录（`ChangeDirectory` 时为目标目录）。
     pub cwd: String,
     /// 模型给出的理由或规则 justification（不回过模型）。
     pub justification: String,
@@ -76,6 +81,7 @@ impl SandboxApprovalRequest {
         match self.kind {
             SandboxApprovalKind::Escalation => self.prefix_rule.is_some(),
             SandboxApprovalKind::Retry | SandboxApprovalKind::Rule => true,
+            SandboxApprovalKind::ChangeDirectory => false,
         }
     }
 }

@@ -320,6 +320,7 @@ fn advance_lx_loading_pauses_on_main_approval_only_and_not_external_ask() {
             SandboxApprovalRequest {
                 kind: SandboxApprovalKind::Retry,
                 command: "cargo test".into(),
+                from_cwd: None,
                 cwd: "/tmp".into(),
                 prefix_rule: None,
                 additional: None,

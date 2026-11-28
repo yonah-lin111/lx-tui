@@ -233,6 +233,19 @@ impl ApprovalState {
                     action: ApprovalAction::Decision(SandboxApprovalDecision::Denied),
                 });
             }
+            SandboxApprovalKind::ChangeDirectory => {
+                out.push(ApprovalOption {
+                    label: text::LX_APPROVAL_OPT_APPROVE_MOVE.into(),
+                    preview: text::LX_APPROVAL_OPT_SESSION_PREVIEW.to_string(),
+                    action: ApprovalAction::Decision(SandboxApprovalDecision::Once),
+                });
+                out.push(allow_all_option());
+                out.push(ApprovalOption {
+                    label: text::LX_APPROVAL_OPT_DENY.into(),
+                    preview: String::new(),
+                    action: ApprovalAction::Decision(SandboxApprovalDecision::Denied),
+                });
+            }
         }
         out
     }

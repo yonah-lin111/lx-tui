@@ -765,10 +765,17 @@ impl Lx {
         }
     }
 
-    /// 当前编辑器上下文允许的灰色参数提示（`/report ` 仅在 AI Web 主输入框或详情 composer 生效）。
+    /// 当前编辑器上下文允许的灰色参数提示（`/report ` 仅在 AI Web 主输入框或详情 composer 生效；
+    /// `/cd ` 仅在 Native / Hybrid 主输入框生效）。
     pub fn active_argument_hint(&self) -> Option<&'static str> {
         let allow_report = self.entry == LxEntry::AiWeb || self.no_shell;
-        slash::active_argument_hint_for(&self.input, allow_report)
+        let hint = slash::active_argument_hint_for(&self.input, allow_report)?;
+        if hint == crate::ui::text::LX_CD_ARG_HINT
+            && (self.plain || self.no_shell || !self.entry.uses_local_chat())
+        {
+            return None;
+        }
+        Some(hint)
     }
 
     /// 滚轮滚动输入框视口（正数向下）；返回视口是否移动。

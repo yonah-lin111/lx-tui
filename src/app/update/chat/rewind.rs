@@ -764,7 +764,7 @@ pub fn on_session_reloaded(
     revision: i64,
 ) -> bool {
     let models = state.models.clone();
-    let project_root = state.project_root_for_pane(pane);
+    let project_root = state.chat_project_root_for_pane(pane);
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };

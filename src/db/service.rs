@@ -653,8 +653,9 @@ impl Persistence {
             | Effect::DeleteRecap(_)
             | Effect::GenerateSessionTitle { .. }
             | Effect::GenerateRecap { .. }
-            | Effect::GeneratePromptBlockTitle { .. } => {
-                tracing::warn!("rewind/compact/title effect reached persistence pump");
+            | Effect::GeneratePromptBlockTitle { .. }
+            | Effect::ChangeSessionCwd { .. } => {
+                tracing::warn!("rewind/compact/title/cwd effect reached persistence pump");
                 false
             }
             Effect::BeginUserShell { .. }
@@ -774,6 +775,7 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::RefreshMcpCatalog { .. }
             | Effect::RestartMcpServer { .. }
             | Effect::RestartPanePty { .. }
+            | Effect::ChangeSessionCwd { .. }
     )
 }
 

@@ -237,12 +237,14 @@ pub(crate) fn next_pane_sequence(lx: &crate::app::state::Lx) -> i64 {
         .iter()
         .map(|s| s.sequence)
         .max();
+    let max_cwd_switch = lx.cwd_switch.switches.iter().map(|s| s.sequence).max();
     [
         max_msg,
         max_notice,
         max_compact,
         max_switch,
         max_perm_switch,
+        max_cwd_switch,
     ]
     .into_iter()
     .flatten()

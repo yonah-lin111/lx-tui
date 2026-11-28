@@ -232,6 +232,15 @@ pub enum Effect {
         mode: Option<crate::config::sandbox::SandboxMode>,
         switch_commit: Option<crate::db::chat::PermissionSwitchCommit>,
     },
+    /// 手动 `/cd` 切换会话工作目录（由事件层在后台解析目录并同步落库/状态/Toast）。
+    ChangeSessionCwd {
+        pane: crate::tiling::PaneId,
+        session_id: Option<String>,
+        workspace: Option<PathBuf>,
+        startup_cwd: Option<PathBuf>,
+        current_cwd: PathBuf,
+        raw_path: String,
+    },
     /// 提交一次沙箱审批裁决；事件层据此唤醒 agent loop。
     AnswerApproval {
         key: crate::app::state::lx::RequestKey,

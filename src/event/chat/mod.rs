@@ -398,6 +398,29 @@ pub enum ChatNetEvent {
     },
 }
 
+fn is_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effect) -> bool {
+    web::is_ai_web_effect(state, effect)
+        || (handle_openclaw && openclaw::is_openclaw_effect(effect))
+        || matches!(
+            effect,
+            Effect::StartChatStream { .. }
+                | Effect::CancelChatStream { .. }
+                | Effect::AnswerAsk { .. }
+                | Effect::AnswerApproval { .. }
+                | Effect::AnswerExternalApproval { .. }
+                | Effect::AnswerExternalUrl { .. }
+                | Effect::CancelExternalAsk { .. }
+                | Effect::Btw(_)
+                | Effect::OpenOpenClawSettings
+                | Effect::LoadExternalAgents { .. }
+                | Effect::StopExternalAgents { .. }
+                | Effect::CancelExternalAgents { .. }
+                | Effect::SetExternalAgentModel { .. }
+                | Effect::SetExternalDefaultModel { .. }
+                | Effect::ChangeSessionCwd { .. }
+        )
+}
+
 /// 取走网络效应并启动后台 agent turn 任务；返回是否有变化。
 ///
 /// `sender` 把结果投回唯一事件循环；本函数只做装配、取消与 spawn。
@@ -419,27 +442,7 @@ pub fn pump_chat_streams(
     let effects: Vec<Effect> = state
         .effects
         .iter()
-        .filter(|effect| {
-            web::is_ai_web_effect(state, effect)
-                || (handle_openclaw && openclaw::is_openclaw_effect(effect))
-                || matches!(
-                    effect,
-                    Effect::StartChatStream { .. }
-                        | Effect::CancelChatStream { .. }
-                        | Effect::AnswerAsk { .. }
-                        | Effect::AnswerApproval { .. }
-                        | Effect::AnswerExternalApproval { .. }
-                        | Effect::AnswerExternalUrl { .. }
-                        | Effect::CancelExternalAsk { .. }
-                        | Effect::Btw(_)
-                        | Effect::OpenOpenClawSettings
-                        | Effect::LoadExternalAgents { .. }
-                        | Effect::StopExternalAgents { .. }
-                        | Effect::CancelExternalAgents { .. }
-                        | Effect::SetExternalAgentModel { .. }
-                        | Effect::SetExternalDefaultModel { .. }
-                )
-        })
+        .filter(|effect| is_stream_effect(state, handle_openclaw, effect))
         .cloned()
         .collect();
     if effects.is_empty() {
@@ -449,28 +452,7 @@ pub fn pump_chat_streams(
     let taken: Vec<Effect> = std::mem::take(&mut state.effects);
     state.effects = taken
         .into_iter()
-        .filter(|effect| {
-            let consumed = web::is_ai_web_effect(state, effect)
-                || (handle_openclaw && openclaw::is_openclaw_effect(effect))
-                || matches!(
-                    effect,
-                    Effect::StartChatStream { .. }
-                        | Effect::CancelChatStream { .. }
-                        | Effect::AnswerAsk { .. }
-                        | Effect::AnswerApproval { .. }
-                        | Effect::AnswerExternalApproval { .. }
-                        | Effect::AnswerExternalUrl { .. }
-                        | Effect::CancelExternalAsk { .. }
-                        | Effect::Btw(_)
-                        | Effect::OpenOpenClawSettings
-                        | Effect::LoadExternalAgents { .. }
-                        | Effect::StopExternalAgents { .. }
-                        | Effect::CancelExternalAgents { .. }
-                        | Effect::SetExternalAgentModel { .. }
-                        | Effect::SetExternalDefaultModel { .. }
-                );
-            !consumed
-        })
+        .filter(|effect| !is_stream_effect(state, handle_openclaw, effect))
         .collect();
     for effect in effects {
         match effect {
@@ -601,6 +583,9 @@ pub fn pump_chat_streams(
                     state,
                     streams.settings_url.as_deref(),
                 );
+            }
+            Effect::ChangeSessionCwd { .. } => {
+                // T5.1 将在此接入 `cwd_switch::handle_manual_cd`。
             }
             other if openclaw::is_openclaw_effect(&other) => {
                 if let Some(bridge) = streams.openclaw.as_ref() {

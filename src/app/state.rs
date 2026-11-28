@@ -809,6 +809,19 @@ impl AppState {
         Some(root)
     }
 
+    /// lx 聊天视图用于工具卡片相对路径收短的基准目录：
+    /// 处于 `PaneView::Lx` 且会话已切换 `active_cwd` 时采用 `session_cwd_for_pane`，
+    /// 否则沿用启动项目根 `project_root_for_pane`。
+    pub fn chat_project_root_for_pane(&self, id: PaneId) -> Option<PathBuf> {
+        if let Some(pane) = self.pane_anywhere(id)
+            && pane.view == PaneView::Lx
+            && pane.lx.cwd_switch.active_cwd.is_some()
+        {
+            return self.session_cwd_for_pane(id);
+        }
+        self.project_root_for_pane(id)
+    }
+
     /// 指定窗格上的选区。
     pub fn selection_for(&self, pane: PaneId) -> Option<&Selection> {
         self.selection

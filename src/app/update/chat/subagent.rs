@@ -35,7 +35,7 @@ fn pane_of_session(state: &AppState, child_session: &str) -> Option<PaneId> {
 /// 孙 agent 的 `parent_session_id` 指向 depth-1 run 的子会话，而不是根窗格的
 /// `chat.session_id`；窗格持有该父 run 时同样视为同一棵会话树。
 pub fn on_subagent_started(state: &mut AppState, pane: PaneId, mut run: SubagentRun) -> bool {
-    let project_root = state.project_root_for_pane(pane);
+    let project_root = state.chat_project_root_for_pane(pane);
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -150,7 +150,7 @@ pub fn on_subagent_delta(state: &mut AppState, child_session: &str, deltas: &[Ch
     let Some(pane) = pane_of_session(state, child_session) else {
         return false;
     };
-    let project_root = state.project_root_for_pane(pane);
+    let project_root = state.chat_project_root_for_pane(pane);
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -269,7 +269,7 @@ pub fn on_subagent_tool_settled(
     let Some(pane) = pane_of_session(state, child_session) else {
         return false;
     };
-    let project_root = state.project_root_for_pane(pane);
+    let project_root = state.chat_project_root_for_pane(pane);
     let Some(run) = state
         .pane_mut_anywhere(pane)
         .and_then(|target| target.lx.agents.by_session_mut(child_session))
@@ -432,7 +432,7 @@ pub fn on_subagent_loaded(
     messages: &[ChatMessage],
 ) -> bool {
     let models = state.models.clone();
-    let project_root = state.project_root_for_pane(pane);
+    let project_root = state.chat_project_root_for_pane(pane);
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };

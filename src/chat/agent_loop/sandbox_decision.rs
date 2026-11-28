@@ -159,6 +159,7 @@ where
         let approval = SandboxApprovalRequest {
             kind: SandboxApprovalKind::Escalation,
             command: request.args.cmd.clone(),
+            from_cwd: None,
             cwd: cwd.display().to_string(),
             justification: escalation.justification.clone(),
             prefix_rule: escalation.prefix_rule.clone(),
@@ -224,6 +225,7 @@ where
         let approval = SandboxApprovalRequest {
             kind: SandboxApprovalKind::Rule,
             command: request.args.cmd.clone(),
+            from_cwd: None,
             cwd: cwd.display().to_string(),
             justification: evaluation.justification.unwrap_or_default(),
             prefix_rule: Some(evaluation.matched_prefix.clone()),
@@ -336,6 +338,7 @@ where
     let request = crate::chat::sandbox::SandboxApprovalRequest {
         kind: crate::chat::sandbox::SandboxApprovalKind::Retry,
         command: process.command.clone(),
+        from_cwd: None,
         cwd: process.cwd.clone(),
         justification: String::new(),
         prefix_rule: None,

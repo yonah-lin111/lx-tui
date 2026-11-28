@@ -80,7 +80,7 @@ pub fn active_argument_hint_for(input: &str, allow_report: bool) -> Option<&'sta
     }
     let trimmed = input.trim_start_matches([' ', '\t']);
     let line = trimmed.strip_prefix('/')?;
-    for command in [SlashCommand::Rename, SlashCommand::Btw] {
+    for command in [SlashCommand::Rename, SlashCommand::Btw, SlashCommand::Cd] {
         let matched = std::iter::once(command.name())
             .chain(command.aliases().iter().copied())
             .any(|keyword| {
@@ -122,6 +122,26 @@ pub fn parse_rename_command(input: &str) -> Option<&str> {
     let line = trimmed.strip_prefix('/')?;
     for keyword in std::iter::once(SlashCommand::Rename.name())
         .chain(SlashCommand::Rename.aliases().iter().copied())
+    {
+        if let Some(rest) = line.strip_prefix(keyword)
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
+            return Some(rest.trim());
+        }
+    }
+    None
+}
+
+/// 解析单行 `/cd`（或别名 `/dir`、`/cwd`）命令输入；
+/// 若匹配，返回命令后的参数切片（已去除首尾空白，可能为空串 `""`）。
+pub fn parse_cd_command(input: &str) -> Option<&str> {
+    let trimmed = input.trim_start_matches([' ', '\t']);
+    if trimmed.contains('\n') || trimmed.contains('\r') {
+        return None;
+    }
+    let line = trimmed.strip_prefix('/')?;
+    for keyword in
+        std::iter::once(SlashCommand::Cd.name()).chain(SlashCommand::Cd.aliases().iter().copied())
     {
         if let Some(rest) = line.strip_prefix(keyword)
             && (rest.is_empty() || rest.starts_with(char::is_whitespace))

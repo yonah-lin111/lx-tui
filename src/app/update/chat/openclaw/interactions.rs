@@ -65,6 +65,7 @@ pub(super) fn on_approval_requested(
         SandboxApprovalRequest {
             kind: SandboxApprovalKind::Rule,
             command: req.command,
+            from_cwd: None,
             cwd: req.cwd.unwrap_or_default(),
             justification: req.reason.unwrap_or_default(),
             prefix_rule: None,

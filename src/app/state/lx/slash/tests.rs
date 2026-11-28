@@ -698,3 +698,98 @@ fn web_slash_commands_include_report_and_local_entries_exclude_it() {
     assert_eq!(parse_report_command("/reported"), None);
     assert_eq!(parse_report_command("hello /report"), None);
 }
+
+#[test]
+fn cd_command_is_registered_with_aliases_hint_and_entry_visibility() {
+    use crate::app::state::{Lx, LxEntry};
+
+    assert_eq!(SlashCommand::Cd.name(), "cd");
+    assert_eq!(SlashCommand::Cd.text(), "/cd");
+    assert_eq!(SlashCommand::Cd.aliases(), &["dir", "cwd"]);
+    assert_eq!(
+        SlashCommand::Cd.description(),
+        crate::ui::text::LX_CD_COMMAND_DESC
+    );
+    assert_eq!(SlashCommand::Cd.echo_prefix(), Some("/cd "));
+    assert_eq!(
+        SlashCommand::Cd.argument_hint(),
+        Some(crate::ui::text::LX_CD_ARG_HINT)
+    );
+    assert!(SlashCommand::ALL.contains(&SlashCommand::Cd));
+
+    assert_eq!(
+        SlashPanel::commands_matching("/cd").first(),
+        Some(&SlashCommand::Cd)
+    );
+    assert_eq!(
+        SlashPanel::commands_matching("/dir").first(),
+        Some(&SlashCommand::Cd)
+    );
+    assert_eq!(
+        SlashPanel::commands_matching("/cwd").first(),
+        Some(&SlashCommand::Cd)
+    );
+
+    for entry in [LxEntry::Native, LxEntry::Hybrid] {
+        let items = SlashPanel::command_entries_for(entry, "");
+        assert!(
+            items.contains(&SlashEntry::Command(SlashCommand::Cd)),
+            "{entry:?} 应露出 /cd"
+        );
+    }
+    for entry in [LxEntry::AiWeb, LxEntry::Automation] {
+        let items = SlashPanel::command_entries_for(entry, "");
+        assert!(
+            !items.contains(&SlashEntry::Command(SlashCommand::Cd)),
+            "{entry:?} 不得露出 /cd"
+        );
+    }
+
+    assert_eq!(
+        active_argument_hint("/cd "),
+        Some(crate::ui::text::LX_CD_ARG_HINT)
+    );
+    assert_eq!(
+        active_argument_hint("/cd   "),
+        Some(crate::ui::text::LX_CD_ARG_HINT)
+    );
+    assert_eq!(
+        active_argument_hint("/dir "),
+        Some(crate::ui::text::LX_CD_ARG_HINT)
+    );
+    assert_eq!(
+        active_argument_hint("/cwd "),
+        Some(crate::ui::text::LX_CD_ARG_HINT)
+    );
+    assert_eq!(active_argument_hint("/cd"), None);
+    assert_eq!(active_argument_hint("/cd ../other"), None);
+    assert_eq!(active_argument_hint("/cd \nline2"), None);
+
+    assert_eq!(parse_cd_command("/cd"), Some(""));
+    assert_eq!(parse_cd_command("/cd   "), Some(""));
+    assert_eq!(parse_cd_command("/cd ../other"), Some("../other"));
+    assert_eq!(parse_cd_command("  /dir /tmp/demo  "), Some("/tmp/demo"));
+    assert_eq!(parse_cd_command("/cwd ~/work"), Some("~/work"));
+    assert_eq!(parse_cd_command("/cd\nsecond"), None);
+    assert_eq!(parse_cd_command("/cdrom"), None);
+
+    let mut native_lx = Lx::new();
+    native_lx.input = "/cd ".into();
+    assert_eq!(
+        native_lx.active_argument_hint(),
+        Some(crate::ui::text::LX_CD_ARG_HINT)
+    );
+    for entry in [LxEntry::AiWeb, LxEntry::Automation] {
+        let mut lx = Lx::new();
+        lx.entry = entry;
+        lx.input = "/cd ".into();
+        assert_eq!(
+            lx.active_argument_hint(),
+            None,
+            "{entry:?} 不应渲染 /cd 参数提示"
+        );
+    }
+    let mut composer = Lx::composer();
+    composer.input = "/cd ".into();
+    assert_eq!(composer.active_argument_hint(), None);
+}

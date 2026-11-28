@@ -35,7 +35,7 @@ pub fn settle_tool_detail(
         Some(crate::app::state::ToolDetailView::Subagent(_))
     );
     let is_hybrid = matches!(&detail, Some(crate::app::state::ToolDetailView::Hybrid(_)));
-    let project_root = state.project_root_for_pane(key.pane);
+    let project_root = state.chat_project_root_for_pane(key.pane);
     let changed = {
         let Some(target) = state.pane_mut_anywhere(key.pane) else {
             return false;

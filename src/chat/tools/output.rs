@@ -169,6 +169,7 @@ fn format_process(result: &crate::chat::process::ProcessResult) -> String {
                     text.push_str("sandbox rule approved once.\n");
                 }
             }
+            SandboxApprovalKind::ChangeDirectory => {}
         }
     }
     match &result.state {
