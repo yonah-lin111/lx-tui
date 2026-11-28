@@ -149,13 +149,13 @@
 
 ## T8. 补充完整单元测试与回归测试
 
-- [ ] `src/app/state/tests.rs`（`right_web` 隔离与派生谓词测试）
-- [ ] `src/ui/right_panel/tests.rs` & `src/ui/right_panel/web/tests.rs`（3 Tab 渲染、窄屏丢弃、底边框与 `[pin]` 隐藏、Web 欢迎页渲染与光标）
-- [ ] `src/ui/main_content/lx/tests.rs`（`web_only` 布局、`LX Web` 字标、窄屏隐藏、命中）
-- [ ] `src/app/update/chat/web/tests.rs` & `web_report/tests.rs`（`/exit` 屏蔽、首页直切、`/report` 跨容器交接与保活）
-- [ ] `src/input/tests.rs`（`FocusedContainer::Web` 路由）
-- [ ] `src/cli/tests/args_and_help_tests.rs`（`lx chat --entry --report-file`）
-- [ ] `src/event/tests/`（点击 Web Tab/站点、按键不写 PTY、滚轮/选区复制、`/resume` 编辑弹窗保活）
+- [x] `src/app/state/tests.rs`（`right_web` 隔离与派生谓词测试）
+- [x] `src/ui/right_panel/tests.rs` & `src/ui/right_panel/web/tests.rs`（3 Tab 渲染、窄屏丢弃、底边框与 `[pin]` 隐藏、Web 欢迎页渲染与光标）
+- [x] `src/ui/main_content/lx/tests.rs`（`web_only` 布局、`LX Web` 字标、窄屏隐藏、命中）
+- [x] `src/app/update/chat/web/tests.rs` & `web_report/tests.rs`（`/exit` 屏蔽、首页直切、`/report` 跨容器交接与保活）
+- [x] `src/input/tests.rs`（`FocusedContainer::Web` 路由）
+- [x] `src/cli/tests/args_and_help_tests.rs`（`lx chat --entry --report-file`）
+- [x] `src/event/tests/`（点击 Web Tab/站点、按键不写 PTY、滚轮/选区复制、`/resume` 编辑弹窗保活）
 
 ---
 

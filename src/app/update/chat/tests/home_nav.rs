@@ -235,8 +235,22 @@ fn right_web_home_nav_cycles_sites_directly_and_blocks_exit() {
     set_lx_entry(&mut state, web_id, LxEntry::Native);
     assert_eq!(state.right_web.lx.entry, LxEntry::AiWeb);
 
-    // 禁止 /exit 退出应用
+    // 禁止 /exit 退出应用（面板采纳与手敲 /exit 回车均被拒绝）
     assert!(apply_slash_command(&mut state, web_id, SlashCommand::Exit));
     assert!(!state.should_quit);
     assert!(state.right_web.lx.toast.is_some());
+
+    state.right_web.lx.toast = None;
+    state.right_web.lx.input = "/exit".into();
+    assert!(crate::app::update::try_send(&mut state, web_id));
+    assert!(!state.should_quit);
+    assert_eq!(
+        state
+            .right_web
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| t.message.as_str()),
+        Some(crate::ui::text::LX_WEB_ALLOWED_CMDS)
+    );
 }

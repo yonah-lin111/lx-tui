@@ -344,3 +344,87 @@ fn right_web_wheel_drag_selection_copy_and_toast_work_inside_right_panel() {
     );
     assert!(cache.has_pane(state.right_web_id));
 }
+
+#[test]
+fn right_web_tracks_mention_root_across_workspaces_and_handles_compact_and_left_swap() {
+    let mut config = desktop_config();
+    config.narrow_width = 120;
+    let mut state = AppState::demo();
+    let ws1 = std::env::temp_dir().join("lx-web-mention-ws1");
+    let ws2 = std::env::temp_dir().join("lx-web-mention-ws2");
+    let _ = std::fs::create_dir_all(&ws1);
+    let _ = std::fs::create_dir_all(&ws2);
+    state.workspaces[0].cwd = Some(ws1.clone());
+    state
+        .workspaces
+        .push(crate::app::state::Workspace::single_terminal(
+            "ws2".into(),
+            Some(ws2.clone()),
+        ));
+    update::select_right_tab(&mut state, RightTab::Web);
+    assert!(update::sync_all_lx_mention_roots(&mut state));
+    assert_eq!(
+        state.right_web.lx.mention().root(),
+        Some(ws1.as_path()),
+        "初始跟随工作区 0 的 cwd"
+    );
+
+    // 切换工作区后再次同步，right_web 的 @ 扫描根必须自动切换到工作区 1
+    state.active_workspace = 1;
+    assert!(update::sync_all_lx_mention_roots(&mut state));
+    assert_eq!(state.right_web.lx.mention().root(), Some(ws2.as_path()));
+
+    // 输入 `@` 后，`take_lx_mention_scan_requests` 必须为 right_web_id 发起扫描
+    state.right_web.lx.insert_char('@');
+    let reqs = update::take_lx_mention_scan_requests(&mut state);
+    assert!(
+        reqs.iter()
+            .any(|(pane, _, _, root)| *pane == state.right_web_id && root == &ws2),
+        "expected mention scan request for right_web_id: {reqs:?}"
+    );
+
+    // 紧凑模式下切到 Web tab，全屏右栏可用滚轮且不崩
+    let compact_geo = geometry(&state, &config, Rect::new(0, 0, 100, 24));
+    assert!(compact_geo.view.compact);
+    state.right_web.lx.input = (0..12)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+    let web_inner = crate::tiling::pane_inner_rect(compact_geo.view.right_panel);
+    handle_terminal_event(
+        mouse(MouseEventKind::ScrollUp, web_inner.x + 2, web_inner.y + 2),
+        &mut state,
+        &mut sessions,
+        &compact_geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+
+    // 交换到左侧 (`prompt_left = true`) 后点击 Web 内容区仍可正常聚焦 Web
+    config.narrow_width = 60;
+    state.prompt_left = true;
+    state.set_focus(FocusedContainer::Panes);
+    let swapped_geo = geometry(&state, &config, Rect::new(0, 0, 140, 30));
+    let swapped_inner = crate::tiling::pane_inner_rect(swapped_geo.view.right_panel);
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            swapped_inner.x + 2,
+            swapped_inner.y + 2,
+        ),
+        &mut state,
+        &mut sessions,
+        &swapped_geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(state.focus(), FocusedContainer::Web);
+
+    let _ = std::fs::remove_dir_all(&ws1);
+    let _ = std::fs::remove_dir_all(&ws2);
+}
