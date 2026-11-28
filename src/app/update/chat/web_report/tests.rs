@@ -817,7 +817,11 @@ fn main_web_report_skips_entry_switch_when_pane_is_plain() {
         Ok("Summary".into()),
     ));
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
-    assert_eq!(lx.entry, LxEntry::AiWeb, "不可写入芯片时不得清空原 Web 对话");
+    assert_eq!(
+        lx.entry,
+        LxEntry::AiWeb,
+        "不可写入芯片时不得清空原 Web 对话"
+    );
     assert_eq!(lx.chat.messages.len(), 2);
     assert_eq!(
         lx.toast.as_ref().map(|t| t.message.as_str()),
