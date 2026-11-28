@@ -246,6 +246,13 @@ pub(super) fn tool_signature(
             hash.write_str(view.report.as_deref().unwrap_or(""));
             hash.write_str(view.error.as_deref().unwrap_or(""));
         }
+        Some(ToolDetailView::Cwd(view)) => {
+            hash.write_u8(13);
+            hash.write_str(&view.from);
+            hash.write_str(&view.to);
+            hash.write_u8(u8::from(view.changed));
+            hash.write_str(view.reason.as_deref().unwrap_or(""));
+        }
         Some(ToolDetailView::File(view)) => {
             hash.write_u8(4);
             hash.write_usize(view.files.len());

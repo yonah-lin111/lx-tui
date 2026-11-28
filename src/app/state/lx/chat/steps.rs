@@ -629,7 +629,8 @@ impl ToolCallView {
             | super::tool_view::ToolDetailView::External(_)
             | super::tool_view::ToolDetailView::Search(_)
             | super::tool_view::ToolDetailView::Mcp(_)
-            | super::tool_view::ToolDetailView::WebSearch(_) => None,
+            | super::tool_view::ToolDetailView::WebSearch(_)
+            | super::tool_view::ToolDetailView::Cwd(_) => None,
         }
     }
 
@@ -687,7 +688,8 @@ impl ToolCallView {
     /// 非当前项目下的路径保持完整路径（参考 codex `display_path_for`）。
     pub fn relativize_paths(&mut self, project_root: &std::path::Path) -> bool {
         let mut changed = false;
-        if let Some(summary) = self.summary.as_deref_mut()
+        if self.name != "change_directory"
+            && let Some(summary) = self.summary.as_deref_mut()
             && let Some(path) = summary.path.as_mut()
         {
             let next = relativize_project_path(path, project_root);

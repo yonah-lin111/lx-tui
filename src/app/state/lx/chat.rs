@@ -40,9 +40,9 @@ pub use steps::{
     relativize_project_path,
 };
 pub use tool_view::{
-    AskAnsweredView, AskDetailView, CommandView, ExternalToolDetailView, HybridToolDetailView,
-    InteractionAction, McpDetailView, McpImageView, PlanSnapshotView, PlanStepView,
-    ProcessInteractionView, ProcessStateView, SearchDetailView, SearchMatchView,
+    AskAnsweredView, AskDetailView, CommandView, CwdToolDetailView, ExternalToolDetailView,
+    HybridToolDetailView, InteractionAction, McpDetailView, McpImageView, PlanSnapshotView,
+    PlanStepView, ProcessInteractionView, ProcessStateView, SearchDetailView, SearchMatchView,
     SubagentDetailView, ToolDetailView, WebSearchDetailView,
 };
 

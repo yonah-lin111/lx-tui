@@ -180,6 +180,11 @@ fn contiguous_cwd_group(lx: &Lx, switch_id: &str) -> Vec<String> {
     for switch in &lx.permission_switch.switches {
         blocking.push(switch.sequence);
     }
+    for switch in &lx.cwd_switch.switches {
+        if switch.source != CwdSwitchSource::User {
+            blocking.push(switch.sequence);
+        }
+    }
     let has_blocker = |prev_seq: i64, next_seq: i64| -> bool {
         blocking
             .iter()

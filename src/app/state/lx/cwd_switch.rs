@@ -43,6 +43,21 @@ impl CwdSwitchNoticeView {
             created_at_ms: self.created_at_ms,
         }
     }
+
+    /// 源目录展示路径（`$HOME` 缩写为 `~`）。
+    pub fn abbreviated_from(&self) -> String {
+        crate::chat::tools::cwd::abbreviate_home(std::path::Path::new(&self.from_cwd))
+    }
+
+    /// 目标目录展示路径（`$HOME` 缩写为 `~`）。
+    pub fn abbreviated_to(&self) -> String {
+        crate::chat::tools::cwd::abbreviate_home(std::path::Path::new(&self.to_cwd))
+    }
+
+    /// 展开/摘要单条切换前后跃迁描述。
+    pub fn transition_line(&self) -> String {
+        crate::ui::text::cwd_switch_transition(&self.abbreviated_from(), &self.abbreviated_to())
+    }
 }
 
 impl From<&CwdSwitchRecord> for CwdSwitchNoticeView {

@@ -464,6 +464,23 @@ pub(crate) fn detail_of(
                 arguments_json.unwrap_or("{}"),
             ),
         )),
+        ToolExecutionResult::ChangeDirectory {
+            from,
+            to,
+            changed,
+            reason,
+        } => Some(crate::app::state::ToolDetailView::Cwd(
+            crate::app::state::CwdToolDetailView {
+                from: from.display().to_string(),
+                to: to.display().to_string(),
+                changed: *changed,
+                reason: reason
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_string),
+            },
+        )),
         _ => None,
     }
 }

@@ -261,3 +261,99 @@ fn search_result_json_restores_match_lines() {
     assert!(view.truncated);
     assert_eq!(view.files_scanned, 2);
 }
+
+#[test]
+fn change_directory_result_json_round_trip_matches_live_view() {
+    let moved = crate::chat::tools::ToolExecutionResult::ChangeDirectory {
+        from: std::path::PathBuf::from("/ws/a"),
+        to: std::path::PathBuf::from("/ws/b"),
+        changed: true,
+        reason: Some("work on backend".into()),
+    };
+    let json = crate::chat::tools::to_result_json(&moved).expect("json");
+    let Some(ToolDetailView::Cwd(view)) = ToolDetailView::from_result_json(Some(&json)) else {
+        panic!("expected cwd detail");
+    };
+    assert_eq!(
+        view,
+        CwdToolDetailView {
+            from: "/ws/a".into(),
+            to: "/ws/b".into(),
+            changed: true,
+            reason: Some("work on backend".into()),
+        }
+    );
+    assert!(!ToolDetailView::Cwd(view).preserves_on_empty_settle());
+
+    let unchanged = crate::chat::tools::ToolExecutionResult::ChangeDirectory {
+        from: std::path::PathBuf::from("/ws/b"),
+        to: std::path::PathBuf::from("/ws/b"),
+        changed: false,
+        reason: Some("   ".into()),
+    };
+    let json_unchanged = crate::chat::tools::to_result_json(&unchanged).expect("json");
+    let Some(ToolDetailView::Cwd(view_unchanged)) =
+        ToolDetailView::from_result_json(Some(&json_unchanged))
+    else {
+        panic!("expected cwd detail");
+    };
+    assert_eq!(
+        view_unchanged,
+        CwdToolDetailView {
+            from: "/ws/b".into(),
+            to: "/ws/b".into(),
+            changed: false,
+            reason: None,
+        }
+    );
+}
+
+#[test]
+fn change_directory_result_json_requires_from_and_to() {
+    assert!(ToolDetailView::from_result_json(Some(r#"{"tool":"change_directory"}"#)).is_none());
+    assert!(
+        ToolDetailView::from_result_json(Some(r#"{"tool":"change_directory","from":"/a"}"#))
+            .is_none()
+    );
+    assert!(
+        ToolDetailView::from_result_json(Some(r#"{"tool":"change_directory","to":"/b"}"#))
+            .is_none()
+    );
+}
+
+#[test]
+fn change_directory_paths_are_not_relativized_to_dot_and_have_no_process_id() {
+    let mut call = crate::app::state::ToolCallView {
+        call_id: "call-cd".into(),
+        name: "change_directory".into(),
+        position: 0,
+        arguments_json: r#"{"directory":"/ws/b"}"#.into(),
+        status: crate::app::state::ToolStatus::Completed,
+        summary: Some(Box::new(crate::app::state::ToolSummary {
+            path: Some("/ws/b".into()),
+            ..Default::default()
+        })),
+        error: None,
+        result_json: Some(
+            r#"{"tool":"change_directory","from":"/ws/a","to":"/ws/b","changed":true}"#.into(),
+        ),
+        detail: Some(Box::new(ToolDetailView::Cwd(CwdToolDetailView {
+            from: "/ws/a".into(),
+            to: "/ws/b".into(),
+            changed: true,
+            reason: None,
+        }))),
+        model_output: None,
+    };
+    assert_eq!(call.process_session_id(), None);
+    assert!(!call.relativize_paths(std::path::Path::new("/ws/b")));
+    assert_eq!(
+        call.summary.as_deref().and_then(|s| s.path.as_deref()),
+        Some("/ws/b")
+    );
+    let Some(ToolDetailView::Cwd(view)) = call.detail.as_deref() else {
+        panic!("expected cwd detail");
+    };
+    assert_eq!(view.from, "/ws/a");
+    assert_eq!(view.to, "/ws/b");
+}

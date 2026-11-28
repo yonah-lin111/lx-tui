@@ -143,6 +143,7 @@ pub(super) fn draw_legacy(
         | BlockSource::Compact { .. }
         | BlockSource::ModelSwitch { .. }
         | BlockSource::PermissionSwitch { .. }
+        | BlockSource::CwdSwitch { .. }
         | BlockSource::Recap { .. } => {}
         BlockSource::RunningCompact => {
             super::super::compact::draw_running(

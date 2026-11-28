@@ -647,12 +647,12 @@ pub fn open_task_for_selected_tool(state: &mut AppState, pane: PaneId) -> bool {
         .and_then(|message| message.tool(&call_id));
     // 非进程类的可展开卡片（文件差异 / 搜索 / 子 agent）：`^o` 直接切换卡片展开，
     // 绝不打开后台任务面板。判据用 app 层的视图本身（`app` 不得反向依赖 `ui`）。
-    // MCP 身份卡没有可展开内容：`^o` 对它必须是 no-op，不能切换一个永远不可见的折叠位。
+    // MCP 身份卡与未结算/失败的 change_directory 没有可展开内容：`^o` 对它们必须是 no-op。
     if let Some(call) = call
-        && matches!(
+        && (matches!(
             call.detail.as_deref(),
             Some(crate::app::state::ToolDetailView::Mcp(_))
-        )
+        ) || (call.name == "change_directory" && !is_expandable(call)))
     {
         return false;
     }
@@ -663,6 +663,11 @@ pub fn open_task_for_selected_tool(state: &mut AppState, pane: PaneId) -> bool {
         Some(crate::app::state::ToolDetailView::Search(_))
         | Some(crate::app::state::ToolDetailView::Subagent(_))
         | Some(crate::app::state::ToolDetailView::Hybrid(_)) => {
+            Some(crate::app::state::CardSection::Body)
+        }
+        Some(crate::app::state::ToolDetailView::Cwd(_))
+            if !matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted) =>
+        {
             Some(crate::app::state::CardSection::Body)
         }
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
@@ -773,6 +778,12 @@ pub fn is_expandable(call: &crate::app::state::ToolCallView) -> bool {
         call.detail.as_deref(),
         Some(crate::app::state::ToolDetailView::Mcp(_))
     ) {
+        return false;
+    }
+    if call.name == "change_directory"
+        && (call.detail.is_none()
+            || matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted))
+    {
         return false;
     }
     if call.detail.is_some() {

@@ -49,6 +49,11 @@ pub(crate) enum SnapEntryKind {
         last: usize,
         count: usize,
     },
+    CwdSwitch {
+        first: usize,
+        last: usize,
+        count: usize,
+    },
 }
 
 /// 快照里的一个块：起止行 + 绘制数据。
@@ -167,6 +172,9 @@ pub(crate) fn build(
             }
             TimelineEntry::PermissionSwitch { first, last, count } => {
                 builder.permission_switch(source, *first, *last, *count)
+            }
+            TimelineEntry::CwdSwitch { first, last, count } => {
+                builder.cwd_switch(source, *first, *last, *count)
             }
             TimelineEntry::Message(message_index) => builder.message(source, *message_index),
         }

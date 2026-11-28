@@ -48,6 +48,10 @@ pub(crate) enum AnchorEntry {
         last: usize,
         id: String,
     },
+    CwdSwitch {
+        last: usize,
+        id: String,
+    },
     /// 正在压缩的临时条目等没有稳定身份的条目：只记录，不补偿。
     Raw,
 }
@@ -195,6 +199,10 @@ fn entry_key(entry: &SnapEntry) -> Option<AnchorEntry> {
             last,
             id: entry.id.clone()?,
         }),
+        SnapEntryKind::CwdSwitch { last, .. } => Some(AnchorEntry::CwdSwitch {
+            last,
+            id: entry.id.clone()?,
+        }),
         SnapEntryKind::RunningCompact => Some(AnchorEntry::Raw),
     }
 }
@@ -249,6 +257,16 @@ fn find_entry<'a>(
                 matches!(
                     entry.kind,
                     SnapEntryKind::PermissionSwitch { first, last, .. }
+                        if index >= first && index <= last
+                )
+            })
+        }
+        AnchorEntry::CwdSwitch { last, id } => {
+            let index = resolve_index(source.cwd_switches, *last, id, |item| item.id.as_str())?;
+            snapshot.entries.iter().find(|entry| {
+                matches!(
+                    entry.kind,
+                    SnapEntryKind::CwdSwitch { first, last, .. }
                         if index >= first && index <= last
                 )
             })

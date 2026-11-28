@@ -53,13 +53,13 @@ pub use btw::{BtwTargetView, BtwThreadState, LxBtw};
 pub use chat::SHELL_SLOT;
 pub use chat::{
     AskAnsweredView, AskDetailView, AssistantStepView, CardSection, CardTarget, ChatMessageView,
-    ChatPartView, CommandView, DiffHunkView, DiffLineView, ExternalToolDetailView, FileChangeView,
-    FileDiffDetailView, FileDiffView, FrozenModel, GeneratedImageOriginal, HybridToolDetailView,
-    InputHintLevel, InteractionAction, LxChat, McpDetailView, McpImageView, ModelsSnapshot,
-    OriginalImageDownloadState, PendingShell, PlanSnapshotView, PlanStepView,
-    ProcessInteractionView, ProcessStateView, QueuedSubmission, RequestKey, RequestState,
-    RetryStatus, SearchDetailView, SearchMatchView, SubagentDetailView, ToolCallView,
-    ToolDetailView, ToolStatus, ToolSummary, UserShellView, WebSearchDetailView,
+    ChatPartView, CommandView, CwdToolDetailView, DiffHunkView, DiffLineView,
+    ExternalToolDetailView, FileChangeView, FileDiffDetailView, FileDiffView, FrozenModel,
+    GeneratedImageOriginal, HybridToolDetailView, InputHintLevel, InteractionAction, LxChat,
+    McpDetailView, McpImageView, ModelsSnapshot, OriginalImageDownloadState, PendingShell,
+    PlanSnapshotView, PlanStepView, ProcessInteractionView, ProcessStateView, QueuedSubmission,
+    RequestKey, RequestState, RetryStatus, SearchDetailView, SearchMatchView, SubagentDetailView,
+    ToolCallView, ToolDetailView, ToolStatus, ToolSummary, UserShellView, WebSearchDetailView,
 };
 pub use compact::{CompactNoticeView, LxCompact};
 pub use composer::DetailComposer;
@@ -356,6 +356,12 @@ impl Lx {
             || !self.compact.is_empty()
             || self.compact.is_running()
             || !self.model_switch.is_empty()
+            || !self.permission_switch.is_empty()
+            || self
+                .cwd_switch
+                .switches
+                .iter()
+                .any(|sw| sw.source == crate::db::chat::CwdSwitchSource::User)
             || !self.recap.is_empty()
     }
 

@@ -6,8 +6,9 @@
 use crate::app::state::RewindNoticeView;
 use crate::app::state::lx::LxRecap;
 use crate::app::state::{
-    ChatMessageView, CompactNoticeView, ExternalAgentRunView, Lx, LxChat, LxCompact, LxModelSwitch,
-    LxPermissionSwitch, ModelSwitchNoticeView, PermissionSwitchNoticeView, SubagentRun,
+    ChatMessageView, CompactNoticeView, CwdSwitchNoticeView, ExternalAgentRunView, Lx, LxChat,
+    LxCompact, LxCwdSwitch, LxModelSwitch, LxPermissionSwitch, ModelSwitchNoticeView,
+    PermissionSwitchNoticeView, SubagentRun,
 };
 
 /// 离屏流式合并判定用的视口锚点。
@@ -43,6 +44,8 @@ pub(crate) struct HistorySource<'a> {
     pub switches: &'a [ModelSwitchNoticeView],
     /// 权限切换提示。
     pub perm_switches: &'a [PermissionSwitchNoticeView],
+    /// 工作目录切换提示。
+    pub cwd_switches: &'a [CwdSwitchNoticeView],
     /// 折叠状态 / loading 相位。
     pub chat: &'a LxChat,
     /// 呼吸动画是否推进：`ask` 等待用户作答时冻结（方块保持静态实心）。
@@ -53,6 +56,8 @@ pub(crate) struct HistorySource<'a> {
     pub model_switch: &'a LxModelSwitch,
     /// 权限切换状态。
     pub permission_switch: &'a LxPermissionSwitch,
+    /// 工作目录切换状态。
+    pub cwd_switch: &'a LxCwdSwitch,
     /// recap 状态；子 agent 详情没有独立 recap，使用 None。
     pub recap: Option<&'a LxRecap>,
     /// 撤销面板当前选中的用户消息（渲染高亮用；无则 None）。
@@ -86,6 +91,7 @@ impl<'a> From<&'a Lx> for HistorySource<'a> {
             checkpoints: &lx.compact.checkpoints,
             switches: &lx.model_switch.switches,
             perm_switches: &lx.permission_switch.switches,
+            cwd_switches: &lx.cwd_switch.switches,
             chat: &lx.chat,
             // ask 等待用户作答期间不推进呼吸相位：步骤方块保持静态实心，
             // 不再一闪一闪（用户思考的时间不属于 Agent 执行过程）。
@@ -93,6 +99,7 @@ impl<'a> From<&'a Lx> for HistorySource<'a> {
             compact: &lx.compact,
             model_switch: &lx.model_switch,
             permission_switch: &lx.permission_switch,
+            cwd_switch: &lx.cwd_switch,
             recap: Some(&lx.recap),
             selected_user_message: lx
                 .rewind
@@ -148,12 +155,14 @@ impl<'a> HistorySource<'a> {
     pub(crate) fn from_chat(chat: &'a LxChat, compact: &'a LxCompact) -> HistorySource<'a> {
         static EMPTY_MODEL_SWITCH: LxModelSwitch = LxModelSwitch::EMPTY;
         static EMPTY_PERM_SWITCH: LxPermissionSwitch = LxPermissionSwitch::EMPTY;
+        static EMPTY_CWD_SWITCH: LxCwdSwitch = LxCwdSwitch::EMPTY;
         HistorySource {
             messages: &chat.messages,
             notices: &chat.notices,
             checkpoints: &compact.checkpoints,
             switches: &[],
             perm_switches: &[],
+            cwd_switches: &[],
             chat,
             // 与主历史同一判据：BTW 的在途回答只体现在消息状态上，没有
             // `status.streaming`；漏掉它会让详情步骤标记整段不呼吸。
@@ -161,6 +170,7 @@ impl<'a> HistorySource<'a> {
             compact,
             model_switch: &EMPTY_MODEL_SWITCH,
             permission_switch: &EMPTY_PERM_SWITCH,
+            cwd_switch: &EMPTY_CWD_SWITCH,
             recap: None,
             selected_user_message: None,
             subagents_running: false,
@@ -204,6 +214,10 @@ impl<'a> HistorySource<'a> {
             || self.compact.is_running()
             || !self.model_switch.is_empty()
             || !self.permission_switch.is_empty()
+            || self
+                .cwd_switches
+                .iter()
+                .any(|sw| sw.source == crate::db::chat::CwdSwitchSource::User)
             || self.recap.is_some_and(|recap| !recap.is_empty())
     }
 }

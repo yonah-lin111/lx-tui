@@ -173,6 +173,15 @@ fn target_row_range(
             {
                 return Some((entry.start, entry.end));
             }
+            history::SnapEntryKind::CwdSwitch { last, .. }
+                if lx
+                    .cwd_switch
+                    .switches
+                    .get(last)
+                    .is_some_and(|item| item.id == target_id) =>
+            {
+                return Some((entry.start, entry.end));
+            }
             _ => {}
         }
     }
@@ -780,6 +789,9 @@ fn target_of(kind: &history::CardKind) -> CardTarget {
             switch_id: switch_id.clone(),
         },
         history::CardKind::PermissionSwitch { switch_id, .. } => CardTarget::PermissionSwitch {
+            switch_id: switch_id.clone(),
+        },
+        history::CardKind::CwdSwitch { switch_id, .. } => CardTarget::CwdSwitch {
             switch_id: switch_id.clone(),
         },
         history::CardKind::Attachment { path } => CardTarget::Attachment { path: path.clone() },
