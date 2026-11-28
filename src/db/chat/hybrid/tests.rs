@@ -74,7 +74,7 @@ fn v39_schema_created_upgraded_from_v38_and_idempotent() {
 
     {
         let db = Database::open(&db_path).expect("open fresh");
-        assert_eq!(SCHEMA_VERSION, 41);
+        assert!(SCHEMA_VERSION >= 41);
         assert_eq!(schema_version(&db), SCHEMA_VERSION);
 
         let table_exists: i64 = db

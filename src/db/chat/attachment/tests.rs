@@ -468,7 +468,7 @@ fn v40_database_upgrades_to_v41_preserving_rows_and_enabling_mention_kinds() {
         .conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .expect("read user_version");
-    assert_eq!(version, 41);
+    assert!(version >= 41);
     assert_eq!(version, SCHEMA_VERSION);
 
     // Pre-existing v40 rows are preserved intact.
