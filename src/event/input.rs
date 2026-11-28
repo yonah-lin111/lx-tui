@@ -305,23 +305,27 @@ pub(crate) fn handle_key_event(
             *dirty = true;
         }
         Routed::Lx(command) => {
+            let active_lx_pane = state.active_lx_pane_id();
             if command == crate::app::actions::LxInput::Copy {
-                if copy_lx_selection(state, &geometry.rects, cache) {
+                if copy_lx_selection(state, &geometry.rects, view, cache) {
                     *dirty = true;
-                } else if state.active_pane().is_some_and(|pane| {
-                    pane.lx.task.is_none()
-                        && pane.lx.approvals.is_empty()
-                        && pane.lx.ask.is_none()
-                        && matches!(
-                            pane.lx.slash,
-                            Some(crate::app::state::SlashPanel::History(_))
-                        )
-                }) {
+                } else if active_lx_pane
+                    .and_then(|id| state.pane_anywhere(id))
+                    .is_some_and(|pane| {
+                        pane.lx.task.is_none()
+                            && pane.lx.approvals.is_empty()
+                            && pane.lx.ask.is_none()
+                            && matches!(
+                                pane.lx.slash,
+                                Some(crate::app::state::SlashPanel::History(_))
+                            )
+                    })
+                {
                     update::apply_lx_input(state, command);
                     *dirty = true;
                 }
             } else if command == crate::app::actions::LxInput::Clear
-                && copy_lx_selection(state, &geometry.rects, cache)
+                && copy_lx_selection(state, &geometry.rects, view, cache)
             {
                 *dirty = true;
             } else if command == crate::app::actions::LxInput::Cut {
@@ -331,20 +335,23 @@ pub(crate) fn handle_key_event(
             } else if matches!(
                 command,
                 crate::app::actions::LxInput::PageUp | crate::app::actions::LxInput::PageDown
-            ) && state.active_pane().is_some_and(|pane| {
-                pane.view == PaneView::Lx
-                    && pane.lx.is_external_tab()
-                    && pane.lx.approvals.is_empty()
-                    && pane.lx.ask.is_none()
-            }) {
-                let pane_id = state.active_tab().layout.focus();
+            ) && let Some(pane_id) = active_lx_pane
+                && state.pane_anywhere(pane_id).is_some_and(|pane| {
+                    pane.view == PaneView::Lx
+                        && pane.lx.is_external_tab()
+                        && pane.lx.approvals.is_empty()
+                        && pane.lx.ask.is_none()
+                })
+            {
                 let delta = if command == crate::app::actions::LxInput::PageUp {
                     -10
                 } else {
                     10
                 };
-                if let Some((_, rect)) = geometry.rects.iter().find(|(id, _)| *id == pane_id) {
-                    let inner = state.pane_inner(*rect);
+                if let Some(rect) =
+                    super::mouse::hit::lx_pane_rect(state, &geometry.rects, view, pane_id)
+                {
+                    let inner = state.pane_inner(rect);
                     if super::mouse::autoscroll::scroll_external_detail_clamped(
                         state, pane_id, inner, delta, cache,
                     ) {
@@ -448,6 +455,13 @@ pub(crate) fn handle_paste_event(
         *dirty = true;
         return;
     }
+    if state.web_focused() && state.right_tab == crate::app::state::RightTab::Web {
+        let pane = state.right_web_id;
+        if paste::handle_lx_paste_for(state, pane, text) {
+            *dirty = true;
+        }
+        return;
+    }
     // lx 视图：粘贴进入 lx 输入框（路径识别 + 参照面板，或纯文本），不写入隐藏终端。
     if state
         .active_pane()
@@ -536,9 +550,12 @@ fn copy_terminal_selection(state: &mut AppState) -> bool {
 fn copy_lx_selection(
     state: &mut AppState,
     rects: &[(PaneId, ratatui::layout::Rect)],
+    view: &ui::layout::ViewLayout,
     cache: &mut ui::RenderCache,
 ) -> bool {
-    let pane = state.active_tab().layout.focus();
+    let Some(pane) = state.active_lx_pane_id() else {
+        return false;
+    };
     // `/resume` 历史面板打开且未被任务页 / 审批 / ask 遮挡时，Ctrl/Cmd+C 归会话 ID 复制，不走选区复制。
     if state.pane_anywhere(pane).is_some_and(|target| {
         matches!(
@@ -598,10 +615,8 @@ fn copy_lx_selection(
     if selection.range().is_none() {
         return false;
     }
-    let area = rects
-        .iter()
-        .find(|(id, _)| *id == pane)
-        .map(|(_, rect)| state.pane_inner(*rect));
+    let area = super::mouse::hit::lx_pane_rect(state, rects, view, pane)
+        .map(|rect| state.pane_inner(rect));
     let Some((area, target)) = area.zip(state.pane_anywhere(pane)) else {
         return false;
     };
@@ -622,7 +637,9 @@ fn copy_lx_selection(
 
 /// 剪切焦点 lx 窗格底部输入框（或 ask 手写框）的选区；无选区返回 false。
 fn cut_lx_selection(state: &mut AppState) -> bool {
-    let pane = state.active_tab().layout.focus();
+    let Some(pane) = state.active_lx_pane_id() else {
+        return false;
+    };
     // `/resume` 历史面板打开时 Ctrl/Cmd+X 无文本可剪。
     if state.pane_anywhere(pane).is_some_and(|target| {
         matches!(

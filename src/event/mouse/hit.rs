@@ -863,6 +863,33 @@ pub(crate) fn pane_boundary_draggable(state: &AppState, hit: BoundaryHit) -> boo
         && Some(hit.second) != tab.layout.collapsed()
 }
 
+/// 右侧 `Web` Tab 当前可见时返回其外框矩形；不可见返回 None。
+pub(crate) fn right_web_rect(state: &AppState, view: &ui::layout::ViewLayout) -> Option<Rect> {
+    if state.standalone_lx || state.right_tab != crate::app::state::RightTab::Web {
+        return None;
+    }
+    if state.prompt_collapsed && !view.compact {
+        return None;
+    }
+    (view.right_panel.width > 2 && view.right_panel.height > 2).then_some(view.right_panel)
+}
+
+/// 按 `PaneId` 查 `Lx` 窗格的外框矩形（兼容工作区窗格与全局右侧 `Web`）。
+pub(crate) fn lx_pane_rect(
+    state: &AppState,
+    rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
+    pane: PaneId,
+) -> Option<Rect> {
+    if state.is_right_web_pane(pane) {
+        return right_web_rect(state, view);
+    }
+    rects
+        .iter()
+        .find(|(id, _)| *id == pane)
+        .map(|(_, rect)| *rect)
+}
+
 /// Todo 滚动条按下：thumb 开始拖拽，轨道点击跳转；不改变焦点与高亮；返回是否命中。
 pub(crate) fn handle_todo_scrollbar_press(
     state: &mut AppState,

@@ -97,9 +97,9 @@
 
 **目标**：右侧 `Web` 持焦点时所有键盘与系统粘贴安全路由到 `right_web_id`，零按键泄漏至终端 PTY。
 
-- [ ] `src/input/mod.rs`：`route_for_pane` 在 `FocusedContainer::Todo` 后新增 `if focus == FocusedContainer::Web { return lx_input_key(key).map(Routed::Lx); }`。
-- [ ] `src/event/paste.rs`：抽取 `handle_lx_paste_for(state, pane, text)`，避免硬编码 `active_pane_mut()`。
-- [ ] `src/event/input.rs`：
+- [x] `src/input/mod.rs`：`route_for_pane` 在 `FocusedContainer::Todo` 后新增 `if focus == FocusedContainer::Web { return lx_input_key(key).map(Routed::Lx); }`。
+- [x] `src/event/paste.rs`：抽取 `handle_lx_paste_for(state, pane, text)`，避免硬编码 `active_pane_mut()`。
+- [x] `src/event/input.rs`：
   - `Routed::Lx`、`copy_lx_selection`、`cut_lx_selection` 改用 `state.active_lx_pane_id()` 与 `hit::lx_pane_rect`；
   - `handle_paste_event` 新增 `state.web_focused() && state.right_tab == RightTab::Web` 分流至 `handle_lx_paste_for(state, state.right_web_id, &text)`。
 

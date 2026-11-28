@@ -223,6 +223,13 @@ pub fn route_for_pane(
         // todo 面板持焦点：未映射键一律吞掉（同 prompt 口径），绝不写进隐藏终端。
         return todo_key(key).map(Routed::Todo);
     }
+    if focus == FocusedContainer::Web {
+        // 右侧 Web 面板持焦点：按 lx 输入键映射（吞掉未映射键），绝不泄漏进主区终端 PTY。
+        if key.kind == KeyEventKind::Repeat && matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
+            return None;
+        }
+        return lx_input_key(key).map(Routed::Lx);
+    }
     if pane_lx {
         // 长按 Esc/Enter 的 Repeat 不推进撤销待命与二次确认，也不重复发送。
         if key.kind == KeyEventKind::Repeat && matches!(key.code, KeyCode::Esc | KeyCode::Enter) {

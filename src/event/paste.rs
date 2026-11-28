@@ -9,6 +9,7 @@ use crate::app::actions::EditorCommand;
 use crate::app::prompt::{PasteAnchor, PasteCandidate, PasteCandidateKind};
 use crate::app::state::{AppState, PaneView};
 use crate::app::update;
+use crate::tiling::PaneId;
 use crate::ui;
 
 /// 终端 `Paste(text)`：整段是存在的路径集合时打开提案，否则按普通文本插入。
@@ -66,9 +67,17 @@ pub(super) fn handle_terminal_paste(state: &mut AppState, text: String) {
 ///
 /// 返回是否产生状态变化；空文本或非 lx 视图返回 false。
 pub(super) fn handle_lx_paste(state: &mut AppState, text: String) -> bool {
+    let Some(pane_id) = state.active_lx_pane_id() else {
+        return false;
+    };
+    handle_lx_paste_for(state, pane_id, text)
+}
+
+/// 指定 `Lx` 窗格（含右侧全局 `Web`）的粘贴处理。
+pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: String) -> bool {
     let min_lines = state.paste_config.line_threshold;
     let custom_names = state.paste_config.custom_names();
-    let Some(pane) = state.active_pane_mut() else {
+    let Some(pane) = state.pane_mut_anywhere(pane_id) else {
         return false;
     };
     if pane.view != PaneView::Lx {
