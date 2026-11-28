@@ -913,3 +913,364 @@ async fn exec_persists_turn_context_stats_and_billing() {
     assert_eq!(saved.total_input_tokens, 250);
     assert_eq!(saved.total_output_tokens, 25);
 }
+
+// ===== 8. `change_directory`（D2 / D3 / D8）=====
+
+struct NonTmpTestDir {
+    path: PathBuf,
+}
+
+impl NonTmpTestDir {
+    fn new(label: &str) -> Option<Self> {
+        let home = crate::platform::home_dir()?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default();
+        let raw = home.join(format!(
+            ".lx-exec-cwd-test-{}-{label}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&raw).ok()?;
+        let canonical =
+            crate::platform::sandbox::roots::normalize_path(&std::fs::canonicalize(&raw).ok()?);
+        let tmp = crate::platform::sandbox::roots::normalize_path(
+            &std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir()),
+        );
+        if canonical.starts_with(&tmp) || crate::git::list_worktrees(&canonical).is_some() {
+            let _ = std::fs::remove_dir_all(&canonical);
+            return None;
+        }
+        Some(Self { path: canonical })
+    }
+}
+
+impl Drop for NonTmpTestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn change_directory_into_subdirectory_persists_and_moves_writable_root() {
+    use crate::chat::tools::cwd::canonical_or_self;
+    use crate::db::chat::CwdSwitchSource;
+
+    let non_tmp = NonTmpTestDir::new("cd-sub");
+    let fallback_tmp = TestDir::new("cd-sub");
+    let root = non_tmp
+        .as_ref()
+        .map_or_else(|| canonical_or_self(&fallback_tmp.path), |d| d.path.clone());
+    let sub = root.join("sub");
+    std::fs::create_dir_all(&sub).expect("create sub");
+
+    let db = Database::open_in_memory().expect("in-memory db");
+    let config = super::super::assemble_exec_turn(
+        &db,
+        &root,
+        &root,
+        None,
+        "switch into sub and write files",
+        &[],
+        &model_target(),
+    )
+    .expect("assemble turn");
+    let session_id = config.session_id.clone();
+    db.set_session_sandbox_mode(&root, &session_id, Some("workspace-write"))
+        .expect("set workspace-write");
+
+    let before_args = r#"{"path":"before.txt","content":"before\n"}"#;
+    let cd_args = r#"{"directory":"sub","reason":"work inside sub"}"#;
+    let after_args = r#"{"path":"after.txt","content":"in sub\n"}"#;
+    let blocked_path = root.join("blocked.txt");
+    let blocked_args = serde_json::json!({
+        "path": blocked_path.display().to_string(),
+        "content": "must fail\n",
+    })
+    .to_string();
+
+    let factory = ScriptedFactory::new(
+        vec![
+            tool_step(&[
+                ("call-before", "write", before_args),
+                ("call-cd", "change_directory", cd_args),
+                ("call-after", "write", after_args),
+                ("call-blocked", "write", blocked_args.as_str()),
+            ]),
+            text_step("done"),
+        ],
+        Vec::new(),
+    );
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut processor = HumanOutputProcessor::new(&mut stdout, &mut stderr, false, false, None);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let summary = run_exec_turn(&db, config, &mut processor, factory.clone(), cancel_rx).await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(
+        std::fs::read_to_string(root.join("before.txt")).expect("before.txt"),
+        "before\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(sub.join("after.txt")).expect("after.txt"),
+        "in sub\n"
+    );
+    assert!(
+        !root.join("after.txt").exists(),
+        "relative write after change_directory must target sub, not startup_cwd"
+    );
+
+    let sub_canon = canonical_or_self(&sub);
+    let root_canon = canonical_or_self(&root);
+    assert_eq!(
+        db.session_cwd(&root, &session_id).expect("session_cwd"),
+        Some(sub_canon.clone())
+    );
+    let switches = db.cwd_switches(&root, &session_id).expect("cwd_switches");
+    assert_eq!(switches.len(), 1, "switches: {switches:?}");
+    assert_eq!(switches[0].source, CwdSwitchSource::Tool);
+    assert_eq!(switches[0].from_cwd, root_canon.display().to_string());
+    assert_eq!(switches[0].to_cwd, sub_canon.display().to_string());
+    assert!(switches[0].injected_prompt.is_empty());
+
+    let new_plan = super::super::runner::exec_sandbox_plan(&db, &root, &session_id, &sub_canon);
+    assert!(new_plan.writable_roots.contains(&sub_canon));
+    assert!(!new_plan.writable_roots.contains(&root_canon));
+
+    // 当测试目录不在 `$TMPDIR`（且未命中用户自定义可写根）时，切入子目录后回写父目录必须被真沙箱拒绝。
+    let root_still_covered = new_plan
+        .writable_roots
+        .iter()
+        .any(|writable| root_canon.starts_with(writable));
+    if !root_still_covered {
+        assert!(
+            !blocked_path.exists(),
+            "write back in startup_cwd must be blocked after moving into sub"
+        );
+        let messages = session_messages(&db, &root, &session_id);
+        let blocked_tool = messages
+            .iter()
+            .flat_map(|message| message.tools.iter())
+            .find(|tool| tool.call_id == "call-blocked")
+            .expect("blocked tool recorded");
+        assert_eq!(blocked_tool.status, "failed");
+        let err = blocked_tool.error_text.as_deref().unwrap_or_default();
+        assert!(
+            err.contains("outside the writable roots"),
+            "unexpected error for blocked write: {err}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn change_directory_to_external_path_is_rejected_without_modifying_db() {
+    let dir = TestDir::new("cd-ext-ws");
+    let external = TestDir::new("cd-ext-outside");
+    let db = Database::open_in_memory().expect("in-memory db");
+    let config = assemble(&db, &dir, "try switching outside", None);
+    let session_id = config.session_id.clone();
+    db.set_session_sandbox_mode(&dir.path, &session_id, Some("workspace-write"))
+        .expect("set workspace-write");
+
+    let cd_args = serde_json::json!({
+        "directory": external.path.display().to_string(),
+        "reason": "inspect external repo",
+    })
+    .to_string();
+    let factory = ScriptedFactory::new(
+        vec![
+            tool_step(&[("call-cd-ext", "change_directory", cd_args.as_str())]),
+            text_step("cannot switch outside"),
+        ],
+        Vec::new(),
+    );
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut processor = HumanOutputProcessor::new(&mut stdout, &mut stderr, false, false, None);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let summary = run_exec_turn(&db, config, &mut processor, factory.clone(), cancel_rx).await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    let messages = session_messages(&db, &dir.path, &session_id);
+    let cd_tool = messages
+        .iter()
+        .flat_map(|message| message.tools.iter())
+        .find(|tool| tool.call_id == "call-cd-ext")
+        .expect("change_directory tool recorded");
+    assert_eq!(cd_tool.status, "failed");
+    assert!(
+        cd_tool
+            .error_text
+            .as_deref()
+            .is_some_and(|text| text.contains("requires interactive approval")),
+        "unexpected error_text: {:?}",
+        cd_tool.error_text
+    );
+    assert!(
+        cd_tool
+            .result_json
+            .as_deref()
+            .is_some_and(|json| json.contains("sandbox_denied")),
+        "unexpected result_json: {:?}",
+        cd_tool.result_json
+    );
+    assert_eq!(
+        db.session_cwd(&dir.path, &session_id).expect("session_cwd"),
+        None
+    );
+    assert!(
+        db.cwd_switches(&dir.path, &session_id)
+            .expect("cwd_switches")
+            .is_empty()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exec_resume_loads_persisted_cwd_and_switches_and_falls_back_when_missing() {
+    use crate::chat::tools::cwd::canonical_or_self;
+    use crate::db::chat::{CwdSwitchCommit, CwdSwitchSource};
+
+    let dir = TestDir::new("cd-resume");
+    let root = canonical_or_self(&dir.path);
+    let sub = root.join("sub");
+    std::fs::create_dir_all(&sub).expect("create sub");
+
+    let db = Database::open_in_memory().expect("in-memory db");
+    let turn1 = super::super::assemble_exec_turn(
+        &db,
+        &root,
+        &root,
+        None,
+        "move into sub",
+        &[],
+        &model_target(),
+    )
+    .expect("assemble turn1");
+    let session_id = turn1.session_id.clone();
+    db.set_session_sandbox_mode(&root, &session_id, Some("workspace-write"))
+        .expect("set workspace-write");
+
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut processor = HumanOutputProcessor::new(&mut stdout, &mut stderr, false, false, None);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let summary1 = run_exec_turn(
+        &db,
+        turn1,
+        &mut processor,
+        ScriptedFactory::new(
+            vec![
+                tool_step(&[("call-cd-sub", "change_directory", r#"{"directory":"sub"}"#)]),
+                text_step("moved"),
+            ],
+            Vec::new(),
+        ),
+        cancel_rx,
+    )
+    .await;
+    assert_eq!(summary1.outcome, TurnOutcome::Complete);
+
+    // 模拟用户在两轮之间通过 `/cd` 插入了一段带 `<system-update>` 的目录切换提示。
+    db.record_cwd_switch(
+        &root,
+        &CwdSwitchCommit {
+            session_id: session_id.clone(),
+            from_cwd: root.display().to_string(),
+            to_cwd: sub.display().to_string(),
+            source: CwdSwitchSource::User,
+            injected_prompt: "User switched working directory to sub.".to_string(),
+        },
+    )
+    .expect("record user cwd switch");
+
+    let turn2 = super::super::assemble_exec_turn(
+        &db,
+        &root,
+        &root,
+        Some(&session_id),
+        "write in resumed cwd then return",
+        &[],
+        &model_target(),
+    )
+    .expect("assemble turn2");
+    assert_eq!(turn2.startup_cwd, root);
+    assert_eq!(turn2.cwd, sub);
+    assert_eq!(turn2.context.cwd(), &sub);
+
+    let factory2 = ScriptedFactory::new(
+        vec![
+            tool_step(&[
+                (
+                    "call-write-resumed",
+                    "write",
+                    r#"{"path":"resumed.txt","content":"hello sub\n"}"#,
+                ),
+                ("call-cd-back", "change_directory", r#"{"directory":".."}"#),
+            ]),
+            text_step("back at root"),
+        ],
+        Vec::new(),
+    );
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut processor = HumanOutputProcessor::new(&mut stdout, &mut stderr, false, false, None);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let summary2 = run_exec_turn(&db, turn2, &mut processor, factory2.clone(), cancel_rx).await;
+    assert_eq!(summary2.outcome, TurnOutcome::Complete);
+    assert_eq!(
+        std::fs::read_to_string(sub.join("resumed.txt")).expect("resumed.txt"),
+        "hello sub\n"
+    );
+    assert_eq!(
+        db.session_cwd(&root, &session_id).expect("session_cwd"),
+        Some(root.clone())
+    );
+
+    let req2 = &factory2.main_requests()[0];
+    assert!(
+        req2.items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(text)
+                if text.contains("<system-update>")
+                    && text.contains("User switched working directory to sub.")
+        )),
+        "resumed request must inject cwd_switches <system-update>: {:?}",
+        req2.items
+    );
+    assert!(
+        req2.items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(text)
+                if text.contains("<turn_context>")
+                    && text.contains(&format!("<cwd>{}</cwd>", sub.display()))
+        )),
+        "resumed request must inject updated <cwd> in <turn_context>: {:?}",
+        req2.items
+    );
+
+    // 若持久化目录已在磁盘被删除，resume 必须回退 startup_cwd 并清理失效覆盖。
+    let deleted = root.join("deleted-sub");
+    std::fs::create_dir_all(&deleted).expect("create deleted-sub");
+    db.set_session_cwd(&root, &session_id, Some(&deleted))
+        .expect("set deleted session_cwd");
+    std::fs::remove_dir_all(&deleted).expect("remove deleted-sub");
+
+    let turn3 = super::super::assemble_exec_turn(
+        &db,
+        &root,
+        &root,
+        Some(&session_id),
+        "continue after missing dir",
+        &[],
+        &model_target(),
+    )
+    .expect("assemble turn3");
+    assert_eq!(turn3.cwd, root);
+    assert_eq!(turn3.context.cwd(), &root);
+    assert_eq!(
+        db.session_cwd(&root, &session_id)
+            .expect("cleared session_cwd"),
+        None
+    );
+}

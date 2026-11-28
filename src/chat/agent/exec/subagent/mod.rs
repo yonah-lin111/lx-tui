@@ -221,6 +221,11 @@ impl ExecSubagentPool {
         }
     }
 
+    /// 主会话切换工作目录后更新默认继承路径（已在运行的子 agent 保持原路径）。
+    pub(crate) fn set_cwd(&mut self, cwd: PathBuf) {
+        self.cwd = cwd;
+    }
+
     pub(crate) fn handle_op(
         &mut self,
         db: &Database,

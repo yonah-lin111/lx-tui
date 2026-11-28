@@ -681,3 +681,62 @@ async fn exec_subagent_keeps_static_schema_forces_never_and_loads_root_db_rules(
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_subagent_inherits_cwd_after_change_directory() {
+    use crate::chat::tools::cwd::canonical_or_self;
+
+    let dir = TestDir::new("subagent-cd");
+    let sub = dir.join("sub");
+    std::fs::create_dir_all(&sub).expect("create sub");
+    std::fs::write(sub.join("sub-note.txt"), "subagent sees sub\n").expect("write sub note");
+    let sub_canon = canonical_or_self(&sub);
+
+    let db = Database::open_in_memory().expect("in-memory db");
+    let config = assemble(&db, &dir, "switch to sub then spawn explorer", None);
+    let factory = ScriptedFactory::new(
+        vec![
+            tool_step(&[("call-cd", "change_directory", r#"{"directory":"sub"}"#)]),
+            tool_step(&[(
+                "call-spawn",
+                "spawn_agent",
+                r#"{"role":"explorer","title":"read relative","task":"read sub-note.txt"}"#,
+            )]),
+            tool_step(&[("call-wait", "wait_agent", r#"{"timeout_ms":10000}"#)]),
+            text_step("done"),
+        ],
+        vec![
+            tool_step(&[("child-read", "read", r#"{"path":"sub-note.txt"}"#)]),
+            text_step("found sub-note"),
+        ],
+    );
+
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut processor = HumanOutputProcessor::new(&mut stdout, &mut stderr, false, false, None);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let summary = run_exec_turn(&db, config, &mut processor, factory.clone(), cancel_rx).await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    let requests = factory.requests();
+    let child_requests: Vec<&ChatRequest> = requests
+        .iter()
+        .filter(|request| matches!(request.purpose, RequestPurpose::Subagent(_)))
+        .collect();
+    assert_eq!(child_requests.len(), 2);
+    assert!(
+        child_requests[0].items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(text) if text.contains(&format!("<cwd>{}</cwd>", sub_canon.display()))
+        )),
+        "new subagent must inherit updated <cwd>: {:?}",
+        child_requests[0].items
+    );
+    let child_results = tool_result_texts(child_requests[1]);
+    assert!(
+        child_results
+            .iter()
+            .any(|text| text.contains("subagent sees sub")),
+        "relative read inside subagent must resolve in sub: {child_results:?}"
+    );
+}
