@@ -152,7 +152,6 @@ pub const BUILTIN_PASTE_ITEMS: [BuiltinPasteItem; 3] = [
 
 /// 用户自定义的折叠粘贴/选区右键菜单项。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CustomPasteItem {
     pub name: String,
     #[serde(default)]

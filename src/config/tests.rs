@@ -268,4 +268,11 @@ fn paste_config_roundtrip_and_legacy_json_fallback() {
         Config::from_json(r#"{"paste_custom_items": [{"name": "code", "color": "cyan"}]}"#)
             .is_err()
     );
+    // 4. 跨 worktree 兼容：CustomPasteItem 含未知字段时忽略而非整份配置解析失败。
+    let forward_compat = Config::from_json(
+        r#"{"paste_custom_items": [{"name": "sql", "color": "purple", "future_flag": true}]}"#,
+    )
+    .expect("unknown fields on CustomPasteItem must be ignored");
+    assert_eq!(forward_compat.paste_custom_items.len(), 1);
+    assert_eq!(forward_compat.paste_custom_items[0].name, "sql");
 }

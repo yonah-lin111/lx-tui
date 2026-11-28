@@ -2,6 +2,7 @@
 //!
 //! 模块划分与依赖方向见 `docs/standards/project-directory-structure.md`。
 
+pub mod agent_session;
 pub mod app;
 pub mod chat;
 pub mod cli;

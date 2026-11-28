@@ -71,7 +71,7 @@ pub(crate) fn handle_sidebar_press(
         return true;
     }
     if let Some(pane) = ui::agent_target_at(view, state, column, row) {
-        if update::focus_agent_pane(state, pane) {
+        if update::activate_agent_item(state, pane) {
             ensure_workspace_visible(state, view);
             reveal_active_tab(state, view);
             *dirty = true;

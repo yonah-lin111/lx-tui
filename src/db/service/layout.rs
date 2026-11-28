@@ -9,7 +9,8 @@ use crate::app::state::workspace_layout::{
     agent_kind_from_str, pane_kind_from_str, to_tile_layout_snapshot,
 };
 use crate::app::state::{
-    AgentPromptRef, AgentTitleOverride, AppState, Pane, PaneKind, PendingAgentLaunch, Tab,
+    AgentPromptRef, AgentSessionBinding, AgentTitleOverride, AppState, Pane, PaneKind,
+    PendingAgentLaunch, Tab,
 };
 use crate::app::update;
 use crate::db::workspace_layout::{PersistedAgentSlot, PersistedWorkspaceLayout};
@@ -119,18 +120,43 @@ impl Persistence {
                             else {
                                 continue;
                             };
-                            let command = agent
+                            let raw_command = agent
                                 .terminal_command
                                 .as_deref()
                                 .map(str::trim)
                                 .filter(|cmd| !cmd.is_empty())
                                 .map(str::to_string)
                                 .unwrap_or_else(|| launch_names(kind)[0].to_string());
+                            let stripped =
+                                crate::agent_session::strip_resume_args(kind, &raw_command);
+                            let base_command = if stripped.is_empty() {
+                                launch_names(kind)[0].to_string()
+                            } else {
+                                stripped
+                            };
+                            let session_binding = agent
+                                .terminal_session_id
+                                .as_deref()
+                                .and_then(crate::agent_session::sanitize_session_id)
+                                .map(|session_id| AgentSessionBinding {
+                                    session_id,
+                                    title: agent
+                                        .terminal_session_title
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                        .map(str::to_string),
+                                    manual: false,
+                                });
                             pane.kind = PaneKind::Terminal;
-                            pane.terminal_agent_command = Some(command.clone());
+                            pane.terminal_agent_command = Some(base_command.clone());
                             pane.terminal_agent_title = title_override.map(|ov| (kind, ov));
+                            pane.terminal_agent_session =
+                                session_binding.map(|binding| (kind, binding));
                             if agent.terminal_agent_exited {
-                                if pane.terminal_agent_title.is_some() {
+                                if pane.terminal_agent_title.is_some()
+                                    || pane.terminal_agent_session.is_some()
+                                {
                                     pane.terminal_agent_exited = true;
                                 } else {
                                     pane.terminal_agent_exited = false;
@@ -140,6 +166,11 @@ impl Persistence {
                                 pane.pending_launch = None;
                                 pane.restoring_agent = None;
                             } else {
+                                let launch_command = crate::agent_session::build_resume_command(
+                                    kind,
+                                    &base_command,
+                                    pane.bound_session_id(kind),
+                                );
                                 pane.terminal_agent_exited = false;
                                 pane.agent = Some(PaneAgentSnapshot {
                                     kind,
@@ -147,7 +178,7 @@ impl Persistence {
                                     title: None,
                                 });
                                 pane.pending_launch = Some(PendingAgentLaunch {
-                                    command,
+                                    command: launch_command,
                                     at: now + update::AGENT_LAUNCH_DELAY,
                                 });
                                 pane.restoring_agent =
@@ -198,6 +229,7 @@ impl Persistence {
                         pane.agent.is_none()
                             && !pane.terminal_agent_exited
                             && pane.terminal_agent_title.is_none()
+                            && pane.terminal_agent_session.is_none()
                     })
         }) else {
             return false;

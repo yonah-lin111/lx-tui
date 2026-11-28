@@ -48,11 +48,28 @@ pub fn run_standalone(
     config: &Config,
     persistence: Persistence,
 ) -> io::Result<()> {
+    run_standalone_with_session(tui, state, config, persistence, None)
+}
+
+/// 带初始恢复会话的独立窗口同步入口（`lx chat --session <ID>`）。
+pub fn run_standalone_with_session(
+    tui: &mut Tui,
+    state: &mut AppState,
+    config: &Config,
+    persistence: Persistence,
+    initial_session: Option<&str>,
+) -> io::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     let mut persistence = persistence;
-    runtime.block_on(run_loop(tui, state, config, &mut persistence))
+    runtime.block_on(run_loop(
+        tui,
+        state,
+        config,
+        &mut persistence,
+        initial_session,
+    ))
 }
 
 async fn run_loop(
@@ -60,6 +77,7 @@ async fn run_loop(
     state: &mut AppState,
     config: &Config,
     persistence: &mut Persistence,
+    initial_session: Option<&str>,
 ) -> io::Result<()> {
     if let Some(database) = persistence.database() {
         chat::rewind::recover_startup(database);
@@ -130,10 +148,14 @@ async fn run_loop(
     inventory::spawn_skills_preload(state, persistence, &sender);
     // Git 元数据用于解析仓库根（linked worktree 与主 checkout 共用会话列表）。
     commands::seed_git_requests(state);
+    if let Some(session_id) = initial_session {
+        restore_standalone_session(persistence, state, session_id);
+    }
 
     let mut last_size: Option<(u16, u16)> = None;
     let mut last_title: Option<String> = None;
     let mut last_rc_zone: Option<Option<Rect>> = None;
+    let mut last_session_osc: Option<Option<String>> = None;
 
     while !state.should_quit {
         let size = tui.terminal().size()?;
@@ -293,6 +315,7 @@ async fn run_loop(
             spinner_at = None;
         }
         sync_title(&mut last_title, state);
+        sync_session_osc(&mut last_session_osc, state);
         chat_streams.set_visible_panes(&geometry.rects);
 
         if dirty && last_draw.elapsed() >= FRAME_INTERVAL {
@@ -758,6 +781,96 @@ fn reset_right_click_zone() {
     let mut stdout = std::io::stdout();
     let _ = stdout.write_all(b"\x1b]777;lx-rc;none\x07");
     let _ = stdout.flush();
+}
+
+/// 启动时按 `--session <ID>` 恢复指定 `lx` 对话；找不到或库不可用时保留欢迎页并在窗格内提示。
+///
+/// 先同步填充 git 仓库元数据，确保随后第 1 帧消费的 `ListSubagents` / `LoadExternalAgents`
+/// 与 `set_project_root` 均拿到主仓库根（即使位于仓库外路径的 linked worktree）。
+fn restore_standalone_session(persistence: &Persistence, state: &mut AppState, session_id: &str) {
+    let trimmed = session_id.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let Some(pane) = state.standalone_pane_id() else {
+        return;
+    };
+    let cwd = state
+        .workspace_cwd_for_pane(pane)
+        .or_else(|| std::env::current_dir().ok());
+    let loaded = cwd.is_some_and(|dir| {
+        let git_refresh = super::git::resolve_workspace_git(&dir);
+        update::apply_git_refresh(state, &dir, git_refresh);
+        let workspace = state
+            .chat_session_key_for_pane(pane)
+            .unwrap_or_else(|| dir.clone());
+        persistence.resume_chat_session_into_pane(state, pane, &workspace, trimmed)
+    });
+    if !loaded {
+        update::show_lx_toast(
+            state,
+            pane,
+            crate::app::toast::Toast::new(
+                crate::app::toast::ToastKind::Warning,
+                crate::ui::text::TOAST_LX_SESSION_NOT_FOUND,
+                Some(pane),
+                Instant::now(),
+            ),
+        );
+    }
+}
+
+/// 计算需要发送的 `OSC 777;lx-session` 序列（纯函数便于单测）。
+///
+/// 规则：仅在会话真正变成 `Some(id)` 或从 `Some(_)` 切回 `None`（`/new`）时发射；
+/// 初始无会话时不发射 `none`，避免覆盖外层窗格尚未切换的绑定。
+fn next_session_osc_sequence(
+    last: &mut Option<Option<String>>,
+    current: Option<&str>,
+) -> Option<String> {
+    let normalized = current
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+        .map(str::to_string);
+    if let Some(prev) = last.as_ref()
+        && *prev == normalized
+    {
+        return None;
+    }
+    let seq = match normalized.as_deref() {
+        Some(id) => Some(format!("\x1b]777;lx-session;{id}\x07")),
+        None if last.as_ref().is_some_and(Option::is_some) => {
+            Some("\x1b]777;lx-session;none\x07".to_string())
+        }
+        None => None,
+    };
+    *last = Some(normalized);
+    seq
+}
+
+/// 同步当前 `lx` 会话 ID 给外层 `lx-tui` 窗格；仅同步本地聊天模式（Native / Hybrid），
+/// 切入 AiWeb / Automation 时视为无本地会话（若此前上报过则发送 `none` 解绑）；退出时不清除。
+fn sync_session_osc(last: &mut Option<Option<String>>, state: &AppState) {
+    if !is_nested_lx_pane() {
+        return;
+    }
+    let current = standalone_local_session_id(state);
+    let Some(seq) = next_session_osc_sequence(last, current) else {
+        return;
+    };
+    use std::io::Write;
+    let mut stdout = std::io::stdout();
+    let _ = stdout.write_all(seq.as_bytes());
+    let _ = stdout.flush();
+}
+
+/// 仅提取本地聊天模式（Native / Hybrid）下的当前会话 ID，屏蔽 `ai-web-*` / `openclaw:*`。
+fn standalone_local_session_id(state: &AppState) -> Option<&str> {
+    state
+        .standalone_pane_id()
+        .and_then(|pane| state.pane_anywhere(pane))
+        .filter(|pane| pane.lx.entry.uses_local_chat())
+        .and_then(|pane| pane.lx.chat.session_id.as_deref())
 }
 
 /// 剔除 ASCII 控制字符，防止会话标题注入终端控制序列。

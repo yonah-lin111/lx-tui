@@ -29,6 +29,17 @@ type LoadedSession = (
 );
 
 impl Persistence {
+    /// 独立 `lx` 启动恢复指定历史会话；会话不存在或不可用时返回 `false`（不弹阻塞错误）。
+    pub(crate) fn resume_chat_session_into_pane(
+        &self,
+        state: &mut AppState,
+        pane: crate::tiling::PaneId,
+        workspace: &Path,
+        session_id: &str,
+    ) -> bool {
+        self.load_chat_session_into_pane(state, pane, workspace, session_id)
+    }
+
     /// 装载会话到窗格：消息、模型、进程、撤销提示、compact 检查点、模型切换与 revision。
     ///
     /// `/resume` 与 `/fork` 共用；返回状态是否有变化。失败时在窗格内提示会话忙。

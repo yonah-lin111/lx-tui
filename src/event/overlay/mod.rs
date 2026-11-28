@@ -1,5 +1,7 @@
 //! 浮层对话框点击交互与全局右键上下文菜单激活。
 
+mod bind_session;
+
 use std::time::Instant;
 
 use ratatui::layout::Rect;
@@ -524,6 +526,10 @@ pub(crate) fn handle_overlay_click(
             update::apply_openclaw_tasks_hit(state, hit, current_start, max_scroll);
             None
         }
+        Some(Overlay::BindSession(dialog)) => {
+            let count = dialog.sessions.len();
+            bind_session::handle_bind_session_click(state, count, screen, column, row)
+        }
         None => None,
     }
 }
@@ -617,6 +623,10 @@ pub(crate) fn overlay_input_rect(state: &AppState, screen: Rect) -> Option<Rect>
         Overlay::NewAgent(d) => {
             let shell = ui::overlay::new_agent_shell(screen, d.agents.len())?;
             ui::overlay::new_agent_search_rect(&shell)
+        }
+        Overlay::BindSession(d) => {
+            let shell = ui::overlay::bind_session_shell(screen, d.sessions.len())?;
+            ui::overlay::bind_session_search_rect(&shell)
         }
         Overlay::MoveTodo(d) => {
             let shell = ui::overlay::move_todo_shell(screen, d)?;

@@ -15,7 +15,7 @@ use crate::tiling::{self, PaneId};
 use crate::ui;
 use crate::ui::right_panel::prompt::geometry::{PromptToolbarButton, prompt_toolbar_button_at};
 
-use super::super::overlay::{confirm_close_scrollbar_press, handle_overlay_click};
+use super::super::overlay::handle_overlay_click;
 use super::super::paste;
 use super::super::session::{Geometry, ensure_workspace_visible, reveal_active_tab, write_to_pane};
 use super::hit::{
@@ -31,6 +31,7 @@ use super::hover::reset_pointer_shape;
 use super::wheel::forward_pane_mouse_event;
 
 mod lx;
+mod overlay_scrollbar;
 mod right_click;
 
 pub(crate) use right_click::handle_mouse_down_right;
@@ -59,6 +60,7 @@ pub(crate) fn handle_mouse_down_left(
     state.referenced_search_scroll_drag = None;
     state.referenced_menu_scroll_drag = None;
     state.new_agent_scroll_drag = None;
+    state.bind_session_scroll_drag = None;
     state.task_scroll_drag = None;
     state.task_list_scroll_drag = None;
     state.task_agents_scroll_drag = None;
@@ -92,153 +94,7 @@ pub(crate) fn handle_mouse_down_left(
         }
     }
     if state.overlay.is_some() {
-        // `/connect` 模态的滚动条独立于模态点击：命中轨道/thumb 时滚动视口后再走浮层点击。
-        if let Some(Overlay::Connect(panel)) = state.overlay.as_ref()
-            && let Some(layout) = ui::overlay::connect_layout(*screen, panel)
-            && let Some(bar) = layout.scrollbar
-            && bar.track.contains((mouse.column, mouse.row).into())
-        {
-            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                Some(grab) => state.connect_scroll_drag = Some(grab),
-                None => {
-                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                    if update::set_connect_viewport(state, offset, layout.visible) {
-                        *dirty = true;
-                    }
-                }
-            }
-            return;
-        }
-        // 引用文件夹搜索弹窗的滚动条独立于模态点击：命中轨道/thumb 时滚动视口后再走浮层点击。
-        if let Some(Overlay::ReferencedFolderSearch(search)) = state.overlay.as_ref()
-            && let Some(layout) = ui::overlay::referenced_search_layout(*screen, search)
-            && let Some(bar) = layout.scrollbar
-            && bar.track.contains((mouse.column, mouse.row).into())
-        {
-            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                Some(grab) => state.referenced_search_scroll_drag = Some(grab),
-                None => {
-                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                    if update::set_referenced_search_viewport(state, offset, layout.visible()) {
-                        *dirty = true;
-                    }
-                }
-            }
-            return;
-        }
-        // 引用文件夹目录弹窗滚动条同上：命中轨道/thumb 时滚动视口后再走浮层点击。
-        if let Some(Overlay::ReferencedFolderMenu(menu)) = state.overlay.as_ref() {
-            let layout = ui::overlay::referenced_menu_layout(*screen, menu);
-            if let Some(bar) = layout.scrollbar
-                && bar.track.contains((mouse.column, mouse.row).into())
-            {
-                match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                    Some(grab) => state.referenced_menu_scroll_drag = Some(grab),
-                    None => {
-                        let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                        if update::set_referenced_menu_viewport(state, offset, layout.visible()) {
-                            *dirty = true;
-                        }
-                    }
-                }
-                return;
-            }
-        }
-        // 失效工作区确认弹窗的滚动条同上：命中轨道/thumb 时滚动列表视口后再走浮层点击。
-        if confirm_close_scrollbar_press(state, *screen, mouse.column, mouse.row) {
-            *dirty = true;
-            return;
-        }
-        // New agent 弹窗滚动条：命中轨道/thumb 时滚动视口后再走浮层点击。
-        if let Some(Overlay::NewAgent(dialog)) = state.overlay.as_ref()
-            && let Some(shell) = ui::overlay::new_agent_shell(*screen, dialog.agents.len())
-            && let Some(bar) = ui::overlay::new_agent_scrollbar(&shell, dialog)
-            && bar.track.contains((mouse.column, mouse.row).into())
-        {
-            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                Some(grab) => state.new_agent_scroll_drag = Some(grab),
-                None => {
-                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                    if update::set_new_agent_viewport(state, offset, bar.visible) {
-                        *dirty = true;
-                    }
-                }
-            }
-            return;
-        }
-        // Move todo 弹窗滚动条：命中轨道/thumb 时滚动视口后再走浮层点击。
-        if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
-            && let Some(shell) = ui::overlay::move_todo_shell(*screen, dialog)
-            && let Some(bar) = ui::overlay::move_todo_scrollbar(&shell, dialog)
-            && bar.track.contains((mouse.column, mouse.row).into())
-        {
-            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                Some(grab) => {
-                    if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_mut() {
-                        dialog.scroll_drag = Some(grab);
-                    }
-                }
-                None => {
-                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                    if update::set_move_todo_viewport(state, offset, bar.visible) {
-                        *dirty = true;
-                    }
-                }
-            }
-            return;
-        }
-        // OpenClaw Notice 模态滚动条：点 thumb 只登记抓取偏移（不跳变），轨道点击定位视口。
-        if let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref()
-            && let Some(layout) = ui::overlay::compute_notice_layout(
-                *screen,
-                &state.openclaw_notices,
-                dialog,
-                ui::main_content::lx::current_epoch_ms(),
-            )
-            && let Some(bar) = layout.scrollbar
-            && bar.track.contains((mouse.column, mouse.row).into())
-        {
-            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                Some(grab) => {
-                    if let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_mut() {
-                        dialog.scroll_drag = Some(grab);
-                    }
-                    *dirty = true;
-                }
-                None => {
-                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                    if update::set_openclaw_notice_scroll(state, offset, layout.max_scroll) {
-                        *dirty = true;
-                    }
-                }
-            }
-            return;
-        }
-        // OpenClaw Tasks 模态滚动条：与 Notice 同一套 thumb 抓取/轨道定位语义。
-        if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref()
-            && let Some(layout) = ui::overlay::compute_tasks_layout(
-                *screen,
-                state,
-                dialog,
-                ui::main_content::lx::current_epoch_ms(),
-            )
-            && let Some(bar) = layout.scrollbar
-            && bar.track.contains((mouse.column, mouse.row).into())
-        {
-            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                Some(grab) => {
-                    if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
-                        dialog.scroll_drag = Some(grab);
-                    }
-                    *dirty = true;
-                }
-                None => {
-                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                    if update::set_openclaw_tasks_scroll(state, offset, layout.max_scroll) {
-                        *dirty = true;
-                    }
-                }
-            }
+        if overlay_scrollbar::handle_overlay_scrollbar_press(state, *screen, mouse, dirty) {
             return;
         }
         let was_menu = matches!(state.overlay, Some(Overlay::Menu(_)));
@@ -257,10 +113,8 @@ pub(crate) fn handle_mouse_down_left(
             update::reset_pane_scroll(state, pane);
         }
         let menu_stays_open = matches!(state.overlay, Some(Overlay::Menu(_)));
-        if (menu_item_clicked && !menu_stays_open) || was_new_ws {
+        if (menu_item_clicked && !menu_stays_open) || was_new_ws || !was_menu {
             ensure_workspace_visible(state, view);
-            reveal_active_tab(state, view);
-        } else if !was_menu {
             reveal_active_tab(state, view);
         }
         *dirty = true;

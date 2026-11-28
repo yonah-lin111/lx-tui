@@ -458,14 +458,7 @@ fn is_hidden(hidden: &HashSet<PathBuf>, path: &Path) -> bool {
     hidden.contains(path) || std::fs::canonicalize(path).is_ok_and(|c| hidden.contains(&c))
 }
 
-/// 与 `Database::open_default` 相同的路径解析（含 `LX_TUI_DB_PATH` 覆盖）。
+/// 与 `Database::open_default` 相同的路径解析（含 `LX_TUI_DB_PATH` 与 `LX_TUI_HOST_DB` 继承）。
 fn database_file(ctx: &WorkspaceContext) -> Result<PathBuf, String> {
-    #[cfg(test)]
-    if let Some(overridden) = crate::platform::test_db_override() {
-        return Ok(overridden);
-    }
-    if let Some(overridden) = std::env::var_os("LX_TUI_DB_PATH").filter(|path| !path.is_empty()) {
-        return Ok(PathBuf::from(overridden));
-    }
     ctx.db_path()
 }

@@ -366,7 +366,7 @@ pub fn run_main(
     let settings = runtime.block_on(load_ai_settings())?;
     let effective_worktree = linked_worktree.map(Path::to_path_buf).or_else(|| {
         crate::db::is_dev_environment()
-            .then(|| crate::git::linked_worktree_root(&cwd))
+            .then(|| crate::git::dev_database_worktree(&cwd))
             .flatten()
     });
     let db = if cli.ephemeral {

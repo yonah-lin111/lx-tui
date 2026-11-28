@@ -1,6 +1,15 @@
 #!/bin/sh
 set -eu
 
+# 运行在 lx-tui 窗格终端内时，默认直接复用外层正在运行的同源二进制：
+# 避免窗格切到其他 git worktree（或其正在修改/编译失败）时影响内部 lx 启动。
+# 若需在窗格内显式按当前 worktree 重编调试，可传 `LX_TUI_REBUILD=1 lx`。
+if [ "${LX_TUI_PANE:-}" != "" ] && [ "${LX_TUI_PANE:-}" != "0" ] \
+    && [ "${LX_TUI_REBUILD:-0}" != "1" ] \
+    && [ "${LX_TUI_HOST_EXE:-}" != "" ] && [ -x "${LX_TUI_HOST_EXE}" ]; then
+    exec "$LX_TUI_HOST_EXE" "$@"
+fi
+
 target=$0
 while [ -L "$target" ]; do
     link=$(readlink "$target")
@@ -23,6 +32,9 @@ fi
 
 # 在仓库根目录的子 shell 内构建，保留调用方 pwd 与前台进程名 `lx`：
 # 进程表里的 `comm` 必须是 `lx`，侧栏 Agent 探测才能识别。
+# 非直通分支（LX_TUI_REBUILD=1 或宿主二进制失效回退重编）剥离宿主环境变量，
+# 避免重编出的其他 worktree 二进制继承并污染宿主数据库。
+unset LX_TUI_HOST_DB LX_TUI_HOST_EXE LX_TUI_HOST_MANIFEST_DIR
 (cd "$root" && cargo build --bin lx --quiet)
 
 target_dir=${CARGO_TARGET_DIR:-"$root/target"}

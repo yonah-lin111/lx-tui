@@ -615,6 +615,14 @@ pub enum Effect {
     CreateTerminalInWorkspace { path: PathBuf },
     /// 杀掉并重建指定终端窗格的底层 PTY 进程（用于侧栏 Agent 右键重启）。
     RestartPanePty { pane: crate::tiling::PaneId },
+    /// 异步列举指定窗格 Agent 在对应工作区的本地历史会话列表（供 `Bind session` 弹窗使用）。
+    ListAgentSessions {
+        request_id: u64,
+        workspace: usize,
+        pane: crate::tiling::PaneId,
+        kind: crate::detect::AgentKind,
+        cwd: PathBuf,
+    },
     /// 旁路问答（`/btw`）：加载 QA 列表/线程、提交问题与停止在途回答。
     Btw(BtwEffect),
     // ===== OpenClaw / Automation =====

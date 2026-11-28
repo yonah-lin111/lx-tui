@@ -105,6 +105,8 @@ fn process_cwd_returns_none_for_invalid_pid() {
 #[test]
 fn foreground_process_name_returns_none_for_invalid_pid() {
     assert_eq!(foreground_process_name(u32::MAX), None);
+    assert_eq!(foreground_process_info(0), None);
+    assert_eq!(foreground_process_info(u32::MAX), None);
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -167,6 +169,18 @@ fn resolve_process_name_falls_back_for_shells_and_eval_flags() {
     assert_eq!(
         resolve_process_name("vim", &["vim".to_string()]).as_deref(),
         Some("vim")
+    );
+
+    // `-r dotenv/config` 仅跳过 1 个参数，后面的脚本 `codex.js` 仍应识别。
+    let require_argv = vec![
+        "node".to_string(),
+        "-r".to_string(),
+        "dotenv/config".to_string(),
+        "/usr/local/bin/codex.js".to_string(),
+    ];
+    assert_eq!(
+        resolve_process_name("node", &require_argv).as_deref(),
+        Some("codex")
     );
 }
 

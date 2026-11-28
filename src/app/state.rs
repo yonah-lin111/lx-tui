@@ -68,8 +68,8 @@ pub use lx::{
 pub use openclaw::OpenClawRuntimeState;
 pub use openclaw_notice::{MAX_OPENCLAW_NOTICES, OpenClawNotice, OpenClawNoticeKind};
 pub use pane::{
-    AgentPromptRef, AgentTitleOverride, Direction, Pane, PaneKind, PaneView, PendingAgentLaunch,
-    SidebarAgentEntry, Tab,
+    AgentPromptRef, AgentSessionBinding, AgentTitleOverride, Direction, Pane, PaneKind, PaneView,
+    PendingAgentLaunch, SidebarAgentEntry, Tab,
 };
 pub use prompt_history::{PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptHistory};
 pub use sidebar_agents::AgentPromptPairState;
@@ -259,6 +259,12 @@ pub struct AppState {
     pub new_agent_click: Option<(usize, Instant)>,
     /// 拖拽 New agent 弹窗滚动条 thumb 时相对顶部的抓取偏移。
     pub new_agent_scroll_drag: Option<u16>,
+    /// Bind session 弹窗行双击判定：`(行下标, 时刻)`。
+    pub bind_session_click: Option<(usize, Instant)>,
+    /// 拖拽 Bind session 弹窗滚动条 thumb 时相对顶部的抓取偏移。
+    pub bind_session_scroll_drag: Option<u16>,
+    /// Bind session 弹窗异步发现请求序号生成器。
+    pub bind_session_request_seq: u64,
     /// 正在拖动排序的工作区当前索引；None 表示未拖拽。
     pub workspace_drag: Option<usize>,
     /// 拖拽是否已产生指针移动；按下未移动时不整块反显。
@@ -503,6 +509,9 @@ impl AppState {
             installed_agents: Vec::new(),
             new_agent_click: None,
             new_agent_scroll_drag: None,
+            bind_session_click: None,
+            bind_session_scroll_drag: None,
+            bind_session_request_seq: 0,
             workspace_drag: None,
             workspace_dragging: false,
             workspace_drag_moved: false,

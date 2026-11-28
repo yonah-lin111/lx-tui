@@ -505,3 +505,80 @@ fn desired_right_click_zone_uses_resolved_btw_composer_width() {
         Some(expected_geom.rect())
     );
 }
+
+#[test]
+fn next_session_osc_sequence_tracks_transitions_without_redundant_none() {
+    let mut last = None;
+    // 初始无会话不发 `none`。
+    assert_eq!(next_session_osc_sequence(&mut last, None), None);
+    assert_eq!(next_session_osc_sequence(&mut last, Some("")), None);
+
+    // 首次绑定发出 OSC 777;lx-session;<id>，同 ID 不重复发射。
+    assert_eq!(
+        next_session_osc_sequence(&mut last, Some("ses_1")).as_deref(),
+        Some("\x1b]777;lx-session;ses_1\x07")
+    );
+    assert_eq!(next_session_osc_sequence(&mut last, Some("ses_1")), None);
+
+    // 切换到另一个会话。
+    assert_eq!(
+        next_session_osc_sequence(&mut last, Some("ses_2")).as_deref(),
+        Some("\x1b]777;lx-session;ses_2\x07")
+    );
+
+    // `/new` 回到无会话时发出 `none`；继续保持无会话不再重复发射。
+    assert_eq!(
+        next_session_osc_sequence(&mut last, None).as_deref(),
+        Some("\x1b]777;lx-session;none\x07")
+    );
+    assert_eq!(next_session_osc_sequence(&mut last, None), None);
+}
+
+#[test]
+fn restore_standalone_session_warns_inside_lx_pane_when_missing() {
+    let mut state = AppState::standalone_lx();
+    let persistence = Persistence::without_database();
+    restore_standalone_session(&persistence, &mut state, "ses_missing");
+    let pane = state.standalone_pane_id().expect("pane");
+    let toast = state
+        .pane_anywhere(pane)
+        .and_then(|p| p.lx.toast.as_ref())
+        .expect("lx pane toast");
+    assert_eq!(toast.message, crate::ui::text::TOAST_LX_SESSION_NOT_FOUND);
+    assert!(state.toast.is_none(), "feedback must stay inside lx pane");
+}
+
+#[test]
+fn standalone_local_session_id_ignores_ai_web_and_automation_modes() {
+    use crate::app::state::LxEntry;
+
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("pane");
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.lx.entry = LxEntry::Native;
+        p.lx.chat.session_id = Some("ses_native_1".into());
+    }
+    assert_eq!(standalone_local_session_id(&state), Some("ses_native_1"));
+
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.lx.entry = LxEntry::Hybrid;
+        p.lx.chat.session_id = Some("ses_hybrid_1".into());
+    }
+    assert_eq!(standalone_local_session_id(&state), Some("ses_hybrid_1"));
+
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.lx.entry = LxEntry::AiWeb;
+        p.lx.chat.session_id = Some("ai-web-ds-1".into());
+    }
+    assert_eq!(standalone_local_session_id(&state), None);
+
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.lx.entry = LxEntry::Automation;
+        p.lx.chat.session_id = Some("openclaw:gw:main".into());
+    }
+    assert_eq!(standalone_local_session_id(&state), None);
+}

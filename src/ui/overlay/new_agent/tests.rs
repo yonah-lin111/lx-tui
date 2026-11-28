@@ -29,8 +29,18 @@ fn agent(kind: AgentKind, command: &str) -> InstalledAgent {
 fn agents(count: usize) -> Vec<InstalledAgent> {
     crate::detect::ALL_AGENT_KINDS
         .iter()
+        .cycle()
+        .enumerate()
         .take(count)
-        .map(|kind| agent(*kind, text::agent_label(*kind)))
+        .map(|(index, kind)| {
+            let label = text::agent_label(*kind);
+            let command = if index < crate::detect::ALL_AGENT_KINDS.len() {
+                label.to_string()
+            } else {
+                format!("{label}-{index}")
+            };
+            agent(*kind, &command)
+        })
         .collect()
 }
 
@@ -176,7 +186,7 @@ fn filtered_row_hit_maps_to_filtered_positions() {
         vec![
             agent(AgentKind::Claude, "claude"),
             agent(AgentKind::OpenCode, "opencode2"),
-            agent(AgentKind::Kimi, "kimi"),
+            agent(AgentKind::Codex, "codex"),
         ],
         0,
     );
@@ -226,7 +236,7 @@ fn render_lists_agents_and_highlights_selected_row() {
         vec![
             agent(AgentKind::Claude, "claude"),
             agent(AgentKind::OpenCode, "opencode2"),
-            agent(AgentKind::Kimi, "kimi"),
+            agent(AgentKind::Codex, "codex"),
         ],
         1,
     );
@@ -234,7 +244,7 @@ fn render_lists_agents_and_highlights_selected_row() {
 
     assert!(lines.iter().any(|line| line.contains("New agent")));
     assert!(lines.iter().any(|line| line.contains("claude")));
-    assert!(lines.iter().any(|line| line.contains("kimi")));
+    assert!(lines.iter().any(|line| line.contains("codex")));
     assert!(
         lines.iter().any(|line| line.contains("search agents")),
         "搜索框渲染占位符"
@@ -274,7 +284,7 @@ fn render_shows_typed_query_and_filtered_rows() {
         vec![
             agent(AgentKind::Claude, "claude"),
             agent(AgentKind::OpenCode, "opencode2"),
-            agent(AgentKind::Kimi, "kimi"),
+            agent(AgentKind::Codex, "codex"),
         ],
         0,
     );
@@ -290,7 +300,7 @@ fn render_shows_typed_query_and_filtered_rows() {
         !lines.iter().any(|line| line.contains("claude")),
         "未命中的候选必须隐藏"
     );
-    assert!(!lines.iter().any(|line| line.contains("kimi")));
+    assert!(!lines.iter().any(|line| line.contains("codex")));
 }
 
 #[test]
@@ -298,7 +308,7 @@ fn render_no_match_state_and_muted_create_button() {
     let mut dialog = make_dialog(
         vec![
             agent(AgentKind::Claude, "claude"),
-            agent(AgentKind::Kimi, "kimi"),
+            agent(AgentKind::Codex, "codex"),
         ],
         0,
     );

@@ -205,6 +205,7 @@ pub fn stop_active_selection_drags(state: &mut AppState) {
     state.lx_input_drag = None;
     state.overlay_input_drag = false;
     state.new_agent_scroll_drag = None;
+    state.bind_session_scroll_drag = None;
     if let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_mut() {
         confirm.scroll_drag = None;
     }

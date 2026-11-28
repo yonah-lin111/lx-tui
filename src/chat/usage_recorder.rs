@@ -265,7 +265,7 @@ pub fn record_stream_finish(
         entry.provider = provider_name;
         std::thread::spawn(move || {
             let linked_worktree = crate::db::is_dev_environment()
-                .then(|| crate::git::linked_worktree_root(std::path::Path::new(".")))
+                .then(|| crate::git::dev_database_worktree(std::path::Path::new(".")))
                 .flatten();
             if let Err(error) = crate::db::Database::open_default(linked_worktree.as_deref())
                 .and_then(|db| db.record_usage_log(&entry))

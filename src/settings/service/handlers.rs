@@ -554,6 +554,13 @@ fn config_from_serde_map(
                     let obj = item
                         .as_object()
                         .ok_or_else(|| format!("paste_custom_items[{idx}] must be an object"))?;
+                    if let Some(unknown) =
+                        obj.keys().find(|k| !matches!(k.as_str(), "name" | "color"))
+                    {
+                        return Err(format!(
+                            "paste_custom_items[{idx}] unknown field \"{unknown}\""
+                        ));
+                    }
                     if obj.get("color").is_none_or(serde_json::Value::is_null) {
                         return Err(format!(
                             "paste_custom_items[{idx}] missing required field \"color\""

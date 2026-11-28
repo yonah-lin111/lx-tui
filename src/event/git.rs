@@ -8,39 +8,44 @@ use crate::git;
 
 use super::AppEvent;
 
+/// 同步解析单个工作区的 git checkout 与 worktree 元数据（可供 `standalone` 首帧恢复复用）。
+pub(crate) fn resolve_workspace_git(cwd: &std::path::Path) -> update::GitRefresh {
+    match git::query_worktrees(cwd) {
+        git::WorktreeQuery::Repository(list) => match git::checkout(&list, cwd) {
+            Some(checkout) => update::GitRefresh::Resolved(update::ResolvedWorkspaceGit {
+                checkout: Some(WorkspaceGit {
+                    repo_root: checkout.repo_root,
+                    checkout_path: checkout.checkout_path,
+                    is_linked: checkout.is_linked,
+                    branch: checkout.branch,
+                    main_branch: checkout.main_branch,
+                }),
+                repo_root: Some(list.repo_root),
+                worktrees: list.entries,
+            }),
+            // 列表成功但 cwd 不落在任何 checkout（符号链接/挂载差异等）：状态未知。
+            None => update::GitRefresh::Failed,
+        },
+        git::WorktreeQuery::NotRepository => {
+            update::GitRefresh::Resolved(update::ResolvedWorkspaceGit {
+                checkout: None,
+                repo_root: None,
+                worktrees: Vec::new(),
+            })
+        }
+        git::WorktreeQuery::Failed => {
+            tracing::warn!(cwd = %cwd.display(), "git workspace metadata query failed");
+            update::GitRefresh::Failed
+        }
+    }
+}
+
 /// 发起工作区元数据查询与信任仓库根解析；结果经 `AppEvent` 回投主循环。
 pub fn pump_git_queries(state: &mut AppState, sender: &mpsc::UnboundedSender<AppEvent>) {
     for cwd in update::take_git_requests(state) {
         let sender = sender.clone();
         tokio::task::spawn_blocking(move || {
-            let result = match git::query_worktrees(&cwd) {
-                git::WorktreeQuery::Repository(list) => match git::checkout(&list, &cwd) {
-                    Some(checkout) => update::GitRefresh::Resolved(update::ResolvedWorkspaceGit {
-                        checkout: Some(WorkspaceGit {
-                            repo_root: checkout.repo_root,
-                            checkout_path: checkout.checkout_path,
-                            is_linked: checkout.is_linked,
-                            branch: checkout.branch,
-                            main_branch: checkout.main_branch,
-                        }),
-                        repo_root: Some(list.repo_root),
-                        worktrees: list.entries,
-                    }),
-                    // 列表成功但 cwd 不落在任何 checkout（符号链接/挂载差异等）：状态未知。
-                    None => update::GitRefresh::Failed,
-                },
-                git::WorktreeQuery::NotRepository => {
-                    update::GitRefresh::Resolved(update::ResolvedWorkspaceGit {
-                        checkout: None,
-                        repo_root: None,
-                        worktrees: Vec::new(),
-                    })
-                }
-                git::WorktreeQuery::Failed => {
-                    tracing::warn!(cwd = %cwd.display(), "git workspace metadata query failed");
-                    update::GitRefresh::Failed
-                }
-            };
+            let result = resolve_workspace_git(&cwd);
             let _ = sender.send(AppEvent::GitRefreshed { cwd, result });
         });
     }

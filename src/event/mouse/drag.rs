@@ -712,6 +712,10 @@ pub(crate) fn handle_mouse_up_left(
         *dirty = true;
         return;
     }
+    if state.bind_session_scroll_drag.take().is_some() {
+        *dirty = true;
+        return;
+    }
     // 失效工作区确认弹窗的滚动条拖拽：必须在 `overlay.is_some()` 早退之前收尾，
     // 否则 thumb 释放后拖拽标记会永久残留。
     if let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_mut()

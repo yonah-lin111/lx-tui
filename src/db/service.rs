@@ -775,12 +775,9 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
     )
 }
 
-/// 默认数据库路径（与 `Database::open_default` 同一环境判定）。
+/// 默认数据库路径（与 `Database::open_default` 同一环境与宿主继承判定）。
 fn default_database_path(linked_worktree: Option<&Path>) -> Option<PathBuf> {
-    if let Some(overridden) = std::env::var_os("LX_TUI_DB_PATH").filter(|path| !path.is_empty()) {
-        return Some(PathBuf::from(overridden));
-    }
-    super::database_path(super::is_dev_environment(), linked_worktree).ok()
+    super::default_db_path(linked_worktree).ok()
 }
 
 /// 会话被占用/不可删除的反馈：优先落到绑定该会话的 lx 窗格自己的 toast 槽。

@@ -462,13 +462,12 @@ fn v40_database_upgrades_to_v41_preserving_rows_and_enabling_mention_kinds() {
         committed.user_message_id
     };
 
-    // Run real v40 -> v41 migration on reopen.
-    let db = Database::open(&db_path).expect("migrate v40 -> v41");
+    // Run real v40 -> latest migration on reopen.
+    let db = Database::open(&db_path).expect("migrate v40 -> latest");
     let version: i64 = db
         .conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .expect("read user_version");
-    assert_eq!(version, 41);
     assert_eq!(version, SCHEMA_VERSION);
 
     // Pre-existing v40 rows are preserved intact.
