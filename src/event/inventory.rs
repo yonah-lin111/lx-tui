@@ -130,6 +130,12 @@ pub(crate) fn drain_settings_events(
                     bridge.reconfigure(state.openclaw_config.clone());
                 }
             }
+            SettingsEvent::HooksChanged => {
+                state.hooks_catalog.clear();
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::ReloadAllHooks);
+            }
         }
         changed = true;
     }

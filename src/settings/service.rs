@@ -6,6 +6,7 @@
 
 mod handlers;
 mod home;
+mod hooks;
 mod logs;
 mod mcp;
 mod models;
@@ -122,6 +123,8 @@ pub enum SettingsEvent {
     TodoTypesUpdated(crate::config::todo::TodoTypesConfig),
     /// OpenClaw 配置已保存（事件循环热重载后台 Gateway 连接）。
     OpenClawChanged(Box<crate::config::openclaw::OpenClawSettings>),
+    /// 运行时 Hook 配置或启停/信任状态已保存（事件循环热重载 HooksEngine 并同步目录）。
+    HooksChanged,
 }
 
 /// 服务共享状态：token、事件发送端、命令快照与关闭标记。

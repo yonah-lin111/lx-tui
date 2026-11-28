@@ -768,6 +768,8 @@ pub enum Effect {
         pane: crate::tiling::PaneId,
         items: Vec<(String, String)>,
     },
+    /// Web 设置页修改 Hook 配置/状态后触发全量仓库 Hook 热重载。
+    ReloadAllHooks,
     /// 触发 OpenClaw WS 立即重连。
     OpenClawReconnect { gateway_id: String },
     /// 持久化 Gateway 颁发的 `device_token` 回对应主机配置。

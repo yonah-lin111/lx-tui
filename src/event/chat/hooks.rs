@@ -654,6 +654,7 @@ pub(crate) fn apply_hook_effects(
                 | Effect::ToggleHookEnabled { .. }
                 | Effect::SetHookTrust { .. }
                 | Effect::TrustAllRepoHooks { .. }
+                | Effect::ReloadAllHooks
         )
     });
     if !has_hook_effects {
@@ -702,6 +703,10 @@ pub(crate) fn apply_hook_effects(
                     wrote_state = true;
                 }
                 changed |= streams.hooks.force_reload_pane_root(state, pane);
+            }
+            Effect::ReloadAllHooks => {
+                let roots = super::mcp::project_roots(state);
+                changed |= streams.hooks.reload_for_roots(state, &roots);
             }
             other => remaining.push(other),
         }

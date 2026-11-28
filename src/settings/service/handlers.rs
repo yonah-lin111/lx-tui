@@ -266,6 +266,7 @@ pub async fn route(request: &Request, state: &Arc<ServiceState>) -> Response {
         ("GET", "/api/commands") => commands_json(state),
         (_, path) if path.starts_with("/api/models/") => models::route(request, state).await,
         (_, path) if path.starts_with("/api/mcp") => super::mcp::route(request, state).await,
+        (_, path) if path.starts_with("/api/hooks") => super::hooks::route(request, state).await,
         (_, path) if path.starts_with("/api/skills") => super::skills::route(request, state).await,
         (_, path) if path.starts_with("/api/subagents") => {
             super::subagents::route(request, state).await

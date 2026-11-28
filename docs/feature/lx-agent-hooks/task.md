@@ -121,7 +121,7 @@
 
 ## 阶段 F：Web 设置页 `Hooks` 标签页（`settings/service` + `assets/`）
 
-- [ ] **F1. 服务端 REST API 与静态资源注册（`src/settings/service/hooks.rs`、`service.rs`、`handlers.rs`、`page.rs`、`src/event/inventory.rs`）**
+- [x] **F1. 服务端 REST API 与静态资源注册（`src/settings/service/hooks.rs`、`service.rs`、`handlers.rs`、`page.rs`、`src/event/inventory.rs`）**
   - 实现 `GET /api/hooks`、`PUT /api/hooks/user`、`PUT /api/hooks/project`、`POST /api/hooks/toggle`、`POST /api/hooks/trust`、`POST /api/hooks/validate`。
   - 新增 `SettingsEvent::HooksChanged` 并在 `src/event/inventory.rs` 消费，触发 TUI 热刷新与 `mark_synced`。
   - 在 `page.rs` 注册 `"/settings_hooks.js"`。
