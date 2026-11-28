@@ -168,8 +168,8 @@
 
 ## T10. 精确校验与行数审计
 
-- [ ] 核查全部改动与新增生产文件行数均 `<= 1000`。
-- [ ] 运行 `cargo fmt --check`。
-- [ ] 运行 `cargo clippy --all-targets -- -D warnings`。
-- [ ] 运行 `cargo test` 全部通过。
+- [x] 核查全部改动与新增生产文件行数均 `<= 1000`。
+- [x] 运行 `cargo fmt --check`。
+- [x] 运行 `cargo clippy --all-targets -- -D warnings`。
+- [x] 运行 `cargo test` 全部通过（lib 7269/7269 全绿；集成测试除 linked worktree 下既有的 `tests/prompt_copy.rs` 信任归位问题外全绿）。
 - [ ] 交付用户执行 `cargo run` 进行交互与视觉验收。
