@@ -386,3 +386,29 @@ impl super::LxEntry {
         }
     }
 }
+
+impl crate::app::effects::Effect {
+    /// 是否属于 AI Web 效应（流、重置、`/report` 生成与跨容器交接、图片下载、
+    /// 文件管理器定位，或 AI Web 窗格/会话下的历史读写）。
+    ///
+    /// 持久化泵（`db::service::is_network_effect`）与事件层（`event::chat::web::is_ai_web_effect`）
+    /// 共用此唯一来源，避免新增 AI Web 效应时两边白名单漂移导致效应被持久化层静默丢弃。
+    pub fn is_ai_web(&self, state: &crate::app::state::AppState) -> bool {
+        use crate::app::effects::Effect;
+        match self {
+            Effect::StartAiWebStream { .. }
+            | Effect::ResetAiWebSession { .. }
+            | Effect::GenerateWebReport { .. }
+            | Effect::LaunchWebReportTab { .. }
+            | Effect::RevealInFileManager { .. }
+            | Effect::DownloadAiWebOriginalImage { .. } => true,
+            Effect::ListChatSessions { pane } => state
+                .pane_anywhere(*pane)
+                .is_some_and(|p| p.lx.entry == super::LxEntry::AiWeb),
+            Effect::LoadChatSession { session_id, .. }
+            | Effect::RenameChatSession { session_id, .. }
+            | Effect::DeleteChatSession { session_id, .. } => is_ai_web_session(session_id),
+            _ => false,
+        }
+    }
+}

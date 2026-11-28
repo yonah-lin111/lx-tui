@@ -56,7 +56,7 @@
 
 ## 阶段 2：收敛 AI Web 效应唯一来源并修复持久化泵放行
 
-### [ ] Task 2.1：在 `src/app/state/lx/web.rs` 定义 `Effect::is_ai_web` 唯一来源
+### [x] Task 2.1：在 `src/app/state/lx/web.rs` 定义 `Effect::is_ai_web` 唯一来源
 - **涉及文件**：
   - `src/app/state/lx/web.rs`（当前 388 行，改后 ~412 行；不修改已 982 行的 `src/app/effects.rs`）
   - `src/event/chat/web.rs`（当前 977 行，改后 ~965 行）

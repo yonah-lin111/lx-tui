@@ -91,3 +91,89 @@ fn persistence_pump_defers_external_agent_model_effects() {
         "SetExternalAgentModel 与 SetExternalDefaultModel 必须留给事件层 pump_chat_streams"
     );
 }
+
+#[test]
+fn effect_is_ai_web_matches_web_module_predicate() {
+    use std::path::PathBuf;
+
+    let (_service, mut state, cwd, _) = trusted_service("is-ai-web-parity");
+    let native_pane = state.active_pane_ids()[0];
+    let web_pane = state.right_web_id;
+    let transcript = WebReportTranscript {
+        transcript: "User:\nhi\n\nAssistant:\nhello\n\n".into(),
+        start_sequence: 0,
+        end_sequence: 1,
+        message_count: 2,
+        omitted_turns: 0,
+    };
+
+    let samples = vec![
+        Effect::ResetAiWebSession {
+            site: AiWebSite::Deepseek,
+        },
+        Effect::GenerateWebReport {
+            pane: web_pane,
+            operation_id: "op-1".into(),
+            site: AiWebSite::Deepseek,
+            session_title: None,
+            note: String::new(),
+            transcript,
+        },
+        Effect::LaunchWebReportTab {
+            pane: web_pane,
+            workspace: 0,
+            target_entry: LxEntry::Native,
+            source: "deepseek:ai-web-ds-1".into(),
+            body: "body".into(),
+        },
+        Effect::RevealInFileManager {
+            path: PathBuf::from("/tmp/example"),
+        },
+        Effect::DownloadAiWebOriginalImage {
+            pane: web_pane,
+            session_id: "ai-web-gm-1".into(),
+            attachment_id: "att-1".into(),
+            site: AiWebSite::Gemini,
+            original_url: "https://example.com/a.png".into(),
+            fallback_url: "https://example.com/b.png".into(),
+            file_stem: "img".into(),
+        },
+        Effect::ListChatSessions { pane: web_pane },
+        Effect::ListChatSessions { pane: native_pane },
+        Effect::LoadChatSession {
+            pane: web_pane,
+            session_id: "ai-web-ds-1".into(),
+        },
+        Effect::LoadChatSession {
+            pane: native_pane,
+            session_id: "local-sess-1".into(),
+        },
+        Effect::RenameChatSession {
+            workspace: cwd.clone(),
+            session_id: "ai-web-grok-1".into(),
+            title: "Renamed".into(),
+        },
+        Effect::RenameChatSession {
+            workspace: cwd.clone(),
+            session_id: "local-sess-1".into(),
+            title: "Renamed".into(),
+        },
+        Effect::DeleteChatSession {
+            workspace: cwd.clone(),
+            session_id: "ai-web-1".into(),
+        },
+        Effect::DeleteChatSession {
+            workspace: cwd,
+            session_id: "local-sess-1".into(),
+        },
+    ];
+
+    state.right_web.lx.entry = LxEntry::AiWeb;
+    for effect in samples {
+        assert_eq!(
+            effect.is_ai_web(&state),
+            crate::event::chat::web::is_ai_web_effect(&state, &effect),
+            "Effect::is_ai_web 与 web::is_ai_web_effect 判定不一致: {effect:?}"
+        );
+    }
+}

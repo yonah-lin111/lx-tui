@@ -143,23 +143,9 @@ pub fn handle_event(state: &mut AppState, event: AiWebEvent) -> bool {
     }
 }
 
-/// 该效应是否属于 AI Web（流启动、重置，或 AI Web 窗格下的会话列表/加载/改名/删除）。
+/// 该效应是否属于 AI Web（流启动、重置、`/report`，或 AI Web 窗格下的会话列表/加载/改名/删除）。
 pub fn is_ai_web_effect(state: &AppState, effect: &Effect) -> bool {
-    match effect {
-        Effect::StartAiWebStream { .. }
-        | Effect::ResetAiWebSession { .. }
-        | Effect::GenerateWebReport { .. }
-        | Effect::LaunchWebReportTab { .. }
-        | Effect::RevealInFileManager { .. }
-        | Effect::DownloadAiWebOriginalImage { .. } => true,
-        Effect::ListChatSessions { pane } => state
-            .pane_anywhere(*pane)
-            .is_some_and(|p| p.lx.entry == crate::app::state::LxEntry::AiWeb),
-        Effect::LoadChatSession { session_id, .. }
-        | Effect::RenameChatSession { session_id, .. }
-        | Effect::DeleteChatSession { session_id, .. } => is_ai_web_session(session_id),
-        _ => false,
-    }
+    effect.is_ai_web(state)
 }
 
 /// 执行一条 AI Web 效应；返回是否产生了立即可见的状态变化。
