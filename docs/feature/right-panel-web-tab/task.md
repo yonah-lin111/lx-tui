@@ -161,8 +161,8 @@
 
 ## T9. 规范文档同步
 
-- [ ] 更新 `docs/standards/project-directory-structure.md`（补充 `ui/right_panel/web.rs` 与 `Web` Tab 描述）。
-- [ ] 更新 `docs/standards/tui-design-requirements.md`（补充右侧容器 `Web` Tab、底边框隐藏 `[pin]`、`LX Web` 欢迎页、全局保活与 `/report` 行为）。
+- [x] 更新 `docs/standards/project-directory-structure.md`（补充 `ui/right_panel/web.rs` 与 `Web` Tab 描述）。
+- [x] 更新 `docs/standards/tui-design-requirements.md`（补充右侧容器 `Web` Tab、底边框隐藏 `[pin]`、`LX Web` 欢迎页、全局保活与 `/report` 行为）。
 
 ---
 
