@@ -116,7 +116,7 @@ pub(crate) fn render_cached(
     } else {
         main_content::panes::render_panes(frame, &pane_rects, state)
     };
-    let prompt_cursor = right_panel::render(frame, &view, state)
+    let prompt_cursor = right_panel::render(frame, &view, state, cache)
         .or(pane_cursor)
         .or(sidebar_cursor);
     if !view.compact {

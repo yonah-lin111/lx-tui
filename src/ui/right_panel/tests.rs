@@ -56,17 +56,20 @@ fn tabs_render_on_top_border_with_accent_active() {
     let view = view_for(&state);
     let buffer = render_buffer(&state);
     let rects = tab_rects(view.right_panel);
-    assert_eq!(rects.len(), 2, "宽度充足时两个 tab 都在: {rects:?}");
+    assert_eq!(rects.len(), 3, "宽度充足时三个 tab 都在: {rects:?}");
     let (prompt_tab, prompt_rect) = rects[0];
     let (todo_tab, todo_rect) = rects[1];
+    let (web_tab, _web_rect) = rects[2];
     assert_eq!(prompt_tab, RightTab::Prompt, "默认激活 Prompt");
     assert_eq!(todo_tab, RightTab::Todo);
+    assert_eq!(web_tab, RightTab::Web);
 
-    // 顶边框整行含两个 tab 文案与 `│` 分隔符。
+    // 顶边框整行含三个 tab 文案与 `│` 分隔符。
     let border = panel_row(&buffer, &view, view.right_panel.y);
-    assert!(border.contains("┌ Prompt │ Todo ─"), "{border:?}");
+    assert!(border.contains("┌ Prompt │ Todo │ Web ─"), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_PROMPT_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_TODO_LABEL), "{border:?}");
+    assert!(border.contains(text::RIGHT_TAB_WEB_LABEL), "{border:?}");
 
     // 激活 tab：`right_tab_active`（深青蓝实心块 + 亮白字 + 加粗）。
     let active = style::right_tab_active();
@@ -132,7 +135,7 @@ fn tabs_stay_on_border_and_follow_active_tab_on_todo() {
     let view = view_for(&state);
     let buffer = render_buffer(&state);
     let rects = tab_rects(view.right_panel);
-    assert_eq!(rects.len(), 2, "Todo 下两个 tab 仍应绘制: {rects:?}");
+    assert_eq!(rects.len(), 3, "Todo 下三个 tab 仍应绘制: {rects:?}");
     let border = panel_row(&buffer, &view, view.right_panel.y);
     assert!(border.contains(text::RIGHT_TAB_PROMPT_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_TODO_LABEL), "{border:?}");
@@ -267,7 +270,7 @@ fn tab_hit_areas() {
     let panel = view.right_panel;
     let row = panel.y;
     let rects = tab_rects(panel);
-    assert_eq!(rects.len(), 2);
+    assert_eq!(rects.len(), 3);
     let rows = render_buffer(&state);
 
     for (tab, rect) in &rects {
@@ -567,9 +570,10 @@ fn compact_fullscreen_right_panel_uses_full_bottom_border_for_identity() {
     );
     assert!(view.compact);
     let mut terminal = Terminal::new(TestBackend::new(44, 20)).expect("backend");
+    let mut cache = crate::ui::RenderCache::default();
     terminal
         .draw(|frame| {
-            render(frame, &view, &state);
+            render(frame, &view, &state, &mut cache);
         })
         .expect("draw right panel");
     let buffer = terminal.backend().buffer();
@@ -692,4 +696,44 @@ fn todo_bottom_border_uses_manual_primary_name_and_prefers_primary_over_worktree
     let buffer = render_buffer(&state);
     let bottom = panel_row(&buffer, &view, bottom_y);
     assert!(bottom.contains("ArchivedBlog (closed)"), "{bottom:?}");
+}
+
+#[test]
+fn tabs_drop_web_before_todo_and_web_bottom_hides_pin_with_active_workspace_identity() {
+    let mut state = AppState::demo();
+    state.workspaces[0].name = "ws-one".into();
+    state.workspaces[0].git = None;
+    state
+        .workspaces
+        .push(crate::app::state::Workspace::single_terminal(
+            "ws-two".into(),
+            Some(std::path::PathBuf::from("/tmp/ws-two")),
+        ));
+    state.workspaces[1].git = None;
+    state.prompt_pinned = Some(0);
+    state.active_workspace = 1;
+
+    // 中等窄宽度：能放下 Prompt + Todo，放不下 Web → 先丢 Web。
+    state.prompt_width = 20;
+    let view = view_for(&state);
+    let rects = tab_rects(view.right_panel);
+    assert_eq!(
+        rects.iter().map(|(tab, _)| *tab).collect::<Vec<_>>(),
+        vec![RightTab::Prompt, RightTab::Todo],
+        "窄宽度应先丢弃尾部的 Web: {rects:?}"
+    );
+
+    // 切到 Web Tab：底边框隐藏 [pin] 并展示当前激活工作区身份（忽略 prompt_pinned）。
+    state.prompt_width = 50;
+    state.right_tab = RightTab::Web;
+    state.set_focus(crate::app::state::FocusedContainer::Web);
+    let view = view_for(&state);
+    let buffer = render_buffer(&state);
+    let bottom = panel_row(&buffer, &view, view.right_panel.bottom() - 1);
+    assert!(bottom.contains("ws-two"), "{bottom:?}");
+    assert!(!bottom.contains("ws-one"), "{bottom:?}");
+    assert!(!bottom.contains("[pin]"), "{bottom:?}");
+    assert!(!bottom.contains("[unpin]"), "{bottom:?}");
+    assert!(bottom.ends_with("─[▶]┘"), "{bottom:?}");
+    assert!(!crate::ui::controls::prompt_pin_at(&view, &state, 0, 0));
 }

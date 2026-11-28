@@ -79,15 +79,15 @@
 
 **目标**：渲染 `Prompt │ Todo │ Web` 顶边框、Web 底边框工作区身份（隐藏 `[pin]`）、Web 面板体及硬件光标。
 
-- [ ] `src/ui/right_panel/web.rs`（新建）：调用 `ui::main_content::lx::render_with_paste_items` 渲染 `state.right_web.lx` 并换算绝对光标坐标。
-- [ ] `src/ui/right_panel/mod.rs`：
+- [x] `src/ui/right_panel/web.rs`（新建）：调用 `ui::main_content::lx::render_with_paste_items` 渲染 `state.right_web.lx` 并换算绝对光标坐标。
+- [x] `src/ui/right_panel/mod.rs`：
   - 注册 `mod web;`；
   - `tab_label` / `tab_rects` 加入 `RightTab::Web`（尾端）；
   - `render` 接收 `cache: &mut super::RenderCache`，聚焦态与面板体分发支持 `RightTab::Web`；
   - `render_bottom` 在 `RightTab::Web` 下不预留 `[pin]` 宽度，左侧绘制当前激活工作区身份。
-- [ ] `src/ui/mod.rs`：`render_cached` 向 `right_panel::render` 传入 `cache`。
-- [ ] `src/ui/controls/panels.rs` & `src/ui/tooltip.rs`：`RightTab::Web` 下隐藏 `[pin]` 绘制、命中与 tooltip。
-- [ ] `src/ui/widgets/compact_header.rs`：`right_active` 纳入 `state.web_focused()`。
+- [x] `src/ui/mod.rs`：`render_cached` 向 `right_panel::render` 传入 `cache`。
+- [x] `src/ui/controls/panels.rs` & `src/ui/tooltip.rs`：`RightTab::Web` 下隐藏 `[pin]` 绘制、命中与 tooltip。
+- [x] `src/ui/widgets/compact_header.rs`：`right_active` 纳入 `state.web_focused()`。
 
 **验收**：`ui::right_panel::tests` 与新建 `src/ui/right_panel/web/tests.rs` 覆盖 3 Tab 渲染/窄屏丢弃/底边框无 `[pin]`/光标定位。
 

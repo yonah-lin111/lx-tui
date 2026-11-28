@@ -16,6 +16,7 @@ use super::{layout, style, text, widgets};
 pub mod geometry;
 pub mod prompt;
 pub(crate) mod todo;
+mod web;
 
 /// tab 文案左右内边距（列）。
 const TAB_PAD: u16 = 1;
@@ -25,7 +26,7 @@ fn tab_label(tab: RightTab) -> &'static str {
     match tab {
         RightTab::Prompt => text::RIGHT_TAB_PROMPT_LABEL,
         RightTab::Todo => text::RIGHT_TAB_TODO_LABEL,
-        RightTab::Web => "Web",
+        RightTab::Web => text::RIGHT_TAB_WEB_LABEL,
     }
 }
 
@@ -45,7 +46,7 @@ pub fn tab_rects(panel: Rect) -> Vec<(RightTab, Rect)> {
     }
     let mut out = Vec::new();
     let mut x = row.x.saturating_add(1);
-    for tab in [RightTab::Prompt, RightTab::Todo] {
+    for tab in [RightTab::Prompt, RightTab::Todo, RightTab::Web] {
         let width = u16::try_from(UnicodeWidthStr::width(tab_label(tab)))
             .unwrap_or(u16::MAX)
             .saturating_add(TAB_PAD.saturating_mul(2));
@@ -72,11 +73,12 @@ pub fn tab_row_at(panel: Rect, column: u16, row: u16) -> bool {
         .is_some_and(|row_rect| row_rect.contains((column, row).into()))
 }
 
-/// 右侧统一容器渲染入口。返回 prompt 面板聚焦时的硬件光标位置。
+/// 右侧统一容器渲染入口。返回聚焦面板的硬件光标位置。
 pub(crate) fn render(
     frame: &mut Frame<'_>,
     view: &layout::ViewLayout,
     state: &AppState,
+    cache: &mut super::RenderCache,
 ) -> Option<(u16, u16)> {
     let area = view.right_panel;
     if area.width == 0 || area.height == 0 {
@@ -110,8 +112,8 @@ pub(crate) fn render(
         RightTab::Prompt => frame::render_body(frame, area, state),
         // Todo：工具栏按钮 + 三态列表 + 行内编辑 + 滚动条
         RightTab::Todo => todo::render(frame, area, state),
-        // Web：T4 接入面板体渲染
-        RightTab::Web => None,
+        // Web：复用 lx 纯 Web 对话页面 + 硬件光标
+        RightTab::Web => web::render(frame, area, state, cache),
     }
 }
 
@@ -174,6 +176,9 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
     let end = if compact {
         area.right()
             .saturating_sub(1 + widgets::border_text::EDGE_DASHES)
+    } else if state.right_tab == RightTab::Web {
+        area.right()
+            .saturating_sub(PANEL_BUTTON_WIDTH + PANEL_BUTTON_MARGIN + 1)
     } else {
         super::controls::prompt_pin_button(area, state.prompt_pinned.is_some()).map_or(
             area.right()
@@ -192,7 +197,15 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
         render_todo_bottom(frame.buffer_mut(), start, row, end, avail, state);
         return;
     }
-    let Some(identity) = prompt_identity(state) else {
+    let identity = if state.right_tab == RightTab::Web {
+        state
+            .workspaces
+            .get(state.active_workspace)
+            .map(Workspace::identity)
+    } else {
+        prompt_identity(state)
+    };
+    let Some(identity) = identity else {
         return;
     };
     paint_identity_spans(frame.buffer_mut(), start, row, end, avail, &identity);
