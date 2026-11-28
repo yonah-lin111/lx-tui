@@ -11,7 +11,8 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::markdown::TemplateStatus;
 use crate::app::state::{
-    AppState, UnopenedWorktreeTarget, Workspace, WorkspaceMode, WorkspaceRow, WorkspaceRowKind,
+    AgentPromptPairState, AppState, UnopenedWorktreeTarget, Workspace, WorkspaceMode, WorkspaceRow,
+    WorkspaceRowKind,
 };
 use crate::detect::{AgentKind, AgentState};
 use crate::tiling::{COLLAPSED_STRIP, PaneId};
@@ -632,6 +633,8 @@ pub struct AgentListItem<'a> {
     pub title: Option<&'a str>,
     /// 标题绑定页的模板状态（与 Prompt Recent 状态色一致）；自定义标题为 None。
     pub status: Option<TemplateStatus>,
+    /// 与右侧 Prompt 页的配对同步状态；无有效绑定时为 None。
+    pub pair_state: Option<AgentPromptPairState>,
 }
 
 /// 当前激活工作区的 Agents 条目（按标签与树序，同一窗格先 lx 后终端 Agent）。
@@ -647,6 +650,12 @@ pub fn agent_items<'a>(state: &'a AppState) -> Vec<AgentListItem<'a>> {
             let title = pane.and_then(|target| target.agent_display_title(entry.kind));
             let status =
                 state.agent_title_status(state.active_workspace, entry.pane_id, entry.kind);
+            let pair_state = state.agent_prompt_pair_state(
+                state.active_workspace,
+                entry.tab_index,
+                entry.pane_id,
+                entry.kind,
+            );
             AgentListItem {
                 tab_index: entry.tab_index,
                 pane_index: entry.pane_index,
@@ -657,6 +666,7 @@ pub fn agent_items<'a>(state: &'a AppState) -> Vec<AgentListItem<'a>> {
                 exited: entry.exited,
                 title,
                 status,
+                pair_state,
             }
         })
         .collect()
@@ -779,6 +789,48 @@ pub fn agent_target_at(
     state.agent_entries().get(index).map(|entry| entry.pane_id)
 }
 
+/// Agents 条目第 2 行最右侧 `⇄` 同步图标命中：命中返回条目索引（与 `agent_entries()` 一一对应）。
+pub fn agent_sync_at(
+    view: &layout::ViewLayout,
+    state: &AppState,
+    column: u16,
+    row: u16,
+) -> Option<usize> {
+    let list = agents_list_rect(view, state)?;
+    let content = agent_content_rect(list);
+    if !content.contains((column, row).into()) {
+        return None;
+    }
+    let total = state.agent_entry_count();
+    let content_width = match agent_scrollbar_for(list, state, total) {
+        Some(_) => content.width.saturating_sub(1),
+        None => content.width,
+    };
+    let icon_w = u16::try_from(text::AGENT_PROMPT_SYNC_ICON.width()).unwrap_or(1);
+    if content_width < icon_w {
+        return None;
+    }
+    let rel_y = usize::from(row - content.y);
+    // `⇄` 固定在每个条目的第 2 行（奇数行偏移）。
+    if rel_y.is_multiple_of(2) {
+        return None;
+    }
+    let icon_x = content.x.saturating_add(content_width.saturating_sub(icon_w));
+    if column < icon_x || column >= content.x.saturating_add(content_width) {
+        return None;
+    }
+    let slot = state.agent_scroll.saturating_add(rel_y / 2);
+    let entry = state.agent_entries().get(slot).copied()?;
+    state
+        .agent_prompt_pair_state(
+            state.active_workspace,
+            entry.tab_index,
+            entry.pane_id,
+            entry.kind,
+        )
+        .map(|_| slot)
+}
+
 /// Agents 条目命中（仅测试兼容）：返回被点窗格标识；未命中返回 None。
 #[cfg(test)]
 pub fn agent_item_at(
@@ -881,15 +933,52 @@ fn agent_list_items<'a>(
             .filter(|title| !title.is_empty())
             .unwrap_or(text::AGENT_NO_TITLE);
         let prefix = text::agent::TREE_LEAF;
-        let title = text::ellipsize_width(title, width.saturating_sub(prefix.width()));
-        let title_padding = width.saturating_sub(prefix.width() + title.width());
+        let prefix_w = prefix.width();
         // 标题状态色与 Prompt 抽屉的 Recent 一致；悬停只叠加底色，不覆盖状态前景色。
         let title_style = style::template_page_title(item.status);
-        lines.push(Line::from(vec![
-            Span::styled(prefix, style::muted().patch(highlight)),
-            Span::styled(title, highlight.patch(title_style)),
-            Span::styled(" ".repeat(title_padding), Style::default().patch(highlight)),
-        ]));
+        if let Some(pair_state) = item.pair_state {
+            let icon = text::AGENT_PROMPT_SYNC_ICON;
+            let icon_w = icon.width();
+            let icon_style = match pair_state {
+                AgentPromptPairState::Synced => highlight.patch(style::agent_prompt_synced()),
+                AgentPromptPairState::Bound => highlight.patch(style::agent_prompt_bound()),
+            };
+            if width >= prefix_w + icon_w {
+                let gap_w = usize::from(width > prefix_w + icon_w);
+                let clipped_title =
+                    text::ellipsize_width(title, width.saturating_sub(prefix_w + icon_w + gap_w));
+                let title_padding =
+                    width.saturating_sub(prefix_w + clipped_title.width() + icon_w);
+                lines.push(Line::from(vec![
+                    Span::styled(prefix, style::muted().patch(highlight)),
+                    Span::styled(clipped_title, highlight.patch(title_style)),
+                    Span::styled(
+                        " ".repeat(title_padding),
+                        Style::default().patch(highlight),
+                    ),
+                    Span::styled(icon, icon_style),
+                ]));
+            } else if width >= icon_w {
+                let pad_w = width.saturating_sub(icon_w);
+                lines.push(Line::from(vec![
+                    Span::styled(" ".repeat(pad_w), Style::default().patch(highlight)),
+                    Span::styled(icon, icon_style),
+                ]));
+            } else {
+                lines.push(Line::default());
+            }
+        } else {
+            let title = text::ellipsize_width(title, width.saturating_sub(prefix_w));
+            let title_padding = width.saturating_sub(prefix_w + title.width());
+            lines.push(Line::from(vec![
+                Span::styled(prefix, style::muted().patch(highlight)),
+                Span::styled(title, highlight.patch(title_style)),
+                Span::styled(
+                    " ".repeat(title_padding),
+                    Style::default().patch(highlight),
+                ),
+            ]));
+        }
 
         rows.push(ListItem::new(lines).style(highlight));
     }

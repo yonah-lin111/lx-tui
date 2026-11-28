@@ -53,6 +53,7 @@ fn title_row_shows_item_name_and_page_title_only() {
             title: Some("named prompt"),
             draft: false,
             page: Some(page_data(2, 4, "Intro")),
+            pair_state: None,
         },
     );
     assert!(row.starts_with("├named prompt · Intro─"), "{row}");
@@ -75,6 +76,7 @@ fn toolbar_page_control_hit_areas() {
         title: Some("named prompt"),
         draft: false,
         page: Some(page_data(2, 4, "Intro")),
+        pair_state: None,
     };
     let controls = toolbar_page_controls(bar, "2/4", true).expect("controls visible");
     for (rect, expected) in [
@@ -162,6 +164,7 @@ fn title_row_degrades_page_name_before_item_name() {
             title: Some("item"),
             draft: false,
             page: Some(page_data(1, 3, &long_name)),
+            pair_state: None,
         },
     );
     assert!(row.starts_with("├item · "), "条目名优先完整: {row}");
@@ -176,6 +179,7 @@ fn title_row_degrades_page_name_before_item_name() {
             title: Some("a-very-long-item-name"),
             draft: false,
             page: Some(page_data(1, 3, "Page 1")),
+            pair_state: None,
         },
     );
     assert!(row.starts_with(text::DIVIDER_LEFT_JOIN), "{row}");
@@ -198,6 +202,7 @@ fn title_row_draft_uses_muted_style() {
             title: Some(text::PROMPT_DRAFT_TITLE),
             draft: true,
             page: Some(page_data(1, 1, "Page 1")),
+            pair_state: None,
         },
         None,
     );
@@ -214,6 +219,7 @@ fn title_row_colors_page_title_by_status_and_omits_status_button() {
         title: Some("item"),
         draft: false,
         page: Some(page_data(2, 4, "Page 2")),
+        pair_state: None,
     };
 
     let mut buf = Buffer::empty(panel);
@@ -272,6 +278,7 @@ fn tree_view_title_row_is_plain() {
         title: None,
         draft: false,
         page: None,
+        pair_state: None,
     };
     let row = title_row_render(panel, &data);
     assert!(row.starts_with(text::DIVIDER_LEFT_JOIN), "{row}");

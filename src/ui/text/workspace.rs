@@ -353,8 +353,9 @@ pub const MENU_PAGE_SELECT_ALL: &str = "Select All";
 pub const MENU_PAGE_RENAME: &str = "Rename Page";
 pub const MENU_PAGE_NEW: &str = "New Page";
 pub const MENU_PAGE_FORK: &str = "Fork Page";
-pub const MENU_PAGE_OPEN_AGENT: &str = "Open agent";
 pub const MENU_PAGE_UNBIND_AGENT: &str = "Unbind agent";
+/// Agent ↔ Prompt 绑定同步图标（左侧 Agents 条目第 2 行最右 & 右侧 Prompt 标题行最右共用）。
+pub const AGENT_PROMPT_SYNC_ICON: &str = "⇄";
 pub const MENU_TITLE_PAGES: &str = "Pages";
 pub const PROMPT_PAGES_LABEL: &str = "pages";
 pub const PROMPT_PAGES_SEARCH_PLACEHOLDER: &str = "search pages";
