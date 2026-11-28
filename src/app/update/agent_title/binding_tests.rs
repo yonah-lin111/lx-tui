@@ -488,3 +488,155 @@ fn open_bound_agent_for_prompt_handles_invalid_and_exited_targets() {
     assert!(!state.panes_collapsed);
     assert_eq!(state.focused, FocusedContainer::Panes);
 }
+
+#[test]
+fn pair_state_tracks_strict_sync_and_peer_worktrees() {
+    use crate::app::state::AgentPromptPairState;
+
+    let mut state = AppState::demo();
+    let pane = state.workspaces[0].tabs[0].layout.focus();
+    state.workspaces[0].tabs[0].pane_mut(pane).expect("pane").agent = Some(snap(AgentKind::Claude));
+
+    // 未绑定时左右均返回 None。
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        None
+    );
+    assert_eq!(state.prompt_agent_pair_state(), None);
+
+    // 写入保存页并绑定。
+    let item = PromptItem::single(7, None, "Auth", "Prompt body");
+    state.workspaces[0]
+        .prompt_panel
+        .tree
+        .replace(vec![], vec![item]);
+    state.workspaces[0].tabs[0]
+        .pane_mut(pane)
+        .expect("pane")
+        .set_agent_title_override(AgentKind::Claude, Some(bound_override("Auth", 7, 7)));
+
+    // 右侧尚未打开该页：两端均为 Bound。
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        Some(AgentPromptPairState::Bound)
+    );
+    assert_eq!(state.prompt_agent_pair_state(), None);
+
+    // 右侧打开绑定页：两端同时为 Synced。
+    assert!(crate::app::update::open_prompt_page(&mut state, 7, PromptPageId::Saved(7)));
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        Some(AgentPromptPairState::Synced)
+    );
+    assert_eq!(
+        state.prompt_agent_pair_state(),
+        Some(AgentPromptPairState::Synced)
+    );
+
+    // 切到 Todo / 折叠右侧 / 切到 Pages / 切后台 Tab / 紧凑模式：退回 Bound。
+    state.right_tab = crate::app::state::RightTab::Todo;
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        Some(AgentPromptPairState::Bound)
+    );
+    assert_eq!(
+        state.prompt_agent_pair_state(),
+        Some(AgentPromptPairState::Bound)
+    );
+    state.right_tab = crate::app::state::RightTab::Prompt;
+    state.prompt_collapsed = true;
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        Some(AgentPromptPairState::Bound)
+    );
+    state.prompt_collapsed = false;
+    state.workspaces[0].prompt_panel.mode = PromptMode::Pages;
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        Some(AgentPromptPairState::Bound)
+    );
+    assert_eq!(state.prompt_agent_pair_state(), None);
+    state.workspaces[0].prompt_panel.mode = PromptMode::Editor;
+
+    crate::app::update::create_tab(&mut state);
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        Some(AgentPromptPairState::Bound)
+    );
+    assert_eq!(
+        state.prompt_agent_pair_state(),
+        Some(AgentPromptPairState::Bound)
+    );
+    crate::app::update::switch_tab(&mut state, 0);
+    state.panes_collapsed = true;
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        Some(AgentPromptPairState::Bound)
+    );
+    state.panes_collapsed = false;
+    state.compact_restore = Some(crate::app::state::CompactRestore {
+        sidebar_collapsed: false,
+        prompt_collapsed: false,
+        panes_collapsed: false,
+    });
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        Some(AgentPromptPairState::Bound)
+    );
+    state.compact_restore = None;
+
+    // 回到完全对齐：恢复 Synced。
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        Some(AgentPromptPairState::Synced)
+    );
+}
+
+#[test]
+fn sync_agent_with_prompt_activates_pane_and_opens_bound_page() {
+    use crate::app::state::AgentPromptPairState;
+
+    let mut state = AppState::demo();
+    let first = state.workspaces[0].tabs[0].layout.focus();
+    let second = state.workspaces[0].tabs[0]
+        .split_pane(first, crate::app::state::Direction::Horizontal)
+        .expect("split pane");
+    {
+        let p = state.workspaces[0].tabs[0].pane_mut(second).expect("pane");
+        p.agent = Some(snap(AgentKind::Codex));
+        p.set_agent_title_override(AgentKind::Codex, Some(bound_override("Auth", 7, 7)));
+    }
+    let item = PromptItem::single(7, None, "Auth", "Prompt body");
+    state.workspaces[0]
+        .prompt_panel
+        .tree
+        .replace(vec![], vec![item]);
+
+    // 让另一个 tab、另一个窗格处于激活态，且主区/右侧均折叠。
+    crate::app::update::create_tab(&mut state);
+    state.panes_collapsed = true;
+    state.prompt_collapsed = true;
+    state.right_tab = crate::app::state::RightTab::Todo;
+
+    let index = state
+        .agent_entries()
+        .iter()
+        .position(|entry| entry.pane_id == second)
+        .expect("agent entry");
+    assert!(crate::app::update::sync_agent_with_prompt(&mut state, index));
+
+    assert!(!state.panes_collapsed);
+    assert!(!state.prompt_collapsed);
+    assert_eq!(state.workspaces[0].active_tab, 0);
+    assert_eq!(state.workspaces[0].tabs[0].layout.focus(), second);
+    assert_eq!(state.right_tab, crate::app::state::RightTab::Prompt);
+    assert_eq!(state.focused, FocusedContainer::Prompt);
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, second, AgentKind::Codex),
+        Some(AgentPromptPairState::Synced)
+    );
+    assert_eq!(
+        state.prompt_agent_pair_state(),
+        Some(AgentPromptPairState::Synced)
+    );
+}
