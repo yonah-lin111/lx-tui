@@ -117,17 +117,19 @@ web_report::apply_enter()
 
 严格遵守项目规范（生产代码单文件上限 1000 行；测试文件建议 ≤ 1000 行、上限 1500 行；`app/` 与 `ui/` 边界清晰）：
 
-| 文件 | 当前行数 | 改动后预估 | 合规说明 |
-| --- | --- | --- | --- |
-| `src/app/effects.rs` | 982 | **不改动（982）** | 避免突破 1000 行上限 |
-| `src/app/state/lx/web.rs` | 388 | ~412 | 同 crate 下为 `Effect` 实现 `is_ai_web(&self, state: &AppState)`，紧邻 `is_ai_web_session` 与 `WebReportRunning` |
-| `src/event/chat/web.rs` | 977 | ~965 | 删除重复匹配，委托 `effect.is_ai_web(state)`，净减 ~12 行 |
-| `src/db/service.rs` | 804 | ~790 | 复用 `effect.is_ai_web(state)` 并补 `SetExternalAgentModel` / `SetExternalDefaultModel`，净减 ~14 行 |
-| `src/app/update/chat/web.rs` | 822 | ~828 | `on_ai_web_session_bound` 同步迁移 `web_report.source_session_id` |
-| `src/app/update/chat/web_report.rs` | 259 | ~268 | `on_web_report_finished` 分离 `operation_id` 认领与上下文有效性校验 |
-| `src/db/service/effect_routing_tests.rs` | 新增 | ~130 | 避开已 1461 行的 `src/db/service/tests.rs`，镜像 `sandbox_tests.rs` 单独建场景测试文件 |
-| `src/event/chat/web/tests.rs` | 357 | ~430 | 新增 `persistence.pump` → `pump_chat_streams` 端到端顺序回归测试 |
-| `src/app/update/chat/web_report/tests.rs` | 551 | ~630 | 新增 `SessionBound` 改绑与上下文漂移清理 loading 单测 |
+| 文件 | 改前行数 | 阶段 1-4 后行数 | Review 修复后预估 | 合规说明 |
+| --- | --- | --- | --- | --- |
+| `src/app/effects.rs` | 982 | 982 | ~984 | 仅在 `impl Effect` 补 2 行索引注释指向 `Effect::is_ai_web`，低于 1000 行上限 |
+| `src/app/state/lx/web.rs` | 388 | 414 | ~416 | 同 crate 下为 `Effect` 实现 `is_ai_web`（移出 `RevealInFileManager`），`WebReportRunning` 增加 `source_workspace` |
+| `src/event/chat/mod.rs` | 1010 | 1010 | ~995 | 提取 `is_chat_stream_effect` 消除双份 `matches!`，直接处理 `RevealInFileManager` |
+| `src/event/chat/web.rs` | 977 | 963 | ~956 | `is_ai_web_effect` 委托 `effect.is_ai_web(state)`，移除通用 `RevealInFileManager` 分支 |
+| `src/db/service.rs` | 804 | 787 | ~793 | 复用 `effect.is_ai_web(state)`、补外部模型与 `RevealInFileManager` 放行，并在 `execute()` 前置 `is_openclaw`/`is_ai_web` 防御 |
+| `src/app/update/chat/web.rs` | 822 | 827 | ~837 | `try_send_ai_web` 在 `web_report` 在途时拦截普通消息；`on_ai_web_session_bound` 同步迁移并置 `changed` |
+| `src/app/update/chat/web_report.rs` | 259 | 265 | ~285 | 冻结 `source_workspace`、前置不可插入校验、分离 `operation_id` 认领并清理残余 `LX_REPORT_GENERATING` Toast |
+| `src/main.rs` | 211 | 211 | ~212 | `apply_standalone_chat_cli` 仅接受 `Native \| Hybrid` handoff 入口 |
+| `src/db/service/effect_routing_tests.rs` | 新增 | 179 | ~210 | 避开已 1461 行的 `src/db/service/tests.rs`，镜像 `sandbox_tests.rs` 单独建场景测试文件 |
+| `src/event/chat/web/tests.rs` | 357 | 552 | ~585 | 新增 `persistence.pump` → `pump_chat_streams` 顺序测试、右侧不变性断言与 RAII 清理守卫 |
+| `src/app/update/chat/web_report/tests.rs` | 551 | 644 | ~760 | 新增状态机边界、竞态组合与防抢占单测 |
 
 ---
 
@@ -135,12 +137,12 @@ web_report::apply_enter()
 
 #### 4.2.1 `src/app/state/lx/web.rs`
 
-在 `is_ai_web_session` / `WebReportRunning` 所在模块中为 `crate::app::effects::Effect` 实现 `is_ai_web(&self, state: &crate::app::state::AppState) -> bool`（与 `Effect::is_openclaw(&self)` 对齐，零循环依赖，且不撑爆已 982 行的 `src/app/effects.rs`）：
+在 `is_ai_web_session` / `WebReportRunning` 所在模块中为 `crate::app::effects::Effect` 实现 `is_ai_web(&self, state: &crate::app::state::AppState) -> bool`（与 `Effect::is_openclaw(&self)` 对齐，零循环依赖，且不撑爆已 982 行的 `src/app/effects.rs`；通用附件/文件定位 `RevealInFileManager` 保留在通用效应放行集合中，不混入 AI Web）：
 
 ```rust
 impl crate::app::effects::Effect {
-    /// 是否属于 AI Web 效应（流、重置、`/report` 生成与跨容器交接、图片下载、
-    /// 文件管理器定位，或 AI Web 窗格/会话下的历史读写）。
+    /// 是否属于 AI Web 效应（流、重置、`/report` 生成与跨容器交接、图片下载，
+    /// 或 AI Web 窗格/会话下的历史读写）。
     ///
     /// 持久化泵（`db::service::is_network_effect`）与事件层（`event::chat::web::is_ai_web_effect`）
     /// 共用此唯一来源，避免新增 AI Web 效应时两边白名单漂移导致效应被持久化层静默丢弃。
@@ -151,7 +153,6 @@ impl crate::app::effects::Effect {
             | Effect::ResetAiWebSession { .. }
             | Effect::GenerateWebReport { .. }
             | Effect::LaunchWebReportTab { .. }
-            | Effect::RevealInFileManager { .. }
             | Effect::DownloadAiWebOriginalImage { .. } => true,
             Effect::ListChatSessions { pane } => state
                 .pane_anywhere(*pane)
@@ -182,10 +183,11 @@ pub fn is_ai_web_effect(state: &AppState, effect: &Effect) -> bool {
 
 ### 4.3 模块二：持久化泵放行规则统一与同源漏网修复（`src/db/service.rs`）
 
-#### 4.3.1 `is_network_effect`（L704-776）
+#### 4.3.1 `is_network_effect`（原 `L705-776`，收敛后 `L704-757`）
 
-1. 在函数入口同时检查 `effect.is_openclaw() || effect.is_ai_web(state)`，移除手抄的 AI Web `match` 块以及 `matches!` 里的 4 条 AI Web 变体。
+1. 在函数入口同时检查 `effect.is_openclaw() || effect.is_ai_web(state)`，移除手抄的 AI Web `match` 块以及 `matches!` 里的 AI Web 专有变体；保留通用 `Effect::RevealInFileManager { .. }` 在显式放行列表中。
 2. 在 Hybrid 外部 Agent 放行段补齐遗漏的 `Effect::SetExternalAgentModel { .. }` 与 `Effect::SetExternalDefaultModel { .. }`。
+3. 在 `execute()` 入口将 `is_openclaw()` 与 `is_ai_web(state)` 防御分支置于 `chat::handles(&effect)` 之前，防止 AI Web 会话操作经异常路径误落本地 DB 写。
 
 ```rust
 /// 是否为聊天网络/撤销效应（由事件层执行，非同步 DB 写）。
@@ -360,7 +362,7 @@ pub fn on_web_report_finished(
    - 压入 `Effect::SetExternalAgentModel` 与 `Effect::SetExternalDefaultModel`。
    - 执行 `service.pump(&mut state)`，断言原样留在 `state.effects`。
 3. `effect_is_ai_web_matches_web_module_predicate`：
-   - 验证 `Effect::is_ai_web` 与 `event::chat::web::is_ai_web_effect` 在全部 AI Web 变体（含 `GenerateWebReport`、`LaunchWebReportTab`、AI Web 窗格 `ListChatSessions`、AI Web `LoadChatSession` / `RenameChatSession` / `DeleteChatSession`）以及本地聊天变体上结果严格一致。
+   - 验证 `Effect::is_ai_web` 与 `event::chat::web::is_ai_web_effect` 在全部 AI Web 变体（含 `StartAiWebStream`、`GenerateWebReport`、`LaunchWebReportTab`、`ResetAiWebSession`、`DownloadAiWebOriginalImage`、主区/右侧 AI Web 窗格 `ListChatSessions`、AI Web `LoadChatSession` / `RenameChatSession` / `DeleteChatSession`）以及本地聊天/通用变体（含 `RevealInFileManager`）上与预期布尔值严格一致。
 
 #### 4.5.2 事件循环真实顺序端到端回归测试（`src/event/chat/web/tests.rs`）
 
@@ -368,8 +370,8 @@ pub fn on_web_report_finished(
 - 复现真实事件循环（`src/event/mod.rs` / `src/event/standalone.rs`）先后顺序：
   1. 主区 `lx` Web 模式执行 `/report` -> 确认选 `Native` -> 入队 `Effect::GenerateWebReport`。
   2. 先执行 `persistence.pump(&mut state)`，再执行 `pump_chat_streams(&mut state, &mut streams, &tx, &persistence)`。
-  3. 验证 `GenerateWebReport` 未被持久化泵吞掉，并成功触发 `report::start` 产出 `AppEvent::AiWeb(AiWebEvent::ReportFinished { .. })`（在无本地模型配置下立刻回投 `LX_CHAT_NO_MODEL`，并经 `handle_event` 清除 `web_report` loading 且弹出告警 Toast）。
-  4. 右侧 `Web` 场景：经 `on_web_report_finished(..., Ok(...))` 入队 `Effect::LaunchWebReportTab` -> 先执行 `persistence.pump(&mut state)`，再执行 `pump_chat_streams(...)` -> 断言成功创建目标 `Hybrid` / `Native` 新终端标签页且 `pending_launch` 带 `--entry` 与 `--report-file`，原右侧 Web 会话保持不变，清理测试临时 handoff 文件。
+  3. 验证 `GenerateWebReport` 未被持久化泵吞掉，并成功触发 `report::start` 产出 `AppEvent::AiWeb(AiWebEvent::ReportFinished { .. })`（测试清空本地模型，验证无模型配置下立刻回投 `LX_CHAT_NO_MODEL`，并经 `handle_event` 清除 `web_report` loading 且弹出告警 Toast）。
+  4. 右侧 `Web` 场景：经 `try_send` -> `Enter` 产出 `operation_id` 后通过 `on_web_report_finished(..., Ok(...))` 入队 `Effect::LaunchWebReportTab` -> 先执行 `persistence.pump(&mut state)`，再执行 `pump_chat_streams(...)` -> 断言成功创建目标 `Hybrid` 新终端标签页且 `pending_launch` 带 `--entry hybrid` 与 `--report-file`，`state.right_web.lx` 保持原入口/会话/消息/空草稿不变，并通过 RAII `Drop` guard 清理测试临时 handoff 文件。
 
 #### 4.5.3 状态机边界加固单测（`src/app/update/chat/web_report/tests.rs`）
 
@@ -379,9 +381,16 @@ pub fn on_web_report_finished(
    - 随后触发 `on_web_report_finished(..., Ok("body"))`。
    - 断言成功切换为 `LxEntry::Hybrid`、填入 `[Web Report]` 芯片，且芯片 `source` 为 `deepseek:ai-web-ds-cloud-9`、`web_report` 为 `None`。
 2. `web_report_finished_clears_loading_when_same_op_context_drifted`：
-   - 启动 `/report` 后，模拟异常上下文漂移（如 `loading_session = true` 或 `session_id` 意外不一致而 `web_report` 仍在位）。
+   - 启动 `/report` 后（含 `LX_REPORT_GENERATING` Toast），模拟异常上下文漂移（如 `loading_session = true` 而 `web_report` 仍在位）。
    - 触发匹配同一 `operation_id` 的 `on_web_report_finished(..., Ok("late body"))`。
-   - 断言返回 `true`、**`web_report` 被清为 `None`**（不死 loading），且未切换 `entry`、未写入芯片、未入队 `LaunchWebReportTab`、未弹 Toast。
+   - 断言返回 `true`、**`web_report` 被清为 `None`**（不死 loading）、残留的 `LX_REPORT_GENERATING` Toast 被清除，且未切换 `entry`、未写入芯片、未入队 `LaunchWebReportTab`。
+3. Review P1–P3 新增回归用例：
+   - `sending_message_while_web_report_running_is_blocked_and_preserves_report`
+   - `right_web_report_targets_source_workspace_even_after_workspace_switch`
+   - `main_web_report_skips_entry_switch_when_pane_is_plain`
+   - `stale_operation_id_does_not_clear_active_web_report`
+   - `drifted_error_clears_loading_without_error_toast`
+   - `right_web_report_migrates_source_session_id_on_late_session_bound`
 
 ---
 
