@@ -7,7 +7,7 @@ use crate::app::prompt::{PromptItem, PromptPage, PromptPageId, PromptTree};
 use crate::app::state::{AgentPromptRef, AgentTitleOverride, ChatMessageView, PaneView};
 use crate::app::update::{
     apply_overlay_key, apply_overlay_paste, clear_agent_title_input, on_session_loaded_full,
-    update_pane_agent,
+    open_agent_title_dialog, update_pane_agent,
 };
 use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
 
@@ -149,6 +149,7 @@ fn lx_agent_menu_offers_edit_and_close_without_binding() {
         vec![
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent
         ]
@@ -192,6 +193,7 @@ fn terminal_agent_menu_offers_close_with_multiple_panes() {
         vec![
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent
         ]
@@ -216,6 +218,7 @@ fn terminal_agent_menu_offers_close_for_last_pane() {
         vec![
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent
         ]
@@ -244,6 +247,7 @@ fn bound_title_adds_open_prompt_after_edit_title() {
         vec![
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
@@ -287,6 +291,7 @@ fn terminal_bound_title_adds_open_prompt_and_opens_page() {
         vec![
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
@@ -331,6 +336,7 @@ fn custom_title_offers_remove_title_without_open_prompt() {
         vec![
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent
@@ -380,6 +386,7 @@ fn stale_binding_does_not_add_open_prompt() {
         vec![
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent
@@ -590,6 +597,7 @@ fn enter_commits_recent_binding_and_enables_open_prompt() {
         vec![
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
@@ -651,6 +659,7 @@ fn unbind_recent_clears_title_and_binding() {
         vec![
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent
         ],

@@ -106,6 +106,7 @@ fn right_click_agent_first_row_opens_agent_menu() {
         &[
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -136,6 +137,7 @@ fn right_click_agent_second_row_opens_same_agent_menu() {
         &[
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -167,6 +169,7 @@ fn right_click_terminal_agent_opens_agent_menu_not_pane_menu() {
         &[
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -203,6 +206,7 @@ fn terminal_agent_in_sole_pane_offers_edit_title_and_close() {
         &[
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -306,6 +310,7 @@ fn wheel_scroll_then_hover_and_right_click_use_new_row_offset() {
         &[
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -602,6 +607,7 @@ fn save_commits_title_and_menu_offers_open_prompt() {
         &[
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
@@ -670,6 +676,7 @@ fn open_prompt_menu_item_opens_bound_page_in_prompt_panel() {
         vec![
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
@@ -702,6 +709,7 @@ fn unbind_recent_menu_item_clears_title_and_binding() {
         vec![
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::OpenPrompt,
             MenuCommand::RemoveAgentTitle,
@@ -744,6 +752,7 @@ fn unbind_recent_menu_item_clears_title_and_binding() {
         &[
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
+            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::CloseAgent,
         ],

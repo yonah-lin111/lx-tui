@@ -28,6 +28,7 @@ pub fn close_agent_overlays_for_pane(state: &mut AppState, pane: PaneId) {
             OverlayTarget::Agent { pane: target, .. } if *target == pane
         ),
         Some(Overlay::AgentTitle(dialog)) => dialog.pane == pane,
+        Some(Overlay::BindSession(dialog)) => dialog.pane == pane,
         _ => false,
     };
     if targeted {
@@ -110,7 +111,10 @@ pub fn remove_agent_title(
             .agent_title_override(kind)
             .and_then(|ov| ov.prompt);
         pane_state.set_agent_title_override(kind, None);
-        if pane_state.agent.is_none() && pane_state.terminal_agent_exited {
+        if pane_state.agent.is_none()
+            && pane_state.terminal_agent_exited
+            && pane_state.bound_session(kind).is_none()
+        {
             pane_state.terminal_agent_exited = false;
             pane_state.terminal_agent_command = None;
         }
@@ -236,7 +240,11 @@ pub fn commit_agent_title(state: &mut AppState) {
             .and_then(|ov| ov.prompt);
         let clearing = title.is_none();
         pane_state.set_agent_title_override(kind, title);
-        if clearing && pane_state.agent.is_none() && pane_state.terminal_agent_exited {
+        if clearing
+            && pane_state.agent.is_none()
+            && pane_state.terminal_agent_exited
+            && pane_state.bound_session(kind).is_none()
+        {
             pane_state.terminal_agent_exited = false;
             pane_state.terminal_agent_command = None;
         }
