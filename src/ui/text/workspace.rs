@@ -54,14 +54,10 @@ pub const fn lx_agent_label(entry: LxEntry, site: AiWebSite) -> &'static str {
 pub const fn agent_label(kind: AgentKind) -> &'static str {
     match kind {
         AgentKind::Lx => "lx",
-        AgentKind::Claude => "claude",
-        AgentKind::Codex => "codex",
-        AgentKind::Gemini => "gemini",
-        AgentKind::Antigravity => "agy",
         AgentKind::OpenCode => "opencode",
-        AgentKind::Cursor => "cursor",
-        AgentKind::Pi => "pi",
-        AgentKind::Kimi => "kimi",
+        AgentKind::Codex => "codex",
+        AgentKind::Claude => "claude",
+        AgentKind::Antigravity => "agy",
     }
 }
 

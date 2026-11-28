@@ -425,7 +425,7 @@ fn agent_rows_end_with_location_matching_tab_and_pane_indices() {
 #[test]
 fn agent_item_at_hits_content_only() {
     let mut state = AppState::demo();
-    let pane = add_agent(&mut state, AgentKind::Pi, AgentState::Working);
+    let pane = add_agent(&mut state, AgentKind::Codex, AgentState::Working);
     let view = view_for(&state);
     let sections = layout::sidebar_sections(view.left_panel, false).expect("sections are visible");
     assert_eq!(
@@ -576,7 +576,7 @@ fn agents_blank_at_covers_empty_rows_but_not_items_or_scrollbar() {
 #[test]
 fn collapsed_agents_section_is_not_hittable() {
     let mut state = AppState::demo();
-    add_agent(&mut state, AgentKind::Kimi, AgentState::Idle);
+    add_agent(&mut state, AgentKind::Codex, AgentState::Idle);
     state.agents_collapsed = true;
     let view = view_for(&state);
     assert_eq!(agent_list_rows(&view, &state), None);
@@ -630,7 +630,7 @@ fn agent_hover_keeps_status_dot_color() {
 #[test]
 fn hover_row_gets_selection_background() {
     let mut state = AppState::demo();
-    add_agent(&mut state, AgentKind::Gemini, AgentState::Working);
+    add_agent(&mut state, AgentKind::OpenCode, AgentState::Working);
     state.agent_hover = Some(0);
     let buffer = render_buffer(&state);
     let view = view_for(&state);

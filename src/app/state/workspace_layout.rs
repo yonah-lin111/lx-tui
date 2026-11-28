@@ -113,14 +113,10 @@ pub fn ai_web_site_from_str(raw: &str) -> AiWebSite {
 pub fn agent_kind_to_str(kind: AgentKind) -> &'static str {
     match kind {
         AgentKind::Lx => "lx",
-        AgentKind::Claude => "claude",
-        AgentKind::Codex => "codex",
-        AgentKind::Gemini => "gemini",
-        AgentKind::Antigravity => "antigravity",
         AgentKind::OpenCode => "opencode",
-        AgentKind::Cursor => "cursor",
-        AgentKind::Pi => "pi",
-        AgentKind::Kimi => "kimi",
+        AgentKind::Codex => "codex",
+        AgentKind::Claude => "claude",
+        AgentKind::Antigravity => "antigravity",
     }
 }
 

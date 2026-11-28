@@ -399,7 +399,7 @@ fn mouse_hover_agent_item_tracks_hover() {
     let mut sessions = HashMap::new();
     let config = desktop_config();
     let screen = Rect::new(0, 0, 100, 24);
-    mount_agent(&mut state, AgentKind::Gemini, AgentState::Blocked);
+    mount_agent(&mut state, AgentKind::OpenCode, AgentState::Blocked);
     let geo = geometry(&state, &config, screen);
     let sections =
         ui::layout::sidebar_sections(geo.view.left_panel, false).expect("sections are visible");

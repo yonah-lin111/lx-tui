@@ -1254,8 +1254,8 @@ fn new_agent_menu_command_opens_dialog_with_installed_snapshot() {
             command: "claude".to_string(),
         },
         crate::detect::InstalledAgent {
-            kind: AgentKind::Pi,
-            command: "pi".to_string(),
+            kind: AgentKind::Codex,
+            command: "codex".to_string(),
         },
     ];
     open_agent_menu(&mut state, 0, (0, 0));

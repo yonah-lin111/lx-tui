@@ -1133,8 +1133,8 @@ fn right_click_agents_scrollbar_does_not_open_menu_or_rescan_path() {
     create_agent_tabs(&mut state, 20);
     // 写入哨兵：右键滚动条轨道不应触发无用的 PATH 扫描。
     let sentinel = vec![crate::detect::InstalledAgent {
-        kind: AgentKind::Kimi,
-        command: "sentinel-kimi".into(),
+        kind: AgentKind::Codex,
+        command: "sentinel-codex".into(),
     }];
     state.installed_agents = sentinel.clone();
     let bar = ui::agent_scrollbar(&geo.view, &state).expect("scrollbar");
