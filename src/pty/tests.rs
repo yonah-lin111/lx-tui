@@ -84,3 +84,68 @@ fn spawn_falls_back_to_process_cwd_when_none() {
         "shell did not fall back to process cwd: {output:?}"
     );
 }
+
+#[test]
+fn resolve_host_lx_exe_prefers_sibling_lx_and_falls_back_to_current_exe() {
+    let dir = temp_dir("host-exe");
+    let lx_tui_bin = dir.join("lx-tui");
+    std::fs::write(&lx_tui_bin, b"tui").expect("write lx-tui");
+    assert_eq!(
+        resolve_host_lx_exe(Some(lx_tui_bin.clone())),
+        Some(lx_tui_bin.clone())
+    );
+
+    let sibling_name = if cfg!(windows) { "lx.exe" } else { "lx" };
+    let lx_bin = dir.join(sibling_name);
+    std::fs::write(&lx_bin, b"lx").expect("write lx");
+    assert_eq!(resolve_host_lx_exe(Some(lx_tui_bin)), Some(lx_bin));
+    assert_eq!(resolve_host_lx_exe(None), None);
+    let empty_dir = temp_dir("host-exe-empty");
+    assert_eq!(resolve_host_lx_exe(Some(empty_dir.join("missing"))), None);
+
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+    std::fs::remove_dir_all(&empty_dir).expect("cleanup");
+}
+
+#[test]
+fn spawn_with_host_injects_pane_host_env_vars() {
+    let dir = temp_dir("host-env");
+    let fake_exe = dir.join("fake-lx");
+    let fake_db = dir.join("host.db");
+    std::fs::write(&fake_exe, b"bin").expect("write fake exe");
+    let (sender, receiver) = mpsc::channel();
+    let mut session = PtySession::spawn_with_host(
+        PaneId::alloc(),
+        80,
+        24,
+        Some(dir.clone()),
+        PtyHostContext {
+            host_exe: Some(fake_exe.clone()),
+            host_db: Some(fake_db.clone()),
+        },
+        move |event| {
+            let _ = sender.send(event);
+        },
+    )
+    .expect("pty spawns");
+    let output = run_command(
+        &mut session,
+        &receiver,
+        "printf 'PANE=%s EXE=%s DB=%s DONE_%s\\n' \"$LX_TUI_PANE\" \"$LX_TUI_HOST_EXE\" \"$LX_TUI_HOST_DB\" \"OK\"\n",
+        "DONE_OK",
+    );
+    session.kill();
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+    assert!(
+        output.contains("PANE=1"),
+        "expected LX_TUI_PANE=1 in {output:?}"
+    );
+    assert!(
+        output.contains(&fake_exe.display().to_string()),
+        "expected LX_TUI_HOST_EXE in {output:?}"
+    );
+    assert!(
+        output.contains(&fake_db.display().to_string()),
+        "expected LX_TUI_HOST_DB in {output:?}"
+    );
+}

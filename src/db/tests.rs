@@ -583,6 +583,31 @@ fn database_dir_follows_environment_flag() {
 }
 
 #[test]
+fn default_db_path_precedence_respects_nested_host_db_only_when_pane_active() {
+    use std::ffi::OsStr;
+
+    let explicit = OsStr::new("/tmp/explicit/lx.db");
+    let host_db = OsStr::new("/tmp/host/lx.db");
+
+    // 1. 显式 LX_TUI_DB_PATH 始终高于 LX_TUI_HOST_DB
+    assert_eq!(
+        default_db_path_with(Some(explicit), true, Some(host_db), true, None)
+            .expect("explicit wins"),
+        PathBuf::from(explicit)
+    );
+    // 2. 嵌套窗格无显式覆盖时继承宿主数据库
+    assert_eq!(
+        default_db_path_with(None, true, Some(host_db), true, None).expect("host db inherited"),
+        PathBuf::from(host_db)
+    );
+    // 3. 非嵌套窗格时忽略 LX_TUI_HOST_DB
+    let non_nested =
+        default_db_path_with(None, false, Some(host_db), true, None).expect("non nested path");
+    assert_ne!(non_nested, PathBuf::from(host_db));
+    assert_eq!(non_nested, database_path(true, None).expect("dev path"));
+}
+
+#[test]
 fn worktree_scope_is_readable_and_path_specific() {
     let root = Path::new("/repo/.worktrees/lx-rewind");
     let scope = worktree_scope_for(root).expect("scope");

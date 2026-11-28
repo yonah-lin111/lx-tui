@@ -320,15 +320,7 @@ impl Database {
     /// `linked_worktree` 由入口传入：开发环境在 linked worktree 内使用独立库文件，
     /// 避免不同分支的 Schema 互相判废。
     pub fn open_default(linked_worktree: Option<&Path>) -> Result<Self> {
-        #[cfg(test)]
-        if let Some(overridden) = crate::platform::test_db_override() {
-            return Self::open(&overridden);
-        }
-        if let Some(overridden) = std::env::var_os("LX_TUI_DB_PATH").filter(|path| !path.is_empty())
-        {
-            return Self::open(Path::new(&overridden));
-        }
-        Self::open(&database_path(is_dev_environment(), linked_worktree)?)
+        Self::open(&default_db_path(linked_worktree)?)
     }
 
     /// 迁移后的体检报告（版本、关键表行数、`integrity_check`）；仅供诊断工具使用。
@@ -894,16 +886,56 @@ pub fn database_path(is_dev: bool, linked_worktree: Option<&Path>) -> Result<Pat
     Ok(dir.join("lx.db"))
 }
 
-/// 默认数据库路径（尊重测试覆盖、`LX_TUI_DB_PATH`、当前环境与 linked worktree 隔离）。
+/// 嵌套窗格继承的宿主数据库路径：仅在 `LX_TUI_PANE` 激活且存在非空 `LX_TUI_HOST_DB` 时采用。
+pub(crate) fn inherited_host_db_path() -> Option<PathBuf> {
+    let nested = std::env::var_os(crate::pty::LX_TUI_PANE_ENV)
+        .is_some_and(|val| !val.is_empty() && val != "0");
+    if !nested {
+        return None;
+    }
+    std::env::var_os(crate::pty::LX_TUI_HOST_DB_ENV)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+/// 默认数据库路径优先级：
+/// 1. `#[cfg(test)]` 测试覆盖 (`test_db_override`)
+/// 2. 显式 `LX_TUI_DB_PATH`
+/// 3. 嵌套窗格继承的 `LX_TUI_HOST_DB`（仅 `LX_TUI_PANE` 激活时）
+/// 4. 环境 + linked worktree 推导（`database_path`）
 pub fn default_db_path(linked_worktree: Option<&Path>) -> Result<PathBuf> {
     #[cfg(test)]
     if let Some(overridden) = crate::platform::test_db_override() {
         return Ok(overridden);
     }
-    if let Some(overridden) = std::env::var_os("LX_TUI_DB_PATH").filter(|path| !path.is_empty()) {
+    let explicit = std::env::var_os("LX_TUI_DB_PATH");
+    let nested = std::env::var_os(crate::pty::LX_TUI_PANE_ENV)
+        .is_some_and(|val| !val.is_empty() && val != "0");
+    let host_db = std::env::var_os(crate::pty::LX_TUI_HOST_DB_ENV);
+    default_db_path_with(
+        explicit.as_deref(),
+        nested,
+        host_db.as_deref(),
+        is_dev_environment(),
+        linked_worktree,
+    )
+}
+
+/// 纯环境变量注入版默认路径解析（便于单元测试覆盖优先级，不污染全局环境）。
+pub(crate) fn default_db_path_with(
+    explicit_db: Option<&std::ffi::OsStr>,
+    nested_pane: bool,
+    host_db: Option<&std::ffi::OsStr>,
+    is_dev: bool,
+    linked_worktree: Option<&Path>,
+) -> Result<PathBuf> {
+    if let Some(overridden) = explicit_db.filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(overridden));
     }
-    database_path(is_dev_environment(), linked_worktree)
+    if nested_pane && let Some(host_db) = host_db.filter(|path| !path.is_empty()) {
+        return Ok(PathBuf::from(host_db));
+    }
+    database_path(is_dev, linked_worktree)
 }
 
 /// 作用域目录名：与项目级 MCP / skill 目录共用同一实现。

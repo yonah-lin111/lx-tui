@@ -73,14 +73,14 @@ pub fn lock_root() -> io::Result<PathBuf> {
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory unavailable"))?;
-    // 显式覆盖数据库路径时，锁目录也必须跟着同一份 DB 走：否则两个实例用不同
-    // `LX_TUI_ENV` 打开同一个 DB，却落在 dev/prod 两个互不相干的锁目录。
-    if let Some(db) = std::env::var_os("LX_TUI_DB_PATH").filter(|value| !value.is_empty()) {
-        let key = super::path_key(Path::new(&db));
-        return Ok(home
-            .join(".lx-t")
-            .join("locks")
-            .join(format!("db-{:016x}", hash(key.as_bytes()))));
+    // 显式覆盖数据库路径或嵌套窗格继承宿主数据库时，锁目录必须跟着同一份 DB 走：
+    // 否则两个实例打开同一个 DB，却落在互不相干的锁目录。
+    let scoped_db = std::env::var_os("LX_TUI_DB_PATH")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(crate::db::inherited_host_db_path);
+    if let Some(db) = scoped_db {
+        return Ok(db_scoped_lock_root(&home, &db));
     }
     let root = if crate::platform::dev_environment() {
         ".lx-t-dev"
@@ -88,6 +88,13 @@ pub fn lock_root() -> io::Result<PathBuf> {
         ".lx-t"
     };
     Ok(home.join(root).join("locks"))
+}
+
+fn db_scoped_lock_root(home: &Path, db: &Path) -> PathBuf {
+    let key = super::path_key(db);
+    home.join(".lx-t")
+        .join("locks")
+        .join(format!("db-{:016x}", hash(key.as_bytes())))
 }
 
 /// 稳定路径键：优先 canonicalize；失败时用父目录规范化结果拼文件名。
@@ -164,5 +171,14 @@ mod tests {
         let first = try_lock_named("tests-lock", "a").expect("lock");
         let second = try_lock_named("tests-lock", "b").expect("lock");
         assert!(first.is_some() && second.is_some());
+    }
+
+    #[test]
+    fn db_scoped_lock_root_isolates_distinct_database_paths() {
+        let home = Path::new("/tmp/lx-home");
+        let left = db_scoped_lock_root(home, Path::new("/tmp/a/lx.db"));
+        let right = db_scoped_lock_root(home, Path::new("/tmp/b/lx.db"));
+        assert_ne!(left, right);
+        assert_eq!(left, db_scoped_lock_root(home, Path::new("/tmp/a/lx.db")));
     }
 }

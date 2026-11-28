@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -14,7 +15,7 @@ use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
 use crate::config::Config;
 use crate::detect::{STATE_TAIL_LINES, pane_agent_snapshot};
-use crate::pty::{PtyEvent, PtySession};
+use crate::pty::{PtyEvent, PtyHostContext, PtySession};
 use crate::tiling::{self, PaneId};
 use crate::tui::Tui;
 use crate::ui;
@@ -236,10 +237,21 @@ pub(crate) fn poll_active_agents_at(
 static NEXT_PTY_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 /// 执行终端 PTY 生命周期效应（`RestartPanePty`）：先杀掉并移除旧 PTY，再立即原地重建。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn apply_pty_effects(
     state: &mut AppState,
     sessions: &mut HashMap<PaneId, PtySession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
+) -> bool {
+    apply_pty_effects_with_host(state, sessions, sender, None)
+}
+
+/// 执行终端 PTY 生命周期效应并透传宿主数据库路径。
+pub(crate) fn apply_pty_effects_with_host(
+    state: &mut AppState,
+    sessions: &mut HashMap<PaneId, PtySession>,
+    sender: &mpsc::UnboundedSender<AppEvent>,
+    host_db: Option<&Path>,
 ) -> bool {
     if !state
         .effects
@@ -263,16 +275,27 @@ pub(crate) fn apply_pty_effects(
     }
     state.effects = remaining;
     if restarted {
-        reconcile_sessions(state, sessions, sender);
+        reconcile_sessions_with_host(state, sessions, sender, host_db);
     }
     restarted
 }
 
 /// 按状态对齐 PTY 会话：新增终端窗格启动会话，被移除或非终端的窗格终止会话；幂等。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn reconcile_sessions(
     state: &mut AppState,
     sessions: &mut HashMap<PaneId, PtySession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
+) {
+    reconcile_sessions_with_host(state, sessions, sender, None);
+}
+
+/// 按状态对齐 PTY 会话并向新启动窗格注入 `LX_TUI_HOST_EXE` / `LX_TUI_HOST_DB`。
+pub(crate) fn reconcile_sessions_with_host(
+    state: &mut AppState,
+    sessions: &mut HashMap<PaneId, PtySession>,
+    sender: &mpsc::UnboundedSender<AppEvent>,
+    host_db: Option<&Path>,
 ) {
     sessions.retain(|id, session| {
         let alive = state
@@ -297,13 +320,15 @@ pub(crate) fn reconcile_sessions(
         let sink = sender.clone();
         let cwd = state.workspace_cwd_for_pane(id);
         let token = NEXT_PTY_TOKEN.fetch_add(1, Ordering::Relaxed);
-        let result = PtySession::spawn(id, size.cols, size.rows, cwd, move |event| {
-            let message = match event {
-                PtyEvent::Output(bytes) => AppEvent::PaneOutput(id, token, bytes),
-                PtyEvent::Exited => AppEvent::PaneExit(id, token),
-            };
-            let _ = sink.send(message);
-        });
+        let host = PtyHostContext::from_current_process(host_db.map(Path::to_path_buf));
+        let result =
+            PtySession::spawn_with_host(id, size.cols, size.rows, cwd, host, move |event| {
+                let message = match event {
+                    PtyEvent::Output(bytes) => AppEvent::PaneOutput(id, token, bytes),
+                    PtyEvent::Exited => AppEvent::PaneExit(id, token),
+                };
+                let _ = sink.send(message);
+            });
         match result {
             Ok(mut session) => {
                 session.set_token(token);

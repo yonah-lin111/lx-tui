@@ -1,6 +1,15 @@
 #!/bin/sh
 set -eu
 
+# 运行在 lx-tui 窗格终端内时，默认直接复用外层正在运行的同源二进制：
+# 避免窗格切到其他 git worktree（或其正在修改/编译失败）时影响内部 lx 启动。
+# 若需在窗格内显式按当前 worktree 重编调试，可传 `LX_TUI_REBUILD=1 lx`。
+if [ "${LX_TUI_PANE:-}" != "" ] && [ "${LX_TUI_PANE:-}" != "0" ] \
+    && [ "${LX_TUI_REBUILD:-0}" != "1" ] \
+    && [ "${LX_TUI_HOST_EXE:-}" != "" ] && [ -x "${LX_TUI_HOST_EXE}" ]; then
+    exec "$LX_TUI_HOST_EXE" "$@"
+fi
+
 target=$0
 while [ -L "$target" ]; do
     link=$(readlink "$target")

@@ -381,7 +381,8 @@ async fn run_loop(
             dirty = true;
         }
         // 会话按状态对齐：新建工作区的窗格在此启动，被移除工作区的会话在此终止。
-        session::reconcile_sessions(state, &mut sessions, &sender);
+        let host_db = persistence.database_path();
+        session::reconcile_sessions_with_host(state, &mut sessions, &sender, host_db.as_deref());
         // 新建 Agent 标签等到 PTY 就绪且延时到点后再写入启动命令。
         if session::flush_pending_agent_launches(state, &mut sessions) {
             dirty = true;
@@ -489,7 +490,9 @@ async fn run_loop(
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
-        dirty |= session::apply_pty_effects(state, &mut sessions, &sender);
+        let host_db = persistence.database_path();
+        dirty |=
+            session::apply_pty_effects_with_host(state, &mut sessions, &sender, host_db.as_deref());
         let saved_model_choice = config_reload::has_save_model_choice(state);
         dirty |= layout::pump_with_layout_sync(state, persistence, &mut sessions, &sender);
         if saved_model_choice {
