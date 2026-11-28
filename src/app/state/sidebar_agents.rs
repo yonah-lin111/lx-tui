@@ -2,7 +2,16 @@
 
 use crate::tiling::PaneId;
 
-use super::{AgentTitleOverride, AppState, SidebarAgentEntry};
+use super::{AgentTitleOverride, AppState, RightTab, SidebarAgentEntry};
+
+/// Agent ↔ Prompt 绑定同步标识状态（左侧 Agents 条目与右侧 Prompt 标题行共用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentPromptPairState {
+    /// 存在有效绑定，但当前未同时打开配对（点击可立刻同步）。
+    Bound,
+    /// 存在有效绑定，且两侧正同时打开并配对上（品红加粗高亮）。
+    Synced,
+}
 
 impl AppState {
     /// 当前工作区内所有启用的 Agent 条目（按标签与窗格树序排列；同一窗格先排 lx 会话、再排终端外部 Agent）。
@@ -79,5 +88,92 @@ impl AppState {
             .into_iter()
             .map(|entry| (entry.tab_index, entry.pane_id))
             .collect()
+    }
+
+    /// 查询指定 Agent 条目的 Prompt 配对同步状态；无有效绑定返回 None。
+    pub fn agent_prompt_pair_state(
+        &self,
+        workspace: usize,
+        tab: usize,
+        pane: PaneId,
+        kind: crate::detect::AgentKind,
+    ) -> Option<AgentPromptPairState> {
+        let prompt = crate::app::update::agent_title_prompt(self, workspace, tab, pane, kind)?;
+        let left_open = workspace == self.active_workspace
+            && !self.panes_collapsed
+            && self.workspaces.get(workspace).is_some_and(|ws| {
+                ws.active_tab == tab
+                    && ws
+                        .tabs
+                        .get(tab)
+                        .is_some_and(|target| target.layout.focus() == pane)
+            });
+        let right_open = !self.prompt_collapsed
+            && self.compact_restore.is_none()
+            && self.right_tab == RightTab::Prompt
+            && self.prompt_matches_ref(workspace, prompt);
+        if left_open && right_open {
+            Some(AgentPromptPairState::Synced)
+        } else {
+            Some(AgentPromptPairState::Bound)
+        }
+    }
+
+    /// 右侧 Prompt 面板当前是否处于 `Editor` 视图并打开着 `workspace` 作用域下的 `prompt`。
+    fn prompt_matches_ref(&self, workspace: usize, prompt: super::AgentPromptRef) -> bool {
+        let prompt_ws = self.prompt_workspace();
+        if !crate::app::update::workspaces_share_prompt_scope(self, workspace, prompt_ws) {
+            return false;
+        }
+        let Some(ws) = self.workspaces.get(prompt_ws) else {
+            return false;
+        };
+        let panel = &ws.prompt_panel;
+        panel.mode == crate::app::prompt::PromptMode::Editor
+            && panel.editing == Some(crate::app::prompt::PromptEditing::Item(prompt.item_id))
+            && panel
+                .tree
+                .item(prompt.item_id)
+                .is_some_and(|item| item.active_page == prompt.page_id)
+    }
+
+    /// 查询右侧 Prompt 面板当前打开页的 Agent 配对同步状态；
+    /// 非 `Editor` 视图、临时草稿、未入库页或无绑定 Agent 时返回 None。
+    pub fn prompt_agent_pair_state(&self) -> Option<AgentPromptPairState> {
+        let prompt_ws = self.prompt_workspace();
+        let panel = &self.workspaces.get(prompt_ws)?.prompt_panel;
+        if panel.mode != crate::app::prompt::PromptMode::Editor {
+            return None;
+        }
+        let Some(crate::app::prompt::PromptEditing::Item(item_id)) = panel.editing else {
+            return None;
+        };
+        let (_, active_page) = panel.editing_pages()?;
+        if active_page.saved().is_none() {
+            return None;
+        }
+        let prompt_ref = super::AgentPromptRef {
+            item_id,
+            page_id: active_page,
+        };
+        let (bound_ws, bound_tab, bound_pane, _) =
+            crate::app::update::find_agent_bound_to_prompt_in_scope(self, prompt_ws, prompt_ref)?;
+        let synced = !self.prompt_collapsed
+            && self.compact_restore.is_none()
+            && self.right_tab == RightTab::Prompt
+            && !self.panes_collapsed
+            && bound_ws == self.active_workspace
+            && self.workspaces.get(bound_ws).is_some_and(|ws| {
+                ws.active_tab == bound_tab
+                    && ws
+                        .tabs
+                        .get(bound_tab)
+                        .is_some_and(|target| target.layout.focus() == bound_pane)
+            });
+        if synced {
+            Some(AgentPromptPairState::Synced)
+        } else {
+            Some(AgentPromptPairState::Bound)
+        }
     }
 }

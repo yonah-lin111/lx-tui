@@ -72,6 +72,7 @@ pub use pane::{
     SidebarAgentEntry, Tab,
 };
 pub use prompt_history::{PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptHistory};
+pub use sidebar_agents::AgentPromptPairState;
 pub use todo::{TodoEdit, TodoEditTarget, TodoGroupRole, TodoPanel, WeekDayView};
 pub use workspace::{
     GitRetry, PromptDraft, UnopenedWorktreeTarget, Workspace, WorkspaceGit, WorkspaceIdentity,

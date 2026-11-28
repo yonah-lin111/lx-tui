@@ -280,6 +280,21 @@ pub fn find_agent_bound_to_prompt(
     None
 }
 
+/// 在 `workspace` 及其同仓库 peer 工作区中定位绑定到某 Prompt 页的 Agent（优先当前工作区）。
+pub fn find_agent_bound_to_prompt_in_scope(
+    state: &AppState,
+    workspace: usize,
+    prompt: AgentPromptRef,
+) -> Option<(usize, usize, PaneId, AgentKind)> {
+    for ws_idx in sync_target_workspaces(state, workspace) {
+        if let Some((tab_index, pane_id, kind)) = find_agent_bound_to_prompt(state, ws_idx, prompt)
+        {
+            return Some((ws_idx, tab_index, pane_id, kind));
+        }
+    }
+    None
+}
+
 /// 清除工作区内除 `except_pane` 外所有绑定到 `prompt` 的 Agent 标题覆盖（维护 1:1 绑定）。
 pub(crate) fn unbind_other_agents_for_prompt(
     state: &mut AppState,
@@ -362,18 +377,53 @@ pub fn open_bound_agent_for_prompt(
         item_id,
         page_id: page,
     };
-    let Some((_, pane_id, _)) = find_agent_bound_to_prompt(state, workspace, prompt) else {
+    let Some((target_ws, _, pane_id, _)) =
+        find_agent_bound_to_prompt_in_scope(state, workspace, prompt)
+    else {
         return false;
     };
-    // 若右侧 Prompt 钉在非当前激活工作区，先切回该工作区，否则 `focus_agent_pane` 会拒绝跨区窗格。
-    if state.active_workspace != workspace {
-        super::workspace::switch_workspace(state, workspace);
+    // 若右侧 Prompt 钉在非当前激活工作区或同仓库 peer 工作区，先切回目标工作区，否则 `focus_agent_pane` 会拒绝跨区窗格。
+    if state.active_workspace != target_ws {
+        super::workspace::switch_workspace(state, target_ws);
     }
     // 桌面态 prompt 在左且主区折叠时先展开主区，保证跳过去后窗格真正可见。
     if state.panes_collapsed {
         state.panes_collapsed = false;
     }
     super::pane::focus_agent_pane(state, pane_id)
+}
+
+/// 点击左侧 Agents 条目的 `⇄` 图标：立刻同步激活该 Agent 窗格并在右侧打开其绑定的 Prompt 页，
+/// 最终将键盘焦点交给右侧 Prompt 编辑器。
+pub fn sync_agent_with_prompt(state: &mut AppState, index: usize) -> bool {
+    let Some(entry) = state.agent_entries().get(index).copied() else {
+        return false;
+    };
+    let workspace = state.active_workspace;
+    if agent_title_prompt(state, workspace, entry.tab_index, entry.pane_id, entry.kind).is_none() {
+        return false;
+    }
+    if state.panes_collapsed {
+        state.panes_collapsed = false;
+    }
+    super::pane::focus_agent_pane(state, entry.pane_id);
+    open_agent_prompt(state, workspace, entry.tab_index, entry.pane_id, entry.kind)
+}
+
+/// 点击右侧 Prompt 标题行最右侧的 `⇄` 图标：立刻切换到绑定的 Agent 窗格并聚焦主区。
+pub fn sync_prompt_with_agent(state: &mut AppState) -> bool {
+    let workspace = state.prompt_workspace();
+    let Some((owner, page)) = state.workspaces.get(workspace).and_then(|ws| {
+        if ws.prompt_panel.mode != PromptMode::Editor {
+            return None;
+        }
+        let owner = ws.prompt_panel.editing?;
+        let (_, active) = ws.prompt_panel.editing_pages()?;
+        Some((owner, active))
+    }) else {
+        return false;
+    };
+    open_bound_agent_for_prompt(state, workspace, owner, page)
 }
 
 /// 从 Prompt 编辑区解除当前页与 Agent 的绑定，并清空该 Agent 的侧栏标题覆盖。
@@ -399,7 +449,7 @@ pub fn unbind_agent_for_prompt(
 }
 
 /// 两个工作区是否共享同一套 Prompt 树作用域：同索引，或同属同一非空 `repo_key`（`cwd == None` 严格隔离）。
-fn workspaces_share_prompt_scope(state: &AppState, a: usize, b: usize) -> bool {
+pub(crate) fn workspaces_share_prompt_scope(state: &AppState, a: usize, b: usize) -> bool {
     if a == b {
         return a < state.workspaces.len();
     }
