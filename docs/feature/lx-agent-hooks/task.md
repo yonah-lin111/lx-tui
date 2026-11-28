@@ -63,7 +63,7 @@
   - 在 `commit_rewind()` 同事务删除 `sequence >= target` 的 `agent_hook_event`。
   - 在 `Persistence` 暴露 `record_hook_event` / `load_hook_events`，在 `load_chat_session_into_pane()` 中随会话一起加载并回投。
 
-- [ ] **C3. 上下文装配集成（`src/chat/context/mod.rs`、`src/chat/context/switches.rs`）**
+- [x] **C3. 上下文装配集成（`src/chat/context/mod.rs`、`src/chat/context/switches.rs`）**
   - `AssemblyInput` 增加 `hook_contexts: Vec<HookContextRecord>`。
   - 按 `sequence` 与 `model_switches`/`permission_switches` 统一排序插入，用 `<hook-context event="...">...</hook-context>`（XML 元字符转义）作为 `ModelItem::UserText` 注入并计入 token 预算。
   - 单测：`src/db/migration/tests/v42_hook_event.rs`、`src/db/chat/hooks/tests.rs`、`src/chat/context/tests/`（v41→v42 升级、sequence 不撞号、rewind 清理、XML 转义防注入、`/resume` 恢复 `visible=0` 上下文）。

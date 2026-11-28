@@ -462,6 +462,7 @@ fn cross_provider_history_replays_normalized_fields_only() {
         mcp: None,
         model_switches: &[],
         permission_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
