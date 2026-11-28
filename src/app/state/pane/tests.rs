@@ -333,3 +333,36 @@ fn reset_session_view_keeps_pane_agent_title() {
     );
     assert_eq!(pane.lx.entry, LxEntry::Native);
 }
+
+#[test]
+fn exited_pane_with_bound_session_is_retained_and_accepts_title() {
+    let mut pane = Pane::new();
+    pane.agent = Some(snapshot(AgentKind::OpenCode, AgentState::Idle, None));
+    pane.set_agent_session(
+        AgentKind::OpenCode,
+        Some(AgentSessionBinding {
+            session_id: "ses_1".into(),
+            title: Some("  Fix bug  ".into()),
+            manual: true,
+        }),
+    );
+    assert_eq!(pane.bound_session_id(AgentKind::OpenCode), Some("ses_1"));
+    assert_eq!(
+        pane.bound_session_title(AgentKind::OpenCode),
+        Some("Fix bug")
+    );
+    assert_eq!(pane.bound_session(AgentKind::Claude), None);
+
+    pane.agent = None;
+    pane.terminal_agent_exited = true;
+    assert_eq!(
+        pane.retained_terminal_agent(),
+        Some((AgentKind::OpenCode, AgentState::Idle))
+    );
+    assert!(pane.accepts_agent_title(AgentKind::OpenCode));
+    assert!(!pane.accepts_agent_title(AgentKind::Claude));
+
+    // 清空绑定后（无自定义标题），不再保留。
+    pane.set_agent_session(AgentKind::OpenCode, None);
+    assert_eq!(pane.retained_terminal_agent(), None);
+}
