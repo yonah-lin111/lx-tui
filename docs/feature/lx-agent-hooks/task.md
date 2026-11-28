@@ -92,7 +92,7 @@
   - 扩展 `DiskConfigWatcher` 监控 4 类 Hook 配置文件（`hooks.json`、`hooks/projects/<scope>.json`、`<repo>/.lx/hooks.json`、`hooks_state.json`）及 `mark_synced` 防抖。
   - 集成测试：`src/event/chat/tests/hooks.rs`、`src/event/config_reload/tests.rs`。
 
-- [ ] **D3. 无头 `lx-tui exec` 接入（`src/chat/agent/exec/{mod.rs,runner.rs,events.rs,processor.rs,subagent/}`）**
+- [x] **D3. 无头 `lx-tui exec` 接入（`src/chat/agent/exec/{mod.rs,runner.rs,events.rs,processor.rs,subagent/}`）**
   - `exec/mod.rs` 初始化 `HooksEngine`（严格跳过未信任仓库 Hook 并输出警告）、驱动 `SessionStart` / `UserPromptSubmit` / `SessionEnd`。
   - `ExecHost` 与 `ChildHost` 实现 `RunHook` / `DrainAsyncHooks`。
   - `events.rs` 与 `processor.rs` 新增 `hook.started` / `hook.completed` JSONL 事件与人类可读错误/拦截摘要。

@@ -36,6 +36,14 @@ pub enum ThreadEvent {
     TurnCompleted { usage: ExecUsage },
     #[serde(rename = "turn.failed")]
     TurnFailed { error: ThreadError },
+    #[serde(rename = "hook.started")]
+    HookStarted {
+        run: crate::chat::hooks::HookRunSummary,
+    },
+    #[serde(rename = "hook.completed")]
+    HookCompleted {
+        run: crate::chat::hooks::HookRunSummary,
+    },
     #[serde(rename = "error")]
     Error { message: String },
 }

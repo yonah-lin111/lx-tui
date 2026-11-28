@@ -42,6 +42,10 @@ pub trait ExecEventProcessor: Send {
     fn on_tool_finished(&mut self, call: &ReadyToolCall, outcome: &ToolOutcome, duration_ms: i64);
     /// 告警或非致命通知（如自动 compact）。
     fn on_warning(&mut self, message: &str);
+    /// 运行时 Hook 开始执行（JSONL 输出 `hook.started`）。
+    fn on_hook_started(&mut self, _summary: &crate::chat::hooks::HookRunSummary) {}
+    /// 运行时 Hook 执行完成（JSONL 输出 `hook.completed`，人类模式仅在告警/阻断/失败时打印）。
+    fn on_hook_completed(&mut self, _summary: &crate::chat::hooks::HookRunSummary) {}
     /// 整轮结束：刷出最终 `stdout` 与 `-o` 文件。
     fn on_turn_finished(
         &mut self,
@@ -207,6 +211,35 @@ impl<WOut: Write + Send, WErr: Write + Send> ExecEventProcessor
         self.line(&line);
     }
 
+    fn on_hook_completed(&mut self, summary: &crate::chat::hooks::HookRunSummary) {
+        if !summary.should_show_card() {
+            return;
+        }
+        let detail = summary.display_summary_text();
+        let msg = if detail.is_empty() {
+            format!(
+                "hook {} ({})",
+                summary.event_name.pascal_name(),
+                summary.status.as_str()
+            )
+        } else {
+            format!(
+                "hook {} ({}): {}",
+                summary.event_name.pascal_name(),
+                summary.status.as_str(),
+                detail
+            )
+        };
+        let color = match summary.status {
+            crate::chat::hooks::HookRunStatus::Completed => YELLOW,
+            crate::chat::hooks::HookRunStatus::Failed
+            | crate::chat::hooks::HookRunStatus::Blocked
+            | crate::chat::hooks::HookRunStatus::Stopped => RED,
+        };
+        let line = self.paint(color, &msg);
+        self.line(&line);
+    }
+
     fn on_turn_finished(
         &mut self,
         summary: &TurnSummary,
@@ -367,6 +400,18 @@ impl<WOut: Write + Send> ExecEventProcessor for JsonlOutputProcessor<WOut> {
     fn on_warning(&mut self, message: &str) {
         self.emit(&ThreadEvent::Error {
             message: message.to_string(),
+        });
+    }
+
+    fn on_hook_started(&mut self, summary: &crate::chat::hooks::HookRunSummary) {
+        self.emit(&ThreadEvent::HookStarted {
+            run: summary.clone(),
+        });
+    }
+
+    fn on_hook_completed(&mut self, summary: &crate::chat::hooks::HookRunSummary) {
+        self.emit(&ThreadEvent::HookCompleted {
+            run: summary.clone(),
         });
     }
 

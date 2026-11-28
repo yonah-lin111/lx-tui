@@ -17,6 +17,7 @@ use crate::db::chat::{ModelSnapshot, ModelSwitchCommit};
 
 pub mod cli;
 pub mod events;
+pub mod hooks;
 mod mutation;
 pub mod processor;
 pub mod runner;
@@ -243,6 +244,9 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
     let model_identity = model_identity(model).render_prompt_section();
     let mcp_prompt = mcp_snapshot.instructions_prompt();
     let web_search = web_search_keys();
+    let hook_contexts = existing_session
+        .and_then(|sid| db.load_hook_contexts(workspace, sid).ok())
+        .unwrap_or_default();
 
     let assembly = context::assemble(&crate::chat::AssemblyInput {
         messages: &messages,
@@ -260,7 +264,7 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         mcp: mcp_prompt.as_deref(),
         model_switches: &model_switches,
         permission_switches: &permission_switches,
-        hook_contexts: &[],
+        hook_contexts: &hook_contexts,
         skill_blocks: &skill_blocks,
         runtime_summary: runtime_summary.as_deref(),
         supports_image_input: model.supports_image_input,
@@ -340,6 +344,12 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         exa_api_key: web_search.exa_api_key,
         tavily_api_key: web_search.tavily_api_key,
         mcp_snapshot,
+        is_resume: existing_session.is_some(),
+        hook_discovery: if cfg!(test) {
+            hooks::ExecHookDiscovery::Disabled
+        } else {
+            hooks::ExecHookDiscovery::WorkspaceAuto
+        },
     })
 }
 

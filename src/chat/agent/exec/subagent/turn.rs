@@ -219,7 +219,71 @@ impl ExecSubagentPool {
                 }));
             }
         };
+        let hook_bundle = self
+            .hooks_engine
+            .as_ref()
+            .filter(|engine| !engine.is_empty())
+            .and_then(|engine| {
+                let mut common = self.hook_common.clone()?;
+                common.session_id = child_session_id.to_string();
+                common.agent_id = Some(agent_id.to_string());
+                common.agent_type = Some(role.as_str().to_string());
+                Some((
+                    engine.clone(),
+                    common,
+                    self.hook_default_model.clone(),
+                    self.hook_mcp_executor.clone(),
+                    self.sender.clone(),
+                    agent_id.to_string(),
+                    role.as_str().to_string(),
+                    title.to_string(),
+                ))
+            });
         let join_handle = tokio::spawn(async move {
+            let mut context = context;
+            if let Some((
+                engine,
+                common,
+                default_model,
+                mcp_executor,
+                loop_sender,
+                aid,
+                atype,
+                task_text,
+            )) = hook_bundle
+            {
+                let dispatch_ctx = engine.dispatch_context(&common, default_model, mcp_executor);
+                let mut on_started = |summary: &crate::chat::hooks::HookRunSummary| {
+                    let _ = loop_sender.send(ExecLoopEvent::HookStarted {
+                        summary: summary.clone(),
+                    });
+                };
+                let mut on_completed = |summary: &crate::chat::hooks::HookRunSummary| {
+                    let _ = loop_sender.send(ExecLoopEvent::HookCompleted {
+                        session_id: common.session_id.clone(),
+                        summary: summary.clone(),
+                    });
+                };
+                let out = crate::chat::hooks::events::session::run_subagent_start(
+                    &dispatch_ctx,
+                    engine.handlers(),
+                    &common,
+                    &aid,
+                    &atype,
+                    &task_text,
+                    crate::chat::hooks::HookRunCallbacks {
+                        on_started: Some(&mut on_started),
+                        on_completed: Some(&mut on_completed),
+                    },
+                    cancel_rx.clone(),
+                )
+                .await;
+                for c in out.additional_contexts {
+                    context.insert_hook_context_before_last_user(
+                        crate::chat::context::wrap_hook_context("SubagentStart", &c.text),
+                    );
+                }
+            }
             let summary = run_agent_turn(context, host, executor, stream, cancel_rx).await;
             finished(summary);
         });

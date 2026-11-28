@@ -381,6 +381,8 @@ pub(super) fn manual_turn_with(
         exa_api_key: String::new(),
         tavily_api_key: String::new(),
         mcp_snapshot: Arc::new(crate::mcp::McpToolSnapshot::default()),
+        is_resume: false,
+        hook_discovery: crate::chat::agent::exec::hooks::ExecHookDiscovery::Disabled,
     }
 }
 
