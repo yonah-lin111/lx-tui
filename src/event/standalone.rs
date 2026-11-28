@@ -843,15 +843,13 @@ fn next_session_osc_sequence(
     seq
 }
 
-/// 同步当前 `lx` 会话 ID 给外层 `lx-tui` 窗格；退出时不清除，以便侧栏保留最后绑定供点击重开。
+/// 同步当前 `lx` 会话 ID 给外层 `lx-tui` 窗格；仅同步本地聊天模式（Native / Hybrid），
+/// 切入 AiWeb / Automation 时视为无本地会话（若此前上报过则发送 `none` 解绑）；退出时不清除。
 fn sync_session_osc(last: &mut Option<Option<String>>, state: &AppState) {
     if !is_nested_lx_pane() {
         return;
     }
-    let current = state
-        .standalone_pane_id()
-        .and_then(|pane| state.pane_anywhere(pane))
-        .and_then(|pane| pane.lx.chat.session_id.as_deref());
+    let current = standalone_local_session_id(state);
     let Some(seq) = next_session_osc_sequence(last, current) else {
         return;
     };
@@ -859,6 +857,15 @@ fn sync_session_osc(last: &mut Option<Option<String>>, state: &AppState) {
     let mut stdout = std::io::stdout();
     let _ = stdout.write_all(seq.as_bytes());
     let _ = stdout.flush();
+}
+
+/// 仅提取本地聊天模式（Native / Hybrid）下的当前会话 ID，屏蔽 `ai-web-*` / `openclaw:*`。
+fn standalone_local_session_id(state: &AppState) -> Option<&str> {
+    state
+        .standalone_pane_id()
+        .and_then(|pane| state.pane_anywhere(pane))
+        .filter(|pane| pane.lx.entry.uses_local_chat())
+        .and_then(|pane| pane.lx.chat.session_id.as_deref())
 }
 
 /// 剔除 ASCII 控制字符，防止会话标题注入终端控制序列。

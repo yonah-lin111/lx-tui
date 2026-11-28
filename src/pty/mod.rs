@@ -12,22 +12,26 @@ use crate::tiling::PaneId;
 pub const LX_TUI_PANE_ENV: &str = "LX_TUI_PANE";
 /// 外层 lx-tui 注入的同源可执行文件路径：窗格内执行 `lx` 直接复用，避免被其他 worktree 源码触发重编。
 pub const LX_TUI_HOST_EXE_ENV: &str = "LX_TUI_HOST_EXE";
-/// 外层 lx-tui 注入的数据库路径：仅在嵌套窗格（`LX_TUI_PANE=1`）且未显式设置 `LX_TUI_DB_PATH` 时生效。
+/// 外层 lx-tui 注入的数据库路径：仅在嵌套窗格（`LX_TUI_PANE=1`）且同源无环境覆写时生效。
 pub const LX_TUI_HOST_DB_ENV: &str = "LX_TUI_HOST_DB";
+/// 外层 lx-tui 编译来源目录（`CARGO_MANIFEST_DIR`）：用于识别跨 worktree 编译出的二进制。
+pub const LX_TUI_HOST_MANIFEST_ENV: &str = "LX_TUI_HOST_MANIFEST_DIR";
 
 /// 窗格 PTY 继承的宿主隔离上下文。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PtyHostContext {
     pub host_exe: Option<PathBuf>,
     pub host_db: Option<PathBuf>,
+    pub host_manifest_dir: Option<PathBuf>,
 }
 
 impl PtyHostContext {
-    /// 从当前宿主机进程推导可执行文件路径，并附带宿主数据库路径。
+    /// 从当前宿主机进程推导可执行文件路径，并附带宿主数据库路径与编译来源目录。
     pub fn from_current_process(host_db: Option<PathBuf>) -> Self {
         Self {
             host_exe: resolve_host_lx_exe(std::env::current_exe().ok()),
             host_db,
+            host_manifest_dir: Some(PathBuf::from(env!("CARGO_MANIFEST_DIR"))),
         }
     }
 }
@@ -97,9 +101,18 @@ impl PtySession {
         command.env(LX_TUI_PANE_ENV, "1");
         if let Some(host_exe) = host.host_exe {
             command.env(LX_TUI_HOST_EXE_ENV, host_exe);
+        } else {
+            command.env_remove(LX_TUI_HOST_EXE_ENV);
         }
         if let Some(host_db) = host.host_db {
             command.env(LX_TUI_HOST_DB_ENV, host_db);
+        } else {
+            command.env_remove(LX_TUI_HOST_DB_ENV);
+        }
+        if let Some(host_manifest) = host.host_manifest_dir {
+            command.env(LX_TUI_HOST_MANIFEST_ENV, host_manifest);
+        } else {
+            command.env_remove(LX_TUI_HOST_MANIFEST_ENV);
         }
         if let Some(cwd) = cwd.or_else(|| std::env::current_dir().ok()) {
             command.cwd(cwd);

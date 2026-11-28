@@ -122,6 +122,7 @@ fn spawn_with_host_injects_pane_host_env_vars() {
         PtyHostContext {
             host_exe: Some(fake_exe.clone()),
             host_db: Some(fake_db.clone()),
+            host_manifest_dir: Some(dir.clone()),
         },
         move |event| {
             let _ = sender.send(event);
@@ -131,7 +132,7 @@ fn spawn_with_host_injects_pane_host_env_vars() {
     let output = run_command(
         &mut session,
         &receiver,
-        "printf 'PANE=%s EXE=%s DB=%s DONE_%s\\n' \"$LX_TUI_PANE\" \"$LX_TUI_HOST_EXE\" \"$LX_TUI_HOST_DB\" \"OK\"\n",
+        "printf 'PANE=%s EXE=%s DB=%s MANIFEST=%s DONE_%s\\n' \"$LX_TUI_PANE\" \"$LX_TUI_HOST_EXE\" \"$LX_TUI_HOST_DB\" \"$LX_TUI_HOST_MANIFEST_DIR\" \"OK\"\n",
         "DONE_OK",
     );
     session.kill();
@@ -147,5 +148,9 @@ fn spawn_with_host_injects_pane_host_env_vars() {
     assert!(
         output.contains(&fake_db.display().to_string()),
         "expected LX_TUI_HOST_DB in {output:?}"
+    );
+    assert!(
+        output.contains(&dir.display().to_string()),
+        "expected LX_TUI_HOST_MANIFEST_DIR in {output:?}"
     );
 }

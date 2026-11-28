@@ -547,3 +547,38 @@ fn restore_standalone_session_warns_inside_lx_pane_when_missing() {
     assert_eq!(toast.message, crate::ui::text::TOAST_LX_SESSION_NOT_FOUND);
     assert!(state.toast.is_none(), "feedback must stay inside lx pane");
 }
+
+#[test]
+fn standalone_local_session_id_ignores_ai_web_and_automation_modes() {
+    use crate::app::state::LxEntry;
+
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("pane");
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.lx.entry = LxEntry::Native;
+        p.lx.chat.session_id = Some("ses_native_1".into());
+    }
+    assert_eq!(standalone_local_session_id(&state), Some("ses_native_1"));
+
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.lx.entry = LxEntry::Hybrid;
+        p.lx.chat.session_id = Some("ses_hybrid_1".into());
+    }
+    assert_eq!(standalone_local_session_id(&state), Some("ses_hybrid_1"));
+
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.lx.entry = LxEntry::AiWeb;
+        p.lx.chat.session_id = Some("ai-web-ds-1".into());
+    }
+    assert_eq!(standalone_local_session_id(&state), None);
+
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.lx.entry = LxEntry::Automation;
+        p.lx.chat.session_id = Some("openclaw:gw:main".into());
+    }
+    assert_eq!(standalone_local_session_id(&state), None);
+}

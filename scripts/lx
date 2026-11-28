@@ -32,6 +32,9 @@ fi
 
 # 在仓库根目录的子 shell 内构建，保留调用方 pwd 与前台进程名 `lx`：
 # 进程表里的 `comm` 必须是 `lx`，侧栏 Agent 探测才能识别。
+# 非直通分支（LX_TUI_REBUILD=1 或宿主二进制失效回退重编）剥离宿主环境变量，
+# 避免重编出的其他 worktree 二进制继承并污染宿主数据库。
+unset LX_TUI_HOST_DB LX_TUI_HOST_EXE LX_TUI_HOST_MANIFEST_DIR
 (cd "$root" && cargo build --bin lx --quiet)
 
 target_dir=${CARGO_TARGET_DIR:-"$root/target"}
