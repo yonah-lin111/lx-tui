@@ -815,7 +815,9 @@ pub fn agent_sync_at(
     if rel_y.is_multiple_of(2) {
         return None;
     }
-    let icon_x = content.x.saturating_add(content_width.saturating_sub(icon_w));
+    let icon_x = content
+        .x
+        .saturating_add(content_width.saturating_sub(icon_w));
     if column < icon_x || column >= content.x.saturating_add(content_width) {
         return None;
     }
@@ -947,15 +949,11 @@ fn agent_list_items<'a>(
                 let gap_w = usize::from(width > prefix_w + icon_w);
                 let clipped_title =
                     text::ellipsize_width(title, width.saturating_sub(prefix_w + icon_w + gap_w));
-                let title_padding =
-                    width.saturating_sub(prefix_w + clipped_title.width() + icon_w);
+                let title_padding = width.saturating_sub(prefix_w + clipped_title.width() + icon_w);
                 lines.push(Line::from(vec![
                     Span::styled(prefix, style::muted().patch(highlight)),
                     Span::styled(clipped_title, highlight.patch(title_style)),
-                    Span::styled(
-                        " ".repeat(title_padding),
-                        Style::default().patch(highlight),
-                    ),
+                    Span::styled(" ".repeat(title_padding), Style::default().patch(highlight)),
                     Span::styled(icon, icon_style),
                 ]));
             } else if width >= icon_w {
@@ -973,10 +971,7 @@ fn agent_list_items<'a>(
             lines.push(Line::from(vec![
                 Span::styled(prefix, style::muted().patch(highlight)),
                 Span::styled(title, highlight.patch(title_style)),
-                Span::styled(
-                    " ".repeat(title_padding),
-                    Style::default().patch(highlight),
-                ),
+                Span::styled(" ".repeat(title_padding), Style::default().patch(highlight)),
             ]));
         }
 

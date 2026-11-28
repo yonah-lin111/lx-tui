@@ -38,7 +38,11 @@ fn bound_agent_renders_sync_icon_at_line2_right_and_highlights_magenta_when_sync
     assert!(!modifier.contains(Modifier::BOLD));
 
     // 3. 右侧同时打开该绑定页：两侧配对，`⇄` 亮品红加粗。
-    assert!(update::open_prompt_page(&mut state, 7, PromptPageId::Saved(9)));
+    assert!(update::open_prompt_page(
+        &mut state,
+        7,
+        PromptPageId::Saved(9)
+    ));
     assert_eq!(
         agent_items(&state)[0].pair_state,
         Some(AgentPromptPairState::Synced)

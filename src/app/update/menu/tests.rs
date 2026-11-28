@@ -293,7 +293,9 @@ fn terminal_bound_title_omits_open_prompt_and_syncs_via_pair_action() {
         "唯一窗格的终端 Agent 提供 Close 与解绑，不再提供 Open prompt"
     );
     state.overlay = None;
-    assert!(crate::app::update::sync_agent_with_prompt(&mut state, index));
+    assert!(crate::app::update::sync_agent_with_prompt(
+        &mut state, index
+    ));
 
     let panel = &state.prompt_owner().prompt_panel;
     assert_eq!(

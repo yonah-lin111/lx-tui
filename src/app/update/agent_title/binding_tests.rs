@@ -495,7 +495,10 @@ fn pair_state_tracks_strict_sync_and_peer_worktrees() {
 
     let mut state = AppState::demo();
     let pane = state.workspaces[0].tabs[0].layout.focus();
-    state.workspaces[0].tabs[0].pane_mut(pane).expect("pane").agent = Some(snap(AgentKind::Claude));
+    state.workspaces[0].tabs[0]
+        .pane_mut(pane)
+        .expect("pane")
+        .agent = Some(snap(AgentKind::Claude));
 
     // 未绑定时左右均返回 None。
     assert_eq!(
@@ -523,7 +526,11 @@ fn pair_state_tracks_strict_sync_and_peer_worktrees() {
     assert_eq!(state.prompt_agent_pair_state(), None);
 
     // 右侧打开绑定页：两端同时为 Synced。
-    assert!(crate::app::update::open_prompt_page(&mut state, 7, PromptPageId::Saved(7)));
+    assert!(crate::app::update::open_prompt_page(
+        &mut state,
+        7,
+        PromptPageId::Saved(7)
+    ));
     assert_eq!(
         state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
         Some(AgentPromptPairState::Synced)
@@ -623,7 +630,9 @@ fn sync_agent_with_prompt_activates_pane_and_opens_bound_page() {
         .iter()
         .position(|entry| entry.pane_id == second)
         .expect("agent entry");
-    assert!(crate::app::update::sync_agent_with_prompt(&mut state, index));
+    assert!(crate::app::update::sync_agent_with_prompt(
+        &mut state, index
+    ));
 
     assert!(!state.panes_collapsed);
     assert!(!state.prompt_collapsed);

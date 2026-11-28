@@ -149,9 +149,7 @@ impl AppState {
             return None;
         };
         let (_, active_page) = panel.editing_pages()?;
-        if active_page.saved().is_none() {
-            return None;
-        }
+        active_page.saved()?;
         let prompt_ref = super::AgentPromptRef {
             item_id,
             page_id: active_page,

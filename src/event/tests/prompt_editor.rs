@@ -1031,7 +1031,11 @@ fn mouse_click_prompt_sync_icon_switches_to_bound_agent_and_marks_synced() {
                 }),
             }),
         );
-    assert!(update::open_prompt_page(&mut state, 7, PromptPageId::Saved(7)));
+    assert!(update::open_prompt_page(
+        &mut state,
+        7,
+        PromptPageId::Saved(7)
+    ));
 
     // 切到新标签页使左右不再同步，此时右侧 `⇄` 为 Bound 态且仍可点击。
     update::create_tab(&mut state);
