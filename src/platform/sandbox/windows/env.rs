@@ -17,7 +17,11 @@ where
     // Windows 环境变量键名大小写不敏感；用大写键作为去重索引并保持确定性顺序。
     let mut map: BTreeMap<String, (String, String)> = BTreeMap::new();
     for (key, value) in base_env {
-        if key.is_empty() {
+        if key.is_empty() || key.contains('\0') || value.contains('\0') {
+            continue;
+        }
+        // Windows 驱动器工作目录特殊键 `=C:` 允许首字符 `=`，其余位置不得含 `=`。
+        if key.get(1..).is_some_and(|rest| rest.contains('=')) {
             continue;
         }
         let upper = key.to_ascii_uppercase();
@@ -33,11 +37,30 @@ where
     map.into_values().collect()
 }
 
+/// 从宿主机 `vars_os()` 安全构造环境变量（非严格 UTF-16 变量经 lossy 转换，绝不 panic）。
+pub fn build_child_env_os<I>(base_env: I, network_access: bool) -> Vec<(String, String)>
+where
+    I: IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+{
+    build_child_env(
+        base_env.into_iter().map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.to_string_lossy().into_owned(),
+            )
+        }),
+        network_access,
+    )
+}
+
 /// 编码为 Windows `CreateProcessAsUserW(..., CREATE_UNICODE_ENVIRONMENT, ...)` 所需的
-/// 双 NUL 终止 UTF-16 环境块。
+/// 双 NUL 终止 UTF-16 环境块（过滤内嵌 NUL 防止提前截断）。
 pub fn encode_utf16_env_block(entries: &[(String, String)]) -> Vec<u16> {
     let mut block = Vec::new();
     for (key, value) in entries {
+        if key.is_empty() || key.contains('\0') || value.contains('\0') {
+            continue;
+        }
         block.extend(key.encode_utf16());
         block.push(b'=' as u16);
         block.extend(value.encode_utf16());
@@ -55,7 +78,7 @@ fn apply_no_network_env(map: &mut BTreeMap<String, (String, String)>) {
     set_env(map, "LX_SANDBOX_NO_NETWORK", "1");
     set_env(map, "SBX_NONET_ACTIVE", "1");
 
-    // 强制覆盖代理与离线开关，防止宿主机既有 HTTP_PROXY 绕过断网策略。
+    // 强制覆盖代理与离线开关，防止宿主机既有 HTTP_PROXY / NO_PROXY 绕过断网策略。
     for key in [
         "HTTP_PROXY",
         "HTTPS_PROXY",
@@ -66,11 +89,16 @@ fn apply_no_network_env(map: &mut BTreeMap<String, (String, String)>) {
     ] {
         set_env(map, key, DEAD_PROXY_URL);
     }
-    set_env(map, "NO_PROXY", "localhost,127.0.0.1,::1");
+    map.remove("NO_PROXY");
     set_env(map, "PIP_NO_INDEX", "1");
     set_env(map, "PIP_DISABLE_PIP_VERSION_CHECK", "1");
     set_env(map, "NPM_CONFIG_OFFLINE", "true");
     set_env(map, "CARGO_NET_OFFLINE", "true");
+    set_env(map, "GOPROXY", "off");
+    set_env(map, "UV_OFFLINE", "1");
+    set_env(map, "YARN_ENABLE_NETWORK", "0");
+    set_env(map, "PNPM_CONFIG_OFFLINE", "true");
+    set_env(map, "DENO_NO_REMOTE", "1");
     set_env(map, "GIT_SSH_COMMAND", "cmd.exe /c exit 1");
     set_env(map, "GIT_ALLOW_PROTOCOLS", "");
 }
@@ -85,9 +113,11 @@ fn normalize_null_device_env(map: &mut BTreeMap<String, (String, String)>) {
 }
 
 fn ensure_non_interactive_pager(map: &mut BTreeMap<String, (String, String)>) {
-    insert_default(map, "GIT_PAGER", "more.com");
-    insert_default(map, "PAGER", "more.com");
+    // 置空分页器并关闭 git 交互式终端提示，避免 `more.com` 或凭据弹窗阻塞 ConPTY/管道。
+    insert_default(map, "GIT_PAGER", "");
+    insert_default(map, "PAGER", "");
     insert_default(map, "LESS", "");
+    insert_default(map, "GIT_TERMINAL_PROMPT", "0");
 }
 
 fn set_env(map: &mut BTreeMap<String, (String, String)>, key: &str, value: &str) {

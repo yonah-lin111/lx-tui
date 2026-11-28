@@ -104,28 +104,41 @@ fn wrapper_args_round_trip_inline_and_file_fallback() {
     .expect("request");
 
     let encoded = encode_wrapper_args(&req).expect("encode inline");
-    assert_eq!(encoded[0], OsString::from(WINDOWS_SANDBOX_SUBCOMMAND));
-    assert_eq!(encoded[1], OsString::from(SPEC_B64_FLAG));
-    let decoded = decode_wrapper_args(&encoded[1..]).expect("decode inline");
+    assert_eq!(encoded.args[0], OsString::from(WINDOWS_SANDBOX_SUBCOMMAND));
+    assert_eq!(encoded.args[1], OsString::from(SPEC_B64_FLAG));
+    assert!(encoded.spec_file.is_none());
+    let decoded = decode_wrapper_args(&encoded.args[1..]).expect("decode inline");
     assert_eq!(decoded, req);
 
-    // 构造超过 16 KiB 阈值的超长命令，验证回退临时文件并在解码后自动删除。
+    // 构造超过 16 KiB 阈值的超长命令，验证回退写入私有目录（非 %TEMP%）并在解码后自动删除。
+    let fake_home = std::env::temp_dir().join(format!("lx-win-spec-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&fake_home);
+    std::fs::create_dir_all(&fake_home).expect("mkdir fake home");
+    crate::platform::set_test_env(Some(fake_home.clone()), None);
     let big_arg = "x".repeat(20_000);
     let big_req = build_request(&spec, OsStr::new("cmd.exe"), &[OsString::from(big_arg)])
         .expect("big request");
     let big_encoded = encode_wrapper_args(&big_req).expect("encode file");
-    assert_eq!(big_encoded[1], OsString::from(SPEC_FILE_FLAG));
-    let spec_file = PathBuf::from(&big_encoded[2]);
+    assert_eq!(big_encoded.args[1], OsString::from(SPEC_FILE_FLAG));
+    let spec_file = big_encoded.spec_file.expect("spec_file path");
+    assert_eq!(PathBuf::from(&big_encoded.args[2]), spec_file);
+    assert!(
+        spec_file.starts_with(&fake_home),
+        "spec file must reside in private user_data_root/sandbox/specs, not %TEMP%: {}",
+        spec_file.display()
+    );
     assert!(
         spec_file.exists(),
         "temp spec file should exist before decode"
     );
-    let big_decoded = decode_wrapper_args(&big_encoded[1..]).expect("decode file");
+    let big_decoded = decode_wrapper_args(&big_encoded.args[1..]).expect("decode file");
     assert_eq!(big_decoded, big_req);
     assert!(
         !spec_file.exists(),
         "temp spec file must be deleted immediately after decode"
     );
+    crate::platform::set_test_env(None, None);
+    let _ = std::fs::remove_dir_all(&fake_home);
 }
 
 #[test]
@@ -146,8 +159,63 @@ fn strip_verbatim_prefix_handles_drive_and_unc() {
         PathBuf::from(r"\\server\share\dir")
     );
     assert_eq!(
+        strip_verbatim_prefix(Path::new(r"\\?\unc\server\share\dir")),
+        PathBuf::from(r"\\server\share\dir")
+    );
+    assert_eq!(
         strip_verbatim_prefix(Path::new(r"C:\Users\Lenovo")),
         PathBuf::from(r"C:\Users\Lenovo")
+    );
+}
+
+#[test]
+fn path_identity_key_and_build_request_validate_slashes_nul_and_multiline() {
+    assert_eq!(
+        super::spec::path_identity_key(Path::new(r"C:/Ws/Sealed/")),
+        super::spec::path_identity_key(Path::new(r"\\?\c:\ws\\sealed"))
+    );
+    assert_eq!(super::spec::path_identity_key(Path::new(r"C:\")), r"c:\");
+
+    let cwd = PathBuf::from(if cfg!(windows) { r"C:\ws" } else { "/ws" });
+    let eph = cwd.join("eph");
+    let spec = base_spec(
+        &cwd,
+        std::slice::from_ref(&cwd),
+        std::slice::from_ref(&eph),
+        &[],
+        &[],
+        &[],
+        &[],
+        false,
+    );
+    let req = build_request(
+        &spec,
+        OsStr::new("cmd.exe"),
+        &[OsString::from("/C"), OsString::from("echo ok")],
+    )
+    .expect("ephemeral root outside base list should still be retained");
+    assert_eq!(req.ephemeral_writable_roots, vec![eph.clone()]);
+
+    let nul_err = build_request(&spec, OsStr::new("cmd\0.exe"), &[]).expect_err("reject NUL");
+    assert!(matches!(nul_err, SandboxError::Invalid(_)));
+
+    let multiline_err = build_request(
+        &spec,
+        OsStr::new("cmd.exe"),
+        &[OsString::from("/C"), OsString::from("echo a\necho b")],
+    )
+    .expect_err("reject multiline cmd.exe script");
+    assert!(matches!(multiline_err, SandboxError::Invalid(_)));
+
+    assert_eq!(
+        crate::platform::sandbox::windows_shell_words(r#"C:\tools\app.exe --dir C:\ws\ -m """#),
+        Some(vec![
+            r"C:\tools\app.exe".to_string(),
+            "--dir".to_string(),
+            r"C:\ws\".to_string(),
+            "-m".to_string(),
+            "".to_string(),
+        ])
     );
 }
 
@@ -191,10 +259,14 @@ fn no_network_env_overrides_proxies_and_encodes_utf16_block() {
     assert_eq!(find("HTTP_PROXY"), Some(DEAD_PROXY_URL));
     assert_eq!(find("HTTPS_PROXY"), Some(DEAD_PROXY_URL));
     assert_eq!(find("ALL_PROXY"), Some(DEAD_PROXY_URL));
+    assert_eq!(find("NO_PROXY"), None);
     assert_eq!(find("CARGO_NET_OFFLINE"), Some("true"));
+    assert_eq!(find("GOPROXY"), Some("off"));
     assert_eq!(find("GIT_ALLOW_PROTOCOLS"), Some(""));
     assert_eq!(find("NULL_TARGET"), Some("NUL"));
-    assert_eq!(find("GIT_PAGER"), Some("more.com"));
+    assert_eq!(find("GIT_PAGER"), Some(""));
+    assert_eq!(find("PAGER"), Some(""));
+    assert_eq!(find("GIT_TERMINAL_PROMPT"), Some("0"));
 
     let online = build_child_env(base, true);
     assert!(
@@ -217,7 +289,7 @@ fn cap_sid_store_persists_deterministic_root_sids_and_ephemeral_sids_are_unique(
     let _ = std::fs::remove_dir_all(&dir);
     let store_path = dir.join("win_caps.json");
 
-    let mut store = CapSidStore::load_or_init(&store_path);
+    let mut store = CapSidStore::load_or_init(&store_path).expect("load_or_init");
     assert!(is_valid_synthetic_sid(&store.readonly));
     assert_eq!(store.readonly, derive_deterministic_sid(b"readonly"));
 
@@ -228,7 +300,7 @@ fn cap_sid_store_persists_deterministic_root_sids_and_ephemeral_sids_are_unique(
     assert!(is_valid_synthetic_sid(&sid1));
 
     store.save_if_dirty(&store_path).expect("save store");
-    let reloaded = CapSidStore::load_or_init(&store_path);
+    let reloaded = CapSidStore::load_or_init(&store_path).expect("reload store");
     assert_eq!(reloaded.readonly, store.readonly);
     assert_eq!(reloaded.roots, store.roots);
 
@@ -264,7 +336,7 @@ mod win_integration {
         )
         .expect("build request");
         let encoded = spec::encode_wrapper_args(&request).expect("encode");
-        crate::platform::sandbox::windows::run_wrapper(&encoded[1..])
+        crate::platform::sandbox::windows::run_wrapper(&encoded.args[1..])
     }
 
     #[test]
@@ -424,5 +496,48 @@ mod win_integration {
         );
 
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn forward_slash_carveout_and_junction_reparse_point_are_enforced() {
+        let ws = unique_dir("slash-junc");
+        let sealed = ws.join("sealed");
+        std::fs::create_dir_all(&sealed).expect("mkdir sealed");
+        let data = sealed.join("data.txt");
+        std::fs::write(&data, "orig").expect("write orig");
+
+        // 正斜杠 carveout 同样必须匹配写根并拒绝写入。
+        let forward_sealed = PathBuf::from(sealed.to_string_lossy().replace('\\', "/"));
+        let writable = vec![ws.clone()];
+        let ro = vec![forward_sealed.clone()];
+        let eph_ro = vec![forward_sealed];
+        let spec = base_spec(&ws, &writable, &[], &ro, &eph_ro, &[], &[], false);
+        let write_code = run_sandboxed(&spec, r"echo bad > sealed\data.txt");
+        assert_ne!(write_code, 0, "正斜杠 carveout 不得被跳过");
+        assert_eq!(std::fs::read_to_string(&data).expect("read orig"), "orig");
+
+        // 指向工作区外部目录的 Junction 必须被重解析点检查拒绝（fail-closed）。
+        let outside = unique_dir("junc-outside");
+        let junction = ws.join("junc-git");
+        let mklink = std::process::Command::new("cmd.exe")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &junction.to_string_lossy(),
+                &outside.to_string_lossy(),
+            ])
+            .status()
+            .expect("mklink");
+        if mklink.success() {
+            let ro_junc = vec![junction.clone()];
+            let junc_spec = base_spec(&ws, &writable, &[], &ro_junc, &[], &[], &[], false);
+            let junc_code = run_sandboxed(&junc_spec, "echo ok");
+            assert_ne!(junc_code, 0, "重解析点保护路径必须 fail-closed");
+        }
+
+        let _ = std::fs::remove_dir(&junction);
+        let _ = std::fs::remove_dir_all(&ws);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }

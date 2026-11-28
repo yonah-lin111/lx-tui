@@ -117,6 +117,41 @@ pub fn sbpl_regex_literal(regex: &str) -> String {
     regex.replace('"', "\\\"")
 }
 
+/// 编译 git 风格 glob（`literal_separator(true)`：`*` 不跨目录；Windows 下大小写不敏感且不以 `\` 为转义符）。
+pub fn compile_glob(pattern: &str) -> Result<GlobMatcher, String> {
+    let normalized = normalize_glob_pattern(pattern);
+    GlobBuilder::new(&normalized)
+        .literal_separator(true)
+        .backslash_escape(!cfg!(windows))
+        .case_insensitive(cfg!(windows))
+        .build()
+        .map(|glob| glob.compile_matcher())
+        .map_err(|error| error.to_string())
+}
+
+/// 路径是否匹配已编译的 glob（Windows 下先剥离 `\\?\` 并统一 `/` 后匹配）。
+pub fn glob_matches_path(matcher: &GlobMatcher, path: &Path) -> bool {
+    if cfg!(windows) {
+        let normalized =
+            normalize_glob_pattern(&super::roots::normalize_path(path).to_string_lossy());
+        matcher.is_match(normalized)
+    } else {
+        matcher.is_match(path)
+    }
+}
+
+/// glob 第一个元字符之前的静态前缀长度（字节，用于具体度排序）。
+pub fn static_prefix_len(pattern: &str) -> usize {
+    pattern
+        .char_indices()
+        .find_map(|(index, ch)| {
+            let is_meta =
+                matches!(ch, '*' | '?' | '[' | ']' | '{' | '}') || (!cfg!(windows) && ch == '\\');
+            is_meta.then_some(index)
+        })
+        .unwrap_or(pattern.len())
+}
+
 /// 规范化 glob 模式：去除 `\\?\` 逐字前缀，Windows 下把 `\` 统一为 `/` 避免误当转义符。
 pub fn normalize_glob_pattern(pattern: &str) -> String {
     let stripped = if let Some(rest) = pattern.strip_prefix(r"\\?\UNC\") {
@@ -240,16 +275,9 @@ pub fn scan_matches(
                 )));
             }
         }
-        let normalized_pat = normalize_glob_pattern(pattern);
-        let matcher = GlobBuilder::new(&normalized_pat)
-            .literal_separator(true)
-            .backslash_escape(!cfg!(windows))
-            .case_insensitive(cfg!(windows))
-            .build()
-            .map(|glob| glob.compile_matcher())
-            .map_err(|error| {
-                SandboxError::Invalid(format!("invalid deny glob '{pattern}': {error}"))
-            })?;
+        let matcher = compile_glob(pattern).map_err(|error| {
+            SandboxError::Invalid(format!("invalid deny glob '{pattern}': {error}"))
+        })?;
         by_root
             .entry(root)
             .or_default()
@@ -299,13 +327,9 @@ fn walk(
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let matched = patterns.iter().any(|(_, matcher)| {
-            if cfg!(windows) {
-                matcher.is_match(normalize_glob_pattern(&path.to_string_lossy()))
-            } else {
-                matcher.is_match(path.as_path())
-            }
-        });
+        let matched = patterns
+            .iter()
+            .any(|(_, matcher)| glob_matches_path(matcher, path.as_path()));
         if matched {
             if matches.len() >= MAX_GLOB_MATCHES {
                 return Err(SandboxError::Invalid(format!(

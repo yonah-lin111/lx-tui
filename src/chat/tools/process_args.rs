@@ -113,6 +113,7 @@ pub fn process_failure(error: crate::chat::process::ProcessError) -> ToolExecuti
         "process_exited" | "stdin_failed" => ToolErrorCode::StdinFailed,
         "too_large" => ToolErrorCode::TooLarge,
         "invalid_arguments" => ToolErrorCode::InvalidArguments,
+        "sandbox_unavailable" => ToolErrorCode::SandboxUnavailable,
         _ => ToolErrorCode::ProcessFailed,
     };
     ToolFailure::new(code, error.message).into_result(Vec::new())

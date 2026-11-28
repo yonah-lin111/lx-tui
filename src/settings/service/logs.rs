@@ -29,7 +29,8 @@ pub(super) async fn open_logs() -> Response {
     };
     let _ = std::fs::create_dir_all(&dir);
     let _ = crate::platform::restrict_dir_permissions(&dir);
-    match tokio::task::spawn_blocking(move || crate::platform::reveal_in_file_manager(&dir)).await {
+    match tokio::task::spawn_blocking(move || crate::platform::open_dir_in_file_manager(&dir)).await
+    {
         Ok(Ok(())) => Response::json(200, "{\"ok\":true}"),
         Ok(Err(error)) => Response::error(500, &error.to_string()),
         Err(error) => Response::error(500, &error.to_string()),

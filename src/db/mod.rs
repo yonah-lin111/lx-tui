@@ -875,10 +875,7 @@ pub fn database_dir(is_dev: bool) -> Result<PathBuf> {
         let root = if is_dev { ".lx-t-dev" } else { ".lx-t" };
         return Ok(home.join(root).join("db"));
     }
-    let home = std::env::var_os("HOME")
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
-        .ok_or(DbError::HomeMissing)?;
+    let home = crate::platform::home_dir().ok_or(DbError::HomeMissing)?;
     let root = if is_dev { ".lx-t-dev" } else { ".lx-t" };
     Ok(home.join(root).join("db"))
 }

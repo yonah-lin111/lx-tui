@@ -15,6 +15,38 @@ use super::spec::path_identity_key;
 
 /// 能力 SID 映射文件名（存于 `<user_data_root>/sandbox/`）。
 const CAPS_FILE_NAME: &str = "win_caps.json";
+const CAPS_LOCK_FILE_NAME: &str = "win_caps.lock";
+
+/// 4 字节对齐的 Win32 二进制 `SID` 缓冲，满足 ARM64 / 严格对齐架构下 `PSID` 的 `DWORD` 对齐要求。
+#[cfg(target_os = "windows")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AlignedSid {
+    words: Vec<u32>,
+    byte_len: usize,
+}
+
+#[cfg(target_os = "windows")]
+impl AlignedSid {
+    pub(crate) fn from_byte_len(byte_len: usize) -> Self {
+        let word_len = byte_len.div_ceil(std::mem::size_of::<u32>()).max(1);
+        Self {
+            words: vec![0u32; word_len],
+            byte_len,
+        }
+    }
+
+    pub(crate) fn as_mut_ptr(&mut self) -> *mut std::ffi::c_void {
+        self.words.as_mut_ptr() as *mut std::ffi::c_void
+    }
+
+    pub(crate) fn as_ptr(&self) -> *const std::ffi::c_void {
+        self.words.as_ptr() as *const std::ffi::c_void
+    }
+
+    pub(crate) fn truncate(&mut self, byte_len: usize) {
+        self.byte_len = byte_len.min(self.words.len() * std::mem::size_of::<u32>());
+    }
+}
 
 /// 持久化能力 SID 存储（只读模式 + 按写根隔离的能力 SID）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,18 +61,27 @@ pub struct CapSidStore {
 }
 
 impl CapSidStore {
-    /// 加载或初始化能力 SID 存储；文件缺失或损坏时重建确定性初始值。
-    pub fn load_or_init(path: &Path) -> Self {
-        if let Ok(bytes) = std::fs::read(path)
-            && let Ok(parsed) = serde_json::from_slice::<Self>(&bytes)
-            && is_valid_synthetic_sid(&parsed.readonly)
-        {
-            return parsed;
-        }
-        Self {
-            readonly: derive_deterministic_sid(b"readonly"),
-            roots: BTreeMap::new(),
-            dirty: true,
+    /// 加载或初始化能力 SID 存储；缺失或内容损坏时重建，IO 错误直接返回 Err 避免静默丢状态。
+    pub fn load_or_init(path: &Path) -> Result<Self, String> {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                if let Ok(parsed) = serde_json::from_slice::<Self>(&bytes)
+                    && is_valid_synthetic_sid(&parsed.readonly)
+                {
+                    return Ok(parsed);
+                }
+                Ok(Self {
+                    readonly: derive_deterministic_sid(b"readonly"),
+                    roots: BTreeMap::new(),
+                    dirty: true,
+                })
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self {
+                readonly: derive_deterministic_sid(b"readonly"),
+                roots: BTreeMap::new(),
+                dirty: true,
+            }),
+            Err(error) => Err(format!("read cap sid store {}: {error}", path.display())),
         }
     }
 
@@ -58,8 +99,11 @@ impl CapSidStore {
         sid
     }
 
-    /// 仅在发生变更时原子写回磁盘，避免每次命令触发不必要写盘。
+    /// 仅在发生变更时原子写回磁盘（带序号临时文件 + 重试 rename，绝不做非原子截断覆盖）。
     pub fn save_if_dirty(&mut self, path: &Path) -> Result<(), String> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
         if !self.dirty {
             return Ok(());
         }
@@ -70,29 +114,83 @@ impl CapSidStore {
         }
         let json = serde_json::to_vec_pretty(self)
             .map_err(|error| format!("serialize cap sid store: {error}"))?;
-        let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_extension(format!("json.tmp.{}.{seq}", std::process::id()));
         std::fs::write(&tmp, &json)
             .map_err(|error| format!("write temp cap sid store {}: {error}", tmp.display()))?;
-        if let Err(error) = std::fs::rename(&tmp, path) {
-            // Windows 目标文件已存在时 rename 可能失败，回退直接覆盖写。
-            let _ = std::fs::remove_file(&tmp);
-            std::fs::write(path, &json).map_err(|write_err| {
-                format!(
-                    "persist cap sid store {} (rename: {error}): {write_err}",
-                    path.display()
-                )
-            })?;
+
+        let mut last_err = None;
+        for attempt in 0..5 {
+            match std::fs::rename(&tmp, path) {
+                Ok(()) => {
+                    self.dirty = false;
+                    return Ok(());
+                }
+                Err(error) => {
+                    last_err = Some(error);
+                    if attempt < 4 {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                }
+            }
         }
-        self.dirty = false;
-        Ok(())
+        let _ = std::fs::remove_file(&tmp);
+        Err(format!(
+            "persist cap sid store {}: {}",
+            path.display(),
+            last_err
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "unknown error".into())
+        ))
     }
+}
+
+/// 在跨进程独占锁下执行 `win_caps.json` 的读取与写回，防止并行子进程互相覆盖。
+pub fn with_store_lock<T>(
+    store_path: &Path,
+    body: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let dir = store_path
+        .parent()
+        .ok_or_else(|| "invalid cap sid store path".to_string())?;
+    std::fs::create_dir_all(dir)
+        .map_err(|error| format!("create sandbox state dir {}: {error}", dir.display()))?;
+    let lock_path = dir.join(CAPS_LOCK_FILE_NAME);
+    let lock_file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|error| format!("open cap store lock {}: {error}", lock_path.display()))?;
+    lock_file
+        .lock()
+        .map_err(|error| format!("lock cap store {}: {error}", lock_path.display()))?;
+    let result = body();
+    let _ = lock_file.unlock();
+    result
+}
+
+/// 解析 `<user_data_root>/sandbox`。
+pub fn default_sandbox_dir() -> Result<PathBuf, String> {
+    let root = crate::config::user_data_root()
+        .map_err(|error| format!("resolve user data root: {error}"))?;
+    Ok(root.join("sandbox"))
 }
 
 /// 解析默认能力 SID 持久化文件路径：`<user_data_root>/sandbox/win_caps.json`。
 pub fn default_store_path() -> Result<PathBuf, String> {
-    let root = crate::config::user_data_root()
-        .map_err(|error| format!("resolve user data root: {error}"))?;
-    Ok(root.join("sandbox").join(CAPS_FILE_NAME))
+    Ok(default_sandbox_dir()?.join(CAPS_FILE_NAME))
+}
+
+/// 解析私有规格文件目录：`<user_data_root>/sandbox/specs`。
+pub fn default_specs_dir() -> Result<PathBuf, String> {
+    Ok(default_sandbox_dir()?.join("specs"))
+}
+
+/// 解析缺失占位协调锁目录：`<user_data_root>/sandbox/placeholders`。
+pub fn default_placeholders_lock_dir() -> Result<PathBuf, String> {
+    Ok(default_sandbox_dir()?.join("placeholders"))
 }
 
 /// 基于 SHA-256 派生确定性合成 SID：`S-1-5-21-<a>-<b>-<c>-<d>`。
@@ -153,9 +251,9 @@ pub(crate) fn path_to_wide_null(path: &Path) -> Vec<u16> {
         .collect()
 }
 
-/// 将 `S-1-5-21-...` 文本 SID 转换为自持有的 Win32 二进制 `SID` 字节缓冲。
+/// 将 `S-1-5-21-...` 文本 SID 转换为 4 字节对齐的自持有 Win32 二进制 `SID` 缓冲。
 #[cfg(target_os = "windows")]
-pub(crate) fn sid_string_to_bytes(sid_str: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn sid_string_to_bytes(sid_str: &str) -> Result<AlignedSid, String> {
     use std::ffi::c_void;
     use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
     use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
@@ -169,7 +267,7 @@ pub(crate) fn sid_string_to_bytes(sid_str: &str) -> Result<Vec<u8>, String> {
         let code = unsafe { GetLastError() };
         return Err(format!("ConvertStringSidToSidW({sid_str}) failed: {code}"));
     }
-    let result = (|| -> Result<Vec<u8>, String> {
+    let result = (|| -> Result<AlignedSid, String> {
         // SAFETY: `raw_psid` 刚由 `ConvertStringSidToSidW` 成功返回。
         if unsafe { IsValidSid(raw_psid) } == 0 {
             return Err(format!("converted SID is invalid: {sid_str}"));
@@ -178,8 +276,8 @@ pub(crate) fn sid_string_to_bytes(sid_str: &str) -> Result<Vec<u8>, String> {
         if len == 0 || len > 68 {
             return Err(format!("unexpected SID byte length {len} for {sid_str}"));
         }
-        let mut buf = vec![0u8; len];
-        let copied = unsafe { CopySid(len as u32, buf.as_mut_ptr() as *mut c_void, raw_psid) };
+        let mut buf = AlignedSid::from_byte_len(len);
+        let copied = unsafe { CopySid(len as u32, buf.as_mut_ptr(), raw_psid) };
         if copied == 0 {
             let code = unsafe { GetLastError() };
             return Err(format!("CopySid({sid_str}) failed: {code}"));

@@ -40,8 +40,8 @@
   - ACL 生命周期采用混合策略：基线写根与 `read-only` 持久化能力 SID（`<user_data_root>/sandbox/win_caps.json`），`additional_permissions` 临时写根与临时 `read` carveout 退出时 RAII 回收（手工重建 ACL 同时撤销 ALLOW/DENY 显式 ACE）；`deny_paths` / `deny_globs` 严格 fail-closed 返回 `SandboxError::Unavailable`。
   - 修复 Windows `\\?\` 逐字前缀、`%TEMP%` 可写根、大小写不敏感组件边界与 `globset` 反斜杠转义问题，补齐 `denial.rs` Windows 拒绝访问关键词与 `lx-windows-sandbox:` 启动器错误排除。
 - **已完成实机验证（Windows 11 `10.0.26300.0` / `192.168.0.224`，Rust `1.95.0` + MSVC `14.44`）**：
-  - `platform::sandbox`（27/27）、`chat::sandbox`（23/23）、`chat::tools::sandbox_gate`（9/9）、`chat::process::manager::tests::exec_observed`（2/2，覆盖 pipe 与 ConPTY）、`settings::service::sandbox`（4/4）、`chat::agent_loop::tests::sandbox_rules`（17/17）共 **82/82 全绿**；
-  - 实机 E2E：`curl.exe https://example.com` 经不可达代理 `127.0.0.1:9` 失败（exit 7）、强杀包装器时 Job Object 立即清理全部孙进程 `ping.exe`（2 → 0）、`GET /api/sandbox` 返回 `platform=windows` + `process_sandbox=restricted-token`。
+  - `platform::sandbox`（29/29）、`chat::sandbox`（24/24）、`chat::exec_policy`（8/8）、`chat::tools::sandbox_gate`（9/9）、`chat::tools::process_args`（17/17）、`chat::process::manager::tests::{exec_observed,tty_mode}`（3/3，覆盖管道与包装器直管 ConPTY 读写及优雅停止 ACE 回收）、`chat::prompt`（24/24）、`settings::service::sandbox`（4/4）、`chat::agent_loop::tests::sandbox_rules`（17/17）、`config::sandbox`（9/9）、`db::sandbox`（8/8）共 **152/152 全绿**；
+  - 实机 E2E：无 `HOME` 原生桌面环境正常启动、Junction 重解析点 fail-closed、`curl.exe https://example.com` 经 `127.0.0.1:9` 失败（exit 7）、强杀/停止时 Job Object 清理孙进程并回收临时 ACE、`GET /api/sandbox` 返回 `platform=windows` + `process_sandbox=restricted-token`、`POST /api/sandbox/open-rules` 返回 `{"ok":true}`。
 - **已知边界（按确认设计保留）**：
   - `network_access = false` 为代理环境变量尽力阻断（非 Windows Firewall/WFP 内核断网）；
   - `additional_permissions.file_system.deny` 在非提权 `WRITE_RESTRICTED` 模型下严格 fail-closed（如需内核级禁读或内核级断网，后续单独立项做提权/AppContainer 后端）。

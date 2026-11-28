@@ -148,7 +148,12 @@ fn approved_exact_and_prefix_rules_bypass_the_command() {
         vec![vec!["touch".into(), "~/x".into()]],
         vec![vec!["cargo".into(), "publish".into()]],
     );
-    assert!(plan.command_is_approved("touch '~/x'"));
+    let cmd = if cfg!(windows) {
+        "touch \"~/x\""
+    } else {
+        "touch '~/x'"
+    };
+    assert!(plan.command_is_approved(cmd));
     assert!(plan.command_is_approved("cargo publish --dry-run"));
     assert!(!plan.command_is_approved("cargo build"));
     assert!(!plan.command_is_approved("touch ~/y"));

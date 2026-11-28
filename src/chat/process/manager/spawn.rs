@@ -66,12 +66,22 @@ impl ProcessManager {
         cwd: &Path,
         sandbox: Option<&SandboxSpec<'_>>,
     ) -> Result<(), ProcessError> {
-        let (program, shell_args, synthetic_targets) = spawn_command(shell, args, cwd, sandbox)?;
-        let mut command = tokio::process::Command::new(program);
+        let target = spawn_command(shell, args, cwd, sandbox, None)?;
+        self.spawn_pipe_target(handle, target, cwd, OutputSource::Stdout)
+    }
+
+    fn spawn_pipe_target(
+        &self,
+        handle: &Arc<ProcessHandle>,
+        target: SpawnTarget,
+        cwd: &Path,
+        stdout_source: OutputSource,
+    ) -> Result<(), ProcessError> {
+        let mut command = tokio::process::Command::new(target.program);
         // shell 参数由 platform 决定（POSIX `-l -c` / Windows `/C`）：在 chat/ 里
         // 硬编码 `-l`/`-c` 会让 Windows 上的 exec_command 全部启动失败。
         command
-            .args(shell_args)
+            .args(target.args)
             .current_dir(cwd)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -79,8 +89,9 @@ impl ProcessManager {
             .kill_on_drop(true);
         #[cfg(unix)]
         command.process_group(0); // OS 专属：见 `platform::SUPPORTS_PROCESS_GROUP`
+        crate::platform::configure_background_pipe_command(&mut command);
         let mut child = command.spawn().map_err(|error| {
-            cleanup_synthetic_targets(&synthetic_targets);
+            cleanup_spawn_artifacts(&target.synthetic_targets, target.spec_file.as_deref());
             ProcessError::new("spawn_failed", format!("failed to start shell: {error}"))
         })?;
         let pid = child.id();
@@ -95,12 +106,19 @@ impl ProcessManager {
             self.spawn_stdin_task(handle, stdin);
         }
         if let Some(stdout) = stdout {
-            spawn_pipe_reader(Arc::clone(handle), stdout, OutputSource::Stdout);
+            spawn_pipe_reader(Arc::clone(handle), stdout, stdout_source);
         }
         if let Some(stderr) = stderr {
             spawn_pipe_reader(Arc::clone(handle), stderr, OutputSource::Stderr);
         }
-        self.spawn_pipe_supervisor(handle, child, pid, synthetic_targets);
+        self.spawn_pipe_supervisor(
+            handle,
+            child,
+            pid,
+            target.synthetic_targets,
+            target.spec_file,
+            target.stop_signal,
+        );
         Ok(())
     }
 
@@ -113,6 +131,13 @@ impl ProcessManager {
         cwd: &Path,
         sandbox: Option<&SandboxSpec<'_>>,
     ) -> Result<(), ProcessError> {
+        // Windows 沙箱下直接由 `__windows-sandbox` 包装器内部创建 ConPTY 并挂载 `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`，
+        // 外层用管道透传 stdio，彻底避免嵌套 ConPTY 与限制令牌写 ConDrv 权限问题。
+        if sandbox.is_some() && crate::platform::sandbox::PTY_USES_WRAPPER_PIPES {
+            let target = spawn_command(shell, args, cwd, sandbox, Some((PTY_COLS, PTY_ROWS)))?;
+            return self.spawn_pipe_target(handle, target, cwd, OutputSource::Pty);
+        }
+
         use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
         let pty_system = native_pty_system();
@@ -126,15 +151,15 @@ impl ProcessManager {
             .map_err(|error| {
                 ProcessError::new("spawn_failed", format!("failed to open pty: {error}"))
             })?;
-        let (program, shell_args, synthetic_targets) = spawn_command(shell, args, cwd, sandbox)?;
-        let mut builder = CommandBuilder::new(program);
+        let target = spawn_command(shell, args, cwd, sandbox, None)?;
+        let mut builder = CommandBuilder::new(target.program);
         builder.env("TERM", "xterm-256color");
         builder.cwd(cwd);
-        for arg in shell_args {
+        for arg in target.args {
             builder.arg(arg);
         }
         let mut child = pair.slave.spawn_command(builder).map_err(|error| {
-            cleanup_synthetic_targets(&synthetic_targets);
+            cleanup_spawn_artifacts(&target.synthetic_targets, target.spec_file.as_deref());
             ProcessError::new("spawn_failed", format!("failed to start shell: {error}"))
         })?;
         drop(pair.slave);
@@ -145,7 +170,7 @@ impl ProcessManager {
             Ok(reader) => reader,
             Err(error) => {
                 reap_unmanaged_pty_child(child.as_mut());
-                cleanup_synthetic_targets(&synthetic_targets);
+                cleanup_spawn_artifacts(&target.synthetic_targets, target.spec_file.as_deref());
                 return Err(ProcessError::new(
                     "spawn_failed",
                     format!("failed to read pty: {error}"),
@@ -156,26 +181,40 @@ impl ProcessManager {
             Ok(writer) => writer,
             Err(error) => {
                 reap_unmanaged_pty_child(child.as_mut());
-                cleanup_synthetic_targets(&synthetic_targets);
+                cleanup_spawn_artifacts(&target.synthetic_targets, target.spec_file.as_deref());
                 return Err(ProcessError::new(
                     "spawn_failed",
                     format!("failed to write pty: {error}"),
                 ));
             }
         };
-        // PTY 读线程：持续 drain，避免子进程因满管道阻塞。
-        {
+        self.spawn_pty_stdin_task(handle, writer);
+        // PTY 读线程：持续 drain，避免子进程因满管道阻塞；Windows ConPTY 启动时回应 `\x1b[6n`。
+        let reader_thread = {
             let handle = Arc::clone(handle);
             let spawned = std::thread::Builder::new()
                 .name(format!("lx-pty-read-{}", handle.session_id))
                 .spawn(move || {
                     let mut reader = reader;
                     let mut buffer = [0u8; 8192];
+                    let mut replied_dsr = !crate::platform::PTY_NEEDS_DSR_REPLY;
                     loop {
                         match std::io::Read::read(&mut reader, &mut buffer) {
                             Ok(0) => break,
                             Ok(read) => {
-                                handle.push_output(OutputSource::Pty, &buffer[..read]);
+                                let chunk = &buffer[..read];
+                                if !replied_dsr && chunk.windows(4).any(|w| w == b"\x1b[6n") {
+                                    replied_dsr = true;
+                                    let sender = lock(&handle.stdin_slot).clone();
+                                    if let Some(sender) = sender {
+                                        let (reply, _) = oneshot::channel();
+                                        let _ = sender.send(StdinRequest {
+                                            bytes: b"\x1b[1;1R".to_vec(),
+                                            reply,
+                                        });
+                                    }
+                                }
+                                handle.push_output(OutputSource::Pty, chunk);
                             }
                             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                             Err(_) => break,
@@ -185,14 +224,28 @@ impl ProcessManager {
                 .map_err(|error| {
                     ProcessError::new("spawn_failed", format!("failed to spawn reader: {error}"))
                 });
-            if let Err(error) = spawned {
-                reap_unmanaged_pty_child(child.as_mut());
-                cleanup_synthetic_targets(&synthetic_targets);
-                return Err(error);
+            match spawned {
+                Ok(join) => join,
+                Err(error) => {
+                    reap_unmanaged_pty_child(child.as_mut());
+                    cleanup_spawn_artifacts(&target.synthetic_targets, target.spec_file.as_deref());
+                    return Err(error);
+                }
             }
-        }
-        self.spawn_pty_stdin_task(handle, writer);
-        self.spawn_pty_supervisor(handle, child, synthetic_targets);
+        };
+        // 必须把 `pair.master` 交给 supervisor 持有至子进程结束：Windows ConPTY 下它是唯一持有 `HPCON` 的对象，
+        // 提前 drop 会立即触发 `ClosePseudoConsole` 杀死受管子进程并截断输出。
+        self.spawn_pty_supervisor(
+            handle,
+            child,
+            PtySpawnContext {
+                master: pair.master,
+                reader_thread,
+                synthetic_targets: target.synthetic_targets,
+                spec_file: target.spec_file,
+                stop_signal: target.stop_signal,
+            },
+        );
         Ok(())
     }
 
@@ -272,6 +325,8 @@ impl ProcessManager {
         mut child: tokio::process::Child,
         pid: Option<u32>,
         synthetic_targets: Vec<PathBuf>,
+        spec_file: Option<PathBuf>,
+        stop_signal: Option<crate::platform::sandbox::SandboxStopSignal>,
     ) {
         // 注册停止通道：**绝不能静默丢弃** sender。丢弃后 supervisor 永远等不到
         // 停止请求，而 `stop_handle` 会因 `None` 落 `Interrupted` 却不杀进程 ——
@@ -283,23 +338,31 @@ impl ProcessManager {
             tokio::select! {
                 status = child.wait() => {
                     let next = exit_state(status.ok().and_then(|status| status.code()));
-                    cleanup_synthetic_targets(&synthetic_targets);
+                    cleanup_spawn_artifacts(&synthetic_targets, spec_file.as_deref());
                     handle.settle(next);
                 }
                 reason = &mut stop_receiver => {
                     let reason = reason.unwrap_or(StopReason::Stopped);
-                    if let Some(pid) = pid {
-                        crate::platform::terminate_process_group(pid, false);
+                    // Windows 包装器优先通过命名停止事件优雅终止 Job 并回收临时 ACL / 占位文件。
+                    let mut exited = false;
+                    if let Some(signal) = &stop_signal {
+                        signal.trigger();
+                        exited = tokio::time::timeout(STOP_GRACE, child.wait()).await.is_ok();
                     }
-                    let waited = tokio::time::timeout(STOP_GRACE, child.wait()).await;
-                    if waited.is_err() {
+                    if !exited {
                         if let Some(pid) = pid {
-                            crate::platform::terminate_process_group(pid, true);
+                            crate::platform::terminate_process_group(pid, false);
                         }
-                        let _ = child.start_kill();
-                        let _ = child.wait().await;
+                        let waited = tokio::time::timeout(STOP_GRACE, child.wait()).await;
+                        if waited.is_err() {
+                            if let Some(pid) = pid {
+                                crate::platform::terminate_process_group(pid, true);
+                            }
+                            let _ = child.start_kill();
+                            let _ = child.wait().await;
+                        }
                     }
-                    cleanup_synthetic_targets(&synthetic_targets);
+                    cleanup_spawn_artifacts(&synthetic_targets, spec_file.as_deref());
                     handle.settle(match reason {
                         StopReason::Stopped => ProcessState::Stopped,
                         StopReason::TimedOut => ProcessState::TimedOut,
@@ -309,13 +372,20 @@ impl ProcessManager {
         });
     }
 
-    /// PTY supervisor：专用线程 `wait` 取真实退出状态，停止走 ChildKiller。
+    /// PTY supervisor：专用线程 `wait` 取真实退出状态，停止走优雅信号或 ChildKiller。
     fn spawn_pty_supervisor(
         &self,
         handle: &Arc<ProcessHandle>,
         mut child: Box<dyn portable_pty::Child + Send + Sync>,
-        synthetic_targets: Vec<PathBuf>,
+        ctx: PtySpawnContext,
     ) {
+        let PtySpawnContext {
+            master,
+            reader_thread,
+            synthetic_targets,
+            spec_file,
+            stop_signal,
+        } = ctx;
         let killer = child.clone_killer();
         let (stop_sender, mut stop_receiver) = oneshot::channel::<StopReason>();
         register_stop_channel(handle, stop_sender, None);
@@ -329,33 +399,66 @@ impl ProcessManager {
                     match child.try_wait() {
                         Ok(Some(status)) => {
                             let code = i32::try_from(status.exit_code()).ok();
-                            cleanup_synthetic_targets(&synthetic_targets);
+                            // Windows ConPTY 下子进程刚退出时 `conhost` 可能尚未把末帧刷到输出管道，
+                            // 立即调用 `ClosePseudoConsole` 会截断尾部输出，短暂等待后再关闭。
+                            if crate::platform::PTY_NEEDS_DSR_REPLY {
+                                std::thread::sleep(Duration::from_millis(50));
+                            }
+                            drop(master);
+                            *lock(&handle.stdin_slot) = None;
+                            for _ in 0..20 {
+                                if reader_thread.is_finished() {
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            cleanup_spawn_artifacts(&synthetic_targets, spec_file.as_deref());
                             handle.settle(exit_state(code));
                             return;
                         }
                         Ok(None) => {}
                         Err(_) => {
-                            cleanup_synthetic_targets(&synthetic_targets);
+                            drop(master);
+                            *lock(&handle.stdin_slot) = None;
+                            cleanup_spawn_artifacts(&synthetic_targets, spec_file.as_deref());
                             handle.settle(ProcessState::Interrupted);
                             return;
                         }
                     }
                     if let Some(reason) = waiter.poll() {
-                        let mut killer = killer;
-                        let _ = killer.kill();
+                        let mut exited = false;
+                        if let Some(signal) = &stop_signal {
+                            signal.trigger();
+                            for _ in 0..100 {
+                                match child.try_wait() {
+                                    Ok(Some(_)) => {
+                                        exited = true;
+                                        break;
+                                    }
+                                    Ok(None) => std::thread::sleep(Duration::from_millis(15)),
+                                    Err(_) => break,
+                                }
+                            }
+                        }
+                        if !exited {
+                            let mut killer = killer;
+                            let _ = killer.kill();
+                            // 尽力 reap，避免僵尸进程；未确认时保留真实状态。
+                            for _ in 0..100 {
+                                match child.try_wait() {
+                                    Ok(Some(_)) => break,
+                                    Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                                    Err(_) => break,
+                                }
+                            }
+                        }
+                        drop(master);
+                        *lock(&handle.stdin_slot) = None;
                         let state = match reason {
                             StopReason::Stopped => ProcessState::Stopped,
                             StopReason::TimedOut => ProcessState::TimedOut,
                         };
-                        // 尽力 reap，避免僵尸进程；未确认时保留真实状态。
-                        for _ in 0..100 {
-                            match child.try_wait() {
-                                Ok(Some(_)) => break,
-                                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-                                Err(_) => break,
-                            }
-                        }
-                        cleanup_synthetic_targets(&synthetic_targets);
+                        cleanup_spawn_artifacts(&synthetic_targets, spec_file.as_deref());
                         handle.settle(state);
                         return;
                     }
@@ -366,33 +469,68 @@ impl ProcessManager {
     }
 }
 
+struct PtySpawnContext {
+    master: Box<dyn portable_pty::MasterPty + Send>,
+    reader_thread: std::thread::JoinHandle<()>,
+    synthetic_targets: Vec<PathBuf>,
+    spec_file: Option<PathBuf>,
+    stop_signal: Option<crate::platform::sandbox::SandboxStopSignal>,
+}
+
+struct SpawnTarget {
+    program: OsString,
+    args: Vec<OsString>,
+    synthetic_targets: Vec<PathBuf>,
+    spec_file: Option<PathBuf>,
+    stop_signal: Option<crate::platform::sandbox::SandboxStopSignal>,
+}
+
 /// 解析实际启动的程序与参数：需要沙箱时用解析后的命令 `cwd` 交给平台后端包装，否则直接启动 shell。
 fn spawn_command(
     shell: &str,
     args: &ExecArgs,
     cwd: &Path,
     sandbox: Option<&SandboxSpec<'_>>,
-) -> Result<(OsString, Vec<OsString>, Vec<PathBuf>), ProcessError> {
+    pty: Option<(u16, u16)>,
+) -> Result<SpawnTarget, ProcessError> {
     let shell_args = crate::platform::shell_arguments(args.login, &args.cmd);
     match sandbox {
-        None => Ok((OsString::from(shell), shell_args, Vec::new())),
+        None => Ok(SpawnTarget {
+            program: OsString::from(shell),
+            args: shell_args,
+            synthetic_targets: Vec::new(),
+            spec_file: None,
+            stop_signal: None,
+        }),
         Some(spec) => {
             let mut command_spec = *spec;
             command_spec.cwd = cwd;
-            let wrapped =
-                crate::platform::sandbox::wrap(&command_spec, OsStr::new(shell), &shell_args)
-                    .map_err(|error| ProcessError::new("sandbox_unavailable", error.to_string()))?;
-            Ok((
-                wrapped.program.into_os_string(),
-                wrapped.args,
-                wrapped.synthetic_targets,
-            ))
+            let wrapped = match pty {
+                Some((cols, rows)) => crate::platform::sandbox::wrap_pty(
+                    &command_spec,
+                    OsStr::new(shell),
+                    &shell_args,
+                    cols,
+                    rows,
+                ),
+                None => {
+                    crate::platform::sandbox::wrap(&command_spec, OsStr::new(shell), &shell_args)
+                }
+            }
+            .map_err(|error| ProcessError::new("sandbox_unavailable", error.to_string()))?;
+            Ok(SpawnTarget {
+                program: wrapped.program.into_os_string(),
+                args: wrapped.args,
+                synthetic_targets: wrapped.synthetic_targets,
+                spec_file: wrapped.spec_file,
+                stop_signal: wrapped.stop_signal,
+            })
         }
     }
 }
 
-/// 清理 `bwrap` 为缺失只读/拒绝挂载点创建的 0 字节占位文件，避免宿主机残留。
-fn cleanup_synthetic_targets(targets: &[PathBuf]) {
+/// 清理 `bwrap` 为缺失只读/拒绝挂载点创建的 0 字节占位文件与 Windows 规格临时文件，避免宿主机残留。
+fn cleanup_spawn_artifacts(targets: &[PathBuf], spec_file: Option<&Path>) {
     for path in targets {
         let Ok(metadata) = std::fs::symlink_metadata(path) else {
             continue;
@@ -400,5 +538,8 @@ fn cleanup_synthetic_targets(targets: &[PathBuf]) {
         if !metadata.file_type().is_symlink() && metadata.is_file() && metadata.len() == 0 {
             let _ = std::fs::remove_file(path);
         }
+    }
+    if let Some(path) = spec_file {
+        let _ = std::fs::remove_file(path);
     }
 }

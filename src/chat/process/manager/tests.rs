@@ -860,7 +860,27 @@ async fn exec_observed_wraps_commands_in_windows_restricted_token_pipe_and_pty()
     assert!(!outside_file.exists());
     assert_ne!(pipe_res.exit_code, Some(0));
 
-    // ConPTY 模式：同样经包装器受限令牌隔离。
+    // ConPTY 模式：同样经包装器受限令牌隔离，且工作区内写入与输出回读均正常工作。
+    let mut pty_ok_args = exec(
+        "echo conpty-ok > conpty_inside.txt && type conpty_inside.txt",
+        10_000,
+    );
+    pty_ok_args.tty = true;
+    let pty_ok_res = manager
+        .exec_observed(pty_ok_args, &root, "call-win-pty-ok", Some(&spec), &|_| {})
+        .await
+        .expect("pty ok exec");
+    assert_eq!(
+        pty_ok_res.exit_code,
+        Some(0),
+        "ConPTY 工作区内写入应成功: {pty_ok_res:?}"
+    );
+    assert!(root.join("conpty_inside.txt").exists());
+    assert!(
+        pty_ok_res.output.contains("conpty-ok"),
+        "ConPTY 输出必须回传: {pty_ok_res:?}"
+    );
+
     let mut pty_args = exec(
         &format!("echo bad > \"{}\"", outside_file.display()),
         10_000,
@@ -872,4 +892,54 @@ async fn exec_observed_wraps_commands_in_windows_restricted_token_pipe_and_pty()
         .expect("pty exec");
     assert!(!outside_file.exists());
     assert_ne!(pty_res.exit_code, Some(0));
+
+    // 停止运行中的沙箱进程时应通过优雅停止事件回收临时 carveout ACE。
+    let sealed = root.join("sealed");
+    std::fs::create_dir_all(&sealed).expect("mkdir sealed");
+    std::fs::write(sealed.join("data.txt"), "orig").expect("write orig");
+    let carveout_spec = crate::platform::sandbox::SandboxSpec {
+        cwd: &root,
+        writable_roots: std::slice::from_ref(&root),
+        ephemeral_writable_roots: &[],
+        read_only_paths: std::slice::from_ref(&sealed),
+        ephemeral_read_only_paths: std::slice::from_ref(&sealed),
+        deny_paths: &[],
+        deny_globs: &[],
+        glob_scan_max_depth: 16,
+        network_access: false,
+    };
+    let mut long_args = exec("ping -n 30 127.0.0.1 > NUL", 5_000);
+    long_args.timeout_ms = Some(250);
+    let timed_out = manager
+        .exec_observed(
+            long_args,
+            &root,
+            "call-win-stop-cleanup",
+            Some(&carveout_spec),
+            &|_| {},
+        )
+        .await
+        .expect("timed out exec");
+    assert_eq!(
+        timed_out.state,
+        crate::chat::process::ProcessState::TimedOut
+    );
+
+    // 超时终止后，临时 read carveout 不得锁死普通 workspace-write 对 sealed 的写入。
+    let after = manager
+        .exec_observed(
+            exec(r"echo recovered > sealed\data.txt", 10_000),
+            &root,
+            "call-win-after-stop",
+            Some(&spec),
+            &|_| {},
+        )
+        .await
+        .expect("after stop exec");
+    assert_eq!(
+        after.exit_code,
+        Some(0),
+        "优雅停止后临时 carveout ACE 必须已回收: {:?}",
+        after.output
+    );
 }

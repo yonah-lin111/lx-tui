@@ -297,7 +297,11 @@ pub fn normalize_roots(roots: &[PathBuf]) -> Result<Vec<PathBuf>, SandboxConfigE
                 "writable roots must not contain control characters".into(),
             ));
         }
-        if !normalized.contains(&expanded) {
+        let key = crate::platform::path_key(&expanded);
+        if !normalized
+            .iter()
+            .any(|existing: &PathBuf| crate::platform::path_key(existing) == key)
+        {
             normalized.push(expanded);
         }
     }
@@ -316,11 +320,8 @@ pub fn expand_home(path: &Path) -> Result<PathBuf, SandboxConfigError> {
     } else {
         return Ok(path.to_path_buf());
     };
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|value| !value.is_empty())
-        .ok_or(SandboxConfigError::HomeMissing)?;
-    let mut expanded = PathBuf::from(home);
+    let home = crate::platform::home_dir().ok_or(SandboxConfigError::HomeMissing)?;
+    let mut expanded = home;
     if !rest.is_empty() {
         expanded.push(rest);
     }

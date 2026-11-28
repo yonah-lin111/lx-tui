@@ -193,6 +193,8 @@ pub(super) fn wrap(
         program: PathBuf::from(SANDBOX_EXEC),
         args: argv,
         synthetic_targets: Vec::new(),
+        spec_file: None,
+        stop_signal: None,
     })
 }
 

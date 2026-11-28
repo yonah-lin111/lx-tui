@@ -160,10 +160,10 @@ fn body(
                     "install the platform sandbox backend or switch to danger-full-access"
                 }
                 crate::platform::sandbox::SandboxSupport::FileToolsOnly => {
-                    "process sandbox is not implemented on Windows yet"
+                    "filesystem gate only; process sandbox is disabled in this mode"
                 }
                 crate::platform::sandbox::SandboxSupport::RestrictedToken => {
-                    "filesystem and process-tree isolation via restricted token; network blocking is best-effort proxy-based (non-kernel)"
+                    "filesystem and process-tree isolation via restricted token; network blocking is best-effort proxy-based (non-kernel); deny-read rules unsupported"
                 }
                 _ => "",
             },
@@ -194,7 +194,8 @@ async fn open_rules(state: &ServiceState) -> Response {
         return Response::error(500, &error.to_string());
     }
     let _ = crate::platform::restrict_dir_permissions(&dir);
-    match tokio::task::spawn_blocking(move || crate::platform::reveal_in_file_manager(&dir)).await {
+    match tokio::task::spawn_blocking(move || crate::platform::open_dir_in_file_manager(&dir)).await
+    {
         Ok(Ok(())) => Response::json(200, "{\"ok\":true}"),
         Ok(Err(error)) => Response::error(500, &error.to_string()),
         Err(error) => Response::error(500, &error.to_string()),

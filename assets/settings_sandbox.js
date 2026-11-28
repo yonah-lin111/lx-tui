@@ -64,7 +64,7 @@ function renderSandboxStatus() {
       ? tf('Process sandbox: {mode}', {mode: sandboxCapabilities.process_sandbox})
       : '';
     if (sandboxCapabilities && sandboxCapabilities.reason) {
-      text += (text ? ' — ' : '') + sandboxCapabilities.reason;
+      text += (text ? ' — ' : '') + t(sandboxCapabilities.reason);
     }
     if (sandboxWarning) {
       const warn = tf('Warning: {msg}', {msg: sandboxWarning});

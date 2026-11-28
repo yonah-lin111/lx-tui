@@ -311,7 +311,7 @@ impl SandboxPlan {
         if self.approved_exact.is_empty() && self.approved_prefix.is_empty() {
             return false;
         }
-        let Some(tokens) = shlex::split(command) else {
+        let Some(tokens) = crate::platform::sandbox::shell_words(command) else {
             return false;
         };
         if self

@@ -272,3 +272,30 @@ fn symlink_ancestor_aliases_match_canonical_writable_roots_and_deny_globs() {
     );
     let _ = std::fs::remove_dir_all(base);
 }
+
+#[test]
+fn write_override_on_protected_path_removes_it_from_protected_paths() {
+    let cwd = temp_dir("override-protected");
+    let sealed = cwd.join("sealed");
+    std::fs::create_dir_all(&sealed).expect("sealed");
+    let policy = FileSystemPolicy::baseline(SandboxMode::WorkspaceWrite, &cwd, &[])
+        .with_request(&FileSystemRequest {
+            read: vec![sealed.display().to_string()],
+            ..FileSystemRequest::default()
+        })
+        .expect("read carveout")
+        .with_request(&FileSystemRequest {
+            write: vec![sealed.display().to_string()],
+            ..FileSystemRequest::default()
+        })
+        .expect("write override");
+    assert_eq!(policy.access_for(&sealed), FileSystemAccessMode::Write);
+    assert!(
+        !policy
+            .protected_paths()
+            .iter()
+            .any(|p| crate::platform::sandbox::roots::paths_equal(p, &sealed)),
+        "被 Write 覆盖的目录不得继续留在 protected_paths 中"
+    );
+    let _ = std::fs::remove_dir_all(cwd);
+}

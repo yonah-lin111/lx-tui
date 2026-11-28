@@ -35,15 +35,39 @@ pub struct SandboxSpec<'a> {
     pub network_access: bool,
 }
 
+/// 沙箱进程优雅停止信号（Windows 触发命名 Win32 Event 使包装器终止 Job 并执行 RAII ACL 清理；其他平台为 no-op）。
+#[derive(Debug, Clone)]
+pub struct SandboxStopSignal {
+    #[cfg(target_os = "windows")]
+    inner: std::sync::Arc<windows::StopEventHandle>,
+}
+
+impl SandboxStopSignal {
+    #[cfg(target_os = "windows")]
+    pub(crate) fn from_handle(inner: std::sync::Arc<windows::StopEventHandle>) -> Self {
+        Self { inner }
+    }
+
+    /// 发出优雅停止信号；非 Windows 平台为空操作。
+    pub fn trigger(&self) {
+        #[cfg(target_os = "windows")]
+        self.inner.trigger();
+    }
+}
+
 /// 包装后的程序与参数。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Wrapped {
-    /// 实际启动的程序（`sandbox-exec` / `bwrap`）。
+    /// 实际启动的程序（`sandbox-exec` / `bwrap` / `lx-tui`）。
     pub program: PathBuf,
     /// 完整参数（含原程序与参数）。
     pub args: Vec<OsString>,
     /// `bwrap` 为不存在挂载目标占位的空文件路径；子进程退出后按需清理。
     pub synthetic_targets: Vec<PathBuf>,
+    /// Windows 超长规格回退临时文件路径；spawn 失败时由父进程清理。
+    pub spec_file: Option<PathBuf>,
+    /// 进程停止前的优雅终止信号（Windows 包装器据此回收临时 ACL 与占位文件）。
+    pub stop_signal: Option<SandboxStopSignal>,
 }
 
 /// 沙箱包装失败。
@@ -65,6 +89,28 @@ impl std::fmt::Display for SandboxError {
 }
 
 impl std::error::Error for SandboxError {}
+
+/// Windows 沙箱 PTY 模式改由包装器内部创建 ConPTY，外层通过管道读写与优雅停止信号控制。
+pub const PTY_USES_WRAPPER_PIPES: bool = cfg!(target_os = "windows");
+
+/// 按平台包装 PTY 命令；Windows 交给包装器自身创建 ConPTY，Unix 与 [`wrap`] 一致。
+pub fn wrap_pty(
+    spec: &SandboxSpec<'_>,
+    program: &OsStr,
+    args: &[OsString],
+    cols: u16,
+    rows: u16,
+) -> Result<Wrapped, SandboxError> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::wrap_with_pty(spec, program, args, Some((cols, rows)))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (cols, rows);
+        wrap(spec, program, args)
+    }
+}
 
 /// 按平台包装命令；不支持的平台返回 `Unavailable`（调用方 fail-closed）。
 pub fn wrap(
@@ -107,6 +153,7 @@ pub fn maybe_run_internal_sandbox_helper() -> Option<i32> {
     }
     #[cfg(not(target_os = "windows"))]
     {
+        // `__windows-sandbox` 仅用于 Windows；此分支早于 tracing 初始化且错误须直接透传给模型输出。
         eprintln!(
             "{} helper subcommand is only supported on Windows",
             windows::spec::LAUNCHER_ERROR_PREFIX
@@ -149,6 +196,79 @@ impl SandboxSupport {
             Self::Seatbelt | Self::Bubblewrap | Self::RestrictedToken
         )
     }
+
+    /// 该平台是否支持内核级 `deny-read`（Windows 非提权 `WRITE_RESTRICTED` 不支持）。
+    pub const fn supports_deny_read(self) -> bool {
+        matches!(self, Self::Seatbelt | Self::Bubblewrap)
+    }
+}
+
+/// 命令解析时反斜杠是否作为转义符（POSIX 为 true，Windows 路径分隔符为 false）。
+pub const BACKSLASH_IS_SHELL_ESCAPE: bool = cfg!(not(windows));
+
+/// 字符是否属于会改变单命令语义（禁止 `allow` / 前缀放行）的 shell 元字符。
+pub fn is_unsafe_shell_metachar(ch: char) -> bool {
+    if cfg!(windows) {
+        matches!(
+            ch,
+            '&' | '|' | ';' | '<' | '>' | '$' | '`' | '(' | ')' | '{' | '}' | '\n' | '^' | '%'
+        )
+    } else {
+        matches!(
+            ch,
+            '&' | '|' | ';' | '<' | '>' | '$' | '`' | '(' | ')' | '{' | '}' | '\n' | '\\'
+        )
+    }
+}
+
+/// 按当前平台 shell 词法拆分命令行；引号未闭合返回 `None`。
+pub fn shell_words(command: &str) -> Option<Vec<String>> {
+    #[cfg(windows)]
+    {
+        windows_shell_words(command)
+    }
+    #[cfg(not(windows))]
+    {
+        shlex::split(command)
+    }
+}
+
+/// Windows 命令行拆分：保留路径中的反斜杠 `\`，支持双引号分组与空字符串 `""`。
+pub fn windows_shell_words(command: &str) -> Option<Vec<String>> {
+    let mut tokens = Vec::new();
+    let mut chars = command.chars().peekable();
+    while let Some(&ch) = chars.peek() {
+        if ch.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        let mut token = String::new();
+        let mut in_quote = false;
+        while let Some(&c) = chars.peek() {
+            if in_quote {
+                chars.next();
+                if c == '"' {
+                    in_quote = false;
+                } else {
+                    token.push(c);
+                }
+            } else if c.is_whitespace() {
+                break;
+            } else {
+                chars.next();
+                if c == '"' {
+                    in_quote = true;
+                } else {
+                    token.push(c);
+                }
+            }
+        }
+        if in_quote {
+            return None;
+        }
+        tokens.push(token);
+    }
+    Some(tokens)
 }
 
 /// 探测当前平台的沙箱能力（Linux/Windows 首次调用缓存真实能力探测）。

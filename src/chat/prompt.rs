@@ -188,7 +188,7 @@ You can call these tools: `read`, `search`, `web_search`, `edit`, `write`, `exec
 
 - Prefer dedicated file tools over shell (`read` over `cat`, `search` over `grep`/`rg`, `edit`/`write` over `sed`/redirection).
 - Keep commands focused; avoid unrelated chaining or shell loops dumping many files.
-- Never assume Unix tools exist; probe with `command -v <tool>` and check the environment OS (e.g., macOS lacks `setsid`).
+- Never assume Unix tools exist; probe with `command -v <tool>` (Unix) or `where <tool>` (Windows), and check the environment OS (e.g., macOS lacks `setsid`).
 
 ## Asking the user (`ask`)
 
@@ -231,9 +231,9 @@ Tool results are the only source of truth:
 const LX_BACKGROUND_NOTE: &str = "\
 Background and long-running work:
 - `exec_command` only ends one wait window; it does not kill a process that is still running. To keep something alive across turns, start it once and drive it with `write_stdin`.
-- A shell that exits stops its background children unless they are detached. `cmd &` alone does not survive the shell exiting under `tty: true`, because the pseudo terminal sends SIGHUP to the job. Detach explicitly when it must outlive the call: `nohup cmd >/dev/null 2>&1 &` works everywhere; `setsid` does not exist on macOS.
-- Verify a background start instead of assuming it worked: check `pgrep -f <pattern>` or the log file in a separate call. A shell returning 0 does not mean the background job started.
-- Do not reach for tools that may be missing; probe with `command -v <tool>` when unsure.";
+- On Unix, a shell exiting under `tty: true` sends SIGHUP unless detached (`nohup cmd >/dev/null 2>&1 &`; `setsid` does not exist on macOS). On Windows, the sandbox Job Object terminates all child processes when the shell exits, so keep long-running commands alive via `write_stdin`.
+- Verify a background start instead of assuming it worked: check `pgrep -f <pattern>` (Unix), `tasklist` (Windows), or the log file in a separate call. A shell returning 0 does not mean the background job started.
+- Do not reach for tools that may be missing; probe with `command -v <tool>` (Unix) or `where <tool>` (Windows) when unsure.";
 
 /// 一个受管控后台任务的最小摘要（进环境快照，不整段命令行）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -352,10 +352,8 @@ impl EnvironmentSnapshot {
         lines.push("</environment_context>".to_string());
         let mut text = lines.join("\n");
         if text.len() > MAX_ENVIRONMENT_BYTES {
-            // 按行丢弃尾部，并补回闭合标签：模型不应看到半个字段或未闭合的 XML。
-            const SUFFIX: &str = "\n<!-- environment truncated -->\n</environment_context>";
-            let budget = MAX_ENVIRONMENT_BYTES.saturating_sub(SUFFIX.len());
-            let mut end = budget.min(text.len());
+            // 按行丢弃尾部，并补回未闭合的块级标签与 `</environment_context>`。
+            let mut end = MAX_ENVIRONMENT_BYTES.saturating_sub(80).min(text.len());
             while end > 0 && !text.is_char_boundary(end) {
                 end -= 1;
             }
@@ -363,7 +361,19 @@ impl EnvironmentSnapshot {
                 end = last_newline;
             }
             text.truncate(end);
-            text.push_str(SUFFIX);
+            if text.contains("<sandbox ")
+                && !text.contains("</sandbox>")
+                && !text
+                    .lines()
+                    .find(|l| l.starts_with("<sandbox "))
+                    .is_some_and(|l| l.trim_end().ends_with("/>"))
+            {
+                text.push_str("\n</sandbox>");
+            }
+            if text.contains("<background_tasks>") && !text.contains("</background_tasks>") {
+                text.push_str("\n</background_tasks>");
+            }
+            text.push_str("\n<!-- environment truncated -->\n</environment_context>");
         }
         Self { text }
     }
@@ -417,8 +427,16 @@ fn push_sandbox_xml(
     match plan {
         Some(plan) => {
             let empty_children = plan.writable_roots.is_empty() && plan.protected.is_empty();
+            let windows_note = if plan.support
+                == crate::platform::sandbox::SandboxSupport::RestrictedToken
+                && plan.mode != crate::config::sandbox::SandboxMode::DangerFullAccess
+            {
+                " limits=\"proxy-only-network; deny-read-unsupported\""
+            } else {
+                ""
+            };
             lines.push(format!(
-                "<sandbox mode=\"{}\" label=\"{}\" platform=\"{}\" network=\"{}\" escalation=\"{}\"{}>",
+                "<sandbox mode=\"{}\" label=\"{}\" platform=\"{}\" network=\"{}\" escalation=\"{}\"{windows_note}{}>",
                 plan.mode.as_str(),
                 plan.mode.short_label(),
                 plan.support.as_str(),
@@ -460,13 +478,22 @@ fn push_sandbox_xml(
             lines.push("</sandbox>".to_string());
         }
         None => {
+            let support = crate::platform::sandbox::support();
             let network = settings.network_access
                 || settings.mode == crate::config::sandbox::SandboxMode::DangerFullAccess;
+            let windows_note = if support
+                == crate::platform::sandbox::SandboxSupport::RestrictedToken
+                && settings.mode != crate::config::sandbox::SandboxMode::DangerFullAccess
+            {
+                " limits=\"proxy-only-network; deny-read-unsupported\""
+            } else {
+                ""
+            };
             lines.push(format!(
-                "<sandbox mode=\"{}\" label=\"{}\" platform=\"{}\" network=\"{}\" escalation=\"{}\" />",
+                "<sandbox mode=\"{}\" label=\"{}\" platform=\"{}\" network=\"{}\" escalation=\"{}\"{windows_note} />",
                 settings.mode.as_str(),
                 settings.mode.short_label(),
-                crate::platform::sandbox::support().as_str(),
+                support.as_str(),
                 if network { "allowed" } else { "blocked" },
                 settings.escalation.as_str(),
             ));

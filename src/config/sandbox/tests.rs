@@ -55,11 +55,16 @@ fn malformed_and_unknown_values_are_rejected() {
 fn round_trip_preserves_values_and_sets_0600() {
     let dir = temp_dir("roundtrip");
     let path = dir.join("config").join("sandbox.json");
+    let (r1, r2) = if cfg!(windows) {
+        (PathBuf::from(r"C:\tmp"), PathBuf::from(r"C:\extra"))
+    } else {
+        (PathBuf::from("/tmp"), PathBuf::from("/private/tmp"))
+    };
     let settings = SandboxSettings {
         mode: SandboxMode::DangerFullAccess,
         network_access: true,
         escalation: EscalationPolicy::Never,
-        writable_roots: vec![PathBuf::from("/tmp"), PathBuf::from("/private/tmp")],
+        writable_roots: vec![r1, r2],
     };
     save_sandbox(&path, &settings).expect("save");
     let loaded = load_sandbox(&path).expect("load").expect("file");
@@ -80,14 +85,20 @@ fn round_trip_preserves_values_and_sets_0600() {
 #[test]
 fn roots_must_be_absolute_and_are_deduped() {
     assert!(parse_sandbox(r#"{"writable_roots":["relative/path"]}"#).is_err());
-    assert!(
-        normalize_roots(&[PathBuf::from("/a"), PathBuf::from("/a")])
-            .expect("dedupe")
-            .len()
-            == 1
-    );
+    let (dup_a, dup_b) = if cfg!(windows) {
+        (PathBuf::from(r"C:\a"), PathBuf::from(r"c:\A"))
+    } else {
+        (PathBuf::from("/a"), PathBuf::from("/a"))
+    };
+    assert_eq!(normalize_roots(&[dup_a, dup_b]).expect("dedupe").len(), 1);
     let too_many: Vec<PathBuf> = (0..=MAX_WRITABLE_ROOTS)
-        .map(|index| PathBuf::from(format!("/tmp/root-{index}")))
+        .map(|index| {
+            if cfg!(windows) {
+                PathBuf::from(format!(r"C:\tmp\root-{index}"))
+            } else {
+                PathBuf::from(format!("/tmp/root-{index}"))
+            }
+        })
         .collect();
     assert!(normalize_roots(&too_many).is_err());
 }

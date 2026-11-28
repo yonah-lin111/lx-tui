@@ -16,15 +16,15 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{
     ACL, AdjustTokenPrivileges, CopySid, CreateRestrictedToken, CreateWellKnownSid,
-    DISABLE_MAX_PRIVILEGE, GetLengthSid, GetTokenInformation, IsValidSid, LUA_TOKEN,
+    DISABLE_MAX_PRIVILEGE, EqualSid, GetLengthSid, GetTokenInformation, IsValidSid, LUA_TOKEN,
     LookupPrivilegeValueW, PSID, SE_PRIVILEGE_ENABLED, SID_AND_ATTRIBUTES, SetTokenInformation,
     TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_PRIVILEGES, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY,
-    TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_LINKED_TOKEN, TOKEN_PRIVILEGES, TOKEN_QUERY,
-    TokenDefaultDacl, TokenGroups, TokenLinkedToken, WRITE_RESTRICTED, WinWorldSid,
+    TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_LINKED_TOKEN, TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER,
+    TokenDefaultDacl, TokenGroups, TokenLinkedToken, TokenUser, WRITE_RESTRICTED, WinWorldSid,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-use super::sid::{sid_string_to_bytes, to_wide_null};
+use super::sid::{AlignedSid, sid_string_to_bytes, to_wide_null};
 
 const GENERIC_ALL_MASK: u32 = 0x1000_0000;
 const READ_CONTROL_MASK: u32 = 0x0002_0000;
@@ -33,6 +33,7 @@ const MAX_TOKEN_GROUPS_BYTES: usize = 256 * 1024;
 const MAX_SID_BYTES: usize = 68;
 
 /// RAII Win32 `HANDLE` 包装，确保任何错误返回路径都不泄漏内核句柄。
+#[derive(Debug)]
 pub(crate) struct OwnedHandle(HANDLE);
 
 impl OwnedHandle {
@@ -68,7 +69,9 @@ pub(crate) fn probe_token_creation() -> bool {
 }
 
 /// 基于当前进程令牌构造带能力 SID 限制的主受限令牌。
-pub(crate) fn create_restricted_token(capability_sids: &[Vec<u8>]) -> Result<OwnedHandle, String> {
+pub(crate) fn create_restricted_token(
+    capability_sids: &[AlignedSid],
+) -> Result<OwnedHandle, String> {
     if capability_sids.is_empty() {
         return Err("no capability SIDs provided for restricted token".to_string());
     }
@@ -76,9 +79,10 @@ pub(crate) fn create_restricted_token(capability_sids: &[Vec<u8>]) -> Result<Own
     let base = open_current_token()?;
     let mut logon_sid = get_logon_sid_bytes(base.raw())?;
     let mut world_sid = world_sid_bytes()?;
+    reject_real_token_sid_collision(base.raw(), capability_sids)?;
 
-    // 拷贝一份可变 SID 缓冲，确保传给 Win32 的指针在整个调用期稳定有效。
-    let mut cap_bufs: Vec<Vec<u8>> = capability_sids.to_vec();
+    // 拷贝一份可变 SID 缓冲，确保传给 Win32 的指针在整个调用期稳定有效且 4 字节对齐。
+    let mut cap_bufs: Vec<AlignedSid> = capability_sids.to_vec();
     let mut entries: Vec<SID_AND_ATTRIBUTES> = Vec::with_capacity(cap_bufs.len() + 2);
     for buf in &mut cap_bufs {
         entries.push(SID_AND_ATTRIBUTES {
@@ -139,7 +143,75 @@ fn open_current_token() -> Result<OwnedHandle, String> {
     OwnedHandle::new(handle)
 }
 
-fn get_logon_sid_bytes(token: HANDLE) -> Result<Vec<u8>, String> {
+fn reject_real_token_sid_collision(
+    token: HANDLE,
+    capability_sids: &[AlignedSid],
+) -> Result<(), String> {
+    let mut user_needed: u32 = 0;
+    unsafe {
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut user_needed);
+    }
+    if user_needed as usize >= size_of::<TOKEN_USER>() && (user_needed as usize) <= 4096 {
+        let mut buf = vec![0u32; (user_needed as usize).div_ceil(size_of::<u32>())];
+        if unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                buf.as_mut_ptr() as *mut c_void,
+                user_needed,
+                &mut user_needed,
+            )
+        } != 0
+        {
+            let user = unsafe { &*(buf.as_ptr() as *const TOKEN_USER) };
+            for cap in capability_sids {
+                if unsafe { EqualSid(cap.as_ptr() as PSID, user.User.Sid) != 0 } {
+                    return Err("capability SID collides with current TokenUser".to_string());
+                }
+            }
+        }
+    }
+
+    let mut grp_needed: u32 = 0;
+    unsafe {
+        GetTokenInformation(token, TokenGroups, std::ptr::null_mut(), 0, &mut grp_needed);
+    }
+    let grp_size = grp_needed as usize;
+    if grp_size >= offset_of!(TOKEN_GROUPS, Groups) && grp_size <= MAX_TOKEN_GROUPS_BYTES {
+        let mut buf = vec![0u32; grp_size.div_ceil(size_of::<u32>())];
+        if unsafe {
+            GetTokenInformation(
+                token,
+                TokenGroups,
+                buf.as_mut_ptr() as *mut c_void,
+                grp_needed,
+                &mut grp_needed,
+            )
+        } != 0
+        {
+            let byte_ptr = buf.as_ptr() as *const u8;
+            let count = unsafe { std::ptr::read_unaligned(byte_ptr as *const u32) } as usize;
+            let groups_offset = offset_of!(TOKEN_GROUPS, Groups);
+            let entry_size = size_of::<SID_AND_ATTRIBUTES>();
+            let max_entries = (grp_size - groups_offset) / entry_size;
+            for idx in 0..count.min(max_entries) {
+                let ptr = unsafe { byte_ptr.add(groups_offset + idx * entry_size) };
+                let entry = unsafe { std::ptr::read_unaligned(ptr as *const SID_AND_ATTRIBUTES) };
+                if entry.Sid.is_null() || unsafe { IsValidSid(entry.Sid) } == 0 {
+                    continue;
+                }
+                for cap in capability_sids {
+                    if unsafe { EqualSid(cap.as_ptr() as PSID, entry.Sid) != 0 } {
+                        return Err("capability SID collides with real TokenGroups SID".to_string());
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn get_logon_sid_bytes(token: HANDLE) -> Result<AlignedSid, String> {
     if let Some(sid) = find_logon_sid_in_token(token)? {
         return Ok(sid);
     }
@@ -167,7 +239,7 @@ fn get_logon_sid_bytes(token: HANDLE) -> Result<Vec<u8>, String> {
     Err("Logon SID not present on process token".to_string())
 }
 
-fn find_logon_sid_in_token(token: HANDLE) -> Result<Option<Vec<u8>>, String> {
+fn find_logon_sid_in_token(token: HANDLE) -> Result<Option<AlignedSid>, String> {
     let mut needed: u32 = 0;
     // SAFETY: 首次调用探测缓冲长度。
     unsafe {
@@ -214,9 +286,8 @@ fn find_logon_sid_in_token(token: HANDLE) -> Result<Option<Vec<u8>>, String> {
             if sid_len == 0 || sid_len > MAX_SID_BYTES {
                 return Err(format!("unexpected Logon SID length: {sid_len}"));
             }
-            let mut out = vec![0u8; sid_len];
-            let copied =
-                unsafe { CopySid(sid_len as u32, out.as_mut_ptr() as *mut c_void, entry.Sid) };
+            let mut out = AlignedSid::from_byte_len(sid_len);
+            let copied = unsafe { CopySid(sid_len as u32, out.as_mut_ptr(), entry.Sid) };
             if copied == 0 {
                 let code = unsafe { GetLastError() };
                 return Err(format!("CopySid(Logon) failed: {code}"));
@@ -227,9 +298,9 @@ fn find_logon_sid_in_token(token: HANDLE) -> Result<Option<Vec<u8>>, String> {
     Ok(None)
 }
 
-fn world_sid_bytes() -> Result<Vec<u8>, String> {
+pub(crate) fn world_sid_bytes() -> Result<AlignedSid, String> {
     let mut size: u32 = MAX_SID_BYTES as u32;
-    let mut buf = vec![0u8; MAX_SID_BYTES];
+    let mut buf = AlignedSid::from_byte_len(MAX_SID_BYTES);
     // SAFETY: `buf` 足以容纳标准 World SID (`S-1-1-0`)。
     let ok = unsafe {
         CreateWellKnownSid(
@@ -249,7 +320,7 @@ fn world_sid_bytes() -> Result<Vec<u8>, String> {
 
 /// 为受限令牌设置隔离默认 DACL：仅 `logon_sid` 具备 `GENERIC_ALL`，
 /// 并显式以 `S-1-3-4` (`OWNER RIGHTS` = `READ_CONTROL`) 抑制同账户其他会话的隐式 `WRITE_DAC`。
-fn set_default_dacl(token: HANDLE, logon_sid: &mut [u8]) -> Result<(), String> {
+fn set_default_dacl(token: HANDLE, logon_sid: &mut AlignedSid) -> Result<(), String> {
     let mut owner_rights = sid_string_to_bytes("S-1-3-4")?;
     let entries = [
         EXPLICIT_ACCESS_W {

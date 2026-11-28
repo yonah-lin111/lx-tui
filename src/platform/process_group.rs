@@ -2,6 +2,19 @@
 //!
 //! OS 专属系统调用只允许出现在本文件，上层一律按 `pid`/`Child` 调用。
 
+/// 为无 PTY 的管道子进程启用平台后台隔离（Windows 附加 `CREATE_NO_WINDOW`，防止子进程读写 TUI 控制台）。
+pub fn configure_background_pipe_command(cmd: &mut tokio::process::Command) {
+    #[cfg(windows)]
+    {
+        // `CREATE_NO_WINDOW` (0x08000000) 让非 ConPTY 管道子进程脱离宿主终端控制台。
+        cmd.creation_flags(0x0800_0000);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
 /// 为异步子进程配置独立进程组（Unix `setpgid(0, 0)`；非 Unix 空操作）。
 pub fn configure_isolated_process_group(cmd: &mut tokio::process::Command) {
     #[cfg(unix)]

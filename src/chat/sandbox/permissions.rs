@@ -6,10 +6,10 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use globset::{GlobBuilder, GlobMatcher};
+use globset::GlobMatcher;
 
 use crate::config::sandbox::SandboxMode;
-use crate::platform::sandbox::roots;
+use crate::platform::sandbox::{glob as sandbox_glob, roots};
 
 /// 单个 `additional_permissions.file_system` 列表的最大条目数。
 pub const MAX_REQUEST_ENTRIES: usize = 16;
@@ -69,18 +69,16 @@ impl FileSystemPath {
     /// 路径匹配时的具体度；不匹配返回 None。
     fn match_specificity(&self, path: &Path, matcher: Option<&GlobMatcher>) -> Option<usize> {
         match self {
-            Self::Path(entry) => roots::path_starts_with(path, entry).then(|| self.specificity()),
+            Self::Path(entry) => {
+                // 基准兜底条目 `(/, Read)` 跨平台匹配任意绝对路径（避免 Windows 盘符路径不命中 `/`）。
+                if entry == Path::new("/") && path.is_absolute() {
+                    Some(self.specificity())
+                } else {
+                    roots::path_starts_with(path, entry).then(|| self.specificity())
+                }
+            }
             Self::Glob(_) => matcher
-                .filter(|matcher| {
-                    if cfg!(windows) {
-                        let normalized = crate::platform::sandbox::glob::normalize_glob_pattern(
-                            &roots::normalize_path(path).to_string_lossy(),
-                        );
-                        matcher.is_match(normalized)
-                    } else {
-                        matcher.is_match(path)
-                    }
-                })
+                .filter(|matcher| sandbox_glob::glob_matches_path(matcher, path))
                 .map(|_| self.specificity()),
         }
     }
@@ -368,9 +366,9 @@ impl FileSystemPolicy {
             .or_else(|| best.map(|(_, access, path)| (access, path)))
     }
 
-    /// 可用于写绑定/写规则的路径（非 glob 的 `Write` 条目）。
+    /// 可用于写绑定/写规则的路径（非 glob 的 `Write` 条目，按平台路径等价去重）。
     pub fn writable_roots(&self) -> Vec<PathBuf> {
-        let mut roots: Vec<PathBuf> = self
+        let mut raw_roots: Vec<PathBuf> = self
             .entries
             .iter()
             .filter(|entry| entry.access == FileSystemAccessMode::Write)
@@ -383,31 +381,48 @@ impl FileSystemPolicy {
                 _ => None,
             })
             .collect();
-        roots.sort_by_key(|path| path.components().count());
-        roots.dedup();
+        raw_roots.sort_by_key(|path| path.components().count());
+        let mut roots: Vec<PathBuf> = Vec::with_capacity(raw_roots.len());
+        for root in raw_roots {
+            if !roots
+                .iter()
+                .any(|existing| roots::paths_equal(existing, &root))
+            {
+                roots.push(root);
+            }
+        }
         roots
     }
 
-    /// 写根内的只读保护路径（`.git` 等基准保护与显式 `read` carveout）。
+    /// 写根内的只读保护路径（`.git` 等基准保护与有效权限仍为 `Read` 的显式 carveout）。
     pub fn protected_paths(&self) -> Vec<PathBuf> {
         let roots = self.writable_roots();
-        let mut paths: Vec<PathBuf> = self
+        let mut raw_paths: Vec<PathBuf> = self
             .entries
             .iter()
             .filter(|entry| entry.access == FileSystemAccessMode::Read)
             .filter_map(|entry| match &entry.path {
                 FileSystemPath::Path(path)
-                    if roots.iter().any(|root| {
-                        !roots::paths_equal(path, root) && roots::path_starts_with(path, root)
-                    }) =>
+                    if self.access_for(path) == FileSystemAccessMode::Read
+                        && roots.iter().any(|root| {
+                            !roots::paths_equal(path, root) && roots::path_starts_with(path, root)
+                        }) =>
                 {
                     Some(path.clone())
                 }
                 _ => None,
             })
             .collect();
-        paths.sort();
-        paths.dedup();
+        raw_paths.sort();
+        let mut paths: Vec<PathBuf> = Vec::with_capacity(raw_paths.len());
+        for path in raw_paths {
+            if !paths
+                .iter()
+                .any(|existing| roots::paths_equal(existing, &path))
+            {
+                paths.push(path);
+            }
+        }
         paths
     }
 
@@ -491,13 +506,7 @@ pub fn parse_entry(raw: &str) -> Result<FileSystemPath, PermissionError> {
 
 /// 编译 glob（`literal_separator(true)`：`*` 不跨目录）。
 pub fn compile_glob(pattern: &str) -> Result<GlobMatcher, PermissionError> {
-    let normalized = crate::platform::sandbox::glob::normalize_glob_pattern(pattern);
-    GlobBuilder::new(&normalized)
-        .literal_separator(true)
-        .backslash_escape(!cfg!(windows))
-        .case_insensitive(cfg!(windows))
-        .build()
-        .map(|glob| glob.compile_matcher())
+    sandbox_glob::compile_glob(pattern)
         .map_err(|error| PermissionError::Invalid(format!("invalid glob '{pattern}': {error}")))
 }
 
@@ -509,14 +518,7 @@ pub fn is_glob(text: &str) -> bool {
 
 /// glob 第一个元字符之前的静态前缀长度（字节）。
 fn static_prefix_len(pattern: &str) -> usize {
-    pattern
-        .char_indices()
-        .find_map(|(index, ch)| {
-            let is_meta =
-                matches!(ch, '*' | '?' | '[' | ']' | '{' | '}') || (!cfg!(windows) && ch == '\\');
-            is_meta.then_some(index)
-        })
-        .unwrap_or(pattern.len())
+    sandbox_glob::static_prefix_len(pattern)
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@
 
 为 lx 的 agent 执行链路加入与 Codex 同源语义的沙箱：
 
-- **OS 级沙箱**：所有模型发起的 `exec_command` 子进程在宿主平台沙箱内执行（macOS seatbelt、Linux bubblewrap）。
+- **OS 级沙箱**：所有模型发起的 `exec_command` 子进程在宿主平台沙箱内执行（macOS seatbelt、Linux bubblewrap、Windows 受限令牌 + Job Object）。
 - **应用级闸门**：`sandbox_mode` 同时约束内置写工具（`write` / `edit` / `apply_patch`），避免模型用文件工具绕过进程沙箱。
 - **可配置**：全局默认写在 `config/sandbox.json`，可在浏览器设置页编辑；会话级覆盖通过 `/permission` 切换并落库。
 - **可申请提权**：模型可直接在 `exec_command` 上带 `sandbox_permissions`；沙箱拒绝后也会自动触发 on-failure 审批重试。
@@ -26,7 +26,7 @@
 明确不做：
 
 - 不沙箱用户的 `!` 本地命令、MCP server 子进程、终端窗格。
-- Windows v1 不做进程级沙箱（见 §7），文档标记为后续实现。
+- Windows 采用非提权 Restricted Token（`WRITE_RESTRICTED`）+ 原子 Job Object + 代理级尽力断网；内核级禁读（`deny-read`）与内核级 WFP 断网需后续提权/AppContainer 后端，当前对 `deny_paths`/`deny_globs` 严格 fail-closed（见 §7）。
 - 不复制 Codex 的 `PathUri` / `FileSystemSpecialPath` / app-server 远程执行器抽象；lx 只处理本地绝对路径与 glob。
 - 不做跨工作区的全局审批缓存；`ApprovedForSession` 与规则文件是两条独立通道。
 
@@ -34,7 +34,7 @@
 
 | # | 决策 | 结论 |
 |---|---|---|
-| 1 | 平台范围 | macOS + Linux + Windows（Windows 仅文件工具闸门，进程沙箱后续实现） |
+| 1 | 平台范围 | macOS + Linux + Windows（均具备文件工具闸门与 OS 进程级沙箱；Windows 为非提权受限令牌 + Job Object） |
 | 2 | 沙箱边界 | 双轨：OS 沙箱约束 shell；模式同时闸门内置写工具 |
 | 3 | 默认模式 | `workspace-write` |
 | 4 | 网络默认 | 受限档默认拒绝网络，设置页可开 |
@@ -46,7 +46,7 @@
 | 10 | 配置载体 | 新建 `config/sandbox.json` + `/api/sandbox` + 设置页 Sandbox 分区 |
 | 11 | Linux 后端 | 只走系统 `bwrap`；按内核探测 userns 或 setuid 回退模式，不可用时 fail-closed |
 | 12 | Linux 验证 | 在远程 Linux 主机实测 `bwrap` 行为与沙箱单测，输出记录进 `verification.md` |
-| 13 | Windows 后端 | v1 仅文件工具闸门，明确标注 `file tools only`，进程沙箱后续实现 |
+| 13 | Windows 后端 | 非提权 Restricted Token（`DISABLE_MAX_PRIVILEGE \| LUA_TOKEN \| WRITE_RESTRICTED`）+ 原子 Job Object + 混合 ACL 生命周期；`network_access=false` 走不可达环回代理，内核级 `deny-read` 严格 fail-closed |
 | 14 | `/permission` 交互 | 复用无边框 `CommandPanelView` 一级选择面板（`[Default]` 标记、初始高亮当前档），选中立即生效 + 窗格内 toast |
 | 15 | 审批 UI | 复用输入框上方 `CommandPanelView`（无边框顶蓝线），支持 `↑/↓`/`Enter`/`Tab`/悬停点击/`Esc=Deny`/`y/r/a/n`/`Ctrl+C` |
 | 16 | 提权总开关 | `escalation: "ask" | "never"`，默认 `ask` |
@@ -122,7 +122,7 @@ pub struct SandboxSettings {
 |---|---|---|
 | macOS | seatbelt 进程沙箱 | 不套沙箱 |
 | Linux | bwrap 进程沙箱（缺 bwrap → fail-closed） | 不套沙箱 |
-| Windows | 仅文件工具闸门，shell 直通（状态标注 `file tools only`） | 不套沙箱 |
+| Windows | 受限令牌 + Job Object 进程沙箱（状态标注 `restricted-token`，`deny-read` 严格 fail-closed） | 不套沙箱 |
 
 ## 4. macOS Seatbelt 实现
 
@@ -273,14 +273,20 @@ pub struct SandboxPolicyView {
 - 失败必须在**任何** mutation 发生前返回，避免部分写入；`ToolFailure` 带 `sandbox_denied` 与英文原因。
 - 闸门只读 `ctx`，不访问全局状态；策略快照在每轮开始时冻结，`/permission` 只影响下一轮。
 
-## 7. Windows
+## 7. Windows 受限令牌进程沙箱
 
-v1 明确不做进程级沙箱：
+Windows 端已落地非提权进程级沙箱（`src/platform/sandbox/windows/`），核心语义对齐 Codex `windows-sandbox-rs` 非提权后端：
 
-- `SandboxSupport::FileToolsOnly`：`exec_command` 直通（与当前行为一致），状态/设置页/提示词显示 `sandbox: file tools only (Windows)`。
-- 文件工具闸门照常生效（`read-only` 禁写、`workspace-write` 限可写根），这部分是纯 Rust 逻辑，跨平台一致。
-- `sandbox_permissions=require_escalated` 在 Windows 上无意义：直接按默认执行，不弹审批。
-- 后续实现（不在本次）：受限令牌 + Job Object 的最小进程沙箱，或对齐 `codex-rs/windows-sandbox-rs`。已在 `task.md` 标记为后续项。
+- `SandboxSupport::RestrictedToken`（`restricted-token`，`supports_process_sandbox() == true`）：
+  1. **早停拦截自托管包装器**：`src/main.rs` 在初始化配置/日志/DB/git 前拦截 `lx-tui __windows-sandbox`，支持短请求内联 `--spec-b64` 与超长请求私有 `--spec-file`（存于 `<user_data_root>/sandbox/specs/`，读后立即删除）；
+  2. **受限令牌**（`token.rs`）：`CreateRestrictedToken` 使用 `DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED`，`SidsToRestrict` 为 `[capability_sids..., logon_sid, world_sid]`，默认 DACL 收敛为 `logon_sid (GENERIC_ALL)` + `S-1-3-4 (READ_CONTROL)`，并显式启用 `SeChangeNotifyPrivilege`；
+  3. **混合能力 SID 与 NTFS DACL 生命周期**（`sid.rs`、`acl.rs`）：
+     - 基线写根与 `read-only` 模式使用 `<user_data_root>/sandbox/win_caps.json`（跨进程文件锁保护）中的持久化确定性能力 SID，幂等检查跳过重复继承传播；写掩码不含 `FILE_DELETE_CHILD`；
+     - `additional_permissions` 临时写根及带临时 `read` carveout 的根采用一次性随机 SID，退出时由 RAII 重建 ACL 同步撤销显式 ALLOW/DENY ACE；`acl.rs` 使用 `FILE_FLAG_OPEN_REPARSE_POINT` 与路径组件重解析点检查（遇可写 junction/symlink fail-closed），守卫 `NULL DACL` 与 `AclRevision`；
+     - 非 git 工作区缺失 `.git` 通过跨进程锁协调 0 字节占位并挂拒绝写 ACE（系统 `%TEMP%` 8.3/规范化后跳过占位，避免污染共享目录）；`<user_data_root>/sandbox` 自身纳入只读保护防止篡改 `win_caps.json` / `specs/`；
+  4. **Job Object 进程树与 UI 隔离**（`process.rs`）：`CreateProcessAsUserW` 经 `PROC_THREAD_ATTRIBUTE_JOB_LIST` 原子绑定 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 与 `JOBOBJECT_BASIC_UI_RESTRICTIONS`，兼容管道（`CREATE_NO_WINDOW` + `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`）与 ConPTY，并经 `SandboxStopSignal` 优雅终止后触发 `AclCleanupGuard::drop()`；
+  5. **网络与 `deny-read` 边界**（`env.rs`、`spec.rs`）：`network_access = false` 通过注入 `http://127.0.0.1:9` 等不可达代理与离线标志实现尽力阻断（非 WFP 内核断网）；`WRITE_RESTRICTED` 仅对写校验限制 SID，故 `deny_paths` / `deny_globs` 严格 fail-closed 返回 `SandboxError::Unavailable`。
+- 文件工具闸门照常生效（与 `FileSystemPolicy` 协同，Windows 剥离 `\\?\` 逐字前缀、不区分大小写且屏蔽 ADS/尾点伪装）。
 
 ## 8. 提权与审批
 
@@ -353,7 +359,7 @@ parse_exec_request(arguments_json)
 - 审批结果写入工具结果文本（`approved once` / `approved for session: git push` / `retried without sandbox` / `denied by user`），随工具卡持久化，不新增 part 类型。
 - `danger-full-access` 会话：参数可被接受但无实际作用，**不弹审批**（命令本来就裸跑）。
 - 无头 `lx exec`：强制 `escalation = never` 并对主/子 agent 均裁剪提权参数，`resume` 加载 DB 会话规则；触发规则 `prompt` 时返回 `sandbox_denied`。
-- Windows（file tools only）：`require_escalated` 不弹审批，按默认执行；`with_additional_permissions` 的网络/写根仍可通过文件工具闸门生效（shell 无沙箱）。
+- 降级平台（若某平台仅返回 `FileToolsOnly`）：`require_escalated` 不弹审批；Windows `RestrictedToken` 正常走完整的提权审批与 on-failure 重试（但 `additional_permissions.file_system.deny` 于审批前即 fail-closed 返回 `sandbox_unavailable`）。
 - 受保护路径同样覆盖 `git` 元数据：`git commit`、`git checkout` 等需要写 `.git` 的命令会被沙箱拒绝，模型应申请提权；这是对齐 Codex 的预期行为，不是缺陷。
 
 ### 8.3 Host 通道与 UI
@@ -404,7 +410,7 @@ if is_likely_sandbox_denied(result, plan) && !already_retried && escalation == A
 - 重试复用同一 `ExecArgs` 与 rtk 预处理后的命令；不新建 `BeginTool`，审批与两次尝试都归属同一个 tool call。
 - 重试结果在模型可见文本前加一行：`sandbox denied the first attempt; retried with escalation.\n`，其余输出原样；`ProcessResult` 增加 `sandbox_retry: Option<SandboxRetry>` 供 UI 卡片标注。
 - 会话规则为**精确 token 序列**（codex `ApprovalStore` 的 `ExecCommand` 键语义），不是前缀；下次同命令直接裸跑，不再先撞沙箱。表结构增加 `kind` 列区分 `exact` / `prefix`（§11）。
-- 若 `escalation = never`、模式为 `danger-full-access`、或平台无进程沙箱（Windows）：不识别、不询问。
+- 若 `escalation = never`、模式为 `danger-full-access`、或平台无进程沙箱（`!plan.process_sandbox()`）：不识别、不询问。
 - 审批命令面板标题为 `Sandbox blocked command`，选项 `Retry once` (`r`) / `Always retry this command` (`a`) / `Keep blocked` (`n`)；`Esc = n`。
 
 ### 8.6 仍与 Codex 不同的部分
@@ -450,7 +456,7 @@ if is_likely_sandbox_denied(result, plan) && !already_retried && escalation == A
   - `Allow network`（checkbox，附说明"Applies to read-only and workspace-write"）；
   - `Escalation requests`（select：Ask / Never）；
   - `Additional writable roots`（textarea，一行一个绝对路径，支持 `~`）；
-  - 平台能力提示条：macOS `Process sandbox: seatbelt`；Linux `Process sandbox: bubblewrap` 或 `Process sandbox: unavailable — install the platform sandbox backend or switch to danger-full-access`；Windows `Process sandbox: file-tools-only — process sandbox is not implemented on Windows yet`（统一消费 `capabilities.process_sandbox` 与 `capabilities.reason`）。
+  - 平台能力提示条：macOS `Process sandbox: seatbelt`；Linux `Process sandbox: bubblewrap` 或 `Process sandbox: unavailable — install the platform sandbox backend or switch to danger-full-access`；Windows `Process sandbox: restricted-token — filesystem and process-tree isolation via restricted token; network blocking is best-effort proxy-based (non-kernel); deny-read rules unsupported`（统一消费 `capabilities.process_sandbox` 与 `capabilities.reason` 及 i18n 词典）。
   - C 批追加只读状态：`Rules: N files loaded` + `Open folder`（目录 `<user_data_root>/rules`）；不在网页里编辑规则。
 - `assets/settings.js` & `assets/settings_sandbox.js`：`TAB_KEYS` 加 `sandbox`，`showTab` 懒加载，`sandboxBaseline/sandboxDirty/resetSandbox/saveSandbox`，注册 `createActionBar('actions-sandbox', ...)`；`#view-sandbox` 在 `assets/settings.css` 启用 `overflow-y: auto`。
 - 新增文件拆分了 `assets/settings_sandbox.js`，已同步 `src/settings/service/page.rs::asset` 与 `tests/web_assets.rs::SCRIPTS`。
@@ -507,7 +513,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_permission_switch_session_seq
 </sandbox>
 ```
 
-- `platform`：`seatbelt` / `bubblewrap` / `file-tools-only` / `unavailable`；
+- `platform`：`seatbelt` / `bubblewrap` / `restricted-token` / `file-tools-only` / `unavailable`（`restricted-token` 下 `<sandbox>` 诚实标注代理级断网与不支持 `deny-read`）；
 - 根列表最多 8 条，超出 `<truncated omitted="N"/>`；整体仍受 `MAX_ENVIRONMENT_BYTES` 限制；
 - `danger-full-access` 显示 `mode="danger-full-access" network="unrestricted"`（无根列表）；
 - 文本必须英文，字段转义复用 `escape_field`。
@@ -620,7 +626,7 @@ shell 内部被沙箱拒绝**不新增错误码**：命令以真实退出码结�
 | 前缀规则过宽 | 模型可提议 `["git"]` 等宽前缀，批准后覆盖大量命令 | UI 完整展示前缀；拒绝以 shell 解释器/`-c` 结尾的规则；会话级、不跨会话 |
 | 命令分词与实际语义差异 | `shlex` 分词 ≠ shell 真实解析（重定向、管道、子 shell） | 前缀只用于"放宽审批"，不用于收紧；拒绝包含 `|;&$\`(){}<>` 的 token |
 | 子 agent 并发审批 | 多个子 agent 同时申请 | FIFO 队列串行审批；Esc 只拒绝队首 |
-| Windows 无进程沙箱 | shell 直通，可能误以为已隔离 | UI/提示词显式 `file tools only`；文档标记后续 |
+| Windows 非提权受限令牌边界 | `network_access=false` 为代理环境变量尽力阻断（原生直连 socket 仍可出站）；`Everyone` (`S-1-1-0`) 写权卷（如 FAT32/exFAT）与同会话 `LogonSID` 进程间不具备内核级写/跨进程隔离；不支持 `deny-read` | 设置页与 `<sandbox>` 显式标注；`deny_paths`/`deny_globs` 严格 fail-closed；Job Object 开启 `JOBOBJECT_BASIC_UI_RESTRICTIONS` 防窗口消息与剪贴板注入；如需内核断网或禁读后续单独立项做提权/AppContainer 后端 |
 | Linux 未实机验证 | 若云主机不允许装包 | 文档记录未验证项，不宣称已验证 |
 | 读工具绕过写闸门 | 无（读不构成写）；但 `edit` 的写路径必须全部经过同一判定 | 单一 `sandbox_gate::ensure_writable` 入口，禁止工具自写判定 |
 | 拒绝识别误报 | on-failure 用关键词启发式（Codex 同款），`permission denied` 可能来自业务命令而非沙箱 | 仅非零退出 + 排除快速失败码 + 每次调用最多重试一次；拒绝时原结果原样返回 |
@@ -636,7 +642,7 @@ shell 内部被沙箱拒绝**不新增错误码**：命令以真实退出码结�
 |---|---|---|
 | 配置 | 新建 `src/config/sandbox.rs`；`src/config/mod.rs` 加 `pub mod sandbox;` | 类型、默认、校验、`config/sandbox.json` 读写 |
 | 策略运行时 | 新建 `src/chat/sandbox.rs` | `SandboxPlan`（turn 冻结：mode/roots/network/platform）、`SandboxOverride`、根解析、规则匹配 |
-| 平台沙箱 | 新建 `src/platform/sandbox/{mod.rs,roots.rs,seatbelt.rs,bwrap.rs,glob.rs}` | 能力探测（含 `OnceLock` userns/setuid/`--perms`）、命令包装、profile/参数生成 |
+| 平台沙箱 | 新建 `src/platform/sandbox/{mod.rs,roots.rs,seatbelt.rs,bwrap.rs,glob.rs}` 及 `src/platform/sandbox/windows/{mod,spec,env,sid,token,acl,process,tests}.rs` | 能力探测（含 `OnceLock` userns/setuid/`--perms` 与 Windows 受限令牌）、命令包装、profile/参数生成与 Win32 受限令牌+Job Object 运行器 |
 | 策略资源 | 新建 `assets/sandbox/seatbelt_base_policy.sbpl`、`assets/sandbox/seatbelt_network_policy.sbpl` | 从 Codex 复制（保留来源注释） |
 | 进程 | `src/chat/process/manager/mod.rs`、`spawn.rs`、`src/event/chat/user_shell.rs` | `exec_observed` 增加 `&SandboxPlan`；pipe/PTY 统一包装；传解析后 `command_cwd`；用户 shell 传 `SandboxPlan::none()` |
 | 工具参数 | `src/chat/tools/process_args.rs`、`src/chat/tools/schema.rs` | `ExecRequest`/`SandboxEscalation` 解析；schema 动态裁剪 |
@@ -832,7 +838,7 @@ decision = policy.evaluate(tokens, segments)
 | 网络代理 / managed network | 不做 `http`/`socks` 代理路由与 MITM；`network_access` 是布尔开关 |
 | `request_permissions` 工具 | 不做独立提权工具；只通过 `exec_command` 参数与 on-failure |
 | MCP / skill 审批 | 不纳入沙箱审批体系 |
-| Windows 进程沙箱 | 后续实现（§7） |
+| Windows 内核级断网 / 禁读 | Windows 非提权后端采用代理级尽力断网，`deny-read` 严格 fail-closed；内核级 WFP 断网与禁读需后续提权/AppContainer 后端 |
 | 跨会话/跨工作区审批 | 不做；规则文件是唯一跨会话通道，且由用户显式维护 |
 | Codex `AskForApproval::Granular` | lx 只有 `ask`/`never`；规则文件承担细粒度 |
 | `canonical_matching` 的 Unicode 折叠 | v1 按原样字节比较，避免大小写绕过与跨平台差异 |

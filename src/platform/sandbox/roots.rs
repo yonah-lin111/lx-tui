@@ -11,13 +11,24 @@ use std::path::{Component, Path, PathBuf};
 pub fn writable_roots(cwd: &Path, extra: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     push_unique(&mut roots, canonical_or_absolute(cwd));
+    #[cfg(unix)]
     if let Some(tmp) = std::env::var_os("TMPDIR").filter(|value| !value.is_empty()) {
         push_unique(&mut roots, canonical_or_absolute(Path::new(&tmp)));
     }
     #[cfg(unix)]
     push_unique(&mut roots, canonical_or_absolute(Path::new("/tmp")));
     #[cfg(windows)]
-    push_unique(&mut roots, canonical_or_absolute(&std::env::temp_dir()));
+    {
+        push_unique(&mut roots, canonical_or_absolute(&std::env::temp_dir()));
+        for key in ["TEMP", "TMP"] {
+            if let Some(val) = std::env::var_os(key).filter(|value| !value.is_empty()) {
+                let p = PathBuf::from(val);
+                if p.is_absolute() {
+                    push_unique(&mut roots, canonical_or_absolute(&p));
+                }
+            }
+        }
+    }
     for root in extra {
         let absolute = canonical_or_absolute(root);
         if !absolute.exists() {
@@ -143,6 +154,25 @@ pub fn path_starts_with(path: &Path, prefix: &Path) -> bool {
     #[cfg(not(windows))]
     {
         p.starts_with(&pre)
+    }
+}
+
+/// 按平台语义判断路径是否包含危险保留组件（如 Windows ADS `:` 或尾部 `.`/空格）。
+pub fn has_reserved_component(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        normalize_path(path).components().any(|part| {
+            let Component::Normal(os) = part else {
+                return false;
+            };
+            let text = os.to_string_lossy();
+            text.contains(':') || text.ends_with('.') || text.ends_with(' ')
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
     }
 }
 

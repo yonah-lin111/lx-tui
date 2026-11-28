@@ -24,7 +24,9 @@ mod mcp_process;
 pub use mcp_process::mcp_command;
 
 mod process_group;
-pub use process_group::{configure_isolated_process_group, force_kill_process_group};
+pub use process_group::{
+    configure_background_pipe_command, configure_isolated_process_group, force_kill_process_group,
+};
 pub use process_group::{
     force_kill_process_group_pid, terminate_process_group as terminate_process_group_pid,
 };
@@ -55,7 +57,7 @@ pub use raw_image::{
 };
 
 mod reveal;
-pub use reveal::{open_browser, reveal_in_file_manager};
+pub use reveal::{open_browser, open_dir_in_file_manager, reveal_in_file_manager};
 
 pub mod notify;
 pub use notify::{sanitize_notification_text, send_desktop_notification};
@@ -328,6 +330,10 @@ pub fn shell_arguments(login: bool, cmd: &str) -> Vec<std::ffi::OsString> {
 /// 是否支持「独立进程组」（`process_group(0)`）。Windows 走 `taskkill /T`，不需要。
 pub const SUPPORTS_PROCESS_GROUP: bool = cfg!(unix);
 
+/// Windows ConPTY（`portable-pty` 启用了 `PSEUDOCONSOLE_INHERIT_CURSOR`）启动后会向输出流发送 `\x1b[6n`
+/// 查询光标位置并阻塞等待 `\x1b[1;1R` 应答；非 Windows 平台不需要。
+pub const PTY_NEEDS_DSR_REPLY: bool = cfg!(windows);
+
 /// 把可执行文件路径安全地拼进 shell 命令行。
 ///
 /// POSIX 用单引号（内部单引号写成 `'\''`）；Windows 的 `cmd.exe` 不认单引号，
@@ -361,11 +367,14 @@ pub fn environment_summary() -> String {
     format!("{}, default shell `{shell}`", os_name())
 }
 
-/// 路径稳定比较键：Windows 大小写不敏感，其余平台取原文本。
+/// 路径稳定比较键：Windows 去 `\\?\` 逐字前缀、统一反斜杠并小写，其余平台取原文本。
 pub fn path_key(path: &Path) -> String {
     #[cfg(windows)]
     {
-        path.to_string_lossy().to_lowercase()
+        sandbox::roots::normalize_path(path)
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_lowercase()
     }
     #[cfg(not(windows))]
     {
