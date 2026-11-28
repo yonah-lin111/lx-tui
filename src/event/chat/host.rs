@@ -97,6 +97,17 @@ pub enum AgentHostEvent {
         op: crate::chat::hybrid::HybridOp,
         reply: oneshot::Sender<Result<crate::chat::hybrid::HybridOutcome, HostError>>,
     },
+    /// 触发一次运行时 Hook 事件。
+    RunHook {
+        key: RequestKey,
+        request: crate::chat::hooks::HookDispatchRequest,
+        reply: oneshot::Sender<crate::chat::hooks::HookDispatchResponse>,
+    },
+    /// 拉取已完成的异步 Hook 上下文。
+    DrainAsyncHooks {
+        key: RequestKey,
+        reply: oneshot::Sender<Vec<crate::chat::hooks::HookContextPayload>>,
+    },
 }
 
 /// [`AgentHost`] 的生产实现：把请求转投事件循环并等待回执。
@@ -191,14 +202,15 @@ impl AgentHost for EventHost {
                 op,
                 reply,
             },
-            AgentHostRequest::RunHook { reply, .. } => {
-                let _ = reply.send(crate::chat::hooks::HookDispatchResponse::default());
-                return;
-            }
-            AgentHostRequest::DrainAsyncHooks { reply } => {
-                let _ = reply.send(Vec::new());
-                return;
-            }
+            AgentHostRequest::RunHook { request, reply } => AgentHostEvent::RunHook {
+                key: self.key.clone(),
+                request,
+                reply,
+            },
+            AgentHostRequest::DrainAsyncHooks { reply } => AgentHostEvent::DrainAsyncHooks {
+                key: self.key.clone(),
+                reply,
+            },
         };
         // 发送失败（事件循环已退出）时 drop 回执通道：调用方按取消处理。
         let _ = self.sender.send(AppEvent::AgentHost(event));

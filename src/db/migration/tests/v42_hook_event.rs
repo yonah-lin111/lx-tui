@@ -64,7 +64,9 @@ fn v41_database_upgrades_to_v42_with_agent_hook_event_table() {
 
     // 既有会话消息保留
     let ws = workspace_path("v41");
-    let sessions = database.list_chat_sessions(&ws, 0, 10).expect("list sessions");
+    let sessions = database
+        .list_chat_sessions(&ws, 0, 10)
+        .expect("list sessions");
     assert_eq!(sessions.len(), 1);
 
     // 幂等重开

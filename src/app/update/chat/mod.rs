@@ -207,6 +207,46 @@ pub(crate) fn set_hook_events(
     false
 }
 
+/// Hook 开始执行时更新运行态状态机（阶段 E1 实现）。
+pub(crate) fn on_hook_started(
+    _state: &mut crate::app::state::AppState,
+    _pane: crate::tiling::PaneId,
+    _session_id: &str,
+    _summary: &crate::chat::hooks::HookRunSummary,
+) -> bool {
+    false
+}
+
+/// Hook 结束时更新运行态状态机与防闪烁计时（阶段 E1 实现）。
+pub(crate) fn on_hook_completed(
+    _state: &mut crate::app::state::AppState,
+    _pane: crate::tiling::PaneId,
+    _session_id: &str,
+    _summary: &crate::chat::hooks::HookRunSummary,
+) -> bool {
+    false
+}
+
+/// Hook 事件写入数据库后同步投影进时间线列表（阶段 E1 实现）。
+pub(crate) fn on_hook_persisted(
+    _state: &mut crate::app::state::AppState,
+    _pane: crate::tiling::PaneId,
+    _session_id: &str,
+    _record: &crate::db::chat::HookEventRecord,
+) -> bool {
+    false
+}
+
+/// 更新窗格待审查仓库 Hook 数量与指纹（阶段 E1 实现）。
+pub(crate) fn sync_hooks_review_count(
+    _state: &mut crate::app::state::AppState,
+    _pane: crate::tiling::PaneId,
+    _count: usize,
+    _fingerprint: Option<String>,
+) -> bool {
+    false
+}
+
 /// 尝试发送：校验 Native 入口、非空草稿、请求空闲与有效模型后冻结快照并入队效应。
 ///
 /// 返回是否产生状态变化。DB ack 成功后才清草稿；失败保留草稿可重试。

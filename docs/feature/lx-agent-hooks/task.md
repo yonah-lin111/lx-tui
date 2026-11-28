@@ -85,7 +85,7 @@
     - `auto_compact.rs` 前后触发 `PreCompact` / `PostCompact`。
   - 单测：`src/chat/agent_loop/tests/hooks.rs`（覆盖 PreToolUse 拦截与参数改写复检、PermissionRequest 放行/拒绝、PostToolUse 反馈、Stop 连续 5 次熔断、PreModelRequest 中止）。
 
-- [ ] **D2. Event 层运行时编排与热重载（`src/event/chat/hooks.rs`、`mod.rs`、`host.rs`、`stream_start.rs`、`compact.rs`、`subagent/`、`src/event/config_reload/mod.rs`）**
+- [x] **D2. Event 层运行时编排与热重载（`src/event/chat/hooks.rs`、`mod.rs`、`host.rs`、`stream_start.rs`、`compact.rs`、`subagent/`、`src/event/config_reload/mod.rs`）**
   - 新增 `EventHooksRuntime`：按仓库根缓存 `HooksEngine`、持有 `AsyncHookCompletion` 通道、构造生产 `HookLlmRunner`（复用会话 `FrozenModel` + `Explorer` 只读工具面 + `hooks: None`）。
   - 接线 `SessionStart`（`startup`/`resume`/`clear`/`compact`/`fork`）、`UserPromptSubmit`（提交拦截与上下文注入）、`PreCompact`/`PostCompact`（手动压缩）、`SubagentStart`/`SubagentStop`、`SessionEnd`（切会话/关闭窗格/退出）。
   - Hook 开始/完成实时推送 `AppEvent::HookStarted` / `AppEvent::HookCompleted` 驱动 TUI 状态机，并在满足留卡或含 `injected_context` 条件时写库 `agent_hook_event`。

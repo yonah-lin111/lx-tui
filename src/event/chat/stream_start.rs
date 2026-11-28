@@ -55,7 +55,17 @@ pub(super) fn start_stream(
     );
     // 冻结模型快照：从窗格当前消息流状态读取该轮的选择（发送时冻结语义：Committing 已把
     // 模型写入 DB；流启动时按 `effective_selection` 重解析，补上默认 variant 后再冻结）。
-    let (frozen, assembled, mcp_snapshot, skill_omitted, workspace_root, agents_md_count) = {
+    let (
+        frozen,
+        assembled,
+        mcp_snapshot,
+        skill_omitted,
+        workspace_root,
+        agents_md_count,
+        draft_text_for_hook,
+        synthetic_report_for_hook,
+        config_root_for_hook,
+    ) = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
         };
@@ -216,6 +226,10 @@ pub(super) fn start_stream(
             append_summary(&mut summary, &ext_summary);
         }
         let db_messages = timeline::chat_part_views_to_db(&pane.lx.chat.messages);
+        let hook_db_ws = config_root.as_deref().or(workspace_root.as_deref());
+        let hook_contexts = hook_db_ws
+            .and_then(|ws| persistence.load_hook_contexts(ws, &key.session).ok())
+            .unwrap_or_default();
         let model_snapshot = crate::db::chat::ModelSnapshot {
             provider: frozen.provider.clone(),
             model: frozen.model.clone(),
@@ -237,7 +251,7 @@ pub(super) fn start_stream(
             mcp: mcp_prompt.as_deref(),
             model_switches: &model_switches,
             permission_switches: &permission_switches,
-            hook_contexts: &[],
+            hook_contexts: &hook_contexts,
             skill_blocks: &skill_blocks,
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,
@@ -277,6 +291,9 @@ pub(super) fn start_stream(
             skill_omitted,
             workspace_root,
             agents_md_count,
+            draft_text,
+            synthetic_report,
+            config_root,
         )
     };
     state
@@ -323,7 +340,7 @@ pub(super) fn start_stream(
         fail_turn(sender, key, "workspace path unavailable");
         return true;
     };
-    let prepared = prepare_turn(request, workspace);
+    let mut prepared = prepare_turn(request, workspace);
     // 跨进程 session guard：续轮在 `BeginChatTurn` 之前已由事件循环取得并暂存，
     // 这里取走；新会话没有并发者，才在拿到 session id 后补取。
     let guard = match streams.pending_guards.remove(&(key.pane, key.generation)) {
@@ -449,9 +466,38 @@ pub(super) fn start_stream(
         )
         .with_mcp(
             crate::mcp::global_manager().clone(),
-            mcp_snapshot,
+            mcp_snapshot.clone(),
             key.session.clone(),
         );
+    let hook_repo_root = config_root_for_hook
+        .as_deref()
+        .map(crate::config::hooks::resolve_repo_root);
+    let hook_common = hooks::build_common_context(
+        state,
+        key.pane,
+        &key.session,
+        Some(key.generation.to_string()),
+        &prepared.cwd,
+        hook_repo_root.as_deref(),
+        &frozen,
+    );
+    let hook_default_model = Some(hooks::frozen_to_hook_model_target(&frozen));
+    let hook_mcp = Some(hooks::make_mcp_executor(mcp_snapshot, &key.session));
+    streams.hooks.register_turn(
+        key.clone(),
+        hooks::TurnHookBinding {
+            pane: key.pane,
+            workspace: session_key.clone(),
+            repo_root: hook_repo_root.clone(),
+            common: hook_common.clone(),
+            default_model: hook_default_model.clone(),
+            mcp_executor: hook_mcp.clone(),
+            cancel: cancel.clone(),
+        },
+    );
+    let hook_engine = streams.hooks.engine_for_repo(hook_repo_root.as_deref());
+    let session_start_source = streams.hooks.take_session_start_source(&key.session);
+    let hook_workspace = session_key;
     let provider = frozen.provider.clone();
     let transport = frozen.transport.clone();
     let base_url = frozen.base_url.clone();
@@ -468,6 +514,103 @@ pub(super) fn start_stream(
         ..crate::chat::client::StreamLog::default()
     };
     tokio::spawn(async move {
+        if !hook_engine.is_empty() {
+            let dispatch_ctx = hook_engine.dispatch_context(
+                &hook_common,
+                hook_default_model.clone(),
+                hook_mcp.clone(),
+            );
+            if let Some(source) = session_start_source {
+                let mut on_started = |summary: &crate::chat::hooks::HookRunSummary| {
+                    let _ = net_sender.send(AppEvent::HookStarted {
+                        pane: stream_key.pane,
+                        session_id: stream_key.session.clone(),
+                        summary: summary.clone(),
+                    });
+                };
+                let mut on_completed = |summary: &crate::chat::hooks::HookRunSummary| {
+                    let _ = net_sender.send(AppEvent::HookCompleted {
+                        pane: stream_key.pane,
+                        workspace: hook_workspace.clone(),
+                        session_id: stream_key.session.clone(),
+                        summary: summary.clone(),
+                        contexts: Vec::new(),
+                        persist: summary.should_show_card() || summary.merged_context().is_some(),
+                    });
+                };
+                let out = crate::chat::hooks::events::session::run_session_start(
+                    &dispatch_ctx,
+                    hook_engine.handlers(),
+                    &hook_common,
+                    &source,
+                    crate::chat::hooks::HookRunCallbacks {
+                        on_started: Some(&mut on_started),
+                        on_completed: Some(&mut on_completed),
+                    },
+                    cancel.clone(),
+                )
+                .await;
+                if out.should_stop {
+                    report_turn(
+                        net_sender,
+                        stream_key,
+                        crate::chat::agent_loop::TurnSummary::interrupted(Usage::default()),
+                        turn_index,
+                    );
+                    return;
+                }
+                for ctx_item in out.additional_contexts {
+                    prepared.context.insert_hook_context_before_last_user(
+                        crate::chat::context::wrap_hook_context("SessionStart", &ctx_item.text),
+                    );
+                }
+            }
+            if !synthetic_report_for_hook {
+                let mut on_started = |summary: &crate::chat::hooks::HookRunSummary| {
+                    let _ = net_sender.send(AppEvent::HookStarted {
+                        pane: stream_key.pane,
+                        session_id: stream_key.session.clone(),
+                        summary: summary.clone(),
+                    });
+                };
+                let mut on_completed = |summary: &crate::chat::hooks::HookRunSummary| {
+                    let _ = net_sender.send(AppEvent::HookCompleted {
+                        pane: stream_key.pane,
+                        workspace: hook_workspace.clone(),
+                        session_id: stream_key.session.clone(),
+                        summary: summary.clone(),
+                        contexts: Vec::new(),
+                        persist: summary.should_show_card() || summary.merged_context().is_some(),
+                    });
+                };
+                let out = crate::chat::hooks::events::user_prompt::run_user_prompt_submit(
+                    &dispatch_ctx,
+                    hook_engine.handlers(),
+                    &hook_common,
+                    &draft_text_for_hook,
+                    crate::chat::hooks::HookRunCallbacks {
+                        on_started: Some(&mut on_started),
+                        on_completed: Some(&mut on_completed),
+                    },
+                    cancel.clone(),
+                )
+                .await;
+                if out.should_block {
+                    report_turn(
+                        net_sender,
+                        stream_key,
+                        crate::chat::agent_loop::TurnSummary::interrupted(Usage::default()),
+                        turn_index,
+                    );
+                    return;
+                }
+                for ctx_item in out.additional_contexts {
+                    prepared.context.insert_hook_context_before_last_user(
+                        crate::chat::context::wrap_hook_context("UserPromptSubmit", &ctx_item.text),
+                    );
+                }
+            }
+        }
         let api_key = connect::chat_api_key(&provider, api_key).await;
         // 每次采样一次模型流；增量即时回投（打字机效果），整轮终态在 loop 结束时上报。
         let live_sender = net_sender.clone();

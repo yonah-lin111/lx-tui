@@ -251,6 +251,21 @@ impl ModelContext {
         });
     }
 
+    /// 在本轮最后一条用户输入之前插入 Hook 上下文（保持与 `/resume` 回放一致的先后顺序）。
+    pub fn insert_hook_context_before_last_user(&mut self, wrapped_text: String) {
+        if wrapped_text.trim().is_empty() {
+            return;
+        }
+        let pos = self
+            .items
+            .iter()
+            .rposition(|item| {
+                matches!(item, ModelItem::UserText(_) | ModelItem::UserContent { .. })
+            })
+            .unwrap_or(self.items.len());
+        self.items.insert(pos, ModelItem::UserText(wrapped_text));
+    }
+
     /// 追加一条工具结果（与前面的调用成对；失败结果带 `is_error`）。
     ///
     /// 回放侧单条结果上限与历史装配同一口径（[`crate::chat::context::MAX_TOOL_RESULT_REPLAY_BYTES`]）：

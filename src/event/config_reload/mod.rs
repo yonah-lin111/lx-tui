@@ -86,6 +86,8 @@ pub(crate) struct ConfigPaths {
     pub sandbox: Option<PathBuf>,
     pub skills: Option<PathBuf>,
     pub user_mcp: Option<PathBuf>,
+    pub user_hooks: Option<PathBuf>,
+    pub hooks_state: Option<PathBuf>,
     pub openclaw: Option<PathBuf>,
     pub todo: Option<PathBuf>,
 }
@@ -105,6 +107,8 @@ impl ConfigPaths {
             sandbox: crate::config::sandbox::sandbox_config_path().ok(),
             skills: crate::config::skills::skills_config_path().ok(),
             user_mcp: crate::config::mcp::user_mcp_path().ok(),
+            user_hooks: crate::config::hooks::user_hooks_path().ok(),
+            hooks_state: crate::config::hooks::hooks_state_path().ok(),
             openclaw: crate::config::openclaw::openclaw_config_path().ok(),
             todo: crate::config::todo::todo_config_path().ok(),
         }
@@ -120,6 +124,7 @@ pub(crate) struct ReloadReport {
     pub sandbox: bool,
     pub skills: bool,
     pub mcp: bool,
+    pub hooks: bool,
     pub openclaw: bool,
     pub todo: bool,
 }
@@ -133,6 +138,7 @@ impl ReloadReport {
             || self.sandbox
             || self.skills
             || self.mcp
+            || self.hooks
             || self.openclaw
             || self.todo
     }
@@ -149,9 +155,12 @@ pub(crate) struct DiskConfigWatcher {
     sandbox: Option<FileStamp>,
     skills: Option<FileStamp>,
     user_mcp: Option<FileStamp>,
+    user_hooks: Option<FileStamp>,
+    hooks_state: Option<FileStamp>,
     openclaw: Option<FileStamp>,
     todo: Option<FileStamp>,
     project_mcps: BTreeMap<PathBuf, Option<FileStamp>>,
+    project_hooks: BTreeMap<PathBuf, Option<FileStamp>>,
 }
 
 impl DiskConfigWatcher {
@@ -171,9 +180,12 @@ impl DiskConfigWatcher {
             sandbox: None,
             skills: None,
             user_mcp: None,
+            user_hooks: None,
+            hooks_state: None,
             openclaw: None,
             todo: None,
             project_mcps: BTreeMap::new(),
+            project_hooks: BTreeMap::new(),
         };
         watcher.snapshot_stamps(project_roots);
         watcher
@@ -202,6 +214,10 @@ impl DiskConfigWatcher {
         let sandbox = self.reload_sandbox(state);
         let skills = self.reload_skills(state, persistence, sender);
         let mcp = self.reload_mcp(state, persistence, &roots, mcp_statuses);
+        let hooks = streams.hooks.reload_for_roots(state, &roots);
+        if models {
+            streams.hooks.update_models(&state.models);
+        }
         let openclaw = self.reload_openclaw(state, streams);
         let todo = self.reload_todo(state);
         super::chat::hybrid::reload_configured_defaults(state, streams);
@@ -214,6 +230,7 @@ impl DiskConfigWatcher {
             sandbox,
             skills,
             mcp,
+            hooks,
             openclaw,
             todo,
         }
@@ -247,6 +264,9 @@ impl DiskConfigWatcher {
             self.ai = next_ai;
             self.connect = next_connect;
             report.models = self.reload_models(state, streams);
+            if report.models {
+                streams.hooks.update_models(&state.models);
+            }
         }
 
         let next_subagents = stamp_opt(self.paths.subagents.as_deref());
@@ -275,6 +295,19 @@ impl DiskConfigWatcher {
             report.mcp = self.reload_mcp(state, persistence, &roots, mcp_statuses);
         }
 
+        let next_user_hooks = stamp_opt(self.paths.user_hooks.as_deref());
+        let next_hooks_state = stamp_opt(self.paths.hooks_state.as_deref());
+        let next_project_hooks = collect_project_hook_stamps(&roots);
+        if next_user_hooks != self.user_hooks
+            || next_hooks_state != self.hooks_state
+            || next_project_hooks != self.project_hooks
+        {
+            self.user_hooks = next_user_hooks;
+            self.hooks_state = next_hooks_state;
+            self.project_hooks = next_project_hooks;
+            report.hooks = streams.hooks.reload_for_roots(state, &roots);
+        }
+
         let next_openclaw = stamp_opt(self.paths.openclaw.as_deref());
         if next_openclaw != self.openclaw {
             self.openclaw = next_openclaw;
@@ -298,9 +331,12 @@ impl DiskConfigWatcher {
         self.sandbox = stamp_opt(self.paths.sandbox.as_deref());
         self.skills = stamp_opt(self.paths.skills.as_deref());
         self.user_mcp = stamp_opt(self.paths.user_mcp.as_deref());
+        self.user_hooks = stamp_opt(self.paths.user_hooks.as_deref());
+        self.hooks_state = stamp_opt(self.paths.hooks_state.as_deref());
         self.openclaw = stamp_opt(self.paths.openclaw.as_deref());
         self.todo = stamp_opt(self.paths.todo.as_deref());
         self.project_mcps = collect_project_mcp_stamps(project_roots);
+        self.project_hooks = collect_project_hook_stamps(project_roots);
     }
 
     fn reload_settings(&self, config: &mut Config, state: &mut AppState) -> bool {
@@ -649,5 +685,22 @@ fn collect_project_mcp_stamps(roots: &[PathBuf]) -> BTreeMap<PathBuf, Option<Fil
     map
 }
 
+fn collect_project_hook_stamps(roots: &[PathBuf]) -> BTreeMap<PathBuf, Option<FileStamp>> {
+    let mut map = BTreeMap::new();
+    for root in roots {
+        let repo_root = crate::config::hooks::resolve_repo_root(root);
+        if let Ok(local_path) = crate::config::hooks::project_local_hooks_path(&repo_root) {
+            let stamp = FileStamp::of(&local_path);
+            map.insert(local_path, stamp);
+        }
+        let repo_path = crate::config::hooks::repo_hooks_path(&repo_root);
+        let stamp = FileStamp::of(&repo_path);
+        map.insert(repo_path, stamp);
+    }
+    map
+}
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_hooks;

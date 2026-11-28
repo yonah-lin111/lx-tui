@@ -103,7 +103,7 @@ pub(super) fn launch_child_turn(
         &frozen.transport,
         &frozen.base_url,
     );
-    let context = assemble_child_context_with_permission(
+    let mut context = assemble_child_context_with_permission(
         database,
         workspace,
         &parent_key.session,
@@ -319,9 +319,43 @@ pub(super) fn launch_child_turn(
         )
         .with_mcp(
             crate::mcp::global_manager().clone(),
-            mcp_snapshot,
+            mcp_snapshot.clone(),
             record.child_session_id.clone(),
         );
+    let hook_repo_root = crate::config::hooks::resolve_repo_root(workspace);
+    let mut child_common = super::super::hooks::build_common_context(
+        state,
+        parent_key.pane,
+        &record.child_session_id,
+        Some(parent_key.generation.to_string()),
+        cwd,
+        Some(&hook_repo_root),
+        frozen,
+    );
+    child_common.agent_id = Some(record.agent_id.clone());
+    child_common.agent_type = Some(record.role.as_str().to_string());
+    let child_hook_default_model = Some(super::super::hooks::frozen_to_hook_model_target(frozen));
+    let child_hook_mcp = Some(super::super::hooks::make_mcp_executor(
+        mcp_snapshot,
+        &record.child_session_id,
+    ));
+    streams.hooks.register_turn(
+        stream_key.clone(),
+        super::super::hooks::TurnHookBinding {
+            pane: parent_key.pane,
+            workspace: workspace.to_path_buf(),
+            repo_root: Some(hook_repo_root.clone()),
+            common: child_common.clone(),
+            default_model: child_hook_default_model.clone(),
+            mcp_executor: child_hook_mcp.clone(),
+            cancel: cancel.clone(),
+        },
+    );
+    let child_hook_engine = streams.hooks.engine_for_repo(Some(&hook_repo_root));
+    let child_agent_id = record.agent_id.clone();
+    let child_agent_type = record.role.as_str().to_string();
+    let child_task_for_hook = task_text.to_string();
+    let child_workspace_for_hook = workspace.to_path_buf();
     let transport = frozen.transport.clone();
     let base_url = frozen.base_url.clone();
     let api_key = frozen.api_key.clone();
@@ -329,6 +363,49 @@ pub(super) fn launch_child_turn(
     let guard_session = record.child_session_id.clone();
 
     tokio::spawn(async move {
+        if !child_hook_engine.is_empty() {
+            let dispatch_ctx = child_hook_engine.dispatch_context(
+                &child_common,
+                child_hook_default_model,
+                child_hook_mcp,
+            );
+            let mut on_started = |summary: &crate::chat::hooks::HookRunSummary| {
+                let _ = net_sender.send(AppEvent::HookStarted {
+                    pane: stream_key.pane,
+                    session_id: stream_key.session.clone(),
+                    summary: summary.clone(),
+                });
+            };
+            let mut on_completed = |summary: &crate::chat::hooks::HookRunSummary| {
+                let _ = net_sender.send(AppEvent::HookCompleted {
+                    pane: stream_key.pane,
+                    workspace: child_workspace_for_hook.clone(),
+                    session_id: stream_key.session.clone(),
+                    summary: summary.clone(),
+                    contexts: Vec::new(),
+                    persist: summary.should_show_card(),
+                });
+            };
+            let out = crate::chat::hooks::events::session::run_subagent_start(
+                &dispatch_ctx,
+                child_hook_engine.handlers(),
+                &child_common,
+                &child_agent_id,
+                &child_agent_type,
+                &child_task_for_hook,
+                crate::chat::hooks::HookRunCallbacks {
+                    on_started: Some(&mut on_started),
+                    on_completed: Some(&mut on_completed),
+                },
+                cancel.clone(),
+            )
+            .await;
+            for ctx_item in out.additional_contexts {
+                context.insert_hook_context_before_last_user(
+                    crate::chat::context::wrap_hook_context("SubagentStart", &ctx_item.text),
+                );
+            }
+        }
         let _guard = match crate::platform::try_lock_session(&guard_session) {
             Ok(Some(guard)) => guard,
             Ok(None) | Err(_) => {

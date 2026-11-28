@@ -136,6 +136,11 @@ pub(crate) fn handle_app_event(
             operation_id,
             outcome,
         } => {
+            if matches!(outcome, chat::compact::CompactOutcome::Committed) {
+                chat_streams
+                    .hooks
+                    .mark_pending_session_start(&session_id, "compact");
+            }
             chat::handle_compact_finished(
                 state,
                 persistence,
@@ -286,6 +291,35 @@ pub(crate) fn handle_app_event(
                     // 列表变化时重建选择器并把高亮对齐当前绑定；未变化保留用户浏览位置。
                     state.prompt.rebuild_worktree_entries();
                 }
+            }
+        }
+        AppEvent::HookStarted {
+            pane,
+            session_id,
+            summary,
+        } => {
+            update::on_hook_started(state, pane, &session_id, &summary);
+        }
+        AppEvent::HookCompleted {
+            pane,
+            workspace,
+            session_id,
+            summary,
+            contexts,
+            persist,
+        } => {
+            update::on_hook_completed(state, pane, &session_id, &summary);
+            if persist
+                && (summary.should_show_card() || !contexts.is_empty())
+                && let Some(record) = chat::hooks::persist_hook_summary(
+                    persistence,
+                    &workspace,
+                    &session_id,
+                    &summary,
+                    &contexts,
+                )
+            {
+                update::on_hook_persisted(state, pane, &session_id, &record);
             }
         }
     }
