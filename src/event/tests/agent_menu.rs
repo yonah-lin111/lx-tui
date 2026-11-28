@@ -603,6 +603,7 @@ fn save_commits_title_and_menu_offers_open_prompt() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
+            MenuCommand::SyncBoundPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -659,9 +660,16 @@ fn outside_click_dismisses_title_dialog_without_committing() {
 }
 
 #[test]
-fn bound_agent_menu_omits_open_prompt_while_sync_icon_opens_bound_page() {
+fn sync_prompt_menu_item_syncs_pane_and_opens_bound_page_end_to_end() {
+    use crate::app::state::AgentPromptPairState;
+
     let mut fixture = title_fixture(&[(9, "Auth Flow", "Auth content", 100)]);
+    let bound_pane = fixture.pane;
+    let kind = fixture.kind;
     set_override(&mut fixture, bound_title("Auth Flow", 9));
+
+    update::create_tab(&mut fixture.state);
+    assert_eq!(fixture.state.active_workspace().active_tab, 1);
 
     right_click_agent(&mut fixture);
     assert_eq!(
@@ -670,9 +678,31 @@ fn bound_agent_menu_omits_open_prompt_while_sync_icon_opens_bound_page() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
+            MenuCommand::SyncBoundPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent,
         ]
+    );
+
+    click_menu_command(&mut fixture, MenuCommand::SyncBoundPrompt);
+
+    assert!(fixture.state.overlay.is_none());
+    assert_eq!(fixture.state.active_workspace().active_tab, 0);
+    assert_eq!(fixture.state.active_tab().layout.focus(), bound_pane);
+    let panel = &fixture.state.prompt_owner().prompt_panel;
+    assert_eq!(panel.editing, Some(PromptEditing::Item(7)));
+    assert_eq!(
+        panel.tree.item(7).map(|item| item.active_page),
+        Some(PromptPageId::Saved(9))
+    );
+    assert_eq!(fixture.state.prompt.text(), "Auth content");
+    assert_eq!(fixture.state.right_tab, RightTab::Prompt);
+    assert_eq!(fixture.state.focused, FocusedContainer::Prompt);
+    assert_eq!(
+        fixture
+            .state
+            .agent_prompt_pair_state(0, 0, bound_pane, kind),
+        Some(AgentPromptPairState::Synced)
     );
 }
 
@@ -688,6 +718,7 @@ fn unbind_recent_menu_item_clears_title_and_binding() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
+            MenuCommand::SyncBoundPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent,
         ]

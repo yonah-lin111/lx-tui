@@ -80,4 +80,5 @@
 - [x] **T5.1** 执行精确验证：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、受影响模块 `cargo test`（随后运行相关集成测试确认无回归）。
 - [x] **T5.2** 在 worktree 分支提交代码（含设计文档、实现与测试）。
 - [x] **T5.3** 补充需求：为同步图标添加 `[⇄]` 方括号包裹、拆分 `src/ui/left_panel/agents.rs`、接入两侧 `[⇄]` 悬停 Tooltip（`AgentPromptSync { index }` / `PromptAgentSync`）与对应渲染/命中/tooltip 测试。
-- [ ] **T5.4** 向用户汇报结果并询问是否合并到主分支。
+- [x] **T5.4** 补充需求：在 Agents 条目右键菜单（`Sync prompt` / `MenuCommand::SyncBoundPrompt`）与 Prompt 编辑器右键菜单（`Sync agent` / `MenuCommand::SyncBoundAgent`）添加快速同步菜单项，并补全单元与端到端测试。
+- [ ] **T5.5** 向用户汇报结果并询问是否合并到主分支。

@@ -338,6 +338,7 @@ pub fn open_prompt_editor_menu(state: &mut AppState, anchor: (u16, u16)) -> bool
         MenuCommand::ForkPage,
     ];
     if bound_agent {
+        commands.push(MenuCommand::SyncBoundAgent);
         commands.push(MenuCommand::UnbindBoundAgent);
     }
     if page_count > 1 {

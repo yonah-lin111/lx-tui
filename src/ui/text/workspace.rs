@@ -296,6 +296,8 @@ pub const AGENT_EXITED_LABEL: &str = "exited";
 /// Agents 分区第二行无标题占位与条目右键菜单。
 pub const AGENT_NO_TITLE: &str = "(no title)";
 pub const MENU_AGENT_EDIT_TITLE: &str = "Edit title";
+/// 侧栏 Agents：快速同步激活该 Agent 窗格并打开绑定 Prompt 页。
+pub const MENU_AGENT_SYNC_PROMPT: &str = "Sync prompt";
 /// 侧栏 Agents：取消 Recent 页绑定并清空标题覆盖。
 pub const MENU_AGENT_UNBIND_RECENT: &str = "Unbind recent";
 /// 侧栏 Agents：解绑的行内二次确认文案。
@@ -353,6 +355,7 @@ pub const MENU_PAGE_SELECT_ALL: &str = "Select All";
 pub const MENU_PAGE_RENAME: &str = "Rename Page";
 pub const MENU_PAGE_NEW: &str = "New Page";
 pub const MENU_PAGE_FORK: &str = "Fork Page";
+pub const MENU_PAGE_SYNC_AGENT: &str = "Sync agent";
 pub const MENU_PAGE_UNBIND_AGENT: &str = "Unbind agent";
 /// Agent ↔ Prompt 绑定同步图标（左侧 Agents 条目第 2 行最右 & 右侧 Prompt 标题行最右共用）。
 pub const AGENT_PROMPT_SYNC_ICON: &str = "[⇄]";

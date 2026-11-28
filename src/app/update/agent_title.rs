@@ -393,21 +393,41 @@ pub fn open_bound_agent_for_prompt(
     super::pane::focus_agent_pane(state, pane_id)
 }
 
-/// 点击左侧 Agents 条目的 `⇄` 图标：立刻同步激活该 Agent 窗格并在右侧打开其绑定的 Prompt 页，
-/// 最终将键盘焦点交给右侧 Prompt 编辑器。
+/// 点击左侧 Agents 条目的 `[⇄]` 按钮或右键 `Sync prompt`：立刻同步激活该 Agent 窗格并
+/// 在右侧打开其绑定的 Prompt 页，最终将键盘焦点交给右侧 Prompt 编辑器。
 pub fn sync_agent_with_prompt(state: &mut AppState, index: usize) -> bool {
     let Some(entry) = state.agent_entries().get(index).copied() else {
         return false;
     };
-    let workspace = state.active_workspace;
-    if agent_title_prompt(state, workspace, entry.tab_index, entry.pane_id, entry.kind).is_none() {
+    sync_agent_target_with_prompt(
+        state,
+        state.active_workspace,
+        entry.tab_index,
+        entry.pane_id,
+        entry.kind,
+    )
+}
+
+/// 按显式 `(workspace, tab, pane, kind)` 同步 Agent 窗格与绑定 Prompt 页；
+/// 供左侧 `[⇄]` 按钮与 Agent 右键菜单 `Sync prompt` 共用。
+pub fn sync_agent_target_with_prompt(
+    state: &mut AppState,
+    workspace: usize,
+    tab: usize,
+    pane: PaneId,
+    kind: AgentKind,
+) -> bool {
+    if agent_title_prompt(state, workspace, tab, pane, kind).is_none() {
         return false;
+    }
+    if state.active_workspace != workspace {
+        super::workspace::switch_workspace(state, workspace);
     }
     if state.panes_collapsed {
         state.panes_collapsed = false;
     }
-    super::pane::focus_agent_pane(state, entry.pane_id);
-    open_agent_prompt(state, workspace, entry.tab_index, entry.pane_id, entry.kind)
+    super::pane::focus_agent_pane(state, pane);
+    open_agent_prompt(state, workspace, tab, pane, kind)
 }
 
 /// 点击右侧 Prompt 标题行最右侧的 `⇄` 图标：立刻切换到绑定的 Agent 窗格并聚焦主区。

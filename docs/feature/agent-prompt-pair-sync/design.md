@@ -25,7 +25,7 @@
 | **Hover Tooltip** | 悬停 `[⇄]` 按钮按当前配对状态展示英文 Tooltip（紧凑模式下不触发）：<br>- 左侧 Agent `[⇄]`：`Bound` 时为 `"sync with bound prompt"`，`Synced` 时为 `"focus bound prompt"`；<br>- 右侧 Prompt `[⇄]`：`Bound` 时为 `"sync with bound agent"`，`Synced` 时为 `"focus bound agent"`。 |
 | **摆放位置与窄宽截断** | - **左侧 `Agents` 条目**：放在**第 2 行最右侧**（`└─ <title>  ⇄`）。宽度不足时优先截断第 2 行标题，保证 `⇄` 始终保留。<br>- **右侧 `Prompt` 标题分割线**：放在**同行最右侧**（`├条目名 · 页名────⇄┤`，紧贴右端 `┤` 之前）。宽度不足时优先保留 `⇄`（含左侧 1 列间隔），再按原有优先级截断（条目名 → 页名），`status_rect` 页名点击区同步扣除右侧预留宽度，避免重叠。 |
 | **点击交互与焦点归属** | - **点左侧任意已绑定 Agent 的 `⇄`**：无论该 Agent 当前是否激活，立刻激活该 Agent 窗格（切 Tab、若主区折叠则展开）**并**在右侧打开它绑定的 Prompt 页（若 Prompt 钉在别的工作区则释放钉住、若右侧折叠则展开、切到 `Prompt` 标签页与 `Editor` 视图），同步完成后键盘焦点交给**右侧 Prompt 编辑器**，两侧 `⇄` 立刻变品红。<br>- **点右侧 `Prompt` 标题行最右的 `⇄`**：立刻切换并激活绑定的 Agent 窗格（跨工作区时切回目标工作区、若主区折叠则展开），键盘焦点交给**主区该 Agent 窗格**，两侧 `⇄` 立刻变品红。 |
-| **右键菜单清理** | - 左侧 Agent 右键菜单（`open_agent_menu`）：移除 `MenuCommand::OpenPrompt`（保留工作区、未打开 worktree、窗格、Todo 条目右键菜单里的 `OpenPrompt`）。<br>- 右侧 Prompt 编辑器右键菜单（`open_prompt_editor_menu`）：移除 `MenuCommand::OpenBoundAgent`（保留 `MenuCommand::UnbindBoundAgent`），并清理不再被引用的 `MenuCommand::OpenBoundAgent` 枚举项与 `MENU_PAGE_OPEN_AGENT` 文案常量。 |
+| **右键菜单快速同步与清理** | - 左侧 Agent 右键菜单（`open_agent_menu`）：移除旧 `Open prompt`，仅在已绑定有效 Prompt 页时在 `Edit title` 后提供 `Sync prompt`（`MenuCommand::SyncBoundPrompt`，无需确认，行为与左侧 `[⇄]` 一致）；保留工作区、未打开 worktree、窗格、Todo 条目右键菜单里的 `OpenPrompt`。<br>- 右侧 Prompt 编辑器右键菜单（`open_prompt_editor_menu`）：移除旧 `Open agent`（`OpenBoundAgent`），仅在当前页已绑定 Agent 时在 `Fork Page` 后提供 `Sync agent`（`MenuCommand::SyncBoundAgent`，无需确认，行为与右侧 `[⇄]` 一致），保留 `Unbind agent`。 |
 
 ---
 

@@ -245,6 +245,7 @@ fn bound_title_adds_open_prompt_after_edit_title() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
+            MenuCommand::SyncBoundPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent
         ]
@@ -252,7 +253,7 @@ fn bound_title_adds_open_prompt_after_edit_title() {
 }
 
 #[test]
-fn terminal_bound_title_omits_open_prompt_and_syncs_via_pair_action() {
+fn terminal_bound_title_adds_sync_prompt_and_syncs_both_sides() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     update_pane_agent(
@@ -287,15 +288,15 @@ fn terminal_bound_title_omits_open_prompt_and_syncs_via_pair_action() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
+            MenuCommand::SyncBoundPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent
         ],
-        "唯一窗格的终端 Agent 提供 Close 与解绑，不再提供 Open prompt"
+        "唯一窗格的终端 Agent 提供 Close、Sync prompt 与解绑"
     );
-    state.overlay = None;
-    assert!(crate::app::update::sync_agent_with_prompt(
-        &mut state, index
-    ));
+    select_command(&mut state, MenuCommand::SyncBoundPrompt);
+
+    assert_eq!(activate_menu(&mut state), None);
 
     let panel = &state.prompt_owner().prompt_panel;
     assert_eq!(
@@ -305,6 +306,10 @@ fn terminal_bound_title_omits_open_prompt_and_syncs_via_pair_action() {
     assert_eq!(
         panel.tree.item(7).map(|item| item.active_page),
         Some(PromptPageId::Saved(9))
+    );
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        Some(crate::app::state::AgentPromptPairState::Synced)
     );
 }
 
@@ -590,6 +595,7 @@ fn enter_commits_recent_binding_and_enables_open_prompt() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
+            MenuCommand::SyncBoundPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent
         ]
