@@ -1258,4 +1258,18 @@ fn left_click_agent_sync_icon_syncs_pane_and_prompt_end_to_end() {
         fixture.state.prompt_agent_pair_state(),
         Some(AgentPromptPairState::Synced)
     );
+
+    // 悬停 `[⇄]` 按钮：挂载对应的 TooltipTarget。
+    assert!(send_mouse(
+        &mut fixture.state,
+        &geo,
+        &fixture.config,
+        MouseEventKind::Moved,
+        icon_x.saturating_sub(1),
+        line2_y,
+    ));
+    assert_eq!(
+        fixture.state.tooltip.as_ref().map(|tip| tip.target),
+        Some(crate::app::tooltip::TooltipTarget::AgentPromptSync { index: 0 })
+    );
 }

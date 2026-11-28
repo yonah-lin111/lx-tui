@@ -29,7 +29,7 @@
 
 ## Phase 2：视觉样式、常量与两端渲染/命中（`ui/`）
 
-- [x] **T2.1** 在 `src/ui/text/workspace.rs` 新增 `pub const AGENT_PROMPT_SYNC_ICON: &str = "⇄";`，移除 `MENU_PAGE_OPEN_AGENT`。
+- [x] **T2.1** 在 `src/ui/text/workspace.rs` 新增 `pub const AGENT_PROMPT_SYNC_ICON: &str = "[⇄]";`，移除 `MENU_PAGE_OPEN_AGENT`。
 - [x] **T2.2** 在 `src/ui/style.rs` 新增语义样式 Token：
   - `agent_prompt_synced()`（`Color::Magenta` + `BOLD` + 移除 `DIM`）
   - `agent_prompt_bound()`（`text()`，同未打开 `[rec]`）
@@ -79,4 +79,5 @@
 
 - [x] **T5.1** 执行精确验证：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、受影响模块 `cargo test`（随后运行相关集成测试确认无回归）。
 - [x] **T5.2** 在 worktree 分支提交代码（含设计文档、实现与测试）。
-- [ ] **T5.3** 向用户汇报结果并询问是否合并到主分支。
+- [x] **T5.3** 补充需求：为同步图标添加 `[⇄]` 方括号包裹、拆分 `src/ui/left_panel/agents.rs`、接入两侧 `[⇄]` 悬停 Tooltip（`AgentPromptSync { index }` / `PromptAgentSync`）与对应渲染/命中/tooltip 测试。
+- [ ] **T5.4** 向用户汇报结果并询问是否合并到主分支。

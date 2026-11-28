@@ -9,7 +9,7 @@
 
 ### 核心目标
 
-- 在左侧 `Agents` 条目与右侧 `Prompt` 编辑器标题分割线上引入统一的**配对同步图标 `⇄`**，通过双态着色直观区分「已绑定且两侧同时打开配对」与「已绑定但当前未同步」。
+- 在左侧 `Agents` 条目与右侧 `Prompt` 编辑器标题分割线上引入统一的**配对同步按钮 `[⇄]`**，通过双态着色直观区分「已绑定且两侧同时打开配对」与「已绑定但当前未同步」，并在悬停时展示对应 Tooltip。
 - 点击任一端的 `⇄` 图标**立刻同步两端**（激活目标 Agent 窗格 + 展开并定位到绑定 Prompt 页），并将键盘焦点切换至对端。
 - 移除左侧 `Agents` 条目右键菜单中的 `Open prompt` 与右侧 `Prompt` 编辑器右键菜单中的 `Open agent`（保留 `Unbind agent` 以及工作区/窗格/Todo 菜单中的 `Open prompt`）。
 
@@ -21,7 +21,8 @@
 |---|---|
 | **同步配对判定（Synced）** | 严格实时配对：<br>1. 左侧：该 Agent 为当前激活工作区、当前激活 Tab 的聚焦窗格（`tab_index == active_tab && pane_id == focused`），且主区未折叠（`!state.panes_collapsed`）；<br>2. 右侧：右侧栏未折叠（`!state.prompt_collapsed`）、停留在 `RightTab::Prompt`、处于 `PromptMode::Editor` 视图，且当前编辑的 `(item_id, page_id)` 等于该 Agent 绑定的 `AgentPromptRef`，同时工作区作用域一致（同工作区或同仓库 peer worktree，`workspaces_share_prompt_scope`）；<br>3. 单栏紧凑模式（`state.compact_restore.is_some()`）下左右栏无法同时同屏展示，不计为 `Synced`（维持 `Bound` 态，仍可点击同步）。 |
 | **显示范围** | 仅**已存在有效绑定**的对象显示 `⇄`：<br>- 左侧 `Agents` 列表：每条已绑定有效已保存 Prompt 页的 Agent 条目显示 `⇄`；未绑定不显示。<br>- 右侧 `Prompt` 区域：仅 `PromptMode::Editor` 视图下，当前打开页已绑定 Agent 时在标题分割线显示 `⇄`；`Tree` / `Pages` 视图及未绑定页不显示。 |
-| **图标与配色** | 统一使用字符 `⇄`：<br>- **已同步配对（`Synced`）**：品红加粗（`Color::Magenta` + `Modifier::BOLD`，显式移除 `DIM`），不与运行绿、阻塞黄、强调青冲突；<br>- **已绑定未同步（`Bound`）**：与 Prompt 工具栏未打开 `[rec]` 按钮同色（列表内 `style::text()`；边框分割线上 `style::agent_prompt_bound_on_border()`，显式重置前景并移除 `DIM`/`BOLD`）。 |
+| **图标与配色** | 统一使用按钮 `[⇄]`（3 列宽）：<br>- **已同步配对（`Synced`）**：品红加粗（`Color::Magenta` + `Modifier::BOLD`，显式移除 `DIM`），不与运行绿、阻塞黄、强调青冲突；<br>- **已绑定未同步（`Bound`）**：与 Prompt 工具栏未打开 `[rec]` 按钮同色（列表内 `style::text()`；边框分割线上 `style::agent_prompt_bound_on_border()`，显式重置前景并移除 `DIM`/`BOLD`）。 |
+| **Hover Tooltip** | 悬停 `[⇄]` 按钮按当前配对状态展示英文 Tooltip（紧凑模式下不触发）：<br>- 左侧 Agent `[⇄]`：`Bound` 时为 `"sync with bound prompt"`，`Synced` 时为 `"focus bound prompt"`；<br>- 右侧 Prompt `[⇄]`：`Bound` 时为 `"sync with bound agent"`，`Synced` 时为 `"focus bound agent"`。 |
 | **摆放位置与窄宽截断** | - **左侧 `Agents` 条目**：放在**第 2 行最右侧**（`└─ <title>  ⇄`）。宽度不足时优先截断第 2 行标题，保证 `⇄` 始终保留。<br>- **右侧 `Prompt` 标题分割线**：放在**同行最右侧**（`├条目名 · 页名────⇄┤`，紧贴右端 `┤` 之前）。宽度不足时优先保留 `⇄`（含左侧 1 列间隔），再按原有优先级截断（条目名 → 页名），`status_rect` 页名点击区同步扣除右侧预留宽度，避免重叠。 |
 | **点击交互与焦点归属** | - **点左侧任意已绑定 Agent 的 `⇄`**：无论该 Agent 当前是否激活，立刻激活该 Agent 窗格（切 Tab、若主区折叠则展开）**并**在右侧打开它绑定的 Prompt 页（若 Prompt 钉在别的工作区则释放钉住、若右侧折叠则展开、切到 `Prompt` 标签页与 `Editor` 视图），同步完成后键盘焦点交给**右侧 Prompt 编辑器**，两侧 `⇄` 立刻变品红。<br>- **点右侧 `Prompt` 标题行最右的 `⇄`**：立刻切换并激活绑定的 Agent 窗格（跨工作区时切回目标工作区、若主区折叠则展开），键盘焦点交给**主区该 Agent 窗格**，两侧 `⇄` 立刻变品红。 |
 | **右键菜单清理** | - 左侧 Agent 右键菜单（`open_agent_menu`）：移除 `MenuCommand::OpenPrompt`（保留工作区、未打开 worktree、窗格、Todo 条目右键菜单里的 `OpenPrompt`）。<br>- 右侧 Prompt 编辑器右键菜单（`open_prompt_editor_menu`）：移除 `MenuCommand::OpenBoundAgent`（保留 `MenuCommand::UnbindBoundAgent`），并清理不再被引用的 `MenuCommand::OpenBoundAgent` 枚举项与 `MENU_PAGE_OPEN_AGENT` 文案常量。 |
@@ -186,7 +187,7 @@ impl AppState {
 
 ```rust
 /// Agent ↔ Prompt 绑定同步图标（左侧 Agents 条目第 2 行最右 & 右侧 Prompt 标题行最右共用）。
-pub const AGENT_PROMPT_SYNC_ICON: &str = "⇄";
+pub const AGENT_PROMPT_SYNC_ICON: &str = "[⇄]";
 ```
 
 同时删除不再使用的 `pub const MENU_PAGE_OPEN_AGENT: &str = "Open agent";`。

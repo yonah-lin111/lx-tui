@@ -115,6 +115,9 @@ pub(crate) fn targets(
     if let Some(area) = left_panel::add_workspace_button(view) {
         targets.push((TooltipTarget::AddWorkspace, area));
     }
+    for (index, area) in left_panel::agent_sync_rects(view, state) {
+        targets.push((TooltipTarget::AgentPromptSync { index }, area));
+    }
     if let Some(area) = ui::web_button(view, state) {
         targets.push((TooltipTarget::SidebarWeb, area));
     }
@@ -227,6 +230,11 @@ pub(crate) fn targets(
                 ui::right_panel::prompt::frame::prompt_status_rect(view.right_panel, state)
             {
                 targets.push((TooltipTarget::PromptTemplateStatus, rect));
+            }
+            if let Some(rect) =
+                ui::right_panel::prompt::frame::prompt_sync_rect(view.right_panel, state)
+            {
+                targets.push((TooltipTarget::PromptAgentSync, rect));
             }
             let text_area =
                 ui::right_panel::prompt::frame::prompt_main_rect(view.right_panel, state);

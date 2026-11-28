@@ -1073,4 +1073,19 @@ fn mouse_click_prompt_sync_icon_switches_to_bound_agent_and_marks_synced() {
         state.agent_prompt_pair_state(0, 0, bound_pane, AgentKind::Claude),
         Some(AgentPromptPairState::Synced)
     );
+
+    // 悬停右侧标题行 `[⇄]`：挂载 TooltipTarget::PromptAgentSync。
+    handle_terminal_event(
+        mouse(MouseEventKind::Moved, sync.x + 1, sync.y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert_eq!(
+        state.tooltip.as_ref().map(|tip| tip.target),
+        Some(crate::app::tooltip::TooltipTarget::PromptAgentSync)
+    );
 }

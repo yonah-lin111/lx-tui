@@ -74,6 +74,12 @@ pub enum TooltipTarget {
     TodoWeekNext,
     /// prompt 标题行的页名（本页有已闭合 `&&&` 时点击循环状态）。
     PromptTemplateStatus,
+    /// 左侧 Agents 列表条目的 `[⇄]` 配对同步按钮；`index` 为 `agent_entries()` 槽位索引。
+    AgentPromptSync {
+        index: usize,
+    },
+    /// prompt 标题行最右侧的 `[⇄]` 配对同步按钮。
+    PromptAgentSync,
     /// prompt 文本区内的模板块按钮；`line` 为块起始逻辑行。
     TemplateButton {
         line: usize,

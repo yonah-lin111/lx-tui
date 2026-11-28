@@ -306,7 +306,7 @@ fn title_row_renders_sync_icon_at_rightmost_with_pair_colors() {
     let panel = Rect::new(0, 0, 48, 8);
     let border = crate::ui::right_panel::prompt::frame::title_row(panel).expect("title row");
 
-    // Bound 态：右端 `┤` 左侧一列显示 `⇄`，Reset 前景、无 DIM/BOLD（与未打开 `[rec]` 同色）。
+    // Bound 态：右端 `┤` 左侧紧邻 `[⇄]`，Reset 前景、无 DIM/BOLD（与未打开 `[rec]` 同色）。
     let bound_data = TitleRowData {
         title: Some("named prompt"),
         draft: false,
@@ -319,12 +319,19 @@ fn title_row_renders_sync_icon_at_rightmost_with_pair_colors() {
     }
     paint_title_row(&mut buf, border, &bound_data, None);
     let sync = sync_rect(border, &bound_data).expect("sync rect");
-    assert_eq!(sync.x, panel.right().saturating_sub(2));
+    let icon_w = u16::try_from(text::AGENT_PROMPT_SYNC_ICON.chars().count()).expect("icon width");
+    assert_eq!(sync.width, icon_w);
+    assert_eq!(sync.x, panel.right().saturating_sub(1 + icon_w));
     assert_eq!(sync.y, border.y);
-    assert_eq!(buf[(sync.x, sync.y)].symbol(), text::AGENT_PROMPT_SYNC_ICON);
-    assert_eq!(buf[(sync.x, sync.y)].fg, Color::Reset);
-    assert!(!buf[(sync.x, sync.y)].modifier.contains(Modifier::DIM));
-    assert!(!buf[(sync.x, sync.y)].modifier.contains(Modifier::BOLD));
+    let rendered_icon: String = (sync.x..sync.right())
+        .map(|x| buf[(x, sync.y)].symbol())
+        .collect();
+    assert_eq!(rendered_icon, text::AGENT_PROMPT_SYNC_ICON);
+    for x in sync.x..sync.right() {
+        assert_eq!(buf[(x, sync.y)].fg, Color::Reset);
+        assert!(!buf[(x, sync.y)].modifier.contains(Modifier::DIM));
+        assert!(!buf[(x, sync.y)].modifier.contains(Modifier::BOLD));
+    }
 
     // Synced 态：品红加粗，无 DIM。
     let synced_data = TitleRowData {
@@ -336,10 +343,15 @@ fn title_row_renders_sync_icon_at_rightmost_with_pair_colors() {
         render_divider(panel, header, &mut buf, false);
     }
     paint_title_row(&mut buf, border, &synced_data, None);
-    assert_eq!(buf[(sync.x, sync.y)].symbol(), text::AGENT_PROMPT_SYNC_ICON);
-    assert_eq!(buf[(sync.x, sync.y)].fg, Color::Magenta);
-    assert!(buf[(sync.x, sync.y)].modifier.contains(Modifier::BOLD));
-    assert!(!buf[(sync.x, sync.y)].modifier.contains(Modifier::DIM));
+    let rendered_icon: String = (sync.x..sync.right())
+        .map(|x| buf[(x, sync.y)].symbol())
+        .collect();
+    assert_eq!(rendered_icon, text::AGENT_PROMPT_SYNC_ICON);
+    for x in sync.x..sync.right() {
+        assert_eq!(buf[(x, sync.y)].fg, Color::Magenta);
+        assert!(buf[(x, sync.y)].modifier.contains(Modifier::BOLD));
+        assert!(!buf[(x, sync.y)].modifier.contains(Modifier::DIM));
+    }
 }
 
 #[test]
