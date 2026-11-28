@@ -364,9 +364,7 @@ async fn web_report_effects_survive_persistence_pump_and_reach_chat_stream_pump(
         AiWebSite, AppState, AssistantStepView, ChatMessageView, ChatPartView, FocusedContainer,
         LxEntry, PaneView, RightTab,
     };
-    use crate::app::update::{
-        apply_lx_input, on_web_report_finished, select_right_tab, try_send,
-    };
+    use crate::app::update::{apply_lx_input, on_web_report_finished, select_right_tab, try_send};
     use crate::chat::events::PartKind;
     use crate::db::service::Persistence;
     use crate::event::AppEvent;

@@ -1,14 +1,14 @@
 # 修复 lx 与右侧 Web `/report` 永久 Loading 及无法传递给 Native / Hybrid — 任务拆解
 
 > 对应设计文档：`docs/feature/lx-web-report-loading-fix/design.md`  
-> 状态：**待用户审核确认后执行**
+> 状态：**已完成并验证，等待用户确认是否合并**
 
 ## 任务总览
 
 - [x] **阶段 1**：先补复现测试（锁定 `persistence.pump` 吞掉效应与状态机边界缺陷）
 - [x] **阶段 2**：收敛 `Effect::is_ai_web` 唯一来源并修复 `db::service::is_network_effect` 放行清单
 - [x] **阶段 3**：加固 `on_ai_web_session_bound` 与 `on_web_report_finished` 状态机防死 loading 边界
-- [ ] **阶段 4**：执行精确测试、格式与 Clippy 校验，输出收口报告
+- [x] **阶段 4**：执行精确测试、格式与 Clippy 校验，输出收口报告
 
 ---
 
@@ -110,7 +110,7 @@
 
 ## 阶段 4：精确校验与收口
 
-### [ ] Task 4.1：运行精确测试与静态检查
+### [x] Task 4.1：运行精确测试与静态检查
 - **执行命令**（优先经 `rtk` 封装，失效时退回原命令）：
   1. `cargo fmt --check`
   2. `cargo test db::service::effect_routing_tests`
