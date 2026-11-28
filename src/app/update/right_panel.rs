@@ -15,6 +15,7 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
     if state.right_tab == tab {
         return changed;
     }
+    let prev = state.right_tab;
     commit_todo_edit(state); // 切走 Todo 时提交进行中的编辑（与切工作区同口径）
     state.right_tab = tab;
     state.right_tab_hover = None;
@@ -26,16 +27,62 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
     state.todo_input_drag = false;
     state.todo.scope_list.hover = None;
     state.todo.scope_list.scroll_drag = None;
-    if tab == RightTab::Prompt {
-        state.prompt_resize_pending = true;
-        state.todo.scope_list.search.clear_selection();
-    } else {
+    if prev == RightTab::Prompt {
         clear_selection(state); // prompt 选区
         state.prompt.clear_panel(); // 块/斜杠/提及/引用/粘贴面板
         state.prompt_tree_hover = None; // 列表悬停行
         state.prompt_recent_hover = None; // recent 抽屉悬停行
+    } else if prev == RightTab::Web {
+        clear_right_web_transient_state(state);
+    }
+    match tab {
+        RightTab::Prompt => {
+            state.prompt_resize_pending = true;
+            state.todo.scope_list.search.clear_selection();
+        }
+        RightTab::Todo => {}
+        RightTab::Web => {
+            state.prompt_resize_pending = true;
+            state.todo.scope_list.search.clear_selection();
+            super::chat::web::apply_ai_web_status(&mut state.right_web.lx);
+        }
     }
     true
+}
+
+/// 切离或折叠右侧 `Web` Tab 时只收起指向可见位置的瞬时浮层/选区/拖拽现场；
+/// 对话记录、草稿、选中站点、模型配置与在途流/报告全量保活。
+pub(crate) fn clear_right_web_transient_state(state: &mut AppState) {
+    let web_id = state.right_web_id;
+    state.right_web.lx.clear_transient_popups();
+    if state
+        .lx_selection
+        .as_ref()
+        .is_some_and(|sel| sel.pane() == web_id)
+    {
+        state.lx_selection = None;
+    }
+    if state.lx_input_drag == Some(web_id) {
+        state.lx_input_drag = None;
+    }
+    if state
+        .lx_history_scroll_drag
+        .is_some_and(|(id, _)| id == web_id)
+    {
+        state.lx_history_scroll_drag = None;
+    }
+    if state.lx_scroll_drag.is_some_and(|(id, _)| id == web_id) {
+        state.lx_scroll_drag = None;
+    }
+    if state
+        .lx_card_press
+        .as_ref()
+        .is_some_and(|(id, _)| *id == web_id)
+    {
+        state.lx_card_press = None;
+    }
+    state.right_web.lx.chat.hover = None;
+    state.right_web.lx.chat.jump_bottom_hover = false;
 }
 
 /// 把焦点交给右侧容器的指定面板；返回是否发生变化。
@@ -46,6 +93,7 @@ fn focus_right_tab(state: &mut AppState, tab: RightTab) -> bool {
     state.set_focus(match tab {
         RightTab::Prompt => FocusedContainer::Prompt,
         RightTab::Todo => FocusedContainer::Todo,
+        RightTab::Web => FocusedContainer::Web,
     })
 }
 
@@ -62,3 +110,11 @@ pub fn set_right_tab_hover(state: &mut AppState, hover: Option<RightTab>) -> boo
 pub fn prompt_panel_active(state: &AppState) -> bool {
     state.right_tab == RightTab::Prompt && !state.prompt_collapsed
 }
+
+/// 右侧 Web 面板当前是否处于激活可见态。
+pub fn web_panel_active(state: &AppState) -> bool {
+    state.is_right_web_visible()
+}
+
+#[cfg(test)]
+mod tests;

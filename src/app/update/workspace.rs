@@ -253,12 +253,22 @@ pub const AGENT_LAUNCH_DELAY: Duration = Duration::from_millis(150);
 ///
 /// 这里只登记待写入命令，真正的字节由事件循环在 PTY 对齐后写入。
 pub fn create_agent_tab(state: &mut AppState, workspace: usize, command: &str) -> Option<PaneId> {
+    create_agent_tab_with_launch_command(state, workspace, command, command)
+}
+
+/// 新建终端标签并分别登记持久重拉命令与本次一次性启动命令（供右侧 Web `/report` handoff 使用）。
+pub fn create_agent_tab_with_launch_command(
+    state: &mut AppState,
+    workspace: usize,
+    persisted_command: &str,
+    launch_command: &str,
+) -> Option<PaneId> {
     let pane = create_terminal_tab(state, workspace)?;
     let target = state.pane_mut_anywhere(pane)?;
     target.agent = None;
-    target.terminal_agent_command = Some(command.to_string());
+    target.terminal_agent_command = Some(persisted_command.to_string());
     target.pending_launch = Some(PendingAgentLaunch {
-        command: command.to_string(),
+        command: launch_command.to_string(),
         at: Instant::now() + AGENT_LAUNCH_DELAY,
     });
     mark_workspace_layout_dirty(state, workspace);

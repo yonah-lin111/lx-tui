@@ -698,3 +698,18 @@ fn web_slash_commands_include_report_and_local_entries_exclude_it() {
     assert_eq!(parse_report_command("/reported"), None);
     assert_eq!(parse_report_command("hello /report"), None);
 }
+
+#[test]
+fn right_web_slash_commands_exclude_exit() {
+    use crate::app::state::LxEntry;
+
+    let web_entries = SlashPanel::command_entries_for_mode(LxEntry::AiWeb, true, "");
+    assert_eq!(web_entries.len(), 6);
+    assert!(!web_entries.contains(&SlashEntry::Command(SlashCommand::Exit)));
+    assert!(web_entries.contains(&SlashEntry::Command(SlashCommand::Report)));
+    assert!(web_entries.contains(&SlashEntry::Command(SlashCommand::Model)));
+    assert!(SlashPanel::command_entries_for_mode(LxEntry::AiWeb, true, "exit").is_empty());
+
+    let standalone_web = SlashPanel::command_entries_for(LxEntry::AiWeb, "");
+    assert!(standalone_web.contains(&SlashEntry::Command(SlashCommand::Exit)));
+}

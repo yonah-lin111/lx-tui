@@ -50,7 +50,7 @@ pub fn refresh_lx_status(state: &mut AppState, pane: PaneId) {
 
 /// 启动/配置加载后刷新所有窗格状态行。
 pub fn refresh_all_lx_status(state: &mut AppState) {
-    for pane in state.all_pane_ids() {
+    for pane in state.all_lx_pane_ids() {
         refresh_lx_status(state, pane);
     }
 }
@@ -83,7 +83,7 @@ pub fn sync_session_selection(
     session_id: &str,
     selection: &crate::config::ai::ModelSelection,
 ) {
-    let panes = state.all_pane_ids();
+    let panes = state.all_lx_pane_ids();
     for pane in panes {
         if pane == source {
             continue;
@@ -118,7 +118,7 @@ pub fn refresh_active_tab_lx_status(state: &mut AppState) {
 ///
 /// 只刷无消息窗格：它们不可能持有一次性省略提示；有历史的窗格等下一次自身事件刷新。
 pub fn refresh_fallback_lx_status(state: &mut AppState) {
-    let panes = state.all_pane_ids();
+    let panes = state.all_lx_pane_ids();
     for pane in panes {
         let needs = state.pane_anywhere(pane).is_some_and(|target| {
             target.view == crate::app::state::PaneView::Lx
@@ -169,7 +169,7 @@ pub fn pin_lx_viewport(state: &mut AppState, pane: PaneId) -> bool {
 /// 流中/本地命令在跑推进扫描帧与本轮耗时；`/compact` 摘要无流式输出，同样按帧刷新 `elapsed_ms`。
 pub fn advance_lx_loading(state: &mut AppState) -> bool {
     let mut changed = false;
-    for pane in state.all_pane_ids() {
+    for pane in state.all_lx_pane_ids() {
         let Some(target) = state.pane_mut_anywhere(pane) else {
             continue;
         };

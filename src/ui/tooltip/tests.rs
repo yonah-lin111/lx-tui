@@ -615,3 +615,18 @@ fn hits_agent_and_prompt_sync_buttons_and_flips_tooltip_hints() {
         "focus bound agent"
     );
 }
+
+#[test]
+fn prompt_pin_tooltip_is_hidden_on_right_web_tab() {
+    let mut state = AppState::demo();
+    state.prompt_width = 48;
+    let view = view_for(&state);
+    let pin = ui::prompt_pin_button(view.right_panel, false).expect("pin rect");
+    assert_eq!(
+        target_at(&view, &state, SCREEN, pin.x, pin.y),
+        Some(TooltipTarget::PromptPin)
+    );
+
+    crate::app::update::select_right_tab(&mut state, crate::app::state::RightTab::Web);
+    assert_eq!(target_at(&view, &state, SCREEN, pin.x, pin.y), None);
+}

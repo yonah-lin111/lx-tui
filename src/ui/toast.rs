@@ -49,6 +49,9 @@ pub fn rect(
     let width = width.min(screen.width);
     let container = match toast.anchor {
         Some(id) if id == state.prompt.id() => Some(view.right_panel),
+        Some(id) if state.is_right_web_pane(id) => {
+            state.is_right_web_visible().then_some(view.right_panel)
+        }
         Some(id) => {
             // 锚定到具体窗格的 toast 仅在该窗格属于当前活动标签页时显示；
             // 切换到其它标签页或工作区后直接隐藏，不跨标签页窜位到屏幕顶部居中。

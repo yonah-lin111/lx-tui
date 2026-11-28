@@ -133,6 +133,7 @@ pub fn prompt_pin_button(panel: Rect, pinned: bool) -> Option<Rect> {
 pub fn prompt_pin_at(view: &layout::ViewLayout, state: &AppState, column: u16, row: u16) -> bool {
     !view.compact
         && !state.prompt_collapsed
+        && state.right_tab != crate::app::state::RightTab::Web
         && prompt_pin_button(view.right_panel, state.prompt_pinned.is_some())
             .is_some_and(|area| area.contains((column, row).into()))
 }
@@ -177,7 +178,7 @@ pub(crate) fn render_panel_buttons(
 
 /// 绘制 prompt 底边钉住按钮：未钉 `[pin]`、已钉 `[unpin]`，逐格强调色。
 fn render_prompt_pin(frame: &mut Frame<'_>, view: &layout::ViewLayout, state: &AppState) {
-    if state.prompt_collapsed {
+    if state.prompt_collapsed || state.right_tab == crate::app::state::RightTab::Web {
         return;
     }
     let pinned = state.prompt_pinned.is_some();

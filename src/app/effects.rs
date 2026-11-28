@@ -196,6 +196,14 @@ pub enum Effect {
         note: String,
         transcript: crate::chat::compact::WebReportTranscript,
     },
+    /// 右侧 Web `/report` 总结完成：写一次性 handoff 文件并在目标工作区新建终端 Tab 启动独立 `lx`。
+    LaunchWebReportTab {
+        pane: crate::tiling::PaneId,
+        workspace: usize,
+        target_entry: crate::app::state::LxEntry,
+        source: String,
+        body: String,
+    },
     /// `/new` 时从磁盘全量重读最新配置（对齐 Codex `prepare_fresh_session`：
     /// `ai.json` / `connect.json` / `subagents.json` / `sandbox.json` / `settings.json` /
     /// `skills.json` / `mcp.json`），让跨进程修改的设置在新建会话立即生效。

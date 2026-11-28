@@ -873,8 +873,8 @@ pub(crate) fn open_right_click_menu(
         }
     }
     // `lx` 输入框右键菜单：优先命中 `[Pasted ...]` 芯片解包，其次激活选区包裹；
-    // 必须位于 `!state.standalone_lx` 判定之前，以同时覆盖工作区窗格与独立 `lx` 窗口。
-    if let Some((pane, inner)) = pane_at(state, rects, column, row)
+    // 必须位于 `!state.standalone_lx` 判定之前，以同时覆盖工作区窗格、独立 `lx` 窗口与右侧 `Web` 面板。
+    if let Some((pane, inner)) = super::mouse::hit::lx_pane_at(state, rects, view, column, row)
         && state.is_lx_pane(pane)
         && let Some(target) = state.pane_anywhere(pane)
     {
@@ -903,9 +903,16 @@ pub(crate) fn open_right_click_menu(
                 update::open_lx_selection_wrap_menu(state, pane, start..end, (column, row));
                 return true;
             }
-            if state.standalone_lx || target.lx.btw_editing() || target.lx.agents_editing() {
+            if state.standalone_lx
+                || state.is_right_web_pane(pane)
+                || target.lx.btw_editing()
+                || target.lx.agents_editing()
+            {
                 return false;
             }
+        }
+        if state.is_right_web_pane(pane) {
+            return false;
         }
     }
     if !state.standalone_lx

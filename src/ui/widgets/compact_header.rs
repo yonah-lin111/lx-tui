@@ -32,7 +32,7 @@ pub fn render(frame: &mut Frame<'_>, view: &ViewLayout, state: &AppState) {
 /// 左侧 `[ws]`、右侧 `[panel]`；打开对应全屏栏时使用实心强调色。
 fn render_buttons(buf: &mut Buffer, view: &ViewLayout, state: &AppState) {
     let left_active = state.sidebar_focused();
-    let right_active = state.prompt_focused() || state.todo_focused();
+    let right_active = state.prompt_focused() || state.todo_focused() || state.web_focused();
     write(
         buf,
         view.compact_left_button.x,

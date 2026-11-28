@@ -77,7 +77,9 @@ pub(super) fn apply_external_model_input(lx: &mut Lx, command: LxInput) {
 
 /// 排空当前焦点窗格 `@` External 二级模型选择产生的切换或默认模型保存请求。
 pub(crate) fn drain_pending_external_model(state: &mut AppState) {
-    let pane = state.active_tab().layout.focus();
+    let Some(pane) = state.active_lx_pane_id() else {
+        return;
+    };
     let Some(action) = state
         .pane_mut_anywhere(pane)
         .and_then(|pane| pane.lx.pending_external_model.take())

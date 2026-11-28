@@ -1007,3 +1007,51 @@ fn prompt_ctrl_or_cmd_shift_a_selects_all_while_ctrl_a_keeps_line_start() {
         );
     }
 }
+
+#[test]
+fn web_focus_routes_keys_to_lx_and_never_leaks_to_pty() {
+    let mode = TermMode::empty();
+    let ch = super::route_for_pane(
+        KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+        mode,
+        crate::app::state::FocusedContainer::Web,
+        None,
+        false,
+        false,
+    );
+    assert_eq!(ch, Some(Routed::Lx(LxInput::Char('x'))));
+
+    let ctrl_c = super::route_for_pane(
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        mode,
+        crate::app::state::FocusedContainer::Web,
+        None,
+        false,
+        false,
+    );
+    assert_eq!(ctrl_c, Some(Routed::Lx(LxInput::Clear)));
+
+    let ctrl_d = super::route_for_pane(
+        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+        mode,
+        crate::app::state::FocusedContainer::Web,
+        None,
+        false,
+        false,
+    );
+    assert!(!matches!(ctrl_d, Some(Routed::Pane(_))));
+
+    let mut repeat_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    repeat_enter.kind = crossterm::event::KeyEventKind::Repeat;
+    assert_eq!(
+        super::route_for_pane(
+            repeat_enter,
+            mode,
+            crate::app::state::FocusedContainer::Web,
+            None,
+            false,
+            false,
+        ),
+        None
+    );
+}

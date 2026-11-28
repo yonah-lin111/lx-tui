@@ -436,7 +436,7 @@ pub(crate) fn resolve_task_btw_visible(
 /// `total_rows` 只在 `rows_dirty` 时重算；resize 不产生 delta，必须显式失效，
 /// 否则滚动条总量、翻页与拖拽钳制会一直沿用旧宽度下的行数。
 pub(crate) fn invalidate_task_agent_rows(state: &mut AppState) {
-    for pane in state.all_pane_ids() {
+    for pane in state.all_lx_pane_ids() {
         let Some(target) = state.pane_mut_anywhere(pane) else {
             continue;
         };

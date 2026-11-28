@@ -206,3 +206,83 @@ fn home_left_right_cycles_entries_only_when_input_empty_and_on_home() {
     apply_lx_input(&mut state, LxInput::Left);
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
 }
+
+#[test]
+fn right_web_home_nav_cycles_sites_directly_and_blocks_exit() {
+    use crate::app::state::{AiWebSite, AppState, FocusedContainer, RightTab, SlashCommand};
+    use crate::app::update::{apply_slash_command, select_right_tab, set_lx_entry};
+
+    let mut state = AppState::demo();
+    let web_id = state.right_web_id;
+    assert!(select_right_tab(&mut state, RightTab::Web));
+    assert_eq!(state.focus(), FocusedContainer::Web);
+
+    // Tab 静默无动作，不切换二级焦点也不离站
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert!(!state.right_web.lx.ai_web_site_focus);
+    assert_eq!(state.right_web.lx.entry, LxEntry::AiWeb);
+
+    // ←/→ 直接循环切换站点
+    assert_eq!(state.right_web.lx.ai_web_site, AiWebSite::Deepseek);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.right_web.lx.ai_web_site, AiWebSite::Gemini);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.right_web.lx.ai_web_site, AiWebSite::Grok);
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.right_web.lx.ai_web_site, AiWebSite::Gemini);
+
+    // 禁止切换离开 AiWeb
+    set_lx_entry(&mut state, web_id, LxEntry::Native);
+    assert_eq!(state.right_web.lx.entry, LxEntry::AiWeb);
+
+    // 禁止 /exit 退出应用（面板采纳与手敲 /exit 回车均被拒绝）
+    assert!(apply_slash_command(&mut state, web_id, SlashCommand::Exit));
+    assert!(!state.should_quit);
+    assert!(state.right_web.lx.toast.is_some());
+
+    state.right_web.lx.toast = None;
+    state.right_web.lx.input = "/exit".into();
+    assert!(crate::app::update::try_send(&mut state, web_id));
+    assert!(!state.should_quit);
+    assert_eq!(
+        state
+            .right_web
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| t.message.as_str()),
+        Some(crate::ui::text::LX_WEB_ALLOWED_CMDS)
+    );
+}
+
+#[test]
+fn right_web_clears_expired_arms_and_standalone_web_allows_manual_exit() {
+    use crate::app::state::{AppState, LxEntry, RightTab, SlashPanel, StopPanel};
+    use crate::app::update::{clear_expired_arms, select_right_tab, set_lx_entry, try_send};
+    use std::time::{Duration, Instant};
+
+    // P2-3: clear_expired_arms 必须清理 right_web_id 的过期待命与无目标的 SlashPanel::Stop
+    let mut state = AppState::demo();
+    select_right_tab(&mut state, RightTab::Web);
+    state.right_web.lx.rewind.armed_at = Some(Instant::now() - Duration::from_secs(10));
+    state.right_web.lx.chat.stop_armed_at = Some(Instant::now() - Duration::from_secs(10));
+    state.right_web.lx.slash = Some(SlashPanel::Stop(Box::new(StopPanel::new(
+        crate::app::state::StopAvailability {
+            main: true,
+            ..Default::default()
+        },
+    ))));
+
+    assert!(clear_expired_arms(&mut state));
+    assert!(state.right_web.lx.rewind.armed_at.is_none());
+    assert!(state.right_web.lx.chat.stop_armed_at.is_none());
+    assert!(state.right_web.lx.slash.is_none());
+
+    // P3-3: 独立 lx 窗口 AiWeb 模式手敲 /exit 直接退出，不误弹警告
+    let mut standalone = AppState::standalone_lx();
+    let pane = standalone.standalone_pane_id().expect("standalone pane");
+    set_lx_entry(&mut standalone, pane, LxEntry::AiWeb);
+    standalone.pane_mut_anywhere(pane).expect("pane").lx.input = "/exit".into();
+    assert!(try_send(&mut standalone, pane));
+    assert!(standalone.should_quit);
+}

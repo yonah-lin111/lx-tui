@@ -127,7 +127,9 @@ pub(crate) fn arm_lx_selection(
         state.lx_selection_autoscroll = None;
         return;
     }
-    let Some((rect, surface)) = lx_surface_geom(state, pane, &geometry.rects, cache) else {
+    let Some((rect, surface)) =
+        lx_surface_geom(state, pane, &geometry.rects, &geometry.view, cache)
+    else {
         state.lx_selection_autoscroll = None;
         return;
     };
@@ -424,10 +426,11 @@ fn lx_surface_geom(
     state: &AppState,
     pane: PaneId,
     rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
     cache: &mut ui::RenderCache,
 ) -> Option<(Rect, LxScrollSurface)> {
-    let (_, rect) = rects.iter().find(|(id, _)| *id == pane)?;
-    let inner = state.pane_inner(*rect);
+    let rect = super::hit::lx_pane_rect(state, rects, view, pane)?;
+    let inner = state.pane_inner(rect);
     let target = state.pane_anywhere(pane)?;
     if target.view != PaneView::Lx {
         return None;
@@ -456,10 +459,10 @@ fn lx_step(
     geometry: &Geometry,
     cache: &mut ui::RenderCache,
 ) -> bool {
-    let Some((_, rect)) = geometry.rects.iter().find(|(id, _)| *id == pane) else {
+    let Some(rect) = super::hit::lx_pane_rect(state, &geometry.rects, &geometry.view, pane) else {
         return false;
     };
-    let inner = state.pane_inner(*rect);
+    let inner = state.pane_inner(rect);
     if inner.width == 0 || inner.height == 0 {
         return false;
     }
@@ -498,19 +501,22 @@ fn lx_step(
                 .pane_anywhere(pane)
                 .and_then(|target| target.lx.task.as_ref())
                 .is_some_and(|page| page.tab == TaskTab::External);
+            let lx_rects = super::hit::lx_rects(state, &geometry.rects, &geometry.view);
             if is_external {
                 scroll_external_detail_clamped(state, pane, inner, delta, cache)
             } else {
-                update::resolve_task_output_visible(state, &geometry.rects);
+                update::resolve_task_output_visible(state, &lx_rects);
                 update::scroll_task_output(state, pane, delta)
             }
         }
         LxScrollSurface::TaskAgents => {
-            update::resolve_task_agents_visible(state, &geometry.rects, cache);
+            let lx_rects = super::hit::lx_rects(state, &geometry.rects, &geometry.view);
+            update::resolve_task_agents_visible(state, &lx_rects, cache);
             update::scroll_agents_detail(state, pane, delta)
         }
         LxScrollSurface::TaskBtw => {
-            update::resolve_task_btw_visible(state, &geometry.rects, cache);
+            let lx_rects = super::hit::lx_rects(state, &geometry.rects, &geometry.view);
+            update::resolve_task_btw_visible(state, &lx_rects, cache);
             update::scroll_btw_detail(state, pane, delta)
         }
     };

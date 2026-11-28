@@ -90,3 +90,5 @@ pub const LX_WEB_REPORT_EMPTY: &str = "No completed conversation to report yet";
 pub const LX_WEB_REPORT_BUSY: &str = "Wait for the current turn to finish";
 /// Web 报告已在生成中（禁止重入）。
 pub const LX_WEB_REPORT_RUNNING: &str = "A report is already generating";
+/// 右侧 Web `/report` 在新标签页打开独立 `lx` 后的 Toast 提示。
+pub const LX_REPORT_OPENED_TAB: &str = "Report opened in new tab";

@@ -243,6 +243,16 @@ impl Pane {
         }
     }
 
+    /// 构造右侧容器全局 `Web` 面板专用的纯内存 `Lx` 占位窗格（不启动 PTY）。
+    pub fn right_web() -> Self {
+        let mut pane = Self::new();
+        pane.kind = PaneKind::Placeholder;
+        pane.view = PaneView::Lx;
+        pane.terminal = Terminal::new(1, 1);
+        pane.lx = Lx::web_only();
+        pane
+    }
+
     /// 侧栏 Agents 应展示的终端 CLI Agent（运行态取实时快照，退出保留态返回 `Idle` 以显示空心灰点 `○`）。
     pub fn retained_terminal_agent(&self) -> Option<(AgentKind, crate::detect::AgentState)> {
         if let Some(snapshot) = self.agent.as_ref() {

@@ -76,6 +76,7 @@ pub fn apply(action: Action, state: &mut AppState) {
                 state.set_focus(FocusedContainer::Panes);
                 clear_selection(state);
                 state.prompt.clear_panel();
+                right_panel::clear_right_web_transient_state(state);
                 state.prompt_drag = None;
                 state.todo_drag = None;
                 state.todo_scroll_drag = None;

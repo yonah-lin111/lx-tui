@@ -181,6 +181,8 @@ pub struct StartupCounts {
 pub struct Lx {
     /// 当前选中入口；首页可由鼠标或空输入 `←`/`→` 切换，`/resume` 按会话模式自动切换，重启复位为 Native。
     pub entry: LxEntry,
+    /// 是否锁定为纯 Web 模式（右侧统一容器 `Web` Tab 使用）：隐藏 4 个一级入口行与 `/exit`。
+    pub web_only: bool,
     /// AI Web 入口当前选中的目标站点。
     pub ai_web_site: AiWebSite,
     /// 欢迎页选中 `Web` 时，焦点是否位于二级站点行（`DeepSeek / Gemini / Grok`）。
@@ -384,6 +386,7 @@ impl Lx {
     fn build(plain: bool) -> Self {
         Self {
             entry: LxEntry::Native,
+            web_only: false,
             ai_web_site: AiWebSite::Deepseek,
             ai_web_site_focus: false,
             ai_web_config: AiWebConfig::default(),

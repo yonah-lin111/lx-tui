@@ -217,6 +217,16 @@ pub fn on_web_report_finished(
                 "{site_slug}:{}",
                 pending.source_session_id.as_deref().unwrap_or("session")
             );
+            if state.is_right_web_pane(pane) {
+                state.effects.push(Effect::LaunchWebReportTab {
+                    pane,
+                    workspace: state.active_workspace,
+                    target_entry: pending.target_entry,
+                    source,
+                    body,
+                });
+                return true;
+            }
             crate::app::update::set_lx_entry(state, pane, pending.target_entry);
             let inserted = state.pane_mut_anywhere(pane).is_some_and(|target| {
                 target.lx.exit_shell_mode();

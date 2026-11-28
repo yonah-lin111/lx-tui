@@ -149,6 +149,7 @@ pub fn is_ai_web_effect(state: &AppState, effect: &Effect) -> bool {
         Effect::StartAiWebStream { .. }
         | Effect::ResetAiWebSession { .. }
         | Effect::GenerateWebReport { .. }
+        | Effect::LaunchWebReportTab { .. }
         | Effect::RevealInFileManager { .. }
         | Effect::DownloadAiWebOriginalImage { .. } => true,
         Effect::ListChatSessions { pane } => state
@@ -212,6 +213,13 @@ pub fn apply_effect(
             note,
             transcript,
         ),
+        Effect::LaunchWebReportTab {
+            pane,
+            workspace,
+            target_entry,
+            source,
+            body,
+        } => report::launch_report_tab(state, pane, workspace, target_entry, source, body),
         Effect::RevealInFileManager { path } => {
             tokio::task::spawn_blocking(move || {
                 if let Err(error) = crate::platform::reveal_in_file_manager(&path) {
@@ -257,16 +265,21 @@ pub fn apply_effect(
             session_id, title, ..
         } => {
             let owner = state
-                .all_pane_ids()
+                .all_lx_pane_ids()
                 .into_iter()
                 .find(|pane| {
                     state.pane_anywhere(*pane).is_some_and(|p| {
                         p.lx.chat.session_id.as_deref() == Some(session_id.as_str())
                     })
                 })
+                .or_else(|| state.active_lx_pane_id())
+                .or_else(|| {
+                    (!state.standalone_lx && state.right_tab == crate::app::state::RightTab::Web)
+                        .then_some(state.right_web_id)
+                })
                 .unwrap_or_else(|| state.active_tab().layout.focus());
             rename_session(sender.clone(), owner, session_id.clone(), title.clone());
-            let panes = state.all_pane_ids();
+            let panes = state.all_lx_pane_ids();
             let mut changed = false;
             for pane in panes {
                 changed |= crate::app::update::on_session_renamed(state, pane, &session_id, &title);
@@ -275,16 +288,21 @@ pub fn apply_effect(
         }
         Effect::DeleteChatSession { session_id, .. } => {
             let owner = state
-                .all_pane_ids()
+                .all_lx_pane_ids()
                 .into_iter()
                 .find(|pane| {
                     state.pane_anywhere(*pane).is_some_and(|p| {
                         p.lx.chat.session_id.as_deref() == Some(session_id.as_str())
                     })
                 })
+                .or_else(|| state.active_lx_pane_id())
+                .or_else(|| {
+                    (!state.standalone_lx && state.right_tab == crate::app::state::RightTab::Web)
+                        .then_some(state.right_web_id)
+                })
                 .unwrap_or_else(|| state.active_tab().layout.focus());
             delete_session(sender.clone(), owner, session_id.clone());
-            let panes = state.all_pane_ids();
+            let panes = state.all_lx_pane_ids();
             let mut changed = false;
             for pane in panes {
                 changed |= crate::app::update::on_session_deleted(state, pane, &session_id);
@@ -950,7 +968,7 @@ fn failed(code: &str) -> StopReason {
     }
 }
 
-mod report;
+pub(crate) mod report;
 mod runner;
 pub(crate) use runner::{WebStopSlot, reserve_site_op, run_query, spawn_stream_listener};
 use runner::{spawn_action, spawn_stop_action, wait_site_idle};

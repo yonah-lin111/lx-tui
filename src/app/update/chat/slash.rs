@@ -337,20 +337,23 @@ pub(crate) fn clear_lx_input(state: &mut AppState, pane: PaneId) {
 
 /// 命令采纳：`/model`、`/resume`、`/new` 的命令文本不被发送。
 pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCommand) -> bool {
-    // AI Web 开放 `/model`、`/new`、`/resume`、`/rewind`、`/rename`、`/report`、`/exit`：其余本地 Agent/DB 命令给出统一提示。
-    if !matches!(
-        command,
-        SlashCommand::Model
-            | SlashCommand::New
-            | SlashCommand::Resume
-            | SlashCommand::Rewind
-            | SlashCommand::Rename
-            | SlashCommand::Report
-            | SlashCommand::Exit
-    ) && state
+    // AI Web 开放 `/model`、`/new`、`/resume`、`/rewind`、`/rename`、`/report`（仅非纯 Web 模式含 `/exit`）。
+    let web_blocked = state
         .pane_anywhere(pane)
-        .is_some_and(|target| target.lx.entry == crate::app::state::LxEntry::AiWeb)
-    {
+        .filter(|target| target.lx.entry == crate::app::state::LxEntry::AiWeb)
+        .is_some_and(|target| {
+            let allowed = matches!(
+                command,
+                SlashCommand::Model
+                    | SlashCommand::New
+                    | SlashCommand::Resume
+                    | SlashCommand::Rewind
+                    | SlashCommand::Rename
+                    | SlashCommand::Report
+            ) || (!target.lx.web_only && command == SlashCommand::Exit);
+            !allowed
+        });
+    if web_blocked {
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.slash = None;
         }
@@ -532,9 +535,9 @@ pub(crate) fn refresh_slash_panel(state: &mut AppState, pane: PaneId) {
     let query = state.pane_anywhere(pane).and_then(|target| {
         let masked = crate::app::paste::mask_pasted_text(&target.lx.input);
         crate::app::state::lx::slash::slash_trigger(&masked, target.lx.cursor)
-            .map(|query| (query, target.lx.entry))
+            .map(|query| (query, target.lx.entry, target.lx.web_only))
     });
-    let Some((query, entry)) = query else {
+    let Some((query, entry, web_only)) = query else {
         // 离开命令位置时关闭命令候选面板（model/resume 面板不受影响）。
         if let Some(target) = state.pane_mut_anywhere(pane)
             && matches!(
@@ -547,9 +550,8 @@ pub(crate) fn refresh_slash_panel(state: &mut AppState, pane: PaneId) {
         return;
     };
     // `/` 前缀或更具体前缀：命令候选实时过滤；skill 归 `@` 面板管理。
-    // AI Web 只暴露 `/model`、`/new`、`/resume`、`/rewind`、`/rename`；
-    // Automation 仅暴露 12 项核心 TUI 交互命令。
-    let matching = crate::app::state::lx::slash::SlashPanel::command_entries_for(entry, &query);
+    let matching =
+        crate::app::state::lx::slash::SlashPanel::command_entries_for_mode(entry, web_only, &query);
     if let Some(target) = state.pane_mut_anywhere(pane) {
         if matching.is_empty() {
             if matches!(

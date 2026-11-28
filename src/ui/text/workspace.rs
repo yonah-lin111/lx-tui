@@ -96,6 +96,7 @@ pub fn agent_location(tab_index: usize, pane_index: usize) -> String {
 /// 右侧容器顶边框标签页文案。
 pub const RIGHT_TAB_PROMPT_LABEL: &str = "Prompt";
 pub const RIGHT_TAB_TODO_LABEL: &str = "Todo";
+pub const RIGHT_TAB_WEB_LABEL: &str = "Web";
 /// prompt 底边框分支前缀。
 pub const PROMPT_BRANCH_PREFIX: &str = "b:";
 /// prompt 底边框 linked worktree 标记前缀。

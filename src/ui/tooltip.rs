@@ -104,6 +104,7 @@ pub(crate) fn targets(
         targets.push((target, button.area));
     }
     if !state.prompt_collapsed
+        && state.right_tab != RightTab::Web
         && let Some(area) = ui::prompt_pin_button(view.right_panel, state.prompt_pinned.is_some())
     {
         targets.push((TooltipTarget::PromptPin, area));

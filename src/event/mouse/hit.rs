@@ -483,13 +483,20 @@ pub(crate) fn refer_panel_layout(
     ui::right_panel::prompt::refer_layout(&state.prompt, area)
 }
 
-/// 定位鼠标下的 lx 窗格及其内容区（仅 lx 视图）；用于 `/` 面板命中/悬停/滚轮。
+/// 定位鼠标下的 lx 窗格及其内容区（仅 lx 视图，含右侧全局 `Web` 面板）；用于 `/` 面板命中/悬停/滚轮。
 pub(crate) fn lx_pane_at(
     state: &AppState,
     rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
     column: u16,
     row: u16,
 ) -> Option<(PaneId, Rect)> {
+    if let Some(rect) = right_web_rect(state, view) {
+        let inner = crate::tiling::pane_inner_rect(rect);
+        if inner.width > 0 && inner.height > 0 && inner.contains((column, row).into()) {
+            return Some((state.right_web_id, inner));
+        }
+    }
     let (pane, inner) = pane_at(state, rects, column, row)?;
     state
         .pane_anywhere(pane)
@@ -501,10 +508,11 @@ pub(crate) fn lx_pane_at(
 pub(crate) fn lx_paste_item_at(
     state: &AppState,
     rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
     column: u16,
     row: u16,
 ) -> Option<(PaneId, usize)> {
-    let (pane, inner) = lx_pane_at(state, rects, column, row)?;
+    let (pane, inner) = lx_pane_at(state, rects, view, column, row)?;
     let target = state.pane_anywhere(pane)?;
     ui::main_content::lx::paste_item_at(inner, &target.lx, column, row).map(|index| (pane, index))
 }
@@ -513,10 +521,11 @@ pub(crate) fn lx_paste_item_at(
 pub(crate) fn lx_mention_item_at(
     state: &AppState,
     rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
     column: u16,
     row: u16,
 ) -> Option<(PaneId, usize)> {
-    let (pane, inner) = lx_pane_at(state, rects, column, row)?;
+    let (pane, inner) = lx_pane_at(state, rects, view, column, row)?;
     let target = state.pane_anywhere(pane)?;
     ui::main_content::lx::mention_item_at(inner, &target.lx, column, row).map(|index| (pane, index))
 }
@@ -525,10 +534,11 @@ pub(crate) fn lx_mention_item_at(
 pub(crate) fn lx_refer_item_at(
     state: &AppState,
     rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
     column: u16,
     row: u16,
 ) -> Option<(PaneId, usize)> {
-    let (pane, inner) = lx_pane_at(state, rects, column, row)?;
+    let (pane, inner) = lx_pane_at(state, rects, view, column, row)?;
     let target = state.pane_anywhere(pane)?;
     ui::main_content::lx::refer_item_at(inner, &target.lx, column, row).map(|index| (pane, index))
 }
@@ -537,10 +547,11 @@ pub(crate) fn lx_refer_item_at(
 pub(crate) fn lx_slash_item_at(
     state: &AppState,
     rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
     column: u16,
     row: u16,
 ) -> Option<(PaneId, usize)> {
-    let (pane, inner) = lx_pane_at(state, rects, column, row)?;
+    let (pane, inner) = lx_pane_at(state, rects, view, column, row)?;
     let target = state.pane_anywhere(pane)?;
     ui::main_content::lx::slash_item_at(inner, &target.lx, column, row).map(|index| (pane, index))
 }
@@ -549,10 +560,11 @@ pub(crate) fn lx_slash_item_at(
 pub(crate) fn lx_approval_item_at(
     state: &AppState,
     rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
     column: u16,
     row: u16,
 ) -> Option<(PaneId, usize)> {
-    let (pane, inner) = lx_pane_at(state, rects, column, row)?;
+    let (pane, inner) = lx_pane_at(state, rects, view, column, row)?;
     let target = state.pane_anywhere(pane)?;
     ui::main_content::lx::approval_item_at(inner, &target.lx, column, row)
         .map(|index| (pane, index))
@@ -719,26 +731,42 @@ pub(crate) fn apply_block_button(
     }
 }
 
+/// 汇总当前可见的 `Lx` 窗格矩形列表（工作区窗格 + 可见时的右侧全局 `Web` 面板）。
+pub(crate) fn lx_rects(
+    state: &AppState,
+    rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
+) -> Vec<(PaneId, Rect)> {
+    let mut out = rects.to_vec();
+    if let Some(rect) = right_web_rect(state, view) {
+        out.push((state.right_web_id, rect));
+    }
+    out
+}
+
 /// 命中某个 lx 窗格的 toast 盒：返回（窗格，盒矩形）。
 ///
 /// 每个 lx 窗格至多一条 toast；命中区与绘制共用 `ui::main_content::lx::toast_rect`。
 pub(crate) fn lx_toast_at(
     rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
     state: &AppState,
     column: u16,
     row: u16,
 ) -> Option<(PaneId, Rect)> {
-    rects.iter().find_map(|(pane, rect)| {
-        let target = state.pane_anywhere(*pane)?;
-        if target.view != PaneView::Lx || target.lx.toast.is_none() {
-            return None;
-        }
-        let area = state.pane_inner(*rect);
-        let toast = ui::main_content::lx::toast_rect(area, &target.lx)?;
-        toast
-            .contains((column, row).into())
-            .then_some((*pane, toast))
-    })
+    lx_rects(state, rects, view)
+        .into_iter()
+        .find_map(|(pane, rect)| {
+            let target = state.pane_anywhere(pane)?;
+            if target.view != PaneView::Lx || target.lx.toast.is_none() {
+                return None;
+            }
+            let area = state.pane_inner(rect);
+            let toast = ui::main_content::lx::toast_rect(area, &target.lx)?;
+            toast
+                .contains((column, row).into())
+                .then_some((pane, toast))
+        })
 }
 
 /// 点击落在**指针所在 lx 窗格**的 toast 盒之外时关闭那条提示；返回是否关闭。
@@ -748,11 +776,12 @@ pub(crate) fn lx_toast_at(
 /// 不吞掉点击——调用方关闭后继续按原逻辑处理。
 pub(crate) fn dismiss_lx_toast_outside(
     rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
     state: &mut AppState,
     column: u16,
     row: u16,
 ) -> bool {
-    let Some((pane, rect)) = pane_at(state, rects, column, row) else {
+    let Some((pane, rect)) = lx_pane_at(state, rects, view, column, row) else {
         return false;
     };
     let Some(target) = state.pane_anywhere(pane) else {
@@ -869,6 +898,33 @@ pub(crate) fn pane_boundary_draggable(state: &AppState, hit: BoundaryHit) -> boo
         && tab.pane(hit.second).is_some()
         && Some(hit.first) != tab.layout.collapsed()
         && Some(hit.second) != tab.layout.collapsed()
+}
+
+/// 右侧 `Web` Tab 当前可见时返回其外框矩形；不可见返回 None。
+pub(crate) fn right_web_rect(state: &AppState, view: &ui::layout::ViewLayout) -> Option<Rect> {
+    if state.standalone_lx || state.right_tab != crate::app::state::RightTab::Web {
+        return None;
+    }
+    if state.prompt_collapsed && !view.compact {
+        return None;
+    }
+    (view.right_panel.width > 2 && view.right_panel.height > 2).then_some(view.right_panel)
+}
+
+/// 按 `PaneId` 查 `Lx` 窗格的外框矩形（兼容工作区窗格与全局右侧 `Web`）。
+pub(crate) fn lx_pane_rect(
+    state: &AppState,
+    rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
+    pane: PaneId,
+) -> Option<Rect> {
+    if state.is_right_web_pane(pane) {
+        return right_web_rect(state, view);
+    }
+    rects
+        .iter()
+        .find(|(id, _)| *id == pane)
+        .map(|(_, rect)| *rect)
 }
 
 /// Todo 滚动条按下：thumb 开始拖拽，轨道点击跳转；不改变焦点与高亮；返回是否命中。
