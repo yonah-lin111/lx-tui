@@ -319,6 +319,19 @@ impl Database {
         if version < 41 {
             self.rebuild_attachment_with_mention_kinds()?;
         }
+        if version < 42 {
+            self.migrate_v42_hook_event()?;
+        }
+        Ok(())
+    }
+
+    /// v42：增量建立 `agent_hook_event` 表与索引，支持 Hook 卡片持久化与上下文回放。
+    fn migrate_v42_hook_event(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(SCHEMA_V42_HOOK_EVENT)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 42)?;
+        transaction.commit()?;
         Ok(())
     }
 

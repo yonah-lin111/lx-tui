@@ -53,7 +53,7 @@
 
 ## 阶段 C：数据库迁移 v42 与上下文回放（`src/db/` + `src/chat/context/`）
 
-- [ ] **C1. Schema v42 迁移（`src/db/mod.rs`、`src/db/migration.rs`、`src/db/migration/schema/recent.rs`）**
+- [x] **C1. Schema v42 迁移（`src/db/mod.rs`、`src/db/migration.rs`、`src/db/migration/schema/recent.rs`）**
   - 将 `SCHEMA_VERSION` 从 `41` 推进至 `42`。
   - 新增 `SCHEMA_V42_HOOK_EVENT` 与 `migrate_v42_hook_event()`（增量建表 `agent_hook_event` 与索引，推进 `user_version = 42`）。
 

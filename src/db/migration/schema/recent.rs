@@ -550,3 +550,29 @@ ALTER TABLE agent_message_attachment_v41 RENAME TO agent_message_attachment;
 CREATE INDEX IF NOT EXISTS idx_agent_message_attachment_message
     ON agent_message_attachment(message_id, position);
 "#;
+
+/// v42：Agent 运行时 Hook 事件与持久化上下文注入表（只增表，不改旧表）。
+pub(in crate::db::migration) const SCHEMA_V42_HOOK_EVENT: &str = r#"
+CREATE TABLE IF NOT EXISTS agent_hook_event (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    external_id       TEXT NOT NULL UNIQUE,
+    session_id        TEXT NOT NULL REFERENCES agent_session(external_id) ON DELETE CASCADE,
+    sequence          INTEGER NOT NULL CHECK (sequence >= 0),
+    event_name        TEXT NOT NULL,
+    handler_type      TEXT NOT NULL CHECK (handler_type IN ('command','mcp_tool','prompt','agent')),
+    source            TEXT NOT NULL CHECK (source IN ('user','project_local','repo')),
+    source_label      TEXT NOT NULL,
+    status            TEXT NOT NULL CHECK (status IN ('completed','failed','blocked','stopped')),
+    status_message    TEXT,
+    summary_text      TEXT NOT NULL DEFAULT '',
+    entries_json      TEXT NOT NULL DEFAULT '[]',
+    injected_context  TEXT,
+    visible           INTEGER NOT NULL DEFAULT 1 CHECK (visible IN (0, 1)),
+    duration_ms       INTEGER NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
+    created_at_ms     INTEGER NOT NULL,
+    UNIQUE(session_id, sequence)
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_hook_event_session_seq
+    ON agent_hook_event(session_id, sequence);
+"#;

@@ -1422,3 +1422,4 @@ fn v36_database_upgrades_to_v37_with_active_ws_tables_and_agent_exited_column() 
 }
 
 mod v38_todo_workspace;
+mod v42_hook_event;
