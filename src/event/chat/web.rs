@@ -272,6 +272,11 @@ pub fn apply_effect(
                         p.lx.chat.session_id.as_deref() == Some(session_id.as_str())
                     })
                 })
+                .or_else(|| state.active_lx_pane_id())
+                .or_else(|| {
+                    (!state.standalone_lx && state.right_tab == crate::app::state::RightTab::Web)
+                        .then_some(state.right_web_id)
+                })
                 .unwrap_or_else(|| state.active_tab().layout.focus());
             rename_session(sender.clone(), owner, session_id.clone(), title.clone());
             let panes = state.all_lx_pane_ids();
@@ -289,6 +294,11 @@ pub fn apply_effect(
                     state.pane_anywhere(*pane).is_some_and(|p| {
                         p.lx.chat.session_id.as_deref() == Some(session_id.as_str())
                     })
+                })
+                .or_else(|| state.active_lx_pane_id())
+                .or_else(|| {
+                    (!state.standalone_lx && state.right_tab == crate::app::state::RightTab::Web)
+                        .then_some(state.right_web_id)
                 })
                 .unwrap_or_else(|| state.active_tab().layout.focus());
             delete_session(sender.clone(), owner, session_id.clone());

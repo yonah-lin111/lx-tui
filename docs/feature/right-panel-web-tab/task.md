@@ -1,7 +1,8 @@
 # 右侧容器新增 `Web` Tab — 执行任务清单 (`task.md`)
 
 - **关联设计**：[`design.md`](design.md)
-- **当前状态**：**待用户审核确认**（审核确认后按 T1 → T10 顺序推进）
+- **关联审查**：[`review.md`](review.md)
+- **当前状态**：**已完成 T1–T10 与 Review 修复（待用户 `cargo run` 验收与合并）**
 
 ---
 
@@ -54,7 +55,7 @@
 **目标**：实现纯 Web 欢迎页（`LX Web` 字标 + 主槽 `DeepSeek · Gemini · Grok`）、空输入 `←`/`→` 直切站点、`Tab` 空操作、隐藏 `/exit`。
 
 - [x] `src/ui/text/workspace.rs`：新增 `RIGHT_TAB_WEB_LABEL = "Web"`。
-- [x] `src/ui/text/detail.rs`：新增 `LX_WEB_RIGHT_ALLOWED_CMDS` 与 `LX_REPORT_OPENED_TAB`（不改动 999 行的 `src/ui/text.rs`）。
+- [x] `src/ui/text/detail.rs`：新增 `LX_REPORT_OPENED_TAB`（命令拦截直接复用已含 6 命令文案的 `text::LX_WEB_ALLOWED_CMDS`，不改动 999 行的 `src/ui/text.rs`）。
 - [x] `src/ui/main_content/lx/brand.rs`：
   - 新增 `WEB_LOGO_WIDTH`（24）、`place_icon_with_wordmark(..., web_only)` 与 `draw_web_wordmark(grid, ix, iy)`（`Web` 品牌渐变加粗，基线对齐 `LX` 像素底行）。
 - [x] `src/ui/main_content/lx/page_layout.rs`：
@@ -152,10 +153,10 @@
 - [x] `src/app/state/tests.rs`（`right_web` 隔离与派生谓词测试）
 - [x] `src/ui/right_panel/tests.rs` & `src/ui/right_panel/web/tests.rs`（3 Tab 渲染、窄屏丢弃、底边框与 `[pin]` 隐藏、Web 欢迎页渲染与光标）
 - [x] `src/ui/main_content/lx/tests.rs`（`web_only` 布局、`LX Web` 字标、窄屏隐藏、命中）
-- [x] `src/app/update/chat/web/tests.rs` & `web_report/tests.rs`（`/exit` 屏蔽、首页直切、`/report` 跨容器交接与保活）
-- [x] `src/input/tests.rs`（`FocusedContainer::Web` 路由）
+- [x] `src/app/update/chat/web/tests.rs`、`src/app/update/chat/tests/home_nav.rs` & `web_report/tests.rs`（`/exit` 屏蔽、首页直切、`/report` 跨容器交接与保活）
+- [x] `src/input/tests/mod.rs`（`FocusedContainer::Web` 路由）
 - [x] `src/cli/tests/args_and_help_tests.rs`（`lx chat --entry --report-file`）
-- [x] `src/event/tests/`（点击 Web Tab/站点、按键不写 PTY、滚轮/选区复制、`/resume` 编辑弹窗保活）
+- [x] `src/event/tests/right_web.rs` & `src/event/chat/web/tests.rs`（点击 Web Tab/站点、按键不写 PTY、滚轮/选区复制、thinking 悬停、芯片/选区右键菜单、handoff 文件、`LaunchWebReportTab`）
 
 ---
 
@@ -173,3 +174,17 @@
 - [x] 运行 `cargo clippy --all-targets -- -D warnings`。
 - [x] 运行 `cargo test` 全部通过（lib 7269/7269 全绿；集成测试除 linked worktree 下既有的 `tests/prompt_copy.rs` 信任归位问题外全绿）。
 - [ ] 交付用户执行 `cargo run` 进行交互与视觉验收。
+
+---
+
+## T11. Review 问题清零（`review.md` P1–P3）
+
+- [x] **P1-1**：`src/event/mouse/hover.rs` 聊天卡片悬停改用 `lx_pane_at`，修复 `RightTab::Web` 思考块悬停失效。
+- [x] **P1-2**：`src/event/overlay.rs` 右键菜单命中改用 `lx_pane_at` 并阻止 `right_web` 落入工作区窗格菜单，修复芯片解包/选区包裹菜单不可达。
+- [x] **P1-3**：`src/app/update/chat/task_page.rs` 阻止非本地入口打开空 `TaskPage`，并同步收口 `press/lx.rs`、`event/mod.rs`、`wheel.rs`、`drag.rs`、`autoscroll.rs`、`event/input.rs` 一致性。
+- [x] **P2-1**：`src/main.rs` 将 `apply_standalone_chat_cli` 移至 `startup_trust` 之后执行，避免未信任目录提前删文件或 Toast 过期。
+- [x] **P2-2**：`src/event/chat/web.rs` `RenameChatSession`/`DeleteChatSession` 反查回退优先取 `active_lx_pane_id()` / `right_web_id`，修复跨会话操作报错丢失。
+- [x] **P2-3**：`src/app/update/chat/rewind.rs` `clear_expired_arms` 改用 `all_lx_pane_ids()`，修复 `right_web` `SlashPanel::Stop` 与双 `Esc` 待命不超时。
+- [x] **P2-4**：`src/event/mouse/hover.rs` `clear_lx_under_panel_hover` 改用 `all_lx_pane_ids()`，修复浮层下 `chat.hover`/`jump_bottom_hover` 残留。
+- [x] **P2-5**：`src/app/state.rs` 新增 `is_right_web_visible()`，`show_lx_toast` 不可见时自动降级全局 Toast，`src/ui/toast.rs` 识别 `right_web_id` 锚点。
+- [x] **P3-1 ~ P3-4**：清理折叠/紧凑切离瞬态浮层与折叠态 `@` 唤醒、`stop_active_selection_drags` 覆盖 `right_web`、残留 `active_tab().layout.focus()` 与独立 `AiWeb` 手敲 `/exit`、校准文档与补充回归单测。

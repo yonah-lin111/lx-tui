@@ -120,13 +120,13 @@ fn run_standalone_lx(
         let _ = lx_tui::chat::agent::ensure_global_agents_md(&root);
     }
     let mut state = AppState::standalone_lx();
-    apply_standalone_chat_cli(&mut state, cli);
     let persistence = Persistence::start(db_worktree);
     persistence.load_prompt_history(&mut state);
     if !event::startup_trust(&persistence, &mut state)? {
         eprintln!("lx: {}", lx_tui::ui::text::TRUST_REFUSED_MESSAGE);
         return Ok(());
     }
+    apply_standalone_chat_cli(&mut state, cli);
     let mut tui = Tui::init()?;
     let result = event::run_standalone(&mut tui, &mut state, &config, persistence);
     tui.restore()?;

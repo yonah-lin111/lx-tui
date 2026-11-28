@@ -102,6 +102,17 @@ pub fn try_send_ai_web(
                     rewind_ai_web(state, pane);
                     return true;
                 }
+                if first_word.eq_ignore_ascii_case("exit")
+                    && state
+                        .pane_anywhere(pane)
+                        .is_some_and(|target| !target.lx.web_only)
+                {
+                    return super::slash::apply_slash_command(
+                        state,
+                        pane,
+                        crate::app::state::SlashCommand::Exit,
+                    );
+                }
             }
             if !SlashPanel::commands_matching(&format!("/{first_word}")).is_empty() {
                 super::session::show_lx_hint(

@@ -109,6 +109,7 @@ fn clear_compact_transition_drags(state: &mut AppState) {
 pub fn back_to_compact_chat(state: &mut AppState) {
     super::selection::clear_selection(state);
     state.prompt.clear_panel();
+    super::right_panel::clear_right_web_transient_state(state);
     focus_panes(state);
 }
 

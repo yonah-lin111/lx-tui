@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/right-panel-web-tab/`
 - **关联任务**：[`task.md`](task.md)
-- **当前状态**：**待用户审核确认**（Grill Me 6 项核心边界已确认；审核通过后按 `task.md` 实施）
+- **当前状态**：**已实现并完成 Review 修复（待用户 `cargo run` 验收与合并）**（Grill Me 6 项核心边界已确认；T1–T10 及 Review P1–P3 已全部落地）
 - **目标定位**：在 `@src/ui/right_panel/` 新增第 3 个标签页 `Web`（无需在终端手动输入 `lx` 命令启动），100% 复用 `src/ui/main_content/lx/` 与 `src/event/chat/web.rs` 的 Web 对话完整能力（DeepSeek / Gemini / Grok 流式思考与正文、Markdown 保真、生图预览与原图下载、`@` 本地文件/图片上传、`/model`、`/resume`、`/new`、`/rewind`、`/rename`、`/report`）。
 - **硬性约束**：
   - 不新增 SQLite 表或迁移（Web 对话为纯内存 + 云端同步，与独立 `lx` 一致）；
@@ -157,8 +157,10 @@ pub enum FocusedContainer {
 impl Pane {
     /// 构造右侧容器全局 `Web` 面板专用的纯内存 `Lx` 占位窗格（不启动 PTY）。
     pub fn right_web() -> Self {
-        let mut pane = Self::placeholder();
+        let mut pane = Self::new();
+        pane.kind = PaneKind::Placeholder;
         pane.view = PaneView::Lx;
+        pane.terminal = Terminal::new(1, 1);
         pane.lx = Lx::web_only();
         pane
     }
@@ -250,22 +252,32 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
             state.prompt_resize_pending = true;
             state.todo.scope_list.search.clear_selection();
         }
-        RightTab::Todo => {
-            clear_prompt_transient_state(state);
+    if prev == RightTab::Prompt {
+        clear_selection(state); // prompt 选区
+        state.prompt.clear_panel(); // 块/斜杠/提及/引用/粘贴面板
+        state.prompt_tree_hover = None; // 列表悬停行
+        state.prompt_recent_hover = None; // recent 抽屉悬停行
+    } else if prev == RightTab::Web {
+        clear_right_web_transient_state(state);
+    }
+    match tab {
+        RightTab::Prompt => {
+            state.prompt_resize_pending = true;
+            state.todo.scope_list.search.clear_selection();
         }
+        RightTab::Todo => {}
         RightTab::Web => {
             state.prompt_resize_pending = true;
             state.todo.scope_list.search.clear_selection();
-            clear_prompt_transient_state(state);
             super::chat::web::apply_ai_web_status(&mut state.right_web.lx);
         }
     }
     true
 }
 
-/// 切离右侧 `Web` Tab 时只收起指向可见位置的瞬时浮层/选区/拖拽现场；
+/// 切离或折叠右侧 `Web` Tab 时只收起指向可见位置的瞬时浮层/选区/拖拽现场；
 /// 对话记录、草稿、选中站点、模型配置与在途流/报告全量保活。
-fn clear_right_web_transient_state(state: &mut AppState) {
+pub(crate) fn clear_right_web_transient_state(state: &mut AppState) {
     let web_id = state.right_web_id;
     state.right_web.lx.clear_transient_popups();
     if state.lx_selection.as_ref().is_some_and(|s| s.pane() == web_id) {
@@ -277,14 +289,14 @@ fn clear_right_web_transient_state(state: &mut AppState) {
     if state.lx_history_scroll_drag.is_some_and(|(id, _)| id == web_id) {
         state.lx_history_scroll_drag = None;
     }
-    if state.lx_input_scroll_drag.is_some_and(|(id, _)| id == web_id) {
-        state.lx_input_scroll_drag = None;
+    if state.lx_scroll_drag.is_some_and(|(id, _)| id == web_id) {
+        state.lx_scroll_drag = None;
     }
     if state.lx_card_press.as_ref().is_some_and(|(id, _)| *id == web_id) {
         state.lx_card_press = None;
     }
-    state.right_web.lx.chat.hovered_fold = None;
-    state.right_web.lx.chat.hovered_bottom_button = false;
+    state.right_web.lx.chat.hover = None;
+    state.right_web.lx.chat.jump_bottom_hover = false;
 }
 
 fn focus_right_tab(state: &mut AppState, tab: RightTab) -> bool {
@@ -295,13 +307,13 @@ fn focus_right_tab(state: &mut AppState, tab: RightTab) -> bool {
     })
 }
 
-/// 右侧 Web 面板当前是否处于激活可见态（桌面未折叠或紧凑全屏态）。
+/// 右侧 Web 面板当前是否处于激活可见态（桌面未折叠或紧凑正展示右栏）。
 pub fn web_panel_active(state: &AppState) -> bool {
-    !state.standalone_lx && state.right_tab == RightTab::Web && !state.prompt_collapsed
+    state.is_right_web_visible()
 }
 ```
 
-> **`Lx::clear_transient_popups()`**（放在 `src/app/state/lx/web.rs`）：清 `mention`（`clear()` + `unsuppress()`）、`refer`、`slash`、`paste_cancel()`、`text_paste_cancel()`、`clear_preview_selection()`、`panel = None`、`panel_suppressed = false`，**不动** `input`、`cursor`、`undo/redo`、`chat`、`ai_web_site`、`ai_web_config`、`web_report`。
+> **`Lx::clear_transient_popups()`**（放在 `src/app/state/lx/web.rs`）：清 `panel = None`、`refer = None`、`refer_suppressed = false`、`slash = None`、`mention.suppress()`（保留缓存）、`paste_cancel()`、`text_paste_cancel()`、`clear_preview_selection()`、`clear_text_selection()`，**不动** `input`、`cursor`、`undo/redo`、`chat`、`ai_web_site`、`ai_web_config`、`web_report`。
 
 #### (2) `src/app/update/focus.rs`
 
@@ -351,7 +363,7 @@ pub const RIGHT_TAB_WEB_LABEL: &str = "Web";
 - `tab_rects`: `for tab in [RightTab::Prompt, RightTab::Todo, RightTab::Web]`（宽度不足自然从尾部依次丢弃 `Web` → `Todo` → `Prompt`）
 - `render(frame, view, state, cache: &mut super::RenderCache)`（`src/ui/mod.rs:119` 同步把 `cache` 传入）：
   - `focused` 匹配新增 `RightTab::Web => state.web_focused()`
-  - 面板体分发新增 `RightTab::Web => web::render(frame, inner, state, cache)`
+  - 面板体分发新增 `RightTab::Web => web::render(frame, area, state, cache)`（`web::render` 内部调用 `tiling::pane_inner_rect(panel)`）
 - `render_bottom`:
   - `RightTab::Web` 端留白跳过 `prompt_pin_button`，只给 `[▶]` 折叠按钮留位：`area.right().saturating_sub(PANEL_BUTTON_WIDTH + PANEL_BUTTON_MARGIN + 1)`；
   - 左侧取当前激活工作区身份：`state.workspaces.get(state.active_workspace).map(Workspace::identity)` → `paint_identity_spans`。
@@ -375,10 +387,11 @@ use crate::ui::{RenderCache, main_content};
 
 pub(super) fn render(
     frame: &mut Frame<'_>,
-    inner: Rect,
+    panel: Rect,
     state: &AppState,
     cache: &mut RenderCache,
 ) -> Option<(u16, u16)> {
+    let inner = tiling::pane_inner_rect(panel);
     if inner.width == 0 || inner.height == 0 {
         return None;
     }
@@ -518,7 +531,7 @@ impl Lx {
 - `set_lx_entry(state, pane, entry)` 开头加保护：
   ```rust
   if state.pane_anywhere(pane).is_some_and(|p| p.lx.web_only) && entry != LxEntry::AiWeb {
-      return false;
+      return;
   }
   ```
 - `set_ai_web_site(state, pane, site)`：`web_only` 时保持 `ai_web_site_focus = false`（下划线直接由 `lx.is_home()` 驱动，无需二级焦点位）。
@@ -538,12 +551,12 @@ impl Lx {
         SlashCommand::Report,
     ];
     ```
-  - 新增 `SlashPanel::command_entries_for_lx(lx: &super::Lx, query: &str)`（或重载 `command_entries_for_mode(entry, web_only, query)`）：`web_only == true` 时在 `RIGHT_WEB_ALL` 中匹配，其余保持原 `command_entries_for(entry, query)`。
+  - 新增 `SlashPanel::command_entries_for_mode(entry, web_only, query)`（原 `command_entries_for(entry, query)` 委托它）：`web_only == true` 时在 `RIGHT_WEB_ALL` 中匹配，其余保持原集合。
 - `src/app/update/chat/slash.rs`：
   - `refresh_slash_panel` 改为传 `lx.web_only`；
-  - `apply_slash_command`（`341-364`）与 `try_send_ai_web`（`src/app/update/chat/web.rs:134-148`）：
-    - 当 `web_only == true` 且命令为 `SlashCommand::Exit` 时，按不支持命令拒绝，弹出 `InputHintLevel::Warning` + `text::detail::LX_WEB_RIGHT_ALLOWED_CMDS`（`"Only /model, /new, /resume, /rename, /rewind, and /report are available in Web"`），保留草稿或清面板、绝不退出应用。
-    - 同时把原 `text::LX_WEB_ALLOWED_CMDS` 的说明补齐 `/exit` 或保持一致，避免信息错位。
+  - `apply_slash_command`（`341-367`）与 `try_send_ai_web`（`src/app/update/chat/web.rs:78-123`）：
+    - 当 `web_only == true` 且命令为 `SlashCommand::Exit` 时，按不支持命令拒绝，弹出 `InputHintLevel::Warning` + 既有的 `text::LX_WEB_ALLOWED_CMDS`（`"Only /model, /new, /resume, /rename, /rewind, and /report are available in Web"`），绝不退出应用；
+    - 当 `web_only == false` 且独立窗口 `AiWeb` 手敲 `/exit` 时，仍走 `SlashCommand::Exit`。
 
 ---
 
@@ -564,17 +577,9 @@ impl Lx {
 3. **`src/event/input.rs`**：
    - `Routed::Lx(command)`（307-360 行）：将 `state.active_pane()` / `state.active_tab().layout.focus()` 全部改为 `state.active_lx_pane_id()` + `state.pane_anywhere(pane_id)`；
    - `copy_lx_selection` / `cut_lx_selection`（536-640 行）：将目标窗格改为 `state.active_lx_pane_id()`，并在取窗格矩形时通过 `lx_pane_rect(state, rects, view, pane)` 兼容右侧 `Web`（返回 `view.right_panel`）；
-   - `handle_paste_event`（442-460 行）：在 `prompt_focused()` 之后新增：
-     ```rust
-     if state.web_focused() && state.right_tab == RightTab::Web {
-         let pane = state.right_web_id;
-         paste::handle_lx_paste_for(state, pane, &text);
-         *dirty = true;
-         return;
-     }
-     ```
+   - `handle_paste_event`（458-505 行）：通过 `state.active_lx_pane_id()` 统一工作区 `Lx` 窗格与右侧 `Web` 面板的粘贴分派（调用 `paste::handle_lx_paste_for`）。
 4. **`src/event/paste.rs`**：
-   - 将 `handle_lx_paste(state, text)` 重构为 `pub(crate) fn handle_lx_paste_for(state: &mut AppState, pane: PaneId, text: &str)`（通过 `state.pane_mut_anywhere(pane)`），原 `handle_lx_paste` 委托给 `active_lx_pane_id()`。
+   - 将 `handle_lx_paste(state, text)` 拆出 `pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: String) -> bool`（通过 `state.pane_mut_anywhere(pane_id)`），原 `handle_lx_paste` 保留为测试辅助。
 
 ### 5.2 鼠标左键 / 右键 / 悬停 / 滚轮 / 拖拽 / 自动滚动
 

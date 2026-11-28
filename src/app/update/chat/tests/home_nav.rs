@@ -254,3 +254,35 @@ fn right_web_home_nav_cycles_sites_directly_and_blocks_exit() {
         Some(crate::ui::text::LX_WEB_ALLOWED_CMDS)
     );
 }
+
+#[test]
+fn right_web_clears_expired_arms_and_standalone_web_allows_manual_exit() {
+    use crate::app::state::{AppState, LxEntry, RightTab, SlashPanel, StopPanel};
+    use crate::app::update::{clear_expired_arms, select_right_tab, set_lx_entry, try_send};
+    use std::time::{Duration, Instant};
+
+    // P2-3: clear_expired_arms 必须清理 right_web_id 的过期待命与无目标的 SlashPanel::Stop
+    let mut state = AppState::demo();
+    select_right_tab(&mut state, RightTab::Web);
+    state.right_web.lx.rewind.armed_at = Some(Instant::now() - Duration::from_secs(10));
+    state.right_web.lx.chat.stop_armed_at = Some(Instant::now() - Duration::from_secs(10));
+    state.right_web.lx.slash = Some(SlashPanel::Stop(Box::new(StopPanel::new(
+        crate::app::state::StopAvailability {
+            main: true,
+            ..Default::default()
+        },
+    ))));
+
+    assert!(clear_expired_arms(&mut state));
+    assert!(state.right_web.lx.rewind.armed_at.is_none());
+    assert!(state.right_web.lx.chat.stop_armed_at.is_none());
+    assert!(state.right_web.lx.slash.is_none());
+
+    // P3-3: 独立 lx 窗口 AiWeb 模式手敲 /exit 直接退出，不误弹警告
+    let mut standalone = AppState::standalone_lx();
+    let pane = standalone.standalone_pane_id().expect("standalone pane");
+    set_lx_entry(&mut standalone, pane, LxEntry::AiWeb);
+    standalone.pane_mut_anywhere(pane).expect("pane").lx.input = "/exit".into();
+    assert!(try_send(&mut standalone, pane));
+    assert!(standalone.should_quit);
+}

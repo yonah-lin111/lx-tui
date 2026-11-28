@@ -455,26 +455,15 @@ pub(crate) fn handle_paste_event(
         *dirty = true;
         return;
     }
-    if state.web_focused() && state.right_tab == crate::app::state::RightTab::Web {
-        let pane = state.right_web_id;
-        if paste::handle_lx_paste_for(state, pane, text) {
-            *dirty = true;
-        }
-        return;
-    }
-    // lx 视图：粘贴进入 lx 输入框（路径识别 + 参照面板，或纯文本），不写入隐藏终端。
-    if state
-        .active_pane()
-        .is_some_and(|pane| pane.view == PaneView::Lx)
-    {
+    // lx 视图（工作区窗格或右侧全局 Web）：粘贴进入对应 lx 编辑器，不写入隐藏终端。
+    if let Some(id) = state.active_lx_pane_id() {
         // `ask` 面板激活：编辑态写入手写缓冲，列表态整段吞掉——绝不写隐藏草稿，
         // 也不触发路径粘贴面板。
-        let id = state.active_tab().layout.focus();
         if state
             .pane_anywhere(id)
             .is_some_and(|pane| pane.lx.btw_editing())
         {
-            if paste::handle_lx_paste(state, text) {
+            if paste::handle_lx_paste_for(state, id, text) {
                 update::refresh_slash_panel(state, id);
                 *dirty = true;
             }
@@ -505,7 +494,7 @@ pub(crate) fn handle_paste_event(
             }
             return;
         }
-        if paste::handle_lx_paste(state, text) {
+        if paste::handle_lx_paste_for(state, id, text) {
             *dirty = true;
         }
         return;

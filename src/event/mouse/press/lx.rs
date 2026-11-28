@@ -123,7 +123,7 @@ pub(super) fn handle_lx_pane_mouse_down_left(
                     update::set_task_output_scroll(state, pane, offset, bar.total, bar.visible);
                 }
             }
-            update::focus_pane(state, pane);
+            update::focus_lx_pane(state, pane);
             *dirty = true;
             return;
         }
@@ -143,7 +143,7 @@ pub(super) fn handle_lx_pane_mouse_down_left(
                     update::set_external_detail_scroll(state, pane, offset, max);
                 }
             }
-            update::focus_pane(state, pane);
+            update::focus_lx_pane(state, pane);
             *dirty = true;
             return;
         }
@@ -152,7 +152,7 @@ pub(super) fn handle_lx_pane_mouse_down_left(
     if handle_task_agents_scrollbar_press(state, pane, inner, mouse.column, mouse.row, cache)
         || handle_task_btw_scrollbar_press(state, pane, inner, mouse.column, mouse.row, cache)
     {
-        update::focus_pane(state, pane);
+        update::focus_lx_pane(state, pane);
         *dirty = true;
         return;
     }
@@ -164,7 +164,7 @@ pub(super) fn handle_lx_pane_mouse_down_left(
     if !external_popup
         && handle_task_list_scrollbar_press(state, pane, inner, mouse.column, mouse.row)
     {
-        update::focus_pane(state, pane);
+        update::focus_lx_pane(state, pane);
         *dirty = true;
         return;
     }

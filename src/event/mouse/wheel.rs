@@ -598,12 +598,13 @@ pub(crate) fn handle_mouse_wheel(
             if let Some(rect) = super::hit::right_web_rect(state, view) {
                 let web_inner = crate::tiling::pane_inner_rect(rect);
                 if web_inner.contains((mouse.column, mouse.row).into()) {
+                    let lx_rects = super::hit::lx_rects(state, rects, view);
                     handle_lx_pane_wheel(
                         mouse,
                         state,
                         state.right_web_id,
                         web_inner,
-                        rects,
+                        &lx_rects,
                         cache,
                         dirty,
                     );
@@ -700,12 +701,13 @@ pub(crate) fn handle_mouse_wheel(
         && view.compact
         && crate::tiling::pane_inner_rect(rect).contains((mouse.column, mouse.row).into())
     {
+        let lx_rects = super::hit::lx_rects(state, rects, view);
         handle_lx_pane_wheel(
             mouse,
             state,
             state.right_web_id,
             crate::tiling::pane_inner_rect(rect),
-            rects,
+            &lx_rects,
             cache,
             dirty,
         );

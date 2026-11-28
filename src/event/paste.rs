@@ -66,6 +66,7 @@ pub(super) fn handle_terminal_paste(state: &mut AppState, text: String) {
 /// lx 输入框粘贴：整段是存在的路径集合时打开参照面板，长文本打开折叠粘贴面板，否则按普通文本插入。
 ///
 /// 返回是否产生状态变化；空文本或非 lx 视图返回 false。
+#[cfg(test)]
 pub(super) fn handle_lx_paste(state: &mut AppState, text: String) -> bool {
     let Some(pane_id) = state.active_lx_pane_id() else {
         return false;

@@ -178,6 +178,13 @@ pub fn show_toast(state: &mut AppState, toast: Toast) {
 /// 全局槽只有一个，且锚点容器放不下时会降级到屏幕顶部居中、横跨整个窗口。
 /// 窗格不存在时静默丢弃——没有可落地的页面，就不该凭空造一条全局提示。
 pub fn show_lx_toast(state: &mut AppState, pane: PaneId, toast: Toast) {
+    if state.is_right_web_pane(pane) && !state.is_right_web_visible() {
+        state.right_web.lx.toast = None;
+        let mut global = toast;
+        global.anchor = None;
+        show_toast(state, global);
+        return;
+    }
     if state.toast.as_ref().and_then(|current| current.anchor) == Some(pane) {
         state.toast = None;
     }
@@ -457,10 +464,7 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         .layout
         .pane_ids()
         .into_iter()
-        .chain(
-            (!state.standalone_lx && state.right_tab == crate::app::state::RightTab::Web)
-                .then_some(state.right_web_id),
-        )
+        .chain(state.is_right_web_visible().then_some(state.right_web_id))
         .filter(|pane| state.is_lx_pane(*pane))
         .filter_map(|pane| state.pane_anywhere(pane))
         .flat_map(|target| {

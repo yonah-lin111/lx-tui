@@ -630,11 +630,11 @@ async fn run_loop(
             // 视口顶部行与置顶抑制记忆：一次几何计算同时落两处状态（渲染层只读）。
             update::resolve_lx_history(state, &lx_rects, &mut ui_cache);
             // 后台任务面板的输出/Agents 详情/ask/Todo 可见行数：供翻页与滚动条钳制。
-            update::resolve_task_output_visible(state, &geometry.rects);
-            update::resolve_task_agents_visible(state, &geometry.rects, &mut ui_cache);
-            update::resolve_task_external_visible(state, &geometry.rects, &mut ui_cache);
-            update::resolve_task_btw_visible(state, &geometry.rects, &mut ui_cache);
-            update::resolve_ask_list_window(state, &geometry.rects);
+            update::resolve_task_output_visible(state, &lx_rects);
+            update::resolve_task_agents_visible(state, &lx_rects, &mut ui_cache);
+            update::resolve_task_external_visible(state, &lx_rects, &mut ui_cache);
+            update::resolve_task_btw_visible(state, &lx_rects, &mut ui_cache);
+            update::resolve_ask_list_window(state, &lx_rects);
             if geometry.view.right_panel.width > crate::tiling::COLLAPSED_STRIP
                 && geometry.view.right_panel.height > 2
                 && (!state.prompt_collapsed || geometry.view.compact)

@@ -88,7 +88,7 @@ pub fn take_lx_mention_scan_requests(
     state: &mut AppState,
 ) -> Vec<(PaneId, MentionScanOwner, u64, PathBuf)> {
     let mut visible = state.active_tab().layout.pane_ids();
-    if !state.standalone_lx && state.right_tab == crate::app::state::RightTab::Web {
+    if state.is_right_web_visible() {
         visible.push(state.right_web_id);
     }
     let mut requests = Vec::new();

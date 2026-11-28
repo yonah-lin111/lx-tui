@@ -55,6 +55,7 @@ lx-tui/
                                 流事件→步骤状态转换（chat/stream.rs）、`/` 命令面板（slash.rs）、
                                 `/connect` 预设供应商面板状态机（connect.rs）、
                                 输入模式判定（shell.rs：仅首个非空白 `!`/`！` 进入 shell）、
+                                AI Web 三站点配置与 `Lx::web_only()`（web.rs）、
                                 本地命令卡片与队列视图（chat/shell.rs）
       state/todo/               右侧 Todo 面板状态：列表/编辑/视口（todo.rs）、聚合组角色与不变量归一（group.rs）、
                                 跨日顺延与周带投影（schedule.rs）
@@ -64,7 +65,7 @@ lx-tui/
                                 update/pane/task_page.rs：后台任务页按键与关闭；
                                 update/todo/：右侧 Todo 焦点/点击/编辑/菜单（todo.rs）、聚合/拆分与状态联动（group.rs）、
                                 鼠标拖拽合并状态机（drag.rs）、列表与编辑态按键分派（key.rs）；
-                                update/chat：发送/流事件/终态；
+                                update/chat：发送/流事件/终态（web.rs：AI Web 发送与流式回执；web_report.rs：AI Web `/report` 状态机）；
                                 update/chat/session.rs：会话生命周期与 `/` 命令；
                                 update/chat/connect/：`/connect` 模态按键/鼠标导航与异步回投；
                                 update/chat/view.rs：DB 记录→步骤时间线投影；

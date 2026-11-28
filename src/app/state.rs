@@ -410,6 +410,17 @@ impl AppState {
         !self.standalone_lx && id == self.right_web_id
     }
 
+    /// 右侧 `Web` 面板当前是否处于可见状态（桌面未折叠或紧凑正展示右栏）。
+    pub fn is_right_web_visible(&self) -> bool {
+        !self.standalone_lx
+            && self.right_tab == RightTab::Web
+            && if self.compact_restore.is_some() {
+                self.compact_panel() == Some(CompactPanel::Right)
+            } else {
+                !self.prompt_collapsed
+            }
+    }
+
     /// 当前接收 `Lx` 输入/粘贴/选区复制的目标窗格标识。
     pub fn active_lx_pane_id(&self) -> Option<PaneId> {
         if !self.standalone_lx && self.web_focused() && self.right_tab == RightTab::Web {
@@ -435,8 +446,7 @@ impl AppState {
     pub fn web_reference_root_for_pane(&self, id: PaneId) -> Option<PathBuf> {
         if self.is_right_web_pane(id) {
             return self
-                .active_pane()
-                .and_then(|pane| pane.cwd.clone())
+                .active_terminal_cwd()
                 .or_else(|| self.active_workspace().cwd.clone());
         }
         self.pane_anywhere(id)

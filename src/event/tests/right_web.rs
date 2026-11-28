@@ -428,3 +428,321 @@ fn right_web_tracks_mention_root_across_workspaces_and_handles_compact_and_left_
     let _ = std::fs::remove_dir_all(&ws1);
     let _ = std::fs::remove_dir_all(&ws2);
 }
+
+#[test]
+fn right_web_thinking_hover_panel_clear_and_right_click_menus_work() {
+    use crate::app::overlay::{MenuCommand, Overlay};
+    use crate::app::state::{AssistantStepView, ChatMessageView, ChatPartView};
+    use crate::chat::events::PartKind;
+
+    let config = desktop_config();
+    let mut state = AppState::demo();
+    state.prompt_width = 50;
+    update::select_right_tab(&mut state, RightTab::Web);
+    state.right_web.lx.chat.session_id = Some("ai-web-ds-hover".into());
+    state.right_web.lx.chat.messages = vec![ChatMessageView {
+        sequence: 0,
+        id: "m1".into(),
+        role: "assistant".into(),
+        status: "complete".into(),
+        turn_index: 0,
+        kind: "chat".into(),
+        shell: None,
+        steps: vec![AssistantStepView::Part {
+            position: 0,
+            part: ChatPartView {
+                kind: PartKind::Reasoning,
+                content:
+                    "Step one thinking\nStep two thinking\nStep three thinking\nStep four thinking"
+                        .into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            },
+        }],
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    }];
+    state.right_web.lx.chat.follow_bottom = true;
+
+    let geo = geometry(&state, &config, Rect::new(0, 0, 140, 28));
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    let lx_rects = super::mouse::hit::lx_rects(&state, &geo.rects, &geo.view);
+    update::resolve_lx_history(&mut state, &lx_rects, &mut cache);
+    let web_inner = crate::tiling::pane_inner_rect(geo.view.right_panel);
+
+    // P1-1: 悬停思考块必须命中 right_web.lx.chat.hover
+    let mut hover_pos = None;
+    'find_hover: for y in web_inner.y..web_inner.bottom() {
+        for x in web_inner.x..web_inner.right() {
+            if ui::main_content::lx::fold_target_at(
+                web_inner,
+                &state.right_web.lx,
+                x,
+                y,
+                cache.pane(state.right_web_id),
+            )
+            .is_some()
+            {
+                hover_pos = Some((x, y));
+                break 'find_hover;
+            }
+        }
+    }
+    let (hx, hy) = hover_pos.expect("thinking fold target");
+    handle_terminal_event(
+        mouse(MouseEventKind::Moved, hx, hy),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        state.right_web.lx.chat.hover.is_some(),
+        "RightTab::Web 思考块悬停必须生效"
+    );
+
+    // P2-4: 打开命令面板并把指针移入命令面板后，必须清除下层 hover
+    update::apply_lx_input(&mut state, crate::app::actions::LxInput::Char('/'));
+    state.right_web.lx.chat.jump_bottom_hover = true;
+    let slash_lay = super::mouse::hit::lx_slash_panel_layout(&state, state.right_web_id, web_inner)
+        .expect("slash panel layout");
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Moved,
+            slash_lay.rect.x + 2,
+            slash_lay.rect.y + 1,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(state.right_web.lx.chat.hover.is_none());
+    assert!(!state.right_web.lx.chat.jump_bottom_hover);
+
+    // P1-2: 输入框内右键粘贴芯片与选区必须分别打开 UnwrapPasteTag 与 WrapAsText 菜单，空白处不打开窗格菜单
+    // P1-2: 输入框内右键粘贴芯片与选区必须分别打开 UnwrapPasteTag 与 WrapAsText 菜单，空白处不打开窗格菜单
+    let token = crate::app::paste::encode_pasted_kind(
+        crate::app::paste::FoldedKind::Code,
+        "alpha\nbeta\ngamma",
+    );
+    state.right_web.lx.clear();
+    state.right_web.lx.insert_str(&token);
+    let geom =
+        ui::main_content::lx::input_geom(web_inner, &state.right_web.lx).expect("input geom");
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Right),
+            geom.rect().x + 2,
+            geom.rect().y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        matches!(
+            &state.overlay,
+            Some(Overlay::Menu(menu)) if menu.commands.contains(&MenuCommand::UnwrapPasteTag)
+        ),
+        "右键折叠芯片应弹出 UnwrapPasteTag 菜单: {:?}",
+        state.overlay
+    );
+    update::close_overlay(&mut state);
+
+    state.right_web.lx.clear();
+    state.right_web.lx.insert_str("wrap me");
+    state.right_web.lx.select_all();
+    let geom =
+        ui::main_content::lx::input_geom(web_inner, &state.right_web.lx).expect("input geom");
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Right),
+            geom.rect().x + 1,
+            geom.rect().y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        matches!(
+            &state.overlay,
+            Some(Overlay::Menu(menu)) if menu.commands.contains(&MenuCommand::WrapAsText)
+        ),
+        "右键选区应弹出包裹菜单: {:?}",
+        state.overlay
+    );
+    update::close_overlay(&mut state);
+
+    state.right_web.lx.clear();
+    let geom =
+        ui::main_content::lx::input_geom(web_inner, &state.right_web.lx).expect("input geom");
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Right),
+            geom.rect().x + 1,
+            geom.rect().y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        state.overlay.is_none(),
+        "Web 空白右键不应弹出工作区窗格菜单"
+    );
+
+    // P1-3: 有会话时在空输入/末尾按 Down 也不得进入本地 TaskPage
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(state.right_web.lx.task.is_none());
+}
+
+#[tokio::test]
+async fn right_web_collapse_toast_fallback_and_escape_drag_cleanup_work() {
+    use crate::app::actions::Action;
+    use crate::app::effects::Effect;
+    use crate::app::toast::{Toast, ToastKind};
+
+    let config = desktop_config();
+    let mut state = AppState::demo();
+    let web_id = state.right_web_id;
+    let geo = geometry(&state, &config, Rect::new(0, 0, 140, 30));
+    update::select_right_tab(&mut state, RightTab::Web);
+
+    // P3-1: 折叠右栏必须清理瞬态浮层并停止后台 @ 扫描调度
+    state.right_web.lx.insert_char('@');
+    assert!(state.right_web.lx.mention_visible());
+    update::apply(Action::TogglePrompt, &mut state);
+    assert!(state.prompt_collapsed);
+    assert!(!state.is_right_web_visible());
+    assert!(!state.right_web.lx.mention_visible());
+    assert!(
+        update::take_lx_mention_scan_requests(&mut state)
+            .into_iter()
+            .all(|(id, ..)| id != web_id)
+    );
+
+    // P2-5: 右栏不可见时，show_lx_toast 必须降级全局 Toast（不静默丢失）
+    update::show_lx_toast(
+        &mut state,
+        web_id,
+        Toast::new(
+            ToastKind::Danger,
+            "Report unavailable",
+            Some(web_id),
+            std::time::Instant::now(),
+        ),
+    );
+    assert!(state.right_web.lx.toast.is_none());
+    let global = state.toast.as_ref().expect("fallback global toast");
+    assert_eq!(global.anchor, None);
+    assert_eq!(global.message, "Report unavailable");
+    update::dismiss_toast(&mut state);
+
+    // 重新展开并停在 Web Tab 时，ui::toast::rect 识别 right_web_id 锚点
+    update::apply(Action::TogglePrompt, &mut state);
+    update::select_right_tab(&mut state, RightTab::Web);
+    assert!(state.is_right_web_visible());
+    state.toast = Some(Toast::new(
+        ToastKind::Default,
+        "Anchored",
+        Some(web_id),
+        std::time::Instant::now(),
+    ));
+    let anchored = ui::toast::rect(&state, &geo.view, &geo.rects, geo.screen, &config)
+        .expect("anchored toast rect");
+    assert!(
+        geo.view
+            .right_panel
+            .contains((anchored.x, anchored.y).into()),
+        "right_web_id 全局 toast 应锚定在 right_panel 内: {anchored:?}"
+    );
+    update::dismiss_toast(&mut state);
+
+    // P2-2: 首页状态下通过 Effect::RenameChatSession 触发 ActionFailed 必须回到 right_web_id（即使触发后切走也会降级全局）
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut streams = super::chat::ChatStreams::default();
+    let rename_effect = Effect::RenameChatSession {
+        workspace: Default::default(),
+        session_id: "ai-web-ds-unloaded".into(),
+        title: "New Name".into(),
+    };
+    assert!(super::chat::web::is_ai_web_effect(&state, &rename_effect));
+    let _ = super::chat::web::apply_effect(&mut state, &mut streams, &tx, rename_effect);
+    drop(tx);
+    // 即使 ego-browser 失败（若本机存在则会回发），直接验证 ActionFailed 回投路径也可达 right_web_id
+    while let Ok(ev) = rx.try_recv() {
+        if let AppEvent::AiWeb(super::chat::web::AiWebEvent::ActionFailed { pane, .. }) = ev {
+            assert_eq!(pane, web_id);
+        }
+    }
+
+    // P3-2: stop_active_selection_drags 覆盖 right_web.lx 的 preview_drag
+    let token = crate::app::paste::encode_pasted_kind(
+        crate::app::paste::FoldedKind::Text,
+        "a1\na2\na3\na4\na5",
+    );
+    state.right_web.lx.clear();
+    state.right_web.lx.insert_str(&token);
+    let web_inner = crate::tiling::pane_inner_rect(geo.view.right_panel);
+    let geom =
+        ui::main_content::lx::input_geom(web_inner, &state.right_web.lx).expect("input geom");
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+    // 先点击展开芯片，再设置预览拖拽状态并 Esc 收尾
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            geom.rect().x + 2,
+            geom.rect().y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    state.right_web.lx.set_preview_selection(Some((2, 2)));
+    assert!(
+        update::escape_clear_selection(&mut state) || !state.right_web.lx.is_preview_dragging()
+    );
+    assert_eq!(state.right_web.lx.preview_selection(), None);
+}

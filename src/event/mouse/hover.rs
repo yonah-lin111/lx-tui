@@ -7,7 +7,7 @@ use crossterm::event::MouseEvent;
 use ratatui::layout::Direction;
 
 use crate::app::overlay::Overlay;
-use crate::app::state::{AppState, PaneView};
+use crate::app::state::AppState;
 use crate::app::update;
 use crate::config::Config;
 use crate::platform::PointerShape;
@@ -25,19 +25,15 @@ use super::hit::{
 use super::wheel::forward_pane_mouse_event;
 
 /// 指针进入顶部浮动命令面板时，清除可能残留的下层折叠卡片、回到底部按钮与 tooltip 悬停。
-fn clear_lx_under_panel_hover(
-    state: &mut AppState,
-    rects: &[(PaneId, ratatui::layout::Rect)],
-    dirty: &mut bool,
-) {
+fn clear_lx_under_panel_hover(state: &mut AppState, dirty: &mut bool) {
     if update::clear_tooltip(state) {
         *dirty = true;
     }
-    for (id, _) in rects {
-        if update::hover_lx_jump_bottom(state, *id, false) {
+    for id in state.all_lx_pane_ids() {
+        if update::hover_lx_jump_bottom(state, id, false) {
             *dirty = true;
         }
-        if update::hover_lx_chat(state, *id, None) {
+        if update::hover_lx_chat(state, id, None) {
             *dirty = true;
         }
     }
@@ -252,7 +248,7 @@ pub(crate) fn handle_mouse_moved(
             if update::hover_lx_approval(state, pane, index) {
                 *dirty = true;
             }
-            clear_lx_under_panel_hover(state, rects, dirty);
+            clear_lx_under_panel_hover(state, dirty);
             return;
         }
         if let Some((pane, inner)) = lx_pane_at(state, rects, view, mouse.column, mouse.row)
@@ -263,14 +259,14 @@ pub(crate) fn handle_mouse_moved(
                     )
             })
         {
-            clear_lx_under_panel_hover(state, rects, dirty);
+            clear_lx_under_panel_hover(state, dirty);
             return;
         }
         if let Some((pane, index)) = lx_paste_item_at(state, rects, view, mouse.column, mouse.row) {
             if update::hover_lx_paste(state, pane, index) {
                 *dirty = true;
             }
-            clear_lx_under_panel_hover(state, rects, dirty);
+            clear_lx_under_panel_hover(state, dirty);
             return;
         }
         if let Some((pane, index)) = lx_mention_item_at(state, rects, view, mouse.column, mouse.row)
@@ -278,21 +274,21 @@ pub(crate) fn handle_mouse_moved(
             if update::hover_lx_mention(state, pane, index) {
                 *dirty = true;
             }
-            clear_lx_under_panel_hover(state, rects, dirty);
+            clear_lx_under_panel_hover(state, dirty);
             return;
         }
         if let Some((pane, index)) = lx_refer_item_at(state, rects, view, mouse.column, mouse.row) {
             if update::hover_lx_refer(state, pane, index) {
                 *dirty = true;
             }
-            clear_lx_under_panel_hover(state, rects, dirty);
+            clear_lx_under_panel_hover(state, dirty);
             return;
         }
         if let Some((pane, index)) = lx_slash_item_at(state, rects, view, mouse.column, mouse.row) {
             if update::hover_lx_slash(state, pane, index) {
                 *dirty = true;
             }
-            clear_lx_under_panel_hover(state, rects, dirty);
+            clear_lx_under_panel_hover(state, dirty);
             return;
         }
         if let Some((pane, inner)) = lx_pane_at(state, rects, view, mouse.column, mouse.row)
@@ -305,7 +301,7 @@ pub(crate) fn handle_mouse_moved(
                 )
             })
         {
-            clear_lx_under_panel_hover(state, rects, dirty);
+            clear_lx_under_panel_hover(state, dirty);
             return;
         }
     }
@@ -343,10 +339,10 @@ pub(crate) fn handle_mouse_moved(
     }
     // lx 聊天卡片悬停：折叠内容提亮 / 思考块恢复品红。悬停状态归窗格所有——
     // 指针下的那个 lx 窗格拿到目标，其余窗格一律清空，否则上一张卡片会一直亮着。
-    let pointer = pane_at(state, &lx_rects, mouse.column, mouse.row).filter(|(pane, _)| {
+    let pointer = lx_pane_at(state, rects, view, mouse.column, mouse.row).filter(|(pane, _)| {
         state
             .pane_anywhere(*pane)
-            .is_some_and(|target| target.view == PaneView::Lx && target.lx.task.is_none())
+            .is_some_and(|target| target.lx.task.is_none())
     });
     let card_hover = pointer.and_then(|(pane, inner)| {
         let target = state.pane_anywhere(pane)?;

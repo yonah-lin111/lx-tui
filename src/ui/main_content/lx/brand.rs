@@ -99,13 +99,15 @@ pub(super) fn place_icon_with_wordmark(
     content_w: u16,
     web_only: bool,
 ) -> Option<(u16, u16)> {
-    let label_w = u16::try_from(text::LX_ENTRY_AI_WEB.width()).unwrap_or(3);
     let total_w = if web_only {
-        LOGO_WIDTH.saturating_add(1).saturating_add(label_w)
+        let label_w = u16::try_from(text::LX_ENTRY_AI_WEB.width()).unwrap_or(3);
+        LOGO_WIDTH
+            .saturating_add(1)
+            .saturating_add(label_w)
+            .max(WEB_LOGO_WIDTH)
     } else {
         LOGO_WIDTH
     };
-    let _ = WEB_LOGO_WIDTH;
     if content_w < total_w {
         return None;
     }

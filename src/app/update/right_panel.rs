@@ -50,9 +50,9 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
     true
 }
 
-/// 切离右侧 `Web` Tab 时只收起指向可见位置的瞬时浮层/选区/拖拽现场；
+/// 切离或折叠右侧 `Web` Tab 时只收起指向可见位置的瞬时浮层/选区/拖拽现场；
 /// 对话记录、草稿、选中站点、模型配置与在途流/报告全量保活。
-fn clear_right_web_transient_state(state: &mut AppState) {
+pub(crate) fn clear_right_web_transient_state(state: &mut AppState) {
     let web_id = state.right_web_id;
     state.right_web.lx.clear_transient_popups();
     if state
@@ -111,9 +111,9 @@ pub fn prompt_panel_active(state: &AppState) -> bool {
     state.right_tab == RightTab::Prompt && !state.prompt_collapsed
 }
 
-/// 右侧 Web 面板当前是否处于激活可见态（非独立窗口、停在 `Web` Tab 且未折叠）。
+/// 右侧 Web 面板当前是否处于激活可见态。
 pub fn web_panel_active(state: &AppState) -> bool {
-    !state.standalone_lx && state.right_tab == RightTab::Web && !state.prompt_collapsed
+    state.is_right_web_visible()
 }
 
 #[cfg(test)]
