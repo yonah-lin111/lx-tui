@@ -501,6 +501,10 @@ fn pump(
                 }
                 // steer 的 event 层处理由独立测试覆盖；这里不消费 pending。
                 AgentHostEvent::SteerInputs { .. } | AgentHostEvent::HasPendingSteers { .. } => {}
+                AgentHostEvent::ChangeDirectory { .. }
+                | AgentHostEvent::FinishToolChangeDirectory { .. }
+                | AgentHostEvent::CompleteApprovedChangeDirectory { .. }
+                | AgentHostEvent::FinishManualCd { .. } => {}
                 AgentHostEvent::BeginTool { call, .. } => trace
                     .lock()
                     .expect("lock")
@@ -732,6 +736,7 @@ mod ask;
 mod btw;
 mod btw_report;
 mod compact;
+mod cwd_switch;
 mod detail_compact;
 mod detail_rewind;
 mod flow;

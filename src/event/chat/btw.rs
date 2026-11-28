@@ -777,7 +777,23 @@ pub(crate) fn reject_host_request(event: AgentHostEvent) -> bool {
             let _ = reply.send(false);
             true
         }
-        AgentHostEvent::Mutation(_) => false,
+        AgentHostEvent::ChangeDirectory { reply, .. } => {
+            let _ = reply.send(Ok(
+                crate::chat::agent_loop::ChangeDirectoryHostOutcome::Rejected(
+                    crate::chat::tools::ToolFailure::new(
+                        crate::chat::tools::ToolErrorCode::PermissionDenied,
+                        "change_directory is not available in btw",
+                    ),
+                ),
+            ));
+            true
+        }
+        AgentHostEvent::FinishToolChangeDirectory { reply, .. }
+        | AgentHostEvent::CompleteApprovedChangeDirectory { reply, .. } => {
+            let _ = reply.send(Err(HostError::Cancelled));
+            false
+        }
+        AgentHostEvent::FinishManualCd { .. } | AgentHostEvent::Mutation(_) => false,
     }
 }
 

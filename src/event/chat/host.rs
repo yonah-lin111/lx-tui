@@ -4,18 +4,22 @@
 //! 事件循环，然后等待事件层在 **DB 与状态都就绪后**回执。本文件不直接访问 `Database`
 //! 或 `AppState`，因此 loop 的时序可被完全观测与测试。
 
+use std::path::PathBuf;
+
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::app::state::RequestKey;
 use crate::chat::agent_loop::{
-    AgentHost, AgentHostRequest, AgentTools, HostError, ModelContext, ReadyToolCall, SteerInput,
-    ToolExecutor, ToolOutcome, TurnSummary, run_agent_turn,
+    AgentHost, AgentHostRequest, AgentTools, ChangeDirectoryHostOutcome, HostError, ModelContext,
+    ReadyToolCall, SteerInput, ToolExecutor, ToolOutcome, TurnSummary, run_agent_turn,
 };
 use crate::chat::client::StreamOutcome;
 use crate::chat::events::ChatRequest;
+use crate::chat::tools::ToolFailure;
 use crate::chat::tools::ask::{AskAnswers, AskQuestion};
 use crate::db::chat::ToolCallTicket;
 use crate::event::AppEvent;
+use crate::tiling::PaneId;
 
 /// BeginTool 阶段持久化失败时的稳定错误码前缀。
 pub const BEGIN_TOOL_FAILED_CODE: &str = "tool call pending record failed";
@@ -97,6 +101,65 @@ pub enum AgentHostEvent {
         op: crate::chat::hybrid::HybridOp,
         reply: oneshot::Sender<Result<crate::chat::hybrid::HybridOutcome, HostError>>,
     },
+    /// 会话工作目录切换（`change_directory` 工具请求）。
+    ChangeDirectory {
+        key: RequestKey,
+        call_id: String,
+        current_cwd: PathBuf,
+        directory: String,
+        reason: Option<String>,
+        reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
+    },
+    /// 内部异步回投：`change_directory` 后台路径解析与 sibling worktree 查询完成。
+    FinishToolChangeDirectory {
+        key: RequestKey,
+        call_id: String,
+        current_cwd: PathBuf,
+        resolved: Result<PathBuf, ToolFailure>,
+        reason: Option<String>,
+        siblings: Vec<PathBuf>,
+        reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
+    },
+    /// 内部异步回投：外部工作目录切换审批通过后回到事件循环落库并同步状态。
+    CompleteApprovedChangeDirectory {
+        key: RequestKey,
+        current_cwd: PathBuf,
+        target: PathBuf,
+        approved_by_user: bool,
+        reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
+    },
+    /// 内部异步回投：手动 `/cd` 后台路径解析完成。
+    FinishManualCd {
+        pane: PaneId,
+        session_id: Option<String>,
+        workspace: Option<PathBuf>,
+        startup_cwd: Option<PathBuf>,
+        current_cwd: PathBuf,
+        raw_path: String,
+        resolved: Result<PathBuf, String>,
+    },
+}
+
+impl AgentHostEvent {
+    /// 与某条在途轮次（含 BTW 旁路会话）直接绑定的 `RequestKey`；内部完成事件不走 BTW 拦截。
+    pub(super) fn btw_request_key(&self) -> Option<&RequestKey> {
+        match self {
+            Self::BeginTool { key, .. }
+            | Self::FinishTool { key, .. }
+            | Self::AskUser { key, .. }
+            | Self::ApproveSandbox { key, .. }
+            | Self::UserShellUpdates { key, .. }
+            | Self::SteerInputs { key, .. }
+            | Self::HasPendingSteers { key, .. }
+            | Self::Subagent { key, .. }
+            | Self::HybridAgent { key, .. }
+            | Self::ChangeDirectory { key, .. } => Some(key),
+            Self::Mutation(_)
+            | Self::FinishToolChangeDirectory { .. }
+            | Self::CompleteApprovedChangeDirectory { .. }
+            | Self::FinishManualCd { .. } => None,
+        }
+    }
 }
 
 /// [`AgentHost`] 的生产实现：把请求转投事件循环并等待回执。
@@ -191,13 +254,20 @@ impl AgentHost for EventHost {
                 op,
                 reply,
             },
-            AgentHostRequest::ChangeDirectory { reply, .. } => {
-                // T5.1 将改为投递 `AgentHostEvent::ChangeDirectory`。
-                let _ = reply.send(Err(HostError::Failed {
-                    code: "change_directory_unavailable".to_string(),
-                }));
-                return;
-            }
+            AgentHostRequest::ChangeDirectory {
+                call_id,
+                current_cwd,
+                directory,
+                reason,
+                reply,
+            } => AgentHostEvent::ChangeDirectory {
+                key: self.key.clone(),
+                call_id,
+                current_cwd,
+                directory,
+                reason,
+                reply,
+            },
         };
         // 发送失败（事件循环已退出）时 drop 回执通道：调用方按取消处理。
         let _ = self.sender.send(AppEvent::AgentHost(event));
