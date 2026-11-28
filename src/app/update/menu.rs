@@ -18,8 +18,8 @@ use crate::app::trust::{TrustTrigger, WorktreeOpenAction};
 use crate::tiling::PaneId;
 
 use super::agent_title::{
-    agent_title_prompt, open_agent_prompt, open_agent_title_dialog, open_bound_agent_for_prompt,
-    remove_agent_title, unbind_agent_for_prompt,
+    agent_title_prompt, open_agent_title_dialog, open_bound_agent_for_prompt, remove_agent_title,
+    sync_agent_target_with_prompt, unbind_agent_for_prompt,
 };
 use super::focus_prompt;
 use super::new_agent::open_new_agent_dialog;
@@ -272,9 +272,10 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
 /// 关闭当前浮层。
 pub fn close_overlay(state: &mut AppState) {
     state.overlay = None;
+    super::interaction::clear_tooltip(state);
 }
 
-/// 打开 Agents 条目右键菜单：绑定有效 Recent 页时提供 `Open prompt`；有标题
+/// 打开 Agents 条目右键菜单：绑定有效 Recent 页时提供 `Sync prompt`；有标题
 /// 覆盖时提供移除项（绑定标题 `Unbind recent`、自定义标题 `Remove title`）；
 /// `Edit title` 恒可用；`Close` 关闭所属窗格/标签。
 pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
@@ -300,7 +301,7 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
         MenuCommand::EditAgentTitle,
     ];
     if prompt_target.is_some() {
-        commands.push(MenuCommand::OpenPrompt);
+        commands.push(MenuCommand::SyncBoundPrompt);
     }
     if state
         .agent_title_override(entry.pane_id, entry.kind)
@@ -479,6 +480,7 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
     let Some(Overlay::Menu(menu)) = state.overlay.take() else {
         return None;
     };
+    super::interaction::clear_tooltip(state);
     let selected_cmd = menu.commands.get(menu.selected).copied();
     if paste::activate_paste_menu(state, selected_cmd, &menu.target) {
         return None;
@@ -838,14 +840,14 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             focus_prompt_when_editor(state);
         }
         (
-            Some(cmd @ (MenuCommand::OpenBoundAgent | MenuCommand::UnbindBoundAgent)),
+            Some(cmd @ (MenuCommand::SyncBoundAgent | MenuCommand::UnbindBoundAgent)),
             OverlayTarget::PromptPage {
                 workspace,
                 owner,
                 page,
             },
         ) => {
-            if *cmd == MenuCommand::OpenBoundAgent {
+            if *cmd == MenuCommand::SyncBoundAgent {
                 open_bound_agent_for_prompt(state, workspace, owner, page);
             } else {
                 unbind_agent_for_prompt(state, workspace, owner, page);
@@ -889,7 +891,7 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             super::pane::restart_terminal_agent(state, workspace, tab, pane, kind);
         }
         (
-            Some(MenuCommand::OpenPrompt),
+            Some(MenuCommand::SyncBoundPrompt),
             OverlayTarget::Agent {
                 workspace,
                 tab,
@@ -898,7 +900,7 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
                 ..
             },
         ) => {
-            open_agent_prompt(state, workspace, tab, pane, kind);
+            sync_agent_target_with_prompt(state, workspace, tab, pane, kind);
         }
         (
             Some(MenuCommand::RemoveAgentTitle),

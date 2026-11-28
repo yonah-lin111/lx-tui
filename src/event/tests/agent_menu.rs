@@ -603,7 +603,7 @@ fn save_commits_title_and_menu_offers_open_prompt() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
-            MenuCommand::OpenPrompt,
+            MenuCommand::SyncBoundPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent,
         ],
@@ -660,9 +660,16 @@ fn outside_click_dismisses_title_dialog_without_committing() {
 }
 
 #[test]
-fn open_prompt_menu_item_opens_bound_page_in_prompt_panel() {
+fn sync_prompt_menu_item_syncs_pane_and_opens_bound_page_end_to_end() {
+    use crate::app::state::AgentPromptPairState;
+
     let mut fixture = title_fixture(&[(9, "Auth Flow", "Auth content", 100)]);
+    let bound_pane = fixture.pane;
+    let kind = fixture.kind;
     set_override(&mut fixture, bound_title("Auth Flow", 9));
+
+    update::create_tab(&mut fixture.state);
+    assert_eq!(fixture.state.active_workspace().active_tab, 1);
 
     right_click_agent(&mut fixture);
     assert_eq!(
@@ -671,15 +678,17 @@ fn open_prompt_menu_item_opens_bound_page_in_prompt_panel() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
-            MenuCommand::OpenPrompt,
+            MenuCommand::SyncBoundPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent,
         ]
     );
 
-    click_menu_command(&mut fixture, MenuCommand::OpenPrompt);
+    click_menu_command(&mut fixture, MenuCommand::SyncBoundPrompt);
 
     assert!(fixture.state.overlay.is_none());
+    assert_eq!(fixture.state.active_workspace().active_tab, 0);
+    assert_eq!(fixture.state.active_tab().layout.focus(), bound_pane);
     let panel = &fixture.state.prompt_owner().prompt_panel;
     assert_eq!(panel.editing, Some(PromptEditing::Item(7)));
     assert_eq!(
@@ -689,6 +698,12 @@ fn open_prompt_menu_item_opens_bound_page_in_prompt_panel() {
     assert_eq!(fixture.state.prompt.text(), "Auth content");
     assert_eq!(fixture.state.right_tab, RightTab::Prompt);
     assert_eq!(fixture.state.focused, FocusedContainer::Prompt);
+    assert_eq!(
+        fixture
+            .state
+            .agent_prompt_pair_state(0, 0, bound_pane, kind),
+        Some(AgentPromptPairState::Synced)
+    );
 }
 
 #[test]
@@ -703,7 +718,7 @@ fn unbind_recent_menu_item_clears_title_and_binding() {
             MenuCommand::NewAgent,
             MenuCommand::RestartAgent,
             MenuCommand::EditAgentTitle,
-            MenuCommand::OpenPrompt,
+            MenuCommand::SyncBoundPrompt,
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent,
         ]
@@ -1220,4 +1235,83 @@ fn right_and_left_click_retained_exited_agent_in_sidebar_works_end_to_end() {
         state.pane_anywhere(pane).expect("pane").view,
         PaneView::Terminal
     );
+}
+
+#[test]
+fn left_click_agent_sync_icon_syncs_pane_and_prompt_end_to_end() {
+    use crate::app::state::AgentPromptPairState;
+
+    let mut fixture = title_fixture(&[(9, "Auth Flow", "Auth content", 100)]);
+    let bound_pane = fixture.pane;
+    let kind = fixture.kind;
+    set_override(&mut fixture, bound_title("Auth Flow", 9));
+
+    // 新增第二个 tab 且停在第二个 tab，并折叠 Prompt、切去 Todo。
+    update::create_tab(&mut fixture.state);
+    assert_eq!(fixture.state.active_workspace().active_tab, 1);
+    fixture.state.prompt_collapsed = true;
+    fixture.state.right_tab = RightTab::Todo;
+
+    let geo = geometry(&fixture.state, &fixture.config, Rect::new(0, 0, 100, 24));
+    let sections = agents_section(&geo, &fixture.state);
+    let icon_x = sections.right().saturating_sub(1);
+    let line2_y = sections.y + 1;
+    assert_eq!(
+        ui::agent_sync_at(&geo.view, &fixture.state, icon_x, line2_y),
+        Some(0)
+    );
+
+    assert!(send_click(
+        &mut fixture.state,
+        &geo,
+        &fixture.config,
+        (icon_x, line2_y),
+    ));
+
+    assert_eq!(fixture.state.active_workspace().active_tab, 0);
+    assert_eq!(fixture.state.active_tab().layout.focus(), bound_pane);
+    assert!(!fixture.state.prompt_collapsed);
+    assert_eq!(fixture.state.right_tab, RightTab::Prompt);
+    assert_eq!(fixture.state.focused, FocusedContainer::Prompt);
+    let panel = &fixture.state.prompt_owner().prompt_panel;
+    assert_eq!(panel.editing, Some(PromptEditing::Item(7)));
+    assert_eq!(
+        panel.tree.item(7).map(|item| item.active_page),
+        Some(PromptPageId::Saved(9))
+    );
+    assert_eq!(
+        fixture
+            .state
+            .agent_prompt_pair_state(0, 0, bound_pane, kind),
+        Some(AgentPromptPairState::Synced)
+    );
+    assert_eq!(
+        fixture.state.prompt_agent_pair_state(),
+        Some(AgentPromptPairState::Synced)
+    );
+
+    // 悬停 `[⇄]` 按钮：挂载对应的 TooltipTarget。
+    assert!(send_mouse(
+        &mut fixture.state,
+        &geo,
+        &fixture.config,
+        MouseEventKind::Moved,
+        icon_x.saturating_sub(1),
+        line2_y,
+    ));
+    assert_eq!(
+        fixture.state.tooltip.as_ref().map(|tip| tip.target),
+        Some(crate::app::tooltip::TooltipTarget::AgentPromptSync { index: 0 })
+    );
+
+    // 悬停期间右键打开菜单应立即清理 tooltip，防止后续键盘激活菜单时旧提示残留。
+    assert!(send_mouse(
+        &mut fixture.state,
+        &geo,
+        &fixture.config,
+        MouseEventKind::Down(MouseButton::Right),
+        icon_x.saturating_sub(1),
+        line2_y,
+    ));
+    assert!(fixture.state.tooltip.is_none());
 }

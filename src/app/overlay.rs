@@ -500,8 +500,8 @@ pub enum MenuCommand {
     NewPage,
     /// 编辑视图/页列表：基于目标页克隆新页并切入。
     ForkPage,
-    /// Prompt 编辑区：跳转并聚焦当前页绑定的 Agent 窗格。
-    OpenBoundAgent,
+    /// Prompt 编辑区：快速同步并聚焦当前页绑定的 Agent 窗格。
+    SyncBoundAgent,
     /// Prompt 编辑区：解除当前页与 Agent 的绑定并清空该 Agent 侧栏标题。
     UnbindBoundAgent,
     /// 页列表：删除该页（行内二次确认）。
@@ -516,6 +516,8 @@ pub enum MenuCommand {
     DeleteMissingWorkspaces,
     /// 侧栏 Agents：编辑标题（纯内存覆盖）。
     EditAgentTitle,
+    /// 侧栏 Agents：快速同步激活该 Agent 窗格并打开绑定 Prompt 页。
+    SyncBoundPrompt,
     /// 侧栏 Agents：移除标题覆盖（含 Recent 页绑定）。
     RemoveAgentTitle,
     /// 侧栏 Agents：选择已安装的 CLI Agent 并新建标签启动。

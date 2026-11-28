@@ -904,22 +904,22 @@ fn editor_context_menu_includes_bound_agent_commands_before_delete_and_omits_for
             MenuCommand::RenamePage,
             MenuCommand::NewPage,
             MenuCommand::ForkPage,
-            MenuCommand::OpenBoundAgent,
+            MenuCommand::SyncBoundAgent,
             MenuCommand::UnbindBoundAgent,
             MenuCommand::DeletePage,
         ]
     );
     let labels = crate::ui::overlay::menu_labels(menu);
-    assert_eq!(labels[5], text::MENU_PAGE_OPEN_AGENT);
+    assert_eq!(labels[5], text::MENU_PAGE_SYNC_AGENT);
     assert_eq!(labels[6], text::MENU_PAGE_UNBIND_AGENT);
 
-    // 同一条目下未绑定的其它页不展示 Open agent / Unbind agent。
+    // 同一条目下未绑定的其它页不展示 Sync agent / Unbind agent。
     assert!(select_prompt_page(&mut state, PromptPageId::Saved(10)));
     assert!(open_prompt_editor_menu(&mut state, (12, 8)));
     let Some(Overlay::Menu(unbound_menu)) = state.overlay.as_ref() else {
         panic!("expected editor menu");
     };
-    assert!(!unbound_menu.commands.contains(&MenuCommand::OpenBoundAgent));
+    assert!(!unbound_menu.commands.contains(&MenuCommand::SyncBoundAgent));
     assert!(
         !unbound_menu
             .commands
@@ -958,7 +958,7 @@ fn editor_context_menu_includes_bound_agent_commands_before_delete_and_omits_for
             MenuCommand::RenamePage,
             MenuCommand::NewPage,
             MenuCommand::ForkPage,
-            MenuCommand::OpenBoundAgent,
+            MenuCommand::SyncBoundAgent,
             MenuCommand::UnbindBoundAgent,
         ]
     );
@@ -978,12 +978,12 @@ fn editor_context_menu_includes_bound_agent_commands_before_delete_and_omits_for
     let Some(Overlay::Menu(temp_menu)) = temp.overlay.as_ref() else {
         panic!("expected temp editor menu");
     };
-    assert!(!temp_menu.commands.contains(&MenuCommand::OpenBoundAgent));
+    assert!(!temp_menu.commands.contains(&MenuCommand::SyncBoundAgent));
     assert!(!temp_menu.commands.contains(&MenuCommand::UnbindBoundAgent));
 }
 
 #[test]
-fn editor_menu_open_bound_agent_switches_workspace_tab_uncollapses_and_focuses_pane() {
+fn editor_menu_sync_bound_agent_switches_workspace_tab_uncollapses_and_focuses_pane() {
     let mut state = state_with_three_pages();
     let first_pane = state.workspaces[0].tabs[0].layout.focus();
     let bound_pane = state.workspaces[0].tabs[0]
@@ -1017,8 +1017,8 @@ fn editor_menu_open_bound_agent_switches_workspace_tab_uncollapses_and_focuses_p
         Some(Overlay::Menu(menu)) => menu
             .commands
             .iter()
-            .position(|cmd| *cmd == MenuCommand::OpenBoundAgent)
-            .expect("OpenBoundAgent"),
+            .position(|cmd| *cmd == MenuCommand::SyncBoundAgent)
+            .expect("SyncBoundAgent"),
         _ => panic!("expected editor menu"),
     };
     assert!(crate::app::update::set_menu_selection(&mut state, selected));
@@ -1039,7 +1039,11 @@ fn editor_menu_open_bound_agent_switches_workspace_tab_uncollapses_and_focuses_p
     assert_eq!(
         state.focused,
         crate::app::state::FocusedContainer::Panes,
-        "Open agent 后焦点落在主区窗格"
+        "Sync agent 后焦点落在主区窗格"
+    );
+    assert_eq!(
+        state.prompt_agent_pair_state(),
+        Some(crate::app::state::AgentPromptPairState::Synced)
     );
 }
 
@@ -1103,11 +1107,11 @@ fn editor_menu_unbind_bound_agent_requires_confirm_clears_override_and_hides_ite
     assert!(state.workspaces[0].layout_dirty);
     assert_eq!(state.focused, crate::app::state::FocusedContainer::Prompt);
 
-    // 再次打开菜单不再显示 Open agent 与 Unbind agent。
+    // 再次打开菜单不再显示 Sync agent 与 Unbind agent。
     assert!(open_prompt_editor_menu(&mut state, (10, 10)));
     let Some(Overlay::Menu(reopened)) = state.overlay.as_ref() else {
         panic!("expected editor menu");
     };
-    assert!(!reopened.commands.contains(&MenuCommand::OpenBoundAgent));
+    assert!(!reopened.commands.contains(&MenuCommand::SyncBoundAgent));
     assert!(!reopened.commands.contains(&MenuCommand::UnbindBoundAgent));
 }

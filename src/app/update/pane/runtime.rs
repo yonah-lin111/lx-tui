@@ -200,10 +200,11 @@ pub fn focus_agent_pane(state: &mut AppState, pane: PaneId) -> bool {
         return false;
     };
     state.active_workspace_mut().active_tab = tab_index;
+    let _ = state.active_tab_mut().layout.set_collapsed(pane, false);
     super::super::focus::focus_pane(state, pane);
     clear_selection(state);
     workspace::mark_workspace_layout_dirty(state, state.active_workspace);
-    true
+    state.active_tab().layout.focus() == pane
 }
 
 /// 把终端窗格视口移动到距内容顶部 `offset` 行（0 为最旧一屏）；返回视口是否移动。

@@ -995,3 +995,97 @@ fn right_click_prompt_editor_keeps_pending_paste_proposal() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn mouse_click_prompt_sync_icon_switches_to_bound_agent_and_marks_synced() {
+    use crate::app::prompt::{PromptItem, PromptPageId};
+    use crate::app::state::{AgentPromptPairState, AgentPromptRef, AgentTitleOverride};
+    use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
+
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    let bound_pane = state.active_tab().layout.focus();
+    update::update_pane_agent(
+        &mut state,
+        bound_pane,
+        Some(PaneAgentSnapshot {
+            kind: AgentKind::Claude,
+            state: AgentState::Idle,
+            title: None,
+        }),
+    );
+    state.workspaces[0].prompt_panel.tree.replace(
+        vec![],
+        vec![PromptItem::single(7, None, "Auth", "Auth body")],
+    );
+    state
+        .pane_mut_anywhere(bound_pane)
+        .expect("pane")
+        .set_agent_title_override(
+            AgentKind::Claude,
+            Some(AgentTitleOverride {
+                text: "Auth".to_string(),
+                prompt: Some(AgentPromptRef {
+                    item_id: 7,
+                    page_id: PromptPageId::Saved(7),
+                }),
+            }),
+        );
+    assert!(update::open_prompt_page(
+        &mut state,
+        7,
+        PromptPageId::Saved(7)
+    ));
+
+    // 切到新标签页使左右不再同步，此时右侧 `⇄` 为 Bound 态且仍可点击。
+    update::create_tab(&mut state);
+    update::focus_prompt(&mut state);
+    assert_eq!(
+        state.prompt_agent_pair_state(),
+        Some(AgentPromptPairState::Bound)
+    );
+
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
+    let sync = ui::right_panel::prompt::frame::prompt_sync_rect(geo.view.right_panel, &state)
+        .expect("prompt sync icon visible");
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+
+    handle_terminal_event(
+        mouse(MouseEventKind::Down(MouseButton::Left), sync.x, sync.y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+
+    assert!(dirty);
+    assert_eq!(state.active_workspace().active_tab, 0);
+    assert_eq!(state.active_tab().layout.focus(), bound_pane);
+    assert_eq!(state.focused, crate::app::state::FocusedContainer::Panes);
+    assert_eq!(
+        state.prompt_agent_pair_state(),
+        Some(AgentPromptPairState::Synced)
+    );
+    assert_eq!(
+        state.agent_prompt_pair_state(0, 0, bound_pane, AgentKind::Claude),
+        Some(AgentPromptPairState::Synced)
+    );
+
+    // 悬停右侧标题行 `[⇄]`：挂载 TooltipTarget::PromptAgentSync。
+    handle_terminal_event(
+        mouse(MouseEventKind::Moved, sync.x + 1, sync.y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert_eq!(
+        state.tooltip.as_ref().map(|tip| tip.target),
+        Some(crate::app::tooltip::TooltipTarget::PromptAgentSync)
+    );
+}

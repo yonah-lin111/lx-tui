@@ -12,6 +12,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::markdown::TemplateStatus;
 use crate::app::prompt::{Prompt, PromptMode};
+use crate::app::state::AgentPromptPairState;
 use crate::ui::{style, text};
 
 pub use crate::ui::right_panel::prompt::geometry::{
@@ -28,11 +29,12 @@ pub struct PageHeaderData<'a> {
     pub arrows: bool,
 }
 
-/// 标题行数据：左侧标题（树视图为 None）、草稿态与页信息。
+/// 标题行数据：左侧标题（树视图为 None）、草稿态、页信息与最右侧 Agent 配对同步状态。
 pub struct TitleRowData<'a> {
     pub title: Option<&'a str>,
     pub draft: bool,
     pub page: Option<PageHeaderData<'a>>,
+    pub pair_state: Option<AgentPromptPairState>,
 }
 
 /// 标题行文字区（紧贴左端 `├` 边框起排，到右端 `┤` 边框前止）。
@@ -47,13 +49,42 @@ fn title_text_rect(area: Rect) -> Rect {
     }
 }
 
+/// 标题行最右侧 `[⇄]` 同步图标矩形；无绑定或宽度不足时返回 None。
+pub fn sync_rect(area: Rect, data: &TitleRowData<'_>) -> Option<Rect> {
+    data.pair_state?;
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let title_area = title_text_rect(area);
+    let icon_w = u16::try_from(text::AGENT_PROMPT_SYNC_ICON.width()).unwrap_or(1);
+    if title_area.width < icon_w {
+        return None;
+    }
+    let x = title_area.right().saturating_sub(icon_w);
+    Some(Rect::new(x, title_area.y, icon_w, 1))
+}
+
+/// 标题文字可用区：当右侧实际绘制 `[⇄]` 时扣除图标宽度与 1 列分隔间距，避免标题/页名撞上图标。
+fn title_content_rect(area: Rect, has_sync: bool) -> Rect {
+    let title_area = title_text_rect(area);
+    if !has_sync {
+        return title_area;
+    }
+    let icon_w = u16::try_from(text::AGENT_PROMPT_SYNC_ICON.width()).unwrap_or(1);
+    let reserved = icon_w.saturating_add(1);
+    Rect {
+        width: title_area.width.saturating_sub(reserved),
+        ..title_area
+    }
+}
+
 /// 本页标题行页名矩形（编辑视图且本页存在已闭合 `&&&` 时用于点击切换状态与 tooltip）；
 /// 页名被窄屏完全挤掉时返回 None。
 pub fn status_rect(area: Rect, data: &TitleRowData<'_>) -> Option<Rect> {
     if area.width == 0 || area.height == 0 {
         return None;
     }
-    let title_area = title_text_rect(area);
+    let title_area = title_content_rect(area, sync_rect(area, data).is_some());
     if title_area.width == 0 {
         return None;
     }
@@ -122,7 +153,7 @@ fn border_title_style(draft: bool) -> Style {
     }
 }
 
-/// 绘制标题行 `条目名 · 页名`；须在面板分割线绘制之后调用（覆盖 `─`）。
+/// 绘制标题行 `条目名 · 页名` 与最右侧配对同步图标 `[⇄]`；须在面板分割线绘制之后调用（覆盖 `─`）。
 ///
 /// `status` 为本页已闭合 `&&&` 模板块状态：`Some` 时按状态为页名（`· ` 之后）着色，
 /// `None` 时页名使用 `muted_on_border`。
@@ -135,7 +166,8 @@ pub fn paint_title_row(
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let title_area = title_text_rect(area);
+    let sync = sync_rect(area, data);
+    let title_area = title_content_rect(area, sync.is_some());
     let title_style = border_title_style(data.draft);
     let name_style = match status {
         Some(status) => style::template_border(status),
@@ -143,6 +175,19 @@ pub fn paint_title_row(
     };
     if title_area.width > 0 {
         paint_border_text(buf, title_area, data, title_style, name_style);
+    }
+    if let (Some(pair_state), Some(sync)) = (data.pair_state, sync) {
+        let sync_style = match pair_state {
+            AgentPromptPairState::Synced => style::agent_prompt_synced(),
+            AgentPromptPairState::Bound => style::agent_prompt_bound_on_border(),
+        };
+        buf.set_stringn(
+            sync.x,
+            sync.y,
+            text::AGENT_PROMPT_SYNC_ICON,
+            usize::from(sync.width),
+            sync_style,
+        );
     }
 }
 

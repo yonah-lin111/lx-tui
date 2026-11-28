@@ -5,7 +5,7 @@ use ratatui::layout::Rect;
 
 use crate::app::prompt::todo_selection::TodoTextPos;
 use crate::app::prompt::{PromptEditing, PromptMode, page_display_title, page_rows};
-use crate::app::state::{AppState, RightTab};
+use crate::app::state::{AgentPromptPairState, AppState, RightTab};
 
 use crate::ui::{layout, text, widgets};
 
@@ -36,6 +36,7 @@ enum TitleSource {
         draft: bool,
         page: Option<PromptPageHeader>,
         status: Option<crate::app::markdown::TemplateStatus>,
+        pair_state: Option<AgentPromptPairState>,
     },
     Pages {
         title: Option<String>,
@@ -55,6 +56,7 @@ fn title_source(state: &AppState) -> TitleSource {
             draft,
             page: prompt_page_header(state),
             status: prompt_template_status(state),
+            pair_state: state.prompt_agent_pair_state(),
         },
         PromptMode::Pages => TitleSource::Pages {
             title: prompt_edit_title(state),
@@ -152,6 +154,7 @@ pub fn prompt_page_control_at(
         title: Some(title.as_deref().unwrap_or("")),
         draft: false,
         page: page_header_data(Some(page)),
+        pair_state: None,
     };
     super::page_control_at(bar, &data, column, row)
 }
@@ -167,6 +170,7 @@ pub fn prompt_status_rect(panel: Rect, state: &AppState) -> Option<Rect> {
         draft,
         page,
         status,
+        pair_state,
     } = title_source(state)
     else {
         return None;
@@ -176,6 +180,7 @@ pub fn prompt_status_rect(panel: Rect, state: &AppState) -> Option<Rect> {
         title: title.as_deref().or(Some("")),
         draft,
         page: page_header_data(page.as_ref()),
+        pair_state,
     };
     super::status_rect(area, &data)
 }
@@ -183,6 +188,37 @@ pub fn prompt_status_rect(panel: Rect, state: &AppState) -> Option<Rect> {
 /// 命中标题行状态标签时返回其矩形（点击循环块状态，不移动正文光标）。
 pub fn prompt_status_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<Rect> {
     let rect = prompt_status_rect(panel, state)?;
+    rect.contains((column, row).into()).then_some(rect)
+}
+
+/// 标题行最右侧 `[⇄]` 同步图标矩形（渲染与点击命中共用）；仅 Editor 视图且当前页绑定了 Agent 时非空。
+pub fn prompt_sync_rect(panel: Rect, state: &AppState) -> Option<Rect> {
+    if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
+        return None;
+    }
+    let area = title_row(panel)?;
+    let TitleSource::Editor {
+        title,
+        draft,
+        page,
+        pair_state,
+        ..
+    } = title_source(state)
+    else {
+        return None;
+    };
+    let data = super::TitleRowData {
+        title: title.as_deref().or(Some("")),
+        draft,
+        page: page_header_data(page.as_ref()),
+        pair_state,
+    };
+    super::sync_rect(area, &data)
+}
+
+/// 命中标题行最右侧 `[⇄]` 同步图标时返回其矩形。
+pub fn prompt_sync_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<Rect> {
+    let rect = prompt_sync_rect(panel, state)?;
     rect.contains((column, row).into()).then_some(rect)
 }
 
@@ -267,27 +303,34 @@ pub(crate) fn render_body(
         panel.todo_collapsed,
     );
     let title = title_source(state);
-    let (title_text, draft, page, status) = match &title {
-        TitleSource::Tree => (None, false, None, None),
+    let (title_text, draft, page, status, pair_state) = match &title {
+        TitleSource::Tree => (None, false, None, None, None),
         TitleSource::Editor {
             title,
             draft,
             page,
             status,
+            pair_state,
         } => (
             title.as_deref().or(Some("")),
             *draft,
             page.as_ref(),
             *status,
+            *pair_state,
         ),
-        TitleSource::Pages { title, draft, page } => {
-            (title.as_deref().or(Some("")), *draft, page.as_ref(), None)
-        }
+        TitleSource::Pages { title, draft, page } => (
+            title.as_deref().or(Some("")),
+            *draft,
+            page.as_ref(),
+            None,
+            None,
+        ),
     };
     let page_data = super::TitleRowData {
         title: title_text,
         draft,
         page: page_header_data(page),
+        pair_state,
     };
     super::render_header(
         area,

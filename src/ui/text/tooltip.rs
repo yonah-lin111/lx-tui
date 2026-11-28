@@ -73,6 +73,30 @@ pub fn tooltip_hint(target: TooltipTarget, state: &AppState) -> &'static str {
         TooltipTarget::SwapPromptSide => "swap prompt side",
         TooltipTarget::SidebarWeb => "open web",
         TooltipTarget::PromptTemplateStatus => "cycle block status",
+        TooltipTarget::AgentPromptSync { index } => {
+            let synced = state.agent_entries().get(index).is_some_and(|entry| {
+                state.agent_prompt_pair_state(
+                    state.active_workspace,
+                    entry.tab_index,
+                    entry.pane_id,
+                    entry.kind,
+                ) == Some(crate::app::state::AgentPromptPairState::Synced)
+            });
+            if synced {
+                "focus bound prompt"
+            } else {
+                "sync with bound prompt"
+            }
+        }
+        TooltipTarget::PromptAgentSync => {
+            if state.prompt_agent_pair_state()
+                == Some(crate::app::state::AgentPromptPairState::Synced)
+            {
+                "focus bound agent"
+            } else {
+                "sync with bound agent"
+            }
+        }
         TooltipTarget::TemplateButton { button, .. } => match button {
             TemplateButtonKind::Copy => "copy block",
             TemplateButtonKind::Clean => "clean block",
