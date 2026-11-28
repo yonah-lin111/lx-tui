@@ -105,6 +105,8 @@ fn process_cwd_returns_none_for_invalid_pid() {
 #[test]
 fn foreground_process_name_returns_none_for_invalid_pid() {
     assert_eq!(foreground_process_name(u32::MAX), None);
+    assert_eq!(foreground_process_info(0), None);
+    assert_eq!(foreground_process_info(u32::MAX), None);
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
