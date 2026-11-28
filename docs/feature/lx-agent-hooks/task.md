@@ -127,7 +127,7 @@
   - 在 `page.rs` 注册 `"/settings_hooks.js"`。
   - 单测：`src/settings/service/tests/`（API CRUD、非法配置 400、未信任工作区 403、只读保护不写仓库文件）。
 
-- [ ] **F2. 前端页面与脚本（`assets/web.html`、`assets/settings.js`、`assets/settings_hooks.js`、`assets/i18n_dict.js`）**
+- [x] **F2. 前端页面与脚本（`assets/web.html`、`assets/settings.js`、`assets/settings_hooks.js`、`assets/i18n_dict.js`）**
   - 在 `web.html` 添加 `Hooks` 导航按钮、`<section id="view-hooks">` 与脚本引入。
   - 实现 `assets/settings_hooks.js`：三层切换（`User` / `Project Local` / `Repo` 只读审批）、按 14 事件展示、4 种 handler 动态表单、实时正则与字段校验、批量保存动作条（`createActionBar`）、全量使用 `textContent` 防 XSS。
   - 在 `assets/i18n_dict.js` 补全全部中英文映射。

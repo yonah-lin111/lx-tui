@@ -256,3 +256,17 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
   .todo-type-group-label { flex-basis: 100%; }
 }
 
+/* ===== Hooks ===== */
+.hooks-toolbar { flex-wrap: wrap; gap: 8px 12px; }
+.hooks-project-wrap { display: inline-flex; align-items: center; gap: 6px; }
+.hooks-project-wrap label { margin: 0; font-size: 12px; color: var(--muted); }
+.hooks-scope-tabs { margin-bottom: 0; }
+.hooks-warning-banner { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--warn); background: var(--panel-raised); color: var(--warn); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.hooks-event-heading { padding: 6px 10px 4px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; border-top: 1px solid var(--border); }
+.hooks-event-heading:first-child { border-top: 0; }
+.hooks-badge { font-size: 11px; border: 1px solid var(--border-strong); padding: 1px 6px; color: var(--muted); }
+.hooks-badge.ok { color: var(--ok); border-color: var(--ok); }
+.hooks-badge.warn { color: var(--warn); border-color: var(--warn); }
+.hooks-badge.err { color: var(--err); border-color: var(--err); }
+.hooks-readonly-note { margin: 0 0 10px; font-size: 12px; color: var(--warn); }
+
