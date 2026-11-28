@@ -3,7 +3,7 @@
 - **Review 日期**：2026-11-28
 - **分支 / 范围**：`fix/lx-web-report-loading-fix` 相对 `dev` 的全部改动（`c28c0b8a..341d918b`，共 8 个提交、10 个文件），同步追踪 `/report` 全生命周期路径
 - **方法**：`codegraph` 调用链与爆破半径分析 + `codebase-memory-mcp` 符号索引检索 + 全量 134 个 `Effect` 变体集合穷举审计 + 逐路径状态机推演
-- **结论**：主根因（`persistence.pump` 吞掉 `GenerateWebReport` / `LaunchWebReportTab` 与同源 `SetExternalAgentModel` / `SetExternalDefaultModel`）已在前序提交中修复；本次 Review **未发现崩溃级 P0**，发现 **2 项 P1、5 项 P2、2 项 P3**，现按严重度排序并逐项修复闭环。
+- **结论**：主根因（`persistence.pump` 吞掉 `GenerateWebReport` / `LaunchWebReportTab` 与同源 `SetExternalAgentModel` / `SetExternalDefaultModel`）已在前序提交中修复；本次 Review **未发现崩溃级 P0**，发现 **2 项 P1、5 项 P2、2 项 P3**，现已全部修复闭环并随 `fix/lx-web-report-loading-fix` 合并入 `dev`（merge `460a5e97`），worktree 与隔离开发库已清理。
 
 ---
 

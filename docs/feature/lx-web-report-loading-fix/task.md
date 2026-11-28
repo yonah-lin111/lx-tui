@@ -2,7 +2,7 @@
 
 > 对应设计文档：`docs/feature/lx-web-report-loading-fix/design.md`  
 > 对应 Review 文档：`docs/feature/lx-web-report-loading-fix/review.md`  
-> 状态：**阶段 1–5 全部完成并复验通过，等待用户确认是否合并**
+> 状态：**已合并入 `dev`（merge `460a5e97`），worktree、分支及隔离开发库已清理**
 
 ## 任务总览
 
