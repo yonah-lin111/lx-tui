@@ -1,6 +1,6 @@
 # 内部 `lx` 跨工作区隔离与侧栏 Agents 会话绑定：设计文档
 
-> 状态：**待用户审核确认**（审核通过后方可开始代码实现）。
+> 状态：**已实现，正在按 `review.md` 执行 P0–P3 缺陷修复**
 > 日期：2026-11-28。
 > 需求来源：
 > 1. **Bug 修复**：在 `@src/ui/main_content/lx/`（内部 `lx` 独立窗口链路）中，其他 git 工作区修改内部 `lx` 会导致主工作区的内部 `lx` 无法打开；期望主工作区与其他 git 工作区正常打开、互不影响。
@@ -76,7 +76,9 @@ PtySession::spawn (src/pty/mod.rs)
   │     ──► 直接 exec "$LX_TUI_HOST_EXE" "$@"  (0 编译、秒开、完全不受其他 worktree 源码改动影响)
   │
   └─ 独立终端 / LX_TUI_REBUILD=1 / cargo run --bin lx
-        ──► 构建该仓库并执行，但因编译期 CARGO_MANIFEST_DIR 锁定 worktree DB，绝不污染主库 lx.db
+        ──► unset LX_TUI_HOST_DB 并构建当前仓库执行；
+            且 Rust 侧校验 LX_TUI_HOST_MANIFEST_DIR == CARGO_MANIFEST_DIR 与未覆写 LX_TUI_ENV 才继承宿主库，
+            保证异源 worktree 二进制绝对锁定自身 worktree DB、绝不污染宿主库 lx.db
 ```
 
 #### 关键代码设计 1：`src/git/mod.rs` 与 `src/db/mod.rs` 统一开发库解析
@@ -88,45 +90,28 @@ PtySession::spawn (src/pty/mod.rs)
 pub const LX_TUI_PANE_ENV: &str = "LX_TUI_PANE";
 /// 外层 lx-tui 注入的同源可执行文件路径：窗格内执行 `lx` 直接复用，避免被其他 worktree 源码触发重编。
 pub const LX_TUI_HOST_EXE_ENV: &str = "LX_TUI_HOST_EXE";
-/// 外层 lx-tui 注入的数据库路径：仅在嵌套窗格（`LX_TUI_PANE=1`）且未显式设置 `LX_TUI_DB_PATH` 时生效。
+/// 外层 lx-tui 注入的数据库路径：仅在嵌套窗格（`LX_TUI_PANE=1`）、未显式设置 `LX_TUI_DB_PATH`/`LX_TUI_ENV`
+/// 且二进制与宿主同源（`LX_TUI_HOST_MANIFEST_DIR` 匹配 `CARGO_MANIFEST_DIR`）时生效。
 pub const LX_TUI_HOST_DB_ENV: &str = "LX_TUI_HOST_DB";
+/// 外层 lx-tui 编译期 `CARGO_MANIFEST_DIR`：防止窗格内 `cargo run` / `LX_TUI_REBUILD=1` 跨 worktree 误继承宿主库。
+pub const LX_TUI_HOST_MANIFEST_ENV: &str = "LX_TUI_HOST_MANIFEST_DIR";
 ```
 
 ```rust
-// src/db/mod.rs
-/// 嵌套窗格继承的宿主数据库路径：仅在 `LX_TUI_PANE` 激活且未设置 `LX_TUI_DB_PATH` 时采用。
-pub(crate) fn inherited_host_db_path() -> Option<PathBuf> {
-    let nested = std::env::var_os(crate::pty::LX_TUI_PANE_ENV)
-        .is_some_and(|val| !val.is_empty() && val != "0");
-    if !nested {
-        return None;
-    }
-    std::env::var_os(crate::pty::LX_TUI_HOST_DB_ENV)
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-}
+// src/db/paths.rs（从 src/db/mod.rs 拆出，保持主文件 < 920 行）
+/// 嵌套窗格继承的宿主数据库路径：需满足 `LX_TUI_PANE` 激活、未覆写 `LX_TUI_ENV`/`LX_ENV`、
+/// 存在非空 `LX_TUI_HOST_DB`，且（`LX_TUI_HOST_MANIFEST_DIR` 缺省或等于当前编译来源目录）。
+pub(crate) fn inherited_host_db_path() -> Option<PathBuf> { ... }
 
 /// 默认数据库路径优先级：
 /// 1. `#[cfg(test)]` 测试覆盖 (`test_db_override`)
 /// 2. 显式 `LX_TUI_DB_PATH`
-/// 3. 嵌套窗格继承的 `LX_TUI_HOST_DB`（仅 `LX_TUI_PANE=1`）
+/// 3. 嵌套窗格同源继承的 `LX_TUI_HOST_DB`（`inherited_host_db_path()`）
 /// 4. 环境 + linked worktree 推导（`database_path`）
-pub fn default_db_path(linked_worktree: Option<&Path>) -> Result<PathBuf> {
-    #[cfg(test)]
-    if let Some(overridden) = crate::platform::test_db_override() {
-        return Ok(overridden);
-    }
-    if let Some(overridden) = std::env::var_os("LX_TUI_DB_PATH").filter(|path| !path.is_empty()) {
-        return Ok(PathBuf::from(overridden));
-    }
-    if let Some(host_db) = inherited_host_db_path() {
-        return Ok(host_db);
-    }
-    database_path(is_dev_environment(), linked_worktree)
-}
+pub fn default_db_path(linked_worktree: Option<&Path>) -> Result<PathBuf> { ... }
 ```
 
-> **重要细节**：`src/platform/lock.rs::lock_root()` 同样按上述优先级对齐——当 `inherited_host_db_path()` 生效时，锁目录跟随该 DB 路径哈希，确保外层 `lx-tui` 与内部 `lx` 共享同一套 DB 与锁目录；而在 `#[cfg(test)]` 下 `test_home_override` / `test_db_override` 优先，避免在窗格内跑 `cargo test` 时被 `LX_TUI_HOST_DB` 劫持。
+> **重要细节**：`src/platform/lock.rs::lock_root()` 与 `db::default_db_path` 保持同一套数据库作用域映射——标准默认主 dev 库（`~/.lx-t-dev/db/lx.db`）落 `~/.lx-t-dev/locks`，标准 prod 库（`~/.lx-t/db/lx.db`）落 `~/.lx-t/locks`，而任何 worktree 隔离库或显式 `LX_TUI_DB_PATH`（及宿主继承的隔离库）均按真实 DB 路径哈希落到同一 `db-<hash>` 锁目录（`Database::open_default` 登记已打开路径缓存），确保宿主 `lx-tui`、嵌套 `lx` 与 CLI 使用完全一致的锁目录；而在 `#[cfg(test)]` 下 `test_home_override` / `test_db_override` 优先，避免在窗格内跑 `cargo test` 时被宿主环境干扰。
 
 #### 关键代码设计 2：编译来源优先的 linked worktree 探测（`src/git/mod.rs`）
 
@@ -161,31 +146,22 @@ pub(crate) fn dev_database_worktree_with(
 ```rust
 // src/pty/mod.rs
 /// 窗格 PTY 继承的宿主隔离上下文。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PtyHostContext {
     pub host_exe: Option<PathBuf>,
     pub host_db: Option<PathBuf>,
+    pub host_manifest_dir: Option<PathBuf>,
 }
 
-/// 推导宿主内部 `lx` 可执行文件：若当前可执行文件同目录下存在 `lx`（Windows 为 `lx.exe`），
-/// 优先使用它以保持进程 `comm = lx`；否则回退 `current_exe()`（`detect` 同时识别 `lx` 与 `lx-tui`）。
-pub fn resolve_host_lx_exe(current_exe: Option<PathBuf>) -> Option<PathBuf> {
-    let exe = current_exe?;
-    let sibling_name = if cfg!(windows) { "lx.exe" } else { "lx" };
-    if let Some(dir) = exe.parent() {
-        let sibling = dir.join(sibling_name);
-        if sibling.is_file() {
-            return Some(sibling);
-        }
-    }
-    exe.is_file().then_some(exe)
-}
+/// 推导宿主内部 `lx` 可执行文件：若当前可执行文件同目录下存在可执行 `lx`（Windows 为 `lx.exe`）
+/// 且修改时间不早于 `current_exe`（避免 `cargo run` 命中残留旧 `lx`），优先使用它以保持进程 `comm = lx`；
+/// 否则回退 `current_exe()`（`detect` 同时识别 `lx` 与 `lx-tui`）。
+pub fn resolve_host_lx_exe(current_exe: Option<PathBuf>) -> Option<PathBuf> { ... }
 ```
 
-`PtySession::spawn_with_host(id, cols, rows, cwd, host, on_event)` 在 `CommandBuilder` 上写入：
+`PtySession::spawn_with_host(id, cols, rows, cwd, host, on_event)` 在 `CommandBuilder` 上写入或清理（为 `None` 时 `env_remove`，避免继承外部残留环境）：
 - `command.env(LX_TUI_PANE_ENV, "1");`
-- `if let Some(exe) = host.host_exe { command.env(LX_TUI_HOST_EXE_ENV, exe); }`
-- `if let Some(db) = host.host_db { command.env(LX_TUI_HOST_DB_ENV, db); }`
+- `LX_TUI_HOST_EXE` / `LX_TUI_HOST_DB` / `LX_TUI_HOST_MANIFEST_DIR`（有值 `env`，无值 `env_remove`）。
 
 原有 `PtySession::spawn(...)` 保留为兼容包装（调用 `spawn_with_host(..., PtyHostContext::default(), ...)`），避免大规模改坏测试调用点。`src/event/session.rs::reconcile_sessions` 传入 `persistence.database_path()` 构造的 `PtyHostContext`。
 
@@ -272,32 +248,41 @@ src/
   cli/
     mod.rs                      ChatCli 新增 `-s, --session <ID>`；parse_chat 解析；help.rs 更新帮助
   db/
-    mod.rs                      SCHEMA_VERSION = 42；inherited_host_db_path()
-    migration.rs                migrate_to_v42：workspace_agent 增列 terminal_session_id / terminal_session_title
+    mod.rs                      SCHEMA_VERSION = 42
+    paths.rs                    新增（从 mod.rs 拆出）：inherited_host_db_path()、default_db_path()、已打开 DB 路径缓存
+    external_agents.rs          新增：lx / opencode / agy 本地 SQLite 会话只读查询（READ_ONLY + 200ms busy_timeout）
+    migration.rs                migrate_v42_agent_session_binding：workspace_agent 增列 terminal_session_id / terminal_session_title
     workspace_layout.rs         PersistedAgent 增 terminal_session_id / terminal_session_title 读写
     service/layout.rs           恢复绑定会话、构建 resume 启动命令、支持无标题但绑 session 的退出保留
   app/
-    state/pane.rs               AgentSessionBinding、Pane.terminal_agent_session / terminal_agent_pid、retained_terminal_agent 扩展
+    state/pane.rs               AgentSessionBinding、Pane.terminal_agent_session / terminal_agent_pid / terminal_in_shell、retained_terminal_agent 扩展
     state/workspace_layout.rs   快照抽取与基础命令去参归一化
     state/compact.rs            SidebarAgentEntry 增加 has_session: bool（维持 Copy）
     overlay/
       mod.rs                    （原 overlay.rs 拆分）核心枚举、Menu、通用输入
       bind_session.rs           新增：BindSessionDialog 状态与过滤/滚动方法
+      move_todo.rs              （从 overlay.rs 拆出）MoveTodoDialog 状态
     effects.rs                  新增 Effect::ListAgentSessions
     update/
       bind_session.rs           新增：BindSession 弹窗交互、确认绑定/切会话、解绑、点击激活/重开
-      pane/runtime.rs           退出保留、换 Agent 清旧绑定、Restart 带 session 重启、OSC session 同步
-      menu.rs                   增加 BindAgentSession / UnbindAgentSession 菜单项与分派（并顺手抽离辅助函数保持 < 990 行）
+      pane/runtime.rs           退出保留、换 Agent/新进程清旧绑定、Restart 带 session 重启、OSC session & 标题同步
+      menu/
+        mod.rs                  （原 menu.rs 拆分）通用右键菜单分派
+        agent.rs                新增（从 menu.rs 拆出）：Agents 右键菜单（Bind/Unbind session）与关闭逻辑
       dialog.rs                 接入 BindSession 按键路由
-      agent_title.rs            close_agent_overlays_for_pane 覆盖 Overlay::BindSession
+      agent_title.rs            close_agent_overlays_for_pane 覆盖 Overlay::BindSession 并清理手势
   event/
-    standalone.rs               启动加载 `--session <id>`；emit `OSC 777;lx-session;<id|none>`
-    agent_session.rs            新增：后台 spawn_blocking 轮询与 BindSession 列表加载、AppEvent 回投处理
-    session.rs                  poll_active_agents_at 改调 foreground_process_info、同步 pid/argv/OSC session
+    standalone.rs               启动同步解析 git 仓根并加载 `--session <id>`；仅本地模式 emit `OSC 777;lx-session;<id|none>`
+    agent_session.rs            新增：后台 spawn_blocking 轮询（带 sync_generation / expected_pid 防并发覆盖）与 BindSession 列表加载
+    session.rs                  poll_active_agents_with_tracker 改调 foreground_process_info、同步 pid/argv/terminal_in_shell
     overlay/
-      mod.rs                    （原 event/overlay.rs 拆分或新增 bind_session.rs 子模块）
-      bind_session.rs           新增：BindSession 弹窗点击/双击/滚动条/按钮路由
-    mouse/hit.rs                handle_sidebar_press 点击 Agent 改为调用 update::activate_agent_item
+      mod.rs                    （原 event/overlay.rs 拆分）浮层通用点击路由
+      bind_session.rs           新增：BindSession 弹窗点击/双击/按钮路由
+    mouse/
+      hit.rs                    handle_sidebar_press 点击 Agent 改为调用 update::activate_agent_item
+      press/overlay_scrollbar.rs（从 press.rs 拆出）含 BindSession 滚动条按下
+      drag/overlay.rs           接入 BindSession 滚动条拖拽
+      wheel.rs                  接入 BindSession 滚轮滚动
     mod.rs                      新增 AppEvent::AgentSessionsListed / AgentSessionSynced 与非阻塞轮询节拍
   ui/
     left_panel/mod.rs           已退出态第一行显示灰色原 Agent 名、第二行回退绑定 session 标题
@@ -462,7 +447,10 @@ pub struct PaneProbeInput {
     pub osc_title: Option<String>,
     pub is_focused: bool,
     pub is_working: bool,
-    pub current_binding: Option<AgentSessionBinding>,
+    pub current_session_id: Option<String>,
+    pub current_title: Option<String>,
+    /// 当前绑定是否来自用户手动指定（保护其不被低置信度 Level 3 启发式覆盖）。
+    pub manual: bool,
     /// 本进程上次已消费过的 argv session_id（避免用户在同进程内切走会话后，旧 argv 把绑定拉回旧 session！）
     pub consumed_argv_session: Option<(u32, String)>,
 }
@@ -506,9 +494,9 @@ pub fn activate_agent_item(state: &mut AppState, pane_id: PaneId) -> bool
 ```
 
 实现细节（已退出重开路径）：
-- 若窗格 PTY 自身已退出（`pane.exited == true`），走 `restart_terminal_agent_with_session`（重建 PTY + 延迟写入 resume 命令 + 5s `restoring_agent` 宽限期）。
-- 若窗格 PTY 仍在活着的 shell 里（`!pane.exited && pane.agent.is_none() && pane.terminal_agent_exited`）：
-  - 直接设置 `pane.terminal_agent_exited = false`、`pane.agent = Some(PaneAgentSnapshot { kind, state: AgentState::Idle, title: None })`、`pane.pending_launch = Some(PendingAgentLaunch { command: resume_cmd, at: Instant::now() })`（shell 已就绪，可立即发送，延迟 0ms 或复用极短延迟）、`pane.restoring_agent = Some((kind, now + RESTART_AGENT_RESTORE_GRACE))`，无需杀掉已有 shell 就能丝滑在原窗格拉起对应对话！
+- 若窗格 PTY 自身已退出（`pane.exited == true`）或前台存在非 shell 交互程序（`!pane.terminal_in_shell`），走 `restart_terminal_agent`（重建 PTY + 延迟写入 resume 命令 + 5s `restoring_agent` 宽限期），避免把命令误注入 `vim`/`ssh` 等交互进程。
+- 若窗格 PTY 处于空闲存活 shell（`!pane.exited && pane.terminal_in_shell && pane.agent.is_none() && pane.terminal_agent_exited`）：
+  - 直接设置 `pane.terminal_agent_exited = false`、`pane.agent = Some(PaneAgentSnapshot { kind, state: AgentState::Idle, title: None })`、`pane.pending_launch = Some(PendingAgentLaunch { command: resume_cmd, at: Instant::now() })`、`pane.restoring_agent = Some((kind, now + RESTART_AGENT_RESTORE_GRACE))`，无需杀掉已有 shell 就能在原窗格拉起对应对话（同时跳过启动宽限期内的 `maybe_schedule_sync` 与清理陈旧 OSC 标题缓存，防止旧标题反咬）。
 
 #### 2) 左侧栏渲染（`src/ui/left_panel/mod.rs`）
 - **第一行**：

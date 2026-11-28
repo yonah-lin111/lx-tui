@@ -1,7 +1,8 @@
 # 内部 `lx` 跨工作区隔离与侧栏 Agents 会话绑定：实施任务清单
 
-> 状态：**待用户审核确认**（审核通过后方可开始执行）。
+> 状态：**Phase 1–6 已完成，正在按 `review.md` 执行 Phase 7（P0–P3 审查修复）**
 > 对应设计：`docs/feature/lx-worktree-isolation-and-agent-session-binding/design.md`。
+> 审查报告：`docs/feature/lx-worktree-isolation-and-agent-session-binding/review.md`。
 
 ---
 
@@ -15,6 +16,7 @@
 | Phase 4 | 状态层与数据库 v42 迁移（`Pane`、`SidebarAgentEntry`、`workspace_agent` 增列、持久化读写与重启 resume 恢复） | Phase 1, 2, 3 | 主 Agent |
 | Phase 5 | 交互与渲染层（左键点击重开、Restart 续接、侧栏展示更新、右键菜单 `Bind/Unbind session`、`BindSession` 弹窗与事件循环后台同步） | Phase 3, 4 | 主 Agent（拆子模块守 1000 行红线） |
 | Phase 6 | 全面单测补齐、文档同步（`docs/standards/`）与门禁验证（`fmt` / `clippy` / `test`） | Phase 5 | 主 Agent 亲自校验 |
+| Phase 7 | 按 `review.md`（P0 → P3）逐项修复审查缺陷、拆出 `db/paths.rs` 与补充回归测试 | Phase 6 | 主 Agent + 按需并行 |
 
 ---
 
@@ -206,7 +208,7 @@
 - **具体工作**：
   1. `src/ui/text/workspace.rs` 新增全英文常量：`MENU_BIND_SESSION = "Bind session"`、`MENU_UNBIND_SESSION = "Unbind session"`、`MENU_CONFIRM_UNBIND_SESSION = "Confirm unbind session"`、`BIND_SESSION_TITLE_PREFIX = "Bind session"`、`BIND_SESSION_SEARCH_PLACEHOLDER = "search sessions"`、`BIND_SESSION_LOADING = "Loading sessions…"`、`BIND_SESSION_EMPTY = "No sessions found"`、`BIND_SESSION_NO_MATCH = "No matching sessions"`、`BIND_SESSION_BOUND_TAG = "(bound)"`、`BUTTON_BIND = " ↵ bind "`。
   2. `src/ui/left_panel/mod.rs`：
-     - `AgentListItem` 新增 `session_title: Option<&'a str>`、`has_session: bool`。
+     - `AgentListItem` 新增 `session_title: Option<&'a str>`（`has_session` 置于 `SidebarAgentEntry`）。
      - 已退出态第一行渲染灰色原 `item.label`（不再替换为 `AGENT_EXITED_LABEL`）；第二行按「自定义/Prompt 标题（保留状态色）> `session_title`（muted）> `(no title)`」渲染。
   3. `src/ui/overlay/bind_session.rs` 实现居中模态布局、搜索框、双行会话列表（标题 + 右对齐相对时间 / 短 ID + `(bound)`）、`▐` 滚动条与 `Bind / Cancel` 胶囊按钮；`ui/overlay.rs` 与 `ui/overlay/menu.rs` 接入渲染与菜单文案。
 
@@ -257,3 +259,30 @@
   4. `env -u LX_TUI_PANE cargo test --test '*'`
   5. 检查所有改动/新增生产文件行数 ≤ 1000、测试文件 ≤ 1500、无 `unwrap()`/`expect()`、无中文 UI 文案。
   6. 提示用户运行 `cargo run` 对 TUI 交互与外观进行实机确认。
+
+---
+
+## Phase 7：按 `review.md` 执行 P0–P3 缺陷修复与回归验证
+
+### T7.1 P0 修复：宿主 DB 继承边界、`lock_root` 作用域对齐与 `lx` 非本地模式过滤
+- **覆盖项**：`P0-1`、`P0-2`、`P0-3`
+- **具体工作**：
+  1. `src/db/mod.rs` 拆出 `src/db/paths.rs`（含 `src/db/paths/tests.rs`），`PtyHostContext` 增加 `host_manifest_dir`（`LX_TUI_HOST_MANIFEST_DIR`）并在 `spawn_with_host` 为 `None` 时 `env_remove`；`inherited_host_db_path()` 校验未覆写 `LX_TUI_ENV`/`LX_ENV` 且编译来源匹配；`scripts/lx` 重编/回退路径 `unset LX_TUI_HOST_DB` 等变量。
+  2. `src/platform/lock.rs` 对齐进程真实数据库路径（标准主 dev/prod 库走对应 `~/.lx-t[-dev]/locks`，其余隔离库/自定义路径走按 DB 路径哈希隔离的锁目录，`Database::open_default` 缓存已打开路径）。
+  3. `src/event/standalone.rs::sync_session_osc` 仅在 `pane.lx.entry.uses_local_chat()` 时上报 `session_id`。
+
+### T7.2 P1 修复：linked worktree 首帧恢复、`activate_agent_item` 竞态与非 shell 保护、匹配器防串号、命令剥离与 Codex 标题解析
+- **覆盖项**：`P1-1`、`P1-2`、`P1-3`、`P1-4`、`P1-5`、`P1-6`
+- **具体工作**：
+  1. `restore_standalone_session` 同步填充 `workspace.git` 仓根信息，确保首帧 `ListSubagents` / `LoadExternalAgents` / `project_root` 拿到主仓库根。
+  2. `Pane` 新增 `terminal_in_shell: bool`，`poll_active_agents_with_tracker` 同步更新并按实际可执行名补录 `terminal_agent_command`；`activate_agent_item` 仅在 `!exited && terminal_in_shell` 时直写存活 shell，其余走 `restart_terminal_agent`，并按 `resolve_host_lx_exe` / `installed_agents` 兜底命令。
+  3. `maybe_schedule_sync` 跳过 `restoring_agent` / `pending_launch` 窗格；`AgentSessionTracker` 增加 `sync_generation`、`expected_pid` 校验、归一化路径键、退出清理基线与 `consumed_argv` 生命周期管理；`matcher.rs` 引入 `manual` 保护、`Option<i64>` 基线、`working.len() > 1` 严格不动与不抢占已绑定窗格。
+  4. `src/agent_session/mod.rs` 修复 `parse_session_from_argv` flag 误判与带/无参恢复标记/`--continue` 剥离。
+  5. `src/agent_session/discovery.rs` 扩展 `parse_codex_rollout_meta` 解析真实 `UserMessage` 与 `response_item`（`role: "user"`）并过滤系统注入块。
+
+### T7.3 P2 & P3 修复：可执行新鲜度、标题刷新、外部库排序/时区/URI、配置兼容、收尾手势与文档/文件拆分
+- **覆盖项**：`P2-1` ~ `P2-5`、`P3-1` ~ `P3-3`
+- **具体工作**：
+  1. `resolve_host_lx_exe` 增加可执行权限与修改时间新鲜度校验；`feed_pane` 同步刷新 `Lx` `OSC 0` 标题到侧栏；`unbind_agent_session` 清理 `terminal.clear_lx_session_id()`；同窗格退出后用户手动重开裸进程清除残留绑定。
+  2. `external_agents.rs` 修复 `session_v2` `MAX(time_updated, COALESCE(time_viewed, 0))` 排序、`parse_utc_datetime_ms` 时区偏移、`file://localhost/` URI、单行空白折叠；`CustomPasteItem` 移除 `deny_unknown_fields`；`WorkspaceContext::db_path()` 与 `database_file()` 复用 `db::default_db_path`。
+  3. 补全 `BindSession` 手势清理、`ensure_workspace_visible` 与 `(bound)` 选中色修复；`matcher.rs` 优先精确标题；`sync_pane_agent_session` 不擦除既有标题；`discovery.rs` 放宽 Codex 扫描上限；`platform/process.rs` 修复 `-r` 状态与 Linux `cmdline` 保留空串；清理死常量 `AGENT_EXITED_LABEL`；同步 `docs/standards/` 与全量校验。
