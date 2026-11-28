@@ -9,8 +9,8 @@ use crate::app::state::{
     WebReportTarget,
 };
 use crate::app::update::{
-    advance_lx_loading, apply_lx_input, apply_slash_command, on_web_report_finished,
-    set_ai_web_site, set_lx_entry, try_send,
+    advance_lx_loading, apply_lx_input, apply_slash_command, on_ai_web_session_bound,
+    on_web_report_finished, set_ai_web_site, set_lx_entry, try_send,
 };
 use crate::chat::events::PartKind;
 use crate::tiling::PaneId;
@@ -548,4 +548,96 @@ fn right_web_report_emits_launch_tab_effect_and_keeps_web_chat_untouched() {
         }
         other => panic!("expected LaunchWebReportTab, got {other:?}"),
     }
+}
+
+#[test]
+fn web_report_migrates_source_session_id_on_late_session_bound() {
+    let (mut state, pane) = web_pane_with_turn();
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.session_id = Some("ai-web-1-1".into());
+        target.lx.chat.session_title = None;
+        target.lx.input = "/report".into();
+    }
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Down); // Hybrid Agent
+    apply_lx_input(&mut state, LxInput::Enter);
+
+    let op_id = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .web_report
+        .as_ref()
+        .expect("running")
+        .operation_id
+        .clone();
+
+    assert!(on_ai_web_session_bound(
+        &mut state,
+        pane,
+        "ai-web-1-1",
+        "ai-web-ds-cloud-9".into(),
+        Some("News".into()),
+    ));
+    assert!(on_web_report_finished(
+        &mut state,
+        pane,
+        &op_id,
+        Ok("Summary body".into()),
+    ));
+
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.entry, LxEntry::Hybrid);
+    assert!(lx.web_report.is_none());
+    let tokens = folded_tokens(&lx.input);
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].kind, FoldedKind::WebReport);
+    assert_eq!(
+        tokens[0].source.as_deref(),
+        Some("deepseek:ai-web-ds-cloud-9")
+    );
+    assert_eq!(tokens[0].body, "Summary body");
+}
+
+#[test]
+fn web_report_finished_clears_loading_when_same_op_context_drifted() {
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    state.effects.clear();
+
+    let op_id = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .web_report
+        .as_ref()
+        .expect("running")
+        .operation_id
+        .clone();
+
+    // 人为制造上下文漂移（仍在同一 operation_id 下），验证回投时至少清除 loading，不留死状态。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .loading_session = true;
+
+    assert!(on_web_report_finished(
+        &mut state,
+        pane,
+        &op_id,
+        Ok("late body".into()),
+    ));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(
+        lx.web_report.is_none(),
+        "命中同 operation_id 但上下文漂移时必须解除 web_report loading"
+    );
+    assert_eq!(lx.entry, LxEntry::AiWeb);
+    assert!(lx.input.is_empty());
+    assert!(lx.toast.is_none());
+    assert!(state.effects.is_empty());
 }

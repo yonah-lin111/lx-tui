@@ -5,7 +5,7 @@
 
 ## 任务总览
 
-- [ ] **阶段 1**：先补复现测试（锁定 `persistence.pump` 吞掉效应与状态机边界缺陷）
+- [x] **阶段 1**：先补复现测试（锁定 `persistence.pump` 吞掉效应与状态机边界缺陷）
 - [ ] **阶段 2**：收敛 `Effect::is_ai_web` 唯一来源并修复 `db::service::is_network_effect` 放行清单
 - [ ] **阶段 3**：加固 `on_ai_web_session_bound` 与 `on_web_report_finished` 状态机防死 loading 边界
 - [ ] **阶段 4**：执行精确测试、格式与 Clippy 校验，输出收口报告
@@ -41,7 +41,7 @@
 - **验收标准**：
   - 真实模拟 `src/event/mod.rs` / `src/event/standalone.rs` 的双泵顺序；修改前失败，修改后稳定通过。
 
-### [ ] Task 1.3：在状态更新层补充边界加固单测
+### [x] Task 1.3：在状态更新层补充边界加固单测
 - **涉及文件**：
   - `src/app/update/chat/web_report/tests.rs`（当前 551 行，新增后 ~630 行）
 - **关键改动**：
