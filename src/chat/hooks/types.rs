@@ -276,6 +276,27 @@ pub enum HookPermissionDecision {
     Deny { message: String },
 }
 
+/// 单个 handler 执行器返回的原始结果。
+#[derive(Debug, Clone, Default)]
+pub struct HandlerRunResult {
+    pub duration_ms: u64,
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub error: Option<String>,
+    /// `prompt` / `agent` 执行器直接产出的结构化判定。
+    pub llm_verdict: Option<LlmHookVerdict>,
+}
+
+/// `prompt` / `agent` Hook 统一返回的结构化判定契约。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LlmHookVerdict {
+    pub ok: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
 /// 事件层回传给 `agent_loop` 的折叠后控制结果。
 #[derive(Debug, Clone, Default)]
 pub struct HookDispatchResponse {

@@ -1,17 +1,26 @@
 //! Agent 运行时 Hook 引擎：配置匹配、协议编解码、四种执行器与并发调度。
 
+pub mod command_runner;
+pub mod llm_runner;
 pub mod matcher;
+pub mod mcp_runner;
 pub mod output_parser;
 pub mod output_spill;
 pub mod protocol;
 pub mod types;
 
+pub use llm_runner::{
+    DefaultHookLlmRunner, HookLlmKind, HookLlmRequest, HookLlmRunner, HookModelResolver,
+    HookModelTarget,
+};
 pub use matcher::{HookMatcher, tool_matcher_candidates};
+pub use mcp_runner::{HookMcpExecutor, McpManagerHookExecutor};
 pub use output_spill::HookOutputSpiller;
 pub use types::{
-    AsyncHookCompletion, HookContextCommon, HookContextPayload, HookDispatchRequest,
-    HookDispatchResponse, HookExecutionMode, HookHandlerType, HookOutputEntry, HookOutputEntryKind,
-    HookPermissionDecision, HookRunStatus, HookRunSummary, HookScope, permission_mode_str,
+    AsyncHookCompletion, HandlerRunResult, HookContextCommon, HookContextPayload,
+    HookDispatchRequest, HookDispatchResponse, HookExecutionMode, HookHandlerType, HookOutputEntry,
+    HookOutputEntryKind, HookPermissionDecision, HookRunStatus, HookRunSummary, HookScope,
+    LlmHookVerdict, permission_mode_str,
 };
 
 use std::path::PathBuf;

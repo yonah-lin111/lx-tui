@@ -39,7 +39,7 @@
   - 实现退出码语义（`0` / `2` / 其它非零 / 无退出码）、JSON 严格校验（`looks_like_json` 解析失败记 `Failed`）、纯文本回退（`SessionStart`/`SubagentStart`/`UserPromptSubmit` 当 `additionalContext`，`Interrupt` 非 JSON 报错）。
   - 实现 `spill_if_needed()`（按 `additionalContextLimit` 阈值写 `<temp_dir>/lx-hook-outputs/<session_id>/<id>.txt` 并返回 head/tail 截断预览 + 文件路径）。
 
-- [ ] **B3. 四种执行器（`command_runner.rs`、`mcp_runner.rs`、`llm_runner.rs`）**
+- [x] **B3. 四种执行器（`command_runner.rs`、`mcp_runner.rs`、`llm_runner.rs`）**
   - `command_runner.rs`：并发 `try_join!` 写 stdin（容忍 `BrokenPipe`）+ 有界（1 MiB）读 stdout/stderr + `timeout` + `HookChildGuard` 进程树清理 + 取消支持。
   - `mcp_runner.rs`：递归 `${a.b}` 占位展开（保留标量/对象类型与字符串插值，缺失键报错）+ 调用 `McpManager::call_tool` + 文本块聚合。
   - `llm_runner.rs`：定义 `HookLlmRunner` trait 与 `LlmHookVerdict { ok, reason }` 解析器；定义 `prompt` 与 `agent` 专用英文提示词模板；提供基于 `chat::client::run_stream_with_log`（无工具单轮）与只读 `ToolSurface::Explorer`（`max_steps` 默认 10、`timeout` 默认 60s、`hooks: None` 严禁递归）的默认生产实现。
