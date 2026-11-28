@@ -21,7 +21,7 @@
 //! 子 agent 在上下文达到阈值时自动压缩，避免无限执行把上下文撑爆。
 //! ```
 
-use std::future::Future;
+use std::{future::Future, path::PathBuf};
 
 use tokio::sync::{oneshot, watch};
 
@@ -38,6 +38,8 @@ use crate::db::chat::{ToolCallTicket, Usage};
 
 mod auto_compact;
 mod context;
+mod cwd_switch;
+pub use cwd_switch::ChangeDirectoryHostOutcome;
 mod summary;
 pub use summary::{TurnSummary, TurnThroughput};
 mod executor;
@@ -51,6 +53,7 @@ mod tool_batch;
 use crate::chat::events::ModelItem;
 use auto_compact::maybe_auto_compact;
 use context::compact_summary_prompt;
+use summary::{accumulate_step_throughput, add_usage, step_usage};
 
 #[cfg(test)]
 mod tests;
@@ -178,6 +181,14 @@ pub enum AgentHostRequest {
         op: crate::chat::hybrid::HybridOp,
         reply: oneshot::Sender<Result<crate::chat::hybrid::HybridOutcome, HostError>>,
     },
+    /// 会话工作目录切换（`change_directory` 工具）：校验、必要时审批、落库并返回新 `SandboxPlan`。
+    ChangeDirectory {
+        call_id: String,
+        current_cwd: PathBuf,
+        directory: String,
+        reason: Option<String>,
+        reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
+    },
 }
 
 /// loop 对事件层的依赖（持久化门槛 + 可见状态门槛）。
@@ -299,6 +310,33 @@ pub trait AgentHost: Send {
         async move {
             let (reply, receiver) = oneshot::channel();
             self.send(AgentHostRequest::HybridAgent { call_id, op, reply });
+            match receiver.await {
+                Ok(result) => result,
+                Err(_) => Err(HostError::Cancelled),
+            }
+        }
+    }
+
+    /// 请求宿主校验、必要时审批并持久化工作目录切换；回执丢失等价于取消。
+    fn change_directory(
+        &mut self,
+        call_id: String,
+        current_cwd: PathBuf,
+        directory: String,
+        reason: Option<String>,
+    ) -> impl Future<Output = Result<ChangeDirectoryHostOutcome, HostError>> + Send
+    where
+        Self: Sized,
+    {
+        async move {
+            let (reply, receiver) = oneshot::channel();
+            self.send(AgentHostRequest::ChangeDirectory {
+                call_id,
+                current_cwd,
+                directory,
+                reason,
+                reply,
+            });
             match receiver.await {
                 Ok(result) => result,
                 Err(_) => Err(HostError::Cancelled),
@@ -745,6 +783,17 @@ where
                         }
                     }
                 }
+            } else if call.name == "change_directory" {
+                match cwd_switch::execute(&mut host, &mut context, &executor, &call).await {
+                    cwd_switch::ChangeDirectoryStep::Completed(result) => result,
+                    cwd_switch::ChangeDirectoryStep::Cancelled => {
+                        let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
+                        cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                        return TurnSummary::interrupted(usage)
+                            .with_billing(billing)
+                            .with_throughput(throughput);
+                    }
+                }
             } else if let Some(result) = executor
                 .execute_mcp_cancellable(context.cwd(), &call, cancel.clone())
                 .await
@@ -885,80 +934,4 @@ fn assistant_text(deltas: &[ChatDelta]) -> String {
         }
     }
     text
-}
-
-/// 合并单次模型响应内分帧到达的 usage（后到的非 None 字段覆盖先到的）。
-///
-/// 同一次 HTTP 响应可能先报 input、再报 output（Anthropic / Google）；这里合并成
-/// 一个完整快照。返回 None 表示该次响应没有任何 usage 帧。
-fn step_usage(deltas: &[ChatDelta]) -> Option<Usage> {
-    let mut step = Usage::default();
-    let mut seen = false;
-    for delta in deltas {
-        let ChatDelta::Usage(part) = delta else {
-            continue;
-        };
-        seen = true;
-        if part.input.is_some() {
-            step.input = part.input;
-        }
-        if part.output.is_some() {
-            step.output = part.output;
-        }
-        if part.cache_read.is_some() {
-            step.cache_read = part.cache_read;
-        }
-        if part.cache_write.is_some() {
-            step.cache_write = part.cache_write;
-        }
-        if part.reasoning.is_some() {
-            step.reasoning = part.reasoning;
-        }
-    }
-    seen.then_some(step)
-}
-
-/// 把一次成功模型步计入整轮吞吐。
-///
-/// 隐藏未流式推理（usage 报 reasoning>0 但流中从未收到思考内容）以及无首 token
-/// 的非流式响应，起点回退到请求发起时刻，避免把隐藏思考时间踢出分母后虚高。
-fn accumulate_step_throughput(
-    throughput: &mut TurnThroughput,
-    usage: Usage,
-    metrics: crate::chat::events::StreamStepMetrics,
-) {
-    let Some(output) = usage.output.filter(|value| *value > 0) else {
-        return;
-    };
-    let hidden_reasoning = usage.reasoning.is_some_and(|value| value > 0);
-    let step_ms = if metrics.has_first_token && (!hidden_reasoning || metrics.streamed_reasoning) {
-        if metrics.decode_ms > 0 {
-            metrics.decode_ms
-        } else {
-            metrics.request_ms
-        }
-    } else {
-        metrics.request_ms
-    };
-    throughput.output_tokens = throughput.output_tokens.saturating_add(output);
-    if step_ms > 0 {
-        throughput.decode_ms = throughput.decode_ms.saturating_add(step_ms);
-    }
-}
-
-/// 累加整轮账单 usage：多次采样求和；未知（None）不写 0 冒充真实值。
-fn add_usage(total: &mut Usage, step: Usage) {
-    total.input = add_optional(total.input, step.input);
-    total.output = add_optional(total.output, step.output);
-    total.cache_read = add_optional(total.cache_read, step.cache_read);
-    total.cache_write = add_optional(total.cache_write, step.cache_write);
-    total.reasoning = add_optional(total.reasoning, step.reasoning);
-}
-
-/// 可选数值累加：两侧都未知时为 None。
-fn add_optional(total: Option<i64>, step: Option<i64>) -> Option<i64> {
-    match (total, step) {
-        (None, None) => None,
-        (total, step) => Some(total.unwrap_or(0).saturating_add(step.unwrap_or(0))),
-    }
 }

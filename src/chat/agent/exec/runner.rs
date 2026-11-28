@@ -18,13 +18,13 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::chat::agent::EXEC_ASK_UNSUPPORTED_CODE;
 use crate::chat::agent_loop::{
-    AgentHost, AgentHostRequest, AgentTools, HostError, ModelContext, ReadyToolCall, ToolOutcome,
-    TurnExecution, TurnSummary, run_agent_turn,
+    AgentHost, AgentHostRequest, AgentTools, ChangeDirectoryHostOutcome, HostError, ModelContext,
+    ReadyToolCall, ToolOutcome, TurnExecution, TurnSummary, run_agent_turn,
 };
 use crate::chat::compact::AutoCompactNotice;
 use crate::chat::events::{ChatDelta, ChatRequest, PartKind};
 use crate::chat::process::{ProcessManager, ProcessOwner};
-use crate::chat::tools::{ToolExecutionResult, read_registry};
+use crate::chat::tools::{ToolErrorCode, ToolExecutionResult, ToolFailure, read_registry};
 use crate::db::Database;
 use crate::db::chat::{ChatPart, CompactCommit, ToolCallResult, ToolTerminalStatus, Usage};
 
@@ -290,6 +290,13 @@ impl ExecRunner<'_> {
                 let _ = reply.send(Err(HostError::Failed {
                     code: crate::chat::hybrid::ERR_UNAVAILABLE.into(),
                 }));
+            }
+            AgentHostRequest::ChangeDirectory { reply, .. } => {
+                // T3.3 将在 ExecHost 中接入完整目录解析、非交互审批拒绝与落库。
+                let _ = reply.send(Ok(ChangeDirectoryHostOutcome::Rejected(ToolFailure::new(
+                    ToolErrorCode::SandboxDenied,
+                    "change_directory is not yet wired in exec runner",
+                ))));
             }
         }
     }

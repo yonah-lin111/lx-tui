@@ -11,9 +11,10 @@ use tokio::sync::{Mutex, watch};
 use crate::chat::agent::{
     AgentRole, DEPTH_LIMIT_REACHED_CODE, ForkSpec, allocate_child_path, joined_input_text,
 };
-use crate::chat::agent_loop::{AgentTools, TurnExecution};
+use crate::chat::agent_loop::{AgentTools, ChangeDirectoryHostOutcome, TurnExecution};
 use crate::chat::events::{ChatDelta, ChatRequest};
 use crate::chat::process::{ProcessManager, ProcessOwner};
+use crate::chat::tools::{ToolErrorCode, ToolFailure};
 use crate::db::chat::PersistedInputItem;
 use crate::db::{Database, new_external_id};
 
@@ -431,6 +432,12 @@ impl ExecSubagentPool {
                 let _ = reply.send(Err(HostError::Failed {
                     code: crate::chat::hybrid::ERR_UNAVAILABLE.into(),
                 }));
+            }
+            AgentHostRequest::ChangeDirectory { reply, .. } => {
+                let _ = reply.send(Ok(ChangeDirectoryHostOutcome::Rejected(ToolFailure::new(
+                    ToolErrorCode::PermissionDenied,
+                    "change_directory is not available in subagents",
+                ))));
             }
         }
     }

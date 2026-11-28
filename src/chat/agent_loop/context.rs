@@ -151,7 +151,6 @@ impl ModelContext {
     }
 
     /// 更新当前轮次上下文的工作区 cwd（供 `change_directory` 切换后立即生效）。
-    #[cfg_attr(not(test), allow(dead_code))] // T3.2 接入前暂仅由单元测试调用。
     pub(super) fn set_cwd(&mut self, cwd: PathBuf) {
         self.cwd = cwd;
     }

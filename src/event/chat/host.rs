@@ -191,6 +191,13 @@ impl AgentHost for EventHost {
                 op,
                 reply,
             },
+            AgentHostRequest::ChangeDirectory { reply, .. } => {
+                // T5.1 将改为投递 `AgentHostEvent::ChangeDirectory`。
+                let _ = reply.send(Err(HostError::Failed {
+                    code: "change_directory_unavailable".to_string(),
+                }));
+                return;
+            }
         };
         // 发送失败（事件循环已退出）时 drop 回执通道：调用方按取消处理。
         let _ = self.sender.send(AppEvent::AgentHost(event));
