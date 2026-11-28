@@ -24,6 +24,8 @@ pub(super) const MAX_PARALLEL_TOOL_CALLS: usize = 4;
 pub(super) enum BatchOutcome {
     /// 全部调用已执行并按 ordinal 结算。
     Completed,
+    /// PostToolUse Hook 请求停止本轮（已落库当前调用）。
+    Stopped,
     /// 用户取消：已开始的调用已如实落库，未开始的票据已按 `cancelled` 收尾。
     Interrupted,
     /// 持久化/状态机失败：本轮必须停止且不重试。
@@ -37,6 +39,7 @@ pub(super) async fn execute_batch<H, E>(
     executor: &E,
     calls: Vec<(ReadyToolCall, bool)>,
     cancel: &watch::Receiver<bool>,
+    pending_contexts: &mut Vec<crate::chat::hooks::HookContextPayload>,
 ) -> BatchOutcome
 where
     H: AgentHost,
@@ -44,6 +47,7 @@ where
 {
     let cwd = context.cwd().to_path_buf();
     let supports_image_input = executor.supports_image_input();
+    let purpose = context.request.purpose;
 
     // 1) 全部先 begin：任何一个失败都要把已 begin 的票据结算掉，不能留下 pending 行。
     //    Begin 不能并发：事件层按消息内 `MAX(position)+1` 分配工具位置。
@@ -64,12 +68,27 @@ where
         return BatchOutcome::Interrupted;
     }
 
-    // 2) 并发执行；不允许的调用用 ready future 直接产出失败结果，绝不进 executor。
+    // 1.5) PreToolUse Hook：可阻断单个调用或改写 arguments_json（随后仍走白名单/路径校验）。
+    let mut pre_blocked: Vec<Option<ToolExecutionResult>> = Vec::with_capacity(begun.len());
+    for (call, _ticket, allowed) in &mut begun {
+        if *allowed {
+            let blocked =
+                super::hooks::run_pre_tool_use(host, purpose, call, pending_contexts).await;
+            pre_blocked.push(blocked);
+        } else {
+            pre_blocked.push(None);
+        }
+    }
+
+    // 2) 并发执行；不允许的调用与被 PreToolUse 阻断的调用直接产出失败结果，绝不进 executor。
     //    仍先走可取消入口：`web_search` 的 Esc 取消必须直达 HTTP 请求。
     let futures: Vec<BoxFuture<'_, ToolExecutionResult>> = begun
         .iter()
-        .map(|(call, ticket, allowed)| {
-            let future: BoxFuture<'_, ToolExecutionResult> = if *allowed {
+        .zip(pre_blocked.iter())
+        .map(|((call, ticket, allowed), blocked)| {
+            let future: BoxFuture<'_, ToolExecutionResult> = if let Some(res) = blocked {
+                Box::pin(std::future::ready(res.clone()))
+            } else if *allowed {
                 Box::pin(run_one(executor, &cwd, call, ticket, cancel.clone()))
             } else {
                 Box::pin(std::future::ready(unavailable_result()))
@@ -79,31 +98,50 @@ where
         .collect();
     let results = join_all(futures).await;
 
-    // 3) 按 ordinal 顺序结算。
-    //
-    // `join_all` 返回时所有 future 都已结束：某个调用报告 cancelled（目前只有
-    // `web_search` 会在 Esc 时这样做）不代表同批其它调用没执行。这里只把该票据记为
-    // cancelled，其余结果仍按真实结果落库；全部结算后返回 Interrupted，让调用方停止
-    // 本轮采样并退掉批次之外的调用。绝不能把已经完成的读盘结果谎报成 cancelled。
+    // 3) 按 ordinal 顺序结算（先过 PostToolUse Hook，再 commit_result）。
     let mut interrupted = false;
-    let mut iter = begun.into_iter().zip(results);
-    while let Some(((call, ticket, _), result)) = iter.next() {
+    let mut stopped_by_hook = false;
+    let mut iter = begun.into_iter().zip(pre_blocked).zip(results);
+    while let Some((((call, ticket, allowed), blocked), result)) = iter.next() {
         if result.error_code() == Some(ToolErrorCode::Cancelled) {
             let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
             interrupted = true;
             continue;
         }
-        if let Err(error) =
-            commit_result(host, context, &call, ticket, result, supports_image_input).await
+        let (feedback, should_stop) = if blocked.is_none() && allowed {
+            super::hooks::run_post_tool_use(host, purpose, &call, &result, pending_contexts).await
+        } else {
+            (None, false)
+        };
+        if let Err(error) = commit_result_with_feedback(
+            host,
+            context,
+            &call,
+            ticket,
+            result,
+            supports_image_input,
+            feedback,
+        )
+        .await
         {
-            // 失败票据按契约不重试；其余结果已经产生，尽力按真实结果落库，
-            // 避免把同批“已执行”的调用误记成 cancelled。
-            settle_remaining(host, context, iter, supports_image_input).await;
+            settle_remaining(
+                host,
+                context,
+                iter.map(|((b, _), r)| (b, r)),
+                supports_image_input,
+            )
+            .await;
             return outcome_of(error);
+        }
+        if should_stop {
+            stopped_by_hook = true;
         }
     }
     if interrupted {
         return BatchOutcome::Interrupted;
+    }
+    if stopped_by_hook {
+        return BatchOutcome::Stopped;
     }
     tracing::debug!(
         target: "lx::agent",
@@ -172,7 +210,32 @@ pub(super) async fn commit_result<H: AgentHost>(
     result: ToolExecutionResult,
     supports_image_input: bool,
 ) -> Result<(), HostError> {
+    commit_result_with_feedback(
+        host,
+        context,
+        call,
+        ticket,
+        result,
+        supports_image_input,
+        None,
+    )
+    .await
+}
+
+pub(super) async fn commit_result_with_feedback<H: AgentHost>(
+    host: &mut H,
+    context: &mut ModelContext,
+    call: &ReadyToolCall,
+    ticket: crate::db::chat::ToolCallTicket,
+    result: ToolExecutionResult,
+    supports_image_input: bool,
+    feedback_message: Option<String>,
+) -> Result<(), HostError> {
     let mut content = format_for_model(&result);
+    if let Some(feedback) = feedback_message.as_deref().filter(|s| !s.trim().is_empty()) {
+        content.push_str("\n\n[PostToolUse Hook Feedback]: ");
+        content.push_str(feedback.trim());
+    }
     let is_error = result.is_failure();
     let mut images = tool_result_images(&result);
     if !supports_image_input && !images.is_empty() {
@@ -213,6 +276,34 @@ async fn cancel_tickets<H: AgentHost>(
         {
             tracing::debug!(target: "lx::agent", "failed to settle cancelled tool ticket");
         }
+    }
+}
+
+/// 本轮冻结工具面是否允许该调用（与串行路径同一判定）。
+pub(super) fn call_allowed(context: &ModelContext, name: &str) -> bool {
+    if context.request.tools.is_empty() {
+        context
+            .request
+            .tools_surface_at_depth(context.subagent_depth, context.max_subagent_depth)
+            .is_some_and(|surface| surface.names().contains(&name))
+    } else {
+        context.request.tools.iter().any(|decl| decl.name == name)
+    }
+}
+
+/// 取消时把**尚未开始**的调用记为 `cancelled`（pending → cancelled），绝不执行文件 IO。
+pub(super) async fn cancel_unstarted<H, I>(host: &mut H, calls: I)
+where
+    H: AgentHost,
+    I: IntoIterator<Item = ReadyToolCall>,
+{
+    for call in calls {
+        let call_id = call.call_id.clone();
+        let Ok(ticket) = host.begin_tool(call).await else {
+            tracing::debug!(target: "lx::agent", call_id = %call_id, "cancelled unstarted tool call");
+            continue;
+        };
+        let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
     }
 }
 

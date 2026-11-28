@@ -291,6 +291,12 @@ impl ExecRunner<'_> {
                     code: crate::chat::hybrid::ERR_UNAVAILABLE.into(),
                 }));
             }
+            AgentHostRequest::RunHook { reply, .. } => {
+                let _ = reply.send(crate::chat::hooks::HookDispatchResponse::default());
+            }
+            AgentHostRequest::DrainAsyncHooks { reply } => {
+                let _ = reply.send(Vec::new());
+            }
         }
     }
 

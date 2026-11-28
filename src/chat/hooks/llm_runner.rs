@@ -445,6 +445,12 @@ impl AgentHost for NoopHookAgentHost {
                     code: "hybrid_disabled_in_hook".to_string(),
                 }));
             }
+            AgentHostRequest::RunHook { reply, .. } => {
+                let _ = reply.send(crate::chat::hooks::HookDispatchResponse::default());
+            }
+            AgentHostRequest::DrainAsyncHooks { reply } => {
+                let _ = reply.send(Vec::new());
+            }
         }
     }
 }

@@ -191,6 +191,14 @@ impl AgentHost for EventHost {
                 op,
                 reply,
             },
+            AgentHostRequest::RunHook { reply, .. } => {
+                let _ = reply.send(crate::chat::hooks::HookDispatchResponse::default());
+                return;
+            }
+            AgentHostRequest::DrainAsyncHooks { reply } => {
+                let _ = reply.send(Vec::new());
+                return;
+            }
         };
         // 发送失败（事件循环已退出）时 drop 回执通道：调用方按取消处理。
         let _ = self.sender.send(AppEvent::AgentHost(event));

@@ -72,7 +72,7 @@
 
 ## 阶段 D：Agent Loop、Event 编排与无头 `lx-tui exec` 接入
 
-- [ ] **D1. `agent_loop` 完整事件插桩（`src/chat/agent_loop/{mod.rs,tool_batch.rs,sandbox_decision.rs,auto_compact.rs}`）**
+- [x] **D1. `agent_loop` 完整事件插桩（`src/chat/agent_loop/{mod.rs,tool_batch.rs,sandbox_decision.rs,auto_compact.rs}`）**
   - 在 `AgentHostRequest` / `AgentHost` 新增 `RunHook` 与 `DrainAsyncHooks`（默认 no-op，不破坏现有测试与 `/btw`）。
   - `run_agent_turn` 接入：
     - loop 顶部 drain 异步 Hook 上下文；

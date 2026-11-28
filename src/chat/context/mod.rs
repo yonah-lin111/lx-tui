@@ -38,6 +38,7 @@ mod tests;
 #[cfg(test)]
 pub(crate) use limits::TRUNCATED_MARKER;
 pub use limits::{MAX_TOOL_RESULT_REPLAY_BYTES, truncate_result_for_replay};
+pub use switches::wrap_hook_context;
 
 /// 装配输入：已加载的消息与当前草稿。
 pub struct AssemblyInput<'a> {

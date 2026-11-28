@@ -236,6 +236,12 @@ async fn cancel_after_begin_ack_settles_cancelled_without_execution() {
                 AgentHostRequest::HybridAgent { reply, .. } => {
                     let _ = reply.send(Err(HostError::Cancelled));
                 }
+                AgentHostRequest::RunHook { reply, .. } => {
+                    let _ = reply.send(crate::chat::hooks::HookDispatchResponse::default());
+                }
+                AgentHostRequest::DrainAsyncHooks { reply } => {
+                    let _ = reply.send(Vec::new());
+                }
             }
         }
     }

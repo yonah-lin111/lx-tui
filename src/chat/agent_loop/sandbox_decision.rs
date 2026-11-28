@@ -254,12 +254,31 @@ where
     Ok(SandboxOverride::None)
 }
 
-/// 请求一次沙箱审批；取消/事件层失败映射为稳定工具失败。
+/// 请求一次沙箱审批；先走 `PermissionRequest` Hook，未裁决再交 UI 弹窗。
 async fn approve<H: AgentHost>(
     host: &mut H,
     call: &ReadyToolCall,
     approval: crate::chat::sandbox::SandboxApprovalRequest,
 ) -> Result<crate::chat::sandbox::SandboxApprovalDecision, HostError> {
+    let tool_input: serde_json::Value =
+        serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null);
+    let hook_resp = host
+        .run_hook(crate::chat::hooks::HookDispatchRequest::PermissionRequest {
+            tool_name: call.name.clone(),
+            tool_input,
+        })
+        .await;
+    if let Some(decision) = hook_resp.permission_decision {
+        return match decision {
+            crate::chat::hooks::HookPermissionDecision::Allow => {
+                Ok(crate::chat::sandbox::SandboxApprovalDecision::Once)
+            }
+            crate::chat::hooks::HookPermissionDecision::Deny { message } => {
+                Err(HostError::Failed { code: message })
+            }
+        };
+    }
+
     let (reply, receiver) = oneshot::channel();
     host.send(AgentHostRequest::ApproveSandbox {
         call_id: call.call_id.clone(),

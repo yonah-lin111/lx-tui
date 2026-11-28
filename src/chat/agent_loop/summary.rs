@@ -1,6 +1,6 @@
 //! 轮次结算摘要与整轮吞吐累计。
 
-use crate::chat::events::StopReason;
+use crate::chat::events::{ChatDelta, ModelStepStop, PartKind, StopReason, StreamStepMetrics};
 use crate::db::chat::Usage;
 
 use super::TurnOutcome;
@@ -92,5 +92,95 @@ impl TurnSummary {
             TurnOutcome::Interrupted => StopReason::Cancelled,
             TurnOutcome::Failed { code } => StopReason::Failed { code: code.clone() },
         }
+    }
+}
+
+/// 本次响应声明的结束原因（最后一次 `ResponseFinished`）。
+pub(super) fn model_stop(deltas: &[ChatDelta]) -> Option<ModelStepStop> {
+    deltas.iter().rev().find_map(|delta| match delta {
+        ChatDelta::ResponseFinished { stop } => Some(*stop),
+        _ => None,
+    })
+}
+
+/// 本次响应的可见正文（Text part 按出现顺序拼接；思考不回传）。
+pub(super) fn assistant_text(deltas: &[ChatDelta]) -> String {
+    let mut text = String::new();
+    for delta in deltas {
+        if let ChatDelta::Part(part) = delta
+            && part.kind == PartKind::Text
+        {
+            text.push_str(&part.text);
+        }
+    }
+    text
+}
+
+/// 合并单次模型响应内分帧到达的 usage（后到的非 None 字段覆盖先到的）。
+pub(super) fn step_usage(deltas: &[ChatDelta]) -> Option<Usage> {
+    let mut step = Usage::default();
+    let mut seen = false;
+    for delta in deltas {
+        let ChatDelta::Usage(part) = delta else {
+            continue;
+        };
+        seen = true;
+        if part.input.is_some() {
+            step.input = part.input;
+        }
+        if part.output.is_some() {
+            step.output = part.output;
+        }
+        if part.cache_read.is_some() {
+            step.cache_read = part.cache_read;
+        }
+        if part.cache_write.is_some() {
+            step.cache_write = part.cache_write;
+        }
+        if part.reasoning.is_some() {
+            step.reasoning = part.reasoning;
+        }
+    }
+    seen.then_some(step)
+}
+
+/// 把一次成功模型步计入整轮吞吐。
+pub(super) fn accumulate_step_throughput(
+    throughput: &mut TurnThroughput,
+    usage: Usage,
+    metrics: StreamStepMetrics,
+) {
+    let Some(output) = usage.output.filter(|value| *value > 0) else {
+        return;
+    };
+    let hidden_reasoning = usage.reasoning.is_some_and(|value| value > 0);
+    let step_ms = if metrics.has_first_token && (!hidden_reasoning || metrics.streamed_reasoning) {
+        if metrics.decode_ms > 0 {
+            metrics.decode_ms
+        } else {
+            metrics.request_ms
+        }
+    } else {
+        metrics.request_ms
+    };
+    throughput.output_tokens = throughput.output_tokens.saturating_add(output);
+    if step_ms > 0 {
+        throughput.decode_ms = throughput.decode_ms.saturating_add(step_ms);
+    }
+}
+
+/// 累加整轮账单 usage：多次采样求和；未知（None）不写 0 冒充真实值。
+pub(super) fn add_usage(total: &mut Usage, step: Usage) {
+    total.input = add_optional(total.input, step.input);
+    total.output = add_optional(total.output, step.output);
+    total.cache_read = add_optional(total.cache_read, step.cache_read);
+    total.cache_write = add_optional(total.cache_write, step.cache_write);
+    total.reasoning = add_optional(total.reasoning, step.reasoning);
+}
+
+fn add_optional(total: Option<i64>, step: Option<i64>) -> Option<i64> {
+    match (total, step) {
+        (None, None) => None,
+        (total, step) => Some(total.unwrap_or(0).saturating_add(step.unwrap_or(0))),
     }
 }

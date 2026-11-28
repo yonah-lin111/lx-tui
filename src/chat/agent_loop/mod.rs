@@ -27,9 +27,9 @@ use tokio::sync::{oneshot, watch};
 
 use crate::chat::client::StreamOutcome;
 use crate::chat::compact::AutoCompactNotice;
-use crate::chat::events::{
-    ChatDelta, ChatRequest, ModelStepStop, PartKind, StopReason, TOOL_ARGUMENTS_INVALID_CODE,
-};
+#[cfg(test)]
+use crate::chat::events::ChatDelta;
+use crate::chat::events::{ChatRequest, ModelStepStop, StopReason, TOOL_ARGUMENTS_INVALID_CODE};
 use crate::chat::tools::ask::{AskAnswers, AskQuestion};
 use crate::chat::tools::{ToolErrorCode, ToolExecutionResult, ToolFailure};
 #[cfg(test)]
@@ -38,14 +38,17 @@ use crate::db::chat::{ToolCallTicket, Usage};
 
 mod auto_compact;
 mod context;
+mod hooks;
 mod summary;
 pub use summary::{TurnSummary, TurnThroughput};
+use summary::{accumulate_step_throughput, add_usage, assistant_text, model_stop, step_usage};
 mod executor;
 mod ready_calls;
 mod sandbox_decision;
 mod tool_executor;
 pub use tool_executor::{FileTools, ToolExecutor};
 mod tool_batch;
+use tool_batch::{call_allowed, cancel_unstarted};
 
 #[cfg(test)]
 use crate::chat::events::ModelItem;
@@ -177,6 +180,15 @@ pub enum AgentHostRequest {
         call_id: String,
         op: crate::chat::hybrid::HybridOp,
         reply: oneshot::Sender<Result<crate::chat::hybrid::HybridOutcome, HostError>>,
+    },
+    /// 触发一次运行时 Hook 事件并等待控制决策（无 Hook 宿主默认回传空响应）。
+    RunHook {
+        request: crate::chat::hooks::HookDispatchRequest,
+        reply: oneshot::Sender<crate::chat::hooks::HookDispatchResponse>,
+    },
+    /// 在采样/步边界拉取已完成的异步 Hook 上下文（非阻塞）。
+    DrainAsyncHooks {
+        reply: oneshot::Sender<Vec<crate::chat::hooks::HookContextPayload>>,
     },
 }
 
@@ -365,6 +377,35 @@ pub trait AgentHost: Send {
     {
         async { Ok(()) }
     }
+
+    /// 触发运行时 Hook 事件；回执丢失按无动作/放行处理。
+    fn run_hook(
+        &mut self,
+        request: crate::chat::hooks::HookDispatchRequest,
+    ) -> impl Future<Output = crate::chat::hooks::HookDispatchResponse> + Send
+    where
+        Self: Sized,
+    {
+        async move {
+            let (reply, receiver) = oneshot::channel();
+            self.send(AgentHostRequest::RunHook { request, reply });
+            receiver.await.unwrap_or_default()
+        }
+    }
+
+    /// 拉取已完成的异步 Hook 上下文。
+    fn drain_async_hooks(
+        &mut self,
+    ) -> impl Future<Output = Vec<crate::chat::hooks::HookContextPayload>> + Send
+    where
+        Self: Sized,
+    {
+        async move {
+            let (reply, receiver) = oneshot::channel();
+            self.send(AgentHostRequest::DrainAsyncHooks { reply });
+            receiver.await.unwrap_or_default()
+        }
+    }
 }
 
 /// 工具执行入口：生产实现走 `spawn_blocking`；测试可注入可控执行器。
@@ -407,14 +448,21 @@ where
     let mut awaited_steer = false;
     // 连续“全部调用均为畸形参数”的模型步数（防止死循环）。
     let mut consecutive_malformed_steps: usize = 0;
+    // Stop / SubagentStop Hook 状态：记录是否处于续写中及连续拦截次数（硬上限 5）。
+    let mut stop_hook_active = false;
+    let mut consecutive_stop_blocks: u8 = 0;
+    let mut model_attempt_number: u32 = 0;
     // 不设步数/调用数上限：子 agent 靠自动压缩控制上下文，主会话靠用户停止与
     // `/compact`。这里只保留取消、协议错误与连续畸形参数熔断三类终止条件。
     loop {
         if *cancel.borrow() {
+            hooks::fire_interrupt_if_main(&mut host, &context).await;
             return TurnSummary::interrupted(usage)
                 .with_billing(billing)
                 .with_throughput(throughput);
         }
+        // 在步边界注入已完成的异步 Hook 上下文。
+        hooks::drain_async_hooks(&mut host, &mut context).await;
         // 每次采样前吸收已落库的本地命令结果；不额外触发模型请求。
         for text in host.user_shell_updates().await {
             context.push_user_context(text);
@@ -464,7 +512,31 @@ where
                 }
             }
         }
+        model_attempt_number = model_attempt_number.saturating_add(1);
+        let request_id = crate::logging::new_request_id();
+        if hooks::pre_model_request(
+            &mut host,
+            context.request.purpose,
+            &request_id,
+            model_attempt_number,
+        )
+        .await
+        {
+            return TurnSummary::interrupted(usage)
+                .with_billing(billing)
+                .with_throughput(throughput);
+        }
         let outcome = stream_one(context.next_request(), cancel.clone()).await;
+        let step_u = step_usage(&outcome.deltas);
+        hooks::post_model_request(
+            &mut host,
+            context.request.purpose,
+            request_id,
+            model_attempt_number,
+            &outcome.stop,
+            step_u,
+        )
+        .await;
         // 上下文占用只认最后一次模型响应的 usage；账单口径单独跨步累加。
         let mut budget_exhausted = false;
         let mut budget_reminder = None;
@@ -490,6 +562,7 @@ where
         }
         match &outcome.stop {
             StopReason::Cancelled => {
+                hooks::fire_interrupt_if_main(&mut host, &context).await;
                 return TurnSummary::interrupted(usage)
                     .with_billing(billing)
                     .with_throughput(throughput);
@@ -516,11 +589,12 @@ where
         };
         let ready_for_context: Vec<ReadyToolCall> =
             step_calls.iter().map(|item| item.call.clone()).collect();
-        context.push_response(assistant_text(&outcome.deltas), &ready_for_context);
+        let last_assistant_msg = assistant_text(&outcome.deltas);
+        context.push_response(last_assistant_msg.clone(), &ready_for_context);
         can_drain_steer = true;
         if step_calls.is_empty() {
             consecutive_malformed_steps = 0;
-            return match stop {
+            match stop {
                 // 无工具的 Final（以及没有 `ResponseFinished` 的旧式纯文本流）即整轮完成。
                 Some(ModelStepStop::Final) | None => {
                     // 只探测、不在这里注入：回到 loop 顶部先压缩再 take，
@@ -529,19 +603,39 @@ where
                         awaited_steer = true;
                         continue;
                     }
-                    TurnSummary::complete(usage)
+                    if let Some(outcome) = hooks::handle_stop_hook(
+                        &mut host,
+                        &mut context,
+                        last_assistant_msg,
+                        &mut stop_hook_active,
+                        &mut consecutive_stop_blocks,
+                    )
+                    .await
+                    {
+                        match outcome {
+                            hooks::StopHookAction::ContinueLoop => continue,
+                            hooks::StopHookAction::Finish => {
+                                return TurnSummary::complete(usage)
+                                    .with_billing(billing)
+                                    .with_throughput(throughput);
+                            }
+                        }
+                    }
+                    return TurnSummary::complete(usage)
                         .with_billing(billing)
-                        .with_throughput(throughput)
+                        .with_throughput(throughput);
                 }
                 Some(
                     ModelStepStop::ToolCalls
                     | ModelStepStop::TruncatedToolCalls
                     | ModelStepStop::Failed
                     | ModelStepStop::Cancelled,
-                ) => TurnSummary::failed(UNEXPECTED_STOP_CODE, usage)
-                    .with_billing(billing)
-                    .with_throughput(throughput),
-            };
+                ) => {
+                    return TurnSummary::failed(UNEXPECTED_STOP_CODE, usage)
+                        .with_billing(billing)
+                        .with_throughput(throughput);
+                }
+            }
         }
         // 新协议下“要求工具”的响应必须声明 ToolCalls 或 TruncatedToolCalls；否则不猜、不执行。
         if !matches!(
@@ -560,6 +654,7 @@ where
         // 同一响应内的调用按供应商 ordinal 处理：
         // - 相邻只读内置调用（最多 4 个，且参数合法）并发执行，Begin/Finish/上下文按 ordinal；
         // - 其余调用（含畸形参数调用）走串行分支，畸形调用跳过执行器直接结算工具级失败。
+        let mut step_hook_contexts = Vec::new();
         let mut remaining = step_calls.into_iter().peekable();
         while let Some(step_call) = remaining.next() {
             if *cancel.borrow() {
@@ -570,6 +665,7 @@ where
                     std::iter::once(step_call.call).chain(remaining.map(|item| item.call)),
                 )
                 .await;
+                hooks::fire_interrupt_if_main(&mut host, &context).await;
                 return TurnSummary::interrupted(usage)
                     .with_billing(billing)
                     .with_throughput(throughput);
@@ -592,12 +688,27 @@ where
                         (call, allowed)
                     })
                     .collect();
-                match tool_batch::execute_batch(&mut host, &mut context, &executor, batch, &cancel)
-                    .await
+                match tool_batch::execute_batch(
+                    &mut host,
+                    &mut context,
+                    &executor,
+                    batch,
+                    &cancel,
+                    &mut step_hook_contexts,
+                )
+                .await
                 {
                     tool_batch::BatchOutcome::Completed => {}
+                    tool_batch::BatchOutcome::Stopped => {
+                        cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                        hooks::flush_hook_contexts(&mut context, step_hook_contexts);
+                        return TurnSummary::interrupted(usage)
+                            .with_billing(billing)
+                            .with_throughput(throughput);
+                    }
                     tool_batch::BatchOutcome::Interrupted => {
                         cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                        hooks::fire_interrupt_if_main(&mut host, &context).await;
                         return TurnSummary::interrupted(usage)
                             .with_billing(billing)
                             .with_throughput(throughput);
@@ -611,13 +722,14 @@ where
                 // 批次执行期间按了 Esc：已启动的已如实落库，未启动的全部退单。
                 if *cancel.borrow() {
                     cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                    hooks::fire_interrupt_if_main(&mut host, &context).await;
                     return TurnSummary::interrupted(usage)
                         .with_billing(billing)
                         .with_throughput(throughput);
                 }
                 continue;
             }
-            let call = step_call.call;
+            let mut call = step_call.call;
             let malformed_error = step_call.malformed_error;
             // 门槛一：pending 已提交且可见 loading。ack 前不会有任何文件副作用。
             let ticket = match host.begin_tool(call.clone()).await {
@@ -637,6 +749,7 @@ where
                 // 已入库 pending 但尚未执行：结算为 cancelled，绝不执行文件 IO。
                 let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                 cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                hooks::fire_interrupt_if_main(&mut host, &context).await;
                 return TurnSummary::interrupted(usage)
                     .with_billing(billing)
                     .with_throughput(throughput);
@@ -650,6 +763,7 @@ where
             let allowed = call_allowed(&context, &call.name);
             let is_control_tool =
                 crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&call.name.as_str());
+            let mut pre_hook_blocked = false;
             let result = if is_control_tool && context.is_subagent() && !context.can_delegate() {
                 let code = if call.name == "spawn_agent"
                     && matches!(
@@ -669,6 +783,16 @@ where
                 // 畸形参数或截断调用绝不进入 `ToolExecutor` / 沙箱 / 提问 / 子 agent，
                 // 直接结算为 `InvalidArguments` 并回传简洁英文提示，同时让同一步其它合法调用照常执行。
                 ToolFailure::new(ToolErrorCode::InvalidArguments, err_msg).into_result(Vec::new())
+            } else if let Some(blocked) = hooks::run_pre_tool_use(
+                &mut host,
+                context.request.purpose,
+                &mut call,
+                &mut step_hook_contexts,
+            )
+            .await
+            {
+                pre_hook_blocked = true;
+                blocked
             } else if call.name == crate::chat::hybrid::HYBRID_TOOL_NAME {
                 let args: serde_json::Value =
                     serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null);
@@ -790,17 +914,31 @@ where
             if result.error_code() == Some(ToolErrorCode::Cancelled) {
                 let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                 cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                hooks::fire_interrupt_if_main(&mut host, &context).await;
                 return TurnSummary::interrupted(usage)
                     .with_billing(billing)
                     .with_throughput(throughput);
             }
-            if let Err(error) = tool_batch::commit_result(
+            let (post_feedback, post_should_stop) = if !pre_hook_blocked {
+                hooks::run_post_tool_use(
+                    &mut host,
+                    context.request.purpose,
+                    &call,
+                    &result,
+                    &mut step_hook_contexts,
+                )
+                .await
+            } else {
+                (None, false)
+            };
+            if let Err(error) = tool_batch::commit_result_with_feedback(
                 &mut host,
                 &mut context,
                 &call,
                 ticket,
                 result,
                 executor.supports_image_input(),
+                post_feedback,
             )
             .await
             {
@@ -813,7 +951,16 @@ where
                         .with_throughput(throughput),
                 };
             }
+            if post_should_stop {
+                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                hooks::flush_hook_contexts(&mut context, step_hook_contexts);
+                return TurnSummary::interrupted(usage)
+                    .with_billing(billing)
+                    .with_throughput(throughput);
+            }
         }
+        // 所有 call/result 对已成对闭合后，再追加本步 Hook 上下文。
+        hooks::flush_hook_contexts(&mut context, step_hook_contexts);
         // 连续 3 步全部为畸形参数：在全部调用结算落库后熔断终止，避免死循环。
         if consecutive_malformed_steps >= MAX_CONSECUTIVE_MALFORMED_TOOL_STEPS {
             return TurnSummary::failed(TOOL_ARGUMENTS_INVALID_CODE, usage)
@@ -830,135 +977,5 @@ where
         if let Some(reminder) = budget_reminder {
             context.push_user_context(reminder);
         }
-    }
-}
-
-/// 本轮冻结工具面是否允许该调用（与串行路径同一判定）。
-fn call_allowed(context: &ModelContext, name: &str) -> bool {
-    if context.request.tools.is_empty() {
-        // 测试与旧调用路径未注入冻结快照时，回退到角色白名单（按深度收紧）。
-        context
-            .request
-            .tools_surface_at_depth(context.subagent_depth, context.max_subagent_depth)
-            .is_some_and(|surface| surface.names().contains(&name))
-    } else {
-        context.request.tools.iter().any(|decl| decl.name == name)
-    }
-}
-
-/// 取消时把**尚未开始**的调用记为 `cancelled`（pending → cancelled），绝不执行文件 IO。
-///
-/// 只有真正建过 pending 行才能留下终态记录；任何 ack 失败（窗格关闭、会话切换）
-/// 视为本轮已中断，不重试写入，也不影响已经记录的真实结果。
-async fn cancel_unstarted<H, I>(host: &mut H, calls: I)
-where
-    H: AgentHost,
-    I: IntoIterator<Item = ReadyToolCall>,
-{
-    for call in calls {
-        let call_id = call.call_id.clone();
-        let Ok(ticket) = host.begin_tool(call).await else {
-            // 归属失效（窗格关闭/旧 generation）：不建行、不执行。
-            tracing::debug!(target: "lx::agent", call_id = %call_id, "cancelled unstarted tool call");
-            continue;
-        };
-        let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
-    }
-}
-
-/// 本次响应声明的结束原因（最后一次 `ResponseFinished`）。
-fn model_stop(deltas: &[ChatDelta]) -> Option<ModelStepStop> {
-    deltas.iter().rev().find_map(|delta| match delta {
-        ChatDelta::ResponseFinished { stop } => Some(*stop),
-        _ => None,
-    })
-}
-
-/// 本次响应的可见正文（Text part 按出现顺序拼接；思考不回传）。
-fn assistant_text(deltas: &[ChatDelta]) -> String {
-    let mut text = String::new();
-    for delta in deltas {
-        if let ChatDelta::Part(part) = delta
-            && part.kind == PartKind::Text
-        {
-            text.push_str(&part.text);
-        }
-    }
-    text
-}
-
-/// 合并单次模型响应内分帧到达的 usage（后到的非 None 字段覆盖先到的）。
-///
-/// 同一次 HTTP 响应可能先报 input、再报 output（Anthropic / Google）；这里合并成
-/// 一个完整快照。返回 None 表示该次响应没有任何 usage 帧。
-fn step_usage(deltas: &[ChatDelta]) -> Option<Usage> {
-    let mut step = Usage::default();
-    let mut seen = false;
-    for delta in deltas {
-        let ChatDelta::Usage(part) = delta else {
-            continue;
-        };
-        seen = true;
-        if part.input.is_some() {
-            step.input = part.input;
-        }
-        if part.output.is_some() {
-            step.output = part.output;
-        }
-        if part.cache_read.is_some() {
-            step.cache_read = part.cache_read;
-        }
-        if part.cache_write.is_some() {
-            step.cache_write = part.cache_write;
-        }
-        if part.reasoning.is_some() {
-            step.reasoning = part.reasoning;
-        }
-    }
-    seen.then_some(step)
-}
-
-/// 把一次成功模型步计入整轮吞吐。
-///
-/// 隐藏未流式推理（usage 报 reasoning>0 但流中从未收到思考内容）以及无首 token
-/// 的非流式响应，起点回退到请求发起时刻，避免把隐藏思考时间踢出分母后虚高。
-fn accumulate_step_throughput(
-    throughput: &mut TurnThroughput,
-    usage: Usage,
-    metrics: crate::chat::events::StreamStepMetrics,
-) {
-    let Some(output) = usage.output.filter(|value| *value > 0) else {
-        return;
-    };
-    let hidden_reasoning = usage.reasoning.is_some_and(|value| value > 0);
-    let step_ms = if metrics.has_first_token && (!hidden_reasoning || metrics.streamed_reasoning) {
-        if metrics.decode_ms > 0 {
-            metrics.decode_ms
-        } else {
-            metrics.request_ms
-        }
-    } else {
-        metrics.request_ms
-    };
-    throughput.output_tokens = throughput.output_tokens.saturating_add(output);
-    if step_ms > 0 {
-        throughput.decode_ms = throughput.decode_ms.saturating_add(step_ms);
-    }
-}
-
-/// 累加整轮账单 usage：多次采样求和；未知（None）不写 0 冒充真实值。
-fn add_usage(total: &mut Usage, step: Usage) {
-    total.input = add_optional(total.input, step.input);
-    total.output = add_optional(total.output, step.output);
-    total.cache_read = add_optional(total.cache_read, step.cache_read);
-    total.cache_write = add_optional(total.cache_write, step.cache_write);
-    total.reasoning = add_optional(total.reasoning, step.reasoning);
-}
-
-/// 可选数值累加：两侧都未知时为 None。
-fn add_optional(total: Option<i64>, step: Option<i64>) -> Option<i64> {
-    match (total, step) {
-        (None, None) => None,
-        (total, step) => Some(total.unwrap_or(0).saturating_add(step.unwrap_or(0))),
     }
 }
