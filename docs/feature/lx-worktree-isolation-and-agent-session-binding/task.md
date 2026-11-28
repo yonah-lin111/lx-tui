@@ -1,6 +1,6 @@
 # 内部 `lx` 跨工作区隔离与侧栏 Agents 会话绑定：实施任务清单
 
-> 状态：**已完成（Phase 1–7 全部执行完毕并通过验证）**
+> 状态：**已完成（Phase 1–7 全部执行完毕，已合并至 `dev` 并清理 worktree 与特性分支）**
 > 对应设计：`docs/feature/lx-worktree-isolation-and-agent-session-binding/design.md`。
 > 审查报告：`docs/feature/lx-worktree-isolation-and-agent-session-binding/review.md`。
 
@@ -286,3 +286,6 @@
   1. `resolve_host_lx_exe` 增加可执行权限与修改时间新鲜度校验；`feed_pane` 同步刷新 `Lx` `OSC 0` 标题到侧栏；`unbind_agent_session` 清理 `terminal.clear_lx_session_id()`；同窗格退出后用户手动重开裸进程清除残留绑定。
   2. `external_agents.rs` 修复 `session_v2` `MAX(time_updated, COALESCE(time_viewed, 0))` 排序、`parse_utc_datetime_ms` 时区偏移、`file://localhost/` URI、单行空白折叠；`CustomPasteItem` 移除 `deny_unknown_fields`；`WorkspaceContext::db_path()` 与 `database_file()` 复用 `db::default_db_path`。
   3. 补全 `BindSession` 手势清理、`ensure_workspace_visible` 与 `(bound)` 选中色修复；`matcher.rs` 优先精确标题；`sync_pane_agent_session` 不擦除既有标题；`discovery.rs` 放宽 Codex 扫描上限；`platform/process.rs` 修复 `-r` 状态与 Linux `cmdline` 保留空串；清理死常量 `AGENT_EXITED_LABEL`；同步 `docs/standards/` 与全量校验。
+
+### T7.4 合并与清理
+- 已将 `dev` 冲突（`agent-prompt-pair-sync` 拆分的 `src/ui/left_panel/agents.rs`、`src/app/update/menu/`、`src/event/mouse/press.rs` 与 `src/event/tests/agent_menu.rs`）合入并保留双方全部功能，完成 `feat/lx-worktree-isolation-and-agent-session-binding` → `dev` 合并，并清理 `.worktrees/lx-worktree-isolation-and-agent-session-binding`、特性分支及对应隔离数据库目录。

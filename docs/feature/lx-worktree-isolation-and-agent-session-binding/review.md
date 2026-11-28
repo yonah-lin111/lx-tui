@@ -1,8 +1,8 @@
 # 内部 `lx` 跨工作区隔离与侧栏 Agents 会话绑定：Code Review 报告
 
-> 分支：`feat/lx-worktree-isolation-and-agent-session-binding`（基线 `0d06d2b3..b3a55bf7`）
+> 分支：`feat/lx-worktree-isolation-and-agent-session-binding`（基线 `0d06d2b3..b3a55bf7`，含后续 `dev` 冲突合入 `bd05f7f7`）
 > 日期：2026-11-28
-> 状态：**已全部按 P0 → P3 修复并完成回归测试**
+> 状态：**已全部按 P0 → P3 修复并完成回归测试，已合并至 `dev` 主分支并清理 worktree 与特性分支**
 > 结论：共发现 **17 项问题**（**P0: 3 项**、**P1: 6 项**、**P2: 5 项**、**P3: 3 项**），核心集中在宿主数据库继承边界、跨进程文件锁作用域、非本地 `lx` 模式上报、运行中会签/切会话竞态、命令剥离与 Codex rollout 标题解析，已按 P0 → P3 顺序全部修复并补齐回归测试。
 
 ---
