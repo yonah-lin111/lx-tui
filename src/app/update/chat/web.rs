@@ -589,6 +589,11 @@ pub fn on_ai_web_session_bound(
     }
     let mut changed = target.lx.chat.session_id.as_deref() != Some(session_id.as_str());
     target.lx.chat.session_id = Some(session_id.clone());
+    if let Some(report) = target.lx.web_report.as_mut()
+        && report.source_session_id.as_deref() == Some(from_session_id)
+    {
+        report.source_session_id = Some(session_id.clone());
+    }
     for orig in target.lx.chat.image_originals.values_mut() {
         if orig.session_id == from_session_id {
             orig.session_id.clone_from(&session_id);

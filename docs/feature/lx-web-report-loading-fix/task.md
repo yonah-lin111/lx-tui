@@ -88,7 +88,7 @@
 
 ## 阶段 3：Web `/report` 状态机边界加固
 
-### [ ] Task 3.1：`on_ai_web_session_bound` 同步迁移在途 `web_report.source_session_id`
+### [x] Task 3.1：`on_ai_web_session_bound` 同步迁移在途 `web_report.source_session_id`
 - **涉及文件**：
   - `src/app/update/chat/web.rs`（L590 附近）
 - **关键改动**：
