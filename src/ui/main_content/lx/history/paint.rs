@@ -78,6 +78,10 @@ pub(crate) enum BlockSource {
         last: usize,
         expanded: bool,
     },
+    /// 时间线里的持久化 Hook 事件卡片。
+    HookEvent { index: usize, expanded: bool },
+    /// 内存中运行中 Hook 呼吸态条目。
+    LiveHooks,
     /// 消息尾部的 recap 系统事件卡片。
     Recap { message_index: usize },
     /// 消息内的汇报块（第 `index` 份）。

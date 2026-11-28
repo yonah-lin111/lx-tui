@@ -20,6 +20,7 @@ mod page_layout;
 mod panels;
 mod refer;
 mod selection;
+mod slash_hooks;
 
 pub(crate) use approval::{
     item_at as approval_item_at, layout as approval_layout, visible as approval_visible,

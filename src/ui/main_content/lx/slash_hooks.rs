@@ -1,0 +1,118 @@
+//! `/hooks` 两级斜杠面板条目与标签生成（从 `slash.rs` 拆分以控制单文件行数）。
+
+use crate::app::state::{HooksPanel, HooksPanelStage};
+use crate::config::hooks::{HookSource, HookTrustStatus};
+use crate::ui::text;
+use crate::ui::widgets::command_panel::CommandItem;
+
+pub(super) fn items<'a>(
+    panel: &'a HooksPanel,
+    extra_labels: &'a [String],
+    extra_previews: &'a [String],
+    extra_tags: &'a [String],
+) -> Vec<CommandItem<'a>> {
+    match panel.stage {
+        HooksPanelStage::Events => panel
+            .event_rows
+            .iter()
+            .enumerate()
+            .map(|(idx, row)| CommandItem::Inline {
+                label: row.event.pascal_name(),
+                preview: extra_previews.get(idx).map_or("", String::as_str),
+                tag: extra_tags.get(idx).map_or("0", String::as_str),
+            })
+            .collect(),
+        HooksPanelStage::Handlers(_) => {
+            if panel.handler_indices.is_empty() {
+                return vec![CommandItem::Inline {
+                    label: text::LX_HOOK_PANEL_EMPTY_HANDLERS,
+                    preview: "",
+                    tag: "",
+                }];
+            }
+            panel
+                .visible_handlers()
+                .into_iter()
+                .enumerate()
+                .map(|(idx, _entry)| CommandItem::Inline {
+                    label: extra_labels.get(idx).map_or("", String::as_str),
+                    preview: extra_previews.get(idx).map_or("", String::as_str),
+                    tag: extra_tags.get(idx).map_or("", String::as_str),
+                })
+                .collect()
+        }
+    }
+}
+
+pub(super) fn extras(panel: &HooksPanel) -> (Vec<String>, Vec<String>, Vec<String>) {
+    match panel.stage {
+        HooksPanelStage::Events => {
+            let mut previews = Vec::with_capacity(panel.event_rows.len());
+            let mut tags = Vec::with_capacity(panel.event_rows.len());
+            for (idx, row) in panel.event_rows.iter().enumerate() {
+                let mut preview = if row.review_needed > 0 {
+                    format!(
+                        "{} active · {} review needed",
+                        row.active, row.review_needed
+                    )
+                } else if row.total > 0 {
+                    format!("{} active", row.active)
+                } else {
+                    String::new()
+                };
+                if idx == 0 && !panel.warnings.is_empty() {
+                    let warn_label = if panel.warnings.len() == 1 {
+                        "1 config warning".to_string()
+                    } else {
+                        format!("{} config warnings", panel.warnings.len())
+                    };
+                    if preview.is_empty() {
+                        preview = warn_label;
+                    } else {
+                        preview = format!("{preview} · {warn_label}");
+                    }
+                }
+                previews.push(preview);
+                tags.push(row.total.to_string());
+            }
+            (Vec::new(), previews, tags)
+        }
+        HooksPanelStage::Handlers(_) => {
+            let handlers = panel.visible_handlers();
+            let mut labels = Vec::with_capacity(handlers.len());
+            let mut previews = Vec::with_capacity(handlers.len());
+            let mut tags = Vec::with_capacity(handlers.len());
+            for entry in handlers {
+                let badge = if entry.source == HookSource::Repo
+                    && entry.trust_status != HookTrustStatus::Trusted
+                {
+                    "[!]"
+                } else if entry.enabled {
+                    "[x]"
+                } else {
+                    "[ ]"
+                };
+                labels.push(format!("{badge} {}", entry.summary));
+                let mut meta = Vec::new();
+                if let Some(matcher) = entry.matcher.as_deref() {
+                    meta.push(format!("matcher: {matcher}"));
+                }
+                meta.push(entry.handler_type.clone());
+                meta.push(format!("{}s", entry.timeout_sec));
+                if entry.is_async {
+                    meta.push("async".to_string());
+                }
+                previews.push(meta.join(" · "));
+                let tag = match (entry.source, entry.trust_status) {
+                    (HookSource::Repo, HookTrustStatus::Untrusted) => "repo · new",
+                    (HookSource::Repo, HookTrustStatus::Modified) => "repo · modified",
+                    (HookSource::Repo, HookTrustStatus::Trusted) => "repo",
+                    (HookSource::ProjectLocal, _) => "project",
+                    (HookSource::User, _) => "user",
+                };
+                tags.push(tag.to_string());
+            }
+            (labels, previews, tags)
+        }
+    }
+}

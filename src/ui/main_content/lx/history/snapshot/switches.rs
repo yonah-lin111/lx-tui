@@ -3,12 +3,13 @@
 use std::sync::Arc;
 
 use super::super::cache::{
-    BlockKey, MODEL_SWITCH_SLOT_BLOCK, PERMISSION_SWITCH_SLOT_BLOCK, model_switch_block_signature,
-    permission_switch_block_signature,
+    BlockKey, HOOK_EVENT_SLOT_BLOCK, LIVE_HOOKS_SLOT_BLOCK, LIVE_HOOKS_SLOT_MESSAGE,
+    MODEL_SWITCH_SLOT_BLOCK, PERMISSION_SWITCH_SLOT_BLOCK, hook_event_block_signature,
+    live_hooks_block_signature, model_switch_block_signature, permission_switch_block_signature,
 };
 use super::super::paint::{BlockPaint, BlockSource};
 use super::super::source::HistorySource;
-use super::super::{CardCols, CardKind, model_switch, permission_switch};
+use super::super::{CardCols, CardKind, hook_event, model_switch, permission_switch};
 use super::{Builder, CardRegion, SnapEntry, SnapEntryKind};
 
 impl Builder<'_> {
@@ -125,6 +126,81 @@ impl Builder<'_> {
             end: self.rows,
             kind: SnapEntryKind::PermissionSwitch { first, last, count },
             id: source.perm_switches.get(last).map(|item| item.id.clone()),
+            blocks: vec![block],
+        });
+    }
+
+    /// 已持久化的可见 Hook 事件卡片。
+    pub(super) fn hook_event(&mut self, source: HistorySource<'_>, index: usize) {
+        let Some(hooks) = source.hooks else {
+            return;
+        };
+        let Some(event) = hooks.events.get(index) else {
+            return;
+        };
+        let start = self.rows;
+        let expanded = hooks.expanded.contains(&event.id);
+        let key = BlockKey {
+            message_index: index,
+            step_index: HOOK_EVENT_SLOT_BLOCK,
+            width: self.width,
+            sig: hook_event_block_signature(event, expanded),
+        };
+        let card = hook_event::build(event, self.width, expanded);
+        let click = card.click_span();
+        let block = self.block(
+            key,
+            BlockSource::HookEvent { index, expanded },
+            start,
+            || BlockPaint::SystemEvent {
+                card: Arc::new(card),
+            },
+        );
+        self.rows += block.rows;
+        if let Some(span) = click {
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::HookEvent {
+                    event_id: event.id.clone(),
+                    expanded,
+                },
+                card_start: start + span.offset,
+                card_rows: span.rows,
+                card_cols: CardCols::Text(span.cols),
+                clickable: true,
+            });
+        }
+        self.snapshot.entries.push(SnapEntry {
+            start,
+            end: self.rows,
+            kind: SnapEntryKind::HookEvent(index),
+            id: Some(event.id.clone()),
+            blocks: vec![block],
+        });
+    }
+
+    /// 内存中超出 300ms 露出的同步 Hook 呼吸态条目。
+    pub(super) fn live_hooks(&mut self, source: HistorySource<'_>) {
+        let Some(hooks) = source.hooks else {
+            return;
+        };
+        let start = self.rows;
+        let key = BlockKey {
+            message_index: LIVE_HOOKS_SLOT_MESSAGE,
+            step_index: LIVE_HOOKS_SLOT_BLOCK,
+            width: self.width,
+            sig: live_hooks_block_signature(hooks),
+        };
+        let rows = hook_event::live_runs_rows(hooks, self.width);
+        let block = self.block(key, BlockSource::LiveHooks, start, || BlockPaint::Legacy {
+            rows,
+            spans: Vec::new(),
+        });
+        self.rows += block.rows;
+        self.snapshot.entries.push(SnapEntry {
+            start,
+            end: self.rows,
+            kind: SnapEntryKind::LiveHooks,
+            id: None,
             blocks: vec![block],
         });
     }

@@ -264,7 +264,9 @@ fn items_with_extra<'a>(
                 })
                 .collect()
         }
-        SlashPanel::Hooks(_) => Vec::new(),
+        SlashPanel::Hooks(panel) => {
+            super::slash_hooks::items(panel, extra_labels, extra_previews, extra_tags)
+        }
         SlashPanel::OpenClawAgent(panel) => {
             if panel.all_entries.is_empty() {
                 return vec![CommandItem::Inline {
@@ -486,6 +488,10 @@ fn panel_extras(
                 };
                 tags.push(tag);
             }
+            (labels, previews, tags, None)
+        }
+        SlashPanel::Hooks(hooks_panel) => {
+            let (labels, previews, tags) = super::slash_hooks::extras(hooks_panel);
             (labels, previews, tags, None)
         }
         _ => (Vec::new(), Vec::new(), Vec::new(), None),
@@ -721,7 +727,11 @@ fn view<'a>(
         SlashPanel::Hooks(panel) => (
             text::LX_HOOK_PANEL_EVENTS_TITLE,
             panel.window,
-            text::LX_HOOK_PANEL_EVENTS_FOOTER,
+            if matches!(panel.stage, crate::app::state::HooksPanelStage::Events) {
+                text::LX_HOOK_PANEL_EVENTS_FOOTER
+            } else {
+                text::LX_HOOK_PANEL_HANDLERS_FOOTER
+            },
         ),
         SlashPanel::OpenClawAgent(panel) => (
             text::OPENCLAW_AGENT_PANEL_TITLE,

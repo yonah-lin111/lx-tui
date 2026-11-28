@@ -150,6 +150,9 @@ fn loading_visible(lx: &Lx) -> bool {
     if lx.compact.is_running() || lx.web_report.is_some() {
         return true;
     }
+    if lx.hooks.active_status_message().is_some() {
+        return true;
+    }
     if lx.external_agents.running_count() > 0 {
         return true;
     }
@@ -222,6 +225,8 @@ enum ActivityLabel<'a> {
     Compacting,
     /// AI Web `/report` 正在生成一次性报告。
     WebReporting,
+    /// 同步 Hook 正在执行（展示 `statusMessage` 或默认提示）。
+    RunningHook(String),
     /// 当前流式请求正在退避重试（优先级高于 Todo/Thinking/Working）。
     Reconnecting(String),
     /// 当前计划里第一个 `in_progress` 步骤的（已净化的）原文。
@@ -248,6 +253,7 @@ impl ActivityLabel<'_> {
         match self {
             Self::Compacting => text::chat::COMPACTING_LABEL.to_string(),
             Self::WebReporting => text::detail::LX_REPORT_GENERATING.to_string(),
+            Self::RunningHook(msg) => msg.clone(),
             Self::Reconnecting(label) => label.clone(),
             Self::Todo(todo) => (*todo).to_string(),
             Self::Thinking => text::chat::THINKING_LABEL.to_string(),
@@ -278,6 +284,9 @@ fn activity_label<'a>(lx: &'a Lx, plan_text: Option<&'a str>) -> ActivityLabel<'
     }
     if lx.web_report.is_some() {
         return ActivityLabel::WebReporting;
+    }
+    if let Some(msg) = lx.hooks.active_status_message() {
+        return ActivityLabel::RunningHook(msg);
     }
     activity_label_from_chat(
         &lx.chat,

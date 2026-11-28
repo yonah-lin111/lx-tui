@@ -167,6 +167,13 @@ pub(crate) fn handle_mouse_moved(
                 *dirty = true;
             }
         }
+        if let Some(Overlay::HookReview(dialog)) = state.overlay.as_ref() {
+            let hovered =
+                ui::overlay::hook_review_button_at(*screen, dialog, mouse.column, mouse.row);
+            if update::hover_hook_review(state, hovered) {
+                *dirty = true;
+            }
+        }
         if update::set_prompt_tree_hover(state, None) {
             *dirty = true;
         }

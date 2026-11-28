@@ -48,6 +48,10 @@ pub(crate) enum AnchorEntry {
         last: usize,
         id: String,
     },
+    HookEvent {
+        index: usize,
+        id: String,
+    },
     /// 正在压缩的临时条目等没有稳定身份的条目：只记录，不补偿。
     Raw,
 }
@@ -195,7 +199,11 @@ fn entry_key(entry: &SnapEntry) -> Option<AnchorEntry> {
             last,
             id: entry.id.clone()?,
         }),
-        SnapEntryKind::RunningCompact => Some(AnchorEntry::Raw),
+        SnapEntryKind::HookEvent(index) => Some(AnchorEntry::HookEvent {
+            index,
+            id: entry.id.clone()?,
+        }),
+        SnapEntryKind::RunningCompact | SnapEntryKind::LiveHooks => Some(AnchorEntry::Raw),
     }
 }
 
@@ -252,6 +260,14 @@ fn find_entry<'a>(
                         if index >= first && index <= last
                 )
             })
+        }
+        AnchorEntry::HookEvent { index, id } => {
+            let events = source.hooks.map_or(&[][..], |h| &h.events);
+            let resolved = resolve_index(events, *index, id, |item| item.id.as_str())?;
+            snapshot
+                .entries
+                .iter()
+                .find(|entry| matches!(entry.kind, SnapEntryKind::HookEvent(i) if i == resolved))
         }
         AnchorEntry::Raw => None,
     }

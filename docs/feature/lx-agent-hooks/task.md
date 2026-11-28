@@ -109,7 +109,7 @@
   - 扩展 `CardTarget::HookEvent { event_id }` 与 `toggle_lx_card` 折叠展开。
   - 单测：`src/app/update/chat/tests/hooks.rs`（300ms/600ms 状态机、`/hooks` 按键状态转换、`HookReview` 信任流与 Toast 归属）。
 
-- [ ] **E2. `src/ui/main_content/lx/` 渲染与命中（`history/hook_event.rs`、`timeline.rs`、`source.rs`、`cards.rs`、`snapshot.rs`、`history_hit.rs`、`chat_bar.rs`、`slash.rs`、`src/ui/overlay/hook_review.rs`、`src/ui/text.rs`）**
+- [x] **E2. `src/ui/main_content/lx/` 渲染与命中（`history/hook_event.rs`、`timeline.rs`、`source.rs`、`cards.rs`、`snapshot.rs`、`history_hit.rs`、`chat_bar.rs`、`slash.rs`、`src/ui/overlay/hook_review.rs`、`src/ui/text.rs`）**
   - 全部英文文案写入 `src/ui/text.rs`（`LX_HOOK_*`）。
   - `history/hook_event.rs`：复用 `SystemCard` 渲染呼吸态 `◇ Hook running · <Event>` 与终态 `◆ Blocked by hook` / `◆ Hook failed` / `◆ Hook · <Event>`（`├─`/`└─` 树体、压暗 Markdown 详情、超 2 行折叠可点击）。
   - `timeline.rs` / `source.rs` / `snapshot.rs` / `cards.rs` / `history_hit.rs` 接入六路 sequence 归并、绘制缓存与点击命中。

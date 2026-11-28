@@ -49,6 +49,8 @@ pub(crate) enum SnapEntryKind {
         last: usize,
         count: usize,
     },
+    HookEvent(usize),
+    LiveHooks,
 }
 
 /// 快照里的一个块：起止行 + 绘制数据。
@@ -168,6 +170,8 @@ pub(crate) fn build(
             TimelineEntry::PermissionSwitch { first, last, count } => {
                 builder.permission_switch(source, *first, *last, *count)
             }
+            TimelineEntry::HookEvent(index) => builder.hook_event(source, *index),
+            TimelineEntry::LiveHooks => builder.live_hooks(source),
             TimelineEntry::Message(message_index) => builder.message(source, *message_index),
         }
     }
