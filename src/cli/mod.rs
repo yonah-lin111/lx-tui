@@ -31,6 +31,8 @@ pub use help::{HelpTopic, help_text};
 pub struct ChatCli {
     /// `-C, --cd <DIR>`：切换工作目录后再启动。
     pub cwd: Option<PathBuf>,
+    /// `-s, --session <ID>`：启动后直接恢复的会话标识。
+    pub session: Option<String>,
 }
 
 /// 顶层 CLI 动作枚举：进程启动时一次性解析。
@@ -131,13 +133,15 @@ where
     }
 }
 
-/// 解析 `lx chat [--cd <DIR>]`：仅接受目标工作目录与帮助，拒绝仅用于无头子命令的 `--json`/`--color`。
+/// 解析 `lx chat [--cd <DIR>] [--session <ID>]`：仅接受目标工作目录、恢复会话与帮助，
+/// 拒绝仅用于无头子命令的 `--json`/`--color`。
 fn parse_chat(tail: &[OsString]) -> Result<CliAction, String> {
     let mut strings = Vec::with_capacity(tail.len());
     for raw in tail {
         strings.push(args::utf8(raw)?.to_string());
     }
     let mut cwd: Option<PathBuf> = None;
+    let mut session: Option<String> = None;
     let mut i = 0;
     while i < strings.len() {
         let arg = &strings[i];
@@ -149,12 +153,20 @@ fn parse_chat(tail: &[OsString]) -> Result<CliAction, String> {
             i += 1;
             continue;
         }
+        if let Some(val) = args::take_opt(&strings, &mut i, "-s", "--session")? {
+            if session.is_some() {
+                return Err("option '--session' cannot be specified more than once".into());
+            }
+            session = Some(args::required_non_empty(&val, "--session")?);
+            i += 1;
+            continue;
+        }
         args::reject_unknown_flag(arg, "lx chat")?;
         return Err(format!(
             "unexpected argument '{arg}'; run 'lx chat --help' for usage"
         ));
     }
-    Ok(CliAction::Chat(ChatCli { cwd }))
+    Ok(CliAction::Chat(ChatCli { cwd, session }))
 }
 
 /// 执行除 `CliAction::Tui` 外的全部 CLI 动作。

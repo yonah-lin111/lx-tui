@@ -76,7 +76,30 @@ fn chat_routes_to_standalone_window_only_when_requested_or_nested() {
         parse_cli(["lx-tui", "agent", "--cd", "/tmp/demo"]).expect("agent alias"),
         CliAction::Chat(ChatCli {
             cwd: Some(PathBuf::from("/tmp/demo")),
+            session: None,
         })
+    );
+    assert_eq!(
+        parse_cli(["lx-tui", "chat", "--session", "ses_abc"]).expect("chat session"),
+        CliAction::Chat(ChatCli {
+            cwd: None,
+            session: Some("ses_abc".to_string()),
+        })
+    );
+    assert_eq!(
+        parse_cli(["lx-tui", "agent", "-s", "ses_xyz", "-C", "/tmp/demo"]).expect("short session"),
+        CliAction::Chat(ChatCli {
+            cwd: Some(PathBuf::from("/tmp/demo")),
+            session: Some("ses_xyz".to_string()),
+        })
+    );
+    assert!(
+        parse_cli(["lx-tui", "chat", "--session", ""]).is_err(),
+        "empty --session must fail"
+    );
+    assert!(
+        parse_cli(["lx-tui", "chat", "-s", "a", "--session", "b"]).is_err(),
+        "duplicate --session must fail"
     );
     // 纯解析默认进工作区；只有显式嵌套标记才切到独立窗口。
     assert_eq!(parse_cli(["lx-tui"]).expect("outer"), CliAction::Tui);

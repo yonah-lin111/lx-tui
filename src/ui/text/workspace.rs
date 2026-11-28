@@ -480,6 +480,8 @@ pub const TOAST_DIRECTORY_NOT_FOUND: &str = "Directory does not exist";
 pub const TOAST_HOME_DIR_NOT_FOUND: &str = "Cannot resolve home directory";
 /// 工作区路径非目录。
 pub const TOAST_PATH_NOT_DIR: &str = "Path is not a directory";
+/// 独立 `lx --session` 恢复目标不存在。
+pub const TOAST_LX_SESSION_NOT_FOUND: &str = "Session not found";
 
 // ===== 粘贴与快捷引用面板 =====
 

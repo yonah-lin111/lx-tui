@@ -16,7 +16,7 @@ mod standalone;
 mod trust;
 
 pub(crate) use dispatch::handle_app_event;
-pub use standalone::run_standalone;
+pub use standalone::{run_standalone, run_standalone_with_session};
 pub use trust::startup_trust;
 
 #[cfg(test)]

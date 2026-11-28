@@ -122,11 +122,12 @@ const CHAT_HELP: &str = "\
 Launch the standalone lx agent window
 
 Usage:
-  lx chat [-C, --cd <DIR>]
-  lx agent [-C, --cd <DIR>]
+  lx chat [-C, --cd <DIR>] [-s, --session <ID>]
+  lx agent [-C, --cd <DIR>] [-s, --session <ID>]
 
 Options:
   -C, --cd <DIR>                Start in <DIR>
+  -s, --session <ID>            Resume a saved chat session
   -h, --help                    Print help
 
 Notes:

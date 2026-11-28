@@ -62,9 +62,13 @@ fn run() -> (
     let db_worktree = database_worktree();
     let result = match action {
         CliAction::Tui => run_tui(config, db_worktree.as_deref()).map(|()| EXIT_OK),
-        CliAction::Chat(cli) => {
-            run_standalone_lx(config, cli.cwd.as_deref(), db_worktree.as_deref()).map(|()| EXIT_OK)
-        }
+        CliAction::Chat(cli) => run_standalone_lx(
+            config,
+            cli.cwd.as_deref(),
+            cli.session.as_deref(),
+            db_worktree.as_deref(),
+        )
+        .map(|()| EXIT_OK),
         other => run_cli(other, db_worktree.as_deref()),
     };
     (result, Some(log_guard))
@@ -111,6 +115,7 @@ fn run_tui(config: Config, db_worktree: Option<&Path>) -> Result<(), Box<dyn std
 fn run_standalone_lx(
     config: Config,
     cwd_override: Option<&Path>,
+    initial_session: Option<&str>,
     db_worktree: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(dir) = cwd_override {
@@ -127,7 +132,13 @@ fn run_standalone_lx(
         return Ok(());
     }
     let mut tui = Tui::init()?;
-    let result = event::run_standalone(&mut tui, &mut state, &config, persistence);
+    let result = event::run_standalone_with_session(
+        &mut tui,
+        &mut state,
+        &config,
+        persistence,
+        initial_session,
+    );
     tui.restore()?;
     result?;
 
