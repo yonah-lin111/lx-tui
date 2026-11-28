@@ -519,6 +519,15 @@ async fn web_report_effects_survive_persistence_pump_and_reach_chat_stream_pump(
     persistence.pump(&mut state);
     crate::event::chat::pump_chat_streams(&mut state, &mut streams, &tx, &persistence);
 
+    struct HandoffCleanupGuard(Option<std::path::PathBuf>);
+    impl Drop for HandoffCleanupGuard {
+        fn drop(&mut self) {
+            if let Some(path) = self.0.take() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
     assert_eq!(
         state.active_workspace().tabs.len(),
         initial_tabs + 1,
@@ -534,12 +543,19 @@ async fn web_report_effects_survive_persistence_pump_and_reach_chat_stream_pump(
         .expect("pending launch")
         .command
         .as_str();
+    let _cleanup = HandoffCleanupGuard(launch.split_once("--report-file ").map(|(_, file_arg)| {
+        std::path::PathBuf::from(file_arg.trim().trim_matches('\'').trim_matches('"'))
+    }));
     assert!(launch.contains("--entry hybrid"), "{launch}");
     assert!(launch.contains("--report-file "), "{launch}");
-    if let Some((_, file_arg)) = launch.split_once("--report-file ") {
-        let trimmed = file_arg.trim().trim_matches('\'').trim_matches('"');
-        let _ = std::fs::remove_file(trimmed);
-    }
+    assert_eq!(state.right_web.lx.entry, LxEntry::AiWeb);
+    assert_eq!(
+        state.right_web.lx.chat.session_id.as_deref(),
+        Some("ai-web-gm-e2e")
+    );
+    assert_eq!(state.right_web.lx.chat.messages.len(), 2);
+    assert!(state.right_web.lx.input.is_empty());
+    assert!(state.right_web.lx.web_report.is_none());
     assert_eq!(
         state
             .right_web

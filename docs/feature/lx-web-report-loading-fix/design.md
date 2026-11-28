@@ -117,19 +117,19 @@ web_report::apply_enter()
 
 严格遵守项目规范（生产代码单文件上限 1000 行；测试文件建议 ≤ 1000 行、上限 1500 行；`app/` 与 `ui/` 边界清晰）：
 
-| 文件 | 改前行数 | 阶段 1-4 后行数 | Review 修复后预估 | 合规说明 |
+| 文件 | 改前行数 | 阶段 1-4 后行数 | Review 修复后实际行数 | 合规说明 |
 | --- | --- | --- | --- | --- |
-| `src/app/effects.rs` | 982 | 982 | ~984 | 仅在 `impl Effect` 补 2 行索引注释指向 `Effect::is_ai_web`，低于 1000 行上限 |
-| `src/app/state/lx/web.rs` | 388 | 414 | ~416 | 同 crate 下为 `Effect` 实现 `is_ai_web`（移出 `RevealInFileManager`），`WebReportRunning` 增加 `source_workspace` |
-| `src/event/chat/mod.rs` | 1010 | 1010 | ~995 | 提取 `is_chat_stream_effect` 消除双份 `matches!`，直接处理 `RevealInFileManager` |
-| `src/event/chat/web.rs` | 977 | 963 | ~956 | `is_ai_web_effect` 委托 `effect.is_ai_web(state)`，移除通用 `RevealInFileManager` 分支 |
-| `src/db/service.rs` | 804 | 787 | ~793 | 复用 `effect.is_ai_web(state)`、补外部模型与 `RevealInFileManager` 放行，并在 `execute()` 前置 `is_openclaw`/`is_ai_web` 防御 |
-| `src/app/update/chat/web.rs` | 822 | 827 | ~837 | `try_send_ai_web` 在 `web_report` 在途时拦截普通消息；`on_ai_web_session_bound` 同步迁移并置 `changed` |
-| `src/app/update/chat/web_report.rs` | 259 | 265 | ~285 | 冻结 `source_workspace`、前置不可插入校验、分离 `operation_id` 认领并清理残余 `LX_REPORT_GENERATING` Toast |
-| `src/main.rs` | 211 | 211 | ~212 | `apply_standalone_chat_cli` 仅接受 `Native \| Hybrid` handoff 入口 |
-| `src/db/service/effect_routing_tests.rs` | 新增 | 179 | ~210 | 避开已 1461 行的 `src/db/service/tests.rs`，镜像 `sandbox_tests.rs` 单独建场景测试文件 |
-| `src/event/chat/web/tests.rs` | 357 | 552 | ~585 | 新增 `persistence.pump` → `pump_chat_streams` 顺序测试、右侧不变性断言与 RAII 清理守卫 |
-| `src/app/update/chat/web_report/tests.rs` | 551 | 644 | ~760 | 新增状态机边界、竞态组合与防抢占单测 |
+| `src/app/effects.rs` | 982 | 982 | 983 | 仅在 `impl Effect` 补 1 行索引注释指向 `Effect::is_ai_web`，低于 1000 行上限 |
+| `src/app/state/lx/web.rs` | 388 | 414 | 415 | 同 crate 下为 `Effect` 实现 `is_ai_web`（移出 `RevealInFileManager`），`WebReportRunning` 增加 `source_workspace` |
+| `src/event/chat/mod.rs` | 1010 | 1010 | 1000 | 提取 `is_chat_stream_effect` 消除双份 `matches!`，直接处理 `RevealInFileManager` |
+| `src/event/chat/web.rs` | 977 | 963 | 955 | `is_ai_web_effect` 委托 `effect.is_ai_web(state)`，移除通用 `RevealInFileManager` 分支 |
+| `src/db/service.rs` | 804 | 787 | 789 | 复用 `effect.is_ai_web(state)`、补外部模型与 `RevealInFileManager` 放行，并在 `execute()` 前置 `is_openclaw`/`is_ai_web` 防御 |
+| `src/app/update/chat/web.rs` | 822 | 827 | 839 | `try_send_ai_web` 在 `web_report` 在途时拦截普通消息；`on_ai_web_session_bound` 同步迁移并置 `changed` |
+| `src/app/update/chat/web_report.rs` | 259 | 265 | 288 | 冻结 `source_workspace`、前置不可插入校验、分离 `operation_id` 认领并清理残余 `LX_REPORT_GENERATING` Toast |
+| `src/main.rs` | 211 | 211 | 215 | `apply_standalone_chat_cli` 仅接受 `Native \| Hybrid` handoff 入口 |
+| `src/db/service/effect_routing_tests.rs` | 新增 | 179 | 258 | 避开已 1461 行的 `src/db/service/tests.rs`，镜像 `sandbox_tests.rs` 单独建场景测试文件 |
+| `src/event/chat/web/tests.rs` | 357 | 552 | 568 | 新增 `persistence.pump` → `pump_chat_streams` 顺序测试、右侧不变性断言与 RAII 清理守卫 |
+| `src/app/update/chat/web_report/tests.rs` | 551 | 644 | 1000 | 新增状态机边界、竞态组合与防抢占单测 |
 
 ---
 

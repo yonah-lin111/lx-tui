@@ -2,7 +2,7 @@
 
 > 对应设计文档：`docs/feature/lx-web-report-loading-fix/design.md`  
 > 对应 Review 文档：`docs/feature/lx-web-report-loading-fix/review.md`  
-> 状态：**阶段 1–4 已完成；阶段 5（Review P1–P3 修复）待执行**
+> 状态：**阶段 1–5 全部完成并复验通过，等待用户确认是否合并**
 
 ## 任务总览
 
@@ -10,7 +10,7 @@
 - [x] **阶段 2**：收敛 `Effect::is_ai_web` 唯一来源并修复 `db::service::is_network_effect` 放行清单
 - [x] **阶段 3**：加固 `on_ai_web_session_bound` 与 `on_web_report_finished` 状态机防死 loading 边界
 - [x] **阶段 4**：执行精确测试、格式与 Clippy 校验，输出收口报告
-- [ ] **阶段 5**：执行 `review.md` 识别的 P1–P3 修复并复验
+- [x] **阶段 5**：执行 `review.md` 识别的 P1–P3 修复并复验
 
 ---
 
@@ -162,7 +162,7 @@
   2. 在 `src/db/service.rs::is_network_effect` 显式放行 `Effect::RevealInFileManager { .. }`，并在 `execute()` 入口把 `is_openclaw()` / `is_ai_web(state)` 防御分支提前到 `chat::handles` 之前。
   3. 在 `src/event/chat/mod.rs::pump_chat_streams` 提取 `is_chat_stream_effect` 消除双份重复 `matches!`（压回 ≤ 1000 行），显式处理 `Effect::RevealInFileManager { path }` 并从 `src/event/chat/web.rs::apply_effect` 移除该臂。
 
-### [ ] Task 5.4：补全路由/事件测试覆盖、同步文档与最终复验（P2-3、P2-4、P2-5）
+### [x] Task 5.4：补全路由/事件测试覆盖、同步文档与最终复验（P2-3、P2-4、P2-5）
 - **涉及文件**：
   - `src/db/service/effect_routing_tests.rs`
   - `src/event/chat/web/tests.rs`

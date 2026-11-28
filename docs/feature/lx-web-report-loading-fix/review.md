@@ -107,4 +107,17 @@
 
 ## 修复与验证记录（完成 P1–P3 修复后回填）
 
-- 状态：**待执行**（见 `task.md` 阶段 5）。
+- **状态**：**全部 P1–P3 已修复并完成复验（`c28c0b8a` 至本次收口提交）**。
+- **格式与静态检查**：
+  - `cargo fmt --check`：通过（0 diff）
+  - `cargo clippy --all-targets -- -D warnings`：通过（0 lint 错误）
+  - 文件行数与禁用项核查：全部生产文件 ≤ 1000 行（`src/event/chat/mod.rs` 1000、`src/app/effects.rs` 983、`src/event/chat/web.rs` 955、`src/app/update/chat/web.rs` 839、`src/db/service.rs` 789、`src/app/state/lx/web.rs` 415、`src/app/update/chat/web_report.rs` 288、`src/main.rs` 215），全部测试文件 ≤ 1000 行（`src/db/service/effect_routing_tests.rs` 258、`src/event/chat/web/tests.rs` 568、`src/app/update/chat/web_report/tests.rs` 1000），改动生产代码无 `unwrap()`/`expect()`。
+- **定向回归测试**：
+  - `db::service::effect_routing_tests`：3/3 passed
+  - `event::chat::web::tests`：9/9 passed
+  - `app::update::chat::web_report::tests`：15/15 passed
+  - `db::service::sandbox_tests`：4/4 passed
+  - `app::update::chat::web::tests`：25/25 passed
+  - `ui::main_content::lx::tests::chat_bar_and_history`：24/24 passed
+  - `event::tests::right_web`：6/6 passed
+  - `event::chat::tests::ack`：10/10 passed
