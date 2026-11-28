@@ -6,7 +6,7 @@
 ## 任务总览
 
 - [x] **阶段 1**：先补复现测试（锁定 `persistence.pump` 吞掉效应与状态机边界缺陷）
-- [ ] **阶段 2**：收敛 `Effect::is_ai_web` 唯一来源并修复 `db::service::is_network_effect` 放行清单
+- [x] **阶段 2**：收敛 `Effect::is_ai_web` 唯一来源并修复 `db::service::is_network_effect` 放行清单
 - [ ] **阶段 3**：加固 `on_ai_web_session_bound` 与 `on_web_report_finished` 状态机防死 loading 边界
 - [ ] **阶段 4**：执行精确测试、格式与 Clippy 校验，输出收口报告
 
@@ -69,7 +69,7 @@
 - **验收标准**：
   - 全仓 AI Web 效应分类只有 `Effect::is_ai_web` 一份实现；所有触及文件行数均低于 1000 行。
 
-### [ ] Task 2.2：更新 `src/db/service.rs::is_network_effect` 与兜底日志分支
+### [x] Task 2.2：更新 `src/db/service.rs::is_network_effect` 与兜底日志分支
 - **涉及文件**：
   - `src/db/service.rs`（当前 804 行，改后 ~790 行）
 - **关键改动**：
