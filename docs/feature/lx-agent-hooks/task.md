@@ -137,7 +137,7 @@
 
 ## 阶段 G：文档同步与全量验证
 
-- [ ] **G1. 规范文档同步**
+- [x] **G1. 规范文档同步**
   - 按实际新增模块更新 `docs/standards/project-directory-structure.md` 与 `docs/standards/html-assets.md`（清单补充 `settings_hooks.js`）。
 
 - [ ] **G2. 精确校验与全量门禁**
