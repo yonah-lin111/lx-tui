@@ -1,0 +1,618 @@
+//! 本地 Agent 历史会话只读发现（Lx / OpenCode / Codex / Claude / Antigravity）。
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use crate::db::external_agents::{
+    ExternalSessionRow, list_agy_sessions_at, list_lx_sessions_at, list_opencode_sessions_at,
+    normalize_fs_path, parse_utc_datetime_ms,
+};
+use crate::detect::AgentKind;
+
+use super::AgentSessionSummary;
+
+/// 单次最多返回的历史会话数量。
+pub const MAX_DISCOVERED_SESSIONS: usize = 100;
+/// 尾部 history.jsonl 最大读取字节数（2 MiB，避免超大文件拖慢轮询）。
+const HISTORY_TAIL_BYTES: u64 = 2 * 1024 * 1024;
+/// Codex sessions 目录扫描文件上限（排序前预截断，防止海量文件全扫）。
+const MAX_CODEX_SCAN_FILES: usize = 300;
+/// 单文件标题探测最多读取行数。
+const MAX_FILE_PROBE_LINES: usize = 40;
+
+/// 按 Agent 种类与工作区路径只读发现本地会话列表（按活跃时间倒序，最多 100 条）。
+pub fn discover_sessions(
+    kind: AgentKind,
+    workspace_cwd: &Path,
+    lx_db_path: Option<&Path>,
+) -> Vec<AgentSessionSummary> {
+    let Some(home) = crate::platform::home_dir() else {
+        return if kind == AgentKind::Lx {
+            let Some(db_path) = lx_db_path else {
+                return Vec::new();
+            };
+            let key = resolve_lx_workspace_key(workspace_cwd);
+            discover_lx_sessions_at(db_path, &key, MAX_DISCOVERED_SESSIONS)
+        } else {
+            Vec::new()
+        };
+    };
+
+    match kind {
+        AgentKind::Lx => {
+            let Some(db_path) = lx_db_path else {
+                return Vec::new();
+            };
+            let key = resolve_lx_workspace_key(workspace_cwd);
+            discover_lx_sessions_at(db_path, &key, MAX_DISCOVERED_SESSIONS)
+        }
+        AgentKind::OpenCode => {
+            let db_path = home.join(".local/share/opencode/opencode.db");
+            discover_opencode_sessions_at(&db_path, workspace_cwd, MAX_DISCOVERED_SESSIONS)
+        }
+        AgentKind::Codex => {
+            let sessions_dir = home.join(".codex/sessions");
+            let history_path = home.join(".codex/history.jsonl");
+            discover_codex_sessions_at(
+                &sessions_dir,
+                Some(history_path.as_path()),
+                workspace_cwd,
+                MAX_DISCOVERED_SESSIONS,
+            )
+        }
+        AgentKind::Claude => {
+            let projects_dir = home.join(".claude/projects");
+            let history_path = home.join(".claude/history.jsonl");
+            discover_claude_sessions_at(
+                &projects_dir,
+                Some(history_path.as_path()),
+                workspace_cwd,
+                MAX_DISCOVERED_SESSIONS,
+            )
+        }
+        AgentKind::Antigravity => {
+            let db_path = home.join(".gemini/antigravity-cli/conversation_summaries.db");
+            let history_path = home.join(".gemini/antigravity-cli/history.jsonl");
+            discover_agy_sessions_at(
+                &db_path,
+                Some(history_path.as_path()),
+                workspace_cwd,
+                MAX_DISCOVERED_SESSIONS,
+            )
+        }
+    }
+}
+
+/// 读取 Claude Code 活跃进程的 PID 会话映射 `~/.claude/sessions/<pid>.json`。
+pub fn discover_claude_pid_session(pid: u32) -> Option<String> {
+    let home = crate::platform::home_dir()?;
+    discover_claude_pid_session_at(&home.join(".claude/sessions"), pid)
+}
+
+/// 可注入目录版 Claude PID 会话读取（单元测试用）。
+pub fn discover_claude_pid_session_at(sessions_dir: &Path, pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let path = sessions_dir.join(format!("{pid}.json"));
+    let text = std::fs::read_to_string(path).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&text).ok()?;
+    val.get("sessionId")
+        .or_else(|| val.get("session_id"))
+        .and_then(|v| v.as_str())
+        .and_then(super::sanitize_session_id)
+}
+
+/// Lx 会话发现：linked worktree 归位到主 checkout（与 `/resume` 列表口径一致）。
+fn resolve_lx_workspace_key(workspace_cwd: &Path) -> PathBuf {
+    crate::git::list_worktrees(workspace_cwd)
+        .map(|list| list.repo_root)
+        .unwrap_or_else(|| workspace_cwd.to_path_buf())
+}
+
+fn from_db_rows(rows: Vec<ExternalSessionRow>) -> Vec<AgentSessionSummary> {
+    rows.into_iter()
+        .map(|row| AgentSessionSummary {
+            id: row.id,
+            title: row.title,
+            updated_at_ms: row.updated_at_ms,
+            viewed_at_ms: row.viewed_at_ms,
+        })
+        .collect()
+}
+
+pub fn discover_lx_sessions_at(
+    db_path: &Path,
+    workspace_key: &Path,
+    limit: usize,
+) -> Vec<AgentSessionSummary> {
+    from_db_rows(list_lx_sessions_at(db_path, workspace_key, limit))
+}
+
+pub fn discover_opencode_sessions_at(
+    db_path: &Path,
+    workspace_cwd: &Path,
+    limit: usize,
+) -> Vec<AgentSessionSummary> {
+    from_db_rows(list_opencode_sessions_at(db_path, workspace_cwd, limit))
+}
+
+/// Codex 会话发现：`sessions/YYYY/MM/DD/rollout-*.jsonl` + `history.jsonl` 标题补充。
+pub fn discover_codex_sessions_at(
+    sessions_dir: &Path,
+    history_path: Option<&Path>,
+    workspace_cwd: &Path,
+    limit: usize,
+) -> Vec<AgentSessionSummary> {
+    if !sessions_dir.is_dir() {
+        return Vec::new();
+    }
+    let target_dir = normalize_fs_path(workspace_cwd);
+    let history_titles = history_path
+        .map(load_codex_history_titles)
+        .unwrap_or_default();
+
+    let mut files: Vec<(i64, PathBuf)> = Vec::new();
+    collect_jsonl_files(sessions_dir, 0, 4, &mut files);
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.truncate(MAX_CODEX_SCAN_FILES);
+
+    let mut by_id: HashMap<String, AgentSessionSummary> = HashMap::new();
+    for (mtime_ms, path) in files {
+        let Some((id, cwd, mut title)) = parse_codex_rollout_meta(&path) else {
+            continue;
+        };
+        if normalize_fs_path(Path::new(&cwd)) != target_dir {
+            continue;
+        }
+        let hist = history_titles.get(&id);
+        let hist_ts_ms = hist.map(|(ts, _)| *ts).unwrap_or(0);
+        if title.is_none() {
+            title = hist.and_then(|(_, text)| non_empty_single_line(text));
+        }
+        let updated_at_ms = mtime_ms.max(hist_ts_ms);
+        upsert_summary(
+            &mut by_id,
+            AgentSessionSummary {
+                id,
+                title,
+                updated_at_ms,
+                viewed_at_ms: None,
+            },
+        );
+    }
+    finalize_summaries(by_id, limit)
+}
+
+/// Claude 会话发现：`projects/<encoded-cwd>/*.jsonl` + `history.jsonl` 归并。
+pub fn discover_claude_sessions_at(
+    projects_dir: &Path,
+    history_path: Option<&Path>,
+    workspace_cwd: &Path,
+    limit: usize,
+) -> Vec<AgentSessionSummary> {
+    let target_dir = normalize_fs_path(workspace_cwd);
+    let mut by_id: HashMap<String, AgentSessionSummary> = HashMap::new();
+
+    if let Some(hist) = history_path {
+        for (id, title, ts_ms) in load_claude_history(hist, &target_dir) {
+            upsert_summary(
+                &mut by_id,
+                AgentSessionSummary {
+                    id,
+                    title,
+                    updated_at_ms: ts_ms,
+                    viewed_at_ms: None,
+                },
+            );
+        }
+    }
+
+    let encoded = encode_claude_project_dir(Path::new(&target_dir));
+    let project_dir = projects_dir.join(encoded);
+    if project_dir.is_dir()
+        && let Ok(entries) = std::fs::read_dir(&project_dir)
+    {
+        let mut files: Vec<(i64, PathBuf)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                    return None;
+                }
+                let name = path.file_stem().and_then(|s| s.to_str())?;
+                if name.starts_with("agent-") {
+                    return None;
+                }
+                Some((file_mtime_ms(&path), path))
+            })
+            .collect();
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        files.truncate(limit * 2);
+
+        for (mtime_ms, path) in files {
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Some(id) = super::sanitize_session_id(stem) else {
+                continue;
+            };
+            let title = parse_claude_jsonl_title(&path);
+            upsert_summary(
+                &mut by_id,
+                AgentSessionSummary {
+                    id,
+                    title,
+                    updated_at_ms: mtime_ms,
+                    viewed_at_ms: None,
+                },
+            );
+        }
+    }
+
+    finalize_summaries(by_id, limit)
+}
+
+/// Antigravity (`agy`) 会话发现：`conversation_summaries.db` + `history.jsonl` 增量补充。
+pub fn discover_agy_sessions_at(
+    db_path: &Path,
+    history_path: Option<&Path>,
+    workspace_cwd: &Path,
+    limit: usize,
+) -> Vec<AgentSessionSummary> {
+    let target_dir = normalize_fs_path(workspace_cwd);
+    let mut by_id: HashMap<String, AgentSessionSummary> = HashMap::new();
+    for item in from_db_rows(list_agy_sessions_at(db_path, workspace_cwd, limit * 2)) {
+        upsert_summary(&mut by_id, item);
+    }
+    if let Some(hist) = history_path {
+        for (id, title, ts_ms) in load_agy_history(hist, &target_dir) {
+            upsert_summary(
+                &mut by_id,
+                AgentSessionSummary {
+                    id,
+                    title,
+                    updated_at_ms: ts_ms,
+                    viewed_at_ms: None,
+                },
+            );
+        }
+    }
+    finalize_summaries(by_id, limit)
+}
+
+/// Claude Code 项目目录名编码规则：非 ASCII 字母数字（除 `-` 外）统一替换为 `-`。
+pub fn encode_claude_project_dir(path: &Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+fn upsert_summary(map: &mut HashMap<String, AgentSessionSummary>, next: AgentSessionSummary) {
+    match map.get_mut(&next.id) {
+        Some(existing) => {
+            if existing.title.is_none() && next.title.is_some() {
+                existing.title = next.title;
+            }
+            existing.updated_at_ms = existing.updated_at_ms.max(next.updated_at_ms);
+            existing.viewed_at_ms = match (existing.viewed_at_ms, next.viewed_at_ms) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+        }
+        None => {
+            map.insert(next.id.clone(), next);
+        }
+    }
+}
+
+fn finalize_summaries(
+    by_id: HashMap<String, AgentSessionSummary>,
+    limit: usize,
+) -> Vec<AgentSessionSummary> {
+    let mut items: Vec<AgentSessionSummary> = by_id.into_values().collect();
+    items.sort_by(|a, b| {
+        b.activity_ts_ms()
+            .cmp(&a.activity_ts_ms())
+            .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    items.truncate(limit);
+    items
+}
+
+fn collect_jsonl_files(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<(i64, PathBuf)>) {
+    if depth > max_depth {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_jsonl_files(&path, depth + 1, max_depth, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+            out.push((file_mtime_ms(&path), path));
+        }
+    }
+}
+
+fn file_mtime_ms(path: &Path) -> i64 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn read_tail_lines(path: &Path) -> Vec<String> {
+    let Ok(mut file) = File::open(path) else {
+        return Vec::new();
+    };
+    let Ok(meta) = file.metadata() else {
+        return Vec::new();
+    };
+    let len = meta.len();
+    let offset = len.saturating_sub(HISTORY_TAIL_BYTES);
+    if offset > 0 && file.seek(SeekFrom::Start(offset)).is_err() {
+        return Vec::new();
+    }
+    let mut bytes = Vec::new();
+    if file.read_to_end(&mut bytes).is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<&str> = text.lines().collect();
+    if offset > 0 && !lines.is_empty() {
+        // 丢弃可能被截断的第一行。
+        lines.remove(0);
+    }
+    lines.into_iter().map(str::to_string).collect()
+}
+
+fn parse_codex_rollout_meta(path: &Path) -> Option<(String, String, Option<String>)> {
+    let file = File::open(path).ok()?;
+    let reader = BufReader::new(file);
+    let mut id: Option<String> = None;
+    let mut cwd: Option<String> = None;
+    let mut title: Option<String> = None;
+
+    for (idx, line) in reader.lines().take(MAX_FILE_PROBE_LINES).enumerate() {
+        let Ok(line) = line else {
+            break;
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let kind = val.get("type").and_then(|v| v.as_str());
+        if idx == 0 || kind == Some("session_meta") {
+            let payload = val.get("payload").unwrap_or(&val);
+            if id.is_none() {
+                id = payload
+                    .get("session_id")
+                    .or_else(|| payload.get("id"))
+                    .and_then(|v| v.as_str())
+                    .and_then(super::sanitize_session_id);
+            }
+            if cwd.is_none() {
+                cwd = payload
+                    .get("cwd")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+            }
+        } else if title.is_none() && kind == Some("event_msg") {
+            let payload = val.get("payload");
+            if payload.and_then(|p| p.get("type")).and_then(|v| v.as_str()) == Some("user_message")
+            {
+                title = payload
+                    .and_then(|p| p.get("message"))
+                    .and_then(|v| v.as_str())
+                    .and_then(non_empty_single_line);
+            }
+        }
+        if id.is_some() && cwd.is_some() && title.is_some() {
+            break;
+        }
+    }
+
+    Some((id?, cwd?, title))
+}
+
+fn load_codex_history_titles(path: &Path) -> HashMap<String, (i64, String)> {
+    let mut map: HashMap<String, (i64, String)> = HashMap::new();
+    for line in read_tail_lines(path) {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let Some(id) = val
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .and_then(super::sanitize_session_id)
+        else {
+            continue;
+        };
+        let ts_ms = val
+            .get("ts")
+            .and_then(|v| v.as_i64())
+            .map(normalize_epoch_ms)
+            .unwrap_or(0);
+        let Some(text) = val
+            .get("text")
+            .and_then(|v| v.as_str())
+            .and_then(non_empty_single_line)
+        else {
+            continue;
+        };
+        if text.starts_with('/') {
+            map.entry(id)
+                .and_modify(|entry| entry.0 = entry.0.max(ts_ms))
+                .or_insert((ts_ms, text));
+        } else {
+            map.entry(id)
+                .and_modify(|entry| {
+                    entry.0 = entry.0.max(ts_ms);
+                    if entry.1.starts_with('/') {
+                        entry.1 = text.clone();
+                    }
+                })
+                .or_insert((ts_ms, text));
+        }
+    }
+    map
+}
+
+fn load_claude_history(path: &Path, normalized_target: &str) -> Vec<(String, Option<String>, i64)> {
+    let mut out = Vec::new();
+    for line in read_tail_lines(path) {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let Some(project) = val.get("project").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if normalize_fs_path(Path::new(project)) != normalized_target {
+            continue;
+        }
+        let Some(id) = val
+            .get("sessionId")
+            .or_else(|| val.get("session_id"))
+            .and_then(|v| v.as_str())
+            .and_then(super::sanitize_session_id)
+        else {
+            continue;
+        };
+        let ts_ms = val
+            .get("timestamp")
+            .and_then(parse_json_timestamp_ms)
+            .unwrap_or(0);
+        let display = val
+            .get("display")
+            .and_then(|v| v.as_str())
+            .and_then(non_empty_single_line)
+            .filter(|s| !s.starts_with('/'));
+        out.push((id, display, ts_ms));
+    }
+    out
+}
+
+fn parse_claude_jsonl_title(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let reader = BufReader::new(file);
+    let mut fallback_user: Option<String> = None;
+
+    for line in reader.lines().take(MAX_FILE_PROBE_LINES) {
+        let Ok(line) = line else {
+            break;
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let kind = val.get("type").and_then(|v| v.as_str());
+        if kind == Some("summary")
+            && let Some(summary) = val
+                .get("summary")
+                .and_then(|v| v.as_str())
+                .and_then(non_empty_single_line)
+        {
+            return Some(summary);
+        }
+        if fallback_user.is_none()
+            && kind == Some("user")
+            && !val.get("isMeta").and_then(|v| v.as_bool()).unwrap_or(false)
+            && let Some(content) = val.get("message").and_then(|m| m.get("content"))
+        {
+            fallback_user = extract_claude_content_text(content);
+        }
+    }
+    fallback_user
+}
+
+fn extract_claude_content_text(val: &serde_json::Value) -> Option<String> {
+    if let Some(s) = val.as_str() {
+        return non_empty_single_line(s).filter(|t| !t.starts_with('<'));
+    }
+    let arr = val.as_array()?;
+    for item in arr {
+        if item.get("type").and_then(|v| v.as_str()) == Some("text")
+            && let Some(text) = item.get("text").and_then(|v| v.as_str())
+            && let Some(clean) = non_empty_single_line(text).filter(|t| !t.starts_with('<'))
+        {
+            return Some(clean);
+        }
+    }
+    None
+}
+
+fn load_agy_history(path: &Path, normalized_target: &str) -> Vec<(String, Option<String>, i64)> {
+    let mut out = Vec::new();
+    for line in read_tail_lines(path) {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let Some(ws) = val.get("workspace").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if normalize_fs_path(Path::new(ws)) != normalized_target {
+            continue;
+        }
+        let Some(id) = val
+            .get("conversationId")
+            .or_else(|| val.get("conversation_id"))
+            .and_then(|v| v.as_str())
+            .and_then(super::sanitize_session_id)
+        else {
+            continue;
+        };
+        let ts_ms = val
+            .get("timestamp")
+            .and_then(parse_json_timestamp_ms)
+            .unwrap_or(0);
+        let display = val
+            .get("display")
+            .and_then(|v| v.as_str())
+            .and_then(non_empty_single_line)
+            .filter(|s| !s.starts_with('/'));
+        out.push((id, display, ts_ms));
+    }
+    out
+}
+
+fn parse_json_timestamp_ms(val: &serde_json::Value) -> Option<i64> {
+    if let Some(n) = val.as_i64() {
+        return Some(normalize_epoch_ms(n));
+    }
+    val.as_str().and_then(parse_utc_datetime_ms)
+}
+
+fn normalize_epoch_ms(ts: i64) -> i64 {
+    if ts > 0 && ts < 10_000_000_000 {
+        ts * 1_000
+    } else {
+        ts
+    }
+}
+
+fn non_empty_single_line(raw: &str) -> Option<String> {
+    let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    for ch in trimmed.chars().take(120) {
+        out.push(ch);
+    }
+    Some(out)
+}

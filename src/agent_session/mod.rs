@@ -1,0 +1,284 @@
+//! 外部/内部 Agent 会话发现、resume 命令构建与动态切会话匹配引擎。
+//!
+//! 依赖边界：不依赖 `app/`、`ui/`、`event/`；所有外部存储均只读访问。
+
+pub mod discovery;
+pub mod matcher;
+
+#[cfg(test)]
+mod tests;
+
+use crate::detect::AgentKind;
+
+/// 发现到的单个 Agent 会话摘要。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSessionSummary {
+    /// 原生会话 ID（如 `ses_...` / UUID）。
+    pub id: String,
+    /// 可读会话标题（无标题为 None）。
+    pub title: Option<String>,
+    /// 最近更新时间戳（Unix 毫秒）。
+    pub updated_at_ms: i64,
+    /// 最近查看/打开时间戳（Unix 毫秒，部分 Agent 如 OpenCode `session_v2` 提供）。
+    pub viewed_at_ms: Option<i64>,
+}
+
+impl AgentSessionSummary {
+    /// 综合活跃时间戳：同时考虑查看时刻与更新时刻（用于检测切会话）。
+    pub fn activity_ts_ms(&self) -> i64 {
+        self.viewed_at_ms
+            .unwrap_or(self.updated_at_ms)
+            .max(self.updated_at_ms)
+    }
+}
+
+/// 将单个命令参数安全转义进 shell 命令行，防止特殊字符注入。
+pub fn shell_quote_arg(arg: &str) -> String {
+    #[cfg(windows)]
+    {
+        if !arg.is_empty()
+            && arg
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | ':' | '@'))
+        {
+            return arg.to_string();
+        }
+        format!("\"{}\"", arg.replace('"', "\\\""))
+    }
+    #[cfg(not(windows))]
+    {
+        if !arg.is_empty()
+            && arg.chars().all(|ch| {
+                ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | ':' | '@')
+            })
+        {
+            return arg.to_string();
+        }
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
+}
+
+/// 分词辅助：优先按 POSIX shlex 解析，失败回退空白切分。
+fn split_command_tokens(command: &str) -> Vec<String> {
+    shlex::split(command)
+        .unwrap_or_else(|| command.split_whitespace().map(str::to_string).collect())
+}
+
+/// 将 token 切片重新拼成 shell 命令，保留带空格参数的引号。
+fn join_command_tokens(tokens: &[String]) -> String {
+    tokens
+        .iter()
+        .map(|token| shell_quote_arg(token))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 判断基础命令中是否已经包含 `chat` / `agent` 子命令（专用于 `lx`）。
+fn command_has_lx_chat_subcommand(tokens: &[String]) -> bool {
+    tokens.iter().skip(1).any(|tok| {
+        let lower = tok.to_ascii_lowercase();
+        lower == "chat" || lower == "agent"
+    })
+}
+
+/// 从已保存的终端命令中剥离旧的 session resume 参数，还原干净基础命令。
+pub fn strip_resume_args(kind: AgentKind, command: &str) -> String {
+    let tokens = split_command_tokens(command);
+    if tokens.is_empty() {
+        return String::new();
+    }
+    let mut kept = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        let tok = tokens[i].as_str();
+        // 跳过第 0 个 token（可执行文件名），避免误伤名为 `resume` 的路径段。
+        if i > 0 {
+            match kind {
+                AgentKind::Lx => {
+                    if matches!(tok, "-s" | "--session") {
+                        i += 2;
+                        continue;
+                    }
+                    if tok.starts_with("--session=") || tok.starts_with("-s=") {
+                        i += 1;
+                        continue;
+                    }
+                }
+                AgentKind::OpenCode => {
+                    if matches!(tok, "-s" | "--session") {
+                        i += 2;
+                        continue;
+                    }
+                    if tok.starts_with("--session=") || tok.starts_with("-s=") {
+                        i += 1;
+                        continue;
+                    }
+                }
+                AgentKind::Codex => {
+                    if tok == "resume" {
+                        i += 1;
+                        // 紧跟的位置参数（非 flag）是旧 session_id（或 `--last`）。
+                        if let Some(next) = tokens.get(i)
+                            && (!next.starts_with('-') || next == "--last")
+                        {
+                            i += 1;
+                        }
+                        continue;
+                    }
+                }
+                AgentKind::Claude => {
+                    if matches!(tok, "-r" | "--resume") {
+                        i += 2;
+                        continue;
+                    }
+                    if tok.starts_with("--resume=") || tok.starts_with("-r=") {
+                        i += 1;
+                        continue;
+                    }
+                }
+                AgentKind::Antigravity => {
+                    if tok == "--conversation" {
+                        i += 2;
+                        continue;
+                    }
+                    if tok.starts_with("--conversation=") {
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        kept.push(tokens[i].clone());
+        i += 1;
+    }
+    join_command_tokens(&kept)
+}
+
+/// 校验并清理 session ID（禁止空白与控制字符）。
+pub fn sanitize_session_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || trimmed
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// 从运行中进程 `argv` 解析显式传入的 resume session ID（例如 `claude --resume <id>`）。
+pub fn parse_session_from_argv(kind: AgentKind, argv: &[String]) -> Option<String> {
+    if argv.is_empty() {
+        return None;
+    }
+    // 若 argv[0] 是 node/bun/python 等包装运行时，跳过到脚本参数之后再解析 flag。
+    let start_idx = if is_wrapper_argv0(&argv[0]) {
+        argv.iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, arg)| !arg.starts_with('-'))
+            .map(|(idx, _)| idx + 1)
+            .unwrap_or(1)
+    } else {
+        1
+    };
+    let args = argv.get(start_idx..)?;
+    let mut i = 0;
+    while i < args.len() {
+        let tok = args[i].as_str();
+        match kind {
+            AgentKind::Lx | AgentKind::OpenCode => {
+                if matches!(tok, "-s" | "--session") {
+                    return args.get(i + 1).and_then(|v| sanitize_session_id(v));
+                }
+                if let Some(val) = tok
+                    .strip_prefix("--session=")
+                    .or_else(|| tok.strip_prefix("-s="))
+                {
+                    return sanitize_session_id(val);
+                }
+            }
+            AgentKind::Codex => {
+                if tok == "resume" {
+                    let candidate = args.get(i + 1)?;
+                    if !candidate.starts_with('-') {
+                        return sanitize_session_id(candidate);
+                    }
+                }
+            }
+            AgentKind::Claude => {
+                if matches!(tok, "-r" | "--resume") {
+                    return args.get(i + 1).and_then(|v| sanitize_session_id(v));
+                }
+                if let Some(val) = tok
+                    .strip_prefix("--resume=")
+                    .or_else(|| tok.strip_prefix("-r="))
+                {
+                    return sanitize_session_id(val);
+                }
+            }
+            AgentKind::Antigravity => {
+                if tok == "--conversation" {
+                    return args.get(i + 1).and_then(|v| sanitize_session_id(v));
+                }
+                if let Some(val) = tok.strip_prefix("--conversation=") {
+                    return sanitize_session_id(val);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn is_wrapper_argv0(argv0: &str) -> bool {
+    let base = argv0
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(argv0)
+        .trim_start_matches('-')
+        .to_ascii_lowercase();
+    let base = base.strip_suffix(".exe").unwrap_or(&base);
+    matches!(
+        base,
+        "node" | "bun" | "deno" | "env" | "sh" | "bash" | "zsh"
+    ) || base.starts_with("python")
+}
+
+/// 按 Agent 种类拼接带 `session_id` 的安全恢复命令；若无有效 `session_id` 则返回干净基础命令。
+pub fn build_resume_command(
+    kind: AgentKind,
+    base_command: &str,
+    session_id: Option<&str>,
+) -> String {
+    let stripped = strip_resume_args(kind, base_command);
+    let base = if stripped.is_empty() {
+        crate::detect::launch_names(kind)
+            .first()
+            .copied()
+            .unwrap_or_default()
+            .to_string()
+    } else {
+        stripped
+    };
+    let Some(id) = session_id.and_then(sanitize_session_id) else {
+        return base;
+    };
+    let quoted = shell_quote_arg(&id);
+    match kind {
+        AgentKind::Lx => {
+            let tokens = split_command_tokens(&base);
+            if command_has_lx_chat_subcommand(&tokens) {
+                format!("{base} --session {quoted}")
+            } else {
+                format!("{base} chat --session {quoted}")
+            }
+        }
+        AgentKind::OpenCode => format!("{base} -s {quoted}"),
+        AgentKind::Codex => format!("{base} resume {quoted}"),
+        AgentKind::Claude => format!("{base} --resume {quoted}"),
+        AgentKind::Antigravity => format!("{base} --conversation {quoted}"),
+    }
+}

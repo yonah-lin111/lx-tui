@@ -1,0 +1,421 @@
+//! `agent_session` 模块单元测试：命令剥离/拼装、5 Agent 发现与切会话防串号匹配。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, params};
+
+use crate::tiling::PaneId;
+
+use super::discovery::*;
+use super::matcher::*;
+use super::*;
+
+fn temp_dir(name: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "lx-agent-session-{name}-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+#[test]
+fn strip_and_build_resume_command_handles_all_five_agents_without_stacking() {
+    // 1. OpenCode
+    let cmd = build_resume_command(AgentKind::OpenCode, "opencode2 -s ses_old", Some("ses_new"));
+    assert_eq!(cmd, "opencode2 -s ses_new");
+    assert_eq!(strip_resume_args(AgentKind::OpenCode, &cmd), "opencode2");
+
+    // 2. Codex
+    let cmd = build_resume_command(AgentKind::Codex, "codex resume old-uuid", Some("new-uuid"));
+    assert_eq!(cmd, "codex resume new-uuid");
+    assert_eq!(strip_resume_args(AgentKind::Codex, &cmd), "codex");
+
+    // 3. Claude
+    let cmd = build_resume_command(AgentKind::Claude, "claude --resume old-id", Some("new-id"));
+    assert_eq!(cmd, "claude --resume new-id");
+    assert_eq!(strip_resume_args(AgentKind::Claude, &cmd), "claude");
+
+    // 4. Antigravity
+    let cmd = build_resume_command(
+        AgentKind::Antigravity,
+        "agy --conversation old-conv",
+        Some("new-conv"),
+    );
+    assert_eq!(cmd, "agy --conversation new-conv");
+    assert_eq!(strip_resume_args(AgentKind::Antigravity, &cmd), "agy");
+
+    // 5. Lx (不重复追加 `chat`，同时能剥离旧 `--session`)
+    let cmd = build_resume_command(AgentKind::Lx, "lx", Some("ses_1"));
+    assert_eq!(cmd, "lx chat --session ses_1");
+    let cmd2 = build_resume_command(
+        AgentKind::Lx,
+        "/opt/bin/lx-tui chat --session ses_old",
+        Some("ses_2"),
+    );
+    assert_eq!(cmd2, "/opt/bin/lx-tui chat --session ses_2");
+    assert_eq!(
+        strip_resume_args(AgentKind::Lx, &cmd2),
+        "/opt/bin/lx-tui chat"
+    );
+}
+
+#[test]
+fn build_resume_command_quotes_unsafe_session_ids_and_rejects_control_chars() {
+    let quoted = build_resume_command(AgentKind::OpenCode, "opencode", Some("ses;rm-rf"));
+    #[cfg(not(windows))]
+    assert_eq!(quoted, "opencode -s 'ses;rm-rf'");
+
+    // 含空白/控制字符的非法 ID 被 sanitized 拒绝，回退干净基础命令。
+    let rejected = build_resume_command(AgentKind::OpenCode, "opencode", Some("bad id"));
+    assert_eq!(rejected, "opencode");
+}
+
+#[test]
+fn parse_session_from_argv_extracts_explicit_resume_args_including_node_wrappers() {
+    assert_eq!(
+        parse_session_from_argv(
+            AgentKind::OpenCode,
+            &["opencode".into(), "-s".into(), "ses_123".into()]
+        )
+        .as_deref(),
+        Some("ses_123")
+    );
+    assert_eq!(
+        parse_session_from_argv(
+            AgentKind::Codex,
+            &[
+                "node".into(),
+                "/usr/local/bin/codex.js".into(),
+                "resume".into(),
+                "019b-uuid".into()
+            ]
+        )
+        .as_deref(),
+        Some("019b-uuid")
+    );
+    assert_eq!(
+        parse_session_from_argv(
+            AgentKind::Claude,
+            &["claude".into(), "--resume=uuid-1".into()]
+        )
+        .as_deref(),
+        Some("uuid-1")
+    );
+    assert_eq!(
+        parse_session_from_argv(
+            AgentKind::Antigravity,
+            &["agy".into(), "--conversation".into(), "conv-9".into()]
+        )
+        .as_deref(),
+        Some("conv-9")
+    );
+    assert_eq!(
+        parse_session_from_argv(
+            AgentKind::Lx,
+            &[
+                "lx".into(),
+                "chat".into(),
+                "--session".into(),
+                "ses_lx".into()
+            ]
+        )
+        .as_deref(),
+        Some("ses_lx")
+    );
+}
+
+#[test]
+fn discovery_reads_opencode_v2_and_v1_fallback() {
+    let dir = temp_dir("opencode");
+    let ws = dir.join("repo");
+    std::fs::create_dir_all(&ws).expect("ws");
+    let ws_canon = std::fs::canonicalize(&ws).expect("canon");
+
+    // 1. session_v2 表
+    let db_v2 = dir.join("opencode_v2.db");
+    {
+        let conn = Connection::open(&db_v2).expect("open");
+        conn.execute_batch(
+            "CREATE TABLE session_v2 (
+                id TEXT PRIMARY KEY,
+                directory TEXT NOT NULL,
+                title TEXT,
+                parent_id TEXT,
+                time_updated INTEGER NOT NULL,
+                time_archived INTEGER,
+                time_viewed INTEGER
+            );",
+        )
+        .expect("ddl");
+        conn.execute(
+            "INSERT INTO session_v2 VALUES ('ses_a', ?1, 'Alpha', NULL, 1000, NULL, 2000)",
+            params![ws_canon.to_string_lossy().as_ref()],
+        )
+        .expect("row a");
+        // 子会话 / 归档 / 其他目录均应过滤掉
+        conn.execute(
+            "INSERT INTO session_v2 VALUES ('ses_child', ?1, 'Sub', 'ses_a', 5000, NULL, NULL)",
+            params![ws_canon.to_string_lossy().as_ref()],
+        )
+        .expect("child");
+        conn.execute(
+            "INSERT INTO session_v2 VALUES ('ses_other', '/other/dir', 'Other', NULL, 5000, NULL, NULL)",
+            [],
+        )
+        .expect("other");
+    }
+    let found = discover_opencode_sessions_at(&db_v2, &ws, 10);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, "ses_a");
+    assert_eq!(found[0].title.as_deref(), Some("Alpha"));
+    assert_eq!(found[0].viewed_at_ms, Some(2000));
+
+    // 2. 回退 session 表
+    let db_v1 = dir.join("opencode_v1.db");
+    {
+        let conn = Connection::open(&db_v1).expect("open");
+        conn.execute_batch(
+            "CREATE TABLE session (
+                id TEXT PRIMARY KEY,
+                directory TEXT NOT NULL,
+                title TEXT NOT NULL,
+                parent_id TEXT,
+                time_updated INTEGER NOT NULL,
+                time_archived INTEGER
+            );",
+        )
+        .expect("ddl");
+        conn.execute(
+            "INSERT INTO session VALUES ('ses_v1', ?1, 'Legacy', NULL, 3000, NULL)",
+            params![ws_canon.to_string_lossy().as_ref()],
+        )
+        .expect("row v1");
+    }
+    let found_v1 = discover_opencode_sessions_at(&db_v1, &ws, 10);
+    assert_eq!(found_v1.len(), 1);
+    assert_eq!(found_v1[0].id, "ses_v1");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn discovery_reads_codex_claude_and_agy_fixtures() {
+    let dir = temp_dir("multi-discovery");
+    let ws = dir.join("project");
+    std::fs::create_dir_all(&ws).expect("ws");
+    let ws_canon = std::fs::canonicalize(&ws).expect("canon");
+    let ws_str = ws_canon.to_string_lossy().into_owned();
+
+    // 1. Codex
+    let codex_day = dir.join("codex/sessions/2026/11/28");
+    std::fs::create_dir_all(&codex_day).expect("codex dir");
+    std::fs::write(
+        codex_day.join("rollout-1.jsonl"),
+        format!(
+            "{{\"type\":\"session_meta\",\"payload\":{{\"session_id\":\"codex-1\",\"cwd\":\"{ws_str}\"}}}}\n"
+        ),
+    )
+    .expect("codex rollout");
+    let codex_hist = dir.join("codex/history.jsonl");
+    std::fs::write(
+        &codex_hist,
+        "{\"session_id\":\"codex-1\",\"ts\":1795000000,\"text\":\"Fix auth bug\"}\n",
+    )
+    .expect("codex hist");
+    let codex = discover_codex_sessions_at(&dir.join("codex/sessions"), Some(&codex_hist), &ws, 10);
+    assert_eq!(codex.len(), 1);
+    assert_eq!(codex[0].id, "codex-1");
+    assert_eq!(codex[0].title.as_deref(), Some("Fix auth bug"));
+
+    // 2. Claude (PID file + projects jsonl + history)
+    let claude_sessions = dir.join("claude/sessions");
+    std::fs::create_dir_all(&claude_sessions).expect("claude pid dir");
+    std::fs::write(
+        claude_sessions.join("4242.json"),
+        "{\"pid\":4242,\"sessionId\":\"claude-pid-1\"}",
+    )
+    .expect("pid json");
+    assert_eq!(
+        discover_claude_pid_session_at(&claude_sessions, 4242).as_deref(),
+        Some("claude-pid-1")
+    );
+    let encoded = encode_claude_project_dir(&ws_canon);
+    let claude_proj = dir.join("claude/projects").join(encoded);
+    std::fs::create_dir_all(&claude_proj).expect("claude proj");
+    std::fs::write(
+        claude_proj.join("claude-s1.jsonl"),
+        "{\"type\":\"summary\",\"summary\":\"Refactor sidebar\"}\n",
+    )
+    .expect("claude jsonl");
+    let claude = discover_claude_sessions_at(&dir.join("claude/projects"), None, &ws, 10);
+    assert_eq!(claude.len(), 1);
+    assert_eq!(claude[0].id, "claude-s1");
+    assert_eq!(claude[0].title.as_deref(), Some("Refactor sidebar"));
+
+    // 3. Antigravity (agy)
+    let agy_db = dir.join("agy/conversation_summaries.db");
+    std::fs::create_dir_all(agy_db.parent().expect("parent")).expect("agy dir");
+    {
+        let conn = Connection::open(&agy_db).expect("open agy");
+        conn.execute_batch(
+            "CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                preview TEXT NOT NULL,
+                last_modified_time TEXT NOT NULL,
+                workspace_uris TEXT NOT NULL,
+                parent_conversation_id TEXT NOT NULL
+            );",
+        )
+        .expect("ddl");
+        let uri_json = serde_json::to_string(&vec![format!("file://{ws_str}")]).expect("json");
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES ('agy-1', 'Plan migration', '', '2026-11-28 10:00:00+00:00', ?1, '')",
+            params![uri_json],
+        )
+        .expect("agy row");
+    }
+    let agy = discover_agy_sessions_at(&agy_db, None, &ws, 10);
+    assert_eq!(agy.len(), 1);
+    assert_eq!(agy[0].id, "agy-1");
+    assert_eq!(agy[0].title.as_deref(), Some("Plan migration"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossing_panes() {
+    let pane_a = PaneId::alloc();
+    let pane_b = PaneId::alloc();
+    let sessions = vec![
+        AgentSessionSummary {
+            id: "ses_alpha".into(),
+            title: Some("Alpha task".into()),
+            updated_at_ms: 1000,
+            viewed_at_ms: Some(1500),
+        },
+        AgentSessionSummary {
+            id: "ses_beta".into(),
+            title: Some("Beta review".into()),
+            updated_at_ms: 2000,
+            viewed_at_ms: Some(2500),
+        },
+    ];
+    let mut last_ts = 0;
+
+    // 1. 首次启动带 argv `opencode -s ses_alpha` 锚定到 pane_a，并标记 argv 已消费。
+    let panes = vec![PaneProbeInput {
+        pane_id: pane_a,
+        kind: AgentKind::OpenCode,
+        pid: Some(101),
+        argv: vec!["opencode".into(), "-s".into(), "ses_alpha".into()],
+        osc_title: None,
+        is_focused: true,
+        is_working: false,
+        current_session_id: None,
+        current_title: None,
+        consumed_argv_session: None,
+    }];
+    let updates = match_workspace_sessions(&panes, &sessions, &HashMap::new(), &mut last_ts);
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].session_id, "ses_alpha");
+    assert_eq!(
+        updates[0].mark_argv_consumed,
+        Some((101, "ses_alpha".to_string()))
+    );
+
+    // 2. 用户在同一个 opencode 进程内切到 Beta review（OSC 标题变化），
+    //    尽管进程 argv 仍是 `-s ses_alpha`，必须跟随改绑为 `ses_beta` 而非被旧 argv 拉回！
+    let panes_switched = vec![
+        PaneProbeInput {
+            pane_id: pane_a,
+            kind: AgentKind::OpenCode,
+            pid: Some(101),
+            argv: vec!["opencode".into(), "-s".into(), "ses_alpha".into()],
+            osc_title: Some("OC | Beta review".into()),
+            is_focused: true,
+            is_working: false,
+            current_session_id: Some("ses_alpha".into()),
+            current_title: Some("Alpha task".into()),
+            consumed_argv_session: Some((101, "ses_alpha".into())),
+        },
+        // 同工作区第二个窗格运行 Alpha task，双方互不串号。
+        PaneProbeInput {
+            pane_id: pane_b,
+            kind: AgentKind::OpenCode,
+            pid: Some(202),
+            argv: vec!["opencode".into()],
+            osc_title: Some("OC | Alpha task".into()),
+            is_focused: false,
+            is_working: false,
+            current_session_id: None,
+            current_title: None,
+            consumed_argv_session: None,
+        },
+    ];
+    let updates2 =
+        match_workspace_sessions(&panes_switched, &sessions, &HashMap::new(), &mut last_ts);
+    assert_eq!(updates2.len(), 2);
+    assert!(
+        updates2
+            .iter()
+            .any(|u| u.pane_id == pane_a && u.session_id == "ses_beta")
+    );
+    assert!(
+        updates2
+            .iter()
+            .any(|u| u.pane_id == pane_b && u.session_id == "ses_alpha")
+    );
+}
+
+#[test]
+fn matcher_does_not_blindly_bind_old_history_on_cold_start_and_tracks_new_activity() {
+    let pane = PaneId::alloc();
+    let old_sessions = vec![AgentSessionSummary {
+        id: "old-1".into(),
+        title: Some("Yesterday".into()),
+        updated_at_ms: 1000,
+        viewed_at_ms: None,
+    }];
+    let mut last_ts = 0;
+
+    // 1. 冷启动空白 Codex（无 argv / 无 OSC 标题）：只记录基线 1000，不盲绑昨天旧会话。
+    let panes = vec![PaneProbeInput {
+        pane_id: pane,
+        kind: AgentKind::Codex,
+        pid: Some(300),
+        argv: vec!["codex".into()],
+        osc_title: None,
+        is_focused: true,
+        is_working: false,
+        current_session_id: None,
+        current_title: None,
+        consumed_argv_session: None,
+    }];
+    assert!(
+        match_workspace_sessions(&panes, &old_sessions, &HashMap::new(), &mut last_ts).is_empty()
+    );
+    assert_eq!(last_ts, 1000);
+
+    // 2. 用户发消息产生新会话（ts=2000 > 1000）：立即绑定到新会话。
+    let next_sessions = vec![
+        AgentSessionSummary {
+            id: "new-2".into(),
+            title: Some("Today task".into()),
+            updated_at_ms: 2000,
+            viewed_at_ms: None,
+        },
+        old_sessions[0].clone(),
+    ];
+    let updates = match_workspace_sessions(&panes, &next_sessions, &HashMap::new(), &mut last_ts);
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].session_id, "new-2");
+    assert_eq!(last_ts, 2000);
+}
