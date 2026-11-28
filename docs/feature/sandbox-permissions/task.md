@@ -1,6 +1,6 @@
 # Agent 沙箱与权限模式执行任务
 
-状态：A/B/C 三批、D 批补充功能与 `review.md` P0–P3 审查修复已实现，并已合入 `dev`（合并提交 `9e9d0ae6`）；远程 Linux/Windows 实测与人工 TUI 验收已收口至 `/Users/yonah/projects/agent/lx-tui/docs/undo/sandbox-permissions.md`。
+状态：A/B/C 三批、D 批补充功能与 `review.md` 第二部分修复已合入 `dev`（`9e9d0ae6`）；Windows 进程级沙箱与 `review.md` 第一部分（`feature/windows-sandbox` P0–P3）在工作区完成并推进修复验收；远程 Linux `bwrap` 实测与人工 TUI 验收收口至 `/Users/yonah/projects/agent/lx-tui/docs/undo/sandbox-permissions.md`。
 
 - A 批：配置模型、macOS seatbelt、Linux bwrap 参数、进程接入、文件工具闸门、显式提权审批、on-failure 重试、`/permission`、DB v31、提示词、设置页/API。
 - B 批：完整 `additional_permissions` 档案（read/write/deny/glob）、seatbelt/bwrap 投影、文件工具条目解析器。
@@ -169,4 +169,15 @@ cargo clippy --all-targets -- -D warnings
 - [x] **P1 修复**：`bwrap` 传真实 `workdir`（P1-1）、写根/carveout/符号链接/嵌套 `deny`/防 `/tmp/.git` 残留（P1-2）、`is_banned_prefix` basename+大小写防绕过（P1-3）、`sandbox_gate` 逻辑+解析双重判定（P1-4）、`maybe_retry_on_denial` 限 `exec_command`（P1-5）、`lx exec` 强制 `never`/裁剪/加载规则及 Windows 免弹窗（P1-6）、审批 `Ctrl+C` 与粘贴拦截（P1-7）、`/rewind` 回滚 `sandbox_mode` 与规则（P1-8；独立 `LatestKind::PermissionSwitch` 转 undo）、`fork` 按 `before` 推导 `sandbox_mode`（P1-9）、`PersistSandboxMode` 多窗格同步与错误处理+入口切站重置（P1-10）、`db/sandbox.rs` JSON 数组编码（P1-11）、上下文 `kept.is_empty()` 与动态切换/skill 预算（P1-12）、设置 API 损坏回落/500/`user_root`（P1-13）、窄窗格顶栏防撞 `[>_]`（P1-14）。
 - [x] **P2 修复**：`denial.rs` 去除 `cfg(target_os)`（P2-1）、`append_allow_rule` 补前导换行（P2-2）、`save_sandbox` 先归一化后校验（P2-3）、Seatbelt `deny_globs` 祖先/写根/目录 glob 修复（P2-4）、`sweep_orphans` 二轮全检（P2-5）、审批队列 `+N pending` 与窄宽 `[Subagent]`/`[role]` 保留（P2-6）、`Permission switched xN` 折叠收敛（P2-7）、`SandboxChanged` 刷新 `/permission` + `#view-sandbox` 滚动与 `reason` 展示（P2-8）、`fork_completed_history_window_to_child` 去无效切档复制（P2-9）、`Lx::agent_state()` 待审批 `Blocked` 状态（P2-10）。
 - [x] **P3 修复**：`LX_SYSTEM_PROMPT` 压回 12 KiB / 修文档与 `<truncated>` / 空串与摘要回显（P3-1）、收口文案到 `ui/text/sandbox.rs` / 清死常量 / 修单测名与 HTML 反引号（P3-2）、登记超行文件并保持增量受控（P3-3）、同步 `design.md`/`task.md`/`verification.md`/`html-assets.md` 与 `docs/undo/sandbox-permissions.md`（P3-4）。
-- [ ] **远程 Linux / Windows 实机验证（延后）**：已按决策暂缓执行，具体步骤与环境前提见 `/Users/yonah/projects/agent/lx-tui/docs/undo/sandbox-permissions.md`。
+- [x] **Windows 实机验证（`feature/windows-sandbox`）**：Windows 11（`192.168.0.224`）全套 12 组沙箱/进程/规则/配置/DB 测试 **152/152 通过**，无 `HOME` 启动、离线 `curl` 与 `POST /api/sandbox/open-rules` E2E 复验通过。
+- [ ] **远程 Linux 实机验证（延后）**：已按决策暂缓执行，具体步骤与环境前提见 `/Users/yonah/projects/agent/lx-tui/docs/undo/sandbox-permissions.md`。
+
+## 21. Windows 进程级沙箱与 Review 修复（`feature/windows-sandbox`）
+
+- [x] **核心实现**：`src/platform/sandbox/windows/{mod,spec,env,sid,token,acl,process}.rs` 实现早停拦截 `__windows-sandbox`、非提权受限令牌、`win_caps.json` 持久化能力 SID + 一次性 SID 混合生命周期、NTFS DACL 守护与原子 Job Object（管道 + 包装器直管 ConPTY）。
+- [x] **跨平台集成**：`SandboxSupport::RestrictedToken`、`/api/sandbox` 能力说明、`denial.rs` Windows 拒绝词与启动器错误排除、Windows `%TEMP%` 写根、`\\?\` 剥离与大小写/反斜杠规范化。
+- [x] **P0 修复**：`db::database_dir` 复用 `platform::home_dir()` + `is_available()` 校验（P0-1）；`--spec-file` 迁至受保护 `<user_data_root>/sandbox/specs/` 私有随机文件并防重解析点与父进程清理（P0-2）；`ephemeral_read_only_paths` 命中写根改用一次性 SID、增加 `SandboxStopSignal` 优雅停止/`CTRL_C_EVENT` 屏蔽与缺失占位锁协调（P0-3）；Win32 重解析点检查与 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄版 ACL 操作（P0-4）；`path_identity_key` 统一 `/` 与 `\`（P0-5）。
+- [x] **P1 修复**：Job Object 加 `JOBOBJECT_BASIC_UI_RESTRICTIONS`（P1-1）；`is_temp_auto_git` 规范化 8.3 `%TEMP%` 与 `roots` 隔离 POSIX `TMPDIR`（P1-2）；`create_missing_placeholder` 检查 `is_dir` 与 `protected_paths` 核对有效权限及忽略大小写去重（P1-3）；`acl.rs` `NULL DACL` 守卫、`allow_null_device` 仅限持久化 SID 且校验 `world_sid`、`revoke_sid_aces` 继承原 `AclRevision`（P1-4）；`win_caps.json` 文件锁/重试原子重命名与真实 SID 碰撞排异（P1-5）；`ProcThreadAttrList` 内存对齐/可变借用、句柄白名单、`CREATE_NO_WINDOW` 与 `lpApplicationName`（P1-6）；跨平台命令分词允许 Windows 路径 `\`（P1-7）；`reveal.rs` 打开目录支持 `explorer` 退出码 `0|1`（P1-8）。
+- [x] **P2 修复**：移除 `permissions.rs` 4 处 `cfg!(windows)` 下沉至 `platform/sandbox/glob.rs`（P2-1）；跨平台 `baseline` 判定与 `process_failure` 映射 `"sandbox_unavailable"` 及审批前预判 `deny`（P2-2）；`env.rs` 清空 `GIT_PAGER`/`PAGER`、`NO_PROXY` 与 `vars_os()`/`\0`/多行 `cmd.exe` 防护（P2-3）；`resolve_wrapper_exe` 测试期不回退 `libtest`（P2-4）；ConPTY 包装器直管 `CreatePseudoConsole` + 诊断输出与正向读写测试（P2-5）；`prompt.rs` `<sandbox>` 标注 `restricted-token` 限制与跨平台 `LX_BACKGROUND_NOTE`（P2-6）；清理过期 `FileToolsOnly` 文案并补全 Web i18n（P2-7）。
+- [x] **P3 修复**：`FILE_SHARE_DELETE` / 完整允许位校验 / `WRITE_DENY_MASK` / SID 4 字节对齐（P3-1）；`strip_verbatim_prefix` 大小写、`path_key`、`normalize_roots` 与 `sandbox_gate` ADS 防护（P3-2）；`eprintln!` 豁免注释与 `build_request` `\0`/ephemeral 兜底（P3-3）；文档全面同步（P3-4）。
+- [x] **回归复测**：macOS `cargo fmt` / `cargo clippy` / 受影响单测与集成测试全绿 + 远程 Windows 11（`192.168.0.224`）152/152 单测/集成测试与 E2E 复验通过，并更新 `verification.md`。

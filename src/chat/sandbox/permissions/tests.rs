@@ -15,7 +15,9 @@ fn temp_dir(label: &str) -> PathBuf {
             .unwrap_or_default()
     ));
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    std::fs::canonicalize(&dir).expect("canonical temp dir")
+    crate::platform::sandbox::roots::normalize_path(
+        &std::fs::canonicalize(&dir).expect("canonical temp dir"),
+    )
 }
 
 #[test]
@@ -92,9 +94,18 @@ fn glob_deny_matches_without_crossing_separators() {
         .expect("request");
     assert_eq!(policy.deny_globs().len(), 1);
     let matcher = compile_glob(&policy.deny_globs()[0]).expect("matcher");
-    assert!(matcher.is_match(cwd.join("a.log")));
-    assert!(matcher.is_match(cwd.join("nested/a.log")));
-    assert!(!matcher.is_match(cwd.join("a.log.txt")));
+    let check_match = |p: PathBuf| {
+        if cfg!(windows) {
+            matcher.is_match(crate::platform::sandbox::glob::normalize_glob_pattern(
+                &p.to_string_lossy(),
+            ))
+        } else {
+            matcher.is_match(p)
+        }
+    };
+    assert!(check_match(cwd.join("a.log")));
+    assert!(check_match(cwd.join("nested/a.log")));
+    assert!(!check_match(cwd.join("a.log.txt")));
     let _ = std::fs::remove_dir_all(cwd);
 }
 
@@ -103,12 +114,22 @@ fn entries_require_absolute_paths_and_reject_home_and_control() {
     for raw in ["relative", "~/x", "/tmp/a\nb", ""] {
         assert!(parse_entry(raw).is_err(), "entry {raw:?}");
     }
+    let abs_glob = if cfg!(windows) {
+        r"C:\tmp\**\*.md"
+    } else {
+        "/tmp/**/*.md"
+    };
+    let abs_path = if cfg!(windows) {
+        r"C:\tmp\notes.md"
+    } else {
+        "/tmp/notes.md"
+    };
     assert!(matches!(
-        parse_entry("/tmp/**/*.md").expect("glob"),
+        parse_entry(abs_glob).expect("glob"),
         FileSystemPath::Glob(_)
     ));
     assert!(matches!(
-        parse_entry("/tmp/notes.md").expect("path"),
+        parse_entry(abs_path).expect("path"),
         FileSystemPath::Path(_)
     ));
 }
@@ -250,4 +271,31 @@ fn symlink_ancestor_aliases_match_canonical_writable_roots_and_deny_globs() {
         FileSystemAccessMode::Write
     );
     let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn write_override_on_protected_path_removes_it_from_protected_paths() {
+    let cwd = temp_dir("override-protected");
+    let sealed = cwd.join("sealed");
+    std::fs::create_dir_all(&sealed).expect("sealed");
+    let policy = FileSystemPolicy::baseline(SandboxMode::WorkspaceWrite, &cwd, &[])
+        .with_request(&FileSystemRequest {
+            read: vec![sealed.display().to_string()],
+            ..FileSystemRequest::default()
+        })
+        .expect("read carveout")
+        .with_request(&FileSystemRequest {
+            write: vec![sealed.display().to_string()],
+            ..FileSystemRequest::default()
+        })
+        .expect("write override");
+    assert_eq!(policy.access_for(&sealed), FileSystemAccessMode::Write);
+    assert!(
+        !policy
+            .protected_paths()
+            .iter()
+            .any(|p| crate::platform::sandbox::roots::paths_equal(p, &sealed)),
+        "被 Write 覆盖的目录不得继续留在 protected_paths 中"
+    );
+    let _ = std::fs::remove_dir_all(cwd);
 }

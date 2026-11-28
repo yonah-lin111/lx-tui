@@ -117,52 +117,122 @@ pub fn sbpl_regex_literal(regex: &str) -> String {
     regex.replace('"', "\\\"")
 }
 
+/// 编译 git 风格 glob（`literal_separator(true)`：`*` 不跨目录；Windows 下大小写不敏感且不以 `\` 为转义符）。
+pub fn compile_glob(pattern: &str) -> Result<GlobMatcher, String> {
+    let normalized = normalize_glob_pattern(pattern);
+    GlobBuilder::new(&normalized)
+        .literal_separator(true)
+        .backslash_escape(!cfg!(windows))
+        .case_insensitive(cfg!(windows))
+        .build()
+        .map(|glob| glob.compile_matcher())
+        .map_err(|error| error.to_string())
+}
+
+/// 路径是否匹配已编译的 glob（Windows 下先剥离 `\\?\` 并统一 `/` 后匹配）。
+pub fn glob_matches_path(matcher: &GlobMatcher, path: &Path) -> bool {
+    if cfg!(windows) {
+        let normalized =
+            normalize_glob_pattern(&super::roots::normalize_path(path).to_string_lossy());
+        matcher.is_match(normalized)
+    } else {
+        matcher.is_match(path)
+    }
+}
+
+/// glob 第一个元字符之前的静态前缀长度（字节，用于具体度排序）。
+pub fn static_prefix_len(pattern: &str) -> usize {
+    pattern
+        .char_indices()
+        .find_map(|(index, ch)| {
+            let is_meta =
+                matches!(ch, '*' | '?' | '[' | ']' | '{' | '}') || (!cfg!(windows) && ch == '\\');
+            is_meta.then_some(index)
+        })
+        .unwrap_or(pattern.len())
+}
+
+/// 规范化 glob 模式：去除 `\\?\` 逐字前缀，Windows 下把 `\` 统一为 `/` 避免误当转义符。
+pub fn normalize_glob_pattern(pattern: &str) -> String {
+    let stripped = if let Some(rest) = pattern.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = pattern.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        pattern.to_string()
+    };
+    if cfg!(windows) {
+        stripped.replace('\\', "/")
+    } else {
+        stripped
+    }
+}
+
 /// glob 第一个元字符之前的静态目录（扫描起点）；根目录或空前缀返回 None。
 pub fn scan_root(pattern: &str) -> Option<PathBuf> {
-    let first = pattern.char_indices().find_map(|(index, ch)| {
-        matches!(ch, '*' | '?' | '[' | ']' | '{' | '}' | '\\').then_some(index)
+    let normalized = normalize_glob_pattern(pattern);
+    let first = normalized.char_indices().find_map(|(index, ch)| {
+        let is_meta =
+            matches!(ch, '*' | '?' | '[' | ']' | '{' | '}') || (!cfg!(windows) && ch == '\\');
+        is_meta.then_some(index)
     });
     let prefix = match first {
-        Some(index) => &pattern[..index],
-        None => pattern,
+        Some(index) => &normalized[..index],
+        None => normalized.as_str(),
     };
     let root = if prefix.ends_with('/') {
         prefix.trim_end_matches('/')
     } else {
         prefix.rsplit_once('/').map(|(root, _)| root).unwrap_or("")
     };
-    if root.is_empty() || root == "/" {
+    // 拒绝空前缀、Unix 根目录 `/` 及 Windows 盘根 `C:`。
+    let is_windows_drive_root =
+        root.len() == 2 && root.as_bytes()[0].is_ascii_alphabetic() && root.as_bytes()[1] == b':';
+    if root.is_empty() || root == "/" || is_windows_drive_root {
         return None;
     }
-    Some(PathBuf::from(root))
+    #[cfg(windows)]
+    let root_path = PathBuf::from(root.replace('/', "\\"));
+    #[cfg(not(windows))]
+    let root_path = PathBuf::from(root);
+    Some(root_path)
 }
 
 /// 把 glob 静态目录前缀规范化（支持存在目录或最近存在祖先）。
 ///
 /// 无变化、全局根 glob 或静态目录含 `..` 时返回 None。
 pub fn canonical_glob_alias(pattern: &str) -> Option<String> {
-    let first = pattern.char_indices().find_map(|(index, ch)| {
-        matches!(ch, '*' | '?' | '[' | ']' | '{' | '}' | '\\').then_some(index)
+    let normalized = normalize_glob_pattern(pattern);
+    let first = normalized.char_indices().find_map(|(index, ch)| {
+        let is_meta =
+            matches!(ch, '*' | '?' | '[' | ']' | '{' | '}') || (!cfg!(windows) && ch == '\\');
+        is_meta.then_some(index)
     });
     let static_part = match first {
-        Some(index) => &pattern[..index],
-        None => pattern,
+        Some(index) => &normalized[..index],
+        None => normalized.as_str(),
     };
     let slash_idx = static_part.rfind('/')?;
     if slash_idx == 0 {
         return None;
     }
-    let static_dir = Path::new(&pattern[..slash_idx]);
-    let tail = &pattern[slash_idx..];
-    let canonical_dir = super::roots::resolve_write_target(static_dir)
-        .or_else(|| super::roots::canonical_parent_or_ancestor(static_dir))?;
-    if canonical_dir == static_dir {
+    let static_dir_str = &normalized[..slash_idx];
+    #[cfg(windows)]
+    let static_dir_path = PathBuf::from(static_dir_str.replace('/', "\\"));
+    #[cfg(not(windows))]
+    let static_dir_path = PathBuf::from(static_dir_str);
+    let tail = &normalized[slash_idx..];
+    let canonical_dir = super::roots::resolve_write_target(&static_dir_path)
+        .or_else(|| super::roots::canonical_parent_or_ancestor(&static_dir_path))?;
+    if super::roots::paths_equal(&canonical_dir, &static_dir_path) {
         return None;
     }
-    let dir_str = canonical_dir.to_string_lossy();
+    let dir_str = normalize_glob_pattern(&canonical_dir.to_string_lossy());
     let mut escaped = String::with_capacity(dir_str.len());
     for ch in dir_str.chars() {
-        if matches!(ch, '*' | '?' | '[' | ']' | '{' | '}' | '\\') {
+        let needs_escape =
+            matches!(ch, '*' | '?' | '[' | ']' | '{' | '}') || (!cfg!(windows) && ch == '\\');
+        if needs_escape {
             escaped.push('\\');
         }
         escaped.push(ch);
@@ -205,14 +275,9 @@ pub fn scan_matches(
                 )));
             }
         }
-        let matcher = GlobBuilder::new(pattern)
-            .literal_separator(true)
-            .backslash_escape(true)
-            .build()
-            .map(|glob| glob.compile_matcher())
-            .map_err(|error| {
-                SandboxError::Invalid(format!("invalid deny glob '{pattern}': {error}"))
-            })?;
+        let matcher = compile_glob(pattern).map_err(|error| {
+            SandboxError::Invalid(format!("invalid deny glob '{pattern}': {error}"))
+        })?;
         by_root
             .entry(root)
             .or_default()
@@ -264,17 +329,18 @@ fn walk(
         let path = entry.path();
         let matched = patterns
             .iter()
-            .any(|(_, matcher)| matcher.is_match(path.as_path()));
+            .any(|(_, matcher)| glob_matches_path(matcher, path.as_path()));
         if matched {
             if matches.len() >= MAX_GLOB_MATCHES {
                 return Err(SandboxError::Invalid(format!(
                     "deny glob expansion matched more than {MAX_GLOB_MATCHES} paths"
                 )));
             }
-            if let Ok(target) = std::fs::canonicalize(&path)
-                && target != path
-            {
-                matches.insert(target);
+            if let Ok(target) = std::fs::canonicalize(&path) {
+                let target = super::roots::normalize_path(&target);
+                if target != path {
+                    matches.insert(target);
+                }
             }
             matches.insert(path.clone());
         }

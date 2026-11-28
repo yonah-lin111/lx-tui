@@ -11,11 +11,24 @@ use std::path::{Component, Path, PathBuf};
 pub fn writable_roots(cwd: &Path, extra: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     push_unique(&mut roots, canonical_or_absolute(cwd));
+    #[cfg(unix)]
     if let Some(tmp) = std::env::var_os("TMPDIR").filter(|value| !value.is_empty()) {
         push_unique(&mut roots, canonical_or_absolute(Path::new(&tmp)));
     }
     #[cfg(unix)]
     push_unique(&mut roots, canonical_or_absolute(Path::new("/tmp")));
+    #[cfg(windows)]
+    {
+        push_unique(&mut roots, canonical_or_absolute(&std::env::temp_dir()));
+        for key in ["TEMP", "TMP"] {
+            if let Some(val) = std::env::var_os(key).filter(|value| !value.is_empty()) {
+                let p = PathBuf::from(val);
+                if p.is_absolute() {
+                    push_unique(&mut roots, canonical_or_absolute(&p));
+                }
+            }
+        }
+    }
     for root in extra {
         let absolute = canonical_or_absolute(root);
         if !absolute.exists() {
@@ -57,23 +70,27 @@ pub fn protected_paths(roots: &[PathBuf]) -> Vec<PathBuf> {
 ///
 /// 剩余组件含 `..` 时返回 None（禁止逃逸），调用方按拒绝处理。
 pub fn resolve_write_target(path: &Path) -> Option<PathBuf> {
-    if path
+    // 必须先去 `\\?\` 逐字前缀，否则 Windows std::path 会把 `..` 当普通分量放过。
+    let normalized = normalize_path(path);
+    if normalized
         .components()
         .any(|part| matches!(part, Component::ParentDir))
     {
         return None;
     }
-    if path.exists() {
-        return std::fs::canonicalize(path).ok();
+    if normalized.exists() {
+        return std::fs::canonicalize(&normalized)
+            .ok()
+            .map(|p| normalize_path(&p));
     }
     let mut remaining = Vec::new();
-    let mut cursor = path;
+    let mut cursor: &Path = &normalized;
     loop {
         let parent = cursor.parent()?;
         let name = cursor.file_name()?;
         remaining.push(name.to_os_string());
         if parent.exists() {
-            let mut resolved = std::fs::canonicalize(parent).ok()?;
+            let mut resolved = normalize_path(&std::fs::canonicalize(parent).ok()?);
             for component in remaining.iter().rev() {
                 let as_path = Path::new(component);
                 if as_path
@@ -94,21 +111,69 @@ pub fn resolve_write_target(path: &Path) -> Option<PathBuf> {
 ///
 /// 非绝对路径或含 `..` 时返回 None。
 pub fn canonical_parent_or_ancestor(path: &Path) -> Option<PathBuf> {
-    if !path.is_absolute()
-        || path
+    let normalized = normalize_path(path);
+    if !normalized.is_absolute()
+        || normalized
             .components()
             .any(|part| matches!(part, Component::ParentDir))
     {
         return None;
     }
-    let Some(parent) = path.parent() else {
-        return Some(PathBuf::from("/"));
+    let Some(parent) = normalized.parent() else {
+        return Some(normalized);
     };
-    let Some(name) = path.file_name() else {
-        return Some(PathBuf::from("/"));
+    let Some(name) = normalized.file_name() else {
+        return Some(normalized);
     };
     let resolved_parent = resolve_write_target(parent)?;
     Some(resolved_parent.join(name))
+}
+
+/// 规范化路径表示：去除 Windows `canonicalize` 产出的 `\\?\` / `\\?\UNC\` 逐字前缀。
+pub fn normalize_path(path: &Path) -> PathBuf {
+    super::windows::spec::strip_verbatim_prefix(path)
+}
+
+/// 按平台语义判断两条路径是否指向同一位置（Windows 忽略大小写与 `\\?\` 前缀）。
+pub fn paths_equal(left: &Path, right: &Path) -> bool {
+    let l = normalize_path(left);
+    let r = normalize_path(right);
+    crate::platform::path_key(&l) == crate::platform::path_key(&r)
+}
+
+/// 按组件边界判断 `path` 是否位于 `prefix` 之下（Windows 忽略大小写与 `\\?\` 前缀）。
+pub fn path_starts_with(path: &Path, prefix: &Path) -> bool {
+    let p = normalize_path(path);
+    let pre = normalize_path(prefix);
+    #[cfg(windows)]
+    {
+        let p_norm = PathBuf::from(crate::platform::path_key(&p));
+        let pre_norm = PathBuf::from(crate::platform::path_key(&pre));
+        p_norm.starts_with(&pre_norm)
+    }
+    #[cfg(not(windows))]
+    {
+        p.starts_with(&pre)
+    }
+}
+
+/// 按平台语义判断路径是否包含危险保留组件（如 Windows ADS `:` 或尾部 `.`/空格）。
+pub fn has_reserved_component(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        normalize_path(path).components().any(|part| {
+            let Component::Normal(os) = part else {
+                return false;
+            };
+            let text = os.to_string_lossy();
+            text.contains(':') || text.ends_with('.') || text.ends_with(' ')
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 /// 读取 `.git` 指针文件的 `gitdir:` 目标（相对路径以工作区根为基准）。
@@ -124,21 +189,21 @@ pub fn gitdir_target(git_file: &Path) -> Option<PathBuf> {
 
 fn canonical_or_absolute(path: &Path) -> PathBuf {
     match std::fs::canonicalize(path) {
-        Ok(path) => path,
+        Ok(path) => normalize_path(&path),
         Err(_) => {
             if path.is_absolute() {
-                path.to_path_buf()
+                normalize_path(path)
             } else {
                 std::env::current_dir()
-                    .map(|cwd| cwd.join(path))
-                    .unwrap_or_else(|_| path.to_path_buf())
+                    .map(|cwd| normalize_path(&cwd.join(path)))
+                    .unwrap_or_else(|_| normalize_path(path))
             }
         }
     }
 }
 
 fn push_unique(list: &mut Vec<PathBuf>, value: PathBuf) {
-    if !list.contains(&value) {
+    if !list.iter().any(|existing| paths_equal(existing, &value)) {
         list.push(value);
     }
 }

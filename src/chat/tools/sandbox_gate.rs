@@ -39,6 +39,9 @@ pub(crate) fn ensure_writable_resolved(
     if ctx.sandbox.mode == SandboxMode::ReadOnly {
         return Err(read_only());
     }
+    if roots::has_reserved_component(logical) || roots::has_reserved_component(resolved) {
+        return Err(outside(logical));
+    }
     let logical_entry =
         roots::canonical_parent_or_ancestor(logical).ok_or_else(|| outside(logical))?;
     ensure_path(ctx, &logical_entry)?;

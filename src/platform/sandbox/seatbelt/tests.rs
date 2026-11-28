@@ -31,7 +31,9 @@ fn profile_for(cwd: &Path, specs: &Specs) -> String {
     let spec = SandboxSpec {
         cwd,
         writable_roots: &specs.roots,
+        ephemeral_writable_roots: &[],
         read_only_paths: &specs.read_only,
+        ephemeral_read_only_paths: &[],
         deny_paths: &specs.deny,
         deny_globs: &specs.globs,
         glob_scan_max_depth: 16,
@@ -44,7 +46,9 @@ fn run(cwd: &Path, specs: &Specs, script: &str) -> std::process::ExitStatus {
     let spec = SandboxSpec {
         cwd,
         writable_roots: &specs.roots,
+        ephemeral_writable_roots: &[],
         read_only_paths: &specs.read_only,
+        ephemeral_read_only_paths: &[],
         deny_paths: &specs.deny,
         deny_globs: &specs.globs,
         glob_scan_max_depth: 16,
@@ -126,7 +130,9 @@ fn path_with_spaces_is_passed_via_dash_d() {
     let spec = SandboxSpec {
         cwd: &root,
         writable_roots: &specs.roots,
+        ephemeral_writable_roots: &[],
         read_only_paths: &[],
+        ephemeral_read_only_paths: &[],
         deny_paths: &[],
         deny_globs: &[],
         glob_scan_max_depth: 16,
@@ -152,7 +158,9 @@ fn control_characters_are_rejected() {
     let spec = SandboxSpec {
         cwd: Path::new("/"),
         writable_roots: &specs.roots,
+        ephemeral_writable_roots: &[],
         read_only_paths: &[],
+        ephemeral_read_only_paths: &[],
         deny_paths: &[],
         deny_globs: &[],
         glob_scan_max_depth: 16,

@@ -4,7 +4,7 @@
 分支：已合入 `dev`（合并提交 `9e9d0ae6`；原 `feature/sandbox-permissions` worktree 已移除）
 环境：macOS 26.2 arm64；`/usr/bin/sandbox-exec` 可用；默认 `workspace-write`、`network_access=false`、`escalation=ask`。
 
-结论：A/B/C、补充交互与多 agent 权限跟随及 `review.md` P0–P3 审查修复已全部实现，通过 macOS 全量自动化测试（6089 lib + 全部集成测试全绿）并合入 `dev`；v33 合并兜底迁移已落地。TUI 人工交互、真实 LLM 端到端、Linux `bwrap` 与 Windows 实机验证已统一转入 `/Users/yonah/projects/agent/lx-tui/docs/undo/sandbox-permissions.md` 后续跟进。
+结论：A/B/C、补充交互与多 agent 权限跟随及 `review.md` 第二部分 P0–P3 审查修复已合入 `dev`；Windows 进程级沙箱与 `review.md` 第一部分 P0–P3 修复已在 `feature/windows-sandbox` 完成并通过 macOS 与 Windows 11（152/152）双端实机复验。TUI 人工交互、真实 LLM 端到端与 Linux `bwrap` 实机验证保留在 `/Users/yonah/projects/agent/lx-tui/docs/undo/sandbox-permissions.md` 后续跟进。
 
 ## 1. 自动化检查
 
@@ -114,7 +114,7 @@
 | P-2 | `/permission` 面板与左上角 `lx-Native [<Mode>]` | TUI 输入 `/permission` 切换三档并观察左上角及对话卡片 | 初始高亮当前项；左上角同步变更为带绿/黄/红三色的 `[Read-only]`/`[Workspace]`/`[Full]`；时间线出现 `Permission switched` 卡片 | 待人工 |
 | P-3 | 设置页 Sandbox tab 与 `Open folder` | `cargo run` → 设置页修改默认模式 | 保存后 `lx` 左上角默认标签实时刷新；`Open folder` 弹出规则目录 | 待人工 |
 | P-4 | Linux 云主机 `8.138.213.110` | 已安装 setuid `bwrap 0.3.0` 并探明 `userns=0`/无 `--perms`；`bwrap.rs` 能力探测与参数修复已合入代码 | 与 macOS 同等阻断；无 bwrap/userns 时 fail-closed | 延后实测（已转 `docs/undo/sandbox-permissions.md`） |
-| P-5 | Windows | 文件工具写入工作区外；`FileToolsOnly` 跳过 `require_escalated` 弹窗 | 文件工具被闸门拒绝；进程沙箱后续实现 | 延后实测（已转 `docs/undo/sandbox-permissions.md`） |
+| P-5 | Windows (`192.168.0.224`, NT `10.0.26300.0`) | 受限令牌 + Job Object + 文件工具闸门 + 管道/包装器直管 ConPTY + 离线代理 + `/api/sandbox` + Review P0–P3 复验 | 12 组沙箱/进程/规则/配置/DB 测试 **152/152 通过**；`read-only`/`workspace-write`/`.git`/正斜杠与临时 carveout 回收/Junction 重解析点 fail-closed/`deny` fail-closed/优雅停止回收 ACE/无 `HOME` 桌面环境/离线 `curl`（exit 7）/Job Object 清理孙进程/`POST /api/sandbox/open-rules`（`ok: true`）均实测通过 | 通过（`feature/windows-sandbox`） |
 | P-6 | 子 agent 提权端到端交互 | 主 agent 派生 `executor` 触发工作区外写命令 | 审批面板显示子 agent 来源；批准后子 agent 继续完成 | 单测通过；端到端待人工 |
 
 ## 7.5 Review 修复回归覆盖（`review.md` P0–P3）

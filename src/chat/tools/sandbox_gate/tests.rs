@@ -17,7 +17,9 @@ fn temp_dir(label: &str) -> PathBuf {
             .unwrap_or_default()
     ));
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    std::fs::canonicalize(&dir).expect("canonical temp dir")
+    crate::platform::sandbox::roots::normalize_path(
+        &std::fs::canonicalize(&dir).expect("canonical temp dir"),
+    )
 }
 
 fn ctx(dir: &Path, mode: SandboxMode) -> ToolContext {
@@ -101,7 +103,11 @@ fn write_tool_respects_read_only_mode() {
     let dir = temp_dir("write-tool");
     let ctx = ctx(&dir, SandboxMode::ReadOnly);
     let target = dir.join("blocked.txt");
-    let arguments = format!(r#"{{"path":"{}","content":"x"}}"#, target.display());
+    let arguments = serde_json::json!({
+        "path": target,
+        "content": "x",
+    })
+    .to_string();
     let result = crate::chat::tools::execute(&ctx, "write", &arguments);
     match result {
         ToolExecutionResult::Failed { code, .. } => {
@@ -159,7 +165,11 @@ fn write_tool_allows_a_new_file_inside_the_workspace() {
     let ctx = ctx(&dir, SandboxMode::WorkspaceWrite);
     let target = dir.join("notes").join("new.txt");
     std::fs::create_dir_all(dir.join("notes")).expect("parent");
-    let arguments = format!(r#"{{"path":"{}","content":"x"}}"#, target.display());
+    let arguments = serde_json::json!({
+        "path": target,
+        "content": "x",
+    })
+    .to_string();
     let result = crate::chat::tools::execute(&ctx, "write", &arguments);
     assert!(
         matches!(result, ToolExecutionResult::Write { .. }),

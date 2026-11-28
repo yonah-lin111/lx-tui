@@ -253,12 +253,26 @@ fn empty_sandbox_permissions_string_is_rejected() {
 
 #[test]
 fn additional_permissions_accept_network_and_absolute_write_roots() {
-    let request = parse_exec_request(
-        r#"{"cmd":"make","sandbox_permissions":"with_additional_permissions",
-            "justification":"write build output",
-            "additional_permissions":{"network":{"enabled":true},"file_system":{"write":["/tmp/out"],"read":["/tmp/src"],"deny":["/tmp/**/*.env"]}}}"#,
-    )
-    .expect("valid");
+    let (write_path, read_path, deny_glob) = if cfg!(windows) {
+        (r"C:\tmp\out", r"C:\tmp\src", r"C:\tmp\**\*.env")
+    } else {
+        ("/tmp/out", "/tmp/src", "/tmp/**/*.env")
+    };
+    let payload = serde_json::json!({
+        "cmd": "make",
+        "sandbox_permissions": "with_additional_permissions",
+        "justification": "write build output",
+        "additional_permissions": {
+            "network": { "enabled": true },
+            "file_system": {
+                "write": [write_path],
+                "read": [read_path],
+                "deny": [deny_glob],
+            }
+        }
+    })
+    .to_string();
+    let request = parse_exec_request(&payload).expect("valid");
     let additional = request
         .escalation
         .expect("escalation")
@@ -266,9 +280,9 @@ fn additional_permissions_accept_network_and_absolute_write_roots() {
         .expect("additional");
     assert_eq!(additional.network, Some(true));
     let file_system = additional.file_system.expect("file system");
-    assert_eq!(file_system.write, vec!["/tmp/out".to_string()]);
-    assert_eq!(file_system.read, vec!["/tmp/src".to_string()]);
-    assert_eq!(file_system.deny, vec!["/tmp/**/*.env".to_string()]);
+    assert_eq!(file_system.write, vec![write_path.to_string()]);
+    assert_eq!(file_system.read, vec![read_path.to_string()]);
+    assert_eq!(file_system.deny, vec![deny_glob.to_string()]);
 
     for bad in [
         r#"{"file_system":{"write":["relative"]}}"#,

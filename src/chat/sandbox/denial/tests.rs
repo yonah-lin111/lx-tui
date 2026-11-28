@@ -93,6 +93,7 @@ fn bwrap_launcher_and_namespace_errors_are_not_classified_as_denials() {
         "bwrap: setting up uid map: Permission denied",
         "No permissions to create a new namespace, likely because the kernel does not allow non-privileged user namespaces",
         "Creating new namespace failed, likely because the kernel does not support user namespaces",
+        "lx-windows-sandbox: CreateRestrictedToken failed: Access is denied",
     ] {
         assert!(
             !is_likely_sandbox_denied(
@@ -100,6 +101,24 @@ fn bwrap_launcher_and_namespace_errors_are_not_classified_as_denials() {
                 true
             ),
             "启动器失败绝不可触发无沙箱重试: {output}"
+        );
+    }
+}
+
+#[test]
+fn windows_access_denied_messages_are_detected_as_denials() {
+    for output in [
+        "Access is denied.",
+        "ERROR_ACCESS_DENIED (0x80070005)",
+        "Set-Content : Access to the path 'C:\\Users\\Lenovo\\x.txt' is denied.\nCategoryInfo: PermissionDenied, UnauthorizedAccessException",
+        "拒绝访问。",
+    ] {
+        assert!(
+            is_likely_sandbox_denied(
+                &result(ProcessState::Exited { code: Some(1) }, output),
+                true
+            ),
+            "Windows 拒绝访问文案应识别为沙箱拒绝: {output}"
         );
     }
 }

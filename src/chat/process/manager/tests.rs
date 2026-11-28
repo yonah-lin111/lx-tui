@@ -48,12 +48,16 @@ fn manager(dir: &TempDir) -> Arc<ProcessManager> {
     ))
 }
 
-/// 命令行参数（默认 shell = /bin/sh，保证测试可移植到 POSIX 环境）。
+/// 命令行参数（Unix 用 `/bin/sh`，Windows 走默认 shell `cmd.exe`）。
 fn exec(cmd: &str, yield_ms: u64) -> ExecArgs {
     ExecArgs {
         cmd: cmd.to_string(),
         workdir: None,
-        shell: Some("/bin/sh".to_string()),
+        shell: if cfg!(windows) {
+            None
+        } else {
+            Some("/bin/sh".to_string())
+        },
         login: false,
         tty: false,
         yield_time_ms: yield_ms,
@@ -120,7 +124,9 @@ async fn exec_observed_wraps_commands_in_seatbelt() {
     let spec = crate::platform::sandbox::SandboxSpec {
         cwd: &root,
         writable_roots: std::slice::from_ref(&root),
+        ephemeral_writable_roots: &[],
         read_only_paths: &[],
+        ephemeral_read_only_paths: &[],
         deny_paths: &[],
         deny_globs: &[],
         glob_scan_max_depth: 16,
@@ -159,7 +165,9 @@ async fn pty_commands_are_also_sandboxed() {
     let spec = crate::platform::sandbox::SandboxSpec {
         cwd: &root,
         writable_roots: std::slice::from_ref(&root),
+        ephemeral_writable_roots: &[],
         read_only_paths: &[],
+        ephemeral_read_only_paths: &[],
         deny_paths: &[],
         deny_globs: &[],
         glob_scan_max_depth: 16,
@@ -770,21 +778,25 @@ async fn exec_observed_with_sandbox_uses_resolved_workdir_and_cleans_synthetic_g
         return;
     }
     let dir = TempDir::new("sandbox-workdir");
-    let root = std::fs::canonicalize(&dir.path).expect("canonical root");
+    let root = crate::platform::sandbox::roots::normalize_path(
+        &std::fs::canonicalize(&dir.path).expect("canonical root"),
+    );
     let sub = root.join("sub");
     std::fs::create_dir_all(&sub).expect("sub");
     let missing_git = root.join(".git");
     let spec = crate::platform::sandbox::SandboxSpec {
         cwd: &root,
         writable_roots: std::slice::from_ref(&root),
+        ephemeral_writable_roots: &[],
         read_only_paths: std::slice::from_ref(&missing_git),
+        ephemeral_read_only_paths: &[],
         deny_paths: &[],
         deny_globs: &[],
         glob_scan_max_depth: 16,
         network_access: false,
     };
     let manager = manager(&dir);
-    let mut args = exec("pwd", 5_000);
+    let mut args = exec(if cfg!(windows) { "cd" } else { "pwd" }, 5_000);
     args.workdir = Some("sub".to_string());
     let result = manager
         .exec_observed(args, &root, "call-sandbox-workdir", Some(&spec), &|_| {})
@@ -792,13 +804,142 @@ async fn exec_observed_with_sandbox_uses_resolved_workdir_and_cleans_synthetic_g
         .expect("exec");
     assert_eq!(result.exit_code, Some(0));
     assert!(
-        result.output.trim().ends_with("sub"),
+        result.output.trim().to_ascii_lowercase().ends_with("sub"),
         "沙箱内工作目录必须切换到 workdir=sub: {:?}",
         result.output
     );
-    assert!(result.cwd.ends_with("sub"));
+    assert!(result.cwd.to_ascii_lowercase().ends_with("sub"));
     assert!(
         std::fs::symlink_metadata(&missing_git).is_err(),
         "进程退出后工作区不得残留 0 字节 .git 占位文件"
+    );
+}
+
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn exec_observed_wraps_commands_in_windows_restricted_token_pipe_and_pty() {
+    let dir = TempDir::new("win-sandbox-exec");
+    let outside_dir = TempDir::new("win-sandbox-outside");
+    let root = crate::platform::sandbox::roots::normalize_path(
+        &std::fs::canonicalize(&dir.path).expect("canonical workspace"),
+    );
+    let outside_file = crate::platform::sandbox::roots::normalize_path(
+        &std::fs::canonicalize(&outside_dir.path).expect("canonical outside"),
+    )
+    .join("escape.txt");
+
+    let spec = crate::platform::sandbox::SandboxSpec {
+        cwd: &root,
+        writable_roots: std::slice::from_ref(&root),
+        ephemeral_writable_roots: &[],
+        read_only_paths: &[],
+        ephemeral_read_only_paths: &[],
+        deny_paths: &[],
+        deny_globs: &[],
+        glob_scan_max_depth: 16,
+        network_access: false,
+    };
+    let manager = manager(&dir);
+
+    // 管道模式：工作区内可写，工作区外被拒。
+    let pipe_script = format!(
+        "echo ok > inside.txt && echo bad > \"{}\"",
+        outside_file.display()
+    );
+    let pipe_res = manager
+        .exec_observed(
+            exec(&pipe_script, 10_000),
+            &root,
+            "call-win-pipe",
+            Some(&spec),
+            &|_| {},
+        )
+        .await
+        .expect("pipe exec");
+    assert!(root.join("inside.txt").exists());
+    assert!(!outside_file.exists());
+    assert_ne!(pipe_res.exit_code, Some(0));
+
+    // ConPTY 模式：同样经包装器受限令牌隔离，且工作区内写入与输出回读均正常工作。
+    let mut pty_ok_args = exec(
+        "echo conpty-ok > conpty_inside.txt && type conpty_inside.txt",
+        10_000,
+    );
+    pty_ok_args.tty = true;
+    let pty_ok_res = manager
+        .exec_observed(pty_ok_args, &root, "call-win-pty-ok", Some(&spec), &|_| {})
+        .await
+        .expect("pty ok exec");
+    assert_eq!(
+        pty_ok_res.exit_code,
+        Some(0),
+        "ConPTY 工作区内写入应成功: {pty_ok_res:?}"
+    );
+    assert!(root.join("conpty_inside.txt").exists());
+    assert!(
+        pty_ok_res.output.contains("conpty-ok"),
+        "ConPTY 输出必须回传: {pty_ok_res:?}"
+    );
+
+    let mut pty_args = exec(
+        &format!("echo bad > \"{}\"", outside_file.display()),
+        10_000,
+    );
+    pty_args.tty = true;
+    let pty_res = manager
+        .exec_observed(pty_args, &root, "call-win-pty", Some(&spec), &|_| {})
+        .await
+        .expect("pty exec");
+    assert!(!outside_file.exists());
+    assert_ne!(pty_res.exit_code, Some(0));
+
+    // 停止运行中的沙箱进程时应通过优雅停止事件回收临时 carveout ACE。
+    let sealed = root.join("sealed");
+    std::fs::create_dir_all(&sealed).expect("mkdir sealed");
+    std::fs::write(sealed.join("data.txt"), "orig").expect("write orig");
+    let carveout_spec = crate::platform::sandbox::SandboxSpec {
+        cwd: &root,
+        writable_roots: std::slice::from_ref(&root),
+        ephemeral_writable_roots: &[],
+        read_only_paths: std::slice::from_ref(&sealed),
+        ephemeral_read_only_paths: std::slice::from_ref(&sealed),
+        deny_paths: &[],
+        deny_globs: &[],
+        glob_scan_max_depth: 16,
+        network_access: false,
+    };
+    let mut long_args = exec("ping -n 30 127.0.0.1 > NUL", 5_000);
+    long_args.timeout_ms = Some(250);
+    let timed_out = manager
+        .exec_observed(
+            long_args,
+            &root,
+            "call-win-stop-cleanup",
+            Some(&carveout_spec),
+            &|_| {},
+        )
+        .await
+        .expect("timed out exec");
+    assert_eq!(
+        timed_out.state,
+        crate::chat::process::ProcessState::TimedOut
+    );
+
+    // 超时终止后，临时 read carveout 不得锁死普通 workspace-write 对 sealed 的写入。
+    let after = manager
+        .exec_observed(
+            exec(r"echo recovered > sealed\data.txt", 10_000),
+            &root,
+            "call-win-after-stop",
+            Some(&spec),
+            &|_| {},
+        )
+        .await
+        .expect("after stop exec");
+    assert_eq!(
+        after.exit_code,
+        Some(0),
+        "优雅停止后临时 carveout ACE 必须已回收: {:?}",
+        after.output
     );
 }

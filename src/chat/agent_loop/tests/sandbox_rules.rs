@@ -292,10 +292,20 @@ async fn forbidden_rule_beats_session_exact_rule() {
 async fn deny_only_additional_permissions_skip_approval() {
     let rules = Policy::empty();
     let mut host = RecordingHost::new();
-    let call = exec_call(
-        "printf x > /tmp/deny-probe",
-        r#","sandbox_permissions":"with_additional_permissions","justification":"shrink","additional_permissions":{"file_system":{"deny":["/tmp/deny-probe"]}}"#,
+    let deny_path = if cfg!(windows) {
+        r"C:\tmp\deny-probe"
+    } else {
+        "/tmp/deny-probe"
+    };
+    let extra_json = serde_json::json!({
+        "file_system": {
+            "deny": [deny_path],
+        }
+    });
+    let extra = format!(
+        r#","sandbox_permissions":"with_additional_permissions","justification":"shrink","additional_permissions":{extra_json}"#
     );
+    let call = exec_call("printf x > /tmp/deny-probe", &extra);
     let result = decide(&mut host, plan(EscalationPolicy::Ask), &rules, &call)
         .await
         .expect("deny-only request");
@@ -304,7 +314,7 @@ async fn deny_only_additional_permissions_skip_approval() {
         SandboxOverride::Additional {
             network: None,
             file_system: Some(crate::chat::sandbox::FileSystemRequest {
-                deny: vec!["/tmp/deny-probe".into()],
+                deny: vec![deny_path.into()],
                 ..crate::chat::sandbox::FileSystemRequest::default()
             }),
         }

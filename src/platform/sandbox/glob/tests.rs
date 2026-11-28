@@ -12,7 +12,9 @@ fn temp_dir(label: &str) -> PathBuf {
             .unwrap_or_default()
     ));
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    std::fs::canonicalize(&dir).expect("canonical temp dir")
+    crate::platform::sandbox::roots::normalize_path(
+        &std::fs::canonicalize(&dir).expect("canonical temp dir"),
+    )
 }
 
 #[test]

@@ -348,7 +348,7 @@ fn answer_with_store(
     if for_session {
         match kind {
             crate::chat::sandbox::SandboxApprovalKind::Retry => {
-                if let Some(tokens) = shlex::split(&command) {
+                if let Some(tokens) = crate::platform::sandbox::shell_words(&command) {
                     if same_main_session && !pane.lx.sandbox_exact_rules.contains(&tokens) {
                         pane.lx.sandbox_exact_rules.push(tokens.clone());
                         changed = true;

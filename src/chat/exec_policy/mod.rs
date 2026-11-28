@@ -51,15 +51,13 @@ pub fn rules_dir() -> std::result::Result<PathBuf, crate::config::ConfigError> {
 ///
 /// 只做安全降级，不尝试完整 shell 解析；`Forbidden` / `Prompt` 的整串匹配仍生效。
 pub fn split_shell_segments(command: &str) -> Option<Vec<Vec<String>>> {
-    if command.chars().any(|ch| {
-        matches!(
-            ch,
-            '&' | '|' | ';' | '<' | '>' | '$' | '`' | '(' | ')' | '{' | '}' | '\n' | '\\'
-        )
-    }) {
+    if command
+        .chars()
+        .any(crate::platform::sandbox::is_unsafe_shell_metachar)
+    {
         return None;
     }
-    let tokens = shlex::split(command)?;
+    let tokens = crate::platform::sandbox::shell_words(command)?;
     if tokens.is_empty() {
         None
     } else {
@@ -109,7 +107,7 @@ fn extract_metachar_segments(command: &str) -> Vec<Vec<String>> {
     raw_segments
         .into_iter()
         .filter_map(|segment| {
-            let tokens = shlex::split(&segment)?;
+            let tokens = crate::platform::sandbox::shell_words(&segment)?;
             (!tokens.is_empty()).then_some(tokens)
         })
         .collect()
@@ -145,7 +143,7 @@ fn collect_raw_segments(input: &str, out: &mut Vec<String>) {
         }
 
         if in_double {
-            if ch == '\\' {
+            if crate::platform::sandbox::BACKSLASH_IS_SHELL_ESCAPE && ch == '\\' {
                 current.push(ch);
                 i += 1;
                 if let Some(escaped) = input[i..].chars().next() {
@@ -176,7 +174,7 @@ fn collect_raw_segments(input: &str, out: &mut Vec<String>) {
             continue;
         }
 
-        if ch == '\\' {
+        if crate::platform::sandbox::BACKSLASH_IS_SHELL_ESCAPE && ch == '\\' {
             current.push(ch);
             i += 1;
             if let Some(escaped) = input[i..].chars().next() {

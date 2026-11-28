@@ -163,8 +163,16 @@ pub struct SandboxPlan {
     pub policy: FileSystemPolicy,
     /// 可写根（由 `policy` 派生）。
     pub writable_roots: Vec<PathBuf>,
+    /// 基准可写根快照（用于识别 `additional_permissions` 临时追加的可写根）。
+    baseline_writable_roots: Vec<PathBuf>,
+    /// 本次提权临时追加的可写根（由 `writable_roots - baseline_writable_roots` 派生）。
+    pub ephemeral_writable_roots: Vec<PathBuf>,
     /// 写根内的只读保护路径（`.git` 等 + 显式 `read` carveout）。
     pub protected: Vec<PathBuf>,
+    /// 基准保护路径快照（用于识别 `additional_permissions` 临时追加的只读 carveout）。
+    baseline_protected: Vec<PathBuf>,
+    /// 本次提权临时追加的只读 carveout。
+    pub ephemeral_protected: Vec<PathBuf>,
     /// 显式拒绝的字面路径。
     pub deny_paths: Vec<PathBuf>,
     /// 显式拒绝的 glob。
@@ -188,7 +196,11 @@ impl SandboxPlan {
             mode: settings.mode,
             policy: FileSystemPolicy::baseline(settings.mode, cwd, &settings.writable_roots),
             writable_roots: Vec::new(),
+            baseline_writable_roots: Vec::new(),
+            ephemeral_writable_roots: Vec::new(),
             protected: Vec::new(),
+            baseline_protected: Vec::new(),
+            ephemeral_protected: Vec::new(),
             deny_paths: Vec::new(),
             deny_globs: Vec::new(),
             network_access: settings.network_access,
@@ -198,6 +210,10 @@ impl SandboxPlan {
             support: sandbox::support(),
         };
         plan.refresh_derived();
+        plan.baseline_writable_roots = plan.writable_roots.clone();
+        plan.baseline_protected = plan.protected.clone();
+        plan.ephemeral_writable_roots.clear();
+        plan.ephemeral_protected.clear();
         if settings.mode == SandboxMode::DangerFullAccess {
             plan.network_access = true;
         }
@@ -210,7 +226,11 @@ impl SandboxPlan {
             mode: SandboxMode::DangerFullAccess,
             policy: FileSystemPolicy::empty(),
             writable_roots: Vec::new(),
+            baseline_writable_roots: Vec::new(),
+            ephemeral_writable_roots: Vec::new(),
             protected: Vec::new(),
+            baseline_protected: Vec::new(),
+            ephemeral_protected: Vec::new(),
             deny_paths: Vec::new(),
             deny_globs: Vec::new(),
             network_access: true,
@@ -291,7 +311,7 @@ impl SandboxPlan {
         if self.approved_exact.is_empty() && self.approved_prefix.is_empty() {
             return false;
         }
-        let Some(tokens) = shlex::split(command) else {
+        let Some(tokens) = crate::platform::sandbox::shell_words(command) else {
             return false;
         };
         if self
@@ -331,7 +351,9 @@ impl SandboxPlan {
         SandboxSpec {
             cwd,
             writable_roots: &self.writable_roots,
+            ephemeral_writable_roots: &self.ephemeral_writable_roots,
             read_only_paths: &self.protected,
+            ephemeral_read_only_paths: &self.ephemeral_protected,
             deny_paths: &self.deny_paths,
             deny_globs: &self.deny_globs,
             glob_scan_max_depth: self.policy.glob_scan_max_depth,
@@ -350,6 +372,28 @@ impl SandboxPlan {
     fn refresh_derived(&mut self) {
         self.writable_roots = self.policy.writable_roots();
         self.protected = self.policy.protected_paths();
+        self.ephemeral_writable_roots = self
+            .writable_roots
+            .iter()
+            .filter(|root| {
+                !self
+                    .baseline_writable_roots
+                    .iter()
+                    .any(|base| sandbox::roots::paths_equal(base, root))
+            })
+            .cloned()
+            .collect();
+        self.ephemeral_protected = self
+            .protected
+            .iter()
+            .filter(|path| {
+                !self
+                    .baseline_protected
+                    .iter()
+                    .any(|base| sandbox::roots::paths_equal(base, path))
+            })
+            .cloned()
+            .collect();
         self.deny_paths = self.policy.deny_paths();
         self.deny_globs = self.policy.deny_globs();
     }

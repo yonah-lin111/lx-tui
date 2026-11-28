@@ -302,6 +302,8 @@ pub(super) fn build_args_with_caps(
         program: PathBuf::from(BWRAP),
         args: argv,
         synthetic_targets: synthetic_targets.into_iter().collect(),
+        spec_file: None,
+        stop_signal: None,
     })
 }
 

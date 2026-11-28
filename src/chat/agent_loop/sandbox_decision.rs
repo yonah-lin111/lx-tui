@@ -128,6 +128,20 @@ where
             )
             .into_result(Vec::new()));
         }
+        if escalation.kind == crate::chat::tools::EscalationKind::Additional
+            && !plan.support.supports_deny_read()
+            && escalation
+                .additional
+                .as_ref()
+                .and_then(|a| a.file_system.as_ref())
+                .is_some_and(|fs| !fs.deny.is_empty())
+        {
+            return Err(ToolFailure::new(
+                ToolErrorCode::SandboxUnavailable,
+                "deny-read rules are not supported by Windows restricted-token sandbox",
+            )
+            .into_result(Vec::new()));
+        }
         if plan.escalation == EscalationPolicy::Never {
             tracing::info!(
                 target: "lx::agent::approval",
