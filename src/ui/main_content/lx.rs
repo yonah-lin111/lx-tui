@@ -336,11 +336,12 @@ pub(crate) fn ai_web_site_hit(
     column: u16,
     row: u16,
 ) -> Option<crate::app::state::AiWebSite> {
-    if lx.entry != LxEntry::AiWeb {
+    if !lx.web_only && lx.entry != LxEntry::AiWeb {
         return None;
     }
-    let inv = layout(area, lx).inventory?;
-    brand::place_ai_web_sites(inv)
+    let lay = layout(area, lx);
+    let row_rect = lay.web_row.or(lay.inventory)?;
+    brand::place_ai_web_sites(row_rect)
         .into_iter()
         .find(|(_, rect)| rect.contains((column, row).into()))
         .map(|(site, _)| site)
@@ -410,6 +411,9 @@ fn build_with_paste_items(
 
     if let Some((ix, iy)) = lay.icon {
         brand::draw_icon(&mut grid, ix, iy, lx.entry);
+        if lx.web_only {
+            brand::draw_web_wordmark(&mut grid, ix, iy);
+        }
     }
     if let Some(rect) = lay.description {
         brand::draw_tip(
@@ -419,41 +423,47 @@ fn build_with_paste_items(
         );
     }
 
-    let can_sub_underline = lay
-        .inventory
-        .is_some_and(|rect| rect.height > brand::UNDERLINE_ROWS);
-    let web_sub_focus = lx.entry == LxEntry::AiWeb && lx.ai_web_site_focus && can_sub_underline;
-    brand::draw_entries(
-        &mut grid,
-        lx.entry,
-        &lay.entries,
-        lay.horizontal,
-        !web_sub_focus,
-    );
-    if let Some(rect) = lay.inventory {
-        match lx.entry {
-            LxEntry::AiWeb => {
-                brand::draw_ai_web_sites(&mut grid, rect, lx.ai_web_site, web_sub_focus)
-            }
-            LxEntry::Automation => {
-                let default_runtime = crate::app::state::OpenClawRuntimeState::default();
-                let default_config = crate::config::openclaw::OpenClawSettings::default();
-                let runtime = openclaw.map_or(&default_runtime, |ctx| ctx.runtime);
-                let config = openclaw.map_or(&default_config, |ctx| ctx.config);
-                let gateway_id = {
-                    let gw = lx.openclaw.selected_gateway.trim();
-                    if gw.is_empty() {
-                        runtime.default_gateway_id(config)
-                    } else {
-                        gw.to_string()
-                    }
-                };
-                let status = runtime.status_for(&gateway_id);
-                if !matches!(status, crate::openclaw::OpenClawConnStatus::Connected) {
-                    brand::draw_openclaw_guide(&mut grid, rect, status, lx.chat.loading_frame);
+    if lx.web_only {
+        if let Some(rect) = lay.web_row {
+            brand::draw_ai_web_sites(&mut grid, rect, lx.ai_web_site, lx.is_home());
+        }
+    } else {
+        let can_sub_underline = lay
+            .inventory
+            .is_some_and(|rect| rect.height > brand::UNDERLINE_ROWS);
+        let web_sub_focus = lx.entry == LxEntry::AiWeb && lx.ai_web_site_focus && can_sub_underline;
+        brand::draw_entries(
+            &mut grid,
+            lx.entry,
+            &lay.entries,
+            lay.horizontal,
+            !web_sub_focus,
+        );
+        if let Some(rect) = lay.inventory {
+            match lx.entry {
+                LxEntry::AiWeb => {
+                    brand::draw_ai_web_sites(&mut grid, rect, lx.ai_web_site, web_sub_focus)
                 }
+                LxEntry::Automation => {
+                    let default_runtime = crate::app::state::OpenClawRuntimeState::default();
+                    let default_config = crate::config::openclaw::OpenClawSettings::default();
+                    let runtime = openclaw.map_or(&default_runtime, |ctx| ctx.runtime);
+                    let config = openclaw.map_or(&default_config, |ctx| ctx.config);
+                    let gateway_id = {
+                        let gw = lx.openclaw.selected_gateway.trim();
+                        if gw.is_empty() {
+                            runtime.default_gateway_id(config)
+                        } else {
+                            gw.to_string()
+                        }
+                    };
+                    let status = runtime.status_for(&gateway_id);
+                    if !matches!(status, crate::openclaw::OpenClawConnStatus::Connected) {
+                        brand::draw_openclaw_guide(&mut grid, rect, status, lx.chat.loading_frame);
+                    }
+                }
+                _ => brand::draw_inventory(&mut grid, rect, lx.startup),
             }
-            _ => brand::draw_inventory(&mut grid, rect, lx.startup),
         }
     }
 

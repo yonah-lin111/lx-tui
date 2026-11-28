@@ -53,19 +53,19 @@
 
 **目标**：实现纯 Web 欢迎页（`LX Web` 字标 + 主槽 `DeepSeek · Gemini · Grok`）、空输入 `←`/`→` 直切站点、`Tab` 空操作、隐藏 `/exit`。
 
-- [ ] `src/ui/text/workspace.rs`：新增 `RIGHT_TAB_WEB_LABEL = "Web"`。
-- [ ] `src/ui/text/detail.rs`：新增 `LX_WEB_RIGHT_ALLOWED_CMDS` 与 `LX_REPORT_OPENED_TAB`（不改动 999 行的 `src/ui/text.rs`）。
-- [ ] `src/ui/main_content/lx/brand.rs`：
+- [x] `src/ui/text/workspace.rs`：新增 `RIGHT_TAB_WEB_LABEL = "Web"`。
+- [x] `src/ui/text/detail.rs`：新增 `LX_WEB_RIGHT_ALLOWED_CMDS` 与 `LX_REPORT_OPENED_TAB`（不改动 999 行的 `src/ui/text.rs`）。
+- [x] `src/ui/main_content/lx/brand.rs`：
   - 新增 `WEB_LOGO_WIDTH`（24）、`place_icon_with_wordmark(..., web_only)` 与 `draw_web_wordmark(grid, ix, iy)`（`Web` 品牌渐变加粗，基线对齐 `LX` 像素底行）。
-- [ ] `src/ui/main_content/lx/page_layout.rs`：
+- [x] `src/ui/main_content/lx/page_layout.rs`：
   - `Layout` 新增 `pub web_row: Option<Rect>`；
   - `lx.web_only` 时隐藏 `entries`、在主槽放置 `web_row`（含下划线行）、`inventory = None`、`icon` 走 `place_icon_with_wordmark`。
-- [ ] `src/ui/main_content/lx.rs`：
+- [x] `src/ui/main_content/lx.rs`：
   - `build_with_paste_items` 在 `lx.web_only` 下绘制 `LX` + `Web` 字标及 `web_row` 站点行（`show_underline = lx.is_home()`）；
   - `ai_web_site_hit` 优先检查 `lay.web_row.or(lay.inventory)`。
-- [ ] `src/app/state/lx/slash.rs`：新增 `SlashCommand::RIGHT_WEB_ALL`（6 项，不含 `Exit`）及按 `web_only` 裁剪的候选方法。
-- [ ] `src/app/update/chat/slash.rs` & `src/app/update/chat/web.rs`：`web_only` 下隐藏并拦截 `/exit`（弹英文 Warning 提示，不退出应用）。
-- [ ] `src/app/update/pane.rs` & `src/app/update/pane/entry.rs`：
+- [x] `src/app/state/lx/slash.rs`：新增 `SlashCommand::RIGHT_WEB_ALL`（6 项，不含 `Exit`）及按 `web_only` 裁剪的候选方法。
+- [x] `src/app/update/chat/slash.rs` & `src/app/update/chat/web.rs`：`web_only` 下隐藏并拦截 `/exit`（弹英文 Warning 提示，不退出应用）。
+- [x] `src/app/update/pane.rs` & `src/app/update/pane/entry.rs`：
   - 抽取 `home_nav_ready(lx, panel_open)` 去重；
   - `apply_lx_input` 目标窗格改用 `state.active_lx_pane_id()`；
   - `web_only` 下首页 `←`/`→` 直切站点、`Tab` 无动作、`set_lx_entry` 拒绝离开 `AiWeb`；

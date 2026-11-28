@@ -206,3 +206,37 @@ fn home_left_right_cycles_entries_only_when_input_empty_and_on_home() {
     apply_lx_input(&mut state, LxInput::Left);
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
 }
+
+#[test]
+fn right_web_home_nav_cycles_sites_directly_and_blocks_exit() {
+    use crate::app::state::{AiWebSite, AppState, FocusedContainer, RightTab, SlashCommand};
+    use crate::app::update::{apply_slash_command, select_right_tab, set_lx_entry};
+
+    let mut state = AppState::demo();
+    let web_id = state.right_web_id;
+    assert!(select_right_tab(&mut state, RightTab::Web));
+    assert_eq!(state.focus(), FocusedContainer::Web);
+
+    // Tab 静默无动作，不切换二级焦点也不离站
+    apply_lx_input(&mut state, LxInput::Tab);
+    assert!(!state.right_web.lx.ai_web_site_focus);
+    assert_eq!(state.right_web.lx.entry, LxEntry::AiWeb);
+
+    // ←/→ 直接循环切换站点
+    assert_eq!(state.right_web.lx.ai_web_site, AiWebSite::Deepseek);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.right_web.lx.ai_web_site, AiWebSite::Gemini);
+    apply_lx_input(&mut state, LxInput::Right);
+    assert_eq!(state.right_web.lx.ai_web_site, AiWebSite::Grok);
+    apply_lx_input(&mut state, LxInput::Left);
+    assert_eq!(state.right_web.lx.ai_web_site, AiWebSite::Gemini);
+
+    // 禁止切换离开 AiWeb
+    set_lx_entry(&mut state, web_id, LxEntry::Native);
+    assert_eq!(state.right_web.lx.entry, LxEntry::AiWeb);
+
+    // 禁止 /exit 退出应用
+    assert!(apply_slash_command(&mut state, web_id, SlashCommand::Exit));
+    assert!(!state.should_quit);
+    assert!(state.right_web.lx.toast.is_some());
+}

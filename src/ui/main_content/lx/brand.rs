@@ -32,6 +32,8 @@ pub struct OpenClawGuideHit {
 /// 图标像素画尺寸（列 × 像素行 = 单元格行 × 2）。
 pub(crate) const LOGO_WIDTH: u16 = 20;
 pub(crate) const LOGO_ROWS: u16 = 7;
+/// `LX` 像素画 + 1 列间距 + `Web` 字样的组合宽度（20 + 1 + 3 = 24）。
+pub(super) const WEB_LOGO_WIDTH: u16 = LOGO_WIDTH + 1 + 3;
 /// 图标底边与 Tip 行之间的行距。
 pub(crate) const LOGO_GAP: u16 = 2;
 /// 选中入口下方的下划线行（字符与占用行数）。
@@ -89,21 +91,41 @@ pub(crate) fn icon_pixel(entry: LxEntry, ch: char) -> char {
     }
 }
 
-/// 放置图标：水平居中、底边距 Tip `LOGO_GAP` 行；放不下（宽度不足或越过内容区顶部）返回 None。
-pub(super) fn place_icon(
+/// 放置 `LX` 图标（或纯 Web 模式下 `LX Web` 组合）：按整体宽度居中，放不下返回 None。
+pub(super) fn place_icon_with_wordmark(
     tip_y: u16,
     region_top: u16,
     content_x: u16,
     content_w: u16,
+    web_only: bool,
 ) -> Option<(u16, u16)> {
-    if content_w < LOGO_WIDTH {
+    let label_w = u16::try_from(text::LX_ENTRY_AI_WEB.width()).unwrap_or(3);
+    let total_w = if web_only {
+        LOGO_WIDTH.saturating_add(1).saturating_add(label_w)
+    } else {
+        LOGO_WIDTH
+    };
+    let _ = WEB_LOGO_WIDTH;
+    if content_w < total_w {
         return None;
     }
     let top = tip_y
         .checked_sub(LOGO_GAP + LOGO_ROWS)
         .filter(|top| *top >= region_top)?;
-    let x = content_x + content_w.saturating_sub(LOGO_WIDTH) / 2;
+    let x = content_x + content_w.saturating_sub(total_w) / 2;
     Some((x, top))
+}
+
+/// 在 `LX` 像素画右侧紧邻绘制 `Web` 字样（与像素画底边基线对齐）。
+pub(super) fn draw_web_wordmark(grid: &mut Grid, ix: u16, iy: u16) {
+    let wx = ix.saturating_add(LOGO_WIDTH).saturating_add(1);
+    let wy = iy.saturating_add(LOGO_ROWS.saturating_sub(1));
+    let label = text::LX_ENTRY_AI_WEB;
+    let length = label.chars().count();
+    for (position, ch) in label.chars().enumerate() {
+        let cell_style = style::lx_entry_label_style(LxEntry::AiWeb, position, length, true);
+        grid.set(wx.saturating_add(position as u16), wy, ch, cell_style);
+    }
 }
 
 /// 绘制像素字标（按入口调色）。
