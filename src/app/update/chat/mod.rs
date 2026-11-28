@@ -323,7 +323,7 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
         return true;
     };
     let reference_root = state
-        .workspace_cwd_for_pane(pane)
+        .session_cwd_for_pane(pane)
         .unwrap_or_else(|| workspace.clone());
     let prepared = match crate::chat::prepare_user_message(&reference_root, &draft, &[]) {
         Ok(prepared) => prepared,

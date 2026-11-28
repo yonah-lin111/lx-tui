@@ -84,6 +84,7 @@ fn btw_context_stops_at_the_owning_qa() {
     let context = assemble_btw_context(BtwContextInput {
         database: &database,
         workspace: &workspace,
+        workspace_root: None,
         parent_session_id: &first.session_id,
         qa_anchor_id: &first.user_message_id,
         child_session_id: &start.child_session_id,
@@ -177,6 +178,7 @@ fn btw_context_renders_prior_side_turns_but_not_the_current_one() {
     let context = assemble_btw_context(BtwContextInput {
         database: &database,
         workspace: &workspace,
+        workspace_root: None,
         parent_session_id: &qa.session_id,
         qa_anchor_id: &qa.user_message_id,
         child_session_id: &start2.child_session_id,
@@ -238,6 +240,7 @@ fn btw_context_inherits_parent_sandbox_settings() {
     let context = assemble_btw_context(BtwContextInput {
         database: &database,
         workspace: &workspace,
+        workspace_root: None,
         parent_session_id: &qa.session_id,
         qa_anchor_id: &qa.user_message_id,
         child_session_id: &start.child_session_id,

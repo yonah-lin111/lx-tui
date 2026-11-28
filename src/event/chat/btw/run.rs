@@ -80,6 +80,7 @@ pub(super) fn start_recipient(
         }
     };
     let pane = pending.pane;
+    let workspace_root = pending.workspace_root.clone();
     let cwd = pending.cwd.clone();
     let selection = state
         .models
@@ -127,6 +128,7 @@ pub(super) fn start_recipient(
     let context = match assemble_btw_context(BtwContextInput {
         database,
         workspace: &workspace,
+        workspace_root: Some(&workspace_root),
         parent_session_id: &start.parent_session_id,
         qa_anchor_id: &start.qa_message_id,
         child_session_id: &start.child_session_id,

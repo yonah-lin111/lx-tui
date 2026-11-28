@@ -211,6 +211,80 @@ impl Persistence {
             .unwrap_or_default();
         let perm_switches_changed =
             update::set_permission_switches(state, pane, &permission_switches);
+        // D8：恢复会话工作目录覆盖与切换时间线，校验目录仍存在；缺失时清理失效列并回退启动目录。
+        let persisted_cwd = self
+            .with_db(|db| db.session_cwd(workspace, session_id))
+            .flatten();
+        let cwd_switches = self
+            .with_db(|db| db.cwd_switches(workspace, session_id))
+            .unwrap_or_default();
+        let startup_cwd = state.workspace_cwd_for_pane(pane);
+        let (effective_cwd, missing_saved_cwd) = match persisted_cwd {
+            Some(saved) if saved.is_dir() => {
+                let canonical = std::fs::canonicalize(&saved)
+                    .map(|path| crate::platform::sandbox::roots::normalize_path(&path))
+                    .unwrap_or(saved);
+                let same_as_startup = startup_cwd
+                    .as_deref()
+                    .is_some_and(|start| crate::chat::tools::cwd::paths_same(&canonical, start));
+                if same_as_startup {
+                    (None, None)
+                } else {
+                    (Some(canonical), None)
+                }
+            }
+            Some(missing) => {
+                // 清理失效覆盖：失败仅记日志，内存态已回退启动目录。
+                let _ = self.with_db(|db| db.set_session_cwd(workspace, session_id, None));
+                (None, Some(missing))
+            }
+            None => (None, None),
+        };
+        let (prev_active_cwd, prev_approved_empty) = state
+            .pane_anywhere(pane)
+            .map(|target| {
+                (
+                    target.lx.cwd_switch.active_cwd.clone(),
+                    target.lx.cwd_switch.approved_external_dirs.is_empty(),
+                )
+            })
+            .unwrap_or((None, true));
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.cwd_switch.active_cwd = effective_cwd.clone();
+            target.lx.cwd_switch.clear_approved_external_dirs();
+            if let Some(dir) = effective_cwd.clone() {
+                target.lx.cwd_switch.approve_external_dir(dir);
+            }
+        }
+        let cwd_active_changed =
+            prev_active_cwd != effective_cwd || (effective_cwd.is_some() && prev_approved_empty);
+        let cwd_switches_changed = update::set_cwd_switches(state, pane, &cwd_switches);
+        let mention_changed = update::sync_lx_mention_root(state, pane);
+        if cwd_active_changed || mention_changed {
+            update::refresh_lx_status(state, pane);
+            update::mark_pane_layout_dirty(state, pane);
+        }
+        let mut missing_cwd_toast = false;
+        if let Some(missing) = missing_saved_cwd {
+            let startup_display = startup_cwd
+                .as_deref()
+                .map(crate::chat::tools::cwd::abbreviate_home)
+                .unwrap_or_else(|| crate::chat::tools::cwd::abbreviate_home(workspace));
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    text::cwd_missing_reverted_toast(
+                        &crate::chat::tools::cwd::abbreviate_home(&missing),
+                        &startup_display,
+                    ),
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            missing_cwd_toast = true;
+        }
         let recaps_changed = update::set_message_recaps(state, pane, &recaps);
         // 会话视图建好之后再按进程记录校正（需要卡片已存在）。
         let drains = update::request_report_drain_if_idle(state, pane);
@@ -221,6 +295,10 @@ impl Persistence {
             | checkpoints_changed
             | switches_changed
             | perm_switches_changed
+            | cwd_active_changed
+            | cwd_switches_changed
+            | mention_changed
+            | missing_cwd_toast
             | recaps_changed
             | entry_changed
             | drains

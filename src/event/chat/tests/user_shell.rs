@@ -470,3 +470,67 @@ async fn cancelled_pending_never_reaches_database_or_spawn() {
         "取消的命令不得产生副作用"
     );
 }
+
+#[tokio::test]
+async fn user_shell_runs_in_session_cwd_and_persists_draft_cwd() {
+    let fixture = Fixture::new("shell-session-cwd");
+    let dir_b = fixture.root.join("ext-shell");
+    std::fs::create_dir_all(&dir_b).expect("create dir_b");
+    let canonical_b = crate::chat::tools::cwd::canonical_or_self(&dir_b);
+
+    let (mut state, persistence, pane) = shell_ready(&fixture, "!pwd");
+    assert!(update::apply_session_cwd_switched(
+        &mut state,
+        pane,
+        None,
+        &canonical_b,
+        None,
+        true,
+    ));
+    assert!(update::try_send(&mut state, pane), "shell Enter 立即受理");
+    let (sender, mut receiver, process_sender, mut process_receiver) = channels();
+    let mut streams = ChatStreams::default();
+    streams.set_process_sender(process_sender);
+    assert!(pump_user_shells(
+        &mut state,
+        &mut streams,
+        &sender,
+        &persistence
+    ));
+    let session = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.chat.session_id.clone())
+        .expect("命令创建会话");
+    drive_until_terminal(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &sender,
+        &mut receiver,
+        &mut process_receiver,
+        pane,
+    )
+    .await;
+
+    let message = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .messages
+        .last()
+        .expect("shell message")
+        .clone();
+    let shell = message.shell.as_ref().expect("shell record");
+    assert_eq!(shell.cwd, canonical_b.display().to_string());
+    assert_eq!(
+        crate::chat::tools::cwd::canonical_or_self(std::path::Path::new(shell.output.trim())),
+        canonical_b,
+        "shell 命令必须真实在 session_cwd 中执行"
+    );
+    assert_eq!(
+        persistence.session_cwd(fixture.workspace(), &session),
+        Some(canonical_b),
+        "草稿态 /cd 后首条 !shell 创建的会话也应持久化 session cwd"
+    );
+}

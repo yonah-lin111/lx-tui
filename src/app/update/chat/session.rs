@@ -122,6 +122,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
             });
     }
     crate::app::update::clear_lx_selection_for(state, pane);
+    crate::app::update::sync_lx_mention_root(state, pane);
     if reset_ai_web {
         state
             .effects
@@ -596,6 +597,7 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         target.lx.ai_web_edit_user_index = None;
         target.lx.ai_web_edit_cloud_files.clear();
         crate::app::update::clear_lx_selection_for(state, pane);
+        crate::app::update::sync_lx_mention_root(state, pane);
         crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
         return true;
     }

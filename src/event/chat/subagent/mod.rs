@@ -24,6 +24,7 @@ mod tests;
 #[cfg(test)]
 mod tests_sandbox;
 mod tools;
+mod tree;
 mod wait;
 
 #[cfg(test)]

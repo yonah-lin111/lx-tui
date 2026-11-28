@@ -46,11 +46,15 @@ pub(super) fn launch_child_turn(
         model: frozen.model.clone(),
         variant: frozen.variant.clone(),
     };
-    let workspace_trusted = persistence.is_trusted(cwd) || persistence.is_trusted(workspace);
+    let startup_cwd = state
+        .workspace_cwd_for_pane(parent_key.pane)
+        .unwrap_or_else(|| workspace.to_path_buf());
+    let workspace_trusted =
+        persistence.is_trusted(&startup_cwd) || persistence.is_trusted(workspace);
     let effective_subagents = crate::config::subagents::merge_project_roles_for_paths(
         &state.subagents_config,
         Some(workspace),
-        Some(cwd),
+        Some(&startup_cwd),
         workspace_trusted,
     );
     let (effective_sandbox, exact_rules, prefix_rules) = super::effective_sandbox_for_session(

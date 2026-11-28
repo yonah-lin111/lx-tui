@@ -80,13 +80,16 @@ pub(super) fn start_stream(
                 summary: checkpoint.summary.clone(),
                 model_label: checkpoint.model_label.clone(),
             });
-        // 环境快照：工作区根 + 冻结 cwd + 受管后台任务摘要 + 会话生效的沙箱配置。
+        // 环境快照：工作区根 + 会话冻结 cwd + 受管后台任务摘要 + 会话生效的沙箱配置。
         let workspace_root = state.workspace_cwd_for_pane(key.pane);
+        let session_cwd = state
+            .session_cwd_for_pane(key.pane)
+            .or_else(|| workspace_root.clone());
         let effective_sandbox = state.effective_sandbox_for_pane(key.pane);
         let environment = crate::chat::prompt::environment_snapshot_with_sandbox(
             &crate::platform::EnvironmentFacts::capture(),
             workspace_root.as_deref(),
-            workspace_root.as_deref(),
+            session_cwd.as_deref(),
             &background_tasks(pane.lx.chat.session_id.as_deref(), streams),
             &effective_sandbox,
         );
@@ -183,6 +186,13 @@ pub(super) fn start_stream(
             .iter()
             .map(crate::app::state::PermissionSwitchNoticeView::to_record)
             .collect();
+        let cwd_switches: Vec<crate::db::chat::CwdSwitchRecord> = pane
+            .lx
+            .cwd_switch
+            .switches
+            .iter()
+            .map(crate::app::state::CwdSwitchNoticeView::to_record)
+            .collect();
         // 先构建运行摘要（存活进程 + 当前计划 + 委派模式 + 在册子 agent），
         // 再交由 `context::assemble` 与环境快照合并成增量 `<turn_context>`。
         let mut summary = streams
@@ -237,7 +247,7 @@ pub(super) fn start_stream(
             mcp: mcp_prompt.as_deref(),
             model_switches: &model_switches,
             permission_switches: &permission_switches,
-            cwd_switches: &[],
+            cwd_switches: &cwd_switches,
             skill_blocks: &skill_blocks,
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,
@@ -318,12 +328,15 @@ pub(super) fn start_stream(
         fail_turn(sender, key, code);
         return true;
     }
-    // 冻结工作区根：本轮所有工具的相对路径都以它为准（后续切换窗格不影响）。
-    let Some(workspace) = state.workspace_cwd_for_pane(key.pane) else {
+    // 冻结本轮执行 cwd：优先采用会话切换后的工作目录，回退工作区启动目录（后续切换窗格不影响）。
+    let Some(cwd) = state
+        .session_cwd_for_pane(key.pane)
+        .or_else(|| state.workspace_cwd_for_pane(key.pane))
+    else {
         fail_turn(sender, key, "workspace path unavailable");
         return true;
     };
-    let prepared = prepare_turn(request, workspace);
+    let prepared = prepare_turn(request, cwd);
     // 跨进程 session guard：续轮在 `BeginChatTurn` 之前已由事件循环取得并暂存，
     // 这里取走；新会话没有并发者，才在拿到 session id 后补取。
     let guard = match streams.pending_guards.remove(&(key.pane, key.generation)) {

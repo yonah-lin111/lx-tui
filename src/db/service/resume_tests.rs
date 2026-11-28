@@ -630,3 +630,241 @@ fn set_chat_session_model_injects_agents_md_sources_into_prompt_and_syncs_panes(
         assert_eq!(target.lx.model_switch.switches[0].id, switch.id);
     }
 }
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn models_for_draft_turn() -> crate::app::state::ModelsSnapshot {
+    use crate::config::ai::{
+        AiSettings, ModelConfig, ModelLimit, ModelSelection, ProviderConfig, ProviderOptions,
+        ProviderTransport,
+    };
+    let mut settings = AiSettings::empty();
+    settings.enabled_providers = vec!["p".into()];
+    settings.providers.insert(
+        "p".into(),
+        ProviderConfig {
+            id: "p".into(),
+            kind: ProviderTransport::OpenaiCompatible,
+            name: "P".into(),
+            options: ProviderOptions {
+                api_key: Some("test-key".into()),
+                base_url: "http://127.0.0.1:1/v1".into(),
+            },
+            models: std::iter::once((
+                "m".into(),
+                ModelConfig {
+                    id: "m".into(),
+                    name: "M".into(),
+                    transport: None,
+                    limit: Some(ModelLimit {
+                        context: 100_000,
+                        output: 4_096,
+                    }),
+                    modalities: None,
+                    variants: std::collections::BTreeMap::new(),
+                    variant: None,
+                    pricing: None,
+                    extra: serde_json::Map::new(),
+                },
+            ))
+            .collect(),
+            extra: serde_json::Map::new(),
+        },
+    );
+    settings.default_model = Some(ModelSelection {
+        provider: "p".into(),
+        model: "m".into(),
+        variant: None,
+    });
+    crate::app::state::ModelsSnapshot { settings }
+}
+
+#[test]
+fn draft_cd_persists_session_cwd_on_first_begin_chat_turn() {
+    let (mut service, mut state, cwd, _) = trusted_service("draft-cd-persist");
+    std::fs::create_dir_all(&cwd).expect("cwd");
+    let target_dir = workspace_path("draft-cd-persist-target");
+    std::fs::create_dir_all(&target_dir).expect("target_dir");
+    let _guards = (TempDirGuard(cwd.clone()), TempDirGuard(target_dir.clone()));
+    let canonical_target = crate::chat::tools::cwd::canonical_or_self(&target_dir);
+
+    state.models = models_for_draft_turn();
+    let pane = focused_pane(&state);
+    assert!(crate::app::update::apply_session_cwd_switched(
+        &mut state,
+        pane,
+        None,
+        &canonical_target,
+        None,
+        true,
+    ));
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.replace_input("first prompt after draft cd");
+    }
+    assert!(crate::app::update::try_send(&mut state, pane));
+    service.pump(&mut state);
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    let session_id = target
+        .lx
+        .chat
+        .session_id
+        .clone()
+        .expect("session created on first turn");
+    assert_eq!(
+        service.session_cwd(&cwd, &session_id),
+        Some(canonical_target.clone()),
+        "草稿态 /cd 必须在首轮 BeginChatTurn 成功落库时持久化到 agent_session.cwd"
+    );
+    assert_eq!(
+        target.lx.cwd_switch.active_cwd,
+        Some(canonical_target),
+        "首轮提交后窗格内存 active_cwd 保持生效"
+    );
+}
+
+#[test]
+fn resume_validates_and_hydrates_persisted_cwd_and_switches() {
+    let (mut service, mut state, cwd, _) = trusted_service("resume-cwd-hydrate");
+    std::fs::create_dir_all(&cwd).expect("cwd");
+    let ext_dir = workspace_path("resume-cwd-hydrate-ext");
+    std::fs::create_dir_all(&ext_dir).expect("ext_dir");
+    let _guards = (TempDirGuard(cwd.clone()), TempDirGuard(ext_dir.clone()));
+    let canonical_ws = crate::chat::tools::cwd::canonical_or_self(&cwd);
+    let canonical_ext = crate::chat::tools::cwd::canonical_or_self(&ext_dir);
+
+    let (sess_ext, sess_startup) = {
+        let db = service.db.as_ref().expect("db");
+        let s1 = seed_session(db, &cwd, "ext session");
+        db.record_cwd_switch(
+            &cwd,
+            &crate::db::chat::CwdSwitchCommit {
+                session_id: s1.clone(),
+                from_cwd: canonical_ws.to_string_lossy().into_owned(),
+                to_cwd: canonical_ext.to_string_lossy().into_owned(),
+                source: crate::db::chat::CwdSwitchSource::User,
+                injected_prompt: "Working directory switched".into(),
+            },
+        )
+        .expect("record switch");
+        let s2 = seed_session(db, &cwd, "startup session");
+        db.set_session_cwd(&cwd, &s2, Some(&canonical_ws))
+            .expect("set startup cwd");
+        (s1, s2)
+    };
+
+    let pane = focused_pane(&state);
+    assert!(crate::app::update::resume_session(
+        &mut state, pane, &sess_ext
+    ));
+    service.pump(&mut state);
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.cwd_switch.active_cwd,
+        Some(canonical_ext.clone()),
+        "/resume 必须恢复仍存在于磁盘上的持久工作目录"
+    );
+    assert_eq!(
+        target.lx.cwd_switch.approved_external_dirs,
+        vec![canonical_ext.clone()],
+        "/resume 恢复的持久化目录必须登记到本次会话已批准外部目录"
+    );
+    assert_eq!(target.lx.cwd_switch.switches.len(), 1);
+    assert_eq!(target.lx.chat.project_root, Some(canonical_ext.clone()));
+    assert_eq!(
+        crate::app::update::lx_mention_root_for_pane(&state, pane),
+        Some(canonical_ext)
+    );
+    assert!(target.lx.toast.is_none(), "目录存在时不弹缺失警告");
+
+    // 持久化 cwd 恰好等于启动工作区目录时，active_cwd 必须归一为 None 且不登记外部批准。
+    assert!(crate::app::update::resume_session(
+        &mut state,
+        pane,
+        &sess_startup
+    ));
+    service.pump(&mut state);
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.cwd_switch.active_cwd, None);
+    assert!(target.lx.cwd_switch.approved_external_dirs.is_empty());
+    assert!(target.lx.cwd_switch.switches.is_empty());
+    assert_eq!(
+        crate::app::update::lx_mention_root_for_pane(&state, pane),
+        Some(cwd)
+    );
+}
+
+#[test]
+fn resume_with_missing_saved_directory_reverts_clears_db_and_warns_in_pane() {
+    let (mut service, mut state, cwd, _) = trusted_service("resume-cwd-missing");
+    std::fs::create_dir_all(&cwd).expect("cwd");
+    let missing_dir = workspace_path("resume-cwd-missing-gone");
+    std::fs::create_dir_all(&missing_dir).expect("missing_dir");
+    let _ws_guard = TempDirGuard(cwd.clone());
+
+    let session_id = {
+        let db = service.db.as_ref().expect("db");
+        let sid = seed_session(db, &cwd, "missing dir session");
+        db.set_session_cwd(&cwd, &sid, Some(&missing_dir))
+            .expect("persist missing_dir");
+        sid
+    };
+    std::fs::remove_dir_all(&missing_dir).expect("remove saved dir");
+
+    let pane = focused_pane(&state);
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target
+            .lx
+            .cwd_switch
+            .approve_external_dir(PathBuf::from("/stale-approved"));
+    }
+    assert!(crate::app::update::resume_session(
+        &mut state,
+        pane,
+        &session_id
+    ));
+    service.pump(&mut state);
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.cwd_switch.active_cwd, None,
+        "目录缺失必须回退为启动工作区（None）"
+    );
+    assert!(
+        target.lx.cwd_switch.approved_external_dirs.is_empty(),
+        "目录缺失回退时必须清空已批准外部目录"
+    );
+    assert_eq!(
+        service.session_cwd(&cwd, &session_id),
+        None,
+        "缺失目录的失效 DB 覆盖必须被清理为 NULL"
+    );
+    assert_eq!(
+        crate::app::update::lx_mention_root_for_pane(&state, pane),
+        Some(cwd.clone())
+    );
+    assert_eq!(
+        target
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| (t.kind, t.message.as_str())),
+        Some((
+            crate::app::toast::ToastKind::Warning,
+            text::cwd_missing_reverted_toast(
+                &crate::chat::tools::cwd::abbreviate_home(&missing_dir),
+                &crate::chat::tools::cwd::abbreviate_home(&cwd),
+            )
+            .as_str(),
+        )),
+        "必须在窗格内弹出 Warning Toast 提示回退"
+    );
+}

@@ -63,7 +63,7 @@ fn submit(state: &mut AppState, pane: PaneId, frozen_cwd: Option<PathBuf>) -> bo
         );
         return true;
     };
-    let Some(cwd) = frozen_cwd.or_else(|| state.workspace_cwd_for_pane(pane)) else {
+    let Some(cwd) = frozen_cwd.or_else(|| state.session_cwd_for_pane(pane)) else {
         show_lx_hint(state, pane, InputHintLevel::Error, text::LX_SHELL_NO_CWD);
         return true;
     };
@@ -114,7 +114,7 @@ pub fn queue_shell(state: &mut AppState, pane: PaneId) -> bool {
         return false;
     }
     let full_text = target.lx.serialized_input();
-    let Some(cwd) = state.workspace_cwd_for_pane(pane) else {
+    let Some(cwd) = state.session_cwd_for_pane(pane) else {
         return false;
     };
     let Some(target) = state.pane_mut_anywhere(pane) else {

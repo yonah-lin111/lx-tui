@@ -737,6 +737,7 @@ mod btw;
 mod btw_report;
 mod compact;
 mod cwd_switch;
+mod cwd_switch_lifecycle;
 mod detail_compact;
 mod detail_rewind;
 mod flow;

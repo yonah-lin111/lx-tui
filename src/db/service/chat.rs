@@ -525,6 +525,13 @@ impl Persistence {
                 } else {
                     "native"
                 };
+                let draft_cwd = if session_id.is_none() {
+                    state
+                        .pane_anywhere(pane)
+                        .and_then(|target| target.lx.cwd_switch.active_cwd.clone())
+                } else {
+                    None
+                };
                 let committed = self.with_db(|db| {
                     db.begin_turn_with_attachments_and_mode(
                         &workspace,
@@ -537,6 +544,14 @@ impl Persistence {
                 });
                 match committed {
                     Some(committed) => {
+                        if session_id.is_none()
+                            && let Some(cwd) = draft_cwd.as_deref()
+                        {
+                            // 草稿态 `/cd` 仅在首轮落库时把工作目录覆盖写入会话列。
+                            let _ = self.with_db(|db| {
+                                db.set_session_cwd(&workspace, &committed.session_id, Some(cwd))
+                            });
+                        }
                         update::on_turn_committed(state, pane, generation, &committed)
                     }
                     None => update::on_turn_failed(state, pane, generation),

@@ -71,7 +71,7 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
         }
         let selection = target.lx.chat.effective_selection(&state.models);
         let reference_root = state
-            .workspace_cwd_for_pane(pane)
+            .session_cwd_for_pane(pane)
             .or_else(|| state.chat_session_key_for_pane(pane));
         (draft, selection, reference_root)
     };

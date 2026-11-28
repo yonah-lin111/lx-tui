@@ -234,6 +234,13 @@ fn begin(
     } else {
         "native"
     };
+    let draft_cwd = if request.session_id.is_none() {
+        state
+            .pane_anywhere(request.pane)
+            .and_then(|target| target.lx.cwd_switch.active_cwd.clone())
+    } else {
+        None
+    };
     // 先落库预登记：失败绝不 spawn（不产生不可追踪副作用），草稿保留。
     let committed = match persistence.begin_user_shell_with_mode(
         &request.workspace,
@@ -248,6 +255,16 @@ fn begin(
             return true;
         }
     };
+    if let Some(cwd) = draft_cwd.as_deref()
+        && let Err(error) =
+            persistence.set_session_cwd(&request.workspace, &committed.session_id, Some(cwd))
+    {
+        tracing::warn!(
+            target: "lx::shell",
+            code = error.code(),
+            "failed to persist draft cwd for user shell"
+        );
+    }
     // 卡片先于 spawn 出现：早到的输出/退出事件不会因“没有消息”被丢弃。
     update::on_user_shell_begun(
         state,
