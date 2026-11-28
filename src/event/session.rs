@@ -181,10 +181,21 @@ pub(crate) fn poll_active_agents(
 }
 
 /// 可指定时刻的终端 Agent 轮询（便于单元测试验证恢复保护窗口）。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn poll_active_agents_at(
     state: &mut AppState,
     sessions: &HashMap<PaneId, PtySession>,
     now: Instant,
+) -> bool {
+    poll_active_agents_with_tracker(state, sessions, now, None)
+}
+
+/// 终端 Agent 轮询并同步前台进程 PID / argv 到 `AgentSessionTracker`。
+pub(crate) fn poll_active_agents_with_tracker(
+    state: &mut AppState,
+    sessions: &HashMap<PaneId, PtySession>,
+    now: Instant,
+    mut tracker: Option<&mut super::agent_session::AgentSessionTracker>,
 ) -> bool {
     let mut changed = false;
     let mut ids = state.active_pane_ids();
@@ -204,15 +215,15 @@ pub(crate) fn poll_active_agents_at(
         if pane.kind != PaneKind::Terminal || pane.exited {
             continue;
         }
-        let snapshot = sessions
+        let proc_info = sessions
             .get(&id)
             .and_then(PtySession::process_id)
-            .and_then(crate::platform::foreground_process_name)
-            .and_then(|name| {
-                let lines = pane.terminal.tail_lines(STATE_TAIL_LINES);
-                let title = pane.terminal.title().map(str::to_string);
-                pane_agent_snapshot(&name, &lines, title.as_deref())
-            });
+            .and_then(crate::platform::foreground_process_info);
+        let snapshot = proc_info.as_ref().and_then(|info| {
+            let lines = pane.terminal.tail_lines(STATE_TAIL_LINES);
+            let title = pane.terminal.title().map(str::to_string);
+            pane_agent_snapshot(&info.name, &lines, title.as_deref())
+        });
         if let Some((expected_kind, deadline)) = pane.restoring_agent {
             if snapshot
                 .as_ref()
@@ -225,6 +236,21 @@ pub(crate) fn poll_active_agents_at(
                 continue;
             } else if let Some(target) = state.pane_mut_anywhere(id) {
                 target.restoring_agent = None;
+            }
+        }
+        if let Some(target) = state.pane_mut_anywhere(id) {
+            if snapshot.is_some()
+                && let Some(info) = proc_info.as_ref()
+            {
+                target.terminal_agent_pid = Some(info.pid);
+                if let Some(ref mut t) = tracker {
+                    t.record_foreground_process(id, info.pid, info.argv.clone());
+                }
+            } else if snapshot.is_none() {
+                target.terminal_agent_pid = None;
+                if let Some(ref mut t) = tracker {
+                    t.clear_pane(id);
+                }
             }
         }
         if update::update_pane_agent(state, id, snapshot) {

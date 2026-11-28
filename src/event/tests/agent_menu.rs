@@ -1230,3 +1230,147 @@ fn right_and_left_click_retained_exited_agent_in_sidebar_works_end_to_end() {
         PaneView::Terminal
     );
 }
+
+#[test]
+fn left_click_exited_session_bound_agent_and_bind_session_modal_work_end_to_end() {
+    use crate::agent_session::AgentSessionSummary;
+    use crate::app::state::AgentSessionBinding;
+    use crate::app::update;
+    use crate::detect::PaneAgentSnapshot;
+
+    let (mut state, config, geo) = new_agent_state();
+    let pane = state.active_tab().layout.focus();
+    update::update_pane_agent(
+        &mut state,
+        pane,
+        Some(PaneAgentSnapshot {
+            kind: AgentKind::OpenCode,
+            state: AgentState::Idle,
+            title: None,
+        }),
+    );
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.terminal_agent_command = Some("opencode".into());
+        p.set_agent_session(
+            AgentKind::OpenCode,
+            Some(AgentSessionBinding {
+                session_id: "ses_old".into(),
+                title: Some("Old session".into()),
+                manual: false,
+            }),
+        );
+    }
+    assert!(update::update_pane_agent(&mut state, pane, None));
+
+    let sections = ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
+        .expect("agents section");
+    let col = sections.agents.x + 2;
+    let row = sections.agents.y;
+
+    // 1. 左键点击已退出绑 session 条目：切回并直接下发 resume 命令。
+    update::create_tab(&mut state);
+    assert!(send_mouse(
+        &mut state,
+        &geo,
+        &config,
+        MouseEventKind::Down(MouseButton::Left),
+        col,
+        row,
+    ));
+    assert_eq!(state.active_workspace().active_tab, 0);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .and_then(|p| p.pending_launch.as_ref())
+            .map(|l| l.command.as_str()),
+        Some("opencode -s ses_old")
+    );
+
+    // 2. 右键 -> Bind session -> 填充异步结果 -> 单击第 2 项 -> 点击 Bind 按钮确认。
+    assert!(send_mouse(
+        &mut state,
+        &geo,
+        &config,
+        MouseEventKind::Down(MouseButton::Right),
+        col,
+        row,
+    ));
+    let bind_idx = match state.overlay.as_ref() {
+        Some(Overlay::Menu(menu)) => menu
+            .commands
+            .iter()
+            .position(|c| *c == MenuCommand::BindAgentSession)
+            .expect("BindAgentSession in menu"),
+        _ => panic!("expected menu"),
+    };
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        menu.selected = bind_idx;
+    }
+    assert_eq!(update::activate_menu(&mut state), None);
+    let req_id = match state.overlay.as_ref() {
+        Some(Overlay::BindSession(d)) => d.request_id,
+        _ => panic!("expected BindSession dialog"),
+    };
+    assert!(update::on_agent_sessions_listed(
+        &mut state,
+        req_id,
+        pane,
+        AgentKind::OpenCode,
+        vec![
+            AgentSessionSummary {
+                id: "ses_old".into(),
+                title: Some("Old session".into()),
+                updated_at_ms: 1000,
+                viewed_at_ms: None,
+            },
+            AgentSessionSummary {
+                id: "ses_new".into(),
+                title: Some("New session".into()),
+                updated_at_ms: 2000,
+                viewed_at_ms: None,
+            },
+        ],
+    ));
+
+    let shell = ui::overlay::bind_session_shell(geo.screen, 2).expect("shell");
+    let rows_rect = ui::overlay::bind_session_rows_rect(&shell).expect("rows");
+    // 点击第 2 项并确认（双击或点击 Bind 按钮）。
+    send_mouse(
+        &mut state,
+        &geo,
+        &config,
+        MouseEventKind::Down(MouseButton::Left),
+        rows_rect.x + 1,
+        rows_rect.y + 2,
+    );
+    let btns = ui::widgets::modal::button_row(
+        shell.inner,
+        &[ui::text::BUTTON_BIND, ui::text::BUTTON_CANCEL],
+        2,
+        shell.inner.height.saturating_sub(1),
+    );
+    send_mouse(
+        &mut state,
+        &geo,
+        &config,
+        MouseEventKind::Down(MouseButton::Left),
+        btns[0].x + 1,
+        btns[0].y,
+    );
+    assert!(state.overlay.is_none());
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .bound_session_id(AgentKind::OpenCode),
+        Some("ses_new")
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .and_then(|p| p.pending_launch.as_ref())
+            .map(|l| l.command.as_str()),
+        Some("opencode -s ses_new")
+    );
+}

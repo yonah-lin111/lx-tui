@@ -58,6 +58,7 @@ pub(crate) fn handle_mouse_down_left(
     state.referenced_search_scroll_drag = None;
     state.referenced_menu_scroll_drag = None;
     state.new_agent_scroll_drag = None;
+    state.bind_session_scroll_drag = None;
     state.task_scroll_drag = None;
     state.task_list_scroll_drag = None;
     state.task_agents_scroll_drag = None;
@@ -159,6 +160,23 @@ pub(crate) fn handle_mouse_down_left(
                 None => {
                     let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
                     if update::set_new_agent_viewport(state, offset, bar.visible) {
+                        *dirty = true;
+                    }
+                }
+            }
+            return;
+        }
+        // Bind session 弹窗滚动条：命中轨道/thumb 时滚动视口后再走浮层点击。
+        if let Some(Overlay::BindSession(dialog)) = state.overlay.as_ref()
+            && let Some(shell) = ui::overlay::bind_session_shell(*screen, dialog.sessions.len())
+            && let Some(bar) = ui::overlay::bind_session_scrollbar(&shell, dialog)
+            && bar.track.contains((mouse.column, mouse.row).into())
+        {
+            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
+                Some(grab) => state.bind_session_scroll_drag = Some(grab),
+                None => {
+                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
+                    if update::set_bind_session_viewport(state, offset, bar.visible) {
                         *dirty = true;
                     }
                 }
