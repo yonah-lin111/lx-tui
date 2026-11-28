@@ -1,6 +1,6 @@
 # Sandbox & Permissions — 未完成 / 延后事项清单（Undo）
 
-- **来源分支**：`feature/sandbox-permissions`（基线 `41d5977b`，合入提交 `9e9d0ae6`，已于 2026-11-17 以 `--no-ff` 合入 `dev`；原 worktree 与分支已移除）
+- **来源分支**：`feature/sandbox-permissions`（合入 `9e9d0ae6`）与 `feature/windows-sandbox`（合入 `97065270`，均已以 `--no-ff` 合入 `dev` 并移除原 worktree 与分支）
 - **参考文档**（均已在 `dev`）：
   - `docs/feature/sandbox-permissions/design.md`
   - `docs/feature/sandbox-permissions/task.md`

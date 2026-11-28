@@ -1,10 +1,10 @@
 # 沙箱与权限模式验证报告
 
-日期：2026-11-17
-分支：已合入 `dev`（合并提交 `9e9d0ae6`；原 `feature/sandbox-permissions` worktree 已移除）
-环境：macOS 26.2 arm64；`/usr/bin/sandbox-exec` 可用；默认 `workspace-write`、`network_access=false`、`escalation=ask`。
+日期：2026-11-28
+分支：已合入 `dev`（A/B/C/D 批合并提交 `9e9d0ae6`；Windows 受限令牌沙箱合并提交 `97065270`；原 worktree 与分支已移除）
+环境：macOS 26.2 arm64（`/usr/bin/sandbox-exec` 可用）；Windows 11 `10.0.26300.0`（`RestrictedToken` + Job Object 可用）；默认 `workspace-write`、`network_access=false`、`escalation=ask`。
 
-结论：A/B/C、补充交互与多 agent 权限跟随及 `review.md` 第二部分 P0–P3 审查修复已合入 `dev`；Windows 进程级沙箱与 `review.md` 第一部分 P0–P3 修复已在 `feature/windows-sandbox` 完成并通过 macOS 与 Windows 11（152/152）双端实机复验。TUI 人工交互、真实 LLM 端到端与 Linux `bwrap` 实机验证保留在 `/Users/yonah/projects/agent/lx-tui/docs/undo/sandbox-permissions.md` 后续跟进。
+结论：A/B/C、补充交互与多 agent 权限跟随及 `review.md` 第二部分 P0–P3 审查修复已合入 `dev`；Windows 进程级沙箱与 `review.md` 第一部分 P0–P3 修复已于 `97065270` 合入 `dev` 并通过 macOS 与 Windows 11（152/152）双端实机复验。TUI 人工交互、真实 LLM 端到端与 Linux `bwrap` 实机验证保留在 `/Users/yonah/projects/agent/lx-tui/docs/undo/sandbox-permissions.md` 后续跟进。
 
 ## 1. 自动化检查
 

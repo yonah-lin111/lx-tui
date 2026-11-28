@@ -1,6 +1,6 @@
 # Agent 沙箱与权限模式设计
 
-状态：已实现并合入 `dev`（合并提交 `9e9d0ae6`，含补充交付与 Review 修复；v33 Schema 兜底已完成）。Linux/Windows 实机与 TUI 人工端到端验收见 `docs/undo/sandbox-permissions.md`。参考仓库：`/Users/yonah/projects/agent/codex-main`（只读）。目标仓库：`/Users/yonah/projects/agent/lx-tui` 当前 checkout。
+状态：已实现并合入 `dev`（A/B/C/D 批合并提交 `9e9d0ae6`；Windows 受限令牌沙箱与 P0–P3 Review 修复合并提交 `97065270`，对应 worktree 与分支已移除；v33 Schema 兜底已完成）。Linux `bwrap` 实机与 TUI 人工端到端验收见 `docs/undo/sandbox-permissions.md`。参考仓库：`/Users/yonah/projects/agent/codex-main`（只读）。目标仓库：`/Users/yonah/projects/agent/lx-tui` 当前 checkout。
 
 本文与 `task.md`、`review.md`、`verification.md` 同步维护，反映代码库的真实设计边界与实现落点。
 

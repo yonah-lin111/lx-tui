@@ -1,6 +1,6 @@
 # Agent 沙箱与权限模式执行任务
 
-状态：A/B/C 三批、D 批补充功能与 `review.md` 第二部分修复已合入 `dev`（`9e9d0ae6`）；Windows 进程级沙箱与 `review.md` 第一部分（`feature/windows-sandbox` P0–P3）在工作区完成并推进修复验收；远程 Linux `bwrap` 实测与人工 TUI 验收收口至 `/Users/yonah/projects/agent/lx-tui/docs/undo/sandbox-permissions.md`。
+状态：A/B/C 三批、D 批补充功能与 `review.md` 第二部分修复已合入 `dev`（`9e9d0ae6`）；Windows 进程级沙箱与 `review.md` 第一部分（`feature/windows-sandbox` P0–P3）已合入 `dev`（`97065270`，原 worktree 与分支已移除）；远程 Linux `bwrap` 实测与人工 TUI 验收收口至 `/Users/yonah/projects/agent/lx-tui/docs/undo/sandbox-permissions.md`。
 
 - A 批：配置模型、macOS seatbelt、Linux bwrap 参数、进程接入、文件工具闸门、显式提权审批、on-failure 重试、`/permission`、DB v31、提示词、设置页/API。
 - B 批：完整 `additional_permissions` 档案（read/write/deny/glob）、seatbelt/bwrap 投影、文件工具条目解析器。

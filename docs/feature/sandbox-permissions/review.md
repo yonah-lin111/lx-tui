@@ -4,7 +4,7 @@
 
 ## 第一部分：Windows 进程级沙箱审查（`feature/windows-sandbox`）
 
-- **审查对象**：`feature/windows-sandbox`（基于 `dev@c86a29ea` 至 `5e0116ff`，共 31 个文件、+2979 / -115 行）
+- **审查对象**：`feature/windows-sandbox`（基于 `dev@c86a29ea` 至 `233a2194`，已于 `97065270` 以 `--no-ff` 合入 `dev` 并移除 worktree 与分支）
 - **审查方式**：结合 `codegraph` / `codebase-memory-mcp` 检索，对 `src/platform/sandbox/windows/*`、跨平台 `src/platform/sandbox/{mod,roots,glob}.rs`、`src/chat/{sandbox,exec_policy,tools,process,agent_loop,prompt}.rs`、`src/settings/service/sandbox.rs` 与 `src/db/mod.rs` 进行逐行安全、Win32 API 与跨模块集成审查。
 - **记录口径**：严格收录会导致沙箱逃逸、默认 Windows 环境不可用、ACL 破坏/永久残留、并发竞态、平台边界违规与文档失实的真实问题，按 `P0 -> P1 -> P2 -> P3` 排序并逐项执行修复与实机验证。
 
