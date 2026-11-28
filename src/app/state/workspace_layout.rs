@@ -166,7 +166,7 @@ impl Workspace {
                 });
 
                 // 终端 CLI Agent：包括已探测到的前景 Agent（含 lx）、尚在 150ms 延迟队列内的启动命令，
-                // 以及已退出但因带标题/Prompt 绑定而保留的条目。
+                // 以及已退出但因带标题/Prompt 绑定/会话绑定而保留的条目。
                 let terminal_kind = pane
                     .agent
                     .as_ref()
@@ -190,25 +190,43 @@ impl Workspace {
                     })
                     .or_else(|| {
                         pane.terminal_agent_exited
-                            .then(|| pane.terminal_agent_title.as_ref().map(|(kind, _)| *kind))
+                            .then(|| {
+                                pane.terminal_agent_title
+                                    .as_ref()
+                                    .map(|(kind, _)| *kind)
+                                    .or_else(|| {
+                                        pane.terminal_agent_session.as_ref().map(|(kind, _)| *kind)
+                                    })
+                            })
                             .flatten()
                     });
                 if let Some(kind) = terminal_kind {
                     let exited_retained = pane.agent.is_none()
                         && pane.pending_launch.is_none()
                         && pane.terminal_agent_exited;
-                    let command = pane
+                    let raw_command = pane
                         .terminal_agent_command
                         .clone()
                         .filter(|cmd| !cmd.trim().is_empty())
                         .or_else(|| pane.pending_launch.as_ref().map(|l| l.command.clone()))
                         .unwrap_or_else(|| launch_names(kind)[0].to_string());
+                    let stripped = crate::agent_session::strip_resume_args(kind, &raw_command);
+                    let command = if stripped.is_empty() {
+                        launch_names(kind)[0].to_string()
+                    } else {
+                        stripped
+                    };
                     let title_override = pane
                         .terminal_agent_title
                         .as_ref()
                         .filter(|(k, _)| *k == kind)
                         .map(|(_, ov)| ov);
                     let (title, prompt_item_id, prompt_page_id) = title_parts(title_override);
+                    let session_binding = pane.bound_session(kind);
+                    let terminal_session_id =
+                        session_binding.map(|binding| binding.session_id.clone());
+                    let terminal_session_title =
+                        session_binding.and_then(|binding| binding.title.clone());
                     agents.push(PersistedAgent {
                         tab_position,
                         pane_ordinal,
@@ -223,6 +241,8 @@ impl Workspace {
                         terminal_agent_kind: Some(agent_kind_to_str(kind).to_string()),
                         terminal_command: Some(command),
                         terminal_agent_exited: exited_retained,
+                        terminal_session_id,
+                        terminal_session_title,
                         title,
                         prompt_item_id,
                         prompt_page_id,

@@ -319,6 +319,28 @@ impl Database {
         if version < 41 {
             self.rebuild_attachment_with_mention_kinds()?;
         }
+        if version < 42 {
+            self.migrate_v42_agent_session_binding()?;
+        }
+        Ok(())
+    }
+
+    /// v42：为 `workspace_agent` 增量增加 `terminal_session_id` 与 `terminal_session_title` 列（幂等安全）。
+    fn migrate_v42_agent_session_binding(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        if !column_exists(&transaction, "workspace_agent", "terminal_session_id")? {
+            transaction.execute_batch(
+                "ALTER TABLE workspace_agent ADD COLUMN terminal_session_id TEXT;",
+            )?;
+        }
+        if !column_exists(&transaction, "workspace_agent", "terminal_session_title")? {
+            transaction.execute_batch(
+                "ALTER TABLE workspace_agent ADD COLUMN terminal_session_title TEXT;",
+            )?;
+        }
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 42)?;
+        transaction.commit()?;
         Ok(())
     }
 

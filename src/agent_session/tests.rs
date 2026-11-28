@@ -41,6 +41,11 @@ fn strip_and_build_resume_command_handles_all_five_agents_without_stacking() {
     let cmd = build_resume_command(AgentKind::Claude, "claude --resume old-id", Some("new-id"));
     assert_eq!(cmd, "claude --resume new-id");
     assert_eq!(strip_resume_args(AgentKind::Claude, &cmd), "claude");
+    // 不带参数的交互选择器标记 `--resume` 保留原样。
+    assert_eq!(
+        strip_resume_args(AgentKind::Claude, "claude --resume"),
+        "claude --resume"
+    );
 
     // 4. Antigravity
     let cmd = build_resume_command(

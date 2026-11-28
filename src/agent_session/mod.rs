@@ -93,19 +93,10 @@ pub fn strip_resume_args(kind: AgentKind, command: &str) -> String {
         let tok = tokens[i].as_str();
         // 跳过第 0 个 token（可执行文件名），避免误伤名为 `resume` 的路径段。
         if i > 0 {
+            let has_value = tokens.get(i + 1).is_some_and(|next| !next.starts_with('-'));
             match kind {
-                AgentKind::Lx => {
-                    if matches!(tok, "-s" | "--session") {
-                        i += 2;
-                        continue;
-                    }
-                    if tok.starts_with("--session=") || tok.starts_with("-s=") {
-                        i += 1;
-                        continue;
-                    }
-                }
-                AgentKind::OpenCode => {
-                    if matches!(tok, "-s" | "--session") {
+                AgentKind::Lx | AgentKind::OpenCode => {
+                    if matches!(tok, "-s" | "--session") && has_value {
                         i += 2;
                         continue;
                     }
@@ -115,19 +106,16 @@ pub fn strip_resume_args(kind: AgentKind, command: &str) -> String {
                     }
                 }
                 AgentKind::Codex => {
-                    if tok == "resume" {
-                        i += 1;
-                        // 紧跟的位置参数（非 flag）是旧 session_id（或 `--last`）。
-                        if let Some(next) = tokens.get(i)
-                            && (!next.starts_with('-') || next == "--last")
-                        {
-                            i += 1;
-                        }
+                    if tok == "resume"
+                        && let Some(next) = tokens.get(i + 1)
+                        && (!next.starts_with('-') || next == "--last")
+                    {
+                        i += 2;
                         continue;
                     }
                 }
                 AgentKind::Claude => {
-                    if matches!(tok, "-r" | "--resume") {
+                    if matches!(tok, "-r" | "--resume") && has_value {
                         i += 2;
                         continue;
                     }
@@ -137,7 +125,7 @@ pub fn strip_resume_args(kind: AgentKind, command: &str) -> String {
                     }
                 }
                 AgentKind::Antigravity => {
-                    if tok == "--conversation" {
+                    if tok == "--conversation" && has_value {
                         i += 2;
                         continue;
                     }
