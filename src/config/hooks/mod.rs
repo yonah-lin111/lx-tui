@@ -1,10 +1,20 @@
 //! Agent 运行时 Hook 配置发现、路径解析、读写与哈希信任状态。
 
+pub mod discovery;
 pub mod schema;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub use discovery::{
+    AGENT_DEFAULT_MAX_STEPS, AGENT_DEFAULT_TIMEOUT_SEC, AGENT_MAX_STEPS_LIMIT,
+    AGENT_MAX_TIMEOUT_SEC, DEFAULT_ADDITIONAL_CONTEXT_LIMIT, DEFAULT_HOOK_TIMEOUT_SEC,
+    DiscoveredHook, DiscoveryReport, HookDiscoveryPaths, HookListEntry,
+    MAX_MCP_ADDITIONAL_CONTEXT_LIMIT, NormalizedHandlerSpec, PROMPT_DEFAULT_TIMEOUT_SEC,
+    PROMPT_MAX_TIMEOUT_SEC, SHORT_EVENT_DEFAULT_TIMEOUT_SEC, SHORT_EVENT_MAX_TIMEOUT_SEC,
+    discover_hooks_for_workspace, discover_hooks_from_paths, is_simple_matcher_pattern,
+    validate_hooks_file,
+};
 pub use schema::{
     HookEntryState, HookEventName, HookEventsConfig, HookFailurePolicy, HookHandlerConfig,
     HookSource, HookTrustStatus, HooksFile, HooksStateFile, MatcherGroup, compute_hook_hash,

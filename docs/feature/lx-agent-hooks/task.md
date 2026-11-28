@@ -20,7 +20,7 @@
   - 实现确定性规范化身份哈希 `compute_hook_hash(&HookEventName, Option<&str>, &HookHandlerConfig) -> String`（基于 `sha2::Sha256`）。
   - 实现路径解析与原子读写（0600 权限）：`user_hooks_path()`、`project_local_hooks_path(repo_root)`、`repo_hooks_path(repo_root)`、`hooks_state_path()`、`load_hooks_file`、`save_hooks_file`、`load_hooks_state`、`save_hooks_state`。
 
-- [ ] **A3. 三层发现、校验与信任判定（`src/config/hooks/discovery.rs`）**
+- [x] **A3. 三层发现、校验与信任判定（`src/config/hooks/discovery.rs`）**
   - 按 `User -> ProjectLocal -> Repo` 顺序发现并分配全局单调 `display_order` 与稳定持久化 `key`。
   - 实现全套校验规则：超时 clamp（`SessionEnd`/`Interrupt` 1..=3s、`Prompt` 1..=120s、`Agent` 1..=300s & `max_steps` 1..=25、其余 ≥1s 默认 600s）、`async` 强制同步告警、`onFailure: "block"` 合法性拒绝、空字段拒绝、非法正则 matcher 跳过、`additionalContextLimit` 校验（默认 2500、MCP 1..=10000）。
   - 计算 `HookTrustStatus`（本机默认 `Trusted`，仓库级比对 `hooks_state.json` 得出 `Trusted`/`Modified`/`Untrusted`）与 `DiscoveryReport { handlers, entries, warnings, pending_review_count }`。
