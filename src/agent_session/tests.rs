@@ -41,10 +41,30 @@ fn strip_and_build_resume_command_handles_all_five_agents_without_stacking() {
     let cmd = build_resume_command(AgentKind::Claude, "claude --resume old-id", Some("new-id"));
     assert_eq!(cmd, "claude --resume new-id");
     assert_eq!(strip_resume_args(AgentKind::Claude, &cmd), "claude");
-    // 不带参数的交互选择器标记 `--resume` 保留原样。
+    // 不带参数的交互选择器标记 `--resume` 在无 session 时保留原样；带新 session 时必须剥离。
     assert_eq!(
         strip_resume_args(AgentKind::Claude, "claude --resume"),
         "claude --resume"
+    );
+    assert_eq!(
+        build_resume_command(AgentKind::Claude, "claude --resume", Some("new-id")),
+        "claude --resume new-id"
+    );
+    assert_eq!(
+        build_resume_command(AgentKind::Claude, "claude --continue", Some("new-id")),
+        "claude --resume new-id"
+    );
+    assert_eq!(
+        build_resume_command(AgentKind::Codex, "codex resume", Some("uuid-2")),
+        "codex resume uuid-2"
+    );
+    assert_eq!(
+        build_resume_command(AgentKind::Codex, "codex resume --all", Some("uuid-2")),
+        "codex resume uuid-2"
+    );
+    assert_eq!(
+        build_resume_command(AgentKind::OpenCode, "opencode -c", Some("ses_2")),
+        "opencode -s ses_2"
     );
 
     // 4. Antigravity
@@ -134,6 +154,33 @@ fn parse_session_from_argv_extracts_explicit_resume_args_including_node_wrappers
         .as_deref(),
         Some("ses_lx")
     );
+    // 无参标志后紧跟其他 option 时不得误将 option 当成 session_id。
+    assert_eq!(
+        parse_session_from_argv(
+            AgentKind::Claude,
+            &[
+                "claude".into(),
+                "--resume".into(),
+                "--model".into(),
+                "opus".into()
+            ]
+        ),
+        None
+    );
+    assert_eq!(
+        parse_session_from_argv(
+            AgentKind::OpenCode,
+            &["opencode".into(), "-s".into(), "--print-logs".into()]
+        ),
+        None
+    );
+    assert_eq!(
+        parse_session_from_argv(
+            AgentKind::Antigravity,
+            &["agy".into(), "--conversation".into(), "--help".into()]
+        ),
+        None
+    );
 }
 
 #[test]
@@ -218,7 +265,7 @@ fn discovery_reads_codex_claude_and_agy_fixtures() {
     let ws_canon = std::fs::canonicalize(&ws).expect("canon");
     let ws_str = ws_canon.to_string_lossy().into_owned();
 
-    // 1. Codex
+    // 1. Codex (覆盖旧 user_message 以及真实 item_completed UserMessage / response_item，过滤系统上下文块)
     let codex_day = dir.join("codex/sessions/2026/11/28");
     std::fs::create_dir_all(&codex_day).expect("codex dir");
     std::fs::write(
@@ -228,6 +275,15 @@ fn discovery_reads_codex_claude_and_agy_fixtures() {
         ),
     )
     .expect("codex rollout");
+    std::fs::write(
+        codex_day.join("rollout-2.jsonl"),
+        format!(
+            "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"codex-2\",\"cwd\":\"{ws_str}\"}}}}\n\
+             {{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"user\",\"content\":[{{\"type\":\"input_text\",\"text\":\"# AGENTS.md instructions\"}}]}}}}\n\
+             {{\"type\":\"event_msg\",\"payload\":{{\"type\":\"item_completed\",\"item\":{{\"type\":\"UserMessage\",\"content\":[{{\"type\":\"text\",\"text\":\"Implement session binding\"}}]}}}}}}\n"
+        ),
+    )
+    .expect("codex rollout 2");
     let codex_hist = dir.join("codex/history.jsonl");
     std::fs::write(
         &codex_hist,
@@ -235,9 +291,17 @@ fn discovery_reads_codex_claude_and_agy_fixtures() {
     )
     .expect("codex hist");
     let codex = discover_codex_sessions_at(&dir.join("codex/sessions"), Some(&codex_hist), &ws, 10);
-    assert_eq!(codex.len(), 1);
-    assert_eq!(codex[0].id, "codex-1");
-    assert_eq!(codex[0].title.as_deref(), Some("Fix auth bug"));
+    assert_eq!(codex.len(), 2);
+    assert!(
+        codex
+            .iter()
+            .any(|s| s.id == "codex-1" && s.title.as_deref() == Some("Fix auth bug"))
+    );
+    assert!(
+        codex
+            .iter()
+            .any(|s| s.id == "codex-2" && s.title.as_deref() == Some("Implement session binding"))
+    );
 
     // 2. Claude (PID file + projects jsonl + history)
     let claude_sessions = dir.join("claude/sessions");
@@ -313,7 +377,7 @@ fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossi
             viewed_at_ms: Some(2500),
         },
     ];
-    let mut last_ts = 0;
+    let mut last_ts: Option<i64> = None;
 
     // 1. 首次启动带 argv `opencode -s ses_alpha` 锚定到 pane_a，并标记 argv 已消费。
     let panes = vec![PaneProbeInput {
@@ -326,6 +390,7 @@ fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossi
         is_working: false,
         current_session_id: None,
         current_title: None,
+        manual: false,
         consumed_argv_session: None,
     }];
     let updates = match_workspace_sessions(&panes, &sessions, &HashMap::new(), &mut last_ts);
@@ -349,6 +414,7 @@ fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossi
             is_working: false,
             current_session_id: Some("ses_alpha".into()),
             current_title: Some("Alpha task".into()),
+            manual: false,
             consumed_argv_session: Some((101, "ses_alpha".into())),
         },
         // 同工作区第二个窗格运行 Alpha task，双方互不串号。
@@ -362,6 +428,7 @@ fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossi
             is_working: false,
             current_session_id: None,
             current_title: None,
+            manual: false,
             consumed_argv_session: None,
         },
     ];
@@ -389,9 +456,9 @@ fn matcher_does_not_blindly_bind_old_history_on_cold_start_and_tracks_new_activi
         updated_at_ms: 1000,
         viewed_at_ms: None,
     }];
-    let mut last_ts = 0;
+    let mut last_ts: Option<i64> = None;
 
-    // 1. 冷启动空白 Codex（无 argv / 无 OSC 标题）：只记录基线 1000，不盲绑昨天旧会话。
+    // 1. 冷启动空白 Codex（无 argv / 无 OSC 标题）：只记录基线 Some(1000)，不盲绑昨天旧会话。
     let panes = vec![PaneProbeInput {
         pane_id: pane,
         kind: AgentKind::Codex,
@@ -402,12 +469,13 @@ fn matcher_does_not_blindly_bind_old_history_on_cold_start_and_tracks_new_activi
         is_working: false,
         current_session_id: None,
         current_title: None,
+        manual: false,
         consumed_argv_session: None,
     }];
     assert!(
         match_workspace_sessions(&panes, &old_sessions, &HashMap::new(), &mut last_ts).is_empty()
     );
-    assert_eq!(last_ts, 1000);
+    assert_eq!(last_ts, Some(1000));
 
     // 2. 用户发消息产生新会话（ts=2000 > 1000）：立即绑定到新会话。
     let next_sessions = vec![
@@ -422,5 +490,113 @@ fn matcher_does_not_blindly_bind_old_history_on_cold_start_and_tracks_new_activi
     let updates = match_workspace_sessions(&panes, &next_sessions, &HashMap::new(), &mut last_ts);
     assert_eq!(updates.len(), 1);
     assert_eq!(updates[0].session_id, "new-2");
-    assert_eq!(last_ts, 2000);
+    assert_eq!(last_ts, Some(2000));
+
+    // 3. 空目录初始化为 Some(0) 后，第一条会话（ts=500）立即绑定，不再漏绑。
+    let mut empty_ts: Option<i64> = None;
+    assert!(match_workspace_sessions(&panes, &[], &HashMap::new(), &mut empty_ts).is_empty());
+    assert_eq!(empty_ts, Some(0));
+    let first_updates =
+        match_workspace_sessions(&panes, &old_sessions, &HashMap::new(), &mut empty_ts);
+    assert_eq!(first_updates.len(), 1);
+    assert_eq!(first_updates[0].session_id, "old-1");
+}
+
+#[test]
+fn matcher_protects_manual_binding_freezes_multi_working_and_prefers_exact_title() {
+    let pane_a = PaneId::alloc();
+    let pane_b = PaneId::alloc();
+
+    // 1. manual=true 的窗格不被 Level 3 覆盖；多路同时 working 时保持不动且不吞掉时间戳。
+    let mut ts = Some(1000);
+    let sessions = vec![AgentSessionSummary {
+        id: "new-1".into(),
+        title: Some("New activity".into()),
+        updated_at_ms: 2000,
+        viewed_at_ms: None,
+    }];
+    let manual_panes = vec![PaneProbeInput {
+        pane_id: pane_a,
+        kind: AgentKind::Codex,
+        pid: Some(10),
+        argv: vec!["codex".into()],
+        osc_title: None,
+        is_focused: true,
+        is_working: true,
+        current_session_id: Some("manual-ses".into()),
+        current_title: Some("Manual".into()),
+        manual: true,
+        consumed_argv_session: None,
+    }];
+    assert!(
+        match_workspace_sessions(&manual_panes, &sessions, &HashMap::new(), &mut ts).is_empty()
+    );
+
+    let mut ts2 = Some(1000);
+    let dual_working = vec![
+        PaneProbeInput {
+            pane_id: pane_a,
+            kind: AgentKind::Codex,
+            pid: Some(10),
+            argv: vec!["codex".into()],
+            osc_title: None,
+            is_focused: true,
+            is_working: true,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+        PaneProbeInput {
+            pane_id: pane_b,
+            kind: AgentKind::Codex,
+            pid: Some(20),
+            argv: vec!["codex".into()],
+            osc_title: None,
+            is_focused: false,
+            is_working: true,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+    ];
+    assert!(
+        match_workspace_sessions(&dual_working, &sessions, &HashMap::new(), &mut ts2).is_empty()
+    );
+    assert_eq!(ts2, Some(1000), "多路并发歧义不得吞掉时间戳");
+
+    // 2. 精确标题优先于更新的前缀匹配。
+    let mut ts3 = Some(2000);
+    let title_sessions = vec![
+        AgentSessionSummary {
+            id: "ses_prefix_newer".into(),
+            title: Some("Refactor sidebar tests".into()),
+            updated_at_ms: 3000,
+            viewed_at_ms: None,
+        },
+        AgentSessionSummary {
+            id: "ses_exact_older".into(),
+            title: Some("Refactor sidebar".into()),
+            updated_at_ms: 1000,
+            viewed_at_ms: None,
+        },
+    ];
+    let title_panes = vec![PaneProbeInput {
+        pane_id: pane_a,
+        kind: AgentKind::OpenCode,
+        pid: Some(30),
+        argv: vec!["opencode".into()],
+        osc_title: Some("OC | Refactor sidebar".into()),
+        is_focused: true,
+        is_working: false,
+        current_session_id: None,
+        current_title: None,
+        manual: false,
+        consumed_argv_session: None,
+    }];
+    let matched =
+        match_workspace_sessions(&title_panes, &title_sessions, &HashMap::new(), &mut ts3);
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0].session_id, "ses_exact_older");
 }

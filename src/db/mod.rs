@@ -24,7 +24,6 @@ pub mod workspace;
 pub mod workspace_active;
 pub mod workspace_layout;
 
-pub(crate) use paths::inherited_host_db_path;
 pub use paths::{
     active_or_default_db_path, database_dir, database_path, default_db_path, is_dev_environment,
 };
@@ -33,7 +32,7 @@ pub use usage::*;
 pub use workspace::WorkspaceRecord;
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 

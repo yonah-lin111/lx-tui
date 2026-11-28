@@ -15,25 +15,29 @@ use super::super::workspace::{self, AGENT_LAUNCH_DELAY};
 
 const RESTART_AGENT_RESTORE_GRACE: Duration = Duration::from_secs(5);
 
-/// 喂入窗格输出；返回需要写回 PTY 的响应，并在捕获 `OSC 777;lx-session` 时实时同步侧栏会话绑定。
+/// 喂入窗格输出；返回需要写回 PTY 的响应，并在捕获 `OSC 777;lx-session` 或 `lx` 标题更新时实时同步侧栏会话绑定。
 pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
     let Some(pane) = state.pane_mut_anywhere(id) else {
         return Vec::new();
     };
     let responses = pane.terminal.feed(bytes);
+    let mut layout_dirty = false;
+    let osc_title = pane
+        .terminal
+        .title()
+        .and_then(|title| normalize_osc_title(AgentKind::Lx, title));
     if let Some(session_update) = pane.terminal.take_lx_session_update() {
-        let osc_title = pane
-            .terminal
-            .title()
-            .and_then(|title| normalize_osc_title(AgentKind::Lx, title));
         match session_update {
             Some(session_id) => {
+                let keep_manual = pane
+                    .bound_session(AgentKind::Lx)
+                    .is_some_and(|b| b.session_id == session_id && b.manual);
                 pane.terminal_agent_session = Some((
                     AgentKind::Lx,
                     AgentSessionBinding {
                         session_id,
-                        title: osc_title,
-                        manual: false,
+                        title: osc_title.clone(),
+                        manual: keep_manual,
                     },
                 ));
             }
@@ -47,6 +51,16 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
                 }
             }
         }
+        layout_dirty = true;
+    } else if pane.agent.as_ref().is_some_and(|s| s.kind == AgentKind::Lx)
+        && let Some((AgentKind::Lx, binding)) = pane.terminal_agent_session.as_mut()
+        && let Some(new_title) = osc_title
+        && binding.title.as_deref() != Some(new_title.as_str())
+    {
+        binding.title = Some(new_title);
+        layout_dirty = true;
+    }
+    if layout_dirty {
         workspace::mark_pane_layout_dirty(state, id);
     }
     responses
@@ -58,9 +72,36 @@ pub fn mark_pane_exited(state: &mut AppState, id: PaneId) {
         pane.exited = true;
         pane.restoring_agent = None;
         pane.terminal_agent_pid = None;
+        pane.terminal_in_shell = false;
         pane.terminal.clear_lx_right_click_zone();
     }
     update_pane_agent(state, id, None);
+}
+
+/// 推导终端 Agent 缺失 `terminal_agent_command` 时的可靠启动命令：
+/// - `Lx`：若 PATH 存在 `lx` 用 `"lx"`，否则用宿主可执行路径；
+/// - 外部 Agent：优先已扫描到的 `installed_agents`，其次 PATH 命中的候选名，最后回退 `launch_names(kind)[0]`。
+pub(crate) fn resolve_fallback_agent_command(state: &AppState, kind: AgentKind) -> String {
+    if kind == AgentKind::Lx {
+        if crate::platform::find_executable(&["lx"]).is_some() {
+            return "lx".to_string();
+        }
+        if let Some(exe) = crate::pty::resolve_host_lx_exe(std::env::current_exe().ok()) {
+            return crate::platform::shell_quote_path(&exe);
+        }
+        return "lx".to_string();
+    }
+    if let Some(installed) = state
+        .installed_agents
+        .iter()
+        .find(|agent| agent.kind == kind)
+    {
+        return installed.command.clone();
+    }
+    if let Some((name, _)) = crate::platform::find_executable(launch_names(kind)) {
+        return name;
+    }
+    launch_names(kind)[0].to_string()
 }
 
 /// 更新窗格 shell cwd（路径与标题标签）；任一变化返回 true（供置脏重绘）。
@@ -138,10 +179,12 @@ pub fn update_pane_agent(
             if let Some((_, existing_title)) = pane.terminal_agent_title.take() {
                 pane.terminal_agent_title = Some((next.kind, existing_title));
             }
+            // 跨种类切换，或已退出条目被用户在 shell 内手动重新启动（非经侧栏重开路径）时，清掉陈旧会话绑定。
             if pane
                 .terminal_agent_session
                 .as_ref()
                 .is_some_and(|(kind, _)| *kind != next.kind)
+                || (was_exited && pane.terminal_agent_session.is_some())
             {
                 pane.terminal_agent_session = None;
                 pane.terminal.clear_lx_session_id();
@@ -183,6 +226,7 @@ pub fn update_pane_agent(
                 });
             }
             pane.terminal_agent_exited = false;
+            pane.terminal_in_shell = false;
             pane.agent = Some(next);
             kind_changed || was_exited
         }
@@ -212,6 +256,7 @@ pub fn restart_terminal_agent(
     {
         return false;
     }
+    let fallback_cmd = resolve_fallback_agent_command(state, agent_kind);
     let Some(pane) = state
         .workspaces
         .get_mut(workspace_index)
@@ -224,13 +269,7 @@ pub fn restart_terminal_agent(
         .terminal_agent_command
         .clone()
         .filter(|cmd| !cmd.trim().is_empty())
-        .or_else(|| {
-            launch_names(agent_kind)
-                .first()
-                .copied()
-                .map(str::to_string)
-        })
-        .unwrap_or_default();
+        .unwrap_or(fallback_cmd);
     let base_command = {
         let stripped = strip_resume_args(agent_kind, &raw_command);
         if stripped.is_empty() {
@@ -250,6 +289,7 @@ pub fn restart_terminal_agent(
     pane.exited = false;
     pane.terminal_agent_exited = false;
     pane.terminal_agent_pid = None;
+    pane.terminal_in_shell = false;
     pane.terminal_agent_command = (!base_command.is_empty()).then_some(base_command);
     pane.agent = Some(PaneAgentSnapshot {
         kind: agent_kind,

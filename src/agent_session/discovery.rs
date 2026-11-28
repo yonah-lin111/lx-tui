@@ -19,9 +19,9 @@ pub const MAX_DISCOVERED_SESSIONS: usize = 100;
 /// 尾部 history.jsonl 最大读取字节数（2 MiB，避免超大文件拖慢轮询）。
 const HISTORY_TAIL_BYTES: u64 = 2 * 1024 * 1024;
 /// Codex sessions 目录扫描文件上限（排序前预截断，防止海量文件全扫）。
-const MAX_CODEX_SCAN_FILES: usize = 300;
-/// 单文件标题探测最多读取行数。
-const MAX_FILE_PROBE_LINES: usize = 40;
+const MAX_CODEX_SCAN_FILES: usize = 1000;
+/// 单文件标题探测最多读取行数（覆盖前置系统上下文与首条真实用户消息）。
+const MAX_FILE_PROBE_LINES: usize = 80;
 
 /// 按 Agent 种类与工作区路径只读发现本地会话列表（按活跃时间倒序，最多 100 条）。
 pub fn discover_sessions(
@@ -412,14 +412,35 @@ fn parse_codex_rollout_meta(path: &Path) -> Option<(String, String, Option<Strin
                     .and_then(|v| v.as_str())
                     .map(str::to_string);
             }
-        } else if title.is_none() && kind == Some("event_msg") {
+        }
+        if title.is_none() && kind == Some("event_msg") {
             let payload = val.get("payload");
-            if payload.and_then(|p| p.get("type")).and_then(|v| v.as_str()) == Some("user_message")
-            {
+            let msg_type = payload.and_then(|p| p.get("type")).and_then(|v| v.as_str());
+            if msg_type == Some("user_message") {
                 title = payload
                     .and_then(|p| p.get("message"))
                     .and_then(|v| v.as_str())
-                    .and_then(non_empty_single_line);
+                    .and_then(clean_codex_user_text);
+            } else if msg_type == Some("item_completed")
+                && payload
+                    .and_then(|p| p.get("item"))
+                    .and_then(|item| item.get("type"))
+                    .and_then(|v| v.as_str())
+                    == Some("UserMessage")
+            {
+                title = payload
+                    .and_then(|p| p.get("item"))
+                    .and_then(|item| item.get("content"))
+                    .and_then(extract_codex_content_text);
+            }
+        } else if title.is_none() && kind == Some("response_item") {
+            let payload = val.get("payload");
+            if payload.and_then(|p| p.get("type")).and_then(|v| v.as_str()) == Some("message")
+                && payload.and_then(|p| p.get("role")).and_then(|v| v.as_str()) == Some("user")
+            {
+                title = payload
+                    .and_then(|p| p.get("content"))
+                    .and_then(extract_codex_content_text);
             }
         }
         if id.is_some() && cwd.is_some() && title.is_some() {
@@ -428,6 +449,31 @@ fn parse_codex_rollout_meta(path: &Path) -> Option<(String, String, Option<Strin
     }
 
     Some((id?, cwd?, title))
+}
+
+fn extract_codex_content_text(val: &serde_json::Value) -> Option<String> {
+    if let Some(text) = val.as_str() {
+        return clean_codex_user_text(text);
+    }
+    let arr = val.as_array()?;
+    for item in arr {
+        let item_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        if matches!(item_type, "text" | "input_text" | "")
+            && let Some(raw) = item.get("text").and_then(|v| v.as_str())
+            && let Some(clean) = clean_codex_user_text(raw)
+        {
+            return Some(clean);
+        }
+    }
+    None
+}
+
+fn clean_codex_user_text(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('<') || trimmed.starts_with("# AGENTS.md") {
+        return None;
+    }
+    non_empty_single_line(trimmed)
 }
 
 fn load_codex_history_titles(path: &Path) -> HashMap<String, (i64, String)> {

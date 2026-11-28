@@ -784,6 +784,9 @@ fn reset_right_click_zone() {
 }
 
 /// 启动时按 `--session <ID>` 恢复指定 `lx` 对话；找不到或库不可用时保留欢迎页并在窗格内提示。
+///
+/// 先同步填充 git 仓库元数据，确保随后第 1 帧消费的 `ListSubagents` / `LoadExternalAgents`
+/// 与 `set_project_root` 均拿到主仓库根（即使位于仓库外路径的 linked worktree）。
 fn restore_standalone_session(persistence: &Persistence, state: &mut AppState, session_id: &str) {
     let trimmed = session_id.trim();
     if trimmed.is_empty() {
@@ -796,9 +799,11 @@ fn restore_standalone_session(persistence: &Persistence, state: &mut AppState, s
         .workspace_cwd_for_pane(pane)
         .or_else(|| std::env::current_dir().ok());
     let loaded = cwd.is_some_and(|dir| {
-        let workspace = crate::git::list_worktrees(&dir)
-            .map(|list| list.repo_root)
-            .unwrap_or(dir);
+        let git_refresh = super::git::resolve_workspace_git(&dir);
+        update::apply_git_refresh(state, &dir, git_refresh);
+        let workspace = state
+            .chat_session_key_for_pane(pane)
+            .unwrap_or_else(|| dir.clone());
         persistence.resume_chat_session_into_pane(state, pane, &workspace, trimmed)
     });
     if !loaded {

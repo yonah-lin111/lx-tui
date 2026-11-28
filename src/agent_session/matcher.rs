@@ -19,6 +19,8 @@ pub struct PaneProbeInput {
     pub is_working: bool,
     pub current_session_id: Option<String>,
     pub current_title: Option<String>,
+    /// 当前绑定是否由用户手动指定（保护不被 Level 3 启发式覆盖）。
+    pub manual: bool,
     /// 本进程已经消费过的 `(pid, argv_session_id)`：防止用户切走会话后被静态启动参数拉回。
     pub consumed_argv_session: Option<(u32, String)>,
 }
@@ -30,6 +32,7 @@ pub struct SessionBindingUpdate {
     pub kind: AgentKind,
     pub session_id: String,
     pub title: Option<String>,
+    pub expected_pid: Option<u32>,
     pub mark_argv_consumed: Option<(u32, String)>,
 }
 
@@ -107,6 +110,14 @@ pub fn normalize_osc_title(kind: AgentKind, raw: &str) -> Option<String> {
     (!collapsed.is_empty()).then_some(collapsed)
 }
 
+fn title_exact_matches(session_title: Option<&str>, osc_norm: &str) -> bool {
+    let Some(raw) = session_title else {
+        return false;
+    };
+    let s_norm: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    !s_norm.is_empty() && s_norm == osc_norm
+}
+
 fn title_matches(session_title: Option<&str>, osc_norm: &str) -> bool {
     let Some(raw) = session_title else {
         return false;
@@ -141,7 +152,7 @@ pub fn match_workspace_sessions(
     panes: &[PaneProbeInput],
     sessions: &[AgentSessionSummary],
     claude_pid_sessions: &HashMap<u32, String>,
-    last_seen_activity_ts: &mut i64,
+    last_seen_activity_ts: &mut Option<i64>,
 ) -> Vec<SessionBindingUpdate> {
     if panes.is_empty() {
         return Vec::new();
@@ -168,6 +179,7 @@ pub fn match_workspace_sessions(
                     kind: pane.kind,
                     session_id: pid_session.clone(),
                     title,
+                    expected_pid: pane.pid,
                     mark_argv_consumed: None,
                 });
             }
@@ -190,6 +202,7 @@ pub fn match_workspace_sessions(
                     kind: pane.kind,
                     session_id: argv_id.clone(),
                     title,
+                    expected_pid: pane.pid,
                     mark_argv_consumed: Some((pid, argv_id)),
                 });
             }
@@ -216,14 +229,17 @@ pub fn match_workspace_sessions(
         if candidates.is_empty() {
             continue;
         }
-        // 优先未被同工作区其他窗格占用的会话；若当前绑定的会话也在候选里且未冲突，优先保稳。
+        // 优先：精确标题 > 未被同工作区其他窗格占用 > 当前已绑定会话 > 最近活跃时间。
         candidates.sort_by(|a, b| {
+            let a_exact = title_exact_matches(a.title.as_deref(), &osc_norm);
+            let b_exact = title_exact_matches(b.title.as_deref(), &osc_norm);
             let a_unclaimed = !claimed_sessions.contains(&a.id);
             let b_unclaimed = !claimed_sessions.contains(&b.id);
             let a_current = pane.current_session_id.as_deref() == Some(a.id.as_str());
             let b_current = pane.current_session_id.as_deref() == Some(b.id.as_str());
-            b_unclaimed
-                .cmp(&a_unclaimed)
+            b_exact
+                .cmp(&a_exact)
+                .then_with(|| b_unclaimed.cmp(&a_unclaimed))
                 .then_with(|| b_current.cmp(&a_current))
                 .then_with(|| b.activity_ts_ms().cmp(&a.activity_ts_ms()))
         });
@@ -244,6 +260,7 @@ pub fn match_workspace_sessions(
                 kind: pane.kind,
                 session_id: matched.id.clone(),
                 title: matched.title.clone(),
+                expected_pid: pane.pid,
                 mark_argv_consumed: None,
             });
         }
@@ -258,31 +275,30 @@ pub fn match_workspace_sessions(
         }
     }
 
-    // Level 3: 活跃时间增量追踪（冷启动只初始化基线，不盲绑旧历史）。
+    // Level 3: 活跃时间增量追踪（冷启动先建立基线 `Some(max_ts)`，不盲绑旧历史；空目录建 `Some(0)`）。
     let max_ts = sessions
         .iter()
         .map(AgentSessionSummary::activity_ts_ms)
         .max()
         .unwrap_or(0);
-    if *last_seen_activity_ts == 0 {
-        *last_seen_activity_ts = max_ts;
+    let Some(prev_ts) = *last_seen_activity_ts else {
+        *last_seen_activity_ts = Some(max_ts);
+        return updates;
+    };
+    if max_ts <= prev_ts {
         return updates;
     }
-    if max_ts <= *last_seen_activity_ts {
-        return updates;
-    }
-    let prev_ts = *last_seen_activity_ts;
-    *last_seen_activity_ts = max_ts;
 
     let unresolved: Vec<&PaneProbeInput> = panes
         .iter()
-        .filter(|p| !resolved_panes.contains(&p.pane_id))
+        .filter(|p| !resolved_panes.contains(&p.pane_id) && !p.manual)
         .collect();
     if unresolved.is_empty() {
+        *last_seen_activity_ts = Some(max_ts);
         return updates;
     }
 
-    // 选出刚刚活跃且尚未被同工作区其他窗格按 Level 1/2 占用的最新会话。
+    // 选出刚刚活跃且尚未被同工作区其他窗格占用的最新会话。
     let Some(newest) = sessions
         .iter()
         .filter(|s| s.activity_ts_ms() > prev_ts)
@@ -293,29 +309,40 @@ pub fn match_workspace_sessions(
         })
         .max_by_key(|s| s.activity_ts_ms())
     else {
+        *last_seen_activity_ts = Some(max_ts);
         return updates;
     };
 
-    // 归属仲裁：唯一未决窗格 > 唯一 working 窗格 > 唯一 focused 窗格；多路并发歧义时不动。
-    let target = if panes.len() == 1 && unresolved.len() == 1 {
-        Some(unresolved[0])
+    // 优先尚未绑定任何会话的空闲新窗格，避免已绑定窗格抢夺兄弟窗格的新建会话。
+    let unassigned: Vec<&PaneProbeInput> = unresolved
+        .iter()
+        .copied()
+        .filter(|p| p.current_session_id.is_none())
+        .collect();
+    let pool = if !unassigned.is_empty() {
+        unassigned
     } else {
-        let working: Vec<&PaneProbeInput> = unresolved
-            .iter()
-            .copied()
-            .filter(|p| p.is_working)
-            .collect();
-        if working.len() == 1 {
+        unresolved
+    };
+
+    // 归属仲裁：唯一候选窗格 > 唯一 working 窗格（多路 working 并发时严格不动）> 唯一 focused 窗格。
+    let target = if panes.len() == 1 && pool.len() == 1 {
+        Some(pool[0])
+    } else {
+        let working: Vec<&PaneProbeInput> = pool.iter().copied().filter(|p| p.is_working).collect();
+        if working.len() > 1 {
+            // 多路同时 working 且无标题/PID 区分：存在并发歧义，保持不动且不吞掉时间戳。
+            return updates;
+        } else if working.len() == 1 {
             Some(working[0])
         } else {
-            let focused: Vec<&PaneProbeInput> = unresolved
-                .iter()
-                .copied()
-                .filter(|p| p.is_focused)
-                .collect();
+            let focused: Vec<&PaneProbeInput> =
+                pool.iter().copied().filter(|p| p.is_focused).collect();
             (focused.len() == 1).then_some(focused[0])
         }
     };
+
+    *last_seen_activity_ts = Some(max_ts);
 
     if let Some(pane) = target
         && (pane.current_session_id.as_deref() != Some(newest.id.as_str())
@@ -326,6 +353,7 @@ pub fn match_workspace_sessions(
             kind: pane.kind,
             session_id: newest.id.clone(),
             title: newest.title.clone(),
+            expected_pid: pane.pid,
             mark_argv_consumed: None,
         });
     }

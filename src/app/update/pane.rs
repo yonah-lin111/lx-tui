@@ -31,6 +31,7 @@ pub use popups::{
     select_lx_refer, select_lx_slash, switch_lx_mention_tab, sync_all_lx_mention_roots,
     sync_lx_mention_root, take_lx_mention_scan_requests,
 };
+pub(crate) use runtime::resolve_fallback_agent_command;
 pub use runtime::{
     feed_pane, focus_agent_pane, mark_pane_exited, restart_terminal_agent, set_terminal_scroll,
     update_pane_agent, update_pane_cwd,

@@ -8,11 +8,11 @@ use crate::app::actions::OverlayKey;
 use crate::app::effects::Effect;
 use crate::app::overlay::{BindSessionDialog, Overlay};
 use crate::app::state::{AgentSessionBinding, AppState, PendingAgentLaunch};
-use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot, launch_names};
+use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
 use crate::tiling::PaneId;
 
 use super::menu::close_overlay;
-use super::pane::{focus_agent_pane, restart_terminal_agent};
+use super::pane::{focus_agent_pane, resolve_fallback_agent_command, restart_terminal_agent};
 use super::workspace;
 
 const ACTIVATE_AGENT_RESTORE_GRACE: Duration = Duration::from_secs(5);
@@ -27,7 +27,7 @@ pub fn activate_agent_item(state: &mut AppState, pane_id: PaneId) -> bool {
         return false;
     }
     let ws_idx = state.active_workspace;
-    let Some((tab_idx, kind, session_id, pty_exited, raw_cmd)) =
+    let Some((tab_idx, kind, session_id, pty_exited, in_shell, raw_cmd)) =
         state.workspaces.get(ws_idx).and_then(|ws| {
             ws.tabs.iter().enumerate().find_map(|(tab_idx, tab)| {
                 let pane = tab.pane(pane_id)?;
@@ -40,6 +40,7 @@ pub fn activate_agent_item(state: &mut AppState, pane_id: PaneId) -> bool {
                     *kind,
                     binding.session_id.clone(),
                     pane.exited,
+                    pane.terminal_in_shell,
                     pane.terminal_agent_command.clone(),
                 ))
             })
@@ -48,20 +49,24 @@ pub fn activate_agent_item(state: &mut AppState, pane_id: PaneId) -> bool {
         return true;
     };
 
-    if pty_exited {
+    if pty_exited || !in_shell {
         return restart_terminal_agent(state, ws_idx, tab_idx, pane_id, kind);
     }
 
-    // 底层 shell 仍在运行：直接向存活 PTY 写入 resume 命令拉起原会话，无需重开 PTY。
+    // 底层处于空闲交互 shell：清掉残留终端标题与旧 lx 会话缓存后，直接向存活 PTY 写入 resume 命令。
+    let fallback = resolve_fallback_agent_command(state, kind);
     let base_cmd = raw_cmd
         .as_deref()
         .map(|cmd| strip_resume_args(kind, cmd))
         .filter(|cmd| !cmd.is_empty())
-        .unwrap_or_else(|| launch_names(kind)[0].to_string());
+        .unwrap_or(fallback);
     let launch_cmd = build_resume_command(kind, &base_cmd, Some(&session_id));
     let now = Instant::now();
     if let Some(pane) = state.pane_mut_anywhere(pane_id) {
+        pane.terminal.clear_title();
+        pane.terminal.clear_lx_session_id();
         pane.terminal_agent_exited = false;
+        pane.terminal_in_shell = false;
         pane.terminal_agent_command = Some(base_cmd);
         pane.agent = Some(PaneAgentSnapshot {
             kind,
@@ -310,6 +315,9 @@ pub fn unbind_agent_session(
         return;
     }
     pane_state.set_agent_session(kind, None);
+    if kind == AgentKind::Lx {
+        pane_state.terminal.clear_lx_session_id();
+    }
     if pane_state.agent.is_none()
         && pane_state.terminal_agent_exited
         && pane_state.agent_title_override(kind).is_none()
@@ -339,18 +347,23 @@ pub fn sync_pane_agent_session(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    if let Some(current) = pane.bound_session(kind)
+    let (next_title, keep_manual) = if let Some(current) = pane.bound_session(kind)
         && current.session_id == session_id
-        && current.title == clean_title
     {
-        return false;
-    }
+        let merged_title = clean_title.or_else(|| current.title.clone());
+        if current.title == merged_title {
+            return false;
+        }
+        (merged_title, current.manual)
+    } else {
+        (clean_title, false)
+    };
     pane.set_agent_session(
         kind,
         Some(AgentSessionBinding {
             session_id,
-            title: clean_title,
-            manual: false,
+            title: next_title,
+            manual: keep_manual,
         }),
     );
     workspace::mark_pane_layout_dirty(state, pane_id);

@@ -244,3 +244,97 @@ fn unbind_agent_session_keeps_running_process_and_removes_titleless_exited_item(
             .terminal_agent_exited
     );
 }
+
+#[test]
+fn activate_restarts_when_not_in_shell_and_sync_preserves_manual_and_title() {
+    let mut state = AppState::demo();
+    let p_id = state.active_tab().layout.focus();
+    update_pane_agent(&mut state, p_id, Some(snap(AgentKind::OpenCode)));
+    {
+        let pane = state.pane_mut_anywhere(p_id).expect("pane");
+        pane.terminal_agent_command = Some("opencode".into());
+        pane.set_agent_session(
+            AgentKind::OpenCode,
+            Some(AgentSessionBinding {
+                session_id: "ses_manual".into(),
+                title: Some("Keep Title".into()),
+                manual: true,
+            }),
+        );
+    }
+
+    // 同 session_id 传 title: None 时保留原 title 与 manual=true。
+    assert!(!sync_pane_agent_session(
+        &mut state,
+        p_id,
+        AgentKind::OpenCode,
+        "ses_manual".into(),
+        None,
+    ));
+    let binding = state
+        .pane_anywhere(p_id)
+        .expect("pane")
+        .bound_session(AgentKind::OpenCode)
+        .expect("binding");
+    assert_eq!(binding.title.as_deref(), Some("Keep Title"));
+    assert!(binding.manual);
+
+    // 退出后前台被非 shell 交互程序占用（terminal_in_shell = false）：点击必须走 RestartPanePty。
+    update_pane_agent(&mut state, p_id, None);
+    state
+        .pane_mut_anywhere(p_id)
+        .expect("pane")
+        .terminal_in_shell = false;
+    assert!(activate_agent_item(&mut state, p_id));
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::RestartPanePty { pane } if *pane == p_id)),
+        "非 shell 占用时必须重建 PTY 而非直接往交互程序注入命令"
+    );
+}
+
+#[test]
+fn feed_pane_refreshes_lx_osc_title_and_unbind_clears_lx_session_id() {
+    let mut state = AppState::demo();
+    let p_id = state.active_tab().layout.focus();
+    update_pane_agent(&mut state, p_id, Some(snap(AgentKind::Lx)));
+    feed_pane(
+        &mut state,
+        p_id,
+        b"\x1b]0;lx-native\x07\x1b]777;lx-session;ses_lx_9\x07",
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(p_id)
+            .expect("pane")
+            .bound_session_title(AgentKind::Lx),
+        None
+    );
+
+    // 后续异步生成标题只刷新 OSC 0，不重发 OSC 777；侧栏标题应同步刷新。
+    feed_pane(
+        &mut state,
+        p_id,
+        b"\x1b]0;lx-native \xc2\xb7 Auto Title\x07",
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(p_id)
+            .expect("pane")
+            .bound_session_title(AgentKind::Lx),
+        Some("Auto Title")
+    );
+
+    // 解绑 Lx 会话必须同时清除 terminal.lx_session_id()，防止后续无参启动复活旧绑定。
+    unbind_agent_session(&mut state, 0, 0, p_id, AgentKind::Lx);
+    assert_eq!(
+        state
+            .pane_anywhere(p_id)
+            .expect("pane")
+            .terminal
+            .lx_session_id(),
+        None
+    );
+}

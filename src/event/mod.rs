@@ -231,8 +231,9 @@ pub enum AppEvent {
     },
     /// 运行中 Agent 切会话后台追踪结果回投。
     AgentSessionSynced {
+        generation: u64,
         updates: Vec<crate::agent_session::matcher::SessionBindingUpdate>,
-        last_seen_ts: HashMap<(PathBuf, crate::detect::AgentKind), i64>,
+        last_seen_ts: HashMap<(String, crate::detect::AgentKind), i64>,
     },
 }
 
@@ -771,12 +772,14 @@ async fn run_loop(
                         }
                     );
                     if let AppEvent::AgentSessionSynced {
+                        generation,
                         ref updates,
                         ref last_seen_ts,
                     } = message
                     {
                         agent_session::record_sync_tracker(
                             &mut agent_session_tracker,
+                            generation,
                             updates,
                             last_seen_ts.clone(),
                         );
@@ -807,12 +810,14 @@ async fn run_loop(
                             }
                         );
                         if let AppEvent::AgentSessionSynced {
+                            generation,
                             ref updates,
                             ref last_seen_ts,
                         } = message
                         {
                             agent_session::record_sync_tracker(
                                 &mut agent_session_tracker,
+                                generation,
                                 updates,
                                 last_seen_ts.clone(),
                             );

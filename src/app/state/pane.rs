@@ -138,6 +138,8 @@ pub struct Pane {
     pub terminal_agent_session: Option<(AgentKind, AgentSessionBinding)>,
     /// 最近一次探测到的前台 Agent 进程 PID（纯内存、不落库；供 `claude` PID 映射与换进程检测）。
     pub terminal_agent_pid: Option<u32>,
+    /// 窗格当前前台是否回到空闲交互 shell（纯内存、不落库；非 shell 如 vim/ssh 时点击重开需新建 PTY）。
+    pub terminal_in_shell: bool,
 }
 
 impl Tab {
@@ -237,6 +239,7 @@ impl Pane {
             terminal_agent_exited: false,
             terminal_agent_session: None,
             terminal_agent_pid: None,
+            terminal_in_shell: true,
         }
     }
 

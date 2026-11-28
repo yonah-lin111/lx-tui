@@ -81,8 +81,20 @@ fn command_has_lx_chat_subcommand(tokens: &[String]) -> bool {
     })
 }
 
-/// 从已保存的终端命令中剥离旧的 session resume 参数，还原干净基础命令。
+/// 从已保存的终端命令中剥离旧的带值 session resume 参数，还原干净基础命令。
+///
+/// 无值交互标记（如 `claude --resume`）在无绑定会话时保留，供用户保留原选择器模式。
 pub fn strip_resume_args(kind: AgentKind, command: &str) -> String {
+    strip_resume_args_inner(kind, command, false)
+}
+
+/// 绑定或恢复具体 `session_id` 前的彻底去参：除带值恢复参数外，额外剥离无值 `resume` / `--resume`
+/// 及冲突的 `-c` / `--continue`，防止拼出 `codex resume resume <id>` 或 `claude --continue --resume <id>`。
+fn strip_resume_args_for_rebind(kind: AgentKind, command: &str) -> String {
+    strip_resume_args_inner(kind, command, true)
+}
+
+fn strip_resume_args_inner(kind: AgentKind, command: &str, strip_bare_flags: bool) -> String {
     let tokens = split_command_tokens(command);
     if tokens.is_empty() {
         return String::new();
@@ -96,40 +108,81 @@ pub fn strip_resume_args(kind: AgentKind, command: &str) -> String {
             let has_value = tokens.get(i + 1).is_some_and(|next| !next.starts_with('-'));
             match kind {
                 AgentKind::Lx | AgentKind::OpenCode => {
-                    if matches!(tok, "-s" | "--session") && has_value {
-                        i += 2;
-                        continue;
+                    if matches!(tok, "-s" | "--session") {
+                        if has_value {
+                            i += 2;
+                            continue;
+                        }
+                        if strip_bare_flags {
+                            i += 1;
+                            continue;
+                        }
                     }
                     if tok.starts_with("--session=") || tok.starts_with("-s=") {
                         i += 1;
                         continue;
                     }
-                }
-                AgentKind::Codex => {
-                    if tok == "resume"
-                        && let Some(next) = tokens.get(i + 1)
-                        && (!next.starts_with('-') || next == "--last")
+                    if strip_bare_flags
+                        && kind == AgentKind::OpenCode
+                        && matches!(tok, "-c" | "--continue")
                     {
-                        i += 2;
+                        i += 1;
                         continue;
                     }
                 }
+                AgentKind::Codex => {
+                    if tok == "resume" {
+                        if let Some(next) = tokens.get(i + 1)
+                            && (!next.starts_with('-') || next == "--last")
+                        {
+                            i += 2;
+                            continue;
+                        }
+                        if strip_bare_flags {
+                            i += 1;
+                            if tokens.get(i).is_some_and(|next| next == "--all") {
+                                i += 1;
+                            }
+                            continue;
+                        }
+                    }
+                }
                 AgentKind::Claude => {
-                    if matches!(tok, "-r" | "--resume") && has_value {
-                        i += 2;
-                        continue;
+                    if matches!(tok, "-r" | "--resume") {
+                        if has_value {
+                            i += 2;
+                            continue;
+                        }
+                        if strip_bare_flags {
+                            i += 1;
+                            continue;
+                        }
                     }
                     if tok.starts_with("--resume=") || tok.starts_with("-r=") {
                         i += 1;
                         continue;
                     }
-                }
-                AgentKind::Antigravity => {
-                    if tok == "--conversation" && has_value {
-                        i += 2;
+                    if strip_bare_flags && matches!(tok, "-c" | "--continue") {
+                        i += 1;
                         continue;
                     }
+                }
+                AgentKind::Antigravity => {
+                    if tok == "--conversation" {
+                        if has_value {
+                            i += 2;
+                            continue;
+                        }
+                        if strip_bare_flags {
+                            i += 1;
+                            continue;
+                        }
+                    }
                     if tok.starts_with("--conversation=") {
+                        i += 1;
+                        continue;
+                    }
+                    if strip_bare_flags && matches!(tok, "-c" | "--continue") {
                         i += 1;
                         continue;
                     }
@@ -179,7 +232,9 @@ pub fn parse_session_from_argv(kind: AgentKind, argv: &[String]) -> Option<Strin
         match kind {
             AgentKind::Lx | AgentKind::OpenCode => {
                 if matches!(tok, "-s" | "--session") {
-                    return args.get(i + 1).and_then(|v| sanitize_session_id(v));
+                    if let Some(val) = args.get(i + 1).filter(|v| !v.starts_with('-')) {
+                        return sanitize_session_id(val);
+                    }
                 }
                 if let Some(val) = tok
                     .strip_prefix("--session=")
@@ -189,16 +244,18 @@ pub fn parse_session_from_argv(kind: AgentKind, argv: &[String]) -> Option<Strin
                 }
             }
             AgentKind::Codex => {
-                if tok == "resume" {
-                    let candidate = args.get(i + 1)?;
-                    if !candidate.starts_with('-') {
-                        return sanitize_session_id(candidate);
-                    }
+                if tok == "resume"
+                    && let Some(candidate) = args.get(i + 1)
+                    && !candidate.starts_with('-')
+                {
+                    return sanitize_session_id(candidate);
                 }
             }
             AgentKind::Claude => {
                 if matches!(tok, "-r" | "--resume") {
-                    return args.get(i + 1).and_then(|v| sanitize_session_id(v));
+                    if let Some(val) = args.get(i + 1).filter(|v| !v.starts_with('-')) {
+                        return sanitize_session_id(val);
+                    }
                 }
                 if let Some(val) = tok
                     .strip_prefix("--resume=")
@@ -209,7 +266,9 @@ pub fn parse_session_from_argv(kind: AgentKind, argv: &[String]) -> Option<Strin
             }
             AgentKind::Antigravity => {
                 if tok == "--conversation" {
-                    return args.get(i + 1).and_then(|v| sanitize_session_id(v));
+                    if let Some(val) = args.get(i + 1).filter(|v| !v.starts_with('-')) {
+                        return sanitize_session_id(val);
+                    }
                 }
                 if let Some(val) = tok.strip_prefix("--conversation=") {
                     return sanitize_session_id(val);
@@ -241,7 +300,12 @@ pub fn build_resume_command(
     base_command: &str,
     session_id: Option<&str>,
 ) -> String {
-    let stripped = strip_resume_args(kind, base_command);
+    let valid_id = session_id.and_then(sanitize_session_id);
+    let stripped = if valid_id.is_some() {
+        strip_resume_args_for_rebind(kind, base_command)
+    } else {
+        strip_resume_args(kind, base_command)
+    };
     let base = if stripped.is_empty() {
         crate::detect::launch_names(kind)
             .first()
@@ -251,7 +315,7 @@ pub fn build_resume_command(
     } else {
         stripped
     };
-    let Some(id) = session_id.and_then(sanitize_session_id) else {
+    let Some(id) = valid_id else {
         return base;
     };
     let quoted = shell_quote_arg(&id);

@@ -240,15 +240,25 @@ pub(crate) fn poll_active_agents_with_tracker(
             }
         }
         if let Some(target) = state.pane_mut_anywhere(id) {
-            if snapshot.is_some()
+            if let Some(snap) = snapshot.as_ref()
                 && let Some(info) = proc_info.as_ref()
             {
+                let pid_changed = target.terminal_agent_pid != Some(info.pid);
                 target.terminal_agent_pid = Some(info.pid);
+                target.terminal_in_shell = false;
+                if target.terminal_agent_command.is_none() {
+                    target.terminal_agent_command =
+                        Some(derive_manual_agent_command(snap.kind, info));
+                }
                 if let Some(ref mut t) = tracker {
+                    if pid_changed {
+                        t.clear_consumed_argv(id);
+                    }
                     t.record_foreground_process(id, info.pid, info.argv.clone());
                 }
             } else if snapshot.is_none() {
                 target.terminal_agent_pid = None;
+                target.terminal_in_shell = is_idle_shell_process(proc_info.as_ref());
                 if let Some(ref mut t) = tracker {
                     t.clear_pane(id);
                 }
@@ -259,6 +269,46 @@ pub(crate) fn poll_active_agents_with_tracker(
         }
     }
     changed
+}
+
+fn is_idle_shell_process(proc_info: Option<&crate::platform::ForegroundProcess>) -> bool {
+    let Some(info) = proc_info else {
+        return true;
+    };
+    let lower = info.name.trim().to_ascii_lowercase();
+    let base = lower.strip_suffix(".exe").unwrap_or(&lower);
+    matches!(
+        base,
+        "sh" | "bash"
+            | "zsh"
+            | "fish"
+            | "dash"
+            | "ksh"
+            | "csh"
+            | "tcsh"
+            | "nu"
+            | "xonsh"
+            | "elvish"
+            | "pwsh"
+            | "powershell"
+            | "cmd"
+            | "ash"
+    )
+}
+
+fn derive_manual_agent_command(
+    kind: crate::detect::AgentKind,
+    info: &crate::platform::ForegroundProcess,
+) -> String {
+    if let Some(argv0) = info.argv.first()
+        && crate::detect::identify_agent(argv0) == Some(kind)
+    {
+        return crate::platform::shell_quote_path(Path::new(argv0));
+    }
+    if crate::detect::identify_agent(&info.name) == Some(kind) {
+        return crate::platform::shell_quote_path(Path::new(&info.name));
+    }
+    crate::detect::launch_names(kind)[0].to_string()
 }
 
 static NEXT_PTY_TOKEN: AtomicU64 = AtomicU64::new(1);

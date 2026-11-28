@@ -282,6 +282,11 @@ impl Terminal {
         self.lx_session_update = None;
     }
 
+    /// 清除残留 OSC 终端标题（例如复用存活 shell 重开新会话前）。
+    pub fn clear_title(&mut self) {
+        self.title = None;
+    }
+
     /// 当前滚轮去向：鼠标上报优先，其次备用屏 alternate scroll，最后本地回滚。
     pub fn wheel_routing(&self) -> WheelRouting {
         let mode = self.mode();
