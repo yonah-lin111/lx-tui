@@ -122,13 +122,35 @@ pub fn remove_agent_title(
     super::workspace::mark_workspace_layout_dirty(state, workspace);
 }
 
-/// 页是否仍存在于指定工作区的提示词树中。
+/// 页是否仍存在于指定工作区（或其已加载的同仓库 peer 工作区）的提示词树中。
 fn prompt_page_exists(state: &AppState, workspace: usize, prompt: AgentPromptRef) -> bool {
-    state
-        .workspaces
-        .get(workspace)
-        .and_then(|workspace_state| workspace_state.prompt_panel.tree.item(prompt.item_id))
+    let Some(ws) = state.workspaces.get(workspace) else {
+        return false;
+    };
+    if ws
+        .prompt_panel
+        .tree
+        .item(prompt.item_id)
         .is_some_and(|item| item.page(prompt.page_id).is_some())
+    {
+        return true;
+    }
+    if ws.prompt_panel.loaded {
+        return false;
+    }
+    sync_target_workspaces(state, workspace)
+        .into_iter()
+        .skip(1)
+        .any(|peer_idx| {
+            state.workspaces.get(peer_idx).is_some_and(|peer| {
+                peer.prompt_panel.loaded
+                    && peer
+                        .prompt_panel
+                        .tree
+                        .item(prompt.item_id)
+                        .is_some_and(|item| item.page(prompt.page_id).is_some())
+            })
+        })
 }
 
 /// 标题弹窗按键：上下浏览 Recent 并回填，直接编辑转自定义，Enter 提交，Esc 取消。
@@ -280,12 +302,19 @@ pub fn find_agent_bound_to_prompt(
     None
 }
 
-/// 在 `workspace` 及其同仓库 peer 工作区中定位绑定到某 Prompt 页的 Agent（优先当前工作区）。
+/// 在 `workspace` 及其同仓库 peer 工作区中定位绑定到某 Prompt 页的 Agent（优先当前活动工作区）。
 pub fn find_agent_bound_to_prompt_in_scope(
     state: &AppState,
     workspace: usize,
     prompt: AgentPromptRef,
 ) -> Option<(usize, usize, PaneId, AgentKind)> {
+    if state.active_workspace != workspace
+        && workspaces_share_prompt_scope(state, workspace, state.active_workspace)
+        && let Some((tab_index, pane_id, kind)) =
+            find_agent_bound_to_prompt(state, state.active_workspace, prompt)
+    {
+        return Some((state.active_workspace, tab_index, pane_id, kind));
+    }
     for ws_idx in sync_target_workspaces(state, workspace) {
         if let Some((tab_index, pane_id, kind)) = find_agent_bound_to_prompt(state, ws_idx, prompt)
         {
@@ -334,6 +363,47 @@ pub(crate) fn unbind_other_agents_for_prompt(
     changed
 }
 
+/// 若 `target` 工作区尚未加载提示词树且同仓库 peer 已加载目标页，则将 peer 的树快照镜像过来，
+/// 避免在未经历 DB pump 周期前跨 worktree 同步打开页面失败。
+fn mirror_loaded_peer_tree_if_needed(state: &mut AppState, target: usize, prompt: AgentPromptRef) {
+    let needs_mirror = state.workspaces.get(target).is_some_and(|ws| {
+        !ws.prompt_panel.loaded
+            && ws
+                .prompt_panel
+                .tree
+                .item(prompt.item_id)
+                .is_none_or(|item| item.page(prompt.page_id).is_none())
+    });
+    if !needs_mirror {
+        return;
+    }
+    let snapshot = sync_target_workspaces(state, target)
+        .into_iter()
+        .skip(1)
+        .find_map(|peer_idx| {
+            let peer = state.workspaces.get(peer_idx)?;
+            if peer.prompt_panel.loaded
+                && peer
+                    .prompt_panel
+                    .tree
+                    .item(prompt.item_id)
+                    .is_some_and(|item| item.page(prompt.page_id).is_some())
+            {
+                Some((
+                    peer.prompt_panel.tree.clone(),
+                    peer.prompt_panel.loaded_key.clone(),
+                ))
+            } else {
+                None
+            }
+        });
+    if let (Some((tree, loaded_key)), Some(ws)) = (snapshot, state.workspaces.get_mut(target)) {
+        ws.prompt_panel.tree = tree;
+        ws.prompt_panel.loaded = true;
+        ws.prompt_panel.loaded_key = loaded_key;
+    }
+}
+
 /// 在 Prompt 面板中打开当前 Agents 标题绑定的页并聚焦。
 ///
 /// Prompt 面板若钉在别的工作区，先释放钉住；目标页失效时不做任何切换。
@@ -353,6 +423,10 @@ pub fn open_agent_prompt(
     if state.prompt_pinned.is_some() {
         super::release_prompt_pin(state);
     }
+    mirror_loaded_peer_tree_if_needed(state, workspace, prompt);
+    if let Some(restore) = state.compact_restore.as_mut() {
+        restore.prompt_collapsed = false;
+    }
     // 释放钉住后 Prompt 面板必然回到活动工作区；绑定页也已在上面校验为
     // 存在且已入库，因此这里可以直接打开。
     super::open_prompt_page(state, prompt.item_id, prompt.page_id)
@@ -360,7 +434,8 @@ pub fn open_agent_prompt(
 
 /// 从 Prompt 编辑区打开当前页绑定的 Agent 窗格并聚焦主区。
 ///
-/// 若当前活动工作区与目标工作区不一致，先切回目标工作区；主区折叠时先展开。
+/// 若当前活动工作区与目标工作区不一致，先切回目标工作区；未钉住且切走原本打开的页时，
+/// 在目标工作区同步打开该绑定页使两侧对齐；主区折叠时先展开。
 pub fn open_bound_agent_for_prompt(
     state: &mut AppState,
     workspace: usize,
@@ -382,13 +457,22 @@ pub fn open_bound_agent_for_prompt(
     else {
         return false;
     };
-    // 若右侧 Prompt 钉在非当前激活工作区或同仓库 peer 工作区，先切回目标工作区，否则 `focus_agent_pane` 会拒绝跨区窗格。
+    let need_open_prompt_in_target =
+        state.active_workspace != target_ws && state.prompt_pinned.is_none();
+    // 若右侧 Prompt 钉在非当前激活工作区或跨同仓库 peer 工作区，先切回目标工作区，否则 `focus_agent_pane` 会拒绝跨区窗格。
     if state.active_workspace != target_ws {
         super::workspace::switch_workspace(state, target_ws);
+    }
+    if need_open_prompt_in_target {
+        mirror_loaded_peer_tree_if_needed(state, target_ws, prompt);
+        super::open_prompt_page(state, item_id, page);
     }
     // 桌面态 prompt 在左且主区折叠时先展开主区，保证跳过去后窗格真正可见。
     if state.panes_collapsed {
         state.panes_collapsed = false;
+    }
+    if let Some(restore) = state.compact_restore.as_mut() {
+        restore.panes_collapsed = false;
     }
     super::pane::focus_agent_pane(state, pane_id)
 }
@@ -426,11 +510,15 @@ pub fn sync_agent_target_with_prompt(
     if state.panes_collapsed {
         state.panes_collapsed = false;
     }
+    if let Some(restore) = state.compact_restore.as_mut() {
+        restore.panes_collapsed = false;
+        restore.prompt_collapsed = false;
+    }
     super::pane::focus_agent_pane(state, pane);
     open_agent_prompt(state, workspace, tab, pane, kind)
 }
 
-/// 点击右侧 Prompt 标题行最右侧的 `⇄` 图标：立刻切换到绑定的 Agent 窗格并聚焦主区。
+/// 点击右侧 Prompt 标题行最右侧的 `[⇄]` 图标：立刻切换到绑定的 Agent 窗格并聚焦主区。
 pub fn sync_prompt_with_agent(state: &mut AppState) -> bool {
     let workspace = state.prompt_workspace();
     let Some((owner, page)) = state.workspaces.get(workspace).and_then(|ws| {
@@ -446,7 +534,7 @@ pub fn sync_prompt_with_agent(state: &mut AppState) -> bool {
     open_bound_agent_for_prompt(state, workspace, owner, page)
 }
 
-/// 从 Prompt 编辑区解除当前页与 Agent 的绑定，并清空该 Agent 的侧栏标题覆盖。
+/// 从 Prompt 编辑区解除当前页与 Agent 的绑定（含同仓库 peer worktree），并清空该 Agent 的侧栏标题覆盖。
 pub fn unbind_agent_for_prompt(
     state: &mut AppState,
     workspace: usize,
@@ -463,7 +551,10 @@ pub fn unbind_agent_for_prompt(
         item_id,
         page_id: page,
     };
-    let cleared = unbind_other_agents_for_prompt(state, workspace, prompt, None);
+    let mut cleared = false;
+    for ws_idx in sync_target_workspaces(state, workspace) {
+        cleared |= unbind_other_agents_for_prompt(state, ws_idx, prompt, None);
+    }
     clear_pending_agent_title_sync_if_unbound(state, workspace);
     cleared
 }
@@ -485,7 +576,7 @@ pub(crate) fn workspaces_share_prompt_scope(state: &AppState, a: usize, b: usize
 
 /// 收集标题同步的目标工作区索引：始终包含 `workspace` 本身；若存在 `Some(repo_key)`，
 /// 一并包含同仓库的所有 peer 工作区（`cwd == None` 的工作区保持严格隔离）。
-fn sync_target_workspaces(state: &AppState, workspace: usize) -> Vec<usize> {
+pub(crate) fn sync_target_workspaces(state: &AppState, workspace: usize) -> Vec<usize> {
     let Some(ws) = state.workspaces.get(workspace) else {
         return Vec::new();
     };

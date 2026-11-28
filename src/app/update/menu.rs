@@ -272,9 +272,10 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
 /// 关闭当前浮层。
 pub fn close_overlay(state: &mut AppState) {
     state.overlay = None;
+    super::interaction::clear_tooltip(state);
 }
 
-/// 打开 Agents 条目右键菜单：绑定有效 Recent 页时提供 `Open prompt`；有标题
+/// 打开 Agents 条目右键菜单：绑定有效 Recent 页时提供 `Sync prompt`；有标题
 /// 覆盖时提供移除项（绑定标题 `Unbind recent`、自定义标题 `Remove title`）；
 /// `Edit title` 恒可用；`Close` 关闭所属窗格/标签。
 pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
@@ -479,6 +480,7 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
     let Some(Overlay::Menu(menu)) = state.overlay.take() else {
         return None;
     };
+    super::interaction::clear_tooltip(state);
     let selected_cmd = menu.commands.get(menu.selected).copied();
     if paste::activate_paste_menu(state, selected_cmd, &menu.target) {
         return None;

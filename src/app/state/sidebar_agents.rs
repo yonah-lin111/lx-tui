@@ -50,10 +50,38 @@ impl AppState {
             .pane_anywhere(pane)?
             .agent_title_override(kind)?
             .prompt?;
-        let panel = &self.workspaces.get(workspace)?.prompt_panel;
+        let prompt_ws = self.prompt_workspace();
+        let shares_live_scope =
+            crate::app::update::workspaces_share_prompt_scope(self, workspace, prompt_ws);
+        let read_ws = if shares_live_scope
+            && self
+                .workspaces
+                .get(prompt_ws)
+                .is_some_and(|ws| ws.prompt_panel.tree.item(prompt.item_id).is_some())
+        {
+            prompt_ws
+        } else if self
+            .workspaces
+            .get(workspace)
+            .is_some_and(|ws| ws.prompt_panel.tree.item(prompt.item_id).is_some())
+        {
+            workspace
+        } else {
+            crate::app::update::sync_target_workspaces(self, workspace)
+                .into_iter()
+                .find(|&idx| {
+                    self.workspaces.get(idx).is_some_and(|ws| {
+                        ws.prompt_panel.loaded
+                            && ws.prompt_panel.tree.item(prompt.item_id).is_some()
+                    })
+                })
+                .unwrap_or(workspace)
+        };
+        let panel = &self.workspaces.get(read_ws)?.prompt_panel;
         let item = panel.tree.item(prompt.item_id)?;
         let page = item.page(prompt.page_id)?;
-        let live = self.prompt_workspace() == workspace
+        let live = shares_live_scope
+            && read_ws == prompt_ws
             && panel.mode != crate::app::prompt::PromptMode::Tree
             && panel.editing == Some(crate::app::prompt::PromptEditing::Item(prompt.item_id))
             && item.active_page == prompt.page_id;

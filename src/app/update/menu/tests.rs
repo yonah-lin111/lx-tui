@@ -1,4 +1,4 @@
-//! Agents 条目右键菜单、行内确认、关闭分派、标题弹窗与 Open prompt 测试。
+//! Agents 条目右键菜单、行内确认、关闭分派、标题弹窗与 Sync prompt 测试。
 
 use super::*;
 
@@ -223,7 +223,7 @@ fn terminal_agent_menu_offers_close_for_last_pane() {
 }
 
 #[test]
-fn bound_title_adds_open_prompt_after_edit_title() {
+fn bound_title_adds_sync_prompt_after_edit_title() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     set_lx_agent(&mut state, pane, "session-1");
@@ -314,7 +314,7 @@ fn terminal_bound_title_adds_sync_prompt_and_syncs_both_sides() {
 }
 
 #[test]
-fn custom_title_offers_remove_title_without_open_prompt() {
+fn custom_title_offers_remove_title_without_sync_prompt() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     set_lx_agent(&mut state, pane, "session-1");
@@ -362,7 +362,7 @@ fn custom_title_offers_remove_title_without_open_prompt() {
 }
 
 #[test]
-fn stale_binding_does_not_add_open_prompt() {
+fn stale_binding_does_not_add_sync_prompt() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     set_lx_agent(&mut state, pane, "session-1");
@@ -388,8 +388,37 @@ fn stale_binding_does_not_add_open_prompt() {
             MenuCommand::RemoveAgentTitle,
             MenuCommand::CloseAgent
         ],
-        "绑定页已删除时不再提供 Open prompt，但保留解绑入口"
+        "绑定页已删除时不再提供 Sync prompt，但保留解绑入口"
     );
+}
+
+#[test]
+fn sync_prompt_menu_is_noop_when_page_disappeared_after_menu_opened() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    set_lx_agent(&mut state, pane, "session-1");
+    seed_recent_page(
+        &mut state,
+        7,
+        "Backend Prompt",
+        9,
+        "Auth Flow",
+        "Auth content",
+    );
+    set_override(&mut state, pane, lx_kind(), bound("Auth Flow", 7, 9));
+    open_agent_menu(&mut state, 0, (0, 0));
+    select_command(&mut state, MenuCommand::SyncBoundPrompt);
+    state.active_workspace_mut().prompt_panel.tree = PromptTree::new();
+
+    assert_eq!(activate_menu(&mut state), None);
+    assert!(state.overlay.is_none());
+    let panel = &state.prompt_owner().prompt_panel;
+    assert_ne!(
+        panel.editing,
+        Some(crate::app::prompt::PromptEditing::Item(7)),
+        "目标页已删除时不得切换编辑目标"
+    );
+    assert_ne!(state.prompt.text(), "Auth content");
 }
 
 #[test]

@@ -15,9 +15,7 @@ use crate::tiling::{self, PaneId};
 use crate::ui;
 use crate::ui::right_panel::prompt::geometry::{PromptToolbarButton, prompt_toolbar_button_at};
 
-use super::super::overlay::{
-    confirm_close_scrollbar_press, handle_overlay_click, open_right_click_menu,
-};
+use super::super::overlay::{confirm_close_scrollbar_press, handle_overlay_click};
 use super::super::paste;
 use super::super::session::{Geometry, ensure_workspace_visible, reveal_active_tab, write_to_pane};
 use super::hit::{
@@ -33,6 +31,9 @@ use super::hover::reset_pointer_shape;
 use super::wheel::forward_pane_mouse_event;
 
 mod lx;
+mod right_click;
+
+pub(crate) use right_click::handle_mouse_down_right;
 
 /// 鼠标左键按下事件处理。
 pub(crate) fn handle_mouse_down_left(
@@ -729,7 +730,7 @@ pub(crate) fn handle_mouse_down_left(
         )
         .is_some()
     {
-        // 标题行最右侧 `⇄` 是即时同步控件：切换到绑定的 Agent 窗格并聚焦主区。
+        // 标题行最右侧 `[⇄]` 是即时同步控件：切换到绑定的 Agent 窗格并聚焦主区。
         if update::sync_prompt_with_agent(state) {
             ensure_workspace_visible(state, view);
             reveal_active_tab(state, view);
@@ -953,72 +954,4 @@ pub(crate) fn handle_mouse_down_left(
 fn prompt_counter(state: &AppState) -> Option<String> {
     ui::right_panel::prompt::frame::prompt_page_header(state)
         .map(|page| ui::text::page_counter(page.current, page.total))
-}
-
-/// 鼠标右键按下事件处理。
-pub(crate) fn handle_mouse_down_right(
-    mouse: &MouseEvent,
-    state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
-    geometry: &Geometry,
-    config: &Config,
-    cache: &mut ui::RenderCache,
-    dirty: &mut bool,
-) {
-    let Geometry { rects, view, .. } = geometry;
-    let mut canceled_drag = state.todo_drag.take().is_some()
-        | state.prompt_drag.take().is_some()
-        | state.prompt_todo_scroll_drag.take().is_some()
-        | state.workspace_drag.take().is_some()
-        | state.workspace_history.drag.take().is_some()
-        | state.drag_autoscroll.take().is_some()
-        | state.selection_autoscroll.take().is_some()
-        | state.lx_selection_autoscroll.take().is_some();
-    if let Some(sel) = state
-        .prompt_todo_selection
-        .as_mut()
-        .filter(|sel| sel.is_dragging())
-    {
-        if sel.range().is_some() {
-            sel.finish();
-        } else {
-            state.prompt_todo_selection = None;
-        }
-        canceled_drag = true;
-    }
-    state.workspace_dragging = false;
-    state.workspace_drag_moved = false;
-    state.workspace_history.dragging = false;
-    state.workspace_history.drag_moved = false;
-    if canceled_drag {
-        *dirty = true;
-    }
-    // macOS 部分终端/触控板会将 `Ctrl + 左键点击` 映射为带 CONTROL 修饰键的右键事件：
-    // 若落在 lx 聊天区的超链接或 AI Web 生图目标上，直接按 `Ctrl + 点击` 打开，不弹右键菜单。
-    if lx::handle_lx_ctrl_right_click(mouse, state, geometry, config, cache, dirty) {
-        return;
-    }
-    if lx::forward_nested_lx_right_click(mouse, state, sessions, rects, dirty) {
-        return;
-    }
-    // 菜单打开时右键不穿透：标签、工作区项或窗格上改挂菜单，其余位置关闭。
-    if matches!(state.overlay, Some(Overlay::Menu(_))) {
-        if open_right_click_menu(state, rects, view, mouse.column, mouse.row) {
-            // 右键落点位于菜单容器内：初始显示悬停反馈。
-            state.menu_hover = true;
-        } else {
-            update::close_overlay(state);
-        }
-        *dirty = true;
-        return;
-    }
-    // 重命名与关闭确认期间右键吞掉，不替换模态。
-    if state.overlay.is_some() {
-        return;
-    }
-    if open_right_click_menu(state, rects, view, mouse.column, mouse.row) {
-        // 右键落点位于菜单容器内：初始显示悬停反馈。
-        state.menu_hover = true;
-        *dirty = true;
-    }
 }

@@ -1303,4 +1303,15 @@ fn left_click_agent_sync_icon_syncs_pane_and_prompt_end_to_end() {
         fixture.state.tooltip.as_ref().map(|tip| tip.target),
         Some(crate::app::tooltip::TooltipTarget::AgentPromptSync { index: 0 })
     );
+
+    // 悬停期间右键打开菜单应立即清理 tooltip，防止后续键盘激活菜单时旧提示残留。
+    assert!(send_mouse(
+        &mut fixture.state,
+        &geo,
+        &fixture.config,
+        MouseEventKind::Down(MouseButton::Right),
+        icon_x.saturating_sub(1),
+        line2_y,
+    ));
+    assert!(fixture.state.tooltip.is_none());
 }

@@ -319,7 +319,7 @@ fn title_row_renders_sync_icon_at_rightmost_with_pair_colors() {
     }
     paint_title_row(&mut buf, border, &bound_data, None);
     let sync = sync_rect(border, &bound_data).expect("sync rect");
-    let icon_w = u16::try_from(text::AGENT_PROMPT_SYNC_ICON.chars().count()).expect("icon width");
+    let icon_w = u16::try_from(text::AGENT_PROMPT_SYNC_ICON.width()).expect("icon width");
     assert_eq!(sync.width, icon_w);
     assert_eq!(sync.x, panel.right().saturating_sub(1 + icon_w));
     assert_eq!(sync.y, border.y);
@@ -373,4 +373,20 @@ fn title_row_sync_rect_reserves_gap_and_never_overlaps_status_rect() {
             );
         }
     }
+}
+
+#[test]
+fn ultra_narrow_title_row_keeps_title_when_sync_icon_does_not_fit() {
+    // 面板宽 4（内宽 2）：放不下 3 列 `[⇄]`（sync_rect == None），标题不应被未绘制的 `[⇄]` 误扣宽度。
+    let panel = Rect::new(0, 0, 4, 8);
+    let border = crate::ui::right_panel::prompt::frame::title_row(panel).expect("title row");
+    let data = TitleRowData {
+        title: Some("ab"),
+        draft: false,
+        page: None,
+        pair_state: Some(AgentPromptPairState::Bound),
+    };
+    assert!(sync_rect(border, &data).is_none());
+    let row = title_row_render(panel, &data);
+    assert_eq!(row, "├ab┤");
 }

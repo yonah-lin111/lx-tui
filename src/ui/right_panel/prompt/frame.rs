@@ -191,7 +191,7 @@ pub fn prompt_status_at(panel: Rect, state: &AppState, column: u16, row: u16) ->
     rect.contains((column, row).into()).then_some(rect)
 }
 
-/// 标题行最右侧 `⇄` 同步图标矩形（渲染与点击命中共用）；仅 Editor 视图且当前页绑定了 Agent 时非空。
+/// 标题行最右侧 `[⇄]` 同步图标矩形（渲染与点击命中共用）；仅 Editor 视图且当前页绑定了 Agent 时非空。
 pub fn prompt_sync_rect(panel: Rect, state: &AppState) -> Option<Rect> {
     if state.prompt_collapsed || state.right_tab != RightTab::Prompt {
         return None;
@@ -216,7 +216,7 @@ pub fn prompt_sync_rect(panel: Rect, state: &AppState) -> Option<Rect> {
     super::sync_rect(area, &data)
 }
 
-/// 命中标题行最右侧 `⇄` 同步图标时返回其矩形。
+/// 命中标题行最右侧 `[⇄]` 同步图标时返回其矩形。
 pub fn prompt_sync_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<Rect> {
     let rect = prompt_sync_rect(panel, state)?;
     rect.contains((column, row).into()).then_some(rect)

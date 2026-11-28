@@ -49,7 +49,7 @@ fn title_text_rect(area: Rect) -> Rect {
     }
 }
 
-/// 标题行最右侧 `⇄` 同步图标矩形；无绑定或宽度不足时返回 None。
+/// 标题行最右侧 `[⇄]` 同步图标矩形；无绑定或宽度不足时返回 None。
 pub fn sync_rect(area: Rect, data: &TitleRowData<'_>) -> Option<Rect> {
     data.pair_state?;
     if area.width == 0 || area.height == 0 {
@@ -64,7 +64,7 @@ pub fn sync_rect(area: Rect, data: &TitleRowData<'_>) -> Option<Rect> {
     Some(Rect::new(x, title_area.y, icon_w, 1))
 }
 
-/// 标题文字可用区：当右侧存在 `⇄` 时扣除图标宽度与 1 列分隔间距，避免标题/页名撞上图标。
+/// 标题文字可用区：当右侧实际绘制 `[⇄]` 时扣除图标宽度与 1 列分隔间距，避免标题/页名撞上图标。
 fn title_content_rect(area: Rect, has_sync: bool) -> Rect {
     let title_area = title_text_rect(area);
     if !has_sync {
@@ -84,7 +84,7 @@ pub fn status_rect(area: Rect, data: &TitleRowData<'_>) -> Option<Rect> {
     if area.width == 0 || area.height == 0 {
         return None;
     }
-    let title_area = title_content_rect(area, data.pair_state.is_some());
+    let title_area = title_content_rect(area, sync_rect(area, data).is_some());
     if title_area.width == 0 {
         return None;
     }
@@ -153,7 +153,7 @@ fn border_title_style(draft: bool) -> Style {
     }
 }
 
-/// 绘制标题行 `条目名 · 页名` 与最右侧配对同步图标 `⇄`；须在面板分割线绘制之后调用（覆盖 `─`）。
+/// 绘制标题行 `条目名 · 页名` 与最右侧配对同步图标 `[⇄]`；须在面板分割线绘制之后调用（覆盖 `─`）。
 ///
 /// `status` 为本页已闭合 `&&&` 模板块状态：`Some` 时按状态为页名（`· ` 之后）着色，
 /// `None` 时页名使用 `muted_on_border`。
@@ -166,7 +166,8 @@ pub fn paint_title_row(
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let title_area = title_content_rect(area, data.pair_state.is_some());
+    let sync = sync_rect(area, data);
+    let title_area = title_content_rect(area, sync.is_some());
     let title_style = border_title_style(data.draft);
     let name_style = match status {
         Some(status) => style::template_border(status),
@@ -175,7 +176,7 @@ pub fn paint_title_row(
     if title_area.width > 0 {
         paint_border_text(buf, title_area, data, title_style, name_style);
     }
-    if let (Some(pair_state), Some(sync)) = (data.pair_state, sync_rect(area, data)) {
+    if let (Some(pair_state), Some(sync)) = (data.pair_state, sync) {
         let sync_style = match pair_state {
             AgentPromptPairState::Synced => style::agent_prompt_synced(),
             AgentPromptPairState::Bound => style::agent_prompt_bound_on_border(),

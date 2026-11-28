@@ -267,8 +267,8 @@ pub fn agent_sync_rects(view: &layout::ViewLayout, state: &AppState) -> Vec<(usi
     let start = state.agent_scroll.min(entries.len());
     let end = start.saturating_add(visible).min(entries.len());
     let mut out = Vec::new();
-    for (rel, (slot, entry)) in entries[start..end].iter().enumerate().enumerate() {
-        let slot = start + slot;
+    for (rel, entry) in entries[start..end].iter().enumerate() {
+        let slot = start + rel;
         let Some(row_offset) = u16::try_from(rel.saturating_mul(2).saturating_add(1)).ok() else {
             break;
         };

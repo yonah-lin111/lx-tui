@@ -303,7 +303,7 @@ pub fn page_row_double_click(state: &mut AppState, row: usize, now: Instant) -> 
     double
 }
 
-/// 编辑视图正文区右键菜单：全选、复制全文、重命名页、新建页、Fork 页、打开/解绑已绑定 Agent（仅已绑定时）、删除页（仅多页时）。
+/// 编辑视图正文区右键菜单：全选、复制全文、重命名页、新建页、Fork 页、快速同步/解绑已绑定 Agent（仅已绑定时）、删除页（仅多页时）。
 ///
 /// 返回是否成功打开；无编辑目标或当前页缺失时不弹菜单。
 pub fn open_prompt_editor_menu(state: &mut AppState, anchor: (u16, u16)) -> bool {

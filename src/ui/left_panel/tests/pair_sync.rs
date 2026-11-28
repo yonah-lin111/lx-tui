@@ -2,6 +2,7 @@ use super::*;
 use crate::app::state::AgentPromptPairState;
 
 fn sync_icon_span(state: &AppState, item_index: usize) -> (String, Color, Modifier, Color) {
+    use unicode_width::UnicodeWidthStr;
     let view = view_for(state);
     let sections = layout::sidebar_sections(view.left_panel, false).expect("sections are visible");
     let buffer = render_buffer(state);
@@ -11,7 +12,7 @@ fn sync_icon_span(state: &AppState, item_index: usize) -> (String, Color, Modifi
         .left_panel
         .right()
         .saturating_sub(1 + u16::from(has_bar));
-    let width = u16::try_from(text::AGENT_PROMPT_SYNC_ICON.chars().count()).expect("icon width");
+    let width = u16::try_from(text::AGENT_PROMPT_SYNC_ICON.width()).expect("icon width");
     let start_x = content_right.saturating_sub(width);
     let text: String = (start_x..content_right)
         .map(|x| buffer[(x, y)].symbol())
@@ -103,10 +104,12 @@ fn narrow_sidebar_truncates_title_before_sync_icon() {
 
 #[test]
 fn agent_sync_at_hits_line2_icon_only_and_accounts_for_scrollbar() {
+    use unicode_width::UnicodeWidthStr;
+
     let mut state = state_with_bound_title(Some(TemplateStatus::Todo));
     let view = view_for(&state);
     let sections = layout::sidebar_sections(view.left_panel, false).expect("sections");
-    let icon_w = u16::try_from(text::AGENT_PROMPT_SYNC_ICON.chars().count()).expect("icon width");
+    let icon_w = u16::try_from(text::AGENT_PROMPT_SYNC_ICON.width()).expect("icon width");
     let icon_start = sections.agents.right().saturating_sub(icon_w);
     let line1_y = sections.agents.y;
     let line2_y = sections.agents.y + 1;
