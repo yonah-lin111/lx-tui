@@ -250,3 +250,13 @@ fn context_helper() -> ModelContext {
         std::env::temp_dir(),
     )
 }
+
+/// `set_cwd` 立即更新上下文工作区路径。
+#[test]
+fn set_cwd_updates_context_cwd() {
+    let mut context = context_helper();
+    let next = context.cwd().join("nested-workspace");
+    assert_ne!(context.cwd(), next.as_path());
+    context.set_cwd(next.clone());
+    assert_eq!(context.cwd(), next.as_path());
+}
